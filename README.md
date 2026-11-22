@@ -9,6 +9,7 @@ flag graph, construction sites requesting materials, and a woodcutter → sawmil
 cargo run --release -p roadfolk               # play (seed 42)
 cargo run --release -p roadfolk -- --demo     # start with an auto-built economy
 cargo run --release -p roadfolk -- --seed 7
+cargo run --release -p roadfolk -- --ui-scale 2   # override display scale (or ROADFOLK_UI_SCALE=2)
 cargo test -p sim                             # headless economy + determinism tests
 cargo run --release -p sim --example headless # 20 in-game minutes without graphics
 ```
@@ -22,6 +23,11 @@ cargo run --release -p sim --example headless # 20 in-game minutes without graph
 | Right click / `Esc` | Cancel |
 | Right-drag, `WASD`/arrows, wheel | Scroll / zoom |
 | `Space`, `+` / `-` | Pause, game speed |
+| `Ctrl` + `+` / `-` / `0` | Display scale up / down / reset |
+
+Display scale is detected from the desktop (`GDK_SCALE` / `QT_SCALE_FACTOR`, needed under XWayland with
+zero-scaling where the window gets raw pixels) and scales both the map and the HUD; the HUD shrinks if the
+window is too narrow for the top bar.
 
 Tip: put flags on long roads (tool `1`): each split adds a carrier and increases throughput.
 

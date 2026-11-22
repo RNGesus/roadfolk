@@ -30,20 +30,32 @@ enum Action {
     Faster,
 }
 
+const MIN_SCALE: f32 = 0.5;
+const MAX_SCALE: f32 = 4.0;
+
 struct View {
     cam: Vec2,
+    /// User zoom (mouse wheel), independent of display scaling.
     zoom: f32,
+    /// Display scale requested by the user / detected from the desktop (1.0 = 96 dpi).
+    scale: f32,
+    /// Scale actually used for the HUD this frame: `scale`, shrunk if the top bar would not fit.
+    ui: f32,
 }
 
 impl View {
-    fn center() -> Vec2 {
-        vec2(screen_width() / 2.0, (screen_height() + TOP_BAR - BOTTOM_BAR) / 2.0)
+    /// Effective world-to-screen factor.
+    fn z(&self) -> f32 {
+        self.zoom * self.scale
+    }
+    fn center(&self) -> Vec2 {
+        vec2(screen_width() / 2.0, (screen_height() + (TOP_BAR - BOTTOM_BAR) * self.ui) / 2.0)
     }
     fn to_screen(&self, w: Vec2) -> Vec2 {
-        (w - self.cam) * self.zoom + Self::center()
+        (w - self.cam) * self.z() + self.center()
     }
     fn to_world(&self, s: Vec2) -> Vec2 {
-        (s - Self::center()) / self.zoom + self.cam
+        (s - self.center()) / self.z() + self.cam
     }
 }
 
@@ -92,10 +104,11 @@ struct Args {
     demo: bool,
     warmup: u64,
     screenshot: Option<String>,
+    ui_scale: Option<f32>,
 }
 
 fn parse_args() -> Args {
-    let mut args = Args { seed: 42, demo: false, warmup: 0, screenshot: None };
+    let mut args = Args { seed: 42, demo: false, warmup: 0, screenshot: None, ui_scale: None };
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -103,16 +116,32 @@ fn parse_args() -> Args {
             "--demo" => args.demo = true,
             "--warmup" => args.warmup = it.next().and_then(|v| v.parse().ok()).unwrap_or(0),
             "--screenshot" => args.screenshot = it.next(),
+            "--ui-scale" => args.ui_scale = it.next().and_then(|v| v.parse().ok()),
             _ => eprintln!("unknown argument {a}"),
         }
     }
     args
 }
 
+/// Initial display scale: `--ui-scale`, then `ROADFOLK_UI_SCALE`, then the desktop's scale hints.
+/// Under XWayland with zero-scaling (e.g. Hyprland) the window gets raw pixels and no DPI info,
+/// so fall back to the toolkit scale variables the desktop sets for GTK/Qt apps.
+fn detect_scale(cli: Option<f32>) -> f32 {
+    let env = |k: &str| std::env::var(k).ok().and_then(|v| v.trim().parse::<f32>().ok());
+    let s = cli.or_else(|| env("ROADFOLK_UI_SCALE")).unwrap_or_else(|| {
+        if screen_dpi_scale() > 1.0 {
+            1.0 // macroquad already works in logical pixels
+        } else {
+            env("GDK_SCALE").or_else(|| env("QT_SCALE_FACTOR")).unwrap_or(1.0)
+        }
+    });
+    if s.is_finite() && s > 0.0 { s.clamp(MIN_SCALE, MAX_SCALE) } else { 1.0 }
+}
+
 #[macroquad::main(window_conf)]
 async fn main() {
     let args = parse_args();
-    let mut game = Game::new(args.seed);
+    let mut game = Game::new(args.seed, detect_scale(args.ui_scale));
     if args.demo {
         scenario::build_demo_economy(&mut game.world);
     }
@@ -135,13 +164,13 @@ async fn main() {
 }
 
 impl Game {
-    fn new(seed: u64) -> Game {
+    fn new(seed: u64, scale: f32) -> Game {
         let world = World::new(seed);
         let node_pos: Vec<Vec2> = (0..world.map.len() as NodeId).map(|n| node_world(&world.map, n)).collect();
         let tris = build_terrain(&world.map);
         let hq_node = world.buildings[world.hq as usize].node;
         Game {
-            view: View { cam: node_pos[hq_node as usize], zoom: 1.6 },
+            view: View { cam: node_pos[hq_node as usize], zoom: 1.6, scale, ui: scale },
             world,
             tool: Tool::Inspect,
             road_start: None,
@@ -182,7 +211,28 @@ impl Game {
     fn update(&mut self) {
         let dt = get_frame_time() as f64;
         let mouse: Vec2 = mouse_position().into();
-        let over_ui = mouse.y < TOP_BAR || mouse.y > screen_height() - BOTTOM_BAR;
+
+        // Display scale: Ctrl +/- /0, HUD shrunk to fit narrow windows.
+        let ctrl = is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
+        if ctrl {
+            let old = self.view.scale;
+            if is_key_pressed(KeyCode::Equal) || is_key_pressed(KeyCode::KpAdd) {
+                self.view.scale = ((old * 4.0).round() + 1.0) / 4.0;
+            }
+            if is_key_pressed(KeyCode::Minus) || is_key_pressed(KeyCode::KpSubtract) {
+                self.view.scale = ((old * 4.0).round() - 1.0) / 4.0;
+            }
+            if is_key_pressed(KeyCode::Key0) || is_key_pressed(KeyCode::Kp0) {
+                self.view.scale = detect_scale(None);
+            }
+            self.view.scale = self.view.scale.clamp(MIN_SCALE, MAX_SCALE);
+            if self.view.scale != old {
+                self.say(format!("Display scale {:.0}%  (Ctrl +/- to change, Ctrl 0 to reset)", self.view.scale * 100.0));
+            }
+        }
+        self.view.ui = self.fit_ui_scale(self.view.scale);
+        let s = self.view.ui;
+        let over_ui = mouse.y < TOP_BAR * s || mouse.y > screen_height() - BOTTOM_BAR * s;
 
         // Camera
         let pan = 650.0 * dt as f32 / self.view.zoom;
@@ -209,11 +259,11 @@ impl Game {
             self.drag = Some((mouse, self.view.cam, false));
         }
         if let Some((m0, c0, moved)) = &mut self.drag {
-            if mouse.distance(*m0) > 5.0 {
+            if mouse.distance(*m0) > 5.0 * s {
                 *moved = true;
             }
             if *moved {
-                self.view.cam = *c0 - (mouse - *m0) / self.view.zoom;
+                self.view.cam = *c0 - (mouse - *m0) / self.view.z();
             }
         }
         if is_mouse_button_released(MouseButton::Right) {
@@ -243,10 +293,10 @@ impl Game {
         if is_key_pressed(KeyCode::Space) {
             self.run(Action::Pause);
         }
-        if is_key_pressed(KeyCode::Equal) || is_key_pressed(KeyCode::KpAdd) {
+        if !ctrl && (is_key_pressed(KeyCode::Equal) || is_key_pressed(KeyCode::KpAdd)) {
             self.run(Action::Faster);
         }
-        if is_key_pressed(KeyCode::Minus) || is_key_pressed(KeyCode::KpSubtract) {
+        if !ctrl && (is_key_pressed(KeyCode::Minus) || is_key_pressed(KeyCode::KpSubtract)) {
             self.run(Action::Slower);
         }
 
@@ -254,7 +304,7 @@ impl Game {
         self.hover = if over_ui { None } else { self.pick(mouse) };
         if is_mouse_button_pressed(MouseButton::Left) {
             if over_ui {
-                if let Some(a) = buttons().into_iter().find(|(r, _, _)| r.contains(mouse)).map(|(_, _, a)| a) {
+                if let Some(a) = buttons(s).into_iter().find(|(r, _, _)| r.contains(mouse)).map(|(_, _, a)| a) {
                     self.run(a);
                 }
             } else if let Some(n) = self.hover {
@@ -357,7 +407,8 @@ impl Game {
 
     fn draw(&self) {
         clear_background(Color::from_rgba(18, 38, 66, 255));
-        let z = self.view.zoom;
+        let z = self.view.z();
+        let ds = self.view.scale;
         let t = get_time() as f32;
         let (sw, sh) = (screen_width(), screen_height());
         let on_screen = |p: Vec2, m: f32| p.x > -m && p.x < sw + m && p.y > -m && p.y < sh + m;
@@ -383,7 +434,7 @@ impl Game {
             Tool::Build(_) | Tool::Flag => {
                 for n in 0..map.len() as NodeId {
                     let p = self.sp(n);
-                    if !on_screen(p, 10.0) {
+                    if !on_screen(p, 10.0 * z) {
                         continue;
                     }
                     if let Tool::Build(_) = self.tool {
@@ -444,14 +495,14 @@ impl Game {
         }
         for (i, c) in self.world.carriers.iter().enumerate() {
             let p = self.walker_pos(&c.walker);
-            if on_screen(p, 20.0) {
+            if on_screen(p, 20.0 * z) {
                 sprites.push((p.y + 0.2, Sprite::Carrier(i as u32)));
             }
         }
         for (i, w) in self.world.workers.iter().enumerate() {
             if w.state != WorkerState::Inside {
                 let p = self.walker_pos(&w.walker);
-                if on_screen(p, 20.0) {
+                if on_screen(p, 20.0 * z) {
                     sprites.push((p.y + 0.2, Sprite::Worker(i as u32)));
                 }
             }
@@ -484,11 +535,11 @@ impl Game {
         // Hover marker
         if let Some(h) = self.hover {
             let p = self.sp(h);
-            draw_circle_lines(p.x, p.y, 5.0 * z, 1.5, Color::new(1.0, 1.0, 1.0, 0.8));
+            draw_circle_lines(p.x, p.y, 5.0 * z, 1.5 * ds, Color::new(1.0, 1.0, 1.0, 0.8));
         }
         if let Some(s) = self.road_start {
             let p = self.sp(s);
-            draw_circle_lines(p.x, p.y, 7.0 * z, 2.0, Color::new(1.0, 1.0, 0.4, 0.9));
+            draw_circle_lines(p.x, p.y, 7.0 * z, 2.0 * ds, Color::new(1.0, 1.0, 0.4, 0.9));
         }
 
         self.draw_ui();
@@ -564,7 +615,7 @@ impl Game {
                         if k < delivered[ware.idx()] {
                             draw_ware(q, z, ware);
                         } else {
-                            draw_rectangle_lines(q.x - 2.5 * z, q.y - 2.5 * z, 5.0 * z, 5.0 * z, 1.0, Color::new(1.0, 1.0, 1.0, 0.5));
+                            draw_rectangle_lines(q.x - 2.5 * z, q.y - 2.5 * z, 5.0 * z, 5.0 * z, 0.6 * z, Color::new(1.0, 1.0, 1.0, 0.5));
                         }
                         i += 1;
                     }
@@ -573,15 +624,43 @@ impl Game {
         }
     }
 
+    /// Right-hand side of the top bar: ware stock and clock, left to right.
+    fn status_items(&self) -> Vec<(Option<Ware>, String)> {
+        let hq = &self.world.buildings[self.world.hq as usize];
+        let mut items: Vec<_> = Ware::ALL.iter().map(|w| (Some(*w), format!("{} {}", w.name(), hq.stock[w.idx()]))).collect();
+        let secs = self.world.tick / TICKS_PER_SECOND as u64;
+        let speed = if self.paused { "paused".to_string() } else { format!("x{}", self.speed) };
+        items.push((None, format!("{:02}:{:02}  {}", secs / 60, secs % 60, speed)));
+        items
+    }
+
+    /// Width of the top bar's contents at HUD scale `s`.
+    fn top_bar_width(&self, s: f32) -> f32 {
+        let buttons = buttons(s).last().map_or(0.0, |(r, _, _)| r.right());
+        let status: f32 = self.status_items().iter().map(|(_, t)| text_width(t, 18.0 * s) + 26.0 * s).sum();
+        buttons + status + 24.0 * s
+    }
+
+    /// The requested scale, reduced so the top bar still fits the window (but never below 1x
+    /// just for fitting, nor above what was requested).
+    fn fit_ui_scale(&self, requested: f32) -> f32 {
+        let fit = screen_width() / self.top_bar_width(1.0);
+        requested.min(fit.max(1.0))
+    }
+
     fn draw_ui(&self) {
         let (sw, sh) = (screen_width(), screen_height());
+        let s = self.view.ui;
+        let (top, bottom) = (TOP_BAR * s, BOTTOM_BAR * s);
         let panel = Color::new(0.08, 0.07, 0.06, 0.88);
         let text = Color::from_rgba(240, 230, 210, 255);
-        draw_rectangle(0.0, 0.0, sw, TOP_BAR, panel);
-        draw_rectangle(0.0, sh - BOTTOM_BAR, sw, BOTTOM_BAR, panel);
+        let dim = Color::from_rgba(180, 170, 150, 255);
+        draw_rectangle(0.0, 0.0, sw, top, panel);
+        draw_rectangle(0.0, sh - bottom, sw, bottom, panel);
 
         let mouse: Vec2 = mouse_position().into();
-        for (r, label, a) in buttons() {
+        let fs = 18.0 * s;
+        for (r, label, a) in buttons(s) {
             let active = match a {
                 Action::Tool(t) => t == self.tool,
                 Action::Pause => self.paused,
@@ -595,31 +674,28 @@ impl Game {
                 Color::from_rgba(60, 54, 46, 255)
             };
             draw_rectangle(r.x, r.y, r.w, r.h, bg);
-            draw_rectangle_lines(r.x, r.y, r.w, r.h, 1.0, Color::from_rgba(120, 105, 80, 255));
-            let d = measure_text(&label, None, 18, 1.0);
-            draw_text(&label, r.x + (r.w - d.width) / 2.0, r.y + 19.0, 18.0, text);
+            draw_rectangle_lines(r.x, r.y, r.w, r.h, s.max(1.0), Color::from_rgba(120, 105, 80, 255));
+            draw_text_px(&label, r.x + (r.w - text_width(&label, fs)) / 2.0, r.y + 19.0 * s, fs, text);
         }
 
-        // Stock (right side)
-        let hq = &self.world.buildings[self.world.hq as usize];
-        let mut x = sw - 10.0;
-        let secs = self.world.tick / TICKS_PER_SECOND as u64;
-        let speed = if self.paused { "paused".to_string() } else { format!("x{}", self.speed) };
-        let status = format!("{:02}:{:02}  {}", secs / 60, secs % 60, speed);
-        x -= measure_text(&status, None, 18, 1.0).width;
-        draw_text(&status, x, 27.0, 18.0, text);
-        x -= 18.0;
-        for ware in Ware::ALL.iter().rev() {
-            let s = format!("{} {}", ware.name(), hq.stock[ware.idx()]);
-            x -= measure_text(&s, None, 18, 1.0).width;
-            draw_text(&s, x, 27.0, 18.0, text);
-            draw_ware(vec2(x - 9.0, 22.0), 2.0, *ware);
-            x -= 26.0;
+        // Stock and clock (right side)
+        let mut x = sw - 10.0 * s;
+        for (i, (ware, label)) in self.status_items().iter().enumerate().rev() {
+            x -= text_width(label, fs);
+            draw_text_px(label, x, 27.0 * s, fs, text);
+            match ware {
+                Some(w) => {
+                    draw_ware(vec2(x - 9.0 * s, 22.0 * s), 2.0 * s, *w);
+                    x -= 26.0 * s;
+                }
+                None if i > 0 => x -= 18.0 * s,
+                None => {}
+            }
         }
 
-        // Bottom: help or message
+        // Bottom: help or message, stats on the right if there is room
         let help = match (self.tool, self.road_start) {
-            (Tool::Inspect, _) => "Hover to inspect | 1-6 tools | WASD / right-drag scroll | wheel zoom | Space pause | +/- speed".to_string(),
+            (Tool::Inspect, _) => "Hover to inspect | 1-6 tools | WASD / right-drag scroll | wheel zoom | Space pause | +/- speed | Ctrl +/- UI size".to_string(),
             (Tool::Flag, _) => "Click to place a flag. Flags on roads split them and add a carrier. Esc/right-click: cancel".to_string(),
             (Tool::Road, None) => "Click a flag to start a road".to_string(),
             (Tool::Road, Some(_)) => "Click a flag (connects) or free spot (new flag, keep drawing). Esc/right-click: stop".to_string(),
@@ -632,7 +708,8 @@ impl Game {
             Some((m, until)) if get_time() < *until => m.clone(),
             _ => help,
         };
-        draw_text(&line, 10.0, sh - 9.0, 18.0, text);
+        let baseline = sh - bottom + 21.0 * s;
+        draw_text_px(&line, 10.0 * s, baseline, fs, text);
         let stats = format!(
             "carriers {}  goods {}  made: {} logs, {} planks, {} stones",
             self.world.carriers.len(),
@@ -641,18 +718,22 @@ impl Game {
             self.world.produced[1],
             self.world.produced[2]
         );
-        let d = measure_text(&stats, None, 16, 1.0);
-        draw_text(&stats, sw - d.width - 10.0, sh - 10.0, 16.0, Color::from_rgba(180, 170, 150, 255));
+        let stats_w = text_width(&stats, 16.0 * s);
+        if text_width(&line, fs) + stats_w + 40.0 * s < sw {
+            draw_text_px(&stats, sw - stats_w - 10.0 * s, baseline - 1.0 * s, 16.0 * s, dim);
+        }
 
         // Inspector
         if let Some(info) = self.hover.and_then(|h| self.describe(h)) {
+            let fs = 17.0 * s;
+            let lh = 20.0 * s;
             let lines: Vec<&str> = info.lines().collect();
-            let w = lines.iter().map(|l| measure_text(l, None, 17, 1.0).width).fold(0.0, f32::max) + 20.0;
-            let h = lines.len() as f32 * 20.0 + 12.0;
-            let (x, y) = (10.0, sh - BOTTOM_BAR - h - 10.0);
+            let w = lines.iter().map(|l| text_width(l, fs)).fold(0.0, f32::max) + 20.0 * s;
+            let h = lines.len() as f32 * lh + 12.0 * s;
+            let (x, y) = (10.0 * s, sh - bottom - h - 10.0 * s);
             draw_rectangle(x, y, w, h, panel);
             for (i, l) in lines.iter().enumerate() {
-                draw_text(l, x + 10.0, y + 22.0 + i as f32 * 20.0, 17.0, text);
+                draw_text_px(l, x + 10.0 * s, y + 22.0 * s + i as f32 * lh, fs, text);
             }
         }
     }
@@ -707,7 +788,7 @@ impl Game {
     }
 }
 
-fn buttons() -> Vec<(Rect, String, Action)> {
+fn buttons(s: f32) -> Vec<(Rect, String, Action)> {
     let items = [
         ("1 Flag", Action::Tool(Tool::Flag)),
         ("2 Road", Action::Tool(Tool::Road)),
@@ -720,17 +801,26 @@ fn buttons() -> Vec<(Rect, String, Action)> {
         ("Pause", Action::Pause),
         ("+", Action::Faster),
     ];
-    let mut x = 8.0;
+    let mut x = 8.0 * s;
     let mut out = Vec::new();
     for (i, (label, a)) in items.into_iter().enumerate() {
         if i == 6 || i == 7 {
-            x += 12.0;
+            x += 12.0 * s;
         }
-        let w = measure_text(label, None, 18, 1.0).width + 18.0;
-        out.push((Rect::new(x, 8.0, w.max(28.0), 28.0), label.to_string(), a));
-        x += w.max(28.0) + 5.0;
+        let w = (text_width(label, 18.0 * s) + 18.0 * s).max(28.0 * s);
+        out.push((Rect::new(x, 8.0 * s, w, 28.0 * s), label.to_string(), a));
+        x += w + 5.0 * s;
     }
     out
+}
+
+/// Text is rasterised at an integer pixel size; keep measuring and drawing consistent.
+fn text_width(t: &str, size: f32) -> f32 {
+    measure_text(t, None, size.round().max(1.0) as u16, 1.0).width
+}
+
+fn draw_text_px(t: &str, x: f32, y: f32, size: f32, c: Color) {
+    draw_text(t, x.round(), y.round(), size.round().max(1.0), c);
 }
 
 // ------------------------------------------------------------------ terrain
