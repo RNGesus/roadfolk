@@ -5,4 +5,5 @@ edition = "2021"
 
 [dependencies]
 sim = { path = "../sim" }
+vox = { path = "../vox" }
 macroquad = "0.4"

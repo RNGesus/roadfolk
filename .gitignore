@@ -1,1 +1,5 @@
 target/
+
+# Generated sprite candidates (tools/sprites)
+assets/buildings/gen/
+__pycache__/

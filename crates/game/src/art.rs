@@ -1,0 +1,312 @@
+//! Painted building sprites (assets/buildings/sprites, exported by tools/sprites/picker.py).
+//!
+//! Each sprite is an isometric painting lit from the upper left, like the rest of the scene. It is placed
+//! so the centre of its footprint sits on the building's node, scaled to a fixed width in world pixels
+//! per size class.
+//!
+//! The mill sprite is a tower without sails (the image model never got them right); the game draws
+//! turning sails on its hub, with the same geometry as tools/sprites/sails.py.
+
+use crate::SUN_SHADOW;
+use macroquad::miniquad::{FilterMode, MipmapFilterMode, TextureParams};
+use macroquad::prelude::*;
+use sim::{BuildingKind, Size};
+
+pub struct Sprite {
+    tex: Texture2D,
+    /// Width on screen per unit of zoom (world pixels).
+    world_w: f32,
+    /// Sail hub as a fraction of the sprite's size (mills only).
+    hub: Option<Vec2>,
+    /// Ground point that sits on the node, as a fraction of the sprite's size (baked voxel sprites
+    /// know it exactly); without it the footprint diamond is assumed to fill the sprite's width.
+    anchor: Option<Vec2>,
+}
+
+/// A mipmapped texture, so sprites stay smooth when zoomed out instead of shimmering. `crisp`
+/// magnifies with hard pixel edges (voxel art) instead of smoothing.
+pub fn mip_texture(width: u32, height: u32, rgba: &[u8], crisp: bool) -> Texture2D {
+    let ctx = unsafe { get_internal_gl() }.quad_context;
+    let id = ctx.new_texture_from_data_and_format(
+        rgba,
+        TextureParams {
+            width,
+            height,
+            min_filter: FilterMode::Linear,
+            mag_filter: if crisp { FilterMode::Nearest } else { FilterMode::Linear },
+            mipmap_filter: MipmapFilterMode::Linear,
+            allocate_mipmaps: true,
+            ..Default::default()
+        },
+    );
+    ctx.texture_generate_mipmaps(id);
+    Texture2D::from_miniquad_texture(id)
+}
+
+/// Where a sprite lands on screen: its top-left corner, size, and the ground line through the
+/// footprint centre (everything above it stands up and casts a shadow).
+#[derive(Clone, Copy)]
+pub struct Placement {
+    pub pos: Vec2,
+    pub size: Vec2,
+    pub ground: f32,
+}
+
+impl Sprite {
+    fn new(png: &[u8], world_w: f32) -> Sprite {
+        let img = Image::from_file_with_format(png, Some(ImageFormat::Png)).expect("building sprite is a valid PNG");
+        let tex = mip_texture(img.width as u32, img.height as u32, &img.bytes, false);
+        Sprite { tex, world_w, hub: None, anchor: None }
+    }
+
+    /// A baked voxel sprite (`rgba` of `width` × `height`), its ground point at `anchor` pixels.
+    pub fn from_rgba(width: usize, height: usize, rgba: &[u8], anchor: (f32, f32)) -> Sprite {
+        let tex = mip_texture(width as u32, height as u32, rgba, true);
+        let (w, h) = (width as f32, height as f32);
+        Sprite { tex, world_w: w / crate::voxart::PX_PER_WORLD, hub: None, anchor: Some(vec2(anchor.0 / w, anchor.1 / h)) }
+    }
+
+    /// The whole sprite fitted into `r` (keeping its aspect ratio, bottom-aligned), for menus.
+    pub fn draw_icon(&self, r: Rect, tint: Color) {
+        // A mill's sails reach well past its tower: leave room for them.
+        // (They rise ~17% above the tower and reach ~36% of its width left of it.)
+        let (room, shift) = if self.hub.is_some() { (0.85, 0.18) } else { (1.0, 0.0) };
+        let k = (r.w / self.tex.width()).min(r.h / self.tex.height()) * room;
+        let size = vec2(self.tex.width(), self.tex.height()) * k;
+        let pos = vec2(r.x + (r.w - size.x) / 2.0 + shift * size.x, r.y + r.h - size.y);
+        let params = DrawTextureParams { dest_size: Some(size), ..Default::default() };
+        draw_texture_ex(&self.tex, pos.x, pos.y, tint, params);
+        if let Some(sails) = self.sails(Placement { pos, size, ground: r.y + r.h }, 0.5) {
+            sails.draw();
+        }
+    }
+
+    /// `node` is the building's node on screen, `z` the world-to-screen factor.
+    pub fn place(&self, node: Vec2, z: f32) -> Placement {
+        let size = vec2(self.world_w * z, self.world_w * z * self.tex.height() / self.tex.width());
+        if let Some(a) = self.anchor {
+            return Placement { pos: node - a * size, size, ground: node.y };
+        }
+        // An isometric footprint as wide as the sprite is a diamond half as high; its centre is a
+        // quarter of the width above the sprite's bottom corner.
+        let ground = node.y + 2.0 * z;
+        let bottom = ground + size.x * 0.25;
+        Placement { pos: vec2(node.x - size.x / 2.0, bottom - size.y), size, ground }
+    }
+
+    pub fn draw(&self, at: Placement, tint: Color) {
+        let params = DrawTextureParams { dest_size: Some(at.size), ..Default::default() };
+        draw_texture_ex(&self.tex, at.pos.x, at.pos.y, tint, params);
+    }
+
+    /// Only the lowest `frac` of the sprite (a building rising out of its construction site).
+    pub fn draw_rising(&self, at: Placement, frac: f32) {
+        let f = frac.clamp(0.0, 1.0);
+        let (tw, th) = (self.tex.width(), self.tex.height());
+        let params = DrawTextureParams {
+            dest_size: Some(vec2(at.size.x, at.size.y * f)),
+            source: Some(Rect::new(0.0, th * (1.0 - f), tw, th * f)),
+            ..Default::default()
+        };
+        draw_texture_ex(&self.tex, at.pos.x, at.pos.y + at.size.y * (1.0 - f), WHITE, params);
+    }
+
+    /// Shadow silhouette for the shadow layer: the part above the ground line is sheared away from the
+    /// sun in proportion to its height, the part in front of it stays put.
+    pub fn draw_shadow(&self, at: Placement, frac: f32) {
+        let f = frac.clamp(0.0, 1.0);
+        let (x0, x1) = (at.pos.x, at.pos.x + at.size.x);
+        let bottom = at.pos.y + at.size.y;
+        let top = bottom - at.size.y * f;
+        let ground = at.ground.clamp(top, bottom);
+        let v = |y: f32| (y - at.pos.y) / at.size.y;
+        let lift = |y: f32| SUN_SHADOW * (ground - y).max(0.0);
+        let vert = |x: f32, y: f32, u: f32| {
+            let p = vec2(x, y) + lift(y);
+            Vertex::new(p.x, p.y, 0.0, u, v(y), WHITE)
+        };
+        let mesh = Mesh {
+            vertices: vec![vert(x0, top, 0.0), vert(x1, top, 1.0), vert(x0, ground, 0.0), vert(x1, ground, 1.0), vert(x0, bottom, 0.0), vert(x1, bottom, 1.0)],
+            indices: vec![0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4],
+            texture: Some(self.tex.clone()),
+        };
+        draw_mesh(&mesh);
+    }
+}
+
+// ------------------------------------------------------------------ mill sails
+
+const CANVAS: Color = Color::new(236.0 / 255.0, 224.0 / 255.0, 196.0 / 255.0, 0.93);
+const WOOD: Color = Color::new(122.0 / 255.0, 84.0 / 255.0, 52.0 / 255.0, 1.0);
+const OUTLINE: Color = Color::new(46.0 / 255.0, 32.0 / 255.0, 22.0 / 255.0, 1.0);
+
+/// Four sails turning in a vertical plane that faces the lower left. `angle` in radians.
+pub struct Sails {
+    hub: Vec2,
+    radius: f32,
+    angle: f32,
+}
+
+impl Sails {
+    /// Plane coordinates (a across, b up, in units of the radius) to screen.
+    fn pt(&self, a: f32, b: f32) -> Vec2 {
+        self.hub + vec2(a * 0.707, a * 0.354 - b * 0.866) * self.radius
+    }
+
+    /// Per blade: the wooden stock and the canvas lattice, as quads.
+    fn blades(&self) -> impl Iterator<Item = ([Vec2; 4], [Vec2; 4], f32, f32)> + '_ {
+        (0..4).map(move |i| {
+            let th = self.angle + i as f32 * std::f32::consts::FRAC_PI_2;
+            let (s, c) = th.sin_cos();
+            // r along the blade, t across it (on the trailing side).
+            let p = |r: f32, t: f32| self.pt(r * c - t * s, r * s + t * c);
+            let w = 0.035;
+            let (r0, width) = (0.22, 0.24);
+            let stock = [p(0.0, -w), p(1.0, -w), p(1.0, w), p(0.0, w)];
+            let canvas = [p(r0, w), p(1.0, w), p(1.0, width), p(r0, width)];
+            (stock, canvas, th, w)
+        })
+    }
+
+    pub fn draw(&self) {
+        let lw = (self.radius * 0.025).max(1.0);
+        let quad = |q: &[Vec2; 4], c: Color| {
+            draw_triangle(q[0], q[1], q[2], c);
+            draw_triangle(q[0], q[2], q[3], c);
+        };
+        let outline = |q: &[Vec2; 4]| {
+            for k in 0..4 {
+                let (a, b) = (q[k], q[(k + 1) % 4]);
+                draw_line(a.x, a.y, b.x, b.y, lw, OUTLINE);
+            }
+        };
+        for (_, canvas, th, w) in self.blades() {
+            quad(&canvas, CANVAS);
+            // Lattice bars across and along the canvas.
+            let (s, c) = th.sin_cos();
+            let p = |r: f32, t: f32| self.pt(r * c - t * s, r * s + t * c);
+            for j in 0..=6 {
+                let r = 0.22 + 0.78 * j as f32 / 6.0;
+                let (a, b) = (p(r, w), p(r, 0.24));
+                draw_line(a.x, a.y, b.x, b.y, lw * 0.8, WOOD);
+            }
+            for t in [0.08, 0.16] {
+                let (a, b) = (p(0.22, t), p(1.0, t));
+                draw_line(a.x, a.y, b.x, b.y, lw * 0.8, WOOD);
+            }
+            outline(&canvas);
+        }
+        for (stock, ..) in self.blades() {
+            quad(&stock, WOOD);
+            outline(&stock);
+        }
+        let hub: Vec<Vec2> = (0..16)
+            .map(|k| {
+                let a = k as f32 / 16.0 * std::f32::consts::TAU;
+                self.pt(a.cos() * 0.08, a.sin() * 0.08)
+            })
+            .collect();
+        for k in 0..16 {
+            draw_triangle(self.hub, hub[k], hub[(k + 1) % 16], WOOD);
+        }
+        for k in 0..16 {
+            let (a, b) = (hub[k], hub[(k + 1) % 16]);
+            draw_line(a.x, a.y, b.x, b.y, lw, OUTLINE);
+        }
+    }
+
+    /// Silhouette for the shadow layer, lifted off the ground line like the sprite's shadow.
+    pub fn draw_shadow(&self, ground: f32) {
+        let lift = |p: Vec2| p + SUN_SHADOW * (ground - p.y).max(0.0);
+        for (stock, canvas, ..) in self.blades() {
+            for q in [stock, canvas] {
+                let q = q.map(lift);
+                draw_triangle(q[0], q[1], q[2], WHITE);
+                draw_triangle(q[0], q[2], q[3], WHITE);
+            }
+        }
+    }
+}
+
+impl Sprite {
+    /// Sails for a mill sprite placed at `at`, turned to `angle`.
+    pub fn sails(&self, at: Placement, angle: f32) -> Option<Sails> {
+        let hub = self.hub?;
+        Some(Sails { hub: at.pos + hub * at.size, radius: at.size.y * 0.45, angle })
+    }
+}
+
+pub struct Art {
+    sprites: Vec<(BuildingKind, Sprite)>,
+    /// Scripted voxel versions of some buildings (see `voxart`).
+    voxel: Vec<(BuildingKind, Sprite)>,
+    /// Draw the voxel versions where there are any.
+    pub voxels: bool,
+}
+
+/// Footprint widths in world pixels (node spacing is 32).
+fn world_width(size: Size) -> f32 {
+    match size {
+        Size::Small => 46.0,
+        Size::Medium => 54.0,
+        Size::Large => 76.0,
+        Size::Mine => 56.0,
+    }
+}
+
+macro_rules! sprite {
+    ($file:literal) => {
+        include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/buildings/sprites/", $file, ".png"))
+    };
+}
+
+impl Art {
+    pub fn load() -> Art {
+        use BuildingKind::*;
+        let png = |kind: BuildingKind| -> &'static [u8] {
+            match kind {
+                Headquarters => sprite!("headquarters"),
+                Storehouse => sprite!("storehouse"),
+                Woodcutter => sprite!("woodcutter"),
+                Forester => sprite!("forester"),
+                Quarry => sprite!("quarry"),
+                Sawmill => sprite!("sawmill"),
+                Fisher => sprite!("fisher"),
+                Hunter => sprite!("hunter"),
+                Well => sprite!("well"),
+                Farm => sprite!("farm"),
+                Mill => sprite!("mill"),
+                Bakery => sprite!("bakery"),
+                PigFarm => sprite!("pig_farm"),
+                Slaughterhouse => sprite!("slaughterhouse"),
+                Brewery => sprite!("brewery"),
+                DonkeyBreeder => sprite!("donkey_breeder"),
+                CoalMine => sprite!("coal_mine"),
+                IronMine => sprite!("iron_mine"),
+                GoldMine => sprite!("gold_mine"),
+                GraniteMine => sprite!("granite_mine"),
+                IronSmelter => sprite!("iron_smelter"),
+                Toolmaker => sprite!("metalworks"),
+                Armory => sprite!("armory"),
+                Mint => sprite!("mint"),
+            }
+        };
+        let sprites = BuildingKind::ALL
+            .into_iter()
+            .map(|k| {
+                let mut s = Sprite::new(png(k), world_width(k.size()));
+                if k == Mill {
+                    // assets/buildings/buildings.toml: hub of mill_11 at (96, 210) in its 394x737 cut-out.
+                    s.hub = Some(vec2(96.0 / 394.0, 210.0 / 737.0));
+                }
+                (k, s)
+            })
+            .collect();
+        Art { sprites, voxel: crate::voxart::building_sprites(), voxels: false }
+    }
+
+    pub fn get(&self, kind: BuildingKind) -> &Sprite {
+        let voxel = self.voxel.iter().find(|(k, _)| self.voxels && *k == kind);
+        &voxel.or_else(|| self.sprites.iter().find(|(k, _)| *k == kind)).expect("every kind has a sprite").1
+    }
+}

@@ -17,12 +17,37 @@ pub enum Object {
     None,
     Tree { age: u32 },
     Rock { amount: u8 },
+    /// A grain field, ripe at `GRAIN_RIPE`.
+    Field { age: u32 },
     Flag(u32),
     Building(u32),
 }
 
 /// Ticks until a sapling can be cut.
 pub const TREE_MATURE: u32 = 1600;
+/// Ticks until a sown field can be harvested.
+pub const GRAIN_RIPE: u32 = 1000;
+
+/// What can be taken out of a node: fish in water, ore and granite in mountains.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub enum Deposit {
+    None,
+    Fish,
+    Coal,
+    Iron,
+    Gold,
+    Granite,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Resource {
+    pub kind: Deposit,
+    pub amount: u8,
+}
+
+impl Resource {
+    pub const NONE: Resource = Resource { kind: Deposit::None, amount: 0 };
+}
 
 // Direction indices.
 pub const E: usize = 0;
@@ -40,6 +65,7 @@ pub struct Map {
     pub object: Vec<Object>,
     /// Road id occupying the node (interior road nodes only; flags are not marked).
     pub road: Vec<Option<u32>>,
+    pub resource: Vec<Resource>,
 }
 
 impl Map {
@@ -107,6 +133,8 @@ impl Map {
         let mut rng = Rng::new(seed);
         let elev = noise_field(&mut rng, w, h, &[(14, 1.0), (6, 0.45), (3, 0.15)]);
         let forest = noise_field(&mut rng, w, h, &[(9, 1.0), (4, 0.35)]);
+        let ore_a = noise_field(&mut rng, w, h, &[(5, 1.0), (2, 0.3)]);
+        let ore_b = noise_field(&mut rng, w, h, &[(4, 1.0), (2, 0.3)]);
         let n = (w * h) as usize;
         let mut map = Map {
             w,
@@ -115,16 +143,30 @@ impl Map {
             terrain: vec![Terrain::Grass; n],
             object: vec![Object::None; n],
             road: vec![None; n],
+            resource: vec![Resource::NONE; n],
         };
         let center = map.node(w / 2, h / 2);
+        // Every start gets a mountain with all four deposits and a fishing lake within reach.
+        let ring = |map: &Map, r: u32| (0..n as NodeId).filter(|&i| map.dist(i, center) == r).collect::<Vec<_>>();
+        let hills = ring(&map, 12);
+        let hill = hills[rng.range(hills.len() as u32) as usize];
+        let shores: Vec<NodeId> = ring(&map, 10).into_iter().filter(|&i| map.dist(i, hill) >= 16).collect();
+        let lake = shores[rng.range(shores.len() as u32) as usize];
 
         for i in 0..n {
             let d = map.dist(i as NodeId, center) as f32;
             let mut e = elev[i];
             // Blend the start area into pleasant, flat grassland.
-            if d < 9.0 {
-                let t = 1.0 - d / 9.0;
-                e = e * (1.0 - t) + 0.5 * t;
+            // Flat out to distance 5, fading into the natural terrain by distance 11.
+            let t = ((11.0 - d) / 6.0).clamp(0.0, 1.0);
+            e = e * (1.0 - t) + 0.5 * t;
+            let dh = map.dist(i as NodeId, hill) as f32;
+            if dh <= 5.0 {
+                e = e.max(0.77 - 0.009 * dh); // stays below the snow line (height 17)
+            }
+            let dl = map.dist(i as NodeId, lake) as f32;
+            if dl <= 3.0 {
+                e = e.min(0.16 + 0.06 * dl);
             }
             let (terrain, height) = if e < 0.30 {
                 (Terrain::Water, 2)
@@ -135,6 +177,30 @@ impl Map {
             };
             map.terrain[i] = terrain;
             map.height[i] = height;
+            map.resource[i] = match terrain {
+                Terrain::Water => Resource { kind: Deposit::Fish, amount: 4 + rng.range(5) as u8 },
+                Terrain::Mountain => {
+                    let (a, b) = (ore_a[i], ore_b[i]);
+                    let kind = if dh <= 3.0 {
+                        // The start mountain: one quarter per deposit.
+                        let ((x, y), (hx, hy)) = (map.xy(i as NodeId), map.xy(hill));
+                        match (y <= hy, x < hx) {
+                            (true, true) => Deposit::Coal,
+                            (true, false) => Deposit::Iron,
+                            (false, true) => Deposit::Granite,
+                            (false, false) => Deposit::Gold,
+                        }
+                    } else if a > 0.55 {
+                        if b > 0.5 { Deposit::Coal } else { Deposit::Iron }
+                    } else if b > 0.7 {
+                        Deposit::Gold
+                    } else {
+                        Deposit::Granite
+                    };
+                    Resource { kind, amount: 6 + rng.range(6) as u8 }
+                }
+                Terrain::Grass => Resource::NONE,
+            };
 
             if d < 4.0 {
                 continue;
@@ -143,6 +209,8 @@ impl Map {
                 Terrain::Grass => {
                     let f = forest[i];
                     let p = if f > 0.6 { 55 } else if f > 0.5 { 14 } else { 2 };
+                    // Keep the land around the headquarters open enough to build on.
+                    let p = if d < 7.0 { p.min(14) } else { p };
                     if rng.chance(p) {
                         let age = if rng.chance(85) { TREE_MATURE } else { rng.range(TREE_MATURE) };
                         Object::Tree { age }
@@ -152,7 +220,7 @@ impl Map {
                         Object::None
                     }
                 }
-                Terrain::Mountain if rng.chance(30) => Object::Rock { amount: 4 + rng.range(4) as u8 },
+                Terrain::Mountain if dh > 3.0 && rng.chance(25) => Object::Rock { amount: 4 + rng.range(4) as u8 },
                 _ => Object::None,
             };
         }

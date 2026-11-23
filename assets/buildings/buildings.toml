@@ -1,0 +1,256 @@
+# Building sprite manifest for tools/sprites/gen_buildings.py.
+#
+# The roster covers every building role from the classic road-economy settler games (both the first and
+# second generation), merged where they share a function (e.g. toolmaker/metalworks). Names and
+# descriptions are our own; the art is generated from the shared style below.
+#
+# `size` drives the footprint hint in the prompt and later the in-game footprint:
+#   small | medium | large | mine
+# `status` = "in-game" for kinds the sim already has, "planned" otherwise.
+# `subject` can be a list of alternative concepts to explore; variants cycle through them.
+# `reference = false` generates from the prompt alone, for buildings the reference cottage would dominate.
+
+[style]
+# Image the generator passes as visual reference so every building shares one look.
+reference = "reference.png"
+# {subject} and {size} are filled in per building.
+prompt = """
+Isometric game sprite of {subject}. {size}
+Take ONLY the art style, rendering, outline weight, colour palette, camera angle and lighting from the
+reference image; the building itself must look completely different from the reference cottage, with its
+own shape and proportions as described. A classic 2D city-builder strategy game, hand-painted stylised look
+with clean dark outlines and warm natural colours, medieval European village. Isometric view at about 30
+degrees elevation, the whole building visible and centred with a little empty space around it.
+Sunlight comes from the upper left: walls and roof slopes facing left are brightly lit, faces turned to the
+right are in soft shade. No cast shadow, no ground plane, no grass, no base tile, no people, no text.
+Isolated on a plain flat pale grey background.
+"""
+
+[sizes]
+small = "A small one-storey building with a compact footprint."
+medium = "A medium-sized building, one and a half to two storeys, noticeably bigger than a cottage."
+large = "A large, imposing building complex with a wide footprint."
+mine = "A mine entrance cut into a small rocky hill, with a sturdy timber-framed portal and a little shed."
+
+# --------------------------------------------------------------------------- raw materials (small)
+
+[[building]]
+id = "woodcutter"
+name = "Woodcutter"
+size = "small"
+status = "in-game"
+subject = "a woodcutter's camp: a small low log cabin built from round horizontal logs with a shallow lean-to roof, much smaller than a cottage, beside it a big tree-stump chopping block with an axe stuck in it, a sawhorse and a tall stack of split firewood"
+
+[[building]]
+id = "forester"
+name = "Forester"
+size = "small"
+status = "in-game"
+subject = "a cosy forester's lodge with a green roof, a fenced bed of young saplings and a watering can by the door"
+
+[[building]]
+id = "quarry"
+name = "Quarry"
+size = "small"
+status = "in-game"
+subject = "an open-air stone quarry, not a house: a rough grey rock outcrop with stepped cuts, dressed granite blocks stacked in front, a wooden tripod hoist with a rope and a tiny tool shed with a slate roof"
+
+[[building]]
+id = "fisher"
+name = "Fisher"
+size = "small"
+subject = "a fisherman's hut on short wooden stilts at the end of a plank jetty, with a thatched reed roof, fishing nets drying on poles, baskets of fish and a rowing boat moored at the jetty"
+
+[[building]]
+id = "hunter"
+name = "Hunter"
+size = "small"
+subject = "a low hunter's lodge built of dark round logs with a mossy turf roof, deer antlers over the door, animal hides stretched on a wooden frame and a bow and quiver leaning by the door"
+
+[[building]]
+id = "well"
+name = "Well"
+size = "small"
+subject = "a free-standing round stone village well and nothing else, no house: a waist-high circular stone wall, two wooden posts carrying a tiny pitched shingle roof, a winch with rope and a wooden bucket; much smaller than a cottage"
+
+# --------------------------------------------------------------------------- processing (medium)
+
+[[building]]
+id = "sawmill"
+name = "Sawmill"
+size = "medium"
+status = "in-game"
+subject = [
+  "a sawmill work shed that is not a house: an open-fronted timber shed with a low lean-to roof on posts, inside a big circular saw blade on a heavy wooden saw bench clearly visible cutting a log, driven by a large wooden flywheel and belt; piles of round logs on one side and stacked fresh planks on the other",
+  "a sawmill yard: a big circular saw blade on a long wooden log carriage in the open under a small gabled canopy on four posts, a little tool shed behind it, piles of round logs, stacked planks and sawdust",
+]
+
+[[building]]
+id = "mill"
+name = "Mill"
+size = "medium"
+# Sail hub per variant, in cut-out pixels; the game draws turning sails there (tools/sprites/sails.py).
+hubs = { "0" = [25, 160], "6" = [116, 171], "7" = [45, 177], "8" = [60, 190], "9" = [85, 180], "10" = [80, 160], "11" = [96, 210] }
+subject = "the body of a tower windmill WITHOUT any sails, blades or arms: a round tapering whitewashed stone tower with a small door and two little windows, a boat-shaped wooden cap on top turned towards the lower left, and on that side of the cap a short wooden axle stub ending in a round hub with nothing attached; flour sacks at the door. The game draws the turning sails separately"
+
+[[building]]
+id = "bakery"
+name = "Bakery"
+size = "medium"
+subject = "a bakery: a small whitewashed bakehouse with a red tiled roof and a large domed clay bread oven built onto its front with a little smoking flue, a wooden bread paddle leaning on it and baskets of round loaves"
+
+[[building]]
+id = "slaughterhouse"
+name = "Slaughterhouse"
+size = "medium"
+subject = "a slaughterhouse: a squat stone building with a heavy dark slate roof and a large arched open doorway, a wooden livestock pen with a pig attached at the side, a butcher's chopping block with a cleaver and a rack of hanging sausages under a small awning"
+
+[[building]]
+id = "brewery"
+name = "Brewery"
+size = "medium"
+subject = "a brewery: a broad two-storey building of stone and dark timber with a big copper brewing kettle under its own small cone roof poking out of the side, hop vines climbing a trellis, and a pyramid of large oak barrels stacked outside"
+
+[[building]]
+id = "pig_farm"
+name = "Pig farm"
+size = "medium"
+subject = "a pig farm: a farmhouse with an attached fenced muddy pigsty containing two pink pigs and a feeding trough"
+
+[[building]]
+id = "donkey_breeder"
+name = "Donkey breeder"
+size = "medium"
+subject = [
+  "a donkey breeder's farmstead: a stone-and-timber stable with a thatched roof, a round fenced paddock with three grey donkeys, a water trough and a haystack",
+  "a stud farm: a long red wooden barn with a hay loft door and a hoist beam, a small fenced corral in front with a grey donkey and a foal, a cart wheel and saddles on the fence",
+]
+
+[[building]]
+id = "iron_smelter"
+name = "Iron smelter"
+size = "medium"
+subject = "an iron smelter that is not a house: a massive squat round stone blast furnace tapering upward to an open top with orange glow and sparks, a glowing furnace mouth at its base, a big leather bellows worked by a wooden lever frame under a small open lean-to, heaps of dark iron ore and black charcoal and a stack of iron ingots"
+
+[[building]]
+id = "metalworks"
+name = "Toolmaker"
+size = "medium"
+subject = "a toolmaker's workshop that is not a cottage: a long low stone workshop with a shallow lean-to roof, one side open showing a big wooden flywheel driving a heavy trip hammer, a workbench with a vice outside and a rack of finished tools - saws, scythes, hammers, shovels and pickaxes"
+
+[[building]]
+id = "armory"
+name = "Armory"
+size = "medium"
+reference = false
+subject = "a squat fortified stone armoury with a flat crenellated roof, a heavy iron-reinforced door, painted shields on the facade, a rack of spears and a suit of armour on a stand outside"
+
+[[building]]
+id = "mint"
+name = "Mint"
+size = "medium"
+subject = "a mint: a sturdy small stone building with a dark slate roof and iron-barred windows, a big iron coin press with a screw and turning bar under an open canopy at the side, a chest of gold coins and stacked gold bars"
+
+[[building]]
+id = "storehouse"
+name = "Storehouse"
+size = "medium"
+reference = false
+subject = "a long wide warehouse barn, twice as long as a cottage, with a low red clay-tiled roof, big double doors and a loading platform with crates, sacks and barrels"
+
+[[building]]
+id = "shipyard"
+name = "Shipyard"
+size = "medium"
+subject = "a shipyard on a riverbank: a sloping wooden slipway running down into a strip of water, a half-finished boat hull on it with exposed ribs, a wooden crane and a small timber workshop shed with stacked planks"
+
+# --------------------------------------------------------------------------- large
+
+[[building]]
+id = "farm"
+name = "Farm"
+size = "large"
+subject = "a farmstead: a farmhouse and a big wooden barn with a small field of golden wheat sheaves and a hay cart"
+
+[[building]]
+id = "headquarters"
+name = "Headquarters"
+size = "large"
+status = "in-game"
+subject = "the settlement's headquarters: a grand stone keep with a red roof, a smaller wing, banners and a flag on the tallest tower"
+
+[[building]]
+id = "harbor"
+name = "Harbor"
+size = "large"
+subject = [
+  "a harbour: a tall timber-and-stone warehouse with a hoist beam and pulley in the gable, built on a stone quay over blue water, a wooden pier with a moored single-masted cog ship",
+  "a harbour: a round stone harbour tower with a beacon fire on top beside a long low stone warehouse, a stone quay along a strip of blue water with mooring bollards, crates and a small rowing boat",
+]
+
+# --------------------------------------------------------------------------- military
+
+[[building]]
+id = "guard_hut"
+name = "Guard hut"
+size = "small"
+subject = "a tiny square stone blockhouse inside a ring of pointed wooden palisade stakes, with a small wooden watch platform and pointed roof on top and a red flag"
+
+[[building]]
+id = "guardhouse"
+name = "Guardhouse"
+size = "small"
+subject = "a two-storey stone guardhouse with crenellated battlements and a banner"
+
+[[building]]
+id = "lookout_tower"
+name = "Lookout tower"
+size = "small"
+subject = "a tall slender wooden lookout tower on stilts with a ladder and a small roofed platform at the top"
+
+[[building]]
+id = "watchtower"
+name = "Watchtower"
+size = "medium"
+subject = "a round stone watchtower with a pointed conical roof, arrow slits and a banner on top"
+
+[[building]]
+id = "fortress"
+name = "Fortress"
+size = "large"
+subject = "a castle: a massive square stone keep with a tall central tower, four round corner towers with conical red roofs, crenellated curtain walls joining them and a gatehouse with a portcullis, banners flying; a compact, solid castle silhouette"
+
+[[building]]
+id = "catapult"
+name = "Catapult"
+size = "large"
+subject = [
+  "a catapult battery: a square raised stone platform with battlements on which a large wooden trebuchet with a long throwing arm and a counterweight box stands, a pile of round boulders at the foot",
+  "a siege workshop: a timber-and-stone building with a wide open front, and in front of it a large wooden catapult with a spoon throwing arm on wheels, a pile of round boulders beside it",
+]
+
+# --------------------------------------------------------------------------- mines
+
+[[building]]
+id = "coal_mine"
+name = "Coal mine"
+size = "mine"
+subject = "a coal mine with a mine cart full of black coal on rails coming out of the entrance"
+
+[[building]]
+id = "iron_mine"
+name = "Iron mine"
+size = "mine"
+subject = "an iron mine with a mine cart full of rust-red iron ore on rails coming out of the entrance"
+
+[[building]]
+id = "gold_mine"
+name = "Gold mine"
+size = "mine"
+subject = "a gold mine with a mine cart of rock glittering with gold nuggets on rails coming out of the entrance"
+
+[[building]]
+id = "granite_mine"
+name = "Granite mine"
+size = "mine"
+subject = "a granite mine with a mine cart of grey granite blocks on rails coming out of the entrance"
