@@ -1,0 +1,650 @@
+//! Every catalog model again as shapes ([`crate::shape`]), for the smooth and fine styles: the same
+//! layout as its voxel version in [`crate::catalog`], in the same units, so the two read as the same
+//! building. Coordinates are those of the catalog model before its yard margin; paths (as in the
+//! catalog) are in the grown footprint.
+
+use crate::kit::{Side, Wall};
+use crate::shape::Scene;
+use crate::{hash, Mat::*};
+
+/// Every building by its name, as [`crate::catalog::buildings`].
+pub fn buildings() -> Vec<(&'static str, Scene)> {
+    vec![
+        ("headquarters", headquarters()),
+        ("storehouse", storehouse()),
+        ("woodcutter", woodcutter()),
+        ("forester", forester()),
+        ("quarry", quarry()),
+        ("sawmill", sawmill()),
+        ("fisher", fisher()),
+        ("hunter", hunter()),
+        ("well", well()),
+        ("farm", farm()),
+        ("mill", mill()),
+        ("bakery", bakery()),
+        ("pig_farm", pig_farm()),
+        ("slaughterhouse", slaughterhouse()),
+        ("brewery", brewery()),
+        ("donkey_breeder", donkey_breeder()),
+        ("coal_mine", coal_mine()),
+        ("iron_mine", iron_mine()),
+        ("gold_mine", gold_mine()),
+        ("granite_mine", granite_mine()),
+        ("iron_smelter", iron_smelter()),
+        ("toolmaker", toolmaker()),
+        ("armory", armory()),
+        ("mint", mint()),
+    ]
+}
+
+/// Every model by name, like [`crate::catalog::all`].
+pub fn all() -> Vec<(String, Scene)> {
+    let mut v: Vec<(String, Scene)> = buildings().into_iter().map(|(n, s)| (n.to_owned(), s)).collect();
+    for s in 0..3 {
+        v.push((format!("tree {s}"), leafy_tree(s)));
+    }
+    for s in 0..2 {
+        v.push((format!("pine {s}"), pine_tree(s)));
+    }
+    for f in 0..4 {
+        v.push((format!("walk {f}"), person(f)));
+    }
+    v
+}
+
+/// A building scene on a `w` × `d` footprint grown by `margin`, standing in a yard.
+fn site(w: i32, d: i32, h: i32, margin: i32) -> Scene {
+    Scene::new(w, d, h, margin).with_yard()
+}
+
+pub fn woodcutter() -> Scene {
+    let mut s = site(16, 16, 16, 2);
+    let (a, b) = ((2, 2), (11, 10));
+    s.rounded(Stone, [0.85, 0.85, 0.0], [12.15, 11.15, 1.0], 0.1);
+    s.cube(Plank, [2.0, 2.0, 1.0], [11.0, 10.0, 7.0]);
+    s.corner_posts(a, b, 1.0, 7.0);
+    s.door(Side::PosX, 10, 5, 1, 2, 4);
+    s.window(Side::PosY, 9, 5, 3, 2, 2);
+    s.gable_roof(a, b, 7.0, true, 1.0, Shingle, Plank);
+    s.chimney(4, 3, 1, 13);
+    s.log_pile((3, 12, 0), 7, true, 3);
+    s.chopping_block((13, 11));
+    s.path((13, 6), 3, true);
+    s
+}
+
+pub fn sawmill() -> Scene {
+    let mut s = site(18, 18, 18, 2);
+    s.cottage((1, 1), (9, 8), 5, Wall::Battens, Shingle, false);
+    s.window(Side::PosX, 8, 3, 3, 2, 2);
+    s.door(Side::PosY, 7, 3, 1, 2, 4);
+    s.log_pile((11, 1, 0), 6, true, 3);
+    // The saw bench: legs, a top, a log feeding into the big blade.
+    for (x, y) in [(4.5, 11.4), (4.5, 13.6), (15.5, 11.4), (15.5, 13.6)] {
+        s.cyl(Beam, 2, (x, y), 0.25, 0.0, 1.5);
+    }
+    s.cube(Beam, [4.0, 11.0, 1.4], [16.0, 14.0, 1.95]);
+    s.log((4.0, 12.0, 1.5), 6.0, true);
+    s.cube(Beam, [10.1, 10.1, 0.0], [10.9, 10.9, 4.2]);
+    s.cyl(Dark, 1, (10.5, 4.0), 0.25, 10.5, 12.5).tone(0);
+    s.saw_blade(10.5, 12, 4.0, 3.9);
+    s.plank_stack((12, 15, 0), (5, 2), 2);
+    for (x, y) in [(9.0, 15.5), (10.3, 16.0), (8.4, 16.2)] {
+        s.ellipsoid(LogEnd, [x, y, 0.0], [0.9, 0.7, 0.3]).tone(2);
+    }
+    s.path((4, 11), 3, false);
+    s
+}
+
+pub fn headquarters() -> Scene {
+    let mut s = site(24, 24, 30, 3);
+    s.cube(Dirt, [2.0, 2.0, 0.0], [22.0, 22.0, 0.3]);
+    s.ring_walls(Stone, (2.0, 2.0), (22.0, 22.0), 0.0, 7.0, 2.0);
+    s.cube(Stone, [1.85, 1.85, 6.6], [22.15, 22.15, 7.0]).tone(3);
+    s.battlements((2.0, 2.0), (22.0, 22.0), 7.0, 1.0, Stone);
+    s.door(Side::PosX, 21, 10, 0, 4, 5);
+    // The keep: stone below, a half-timbered upper floor, a red roof and the banner.
+    let (a, b) = ((7, 7), (17, 17));
+    s.cube(Stone, [7.0, 7.0, 0.0], [17.0, 17.0, 12.0]);
+    s.cube(Stone, [6.85, 6.85, 11.5], [17.15, 17.15, 12.0]).tone(3);
+    s.half_timber(a, b, 12.0, 18.0);
+    for (at, z) in [(9, 7), (13, 7), (9, 13), (13, 13)] {
+        s.window(Side::PosX, 16, at, z + 1, 2, 2);
+        s.window(Side::PosY, 16, at, z + 1, 2, 2);
+    }
+    s.gable_roof(a, b, 18.0, true, 1.0, Tile, Plaster);
+    s.chimney(9, 9, 18, 24);
+    s.banner((12, 12, 24), 4, (3, 2));
+    for (cx, cy) in [(3.5, 3.5), (3.5, 20.5), (20.5, 3.5), (20.5, 20.5)] {
+        s.tower(Stone, (cx, cy), 3.0, 0.0, 11.0);
+        s.tower(Beam, (cx, cy), 3.4, 11.0, 12.0);
+        s.cone_roof((cx, cy), 3.4, 12.0, Tile);
+    }
+    // Arrow slits in the front tower.
+    s.cube(Dark, [23.35, 20.25, 5.6], [23.75, 20.75, 7.8]).tone(0);
+    s.cube(Dark, [20.25, 23.35, 5.6], [20.75, 23.75, 7.8]).tone(0);
+    s.path((25, 13), 4, true);
+    s
+}
+
+pub fn storehouse() -> Scene {
+    let mut s = site(18, 18, 16, 2);
+    s.cottage((1, 3), (17, 11), 5, Wall::Timber, Tile, true);
+    s.door(Side::PosY, 10, 4, 1, 3, 4);
+    s.door(Side::PosY, 10, 11, 1, 3, 4);
+    s.window(Side::PosX, 16, 6, 3, 2, 2);
+    s.crate_box((1, 12, 0), 2);
+    s.crate_box((3, 13, 0), 1);
+    s.crate_box((1, 14, 0), 1);
+    for (x, y) in [(15, 12), (16, 13), (15, 14)] {
+        s.barrel((x, y, 0));
+    }
+    s.sack((9, 12, 0));
+    s.sack((9, 13, 0));
+    s.path((6, 13), 3, false);
+    s
+}
+
+/// A sapling for the forester's nursery, `h` units tall.
+fn sapling(s: &mut Scene, x: i32, y: i32, h: i32) {
+    let (x, y, h) = (x as f32 + 0.5, y as f32 + 0.5, h as f32);
+    s.rod(Bark, [x, y, 0.0], [x, y, h * 0.55], 0.12);
+    s.ellipsoid(Leaves, [x, y, h * 0.55 + 0.35], [0.45 + 0.15 * h, 0.45 + 0.15 * h, 0.35 + 0.3 * h]);
+}
+
+pub fn forester() -> Scene {
+    let mut s = site(16, 16, 15, 2);
+    s.cottage((2, 2), (10, 10), 5, Wall::Timber, Leaves, false);
+    s.door(Side::PosY, 9, 4, 1, 2, 4);
+    s.window(Side::PosX, 9, 4, 3, 2, 2);
+    s.fence((11, 2), (16, 14), |x, y| x == 11 && (9..11).contains(&y));
+    for (i, (x, y)) in [(12, 3), (14, 4), (12, 6), (14, 7), (12, 9), (14, 11), (13, 12)].into_iter().enumerate() {
+        sapling(&mut s, x, y, 2 + (i as i32 % 3));
+    }
+    s.path((6, 12), 2, false);
+    s
+}
+
+pub fn quarry() -> Scene {
+    let mut s = site(16, 16, 12, 2);
+    s.rock_mass((4.0, 5.0, 1.0), (6.5, 6.5, 8.0), 11);
+    // Terraces cut into the front of the rock.
+    s.carve([6.0, 5.0, 5.0], [14.0, 14.0, 12.0]);
+    s.carve([8.0, 8.0, 2.0], [14.0, 14.0, 12.0]);
+    for (x, y, z) in [(9.0, 12.0, 0.0), (11.2, 12.1, 0.0), (9.1, 14.2, 0.0), (10.1, 13.0, 0.95), (13.3, 13.2, 0.0)] {
+        s.rounded(Stone, [x, y, z], [x + 1.9, y + 1.8, z + 0.95], 0.12).tone(3);
+    }
+    s.cottage((11, 2), (16, 7), 3, Wall::Planks, Slate, false);
+    s.door(Side::PosY, 6, 12, 1, 2, 3);
+    s.cart((3, 12), Stone);
+    s.path((13, 9), 3, false);
+    s
+}
+
+pub fn fisher() -> Scene {
+    let mut s = site(16, 16, 14, 2);
+    // Kept inside the yard: lobes for an uneven shore, under the jetty's end and the boat.
+    s.pond_lobes(&[((12.8, 12.3), 4.3), ((14.6, 8.4), 2.9), ((10.4, 14.4), 2.6), ((15.4, 14.6), 2.2)]);
+    s.cottage((2, 2), (9, 9), 4, Wall::Planks, Thatch, false);
+    s.door(Side::PosX, 8, 4, 1, 2, 4);
+    s.window(Side::PosY, 8, 4, 3, 2, 2);
+    // A jetty out over the water on stilts.
+    for x in [10.5, 12.5, 14.5] {
+        for y in [3.5, 6.5] {
+            s.cyl(Beam, 2, (x, y), 0.22, 0.0, 1.3);
+        }
+    }
+    s.cube(Plank, [9.0, 3.0, 1.15], [15.0, 7.0, 1.55]);
+    // A rowing boat beside it.
+    s.ellipsoid(Plank, [13.0, 11.0, 0.75], [3.0, 1.6, 0.95]).tone(2);
+    s.carve([9.5, 8.9, 1.3], [16.5, 13.1, 3.0]);
+    s.ellipsoid(Beam, [13.0, 11.0, 0.9], [2.6, 1.25, 0.42]).tone(0);
+    s.cube(Plank, [12.7, 9.8, 0.8], [13.3, 12.2, 1.25]).tone(1);
+    // Fish drying on a rack.
+    for x in [2.5, 7.5] {
+        s.cyl(Beam, 2, (x, 12.5), 0.2, 0.0, 3.8);
+    }
+    s.rod(Beam, [2.5, 12.5, 3.5], [7.5, 12.5, 3.5], 0.14).tone(0);
+    for x in [3.5, 4.7, 5.9, 7.0] {
+        s.ellipsoid(Iron, [x, 12.5, 2.7], [0.18, 0.12, 0.55]).tone(3);
+    }
+    s.barrel((4, 10, 0));
+    s
+}
+
+pub fn hunter() -> Scene {
+    let mut s = site(16, 16, 14, 2);
+    s.cottage((2, 2), (11, 10), 5, Wall::Logs, Leaves, true);
+    s.door(Side::PosY, 9, 4, 1, 2, 4);
+    s.window(Side::PosX, 10, 4, 3, 2, 2);
+    // A hide stretched on the wall and another on a frame in the yard.
+    s.rounded(Plank, [7.1, 9.85, 2.1], [9.9, 10.2, 4.9], 0.1).tone(3);
+    for y in [5.5, 10.5] {
+        s.cyl(Beam, 2, (13.5, y), 0.22, 0.0, 5.6);
+    }
+    for z in [1.0, 5.2] {
+        s.rod(Beam, [13.5, 5.5, z], [13.5, 10.5, z], 0.16).tone(0);
+    }
+    s.rounded(Plank, [13.38, 6.0, 1.2], [13.62, 10.0, 5.0], 0.1).tone(3);
+    s.ellipsoid(Hair, [13.6, 7.6, 3.4], [0.1, 0.9, 0.8]).tone(1);
+    s.log_pile((2, 12, 0), 5, true, 2);
+    s.chopping_block((9, 12));
+    s.path((6, 12), 2, false);
+    s
+}
+
+pub fn well() -> Scene {
+    let mut s = site(10, 10, 12, 3);
+    s.tower(Stone, (5.0, 5.0), 3.0, 0.0, 3.0);
+    s.carve_cyl((5.0, 5.0), 2.0, 1.0, 3.2);
+    s.cyl(Water, 2, (5.0, 5.0), 2.05, 0.9, 1.35).tone(1);
+    for x in [1.5, 8.5] {
+        s.cyl(Beam, 2, (x, 5.5), 0.3, 0.0, 8.0);
+    }
+    s.rod(Beam, [1.5, 5.5, 6.5], [8.5, 5.5, 6.5], 0.24).tone(1);
+    s.rod(Dark, [5.5, 5.5, 6.3], [5.5, 5.5, 4.8], 0.06).tone(0);
+    s.cyl(Plank, 2, (5.5, 5.5), 0.42, 3.9, 4.8).tone(1);
+    s.gable_roof((1, 4), (9, 7), 8.0, true, 1.0, Shingle, Plank);
+    s
+}
+
+pub fn farm() -> Scene {
+    let mut s = site(24, 24, 16, 2);
+    s.grain_field((1, 12), (12, 23));
+    s.grain_field((15, 13), (23, 23));
+    s.cottage((3, 2), (14, 9), 5, Wall::Timber, Thatch, true);
+    s.door(Side::PosX, 13, 4, 1, 2, 4);
+    s.window(Side::PosY, 8, 5, 3, 2, 2);
+    s.window(Side::PosY, 8, 9, 3, 2, 2);
+    s.heap((20.0, 9.0), 2.8, 5, Thatch);
+    // A hay cart.
+    s.cube(Plank, [15.0, 2.0, 0.9], [20.0, 4.0, 1.3]);
+    s.rounded(Thatch, [15.1, 2.05, 1.2], [19.0, 3.95, 3.6], 0.6);
+    for y in [2.5, 3.5] {
+        s.rod(Beam, [20.0, y, 1.1], [22.8, y, 0.9], 0.12).tone(1);
+    }
+    s.wheel(17.5, 4, 1.0, 1.0, Beam);
+    s.path((16, 7), 2, true);
+    s
+}
+
+pub fn mill() -> Scene {
+    let mut s = site(18, 18, 24, 2);
+    s.frustum(Stone, (9.0, 9.0), 0.0, 2.0, 4.8, 4.62);
+    s.frustum(Plaster, (9.0, 9.0), 2.0, 14.0, 4.62, 3.63);
+    s.cyl(Beam, 2, (9.0, 9.0), 4.4, 14.0, 15.0);
+    s.cone_roof((9.0, 9.0), 4.2, 15.0, Shingle);
+    // The hub stub facing the lower left ([`crate::catalog::MILL_HUB`], before the margin).
+    s.cyl(Beam, 1, (9.5, 14.5), 0.45, 11.0, 15.0).tone(0);
+    s.door_at(Side::PosY, 13.7, 8, 0, 2, 4);
+    s.window_at(Side::PosX, 13.15, 8, 6, 2, 2);
+    s.window_at(Side::PosY, 12.9, 9, 9, 1, 2);
+    for (x, y, z) in [(3, 13, 0), (4, 14, 0), (3, 15, 0), (3, 14, 1)] {
+        s.sack((x, y, z));
+    }
+    s.path((10, 16), 2, false);
+    s
+}
+
+pub fn bakery() -> Scene {
+    let mut s = site(18, 18, 16, 2);
+    s.cottage((2, 2), (11, 13), 5, Wall::Plaster, Tile, false);
+    s.corner_posts((2, 2), (11, 13), 1.0, 6.0);
+    s.door(Side::PosY, 12, 4, 1, 2, 4);
+    s.window(Side::PosY, 12, 8, 3, 2, 2);
+    s.window(Side::PosX, 10, 4, 3, 2, 2);
+    // The clay oven against the side wall on a stone plinth: one even clay shade, a lighter arch
+    // round the glowing mouth, and its flue.
+    s.rounded(Stone, [10.8, 4.6, 0.0], [16.6, 11.4, 1.0], 0.2).tone(1);
+    s.ellipsoid(Copper, [13.5, 8.0, 1.0], [3.2, 3.2, 3.0]).tone(1);
+    s.cyl(Copper, 0, (8.0, 1.9), 1.35, 15.4, 16.5).tone(2);
+    s.carve([15.6, 7.15, 1.0], [17.5, 8.85, 2.0]);
+    s.carve_along(0, (8.0, 2.0), 0.85, 15.6, 17.5);
+    s.cube(Dark, [15.5, 7.1, 1.0], [15.7, 8.9, 2.9]).tone(0);
+    s.ellipsoid(Fire, [15.8, 8.0, 1.1], [0.45, 0.75, 0.55]).tone(2);
+    s.ellipsoid(Fire, [16.0, 8.0, 1.0], [0.35, 0.6, 0.3]).tone(1);
+    s.chimney(13, 8, 3, 8);
+    s.crate_box((13, 13, 0), 2);
+    for (x, y) in [(13.5, 13.5), (14.5, 14.3), (14.4, 13.4)] {
+        s.ellipsoid(LogEnd, [x, y, 1.95], [0.42, 0.3, 0.22]).tone(1);
+    }
+    s.barrel((16, 12, 0));
+    s.path((6, 15), 2, false);
+    s
+}
+
+pub fn pig_farm() -> Scene {
+    let mut s = site(18, 18, 14, 2);
+    s.cottage((1, 1), (9, 9), 5, Wall::Timber, Shingle, true);
+    s.door(Side::PosX, 8, 4, 1, 2, 4);
+    s.window(Side::PosY, 8, 4, 3, 2, 2);
+    // Two muddy pens.
+    s.ground_rect(Dirt, 0.5, (10.0, 1.0), (17.0, 17.0), true);
+    s.ground_rect(Dirt, 0.5, (1.0, 10.0), (10.0, 17.0), true);
+    s.fence((10, 1), (17, 17), |x, y| x == 10 && (4..6).contains(&y));
+    s.fence((1, 10), (11, 17), |x, y| x == 10 && y > 10 && y < 16);
+    s.cube(Plank, [15.1, 6.0, 0.0], [15.9, 10.0, 0.7]).tone(0);
+    s.carve([15.25, 6.15, 0.4], [15.75, 9.85, 1.0]);
+    s.cube(Water, [15.2, 6.1, 0.0], [15.8, 9.9, 0.5]).tone(2);
+    s.pig((11, 3));
+    s.pig((11, 12));
+    s.pig((3, 13));
+    s
+}
+
+pub fn slaughterhouse() -> Scene {
+    let mut s = site(18, 18, 16, 2);
+    s.cottage((2, 2), (12, 12), 6, Wall::Stone, Slate, true);
+    s.door(Side::PosY, 11, 4, 1, 3, 5);
+    s.window(Side::PosY, 11, 9, 4, 1, 2);
+    // A lean-to on the side: posts, a slate roof, meat on hooks and a table.
+    for y in [3.5, 10.5] {
+        s.cyl(Beam, 2, (15.5, y), 0.25, 0.0, 5.0);
+    }
+    s.cube(Slate, [12.0, 1.8, 5.0], [16.3, 12.2, 5.4]);
+    for y in [4.5, 6.5, 8.5] {
+        s.rod(Iron, [13.5, y, 5.0], [13.5, y, 4.0], 0.06).tone(2);
+        s.ellipsoid(Banner, [13.5, y, 3.1], [0.35, 0.35, 0.8]).tone(1);
+    }
+    s.cube(Plank, [14.0, 5.0, 1.0], [15.0, 9.0, 1.3]).tone(2);
+    for y in [5.5, 8.5] {
+        s.cyl(Beam, 2, (14.5, y), 0.15, 0.0, 1.0);
+    }
+    s.fence((11, 13), (17, 17), |_, _| false);
+    s.pig((12, 14));
+    s.path((6, 14), 3, false);
+    s
+}
+
+pub fn brewery() -> Scene {
+    let mut s = site(18, 18, 16, 2);
+    s.cottage((2, 2), (11, 11), 5, Wall::Timber, Shingle, false);
+    s.door(Side::PosY, 10, 7, 1, 2, 4);
+    s.window(Side::PosY, 10, 3, 3, 2, 2);
+    s.window(Side::PosX, 10, 5, 3, 2, 2);
+    // The copper kettle with its pipe into the brewhouse, a fire under it.
+    s.tower(Copper, (14.0, 6.0), 2.2, 0.0, 4.0);
+    s.ellipsoid(Copper, [14.0, 6.0, 4.0], [2.4, 2.4, 1.6]);
+    s.cyl(Copper, 2, (14.0, 6.0), 2.45, 1.0, 1.3).tone(0);
+    s.cyl(Copper, 2, (14.0, 6.0), 0.35, 5.0, 6.3).tone(2);
+    s.rod(Copper, [14.0, 6.0, 6.2], [10.8, 6.0, 6.2], 0.25).tone(2);
+    s.cube(Stone, [13.2, 7.8, 0.0], [14.8, 9.0, 1.0]);
+    s.ellipsoid(Fire, [14.0, 9.0, 0.35], [0.45, 0.2, 0.35]).tone(2);
+    for (x, y, z) in [(13, 12, 0), (14, 12, 0), (15, 12, 0), (13, 13, 0), (14, 13, 0), (13, 12, 3), (14, 12, 3)] {
+        s.barrel((x, y, z));
+    }
+    s.log_pile((1, 13, 0), 5, true, 2);
+    s.path((9, 13), 2, false);
+    s
+}
+
+pub fn donkey_breeder() -> Scene {
+    let mut s = site(18, 18, 16, 2);
+    s.cottage((2, 2), (10, 9), 6, Wall::Timber, Shingle, true);
+    s.cube(Stone, [1.9, 1.9, 1.0], [10.15, 9.15, 3.0]);
+    s.door(Side::PosY, 8, 4, 1, 2, 4);
+    s.window(Side::PosX, 9, 4, 4, 2, 2);
+    s.fence((1, 10), (17, 17), |x, y| y == 10 && ((4..6).contains(&x) || x >= 12));
+    s.fence((11, 1), (17, 11), |x, y| y == 10 && x > 11 && x < 16);
+    s.cube(Plank, [13.0, 3.0, 0.0], [16.0, 5.0, 0.8]).tone(1);
+    s.carve([13.2, 3.2, 0.5], [15.8, 4.8, 1.0]);
+    s.cube(Water, [13.1, 3.1, 0.0], [15.9, 4.9, 0.6]).tone(2);
+    s.heap((14.5, 14.0), 2.2, 4, Thatch);
+    s.donkey((3, 12));
+    s.donkey((11, 6));
+    s
+}
+
+/// A mine dug into a rocky knoll: a timber-framed adit with rails and a loaded cart, a hut beside.
+fn mine(load: crate::Mat, seed: u32) -> Scene {
+    let mut s = site(18, 18, 16, 2);
+    s.rock_mass((5.0, 6.0, 1.0), (7.5, 7.5, 9.5), seed);
+    s.carve([10.0, 6.0, 0.0], [16.0, 12.0, 7.0]);
+    s.cube(Dark, [9.0, 7.0, 0.0], [10.3, 11.0, 5.0]).tone(0);
+    for y in [6.0, 11.0] {
+        s.rounded(Beam, [12.0, y, 0.0], [13.0, y + 1.0, 6.0], 0.08);
+    }
+    s.cube(Beam, [11.9, 6.0, 6.0], [13.1, 12.0, 7.0]).tone(0);
+    s.gable_roof((10, 6), (13, 12), 7.0, false, 1.0, Shingle, Plank);
+    s.rails((10, 8), true);
+    s.cart((14, 8), load);
+    s.heap((15.0, 14.0), 2.0, 3, load);
+    s.cottage((13, 1), (17, 6), 3, Wall::Planks, Shingle, false);
+    s.door(Side::PosY, 5, 14, 1, 2, 3);
+    s
+}
+
+pub fn coal_mine() -> Scene {
+    mine(Dark, 21)
+}
+
+pub fn iron_mine() -> Scene {
+    mine(Ore, 22)
+}
+
+pub fn gold_mine() -> Scene {
+    mine(Gold, 23)
+}
+
+pub fn granite_mine() -> Scene {
+    mine(Stone, 24)
+}
+
+pub fn iron_smelter() -> Scene {
+    let mut s = site(18, 18, 18, 2);
+    // The furnace: a tapering stone stack, fire in its mouth (facing the lower left) and at its top.
+    s.frustum(Stone, (7.0, 7.0), 0.0, 13.0, 5.0, 3.2);
+    s.carve_cyl((7.0, 7.0), 1.6, 11.0, 13.5);
+    s.cyl(Fire, 2, (7.0, 7.0), 1.65, 10.4, 11.1).tone(2);
+    s.carve([6.0, 10.2, 0.0], [8.0, 13.0, 2.6]);
+    s.cube(Fire, [6.0, 10.0, 0.0], [8.0, 10.4, 2.5]).tone(2);
+    s.ellipsoid(Fire, [7.0, 10.9, 0.0], [0.95, 0.6, 0.45]).tone(1);
+    s.cube(Beam, [5.0, 10.6, 2.6], [9.0, 11.9, 3.2]).tone(0);
+    s.cottage((12, 1), (17, 7), 3, Wall::Planks, Shingle, false);
+    s.door(Side::PosY, 6, 13, 1, 2, 3);
+    s.heap((14.5, 12.5), 2.8, 4, Dark);
+    s.heap((3.0, 14.0), 2.5, 3, Ore);
+    s.log_pile((12, 8, 0), 4, true, 2);
+    s.path((8, 14), 2, false);
+    s
+}
+
+pub fn toolmaker() -> Scene {
+    let mut s = site(18, 18, 16, 2);
+    s.cottage((2, 2), (13, 12), 5, Wall::Stone, Tile, true);
+    // An open workshop front: the wall gives way to posts, the grindstone and bench inside.
+    s.carve([3.0, 8.0, 1.0], [12.0, 12.5, 5.8]);
+    for x in [2.0, 7.0, 12.0] {
+        s.cube(Beam, [x, 11.0, 1.0], [x + 1.0, 12.05, 6.0]);
+    }
+    s.cube(Beam, [2.0, 11.0, 5.4], [13.0, 12.1, 6.0]).tone(0);
+    s.wheel(5.0, 9, 3.0, 2.0, Stone);
+    s.cube(Beam, [4.7, 10.0, 1.0], [5.3, 10.6, 3.2]);
+    s.cube(Plank, [8.0, 8.0, 2.0], [12.0, 10.0, 2.4]).tone(2);
+    for (x, y) in [(8.4, 8.4), (11.6, 8.4), (8.4, 9.6), (11.6, 9.6)] {
+        s.cyl(Beam, 2, (x, y), 0.15, 1.0, 2.0);
+    }
+    s.cube(Iron, [9.0, 9.0, 2.4], [9.8, 9.4, 2.6]).tone(2);
+    s.cube(Iron, [10.8, 8.4, 2.4], [11.2, 9.5, 2.55]).tone(3);
+    // The anvil outside.
+    s.cyl(Beam, 2, (15.5, 6.5), 0.5, 0.0, 1.0);
+    s.rounded(Iron, [14.4, 6.15, 1.0], [16.6, 6.85, 1.75], 0.1).tone(1);
+    s.frustum(Iron, (16.85, 6.5), 1.35, 1.75, 0.0, 0.0);
+    s.rod(Iron, [16.5, 6.5, 1.55], [17.3, 6.5, 1.6], 0.14).tone(1);
+    s.crate_box((14, 9, 0), 2);
+    s.path((8, 14), 3, false);
+    s
+}
+
+pub fn armory() -> Scene {
+    let mut s = site(18, 18, 18, 2);
+    s.cube(Stone, [3.0, 3.0, 0.0], [14.0, 14.0, 11.0]);
+    s.cube(Stone, [2.85, 2.85, 10.6], [14.15, 14.15, 11.0]).tone(3);
+    s.ring_walls(Stone, (3.0, 3.0), (14.0, 14.0), 11.0, 12.0, 1.0);
+    s.battlements((3.0, 3.0), (14.0, 14.0), 12.0, 1.0, Stone);
+    s.door(Side::PosY, 13, 5, 0, 3, 5);
+    // Shields on the walls: red with a gold rim.
+    s.cyl(Gold, 0, (7.5, 7.0), 1.5, 13.95, 14.12).tone(0);
+    s.cyl(Banner, 0, (7.5, 7.0), 1.15, 14.0, 14.17).tone(1);
+    s.cyl(Gold, 1, (10.5, 7.0), 1.5, 13.95, 14.12).tone(0);
+    s.cyl(Banner, 1, (10.5, 7.0), 1.15, 14.0, 14.17).tone(1);
+    s.window(Side::PosX, 13, 10, 8, 1, 2);
+    s.window(Side::PosY, 13, 6, 8, 1, 2);
+    s.banner((4, 4, 12), 4, (2, 2));
+    // A suit of armour on a stand, and a rack of spears.
+    s.cyl(Beam, 2, (16.5, 9.5), 0.2, 0.0, 2.2);
+    s.rounded(Iron, [16.1, 9.05, 2.0], [16.9, 9.95, 4.4], 0.3).tone(2);
+    s.rod(Iron, [16.5, 8.9, 4.1], [16.5, 10.1, 4.1], 0.25).tone(2);
+    s.ellipsoid(Iron, [16.5, 9.5, 4.9], [0.42, 0.42, 0.45]).tone(3);
+    s.rod(Beam, [16.5, 3.2, 1.6], [16.5, 6.8, 1.6], 0.12);
+    for y in [3.5, 4.5, 5.5, 6.5] {
+        s.rod(Beam, [16.5, y, 0.0], [16.5, y, 3.4], 0.08).tone(1);
+        s.frustum(Iron, (16.5, y), 3.3, 4.1, 0.16, 0.0).tone(3);
+    }
+    s.path((7, 16), 3, false);
+    s
+}
+
+pub fn mint() -> Scene {
+    let mut s = site(18, 18, 16, 2);
+    s.cottage((2, 2), (12, 12), 5, Wall::Stone, Slate, true);
+    s.door(Side::PosY, 11, 4, 1, 2, 4);
+    s.window(Side::PosY, 11, 8, 3, 2, 2);
+    s.window(Side::PosX, 11, 5, 3, 2, 2);
+    // A porch over the coin press, and the day's coins.
+    for y in [3.5, 10.5] {
+        s.cyl(Beam, 2, (15.5, y), 0.25, 0.0, 4.0);
+    }
+    s.cube(Slate, [12.0, 1.8, 4.0], [16.3, 12.2, 4.4]);
+    s.cube(Iron, [13.1, 4.1, 0.0], [13.9, 4.9, 3.0]).tone(1);
+    s.rod(Iron, [12.6, 4.5, 3.2], [14.4, 4.5, 3.2], 0.12).tone(3);
+    s.heap((14.0, 7.5), 1.6, 2, Gold);
+    s.crate_box((14, 13, 0), 2);
+    for (x, y) in [(14.6, 13.6), (15.2, 14.3), (14.4, 14.6)] {
+        s.cyl(Gold, 2, (x, y), 0.3, 1.84, 1.95).tone(1);
+    }
+    s.path((6, 14), 2, false);
+    s
+}
+
+/// 0..1 from a hash of `i`, for tree shapes.
+fn r(i: i32, seed: u32) -> f32 {
+    (hash(i, 0, 0, seed) % 1000) as f32 / 1000.0
+}
+
+/// A broadleaf tree: a short trunk forking into a few branches under a broad crown of lumpy blobs,
+/// with an uneven underside where clumps hang lower at the sides.
+pub fn leafy_tree(seed: u32) -> Scene {
+    let mut s = Scene::new(9, 9, 18, 0);
+    let trunk = 3.0 + (seed % 2) as f32 * 0.6;
+    let j = |i: i32, k: f32| (r(i, seed) - 0.5) * k;
+    s.frustum(Bark, (4.5, 4.5), 0.0, trunk + 2.5, 0.7, 0.4);
+    // Branches forking out and up into the crown, visible under it.
+    for k in 0..3 {
+        let a = (k as f32 / 3.0 + r(60 + k, seed) * 0.2) * std::f32::consts::TAU;
+        let (x, y) = (4.5 + a.cos() * 2.3, 4.5 + a.sin() * 2.3);
+        s.rod(Bark, [4.5, 4.5, trunk - 0.4], [x, y, trunk + 2.0], 0.24);
+    }
+    let top = trunk + 4.6;
+    let blobs = [
+        (4.5, 4.5, top, 3.7),
+        (4.5 + j(1, 1.6), 4.5 + j(2, 1.6), top + 1.8, 2.7),
+        // Lower, wider lobes at the sides, so the crown hangs down unevenly.
+        (4.5 + 1.7 + j(3, 0.8), 4.5 - 0.8 + j(4, 0.8), top - 1.9, 2.5),
+        (4.5 - 1.0 + j(5, 0.8), 4.5 + 1.7 + j(6, 0.8), top - 2.2, 2.4),
+        (4.5 - 1.6 + j(7, 0.6), 4.5 - 1.4 + j(8, 0.6), top - 1.2, 2.3),
+    ];
+    for &(x, y, z, rad) in &blobs {
+        s.ellipsoid(Leaves, [x, y, z], [rad, rad, rad * 0.85]);
+    }
+    // Clumps bulging out of the crown, some low at the rim.
+    for k in 0..10 {
+        let a = r(10 + k, seed) * std::f32::consts::TAU;
+        let up = (r(30 + k, seed) - 0.45) * 1.5;
+        let (x, y) = (4.5 + a.cos() * up.cos() * 3.4, 4.5 + a.sin() * up.cos() * 3.4);
+        let z = top + up.sin() * 2.8;
+        let rad = 1.1 + 0.5 * r(50 + k, seed);
+        s.ellipsoid(Leaves, [x.clamp(rad, 9.0 - rad), y.clamp(rad, 9.0 - rad), z], [rad, rad, rad * 0.85]);
+    }
+    s
+}
+
+/// A pine: a short trunk under five stacked, overlapping skirts of needles.
+pub fn pine_tree(seed: u32) -> Scene {
+    let mut s = Scene::new(9, 9, 22, 0);
+    s.frustum(Bark, (4.5, 4.5), 0.0, 4.5, 0.5, 0.4);
+    let shrink = (seed % 3) as f32 * 0.2;
+    for tier in 0..5 {
+        let base = 3.0 + tier as f32 * 3.0;
+        let rb = 4.3 - tier as f32 * 0.7 - shrink;
+        s.frustum(Pine, (4.5, 4.5), base, base + 4.0, rb + 0.45, rb * 0.22 + 0.25);
+    }
+    s.frustum(Pine, (4.5, 4.5), 17.0, 21.0, 0.8, 0.0);
+    s
+}
+
+/// A person facing +x in walk frame 0..4, as [`crate::catalog::person`]; the shirt is
+/// [`crate::Mat::Shirt`] so it can be tinted.
+pub fn person(frame: usize) -> Scene {
+    let mut s = Scene::new(4, 4, 8, 0);
+    let stride = match frame % 4 {
+        0 => 1.0,
+        2 => -1.0,
+        _ => 0.0,
+    };
+    for (y, off) in [(1.5, stride), (2.5, -stride)] {
+        let foot = [2.0 + off * 0.75, y, 0.45];
+        s.rod(Trousers, [2.0, y, 2.3], foot, 0.42);
+        s.ellipsoid(Boots, [foot[0] + 0.2, y, 0.3], [0.62, 0.42, 0.32]);
+    }
+    s.rounded(Shirt, [1.05, 1.0, 2.1], [2.95, 3.0, 5.0], 0.4);
+    for (y, swing) in [(0.65, -stride), (3.35, stride)] {
+        let hand = [2.0 + swing * 0.7, y, 2.7];
+        s.rod(Shirt, [2.0, y, 4.5], hand, 0.38);
+        s.ellipsoid(Skin, [hand[0], y, hand[2] - 0.2], [0.3, 0.3, 0.3]);
+    }
+    s.ellipsoid(Skin, [2.05, 2.0, 6.0], [0.95, 0.92, 1.05]);
+    s.ellipsoid(Hair, [1.8, 2.0, 6.45], [0.98, 0.98, 0.82]);
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shape::voxelize;
+
+    #[test]
+    fn every_model_has_something_and_buildings_have_yards() {
+        for (name, sc) in all() {
+            assert!(voxelize(&sc, 1).count() > 10, "{name} is nearly empty");
+        }
+        for (name, sc) in buildings() {
+            assert!(sc.yard.is_some(), "{name} has no yard");
+        }
+    }
+
+    #[test]
+    fn same_names_and_sizes_as_the_catalog() {
+        for ((n, sc), (m, model)) in buildings().iter().zip(crate::catalog::buildings()) {
+            assert_eq!(*n, m);
+            assert_eq!((sc.w, sc.d, sc.h), (model.w, model.d, model.h), "{n}");
+        }
+    }
+
+    #[test]
+    fn shapes_fit_their_grids() {
+        // Material poking out of the grid would be cut off by the index (below the ground is fine).
+        let mut bad = Vec::new();
+        for (name, sc) in all() {
+            for p in sc.prims.iter().filter(|p| p.mat.is_some()) {
+                let (lo, hi) = p.sdf.aabb();
+                let size = [sc.w as f32, sc.d as f32, sc.h as f32];
+                let inside = (0..3).all(|i| (i == 2 || lo[i] >= -0.6) && hi[i] <= size[i] + 0.6);
+                if !inside {
+                    bad.push(format!("{name}: {:?} sticks out of {}x{}x{}", p.sdf, sc.w, sc.d, sc.h));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
+    }
+}

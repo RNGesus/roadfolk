@@ -39,8 +39,8 @@ enum Action {
     Palette,
     /// Open or close the stock panel.
     Stock,
-    /// Switch between the painted and the voxel art.
-    Voxels,
+    /// Cycle the art styles: painted, voxel, smooth, fine.
+    ArtStyle,
     Demo,
     Pause,
     Slower,
@@ -103,7 +103,6 @@ struct Game {
     drag: Option<(Vec2, Vec2, bool)>,
     palette_open: bool,
     stock_open: bool,
-    vox: voxart::VoxArt,
     /// Mill sails per building: (angle, angular speed), eased so they spin up and coast to a stop.
     sails: Vec<(f32, f32)>,
 }
@@ -134,10 +133,12 @@ struct Args {
     size: (i32, i32),
     /// Take screenshots in a visible window instead of on a virtual display.
     visible: bool,
-    /// Start with the voxel art.
-    voxels: bool,
-    /// Write the voxel models to a PNG sheet and exit (no window).
+    /// Start in this art style (`--art smooth`; `--voxels` is `--art voxel`).
+    art: Option<voxart::Style>,
+    /// Write every model of the `--art` style (voxel by default) to a PNG sheet and exit (no window).
     voxel_sheet: Option<String>,
+    /// Write sample models in each candidate art style to a PNG and exit (no window).
+    style_sheet: Option<String>,
 }
 
 fn parse_args() -> Args {
@@ -154,8 +155,9 @@ fn parse_args() -> Args {
         minutes: 20,
         size: (1280, 800),
         visible: false,
-        voxels: false,
+        art: None,
         voxel_sheet: None,
+        style_sheet: None,
     };
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
@@ -178,8 +180,16 @@ fn parse_args() -> Args {
                 }
             }
             "--visible" => args.visible = true,
-            "--voxels" => args.voxels = true,
+            "--voxels" => args.art = Some(voxart::Style::Voxel),
+            "--art" => {
+                let v = it.next().unwrap_or_default();
+                args.art = voxart::Style::parse(&v);
+                if args.art.is_none() {
+                    eprintln!("--art wants one of: painted, voxel, smooth, fine");
+                }
+            }
             "--voxel-sheet" => args.voxel_sheet = it.next(),
+            "--style-sheet" => args.style_sheet = it.next(),
             _ => eprintln!("unknown argument {a}"),
         }
     }
@@ -236,7 +246,11 @@ fn main() {
         return;
     }
     if let Some(path) = &args.voxel_sheet {
-        voxart::write_sheet(path);
+        voxart::write_sheet(path, args.art.unwrap_or(voxart::Style::Voxel));
+        return;
+    }
+    if let Some(path) = &args.style_sheet {
+        voxart::write_style_sheet(path);
         return;
     }
     if args.screenshot.is_some() && !args.visible {
@@ -273,7 +287,9 @@ async fn play(args: Args) {
     for _ in 0..args.warmup {
         game.world.tick();
     }
-    game.art.voxels = args.voxels;
+    if let Some(style) = args.art {
+        game.art.set_style(style);
+    }
     game.palette_open = args.palette;
     game.stock_open = args.stock;
     let mut frame = 0;
@@ -313,7 +329,6 @@ impl Game {
             node_pos,
             gfx,
             art: Art::load(),
-            vox: voxart::VoxArt::load(),
             hover: None,
             drag: None,
             palette_open: false,
@@ -416,7 +431,7 @@ impl Game {
             (KeyCode::Key2, Action::Tool(Tool::Road)),
             (KeyCode::B, Action::Palette),
             (KeyCode::I, Action::Stock),
-            (KeyCode::V, Action::Voxels),
+            (KeyCode::V, Action::ArtStyle),
         ];
         for (k, a) in keys {
             if is_key_pressed(k) {
@@ -491,9 +506,10 @@ impl Game {
             }
             Action::Palette => self.palette_open = !self.palette_open,
             Action::Stock => self.stock_open = !self.stock_open,
-            Action::Voxels => {
-                self.art.voxels = !self.art.voxels;
-                self.say(if self.art.voxels { "Voxel art (V to switch back)" } else { "Painted art" });
+            Action::ArtStyle => {
+                let style = self.art.style().next();
+                self.art.set_style(style);
+                self.say(format!("{} art (V for the next style)", style.name()));
             }
             Action::Demo => {
                 let built = scenario::build_demo_economy(&mut self.world);
@@ -612,6 +628,14 @@ impl Game {
             _ => {}
         }
 
+        // Yards of modelled buildings: flat on the ground, under roads and shadows.
+        for b in &self.world.buildings {
+            let p = self.sp(b.node);
+            if let (true, Some(yard)) = (on_screen(p, 60.0 * z), self.art.yard(b.kind)) {
+                yard.draw(self.art.get(b.kind).place(p, z), WHITE);
+            }
+        }
+
         // Roads: a soft worn verge, the packed dirt, and a lighter wheel-worn centre
         let verge = Color::from_rgba(70, 58, 36, 150);
         let dirt = Color::from_rgba(186, 156, 106, 255);
@@ -695,7 +719,7 @@ impl Game {
 
         for (_, s) in &sprites {
             match *s {
-                Sprite::Tree(n, age) if self.art.voxels => {
+                Sprite::Tree(n, age) if self.art.modelled() => {
                     let (sprite, at) = self.vox_tree(n, age, z);
                     sprite.draw(at, WHITE);
                 }
@@ -714,13 +738,13 @@ impl Game {
                     let p = self.walker_pos(&c.walker);
                     if c.donkey {
                         draw_donkey(p, z, self.facing(&c.walker, i), ware, c.walker.is_moving(), t);
-                    } else if self.art.voxels {
+                    } else if self.art.modelled() {
                         self.draw_vox_person(&c.walker, i, CARRIER_SHIRT, ware, z);
                     } else {
                         draw_person(p, z, CARRIER_SHIRT, ware, c.walker.is_moving(), false, t);
                     }
                 }
-                Sprite::Worker(i) if self.art.voxels => {
+                Sprite::Worker(i) if self.art.modelled() => {
                     let w = &self.world.workers[i as usize];
                     self.draw_vox_person(&w.walker, i + 10_000, worker_shirt(w.kind), w.carrying, z);
                 }
@@ -764,15 +788,15 @@ impl Game {
     fn draw_shadow(&self, s: &Sprite, z: f32, t: f32) {
         let up = |p: Vec2, h: f32| p + SUN_SHADOW * h;
         match *s {
-            Sprite::Tree(n, age) if self.art.voxels => {
+            Sprite::Tree(n, age) if self.art.modelled() => {
                 let (sprite, at) = self.vox_tree(n, age, z);
                 sprite.draw_shadow(at, 1.0);
             }
-            Sprite::Carrier(i) if self.art.voxels && !self.world.carriers[i as usize].donkey => {
+            Sprite::Carrier(i) if self.art.modelled() && !self.world.carriers[i as usize].donkey => {
                 let ((body, _), at) = self.vox_person(&self.world.carriers[i as usize].walker, i, z);
                 body.draw_shadow(at, 1.0);
             }
-            Sprite::Worker(i) if self.art.voxels => {
+            Sprite::Worker(i) if self.art.modelled() => {
                 let ((body, _), at) = self.vox_person(&self.world.workers[i as usize].walker, i + 10_000, z);
                 body.draw_shadow(at, 1.0);
             }
@@ -903,13 +927,13 @@ impl Game {
         }
     }
 
-    /// A voxel tree, grown to its age.
+    /// A modelled tree, grown to its age.
     fn vox_tree(&self, n: NodeId, age: u32, z: f32) -> (&art::Sprite, art::Placement) {
-        let sprite = self.vox.tree(n, self.is_pine(n));
+        let sprite = self.art.models().expect("a modelled style").tree(n, self.is_pine(n));
         (sprite, sprite.place(self.sp(n), tree_scale(z, age, n)))
     }
 
-    /// The voxel figure for a walker: facing where it goes, in step with its stride.
+    /// The modelled figure for a walker: facing where it goes, in step with its stride.
     fn vox_person(&self, w: &Walker, id: u32, z: f32) -> (&(art::Sprite, art::Sprite), art::Placement) {
         let dir = match w.next {
             Some(n) => self.node_pos[n as usize] - self.node_pos[w.pos as usize],
@@ -917,7 +941,7 @@ impl Game {
         };
         // Two frames per step between nodes; alternate feet on alternate nodes.
         let phase = ((w.pos % 2) as f32 + (w.step as f32 + self.alpha()) / STEP_TICKS as f32) / 2.0;
-        let pair = self.vox.person(dir, w.is_moving(), phase);
+        let pair = self.art.models().expect("a modelled style").person(dir, w.is_moving(), phase);
         (pair, pair.0.place(self.walker_pos(w), z))
     }
 

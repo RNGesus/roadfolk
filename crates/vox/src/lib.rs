@@ -3,10 +3,17 @@
 //!
 //! Sharing the palette, the voxel size and the light is what keeps buildings, trees and people
 //! looking like they belong to the same world.
+//!
+//! The same models also exist as smooth shapes ([`models`], built from [`parts`]), which
+//! [`shape`] renders smooth or turns into finer voxels.
 
 pub mod bake;
 pub mod catalog;
 pub mod kit;
+pub mod look;
+pub mod models;
+pub mod parts;
+pub mod shape;
 
 /// A material: a short ramp of shades from dark to light. Cells store a palette index, see [`Mat::idx`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -32,10 +39,23 @@ pub enum Mat {
     Banner,
     Gold,
     Dirt,
+    /// Packed earth of a yard, like the roads (used on the ground layer).
+    Yard,
+    Water,
+    Grain,
+    /// Iron ore: rusty red-brown lumps.
+    Ore,
+    Pig,
+    /// Embers and flame (furnace and oven mouths).
+    Fire,
+    Slate,
+    Copper,
+    /// Natural rock (outcrops, mine knolls): stone without courses.
+    Rock,
 }
 
 impl Mat {
-    pub const ALL: [Mat; 21] = [
+    pub const ALL: [Mat; 30] = [
         Mat::Plank,
         Mat::Beam,
         Mat::Stone,
@@ -57,6 +77,15 @@ impl Mat {
         Mat::Banner,
         Mat::Gold,
         Mat::Dirt,
+        Mat::Yard,
+        Mat::Water,
+        Mat::Grain,
+        Mat::Ore,
+        Mat::Pig,
+        Mat::Fire,
+        Mat::Slate,
+        Mat::Copper,
+        Mat::Rock,
     ];
 
     /// Shades from dark to light (sRGB).
@@ -84,6 +113,15 @@ impl Mat {
             Mat::Banner => &[[178, 36, 36], [206, 52, 46]],
             Mat::Gold => &[[200, 156, 40], [232, 196, 70]],
             Mat::Dirt => &[[118, 94, 64], [136, 110, 76]],
+            Mat::Yard => &[[158, 128, 86], [172, 142, 96], [186, 156, 106], [198, 170, 120]],
+            Mat::Water => &[[48, 92, 130], [60, 110, 150], [84, 136, 172]],
+            Mat::Grain => &[[180, 146, 60], [204, 170, 76], [226, 196, 100]],
+            Mat::Ore => &[[110, 58, 42], [136, 74, 50], [160, 92, 60]],
+            Mat::Pig => &[[214, 146, 140], [234, 170, 162]],
+            Mat::Fire => &[[226, 98, 30], [250, 160, 50], [255, 222, 120]],
+            Mat::Slate => &[[64, 70, 82], [78, 86, 98], [92, 100, 112]],
+            Mat::Copper => &[[150, 82, 42], [184, 108, 56], [214, 140, 80]],
+            Mat::Rock => &[[100, 98, 92], [118, 116, 108], [136, 133, 124], [154, 150, 140]],
         }
     }
 
@@ -125,11 +163,17 @@ pub struct Model {
     pub d: i32,
     pub h: i32,
     cells: Vec<u8>,
+    /// A flat layer on the ground (z = 0 plane, no thickness), `w` × `d` palette indices: yards and
+    /// paths. Baked into its own image so it lies under shadows and walkers.
+    ground: Vec<u8>,
+    /// Sloped cells (see [`Model::set_cut`]); empty until one is set. Not kept by `rotated` or
+    /// `padded`.
+    cuts: Vec<[f32; 4]>,
 }
 
 impl Model {
     pub fn new(w: i32, d: i32, h: i32) -> Model {
-        Model { w, d, h, cells: vec![0; (w * d * h) as usize] }
+        Model { w, d, h, cells: vec![0; (w * d * h) as usize], ground: vec![0; (w * d) as usize], cuts: Vec::new() }
     }
 
     fn inside(&self, x: i32, y: i32, z: i32) -> bool {
@@ -156,6 +200,44 @@ impl Model {
         }
     }
 
+    pub fn get_ground(&self, x: i32, y: i32) -> u8 {
+        if self.inside(x, y, 0) {
+            self.ground[(y * self.w + x) as usize]
+        } else {
+            0
+        }
+    }
+
+    /// Sets a ground cell (0 clears it); cells outside the footprint are ignored.
+    pub fn set_ground(&mut self, x: i32, y: i32, v: u8) {
+        if self.inside(x, y, 0) {
+            self.ground[(y * self.w + x) as usize] = v;
+        }
+    }
+
+    /// Makes the cell a slope: only its part where `n · p <= d` is solid (`n` a unit normal pointing
+    /// out of the solid, `p` in voxel coordinates).
+    pub fn set_cut(&mut self, x: i32, y: i32, z: i32, n: [f32; 3], d: f32) {
+        if self.inside(x, y, z) {
+            if self.cuts.is_empty() {
+                self.cuts = vec![[0.0; 4]; self.cells.len()];
+            }
+            self.cuts[((z * self.d + y) * self.w + x) as usize] = [n[0], n[1], n[2], d];
+        }
+    }
+
+    pub fn get_cut(&self, x: i32, y: i32, z: i32) -> Option<([f32; 3], f32)> {
+        if self.cuts.is_empty() || !self.inside(x, y, z) {
+            return None;
+        }
+        let c = self.cuts[((z * self.d + y) * self.w + x) as usize];
+        (c[0] != 0.0 || c[1] != 0.0 || c[2] != 0.0).then_some(([c[0], c[1], c[2]], c[3]))
+    }
+
+    pub fn has_ground(&self) -> bool {
+        self.ground.iter().any(|&g| g != 0)
+    }
+
     /// Turned by `quarters` × 90° about the vertical axis (counter-clockwise seen from above).
     pub fn rotated(&self, quarters: u32) -> Model {
         let mut m = self.clone();
@@ -169,9 +251,28 @@ impl Model {
                     }
                 }
             }
+            for y in 0..m.d {
+                for x in 0..m.w {
+                    r.set_ground(m.d - 1 - y, x, m.get_ground(x, y));
+                }
+            }
             m = r;
         }
         m
+    }
+
+    /// The same model on a footprint `margin` cells larger on every side (open land around it).
+    pub fn padded(&self, margin: i32) -> Model {
+        let mut r = Model::new(self.w + 2 * margin, self.d + 2 * margin, self.h);
+        for y in 0..self.d {
+            for x in 0..self.w {
+                r.set_ground(x + margin, y + margin, self.get_ground(x, y));
+                for z in 0..self.h {
+                    r.set(x + margin, y + margin, z, self.get(x, y, z));
+                }
+            }
+        }
+        r
     }
 
     pub fn count(&self) -> usize {
@@ -215,5 +316,17 @@ mod tests {
         assert_eq!((r.w, r.d), (5, 3));
         let back = m.rotated(4);
         assert_eq!(back.cells, m.cells);
+    }
+
+    #[test]
+    fn ground_layer_turns_and_pads_with_the_model() {
+        let mut m = Model::new(3, 5, 2);
+        m.set_ground(0, 4, 9);
+        assert_eq!(m.rotated(1).get_ground(0, 0), 9);
+        assert_eq!(m.rotated(4).ground, m.ground);
+        let p = m.padded(2);
+        assert_eq!((p.w, p.d, p.h), (7, 9, 2));
+        assert_eq!(p.get_ground(2, 6), 9);
+        assert!(p.has_ground() && !Model::new(2, 2, 2).has_ground());
     }
 }

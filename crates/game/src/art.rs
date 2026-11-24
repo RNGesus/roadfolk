@@ -7,6 +7,7 @@
 //! The mill sprite is a tower without sails (the image model never got them right); the game draws
 //! turning sails on its hub, with the same geometry as tools/sprites/sails.py.
 
+use crate::voxart::{ModelArt, Style};
 use crate::SUN_SHADOW;
 use macroquad::miniquad::{FilterMode, MipmapFilterMode, TextureParams};
 use macroquad::prelude::*;
@@ -16,8 +17,9 @@ pub struct Sprite {
     tex: Texture2D,
     /// Width on screen per unit of zoom (world pixels).
     world_w: f32,
-    /// Sail hub as a fraction of the sprite's size (mills only).
-    hub: Option<Vec2>,
+    /// Sail hub as a fraction of the sprite's size, and the sail radius as a fraction of its
+    /// height (mills only).
+    hub: Option<(Vec2, f32)>,
     /// Ground point that sits on the node, as a fraction of the sprite's size (baked voxel sprites
     /// know it exactly); without it the footprint diamond is assumed to fill the sprite's width.
     anchor: Option<Vec2>,
@@ -59,11 +61,19 @@ impl Sprite {
         Sprite { tex, world_w, hub: None, anchor: None }
     }
 
-    /// A baked voxel sprite (`rgba` of `width` × `height`), its ground point at `anchor` pixels.
-    pub fn from_rgba(width: usize, height: usize, rgba: &[u8], anchor: (f32, f32)) -> Sprite {
+    /// A baked model sprite (`rgba` of `width` × `height`, `px_per_world` pixels per world unit),
+    /// its ground point at `anchor` pixels.
+    pub fn from_rgba(width: usize, height: usize, rgba: &[u8], anchor: (f32, f32), px_per_world: f32) -> Sprite {
         let tex = mip_texture(width as u32, height as u32, rgba, true);
         let (w, h) = (width as f32, height as f32);
-        Sprite { tex, world_w: w / crate::voxart::PX_PER_WORLD, hub: None, anchor: Some(vec2(anchor.0 / w, anchor.1 / h)) }
+        Sprite { tex, world_w: w / px_per_world, hub: None, anchor: Some(vec2(anchor.0 / w, anchor.1 / h)) }
+    }
+
+    /// Turning sails around `hub` (pixels), `radius` pixels long.
+    pub fn with_sails(mut self, hub: (f32, f32), radius: f32) -> Sprite {
+        let (w, h) = (self.tex.width(), self.tex.height());
+        self.hub = Some((vec2(hub.0 / w, hub.1 / h), radius / h));
+        self
     }
 
     /// The whole sprite fitted into `r` (keeping its aspect ratio, bottom-aligned), for menus.
@@ -231,17 +241,17 @@ impl Sails {
 impl Sprite {
     /// Sails for a mill sprite placed at `at`, turned to `angle`.
     pub fn sails(&self, at: Placement, angle: f32) -> Option<Sails> {
-        let hub = self.hub?;
-        Some(Sails { hub: at.pos + hub * at.size, radius: at.size.y * 0.45, angle })
+        let (hub, radius) = self.hub?;
+        Some(Sails { hub: at.pos + hub * at.size, radius: at.size.y * radius, angle })
     }
 }
 
 pub struct Art {
     sprites: Vec<(BuildingKind, Sprite)>,
-    /// Scripted voxel versions of some buildings (see `voxart`).
-    voxel: Vec<(BuildingKind, Sprite)>,
-    /// Draw the voxel versions where there are any.
-    pub voxels: bool,
+    /// The modelled styles (see `voxart`), in the order of [`Style::MODELLED`], baked on first use.
+    models: Vec<Option<ModelArt>>,
+    /// How buildings, trees and people are drawn; see [`Art::set_style`].
+    style: Style,
 }
 
 /// Footprint widths in world pixels (node spacing is 32).
@@ -297,16 +307,47 @@ impl Art {
                 let mut s = Sprite::new(png(k), world_width(k.size()));
                 if k == Mill {
                     // assets/buildings/buildings.toml: hub of mill_11 at (96, 210) in its 394x737 cut-out.
-                    s.hub = Some(vec2(96.0 / 394.0, 210.0 / 737.0));
+                    s.hub = Some((vec2(96.0 / 394.0, 210.0 / 737.0), 0.45));
                 }
                 (k, s)
             })
             .collect();
-        Art { sprites, voxel: crate::voxart::building_sprites(), voxels: false }
+        Art { sprites, models: Style::MODELLED.iter().map(|_| None).collect(), style: Style::Painted }
+    }
+
+    pub fn style(&self) -> Style {
+        self.style
+    }
+
+    /// Switches to `style`, baking its models first if this is its first use (a second or so).
+    pub fn set_style(&mut self, style: Style) {
+        if let Some(i) = Style::MODELLED.iter().position(|&s| s == style) {
+            if self.models[i].is_none() {
+                self.models[i] = Some(ModelArt::load(style));
+            }
+        }
+        self.style = style;
+    }
+
+    /// Whether buildings, trees and people are drawn from models.
+    pub fn modelled(&self) -> bool {
+        self.models().is_some()
+    }
+
+    /// The baked models of the current style, unless it is the painted one.
+    pub fn models(&self) -> Option<&ModelArt> {
+        let i = Style::MODELLED.iter().position(|&s| s == self.style)?;
+        self.models[i].as_ref()
     }
 
     pub fn get(&self, kind: BuildingKind) -> &Sprite {
-        let voxel = self.voxel.iter().find(|(k, _)| self.voxels && *k == kind);
-        &voxel.or_else(|| self.sprites.iter().find(|(k, _)| *k == kind)).expect("every kind has a sprite").1
+        let modelled = self.models().and_then(|m| m.buildings.iter().find(|(k, _)| *k == kind));
+        &modelled.or_else(|| self.sprites.iter().find(|(k, _)| *k == kind)).expect("every kind has a sprite").1
+    }
+
+    /// The yard under a building, when it is drawn from a model that has one. It shares the
+    /// building sprite's size and anchor, so the building's placement fits it.
+    pub fn yard(&self, kind: BuildingKind) -> Option<&Sprite> {
+        self.models()?.yards.iter().find(|(k, _)| *k == kind).map(|(_, s)| s)
     }
 }

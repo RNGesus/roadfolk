@@ -12,8 +12,9 @@ cargo run --release -p roadfolk -- --demo     # start with an auto-built economy
 cargo run --release -p roadfolk -- --seed 7
 cargo run --release -p roadfolk -- --ui-scale 2   # override display scale (or ROADFOLK_UI_SCALE=2)
 cargo run --release -p roadfolk -- --headless [--seed 7] [--minutes 60]   # no window: demo economy report
-cargo run --release -p roadfolk -- --demo --voxels   # voxel art prototype (toggle in game with V)
-cargo run --release -p roadfolk -- --voxel-sheet sheet.png   # every voxel model on one image, no window
+cargo run --release -p roadfolk -- --demo --art smooth   # modelled art: voxel, smooth or fine (cycle in game with V)
+cargo run --release -p roadfolk -- --art fine --voxel-sheet sheet.png   # every model in that style on one image, no window
+cargo run --release -p roadfolk -- --style-sheet styles.png   # a few models in every candidate style, one row each
 cargo test --workspace                        # headless economy + determinism tests
 ```
 
@@ -33,7 +34,7 @@ appears and nothing grabs the mouse; without Xvfb, or with `--visible`, a normal
 | Right-drag, `WASD`/arrows, wheel | Scroll / zoom |
 | `Space`, `+` / `-` | Pause, game speed |
 | `Ctrl` + `+` / `-` / `0` | Display scale up / down / reset |
-| `V` | Voxel art on / off (prototype) |
+| `V` | Next art style: painted, voxel, smooth, fine (prototype) |
 
 Display scale is detected from the desktop (`GDK_SCALE` / `QT_SCALE_FACTOR`, needed under XWayland with
 zero-scaling where the window gets raw pixels) and scales both the map and the HUD; the HUD shrinks if the
@@ -75,16 +76,20 @@ crates/sim    pure simulation, zero dependencies, deterministic (fixed 20 Hz tic
   world.rs      flags, roads, carriers, donkeys, goods, buildings, workers, animals, dispatcher,
                 Command API, checksum
   scenario.rs   auto-placement helpers (demo economy; a starting point for an AI player)
-crates/vox    scripted voxel art, zero dependencies
+crates/vox    scripted 3D art, zero dependencies
   lib.rs        shared palette (materials as short colour ramps), Model grid
   kit.rs        parts: walls, half-timbering, gable/cone roofs, towers, doors, windows, logs, saw blade...
-  catalog.rs    the models, each a few lines of kit calls
+  catalog.rs    the voxel models, each a few lines of kit calls
   bake.rs       CPU ray caster to isometric sprites: face light, corner AO, self-shadow, outlines
+  shape.rs      models as shapes (signed distance fields): smooth renderer, voxelizer at any density
+  parts.rs      the kit again as shapes: round logs, recessed windows, proud beams, sloped roofs
+  models.rs     every catalog model as shapes, same layout and units
+  look.rs       face light and pixel-scale surface patterns for the smooth renderer
 crates/game   macroquad renderer + input; turns clicks into sim::Command
   main.rs       input, map drawing, procedural sprites (trees, people, deer, donkeys, fields, wares)
   hud.rs        top bar, build menu, stock panel, inspector text
   art.rs        painted building sprites: placement, sheared shadows, construction reveal, mill sails
-  voxart.rs     bakes the voxel models at start-up (~30 ms), picks person facing/walk frame, contact sheet
+  voxart.rs     art styles; bakes a style's models on first use, person facing/walk frame, sheets
   gfx.rs        terrain mesh, render targets, shadow layer, bloom + colour grading
   shaders.rs    GLSL: procedural terrain/water, shadow blur, bloom, final grade
 assets/buildings  building art: manifest (buildings.toml), chosen variants (picks.toml), game sprites
@@ -109,13 +114,24 @@ The game embeds the sprites of all 24 building kinds the sim has (the toolmaker 
 Mills get no painted sails (the model draws them wrong): the tower sprite has a hub (`hubs` in the manifest)
 where the game draws the sails, turning while the mill works; `sails.py` holds the same geometry.
 
-## Voxel art (prototype)
+## Modelled art (prototype)
 An alternative style built entirely in code, no textures: models are voxel grids assembled from a small
 kit of parts (`crates/vox`), coloured from one shared palette and baked once at start-up into sprites with
 the same light, voxel size and outline for everything, which keeps buildings, trees and people cohesive.
-So far: woodcutter, sawmill, headquarters, three broadleaf trees, two pines and a carrier with four facings
-and a four-frame walk cycle (the shirt is a separate layer, tinted per trade). Other buildings keep the
-painted art. Scale: a small building is 16 × 16 voxels, a person 8 voxels tall, 2.75 baked px per world px.
+All 24 buildings (`vox/src/catalog.rs`, mostly 10–25 lines each on the kit's `cottage`, `fence`, `heap`,
+`rock_mass`, `cart`...), three broadleaf trees, two pines and a carrier with four facings and a four-frame
+walk cycle (the shirt is a separate layer, tinted per trade). The mill's sails are still drawn by the game,
+turning around `catalog::MILL_HUB`. Scale: a small building is 16 × 16 voxels, a person 8 voxels tall, 2.75 baked px per world px.
+Each building stands in a yard of packed earth a few voxels wider all round: a flat ground layer of the
+model (`kit::yard`, `kit::trodden_path`), baked into its own image and drawn under roads and shadows.
+
+The same models also exist as shapes (`vox/src/models.rs`, built from `parts.rs`): boxes, cylinders,
+cones, ellipsoids, rods and gable prisms, painted in order, with carves. They give two more styles with the
+same palette, light and outlines: **smooth** (rays marched to the true surfaces, flat colours with board
+seams, stone courses and roof rows drawn at pixel scale) and **fine** (the shapes turned into voxels a third
+the size). All styles bake to images of the same size, so the game places them alike. `--art` picks the
+style at start, `V` cycles painted → voxel → smooth → fine; a style's sprites are baked on first use, on all
+cores (well under a second).
 
 ## Not in the POC yet
 Demolition, territory/borders, military buildings and soldiers (swords and shields are made but not used yet),

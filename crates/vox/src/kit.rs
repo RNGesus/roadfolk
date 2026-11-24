@@ -20,9 +20,11 @@ pub enum Pat {
     Masonry,
     /// Roof rows: alternating shades per layer, with a little noise.
     Rows,
+    /// Lumps a few voxels across, one shade each, for rock built from small voxels.
+    Lumps,
 }
 
-fn shade(mat: Mat, pat: Pat, x: i32, y: i32, z: i32, salt: u32) -> usize {
+pub(crate) fn shade(mat: Mat, pat: Pat, x: i32, y: i32, z: i32, salt: u32) -> usize {
     let n = mat.ramp().len();
     let r = |a: i32, b: i32, c: i32| hash(a, b, c, salt) as usize;
     match pat {
@@ -48,6 +50,10 @@ fn shade(mat: Mat, pat: Pat, x: i32, y: i32, z: i32, salt: u32) -> usize {
                 1 + r(run.div_euclid(3), course, 2) % (n - 1).max(1)
             }
         }
+        Pat::Lumps => {
+            let lump = r(x.div_euclid(3) + z.div_euclid(3), y.div_euclid(3) - z.div_euclid(3), z.div_euclid(3));
+            if r(x, y, z) % 7 == 0 { lump.wrapping_add(1) % n } else { lump % n }
+        }
         Pat::Rows => {
             let base = if z.rem_euclid(2) == 0 { n - 1 } else { n.saturating_sub(2) };
             if r(x, y, z) % 5 == 0 {
@@ -56,6 +62,17 @@ fn shade(mat: Mat, pat: Pat, x: i32, y: i32, z: i32, salt: u32) -> usize {
                 base
             }
         }
+    }
+}
+
+/// The usual pattern of a material: boards, masonry, roof rows, or noise.
+pub fn pat_for(mat: Mat) -> Pat {
+    match mat {
+        Mat::Plank => Pat::Boards,
+        Mat::Stone => Pat::Masonry,
+        Mat::Tile | Mat::Shingle | Mat::Slate | Mat::Thatch => Pat::Rows,
+        Mat::Rock => Pat::Lumps,
+        _ => Pat::Noise,
     }
 }
 
@@ -367,4 +384,287 @@ pub fn chopping_block(m: &mut Model, (x, y): (i32, i32)) {
     m.set(x, y, 2, Mat::Iron.idx(2));
     m.set(x, y + 1, 2, Mat::Beam.idx(2));
     m.set(x, y + 2, 3, Mat::Beam.idx(2));
+}
+
+/// A yard of packed earth on the ground layer: the box `(x0, y0)..(x1, y1)` with its corners rounded
+/// by `round` and a ragged rim, mottled, with a few darker scuffs. Ground already laid (fields,
+/// rails, water) is kept.
+pub fn yard(m: &mut Model, (x0, y0): (i32, i32), (x1, y1): (i32, i32), round: f32, seed: u32) {
+    let (cx, cy) = ((x0 + x1) as f32 / 2.0, (y0 + y1) as f32 / 2.0);
+    let (hx, hy) = ((x1 - x0) as f32 / 2.0 - round, (y1 - y0) as f32 / 2.0 - round);
+    for y in y0..y1 {
+        for x in x0..x1 {
+            // Distance outside the inner box, i.e. a rounded rectangle of radius `round`.
+            let dx = ((x as f32 + 0.5 - cx).abs() - hx).max(0.0);
+            let dy = ((y as f32 + 0.5 - cy).abs() - hy).max(0.0);
+            let out = (dx * dx + dy * dy).sqrt() - round;
+            let h = hash(x, y, 0, seed);
+            if m.get_ground(x, y) != 0 || out > 0.0 || (out > -1.0 && h.is_multiple_of(3)) {
+                continue;
+            }
+            let shade = match h % 11 {
+                0 if out < -2.0 => 0,
+                1..=3 => 1,
+                4 if out < -2.0 => 3,
+                _ => 2,
+            };
+            m.set_ground(x, y, Mat::Yard.idx(shade));
+        }
+    }
+}
+
+/// A lighter, well-trodden path on the ground layer from `(x, y)` along +x (`along_x`) or +y to the
+/// edge of the model, `w` cells wide: where the door leads to the flag.
+pub fn trodden_path(m: &mut Model, (x, y): (i32, i32), w: i32, along_x: bool) {
+    let len = if along_x { m.w - x } else { m.d - y };
+    for i in 0..len {
+        for j in 0..w {
+            let (px, py) = if along_x { (x + i, y + j) } else { (x + j, y + i) };
+            let edge = j == 0 || j == w - 1;
+            if edge && hash(px, py, 1, 9).is_multiple_of(3) {
+                continue;
+            }
+            m.set_ground(px, py, Mat::Yard.idx(if edge { 2 } else { 3 }));
+        }
+    }
+}
+
+/// Wall finishes for [`cottage`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Wall {
+    /// Horizontal boards with dark corner posts.
+    Planks,
+    /// Vertical boards with dark corner posts.
+    Battens,
+    /// Plaster in a timber frame.
+    Timber,
+    /// Whitewashed plaster.
+    Plaster,
+    Stone,
+    /// Stacked logs with their ends showing at the corners.
+    Logs,
+}
+
+/// The common house: a stone footing, walls `wall_h` high on `a..b`, and a gable roof of `roof`
+/// with its ridge along x or y. Returns the height where the roof starts.
+pub fn cottage(m: &mut Model, a: (i32, i32), b: (i32, i32), wall_h: i32, wall: Wall, roof: Mat, along_x: bool) -> i32 {
+    fill(m, (a.0, a.1, 0), (b.0, b.1, 1), Mat::Stone, Pat::Masonry);
+    let top = 1 + wall_h;
+    let gable = match wall {
+        Wall::Planks => {
+            walls(m, a, b, 1, top, Mat::Plank, Pat::Boards);
+            corner_posts(m, a, b, 1, top);
+            (Mat::Plank, Pat::Boards)
+        }
+        Wall::Battens => {
+            walls(m, a, b, 1, top, Mat::Plank, Pat::Battens);
+            corner_posts(m, a, b, 1, top);
+            (Mat::Plank, Pat::Battens)
+        }
+        Wall::Timber => {
+            half_timber(m, a, b, 1, top);
+            (Mat::Plaster, Pat::Noise)
+        }
+        Wall::Plaster => {
+            walls(m, a, b, 1, top, Mat::Plaster, Pat::Noise);
+            (Mat::Plaster, Pat::Noise)
+        }
+        Wall::Stone => {
+            walls(m, a, b, 1, top, Mat::Stone, Pat::Masonry);
+            (Mat::Stone, Pat::Masonry)
+        }
+        Wall::Logs => {
+            walls(m, a, b, 1, top, Mat::Bark, Pat::Noise);
+            for z in 1..top {
+                for (x, y) in [(a.0, a.1), (b.0 - 1, a.1), (a.0, b.1 - 1), (b.0 - 1, b.1 - 1)] {
+                    put(m, x, y, z, if z % 2 == 0 { Mat::LogEnd } else { Mat::Bark }, Pat::Noise);
+                }
+            }
+            (Mat::Bark, Pat::Noise)
+        }
+    };
+    gable_roof(m, a, b, top, along_x, 1, roof, gable);
+    top
+}
+
+/// A rail fence around `a..b` at ground level: posts every third cell and a rail between them.
+/// Cells where `gate(x, y)` is true are left open.
+pub fn fence(m: &mut Model, (x0, y0): (i32, i32), (x1, y1): (i32, i32), gate: impl Fn(i32, i32) -> bool) {
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let ring = x == x0 || y == y0 || x == x1 - 1 || y == y1 - 1;
+            if !ring || gate(x, y) {
+                continue;
+            }
+            let corner = (x == x0 || x == x1 - 1) && (y == y0 || y == y1 - 1);
+            if corner || (x + y).rem_euclid(3) == 0 {
+                put(m, x, y, 0, Mat::Beam, Pat::Noise);
+                put(m, x, y, 1, Mat::Beam, Pat::Noise);
+                put(m, x, y, 2, Mat::Beam, Pat::Flat(0));
+            } else {
+                put(m, x, y, 1, Mat::Plank, Pat::Flat(1));
+            }
+        }
+    }
+}
+
+/// A barrel standing at (x, y, z): two voxels of staves with a dark hoop between.
+pub fn barrel(m: &mut Model, (x, y, z): (i32, i32, i32)) {
+    m.set(x, y, z, Mat::Plank.idx(1));
+    m.set(x, y, z + 1, Mat::Beam.idx(0));
+    m.set(x, y, z + 2, Mat::Plank.idx(2));
+}
+
+/// A wooden crate, `s` voxels on a side.
+pub fn crate_box(m: &mut Model, (x, y, z): (i32, i32, i32), s: i32) {
+    fill(m, (x, y, z), (x + s, y + s, z + s), Mat::Plank, Pat::Battens);
+}
+
+/// A sack of grain or flour.
+pub fn sack(m: &mut Model, (x, y, z): (i32, i32, i32)) {
+    m.set(x, y, z, Mat::Plaster.idx(0));
+    m.set(x, y, z + 1, Mat::Plaster.idx(1));
+}
+
+/// A rough cone-shaped heap of `mat` (coal, ore, hay, coins...), radius `r`, `h` high.
+pub fn heap(m: &mut Model, (cx, cy): (f32, f32), r: f32, h: i32, mat: Mat) {
+    for z in 0..h {
+        let rz = r * (1.0 - z as f32 / h as f32) + 0.3;
+        disc(m, (cx, cy), rz, z, |m, x, y| {
+            if z == 0 || !hash(x, y, z, 31).is_multiple_of(5) {
+                put(m, x, y, z, mat, Pat::Noise);
+            }
+        });
+    }
+}
+
+/// A lumpy rock outcrop: an ellipsoid around `c` with radii `r`, its surface pushed in and out,
+/// with tufts of grass on top.
+pub fn rock_mass(m: &mut Model, c: (f32, f32, f32), r: (f32, f32, f32), seed: u32) {
+    let (lo, hi) = ((c.0 - r.0 - 1.0) as i32, (c.0 + r.0 + 1.0) as i32);
+    let (ylo, yhi) = ((c.1 - r.1 - 1.0) as i32, (c.1 + r.1 + 1.0) as i32);
+    for z in 0..(c.2 + r.2 + 1.0) as i32 {
+        for y in ylo..=yhi {
+            for x in lo..=hi {
+                // Lumps: the surface moves with a coarse hash of the position.
+                let bump = (hash(x.div_euclid(3), y.div_euclid(3), z.div_euclid(3), seed) % 100) as f32 / 100.0;
+                let d = ((x as f32 + 0.5 - c.0) / r.0).powi(2)
+                    + ((y as f32 + 0.5 - c.1) / r.1).powi(2)
+                    + ((z as f32 + 0.5 - c.2) / r.2).powi(2);
+                if d <= 0.82 + 0.3 * bump {
+                    put(m, x, y, z, Mat::Stone, Pat::Masonry);
+                }
+            }
+        }
+    }
+    // Grass on the tops that see the sky.
+    for y in ylo..=yhi {
+        for x in lo..=hi {
+            if let Some(z) = (0..m.h).rev().find(|&z| m.get(x, y, z) != 0) {
+                if Mat::of(m.get(x, y, z)).is_some_and(|(mat, _)| mat == Mat::Stone) && hash(x, y, z, seed + 5).is_multiple_of(4) {
+                    put(m, x, y, z, Mat::Leaves, Pat::Noise);
+                }
+            }
+        }
+    }
+}
+
+/// A grain field on `a..b`: rows of stalks two voxels high across y, earth between them on the
+/// ground layer.
+pub fn grain_field(m: &mut Model, (x0, y0): (i32, i32), (x1, y1): (i32, i32)) {
+    for y in y0..y1 {
+        for x in x0..x1 {
+            m.set_ground(x, y, Mat::Dirt.idx(((x + y) % 2) as usize));
+            if (y - y0) % 2 == 0 && !hash(x, y, 0, 17).is_multiple_of(7) {
+                put(m, x, y, 0, Mat::Grain, Pat::Flat(0));
+                let tip = 1 + (hash(x, y, 1, 17) % 2) as usize;
+                m.set(x, y, 1, Mat::Grain.idx(tip));
+            }
+        }
+    }
+}
+
+/// Mine rails on the ground layer: sleepers and two iron rails, three cells wide, from (x, y)
+/// along +x (`along_x`) or +y to the edge of the model.
+pub fn rails(m: &mut Model, (x, y): (i32, i32), along_x: bool) {
+    let len = if along_x { m.w - x } else { m.d - y };
+    for i in 0..len {
+        for j in 0..3 {
+            let (px, py) = if along_x { (x + i, y + j) } else { (x + j, y + i) };
+            let v = if j != 1 { Mat::Iron.idx(1) } else if i % 2 == 0 { Mat::Beam.idx(1) } else { Mat::Yard.idx(1) };
+            m.set_ground(px, py, v);
+        }
+    }
+}
+
+/// A mine cart, 3 × 3 on dark wheels, heaped with `load`.
+pub fn cart(m: &mut Model, (x, y): (i32, i32), load: Mat) {
+    let (lx, ly) = (3, 3);
+    for (dx, dy) in [(0, 0), (lx - 1, 0), (0, ly - 1), (lx - 1, ly - 1)] {
+        m.set(x + dx, y + dy, 0, Mat::Dark.idx(0));
+    }
+    fill(m, (x, y, 1), (x + lx, y + ly, 3), Mat::Beam, Pat::Battens);
+    for (dx, dy) in [(0, 0), (lx - 1, 0), (0, ly - 1), (lx - 1, ly - 1)] {
+        m.set(x + dx, y + dy, 2, Mat::Iron.idx(1));
+    }
+    for dy in 0..ly {
+        for dx in 0..lx {
+            put(m, x + dx, y + dy, 3, load, Pat::Noise);
+        }
+    }
+    put(m, x + 1, y + 1, 4, load, Pat::Noise);
+}
+
+/// An upright wheel in the x–z plane at `y` (grindstone, water wheel, cart wheel), dark hub.
+pub fn wheel(m: &mut Model, cx: f32, y: i32, cz: f32, r: f32, mat: Mat) {
+    let (lo, hi) = ((cx - r).floor() as i32, (cx + r).ceil() as i32);
+    let (zlo, zhi) = ((cz - r).floor() as i32, (cz + r).ceil() as i32);
+    for z in zlo..zhi {
+        for x in lo..hi {
+            let (dx, dz) = (x as f32 + 0.5 - cx, z as f32 + 0.5 - cz);
+            let d = (dx * dx + dz * dz).sqrt();
+            if d < 0.8 {
+                m.set(x, y, z, Mat::Dark.idx(0));
+            } else if d <= r {
+                put(m, x, y, z, mat, Pat::Noise);
+            }
+        }
+    }
+}
+
+/// A pig facing +x with its back at z = 2: legs, a body four long and two wide, a snout.
+pub fn pig(m: &mut Model, (x, y): (i32, i32)) {
+    for (dx, dy) in [(0, 0), (3, 0), (0, 1), (3, 1)] {
+        m.set(x + dx, y + dy, 0, Mat::Pig.idx(0));
+    }
+    fill(m, (x, y, 1), (x + 4, y + 2, 3), Mat::Pig, Pat::Noise);
+    m.set(x + 4, y, 2, Mat::Pig.idx(1));
+    m.set(x + 4, y + 1, 2, Mat::Pig.idx(1));
+    m.set(x + 4, y, 1, Mat::Pig.idx(0));
+}
+
+/// A pond on the ground layer: water within `r` of `c`, deeper in the middle, ragged at the rim.
+pub fn pond(m: &mut Model, c: (f32, f32), r: f32) {
+    for y in 0..m.d {
+        for x in 0..m.w {
+            let d = ((x as f32 + 0.5 - c.0).powi(2) + (y as f32 + 0.5 - c.1).powi(2)).sqrt();
+            if d > r || (d > r - 1.0 && hash(x, y, 2, 3).is_multiple_of(3)) {
+                continue;
+            }
+            let s = if d < r * 0.5 { 0 } else if d < r - 1.5 { 1 } else { 2 };
+            m.set_ground(x, y, Mat::Water.idx(s));
+        }
+    }
+}
+
+/// Clears a disc of radius `r` around `c` on the layers `z0..z1` (hollowing a well or a stack).
+pub fn disc_clear(m: &mut Model, c: (f32, f32), r: f32, z0: i32, z1: i32) {
+    for z in z0..z1 {
+        disc(m, c, r, z, |m, x, y| m.set(x, y, z, 0));
+    }
+}
+
+/// One layer of `mat` in a disc of radius `r` around `c` at height `z`.
+pub fn disc_put(m: &mut Model, c: (f32, f32), r: f32, z: i32, mat: Mat) {
+    disc(m, c, r, z, |m, x, y| put(m, x, y, z, mat, Pat::Noise));
 }
