@@ -728,6 +728,102 @@ pub fn person(frame: usize) -> Model {
     m
 }
 
+/// The leg of a walking animal at `x` (hip) and `y`, standing `hip` voxels high with a dark hoof:
+/// the lower part steps `off` (-1, 0 or 1) along x.
+fn animal_leg(m: &mut Model, mat: Mat, (x, y): (i32, i32), hip: i32, off: i32) {
+    m.set(x + off, y, 0, Dark.idx(0));
+    for z in 1..hip {
+        m.set(if z < hip / 2 + 1 { x + off } else { x }, y, z, mat.idx((z % 2) as usize));
+    }
+}
+
+/// How far the legs step in walk frame `frame` (out, under, back, under), as in [`person`].
+fn animal_stride(frame: usize) -> i32 {
+    match frame % 4 {
+        0 => 1,
+        2 => -1,
+        _ => 0,
+    }
+}
+
+/// A roe deer facing +x on an 8 × 8 footprint, in walk frame `frame` (0..4) or grazing (4), as
+/// [`crate::nature::deer`]; a `stag` has antlers.
+pub fn deer(frame: usize, stag: bool) -> Model {
+    let mut m = Model::new(8, 8, 10);
+    let graze = frame == crate::nature::GRAZE;
+    let st = if graze { 0 } else { animal_stride(frame) };
+    for (x, y, off) in [(2, 3, st), (2, 4, -st), (5, 3, -st), (5, 4, st)] {
+        animal_leg(&mut m, Coat, (x, y), 3, off);
+    }
+    fill(&mut m, (2, 3, 3), (6, 5, 5), Coat, Pat::Noise);
+    for x in 2..6 {
+        for y in 3..5 {
+            m.set(x, y, 3, Coat.idx(3));
+        }
+    }
+    // The pale rump and its tail.
+    for y in 3..5 {
+        m.set(1, y, 4, Plaster.idx(2));
+    }
+    if graze {
+        for y in 3..5 {
+            m.set(6, y, 3, Coat.idx(1));
+            m.set(6, y, 2, Coat.idx(2));
+            m.set(7, y, 1, Coat.idx(2));
+        }
+        m.set(7, 3, 2, Coat.idx(1));
+        m.set(7, 4, 0, Dark.idx(0));
+    } else {
+        for y in 3..5 {
+            m.set(6, y, 5, Coat.idx(1));
+            m.set(6, y, 6, Coat.idx(2));
+            m.set(7, y, 6, Coat.idx(2));
+            m.set(6, y, 7, Coat.idx(1)); // ears
+        }
+        m.set(7, 3, 6, Dark.idx(0)); // nose
+        if stag {
+            for y in [3, 4] {
+                m.set(5, y, 8, Bark.idx(1));
+                m.set(5, y, 9, Bark.idx(1));
+            }
+            m.set(6, 3, 9, Bark.idx(0));
+            m.set(6, 4, 9, Bark.idx(0));
+        }
+    }
+    m
+}
+
+/// A pack donkey facing +x on an 8 × 8 footprint in walk frame `frame` (0..4), as
+/// [`crate::nature::pack_donkey`]: grey, pale muzzle, long ears, a red blanket and a pack frame.
+pub fn pack_donkey(frame: usize) -> Model {
+    let mut m = Model::new(8, 8, 9);
+    let st = animal_stride(frame);
+    for (x, y, off) in [(2, 3, st), (2, 4, -st), (5, 3, -st), (5, 4, st)] {
+        animal_leg(&mut m, Hide, (x, y), 2, off);
+    }
+    fill(&mut m, (2, 3, 2), (6, 5, 4), Hide, Pat::Noise);
+    for y in 3..5 {
+        m.set(1, y, 3, Dark.idx(1)); // tail
+        m.set(6, y, 4, Hide.idx(1)); // neck
+        m.set(6, y, 5, Hide.idx(2)); // head
+        m.set(7, y, 5, Hide.idx(2));
+        m.set(7, y, 4, Plaster.idx(0)); // muzzle
+        m.set(6, y, 6, Hide.idx(1)); // ears
+        m.set(6, y, 7, Dark.idx(1));
+        m.set(5, y, 5, Dark.idx(1)); // mane
+    }
+    // Blanket over the back, hanging down the sides, and the pack frame on it.
+    for x in 3..5 {
+        for y in 2..6 {
+            let side = y == 2 || y == 5;
+            m.set(x, y, if side { 3 } else { 4 }, Banner.idx((x + y) as usize % 2));
+        }
+        m.set(x, 3, 5, Beam.idx(1));
+        m.set(x, 4, 5, Beam.idx(2));
+    }
+    m
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

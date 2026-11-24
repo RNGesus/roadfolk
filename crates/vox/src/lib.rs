@@ -14,6 +14,7 @@ pub mod desert;
 pub mod kit;
 pub mod look;
 pub mod models;
+pub mod nature;
 pub mod parts;
 pub mod shape;
 pub mod theme;
@@ -83,10 +84,14 @@ pub enum Mat {
     Paper,
     /// Red-orange foliage (maples).
     Maple,
+    /// A deer's red-brown summer coat.
+    Coat,
+    /// A donkey's grey hide.
+    Hide,
 }
 
 impl Mat {
-    pub const ALL: [Mat; 43] = [
+    pub const ALL: [Mat; 45] = [
         Mat::Plank,
         Mat::Beam,
         Mat::Stone,
@@ -130,6 +135,8 @@ impl Mat {
         Mat::Bamboo,
         Mat::Paper,
         Mat::Maple,
+        Mat::Coat,
+        Mat::Hide,
     ];
 
     /// Shades from dark to light (sRGB).
@@ -179,6 +186,8 @@ impl Mat {
             Mat::Bamboo => &[[120, 128, 58], [146, 152, 72], [172, 174, 94]],
             Mat::Paper => &[[206, 196, 168], [226, 218, 194], [242, 236, 216]],
             Mat::Maple => &[[130, 38, 28], [162, 54, 34], [192, 78, 42], [216, 108, 56], [232, 140, 72]],
+            Mat::Coat => &[[112, 66, 38], [138, 84, 48], [162, 102, 60], [184, 122, 76]],
+            Mat::Hide => &[[98, 92, 88], [120, 114, 108], [140, 134, 126], [160, 154, 146]],
         }
     }
 

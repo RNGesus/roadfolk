@@ -7,6 +7,7 @@ use macroquad::prelude::*;
 use sim::{BuildingKind, NodeId};
 use vox::bake::{bake_tinted, bake_with, BakeOpts, Baked};
 use vox::shape::{self, Scene};
+use vox::nature::{self, GRAZE, RUBBLE_SEEDS, STONE_SIZES, WALK_FRAMES};
 use vox::{catalog, models, Mat, Model, Theme};
 
 use crate::art::Sprite;
@@ -200,6 +201,10 @@ pub const FACINGS: usize = 4;
 pub const FRAMES: usize = 4;
 const LEAFY: u32 = 3;
 const PINES: u32 = 2;
+/// Different stone piles of each size.
+const STONE_SEEDS: u32 = 2;
+/// Deer frames: walking, then grazing.
+const DEER_FRAMES: usize = GRAZE + 1;
 
 /// Everything baked in one modelled style and theme.
 pub struct ModelArt {
@@ -209,6 +214,40 @@ pub struct ModelArt {
     pines: Vec<Sprite>,
     /// `[facing][frame]`: the figure, and its shirt alone (drawn tinted on top).
     person: Vec<Vec<(Sprite, Sprite)>>,
+    /// `[seed][size]`: stone piles, from a few stones to a full heap.
+    stones: Vec<Vec<Sprite>>,
+    /// Pieces of rubble laid between neighbouring stone piles.
+    rubble: Vec<Sprite>,
+    /// `[stag][facing][frame]`: hinds and stags, walking or grazing.
+    deer: Vec<Vec<Vec<Sprite>>>,
+    /// `[facing][frame]`: the carriers' pack donkeys.
+    donkey: Vec<Vec<Sprite>>,
+}
+
+/// A shape scene baked in `style`, voxelized one cell per unit for the voxel style (stones have no
+/// hand-made catalog model).
+fn bake_scene(style: Style, scene: impl Fn() -> Scene + Send) -> Bake {
+    bake(style, || shape::voxelize(&scene(), 1), &scene, None, None)
+}
+
+/// Facing index of a walker heading along `dir` (screen space): lower right (+x), lower left (+y),
+/// upper left (-x), upper right (-y), as [`FACINGS`].
+fn facing(dir: Vec2) -> usize {
+    match (dir.x >= 0.0, dir.y < -0.05) {
+        (true, false) => 0,
+        (false, false) => 1,
+        (false, true) => 2,
+        (true, true) => 3,
+    }
+}
+
+/// The walk frame at `phase` (0..1 per stride pair); standing still uses the passing pose.
+fn walk_frame(moving: bool, phase: f32) -> usize {
+    if moving {
+        (phase.rem_euclid(1.0) * WALK_FRAMES as f32) as usize % WALK_FRAMES
+    } else {
+        1
+    }
 }
 
 /// Bakes every model of `style` (the slow part, on all cores; sprites are made afterwards on the
@@ -230,6 +269,26 @@ fn bake_all(style: Style, theme: Theme) -> Vec<Bake> {
     for f in 0..FACINGS as u32 {
         for i in 0..FRAMES {
             jobs.push(Box::new(move || bake(style, || catalog::person(i).rotated(f), || models::person(i).turned(f), Some(Mat::Shirt), None)));
+        }
+    }
+    for seed in 0..STONE_SEEDS {
+        for size in 0..STONE_SIZES {
+            jobs.push(Box::new(move || bake_scene(style, move || nature::stones(theme, size, seed))));
+        }
+    }
+    for seed in 0..RUBBLE_SEEDS {
+        jobs.push(Box::new(move || bake_scene(style, move || nature::rubble(theme, seed))));
+    }
+    for stag in [false, true] {
+        for f in 0..FACINGS as u32 {
+            for i in 0..DEER_FRAMES {
+                jobs.push(Box::new(move || bake(style, || catalog::deer(i, stag).rotated(f), || nature::deer(i, stag).turned(f), None, None)));
+            }
+        }
+    }
+    for f in 0..FACINGS as u32 {
+        for i in 0..WALK_FRAMES {
+            jobs.push(Box::new(move || bake(style, || catalog::pack_donkey(i).rotated(f), || nature::pack_donkey(i).turned(f), None, None)));
         }
     }
     parallel(jobs)
@@ -258,7 +317,12 @@ impl ModelArt {
                     .collect()
             })
             .collect();
-        ModelArt { buildings, yards, leafy, pines, person }
+        let mut take = |n: usize| it.by_ref().take(n).map(Bake::sprite).collect::<Vec<_>>();
+        let stones = (0..STONE_SEEDS).map(|_| take(STONE_SIZES)).collect();
+        let rubble = take(RUBBLE_SEEDS as usize);
+        let deer = (0..2).map(|_| (0..FACINGS).map(|_| take(DEER_FRAMES)).collect()).collect();
+        let donkey = (0..FACINGS).map(|_| take(WALK_FRAMES)).collect();
+        ModelArt { buildings, yards, leafy, pines, person, stones, rubble, deer, donkey }
     }
 
     pub fn tree(&self, n: NodeId, pine: bool) -> &Sprite {
@@ -269,14 +333,29 @@ impl ModelArt {
     /// The figure for a walker heading along `dir` (screen space), at walk phase `phase` (0..1 per
     /// stride pair); standing still uses the passing pose.
     pub fn person(&self, dir: Vec2, moving: bool, phase: f32) -> &(Sprite, Sprite) {
-        let facing = match (dir.x >= 0.0, dir.y < -0.05) {
-            (true, false) => 0, // lower right (+x)
-            (false, false) => 1, // lower left (+y)
-            (false, true) => 2, // upper left (-x)
-            (true, true) => 3,  // upper right (-y)
-        };
-        let frame = if moving { (phase.rem_euclid(1.0) * FRAMES as f32) as usize % FRAMES } else { 1 };
-        &self.person[facing][frame]
+        &self.person[facing(dir)][walk_frame(moving, phase)]
+    }
+
+    /// The stone pile at node `n` with `amount` stones left to quarry (1 to 8).
+    pub fn stones(&self, n: NodeId, amount: u8) -> &Sprite {
+        let set = &self.stones[(n.wrapping_mul(2246822519) >> 9) as usize % self.stones.len()];
+        &set[((amount.max(1) as usize - 1) / 2).min(STONE_SIZES - 1)]
+    }
+
+    /// A piece of rubble between stone piles, picked by `seed`.
+    pub fn rubble(&self, seed: u32) -> &Sprite {
+        &self.rubble[seed as usize % self.rubble.len()]
+    }
+
+    /// A deer heading along `dir`, as [`ModelArt::person`]; standing deer may be grazing.
+    pub fn deer(&self, dir: Vec2, moving: bool, phase: f32, stag: bool, grazing: bool) -> &Sprite {
+        let frame = if !moving && grazing { GRAZE } else { walk_frame(moving, phase) };
+        &self.deer[stag as usize][facing(dir)][frame]
+    }
+
+    /// A pack donkey heading along `dir`, as [`ModelArt::person`].
+    pub fn donkey(&self, dir: Vec2, moving: bool, phase: f32) -> &Sprite {
+        &self.donkey[facing(dir)][walk_frame(moving, phase)]
     }
 }
 
@@ -287,14 +366,18 @@ pub fn write_sheet(path: &str, style: Style, theme: Theme) {
     let t = std::time::Instant::now();
     let mut names: Vec<String> = catalog::all().into_iter().map(|(n, _)| n).collect();
     names.extend((1..FACINGS).map(|f| format!("facing {f}")));
+    let nature_names = nature_sheet_names();
+    names.extend(nature_names.iter().cloned());
     let bakes: Vec<Baked> = {
         let mut v: Vec<Baked> = bake_all(style, theme).into_iter().map(|b| b.b).collect();
-        // bake_all gives buildings, trees, then people [facing][frame]: keep the frames of facing 0,
-        // then frame 0 of the other facings.
-        let people = v.split_off(BuildingKind::ALL.len() + (LEAFY + PINES) as usize);
+        // bake_all gives buildings, trees, people [facing][frame], then stones and animals: keep the
+        // frames of facing 0, then frame 0 of the other facings.
+        let mut people = v.split_off(BuildingKind::ALL.len() + (LEAFY + PINES) as usize);
+        let rest = people.split_off(FACINGS * FRAMES);
         let mut people: Vec<Option<Baked>> = people.into_iter().map(Some).collect();
         v.extend((0..FRAMES).map(|i| people[i].take().unwrap()));
         v.extend((1..FACINGS).map(|f| people[f * FRAMES].take().unwrap()));
+        v.extend(nature_sheet(rest));
         v
     };
     let baked_in = t.elapsed();
@@ -314,6 +397,34 @@ pub fn write_sheet(path: &str, style: Style, theme: Theme) {
     }
     let (width, height, _) = compose(&rows, 0, scale, path);
     println!("wrote {path} ({width}x{height}, {} style, {} theme, baked in {:.2}s): {}", style.name(), theme.name(), baked_in.as_secs_f32(), names.join(", "));
+}
+
+/// What [`nature_sheet`] shows, in order.
+fn nature_sheet_names() -> Vec<String> {
+    let mut v: Vec<String> = (0..STONE_SEEDS).flat_map(|s| (0..STONE_SIZES).map(move |k| format!("stones {s}/{k}"))).collect();
+    v.extend((0..RUBBLE_SEEDS).map(|s| format!("rubble {s}")));
+    v.extend((0..DEER_FRAMES).map(|i| format!("deer {i}")));
+    v.push("stag".into());
+    v.extend((1..FACINGS).map(|f| format!("deer facing {f}")));
+    v.extend((0..WALK_FRAMES).map(|i| format!("donkey {i}")));
+    v.extend((1..FACINGS).map(|f| format!("donkey facing {f}")));
+    v
+}
+
+/// Picks from the stones and animals at the end of [`bake_all`] (all stones and rubble; the deer's frames, a
+/// stag and the deer's other facings; the same for the donkey) for a sheet.
+fn nature_sheet<T>(rest: Vec<T>) -> Vec<T> {
+    let mut rest: Vec<Option<T>> = rest.into_iter().map(Some).collect();
+    let stones = (STONE_SEEDS as usize) * STONE_SIZES + RUBBLE_SEEDS as usize;
+    let deer = |stag: usize, f: usize, i: usize| stones + (stag * FACINGS + f) * DEER_FRAMES + i;
+    let donkey = |f: usize, i: usize| stones + 2 * FACINGS * DEER_FRAMES + f * WALK_FRAMES + i;
+    let mut pick: Vec<usize> = (0..stones).collect();
+    pick.extend((0..DEER_FRAMES).map(|i| deer(0, 0, i)));
+    pick.push(deer(1, 0, 1));
+    pick.extend((1..FACINGS).map(|f| deer(0, f, 1)));
+    pick.extend((0..WALK_FRAMES).map(|i| donkey(0, i)));
+    pick.extend((1..FACINGS).map(|f| donkey(f, 1)));
+    pick.into_iter().map(|i| rest[i].take().expect("each picked once")).collect()
 }
 
 /// The buildings a theme sheet shows when none are named.
@@ -352,14 +463,20 @@ pub fn write_game_sheet(path: &str, style: Style) {
     let style = if style == Style::Painted { Style::Smooth } else { style };
     let mut rows: Vec<Vec<Baked>> = Vec::new();
     for t in Theme::ALL {
-        let mut v: Vec<Baked> = bake_all(style, t).into_iter().map(|b| b.b).take(BuildingKind::ALL.len() + (LEAFY + PINES) as usize).collect();
+        let mut v: Vec<Baked> = bake_all(style, t).into_iter().map(|b| b.b).collect();
+        let mut people = v.split_off(BuildingKind::ALL.len() + (LEAFY + PINES) as usize);
+        let rest = people.split_off(FACINGS * FRAMES);
         let second = v.split_off(12);
         rows.push(v);
         rows.push(second);
+        // A person for scale, then the stones and animals.
+        let mut third = vec![people.swap_remove(1)];
+        third.extend(nature_sheet(rest));
+        rows.push(third);
     }
     let refs: Vec<Vec<&Baked>> = rows.iter().map(|r| r.iter().collect()).collect();
     let (width, height) = compose_scaled(&refs, GAME_SCALE, path);
-    println!("wrote {path} ({width}x{height}, {} style at {GAME_SCALE} px per sprite px): two rows per theme, {:?}", style.name(), Theme::ALL.map(Theme::name));
+    println!("wrote {path} ({width}x{height}, {} style at {GAME_SCALE} px per sprite px): three rows per theme (buildings, trees, then a person, stones and animals), {:?}", style.name(), Theme::ALL.map(Theme::name));
 }
 
 /// Like [`compose`] but at a fractional `scale`, each output pixel the average of the sprite

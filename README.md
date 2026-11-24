@@ -12,7 +12,7 @@ cargo run --release -p roadfolk -- --demo     # start with an auto-built economy
 cargo run --release -p roadfolk -- --seed 7
 cargo run --release -p roadfolk -- --ui-scale 2   # override display scale (or ROADFOLK_UI_SCALE=2)
 cargo run --release -p roadfolk -- --headless [--seed 7] [--minutes 60]   # no window: demo economy report
-cargo run --release -p roadfolk -- --demo --art smooth   # modelled art: voxel, smooth or fine (cycle in game with V)
+cargo run --release -p roadfolk -- --demo --art smooth   # art style: voxel (default), smooth, fine or painted (cycle in game with V)
 cargo run --release -p roadfolk -- --art fine --voxel-sheet sheet.png   # every model in that style on one image, no window
 cargo run --release -p roadfolk -- --style-sheet styles.png   # a few models in every candidate style, one row each
 cargo run --release -p roadfolk -- --demo --art smooth --theme desert   # building theme: default, desert or asian (cycle with T)
@@ -166,7 +166,13 @@ kit of parts (`crates/vox`), coloured from one shared palette and baked once at 
 the same light, voxel size and outline for everything, which keeps buildings, trees and people cohesive.
 All 24 buildings (`vox/src/catalog.rs`, mostly 10–25 lines each on the kit's `cottage`, `fence`, `heap`,
 `rock_mass`, `cart`...), three broadleaf trees, two pines and a carrier with four facings and a four-frame
-walk cycle (the shirt is a separate layer, tinted per trade). The mill's sails are still drawn by the game,
+walk cycle (the shirt is a separate layer, tinted per trade), and the land's stones and animals
+(`vox/src/nature.rs`): stone piles in four sizes that shrink as a quarry works them, roe deer (every third a
+stag) walking or grazing, and the carriers' pack donkeys, all with four facings. Neighbouring stone
+piles are joined into one outcrop by beds of rubble along the edges between them and a pile in the middle
+of each triangle of three (`Game::push_rubble`); this is drawing only, each node is still quarried on its own. The voxel style draws the
+deer and donkeys from hand-placed voxels (`catalog::deer`, `catalog::pack_donkey`), as it does people,
+since one voxel per unit is too coarse for legs and heads. The mill's sails are still drawn by the game,
 turning around `catalog::MILL_HUB`. Scale: a small building is 16 × 16 voxels, a person 8 voxels tall, 2.75 baked px per world px.
 Each building stands in a yard of packed earth a few voxels wider all round: a flat ground layer of the
 model (`kit::yard`, `kit::trodden_path`), baked into its own image and drawn under roads and shadows.
@@ -176,8 +182,8 @@ cones, ellipsoids, rods and gable prisms, painted in order, with carves. They gi
 same palette, light and outlines: **smooth** (rays marched to the true surfaces, flat colours with board
 seams, stone courses and roof rows drawn at pixel scale) and **fine** (the shapes turned into voxels a third
 the size). All styles bake to images of the same size, so the game places them alike. `--art` picks the
-style at start, `V` cycles painted → voxel → smooth → fine; a style's sprites are baked on first use, on all
-cores (well under a second).
+style at start (voxel by default), `V` cycles painted → voxel → smooth → fine; a style's sprites are baked
+on first use, on all cores (well under a second).
 
 ### Themes
 Three building traditions share the same palette, light and outlines: **default** (timber, plaster and

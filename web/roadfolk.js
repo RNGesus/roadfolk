@@ -18,6 +18,9 @@ miniquad_add_plugin({
   },
 });
 
+// The right button pans the map: keep the browser's context menu off the game.
+document.getElementById("glcanvas").addEventListener("contextmenu", (event) => event.preventDefault());
+
 const statusBox = document.getElementById("status");
 let loadedId = null;
 let dismissedError = null;

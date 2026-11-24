@@ -85,6 +85,10 @@ impl View {
 enum Sprite {
     Tree(NodeId, u32),
     Rock(NodeId, u8),
+    /// A piece of rubble joining neighbouring stone piles (modelled styles only): where it lies on
+    /// screen, its scale, which piece, and whether it is a whole pile (the middle of a triangle of
+    /// piles) rather than a bed of rubble.
+    Rubble(Vec2, f32, u32, bool),
     Field(NodeId, u32),
     Animal(u32),
     Flag(u32),
@@ -145,7 +149,7 @@ struct Args {
     max_fps: Option<NonZeroU32>,
     /// Take screenshots in a visible window instead of on a virtual display.
     visible: bool,
-    /// Start in this art style (`--art smooth`; `--voxels` is `--art voxel`).
+    /// Start in this art style (`--art smooth`; voxel if not given; `--voxels` is `--art voxel`).
     art: Option<voxart::Style>,
     /// Write every model of the `--art` style (voxel by default) to a PNG sheet and exit (no window).
     voxel_sheet: Option<String>,
@@ -346,9 +350,7 @@ async fn play(args: Args) {
     if let Some(theme) = args.theme {
         game.art.set_theme(theme);
     }
-    if let Some(style) = args.art {
-        game.art.set_style(style);
-    }
+    game.art.set_style(args.art.unwrap_or(voxart::Style::Voxel));
     game.palette_open = args.palette;
     game.stock_open = args.stock;
     let frame_budget = args.max_fps.map(|fps| Duration::from_secs_f64(1.0 / f64::from(fps.get())));
@@ -779,6 +781,9 @@ impl Game {
                 }
             }
         }
+        if self.art.modelled() {
+            self.push_rubble(&mut sprites, z, &on_screen);
+        }
         sprites.sort_by(|a, b| a.0.total_cmp(&b.0));
 
         // Soft shadows: silhouettes into their own layer, so overlapping shadows merge.
@@ -795,7 +800,21 @@ impl Game {
                     sprite.draw(at, WHITE);
                 }
                 Sprite::Tree(n, age) => draw_tree(self.sp(n), z, age, n, self.is_pine(n), t),
+                Sprite::Rock(..) | Sprite::Animal(_) | Sprite::Rubble(..) if self.art.modelled() => {
+                    let (sprite, at) = self.vox_nature(s, z, t).expect("stones and deer are modelled");
+                    sprite.draw(at, WHITE);
+                }
+                Sprite::Carrier(i) if self.art.modelled() && self.world.carriers[i as usize].donkey => {
+                    let (sprite, at) = self.vox_nature(s, z, t).expect("donkeys are modelled");
+                    sprite.draw(at, WHITE);
+                    let c = &self.world.carriers[i as usize];
+                    if let Some(ware) = c.carrying.map(|g| self.world.goods[&g].ware) {
+                        let load = vox::nature::DONKEY_LOAD_Z * vox::bake::H / voxart::PX_PER_WORLD + 2.5;
+                        draw_ware(vec2(at.pos.x + at.size.x / 2.0, at.ground - load * z), z, ware);
+                    }
+                }
                 Sprite::Rock(n, amount) => draw_rock(self.sp(n), z, amount),
+                Sprite::Rubble(..) => {}
                 Sprite::Field(n, age) => draw_field(self.sp(n), z, age, n, t),
                 Sprite::Animal(id) => {
                     let a = &self.world.animals[&id];
@@ -863,6 +882,10 @@ impl Game {
                 let (sprite, at) = self.vox_tree(n, age, z);
                 sprite.draw_shadow(at, 1.0);
             }
+            Sprite::Rock(..) | Sprite::Animal(_) | Sprite::Carrier(_) | Sprite::Rubble(..) if self.vox_nature(s, z, t).is_some() => {
+                let (sprite, at) = self.vox_nature(s, z, t).expect("just checked");
+                sprite.draw_shadow(at, 1.0);
+            }
             Sprite::Carrier(i) if self.art.modelled() && !self.world.carriers[i as usize].donkey => {
                 let ((body, _), at) = self.vox_person(&self.world.carriers[i as usize].walker, i, z);
                 body.draw_shadow(at, 1.0);
@@ -886,6 +909,7 @@ impl Game {
                     draw_ellipse(c.x, c.y, 8.5 * s, 6.0 * s, 35.0, WHITE);
                 }
             }
+            Sprite::Rubble(..) => {}
             Sprite::Rock(n, amount) => {
                 let p = self.sp(n);
                 let s = rock_scale(z, amount);
@@ -1004,16 +1028,90 @@ impl Game {
         (sprite, sprite.place(self.sp(n), tree_scale(z, age, n)))
     }
 
-    /// The modelled figure for a walker: facing where it goes, in step with its stride.
-    fn vox_person(&self, w: &Walker, id: u32, z: f32) -> (&(art::Sprite, art::Sprite), art::Placement) {
+    /// Rubble between neighbouring stone piles, so a cluster of stone nodes reads as one outcrop:
+    /// two beds of rubble along each edge joining two piles and a pile in the middle of each
+    /// triangle of three, smaller where the piles have been quarried down. Each piece sits at its own place on
+    /// screen (following slopes) and is sorted by depth like any sprite. Only nodes on screen
+    /// start an edge, so pieces at the very border may pop in a little late.
+    fn push_rubble(&self, sprites: &mut Vec<(f32, Sprite)>, z: f32, on_screen: &dyn Fn(Vec2, f32) -> bool) {
+        let map = &self.world.map;
+        let stones = |n: Option<NodeId>| match n.map(|n| map.object[n as usize]) {
+            Some(Object::Rock { amount }) => Some(amount),
+            _ => None,
+        };
+        let scale = |amount: u8| z * (0.6 + 0.06 * amount.min(8) as f32);
+        for n in 0..map.len() as NodeId {
+            let Some(a) = stones(Some(n)) else { continue };
+            let p = self.sp(n);
+            if !on_screen(p, 60.0 * z) {
+                continue;
+            }
+            let [e, se, sw] = [sim::E, sim::SE, sim::SW].map(|d| map.neighbor(n, d));
+            for (k, nb) in [e, se, sw].into_iter().enumerate() {
+                let Some(b) = stones(nb) else { continue };
+                let q = self.sp(nb.expect("has stones"));
+                let side = (q - p).perp().normalize_or_zero();
+                for (i, t) in [0.36, 0.64].into_iter().enumerate() {
+                    let seed = n.wrapping_mul(97) + (k * 7 + i) as u32;
+                    let off = (hash01(seed) - 0.5) * 4.0 * z;
+                    let at = p.lerp(q, t + (hash01(seed + 3) - 0.5) * 0.06) + side * off;
+                    sprites.push((at.y, Sprite::Rubble(at, scale(a.min(b)), seed, false)));
+                }
+            }
+            // The middles of the triangles below n: (n, E, SE) and (n, SE, SW).
+            for (k, (u, v)) in [(e, se), (se, sw)].into_iter().enumerate() {
+                if let (Some(b), Some(c)) = (stones(u), stones(v)) {
+                    let at = (p + self.sp(u.expect("has stones")) + self.sp(v.expect("has stones"))) / 3.0;
+                    let seed = n.wrapping_mul(131) + k as u32;
+                    sprites.push((at.y, Sprite::Rubble(at, scale(a.min(b).min(c)), seed, true)));
+                }
+            }
+        }
+    }
+
+    /// Where a walker heads (screen space) and how far through its stride pair it is (0..1).
+    fn walk_pose(&self, w: &Walker, id: u32) -> (Vec2, f32) {
         let dir = match w.next {
             Some(n) => self.node_pos[n as usize] - self.node_pos[w.pos as usize],
             None => vec2(self.facing(w, id), 0.0),
         };
         // Two frames per step between nodes; alternate feet on alternate nodes.
         let phase = ((w.pos % 2) as f32 + (w.step as f32 + self.alpha()) / STEP_TICKS as f32) / 2.0;
+        (dir, phase)
+    }
+
+    /// The modelled figure for a walker: facing where it goes, in step with its stride.
+    fn vox_person(&self, w: &Walker, id: u32, z: f32) -> (&(art::Sprite, art::Sprite), art::Placement) {
+        let (dir, phase) = self.walk_pose(w, id);
         let pair = self.art.models().expect("a modelled style").person(dir, w.is_moving(), phase);
         (pair, pair.0.place(self.walker_pos(w), z))
+    }
+
+    /// The modelled sprite of a stone pile, a deer or a pack donkey, and where it goes; `None` in
+    /// the painted style and for anything else.
+    fn vox_nature(&self, s: &Sprite, z: f32, t: f32) -> Option<(&art::Sprite, art::Placement)> {
+        let models = self.art.models()?;
+        let (sprite, at) = match *s {
+            Sprite::Rock(n, amount) => (models.stones(n, amount), self.sp(n)),
+            Sprite::Rubble(p, scale, seed, pile) => {
+                let sprite = if pile { models.stones(seed, 5) } else { models.rubble(seed) };
+                return Some((sprite, sprite.place(p, scale)));
+            }
+            Sprite::Animal(id) => {
+                let a = &self.world.animals[&id];
+                let (dir, phase) = self.walk_pose(&a.walker, id);
+                // Every third deer is a stag; standing deer graze now and then.
+                let grazing = (t * 0.5 + id as f32 * 1.7).sin() > 0.3;
+                (models.deer(dir, a.walker.is_moving(), phase, id.is_multiple_of(3), grazing), self.walker_pos(&a.walker))
+            }
+            Sprite::Carrier(i) if self.world.carriers[i as usize].donkey => {
+                let c = &self.world.carriers[i as usize];
+                let (dir, phase) = self.walk_pose(&c.walker, i);
+                (models.donkey(dir, c.walker.is_moving(), phase), self.walker_pos(&c.walker))
+            }
+            _ => return None,
+        };
+        Some((sprite, sprite.place(at, z)))
     }
 
     fn draw_vox_person(&self, w: &Walker, id: u32, shirt: Color, carrying: Option<Ware>, z: f32) {

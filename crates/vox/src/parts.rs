@@ -607,13 +607,13 @@ impl Scene {
     pub fn donkey(&mut self, (x, y): (i32, i32)) -> &mut Scene {
         let (x, y) = (x as f32, y as f32);
         for (dx, dy) in [(0.5, 0.45), (3.4, 0.45), (0.5, 1.55), (3.4, 1.55)] {
-            self.cyl(Stone, 2, (x + dx, y + dy), 0.25, 0.4, 2.2).tone(0);
+            self.cyl(Hide, 2, (x + dx, y + dy), 0.25, 0.4, 2.2).tone(0);
             self.cyl(Dark, 2, (x + dx, y + dy), 0.27, 0.0, 0.45).tone(1);
         }
-        self.ellipsoid(Stone, [x + 2.0, y + 1.0, 2.9], [2.2, 1.0, 1.0]).tone(1);
-        self.rod(Stone, [x + 3.7, y + 1.0, 3.2], [x + 4.4, y + 1.0, 4.6], 0.55).tone(1);
+        self.ellipsoid(Hide, [x + 2.0, y + 1.0, 2.9], [2.2, 1.0, 1.0]).tone(1);
+        self.rod(Hide, [x + 3.7, y + 1.0, 3.2], [x + 4.4, y + 1.0, 4.6], 0.55).tone(1);
         self.rod(Dark, [x + 3.6, y + 1.0, 3.7], [x + 4.2, y + 1.0, 5.1], 0.25).tone(1);
-        self.ellipsoid(Stone, [x + 4.8, y + 1.0, 4.6], [0.9, 0.55, 0.55]).tone(1);
+        self.ellipsoid(Hide, [x + 4.8, y + 1.0, 4.6], [0.9, 0.55, 0.55]).tone(1);
         self.ellipsoid(Plaster, [x + 5.5, y + 1.0, 4.45], [0.4, 0.45, 0.4]).tone(0);
         for dy in [0.7, 1.3] {
             self.rod(Dark, [x + 4.5, y + dy, 5.0], [x + 4.3, y + dy + (dy - 1.0) * 0.6, 6.3], 0.18).tone(1);
