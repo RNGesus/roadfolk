@@ -81,7 +81,8 @@ pub fn auto_place(world: &mut World, kind: BuildingKind) -> Option<u32> {
     None
 }
 
-/// Connect `flag` to the nearest flag of the headquarters' network, then add flags along the road.
+/// Connect `flag` to the nearest flag of the headquarters' network, then add flags along the road
+/// every [`DEMO_SEGMENT`] steps or less.
 pub fn connect_flag(world: &mut World, flag: u32) -> bool {
     let (dist, _) = world.flag_dijkstra(world.hq_flag());
     if dist[flag as usize] != UNREACHABLE {
@@ -100,12 +101,18 @@ pub fn connect_flag(world: &mut World, flag: u32) -> bool {
     if world.apply(Command::BuildRoad { from, to: target }).is_err() {
         return false;
     }
-    // More flags = shorter segments = more carriers = more throughput.
-    for &n in path.iter().skip(1).step_by(2) {
-        let _ = world.apply(Command::PlaceFlag(n));
+    // Flags split the road into segments of at most DEMO_SEGMENT steps, spread evenly along it (a
+    // carrier per segment), not at every spot that could take one.
+    let steps = path.len();
+    let segments = steps.div_ceil(DEMO_SEGMENT);
+    for k in 1..segments {
+        let _ = world.apply(Command::PlaceFlag(path[k * steps / segments - 1]));
     }
     true
 }
+
+/// Longest road between two flags that [`connect_flag`] builds, in steps.
+pub const DEMO_SEGMENT: usize = 4;
 
 /// Could a road reach the flag of a building placed at `n`? (Forests and water block roads.)
 fn site_reachable(world: &mut World, size: Size, n: NodeId) -> bool {
