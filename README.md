@@ -171,6 +171,8 @@ the themed shapes at full voxel size for desert and asian, so those are coarser.
 default theme only. Sprites are baked per (style, theme) on first use. `FOCUS_THEME=desert` picks the
 theme for the ignored focus test in `voxart.rs`.
 
+Style direction, known weak spots and the planned next steps are in [docs/art-notes.md](docs/art-notes.md).
+
 ## Not in the POC yet
 Demolition, territory/borders, military buildings and soldiers (swords and shields are made but not used yet),
 harbours and ships, worker walk-in from HQ, building priorities and stock-target controls in the UI,
