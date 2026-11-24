@@ -925,7 +925,11 @@ impl Game {
                 let bl = &self.world.buildings[b as usize];
                 let sprite = self.art.get(bl.kind);
                 let at = sprite.place(self.sp(bl.node), z);
-                sprite.draw_shadow(at, bl.build_fraction());
+                let frac = bl.build_fraction();
+                match self.art.stage(bl.kind, frac).filter(|_| matches!(bl.state, BuildState::Construction { .. })) {
+                    Some(stage) => stage.draw_shadow(at, 1.0),
+                    None => sprite.draw_shadow(at, frac),
+                }
                 if let Some(sails) = self.sails_of(b as usize, at) {
                     sails.draw_shadow(at.ground);
                 }
@@ -1013,10 +1017,14 @@ impl Game {
                 }
             }
             BuildState::Construction { delivered, .. } => {
-                // A faint ghost of the finished building, the built part rising out of the ground,
-                // and the material checklist beside the site.
-                sprite.draw(at, Color::new(1.0, 1.0, 1.0, 0.22));
-                sprite.draw_rising(at, bl.build_fraction());
+                // A faint ghost of the finished building, the work done so far (the modelled stage
+                // with its scaffolding, or the painted sprite rising out of the ground), and the
+                // material checklist beside the site.
+                sprite.draw(at, Color::new(1.0, 1.0, 1.0, 0.16));
+                match self.art.stage(bl.kind, bl.build_fraction()) {
+                    Some(stage) => stage.draw(at, WHITE),
+                    None => sprite.draw_rising(at, bl.build_fraction()),
+                }
                 draw_checklist(vec2(at.pos.x + at.size.x * 0.85, at.ground), z, bl.kind, &delivered);
             }
         }

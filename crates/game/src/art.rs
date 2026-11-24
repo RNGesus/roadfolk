@@ -15,6 +15,7 @@ use sim::{BuildingKind, Size};
 use std::collections::HashMap;
 use vox::Theme;
 
+#[derive(Clone)]
 pub struct Sprite {
     tex: Texture2D,
     /// Width on screen per unit of zoom (world pixels).
@@ -367,6 +368,12 @@ impl Art {
     pub fn building(&self, theme: Theme, kind: BuildingKind) -> &Sprite {
         let modelled = self.models.get(&(self.style, theme)).and_then(|m| m.buildings.iter().find(|(k, _)| *k == kind));
         &modelled.or_else(|| self.sprites.iter().find(|(k, _)| *k == kind)).expect("every kind has a sprite").1
+    }
+
+    /// A building of `kind` in the current style and theme with `frac` (0..1) of its construction
+    /// done, when it is drawn from a model (see [`ModelArt::stage`]).
+    pub fn stage(&self, kind: BuildingKind, frac: f32) -> Option<Sprite> {
+        Some(self.models()?.stage(kind, frac))
     }
 
     /// The yard under a building of `kind` in the current theme, when it is drawn from a model

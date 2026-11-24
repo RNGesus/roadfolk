@@ -8,7 +8,9 @@ use sim::{BuildingKind, NodeId};
 use vox::bake::{bake_tinted, bake_with, BakeOpts, Baked};
 use vox::shape::{self, Scene};
 use vox::nature::{self, GRAZE, RUBBLE_SEEDS, STONE_SIZES, WALK_FRAMES};
-use vox::{catalog, models, Mat, Model, Theme};
+use vox::{build, catalog, models, Mat, Model, Theme};
+use std::cell::RefCell;
+use std::collections::HashMap;
 
 use crate::art::Sprite;
 
@@ -167,6 +169,40 @@ fn bake(style: Style, voxel: impl FnOnce() -> Model, scene: impl FnOnce() -> Sce
     Bake { b, sails }
 }
 
+/// The [`STAGES`] construction stages of a building of `kind`, each shown from the middle of its
+/// share of the work.
+fn bake_stages(style: Style, theme: Theme, kind: BuildingKind) -> Vec<Bake> {
+    type Job<'a> = Box<dyn FnOnce() -> Bake + Send + 'a>;
+    let src = source(kind);
+    let ts = (0..STAGES).map(|i| (i as f32 + 0.5) / STAGES as f32);
+    let fine = BakeOpts { scale: FINE as f32, flat: false };
+    let bake = |b: Baked| Bake { b, sails: None };
+    let jobs: Vec<Job> = match style {
+        Style::Smooth => {
+            let sc = (src.shape)(theme);
+            ts.map(|t| -> Job {
+                let sc = sc.clone();
+                Box::new(move || bake(shape::render(&build::stage_scene(&sc, t), None)))
+            }).collect()
+        }
+        Style::Fine => {
+            let m = shape::voxelize(&(src.shape)(theme), FINE);
+            ts.map(|t| -> Job {
+                let m = m.clone();
+                Box::new(move || bake(bake_with(&build::stage_model(&m, t, FINE, theme), None, fine)))
+            }).collect()
+        }
+        _ => {
+            let m = src.voxel_in(theme)();
+            ts.map(|t| -> Job {
+                let m = m.clone();
+                Box::new(move || bake(bake_tinted(&build::stage_model(&m, t, 1, theme), None)))
+            }).collect()
+        }
+    };
+    parallel(jobs)
+}
+
 /// Runs the jobs one after another, results in order (the browser build has no threads).
 #[cfg(target_arch = "wasm32")]
 fn parallel<T: Send>(jobs: Vec<Box<dyn FnOnce() -> T + Send + '_>>) -> Vec<T> {
@@ -206,8 +242,13 @@ const STONE_SEEDS: u32 = 2;
 /// Deer frames: walking, then grazing.
 const DEER_FRAMES: usize = GRAZE + 1;
 
+/// Construction stages of each building (see [`vox::build`]).
+pub const STAGES: usize = 8;
+
 /// Everything baked in one modelled style and theme.
 pub struct ModelArt {
+    style: Style,
+    theme: Theme,
     pub buildings: KindSprites,
     pub yards: KindSprites,
     leafy: Vec<Sprite>,
@@ -222,6 +263,8 @@ pub struct ModelArt {
     deer: Vec<Vec<Vec<Sprite>>>,
     /// `[facing][frame]`: the carriers' pack donkeys.
     donkey: Vec<Vec<Sprite>>,
+    /// [`STAGES`] sprites of each kind of building going up, baked when one is first built.
+    stages: RefCell<HashMap<BuildingKind, Vec<Sprite>>>,
 }
 
 /// A shape scene baked in `style`, voxelized one cell per unit for the voxel style (stones have no
@@ -322,7 +365,16 @@ impl ModelArt {
         let rubble = take(RUBBLE_SEEDS as usize);
         let deer = (0..2).map(|_| (0..FACINGS).map(|_| take(DEER_FRAMES)).collect()).collect();
         let donkey = (0..FACINGS).map(|_| take(WALK_FRAMES)).collect();
-        ModelArt { buildings, yards, leafy, pines, person, stones, rubble, deer, donkey }
+        ModelArt { style, theme, buildings, yards, leafy, pines, person, stones, rubble, deer, donkey, stages: RefCell::default() }
+    }
+
+    /// A building of `kind` with `frac` (0..1) of its construction done: the stage it has reached,
+    /// with scaffolding. The kind's stages are baked the first time one is asked for.
+    pub fn stage(&self, kind: BuildingKind, frac: f32) -> Sprite {
+        let i = ((frac * STAGES as f32) as usize).min(STAGES - 1);
+        let mut stages = self.stages.borrow_mut();
+        let set = stages.entry(kind).or_insert_with(|| bake_stages(self.style, self.theme, kind).iter().map(Bake::sprite).collect());
+        set[i].clone()
     }
 
     pub fn tree(&self, n: NodeId, pine: bool) -> &Sprite {
@@ -638,5 +690,28 @@ mod focus {
             .collect();
         let refs: Vec<Vec<&Baked>> = rows.iter().map(|r| r.iter().collect()).collect();
         compose(&refs, 0, if close { 5 } else { 3 }, &path);
+    }
+
+    /// Every construction stage, then the finished building, one row per style and building:
+    /// `STAGE_SHEET=out.png STAGE_KINDS=Bakery,Mill cargo test stage_sheet -- --ignored`
+    /// (`FOCUS_THEME=desert` for another theme).
+    #[test]
+    #[ignore]
+    fn stage_sheet() {
+        let Ok(path) = std::env::var("STAGE_SHEET") else { return };
+        let names = std::env::var("STAGE_KINDS").unwrap_or_else(|_| "Woodcutter,Storehouse".into());
+        let theme = std::env::var("FOCUS_THEME").ok().and_then(|t| Theme::parse(&t)).unwrap_or_default();
+        let kinds = BuildingKind::ALL.iter().copied().filter(|k| names.split(',').any(|n| n == format!("{k:?}")));
+        let rows: Vec<Vec<Baked>> = kinds
+            .flat_map(|k| Style::MODELLED.map(|st| (k, st)))
+            .map(|(k, st)| {
+                let s = source(k);
+                let mut r: Vec<Baked> = bake_stages(st, theme, k).into_iter().map(|b| b.b).collect();
+                r.push(bake(st, s.voxel_in(theme), s.shape_in(theme), None, None).b);
+                r
+            })
+            .collect();
+        let refs: Vec<Vec<&Baked>> = rows.iter().map(|r| r.iter().collect()).collect();
+        compose(&refs, 0, 2, &path);
     }
 }

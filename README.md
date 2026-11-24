@@ -185,6 +185,13 @@ the size). All styles bake to images of the same size, so the game places them a
 style at start (voxel by default), `V` cycles painted → voxel → smooth → fine; a style's sprites are baked
 on first use, on all cores (well under a second).
 
+Construction sites in the modelled styles show the building going up (`vox/src/build.rs`): every
+material belongs to a phase of the work (masonry, timber frame, walls, roof, fittings), the phases follow
+one another and each rises from the ground up, with scaffolding of the theme's wood around the body until
+it is done. Natural rock (mine knolls) stands from the start. A kind's 8 stages are baked the first time
+one is built. `STAGE_SHEET=out.png STAGE_KINDS=Mill,Bakery cargo test --release -p roadfolk stage_sheet --
+--ignored` draws them (`FOCUS_THEME=desert` for another theme).
+
 ### Themes
 Three building traditions share the same palette, light and outlines: **default** (timber, plaster and
 tiled gables), **desert** (rounded adobe walls with beam ends, flat roofs with parapets, domes, barrel

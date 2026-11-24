@@ -223,6 +223,7 @@ impl Sdf {
     }
 }
 
+#[derive(Clone)]
 pub struct Prim {
     pub sdf: Sdf,
     /// `None` carves away what came before.
@@ -277,6 +278,7 @@ pub struct Ground {
 
 /// A model as shapes, on a footprint of `w` × `d` model units (one unit = one voxel of the normal
 /// grid), `h` high. Builder coordinates are shifted by `margin` in x and y, which is open yard.
+#[derive(Clone)]
 pub struct Scene {
     pub w: i32,
     pub d: i32,

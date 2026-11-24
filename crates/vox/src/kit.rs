@@ -557,7 +557,7 @@ pub fn rock_mass(m: &mut Model, c: (f32, f32, f32), r: (f32, f32, f32), seed: u3
                     + ((y as f32 + 0.5 - c.1) / r.1).powi(2)
                     + ((z as f32 + 0.5 - c.2) / r.2).powi(2);
                 if d <= 0.82 + 0.3 * bump {
-                    put(m, x, y, z, Mat::Stone, Pat::Masonry);
+                    put(m, x, y, z, Mat::Rock, Pat::Masonry);
                 }
             }
         }

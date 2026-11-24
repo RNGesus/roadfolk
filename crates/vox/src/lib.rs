@@ -9,6 +9,7 @@
 
 pub mod asian;
 pub mod bake;
+pub mod build;
 pub mod catalog;
 pub mod desert;
 pub mod kit;
