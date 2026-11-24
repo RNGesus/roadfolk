@@ -12,14 +12,14 @@ const fn rgb(r: u8, g: u8, b: u8) -> Color {
     Color::new(r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, 1.0)
 }
 
-const PANEL: Color = Color::new(0.08, 0.07, 0.06, 0.88);
-const TEXT: Color = rgb(240, 230, 210);
-const DIM: Color = rgb(180, 170, 150);
-const WARN: Color = rgb(250, 180, 110);
-const BUTTON: Color = rgb(60, 54, 46);
-const BUTTON_HOVER: Color = rgb(90, 80, 65);
-const BUTTON_ON: Color = rgb(180, 140, 60);
-const BUTTON_EDGE: Color = rgb(120, 105, 80);
+pub(crate) const PANEL: Color = Color::new(0.08, 0.07, 0.06, 0.88);
+pub(crate) const TEXT: Color = rgb(240, 230, 210);
+pub(crate) const DIM: Color = rgb(180, 170, 150);
+pub(crate) const WARN: Color = rgb(250, 180, 110);
+pub(crate) const BUTTON: Color = rgb(60, 54, 46);
+pub(crate) const BUTTON_HOVER: Color = rgb(90, 80, 65);
+pub(crate) const BUTTON_ON: Color = rgb(180, 140, 60);
+pub(crate) const BUTTON_EDGE: Color = rgb(120, 105, 80);
 
 /// Wares shown in the top bar; the stock panel (I) lists all of them.
 const TOP_WARES: [Ware; 3] = [Ware::Plank, Ware::Stone, Ware::Tools];
@@ -37,6 +37,7 @@ impl Game {
 
     fn buttons(&self, s: f32) -> Vec<(Rect, &'static str, Action)> {
         let items = [
+            ("Menu", Action::Menu),
             ("1 Flag", Action::Tool(Tool::Flag)),
             ("2 Road", Action::Tool(Tool::Road)),
             ("B Build", Action::Palette),
@@ -49,7 +50,7 @@ impl Game {
         let mut x = 8.0 * s;
         let mut out = Vec::new();
         for (i, (label, a)) in items.into_iter().enumerate() {
-            if i == 4 || i == 5 {
+            if i == 1 || i == 5 || i == 6 {
                 x += 12.0 * s;
             }
             let w = (text_width(label, 18.0 * s) + 18.0 * s).max(28.0 * s);
@@ -211,7 +212,7 @@ impl Game {
     fn help(&self) -> String {
         match (self.tool, self.road_start) {
             (Tool::Inspect, _) => {
-                "Hover to inspect | 1 flag, 2 road, B build, I stock | WASD / right-drag scroll | wheel zoom | Space pause | +/- speed".into()
+                "Hover to inspect | 1 flag, 2 road, B build, I stock | WASD / right-drag scroll | wheel zoom | Space pause | +/- speed | Esc menu".into()
             }
             (Tool::Flag, _) => "Click to place a flag. Flags on roads split them and add a carrier. Esc/right-click: cancel".into(),
             (Tool::Road, None) => "Click a flag to start a road".into(),
@@ -497,7 +498,7 @@ fn deposit_name(d: Deposit) -> &'static str {
     }
 }
 
-fn button(r: Rect, label: &str, fs: f32, active: bool, hover: bool, s: f32) {
+pub(crate) fn button(r: Rect, label: &str, fs: f32, active: bool, hover: bool, s: f32) {
     let bg = if active {
         BUTTON_ON
     } else if hover {

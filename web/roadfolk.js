@@ -2,18 +2,96 @@
 //
 // - Hands the page's URL query to the game, which reads it as its command line
 //   (`?demo&art=fine&theme=desert` = `--demo --art fine --theme desert`).
+// - Storage for saves and options: localStorage, keys prefixed `roadfolk/`, values base64.
+// - Clipboard: copies text for the game and queues pasted text (Ctrl+V into a text field).
 // - Live reload: `tools/web-dev.py` rewrites build.json after every build. The page polls it, reloads
 //   when a newer build succeeded, and shows "rebuilding" and compiler errors in a corner panel.
 "use strict";
 
+const STORE_PREFIX = "roadfolk/";
+const bytesAt = (ptr, len) => new Uint8Array(wasm_memory.buffer, ptr, len);
+const textAt = (ptr, len) => new TextDecoder().decode(bytesAt(ptr, len));
+
+function toBase64(bytes) {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary);
+}
+
+function fromBase64(text) {
+  const binary = atob(text);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+// Copy without the async clipboard API where it is missing (pages served over plain http).
+function copyFallback(text) {
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.style.position = "fixed";
+  area.style.opacity = "0";
+  document.body.append(area);
+  area.select();
+  try { document.execCommand("copy"); } catch { /* nothing more to try */ }
+  area.remove();
+  document.getElementById("glcanvas").focus();
+}
+
+const pastes = [];
+window.addEventListener("paste", (event) => {
+  const text = (event.clipboardData || window.clipboardData)?.getData("text");
+  if (text) pastes.push(new TextEncoder().encode(text));
+});
+
 miniquad_add_plugin({
   name: "roadfolk",
-  version: 1,
+  version: 2,
   register_plugin(importObject) {
+    const env = importObject.env;
     const query = new TextEncoder().encode(location.search.replace(/^\?/, ""));
-    importObject.env.roadfolk_query_len = () => query.length;
-    importObject.env.roadfolk_query_copy = (ptr) => {
-      new Uint8Array(wasm_memory.buffer, ptr, query.length).set(query);
+    env.roadfolk_query_len = () => query.length;
+    env.roadfolk_query_copy = (ptr) => bytesAt(ptr, query.length).set(query);
+
+    let found = null;
+    env.roadfolk_store_read = (keyPtr, keyLen) => {
+      found = null;
+      try {
+        const value = localStorage.getItem(STORE_PREFIX + textAt(keyPtr, keyLen));
+        if (value !== null) found = fromBase64(value);
+      } catch { /* storage disabled or a damaged value: treat as missing */ }
+      return found ? found.length : -1;
+    };
+    env.roadfolk_store_take = (ptr) => {
+      if (found) bytesAt(ptr, found.length).set(found);
+      found = null;
+    };
+    env.roadfolk_store_write = (keyPtr, keyLen, dataPtr, dataLen) => {
+      try {
+        localStorage.setItem(STORE_PREFIX + textAt(keyPtr, keyLen), toBase64(bytesAt(dataPtr, dataLen)));
+        return 1;
+      } catch {
+        return 0;
+      }
+    };
+    env.roadfolk_store_remove = (keyPtr, keyLen) => {
+      try { localStorage.removeItem(STORE_PREFIX + textAt(keyPtr, keyLen)); } catch { /* nothing stored */ }
+    };
+
+    env.roadfolk_copy_text = (ptr, len) => {
+      const text = textAt(ptr, len);
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(text).catch(() => copyFallback(text));
+      } else {
+        copyFallback(text);
+      }
+    };
+    env.roadfolk_paste_len = () => (pastes.length ? pastes[0].length : 0);
+    env.roadfolk_paste_take = (ptr) => {
+      const text = pastes.shift();
+      if (text) bytesAt(ptr, text.length).set(text);
     };
   },
 });

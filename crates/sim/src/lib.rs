@@ -5,6 +5,7 @@ pub mod economy;
 pub mod map;
 pub mod report;
 pub mod rng;
+pub mod save;
 pub mod scenario;
 pub mod world;
 

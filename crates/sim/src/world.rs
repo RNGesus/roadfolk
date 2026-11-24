@@ -250,7 +250,7 @@ pub struct Worker {
 pub struct Animal {
     pub walker: Walker,
     pub hunted: bool,
-    timer: u32,
+    pub(crate) timer: u32,
 }
 
 /// Player input. In a lockstep multiplayer game these are the only things sent over the network.
@@ -262,6 +262,8 @@ pub enum Command {
 }
 
 pub struct World {
+    /// The map seed this game was generated from.
+    pub seed: u64,
     pub tick: u64,
     pub map: Map,
     pub rng: Rng,
@@ -280,9 +282,9 @@ pub struct World {
     /// Producers pause while the warehouses hold at least this many of their product.
     pub stock_target: Stock,
     /// Warehouse totals as of the start of this tick.
-    stored: Stock,
-    next_good: u32,
-    next_animal: u32,
+    pub(crate) stored: Stock,
+    pub(crate) next_good: u32,
+    pub(crate) next_animal: u32,
 }
 
 impl World {
@@ -290,6 +292,7 @@ impl World {
         let map = Map::generate(64, 64, seed);
         let n = map.len();
         let mut world = World {
+            seed,
             tick: 0,
             map,
             rng: Rng::new(seed.wrapping_add(1)),

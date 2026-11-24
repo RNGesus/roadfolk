@@ -29,4 +29,9 @@ impl Rng {
     pub fn state(&self) -> u64 {
         self.0
     }
+
+    /// Resume from a saved [`Rng::state`] (never zero: xorshift would stay at zero forever).
+    pub fn from_state(state: u64) -> Self {
+        Rng(state.max(1))
+    }
 }

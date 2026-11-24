@@ -63,7 +63,7 @@ mod browser {
     /// Lets the page check that its glue matches this build (miniquad's plugin convention).
     #[no_mangle]
     pub extern "C" fn roadfolk_crate_version() -> u32 {
-        1
+        2
     }
 
     pub fn query() -> Option<String> {

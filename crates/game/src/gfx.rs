@@ -79,111 +79,8 @@ fn full_screen(tex: &Texture2D) {
 impl Gfx {
     /// `tw` is the horizontal node spacing in world pixels.
     pub fn new(map: &Map, tw: f32) -> Gfx {
-        let n = map.len();
-        let ground = |n: NodeId| {
-            let (x, y) = map.xy(n);
-            vec2(x as f32 * tw + if y % 2 == 1 { tw * 0.5 } else { 0.0 }, y as f32 * tw * 0.866)
-        };
-        let p3 = |n: NodeId| ground(n).extend(map.height[n as usize] as f32 * 7.0);
-        let is_water = |n: NodeId| map.terrain[n as usize] == Terrain::Water;
-
-        // Triangles, same split as the node lattice.
-        let mut tris = Vec::new();
-        for y in 0..map.h - 1 {
-            for x in 0..map.w - 1 {
-                let (a, b, c, d) = (map.node(x, y), map.node(x + 1, y), map.node(x, y + 1), map.node(x + 1, y + 1));
-                let pair = if y % 2 == 0 { [[a, b, c], [b, d, c]] } else { [[a, d, c], [a, b, d]] };
-                tris.extend(pair);
-            }
-        }
-
-        // Smooth vertex normals: area-weighted sum of the adjacent face normals.
-        let mut normals = vec![Vec3::ZERO; n];
-        for t in &tris {
-            let mut f = (p3(t[1]) - p3(t[0])).cross(p3(t[2]) - p3(t[0]));
-            if f.z < 0.0 {
-                f = -f;
-            }
-            for &v in t {
-                normals[v as usize] += f;
-            }
-        }
-
-        // Water depth: steps from the nearest land node (BFS), 0 on land.
-        let mut depth = vec![u32::MAX; n];
-        let mut queue = std::collections::VecDeque::new();
-        for v in 0..n as NodeId {
-            if !is_water(v) {
-                depth[v as usize] = 0;
-                queue.push_back(v);
-            }
-        }
-        while let Some(v) = queue.pop_front() {
-            for m in map.neighbors(v) {
-                if depth[m as usize] == u32::MAX {
-                    depth[m as usize] = depth[v as usize] + 1;
-                    queue.push_back(m);
-                }
-            }
-        }
-
-        // Per-node material fields (sand, rock, snow, water), softened by neighbour averaging so the
-        // 0.5 contours the shader thresholds on curve between nodes instead of zig-zagging along
-        // triangle edges.
-        let mut fields: Vec<Vec4> = (0..n as NodeId)
-            .map(|v| {
-                let i = v as usize;
-                let water = is_water(v);
-                let sand = !water && map.neighbors(v).any(is_water);
-                let mountain = map.terrain[i] == Terrain::Mountain;
-                let snow = if mountain { ((map.height[i] as f32 - 17.0) / 5.0).clamp(0.0, 1.0) } else { 0.0 };
-                vec4(sand as u8 as f32, mountain as u8 as f32, snow, water as u8 as f32)
-            })
-            .collect();
-        for _ in 0..2 {
-            fields = (0..n as NodeId)
-                .map(|v| {
-                    let (sum, cnt) = map.neighbors(v).fold((Vec4::ZERO, 0.0), |(s, c), m| (s + fields[m as usize], c + 1.0));
-                    let own = fields[v as usize];
-                    if cnt > 0.0 { own * 0.5 + sum / cnt * 0.5 } else { own }
-                })
-                .collect();
-        }
-
-        let vertex = |v: NodeId| {
-            let i = v as usize;
-            let f = fields[i];
-            let d = (depth[i].min(5) as f32 / 5.0).min(1.0);
-            let byte = |f: f32| (f.clamp(0.0, 1.0) * 255.0).round() as u8;
-            Vertex {
-                position: Vec3::ZERO,
-                uv: ground(v),
-                color: [byte(f.x), byte(f.y), byte(f.z), byte(d)],
-                normal: normals[i].try_normalize().unwrap_or(Vec3::Z).extend(f.w),
-            }
-        };
-
-        let mut chunks = Vec::new();
-        let mut y0 = 0;
-        while y0 < map.h - 1 {
-            let y1 = (y0 + CHUNK_ROWS).min(map.h - 1);
-            let nodes: Vec<NodeId> = (y0..=y1).flat_map(|y| (0..map.w).map(move |x| (x, y))).map(|(x, y)| map.node(x, y)).collect();
-            let local = |v: NodeId| {
-                let (x, y) = map.xy(v);
-                ((y - y0) * map.w + x) as u16
-            };
-            let indices = tris
-                .iter()
-                .filter(|t| t.iter().map(|&v| map.xy(v).1).min().is_some_and(|y| y >= y0 && y < y1))
-                .flat_map(|t| t.map(local))
-                .collect();
-            let vertices = nodes.iter().map(|&v| vertex(v)).collect();
-            chunks.push(Chunk { nodes, mesh: Mesh { vertices, indices, texture: None } });
-            y0 = y1;
-        }
-
         Gfx {
-            chunks,
+            chunks: terrain_chunks(map, tw),
             terrain: material(
                 &shaders::terrain_fragment(),
                 &[("Time", UniformType::Float1), ("Zoom", UniformType::Float1)],
@@ -196,6 +93,11 @@ impl Gfx {
             composite: material(shaders::COMPOSITE_FRAGMENT, &[("Aspect", UniformType::Float2)], &["Bloom"], false),
             targets: None,
         }
+    }
+
+    /// Show another map (a new or loaded game), keeping the shaders and render targets.
+    pub fn set_map(&mut self, map: &Map, tw: f32) {
+        self.chunks = terrain_chunks(map, tw);
     }
 
     /// Re-project the terrain vertices for the current camera. Call once per frame before drawing.
@@ -285,4 +187,111 @@ impl Gfx {
         full_screen(scene);
         gl_use_default_material();
     }
+}
+
+/// The terrain mesh in row chunks, with smooth normals and per-vertex material fields.
+fn terrain_chunks(map: &Map, tw: f32) -> Vec<Chunk> {
+    let n = map.len();
+    let ground = |n: NodeId| {
+        let (x, y) = map.xy(n);
+        vec2(x as f32 * tw + if y % 2 == 1 { tw * 0.5 } else { 0.0 }, y as f32 * tw * 0.866)
+    };
+    let p3 = |n: NodeId| ground(n).extend(map.height[n as usize] as f32 * 7.0);
+    let is_water = |n: NodeId| map.terrain[n as usize] == Terrain::Water;
+
+    // Triangles, same split as the node lattice.
+    let mut tris = Vec::new();
+    for y in 0..map.h - 1 {
+        for x in 0..map.w - 1 {
+            let (a, b, c, d) = (map.node(x, y), map.node(x + 1, y), map.node(x, y + 1), map.node(x + 1, y + 1));
+            let pair = if y % 2 == 0 { [[a, b, c], [b, d, c]] } else { [[a, d, c], [a, b, d]] };
+            tris.extend(pair);
+        }
+    }
+
+    // Smooth vertex normals: area-weighted sum of the adjacent face normals.
+    let mut normals = vec![Vec3::ZERO; n];
+    for t in &tris {
+        let mut f = (p3(t[1]) - p3(t[0])).cross(p3(t[2]) - p3(t[0]));
+        if f.z < 0.0 {
+            f = -f;
+        }
+        for &v in t {
+            normals[v as usize] += f;
+        }
+    }
+
+    // Water depth: steps from the nearest land node (BFS), 0 on land.
+    let mut depth = vec![u32::MAX; n];
+    let mut queue = std::collections::VecDeque::new();
+    for v in 0..n as NodeId {
+        if !is_water(v) {
+            depth[v as usize] = 0;
+            queue.push_back(v);
+        }
+    }
+    while let Some(v) = queue.pop_front() {
+        for m in map.neighbors(v) {
+            if depth[m as usize] == u32::MAX {
+                depth[m as usize] = depth[v as usize] + 1;
+                queue.push_back(m);
+            }
+        }
+    }
+
+    // Per-node material fields (sand, rock, snow, water), softened by neighbour averaging so the
+    // 0.5 contours the shader thresholds on curve between nodes instead of zig-zagging along
+    // triangle edges.
+    let mut fields: Vec<Vec4> = (0..n as NodeId)
+        .map(|v| {
+            let i = v as usize;
+            let water = is_water(v);
+            let sand = !water && map.neighbors(v).any(is_water);
+            let mountain = map.terrain[i] == Terrain::Mountain;
+            let snow = if mountain { ((map.height[i] as f32 - 17.0) / 5.0).clamp(0.0, 1.0) } else { 0.0 };
+            vec4(sand as u8 as f32, mountain as u8 as f32, snow, water as u8 as f32)
+        })
+        .collect();
+    for _ in 0..2 {
+        fields = (0..n as NodeId)
+            .map(|v| {
+                let (sum, cnt) = map.neighbors(v).fold((Vec4::ZERO, 0.0), |(s, c), m| (s + fields[m as usize], c + 1.0));
+                let own = fields[v as usize];
+                if cnt > 0.0 { own * 0.5 + sum / cnt * 0.5 } else { own }
+            })
+            .collect();
+    }
+
+    let vertex = |v: NodeId| {
+        let i = v as usize;
+        let f = fields[i];
+        let d = (depth[i].min(5) as f32 / 5.0).min(1.0);
+        let byte = |f: f32| (f.clamp(0.0, 1.0) * 255.0).round() as u8;
+        Vertex {
+            position: Vec3::ZERO,
+            uv: ground(v),
+            color: [byte(f.x), byte(f.y), byte(f.z), byte(d)],
+            normal: normals[i].try_normalize().unwrap_or(Vec3::Z).extend(f.w),
+        }
+    };
+
+    let mut chunks = Vec::new();
+    let mut y0 = 0;
+    while y0 < map.h - 1 {
+        let y1 = (y0 + CHUNK_ROWS).min(map.h - 1);
+        let nodes: Vec<NodeId> = (y0..=y1).flat_map(|y| (0..map.w).map(move |x| (x, y))).map(|(x, y)| map.node(x, y)).collect();
+        let local = |v: NodeId| {
+            let (x, y) = map.xy(v);
+            ((y - y0) * map.w + x) as u16
+        };
+        let indices = tris
+            .iter()
+            .filter(|t| t.iter().map(|&v| map.xy(v).1).min().is_some_and(|y| y >= y0 && y < y1))
+            .flat_map(|t| t.map(local))
+            .collect();
+        let vertices = nodes.iter().map(|&v| vertex(v)).collect();
+        chunks.push(Chunk { nodes, mesh: Mesh { vertices, indices, texture: None } });
+        y0 = y1;
+    }
+    chunks
 }

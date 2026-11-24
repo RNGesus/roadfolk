@@ -4,7 +4,11 @@
 mod art;
 mod gfx;
 mod hud;
+mod menu;
+mod preview;
+mod saves;
 mod shaders;
+mod store;
 mod voxart;
 mod web;
 
@@ -48,6 +52,8 @@ enum Action {
     /// Cycle the building themes: default, desert, asian.
     Theme,
     Demo,
+    /// Open the game menu (save, load, options...).
+    Menu,
     Pause,
     Slower,
     Faster,
@@ -115,6 +121,19 @@ struct Game {
     stock_open: bool,
     /// Mill sails per building: (angle, angular speed), eased so they spin up and coast to a stop.
     sails: Vec<(f32, f32)>,
+    /// The player asked for the game menu (Esc with nothing to cancel, or the Menu button).
+    menu_requested: bool,
+}
+
+/// How [`Game::update`] runs this frame.
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    /// The player's turn: input, simulation, everything.
+    Play,
+    /// Behind a menu over the player's game: nothing moves.
+    Frozen,
+    /// Behind the start menu: the economy runs on its own while the camera drifts.
+    Attract,
 }
 
 fn window_conf(size: (i32, i32)) -> Conf {
@@ -133,8 +152,13 @@ fn window_conf(size: (i32, i32)) -> Conf {
 }
 
 struct Args {
-    seed: u64,
+    /// `--seed`: a number or any word (see [`saves::seed_from_text`]); starts that map directly.
+    seed: Option<String>,
     demo: bool,
+    /// `--continue`: load the most recent save, skipping the start menu.
+    resume: bool,
+    /// `--menu PAGE`: open this menu page (main, new, load, save, options), e.g. for screenshots.
+    menu: Option<String>,
     warmup: u64,
     screenshot: Option<String>,
     ui_scale: Option<f32>,
@@ -167,8 +191,10 @@ struct Args {
 
 fn parse_args() -> Args {
     let mut args = Args {
-        seed: 42,
+        seed: None,
         demo: false,
+        resume: false,
+        menu: None,
         warmup: 0,
         screenshot: None,
         ui_scale: None,
@@ -191,8 +217,10 @@ fn parse_args() -> Args {
     let mut it = web::args().into_iter();
     while let Some(a) = it.next() {
         match a.as_str() {
-            "--seed" => args.seed = it.next().and_then(|v| v.parse().ok()).unwrap_or(42),
+            "--seed" => args.seed = it.next().filter(|v| !v.trim().is_empty()),
             "--demo" => args.demo = true,
+            "--continue" => args.resume = true,
+            "--menu" => args.menu = it.next(),
             "--warmup" => args.warmup = it.next().and_then(|v| v.parse().ok()).unwrap_or(0),
             "--screenshot" => args.screenshot = it.next(),
             "--ui-scale" => args.ui_scale = it.next().and_then(|v| v.parse().ok()),
@@ -251,9 +279,10 @@ fn parse_args() -> Args {
 /// `--headless`: no window, no GPU. Builds the demo economy (there is no player to build anything)
 /// and prints what it makes per in-game minute.
 fn run_headless(args: &Args) {
-    let mut world = World::new(args.seed);
+    let seed = saves::seed_from_text(args.seed.as_deref().unwrap_or("42"));
+    let mut world = World::new(seed);
     let built = scenario::build_demo_economy(&mut world);
-    println!("seed {}: demo economy with {} buildings, {} roads", args.seed, built.len(), world.roads.len());
+    println!("seed {seed}: demo economy with {} buildings, {} roads", built.len(), world.roads.len());
     if let Err(e) = sim::report::run(&mut world, args.minutes, &mut std::io::stdout().lock()) {
         eprintln!("{e}");
     }
@@ -321,12 +350,13 @@ fn main() {
     macroquad::Window::from_config(window_conf(args.size), play(args));
 }
 
-/// Initial display scale: `--ui-scale`, then `ROADFOLK_UI_SCALE`, then the desktop's scale hints.
+/// Initial display scale: `--ui-scale`, then `ROADFOLK_UI_SCALE`, then the scale chosen in the
+/// options (`saved`), then the desktop's scale hints.
 /// Under XWayland with zero-scaling (e.g. Hyprland) the window gets raw pixels and no DPI info,
 /// so fall back to the toolkit scale variables the desktop sets for GTK/Qt apps.
-fn detect_scale(cli: Option<f32>) -> f32 {
+fn detect_scale(cli: Option<f32>, saved: Option<f32>) -> f32 {
     let env = |k: &str| std::env::var(k).ok().and_then(|v| v.trim().parse::<f32>().ok());
-    let s = cli.or_else(|| env("ROADFOLK_UI_SCALE")).unwrap_or_else(|| {
+    let s = cli.or_else(|| env("ROADFOLK_UI_SCALE")).or(saved).unwrap_or_else(|| {
         if screen_dpi_scale() > 1.0 {
             1.0 // macroquad already works in logical pixels
         } else {
@@ -337,28 +367,41 @@ fn detect_scale(cli: Option<f32>) -> f32 {
 }
 
 async fn play(args: Args) {
-    let mut game = Game::new(args.seed, detect_scale(args.ui_scale));
-    if args.demo {
-        scenario::build_demo_economy(&mut game.world);
-    }
+    // Screenshots are reproducible: they ignore the player's options and never save.
+    let screenshot = args.screenshot.is_some();
+    let options = if screenshot { saves::Options::default() } else { saves::Options::load() };
+    let start = if args.resume {
+        menu::Start::Continue
+    } else if args.demo || args.seed.is_some() || (screenshot && args.menu.is_none()) || args.warmup > 0 {
+        menu::Start::New { seed_text: args.seed.clone().unwrap_or_default(), demo: args.demo }
+    } else {
+        menu::Start::Menu
+    };
+    let scale = detect_scale(args.ui_scale, options.scale);
+    let mut app = menu::App::new(start, scale, options, !screenshot);
+    let game = &mut app.game;
     if let Some(z) = args.zoom {
         game.view.zoom = z.clamp(0.5, 3.5);
     }
     for _ in 0..args.warmup {
         game.world.tick();
     }
-    if let Some(theme) = args.theme {
-        game.art.set_theme(theme);
+    game.art.set_theme(args.theme.unwrap_or(options.theme));
+    game.art.set_style(args.art.unwrap_or(options.art));
+    app.sync_style();
+    if let Some(page) = &args.menu {
+        app.show(page);
     }
-    game.art.set_style(args.art.unwrap_or(voxart::Style::Voxel));
+    let game = &mut app.game;
     game.palette_open = args.palette;
     game.stock_open = args.stock;
     let frame_budget = args.max_fps.map(|fps| Duration::from_secs_f64(1.0 / f64::from(fps.get())));
     let mut frame = 0;
     loop {
         let frame_start = frame_budget.map(|_| Instant::now());
-        game.update();
-        game.draw();
+        if !app.frame() {
+            break;
+        }
         frame += 1;
         if let Some(path) = &args.screenshot {
             if frame == 10 {
@@ -374,25 +417,18 @@ async fn play(args: Args) {
 }
 
 impl Game {
-    fn new(seed: u64, scale: f32) -> Game {
-        let world = World::new(seed);
-        let node_pos: Vec<Vec2> = (0..world.map.len() as NodeId).map(|n| node_world(&world.map, n)).collect();
+    fn new(world: World, scale: f32) -> Game {
         let gfx = Gfx::new(&world.map, TW);
-        let hq_node = world.buildings[world.hq as usize].node;
-        Game {
-            view: View { cam: node_pos[hq_node as usize], zoom: 1.6, scale, ui: scale },
+        let mut game = Game {
+            view: View { cam: Vec2::ZERO, zoom: 1.6, scale, ui: scale },
             world,
             tool: Tool::Inspect,
             road_start: None,
             speed: 1,
             paused: false,
             acc: 0.0,
-            msg: Some((
-                "Welcome! Open the build menu (B), place a building, then connect its flag to your headquarters with a road (2)."
-                    .into(),
-                get_time() + 8.0,
-            )),
-            node_pos,
+            msg: None,
+            node_pos: Vec::new(),
             gfx,
             art: Art::load(),
             hover: None,
@@ -400,7 +436,46 @@ impl Game {
             palette_open: false,
             stock_open: false,
             sails: Vec::new(),
-        }
+            menu_requested: false,
+        };
+        game.fresh_start();
+        game
+    }
+
+    /// Play `world` from now on (a new or loaded game): fresh tools, panels and camera; the art,
+    /// the display scale and the terrain shaders stay.
+    fn reset(&mut self, world: World) {
+        self.world = world;
+        self.gfx.set_map(&self.world.map, TW);
+        self.fresh_start();
+    }
+
+    fn fresh_start(&mut self) {
+        let map = &self.world.map;
+        self.node_pos = (0..map.len() as NodeId).map(|n| node_world(map, n)).collect();
+        self.view.cam = self.hq_pos();
+        self.view.zoom = 1.6;
+        self.tool = Tool::Inspect;
+        self.road_start = None;
+        self.speed = 1;
+        self.paused = false;
+        self.acc = 0.0;
+        self.msg = Some((
+            "Welcome! Open the build menu (B), place a building, then connect its flag to your headquarters with a road (2)."
+                .into(),
+            get_time() + 8.0,
+        ));
+        self.hover = None;
+        self.drag = None;
+        self.palette_open = false;
+        self.stock_open = false;
+        self.sails.clear();
+        self.menu_requested = false;
+    }
+
+    /// Where the headquarters stands, in world pixels.
+    fn hq_pos(&self) -> Vec2 {
+        self.node_pos[self.world.buildings[self.world.hq as usize].node as usize]
     }
 
     fn say(&mut self, text: impl Into<String>) {
@@ -426,8 +501,59 @@ impl Game {
 
     // ------------------------------------------------------------------ input
 
-    fn update(&mut self) {
+    fn update(&mut self, mode: Mode) {
         let dt = get_frame_time() as f64;
+        if mode == Mode::Play {
+            self.input(dt);
+        } else {
+            self.view.ui = self.fit_ui_scale(self.view.scale);
+            self.hover = None;
+            self.drag = None;
+        }
+        if mode == Mode::Attract {
+            // A slow drift around the headquarters, like a visitor looking around.
+            let t = get_time() as f32;
+            self.view.cam = self.hq_pos() + vec2((t * 0.045).sin() * 260.0, (t * 0.031).sin() * 110.0 - 30.0);
+            self.view.zoom = 1.45;
+        }
+        if mode == Mode::Frozen {
+            let view = &self.view;
+            self.gfx.update(&self.node_pos, |p| view.to_screen(p));
+            return;
+        }
+
+        // Fixed-timestep simulation
+        if !self.paused {
+            let step = 1.0 / TICKS_PER_SECOND as f64;
+            self.acc += dt.min(0.25) * self.speed as f64;
+            let mut budget = 200;
+            while self.acc >= step && budget > 0 {
+                self.world.tick();
+                self.acc -= step;
+                budget -= 1;
+            }
+            if budget == 0 {
+                self.acc = 0.0;
+            }
+        }
+
+        // Mill sails spin up while the miller works and coast to a stop when idle.
+        let dt = if self.paused { 0.0 } else { dt as f32 * self.speed as f32 };
+        self.sails.resize(self.world.buildings.len(), (0.9, 0.0));
+        for (b, (angle, speed)) in self.world.buildings.iter().zip(&mut self.sails) {
+            if b.kind == BuildingKind::Mill {
+                let target = if b.work_timer > 0 { 1.4 } else { 0.0 };
+                *speed += (target - *speed) * (dt * 0.8).min(1.0);
+                *angle += *speed * dt;
+            }
+        }
+
+        let view = &self.view;
+        self.gfx.update(&self.node_pos, |p| view.to_screen(p));
+    }
+
+    /// Camera, keys and mouse.
+    fn input(&mut self, dt: f64) {
         let mouse: Vec2 = mouse_position().into();
 
         // Display scale: Ctrl +/- /0, HUD shrunk to fit narrow windows.
@@ -441,7 +567,7 @@ impl Game {
                 self.view.scale = ((old * 4.0).round() - 1.0) / 4.0;
             }
             if is_key_pressed(KeyCode::Key0) || is_key_pressed(KeyCode::Kp0) {
-                self.view.scale = detect_scale(None);
+                self.view.scale = detect_scale(None, None);
             }
             self.view.scale = self.view.scale.clamp(MIN_SCALE, MAX_SCALE);
             if self.view.scale != old {
@@ -508,8 +634,10 @@ impl Game {
         if is_key_pressed(KeyCode::Escape) {
             if self.palette_open {
                 self.palette_open = false;
-            } else {
+            } else if self.road_start.is_some() || self.tool != Tool::Inspect {
                 self.cancel();
+            } else {
+                self.run(Action::Menu);
             }
         }
         if is_key_pressed(KeyCode::Space) {
@@ -533,35 +661,6 @@ impl Game {
                 }
             }
         }
-
-        // Fixed-timestep simulation
-        if !self.paused {
-            let step = 1.0 / TICKS_PER_SECOND as f64;
-            self.acc += dt.min(0.25) * self.speed as f64;
-            let mut budget = 200;
-            while self.acc >= step && budget > 0 {
-                self.world.tick();
-                self.acc -= step;
-                budget -= 1;
-            }
-            if budget == 0 {
-                self.acc = 0.0;
-            }
-        }
-
-        // Mill sails spin up while the miller works and coast to a stop when idle.
-        let dt = if self.paused { 0.0 } else { dt as f32 * self.speed as f32 };
-        self.sails.resize(self.world.buildings.len(), (0.9, 0.0));
-        for (b, (angle, speed)) in self.world.buildings.iter().zip(&mut self.sails) {
-            if b.kind == BuildingKind::Mill {
-                let target = if b.work_timer > 0 { 1.4 } else { 0.0 };
-                *speed += (target - *speed) * (dt * 0.8).min(1.0);
-                *angle += *speed * dt;
-            }
-        }
-
-        let view = &self.view;
-        self.gfx.update(&self.node_pos, |p| view.to_screen(p));
     }
 
     fn run(&mut self, a: Action) {
@@ -588,6 +687,7 @@ impl Game {
                 let built = scenario::build_demo_economy(&mut self.world);
                 self.say(format!("Demo: placed and connected {} buildings. Watch the carriers work!", built.len()));
             }
+            Action::Menu => self.menu_requested = true,
             Action::Pause => self.paused = !self.paused,
             Action::Faster => self.speed = (self.speed * 2).min(16),
             Action::Slower => self.speed = (self.speed / 2).max(1),
@@ -655,7 +755,8 @@ impl Game {
 
     // -------------------------------------------------------------- rendering
 
-    fn draw(&self) {
+    /// Draw the world, and the HUD with it when `hud` (not behind a menu).
+    fn draw(&self, hud: bool) {
         let z = self.view.z();
         let ds = self.view.scale;
         let t = get_time() as f32;
@@ -856,6 +957,9 @@ impl Game {
         }
 
         self.gfx.finish();
+        if !hud {
+            return;
+        }
 
         // Markers sit on top of the graded image, like the HUD.
         if let Some(h) = self.hover {

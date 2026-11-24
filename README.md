@@ -7,9 +7,10 @@ goods routed over the flag graph to the nearest consumer or warehouse, construct
 and 24 data-driven building kinds covering the wood/stone, food, mining and metal chains.
 
 ```
-cargo run --release -p roadfolk               # play (seed 42)
-cargo run --release -p roadfolk -- --demo     # start with an auto-built economy
-cargo run --release -p roadfolk -- --seed 7
+cargo run --release -p roadfolk               # start menu: continue, new game, load, options
+cargo run --release -p roadfolk -- --demo     # skip the menu: a prepared game with an auto-built economy
+cargo run --release -p roadfolk -- --seed 7   # skip the menu: a new game on map 7 (any text works: --seed meadow)
+cargo run --release -p roadfolk -- --continue # skip the menu: load the most recent save
 cargo run --release -p roadfolk -- --ui-scale 2   # override display scale (or ROADFOLK_UI_SCALE=2)
 cargo run --release -p roadfolk -- --headless [--seed 7] [--minutes 60]   # no window: demo economy report
 cargo run --release -p roadfolk -- --demo --art smooth   # art style: voxel (default), smooth, fine or painted (cycle in game with V)
@@ -36,8 +37,9 @@ python3 -I tools/web-dev.py --once            # build target/web once (static fi
 Like `vite --host`, it lists the network addresses, including the Tailscale name, so on the same tailnet
 you can open e.g. `http://t3code:8080/?demo`. The URL query takes the command-line flags:
 `?demo&art=fine&theme=desert&seed=7`. In T3 Code, import the **Play in browser (live)** action from
-`t3.json`. A reload starts a fresh game (there is no save yet), and in the browser sprites bake on one
-thread, so the first switch to a modelled style or theme takes a few seconds.
+`t3.json`. `?demo` (and `?seed=…`) skip the start menu; a plain URL opens it. Saves and options live in
+the browser's local storage, per site address. In the browser sprites bake on one thread, so the first switch
+to a modelled style or theme takes a few seconds.
 
 ### Playing on a headless Debian host
 
@@ -64,7 +66,8 @@ destination you normally use for this host. Then open the printed `127.0.0.1` UR
 Press Ctrl+C in the launcher terminal to end the game session.
 
 Screenshots for checking the renderer:
-`roadfolk --demo --warmup 12000 --screenshot shot.png [--size 1600x1000] [--palette] [--stock] [--zoom 2]`.
+`roadfolk --demo --warmup 12000 --screenshot shot.png [--size 1600x1000] [--palette] [--stock] [--zoom 2]`;
+add `--menu PAGE` (main, new, load, save or options) to capture a menu page.
 They render on a virtual display through `xvfb-run` (Debian: `apt install xvfb xauth`, Arch: `pacman -S xorg-server-xvfb`), so no window
 appears and nothing grabs the mouse; without Xvfb, or with `--visible`, a normal window opens briefly.
 
@@ -87,6 +90,23 @@ zero-scaling where the window gets raw pixels) and scales both the map and the H
 window is too narrow for the top bar.
 
 Tip: put flags on long roads (tool `1`): each split adds a carrier and increases throughput.
+
+## Menu, saves and seeds
+The start menu (and `Esc` or the **Menu** button in game, which pauses) has **Continue** (the most recent
+save), **New game**, **Load game**, **Save game** (in game) and **Options**.
+
+- **New game** picks **Standard map** (seed 42) or **Random map**, which rolls a fresh seed each time,
+  with a live preview of the map it makes (water, forest, mountains, snow, and what is near the start).
+  Type any number or word to change the seed (words are hashed, so `meadow` is always the same map).
+  **Copy** or `Ctrl+C` puts it on the clipboard, `Ctrl+V` pastes one, and **New seed** rolls another.
+- **Saves**: eight slots plus an autosave (every 2 minutes by default, set in Options, and when you load
+  another game or quit). The load and save lists show name, seed, time played, buildings and a preview.
+  Delete asks twice. A save from an incompatible game version is listed but not loaded.
+- **Options**: art style, building theme, display scale and autosave interval, remembered between runs.
+- Saves go to `ROADFOLK_SAVE_DIR` if set, else `~/.local/share/roadfolk` (Linux, `$XDG_DATA_HOME`),
+  `~/Library/Application Support/Roadfolk` (macOS) or `%APPDATA%\Roadfolk` (Windows). The world format is
+  in `crates/sim/src/save.rs`: versioned, checksummed, about 30 KB, and a loaded game plays on exactly
+  as the saved one would have (tested in `crates/sim/tests/save.rs`).
 
 ## Economy
 Every building kind is one row in the table in `crates/sim/src/economy.rs` (size, category, cost, and a job:
@@ -122,6 +142,7 @@ crates/sim    pure simulation, zero dependencies, deterministic (fixed 20 Hz tic
   world.rs      flags, roads, carriers, donkeys, goods, buildings, workers, animals, dispatcher,
                 Command API, checksum
   scenario.rs   auto-placement helpers (demo economy; a starting point for an AI player)
+  save.rs       world to bytes and back: versioned, checksummed, validated on load
 crates/vox    scripted 3D art, zero dependencies
   lib.rs        shared palette (materials as short colour ramps), Model grid
   kit.rs        parts: walls, half-timbering, gable/cone roofs, towers, doors, windows, logs, saw blade...
@@ -138,6 +159,10 @@ crates/game   macroquad renderer + input; turns clicks into sim::Command
   voxart.rs     art styles; bakes a style's models on first use, person facing/walk frame, sheets
   gfx.rs        terrain mesh, render targets, shadow layer, bloom + colour grading
   shaders.rs    GLSL: procedural terrain/water, shadow blur, bloom, final grade
+  menu.rs       start/in-game menu: pages, seed field, slot lists, options, autosave
+  saves.rs      save slots (meta header + world), options file, text seeds
+  preview.rs    map preview for seeds and saves: terrain contours, roads, buildings, HQ
+  store.rs      files natively, localStorage in the browser; clipboard, clock
 assets/buildings  building art: manifest (buildings.toml), chosen variants (picks.toml), game sprites
 tools/sprites     local sprite generation, background removal, variant picker
 ```
@@ -212,4 +237,4 @@ Style direction, known weak spots and the planned next steps are in [docs/art-no
 ## Not in the POC yet
 Demolition, territory/borders, military buildings and soldiers (swords and shields are made but not used yet),
 harbours and ships, worker walk-in from HQ, building priorities and stock-target controls in the UI,
-save/load, AI opponent, painted sprites for trees, rocks and people.
+AI opponent, painted sprites for trees, rocks and people.
