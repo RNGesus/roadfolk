@@ -18,9 +18,28 @@ cargo run --release -p roadfolk -- --style-sheet styles.png   # a few models in 
 cargo test --workspace                        # headless economy + determinism tests
 ```
 
+### Playing on a headless Debian host
+
+The native game needs a graphical session and OpenGL. On a host without a desktop, the remote launcher
+starts a private virtual display with Mesa software rendering and serves a noVNC viewer over SSH.
+Install the following packages on the host once, alongside a Rust toolchain with Cargo:
+
+```sh
+sudo apt-get install --no-install-recommends tigervnc-standalone-server novnc websockify \
+  xauth xfonts-base libgl1-mesa-dri libglx-mesa0 libx11-6 libxi6
+```
+
+From the checkout on the host, run `./tools/play-remote.sh` for a fresh game, or
+`./tools/play-remote.sh --demo` for a built economy. Use `ROADFOLK_REMOTE_SIZE=1280x800`
+to override the default 1024×640 desktop size. Remote play caps rendering at 30 FPS by default.
+
+Keep the launcher running. On your computer, run the SSH tunnel command it prints, using the same SSH
+destination you normally use for this host. Then open the printed `127.0.0.1` URL in your browser.
+Press Ctrl+C in the launcher terminal to end the game session.
+
 Screenshots for checking the renderer:
 `roadfolk --demo --warmup 12000 --screenshot shot.png [--size 1600x1000] [--palette] [--stock] [--zoom 2]`.
-They render on a virtual display through `xvfb-run` (Arch: `pacman -S xorg-server-xvfb`), so no window
+They render on a virtual display through `xvfb-run` (Debian: `apt install xvfb xauth`, Arch: `pacman -S xorg-server-xvfb`), so no window
 appears and nothing grabs the mouse; without Xvfb, or with `--visible`, a normal window opens briefly.
 
 ## Controls

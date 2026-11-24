@@ -7,6 +7,9 @@ mod hud;
 mod shaders;
 mod voxart;
 
+use std::num::NonZeroU32;
+use std::time::{Duration, Instant};
+
 use art::Art;
 use gfx::Gfx;
 use macroquad::prelude::*;
@@ -131,6 +134,7 @@ struct Args {
     minutes: u32,
     /// Window size (also the virtual screen size for offscreen screenshots).
     size: (i32, i32),
+    max_fps: Option<NonZeroU32>,
     /// Take screenshots in a visible window instead of on a virtual display.
     visible: bool,
     /// Start in this art style (`--art smooth`; `--voxels` is `--art voxel`).
@@ -154,6 +158,7 @@ fn parse_args() -> Args {
         headless: false,
         minutes: 20,
         size: (1280, 800),
+        max_fps: None,
         visible: false,
         art: None,
         voxel_sheet: None,
@@ -172,6 +177,12 @@ fn parse_args() -> Args {
             "--stock" => args.stock = true,
             "--headless" => args.headless = true,
             "--minutes" => args.minutes = it.next().and_then(|v| v.parse().ok()).unwrap_or(20),
+            "--max-fps" => {
+                args.max_fps = it.next().and_then(|v| v.parse().ok());
+                if args.max_fps.is_none() {
+                    eprintln!("--max-fps wants a positive integer");
+                }
+            }
             "--size" => {
                 let v = it.next().unwrap_or_default();
                 match v.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))) {
@@ -292,8 +303,10 @@ async fn play(args: Args) {
     }
     game.palette_open = args.palette;
     game.stock_open = args.stock;
+    let frame_budget = args.max_fps.map(|fps| Duration::from_secs_f64(1.0 / f64::from(fps.get())));
     let mut frame = 0;
     loop {
+        let frame_start = frame_budget.map(|_| Instant::now());
         game.update();
         game.draw();
         frame += 1;
@@ -302,6 +315,9 @@ async fn play(args: Args) {
                 get_screen_data().export_png(path);
                 break;
             }
+        }
+        if let Some((budget, start)) = frame_budget.zip(frame_start) {
+            std::thread::sleep(budget.saturating_sub(start.elapsed()));
         }
         next_frame().await;
     }

@@ -361,11 +361,12 @@ mod focus {
     #[ignore]
     fn focus_sheet() {
         let Ok(path) = std::env::var("FOCUS") else { return };
-        let close = std::env::var("FOCUS_CLOSE").is_ok();
-        let kinds: &[BuildingKind] = if close {
-            &[BuildingKind::GraniteMine, BuildingKind::CoalMine, BuildingKind::Quarry]
-        } else {
-            &[BuildingKind::GraniteMine, BuildingKind::Quarry, BuildingKind::Bakery, BuildingKind::Fisher]
+        // FOCUS_CLOSE=Bakery,Fisher: only those buildings, larger, no trees.
+        let only = std::env::var("FOCUS_CLOSE").ok();
+        let close = only.is_some();
+        let kinds: Vec<BuildingKind> = match &only {
+            Some(names) => BuildingKind::ALL.iter().copied().filter(|k| names.split(',').any(|n| n == format!("{k:?}"))).collect(),
+            None => vec![BuildingKind::GraniteMine, BuildingKind::Quarry, BuildingKind::Bakery, BuildingKind::Fisher],
         };
         let rows: Vec<Vec<Baked>> = Style::MODELLED
             .iter()
@@ -378,6 +379,6 @@ mod focus {
             })
             .collect();
         let refs: Vec<Vec<&Baked>> = rows.iter().map(|r| r.iter().collect()).collect();
-        compose(&refs, 0, if close { 4 } else { 3 }, &path);
+        compose(&refs, 0, if close { 5 } else { 3 }, &path);
     }
 }

@@ -643,16 +643,25 @@ pub fn pig(m: &mut Model, (x, y): (i32, i32)) {
     m.set(x + 4, y, 1, Mat::Pig.idx(0));
 }
 
-/// A pond on the ground layer: water within `r` of `c`, deeper in the middle, ragged at the rim.
-pub fn pond(m: &mut Model, c: (f32, f32), r: f32) {
+/// A pond of overlapping round lobes (centre, radius) on the ground layer, for an uneven shore: a
+/// ragged muddy rim, shallow water, then deeper toward each lobe's middle.
+pub fn pond(m: &mut Model, lobes: &[((f32, f32), f32)]) {
     for y in 0..m.d {
         for x in 0..m.w {
-            let d = ((x as f32 + 0.5 - c.0).powi(2) + (y as f32 + 0.5 - c.1).powi(2)).sqrt();
-            if d > r || (d > r - 1.0 && hash(x, y, 2, 3).is_multiple_of(3)) {
+            let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+            let within = |k: f32, add: f32| lobes.iter().any(|&((cx, cy), r)| ((px - cx).powi(2) + (py - cy).powi(2)).sqrt() < r * k + add);
+            let cell = if within(0.45, 0.0) {
+                Mat::Water.idx(0)
+            } else if within(1.0, -1.3) {
+                Mat::Water.idx(1)
+            } else if within(1.0, 0.0) {
+                Mat::Water.idx(2)
+            } else if within(1.0, 0.7) && !hash(x, y, 2, 3).is_multiple_of(3) {
+                Mat::Dirt.idx(1)
+            } else {
                 continue;
-            }
-            let s = if d < r * 0.5 { 0 } else if d < r - 1.5 { 1 } else { 2 };
-            m.set_ground(x, y, Mat::Water.idx(s));
+            };
+            m.set_ground(x, y, cell);
         }
     }
 }

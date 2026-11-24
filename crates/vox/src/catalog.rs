@@ -199,7 +199,6 @@ pub fn quarry() -> Model {
 
 pub fn fisher() -> Model {
     let mut m = Model::new(16, 16, 14);
-    pond(&mut m, (16.0, 13.5), 7.5);
     cottage(&mut m, (2, 2), (9, 9), 4, Wall::Planks, Thatch, false);
     door(&mut m, Side::PosX, 8, 4, 1, 2, 4);
     window(&mut m, Side::PosY, 8, 4, 3, 2, 2);
@@ -233,7 +232,8 @@ pub fn fisher() -> Model {
         }
     }
     barrel(&mut m, (4, 10, 0));
-    with_yard(m, 2, 7, |_| {})
+    // The pond in the grown footprint so it stays round inside the yard (as in the shape model).
+    with_yard(m, 2, 7, |m| pond(m, &[((14.8, 14.3), 4.3), ((16.6, 10.4), 2.9), ((12.4, 16.4), 2.6), ((17.4, 16.6), 2.2)]))
 }
 
 pub fn hunter() -> Model {

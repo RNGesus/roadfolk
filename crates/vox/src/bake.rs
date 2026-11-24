@@ -124,7 +124,9 @@ pub fn bake_with(m: &Model, tint: Option<Mat>, o: BakeOpts) -> Baked {
             let eps = 1e-3;
             let start = [p[0] + n[0] * eps, p[1] + n[1] * eps, p[2] + n[2] * eps];
             let lit = if dotf(n, sun) > 0.0 && trace(m, start, sun).is_some() { 0.72 } else { 1.0 };
-            let (base, ao_k) = if o.flat { (0.76, 0.24) } else { (0.62, 0.38) };
+            // Small voxels: every step of a curved surface has an inner corner, so full occlusion
+            // would stripe domes and slopes; keep it light.
+            let (base, ao_k) = if o.flat { (0.76, 0.24) } else if o.scale > 1.0 { (0.8, 0.2) } else { (0.62, 0.38) };
             let s = look::face_light(n) * (base + ao_k * ao) * lit;
             let col = if o.flat {
                 look::flat_color(mat, rgb, p.map(|v| v / o.scale), n)
