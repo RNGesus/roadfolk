@@ -5,46 +5,46 @@
 
 use crate::kit::{Side, Wall};
 use crate::shape::Scene;
-use crate::{hash, Mat::*};
+use crate::{asian, desert, hash, Mat::*, Theme};
 
-/// Every building by its name, as [`crate::catalog::buildings`].
-pub fn buildings() -> Vec<(&'static str, Scene)> {
+/// Every building by its name in `t`, as [`crate::catalog::buildings`].
+pub fn buildings(t: Theme) -> Vec<(&'static str, Scene)> {
     vec![
-        ("headquarters", headquarters()),
-        ("storehouse", storehouse()),
-        ("woodcutter", woodcutter()),
-        ("forester", forester()),
-        ("quarry", quarry()),
-        ("sawmill", sawmill()),
-        ("fisher", fisher()),
-        ("hunter", hunter()),
-        ("well", well()),
-        ("farm", farm()),
-        ("mill", mill()),
-        ("bakery", bakery()),
-        ("pig_farm", pig_farm()),
-        ("slaughterhouse", slaughterhouse()),
-        ("brewery", brewery()),
-        ("donkey_breeder", donkey_breeder()),
-        ("coal_mine", coal_mine()),
-        ("iron_mine", iron_mine()),
-        ("gold_mine", gold_mine()),
-        ("granite_mine", granite_mine()),
-        ("iron_smelter", iron_smelter()),
-        ("toolmaker", toolmaker()),
-        ("armory", armory()),
-        ("mint", mint()),
+        ("headquarters", headquarters(t)),
+        ("storehouse", storehouse(t)),
+        ("woodcutter", woodcutter(t)),
+        ("forester", forester(t)),
+        ("quarry", quarry(t)),
+        ("sawmill", sawmill(t)),
+        ("fisher", fisher(t)),
+        ("hunter", hunter(t)),
+        ("well", well(t)),
+        ("farm", farm(t)),
+        ("mill", mill(t)),
+        ("bakery", bakery(t)),
+        ("pig_farm", pig_farm(t)),
+        ("slaughterhouse", slaughterhouse(t)),
+        ("brewery", brewery(t)),
+        ("donkey_breeder", donkey_breeder(t)),
+        ("coal_mine", coal_mine(t)),
+        ("iron_mine", iron_mine(t)),
+        ("gold_mine", gold_mine(t)),
+        ("granite_mine", granite_mine(t)),
+        ("iron_smelter", iron_smelter(t)),
+        ("toolmaker", toolmaker(t)),
+        ("armory", armory(t)),
+        ("mint", mint(t)),
     ]
 }
 
-/// Every model by name, like [`crate::catalog::all`].
-pub fn all() -> Vec<(String, Scene)> {
-    let mut v: Vec<(String, Scene)> = buildings().into_iter().map(|(n, s)| (n.to_owned(), s)).collect();
+/// Every model by name in `t`, like [`crate::catalog::all`].
+pub fn all(t: Theme) -> Vec<(String, Scene)> {
+    let mut v: Vec<(String, Scene)> = buildings(t).into_iter().map(|(n, s)| (n.to_owned(), s)).collect();
     for s in 0..3 {
-        v.push((format!("tree {s}"), leafy_tree(s)));
+        v.push((format!("tree {s}"), tree(t, s)));
     }
     for s in 0..2 {
-        v.push((format!("pine {s}"), pine_tree(s)));
+        v.push((format!("pine {s}"), pine(t, s)));
     }
     for f in 0..4 {
         v.push((format!("walk {f}"), person(f)));
@@ -52,20 +52,37 @@ pub fn all() -> Vec<(String, Scene)> {
     v
 }
 
-/// A building scene on a `w` × `d` footprint grown by `margin`, standing in a yard.
-fn site(w: i32, d: i32, h: i32, margin: i32) -> Scene {
-    Scene::new(w, d, h, margin).with_yard()
+/// A building scene on a `w` × `d` footprint grown by `margin`, standing in a yard, drawn in `t`.
+fn site(t: Theme, w: i32, d: i32, h: i32, margin: i32) -> Scene {
+    Scene::new(w, d, h, margin).with_yard().themed(t)
 }
 
-pub fn woodcutter() -> Scene {
-    let mut s = site(16, 16, 16, 2);
+/// The broadleaf tree of `t`: oak-like, a date palm, a maple.
+pub fn tree(t: Theme, seed: u32) -> Scene {
+    match t {
+        Theme::Default => leafy_tree(seed),
+        Theme::Desert => desert::palm(seed),
+        Theme::Asian => asian::maple(seed),
+    }
+}
+
+/// The conifer of `t`: a pine, an umbrella thorn, a windswept pine.
+pub fn pine(t: Theme, seed: u32) -> Scene {
+    match t {
+        Theme::Default => pine_tree(seed),
+        Theme::Desert => desert::thorn_tree(seed),
+        Theme::Asian => asian::cloud_pine(seed),
+    }
+}
+
+pub fn woodcutter(t: Theme) -> Scene {
+    let mut s = site(t, 16, 16, 16, 2);
     let (a, b) = ((2, 2), (11, 10));
     s.rounded(Stone, [0.85, 0.85, 0.0], [12.15, 11.15, 1.0], 0.1);
-    s.cube(Plank, [2.0, 2.0, 1.0], [11.0, 10.0, 7.0]);
-    s.corner_posts(a, b, 1.0, 7.0);
+    let gable = s.house_walls(a, b, 1.0, 7.0, Wall::Planks);
     s.door(Side::PosX, 10, 5, 1, 2, 4);
     s.window(Side::PosY, 9, 5, 3, 2, 2);
-    s.gable_roof(a, b, 7.0, true, 1.0, Shingle, Plank);
+    s.gable_roof(a, b, 7.0, true, 1.0, Shingle, gable);
     s.chimney(4, 3, 1, 13);
     s.log_pile((3, 12, 0), 7, true, 3);
     s.chopping_block((13, 11));
@@ -73,8 +90,8 @@ pub fn woodcutter() -> Scene {
     s
 }
 
-pub fn sawmill() -> Scene {
-    let mut s = site(18, 18, 18, 2);
+pub fn sawmill(t: Theme) -> Scene {
+    let mut s = site(t, 18, 18, 18, 2);
     s.cottage((1, 1), (9, 8), 5, Wall::Battens, Shingle, false);
     s.window(Side::PosX, 8, 3, 3, 2, 2);
     s.door(Side::PosY, 7, 3, 1, 2, 4);
@@ -96,8 +113,17 @@ pub fn sawmill() -> Scene {
     s
 }
 
-pub fn headquarters() -> Scene {
-    let mut s = site(24, 24, 30, 3);
+pub fn headquarters(t: Theme) -> Scene {
+    match t {
+        Theme::Desert => desert::headquarters(),
+        Theme::Asian => asian::headquarters(),
+        Theme::Default => headquarters_in(t),
+    }
+}
+
+/// The headquarters as the shared parts draw it in `t`.
+pub(crate) fn headquarters_in(t: Theme) -> Scene {
+    let mut s = site(t, 24, 24, 30, 3);
     s.cube(Dirt, [2.0, 2.0, 0.0], [22.0, 22.0, 0.3]);
     s.ring_walls(Stone, (2.0, 2.0), (22.0, 22.0), 0.0, 7.0, 2.0);
     s.cube(Stone, [1.85, 1.85, 6.6], [22.15, 22.15, 7.0]).tone(3);
@@ -127,8 +153,17 @@ pub fn headquarters() -> Scene {
     s
 }
 
-pub fn storehouse() -> Scene {
-    let mut s = site(18, 18, 16, 2);
+pub fn storehouse(t: Theme) -> Scene {
+    match t {
+        Theme::Desert => desert::storehouse(),
+        Theme::Asian => asian::storehouse(),
+        Theme::Default => storehouse_in(t),
+    }
+}
+
+/// The storehouse as the shared parts draw it in `t`.
+pub(crate) fn storehouse_in(t: Theme) -> Scene {
+    let mut s = site(t, 18, 18, 16, 2);
     s.cottage((1, 3), (17, 11), 5, Wall::Timber, Tile, true);
     s.door(Side::PosY, 10, 4, 1, 3, 4);
     s.door(Side::PosY, 10, 11, 1, 3, 4);
@@ -152,8 +187,8 @@ fn sapling(s: &mut Scene, x: i32, y: i32, h: i32) {
     s.ellipsoid(Leaves, [x, y, h * 0.55 + 0.35], [0.45 + 0.15 * h, 0.45 + 0.15 * h, 0.35 + 0.3 * h]);
 }
 
-pub fn forester() -> Scene {
-    let mut s = site(16, 16, 15, 2);
+pub fn forester(t: Theme) -> Scene {
+    let mut s = site(t, 16, 16, 15, 2);
     s.cottage((2, 2), (10, 10), 5, Wall::Timber, Leaves, false);
     s.door(Side::PosY, 9, 4, 1, 2, 4);
     s.window(Side::PosX, 9, 4, 3, 2, 2);
@@ -165,8 +200,8 @@ pub fn forester() -> Scene {
     s
 }
 
-pub fn quarry() -> Scene {
-    let mut s = site(16, 16, 12, 2);
+pub fn quarry(t: Theme) -> Scene {
+    let mut s = site(t, 16, 16, 12, 2);
     s.rock_mass((4.0, 5.0, 1.0), (6.5, 6.5, 8.0), 11);
     // Terraces cut into the front of the rock.
     s.carve([6.0, 5.0, 5.0], [14.0, 14.0, 12.0]);
@@ -181,8 +216,8 @@ pub fn quarry() -> Scene {
     s
 }
 
-pub fn fisher() -> Scene {
-    let mut s = site(16, 16, 14, 2);
+pub fn fisher(t: Theme) -> Scene {
+    let mut s = site(t, 16, 16, 14, 2);
     // Kept inside the yard: lobes for an uneven shore, under the jetty's end and the boat.
     s.pond_lobes(&[((12.8, 12.3), 4.3), ((14.6, 8.4), 2.9), ((10.4, 14.4), 2.6), ((15.4, 14.6), 2.2)]);
     s.cottage((2, 2), (9, 9), 4, Wall::Planks, Thatch, false);
@@ -212,8 +247,8 @@ pub fn fisher() -> Scene {
     s
 }
 
-pub fn hunter() -> Scene {
-    let mut s = site(16, 16, 14, 2);
+pub fn hunter(t: Theme) -> Scene {
+    let mut s = site(t, 16, 16, 14, 2);
     s.cottage((2, 2), (11, 10), 5, Wall::Logs, Leaves, true);
     s.door(Side::PosY, 9, 4, 1, 2, 4);
     s.window(Side::PosX, 10, 4, 3, 2, 2);
@@ -233,8 +268,17 @@ pub fn hunter() -> Scene {
     s
 }
 
-pub fn well() -> Scene {
-    let mut s = site(10, 10, 12, 3);
+pub fn well(t: Theme) -> Scene {
+    match t {
+        Theme::Desert => desert::well(),
+        Theme::Asian => well_in(Theme::Asian),
+        Theme::Default => well_in(t),
+    }
+}
+
+/// The well as the shared parts draw it in `t`.
+pub(crate) fn well_in(t: Theme) -> Scene {
+    let mut s = site(t, 10, 10, 12, 3);
     s.tower(Stone, (5.0, 5.0), 3.0, 0.0, 3.0);
     s.carve_cyl((5.0, 5.0), 2.0, 1.0, 3.2);
     s.cyl(Water, 2, (5.0, 5.0), 2.05, 0.9, 1.35).tone(1);
@@ -248,8 +292,8 @@ pub fn well() -> Scene {
     s
 }
 
-pub fn farm() -> Scene {
-    let mut s = site(24, 24, 16, 2);
+pub fn farm(t: Theme) -> Scene {
+    let mut s = site(t, 24, 24, 16, 2);
     s.grain_field((1, 12), (12, 23));
     s.grain_field((15, 13), (23, 23));
     s.cottage((3, 2), (14, 9), 5, Wall::Timber, Thatch, true);
@@ -268,8 +312,17 @@ pub fn farm() -> Scene {
     s
 }
 
-pub fn mill() -> Scene {
-    let mut s = site(18, 18, 24, 2);
+pub fn mill(t: Theme) -> Scene {
+    match t {
+        Theme::Desert => desert::mill(),
+        Theme::Asian => asian::mill(),
+        Theme::Default => mill_in(t),
+    }
+}
+
+/// The mill as the shared parts draw it in `t`.
+pub(crate) fn mill_in(t: Theme) -> Scene {
+    let mut s = site(t, 18, 18, 24, 2);
     s.frustum(Stone, (9.0, 9.0), 0.0, 2.0, 4.8, 4.62);
     s.frustum(Plaster, (9.0, 9.0), 2.0, 14.0, 4.62, 3.63);
     s.cyl(Beam, 2, (9.0, 9.0), 4.4, 14.0, 15.0);
@@ -286,8 +339,8 @@ pub fn mill() -> Scene {
     s
 }
 
-pub fn bakery() -> Scene {
-    let mut s = site(18, 18, 16, 2);
+pub fn bakery(t: Theme) -> Scene {
+    let mut s = site(t, 18, 18, 16, 2);
     s.cottage((2, 2), (11, 13), 5, Wall::Plaster, Tile, false);
     s.corner_posts((2, 2), (11, 13), 1.0, 6.0);
     s.door(Side::PosY, 12, 4, 1, 2, 4);
@@ -313,8 +366,8 @@ pub fn bakery() -> Scene {
     s
 }
 
-pub fn pig_farm() -> Scene {
-    let mut s = site(18, 18, 14, 2);
+pub fn pig_farm(t: Theme) -> Scene {
+    let mut s = site(t, 18, 18, 14, 2);
     s.cottage((1, 1), (9, 9), 5, Wall::Timber, Shingle, true);
     s.door(Side::PosX, 8, 4, 1, 2, 4);
     s.window(Side::PosY, 8, 4, 3, 2, 2);
@@ -332,8 +385,8 @@ pub fn pig_farm() -> Scene {
     s
 }
 
-pub fn slaughterhouse() -> Scene {
-    let mut s = site(18, 18, 16, 2);
+pub fn slaughterhouse(t: Theme) -> Scene {
+    let mut s = site(t, 18, 18, 16, 2);
     s.cottage((2, 2), (12, 12), 6, Wall::Stone, Slate, true);
     s.door(Side::PosY, 11, 4, 1, 3, 5);
     s.window(Side::PosY, 11, 9, 4, 1, 2);
@@ -356,8 +409,8 @@ pub fn slaughterhouse() -> Scene {
     s
 }
 
-pub fn brewery() -> Scene {
-    let mut s = site(18, 18, 16, 2);
+pub fn brewery(t: Theme) -> Scene {
+    let mut s = site(t, 18, 18, 16, 2);
     s.cottage((2, 2), (11, 11), 5, Wall::Timber, Shingle, false);
     s.door(Side::PosY, 10, 7, 1, 2, 4);
     s.window(Side::PosY, 10, 3, 3, 2, 2);
@@ -378,8 +431,8 @@ pub fn brewery() -> Scene {
     s
 }
 
-pub fn donkey_breeder() -> Scene {
-    let mut s = site(18, 18, 16, 2);
+pub fn donkey_breeder(t: Theme) -> Scene {
+    let mut s = site(t, 18, 18, 16, 2);
     s.cottage((2, 2), (10, 9), 6, Wall::Timber, Shingle, true);
     s.cube(Stone, [1.9, 1.9, 1.0], [10.15, 9.15, 3.0]);
     s.door(Side::PosY, 8, 4, 1, 2, 4);
@@ -396,8 +449,8 @@ pub fn donkey_breeder() -> Scene {
 }
 
 /// A mine dug into a rocky knoll: a timber-framed adit with rails and a loaded cart, a hut beside.
-fn mine(load: crate::Mat, seed: u32) -> Scene {
-    let mut s = site(18, 18, 16, 2);
+fn mine(t: Theme, load: crate::Mat, seed: u32) -> Scene {
+    let mut s = site(t, 18, 18, 16, 2);
     s.rock_mass((5.0, 6.0, 1.0), (7.5, 7.5, 9.5), seed);
     s.carve([10.0, 6.0, 0.0], [16.0, 12.0, 7.0]);
     s.cube(Dark, [9.0, 7.0, 0.0], [10.3, 11.0, 5.0]).tone(0);
@@ -414,24 +467,24 @@ fn mine(load: crate::Mat, seed: u32) -> Scene {
     s
 }
 
-pub fn coal_mine() -> Scene {
-    mine(Dark, 21)
+pub fn coal_mine(t: Theme) -> Scene {
+    mine(t, Dark, 21)
 }
 
-pub fn iron_mine() -> Scene {
-    mine(Ore, 22)
+pub fn iron_mine(t: Theme) -> Scene {
+    mine(t, Ore, 22)
 }
 
-pub fn gold_mine() -> Scene {
-    mine(Gold, 23)
+pub fn gold_mine(t: Theme) -> Scene {
+    mine(t, Gold, 23)
 }
 
-pub fn granite_mine() -> Scene {
-    mine(Stone, 24)
+pub fn granite_mine(t: Theme) -> Scene {
+    mine(t, Stone, 24)
 }
 
-pub fn iron_smelter() -> Scene {
-    let mut s = site(18, 18, 18, 2);
+pub fn iron_smelter(t: Theme) -> Scene {
+    let mut s = site(t, 18, 18, 18, 2);
     // The furnace: a tapering stone stack, fire in its mouth (facing the lower left) and at its top.
     s.frustum(Stone, (7.0, 7.0), 0.0, 13.0, 5.0, 3.2);
     s.carve_cyl((7.0, 7.0), 1.6, 11.0, 13.5);
@@ -449,8 +502,8 @@ pub fn iron_smelter() -> Scene {
     s
 }
 
-pub fn toolmaker() -> Scene {
-    let mut s = site(18, 18, 16, 2);
+pub fn toolmaker(t: Theme) -> Scene {
+    let mut s = site(t, 18, 18, 16, 2);
     s.cottage((2, 2), (13, 12), 5, Wall::Stone, Tile, true);
     // An open workshop front: the wall gives way to posts, the grindstone and bench inside.
     s.carve([3.0, 8.0, 1.0], [12.0, 12.5, 5.8]);
@@ -476,8 +529,17 @@ pub fn toolmaker() -> Scene {
     s
 }
 
-pub fn armory() -> Scene {
-    let mut s = site(18, 18, 18, 2);
+pub fn armory(t: Theme) -> Scene {
+    match t {
+        Theme::Desert => desert::armory(),
+        Theme::Asian => asian::armory(),
+        Theme::Default => armory_in(t),
+    }
+}
+
+/// The armory as the shared parts draw it in `t`.
+pub(crate) fn armory_in(t: Theme) -> Scene {
+    let mut s = site(t, 18, 18, 18, 2);
     s.cube(Stone, [3.0, 3.0, 0.0], [14.0, 14.0, 11.0]);
     s.cube(Stone, [2.85, 2.85, 10.6], [14.15, 14.15, 11.0]).tone(3);
     s.ring_walls(Stone, (3.0, 3.0), (14.0, 14.0), 11.0, 12.0, 1.0);
@@ -505,8 +567,8 @@ pub fn armory() -> Scene {
     s
 }
 
-pub fn mint() -> Scene {
-    let mut s = site(18, 18, 16, 2);
+pub fn mint(t: Theme) -> Scene {
+    let mut s = site(t, 18, 18, 16, 2);
     s.cottage((2, 2), (12, 12), 5, Wall::Stone, Slate, true);
     s.door(Side::PosY, 11, 4, 1, 2, 4);
     s.window(Side::PosY, 11, 8, 3, 2, 2);
@@ -615,27 +677,54 @@ mod tests {
 
     #[test]
     fn every_model_has_something_and_buildings_have_yards() {
-        for (name, sc) in all() {
-            assert!(voxelize(&sc, 1).count() > 10, "{name} is nearly empty");
-        }
-        for (name, sc) in buildings() {
-            assert!(sc.yard.is_some(), "{name} has no yard");
+        for t in Theme::ALL {
+            for (name, sc) in all(t) {
+                assert!(voxelize(&sc, 1).count() > 10, "{name} ({t:?}) is nearly empty");
+            }
+            for (name, sc) in buildings(t) {
+                assert!(sc.yard.is_some(), "{name} ({t:?}) has no yard");
+                assert_eq!(sc.theme, t, "{name}");
+            }
         }
     }
 
     #[test]
     fn same_names_and_sizes_as_the_catalog() {
-        for ((n, sc), (m, model)) in buildings().iter().zip(crate::catalog::buildings()) {
-            assert_eq!(*n, m);
-            assert_eq!((sc.w, sc.d, sc.h), (model.w, model.d, model.h), "{n}");
+        for t in Theme::ALL {
+            for ((n, sc), (m, model)) in buildings(t).iter().zip(crate::catalog::buildings()) {
+                assert_eq!(*n, m);
+                assert_eq!((sc.w, sc.d, sc.h), (model.w, model.d, model.h), "{n} ({t:?})");
+                let default = buildings(Theme::Default).into_iter().find(|(d, _)| d == n).unwrap().1;
+                assert_eq!(sc.margin, default.margin, "{n} ({t:?}) keeps the yard margin");
+            }
         }
+    }
+
+    #[test]
+    fn every_mill_has_its_hub_where_the_sails_turn() {
+        // The game draws the sails round catalog::MILL_HUB; the stub must end just behind it.
+        let [x, y, z] = crate::catalog::MILL_HUB;
+        for t in Theme::ALL {
+            let sc = mill(t);
+            let f = crate::shape::Field::new(&sc);
+            assert!(f.mat_at([x, y - 0.5, z]).is_some(), "{t:?}: no hub at the sails");
+            assert!(f.mat_at([x, y + 0.6, z]).is_none(), "{t:?}: something in front of the sails' hub");
+        }
+    }
+
+    #[test]
+    fn themes_parse_and_cycle() {
+        for t in Theme::ALL {
+            assert_eq!(Theme::parse(t.name()), Some(t));
+        }
+        assert_eq!(Theme::Asian.next(), Theme::Default);
     }
 
     #[test]
     fn shapes_fit_their_grids() {
         // Material poking out of the grid would be cut off by the index (below the ground is fine).
         let mut bad = Vec::new();
-        for (name, sc) in all() {
+        for (name, sc) in Theme::ALL.into_iter().flat_map(|t| all(t).into_iter().map(move |(n, s)| (format!("{n} ({t:?})"), s))) {
             for p in sc.prims.iter().filter(|p| p.mat.is_some()) {
                 let (lo, hi) = p.sdf.aabb();
                 let size = [sc.w as f32, sc.d as f32, sc.h as f32];

@@ -7,13 +7,18 @@
 //! The same models also exist as smooth shapes ([`models`], built from [`parts`]), which
 //! [`shape`] renders smooth or turns into finer voxels.
 
+pub mod asian;
 pub mod bake;
 pub mod catalog;
+pub mod desert;
 pub mod kit;
 pub mod look;
 pub mod models;
 pub mod parts;
 pub mod shape;
+pub mod theme;
+
+pub use theme::Theme;
 
 /// A material: a short ramp of shades from dark to light. Cells store a palette index, see [`Mat::idx`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -52,10 +57,36 @@ pub enum Mat {
     Copper,
     /// Natural rock (outcrops, mine knolls): stone without courses.
     Rock,
+    /// Sun-dried mud brick and mud render (desert walls).
+    Adobe,
+    /// Dressed sandstone in courses (desert foundations, towers).
+    Sandstone,
+    /// Wind-blown sand (desert yards and paths).
+    Sand,
+    /// Warm desert rock (outcrops, mine knolls in the desert).
+    Sandrock,
+    /// Glazed tile, blue-green (domes and trim in the desert).
+    Glaze,
+    /// Palm fronds (desert trees, frond-mat roofs and shades).
+    Palm,
+    /// Palm trunk: ringed fibrous wood (desert beams, posts, trunks).
+    PalmWood,
+    /// Awning and tent cloth.
+    Canvas,
+    /// Red lacquered wood (East Asian posts, rails, brackets).
+    Lacquer,
+    /// Dark fired roof tile laid in channels (East Asian roofs).
+    DarkTile,
+    /// Bamboo (fences, poles, screens).
+    Bamboo,
+    /// Paper screens in a lattice.
+    Paper,
+    /// Red-orange foliage (maples).
+    Maple,
 }
 
 impl Mat {
-    pub const ALL: [Mat; 30] = [
+    pub const ALL: [Mat; 43] = [
         Mat::Plank,
         Mat::Beam,
         Mat::Stone,
@@ -86,6 +117,19 @@ impl Mat {
         Mat::Slate,
         Mat::Copper,
         Mat::Rock,
+        Mat::Adobe,
+        Mat::Sandstone,
+        Mat::Sand,
+        Mat::Sandrock,
+        Mat::Glaze,
+        Mat::Palm,
+        Mat::PalmWood,
+        Mat::Canvas,
+        Mat::Lacquer,
+        Mat::DarkTile,
+        Mat::Bamboo,
+        Mat::Paper,
+        Mat::Maple,
     ];
 
     /// Shades from dark to light (sRGB).
@@ -122,6 +166,19 @@ impl Mat {
             Mat::Slate => &[[64, 70, 82], [78, 86, 98], [92, 100, 112]],
             Mat::Copper => &[[150, 82, 42], [184, 108, 56], [214, 140, 80]],
             Mat::Rock => &[[100, 98, 92], [118, 116, 108], [136, 133, 124], [154, 150, 140]],
+            Mat::Adobe => &[[160, 112, 74], [180, 130, 88], [198, 148, 102], [214, 166, 118]],
+            Mat::Sandstone => &[[160, 128, 88], [180, 148, 104], [198, 168, 122], [214, 186, 140]],
+            Mat::Sand => &[[192, 162, 110], [206, 178, 126], [218, 192, 142], [228, 206, 160]],
+            Mat::Sandrock => &[[140, 96, 66], [162, 114, 78], [182, 134, 94], [200, 154, 112]],
+            Mat::Glaze => &[[30, 96, 110], [42, 122, 134], [64, 150, 156], [104, 182, 178]],
+            Mat::Palm => &[[58, 86, 34], [76, 106, 42], [98, 128, 52], [124, 150, 66], [150, 168, 84]],
+            Mat::PalmWood => &[[96, 70, 44], [118, 88, 56], [140, 106, 70]],
+            Mat::Canvas => &[[204, 186, 148], [222, 206, 170], [236, 224, 194]],
+            Mat::Lacquer => &[[118, 30, 26], [150, 42, 32], [176, 58, 40], [198, 80, 52]],
+            Mat::DarkTile => &[[46, 52, 60], [58, 66, 76], [72, 80, 92], [88, 96, 108]],
+            Mat::Bamboo => &[[120, 128, 58], [146, 152, 72], [172, 174, 94]],
+            Mat::Paper => &[[206, 196, 168], [226, 218, 194], [242, 236, 216]],
+            Mat::Maple => &[[130, 38, 28], [162, 54, 34], [192, 78, 42], [216, 108, 56], [232, 140, 72]],
         }
     }
 

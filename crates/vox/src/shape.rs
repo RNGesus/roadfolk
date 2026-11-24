@@ -9,7 +9,7 @@
 //! [`crate::parts`], the models in [`crate::models`].
 
 use crate::bake::{self, Baked, A, H};
-use crate::{hash, kit, look, Mat, Model};
+use crate::{hash, kit, look, Mat, Model, Theme};
 
 pub type V3 = [f32; 3];
 
@@ -28,8 +28,66 @@ pub enum Sdf {
     Gable { lo: (f32, f32), hi: (f32, f32), z0: f32, along_x: bool, slope: f32 },
     /// A round rod of radius `r` from `a` to `b` (braces, handles, poles, limbs).
     Capsule { a: V3, b: V3, r: f32 },
+    /// A box of half-size `half` about `c` along the unit axes `ax` (tilted plates: awnings,
+    /// brackets, rafters), edges rounded by `r`.
+    Obox { c: V3, ax: [V3; 3], half: V3, r: f32 },
+    /// A roof `t` thick over `lo..hi` (the eaves), ridge along x (`along_x`) or y, rising `rise`
+    /// from `z0` at the eaves to the ridge. See [`RoofShape`].
+    Roof { lo: (f32, f32), hi: (f32, f32), z0: f32, along_x: bool, rise: f32, t: f32, shape: RoofShape },
     /// The first with the second cut away.
     Minus(Box<Sdf>, Box<Sdf>),
+}
+
+/// The profile of an [`Sdf::Roof`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RoofShape {
+    /// Slopes on all four sides (a pyramid on a square), else gable ends.
+    pub hip: bool,
+    /// 0 for straight slopes; towards 1 the slope is shallow at the eaves and steep at the ridge.
+    pub curve: f32,
+    /// How far the corners of the eaves turn up.
+    pub curl: f32,
+    /// Filled down to `z0 - t` (gable ends, attics) instead of a shell.
+    pub solid: bool,
+}
+
+impl RoofShape {
+    pub const STRAIGHT_HIP: RoofShape = RoofShape { hip: true, curve: 0.0, curl: 0.0, solid: false };
+}
+
+/// The axes of an [`Sdf::Roof`] at `p`: (along the ridge, across it) with their ranges.
+fn roof_axes(p: V3, lo: (f32, f32), hi: (f32, f32), along_x: bool) -> (f32, f32, f32, f32, f32, f32) {
+    if along_x {
+        (p[0], p[1], lo.0, hi.0, lo.1, hi.1)
+    } else {
+        (p[1], p[0], lo.1, hi.1, lo.0, hi.0)
+    }
+}
+
+/// Height of the roof surface above `z0` at (along, across), and a bound on its slope.
+pub(crate) fn roof_height(a: f32, c: f32, (a0, a1, c0, c1): (f32, f32, f32, f32), rise: f32, sh: RoofShape) -> (f32, f32) {
+    let hd = ((c1 - c0) / 2.0).max(0.01);
+    let ha = (a1 - a0) / 2.0;
+    let ic = hd - (c - (c0 + c1) / 2.0).abs();
+    let ia = ha - (a - (a0 + a1) / 2.0).abs();
+    let inset = if sh.hip { ic.min(ia) } else { ic };
+    let s = (inset / hd).clamp(0.0, 1.0);
+    let prof = (1.0 - sh.curve) * s + sh.curve * s * s;
+    // The corners turn up: strongest at the corner itself, fading along the eaves and up the slope.
+    let reach = hd * 0.9;
+    let near = if sh.hip { ic.max(ia) } else { ia };
+    let w = (1.0 - near.max(0.0) / reach).clamp(0.0, 1.0);
+    let lift = sh.curl * w * w * (1.0 - s) * (1.0 - s);
+    let slope = rise / hd * (1.0 + sh.curve) + sh.curl * (2.0 / reach + 2.0 / hd);
+    (rise * prof + lift, slope)
+}
+
+fn dir_turned(v: V3) -> V3 {
+    [-v[1], v[0], v[2]]
+}
+
+fn cross(a: V3, b: V3) -> V3 {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 }
 
 fn len2(a: f32, b: f32) -> f32 {
@@ -83,6 +141,19 @@ impl Sdf {
                 let q = [0, 1, 2].map(|i| pa[i] - ba[i] * h);
                 bake::dotf(q, q).sqrt() - r
             }
+            Sdf::Obox { c, ax, half, r } => {
+                let q: [f32; 3] = [0, 1, 2].map(|i| bake::dotf([p[0] - c[0], p[1] - c[1], p[2] - c[2]], ax[i]).abs() - (half[i] - r));
+                let out = [q[0].max(0.0), q[1].max(0.0), q[2].max(0.0)];
+                (out[0] * out[0] + out[1] * out[1] + out[2] * out[2]).sqrt() + q[0].max(q[1]).max(q[2]).min(0.0) - r
+            }
+            Sdf::Roof { lo, hi, z0, along_x, rise, t, shape } => {
+                let (a, c, a0, a1, c0, c1) = roof_axes(p, lo, hi, along_x);
+                let (h, slope) = roof_height(a, c, (a0, a1, c0, c1), rise, shape);
+                let l = len2(1.0, slope);
+                let top = (p[2] - z0 - h) / l;
+                let bottom = if shape.solid { z0 - t - p[2] } else { (z0 + h - t - p[2]) / l };
+                top.max(bottom).max(a0 - a).max(a - a1).max(c0 - c).max(c - c1)
+            }
             Sdf::Minus(ref a, ref b) => a.d(p).max(-b.d(p)),
         }
     }
@@ -113,6 +184,11 @@ impl Sdf {
                 ([lo.0, lo.1, z0], [hi.0, hi.1, z0 + half * slope])
             }
             Sdf::Capsule { a, b, r } => ([0, 1, 2].map(|i| a[i].min(b[i]) - r), [0, 1, 2].map(|i| a[i].max(b[i]) + r)),
+            Sdf::Obox { c, ax, half, .. } => {
+                let e = [0, 1, 2].map(|k| (0..3).map(|i| ax[i][k].abs() * half[i]).sum::<f32>());
+                ([0, 1, 2].map(|k| c[k] - e[k]), [0, 1, 2].map(|k| c[k] + e[k]))
+            }
+            Sdf::Roof { lo, hi, z0, rise, t, shape, .. } => ([lo.0, lo.1, z0 - t], [hi.0, hi.1, z0 + rise + shape.curl]),
             Sdf::Minus(ref a, _) => a.aabb(),
         }
     }
@@ -137,6 +213,11 @@ impl Sdf {
                 let (bx, by) = t((b[0], b[1]));
                 Sdf::Capsule { a: [ax, ay, a[2]], b: [bx, by, b[2]], r }
             }
+            Sdf::Obox { c, ax, half, r } => {
+                let (x, y) = t((c[0], c[1]));
+                Sdf::Obox { c: [x, y, c[2]], ax: ax.map(dir_turned), half, r }
+            }
+            Sdf::Roof { lo, hi, z0, along_x, rise, t: th, shape } => Sdf::Roof { lo: (d - hi.1, lo.0), hi: (d - lo.1, hi.0), z0, along_x: !along_x, rise, t: th, shape },
             Sdf::Minus(ref a, ref b) => Sdf::Minus(Box::new(a.turned(d)), Box::new(b.turned(d))),
         }
     }
@@ -205,11 +286,20 @@ pub struct Scene {
     pub ground: Vec<Ground>,
     /// Corner rounding of the yard that fills the footprint, if there is one.
     pub yard: Option<f32>,
+    /// The building tradition the parts are drawn in; it also swaps some materials (see
+    /// [`Theme::swap`]) as shapes are added.
+    pub theme: Theme,
 }
 
 impl Scene {
     pub fn new(w: i32, d: i32, h: i32, margin: i32) -> Scene {
-        Scene { w: w + 2 * margin, d: d + 2 * margin, h, margin: margin as f32, prims: Vec::new(), ground: Vec::new(), yard: None }
+        Scene { w: w + 2 * margin, d: d + 2 * margin, h, margin: margin as f32, prims: Vec::new(), ground: Vec::new(), yard: None, theme: Theme::Default }
+    }
+
+    /// The scene drawn in `theme`.
+    pub fn themed(mut self, theme: Theme) -> Scene {
+        self.theme = theme;
+        self
     }
 
     /// Fills the footprint with a yard (under any other ground patches).
@@ -227,8 +317,38 @@ impl Scene {
     }
 
     pub fn add(&mut self, mat: Mat, sdf: Sdf) -> &mut Scene {
+        let mat = self.theme.swap(mat);
         self.prims.push(Prim { sdf, mat: Some(mat), tone: None });
         self
+    }
+
+    /// A box of half-size `half` about `c`, its first axis along `u` and its second horizontal
+    /// (unless `u` is upright), rounded by `r`.
+    pub fn obox(&mut self, mat: Mat, c: V3, u: V3, half: V3, r: f32) -> &mut Scene {
+        let c = self.o(c);
+        let ul = bake::dotf(u, u).sqrt().max(1e-6);
+        let u = u.map(|v| v / ul);
+        let side = if u[0].abs() < 1e-4 && u[1].abs() < 1e-4 { [0.0, 1.0, 0.0] } else { cross([0.0, 0.0, 1.0], u) };
+        let sl = bake::dotf(side, side).sqrt();
+        let v = side.map(|k| k / sl);
+        let w = cross(u, v);
+        self.add(mat, Sdf::Obox { c, ax: [u, v, w], half, r })
+    }
+
+    /// A flat bar from `a` to `b`, `w` wide (level across) and `t` thick: rafters, brackets,
+    /// awnings.
+    pub fn bar(&mut self, mat: Mat, a: V3, b: V3, w: f32, t: f32) -> &mut Scene {
+        let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let len = bake::dotf(u, u).sqrt();
+        let c = [0, 1, 2].map(|i| (a[i] + b[i]) / 2.0);
+        self.obox(mat, c, u, [len / 2.0, w / 2.0, t / 2.0], 0.0)
+    }
+
+    /// A roof shell of `mat` (see [`Sdf::Roof`]) over the eaves `lo..hi`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn shaped_roof(&mut self, mat: Mat, lo: (f32, f32), hi: (f32, f32), z0: f32, along_x: bool, rise: f32, t: f32, shape: RoofShape) -> &mut Scene {
+        let (lo, hi) = (self.o2(lo), self.o2(hi));
+        self.add(mat, Sdf::Roof { lo, hi, z0, along_x, rise, t, shape })
     }
 
     /// Gives the shape added last one fixed shade of its ramp.
@@ -310,14 +430,14 @@ impl Scene {
 
     /// A rectangle of `mat` on the ground layer, ragged at the edges if `soft`.
     pub fn ground_rect(&mut self, mat: Mat, shade: f32, lo: (f32, f32), hi: (f32, f32), soft: bool) -> &mut Scene {
-        let (lo, hi) = (self.o2(lo), self.o2(hi));
+        let (lo, hi, mat) = (self.o2(lo), self.o2(hi), self.theme.swap(mat));
         self.ground.push(Ground { patch: Patch::Rect { lo, hi, soft }, mat, shade });
         self
     }
 
     /// A ragged disc of `mat` on the ground layer.
     pub fn ground_disc(&mut self, mat: Mat, shade: f32, c: (f32, f32), r: f32) -> &mut Scene {
-        let c = self.o2(c);
+        let (c, mat) = (self.o2(c), self.theme.swap(mat));
         self.ground.push(Ground { patch: Patch::Disc { c, r }, mat, shade });
         self
     }
@@ -332,6 +452,7 @@ impl Scene {
             prims: self.prims.iter().map(|p| Prim { sdf: p.sdf.clone(), ..*p }).collect(),
             ground: self.ground.clone(),
             yard: self.yard,
+            theme: self.theme,
         };
         for _ in 0..quarters % 4 {
             let d = s.d as f32;
@@ -355,7 +476,7 @@ impl Scene {
         let (hx, hy) = (self.w as f32 / 2.0 - round, self.d as f32 / 2.0 - round);
         let dx = ((x - self.w as f32 / 2.0).abs() - hx).max(0.0);
         let dy = ((y - self.d as f32 / 2.0).abs() - hy).max(0.0);
-        (len2(dx, dy) - round + ragged(x, y) * 0.8 <= 0.0).then_some((Mat::Yard, 2.0))
+        (len2(dx, dy) - round + ragged(x, y) * 0.8 <= 0.0).then_some((self.theme.swap(Mat::Yard), 2.0))
     }
 }
 
@@ -429,6 +550,22 @@ impl<'a> Field<'a> {
         at
     }
 
+    /// The paint at `p` if the shape covering it last is a thin one (a roof shell or a plate),
+    /// which a coarse grid could miss between cell centres.
+    fn thin_at(&self, p: V3) -> Option<Paint> {
+        let mut at = None;
+        for &i in self.list(p)? {
+            let prim = &self.sc.prims[i as usize];
+            if prim.sdf.d(p) <= 0.0 {
+                at = match (prim.mat, &prim.sdf) {
+                    (Some(m), Sdf::Roof { .. } | Sdf::Obox { .. }) => Some((m, prim.tone)),
+                    _ => None,
+                };
+            }
+        }
+        at
+    }
+
     pub fn normal(&self, p: V3) -> V3 {
         let e = 0.01;
         let g = [0, 1, 2].map(|i| {
@@ -467,7 +604,7 @@ fn shade_idx((mat, tone): Paint, x: i32, y: i32, z: i32, c: V3) -> u8 {
     match tone {
         Some(t) => mat.idx(t as usize),
         // Rock gets the same stones as the smooth render: one shade per stone, the crack darkest.
-        None if mat == Mat::Rock => {
+        None if matches!(mat, Mat::Rock | Mat::Sandrock) => {
             let (v, gap) = look::rock_cell(c);
             let n = mat.ramp().len();
             if gap < 0.12 { mat.idx(0) } else { mat.idx(1 + ((v + 0.5) * (n - 1) as f32).min((n - 2) as f32) as usize) }
@@ -496,7 +633,10 @@ pub fn voxelize(sc: &Scene, s: i32) -> Model {
         for y in 0..m.d {
             for x in 0..m.w {
                 let c = [(x as f32 + 0.5) / k, (y as f32 + 0.5) / k, (z as f32 + 0.5) / k];
-                if let Some(paint) = f.mat_at(c) {
+                // On the normal grid a thin roof or plate can slip between cell centres: a cell
+                // also takes one that passes a little above or below its centre.
+                let thin = || [-0.3, 0.3].into_iter().find_map(|dz| f.thin_at([c[0], c[1], c[2] + dz]));
+                if let Some(paint) = f.mat_at(c).or_else(|| if s == 1 { thin() } else { None }) {
                     m.set(x, y, z, shade_idx(paint, x, y, z, c));
                 }
             }
@@ -637,7 +777,7 @@ pub fn render(sc: &Scene, tint: Option<Mat>) -> Baked {
                 let Some((p, mat, shade)) = on_ground(px, py) else { continue };
                 let rgb = look::ramp_at(mat, shade).map(|c| c as u8);
                 let col = match mat {
-                    Mat::Yard | Mat::Dirt => look::flat_color(mat, rgb, p, up).map(|c| c * look::ramp_at(mat, shade)[0] / look::ramp_at(mat, 1.8)[0]),
+                    Mat::Yard | Mat::Dirt | Mat::Sand => look::flat_color(mat, rgb, p, up).map(|c| c * look::ramp_at(mat, shade)[0] / look::ramp_at(mat, 1.8)[0]),
                     _ => rgb.map(|c| c as f32),
                 };
                 let s = 0.7 + 0.3 * occlusion(p, up);
@@ -663,10 +803,13 @@ mod tests {
     fn turning_four_times_is_identity() {
         let mut s = Scene::new(6, 4, 3, 1);
         s.cube(Mat::Stone, [0.0, 1.0, 0.0], [2.0, 2.5, 1.0]).cyl(Mat::Bark, 0, (1.0, 0.5), 0.5, 0.0, 3.0).roof(Mat::Tile, Mat::Plank, (0.0, 0.0), (4.0, 2.0), 1.0, true, 0.5);
+        s.bar(Mat::Canvas, [0.5, 0.5, 2.0], [3.0, 2.0, 1.2], 0.8, 0.2);
+        let sh = RoofShape { hip: true, curve: 0.5, curl: 0.6, solid: false };
+        s.shaped_roof(Mat::DarkTile, (0.2, 0.3), (5.0, 3.5), 1.5, true, 1.2, 0.4, sh);
         let t = s.turned(4);
         let f = Field::new(&s);
         let g = Field::new(&t);
-        for p in [[1.0, 2.0, 0.5], [3.3, 1.7, 1.6], [0.5, 4.0, 2.2]] {
+        for p in [[1.0, 2.0, 0.5], [3.3, 1.7, 1.6], [0.5, 4.0, 2.2], [2.5, 2.0, 2.1], [4.6, 1.1, 2.0]] {
             assert!((f.dist(p) - g.dist(p)).abs() < 1e-4);
         }
         let q = s.turned(1);

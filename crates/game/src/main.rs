@@ -44,6 +44,8 @@ enum Action {
     Stock,
     /// Cycle the art styles: painted, voxel, smooth, fine.
     ArtStyle,
+    /// Cycle the building themes: default, desert, asian.
+    Theme,
     Demo,
     Pause,
     Slower,
@@ -143,6 +145,14 @@ struct Args {
     voxel_sheet: Option<String>,
     /// Write sample models in each candidate art style to a PNG and exit (no window).
     style_sheet: Option<String>,
+    /// Draw the modelled buildings and trees in this theme (`--theme desert`).
+    theme: Option<vox::Theme>,
+    /// Write a few buildings in every theme (one theme per row) to a PNG and exit (no window).
+    theme_sheet: Option<String>,
+    /// The buildings for `--theme-sheet` (`--kinds Mill,Well`); a default few if empty.
+    kinds: Vec<BuildingKind>,
+    /// Write every building and tree in every theme at in-game size to a PNG and exit.
+    game_sheet: Option<String>,
 }
 
 fn parse_args() -> Args {
@@ -163,6 +173,10 @@ fn parse_args() -> Args {
         art: None,
         voxel_sheet: None,
         style_sheet: None,
+        theme: None,
+        theme_sheet: None,
+        kinds: Vec::new(),
+        game_sheet: None,
     };
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
@@ -201,6 +215,23 @@ fn parse_args() -> Args {
             }
             "--voxel-sheet" => args.voxel_sheet = it.next(),
             "--style-sheet" => args.style_sheet = it.next(),
+            "--theme" => {
+                let v = it.next().unwrap_or_default();
+                args.theme = vox::Theme::parse(&v);
+                if args.theme.is_none() {
+                    eprintln!("--theme wants one of: default, desert, asian");
+                }
+            }
+            "--theme-sheet" => args.theme_sheet = it.next(),
+            "--game-sheet" => args.game_sheet = it.next(),
+            "--kinds" => {
+                for name in it.next().unwrap_or_default().split(',') {
+                    match BuildingKind::ALL.into_iter().find(|k| format!("{k:?}").eq_ignore_ascii_case(name)) {
+                        Some(k) => args.kinds.push(k),
+                        None => eprintln!("--kinds: no building kind {name:?}"),
+                    }
+                }
+            }
             _ => eprintln!("unknown argument {a}"),
         }
     }
@@ -257,7 +288,15 @@ fn main() {
         return;
     }
     if let Some(path) = &args.voxel_sheet {
-        voxart::write_sheet(path, args.art.unwrap_or(voxart::Style::Voxel));
+        voxart::write_sheet(path, args.art.unwrap_or(voxart::Style::Voxel), args.theme.unwrap_or_default());
+        return;
+    }
+    if let Some(path) = &args.theme_sheet {
+        voxart::write_theme_sheet(path, args.art.unwrap_or(voxart::Style::Smooth), &args.kinds);
+        return;
+    }
+    if let Some(path) = &args.game_sheet {
+        voxart::write_game_sheet(path, args.art.unwrap_or(voxart::Style::Smooth));
         return;
     }
     if let Some(path) = &args.style_sheet {
@@ -297,6 +336,9 @@ async fn play(args: Args) {
     }
     for _ in 0..args.warmup {
         game.world.tick();
+    }
+    if let Some(theme) = args.theme {
+        game.art.set_theme(theme);
     }
     if let Some(style) = args.art {
         game.art.set_style(style);
@@ -448,6 +490,7 @@ impl Game {
             (KeyCode::B, Action::Palette),
             (KeyCode::I, Action::Stock),
             (KeyCode::V, Action::ArtStyle),
+            (KeyCode::T, Action::Theme),
         ];
         for (k, a) in keys {
             if is_key_pressed(k) {
@@ -526,6 +569,12 @@ impl Game {
                 let style = self.art.style().next();
                 self.art.set_style(style);
                 self.say(format!("{} art (V for the next style)", style.name()));
+            }
+            Action::Theme => {
+                let theme = self.art.theme().next();
+                self.art.set_theme(theme);
+                let note = if self.art.modelled() { "" } else { "; painted art has only the default theme, V for a modelled style" };
+                self.say(format!("{} buildings (T for the next theme{note})", theme.name()));
             }
             Action::Demo => {
                 let built = scenario::build_demo_economy(&mut self.world);

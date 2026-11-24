@@ -12,6 +12,8 @@ use crate::SUN_SHADOW;
 use macroquad::miniquad::{FilterMode, MipmapFilterMode, TextureParams};
 use macroquad::prelude::*;
 use sim::{BuildingKind, Size};
+use std::collections::HashMap;
+use vox::Theme;
 
 pub struct Sprite {
     tex: Texture2D,
@@ -248,10 +250,13 @@ impl Sprite {
 
 pub struct Art {
     sprites: Vec<(BuildingKind, Sprite)>,
-    /// The modelled styles (see `voxart`), in the order of [`Style::MODELLED`], baked on first use.
-    models: Vec<Option<ModelArt>>,
+    /// The modelled styles (see `voxart`) per theme, each baked on first use.
+    models: HashMap<(Style, Theme), ModelArt>,
     /// How buildings, trees and people are drawn; see [`Art::set_style`].
     style: Style,
+    /// The building tradition the modelled styles draw; see [`Art::set_theme`]. The painted
+    /// sprites exist in the default theme only.
+    theme: Theme,
 }
 
 /// Footprint widths in world pixels (node spacing is 32).
@@ -312,21 +317,34 @@ impl Art {
                 (k, s)
             })
             .collect();
-        Art { sprites, models: Style::MODELLED.iter().map(|_| None).collect(), style: Style::Painted }
+        Art { sprites, models: HashMap::new(), style: Style::Painted, theme: Theme::Default }
     }
 
     pub fn style(&self) -> Style {
         self.style
     }
 
-    /// Switches to `style`, baking its models first if this is its first use (a second or so).
-    pub fn set_style(&mut self, style: Style) {
-        if let Some(i) = Style::MODELLED.iter().position(|&s| s == style) {
-            if self.models[i].is_none() {
-                self.models[i] = Some(ModelArt::load(style));
-            }
+    pub fn theme(&self) -> Theme {
+        self.theme
+    }
+
+    /// Bakes the models of `style` in `theme` unless that was done already (a second or so).
+    fn ensure(&mut self, style: Style, theme: Theme) {
+        if Style::MODELLED.contains(&style) {
+            self.models.entry((style, theme)).or_insert_with(|| ModelArt::load(style, theme));
         }
+    }
+
+    /// Switches to `style`, baking its models in the current theme first if needed.
+    pub fn set_style(&mut self, style: Style) {
+        self.ensure(style, self.theme);
         self.style = style;
+    }
+
+    /// Switches to `theme`, baking the current style's models in it first if needed.
+    pub fn set_theme(&mut self, theme: Theme) {
+        self.ensure(self.style, theme);
+        self.theme = theme;
     }
 
     /// Whether buildings, trees and people are drawn from models.
@@ -336,18 +354,30 @@ impl Art {
 
     /// The baked models of the current style, unless it is the painted one.
     pub fn models(&self) -> Option<&ModelArt> {
-        let i = Style::MODELLED.iter().position(|&s| s == self.style)?;
-        self.models[i].as_ref()
+        self.models.get(&(self.style, self.theme))
     }
 
+    /// The sprite of a building of `kind` in the current theme.
     pub fn get(&self, kind: BuildingKind) -> &Sprite {
-        let modelled = self.models().and_then(|m| m.buildings.iter().find(|(k, _)| *k == kind));
+        self.building(self.theme, kind)
+    }
+
+    /// The sprite of a building of `kind` drawn in `theme` and the current style. Falls back to
+    /// the painted sprite while that theme is not baked in this style (see [`Art::set_theme`]).
+    pub fn building(&self, theme: Theme, kind: BuildingKind) -> &Sprite {
+        let modelled = self.models.get(&(self.style, theme)).and_then(|m| m.buildings.iter().find(|(k, _)| *k == kind));
         &modelled.or_else(|| self.sprites.iter().find(|(k, _)| *k == kind)).expect("every kind has a sprite").1
     }
 
-    /// The yard under a building, when it is drawn from a model that has one. It shares the
-    /// building sprite's size and anchor, so the building's placement fits it.
+    /// The yard under a building of `kind` in the current theme, when it is drawn from a model
+    /// that has one. It shares the building sprite's size and anchor, so the building's placement
+    /// fits it.
     pub fn yard(&self, kind: BuildingKind) -> Option<&Sprite> {
-        self.models()?.yards.iter().find(|(k, _)| *k == kind).map(|(_, s)| s)
+        self.yard_in(self.theme, kind)
+    }
+
+    /// The yard under a building of `kind` drawn in `theme`, as [`Art::yard`].
+    pub fn yard_in(&self, theme: Theme, kind: BuildingKind) -> Option<&Sprite> {
+        self.models.get(&(self.style, theme))?.yards.iter().find(|(k, _)| *k == kind).map(|(_, s)| s)
     }
 }

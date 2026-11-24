@@ -7,6 +7,7 @@ use crate::hash;
 use crate::kit::{Side, Wall};
 use crate::shape::{Scene, V3};
 use crate::Mat::{self, *};
+use crate::Theme;
 
 /// 0..1 from a hash, for jitter.
 fn rnd(a: i32, b: i32, salt: u32) -> f32 {
@@ -15,7 +16,7 @@ fn rnd(a: i32, b: i32, salt: u32) -> f32 {
 
 /// A box on the wall of `side` whose outer face is at `face`, from `inn` units inside it to `out`
 /// units outside, `a0..a1` along the wall, `z0..z1`.
-fn on_wall(side: Side, face: f32, inn: f32, out: f32, (a0, a1): (f32, f32), (z0, z1): (f32, f32)) -> (V3, V3) {
+pub(crate) fn on_wall(side: Side, face: f32, inn: f32, out: f32, (a0, a1): (f32, f32), (z0, z1): (f32, f32)) -> (V3, V3) {
     match side {
         Side::PosX => ([face - inn, a0, z0], [face + out, a1, z1]),
         Side::PosY => ([a0, face - inn, z0], [a1, face + out, z1]),
@@ -23,8 +24,35 @@ fn on_wall(side: Side, face: f32, inn: f32, out: f32, (a0, a1): (f32, f32), (z0,
 }
 
 impl Scene {
-    /// Dark posts at the four corners, standing a little proud.
+    /// A disc-ended cylinder through the wall of `side` (axis along the wall's normal) from `inn`
+    /// inside the face at `face` to `out` outside, centred `a` along the wall at height `z`: arches,
+    /// round windows, beam ends. `None` carves it away.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn wall_cyl(&mut self, mat: Option<Mat>, side: Side, face: f32, inn: f32, out: f32, a: f32, z: f32, r: f32) -> &mut Scene {
+        let axis = match side {
+            Side::PosX => 0,
+            Side::PosY => 1,
+        };
+        self.cyl(mat.unwrap_or(Dark), axis, (a, z), r, face - inn, face + out);
+        if mat.is_none() {
+            self.prims.last_mut().unwrap().mat = None;
+        }
+        self
+    }
+
+    /// Posts at the four corners: dark and a little proud; none on soft mud walls; round columns
+    /// in the East Asian theme.
     pub fn corner_posts(&mut self, (x0, y0): (i32, i32), (x1, y1): (i32, i32), z0: f32, z1: f32) -> &mut Scene {
+        match self.theme {
+            Theme::Desert => return self,
+            Theme::Asian => {
+                for (x, y) in [(x0, y0), (x1, y0), (x0, y1), (x1, y1)] {
+                    self.cyl(Beam, 2, (x as f32, y as f32), 0.42, z0, z1);
+                }
+                return self;
+            }
+            Theme::Default => {}
+        }
         for (x, y) in [(x0, y0), (x1 - 1, y0), (x0, y1 - 1), (x1 - 1, y1 - 1)] {
             let (x, y) = (x as f32, y as f32);
             self.cube(Beam, [x - 0.06, y - 0.06, z0], [x + 1.06, y + 1.06, z1]);
@@ -44,6 +72,17 @@ impl Scene {
     /// the corners and every few units, braces rising from the corners. The block itself (plaster)
     /// is laid first.
     pub fn half_timber(&mut self, (x0, y0): (i32, i32), (x1, y1): (i32, i32), z0: f32, z1: f32) -> &mut Scene {
+        match self.theme {
+            Theme::Desert => {
+                self.desert_walls((x0, y0), (x1, y1), z0, z1, Adobe);
+                return self;
+            }
+            Theme::Asian => {
+                self.asian_walls((x0, y0), (x1, y1), z0, z1, Plaster, Beam, false);
+                return self;
+            }
+            Theme::Default => {}
+        }
         let (x0, y0, x1, y1) = (x0 as f32, y0 as f32, x1 as f32, y1 as f32);
         self.cube(Plaster, [x0, y0, z0], [x1, y1, z1]);
         let p = 0.1;
@@ -74,6 +113,12 @@ impl Scene {
     /// A gable roof as in [`crate::kit::gable_roof`], with a darker ridge.
     #[allow(clippy::too_many_arguments)]
     pub fn gable_roof(&mut self, (x0, y0): (i32, i32), (x1, y1): (i32, i32), z0: f32, along_x: bool, oh: f32, mat: Mat, gable: Mat) -> &mut Scene {
+        let rect = ((x0 as f32, y0 as f32), (x1 as f32, y1 as f32));
+        match self.theme {
+            Theme::Desert => return self.desert_roof(rect.0, rect.1, z0, along_x, oh, mat, gable),
+            Theme::Asian => return self.asian_roof(rect.0, rect.1, z0, along_x, oh, mat, gable),
+            Theme::Default => {}
+        }
         let (lo, hi) = ((x0 as f32, y0 as f32), (x1 as f32, y1 as f32));
         self.roof(mat, gable, lo, hi, z0, along_x, oh);
         let half = if along_x { hi.1 - lo.1 } else { hi.0 - lo.0 } / 2.0;
@@ -92,42 +137,70 @@ impl Scene {
     #[allow(clippy::too_many_arguments)]
     pub fn cottage(&mut self, a: (i32, i32), b: (i32, i32), wall_h: i32, wall: Wall, roof: Mat, along_x: bool) -> f32 {
         let (x0, y0, x1, y1) = (a.0 as f32, a.1 as f32, b.0 as f32, b.1 as f32);
-        self.rounded(Stone, [x0 - 0.15, y0 - 0.15, 0.0], [x1 + 0.15, y1 + 0.15, 1.0], 0.1);
+        let wide = if self.theme == Theme::Asian { 0.35 } else { 0.15 };
+        self.rounded(Stone, [x0 - wide, y0 - wide, 0.0], [x1 + wide, y1 + wide, 1.0], 0.1);
         let top = 1.0 + wall_h as f32;
-        let gable = match wall {
+        let gable = self.house_walls(a, b, 1.0, top, wall);
+        self.gable_roof(a, b, top, along_x, 1.0, roof, gable);
+        top
+    }
+
+    /// The walls of a house on `a..b` from `z0` to `top` in the finish `wall` (as the theme draws
+    /// it). Returns the material for the gable ends.
+    pub fn house_walls(&mut self, a: (i32, i32), b: (i32, i32), z0: f32, top: f32, wall: Wall) -> Mat {
+        let (x0, y0, x1, y1) = (a.0 as f32, a.1 as f32, b.0 as f32, b.1 as f32);
+        match self.theme {
+            Theme::Desert => {
+                let mat = match wall {
+                    Wall::Stone => Stone,
+                    Wall::Plaster => Plaster,
+                    _ => Adobe,
+                };
+                return self.desert_walls(a, b, z0, top, mat);
+            }
+            Theme::Asian => {
+                return match wall {
+                    Wall::Planks | Wall::Battens | Wall::Logs => self.asian_walls(a, b, z0, top, Plank, Beam, false),
+                    Wall::Timber | Wall::Plaster => self.asian_walls(a, b, z0, top, Plaster, Beam, false),
+                    Wall::Stone => self.asian_walls(a, b, z0, top, Plaster, Beam, true),
+                };
+            }
+            Theme::Default => {}
+        }
+        match wall {
             Wall::Planks | Wall::Battens => {
-                self.cube(Plank, [x0, y0, 1.0], [x1, y1, top]);
+                self.cube(Plank, [x0, y0, z0], [x1, y1, top]);
                 if wall == Wall::Battens {
                     // Battens over the seams of the vertical boards.
                     let mut u = 1.5;
                     while u < (x1 - x0) - 0.5 {
-                        self.cube(Plank, [x0 + u, y1 - 0.2, 1.0], [x0 + u + 0.25, y1 + 0.08, top]).tone(0);
+                        self.cube(Plank, [x0 + u, y1 - 0.2, z0], [x0 + u + 0.25, y1 + 0.08, top]).tone(0);
                         u += 1.5;
                     }
                     let mut u = 1.5;
                     while u < (y1 - y0) - 0.5 {
-                        self.cube(Plank, [x1 - 0.2, y0 + u, 1.0], [x1 + 0.08, y0 + u + 0.25, top]).tone(0);
+                        self.cube(Plank, [x1 - 0.2, y0 + u, z0], [x1 + 0.08, y0 + u + 0.25, top]).tone(0);
                         u += 1.5;
                     }
                 }
-                self.corner_posts(a, b, 1.0, top);
+                self.corner_posts(a, b, z0, top);
                 Plank
             }
             Wall::Timber => {
-                self.half_timber(a, b, 1.0, top);
+                self.half_timber(a, b, z0, top);
                 Plaster
             }
             Wall::Plaster => {
-                self.cube(Plaster, [x0, y0, 1.0], [x1, y1, top]);
+                self.cube(Plaster, [x0, y0, z0], [x1, y1, top]);
                 Plaster
             }
             Wall::Stone => {
-                self.cube(Stone, [x0, y0, 1.0], [x1, y1, top]);
+                self.cube(Stone, [x0, y0, z0], [x1, y1, top]);
                 Stone
             }
             Wall::Logs => {
-                self.cube(Bark, [x0 + 0.3, y0 + 0.3, 1.0], [x1 - 0.3, y1 - 0.3, top]);
-                for z in 1..top as i32 {
+                self.cube(Bark, [x0 + 0.3, y0 + 0.3, z0], [x1 - 0.3, y1 - 0.3, top]);
+                for z in z0 as i32..top as i32 {
                     let zc = z as f32 + 0.5;
                     // Logs on alternate courses run past the corners.
                     let (ox, oy) = if z % 2 == 0 { (0.35, 0.0) } else { (0.0, 0.35) };
@@ -145,9 +218,7 @@ impl Scene {
                 }
                 Bark
             }
-        };
-        self.gable_roof(a, b, top, along_x, 1.0, roof, gable);
-        top
+        }
     }
 
     /// A door set into the wall whose outer cells are at `plane`, like [`crate::kit::door`]: an
@@ -158,6 +229,11 @@ impl Scene {
 
     /// A door in a wall whose face is at `face` (for round walls).
     pub fn door_at(&mut self, side: Side, plane: f32, at: i32, z0: i32, w: i32, h: i32) -> &mut Scene {
+        match self.theme {
+            Theme::Desert => return self.desert_door(side, plane, at, z0, w, h),
+            Theme::Asian => return self.asian_door(side, plane, at, z0, w, h),
+            Theme::Default => {}
+        }
         let (a0, a1, z0, z1) = (at as f32, (at + w) as f32, z0 as f32, (z0 + h) as f32);
         let (lo, hi) = on_wall(side, plane, 0.6, 0.3, (a0, a1), (z0, z1));
         self.carve(lo, hi);
@@ -182,6 +258,11 @@ impl Scene {
 
     /// A window in a wall whose face is at `face` (for round walls).
     pub fn window_at(&mut self, side: Side, plane: f32, at: i32, z0: i32, w: i32, h: i32) -> &mut Scene {
+        match self.theme {
+            Theme::Desert => return self.desert_window(side, plane, at, z0, w, h),
+            Theme::Asian => return self.asian_window(side, plane, at, z0, w, h),
+            Theme::Default => {}
+        }
         let (a0, a1, z0, z1) = (at as f32, (at + w) as f32, z0 as f32, (z0 + h) as f32);
         let (lo, hi) = on_wall(side, plane, 0.35, 0.3, (a0, a1), (z0, z1));
         self.carve(lo, hi);
@@ -202,6 +283,11 @@ impl Scene {
 
     /// A stone chimney with a capstone and a dark mouth.
     pub fn chimney(&mut self, x: i32, y: i32, z0: i32, z1: i32) -> &mut Scene {
+        match self.theme {
+            Theme::Desert => return self.desert_flue(x, y, z0, z1),
+            Theme::Asian => return self.asian_flue(x, y, z0, z1),
+            Theme::Default => {}
+        }
         let (x, y) = (x as f32, y as f32);
         self.cube(Stone, [x, y, z0 as f32], [x + 1.0, y + 1.0, z1 as f32]);
         self.cube(Stone, [x - 0.12, y - 0.12, z1 as f32 - 0.4], [x + 1.12, y + 1.12, z1 as f32]).tone(3);
@@ -258,6 +344,9 @@ impl Scene {
 
     /// A banner on a pole, the cloth hanging towards +x.
     pub fn banner(&mut self, (x, y, z0): (i32, i32, i32), pole: i32, (cw, ch): (i32, i32)) -> &mut Scene {
+        if self.theme == Theme::Asian {
+            return self.asian_banner((x, y, z0), pole, (cw, ch));
+        }
         let (x, y, z0, top) = (x as f32 + 0.5, y as f32 + 0.5, z0 as f32, (z0 + pole) as f32);
         self.cyl(Beam, 2, (x, y), 0.2, z0, top + 0.2).tone(0);
         self.ellipsoid(Gold, [x, y, top + 0.35], [0.3, 0.3, 0.3]).tone(1);
@@ -293,6 +382,11 @@ impl Scene {
                     continue;
                 }
                 if let (Some(&a), Some(&b)) = (run.first(), run.last()) {
+                    if self.theme != Theme::Default {
+                        self.fence_run(a, b, along_x);
+                        run.clear();
+                        continue;
+                    }
                     for z in [0.55, 1.35] {
                         let (lo, hi) = if along_x {
                             ([a.0 as f32 + 0.2, a.1 as f32 + 0.38, z], [b.0 as f32 + 0.8, a.1 as f32 + 0.62, z + 0.3])
@@ -310,15 +404,39 @@ impl Scene {
                 let ring = x == x0 || y == y0 || x == x1 - 1 || y == y1 - 1;
                 let corner = (x == x0 || x == x1 - 1) && (y == y0 || y == y1 - 1);
                 if ring && !gate(x, y) && (corner || (x + y).rem_euclid(3) == 0) {
-                    self.cyl(Beam, 2, (x as f32 + 0.5, y as f32 + 0.5), 0.24, 0.0, 2.1);
+                    match self.theme {
+                        Theme::Default => self.cyl(Beam, 2, (x as f32 + 0.5, y as f32 + 0.5), 0.24, 0.0, 2.1),
+                        Theme::Asian => self.cyl(Bamboo, 2, (x as f32 + 0.5, y as f32 + 0.5), 0.2, 0.0, 2.3),
+                        Theme::Desert => self,
+                    };
                 }
             }
         }
         self
     }
 
+    /// One run of fence between gates (cells `a..=b`) in the theme's way: a low mud wall in the
+    /// desert, bamboo rails in the East Asian theme.
+    pub(crate) fn fence_run(&mut self, a: (i32, i32), b: (i32, i32), along_x: bool) -> &mut Scene {
+        if self.theme == Theme::Desert {
+            return self.mud_wall(a, b, along_x);
+        }
+        for z in [0.6, 1.3, 2.0] {
+            let (p, q) = if along_x {
+                ([a.0 as f32 + 0.1, a.1 as f32 + 0.5, z], [b.0 as f32 + 0.9, a.1 as f32 + 0.5, z])
+            } else {
+                ([a.0 as f32 + 0.5, a.1 as f32 + 0.1, z], [a.0 as f32 + 0.5, b.1 as f32 + 0.9, z])
+            };
+            self.rod(Bamboo, p, q, 0.11).tone(1);
+        }
+        self
+    }
+
     /// A barrel standing at (x, y, z): bulging staves with dark hoops.
     pub fn barrel(&mut self, (x, y, z): (i32, i32, i32)) -> &mut Scene {
+        if self.theme == Theme::Desert {
+            return self.jar((x, y, z));
+        }
         // Stacked barrels sit on the ones below (a kit barrel is 3 high, these 2.6).
         let (c, z) = ((x as f32 + 0.5, y as f32 + 0.5), z as f32 * 0.88);
         self.frustum(Plank, c, z, z + 1.3, 0.42, 0.53).tone(1);
@@ -547,12 +665,22 @@ impl Scene {
 
     /// A pointed cone roof like [`crate::kit::cone_roof`].
     pub fn cone_roof(&mut self, c: (f32, f32), r: f32, z0: f32, mat: Mat) -> &mut Scene {
+        match self.theme {
+            Theme::Desert => return self.dome(c, r + 0.4, z0, if mat == Tile { Glaze } else { Plaster }),
+            Theme::Asian => return self.pavilion_roof(c, r + 0.9, z0, mat),
+            Theme::Default => {}
+        }
         let levels = (r * 1.6).ceil();
         self.frustum(mat, c, z0, z0 + levels + 0.4, r + 0.55, 0.0)
     }
 
     /// Battlements on the ring of `a..b`, `t` thick: merlons a unit wide with gaps between.
     pub fn battlements(&mut self, (x0, y0): (f32, f32), (x1, y1): (f32, f32), z: f32, t: f32, mat: Mat) -> &mut Scene {
+        match self.theme {
+            Theme::Desert => return self.stepped_merlons((x0, y0), (x1, y1), z, t, mat),
+            Theme::Asian => return self.wall_coping((x0, y0), (x1, y1), z, t),
+            Theme::Default => {}
+        }
         let mut u = x0;
         while u + 1.0 <= x1 {
             self.cube(mat, [u, y0, z], [u + 1.0, y0 + t, z + 1.0]);

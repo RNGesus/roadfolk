@@ -7,7 +7,7 @@ use macroquad::prelude::*;
 use sim::{BuildingKind, NodeId};
 use vox::bake::{bake_tinted, bake_with, BakeOpts, Baked};
 use vox::shape::{self, Scene};
-use vox::{catalog, models, Mat, Model};
+use vox::{catalog, models, Mat, Model, Theme};
 
 use crate::art::Sprite;
 
@@ -19,7 +19,7 @@ pub const PX_PER_WORLD: f32 = 2.75;
 const FINE: i32 = 3;
 
 /// How buildings, trees and people are drawn.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Style {
     /// The painted building sprites, with drawn trees and people.
     Painted,
@@ -80,7 +80,31 @@ impl Bake {
 /// A model as voxels (the catalog) and as shapes, so either can be baked.
 struct Source {
     voxel: fn() -> Model,
-    shape: fn() -> Scene,
+    shape: fn(Theme) -> Scene,
+}
+
+impl Source {
+    /// The voxel model in `theme`: the hand-made catalog model for the default theme, the shape
+    /// model turned into voxels of the normal size for the others.
+    fn voxel_in(&self, theme: Theme) -> impl FnOnce() -> Model + Send {
+        let (voxel, shape) = (self.voxel, self.shape);
+        move || if theme == Theme::Default { voxel() } else { shape::voxelize(&shape(theme), 1) }
+    }
+
+    fn shape_in(&self, theme: Theme) -> impl FnOnce() -> Scene + Send {
+        let shape = self.shape;
+        move || shape(theme)
+    }
+}
+
+/// The voxel model of a tree (`pine` or broadleaf) in `theme`, as [`Source::voxel_in`].
+fn tree_voxel(theme: Theme, pine: bool, seed: u32) -> Model {
+    match (theme, pine) {
+        (Theme::Default, false) => catalog::leafy_tree(seed),
+        (Theme::Default, true) => catalog::pine_tree(seed),
+        (t, false) => shape::voxelize(&models::tree(t, seed), 1),
+        (t, true) => shape::voxelize(&models::pine(t, seed), 1),
+    }
 }
 
 /// The voxel and shape model of each kind of building.
@@ -170,7 +194,7 @@ pub const FRAMES: usize = 4;
 const LEAFY: u32 = 3;
 const PINES: u32 = 2;
 
-/// Everything baked in one modelled style.
+/// Everything baked in one modelled style and theme.
 pub struct ModelArt {
     pub buildings: KindSprites,
     pub yards: KindSprites,
@@ -182,19 +206,19 @@ pub struct ModelArt {
 
 /// Bakes every model of `style` (the slow part, on all cores; sprites are made afterwards on the
 /// main thread).
-fn bake_all(style: Style) -> Vec<Bake> {
+fn bake_all(style: Style, theme: Theme) -> Vec<Bake> {
     type Job<'a> = Box<dyn FnOnce() -> Bake + Send + 'a>;
     let mut jobs: Vec<Job> = Vec::new();
     for k in BuildingKind::ALL {
         let src = source(k);
         let hub = (k == BuildingKind::Mill).then_some(catalog::MILL_HUB);
-        jobs.push(Box::new(move || bake(style, src.voxel, src.shape, None, hub)));
+        jobs.push(Box::new(move || bake(style, src.voxel_in(theme), src.shape_in(theme), None, hub)));
     }
     for s in 0..LEAFY {
-        jobs.push(Box::new(move || bake(style, || catalog::leafy_tree(s), || models::leafy_tree(s), None, None)));
+        jobs.push(Box::new(move || bake(style, || tree_voxel(theme, false, s), || models::tree(theme, s), None, None)));
     }
     for s in 0..PINES {
-        jobs.push(Box::new(move || bake(style, || catalog::pine_tree(s), || models::pine_tree(s), None, None)));
+        jobs.push(Box::new(move || bake(style, || tree_voxel(theme, true, s), || models::pine(theme, s), None, None)));
     }
     for f in 0..FACINGS as u32 {
         for i in 0..FRAMES {
@@ -205,8 +229,8 @@ fn bake_all(style: Style) -> Vec<Bake> {
 }
 
 impl ModelArt {
-    pub fn load(style: Style) -> ModelArt {
-        let bakes = bake_all(style);
+    pub fn load(style: Style, theme: Theme) -> ModelArt {
+        let bakes = bake_all(style, theme);
         let mut it = bakes.iter();
         let mut buildings = Vec::new();
         let mut yards = Vec::new();
@@ -249,14 +273,15 @@ impl ModelArt {
     }
 }
 
-/// Every model of `style` on one sheet (no window needed): `roadfolk --art fine --voxel-sheet out.png`.
-pub fn write_sheet(path: &str, style: Style) {
+/// Every model of `style` in `theme` on one sheet (no window needed):
+/// `roadfolk --art fine --theme desert --voxel-sheet out.png`.
+pub fn write_sheet(path: &str, style: Style, theme: Theme) {
     let style = if style == Style::Painted { Style::Voxel } else { style };
     let t = std::time::Instant::now();
     let mut names: Vec<String> = catalog::all().into_iter().map(|(n, _)| n).collect();
     names.extend((1..FACINGS).map(|f| format!("facing {f}")));
     let bakes: Vec<Baked> = {
-        let mut v: Vec<Baked> = bake_all(style).into_iter().map(|b| b.b).collect();
+        let mut v: Vec<Baked> = bake_all(style, theme).into_iter().map(|b| b.b).collect();
         // bake_all gives buildings, trees, then people [facing][frame]: keep the frames of facing 0,
         // then frame 0 of the other facings.
         let people = v.split_off(BuildingKind::ALL.len() + (LEAFY + PINES) as usize);
@@ -281,14 +306,121 @@ pub fn write_sheet(path: &str, style: Style) {
         x += w;
     }
     let (width, height, _) = compose(&rows, 0, scale, path);
-    println!("wrote {path} ({width}x{height}, {} style, baked in {:.2}s): {}", style.name(), baked_in.as_secs_f32(), names.join(", "));
+    println!("wrote {path} ({width}x{height}, {} style, {} theme, baked in {:.2}s): {}", style.name(), theme.name(), baked_in.as_secs_f32(), names.join(", "));
+}
+
+/// The buildings a theme sheet shows when none are named.
+const THEME_SHEET_KINDS: [BuildingKind; 6] =
+    [BuildingKind::Headquarters, BuildingKind::Storehouse, BuildingKind::Mill, BuildingKind::Bakery, BuildingKind::Woodcutter, BuildingKind::PigFarm];
+
+/// The same buildings (`kinds`, or a default few) and both trees in every theme, one theme per row:
+/// `roadfolk --art smooth --theme-sheet out.png [--kinds Mill,Well]`.
+pub fn write_theme_sheet(path: &str, style: Style, kinds: &[BuildingKind]) {
+    let style = if style == Style::Painted { Style::Smooth } else { style };
+    let kinds = if kinds.is_empty() { &THEME_SHEET_KINDS[..] } else { kinds };
+    type Job<'a> = Box<dyn FnOnce() -> Bake + Send + 'a>;
+    let mut jobs: Vec<Job> = Vec::new();
+    for t in Theme::ALL {
+        for &k in kinds {
+            let src = source(k);
+            jobs.push(Box::new(move || bake(style, src.voxel_in(t), src.shape_in(t), None, None)));
+        }
+        jobs.push(Box::new(move || bake(style, move || tree_voxel(t, false, 0), move || models::tree(t, 0), None, None)));
+        jobs.push(Box::new(move || bake(style, move || tree_voxel(t, true, 0), move || models::pine(t, 0), None, None)));
+    }
+    let bakes: Vec<Baked> = parallel(jobs).into_iter().map(|b| b.b).collect();
+    let rows: Vec<Vec<&Baked>> = bakes.chunks(kinds.len() + 2).map(|r| r.iter().collect()).collect();
+    let (width, height, _) = compose(&rows, 0, SCALE, path);
+    let names: Vec<String> = kinds.iter().map(|k| format!("{k:?}")).collect();
+    println!("wrote {path} ({width}x{height}, {} style): rows {:?}; columns {}, tree, pine", style.name(), Theme::ALL.map(Theme::name), names.join(", "));
+}
+
+/// Screen pixels per baked pixel in the game at zoom 1 on a HiDPI screen (1.6 world-to-screen,
+/// over [`PX_PER_WORLD`]).
+const GAME_SCALE: f32 = 0.58;
+
+/// Every building and tree of `style` in each theme (one block of rows per theme) at the size the
+/// game draws them, smoothed the way the mipmapped textures are: `roadfolk --art fine --game-sheet out.png`.
+pub fn write_game_sheet(path: &str, style: Style) {
+    let style = if style == Style::Painted { Style::Smooth } else { style };
+    let mut rows: Vec<Vec<Baked>> = Vec::new();
+    for t in Theme::ALL {
+        let mut v: Vec<Baked> = bake_all(style, t).into_iter().map(|b| b.b).take(BuildingKind::ALL.len() + (LEAFY + PINES) as usize).collect();
+        let second = v.split_off(12);
+        rows.push(v);
+        rows.push(second);
+    }
+    let refs: Vec<Vec<&Baked>> = rows.iter().map(|r| r.iter().collect()).collect();
+    let (width, height) = compose_scaled(&refs, GAME_SCALE, path);
+    println!("wrote {path} ({width}x{height}, {} style at {GAME_SCALE} px per sprite px): two rows per theme, {:?}", style.name(), Theme::ALL.map(Theme::name));
+}
+
+/// Like [`compose`] but at a fractional `scale`, each output pixel the average of the sprite
+/// pixels it covers (4 × 4 samples, alpha-weighted), with the sprites' ground layers under them.
+fn compose_scaled(rows: &[Vec<&Baked>], scale: f32, path: &str) -> (usize, usize) {
+    let gap = 6usize;
+    let sz = |b: &Baked| (((b.width as f32) * scale).ceil() as usize, ((b.height as f32) * scale).ceil() as usize);
+    let row_w = |r: &[&Baked]| r.iter().map(|b| sz(b).0 + gap).sum::<usize>() + gap;
+    let row_h = |r: &[&Baked]| r.iter().map(|b| sz(b).1).max().unwrap_or(0) + gap;
+    let width = rows.iter().map(|r| row_w(r)).max().unwrap_or(0);
+    let height = rows.iter().map(|r| row_h(r)).sum::<usize>() + gap;
+    let mut px = vec![0u8; width * height * 4];
+    for p in px.chunks_mut(4) {
+        p.copy_from_slice(&[96, 138, 64, 255]);
+    }
+    let mut bottom = gap;
+    for r in rows {
+        bottom += row_h(r);
+        let mut x0 = gap;
+        for b in r {
+            let (w, h) = sz(b);
+            let y0 = bottom - h;
+            for layer in b.ground.iter().chain([&b.rgba]) {
+                for y in 0..h {
+                    for x in 0..w {
+                        let mut acc = [0f32; 4];
+                        for sy in 0..4 {
+                            for sx in 0..4 {
+                                let u = ((x as f32 + (sx as f32 + 0.5) / 4.0) / scale) as usize;
+                                let v = ((y as f32 + (sy as f32 + 0.5) / 4.0) / scale) as usize;
+                                if u >= b.width || v >= b.height {
+                                    continue;
+                                }
+                                let s = (v * b.width + u) * 4;
+                                let a = layer[s + 3] as f32 / 255.0;
+                                for c in 0..3 {
+                                    acc[c] += layer[s + c] as f32 * a;
+                                }
+                                acc[3] += a;
+                            }
+                        }
+                        let a = acc[3] / 16.0;
+                        if a <= 0.0 {
+                            continue;
+                        }
+                        let d = ((y0 + y) * width + x0 + x) * 4;
+                        for c in 0..3 {
+                            let col = acc[c] / acc[3];
+                            px[d + c] = (col * a + px[d + c] as f32 * (1.0 - a)).round() as u8;
+                        }
+                    }
+                }
+            }
+            x0 += w + gap;
+        }
+    }
+    let row = width * 4;
+    let flipped: Vec<u8> = px.chunks(row).rev().flatten().copied().collect();
+    Image { bytes: flipped, width: width as u16, height: height as u16 }.export_png(path);
+    (width, height)
 }
 
 /// The same few models in each candidate style, one style per row: `roadfolk --style-sheet out.png`.
 pub fn write_style_sheet(path: &str) {
     use vox::bake::bake;
     let voxel = [catalog::woodcutter(), catalog::mill(), catalog::leafy_tree(0), catalog::pine_tree(0), catalog::person(1)];
-    let scenes = [("woodcutter", models::woodcutter()), ("mill", models::mill()), ("tree", models::leafy_tree(0)), ("pine", models::pine_tree(0)), ("person", models::person(1))];
+    let d = Theme::Default;
+    let scenes = [("woodcutter", models::woodcutter(d)), ("mill", models::mill(d)), ("tree", models::leafy_tree(0)), ("pine", models::pine_tree(0)), ("person", models::person(1))];
     let flat = BakeOpts { scale: 1.0, flat: true };
     let finer = |s: i32| scenes.iter().map(|(_, sc)| bake_with(&shape::voxelize(sc, s), None, BakeOpts { scale: s as f32, flat: false })).collect::<Vec<_>>();
     let styles: Vec<(&str, Vec<Baked>)> = vec![
@@ -356,7 +488,8 @@ fn compose(rows: &[Vec<&Baked>], left: usize, scale: usize, path: &str) -> (usiz
 mod focus {
     use super::*;
 
-    /// Close-ups of chosen models in each modelled style: `FOCUS=out.png cargo test focus -- --ignored`.
+    /// Close-ups of chosen models in each modelled style: `FOCUS=out.png cargo test focus -- --ignored`
+    /// (`FOCUS_THEME=desert` for another theme).
     #[test]
     #[ignore]
     fn focus_sheet() {
@@ -371,7 +504,8 @@ mod focus {
         let rows: Vec<Vec<Baked>> = Style::MODELLED
             .iter()
             .map(|&st| {
-                let mut r: Vec<Baked> = kinds.iter().map(|&k| { let s = source(k); bake(st, s.voxel, s.shape, None, None).b }).collect();
+                let theme = std::env::var("FOCUS_THEME").ok().and_then(|t| Theme::parse(&t)).unwrap_or_default();
+                let mut r: Vec<Baked> = kinds.iter().map(|&k| { let s = source(k); bake(st, s.voxel_in(theme), s.shape_in(theme), None, None).b }).collect();
                 for i in 0..if close { 0 } else { 2 } {
                     r.push(bake(st, move || catalog::leafy_tree(i), move || models::leafy_tree(i), None, None).b);
                 }

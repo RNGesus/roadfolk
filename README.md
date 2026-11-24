@@ -15,6 +15,9 @@ cargo run --release -p roadfolk -- --headless [--seed 7] [--minutes 60]   # no w
 cargo run --release -p roadfolk -- --demo --art smooth   # modelled art: voxel, smooth or fine (cycle in game with V)
 cargo run --release -p roadfolk -- --art fine --voxel-sheet sheet.png   # every model in that style on one image, no window
 cargo run --release -p roadfolk -- --style-sheet styles.png   # a few models in every candidate style, one row each
+cargo run --release -p roadfolk -- --demo --art smooth --theme desert   # building theme: default, desert or asian (cycle with T)
+cargo run --release -p roadfolk -- --art fine --theme-sheet themes.png [--kinds Mill,Well]   # the same buildings in every theme
+cargo run --release -p roadfolk -- --art fine --game-sheet game.png   # every model at game size (0.58 screen px per sprite px), all themes
 cargo test --workspace                        # headless economy + determinism tests
 ```
 
@@ -54,6 +57,7 @@ appears and nothing grabs the mouse; without Xvfb, or with `--visible`, a normal
 | `Space`, `+` / `-` | Pause, game speed |
 | `Ctrl` + `+` / `-` / `0` | Display scale up / down / reset |
 | `V` | Next art style: painted, voxel, smooth, fine (prototype) |
+| `T` | Next building theme: default, desert, asian (modelled styles only) |
 
 Display scale is detected from the desktop (`GDK_SCALE` / `QT_SCALE_FACTOR`, needed under XWayland with
 zero-scaling where the window gets raw pixels) and scales both the map and the HUD; the HUD shrinks if the
@@ -151,6 +155,21 @@ seams, stone courses and roof rows drawn at pixel scale) and **fine** (the shape
 the size). All styles bake to images of the same size, so the game places them alike. `--art` picks the
 style at start, `V` cycles painted → voxel → smooth → fine; a style's sprites are baked on first use, on all
 cores (well under a second).
+
+### Themes
+Three building traditions share the same palette, light and outlines: **default** (timber, plaster and
+tiled gables), **desert** (rounded adobe walls with beam ends, flat roofs with parapets, domes, barrel
+vaults, arched doors and windows, awnings, palms and thorn trees) and **asian** (post-and-beam walls with
+paper lattice screens, curved hip and gable roofs with upturned eaves, stone plinths, pavilion roofs,
+maples and windswept pines). A `Theme` (`vox/src/theme.rs`) is set on a `Scene` and threaded through the
+parts in `parts.rs`: walls, roofs, doors, windows, chimneys, fences, battlements, barrels and banners pick
+the theme's version, and `Theme::swap` turns stone, rock, yard earth and leaves into the theme's materials.
+The headquarters, storehouse, mill, armory and (desert) well have their own models in `desert.rs` and
+`asian.rs`; every building keeps its grid size, yard margin and mill hub in every theme. Smooth and fine
+render the themed shapes; the voxel style keeps the hand-built catalog for the default theme and voxelizes
+the themed shapes at full voxel size for desert and asian, so those are coarser. Painted art has the
+default theme only. Sprites are baked per (style, theme) on first use. `FOCUS_THEME=desert` picks the
+theme for the ignored focus test in `voxart.rs`.
 
 ## Not in the POC yet
 Demolition, territory/borders, military buildings and soldiers (swords and shields are made but not used yet),

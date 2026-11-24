@@ -22,6 +22,9 @@ pub enum Pat {
     Rows,
     /// Lumps a few voxels across, one shade each, for rock built from small voxels.
     Lumps,
+    /// Random shade per voxel from the middle of the ramp only, for broad even surfaces (mud
+    /// render, glazed domes) that should not look speckled.
+    Soft,
 }
 
 pub(crate) fn shade(mat: Mat, pat: Pat, x: i32, y: i32, z: i32, salt: u32) -> usize {
@@ -30,6 +33,7 @@ pub(crate) fn shade(mat: Mat, pat: Pat, x: i32, y: i32, z: i32, salt: u32) -> us
     match pat {
         Pat::Flat(s) => s.min(n - 1),
         Pat::Noise => r(x, y, z) % n,
+        Pat::Soft => (1 + r(x, y, z) % 2).min(n - 1),
         Pat::Boards => {
             let along = x + y + z * 5;
             1 + r(z, along.div_euclid(7), 0) % (n - 1).max(1)
@@ -69,9 +73,10 @@ pub(crate) fn shade(mat: Mat, pat: Pat, x: i32, y: i32, z: i32, salt: u32) -> us
 pub fn pat_for(mat: Mat) -> Pat {
     match mat {
         Mat::Plank => Pat::Boards,
-        Mat::Stone => Pat::Masonry,
-        Mat::Tile | Mat::Shingle | Mat::Slate | Mat::Thatch => Pat::Rows,
-        Mat::Rock => Pat::Lumps,
+        Mat::Stone | Mat::Sandstone => Pat::Masonry,
+        Mat::Tile | Mat::Shingle | Mat::Slate | Mat::Thatch | Mat::DarkTile => Pat::Rows,
+        Mat::Rock | Mat::Sandrock => Pat::Lumps,
+        Mat::Adobe | Mat::Glaze | Mat::Canvas | Mat::Paper => Pat::Soft,
         _ => Pat::Noise,
     }
 }
