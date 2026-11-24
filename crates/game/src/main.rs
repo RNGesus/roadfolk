@@ -6,6 +6,7 @@ mod gfx;
 mod hud;
 mod shaders;
 mod voxart;
+mod web;
 
 use std::num::NonZeroU32;
 use std::time::{Duration, Instant};
@@ -118,6 +119,11 @@ fn window_conf(size: (i32, i32)) -> Conf {
         window_width: size.0,
         window_height: size.1,
         sample_count: 4,
+        // The scene renders into a multisampled target, which the browser only offers on WebGL 2.
+        platform: macroquad::miniquad::conf::Platform {
+            webgl_version: macroquad::miniquad::conf::WebGLVersion::WebGL2,
+            ..Default::default()
+        },
         ..Default::default()
     }
 }
@@ -178,7 +184,7 @@ fn parse_args() -> Args {
         kinds: Vec::new(),
         game_sheet: None,
     };
-    let mut it = std::env::args().skip(1);
+    let mut it = web::args().into_iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--seed" => args.seed = it.next().and_then(|v| v.parse().ok()).unwrap_or(42),

@@ -21,6 +21,24 @@ cargo run --release -p roadfolk -- --art fine --game-sheet game.png   # every mo
 cargo test --workspace                        # headless economy + determinism tests
 ```
 
+### Playing in the browser (live build)
+
+The game also builds for the browser (WebAssembly, WebGL 2), where it renders on your own machine's GPU.
+`tools/web-dev.py` builds it, serves it and rebuilds on every change under `crates/`, `web/` and the sprites;
+open pages reload themselves after each successful build, and a failed build shows the compiler error on
+the page while the last good build keeps running.
+```
+rustup target add wasm32-unknown-unknown      # once
+python3 -I tools/web-dev.py                   # serves on every interface, prints Local and Network URLs
+python3 -I tools/web-dev.py --host 127.0.0.1 --port 8081   # this machine only, another port
+python3 -I tools/web-dev.py --once            # build target/web once (static files, serve anywhere)
+```
+Like `vite --host`, it lists the network addresses, including the Tailscale name, so on the same tailnet
+you can open e.g. `http://t3code:8080/?demo`. The URL query takes the command-line flags:
+`?demo&art=fine&theme=desert&seed=7`. In T3 Code, import the **Play in browser (live)** action from
+`t3.json`. A reload starts a fresh game (there is no save yet), and in the browser sprites bake on one
+thread, so the first switch to a modelled style or theme takes a few seconds.
+
 ### Playing on a headless Debian host
 
 The native game needs a graphical session and OpenGL. On a host without a desktop, the remote launcher
@@ -35,6 +53,11 @@ sudo apt-get install --no-install-recommends tigervnc-standalone-server novnc we
 From the checkout on the host, run `./tools/play-remote.sh` for a fresh game, or
 `./tools/play-remote.sh --demo` for a built economy. Use `ROADFOLK_REMOTE_SIZE=1280x800`
 to override the default 1024×640 desktop size. Remote play caps rendering at 30 FPS by default.
+
+In T3 Code, the **Play over VNC** action in `t3.json` (import it in Settings → Projects → Actions) runs the
+launcher with `ROADFOLK_REMOTE_PORT=6080`, so the viewer listens on that localhost port instead of a private
+socket. Any user who can log in to the host can reach a localhost port, and the viewer has no password, so
+use the port mode only on a host you don't share.
 
 Keep the launcher running. On your computer, run the SSH tunnel command it prints, using the same SSH
 destination you normally use for this host. Then open the printed `127.0.0.1` URL in your browser.

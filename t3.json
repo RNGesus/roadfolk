@@ -1,0 +1,20 @@
+{
+  "$schema": "https://t3.codes/schema/t3.json",
+  "scripts": [
+    {
+      "name": "Play in browser (live)",
+      "command": "python3 -I tools/web-dev.py",
+      "icon": "play",
+      "previewUrl": "http://localhost:8080/?demo",
+      "autoOpenPreview": true,
+      "stopOnSettle": true
+    },
+    {
+      "name": "Play over VNC",
+      "command": "ROADFOLK_REMOTE_PORT=6080 ./tools/play-remote.sh",
+      "icon": "play",
+      "previewUrl": "http://127.0.0.1:6080/vnc.html?autoconnect=true&resize=scale",
+      "stopOnSettle": true
+    }
+  ]
+}

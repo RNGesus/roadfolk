@@ -47,15 +47,35 @@ LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS="${LP_NUM_THREADS:-4}" XAUTHORITY="$sessi
     -- --size "$size" --max-fps 30 "$@" &
 pids+=("$!")
 
-websockify --web=/usr/share/novnc --unix-listen="$web_socket" --unix-target="$vnc_socket" &
+# ROADFOLK_REMOTE_PORT serves the viewer on that localhost TCP port (for an editor's preview pane or
+# your own port forward) instead of a private socket. Anyone who can log in to this host can reach a
+# localhost port, so only use it on a host you don't share.
+port=${ROADFOLK_REMOTE_PORT:-}
+if [[ -n $port ]]; then
+    websockify --web=/usr/share/novnc --unix-target="$vnc_socket" "127.0.0.1:$port" &
+else
+    websockify --web=/usr/share/novnc --unix-listen="$web_socket" --unix-target="$vnc_socket" &
+fi
 pids+=("$!")
 
+viewer_ready() {
+    if [[ -n $port ]]; then
+        (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null
+    else
+        [[ -S $web_socket ]]
+    fi
+}
+
 for ((attempt = 0; attempt < 100; attempt++)); do
-    if [[ -S $vnc_socket && -S $web_socket ]]; then
-        printf '\nOn your computer, open an SSH tunnel to this session:\n\n'
-        printf '  ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:6080:%s %s@%s\n\n' \
-            "$web_socket" "$(id -un)" "$(hostname)"
-        printf 'Then open http://127.0.0.1:6080/vnc.html?autoconnect=true&resize=scale\n'
+    if [[ -S $vnc_socket ]] && viewer_ready; then
+        if [[ -n $port ]]; then
+            printf '\nRoadfolk is ready: http://127.0.0.1:%s/vnc.html?autoconnect=true&resize=scale\n' "$port"
+        else
+            printf '\nOn your computer, open an SSH tunnel to this session:\n\n'
+            printf '  ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:6080:%s %s@%s\n\n' \
+                "$web_socket" "$(id -un)" "$(hostname)"
+            printf 'Then open http://127.0.0.1:6080/vnc.html?autoconnect=true&resize=scale\n'
+        fi
         printf 'Press Ctrl+C here to stop Roadfolk and the viewer.\n\n'
         wait -n "${pids[@]}"
         exit
