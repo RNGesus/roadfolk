@@ -1,0 +1,158 @@
+# Live 3D buildings: the design system
+
+The illustrated style can draw a building from a small 3D model (`crates/game/src/live3d/`)
+instead of its painting. The model is baked once at load into a sprite that sits where the
+painting sat. This page holds the rules every model keeps to, so the bakery, forester,
+toolmaker, woodcutter and sawmill (and later the mill) read as one set. The rules live in
+code, so a new model gets them for free. Only the last section needs judgement.
+
+## 1. One rig (`live3d/mod.rs`): never per model
+
+- **Camera**: orthographic, 45° around and 30° up (`VIEW`), the same as `mill3d`.
+  `UNIT` = 2.45 world px per model unit.
+- **Sun**: `SUN` = (0.50, 0.15, 0.85), high and from the viewer's left. Both fronts the player
+  sees are lit, the left one more. Self-shadows come from a 1536² shadow map (3×3 PCF). The
+  ground shadow is the mesh flattened along `SUN_SHADOW`, drawn in the game's shadow pass like
+  every other sprite's.
+- **Sky occlusion**: 24 cosine-weighted sky directions (`AO_DIRS`), each a depth map, packed
+  into one atlas (`AO_COLS` × 640 px tiles). The lit shader averages what each surface point
+  sees of the sky, so corners, eaves, the gaps between stones and the inside of an oven go
+  dark without any hand-painted shading.
+- **Light** (`shaders.rs`): warm sun, a sky fill that is bluer on top and warmer below, scaled
+  by the sky occlusion to a warm dark brown (not grey), contact darkening near the ground, and
+  a saturation push in the shade, because painted shadows keep their colour. `Grain::Glow`
+  materials (`Ember`, `HotBread`, `Lamp`) are self-lit.
+- **Ink**: every kit part gets its own id (`Geo::next_part`, kept in vertex alpha), rendered in
+  a parts pass. The CPU draws firm lines where a part stands in front of something further
+  back, and light lines where two parts touch, as a painter outlines stones, tiles and planks.
+  Wrap a surface that should read as one piece in `Geo::one_part` (a plaster wall, a mortar
+  core, a dome), or it gets lines along its seams.
+- **Bake**: 4 texture px per world px, rendered at 2× with MSAA 4, inked, downsampled,
+  sharpened (unsharp mask 0.45), with a 1px ink outline (`INK`), then mipmapped. A model costs
+  nothing per frame beyond one sprite.
+- **WebGL pitfalls**: a render target with depth must be MSAA (`live3d::target`). Single-sample
+  depth targets stay blank on WebGL2. Matrix arrays reach the shader only as `vec4` columns,
+  because miniquad's web `glUniformMatrix4fv` uploads one matrix.
+
+## 2. One palette (`Mat`)
+
+Every surface takes a `Mat`, and each `Mat` has one RGB value, sampled from the paintings
+(Tile, Moss, Slate, Limestone, Plaster, Oak, Plank, Clay, Iron, Steel, Sack, Wicker, Bark,
+Endgrain, Leaf, Water, …). Models don't pick their own colours. Variation comes from a per-piece `jitter`
+(±6–10 %) and from grain (`Grain`: wood, stone, tile, plaster, cloth, end-grain rings, glow),
+which the shader adds procedurally. A colour that is missing becomes a new `Mat` entry, with
+the painting it was sampled from noted beside it.
+
+## 3. One kit (`live3d/kit.rs`): shared proportions
+
+| Constant | Value | Meaning |
+|---|---|---|
+| `DOOR_H` × `DOOR_W` | 5.2 × 2.6 | a door fits a carrier (about 7 units tall in chibi scale, as in the paintings) |
+| `COURSE` | 0.9 | height of a course of stone (quoins: 1.15 ×) |
+| `PLINTH` | 2.7 | the stone footing under plastered walls (the bakery uses 0.7 × of it) |
+| `EAVE` | 8.0 | eave height of a one-storey house (cottages and huts under a big roof may set their own lower eave, e.g. the forester and woodcutter at 7.0) |
+| `PITCH` | 0.58 | roof rise per unit of run |
+| `OVERHANG` | 1.1 | eaves and verges |
+| `TILE_W` / `TILE_STEP` / `TILE_T` / `TILE_ARCH` | 1.85 / 1.55 / 0.75 / 0.07 | chunky tiles: thick bevelled slabs laid in columns, each front edge stepping over the course below (chunky, not humpy) |
+| ridge rolls | 0.78 | the only rounded tiles, on `Tile` roofs; the slabs run right out to the verge, as in the paintings. `Moss` and `Slate` roofs get a row of the same chunky slabs laid flat along the ridge |
+| `BEAM`, `WALL`, `PANEL` | 0.5, 0.5, 2.6 | timber size, wall thickness, half-timber post spacing |
+| `BEVEL` | 0.16 | every box is chamfered, so no razor edges |
+
+Parts:
+
+- Walls: `masonry`, `plaster`, `quoins`, `half_timber`, `boards` (upright plank walls), with
+  `Hole`s and `arched_hole`s for doors and windows; `door`, `arched_door`, `window`
+  (= `casement` + `shutters`), `casement`, `frame`, `awning`, `steps`, `post` (an oak post on
+  a stone pad), `strut` (braces).
+- Roofs: `Gable` (`build` + `gable_end`), `slope` (one tiled plane), `lean_to` (a porch or
+  side roof off a wall, with its header beam; returns its eave height), `pantile`, `chimney`.
+- Props: `barrel` (separate staves), `sack`, `loaf`, `bread_basket`, `woodpile` (logs
+  lengthwise), `log`, `plank_stack`, `bench`, `saw_blade`, `chopping_block` + `axe`, `anvil`
+  (on a stump), `grindstone`, `workbench`, `hammer`, `hanging_tools` (a rack of hammers, saws
+  and tongs), `lantern` (returns the flame for a `Glow` emitter), `planter` + `sapling` +
+  `leaf`.
+- Primitives: `cuboid`, `block`, `lathe`, `lathe_arc`, `rod`, `disc`.
+
+A model is composed from these. A part that two buildings would want goes into the kit, not
+into the building.
+
+## 4. Footprint and height: checked by tests
+
+`live3d::tests::every_model_keeps_to_its_footprint` runs on every model in
+`live3d::models()`:
+
+- Nothing goes below ground.
+- Nothing below door height leaves the footprint diamond (`footprint_half`, ±0.3).
+  Eaves may overhang by 0.9.
+- The building fills its footprint (it reaches at least half way to each front edge).
+- The height stays under 2.1 × the half footprint.
+
+`emitters_sit_on_the_model` checks that smoke and glow points are on the mesh. Each building
+adds its own (e.g. `smoke_comes_from_the_flue_top`).
+
+A slanted `strut` that starts at z = 0 dips below ground by half its width; start its foot a
+little up (the grindstone's trestles start at 0.18).
+
+## 5. Judgement: what a model shows
+
+- **Props show the building's real inputs and outputs, where the work would put them.** The
+  bakery shows flour sacks by the window, a water barrel by the steps, loaves baking in the
+  oven's glowing mouth, and a basket of finished loaves in front of the oven. Its door is
+  shut, and no loaves lie on the floor behind it. A painting is
+  the reference for mood, colour and silhouette, not a list of things to copy. Drop any
+  painted detail that makes no sense.
+- **Fidelity: match the painting's materials, not just its shapes.** Model the stones,
+  tiles, staves and planks as separate parts, so the ink and the sky occlusion draw them the
+  way the painting does. A single box with a texture reads as a toy.
+- **No noise posing as detail.** Small marks that only read as grey dashes at bake size (score
+  lines on a loaf, for example) are worse than none. Make the shape say it instead (an oval
+  loaf, not a ball).
+- **Readable at gameplay zoom first.** Check at zoom 2.8, not only up close. Fewer, bigger
+  parts beat many small ones. A prop is sized against the carrier.
+- **Silhouette and main colours match the painting it replaces**, so mixed live and painted
+  settlements still look like one set.
+- **Chunky, not humpy.** Tiles are thick bevelled slabs with a barely arched top, not domes.
+  One tile shape runs over the whole roof, verges included. Steps are big blocks that stand
+  out from the wall, as in the paintings.
+- **Fill the footprint as the painting does.** The paintings run their walls nearly corner to
+  corner of the footprint diamond, with the props at its front edges. A model that sits in the
+  back half reads small and sunk. Check the lineup: the painted and live diamonds are drawn
+  the same size.
+- **Keep the work where the light reaches.** The sun is high, so the inside of an open shop
+  goes dark a few units in. Keep open bays shallow (the toolmaker closes the back of its bay
+  with a partition) and put the bench, blade or anvil at the opening or outside it.
+- **Foliage is broad pointed leaves (`leaf`), not balls.** Round clumps of leaves read as
+  broccoli next to the painted saplings.
+
+## 6. Animation: baked frames
+
+A model may turn one part: `Model::spin = Some(Spin { vertices, centre, axis, cycle })`, where
+`vertices` is the range a kit part returned (e.g. `saw_blade`). The bake renders
+`SPIN_FRAMES` (4) poses across one `cycle` of the turn. Sky occlusion and the shadow map come
+from the first pose only, and the lit, parts and ink passes are redone per pose, so the
+frames match exactly. The game picks the pose with `Baked::frame(angle)`.
+
+- Make `cycle` the part's own symmetry (one tooth pitch for a blade, `TAU / teeth`), so four
+  frames give a smooth endless turn. Everything in the turning range must repeat over that
+  cycle too: the blade's ring and hub use segment counts that divide the tooth pitch, or they
+  would jump back at the end of each loop.
+- Turn it the way the work goes. The sawmill's teeth come down onto the log's end, and the
+  hooked tooth faces lead.
+- Record a cropped MP4 clip in the running game to judge it. A still can't show speed or
+  strobing.
+
+## 7. Adding a building
+
+1. Write `live3d/<name>.rs` with `pub fn model() -> Model` from kit parts. Use emitters for
+   smoke and glow.
+2. Add it to `live3d::models()`. The illustrated style now draws it.
+3. `cargo test -p roadfolk live3d`.
+4. Review on the lineup sheet: `?lineup&art=illustrated&zoom=6` (native: `--lineup`) shows
+   each painting beside its live model, with the footprint and a carrier. Add
+   `&kinds=sawmill,toolmaker` to show only those (at `zoom=10` for close work). Then check it
+   in a settlement at zoom 2.8 (`?demo&art=illustrated&seed=7&warmup=12000&zoom=2.8`).
+
+The models so far, each with its painting in `assets/buildings/sprites/illustrated/`: bakery,
+forester (half-timbered cottage, porch, saplings in planters), woodcutter (mossy roof, log bay,
+chopping block), sawmill (open shed with the turning blade, lean-to, plank stacks), toolmaker
+(`metalworks.png`: slate roof, open bay with workbench and tools, anvil, grindstone).

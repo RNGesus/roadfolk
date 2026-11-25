@@ -84,6 +84,14 @@ impl Sprite {
         Sprite { tex, world_w: w / px_per_world, hub: None, anchor: Some(vec2(anchor.0 / w, anchor.1 / h)), overlay: None, emitters: Vec::new(), ground_map: None, pens: Vec::new() }
     }
 
+    /// A model baked by `live3d` (`rgba` of `width` × `height`, `px_per_world` pixels per world
+    /// pixel), its node at `anchor` pixels. Smoothly filtered, unlike voxel bakes.
+    pub fn from_baked(width: usize, height: usize, rgba: &[u8], anchor: (f32, f32), px_per_world: f32) -> Sprite {
+        let mut s = Sprite::from_rgba(width, height, rgba, anchor, px_per_world);
+        s.tex = mip_texture(width as u32, height as u32, rgba, false);
+        s
+    }
+
     /// `top` drawn over this sprite in menus, placed on the same node.
     pub fn with_overlay(mut self, top: Sprite) -> Sprite {
         self.overlay = Some(Box::new(top));
@@ -345,6 +353,8 @@ fn world_width(size: Size) -> f32 {
 
 pub struct IllustratedArt {
     pub mill: crate::mill3d::Mill,
+    /// Buildings modelled with the shared `live3d` kit, baked once; they replace the painting.
+    live: Vec<(BuildingKind, crate::live3d::Baked)>,
     buildings: Vec<(BuildingKind, Sprite)>,
     pub oak: Sprite,
     pub pine: Sprite,
@@ -374,8 +384,10 @@ impl IllustratedArt {
             }
             (kind, s)
         }).collect();
+        let live = crate::live3d::models().into_iter().map(|(kind, m)| (kind, crate::live3d::bake(&m))).collect();
         Self {
             buildings,
+            live,
             mill: crate::mill3d::Mill::new(),
             oak: Sprite::new(illustrated_png!("oak"), 25.0),
             pine: Sprite::new(illustrated_png!("pine"), 20.0),
@@ -545,10 +557,28 @@ impl Art {
     /// the painted sprite while that theme is not baked in this style (see [`Art::set_theme`]).
     pub fn building(&self, theme: Theme, kind: BuildingKind) -> &Sprite {
         if let Some(art) = self.illustrated() {
+            if let Some(live) = self.live(kind) {
+                return &live.sprite;
+            }
             return &art.buildings.iter().find(|(k, _)| *k == kind).expect("every kind has an illustration").1;
         }
         let modelled = self.models.get(&(self.style, theme)).and_then(|m| m.buildings.iter().find(|(k, _)| *k == kind));
         &modelled.or_else(|| self.sprites.iter().find(|(k, _)| *k == kind)).expect("every kind has a sprite").1
+    }
+
+    /// The kinds the illustrated style draws from `live3d` models.
+    pub fn live_kinds(&self) -> Vec<BuildingKind> {
+        self.illustrated().map_or(Vec::new(), |a| a.live.iter().map(|(k, _)| *k).collect())
+    }
+
+    /// The painting of `kind` in the illustrated set, even where a live model replaces it.
+    pub fn painting(&self, kind: BuildingKind) -> Option<&Sprite> {
+        self.illustrated()?.buildings.iter().find(|(k, _)| *k == kind).map(|(_, s)| s)
+    }
+
+    /// The `live3d` model of `kind`, when the illustrated style draws it from one.
+    pub fn live(&self, kind: BuildingKind) -> Option<&crate::live3d::Baked> {
+        self.illustrated()?.live.iter().find(|(k, _)| *k == kind).map(|(_, b)| b)
     }
 
     /// A building of `kind` in the current style and theme with `frac` (0..1) of its construction

@@ -1,0 +1,1176 @@
+//! The shared parts every live building is assembled from. Sizes are in model units
+//! (1 unit = [`super::UNIT`] world pixels); the standard ones are the constants below, so doors,
+//! courses and tiles keep the same size from building to building.
+use super::{Geo, Mat, Rng};
+use macroquad::prelude::*;
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
+
+/// A door's height to the crown of its arch (a carrier is about 7.5 units tall; the paintings
+/// draw doors a little under a person's height and houses tall around them).
+pub const DOOR_H: f32 = 5.2;
+pub const DOOR_W: f32 = 2.6;
+/// Height of one course of stone blocks: big, chunky blocks, about eight to a wall.
+pub const COURSE: f32 = 0.9;
+/// Height of the stone plinth under plastered walls.
+pub const PLINTH: f32 = 2.7;
+/// Eave height of a one-storey house.
+pub const EAVE: f32 = 8.0;
+/// Roof pitch.
+pub const PITCH: f32 = 0.58;
+/// How far eaves and gables reach past the walls.
+pub const OVERHANG: f32 = 1.1;
+/// Roof tiles: width across the roof, length down the slope (the part showing), thickness, and
+/// how much each one arches across its width.
+pub const TILE_W: f32 = 1.85;
+pub const TILE_STEP: f32 = 1.55;
+pub const TILE_T: f32 = 0.75;
+pub const TILE_ARCH: f32 = 0.07;
+/// Thickness of structural timber (posts, beams, frames).
+pub const BEAM: f32 = 0.5;
+/// Wall thickness.
+pub const WALL: f32 = 0.5;
+/// Spacing of the posts in half-timbering.
+pub const PANEL: f32 = 2.6;
+/// Edge bevel of stone blocks and timber: wide enough to catch the light as a highlight.
+pub const BEVEL: f32 = 0.16;
+
+// ------------------------------------------------------------------ primitives
+
+/// A box from `o` along three perpendicular edges `a`, `b`, `c`, its edges chamfered by `bevel`.
+pub fn cuboid(g: &mut Geo, mat: Mat, shade: f32, o: Vec3, a: Vec3, b: Vec3, c: Vec3, bevel: f32) {
+    g.next_part();
+    let axes = [a, b, c];
+    let len = axes.map(|v| v.length());
+    if len.iter().any(|&l| l < 1e-4) {
+        return;
+    }
+    let unit = [a / len[0], b / len[1], c / len[2]];
+    let half = len.map(|l| l * 0.5);
+    let centre = o + (a + b + c) * 0.5;
+    let e = bevel.min(half[0].min(half[1]).min(half[2]) * 0.45).max(0.0);
+    let long = (0..3).max_by(|&i, &j| len[i].total_cmp(&len[j])).unwrap();
+    let uv_of = |n: Vec3, ps: &[Vec3]| -> Vec<Vec2> {
+        let mut u = unit[long];
+        if u.dot(n).abs() > 0.9 {
+            u = unit[(long + 1) % 3];
+        }
+        let v = n.cross(u).normalize_or_zero();
+        ps.iter().map(|p| vec2(p.dot(u), p.dot(v))).collect()
+    };
+    // The point of corner `s` (signs per axis) that lies on the face of axis `k`.
+    let on = |k: usize, s: [f32; 3]| -> Vec3 {
+        let mut p = centre;
+        for i in 0..3 {
+            let reach = if i == k { half[i] } else { half[i] - e };
+            p += unit[i] * s[i] * reach;
+        }
+        p
+    };
+    let put = |g: &mut Geo, n: Vec3, ps: &[Vec3]| {
+        let uv = uv_of(n, ps);
+        g.face(mat, shade, n, ps, &uv);
+    };
+    for k in 0..3 {
+        let (i, j) = ((k + 1) % 3, (k + 2) % 3);
+        for sk in [-1.0, 1.0] {
+            let corner = |si: f32, sj: f32| {
+                let mut s = [0.0; 3];
+                s[k] = sk;
+                s[i] = si;
+                s[j] = sj;
+                on(k, s)
+            };
+            put(g, unit[k] * sk, &[corner(-1., -1.), corner(1., -1.), corner(1., 1.), corner(-1., 1.)]);
+        }
+    }
+    if e <= 1e-4 {
+        return;
+    }
+    // Chamfers along the 12 edges, and a small triangle at each of the 8 corners.
+    for k in 0..3 {
+        let (i, j) = ((k + 1) % 3, (k + 2) % 3);
+        for si in [-1.0f32, 1.0] {
+            for sj in [-1.0f32, 1.0] {
+                let s = |sk: f32| {
+                    let mut s = [0.0; 3];
+                    s[i] = si;
+                    s[j] = sj;
+                    s[k] = sk;
+                    s
+                };
+                let n = (unit[i] * si + unit[j] * sj).normalize();
+                put(g, n, &[on(i, s(-1.)), on(i, s(1.)), on(j, s(1.)), on(j, s(-1.))]);
+            }
+        }
+    }
+    for sx in [-1.0f32, 1.0] {
+        for sy in [-1.0f32, 1.0] {
+            for sz in [-1.0f32, 1.0] {
+                let s = [sx, sy, sz];
+                let n = (unit[0] * sx + unit[1] * sy + unit[2] * sz).normalize();
+                put(g, n, &[on(0, s), on(1, s), on(2, s)]);
+            }
+        }
+    }
+}
+
+/// An axis-aligned box between two corners.
+pub fn block(g: &mut Geo, mat: Mat, shade: f32, lo: Vec3, hi: Vec3, bevel: f32) {
+    let d = hi - lo;
+    cuboid(g, mat, shade, lo, Vec3::X * d.x, Vec3::Y * d.y, Vec3::Z * d.z, bevel);
+}
+
+/// A surface of revolution around `axis` (unit) through `base`: `profile` is (radius, height)
+/// pairs from bottom to top, smooth-shaded. `ring` picks the swept angle, from `ref_dir`.
+pub fn lathe(g: &mut Geo, mat: Mat, shade: f32, base: Vec3, axis: Vec3, profile: &[(f32, f32)], segments: usize) {
+    lathe_arc(g, mat, shade, base, axis, profile, segments, 0.0, TAU);
+}
+
+pub fn lathe_arc(g: &mut Geo, mat: Mat, shade: f32, base: Vec3, axis: Vec3, profile: &[(f32, f32)], segments: usize, from: f32, to: f32) {
+    g.next_part();
+    let axis = axis.normalize();
+    let e1 = if axis.z.abs() > 0.9 { Vec3::X } else { Vec3::Z.cross(axis).normalize() };
+    let e1 = (e1 - axis * e1.dot(axis)).normalize();
+    let e2 = axis.cross(e1);
+    let dir = |t: f32| e1 * t.cos() + e2 * t.sin();
+    let m = profile.len();
+    let normal_at = |i: usize, d: Vec3| {
+        let (r0, h0) = profile[i.saturating_sub(1)];
+        let (r1, h1) = profile[(i + 1).min(m - 1)];
+        let (dr, dh) = (r1 - r0, h1 - h0);
+        (d * dh - axis * dr).normalize_or_zero()
+    };
+    for s in 0..segments {
+        let (t0, t1) = (from + (to - from) * s as f32 / segments as f32, from + (to - from) * (s + 1) as f32 / segments as f32);
+        let (d0, d1) = (dir(t0), dir(t1));
+        for i in 0..m - 1 {
+            let (ra, ha) = profile[i];
+            let (rb, hb) = profile[i + 1];
+            let p = [base + axis * ha + d0 * ra, base + axis * ha + d1 * ra, base + axis * hb + d1 * rb, base + axis * hb + d0 * rb];
+            let n = [normal_at(i, d0), normal_at(i, d1), normal_at(i + 1, d1), normal_at(i + 1, d0)];
+            let uv = [vec2(t0 * ra.max(0.3), ha), vec2(t1 * ra.max(0.3), ha), vec2(t1 * rb.max(0.3), hb), vec2(t0 * rb.max(0.3), hb)];
+            g.smooth(mat, shade, &n, &p, &uv);
+        }
+    }
+}
+
+/// A flat disc facing `n`.
+pub fn disc(g: &mut Geo, mat: Mat, shade: f32, centre: Vec3, n: Vec3, r: f32, segments: usize) {
+    g.next_part();
+    let n = n.normalize();
+    let e1 = if n.z.abs() > 0.9 { Vec3::X } else { Vec3::Z.cross(n).normalize() };
+    let e2 = n.cross(e1);
+    for s in 0..segments {
+        let (a, b) = (s as f32 / segments as f32 * TAU, (s + 1) as f32 / segments as f32 * TAU);
+        let p = [centre, centre + (e1 * a.cos() + e2 * a.sin()) * r, centre + (e1 * b.cos() + e2 * b.sin()) * r];
+        let uv: Vec<Vec2> = p.iter().map(|q| vec2(q.dot(e1), q.dot(e2))).collect();
+        g.face(mat, shade, n, &p, &uv);
+    }
+}
+
+/// A log or post: a cylinder from `a` to `b` with `side` bark and `ends` on its caps.
+pub fn rod(g: &mut Geo, side: Mat, ends: Mat, shade: f32, a: Vec3, b: Vec3, r: f32, segments: usize) {
+    let axis = b - a;
+    lathe(g, side, shade, a, axis, &[(r, 0.0), (r, axis.length())], segments);
+    disc(g, ends, shade, a, -axis, r, segments);
+    disc(g, ends, shade, b, axis, r, segments);
+}
+
+/// Scales the colour of the vertices from `first` on from `lo` at `o` to `hi` at `o + dir * len`
+/// (overlaps and tucked-under ends darker, exposed lips lighter).
+pub fn grade(g: &mut Geo, first: usize, o: Vec3, dir: Vec3, len: f32, lo: f32, hi: f32) {
+    for v in &mut g.vertices[first..] {
+        let t = ((v.position - o).dot(dir) / len).clamp(0.0, 1.0);
+        let k = lo + (hi - lo) * t;
+        for c in 0..3 {
+            v.color[c] = (v.color[c] as f32 * k).min(255.0) as u8;
+        }
+    }
+}
+
+/// Shade jitter for one piece, so courses and tiles never look stamped.
+pub fn jitter(rng: &mut Rng, amount: f32) -> f32 {
+    1.0 + rng.range(-amount, amount)
+}
+
+// ------------------------------------------------------------------ walls
+
+/// A wall face: `o` is its bottom left corner on the outside as seen from outside, `u` runs to
+/// the right along it, `n` points out of the building.
+#[derive(Clone, Copy)]
+pub struct Frame {
+    pub o: Vec3,
+    pub u: Vec3,
+    pub n: Vec3,
+}
+
+impl Frame {
+    pub fn new(o: Vec3, u: Vec3, n: Vec3) -> Frame {
+        Frame { o, u: u.normalize(), n: n.normalize() }
+    }
+    /// The point `u` along, `z` up and `d` out of the wall.
+    pub fn at(&self, u: f32, z: f32, d: f32) -> Vec3 {
+        self.o + self.u * u + Vec3::Z * z + self.n * d
+    }
+    /// A box spanning `u0..u1`, `z0..z1` and `d0..d1` (negative depth is inside the wall).
+    pub fn boxed(&self, g: &mut Geo, mat: Mat, shade: f32, u: (f32, f32), z: (f32, f32), d: (f32, f32), bevel: f32) {
+        cuboid(g, mat, shade, self.at(u.0, z.0, d.0), self.u * (u.1 - u.0), Vec3::Z * (z.1 - z.0), self.n * (d.1 - d.0), bevel);
+    }
+}
+
+/// A rectangular opening in a wall, `u0..u1` along it and `z0..z1` up.
+#[derive(Clone, Copy)]
+pub struct Hole {
+    pub u: (f32, f32),
+    pub z: (f32, f32),
+}
+
+/// The parts of the band `z0..z1` of a wall `len` long that no hole covers, as (u, z) rectangles.
+fn solid(len: f32, z0: f32, z1: f32, holes: &[Hole]) -> Vec<((f32, f32), (f32, f32))> {
+    let mut cuts = vec![0.0, len];
+    for h in holes {
+        cuts.extend([h.u.0.clamp(0.0, len), h.u.1.clamp(0.0, len)]);
+    }
+    cuts.sort_by(f32::total_cmp);
+    cuts.dedup();
+    let mut out = Vec::new();
+    for w in cuts.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        if b - a < 1e-3 {
+            continue;
+        }
+        let mid = (a + b) * 0.5;
+        let mut spans = vec![(z0, z1)];
+        for h in holes.iter().filter(|h| h.u.0 < mid && mid < h.u.1) {
+            spans = spans
+                .into_iter()
+                .flat_map(|(s, e)| {
+                    let mut keep = Vec::new();
+                    if h.z.0 > s {
+                        keep.push((s, h.z.0.min(e)));
+                    }
+                    if h.z.1 < e {
+                        keep.push((h.z.1.max(s), e));
+                    }
+                    keep
+                })
+                .filter(|(s, e)| e - s > 1e-3)
+                .collect();
+        }
+        out.extend(spans.into_iter().map(|z| ((a, b), z)));
+    }
+    out
+}
+
+/// A plastered wall band with holes.
+pub fn plaster(g: &mut Geo, rng: &mut Rng, f: &Frame, len: f32, z: (f32, f32), holes: &[Hole]) {
+    let shade = jitter(rng, 0.015);
+    g.one_part(|g| {
+        for (u, zz) in solid(len, z.0, z.1, holes) {
+            f.boxed(g, Mat::Plaster, shade, u, zz, (-WALL, 0.0), 0.0);
+        }
+    });
+}
+
+/// A wall band of coursed stone blocks over a mortar core, with holes. Blocks stand a little
+/// proud of the core and vary in length and shade.
+pub fn masonry(g: &mut Geo, rng: &mut Rng, f: &Frame, len: f32, z: (f32, f32), holes: &[Hole], mat: Mat) {
+    g.one_part(|g| {
+        for (u, zz) in solid(len, z.0, z.1, holes) {
+            f.boxed(g, Mat::Mortar, 1.0, u, zz, (-WALL, -0.06), 0.0);
+        }
+    });
+    let courses = ((z.1 - z.0) / COURSE).round().max(1.0) as usize;
+    let ch = (z.1 - z.0) / courses as f32;
+    for c in 0..courses {
+        let (c0, c1) = (z.0 + c as f32 * ch, z.0 + (c + 1) as f32 * ch);
+        let band = solid(len, c0 + 0.01, c1 - 0.01, holes);
+        for ((u0, u1), (b0, b1)) in band {
+            // Whole courses only: skip slivers left above or below a hole.
+            if b1 - b0 < ch * 0.5 {
+                continue;
+            }
+            let mut u = u0;
+            // Stagger alternate courses.
+            let mut first = if c % 2 == 0 { rng.range(0.6, 1.0) } else { rng.range(1.1, 1.5) };
+            while u < u1 - 0.05 {
+                let mut l = first.min(u1 - u);
+                first = rng.range(1.0, 1.7);
+                if u1 - (u + l) < 0.5 {
+                    l = u1 - u;
+                }
+                let proud = rng.range(0.02, 0.09);
+                f.boxed(g, mat, jitter(rng, 0.06), (u + 0.04, u + l - 0.04), (c0 + 0.04, c1 - 0.04), (-0.1, proud), BEVEL);
+                u += l;
+            }
+        }
+    }
+}
+
+/// Dressed corner stones up both ends of a wall face from `z.0` to `z.1`, alternately long and
+/// short so they interlock with the next wall's (whose start meets this wall's end).
+pub fn quoins(g: &mut Geo, rng: &mut Rng, f: &Frame, len: f32, z: (f32, f32), mat: Mat) {
+    let courses = ((z.1 - z.0) / (COURSE * 1.15)).round().max(1.0) as usize;
+    let ch = (z.1 - z.0) / courses as f32;
+    for c in 0..courses {
+        let (c0, c1) = (z.0 + c as f32 * ch + 0.04, z.0 + (c + 1) as f32 * ch - 0.04);
+        let long = c % 2 == 0;
+        let (a, b) = (if long { 1.7 } else { 1.0 }, if long { 1.0 } else { 1.7 });
+        f.boxed(g, mat, jitter(rng, 0.06), (-0.16, a), (c0, c1), (-0.2, 0.16), BEVEL);
+        f.boxed(g, mat, jitter(rng, 0.06), (len - b, len + 0.12), (c0, c1), (-0.2, 0.14), BEVEL);
+    }
+}
+
+/// Oak half-timbering over a plastered storey `z.0..z.1`: a sill beam and a wall plate, corner
+/// posts, posts about every [`PANEL`] that keep clear of the openings, and a diagonal brace in
+/// every panel without an opening (alternating direction).
+pub fn half_timber(g: &mut Geo, rng: &mut Rng, f: &Frame, len: f32, z: (f32, f32), holes: &[Hole]) {
+    let d = (-0.1, 0.16);
+    let (lo, hi) = (z.0 + 0.36, z.1 - 0.4);
+    f.boxed(g, Mat::Oak, jitter(rng, 0.04), (0.0, len), (z.0, lo), d, BEVEL);
+    f.boxed(g, Mat::Oak, jitter(rng, 0.04), (0.0, len), (hi, z.1), d, BEVEL);
+    let clear = |u: f32| holes.iter().all(|h| h.z.1 < lo || u + BEAM < h.u.0 - 0.45 || u > h.u.1 + 0.45);
+    let mut posts = vec![0.0, len - BEAM];
+    let n = (len / PANEL).round().max(1.0) as usize;
+    for k in 1..n {
+        let u = len * k as f32 / n as f32 - BEAM * 0.5;
+        if clear(u) {
+            posts.push(u);
+        }
+    }
+    posts.sort_by(f32::total_cmp);
+    for &u in &posts {
+        f.boxed(g, Mat::Oak, jitter(rng, 0.05), (u, u + BEAM), (lo, hi), d, BEVEL);
+    }
+    for (i, w) in posts.windows(2).enumerate() {
+        let (a, b) = (w[0] + BEAM, w[1]);
+        let open = holes.iter().any(|h| h.u.1 > a && h.u.0 < b && h.z.1 > lo);
+        if b - a < 1.0 || open {
+            continue;
+        }
+        let (from, to) = if i % 2 == 0 { (a + 0.15, b - 0.15) } else { (b - 0.15, a + 0.15) };
+        strut(g, Mat::Oak, f.at(from, lo, 0.16), f.at(to, hi, 0.16), f.n, 0.36);
+    }
+}
+
+// ------------------------------------------------------------------ roofs
+
+/// A gable roof: the ridge runs along `ridge` (unit, horizontal) through `centre` at the walls'
+/// mid-line; walls stand `half_span` either side of it and `half_len` along it, eaves at `eave`.
+/// Lays rows of `tile` over a dark underlay, a ridge cap and barge boards. Returns the ridge
+/// height.
+pub struct Gable {
+    pub centre: Vec2,
+    pub ridge: Vec3,
+    pub half_len: f32,
+    pub half_span: f32,
+    pub eave: f32,
+    pub tile: Mat,
+}
+
+impl Gable {
+    pub fn rise(&self) -> f32 {
+        self.half_span * PITCH.tan()
+    }
+    pub fn ridge_z(&self) -> f32 {
+        self.eave + self.rise()
+    }
+    fn across(&self) -> Vec3 {
+        Vec3::Z.cross(self.ridge).normalize()
+    }
+
+    pub fn build(&self, g: &mut Geo, rng: &mut Rng) {
+        let r = self.ridge.normalize();
+        let s = self.across();
+        let c = self.centre.extend(0.0);
+        let top = c + Vec3::Z * self.ridge_z();
+        let len = self.half_len + OVERHANG * 0.7;
+        let reach = self.half_span + OVERHANG;
+        let slope_len = reach / PITCH.cos();
+        for side in [-1.0f32, 1.0] {
+            let down = (s * side * PITCH.cos() - Vec3::Z * PITCH.sin()).normalize();
+            slope(g, rng, self.tile, top, r, len, down, slope_len);
+        }
+        // Ridge cap: a row of rounded tiles astride a tiled ridge; on moss or slate, a row of
+        // the same chunky slabs laid flat along it.
+        let caps = (len * 2.0 / TILE_W).ceil() as usize;
+        for k in 0..caps {
+            let a0 = -len + k as f32 * TILE_W;
+            let a1 = (a0 + TILE_W).min(len);
+            let base = top + r * a0 + Vec3::Z * (TILE_T + 0.15);
+            if self.tile == Mat::Tile {
+                // Each roll a little wider at one end, so it laps over the next and its round end shows.
+                lathe_arc(g, Mat::TileRidge, jitter(rng, 0.06), base, r, &[(0.0, 0.0), (0.78, 0.02), (0.7, a1 - a0 - 0.1), (0.66, a1 - a0 + 0.08), (0.0, a1 - a0 + 0.08)], 10, 0.0, PI);
+            } else {
+                let w = 0.95;
+                cuboid(g, self.tile, jitter(rng, 0.07) * 1.05, base - s * w - Vec3::Z * 0.55 + r * 0.04, s * w * 2.0, r * (a1 - a0 - 0.08), Vec3::Z * (TILE_T + 0.35), BEVEL);
+            }
+        }
+    }
+
+    /// Fills the triangle under the roof at one gable end (`end` = ±1 along the ridge) with
+    /// plaster and an oak truss, standing on the wall top.
+    pub fn gable_end(&self, g: &mut Geo, rng: &mut Rng, end: f32) {
+        let r = self.ridge.normalize() * end;
+        let s = self.across();
+        let base = self.centre.extend(0.0) + r * self.half_len + Vec3::Z * self.eave;
+        let hs = self.half_span;
+        let rise = self.rise();
+        // Plaster triangle as thin steps (each a box), so it shades like the walls.
+        let steps = 10;
+        g.one_part(|g| {
+            for i in 0..steps {
+                let z0 = rise * i as f32 / steps as f32;
+                let z1 = rise * (i + 1) as f32 / steps as f32;
+                let w = hs * (1.0 - (i as f32 + 0.5) / steps as f32);
+                cuboid(g, Mat::Plaster, jitter(rng, 0.01), base - s * w + Vec3::Z * z0 - r * WALL, s * w * 2.0, Vec3::Z * (z1 - z0), r * WALL, 0.0);
+            }
+        });
+        // Tie beam, king post and two braces, standing a little proud of the plaster.
+        let out = r * 0.12;
+        cuboid(g, Mat::Oak, 0.95, base - s * (hs + 0.1) - Vec3::Z * 0.1 + out - r * 0.3, s * (hs + 0.1) * 2.0, Vec3::Z * BEAM, r * 0.3, BEVEL);
+        cuboid(g, Mat::Oak, 0.95, base - s * BEAM * 0.5 + Vec3::Z * BEAM + out - r * 0.3, s * BEAM, Vec3::Z * (rise - BEAM), r * 0.3, BEVEL);
+        for side in [-1.0f32, 1.0] {
+            let foot = base + s * side * hs * 0.62 + Vec3::Z * BEAM;
+            let head = base + s * side * BEAM * 0.5 + Vec3::Z * (rise * 0.62);
+            strut(g, Mat::Oak, foot + out, head + out, r, 0.32);
+        }
+    }
+}
+
+/// One tiled roof slope hanging from the line through `top` along `r` (`len` either way), and
+/// running `slope_len` down `down` (unit, down the slope and outwards): dark boards, courses of
+/// [`pantile`]s in columns from verge to verge (the same tile throughout), barge boards down
+/// both verges and a fascia under the eave.
+pub fn slope(g: &mut Geo, rng: &mut Rng, tile: Mat, top: Vec3, r: Vec3, len: f32, down: Vec3, slope_len: f32) {
+    let r = r.normalize();
+    let mut up = r.cross(down).normalize();
+    if up.z < 0.0 {
+        up = -up;
+    }
+    let out = vec3(down.x, down.y, 0.0).normalize_or_zero();
+    // Underlay: dark boards the tiles lie on.
+    cuboid(g, Mat::DarkWood, 0.8, top - r * len - up * 0.12, r * len * 2.0, down * slope_len, up * 0.12, 0.0);
+    // Courses from the ridge down; each overlaps the one below, its front edge lifted over it.
+    let rows = (slope_len / TILE_STEP).ceil() as usize;
+    let count = ((len * 2.0) / TILE_W).round().max(1.0) as usize;
+    let tw = len * 2.0 / count as f32;
+    for row in 0..rows {
+        let start = (slope_len - (row as f32 + 1.0) * TILE_STEP).max(0.0);
+        let l = (slope_len - row as f32 * TILE_STEP - start).min(TILE_STEP + 0.45);
+        for k in 0..count {
+            let a0 = -len + k as f32 * tw;
+            let tilt = 0.3 + rng.range(-0.03, 0.03);
+            let along = (down * tilt.cos() + up * tilt.sin()).normalize();
+            let mut thick = r.cross(along).normalize();
+            if thick.dot(up) < 0.0 {
+                thick = -thick;
+            }
+            let o = top + down * start + r * (a0 + 0.04) + up * 0.02;
+            let shade = jitter(rng, 0.12) * if row == rows - 1 { 0.92 } else { 1.0 };
+            let first = g.vertices.len();
+            pantile(g, tile, shade, o, r, along, thick, (tw - 0.12, l), TILE_T, TILE_ARCH);
+            // Darker where the tile tucks under the course above, so every course reads.
+            grade(g, first, o, along, l, 0.58, 1.1);
+        }
+    }
+    // Barge boards along both verges.
+    for end in [-1.0f32, 1.0] {
+        let o = top + r * (end * len) - r * if end > 0.0 { 0.3 } else { 0.0 } - up * 0.3;
+        cuboid(g, Mat::Oak, 0.95, o, r * 0.3, down * slope_len, up * 0.8, 0.08);
+    }
+    // Fascia under the eave.
+    let eave_pt = top + down * slope_len;
+    cuboid(g, Mat::Oak, 0.85, eave_pt - r * len - Vec3::Z * 0.5, r * len * 2.0, out * 0.14, Vec3::Z * 0.5, 0.03);
+}
+
+/// A lean-to roof against a wall: hangs from the line through `top` along `r` (`len` either
+/// way), sloping `out` (horizontal) at `pitch` until it reaches `reach` out from the wall, with
+/// a header beam against the wall under its top. Returns the height of its eave.
+pub fn lean_to(g: &mut Geo, rng: &mut Rng, tile: Mat, top: Vec3, r: Vec3, len: f32, out: Vec3, pitch: f32, reach: f32) -> f32 {
+    let out = vec3(out.x, out.y, 0.0).normalize();
+    let down = (out * pitch.cos() - Vec3::Z * pitch.sin()).normalize();
+    let slope_len = reach / pitch.cos();
+    slope(g, rng, tile, top, r, len, down, slope_len);
+    let r = r.normalize();
+    cuboid(g, Mat::Oak, 0.9, top - r * len - Vec3::Z * 0.75 - out * 0.1, r * len * 2.0, out * 0.5, Vec3::Z * 0.55, BEVEL);
+    top.z - reach * pitch.tan()
+}
+
+/// One chunky roof tile from `o`: a thick slab `size.0` across (unit `across`), `size.1` down
+/// the slope (unit `along`) and `t` thick (along `up`), nearly flat on top (`arch` of crown),
+/// its sides and front edge rounded by a small bevel, its front a straight face that stands
+/// proud of the course below.
+pub fn pantile(g: &mut Geo, mat: Mat, shade: f32, o: Vec3, across: Vec3, along: Vec3, up: Vec3, size: (f32, f32), t: f32, arch: f32) {
+    g.next_part();
+    let (w, l) = size;
+    let b = (t * 0.28).min(w * 0.2);
+    let edge = |e: [f32; 3]| [0.0, b * 0.08, b * 0.3, b * 0.65, b].iter().map(|k| e[0] + e[1] * k).chain([e[2]]).collect::<Vec<f32>>();
+    // Samples across: bevel, middle, bevel; down the slope: the back, then the front bevel.
+    let mut xs = edge([0.0, 1.0, w * 0.5]);
+    let mut right = edge([w, -1.0, w * 0.5]);
+    right.reverse();
+    xs.extend(right.into_iter().skip(1));
+    xs.dedup_by(|a, b| (*a - *b).abs() < 1e-5);
+    let mut ys = vec![0.0, (l - b) * 0.5];
+    let mut front = edge([l, -1.0, l - b]);
+    front.reverse();
+    ys.extend(front.into_iter().skip(1));
+    ys.dedup_by(|a, b| (*a - *b).abs() < 1e-5);
+    // Height of the top: a quarter round within `b` of the sides and front, a faint crown.
+    let h = |x: f32, y: f32| {
+        let d = x.min(w - x).min(l - y).clamp(0.0, b);
+        let round = (b * b - (b - d) * (b - d)).max(0.0).sqrt();
+        let u = x / w * 2.0 - 1.0;
+        t - b + round + arch * (1.0 - u * u)
+    };
+    let at = |x: f32, y: f32, z: f32| o + across * x + along * y + up * z;
+    let normal = |x: f32, y: f32| {
+        let e = 0.004;
+        let (x0, x1) = ((x - e).max(0.0), (x + e).min(w));
+        let (y0, y1) = ((y - e).max(0.0), (y + e).min(l));
+        let hx = (h(x1, y) - h(x0, y)) / (x1 - x0);
+        let hy = (h(x, y1) - h(x, y0)) / (y1 - y0);
+        (up - across * hx.clamp(-8.0, 8.0) - along * hy.clamp(-8.0, 8.0)).normalize()
+    };
+    for j in 0..ys.len() - 1 {
+        let (y0, y1) = (ys[j], ys[j + 1]);
+        for i in 0..xs.len() - 1 {
+            let (x0, x1) = (xs[i], xs[i + 1]);
+            g.smooth(
+                mat,
+                shade,
+                &[normal(x0, y0), normal(x1, y0), normal(x1, y1), normal(x0, y1)],
+                &[at(x0, y0, h(x0, y0)), at(x1, y0, h(x1, y0)), at(x1, y1, h(x1, y1)), at(x0, y1, h(x0, y1))],
+                &[vec2(x0, y0), vec2(x1, y0), vec2(x1, y1), vec2(x0, y1)],
+            );
+        }
+        for (x, side) in [(0.0, -across), (w, across)] {
+            g.face(mat, shade, side, &[at(x, y0, 0.0), at(x, y1, 0.0), at(x, y1, h(x, y1)), at(x, y0, h(x, y0))], &[vec2(y0, 0.0), vec2(y1, 0.0), vec2(y1, t), vec2(y0, t)]);
+        }
+    }
+    for i in 0..xs.len() - 1 {
+        let (x0, x1) = (xs[i], xs[i + 1]);
+        // The thick front edge, and the hidden back.
+        g.face(mat, shade, along, &[at(x0, l, 0.0), at(x0, l, h(x0, l)), at(x1, l, h(x1, l)), at(x1, l, 0.0)], &[vec2(x0, 0.0), vec2(x0, t), vec2(x1, t), vec2(x1, 0.0)]);
+        g.face(mat, shade, -along, &[at(x0, 0.0, 0.0), at(x1, 0.0, 0.0), at(x1, 0.0, h(x1, 0.0)), at(x0, 0.0, h(x0, 0.0))], &[vec2(x0, 0.0); 4]);
+    }
+    g.face(mat, shade, -up, &[at(0.0, 0.0, 0.0), at(0.0, l, 0.0), at(w, l, 0.0), at(w, 0.0, 0.0)], &[vec2(0.0, 0.0); 4]);
+}
+
+/// A square timber between two points, `face` its outward direction.
+pub fn strut(g: &mut Geo, mat: Mat, a: Vec3, b: Vec3, face: Vec3, w: f32) {
+    let d = b - a;
+    let side = d.cross(face).normalize() * w;
+    cuboid(g, mat, 0.95, a - side * 0.5 - face * 0.3, d, side, face * 0.3, BEVEL * 0.6);
+}
+
+// ------------------------------------------------------------------ openings
+
+/// A plank door in an opening `u0..u0+w` from `z0`, recessed into the wall, with an oak frame
+/// and iron straps.
+pub fn door(g: &mut Geo, rng: &mut Rng, f: &Frame, u0: f32, z0: f32, w: f32, h: f32) {
+    let planks = 4;
+    let pw = w / planks as f32;
+    for i in 0..planks {
+        let a = u0 + i as f32 * pw;
+        f.boxed(g, Mat::Plank, jitter(rng, 0.07), (a + 0.03, a + pw - 0.03), (z0, z0 + h), (-0.42, -0.3), 0.03);
+    }
+    for zz in [z0 + 0.7, z0 + h - 0.9] {
+        f.boxed(g, Mat::Iron, 1.0, (u0 + 0.15, u0 + w - 0.4), (zz, zz + 0.16), (-0.3, -0.26), 0.0);
+    }
+    f.boxed(g, Mat::Iron, 1.0, (u0 + w - 0.5, u0 + w - 0.36), (z0 + h * 0.48, z0 + h * 0.48 + 0.3), (-0.3, -0.2), 0.0);
+    frame(g, f, u0, z0, w, h, true);
+}
+
+/// The hole an [`arched_door`] at `u0`, `z0`, `w` wide and `h` to its crown needs in the wall
+/// (the door, its oak jambs and its arch ring).
+pub fn arched_hole(u0: f32, z0: f32, w: f32, h: f32) -> Hole {
+    Hole { u: (u0 - ARCH_RING, u0 + w + ARCH_RING), z: (z0, z0 + h + ARCH_RING) }
+}
+
+const ARCH_RING: f32 = 0.55;
+
+/// A round-headed plank door: planks cut to the arch, iron straps and a ring pull, oak jambs
+/// and an arch of oak voussoirs standing a little proud, the stone filled in above the
+/// shoulders. Leave [`arched_hole`] open in the wall.
+pub fn arched_door(g: &mut Geo, rng: &mut Rng, f: &Frame, u0: f32, z0: f32, w: f32, h: f32) {
+    let r = w * 0.5;
+    let uc = u0 + r;
+    let spring = z0 + h - r;
+    let ring = ARCH_RING;
+    let crown = |u: f32| spring + (r * r - (u - uc) * (u - uc)).max(0.0).sqrt();
+    f.boxed(g, Mat::Void, 1.0, (u0, u0 + w), (z0, spring + r), (-0.5, -0.46), 0.0);
+    let planks = 4;
+    let pw = w / planks as f32;
+    for i in 0..planks {
+        let a = u0 + i as f32 * pw;
+        let top = crown(a + pw * 0.5) - 0.04;
+        f.boxed(g, Mat::Plank, jitter(rng, 0.08), (a + 0.03, a + pw - 0.03), (z0, top), (-0.42, -0.28), 0.04);
+    }
+    for zz in [z0 + 0.8, spring - 0.2] {
+        f.boxed(g, Mat::Iron, 1.0, (u0 + 0.12, u0 + w - 0.12), (zz, zz + 0.18), (-0.28, -0.22), 0.03);
+    }
+    lathe(g, Mat::Iron, 1.0, f.at(u0 + w - 0.55, z0 + h * 0.45, -0.22), f.n, &[(0.22, 0.0), (0.22, 0.08), (0.14, 0.08), (0.14, 0.0)], 10);
+    // Jambs up to the springing line, then the voussoirs.
+    for (a, b) in [(u0 - ring, u0), (u0 + w, u0 + w + ring)] {
+        f.boxed(g, Mat::Oak, jitter(rng, 0.05), (a, b), (z0, spring), (-WALL, 0.16), BEVEL);
+    }
+    let pieces = 7;
+    for i in 0..pieces {
+        let (a0, a1) = (i as f32 / pieces as f32 * PI, (i + 1) as f32 / pieces as f32 * PI);
+        let mid = (a0 + a1) * 0.5;
+        let radial = f.u * mid.cos() + Vec3::Z * mid.sin();
+        let tangent = -f.u * mid.sin() + Vec3::Z * mid.cos();
+        let len = (a1 - a0) * (r + ring * 0.5) - 0.06;
+        let o = f.at(uc, spring, -WALL) + radial * r - tangent * (len * 0.5);
+        cuboid(g, Mat::Oak, jitter(rng, 0.06), o, tangent * len, radial * ring, f.n * (WALL + 0.16), BEVEL);
+    }
+    // Stone over the shoulders, between the arch and the square hole.
+    let outer = r + ring;
+    for (corner, from, to) in [(u0 - ring, FRAC_PI_2, PI), (u0 + w + ring, 0.0, FRAC_PI_2)] {
+        g.next_part();
+        let c = f.at(corner, spring + outer, 0.02);
+        let steps = 6;
+        for k in 0..steps {
+            let (t0, t1) = (from + (to - from) * k as f32 / steps as f32, from + (to - from) * (k + 1) as f32 / steps as f32);
+            let p0 = f.at(uc + outer * t0.cos(), spring + outer * t0.sin(), 0.02);
+            let p1 = f.at(uc + outer * t1.cos(), spring + outer * t1.sin(), 0.02);
+            g.face(Mat::Limestone, 0.97, f.n, &[c, p0, p1], &[vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(0.0, 1.0)]);
+        }
+    }
+}
+
+/// A plank pent roof on the wall from `u0` to `u1`, hung at `z` and reaching `depth` out while
+/// dropping `drop`, on a header beam and two brackets.
+pub fn awning(g: &mut Geo, rng: &mut Rng, f: &Frame, u: (f32, f32), z: f32, depth: f32, drop: f32) {
+    let dir = (f.n * depth - Vec3::Z * drop).normalize();
+    let len = (depth * depth + drop * drop).sqrt();
+    let mut thick = f.u.cross(dir).normalize();
+    if thick.z < 0.0 {
+        thick = -thick;
+    }
+    f.boxed(g, Mat::Oak, 0.95, (u.0 - 0.1, u.1 + 0.1), (z - 0.45, z), (0.0, 0.3), BEVEL);
+    let n = ((u.1 - u.0) / 0.6).round().max(1.0) as usize;
+    let pw = (u.1 - u.0) / n as f32;
+    for i in 0..n {
+        let a = u.0 + i as f32 * pw;
+        let out = rng.range(-0.08, 0.08);
+        cuboid(g, Mat::Plank, jitter(rng, 0.08), f.at(a + 0.025, z, 0.15), f.u * (pw - 0.05), dir * (len + out), thick * 0.16, 0.05);
+    }
+    for uu in [u.0 + 0.25, u.1 - 0.45] {
+        strut(g, Mat::Oak, f.at(uu + 0.1, z - 1.6, 0.25), f.at(uu + 0.1, z - drop * 0.75, depth * 0.75), f.u, 0.22);
+    }
+}
+
+/// An oak frame round an opening: two posts and a lintel, standing proud of the wall.
+pub fn frame(g: &mut Geo, f: &Frame, u0: f32, z0: f32, w: f32, h: f32, to_ground: bool) {
+    let t = 0.32;
+    let zb = if to_ground { z0 } else { z0 - t };
+    f.boxed(g, Mat::Oak, 0.95, (u0 - t, u0), (zb, z0 + h), (-0.45, 0.12), BEVEL);
+    f.boxed(g, Mat::Oak, 0.95, (u0 + w, u0 + w + t), (zb, z0 + h), (-0.45, 0.12), BEVEL);
+    f.boxed(g, Mat::Oak, 1.0, (u0 - t - 0.15, u0 + w + t + 0.15), (z0 + h, z0 + h + 0.42), (-0.45, 0.18), BEVEL);
+}
+
+/// A window with dark glass, a mullion cross, a stone sill and open shutters.
+pub fn window(g: &mut Geo, rng: &mut Rng, f: &Frame, u0: f32, z0: f32, w: f32, h: f32) {
+    casement(g, f, u0, z0, w, h);
+    shutters(g, rng, f, u0, z0, w, h);
+}
+
+/// A window with dark glass, a mullion cross, an oak frame and a stone sill (no shutters).
+pub fn casement(g: &mut Geo, f: &Frame, u0: f32, z0: f32, w: f32, h: f32) {
+    f.boxed(g, Mat::Void, 1.0, (u0, u0 + w), (z0, z0 + h), (-0.45, -0.35), 0.0);
+    let m = 0.16;
+    f.boxed(g, Mat::Oak, 0.9, (u0 + w * 0.5 - m * 0.5, u0 + w * 0.5 + m * 0.5), (z0, z0 + h), (-0.4, -0.2), 0.0);
+    f.boxed(g, Mat::Oak, 0.9, (u0, u0 + w), (z0 + h * 0.55 - m * 0.5, z0 + h * 0.55 + m * 0.5), (-0.4, -0.2), 0.0);
+    frame(g, f, u0, z0, w, h, false);
+    f.boxed(g, Mat::Limestone, 1.0, (u0 - 0.45, u0 + w + 0.45), (z0 - 0.5, z0 - 0.2), (-0.3, 0.35), BEVEL);
+}
+
+/// Two plank shutters swung open against the wall either side of an opening.
+pub fn shutters(g: &mut Geo, rng: &mut Rng, f: &Frame, u0: f32, z0: f32, w: f32, h: f32) {
+    let sw = w * 0.5;
+    for (a, b) in [(u0 - 0.32 - sw, u0 - 0.36), (u0 + w + 0.36, u0 + w + 0.32 + sw)] {
+        let boards = 3;
+        let bw = (b - a) / boards as f32;
+        for i in 0..boards {
+            let x = a + i as f32 * bw;
+            f.boxed(g, Mat::Plank, jitter(rng, 0.06), (x + 0.02, x + bw - 0.02), (z0 + 0.05, z0 + h - 0.05), (0.1, 0.24), 0.03);
+        }
+        f.boxed(g, Mat::Plank, 0.85, (a, b), (z0 + h * 0.2, z0 + h * 0.2 + 0.18), (0.24, 0.32), 0.0);
+        f.boxed(g, Mat::Plank, 0.85, (a, b), (z0 + h * 0.75, z0 + h * 0.75 + 0.18), (0.24, 0.32), 0.0);
+    }
+}
+
+/// Stone steps up to a door threshold at `rise * n`, in front of `u0..u1`.
+pub fn steps(g: &mut Geo, rng: &mut Rng, f: &Frame, u0: f32, u1: f32, n: usize, rise: f32, run: f32) {
+    // Each tread is laid from a few big dressed blocks, well rounded, so the flight reads as
+    // heavy stone at gameplay zoom.
+    for i in 0..n {
+        let depth = run * (n - i) as f32;
+        let (z0, z1) = (rise * i as f32, rise * (i + 1) as f32);
+        let mut u = u0;
+        let mut first = rng.range(0.4, 0.6);
+        while u < u1 - 0.05 {
+            let mut l = ((u1 - u0) * first).min(u1 - u);
+            first = 1.0;
+            if u1 - (u + l) < 1.2 {
+                l = u1 - u;
+            }
+            let lift = rng.range(-0.03, 0.03);
+            let out = rng.range(-0.05, 0.05);
+            f.boxed(g, Mat::Limestone, 1.06 * jitter(rng, 0.07), (u + 0.04, u + l - 0.04), (z0 + 0.02, z1 + lift), (-0.1, depth + out), BEVEL * 2.4);
+            u += l;
+        }
+    }
+}
+
+/// A square stone chimney from `z0` to `z1` around `at`, `w` wide, with a capping course.
+/// Returns the middle of its mouth (where smoke comes out).
+pub fn chimney(g: &mut Geo, rng: &mut Rng, at: Vec2, z0: f32, z1: f32, w: f32, mat: Mat) -> Vec3 {
+    let h = w * 0.5;
+    let courses = ((z1 - z0) / (COURSE * 0.9)).round().max(1.0) as usize;
+    let ch = (z1 - z0) / courses as f32;
+    for c in 0..courses {
+        let z = z0 + c as f32 * ch;
+        block(g, mat, jitter(rng, 0.06), vec3(at.x - h, at.y - h, z + 0.02), vec3(at.x + h, at.y + h, z + ch - 0.02), BEVEL);
+    }
+    let cap = h + 0.18;
+    block(g, mat, 0.95, vec3(at.x - cap, at.y - cap, z1), vec3(at.x + cap, at.y + cap, z1 + 0.35), BEVEL);
+    block(g, Mat::Void, 1.0, vec3(at.x - h + 0.18, at.y - h + 0.18, z1 + 0.2), vec3(at.x + h - 0.18, at.y + h - 0.18, z1 + 0.37), 0.0);
+    vec3(at.x, at.y, z1 + 0.4)
+}
+
+// ------------------------------------------------------------------ props
+
+/// A barrel on the ground at `at`: oak staves, iron hoops, and `top` (planks or water).
+pub fn barrel(g: &mut Geo, rng: &mut Rng, at: Vec3, r: f32, h: f32, top: Mat) {
+    let bulge = |t: f32| r * (0.86 + 0.14 * (t * PI).sin());
+    let profile: Vec<(f32, f32)> = (0..=6).map(|i| (bulge(i as f32 / 6.0), h * i as f32 / 6.0)).collect();
+    // Separate staves, so the ink marks the joints between them.
+    let staves = 12;
+    for i in 0..staves {
+        let (a0, a1) = (i as f32 / staves as f32 * TAU, (i + 1) as f32 / staves as f32 * TAU);
+        lathe_arc(g, Mat::Plank, jitter(rng, 0.07), at, Vec3::Z, &profile, 2, a0, a1);
+    }
+    for t in [0.12, 0.88] {
+        let z = h * t;
+        let rr = bulge(t) + 0.04;
+        lathe(g, Mat::Iron, 1.0, at, Vec3::Z, &[(rr, z - 0.1), (rr, z + 0.1)], 14);
+    }
+    disc(g, top, 1.0, at + Vec3::Z * (h - 0.12), Vec3::Z, r * 0.84, 14);
+    lathe(g, Mat::Plank, 0.9, at, Vec3::Z, &[(r * 0.84, h - 0.12), (r * 0.86, h)], 14);
+}
+
+/// A full flour sack sitting at `at`: a slumped, lumpy body, the neck gathered and tied with
+/// cord, the cloth above the tie flaring into a ruffle.
+pub fn sack(g: &mut Geo, rng: &mut Rng, at: Vec3, r: f32, h: f32) {
+    let profile = [
+        (0.0, 0.0),
+        (r * 0.95, 0.02),
+        (r * 1.06, h * 0.12),
+        (r * 1.0, h * 0.3),
+        (r * 0.84, h * 0.5),
+        (r * 0.58, h * 0.68),
+        (r * 0.3, h * 0.79),
+        (r * 0.28, h * 0.84),
+        (r * 0.52, h * 0.9),
+        (r * 0.68, h * 0.97),
+        (r * 0.5, h * 1.0),
+        (0.0, h * 0.94),
+    ];
+    let lean = vec3(rng.range(-0.08, 0.08), rng.range(-0.08, 0.08), 1.0);
+    let first = g.vertices.len();
+    lathe(g, Mat::Sack, jitter(rng, 0.04), at, lean, &profile, 18);
+    // Lumps: push the cloth in and out round the sack, more on the belly than at the neck.
+    let (k, phase) = (rng.range(2.5, 3.5).round(), rng.range(0.0, TAU));
+    for v in &mut g.vertices[first..] {
+        let d = v.position - at;
+        let a = d.y.atan2(d.x);
+        let belly = (1.0 - ((d.z / h) - 0.35).abs() * 2.0).clamp(0.0, 1.0);
+        let gather = (1.0 - ((d.z / h) - 0.93).abs() * 9.0).clamp(0.0, 1.0);
+        let s = 1.0 + 0.1 * belly * (a * k + phase).sin() + 0.22 * gather * (a * 9.0 + phase).sin();
+        // Slumped: the top sags to one side.
+        let sag = (d.z / h).powi(2) * 0.18 * r;
+        // The leaning base settles flat on the ground.
+        v.position = at + vec3(d.x * s + sag * phase.cos(), d.y * s + sag * phase.sin(), d.z.max(0.0));
+    }
+    let neck = at + lean.normalize() * h * 0.79 + vec3(phase.cos(), phase.sin(), 0.0) * (0.79f32.powi(2) * 0.18 * r);
+    lathe(g, Mat::Bark, 1.0, neck, lean, &[(r * 0.34, 0.0), (r * 0.34, h * 0.06)], 12);
+}
+
+/// A loaf lying along `dir` (horizontal).
+pub fn loaf(g: &mut Geo, rng: &mut Rng, mat: Mat, at: Vec3, dir: Vec3, len: f32, r: f32) {
+    let profile: Vec<(f32, f32)> = (0..=6).map(|i| {
+        let t = i as f32 / 6.0;
+        (r * (t * PI).sin().max(0.0).powf(0.6), len * t)
+    }).collect();
+    let start = at - dir.normalize() * len * 0.5 + Vec3::Z * r * 0.75;
+    // Squash: build it round, then flatten its underside by sinking it.
+    lathe_arc(g, mat, jitter(rng, 0.06), start, dir, &profile, 10, 0.0, TAU);
+}
+
+/// A shallow wicker basket at `at` heaped with loaves.
+pub fn bread_basket(g: &mut Geo, rng: &mut Rng, at: Vec3, r: f32) {
+    let h = r * 0.85;
+    // Woven sides in bands, a thick rolled rim.
+    let bands = 4;
+    for b in 0..bands {
+        let (t0, t1) = (b as f32 / bands as f32, (b + 1) as f32 / bands as f32);
+        let rad = |t: f32| r * (0.8 + 0.18 * t);
+        lathe(g, Mat::Wicker, if b % 2 == 0 { 1.0 } else { 0.88 }, at, Vec3::Z, &[(rad(t0) + 0.04, h * t0), (rad((t0 + t1) * 0.5) + 0.07, h * (t0 + t1) * 0.5), (rad(t1) + 0.04, h * t1)], 18);
+    }
+    lathe(g, Mat::Wicker, 1.05, at, Vec3::Z, &[(r * 0.86, h - 0.05), (r * 1.06, h - 0.1), (r * 1.1, h + 0.05), (r * 0.98, h + 0.14), (r * 0.86, h + 0.05)], 18);
+    disc(g, Mat::Wicker, 0.6, at + Vec3::Z * (h * 0.7), Vec3::Z, r * 0.9, 18);
+    // Heaped loaves: a ring of them leaning out, two more on top.
+    let ring = 6;
+    for i in 0..ring {
+        let a = i as f32 / ring as f32 * TAU + rng.range(-0.15, 0.15);
+        let p = at + vec3(a.cos(), a.sin(), 0.0) * r * 0.5 + Vec3::Z * (h * 0.82);
+        let dir = vec3(-a.sin(), a.cos(), rng.range(-0.1, 0.1)).normalize();
+        loaf(g, rng, Mat::Bread, p, dir, r * 0.85, r * 0.28);
+    }
+    loaf(g, rng, Mat::Bread, at + vec3(0.1, -0.15, 0.0) * r + Vec3::Z * (h * 1.15), vec3(1.0, 0.4, 0.0).normalize(), r * 0.9, r * 0.3);
+    loaf(g, rng, Mat::Bread, at + vec3(-0.15, 0.25, 0.0) * r + Vec3::Z * (h * 1.1), vec3(-0.3, 1.0, 0.0).normalize(), r * 0.85, r * 0.28);
+}
+
+/// Logs stacked lengthwise along `dir` (horizontal), `rows` high, `per_row` in the bottom row.
+pub fn woodpile(g: &mut Geo, rng: &mut Rng, at: Vec3, dir: Vec3, across: Vec3, len: f32, r: f32, per_row: usize, rows: usize) {
+    for row in 0..rows {
+        let n = per_row - row;
+        for i in 0..n {
+            let off = (i as f32 - (n as f32 - 1.0) * 0.5) * r * 2.0;
+            let z = r + row as f32 * r * 1.72;
+            let p = at + across * off + Vec3::Z * z + dir * rng.range(-0.15, 0.15);
+            let rr = r * rng.range(0.88, 1.0);
+            rod(g, Mat::Bark, Mat::Endgrain, jitter(rng, 0.06), p - dir * len * 0.5, p + dir * len * 0.5, rr, 9);
+        }
+    }
+}
+
+// ------------------------------------------------------------------ woodland and workshop
+
+/// A wall band of upright boards nailed over a dark core, with holes: the plank walls of the
+/// woodland trades. Boards are about a unit wide on one grid along the wall, so they line up
+/// across an opening.
+pub fn boards(g: &mut Geo, rng: &mut Rng, f: &Frame, len: f32, z: (f32, f32), holes: &[Hole], mat: Mat) {
+    g.one_part(|g| {
+        for (u, zz) in solid(len, z.0, z.1, holes) {
+            f.boxed(g, Mat::DarkWood, 0.7, u, zz, (-WALL, -0.12), 0.0);
+        }
+    });
+    let n = (len / 0.95).round().max(1.0) as usize;
+    let bw = len / n as f32;
+    let shades: Vec<f32> = (0..n).map(|_| jitter(rng, 0.1)).collect();
+    let proud: Vec<f32> = (0..n).map(|_| rng.range(0.0, 0.07)).collect();
+    for ((u0, u1), zz) in solid(len, z.0, z.1, holes) {
+        for i in 0..n {
+            let (a, b) = ((i as f32 * bw).max(u0), ((i + 1) as f32 * bw).min(u1));
+            if b - a < 0.12 {
+                continue;
+            }
+            f.boxed(g, mat, shades[i], (a + 0.04, b - 0.04), zz, (-0.14, proud[i]), 0.07);
+        }
+    }
+}
+
+/// A square oak post standing on a dressed stone pad, from the ground to `h`.
+pub fn post(g: &mut Geo, rng: &mut Rng, at: Vec3, h: f32, w: f32) {
+    let p = w * 0.75 + 0.2;
+    block(g, Mat::Limestone, jitter(rng, 0.06), at - vec3(p, p, 0.0), at + vec3(p, p, 0.55), BEVEL * 1.5);
+    block(g, Mat::Oak, jitter(rng, 0.05), at + vec3(-w * 0.5, -w * 0.5, 0.55), at + vec3(w * 0.5, w * 0.5, h), BEVEL);
+}
+
+/// A log from `a` to `b`: bark round, fresh end grain at both ends.
+pub fn log(g: &mut Geo, rng: &mut Rng, a: Vec3, b: Vec3, r: f32) {
+    rod(g, Mat::Bark, Mat::Endgrain, jitter(rng, 0.06), a, b, r, 10);
+}
+
+/// One broad pointed leaf from `base` along `dir`, `len` long and `w` wide, folded up along its
+/// midrib so the two halves catch the light differently.
+pub fn leaf(g: &mut Geo, shade: f32, base: Vec3, dir: Vec3, len: f32, w: f32) {
+    g.next_part();
+    let d = dir.normalize();
+    let s = d.cross(Vec3::Z).try_normalize().unwrap_or(Vec3::X);
+    let up = s.cross(d).normalize();
+    let tip = base + d * len;
+    let mid = base + d * len * 0.45 + up * w * 0.18;
+    let (l, r) = (base + d * len * 0.42 + s * w * 0.5, base + d * len * 0.42 - s * w * 0.5);
+    let under = base + d * len * 0.45 - up * w * 0.05;
+    let mut tri = |p: [Vec3; 3], toward: Vec3, k: f32| {
+        let mut n = (p[1] - p[0]).cross(p[2] - p[0]).normalize_or_zero();
+        let p = if n.dot(toward) < 0.0 {
+            n = -n;
+            [p[0], p[2], p[1]]
+        } else {
+            p
+        };
+        let uv: Vec<Vec2> = p.iter().map(|q| vec2(q.x + q.z, q.y - q.z)).collect();
+        g.face(Mat::Leaf, shade * k, n, &p, &uv);
+    };
+    tri([base, l, mid], up + s, 1.04);
+    tri([mid, l, tip], up + s, 1.04);
+    tri([base, mid, r], up - s, 0.92);
+    tri([mid, tip, r], up - s, 0.92);
+    tri([base, r, under], -up, 0.7);
+    tri([base, under, l], -up, 0.7);
+    tri([under, r, tip], -up, 0.7);
+    tri([under, tip, l], -up, 0.7);
+}
+
+/// A young tree `h` tall: a straight stem with broad pointed leaves in turned pairs up its upper
+/// half and a tuft at the tip, as a nursery sapling grows.
+pub fn sapling(g: &mut Geo, rng: &mut Rng, at: Vec3, h: f32) {
+    let top = at + vec3(rng.range(-0.08, 0.08), rng.range(-0.08, 0.08), h * 0.86);
+    rod(g, Mat::Bark, Mat::Bark, 1.0, at, top, 0.13, 6);
+    let tiers = 3;
+    let mut a = rng.range(0.0, TAU);
+    for i in 0..tiers {
+        let t = i as f32 / (tiers - 1) as f32;
+        let z = at + (top - at) * (0.5 + 0.42 * t);
+        let len = h * (0.36 - 0.08 * t);
+        for side in [-1.0f32, 1.0] {
+            let out = vec3(a.cos(), a.sin(), 0.0) * side;
+            let shade = jitter(rng, 0.08);
+            leaf(g, shade, z, out + Vec3::Z * (0.55 + 0.25 * t), len, len * 0.72);
+        }
+        a += PI * 0.5 + rng.range(-0.35, 0.35);
+    }
+    for i in 0..3 {
+        let b = a + i as f32 / 3.0 * TAU;
+        let shade = jitter(rng, 0.08);
+        leaf(g, shade, top, vec3(b.cos(), b.sin(), 0.0) * 0.45 + Vec3::Z, h * 0.24, h * 0.17);
+    }
+}
+
+/// A plank box of soil `w` square and `h` high at `at`, with a sapling `tree` tall in it.
+pub fn planter(g: &mut Geo, rng: &mut Rng, at: Vec3, w: f32, h: f32, tree: f32) {
+    let hw = w * 0.5;
+    let t = 0.24;
+    let rows = 2;
+    for k in 0..rows {
+        let (z0, z1) = (h * k as f32 / rows as f32, h * (k + 1) as f32 / rows as f32);
+        for (o, a, b) in [
+            (vec3(-hw, -hw, 0.0), Vec3::X * w, Vec3::Y * t),
+            (vec3(-hw, hw - t, 0.0), Vec3::X * w, Vec3::Y * t),
+            (vec3(-hw, -hw + t, 0.0), Vec3::X * t, Vec3::Y * (w - 2.0 * t)),
+            (vec3(hw - t, -hw + t, 0.0), Vec3::X * t, Vec3::Y * (w - 2.0 * t)),
+        ] {
+            let shade = jitter(rng, 0.08);
+            cuboid(g, Mat::Plank, shade, at + o + Vec3::Z * (z0 + 0.02), a, b, Vec3::Z * (z1 - z0 - 0.04), 0.07);
+        }
+    }
+    block(g, Mat::Soil, 1.0, at - vec3(hw - t, hw - t, 0.0), at + vec3(hw - t, hw - t, h - 0.15), 0.0);
+    sapling(g, rng, at + Vec3::Z * (h - 0.15), tree);
+}
+
+/// A chopping block (a short round of trunk) at `at`, `r` across and `h` high, with an axe
+/// driven into its top, the handle raised towards `lean` (horizontal).
+pub fn chopping_block(g: &mut Geo, rng: &mut Rng, at: Vec3, r: f32, h: f32, lean: Vec3) {
+    rod(g, Mat::Bark, Mat::Endgrain, jitter(rng, 0.05), at, at + Vec3::Z * h, r, 12);
+    let lean = vec3(lean.x, lean.y, 0.0).normalize();
+    let bite = at + Vec3::Z * (h - 0.15) - lean * r * 0.1;
+    axe(g, bite, (lean * 0.5 + Vec3::Z * 0.87).normalize(), Vec3::Z.cross(lean).normalize());
+}
+
+/// An axe whose blade is buried at `edge`, its handle running along `handle` (unit), the blade
+/// flat across `side`.
+pub fn axe(g: &mut Geo, edge: Vec3, handle: Vec3, side: Vec3) {
+    let side = side.normalize();
+    let back = handle.cross(side).normalize();
+    let head = edge + handle * 0.4;
+    // The head: a broad steel wedge, its edge down in the wood, its poll round the handle.
+    cuboid(g, Mat::Steel, 1.0, head - side * 0.18 - back * 0.4 - handle * 0.6, side * 0.36, back * 1.4, handle * 0.95, 0.07);
+    rod(g, Mat::Plank, Mat::Plank, 0.95, head, head + handle * 2.4, 0.16, 8);
+}
+
+/// A circular saw blade of radius `r` round `c`, turning about `axis`: a thin steel disc with
+/// `teeth` hooked teeth, a darker ring and an iron hub. Returns its vertices (to turn them).
+pub fn saw_blade(g: &mut Geo, c: Vec3, axis: Vec3, r: f32, teeth: usize) -> std::ops::Range<usize> {
+    let first = g.vertices.len();
+    let n = axis.normalize();
+    let e1 = if n.z.abs() > 0.9 { Vec3::X } else { Vec3::Z.cross(n).normalize() };
+    let e2 = n.cross(e1);
+    let t = 0.1;
+    let at = |a: f32, rr: f32, side: f32| c + (e1 * a.cos() + e2 * a.sin()) * rr + n * (t * side);
+    let mut rim = Vec::new();
+    for k in 0..teeth {
+        let a = k as f32 / teeth as f32 * TAU;
+        let da = TAU / teeth as f32;
+        rim.push((a, r));
+        rim.push((a + da * 0.72, r + 0.34));
+        rim.push((a + da * 0.78, r));
+    }
+    let m = rim.len();
+    g.one_part(|g| {
+        for side in [-1.0f32, 1.0] {
+            for i in 0..m {
+                let (a0, r0) = rim[i];
+                let (a1, r1) = rim[(i + 1) % m];
+                let pts = if side > 0.0 { [c + n * t, at(a0, r0, side), at(a1, r1, side)] } else { [c - n * t, at(a1, r1, side), at(a0, r0, side)] };
+                g.face(Mat::Steel, 1.0, n * side, &pts, &[vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(0.0, 1.0)]);
+            }
+        }
+        for i in 0..m {
+            let (a0, r0) = rim[i];
+            let (a1, r1) = rim[(i + 1) % m];
+            let p = [at(a0, r0, -1.0), at(a1, r1, -1.0), at(a1, r1, 1.0), at(a0, r0, 1.0)];
+            let out = (p[1] - p[0]).cross(n).normalize_or_zero();
+            g.face(Mat::Steel, 0.85, out, &p, &[vec2(0.0, 0.0); 4]);
+        }
+    });
+    // A darker ring halfway out and the round hub. Both repeat every tooth (their segments divide
+    // the tooth pitch), so a spin that loops after one tooth never shows a jump.
+    lathe(g, Mat::Iron, 0.95, c - n * (t + 0.02), n, &[(r * 0.66, 0.0), (r * 0.66, 2.0 * t + 0.04), (r * 0.52, 2.0 * t + 0.04), (r * 0.52, 0.0)], teeth * 2);
+    lathe(g, Mat::Iron, 1.0, c - n * 0.35, n, &[(0.0, 0.0), (0.5, 0.0), (0.5, 0.7), (0.0, 0.7)], teeth);
+    first..g.vertices.len()
+}
+
+/// A trestle bench: a thick plank top `len` along `dir` and `w` across, `h` high on four splayed
+/// legs.
+pub fn bench(g: &mut Geo, rng: &mut Rng, at: Vec3, dir: Vec3, len: f32, w: f32, h: f32) {
+    let d = vec3(dir.x, dir.y, 0.0).normalize();
+    let s = Vec3::Z.cross(d);
+    let top = 0.42;
+    cuboid(g, Mat::Oak, jitter(rng, 0.05), at - d * len * 0.5 - s * w * 0.5 + Vec3::Z * (h - top), d * len, s * w, Vec3::Z * top, BEVEL);
+    for (a, b) in [(-1.0f32, -1.0f32), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)] {
+        let head = at + d * a * (len * 0.5 - 0.6) + s * b * (w * 0.5 - 0.35) + Vec3::Z * (h - top);
+        let foot = vec3(head.x, head.y, at.z) + d * a * 0.25 + s * b * 0.3;
+        strut(g, Mat::Oak, foot, head, s * b, 0.4);
+    }
+}
+
+/// Sawn planks stacked `rows` high at `at`, each about `len` long along `dir`, `per_row` side
+/// by side.
+pub fn plank_stack(g: &mut Geo, rng: &mut Rng, at: Vec3, dir: Vec3, len: f32, per_row: usize, rows: usize) {
+    let d = vec3(dir.x, dir.y, 0.0).normalize();
+    let s = Vec3::Z.cross(d);
+    let (pw, pt) = (1.0, 0.42);
+    for row in 0..rows {
+        // Square courses, each board a little off line, as a stack is built by hand.
+        let n = per_row;
+        for i in 0..n {
+            let off = (i as f32 - (n as f32 - 1.0) * 0.5) * (pw + 0.06);
+            let l = len - row as f32 * 0.2 + rng.range(-0.15, 0.15);
+            let o = at - d * (l * 0.5) + d * rng.range(-0.12, 0.12) + s * (off - pw * 0.5) + Vec3::Z * (row as f32 * pt);
+            let shade = jitter(rng, 0.1) * 1.05;
+            cuboid(g, Mat::Plank, shade, o, d * l, s * pw, Vec3::Z * (pt - 0.02), 0.08);
+        }
+    }
+}
+
+/// An anvil on a stump at `at`, its horn pointing along `dir`.
+pub fn anvil(g: &mut Geo, rng: &mut Rng, at: Vec3, dir: Vec3) {
+    let d = vec3(dir.x, dir.y, 0.0).normalize();
+    let s = Vec3::Z.cross(d);
+    let stump = 1.6;
+    rod(g, Mat::Bark, Mat::Endgrain, jitter(rng, 0.05), at, at + Vec3::Z * stump, 1.3, 12);
+    let z = at + Vec3::Z * stump;
+    // Foot, waist, face, then the horn tapering out in front: big enough to read at a glance.
+    let k = 1.35;
+    cuboid(g, Mat::Iron, 0.95, z - (d * 0.8 + s * 0.6) * k, d * 1.6 * k, s * 1.2 * k, Vec3::Z * 0.32 * k, 0.07);
+    cuboid(g, Mat::Iron, 0.95, z - (d * 0.45 + s * 0.32) * k + Vec3::Z * 0.32 * k, d * 0.9 * k, s * 0.64 * k, Vec3::Z * 0.45 * k, 0.05);
+    cuboid(g, Mat::Iron, 1.1, z - (d * 1.0 + s * 0.48) * k + Vec3::Z * 0.77 * k, d * 2.0 * k, s * 0.96 * k, Vec3::Z * 0.48 * k, 0.08);
+    lathe(g, Mat::Iron, 1.1, z + (d * 1.0 + Vec3::Z * 1.01) * k, d, &[(0.0, 0.0), (0.3 * k, 0.0), (0.2 * k, 0.55 * k), (0.06 * k, 0.95 * k), (0.0, k)], 10);
+}
+
+/// A grindstone at `at`: a stone wheel `r` across on an iron axle along `axis` (horizontal), in
+/// an oak frame, with a crank and a trough of water under the wheel.
+pub fn grindstone(g: &mut Geo, rng: &mut Rng, at: Vec3, axis: Vec3, r: f32) {
+    let a = vec3(axis.x, axis.y, 0.0).normalize();
+    let s = Vec3::Z.cross(a);
+    let hub = at + Vec3::Z * (r + 0.75);
+    let w = 0.6;
+    // Trough under the wheel, with water in it.
+    cuboid(g, Mat::Plank, jitter(rng, 0.06), at - s * (r * 0.8) - a * 0.65, s * (r * 1.6), a * 1.3, Vec3::Z * 0.6, 0.06);
+    cuboid(g, Mat::Water, 1.0, at - s * (r * 0.8 - 0.15) - a * 0.5 + Vec3::Z * 0.45, s * (r * 1.6 - 0.3), a * 1.0, Vec3::Z * 0.17, 0.0);
+    // The wheel: a thick stone disc with a rounded rim.
+    let shade = jitter(rng, 0.05) * 0.92;
+    lathe(g, Mat::Limestone, shade, hub - a * (w * 0.5), a, &[(0.0, 0.0), (r - 0.1, 0.0), (r, 0.1), (r, w - 0.1), (r - 0.1, w), (0.0, w)], 22);
+    // Frame: an A-trestle either side, the axle and a crank.
+    for side in [-1.0f32, 1.0] {
+        let foot = at + a * side * (w * 0.5 + 0.45) + Vec3::Z * 0.18;
+        for t in [-1.0f32, 1.0] {
+            strut(g, Mat::Oak, foot + s * t * (r * 0.85), hub + a * side * (w * 0.5 + 0.45) - Vec3::Z * 0.1, a * side, 0.34);
+        }
+    }
+    rod(g, Mat::Iron, Mat::Iron, 1.0, hub - a * (w * 0.5 + 0.8), hub + a * (w * 0.5 + 1.1), 0.13, 6);
+    let crank = hub + a * (w * 0.5 + 1.0);
+    cuboid(g, Mat::Iron, 1.0, crank - s * 0.07 - a * 0.07, Vec3::Z * 0.85, s * 0.14, a * 0.14, 0.0);
+    rod(g, Mat::DarkWood, Mat::DarkWood, 1.0, crank + Vec3::Z * 0.8, crank + Vec3::Z * 0.8 + a * 0.65, 0.11, 6);
+}
+
+/// A workbench against a wall: a thick plank top along `u` of `f`, `depth` out from the wall
+/// and `h` high, on oak legs with a shelf.
+pub fn workbench(g: &mut Geo, rng: &mut Rng, f: &Frame, u: (f32, f32), depth: f32, h: f32) {
+    f.boxed(g, Mat::Oak, jitter(rng, 0.05), u, (h - 0.45, h), (0.0, depth), BEVEL);
+    for uu in [u.0 + 0.1, u.1 - 0.52] {
+        for d in [0.15, depth - 0.55] {
+            f.boxed(g, Mat::Oak, 0.9, (uu, uu + 0.42), (0.0, h - 0.45), (d, d + 0.4), 0.05);
+        }
+    }
+    f.boxed(g, Mat::Plank, 0.85, (u.0 + 0.1, u.1 - 0.1), (0.7, 0.98), (0.15, depth - 0.15), 0.05);
+}
+
+/// A hammer, its handle from `a` along `dir` (`len` long), its head across `side`.
+pub fn hammer(g: &mut Geo, a: Vec3, dir: Vec3, side: Vec3, len: f32) {
+    let d = dir.normalize();
+    let s = side.normalize();
+    let t = d.cross(s).normalize();
+    rod(g, Mat::Plank, Mat::Plank, 0.95, a, a + d * len, 0.11, 6);
+    let head = a + d * (len - 0.1);
+    cuboid(g, Mat::Steel, 0.8, head - s * 0.5 - d * 0.22 - t * 0.22, s * 1.0, d * 0.46, t * 0.44, 0.06);
+}
+
+/// Tools hanging from a peg rail on a wall: hammers, a hand saw and tongs, along `u` of `f`,
+/// the rail at height `z`.
+pub fn hanging_tools(g: &mut Geo, rng: &mut Rng, f: &Frame, u: (f32, f32), z: f32) {
+    f.boxed(g, Mat::Oak, 0.9, u, (z, z + 0.34), (0.0, 0.22), 0.05);
+    let n = ((u.1 - u.0) / 1.0).floor().max(1.0) as usize;
+    for i in 0..n {
+        let x = u.0 + (i as f32 + 0.5) * (u.1 - u.0) / n as f32;
+        let peg = f.at(x, z - 0.05, 0.34);
+        match i % 4 {
+            0 | 2 => {
+                let len = 1.6 + rng.range(0.0, 0.3);
+                hammer(g, peg - Vec3::Z * len, Vec3::Z, f.u, len);
+            }
+            1 => {
+                // A hand saw: a steel blade tapering down from its wooden grip.
+                let top = peg - Vec3::Z * 0.1;
+                cuboid(g, Mat::Plank, 0.95, top - f.u * 0.3 - Vec3::Z * 0.55 - f.n * 0.1, f.u * 0.6, Vec3::Z * 0.55, f.n * 0.2, 0.05);
+                g.next_part();
+                let b = [top - f.u * 0.24 - Vec3::Z * 0.55, top + f.u * 0.24 - Vec3::Z * 0.55, top + f.u * 0.14 - Vec3::Z * 2.4, top - f.u * 0.24 - Vec3::Z * 2.4];
+                for (side, off) in [(1.0f32, 0.04f32), (-1.0, -0.02)] {
+                    let p: Vec<Vec3> = b.iter().map(|p| *p + f.n * off).collect();
+                    g.face(Mat::Steel, 1.0, f.n * side, &p, &[vec2(0.0, 0.0); 4]);
+                }
+            }
+            _ => {
+                // Tongs: two iron arms crossed at the rivet.
+                let a = peg - Vec3::Z * 0.1;
+                rod(g, Mat::Iron, Mat::Iron, 1.0, a + f.u * 0.22, a - f.u * 0.28 - Vec3::Z * 2.1, 0.08, 5);
+                rod(g, Mat::Iron, Mat::Iron, 1.0, a - f.u * 0.22, a + f.u * 0.28 - Vec3::Z * 2.1, 0.08, 5);
+            }
+        }
+    }
+}
+
+/// A lantern hanging from an iron bracket at `at` on a wall facing `out`: an iron cage round a
+/// glowing flame. Returns the flame (for the glow emitter).
+pub fn lantern(g: &mut Geo, at: Vec3, out: Vec3) -> Vec3 {
+    let o = vec3(out.x, out.y, 0.0).normalize();
+    let hang = at + o * 0.9;
+    rod(g, Mat::Iron, Mat::Iron, 1.0, at, hang, 0.07, 5);
+    let c = hang - Vec3::Z * 1.0;
+    block(g, Mat::Lamp, 1.0, c - vec3(0.32, 0.32, 0.42), c + vec3(0.32, 0.32, 0.42), 0.0);
+    block(g, Mat::Iron, 1.0, c + vec3(-0.42, -0.42, 0.42), c + vec3(0.42, 0.42, 0.62), 0.05);
+    block(g, Mat::Iron, 1.0, c + vec3(-0.38, -0.38, -0.58), c + vec3(0.38, 0.38, -0.42), 0.04);
+    for (x, y) in [(-1.0f32, -1.0f32), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)] {
+        let p = c + vec3(x, y, 0.0) * 0.35;
+        block(g, Mat::Iron, 1.0, p - vec3(0.05, 0.05, 0.44), p + vec3(0.05, 0.05, 0.44), 0.0);
+    }
+    rod(g, Mat::Iron, Mat::Iron, 1.0, c + Vec3::Z * 0.62, hang, 0.05, 4);
+    c
+}
