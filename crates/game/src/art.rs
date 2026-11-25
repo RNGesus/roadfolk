@@ -344,6 +344,7 @@ fn world_width(size: Size) -> f32 {
 }
 
 pub struct IllustratedArt {
+    pub mill: crate::mill3d::Mill,
     buildings: Vec<(BuildingKind, Sprite)>,
     pub oak: Sprite,
     pub pine: Sprite,
@@ -375,6 +376,7 @@ impl IllustratedArt {
         }).collect();
         Self {
             buildings,
+            mill: crate::mill3d::Mill::new(),
             oak: Sprite::new(illustrated_png!("oak"), 25.0),
             pine: Sprite::new(illustrated_png!("pine"), 20.0),
             stones: Sprite::new(illustrated_png!("stones"), 21.0),

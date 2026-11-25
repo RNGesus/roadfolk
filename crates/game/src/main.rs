@@ -4,6 +4,7 @@
 mod art;
 mod fx;
 mod gfx;
+mod mill3d;
 mod herds;
 mod hud;
 mod menu;
@@ -1167,6 +1168,10 @@ impl Game {
             }
             Sprite::Building(b) => {
                 let bl = &self.world.buildings[b as usize];
+                if let Some((mill, angle)) = self.live_mill(b as usize) {
+                    mill.shadow(self.sp(bl.node), z, angle);
+                    return;
+                }
                 let sprite = self.art.get(bl.kind);
                 let at = sprite.place(self.sp(bl.node), z);
                 let frac = bl.build_fraction();
@@ -1428,8 +1433,21 @@ impl Game {
         self.art.get(bl.kind).sails(at, angle)
     }
 
+    fn live_mill(&self, b: usize) -> Option<(&mill3d::Mill, f32)> {
+        let bl = &self.world.buildings[b];
+        if bl.kind != BuildingKind::Mill || !bl.is_active() {
+            return None;
+        }
+        let art = self.art.illustrated()?;
+        Some((&art.mill, self.sails.get(b).map_or(0.9, |s| s.0)))
+    }
+
     fn draw_building(&self, b: usize, z: f32) {
         let bl = &self.world.buildings[b];
+        if let Some((mill, angle)) = self.live_mill(b) {
+            mill.draw(self.sp(bl.node), z, angle);
+            return;
+        }
         let sprite = self.art.get(bl.kind);
         let at = sprite.place(self.sp(bl.node), z);
         match bl.state {
