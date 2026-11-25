@@ -28,6 +28,8 @@ const FINE: i32 = 3;
 pub enum Style {
     /// The painted building sprites, with drawn trees and people.
     Painted,
+    /// Chunky illustrated sprites from the settlement concept.
+    Illustrated,
     /// The voxel catalog.
     Voxel,
     /// The shape models rendered smooth.
@@ -37,13 +39,14 @@ pub enum Style {
 }
 
 impl Style {
-    pub const ALL: [Style; 4] = [Style::Painted, Style::Voxel, Style::Smooth, Style::Fine];
+    pub const ALL: [Style; 5] = [Style::Painted, Style::Voxel, Style::Smooth, Style::Fine, Style::Illustrated];
     /// The styles made from 3D models.
     pub const MODELLED: [Style; 3] = [Style::Voxel, Style::Smooth, Style::Fine];
 
     pub fn name(self) -> &'static str {
         match self {
             Style::Painted => "painted",
+            Style::Illustrated => "illustrated",
             Style::Voxel => "voxel",
             Style::Smooth => "smooth",
             Style::Fine => "fine",

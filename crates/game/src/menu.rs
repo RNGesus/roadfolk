@@ -693,7 +693,7 @@ impl App {
         let pad = 26.0 * s;
         let w = (560.0 * s).min(screen_width() - 16.0);
         let notes = [
-            "V and T change the art style and theme while playing, too. Painted art has the default theme only.".to_owned(),
+            "V and T change the art style and theme while playing, too. Painted and illustrated art use the default building theme.".to_owned(),
             format!("Saves are kept in {}.", store::location()),
         ];
         let lines: Vec<String> = notes.iter().flat_map(|n| wrap(n, w - 2.0 * pad, 14.0 * s)).collect();
