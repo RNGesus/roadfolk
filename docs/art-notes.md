@@ -1,7 +1,8 @@
 # Art notes: style, weak spots, next steps
 
 Working notes on the modelled art (`crates/vox`, baked in `crates/game/src/voxart.rs`), written to pick
-the work up again later. State as of 2026-11-24 (after commit 8dd0b19, desert and asian themes).
+the work up again later. State as of 2026-11-24 (after commit 8dd0b19, desert and asian themes), plus a
+first look in the running game on 2026-11-25 (see below).
 
 ## Style direction
 
@@ -27,8 +28,8 @@ the work up again later. State as of 2026-11-24 (after commit 8dd0b19, desert an
 
 ## How to look at the art
 
-There is no display on the dev machine, so the art has only been judged from contact sheets, never in the
-running game.
+The dev machine has no display, but the browser build runs headless, so the art can be checked in the
+running game there (see the last item). Contact sheets remain the quickest way to compare models side by side.
 
 - `--art <style> --voxel-sheet out.png` writes every model of one style.
 - `--art fine --theme-sheet out.png [--kinds Mill,Well]` writes the same buildings in every theme.
@@ -37,8 +38,59 @@ running game.
   (`out-<theme>.png`) and all themes at game size (`out-game.png`). `PROPS_ZOOM=4 PROPS_ROWS=3,4` zooms in
   on chosen rows (0 ware icons, 1 flags, fields and mills, 2 decoration, 3 and 4 work poses).
 - For close-ups: `FOCUS=out.png [FOCUS_CLOSE=Bakery,Fisher] [FOCUS_THEME=desert] cargo test -p roadfolk focus -- --ignored`.
-- To see the art in the game, use `--visible --screenshot` on a machine with a display, or
-  `tools/play-remote.sh`. Remote play needs packages that are not installed here; ask before installing.
+- **In the running game, on the dev machine:** serve the live browser build with
+  `python3 -I tools/web-dev.py --host 127.0.0.1 --port 8081` (it rebuilds and reloads on every change), and
+  drive it with the `agent-browser` CLI. Its headless Chrome renders WebGL 2 without a display:
+  ```
+  agent-browser set viewport 1600 1000
+  agent-browser open "http://127.0.0.1:8081/?demo&art=fine&seed=7"
+  agent-browser press +                          # 4 times for x16, so buildings finish quickly
+  agent-browser mouse move 800 300; agent-browser mouse wheel -300   # zoom in at a point
+  agent-browser press v                          # next art style (t: next theme)
+  agent-browser screenshot shot.png
+  agent-browser close
+  ```
+  Hovering a building shows its state in the bottom left. The T3 Code preview pane cannot open the game
+  here (the T3 server runs as root, so Chrome's sandbox does not start). `V` cycles painted → voxel →
+  smooth → fine, and the message naming the style fades quickly, so note which style a screenshot shows.
+  Each switch bakes on one thread for a few seconds.
+- **Recording animations** (smoke, sails, the saw blade, the pens): `agent-browser` records the page to
+  video, and ffmpeg cuts out the region to show as a cropped MP4. The dev machine's ffmpeg comes from mise and is not on `PATH` by
+  default:
+  ```
+  export PATH=/root/.local/share/mise/installs/ffmpeg/latest/.mise-bins:$PATH
+  agent-browser record start clip.mp4            # after zooming in; real time, so keep x1 speed
+  agent-browser wait 8000
+  agent-browser record stop
+  # A region (w:h:x:y) as MP4, the default: full colour and frame rate, about a quarter of a GIF's size
+  ffmpeg -i clip.mp4 -vf crop=820:600:490:170 -c:v libx264 -crf 20 -pix_fmt yuv420p -movflags +faststart village.mp4
+  # Only when a GIF is wanted (to paste somewhere that won't play video): enlarged with hard pixel
+  # edges, 15 fps, its own palette
+  ffmpeg -i clip.mp4 -filter_complex "[0:v]fps=15,crop=340:150:585:300,scale=iw*2:ih*2:flags=neighbor,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle" -loop 0 pens.gif
+  ```
+  T3 Code plays MP4 inline in the chat (Markdown image syntax, absolute path). The demo has no pig farm or donkey
+  breeder: add them to `build_demo_economy` while recording and take them out after. A few seconds
+  rarely include a breeding cycle ending, so a foal or an animal walking to the flag needs a longer take.
+- On a machine with a display: `--visible --screenshot`, or `tools/play-remote.sh`. Remote play needs
+  packages that are not installed here; ask before installing.
+
+## First look in the running game (2026-11-25)
+
+A short session in the browser build: the demo (`?demo&art=fine&seed=7`) at x16, the default theme, fine
+and painted styles, at two zoom levels. Voxel and smooth were only passed through; desert and asian were not
+looked at.
+
+- **Fine reads well at game size.** The HQ, farm, sawmill, well, mill with its baked sails, smelter, mines
+  and the trade houses are easy to tell apart next to roads, flags and carriers. The yards sit well on
+  the grass.
+- **Scale between styles:** at the same zoom, most painted buildings are within about 10% of the modelled
+  ones. The exceptions are the **painted mill**, whose drawn 2D sails make it more than twice as tall as
+  the modelled mill, and the **painted well**, about 1.6 times as wide as the modelled one. Next to the
+  others the modelled well looks small.
+- **The demo bakery is often idle** ("Paused: enough in store"): bread stays above the stock target. Work
+  animations such as chimney smoke will be rare in the demo unless the target is lowered there.
+- **Not checked yet:** wares on heads and at flags, workers at work, decoration density, and close-ups
+  of any of these.
 
 ## Weak spots
 
@@ -105,10 +157,10 @@ the old 2D drawing for all of it.
   cores). The browser build bakes on one thread, so this is noticeable there.
 
 ### Weak spots of the small things
-- **Never seen in the running game**, like all modelled art. These were set by eye on sheets and need a
-  look in play: where wares sit on heads and at flags (the flag's ware slots were laid out for the smaller
-  2D icons, so the larger wares may overlap), how far workers stand from their spot, and how dense the
-  decoration is.
+- **Not yet checked in the running game.** The first look (above) was too far out to judge them.
+  They were set by eye on sheets and need a close look in play: where wares sit on heads and at flags
+  (the flag's ware slots were laid out for the smaller 2D icons, so the larger wares may overlap), how
+  far workers stand from their spot, and how dense the decoration is.
 - **Archers facing lower right** hold the bow edge-on in front of the body; it reads only facing the other
   way.
 - **In the voxel style, workers at work** use fine voxels and look finer than the walking catalog people.
@@ -116,6 +168,80 @@ the old 2D drawing for all of it.
 - **Item 7 of the voxel list is not done:** military buildings, ships and border posts need the sim
   first (players, soldiers, water transport, territory). The fixed grid sizes per building also limit new
   kinds.
+
+## Working buildings and roads, added 2026-11-25
+
+Both were checked in the running game (browser build), in all three themes, fine and painted.
+
+### Building animations (`crates/game/src/fx.rs`)
+- **What moves:** chimney and flue smoke (bakery, woodcutter, headquarters), dark soot, sparks and a glow
+  over the iron smelter's furnace with a glow in its mouth, steam over the brewing kettle with a glow under
+  it, sparks at the toolmaker's grindstone and anvil (in hammer-like bursts), and sawdust where the log
+  meets the sawmill's blade (in strokes). The mill's sails were already animated.
+- **Sawmill blade:** spins while the sawyer works and coasts to a stop after (about 0.6 turns a
+  second, in real time like the particles: at x16 its few frames would strobe). The blade has four dark
+  slots, because 16 even teeth alone barely show a turn. The bench and log stand in front of the blade,
+  so it can't be laid over the sawmill like the mill's sails. Instead `models::sawmill_frame` and
+  `catalog::sawmill_frame` give the whole sawmill at 8 steps of a quarter turn (it looks the same every
+  quarter turn), baked with the other art (`ModelArt::saw`). It shows in every modelled style. The
+  painted sawmill stays still, since a painted blade can't be turned. A test checks that the frames
+  differ and loop without a jump. In the voxel style the whole-voxel blade is chunky, but the turn
+  still reads.
+- **Where it comes from:** the shape models mark it with `Scene::emit`, and `Scene::chimney` marks its own
+  mouth, so every chimney and flue smokes in every theme. The game projects the points onto the baked
+  sprite. The voxel catalog uses the shape model's points; its layout matches closely enough. The painted
+  sprites have points set by eye in `art.rs`. A test checks that each point sits on its chimney, fire or
+  blade in every theme.
+- **When:** while the sim's `work_timer` runs, eased in about a second and out a little slower, so the
+  last puffs drift away. The headquarters' hearth is always lit. Only for looks: nothing is saved.
+- **How it looks:** puffs lit from the upper left like the sprites (a body and a lighter cap), snapped
+  to whole screen pixels, leaning with one light breeze. Particles run in real time, not game time, so x16
+  doesn't turn smoke into jets. They stop while paused.
+- **Live pens** (`crates/game/src/herds.rs`): the pig farm's pigs and the donkey breeder's donkeys walk
+  about instead of being baked in, and follow production:
+  - a breeding pair while the building is staffed, one in each pen;
+  - a young one (piglet, foal) while a cycle runs, small for its first 60%, then grown;
+  - one grown animal per finished one waiting at the building (`Building::output`). The sim hands each
+    finished animal to the flag at once unless the flag is full, so this count only shows a jam;
+  - when one goes to the flag, a grown animal walks along the pen, out through a gap in the fence
+    that faces the flag (new in both models), and vanishes at the flag. At most three walk at once.
+
+  The shape models mark the pens (`Scene::pen`: open ground and the gate), and the game maps model
+  ground onto the sprite (`Sprite::ground_point`). Animals pace along a pen's long side, rest, and
+  sometimes turn round. Pens are only 4–5 units across, so they never stand across one. The buildings
+  are baked with empty pens (`models::pig_farm_pens`, `donkey_breeder_pens`); the menu icons still show
+  the full models. The painted style keeps its painted animals. Checked in the browser (fine): two pigs,
+  three donkeys, clear of trough and hay. Tests cover the foal growing, the walk out to the flag and
+  animals staying in their pens; the walk out wasn't caught on screen, because the demo farms soon sit
+  "Paused: enough in store".
+- **Left out on purpose:** the armory and mint (no fire or flue in their models), mines (nothing
+  shows their work yet), the quarry and the farm trades (their workers already show the work), and
+  the well.
+- **Weak spots:**
+  - In the demo most trades soon sit at their stock target ("Paused: enough in store"), so effects are
+    rare there after the first minutes.
+  - Puffs are smooth circles: softer than the pixel-scale detail on the buildings.
+  - Particles cast no shadow, and the glow is plain alpha blending, not additive light.
+  - The desert and asian headquarters have no flue, so they never smoke.
+
+### Roads (`crates/game/src/roads.rs`)
+- **Before:** three flat strokes (a near-black verge, beige dirt, a pale centre line), sharp corners at
+  every node. They read like vector lines next to the buildings.
+- **Now:**
+  - Packed earth drawn in layers across all roads, so junctions merge: worn grass at the verge, a
+    darker edge, dirt whose width gives a little, broken wheel ruts with a lighter strip between, damp and
+    dry patches, pebbles, and grass tufts along the edges.
+  - Corners are rounded (two passes of corner cutting), so the road still passes close to the nodes
+    carriers walk through.
+  - Each flag stands on a trodden patch. Footpaths to buildings are narrow and rutless.
+  - **Busy roads** (with a donkey) are wider grey gravel with many stones, a visible upgrade.
+  - Each theme has its own earth: pale sand for desert, darker grey-brown for asian.
+- **Weak spots:**
+  - Busy roads were only seen by forcing every road busy, because the demo never gets a donkey.
+  - The rounded corners cut the inside of sharp turns by about a world pixel or two, so a carrier at a
+    corner node stands slightly off the road's centre.
+  - Roads are drawn per frame (tens of thousands of triangles on a big network). Fine so far; cache the
+    strips per road if large maps get slow.
 
 ## What we can or should do
 
@@ -139,9 +265,11 @@ Suggested order:
 
    Recommended: (a) for now, since the work has focused on smooth and fine. Revisit (c) if the voxel style
    should stay a first-class option.
-7. **Check the art in the real game once there is a way to see it.** Scale, readability next to roads,
-   carriers and terrain, and how the yards sit on the map have never been checked in the running game.
-   The same goes for the small things (wares, flags, fields, sails, work poses, decoration).
+7. **Check the art in the real game** (now possible on the dev machine, see "How to look at the art").
+   A first look (2026-11-25) found fine readable at game size and the yards sitting well. Still to do:
+   the desert and asian themes, the smooth and voxel styles, and close-ups of the small things (wares,
+   flags, fields, work poses, decoration). Bring the painted mill and well in line with the others' scale,
+   or the modelled well up.
 8. **Pick a favourite** between smooth and fine (or keep both) once they have been seen in the game.
    That would let us drop work on the other styles.
 

@@ -4,7 +4,7 @@
 //! catalog) are in the grown footprint.
 
 use crate::kit::{Side, Wall};
-use crate::shape::{Scene, V3};
+use crate::shape::{Emit, Scene, V3};
 use crate::{asian, desert, hash, Mat::*, Theme};
 
 /// Every building by its name in `t`, as [`crate::catalog::buildings`].
@@ -90,7 +90,24 @@ pub fn woodcutter(t: Theme) -> Scene {
     s
 }
 
+/// Frames of the sawmill's blade turning through a quarter turn (the blade looks the same every
+/// quarter turn: 16 teeth, 4 slots).
+pub const SAW_FRAMES: usize = 8;
+
+/// The turn [`SAW_FRAMES`] cover, in radians.
+pub const SAW_CYCLE: f32 = std::f32::consts::FRAC_PI_2;
+
 pub fn sawmill(t: Theme) -> Scene {
+    sawmill_turned(t, 0.0)
+}
+
+/// The sawmill with its blade at frame `f` of [`SAW_FRAMES`] (the whole building, so the bench and
+/// log in front of the blade still hide it).
+pub fn sawmill_frame(t: Theme, f: usize) -> Scene {
+    sawmill_turned(t, f as f32 / SAW_FRAMES as f32 * SAW_CYCLE)
+}
+
+fn sawmill_turned(t: Theme, turn: f32) -> Scene {
     let mut s = site(t, 18, 18, 18, 2);
     s.cottage((1, 1), (9, 8), 5, Wall::Battens, Shingle, false);
     s.window(Side::PosX, 8, 3, 3, 2, 2);
@@ -104,7 +121,8 @@ pub fn sawmill(t: Theme) -> Scene {
     s.log((4.0, 12.0, 1.5), 6.0, true);
     s.cube(Beam, [10.1, 10.1, 0.0], [10.9, 10.9, 4.2]);
     s.cyl(Dark, 1, (10.5, 4.0), 0.25, 10.5, 12.5).tone(0);
-    s.saw_blade(10.5, 12, 4.0, 3.9);
+    s.saw_blade_turned(10.5, 12, 4.0, 3.9, turn);
+    s.emit(Emit::Dust, [7.1, 12.5, 2.4]);
     s.plank_stack((12, 15, 0), (5, 2), 2);
     for (x, y) in [(9.0, 15.5), (10.3, 16.0), (8.4, 16.2)] {
         s.ellipsoid(LogEnd, [x, y, 0.0], [0.9, 0.7, 0.3]).tone(2);
@@ -356,6 +374,7 @@ pub fn bakery(t: Theme) -> Scene {
     s.cube(Dark, [15.5, 7.1, 1.0], [15.7, 8.9, 2.9]).tone(0);
     s.ellipsoid(Fire, [15.8, 8.0, 1.1], [0.45, 0.75, 0.55]).tone(2);
     s.ellipsoid(Fire, [16.0, 8.0, 1.0], [0.35, 0.6, 0.3]).tone(1);
+    s.emit(Emit::Glow, [16.0, 8.0, 1.1]);
     s.chimney(13, 8, 3, 8);
     s.crate_box((13, 13, 0), 2);
     for (x, y) in [(13.5, 13.5), (14.5, 14.3), (14.4, 13.4)] {
@@ -366,7 +385,17 @@ pub fn bakery(t: Theme) -> Scene {
     s
 }
 
+/// The pig farm with its pigs, as in the build menu.
 pub fn pig_farm(t: Theme) -> Scene {
+    let mut s = pig_farm_pens(t);
+    s.pig((11, 3));
+    s.pig((11, 12));
+    s.pig((3, 13));
+    s
+}
+
+/// The pig farm with empty pens: the game keeps live pigs in them.
+pub fn pig_farm_pens(t: Theme) -> Scene {
     let mut s = site(t, 18, 18, 14, 2);
     s.cottage((1, 1), (9, 9), 5, Wall::Timber, Shingle, true);
     s.door(Side::PosX, 8, 4, 1, 2, 4);
@@ -374,16 +403,23 @@ pub fn pig_farm(t: Theme) -> Scene {
     // Two muddy pens.
     s.ground_rect(Dirt, 0.5, (10.0, 1.0), (17.0, 17.0), true);
     s.ground_rect(Dirt, 0.5, (1.0, 10.0), (10.0, 17.0), true);
-    s.fence((10, 1), (17, 17), |x, y| x == 10 && (4..6).contains(&y));
+    s.fence((10, 1), (17, 17), |x, y| PIG_GATES(x, y) || x == 10 && (4..6).contains(&y));
     s.fence((1, 10), (11, 17), |x, y| x == 10 && y > 10 && y < 16);
     s.cube(Plank, [15.1, 6.0, 0.0], [15.9, 10.0, 0.7]).tone(0);
     s.carve([15.25, 6.15, 0.4], [15.75, 9.85, 1.0]);
     s.cube(Water, [15.2, 6.1, 0.0], [15.8, 9.9, 0.5]).tone(2);
-    s.pig((11, 3));
-    s.pig((11, 12));
-    s.pig((3, 13));
+    // The long pen by the road (pigs leave from it for the flag) and the one in front.
+    // Clear of the trough, which stands by the fence.
+    s.pen([11.0, 2.0], [15.0, 16.0], Some([16.5, 12.0]));
+    s.pen([2.0, 11.0], [10.0, 16.0], None);
     s
 }
+
+/// The gap in the pig farm's front fence that faces its flag (shared with the voxel model).
+pub const PIG_GATES: fn(i32, i32) -> bool = |x, y| x == 16 && (11..13).contains(&y);
+
+/// The gap in the donkey breeder's paddock fence that faces its flag.
+pub const DONKEY_GATES: fn(i32, i32) -> bool = |x, y| y == 16 && (9..11).contains(&x);
 
 pub fn slaughterhouse(t: Theme) -> Scene {
     let mut s = site(t, 18, 18, 16, 2);
@@ -423,6 +459,7 @@ pub fn brewery(t: Theme) -> Scene {
     s.rod(Copper, [14.0, 6.0, 6.2], [10.8, 6.0, 6.2], 0.25).tone(2);
     s.cube(Stone, [13.2, 7.8, 0.0], [14.8, 9.0, 1.0]);
     s.ellipsoid(Fire, [14.0, 9.0, 0.35], [0.45, 0.2, 0.35]).tone(2);
+    s.emit(Emit::Glow, [14.0, 9.0, 0.4]).emit(Emit::Steam, [14.0, 6.0, 6.4]);
     for (x, y, z) in [(13, 12, 0), (14, 12, 0), (15, 12, 0), (13, 13, 0), (14, 13, 0), (13, 12, 3), (14, 12, 3)] {
         s.barrel((x, y, z));
     }
@@ -431,20 +468,31 @@ pub fn brewery(t: Theme) -> Scene {
     s
 }
 
+/// The donkey breeder with its donkeys, as in the build menu.
 pub fn donkey_breeder(t: Theme) -> Scene {
+    let mut s = donkey_breeder_pens(t);
+    s.donkey((3, 12));
+    s.donkey((11, 6));
+    s
+}
+
+/// The donkey breeder with an empty paddock: the game keeps live donkeys in it.
+pub fn donkey_breeder_pens(t: Theme) -> Scene {
     let mut s = site(t, 18, 18, 16, 2);
     s.cottage((2, 2), (10, 9), 6, Wall::Timber, Shingle, true);
     s.cube(Stone, [1.9, 1.9, 1.0], [10.15, 9.15, 3.0]);
     s.door(Side::PosY, 8, 4, 1, 2, 4);
     s.window(Side::PosX, 9, 4, 4, 2, 2);
-    s.fence((1, 10), (17, 17), |x, y| y == 10 && ((4..6).contains(&x) || x >= 12));
+    s.fence((1, 10), (17, 17), |x, y| DONKEY_GATES(x, y) || y == 10 && ((4..6).contains(&x) || x >= 12));
     s.fence((11, 1), (17, 11), |x, y| y == 10 && x > 11 && x < 16);
     s.cube(Plank, [13.0, 3.0, 0.0], [16.0, 5.0, 0.8]).tone(1);
     s.carve([13.2, 3.2, 0.5], [15.8, 4.8, 1.0]);
     s.cube(Water, [13.1, 3.1, 0.0], [15.9, 4.9, 0.6]).tone(2);
     s.heap((14.5, 14.0), 2.2, 4, Thatch);
-    s.donkey((3, 12));
-    s.donkey((11, 6));
+    // The paddock (donkeys leave from it for the flag) and the pen with the trough behind.
+    // Clear of the hay, which the donkeys only reach with their heads.
+    s.pen([2.0, 11.0], [13.0, 16.0], Some([10.0, 16.5]));
+    s.pen([12.0, 2.0], [16.0, 10.0], None);
     s
 }
 
@@ -493,6 +541,8 @@ pub fn iron_smelter(t: Theme) -> Scene {
     s.cube(Fire, [6.0, 10.0, 0.0], [8.0, 10.4, 2.5]).tone(2);
     s.ellipsoid(Fire, [7.0, 10.9, 0.0], [0.95, 0.6, 0.45]).tone(1);
     s.cube(Beam, [5.0, 10.6, 2.6], [9.0, 11.9, 3.2]).tone(0);
+    s.emit(Emit::Soot, [7.0, 7.0, 11.2]).emit(Emit::Sparks, [7.0, 7.0, 11.2]).emit(Emit::Glow, [7.0, 7.0, 11.0]);
+    s.emit(Emit::Glow, [7.0, 10.8, 0.8]);
     s.cottage((12, 1), (17, 7), 3, Wall::Planks, Shingle, false);
     s.door(Side::PosY, 6, 13, 1, 2, 3);
     s.heap((14.5, 12.5), 2.8, 4, Dark);
@@ -512,6 +562,7 @@ pub fn toolmaker(t: Theme) -> Scene {
     }
     s.cube(Beam, [2.0, 11.0, 5.4], [13.0, 12.1, 6.0]).tone(0);
     s.wheel(5.0, 9, 3.0, 2.0, Stone);
+    s.emit(Emit::Sparks, [5.0, 10.6, 1.6]);
     s.cube(Beam, [4.7, 10.0, 1.0], [5.3, 10.6, 3.2]);
     s.cube(Plank, [8.0, 8.0, 2.0], [12.0, 10.0, 2.4]).tone(2);
     for (x, y) in [(8.4, 8.4), (11.6, 8.4), (8.4, 9.6), (11.6, 9.6)] {
@@ -524,6 +575,7 @@ pub fn toolmaker(t: Theme) -> Scene {
     s.rounded(Iron, [14.4, 6.15, 1.0], [16.6, 6.85, 1.75], 0.1).tone(1);
     s.frustum(Iron, (16.85, 6.5), 1.35, 1.75, 0.0, 0.0);
     s.rod(Iron, [16.5, 6.5, 1.55], [17.3, 6.5, 1.6], 0.14).tone(1);
+    s.emit(Emit::Sparks, [15.5, 6.5, 1.8]);
     s.crate_box((14, 9, 0), 2);
     s.path((8, 14), 3, false);
     s
@@ -853,6 +905,66 @@ mod tests {
                 assert_eq!(sc.margin, default.margin, "{n} ({t:?}) keeps the yard margin");
             }
         }
+    }
+
+    #[test]
+    fn emitters_sit_on_what_gives_off_their_smoke_or_fire() {
+        use crate::shape::{Emit, Field};
+        for t in Theme::ALL {
+            for (name, sc) in buildings(t) {
+                let f = Field::new(&sc);
+                for e in &sc.emitters {
+                    let [x, y, z] = e.at;
+                    assert!(x > 0.0 && y > 0.0 && x < sc.w as f32 && y < sc.d as f32 && z < sc.h as f32, "{name} ({t:?}): {e:?} outside the model");
+                    match e.kind {
+                        // Rising things leave from a solid top with open sky above.
+                        Emit::Smoke | Emit::Soot | Emit::Steam => {
+                            let under = [0.3, 0.6, 0.9, 1.2].iter().any(|dz| f.mat_at([x, y, z - dz]).is_some());
+                            assert!(under, "{name} ({t:?}): nothing under {e:?}");
+                            assert!(f.mat_at([x, y, z + 1.5]).is_none(), "{name} ({t:?}): {e:?} is covered");
+                        }
+                        // Fire, sparks and chips start at a surface.
+                        Emit::Glow | Emit::Sparks | Emit::Dust => {
+                            assert!(f.dist([x, y, z]).abs() < 1.0, "{name} ({t:?}): {e:?} floats ({})", f.dist([x, y, z]));
+                        }
+                    }
+                }
+            }
+            let has = |n: &str, k: Emit| buildings(t).into_iter().any(|(m, sc)| m == n && sc.emitters.iter().any(|e| e.kind == k));
+            for (n, k) in [("bakery", Emit::Smoke), ("bakery", Emit::Glow), ("iron_smelter", Emit::Soot), ("brewery", Emit::Steam), ("toolmaker", Emit::Sparks), ("sawmill", Emit::Dust)] {
+                assert!(has(n, k), "{t:?}: the {n} gives off no {k:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_saw_blade_turns_and_comes_round_after_a_quarter_turn() {
+        // Voxels (fine, as the game bakes the smooth styles) that differ between two models.
+        fn differ(a: &crate::Model, b: &crate::Model) -> usize {
+            let mut n = 0;
+            for z in 0..a.h {
+                for y in 0..a.d {
+                    for x in 0..a.w {
+                        n += (a.get(x, y, z) != b.get(x, y, z)) as usize;
+                    }
+                }
+            }
+            n
+        }
+        let fine = |sc: Scene| voxelize(&sc, 3);
+        for t in Theme::ALL {
+            let first = fine(sawmill_frame(t, 0));
+            assert_eq!(differ(&first, &fine(sawmill(t))), 0, "{t:?}: frame 0 is not the sawmill");
+            for f in 1..SAW_FRAMES {
+                assert!(differ(&first, &fine(sawmill_frame(t, f))) > 20, "{t:?}: frame {f} looks like frame 0");
+            }
+            // A whole cycle on, the blade looks as it started, so the frames loop without a jump.
+            let round = fine(sawmill_turned(t, SAW_CYCLE));
+            assert!(differ(&first, &round) < 8, "{t:?}: the blade doesn't repeat after {SAW_CYCLE} rad");
+        }
+        let (a, b) = (crate::catalog::sawmill(), crate::catalog::sawmill_frame(SAW_FRAMES / 2));
+        assert!(differ(&a, &b) > 0, "the voxel sawmill's blade doesn't turn");
+        assert_eq!(differ(&a, &crate::catalog::sawmill_frame(0)), 0);
     }
 
     #[test]

@@ -2,10 +2,13 @@
 //! All game rules live in the `sim` crate; this file only renders and handles input.
 
 mod art;
+mod fx;
 mod gfx;
+mod herds;
 mod hud;
 mod menu;
 mod preview;
+mod roads;
 mod saves;
 mod shaders;
 mod store;
@@ -124,8 +127,13 @@ struct Game {
     drag: Option<(Vec2, Vec2, bool)>,
     palette_open: bool,
     stock_open: bool,
-    /// Mill sails per building: (angle, angular speed), eased so they spin up and coast to a stop.
+    /// Mill sails and sawmill blades per building: (angle, angular speed), eased so they spin up
+    /// and coast to a stop.
     sails: Vec<(f32, f32)>,
+    /// Smoke, steam, sparks, dust and glow over working buildings.
+    fx: fx::Fx,
+    /// Pigs and donkeys in their pens.
+    herds: herds::Herds,
     /// The player asked for the game menu (Esc with nothing to cancel, or the Menu button).
     menu_requested: bool,
 }
@@ -450,6 +458,8 @@ impl Game {
             palette_open: false,
             stock_open: false,
             sails: Vec::new(),
+            fx: fx::Fx::default(),
+            herds: herds::Herds::default(),
             menu_requested: false,
         };
         game.fresh_start();
@@ -484,6 +494,8 @@ impl Game {
         self.palette_open = false;
         self.stock_open = false;
         self.sails.clear();
+        self.fx.clear();
+        self.herds.clear();
         self.menu_requested = false;
     }
 
@@ -551,16 +563,57 @@ impl Game {
             }
         }
 
-        // Mill sails spin up while the miller works and coast to a stop when idle.
+        // Mill sails spin up while the miller works and coast to a stop when idle. So does the
+        // sawmill's blade, in real time: at x16 its few frames would strobe.
+        let real_dt = if self.paused { 0.0 } else { get_frame_time().min(0.1) };
         let dt = if self.paused { 0.0 } else { dt as f32 * self.speed as f32 };
         self.sails.resize(self.world.buildings.len(), (0.9, 0.0));
         for (b, (angle, speed)) in self.world.buildings.iter().zip(&mut self.sails) {
-            if b.kind == BuildingKind::Mill {
-                let target = if b.work_timer > 0 { 1.4 } else { 0.0 };
-                *speed += (target - *speed) * (dt * 0.8).min(1.0);
-                *angle += *speed * dt;
-            }
+            let (full, dt, ease) = match b.kind {
+                BuildingKind::Mill => (1.4, dt, 0.8),
+                BuildingKind::Sawmill => (3.6, real_dt, 1.2),
+                _ => continue,
+            };
+            let target = if b.work_timer > 0 { full } else { 0.0 };
+            *speed += (target - *speed) * (dt * ease).min(1.0);
+            *angle += *speed * dt;
         }
+
+        // Smoke, sparks and the rest follow work like the sails, in real time (x16 would turn
+        // smoke into a jet), standing still while paused.
+        let emitters: Vec<Vec<(vox::shape::Emit, Vec2)>> = self.world.buildings.iter().map(|b| self.art.get(b.kind).emitters().collect()).collect();
+        let world = &self.world;
+        self.fx.update(world.buildings.len(), real_dt, |b| {
+            let bl = &world.buildings[b];
+            if !matches!(bl.state, BuildState::Active) || emitters[b].is_empty() {
+                return None;
+            }
+            // The headquarters' hearth is always lit; trades smoke while they work.
+            let target = if bl.kind == BuildingKind::Headquarters || bl.work_timer > 0 { 1.0 } else { 0.0 };
+            Some(fx::Source { target, emitters: &emitters[b] })
+        });
+
+        // Pigs and donkeys follow breeding: a pair, the young one, the grown ones waiting.
+        let (art, node_pos) = (&self.art, &self.node_pos);
+        let modelled = art.models().is_some();
+        self.herds.update(world.buildings.len(), real_dt, |b| {
+            let bl = &world.buildings[b];
+            let donkey = match bl.kind {
+                BuildingKind::PigFarm => false,
+                BuildingKind::DonkeyBreeder => true,
+                _ => return None,
+            };
+            if !modelled || !matches!(bl.state, BuildState::Active) {
+                return None;
+            }
+            let sprite = art.get(bl.kind);
+            let flag = node_pos[world.flags[bl.flag as usize].node as usize] - node_pos[bl.node as usize];
+            let progress = (bl.work_timer > 0).then(|| match bl.spec().job {
+                Job::Produce { ticks, .. } => 1.0 - bl.work_timer as f32 / ticks.max(1) as f32,
+                _ => 0.5,
+            });
+            Some(herds::Source { donkey, pens: sprite.pens(), flag: sprite.ground_coords(flag)?, staffed: bl.staffed, progress, waiting: bl.output.len() })
+        });
 
         let view = &self.view;
         self.gfx.update(&self.node_pos, |p| view.to_screen(p));
@@ -835,22 +888,27 @@ impl Game {
             }
         }
 
-        // Roads: a soft worn verge, the packed dirt, and a lighter wheel-worn centre
-        let verge = Color::from_rgba(70, 58, 36, 150);
-        let dirt = Color::from_rgba(186, 156, 106, 255);
-        let worn = Color::from_rgba(212, 186, 138, 255);
-        let road = |pts: &[Vec2], k: f32| {
-            draw_polyline(pts, 7.0 * z * k, verge);
-            draw_polyline(pts, 4.2 * z * k, dirt);
-            draw_polyline(pts, 1.6 * z * k, worn);
-        };
+        // Roads of packed earth (see `roads`): footpaths from the buildings first, so the roads
+        // run over their ends; busy roads (with a donkey) gravelled.
+        let mut strips = Vec::new();
+        for b in &self.world.buildings {
+            let (a, f) = (b.node, self.world.flags[b.flag as usize].node);
+            let pts = [self.sp(a), self.sp(f)];
+            if on_screen(pts[0], 60.0 * z) || on_screen(pts[1], 60.0 * z) {
+                strips.push(roads::Strip::new(&pts, z, roads::Kind::Path, a.wrapping_mul(7919) ^ f));
+            }
+        }
         for r in &self.world.roads {
             let pts: Vec<Vec2> = r.path.iter().map(|&n| self.sp(n)).collect();
-            road(&pts, 1.0);
+            if !pts.iter().any(|&p| on_screen(p, 60.0 * z)) {
+                continue;
+            }
+            let kind = if r.donkey.is_some() { roads::Kind::Busy } else { roads::Kind::Road };
+            let (a, b) = (r.path[0], *r.path.last().unwrap());
+            strips.push(roads::Strip::new(&pts, z, kind, a.wrapping_mul(7919) ^ b.wrapping_mul(31)));
         }
-        for b in &self.world.buildings {
-            road(&[self.sp(b.node), self.sp(self.world.flags[b.flag as usize].node)], 0.75);
-        }
+        let flag_spots: Vec<Vec2> = self.world.flags.iter().map(|f| self.sp(f.node)).filter(|&p| on_screen(p, 20.0 * z)).collect();
+        roads::draw(&strips, &flag_spots, z, self.art.theme());
 
         // Road preview
         if let (Tool::Road, Some(start), Some(h)) = (self.tool, self.road_start, self.hover) {
@@ -1102,6 +1160,7 @@ impl Game {
                 if let Some((sails, at)) = self.vox_sails(b as usize, z) {
                     sails.draw_shadow(at, 1.0);
                 }
+                self.draw_herd(b as usize, z, true);
             }
             Sprite::Field(n, age) => {
                 let p = self.sp(n);
@@ -1321,6 +1380,24 @@ impl Game {
         }
     }
 
+    /// The animals in building `b`'s pens, or their `shadow`s.
+    fn draw_herd(&self, b: usize, z: f32, shadow: bool) {
+        let Some(models) = self.art.models() else { return };
+        let bl = &self.world.buildings[b];
+        let sprite = self.art.get(bl.kind);
+        let node = self.sp(bl.node);
+        for v in self.herds.views(b) {
+            let (Some(at), Some(ahead)) = (sprite.ground_point(v.pos), sprite.ground_point(v.pos + v.heading)) else { continue };
+            let s = models.pen_animal(v.donkey, v.young, ahead - at, v.moving, v.phase);
+            let place = s.place(node + at * z, z);
+            if shadow {
+                s.draw_shadow(place, 1.0);
+            } else {
+                s.draw(place, WHITE);
+            }
+        }
+    }
+
     /// Turning sails for a mill, placed on its sprite.
     fn sails_of(&self, b: usize, at: art::Placement) -> Option<art::Sails> {
         let bl = &self.world.buildings[b];
@@ -1337,13 +1414,21 @@ impl Game {
         let at = sprite.place(self.sp(bl.node), z);
         match bl.state {
             BuildState::Active => {
-                sprite.draw(at, WHITE);
+                // A modelled sawmill is drawn whole with its blade turned to its angle.
+                let angle = self.sails.get(b).map_or(0.0, |s| s.0);
+                match self.art.models().filter(|_| bl.kind == BuildingKind::Sawmill) {
+                    Some(m) => m.saw(angle).draw(at, WHITE),
+                    None => sprite.draw(at, WHITE),
+                }
                 if let Some(sails) = self.sails_of(b, at) {
                     sails.draw();
                 }
                 if let Some((sails, at)) = self.vox_sails(b, z) {
                     sails.draw(at, WHITE);
                 }
+                self.draw_herd(b, z, false);
+                let emitters: Vec<_> = sprite.emitters().collect();
+                self.fx.draw(b, self.sp(bl.node), z, &emitters);
             }
             BuildState::Construction { delivered, .. } => {
                 // A faint ghost of the finished building, the work done so far (the modelled stage

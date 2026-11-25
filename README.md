@@ -149,7 +149,8 @@ crates/vox    scripted 3D art, zero dependencies
   kit.rs        parts: walls, half-timbering, gable/cone roofs, towers, doors, windows, logs, saw blade...
   catalog.rs    the voxel models, each a few lines of kit calls
   bake.rs       CPU ray caster to isometric sprites: face light, corner AO, self-shadow, outlines
-  shape.rs      models as shapes (signed distance fields): smooth renderer, voxelizer at any density
+  shape.rs      models as shapes (signed distance fields): smooth renderer, voxelizer at any density;
+                emitters (where a building smokes, steams, sparks or glows while it works)
   parts.rs      the kit again as shapes: round logs, recessed windows, proud beams, sloped roofs
   models.rs     every catalog model as shapes, same layout and units; workers' work poses
   nature.rs     stones, rubble, deer, pack donkeys, decoration (bushes, flowers, reeds, outcrops)
@@ -158,7 +159,12 @@ crates/vox    scripted 3D art, zero dependencies
 crates/game   macroquad renderer + input; turns clicks into sim::Command
   main.rs       input, map drawing, procedural sprites (trees, people, deer, donkeys, fields, wares)
   hud.rs        top bar, build menu, stock panel, inspector text
-  art.rs        painted building sprites: placement, sheared shadows, construction reveal, mill sails
+  art.rs        painted building sprites: placement, sheared shadows, construction reveal, mill sails,
+                emitter points
+  fx.rs         working buildings: chimney smoke, furnace soot, steam, sparks, sawdust, fire glow
+                (the sawmill's spinning blade is baked frames, `voxart.rs`)
+  herds.rs      pigs and donkeys in their pens, following breeding and the animals waiting to leave
+  roads.rs      roads as packed earth: rounded corners, verge, ruts, pebbles, tufts; gravel when busy
   voxart.rs     art styles; bakes a style's models on first use, person facing/walk frame, sheets
   gfx.rs        terrain mesh, render targets, shadow layer, bloom + colour grading
   shaders.rs    GLSL: procedural terrain/water, shadow blur, bloom, final grade

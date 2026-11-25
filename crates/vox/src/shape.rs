@@ -291,11 +291,61 @@ pub struct Scene {
     /// The building tradition the parts are drawn in; it also swaps some materials (see
     /// [`Theme::swap`]) as shapes are added.
     pub theme: Theme,
+    /// Where the model gives off smoke, steam, sparks or glow while it works (see [`Scene::emit`]).
+    pub emitters: Vec<Emitter>,
+    /// Fenced ground where the game keeps live animals (see [`Scene::pen`]).
+    pub pens: Vec<Pen>,
+}
+
+/// A fenced pen the game keeps animals in (a pig farm's pigs, a breeder's donkeys), in scene
+/// coordinates like [`Emitter::at`]. Not baked: the game draws the animals walking about.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Pen {
+    /// The open ground inside the fence (x, y).
+    pub lo: [f32; 2],
+    pub hi: [f32; 2],
+    /// A gap in the fence where animals leave for the flag, if they leave from this pen.
+    pub gate: Option<[f32; 2]>,
+}
+
+/// What a building gives off while it works. Not baked: the game draws these over the sprite.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Emit {
+    /// Grey wood smoke rising from a chimney or flue.
+    Smoke,
+    /// Thick dark smoke (a furnace).
+    Soot,
+    /// White steam that thins out quickly (a brewing kettle).
+    Steam,
+    /// Short-lived bright sparks thrown up and falling (a forge, a grindstone, a furnace top).
+    Sparks,
+    /// A flickering glow over a fire.
+    Glow,
+    /// Pale dust or chips puffing low (a saw).
+    Dust,
+}
+
+/// One place a model emits from, in scene coordinates (the yard margin included).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Emitter {
+    pub kind: Emit,
+    pub at: V3,
 }
 
 impl Scene {
     pub fn new(w: i32, d: i32, h: i32, margin: i32) -> Scene {
-        Scene { w: w + 2 * margin, d: d + 2 * margin, h, margin: margin as f32, prims: Vec::new(), ground: Vec::new(), yard: None, theme: Theme::Default }
+        Scene {
+            w: w + 2 * margin,
+            d: d + 2 * margin,
+            h,
+            margin: margin as f32,
+            prims: Vec::new(),
+            ground: Vec::new(),
+            yard: None,
+            theme: Theme::Default,
+            emitters: Vec::new(),
+            pens: Vec::new(),
+        }
     }
 
     /// The scene drawn in `theme`.
@@ -307,6 +357,22 @@ impl Scene {
     /// Fills the footprint with a yard (under any other ground patches).
     pub fn with_yard(mut self) -> Scene {
         self.yard = Some(self.w.min(self.d) as f32 * 0.3);
+        self
+    }
+
+    /// Marks `at` (builder coordinates) as giving off `kind` while the building works.
+    pub fn emit(&mut self, kind: Emit, at: V3) -> &mut Scene {
+        let at = self.o(at);
+        self.emitters.push(Emitter { kind, at });
+        self
+    }
+
+    /// A pen for live animals: open ground from `lo` to `hi` inside a fence, and the `gate` they
+    /// leave by, if any.
+    pub fn pen(&mut self, lo: [f32; 2], hi: [f32; 2], gate: Option<[f32; 2]>) -> &mut Scene {
+        let m = self.margin;
+        let at = |p: [f32; 2]| [p[0] + m, p[1] + m];
+        self.pens.push(Pen { lo: at(lo), hi: at(hi), gate: gate.map(at) });
         self
     }
 
@@ -455,11 +521,22 @@ impl Scene {
             ground: self.ground.clone(),
             yard: self.yard,
             theme: self.theme,
+            emitters: self.emitters.clone(),
+            pens: self.pens.clone(),
         };
         for _ in 0..quarters % 4 {
             let d = s.d as f32;
             s.prims = s.prims.iter().map(|p| Prim { sdf: p.sdf.turned(d), ..*p }).collect();
             s.ground = s.ground.iter().map(|g| Ground { patch: g.patch.turned(d), ..*g }).collect();
+            for e in &mut s.emitters {
+                let (x, y) = turn_xy(d, (e.at[0], e.at[1]));
+                e.at = [x, y, e.at[2]];
+            }
+            for p in &mut s.pens {
+                let (a, b) = (turn_xy(d, (p.lo[0], p.lo[1])), turn_xy(d, (p.hi[0], p.hi[1])));
+                (p.lo, p.hi) = ([a.0.min(b.0), a.1.min(b.1)], [a.0.max(b.0), a.1.max(b.1)]);
+                p.gate = p.gate.map(|g| turn_xy(d, (g[0], g[1]))).map(|(x, y)| [x, y]);
+            }
             (s.w, s.d) = (s.d, s.w);
         }
         s

@@ -78,6 +78,15 @@ fn with_yard(m: Model, margin: i32, seed: u32, path: impl FnOnce(&mut Model)) ->
 }
 
 pub fn sawmill() -> Model {
+    sawmill_turned(0.0)
+}
+
+/// The sawmill with its blade at frame `f` of [`crate::models::SAW_FRAMES`].
+pub fn sawmill_frame(f: usize) -> Model {
+    sawmill_turned(f as f32 / crate::models::SAW_FRAMES as f32 * crate::models::SAW_CYCLE)
+}
+
+fn sawmill_turned(turn: f32) -> Model {
     let mut m = Model::new(18, 18, 18);
     // The workshop at the back, gable towards the left.
     let (a, b) = ((1, 1), (9, 8));
@@ -102,7 +111,7 @@ pub fn sawmill() -> Model {
     for y in 10..12 {
         m.set(10, y, 3, Dark.idx(0));
     }
-    saw_blade(&mut m, 10.5, 12, 4.0, 3.9);
+    saw_blade_turned(&mut m, 10.5, 12, 4.0, 3.9, turn);
     // Fresh planks and sawdust at the front.
     plank_stack(&mut m, (12, 15, 0), (5, 2), 2);
     for (x, y) in [(9, 15), (10, 15), (9, 16), (8, 15)] {
@@ -362,7 +371,17 @@ pub fn bakery() -> Model {
     with_yard(m, 2, 12, |m| trodden_path(m, (6, 15), 2, false))
 }
 
+/// The pig farm with its pigs, as in the build menu.
 pub fn pig_farm() -> Model {
+    pig_farm_with(true)
+}
+
+/// The pig farm with empty pens, as [`crate::models::pig_farm_pens`].
+pub fn pig_farm_pens() -> Model {
+    pig_farm_with(false)
+}
+
+fn pig_farm_with(pigs: bool) -> Model {
     let mut m = Model::new(18, 18, 14);
     cottage(&mut m, (1, 1), (9, 9), 5, Wall::Timber, Shingle, true);
     door(&mut m, Side::PosX, 8, 4, 1, 2, 4);
@@ -375,14 +394,16 @@ pub fn pig_farm() -> Model {
             }
         }
     }
-    fence(&mut m, (10, 1), (17, 17), |x, y| x == 10 && (4..6).contains(&y));
+    fence(&mut m, (10, 1), (17, 17), |x, y| crate::models::PIG_GATES(x, y) || x == 10 && (4..6).contains(&y));
     fence(&mut m, (1, 10), (11, 17), |x, y| x == 10 && y > 10 && y < 16);
     for y in 6..10 {
         put(&mut m, 15, y, 0, Plank, Pat::Flat(0));
     }
-    pig(&mut m, (11, 3));
-    pig(&mut m, (11, 12));
-    pig(&mut m, (3, 13));
+    if pigs {
+        pig(&mut m, (11, 3));
+        pig(&mut m, (11, 12));
+        pig(&mut m, (3, 13));
+    }
     with_yard(m, 2, 13, |_| {})
 }
 
@@ -453,20 +474,32 @@ fn donkey(m: &mut Model, (x, y): (i32, i32)) {
     m.set(x - 1, y, 2, Dark.idx(1));
 }
 
+/// The donkey breeder with its donkeys, as in the build menu.
 pub fn donkey_breeder() -> Model {
+    donkey_breeder_with(true)
+}
+
+/// The donkey breeder with an empty paddock, as [`crate::models::donkey_breeder_pens`].
+pub fn donkey_breeder_pens() -> Model {
+    donkey_breeder_with(false)
+}
+
+fn donkey_breeder_with(donkeys: bool) -> Model {
     let mut m = Model::new(18, 18, 16);
     cottage(&mut m, (2, 2), (10, 9), 6, Wall::Timber, Shingle, true);
     walls(&mut m, (2, 2), (10, 9), 1, 3, Stone, Pat::Masonry);
     door(&mut m, Side::PosY, 8, 4, 1, 2, 4);
     window(&mut m, Side::PosX, 9, 4, 4, 2, 2);
-    fence(&mut m, (1, 10), (17, 17), |x, y| y == 10 && ((4..6).contains(&x) || x >= 12));
+    fence(&mut m, (1, 10), (17, 17), |x, y| crate::models::DONKEY_GATES(x, y) || y == 10 && ((4..6).contains(&x) || x >= 12));
     fence(&mut m, (11, 1), (17, 11), |x, y| y == 10 && x > 11 && x < 16);
     fill(&mut m, (13, 3, 0), (16, 5, 1), Plank, Pat::Flat(1));
     m.set(14, 3, 0, Water.idx(2));
     m.set(14, 4, 0, Water.idx(1));
     heap(&mut m, (14.5, 14.0), 2.2, 4, Thatch);
-    donkey(&mut m, (3, 12));
-    donkey(&mut m, (11, 6));
+    if donkeys {
+        donkey(&mut m, (3, 12));
+        donkey(&mut m, (11, 6));
+    }
     with_yard(m, 2, 16, |_| {})
 }
 
@@ -796,8 +829,36 @@ pub fn deer(frame: usize, stag: bool) -> Model {
 /// A pack donkey facing +x on an 8 × 8 footprint in walk frame `frame` (0..4), as
 /// [`crate::nature::pack_donkey`]: grey, pale muzzle, long ears, a red blanket and a pack frame.
 pub fn pack_donkey(frame: usize) -> Model {
+    let mut m = pen_donkey(frame, false);
+    // Blanket over the back, hanging down the sides, and the pack frame on it.
+    for x in 3..5 {
+        for y in 2..6 {
+            let side = y == 2 || y == 5;
+            m.set(x, y, if side { 3 } else { 4 }, Banner.idx((x + y) as usize % 2));
+        }
+        m.set(x, 3, 5, Beam.idx(1));
+        m.set(x, 4, 5, Beam.idx(2));
+    }
+    m
+}
+
+/// A donkey without a pack, as [`crate::nature::donkey`]; a `young` one (a foal) smaller.
+pub fn pen_donkey(frame: usize, young: bool) -> Model {
     let mut m = Model::new(8, 8, 9);
     let st = animal_stride(frame);
+    if young {
+        for (x, y, off) in [(3, 3, st), (3, 4, -st), (4, 3, -st), (4, 4, st)] {
+            animal_leg(&mut m, Hide, (x, y), 2, off);
+        }
+        fill(&mut m, (3, 3, 2), (5, 5, 3), Hide, Pat::Noise);
+        for y in 3..5 {
+            m.set(2, y, 2, Dark.idx(1)); // tail
+            m.set(5, y, 3, Hide.idx(1)); // neck
+            m.set(6, y, 3, Plaster.idx(0)); // muzzle
+            m.set(5, y, 4, Dark.idx(1)); // ears
+        }
+        return m;
+    }
     for (x, y, off) in [(2, 3, st), (2, 4, -st), (5, 3, -st), (5, 4, st)] {
         animal_leg(&mut m, Hide, (x, y), 2, off);
     }
@@ -812,14 +873,26 @@ pub fn pack_donkey(frame: usize) -> Model {
         m.set(6, y, 7, Dark.idx(1));
         m.set(5, y, 5, Dark.idx(1)); // mane
     }
-    // Blanket over the back, hanging down the sides, and the pack frame on it.
-    for x in 3..5 {
-        for y in 2..6 {
-            let side = y == 2 || y == 5;
-            m.set(x, y, if side { 3 } else { 4 }, Banner.idx((x + y) as usize % 2));
-        }
-        m.set(x, 3, 5, Beam.idx(1));
-        m.set(x, 4, 5, Beam.idx(2));
+    m
+}
+
+/// A pig, as [`crate::nature::pig`]; a `young` one (a piglet) smaller.
+pub fn pen_pig(frame: usize, young: bool) -> Model {
+    let mut m = Model::new(8, 8, 4);
+    let st = animal_stride(frame);
+    let (x0, x1, len) = if young { (3, 4, 2) } else { (2, 5, 4) };
+    for (x, y, off) in [(x0, 3, st), (x0, 4, -st), (x1, 3, -st), (x1, 4, st)] {
+        m.set(x + off, y, 0, Dark.idx(1));
+    }
+    let top = if young { 2 } else { 3 };
+    fill(&mut m, (x0, 3, 1), (x0 + len, 5, top), Mat::Pig, Pat::Noise);
+    for y in 3..5 {
+        m.set(x0 + len, y, top - 1, Mat::Pig.idx(1)); // head
+        m.set(x0 - 1, y, top - 1, Mat::Pig.idx(1)); // tail end
+    }
+    if !young {
+        m.set(x0 + len, 3, 1, Mat::Pig.idx(0)); // snout
+        m.set(x0 + len, 4, 1, Mat::Pig.idx(0));
     }
     m
 }

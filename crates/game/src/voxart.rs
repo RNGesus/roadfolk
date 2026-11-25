@@ -7,7 +7,7 @@ use macroquad::prelude::*;
 use sim::{BuildingKind, NodeId};
 use vox::bake::{bake_tinted, bake_with, BakeOpts, Baked};
 use vox::shape::{self, Scene};
-use vox::models::{Pose, POSE_FRAMES};
+use vox::models::{Pose, POSE_FRAMES, SAW_CYCLE, SAW_FRAMES};
 use vox::nature::{self, Decor, DECOR_SEEDS, GRAZE, RUBBLE_SEEDS, STONE_SIZES, WALK_FRAMES};
 use vox::props::{self, FIELD_STAGES, FLAG_FRAMES, SAIL_FRAMES, WARES, WARE_DETAIL};
 use vox::{build, catalog, models, Mat, Model, Theme};
@@ -127,10 +127,11 @@ fn source(kind: BuildingKind) -> Source {
         Farm => both!(farm),
         Mill => both!(mill),
         Bakery => both!(bakery),
-        PigFarm => both!(pig_farm),
+        // Live animals walk in the pens (see `herds`); the menu icons show the full ones.
+        PigFarm => Source { voxel: catalog::pig_farm_pens, shape: models::pig_farm_pens },
         Slaughterhouse => both!(slaughterhouse),
         Brewery => both!(brewery),
-        DonkeyBreeder => both!(donkey_breeder),
+        DonkeyBreeder => Source { voxel: catalog::donkey_breeder_pens, shape: models::donkey_breeder_pens },
         CoalMine => both!(coal_mine),
         IronMine => both!(iron_mine),
         GoldMine => both!(gold_mine),
@@ -265,6 +266,11 @@ pub struct ModelArt {
     sails: Vec<Sprite>,
     /// Blades of the sails (the turn the frames cover is one blade's).
     blades: usize,
+    /// [`SAW_FRAMES`] frames of the whole sawmill with its blade turned by a quarter turn (the
+    /// bench and log stand in front of the blade, so it can't be laid over like the sails).
+    saw: Vec<Sprite>,
+    /// `[donkey * 2 + young][facing][frame]`: pigs and donkeys walking in their pens.
+    herd: Vec<Vec<Vec<Sprite>>>,
     /// `[pose][facing][frame]`: workers at work, and their shirts.
     workers: Vec<Vec<Vec<(Sprite, Sprite)>>>,
     /// `[kind][seed]`: decoration on open land, by [`Decor::ALL`] index.
@@ -392,6 +398,28 @@ fn bake_all(style: Style, theme: Theme) -> Vec<Bake> {
             jobs.push(Box::new(move || bake_scene(style, move || nature::decor(theme, kind, seed))));
         }
     }
+    // The sawmill's blade turning (frame 0 is the sawmill itself, baked above).
+    for f in 1..SAW_FRAMES {
+        let voxel = move || if theme == Theme::Default { catalog::sawmill_frame(f) } else { shape::voxelize(&models::sawmill_frame(theme, f), 1) };
+        jobs.push(Box::new(move || bake(style, voxel, move || models::sawmill_frame(theme, f), None)));
+    }
+    // The pig farm and donkey breeder with their animals, for the menu icons.
+    jobs.push(Box::new(move || bake(style, Source { voxel: catalog::pig_farm, shape: models::pig_farm }.voxel_in(theme), move || models::pig_farm(theme), None)));
+    jobs.push(Box::new(move || bake(style, Source { voxel: catalog::donkey_breeder, shape: models::donkey_breeder }.voxel_in(theme), move || models::donkey_breeder(theme), None)));
+    // Pigs and donkeys in their pens, grown and young.
+    for donkey in [false, true] {
+        for young in [false, true] {
+            for f in 0..FACINGS as u32 {
+                for i in 0..WALK_FRAMES {
+                    jobs.push(Box::new(move || {
+                        let voxel = move || if donkey { catalog::pen_donkey(i, young) } else { catalog::pen_pig(i, young) }.rotated(f);
+                        let scene = move || if donkey { nature::donkey(i, young) } else { nature::pig(i, young) }.turned(f);
+                        bake(style, voxel, scene, None)
+                    }));
+                }
+            }
+        }
+    }
     parallel(jobs)
 }
 
@@ -406,7 +434,13 @@ impl ModelArt {
             if let Some(g) = &b.b.ground {
                 yards.push((k, b.layer(g)));
             }
-            buildings.push((k, b.sprite()));
+            // Smoke, steam, sparks and glow come from where the shape model marks them.
+            let sc = source(k).shape_in(theme)();
+            let probe = Model::new(sc.w, sc.d, sc.h);
+            let emitters = sc.emitters.iter().map(|e| (e.kind, vox::bake::project(&probe, e.at)));
+            let size = (b.b.width as f32, b.b.height as f32);
+            let ground = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]].map(|p| vox::bake::project(&probe, p));
+            buildings.push((k, b.sprite().with_emitters(size, emitters).with_ground(size, ground, sc.pens.clone())));
         }
         let leafy = it.by_ref().take(LEAFY as usize).map(Bake::sprite).collect();
         let pines = it.by_ref().take(PINES as usize).map(Bake::sprite).collect();
@@ -431,6 +465,15 @@ impl ModelArt {
         let sails: Vec<Sprite> = it.by_ref().take(SAIL_FRAMES).map(Bake::sprite).collect();
         let workers = Pose::ALL.iter().map(|_| (0..FACINGS).map(|_| it.by_ref().take(POSE_FRAMES).map(with_tint).collect()).collect()).collect();
         let decor = Decor::ALL.iter().map(|_| it.by_ref().take(DECOR_SEEDS as usize).map(Bake::sprite).collect()).collect();
+        let sawmill = buildings.iter().find(|(k, _)| *k == BuildingKind::Sawmill).map(|(_, s)| s.clone()).expect("a sawmill");
+        let saw = std::iter::once(sawmill).chain(it.by_ref().take(SAW_FRAMES - 1).map(Bake::sprite)).collect();
+        for kind in [BuildingKind::PigFarm, BuildingKind::DonkeyBreeder] {
+            let full = it.next().expect("baked").sprite();
+            if let Some((_, s)) = buildings.iter_mut().find(|(k, _)| *k == kind) {
+                *s = s.clone().with_overlay(full);
+            }
+        }
+        let herd = (0..4).map(|_| (0..FACINGS).map(|_| it.by_ref().take(WALK_FRAMES).map(Bake::sprite).collect()).collect()).collect();
         // The mill's icon shows its sails.
         if let Some((_, mill)) = buildings.iter_mut().find(|(k, _)| *k == BuildingKind::Mill) {
             *mill = mill.clone().with_overlay(sails[0].clone());
@@ -454,6 +497,8 @@ impl ModelArt {
             fields,
             sails,
             blades,
+            saw,
+            herd,
             workers,
             decor,
             stages: RefCell::default(),
@@ -522,6 +567,18 @@ impl ModelArt {
     pub fn field(&self, growth: f32) -> &(Sprite, Sprite) {
         let k = if growth >= 1.0 { FIELD_STAGES - 1 } else { ((growth.max(0.0) * (FIELD_STAGES - 1) as f32) as usize).min(FIELD_STAGES - 2) };
         &self.fields[k]
+    }
+
+    /// A pig or `donkey` in a pen (`young`: a piglet or foal), heading `dir` on screen.
+    pub fn pen_animal(&self, donkey: bool, young: bool, dir: Vec2, moving: bool, phase: f32) -> &Sprite {
+        &self.herd[donkey as usize * 2 + young as usize][facing(dir)][walk_frame(moving, phase)]
+    }
+
+    /// The whole sawmill with its blade turned to `angle` (radians), drawn in place of the sawmill.
+    /// Emitters stay on the sawmill's own sprite.
+    pub fn saw(&self, angle: f32) -> &Sprite {
+        let f = (angle.rem_euclid(SAW_CYCLE) / SAW_CYCLE * SAW_FRAMES as f32) as usize;
+        &self.saw[f.min(SAW_FRAMES - 1)]
     }
 
     /// The mill's sails turned to `angle` (radians), laid over the mill like its yard.

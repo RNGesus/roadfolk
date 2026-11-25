@@ -5,7 +5,7 @@
 
 use crate::hash;
 use crate::kit::{Side, Wall};
-use crate::shape::{Scene, V3};
+use crate::shape::{Emit, Scene, V3};
 use crate::Mat::{self, *};
 use crate::Theme;
 
@@ -281,8 +281,9 @@ impl Scene {
         self.cube(Plank, lo, hi).tone(3)
     }
 
-    /// A stone chimney with a capstone and a dark mouth.
+    /// A stone chimney with a capstone and a dark mouth, smoking while the building works.
     pub fn chimney(&mut self, x: i32, y: i32, z0: i32, z1: i32) -> &mut Scene {
+        self.emit(Emit::Smoke, [x as f32 + 0.5, y as f32 + 0.5, z1 as f32 + if self.theme == Theme::Asian { 0.6 } else { 0.0 }]);
         match self.theme {
             Theme::Desert => return self.desert_flue(x, y, z0, z1),
             Theme::Asian => return self.asian_flue(x, y, z0, z1),
@@ -329,16 +330,28 @@ impl Scene {
         self
     }
 
-    /// A big circular saw blade upright in the x–z plane at `y`, teeth round the rim.
+    /// A big circular saw blade upright in the x–z plane at `y`, teeth round the rim, four slots.
     pub fn saw_blade(&mut self, cx: f32, y: i32, cz: f32, r: f32) -> &mut Scene {
+        self.saw_blade_turned(cx, y, cz, r, 0.0)
+    }
+
+    /// [`Scene::saw_blade`] turned by `turn` radians (the frames of a spinning saw).
+    pub fn saw_blade_turned(&mut self, cx: f32, y: i32, cz: f32, r: f32, turn: f32) -> &mut Scene {
+        use std::f32::consts::TAU;
         let yc = y as f32 + 0.5;
         for k in 0..16 {
-            let a = k as f32 / 16.0 * std::f32::consts::TAU;
+            let a = k as f32 / 16.0 * TAU + turn;
             self.ellipsoid(Iron, [cx + a.cos() * (r + 0.2), yc, cz + a.sin() * (r + 0.2)], [0.38, 0.12, 0.38]).tone(3);
         }
         self.cyl(Iron, 1, (cx, cz), r, yc - 0.12, yc + 0.12).tone(2);
         self.cyl(Iron, 1, (cx, cz), r - 0.9, yc - 0.13, yc + 0.13).tone(3);
         self.cyl(Iron, 1, (cx, cz), r - 1.1, yc - 0.14, yc + 0.14).tone(2);
+        // Expansion slots: four short dark cuts in from the rim, so the turning shows.
+        for k in 0..4 {
+            let a = k as f32 / 4.0 * TAU + turn;
+            let at = |d: f32| [cx + a.cos() * d, yc, cz + a.sin() * d];
+            self.bar(Dark, at(r - 2.4), at(r - 0.5), 0.34, 0.32).tone(0);
+        }
         self.cyl(Dark, 1, (cx, cz), 0.7, yc - 0.35, yc + 0.35).tone(0)
     }
 

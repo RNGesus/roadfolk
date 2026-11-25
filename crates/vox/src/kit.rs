@@ -346,17 +346,25 @@ pub fn plank_stack(m: &mut Model, (x, y, z): (i32, i32, i32), (w, d): (i32, i32)
 }
 
 /// A big circular saw blade standing upright in the x–z plane at `y`, centred on (`cx`, `cz`),
-/// with teeth around the rim and a dark hub.
+/// with teeth around the rim, four slots and a dark hub.
 pub fn saw_blade(m: &mut Model, cx: f32, y: i32, cz: f32, r: f32) {
+    saw_blade_turned(m, cx, y, cz, r, 0.0);
+}
+
+/// [`saw_blade`] turned by `turn` radians (the frames of a spinning saw).
+pub fn saw_blade_turned(m: &mut Model, cx: f32, y: i32, cz: f32, r: f32, turn: f32) {
     let (lo, hi) = ((cx - r - 1.0).floor() as i32, (cx + r + 1.0).ceil() as i32);
     let (zlo, zhi) = ((cz - r - 1.0).floor() as i32, (cz + r + 1.0).ceil() as i32);
     for z in zlo..zhi {
         for x in lo..hi {
             let (dx, dz) = (x as f32 + 0.5 - cx, z as f32 + 0.5 - cz);
             let d = (dx * dx + dz * dz).sqrt();
-            let angle = dz.atan2(dx);
+            let angle = dz.atan2(dx) - turn;
             let tooth = ((angle / std::f32::consts::TAU * 16.0).rem_euclid(1.0)) < 0.5;
-            if d < 0.8 {
+            // Expansion slots: four short dark cuts in from the rim, so the turning shows.
+            let quarter = (angle / std::f32::consts::TAU * 4.0).rem_euclid(1.0);
+            let slot = (quarter < 0.06 || quarter > 0.94) && d > r - 2.6 && d < r - 0.6;
+            if d < 0.8 || slot {
                 m.set(x, y, z, Mat::Dark.idx(0));
             } else if d <= r {
                 // Steel body with a polished rim.

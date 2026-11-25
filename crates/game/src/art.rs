@@ -14,6 +14,7 @@ use macroquad::miniquad::{FilterMode, MipmapFilterMode, TextureParams};
 use macroquad::prelude::*;
 use sim::{BuildingKind, Size};
 use std::collections::HashMap;
+use vox::shape::{Emit, Pen};
 use vox::Theme;
 
 #[derive(Clone)]
@@ -29,6 +30,14 @@ pub struct Sprite {
     anchor: Option<Vec2>,
     /// Drawn over the sprite in menus, placed on the same node (a modelled mill's sails).
     overlay: Option<Box<Sprite>>,
+    /// Where the building gives off smoke, steam, sparks, glow or dust while it works, as fractions
+    /// of the sprite's size (see `fx`).
+    emitters: Vec<(Emit, Vec2)>,
+    /// Where the model's ground points (0, 0), (1, 0) and (0, 1) land, as fractions of the
+    /// sprite's size: maps the model's ground onto the sprite (modelled buildings only).
+    ground_map: Option<[Vec2; 3]>,
+    /// Pens the game keeps live animals in, in model coordinates (see `herds`).
+    pens: Vec<Pen>,
 }
 
 /// A mipmapped texture, so sprites stay smooth when zoomed out instead of shimmering. `crisp`
@@ -64,7 +73,7 @@ impl Sprite {
     fn new(png: &[u8], world_w: f32) -> Sprite {
         let img = Image::from_file_with_format(png, Some(ImageFormat::Png)).expect("building sprite is a valid PNG");
         let tex = mip_texture(img.width as u32, img.height as u32, &img.bytes, false);
-        Sprite { tex, world_w, hub: None, anchor: None, overlay: None }
+        Sprite { tex, world_w, hub: None, anchor: None, overlay: None, emitters: Vec::new(), ground_map: None, pens: Vec::new() }
     }
 
     /// A baked model sprite (`rgba` of `width` × `height`, `px_per_world` pixels per world unit),
@@ -72,13 +81,59 @@ impl Sprite {
     pub fn from_rgba(width: usize, height: usize, rgba: &[u8], anchor: (f32, f32), px_per_world: f32) -> Sprite {
         let tex = mip_texture(width as u32, height as u32, rgba, true);
         let (w, h) = (width as f32, height as f32);
-        Sprite { tex, world_w: w / px_per_world, hub: None, anchor: Some(vec2(anchor.0 / w, anchor.1 / h)), overlay: None }
+        Sprite { tex, world_w: w / px_per_world, hub: None, anchor: Some(vec2(anchor.0 / w, anchor.1 / h)), overlay: None, emitters: Vec::new(), ground_map: None, pens: Vec::new() }
     }
 
     /// `top` drawn over this sprite in menus, placed on the same node.
     pub fn with_overlay(mut self, top: Sprite) -> Sprite {
         self.overlay = Some(Box::new(top));
         self
+    }
+
+    /// The sprite with emitters at these pixel positions (`px` of a `size` image).
+    pub fn with_emitters(mut self, size: (f32, f32), px: impl IntoIterator<Item = (Emit, (f32, f32))>) -> Sprite {
+        self.emitters = px.into_iter().map(|(k, (x, y))| (k, vec2(x / size.0, y / size.1))).collect();
+        self
+    }
+
+    /// The sprite with its model's ground mapped (where ground points (0, 0), (1, 0) and (0, 1)
+    /// land in pixels of a `size` image) and its pens.
+    pub fn with_ground(mut self, size: (f32, f32), px: [(f32, f32); 3], pens: Vec<Pen>) -> Sprite {
+        self.ground_map = Some(px.map(|(x, y)| vec2(x / size.0, y / size.1)));
+        self.pens = pens;
+        self
+    }
+
+    pub fn pens(&self) -> &[Pen] {
+        &self.pens
+    }
+
+    /// Model ground point `p` (x, y) as an offset from the building's node in world pixels, and
+    /// the world offsets one unit along x and along y.
+    fn ground_axes(&self) -> Option<(Vec2, Vec2, Vec2)> {
+        let [o, x, y] = self.ground_map?;
+        let at = self.place(Vec2::ZERO, 1.0);
+        let w = |f: Vec2| at.pos + f * at.size;
+        Some((w(o), w(x) - w(o), w(y) - w(o)))
+    }
+
+    /// Model ground point `p` (x, y) as an offset from the building's node, in world pixels.
+    pub fn ground_point(&self, p: Vec2) -> Option<Vec2> {
+        let (o, ex, ey) = self.ground_axes()?;
+        Some(o + ex * p.x + ey * p.y)
+    }
+
+    /// The model ground point at offset `w` (world pixels) from the building's node.
+    pub fn ground_coords(&self, w: Vec2) -> Option<Vec2> {
+        let (o, ex, ey) = self.ground_axes()?;
+        let m = Mat2::from_cols(ex, ey);
+        (m.determinant().abs() > 1e-6).then(|| m.inverse() * (w - o))
+    }
+
+    /// The emitters as offsets from the building's node, in world pixels.
+    pub fn emitters(&self) -> impl Iterator<Item = (Emit, Vec2)> + '_ {
+        let at = self.place(Vec2::ZERO, 1.0);
+        self.emitters.iter().map(move |&(k, f)| (k, at.pos + f * at.size))
     }
 
     /// The whole sprite fitted into `r` (keeping its aspect ratio, bottom-aligned), for menus.
@@ -327,6 +382,20 @@ impl Art {
                     // assets/buildings/buildings.toml: hub of mill_11 at (96, 210) in its 394x737 cut-out.
                     s.hub = Some((vec2(96.0 / 394.0, 210.0 / 737.0), 0.45));
                 }
+                // Set by eye on the painted sprites, in their pixels.
+                use Emit::*;
+                s = match k {
+                    Headquarters => s.with_emitters((360.0, 428.0), [(Smoke, (137.0, 208.0))]),
+                    Bakery => s.with_emitters((360.0, 388.0), [(Smoke, (241.0, 98.0))]),
+                    IronSmelter => s.with_emitters(
+                        (360.0, 421.0),
+                        [(Soot, (185.0, 88.0)), (Sparks, (185.0, 88.0)), (Glow, (185.0, 95.0)), (Glow, (122.0, 318.0))],
+                    ),
+                    Brewery => s.with_emitters((360.0, 391.0), [(Steam, (78.0, 216.0))]),
+                    Toolmaker => s.with_emitters((360.0, 357.0), [(Sparks, (112.0, 262.0))]),
+                    Sawmill => s.with_emitters((360.0, 275.0), [(Dust, (178.0, 168.0))]),
+                    _ => s,
+                };
                 (k, s)
             })
             .collect();

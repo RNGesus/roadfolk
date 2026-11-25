@@ -1,0 +1,202 @@
+//! Building animations that are not baked: smoke from chimneys, soot and sparks over the smelter,
+//! steam over the brewing kettle, sparks at the grindstone and anvil, chips at the saw, and fires
+//! glowing. Each sprite marks where they come from (`Sprite::emitters`, from the shape models or set
+//! by eye on the painted sprites).
+//!
+//! Purely for looks: nothing here is saved or reaches the sim. A building's activity eases towards 1
+//! while it works (`work_timer > 0`), so smoke thickens when work starts and the last puffs drift
+//! away after it stops. Particles live in world pixels relative to their building's node, so they
+//! follow the camera and zoom.
+
+use macroquad::prelude::*;
+use vox::shape::Emit;
+
+/// Most particles one building keeps alive.
+const MAX_PARTS: usize = 90;
+
+/// Light breeze every plume leans with (world px per second).
+const WIND: Vec2 = vec2(2.6, -0.4);
+
+struct Particle {
+    kind: Emit,
+    /// World px from the building's node.
+    pos: Vec2,
+    vel: Vec2,
+    age: f32,
+    life: f32,
+    /// Radius at birth and at the end of its life (world px).
+    size: (f32, f32),
+    /// 0..1, varies the shade and wobble of each particle.
+    seed: f32,
+}
+
+#[derive(Default)]
+struct BuildingFx {
+    activity: f32,
+    /// Particles owed to each emitter, carried from frame to frame.
+    owed: Vec<f32>,
+    parts: Vec<Particle>,
+}
+
+#[derive(Default)]
+pub struct Fx {
+    buildings: Vec<BuildingFx>,
+    rng: u32,
+    /// Seconds of animation so far (stands still while paused).
+    pub t: f32,
+}
+
+/// What one building does this frame, for [`Fx::update`].
+pub struct Source<'a> {
+    /// 0 idle, 1 working; eased.
+    pub target: f32,
+    /// Emitters as world px offsets from the node.
+    pub emitters: &'a [(Emit, Vec2)],
+}
+
+impl Fx {
+    pub fn clear(&mut self) {
+        self.buildings.clear();
+    }
+
+    fn rand(&mut self) -> f32 {
+        // xorshift32
+        let mut x = self.rng.max(1);
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        self.rng = x;
+        (x >> 8) as f32 / (1u32 << 24) as f32
+    }
+
+    /// Advances every building's effects by `dt` seconds (0 while paused). `source(b)` describes
+    /// building `b`; buildings that are gone or not finished give `None`.
+    pub fn update<'a>(&mut self, n: usize, dt: f32, mut source: impl FnMut(usize) -> Option<Source<'a>>) {
+        self.buildings.resize_with(n, BuildingFx::default);
+        self.t += dt;
+        let t = self.t;
+        for b in 0..n {
+            let src = source(b);
+            let target = src.as_ref().map_or(0.0, |s| s.target);
+            let mut fx = std::mem::take(&mut self.buildings[b]);
+            // Work starts showing within a second or two and dies down a little slower.
+            let rate = if target > fx.activity { 0.8 } else { 0.45 };
+            fx.activity += (target - fx.activity).clamp(-rate * dt, rate * dt);
+            for p in &mut fx.parts {
+                p.age += dt;
+                match p.kind {
+                    Emit::Sparks => {
+                        p.vel.y += 70.0 * dt;
+                        p.vel *= 1.0 - 1.5 * dt;
+                    }
+                    Emit::Dust => {
+                        p.vel.y += 6.0 * dt;
+                        p.vel *= 1.0 - 2.0 * dt;
+                    }
+                    _ => {
+                        // Rising puffs slow down and lean with the wind, wobbling a little.
+                        let k = (p.age / p.life).min(1.0);
+                        let wobble = ((t * 1.7 + p.seed * 9.0).sin() * 0.8) * k;
+                        p.vel = p.vel.lerp(WIND + vec2(wobble, -2.2), (0.9 * dt).min(1.0));
+                    }
+                }
+                p.pos += p.vel * dt;
+            }
+            fx.parts.retain(|p| p.age < p.life);
+            if let Some(src) = src {
+                fx.owed.resize(src.emitters.len(), 0.0);
+                for (i, &(kind, at)) in src.emitters.iter().enumerate() {
+                    let rate = self.rate(kind, b, t) * fx.activity;
+                    fx.owed[i] += rate * dt;
+                    while fx.owed[i] >= 1.0 {
+                        fx.owed[i] -= 1.0;
+                        if fx.parts.len() < MAX_PARTS {
+                            let p = self.spawn(kind, at);
+                            fx.parts.push(p);
+                        }
+                    }
+                }
+            }
+            self.buildings[b] = fx;
+        }
+    }
+
+    /// Particles per second from one emitter of `kind` at full activity. Forges and saws work in
+    /// strokes: bursts with pauses between.
+    fn rate(&self, kind: Emit, b: usize, t: f32) -> f32 {
+        let beat = |hz: f32, duty: f32| if (t * hz + b as f32 * 0.37).fract() < duty { 1.0 } else { 0.0 };
+        match kind {
+            Emit::Smoke => 2.6,
+            Emit::Soot => 4.5,
+            Emit::Steam => 3.5,
+            Emit::Sparks => 60.0 * beat(1.4, 0.2),
+            Emit::Dust => 22.0 * beat(0.6, 0.6),
+            Emit::Glow => 0.0,
+        }
+    }
+
+    fn spawn(&mut self, kind: Emit, at: Vec2) -> Particle {
+        let (r1, r2, r3, seed) = (self.rand(), self.rand(), self.rand(), self.rand());
+        let jitter = vec2(r1 - 0.5, r2 - 0.5);
+        let (pos, vel, life, size) = match kind {
+            Emit::Smoke => (at + jitter * 0.8, vec2(jitter.x * 1.5, -7.0 - r3 * 2.0), 3.6 + r3 * 1.4, (0.9, 3.6 + r3 * 1.2)),
+            Emit::Soot => (at + jitter * 2.0, vec2(jitter.x * 2.5, -9.0 - r3 * 3.0), 4.2 + r3 * 1.5, (1.4, 5.2 + r3 * 1.6)),
+            Emit::Steam => (at + jitter * 0.6, vec2(jitter.x * 2.0, -9.0 - r3 * 2.0), 1.6 + r3 * 0.6, (0.8, 3.2)),
+            Emit::Sparks => {
+                let a = -std::f32::consts::FRAC_PI_2 + (r1 - 0.5) * 2.4;
+                (at, vec2(a.cos(), a.sin()) * (14.0 + r3 * 22.0), 0.45 + r2 * 0.5, (0.75, 0.5))
+            }
+            Emit::Dust => (at + jitter * 0.6, vec2(-6.0 - r1 * 12.0, -6.0 - r3 * 8.0), 0.7 + r2 * 0.6, (0.55, 1.2)),
+            Emit::Glow => (at, Vec2::ZERO, 0.0, (0.0, 0.0)),
+        };
+        Particle { kind, pos, vel, age: 0.0, life, size, seed }
+    }
+
+    /// Draws building `b`'s glows and particles: `node` is its node on screen, `z` world-to-screen.
+    /// Call right after drawing the building, so whatever stands in front covers them.
+    pub fn draw(&self, b: usize, node: Vec2, z: f32, emitters: &[(Emit, Vec2)]) {
+        let Some(fx) = self.buildings.get(b) else { return };
+        if fx.activity <= 0.01 && fx.parts.is_empty() {
+            return;
+        }
+        // Snapped to whole screen pixels, so particles sit on the same grid as the sprites.
+        let snap = |p: Vec2| (node + p * z).round();
+        for &(_, at) in emitters.iter().filter(|(k, _)| *k == Emit::Glow) {
+            let flicker = 0.75 + 0.25 * ((self.t * 11.0 + at.x).sin() * (self.t * 7.3 + at.y).sin());
+            let a = fx.activity * flicker;
+            let c = snap(at);
+            draw_circle(c.x, c.y, 3.0 * z * flicker, Color::new(1.0, 0.5, 0.12, 0.25 * a));
+            draw_circle(c.x, c.y, 1.5 * z * flicker, Color::new(1.0, 0.8, 0.4, 0.55 * a));
+        }
+        for p in &fx.parts {
+            let k = (p.age / p.life).clamp(0.0, 1.0);
+            let c = snap(p.pos);
+            match p.kind {
+                Emit::Sparks => {
+                    let hot = 1.0 - k;
+                    let col = Color::new(1.0, 0.45 + 0.5 * hot, 0.12 + 0.4 * hot * hot, 1.0 - k * k);
+                    let s = (p.size.0 * z).max(1.0);
+                    draw_rectangle(c.x, c.y, s, s, col);
+                }
+                Emit::Glow => {}
+                _ => {
+                    let r = (p.size.0 + (p.size.1 - p.size.0) * k.sqrt()) * z;
+                    // Quick to appear, slow to thin out.
+                    let fade = (k * 8.0).min(1.0) * (1.0 - k).powf(1.3);
+                    let (base, light, alpha) = match p.kind {
+                        Emit::Soot => (vec3(0.24, 0.22, 0.21), vec3(0.4, 0.38, 0.36), 0.7),
+                        Emit::Steam => (vec3(0.86, 0.88, 0.9), vec3(0.98, 0.99, 1.0), 0.55),
+                        Emit::Dust => (vec3(0.94, 0.86, 0.66), vec3(1.0, 0.97, 0.86), 0.9),
+                        // Wood smoke greys and lightens as it rises.
+                        _ => (vec3(0.5, 0.49, 0.48).lerp(vec3(0.7, 0.69, 0.67), k), vec3(0.8, 0.79, 0.76), 0.6),
+                    };
+                    let shade = 0.94 + 0.12 * p.seed;
+                    let col = |v: Vec3, a: f32| Color::new(v.x * shade, v.y * shade, v.z * shade, a);
+                    // A puff lit from the upper left, like the sprites: the body, then a lighter cap.
+                    draw_circle(c.x, c.y, r, col(base, alpha * fade));
+                    draw_circle(c.x - r * 0.25, c.y - r * 0.3, r * 0.62, col(light, alpha * fade * 0.7));
+                }
+            }
+        }
+    }
+}
