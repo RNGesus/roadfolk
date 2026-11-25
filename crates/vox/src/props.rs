@@ -549,6 +549,9 @@ fn grain(s: &mut Scene, p: [f32; 2], stage: usize, seed: i32) {
                 s.rod(Leaves, [p[0], p[1], 0.3], [p[0] + l[0], p[1] + l[1], 1.2], 0.08).tone(4);
             }
         }
+        _ if stage == FIELD_STAGES - 1 && s.theme == Theme::Default => {
+            s.wheat_clump(p[0], p[1], 2.3 + 0.65 * rnd(seed, 30, 41));
+        }
         _ => {
             let ripe = stage == FIELD_STAGES - 1;
             let (mat, body, stalk, head) = if ripe { (Grain, 1, 2, 2) } else { (Leaves, 2, 3, 4) };
