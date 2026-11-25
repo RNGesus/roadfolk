@@ -873,6 +873,9 @@ impl Game {
         // Yards of modelled buildings: flat on the ground, under roads and shadows.
         for b in &self.world.buildings {
             let p = self.sp(b.node);
+            if b.kind == BuildingKind::Mill && self.art.illustrated().is_some() && on_screen(p,60.0*z) {
+                mill3d::Mill::yard(p,z);
+            }
             if let (true, Some(yard)) = (on_screen(p, 60.0 * z), self.art.yard(b.kind)) {
                 yard.draw(self.art.get(b.kind).place(p, z), WHITE);
             }
@@ -896,7 +899,14 @@ impl Game {
             let (a, f) = (b.node, self.world.flags[b.flag as usize].node);
             let pts = [self.sp(a), self.sp(f)];
             if on_screen(pts[0], 60.0 * z) || on_screen(pts[1], 60.0 * z) {
-                strips.push(roads::Strip::new(&pts, z, roads::Kind::Path, a.wrapping_mul(7919) ^ f));
+                let approach;
+                let path = if b.kind == BuildingKind::Mill && self.art.illustrated().is_some() {
+                    approach = mill3d::Mill::approach(pts[0], z, pts[1]);
+                    &approach[..]
+                } else {
+                    &pts[..]
+                };
+                strips.push(roads::Strip::new(path, z, roads::Kind::Path, a.wrapping_mul(7919) ^ f));
             }
         }
         for r in &self.world.roads {

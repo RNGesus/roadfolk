@@ -89,11 +89,69 @@ impl Surface {
             .extend([0, 1, 2, 0, 2, 3].map(|i| base + i));
     }
 
+    // Preserve the painted coordinates as the masonry turns into the jambs
+    // and sill. Neighbouring courses share the throat of the same doorway.
+    fn recessed_course(&mut self, low: Tier, high: Tier, opening: Rect, depth: f32) {
+        self.course_sides(low, high, 1);
+        let face = |u: f32, z: f32| {
+            let t = (z - low.z) / (high.z - low.z);
+            let on = |tier: Tier| {
+                let [l, r, ..] = tier.corners();
+                (l.lerp(r, u), tier.uv[0].lerp(tier.uv[1], u))
+            };
+            let (a, au) = on(low);
+            let (b, bu) = on(high);
+            (a.lerp(b, t), au.lerp(bu, t))
+        };
+        let (l, r) = (opening.x, opening.x + opening.w);
+        let (bottom, top) = (opening.y.max(low.z), (opening.y + opening.h).min(high.z));
+        let mut patch = |u0, u1, z0, z1, inset: f32| {
+            if z0 >= z1 {
+                return;
+            }
+            let pts = [face(u0, z0), face(u1, z0), face(u1, z1), face(u0, z1)];
+            self.face(
+                pts.map(|(p, _)| p - Vec3::X * inset),
+                pts.map(|(_, uv)| uv),
+                1.,
+            );
+        };
+        patch(0., l, low.z, high.z, 0.);
+        patch(r, 1., low.z, high.z, 0.);
+        patch(l, r, low.z, bottom, 0.);
+        patch(l, r, top, high.z, 0.);
+        patch(l, r, bottom, top, depth);
+        let edges = [
+            (face(l, bottom), face(l, top), true),
+            (face(r, top), face(r, bottom), true),
+            (face(l, bottom), face(r, bottom), bottom == opening.y),
+            (face(r, top), face(l, top), top == opening.y + opening.h),
+        ];
+        for ((a, au), (b, bu), visible) in edges {
+            if visible {
+                let inset = Vec3::X * depth;
+                self.face(
+                    [a, b, b - inset, a - inset],
+                    [au, bu, bu + vec2(1., 1.), au + vec2(1., 1.)],
+                    1.,
+                );
+            }
+        }
+    }
+
     // Wrap a full course. The two rear walls reuse the corresponding facade.
     fn course(&mut self, low: Tier, high: Tier) {
+        self.course_sides(low, high, 0);
+    }
+
+    fn course_sides(&mut self, low: Tier, high: Tier, first: usize) {
         let a = low.corners();
         let b = high.corners();
-        for (i, (u, v)) in [(0, 1), (1, 2), (2, 1), (1, 0)].into_iter().enumerate() {
+        for (i, (u, v)) in [(0, 1), (1, 2), (2, 1), (1, 0)]
+            .into_iter()
+            .enumerate()
+            .skip(first)
+        {
             let j = (i + 1) % 4;
             self.face(
                 [a[i], a[j], b[j], b[i]],
@@ -139,15 +197,16 @@ fn tower() -> Mesh {
     let foot = tier(6.3, 0., [[3., 219.], [85., 247.], [143., 221.]]);
     let knee = tier(6.15, 4.5, [[8., 183.], [86., 207.], [140., 181.]]);
     let sill = tier(5.55, 10.2, [[18., 146.], [85., 161.], [134., 145.]]);
-    s.course(foot, knee);
-    s.course(knee, sill);
+    let doorway = Rect::new(0.41, 1.45, 0.27, 5.1);
+    s.recessed_course(foot, knee, doorway, 0.9);
+    s.recessed_course(knee, sill, doorway, 0.9);
     let lip = tier(6.05, 10.35, [[12., 143.], [85., 159.], [140., 142.]]);
     let belt = tier(6.05, 11.05, [[12., 134.], [85., 150.], [140., 133.]]);
     s.course(sill, lip);
     s.course(lip, belt);
     let wall = tier(5.7, 11.05, [[17., 133.], [85., 149.], [136., 133.]]);
     let lintel = tier(5.7, 18.8, [[17., 84.], [85., 101.], [136., 84.]]);
-    s.course(wall, lintel);
+    s.recessed_course(wall, lintel, Rect::new(0.59, 12.65, 0.22, 2.9), 0.52);
     // Wide lips and short vertical risers give the hip roof a stepped silhouette.
     let courses = [
         (
@@ -182,6 +241,39 @@ fn tower() -> Mesh {
         let rim = tier(r, z + 0.48, top);
         s.course(eave, rim);
         previous = rim;
+    }
+    // A few individual tile ends sit proud of the long, straight lower course.
+    let rim = tier(courses[0].0, courses[0].1 + 0.48, courses[0].3);
+    let above = tier(courses[1].0, courses[1].1, courses[1].2);
+    for (side, t, overhang) in [
+        (0, 0.19, 0.25),
+        (0, 0.68, 0.38),
+        (1, 0.32, 0.32),
+        (1, 0.75, 0.2),
+    ] {
+        let j = side + 1;
+        let tile = |f: f32, up: f32| {
+            let edge = |tier: Tier| tier.corners()[side].lerp(tier.corners()[j], f);
+            let uv = |tier: Tier| tier.uv[side].lerp(tier.uv[j], f);
+            let outward = if side == 0 { Vec3::X } else { Vec3::Y };
+            (
+                edge(rim).lerp(edge(above), up) + outward * overhang * (1. - up) + Vec3::Z * 0.05,
+                uv(rim).lerp(uv(above), up),
+            )
+        };
+        let corners = [
+            tile(t, 0.),
+            tile(t + 0.11, 0.),
+            tile(t + 0.11, 0.78),
+            tile(t, 0.78),
+        ];
+        s.face(corners.map(|c| c.0), corners.map(|c| c.1), 1.);
+        let [(a, au), (b, bu), ..] = corners;
+        s.face(
+            [a, b, b - Vec3::Z * 0.34, a - Vec3::Z * 0.34],
+            [au, bu, bu + Vec2::Y * 2., au + Vec2::Y * 2.],
+            1.,
+        );
     }
     let crown = tier(1.38, 25.1, [[63., 28.], [79., 34.], [91., 27.]]);
     s.course(previous, crown);
@@ -257,6 +349,20 @@ fn tower() -> Mesh {
             ],
             1.,
         );
+        // Close the exposed cheeks all the way down to grade.
+        for edge in [a, b] {
+            let back = edge - Vec3::X * 0.95;
+            s.face(
+                [edge, back, back - Vec3::Z * z, edge - Vec3::Z * z],
+                [
+                    vec2(56., 246.),
+                    vec2(61., 242.),
+                    vec2(61., 249.),
+                    vec2(56., 253.),
+                ],
+                1.,
+            );
+        }
     }
     let a = vec3(4.5, 6.3, 0.0);
     let b = a + Vec3::Y * 2.7;
@@ -358,6 +464,12 @@ fn sailcloth() -> Mesh {
                     corners.map(|(u, v)| uv(u, v)),
                     1.,
                 );
+                for (vertex, (u, v)) in m.mesh.vertices.iter_mut().rev().take(4).rev().zip(corners)
+                {
+                    let slack = (std::f32::consts::PI * v).sin()
+                        * (std::f32::consts::PI * 3. * u).sin().powi(2);
+                    vertex.normal = vec4(vertex.position.x, slack * c, slack * s, 0.);
+                }
             }
         }
     }
@@ -468,7 +580,7 @@ void main() {
 pub struct Mill {
     tower: Mesh,
     rotor: Mesh,
-    cloth: Mesh,
+    cloth: std::cell::RefCell<Mesh>,
     tower_material: Material,
     camera: Camera3D,
     target: RenderTarget,
@@ -521,7 +633,7 @@ impl Mill {
             tower: tower(),
             tower_material,
             rotor: rotor(),
-            cloth: sailcloth(),
+            cloth: std::cell::RefCell::new(sailcloth()),
             camera,
             target,
         }
@@ -531,7 +643,13 @@ impl Mill {
         let transform = Mat4::from_translation(HUB) * Mat4::from_rotation_x(angle);
         unsafe { get_internal_gl().quad_gl.push_model_matrix(transform) };
         draw_mesh(&self.rotor);
-        draw_mesh(&self.cloth);
+        let (sin, cos) = angle.sin_cos();
+        let mut cloth = self.cloth.borrow_mut();
+        for vertex in &mut cloth.vertices {
+            let rest = vertex.normal;
+            vertex.position.x = rest.x + 0.21 * (rest.y * sin + rest.z * cos);
+        }
+        draw_mesh(&cloth);
         unsafe { get_internal_gl().quad_gl.pop_model_matrix() };
     }
 
@@ -560,6 +678,58 @@ impl Mill {
                 ..Default::default()
             },
         );
+    }
+
+    fn ground_point(node: Vec2, zoom: f32, x: f32, y: f32) -> Vec2 {
+        node + vec2(
+            (y - x) * std::f32::consts::FRAC_1_SQRT_2,
+            (x + y) * 0.5 * std::f32::consts::FRAC_1_SQRT_2,
+        ) * (zoom * WORLD_SCALE)
+    }
+
+    pub fn approach(node: Vec2, zoom: f32, flag: Vec2) -> [Vec2; 3] {
+        let step = Self::ground_point(node, zoom, 8.7, 0.);
+        let outward = Self::ground_point(node, zoom, 10.6, 0.);
+        [step, outward.lerp(flag, 0.23), flag]
+    }
+
+    /// Feather the beaten earth into the terrain beneath the foundation and props.
+    pub fn yard(node: Vec2, zoom: f32) {
+        const EDGE: [(f32, f32); 12] = [
+            (-6.0, -6.9),
+            (1., -7.3),
+            (5.8, -7.),
+            (7.1, -5.4),
+            (9.4, -2.7),
+            (9.8, 2.1),
+            (7.4, 6.8),
+            (4.6, 9.7),
+            (1.4, 9.4),
+            (-2.9, 9.5),
+            (-6.7, 6.4),
+            (-7.4, -0.5),
+        ];
+        let mut mesh = Mesh {
+            vertices: Vec::with_capacity(25),
+            indices: Vec::with_capacity(108),
+            texture: None,
+        };
+        let vertex = |p: Vec2, c| Vertex::new(p.x, p.y, 0., 0., 0., c);
+        mesh.vertices
+            .push(vertex(node, Color::from_rgba(164, 132, 86, 255)));
+        for (i, (x, y)) in EDGE.into_iter().enumerate() {
+            let p = Self::ground_point(node, zoom, x, y);
+            mesh.vertices
+                .push(vertex(p, Color::from_rgba(169, 140, 90, 195)));
+            mesh.vertices.push(vertex(
+                node + (p - node) * 1.18,
+                Color::from_rgba(155, 133, 78, 0),
+            ));
+            let a = (1 + 2 * i) as u16;
+            let b = (1 + 2 * ((i + 1) % EDGE.len())) as u16;
+            mesh.indices.extend([0, a, b, a, a + 1, b, b, a + 1, b + 1]);
+        }
+        draw_mesh(&mesh);
     }
 
     pub fn shadow(&self, node: Vec2, zoom: f32, angle: f32) {
