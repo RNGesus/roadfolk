@@ -571,7 +571,7 @@ impl Game {
         self.sails.resize(self.world.buildings.len(), (0.9, 0.0));
         for (b, (angle, speed)) in self.world.buildings.iter().zip(&mut self.sails) {
             let (full, dt, ease) = match b.kind {
-                BuildingKind::Mill => (1.4, dt, 0.8),
+                BuildingKind::Mill => (-1.4, dt, 0.8), // Clockwise as seen from the sail side.
                 BuildingKind::Sawmill => (3.6, real_dt, 1.2),
                 _ => continue,
             };
