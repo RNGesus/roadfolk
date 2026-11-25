@@ -7,7 +7,9 @@ use macroquad::prelude::*;
 use sim::{BuildingKind, NodeId};
 use vox::bake::{bake_tinted, bake_with, BakeOpts, Baked};
 use vox::shape::{self, Scene};
-use vox::nature::{self, GRAZE, RUBBLE_SEEDS, STONE_SIZES, WALK_FRAMES};
+use vox::models::{Pose, POSE_FRAMES};
+use vox::nature::{self, Decor, DECOR_SEEDS, GRAZE, RUBBLE_SEEDS, STONE_SIZES, WALK_FRAMES};
+use vox::props::{self, FIELD_STAGES, FLAG_FRAMES, SAIL_FRAMES, WARES, WARE_DETAIL};
 use vox::{build, catalog, models, Mat, Model, Theme};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -62,17 +64,11 @@ impl Style {
 /// smaller, not more pixels).
 struct Bake {
     b: Baked,
-    /// Sail hub and radius in pixels (the mill).
-    sails: Option<((f32, f32), f32)>,
 }
 
 impl Bake {
     fn sprite(&self) -> Sprite {
-        let s = Sprite::from_rgba(self.b.width, self.b.height, &self.b.rgba, self.b.anchor, PX_PER_WORLD);
-        match self.sails {
-            Some((hub, r)) => s.with_sails(hub, r),
-            None => s,
-        }
+        Sprite::from_rgba(self.b.width, self.b.height, &self.b.rgba, self.b.anchor, PX_PER_WORLD)
     }
 
     fn layer(&self, rgba: &[u8]) -> Sprite {
@@ -147,26 +143,14 @@ fn source(kind: BuildingKind) -> Source {
 }
 
 /// Bakes a model in `style` (not [`Style::Painted`]), with the pixels of `tint` separately. The
-/// shape scene is only built for the shape styles. `hub` is a voxel-space point to locate in the
-/// image (the mill's sails).
-fn bake(style: Style, voxel: impl FnOnce() -> Model, scene: impl FnOnce() -> Scene, tint: Option<Mat>, hub: Option<[f32; 3]>) -> Bake {
-    let (b, size) = match style {
-        Style::Smooth => {
-            let sc = scene();
-            (shape::render(&sc, tint), (sc.w, sc.d, sc.h))
-        }
-        Style::Fine => {
-            let sc = scene();
-            (bake_with(&shape::voxelize(&sc, FINE), tint, BakeOpts { scale: FINE as f32, flat: false }), (sc.w, sc.d, sc.h))
-        }
-        _ => {
-            let m = voxel();
-            (bake_tinted(&m, tint), (m.w, m.d, m.h))
-        }
+/// shape scene is only built for the shape styles.
+fn bake(style: Style, voxel: impl FnOnce() -> Model, scene: impl FnOnce() -> Scene, tint: Option<Mat>) -> Bake {
+    let b = match style {
+        Style::Smooth => shape::render(&scene(), tint),
+        Style::Fine => bake_with(&shape::voxelize(&scene(), FINE), tint, BakeOpts { scale: FINE as f32, flat: false }),
+        _ => bake_tinted(&voxel(), tint),
     };
-    // The sails reach most of the way down the tower.
-    let sails = hub.map(|h| (vox::bake::project(&Model::new(size.0, size.1, size.2), h), 12.0 * vox::bake::H));
-    Bake { b, sails }
+    Bake { b }
 }
 
 /// The [`STAGES`] construction stages of a building of `kind`, each shown from the middle of its
@@ -176,7 +160,7 @@ fn bake_stages(style: Style, theme: Theme, kind: BuildingKind) -> Vec<Bake> {
     let src = source(kind);
     let ts = (0..STAGES).map(|i| (i as f32 + 0.5) / STAGES as f32);
     let fine = BakeOpts { scale: FINE as f32, flat: false };
-    let bake = |b: Baked| Bake { b, sails: None };
+    let bake = |b: Baked| Bake { b };
     let jobs: Vec<Job> = match style {
         Style::Smooth => {
             let sc = (src.shape)(theme);
@@ -245,6 +229,12 @@ const DEER_FRAMES: usize = GRAZE + 1;
 /// Construction stages of each building (see [`vox::build`]).
 pub const STAGES: usize = 8;
 
+/// How much larger than true to scale wares are drawn in the world.
+const WARE_ENLARGE: f32 = 1.35;
+
+/// Frames per second of a waving flag.
+const FLAG_FPS: f32 = 5.0;
+
 /// Everything baked in one modelled style and theme.
 pub struct ModelArt {
     style: Style,
@@ -263,6 +253,22 @@ pub struct ModelArt {
     deer: Vec<Vec<Vec<Sprite>>>,
     /// `[facing][frame]`: the carriers' pack donkeys.
     donkey: Vec<Vec<Sprite>>,
+    /// The wares at the game's size, by [`WARES`] index, and larger for the HUD.
+    wares: Vec<Sprite>,
+    ware_icons: Vec<Sprite>,
+    /// [`FLAG_FRAMES`] frames of a waving flag: the flag, and its cloth alone (drawn in the owner's
+    /// colour on top).
+    flags: Vec<(Sprite, Sprite)>,
+    /// [`FIELD_STAGES`] grain fields growing: the plants, and the soil (drawn under roads).
+    fields: Vec<(Sprite, Sprite)>,
+    /// [`SAIL_FRAMES`] frames of the mill's sails turning by one blade, laid over the mill.
+    sails: Vec<Sprite>,
+    /// Blades of the sails (the turn the frames cover is one blade's).
+    blades: usize,
+    /// `[pose][facing][frame]`: workers at work, and their shirts.
+    workers: Vec<Vec<Vec<(Sprite, Sprite)>>>,
+    /// `[kind][seed]`: decoration on open land, by [`Decor::ALL`] index.
+    decor: Vec<Vec<Sprite>>,
     /// [`STAGES`] sprites of each kind of building going up, baked when one is first built.
     stages: RefCell<HashMap<BuildingKind, Vec<Sprite>>>,
 }
@@ -270,7 +276,33 @@ pub struct ModelArt {
 /// A shape scene baked in `style`, voxelized one cell per unit for the voxel style (stones have no
 /// hand-made catalog model).
 fn bake_scene(style: Style, scene: impl Fn() -> Scene + Send) -> Bake {
-    bake(style, || shape::voxelize(&scene(), 1), &scene, None, None)
+    bake(style, || shape::voxelize(&scene(), 1), &scene, None)
+}
+
+/// Like [`bake_scene`], with the pixels of `tint` separately (a worker's shirt, a flag's cloth).
+fn bake_scene_tinted(style: Style, scene: impl Fn() -> Scene + Send, tint: Mat) -> Bake {
+    bake(style, || shape::voxelize(&scene(), 1), &scene, Some(tint))
+}
+
+/// The style to bake thin things in (flag cloth, sails, the tools of workers at work): whole
+/// voxels lose them, so the voxel style builds them from fine voxels like wares.
+fn thin(style: Style) -> Style {
+    if style == Style::Voxel { Style::Fine } else { style }
+}
+
+/// Ware `i` in `theme` (modelled [`WARE_DETAIL`] times finer): at the game's pixel density, or for
+/// an `icon` at the density of its detail (sharper when drawn large in the HUD). Wares are too small
+/// for voxels of a whole unit, so the voxel and fine styles both build them from voxels of one
+/// detail unit.
+fn bake_ware(style: Style, theme: Theme, i: usize, icon: bool) -> Bake {
+    let sc = props::ware(theme, i);
+    // In the world a little larger than true to scale, so they read next to the people.
+    let scale = if icon { 1.0 } else { WARE_DETAIL / WARE_ENLARGE };
+    let b = match style {
+        Style::Smooth => shape::render_at(&sc, None, scale),
+        _ => bake_with(&shape::voxelize(&sc, 1), None, BakeOpts { scale, flat: false }),
+    };
+    Bake { b }
 }
 
 /// Facing index of a walker heading along `dir` (screen space): lower right (+x), lower left (+y),
@@ -300,18 +332,17 @@ fn bake_all(style: Style, theme: Theme) -> Vec<Bake> {
     let mut jobs: Vec<Job> = Vec::new();
     for k in BuildingKind::ALL {
         let src = source(k);
-        let hub = (k == BuildingKind::Mill).then_some(catalog::MILL_HUB);
-        jobs.push(Box::new(move || bake(style, src.voxel_in(theme), src.shape_in(theme), None, hub)));
+        jobs.push(Box::new(move || bake(style, src.voxel_in(theme), src.shape_in(theme), None)));
     }
     for s in 0..LEAFY {
-        jobs.push(Box::new(move || bake(style, || tree_voxel(theme, false, s), || models::tree(theme, s), None, None)));
+        jobs.push(Box::new(move || bake(style, || tree_voxel(theme, false, s), || models::tree(theme, s), None)));
     }
     for s in 0..PINES {
-        jobs.push(Box::new(move || bake(style, || tree_voxel(theme, true, s), || models::pine(theme, s), None, None)));
+        jobs.push(Box::new(move || bake(style, || tree_voxel(theme, true, s), || models::pine(theme, s), None)));
     }
     for f in 0..FACINGS as u32 {
         for i in 0..FRAMES {
-            jobs.push(Box::new(move || bake(style, || catalog::person(i).rotated(f), || models::person(i).turned(f), Some(Mat::Shirt), None)));
+            jobs.push(Box::new(move || bake(style, || catalog::person(i).rotated(f), || models::person(i).turned(f), Some(Mat::Shirt))));
         }
     }
     for seed in 0..STONE_SEEDS {
@@ -325,13 +356,40 @@ fn bake_all(style: Style, theme: Theme) -> Vec<Bake> {
     for stag in [false, true] {
         for f in 0..FACINGS as u32 {
             for i in 0..DEER_FRAMES {
-                jobs.push(Box::new(move || bake(style, || catalog::deer(i, stag).rotated(f), || nature::deer(i, stag).turned(f), None, None)));
+                jobs.push(Box::new(move || bake(style, || catalog::deer(i, stag).rotated(f), || nature::deer(i, stag).turned(f), None)));
             }
         }
     }
     for f in 0..FACINGS as u32 {
         for i in 0..WALK_FRAMES {
-            jobs.push(Box::new(move || bake(style, || catalog::pack_donkey(i).rotated(f), || nature::pack_donkey(i).turned(f), None, None)));
+            jobs.push(Box::new(move || bake(style, || catalog::pack_donkey(i).rotated(f), || nature::pack_donkey(i).turned(f), None)));
+        }
+    }
+    // The small things of the settlement (see `ModelArt::load` for the order).
+    for icon in [false, true] {
+        for i in 0..WARES.len() {
+            jobs.push(Box::new(move || bake_ware(style, theme, i, icon)));
+        }
+    }
+    for f in 0..FLAG_FRAMES {
+        jobs.push(Box::new(move || bake_scene_tinted(thin(style), move || props::flag(theme, f), Mat::Dye)));
+    }
+    for k in 0..FIELD_STAGES {
+        jobs.push(Box::new(move || bake_scene(style, move || props::field(theme, k))));
+    }
+    for f in 0..SAIL_FRAMES {
+        jobs.push(Box::new(move || bake_scene(thin(style), move || props::sails(theme, f))));
+    }
+    for pose in Pose::ALL {
+        for f in 0..FACINGS as u32 {
+            for i in 0..POSE_FRAMES {
+                jobs.push(Box::new(move || bake_scene_tinted(thin(style), move || models::worker(pose, i).turned(f), Mat::Shirt)));
+            }
+        }
+    }
+    for kind in Decor::ALL {
+        for seed in 0..DECOR_SEEDS {
+            jobs.push(Box::new(move || bake_scene(style, move || nature::decor(theme, kind, seed))));
         }
     }
     parallel(jobs)
@@ -365,7 +423,41 @@ impl ModelArt {
         let rubble = take(RUBBLE_SEEDS as usize);
         let deer = (0..2).map(|_| (0..FACINGS).map(|_| take(DEER_FRAMES)).collect()).collect();
         let donkey = (0..FACINGS).map(|_| take(WALK_FRAMES)).collect();
-        ModelArt { style, theme, buildings, yards, leafy, pines, person, stones, rubble, deer, donkey, stages: RefCell::default() }
+        let wares = take(WARES.len());
+        let ware_icons = take(WARES.len());
+        let with_tint = |b: &Bake| (b.sprite(), b.layer(b.b.tint.as_ref().expect("baked with its tinted layer")));
+        let flags = it.by_ref().take(FLAG_FRAMES).map(with_tint).collect();
+        let fields = it.by_ref().take(FIELD_STAGES).map(|b| (b.sprite(), b.layer(b.b.ground.as_ref().expect("fields have soil")))).collect();
+        let sails: Vec<Sprite> = it.by_ref().take(SAIL_FRAMES).map(Bake::sprite).collect();
+        let workers = Pose::ALL.iter().map(|_| (0..FACINGS).map(|_| it.by_ref().take(POSE_FRAMES).map(with_tint).collect()).collect()).collect();
+        let decor = Decor::ALL.iter().map(|_| it.by_ref().take(DECOR_SEEDS as usize).map(Bake::sprite).collect()).collect();
+        // The mill's icon shows its sails.
+        if let Some((_, mill)) = buildings.iter_mut().find(|(k, _)| *k == BuildingKind::Mill) {
+            *mill = mill.clone().with_overlay(sails[0].clone());
+        }
+        let blades = props::sail_blades(theme);
+        ModelArt {
+            style,
+            theme,
+            buildings,
+            yards,
+            leafy,
+            pines,
+            person,
+            stones,
+            rubble,
+            deer,
+            donkey,
+            wares,
+            ware_icons,
+            flags,
+            fields,
+            sails,
+            blades,
+            workers,
+            decor,
+            stages: RefCell::default(),
+        }
     }
 
     /// A building of `kind` with `frac` (0..1) of its construction done: the stage it has reached,
@@ -408,6 +500,48 @@ impl ModelArt {
     /// A pack donkey heading along `dir`, as [`ModelArt::person`].
     pub fn donkey(&self, dir: Vec2, moving: bool, phase: f32) -> &Sprite {
         &self.donkey[facing(dir)][walk_frame(moving, phase)]
+    }
+
+    /// Ware `i` (by [`WARES`] index) at the game's size.
+    pub fn ware(&self, i: usize) -> &Sprite {
+        &self.wares[i]
+    }
+
+    /// Ware `i` baked larger, for the HUD.
+    pub fn ware_icon(&self, i: usize) -> &Sprite {
+        &self.ware_icons[i]
+    }
+
+    /// The flag and its cloth at time `t` (seconds), each flag `seed` waving out of step.
+    pub fn flag(&self, t: f32, seed: u32) -> &(Sprite, Sprite) {
+        let f = (t * FLAG_FPS + (seed.wrapping_mul(2654435761) >> 24) as f32 / 64.0) as usize;
+        &self.flags[f % FLAG_FRAMES]
+    }
+
+    /// A grain field `growth` (0..1) of the way to ripe (1 and over is ripe): the plants and the soil.
+    pub fn field(&self, growth: f32) -> &(Sprite, Sprite) {
+        let k = if growth >= 1.0 { FIELD_STAGES - 1 } else { ((growth.max(0.0) * (FIELD_STAGES - 1) as f32) as usize).min(FIELD_STAGES - 2) };
+        &self.fields[k]
+    }
+
+    /// The mill's sails turned to `angle` (radians), laid over the mill like its yard.
+    pub fn sails(&self, angle: f32) -> &Sprite {
+        let turn = std::f32::consts::TAU / self.blades as f32;
+        let f = (angle.rem_euclid(turn) / turn * SAIL_FRAMES as f32) as usize;
+        &self.sails[f.min(SAIL_FRAMES - 1)]
+    }
+
+    /// A worker at work in `pose`, facing along `dir` (screen space), in frame `frame`: the figure
+    /// and its shirt.
+    pub fn worker(&self, pose: Pose, dir: Vec2, frame: usize) -> &(Sprite, Sprite) {
+        let p = Pose::ALL.iter().position(|&q| q == pose).expect("every pose is baked");
+        &self.workers[p][facing(dir)][frame % POSE_FRAMES]
+    }
+
+    /// A piece of decoration of `kind`, picked by `seed`.
+    pub fn decor(&self, kind: Decor, seed: u32) -> &Sprite {
+        let set = &self.decor[Decor::ALL.iter().position(|&d| d == kind).expect("every kind is baked")];
+        &set[seed as usize % set.len()]
     }
 }
 
@@ -493,16 +627,129 @@ pub fn write_theme_sheet(path: &str, style: Style, kinds: &[BuildingKind]) {
     for t in Theme::ALL {
         for &k in kinds {
             let src = source(k);
-            jobs.push(Box::new(move || bake(style, src.voxel_in(t), src.shape_in(t), None, None)));
+            jobs.push(Box::new(move || bake(style, src.voxel_in(t), src.shape_in(t), None)));
         }
-        jobs.push(Box::new(move || bake(style, move || tree_voxel(t, false, 0), move || models::tree(t, 0), None, None)));
-        jobs.push(Box::new(move || bake(style, move || tree_voxel(t, true, 0), move || models::pine(t, 0), None, None)));
+        jobs.push(Box::new(move || bake(style, move || tree_voxel(t, false, 0), move || models::tree(t, 0), None)));
+        jobs.push(Box::new(move || bake(style, move || tree_voxel(t, true, 0), move || models::pine(t, 0), None)));
     }
     let bakes: Vec<Baked> = parallel(jobs).into_iter().map(|b| b.b).collect();
     let rows: Vec<Vec<&Baked>> = bakes.chunks(kinds.len() + 2).map(|r| r.iter().collect()).collect();
     let (width, height, _) = compose(&rows, 0, SCALE, path);
     let names: Vec<String> = kinds.iter().map(|k| format!("{k:?}")).collect();
     println!("wrote {path} ({width}x{height}, {} style): rows {:?}; columns {}, tree, pine", style.name(), Theme::ALL.map(Theme::name), names.join(", "));
+}
+
+/// `top` laid over `base`, their anchors on one point (a mill and its sails).
+fn overlay(base: &Baked, top: &Baked) -> Baked {
+    let (ax, ay) = (base.anchor.0.max(top.anchor.0), base.anchor.1.max(top.anchor.1));
+    let off = |b: &Baked| ((ax - b.anchor.0).round() as usize, (ay - b.anchor.1).round() as usize);
+    let (w, h) = [base, top].iter().fold((0, 0), |(w, h), b| {
+        let (x, y) = off(b);
+        (w.max(x + b.width), h.max(y + b.height))
+    });
+    let mut out = Baked { width: w, height: h, rgba: vec![0; w * h * 4], tint: None, ground: None, anchor: (ax, ay) };
+    for b in [base, top] {
+        let (x0, y0) = off(b);
+        for y in 0..b.height {
+            for x in 0..b.width {
+                let s = (y * b.width + x) * 4;
+                let a = b.rgba[s + 3] as u32;
+                let d = ((y0 + y) * w + x0 + x) * 4;
+                for c in 0..4 {
+                    let v = if c == 3 { 255 } else { b.rgba[s + c] as u32 };
+                    out.rgba[d + c] = ((v * a + out.rgba[d + c] as u32 * (255 - a)) / 255) as u8;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The tinted pixels of `b` (a shirt, a flag's cloth) dyed `rgb`, as the game draws them.
+fn dyed(mut b: Baked, rgb: [u8; 3]) -> Baked {
+    if let Some(t) = b.tint.take() {
+        for (px, tp) in b.rgba.chunks_mut(4).zip(t.chunks(4)) {
+            if tp[3] > 0 {
+                for c in 0..3 {
+                    px[c] = (tp[c] as f32 * (rgb[c] as f32 / 255.0 / 0.88).min(1.0)) as u8;
+                }
+            }
+        }
+    }
+    b
+}
+
+/// The flag's cloth and work shirts on the sheets.
+const SHEET_BLUE: [u8; 3] = [40, 90, 200];
+const SHEET_SHIRT: [u8; 3] = [190, 60, 50];
+
+/// Wares, flags, grain fields, decoration, workers at work and the mill's sails, larger than in
+/// the game, one sheet per theme (`<path>-<theme>.png`), and all themes at the game's size
+/// (`<path>-game.png`): `roadfolk --art smooth --props-sheet out.png`.
+pub fn write_props_sheet(path: &str, style: Style) {
+    let style = if style == Style::Painted { Style::Smooth } else { style };
+    let stem = path.strip_suffix(".png").unwrap_or(path).to_string();
+    let mut written = Vec::new();
+    let mut small: Vec<Vec<Baked>> = Vec::new();
+    for t in Theme::ALL {
+        let mut v: Vec<Option<Baked>> = bake_all(style, t).into_iter().map(|b| Some(b.b)).collect();
+        let mut take = |i: usize| v[i].take().expect("each picked once");
+        let people = BuildingKind::ALL.len() + (LEAFY + PINES) as usize;
+        let wares = people + FACINGS * FRAMES + (STONE_SEEDS as usize) * STONE_SIZES + RUBBLE_SEEDS as usize + 2 * FACINGS * DEER_FRAMES + FACINGS * WALK_FRAMES;
+        let icons = wares + WARES.len();
+        let flags = icons + WARES.len();
+        let fields = flags + FLAG_FRAMES;
+        let sails = fields + FIELD_STAGES;
+        let poses = sails + SAIL_FRAMES;
+        let decor = poses + Pose::ALL.len() * FACINGS * POSE_FRAMES;
+        let mill = BuildingKind::ALL.iter().position(|&k| k == BuildingKind::Mill).expect("a mill");
+        let person = take(people + 1);
+        let world_wares: Vec<Baked> = (0..WARES.len()).map(|i| take(wares + i)).collect();
+        let icon_row: Vec<Baked> = (0..WARES.len()).map(|i| take(icons + i)).collect();
+        let mut land: Vec<Baked> = (0..FLAG_FRAMES).map(|f| dyed(take(flags + f), SHEET_BLUE)).collect();
+        land.extend((0..FIELD_STAGES).map(|k| take(fields + k)));
+        land.extend((0..Decor::ALL.len() * DECOR_SEEDS as usize).map(|i| take(decor + i)));
+        // Each pose's frames facing lower right, then frame 1 facing lower left.
+        let mut work: Vec<Baked> = Vec::new();
+        for p in 0..Pose::ALL.len() {
+            let at = |f: usize, i: usize| poses + (p * FACINGS + f) * POSE_FRAMES + i;
+            work.extend((0..POSE_FRAMES).map(|i| dyed(take(at(0, i)), SHEET_SHIRT)));
+            work.push(dyed(take(at(1, 1)), SHEET_SHIRT));
+        }
+        let mill = take(mill);
+        let mut mills: Vec<Baked> = [0, SAIL_FRAMES / 3, 2 * SAIL_FRAMES / 3].iter().map(|&f| overlay(&mill, v[sails + f].as_ref().expect("not taken"))).collect();
+        mills.push(mill);
+        let mut wares_row = vec![person];
+        wares_row.extend(world_wares);
+        small.push(wares_row);
+        small.push(land.iter().chain(&mills).cloned().collect());
+        small.push(work.clone());
+        let (half, rest) = work.split_at(4 * (POSE_FRAMES + 1));
+        let (fl, rest_land) = land.split_at(FLAG_FRAMES + FIELD_STAGES);
+        let big: Vec<Vec<&Baked>> =
+            vec![icon_row.iter().collect(), fl.iter().chain(&mills).collect(), rest_land.iter().collect(), half.iter().collect(), rest.iter().collect()];
+        let file = format!("{stem}-{}.png", t.name());
+        // PROPS_ZOOM=4 PROPS_ROWS=3,4: closer, only those rows.
+        let zoom = std::env::var("PROPS_ZOOM").ok().and_then(|z| z.parse().ok()).unwrap_or(SCALE);
+        let big: Vec<Vec<&Baked>> = match std::env::var("PROPS_ROWS") {
+            Ok(r) => big.into_iter().enumerate().filter(|(i, _)| r.split(',').any(|n| n == i.to_string())).map(|(_, r)| r).collect(),
+            Err(_) => big,
+        };
+        compose(&big, 0, zoom, &file);
+        written.push(file);
+    }
+    let game = format!("{stem}-game.png");
+    let refs: Vec<Vec<&Baked>> = small.iter().map(|r| r.iter().collect()).collect();
+    compose_scaled(&refs, GAME_SCALE, &game);
+    written.push(game);
+    println!(
+        "wrote {}, {} style: ware icons {}; flags, field stages, the mill turning and without sails; decor {:?} x{DECOR_SEEDS}; poses {:?} (frames, then facing lower left)",
+        written.join(", "),
+        style.name(),
+        WARES.join(", "),
+        Decor::ALL,
+        Pose::ALL,
+    );
 }
 
 /// Screen pixels per baked pixel in the game at zoom 1 on a HiDPI screen (1.6 world-to-screen,
@@ -681,9 +928,9 @@ mod focus {
             .iter()
             .map(|&st| {
                 let theme = std::env::var("FOCUS_THEME").ok().and_then(|t| Theme::parse(&t)).unwrap_or_default();
-                let mut r: Vec<Baked> = kinds.iter().map(|&k| { let s = source(k); bake(st, s.voxel_in(theme), s.shape_in(theme), None, None).b }).collect();
+                let mut r: Vec<Baked> = kinds.iter().map(|&k| { let s = source(k); bake(st, s.voxel_in(theme), s.shape_in(theme), None).b }).collect();
                 for i in 0..if close { 0 } else { 2 } {
-                    r.push(bake(st, move || catalog::leafy_tree(i), move || models::leafy_tree(i), None, None).b);
+                    r.push(bake(st, move || catalog::leafy_tree(i), move || models::leafy_tree(i), None).b);
                 }
                 r
             })
@@ -707,11 +954,22 @@ mod focus {
             .map(|(k, st)| {
                 let s = source(k);
                 let mut r: Vec<Baked> = bake_stages(st, theme, k).into_iter().map(|b| b.b).collect();
-                r.push(bake(st, s.voxel_in(theme), s.shape_in(theme), None, None).b);
+                r.push(bake(st, s.voxel_in(theme), s.shape_in(theme), None).b);
                 r
             })
             .collect();
         let refs: Vec<Vec<&Baked>> = rows.iter().map(|r| r.iter().collect()).collect();
         compose(&refs, 0, 2, &path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn modelled_wares_follow_the_sim_order() {
+        assert_eq!(vox::props::WARES.len(), sim::Ware::ALL.len());
+        for (name, w) in vox::props::WARES.iter().zip(sim::Ware::ALL) {
+            assert_eq!(*name, format!("{w:?}"));
+        }
     }
 }

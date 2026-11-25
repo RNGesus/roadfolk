@@ -18,6 +18,8 @@ use std::time::{Duration, Instant};
 use art::Art;
 use gfx::Gfx;
 use macroquad::prelude::*;
+use vox::models::Pose;
+use vox::nature::Decor;
 use sim::{
     scenario, BuildState, BuildingKind, Command, Deposit, Job, Map, NodeId, Object, Size, Terrain, Walker,
     Ware, WorkerState, World, GRAIN_RIPE, STEP_TICKS, TICKS_PER_SECOND, TREE_MATURE,
@@ -96,6 +98,9 @@ enum Sprite {
     /// piles) rather than a bed of rubble.
     Rubble(Vec2, f32, u32, bool),
     Field(NodeId, u32),
+    /// Decoration on open land (modelled styles only): where it stands on screen, its scale, what
+    /// it is, and which one.
+    Decor(Vec2, f32, Decor, u32),
     Animal(u32),
     Flag(u32),
     Building(u32),
@@ -187,6 +192,9 @@ struct Args {
     kinds: Vec<BuildingKind>,
     /// Write every building and tree in every theme at in-game size to a PNG and exit.
     game_sheet: Option<String>,
+    /// Write the wares, flags, fields, decoration, work poses and mill sails in every theme to a
+    /// PNG (and at game size to `<name>-game.png`) and exit.
+    props_sheet: Option<String>,
 }
 
 fn parse_args() -> Args {
@@ -213,6 +221,7 @@ fn parse_args() -> Args {
         theme_sheet: None,
         kinds: Vec::new(),
         game_sheet: None,
+        props_sheet: None,
     };
     let mut it = web::args().into_iter();
     while let Some(a) = it.next() {
@@ -262,6 +271,7 @@ fn parse_args() -> Args {
             }
             "--theme-sheet" => args.theme_sheet = it.next(),
             "--game-sheet" => args.game_sheet = it.next(),
+            "--props-sheet" => args.props_sheet = it.next(),
             "--kinds" => {
                 for name in it.next().unwrap_or_default().split(',') {
                     match BuildingKind::ALL.into_iter().find(|k| format!("{k:?}").eq_ignore_ascii_case(name)) {
@@ -336,6 +346,10 @@ fn main() {
     }
     if let Some(path) = &args.game_sheet {
         voxart::write_game_sheet(path, args.art.unwrap_or(voxart::Style::Smooth));
+        return;
+    }
+    if let Some(path) = &args.props_sheet {
+        voxart::write_props_sheet(path, args.art.unwrap_or(voxart::Style::Smooth));
         return;
     }
     if let Some(path) = &args.style_sheet {
@@ -809,6 +823,17 @@ impl Game {
                 yard.draw(self.art.get(b.kind).place(p, z), WHITE);
             }
         }
+        // The soil of modelled grain fields, likewise.
+        if self.art.modelled() {
+            for n in 0..map.len() as NodeId {
+                if let Object::Field { age } = map.object[n as usize] {
+                    if on_screen(self.sp(n), 30.0 * z) {
+                        let ((_, soil), at) = self.vox_field(n, age, z);
+                        soil.draw(at, WHITE);
+                    }
+                }
+            }
+        }
 
         // Roads: a soft worn verge, the packed dirt, and a lighter wheel-worn centre
         let verge = Color::from_rgba(70, 58, 36, 150);
@@ -859,7 +884,11 @@ impl Game {
                     sprites.push((p.y, Sprite::Building(b)))
                 }
                 Object::Building(_) => {}
-                Object::None => {}
+                Object::None => {
+                    if let (true, Some((at, scale, kind, seed))) = (self.art.modelled(), self.decor_at(n, z)) {
+                        sprites.push((at.y, Sprite::Decor(at, scale, kind, seed)));
+                    }
+                }
             }
         }
         for (i, c) in self.world.carriers.iter().enumerate() {
@@ -876,7 +905,9 @@ impl Game {
         }
         for (i, w) in self.world.workers.iter().enumerate() {
             if w.state != WorkerState::Inside {
-                let p = self.walker_pos(&w.walker);
+                // Modelled workers at work stand beside their spot.
+                let stand = self.art.models().and_then(|_| self.work_pose(i as u32, z)).map(|(_, at, _)| at);
+                let p = stand.unwrap_or_else(|| self.walker_pos(&w.walker));
                 if on_screen(p, 20.0 * z) {
                     sprites.push((p.y + 0.2, Sprite::Worker(i as u32)));
                 }
@@ -911,12 +942,21 @@ impl Game {
                     let c = &self.world.carriers[i as usize];
                     if let Some(ware) = c.carrying.map(|g| self.world.goods[&g].ware) {
                         let load = vox::nature::DONKEY_LOAD_Z * vox::bake::H / voxart::PX_PER_WORLD + 2.5;
-                        draw_ware(vec2(at.pos.x + at.size.x / 2.0, at.ground - load * z), z, ware);
+                        self.draw_ware(vec2(at.pos.x + at.size.x / 2.0, at.ground - load * z), z, ware);
                     }
                 }
                 Sprite::Rock(n, amount) => draw_rock(self.sp(n), z, amount),
                 Sprite::Rubble(..) => {}
+                Sprite::Field(n, age) if self.art.modelled() => {
+                    let ((plants, _), at) = self.vox_field(n, age, z);
+                    plants.draw(at, WHITE);
+                }
                 Sprite::Field(n, age) => draw_field(self.sp(n), z, age, n, t),
+                Sprite::Decor(..) => {
+                    if let Some((sprite, at)) = self.vox_decor(s) {
+                        sprite.draw(at, WHITE);
+                    }
+                }
                 Sprite::Animal(id) => {
                     let a = &self.world.animals[&id];
                     draw_deer(self.walker_pos(&a.walker), z, self.facing(&a.walker, id), a.walker.is_moving(), id, t);
@@ -937,7 +977,13 @@ impl Game {
                 }
                 Sprite::Worker(i) if self.art.modelled() => {
                     let w = &self.world.workers[i as usize];
-                    self.draw_vox_person(&w.walker, i + 10_000, worker_shirt(w.kind), w.carrying, z);
+                    match self.vox_worker(i, z, t) {
+                        Some(((body, cloth), at)) => {
+                            body.draw(at, WHITE);
+                            cloth.draw(at, shirt_tint(worker_shirt(w.kind)));
+                        }
+                        None => self.draw_vox_person(&w.walker, i + 10_000, worker_shirt(w.kind), w.carrying, z),
+                    }
                 }
                 Sprite::Worker(i) => {
                     let w = &self.world.workers[i as usize];
@@ -995,8 +1041,24 @@ impl Game {
                 body.draw_shadow(at, 1.0);
             }
             Sprite::Worker(i) if self.art.modelled() => {
-                let ((body, _), at) = self.vox_person(&self.world.workers[i as usize].walker, i + 10_000, z);
+                let ((body, _), at) = match self.vox_worker(i, z, t) {
+                    Some(pose) => pose,
+                    None => self.vox_person(&self.world.workers[i as usize].walker, i + 10_000, z),
+                };
                 body.draw_shadow(at, 1.0);
+            }
+            Sprite::Field(n, age) if self.art.modelled() => {
+                let ((plants, _), at) = self.vox_field(n, age, z);
+                plants.draw_shadow(at, 1.0);
+            }
+            Sprite::Decor(..) => {
+                if let Some((sprite, at)) = self.vox_decor(s) {
+                    sprite.draw_shadow(at, 1.0);
+                }
+            }
+            Sprite::Flag(f) if self.art.modelled() => {
+                let ((flag, _), at) = self.vox_flag(f, z, t);
+                flag.draw_shadow(at, 1.0);
             }
             Sprite::Tree(n, age) => {
                 let p = self.sp(n);
@@ -1036,6 +1098,9 @@ impl Game {
                 }
                 if let Some(sails) = self.sails_of(b as usize, at) {
                     sails.draw_shadow(at.ground);
+                }
+                if let Some((sails, at)) = self.vox_sails(b as usize, z) {
+                    sails.draw_shadow(at, 1.0);
                 }
             }
             Sprite::Field(n, age) => {
@@ -1087,16 +1152,173 @@ impl Game {
         let p = self.sp(flag.node);
         const SLOTS: [(f32, f32); 8] =
             [(-6.0, 1.0), (6.0, 1.0), (-4.0, 5.0), (4.0, 5.0), (-9.0, -3.0), (9.0, -3.0), (0.0, 7.0), (0.0, -4.0)];
-        for (i, gid) in flag.goods.iter().enumerate() {
-            let (dx, dy) = SLOTS[i % SLOTS.len()];
-            draw_ware(vec2(p.x + dx * z, p.y + dy * z), z, self.world.goods[gid].ware);
+        // The wares waiting behind the pole, the flag, then those in front of it.
+        let wares = |behind: bool| {
+            for (i, gid) in flag.goods.iter().enumerate() {
+                let (dx, dy) = SLOTS[i % SLOTS.len()];
+                if (dy < 0.0) == behind {
+                    self.draw_ware(vec2(p.x + dx * z, p.y + dy * z), z, self.world.goods[gid].ware);
+                }
+            }
+        };
+        wares(true);
+        if self.art.modelled() {
+            let ((pole, cloth), at) = self.vox_flag(f, z, get_time() as f32);
+            pole.draw(at, WHITE);
+            cloth.draw(at, shirt_tint(FLAG_BLUE));
+            wares(false);
+            return;
         }
         draw_line(p.x, p.y, p.x, p.y - 15.0 * z, 1.5 * z, Color::from_rgba(60, 45, 30, 255));
         let wave = (get_time() as f32 * 4.0 + f as f32).sin() * 1.2 * z;
         let (a, b, c) = (vec2(p.x, p.y - 15.0 * z), vec2(p.x, p.y - 9.0 * z), vec2(p.x + 8.0 * z, p.y - 12.5 * z + wave));
-        draw_triangle(a, b, c, Color::from_rgba(40, 90, 200, 255));
+        draw_triangle(a, b, c, FLAG_BLUE);
         // Lit upper half of the cloth
         draw_triangle(a, (a + b) * 0.5, c, Color::from_rgba(70, 125, 230, 255));
+        wares(false);
+    }
+
+    /// A modelled flag waving at time `t`: the flag and its cloth, and where they go.
+    fn vox_flag(&self, f: u32, z: f32, t: f32) -> (&(art::Sprite, art::Sprite), art::Placement) {
+        let pair = self.art.models().expect("a modelled style").flag(t, f);
+        (pair, pair.0.place(self.sp(self.world.flags[f as usize].node), z))
+    }
+
+    /// A modelled grain field of `age`: the plants and the soil, and where they go.
+    fn vox_field(&self, n: NodeId, age: u32, z: f32) -> (&(art::Sprite, art::Sprite), art::Placement) {
+        let pair = self.art.models().expect("a modelled style").field(age as f32 / GRAIN_RIPE as f32);
+        (pair, pair.0.place(self.sp(n), z))
+    }
+
+    /// The baked sails of a modelled mill, turned to its angle, and where they go (over the mill).
+    fn vox_sails(&self, b: usize, z: f32) -> Option<(&art::Sprite, art::Placement)> {
+        let bl = &self.world.buildings[b];
+        if bl.kind != BuildingKind::Mill || !matches!(bl.state, BuildState::Active) {
+            return None;
+        }
+        let sails = self.art.models()?.sails(self.sails.get(b).map_or(0.9, |s| s.0));
+        Some((sails, sails.place(self.sp(bl.node), z)))
+    }
+
+    /// The decoration for an open node, if it gets any: where it stands, its scale, what it is and
+    /// which one. Reeds by the water, bushes and flowers here and there on grass, outcrops on the
+    /// mountains; never on roads or next to buildings and flags. Only looks, nothing in the game
+    /// knows about it (a tree planted or a field sown there replaces it).
+    fn decor_at(&self, n: NodeId, z: f32) -> Option<(Vec2, f32, Decor, u32)> {
+        let map = &self.world.map;
+        let i = n as usize;
+        if map.object[i] != Object::None || map.road[i].is_some() {
+            return None;
+        }
+        if map.neighbors(n).any(|nb| matches!(map.object[nb as usize], Object::Building(_) | Object::Flag(_))) {
+            return None;
+        }
+        let h = |k: u32| hash01(n.wrapping_mul(0x2C1B_3C6D).wrapping_add(k * 0x9E37));
+        let p = self.sp(n);
+        let mut at = p + vec2((h(4) - 0.5) * 10.0, (h(5) - 0.5) * 5.0) * z;
+        let kind = match map.terrain[i] {
+            Terrain::Grass => {
+                let water = map.neighbors(n).find(|&nb| map.terrain[nb as usize] == Terrain::Water);
+                match water {
+                    Some(w) if h(1) < 0.55 => {
+                        // In the shallows, between the node and the water.
+                        at = p.lerp(self.sp(w), 0.3 + 0.15 * h(4));
+                        Decor::Reeds
+                    }
+                    _ if h(2) < 0.09 => Decor::Bush,
+                    _ if h(2) < 0.16 => Decor::Flowers,
+                    _ => return None,
+                }
+            }
+            Terrain::Mountain if h(3) < 0.35 => Decor::Outcrop,
+            _ => return None,
+        };
+        Some((at, z * (0.8 + 0.4 * h(6)), kind, (h(7) * 1024.0) as u32))
+    }
+
+    /// The sprite of a piece of decoration, and where it goes.
+    fn vox_decor(&self, s: &Sprite) -> Option<(&art::Sprite, art::Placement)> {
+        let Sprite::Decor(at, scale, kind, seed) = *s else { return None };
+        let sprite = self.art.models()?.decor(kind, seed);
+        Some((sprite, sprite.place(at, scale)))
+    }
+
+    /// What a worker at work does, for the modelled styles: the pose, where they stand (screen
+    /// space) and which way they face. They stand beside the tree, stone, field or animal they work
+    /// on, facing it, and fishers at the water's edge; `None` unless at work.
+    fn work_pose(&self, i: u32, z: f32) -> Option<(Pose, Vec2, Vec2)> {
+        let w = &self.world.workers[i as usize];
+        if w.state != WorkerState::Working {
+            return None;
+        }
+        let target = w.target?;
+        let Job::Field { task, .. } = w.kind.spec().job else { return None };
+        let map = &self.world.map;
+        let tp = self.sp(target);
+        // Left or right of the spot, facing it.
+        let side = if hash01(i.wrapping_mul(31).wrapping_add(target)) < 0.5 { -1.0 } else { 1.0 };
+        let beside = |p: Vec2, d: f32| (p + vec2(side * d, 1.5) * z, vec2(-side, 0.0));
+        let ((at, dir), pose) = match task {
+            sim::Task::CutTree => (beside(tp, 7.0), Pose::Chop),
+            sim::Task::Quarry => (beside(tp, 9.0), Pose::Pick),
+            sim::Task::PlantTree => (beside(tp, 5.0), Pose::Dig),
+            sim::Task::Farm => match map.object[target as usize] {
+                Object::Field { age } if age >= GRAIN_RIPE => (beside(tp, 8.0), Pose::Reap),
+                _ => (beside(tp, 4.0), Pose::Sow),
+            },
+            sim::Task::Fish => {
+                let water = map
+                    .neighbors(target)
+                    .find(|&nb| map.resource[nb as usize].kind == Deposit::Fish)
+                    .or_else(|| map.neighbors(target).find(|&nb| map.terrain[nb as usize] == Terrain::Water))?;
+                let wp = self.sp(water);
+                ((tp.lerp(wp, 0.3), wp - tp), Pose::Fish)
+            }
+            sim::Task::Hunt => {
+                let prey = w.prey.and_then(|id| self.world.animals.get(&id)).map_or(tp, |a| self.walker_pos(&a.walker));
+                (beside(prey, 14.0), Pose::Shoot)
+            }
+        };
+        Some((pose, at, dir))
+    }
+
+    /// The modelled figure of a worker at work (see [`Game::work_pose`]), in step with time `t`, and
+    /// where it goes.
+    fn vox_worker(&self, i: u32, z: f32, t: f32) -> Option<(&(art::Sprite, art::Sprite), art::Placement)> {
+        let (pose, at, dir) = self.work_pose(i, z)?;
+        // Frames in order, at four a second: a long wind-up and a quick blow for tools, a slow
+        // bob for the rod, the bow drawn and loosed.
+        let seq: &[usize] = match pose {
+            Pose::Chop | Pose::Pick | Pose::Dig => &[0, 0, 1, 2, 2, 1],
+            Pose::Fish => &[0, 0, 1, 1, 0, 2],
+            Pose::Reap => &[0, 1, 2, 2, 1, 0],
+            Pose::Sow => &[0, 1, 2, 2],
+            Pose::Shoot => &[0, 1, 1, 1, 2, 2],
+        };
+        let k = (t * 4.0 + hash01(i + 77) * 6.0) as usize;
+        let pair = self.art.models()?.worker(pose, dir, seq[k % seq.len()]);
+        Some((pair, pair.0.place(at, z)))
+    }
+
+    /// A ware lying at `p` (its middle) or carried there, `z` as for [`draw_ware`]: modelled in the
+    /// modelled styles.
+    fn draw_ware(&self, p: Vec2, z: f32, w: Ware) {
+        match self.art.models() {
+            Some(m) => {
+                let sprite = m.ware(ware_index(w));
+                sprite.draw(sprite.place(p + vec2(0.0, 1.5 * z), z), WHITE);
+            }
+            None => draw_ware(p, z, w),
+        }
+    }
+
+    /// A ware in the HUD, `z` as for [`draw_ware`]: the modelled one baked large in the modelled
+    /// styles.
+    pub fn draw_ware_icon(&self, p: Vec2, z: f32, w: Ware) {
+        match self.art.models() {
+            Some(m) => m.ware_icon(ware_index(w)).draw_icon(Rect::new(p.x - 3.4 * z, p.y - 3.4 * z, 6.8 * z, 6.8 * z), WHITE),
+            None => draw_ware(p, z, w),
+        }
     }
 
     /// Turning sails for a mill, placed on its sprite.
@@ -1119,6 +1341,9 @@ impl Game {
                 if let Some(sails) = self.sails_of(b, at) {
                     sails.draw();
                 }
+                if let Some((sails, at)) = self.vox_sails(b, z) {
+                    sails.draw(at, WHITE);
+                }
             }
             BuildState::Construction { delivered, .. } => {
                 // A faint ghost of the finished building, the work done so far (the modelled stage
@@ -1129,7 +1354,7 @@ impl Game {
                     Some(stage) => stage.draw(at, WHITE),
                     None => sprite.draw_rising(at, bl.build_fraction()),
                 }
-                draw_checklist(vec2(at.pos.x + at.size.x * 0.85, at.ground), z, bl.kind, &delivered);
+                draw_checklist(vec2(at.pos.x + at.size.x * 0.85, at.ground), z, bl.kind, &delivered, &|q, w| self.draw_ware(q, z, w));
             }
         }
     }
@@ -1229,11 +1454,9 @@ impl Game {
     fn draw_vox_person(&self, w: &Walker, id: u32, shirt: Color, carrying: Option<Ware>, z: f32) {
         let ((body, cloth), at) = self.vox_person(w, id, z);
         body.draw(at, WHITE);
-        // The shirt is baked from light greys: brighten the tint so it ends up near `shirt`.
-        let lift = |c: f32| (c / 0.88).min(1.0);
-        cloth.draw(at, Color::new(lift(shirt.r), lift(shirt.g), lift(shirt.b), 1.0));
+        cloth.draw(at, shirt_tint(shirt));
         if let Some(ware) = carrying {
-            draw_ware(vec2(at.pos.x + at.size.x / 2.0, at.ground - 17.5 * z), z, ware);
+            self.draw_ware(vec2(at.pos.x + at.size.x / 2.0, at.ground - 17.5 * z), z, ware);
         }
     }
 
@@ -1342,20 +1565,34 @@ fn draw_person(p: Vec2, z: f32, shirt: Color, carrying: Option<Ware>, moving: bo
 }
 
 /// Material checklist next to a construction site: delivered wares, empty slots for the missing ones.
-fn draw_checklist(at: Vec2, z: f32, kind: BuildingKind, delivered: &sim::Stock) {
+fn draw_checklist(at: Vec2, z: f32, kind: BuildingKind, delivered: &sim::Stock, ware_at: &dyn Fn(Vec2, Ware)) {
     let cost = kind.cost();
     let mut i = 0;
     for ware in Ware::ALL {
         for k in 0..cost[ware] {
             let q = vec2(at.x + (i / 2) as f32 * 6.0 * z, at.y - (i % 2) as f32 * 6.0 * z);
             if k < delivered[ware] {
-                draw_ware(q, z, ware);
+                ware_at(q, ware);
             } else {
                 draw_rectangle_lines(q.x - 2.5 * z, q.y - 2.5 * z, 5.0 * z, 5.0 * z, 0.6 * z, Color::new(1.0, 1.0, 1.0, 0.5));
             }
             i += 1;
         }
     }
+}
+
+/// The tint for cloth baked from light greys (shirts, flags), so it ends up near `c`.
+fn shirt_tint(c: Color) -> Color {
+    let lift = |c: f32| (c / 0.88).min(1.0);
+    Color::new(lift(c.r), lift(c.g), lift(c.b), 1.0)
+}
+
+/// The flags' cloth (one player, one colour).
+const FLAG_BLUE: Color = Color::new(40.0 / 255.0, 90.0 / 255.0, 200.0 / 255.0, 1.0);
+
+/// Index of `w` in [`Ware::ALL`] (and in `vox::props::WARES`).
+fn ware_index(w: Ware) -> usize {
+    Ware::ALL.iter().position(|&x| x == w).expect("every ware is in Ware::ALL")
 }
 
 fn worker_shirt(kind: BuildingKind) -> Color {

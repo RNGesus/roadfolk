@@ -159,6 +159,191 @@ pub fn pack_donkey(frame: usize) -> Scene {
     s
 }
 
+/// Kinds of decoration scattered over open land ([`decor`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub enum Decor {
+    /// A shrub on grass: a leafy bush, dry scrub in the desert, a clipped flowering shrub in the
+    /// East Asian theme.
+    Bush,
+    /// Flowers in a tuft of grass; a rosette of thick leaves in the desert.
+    Flowers,
+    /// Reeds at the water's edge: with cattails, papyrus in the desert, with pale plumes in the East
+    /// Asian theme.
+    Reeds,
+    /// Bare rock on a mountainside: a blocky outcrop, a layered mesa in the desert, mossy boulders
+    /// in the East Asian theme.
+    Outcrop,
+}
+
+impl Decor {
+    pub const ALL: [Decor; 4] = [Decor::Bush, Decor::Flowers, Decor::Reeds, Decor::Outcrop];
+}
+
+/// Different pieces of each kind of [`Decor`].
+pub const DECOR_SEEDS: u32 = 3;
+
+/// A piece of decoration of `kind` in `t`, varied by `seed`, standing on the centre of its
+/// footprint.
+pub fn decor(t: Theme, kind: Decor, seed: u32) -> Scene {
+    match kind {
+        Decor::Bush => bush(t, seed),
+        Decor::Flowers => flowers(t, seed),
+        Decor::Reeds => reeds(t, seed),
+        Decor::Outcrop => outcrop(t, seed),
+    }
+}
+
+fn bush(t: Theme, seed: u32) -> Scene {
+    let mut s = Scene::new(5, 5, 4, 0).themed(t);
+    let c = 2.5;
+    match t {
+        Theme::Desert => {
+            // Dry scrub: a tangle of twigs with a few tufts of grey-green and dry grass at the foot.
+            for k in 0..9 {
+                let a = k as f32 * 2.3 + r(k, seed) * 0.8;
+                let d = 1.0 + 0.9 * r(k + 10, seed);
+                s.rod(Bark, [c, c, 0.2], [c + a.cos() * d, c + a.sin() * d, 1.2 + 1.3 * r(k + 20, seed)], 0.09).tone(1);
+            }
+            for k in 0..6 {
+                let a = k as f32 * 1.1 + r(k + 30, seed);
+                let d = 0.5 + 0.9 * r(k + 40, seed);
+                s.ellipsoid(Palm, [c + a.cos() * d, c + a.sin() * d, 1.3 + 0.9 * r(k + 50, seed)], [0.55, 0.55, 0.4]).tone(1);
+            }
+            for k in 0..4 {
+                let a = k as f32 * 1.6 + 0.5;
+                s.ellipsoid(Thatch, [c + a.cos() * 1.3, c + a.sin() * 1.3, 0.25], [0.5, 0.45, 0.35]).tone(1);
+            }
+        }
+        Theme::Asian => {
+            // A clipped, rounded shrub with a scatter of red blossoms.
+            s.ellipsoid(Leaves, [c, c, 1.15], [1.9, 1.75, 1.2]);
+            s.ellipsoid(Leaves, [c - 0.3, c - 0.2, 1.75], [1.3, 1.2, 0.9]);
+            for k in 0..9 {
+                let a = k as f32 * 2.4 + r(k, seed);
+                let up = 0.4 + 0.5 * r(k + 10, seed);
+                s.ellipsoid(Maple, [c + a.cos() * 1.55 * (1.0 - up * 0.4), c + a.sin() * 1.45 * (1.0 - up * 0.4), 1.0 + up * 1.2], [0.28, 0.28, 0.22]).tone(3);
+            }
+        }
+        Theme::Default => {
+            for k in 0..5 {
+                let a = k as f32 * 1.3 + r(k, seed);
+                let d = if k == 0 { 0.0 } else { 0.8 + 0.4 * r(k + 10, seed) };
+                let rad = if k == 0 { 1.35 } else { 0.85 + 0.3 * r(k + 20, seed) };
+                let x = (c + a.cos() * d).clamp(rad, 5.0 - rad);
+                let y = (c + a.sin() * d).clamp(rad, 5.0 - rad);
+                s.ellipsoid(Leaves, [x, y, rad * 0.95 + 0.2], [rad, rad, rad * 0.9]);
+            }
+        }
+    }
+    s
+}
+
+fn flowers(t: Theme, seed: u32) -> Scene {
+    let mut s = Scene::new(5, 5, 3, 0).themed(t);
+    let c = 2.5;
+    if t == Theme::Desert {
+        // A rosette of thick, pointed leaves.
+        s.ellipsoid(Palm, [c, c, 0.45], [1.0, 1.0, 0.6]).tone(2);
+        for k in 0..9 {
+            let a = k as f32 / 9.0 * std::f32::consts::TAU + r(k, seed) * 0.4;
+            let (rise, out) = (0.8 + 1.2 * r(k + 10, seed), 1.4 + 0.5 * r(k + 20, seed));
+            s.rod(Palm, [c, c, 0.4], [c + a.cos() * out, c + a.sin() * out, rise], 0.26).tone(2 + (k % 2) as u8);
+        }
+        for k in 0..3 {
+            s.ellipsoid(Rock, [0.7 + 3.6 * r(k + 30, seed), 4.2 + 0.4 * r(k + 40, seed), 0.15], [0.3, 0.25, 0.2]);
+        }
+        return s;
+    }
+    let colours: [(crate::Mat, u8); 3] = match t {
+        Theme::Asian => [(Paper, 2), (Lacquer, 3), (Maple, 4)],
+        _ => [(Plaster, 2), (Gold, 1), (Banner, 1)],
+    };
+    for k in 0..6 {
+        let a = k as f32 * 1.9 + r(k, seed);
+        let d = 0.4 + 1.3 * r(k + 10, seed);
+        s.ellipsoid(Leaves, [c + a.cos() * d, c + a.sin() * d, 0.35], [0.8, 0.72, 0.55]).tone(3);
+    }
+    for k in 0..11 {
+        let a = k as f32 * 2.5 + r(k + 30, seed);
+        let d = 0.3 + 1.6 * r(k + 40, seed);
+        let (x, y) = (c + a.cos() * d, c + a.sin() * d);
+        let h = 0.7 + 0.8 * r(k + 50, seed);
+        s.rod(Leaves, [x, y, 0.2], [x, y, h], 0.05).tone(2);
+        let (m, tone) = colours[(hash(k, 3, 0, seed) % 3) as usize];
+        s.ellipsoid(m, [x, y, h], [0.2, 0.2, 0.15]).tone(tone);
+    }
+    s
+}
+
+fn reeds(t: Theme, seed: u32) -> Scene {
+    let mut s = Scene::new(5, 5, 5, 0).themed(t);
+    let c = 2.5;
+    let stem = if t == Theme::Desert { Palm } else { Leaves };
+    s.ellipsoid(stem, [c, c, 0.3], [1.2, 1.0, 0.45]).tone(1);
+    for k in 0..13 {
+        let a = k as f32 * 2.4 + r(k, seed);
+        let d = 0.2 + 1.2 * r(k + 10, seed);
+        let (x, y) = (c + a.cos() * d, c + a.sin() * d);
+        let h = 2.2 + 2.0 * r(k + 20, seed);
+        let lean = [(r(k + 30, seed) - 0.5) * 0.8, (r(k + 40, seed) - 0.5) * 0.8];
+        let tip = [(x + lean[0]).clamp(0.3, 4.7), (y + lean[1]).clamp(0.3, 4.7), h];
+        s.rod(stem, [x, y, 0.1], tip, 0.07).tone(1 + (k % 3) as u8);
+        match t {
+            // Papyrus: a little umbrella of threads on every stem.
+            Theme::Desert => {
+                s.ellipsoid(Palm, [tip[0], tip[1], h + 0.1], [0.45, 0.45, 0.2]).tone(3);
+            }
+            Theme::Asian if k % 3 == 0 => {
+                s.ellipsoid(Canvas, [tip[0], tip[1], h + 0.2], [0.18, 0.18, 0.5]).tone(2);
+            }
+            Theme::Default if k % 4 == 0 => {
+                s.ellipsoid(Bark, [tip[0], tip[1], h - 0.5], [0.15, 0.15, 0.45]).tone(0);
+            }
+            _ => {}
+        }
+    }
+    s
+}
+
+fn outcrop(t: Theme, seed: u32) -> Scene {
+    let mut s = Scene::new(7, 7, 6, 0).themed(t);
+    let c = 3.5;
+    match t {
+        Theme::Desert => {
+            // A small mesa: slabs stacked and stepping in, banded light and dark.
+            let mut lo = [0.8 + 0.4 * r(1, seed), 0.9 + 0.4 * r(2, seed)];
+            let mut hi = [6.2 - 0.4 * r(3, seed), 6.1 - 0.4 * r(4, seed)];
+            let mut z = 0.0;
+            for k in 0..4 {
+                let h = 0.8 + 0.5 * r(k + 10, seed);
+                s.rounded(Rock, [lo[0], lo[1], z], [hi[0], hi[1], z + h], 0.25).tone(1 + (k % 3) as u8);
+                z += h;
+                lo = [lo[0] + 0.35 + 0.4 * r(k + 20, seed), lo[1] + 0.3 + 0.4 * r(k + 30, seed)];
+                hi = [hi[0] - 0.3 - 0.4 * r(k + 40, seed), hi[1] - 0.35 - 0.4 * r(k + 50, seed)];
+                if hi[0] - lo[0] < 1.2 || hi[1] - lo[1] < 1.2 {
+                    break;
+                }
+            }
+            s.rounded(Rock, [5.0, 5.2, 0.0], [6.4, 6.5, 0.9], 0.3).tone(2);
+        }
+        Theme::Asian => {
+            // Rounded boulders with moss on their tops.
+            for k in 0..3 {
+                let a = k as f32 * 2.1 + r(k, seed);
+                let d = if k == 0 { 0.0 } else { 1.7 };
+                let rad = if k == 0 { 1.9 } else { 1.1 + 0.3 * r(k + 10, seed) };
+                let (x, y) = ((c + a.cos() * d).clamp(rad, 7.0 - rad), (c + a.sin() * d).clamp(rad, 7.0 - rad));
+                s.ellipsoid(Rock, [x, y, rad * 0.7], [rad, rad * 0.9, rad * 0.95]);
+                s.ellipsoid(Leaves, [x - 0.2, y - 0.2, rad * 1.45], [rad * 0.6, rad * 0.55, rad * 0.22]).tone(1);
+            }
+        }
+        Theme::Default => {
+            s.rock_mass((c - 0.2, c - 0.2, 0.0), (2.6, 2.4, 3.6 + 1.2 * r(5, seed)), seed);
+        }
+    }
+    s
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -179,6 +364,13 @@ mod tests {
         }
         for f in 0..WALK_FRAMES {
             assert!(count(&pack_donkey(f)) > 15, "donkey frame {f}: {}", count(&pack_donkey(f)));
+        }
+        for t in Theme::ALL {
+            for kind in Decor::ALL {
+                for seed in 0..DECOR_SEEDS {
+                    assert!(count(&decor(t, kind, seed)) >= 3, "{kind:?} {seed} ({t:?}) is nearly empty");
+                }
+            }
         }
         // Every leg reaches the ground in every frame, in voxels too.
         for m in [voxelize(&deer(0, false), 1), voxelize(&pack_donkey(2), 1)] {

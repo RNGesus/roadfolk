@@ -33,6 +33,9 @@ running game.
 - `--art <style> --voxel-sheet out.png` writes every model of one style.
 - `--art fine --theme-sheet out.png [--kinds Mill,Well]` writes the same buildings in every theme.
 - `--art fine --game-sheet out.png` writes everything at game size (0.58 screen px per sprite px, HiDPI).
+- `--art fine --props-sheet out.png` writes the small things (see below): one sheet per theme
+  (`out-<theme>.png`) and all themes at game size (`out-game.png`). `PROPS_ZOOM=4 PROPS_ROWS=3,4` zooms in
+  on chosen rows (0 ware icons, 1 flags, fields and mills, 2 decoration, 3 and 4 work poses).
 - For close-ups: `FOCUS=out.png [FOCUS_CLOSE=Bakery,Fisher] [FOCUS_THEME=desert] cargo test -p roadfolk focus -- --ignored`.
 - To see the art in the game, use `--visible --screenshot` on a machine with a display, or
   `tools/play-remote.sh`. Remote play needs packages that are not installed here; ask before installing.
@@ -61,8 +64,58 @@ running game.
   has a light top next to a darker side. Ambient occlusion is already weakened for scale > 1 in `bake.rs`.
   A real fix would shade fine voxels with the smooth surface normal (a baker change).
 - **Grain rows** look like rounded blocks.
-- **Mill sails** are only drawn by the game, so the sheets show the mills without them.
+- **Mill sails:** fixed for the modelled styles. They are baked now (see below) and show on the props
+  sheet. The painted mill still gets the drawn 2D sails.
 - **Shirts** look white on sheets because they are tinted per trade in the game. This is expected.
+
+## Small things (props), added 2026-11-24
+
+Everything on the map besides buildings, trees, stones and animals is modelled too now (`vox::props`,
+`nature::decor`, `models::worker`), in all three themes and all modelled styles. The painted style keeps
+the old 2D drawing for all of it.
+
+- **Wares** (`props::ware`, in `Ware::ALL` order; a test checks the order): modelled 3× finer than
+  buildings, in a 2 × 2 unit box. Each is baked twice: at the game's density (drawn 1.35× larger than true to
+  scale, so it reads next to people) at flags, on heads and donkeys and in the construction checklist; and
+  at full detail for the HUD. Themes differ in shape: water in a bucket, a clay jar or a bamboo-hooped bucket;
+  bread as loaves, flatbreads or a steamer of buns; beer in a barrel, an amphora or a glazed jar; coins
+  stacked or strung; straight, curved or slightly curved swords; round, studded leather or tall lacquered
+  shields.
+- **Flags** (`props::flag`): four waving frames, the cloth in `Mat::Dye` drawn in the owner's colour like
+  shirts. There is only one player yet, so the colour is the old blue (`FLAG_BLUE`). Default: a rectangular
+  flag; desert: a pennant with a copper finial; asian: a vertical banner on a crossbar.
+- **Grain fields** (`props::field`): five growth stages, chosen from the field's age. The soil is a ground
+  layer under roads like yards. Desert fields have an earth bank and an irrigation channel; asian fields
+  are rice paddies.
+- **Mill sails** (`props::sails`): 12 frames covering one blade's turn (4 blades, 6 in the desert), laid
+  over the mill on the same node and picked from the sail angle the game already eases. Default: lattice
+  sails; desert: cloth fans tied tip to tip; asian: mats with bamboo battens. The mill's icon shows them
+  through `Sprite::with_overlay`.
+- **Workers at work** (`models::worker`, 7 poses × 3 frames × 4 facings, with the shirt as the tinted
+  layer): chop, pick, dig, fish, reap, sow and shoot. They stand beside their tree, stone, field or animal
+  facing it (left or right by a hash), and fishers stand at the water's edge facing it.
+- **Decoration** (`nature::decor`; bush, flowers, reeds, outcrop; 3 of each): looks only, the sim knows
+  nothing of it. It is placed per node by a hash: reeds on about half the grass nodes next to water, set
+  toward the water; a bush or flowers on about 16% of grass; an outcrop on about a third of mountain nodes.
+  It never sits on roads, objects, or next to buildings and flags, and it disappears when a tree or field
+  takes the node.
+- **Thin things in the voxel style** (flag cloth, sails, workers' tools) vanish at whole-voxel size. The
+  voxel style builds them, and wares, from fine voxels.
+- Baking the extra models makes a style's start-up bake about 60% longer (0.25 → 0.41 s for smooth on 12
+  cores). The browser build bakes on one thread, so this is noticeable there.
+
+### Weak spots of the small things
+- **Never seen in the running game**, like all modelled art. These were set by eye on sheets and need a
+  look in play: where wares sit on heads and at flags (the flag's ware slots were laid out for the smaller
+  2D icons, so the larger wares may overlap), how far workers stand from their spot, and how dense the
+  decoration is.
+- **Archers facing lower right** hold the bow edge-on in front of the body; it reads only facing the other
+  way.
+- **In the voxel style, workers at work** use fine voxels and look finer than the walking catalog people.
+- **The asian banner** hangs almost still; only its edge ripples.
+- **Item 7 of the voxel list is not done:** military buildings, ships and border posts need the sim
+  first (players, soldiers, water transport, territory). The fixed grid sizes per building also limit new
+  kinds.
 
 ## What we can or should do
 
@@ -88,6 +141,7 @@ Suggested order:
    should stay a first-class option.
 7. **Check the art in the real game once there is a way to see it.** Scale, readability next to roads,
    carriers and terrain, and how the yards sit on the map have never been checked in the running game.
+   The same goes for the small things (wares, flags, fields, sails, work poses, decoration).
 8. **Pick a favourite** between smooth and fine (or keep both) once they have been seen in the game.
    That would let us drop work on the other styles.
 

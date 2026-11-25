@@ -699,9 +699,17 @@ pub fn voxelize_sloped(sc: &Scene) -> Model {
 /// patterns, the same light, shadow and outlines as the voxel baker. The ground layer is drawn
 /// per pixel with a soft rim. With `tint`, the pixels of that material also come separately.
 pub fn render(sc: &Scene, tint: Option<Mat>) -> Baked {
+    render_at(sc, tint, 1.0)
+}
+
+/// Like [`render`], for a scene modelled `scale` units to one unit of the normal grid (small
+/// things built in finer detail, such as wares): the image has the normal grid's pixel density,
+/// and patterns and creases keep their normal size.
+pub fn render_at(sc: &Scene, tint: Option<Mat>, scale: f32) -> Baked {
     let f = Field::new(sc);
     let probe = Model::new(sc.w, sc.d, sc.h);
-    let (w, h) = bake::size_of(&probe);
+    let (a, hh) = (A / scale, H / scale);
+    let (w, h) = bake::size_px(&probe, a, hh);
     let k = H / A;
     let dir = [-k, -k, -1.0];
     let dl = (2.0 * k * k + 1.0).sqrt();
@@ -709,10 +717,10 @@ pub fn render(sc: &Scene, tint: Option<Mat>) -> Baked {
     let sun = bake::normalize(bake::SUN);
     let size = [sc.w as f32, sc.d as f32, sc.h as f32];
     let origin_of = |px: usize, py: usize| {
-        let sx = px as f32 + 0.5 - sc.d as f32 * A;
-        let sy = py as f32 + 0.5 - sc.h as f32 * H;
-        let sum = 2.0 * (sy + size[2] * H) / A;
-        let diff = sx / A;
+        let sx = px as f32 + 0.5 - sc.d as f32 * a;
+        let sy = py as f32 + 0.5 - sc.h as f32 * hh;
+        let sum = 2.0 * (sy + size[2] * hh) / a;
+        let diff = sx / a;
         [(sum + diff) / 2.0, (sum - diff) / 2.0, size[2]]
     };
     let march = |o: V3, d: V3| -> Option<f32> {
@@ -752,19 +760,19 @@ pub fn render(sc: &Scene, tint: Option<Mat>) -> Baked {
             let (mat, tone) = f.surface_mat(p, n, 0.0);
             let col = match tone {
                 Some(t) => look::ramp_at(mat, t as f32),
-                None => look::flat_color(mat, look::ramp_at(mat, (mat.ramp().len() - 1) as f32 * 0.6).map(|c| c as u8), p, n),
+                None => look::flat_color(mat, look::ramp_at(mat, (mat.ramp().len() - 1) as f32 * 0.6).map(|c| c as u8), p.map(|v| v / scale), n),
             };
             let start = [p[0] + n[0] * 0.02, p[1] + n[1] * 0.02, p[2] + n[2] * 0.02];
             let lit = if bake::dotf(n, sun) > 0.0 && march(start, sun).is_some() { 0.72 } else { 1.0 };
             let s = look::face_light(n) * (0.76 + 0.24 * occlusion(p, n)) * lit;
             let i = py * w + px;
             color[i] = col.map(|c| c * s);
-            depth[i] = t / dl;
+            depth[i] = t / dl / scale;
             tinted[i] = Some(mat) == tint;
         }
     }
     let (rgba, tint_rgba) = bake::lines(w, h, &color, &depth, tint.map(|_| tinted.as_slice()), 0.86);
-    let anchor = bake::project(&probe, [size[0] / 2.0, size[1] / 2.0, 0.0]);
+    let anchor = bake::project_px(&probe, [size[0] / 2.0, size[1] / 2.0, 0.0], a, hh);
     let on_ground = |px: usize, py: usize| -> Option<(V3, Mat, f32)> {
         let o = origin_of(px, py);
         let p = [o[0] + dir[0] * size[2], o[1] + dir[1] * size[2], 0.0];

@@ -5,7 +5,8 @@
 //! per size class.
 //!
 //! The mill sprite is a tower without sails (the image model never got them right); the game draws
-//! turning sails on its hub, with the same geometry as tools/sprites/sails.py.
+//! turning sails on its hub, with the same geometry as tools/sprites/sails.py. Modelled mills have
+//! baked sails instead (see `voxart`), laid over the tower.
 
 use crate::voxart::{ModelArt, Style};
 use crate::SUN_SHADOW;
@@ -26,6 +27,8 @@ pub struct Sprite {
     /// Ground point that sits on the node, as a fraction of the sprite's size (baked voxel sprites
     /// know it exactly); without it the footprint diamond is assumed to fill the sprite's width.
     anchor: Option<Vec2>,
+    /// Drawn over the sprite in menus, placed on the same node (a modelled mill's sails).
+    overlay: Option<Box<Sprite>>,
 }
 
 /// A mipmapped texture, so sprites stay smooth when zoomed out instead of shimmering. `crisp`
@@ -61,7 +64,7 @@ impl Sprite {
     fn new(png: &[u8], world_w: f32) -> Sprite {
         let img = Image::from_file_with_format(png, Some(ImageFormat::Png)).expect("building sprite is a valid PNG");
         let tex = mip_texture(img.width as u32, img.height as u32, &img.bytes, false);
-        Sprite { tex, world_w, hub: None, anchor: None }
+        Sprite { tex, world_w, hub: None, anchor: None, overlay: None }
     }
 
     /// A baked model sprite (`rgba` of `width` × `height`, `px_per_world` pixels per world unit),
@@ -69,18 +72,27 @@ impl Sprite {
     pub fn from_rgba(width: usize, height: usize, rgba: &[u8], anchor: (f32, f32), px_per_world: f32) -> Sprite {
         let tex = mip_texture(width as u32, height as u32, rgba, true);
         let (w, h) = (width as f32, height as f32);
-        Sprite { tex, world_w: w / px_per_world, hub: None, anchor: Some(vec2(anchor.0 / w, anchor.1 / h)) }
+        Sprite { tex, world_w: w / px_per_world, hub: None, anchor: Some(vec2(anchor.0 / w, anchor.1 / h)), overlay: None }
     }
 
-    /// Turning sails around `hub` (pixels), `radius` pixels long.
-    pub fn with_sails(mut self, hub: (f32, f32), radius: f32) -> Sprite {
-        let (w, h) = (self.tex.width(), self.tex.height());
-        self.hub = Some((vec2(hub.0 / w, hub.1 / h), radius / h));
+    /// `top` drawn over this sprite in menus, placed on the same node.
+    pub fn with_overlay(mut self, top: Sprite) -> Sprite {
+        self.overlay = Some(Box::new(top));
         self
     }
 
     /// The whole sprite fitted into `r` (keeping its aspect ratio, bottom-aligned), for menus.
     pub fn draw_icon(&self, r: Rect, tint: Color) {
+        if let Some(top) = &self.overlay {
+            // Fit both, as placed on one node, into `r`.
+            let (a, b) = (self.place(Vec2::ZERO, 1.0), top.place(Vec2::ZERO, 1.0));
+            let (lo, hi) = (a.pos.min(b.pos), (a.pos + a.size).max(b.pos + b.size));
+            let k = (r.w / (hi.x - lo.x)).min(r.h / (hi.y - lo.y));
+            let node = vec2(r.x + (r.w - (hi.x - lo.x) * k) / 2.0, r.y + r.h - (hi.y - lo.y) * k) - lo * k;
+            self.draw(self.place(node, k), tint);
+            top.draw(top.place(node, k), tint);
+            return;
+        }
         // A mill's sails reach well past its tower: leave room for them.
         // (They rise ~17% above the tower and reach ~36% of its width left of it.)
         let (room, shift) = if self.hub.is_some() { (0.85, 0.18) } else { (1.0, 0.0) };

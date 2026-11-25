@@ -19,6 +19,7 @@ cargo run --release -p roadfolk -- --style-sheet styles.png   # a few models in 
 cargo run --release -p roadfolk -- --demo --art smooth --theme desert   # building theme: default, desert or asian (cycle with T)
 cargo run --release -p roadfolk -- --art fine --theme-sheet themes.png [--kinds Mill,Well]   # the same buildings in every theme
 cargo run --release -p roadfolk -- --art fine --game-sheet game.png   # every model at game size (0.58 screen px per sprite px), all themes
+cargo run --release -p roadfolk -- --art fine --props-sheet props.png  # wares, flags, fields, sails, work poses, decoration: props-<theme>.png, props-game.png
 cargo test --workspace                        # headless economy + determinism tests
 ```
 
@@ -150,7 +151,9 @@ crates/vox    scripted 3D art, zero dependencies
   bake.rs       CPU ray caster to isometric sprites: face light, corner AO, self-shadow, outlines
   shape.rs      models as shapes (signed distance fields): smooth renderer, voxelizer at any density
   parts.rs      the kit again as shapes: round logs, recessed windows, proud beams, sloped roofs
-  models.rs     every catalog model as shapes, same layout and units
+  models.rs     every catalog model as shapes, same layout and units; workers' work poses
+  nature.rs     stones, rubble, deer, pack donkeys, decoration (bushes, flowers, reeds, outcrops)
+  props.rs      wares, flags, grain fields, mill sails, per theme
   look.rs       face light and pixel-scale surface patterns for the smooth renderer
 crates/game   macroquad renderer + input; turns clicks into sim::Command
   main.rs       input, map drawing, procedural sprites (trees, people, deer, donkeys, fields, wares)
@@ -197,8 +200,7 @@ stag) walking or grazing, and the carriers' pack donkeys, all with four facings.
 piles are joined into one outcrop by beds of rubble along the edges between them and a pile in the middle
 of each triangle of three (`Game::push_rubble`); this is drawing only, each node is still quarried on its own. The voxel style draws the
 deer and donkeys from hand-placed voxels (`catalog::deer`, `catalog::pack_donkey`), as it does people,
-since one voxel per unit is too coarse for legs and heads. The mill's sails are still drawn by the game,
-turning around `catalog::MILL_HUB`. Scale: a small building is 16 × 16 voxels, a person 8 voxels tall, 2.75 baked px per world px.
+since one voxel per unit is too coarse for legs and heads. Scale: a small building is 16 × 16 voxels, a person 8 voxels tall, 2.75 baked px per world px.
 Each building stands in a yard of packed earth a few voxels wider all round: a flat ground layer of the
 model (`kit::yard`, `kit::trodden_path`), baked into its own image and drawn under roads and shadows.
 
@@ -216,6 +218,16 @@ one another and each rises from the ground up, with scaffolding of the theme's w
 it is done. Natural rock (mine knolls) stands from the start. A kind's 8 stages are baked the first time
 one is built. `STAGE_SHEET=out.png STAGE_KINDS=Mill,Bakery cargo test --release -p roadfolk stage_sheet --
 --ignored` draws them (`FOCUS_THEME=desert` for another theme).
+
+The small things are modelled too, per theme (`vox/src/props.rs`, `models::worker`, `nature::decor`):
+the wares (three times finer than buildings; baked once for the map and once larger for the HUD), waving
+flags whose cloth is tinted in the owner's colour, grain fields in five growth stages with their soil as a
+ground layer, the mill's sails in 12 frames laid over the tower and picked from the sail angle, workers at
+work (chop, pick, dig, fish, reap, sow, shoot) standing beside their spot and facing it, and decoration
+on open land: reeds by the water, bushes and flowers on grass, outcrops on mountains. The decoration is
+only drawn, never simulated; it is placed per node by a hash and kept off roads and away from buildings and
+flags. The voxel style builds the thin things (wares, flag cloth, sails, tools) from fine voxels. The
+painted style keeps the 2D drawings of all of these and the 2D mill sails.
 
 ### Themes
 Three building traditions share the same palette, light and outlines: **default** (timber, plaster and

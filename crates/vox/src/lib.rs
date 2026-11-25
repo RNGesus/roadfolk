@@ -17,6 +17,7 @@ pub mod look;
 pub mod models;
 pub mod nature;
 pub mod parts;
+pub mod props;
 pub mod shape;
 pub mod theme;
 
@@ -89,10 +90,13 @@ pub enum Mat {
     Coat,
     /// A donkey's grey hide.
     Hide,
+    /// Cloth in its owner's colour (flags, banners): neutral greys, tinted when drawn like
+    /// [`Mat::Shirt`].
+    Dye,
 }
 
 impl Mat {
-    pub const ALL: [Mat; 45] = [
+    pub const ALL: [Mat; 46] = [
         Mat::Plank,
         Mat::Beam,
         Mat::Stone,
@@ -138,6 +142,7 @@ impl Mat {
         Mat::Maple,
         Mat::Coat,
         Mat::Hide,
+        Mat::Dye,
     ];
 
     /// Shades from dark to light (sRGB).
@@ -189,6 +194,8 @@ impl Mat {
             Mat::Maple => &[[130, 38, 28], [162, 54, 34], [192, 78, 42], [216, 108, 56], [232, 140, 72]],
             Mat::Coat => &[[112, 66, 38], [138, 84, 48], [162, 102, 60], [184, 122, 76]],
             Mat::Hide => &[[98, 92, 88], [120, 114, 108], [140, 134, 126], [160, 154, 146]],
+            // Neutral: tinted per owner when drawn.
+            Mat::Dye => &[[176, 176, 176], [206, 206, 206], [230, 230, 230]],
         }
     }
 

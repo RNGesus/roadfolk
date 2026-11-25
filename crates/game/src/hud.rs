@@ -6,7 +6,7 @@ use sim::{
     FLAG_CAPACITY, FOOD, GRAIN_RIPE, MINE_RADIUS, TICKS_PER_SECOND, TREE_MATURE,
 };
 
-use crate::{draw_ware, Action, Game, Tool, BOTTOM_BAR, MIN_SCALE, TOP_BAR};
+use crate::{Action, Game, Tool, BOTTOM_BAR, MIN_SCALE, TOP_BAR};
 
 const fn rgb(r: u8, g: u8, b: u8) -> Color {
     Color::new(r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, 1.0)
@@ -164,7 +164,7 @@ impl Game {
             draw_text_px(label, x, 27.0 * s, fs, TEXT);
             match ware {
                 Some(w) => {
-                    draw_ware(vec2(x - 9.0 * s, 22.0 * s), 2.0 * s, *w);
+                    self.draw_ware_icon(vec2(x - 9.0 * s, 22.0 * s), 2.0 * s, *w);
                     x -= 26.0 * s;
                 }
                 None if i > 0 => x -= 18.0 * s,
@@ -272,7 +272,7 @@ impl Game {
             let (c, row) = ((i / rows) as f32, (i % rows) as f32);
             let x = r.x + 12.0 * s + c * 205.0 * s;
             let y = r.y + 44.0 * s + row * 22.0 * s;
-            draw_ware(vec2(x + 6.0 * s, y + 9.0 * s), 2.0 * s, w);
+            self.draw_ware_icon(vec2(x + 6.0 * s, y + 9.0 * s), 2.0 * s, w);
             let fs = 16.0 * s;
             let col = if stored[w] > 0 { TEXT } else { DIM };
             draw_text_px(w.name(), x + 20.0 * s, y + 14.0 * s, fs, col);

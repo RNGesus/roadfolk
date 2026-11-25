@@ -4,7 +4,7 @@
 //! catalog) are in the grown footprint.
 
 use crate::kit::{Side, Wall};
-use crate::shape::Scene;
+use crate::shape::{Scene, V3};
 use crate::{asian, desert, hash, Mat::*, Theme};
 
 /// Every building by its name in `t`, as [`crate::catalog::buildings`].
@@ -670,6 +670,161 @@ pub fn person(frame: usize) -> Scene {
     s
 }
 
+/// What a worker does out of doors, each shown in [`POSE_FRAMES`] frames by [`worker`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub enum Pose {
+    /// Swinging an axe at a tree.
+    Chop,
+    /// Swinging a pick at stone.
+    Pick,
+    /// Digging with a spade (planting a tree).
+    Dig,
+    /// Holding a rod over the water.
+    Fish,
+    /// Mowing grain with a scythe.
+    Reap,
+    /// Scattering seed from a bag.
+    Sow,
+    /// Drawing a bow.
+    Shoot,
+}
+
+impl Pose {
+    pub const ALL: [Pose; 7] = [Pose::Chop, Pose::Pick, Pose::Dig, Pose::Fish, Pose::Reap, Pose::Sow, Pose::Shoot];
+}
+
+/// Frames of each [`Pose`].
+pub const POSE_FRAMES: usize = 3;
+
+/// The figure of [`person`] at work, facing +x, in frame `frame` (0..[`POSE_FRAMES`]) of `pose`, with
+/// its tool. The scene is larger than a walking person's so swung tools fit; the figure stands on
+/// the centre of the footprint, like the walker. Its shirt is [`crate::Mat::Shirt`].
+pub fn worker(pose: Pose, frame: usize) -> Scene {
+    // Person coordinates (as in `person`, a 4 × 4 footprint) are moved by OFF into the 10 × 10 one.
+    const OFF: f32 = 3.0;
+    let mut s = Scene::new(10, 10, 11, 0);
+    let o = |p: V3| [p[0] + OFF, p[1] + OFF, p[2]];
+    let f = frame % POSE_FRAMES;
+    let lerp = |a: V3, b: V3, k: f32| [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+    let dir = |a: V3, b: V3| {
+        let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(1e-6);
+        d.map(|v| v / l)
+    };
+    // Hands (far = right, near = left), the feet's stride, and the tool.
+    let (hands, stride): ([V3; 2], f32) = match pose {
+        Pose::Chop | Pose::Pick => {
+            // The hands on the haft, the haft's direction (in x–z), from raised to the strike.
+            let (h, u) = [([1.7, 2.0, 7.3], [-0.6, 0.0, 0.8]), ([3.0, 2.0, 6.2], [0.5, 0.0, 0.87]), ([3.3, 2.0, 3.7], [0.82, 0.0, -0.57])][f];
+            let head = [h[0] + u[0] * 2.4, h[1], h[2] + u[2] * 2.4];
+            s.rod(Beam, o([h[0] - u[0] * 0.4, h[1], h[2] - u[2] * 0.4]), o(head), 0.22).tone(2);
+            // The cutting edge leads the swing: perpendicular to the haft, ahead of it.
+            let e = [u[2], 0.0, -u[0]];
+            if pose == Pose::Chop {
+                s.obox(Iron, o([head[0] + e[0] * 0.3, head[1], head[2] + e[2] * 0.3]), u, [0.42, 0.13, 0.66], 0.0).tone(2);
+            } else {
+                for k in [1.0, -1.0] {
+                    let tip = [head[0] + e[0] * 1.15 * k - u[0] * 0.3, head[1], head[2] + e[2] * 1.15 * k - u[2] * 0.3];
+                    s.rod(Iron, o(head), o(tip), 0.19).tone(1);
+                }
+            }
+            ([[h[0], 1.85, h[2]], [h[0] - u[0] * 0.5, 2.15, h[2] - u[2] * 0.5]], 0.5)
+        }
+        Pose::Dig => {
+            // The blade in the ground, levering, lifting a clod.
+            let (top, blade) = [([3.3, 2.1, 5.4], [4.0, 2.0, 0.7]), ([2.8, 2.1, 5.0], [4.4, 2.0, 0.9]), ([3.1, 2.0, 4.0], [5.3, 2.0, 2.4])][f];
+            let u = dir(top, blade);
+            s.rod(Beam, o(top), o(blade), 0.2).tone(2);
+            s.rod(Beam, o(lerp(top, blade, -0.08)), o([top[0], top[1] + 0.001, top[2] + 0.05]), 0.28).tone(1);
+            s.obox(Iron, o([blade[0] + u[0] * 0.45, blade[1], blade[2] + u[2] * 0.45]), u, [0.62, 0.52, 0.1], 0.0).tone(2);
+            if f > 0 {
+                s.ellipsoid(Dirt, o([blade[0] + u[0] * 0.5, blade[1], blade[2] + u[2] * 0.5 + 0.3]), [0.4, 0.38, 0.28]).tone(0);
+            }
+            ([lerp(top, blade, 0.05), lerp(top, blade, 0.4)], 0.4)
+        }
+        Pose::Fish => {
+            let butt = [2.3, 2.1, 3.3];
+            let tip = [[6.2, 2.2, 7.4], [6.3, 2.2, 6.9], [6.1, 2.2, 7.7]][f];
+            s.rod(Beam, o(butt), o(tip), 0.15).tone(1);
+            s.rod(Plaster, o(tip), o([tip[0] + 0.4, 2.2, 0.05]), 0.1).tone(2);
+            ([lerp(butt, tip, 0.12), lerp(butt, tip, 0.3)], 0.25)
+        }
+        Pose::Reap => {
+            // The scythe swung about the body from the right to the left.
+            let a = [-0.75, 0.0, 0.75][f];
+            let turn = |p: V3| {
+                let (sn, c) = (a as f32).sin_cos();
+                let (dx, dy) = (p[0] - 2.0, p[1] - 2.0);
+                [2.0 + dx * c - dy * sn, 2.0 + dx * sn + dy * c, p[2]]
+            };
+            let (top, foot) = ([1.6, 1.4, 5.0], [3.9, 2.4, 0.7]);
+            s.rod(Beam, o(turn(top)), o(turn(foot)), 0.19).tone(2);
+            s.rod(Beam, o(turn(lerp(top, foot, 0.45))), o(turn([2.9, 2.6, 3.3])), 0.15).tone(1);
+            // The blade runs off to the left of the snath, along the ground, curving back.
+            let tip = turn([3.4, 4.6, 0.45]);
+            let mid = turn([3.9, 3.6, 0.55]);
+            s.bar(Iron, o(turn(foot)), o(mid), 0.45, 0.1).tone(3);
+            s.bar(Iron, o(mid), o(tip), 0.32, 0.1).tone(3);
+            ([turn(lerp(top, foot, 0.1)), turn([2.9, 2.6, 3.3])], 0.6)
+        }
+        Pose::Sow => {
+            // The seed bag on the right hip; the left hand casts in an arc.
+            s.ellipsoid(Canvas, o([2.3, 0.55, 3.0]), [0.6, 0.45, 0.7]).tone(1);
+            s.rod(Bark, o([2.3, 0.7, 3.6]), o([2.0, 3.0, 5.0]), 0.06).tone(0);
+            let hand = [[1.2, 3.6, 3.1], [3.0, 3.7, 3.9], [3.6, 4.2, 5.0]][f];
+            if f == 2 {
+                for k in 0..7 {
+                    let (dx, dy, dz) = ((k % 3) as f32 * 0.55, (k / 3) as f32 * 0.5, -(k % 4) as f32 * 0.45);
+                    s.ellipsoid(Grain, o([4.2 + dx, 4.0 + dy, 4.6 + dz]), [0.17, 0.17, 0.17]).tone(2);
+                }
+            }
+            ([[2.3, 0.9, 3.4], hand], if f == 1 { 0.6 } else { -0.3 })
+        }
+        Pose::Shoot => {
+            // Bow held out in the left hand, the right drawing the string to the chin.
+            let grip = [4.1, 2.7, 5.0];
+            let (upper, lower) = ([3.4, 2.7, 7.5], [3.4, 2.7, 2.5]);
+            for (mid, end) in [([4.0, 2.7, 6.3], upper), ([4.0, 2.7, 3.7], lower)] {
+                s.rod(Bark, o(grip), o(mid), 0.17).tone(1);
+                s.rod(Bark, o(mid), o(end), 0.14).tone(1);
+            }
+            let draw = [[3.0, 2.7, 5.0], [2.3, 2.7, 5.1], [3.35, 2.7, 5.0]][f];
+            s.rod(Plaster, o(upper), o(draw), 0.06).tone(2);
+            s.rod(Plaster, o(draw), o(lower), 0.06).tone(2);
+            if f < 2 {
+                s.rod(Beam, o(draw), o([4.9, 2.7, 5.0]), 0.09).tone(2);
+                s.ellipsoid(Iron, o([5.0, 2.7, 5.0]), [0.26, 0.13, 0.13]).tone(2);
+            }
+            let back = if f == 2 { [1.9, 2.3, 5.3] } else { draw };
+            ([back, grip], 0.45)
+        }
+    };
+    figure(&mut s, OFF, hands, stride);
+    s
+}
+
+/// The body of [`person`] shifted by `off`, its hands at `hands` (right, left; person coordinates)
+/// and its feet `stride` apart along x (the left one forward).
+fn figure(s: &mut Scene, off: f32, hands: [V3; 2], stride: f32) {
+    let o = |p: V3| [p[0] + off, p[1] + off, p[2]];
+    for (y, st) in [(1.5, -stride), (2.5, stride)] {
+        let foot = [2.0 + st * 0.75, y, 0.45];
+        s.rod(Trousers, o([2.0, y, 2.3]), o(foot), 0.42);
+        s.ellipsoid(Boots, o([foot[0] + 0.2, y, 0.3]), [0.62, 0.42, 0.32]);
+    }
+    s.rounded(Shirt, o([1.05, 1.0, 2.1]), o([2.95, 3.0, 5.0]), 0.4);
+    for (y, hand) in [(0.65, hands[0]), (3.35, hands[1])] {
+        // Upper arm and forearm, the elbow out to the side.
+        let shoulder = [2.0, y, 4.5];
+        let elbow = [(shoulder[0] + hand[0]) / 2.0 - 0.15, (shoulder[1] + hand[1]) / 2.0 + (y - 2.0) * 0.35, (shoulder[2] + hand[2]) / 2.0 - 0.2];
+        s.rod(Shirt, o(shoulder), o(elbow), 0.38);
+        s.rod(Shirt, o(elbow), o(hand), 0.34);
+        s.ellipsoid(Skin, o(hand), [0.3, 0.3, 0.3]);
+    }
+    s.ellipsoid(Skin, o([2.05, 2.0, 6.0]), [0.95, 0.92, 1.05]);
+    s.ellipsoid(Hair, o([1.8, 2.0, 6.45]), [0.98, 0.98, 0.82]);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -709,6 +864,21 @@ mod tests {
             let f = crate::shape::Field::new(&sc);
             assert!(f.mat_at([x, y - 0.5, z]).is_some(), "{t:?}: no hub at the sails");
             assert!(f.mat_at([x, y + 0.6, z]).is_none(), "{t:?}: something in front of the sails' hub");
+        }
+    }
+
+    #[test]
+    fn workers_stand_and_hold_their_tools() {
+        for pose in Pose::ALL {
+            for f in 0..POSE_FRAMES {
+                let sc = worker(pose, f);
+                assert!(voxelize(&sc, 1).count() > 20, "{pose:?} {f}");
+                for p in sc.prims.iter().filter(|p| p.mat.is_some()) {
+                    let (lo, hi) = p.sdf.aabb();
+                    let inside = (0..2).all(|i| lo[i] >= -0.3 && hi[i] <= 10.3) && hi[2] <= 11.3;
+                    assert!(inside, "{pose:?} {f}: {:?} leaves the box", p.sdf);
+                }
+            }
         }
     }
 

@@ -18,6 +18,7 @@ pub const H: f32 = 5.0;
 /// Towards the sun (upper left on screen, so shadows fall to the right).
 pub(crate) const SUN: [f32; 3] = [-0.6, 0.2, 0.78];
 
+#[derive(Clone)]
 pub struct Baked {
     pub width: usize,
     pub height: usize,
@@ -60,7 +61,7 @@ pub fn size_of(m: &Model) -> (usize, usize) {
     size_px(m, A, H)
 }
 
-fn size_px(m: &Model, a: f32, h: f32) -> (usize, usize) {
+pub(crate) fn size_px(m: &Model, a: f32, h: f32) -> (usize, usize) {
     (((m.w + m.d) as f32 * a) as usize, ((m.w + m.d) as f32 * a / 2.0 + m.h as f32 * h) as usize)
 }
 
@@ -68,7 +69,7 @@ pub fn project(m: &Model, p: [f32; 3]) -> (f32, f32) {
     project_px(m, p, A, H)
 }
 
-fn project_px(m: &Model, p: [f32; 3], a: f32, h: f32) -> (f32, f32) {
+pub(crate) fn project_px(m: &Model, p: [f32; 3], a: f32, h: f32) -> (f32, f32) {
     ((p[0] - p[1]) * a + m.d as f32 * a, (p[0] + p[1]) * a / 2.0 - p[2] * h + m.h as f32 * h)
 }
 
