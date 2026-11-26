@@ -65,7 +65,7 @@ pub fn model() -> Model {
     kit::woodpile(&mut g, &mut rng, vec3((XW + X1) * 0.5 - 0.1, (Y0 + Y1) * 0.5, 0.0), Vec3::X, Vec3::Y, X1 - XW - 0.4, r, 3, 2);
 
     // The chopping block by the door with the axe in it, and a round cut off a trunk.
-    kit::chopping_block(&mut g, &mut rng, vec3(1.6, Y1 + 1.9, 0.0), 1.3, 1.5, vec3(1.0, -0.5, 0.0));
+    kit::chopping_block(&mut g, &mut rng, vec3(1.6, Y1 + 1.9, 0.0), 1.3, 1.5, vec3(-1.0, 0.4, 0.0));
     kit::log(&mut g, &mut rng, vec3(3.9, Y1 + 2.5, 0.62), vec3(4.9, Y1 + 2.0, 0.62), 0.62);
 
     Model { geo: g, emitters: vec![], spin: None, lamp: None }

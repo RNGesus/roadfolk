@@ -163,7 +163,13 @@ pub fn disc(g: &mut Geo, mat: Mat, shade: f32, centre: Vec3, n: Vec3, r: f32, se
     for s in 0..segments {
         let (a, b) = (s as f32 / segments as f32 * TAU, (s + 1) as f32 / segments as f32 * TAU);
         let p = [centre, centre + (e1 * a.cos() + e2 * a.sin()) * r, centre + (e1 * b.cos() + e2 * b.sin()) * r];
-        let uv: Vec<Vec2> = p.iter().map(|q| vec2(q.dot(e1), q.dot(e2))).collect();
+        // End grain is drawn round the log's own heart: its coordinates run from the centre (0)
+        // to the rim (1). Other materials keep world-scaled grain.
+        let uv: Vec<Vec2> = if mat == Mat::Endgrain {
+            p.iter().map(|q| vec2((*q - centre).dot(e1), (*q - centre).dot(e2)) / r).collect()
+        } else {
+            p.iter().map(|q| vec2(q.dot(e1), q.dot(e2))).collect()
+        };
         g.face(mat, shade, n, &p, &uv);
     }
 }
@@ -885,7 +891,7 @@ pub fn woodpile(g: &mut Geo, rng: &mut Rng, at: Vec3, dir: Vec3, across: Vec3, l
             let z = r + row as f32 * r * 1.72;
             let p = at + across * off + Vec3::Z * z + dir * rng.range(-0.15, 0.15);
             let rr = r * rng.range(0.88, 1.0);
-            rod(g, Mat::Bark, Mat::Endgrain, jitter(rng, 0.06), p - dir * len * 0.5, p + dir * len * 0.5, rr, 9);
+            rod(g, Mat::Bark, Mat::Endgrain, jitter(rng, 0.06), p - dir * len * 0.5, p + dir * len * 0.5, rr, 14);
         }
     }
 }
@@ -925,7 +931,7 @@ pub fn post(g: &mut Geo, rng: &mut Rng, at: Vec3, h: f32, w: f32) {
 
 /// A log from `a` to `b`: bark round, fresh end grain at both ends.
 pub fn log(g: &mut Geo, rng: &mut Rng, a: Vec3, b: Vec3, r: f32) {
-    rod(g, Mat::Bark, Mat::Endgrain, jitter(rng, 0.06), a, b, r, 10);
+    rod(g, Mat::Bark, Mat::Endgrain, jitter(rng, 0.06), a, b, r, 14);
 }
 
 /// One broad pointed leaf from `base` along `dir`, `len` long and `w` wide, folded up along its
@@ -1007,23 +1013,51 @@ pub fn planter(g: &mut Geo, rng: &mut Rng, at: Vec3, w: f32, h: f32, tree: f32) 
 }
 
 /// A chopping block (a short round of trunk) at `at`, `r` across and `h` high, with an axe
-/// driven into its top, the handle raised towards `lean` (horizontal).
+/// left bitten into the middle of its top, the handle reaching out towards `lean` (horizontal).
 pub fn chopping_block(g: &mut Geo, rng: &mut Rng, at: Vec3, r: f32, h: f32, lean: Vec3) {
     rod(g, Mat::Bark, Mat::Endgrain, jitter(rng, 0.05), at, at + Vec3::Z * h, r, 12);
     let lean = vec3(lean.x, lean.y, 0.0).normalize();
-    let bite = at + Vec3::Z * (h - 0.15) - lean * r * 0.1;
-    axe(g, bite, (lean * 0.5 + Vec3::Z * 0.87).normalize(), Vec3::Z.cross(lean).normalize());
+    axe(g, at + Vec3::Z * h - lean * r * 0.15, lean, 0.6);
 }
 
-/// An axe whose blade is buried at `edge`, its handle running along `handle` (unit), the blade
-/// flat across `side`.
-pub fn axe(g: &mut Geo, edge: Vec3, handle: Vec3, side: Vec3) {
-    let side = side.normalize();
-    let back = handle.cross(side).normalize();
-    let head = edge + handle * 0.4;
-    // The head: a broad steel wedge, its edge down in the wood, its poll round the handle.
-    cuboid(g, Mat::Steel, 1.0, head - side * 0.18 - back * 0.4 - handle * 0.6, side * 0.36, back * 1.4, handle * 0.95, 0.07);
-    rod(g, Mat::Plank, Mat::Plank, 0.95, head, head + handle * 2.4, 0.16, 8);
+/// An axe left where its last swing stopped: the edge of the blade bitten into the wood at
+/// `bite` (a point on the surface), the handle reaching out towards `lean` (horizontal, unit)
+/// and up at `rise` radians, square to the blade, as a swung axe sticks.
+pub fn axe(g: &mut Geo, bite: Vec3, lean: Vec3, rise: f32) {
+    let handle = lean * rise.cos() + Vec3::Z * rise.sin();
+    // From the eye of the head down to its edge: square to the handle, into the wood.
+    let down = lean * rise.sin() - Vec3::Z * rise.cos();
+    let side = handle.cross(down).normalize();
+    // The head: a steel wedge, thick and narrow at the eye, thin and flaring at the edge, which
+    // is buried 0.5 deep so only its upper part shows above the wood.
+    let (eye, edge) = (bite - down * 0.75, bite + down * 0.5);
+    let corners = |c: Vec3, along: f32, thick: f32| {
+        [c - handle * along - side * thick, c + handle * along - side * thick, c + handle * along + side * thick, c - handle * along + side * thick]
+    };
+    let back = corners(eye, 0.34, 0.19);
+    let front = corners(edge, 0.6, 0.04);
+    let mid = (eye + edge) * 0.5;
+    g.next_part();
+    let mut quad = |p: [Vec3; 4]| {
+        let mut n = (p[1] - p[0]).cross(p[2] - p[0]).normalize_or_zero();
+        let centre = (p[0] + p[1] + p[2] + p[3]) * 0.25;
+        let p = if n.dot(centre - mid) < 0.0 {
+            n = -n;
+            [p[0], p[3], p[2], p[1]]
+        } else {
+            p
+        };
+        let uv: Vec<Vec2> = p.iter().map(|q| vec2(q.dot(handle), q.dot(down))).collect();
+        g.face(Mat::Steel, 1.0, n, &p, &uv);
+    };
+    quad(back);
+    quad(front);
+    for i in 0..4 {
+        let j = (i + 1) % 4;
+        quad([back[i], back[j], front[j], front[i]]);
+    }
+    // The handle through the eye, a short stub showing behind it, the long end reaching out.
+    rod(g, Mat::Plank, Mat::Plank, 0.95, eye - handle * 0.45, eye + handle * 2.7, 0.15, 8);
 }
 
 /// A circular saw blade of radius `r` round `c`, turning about `axis`: a thin steel disc with

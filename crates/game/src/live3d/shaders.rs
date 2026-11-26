@@ -159,8 +159,16 @@ void main() {
     } else if (kind == 5) {
         g = 0.94 + 0.08 * noise(pos * 1.6) + 0.04 * noise(vec3(uv * 14.0, 1.0));
     } else if (kind == 7) {
-        float r = length(fract(uv * 0.5) - 0.5);
-        g = 0.90 + 0.10 * sin(r * 40.0 + noise(vec3(uv * 2.0, 0.0)) * 3.0);
+        // End grain: pale sawn wood round a dark pith, a few growth rings round it (centred on
+        // the heart, gently wobbling), a few radial drying checks and a darker band of sapwood
+        // under the bark. `uv` runs from the log's heart (0) to its rim (1).
+        float d = length(uv);
+        float a = atan(uv.y, uv.x);
+        float rr = d * 4.5 + 0.12 * noise(vec3(uv * 2.5, 5.0));
+        float ring = smoothstep(0.34, 0.47, abs(fract(rr) - 0.5)) * smoothstep(0.1, 0.2, d) * (1.0 - smoothstep(0.86, 0.94, d));
+        float check = smoothstep(0.96, 0.995, cos(a * 5.0 + 1.6 * noise(vec3(uv * 1.5, 2.0))))
+            * smoothstep(0.12, 0.22, d) * (1.0 - smoothstep(0.5, 0.72, d));
+        g = 1.03 - 0.12 * smoothstep(0.72, 0.96, d) - 0.5 * (1.0 - smoothstep(0.07, 0.12, d)) - 0.16 * ring - 0.25 * check;
     }
     vec3 base = albedo * g;
     if (kind == 6) {
