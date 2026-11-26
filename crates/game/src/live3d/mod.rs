@@ -252,7 +252,9 @@ pub struct Geo {
 
 /// A rectangle on a wall's face (`o`, `u` as in [`kit::Frame`]): an opening, or a piece of the
 /// wall's dressing (`what` names it).
+/// Only the tests read it back.
 #[derive(Clone, Copy, Debug)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct WallMark {
     pub o: Vec3,
     pub u: Vec3,
