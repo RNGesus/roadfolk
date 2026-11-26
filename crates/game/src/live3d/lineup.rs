@@ -2,8 +2,10 @@
 //! for, at one zoom, each with a carrier for scale and its footprint drawn on the ground. The
 //! review sheet for docs/live3d-style.md: a new model is checked here against its painting and
 //! against the models already made. `--kinds sawmill,forester` shows only those.
-//! A model with a turning part turns here as it does at work. The sheet scrolls with the
-//! mouse wheel, the arrow keys, W/S or Page Up/Down when it is taller than the window.
+//! A model with a turning part turns here as it does at work. `--nature` (`?lineup&nature`)
+//! shows the trees, stone heaps and grain fields instead (see [`draw_nature`]). Either sheet
+//! scrolls with the mouse wheel, the arrow keys, W/S or Page Up/Down when it is taller than
+//! the window.
 use crate::art::Art;
 use macroquad::prelude::*;
 
@@ -11,6 +13,12 @@ use macroquad::prelude::*;
 /// and keeping `scroll` within the sheet.
 pub fn draw(art: &Art, zoom: f32, only: &[sim::BuildingKind], scroll: &mut f32) {
     clear_background(Color::from_rgba(112, 136, 64, 255));
+    scrolled(scroll, |shown| sheet(art, zoom, only, shown));
+}
+
+/// Takes this frame's scrolling input into `scroll`, draws the sheet with `sheet` (given how far
+/// down it is scrolled, returning where it ends on screen) and keeps `scroll` within it.
+fn scrolled(scroll: &mut f32, sheet: impl FnOnce(f32) -> f32) {
     let page = screen_height() * 0.8;
     let step = get_frame_time() * 900.0;
     // One notch scrolls the same however the platform scales wheel deltas (f32::signum is 1
@@ -32,7 +40,7 @@ pub fn draw(art: &Art, zoom: f32, only: &[sim::BuildingKind], scroll: &mut f32) 
         *scroll -= page;
     }
     let shown = scroll.max(0.0);
-    let height = sheet(art, zoom, only, shown) + shown;
+    let height = sheet(shown) + shown;
     *scroll = scroll.clamp(0.0, (height - screen_height()).max(0.0));
 }
 
@@ -88,4 +96,65 @@ fn sheet(art: &Art, zoom: f32, only: &[sim::BuildingKind], scroll: f32) -> f32 {
         node.x += half * 0.6;
     }
     node.y + big * 1.2 + 40.0
+}
+
+/// Trees, stone heaps and grain fields beside their paintings, at the sizes the game draws them:
+/// grown trees and the young ones as they turn into grown ones, full heaps and the smaller ones
+/// left as they are quarried, and every stage of a field on its soil.
+pub fn draw_nature(art: &Art, zoom: f32, scroll: &mut f32) {
+    clear_background(Color::from_rgba(112, 136, 64, 255));
+    scrolled(scroll, |shown| nature_sheet(art, zoom, shown));
+}
+
+/// Draws the nature sheet scrolled down by `scroll` pixels and returns where it ends on screen.
+fn nature_sheet(art: &Art, zoom: f32, scroll: f32) -> f32 {
+    use super::nature::{self, FIELD_STAGES, OAKS, PINES, STONE_SHAPES, STONE_SIZES};
+    let Some(ill) = art.illustrated() else {
+        draw_text("--lineup needs --art illustrated", 20.0, 40.0, 28.0, WHITE);
+        return 0.0;
+    };
+    let live = |i: usize| ill.nature(i).map(|b| &b.sprite);
+    let step = 30.0 * zoom;
+    let mut node = vec2(step, 34.0 * zoom - scroll);
+    let put = |node: &mut Vec2, label: &str, sprite: Option<&crate::art::Sprite>, scale: f32, soil: Option<&crate::art::Sprite>| {
+        if node.x + step > screen_width() {
+            *node = vec2(step, node.y + 40.0 * zoom);
+        }
+        if let Some(s) = soil {
+            s.draw(s.place(*node, zoom), WHITE);
+        }
+        if let Some(s) = sprite {
+            s.draw(s.place(*node, scale), WHITE);
+        }
+        draw_circle(node.x, node.y, 1.5, Color::from_rgba(255, 240, 120, 255));
+        draw_text(label, node.x - 26.0, node.y + 12.0 * zoom, 18.0, WHITE);
+        node.x += step;
+    };
+    let c = &ill.carrier[0];
+    c.draw(c.place(node, zoom), WHITE);
+    node.x += step * 0.6;
+    put(&mut node, "oak painted", Some(&ill.oak), zoom, None);
+    for v in 0..OAKS {
+        put(&mut node, &format!("oak {v}"), live(nature::tree(false, v, false)), zoom, None);
+    }
+    put(&mut node, "young oak", live(nature::tree(false, 0, true)), zoom, None);
+    put(&mut node, "pine painted", Some(&ill.pine), zoom, None);
+    for v in 0..PINES {
+        put(&mut node, &format!("pine {v}"), live(nature::tree(true, v, false)), zoom, None);
+    }
+    put(&mut node, "young pine", live(nature::tree(true, 0, true)), zoom, None);
+    node = vec2(step, node.y + 34.0 * zoom);
+    put(&mut node, "stones painted", Some(&ill.stones), zoom * 1.19, None);
+    for shape in 0..STONE_SHAPES {
+        for size in (0..STONE_SIZES).rev() {
+            let amount = [2.0, 4.0, 8.0][size];
+            put(&mut node, &format!("heap {shape}/{size}"), live(nature::stones(shape, size)), zoom * (0.85 + 0.035 * amount), None);
+        }
+    }
+    node = vec2(step, node.y + 30.0 * zoom);
+    put(&mut node, "wheat painted", Some(&ill.wheat), zoom, None);
+    for stage in 0..FIELD_STAGES {
+        put(&mut node, &format!("field {stage}"), live(nature::field(stage)), zoom, live(nature::SOIL));
+    }
+    node.y + 20.0 * zoom
 }

@@ -1049,6 +1049,11 @@ pub fn log(g: &mut Geo, rng: &mut Rng, a: Vec3, b: Vec3, r: f32) {
 /// One broad pointed leaf from `base` along `dir`, `len` long and `w` wide, folded up along its
 /// midrib so the two halves catch the light differently.
 pub fn leaf(g: &mut Geo, shade: f32, base: Vec3, dir: Vec3, len: f32, w: f32) {
+    leaf_in(g, Mat::Leaf, shade, base, dir, len, w);
+}
+
+/// A [`leaf`] of `mat`: an oak's leaves, a pine's sprays of needles, a blade of grain.
+pub fn leaf_in(g: &mut Geo, mat: Mat, shade: f32, base: Vec3, dir: Vec3, len: f32, w: f32) {
     g.next_part();
     let d = dir.normalize();
     let s = d.cross(Vec3::Z).try_normalize().unwrap_or(Vec3::X);
@@ -1066,7 +1071,7 @@ pub fn leaf(g: &mut Geo, shade: f32, base: Vec3, dir: Vec3, len: f32, w: f32) {
             p
         };
         let uv: Vec<Vec2> = p.iter().map(|q| vec2(q.x + q.z, q.y - q.z)).collect();
-        g.face(Mat::Leaf, shade * k, n, &p, &uv);
+        g.face(mat, shade * k, n, &p, &uv);
     };
     tri([base, l, mid], up + s, 1.04);
     tri([mid, l, tip], up + s, 1.04);
