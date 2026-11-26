@@ -83,7 +83,7 @@ impl Gfx {
             chunks: terrain_chunks(map, tw),
             terrain: material(
                 &shaders::terrain_fragment(),
-                &[("Time", UniformType::Float1), ("Zoom", UniformType::Float1)],
+                &[("Time", UniformType::Float1), ("Zoom", UniformType::Float1), ("Illustrated", UniformType::Float1)],
                 &[],
                 false,
             ),
@@ -131,10 +131,11 @@ impl Gfx {
         clear_background(BACKGROUND);
     }
 
-    pub fn draw_terrain(&self, time: f32, zoom: f32) {
+    pub fn draw_terrain(&self, time: f32, zoom: f32, illustrated: bool) {
         gl_use_material(&self.terrain);
         self.terrain.set_uniform("Time", time);
         self.terrain.set_uniform("Zoom", zoom);
+        self.terrain.set_uniform("Illustrated", if illustrated { 1.0f32 } else { 0.0 });
         for c in &self.chunks {
             draw_mesh(&c.mesh);
         }

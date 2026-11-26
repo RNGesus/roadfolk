@@ -531,18 +531,25 @@ impl Scene {
         self
     }
 
+    /// A close bunch of ripe ears. Offset tips give the crown a stepped silhouette.
+    pub(crate) fn wheat_clump(&mut self, x: f32, y: f32, h: f32) {
+        self.rounded(Grain, [x - 0.38, y - 0.28, 0.0], [x + 0.38, y + 0.28, h - 0.45], 0.12).tone(1);
+        for (dx, dy, step) in [(-0.27, 0.04, -0.35), (0.0, -0.14, 0.15), (0.29, 0.1, -0.12)] {
+            self.rounded(Grain, [x + dx - 0.18, y + dy - 0.17, h - 0.85],
+                [x + dx + 0.18, y + dy + 0.17, h + step], 0.08).tone(3);
+        }
+    }
+
     /// A grain field on `a..b`: earth on the ground layer and rows of stalks across y.
     pub fn grain_field(&mut self, (x0, y0): (i32, i32), (x1, y1): (i32, i32)) -> &mut Scene {
         self.ground_rect(Dirt, 0.6, (x0 as f32, y0 as f32), (x1 as f32, y1 as f32), true);
         let mut y = y0;
         while y < y1 {
-            let mut x = x0 as f32 + 0.2;
+            let mut x = x0 as f32 + 0.5;
             let mut k = 0;
-            while x < x1 as f32 - 0.5 {
-                let len = (2.0 + 2.0 * rnd(k, y, 17)).min(x1 as f32 - 0.2 - x);
-                let h = 1.5 + 0.5 * rnd(k, y, 18);
-                self.rounded(Grain, [x, y as f32 + 0.12, 0.0], [x + len, y as f32 + 0.88, h], 0.3);
-                x += len;
+            while x <= x1 as f32 - 0.5 {
+                self.wheat_clump(x, y as f32 + 0.5, 1.9 + 0.65 * rnd(k, y, 18));
+                x += 1.18;
                 k += 1;
             }
             y += 2;

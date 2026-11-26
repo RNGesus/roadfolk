@@ -4,6 +4,7 @@
 mod art;
 mod fx;
 mod gfx;
+mod mill3d;
 mod herds;
 mod hud;
 mod menu;
@@ -52,7 +53,7 @@ enum Action {
     Palette,
     /// Open or close the stock panel.
     Stock,
-    /// Cycle the art styles: painted, voxel, smooth, fine.
+    /// Cycle the art styles: painted, voxel, smooth, fine, illustrated.
     ArtStyle,
     /// Cycle the building themes: default, desert, asian.
     Theme,
@@ -265,7 +266,7 @@ fn parse_args() -> Args {
                 let v = it.next().unwrap_or_default();
                 args.art = voxart::Style::parse(&v);
                 if args.art.is_none() {
-                    eprintln!("--art wants one of: painted, voxel, smooth, fine");
+                    eprintln!("--art wants one of: painted, voxel, smooth, fine, illustrated");
                 }
             }
             "--voxel-sheet" => args.voxel_sheet = it.next(),
@@ -570,7 +571,7 @@ impl Game {
         self.sails.resize(self.world.buildings.len(), (0.9, 0.0));
         for (b, (angle, speed)) in self.world.buildings.iter().zip(&mut self.sails) {
             let (full, dt, ease) = match b.kind {
-                BuildingKind::Mill => (1.4, dt, 0.8),
+                BuildingKind::Mill => (-1.4, dt, 0.8), // Clockwise as seen from the sail side.
                 BuildingKind::Sawmill => (3.6, real_dt, 1.2),
                 _ => continue,
             };
@@ -747,7 +748,7 @@ impl Game {
             Action::Theme => {
                 let theme = self.art.theme().next();
                 self.art.set_theme(theme);
-                let note = if self.art.modelled() { "" } else { "; painted art has only the default theme, V for a modelled style" };
+                let note = if self.art.modelled() { "" } else { "; this art set has only the default theme, V for a modelled style" };
                 self.say(format!("{} buildings (T for the next theme{note})", theme.name()));
             }
             Action::Demo => {
@@ -823,7 +824,7 @@ impl Game {
     // -------------------------------------------------------------- rendering
 
     /// Draw the world, and the HUD with it when `hud` (not behind a menu).
-    fn draw(&self, hud: bool) {
+    fn draw(&mut self, hud: bool) {
         let z = self.view.z();
         let ds = self.view.scale;
         let t = get_time() as f32;
@@ -831,8 +832,9 @@ impl Game {
         let on_screen = |p: Vec2, m: f32| p.x > -m && p.x < sw + m && p.y > -m && p.y < sh + m;
         let map = &self.world.map;
 
+        self.art.prepare_frame(z);
         self.gfx.begin_scene();
-        self.gfx.draw_terrain(t, z);
+        self.gfx.draw_terrain(t, z, self.art.illustrated().is_some());
 
         // Placement hints (and, for mines and fishers, what lies underneath)
         match self.tool {
@@ -872,8 +874,8 @@ impl Game {
         // Yards of modelled buildings: flat on the ground, under roads and shadows.
         for b in &self.world.buildings {
             let p = self.sp(b.node);
-            if let (true, Some(yard)) = (on_screen(p, 60.0 * z), self.art.yard(b.kind)) {
-                yard.draw(self.art.get(b.kind).place(p, z), WHITE);
+            if on_screen(p, 60.0 * z) {
+                self.art.draw_yard(b.kind, p, z);
             }
         }
         // The soil of modelled grain fields, likewise.
@@ -895,7 +897,7 @@ impl Game {
             let (a, f) = (b.node, self.world.flags[b.flag as usize].node);
             let pts = [self.sp(a), self.sp(f)];
             if on_screen(pts[0], 60.0 * z) || on_screen(pts[1], 60.0 * z) {
-                strips.push(roads::Strip::new(&pts, z, roads::Kind::Path, a.wrapping_mul(7919) ^ f));
+                strips.push(self.art.footpath(b.kind, pts[0], pts[1], z, a.wrapping_mul(7919) ^ f));
             }
         }
         for r in &self.world.roads {
@@ -984,6 +986,10 @@ impl Game {
         self.gfx.end_shadows();
 
         for (_, s) in &sprites {
+            if let Some((sprite, at)) = self.illustrated_nature(s, z) {
+                sprite.draw(at, WHITE);
+                continue;
+            }
             match *s {
                 Sprite::Tree(n, age) if self.art.modelled() => {
                     let (sprite, at) = self.vox_tree(n, age, z);
@@ -1027,6 +1033,8 @@ impl Game {
                     let p = self.walker_pos(&c.walker);
                     if c.donkey {
                         draw_donkey(p, z, self.facing(&c.walker, i), ware, c.walker.is_moving(), t);
+                    } else if let Some(art) = self.art.illustrated() {
+                        self.draw_illustrated_person(art, &c.walker, i, None, ware, z);
                     } else if self.art.modelled() {
                         self.draw_vox_person(&c.walker, i, CARRIER_SHIRT, ware, z);
                     } else {
@@ -1046,7 +1054,17 @@ impl Game {
                 Sprite::Worker(i) => {
                     let w = &self.world.workers[i as usize];
                     let working = w.state == WorkerState::Working;
-                    draw_person(self.walker_pos(&w.walker), z, worker_shirt(w.kind), w.carrying, w.walker.is_moving(), working, t);
+                    if let Some(art) = self.art.illustrated() {
+                        self.draw_illustrated_person(art, &w.walker, i + 10_000, Some(worker_shirt(w.kind)), w.carrying, z);
+                        if working {
+                            let p = self.walker_pos(&w.walker);
+                            let hand = p + vec2(self.facing(&w.walker, i) * 2.0, -7.0) * z;
+                            let swing = (t * 8.0).sin();
+                            draw_line(hand.x, hand.y, hand.x + self.facing(&w.walker, i) * 5.0 * z, hand.y - swing * 4.0 * z, z, BROWN);
+                        }
+                    } else {
+                        draw_person(self.walker_pos(&w.walker), z, worker_shirt(w.kind), w.carrying, w.walker.is_moving(), working, t);
+                    }
                 }
             }
         }
@@ -1085,6 +1103,10 @@ impl Game {
     /// Silhouette of a sprite's shadow, cast away from the sun onto the ground.
     fn draw_shadow(&self, s: &Sprite, z: f32, t: f32) {
         let up = |p: Vec2, h: f32| p + SUN_SHADOW * h;
+        if let Some((sprite, at)) = self.illustrated_nature(s, z) {
+            sprite.draw_shadow(at, 1.0);
+            return;
+        }
         match *s {
             Sprite::Tree(n, age) if self.art.modelled() => {
                 let (sprite, at) = self.vox_tree(n, age, z);
@@ -1147,6 +1169,10 @@ impl Game {
             }
             Sprite::Building(b) => {
                 let bl = &self.world.buildings[b as usize];
+                if let Some((mill, angle)) = self.live_mill(b as usize) {
+                    mill.shadow(self.sp(bl.node), z, angle);
+                    return;
+                }
                 let sprite = self.art.get(bl.kind);
                 let at = sprite.place(self.sp(bl.node), z);
                 let frac = bl.build_fraction();
@@ -1408,8 +1434,20 @@ impl Game {
         self.art.get(bl.kind).sails(at, angle)
     }
 
+    fn live_mill(&self, b: usize) -> Option<(&mill3d::Mill, f32)> {
+        let bl = &self.world.buildings[b];
+        if !bl.is_active() {
+            return None;
+        }
+        Some((self.art.mill(bl.kind)?, self.sails.get(b).map_or(0.9, |s| s.0)))
+    }
+
     fn draw_building(&self, b: usize, z: f32) {
         let bl = &self.world.buildings[b];
+        if let Some((mill, angle)) = self.live_mill(b) {
+            mill.draw(self.sp(bl.node), z, angle);
+            return;
+        }
         let sprite = self.art.get(bl.kind);
         let at = sprite.place(self.sp(bl.node), z);
         match bl.state {
@@ -1507,6 +1545,33 @@ impl Game {
         let (dir, phase) = self.walk_pose(w, id);
         let pair = self.art.models().expect("a modelled style").person(dir, w.is_moving(), phase);
         (pair, pair.0.place(self.walker_pos(w), z))
+    }
+
+    fn draw_illustrated_person(&self, art: &art::IllustratedArt, walker: &Walker, id: u32, shirt: Option<Color>, ware: Option<Ware>, z: f32) {
+        let (dir, phase) = self.walk_pose(walker, id);
+        let frame = if walker.is_moving() { 1 + usize::from(phase >= 0.5) } else { 0 };
+        let body = &art.carrier[frame];
+        let p = self.walker_pos(walker);
+        let at = body.place(p, z);
+        let left = dir.x < 0.0;
+        body.draw_facing(at, left, WHITE);
+        if let Some(color) = shirt {
+            art.cloth[frame].draw_facing(at, left, shirt_tint(color));
+        }
+        if let Some(load) = ware {
+            self.draw_ware(p + vec2(if left { 3.0 } else { -3.0 }, -10.0) * z, z, load);
+        }
+    }
+
+    fn illustrated_nature(&self, object: &Sprite, z: f32) -> Option<(&art::Sprite, art::Placement)> {
+        let art = self.art.illustrated()?;
+        let (sprite, node, scale) = match *object {
+            Sprite::Tree(n, age) => (if self.is_pine(n) { &art.pine } else { &art.oak }, n, tree_scale(z, age, n)),
+            Sprite::Rock(n, amount) => (&art.stones, n, rock_scale(z, amount)),
+            Sprite::Field(n, age) if age >= GRAIN_RIPE => (&art.wheat, n, z),
+            _ => return None,
+        };
+        Some((sprite, sprite.place(self.sp(node), scale)))
     }
 
     /// The modelled sprite of a stone pile, a deer or a pack donkey, and where it goes; `None` in

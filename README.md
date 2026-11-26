@@ -83,7 +83,7 @@ appears and nothing grabs the mouse; without Xvfb, or with `--visible`, a normal
 | Right-drag, `WASD`/arrows, wheel | Scroll / zoom |
 | `Space`, `+` / `-` | Pause, game speed |
 | `Ctrl` + `+` / `-` / `0` | Display scale up / down / reset |
-| `V` | Next art style: painted, voxel, smooth, fine (prototype) |
+| `V` | Next art style: painted, voxel, smooth, fine, illustrated |
 | `T` | Next building theme: default, desert, asian (modelled styles only) |
 
 Display scale is detected from the desktop (`GDK_SCALE` / `QT_SCALE_FACTOR`, needed under XWayland with
@@ -246,8 +246,8 @@ the theme's version, and `Theme::swap` turns stone, rock, yard earth and leaves 
 The headquarters, storehouse, mill, armory and (desert) well have their own models in `desert.rs` and
 `asian.rs`; every building keeps its grid size, yard margin and mill hub in every theme. Smooth and fine
 render the themed shapes; the voxel style keeps the hand-built catalog for the default theme and voxelizes
-the themed shapes at full voxel size for desert and asian, so those are coarser. Painted art has the
-default theme only. Sprites are baked per (style, theme) on first use. `FOCUS_THEME=desert` picks the
+the themed shapes at full voxel size for desert and asian, so those are coarser. Painted and illustrated art use the
+default building theme. Sprites are baked per (style, theme) on first use. `FOCUS_THEME=desert` picks the
 theme for the ignored focus test in `voxart.rs`.
 
 Style direction, known weak spots and the planned next steps are in [docs/art-notes.md](docs/art-notes.md).

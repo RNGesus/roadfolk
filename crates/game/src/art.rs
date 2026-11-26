@@ -179,6 +179,11 @@ impl Sprite {
         draw_texture_ex(&self.tex, at.pos.x, at.pos.y, tint, params);
     }
 
+    pub fn draw_facing(&self, at: Placement, left: bool, tint: Color) {
+        let params = DrawTextureParams { dest_size: Some(at.size), flip_x: left, ..Default::default() };
+        draw_texture_ex(&self.tex, at.pos.x, at.pos.y, tint, params);
+    }
+
     /// Only the lowest `frac` of the sprite (a building rising out of its construction site).
     pub fn draw_rising(&self, at: Placement, frac: f32) {
         let f = frac.clamp(0.0, 1.0);
@@ -318,6 +323,7 @@ impl Sprite {
 
 pub struct Art {
     sprites: Vec<(BuildingKind, Sprite)>,
+    illustrated: Option<IllustratedArt>,
     /// The modelled styles (see `voxart`) per theme, each baked on first use.
     models: HashMap<(Style, Theme), ModelArt>,
     /// How buildings, trees and people are drawn; see [`Art::set_style`].
@@ -337,47 +343,102 @@ fn world_width(size: Size) -> f32 {
     }
 }
 
-macro_rules! sprite {
+pub struct IllustratedArt {
+    pub mill: crate::mill3d::Mill,
+    buildings: Vec<(BuildingKind, Sprite)>,
+    pub oak: Sprite,
+    pub pine: Sprite,
+    pub stones: Sprite,
+    pub wheat: Sprite,
+    pub carrier: [Sprite; 3],
+    pub cloth: [Sprite; 3],
+}
+
+macro_rules! illustrated_png {
     ($file:literal) => {
-        include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/buildings/sprites/", $file, ".png"))
+        include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/buildings/sprites/illustrated/", $file, ".png"))
     };
+}
+
+impl IllustratedArt {
+    fn load() -> Self {
+        let buildings = BuildingKind::ALL.into_iter().map(|kind| {
+            let width = match kind {
+                BuildingKind::Mill => 42.0,
+                BuildingKind::Well => 30.0,
+                _ => world_width(kind.size()),
+            };
+            let mut s = Sprite::new(building_png(kind, true), width);
+            if kind == BuildingKind::Mill {
+                s.hub = Some((vec2(0.13, 0.44), 0.54));
+            }
+            (kind, s)
+        }).collect();
+        Self {
+            buildings,
+            mill: crate::mill3d::Mill::new(),
+            oak: Sprite::new(illustrated_png!("oak"), 25.0),
+            pine: Sprite::new(illustrated_png!("pine"), 20.0),
+            stones: Sprite::new(illustrated_png!("stones"), 21.0),
+            wheat: Sprite::new(illustrated_png!("wheat"), 23.0),
+            cloth: [
+                Sprite::new(illustrated_png!("carrier_idle_cloth"), 13.0),
+                Sprite::new(illustrated_png!("carrier_walk_a_cloth"), 13.0),
+                Sprite::new(illustrated_png!("carrier_walk_b_cloth"), 13.0),
+            ],
+            carrier: [
+                Sprite::new(illustrated_png!("carrier_idle"), 13.0),
+                Sprite::new(illustrated_png!("carrier_walk_a"), 13.0),
+                Sprite::new(illustrated_png!("carrier_walk_b"), 13.0),
+            ],
+        }
+    }
+}
+
+fn building_png(kind: BuildingKind, illustrated: bool) -> &'static [u8] {
+    use BuildingKind::*;
+    macro_rules! sprite {
+        ($file:literal) => {
+            if illustrated { illustrated_png!($file) } else {
+                include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/buildings/sprites/", $file, ".png"))
+            }
+        };
+    }
+    match kind {
+        Headquarters => sprite!("headquarters"),
+        Storehouse => sprite!("storehouse"),
+        Woodcutter => sprite!("woodcutter"),
+        Forester => sprite!("forester"),
+        Quarry => sprite!("quarry"),
+        Sawmill => sprite!("sawmill"),
+        Fisher => sprite!("fisher"),
+        Hunter => sprite!("hunter"),
+        Well => sprite!("well"),
+        Farm => sprite!("farm"),
+        Mill => sprite!("mill"),
+        Bakery => sprite!("bakery"),
+        PigFarm => sprite!("pig_farm"),
+        Slaughterhouse => sprite!("slaughterhouse"),
+        Brewery => sprite!("brewery"),
+        DonkeyBreeder => sprite!("donkey_breeder"),
+        CoalMine => sprite!("coal_mine"),
+        IronMine => sprite!("iron_mine"),
+        GoldMine => sprite!("gold_mine"),
+        GraniteMine => sprite!("granite_mine"),
+        IronSmelter => sprite!("iron_smelter"),
+        Toolmaker => sprite!("metalworks"),
+        Armory => sprite!("armory"),
+        Mint => sprite!("mint"),
+    }
 }
 
 impl Art {
     pub fn load() -> Art {
         use BuildingKind::*;
-        let png = |kind: BuildingKind| -> &'static [u8] {
-            match kind {
-                Headquarters => sprite!("headquarters"),
-                Storehouse => sprite!("storehouse"),
-                Woodcutter => sprite!("woodcutter"),
-                Forester => sprite!("forester"),
-                Quarry => sprite!("quarry"),
-                Sawmill => sprite!("sawmill"),
-                Fisher => sprite!("fisher"),
-                Hunter => sprite!("hunter"),
-                Well => sprite!("well"),
-                Farm => sprite!("farm"),
-                Mill => sprite!("mill"),
-                Bakery => sprite!("bakery"),
-                PigFarm => sprite!("pig_farm"),
-                Slaughterhouse => sprite!("slaughterhouse"),
-                Brewery => sprite!("brewery"),
-                DonkeyBreeder => sprite!("donkey_breeder"),
-                CoalMine => sprite!("coal_mine"),
-                IronMine => sprite!("iron_mine"),
-                GoldMine => sprite!("gold_mine"),
-                GraniteMine => sprite!("granite_mine"),
-                IronSmelter => sprite!("iron_smelter"),
-                Toolmaker => sprite!("metalworks"),
-                Armory => sprite!("armory"),
-                Mint => sprite!("mint"),
-            }
-        };
         let sprites = BuildingKind::ALL
             .into_iter()
             .map(|k| {
-                let mut s = Sprite::new(png(k), world_width(k.size()));
+                let mut s = Sprite::new(building_png(k, false), world_width(k.size()));
                 if k == Mill {
                     // assets/buildings/buildings.toml: hub of mill_11 at (96, 210) in its 394x737 cut-out.
                     s.hub = Some((vec2(96.0 / 394.0, 210.0 / 737.0), 0.45));
@@ -399,7 +460,40 @@ impl Art {
                 (k, s)
             })
             .collect();
-        Art { sprites, models: HashMap::new(), style: Style::Painted, theme: Theme::Default }
+        Art { sprites, illustrated: None, models: HashMap::new(), style: Style::Painted, theme: Theme::Default }
+    }
+
+    pub fn illustrated(&self) -> Option<&IllustratedArt> {
+        self.illustrated.as_ref().filter(|_| self.style == Style::Illustrated)
+    }
+
+    pub fn prepare_frame(&mut self, zoom: f32) {
+        if self.style == Style::Illustrated {
+            if let Some(art) = &mut self.illustrated {
+                art.mill.prepare(zoom);
+            }
+        }
+    }
+
+    pub fn mill(&self, kind: BuildingKind) -> Option<&crate::mill3d::Mill> {
+        self.illustrated().filter(|_| kind == BuildingKind::Mill).map(|art| &art.mill)
+    }
+
+    pub fn draw_yard(&self, kind: BuildingKind, p: Vec2, z: f32) {
+        if let Some(mill) = self.mill(kind) {
+            mill.yard(p, z);
+        } else if let Some(yard) = self.yard(kind) {
+            yard.draw(self.get(kind).place(p, z), WHITE);
+        }
+    }
+
+    pub fn footpath(&self, kind: BuildingKind, from: Vec2, flag: Vec2, z: f32, seed: u32) -> crate::roads::Strip {
+        use crate::roads::{Kind, Strip};
+        if self.mill(kind).is_some() {
+            Strip::new(&crate::mill3d::Mill::approach(from, z, flag), z, Kind::Path, seed)
+        } else {
+            Strip::new(&[from, flag], z, Kind::Path, seed)
+        }
     }
 
     pub fn style(&self) -> Style {
@@ -412,6 +506,9 @@ impl Art {
 
     /// Bakes the models of `style` in `theme` unless that was done already (a second or so).
     fn ensure(&mut self, style: Style, theme: Theme) {
+        if style == Style::Illustrated {
+            self.illustrated.get_or_insert_with(IllustratedArt::load);
+        }
         if Style::MODELLED.contains(&style) {
             self.models.entry((style, theme)).or_insert_with(|| ModelArt::load(style, theme));
         }
@@ -447,6 +544,9 @@ impl Art {
     /// The sprite of a building of `kind` drawn in `theme` and the current style. Falls back to
     /// the painted sprite while that theme is not baked in this style (see [`Art::set_theme`]).
     pub fn building(&self, theme: Theme, kind: BuildingKind) -> &Sprite {
+        if let Some(art) = self.illustrated() {
+            return &art.buildings.iter().find(|(k, _)| *k == kind).expect("every kind has an illustration").1;
+        }
         let modelled = self.models.get(&(self.style, theme)).and_then(|m| m.buildings.iter().find(|(k, _)| *k == kind));
         &modelled.or_else(|| self.sprites.iter().find(|(k, _)| *k == kind)).expect("every kind has a sprite").1
     }

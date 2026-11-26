@@ -47,20 +47,20 @@ pub fn stones(t: Theme, size: usize, seed: u32) -> Scene {
     let (bx, by) = (fit(c - 0.3 * k, big), fit(c - 0.25 * k, big * 0.9));
     // At least two units high, so even the smallest pile is more than a slab as voxels.
     let top = 2.1 + 0.7 * k;
-    s.rounded(Rock, [bx - big, by - big * 0.9, 0.0], [bx + big, by + big * 0.9, top], 0.55 + 0.1 * k);
-    s.rounded(Rock, [bx - big * 0.6, by - big * 0.5, top - 0.4], [bx + big * 0.5, by + big * 0.6, top + 0.5], 0.4);
+    s.rounded(Rock, [bx - big, by - big * 0.9, 0.0], [bx + big, by + big * 0.9, top], 0.27 + 0.04 * k);
+    s.rounded(Rock, [bx - big * 0.6, by - big * 0.5, top - 0.4], [bx + big * 0.5, by + big * 0.6, top + 0.65], 0.2);
     // Smaller blocks around it, lower toward the front.
-    let blocks = 2 + size * 2;
+    let blocks = 2 + size;
     for i in 0..blocks as i32 {
         let a = (i as f32 / blocks as f32 + r(i, seed) * 0.3) * std::f32::consts::TAU;
         let half = 0.55 + 0.3 * r(i + 20, seed) + 0.1 * k;
         let dist = big * 0.8 + 0.4 * r(i + 40, seed);
         let (x, y) = (fit(bx + a.cos() * dist + 0.3 * k, half), fit(by + a.sin() * dist + 0.3 * k, half * 0.85));
         let h = (0.9 + 0.7 * r(i + 60, seed)) * (0.7 + 0.18 * k);
-        s.rounded(Rock, [x - half, y - half * 0.85, 0.0], [x + half, y + half * 0.85, h], 0.3);
+        s.rounded(Rock, [x - half, y - half * 0.85, 0.0], [x + half, y + half * 0.85, h], 0.18);
     }
     // Pebbles at the foot.
-    for i in 0..(2 + size) as i32 {
+    for i in 0..(1 + size) as i32 {
         let (x, y) = (fit(0.6 + (n as f32 - 1.2) * r(i + 80, seed), 0.35), fit(n as f32 - 0.5 - 0.6 * r(i + 90, seed), 0.35));
         s.ellipsoid(Rock, [x, y, 0.3], [0.42, 0.36, 0.34]);
     }

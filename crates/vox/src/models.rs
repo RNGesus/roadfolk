@@ -341,15 +341,16 @@ pub fn mill(t: Theme) -> Scene {
 /// The mill as the shared parts draw it in `t`.
 pub(crate) fn mill_in(t: Theme) -> Scene {
     let mut s = site(t, 18, 18, 24, 2);
-    s.frustum(Stone, (9.0, 9.0), 0.0, 2.0, 4.8, 4.62);
-    s.frustum(Plaster, (9.0, 9.0), 2.0, 14.0, 4.62, 3.63);
-    s.cyl(Beam, 2, (9.0, 9.0), 4.4, 14.0, 15.0);
-    s.cone_roof((9.0, 9.0), 4.2, 15.0, Shingle);
-    // The hub stub facing the lower left ([`crate::catalog::MILL_HUB`], before the margin).
-    s.cyl(Beam, 1, (9.5, 14.5), 0.45, 11.0, 15.0).tone(0);
-    s.door_at(Side::PosY, 13.7, 8, 0, 2, 4);
-    s.window_at(Side::PosX, 13.15, 8, 6, 2, 2);
-    s.window_at(Side::PosY, 12.9, 9, 9, 1, 2);
+    s.cube(Stone, [4.0, 3.0, 0.0], [14.0, 13.0, 8.0]);
+    s.cube(Stone, [3.6, 2.6, 0.0], [14.4, 13.4, 1.2]).tone(1);
+    s.door_at(Side::PosY, 13.0, 8, 0, 3, 5);
+    s.window_at(Side::PosX, 14.0, 6, 4, 2, 2);
+    // A projecting timber storey carries the axle. Keep even the eaves behind the sail plane.
+    s.cube(Beam, [3.6, 2.6, 7.5], [14.4, 13.4, 8.5]);
+    s.half_timber((4, 3), (14, 13), 8.5, 16.0);
+    s.window_at(Side::PosX, 14.0, 6, 11, 2, 3);
+    s.gable_roof((4, 3), (14, 13), 16.0, false, 1.0, Tile, Plaster);
+    s.cyl(Beam, 1, (9.5, 14.5), 0.75, 12.8, 15.0).tone(0);
     for (x, y, z) in [(3, 13, 0), (4, 14, 0), (3, 15, 0), (3, 14, 1)] {
         s.sack((x, y, z));
     }
@@ -366,21 +367,39 @@ pub fn bakery(t: Theme) -> Scene {
     s.window(Side::PosX, 10, 4, 3, 2, 2);
     // The clay oven against the side wall on a stone plinth: one even clay shade, a lighter arch
     // round the glowing mouth, and its flue.
-    s.rounded(Stone, [10.8, 4.6, 0.0], [16.6, 11.4, 1.0], 0.2).tone(1);
-    s.ellipsoid(Copper, [13.5, 8.0, 1.0], [3.2, 3.2, 3.0]).tone(1);
-    s.cyl(Copper, 0, (8.0, 1.9), 1.35, 15.4, 16.5).tone(2);
-    s.carve([15.6, 7.15, 1.0], [17.5, 8.85, 2.0]);
-    s.carve_along(0, (8.0, 2.0), 0.85, 15.6, 17.5);
-    s.cube(Dark, [15.5, 7.1, 1.0], [15.7, 8.9, 2.9]).tone(0);
-    s.ellipsoid(Fire, [15.8, 8.0, 1.1], [0.45, 0.75, 0.55]).tone(2);
-    s.ellipsoid(Fire, [16.0, 8.0, 1.0], [0.35, 0.6, 0.3]).tone(1);
-    s.emit(Emit::Glow, [16.0, 8.0, 1.1]);
-    s.chimney(13, 8, 3, 8);
-    s.crate_box((13, 13, 0), 2);
-    for (x, y) in [(13.5, 13.5), (14.5, 14.3), (14.4, 13.4)] {
-        s.ellipsoid(LogEnd, [x, y, 1.95], [0.42, 0.3, 0.22]).tone(1);
+    if t == Theme::Default {
+        // An exposed tile course gives the long eave a solid lip above the oven.
+        s.cube(Tile, [10.9, 1.0, 5.7], [12.0, 14.0, 6.35]).tone(1);
+        s.cube(Stone, [10.7, 4.3, 0.0], [17.0, 12.8, 1.5]);
+        s.ellipsoid(Sandstone, [13.6, 8.3, 1.5], [3.4, 4.2, 4.7]).tone(2);
+        // The arched entry projects toward the road; the fire sits inside the opening.
+        s.cyl(Sandstone, 1, (13.6, 2.4), 2.0, 9.0, 13.0).tone(3);
+        s.cube(Sandstone, [11.6, 9.0, 1.4], [15.6, 13.0, 2.4]);
+        s.carve_along(1, (13.6, 2.4), 1.35, 11.5, 13.2);
+        s.carve([12.25, 11.5, 1.4], [14.95, 13.2, 2.4]);
+        s.cyl(Dark, 1, (13.6, 2.4), 1.34, 11.5, 11.7).tone(0);
+        s.cube(Dark, [12.3, 11.5, 1.45], [14.9, 11.7, 2.4]).tone(0);
+        s.ellipsoid(Fire, [13.6, 12.3, 1.75], [1.1, 0.45, 0.8]).tone(2);
+        s.emit(Emit::Glow, [13.6, 12.2, 1.9]);
+        s.chimney(13, 7, 5, 9);
+    } else {
+        s.rounded(Stone, [10.8, 4.6, 0.0], [16.6, 11.4, 1.0], 0.2).tone(1);
+        s.ellipsoid(Copper, [13.5, 8.0, 1.0], [3.2, 3.2, 3.0]).tone(1);
+        s.cyl(Copper, 0, (8.0, 1.9), 1.35, 15.4, 16.5).tone(2);
+        s.carve([15.6, 7.15, 1.0], [17.5, 8.85, 2.0]);
+        s.carve_along(0, (8.0, 2.0), 0.85, 15.6, 17.5);
+        s.cube(Dark, [15.5, 7.1, 1.0], [15.7, 8.9, 2.9]).tone(0);
+        s.ellipsoid(Fire, [15.8, 8.0, 1.1], [0.45, 0.75, 0.55]).tone(2);
+        s.ellipsoid(Fire, [16.0, 8.0, 1.0], [0.35, 0.6, 0.3]).tone(1);
+        s.emit(Emit::Glow, [16.0, 8.0, 1.1]);
+        s.chimney(13, 8, 3, 8);
     }
-    s.barrel((16, 12, 0));
+    let counter_x = if t == Theme::Default { 8 } else { 13 };
+    s.crate_box((counter_x, 13, 0), 2);
+    for (dx, y) in [(0.5, 13.5), (1.5, 14.3), (1.4, 13.4)] {
+        s.ellipsoid(LogEnd, [counter_x as f32 + dx, y, 1.95], [0.42, 0.3, 0.22]).tone(1);
+    }
+    s.barrel(if t == Theme::Default { (2, 14, 0) } else { (16, 12, 0) });
     s.path((6, 15), 2, false);
     s
 }
