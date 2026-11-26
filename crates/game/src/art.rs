@@ -79,17 +79,18 @@ impl Sprite {
     /// A baked model sprite (`rgba` of `width` × `height`, `px_per_world` pixels per world unit),
     /// its ground point at `anchor` pixels.
     pub fn from_rgba(width: usize, height: usize, rgba: &[u8], anchor: (f32, f32), px_per_world: f32) -> Sprite {
-        let tex = mip_texture(width as u32, height as u32, rgba, true);
-        let (w, h) = (width as f32, height as f32);
+        Sprite::with_texture(mip_texture(width as u32, height as u32, rgba, true), anchor, px_per_world)
+    }
+
+    fn with_texture(tex: Texture2D, anchor: (f32, f32), px_per_world: f32) -> Sprite {
+        let (w, h) = (tex.width(), tex.height());
         Sprite { tex, world_w: w / px_per_world, hub: None, anchor: Some(vec2(anchor.0 / w, anchor.1 / h)), overlay: None, emitters: Vec::new(), ground_map: None, pens: Vec::new() }
     }
 
     /// A model baked by `live3d` (`rgba` of `width` × `height`, `px_per_world` pixels per world
     /// pixel), its node at `anchor` pixels. Smoothly filtered, unlike voxel bakes.
     pub fn from_baked(width: usize, height: usize, rgba: &[u8], anchor: (f32, f32), px_per_world: f32) -> Sprite {
-        let mut s = Sprite::from_rgba(width, height, rgba, anchor, px_per_world);
-        s.tex = mip_texture(width as u32, height as u32, rgba, false);
-        s
+        Sprite::with_texture(mip_texture(width as u32, height as u32, rgba, false), anchor, px_per_world)
     }
 
     /// `top` drawn over this sprite in menus, placed on the same node.
@@ -384,7 +385,8 @@ impl IllustratedArt {
             }
             (kind, s)
         }).collect();
-        let live = crate::live3d::models().into_iter().map(|(kind, m)| (kind, crate::live3d::bake(&m))).collect();
+        let (kinds, models): (Vec<_>, Vec<_>) = crate::live3d::models().into_iter().unzip();
+        let live = kinds.into_iter().zip(crate::live3d::bake(&models)).collect();
         Self {
             buildings,
             live,

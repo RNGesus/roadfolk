@@ -305,12 +305,12 @@ pub fn footprint_half(size: sim::Size) -> f32 {
 }
 
 /// A baked model: the sprite the game draws, its frames while working (if part of it turns),
-/// and its geometry for the ground shadow.
+/// and its ground shadow (a white mask and where it lies, in world pixels from the node).
 pub struct Baked {
     pub sprite: crate::art::Sprite,
     frames: Vec<crate::art::Sprite>,
     cycle: f32,
-    shadow: Vec<Mesh>,
+    shadow: (Texture2D, Rect),
 }
 
 impl Baked {
@@ -328,23 +328,25 @@ impl Baked {
     /// along the same sun offset as every other sprite (`SUN_SHADOW`), so it matches trees and
     /// people around it.
     pub fn shadow(&self, node: Vec2, zoom: f32) {
-        let k = UNIT * zoom;
-        let x = vec2(-0.707_106_8, 0.353_553_4) * k;
-        let y = vec2(0.707_106_8, 0.353_553_4) * k;
-        let h = crate::SUN_SHADOW * (0.866_025_4 * k);
-        let m = Mat4::from_cols(x.extend(0.0).extend(0.0), y.extend(0.0).extend(0.0), h.extend(0.0).extend(0.0), node.extend(0.0).extend(1.0));
-        unsafe { get_internal_gl().quad_gl.push_model_matrix(m) };
-        for mesh in &self.shadow {
-            draw_mesh(mesh);
-        }
-        unsafe { get_internal_gl().quad_gl.pop_model_matrix() };
+        let (tex, r) = &self.shadow;
+        let params = DrawTextureParams { dest_size: Some(r.size() * zoom), ..Default::default() };
+        draw_texture_ex(tex, node.x + r.x * zoom, node.y + r.y * zoom, WHITE, params);
     }
+}
+
+/// The model flattened onto the ground along the sun offset, in world pixels from the node.
+fn shadow_matrix() -> Mat4 {
+    let x = vec2(-0.707_106_8, 0.353_553_4) * UNIT;
+    let y = vec2(0.707_106_8, 0.353_553_4) * UNIT;
+    let h = crate::SUN_SHADOW * (0.866_025_4 * UNIT);
+    Mat4::from_cols(x.extend(0.0).extend(0.0), y.extend(0.0).extend(0.0), h.extend(0.0).extend(0.0), Vec4::W)
 }
 
 struct View {
     matrix: Mat4,
     pass: RenderPass,
     depth: bool,
+    viewport: Option<(i32, i32, i32, i32)>,
 }
 
 impl Camera for View {
@@ -358,7 +360,7 @@ impl Camera for View {
         Some(self.pass.clone())
     }
     fn viewport(&self) -> Option<(i32, i32, i32, i32)> {
-        None
+        self.viewport
     }
 }
 
@@ -412,9 +414,11 @@ fn target(w: usize, h: usize) -> RenderTarget {
     rt
 }
 
-/// Draws `meshes` with `material` through `matrix` into `rt`, after clearing it to `clear`.
-fn render(rt: &RenderTarget, matrix: Mat4, clear: Color, material: &Material, meshes: &[Mesh]) {
-    set_camera(&View { matrix, pass: rt.render_pass.clone(), depth: true });
+/// Draws `meshes` with `material` through `matrix` into the bottom-left `size` pixels of `rt`,
+/// after clearing it to `clear`.
+fn render(rt: &RenderTarget, size: (usize, usize), matrix: Mat4, clear: Color, material: &Material, meshes: &[Mesh]) {
+    let viewport = Some((0, 0, size.0 as i32, size.1 as i32));
+    set_camera(&View { matrix, pass: rt.render_pass.clone(), depth: true, viewport });
     clear_background(clear);
     gl_use_material(material);
     for mesh in meshes {
@@ -423,136 +427,155 @@ fn render(rt: &RenderTarget, matrix: Mat4, clear: Color, material: &Material, me
     gl_use_default_material();
 }
 
-/// Depth along each of `views`, one `tile`-pixel square each, laid out `cols` wide in one
-/// colour texture (depth packed into red and green). Each view renders into a shared
-/// multisampled tile and is copied across.
-fn depth_atlas(meshes: &[Mesh], views: &[Mat4], cols: usize, tile: usize, depth: &Material) -> RenderTarget {
-    let rows = views.len().div_ceil(cols);
-    let (w, h) = (cols * tile, rows * tile);
-    let atlas = render_target_ex(w as u32, h as u32, RenderTargetParams { depth: false, sample_count: 1 });
-    atlas.texture.set_filter(FilterMode::Nearest);
-    let flat = Mat4::orthographic_rh_gl(0.0, w as f32, 0.0, h as f32, -1.0, 1.0);
-    set_camera(&View { matrix: flat, pass: atlas.render_pass.clone(), depth: false });
-    clear_background(WHITE);
-    let scratch = target(tile, tile);
-    for (i, m) in views.iter().enumerate() {
-        render(&scratch, *m, WHITE, depth, meshes);
-        set_camera(&View { matrix: flat, pass: atlas.render_pass.clone(), depth: false });
-        let (x, y) = ((i % cols * tile) as f32, (i / cols * tile) as f32);
-        draw_texture_ex(&scratch.texture, x, y, WHITE, DrawTextureParams { dest_size: Some(vec2(tile as f32, tile as f32)), ..Default::default() });
-    }
-    // Flush the last copy while the scratch tile still exists.
-    set_camera(&View { matrix: flat, pass: atlas.render_pass.clone(), depth: false });
-    atlas
+/// The bottom-left `w` × `h` pixels of `rt` (rows bottom-up), once everything queued is drawn.
+fn read(rt: &RenderTarget, w: usize, h: usize) -> Vec<u8> {
+    unsafe { get_internal_gl().flush() };
+    let all = rt.texture.get_texture_data();
+    let stride = all.width as usize * 4;
+    (0..h).flat_map(|y| &all.bytes[y * stride..y * stride + w * 4]).copied().collect()
 }
 
-/// Renders `model` once through the shared rig and returns it as a sprite whose anchor is the
-/// node. Must run with a GL context (inside the game loop or before the first frame).
-pub fn bake(model: &Model) -> Baked {
-    let meshes = model.geo.meshes();
-    let pipeline = PipelineParams { depth_test: Comparison::LessOrEqual, depth_write: true, ..Default::default() };
-    let depth = load_material(
-        ShaderSource::Glsl { vertex: shaders::DEPTH_VERTEX, fragment: shaders::DEPTH_FRAGMENT },
-        MaterialParams { pipeline_params: pipeline, ..Default::default() },
-    )
-    .expect("live3d depth shader");
-    push_camera_state();
+/// Depth along each of `views` into `atlas`, one [`AO_TILE`] square each, [`AO_COLS`] wide
+/// (depth packed into red and green). Each view renders into `scratch` and is copied across.
+fn depth_atlas(atlas: &RenderTarget, scratch: &RenderTarget, meshes: &[Mesh], views: &[Mat4], depth: &Material) {
+    let (w, h) = (atlas.texture.width(), atlas.texture.height());
+    let flat = Mat4::orthographic_rh_gl(0.0, w, 0.0, h, -1.0, 1.0);
+    let onto_atlas = || set_camera(&View { matrix: flat, pass: atlas.render_pass.clone(), depth: false, viewport: None });
+    onto_atlas();
+    clear_background(WHITE);
+    let tile = AO_TILE as f32;
+    for (i, m) in views.iter().enumerate() {
+        render(scratch, (AO_TILE, AO_TILE), *m, WHITE, depth, meshes);
+        onto_atlas();
+        let (x, y) = ((i % AO_COLS) as f32 * tile, (i / AO_COLS) as f32 * tile);
+        draw_texture_ex(&scratch.texture, x, y, WHITE, DrawTextureParams { dest_size: Some(vec2(tile, tile)), ..Default::default() });
+    }
+    // Draw the last copy before the scratch tile is used again.
+    onto_atlas();
+}
 
-    // Pass 1: depth seen from the sun, and from every sky direction (for occlusion).
-    let (sun_matrix, _) = fit(&model.geo, SUN, 1.0);
+/// Renders every model through one shared rig (targets and shaders made once, so baking them
+/// all holds no more GPU memory than baking the largest) and returns each as a sprite whose
+/// anchor is the node. Must run with a GL context (inside the game loop or before the first
+/// frame).
+pub fn bake(models: &[Model]) -> Vec<Baked> {
+    let pipeline = PipelineParams { depth_test: Comparison::LessOrEqual, depth_write: true, ..Default::default() };
+    let shader = |vertex, fragment, uniforms, textures| {
+        let params = MaterialParams { pipeline_params: pipeline, uniforms, textures };
+        load_material(ShaderSource::Glsl { vertex, fragment }, params).expect("live3d shader")
+    };
+    let depth = shader(shaders::DEPTH_VERTEX, shaders::DEPTH_FRAGMENT, vec![], vec![]);
+    let parts = shader(shaders::PARTS_VERTEX, shaders::PARTS_FRAGMENT, vec![], vec![]);
+    let lit = shader(
+        shaders::LIT_VERTEX,
+        shaders::LIT_FRAGMENT,
+        vec![
+            UniformDesc::new("Sun", UniformType::Float3),
+            UniformDesc::new("SunMatrix", UniformType::Mat4),
+            UniformDesc::new("ShadowTexel", UniformType::Float1),
+            UniformDesc::new("AoColumns", UniformType::Float4).array(AO_DIRS * 4),
+            UniformDesc::new("AoDir", UniformType::Float3).array(AO_DIRS),
+            UniformDesc::new("AoGrid", UniformType::Float2),
+            UniformDesc::new("Lamp", UniformType::Float4),
+        ],
+        vec!["ShadowMap".to_string(), "AoMap".to_string()],
+    );
     let shadow_size = 1536;
     let shadow_rt = target(shadow_size, shadow_size);
-    render(&shadow_rt, sun_matrix, WHITE, &depth, &meshes);
+    let ao_rows = AO_DIRS.div_ceil(AO_COLS);
+    let ao_rt = render_target_ex((AO_COLS * AO_TILE) as u32, (ao_rows * AO_TILE) as u32, RenderTargetParams { depth: false, sample_count: 1 });
+    ao_rt.texture.set_filter(FilterMode::Nearest);
+    let scratch = target(AO_TILE, AO_TILE);
     let sky = sky_directions();
-    let ao_views: Vec<Mat4> = sky.iter().map(|&d| fit(&model.geo, d, 1.0).0).collect();
-    let ao_rt = depth_atlas(&meshes, &ao_views, AO_COLS, AO_TILE, &depth);
-
-    // Pass 2: the model lit by sun and sky, in the shared view.
-    let (matrix, extent) = fit(&model.geo, VIEW, 1.5);
-    let px = UNIT * BAKE;
-    let (w, h) = ((extent.x * px).ceil() as usize, (extent.y * px).ceil() as usize);
-    let (sw, sh) = (w * SUPERSAMPLE, h * SUPERSAMPLE);
-    let lit = load_material(
-        ShaderSource::Glsl { vertex: shaders::LIT_VERTEX, fragment: shaders::LIT_FRAGMENT },
-        MaterialParams {
-            pipeline_params: pipeline,
-            uniforms: vec![
-                UniformDesc::new("Sun", UniformType::Float3),
-                UniformDesc::new("SunMatrix", UniformType::Mat4),
-                UniformDesc::new("ShadowTexel", UniformType::Float1),
-                UniformDesc::new("AoColumns", UniformType::Float4).array(AO_DIRS * 4),
-                UniformDesc::new("AoDir", UniformType::Float3).array(AO_DIRS),
-                UniformDesc::new("AoGrid", UniformType::Float2),
-                UniformDesc::new("Lamp", UniformType::Float4),
-            ],
-            textures: vec!["ShadowMap".to_string(), "AoMap".to_string()],
-        },
-    )
-    .expect("live3d lit shader");
     lit.set_uniform("Sun", SUN.normalize());
-    lit.set_uniform("SunMatrix", sun_matrix);
     lit.set_uniform("ShadowTexel", 1.0 / shadow_size as f32);
-    // As columns: on the web miniquad uploads only the first matrix of a mat4 array.
-    let columns: Vec<Vec4> = ao_views.iter().flat_map(|m| [m.x_axis, m.y_axis, m.z_axis, m.w_axis]).collect();
-    lit.set_uniform_array("AoColumns", &columns);
     lit.set_uniform_array("AoDir", &sky);
-    lit.set_uniform("AoGrid", vec2(AO_COLS as f32, AO_DIRS.div_ceil(AO_COLS) as f32));
+    lit.set_uniform("AoGrid", vec2(AO_COLS as f32, ao_rows as f32));
     lit.set_texture("ShadowMap", shadow_rt.texture.clone());
     lit.set_texture("AoMap", ao_rt.texture.clone());
-    lit.set_uniform("Lamp", model.lamp.map_or(Vec4::ZERO, |(p, k)| p.extend(k)));
-    let parts = load_material(
-        ShaderSource::Glsl { vertex: shaders::PARTS_VERTEX, fragment: shaders::PARTS_FRAGMENT },
-        MaterialParams { pipeline_params: pipeline, ..Default::default() },
-    )
-    .expect("live3d parts shader");
-    pop_camera_state();
 
-    // Where the node and the emitters land, in pixels of the final image.
-    let pixel = |p: Vec3| {
-        let q = matrix.project_point3(p);
-        ((q.x + 1.0) * 0.5 * w as f32, (1.0 - q.y) * 0.5 * h as f32)
-    };
-    let anchor = pixel(Vec3::ZERO);
-    let emitters: Vec<_> = model.emitters.iter().map(|&(k, p)| (k, pixel(p))).collect();
-    // Pass 2 and 3 for one pose of the model: lit by sun and sky in the shared view, then which
-    // part every pixel shows, and how deep, for the ink lines. A turning part keeps the shadow
-    // and occlusion of the first pose (a spinning blade hardly changes either).
-    let shoot = |meshes: &[Mesh]| {
+    // One pair of pose targets big enough for every model; each renders into its corner.
+    let px = UNIT * BAKE;
+    let views: Vec<_> = models.iter().map(|m| fit(&m.geo, VIEW, 1.5)).collect();
+    let size = |e: Vec3| ((e.x * px).ceil() as usize, (e.y * px).ceil() as usize);
+    let (mw, mh) = views.iter().fold((0, 0), |(a, b), &(_, e)| (a.max(size(e).0), b.max(size(e).1)));
+    let rt = target(mw * SUPERSAMPLE, mh * SUPERSAMPLE);
+    let parts_rt = target(mw * SUPERSAMPLE, mh * SUPERSAMPLE);
+
+    let baked = models.iter().zip(views).map(|(model, (matrix, extent))| {
+        let meshes = model.geo.meshes();
         push_camera_state();
-        let rt = target(sw, sh);
-        render(&rt, matrix, BLANK, &lit, meshes);
-        let parts_rt = target(sw, sh);
-        render(&parts_rt, matrix, BLANK, &parts, meshes);
+        // Pass 1: depth seen from the sun, and from every sky direction (for occlusion).
+        let (sun_matrix, _) = fit(&model.geo, SUN, 1.0);
+        render(&shadow_rt, (shadow_size, shadow_size), sun_matrix, WHITE, &depth, &meshes);
+        let ao_views: Vec<Mat4> = sky.iter().map(|&d| fit(&model.geo, d, 1.0).0).collect();
+        depth_atlas(&ao_rt, &scratch, &meshes, &ao_views, &depth);
+        lit.set_uniform("SunMatrix", sun_matrix);
+        // As columns: on the web miniquad uploads only the first matrix of a mat4 array.
+        let columns: Vec<Vec4> = ao_views.iter().flat_map(|m| [m.x_axis, m.y_axis, m.z_axis, m.w_axis]).collect();
+        lit.set_uniform_array("AoColumns", &columns);
+        lit.set_uniform("Lamp", model.lamp.map_or(Vec4::ZERO, |(p, k)| p.extend(k)));
         pop_camera_state();
-        unsafe { get_internal_gl().flush() };
-        let mut image = rt.texture.get_texture_data().bytes;
-        let ids = parts_rt.texture.get_texture_data().bytes;
-        ink(&mut image, &ids, sw, sh, extent.z);
-        let mut rgba = downsample(&image, sw, sh, SUPERSAMPLE);
-        sharpen(&mut rgba, w, h, 0.45);
-        outline(&mut rgba, w, h);
-        crate::art::Sprite::from_baked(w, h, &rgba, anchor, BAKE).with_emitters((w as f32, h as f32), emitters.clone())
-    };
-    let sprite = shoot(&meshes);
-    let (frames, cycle) = match &model.spin {
-        Some(spin) => {
-            let frames = (0..SPIN_FRAMES)
-                .map(|f| shoot(&model.geo.turned(spin, spin.cycle * f as f32 / SPIN_FRAMES as f32).meshes()))
-                .collect();
-            (frames, spin.cycle)
-        }
-        None => (Vec::new(), 1.0),
-    };
-    let shadow = meshes
-        .into_iter()
-        .map(|mut m| {
-            for v in &mut m.vertices {
-                v.color = [255, 255, 255, 255];
+
+        // Where the node and the emitters land, in pixels of the final image.
+        let (w, h) = size(extent);
+        let (sw, sh) = (w * SUPERSAMPLE, h * SUPERSAMPLE);
+        let pixel = |p: Vec3| {
+            let q = matrix.project_point3(p);
+            ((q.x + 1.0) * 0.5 * w as f32, (1.0 - q.y) * 0.5 * h as f32)
+        };
+        let anchor = pixel(Vec3::ZERO);
+        let emitters: Vec<_> = model.emitters.iter().map(|&(k, p)| (k, pixel(p))).collect();
+        // Pass 2 and 3 for one pose of the model: lit by sun and sky in the shared view, then
+        // which part every pixel shows, and how deep, for the ink lines. A turning part keeps the
+        // shadow and occlusion of the first pose (a spinning blade hardly changes either).
+        let shoot = |meshes: &[Mesh]| {
+            push_camera_state();
+            render(&rt, (sw, sh), matrix, BLANK, &lit, meshes);
+            render(&parts_rt, (sw, sh), matrix, BLANK, &parts, meshes);
+            pop_camera_state();
+            let mut image = read(&rt, sw, sh);
+            ink(&mut image, &read(&parts_rt, sw, sh), sw, sh, extent.z);
+            let mut rgba = downsample(&image, sw, sh, SUPERSAMPLE);
+            sharpen(&mut rgba, w, h, 0.45);
+            outline(&mut rgba, w, h);
+            crate::art::Sprite::from_baked(w, h, &rgba, anchor, BAKE).with_emitters((w as f32, h as f32), emitters.clone())
+        };
+        let sprite = shoot(&meshes);
+        let (frames, cycle) = match &model.spin {
+            Some(spin) => {
+                let frames = (0..SPIN_FRAMES)
+                    .map(|f| shoot(&model.geo.turned(spin, spin.cycle * f as f32 / SPIN_FRAMES as f32).meshes()))
+                    .collect();
+                (frames, spin.cycle)
             }
-            m
-        })
-        .collect();
-    Baked { sprite, frames, cycle, shadow }
+            None => (Vec::new(), 1.0),
+        };
+        Baked { sprite, frames, cycle, shadow: bake_shadow(&rt, &depth, &model.geo, &meshes) }
+    });
+    baked.collect()
+}
+
+/// The ground shadow of `geo` as a white mask on clear, rendered through the corner of `rt`
+/// ([`BAKE`] pixels per world pixel), and where it lies in world pixels from the node.
+fn bake_shadow(rt: &RenderTarget, material: &Material, geo: &Geo, meshes: &[Mesh]) -> (Texture2D, Rect) {
+    let m = shadow_matrix();
+    let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
+    for v in &geo.vertices {
+        let p = m.transform_point3(v.position).truncate();
+        lo = lo.min(p);
+        hi = hi.max(p);
+    }
+    let (lo, hi) = (lo - 1.0, hi + 1.0);
+    let (w, h) = (((hi.x - lo.x) * BAKE).ceil() as usize, ((hi.y - lo.y) * BAKE).ceil() as usize);
+    // The top of the shadow at -1, so the first row read back is its top row.
+    let flat = Mat4::orthographic_rh_gl(lo.x, hi.x, lo.y, hi.y, -1.0, 1.0) * m;
+    push_camera_state();
+    render(rt, (w, h), flat, BLANK, material, meshes);
+    pop_camera_state();
+    let mask: Vec<u8> = read(rt, w, h).chunks(4).flat_map(|p| [255, 255, 255, p[3]]).collect();
+    let tex = crate::art::mip_texture(w as u32, h as u32, &mask, false);
+    (tex, Rect::new(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y))
 }
 
 /// The warm dark brown of the paintings' line work.

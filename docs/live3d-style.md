@@ -30,7 +30,7 @@ code, so a new model gets them for free. Only the last section needs judgement.
   back, and light lines where two parts touch, as a painter outlines stones, tiles and planks.
   Wrap a surface that should read as one piece in `Geo::one_part` (a plaster wall, a mortar
   core, a dome), or it gets lines along its seams.
-- **Bake**: 4 texture px per world px, rendered at 2× with MSAA 4, inked, downsampled,
+- **Bake**: 5 texture px per world px, rendered at 2× with MSAA 4, inked, downsampled,
   sharpened (unsharp mask 0.45), with a 1px ink outline (`INK`), then mipmapped. A model costs
   nothing per frame beyond one sprite.
 - **WebGL pitfalls**: a render target with depth must be MSAA (`live3d::target`). Single-sample

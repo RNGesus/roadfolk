@@ -425,16 +425,14 @@ async fn play(args: Args) {
     game.stock_open = args.stock;
     let frame_budget = args.max_fps.map(|fps| Duration::from_secs_f64(1.0 / f64::from(fps.get())));
     let mut frame = 0;
-    if args.lineup {
-        let zoom = args.zoom.unwrap_or(2.0);
-        loop {
-            live3d::lineup::draw(&app.game.art, zoom, &args.kinds);
-            next_frame().await;
-        }
-    }
     loop {
         let frame_start = frame_budget.map(|_| Instant::now());
-        if !app.frame() {
+        if args.lineup {
+            if is_quit_requested() {
+                break;
+            }
+            live3d::lineup::draw(&app.game.art, args.zoom.unwrap_or(2.0), &args.kinds);
+        } else if !app.frame() {
             break;
         }
         frame += 1;

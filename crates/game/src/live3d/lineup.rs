@@ -14,10 +14,15 @@ pub fn draw(art: &Art, zoom: f32, only: &[sim::BuildingKind]) {
     };
     let kinds: Vec<_> = art.live_kinds().into_iter().filter(|k| only.is_empty() || only.contains(k)).collect();
     let angle = get_time() as f32 * 3.6;
-    let first = kinds.first().map_or(0.0, |k| super::footprint_half(k.size()) * super::UNIT * zoom);
-    let mut node = vec2(first * 2.0 + 40.0, screen_height() * 0.55);
+    // Rows as tall as the biggest building, wrapped to fit the window.
+    let big = kinds.iter().map(|k| super::footprint_half(k.size()) * super::UNIT * zoom).fold(0.0, f32::max);
+    let left = big * 2.0 + 40.0;
+    let mut node = vec2(left, big * 3.0 + 20.0);
     for kind in kinds {
         let half = super::footprint_half(kind.size()) * super::UNIT * zoom;
+        if node.x > left && node.x + half * 6.0 > screen_width() {
+            node = vec2(left, node.y + big * 4.6);
+        }
         for (label, sprite) in [("painted", art.painting(kind)), ("live", art.live(kind).map(|b| b.frame(angle)))] {
             let Some(sprite) = sprite else { continue };
             // The footprint diamond, as the game lays it out.

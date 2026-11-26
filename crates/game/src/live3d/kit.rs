@@ -1095,9 +1095,9 @@ pub fn saw_blade(g: &mut Geo, c: Vec3, axis: Vec3, r: f32, teeth: usize) -> std:
             g.face(Mat::Steel, 0.85, out, &p, &[vec2(0.0, 0.0); 4]);
         }
     });
-    // A darker ring halfway out and the round hub. Both repeat every tooth (their segments divide
+    // A darker ring halfway out (closed on both faces) and the round hub. Both repeat every tooth (their segments divide
     // the tooth pitch), so a spin that loops after one tooth never shows a jump.
-    lathe(g, Mat::Iron, 0.95, c - n * (t + 0.02), n, &[(r * 0.66, 0.0), (r * 0.66, 2.0 * t + 0.04), (r * 0.52, 2.0 * t + 0.04), (r * 0.52, 0.0)], teeth * 2);
+    lathe(g, Mat::Iron, 0.95, c - n * (t + 0.02), n, &[(r * 0.66, 0.0), (r * 0.66, 2.0 * t + 0.04), (r * 0.52, 2.0 * t + 0.04), (r * 0.52, 0.0), (r * 0.66, 0.0)], teeth * 2);
     lathe(g, Mat::Iron, 1.0, c - n * 0.35, n, &[(0.0, 0.0), (0.5, 0.0), (0.5, 0.7), (0.0, 0.7)], teeth);
     first..g.vertices.len()
 }
