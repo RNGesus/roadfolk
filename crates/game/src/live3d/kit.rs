@@ -176,12 +176,12 @@ pub fn rod(g: &mut Geo, side: Mat, ends: Mat, shade: f32, a: Vec3, b: Vec3, r: f
     disc(g, ends, shade, b, axis, r, segments);
 }
 
-/// Scales the colour of the vertices from `first` on from `lo` at `o` to `hi` at `o + dir * len`
-/// (overlaps and tucked-under ends darker, exposed lips lighter).
-pub fn grade(g: &mut Geo, first: usize, o: Vec3, dir: Vec3, len: f32, lo: f32, hi: f32) {
+/// Darkens the vertices from `first` on where a tile tucks under the course above (its first
+/// fifth along `along`), leaving the rest of it at full colour.
+fn tuck(g: &mut Geo, first: usize, o: Vec3, along: Vec3, len: f32) {
     for v in &mut g.vertices[first..] {
-        let t = ((v.position - o).dot(dir) / len).clamp(0.0, 1.0);
-        let k = lo + (hi - lo) * t;
+        let t = ((v.position - o).dot(along) / len).clamp(0.0, 1.0);
+        let k = 0.6 + 0.42 * smoothstep(0.0, 0.22, t);
         for c in 0..3 {
             v.color[c] = (v.color[c] as f32 * k).min(255.0) as u8;
         }
@@ -391,16 +391,26 @@ impl Gable {
             let down = (s * side * PITCH.cos() - Vec3::Z * PITCH.sin()).normalize();
             slope(g, rng, self.tile, top, r, len, down, slope_len);
         }
-        // Ridge cap: a row of rounded tiles astride a tiled ridge; on moss or slate, a row of
-        // the same chunky slabs laid flat along it.
+        // Ridge cap: a row of rounded rolls astride a tiled or slate ridge; on moss, a row of the
+        // same chunky slabs laid flat along it.
         let caps = (len * 2.0 / TILE_W).ceil() as usize;
         for k in 0..caps {
             let a0 = -len + k as f32 * TILE_W;
             let a1 = (a0 + TILE_W).min(len);
             let base = top + r * a0 + Vec3::Z * (TILE_T + 0.15);
-            if self.tile == Mat::Tile {
+            if self.tile != Mat::Moss {
+                let cap = if self.tile == Mat::Tile { Mat::TileRidge } else { self.tile };
                 // Each roll a little wider at one end, so it laps over the next and its round end shows.
-                lathe_arc(g, Mat::TileRidge, jitter(rng, 0.06), base, r, &[(0.0, 0.0), (0.78, 0.02), (0.7, a1 - a0 - 0.1), (0.66, a1 - a0 + 0.08), (0.0, a1 - a0 + 0.08)], 10, 0.0, PI);
+                let first = g.vertices.len();
+                lathe_arc(g, cap, jitter(rng, 0.06), base, r, &[(0.0, 0.0), (0.78, 0.02), (0.7, a1 - a0 - 0.1), (0.66, a1 - a0 + 0.08), (0.0, a1 - a0 + 0.08)], 10, 0.0, PI);
+                // The same shine as the tiles, as a stripe along the side of the roll the sun faces.
+                let sun = super::SUN.normalize();
+                for v in &mut g.vertices[first..] {
+                    let k = 0.5 * smoothstep(0.8, 0.97, v.normal.truncate().dot(sun));
+                    for (c, s) in [255.0f32, 228.0, 184.0].into_iter().enumerate() {
+                        v.color[c] = (v.color[c] as f32 + (s - v.color[c] as f32) * k) as u8;
+                    }
+                }
             } else {
                 let w = 0.95;
                 cuboid(g, self.tile, jitter(rng, 0.07) * 1.05, base - s * w - Vec3::Z * 0.55 + r * 0.04, s * w * 2.0, r * (a1 - a0 - 0.08), Vec3::Z * (TILE_T + 0.35), BEVEL);
@@ -470,8 +480,9 @@ pub fn slope(g: &mut Geo, rng: &mut Rng, tile: Mat, top: Vec3, r: Vec3, len: f32
             let shade = jitter(rng, 0.12) * if row == rows - 1 { 0.92 } else { 1.0 };
             let first = g.vertices.len();
             pantile(g, tile, shade, o, r, along, thick, (tw - 0.12, l), TILE_T, TILE_ARCH);
-            // Darker where the tile tucks under the course above, so every course reads.
-            grade(g, first, o, along, l, 0.58, 1.1);
+            // Darker only where the tile tucks under the course above, so every course reads and
+            // the exposed top stays flat and matte, as painted.
+            tuck(g, first, o, along, l);
         }
     }
     // Barge boards along both verges.
@@ -503,6 +514,7 @@ pub fn lean_to(g: &mut Geo, rng: &mut Rng, tile: Mat, top: Vec3, r: Vec3, len: f
 /// proud of the course below.
 pub fn pantile(g: &mut Geo, mat: Mat, shade: f32, o: Vec3, across: Vec3, along: Vec3, up: Vec3, size: (f32, f32), t: f32, arch: f32) {
     g.next_part();
+    let first = g.vertices.len();
     let (w, l) = size;
     let b = (t * 0.28).min(w * 0.2);
     let edge = |e: [f32; 3]| [0.0, b * 0.08, b * 0.3, b * 0.65, b].iter().map(|k| e[0] + e[1] * k).chain([e[2]]).collect::<Vec<f32>>();
@@ -512,7 +524,7 @@ pub fn pantile(g: &mut Geo, mat: Mat, shade: f32, o: Vec3, across: Vec3, along: 
     right.reverse();
     xs.extend(right.into_iter().skip(1));
     xs.dedup_by(|a, b| (*a - *b).abs() < 1e-5);
-    let mut ys = vec![0.0, (l - b) * 0.5];
+    let mut ys = vec![0.0, (l - b) * 0.2, (l - b) * 0.6];
     let mut front = edge([l, -1.0, l - b]);
     front.reverse();
     ys.extend(front.into_iter().skip(1));
@@ -556,6 +568,35 @@ pub fn pantile(g: &mut Geo, mat: Mat, shade: f32, o: Vec3, across: Vec3, along: 
         g.face(mat, shade, -along, &[at(x0, 0.0, 0.0), at(x1, 0.0, 0.0), at(x1, 0.0, h(x1, 0.0)), at(x0, 0.0, h(x0, 0.0))], &[vec2(x0, 0.0); 4]);
     }
     g.face(mat, shade, -up, &[at(0.0, 0.0, 0.0), at(0.0, l, 0.0), at(w, l, 0.0), at(w, 0.0, 0.0)], &[vec2(0.0, 0.0); 4]);
+    edge_shine(g, first, o, (across, along, up), (w, l, t), b);
+}
+
+/// The painted tile's shine: a thin pale band along the crest of each rounded edge (the front and
+/// both sides), brightest on the edges turned to the sun, over an otherwise matte top.
+fn edge_shine(g: &mut Geo, first: usize, o: Vec3, axes: (Vec3, Vec3, Vec3), size: (f32, f32, f32), b: f32) {
+    const SHINE: [f32; 3] = [255.0, 228.0, 184.0];
+    let (across, along, up) = axes;
+    let (w, l, t) = size;
+    let sun = super::SUN.normalize();
+    for v in &mut g.vertices[first..] {
+        let p = v.position - o;
+        let (x, y, z) = (p.dot(across), p.dot(along), p.dot(up));
+        if z < t - b - 0.01 {
+            continue;
+        }
+        let d = x.min(w - x).min(l - y);
+        let band = smoothstep(0.0, 0.3 * b, d) * (1.0 - smoothstep(0.5 * b, b, d));
+        let facing = 0.35 + 0.65 * v.normal.truncate().dot(sun).clamp(0.0, 1.0);
+        let k = 0.6 * band * facing;
+        for c in 0..3 {
+            v.color[c] = (v.color[c] as f32 + (SHINE[c] - v.color[c] as f32) * k) as u8;
+        }
+    }
+}
+
+fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 /// A square timber between two points, `face` its outward direction.

@@ -73,7 +73,7 @@ pub fn model() -> Model {
     kit::barrel(&mut g, &mut rng, vec3(7.1, 3.4, 0.0), 0.95, 2.4, Mat::Water);
     kit::bread_basket(&mut g, &mut rng, vec3(5.4, 5.8, 0.0), 1.6);
 
-    Model { geo: g, emitters: vec![(Emit::Smoke, smoke), (Emit::Glow, mouth)], spin: None }
+    Model { geo: g, emitters: vec![(Emit::Smoke, smoke), (Emit::Glow, mouth)], spin: None, lamp: None }
 }
 
 /// The domed oven on a ring of stone blocks, its arched brick mouth turned to the front with

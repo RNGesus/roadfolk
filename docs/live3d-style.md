@@ -22,6 +22,9 @@ code, so a new model gets them for free. Only the last section needs judgement.
   by the sky occlusion to a warm dark brown (not grey), contact darkening near the ground, and
   a saturation push in the shade, because painted shadows keep their colour. `Grain::Glow`
   materials (`Ember`, `HotBread`, `Lamp`) are self-lit.
+- **Lamp** (`Model::lamp`, optional): one warm point light, unshadowed, that lights only the
+  faces turned towards it. It is for a lantern inside an open bay, which the high sun and the
+  sky occlusion would otherwise leave dark. Keep it inside the walls: it shines through them.
 - **Ink**: every kit part gets its own id (`Geo::next_part`, kept in vertex alpha), rendered in
   a parts pass. The CPU draws firm lines where a part stands in front of something further
   back, and light lines where two parts touch, as a painter outlines stones, tiles and planks.
@@ -54,7 +57,8 @@ the painting it was sampled from noted beside it.
 | `PITCH` | 0.58 | roof rise per unit of run |
 | `OVERHANG` | 1.1 | eaves and verges |
 | `TILE_W` / `TILE_STEP` / `TILE_T` / `TILE_ARCH` | 1.85 / 1.55 / 0.75 / 0.07 | chunky tiles: thick bevelled slabs laid in columns, each front edge stepping over the course below (chunky, not humpy) |
-| ridge rolls | 0.78 | the only rounded tiles, on `Tile` roofs; the slabs run right out to the verge, as in the paintings. `Moss` and `Slate` roofs get a row of the same chunky slabs laid flat along the ridge |
+| ridge rolls | 0.78 | the only rounded tiles, on `Tile` (as `TileRidge`) and `Slate` roofs; the slabs run right out to the verge, as in the paintings. `Moss` roofs get a row of the same chunky slabs laid flat along the ridge |
+| tile finish | `edge_shine`, `tuck` | each tile's top is flat and matte (a fine darker grit in the shader, no gradient), darkened only where it tucks under the course above. A thin pale band runs along the crest of its rounded front and side edges, brightest where they face the sun, and the ridge rolls get the same stripe. This is the painted tiles' shine: it outlines every tile, so the roof pops |
 | `BEAM`, `WALL`, `PANEL` | 0.5, 0.5, 2.6 | timber size, wall thickness, half-timber post spacing |
 | `BEVEL` | 0.16 | every box is chamfered, so no razor edges |
 
@@ -118,9 +122,16 @@ little up (the grindstone's trestles start at 0.18).
   corner of the footprint diamond, with the props at its front edges. A model that sits in the
   back half reads small and sunk. Check the lineup: the painted and live diamonds are drawn
   the same size.
-- **Keep the work where the light reaches.** The sun is high, so the inside of an open shop
-  goes dark a few units in. Keep open bays shallow (the toolmaker closes the back of its bay
-  with a partition) and put the bench, blade or anvil at the opening or outside it.
+- **Keep the work where the light reaches and the camera sees.** The sun is high, so the
+  inside of an open shop goes dark a few units in. Looking down 30° under a gable's tie beam,
+  the camera sees only the lower few units of a back wall more than about 4 units in. Keep
+  open bays shallow (the toolmaker closes the back of its bay with a partition and keeps its
+  deep building), hang what the bay shows low (its tool rack tops out at 4.4), keep it to
+  the left of the back wall (the near side wall hides the right), and light it with a
+  `Model::lamp`.
+- **Keep doors in view.** A porch post or prop in front of a door hides it from the camera.
+  Check the door shows between the posts (the forester's porch sits off-centre of its door
+  for this).
 - **Foliage is broad pointed leaves (`leaf`), not balls.** Round clumps of leaves read as
   broccoli next to the painted saplings.
 

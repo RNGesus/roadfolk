@@ -112,8 +112,8 @@ impl Mat {
     pub fn rgb(self) -> [u8; 3] {
         use Mat::*;
         match self {
-            Tile => [190, 90, 50],
-            TileRidge => [178, 76, 38],
+            Tile => [198, 102, 52],
+            TileRidge => [186, 88, 42],
             Slate => [84, 92, 110],
             Moss => [132, 152, 50],
             Limestone => [232, 194, 150],
@@ -260,6 +260,9 @@ pub struct Model {
     pub geo: Geo,
     pub emitters: Vec<(Emit, Vec3)>,
     pub spin: Option<Spin>,
+    /// A warm lamp inside the building (position, strength about 1): it lights the faces turned
+    /// towards it, without shadows, so keep it inside walls (a lantern in an open bay).
+    pub lamp: Option<(Vec3, f32)>,
 }
 
 /// Vertices of a model that turn about `axis` through `centre` while the building works. The
@@ -480,6 +483,7 @@ pub fn bake(model: &Model) -> Baked {
                 UniformDesc::new("AoColumns", UniformType::Float4).array(AO_DIRS * 4),
                 UniformDesc::new("AoDir", UniformType::Float3).array(AO_DIRS),
                 UniformDesc::new("AoGrid", UniformType::Float2),
+                UniformDesc::new("Lamp", UniformType::Float4),
             ],
             textures: vec!["ShadowMap".to_string(), "AoMap".to_string()],
         },
@@ -495,6 +499,7 @@ pub fn bake(model: &Model) -> Baked {
     lit.set_uniform("AoGrid", vec2(AO_COLS as f32, AO_DIRS.div_ceil(AO_COLS) as f32));
     lit.set_texture("ShadowMap", shadow_rt.texture.clone());
     lit.set_texture("AoMap", ao_rt.texture.clone());
+    lit.set_uniform("Lamp", model.lamp.map_or(Vec4::ZERO, |(p, k)| p.extend(k)));
     let parts = load_material(
         ShaderSource::Glsl { vertex: shaders::PARTS_VERTEX, fragment: shaders::PARTS_FRAGMENT },
         MaterialParams { pipeline_params: pipeline, ..Default::default() },

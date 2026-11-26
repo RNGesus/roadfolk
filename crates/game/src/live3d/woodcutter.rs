@@ -68,5 +68,5 @@ pub fn model() -> Model {
     kit::chopping_block(&mut g, &mut rng, vec3(1.6, Y1 + 1.9, 0.0), 1.3, 1.5, vec3(1.0, -0.5, 0.0));
     kit::log(&mut g, &mut rng, vec3(3.9, Y1 + 2.5, 0.62), vec3(4.9, Y1 + 2.0, 0.62), 0.62);
 
-    Model { geo: g, emitters: vec![], spin: None }
+    Model { geo: g, emitters: vec![], spin: None, lamp: None }
 }

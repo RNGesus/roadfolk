@@ -85,6 +85,8 @@ uniform vec4 AoColumns[96];
 uniform vec3 AoDir[24];
 uniform vec2 AoGrid;
 uniform sampler2D AoMap;
+// A warm lamp inside the building: position and strength (0: none).
+uniform vec4 Lamp;
 
 float hash(vec3 p) {
     p = fract(p * 0.3183099 + 0.1);
@@ -150,7 +152,8 @@ void main() {
     } else if (kind == 2) {
         g = 0.92 + 0.10 * noise(pos * 2.2) + 0.05 * noise(pos * 7.0);
     } else if (kind == 3) {
-        g = 0.90 + 0.14 * noise(pos * 1.3) + 0.04 * noise(pos * 6.0);
+        // Tile: matte fired clay, broad blotches and a fine speckle of darker grit.
+        g = 0.92 + 0.10 * noise(pos * 1.3) + 0.05 * noise(pos * 6.0) - 0.07 * smoothstep(0.62, 0.9, noise(pos * 16.0));
     } else if (kind == 4) {
         g = 0.97 + 0.035 * noise(pos * 0.9) + 0.03 * noise(pos * 5.0);
     } else if (kind == 5) {
@@ -172,6 +175,11 @@ void main() {
     // Occluded corners go a warm dark brown, not grey: the painted shadows keep their colour.
     vec3 sky = mix(vec3(0.58, 0.50, 0.50), vec3(0.68, 0.68, 0.74), up) * mix(vec3(0.22, 0.17, 0.15), vec3(1.0), ao);
     vec3 light = min(sky + vec3(0.72, 0.64, 0.50) * sun * mix(0.55, 1.0, ao), vec3(1.15));
+    if (Lamp.w > 0.0) {
+        vec3 d = Lamp.xyz - pos;
+        float dist = max(length(d), 0.001);
+        light += vec3(1.0, 0.72, 0.40) * Lamp.w * max(dot(n, d / dist), 0.0) / (1.0 + 0.07 * dist * dist);
+    }
     // Contact: surfaces darken toward the ground they stand on.
     float contact = mix(0.82, 1.0, smoothstep(0.0, 1.4, pos.z));
     vec3 c = base * light * contact;
