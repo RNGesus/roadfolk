@@ -253,6 +253,30 @@ Both were checked in the running game (browser build), in all three themes, fine
   - Roads are drawn per frame (tens of thousands of triangles on a big network). Fine so far; cache the
     strips per road if large maps get slow.
 
+## Pixel settlers (`crates/game/src/pixfolk.rs`), added 2026-11-26
+
+An optional early-90s-style look for the people and animals: small, chunky figures with an ink outline
+and a few flat shades, drawn over the illustrated or live buildings. Switch it on with
+`?settlers=pixel` (`--settlers pixel` natively) or the `P` key. The default stays the current look.
+
+- **How it is made**: the vox shape models (person, worker poses, deer, pack donkey, pen pigs and
+  donkeys, wares) are rendered at a low density (1.4 texels per world unit, 4×4 rays per texel). Each
+  texel takes its majority material, and that is mapped to a `live3d::Mat` colour (Skin, Hair and
+  Breeches were added, sampled from the painted carrier). The light is snapped to four bands and the
+  colours to 6-bit steps. Edges between parts, or depth steps, drop a band, and an ink outline goes
+  around the figure. The heads are enlarged by 1.3× and get one-texel eyes. Walkers use a slimmer body
+  with a longer stride than `models::person`.
+- **Crisp pixels**: `Sprite::pixel` places these sprites at whole screen pixels and scales them to a
+  whole number of screen pixels per texel (they fall back to true scale with mipmaps below 1).
+- **Tint**: the shirt texels form the trade-colour tint layer as before. Carriers wear the painted
+  carriers' blue (`CARRIER_SHIRT`), because cream read as road dust.
+- **Weak spots**:
+  - The figures are about 20% taller than the painted carriers.
+  - A grazing deer seen from behind is a brown lump.
+  - Workers at work use the wider vox worker body.
+  - Wares lying at flags stay in the illustrated style.
+  - The roughly 240 images are baked on the main thread on wasm.
+
 ## What we can or should do
 
 Suggested order:

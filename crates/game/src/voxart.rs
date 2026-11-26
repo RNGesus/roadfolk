@@ -193,13 +193,13 @@ fn bake_stages(style: Style, theme: Theme, kind: BuildingKind) -> Vec<Bake> {
 
 /// Runs the jobs one after another, results in order (the browser build has no threads).
 #[cfg(target_arch = "wasm32")]
-fn parallel<T: Send>(jobs: Vec<Box<dyn FnOnce() -> T + Send + '_>>) -> Vec<T> {
+pub(crate) fn parallel<T: Send>(jobs: Vec<Box<dyn FnOnce() -> T + Send + '_>>) -> Vec<T> {
     jobs.into_iter().map(|job| job()).collect()
 }
 
 /// Runs the jobs on all cores, results in order.
 #[cfg(not(target_arch = "wasm32"))]
-fn parallel<T: Send>(jobs: Vec<Box<dyn FnOnce() -> T + Send + '_>>) -> Vec<T> {
+pub(crate) fn parallel<T: Send>(jobs: Vec<Box<dyn FnOnce() -> T + Send + '_>>) -> Vec<T> {
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
     let queue = std::sync::Mutex::new(jobs.into_iter().enumerate().collect::<Vec<_>>());
     let done = std::sync::Mutex::new(Vec::new());

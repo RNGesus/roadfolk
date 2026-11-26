@@ -171,6 +171,14 @@ pub enum Mat {
     /// Weathered grey rock of the stone heaps, cooler and darker than the quarry's crag, so a
     /// heap reads as rock of the land, not as the dressed stone carried on the roads.
     Granite,
+    /// Skin of the settlers (carrier_idle.png).
+    Skin,
+    /// Their brown hair (carrier_idle.png).
+    Hair,
+    /// Their tan breeches (carrier_idle.png).
+    Breeches,
+    /// A roe deer's red-brown summer coat, between `Oak` and `Bread` (no painting has a deer).
+    Deer,
 }
 
 /// Grain kinds the shader knows (the fourth component of the vertex normal).
@@ -245,6 +253,10 @@ impl Mat {
             Shoot => [118, 184, 68],
             Wheat => [244, 160, 24],
             Granite => [134, 138, 140],
+            Skin => [250, 174, 112],
+            Hair => [106, 60, 32],
+            Breeches => [168, 120, 80],
+            Deer => [176, 104, 56],
         }
     }
 
@@ -259,7 +271,7 @@ impl Mat {
             Ember | Flame | Blaze | HotBread | Lamp => Grain::Glow,
             Endgrain => Grain::Rings,
             Gold | Copper => Grain::Metal,
-            Iron | Steel | Bread | Void | Water | Leaf | Foliage | Shoot | Wheat | Pine | Pig | Donkey | DonkeyPale | Meat | Bone | Fish => Grain::Plain,
+            Iron | Steel | Bread | Void | Water | Leaf | Foliage | Shoot | Wheat | Pine | Pig | Donkey | DonkeyPale | Meat | Bone | Fish | Skin | Hair | Breeches | Deer => Grain::Plain,
         }
     }
 }

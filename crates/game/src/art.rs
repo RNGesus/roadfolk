@@ -38,6 +38,9 @@ pub struct Sprite {
     ground_map: Option<[Vec2; 3]>,
     /// Pens the game keeps live animals in, in model coordinates (see `herds`).
     pens: Vec<Pen>,
+    /// Pixel art (see `pixfolk`): placed at a whole number of screen pixels per texel, on the
+    /// pixel grid.
+    pixel: bool,
 }
 
 /// A mipmapped texture, so sprites stay smooth when zoomed out instead of shimmering. `crisp`
@@ -73,7 +76,7 @@ impl Sprite {
     fn new(png: &[u8], world_w: f32) -> Sprite {
         let img = Image::from_file_with_format(png, Some(ImageFormat::Png)).expect("building sprite is a valid PNG");
         let tex = mip_texture(img.width as u32, img.height as u32, &img.bytes, false);
-        Sprite { tex, world_w, hub: None, anchor: None, overlay: None, emitters: Vec::new(), ground_map: None, pens: Vec::new() }
+        Sprite { tex, world_w, hub: None, anchor: None, overlay: None, emitters: Vec::new(), ground_map: None, pens: Vec::new(), pixel: false }
     }
 
     /// A baked model sprite (`rgba` of `width` × `height`, `px_per_world` pixels per world unit),
@@ -84,7 +87,14 @@ impl Sprite {
 
     fn with_texture(tex: Texture2D, anchor: (f32, f32), px_per_world: f32) -> Sprite {
         let (w, h) = (tex.width(), tex.height());
-        Sprite { tex, world_w: w / px_per_world, hub: None, anchor: Some(vec2(anchor.0 / w, anchor.1 / h)), overlay: None, emitters: Vec::new(), ground_map: None, pens: Vec::new() }
+        Sprite { tex, world_w: w / px_per_world, hub: None, anchor: Some(vec2(anchor.0 / w, anchor.1 / h)), overlay: None, emitters: Vec::new(), ground_map: None, pens: Vec::new(), pixel: false }
+    }
+
+    /// Pixel art (`rgba` of `width` × `height`, `texels_per_world` texels per world pixel), its
+    /// node at `anchor` texels: magnified with hard edges, and [`Sprite::place`] keeps every
+    /// texel a whole number of screen pixels on the pixel grid.
+    pub fn pixel(width: usize, height: usize, rgba: &[u8], anchor: (f32, f32), texels_per_world: f32) -> Sprite {
+        Sprite { pixel: true, ..Sprite::from_rgba(width, height, rgba, anchor, texels_per_world) }
     }
 
     /// A model baked by `live3d` (`rgba` of `width` × `height`, `px_per_world` pixels per world
@@ -172,6 +182,9 @@ impl Sprite {
 
     /// `node` is the building's node on screen, `z` the world-to-screen factor.
     pub fn place(&self, node: Vec2, z: f32) -> Placement {
+        if self.pixel {
+            return self.place_pixel(node, z);
+        }
         let size = vec2(self.world_w * z, self.world_w * z * self.tex.height() / self.tex.width());
         if let Some(a) = self.anchor {
             return Placement { pos: node - a * size, size, ground: node.y };
@@ -181,6 +194,19 @@ impl Sprite {
         let ground = node.y + 2.0 * z;
         let bottom = ground + size.x * 0.25;
         Placement { pos: vec2(node.x - size.x / 2.0, bottom - size.y), size, ground }
+    }
+
+    /// [`Sprite::place`] for pixel art: each texel drawn as a whole number of device pixels (the
+    /// nearest to true scale; zoomed far out, true scale, which mipmaps then smooth) and the
+    /// sprite's corner on a device pixel, so the pixels stay crisp and even.
+    fn place_pixel(&self, node: Vec2, z: f32) -> Placement {
+        let dpi = screen_dpi_scale();
+        let texel = self.world_w * z / self.tex.width() * dpi;
+        let texel = if texel >= 1.0 { texel.round() } else { texel } / dpi;
+        let size = vec2(self.tex.width(), self.tex.height()) * texel;
+        let a = self.anchor.unwrap_or(vec2(0.5, 1.0)) * vec2(self.tex.width(), self.tex.height());
+        let pos = ((node - a * texel) * dpi).round() / dpi;
+        Placement { pos, size, ground: node.y }
     }
 
     pub fn draw(&self, at: Placement, tint: Color) {
@@ -340,6 +366,10 @@ pub struct Art {
     /// The building tradition the modelled styles draw; see [`Art::set_theme`]. The painted
     /// sprites exist in the default theme only.
     theme: Theme,
+    /// The settlers and animals as pixel art (see `pixfolk`), rendered when first turned on.
+    pixel_folk: Option<crate::pixfolk::PixelFolk>,
+    /// Whether they replace the style's own folk; see [`Art::set_pixel_folk`].
+    pixel_on: bool,
 }
 
 /// Footprint widths in world pixels (node spacing is 32).
@@ -580,7 +610,20 @@ impl Art {
                 (k, s)
             })
             .collect();
-        Art { sprites, illustrated: None, models: HashMap::new(), style: Style::Painted, theme: Theme::Default }
+        Art { sprites, illustrated: None, models: HashMap::new(), style: Style::Painted, theme: Theme::Default, pixel_folk: None, pixel_on: false }
+    }
+
+    /// Draws the settlers and animals as pixel art (`on`) or as the style's own, in every style.
+    pub fn set_pixel_folk(&mut self, on: bool) {
+        if on {
+            self.pixel_folk.get_or_insert_with(crate::pixfolk::PixelFolk::load);
+        }
+        self.pixel_on = on;
+    }
+
+    /// The pixel folk, while they are on.
+    pub fn pixel_folk(&self) -> Option<&crate::pixfolk::PixelFolk> {
+        self.pixel_folk.as_ref().filter(|_| self.pixel_on)
     }
 
     pub fn illustrated(&self) -> Option<&IllustratedArt> {
@@ -689,6 +732,9 @@ impl Art {
     /// A pig or `donkey` for a pen (`young`: a piglet or foal) heading `dir` on screen, in the
     /// current style, if it draws pens with animals.
     pub fn pen_animal(&self, donkey: bool, young: bool, dir: Vec2, moving: bool, phase: f32) -> Option<&Sprite> {
+        if let Some(px) = self.pixel_folk() {
+            return Some(px.pen_animal(donkey, young, dir, moving, phase));
+        }
         match (self.models(), self.illustrated()) {
             (Some(m), _) => Some(m.pen_animal(donkey, young, dir, moving, phase)),
             (None, Some(i)) => i.pen_animal(donkey, young, dir, moving, phase),
