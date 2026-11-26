@@ -467,6 +467,35 @@ impl Art {
         self.illustrated.as_ref().filter(|_| self.style == Style::Illustrated)
     }
 
+    pub fn prepare_frame(&mut self, zoom: f32) {
+        if self.style == Style::Illustrated {
+            if let Some(art) = &mut self.illustrated {
+                art.mill.prepare(zoom);
+            }
+        }
+    }
+
+    pub fn mill(&self, kind: BuildingKind) -> Option<&crate::mill3d::Mill> {
+        self.illustrated().filter(|_| kind == BuildingKind::Mill).map(|art| &art.mill)
+    }
+
+    pub fn draw_yard(&self, kind: BuildingKind, p: Vec2, z: f32) {
+        if let Some(mill) = self.mill(kind) {
+            mill.yard(p, z);
+        } else if let Some(yard) = self.yard(kind) {
+            yard.draw(self.get(kind).place(p, z), WHITE);
+        }
+    }
+
+    pub fn footpath(&self, kind: BuildingKind, from: Vec2, flag: Vec2, z: f32, seed: u32) -> crate::roads::Strip {
+        use crate::roads::{Kind, Strip};
+        if self.mill(kind).is_some() {
+            Strip::new(&crate::mill3d::Mill::approach(from, z, flag), z, Kind::Path, seed)
+        } else {
+            Strip::new(&[from, flag], z, Kind::Path, seed)
+        }
+    }
+
     pub fn style(&self) -> Style {
         self.style
     }

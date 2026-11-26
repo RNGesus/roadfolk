@@ -197,9 +197,34 @@ fn tower() -> Mesh {
     let foot = tier(6.3, 0., [[3., 219.], [85., 247.], [143., 221.]]);
     let knee = tier(6.15, 4.5, [[8., 183.], [86., 207.], [140., 181.]]);
     let sill = tier(5.55, 10.2, [[18., 146.], [85., 161.], [134., 145.]]);
-    let doorway = Rect::new(0.41, 1.45, 0.27, 5.1);
-    s.recessed_course(foot, knee, doorway, 0.9);
-    s.recessed_course(knee, sill, doorway, 0.9);
+    let doorway = Rect::new(0.31, 1.45, 0.37, 6.8);
+    s.recessed_course(foot, knee, doorway, 1.05);
+    s.recessed_course(knee, sill, doorway, 1.05);
+    // The door leaf ends at the top tread. Keep the painted boards within the opening.
+    let door = |u: f32, z: f32| {
+        let (lo, hi) = if z < knee.z {
+            (foot, knee)
+        } else {
+            (knee, sill)
+        };
+        let t = (z - lo.z) / (hi.z - lo.z);
+        let r = lo.radius.lerp(hi.radius, t);
+        vec3(r.x - 1.04, (2. * u - 1.) * r.y, z)
+    };
+    for (bottom, top) in [(doorway.y, knee.z), (knee.z, doorway.y + doorway.h)] {
+        let mapped = |u: f32, z: f32| {
+            vec2(
+                46. + u * 13.,
+                218. - (z - doorway.y) / doorway.h * 32. + u * 3.,
+            )
+        };
+        let corners = [(0., bottom), (1., bottom), (1., top), (0., top)];
+        s.face(
+            corners.map(|(u, z)| door(doorway.x + u * doorway.w, z)),
+            corners.map(|(u, z)| mapped(u, z)),
+            1.,
+        );
+    }
     let lip = tier(6.05, 10.35, [[12., 143.], [85., 159.], [140., 142.]]);
     let belt = tier(6.05, 11.05, [[12., 134.], [85., 150.], [140., 133.]]);
     s.course(sill, lip);
@@ -242,39 +267,6 @@ fn tower() -> Mesh {
         s.course(eave, rim);
         previous = rim;
     }
-    // A few individual tile ends sit proud of the long, straight lower course.
-    let rim = tier(courses[0].0, courses[0].1 + 0.48, courses[0].3);
-    let above = tier(courses[1].0, courses[1].1, courses[1].2);
-    for (side, t, overhang) in [
-        (0, 0.19, 0.25),
-        (0, 0.68, 0.38),
-        (1, 0.32, 0.32),
-        (1, 0.75, 0.2),
-    ] {
-        let j = side + 1;
-        let tile = |f: f32, up: f32| {
-            let edge = |tier: Tier| tier.corners()[side].lerp(tier.corners()[j], f);
-            let uv = |tier: Tier| tier.uv[side].lerp(tier.uv[j], f);
-            let outward = if side == 0 { Vec3::X } else { Vec3::Y };
-            (
-                edge(rim).lerp(edge(above), up) + outward * overhang * (1. - up) + Vec3::Z * 0.05,
-                uv(rim).lerp(uv(above), up),
-            )
-        };
-        let corners = [
-            tile(t, 0.),
-            tile(t + 0.11, 0.),
-            tile(t + 0.11, 0.78),
-            tile(t, 0.78),
-        ];
-        s.face(corners.map(|c| c.0), corners.map(|c| c.1), 1.);
-        let [(a, au), (b, bu), ..] = corners;
-        s.face(
-            [a, b, b - Vec3::Z * 0.34, a - Vec3::Z * 0.34],
-            [au, bu, bu + Vec2::Y * 2., au + Vec2::Y * 2.],
-            1.,
-        );
-    }
     let crown = tier(1.38, 25.1, [[63., 28.], [79., 34.], [91., 27.]]);
     s.course(previous, crown);
     let stack = tier(1.38, 27.55, [[64., 16.], [78., 20.], [91., 16.]]);
@@ -293,10 +285,10 @@ fn tower() -> Mesh {
     );
     // Roof above the door, stone treads, and a crate beside the tower.
     let porch = [
-        vec3(7.5, -3.1, 6.2),
-        vec3(7.5, 2.9, 6.2),
-        vec3(5.3, 2.9, 7.8),
-        vec3(5.3, -3.1, 7.8),
+        vec3(7.0, -3.1, 8.25),
+        vec3(7.0, 2.9, 8.25),
+        vec3(5.3, 2.9, 9.5),
+        vec3(5.3, -3.1, 9.5),
     ];
     s.face(
         porch,
@@ -464,12 +456,6 @@ fn sailcloth() -> Mesh {
                     corners.map(|(u, v)| uv(u, v)),
                     1.,
                 );
-                for (vertex, (u, v)) in m.mesh.vertices.iter_mut().rev().take(4).rev().zip(corners)
-                {
-                    let slack = (std::f32::consts::PI * v).sin()
-                        * (std::f32::consts::PI * 3. * u).sin().powi(2);
-                    vertex.normal = vec4(vertex.position.x, slack * c, slack * s, 0.);
-                }
             }
         }
     }
@@ -580,24 +566,14 @@ void main() {
 pub struct Mill {
     tower: Mesh,
     rotor: Mesh,
-    cloth: std::cell::RefCell<Mesh>,
+    cloth: Mesh,
     tower_material: Material,
     camera: Camera3D,
-    target: RenderTarget,
+    apron: Mesh,
 }
 
 impl Mill {
     pub fn new() -> Self {
-        let target = render_target_ex(
-            320,
-            320,
-            RenderTargetParams {
-                depth: true,
-                sample_count: 4,
-                ..Default::default()
-            },
-        );
-        target.texture.set_filter(FilterMode::Linear);
         let look = vec3(0., 0., CENTRE_Z);
         let camera = Camera3D {
             target: look,
@@ -607,7 +583,7 @@ impl Mill {
             fovy: FRAME,
             z_near: 15.0,
             z_far: 90.0,
-            render_target: Some(target.clone()),
+
             ..Default::default()
         };
         let tower_material = load_material(
@@ -633,28 +609,54 @@ impl Mill {
             tower: tower(),
             tower_material,
             rotor: rotor(),
-            cloth: std::cell::RefCell::new(sailcloth()),
+            cloth: sailcloth(),
             camera,
-            target,
+            apron: Self::apron_mesh(),
         }
+    }
+
+    pub fn prepare(&mut self, zoom: f32) {
+        // Zoom is logical pixels per world unit. Round physical pixels up in buckets
+        // so wheel events within a bucket can reuse the same multisampled target.
+        let pixels = (FRAME * WORLD_SCALE * zoom * screen_dpi_scale()).ceil() as u32;
+        // Give normal gameplay zoom extra samples without multiplying the HiDPI allocation.
+        let side = pixels
+            .max(pixels.saturating_mul(2).min(640))
+            .max(1)
+            .div_ceil(64)
+            * 64;
+        if self
+            .camera
+            .render_target
+            .as_ref()
+            .is_some_and(|rt| rt.texture.width() as u32 == side)
+        {
+            return;
+        }
+        let rt = render_target_ex(
+            side,
+            side,
+            RenderTargetParams {
+                depth: true,
+                sample_count: 4,
+                ..Default::default()
+            },
+        );
+        rt.texture.set_filter(FilterMode::Linear);
+        self.camera.render_target = Some(rt);
     }
 
     fn draw_rotor(&self, angle: f32) {
         let transform = Mat4::from_translation(HUB) * Mat4::from_rotation_x(angle);
         unsafe { get_internal_gl().quad_gl.push_model_matrix(transform) };
         draw_mesh(&self.rotor);
-        let (sin, cos) = angle.sin_cos();
-        let mut cloth = self.cloth.borrow_mut();
-        for vertex in &mut cloth.vertices {
-            let rest = vertex.normal;
-            vertex.position.x = rest.x + 0.21 * (rest.y * sin + rest.z * cos);
-        }
-        draw_mesh(&cloth);
+        draw_mesh(&self.cloth);
         unsafe { get_internal_gl().quad_gl.pop_model_matrix() };
     }
 
     pub fn draw(&self, node: Vec2, zoom: f32, angle: f32) {
         push_camera_state();
+        // This camera switch flushes the last mill composite before its target is reused.
         set_camera(&self.camera);
         clear_background(BLANK);
         self.tower_material.set_uniform("Hub", HUB);
@@ -668,7 +670,12 @@ impl Mill {
         let size = Vec2::splat(FRAME * WORLD_SCALE * zoom);
         let pos = node - size * 0.5 - vec2(0., CENTRE_Z * 0.8660254 * WORLD_SCALE * zoom);
         draw_texture_ex(
-            &self.target.texture,
+            &self
+                .camera
+                .render_target
+                .as_ref()
+                .expect("prepared mill target")
+                .texture,
             pos.x,
             pos.y,
             WHITE,
@@ -693,43 +700,81 @@ impl Mill {
         [step, outward.lerp(flag, 0.23), flag]
     }
 
-    /// Feather the beaten earth into the terrain beneath the foundation and props.
-    pub fn yard(node: Vec2, zoom: f32) {
-        const EDGE: [(f32, f32); 12] = [
-            (-6.0, -6.9),
-            (1., -7.3),
-            (5.8, -7.),
-            (7.1, -5.4),
-            (9.4, -2.7),
-            (9.8, 2.1),
-            (7.4, 6.8),
-            (4.6, 9.7),
-            (1.4, 9.4),
-            (-2.9, 9.5),
-            (-6.7, 6.4),
-            (-7.4, -0.5),
+    // Local footprint in projected world units, drawn under the road and its shadows.
+    fn apron_mesh() -> Mesh {
+        let edge = [
+            (-7., -8.),
+            (2., -8.3),
+            (7.2, -7.7),
+            (9., -5.2),
+            (11.2, -2.4),
+            (11.1, 2.6),
+            (8., 7.6),
+            (5.5, 11.4),
+            (1.0, 11.6),
+            (-3.9, 10.9),
+            (-8., 7.0),
+            (-8.6, 0.),
         ];
         let mut mesh = Mesh {
-            vertices: Vec::with_capacity(25),
-            indices: Vec::with_capacity(108),
+            vertices: Vec::new(),
+            indices: Vec::new(),
             texture: None,
         };
-        let vertex = |p: Vec2, c| Vertex::new(p.x, p.y, 0., 0., 0., c);
-        mesh.vertices
-            .push(vertex(node, Color::from_rgba(164, 132, 86, 255)));
-        for (i, (x, y)) in EDGE.into_iter().enumerate() {
-            let p = Self::ground_point(node, zoom, x, y);
-            mesh.vertices
-                .push(vertex(p, Color::from_rgba(169, 140, 90, 195)));
-            mesh.vertices.push(vertex(
-                node + (p - node) * 1.18,
-                Color::from_rgba(155, 133, 78, 0),
-            ));
-            let a = (1 + 2 * i) as u16;
-            let b = (1 + 2 * ((i + 1) % EDGE.len())) as u16;
-            mesh.indices.extend([0, a, b, a, a + 1, b, b, a + 1, b + 1]);
+        let mut polygon = |points: &[Vec2], color: Color| {
+            let start = mesh.vertices.len() as u16;
+            for p in points {
+                let q = Self::ground_point(Vec2::ZERO, 1., p.x, p.y);
+                mesh.vertices.push(Vertex::new(q.x, q.y, 0., 0., 0., color));
+            }
+            for i in 1..points.len() - 1 {
+                mesh.indices
+                    .extend([start, start + i as u16, start + i as u16 + 1]);
+            }
+        };
+        let edge = edge.map(|(x, y)| vec2(x, y));
+        polygon(&edge.map(|p| p * 1.05), Color::from_rgba(125, 103, 68, 195));
+        polygon(&edge, Color::from_rgba(185, 155, 108, 255));
+        // Broad, irregular footing stones bedded into the soil closest to the wall.
+        let stone = [
+            (195, 170, 135),
+            (179, 151, 116),
+            (200, 179, 145),
+            (187, 161, 126),
+        ];
+        for (i, (a, b)) in edge.iter().zip(edge.iter().cycle().skip(1)).enumerate() {
+            let (r, g, bcol) = stone[i % stone.len()];
+            let left = a.lerp(*b, 0.02);
+            let right = a.lerp(*b, 0.97);
+            polygon(
+                &[left * 0.95, right * 0.94, right * 0.72, left * 0.73],
+                Color::from_rgba(r, g, bcol, 255),
+            );
         }
-        draw_mesh(&mesh);
+        // Small contact marks at the barrel, crate, and tread, in model coordinates.
+        for (x, y, rx, ry) in [
+            (-1.8, 7.35, 1.85, 1.70),
+            (3.15, 7.65, 2.4, 1.95),
+            (8.6, 0., 0.94, 2.65),
+        ] {
+            let oval = std::array::from_fn::<_, 16, _>(|i| {
+                let (sn, cs) = (i as f32 * std::f32::consts::TAU / 16.).sin_cos();
+                vec2(x + rx * cs, y + ry * sn)
+            });
+            polygon(&oval, Color::from_rgba(94, 75, 51, 140));
+        }
+        mesh
+    }
+
+    pub fn yard(&self, node: Vec2, zoom: f32) {
+        let transform = Mat4::from_scale_rotation_translation(
+            vec3(zoom, zoom, 1.),
+            Quat::IDENTITY,
+            node.extend(0.),
+        );
+        unsafe { get_internal_gl().quad_gl.push_model_matrix(transform) };
+        draw_mesh(&self.apron);
+        unsafe { get_internal_gl().quad_gl.pop_model_matrix() };
     }
 
     pub fn shadow(&self, node: Vec2, zoom: f32, angle: f32) {

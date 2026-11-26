@@ -824,7 +824,7 @@ impl Game {
     // -------------------------------------------------------------- rendering
 
     /// Draw the world, and the HUD with it when `hud` (not behind a menu).
-    fn draw(&self, hud: bool) {
+    fn draw(&mut self, hud: bool) {
         let z = self.view.z();
         let ds = self.view.scale;
         let t = get_time() as f32;
@@ -832,6 +832,7 @@ impl Game {
         let on_screen = |p: Vec2, m: f32| p.x > -m && p.x < sw + m && p.y > -m && p.y < sh + m;
         let map = &self.world.map;
 
+        self.art.prepare_frame(z);
         self.gfx.begin_scene();
         self.gfx.draw_terrain(t, z, self.art.illustrated().is_some());
 
@@ -873,11 +874,8 @@ impl Game {
         // Yards of modelled buildings: flat on the ground, under roads and shadows.
         for b in &self.world.buildings {
             let p = self.sp(b.node);
-            if b.kind == BuildingKind::Mill && self.art.illustrated().is_some() && on_screen(p,60.0*z) {
-                mill3d::Mill::yard(p,z);
-            }
-            if let (true, Some(yard)) = (on_screen(p, 60.0 * z), self.art.yard(b.kind)) {
-                yard.draw(self.art.get(b.kind).place(p, z), WHITE);
+            if on_screen(p, 60.0 * z) {
+                self.art.draw_yard(b.kind, p, z);
             }
         }
         // The soil of modelled grain fields, likewise.
@@ -899,14 +897,7 @@ impl Game {
             let (a, f) = (b.node, self.world.flags[b.flag as usize].node);
             let pts = [self.sp(a), self.sp(f)];
             if on_screen(pts[0], 60.0 * z) || on_screen(pts[1], 60.0 * z) {
-                let approach;
-                let path = if b.kind == BuildingKind::Mill && self.art.illustrated().is_some() {
-                    approach = mill3d::Mill::approach(pts[0], z, pts[1]);
-                    &approach[..]
-                } else {
-                    &pts[..]
-                };
-                strips.push(roads::Strip::new(path, z, roads::Kind::Path, a.wrapping_mul(7919) ^ f));
+                strips.push(self.art.footpath(b.kind, pts[0], pts[1], z, a.wrapping_mul(7919) ^ f));
             }
         }
         for r in &self.world.roads {
@@ -1445,11 +1436,10 @@ impl Game {
 
     fn live_mill(&self, b: usize) -> Option<(&mill3d::Mill, f32)> {
         let bl = &self.world.buildings[b];
-        if bl.kind != BuildingKind::Mill || !bl.is_active() {
+        if !bl.is_active() {
             return None;
         }
-        let art = self.art.illustrated()?;
-        Some((&art.mill, self.sails.get(b).map_or(0.9, |s| s.0)))
+        Some((self.art.mill(bl.kind)?, self.sails.get(b).map_or(0.9, |s| s.0)))
     }
 
     fn draw_building(&self, b: usize, z: f32) {
