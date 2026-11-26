@@ -44,7 +44,8 @@ Every surface takes a `Mat`, and each `Mat` has one RGB value, sampled from the 
 (Tile, Moss, Slate, Limestone, Plaster, Oak, Plank, Clay, Iron, Steel, Sack, Wicker, Bark,
 Endgrain, Leaf, Water, Rock, RustRock (iron mine), CoalRock (coal mine), Pine, Pig, Donkey,
 Thatch (the farm's straw roofs), Banner (flags and the shield's field), Ashlar (the castle's
-pale dressed stone), …). Models don't pick their own colours. Variation comes from a per-piece `jitter`
+pale dressed stone), Foliage (oak), Shoot (young grain), Wheat, Fieldstone (`stones.png`), …).
+Models don't pick their own colours. Variation comes from a per-piece `jitter`
 (±6–10 %) and from grain (`Grain`: wood, stone, tile, plaster, cloth, end-grain rings, glow),
 which the shader adds procedurally. A colour that is missing becomes a new `Mat` entry, with
 the painting it was sampled from noted beside it.
@@ -78,7 +79,8 @@ Parts:
   (on a stump), `grindstone`, `workbench`, `hammer`, `hanging_tools` (a rack of hammers, saws
   and tongs), `lantern` (returns the flame for a `Glow` emitter), `planter` + `sapling` +
   `leaf`, `cask` (a barrel on any axis, e.g. lying in a rack), `pine` (tiers of pointed cones),
-  `bush` (a low clump of leaf balls, for shrubs at the foot of rock and walls).
+  `bush` (a low clump of leaf balls, for shrubs at the foot of rock and walls), `leaf_in`
+  (a pointed leaf in any `Mat`, used for the oak, fir and wheat blades).
 - Towers: `round_wall` (coursed round wall with `Slot` openings), `round_window`,
   `corbel_ring`, `cone_roof` (pantile courses round a steep cone; returns its point),
   `battlements` (skips corbels over the `Hole`s it is given, so merlons never cut a window),
@@ -220,8 +222,45 @@ walls, rising from a roof, or corbelled out in mid-air. A small gatehouse faces 
 between two short turrets. Nothing is mirrored. The tests cover both models.
 
 `?lineup&kinds=…` bakes only those kinds (`live3d::ONLY_KINDS`), and the pen animals only
-with the pig farm or donkey breeder, so a close-up loads fast.
+with the pig farm or donkey breeder, so a close-up loads fast. The buildings lineup bakes no
+nature and the nature lineup only nature (`live3d::NATURE_LINEUP`).
 In a settlement the live models bake in `models()` order, a step at a time (`Baker::step`:
 the depth from the sun, three sky directions, one pose or the ground shadow), as many steps as
 fit in about 30 ms a frame, so no frame waits for a whole model. The headquarters comes last,
 so give a screenshot enough time or it still shows the painting.
+
+## 8. Nature: trees, stone heaps and fields (`live3d/nature.rs`)
+
+The illustrated style also models the map's nature. The paintings `oak.png`, `pine.png`,
+`stones.png` and `wheat.png` stand in until each model is baked, and stay as the fallback.
+
+- **Oak**: a flared trunk with roots and a few boughs, under a crown of leaf clumps spread over
+  an ellipsoid. Each clump is a dark heart with shingled rings of broad pointed leaves
+  (`kit::leaf_in`), lighter towards the top, not balls. 3 variants, 23–25 world px wide (the
+  painting is 25).
+- **Fir**: a short trunk under 6–7 tiers of drooping pointed sprays round a dark core, with an
+  up-pointing spire. 3 variants, 17–21 px wide (the painting is 20).
+- **Young trees**: one young oak and one young fir, at `YOUNG_SIZE` of the grown height. The game
+  draws a tree younger than `YOUNG_UNTIL` with them, scaled up as it grows, then the grown
+  model.
+- **Stone heaps**: 2 shapes × 3 sizes of `kit::outcrop` blocks in `Fieldstone`, with loose
+  stones at the foot. The size follows the stones left (`stone_size`), so a heap shrinks as the
+  stonemason takes from it.
+- **Fields**: one ploughed `soil` bed (ridges and furrows), drawn flat under roads like the voxel
+  soil, and one model of plants for each `vox::props::FIELD_STAGES` stage. Rows of shoots grow
+  into blades, then green stalks with upright ears, and finally golden stalks with heavy,
+  leaning chevron ears. Each ear is an antiprism of flat faces, so it never reads as a rounded
+  block. These models set `Model::fine`, which inks them lightly, or the outline swallows thin
+  stalks.
+
+Choosing a variant: `pick(node)` hashes the node, the same way the painted style varies.
+Nature bakes after the buildings, a step at a time like them (20 models, about 0.3–1 s of
+baking each on the browser's one thread). Nature casts no baked ground shadow, so that step
+is skipped. `Baker::resize` gives each group its own render room, so the small models don't pay
+for a building-sized target.
+
+Review: `?lineup&nature&art=illustrated&zoom=6` (native: `--lineup --nature --art illustrated`) shows each
+painting beside its models: the trees and young trees, the heaps at every size, and the field
+stages on their soil. Tests in `nature.rs` check that every model is finite, stays above
+ground and within its node, and is under 16k vertices. They also check that the trees match
+the paintings' width and that the young trees match `YOUNG_SIZE`.
