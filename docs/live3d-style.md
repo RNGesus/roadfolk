@@ -41,7 +41,7 @@ code, so a new model gets them for free. Only the last section needs judgement.
 
 Every surface takes a `Mat`, and each `Mat` has one RGB value, sampled from the paintings
 (Tile, Moss, Slate, Limestone, Plaster, Oak, Plank, Clay, Iron, Steel, Sack, Wicker, Bark,
-Endgrain, Leaf, Water, …). Models don't pick their own colours. Variation comes from a per-piece `jitter`
+Endgrain, Leaf, Water, Rock, RustRock (iron mine), CoalRock (coal mine), Pine, Pig, Donkey, …). Models don't pick their own colours. Variation comes from a per-piece `jitter`
 (±6–10 %) and from grain (`Grain`: wood, stone, tile, plaster, cloth, end-grain rings, glow),
 which the shader adds procedurally. A colour that is missing becomes a new `Mat` entry, with
 the painting it was sampled from noted beside it.
@@ -74,7 +74,13 @@ Parts:
   lengthwise), `log`, `plank_stack`, `bench`, `saw_blade`, `chopping_block` + `axe`, `anvil`
   (on a stump), `grindstone`, `workbench`, `hammer`, `hanging_tools` (a rack of hammers, saws
   and tongs), `lantern` (returns the flame for a `Glow` emitter), `planter` + `sapling` +
-  `leaf`.
+  `leaf`, `cask` (a barrel on any axis, e.g. lying in a rack), `pine` (tiers of pointed cones),
+  `bush` (a low clump of leaf balls, for shrubs at the foot of rock and walls).
+- Rock: `outcrop` lays a hill of big bevelled `Boulder` blocks in staggered courses under a
+  height function, as the paintings' quarry and mine hills are built. Each block knows its
+  `top` and its open faces (`face`), so seams, moss and shrubs go only where they show.
+- Animals: `animals.rs` bakes pigs and donkeys (and their young) in four facings and four walk
+  frames; the pig farm and donkey breeder keep them in pens the herds walk in.
 - Primitives: `cuboid`, `block`, `lathe`, `lathe_arc`, `rod`, `disc`.
 
 A model is composed from these. A part that two buildings would want goes into the kit, not
@@ -133,7 +139,11 @@ little up (the grindstone's trestles start at 0.18).
   Check the door shows between the posts (the forester's porch sits off-centre of its door
   for this).
 - **Foliage is broad pointed leaves (`leaf`), not balls.** Round clumps of leaves read as
-  broccoli next to the painted saplings.
+  broccoli next to the painted saplings. The exception is the low `bush` at the foot of rock
+  and walls, where the paintings themselves show round shrub clumps; conifers are `pine`.
+- **Say the product with colour.** Buildings that share a shape (the four mines) tell apart by
+  colour at gameplay zoom: dark coal-seamed rock and a coal heap, rust-red rock and ore, gold
+  crystals, cut granite blocks. The cart and heap by the mouth carry the product too.
 
 ## 6. Animation: baked frames
 
@@ -166,4 +176,11 @@ frames match exactly. The game picks the pose with `Baked::frame(angle)`.
 The models so far, each with its painting in `assets/buildings/sprites/illustrated/`: bakery,
 forester (half-timbered cottage, porch, saplings in planters), woodcutter (mossy roof, log bay,
 chopping block), sawmill (open shed with the turning blade, lean-to, plank stacks), toolmaker
-(`metalworks.png`: slate roof, open bay with workbench and tools, anvil, grindstone).
+(`metalworks.png`: slate roof, open bay with workbench and tools, anvil, grindstone), storehouse,
+quarry (block outcrop with a gantry crane), fisher, hunter (antlers on the gable, a pelt on a
+frame, pine), well (stone ring, windlass, tiled hood), farm, pig farm (sty and pens with live
+pigs), slaughterhouse, brewery (open arch with casks, a cask rack, hops), donkey breeder
+(paddock with live donkeys), the four mines (`mine.rs`: one block hill, timber portal, cart on
+rails and headframe, coloured by deposit), iron smelter (arched furnace mouth with fire, coal
+shed, tall stack), armory and mint. The headquarters is still the painting (its odd structure
+doesn't suit a model yet); the mill has its own model in `mill3d.rs`.

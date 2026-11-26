@@ -645,7 +645,6 @@ pub fn arched_door(g: &mut Geo, rng: &mut Rng, f: &Frame, u0: f32, z0: f32, w: f
     let r = w * 0.5;
     let uc = u0 + r;
     let spring = z0 + h - r;
-    let ring = ARCH_RING;
     let crown = |u: f32| spring + (r * r - (u - uc) * (u - uc)).max(0.0).sqrt();
     f.boxed(g, Mat::Void, 1.0, (u0, u0 + w), (z0, spring + r), (-0.5, -0.46), 0.0);
     let planks = 4;
@@ -659,9 +658,19 @@ pub fn arched_door(g: &mut Geo, rng: &mut Rng, f: &Frame, u0: f32, z0: f32, w: f
         f.boxed(g, Mat::Iron, 1.0, (u0 + 0.12, u0 + w - 0.12), (zz, zz + 0.18), (-0.28, -0.22), 0.03);
     }
     lathe(g, Mat::Iron, 1.0, f.at(u0 + w - 0.55, z0 + h * 0.45, -0.22), f.n, &[(0.22, 0.0), (0.22, 0.08), (0.14, 0.08), (0.14, 0.0)], 10);
+    arch_ring(g, rng, f, u0, z0, w, h, Mat::Oak);
+}
+
+/// Jambs, voussoirs of `mat` and stone over the shoulders round an arched opening (see
+/// [`arched_hole`]).
+pub fn arch_ring(g: &mut Geo, rng: &mut Rng, f: &Frame, u0: f32, z0: f32, w: f32, h: f32, mat: Mat) {
+    let r = w * 0.5;
+    let uc = u0 + r;
+    let spring = z0 + h - r;
+    let ring = ARCH_RING;
     // Jambs up to the springing line, then the voussoirs.
     for (a, b) in [(u0 - ring, u0), (u0 + w, u0 + w + ring)] {
-        f.boxed(g, Mat::Oak, jitter(rng, 0.05), (a, b), (z0, spring), (-WALL, 0.16), BEVEL);
+        f.boxed(g, mat, jitter(rng, 0.05), (a, b), (z0, spring), (-WALL, 0.16), BEVEL);
     }
     let pieces = 7;
     for i in 0..pieces {
@@ -671,7 +680,7 @@ pub fn arched_door(g: &mut Geo, rng: &mut Rng, f: &Frame, u0: f32, z0: f32, w: f
         let tangent = -f.u * mid.sin() + Vec3::Z * mid.cos();
         let len = (a1 - a0) * (r + ring * 0.5) - 0.06;
         let o = f.at(uc, spring, -WALL) + radial * r - tangent * (len * 0.5);
-        cuboid(g, Mat::Oak, jitter(rng, 0.06), o, tangent * len, radial * ring, f.n * (WALL + 0.16), BEVEL);
+        cuboid(g, mat, jitter(rng, 0.06), o, tangent * len, radial * ring, f.n * (WALL + 0.16), BEVEL);
     }
     // Stone over the shoulders, between the arch and the square hole.
     let outer = r + ring;
@@ -793,21 +802,32 @@ pub fn chimney(g: &mut Geo, rng: &mut Rng, at: Vec2, z0: f32, z1: f32, w: f32, m
 
 /// A barrel on the ground at `at`: oak staves, iron hoops, and `top` (planks or water).
 pub fn barrel(g: &mut Geo, rng: &mut Rng, at: Vec3, r: f32, h: f32, top: Mat) {
+    cask(g, rng, at, Vec3::Z, r, h, top);
+}
+
+/// A barrel `h` long from `at` (the middle of one end) along `axis`: upright as [`barrel`], or
+/// laid on its side in a rack with its end towards the camera. `top` fills the far end; the near
+/// end shows its boards.
+pub fn cask(g: &mut Geo, rng: &mut Rng, at: Vec3, axis: Vec3, r: f32, h: f32, top: Mat) {
+    let axis = axis.normalize();
     let bulge = |t: f32| r * (0.86 + 0.14 * (t * PI).sin());
     let profile: Vec<(f32, f32)> = (0..=6).map(|i| (bulge(i as f32 / 6.0), h * i as f32 / 6.0)).collect();
     // Separate staves, so the ink marks the joints between them.
     let staves = 12;
     for i in 0..staves {
         let (a0, a1) = (i as f32 / staves as f32 * TAU, (i + 1) as f32 / staves as f32 * TAU);
-        lathe_arc(g, Mat::Plank, jitter(rng, 0.07), at, Vec3::Z, &profile, 2, a0, a1);
+        lathe_arc(g, Mat::Plank, jitter(rng, 0.07), at, axis, &profile, 2, a0, a1);
     }
     for t in [0.12, 0.88] {
         let z = h * t;
         let rr = bulge(t) + 0.04;
-        lathe(g, Mat::Iron, 1.0, at, Vec3::Z, &[(rr, z - 0.1), (rr, z + 0.1)], 14);
+        lathe(g, Mat::Iron, 1.0, at, axis, &[(rr, z - 0.1), (rr, z + 0.1)], 14);
     }
-    disc(g, top, 1.0, at + Vec3::Z * (h - 0.12), Vec3::Z, r * 0.84, 14);
-    lathe(g, Mat::Plank, 0.9, at, Vec3::Z, &[(r * 0.84, h - 0.12), (r * 0.86, h)], 14);
+    disc(g, top, 1.0, at + axis * (h - 0.12), axis, r * 0.84, 14);
+    lathe(g, Mat::Plank, 0.9, at, axis, &[(r * 0.84, h - 0.12), (r * 0.86, h)], 14);
+    if axis.z.abs() < 0.9 {
+        disc(g, Mat::Plank, 0.92, at + axis * 0.12, -axis, r * 0.84, 14);
+    }
 }
 
 /// A full flour sack sitting at `at`: a slumped, lumpy body, the neck gathered and tied with
@@ -988,6 +1008,41 @@ pub fn sapling(g: &mut Geo, rng: &mut Rng, at: Vec3, h: f32) {
         let b = a + i as f32 / 3.0 * TAU;
         let shade = jitter(rng, 0.08);
         leaf(g, shade, top, vec3(b.cos(), b.sin(), 0.0) * 0.45 + Vec3::Z, h * 0.24, h * 0.17);
+    }
+}
+
+/// A pine `h` tall at `at`: a short trunk and tiers of drooping boughs narrowing to a spire,
+/// each tier's rim cut into points.
+pub fn pine(g: &mut Geo, rng: &mut Rng, at: Vec3, h: f32, r: f32) {
+    rod(g, Mat::Bark, Mat::Bark, 1.0, at, at + Vec3::Z * h * 0.3, r * 0.14, 6);
+    let tiers = 5;
+    for i in 0..tiers {
+        let t = i as f32 / tiers as f32;
+        let z0 = h * (0.14 + 0.66 * t);
+        let rr = r * (1.0 - 0.72 * t);
+        let tall = h * 0.3 * (1.0 - 0.35 * t);
+        let shade = jitter(rng, 0.05) * (0.86 + 0.16 * t);
+        let turn = rng.range(0.0, TAU);
+        let n = 9;
+        g.next_part();
+        g.one_part(|g| {
+            // A ring of drooping points round the tier's rim, and the cone over them.
+            let tip = at + Vec3::Z * (z0 + tall);
+            for k in 0..n {
+                let a0 = turn + k as f32 / n as f32 * TAU;
+                let a1 = turn + (k + 1) as f32 / n as f32 * TAU;
+                let am = (a0 + a1) * 0.5;
+                let p0 = at + vec3(a0.cos() * rr * 0.82, a0.sin() * rr * 0.82, z0 + tall * 0.12);
+                let p1 = at + vec3(a1.cos() * rr * 0.82, a1.sin() * rr * 0.82, z0 + tall * 0.12);
+                let pm = at + vec3(am.cos() * rr, am.sin() * rr, z0 - tall * 0.08);
+                for (q0, q1) in [(p0, pm), (pm, p1)] {
+                    let nrm = (q1 - q0).cross(tip - q0).normalize_or_zero();
+                    let nrm = if nrm.z < 0.0 { -nrm } else { nrm };
+                    let uv = [vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(0.5, 1.0)];
+                    g.face(Mat::Pine, shade, nrm, &[q0, q1, tip], &uv);
+                }
+            }
+        });
     }
 }
 
@@ -1248,4 +1303,293 @@ pub fn lantern(g: &mut Geo, at: Vec3, out: Vec3) -> Vec3 {
     }
     rod(g, Mat::Iron, Mat::Iron, 1.0, c + Vec3::Z * 0.62, hang, 0.05, 4);
     c
+}
+
+/// An open arched doorway (no door) at `u0`, `z0`, `w` wide and `h` to its crown, with jambs
+/// and voussoirs of `mat`, into a dark recess `deep` into the building with a plank floor.
+/// Leave [`arched_hole`] open in the wall; what is stored inside goes between the wall and
+/// `deep`.
+pub fn arched_opening(g: &mut Geo, rng: &mut Rng, f: &Frame, u0: f32, z0: f32, w: f32, h: f32, deep: f32, mat: Mat) {
+    let top = z0 + h;
+    f.boxed(g, Mat::Void, 1.0, (u0, u0 + w), (z0, top), (-deep - 0.1, -deep), 0.0);
+    for (a, b) in [(u0 - 0.1, u0), (u0 + w, u0 + w + 0.1)] {
+        f.boxed(g, Mat::DarkWood, 0.6, (a, b), (z0, top), (-deep, -WALL), 0.0);
+    }
+    f.boxed(g, Mat::DarkWood, 0.55, (u0, u0 + w), (top - 0.1, top), (-deep, -WALL), 0.0);
+    f.boxed(g, Mat::Plank, 0.7, (u0, u0 + w), (z0 - 0.1, z0), (-deep, 0.0), 0.0);
+    arch_ring(g, rng, f, u0, z0, w, h, mat);
+}
+
+// ------------------------------------------------------------------ yard, farm and mine
+
+/// A rough field stone standing on the ground at `at` (its bottom centre): a box `size` turned
+/// `turn` radians about the vertical and tipped a little, its edges well rounded.
+pub fn stone(g: &mut Geo, rng: &mut Rng, mat: Mat, at: Vec3, size: Vec3, turn: f32) {
+    let tip = vec3(rng.range(-0.05, 0.05), rng.range(-0.05, 0.05), 1.0).normalize();
+    let a = vec3(turn.cos(), turn.sin(), 0.0);
+    let a = (a - tip * a.dot(tip)).normalize();
+    let b = tip.cross(a);
+    // Lifted by as much as the tip lowers its corners, so it stays on the ground.
+    let o = at - a * size.x * 0.5 - b * size.y * 0.5 + Vec3::Z * (size.x.max(size.y) * 0.05);
+    let bevel = size.min_element() * 0.2;
+    cuboid(g, mat, jitter(rng, 0.08), o, a * size.x, b * size.y, tip * size.z, bevel);
+}
+
+/// One big block of an [`outcrop`]: its bottom centre, size, turn about the vertical and tip
+/// off it, and whether its top is open to the sky (nothing laid on it).
+#[derive(Clone, Copy)]
+pub struct Boulder {
+    pub at: Vec3,
+    pub size: Vec3,
+    pub turn: f32,
+    pub tip: Vec2,
+    pub open: bool,
+}
+
+impl Boulder {
+    /// Its three edge directions (along its size).
+    pub fn axes(&self) -> (Vec3, Vec3, Vec3) {
+        let up = vec3(self.tip.x, self.tip.y, 1.0).normalize();
+        let a = vec3(self.turn.cos(), self.turn.sin(), 0.0);
+        let a = (a - up * a.dot(up)).normalize();
+        (a, up.cross(a), up)
+    }
+
+    /// The middle of its top face.
+    pub fn top(&self) -> Vec3 {
+        let (_, _, up) = self.axes();
+        self.at + up * self.size.z
+    }
+
+    /// A point on the face it turns most towards `dir` (horizontal), `h` (0..1) of the way up
+    /// and `s` (-1..1) across it, with that face's normal.
+    pub fn face(&self, dir: Vec3, h: f32, s: f32) -> (Vec3, Vec3) {
+        let (a, b, up) = self.axes();
+        let (n, half, across, w) = if a.dot(dir).abs() >= b.dot(dir).abs() {
+            (a * a.dot(dir).signum(), self.size.x * 0.5, b, self.size.y * 0.5)
+        } else {
+            (b * b.dot(dir).signum(), self.size.y * 0.5, a, self.size.x * 0.5)
+        };
+        (self.at + n * half + across * (s * w) + up * (self.size.z * h), n)
+    }
+
+    /// Lays it in `mat`: crisp-edged, its corners eased.
+    pub fn build(&self, g: &mut Geo, rng: &mut Rng, mat: Mat) {
+        let (a, b, up) = self.axes();
+        let o = self.at - a * self.size.x * 0.5 - b * self.size.y * 0.5;
+        let bevel = (self.size.min_element() * 0.16).min(0.45);
+        cuboid(g, mat, jitter(rng, 0.11), o, a * self.size.x, b * self.size.y, up * self.size.z, bevel);
+    }
+}
+
+/// An outcrop of big squared blocks over the ground from `lo` to `hi`, as the painted quarry and
+/// mines heap their rock: courses about `course` high of blocks about `cell` across, each course
+/// set half a block over the one under it, standing wherever `height` (at a block's middle) is
+/// above the course. Returns the blocks, not yet built, so a model can pick their material and
+/// dress the open ones (moss, seams of ore); [`Boulder::build`] lays them.
+pub fn outcrop(rng: &mut Rng, lo: Vec2, hi: Vec2, cell: f32, course: f32, height: impl Fn(Vec2) -> f32) -> Vec<Boulder> {
+    let mut out: Vec<Boulder> = Vec::new();
+    let top = (0..64).map(|i| height(lo + (hi - lo) * vec2((i % 8) as f32 / 7.0, (i / 8) as f32 / 7.0))).fold(0.0, f32::max) + course;
+    let mut z = 0.0;
+    let mut layer = 0;
+    while z < top {
+        let shift = if layer % 2 == 1 { cell * 0.5 } else { 0.0 };
+        let (nx, ny) = (((hi.x - lo.x) / cell).ceil() as i32 + 1, ((hi.y - lo.y) / cell).ceil() as i32 + 1);
+        let h = course * rng.range(0.88, 1.1);
+        let mut any = false;
+        for i in 0..nx {
+            for j in 0..ny {
+                let mut c = vec2(lo.x + cell * 0.5 + i as f32 * cell - shift, lo.y + cell * 0.5 + j as f32 * cell - shift * 0.6);
+                c += vec2(rng.range(-0.18, 0.18), rng.range(-0.18, 0.18)) * cell;
+                // Inside the ground it may cover, a block's own width in from the edge.
+                let k = if layer == 0 { 1.0 } else { 0.92 };
+                let (sx, sy) = (cell * k * rng.range(0.86, 1.28), cell * k * rng.range(0.82, 1.14));
+                let turn = rng.range(-0.22, 0.22);
+                let m = sx.max(sy) * 0.5 * (turn.cos() + turn.abs().sin());
+                c = c.clamp(lo + Vec2::splat(m), hi - Vec2::splat(m));
+                if height(c) < z + h * 0.55 {
+                    continue;
+                }
+                any = true;
+                let bh = h * rng.range(0.85, 1.25);
+                // The bottom course sits square on the ground; those over it rock a little.
+                let tip = if layer == 0 { Vec2::ZERO } else { vec2(rng.range(-0.07, 0.07), rng.range(-0.07, 0.07)) };
+                // Set a little into the course below, so no ground shows between them.
+                let sink = if layer == 0 { 0.0 } else { rng.range(0.05, 0.3) };
+                out.push(Boulder { at: c.extend(z - sink), size: vec3(sx, sy, bh), turn, tip, open: true });
+            }
+        }
+        if !any {
+            break;
+        }
+        z += h;
+        layer += 1;
+    }
+    // A block is open when none of the course above stands over its middle.
+    let all = out.clone();
+    for b in &mut out {
+        let t = b.top();
+        b.open = !all.iter().any(|o| o.at.z > b.at.z + 0.3 && (o.at.z - t.z).abs() < 0.8 && (o.at.truncate() - t.truncate()).length() < cell * 0.6);
+    }
+    out
+}
+
+/// A ball of `mat` round `c`, `r` across (squashed to `squash` of that in height).
+pub fn ball(g: &mut Geo, mat: Mat, shade: f32, c: Vec3, r: f32, squash: f32) {
+    let profile: Vec<(f32, f32)> = (0..=6).map(|i| {
+        let a = -FRAC_PI_2 + PI * i as f32 / 6.0;
+        (r * a.cos(), r * squash * (1.0 + a.sin()))
+    }).collect();
+    lathe(g, mat, shade, c - Vec3::Z * (r * squash), Vec3::Z, &profile, 10);
+}
+
+/// A rounded bush of leafy clumps round `at` (on the ground or a ledge), about `r` across, as
+/// the paintings tuck green into the seams of rock and round the foot of walls.
+pub fn bush(g: &mut Geo, rng: &mut Rng, at: Vec3, r: f32) {
+    let n = 11;
+    for i in 0..n {
+        let a = i as f32 * 2.399 + rng.range(-0.3, 0.3);
+        let (d, z) = if i == 0 { (0.0, r * 0.45) } else { (r * rng.range(0.35, 0.62), r * rng.range(0.15, 0.6)) };
+        let k = if i == 0 { 0.45 } else { rng.range(0.26, 0.34) };
+        // Resting on what it grows from, not sunk through it.
+        let c = at + vec3(a.cos() * d, a.sin() * d, z.max(r * k * 0.85));
+        ball(g, Mat::Leaf, jitter(rng, 0.1) * (0.7 + 0.03 * i as f32), c, r * k, 0.85);
+    }
+}
+
+/// A low shrub of broad leaves round `at`, about `r` across.
+pub fn shrub(g: &mut Geo, rng: &mut Rng, at: Vec3, r: f32) {
+    let n = 11;
+    for i in 0..n {
+        let a = i as f32 * 2.399 + rng.range(-0.2, 0.2);
+        let t = i as f32 / n as f32;
+        let up = 0.35 + 0.9 * t;
+        let dir = vec3(a.cos(), a.sin(), up);
+        let base = at + vec3(a.cos(), a.sin(), 0.0) * r * 0.15 + Vec3::Z * (0.25 + r * 0.25 * t);
+        let len = r * (1.0 - 0.35 * t);
+        leaf(g, jitter(rng, 0.1) * (0.85 + 0.2 * t), base, dir, len, len * 0.62);
+    }
+}
+
+/// A post-and-rail fence from `a` to `b` (on the ground), `h` tall: square posts about every
+/// 2.2 units with flat tops, and two plank rails.
+pub fn fence(g: &mut Geo, rng: &mut Rng, a: Vec3, b: Vec3, h: f32) {
+    let d = b - a;
+    let len = d.length();
+    let u = d / len;
+    let s = Vec3::Z.cross(u);
+    let n = (len / 2.2).round().max(1.0) as usize;
+    let pw = 0.42;
+    for i in 0..=n {
+        let p = a + d * (i as f32 / n as f32);
+        let ph = h + rng.range(-0.1, 0.12);
+        cuboid(g, Mat::Oak, jitter(rng, 0.07), p - (u + s) * pw * 0.5, u * pw, s * pw, Vec3::Z * ph, 0.08);
+    }
+    for z in [h * 0.38, h * 0.78] {
+        let k = rng.range(-0.04, 0.04);
+        cuboid(g, Mat::Plank, jitter(rng, 0.06), a + s * (pw * 0.5) + Vec3::Z * (z + k) - u * 0.15, u * (len + 0.3), s * 0.16, Vec3::Z * 0.36, 0.05);
+    }
+}
+
+/// A plank crate `w` on a side, sitting at `at` (bottom centre), turned to `dir`: boards
+/// framed at the edges, a diagonal brace across each side.
+pub fn crate_box(g: &mut Geo, rng: &mut Rng, at: Vec3, dir: Vec3, w: f32) {
+    let a = vec3(dir.x, dir.y, 0.0).normalize();
+    let b = Vec3::Z.cross(a);
+    let o = at - (a + b) * (w * 0.5);
+    cuboid(g, Mat::Plank, jitter(rng, 0.07), o + (a + b) * 0.08, a * (w - 0.16), b * (w - 0.16), Vec3::Z * (w - 0.04), 0.04);
+    let t = 0.3;
+    let shade = jitter(rng, 0.05) * 0.92;
+    // Corner posts and rims top and bottom.
+    for (p, q) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
+        let c = o + a * (p * (w - t)) + b * (q * (w - t));
+        cuboid(g, Mat::Oak, shade, c, a * t, b * t, Vec3::Z * w, 0.05);
+    }
+    for z in [0.0, w - t] {
+        for (start, along, side) in [(o, a, b), (o + b * (w - t), a, b), (o, b, a), (o + a * (w - t), b, a)] {
+            cuboid(g, Mat::Oak, shade, start + Vec3::Z * z + along * t, along * (w - 2.0 * t), side * t, Vec3::Z * t, 0.05);
+        }
+    }
+    // A brace across each side, standing proud of the boards.
+    for (start, along, out) in [(o, a, -b), (o + b * w, a, b), (o, b, -a), (o + a * w, b, a)] {
+        let p0 = start + along * t + Vec3::Z * t + out * 0.04;
+        let p1 = start + along * (w - t) + Vec3::Z * (w - t) + out * 0.04;
+        strut(g, Mat::Oak, p0, p1, out, 0.26);
+    }
+}
+
+/// A bale of hay or straw `size` (along `dir`, across, up) at `at` (bottom centre), tied with
+/// two cords.
+pub fn hay_bale(g: &mut Geo, rng: &mut Rng, at: Vec3, dir: Vec3, size: Vec3) {
+    let a = vec3(dir.x, dir.y, 0.0).normalize();
+    let b = Vec3::Z.cross(a);
+    let o = at - a * size.x * 0.5 - b * size.y * 0.5;
+    cuboid(g, Mat::Hay, jitter(rng, 0.06), o, a * size.x, b * size.y, Vec3::Z * size.z, 0.22);
+    for t in [0.28, 0.72] {
+        let c = o + a * (size.x * t - 0.08) - b * 0.04;
+        cuboid(g, Mat::Bark, 1.0, c - Vec3::Z * 0.03, a * 0.16, b * (size.y + 0.08), Vec3::Z * (size.z + 0.06), 0.0);
+    }
+}
+
+/// A plank trough `len` along `dir` and `w` across at `at` (bottom centre), `h` high, holding
+/// `fill` (water, grain, feed).
+pub fn trough(g: &mut Geo, rng: &mut Rng, at: Vec3, dir: Vec3, len: f32, w: f32, h: f32, fill: Mat) {
+    let a = vec3(dir.x, dir.y, 0.0).normalize();
+    let b = Vec3::Z.cross(a);
+    let o = at - a * len * 0.5 - b * w * 0.5;
+    let t = 0.24;
+    for (start, along, side, l) in [(o, a, b, len), (o + b * (w - t), a, b, len), (o + b * t, b, a, w - 2.0 * t), (o + b * t + a * (len - t), b, a, w - 2.0 * t)] {
+        cuboid(g, Mat::Plank, jitter(rng, 0.07), start, along * l, side * t, Vec3::Z * h, 0.05);
+    }
+    cuboid(g, fill, 1.0, o + (a + b) * t, a * (len - 2.0 * t), b * (w - 2.0 * t), Vec3::Z * (h - 0.2), 0.0);
+}
+
+/// A shop sign hanging from an iron bracket at `at` on a wall, reaching `out` (horizontal): a
+/// plank board `w` wide and `h` high on two short chains, its face square to the wall so the
+/// camera sees it. Returns the middle of the board's face turned to the camera, and that face's
+/// normal (to put the trade's emblem on).
+pub fn sign(g: &mut Geo, rng: &mut Rng, at: Vec3, out: Vec3, w: f32, h: f32) -> (Vec3, Vec3) {
+    let o = vec3(out.x, out.y, 0.0).normalize();
+    let reach = w + 0.9;
+    rod(g, Mat::Iron, Mat::Iron, 1.0, at, at + o * reach, 0.1, 6);
+    strut(g, Mat::Iron, at - Vec3::Z * 1.2, at + o * (reach * 0.55), Vec3::Z.cross(o), 0.12);
+    let mut n = Vec3::Z.cross(o);
+    if n.dot(super::VIEW) < 0.0 {
+        n = -n;
+    }
+    let (a, b) = (at + o * 0.55, at + o * (0.55 + w));
+    for p in [a + o * 0.25, b - o * 0.25] {
+        rod(g, Mat::Iron, Mat::Iron, 1.0, p, p - Vec3::Z * 0.5, 0.05, 4);
+    }
+    let top = at - Vec3::Z * 0.5;
+    cuboid(g, Mat::Plank, jitter(rng, 0.05), top - Vec3::Z * h - n * 0.12 + o * 0.55, o * w, n * 0.24, Vec3::Z * h, 0.08);
+    // A darker frame round the face.
+    let f = 0.18;
+    for (u, z, du, dz) in [(0.0, 0.0, w, f), (0.0, h - f, w, f), (0.0, 0.0, f, h), (w - f, 0.0, f, h)] {
+        cuboid(g, Mat::DarkWood, 1.0, top - Vec3::Z * h + o * (0.55 + u) + Vec3::Z * z + n * 0.1, o * du, n * 0.06, Vec3::Z * dz, 0.0);
+    }
+    (top + o * (0.55 + w * 0.5) - Vec3::Z * (h * 0.5) + n * 0.16, n)
+}
+
+/// A spoked wheel of radius `r` round `c` turning about `axis`: a thick rim, an iron tyre, a
+/// hub and `spokes` spokes (a cart wheel, a winding wheel).
+pub fn wheel(g: &mut Geo, rng: &mut Rng, c: Vec3, axis: Vec3, r: f32, w: f32, spokes: usize) {
+    let n = axis.normalize();
+    let rim = 0.3_f32.min(r * 0.25);
+    let shade = jitter(rng, 0.05);
+    lathe(g, Mat::Oak, shade, c - n * (w * 0.5), n, &[(r - rim, 0.0), (r, 0.0), (r, w), (r - rim, w), (r - rim, 0.0)], 24);
+    lathe(g, Mat::Iron, 1.0, c - n * (w * 0.5 + 0.02), n, &[(r - 0.02, 0.0), (r + 0.06, 0.0), (r + 0.06, w + 0.04), (r - 0.02, w + 0.04)], 24);
+    lathe(g, Mat::DarkWood, 1.0, c - n * (w * 0.5 + 0.15), n, &[(0.0, 0.0), (r * 0.18 + 0.1, 0.0), (r * 0.18 + 0.1, w + 0.3), (0.0, w + 0.3)], 10);
+    let e1 = if n.z.abs() > 0.9 { Vec3::X } else { Vec3::Z.cross(n).normalize() };
+    let e2 = n.cross(e1);
+    for k in 0..spokes {
+        let a = k as f32 / spokes as f32 * TAU + 0.3;
+        let d = e1 * a.cos() + e2 * a.sin();
+        rod(g, Mat::Oak, Mat::Oak, shade, c + d * (r * 0.15), c + d * (r - rim + 0.05), (w * 0.22).min(0.14), 5);
+    }
+}
+
+/// A rope or chain from `a` to `b` (thin and dark).
+pub fn rope(g: &mut Geo, mat: Mat, a: Vec3, b: Vec3, r: f32) {
+    rod(g, mat, mat, 1.0, a, b, r, 4);
 }

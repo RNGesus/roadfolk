@@ -194,5 +194,10 @@ void main() {
     // Painted shading keeps its colour: push saturation back up where the light is low.
     float l = dot(c, vec3(0.299, 0.587, 0.114));
     c = mix(vec3(l), c, 1.12 + 0.25 * (1.0 - sun));
+    if (kind == 8) {
+        // Polished metal: a tight warm highlight where the sun glints towards the camera.
+        vec3 h = normalize(Sun + vec3(0.6124, 0.6124, 0.5));
+        c += albedo * vec3(0.9, 0.8, 0.6) * pow(max(dot(n, h), 0.0), 28.0) * sun;
+    }
     gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
 }"#;

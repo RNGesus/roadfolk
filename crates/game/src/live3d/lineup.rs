@@ -33,6 +33,22 @@ pub fn draw(art: &Art, zoom: f32, only: &[sim::BuildingKind]) {
             }
             let at = sprite.place(node, zoom);
             sprite.draw(at, WHITE);
+            // Animals in the pens: a grown one and a young one in each, walking on the spot.
+            let donkey = kind == sim::BuildingKind::DonkeyBreeder;
+            for (i, pen) in sprite.pens().iter().enumerate() {
+                let c = vec2(pen.lo[0] + pen.hi[0], pen.lo[1] + pen.hi[1]) * 0.5;
+                let along = if pen.hi[0] - pen.lo[0] > pen.hi[1] - pen.lo[1] { Vec2::X } else { Vec2::Y };
+                let across = vec2(along.y, along.x);
+                let width = (pen.hi[0] - pen.lo[0]).min(pen.hi[1] - pen.lo[1]);
+                for (k, young) in [(-1.0, true), (1.0, false)] {
+                    let p = c + across * k * width * 0.22 + along * k * 0.8;
+                    let heading = if (i + (k > 0.0) as usize) % 2 == 0 { along } else { -along };
+                    let (Some(g), Some(ahead)) = (sprite.ground_point(p), sprite.ground_point(p + heading)) else { continue };
+                    if let Some(s) = art.pen_animal(donkey, young, ahead - g, i == 0, angle / 4.0) {
+                        s.draw(s.place(node + g * zoom, zoom), WHITE);
+                    }
+                }
+            }
             let c = &ill.carrier[0];
             let p = node + vec2(half * 1.414 + 8.0 * zoom, 0.0);
             c.draw(c.place(p, zoom), WHITE);

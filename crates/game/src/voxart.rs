@@ -316,7 +316,7 @@ fn bake_ware(style: Style, theme: Theme, i: usize, icon: bool) -> Bake {
 
 /// Facing index of a walker heading along `dir` (screen space): lower right (+x), lower left (+y),
 /// upper left (-x), upper right (-y), as [`FACINGS`].
-fn facing(dir: Vec2) -> usize {
+pub(crate) fn facing(dir: Vec2) -> usize {
     match (dir.x >= 0.0, dir.y < -0.05) {
         (true, false) => 0,
         (false, false) => 1,
@@ -326,7 +326,7 @@ fn facing(dir: Vec2) -> usize {
 }
 
 /// The walk frame at `phase` (0..1 per stride pair); standing still uses the passing pose.
-fn walk_frame(moving: bool, phase: f32) -> usize {
+pub(crate) fn walk_frame(moving: bool, phase: f32) -> usize {
     if moving {
         (phase.rem_euclid(1.0) * WALK_FRAMES as f32) as usize % WALK_FRAMES
     } else {

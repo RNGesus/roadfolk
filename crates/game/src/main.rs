@@ -416,6 +416,9 @@ async fn play(args: Args) {
     }
     game.art.set_theme(args.theme.unwrap_or(options.theme));
     game.art.set_style(args.art.unwrap_or(options.art));
+    if screenshot || args.lineup {
+        game.art.finish_baking();
+    }
     app.sync_style();
     if let Some(page) = &args.menu {
         app.show(page);
@@ -607,7 +610,6 @@ impl Game {
 
         // Pigs and donkeys follow breeding: a pair, the young one, the grown ones waiting.
         let (art, node_pos) = (&self.art, &self.node_pos);
-        let modelled = art.models().is_some();
         self.herds.update(world.buildings.len(), real_dt, |b| {
             let bl = &world.buildings[b];
             let donkey = match bl.kind {
@@ -615,7 +617,8 @@ impl Game {
                 BuildingKind::DonkeyBreeder => true,
                 _ => return None,
             };
-            if !modelled || !matches!(bl.state, BuildState::Active) {
+            // Only styles whose buildings have pens keep animals (not the paintings).
+            if !matches!(bl.state, BuildState::Active) || art.get(bl.kind).pens().is_empty() {
                 return None;
             }
             let sprite = art.get(bl.kind);
@@ -1186,6 +1189,7 @@ impl Game {
                 }
                 if let Some(live) = self.art.live(bl.kind).filter(|_| bl.is_active()) {
                     live.shadow(self.sp(bl.node), z);
+                    self.draw_herd(b as usize, z, true);
                     return;
                 }
                 let sprite = self.art.get(bl.kind);
@@ -1423,13 +1427,12 @@ impl Game {
 
     /// The animals in building `b`'s pens, or their `shadow`s.
     fn draw_herd(&self, b: usize, z: f32, shadow: bool) {
-        let Some(models) = self.art.models() else { return };
         let bl = &self.world.buildings[b];
         let sprite = self.art.get(bl.kind);
         let node = self.sp(bl.node);
         for v in self.herds.views(b) {
             let (Some(at), Some(ahead)) = (sprite.ground_point(v.pos), sprite.ground_point(v.pos + v.heading)) else { continue };
-            let s = models.pen_animal(v.donkey, v.young, ahead - at, v.moving, v.phase);
+            let Some(s) = self.art.pen_animal(v.donkey, v.young, ahead - at, v.moving, v.phase) else { return };
             let place = s.place(node + at * z, z);
             if shadow {
                 s.draw_shadow(place, 1.0);

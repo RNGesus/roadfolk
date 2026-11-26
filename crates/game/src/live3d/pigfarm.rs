@@ -1,0 +1,92 @@
+//! The pig farm: an open-fronted sty under a mossy roof at the back, two muddy pens fenced in
+//! front of it, and hay stacked beside, as in the painting it replaces. The painting's pens are
+//! cramped; these fill the footprint, so the game's live pigs (see `herds`) have room to root
+//! about. The pens are empty here: the game puts the pigs in.
+//!
+//! What it shows follows what it does (raises pigs on grain and water): straw in the sty, a
+//! feed trough and a water trough in the pens, and hay bales stacked by the sty.
+use super::kit::{self, Frame, Gable, WALL};
+use super::{Geo, Mat, Model, Rng};
+use macroquad::prelude::*;
+use vox::shape::Pen;
+
+// The sty, in model units around the node: the ridge runs along y, open to +x.
+const X0: f32 = -7.0;
+const X1: f32 = -0.3;
+const Y0: f32 = -7.5;
+const Y1: f32 = 1.4;
+const EAVE: f32 = 7.8;
+/// The pens: in front of the sty (the back pen) and in front of the hay (the front pen, whose
+/// gate opens towards the flag).
+const PX0: f32 = 0.4;
+const EDGE: f32 = 7.4;
+const SPLIT: f32 = 0.0;
+
+pub fn model() -> Model {
+    let mut g = Geo::default();
+    let mut rng = Rng::new(0x9165);
+    let (deep, wide) = (X1 - X0, Y1 - Y0);
+    let side = Frame::new(vec3(X1, Y1, 0.0), -Vec3::X, Vec3::Y);
+    let back = Frame::new(vec3(X0, Y1, 0.0), -Vec3::Y, -Vec3::X);
+    let rear = Frame::new(vec3(X0, Y0, 0.0), Vec3::X, -Vec3::Y);
+    let footing = 0.9;
+    for (f, len) in [(&side, deep), (&back, wide), (&rear, deep)] {
+        kit::masonry(&mut g, &mut rng, f, len, (0.0, footing), &[], Mat::Limestone);
+        kit::plaster(&mut g, &mut rng, f, len, (footing, EAVE - 0.5), &[]);
+        kit::half_timber(&mut g, &mut rng, f, len, (footing, EAVE - 0.5), &[]);
+        f.boxed(&mut g, Mat::Oak, kit::jitter(&mut rng, 0.04), (-0.05, len + 0.05), (EAVE - 0.55, EAVE), (-WALL, 0.14), kit::BEVEL);
+    }
+    // The open front: corner posts and an eave beam.
+    for y in [Y0 + 0.45, Y1 - 0.45] {
+        kit::post(&mut g, &mut rng, vec3(X1 - 0.45, y, 0.0), EAVE - 0.5, 0.9);
+    }
+    kit::block(&mut g, Mat::Oak, 0.95, vec3(X1 - 0.95, Y0, EAVE - 0.6), vec3(X1 + 0.05, Y1, EAVE), kit::BEVEL);
+    let roof = Gable {
+        centre: vec2((X0 + X1) * 0.5, (Y0 + Y1) * 0.5),
+        ridge: Vec3::Y,
+        half_len: wide * 0.5,
+        half_span: deep * 0.5,
+        eave: EAVE,
+        tile: Mat::Moss,
+    };
+    roof.build(&mut g, &mut rng);
+    roof.gable_end(&mut g, &mut rng, 1.0);
+    roof.gable_end(&mut g, &mut rng, -1.0);
+    // Straw bedding in the sty, heaped at the back.
+    kit::block(&mut g, Mat::Hay, 0.85, vec3(X0 + WALL, Y0 + WALL, 0.0), vec3(X1, Y1 - WALL, 0.25), 0.0);
+    kit::lathe(&mut g, Mat::Hay, 0.95, vec3(X0 + 2.0, (Y0 + Y1) * 0.5 - 1.0, 0.2), Vec3::Z, &[(2.8, 0.0), (2.1, 1.0), (0.8, 1.7), (0.0, 1.8)], 12);
+
+    // The pens: mud inside a post-and-rail fence, split by a fence across the middle, a gap in
+    // the front fence for the pigs to leave by.
+    kit::block(&mut g, Mat::Mud, 1.0, vec3(PX0, -EDGE + 0.2, 0.0), vec3(EDGE - 0.2, EDGE - 0.2, 0.08), 0.0);
+    for (c, r) in [(vec2(2.2, -3.6), 1.6f32), (vec2(4.6, 4.0), 1.3), (vec2(2.9, 2.4), 1.0)] {
+        kit::disc(&mut g, Mat::Soil, 0.9, c.extend(0.1), Vec3::Z, r, 12);
+    }
+    let h = 1.7;
+    // Wide enough for a grown pig (about 1.9 across) to pass between the posts.
+    let gate = (3.4, 6.3);
+    kit::fence(&mut g, &mut rng, vec3(PX0, -EDGE, 0.0), vec3(EDGE, -EDGE, 0.0), h);
+    kit::fence(&mut g, &mut rng, vec3(EDGE, -EDGE, 0.0), vec3(EDGE, gate.0, 0.0), h);
+    kit::fence(&mut g, &mut rng, vec3(EDGE, gate.1, 0.0), vec3(EDGE, EDGE, 0.0), h);
+    kit::fence(&mut g, &mut rng, vec3(PX0, EDGE, 0.0), vec3(EDGE, EDGE, 0.0), h);
+    kit::fence(&mut g, &mut rng, vec3(PX0, SPLIT, 0.0), vec3(EDGE, SPLIT, 0.0), h);
+    kit::fence(&mut g, &mut rng, vec3(PX0, SPLIT, 0.0), vec3(PX0, EDGE, 0.0), h);
+    kit::fence(&mut g, &mut rng, vec3(X1, -EDGE, 0.0), vec3(PX0, -EDGE, 0.0), h);
+
+    // Feed and water troughs along the back fences, out of the pigs' way.
+    kit::trough(&mut g, &mut rng, vec3(PX0 + 0.9, 3.6, 0.0), Vec3::Y, 3.6, 1.2, 0.8, Mat::Hay);
+    kit::trough(&mut g, &mut rng, vec3(3.0, -EDGE + 0.9, 0.0), Vec3::X, 3.4, 1.1, 0.75, Mat::Water);
+
+    // Hay stacked by the sty.
+    let d = Vec3::X;
+    for (x, y, z) in [(-5.8, 3.3, 0.0), (-5.8, 5.8, 0.0), (-3.4, 4.5, 0.0), (-5.8, 4.55, 1.5), (-3.2, 6.6, 0.0)] {
+        kit::hay_bale(&mut g, &mut rng, vec3(x, y, z), if (x + y) as i32 % 2 == 0 { d } else { Vec3::Y }, vec3(2.4, 1.5, 1.5));
+    }
+    kit::bush(&mut g, &mut rng, vec3(-6.4, 6.6, 0.0), 1.3);
+
+    let pens = vec![
+        Pen { lo: [PX0 + 0.5, -EDGE + 2.0], hi: [EDGE - 0.6, SPLIT - 0.6], gate: None },
+        Pen { lo: [PX0 + 1.8, SPLIT + 0.6], hi: [EDGE - 0.6, EDGE - 0.6], gate: Some([EDGE + 0.3, (gate.0 + gate.1) * 0.5]) },
+    ];
+    Model { geo: g, pens, ..Default::default() }
+}

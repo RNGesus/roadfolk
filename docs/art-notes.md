@@ -6,6 +6,12 @@ first look in the running game on 2026-11-25 (see below).
 
 Live 3D buildings for the illustrated style (`crates/game/src/live3d/`) follow their own design
 system: see [live3d-style.md](live3d-style.md).
+Since 2026-11-26 every building but the headquarters has a live model (the mill's is in
+`mill3d.rs`). In the illustrated style the pens' animals are live 3D models too (`live3d/animals.rs`),
+baked in four facings with a four-frame walk; the other styles keep the voxel animals. Weak spots
+there: the `bush` shrubs still read a little like lime balls up close, and baking all the models
+takes about 30 s under a software renderer (SwiftShader). They bake a few a frame while the game
+runs on, each painting standing in until its model is done; screenshots and the lineup wait for all.
 
 ## Style direction
 

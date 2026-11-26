@@ -80,5 +80,5 @@ pub fn model() -> Model {
         kit::planter(&mut g, &mut rng, vec3(x, 4.0, 0.0), 2.2, 1.5, tree);
     }
 
-    Model { geo: g, emitters: vec![], spin: None, lamp: None }
+    Model { geo: g, emitters: vec![], spin: None, lamp: None, ..Default::default() }
 }
