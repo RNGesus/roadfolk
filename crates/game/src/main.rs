@@ -7,6 +7,7 @@ mod gfx;
 mod mill3d;
 mod herds;
 mod hud;
+mod live3d;
 mod menu;
 mod preview;
 mod roads;
@@ -178,6 +179,8 @@ struct Args {
     ui_scale: Option<f32>,
     zoom: Option<f32>,
     palette: bool,
+    /// `--lineup`: the live models beside their paintings (see `live3d::lineup`).
+    lineup: bool,
     stock: bool,
     /// Run the simulation only, print a report, never open a window.
     headless: bool,
@@ -217,6 +220,7 @@ fn parse_args() -> Args {
         ui_scale: None,
         zoom: None,
         palette: false,
+        lineup: false,
         stock: false,
         headless: false,
         minutes: 20,
@@ -244,6 +248,7 @@ fn parse_args() -> Args {
             "--ui-scale" => args.ui_scale = it.next().and_then(|v| v.parse().ok()),
             "--zoom" => args.zoom = it.next().and_then(|v| v.parse().ok()),
             "--palette" => args.palette = true,
+            "--lineup" => args.lineup = true,
             "--stock" => args.stock = true,
             "--headless" => args.headless = true,
             "--minutes" => args.minutes = it.next().and_then(|v| v.parse().ok()).unwrap_or(20),
@@ -418,11 +423,17 @@ async fn play(args: Args) {
     let game = &mut app.game;
     game.palette_open = args.palette;
     game.stock_open = args.stock;
-    let frame_budget = args.max_fps.map(|fps| Duration::from_secs_f64(1.0 / f64::from(fps.get())));
+    // Native only: the browser paces frames itself, and `Instant` panics on the web.
+    let frame_budget = args.max_fps.filter(|_| !cfg!(target_arch = "wasm32")).map(|fps| Duration::from_secs_f64(1.0 / f64::from(fps.get())));
     let mut frame = 0;
     loop {
         let frame_start = frame_budget.map(|_| Instant::now());
-        if !app.frame() {
+        if args.lineup {
+            if is_quit_requested() {
+                break;
+            }
+            live3d::lineup::draw(&app.game.art, args.zoom.unwrap_or(2.0), &args.kinds);
+        } else if !app.frame() {
             break;
         }
         frame += 1;
@@ -1173,6 +1184,10 @@ impl Game {
                     mill.shadow(self.sp(bl.node), z, angle);
                     return;
                 }
+                if let Some(live) = self.art.live(bl.kind).filter(|_| bl.is_active()) {
+                    live.shadow(self.sp(bl.node), z);
+                    return;
+                }
                 let sprite = self.art.get(bl.kind);
                 let at = sprite.place(self.sp(bl.node), z);
                 let frac = bl.build_fraction();
@@ -1454,9 +1469,11 @@ impl Game {
             BuildState::Active => {
                 // A modelled sawmill is drawn whole with its blade turned to its angle.
                 let angle = self.sails.get(b).map_or(0.0, |s| s.0);
-                match self.art.models().filter(|_| bl.kind == BuildingKind::Sawmill) {
-                    Some(m) => m.saw(angle).draw(at, WHITE),
-                    None => sprite.draw(at, WHITE),
+                // So is a live model with a turning part.
+                match (self.art.models().filter(|_| bl.kind == BuildingKind::Sawmill), self.art.live(bl.kind)) {
+                    (Some(m), _) => m.saw(angle).draw(at, WHITE),
+                    (None, Some(live)) => live.frame(angle).draw(at, WHITE),
+                    (None, None) => sprite.draw(at, WHITE),
                 }
                 if let Some(sails) = self.sails_of(b, at) {
                     sails.draw();

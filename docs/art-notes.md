@@ -4,6 +4,9 @@ Working notes on the modelled art (`crates/vox`, baked in `crates/game/src/voxar
 the work up again later. State as of 2026-11-24 (after commit 8dd0b19, desert and asian themes), plus a
 first look in the running game on 2026-11-25 (see below).
 
+Live 3D buildings for the illustrated style (`crates/game/src/live3d/`) follow their own design
+system: see [live3d-style.md](live3d-style.md).
+
 ## Style direction
 
 - **Goal:** the cohesive look of early-90s isometric road-economy games, but our own: not a recreation of

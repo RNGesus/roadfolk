@@ -1,0 +1,775 @@
+//! Modelled buildings for the illustrated style, built from one shared kit and baked once into
+//! ordinary sprites. The rules every model follows are in docs/live3d-style.md.
+//!
+//! - **One rig:** every model is seen through the same orthographic camera (45° around, 30° up),
+//!   at the same scale ([`UNIT`] world pixels per model unit) and lit by the same [`SUN`], sky and
+//!   ground bounce. Nothing per building may change these.
+//! - **One palette:** surfaces are [`Mat`]erials with fixed colours and grain; a part never picks
+//!   its own RGB.
+//! - **One kit:** walls, roofs, openings, chimneys and props come from [`kit`], so a barrel or a
+//!   roof tile is the same object on every building.
+//!
+//! Model space: x points to the lower left of the screen, y to the lower right, z up; the
+//! building's node is the origin. The faces the player sees are +x (front left) and +y (front
+//! right).
+use macroquad::prelude::*;
+use macroquad::texture::RenderPass;
+use vox::shape::Emit;
+
+pub mod bakery;
+pub mod toolmaker;
+pub mod sawmill;
+pub mod woodcutter;
+pub mod forester;
+pub mod kit;
+pub mod lineup;
+mod shaders;
+
+/// World pixels per model unit, shared with the live mill (`mill3d::WORLD_SCALE`).
+pub const UNIT: f32 = 2.45;
+/// Texture pixels per world pixel when baking: sharp up to the closest zoom (3.5) on a HiDPI screen
+/// once mipmapped.
+const BAKE: f32 = 5.0;
+/// Rendered at this many times the final size, then averaged down (on top of 4× MSAA).
+const SUPERSAMPLE: usize = 2;
+/// Towards the camera: 45° around, 30° above the ground.
+pub const VIEW: Vec3 = Vec3::new(0.612_372_4, 0.612_372_4, 0.5);
+/// Towards the sun: high and from the viewer's left, as in the paintings: both fronts the player
+/// sees are lit (the left one more), roofs catch the most light, and self-shadows (eaves,
+/// awnings, a shutter's shade) fall short and down.
+pub const SUN: Vec3 = Vec3::new(0.50, 0.15, 0.85);
+
+/// Every surface a model can have. Colours and grain are fixed here (the palette is sampled from
+/// the illustrated set), so the same material looks the same on every building.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mat {
+    /// Terracotta roof tiles.
+    Tile,
+    /// Ridge and hip caps, a shade darker.
+    TileRidge,
+    /// Grey-blue slate (smithies, the toolmaker).
+    Slate,
+    /// Moss-grown tiles (woodland trades: woodcutter, forester).
+    Moss,
+    /// Warm cream limestone blocks.
+    Limestone,
+    /// The mortar and the wall core between blocks.
+    Mortar,
+    /// Lime plaster.
+    Plaster,
+    /// Structural timber: posts, beams, frames, lintels.
+    Oak,
+    /// Planks: doors, shutters, counters, crates, barrel staves.
+    Plank,
+    /// Dark weathered wood (shadowed boards, tool handles).
+    DarkWood,
+    /// Fired clay of the bake oven.
+    Clay,
+    /// Wrought iron: hoops, hinges, tools.
+    Iron,
+    /// Bright worked steel: a saw blade, an axe's edge, a tool's head.
+    Steel,
+    /// Dark earth in a planter or a dug bed.
+    Soil,
+    /// A lantern's flame (lit on its own).
+    Lamp,
+    /// Flour sacks, canvas.
+    Sack,
+    /// Woven baskets.
+    Wicker,
+    /// Crust of loaves.
+    Bread,
+    /// Loaves baking in a glowing oven (lit by the fire, not the sun).
+    HotBread,
+    /// Glowing embers (lit on its own, ignores the sun).
+    Ember,
+    /// A dark opening: window glass, a doorway, an oven's mouth.
+    Void,
+    /// Log ends and fresh-cut wood.
+    Endgrain,
+    /// Bark of logs.
+    Bark,
+    /// Water in a barrel or trough.
+    Water,
+    /// Leaves of saplings and shrubs.
+    Leaf,
+}
+
+/// Grain kinds the shader knows (the fourth component of the vertex normal).
+#[derive(Clone, Copy)]
+enum Grain {
+    Plain = 0,
+    Wood = 1,
+    Stone = 2,
+    Tile = 3,
+    Plaster = 4,
+    Cloth = 5,
+    Glow = 6,
+    Rings = 7,
+}
+
+impl Mat {
+    pub fn rgb(self) -> [u8; 3] {
+        use Mat::*;
+        match self {
+            Tile => [198, 102, 52],
+            TileRidge => [186, 88, 42],
+            Slate => [84, 92, 110],
+            Moss => [132, 152, 50],
+            Limestone => [232, 194, 150],
+            Mortar => [150, 114, 86],
+            Plaster => [250, 216, 172],
+            Oak => [148, 88, 42],
+            Plank => [192, 122, 60],
+            DarkWood => [82, 50, 30],
+            Clay => [238, 196, 146],
+            Iron => [64, 62, 66],
+            Steel => [178, 182, 190],
+            Soil => [96, 64, 42],
+            Lamp => [255, 208, 120],
+            Sack => [222, 186, 134],
+            Wicker => [204, 146, 64],
+            Bread => [186, 124, 74],
+            Ember => [255, 150, 40],
+            HotBread => [212, 118, 48],
+            Void => [40, 26, 20],
+            Endgrain => [226, 170, 104],
+            Bark => [110, 68, 38],
+            Water => [64, 118, 140],
+            Leaf => [150, 192, 58],
+        }
+    }
+
+    fn grain(self) -> Grain {
+        use Mat::*;
+        match self {
+            Tile | TileRidge | Slate | Moss => Grain::Tile,
+            Limestone | Mortar | Clay | Soil => Grain::Stone,
+            Plaster => Grain::Plaster,
+            Oak | Plank | DarkWood | Bark | Wicker => Grain::Wood,
+            Sack => Grain::Cloth,
+            Ember | HotBread | Lamp => Grain::Glow,
+            Endgrain => Grain::Rings,
+            Iron | Steel | Bread | Void | Water | Leaf => Grain::Plain,
+        }
+    }
+}
+
+/// Geometry in model space with its material per vertex. Pure data, so models can be checked in
+/// tests without a GPU.
+#[derive(Default)]
+pub struct Geo {
+    pub vertices: Vec<Vertex>,
+    pub indices: Vec<u32>,
+    /// The part the next faces belong to. Ink lines are drawn where parts meet (a stone and the
+    /// next, a tile and the row below), never across one part; stored in the vertex alpha.
+    part: u32,
+    /// While above zero, [`Geo::next_part`] keeps the current part (see [`Geo::one_part`]).
+    hold: u32,
+}
+
+impl Geo {
+    /// Starts a new part (every kit primitive starts one), unless inside [`Geo::one_part`].
+    pub fn next_part(&mut self) {
+        if self.hold == 0 {
+            self.part += 1;
+        }
+    }
+
+    /// Builds everything `f` adds as one part: no ink lines between its pieces (a plaster wall
+    /// split round its openings, the steps of a gable triangle).
+    pub fn one_part(&mut self, f: impl FnOnce(&mut Geo)) {
+        self.next_part();
+        self.hold += 1;
+        f(self);
+        self.hold -= 1;
+    }
+
+    /// A flat polygon (3 or 4 corners, counter-clockwise seen from outside) with a given normal.
+    /// `uv` are grain coordinates in model units (wood grain runs along u).
+    pub fn face(&mut self, mat: Mat, shade: f32, n: Vec3, points: &[Vec3], uv: &[Vec2]) {
+        let normals = vec![n; points.len()];
+        self.smooth(mat, shade, &normals, points, uv);
+    }
+
+    /// A polygon with a normal per corner (curved surfaces: barrels, the oven dome).
+    pub fn smooth(&mut self, mat: Mat, shade: f32, normals: &[Vec3], points: &[Vec3], uv: &[Vec2]) {
+        let [r, g, b] = mat.rgb().map(|c| (c as f32 * shade).clamp(0.0, 255.0) as u8);
+        let base = self.vertices.len() as u32;
+        for ((p, t), n) in points.iter().zip(uv).zip(normals) {
+            self.vertices.push(Vertex {
+                position: *p,
+                uv: *t,
+                color: [r, g, b, (self.part % 255 + 1) as u8],
+                normal: n.normalize_or_zero().extend(mat.grain() as u8 as f32),
+            });
+        }
+        for k in 1..points.len() as u32 - 1 {
+            self.indices.extend([base, base + k, base + k + 1]);
+        }
+    }
+
+    /// Lowest and highest corner of everything so far.
+    #[cfg(test)]
+    pub fn bounds(&self) -> (Vec3, Vec3) {
+        self.vertices.iter().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(lo, hi), v| {
+            (lo.min(v.position), hi.max(v.position))
+        })
+    }
+
+    /// Split into meshes that fit one macroquad draw call (by default at most 10 000 vertices
+    /// and 5 000 indices; larger meshes are silently clamped).
+    fn meshes(&self) -> Vec<Mesh> {
+        const MAX_VERTICES: usize = 9_990;
+        const MAX_INDICES: usize = 4_998;
+        let mut out = Vec::new();
+        let mut map = std::collections::HashMap::new();
+        let mut mesh = Mesh { vertices: Vec::new(), indices: Vec::new(), texture: None };
+        for tri in self.indices.chunks(3) {
+            if mesh.vertices.len() + 3 > MAX_VERTICES || mesh.indices.len() + 3 > MAX_INDICES {
+                out.push(std::mem::replace(&mut mesh, Mesh { vertices: Vec::new(), indices: Vec::new(), texture: None }));
+                map.clear();
+            }
+            for &i in tri {
+                let k = *map.entry(i).or_insert_with(|| {
+                    mesh.vertices.push(self.vertices[i as usize]);
+                    mesh.vertices.len() as u16 - 1
+                });
+                mesh.indices.push(k);
+            }
+        }
+        out.push(mesh);
+        out
+    }
+}
+
+/// Every building drawn from a live model, in the order they were made.
+pub fn models() -> Vec<(sim::BuildingKind, Model)> {
+    vec![
+        (sim::BuildingKind::Bakery, bakery::model()),
+        (sim::BuildingKind::Forester, forester::model()),
+        (sim::BuildingKind::Woodcutter, woodcutter::model()),
+        (sim::BuildingKind::Sawmill, sawmill::model()),
+        (sim::BuildingKind::Toolmaker, toolmaker::model()),
+    ]
+}
+
+/// A building model: its geometry, where it gives off smoke or glow while it works, and the
+/// part that turns while it works (the sawmill's blade), if any.
+pub struct Model {
+    pub geo: Geo,
+    pub emitters: Vec<(Emit, Vec3)>,
+    pub spin: Option<Spin>,
+    /// A warm lamp inside the building (position, strength about 1): it lights the faces turned
+    /// towards it, without shadows, so keep it inside walls (a lantern in an open bay).
+    pub lamp: Option<(Vec3, f32)>,
+}
+
+/// Vertices of a model that turn about `axis` through `centre` while the building works. The
+/// part looks the same again after `cycle` radians (one tooth of a saw blade), so the bake
+/// renders [`SPIN_FRAMES`] frames across one cycle and the game picks one by angle.
+pub struct Spin {
+    pub vertices: std::ops::Range<usize>,
+    pub centre: Vec3,
+    pub axis: Vec3,
+    pub cycle: f32,
+}
+
+/// Frames baked across one [`Spin::cycle`].
+pub const SPIN_FRAMES: usize = 4;
+
+impl Geo {
+    /// A copy with the vertices in `spin` turned by `angle` radians (right-handed about its axis).
+    fn turned(&self, spin: &Spin, angle: f32) -> Geo {
+        let q = Quat::from_axis_angle(spin.axis.normalize(), angle);
+        let mut vertices = self.vertices.clone();
+        for v in &mut vertices[spin.vertices.clone()] {
+            v.position = spin.centre + q * (v.position - spin.centre);
+            let n = q * v.normal.truncate();
+            v.normal = n.extend(v.normal.w);
+        }
+        Geo { vertices, indices: self.indices.clone(), part: self.part, hold: 0 }
+    }
+}
+
+/// Half the side of a building's square footprint in model units: the diamond on screen is as
+/// wide as the painted sprites of that size (`art::world_width`).
+pub fn footprint_half(size: sim::Size) -> f32 {
+    let width = match size {
+        sim::Size::Small => 46.0,
+        sim::Size::Medium => 54.0,
+        sim::Size::Large => 76.0,
+        sim::Size::Mine => 56.0,
+    };
+    width / UNIT / (2.0 * std::f32::consts::SQRT_2)
+}
+
+/// A baked model: the sprite the game draws, its frames while working (if part of it turns),
+/// and its ground shadow (a white mask and where it lies, in world pixels from the node).
+pub struct Baked {
+    pub sprite: crate::art::Sprite,
+    frames: Vec<crate::art::Sprite>,
+    cycle: f32,
+    shadow: (Texture2D, Rect),
+}
+
+impl Baked {
+    /// The sprite with its turning part at `angle` (the plain sprite if nothing turns).
+    pub fn frame(&self, angle: f32) -> &crate::art::Sprite {
+        if self.frames.is_empty() {
+            return &self.sprite;
+        }
+        let n = self.frames.len();
+        let f = (angle.rem_euclid(self.cycle) / self.cycle * n as f32) as usize;
+        &self.frames[f.min(n - 1)]
+    }
+
+    /// The building's shadow for the game's shadow layer: the model flattened onto the ground
+    /// along the same sun offset as every other sprite (`SUN_SHADOW`), so it matches trees and
+    /// people around it.
+    pub fn shadow(&self, node: Vec2, zoom: f32) {
+        let (tex, r) = &self.shadow;
+        let params = DrawTextureParams { dest_size: Some(r.size() * zoom), ..Default::default() };
+        draw_texture_ex(tex, node.x + r.x * zoom, node.y + r.y * zoom, WHITE, params);
+    }
+}
+
+/// The model flattened onto the ground along the sun offset, in world pixels from the node.
+fn shadow_matrix() -> Mat4 {
+    let x = vec2(-0.707_106_8, 0.353_553_4) * UNIT;
+    let y = vec2(0.707_106_8, 0.353_553_4) * UNIT;
+    let h = crate::SUN_SHADOW * (0.866_025_4 * UNIT);
+    Mat4::from_cols(x.extend(0.0).extend(0.0), y.extend(0.0).extend(0.0), h.extend(0.0).extend(0.0), Vec4::W)
+}
+
+struct View {
+    matrix: Mat4,
+    pass: RenderPass,
+    depth: bool,
+    viewport: Option<(i32, i32, i32, i32)>,
+}
+
+impl Camera for View {
+    fn matrix(&self) -> Mat4 {
+        self.matrix
+    }
+    fn depth_enabled(&self) -> bool {
+        self.depth
+    }
+    fn render_pass(&self) -> Option<RenderPass> {
+        Some(self.pass.clone())
+    }
+    fn viewport(&self) -> Option<(i32, i32, i32, i32)> {
+        self.viewport
+    }
+}
+
+/// An orthographic view along `towards` (pointing from the model to the eye) that fits `geo`,
+/// with `margin` units around it. Returns the matrix and the view's width, height and depth in
+/// units.
+fn fit(geo: &Geo, towards: Vec3, margin: f32) -> (Mat4, Vec3) {
+    let up = if towards.z.abs() > 0.99 { Vec3::Y } else { Vec3::Z };
+    let view = Mat4::look_at_rh(towards.normalize() * 100.0, Vec3::ZERO, up);
+    let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+    for v in &geo.vertices {
+        let p = view.transform_point3(v.position);
+        lo = lo.min(p);
+        hi = hi.max(p);
+    }
+    lo -= Vec3::splat(margin);
+    hi += Vec3::splat(margin);
+    let proj = Mat4::orthographic_rh_gl(lo.x, hi.x, lo.y, hi.y, -hi.z, -lo.z);
+    (proj * view, hi - lo)
+}
+
+/// Sky directions for ambient occlusion: a spiral over the upper hemisphere, denser towards the
+/// horizon less (cosine weighted), so open roofs come out light and the foot of a wall, the
+/// gaps between tiles and the underside of an eave dark.
+const AO_DIRS: usize = 24;
+const AO_COLS: usize = 6;
+const AO_TILE: usize = 640;
+
+fn sky_directions() -> Vec<Vec3> {
+    let golden = std::f32::consts::PI * (3.0 - 5f32.sqrt());
+    (0..AO_DIRS)
+        .map(|i| {
+            // Cosine-weighted: z = sqrt(1 - t), so more samples near the zenith.
+            let t = (i as f32 + 0.5) / AO_DIRS as f32;
+            let z = (1.0 - t * 0.97).sqrt();
+            let r = (1.0 - z * z).sqrt();
+            let a = i as f32 * golden;
+            vec3(r * a.cos(), r * a.sin(), z)
+        })
+        .collect()
+}
+
+/// A render target the bake can draw into with depth testing. Always multisampled: in WebGL a
+/// single-sampled target with a depth attachment stays empty (nothing, not even a clear, reaches
+/// it), while multisampled ones use renderbuffers and work. Resolving averages neighbouring
+/// samples, which is harmless here: the depth codes are linear in their bytes, and an averaged
+/// part id at an edge only marks the edge.
+fn target(w: usize, h: usize) -> RenderTarget {
+    let rt = render_target_ex(w as u32, h as u32, RenderTargetParams { depth: true, sample_count: 4 });
+    rt.texture.set_filter(FilterMode::Nearest);
+    rt
+}
+
+/// Draws `meshes` with `material` through `matrix` into the bottom-left `size` pixels of `rt`,
+/// after clearing it to `clear`.
+fn render(rt: &RenderTarget, size: (usize, usize), matrix: Mat4, clear: Color, material: &Material, meshes: &[Mesh]) {
+    let viewport = Some((0, 0, size.0 as i32, size.1 as i32));
+    set_camera(&View { matrix, pass: rt.render_pass.clone(), depth: true, viewport });
+    clear_background(clear);
+    gl_use_material(material);
+    for mesh in meshes {
+        draw_mesh(mesh);
+    }
+    gl_use_default_material();
+}
+
+/// The bottom-left `w` × `h` pixels of `rt` (rows bottom-up), once everything queued is drawn.
+fn read(rt: &RenderTarget, w: usize, h: usize) -> Vec<u8> {
+    unsafe { get_internal_gl().flush() };
+    let all = rt.texture.get_texture_data();
+    let stride = all.width as usize * 4;
+    (0..h).flat_map(|y| &all.bytes[y * stride..y * stride + w * 4]).copied().collect()
+}
+
+/// Depth along each of `views` into `atlas`, one [`AO_TILE`] square each, [`AO_COLS`] wide
+/// (depth packed into red and green). Each view renders into `scratch` and is copied across.
+fn depth_atlas(atlas: &RenderTarget, scratch: &RenderTarget, meshes: &[Mesh], views: &[Mat4], depth: &Material) {
+    let (w, h) = (atlas.texture.width(), atlas.texture.height());
+    let flat = Mat4::orthographic_rh_gl(0.0, w, 0.0, h, -1.0, 1.0);
+    let onto_atlas = || set_camera(&View { matrix: flat, pass: atlas.render_pass.clone(), depth: false, viewport: None });
+    onto_atlas();
+    clear_background(WHITE);
+    let tile = AO_TILE as f32;
+    for (i, m) in views.iter().enumerate() {
+        render(scratch, (AO_TILE, AO_TILE), *m, WHITE, depth, meshes);
+        onto_atlas();
+        let (x, y) = ((i % AO_COLS) as f32 * tile, (i / AO_COLS) as f32 * tile);
+        draw_texture_ex(&scratch.texture, x, y, WHITE, DrawTextureParams { dest_size: Some(vec2(tile, tile)), ..Default::default() });
+    }
+    // Draw the last copy before the scratch tile is used again.
+    onto_atlas();
+}
+
+/// Renders every model through one shared rig (targets and shaders made once, so baking them
+/// all holds no more GPU memory than baking the largest) and returns each as a sprite whose
+/// anchor is the node. Must run with a GL context (inside the game loop or before the first
+/// frame).
+pub fn bake(models: &[Model]) -> Vec<Baked> {
+    let pipeline = PipelineParams { depth_test: Comparison::LessOrEqual, depth_write: true, ..Default::default() };
+    let shader = |vertex, fragment, uniforms, textures| {
+        let params = MaterialParams { pipeline_params: pipeline, uniforms, textures };
+        load_material(ShaderSource::Glsl { vertex, fragment }, params).expect("live3d shader")
+    };
+    let depth = shader(shaders::DEPTH_VERTEX, shaders::DEPTH_FRAGMENT, vec![], vec![]);
+    let parts = shader(shaders::PARTS_VERTEX, shaders::PARTS_FRAGMENT, vec![], vec![]);
+    let lit = shader(
+        shaders::LIT_VERTEX,
+        shaders::LIT_FRAGMENT,
+        vec![
+            UniformDesc::new("Sun", UniformType::Float3),
+            UniformDesc::new("SunMatrix", UniformType::Mat4),
+            UniformDesc::new("ShadowTexel", UniformType::Float1),
+            UniformDesc::new("AoColumns", UniformType::Float4).array(AO_DIRS * 4),
+            UniformDesc::new("AoDir", UniformType::Float3).array(AO_DIRS),
+            UniformDesc::new("AoGrid", UniformType::Float2),
+            UniformDesc::new("Lamp", UniformType::Float4),
+        ],
+        vec!["ShadowMap".to_string(), "AoMap".to_string()],
+    );
+    let shadow_size = 1536;
+    let shadow_rt = target(shadow_size, shadow_size);
+    let ao_rows = AO_DIRS.div_ceil(AO_COLS);
+    let ao_rt = render_target_ex((AO_COLS * AO_TILE) as u32, (ao_rows * AO_TILE) as u32, RenderTargetParams { depth: false, sample_count: 1 });
+    ao_rt.texture.set_filter(FilterMode::Nearest);
+    let scratch = target(AO_TILE, AO_TILE);
+    let sky = sky_directions();
+    lit.set_uniform("Sun", SUN.normalize());
+    lit.set_uniform("ShadowTexel", 1.0 / shadow_size as f32);
+    lit.set_uniform_array("AoDir", &sky);
+    lit.set_uniform("AoGrid", vec2(AO_COLS as f32, ao_rows as f32));
+    lit.set_texture("ShadowMap", shadow_rt.texture.clone());
+    lit.set_texture("AoMap", ao_rt.texture.clone());
+
+    // One pair of pose targets big enough for every model; each renders into its corner.
+    let px = UNIT * BAKE;
+    let views: Vec<_> = models.iter().map(|m| fit(&m.geo, VIEW, 1.5)).collect();
+    let size = |e: Vec3| ((e.x * px).ceil() as usize, (e.y * px).ceil() as usize);
+    let (mw, mh) = views.iter().fold((0, 0), |(a, b), &(_, e)| (a.max(size(e).0), b.max(size(e).1)));
+    let rt = target(mw * SUPERSAMPLE, mh * SUPERSAMPLE);
+    let parts_rt = target(mw * SUPERSAMPLE, mh * SUPERSAMPLE);
+
+    let baked = models.iter().zip(views).map(|(model, (matrix, extent))| {
+        let meshes = model.geo.meshes();
+        push_camera_state();
+        // Pass 1: depth seen from the sun, and from every sky direction (for occlusion).
+        let (sun_matrix, _) = fit(&model.geo, SUN, 1.0);
+        render(&shadow_rt, (shadow_size, shadow_size), sun_matrix, WHITE, &depth, &meshes);
+        let ao_views: Vec<Mat4> = sky.iter().map(|&d| fit(&model.geo, d, 1.0).0).collect();
+        depth_atlas(&ao_rt, &scratch, &meshes, &ao_views, &depth);
+        lit.set_uniform("SunMatrix", sun_matrix);
+        // As columns: on the web miniquad uploads only the first matrix of a mat4 array.
+        let columns: Vec<Vec4> = ao_views.iter().flat_map(|m| [m.x_axis, m.y_axis, m.z_axis, m.w_axis]).collect();
+        lit.set_uniform_array("AoColumns", &columns);
+        lit.set_uniform("Lamp", model.lamp.map_or(Vec4::ZERO, |(p, k)| p.extend(k)));
+        pop_camera_state();
+
+        // Where the node and the emitters land, in pixels of the final image.
+        let (w, h) = size(extent);
+        let (sw, sh) = (w * SUPERSAMPLE, h * SUPERSAMPLE);
+        let pixel = |p: Vec3| {
+            let q = matrix.project_point3(p);
+            ((q.x + 1.0) * 0.5 * w as f32, (1.0 - q.y) * 0.5 * h as f32)
+        };
+        let anchor = pixel(Vec3::ZERO);
+        let emitters: Vec<_> = model.emitters.iter().map(|&(k, p)| (k, pixel(p))).collect();
+        // Pass 2 and 3 for one pose of the model: lit by sun and sky in the shared view, then
+        // which part every pixel shows, and how deep, for the ink lines. A turning part keeps the
+        // shadow and occlusion of the first pose (a spinning blade hardly changes either).
+        let shoot = |meshes: &[Mesh]| {
+            push_camera_state();
+            render(&rt, (sw, sh), matrix, BLANK, &lit, meshes);
+            render(&parts_rt, (sw, sh), matrix, BLANK, &parts, meshes);
+            pop_camera_state();
+            let mut image = read(&rt, sw, sh);
+            ink(&mut image, &read(&parts_rt, sw, sh), sw, sh, extent.z);
+            let mut rgba = downsample(&image, sw, sh, SUPERSAMPLE);
+            sharpen(&mut rgba, w, h, 0.45);
+            outline(&mut rgba, w, h);
+            crate::art::Sprite::from_baked(w, h, &rgba, anchor, BAKE).with_emitters((w as f32, h as f32), emitters.clone())
+        };
+        let sprite = shoot(&meshes);
+        let (frames, cycle) = match &model.spin {
+            Some(spin) => {
+                let frames = (0..SPIN_FRAMES)
+                    .map(|f| shoot(&model.geo.turned(spin, spin.cycle * f as f32 / SPIN_FRAMES as f32).meshes()))
+                    .collect();
+                (frames, spin.cycle)
+            }
+            None => (Vec::new(), 1.0),
+        };
+        Baked { sprite, frames, cycle, shadow: bake_shadow(&rt, &depth, &model.geo, &meshes) }
+    });
+    baked.collect()
+}
+
+/// The ground shadow of `geo` as a white mask on clear, rendered through the corner of `rt`
+/// ([`BAKE`] pixels per world pixel), and where it lies in world pixels from the node.
+fn bake_shadow(rt: &RenderTarget, material: &Material, geo: &Geo, meshes: &[Mesh]) -> (Texture2D, Rect) {
+    let m = shadow_matrix();
+    let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
+    for v in &geo.vertices {
+        let p = m.transform_point3(v.position).truncate();
+        lo = lo.min(p);
+        hi = hi.max(p);
+    }
+    let (lo, hi) = (lo - 1.0, hi + 1.0);
+    let (w, h) = (((hi.x - lo.x) * BAKE).ceil() as usize, ((hi.y - lo.y) * BAKE).ceil() as usize);
+    // The top of the shadow at -1, so the first row read back is its top row.
+    let flat = Mat4::orthographic_rh_gl(lo.x, hi.x, lo.y, hi.y, -1.0, 1.0) * m;
+    push_camera_state();
+    render(rt, (w, h), flat, BLANK, material, meshes);
+    pop_camera_state();
+    let mask: Vec<u8> = read(rt, w, h).chunks(4).flat_map(|p| [255, 255, 255, p[3]]).collect();
+    let tex = crate::art::mip_texture(w as u32, h as u32, &mask, false);
+    (tex, Rect::new(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y))
+}
+
+/// The warm dark brown of the paintings' line work.
+const INK: [f32; 3] = [52.0, 30.0, 20.0];
+
+/// Draws ink lines into the (bottom-up, supersampled) render where one part meets another, from
+/// the part ids and depths of `ids` (`depth_range` units deep): a firm line on the far side of
+/// an edge where a part stands in front of another (the eave over the wall, a barrel against
+/// it), and a light one where parts touch (stone against stone, tile against tile).
+fn ink(image: &mut [u8], ids: &[u8], w: usize, h: usize, depth_range: f32) {
+    let at = |x: usize, y: usize| {
+        let i = (y * w + x) * 4;
+        (ids[i], (ids[i + 1] as f32 + ids[i + 2] as f32 / 255.0) / 255.0 * depth_range, ids[i + 3])
+    };
+    // Gaps under this many units count as touching.
+    const TOUCH: f32 = 0.35;
+    let mut weight = vec![0f32; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            let (id, d, a) = at(x, y);
+            if a == 0 {
+                continue;
+            }
+            let mut k: f32 = 0.0;
+            for dy in -2i32..=2 {
+                for dx in -2i32..=2 {
+                    let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+                    if nx < 0 || ny < 0 || nx >= w as i32 || ny >= h as i32 || (dx == 0 && dy == 0) {
+                        continue;
+                    }
+                    let (nid, nd, na) = at(nx as usize, ny as usize);
+                    if na == 0 || nid == id {
+                        continue;
+                    }
+                    let near = dx.abs().max(dy.abs()) == 1;
+                    if nd < d - TOUCH {
+                        // A part in front of this one: the line runs on this, the far, side.
+                        k = k.max(if near { 0.78 } else { 0.5 });
+                    } else if near && (d - nd).abs() <= TOUCH {
+                        k = k.max(0.42);
+                    }
+                }
+            }
+            weight[y * w + x] = k;
+        }
+    }
+    for (i, &k) in weight.iter().enumerate() {
+        if k == 0.0 {
+            continue;
+        }
+        let p = i * 4;
+        let a = image[p + 3] as f32 / 255.0;
+        for c in 0..3 {
+            image[p + c] = (image[p + c] as f32 * (1.0 - k) + INK[c] * a * k) as u8;
+        }
+    }
+}
+
+/// Averages `k`×`k` blocks of a bottom-up, premultiplied render into a top-down image with straight
+/// alpha (the target was cleared to transparent black, so edges come out premultiplied).
+fn downsample(src: &[u8], sw: usize, sh: usize, k: usize) -> Vec<u8> {
+    let (w, h) = (sw / k, sh / k);
+    let mut out = vec![0u8; w * h * 4];
+    for y in 0..h {
+        for x in 0..w {
+            let mut acc = [0u32; 4];
+            for dy in 0..k {
+                for dx in 0..k {
+                    // Flip: row 0 of the read-back is the bottom of the image.
+                    let sy = sh - 1 - (y * k + dy);
+                    let i = (sy * sw + x * k + dx) * 4;
+                    for c in 0..4 {
+                        acc[c] += src[i + c] as u32;
+                    }
+                }
+            }
+            let n = (k * k) as u32;
+            let a = acc[3] / n;
+            let o = (y * w + x) * 4;
+            for c in 0..3 {
+                out[o + c] = if a == 0 { 0 } else { (acc[c] * 255 / acc[3].max(1)).min(255) as u8 };
+            }
+            out[o + 3] = a as u8;
+        }
+    }
+    out
+}
+
+/// An unsharp mask over the opaque pixels, so the averaged-down render keeps crisp painted edges.
+fn sharpen(rgba: &mut [u8], w: usize, h: usize, amount: f32) {
+    let src = rgba.to_vec();
+    for y in 1..h.saturating_sub(1) {
+        for x in 1..w.saturating_sub(1) {
+            let i = (y * w + x) * 4;
+            if src[i + 3] < 250 {
+                continue;
+            }
+            for c in 0..3 {
+                let mut sum = 0.0;
+                let mut n = 0.0;
+                for (dx, dy) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1)] {
+                    let j = (((y as i32 + dy) as usize) * w + (x as i32 + dx) as usize) * 4;
+                    if src[j + 3] >= 250 {
+                        sum += src[j + c] as f32;
+                        n += 1.0;
+                    }
+                }
+                if n == 0.0 {
+                    continue;
+                }
+                let v = src[i + c] as f32;
+                rgba[i + c] = (v + amount * (v - sum / n)).clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+}
+
+/// Darkens the outermost pixel ring of the silhouette into a warm brown contour, like the ink
+/// line round the painted buildings.
+fn outline(rgba: &mut [u8], w: usize, h: usize) {
+    let alpha = |x: isize, y: isize| -> u8 {
+        if x < 0 || y < 0 || x >= w as isize || y >= h as isize { 0 } else { rgba[(y as usize * w + x as usize) * 4 + 3] }
+    };
+    let mut edge = Vec::new();
+    for y in 0..h as isize {
+        for x in 0..w as isize {
+            if alpha(x, y) < 40 {
+                continue;
+            }
+            let open = [(-1, 0), (1, 0), (0, -1), (0, 1)].iter().filter(|(dx, dy)| alpha(x + dx, y + dy) < 110).count();
+            if open > 0 {
+                edge.push((y as usize * w + x as usize) * 4);
+            }
+        }
+    }
+    for i in edge {
+        for c in 0..3 {
+            rgba[i + c] = (rgba[i + c] as f32 * 0.3 + INK[c] * 0.7) as u8;
+        }
+    }
+}
+
+/// A small deterministic random source, so models come out the same on every machine.
+pub struct Rng(u64);
+
+impl Rng {
+    pub fn new(seed: u64) -> Rng {
+        Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
+    }
+    /// Uniform in 0..1.
+    pub fn f(&mut self) -> f32 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 40) as f32 / (1u64 << 24) as f32
+    }
+    /// Uniform in lo..hi.
+    pub fn range(&mut self, lo: f32, hi: f32) -> f32 {
+        lo + (hi - lo) * self.f()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The size rules every live model keeps (docs/live3d-style.md, "Footprint and height").
+    #[test]
+    fn every_model_keeps_to_its_footprint() {
+        for (kind, m) in models() {
+            let half = footprint_half(kind.size());
+            assert!(!m.geo.vertices.is_empty(), "{kind:?} is empty");
+            let (lo, hi) = m.geo.bounds();
+            assert!(lo.z > -0.05, "{kind:?} reaches below ground: {lo}");
+            assert!(hi.z < half * 2.1, "{kind:?} is too tall: {} > {}", hi.z, half * 2.1);
+            for v in &m.geo.vertices {
+                let p = v.position;
+                // Walls, props and everything people walk round stay on the footprint; only
+                // eaves and gables may reach a little past it.
+                let reach = if p.z < kit::DOOR_H { 0.3 } else { 0.9 };
+                assert!(p.x.abs() < half + reach && p.y.abs() < half + reach, "{kind:?}: {p} is off its footprint (±{half})");
+            }
+            // The fronts face the viewer: something must stand near the front corner.
+            assert!(hi.x > half * 0.5 && hi.y > half * 0.5, "{kind:?} leaves its front empty: {hi}");
+        }
+    }
+
+    #[test]
+    fn emitters_sit_on_the_model() {
+        for (kind, m) in models() {
+            let (lo, hi) = m.geo.bounds();
+            for (e, p) in &m.emitters {
+                assert!(p.cmpge(lo - 0.6).all() && p.cmple(hi + 0.6).all(), "{kind:?}: {e:?} at {p} is off the model");
+            }
+        }
+    }
+}
