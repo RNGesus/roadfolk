@@ -158,9 +158,9 @@ frames match exactly. The game picks the pose with `Baked::frame(angle)`.
    smoke and glow.
 2. Add it to `live3d::models()`. The illustrated style now draws it.
 3. `cargo test -p roadfolk live3d`.
-4. Review on the lineup sheet: `?lineup&art=illustrated&zoom=6` (native: `--lineup`) shows
-   each painting beside its live model, with the footprint and a carrier. Add
-   `&kinds=sawmill,toolmaker` to show only those (at `zoom=10` for close work). Then check it
+4. Review on the lineup sheet: `?lineup&art=illustrated` (native: `--lineup`) shows each
+   painting beside its live model, with the footprint and a carrier, at zoom 2. Up close, one
+   kind fits the window: `&kinds=sawmill&zoom=6`. Then check it
    in a settlement at zoom 2.8 (`?demo&art=illustrated&seed=7&warmup=12000&zoom=2.8`).
 
 The models so far, each with its painting in `assets/buildings/sprites/illustrated/`: bakery,

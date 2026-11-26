@@ -423,7 +423,8 @@ async fn play(args: Args) {
     let game = &mut app.game;
     game.palette_open = args.palette;
     game.stock_open = args.stock;
-    let frame_budget = args.max_fps.map(|fps| Duration::from_secs_f64(1.0 / f64::from(fps.get())));
+    // Native only: the browser paces frames itself, and `Instant` panics on the web.
+    let frame_budget = args.max_fps.filter(|_| !cfg!(target_arch = "wasm32")).map(|fps| Duration::from_secs_f64(1.0 / f64::from(fps.get())));
     let mut frame = 0;
     loop {
         let frame_start = frame_budget.map(|_| Instant::now());
