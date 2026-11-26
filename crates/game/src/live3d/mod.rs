@@ -245,7 +245,26 @@ pub struct Geo {
     part: u32,
     /// While above zero, [`Geo::next_part`] keeps the current part (see [`Geo::one_part`]).
     hold: u32,
+    /// The openings left in walls and the wall dressing laid round them, so a test can check
+    /// that no stone, quoin or beam reaches into a door, window or furnace mouth.
+    pub walls: Vec<WallMark>,
 }
+
+/// A rectangle on a wall's face (`o`, `u` as in [`kit::Frame`]): an opening, or a piece of the
+/// wall's dressing (`what` names it).
+#[derive(Clone, Copy, Debug)]
+pub struct WallMark {
+    pub o: Vec3,
+    pub u: Vec3,
+    pub us: (f32, f32),
+    pub zs: (f32, f32),
+    pub hole: bool,
+    pub what: &'static str,
+}
+
+/// Bake every part in its own flat colour instead of lit materials (`--debug-parts`,
+/// `?lineup&debug-parts`): pieces poking into openings, slivers and overlaps stand out.
+pub static DEBUG_PARTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 impl Geo {
     /// Starts a new part (every kit primitive starts one), unless inside [`Geo::one_part`].
@@ -257,6 +276,11 @@ impl Geo {
 
     /// Builds everything `f` adds as one part: no ink lines between its pieces (a plaster wall
     /// split round its openings, the steps of a gable triangle).
+    /// Logs a rectangle on wall `f` (see [`Geo::walls`]).
+    pub fn mark(&mut self, f: &kit::Frame, us: (f32, f32), zs: (f32, f32), hole: bool, what: &'static str) {
+        self.walls.push(WallMark { o: f.o, u: f.u, us, zs, hole, what });
+    }
+
     pub fn one_part(&mut self, f: impl FnOnce(&mut Geo)) {
         self.next_part();
         self.hold += 1;
@@ -391,7 +415,7 @@ impl Geo {
             let n = q * v.normal.truncate();
             v.normal = n.extend(v.normal.w);
         }
-        Geo { vertices, indices: self.indices.clone(), part: self.part, hold: 0 }
+        Geo { vertices, indices: self.indices.clone(), part: self.part, hold: 0, walls: self.walls.clone() }
     }
 }
 
@@ -610,6 +634,7 @@ impl Baker {
                 UniformDesc::new("AoDir", UniformType::Float3).array(AO_DIRS),
                 UniformDesc::new("AoGrid", UniformType::Float2),
                 UniformDesc::new("Lamp", UniformType::Float4),
+                UniformDesc::new("DebugParts", UniformType::Float1),
             ],
             vec!["ShadowMap".to_string(), "AoMap".to_string()],
         );
@@ -625,6 +650,7 @@ impl Baker {
         lit.set_uniform("AoGrid", vec2(AO_COLS as f32, ao_rows as f32));
         lit.set_texture("ShadowMap", shadow_rt.texture.clone());
         lit.set_texture("AoMap", ao_rt.texture.clone());
+        lit.set_uniform("DebugParts", if DEBUG_PARTS.load(std::sync::atomic::Ordering::Relaxed) { 1.0f32 } else { 0.0 });
 
         let room = models.into_iter().map(|m| image_size(fit(&m.geo, VIEW, 1.5).1)).fold((1, 1), |(a, b), (w, h)| (a.max(w), b.max(h)));
         let rt = target(room.0 * SUPERSAMPLE, room.1 * SUPERSAMPLE);
@@ -919,6 +945,25 @@ mod tests {
             }
         }
         assert!(faults.is_empty(), "{}", faults.join("\n"));
+    }
+
+    #[test]
+    fn nothing_of_a_wall_reaches_into_its_openings() {
+        let mut bad = Vec::new();
+        for (kind, m) in models() {
+            let marks = &m.geo.walls;
+            for h in marks.iter().filter(|w| w.hole) {
+                for d in marks.iter().filter(|w| !w.hole) {
+                    let same_wall = d.o.distance(h.o) < 0.01 && d.u.dot(h.u) > 0.999;
+                    let e = 0.03;
+                    let into = d.us.0 < h.us.1 - e && d.us.1 > h.us.0 + e && d.zs.0 < h.zs.1 - e && d.zs.1 > h.zs.0 + e;
+                    if same_wall && into {
+                        bad.push(format!("{kind:?}: {} {:?}x{:?} into the opening {:?}x{:?}", d.what, d.us, d.zs, h.us, h.zs));
+                    }
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
     }
 
     #[test]

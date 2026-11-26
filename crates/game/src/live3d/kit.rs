@@ -281,6 +281,9 @@ pub fn plaster(g: &mut Geo, rng: &mut Rng, f: &Frame, len: f32, z: (f32, f32), h
 /// A wall band of coursed stone blocks over a mortar core, with holes. Blocks stand a little
 /// proud of the core and vary in length and shade.
 pub fn masonry(g: &mut Geo, rng: &mut Rng, f: &Frame, len: f32, z: (f32, f32), holes: &[Hole], mat: Mat) {
+    for h in holes {
+        g.mark(f, h.u, h.z, true, "opening");
+    }
     g.one_part(|g| {
         for (u, zz) in solid(len, z.0, z.1, holes) {
             f.boxed(g, Mat::Mortar, 1.0, u, zz, (-WALL, -0.06), 0.0);
@@ -315,15 +318,25 @@ pub fn masonry(g: &mut Geo, rng: &mut Rng, f: &Frame, len: f32, z: (f32, f32), h
 
 /// Dressed corner stones up both ends of a wall face from `z.0` to `z.1`, alternately long and
 /// short so they interlock with the next wall's (whose start meets this wall's end).
-pub fn quoins(g: &mut Geo, rng: &mut Rng, f: &Frame, len: f32, z: (f32, f32), mat: Mat) {
+pub fn quoins(g: &mut Geo, rng: &mut Rng, f: &Frame, len: f32, z: (f32, f32), holes: &[Hole], mat: Mat) {
     let courses = ((z.1 - z.0) / (COURSE * 1.15)).round().max(1.0) as usize;
     let ch = (z.1 - z.0) / courses as f32;
     for c in 0..courses {
         let (c0, c1) = (z.0 + c as f32 * ch + 0.04, z.0 + (c + 1) as f32 * ch - 0.04);
         let long = c % 2 == 0;
         let (a, b) = (if long { 1.7 } else { 1.0 }, if long { 1.0 } else { 1.7 });
-        f.boxed(g, mat, jitter(rng, 0.06), (-0.16, a), (c0, c1), (-0.2, 0.16), BEVEL);
-        f.boxed(g, mat, jitter(rng, 0.06), (len - b, len + 0.12), (c0, c1), (-0.2, 0.14), BEVEL);
+        // A stone stops short of an opening beside the corner, or is left out if none fits.
+        let beside = holes.iter().filter(|h| h.z.0 < c1 && h.z.1 > c0);
+        let a = beside.clone().filter(|h| h.u.0 < a + 0.04).fold(a, |a, h| a.min(h.u.0 - 0.04));
+        let b0 = beside.filter(|h| h.u.1 > len - b - 0.04).fold(len - b, |b0, h| b0.max(h.u.1 + 0.04));
+        if a > 0.2 {
+            f.boxed(g, mat, jitter(rng, 0.06), (-0.16, a), (c0, c1), (-0.2, 0.16), BEVEL);
+            g.mark(f, (-0.16, a), (c0, c1), false, "quoin");
+        }
+        if len - b0 > 0.2 {
+            f.boxed(g, mat, jitter(rng, 0.06), (b0, len + 0.12), (c0, c1), (-0.2, 0.14), BEVEL);
+            g.mark(f, (b0, len + 0.12), (c0, c1), false, "quoin");
+        }
     }
 }
 
@@ -333,8 +346,20 @@ pub fn quoins(g: &mut Geo, rng: &mut Rng, f: &Frame, len: f32, z: (f32, f32), ma
 pub fn half_timber(g: &mut Geo, rng: &mut Rng, f: &Frame, len: f32, z: (f32, f32), holes: &[Hole]) {
     let d = (-0.1, 0.16);
     let (lo, hi) = (z.0 + 0.36, z.1 - 0.4);
-    f.boxed(g, Mat::Oak, jitter(rng, 0.04), (0.0, len), (z.0, lo), d, BEVEL);
-    f.boxed(g, Mat::Oak, jitter(rng, 0.04), (0.0, len), (hi, z.1), d, BEVEL);
+    // The sill beam and the wall plate run the wall's length, broken where an opening rises
+    // through them.
+    for (b0, b1, what) in [(z.0, lo, "sill beam"), (hi, z.1, "wall plate")] {
+        let mut cuts: Vec<(f32, f32)> = holes.iter().filter(|h| h.z.0 < b1 && h.z.1 > b0).map(|h| h.u).collect();
+        cuts.sort_by(|p, q| p.0.total_cmp(&q.0));
+        let mut u = 0.0;
+        for (c0, c1) in cuts.into_iter().chain([(len, len)]) {
+            if c0 - u > 0.3 {
+                f.boxed(g, Mat::Oak, jitter(rng, 0.04), (u, c0), (b0, b1), d, BEVEL);
+                g.mark(f, (u, c0), (b0, b1), false, what);
+            }
+            u = u.max(c1);
+        }
+    }
     let clear = |u: f32| holes.iter().all(|h| h.z.1 < lo || u + BEAM < h.u.0 - 0.45 || u > h.u.1 + 0.45);
     let mut posts = vec![0.0, len - BEAM];
     let n = (len / PANEL).round().max(1.0) as usize;
@@ -347,6 +372,10 @@ pub fn half_timber(g: &mut Geo, rng: &mut Rng, f: &Frame, len: f32, z: (f32, f32
     posts.sort_by(f32::total_cmp);
     for &u in &posts {
         f.boxed(g, Mat::Oak, jitter(rng, 0.05), (u, u + BEAM), (lo, hi), d, BEVEL);
+        g.mark(f, (u, u + BEAM), (lo, hi), false, "post");
+    }
+    for h in holes {
+        g.mark(f, h.u, h.z, true, "opening");
     }
     for (i, w) in posts.windows(2).enumerate() {
         let (a, b) = (w[0] + BEAM, w[1]);

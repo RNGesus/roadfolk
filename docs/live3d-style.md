@@ -106,6 +106,10 @@ little up (the grindstone's trestles start at 0.18).
 
 ## 5. Judgement: what a model shows
 
+Turning a painting into a model raises the same conflicts again and again (camera angle,
+enlarged props, things hidden by roofs or in the dark). The rules that held up, the strategies
+that failed and a checklist are in [painting-to-model.md](painting-to-model.md).
+
 - **Props show the building's real inputs and outputs, where the work would put them.** The
   bakery shows flour sacks by the window, a water barrel by the steps, loaves baking in the
   oven's glowing mouth, and a basket of finished loaves in front of the oven. Its door is
@@ -160,15 +164,15 @@ frames match exactly. The game picks the pose with `Baked::frame(angle)`.
   would jump back at the end of each loop.
 - Turn it the way the work goes. The sawmill's teeth come down onto the log's end, and the
   hooked tooth faces lead.
-- Record a cropped MP4 clip in the running game to judge it. A still can't show speed or
-  strobing.
-
-## 7. Adding a building
 - A model with no spin may still animate: `Model::poses` hold whole alternative geometries
   (same parts, other shapes) and become the frames, picked by `Baked::frame(angle)` with a
   cycle of 1. The smelter's fire flickers this way through `smelter::FIRE_FRAMES` (4),
   driven in real time from the sails loop in `main.rs`, always on (the furnace never goes
   out).
+- Record a cropped MP4 clip in the running game to judge it. A still can't show speed or
+  strobing.
+
+## 7. Adding a building
 
 1. Write `live3d/<name>.rs` with `pub fn model() -> Model` from kit parts. Use emitters for
    smoke and glow.
@@ -178,6 +182,7 @@ frames match exactly. The game picks the pose with `Baked::frame(angle)`.
    painting beside its live model, with the footprint and a carrier, at zoom 2. Up close, one
    kind fits the window: `&kinds=sawmill&zoom=6`. Then check it
    in a settlement at zoom 2.8 (`?demo&art=illustrated&seed=7&warmup=12000&zoom=2.8`).
+   Go through the checklist in [painting-to-model.md](painting-to-model.md#checking-a-model).
 
 The models so far, each with its painting in `assets/buildings/sprites/illustrated/`: bakery,
 forester (half-timbered cottage, porch, saplings in planters), woodcutter (mossy roof, log bay,

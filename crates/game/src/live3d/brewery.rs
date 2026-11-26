@@ -37,7 +37,7 @@ pub fn model() -> Model {
     for (f, len, holes) in [(&long, wide, vec![window, door]), (&gable, deep, vec![gwin]), (&back, wide, vec![]), (&rear, deep, vec![])] {
         kit::masonry(&mut g, &mut rng, f, len, (0.0, PLINTH * 0.6), &holes, Mat::Limestone);
         kit::plaster(&mut g, &mut rng, f, len, (PLINTH * 0.6, EAVE - 0.5), &holes);
-        kit::quoins(&mut g, &mut rng, f, len, (PLINTH * 0.6, EAVE - 0.55), Mat::Limestone);
+        kit::quoins(&mut g, &mut rng, f, len, (PLINTH * 0.6, EAVE - 0.55), &holes, Mat::Limestone);
         f.boxed(&mut g, Mat::Oak, kit::jitter(&mut rng, 0.04), (-0.05, len + 0.05), (EAVE - 0.55, EAVE), (-WALL, 0.14), kit::BEVEL);
     }
     kit::window(&mut g, &mut rng, &long, window.u.0, window.z.0, window.u.1 - window.u.0, window.z.1 - window.z.0);
@@ -101,7 +101,7 @@ fn kettle(g: &mut Geo, rng: &mut Rng) -> (Vec3, Vec3) {
     for (i, f) in faces.iter().enumerate() {
         let holes = if i == 0 { vec![hole] } else { vec![] };
         kit::masonry(g, rng, f, 2.0 * s, (0.0, h), &holes, Mat::Limestone);
-        kit::quoins(g, rng, f, 2.0 * s, (0.0, h), Mat::Limestone);
+        kit::quoins(g, rng, f, 2.0 * s, (0.0, h), &holes, Mat::Limestone);
     }
     // The fire hole: an arch of stone, a dark firebox and the fire in it.
     kit::arched_opening(g, rng, &faces[0], 1.2, 0.2, 2.2, 1.9, 1.6, Mat::Limestone);

@@ -33,7 +33,7 @@ pub fn model() -> Model {
     let window = Hole { u: (3.4, 5.6), z: (4.2, 6.1) };
     for (f, len, holes) in [(&front, wide, vec![bay]), (&side, deep, vec![window]), (&back, wide, vec![]), (&rear, deep, vec![])] {
         kit::masonry(&mut g, &mut rng, f, len, (0.0, STONE), &holes, Mat::Limestone);
-        kit::quoins(&mut g, &mut rng, f, len, (0.0, STONE), Mat::Limestone);
+        kit::quoins(&mut g, &mut rng, f, len, (0.0, STONE), &holes, Mat::Limestone);
         kit::plaster(&mut g, &mut rng, f, len, (STONE, EAVE - 0.5), &holes);
         kit::half_timber(&mut g, &mut rng, f, len, (STONE, EAVE - 0.5), &holes);
         f.boxed(&mut g, Mat::Oak, kit::jitter(&mut rng, 0.04), (-0.05, len + 0.05), (EAVE - 0.55, EAVE), (-WALL, 0.14), kit::BEVEL);

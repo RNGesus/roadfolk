@@ -32,7 +32,8 @@ pub fn model() -> Model {
     let rear = Frame::new(vec3(X0, Y0, 0.0), Vec3::X, -Vec3::Y);
 
     let window = Hole { u: (1.4, 3.2), z: (3.0, 4.8) };
-    let (door_u, door_z) = (4.8, 0.0);
+    // The door stops short of the corner post (the opening must leave it clear).
+    let (door_u, door_z) = (4.3, 0.0);
     let door = Hole { u: (door_u - 0.32, door_u + DOOR_W + 0.6), z: (0.0, DOOR_H + 0.42) };
     let footing = 1.4;
     for (f, len, holes) in [(&long, wide, vec![window, door]), (&gable, deep, vec![]), (&back, wide, vec![]), (&rear, deep, vec![])] {

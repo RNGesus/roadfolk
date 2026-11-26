@@ -44,7 +44,7 @@ fn build(frame: usize) -> Model {
     let gwin = Hole { u: (1.6, 3.2), z: (2.8, 4.6) };
     for (f, len, holes) in [(&long, wide, vec![]), (&gable, deep, vec![gwin]), (&back, wide, vec![]), (&rear, deep, vec![])] {
         kit::masonry(&mut g, &mut rng, f, len, (0.0, EAVE - 0.5), &holes, Mat::Limestone);
-        kit::quoins(&mut g, &mut rng, f, len, (0.0, EAVE - 0.55), Mat::Limestone);
+        kit::quoins(&mut g, &mut rng, f, len, (0.0, EAVE - 0.55), &holes, Mat::Limestone);
         f.boxed(&mut g, Mat::Oak, kit::jitter(&mut rng, 0.04), (-0.05, len + 0.05), (EAVE - 0.55, EAVE), (-WALL, 0.14), kit::BEVEL);
     }
     kit::casement(&mut g, &gable, gwin.u.0, gwin.z.0, gwin.u.1 - gwin.u.0, gwin.z.1 - gwin.z.0);
@@ -72,7 +72,7 @@ fn build(frame: usize) -> Model {
     for (i, (f, len)) in faces.iter().enumerate() {
         let holes = if i == 0 { vec![mouth] } else { vec![] };
         kit::masonry(&mut g, &mut rng, f, *len, (0.0, FH), &holes, Mat::Limestone);
-        kit::quoins(&mut g, &mut rng, f, *len, (0.0, FH), Mat::Limestone);
+        kit::quoins(&mut g, &mut rng, f, *len, (0.0, FH), &holes, Mat::Limestone);
     }
     // The top: a cornice, then two courses stepping in to the foot of the stack, as the painted
     // furnace's shoulders draw in to its chimney.

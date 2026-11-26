@@ -40,7 +40,7 @@ pub fn model() -> Model {
         // A stone plinth, cream plaster above, dressed stone up the corners.
         kit::masonry(&mut g, &mut rng, f, len, (0.0, PLINTH * 0.7), &holes, Mat::Limestone);
         kit::plaster(&mut g, &mut rng, f, len, (PLINTH * 0.7, EAVE - 0.5), &holes);
-        kit::quoins(&mut g, &mut rng, f, len, (PLINTH * 0.7, EAVE - 0.55), Mat::Limestone);
+        kit::quoins(&mut g, &mut rng, f, len, (PLINTH * 0.7, EAVE - 0.55), &holes, Mat::Limestone);
         // Oak wall plate under the eaves.
         f.boxed(&mut g, Mat::Oak, kit::jitter(&mut rng, 0.04), (-0.05, len + 0.05), (EAVE - 0.55, EAVE), (-WALL, 0.14), kit::BEVEL);
     }

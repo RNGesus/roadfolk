@@ -36,7 +36,7 @@ pub fn model() -> Model {
     let small = Hole { u: (6.8, 8.0), z: (3.4, 5.0) };
     for (f, len, holes) in [(&front, wide, vec![door]), (&side, deep, vec![tall, small]), (&back, wide, vec![]), (&rear, deep, vec![])] {
         kit::masonry(&mut g, &mut rng, f, len, (0.0, EAVE - 0.5), &holes, Mat::Limestone);
-        kit::quoins(&mut g, &mut rng, f, len, (0.0, EAVE - 0.55), Mat::Limestone);
+        kit::quoins(&mut g, &mut rng, f, len, (0.0, EAVE - 0.55), &holes, Mat::Limestone);
         // A dressed cornice instead of an oak plate.
         f.boxed(&mut g, Mat::Limestone, 1.05, (-0.15, len + 0.15), (EAVE - 0.55, EAVE), (-WALL, 0.3), kit::BEVEL);
     }

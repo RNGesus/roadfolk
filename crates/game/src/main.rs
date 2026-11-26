@@ -249,6 +249,7 @@ fn parse_args() -> Args {
             "--zoom" => args.zoom = it.next().and_then(|v| v.parse().ok()),
             "--palette" => args.palette = true,
             "--lineup" => args.lineup = true,
+            "--debug-parts" => live3d::DEBUG_PARTS.store(true, std::sync::atomic::Ordering::Relaxed),
             "--stock" => args.stock = true,
             "--headless" => args.headless = true,
             "--minutes" => args.minutes = it.next().and_then(|v| v.parse().ok()).unwrap_or(20),
@@ -587,9 +588,9 @@ impl Game {
             let (full, dt, ease) = match b.kind {
                 BuildingKind::Mill => (-1.4, dt, 0.8), // Clockwise as seen from the sail side.
                 BuildingKind::Sawmill => (3.6, real_dt, 1.2),
-                _ => continue,
                 // The smelter's fire flickers through its poses, about seven a second.
                 BuildingKind::IronSmelter => (1.8, real_dt, 4.0),
+                _ => continue,
             };
             // The furnace is never let go out; the rest turn only while they work.
             let target = if b.work_timer > 0 || b.kind == BuildingKind::IronSmelter { full } else { 0.0 };
