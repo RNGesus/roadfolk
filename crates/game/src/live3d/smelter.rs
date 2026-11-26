@@ -1,5 +1,5 @@
 //! The iron smelter: a squat stone furnace drawing in over stepped shoulders to a tall stack, its
-//! arched mouth raised on steps to the front and roaring with fire, a tiled stone hall behind it, and an open coal shed on posts to the left, as in
+//! arched mouth raised on steps to the front and roaring with fire, a tiled stone hall behind it, and a coal shed leaning against the hall to the left, as in
 //! the painting it replaces.
 //!
 //! What it shows follows what it does (smelts iron ore with coal): coal heaped in the shed, ore
@@ -13,7 +13,7 @@ use vox::shape::Emit;
 // The hall, in model units around the node: the ridge runs along y.
 const X0: f32 = -7.2;
 const X1: f32 = -1.6;
-const Y0: f32 = -3.0;
+const Y0: f32 = -7.0;
 const Y1: f32 = 7.0;
 const EAVE: f32 = 6.6;
 // The furnace in front of the hall.
@@ -23,7 +23,17 @@ const FY0: f32 = -0.6;
 const FY1: f32 = 5.0;
 const FH: f32 = 6.6;
 
+/// How many poses the fire licks through, shown in turn as the furnace burns.
+pub const FIRE_FRAMES: usize = 4;
+
+/// The smelter, its fire licking through [`FIRE_FRAMES`] poses.
 pub fn model() -> Model {
+    let mut m = build(0);
+    m.poses = (0..FIRE_FRAMES).map(|f| build(f).geo).collect();
+    m
+}
+
+fn build(frame: usize) -> Model {
     let mut g = Geo::default();
     let mut rng = Rng::new(0x5E17);
     let (deep, wide) = (X1 - X0, Y1 - Y0);
@@ -85,22 +95,13 @@ pub fn model() -> Model {
     // back of the firebox glowing.
     let mouth_f = &faces[0].0;
     kit::arched_opening(&mut g, &mut rng, mouth_f, mu, mz, mw, mh, 2.2, Mat::Limestone);
-    mouth_f.boxed(&mut g, Mat::Coal, 0.45, (mu, mu + mw), (mz, mz + mh), (-2.15, -2.05), 0.0);
-    mouth_f.boxed(&mut g, Mat::Ember, 0.6, (mu + 0.5, mu + mw - 0.5), (mz, mz + 1.4), (-2.05, -1.95), 0.0);
+    // The firebox is lined with firebrick that the fire lights from inside (the lamp), a glowing
+    // seam of embers along the back.
+    mouth_f.boxed(&mut g, Mat::Ore, 0.8, (mu, mu + mw), (mz, mz + mh), (-2.15, -2.05), 0.0);
+    mouth_f.boxed(&mut g, Mat::Ember, 0.6, (mu + 0.5, mu + mw - 0.5), (mz, mz + 1.0), (-2.05, -1.95), 0.0);
     kit::steps(&mut g, &mut rng, mouth_f, mu - 0.7, mu + mw + 0.7, 3, mz / 3.0, 0.7);
-    let fire = mouth_f.at(mu + mw * 0.5, mz + 0.1, -0.8);
-    kit::lathe(&mut g, Mat::HotBread, 1.0, fire, Vec3::Z, &[(1.5, 0.0), (1.3, 0.3), (0.8, 0.55), (0.0, 0.65)], 12);
-    // Tongues of flame licking up out of the embers.
-    for (k, (du, h)) in [(-0.75f32, 2.0f32), (0.0, 3.0), (0.7, 2.4)].into_iter().enumerate() {
-        let p = fire + mouth_f.u * du + mouth_f.n * (0.2 * (k % 2) as f32);
-        kit::lathe(&mut g, Mat::HotBread, 1.15, p, Vec3::Z, &[(0.72, 0.0), (0.56, h * 0.4), (0.0, h)], 8);
-        kit::lathe(&mut g, Mat::Ember, 0.95, p + mouth_f.n * 0.4, Vec3::Z, &[(0.44, 0.0), (0.33, h * 0.3), (0.0, h * 0.7)], 6);
-    }
-    for k in 0..6 {
-        let a = k as f32 * 1.1;
-        let p = fire + vec3(a.cos() * 0.8, a.sin() * 1.0, 0.1 + 0.1 * (k % 2) as f32);
-        kit::stone(&mut g, &mut rng, Mat::Ember, p, Vec3::splat(0.45), a);
-    }
+    let fire_at = mouth_f.at(mu + mw * 0.5, mz, -1.45);
+    fire(&mut g, &mut rng, mouth_f, fire_at, frame);
     // Pokers and tongs leant by the mouth.
     for (u, lean) in [(mu + mw + 0.9, 0.5f32), (mu + mw + 1.4, 0.8)] {
         let foot = mouth_f.at(u, 0.05, 1.1);
@@ -114,11 +115,11 @@ pub fn model() -> Model {
     kit::chimney(&mut g, &mut rng, c, FH + 1.9, 11.2, 3.0, Mat::Limestone);
     let top = kit::chimney(&mut g, &mut rng, c, 11.5, 15.4, 2.3, Mat::Limestone);
 
-    // The coal shed: three plank walls under a tiled roof on posts, coal heaped inside.
-    let (sx0, sx1, sy0, sy1) = (0.4, 7.2, -7.3, -2.6);
+    // The coal shed, built against the hall's long wall beside the furnace: two plank side
+    // walls under a tiled lean-to hung from the wall, its front on posts, coal heaped inside.
+    let (sx0, sx1, sy0, sy1) = (X1, 5.0, Y0, -1.2);
     let bin_h = 1.4;
     for (o, a, b) in [
-        (vec3(sx0, sy0, 0.0), Vec3::Y * (sy1 - sy0), Vec3::X * 0.3),
         (vec3(sx0, sy0, 0.0), Vec3::X * (sx1 - sx0 - 0.8), Vec3::Y * 0.3),
         (vec3(sx0, sy1 - 0.3, 0.0), Vec3::X * (sx1 - sx0 - 0.8), Vec3::Y * 0.3),
     ] {
@@ -129,15 +130,15 @@ pub fn model() -> Model {
             kit::cuboid(&mut g, Mat::Plank, shade, o + along * i as f32 + along.normalize() * 0.03, along - along.normalize() * 0.06, b, Vec3::Z * bin_h, 0.05);
         }
     }
-    let (rz, pitch, reach) = (5.6, 0.32, sx1 - sx0);
+    // The roof stands high enough over the open front that the heap shows under it.
+    let (rz, pitch, reach) = (EAVE - 0.6, 0.2, sx1 - sx0);
     let eave = kit::lean_to(&mut g, &mut rng, Mat::Tile, vec3(sx0, (sy0 + sy1) * 0.5, rz), Vec3::Y, (sy1 - sy0) * 0.5 + 0.3, Vec3::X, pitch, reach);
-    for (x, h) in [(sx0 + 0.4, rz - 0.8), (sx1 - 0.6, eave - 0.3)] {
-        for y in [sy0 + 0.4, sy1 - 0.4] {
-            kit::block(&mut g, Mat::Oak, kit::jitter(&mut rng, 0.05), vec3(x - 0.3, y - 0.3, 0.0), vec3(x + 0.3, y + 0.3, h), kit::BEVEL);
-        }
+    let x = sx1 - 0.6;
+    for y in [sy0 + 0.4, sy1 - 0.4] {
+        kit::block(&mut g, Mat::Oak, kit::jitter(&mut rng, 0.05), vec3(x - 0.3, y - 0.3, 0.0), vec3(x + 0.3, y + 0.3, eave - 0.3), kit::BEVEL);
     }
     kit::block(&mut g, Mat::Oak, 0.95, vec3(sx1 - 1.0, sy0, eave - 0.8), vec3(sx1 - 0.2, sy1, eave - 0.25), kit::BEVEL);
-    let heap = vec3((sx0 + sx1) * 0.5 - 0.6, (sy0 + sy1) * 0.5, 0.0);
+    let heap = vec3((sx0 + sx1) * 0.5 + 0.3, (sy0 + sy1) * 0.5, 0.0);
     kit::lathe(&mut g, Mat::Coal, 1.0, heap, Vec3::Z, &[(2.5, 0.0), (2.2, 1.0), (1.4, 2.2), (0.4, 3.0), (0.0, 3.1)], 14);
     for k in 0..9 {
         let a = k as f32 * 2.4;
@@ -145,11 +146,16 @@ pub fn model() -> Model {
         let p = heap + vec3(a.cos() * r, a.sin() * r, (2.85 - r * 1.05).max(0.1));
         kit::stone(&mut g, &mut rng, Mat::Coal, p, Vec3::splat(0.55), a);
     }
+    // A few lumps spilled out of the open front.
+    for k in 0..5 {
+        let p = vec3(sx1 - 0.3 + (k % 2) as f32 * 0.5, sy0 + 1.2 + k as f32 * 0.7, 0.2);
+        kit::stone(&mut g, &mut rng, Mat::Coal, p, Vec3::splat(0.5), k as f32 * 1.3);
+    }
 
-    // Ore piled by the mouth, iron bars stacked beside barrels at the right.
+    // Ore piled by the shed, iron bars stacked beside barrels at the right.
     for k in 0..7 {
         let a = k as f32 * 2.2;
-        let p = vec3(5.4 + a.cos() * 0.8, -0.8 + a.sin() * 0.9, if k == 6 { 0.5 } else { 0.0 });
+        let p = vec3(6.3 + a.cos() * 0.75, -1.9 + a.sin() * 0.85, if k == 6 { 0.5 } else { 0.0 });
         kit::stone(&mut g, &mut rng, Mat::Ore, p, vec3(0.75, 0.65, 0.55), a);
     }
     for row in 0..3 {
@@ -164,8 +170,40 @@ pub fn model() -> Model {
 
     Model {
         geo: g,
-        emitters: vec![(Emit::Soot, top), (Emit::Sparks, top), (Emit::Glow, top - Vec3::Z * 0.2), (Emit::Glow, fire + Vec3::Z * 0.6)],
-        lamp: Some((fire + vec3(1.6, 0.0, 1.4), 1.2)),
+        emitters: vec![(Emit::Soot, top), (Emit::Sparks, top), (Emit::Glow, top - Vec3::Z * 0.2), (Emit::Glow, fire_at + Vec3::Z * 0.6)],
+        lamp: Some((mouth_f.at(mu + mw * 0.5, mz + 1.4, -1.3), 1.3)),
         ..Default::default()
     }
+}
+
+/// The fire on the hearth at `hearth`, in the mouth `f` looks out of: a bed of coal glowing
+/// through, and tongues of flame, each red-orange outside, orange within and yellow-white at
+/// its heart, leaning a little towards the mouth. `frame` (0..[`FIRE_FRAMES`]) sets how they lick.
+fn fire(g: &mut Geo, rng: &mut Rng, f: &Frame, hearth: Vec3, frame: usize) {
+    kit::lathe(g, Mat::Ember, 0.7, hearth, Vec3::Z, &[(1.35, 0.0), (1.2, 0.2), (0.7, 0.38), (0.0, 0.45)], 14);
+    for k in 0..12 {
+        let a = k as f32 * 2.4;
+        let r = 0.4 + 1.2 * ((k % 4) as f32 / 3.0);
+        let p = hearth + f.u * (a.cos() * r) + f.n * (a.sin() * r * 0.6) + Vec3::Z * (0.4 - r * 0.2);
+        let mat = if k % 4 == 0 { Mat::Coal } else { Mat::Ember };
+        kit::stone(g, rng, mat, p, Vec3::splat(0.42), a);
+    }
+    g.one_part(|g| {
+        // A white-hot heart low in the fire, the brightest thing on the map.
+        let heart = [(1.15, 0.0), (1.25, 0.35), (0.9, 0.85), (0.0, 1.2)];
+        kit::lathe(g, Mat::Blaze, 1.0, hearth + f.n * 0.3 + Vec3::Z * 0.25, Vec3::Z, &heart, 12);
+        for (i, (du, h)) in [(-1.3f32, 1.9f32), (-0.65, 2.8), (0.0, 3.5), (0.65, 2.7), (1.3, 2.0)].into_iter().enumerate() {
+            // Each tongue rises and falls and sways a little from frame to frame.
+            let w = ((i * 7 + frame * 3) % 5) as f32 / 4.0;
+            let h = h * (0.82 + 0.36 * w);
+            let sway = (((i + frame) % 3) as f32 - 1.0) * 0.16;
+            let axis = (Vec3::Z + f.u * sway + f.n * 0.1).normalize();
+            let base = hearth + f.u * du + Vec3::Z * 0.3;
+            for (mat, shade, k, out) in [(Mat::Flame, 1.0, 1.0, 0.0), (Mat::Ember, 0.85, 0.74, 0.24), (Mat::Blaze, 1.0, 0.5, 0.42)] {
+                let (r, h) = (0.72 * k, h * (0.55 + 0.45 * k));
+                let profile = [(r * 0.85, 0.0), (r, h * 0.25), (r * 0.8, h * 0.5), (r * 0.42, h * 0.76), (0.0, h)];
+                kit::lathe(g, mat, shade, base + f.n * out, axis, &profile, 10);
+            }
+        }
+    });
 }

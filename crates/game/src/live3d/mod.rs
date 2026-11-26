@@ -98,6 +98,11 @@ pub enum Mat {
     HotBread,
     /// Glowing embers (lit on its own, ignores the sun).
     Ember,
+    /// The red-orange outside of a flame, round its orange body (`Ember`) and its yellow heart
+    /// (`Blaze`); lit on its own, iron_smelter.png.
+    Flame,
+    /// The white-hot yellow heart of a fire (lit on its own).
+    Blaze,
     /// A dark opening: window glass, a doorway, an oven's mouth.
     Void,
     /// Log ends and fresh-cut wood.
@@ -184,6 +189,8 @@ impl Mat {
             Wicker => [204, 146, 64],
             Bread => [186, 124, 74],
             Ember => [255, 150, 40],
+            Flame => [224, 78, 22],
+            Blaze => [255, 212, 64],
             HotBread => [212, 118, 48],
             Void => [40, 26, 20],
             Endgrain => [226, 170, 104],
@@ -219,7 +226,7 @@ impl Mat {
             Plaster => Grain::Plaster,
             Oak | Plank | DarkWood | Bark | Wicker => Grain::Wood,
             Sack | Hay | Red => Grain::Cloth,
-            Ember | HotBread | Lamp => Grain::Glow,
+            Ember | Flame | Blaze | HotBread | Lamp => Grain::Glow,
             Endgrain => Grain::Rings,
             Gold | Copper => Grain::Metal,
             Iron | Steel | Bread | Void | Water | Leaf | Pine | Pig | Donkey | DonkeyPale | Meat | Bone | Fish => Grain::Plain,

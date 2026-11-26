@@ -3,7 +3,7 @@
 //! side, as in the painting it replaces.
 //!
 //! What it shows follows what it does (strikes coins from gold and coal): a screw press out
-//! under the portico, a table with scales and stacks of gold coins, a crate of coal, a sign
+//! before the portico, a table with scales and stacks of gold coins, a crate of coal, a sign
 //! with a gold coin, and the furnace's smoke over the roof.
 use super::kit::{self, Frame, Gable, Hole, DOOR_H, DOOR_W, WALL};
 use super::{Geo, Mat, Model, Rng};
@@ -11,14 +11,14 @@ use macroquad::prelude::*;
 use vox::shape::Emit;
 
 // The house, in model units around the node: the ridge runs along x, the gable faces +x.
-const X0: f32 = -7.2;
-const X1: f32 = 0.8;
-const Y0: f32 = -6.6;
-const Y1: f32 = 1.8;
-const EAVE: f32 = 7.4;
+const X0: f32 = -7.5;
+const X1: f32 = 2.0;
+const Y0: f32 = -6.8;
+const Y1: f32 = 3.4;
+const EAVE: f32 = 8.4;
 /// The portico: how far it stands out from the gable, and its entablature height.
-const PORCH: f32 = 3.6;
-const ENTAB: f32 = 5.8;
+const PORCH: f32 = 3.8;
+const ENTAB: f32 = 6.8;
 
 pub fn model() -> Model {
     let mut g = Geo::default();
@@ -31,9 +31,9 @@ pub fn model() -> Model {
 
     let door_u = (wide - DOOR_W) * 0.5;
     let door = kit::arched_hole(door_u, 0.6, DOOR_W, DOOR_H);
-    let (win_u, win_z, win_w, win_h) = (2.6, 2.0, 2.6, 4.2);
+    let (win_u, win_z, win_w, win_h) = (2.8, 1.8, 3.0, 4.6);
     let tall = kit::arched_hole(win_u, win_z, win_w, win_h);
-    let small = Hole { u: (5.6, 6.8), z: (3.4, 5.0) };
+    let small = Hole { u: (6.8, 8.0), z: (3.4, 5.0) };
     for (f, len, holes) in [(&front, wide, vec![door]), (&side, deep, vec![tall, small]), (&back, wide, vec![]), (&rear, deep, vec![])] {
         kit::masonry(&mut g, &mut rng, f, len, (0.0, EAVE - 0.5), &holes, Mat::Limestone);
         kit::quoins(&mut g, &mut rng, f, len, (0.0, EAVE - 0.55), Mat::Limestone);
@@ -61,9 +61,9 @@ pub fn model() -> Model {
     portico(&mut g, &mut rng);
     let porch_mid = vec2(X1 + PORCH * 0.5, (Y0 + Y1) * 0.5);
 
-    // The screw press stands at the portico's back corner, the table of coins out front.
-    press(&mut g, &mut rng, vec3(porch_mid.x - 0.4, Y0 + 1.8, 0.6));
-    let table = vec3(X1 + PORCH + 2.0, Y1 + 0.6, 0.0);
+    // The screw press stands out before the portico, the table of coins beside it.
+    press(&mut g, &mut rng, vec3(X1 + PORCH + 0.9, porch_mid.y - 0.6, 0.0));
+    let table = vec3(X1 + PORCH - 0.4, Y1 + 2.2, 0.0);
     kit::bench(&mut g, &mut rng, table, Vec3::Y, 3.0, 1.9, 2.0);
     scales(&mut g, table + vec3(0.0, -0.7, 2.0));
     for (dx, dy, n) in [(-0.4, 0.5, 5usize), (0.3, 0.6, 3), (0.0, 1.1, 4), (0.45, 0.05, 2)] {
@@ -72,18 +72,18 @@ pub fn model() -> Model {
             kit::lathe(&mut g, Mat::Gold, 1.0, c, Vec3::Z, &[(0.0, 0.0), (0.24, 0.0), (0.24, 0.11), (0.0, 0.11)], 10);
         }
     }
-    kit::crate_box(&mut g, &mut rng, vec3(X1 + PORCH + 2.0, Y0 + 1.0, 0.0), Vec3::X, 1.7);
+    kit::crate_box(&mut g, &mut rng, vec3(X1 + PORCH + 1.3, Y0 + 0.6, 0.0), Vec3::X, 1.7);
     for k in 0..4 {
         let a = k as f32 * 1.7;
-        kit::stone(&mut g, &mut rng, Mat::Coal, vec3(X1 + PORCH + 2.0 + a.cos() * 0.3, Y0 + 1.0 + a.sin() * 0.3, 1.68), Vec3::splat(0.48), a);
+        kit::stone(&mut g, &mut rng, Mat::Coal, vec3(X1 + PORCH + 1.3 + a.cos() * 0.3, Y0 + 0.6 + a.sin() * 0.3, 1.68), Vec3::splat(0.48), a);
     }
 
     // The sign: a gold coin on a bracket off the long wall.
     let (face, n) = kit::sign(&mut g, &mut rng, vec3(X0 + 1.4, Y1 + 0.1, 6.6), Vec3::Y, 2.0, 1.8);
     kit::lathe(&mut g, Mat::Gold, 1.0, face, n, &[(0.0, 0.0), (0.62, 0.0), (0.62, 0.12), (0.5, 0.16), (0.0, 0.16)], 16);
     kit::lathe(&mut g, Mat::Gold, 0.85, face + n * 0.16, n, &[(0.0, 0.0), (0.22, 0.0), (0.0, 0.06)], 8);
-    kit::shrub(&mut g, &mut rng, vec3(X0 + 0.8, Y1 + 3.6, 0.0), 1.4);
-    kit::shrub(&mut g, &mut rng, vec3(X1 + PORCH + 2.4, Y0 - 0.4, 0.0), 1.0);
+    kit::shrub(&mut g, &mut rng, vec3(X0 + 0.8, Y1 + 1.4, 0.0), 1.4);
+    kit::shrub(&mut g, &mut rng, vec3(X1 + PORCH + 1.0, Y0 + 2.4, 0.0), 1.0);
 
     Model { geo: g, emitters: vec![(Emit::Smoke, smoke)], ..Default::default() }
 }
@@ -173,7 +173,7 @@ fn press(g: &mut Geo, rng: &mut Rng, at: Vec3) {
     }
     kit::block(g, Mat::Steel, 1.0, at + vec3(-0.35, -0.35, 1.2), at + vec3(0.35, 0.35, 1.5), 0.04);
     let bar = at + Vec3::Z * 4.8;
-    let d = vec3(0.8, 0.6, 0.0).normalize();
+    let d = vec3(0.35, 1.0, 0.0).normalize();
     kit::rod(g, Mat::Iron, Mat::Iron, 1.0, bar - d * 2.2, bar + d * 2.2, 0.1, 6);
     for e in [-1.0f32, 1.0] {
         kit::lathe(g, Mat::Iron, 1.0, bar + d * e * 2.2 - Vec3::Z * 0.3, Vec3::Z, &[(0.0, 0.0), (0.24, 0.08), (0.3, 0.3), (0.24, 0.52), (0.0, 0.6)], 8);

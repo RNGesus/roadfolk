@@ -129,8 +129,8 @@ struct Game {
     drag: Option<(Vec2, Vec2, bool)>,
     palette_open: bool,
     stock_open: bool,
-    /// Mill sails and sawmill blades per building: (angle, angular speed), eased so they spin up
-    /// and coast to a stop.
+    /// Mill sails, sawmill blades and the smelter's fire per building: (angle, angular speed),
+    /// eased so they spin up and coast to a stop.
     sails: Vec<(f32, f32)>,
     /// Smoke, steam, sparks, dust and glow over working buildings.
     fx: fx::Fx,
@@ -588,8 +588,11 @@ impl Game {
                 BuildingKind::Mill => (-1.4, dt, 0.8), // Clockwise as seen from the sail side.
                 BuildingKind::Sawmill => (3.6, real_dt, 1.2),
                 _ => continue,
+                // The smelter's fire flickers through its poses, about seven a second.
+                BuildingKind::IronSmelter => (1.8, real_dt, 4.0),
             };
-            let target = if b.work_timer > 0 { full } else { 0.0 };
+            // The furnace is never let go out; the rest turn only while they work.
+            let target = if b.work_timer > 0 || b.kind == BuildingKind::IronSmelter { full } else { 0.0 };
             *speed += (target - *speed) * (dt * ease).min(1.0);
             *angle += *speed * dt;
         }

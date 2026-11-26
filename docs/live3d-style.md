@@ -21,7 +21,8 @@ code, so a new model gets them for free. Only the last section needs judgement.
 - **Light** (`shaders.rs`): warm sun, a sky fill that is bluer on top and warmer below, scaled
   by the sky occlusion to a warm dark brown (not grey), contact darkening near the ground, and
   a saturation push in the shade, because painted shadows keep their colour. `Grain::Glow`
-  materials (`Ember`, `HotBread`, `Lamp`) are self-lit.
+  materials (`Ember`, `Flame`, `Blaze`, `HotBread`, `Lamp`) are self-lit. A fire is layered
+  tongues: red-orange `Flame` outside, orange `Ember` inside, a yellow `Blaze` heart.
 - **Lamp** (`Model::lamp`, optional): one warm point light, unshadowed, that lights only the
   faces turned towards it. It is for a lantern inside an open bay, which the high sun and the
   sky occlusion would otherwise leave dark. Keep it inside the walls: it shines through them.
@@ -163,6 +164,11 @@ frames match exactly. The game picks the pose with `Baked::frame(angle)`.
   strobing.
 
 ## 7. Adding a building
+- A model with no spin may still animate: `Model::poses` hold whole alternative geometries
+  (same parts, other shapes) and become the frames, picked by `Baked::frame(angle)` with a
+  cycle of 1. The smelter's fire flickers this way through `smelter::FIRE_FRAMES` (4),
+  driven in real time from the sails loop in `main.rs`, always on (the furnace never goes
+  out).
 
 1. Write `live3d/<name>.rs` with `pub fn model() -> Model` from kit parts. Use emitters for
    smoke and glow.
@@ -181,6 +187,6 @@ quarry (block outcrop with a gantry crane), fisher, hunter (antlers on the gable
 frame, pine), well (stone ring, windlass, tiled hood), farm, pig farm (sty and pens with live
 pigs), slaughterhouse, brewery (open arch with casks, a cask rack, hops), donkey breeder
 (paddock with live donkeys), the four mines (`mine.rs`: one block hill, timber portal, cart on
-rails and headframe, coloured by deposit), iron smelter (arched furnace mouth with fire, coal
-shed, tall stack), armory and mint. The headquarters is still the painting (its odd structure
+rails and headframe, coloured by deposit), iron smelter (arched furnace mouth with a flickering
+fire, coal shed, tall stack), armory and mint. The headquarters is still the painting (its odd structure
 doesn't suit a model yet); the mill has its own model in `mill3d.rs`.
