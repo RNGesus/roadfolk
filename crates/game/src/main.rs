@@ -249,6 +249,7 @@ fn parse_args() -> Args {
             "--zoom" => args.zoom = it.next().and_then(|v| v.parse().ok()),
             "--palette" => args.palette = true,
             "--lineup" => args.lineup = true,
+            "--hq" => live3d::HQ_CASTLE.store(it.next().as_deref() == Some("castle"), std::sync::atomic::Ordering::Relaxed),
             "--debug-parts" => live3d::DEBUG_PARTS.store(true, std::sync::atomic::Ordering::Relaxed),
             "--stock" => args.stock = true,
             "--headless" => args.headless = true,
@@ -297,6 +298,9 @@ fn parse_args() -> Args {
             }
             _ => eprintln!("unknown argument {a}"),
         }
+    }
+    if args.lineup {
+        let _ = live3d::ONLY_KINDS.set(args.kinds.clone());
     }
     args
 }
@@ -590,6 +594,8 @@ impl Game {
                 BuildingKind::Sawmill => (3.6, real_dt, 1.2),
                 // The smelter's fire flickers through its poses, about seven a second.
                 BuildingKind::IronSmelter => (1.8, real_dt, 4.0),
+                // The mint's press strikes through its poses, a stroke about every 1.3 s.
+                BuildingKind::Mint => (0.75, real_dt, 3.0),
                 _ => continue,
             };
             // The furnace is never let go out; the rest turn only while they work.

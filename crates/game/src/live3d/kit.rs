@@ -428,6 +428,10 @@ impl Gable {
         }
         // Ridge cap: a row of rounded rolls astride a tiled or slate ridge; on moss, a row of the
         // same chunky slabs laid flat along it.
+        if self.tile == Mat::Thatch {
+            thatch_ridge(g, rng, top, r, len);
+            return;
+        }
         let caps = (len * 2.0 / TILE_W).ceil() as usize;
         for k in 0..caps {
             let a0 = -len + k as f32 * TILE_W;
@@ -494,6 +498,10 @@ pub fn slope(g: &mut Geo, rng: &mut Rng, tile: Mat, top: Vec3, r: Vec3, len: f32
         up = -up;
     }
     let out = vec3(down.x, down.y, 0.0).normalize_or_zero();
+    if tile == Mat::Thatch {
+        thatch(g, rng, top, r, len, down, up, slope_len);
+        return;
+    }
     // Underlay: dark boards the tiles lie on.
     cuboid(g, Mat::DarkWood, 0.8, top - r * len - up * 0.12, r * len * 2.0, down * slope_len, up * 0.12, 0.0);
     // Courses from the ridge down; each overlaps the one below, its front edge lifted over it.
@@ -528,6 +536,57 @@ pub fn slope(g: &mut Geo, rng: &mut Rng, tile: Mat, top: Vec3, r: Vec3, len: f32
     // Fascia under the eave.
     let eave_pt = top + down * slope_len;
     cuboid(g, Mat::Oak, 0.85, eave_pt - r * len - Vec3::Z * 0.5, r * len * 2.0, out * 0.14, Vec3::Z * 0.5, 0.03);
+}
+
+/// Thatch on one roof slope (see [`slope`]): thick courses of straw laid in bundles of uneven
+/// width, each course lapping the one below with a rounded, ragged front, on a dark straw bed.
+/// The eave course is the thickest and hangs out past the rest, as thatch is cut.
+fn thatch(g: &mut Geo, rng: &mut Rng, top: Vec3, r: Vec3, len: f32, down: Vec3, up: Vec3, slope_len: f32) {
+    let len = len + 0.25;
+    cuboid(g, Mat::Thatch, 0.62, top - r * len - up * 0.2, r * len * 2.0, down * slope_len, up * 0.3, 0.0);
+    let step = TILE_STEP * 0.8;
+    let rows = (slope_len / step).ceil() as usize;
+    for row in 0..rows {
+        let eave = row + 1 == rows;
+        let start = (slope_len - (row as f32 + 1.0) * step).max(0.0);
+        let l = slope_len - row as f32 * step - start + if eave { 0.55 } else { 0.5 };
+        let t = if eave { 1.15 } else { 0.85 };
+        let mut a = -len - rng.range(0.0, 0.6);
+        while a < len - 0.05 {
+            let w = rng.range(0.9, 1.6).min(len - a);
+            let a0 = a.max(-len);
+            a += w;
+            let tilt = 0.2 + rng.range(-0.04, 0.04);
+            let along = (down * tilt.cos() + up * tilt.sin()).normalize();
+            let thick = {
+                let n = r.cross(along).normalize();
+                if n.dot(up) < 0.0 { -n } else { n }
+            };
+            let o = top + down * start + r * a0 - up * 0.05;
+            let reach = l + rng.range(-0.18, 0.12);
+            let first = g.vertices.len();
+            cuboid(g, Mat::Thatch, jitter(rng, 0.1), o, r * (a - a0 + 0.05), along * reach, thick * t, 0.34);
+            tuck(g, first, o, along, reach);
+        }
+    }
+}
+
+/// The ridge of a thatched roof: a thick rounded roll of straw along `r` through `top`, pinned
+/// down with crossed hazel spars.
+fn thatch_ridge(g: &mut Geo, rng: &mut Rng, top: Vec3, r: Vec3, len: f32) {
+    let base = top + Vec3::Z * 0.45 - r * (len + 0.3);
+    lathe_arc(g, Mat::Thatch, jitter(rng, 0.04) * 1.04, base, r, &[(0.0, 0.0), (1.05, 0.0), (1.05, (len + 0.3) * 2.0), (0.0, (len + 0.3) * 2.0)], 12, 0.0, PI);
+    let s = Vec3::Z.cross(r).normalize();
+    let n = ((len * 2.0) / 1.3).round() as usize;
+    for k in 0..=n {
+        let a = -len + k as f32 * (len * 2.0 / n as f32);
+        for side in [-1.0f32, 1.0] {
+            let p = top + r * a + Vec3::Z * 0.45;
+            let lo = p + s * side * 0.95 - Vec3::Z * 0.2;
+            let hi = p + s * side * 0.55 + Vec3::Z * 0.82;
+            rod(g, Mat::DarkWood, Mat::DarkWood, 1.0, lo - r * 0.35, hi + r * 0.35, 0.06, 4);
+        }
+    }
 }
 
 /// A lean-to roof against a wall: hangs from the line through `top` along `r` (`len` either
@@ -1621,4 +1680,247 @@ pub fn wheel(g: &mut Geo, rng: &mut Rng, c: Vec3, axis: Vec3, r: f32, w: f32, sp
 /// A rope or chain from `a` to `b` (thin and dark).
 pub fn rope(g: &mut Geo, mat: Mat, a: Vec3, b: Vec3, r: f32) {
     rod(g, mat, mat, 1.0, a, b, r, 4);
+}
+
+// ------------------------------------------------------------------ towers
+
+/// The direction at angle `a` round a vertical axis (0 = +x, a quarter turn = +y).
+pub fn round(a: f32) -> Vec3 {
+    vec3(a.cos(), a.sin(), 0.0)
+}
+
+/// An opening in a [`round_wall`]: centred on angle `a`, `w` wide (along the wall) and
+/// `z0..z1` high.
+#[derive(Clone, Copy)]
+pub struct Slot {
+    pub a: f32,
+    pub w: f32,
+    pub z: (f32, f32),
+}
+
+/// A round tower's wall of radius `r` round `c` (its foot), from `z.0` to `z.1`: courses of
+/// curved-looking stone blocks over a mortar core, staggered course to course, left open at the
+/// `slots` (fill them with [`round_window`]). Only the half turned to the camera gets blocks;
+/// the back keeps its core.
+pub fn round_wall(g: &mut Geo, rng: &mut Rng, c: Vec3, r: f32, z: (f32, f32), slots: &[Slot], mat: Mat) {
+    g.one_part(|g| lathe(g, Mat::Mortar, 1.0, c + Vec3::Z * z.0, Vec3::Z, &[(r - 0.08, 0.0), (r - 0.08, z.1 - z.0)], 28));
+    let courses = ((z.1 - z.0) / COURSE).round().max(1.0) as usize;
+    let ch = (z.1 - z.0) / courses as f32;
+    // The camera looks along -(1, 1): the half from -3/4 pi .. 5/4 pi round (1, 1) shows.
+    let face = FRAC_PI_2 * 0.5;
+    for k in 0..courses {
+        let (c0, c1) = (z.0 + k as f32 * ch + 0.04, z.0 + (k + 1) as f32 * ch - 0.04);
+        let mut a = face - PI * 0.62 + if k % 2 == 0 { 0.0 } else { rng.range(0.18, 0.3) };
+        let end = face + PI * 0.62;
+        while a < end {
+            let len = rng.range(1.1, 1.6);
+            let da = len / r;
+            let (a0, a1) = (a, (a + da).min(end + 0.2));
+            a += da;
+            let mid = (a0 + a1) * 0.5;
+            let half = (a1 - a0) * 0.5 * r + 0.06;
+            let hit = slots.iter().any(|s| {
+                let d = (mid - s.a + PI).rem_euclid(TAU) - PI;
+                d.abs() * r < s.w * 0.5 + half - 0.1 && s.z.0 < c1 && s.z.1 > c0
+            });
+            if hit {
+                continue;
+            }
+            // A flat block on the chord, pushed out so its middle stands a little proud.
+            let (p0, p1) = (round(a0) * r, round(a1) * r);
+            let n = round(mid);
+            let sag = r - (p0 + p1).length() * 0.5;
+            let proud = rng.range(0.02, 0.09);
+            let o = c + p0 + n * (sag - 0.12) + Vec3::Z * c0;
+            cuboid(g, mat, jitter(rng, 0.06), o + (p1 - p0).normalize() * 0.04, (p1 - p0) * (1.0 - 0.08 / (p1 - p0).length()), Vec3::Z * (c1 - c0), n * (0.12 + proud), BEVEL);
+        }
+    }
+}
+
+/// Fills a [`Slot`] of a [`round_wall`] round `c`, radius `r`: dark glass or a dark slit set
+/// back in the wall, dressed jambs and a lintel (or a round head when `arched`), and a sill.
+pub fn round_window(g: &mut Geo, rng: &mut Rng, c: Vec3, r: f32, s: Slot, mat: Mat, arched: bool) {
+    let n = round(s.a);
+    let t = vec3(-n.y, n.x, 0.0);
+    let at = |u: f32, zz: f32, d: f32| c + n * (r + d) + t * u + Vec3::Z * zz;
+    let (w, (z0, z1)) = (s.w, s.z);
+    cuboid(g, Mat::Void, 1.0, at(-w * 0.5, z0, -0.35), t * w, Vec3::Z * (z1 - z0), n * 0.12, 0.0);
+    for side in [-1.0f32, 1.0] {
+        let u0 = if side < 0.0 { -w * 0.5 - 0.42 } else { w * 0.5 };
+        cuboid(g, mat, jitter(rng, 0.05), at(u0, z0, -0.25), t * 0.42, Vec3::Z * (z1 - z0), n * 0.4, BEVEL);
+    }
+    if arched {
+        let rr = w * 0.5 + 0.42;
+        let pieces = 5;
+        for i in 0..pieces {
+            let (b0, b1) = (i as f32 / pieces as f32 * PI, (i + 1) as f32 / pieces as f32 * PI);
+            let m = (b0 + b1) * 0.5;
+            let radial = t * m.cos() + Vec3::Z * m.sin();
+            let tangent = -t * m.sin() + Vec3::Z * m.cos();
+            let len = (b1 - b0) * (rr - 0.21) - 0.05;
+            let o = at(0.0, z1, -0.25) + radial * (w * 0.5) - tangent * (len * 0.5);
+            cuboid(g, mat, jitter(rng, 0.05), o, tangent * len, radial * 0.42, n * 0.4, BEVEL);
+        }
+        cuboid(g, Mat::Void, 1.0, at(-w * 0.5, z1, -0.35), t * w, Vec3::Z * (w * 0.45), n * 0.12, 0.0);
+    } else {
+        cuboid(g, mat, jitter(rng, 0.05), at(-w * 0.5 - 0.5, z1, -0.25), t * (w + 1.0), Vec3::Z * 0.45, n * 0.42, BEVEL);
+    }
+    cuboid(g, mat, 1.05, at(-w * 0.5 - 0.5, z0 - 0.32, -0.25), t * (w + 1.0), Vec3::Z * 0.32, n * 0.55, BEVEL);
+}
+
+/// A ring of stone corbels round a tower of radius `r` at `c` (its foot), under a course that
+/// steps out `out` from `z` to `z + h`: where a tower's roof or its battlements are carried
+/// out over the wall.
+pub fn corbel_ring(g: &mut Geo, rng: &mut Rng, c: Vec3, r: f32, z: f32, out: f32, h: f32, mat: Mat) {
+    let n = (TAU * r / 1.1).round().max(6.0) as usize;
+    for k in 0..n {
+        let a = (k as f32 + 0.5) / n as f32 * TAU;
+        let d = round(a);
+        let t = vec3(-d.y, d.x, 0.0);
+        cuboid(g, mat, jitter(rng, 0.06), c + d * (r - 0.2) - t * 0.25 + Vec3::Z * (z - 0.75), t * 0.5, Vec3::Z * 0.75, d * (out + 0.2), BEVEL);
+    }
+    g.one_part(|g| lathe(g, mat, 1.0, c + Vec3::Z * z, Vec3::Z, &[(r - 0.2, 0.0), (r + out, 0.0), (r + out, h), (r - 0.2, h)], 28));
+    lathe(g, mat, 0.97, c + Vec3::Z * (z + h), Vec3::Z, &[(r + out + 0.05, 0.0), (r + out + 0.05, 0.12), (0.0, 0.12)], 28);
+}
+
+/// A conical roof of chunky tiles over a round tower: its eave a ring of radius `r` round `c`,
+/// its point `h` above. Courses run round the cone, fewer tiles to a course towards the point,
+/// each tile tucked under the course above, on dark boards, with a ridge-tile cap and an iron
+/// finial on the point. Returns the point.
+pub fn cone_roof(g: &mut Geo, rng: &mut Rng, tile: Mat, c: Vec3, r: f32, h: f32, scale: f32) -> Vec3 {
+    let apex = c + Vec3::Z * h;
+    let slant = (r * r + h * h).sqrt();
+    lathe(g, Mat::DarkWood, 0.8, c - Vec3::Z * 0.1, Vec3::Z, &[(r - 0.05, 0.0), (0.0, h - 0.1)], 24);
+    let step = TILE_STEP * scale;
+    let rows = (slant / step).ceil() as usize;
+    for row in 0..rows {
+        let s0 = (slant - (row as f32 + 1.0) * step).max(slant * 0.12);
+        let s1 = slant - row as f32 * step;
+        if s1 <= s0 + 0.1 {
+            continue;
+        }
+        let l = (s1 - s0 + 0.4).min(step + 0.45);
+        let rr = r * s1 / slant;
+        let count = ((TAU * rr) / (TILE_W * scale)).round().max(5.0) as usize;
+        let tw = TAU * rr / count as f32;
+        let turn = rng.f() * TAU;
+        for k in 0..count {
+            let a = turn + k as f32 / count as f32 * TAU;
+            let d = round(a);
+            let across = vec3(-d.y, d.x, 0.0);
+            let down = (d * r - Vec3::Z * h) / slant;
+            let up = across.cross(down).normalize();
+            let up = if up.z < 0.0 { -up } else { up };
+            let tilt = 0.26 + rng.range(-0.03, 0.03);
+            let along = (down * tilt.cos() + up * tilt.sin()).normalize();
+            let thick = {
+                let t = across.cross(along).normalize();
+                if t.dot(up) < 0.0 { -t } else { t }
+            };
+            let o = apex + down * (s1 - l) - across * (tw * 0.5) + up * 0.02;
+            let shade = jitter(rng, 0.12) * if row == 0 { 0.92 } else { 1.0 };
+            let first = g.vertices.len();
+            pantile(g, tile, shade, o, across, along, thick, (tw - 0.1 * scale, l), TILE_T * scale, TILE_ARCH);
+            tuck(g, first, o, along, l);
+        }
+    }
+    // A cap of ridge tile over the point, and an iron finial.
+    let cap = if tile == Mat::Tile { Mat::TileRidge } else { tile };
+    let cr = r * 0.2;
+    lathe(g, cap, 0.95, apex - Vec3::Z * (h * 0.2 + 0.1), Vec3::Z, &[(0.0, -0.05), (cr + 0.35, 0.0), (cr * 0.4 + 0.25, h * 0.2 + 0.3), (0.18, h * 0.2 + 0.6), (0.0, h * 0.2 + 0.7)], 12);
+    apex + Vec3::Z * 0.6
+}
+
+/// Battlements along a wall face: a parapet from `z` up `h`, carried `out` past the wall on a
+/// row of corbels, with merlons along its top and a coping on each. A corbel that would meet
+/// one of `keep` (openings and whatever hangs round them, as wall rectangles) is left out.
+pub fn battlements(g: &mut Geo, rng: &mut Rng, f: &Frame, len: f32, z: f32, out: f32, h: f32, keep: &[Hole], mat: Mat) {
+    // Corbels under the parapet.
+    let n = (len / 1.25).round().max(1.0) as usize;
+    let step = len / n as f32;
+    if out > 0.05 {
+        for k in 0..n {
+            let u = (k as f32 + 0.5) * step;
+            let (us, zs) = ((u - 0.28, u + 0.28), (z - 0.8, z));
+            if keep.iter().any(|h| h.u.0 < us.1 + 0.05 && h.u.1 > us.0 - 0.05 && h.z.0 < zs.1 && h.z.1 > zs.0 - 0.05) {
+                continue;
+            }
+            f.boxed(g, mat, jitter(rng, 0.06), us, zs, (-0.2, out), BEVEL);
+            g.mark(f, us, zs, false, "corbel");
+        }
+    }
+    // The parapet wall, in courses of long blocks.
+    let courses = 2;
+    let ch = h / courses as f32;
+    for k in 0..courses {
+        let (c0, c1) = (z + k as f32 * ch + 0.03, z + (k + 1) as f32 * ch - 0.03);
+        let mut u = -out - if k % 2 == 0 { 0.0 } else { 0.6 };
+        let end = len + out;
+        while u < end - 0.05 {
+            let l = rng.range(1.3, 1.9).min(end - u);
+            let u0 = u.max(-out);
+            f.boxed(g, mat, jitter(rng, 0.06), (u0 + 0.03, u + l - 0.03), (c0, c1), (-WALL - 0.1, out + rng.range(0.0, 0.06)), BEVEL);
+            u += l;
+        }
+    }
+    // Merlons: a solid one at each corner, the rest spaced along.
+    let m = ((len + 2.0 * out) / 2.1).round().max(2.0) as usize;
+    let gap = (len + 2.0 * out) / m as f32;
+    for k in 0..=m {
+        let mid = -out + k as f32 * gap;
+        let w = if k == 0 || k == m { 1.3 } else { 1.15 };
+        let (u0, u1) = ((mid - w * 0.5).max(-out), (mid + w * 0.5).min(len + out));
+        f.boxed(g, mat, jitter(rng, 0.07), (u0 + 0.03, u1 - 0.03), (z + h, z + h + 1.05), (-WALL - 0.05, out - 0.02), BEVEL);
+        f.boxed(g, mat, 0.95, (u0 - 0.04, u1 + 0.04), (z + h + 1.05, z + h + 1.3), (-WALL - 0.1, out + 0.06), BEVEL);
+    }
+}
+
+/// A gable end filled with stepped courses of `mat` (stone, not plaster and oak): the triangle
+/// under a roof of half span `hs` and `rise`, its foot centred on `base`, across `s`, `depth`
+/// deep behind it along `-r`. One part, so no ink runs between the steps.
+pub fn stepped_gable(g: &mut Geo, mat: Mat, base: Vec3, s: Vec3, r: Vec3, hs: f32, rise: f32, depth: f32) {
+    let steps = 8;
+    g.one_part(|g| {
+        for i in 0..steps {
+            let z0 = rise * i as f32 / steps as f32;
+            let z1 = rise * (i + 1) as f32 / steps as f32;
+            let w = hs * (1.0 - (i as f32 + 0.5) / steps as f32);
+            cuboid(g, mat, 0.97, base - s * w - r * depth + Vec3::Z * z0, s * w * 2.0, r * depth, Vec3::Z * (z1 - z0), 0.0);
+        }
+    });
+}
+
+/// A flag pole from `at` up `h`, a gilt knob on top, and a banner `w` long and `fh` deep
+/// streaming along `dir` (horizontal) in waves.
+pub fn banner(g: &mut Geo, at: Vec3, h: f32, dir: Vec3, w: f32, fh: f32) {
+    rod(g, Mat::Oak, Mat::Oak, 1.0, at, at + Vec3::Z * h, 0.16, 6);
+    lathe(g, Mat::Gold, 1.0, at + Vec3::Z * h, Vec3::Z, &[(0.0, 0.0), (0.24, 0.05), (0.28, 0.2), (0.2, 0.36), (0.0, 0.42)], 8);
+    let d = vec3(dir.x, dir.y, 0.0).normalize();
+    let side = Vec3::Z.cross(d);
+    let top = at + Vec3::Z * (h - 0.15);
+    let n = 6;
+    g.one_part(|g| {
+        for k in 0..n {
+            let (t0, t1) = (k as f32 / n as f32, (k + 1) as f32 / n as f32);
+            let wave = |t: f32| side * ((t * 5.0).sin() * 0.28 * t) - Vec3::Z * (t * t * 0.35);
+            // The fly end is cut in a swallowtail: the last piece loses its middle.
+            let taper = |t: f32| 1.0 - 0.18 * t;
+            let (a0, a1) = (top + d * (w * t0) + wave(t0), top + d * (w * t1) + wave(t1));
+            let (h0, h1) = (fh * taper(t0), fh * taper(t1));
+            let nn = (a1 - a0).cross(Vec3::Z).normalize();
+            if k + 1 < n {
+                for s in [1.0f32, -1.0] {
+                    g.face(Mat::Banner, 1.0, nn * s, &[a0 + nn * 0.05 * s, a1 + nn * 0.05 * s, a1 - Vec3::Z * h1 + nn * 0.05 * s, a0 - Vec3::Z * h0 + nn * 0.05 * s], &[vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(1.0, 1.0), vec2(0.0, 1.0)]);
+                }
+            } else {
+                for s in [1.0f32, -1.0] {
+                    let o = nn * 0.05 * s;
+                    let m0 = a0 - Vec3::Z * (h0 * 0.5);
+                    let m1 = (a0 + a1) * 0.5 - Vec3::Z * (h0 * 0.5);
+                    g.face(Mat::Banner, 1.0, nn * s, &[a0 + o, a1 + o, m1 + o, m0 + o], &[vec2(0.0, 0.0); 4]);
+                    g.face(Mat::Banner, 1.0, nn * s, &[m0 + o, m1 + o, a1 - Vec3::Z * h1 + o, a0 - Vec3::Z * h0 + o], &[vec2(0.0, 0.0); 4]);
+                }
+            }
+        }
+    });
 }

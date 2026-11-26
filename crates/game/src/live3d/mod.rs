@@ -35,6 +35,8 @@ pub mod mine;
 pub mod smelter;
 pub mod armory;
 pub mod mint;
+pub mod headquarters;
+pub mod castle;
 pub mod animals;
 pub mod kit;
 pub mod lineup;
@@ -149,6 +151,14 @@ pub enum Mat {
     Red,
     /// Mud of a pig pen.
     Mud,
+    /// The owner's blue on banners (the road flags' `FLAG_BLUE`, headquarters.png).
+    Banner,
+    /// Weathered straw thatch, browner than ripe wheat so a thatched roof stands apart from
+    /// the field beside it (the farm).
+    Thatch,
+    /// Pale, almost white dressed stone of the spired castle (`hq=castle`), cooler than the
+    /// cream limestone.
+    Ashlar,
 }
 
 /// Grain kinds the shader knows (the fourth component of the vertex normal).
@@ -215,6 +225,9 @@ impl Mat {
             Fish => [156, 172, 184],
             Red => [196, 54, 44],
             Mud => [122, 86, 58],
+            Banner => [44, 92, 196],
+            Thatch => [186, 140, 76],
+            Ashlar => [226, 220, 206],
         }
     }
 
@@ -222,10 +235,10 @@ impl Mat {
         use Mat::*;
         match self {
             Tile | TileRidge | Slate | Moss | Ochre => Grain::Tile,
-            Limestone | Mortar | Clay | Soil | Rock | RustRock | CoalRock | Coal | Ore | Mud => Grain::Stone,
+            Limestone | Ashlar | Mortar | Clay | Soil | Rock | RustRock | CoalRock | Coal | Ore | Mud => Grain::Stone,
             Plaster => Grain::Plaster,
-            Oak | Plank | DarkWood | Bark | Wicker => Grain::Wood,
-            Sack | Hay | Red => Grain::Cloth,
+            Oak | Plank | DarkWood | Bark | Wicker | Thatch => Grain::Wood,
+            Sack | Hay | Red | Banner => Grain::Cloth,
             Ember | Flame | Blaze | HotBread | Lamp => Grain::Glow,
             Endgrain => Grain::Rings,
             Gold | Copper => Grain::Metal,
@@ -263,6 +276,14 @@ pub struct WallMark {
     pub hole: bool,
     pub what: &'static str,
 }
+
+/// Draw the headquarters as the spired castle (`--hq castle`, `?hq=castle`) instead of the
+/// tower house.
+pub static HQ_CASTLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The only kinds to bake (`--lineup --kinds ...`), so a close look at one model doesn't wait for
+/// all of them. Empty or unset: every model.
+pub static ONLY_KINDS: std::sync::OnceLock<Vec<sim::BuildingKind>> = std::sync::OnceLock::new();
 
 /// Bake every part in its own flat colour instead of lit materials (`--debug-parts`,
 /// `?lineup&debug-parts`): pieces poking into openings, slivers and overlaps stand out.
@@ -373,6 +394,7 @@ pub fn models() -> Vec<(sim::BuildingKind, Model)> {
         (sim::BuildingKind::IronSmelter, smelter::model()),
         (sim::BuildingKind::Armory, armory::model()),
         (sim::BuildingKind::Mint, mint::model()),
+        (sim::BuildingKind::Headquarters, if HQ_CASTLE.load(std::sync::atomic::Ordering::Relaxed) { castle::model() } else { headquarters::model() }),
     ]
 }
 
@@ -912,11 +934,18 @@ impl Rng {
 mod tests {
     use super::*;
 
+    /// Every model the game can bake, the spired castle (`hq=castle`) included.
+    fn all_models() -> Vec<(sim::BuildingKind, Model)> {
+        let mut all = models();
+        all.push((sim::BuildingKind::Headquarters, castle::model()));
+        all
+    }
+
     /// The size rules every live model keeps (docs/live3d-style.md, "Footprint and height").
     #[test]
     fn every_model_keeps_to_its_footprint() {
         let mut faults = Vec::new();
-        for (kind, m) in models() {
+        for (kind, m) in all_models() {
             let half = footprint_half(kind.size());
             if m.geo.vertices.is_empty() {
                 faults.push(format!("{kind:?} is empty"));
@@ -952,7 +981,7 @@ mod tests {
     #[test]
     fn nothing_of_a_wall_reaches_into_its_openings() {
         let mut bad = Vec::new();
-        for (kind, m) in models() {
+        for (kind, m) in all_models() {
             let marks = &m.geo.walls;
             for h in marks.iter().filter(|w| w.hole) {
                 for d in marks.iter().filter(|w| !w.hole) {
@@ -970,7 +999,7 @@ mod tests {
 
     #[test]
     fn every_vertex_is_finite() {
-        let all = models().into_iter().map(|(k, m)| (format!("{k:?}"), m)).chain(animals::models().into_iter().enumerate().map(|(i, m)| (format!("animal {i}"), m)));
+        let all = all_models().into_iter().map(|(k, m)| (format!("{k:?}"), m)).chain(animals::models().into_iter().enumerate().map(|(i, m)| (format!("animal {i}"), m)));
         for (name, m) in all {
             for (pose, g) in std::iter::once(&m.geo).chain(&m.poses).enumerate() {
                 let bad = g.vertices.iter().filter(|v| !v.position.is_finite() || !v.normal.is_finite()).count();
@@ -981,7 +1010,7 @@ mod tests {
 
     #[test]
     fn emitters_sit_on_the_model() {
-        for (kind, m) in models() {
+        for (kind, m) in all_models() {
             let (lo, hi) = m.geo.bounds();
             for (e, p) in &m.emitters {
                 assert!(p.cmpge(lo - 0.6).all() && p.cmple(hi + 0.6).all(), "{kind:?}: {e:?} at {p} is off the model");

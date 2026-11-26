@@ -430,7 +430,9 @@ impl IllustratedArt {
             }
             (kind, s)
         }).collect();
-        let buildings_todo: Vec<_> = crate::live3d::models().into_iter().map(|(k, m)| (Some(k), m)).collect();
+        let only = crate::live3d::ONLY_KINDS.get().filter(|k| !k.is_empty());
+        let buildings_todo: Vec<_> =
+            crate::live3d::models().into_iter().filter(|(k, _)| only.is_none_or(|o| o.contains(k))).map(|(k, m)| (Some(k), m)).collect();
         let animals_todo: Vec<_> = crate::live3d::animals::models().into_iter().map(|m| (None, m)).collect();
         let pending = Pending {
             buildings: crate::live3d::Baker::new(buildings_todo.iter().map(|(_, m)| m)),

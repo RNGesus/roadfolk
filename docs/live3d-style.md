@@ -42,7 +42,9 @@ code, so a new model gets them for free. Only the last section needs judgement.
 
 Every surface takes a `Mat`, and each `Mat` has one RGB value, sampled from the paintings
 (Tile, Moss, Slate, Limestone, Plaster, Oak, Plank, Clay, Iron, Steel, Sack, Wicker, Bark,
-Endgrain, Leaf, Water, Rock, RustRock (iron mine), CoalRock (coal mine), Pine, Pig, Donkey, …). Models don't pick their own colours. Variation comes from a per-piece `jitter`
+Endgrain, Leaf, Water, Rock, RustRock (iron mine), CoalRock (coal mine), Pine, Pig, Donkey,
+Thatch (the farm's straw roofs), Banner (flags and the shield's field), Ashlar (the castle's
+pale dressed stone), …). Models don't pick their own colours. Variation comes from a per-piece `jitter`
 (±6–10 %) and from grain (`Grain`: wood, stone, tile, plaster, cloth, end-grain rings, glow),
 which the shader adds procedurally. A colour that is missing becomes a new `Mat` entry, with
 the painting it was sampled from noted beside it.
@@ -77,6 +79,13 @@ Parts:
   and tongs), `lantern` (returns the flame for a `Glow` emitter), `planter` + `sapling` +
   `leaf`, `cask` (a barrel on any axis, e.g. lying in a rack), `pine` (tiers of pointed cones),
   `bush` (a low clump of leaf balls, for shrubs at the foot of rock and walls).
+- Towers: `round_wall` (coursed round wall with `Slot` openings), `round_window`,
+  `corbel_ring`, `cone_roof` (pantile courses round a steep cone; returns its point),
+  `battlements` (skips corbels over the `Hole`s it is given, so merlons never cut a window),
+  `banner` (pole, knob and a waving double-sided swallowtail flag), `stepped_gable` (a stone
+  gable in one part, so no ink seams run through it).
+- Thatch: a `Gable` or `slope` with `tile: Mat::Thatch` lays bundled straw courses with a thick
+  eave and a rolled ridge held by hazel spars instead of tiles.
 - Rock: `outcrop` lays a hill of big bevelled `Boulder` blocks in staggered courses under a
   height function, as the paintings' quarry and mine hills are built. Each block knows its
   `top` and its open faces (`face`), so seams, moss and shrubs go only where they show.
@@ -168,7 +177,8 @@ frames match exactly. The game picks the pose with `Baked::frame(angle)`.
   (same parts, other shapes) and become the frames, picked by `Baked::frame(angle)` with a
   cycle of 1. The smelter's fire flickers this way through `smelter::FIRE_FRAMES` (4),
   driven in real time from the sails loop in `main.rs`, always on (the furnace never goes
-  out).
+  out). The mint's press strikes the same way (`mint::PRESS_FRAMES`, 6 poses of the arm and
+  screw), but only while the mint works.
 - Record a cropped MP4 clip in the running game to judge it. A still can't show speed or
   strobing.
 
@@ -193,5 +203,17 @@ frame, pine), well (stone ring, windlass, tiled hood), farm, pig farm (sty and p
 pigs), slaughterhouse, brewery (open arch with casks, a cask rack, hops), donkey breeder
 (paddock with live donkeys), the four mines (`mine.rs`: one block hill, timber portal, cart on
 rails and headframe, coloured by deposit), iron smelter (arched furnace mouth with a flickering
-fire, coal shed, tall stack), armory and mint. The headquarters is still the painting (its odd structure
-doesn't suit a model yet); the mill has its own model in `mill3d.rs`.
+fire, coal shed, tall stack), armory, mint (a big fly press striking before the portico, a
+gold coin sign) and headquarters; the mill has its own model in `mill3d.rs`.
+
+The headquarters has two models. The default (`headquarters.rs`) is a Z-plan tower house: a
+square battlemented keep with round towers on two diagonally opposite corners, so they stand
+at screen-left and screen-right as in the painting, but on a plan a real castle would have;
+the gate is in the keep wall facing the viewer and a half-timbered hall sits inside the
+parapet. The other (`castle.rs`, `?hq=castle` / `--hq castle`) is a pale ashlar castle with a
+cluster of slender spired turrets, in the manner of the early settlement games. The tests
+cover both.
+
+`?lineup&kinds=…` bakes only those kinds (`live3d::ONLY_KINDS`), so a close-up loads fast.
+In a settlement the live models bake a few per frame in `models()` order; the headquarters
+comes last, so give a screenshot enough time or it still shows the painting.

@@ -181,3 +181,6 @@ Look at it next to the normal lineup at zoom 6. A clean parts view doesn't mean 
 | Well | Not well-like | Neat courses, small roof, bucket; kept the original angle |
 | Smelter | Unfinished; fire boring; then fire too far out; coal shed detached | Old furnace kept, layered flickering fire inside the mouth, shed as a lean-to (pending) |
 | Armory, mint | Unused space; armour a blob | Larger houses, props at the edges, a modelled suit of armour |
+| Headquarters | Towers placed oddly, "too far from reality" | A Z-plan tower house (towers on opposite corners), gate in the keep; a spired ashlar castle as the `hq=castle` alternative |
+| Mint | The press was tiny and hidden in the portico | A big bronze fly press out in front of the portico with a swinging ball arm (animated), the coin sign beside it, not behind it |
+| Farm | Green roof; didn't read as a farm | Thatch (a roof colour no other building has), a board barn with open wagon doors, a cart of sheaves, stooks, a bale stack; a smooth haystack read as an egg, then striped courses as a beehive, so bales replaced it |
