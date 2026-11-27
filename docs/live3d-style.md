@@ -105,7 +105,8 @@ into the building.
 - Nothing below door height leaves the footprint diamond (`footprint_half`, ±0.3).
   Eaves may overhang by 0.9.
 - The building fills its footprint (it reaches at least half way to each front edge).
-- The height stays under 2.1 × the half footprint.
+- The height stays under 2.1 × the half footprint; the headquarters may reach 3.2 ×, so it
+  towers over the settlement as the castles of the early settlement games do.
 
 `emitters_sit_on_the_model` checks that smoke and glow points are on the mesh. Each building
 adds its own (e.g. `smoke_comes_from_the_flue_top`).
@@ -210,9 +211,12 @@ The headquarters has two models. The default (`headquarters.rs`) is a Z-plan tow
 square battlemented keep with round towers on two diagonally opposite corners, so they stand
 at screen-left and screen-right as in the painting, but on a plan a real castle would have;
 the gate is in the keep wall facing the viewer and a half-timbered hall sits inside the
-parapet. The other (`castle.rs`, `?hq=castle` / `--hq castle`) is a pale ashlar castle with a
-cluster of slender spired turrets, in the manner of the early settlement games. The tests
-cover both.
+parapet. The other (`castle.rs`, `?hq=castle` / `--hq castle`) is a tall pale ashlar castle in
+the manner of the early settlement games, made to look as if it grew over time rather than
+being planned. A hall under a steep red gable has battlemented blocks of different heights
+crowded round it, and round towers that each differ in radius, height and spire: engaged in
+walls, rising from a roof, or corbelled out in mid-air. A small gatehouse faces the viewer
+between two short turrets. Nothing is mirrored. The tests cover both models.
 
 `?lineup&kinds=…` bakes only those kinds (`live3d::ONLY_KINDS`), so a close-up loads fast.
 In a settlement the live models bake a few per frame in `models()` order; the headquarters

@@ -955,8 +955,11 @@ mod tests {
             if lo.z <= -0.05 {
                 faults.push(format!("{kind:?} reaches below ground: {lo}"));
             }
-            if hi.z >= half * 2.1 {
-                faults.push(format!("{kind:?} is too tall: {} > {}", hi.z, half * 2.1));
+            // The headquarters may tower over the settlement, as the castles of the early
+            // settlement games do; everything else stays low.
+            let tall = if kind == sim::BuildingKind::Headquarters { 3.2 } else { 2.1 };
+            if hi.z >= half * tall {
+                faults.push(format!("{kind:?} is too tall: {} > {}", hi.z, half * tall));
             }
             // Walls, props and everything people walk round stay on the footprint; only eaves
             // and gables may reach a little past it. Reports the worst vertex of each model.
