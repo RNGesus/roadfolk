@@ -1628,13 +1628,10 @@ impl Game {
             Sprite::Tree(n, age) => {
                 let pine = self.is_pine(n);
                 let growth = age.min(TREE_MATURE) as f32 / TREE_MATURE as f32;
-                let young = growth < nature::YOUNG_UNTIL;
-                let live = art.nature(nature::tree(pine, pick(n), young));
-                let scale = match live {
-                    // A young tree's model is smaller already: grow it from about half its size.
-                    Some(_) if young => tree_scale(z, TREE_MATURE, n) * (0.55 + 0.45 * growth / nature::YOUNG_UNTIL),
-                    _ => tree_scale(z, age, n),
-                };
+                // Grows as the painting does; a young model is drawn as tall as its grown tree.
+                let model = nature::tree_model(pine, pick(n), growth, |i| art.nature(i).map(|b| b.top));
+                let live = model.and_then(|(i, _)| art.nature(i));
+                let scale = tree_scale(z, age, n) * model.map_or(1.0, |(_, k)| k);
                 (live, Some(if pine { &art.pine } else { &art.oak }), n, scale)
             }
             Sprite::Rock(n, amount) => {

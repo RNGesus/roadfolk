@@ -160,7 +160,8 @@ that failed and a checklist are in [painting-to-model.md](painting-to-model.md).
 - **Foliage follows its painting.** The map's trees (`oak.png`, `pine.png`) are painted as
   clumps of bevelled leaf cubes, so the live trees are built from bevelled cube clumps too,
   sized, coloured and outlined like their painting: yellow-green on top, darker underneath,
-  with a clean silhouette. Each tree gets its own random arrangement, never a voxel grid. The
+  with a clean silhouette. The cubes sit in a random arrangement, never a voxel grid; each
+  species has three such crowns, picked per node. The
   buildings' saplings and planters use broad pointed leaves (`leaf`), as their paintings do;
   the low `bush` at the foot of rock and walls is round shrub clumps.
 - **Say the product with colour.** Buildings that share a shape (the four mines) tell apart by
@@ -241,7 +242,7 @@ The illustrated style also models the map's nature. The paintings `oak.png`, `pi
 
 - **Oak**: a short, thick `Trunk` with a strong root flare (five thick roots) and two boughs,
   under a rounded crown of leaf cubes, as `oak.png`'s. `cube_crown` spreads clumps over an egg
-  in a golden spiral, turned at random per tree, round a dark heart. Each clump is one ink
+  in a golden spiral, turned at random per variant, round a dark heart. Each clump is one ink
   part of up to eight bevelled `front_block` cubes (2×2×2), so the ink draws the clump's
   outline, not every cube. Colour runs from `OAK_UNDER` (dark olive) at the bottom to `OAK_TOP`
   (yellow-green) at the top, and each cube's top face is lighter than its sides. 3 variants,
@@ -250,35 +251,38 @@ The illustrated style also models the map's nature. The paintings `oak.png`, `pi
   ring from its rim inwards, narrowing upwards into a rounded cone with a cube on top, as
   `pine.png`'s. 3 variants, 18.5–21.5 px wide (the painting is 20).
 - **Young trees**: one young oak and one young fir, at `YOUNG_SIZE` of the grown height. The game
-  draws a tree younger than `YOUNG_UNTIL` with them, scaled up as it grows, then the grown
-  model.
+  draws a tree younger than `YOUNG_UNTIL` with them, as tall on screen as its grown variant
+  would be at that growth (`tree_model`, from each baked model's projected height
+  `Baked::top`), so the tree doesn't jump when it swaps to the grown model.
 - **Stone heaps**: 2 shapes × 3 sizes of two or three big, tall sandstone `boulder`s in warm
   beige `Fieldstone`, as `stones.png`'s. Each boulder is lofted (`loft`) from octagon rings with
   per-corner chamfers: soft rounded outer corners, tight inner ones. It is split into four
   columns of slightly different heights, so a couple of crack lines run down and over it. The
   size follows the stones left (`stone_size`): a heap shrinks by losing boulders, smallest
-  first.
+  first, and the boulders left stay as they were (the heap's seed is its shape alone).
 - **Fields**: one ploughed `soil` bed (ridges and furrows), drawn flat under roads like the voxel
   soil, and one model of plants for each `vox::props::FIELD_STAGES` stage. Rows of shoots grow
   into blades, then green stalks with upright ears. Those stages show the soil. Ripe grain is
   packed as full as `wheat.png`: 10×10 golden stalks with fat, nearly upright chevron ears over
   a sheaf-high mass of straw, and the rows along the sides in view carry a second, lower ear.
   So the ripe field is gold from top to foot, with no soil showing. Each ear is an antiprism of
-  flat faces, so it never reads as a rounded block. These models set `Model::fine`, which inks them lightly, or the outline swallows thin
-  stalks.
+  flat faces, so it never reads as a rounded block. These models set `Model::fine`, which inks them lightly, or the outline
+  swallows thin stalks.
 
 Shadows: live nature casts its shadow from its sprite's silhouette (`Sprite::draw_shadow`),
 as the paintings do, not from the projected mesh. So a tree's shadow is the size and darkness
-of the painted tree's.
+of the painted tree's. Nature models set `Model::silhouette_shadow`, so the bake makes no
+ground shadow for them.
 
 Choosing a variant: `pick(node)` hashes the node, the same way the painted style varies.
 Nature bakes after the buildings, a step at a time like them (20 models, about 0.3–1 s of
-baking each on the browser's one thread). Nature casts no baked ground shadow, so that step
-is skipped. `Baker::resize` gives each group its own render room, so the small models don't pay
-for a building-sized target.
+baking each on the browser's one thread). `Baker::resize` gives each group its own render
+room, so the small models don't pay for a building-sized target.
 
-Review: `?lineup&nature&art=illustrated&zoom=6` (native: `--lineup --nature --art illustrated`) shows each
-painting beside its models: the trees and young trees, the heaps at every size, and the field
-stages on their soil. Tests in `nature.rs` check that every model is finite, stays above
-ground and within its node, and is under 16k vertices. They also check that the trees match
-the paintings' width and that the young trees match `YOUNG_SIZE`.
+Review: `?lineup&nature&art=illustrated&zoom=6` (native: `--lineup --nature --art
+illustrated`) shows each painting beside its models: the trees and young trees, the heaps at
+every size, and the field stages on their soil; the sheet scrolls like the buildings lineup.
+Tests in `nature.rs` check that every model is finite, stays above ground and within its node,
+and is under 16k vertices. They also check that the trees match the paintings' width, that the
+young trees match `YOUNG_SIZE` and don't jump in height when they swap to the grown model, and
+that a heap only shrinks as it is quarried, keeping the boulders it has left.

@@ -1,15 +1,17 @@
 //! Trees, stone heaps and grain fields for the illustrated style, modelled with the kit so they
 //! stand among the live buildings in the same light and ink (docs/live3d-style.md).
 //!
-//! - **Oaks**: a flared trunk on spreading roots that forks into the crown, and a crown of leafy
-//!   clumps, each a rosette of broad pointed leaves (`kit::leaf_in`) round a dark heart, so the
-//!   crown reads as lumps of leaves with light tops, as oak.png's does, and never as balls.
-//! - **Firs**: tiers of drooping sprays of needles round a dark cone, narrowing to a spire.
-//! - **Stone heaps**: mounds of big bevelled blocks in courses (`kit::outcrop`), smaller as they
-//!   are quarried.
+//! - **Oaks**: a short thick trunk on a flared foot of roots under a rounded crown of bevelled
+//!   leaf cubes in clumps, dark olive underneath to yellow-green on top, as oak.png's.
+//! - **Firs**: a short trunk under stepped tiers of deep green leaf cubes narrowing into a
+//!   rounded cone, as pine.png's.
+//! - **Stone heaps**: two or three big sandstone boulders with softly rounded edges and cracks,
+//!   losing boulders, smallest first, as they are quarried.
 //! - **Grain**: a ploughed bed (drawn flat under roads, as the modelled styles' soil) and the
-//!   plants in five stages, from the first green blades to golden stalks bowed by heavy ears.
+//!   plants in five stages, from the first green blades to a full, golden ripe field.
 //!
+//! Each species has [`OAKS`] or [`PINES`] grown crowns, built once and picked per node, and one
+//! young tree.
 //! The game picks a model by [`tree`], [`stones`] and [`field`], and scales trees and stones as it
 //! scaled their paintings (growth, a little size per node, stones left).
 use super::kit::{self, jitter};
@@ -45,6 +47,10 @@ pub fn models() -> Vec<Model> {
     }
     out.push(soil());
     out.extend((0..FIELD_STAGES).map(field_plants));
+    // The game shades nature from its sprites' silhouettes, as it does the paintings.
+    for m in &mut out {
+        m.silhouette_shadow = true;
+    }
     out
 }
 
@@ -52,6 +58,21 @@ pub fn models() -> Vec<Model> {
 pub fn tree(pine: bool, variant: usize, young: bool) -> usize {
     let (base, n) = if pine { (OAKS + 1, PINES) } else { (0, OAKS) };
     base + if young { n } else { variant % n }
+}
+
+/// The model that draws a tree on a node that picks `variant`, `growth` (0..1) of the way to
+/// grown, and how much bigger than a grown tree's to draw it at that growth, given each model's
+/// height on screen (`top`, see [`super::top`]; `None` while it isn't baked). A young model is
+/// drawn as tall as its grown tree would be, so the tree doesn't jump when it swaps models.
+/// `None` while the models it needs aren't baked.
+pub fn tree_model(pine: bool, variant: usize, growth: f32, top: impl Fn(usize) -> Option<f32>) -> Option<(usize, f32)> {
+    let grown = tree(pine, variant, false);
+    let grown_top = top(grown)?;
+    if growth >= YOUNG_UNTIL {
+        return Some((grown, 1.0));
+    }
+    let young = tree(pine, variant, true);
+    Some((young, grown_top / top(young)?))
 }
 
 /// The index of a stone heap of `shape` (wrapped) and size (see [`stone_size`]).
@@ -333,7 +354,9 @@ fn conifer(g: &mut Geo, rng: &mut Rng, h: f32, r: f32, tiers: usize, girth: f32,
 /// with softly rounded edges, each split by cracks into four columns, the biggest tall at the
 /// back. Quarried down it loses its boulders (`size` 2, 1, 0).
 fn stone_heap(shape: usize, size: usize) -> Model {
-    let mut rng = Rng::new(307 + shape as u64 * 13 + size as u64 * 5);
+    // Seeded by the shape alone and built biggest first, so a heap quarried down keeps the
+    // boulders it has left as they were.
+    let mut rng = Rng::new(307 + shape as u64 * 13);
     // (centre, half size, height), the biggest first.
     let mut rocks = vec![(vec2(-1.55, -0.85), vec2(2.1, 2.0), 4.5), (vec2(1.8, -1.8), vec2(1.75, 1.7), 2.8), (vec2(0.3, 2.35), vec2(1.5, 1.45), 2.3)];
     if shape % STONE_SHAPES == 1 {
@@ -633,6 +656,47 @@ mod tests {
             assert!(lo.x > -reach && lo.y > -reach && hi.x < reach && hi.y < reach, "nature model {i} spreads too far: {lo} .. {hi}");
             assert!(hi.z < 16.0, "nature model {i} is too tall: {}", hi.z);
             assert!(g.vertices.len() < 16_000, "nature model {i} has {} vertices", g.vertices.len());
+        }
+    }
+
+    /// A heap shrinks as it is quarried: fewer stones never pick a bigger heap, and a smaller
+    /// heap is the bigger one with boulders taken away, the rest left as they were.
+    #[test]
+    fn heaps_shrink_as_they_are_quarried() {
+        assert_eq!(stone_size(1), 0);
+        assert_eq!(stone_size(8), STONE_SIZES - 1);
+        for amount in 1..8u8 {
+            assert!(stone_size(amount) <= stone_size(amount + 1), "{amount} stones pick a bigger heap than {}", amount + 1);
+        }
+        let ms = models();
+        for shape in 0..STONE_SHAPES {
+            for size in 1..STONE_SIZES {
+                let (small, big) = (&ms[stones(shape, size - 1)].geo.vertices, &ms[stones(shape, size)].geo.vertices);
+                assert!(small.len() < big.len(), "heap {shape}/{size} is no bigger than the size below");
+                let kept = small.iter().zip(big.iter()).all(|(a, b)| a.position == b.position);
+                assert!(kept, "heap {shape}: quarrying from size {size} changes the boulders left");
+            }
+        }
+    }
+
+    /// A tree is as tall on screen just before it swaps from the young model to the grown one as
+    /// just after, for every grown variant (measured as the game draws them: projected height
+    /// times the scale [`tree_model`] gives).
+    #[test]
+    fn trees_dont_jump_when_they_grow_up() {
+        let ms = models();
+        let top = |i: usize| Some(super::super::top(&ms[i].geo));
+        for pine in [false, true] {
+            for v in 0..3 {
+                let drawn = |growth: f32| {
+                    let (i, k) = tree_model(pine, v, growth, top).expect("every model has a height");
+                    // The game's growth scale (`tree_scale`): continuous through the swap.
+                    top(i).unwrap() * k * (0.3 + 0.7 * growth)
+                };
+                let (before, after) = (drawn(YOUNG_UNTIL - 1e-4), drawn(YOUNG_UNTIL));
+                assert!((before / after - 1.0).abs() < 0.01, "pine {pine} variant {v}: {before} world px young, {after} grown");
+                assert!(drawn(0.0) < drawn(0.2) && drawn(0.2) < before, "pine {pine} variant {v} doesn't grow while young");
+            }
         }
     }
 

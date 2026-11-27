@@ -439,6 +439,9 @@ pub struct Model {
     /// Made of parts a pixel or two thin (blades and stalks of grain): inked lightly, so the
     /// contour and the lines between parts don't swallow their colour.
     pub fine: bool,
+    /// The game draws its shadow from the sprite's silhouette, as it does a painting's (trees,
+    /// stones and fields), so the bake makes no ground shadow.
+    pub silhouette_shadow: bool,
 }
 
 /// Vertices of a model that turn about `axis` through `centre` while the building works. The
@@ -481,12 +484,15 @@ pub fn footprint_half(size: sim::Size) -> f32 {
 }
 
 /// A baked model: the sprite the game draws, its frames while working (if part of it turns),
-/// and its ground shadow (a white mask and where it lies, in world pixels from the node).
+/// and its ground shadow (a white mask and where it lies, in world pixels from the node; none
+/// for a model with [`Model::silhouette_shadow`]).
 pub struct Baked {
     pub sprite: crate::art::Sprite,
+    /// How far the model's top stands above its node on screen (see [`top`]).
+    pub top: f32,
     frames: Vec<crate::art::Sprite>,
     cycle: f32,
-    shadow: (Texture2D, Rect),
+    shadow: Option<(Texture2D, Rect)>,
 }
 
 impl Baked {
@@ -509,10 +515,18 @@ impl Baked {
     /// along the same sun offset as every other sprite (`SUN_SHADOW`), so it matches trees and
     /// people around it.
     pub fn shadow(&self, node: Vec2, zoom: f32) {
-        let (tex, r) = &self.shadow;
+        let Some((tex, r)) = &self.shadow else { return };
         let params = DrawTextureParams { dest_size: Some(r.size() * zoom), ..Default::default() };
         draw_texture_ex(tex, node.x + r.x * zoom, node.y + r.y * zoom, WHITE, params);
     }
+}
+
+/// How far the top of `geo` stands above its node on screen, in world pixels at zoom 1: how
+/// tall the model is drawn, without the margin round its sprite.
+pub fn top(geo: &Geo) -> f32 {
+    let view = Mat4::look_at_rh(VIEW.normalize() * 100.0, Vec3::ZERO, Vec3::Z);
+    let node = view.transform_point3(Vec3::ZERO).y;
+    geo.vertices.iter().map(|v| view.transform_point3(v.position).y - node).fold(0.0, f32::max) * UNIT
 }
 
 /// The model flattened onto the ground along the sun offset, in world pixels from the node.
@@ -779,10 +793,11 @@ impl Baker {
             let frame = self.shoot(job, &meshes);
             job.frames.push(frame);
         } else {
-            let shadow = bake_shadow(&self.rt, &self.depth, &job.model.geo, &job.meshes);
+            let shadow = (!job.model.silhouette_shadow).then(|| bake_shadow(&self.rt, &self.depth, &job.model.geo, &job.meshes));
             let cycle = job.model.spin.as_ref().map_or(1.0, |spin| spin.cycle);
             let sprite = job.sprite.take().expect("the plain pose is baked before the shadow");
-            return Some(Baked { sprite, frames: std::mem::take(&mut job.frames), cycle, shadow });
+            let top = top(&job.model.geo);
+            return Some(Baked { sprite, top, frames: std::mem::take(&mut job.frames), cycle, shadow });
         }
         None
     }
