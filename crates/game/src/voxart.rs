@@ -325,6 +325,14 @@ pub(crate) fn facing(dir: Vec2) -> usize {
     }
 }
 
+/// The walk phase (0..1 per stride pair: two steps between nodes) of a walker `progress` (0..1)
+/// of the way through a step with `left` steps of its path to go after it. The steps left
+/// count down by one a step, so the feet alternate on every step, whichever way the road runs
+/// (node ids don't: a step can change one by an even number).
+pub(crate) fn walk_phase(left: usize, progress: f32) -> f32 {
+    ((left % 2) as f32 + progress) / 2.0
+}
+
 /// The walk frame at `phase` (0..1 per stride pair); standing still uses the passing pose.
 pub(crate) fn walk_frame(moving: bool, phase: f32) -> usize {
     if moving {
@@ -1025,6 +1033,16 @@ mod focus {
 
 #[cfg(test)]
 mod tests {
+    /// Each step of a path takes the other half of the walk cycle from the last, so the frames
+    /// run 0, 1, 2, 3 over every two steps.
+    #[test]
+    fn steps_alternate_halves_of_the_walk() {
+        let frames: Vec<usize> = (0..6usize).rev().flat_map(|left| [0.1, 0.6].map(|p| super::walk_frame(true, super::walk_phase(left, p)))).collect();
+        for pair in frames.windows(2) {
+            assert_eq!(pair[1], (pair[0] + 1) % super::WALK_FRAMES, "walk frames {frames:?}");
+        }
+    }
+
     #[test]
     fn modelled_wares_follow_the_sim_order() {
         assert_eq!(vox::props::WARES.len(), sim::Ware::ALL.len());

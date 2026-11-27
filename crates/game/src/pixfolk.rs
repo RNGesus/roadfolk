@@ -21,8 +21,10 @@
 //! - the shirt comes again on its own layer in neutral greys, tinted per trade when drawn.
 //!
 //! `--settlers pixel` (`?settlers=pixel`) turns them on; `P` switches between them and the
-//! style's own folk. Sprites from here are [`Sprite::pixel`]s: `Sprite::place` scales them by a
-//! whole number of screen pixels per texel and snaps them to the pixel grid.
+//! style's own folk. They render a few images a frame ([`PixelBake`]), the style's own folk
+//! standing in until they are done. Sprites from here are [`Sprite::pixel`]s: `Sprite::place`
+//! scales them all by the same whole number of device pixels per texel ([`crate::art::pixel_texel`])
+//! and snaps them to the pixel grid.
 
 use crate::art::Sprite;
 use crate::live3d::Mat as LMat;
@@ -38,6 +40,28 @@ use vox::{look, Mat, Theme};
 /// Texels per world pixel. At the usual zoom of 2.8 one texel is two screen pixels, and a
 /// walking figure stands about 22 texels tall.
 pub const DENSITY: f32 = 1.4;
+
+/// The zoom the pixel folk are really drawn at for zoom `z`: their texels snap to whole device
+/// pixels (see [`crate::art::pixel_texel`]), so a load placed on a head must be lifted by this,
+/// not `z`, or it floats above the cap or sinks into it.
+pub fn zoom(z: f32) -> f32 {
+    crate::art::pixel_texel(z, DENSITY, macroquad::prelude::screen_dpi_scale()) * DENSITY
+}
+
+/// A person's frame after the walk frames: standing, feet together and both soles down.
+pub const STAND: usize = WALK_FRAMES;
+/// A person's frames: walking, then standing.
+const PERSON_FRAMES: usize = WALK_FRAMES + 1;
+
+/// Where a person's image is among [`PixelFolk::person`]'s (and the order [`jobs`] renders them).
+fn person_slot(carrying: bool, facing: usize, frame: usize) -> usize {
+    (usize::from(carrying) * FACINGS + facing) * PERSON_FRAMES + frame
+}
+
+/// The frame of a person walking at `phase`, or standing.
+fn person_frame(moving: bool, phase: f32) -> usize {
+    if moving { walk_frame(true, phase) } else { STAND }
+}
 
 /// Rays per texel along each axis.
 const SS: usize = 4;
@@ -312,8 +336,8 @@ pub fn render(sc: &Scene, scale: f32, tint: Option<Mat>) -> Image {
 
 /// Everything the pixel folk are drawn with, rendered once.
 pub struct PixelFolk {
-    /// `[carrying][facing][frame]`: a walking figure, and its shirt alone (drawn tinted on top).
-    person: Vec<Vec<Vec<(Sprite, Sprite)>>>,
+    /// By [`person_slot`]: a walking or standing figure, and its shirt alone (drawn tinted on top).
+    person: Vec<(Sprite, Sprite)>,
     /// `[pose][facing][frame]`: at work, and the shirt.
     workers: Vec<Vec<Vec<(Sprite, Sprite)>>>,
     /// `[stag][facing][frame]`: hinds and stags, walking, then grazing.
@@ -365,13 +389,14 @@ fn figure(s: &mut Scene, off: f32, hands: [V3; 2], stride: f32, lifted: Option<u
 }
 
 /// A walking settler facing +x in walk frame `frame` (0..4): feet planted wide apart in frames
-/// 0 and 2, one foot lifted passing the other in 1 and 3, the arms swinging against the legs.
-/// `carrying`: the right hand up steadying the load on the cap instead.
+/// 0 and 2, one foot lifted passing the other in 1 and 3, the arms swinging against the legs;
+/// or standing ([`STAND`]), feet together on the ground. `carrying`: the right hand up steadying
+/// the load on the cap instead.
 fn walker(frame: usize, carrying: bool) -> Scene {
     let mut s = Scene::new(4, 4, 9, 0);
-    let stride = [1.0, 0.0, -1.0, 0.0][frame % 4];
-    // From frame 0 to 2 the left foot swings forward past the right: lifted in frame 1.
-    let lifted = [None, Some(1), None, Some(0)][frame % 4];
+    // Frame 0 has the left foot forward, frame 2 the right: from 0 to 2 the right foot swings
+    // forward past the planted left, lifted in frame 1, and from 2 back to 0 the left, in 3.
+    let (stride, lifted) = if frame == STAND { (0.0, None) } else { ([1.0, 0.0, -1.0, 0.0][frame % 4], [None, Some(0), None, Some(1)][frame % 4]) };
     let swing = |y: f32, k: f32| [2.0 + k * 1.3, y, 3.1];
     let right = if carrying { [2.25, 0.55, 7.0] } else { swing(0.75, stride) };
     figure(&mut s, 0.0, [right, swing(3.25, -stride)], stride, lifted);
@@ -404,7 +429,7 @@ fn worker(pose: Pose, frame: usize) -> Scene {
 /// `nature::deer` but drawn to read at a few texels from any side: a bigger head with long ears,
 /// a larger pale rump patch, thicker legs, and when grazing the head turned out to one side, so
 /// a deer seen from behind still shows it. `facing` (the quarter turn it will be drawn at)
-/// picks the side the camera sees.
+/// picks the side the camera sees ([`towards_camera`]).
 fn deer(frame: usize, stag: bool, facing: u32) -> Scene {
     let mut s = Scene::new(8, 8, 10, 0);
     let graze = frame == GRAZE;
@@ -418,7 +443,7 @@ fn deer(frame: usize, stag: bool, facing: u32) -> Scene {
     s.ellipsoid(Mat::Coat, [4.0, y, 4.1], [2.45, 1.05, 1.05]);
     s.ellipsoid(Mat::Coat, [3.9, y, 3.6], [2.0, 0.9, 0.6]).tone(3);
     s.ellipsoid(Mat::Plaster, [1.65, y, 4.35], [0.55, 0.85, 0.85]).tone(2);
-    let head = if graze { [6.9, y + if facing.is_multiple_of(2) { -1.5 } else { 1.5 }, 1.6] } else { [6.6, y, 7.0] };
+    let head = if graze { [6.9, y + 1.5 * towards_camera(facing), 1.6] } else { [6.6, y, 7.0] };
     s.rod(Mat::Coat, [5.6, y, 4.6], [head[0] - 0.3, head[1], head[2] - 0.1], 0.55);
     s.ellipsoid(Mat::Coat, head, [0.95, 0.6, 0.62]);
     s.ellipsoid(Mat::Dark, [head[0] + 0.85, head[1], head[2] - 0.15], [0.26, 0.28, 0.26]).tone(0);
@@ -435,15 +460,23 @@ fn deer(frame: usize, stag: bool, facing: u32) -> Scene {
     s
 }
 
-/// What to render, in the order [`PixelFolk::load`] takes the images.
-fn jobs() -> Vec<Box<dyn FnOnce() -> Image + Send>> {
-    let mut jobs: Vec<Box<dyn FnOnce() -> Image + Send>> = Vec::new();
-    for carrying in [false, true] {
-        for f in 0..FACINGS as u32 {
-            for i in 0..WALK_FRAMES {
-                jobs.push(Box::new(move || render(&walker(i, carrying).turned(f), FOLK, Some(Mat::Shirt))));
-            }
-        }
+/// Which way along its own y (+1 or -1) a model facing +x turns towards the camera once it is
+/// turned `facing` quarters. The camera looks down from +x +y, and a quarter turn takes +x to
+/// +y and +y to -x: unturned, +y faces the camera; turned once, -y does (it lands on +x); and
+/// so on round.
+fn towards_camera(facing: u32) -> f32 {
+    if matches!(facing % 4, 0 | 3) { 1.0 } else { -1.0 }
+}
+
+type Job = Box<dyn FnOnce() -> Image + Send>;
+
+/// What to render, in the order [`PixelFolk::from_images`] takes the images.
+fn jobs() -> Vec<Job> {
+    let mut jobs: Vec<Job> = Vec::new();
+    // People by [`person_slot`].
+    for slot in 0..2 * FACINGS * PERSON_FRAMES {
+        let (carrying, f, i) = (slot >= FACINGS * PERSON_FRAMES, (slot / PERSON_FRAMES % FACINGS) as u32, slot % PERSON_FRAMES);
+        jobs.push(Box::new(move || render(&walker(i, carrying).turned(f), FOLK, Some(Mat::Shirt))));
     }
     for pose in Pose::ALL {
         for f in 0..FACINGS as u32 {
@@ -482,14 +515,47 @@ fn jobs() -> Vec<Box<dyn FnOnce() -> Image + Send>> {
     jobs
 }
 
+/// The pixel folk while they render: a few images a frame, so turning them on doesn't stop the
+/// game for the seconds the whole set takes (in the browser, on one thread).
+pub struct PixelBake {
+    /// Still to render, the next last.
+    jobs: Vec<Job>,
+    images: Vec<Image>,
+}
+
+impl PixelBake {
+    pub fn new() -> PixelBake {
+        let mut jobs = jobs();
+        jobs.reverse();
+        PixelBake { jobs, images: Vec::new() }
+    }
+
+    /// Renders images for about `budget` seconds (at least one batch: one image on the web, one
+    /// per core natively), or all of them with `None`. Returns the folk once every image is done.
+    pub fn advance(&mut self, budget: Option<f64>) -> Option<PixelFolk> {
+        let start = macroquad::time::get_time();
+        let batch = if cfg!(target_arch = "wasm32") { 1 } else { std::thread::available_parallelism().map_or(4, |n| n.get()) };
+        while !self.jobs.is_empty() {
+            let rest = self.jobs.len().saturating_sub(batch);
+            let mut chunk = self.jobs.split_off(rest);
+            chunk.reverse();
+            self.images.extend(crate::voxart::parallel(chunk));
+            if budget.is_some_and(|b| macroquad::time::get_time() - start >= b) {
+                break;
+            }
+        }
+        self.jobs.is_empty().then(|| PixelFolk::from_images(std::mem::take(&mut self.images)))
+    }
+}
+
 impl PixelFolk {
-    pub fn load() -> PixelFolk {
-        let images = crate::voxart::parallel(jobs());
+    /// The folk from every image of [`jobs`], in its order.
+    fn from_images(images: Vec<Image>) -> PixelFolk {
         let mut it = images.iter();
         let sprite = |im: &Image| Sprite::pixel(im.width, im.height, &im.rgba, im.anchor, DENSITY);
         let pair = |im: &Image| (sprite(im), Sprite::pixel(im.width, im.height, im.tint.as_ref().expect("baked with its shirt"), im.anchor, DENSITY));
         let mut take = |n: usize| it.by_ref().take(n).collect::<Vec<_>>();
-        let person = (0..2).map(|_| (0..FACINGS).map(|_| take(WALK_FRAMES).into_iter().map(pair).collect()).collect()).collect();
+        let person = take(2 * FACINGS * PERSON_FRAMES).into_iter().map(pair).collect();
         let workers = Pose::ALL.iter().map(|_| (0..FACINGS).map(|_| take(POSE_FRAMES).into_iter().map(pair).collect()).collect()).collect();
         let deer = (0..2).map(|_| (0..FACINGS).map(|_| take(GRAZE + 1).into_iter().map(sprite).collect()).collect()).collect();
         let donkey = (0..FACINGS).map(|_| take(WALK_FRAMES).into_iter().map(sprite).collect()).collect();
@@ -498,10 +564,10 @@ impl PixelFolk {
         PixelFolk { person, workers, deer, donkey, herd, wares }
     }
 
-    /// A walking figure heading along `dir` (screen space), at walk phase `phase`; `carrying`
-    /// holds a load on its head.
+    /// A figure heading along `dir` (screen space), walking at walk phase `phase` or standing;
+    /// `carrying` holds a load on its head.
     pub fn person(&self, dir: Vec2, moving: bool, phase: f32, carrying: bool) -> &(Sprite, Sprite) {
-        &self.person[carrying as usize][facing(dir)][walk_frame(moving, phase)]
+        &self.person[person_slot(carrying, facing(dir), person_frame(moving, phase))]
     }
 
     /// A worker at work in frame `frame` of `pose`, facing `dir`.
@@ -587,7 +653,7 @@ mod tests {
         let started = std::time::Instant::now();
         let images: Vec<Image> = crate::voxart::parallel(jobs());
         eprintln!("{} images in {:.2?}", images.len(), started.elapsed());
-        let rows: Vec<usize> = [FACINGS * WALK_FRAMES; 2].into_iter()
+        let rows: Vec<usize> = [FACINGS * PERSON_FRAMES; 2].into_iter()
             .chain(Pose::ALL.iter().map(|_| FACINGS * POSE_FRAMES))
             .chain([FACINGS * (GRAZE + 1); 2])
             .chain([FACINGS * WALK_FRAMES; 5])
@@ -630,6 +696,73 @@ mod tests {
         }
         let flipped: Vec<u8> = px.chunks(width * 4).rev().flatten().copied().collect();
         macroquad::texture::Image { bytes: flipped, width: width as u16, height: height as u16 }.export_png(&path);
+    }
+
+    /// A carrying figure raises its right hand to the load on its cap, the others keep their
+    /// hands low; and [`PixelFolk::person`]'s slots hold the figure asked for.
+    #[test]
+    fn carriers_raise_a_hand_to_the_load() {
+        let hands = |frame: usize, carrying: bool| -> Vec<f32> {
+            walker(frame, carrying).prims.iter().filter_map(|p| match (p.mat, &p.sdf) {
+                (Some(Mat::Skin), Sdf::Ellipsoid { c, r }) if r[0] < 0.5 => Some(c[2]),
+                _ => None,
+            }).collect()
+        };
+        for i in 0..PERSON_FRAMES {
+            assert!(hands(i, true)[0] > CAP_TOP - 1.5, "frame {i}: the carrying hand is not up at the load");
+            assert!(hands(i, false).iter().all(|&z| z < 4.5), "frame {i}: an empty-handed figure raises a hand");
+        }
+        let images = crate::voxart::parallel(jobs().into_iter().take(2 * FACINGS * PERSON_FRAMES).collect());
+        let mut differ = 0;
+        for carrying in [false, true] {
+            for f in 0..FACINGS {
+                for i in 0..PERSON_FRAMES {
+                    let want = render(&walker(i, carrying).turned(f as u32), FOLK, Some(Mat::Shirt));
+                    assert!(images[person_slot(carrying, f, i)].rgba == want.rgba, "slot of carrying {carrying}, facing {f}, frame {i} holds another figure");
+                    differ += usize::from(carrying && want.rgba != images[person_slot(false, f, i)].rgba);
+                }
+            }
+        }
+        assert!(differ > FACINGS, "carrying and empty-handed figures look alike");
+    }
+
+    /// The lifted foot is the one swinging forward, and a standing figure has both feet down.
+    #[test]
+    fn the_swinging_foot_is_lifted_and_standing_feet_are_down() {
+        // The boots' heights and how far forward they are: right, then left.
+        let boots = |frame: usize| -> Vec<(f32, f32)> {
+            walker(frame, false).prims.iter().filter_map(|p| match (p.mat, &p.sdf) {
+                (Some(Mat::Boots), Sdf::Ellipsoid { c, .. }) => Some((c[0], c[2])),
+                _ => None,
+            }).collect()
+        };
+        for (frame, from, to) in [(1, 0, 2), (3, 2, 0)] {
+            let (before, after) = (boots(from), boots(to));
+            let lifted = boots(frame).iter().enumerate().max_by(|a, b| a.1 .1.total_cmp(&b.1 .1)).unwrap().0;
+            assert!(after[lifted].0 > before[lifted].0, "frame {frame} lifts the foot that is pushing back");
+        }
+        let stand = boots(STAND);
+        assert!((stand[0].1 - stand[1].1).abs() < 1e-6 && (stand[0].0 - stand[1].0).abs() < 1e-6, "standing feet {stand:?}");
+        assert_eq!(person_frame(false, 0.3), STAND);
+    }
+
+    /// A grazing deer turns its head out to the side the camera sees, in every facing.
+    #[test]
+    fn grazing_deer_turn_their_heads_to_the_camera() {
+        for f in 0..4u32 {
+            let s = deer(GRAZE, false, f).turned(f);
+            // The muzzle is the highest dark blob (the others are hooves).
+            let nose = s.prims.iter().filter_map(|p| match (p.mat, &p.sdf) {
+                (Some(Mat::Dark), Sdf::Ellipsoid { c, .. }) => Some(*c),
+                _ => None,
+            }).max_by(|a, b| a[2].total_cmp(&b[2])).unwrap();
+            // Which way the deer faces once turned, and its side across that.
+            let ahead = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)][f as usize];
+            let (dx, dy) = (nose[0] - 4.0, nose[1] - 4.0);
+            let along = dx * ahead.0 + dy * ahead.1;
+            let side = (dx - along * ahead.0, dy - along * ahead.1);
+            assert!(side.0 + side.1 > 1.0, "facing {f}: the head turns away from the camera ({side:?})");
+        }
     }
 
     #[test]

@@ -246,7 +246,7 @@ fn parse_args() -> Args {
         game_sheet: None,
         props_sheet: None,
     };
-    let mut it = web::args().into_iter();
+    let mut it = web::args().into_iter().peekable();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--seed" => args.seed = it.next().filter(|v| !v.trim().is_empty()),
@@ -287,7 +287,8 @@ fn parse_args() -> Args {
                     eprintln!("--art wants one of: painted, voxel, smooth, fine, illustrated");
                 }
             }
-            "--settlers" => match it.next().unwrap_or_default().as_str() {
+            // A missing value (`?settlers=&demo`) leaves the next flag alone.
+            "--settlers" => match it.next_if(|v| !v.starts_with("--")).unwrap_or_default().as_str() {
                 "pixel" => args.pixel_settlers = true,
                 "style" => args.pixel_settlers = false,
                 v => eprintln!("--settlers wants pixel or style, not {v:?}"),
@@ -804,9 +805,10 @@ impl Game {
                 self.say(format!("{} buildings (T for the next theme{note})", theme.name()));
             }
             Action::Settlers => {
-                let on = self.art.pixel_folk().is_none();
+                let on = !self.art.pixel_folk_on();
                 self.art.set_pixel_folk(on);
-                self.say(format!("{} settlers (P to switch)", if on { "pixel" } else { "the art style's" }));
+                let ready = if on && self.art.pixel_folk().is_none() { ", drawing them" } else { "" };
+                self.say(format!("{} settlers (P to switch{ready})", if on { "pixel" } else { "the art style's" }));
             }
             Action::Demo => {
                 let built = scenario::build_demo_economy(&mut self.world);
@@ -1620,8 +1622,7 @@ impl Game {
             Some(n) => self.node_pos[n as usize] - self.node_pos[w.pos as usize],
             None => vec2(self.facing(w, id), 0.0),
         };
-        // Two frames per step between nodes; alternate feet on alternate nodes.
-        let phase = ((w.pos % 2) as f32 + (w.step as f32 + self.alpha()) / STEP_TICKS as f32) / 2.0;
+        let phase = voxart::walk_phase(w.path.len(), (w.step as f32 + self.alpha()) / STEP_TICKS as f32);
         (dir, phase)
     }
 
@@ -1706,15 +1707,22 @@ impl Game {
                 sprite.draw(at, tint);
             }
         };
-        // A figure, its shirt tinted, and a ware on its head (or on a donkey's back).
-        let figure = |(body, cloth): &(art::Sprite, art::Sprite), p: Vec2, shirt: Color, ware: Option<Ware>, top: f32| {
+        // A ware `top` world pixels above `p`, on a head or a donkey's back: lifted by the zoom
+        // the folk are really drawn at, and its shadow cast from `p`'s ground.
+        let load = |w: Ware, p: Vec2, top: f32| {
+            let load = px.ware(ware_index(w));
+            let mut at = load.place(p - vec2(0.0, top) * pixfolk::zoom(z), z);
+            at.ground = p.y;
+            draw(load, at, WHITE);
+        };
+        // A figure, its shirt tinted, and a ware on its head.
+        let figure = |(body, cloth): &(art::Sprite, art::Sprite), p: Vec2, shirt: Color, ware: Option<Ware>| {
             draw(body, body.place(p, z), WHITE);
             if !shadow {
                 cloth.draw(cloth.place(p, z), shirt_tint(shirt));
             }
             if let Some(w) = ware {
-                let load = px.ware(ware_index(w));
-                draw(load, load.place(p - vec2(0.0, top) * z, z), WHITE);
+                load(w, p, pixfolk::HEAD_TOP);
             }
         };
         match *s {
@@ -1727,21 +1735,20 @@ impl Game {
                     let d = px.donkey(dir, c.walker.is_moving(), phase);
                     draw(d, d.place(p, z), WHITE);
                     if let Some(w) = ware {
-                        let load = px.ware(ware_index(w));
-                        draw(load, load.place(p - vec2(0.0, pixfolk::LOAD_TOP) * z, z), WHITE);
+                        load(w, p, pixfolk::LOAD_TOP);
                     }
                 } else {
-                    figure(px.person(dir, c.walker.is_moving(), phase, ware.is_some()), p, pixfolk::CARRIER_SHIRT, ware, pixfolk::HEAD_TOP);
+                    figure(px.person(dir, c.walker.is_moving(), phase, ware.is_some()), p, pixfolk::CARRIER_SHIRT, ware);
                 }
             }
             Sprite::Worker(i) => {
                 let w = &self.world.workers[i as usize];
                 match self.work_pose(i, z) {
-                    Some((pose, at, dir)) => figure(px.worker(pose, dir, self.work_frame(pose, i, t)), at, worker_shirt(w.kind), None, 0.0),
+                    Some((pose, at, dir)) => figure(px.worker(pose, dir, self.work_frame(pose, i, t)), at, worker_shirt(w.kind), None),
                     None => {
                         let (dir, phase) = self.walk_pose(&w.walker, i + 10_000);
                         let p = self.walker_pos(&w.walker);
-                        figure(px.person(dir, w.walker.is_moving(), phase, w.carrying.is_some()), p, worker_shirt(w.kind), w.carrying, pixfolk::HEAD_TOP);
+                        figure(px.person(dir, w.walker.is_moving(), phase, w.carrying.is_some()), p, worker_shirt(w.kind), w.carrying);
                     }
                 }
             }
