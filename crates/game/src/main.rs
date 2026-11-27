@@ -1731,7 +1731,7 @@ impl Game {
                         draw(load, load.place(p - vec2(0.0, pixfolk::LOAD_TOP) * z, z), WHITE);
                     }
                 } else {
-                    figure(px.person(dir, c.walker.is_moving(), phase), p, pixfolk::CARRIER_SHIRT, ware, pixfolk::HEAD_TOP);
+                    figure(px.person(dir, c.walker.is_moving(), phase, ware.is_some()), p, pixfolk::CARRIER_SHIRT, ware, pixfolk::HEAD_TOP);
                 }
             }
             Sprite::Worker(i) => {
@@ -1741,7 +1741,7 @@ impl Game {
                     None => {
                         let (dir, phase) = self.walk_pose(&w.walker, i + 10_000);
                         let p = self.walker_pos(&w.walker);
-                        figure(px.person(dir, w.walker.is_moving(), phase), p, worker_shirt(w.kind), w.carrying, pixfolk::HEAD_TOP);
+                        figure(px.person(dir, w.walker.is_moving(), phase, w.carrying.is_some()), p, worker_shirt(w.kind), w.carrying, pixfolk::HEAD_TOP);
                     }
                 }
             }

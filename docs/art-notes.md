@@ -259,23 +259,37 @@ An optional early-90s-style look for the people and animals: small, chunky figur
 and a few flat shades, drawn over the illustrated or live buildings. Switch it on with
 `?settlers=pixel` (`--settlers pixel` natively) or the `P` key. The default stays the current look.
 
-- **How it is made**: the vox shape models (person, worker poses, deer, pack donkey, pen pigs and
-  donkeys, wares) are rendered at a low density (1.4 texels per world unit, 4×4 rays per texel). Each
-  texel takes its majority material, and that is mapped to a `live3d::Mat` colour (Skin, Hair and
-  Breeches were added, sampled from the painted carrier). The light is snapped to four bands and the
-  colours to 6-bit steps. Edges between parts, or depth steps, drop a band, and an ink outline goes
-  around the figure. The heads are enlarged by 1.3× and get one-texel eyes. Walkers use a slimmer body
-  with a longer stride than `models::person`.
+- **How it is made**: the folk are rendered from shape models, but from models drawn for this
+  size, not the modelled styles' ones scaled down. Scaling down averaged a settler into a blob:
+  the cap merged into the hair, the arms into the body, and the legs into one stump.
+  - The settler (`pixfolk::figure`) is designed for about 23 texels, measured against Settlers 1
+    (1993) figures as a yardstick, not copied. It has a head and red cap a third of its height, a
+    short body with a dark belt between the shirt and the breeches, and thick limbs that swing
+    clear of the body. It also has big hands and boots, and dots for eyes. In walking, the feet are
+    planted wide, then one is lifted as it passes the other.
+  - Workers keep `models::worker`'s tools and grips on that body.
+  - Deer have bigger heads and ears. A grazing deer turns its head out to the camera's side, so
+    one seen from behind still reads as a deer.
+  - Rendering is at 1.4 texels per world unit, 4×4 rays per texel. A texel takes the nearest
+    material that covers 5 of its 16 rays, so a hand in front of the body survives. Otherwise
+    it takes the majority material.
+  - The light falls into three shades per material from the `live3d::Mat` palette (Skin, Hair and
+    Breeches were added, sampled from the painted carrier).
+  - A part behind a nearer one gets a dark inner line (an arm over the body, the cap over the
+    hair), and an ink outline goes around the figure.
 - **Crisp pixels**: `Sprite::pixel` places these sprites at whole screen pixels and scales them to a
-  whole number of screen pixels per texel (they fall back to true scale with mipmaps below 1).
+  whole number of screen pixels per texel (they fall back to true scale with mipmaps below 1). At
+  zoom 2.8 one texel is 2 screen pixels.
 - **Tint**: the shirt texels form the trade-colour tint layer as before. Carriers wear the painted
-  carriers' blue (`CARRIER_SHIRT`), because cream read as road dust.
+  carriers' blue (`CARRIER_SHIRT`), against the red cap.
+- **Wares**: carried wares are drawn twice their true size, on the cap. A carrying settler raises one
+  hand to the load.
 - **Weak spots**:
-  - The figures are about 20% taller than the painted carriers.
-  - A grazing deer seen from behind is a brown lump.
-  - Workers at work use the wider vox worker body.
+  - All settlers wear the same red cap. Trades are told apart only by the shirt and the tool.
+  - The figures are as large as the painted carriers, so larger against the buildings than the
+    period's figures were.
   - Wares lying at flags stay in the illustrated style.
-  - The roughly 240 images are baked on the main thread on wasm.
+  - The roughly 260 images are baked on the main thread on wasm.
 
 ## What we can or should do
 

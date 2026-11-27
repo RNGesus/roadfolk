@@ -1,17 +1,22 @@
 //! Pixel folk: the settlers and animals as small pixel sprites in the manner of early-90s
-//! isometric settlement games: chunky figures a couple of dozen pixels tall, a few flat shades
+//! isometric settlement games: chunky figures a couple of dozen pixels tall, three flat shades
 //! per colour and a dark outline, drawn with hard pixel edges at whole-pixel steps.
 //!
-//! They are not drawn by hand. The `vox` shape models the modelled styles already use (the
-//! walking figure, its seven work poses, roe deer, pack donkeys, pigs and donkeys and their
-//! young, and the wares) are rendered again here, at [`DENSITY`] texels per world pixel:
-//! - every texel takes 4 × 4 rays and keeps the material most of them hit (or none, when less
-//!   than half do), so a texel is one colour, never a blend;
+//! They are rendered from shape models, but models drawn for this size rather than the modelled
+//! styles' scaled down (which averages a settler into a blob): [`figure`] has a head and red
+//! cap a third of its height, a short body with a dark belt between the shirt and the breeches,
+//! thick limbs that swing clear of the body, big hands and boots, and dots for eyes; workers
+//! keep `models::worker`'s tools and grips on that body; deer ([`deer`]) get bigger heads and
+//! ears, and turn the head out to the camera's side when grazing. Then, at [`DENSITY`] texels
+//! per world pixel:
+//! - every texel takes 4 × 4 rays and is one colour, never a blend: the nearest material that
+//!   [`FRONT_RAYS`] of them hit (so a hand in front of the body keeps its texels), else the one
+//!   most rays hit, or none when less than half hit anything;
 //! - the light (the voxel baker's fixed face light, and the model's own shadow) falls into
-//!   [`BANDS`] hard bands, each a fixed shade of the material's colour from the live models'
-//!   palette (`live3d::Mat`), so the folk sit with the buildings;
-//! - a texel just behind a nearer part (an arm over the body, a leg in front of the other) drops
-//!   a band, which draws the limbs apart;
+//!   three [`BANDS`], each a fixed shade of the material's colour from the live models' palette
+//!   (`live3d::Mat`), so the folk sit with the buildings;
+//! - a texel just behind a nearer part (an arm over the body, a leg past the other, the cap
+//!   over the hair) takes a darker inner line, which draws the parts apart;
 //! - a one-texel ink outline runs round the silhouette;
 //! - the shirt comes again on its own layer in neutral greys, tinted per trade when drawn.
 //!
@@ -27,7 +32,7 @@ use vox::bake::{A, H};
 use vox::models::{self, Pose, POSE_FRAMES};
 use vox::nature::{self, GRAZE, WALK_FRAMES};
 use vox::props::{self, WARES, WARE_DETAIL};
-use vox::shape::{Field, Paint, Prim, Scene, Sdf, V3};
+use vox::shape::{Field, Paint, Scene, Sdf, V3};
 use vox::{look, Mat, Theme};
 
 /// Texels per world pixel. At the usual zoom of 2.8 one texel is two screen pixels, and a
@@ -40,10 +45,21 @@ const SS: usize = 4;
 /// Clear texels round the image, for the outline.
 const MARGIN: f32 = 2.0;
 
-/// Light bands, darkest first: (upper bound of the light, colour factor). The voxel baker's
-/// face light gives tops 1.0, the sunny side 0.84 and the far side 0.68; the model's own shadow
-/// takes off a quarter.
-const BANDS: [(f32, f32); 4] = [(0.5, 0.5), (0.72, 0.7), (0.9, 0.9), (f32::INFINITY, 1.08)];
+/// Light bands, darkest first: (upper bound of the light, colour factor): three shades a
+/// colour. The voxel baker's face light gives tops 1.0, the sunny side 0.84 and the far side
+/// 0.68; the model's own shadow takes off a quarter.
+const BANDS: [(f32, f32); 3] = [(0.6, 0.64), (0.8, 0.84), (f32::INFINITY, 1.04)];
+
+/// The inner line between a part and a nearer one in front of it (an arm over the body, one
+/// leg past the other): the material's shadow shade darkened by this.
+const EDGE_DARK: f32 = 0.66;
+
+/// How much nearer (model units, along the view) a different part must be to draw that line.
+const EDGE_STEP: f32 = 0.3;
+
+/// Of the 16 rays of a texel, how many the nearest material needs to win it over a majority
+/// behind (so a hand or an arm in front of the body keeps its texels).
+const FRONT_RAYS: usize = 5;
 
 /// The outline, `live3d::Mat::Void`'s warm near-black.
 const INK: [u8; 3] = [40, 26, 20];
@@ -54,9 +70,9 @@ const STEP: f32 = 0.9;
 /// Towards the sun, as the voxel baker's: upper left on screen.
 const SUN: V3 = [-0.6, 0.2, 0.78];
 
-/// Where a carried ware sits above the ground, in world pixels: on the walker's hair, which
-/// reaches about 7.9 units with its larger head.
-pub const HEAD_TOP: f32 = 7.7 * H / PX_PER_WORLD;
+/// Where a carried ware sits above the ground, in world pixels: on the walker's cap, which
+/// reaches [`CAP_TOP`] units.
+pub const HEAD_TOP: f32 = (CAP_TOP - 0.3) / FOLK * H / PX_PER_WORLD;
 
 /// The top of a pack donkey's pack frame, in world pixels.
 pub const LOAD_TOP: f32 = nature::DONKEY_LOAD_Z * H / PX_PER_WORLD - 0.4;
@@ -66,7 +82,8 @@ pub const LOAD_TOP: f32 = nature::DONKEY_LOAD_Z * H / PX_PER_WORLD - 0.4;
 pub const CARRIER_SHIRT: macroquad::prelude::Color = macroquad::prelude::Color::new(78.0 / 255.0, 104.0 / 255.0, 160.0 / 255.0, 1.0);
 
 /// How much larger than true to scale wares are drawn (as in the modelled styles).
-const WARE_ENLARGE: f32 = 1.35;
+/// Larger than there: the period's carriers bear loads nearly as wide as themselves.
+const WARE_ENLARGE: f32 = 2.0;
 
 /// One model rendered: the figure, the texels of its tinted material on their own, and where the
 /// centre of its footprint lands (whole texels, so the figure sits on the pixel grid).
@@ -138,8 +155,7 @@ fn shade(paint: Paint, band: usize) -> [u8; 3] {
     let k = BANDS[band].1 * tone_factor(mat, tone);
     let tint = match band {
         0 => [0.94, 0.96, 1.08],
-        1 => [0.97, 0.98, 1.03],
-        3 => [1.03, 1.01, 0.95],
+        2 => [1.03, 1.01, 0.95],
         _ => [1.0, 1.0, 1.0],
     };
     let c = base(mat);
@@ -214,21 +230,32 @@ pub fn render(sc: &Scene, scale: f32, tint: Option<Mat>) -> Image {
                     let Some(paint) = [0.02, 0.15, 0.4].iter().find_map(|&e| f.mat_at(at(p, n, -e))) else { continue };
                     let lifted = at(p, n, 0.03);
                     let facing_sun = n[0] * sun[0] + n[1] * sun[1] + n[2] * sun[2] > 0.0;
-                    let lit = if facing_sun && march(lifted, sun).is_none() { 1.0 } else { 0.75 };
+                    // (Faces take no shadow: under a cap it would brown them over.)
+                    let lit = if paint.0 == Mat::Skin || (facing_sun && march(lifted, sun).is_none()) { 1.0 } else { 0.75 };
                     // The part: the last shape covering the point just inside the surface.
                     let inside = at(p, n, -0.05);
                     let part = sc.prims.iter().rposition(|q| q.mat.is_some() && q.sdf.d(inside) <= 0.0).unwrap_or(usize::MAX);
                     hits.push((paint, look::face_light(n) * lit, t / dl / scale, part));
                 }
             }
-            // The material most rays hit, the nearest on a tie.
-            let best = hits
+            // The nearest material that [`FRONT_RAYS`] rays hit (a thin one fewer), else the one
+            // most rays hit.
+            let mut groups: Vec<(Paint, usize, f32)> = Vec::new();
+            for h in &hits {
+                match groups.iter_mut().find(|g| g.0 == h.0) {
+                    Some(g) => {
+                        g.1 += 1;
+                        g.2 = g.2.min(h.2);
+                    }
+                    None => groups.push((h.0, 1, h.2)),
+                }
+            }
+            groups.sort_by(|x, y| x.2.total_cmp(&y.2));
+            let best = groups
                 .iter()
-                .map(|h| {
-                    let same: Vec<_> = hits.iter().filter(|o| o.0 == h.0).collect();
-                    (h.0, same.len(), same.iter().map(|o| o.2).fold(f32::INFINITY, f32::min))
-                })
-                .max_by(|x, y| x.1.cmp(&y.1).then(y.2.total_cmp(&x.2)));
+                .find(|g| g.1 >= FRONT_RAYS || (thin(g.0 .0) && g.1 >= 3))
+                .or_else(|| groups.iter().max_by(|x, y| x.1.cmp(&y.1).then(y.2.total_cmp(&x.2))))
+                .copied();
             let texel = best.and_then(|(paint, count, depth)| {
                 (hits.len() >= SS * SS * 7 / 16 || (thin(paint.0) && count >= 3)).then(|| {
                     let ls: Vec<f32> = hits.iter().filter(|o| o.0 == paint).map(|o| o.1).collect();
@@ -254,19 +281,17 @@ pub fn render(sc: &Scene, scale: f32, tint: Option<Mat>) -> Image {
             let i = (y as usize * width + x as usize) * 4;
             match get(x, y) {
                 Some(t) => {
-                    let mut band = band_of(t.light);
-                    // Behind another, nearer part (above or to either side: the near part hangs
-                    // over it on screen), or well behind anything: a band darker, which draws
-                    // the edge between them (an arm over the body, one leg past the other).
-                    let behind = [(-1, 0), (1, 0), (0, -1)].iter().any(|&(dx, dy)| {
-                        // (Hair over the face is left out: it would read as a dark brow band.)
-                        let face = t.paint.0 == Mat::Skin;
-                        get(x + dx, y + dy).is_some_and(|o| o.depth + STEP < t.depth || (o.part != t.part && o.depth + 0.1 < t.depth && !face))
+                    // Next to a nearer part, or well behind anything: an inner line in the
+                    // material's darkest shade, which draws the parts apart (an arm over the
+                    // body, one leg past the other, the cap over the hair).
+                    let behind = n4.iter().any(|&(dx, dy)| {
+                        get(x + dx, y + dy).is_some_and(|o| {
+                            // (Hair or a cap over the face is left out: it reads as a brow band.)
+                            let face = t.paint.0 == Mat::Skin && matches!(o.paint.0, Mat::Hair | Mat::Banner);
+                            o.depth + STEP < t.depth || (o.part != t.part && o.depth + EDGE_STEP < t.depth && !face)
+                        })
                     });
-                    if behind {
-                        band = band.saturating_sub(1);
-                    }
-                    let c = shade(t.paint, band);
+                    let c = if behind { shade(t.paint, 0).map(|v| ((v as f32 * EDGE_DARK) as u32 >> 2 << 2) as u8) } else { shade(t.paint, band_of(t.light)) };
                     rgba[i..i + 3].copy_from_slice(&c);
                     rgba[i + 3] = 255;
                     if let (Some(layer), true) = (&mut tinted, Some(t.paint.0) == tint) {
@@ -287,8 +312,8 @@ pub fn render(sc: &Scene, scale: f32, tint: Option<Mat>) -> Image {
 
 /// Everything the pixel folk are drawn with, rendered once.
 pub struct PixelFolk {
-    /// `[facing][frame]`: a walking figure, and its shirt alone (drawn tinted on top).
-    person: Vec<Vec<(Sprite, Sprite)>>,
+    /// `[carrying][facing][frame]`: a walking figure, and its shirt alone (drawn tinted on top).
+    person: Vec<Vec<Vec<(Sprite, Sprite)>>>,
     /// `[pose][facing][frame]`: at work, and the shirt.
     workers: Vec<Vec<Vec<(Sprite, Sprite)>>>,
     /// `[stag][facing][frame]`: hinds and stags, walking, then grazing.
@@ -301,79 +326,136 @@ pub struct PixelFolk {
     wares: Vec<Sprite>,
 }
 
-/// How much larger the folk's heads are than the modelled styles' (the period's figures are
-/// mostly head, so a face and the trade's shirt read at a few texels).
-const HEAD: f32 = 1.3;
+/// The top of the folk's caps, in model units.
+const CAP_TOP: f32 = 7.85;
 
-/// The figure with its head (and hair) [`HEAD`] times larger about the neck, which the scene
-/// leaves room for.
-fn chibi(mut sc: Scene) -> Scene {
-    let neck = sc.prims.iter().find_map(|p| match (p.mat, &p.sdf) {
-        (Some(Mat::Skin), Sdf::Ellipsoid { c, r }) if r[0] > 0.6 => Some([c[0], c[1], c[2] - r[2]]),
-        _ => None,
-    });
-    let Some(neck) = neck else { return sc };
-    let mut eyes = Vec::new();
-    for p in &mut sc.prims {
-        if let (Some(Mat::Skin | Mat::Hair), Sdf::Ellipsoid { c, r }) = (p.mat, &mut p.sdf) {
-            if r[0] > 0.6 {
-                *c = [0, 1, 2].map(|i| neck[i] + (c[i] - neck[i]) * HEAD);
-                *r = r.map(|v| v * HEAD);
-                if p.mat == Some(Mat::Skin) {
-                    // Two dark eyes on the face, which looks along +x.
-                    for side in [-1.0, 1.0] {
-                        eyes.push([c[0] + r[0] * 0.78, c[1] + side * r[1] * 0.42, c[2] + r[2] * 0.12]);
-                    }
-                }
-            }
-        }
+/// The folk are modelled this much larger than they are drawn, so a walking figure stands
+/// about 23 texels tall (46 screen pixels at zoom 2.8, as the painted carriers).
+const FOLK: f32 = 1.12;
+
+/// The body of a pixel settler, standing on the middle of a 4 × 4 footprint (moved by `off`
+/// along x and y) facing +x, its hands at `hands` (right, left; as `models::worker` places
+/// them) and its feet `stride` apart along x (the left one forward), the `lifted` foot (0
+/// right, 1 left) off the ground.
+///
+/// Drawn for a couple of dozen texels, not scaled down: a head and cap a third of the height,
+/// a short body with a dark belt between shirt and breeches, thick limbs that swing well clear
+/// of the body, big hands and boots, a red cap with a peak, and dots for eyes.
+fn figure(s: &mut Scene, off: f32, hands: [V3; 2], stride: f32, lifted: Option<usize>) {
+    let o = |p: V3| [p[0] + off, p[1] + off, p[2]];
+    for (k, (y, st)) in [(1.3, -stride), (2.7, stride)].into_iter().enumerate() {
+        let up = if lifted == Some(k) { 0.7 } else { 0.0 };
+        let foot = [2.0 + st + up * 0.3, y, 0.5 + up];
+        s.rod(Mat::Trousers, o([2.0, y, 2.4]), o(foot), 0.5);
+        s.ellipsoid(Mat::Boots, o([foot[0] + 0.25, y, foot[2] - 0.12]), [0.72, 0.5, 0.42]);
     }
-    for e in eyes {
-        sc.prims.push(Prim { sdf: Sdf::Ellipsoid { c: e, r: [0.24, 0.17, 0.24] }, mat: Some(Mat::Dark), tone: Some(0) });
+    s.rounded(Mat::Shirt, o([1.15, 1.1, 2.3]), o([2.85, 2.9, 4.95]), 0.45);
+    s.rounded(Mat::Boots, o([1.1, 1.05, 2.2]), o([2.9, 2.95, 2.7]), 0.2).tone(1);
+    for (y, hand) in [(0.85, hands[0]), (3.15, hands[1])] {
+        s.rod(Mat::Shirt, o([2.0, y, 4.5]), o(hand), 0.46);
+        s.ellipsoid(Mat::Skin, o(hand), [0.48, 0.48, 0.48]);
     }
-    sc
+    s.ellipsoid(Mat::Skin, o([2.1, 2.0, 6.1]), [1.3, 1.25, 1.3]);
+    s.ellipsoid(Mat::Hair, o([1.7, 2.0, 6.35]), [1.2, 1.3, 1.15]);
+    s.ellipsoid(Mat::Banner, o([1.95, 2.0, CAP_TOP - 0.6]), [1.32, 1.32, 0.62]);
+    s.ellipsoid(Mat::Banner, o([3.05, 2.0, 7.1]), [0.55, 0.8, 0.16]);
+    for side in [-1.0, 1.0] {
+        s.ellipsoid(Mat::Dark, o([3.3, 2.0 + side * 0.5, 6.05]), [0.23, 0.17, 0.25]).tone(0);
+    }
 }
 
-/// A walking figure facing +x in walk frame `frame` (0..4): `models::person` with a longer
-/// stride and a wider arm swing, which the few texels of a walk cycle need to show.
-fn walker(frame: usize) -> Scene {
+/// A walking settler facing +x in walk frame `frame` (0..4): feet planted wide apart in frames
+/// 0 and 2, one foot lifted passing the other in 1 and 3, the arms swinging against the legs.
+/// `carrying`: the right hand up steadying the load on the cap instead.
+fn walker(frame: usize, carrying: bool) -> Scene {
     let mut s = Scene::new(4, 4, 9, 0);
     let stride = [1.0, 0.0, -1.0, 0.0][frame % 4];
-    for (y, off) in [(1.55, stride), (2.45, -stride)] {
-        let foot = [2.0 + off * 1.0, y, 0.45];
-        s.rod(Mat::Trousers, [2.0, y, 2.3], foot, 0.42);
-        s.ellipsoid(Mat::Boots, [foot[0] + 0.2, y, 0.3], [0.62, 0.44, 0.34]);
+    // From frame 0 to 2 the left foot swings forward past the right: lifted in frame 1.
+    let lifted = [None, Some(1), None, Some(0)][frame % 4];
+    let swing = |y: f32, k: f32| [2.0 + k * 1.3, y, 3.1];
+    let right = if carrying { [2.25, 0.55, 7.0] } else { swing(0.75, stride) };
+    figure(&mut s, 0.0, [right, swing(3.25, -stride)], stride, lifted);
+    s
+}
+
+/// A settler at work, as `models::worker` (its tool, where it holds it and how it stands) with
+/// the [`figure`] in place of the modelled styles' body.
+fn worker(pose: Pose, frame: usize) -> Scene {
+    /// Where `models::worker` puts the person's footprint in its own.
+    const OFF: f32 = 3.0;
+    let mut s = models::worker(pose, frame);
+    let mut hands = Vec::new();
+    let mut boot = None;
+    for p in &s.prims {
+        match (p.mat, &p.sdf) {
+            (Some(Mat::Skin), Sdf::Ellipsoid { c, r }) if r[0] < 0.5 => hands.push([c[0] - OFF, c[1] - OFF, c[2]]),
+            (Some(Mat::Boots), Sdf::Ellipsoid { c, .. }) if boot.is_none() => boot = Some(c[0] - OFF),
+            _ => {}
+        }
     }
-    s.rounded(Mat::Shirt, [1.15, 1.2, 2.1], [2.85, 2.8, 5.0], 0.4);
-    for (y, swing) in [(0.85, -stride), (3.15, stride)] {
-        let hand = [2.0 + swing * 1.0, y, 2.8];
-        s.rod(Mat::Shirt, [2.0, y, 4.5], hand, 0.36);
-        s.ellipsoid(Mat::Skin, [hand[0], y, hand[2] - 0.2], [0.32, 0.32, 0.32]);
+    // The first boot is the right one, `stride` behind: at 2.2 - 0.75 stride.
+    let stride = boot.map_or(0.0, |x| (2.2 - x) / 0.75);
+    s.prims.retain(|p| !matches!(p.mat, Some(Mat::Trousers | Mat::Boots | Mat::Shirt | Mat::Skin | Mat::Hair)));
+    figure(&mut s, OFF, [hands[0], hands[1]], stride, None);
+    s
+}
+
+/// A roe deer facing +x in walk frame `frame` (0..4), or grazing ([`GRAZE`]), as
+/// `nature::deer` but drawn to read at a few texels from any side: a bigger head with long ears,
+/// a larger pale rump patch, thicker legs, and when grazing the head turned out to one side, so
+/// a deer seen from behind still shows it. `facing` (the quarter turn it will be drawn at)
+/// picks the side the camera sees.
+fn deer(frame: usize, stag: bool, facing: u32) -> Scene {
+    let mut s = Scene::new(8, 8, 10, 0);
+    let graze = frame == GRAZE;
+    let st = if graze { 0.0 } else { [1.0, 0.0, -1.0, 0.0][frame % 4] * 0.9 };
+    let y = 4.0;
+    for (hx, ly, swing) in [(2.5, 3.45, st), (2.5, 4.55, -st), (5.5, 3.45, -st), (5.5, 4.55, st)] {
+        let foot = [hx + swing, ly, 0.35];
+        s.rod(Mat::Coat, [hx, ly, 3.6], foot, 0.38);
+        s.ellipsoid(Mat::Dark, [foot[0] + 0.1, ly, 0.3], [0.4, 0.34, 0.32]).tone(0);
     }
-    s.ellipsoid(Mat::Skin, [2.05, 2.0, 6.0], [0.95, 0.92, 1.05]);
-    s.ellipsoid(Mat::Hair, [1.8, 2.0, 6.45], [0.98, 0.98, 0.82]);
-    chibi(s)
+    s.ellipsoid(Mat::Coat, [4.0, y, 4.1], [2.45, 1.05, 1.05]);
+    s.ellipsoid(Mat::Coat, [3.9, y, 3.6], [2.0, 0.9, 0.6]).tone(3);
+    s.ellipsoid(Mat::Plaster, [1.65, y, 4.35], [0.55, 0.85, 0.85]).tone(2);
+    let head = if graze { [6.9, y + if facing.is_multiple_of(2) { -1.5 } else { 1.5 }, 1.6] } else { [6.6, y, 7.0] };
+    s.rod(Mat::Coat, [5.6, y, 4.6], [head[0] - 0.3, head[1], head[2] - 0.1], 0.55);
+    s.ellipsoid(Mat::Coat, head, [0.95, 0.6, 0.62]);
+    s.ellipsoid(Mat::Dark, [head[0] + 0.85, head[1], head[2] - 0.15], [0.26, 0.28, 0.26]).tone(0);
+    for side in [-1.0, 1.0] {
+        let ear = [head[0] - 0.45, head[1] + side * 0.6, head[2] + 0.7];
+        s.ellipsoid(Mat::Coat, ear, [0.24, 0.24, 0.55]).tone(1);
+        if stag {
+            let base = [head[0] - 0.1, head[1] + side * 0.25, head[2] + 0.5];
+            let tip = [base[0] - 0.45, base[1] + side * 0.4, base[2] + 1.8];
+            s.rod(Mat::Bark, base, tip, 0.17).tone(1);
+            s.rod(Mat::Bark, [base[0] - 0.15, base[1] + side * 0.12, base[2] + 0.8], [base[0] + 0.45, base[1] + side * 0.2, base[2] + 1.4], 0.15).tone(1);
+        }
+    }
+    s
 }
 
 /// What to render, in the order [`PixelFolk::load`] takes the images.
 fn jobs() -> Vec<Box<dyn FnOnce() -> Image + Send>> {
     let mut jobs: Vec<Box<dyn FnOnce() -> Image + Send>> = Vec::new();
-    for f in 0..FACINGS as u32 {
-        for i in 0..WALK_FRAMES {
-            jobs.push(Box::new(move || render(&walker(i).turned(f), 1.0, Some(Mat::Shirt))));
+    for carrying in [false, true] {
+        for f in 0..FACINGS as u32 {
+            for i in 0..WALK_FRAMES {
+                jobs.push(Box::new(move || render(&walker(i, carrying).turned(f), FOLK, Some(Mat::Shirt))));
+            }
         }
     }
     for pose in Pose::ALL {
         for f in 0..FACINGS as u32 {
             for i in 0..POSE_FRAMES {
-                jobs.push(Box::new(move || render(&chibi(models::worker(pose, i)).turned(f), 1.0, Some(Mat::Shirt))));
+                jobs.push(Box::new(move || render(&worker(pose, i).turned(f), FOLK, Some(Mat::Shirt))));
             }
         }
     }
     for stag in [false, true] {
         for f in 0..FACINGS as u32 {
             for i in 0..=GRAZE {
-                jobs.push(Box::new(move || render(&nature::deer(i, stag).turned(f), 1.0, None)));
+                jobs.push(Box::new(move || render(&deer(i, stag, f).turned(f), 1.0, None)));
             }
         }
     }
@@ -407,7 +489,7 @@ impl PixelFolk {
         let sprite = |im: &Image| Sprite::pixel(im.width, im.height, &im.rgba, im.anchor, DENSITY);
         let pair = |im: &Image| (sprite(im), Sprite::pixel(im.width, im.height, im.tint.as_ref().expect("baked with its shirt"), im.anchor, DENSITY));
         let mut take = |n: usize| it.by_ref().take(n).collect::<Vec<_>>();
-        let person = (0..FACINGS).map(|_| take(WALK_FRAMES).into_iter().map(pair).collect()).collect();
+        let person = (0..2).map(|_| (0..FACINGS).map(|_| take(WALK_FRAMES).into_iter().map(pair).collect()).collect()).collect();
         let workers = Pose::ALL.iter().map(|_| (0..FACINGS).map(|_| take(POSE_FRAMES).into_iter().map(pair).collect()).collect()).collect();
         let deer = (0..2).map(|_| (0..FACINGS).map(|_| take(GRAZE + 1).into_iter().map(sprite).collect()).collect()).collect();
         let donkey = (0..FACINGS).map(|_| take(WALK_FRAMES).into_iter().map(sprite).collect()).collect();
@@ -416,9 +498,10 @@ impl PixelFolk {
         PixelFolk { person, workers, deer, donkey, herd, wares }
     }
 
-    /// A walking figure heading along `dir` (screen space), at walk phase `phase`.
-    pub fn person(&self, dir: Vec2, moving: bool, phase: f32) -> &(Sprite, Sprite) {
-        &self.person[facing(dir)][walk_frame(moving, phase)]
+    /// A walking figure heading along `dir` (screen space), at walk phase `phase`; `carrying`
+    /// holds a load on its head.
+    pub fn person(&self, dir: Vec2, moving: bool, phase: f32, carrying: bool) -> &(Sprite, Sprite) {
+        &self.person[carrying as usize][facing(dir)][walk_frame(moving, phase)]
     }
 
     /// A worker at work in frame `frame` of `pose`, facing `dir`.
@@ -459,10 +542,10 @@ mod tests {
 
     #[test]
     fn a_walking_figure_is_small_and_chunky() {
-        let im = render(&walker(0), 1.0, Some(Mat::Shirt));
+        let im = render(&walker(0, false), FOLK, Some(Mat::Shirt));
         let rows: Vec<usize> = (0..im.height).filter(|y| (0..im.width).any(|x| im.rgba[(y * im.width + x) * 4 + 3] > 0)).collect();
         let tall = rows.last().unwrap() - rows.first().unwrap() + 1;
-        assert!((18..=28).contains(&tall), "figure {tall} texels tall");
+        assert!((21..=25).contains(&tall), "figure {tall} texels tall");
         // Few colours: the period's look, not a painting.
         let mut colours: Vec<[u8; 3]> = im.rgba.chunks(4).filter(|c| c[3] > 0).map(|c| [c[0], c[1], c[2]]).collect();
         colours.sort();
@@ -478,7 +561,7 @@ mod tests {
     #[test]
     fn the_figure_sits_on_whole_texels_and_its_outline_closes() {
         for f in 0..4 {
-            let im = render(&walker(1).turned(f), 1.0, None);
+            let im = render(&walker(1, true).turned(f), 1.0, None);
             assert_eq!(im.anchor.0.fract(), 0.0);
             assert_eq!(im.anchor.1.fract(), 0.0);
             // Every texel at the silhouette's edge is ink.
@@ -504,7 +587,7 @@ mod tests {
         let started = std::time::Instant::now();
         let images: Vec<Image> = crate::voxart::parallel(jobs());
         eprintln!("{} images in {:.2?}", images.len(), started.elapsed());
-        let rows: Vec<usize> = std::iter::once(FACINGS * WALK_FRAMES)
+        let rows: Vec<usize> = [FACINGS * WALK_FRAMES; 2].into_iter()
             .chain(Pose::ALL.iter().map(|_| FACINGS * POSE_FRAMES))
             .chain([FACINGS * (GRAZE + 1); 2])
             .chain([FACINGS * WALK_FRAMES; 5])
@@ -516,7 +599,7 @@ mod tests {
         let width = rows.iter().map(|r| r.iter().map(|im| im.width + gap).sum::<usize>()).max().unwrap() * zoom;
         let height = rows.iter().map(|r| r.iter().map(|im| im.height).max().unwrap() + gap).sum::<usize>() * zoom;
         let mut px: Vec<u8> = (0..width * height).flat_map(|_| [104u8, 140, 64, 255]).collect();
-        let shirt = [190u32, 60, 50];
+        let shirt = [78u32, 104, 160];
         let mut y0 = 0;
         for row in &rows {
             let mut x0 = 0;
@@ -551,8 +634,8 @@ mod tests {
 
     #[test]
     fn walk_frames_differ() {
-        let a = render(&walker(0), 1.0, None);
-        let b = render(&walker(2), 1.0, None);
+        let a = render(&walker(0, false), 1.0, None);
+        let b = render(&walker(1, false), 1.0, None);
         assert_ne!(a.rgba, b.rgba);
     }
 }
