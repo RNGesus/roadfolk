@@ -162,6 +162,8 @@ pub enum Mat {
     Ashlar,
     /// An oak's crown: olive green going yellow where the sun catches it (oak.png).
     Foliage,
+    /// The warm orange-brown of the painted trees' trunks (oak.png, pine.png).
+    Trunk,
     /// Fresh green blades of young grain (the vector fields' young green).
     Shoot,
     /// Ripe wheat: deep orange-gold ears and straw (wheat.png).
@@ -239,9 +241,10 @@ impl Mat {
             Thatch => [186, 140, 76],
             Ashlar => [226, 220, 206],
             Foliage => [150, 176, 46],
+            Trunk => [188, 110, 50],
             Shoot => [118, 184, 68],
             Wheat => [244, 160, 24],
-            Fieldstone => [194, 170, 150],
+            Fieldstone => [178, 157, 138],
         }
     }
 
@@ -251,7 +254,7 @@ impl Mat {
             Tile | TileRidge | Slate | Moss | Ochre => Grain::Tile,
             Limestone | Ashlar | Mortar | Clay | Soil | Rock | RustRock | CoalRock | Coal | Ore | Mud | Fieldstone => Grain::Stone,
             Plaster => Grain::Plaster,
-            Oak | Plank | DarkWood | Bark | Wicker | Thatch => Grain::Wood,
+            Oak | Trunk | Plank | DarkWood | Bark | Wicker | Thatch => Grain::Wood,
             Sack | Hay | Red | Banner => Grain::Cloth,
             Ember | Flame | Blaze | HotBread | Lamp => Grain::Glow,
             Endgrain => Grain::Rings,

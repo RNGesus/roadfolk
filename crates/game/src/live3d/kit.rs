@@ -38,6 +38,19 @@ pub const BEVEL: f32 = 0.16;
 
 /// A box from `o` along three perpendicular edges `a`, `b`, `c`, its edges chamfered by `bevel`.
 pub fn cuboid(g: &mut Geo, mat: Mat, shade: f32, o: Vec3, a: Vec3, b: Vec3, c: Vec3, bevel: f32) {
+    cuboid_where(g, mat, shade, o, [a, b, c], bevel, |_| true);
+}
+
+/// An axis-aligned bevelled box with only the faces the camera and the sun can see (those
+/// turned towards +x, +y or +z, and the chamfers round their rims): 60 vertices, not 96, for
+/// models built of many small cubes (the painted trees' leaf cubes). The faces left out are
+/// the ones hidden behind the box itself.
+pub fn front_block(g: &mut Geo, mat: Mat, shade: f32, lo: Vec3, hi: Vec3, bevel: f32) {
+    let d = hi - lo;
+    cuboid_where(g, mat, shade, lo, [Vec3::X * d.x, Vec3::Y * d.y, Vec3::Z * d.z], bevel, |n| n.x + n.y + n.z > -0.05);
+}
+
+fn cuboid_where(g: &mut Geo, mat: Mat, shade: f32, o: Vec3, [a, b, c]: [Vec3; 3], bevel: f32, keep: impl Fn(Vec3) -> bool) {
     g.next_part();
     let axes = [a, b, c];
     let len = axes.map(|v| v.length());
@@ -67,8 +80,10 @@ pub fn cuboid(g: &mut Geo, mat: Mat, shade: f32, o: Vec3, a: Vec3, b: Vec3, c: V
         p
     };
     let put = |g: &mut Geo, n: Vec3, ps: &[Vec3]| {
-        let uv = uv_of(n, ps);
-        g.face(mat, shade, n, ps, &uv);
+        if keep(n) {
+            let uv = uv_of(n, ps);
+            g.face(mat, shade, n, ps, &uv);
+        }
     };
     for k in 0..3 {
         let (i, j) = ((k + 1) % 3, (k + 2) % 3);

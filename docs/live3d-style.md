@@ -44,7 +44,8 @@ Every surface takes a `Mat`, and each `Mat` has one RGB value, sampled from the 
 (Tile, Moss, Slate, Limestone, Plaster, Oak, Plank, Clay, Iron, Steel, Sack, Wicker, Bark,
 Endgrain, Leaf, Water, Rock, RustRock (iron mine), CoalRock (coal mine), Pine, Pig, Donkey,
 Thatch (the farm's straw roofs), Banner (flags and the shield's field), Ashlar (the castle's
-pale dressed stone), Foliage (oak), Shoot (young grain), Wheat, Fieldstone (`stones.png`), …).
+pale dressed stone), Foliage (oak), Trunk (the painted trees' warm orange-brown trunks), Shoot
+(young grain), Wheat, Fieldstone (`stones.png`), …).
 Models don't pick their own colours. Variation comes from a per-piece `jitter`
 (±6–10 %) and from grain (`Grain`: wood, stone, tile, plaster, cloth, end-grain rings, glow),
 which the shader adds procedurally. A colour that is missing becomes a new `Mat` entry, with
@@ -93,7 +94,8 @@ Parts:
   `top` and its open faces (`face`), so seams, moss and shrubs go only where they show.
 - Animals: `animals.rs` bakes pigs and donkeys (and their young) in four facings and four walk
   frames; the pig farm and donkey breeder keep them in pens the herds walk in.
-- Primitives: `cuboid`, `block`, `lathe`, `lathe_arc`, `rod`, `disc`.
+- Primitives: `cuboid`, `block`, `front_block` (a bevelled block with only the faces the
+  camera can see, for models built from hundreds of cubes), `lathe`, `lathe_arc`, `rod`, `disc`.
 
 A model is composed from these. A part that two buildings would want goes into the kit, not
 into the building.
@@ -155,9 +157,12 @@ that failed and a checklist are in [painting-to-model.md](painting-to-model.md).
 - **Keep doors in view.** A porch post or prop in front of a door hides it from the camera.
   Check the door shows between the posts (the forester's porch sits off-centre of its door
   for this).
-- **Foliage is broad pointed leaves (`leaf`), not balls.** Round clumps of leaves read as
-  broccoli next to the painted saplings. The exception is the low `bush` at the foot of rock
-  and walls, where the paintings themselves show round shrub clumps; conifers are `pine`.
+- **Foliage follows its painting.** The map's trees (`oak.png`, `pine.png`) are painted as
+  clumps of bevelled leaf cubes, so the live trees are built from bevelled cube clumps too,
+  sized, coloured and outlined like their painting: yellow-green on top, darker underneath,
+  with a clean silhouette. Each tree gets its own random arrangement, never a voxel grid. The
+  buildings' saplings and planters use broad pointed leaves (`leaf`), as their paintings do;
+  the low `bush` at the foot of rock and walls is round shrub clumps.
 - **Say the product with colour.** Buildings that share a shape (the four mines) tell apart by
   colour at gameplay zoom: dark coal-seamed rock and a coal heap, rust-red rock and ore, gold
   crystals, cut granite blocks. The cart and heap by the mouth carry the product too.
@@ -234,24 +239,37 @@ so give a screenshot enough time or it still shows the painting.
 The illustrated style also models the map's nature. The paintings `oak.png`, `pine.png`,
 `stones.png` and `wheat.png` stand in until each model is baked, and stay as the fallback.
 
-- **Oak**: a flared trunk with roots and a few boughs, under a crown of leaf clumps spread over
-  an ellipsoid. Each clump is a dark heart with shingled rings of broad pointed leaves
-  (`kit::leaf_in`), lighter towards the top, not balls. 3 variants, 23–25 world px wide (the
-  painting is 25).
-- **Fir**: a short trunk under 6–7 tiers of drooping pointed sprays round a dark core, with an
-  up-pointing spire. 3 variants, 17–21 px wide (the painting is 20).
+- **Oak**: a short, thick `Trunk` with a strong root flare (five thick roots) and two boughs,
+  under a rounded crown of leaf cubes, as `oak.png`'s. `cube_crown` spreads clumps over an egg
+  in a golden spiral, turned at random per tree, round a dark heart. Each clump is one ink
+  part of up to eight bevelled `front_block` cubes (2×2×2), so the ink draws the clump's
+  outline, not every cube. Colour runs from `OAK_UNDER` (dark olive) at the bottom to `OAK_TOP`
+  (yellow-green) at the top, and each cube's top face is lighter than its sides. 3 variants,
+  24–26 world px wide (the painting is 25).
+- **Fir**: a trunk under stacked tiers of deep green `Pine` cubes, each tier a flat stepped
+  ring from its rim inwards, narrowing upwards into a rounded cone with a cube on top, as
+  `pine.png`'s. 3 variants, 18.5–21.5 px wide (the painting is 20).
 - **Young trees**: one young oak and one young fir, at `YOUNG_SIZE` of the grown height. The game
   draws a tree younger than `YOUNG_UNTIL` with them, scaled up as it grows, then the grown
   model.
-- **Stone heaps**: 2 shapes × 3 sizes of `kit::outcrop` blocks in `Fieldstone`, with loose
-  stones at the foot. The size follows the stones left (`stone_size`), so a heap shrinks as the
-  stonemason takes from it.
+- **Stone heaps**: 2 shapes × 3 sizes of two or three big, tall sandstone `boulder`s in warm
+  beige `Fieldstone`, as `stones.png`'s. Each boulder is lofted (`loft`) from octagon rings with
+  per-corner chamfers: soft rounded outer corners, tight inner ones. It is split into four
+  columns of slightly different heights, so a couple of crack lines run down and over it. The
+  size follows the stones left (`stone_size`): a heap shrinks by losing boulders, smallest
+  first.
 - **Fields**: one ploughed `soil` bed (ridges and furrows), drawn flat under roads like the voxel
   soil, and one model of plants for each `vox::props::FIELD_STAGES` stage. Rows of shoots grow
-  into blades, then green stalks with upright ears, and finally golden stalks with heavy,
-  leaning chevron ears. Each ear is an antiprism of flat faces, so it never reads as a rounded
-  block. These models set `Model::fine`, which inks them lightly, or the outline swallows thin
+  into blades, then green stalks with upright ears. Those stages show the soil. Ripe grain is
+  packed as full as `wheat.png`: 10×10 golden stalks with fat, nearly upright chevron ears over
+  a sheaf-high mass of straw, and the rows along the sides in view carry a second, lower ear.
+  So the ripe field is gold from top to foot, with no soil showing. Each ear is an antiprism of
+  flat faces, so it never reads as a rounded block. These models set `Model::fine`, which inks them lightly, or the outline swallows thin
   stalks.
+
+Shadows: live nature casts its shadow from its sprite's silhouette (`Sprite::draw_shadow`),
+as the paintings do, not from the projected mesh. So a tree's shadow is the size and darkness
+of the painted tree's.
 
 Choosing a variant: `pick(node)` hashes the node, the same way the painted style varies.
 Nature bakes after the buildings, a step at a time like them (20 models, about 0.3–1 s of

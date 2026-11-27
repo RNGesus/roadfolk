@@ -113,10 +113,6 @@ enum Sprite {
     Worker(u32),
 }
 
-/// A tree, rock or field in the illustrated style: the sprite that stands in and where, and
-/// once its live model is baked, that model with the node and scale to cast its shadow at.
-type NatureDraw<'a> = (&'a art::Sprite, art::Placement, Option<(&'a live3d::Baked, Vec2, f32)>);
-
 struct Game {
     world: World,
     view: View,
@@ -1036,7 +1032,7 @@ impl Game {
         self.gfx.end_shadows();
 
         for (_, s) in &sprites {
-            if let Some((sprite, at, _)) = self.illustrated_nature(s, z) {
+            if let Some((sprite, at)) = self.illustrated_nature(s, z) {
                 sprite.draw(at, WHITE);
                 continue;
             }
@@ -1153,11 +1149,10 @@ impl Game {
     /// Silhouette of a sprite's shadow, cast away from the sun onto the ground.
     fn draw_shadow(&self, s: &Sprite, z: f32, t: f32) {
         let up = |p: Vec2, h: f32| p + SUN_SHADOW * h;
-        if let Some((sprite, at, live)) = self.illustrated_nature(s, z) {
-            match live {
-                Some((baked, node, scale)) => baked.shadow(node, scale),
-                None => sprite.draw_shadow(at, 1.0),
-            }
+        // Live nature casts its shadow as the paintings do, from its silhouette, so a tree's
+        // shadow stays the size of the painted one's.
+        if let Some((sprite, at)) = self.illustrated_nature(s, z) {
+            sprite.draw_shadow(at, 1.0);
             return;
         }
         match *s {
@@ -1623,11 +1618,9 @@ impl Game {
     }
 
     /// A tree, stone heap or grain field in the illustrated style: its sprite and where it goes,
-    /// and its live model (with the node on screen and the scale it is drawn at, for its shadow)
-    /// once that is baked.
-    /// Until then the painting stands in, or for a field that isn't ripe, nothing (it is drawn
+    /// the live model's once that is baked. Until then the painting stands in, or for a field that isn't ripe, nothing (it is drawn
     /// by `draw_field`).
-    fn illustrated_nature(&self, object: &Sprite, z: f32) -> Option<NatureDraw<'_>> {
+    fn illustrated_nature(&self, object: &Sprite, z: f32) -> Option<(&art::Sprite, art::Placement)> {
         use live3d::nature;
         let art = self.art.illustrated()?;
         let pick = |n: NodeId| (n.wrapping_mul(2654435761) >> 7) as usize;
@@ -1658,8 +1651,8 @@ impl Game {
         };
         let p = self.sp(node);
         match (live, painting) {
-            (Some(baked), _) => Some((&baked.sprite, baked.sprite.place(p, scale), Some((baked, p, scale)))),
-            (None, Some(sprite)) => Some((sprite, sprite.place(p, scale), None)),
+            (Some(baked), _) => Some((&baked.sprite, baked.sprite.place(p, scale))),
+            (None, Some(sprite)) => Some((sprite, sprite.place(p, scale))),
             (None, None) => None,
         }
     }

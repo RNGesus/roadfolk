@@ -84,122 +84,153 @@ pub fn stone_size(amount: u8) -> usize {
 
 // ------------------------------------------------------------------ trees
 
-/// The shape of a broadleaf tree: the trunk up to its fork, its girth at breast height, and the
-/// crown (an egg round `centre` high, `rx` across and `rz` up and down) built of `clumps`
-/// rosettes of leaves `leaf` long.
-struct Crown {
-    fork: f32,
+/// Colours of the painted crowns: oak.png goes from dark olive underneath to yellow-green on
+/// top, pine.png from deep to mid green.
+const OAK_UNDER: Vec3 = Vec3::new(68.0, 98.0, 20.0);
+const OAK_TOP: Vec3 = Vec3::new(192.0, 186.0, 38.0);
+const FIR_UNDER: Vec3 = Vec3::new(40.0, 98.0, 50.0);
+const FIR_TOP: Vec3 = Vec3::new(106.0, 166.0, 74.0);
+
+/// The shape of an oak, as oak.png draws it: a short thick trunk on a flared foot of roots, and
+/// a big rounded crown (centred `centre` high, `rx` across and `rz` up and down) of clusters of
+/// bevelled leaf cubes `cube` on a side.
+struct OakShape {
+    seed: u64,
     girth: f32,
     centre: f32,
     rx: f32,
     rz: f32,
-    leaf: f32,
-    clumps: usize,
+    cube: f32,
     roots: bool,
 }
 
 fn oak(variant: usize) -> Model {
-    let mut rng = Rng::new(101 + variant as u64 * 17);
-    let crown = match variant % OAKS {
-        0 => Crown { fork: 3.3, girth: 0.82, centre: 7.6, rx: 5.0, rz: 3.4, leaf: 1.5, clumps: 24, roots: true },
-        1 => Crown { fork: 3.0, girth: 0.88, centre: 7.2, rx: 5.3, rz: 3.1, leaf: 1.55, clumps: 25, roots: true },
-        _ => Crown { fork: 3.6, girth: 0.78, centre: 8.0, rx: 4.7, rz: 3.8, leaf: 1.45, clumps: 23, roots: true },
+    let shape = match variant % OAKS {
+        0 => OakShape { seed: 101, girth: 1.0, centre: 8.5, rx: 4.9, rz: 3.9, cube: 1.2, roots: true },
+        1 => OakShape { seed: 118, girth: 1.05, centre: 8.2, rx: 5.1, rz: 3.6, cube: 1.22, roots: true },
+        _ => OakShape { seed: 135, girth: 0.95, centre: 8.8, rx: 4.65, rz: 4.1, cube: 1.18, roots: true },
     };
-    let mut g = Geo::default();
-    broadleaf(&mut g, &mut rng, &crown);
-    Model { geo: g, ..Default::default() }
+    broadleaf(&shape)
 }
 
-/// A young oak, [`YOUNG_SIZE`] of a grown one: a slim stem and a small crown of a few clumps.
+/// A young oak, [`YOUNG_SIZE`] of a grown one: a slim stem under a small crown of the same cubes.
 fn young_oak() -> Model {
-    let mut rng = Rng::new(131);
-    let k = YOUNG_SIZE / 0.85;
-    let crown = Crown { fork: 3.4 * k, girth: 0.3, centre: 7.4 * k, rx: 3.7 * k, rz: 2.9 * k, leaf: 1.35 * k, clumps: 9, roots: false };
-    let mut g = Geo::default();
-    broadleaf(&mut g, &mut rng, &crown);
-    Model { geo: g, ..Default::default() }
+    broadleaf(&OakShape { seed: 151, girth: 0.42, centre: 4.5, rx: 2.6, rz: 2.05, cube: 0.66, roots: false })
 }
 
-fn broadleaf(g: &mut Geo, rng: &mut Rng, c: &Crown) {
-    // The trunk: flared at the foot, a little thicker again where it forks.
-    let r = c.girth;
-    let trunk = [(r * 1.55, 0.0), (r * 1.15, c.fork * 0.1), (r, c.fork * 0.32), (r * 0.9, c.fork * 0.75), (r * 1.0, c.fork)];
-    // The orange-brown of oak.png's trunk: the oak timber, not the grey-brown bark of logs.
-    kit::lathe(g, Mat::Oak, 1.12, Vec3::ZERO, Vec3::Z, &trunk, 8);
-    if c.roots {
-        // Spreading roots: tapering into the ground round the foot.
+fn broadleaf(o: &OakShape) -> Model {
+    let mut rng = Rng::new(o.seed);
+    let mut g = Geo::default();
+    let r = o.girth;
+    let top = o.centre - o.rz * 0.3;
+    // The trunk: thick and short, flaring into its roots, as oak.png's.
+    let trunk = [(r * 1.75, 0.0), (r * 1.3, 0.35), (r * 1.08, 0.9), (r, 1.8), (r * 0.92, top)];
+    kit::lathe(&mut g, Mat::Trunk, 1.0, Vec3::ZERO, Vec3::Z, &trunk, 10);
+    if o.roots {
         let a0 = rng.range(0.0, TAU);
         for i in 0..5 {
             let a = a0 + i as f32 / 5.0 * TAU + rng.range(-0.3, 0.3);
             let d = vec3(a.cos(), a.sin(), 0.0);
-            let from = d * r * 0.55 + Vec3::Z * (r * 0.9);
-            let to = d * r * rng.range(2.1, 2.7) + Vec3::Z * 0.07;
+            let from = d * r * 0.55 + Vec3::Z * (r * 1.3);
+            let to = d * r * rng.range(1.9, 2.2) + Vec3::Z * 0.1;
             let len = (to - from).length();
-            kit::lathe(g, Mat::Oak, 1.08 * jitter(rng, 0.06), from, to - from, &[(r * 0.5, 0.0), (r * 0.3, len * 0.5), (0.05, len)], 6);
+            kit::lathe(&mut g, Mat::Trunk, 0.96 * jitter(&mut rng, 0.05), from, to - from, &[(r * 0.62, 0.0), (r * 0.5, len * 0.45), (r * 0.3, len * 0.85), (r * 0.12, len)], 7);
         }
     }
-    // Clumps over the crown's shell, spread evenly (a spiral), none hanging below its lower
-    // third, plus one on top.
-    let golden = PI * (3.0 - 5f32.sqrt());
-    let centre = Vec3::Z * c.centre;
-    let mut clumps = vec![centre + Vec3::Z * c.rz * 0.72];
-    let n = c.clumps - 1;
-    for i in 0..n {
-        let t = (i as f32 + 0.5) / n as f32;
-        let dz = 0.82 - 1.4 * t;
-        let ring = (1.0 - dz * dz).max(0.0).sqrt();
-        let a = i as f32 * golden + rng.range(-0.2, 0.2);
-        let k = rng.range(0.66, 0.78);
-        clumps.push(centre + vec3(a.cos() * ring * c.rx * k, a.sin() * ring * c.rx * k, dz * c.rz * k));
-    }
-    // Boughs from the fork into the lower clumps, so the crown sits on its trunk.
-    let fork = Vec3::Z * c.fork;
-    let mut low: Vec<Vec3> = clumps.clone();
-    low.sort_by(|a, b| a.z.total_cmp(&b.z));
-    for p in low.iter().take(4) {
-        let to = fork + (*p - fork) * 0.8;
+    // Two boughs forking into the crown, where its underside shows them.
+    let fork = Vec3::Z * (o.centre - o.rz * 0.75);
+    for k in [-1.0f32, 1.0] {
+        let a = rng.range(0.0, 0.5) + if k > 0.0 { 0.3 } else { 1.9 };
+        let to = Vec3::Z * o.centre + vec3(a.cos(), a.sin(), 0.0) * o.rx * 0.45;
         let len = (to - fork).length();
-        kit::lathe(g, Mat::Oak, 0.9 * jitter(rng, 0.06), fork - Vec3::Z * 0.3, to - fork + Vec3::Z * 0.3, &[(r * 0.62, 0.0), (r * 0.3, len)], 6);
+        kit::lathe(&mut g, Mat::Trunk, 0.92, fork - Vec3::Z * r, to - fork + Vec3::Z * r, &[(r * 0.6, 0.0), (r * 0.32, len)], 6);
     }
-    let (zlo, zhi) = (c.centre - c.rz, c.centre + c.rz);
-    for p in clumps {
-        // Higher clumps catch more light, as the paintings' crowns go yellow on top.
-        let lift = ((p.z - zlo) / (zhi - zlo)).clamp(0.0, 1.0);
-        let out = ((p - centre) / vec3(c.rx, c.rx, c.rz)).normalize_or_zero();
-        let len = c.leaf * rng.range(0.92, 1.08);
-        clump(g, rng, p, (out + Vec3::Z * 0.6).normalize(), len, 0.88 + 0.24 * lift);
+    cube_crown(&mut g, &mut rng, Vec3::Z * o.centre, o.rx, o.rz, o.cube, (OAK_UNDER, OAK_TOP));
+    Model { geo: g, ..Default::default() }
+}
+
+/// Sets the colour of the vertices from `from` on (keeping their part).
+fn paint(g: &mut Geo, from: usize, rgb: Vec3) {
+    let c = rgb.clamp(Vec3::ZERO, Vec3::splat(255.0));
+    for v in &mut g.vertices[from..] {
+        v.color[0] = c.x as u8;
+        v.color[1] = c.y as u8;
+        v.color[2] = c.z as u8;
     }
 }
 
-/// One clump of an oak's crown: broad pointed leaves laid over a rounded heart like shingles,
-/// in rings round `out` (the way the clump faces), each leaf pointing away from the crest. So
-/// the clump reads as a lump of leaves with a lit top and leaf tips round its edge, not as a
-/// burst of spikes. One part, so the ink runs round the clump, not round every leaf.
-fn clump(g: &mut Geo, rng: &mut Rng, at: Vec3, out: Vec3, len: f32, light: f32) {
-    let (e1, e2) = basis(out);
-    let heart = len * 0.62;
+/// A leaf cube from `lo` to `hi`, its own part (so ink runs round it, unless inside
+/// [`Geo::one_part`]): its top `rgb`, its sides going to `side`, as the painted leaf cubes are
+/// lit yellow on top and greener down their sides.
+fn leaf_cube(g: &mut Geo, lo: Vec3, hi: Vec3, rgb: Vec3, side: Vec3, bevel: f32) {
+    let from = g.vertices.len();
+    kit::front_block(g, Mat::Foliage, 1.0, lo, hi, (hi.x - lo.x) * bevel);
+    paint(g, from, rgb);
+    let side = side.clamp(Vec3::ZERO, Vec3::splat(255.0));
+    for v in &mut g.vertices[from..] {
+        let up = v.normal.z.clamp(0.0, 1.0);
+        let c = side.lerp(Vec3::new(v.color[0] as f32, v.color[1] as f32, v.color[2] as f32), up * up);
+        v.color[0] = c.x as u8;
+        v.color[1] = c.y as u8;
+        v.color[2] = c.z as u8;
+    }
+}
+
+/// A rounded crown of leaf blocks, as the paintings build theirs: blocks of eight small rounded
+/// cubes (two by two by two, `s` on a side, one part, so only their grooves show inside a
+/// block) heaped over an egg round `centre`, `rx` across and `rz` up and down, on a dark heart
+/// that fills what shows between them. The blocks sit where an even spiral over the egg puts
+/// them, each shifted a little, so the crown is round like the painted one and every tree is its
+/// own, never a grid. Each block is coloured by how high it is and how much it faces up, from
+/// `under` to `top`, its sides greener than its top. Blocks round the far side and cubes turned
+/// into the crown (never seen) are left out.
+fn cube_crown(g: &mut Geo, rng: &mut Rng, centre: Vec3, rx: f32, rz: f32, s: f32, (under, top): (Vec3, Vec3)) {
+    let block = s * 2.0;
+    let (hx, hz) = (rx - block * 0.6, rz - block * 0.6);
+    let from = g.vertices.len();
     g.one_part(|g| {
-        let profile: Vec<(f32, f32)> = (0..=4).map(|i| {
-            let a = -PI * 0.5 + PI * i as f32 / 4.0;
-            (heart * a.cos(), heart * (1.0 + a.sin()))
+        let profile: Vec<(f32, f32)> = (0..=6).map(|i| {
+            let a = -PI * 0.5 + PI * i as f32 / 6.0;
+            (hx * a.cos(), hz * (1.0 + a.sin()))
         }).collect();
-        kit::lathe(g, Mat::Foliage, 0.6 * light, at - Vec3::Z * heart, Vec3::Z, &profile, 6);
-        let turn = rng.range(0.0, TAU);
-        // (angle from the crest, leaves in the ring)
-        for (ring, (polar, n)) in [(0.0f32, 1usize), (0.8, 5), (1.45, 8)].into_iter().enumerate() {
-            for i in 0..n {
-                let a = turn + (i as f32 + 0.5 * ring as f32) / n as f32 * TAU + rng.range(-0.2, 0.2);
-                let polar = polar + rng.range(-0.12, 0.12);
-                let side = e1 * a.cos() + e2 * a.sin();
-                let radial = out * polar.cos() + side * polar.sin();
-                let down = side * polar.cos() - out * polar.sin();
-                let dir = radial * 0.5 + down * 0.86;
-                let l = len * rng.range(0.88, 1.05);
-                let shade = jitter(rng, 0.07) * light * (1.04 - 0.1 * ring as f32);
-                kit::leaf_in(g, Mat::Foliage, shade, at + radial * heart * 0.62 - dir * l * 0.2, dir, l, l * 0.86);
-            }
-        }
+        kit::lathe(g, Mat::Foliage, 1.0, centre - Vec3::Z * hz, Vec3::Z, &profile, 10);
     });
+    paint(g, from, under * 0.75);
+    let view = vec3(1.0, 1.0, 0.8).normalize();
+    // Enough blocks to cover the egg the blocks' middles lie on.
+    let (a, c) = (rx - block * 0.5, rz - block * 0.5);
+    let area = 4.0 * PI * ((a * a * a * a + 2.0 * a * a * c * c) / 3.0).sqrt();
+    let n = (area / (block * block) * 1.0).round() as usize;
+    let golden = PI * (3.0 - 5f32.sqrt());
+    let turn = rng.range(0.0, TAU);
+    for i in 0..n {
+        let dz = 1.0 - 2.0 * (i as f32 + 0.5) / n as f32;
+        let ring = (1.0 - dz * dz).max(0.0).sqrt();
+        let ang = turn + i as f32 * golden + rng.range(-0.15, 0.15);
+        let dir = vec3(ang.cos() * ring, ang.sin() * ring, dz);
+        if dir.dot(view) < -0.4 {
+            continue;
+        }
+        let on = vec3(dir.x * rx, dir.y * rx, dir.z * rz);
+        let normal = vec3(on.x / (rx * rx), on.y / (rx * rx), on.z / (rz * rz)).normalize();
+        let c = centre + on - normal * block * rng.range(0.45, 0.55) + vec3(rng.range(-0.08, 0.08), rng.range(-0.08, 0.08), rng.range(-0.08, 0.08)) * block;
+        let high = ((c.z - (centre.z - rz)) / (2.0 * rz)).clamp(0.0, 1.0);
+        let t = (0.5 * high + 0.5 * (normal.z * 0.5 + 0.5)).clamp(0.0, 1.0).powf(1.2);
+        let rgb = under.lerp(top, t) * jitter(rng, 0.05);
+        g.one_part(|g| {
+            for q in 0..8 {
+                let o = vec3(if q & 1 == 0 { -1.0 } else { 1.0 }, if q & 2 == 0 { -1.0 } else { 1.0 }, if q & 4 == 0 { -1.0 } else { 1.0 });
+                // Cubes turned into the crown, or away from the camera behind the block: hidden.
+                if o.normalize().dot(normal) < -0.25 || (o.x < 0.0 && o.y < 0.0 && o.z < 0.0) {
+                    continue;
+                }
+                let m = s * rng.range(0.96, 1.02);
+                let at = c + o * (s * 0.5 + 0.01);
+                let rgb = rgb * jitter(rng, 0.025);
+                leaf_cube(g, at - Vec3::splat(m * 0.5), at + Vec3::splat(m * 0.5), rgb, rgb.lerp(under, 0.4), 0.1);
+            }
+        });
+    }
 }
 
 /// Two directions square to `n` and to each other.
@@ -208,17 +239,18 @@ fn basis(n: Vec3) -> (Vec3, Vec3) {
     (e1, n.cross(e1).normalize())
 }
 
-/// A fir: a trunk under tiers of drooping sprays of needles, each tier a part of its own round a
-/// dark cone, narrowing to a spire.
+/// A fir as pine.png draws it: a short thick trunk under tiers of leaf cubes, each tier a wide
+/// ring of cubes stepping up to a narrower ring and a heart, the tiers narrowing into a rounded
+/// cone with a cube on top.
 fn fir(variant: usize) -> Model {
     let mut rng = Rng::new(211 + variant as u64 * 23);
     let (h, r, tiers) = match variant % PINES {
-        0 => (13.6, 4.0, 6),
-        1 => (12.4, 4.3, 6),
-        _ => (14.6, 3.7, 7),
+        0 => (14.2, 4.0, 5),
+        1 => (13.2, 4.3, 5),
+        _ => (14.8, 3.7, 6),
     };
     let mut g = Geo::default();
-    conifer(&mut g, &mut rng, h, r, tiers, 0.5);
+    conifer(&mut g, &mut rng, h, r, tiers, 0.95, 1.1);
     Model { geo: g, ..Default::default() }
 }
 
@@ -226,85 +258,170 @@ fn fir(variant: usize) -> Model {
 fn young_fir() -> Model {
     let mut rng = Rng::new(241);
     let mut g = Geo::default();
-    conifer(&mut g, &mut rng, 13.6 * YOUNG_SIZE, 4.0 * YOUNG_SIZE * 1.1, 4, 0.22);
+    conifer(&mut g, &mut rng, 14.2 * YOUNG_SIZE, 4.0 * YOUNG_SIZE * 1.15, 3, 0.3, 0.72);
     Model { geo: g, ..Default::default() }
 }
 
-fn conifer(g: &mut Geo, rng: &mut Rng, h: f32, r: f32, tiers: usize, girth: f32) {
-    kit::lathe(g, Mat::Oak, 0.72, Vec3::ZERO, Vec3::Z, &[(girth * 1.45, 0.0), (girth * 1.05, h * 0.04), (girth, h * 0.12), (girth * 0.6, h * 0.55)], 7);
+fn conifer(g: &mut Geo, rng: &mut Rng, h: f32, r: f32, tiers: usize, girth: f32, s: f32) {
+    // The trunk shows under the lowest tier, as pine.png's: short, thick and flared.
+    let z0 = h * 0.24;
+    let trunk = [(girth * 1.9, 0.0), (girth * 1.35, 0.3), (girth * 1.1, 0.9), (girth, z0 + s), (girth * 0.7, h * 0.6)];
+    kit::lathe(g, Mat::Trunk, 1.0, Vec3::ZERO, Vec3::Z, &trunk, 8);
+    let a0 = rng.range(0.0, TAU);
+    for i in 0..4 {
+        let a = a0 + i as f32 / 4.0 * TAU;
+        let d = vec3(a.cos(), a.sin(), 0.0);
+        let from = d * girth * 0.5 + Vec3::Z * (girth * 1.4);
+        let to = d * girth * 2.1 + Vec3::Z * 0.08;
+        let len = (to - from).length();
+        kit::lathe(g, Mat::Trunk, 0.92, from, to - from, &[(girth * 0.6, 0.0), (girth * 0.4, len * 0.6), (girth * 0.12, len)], 6);
+    }
+    // The tiers' dark heart, so no light shows between their cubes.
+    let ztop = h - s * 2.3;
+    let from = g.vertices.len();
+    g.one_part(|g| {
+        kit::lathe(g, Mat::Pine, 1.0, Vec3::Z * z0, Vec3::Z, &[(r * 0.5, 0.0), (r * 0.25, (ztop - z0) * 0.7), (s * 0.3, ztop - z0 + s * 0.5)], 8);
+    });
+    paint(g, from, FIR_UNDER * 0.6);
+    let colour = |q: Vec3, lift: f32, rng: &mut Rng| {
+        let t = (0.55 * (q.z / h) + 0.45 * lift).clamp(0.0, 1.0);
+        FIR_UNDER.lerp(FIR_TOP, t) * jitter(rng, 0.05)
+    };
+    let cube = |g: &mut Geo, q: Vec3, m: f32, rgb: Vec3| leaf_cube(g, q - Vec3::splat(m * 0.5), q + Vec3::splat(m * 0.5), rgb, rgb.lerp(FIR_UNDER, 0.4), 0.2);
     for i in 0..tiers {
         let t = i as f32 / (tiers - 1) as f32;
-        // The lowest tier leaves the trunk's foot in view, as pine.png does.
-        let z0 = h * (0.2 + 0.6 * t);
-        let rr = r * (1.0 - 0.74 * t);
-        let tall = h * (0.22 - 0.07 * t);
-        let light = 0.86 + 0.2 * t;
+        let zb = z0 + (ztop - z0) * t;
+        let big = r * (1.0 - 0.72 * t);
         let turn = rng.range(0.0, TAU);
-        let n = (5.0 + 4.0 * (1.0 - t)).round() as usize;
-        g.one_part(|g| {
-            kit::lathe(g, Mat::Pine, 0.6 * light, Vec3::Z * z0, Vec3::Z, &[(rr * 0.62, 0.0), (rr * 0.3, tall * 0.55), (0.0, tall)], 8);
-            for k in 0..n {
-                let a = turn + k as f32 / n as f32 * TAU + rng.range(-0.12, 0.12);
-                let d = vec3(a.cos(), a.sin(), 0.0);
-                let base = Vec3::Z * (z0 + tall * 0.78) + d * rr * 0.08;
-                let tip = Vec3::Z * (z0 - tall * 0.1) + d * rr * rng.range(0.95, 1.05);
-                let len = (tip - base).length();
-                kit::leaf_in(g, Mat::Pine, jitter(rng, 0.07) * light, base, tip - base, len, len * 0.82);
+        // A flat tier, as pine.png's: rings from its wide rim inwards, each a little higher.
+        let outer = (big - s * 0.5).max(0.0);
+        let steps = (outer / (s * 0.95)).ceil() as usize;
+        for k in 0..=steps {
+            let rad = outer * (1.0 - k as f32 / steps.max(1) as f32);
+            if k > 1 && rad < s * 0.45 && i + 1 < tiers {
+                // The heart of a tier under another: hidden.
+                continue;
             }
-        });
-    }
-    // The spire: a few sprays pointing up.
-    let top = Vec3::Z * (h * 0.79 + h * 0.15);
-    g.one_part(|g| {
-        for k in 0..4 {
-            let a = k as f32 / 4.0 * TAU + 0.4;
-            let d = vec3(a.cos() * 0.3, a.sin() * 0.3, 1.0);
-            kit::leaf_in(g, Mat::Pine, 1.04, top - Vec3::Z * h * 0.06, d, h * 0.1, h * 0.05);
+            let up = s * 0.24 * k as f32;
+            let lift = if k == 0 { 0.2 } else { 0.7 };
+            let n = if rad < s * 0.45 { 1 } else { ((TAU * rad / s).round() as usize).max(3) };
+            let turn = turn + k as f32 * 0.5;
+            for j in 0..n {
+                let a = turn + j as f32 / n as f32 * TAU;
+                let m = s * rng.range(0.94, 1.04);
+                let q = vec3(a.cos() * rad, a.sin() * rad, zb + up + m * 0.5 + rng.range(-0.05, 0.05) * s);
+                let rgb = colour(q, lift, rng);
+                cube(g, q, m, rgb);
+            }
         }
-    });
+    }
+    // The top: four cubes and one on them.
+    let zt = ztop + s * 1.1;
+    let m = s * 0.8;
+    for q in 0..4 {
+        let o = vec3(if q & 1 == 0 { -0.5 } else { 0.5 }, if q & 2 == 0 { -0.5 } else { 0.5 }, 0.0) * m;
+        let rgb = colour(Vec3::Z * zt, 0.8, rng);
+        cube(g, o + Vec3::Z * (zt + m * 0.5), m * 0.98, rgb);
+    }
+    let rgb = colour(Vec3::Z * h, 1.0, rng);
+    cube(g, Vec3::Z * (zt + m * 1.45), m * 0.9, rgb);
 }
 
 // ------------------------------------------------------------------ stones
 
-/// A heap of field stone: mounds of big bevelled blocks in courses, three when full, fewer as
-/// it is quarried down (`size` 2, 1, 0), with a few loose stones round the foot.
+/// A heap of field stone as stones.png draws it: two or three big boulders of warm sandstone
+/// with softly rounded edges, each split by cracks into four columns, the biggest tall at the
+/// back. Quarried down it loses its boulders (`size` 2, 1, 0).
 fn stone_heap(shape: usize, size: usize) -> Model {
     let mut rng = Rng::new(307 + shape as u64 * 13 + size as u64 * 5);
-    // (centre, radius, height) of each mound, the biggest first; the second shape mirrors the
-    // first across the view and shifts it, so neighbouring heaps differ.
-    let mut mounds = vec![(vec2(-1.0, -0.5), 2.9, 5.0), (vec2(1.4, -1.0), 2.1, 3.2), (vec2(0.6, 1.5), 1.9, 2.4)];
+    // (centre, half size, height), the biggest first.
+    let mut rocks = vec![(vec2(-1.55, -0.85), vec2(2.1, 2.0), 4.5), (vec2(1.8, -1.8), vec2(1.75, 1.7), 2.8), (vec2(0.3, 2.35), vec2(1.5, 1.45), 2.3)];
     if shape % STONE_SHAPES == 1 {
-        for m in &mut mounds {
-            m.0 = vec2(m.0.y, m.0.x) + vec2(0.2, -0.1);
+        // The other shape: mirrored across the view, the boulders a little different.
+        for r in &mut rocks {
+            r.0 = vec2(r.0.y, r.0.x);
+            r.1 = vec2(r.1.y, r.1.x);
         }
-        mounds[0].2 = 4.4;
-        mounds[1].2 = 3.6;
+        rocks[0].2 = 4.0;
+        rocks[1].2 = 3.1;
+        rocks[2].2 = 2.1;
     }
-    let keep = size.min(STONE_SIZES - 1) + 1;
-    mounds.truncate(keep);
-    if size == 0 {
-        mounds[0].1 = 2.8;
-        mounds[0].2 = 3.2;
-    }
-    let height = |p: Vec2| mounds.iter().map(|&(c, r, h)| h * (1.0 - ((p - c).length() / r).powi(2))).fold(0.0, f32::max);
-    let lim = 3.3;
-    let blocks = kit::outcrop(&mut rng, Vec2::splat(-lim), Vec2::splat(lim), 2.0, 1.9, height);
+    rocks.truncate(size.min(STONE_SIZES - 1) + 1);
     let mut g = Geo::default();
-    for b in &blocks {
-        b.build(&mut g, &mut rng, Mat::Fieldstone);
-    }
-    // Loose stones at the foot, in front where they show.
-    for i in 0..3 + size {
-        let a = rng.range(-0.3, 1.9) + i as f32 * 0.9;
-        let at = vec2(a.cos(), a.sin()) * rng.range(2.4, 2.9);
-        if height(at) > 0.0 {
-            continue;
-        }
-        let s = rng.range(0.45, 0.7);
-        let turn = rng.range(0.0, PI);
-        kit::stone(&mut g, &mut rng, Mat::Fieldstone, at.extend(0.0), vec3(s * 1.2, s, s * 0.7), turn);
+    for &(c, half, h) in &rocks {
+        boulder(&mut g, &mut rng, c, half, h);
     }
     Model { geo: g, ..Default::default() }
+}
+
+/// One boulder round `c`, `half` across and `h` high, as stones.png's: a chunky block with
+/// softly rounded edges, its sides leaning in a little, split by two cracks a little off its
+/// middle into four columns (each its own part, so the cracks are inked). Only a column's
+/// corner on the boulder's outside is rounded; along the cracks the columns meet flush.
+fn boulder(g: &mut Geo, rng: &mut Rng, c: Vec2, half: Vec2, h: f32) {
+    let split = c + vec2(rng.range(-0.25, 0.25) * half.x, rng.range(-0.25, 0.25) * half.y);
+    let lean = h * 0.06;
+    for i in 0..2 {
+        for j in 0..2 {
+            let (x0, x1) = if i == 0 { (c.x - half.x, split.x) } else { (split.x, c.x + half.x) };
+            let (y0, y1) = if j == 0 { (c.y - half.y, split.y) } else { (split.y, c.y + half.y) };
+            // The back column is the boulder's full height, the others a little lower.
+            let hc = if i + j == 0 { h } else { h * rng.range(0.86, 0.97) };
+            // Which of the column's corners (lo.x lo.y, hi.x lo.y, hi.x hi.y, lo.x hi.y) is the
+            // boulder's outer corner; the corners on its outer sides round a little.
+            let outer_x = |x_hi: bool| (i == 1) == x_hi;
+            let outer_y = |y_hi: bool| (j == 1) == y_hi;
+            let corner = |x_hi: bool, y_hi: bool, r: f32| match (outer_x(x_hi), outer_y(y_hi)) {
+                (true, true) => r,
+                (true, false) | (false, true) => r * 0.3,
+                _ => 0.12,
+            };
+            let ring = |f: f32, round: f32, r: f32| {
+                let out = lean * f + round;
+                let crack = 0.03 + round * 0.5;
+                let lo = vec2(x0 + if i == 0 { out } else { crack }, y0 + if j == 0 { out } else { crack });
+                let hi = vec2(x1 - if i == 1 { out } else { crack }, y1 - if j == 1 { out } else { crack });
+                (lo, hi, [corner(false, false, r), corner(true, false, r), corner(true, true, r), corner(false, true, r)], hc * f)
+            };
+            let rings = [ring(0.0, 0.0, 0.35), ring(0.55, 0.0, 0.38), ring(1.0 - 0.22 / hc, 0.0, 0.4), ring(1.0 - 0.06 / hc, 0.08, 0.42), ring(1.0, 0.2, 0.44)];
+            loft(g, Mat::Fieldstone, jitter(rng, 0.04), &rings);
+        }
+    }
+}
+
+/// A column of rock: rings of a rectangle (`lo`, `hi`) with each corner cut by its own chamfer
+/// (lo.x lo.y, hi.x lo.y, hi.x hi.y, lo.x hi.y), at rising heights, joined by flat faces and
+/// capped on top. One part.
+fn loft(g: &mut Geo, mat: Mat, shade: f32, rings: &[(Vec2, Vec2, [f32; 4], f32)]) {
+    g.next_part();
+    let points = |&(lo, hi, cut, z): &(Vec2, Vec2, [f32; 4], f32)| -> [Vec3; 8] {
+        let most = ((hi.x - lo.x) * 0.45).min((hi.y - lo.y) * 0.45).max(0.0);
+        let [a, b, c, d] = cut.map(|k| k.clamp(0.0, most).max(0.001));
+        [
+            vec3(lo.x + a, lo.y, z),
+            vec3(hi.x - b, lo.y, z),
+            vec3(hi.x, lo.y + b, z),
+            vec3(hi.x, hi.y - c, z),
+            vec3(hi.x - c, hi.y, z),
+            vec3(lo.x + d, hi.y, z),
+            vec3(lo.x, hi.y - d, z),
+            vec3(lo.x, lo.y + a, z),
+        ]
+    };
+    for w in rings.windows(2) {
+        let (a, b) = (points(&w[0]), points(&w[1]));
+        for i in 0..8 {
+            let k = (i + 1) % 8;
+            let q = [a[i], a[k], b[k], b[i]];
+            let n = (q[1] - q[0]).cross(q[3] - q[0]).normalize_or_zero();
+            let along = (q[1] - q[0]).normalize_or_zero();
+            let uv: Vec<Vec2> = q.iter().map(|p| vec2(p.dot(along), p.z)).collect();
+            g.face(mat, shade, n, &q, &uv);
+        }
+    }
+    let cap = points(rings.last().expect("a column has rings"));
+    let uv: Vec<Vec2> = cap.iter().map(|p| p.truncate()).collect();
+    g.face(mat, shade, Vec3::Z, &cap, &uv);
 }
 
 // ------------------------------------------------------------------ grain
@@ -317,6 +434,9 @@ const ROWS: usize = 9;
 const ROW_GAP: f32 = 0.68;
 /// Height of the ridges the plants grow on.
 const RIDGE: f32 = 0.26;
+/// Ripe grain: rows and spacing, packed tighter than the growing stages.
+const RIPE_ROWS: usize = 10;
+const RIPE_GAP: f32 = 0.68;
 
 /// The ploughed bed under a field: dark earth with a ridge along every row, the furrows between
 /// them in shade. Drawn flat on the ground under roads.
@@ -341,10 +461,19 @@ fn field_plants(stage: usize) -> Model {
     let mut rng = Rng::new(503 + stage as u64);
     let mut g = Geo::default();
     let golden = PI * (3.0 - 5f32.sqrt());
-    for k in 0..ROWS {
-        for j in 0..ROWS {
-            let x = row_y(j) + rng.range(-0.08, 0.08) + if k % 2 == 1 { 0.12 } else { -0.12 };
-            let at = vec3(x, row_y(k) + rng.range(-0.08, 0.08), RIDGE - 0.04);
+    // Ripe grain stands packed as tight as wheat.png's, over a floor of straw, so no soil shows.
+    let (rows, gap) = if stage == FIELD_STAGES - 1 { (RIPE_ROWS, RIPE_GAP) } else { (ROWS, ROW_GAP) };
+    let place = |k: usize| (k as f32 - (rows - 1) as f32 * 0.5) * gap;
+    if stage == FIELD_STAGES - 1 {
+        let h = FIELD_HALF;
+        // A sheaf-high mass of straw inside the outer rows, so no soil or shade shows
+        // between the stalks.
+        kit::block(&mut g, Mat::Wheat, 0.68, vec3(-h + 0.3, -h + 0.3, 0.0), vec3(h - 0.3, h - 0.3, 1.5), 0.1);
+    }
+    for k in 0..rows {
+        for j in 0..rows {
+            let x = place(j) + rng.range(-0.06, 0.06) + if k % 2 == 1 { gap * 0.18 } else { -gap * 0.18 };
+            let at = vec3(x, place(k) + rng.range(-0.06, 0.06), RIDGE - 0.04);
             let turn = rng.range(0.0, TAU);
             let blade = |g: &mut Geo, rng: &mut Rng, mat: Mat, i: usize, from: Vec3, len: f32, w: f32, rise: f32| {
                 let a = turn + i as f32 * golden;
@@ -390,17 +519,23 @@ fn field_plants(stage: usize) -> Model {
                     let shade = jitter(&mut rng, 0.06) * 0.9;
                     ear(&mut g, Mat::Hay, shade, top, Vec3::Z, 1.25, 0.22);
                 }
-                // Ripe: golden straw, each stalk bowed by a fat ear.
+                // Ripe: golden straw, each stalk crowned by a fat ear standing nearly upright,
+                // as wheat.png's.
                 _ => {
                     let h = rng.range(2.5, 2.9);
-                    // The ears all bow the same way, a little apart, as a field does in the wind.
-                    let a = -0.95 + rng.range(-0.45, 0.45);
-                    let lean = vec3(a.cos(), a.sin(), 0.0);
-                    let top = at + lean * 0.2 + Vec3::Z * h;
-                    stalk(&mut g, Mat::Wheat, 0.82, at, top, 0.1);
-                    blade(&mut g, &mut rng, Mat::Wheat, 0, at + Vec3::Z * 1.1, 1.3, 0.22, 0.4);
-                    let shade = jitter(&mut rng, 0.07);
-                    ear(&mut g, Mat::Wheat, shade, top - lean * 0.05, lean * 0.45 + Vec3::Z, 1.6, 0.36);
+                    let a = -0.95 + rng.range(-0.6, 0.6);
+                    let lean = vec3(a.cos(), a.sin(), 0.0) * rng.range(0.04, 0.14);
+                    let top = at + lean * 1.5 + Vec3::Z * h;
+                    stalk(&mut g, Mat::Wheat, 0.9, at, top, 0.2);
+                    let shade = jitter(&mut rng, 0.06);
+                    ear(&mut g, Mat::Wheat, shade, top - Vec3::Z * 0.15, lean + Vec3::Z, 2.0, 0.4);
+                    // The rows along the sides in view droop a second ear outwards, so those
+                    // sides are ears from top to bottom, as the painting's are.
+                    let out = vec3((j + 1 == rows) as u8 as f32, (k + 1 == rows) as u8 as f32, 0.0);
+                    if out != Vec3::ZERO {
+                        let low = at - out * 0.2 + Vec3::Z * rng.range(0.45, 0.75);
+                        ear(&mut g, Mat::Wheat, shade * 0.95, low, out * 0.2 + Vec3::Z, 1.7, 0.38);
+                    }
                 }
             }
         }
@@ -494,7 +629,7 @@ mod tests {
             // A tree's crown may reach over its neighbours' ground a little, as the paintings'
             // do; heaps keep to their bed, and a field's leaves hang over its edge at most a
             // little.
-            let reach = if i < stones(0, 0) { 6.4 } else { FIELD_HALF + 0.5 };
+            let reach = if i < stones(0, 0) { 6.4 } else if i < SOIL { 4.0 } else { FIELD_HALF + 0.5 };
             assert!(lo.x > -reach && lo.y > -reach && hi.x < reach && hi.y < reach, "nature model {i} spreads too far: {lo} .. {hi}");
             assert!(hi.z < 16.0, "nature model {i} is too tall: {}", hi.z);
             assert!(g.vertices.len() < 16_000, "nature model {i} has {} vertices", g.vertices.len());
