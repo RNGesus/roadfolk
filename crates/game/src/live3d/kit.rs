@@ -309,7 +309,11 @@ pub fn masonry(g: &mut Geo, rng: &mut Rng, f: &Frame, len: f32, z: (f32, f32), h
                     l = u1 - u;
                 }
                 let proud = rng.range(0.02, 0.09);
-                f.boxed(g, mat, jitter(rng, 0.06), (u + 0.04, u + l - 0.04), (c0 + 0.04, c1 - 0.04), (-0.1, proud), BEVEL);
+                // The band's own height: a course cut by the sill or head of an opening stops
+                // at it.
+                let (us, zs) = ((u + 0.04, u + l - 0.04), (b0.max(c0 + 0.04), b1.min(c1 - 0.04)));
+                f.boxed(g, mat, jitter(rng, 0.06), us, zs, (-0.1, proud), BEVEL);
+                g.mark(f, us, zs, false, "course");
                 u += l;
             }
         }
@@ -1703,7 +1707,7 @@ pub struct Slot {
 /// `slots` (fill them with [`round_window`]). Only the half turned to the camera gets blocks;
 /// the back keeps its core.
 pub fn round_wall(g: &mut Geo, rng: &mut Rng, c: Vec3, r: f32, z: (f32, f32), slots: &[Slot], mat: Mat) {
-    g.one_part(|g| lathe(g, Mat::Mortar, 1.0, c + Vec3::Z * z.0, Vec3::Z, &[(r - 0.08, 0.0), (r - 0.08, z.1 - z.0)], 28));
+    g.one_part(|g| lathe(g, Mat::Mortar, 1.0, c + Vec3::Z * z.0, Vec3::Z, &[(r - CORE_IN, 0.0), (r - CORE_IN, z.1 - z.0)], 28));
     let courses = ((z.1 - z.0) / COURSE).round().max(1.0) as usize;
     let ch = (z.1 - z.0) / courses as f32;
     // The camera looks along -(1, 1): the half from -3/4 pi .. 5/4 pi round (1, 1) shows.
@@ -1737,6 +1741,15 @@ pub fn round_wall(g: &mut Geo, rng: &mut Rng, c: Vec3, r: f32, z: (f32, f32), sl
     }
 }
 
+/// How far a [`round_wall`]'s mortar core stands inside its radius (on the flats between its
+/// 28 corners a little more, up to 1% of the radius).
+const CORE_IN: f32 = 0.08;
+
+/// How far the dark of a [`round_window`] stands inside the wall's radius: in front of the
+/// mortar core, or the core shows between the jambs.
+const SLIT_IN: f32 = 0.06;
+const _: () = assert!(SLIT_IN < CORE_IN, "a tower's slits must stand in front of its mortar core");
+
 /// Fills a [`Slot`] of a [`round_wall`] round `c`, radius `r`: dark glass or a dark slit set
 /// back in the wall, dressed jambs and a lintel (or a round head when `arched`), and a sill.
 pub fn round_window(g: &mut Geo, rng: &mut Rng, c: Vec3, r: f32, s: Slot, mat: Mat, arched: bool) {
@@ -1744,7 +1757,7 @@ pub fn round_window(g: &mut Geo, rng: &mut Rng, c: Vec3, r: f32, s: Slot, mat: M
     let t = vec3(-n.y, n.x, 0.0);
     let at = |u: f32, zz: f32, d: f32| c + n * (r + d) + t * u + Vec3::Z * zz;
     let (w, (z0, z1)) = (s.w, s.z);
-    cuboid(g, Mat::Void, 1.0, at(-w * 0.5, z0, -0.35), t * w, Vec3::Z * (z1 - z0), n * 0.12, 0.0);
+    cuboid(g, Mat::Void, 1.0, at(-w * 0.5, z0, -SLIT_IN), t * w, Vec3::Z * (z1 - z0), n * 0.04, 0.0);
     for side in [-1.0f32, 1.0] {
         let u0 = if side < 0.0 { -w * 0.5 - 0.42 } else { w * 0.5 };
         cuboid(g, mat, jitter(rng, 0.05), at(u0, z0, -0.25), t * 0.42, Vec3::Z * (z1 - z0), n * 0.4, BEVEL);
@@ -1761,7 +1774,7 @@ pub fn round_window(g: &mut Geo, rng: &mut Rng, c: Vec3, r: f32, s: Slot, mat: M
             let o = at(0.0, z1, -0.25) + radial * (w * 0.5) - tangent * (len * 0.5);
             cuboid(g, mat, jitter(rng, 0.05), o, tangent * len, radial * 0.42, n * 0.4, BEVEL);
         }
-        cuboid(g, Mat::Void, 1.0, at(-w * 0.5, z1, -0.35), t * w, Vec3::Z * (w * 0.45), n * 0.12, 0.0);
+        cuboid(g, Mat::Void, 1.0, at(-w * 0.5, z1, -SLIT_IN), t * w, Vec3::Z * (w * 0.45), n * 0.04, 0.0);
     } else {
         cuboid(g, mat, jitter(rng, 0.05), at(-w * 0.5 - 0.5, z1, -0.25), t * (w + 1.0), Vec3::Z * 0.45, n * 0.42, BEVEL);
     }

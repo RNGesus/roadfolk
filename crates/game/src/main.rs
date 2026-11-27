@@ -434,13 +434,14 @@ async fn play(args: Args) {
     // Native only: the browser paces frames itself, and `Instant` panics on the web.
     let frame_budget = args.max_fps.filter(|_| !cfg!(target_arch = "wasm32")).map(|fps| Duration::from_secs_f64(1.0 / f64::from(fps.get())));
     let mut frame = 0;
+    let mut lineup_scroll = 0.0;
     loop {
         let frame_start = frame_budget.map(|_| Instant::now());
         if args.lineup {
             if is_quit_requested() {
                 break;
             }
-            live3d::lineup::draw(&app.game.art, args.zoom.unwrap_or(2.0), &args.kinds);
+            live3d::lineup::draw(&app.game.art, args.zoom.unwrap_or(2.0), &args.kinds, &mut lineup_scroll);
         } else if !app.frame() {
             break;
         }
@@ -955,7 +956,10 @@ impl Game {
         let mut sprites: Vec<(f32, Sprite)> = Vec::new();
         for n in 0..map.len() as NodeId {
             let p = self.sp(n);
-            if !on_screen(p, 50.0 * z) {
+            // A building's sprite reaches far above its node (the spired castle's top is about
+            // 80 world pixels up), so keep it while its node is that far below the screen.
+            let tall = matches!(map.object[n as usize], Object::Building(_)) && on_screen(p - vec2(0.0, 60.0 * z), 70.0 * z);
+            if !on_screen(p, 50.0 * z) && !tall {
                 continue;
             }
             match map.object[n as usize] {
@@ -1442,7 +1446,7 @@ impl Game {
         let node = self.sp(bl.node);
         for v in self.herds.views(b) {
             let (Some(at), Some(ahead)) = (sprite.ground_point(v.pos), sprite.ground_point(v.pos + v.heading)) else { continue };
-            let Some(s) = self.art.pen_animal(v.donkey, v.young, ahead - at, v.moving, v.phase) else { return };
+            let Some(s) = self.art.pen_animal(v.donkey, v.young, ahead - at, v.moving, v.phase) else { continue };
             let place = s.place(node + at * z, z);
             if shadow {
                 s.draw_shadow(place, 1.0);

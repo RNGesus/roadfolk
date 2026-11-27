@@ -386,24 +386,36 @@ struct Pending {
     /// Popped from the back: the buildings in `live3d::models` order, then the animals (their
     /// pens appear only with their buildings' models).
     todo: Vec<(Option<BuildingKind>, crate::live3d::Model)>,
+    /// The model baking now, a step a frame or more (see [`crate::live3d::Baker::step`]).
+    job: Option<(Option<BuildingKind>, crate::live3d::BakeJob)>,
 }
 
 impl IllustratedArt {
-    /// Bakes the next live models, for about `budget` seconds (at least one), or all of them
-    /// with `None`. Returns whether any are left.
+    /// Bakes the next live models for about `budget` seconds, a step at a time (at least one
+    /// step), or all of them with `None`. Returns whether any are left.
     fn advance(&mut self, budget: Option<f64>) -> bool {
         let Some(pending) = &mut self.pending else { return false };
         let start = get_time();
-        while let Some((kind, model)) = pending.todo.pop() {
-            match kind {
-                Some(kind) => self.live.push((kind, pending.buildings.bake(&model))),
-                None => self.herd.push(pending.animals.bake(&model)),
+        loop {
+            if pending.job.is_none() {
+                let Some((kind, model)) = pending.todo.pop() else { break };
+                let baker = if kind.is_some() { &pending.buildings } else { &pending.animals };
+                pending.job = Some((kind, baker.start(model)));
+            }
+            let (kind, job) = pending.job.as_mut().expect("a job was just started");
+            let baker = if kind.is_some() { &pending.buildings } else { &pending.animals };
+            if let Some(baked) = baker.step(job) {
+                match *kind {
+                    Some(kind) => self.live.push((kind, baked)),
+                    None => self.herd.push(baked),
+                }
+                pending.job = None;
             }
             if budget.is_some_and(|b| get_time() - start >= b) {
                 break;
             }
         }
-        if pending.todo.is_empty() {
+        if pending.todo.is_empty() && pending.job.is_none() {
             self.pending = None;
         }
         self.pending.is_some()
@@ -433,11 +445,14 @@ impl IllustratedArt {
         let only = crate::live3d::ONLY_KINDS.get().filter(|k| !k.is_empty());
         let buildings_todo: Vec<_> =
             crate::live3d::models().into_iter().filter(|(k, _)| only.is_none_or(|o| o.contains(k))).map(|(k, m)| (Some(k), m)).collect();
-        let animals_todo: Vec<_> = crate::live3d::animals::models().into_iter().map(|m| (None, m)).collect();
+        // A filtered lineup shows the pen animals only with the pig farm or donkey breeder.
+        let herds = only.is_none_or(|o| o.iter().any(|k| matches!(k, BuildingKind::PigFarm | BuildingKind::DonkeyBreeder)));
+        let animals_todo: Vec<_> = if herds { crate::live3d::animals::models().into_iter().map(|m| (None, m)).collect() } else { Vec::new() };
         let pending = Pending {
             buildings: crate::live3d::Baker::new(buildings_todo.iter().map(|(_, m)| m)),
             animals: crate::live3d::Baker::new(animals_todo.iter().map(|(_, m)| m)),
             todo: buildings_todo.into_iter().chain(animals_todo).rev().collect(),
+            job: None,
         };
         Self {
             buildings,

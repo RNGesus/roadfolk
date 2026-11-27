@@ -191,7 +191,8 @@ frames match exactly. The game picks the pose with `Baked::frame(angle)`.
 3. `cargo test -p roadfolk live3d`.
 4. Review on the lineup sheet: `?lineup&art=illustrated` (native: `--lineup`) shows each
    painting beside its live model, with the footprint and a carrier, at zoom 2. Up close, one
-   kind fits the window: `&kinds=sawmill&zoom=6`. Then check it
+   kind fits the window: `&kinds=sawmill&zoom=6`. A sheet taller than the window scrolls
+   with the mouse wheel, the arrow keys, W/S or Page Up/Down. Then check it
    in a settlement at zoom 2.8 (`?demo&art=illustrated&seed=7&warmup=12000&zoom=2.8`).
    Go through the checklist in [painting-to-model.md](painting-to-model.md#checking-a-model).
 
@@ -218,6 +219,9 @@ crowded round it, and round towers that each differ in radius, height and spire:
 walls, rising from a roof, or corbelled out in mid-air. A small gatehouse faces the viewer
 between two short turrets. Nothing is mirrored. The tests cover both models.
 
-`?lineup&kinds=…` bakes only those kinds (`live3d::ONLY_KINDS`), so a close-up loads fast.
-In a settlement the live models bake a few per frame in `models()` order; the headquarters
-comes last, so give a screenshot enough time or it still shows the painting.
+`?lineup&kinds=…` bakes only those kinds (`live3d::ONLY_KINDS`), and the pen animals only
+with the pig farm or donkey breeder, so a close-up loads fast.
+In a settlement the live models bake in `models()` order, a step at a time (`Baker::step`:
+the depth from the sun, three sky directions, one pose or the ground shadow), as many steps as
+fit in about 30 ms a frame, so no frame waits for a whole model. The headquarters comes last,
+so give a screenshot enough time or it still shows the painting.

@@ -93,6 +93,14 @@ fn body(donkey: bool, young: bool) -> (f32, f32, f32) {
     }
 }
 
+/// How far a grown pig or `donkey` can walk to and fro along pen `p`'s long axis (herd units);
+/// at 0 or less it stands still.
+#[cfg(test)]
+pub fn walk_room(p: &Pen, donkey: bool) -> f32 {
+    let (hl, _, _) = body(donkey, false);
+    (p.hi[0] - p.lo[0]).max(p.hi[1] - p.lo[1]) - 2.0 * hl
+}
+
 /// The pen's long axis (0 = x, 1 = y), and the range of centres along it and across it for an
 /// animal of half length `hl` and half width `hw`.
 fn ranges(p: &Pen, hl: f32, hw: f32) -> (usize, (f32, f32), (f32, f32)) {
@@ -369,6 +377,31 @@ mod tests {
         }
         step(&mut h, &pens, false, None, 0, 0.1);
         assert!(roles(&h).iter().all(|r| *r == Role::Leaving), "{:?}", roles(&h));
+    }
+
+    /// The breeding pair in the live donkey breeder's own pens walks about, the pen behind
+    /// included (it once was too short for a grown donkey, which stood at its spawn).
+    #[test]
+    fn the_pair_walks_in_the_live_breeders_pens() {
+        let u = crate::live3d::animals::HERD_UNIT;
+        let pens: Vec<Pen> = crate::live3d::donkeys::model()
+            .pens
+            .iter()
+            .map(|p| Pen { lo: p.lo.map(|c| c / u), hi: p.hi.map(|c| c / u), gate: p.gate.map(|g| g.map(|c| c / u)) })
+            .collect();
+        let mut h = Herds::default();
+        step(&mut h, &pens, true, None, 0, 0.1);
+        let start: Vec<Vec2> = h.herds[0].animals.iter().map(|a| a.pos).collect();
+        let mut moved = vec![0.0f32; start.len()];
+        for _ in 0..1200 {
+            step(&mut h, &pens, true, None, 0, 0.1);
+            for (m, (a, s)) in moved.iter_mut().zip(h.herds[0].animals.iter().zip(&start)) {
+                *m = m.max(a.pos.distance(*s));
+            }
+        }
+        for (a, m) in h.herds[0].animals.iter().zip(&moved) {
+            assert!(*m > 0.5, "the donkey in pen {} moved only {m} in 120 s", a.pen);
+        }
     }
 
     #[test]

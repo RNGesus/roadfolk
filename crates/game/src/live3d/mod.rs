@@ -591,17 +591,20 @@ fn read(rt: &RenderTarget, w: usize, h: usize) -> Vec<u8> {
     (0..h).flat_map(|y| &all.bytes[y * stride..y * stride + w * 4]).copied().collect()
 }
 
-/// Depth along each of `views` into `atlas`, one [`AO_TILE`] square each, [`AO_COLS`] wide
-/// (depth packed into red and green). Each view renders into `scratch` and is copied across.
-fn depth_atlas(atlas: &RenderTarget, scratch: &RenderTarget, meshes: &[Mesh], views: &[Mat4], depth: &Material) {
+/// Depth along `views[range]` into `atlas`, one [`AO_TILE`] square each, [`AO_COLS`] wide
+/// (depth packed into red and green), clearing the atlas first when the range starts at 0. Each
+/// view renders into `scratch` and is copied across.
+fn depth_atlas(atlas: &RenderTarget, scratch: &RenderTarget, meshes: &[Mesh], views: &[Mat4], range: std::ops::Range<usize>, depth: &Material) {
     let (w, h) = (atlas.texture.width(), atlas.texture.height());
     let flat = Mat4::orthographic_rh_gl(0.0, w, 0.0, h, -1.0, 1.0);
     let onto_atlas = || set_camera(&View { matrix: flat, pass: atlas.render_pass.clone(), depth: false, viewport: None });
     onto_atlas();
-    clear_background(WHITE);
+    if range.start == 0 {
+        clear_background(WHITE);
+    }
     let tile = AO_TILE as f32;
-    for (i, m) in views.iter().enumerate() {
-        render(scratch, (AO_TILE, AO_TILE), *m, WHITE, depth, meshes);
+    for i in range {
+        render(scratch, (AO_TILE, AO_TILE), views[i], WHITE, depth, meshes);
         onto_atlas();
         let (x, y) = ((i % AO_COLS) as f32 * tile, (i / AO_COLS) as f32 * tile);
         draw_texture_ex(&scratch.texture, x, y, WHITE, DrawTextureParams { dest_size: Some(vec2(tile, tile)), ..Default::default() });
@@ -682,27 +685,74 @@ impl Baker {
         Baker { depth, parts, lit, shadow_rt, ao_rt, scratch, sky, rt, parts_rt, room }
     }
 
-    /// Bakes `model`, which must be one of those the rig was made for (or no larger).
-    pub fn bake(&self, model: &Model) -> Baked {
-        let Baker { depth, parts, lit, shadow_rt, ao_rt, scratch, sky, rt, parts_rt, room } = self;
+    /// Starts baking `model`, which must be one of those the rig was made for (or no larger),
+    /// a step at a time (see [`Baker::step`]). The rig holds one model's
+    /// shadow and occlusion maps, so finish a job before starting the next.
+    pub fn start(&self, model: Model) -> BakeJob {
         let (matrix, extent) = fit(&model.geo, VIEW, 1.5);
+        let (w, h) = image_size(extent);
+        assert!(w <= self.room.0 && h <= self.room.1, "a model larger than its bake rig was made for");
         let meshes = model.geo.meshes();
-        push_camera_state();
-        // Pass 1: depth seen from the sun, and from every sky direction (for occlusion).
-        let (sun_matrix, _) = fit(&model.geo, SUN, 1.0);
-        render(shadow_rt, (SHADOW_SIZE, SHADOW_SIZE), sun_matrix, WHITE, depth, &meshes);
-        let ao_views: Vec<Mat4> = sky.iter().map(|&d| fit(&model.geo, d, 1.0).0).collect();
-        depth_atlas(ao_rt, scratch, &meshes, &ao_views, depth);
-        lit.set_uniform("SunMatrix", sun_matrix);
-        // As columns: on the web miniquad uploads only the first matrix of a mat4 array.
-        let columns: Vec<Vec4> = ao_views.iter().flat_map(|m| [m.x_axis, m.y_axis, m.z_axis, m.w_axis]).collect();
-        lit.set_uniform_array("AoColumns", &columns);
-        lit.set_uniform("Lamp", model.lamp.map_or(Vec4::ZERO, |(p, k)| p.extend(k)));
-        pop_camera_state();
+        BakeJob { model, meshes, matrix, extent, ao_views: Vec::new(), step: 0, sprite: None, frames: Vec::new() }
+    }
 
+    /// Does the next step of `job`, short enough to share a frame with the game: the depth
+    /// from the sun, a few of the sky directions, one pose, or the ground shadow. Returns the
+    /// baked model after the last.
+    pub fn step(&self, job: &mut BakeJob) -> Option<Baked> {
+        const AO_STEP: usize = 3;
+        let ao_steps = AO_DIRS.div_ceil(AO_STEP);
+        let poses = match &job.model.spin {
+            Some(_) => SPIN_FRAMES,
+            None => job.model.poses.len(),
+        };
+        let s = job.step;
+        job.step += 1;
+        if s == 0 {
+            // Depth seen from the sun, and the views from every sky direction (for occlusion).
+            let (sun_matrix, _) = fit(&job.model.geo, SUN, 1.0);
+            push_camera_state();
+            render(&self.shadow_rt, (SHADOW_SIZE, SHADOW_SIZE), sun_matrix, WHITE, &self.depth, &job.meshes);
+            pop_camera_state();
+            job.ao_views = self.sky.iter().map(|&d| fit(&job.model.geo, d, 1.0).0).collect();
+            self.lit.set_uniform("SunMatrix", sun_matrix);
+            // As columns: on the web miniquad uploads only the first matrix of a mat4 array.
+            let columns: Vec<Vec4> = job.ao_views.iter().flat_map(|m| [m.x_axis, m.y_axis, m.z_axis, m.w_axis]).collect();
+            self.lit.set_uniform_array("AoColumns", &columns);
+            self.lit.set_uniform("Lamp", job.model.lamp.map_or(Vec4::ZERO, |(p, k)| p.extend(k)));
+        } else if s <= ao_steps {
+            let from = (s - 1) * AO_STEP;
+            push_camera_state();
+            depth_atlas(&self.ao_rt, &self.scratch, &job.meshes, &job.ao_views, from..(from + AO_STEP).min(AO_DIRS), &self.depth);
+            pop_camera_state();
+        } else if s == ao_steps + 1 {
+            job.sprite = Some(self.shoot(job, &job.meshes));
+        } else if s <= ao_steps + 1 + poses {
+            // A turning part keeps the shadow and occlusion of the first pose (a spinning blade
+            // hardly changes either).
+            let f = s - ao_steps - 2;
+            let meshes = match &job.model.spin {
+                Some(spin) => job.model.geo.turned(spin, spin.cycle * f as f32 / SPIN_FRAMES as f32).meshes(),
+                None => job.model.poses[f].meshes(),
+            };
+            let frame = self.shoot(job, &meshes);
+            job.frames.push(frame);
+        } else {
+            let shadow = bake_shadow(&self.rt, &self.depth, &job.model.geo, &job.meshes);
+            let cycle = job.model.spin.as_ref().map_or(1.0, |spin| spin.cycle);
+            let sprite = job.sprite.take().expect("the plain pose is baked before the shadow");
+            return Some(Baked { sprite, frames: std::mem::take(&mut job.frames), cycle, shadow });
+        }
+        None
+    }
+
+    /// One pose of `job`'s model: lit by sun and sky in the shared view, then which part every
+    /// pixel shows, and how deep, for the ink lines.
+    fn shoot(&self, job: &BakeJob, meshes: &[Mesh]) -> crate::art::Sprite {
+        let (rt, parts_rt) = (&self.rt, &self.parts_rt);
+        let (matrix, extent, model) = (job.matrix, job.extent, &job.model);
         // Where the node and the emitters land, in pixels of the final image.
         let (w, h) = image_size(extent);
-        assert!(w <= room.0 && h <= room.1, "a model larger than its bake rig was made for");
         let (sw, sh) = (w * SUPERSAMPLE, h * SUPERSAMPLE);
         let pixel = |p: Vec3| {
             let q = matrix.project_point3(p);
@@ -710,42 +760,38 @@ impl Baker {
         };
         let anchor = pixel(Vec3::ZERO);
         let emitters: Vec<_> = model.emitters.iter().map(|&(k, p)| (k, pixel(p))).collect();
-        // Pass 2 and 3 for one pose of the model: lit by sun and sky in the shared view, then
-        // which part every pixel shows, and how deep, for the ink lines. A turning part keeps the
-        // shadow and occlusion of the first pose (a spinning blade hardly changes either).
-        let shoot = |meshes: &[Mesh]| {
-            push_camera_state();
-            render(rt, (sw, sh), matrix, BLANK, lit, meshes);
-            render(parts_rt, (sw, sh), matrix, BLANK, parts, meshes);
-            pop_camera_state();
-            let mut image = read(rt, sw, sh);
-            ink(&mut image, &read(parts_rt, sw, sh), sw, sh, extent.z);
-            let mut rgba = downsample(&image, sw, sh, SUPERSAMPLE);
-            sharpen(&mut rgba, w, h, 0.45);
-            outline(&mut rgba, w, h);
-            let size = (w as f32, h as f32);
-            // The ground in `herds` units, and the pens in them, for the animals that walk there.
-            let u = animals::HERD_UNIT;
-            let ground = [pixel(Vec3::ZERO), pixel(Vec3::X * u), pixel(Vec3::Y * u)];
-            let pens = model.pens.iter().map(|p| vox::shape::Pen {
-                lo: p.lo.map(|c| c / u),
-                hi: p.hi.map(|c| c / u),
-                gate: p.gate.map(|g| g.map(|c| c / u)),
-            });
-            crate::art::Sprite::from_baked(w, h, &rgba, anchor, BAKE).with_emitters(size, emitters.clone()).with_ground(size, ground, pens.collect())
-        };
-        let sprite = shoot(&meshes);
-        let (frames, cycle) = match &model.spin {
-            Some(spin) => {
-                let frames = (0..SPIN_FRAMES)
-                    .map(|f| shoot(&model.geo.turned(spin, spin.cycle * f as f32 / SPIN_FRAMES as f32).meshes()))
-                    .collect();
-                (frames, spin.cycle)
-            }
-            None => (model.poses.iter().map(|p| shoot(&p.meshes())).collect(), 1.0),
-        };
-        Baked { sprite, frames, cycle, shadow: bake_shadow(rt, depth, &model.geo, &meshes) }
+        push_camera_state();
+        render(rt, (sw, sh), matrix, BLANK, &self.lit, meshes);
+        render(parts_rt, (sw, sh), matrix, BLANK, &self.parts, meshes);
+        pop_camera_state();
+        let mut image = read(rt, sw, sh);
+        ink(&mut image, &read(parts_rt, sw, sh), sw, sh, extent.z);
+        let mut rgba = downsample(&image, sw, sh, SUPERSAMPLE);
+        sharpen(&mut rgba, w, h, 0.45);
+        outline(&mut rgba, w, h);
+        let size = (w as f32, h as f32);
+        // The ground in `herds` units, and the pens in them, for the animals that walk there.
+        let u = animals::HERD_UNIT;
+        let ground = [pixel(Vec3::ZERO), pixel(Vec3::X * u), pixel(Vec3::Y * u)];
+        let pens = model.pens.iter().map(|p| vox::shape::Pen {
+            lo: p.lo.map(|c| c / u),
+            hi: p.hi.map(|c| c / u),
+            gate: p.gate.map(|g| g.map(|c| c / u)),
+        });
+        crate::art::Sprite::from_baked(w, h, &rgba, anchor, BAKE).with_emitters(size, emitters).with_ground(size, ground, pens.collect())
     }
+}
+
+/// A model part-way through its bake (see [`Baker::start`]).
+pub struct BakeJob {
+    model: Model,
+    meshes: Vec<Mesh>,
+    matrix: Mat4,
+    extent: Vec3,
+    ao_views: Vec<Mat4>,
+    step: usize,
+    sprite: Option<crate::art::Sprite>,
+    frames: Vec<crate::art::Sprite>,
 }
 
 /// The ground shadow of `geo` as a white mask on clear, rendered through the corner of `rt`
@@ -998,6 +1044,21 @@ mod tests {
             }
         }
         assert!(bad.is_empty(), "{}", bad.join("\n"));
+    }
+
+    /// Grown animals in the live pens walk to and fro, not stand at their spawn: each pen,
+    /// in `herds` units as the bake hands it over, is longer than the animal with room to walk.
+    #[test]
+    fn grown_animals_have_room_to_walk_in_every_live_pen() {
+        let u = animals::HERD_UNIT;
+        for (kind, m) in all_models() {
+            let donkey = kind == sim::BuildingKind::DonkeyBreeder;
+            for (i, p) in m.pens.iter().enumerate() {
+                let pen = vox::shape::Pen { lo: p.lo.map(|c| c / u), hi: p.hi.map(|c| c / u), gate: None };
+                let room = crate::herds::walk_room(&pen, donkey);
+                assert!(room >= 1.0, "{kind:?} pen {i}: a grown animal can walk only {room} herd units");
+            }
+        }
     }
 
     #[test]

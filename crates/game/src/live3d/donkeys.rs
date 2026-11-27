@@ -20,7 +20,7 @@ const EAVE: f32 = 6.8;
 /// The paddock's back fence, and the fence splitting it.
 const PX0: f32 = -0.6;
 const EDGE: f32 = 7.4;
-const SPLIT: f32 = -1.0;
+const SPLIT: f32 = 0.0;
 
 pub fn model() -> Model {
     let mut g = Geo::default();
@@ -89,8 +89,10 @@ pub fn model() -> Model {
     kit::trough(&mut g, &mut rng, vec3(PX0 + 1.0, 3.0, 0.0), Vec3::Y, 3.2, 1.2, 1.0, Mat::Hay);
 
     let pens = vec![
-        Pen { lo: [PX0 + 2.0, -EDGE + 0.7], hi: [EDGE - 0.7, SPLIT - 0.7], gate: None },
-        Pen { lo: [PX0 + 2.0, SPLIT + 0.7], hi: [EDGE - 0.7, EDGE - 0.7], gate: Some([(gate.0 + gate.1) * 0.5, EDGE + 0.3]) },
+        // Long enough along y for a grown donkey to walk a few steps (`herds::walk_room`): its
+        // muzzle may reach between the rails.
+        Pen { lo: [PX0 + 2.0, -EDGE + 0.4], hi: [EDGE - 0.7, SPLIT - 0.4], gate: None },
+        Pen { lo: [PX0 + 2.0, SPLIT + 0.4], hi: [EDGE - 0.7, EDGE - 0.4], gate: Some([(gate.0 + gate.1) * 0.5, EDGE + 0.3]) },
     ];
     Model { geo: g, pens, ..Default::default() }
 }
