@@ -118,7 +118,7 @@ fn nature_sheet(art: &Art, zoom: f32, scroll: f32) -> f32 {
     let mut node = vec2(step, 34.0 * zoom - scroll);
     let put = |node: &mut Vec2, label: &str, sprite: Option<&crate::art::Sprite>, scale: f32, soil: Option<&crate::art::Sprite>| {
         if node.x + step > screen_width() {
-            *node = vec2(step, node.y + 40.0 * zoom);
+            *node = vec2(step, node.y + 44.0 * zoom);
         }
         if let Some(s) = soil {
             s.draw(s.place(*node, zoom), WHITE);
@@ -143,12 +143,14 @@ fn nature_sheet(art: &Art, zoom: f32, scroll: f32) -> f32 {
         put(&mut node, &format!("pine {v}"), live(nature::tree(true, v, false)), zoom, None);
     }
     put(&mut node, "young pine", live(nature::tree(true, 0, true)), zoom, None);
-    node = vec2(step, node.y + 34.0 * zoom);
+    node = vec2(step, node.y + 44.0 * zoom);
+    // A carrier by the heaps too, to judge them against a settler's height.
+    c.draw(c.place(node, zoom), WHITE);
+    node.x += step * 0.6;
     put(&mut node, "stones painted", Some(&ill.stones), zoom * 1.19, None);
     for shape in 0..STONE_SHAPES {
         for size in (0..STONE_SIZES).rev() {
-            let amount = [2.0, 4.0, 8.0][size];
-            put(&mut node, &format!("heap {shape}/{size}"), live(nature::stones(shape, size)), zoom * (0.85 + 0.035 * amount), None);
+            put(&mut node, &format!("heap {shape}/{size}"), live(nature::stones(shape, size)), zoom, None);
         }
     }
     node = vec2(step, node.y + 30.0 * zoom);

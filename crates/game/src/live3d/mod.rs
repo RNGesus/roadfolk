@@ -168,9 +168,9 @@ pub enum Mat {
     Shoot,
     /// Ripe wheat: deep orange-gold ears and straw (wheat.png).
     Wheat,
-    /// Warm pinkish-beige field stone of the stone heaps, warmer than the quarry's crag
-    /// (stones.png).
-    Fieldstone,
+    /// Weathered grey rock of the stone heaps, cooler and darker than the quarry's crag, so a
+    /// heap reads as rock of the land, not as the dressed stone carried on the roads.
+    Granite,
 }
 
 /// Grain kinds the shader knows (the fourth component of the vertex normal).
@@ -244,7 +244,7 @@ impl Mat {
             Trunk => [188, 110, 50],
             Shoot => [118, 184, 68],
             Wheat => [244, 160, 24],
-            Fieldstone => [178, 157, 138],
+            Granite => [134, 138, 140],
         }
     }
 
@@ -252,7 +252,7 @@ impl Mat {
         use Mat::*;
         match self {
             Tile | TileRidge | Slate | Moss | Ochre => Grain::Tile,
-            Limestone | Ashlar | Mortar | Clay | Soil | Rock | RustRock | CoalRock | Coal | Ore | Mud | Fieldstone => Grain::Stone,
+            Limestone | Ashlar | Mortar | Clay | Soil | Rock | RustRock | CoalRock | Coal | Ore | Mud | Granite => Grain::Stone,
             Plaster => Grain::Plaster,
             Oak | Trunk | Plank | DarkWood | Bark | Wicker | Thatch => Grain::Wood,
             Sack | Hay | Red | Banner => Grain::Cloth,

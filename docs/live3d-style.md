@@ -45,7 +45,7 @@ Every surface takes a `Mat`, and each `Mat` has one RGB value, sampled from the 
 Endgrain, Leaf, Water, Rock, RustRock (iron mine), CoalRock (coal mine), Pine, Pig, Donkey,
 Thatch (the farm's straw roofs), Banner (flags and the shield's field), Ashlar (the castle's
 pale dressed stone), Foliage (oak), Trunk (the painted trees' warm orange-brown trunks), Shoot
-(young grain), Wheat, Fieldstone (`stones.png`), …).
+(young grain), Wheat, Granite (the cool grey rock of the stone heaps), …).
 Models don't pick their own colours. Variation comes from a per-piece `jitter`
 (±6–10 %) and from grain (`Grain`: wood, stone, tile, plaster, cloth, end-grain rings, glow),
 which the shader adds procedurally. A colour that is missing becomes a new `Mat` entry, with
@@ -254,12 +254,20 @@ The illustrated style also models the map's nature. The paintings `oak.png`, `pi
   draws a tree younger than `YOUNG_UNTIL` with them, as tall on screen as its grown variant
   would be at that growth (`tree_model`, from each baked model's projected height
   `Baked::top`), so the tree doesn't jump when it swaps to the grown model.
-- **Stone heaps**: 2 shapes × 3 sizes of two or three big, tall sandstone `boulder`s in warm
-  beige `Fieldstone`, as `stones.png`'s. Each boulder is lofted (`loft`) from octagon rings with
-  per-corner chamfers: soft rounded outer corners, tight inner ones. It is split into four
-  columns of slightly different heights, so a couple of crack lines run down and over it. The
-  size follows the stones left (`stone_size`): a heap shrinks by losing boulders, smallest
-  first, and the boulders left stay as they were (the heap's seed is its shape alone).
+- **Stone heaps**: 6 shapes × 4 sizes of a grey `Granite` outcrop, modelled on how the early
+  Settlers games stand quarry rock in the land, not on `stones.png` (whose block-split boulders
+  look like loose stones you could pick up and carry). Each shape is its own kind of outcrop,
+  so a field of heaps doesn't repeat: a tor (a tall crag with a fin of rock leaning off its top
+  and a slab split off its face), twin crags, a ridge of tilted slabs, a broad dome, a boulder
+  split in two, and a crag with an overhanging capstone. A whole heap stands well over a
+  settler's head, broader than a hut, on a low bed of rock that fuses its lumps, with two or
+  three boulders in front and a patch of bare earth, scree and grass tufts round the foot.
+  Each lump (`Lump`) is one ink part, so ink runs only along the crevices between lumps: a
+  column of irregular eight-sided rings (per-corner chamfers and bumps) that narrows and leans
+  as it rises, joined by triangles so its sides break into uneven facets. Quarrying cuts the
+  heap down from the top (`heap_cut`, by `stone_size`): each lump is cut off flat where the masons
+  stopped, the cut face pale and fresh, the rock below the cut exactly as it stood, and more chips gather at the foot. The
+  game draws every size at the same scale.
 - **Fields**: one ploughed `soil` bed (ridges and furrows), drawn flat under roads like the voxel
   soil, and one model of plants for each `vox::props::FIELD_STAGES` stage. Rows of shoots grow
   into blades, then green stalks with upright ears. Those stages show the soil. Ripe grain is

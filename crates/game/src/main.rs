@@ -1635,9 +1635,9 @@ impl Game {
                 (live, Some(if pine { &art.pine } else { &art.oak }), n, scale)
             }
             Sprite::Rock(n, amount) => {
-                // Heaps lose mounds as they are quarried, so they shrink less than the painting.
+                // Heaps are cut down as they are quarried, so they keep their scale.
                 let live = art.nature(nature::stones(pick(n) >> 3, nature::stone_size(amount)));
-                let scale = if live.is_some() { z * (0.85 + 0.035 * amount.min(8) as f32) } else { rock_scale(z, amount) };
+                let scale = if live.is_some() { z } else { rock_scale(z, amount) };
                 (live, Some(&art.stones), n, scale)
             }
             Sprite::Field(n, age) => {

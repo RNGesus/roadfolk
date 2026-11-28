@@ -5,8 +5,9 @@
 //!   leaf cubes in clumps, dark olive underneath to yellow-green on top, as oak.png's.
 //! - **Firs**: a short trunk under stepped tiers of deep green leaf cubes narrowing into a
 //!   rounded cone, as pine.png's.
-//! - **Stone heaps**: two or three big sandstone boulders with softly rounded edges and cracks,
-//!   losing boulders, smallest first, as they are quarried.
+//! - **Stone heaps**: craggy grey outcrops well over a settler's height, fused into a few big
+//!   lumps on bare earth with scree round the foot, cut down from the top as they are
+//!   quarried (fresh cuts pale, the chips gathering).
 //! - **Grain**: a ploughed bed (drawn flat under roads, as the modelled styles' soil) and the
 //!   plants in five stages, from the first green blades to a full, golden ripe field.
 //!
@@ -23,8 +24,8 @@ use std::f32::consts::{PI, TAU};
 pub const OAKS: usize = 3;
 pub const PINES: usize = 3;
 /// Stone heaps: shapes, and sizes as they are quarried down (see [`stone_size`]).
-pub const STONE_SHAPES: usize = 2;
-pub const STONE_SIZES: usize = 3;
+pub const STONE_SHAPES: usize = 6;
+pub const STONE_SIZES: usize = 4;
 /// Grain growth stages, as the modelled styles have them.
 pub const FIELD_STAGES: usize = vox::props::FIELD_STAGES;
 /// A tree younger than this (of its time to grow up) is drawn from the young model.
@@ -94,13 +95,10 @@ pub fn field_stage(growth: f32) -> usize {
     if growth >= 1.0 { FIELD_STAGES - 1 } else { ((growth.max(0.0) * (FIELD_STAGES - 1) as f32) as usize).min(FIELD_STAGES - 2) }
 }
 
-/// The heap size for a pile with `amount` stones left (1 to 8): one mound, two, or all three.
+/// The heap size for a pile with `amount` stones left (1 to 8): a stub, two stages cut down,
+/// or the whole outcrop.
 pub fn stone_size(amount: u8) -> usize {
-    match amount {
-        0..=2 => 0,
-        3..=5 => 1,
-        _ => 2,
-    }
+    (amount.max(1) as usize - 1) / 2
 }
 
 // ------------------------------------------------------------------ trees
@@ -350,101 +348,238 @@ fn conifer(g: &mut Geo, rng: &mut Rng, h: f32, r: f32, tiers: usize, girth: f32,
 
 // ------------------------------------------------------------------ stones
 
-/// A heap of field stone as stones.png draws it: two or three big boulders of warm sandstone
-/// with softly rounded edges, each split by cracks into four columns, the biggest tall at the
-/// back. Quarried down it loses its boulders (`size` 2, 1, 0).
+/// One lump of a heap's rock: a column of irregular eight-sided rings rising from `at`,
+/// narrowing and leaning as it goes up, so its sides break into the uneven facets of weathered
+/// rock rather than the flat faces of a block.
+#[derive(Clone, Copy)]
+struct Lump {
+    /// Where its foot stands (on the ground, or on the lump it leans on).
+    at: Vec3,
+    /// Half its width at the foot.
+    half: Vec2,
+    height: f32,
+    /// How far its top stands off its foot.
+    lean: Vec2,
+    /// What the masons leave of it, against the heap's cut: 1 = cut at the heap's cut height,
+    /// more = it stands taller in every cut.
+    hold: f32,
+}
+
+/// The rock of a heap of `shape`, before any of it is quarried, as the early games' quarry rock
+/// stands well over a settler's head. Each shape is its own kind of outcrop, so a field of
+/// heaps doesn't repeat: a tor (a tall crag with a fin of rock leaning off its top), twin crags,
+/// a ridge of tilted slabs, a broad dome, a boulder split in two, and a crag with a capstone
+/// overhanging it. Every one stands on a low bed of rock that fuses its lumps, with boulders in
+/// front. The back of a heap is -x -y, away from the camera.
+fn heap_rock(shape: usize) -> Vec<Lump> {
+    let lump = |x: f32, y: f32, z: f32, hx: f32, hy: f32, h: f32, lx: f32, ly: f32, hold: f32| Lump { at: vec3(x, y, z), half: vec2(hx, hy), height: h, lean: vec2(lx, ly), hold };
+    let mut rock = vec![lump(0.2, 0.2, 0.0, 3.7, 3.5, 1.2, 0.0, 0.0, 9.0)];
+    match shape % STONE_SHAPES {
+        0 => rock.extend([
+            // The tor: the crag, the fin on it, and a slab split off its face, so a crevice
+            // runs down it; then its shoulders.
+            lump(-1.3, -1.3, 0.0, 2.6, 2.4, 9.2, 0.3, -0.2, 1.0),
+            lump(-1.5, -0.6, 6.4, 1.3, 0.75, 4.6, -0.7, -0.4, 0.9),
+            lump(-0.2, -2.3, 0.0, 1.3, 1.1, 6.6, 0.4, 0.1, 1.05),
+            lump(1.7, -1.0, 0.0, 1.9, 1.7, 5.2, -0.3, 0.1, 1.15),
+            lump(-1.0, 1.8, 0.0, 1.8, 1.6, 4.1, 0.1, -0.3, 1.0),
+        ]),
+        1 => rock.extend([
+            // Twin crags, a cleft between them, and a shoulder against both.
+            lump(-2.0, -0.3, 0.0, 1.7, 1.7, 9.2, 0.3, -0.3, 1.0),
+            lump(-0.2, -2.1, 0.0, 1.7, 1.6, 7.0, -0.2, 0.3, 1.05),
+            lump(-1.9, 0.0, 7.2, 0.9, 0.8, 2.6, -0.4, 0.2, 0.95),
+            lump(0.9, 0.5, 0.0, 1.7, 1.6, 3.6, -0.2, -0.2, 1.15),
+        ]),
+        2 => rock.extend([
+            // A ridge of slabs across the back, tilted the same way, highest in the middle.
+            lump(-2.7, 0.9, 0.0, 1.1, 1.4, 4.8, -0.8, -0.5, 1.1),
+            lump(-1.8, -0.6, 0.0, 1.2, 1.4, 7.6, -0.9, -0.6, 1.0),
+            lump(-0.6, -1.8, 0.0, 1.3, 1.3, 8.4, -0.9, -0.6, 0.95),
+            lump(0.9, -2.7, 0.0, 1.2, 1.1, 5.6, -0.8, -0.5, 1.05),
+            lump(0.6, 0.4, 0.0, 1.5, 1.4, 3.0, -0.3, -0.2, 1.2),
+        ]),
+        3 => rock.extend([
+            // A broad dome of rock with a knob on its crown and a slab against its flank.
+            lump(-0.7, -0.7, 0.0, 2.9, 2.8, 7.0, 0.1, 0.1, 1.0),
+            lump(-1.0, -1.1, 6.4, 1.3, 1.2, 2.6, -0.2, 0.3, 0.95),
+            lump(1.6, -1.9, 0.0, 1.3, 1.2, 4.2, 0.3, -0.2, 1.1),
+        ]),
+        4 => rock.extend([
+            // One great boulder split in two, the halves leaning apart.
+            lump(-2.0, -0.9, 0.0, 1.3, 2.3, 7.8, -0.8, 0.1, 1.0),
+            lump(0.5, -1.0, 0.0, 1.1, 2.2, 6.6, 0.6, -0.2, 1.05),
+            lump(-0.6, 1.9, 0.0, 1.6, 1.3, 3.4, 0.1, 0.2, 1.1),
+        ]),
+        _ => rock.extend([
+            // A crag with a capstone overhanging it towards the camera, a shoulder beside.
+            lump(-1.2, -1.5, 0.0, 2.2, 2.0, 6.9, 0.2, 0.2, 1.0),
+            lump(-0.8, -1.1, 6.5, 2.0, 1.6, 2.8, 0.5, 0.4, 0.95),
+            lump(1.7, -0.9, 0.0, 1.5, 1.6, 4.4, -0.2, 0.1, 1.1),
+            lump(-1.7, 1.6, 0.0, 1.5, 1.4, 3.2, 0.2, -0.2, 1.05),
+        ]),
+    }
+    // Boulders in front, low, so they are what is left last: two or three of five places,
+    // picked per shape.
+    let mut rng = Rng::new(733 + shape as u64 * 41);
+    let spots = [(1.5, 1.6, 1.3, 2.4), (3.0, 0.7, 0.9, 1.5), (0.3, 3.1, 1.0, 1.7), (2.6, 2.4, 0.8, 1.3), (-1.6, 3.0, 0.9, 1.6)];
+    let first = (shape * 2) % spots.len();
+    for k in 0..2 + shape % 2 {
+        let (x, y, h, z) = spots[(first + k * 2) % spots.len()];
+        let j = |r: &mut Rng| r.range(0.88, 1.12);
+        rock.push(lump(x, y, 0.0, h * j(&mut rng), h * 0.88 * j(&mut rng), z * j(&mut rng), rng.range(-0.15, 0.2), rng.range(-0.15, 0.2), 1.1 + 0.1 * k as f32));
+    }
+    rock
+}
+
+/// The height the masons have cut a heap of `size` down to (0 = a stub, [`STONE_SIZES`] - 1 =
+/// whole); each lump stands its [`Lump::hold`] times that at most.
+fn heap_cut(size: usize) -> f32 {
+    [1.7, 3.2, 5.6, f32::MAX][size.min(STONE_SIZES - 1)]
+}
+
+/// A heap of grey field rock as the early games stand theirs among the fields: not a pile of
+/// loose stones but a craggy outcrop of the land, a few big lumps (each one part, so ink runs
+/// only along the crevices between them), on a patch of bare earth with scree round its foot.
+/// Quarried down (`size` 2, 1, 0) it is cut from the top: the crag goes first, each lump cut
+/// flat where the masons stopped, the cut face pale and fresh, the chips gathering round the
+/// foot.
 fn stone_heap(shape: usize, size: usize) -> Model {
-    // Seeded by the shape alone and built biggest first, so a heap quarried down keeps the
-    // boulders it has left as they were.
-    let mut rng = Rng::new(307 + shape as u64 * 13);
-    // (centre, half size, height), the biggest first.
-    let mut rocks = vec![(vec2(-1.55, -0.85), vec2(2.1, 2.0), 4.5), (vec2(1.8, -1.8), vec2(1.75, 1.7), 2.8), (vec2(0.3, 2.35), vec2(1.5, 1.45), 2.3)];
-    if shape % STONE_SHAPES == 1 {
-        // The other shape: mirrored across the view, the boulders a little different.
-        for r in &mut rocks {
-            r.0 = vec2(r.0.y, r.0.x);
-            r.1 = vec2(r.1.y, r.1.x);
-        }
-        rocks[0].2 = 4.0;
-        rocks[1].2 = 3.1;
-        rocks[2].2 = 2.1;
-    }
-    rocks.truncate(size.min(STONE_SIZES - 1) + 1);
+    Model { geo: heap(shape, size).0, ..Default::default() }
+}
+
+/// The geometry of [`stone_heap`], and how many of its vertices are rock (laid first, so a
+/// test can check quarrying leaves the rock below the cut where it was).
+fn heap(shape: usize, size: usize) -> (Geo, usize) {
+    let cut = heap_cut(size);
     let mut g = Geo::default();
-    for &(c, half, h) in &rocks {
-        boulder(&mut g, &mut rng, c, half, h);
-    }
-    Model { geo: g, ..Default::default() }
-}
-
-/// One boulder round `c`, `half` across and `h` high, as stones.png's: a chunky block with
-/// softly rounded edges, its sides leaning in a little, split by two cracks a little off its
-/// middle into four columns (each its own part, so the cracks are inked). Only a column's
-/// corner on the boulder's outside is rounded; along the cracks the columns meet flush.
-fn boulder(g: &mut Geo, rng: &mut Rng, c: Vec2, half: Vec2, h: f32) {
-    let split = c + vec2(rng.range(-0.25, 0.25) * half.x, rng.range(-0.25, 0.25) * half.y);
-    let lean = h * 0.06;
-    for i in 0..2 {
-        for j in 0..2 {
-            let (x0, x1) = if i == 0 { (c.x - half.x, split.x) } else { (split.x, c.x + half.x) };
-            let (y0, y1) = if j == 0 { (c.y - half.y, split.y) } else { (split.y, c.y + half.y) };
-            // The back column is the boulder's full height, the others a little lower.
-            let hc = if i + j == 0 { h } else { h * rng.range(0.86, 0.97) };
-            // Which of the column's corners (lo.x lo.y, hi.x lo.y, hi.x hi.y, lo.x hi.y) is the
-            // boulder's outer corner; the corners on its outer sides round a little.
-            let outer_x = |x_hi: bool| (i == 1) == x_hi;
-            let outer_y = |y_hi: bool| (j == 1) == y_hi;
-            let corner = |x_hi: bool, y_hi: bool, r: f32| match (outer_x(x_hi), outer_y(y_hi)) {
-                (true, true) => r,
-                (true, false) | (false, true) => r * 0.3,
-                _ => 0.12,
-            };
-            let ring = |f: f32, round: f32, r: f32| {
-                let out = lean * f + round;
-                let crack = 0.03 + round * 0.5;
-                let lo = vec2(x0 + if i == 0 { out } else { crack }, y0 + if j == 0 { out } else { crack });
-                let hi = vec2(x1 - if i == 1 { out } else { crack }, y1 - if j == 1 { out } else { crack });
-                (lo, hi, [corner(false, false, r), corner(true, false, r), corner(true, true, r), corner(false, true, r)], hc * f)
-            };
-            let rings = [ring(0.0, 0.0, 0.35), ring(0.55, 0.0, 0.38), ring(1.0 - 0.22 / hc, 0.0, 0.4), ring(1.0 - 0.06 / hc, 0.08, 0.42), ring(1.0, 0.2, 0.44)];
-            loft(g, Mat::Fieldstone, jitter(rng, 0.04), &rings);
+    for (i, l) in heap_rock(shape).iter().enumerate() {
+        let top = (cut * l.hold - l.at.z).min(l.height);
+        if top > 0.3 {
+            crag(&mut g, &mut Rng::new(500 + shape as u64 * 97 + i as u64), l, top, [0.97, 0.95, 1.06, 0.9, 1.0, 0.92, 1.03, 0.98, 1.0, 0.94][i % 10]);
         }
     }
+    let core = g.vertices.len();
+    let mut rng = Rng::new(911 + shape as u64 * 31);
+    // Bare earth round the foot, where nothing grows for the chips.
+    g.one_part(|g| {
+        let n = 14;
+        let ring: Vec<Vec3> = (0..n)
+            .map(|i| {
+                let a = i as f32 / n as f32 * TAU;
+                let r = 4.4 + 0.35 * (a * 3.0 + shape as f32).sin() + 0.2 * (a * 5.0).cos();
+                vec3(a.cos() * r + 0.3, a.sin() * r + 0.3, 0.02)
+            })
+            .collect();
+        let c = vec3(0.3, 0.3, 0.02);
+        for i in 0..n {
+            let (p, q) = (ring[i], ring[(i + 1) % n]);
+            g.face(Mat::Mud, 1.05, Vec3::Z, &[c, p, q], &[c.truncate(), p.truncate(), q.truncate()]);
+        }
+    });
+    // Scree: chips of rock round the foot, more in front where they show, and more the more of
+    // the heap has been cut.
+    let chips = 9 + (STONE_SIZES - 1 - size.min(STONE_SIZES - 1)) * 5;
+    for i in 0..chips {
+        let a = 0.75 + rng.range(-1.9, 1.9) * if i % 3 == 0 { 1.6 } else { 1.0 };
+        let at = vec2(a.cos(), a.sin()) * rng.range(3.7, 4.9);
+        let s = rng.range(0.3, 0.62);
+        let turn = rng.range(0.0, PI);
+        kit::stone(&mut g, &mut rng, Mat::Granite, at.extend(0.0), vec3(s * 1.25, s, s * 0.7), turn);
+    }
+    // A few tufts of grass in the rock's lee.
+    for k in 0..2 {
+        let a = 2.0 + k as f32 * 2.3 + shape as f32;
+        kit::bush(&mut g, &mut rng, vec3(a.cos() * 4.3, a.sin() * 4.3, 0.0), 0.8);
+    }
+    (g, core)
 }
 
-/// A column of rock: rings of a rectangle (`lo`, `hi`) with each corner cut by its own chamfer
-/// (lo.x lo.y, hi.x lo.y, hi.x hi.y, lo.x hi.y), at rising heights, joined by flat faces and
-/// capped on top. One part.
-fn loft(g: &mut Geo, mat: Mat, shade: f32, rings: &[(Vec2, Vec2, [f32; 4], f32)]) {
-    g.next_part();
-    let points = |&(lo, hi, cut, z): &(Vec2, Vec2, [f32; 4], f32)| -> [Vec3; 8] {
-        let most = ((hi.x - lo.x) * 0.45).min((hi.y - lo.y) * 0.45).max(0.0);
-        let [a, b, c, d] = cut.map(|k| k.clamp(0.0, most).max(0.001));
-        [
+/// One ring of a [`crag`]: its middle, half size, the chamfer of each corner (lo.x lo.y,
+/// hi.x lo.y, hi.x hi.y, lo.x hi.y, as a share of the narrower half), its height over the
+/// lump's foot, and how far each of its eight corners is pushed out (or in).
+type Ring = (Vec2, Vec2, [f32; 4], f32, [f32; 8]);
+
+/// Lays lump `l` up to `top` (its height, or lower where it has been cut), in `tone`: rings of
+/// eight corners, each corner of the rectangle cut by its own chamfer and every ring a little
+/// off the one below, joined by triangles so each face breaks into facets. Uncut, it ends in a
+/// low ridge; cut, in a flat pale face. One part.
+fn crag(g: &mut Geo, rng: &mut Rng, l: &Lump, top: f32, tone: f32) {
+    // A ring about every one and a half units up. Every ring is drawn from the same numbers
+    // whatever the cut, so the rock below a cut is the rock that stood there.
+    let rings_n = (l.height / 1.5).ceil().clamp(3.0, 8.0) as usize;
+    let rings: Vec<Ring> = (0..=rings_n)
+        .map(|k| {
+            let f = k as f32 / rings_n as f32;
+            let narrow = 1.0 - 0.5 * f.powf(1.4);
+            let half = l.half * narrow * vec2(rng.range(0.9, 1.08), rng.range(0.9, 1.08));
+            let off = l.lean * f + vec2(rng.range(-0.12, 0.12), rng.range(-0.12, 0.12)) * l.half;
+            let cut = std::array::from_fn(|_| rng.range(0.2, 0.55));
+            // Each corner pushed in or out a little, so no two facets lie flat together.
+            let bump = std::array::from_fn(|_| rng.range(-0.14, 0.14));
+            (l.at.truncate() + off, half, cut, l.height * f.powf(0.9), bump)
+        })
+        .collect();
+    let corners = |&(c, half, cut, z, bump): &Ring| -> [Vec3; 8] {
+        let m = half.min_element();
+        let [a, b, cc, d] = cut.map(|k| k * m);
+        let (lo, hi) = (c - half, c + half);
+        let z = l.at.z + z;
+        let ring: [Vec3; 8] = [
             vec3(lo.x + a, lo.y, z),
             vec3(hi.x - b, lo.y, z),
             vec3(hi.x, lo.y + b, z),
-            vec3(hi.x, hi.y - c, z),
-            vec3(hi.x - c, hi.y, z),
+            vec3(hi.x, hi.y - cc, z),
+            vec3(hi.x - cc, hi.y, z),
             vec3(lo.x + d, hi.y, z),
             vec3(lo.x, hi.y - d, z),
             vec3(lo.x, lo.y + a, z),
-        ]
+        ];
+        std::array::from_fn(|i| {
+            let p = ring[i];
+            let out = (p.truncate() - c).normalize_or_zero();
+            p + (out * bump[i] * m).extend(0.0)
+        })
     };
-    for w in rings.windows(2) {
-        let (a, b) = (points(&w[0]), points(&w[1]));
-        for i in 0..8 {
-            let k = (i + 1) % 8;
-            let q = [a[i], a[k], b[k], b[i]];
-            let n = (q[1] - q[0]).cross(q[3] - q[0]).normalize_or_zero();
-            let along = (q[1] - q[0]).normalize_or_zero();
-            let uv: Vec<Vec2> = q.iter().map(|p| vec2(p.dot(along), p.z)).collect();
-            g.face(mat, shade, n, &q, &uv);
-        }
+    let mut pts: Vec<[Vec3; 8]> = rings.iter().map(corners).collect();
+    let cut = top < l.height - 1e-3;
+    if cut {
+        // Keep the rings under the cut and end in one where it was made, along the lump's sides.
+        let z = l.at.z + top;
+        let above = pts.iter().position(|r| r[0].z > z).unwrap_or(pts.len() - 1);
+        let (lo, hi) = (pts[above - 1], pts[above]);
+        let ring = std::array::from_fn(|i| {
+            let t = (z - lo[i].z) / (hi[i].z - lo[i].z);
+            lo[i].lerp(hi[i], t)
+        });
+        pts.truncate(above);
+        pts.push(ring);
     }
-    let cap = points(rings.last().expect("a column has rings"));
-    let uv: Vec<Vec2> = cap.iter().map(|p| p.truncate()).collect();
-    g.face(mat, shade, Vec3::Z, &cap, &uv);
+    g.one_part(|g| {
+        let mut facet = Rng::new(l.at.x.to_bits() as u64 ^ (l.at.y.to_bits() as u64) << 20);
+        let mut tri = |p: [Vec3; 3], shade: f32| {
+            let shade = shade * jitter(&mut facet, 0.05);
+            let n = (p[1] - p[0]).cross(p[2] - p[0]).normalize_or_zero();
+            let along = (p[1] - p[0]).normalize_or_zero();
+            let uv: Vec<Vec2> = p.iter().map(|q| vec2(q.dot(along), q.z)).collect();
+            g.face(Mat::Granite, shade, n, &p, &uv);
+        };
+        for w in pts.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            for i in 0..8 {
+                let k = (i + 1) % 8;
+                tri([a[i], a[k], b[k]], tone);
+                tri([a[i], b[k], b[i]], tone * 0.97);
+            }
+        }
+        let last = pts[pts.len() - 1];
+        let mid = last.iter().copied().sum::<Vec3>() / 8.0;
+        // A cut lump ends flat and pale; a whole one in a low ridge along its length.
+        let (apex, shade) = if cut { (mid, tone * 1.16) } else { (mid + Vec3::Z * l.half.min_element() * 0.35, tone * 1.02) };
+        for i in 0..8 {
+            tri([last[i], last[(i + 1) % 8], apex], shade);
+        }
+    });
 }
 
 // ------------------------------------------------------------------ grain
@@ -641,6 +776,9 @@ mod tests {
     }
 
     /// Nature stays on its node, above ground, finite and cheap to bake.
+    /// How far a heap reaches from its node's middle (its scree and earth), in model units.
+    const HEAP_REACH: f32 = 5.5;
+
     #[test]
     fn nature_keeps_to_its_node() {
         for (i, m) in models().iter().enumerate() {
@@ -652,7 +790,7 @@ mod tests {
             // A tree's crown may reach over its neighbours' ground a little, as the paintings'
             // do; heaps keep to their bed, and a field's leaves hang over its edge at most a
             // little.
-            let reach = if i < stones(0, 0) { 6.4 } else if i < SOIL { 4.0 } else { FIELD_HALF + 0.5 };
+            let reach = if i < stones(0, 0) { 6.4 } else if i < SOIL { HEAP_REACH } else { FIELD_HALF + 0.5 };
             assert!(lo.x > -reach && lo.y > -reach && hi.x < reach && hi.y < reach, "nature model {i} spreads too far: {lo} .. {hi}");
             assert!(hi.z < 16.0, "nature model {i} is too tall: {}", hi.z);
             assert!(g.vertices.len() < 16_000, "nature model {i} has {} vertices", g.vertices.len());
@@ -660,7 +798,7 @@ mod tests {
     }
 
     /// A heap shrinks as it is quarried: fewer stones never pick a bigger heap, and a smaller
-    /// heap is the bigger one with boulders taken away, the rest left as they were.
+    /// heap is the bigger one cut down, the rock left where it was.
     #[test]
     fn heaps_shrink_as_they_are_quarried() {
         assert_eq!(stone_size(1), 0);
@@ -668,14 +806,34 @@ mod tests {
         for amount in 1..8u8 {
             assert!(stone_size(amount) <= stone_size(amount + 1), "{amount} stones pick a bigger heap than {}", amount + 1);
         }
-        let ms = models();
+        let key = |p: Vec3| p.to_array().map(f32::to_bits);
         for shape in 0..STONE_SHAPES {
             for size in 1..STONE_SIZES {
-                let (small, big) = (&ms[stones(shape, size - 1)].geo.vertices, &ms[stones(shape, size)].geo.vertices);
-                assert!(small.len() < big.len(), "heap {shape}/{size} is no bigger than the size below");
-                let kept = small.iter().zip(big.iter()).all(|(a, b)| a.position == b.position);
-                assert!(kept, "heap {shape}: quarrying from size {size} changes the boulders left");
+                let ((small, ks), (big, kb)) = (heap(shape, size - 1), heap(shape, size));
+                assert!(ks <= kb, "heap {shape}/{size} has less rock than the size below");
+                assert!(small.bounds().1.z < big.bounds().1.z, "heap {shape}/{size} is no taller than the size below");
+                // Below the smaller heap's lowest cut, its rock is the bigger heap's.
+                let low = heap_cut(size - 1) * heap_rock(shape).iter().map(|l| l.hold).fold(f32::MAX, f32::min);
+                let rock: std::collections::HashSet<_> = big.vertices[..kb].iter().map(|v| key(v.position)).collect();
+                let kept = small.vertices[..ks].iter().filter(|v| v.position.z < low - 1e-3).all(|v| rock.contains(&key(v.position)));
+                assert!(kept, "heap {shape}: quarrying from size {size} moves the rock left");
             }
+        }
+    }
+
+    /// A whole heap stands well over a settler's head, as the early games' quarry rock does,
+    /// and is a few big lumps of rock, not a pile of stones.
+    #[test]
+    fn heaps_are_outcrops_not_piles() {
+        let ms = models();
+        for shape in 0..STONE_SHAPES {
+            // A settler is about 17 world pixels tall.
+            let whole = super::super::top(&ms[stones(shape, STONE_SIZES - 1)].geo);
+            assert!(whole > 17.0 * 1.2, "a whole heap {shape} is only {whole} world px tall");
+            let rock = heap_rock(shape);
+            assert!(rock.len() <= 10, "heap {shape} has {} lumps", rock.len());
+            let tallest = rock.iter().map(|l| l.at.z + l.height).fold(0.0, f32::max);
+            assert!(tallest > 7.0, "heap {shape} is only {tallest} high");
         }
     }
 
