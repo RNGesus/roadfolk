@@ -38,6 +38,26 @@ pub struct Sprite {
     ground_map: Option<[Vec2; 3]>,
     /// Pens the game keeps live animals in, in model coordinates (see `herds`).
     pens: Vec<Pen>,
+    /// Pixel art (see `pixfolk`): its texels per world pixel. Placed at a whole number of device
+    /// pixels per texel ([`pixel_texel`]), on the pixel grid.
+    pixel: Option<f32>,
+}
+
+/// Screen pixels per texel for pixel art of `density` texels per world pixel at zoom `z`, on a
+/// display of `dpi` device pixels per screen pixel: a whole number of device pixels, the nearest
+/// to true scale (zoomed far out, below one, true scale, which mipmaps then smooth). Worked out
+/// from the density, never from a texture's size, so every pixel sprite at a zoom gets the same
+/// texel.
+pub fn pixel_texel(z: f32, density: f32, dpi: f32) -> f32 {
+    let device = z / density * dpi;
+    if device >= 1.0 { device.round() / dpi } else { device / dpi }
+}
+
+/// Where pixel art with its node `anchor` texels from its corner goes for `node`, at `texel`
+/// screen pixels per texel: its corner on the device pixel grid (`dpi` device pixels per screen
+/// pixel), the node as near its place as the grid allows.
+fn pixel_corner(node: Vec2, anchor: Vec2, texel: f32, dpi: f32) -> Vec2 {
+    ((node - anchor * texel) * dpi).round() / dpi
 }
 
 /// A mipmapped texture, so sprites stay smooth when zoomed out instead of shimmering. `crisp`
@@ -73,7 +93,7 @@ impl Sprite {
     fn new(png: &[u8], world_w: f32) -> Sprite {
         let img = Image::from_file_with_format(png, Some(ImageFormat::Png)).expect("building sprite is a valid PNG");
         let tex = mip_texture(img.width as u32, img.height as u32, &img.bytes, false);
-        Sprite { tex, world_w, hub: None, anchor: None, overlay: None, emitters: Vec::new(), ground_map: None, pens: Vec::new() }
+        Sprite { tex, world_w, hub: None, anchor: None, overlay: None, emitters: Vec::new(), ground_map: None, pens: Vec::new(), pixel: None }
     }
 
     /// A baked model sprite (`rgba` of `width` × `height`, `px_per_world` pixels per world unit),
@@ -84,7 +104,14 @@ impl Sprite {
 
     fn with_texture(tex: Texture2D, anchor: (f32, f32), px_per_world: f32) -> Sprite {
         let (w, h) = (tex.width(), tex.height());
-        Sprite { tex, world_w: w / px_per_world, hub: None, anchor: Some(vec2(anchor.0 / w, anchor.1 / h)), overlay: None, emitters: Vec::new(), ground_map: None, pens: Vec::new() }
+        Sprite { tex, world_w: w / px_per_world, hub: None, anchor: Some(vec2(anchor.0 / w, anchor.1 / h)), overlay: None, emitters: Vec::new(), ground_map: None, pens: Vec::new(), pixel: None }
+    }
+
+    /// Pixel art (`rgba` of `width` × `height`, `texels_per_world` texels per world pixel), its
+    /// node at `anchor` texels: magnified with hard edges, and [`Sprite::place`] keeps every
+    /// texel a whole number of screen pixels on the pixel grid.
+    pub fn pixel(width: usize, height: usize, rgba: &[u8], anchor: (f32, f32), texels_per_world: f32) -> Sprite {
+        Sprite { pixel: Some(texels_per_world), ..Sprite::from_rgba(width, height, rgba, anchor, texels_per_world) }
     }
 
     /// A model baked by `live3d` (`rgba` of `width` × `height`, `px_per_world` pixels per world
@@ -172,6 +199,9 @@ impl Sprite {
 
     /// `node` is the building's node on screen, `z` the world-to-screen factor.
     pub fn place(&self, node: Vec2, z: f32) -> Placement {
+        if let Some(density) = self.pixel {
+            return self.place_pixel(node, z, density);
+        }
         let size = vec2(self.world_w * z, self.world_w * z * self.tex.height() / self.tex.width());
         if let Some(a) = self.anchor {
             return Placement { pos: node - a * size, size, ground: node.y };
@@ -181,6 +211,22 @@ impl Sprite {
         let ground = node.y + 2.0 * z;
         let bottom = ground + size.x * 0.25;
         Placement { pos: vec2(node.x - size.x / 2.0, bottom - size.y), size, ground }
+    }
+
+    /// [`Sprite::place`] for pixel art of `density` texels per world pixel: each texel drawn
+    /// as a whole number of device pixels ([`pixel_texel`]) and the sprite's corner on a device
+    /// pixel, so the pixels stay crisp and even.
+    ///
+    /// In the browser the canvas is sized in CSS pixels (the game leaves miniquad's `high_dpi`
+    /// off, so `screen_dpi_scale` is 1 there) and the browser stretches it to the display. On a
+    /// display of a whole device-pixel ratio (1, 2) texels stay even; on a fractional one (1.25,
+    /// 1.5) the browser's stretch makes some texels a device pixel wider than others.
+    fn place_pixel(&self, node: Vec2, z: f32, density: f32) -> Placement {
+        let dpi = screen_dpi_scale();
+        let texel = pixel_texel(z, density, dpi);
+        let texels = vec2(self.tex.width(), self.tex.height());
+        let a = self.anchor.unwrap_or(vec2(0.5, 1.0)) * texels;
+        Placement { pos: pixel_corner(node, a, texel, dpi), size: texels * texel, ground: node.y }
     }
 
     pub fn draw(&self, at: Placement, tint: Color) {
@@ -212,7 +258,10 @@ impl Sprite {
         let (x0, x1) = (at.pos.x, at.pos.x + at.size.x);
         let bottom = at.pos.y + at.size.y;
         let top = bottom - at.size.y * f;
-        let ground = at.ground.clamp(top, bottom);
+        // The ground may lie below the sprite (a load on a head): then all of it is lifted.
+        let ground = at.ground.max(top);
+        // Where the lift stops growing: the ground, or the sprite's bottom if that is higher.
+        let foot = ground.min(bottom);
         let v = |y: f32| (y - at.pos.y) / at.size.y;
         let lift = |y: f32| SUN_SHADOW * (ground - y).max(0.0);
         let vert = |x: f32, y: f32, u: f32| {
@@ -220,7 +269,7 @@ impl Sprite {
             Vertex::new(p.x, p.y, 0.0, u, v(y), WHITE)
         };
         let mesh = Mesh {
-            vertices: vec![vert(x0, top, 0.0), vert(x1, top, 1.0), vert(x0, ground, 0.0), vert(x1, ground, 1.0), vert(x0, bottom, 0.0), vert(x1, bottom, 1.0)],
+            vertices: vec![vert(x0, top, 0.0), vert(x1, top, 1.0), vert(x0, foot, 0.0), vert(x1, foot, 1.0), vert(x0, bottom, 0.0), vert(x1, bottom, 1.0)],
             indices: vec![0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4],
             texture: Some(self.tex.clone()),
         };
@@ -340,6 +389,12 @@ pub struct Art {
     /// The building tradition the modelled styles draw; see [`Art::set_theme`]. The painted
     /// sprites exist in the default theme only.
     theme: Theme,
+    /// The settlers and animals as pixel art (see `pixfolk`), rendered a few images a frame
+    /// once first turned on (`pixel_bake` meanwhile).
+    pixel_folk: Option<crate::pixfolk::PixelFolk>,
+    pixel_bake: Option<crate::pixfolk::PixelBake>,
+    /// Whether they replace the style's own folk; see [`Art::set_pixel_folk`].
+    pixel_on: bool,
 }
 
 /// Footprint widths in world pixels (node spacing is 32).
@@ -580,7 +635,35 @@ impl Art {
                 (k, s)
             })
             .collect();
-        Art { sprites, illustrated: None, models: HashMap::new(), style: Style::Painted, theme: Theme::Default }
+        Art { sprites, illustrated: None, models: HashMap::new(), style: Style::Painted, theme: Theme::Default, pixel_folk: None, pixel_bake: None, pixel_on: false }
+    }
+
+    /// Draws the settlers and animals as pixel art (`on`) or as the style's own, in every style.
+    pub fn set_pixel_folk(&mut self, on: bool) {
+        if on && self.pixel_folk.is_none() && self.pixel_bake.is_none() {
+            self.pixel_bake = Some(crate::pixfolk::PixelBake::new());
+        }
+        self.pixel_on = on;
+    }
+
+    /// Whether the pixel folk are switched on (they may still be rendering).
+    pub fn pixel_folk_on(&self) -> bool {
+        self.pixel_on
+    }
+
+    /// Renders pixel folk for about `budget` seconds (or all of them with `None`).
+    fn advance_pixel_folk(&mut self, budget: Option<f64>) {
+        if let Some(bake) = &mut self.pixel_bake {
+            if let Some(folk) = bake.advance(budget) {
+                self.pixel_folk = Some(folk);
+                self.pixel_bake = None;
+            }
+        }
+    }
+
+    /// The pixel folk, while they are on.
+    pub fn pixel_folk(&self) -> Option<&crate::pixfolk::PixelFolk> {
+        self.pixel_folk.as_ref().filter(|_| self.pixel_on)
     }
 
     pub fn illustrated(&self) -> Option<&IllustratedArt> {
@@ -588,6 +671,8 @@ impl Art {
     }
 
     pub fn prepare_frame(&mut self, zoom: f32) {
+        // A few pixel folk a frame, while the style's own folk stand in.
+        self.advance_pixel_folk(Some(0.012));
         if self.style == Style::Illustrated {
             if let Some(art) = &mut self.illustrated {
                 art.mill.prepare(zoom);
@@ -597,9 +682,10 @@ impl Art {
         }
     }
 
-    /// Bakes every live model of the illustrated style still waiting (for screenshots and the
-    /// lineup, which want them all at once).
+    /// Bakes every live model of the illustrated style still waiting, and the pixel folk if
+    /// they are rendering (for screenshots and the lineup, which want them all at once).
     pub fn finish_baking(&mut self) {
+        self.advance_pixel_folk(None);
         if let Some(art) = &mut self.illustrated {
             art.advance(None);
         }
@@ -689,6 +775,9 @@ impl Art {
     /// A pig or `donkey` for a pen (`young`: a piglet or foal) heading `dir` on screen, in the
     /// current style, if it draws pens with animals.
     pub fn pen_animal(&self, donkey: bool, young: bool, dir: Vec2, moving: bool, phase: f32) -> Option<&Sprite> {
+        if let Some(px) = self.pixel_folk() {
+            return Some(px.pen_animal(donkey, young, dir, moving, phase));
+        }
         match (self.models(), self.illustrated()) {
             (Some(m), _) => Some(m.pen_animal(donkey, young, dir, moving, phase)),
             (None, Some(i)) => i.pen_animal(donkey, young, dir, moving, phase),
@@ -727,5 +816,40 @@ impl Art {
     /// The yard under a building of `kind` drawn in `theme`, as [`Art::yard`].
     pub fn yard_in(&self, theme: Theme, kind: BuildingKind) -> Option<&Sprite> {
         self.models.get(&(self.style, theme))?.yards.iter().find(|(k, _)| *k == kind).map(|(_, s)| s)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Pixel art takes a whole number of device pixels per texel at any zoom and display scale
+    /// (true scale below one), the nearest to the zoom, and its corner sits on the device grid
+    /// with the node within half a device pixel of where it belongs.
+    #[test]
+    fn pixel_art_keeps_whole_texels_on_the_grid() {
+        let density = crate::pixfolk::DENSITY;
+        for dpi in [1.0f32, 2.0, 3.0] {
+            for step in 20..=350 {
+                let z = step as f32 / 100.0;
+                let texel = pixel_texel(z, density, dpi);
+                let device = texel * dpi;
+                let exact = z / density * dpi;
+                if exact >= 1.0 {
+                    assert!((device - device.round()).abs() < 1e-4, "zoom {z} at {dpi}x: {device} device pixels a texel");
+                    assert!((device - exact).abs() <= 0.5 + 1e-4, "zoom {z} at {dpi}x: {device} for {exact}");
+                } else {
+                    assert!((device - exact).abs() < 1e-5);
+                }
+                for (node, anchor) in [(vec2(100.37, 52.81), vec2(10.0, 22.0)), (vec2(-7.5, 3.25), vec2(5.0, 9.0))] {
+                    let corner = pixel_corner(node, anchor, texel, dpi);
+                    assert!(((corner * dpi) - (corner * dpi).round()).abs().max_element() < 1e-3, "corner {corner} off the grid");
+                    assert!((corner + anchor * texel - node).abs().max_element() <= 0.5 / dpi + 1e-3);
+                }
+            }
+        }
+        // The review's case: at zoom 2.1, 1.5 device pixels a texel round to 2 for every sprite,
+        // whatever its texture's width (the old rule worked back from the width and split them).
+        assert_eq!(pixel_texel(2.1, density, 1.0), 2.0);
     }
 }

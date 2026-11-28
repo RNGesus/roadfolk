@@ -253,6 +253,57 @@ Both were checked in the running game (browser build), in all three themes, fine
   - Roads are drawn per frame (tens of thousands of triangles on a big network). Fine so far; cache the
     strips per road if large maps get slow.
 
+## Pixel settlers (`crates/game/src/pixfolk.rs`), added 2026-11-26
+
+An optional early-90s-style look for the people and animals: small, chunky figures with an ink outline
+and a few flat shades, drawn over the illustrated or live buildings. Switch it on with
+`?settlers=pixel` (`--settlers pixel` natively) or the `P` key. The default stays the current look.
+
+- **How it is made**: the folk are rendered from shape models, but from models drawn for this
+  size, not the modelled styles' ones scaled down. Scaling down averaged a settler into a blob:
+  the cap merged into the hair, the arms into the body, and the legs into one stump.
+  - The settler (`pixfolk::figure`) is designed for about 23 texels, measured against Settlers 1
+    (1993) figures as a yardstick, not copied. It has a head and red cap a third of its height, a
+    short body with a dark belt between the shirt and the breeches, and thick limbs that swing
+    clear of the body. It also has big hands and boots, and dots for eyes. In walking, the feet are
+    planted wide, then the foot swinging forward is lifted as it passes the other. Standing (a
+    carrier waiting at a flag) has its own frame, feet together and both soles down.
+  - Workers keep `models::worker`'s tools and grips on that body.
+  - Deer have bigger heads and ears. A grazing deer turns its head out to the camera's side, so
+    one seen from behind still reads as a deer (`towards_camera` picks the side per facing; a
+    test checks all four).
+  - Rendering is at 1.4 texels per world unit, 4×4 rays per texel. A texel takes the nearest
+    material that covers 5 of its 16 rays, so a hand in front of the body survives. Thin
+    materials (tool hafts and heads, a bow and its string, a fishing line: `pixfolk::thin`) need
+    only 3, so they stay an unbroken line one texel wide, even in front of a body that the other
+    13 rays hit. Otherwise a texel takes the majority material.
+  - The light falls into three shades per material from the `live3d::Mat` palette (Skin, Hair and
+    Breeches were added, sampled from the painted carrier).
+  - A part behind a nearer one gets a dark inner line (an arm over the body, the cap over the
+    hair), and an ink outline goes around the figure.
+- **Crisp pixels**: `Sprite::pixel` places these sprites at whole device pixels and scales them to a
+  whole number of device pixels per texel (they fall back to true scale with mipmaps below 1). At
+  zoom 2.8 one texel is 2 screen pixels. The texel size comes from the zoom and the density alone
+  (`art::pixel_texel`), never from a texture's width, so a carrier and its load always share it.
+  A load on a head or a donkey's back is lifted by the zoom the folk are really drawn at
+  (`pixfolk::zoom`), so it stays on the cap when the zoom changes, and casts its shadow from the
+  carrier's ground. In the browser the canvas is sized in CSS pixels (miniquad's `high_dpi` is
+  off), so on a fractional device-pixel ratio (1.25, 1.5) the browser's stretch makes some
+  texels a device pixel wider than others; whole ratios (1, 2) stay even.
+- **Tint**: the shirt texels form the trade-colour tint layer as before. Carriers wear the painted
+  carriers' blue (`CARRIER_SHIRT`), against the red cap.
+- **Wares**: carried wares are drawn twice their true size, on the cap. A carrying settler raises one
+  hand to the load.
+- **Weak spots**:
+  - All settlers wear the same red cap. Trades are told apart only by the shirt and the tool.
+  - The figures are as large as the painted carriers, so larger against the buildings than the
+    period's figures were.
+  - Wares lying at flags follow the active art style (a modelled log in a modelled style, a
+    painted one in the illustrated style); only carried wares are pixel art.
+  - The roughly 260 images take about 3 s to render on wasm's one thread. They render a few a
+    frame (`pixfolk::PixelBake`, about 12 ms a frame), so the game runs on and the style's own folk
+    stand in until they are done.
+
 ## What we can or should do
 
 Suggested order:

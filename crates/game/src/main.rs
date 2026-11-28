@@ -9,6 +9,7 @@ mod herds;
 mod hud;
 mod live3d;
 mod menu;
+mod pixfolk;
 mod preview;
 mod roads;
 mod saves;
@@ -58,6 +59,8 @@ enum Action {
     ArtStyle,
     /// Cycle the building themes: default, desert, asian.
     Theme,
+    /// Switch the settlers and animals between pixel art and the style's own.
+    Settlers,
     Demo,
     /// Open the game menu (save, load, options...).
     Menu,
@@ -194,6 +197,9 @@ struct Args {
     visible: bool,
     /// Start in this art style (`--art smooth`; voxel if not given; `--voxels` is `--art voxel`).
     art: Option<voxart::Style>,
+    /// Draw the settlers and animals as pixel art (`--settlers pixel`; `--settlers style` keeps
+    /// the art style's own, the default).
+    pixel_settlers: bool,
     /// Write every model of the `--art` style (voxel by default) to a PNG sheet and exit (no window).
     voxel_sheet: Option<String>,
     /// Write sample models in each candidate art style to a PNG and exit (no window).
@@ -231,6 +237,7 @@ fn parse_args() -> Args {
         max_fps: None,
         visible: false,
         art: None,
+        pixel_settlers: false,
         voxel_sheet: None,
         style_sheet: None,
         theme: None,
@@ -239,7 +246,7 @@ fn parse_args() -> Args {
         game_sheet: None,
         props_sheet: None,
     };
-    let mut it = web::args().into_iter();
+    let mut it = web::args().into_iter().peekable();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--seed" => args.seed = it.next().filter(|v| !v.trim().is_empty()),
@@ -280,6 +287,12 @@ fn parse_args() -> Args {
                     eprintln!("--art wants one of: painted, voxel, smooth, fine, illustrated");
                 }
             }
+            // A missing value (`?settlers=&demo`) leaves the next flag alone.
+            "--settlers" => match it.next_if(|v| !v.starts_with("--")).unwrap_or_default().as_str() {
+                "pixel" => args.pixel_settlers = true,
+                "style" => args.pixel_settlers = false,
+                v => eprintln!("--settlers wants pixel or style, not {v:?}"),
+            },
             "--voxel-sheet" => args.voxel_sheet = it.next(),
             "--style-sheet" => args.style_sheet = it.next(),
             "--theme" => {
@@ -426,6 +439,7 @@ async fn play(args: Args) {
     }
     game.art.set_theme(args.theme.unwrap_or(options.theme));
     game.art.set_style(args.art.unwrap_or(options.art));
+    game.art.set_pixel_folk(args.pixel_settlers);
     // The nature lineup bakes a few models a frame, as the game does, so the page answers while
     // it fills in.
     if screenshot || (args.lineup && !args.nature) {
@@ -731,6 +745,7 @@ impl Game {
             (KeyCode::I, Action::Stock),
             (KeyCode::V, Action::ArtStyle),
             (KeyCode::T, Action::Theme),
+            (KeyCode::P, Action::Settlers),
         ];
         for (k, a) in keys {
             if is_key_pressed(k) {
@@ -788,6 +803,12 @@ impl Game {
                 self.art.set_theme(theme);
                 let note = if self.art.modelled() { "" } else { "; this art set has only the default theme, V for a modelled style" };
                 self.say(format!("{} buildings (T for the next theme{note})", theme.name()));
+            }
+            Action::Settlers => {
+                let on = !self.art.pixel_folk_on();
+                self.art.set_pixel_folk(on);
+                let ready = if on && self.art.pixel_folk().is_none() { ", drawing them" } else { "" };
+                self.say(format!("{} settlers (P to switch{ready})", if on { "pixel" } else { "the art style's" }));
             }
             Action::Demo => {
                 let built = scenario::build_demo_economy(&mut self.world);
@@ -1012,7 +1033,8 @@ impl Game {
         for (i, w) in self.world.workers.iter().enumerate() {
             if w.state != WorkerState::Inside {
                 // Modelled workers at work stand beside their spot.
-                let stand = self.art.models().and_then(|_| self.work_pose(i as u32, z)).map(|(_, at, _)| at);
+                let posed = self.art.models().is_some() || self.art.pixel_folk().is_some();
+                let stand = posed.then(|| self.work_pose(i as u32, z)).flatten().map(|(_, at, _)| at);
                 let p = stand.unwrap_or_else(|| self.walker_pos(&w.walker));
                 if on_screen(p, 20.0 * z) {
                     sprites.push((p.y + 0.2, Sprite::Worker(i as u32)));
@@ -1034,6 +1056,9 @@ impl Game {
         for (_, s) in &sprites {
             if let Some((sprite, at)) = self.illustrated_nature(s, z) {
                 sprite.draw(at, WHITE);
+                continue;
+            }
+            if self.draw_pixel_folk(s, z, t, false) {
                 continue;
             }
             match *s {
@@ -1153,6 +1178,9 @@ impl Game {
         // shadow stays the size of the painted one's.
         if let Some((sprite, at)) = self.illustrated_nature(s, z) {
             sprite.draw_shadow(at, 1.0);
+            return;
+        }
+        if self.draw_pixel_folk(s, z, t, true) {
             return;
         }
         match *s {
@@ -1424,6 +1452,12 @@ impl Game {
     /// where it goes.
     fn vox_worker(&self, i: u32, z: f32, t: f32) -> Option<(&(art::Sprite, art::Sprite), art::Placement)> {
         let (pose, at, dir) = self.work_pose(i, z)?;
+        let pair = self.art.models()?.worker(pose, dir, self.work_frame(pose, i, t));
+        Some((pair, pair.0.place(at, z)))
+    }
+
+    /// The frame of `pose` worker `i` shows at time `t`.
+    fn work_frame(&self, pose: Pose, i: u32, t: f32) -> usize {
         // Frames in order, at four a second: a long wind-up and a quick blow for tools, a slow
         // bob for the rod, the bow drawn and loosed.
         let seq: &[usize] = match pose {
@@ -1434,8 +1468,7 @@ impl Game {
             Pose::Shoot => &[0, 1, 1, 1, 2, 2],
         };
         let k = (t * 4.0 + hash01(i + 77) * 6.0) as usize;
-        let pair = self.art.models()?.worker(pose, dir, seq[k % seq.len()]);
-        Some((pair, pair.0.place(at, z)))
+        seq[k % seq.len()]
     }
 
     /// A ware lying at `p` (its middle) or carried there, `z` as for [`draw_ware`]: modelled in the
@@ -1589,8 +1622,7 @@ impl Game {
             Some(n) => self.node_pos[n as usize] - self.node_pos[w.pos as usize],
             None => vec2(self.facing(w, id), 0.0),
         };
-        // Two frames per step between nodes; alternate feet on alternate nodes.
-        let phase = ((w.pos % 2) as f32 + (w.step as f32 + self.alpha()) / STEP_TICKS as f32) / 2.0;
+        let phase = voxart::walk_phase(w.path.len(), (w.step as f32 + self.alpha()) / STEP_TICKS as f32);
         (dir, phase)
     }
 
@@ -1662,6 +1694,74 @@ impl Game {
         art.nature(nature::field(nature::field_stage(age as f32 / GRAIN_RIPE as f32)))?;
         let soil = &art.nature(nature::SOIL)?.sprite;
         Some((soil, soil.place(self.sp(n), z)))
+    }
+
+    /// Draws a carrier, pack donkey, worker or deer as pixel art (or its `shadow`), when the pixel
+    /// folk are on; returns whether it did.
+    fn draw_pixel_folk(&self, s: &Sprite, z: f32, t: f32, shadow: bool) -> bool {
+        let Some(px) = self.art.pixel_folk() else { return false };
+        let draw = |sprite: &art::Sprite, at: art::Placement, tint: Color| {
+            if shadow {
+                sprite.draw_shadow(at, 1.0);
+            } else {
+                sprite.draw(at, tint);
+            }
+        };
+        // A ware `top` world pixels above `p`, on a head or a donkey's back: lifted by the zoom
+        // the folk are really drawn at, and its shadow cast from `p`'s ground.
+        let load = |w: Ware, p: Vec2, top: f32| {
+            let load = px.ware(ware_index(w));
+            let mut at = load.place(p - vec2(0.0, top) * pixfolk::zoom(z), z);
+            at.ground = p.y;
+            draw(load, at, WHITE);
+        };
+        // A figure, its shirt tinted, and a ware on its head.
+        let figure = |(body, cloth): &(art::Sprite, art::Sprite), p: Vec2, shirt: Color, ware: Option<Ware>| {
+            draw(body, body.place(p, z), WHITE);
+            if !shadow {
+                cloth.draw(cloth.place(p, z), shirt_tint(shirt));
+            }
+            if let Some(w) = ware {
+                load(w, p, pixfolk::HEAD_TOP);
+            }
+        };
+        match *s {
+            Sprite::Carrier(i) => {
+                let c = &self.world.carriers[i as usize];
+                let (dir, phase) = self.walk_pose(&c.walker, i);
+                let p = self.walker_pos(&c.walker);
+                let ware = c.carrying.map(|g| self.world.goods[&g].ware);
+                if c.donkey {
+                    let d = px.donkey(dir, c.walker.is_moving(), phase);
+                    draw(d, d.place(p, z), WHITE);
+                    if let Some(w) = ware {
+                        load(w, p, pixfolk::LOAD_TOP);
+                    }
+                } else {
+                    figure(px.person(dir, c.walker.is_moving(), phase, ware.is_some()), p, pixfolk::CARRIER_SHIRT, ware);
+                }
+            }
+            Sprite::Worker(i) => {
+                let w = &self.world.workers[i as usize];
+                match self.work_pose(i, z) {
+                    Some((pose, at, dir)) => figure(px.worker(pose, dir, self.work_frame(pose, i, t)), at, worker_shirt(w.kind), None),
+                    None => {
+                        let (dir, phase) = self.walk_pose(&w.walker, i + 10_000);
+                        let p = self.walker_pos(&w.walker);
+                        figure(px.person(dir, w.walker.is_moving(), phase, w.carrying.is_some()), p, worker_shirt(w.kind), w.carrying);
+                    }
+                }
+            }
+            Sprite::Animal(id) => {
+                let a = &self.world.animals[&id];
+                let (dir, phase) = self.walk_pose(&a.walker, id);
+                let grazing = (t * 0.5 + id as f32 * 1.7).sin() > 0.3;
+                let d = px.deer(dir, a.walker.is_moving(), phase, id.is_multiple_of(3), grazing);
+                draw(d, d.place(self.walker_pos(&a.walker), z), WHITE);
+            }
+            _ => return false,
+        }
+        true
     }
 
     /// The modelled sprite of a stone pile, a deer or a pack donkey, and where it goes; `None` in
