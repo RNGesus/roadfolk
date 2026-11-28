@@ -21,6 +21,23 @@ pub mod toolmaker;
 pub mod sawmill;
 pub mod woodcutter;
 pub mod forester;
+pub mod storehouse;
+pub mod quarry;
+pub mod fisher;
+pub mod hunter;
+pub mod well;
+pub mod farm;
+pub mod pigfarm;
+pub mod slaughterhouse;
+pub mod brewery;
+pub mod donkeys;
+pub mod mine;
+pub mod smelter;
+pub mod armory;
+pub mod mint;
+pub mod headquarters;
+pub mod castle;
+pub mod animals;
 pub mod kit;
 pub mod lineup;
 mod shaders;
@@ -83,6 +100,11 @@ pub enum Mat {
     HotBread,
     /// Glowing embers (lit on its own, ignores the sun).
     Ember,
+    /// The red-orange outside of a flame, round its orange body (`Ember`) and its yellow heart
+    /// (`Blaze`); lit on its own, iron_smelter.png.
+    Flame,
+    /// The white-hot yellow heart of a fire (lit on its own).
+    Blaze,
     /// A dark opening: window glass, a doorway, an oven's mouth.
     Void,
     /// Log ends and fresh-cut wood.
@@ -93,6 +115,50 @@ pub enum Mat {
     Water,
     /// Leaves of saplings and shrubs.
     Leaf,
+    /// Pine needles, darker and bluer than leaves (hunter.png).
+    Pine,
+    /// Honey-coloured roof tiles (storehouse.png, mint.png).
+    Ochre,
+    /// Grey-beige field stone of crags and mine hills, cooler than the dressed limestone
+    /// (quarry.png, granite_mine.png).
+    Rock,
+    /// Rock run rust-red with iron (iron_mine.png).
+    RustRock,
+    /// Dark rock of a coal seam, the coal mine's hill.
+    CoalRock,
+    /// Coal (coal_mine.png, the smelter's coal shed).
+    Coal,
+    /// Rust-red iron ore (iron_mine.png).
+    Ore,
+    /// Gold: nuggets, coins, a sign's medallion (gold_mine.png, mint.png).
+    Gold,
+    /// Beaten copper: the brewing kettle (brewery.png).
+    Copper,
+    /// Straw and hay, ripe wheat.
+    Hay,
+    /// Pink pig hide (pig_farm.png).
+    Pig,
+    /// A donkey's grey-brown coat and its pale muzzle and belly (donkey_breeder.png).
+    Donkey,
+    DonkeyPale,
+    /// Hams and cuts of meat (slaughterhouse.png).
+    Meat,
+    /// Antlers, a cured hide, bone (hunter.png).
+    Bone,
+    /// Fish (fisher.png).
+    Fish,
+    /// Red dye: a shield's quarters, a pennant (armory.png).
+    Red,
+    /// Mud of a pig pen.
+    Mud,
+    /// The owner's blue on banners (the road flags' `FLAG_BLUE`, headquarters.png).
+    Banner,
+    /// Weathered straw thatch, browner than ripe wheat so a thatched roof stands apart from
+    /// the field beside it (the farm).
+    Thatch,
+    /// Pale, almost white dressed stone of the spired castle (`hq=castle`), cooler than the
+    /// cream limestone.
+    Ashlar,
 }
 
 /// Grain kinds the shader knows (the fourth component of the vertex normal).
@@ -106,6 +172,8 @@ enum Grain {
     Cloth = 5,
     Glow = 6,
     Rings = 7,
+    /// Polished metal: a sharp sun highlight (gold, copper).
+    Metal = 8,
 }
 
 impl Mat {
@@ -131,26 +199,50 @@ impl Mat {
             Wicker => [204, 146, 64],
             Bread => [186, 124, 74],
             Ember => [255, 150, 40],
+            Flame => [224, 78, 22],
+            Blaze => [255, 212, 64],
             HotBread => [212, 118, 48],
             Void => [40, 26, 20],
             Endgrain => [226, 170, 104],
             Bark => [110, 68, 38],
             Water => [64, 118, 140],
             Leaf => [150, 192, 58],
+            Pine => [62, 124, 72],
+            Ochre => [226, 168, 58],
+            Rock => [180, 172, 158],
+            RustRock => [178, 128, 104],
+            CoalRock => [88, 84, 86],
+            Coal => [52, 50, 56],
+            Ore => [184, 98, 64],
+            Gold => [250, 196, 52],
+            Copper => [214, 120, 58],
+            Hay => [234, 196, 92],
+            Pig => [240, 168, 156],
+            Donkey => [146, 126, 112],
+            DonkeyPale => [218, 206, 190],
+            Meat => [184, 70, 58],
+            Bone => [238, 222, 192],
+            Fish => [156, 172, 184],
+            Red => [196, 54, 44],
+            Mud => [122, 86, 58],
+            Banner => [44, 92, 196],
+            Thatch => [186, 140, 76],
+            Ashlar => [226, 220, 206],
         }
     }
 
     fn grain(self) -> Grain {
         use Mat::*;
         match self {
-            Tile | TileRidge | Slate | Moss => Grain::Tile,
-            Limestone | Mortar | Clay | Soil => Grain::Stone,
+            Tile | TileRidge | Slate | Moss | Ochre => Grain::Tile,
+            Limestone | Ashlar | Mortar | Clay | Soil | Rock | RustRock | CoalRock | Coal | Ore | Mud => Grain::Stone,
             Plaster => Grain::Plaster,
-            Oak | Plank | DarkWood | Bark | Wicker => Grain::Wood,
-            Sack => Grain::Cloth,
-            Ember | HotBread | Lamp => Grain::Glow,
+            Oak | Plank | DarkWood | Bark | Wicker | Thatch => Grain::Wood,
+            Sack | Hay | Red | Banner => Grain::Cloth,
+            Ember | Flame | Blaze | HotBread | Lamp => Grain::Glow,
             Endgrain => Grain::Rings,
-            Iron | Steel | Bread | Void | Water | Leaf => Grain::Plain,
+            Gold | Copper => Grain::Metal,
+            Iron | Steel | Bread | Void | Water | Leaf | Pine | Pig | Donkey | DonkeyPale | Meat | Bone | Fish => Grain::Plain,
         }
     }
 }
@@ -166,7 +258,36 @@ pub struct Geo {
     part: u32,
     /// While above zero, [`Geo::next_part`] keeps the current part (see [`Geo::one_part`]).
     hold: u32,
+    /// The openings left in walls and the wall dressing laid round them, so a test can check
+    /// that no stone, quoin or beam reaches into a door, window or furnace mouth.
+    pub walls: Vec<WallMark>,
 }
+
+/// A rectangle on a wall's face (`o`, `u` as in [`kit::Frame`]): an opening, or a piece of the
+/// wall's dressing (`what` names it).
+/// Only the tests read it back.
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(not(test), allow(dead_code))]
+pub struct WallMark {
+    pub o: Vec3,
+    pub u: Vec3,
+    pub us: (f32, f32),
+    pub zs: (f32, f32),
+    pub hole: bool,
+    pub what: &'static str,
+}
+
+/// Draw the headquarters as the spired castle (`--hq castle`, `?hq=castle`) instead of the
+/// tower house.
+pub static HQ_CASTLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The only kinds to bake (`--lineup --kinds ...`), so a close look at one model doesn't wait for
+/// all of them. Empty or unset: every model.
+pub static ONLY_KINDS: std::sync::OnceLock<Vec<sim::BuildingKind>> = std::sync::OnceLock::new();
+
+/// Bake every part in its own flat colour instead of lit materials (`--debug-parts`,
+/// `?lineup&debug-parts`): pieces poking into openings, slivers and overlaps stand out.
+pub static DEBUG_PARTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 impl Geo {
     /// Starts a new part (every kit primitive starts one), unless inside [`Geo::one_part`].
@@ -178,6 +299,11 @@ impl Geo {
 
     /// Builds everything `f` adds as one part: no ink lines between its pieces (a plaster wall
     /// split round its openings, the steps of a gable triangle).
+    /// Logs a rectangle on wall `f` (see [`Geo::walls`]).
+    pub fn mark(&mut self, f: &kit::Frame, us: (f32, f32), zs: (f32, f32), hole: bool, what: &'static str) {
+        self.walls.push(WallMark { o: f.o, u: f.u, us, zs, hole, what });
+    }
+
     pub fn one_part(&mut self, f: impl FnOnce(&mut Geo)) {
         self.next_part();
         self.hold += 1;
@@ -251,11 +377,30 @@ pub fn models() -> Vec<(sim::BuildingKind, Model)> {
         (sim::BuildingKind::Woodcutter, woodcutter::model()),
         (sim::BuildingKind::Sawmill, sawmill::model()),
         (sim::BuildingKind::Toolmaker, toolmaker::model()),
+        (sim::BuildingKind::Storehouse, storehouse::model()),
+        (sim::BuildingKind::Quarry, quarry::model()),
+        (sim::BuildingKind::Fisher, fisher::model()),
+        (sim::BuildingKind::Hunter, hunter::model()),
+        (sim::BuildingKind::Well, well::model()),
+        (sim::BuildingKind::Farm, farm::model()),
+        (sim::BuildingKind::PigFarm, pigfarm::model()),
+        (sim::BuildingKind::Slaughterhouse, slaughterhouse::model()),
+        (sim::BuildingKind::Brewery, brewery::model()),
+        (sim::BuildingKind::DonkeyBreeder, donkeys::model()),
+        (sim::BuildingKind::CoalMine, mine::model(mine::Deposit::Coal)),
+        (sim::BuildingKind::IronMine, mine::model(mine::Deposit::Iron)),
+        (sim::BuildingKind::GoldMine, mine::model(mine::Deposit::Gold)),
+        (sim::BuildingKind::GraniteMine, mine::model(mine::Deposit::Granite)),
+        (sim::BuildingKind::IronSmelter, smelter::model()),
+        (sim::BuildingKind::Armory, armory::model()),
+        (sim::BuildingKind::Mint, mint::model()),
+        (sim::BuildingKind::Headquarters, if HQ_CASTLE.load(std::sync::atomic::Ordering::Relaxed) { castle::model() } else { headquarters::model() }),
     ]
 }
 
 /// A building model: its geometry, where it gives off smoke or glow while it works, and the
 /// part that turns while it works (the sawmill's blade), if any.
+#[derive(Default)]
 pub struct Model {
     pub geo: Geo,
     pub emitters: Vec<(Emit, Vec3)>,
@@ -263,6 +408,12 @@ pub struct Model {
     /// A warm lamp inside the building (position, strength about 1): it lights the faces turned
     /// towards it, without shadows, so keep it inside walls (a lantern in an open bay).
     pub lamp: Option<(Vec3, f32)>,
+    /// Pens the game's live animals walk in (see `herds`), in model units on the ground: the
+    /// bake hands them to the sprite with the ground map that places them.
+    pub pens: Vec<vox::shape::Pen>,
+    /// Other poses of the whole model (an animal's walk), baked as frames with the shadow and
+    /// occlusion of `geo` (see [`Baked::pose`]).
+    pub poses: Vec<Geo>,
 }
 
 /// Vertices of a model that turn about `axis` through `centre` while the building works. The
@@ -288,7 +439,7 @@ impl Geo {
             let n = q * v.normal.truncate();
             v.normal = n.extend(v.normal.w);
         }
-        Geo { vertices, indices: self.indices.clone(), part: self.part, hold: 0 }
+        Geo { vertices, indices: self.indices.clone(), part: self.part, hold: 0, walls: self.walls.clone() }
     }
 }
 
@@ -322,6 +473,11 @@ impl Baked {
         let n = self.frames.len();
         let f = (angle.rem_euclid(self.cycle) / self.cycle * n as f32) as usize;
         &self.frames[f.min(n - 1)]
+    }
+
+    /// Pose `i` of a model baked with [`Model::poses`] (the plain sprite if it has none).
+    pub fn pose(&self, i: usize) -> &crate::art::Sprite {
+        self.frames.get(i).unwrap_or(&self.sprite)
     }
 
     /// The building's shadow for the game's shadow layer: the model flattened onto the ground
@@ -435,17 +591,20 @@ fn read(rt: &RenderTarget, w: usize, h: usize) -> Vec<u8> {
     (0..h).flat_map(|y| &all.bytes[y * stride..y * stride + w * 4]).copied().collect()
 }
 
-/// Depth along each of `views` into `atlas`, one [`AO_TILE`] square each, [`AO_COLS`] wide
-/// (depth packed into red and green). Each view renders into `scratch` and is copied across.
-fn depth_atlas(atlas: &RenderTarget, scratch: &RenderTarget, meshes: &[Mesh], views: &[Mat4], depth: &Material) {
+/// Depth along `views[range]` into `atlas`, one [`AO_TILE`] square each, [`AO_COLS`] wide
+/// (depth packed into red and green), clearing the atlas first when the range starts at 0. Each
+/// view renders into `scratch` and is copied across.
+fn depth_atlas(atlas: &RenderTarget, scratch: &RenderTarget, meshes: &[Mesh], views: &[Mat4], range: std::ops::Range<usize>, depth: &Material) {
     let (w, h) = (atlas.texture.width(), atlas.texture.height());
     let flat = Mat4::orthographic_rh_gl(0.0, w, 0.0, h, -1.0, 1.0);
     let onto_atlas = || set_camera(&View { matrix: flat, pass: atlas.render_pass.clone(), depth: false, viewport: None });
     onto_atlas();
-    clear_background(WHITE);
+    if range.start == 0 {
+        clear_background(WHITE);
+    }
     let tile = AO_TILE as f32;
-    for (i, m) in views.iter().enumerate() {
-        render(scratch, (AO_TILE, AO_TILE), *m, WHITE, depth, meshes);
+    for i in range {
+        render(scratch, (AO_TILE, AO_TILE), views[i], WHITE, depth, meshes);
         onto_atlas();
         let (x, y) = ((i % AO_COLS) as f32 * tile, (i / AO_COLS) as f32 * tile);
         draw_texture_ex(&scratch.texture, x, y, WHITE, DrawTextureParams { dest_size: Some(vec2(tile, tile)), ..Default::default() });
@@ -454,71 +613,146 @@ fn depth_atlas(atlas: &RenderTarget, scratch: &RenderTarget, meshes: &[Mesh], vi
     onto_atlas();
 }
 
-/// Renders every model through one shared rig (targets and shaders made once, so baking them
-/// all holds no more GPU memory than baking the largest) and returns each as a sprite whose
-/// anchor is the node. Must run with a GL context (inside the game loop or before the first
-/// frame).
-pub fn bake(models: &[Model]) -> Vec<Baked> {
-    let pipeline = PipelineParams { depth_test: Comparison::LessOrEqual, depth_write: true, ..Default::default() };
-    let shader = |vertex, fragment, uniforms, textures| {
-        let params = MaterialParams { pipeline_params: pipeline, uniforms, textures };
-        load_material(ShaderSource::Glsl { vertex, fragment }, params).expect("live3d shader")
-    };
-    let depth = shader(shaders::DEPTH_VERTEX, shaders::DEPTH_FRAGMENT, vec![], vec![]);
-    let parts = shader(shaders::PARTS_VERTEX, shaders::PARTS_FRAGMENT, vec![], vec![]);
-    let lit = shader(
-        shaders::LIT_VERTEX,
-        shaders::LIT_FRAGMENT,
-        vec![
-            UniformDesc::new("Sun", UniformType::Float3),
-            UniformDesc::new("SunMatrix", UniformType::Mat4),
-            UniformDesc::new("ShadowTexel", UniformType::Float1),
-            UniformDesc::new("AoColumns", UniformType::Float4).array(AO_DIRS * 4),
-            UniformDesc::new("AoDir", UniformType::Float3).array(AO_DIRS),
-            UniformDesc::new("AoGrid", UniformType::Float2),
-            UniformDesc::new("Lamp", UniformType::Float4),
-        ],
-        vec!["ShadowMap".to_string(), "AoMap".to_string()],
-    );
-    let shadow_size = 1536;
-    let shadow_rt = target(shadow_size, shadow_size);
-    let ao_rows = AO_DIRS.div_ceil(AO_COLS);
-    let ao_rt = render_target_ex((AO_COLS * AO_TILE) as u32, (ao_rows * AO_TILE) as u32, RenderTargetParams { depth: false, sample_count: 1 });
-    ao_rt.texture.set_filter(FilterMode::Nearest);
-    let scratch = target(AO_TILE, AO_TILE);
-    let sky = sky_directions();
-    lit.set_uniform("Sun", SUN.normalize());
-    lit.set_uniform("ShadowTexel", 1.0 / shadow_size as f32);
-    lit.set_uniform_array("AoDir", &sky);
-    lit.set_uniform("AoGrid", vec2(AO_COLS as f32, ao_rows as f32));
-    lit.set_texture("ShadowMap", shadow_rt.texture.clone());
-    lit.set_texture("AoMap", ao_rt.texture.clone());
-
-    // One pair of pose targets big enough for every model; each renders into its corner.
+/// The size of the final image of a model seen through a view of `extent` units.
+fn image_size(extent: Vec3) -> (usize, usize) {
     let px = UNIT * BAKE;
-    let views: Vec<_> = models.iter().map(|m| fit(&m.geo, VIEW, 1.5)).collect();
-    let size = |e: Vec3| ((e.x * px).ceil() as usize, (e.y * px).ceil() as usize);
-    let (mw, mh) = views.iter().fold((0, 0), |(a, b), &(_, e)| (a.max(size(e).0), b.max(size(e).1)));
-    let rt = target(mw * SUPERSAMPLE, mh * SUPERSAMPLE);
-    let parts_rt = target(mw * SUPERSAMPLE, mh * SUPERSAMPLE);
+    ((extent.x * px).ceil() as usize, (extent.y * px).ceil() as usize)
+}
 
-    let baked = models.iter().zip(views).map(|(model, (matrix, extent))| {
+/// The shared bake rig: targets and shaders made once, so baking many models holds no more GPU
+/// memory than baking the largest. Its bakes render every model as a sprite whose anchor is the
+/// node. Must run with a GL context (inside the game loop or before the first frame). Keep one while baking a few models a frame (see
+/// `art::IllustratedArt::advance`).
+pub struct Baker {
+    depth: Material,
+    parts: Material,
+    lit: Material,
+    shadow_rt: RenderTarget,
+    ao_rt: RenderTarget,
+    scratch: RenderTarget,
+    sky: Vec<Vec3>,
+    /// One pair of pose targets big enough for every model it was made for; each renders into
+    /// its corner.
+    rt: RenderTarget,
+    parts_rt: RenderTarget,
+    room: (usize, usize),
+}
+
+const SHADOW_SIZE: usize = 1536;
+
+impl Baker {
+    /// A rig whose pose targets fit the largest of `models`.
+    pub fn new<'a>(models: impl IntoIterator<Item = &'a Model>) -> Self {
+        let pipeline = PipelineParams { depth_test: Comparison::LessOrEqual, depth_write: true, ..Default::default() };
+        let shader = |vertex, fragment, uniforms, textures| {
+            let params = MaterialParams { pipeline_params: pipeline, uniforms, textures };
+            load_material(ShaderSource::Glsl { vertex, fragment }, params).expect("live3d shader")
+        };
+        let depth = shader(shaders::DEPTH_VERTEX, shaders::DEPTH_FRAGMENT, vec![], vec![]);
+        let parts = shader(shaders::PARTS_VERTEX, shaders::PARTS_FRAGMENT, vec![], vec![]);
+        let lit = shader(
+            shaders::LIT_VERTEX,
+            shaders::LIT_FRAGMENT,
+            vec![
+                UniformDesc::new("Sun", UniformType::Float3),
+                UniformDesc::new("SunMatrix", UniformType::Mat4),
+                UniformDesc::new("ShadowTexel", UniformType::Float1),
+                UniformDesc::new("AoColumns", UniformType::Float4).array(AO_DIRS * 4),
+                UniformDesc::new("AoDir", UniformType::Float3).array(AO_DIRS),
+                UniformDesc::new("AoGrid", UniformType::Float2),
+                UniformDesc::new("Lamp", UniformType::Float4),
+                UniformDesc::new("DebugParts", UniformType::Float1),
+            ],
+            vec!["ShadowMap".to_string(), "AoMap".to_string()],
+        );
+        let shadow_rt = target(SHADOW_SIZE, SHADOW_SIZE);
+        let ao_rows = AO_DIRS.div_ceil(AO_COLS);
+        let ao_rt = render_target_ex((AO_COLS * AO_TILE) as u32, (ao_rows * AO_TILE) as u32, RenderTargetParams { depth: false, sample_count: 1 });
+        ao_rt.texture.set_filter(FilterMode::Nearest);
+        let scratch = target(AO_TILE, AO_TILE);
+        let sky = sky_directions();
+        lit.set_uniform("Sun", SUN.normalize());
+        lit.set_uniform("ShadowTexel", 1.0 / SHADOW_SIZE as f32);
+        lit.set_uniform_array("AoDir", &sky);
+        lit.set_uniform("AoGrid", vec2(AO_COLS as f32, ao_rows as f32));
+        lit.set_texture("ShadowMap", shadow_rt.texture.clone());
+        lit.set_texture("AoMap", ao_rt.texture.clone());
+        lit.set_uniform("DebugParts", if DEBUG_PARTS.load(std::sync::atomic::Ordering::Relaxed) { 1.0f32 } else { 0.0 });
+
+        let room = models.into_iter().map(|m| image_size(fit(&m.geo, VIEW, 1.5).1)).fold((1, 1), |(a, b), (w, h)| (a.max(w), b.max(h)));
+        let rt = target(room.0 * SUPERSAMPLE, room.1 * SUPERSAMPLE);
+        let parts_rt = target(room.0 * SUPERSAMPLE, room.1 * SUPERSAMPLE);
+        Baker { depth, parts, lit, shadow_rt, ao_rt, scratch, sky, rt, parts_rt, room }
+    }
+
+    /// Starts baking `model`, which must be one of those the rig was made for (or no larger),
+    /// a step at a time (see [`Baker::step`]). The rig holds one model's
+    /// shadow and occlusion maps, so finish a job before starting the next.
+    pub fn start(&self, model: Model) -> BakeJob {
+        let (matrix, extent) = fit(&model.geo, VIEW, 1.5);
+        let (w, h) = image_size(extent);
+        assert!(w <= self.room.0 && h <= self.room.1, "a model larger than its bake rig was made for");
         let meshes = model.geo.meshes();
-        push_camera_state();
-        // Pass 1: depth seen from the sun, and from every sky direction (for occlusion).
-        let (sun_matrix, _) = fit(&model.geo, SUN, 1.0);
-        render(&shadow_rt, (shadow_size, shadow_size), sun_matrix, WHITE, &depth, &meshes);
-        let ao_views: Vec<Mat4> = sky.iter().map(|&d| fit(&model.geo, d, 1.0).0).collect();
-        depth_atlas(&ao_rt, &scratch, &meshes, &ao_views, &depth);
-        lit.set_uniform("SunMatrix", sun_matrix);
-        // As columns: on the web miniquad uploads only the first matrix of a mat4 array.
-        let columns: Vec<Vec4> = ao_views.iter().flat_map(|m| [m.x_axis, m.y_axis, m.z_axis, m.w_axis]).collect();
-        lit.set_uniform_array("AoColumns", &columns);
-        lit.set_uniform("Lamp", model.lamp.map_or(Vec4::ZERO, |(p, k)| p.extend(k)));
-        pop_camera_state();
+        BakeJob { model, meshes, matrix, extent, ao_views: Vec::new(), step: 0, sprite: None, frames: Vec::new() }
+    }
 
+    /// Does the next step of `job`, short enough to share a frame with the game: the depth
+    /// from the sun, a few of the sky directions, one pose, or the ground shadow. Returns the
+    /// baked model after the last.
+    pub fn step(&self, job: &mut BakeJob) -> Option<Baked> {
+        const AO_STEP: usize = 3;
+        let ao_steps = AO_DIRS.div_ceil(AO_STEP);
+        let poses = match &job.model.spin {
+            Some(_) => SPIN_FRAMES,
+            None => job.model.poses.len(),
+        };
+        let s = job.step;
+        job.step += 1;
+        if s == 0 {
+            // Depth seen from the sun, and the views from every sky direction (for occlusion).
+            let (sun_matrix, _) = fit(&job.model.geo, SUN, 1.0);
+            push_camera_state();
+            render(&self.shadow_rt, (SHADOW_SIZE, SHADOW_SIZE), sun_matrix, WHITE, &self.depth, &job.meshes);
+            pop_camera_state();
+            job.ao_views = self.sky.iter().map(|&d| fit(&job.model.geo, d, 1.0).0).collect();
+            self.lit.set_uniform("SunMatrix", sun_matrix);
+            // As columns: on the web miniquad uploads only the first matrix of a mat4 array.
+            let columns: Vec<Vec4> = job.ao_views.iter().flat_map(|m| [m.x_axis, m.y_axis, m.z_axis, m.w_axis]).collect();
+            self.lit.set_uniform_array("AoColumns", &columns);
+            self.lit.set_uniform("Lamp", job.model.lamp.map_or(Vec4::ZERO, |(p, k)| p.extend(k)));
+        } else if s <= ao_steps {
+            let from = (s - 1) * AO_STEP;
+            push_camera_state();
+            depth_atlas(&self.ao_rt, &self.scratch, &job.meshes, &job.ao_views, from..(from + AO_STEP).min(AO_DIRS), &self.depth);
+            pop_camera_state();
+        } else if s == ao_steps + 1 {
+            job.sprite = Some(self.shoot(job, &job.meshes));
+        } else if s <= ao_steps + 1 + poses {
+            // A turning part keeps the shadow and occlusion of the first pose (a spinning blade
+            // hardly changes either).
+            let f = s - ao_steps - 2;
+            let meshes = match &job.model.spin {
+                Some(spin) => job.model.geo.turned(spin, spin.cycle * f as f32 / SPIN_FRAMES as f32).meshes(),
+                None => job.model.poses[f].meshes(),
+            };
+            let frame = self.shoot(job, &meshes);
+            job.frames.push(frame);
+        } else {
+            let shadow = bake_shadow(&self.rt, &self.depth, &job.model.geo, &job.meshes);
+            let cycle = job.model.spin.as_ref().map_or(1.0, |spin| spin.cycle);
+            let sprite = job.sprite.take().expect("the plain pose is baked before the shadow");
+            return Some(Baked { sprite, frames: std::mem::take(&mut job.frames), cycle, shadow });
+        }
+        None
+    }
+
+    /// One pose of `job`'s model: lit by sun and sky in the shared view, then which part every
+    /// pixel shows, and how deep, for the ink lines.
+    fn shoot(&self, job: &BakeJob, meshes: &[Mesh]) -> crate::art::Sprite {
+        let (rt, parts_rt) = (&self.rt, &self.parts_rt);
+        let (matrix, extent, model) = (job.matrix, job.extent, &job.model);
         // Where the node and the emitters land, in pixels of the final image.
-        let (w, h) = size(extent);
+        let (w, h) = image_size(extent);
         let (sw, sh) = (w * SUPERSAMPLE, h * SUPERSAMPLE);
         let pixel = |p: Vec3| {
             let q = matrix.project_point3(p);
@@ -526,34 +760,38 @@ pub fn bake(models: &[Model]) -> Vec<Baked> {
         };
         let anchor = pixel(Vec3::ZERO);
         let emitters: Vec<_> = model.emitters.iter().map(|&(k, p)| (k, pixel(p))).collect();
-        // Pass 2 and 3 for one pose of the model: lit by sun and sky in the shared view, then
-        // which part every pixel shows, and how deep, for the ink lines. A turning part keeps the
-        // shadow and occlusion of the first pose (a spinning blade hardly changes either).
-        let shoot = |meshes: &[Mesh]| {
-            push_camera_state();
-            render(&rt, (sw, sh), matrix, BLANK, &lit, meshes);
-            render(&parts_rt, (sw, sh), matrix, BLANK, &parts, meshes);
-            pop_camera_state();
-            let mut image = read(&rt, sw, sh);
-            ink(&mut image, &read(&parts_rt, sw, sh), sw, sh, extent.z);
-            let mut rgba = downsample(&image, sw, sh, SUPERSAMPLE);
-            sharpen(&mut rgba, w, h, 0.45);
-            outline(&mut rgba, w, h);
-            crate::art::Sprite::from_baked(w, h, &rgba, anchor, BAKE).with_emitters((w as f32, h as f32), emitters.clone())
-        };
-        let sprite = shoot(&meshes);
-        let (frames, cycle) = match &model.spin {
-            Some(spin) => {
-                let frames = (0..SPIN_FRAMES)
-                    .map(|f| shoot(&model.geo.turned(spin, spin.cycle * f as f32 / SPIN_FRAMES as f32).meshes()))
-                    .collect();
-                (frames, spin.cycle)
-            }
-            None => (Vec::new(), 1.0),
-        };
-        Baked { sprite, frames, cycle, shadow: bake_shadow(&rt, &depth, &model.geo, &meshes) }
-    });
-    baked.collect()
+        push_camera_state();
+        render(rt, (sw, sh), matrix, BLANK, &self.lit, meshes);
+        render(parts_rt, (sw, sh), matrix, BLANK, &self.parts, meshes);
+        pop_camera_state();
+        let mut image = read(rt, sw, sh);
+        ink(&mut image, &read(parts_rt, sw, sh), sw, sh, extent.z);
+        let mut rgba = downsample(&image, sw, sh, SUPERSAMPLE);
+        sharpen(&mut rgba, w, h, 0.45);
+        outline(&mut rgba, w, h);
+        let size = (w as f32, h as f32);
+        // The ground in `herds` units, and the pens in them, for the animals that walk there.
+        let u = animals::HERD_UNIT;
+        let ground = [pixel(Vec3::ZERO), pixel(Vec3::X * u), pixel(Vec3::Y * u)];
+        let pens = model.pens.iter().map(|p| vox::shape::Pen {
+            lo: p.lo.map(|c| c / u),
+            hi: p.hi.map(|c| c / u),
+            gate: p.gate.map(|g| g.map(|c| c / u)),
+        });
+        crate::art::Sprite::from_baked(w, h, &rgba, anchor, BAKE).with_emitters(size, emitters).with_ground(size, ground, pens.collect())
+    }
+}
+
+/// A model part-way through its bake (see [`Baker::start`]).
+pub struct BakeJob {
+    model: Model,
+    meshes: Vec<Mesh>,
+    matrix: Mat4,
+    extent: Vec3,
+    ao_views: Vec<Mat4>,
+    step: usize,
+    sprite: Option<crate::art::Sprite>,
+    frames: Vec<crate::art::Sprite>,
 }
 
 /// The ground shadow of `geo` as a white mask on clear, rendered through the corner of `rt`
@@ -742,30 +980,101 @@ impl Rng {
 mod tests {
     use super::*;
 
+    /// Every model the game can bake, the spired castle (`hq=castle`) included.
+    fn all_models() -> Vec<(sim::BuildingKind, Model)> {
+        let mut all = models();
+        all.push((sim::BuildingKind::Headquarters, castle::model()));
+        all
+    }
+
     /// The size rules every live model keeps (docs/live3d-style.md, "Footprint and height").
     #[test]
     fn every_model_keeps_to_its_footprint() {
-        for (kind, m) in models() {
+        let mut faults = Vec::new();
+        for (kind, m) in all_models() {
             let half = footprint_half(kind.size());
-            assert!(!m.geo.vertices.is_empty(), "{kind:?} is empty");
+            if m.geo.vertices.is_empty() {
+                faults.push(format!("{kind:?} is empty"));
+                continue;
+            }
             let (lo, hi) = m.geo.bounds();
-            assert!(lo.z > -0.05, "{kind:?} reaches below ground: {lo}");
-            assert!(hi.z < half * 2.1, "{kind:?} is too tall: {} > {}", hi.z, half * 2.1);
-            for v in &m.geo.vertices {
-                let p = v.position;
-                // Walls, props and everything people walk round stay on the footprint; only
-                // eaves and gables may reach a little past it.
+            if lo.z <= -0.05 {
+                faults.push(format!("{kind:?} reaches below ground: {lo}"));
+            }
+            // The headquarters may tower over the settlement, as the castles of the early
+            // settlement games do; everything else stays low.
+            let tall = if kind == sim::BuildingKind::Headquarters { 3.2 } else { 2.1 };
+            if hi.z >= half * tall {
+                faults.push(format!("{kind:?} is too tall: {} > {}", hi.z, half * tall));
+            }
+            // Walls, props and everything people walk round stay on the footprint; only eaves
+            // and gables may reach a little past it. Reports the worst vertex of each model.
+            let worst = m.geo.vertices.iter().map(|v| v.position).max_by(|a, b| {
+                let over = |p: Vec3| p.x.abs().max(p.y.abs()) - if p.z < kit::DOOR_H { 0.3 } else { 0.9 };
+                over(*a).total_cmp(&over(*b))
+            });
+            if let Some(p) = worst {
                 let reach = if p.z < kit::DOOR_H { 0.3 } else { 0.9 };
-                assert!(p.x.abs() < half + reach && p.y.abs() < half + reach, "{kind:?}: {p} is off its footprint (±{half})");
+                if p.x.abs() >= half + reach || p.y.abs() >= half + reach {
+                    faults.push(format!("{kind:?}: {p} is off its footprint (±{half})"));
+                }
             }
             // The fronts face the viewer: something must stand near the front corner.
-            assert!(hi.x > half * 0.5 && hi.y > half * 0.5, "{kind:?} leaves its front empty: {hi}");
+            if hi.x <= half * 0.5 || hi.y <= half * 0.5 {
+                faults.push(format!("{kind:?} leaves its front empty: {hi}"));
+            }
+        }
+        assert!(faults.is_empty(), "{}", faults.join("\n"));
+    }
+
+    #[test]
+    fn nothing_of_a_wall_reaches_into_its_openings() {
+        let mut bad = Vec::new();
+        for (kind, m) in all_models() {
+            let marks = &m.geo.walls;
+            for h in marks.iter().filter(|w| w.hole) {
+                for d in marks.iter().filter(|w| !w.hole) {
+                    let same_wall = d.o.distance(h.o) < 0.01 && d.u.dot(h.u) > 0.999;
+                    let e = 0.03;
+                    let into = d.us.0 < h.us.1 - e && d.us.1 > h.us.0 + e && d.zs.0 < h.zs.1 - e && d.zs.1 > h.zs.0 + e;
+                    if same_wall && into {
+                        bad.push(format!("{kind:?}: {} {:?}x{:?} into the opening {:?}x{:?}", d.what, d.us, d.zs, h.us, h.zs));
+                    }
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
+    }
+
+    /// Grown animals in the live pens walk to and fro, not stand at their spawn: each pen,
+    /// in `herds` units as the bake hands it over, is longer than the animal with room to walk.
+    #[test]
+    fn grown_animals_have_room_to_walk_in_every_live_pen() {
+        let u = animals::HERD_UNIT;
+        for (kind, m) in all_models() {
+            let donkey = kind == sim::BuildingKind::DonkeyBreeder;
+            for (i, p) in m.pens.iter().enumerate() {
+                let pen = vox::shape::Pen { lo: p.lo.map(|c| c / u), hi: p.hi.map(|c| c / u), gate: None };
+                let room = crate::herds::walk_room(&pen, donkey);
+                assert!(room >= 1.0, "{kind:?} pen {i}: a grown animal can walk only {room} herd units");
+            }
+        }
+    }
+
+    #[test]
+    fn every_vertex_is_finite() {
+        let all = all_models().into_iter().map(|(k, m)| (format!("{k:?}"), m)).chain(animals::models().into_iter().enumerate().map(|(i, m)| (format!("animal {i}"), m)));
+        for (name, m) in all {
+            for (pose, g) in std::iter::once(&m.geo).chain(&m.poses).enumerate() {
+                let bad = g.vertices.iter().filter(|v| !v.position.is_finite() || !v.normal.is_finite()).count();
+                assert_eq!(bad, 0, "{name} (pose {pose}) has {bad} vertices that are not finite");
+            }
         }
     }
 
     #[test]
     fn emitters_sit_on_the_model() {
-        for (kind, m) in models() {
+        for (kind, m) in all_models() {
             let (lo, hi) = m.geo.bounds();
             for (e, p) in &m.emitters {
                 assert!(p.cmpge(lo - 0.6).all() && p.cmple(hi + 0.6).all(), "{kind:?}: {e:?} at {p} is off the model");

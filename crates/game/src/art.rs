@@ -356,6 +356,12 @@ pub struct IllustratedArt {
     pub mill: crate::mill3d::Mill,
     /// Buildings modelled with the shared `live3d` kit, baked once; they replace the painting.
     live: Vec<(BuildingKind, crate::live3d::Baked)>,
+    /// The pigs and donkeys of the live pens, as `live3d::animals::models` orders them.
+    herd: Vec<crate::live3d::Baked>,
+    /// The models still to bake (see [`IllustratedArt::advance`]): baking all of them takes a
+    /// while without a fast GPU, so they bake a few a frame and each replaces its painting
+    /// (or fills its pen) as it is done.
+    pending: Option<Pending>,
     buildings: Vec<(BuildingKind, Sprite)>,
     pub oak: Sprite,
     pub pine: Sprite,
@@ -371,7 +377,58 @@ macro_rules! illustrated_png {
     };
 }
 
+/// The live models of the illustrated style not baked yet, in the order they bake, with a rig
+/// each for the buildings and the much smaller animals (the rig's targets fit the largest model
+/// it is given, and reading back building-sized targets for every animal pose is slow).
+struct Pending {
+    buildings: crate::live3d::Baker,
+    animals: crate::live3d::Baker,
+    /// Popped from the back: the buildings in `live3d::models` order, then the animals (their
+    /// pens appear only with their buildings' models).
+    todo: Vec<(Option<BuildingKind>, crate::live3d::Model)>,
+    /// The model baking now, a step a frame or more (see [`crate::live3d::Baker::step`]).
+    job: Option<(Option<BuildingKind>, crate::live3d::BakeJob)>,
+}
+
 impl IllustratedArt {
+    /// Bakes the next live models for about `budget` seconds, a step at a time (at least one
+    /// step), or all of them with `None`. Returns whether any are left.
+    fn advance(&mut self, budget: Option<f64>) -> bool {
+        let Some(pending) = &mut self.pending else { return false };
+        let start = get_time();
+        loop {
+            if pending.job.is_none() {
+                let Some((kind, model)) = pending.todo.pop() else { break };
+                let baker = if kind.is_some() { &pending.buildings } else { &pending.animals };
+                pending.job = Some((kind, baker.start(model)));
+            }
+            let (kind, job) = pending.job.as_mut().expect("a job was just started");
+            let baker = if kind.is_some() { &pending.buildings } else { &pending.animals };
+            if let Some(baked) = baker.step(job) {
+                match *kind {
+                    Some(kind) => self.live.push((kind, baked)),
+                    None => self.herd.push(baked),
+                }
+                pending.job = None;
+            }
+            if budget.is_some_and(|b| get_time() - start >= b) {
+                break;
+            }
+        }
+        if pending.todo.is_empty() && pending.job.is_none() {
+            self.pending = None;
+        }
+        self.pending.is_some()
+    }
+
+    /// A pig or `donkey` in a live pen (`young`: a piglet or foal), heading `dir` on screen.
+    pub fn pen_animal(&self, donkey: bool, young: bool, dir: Vec2, moving: bool, phase: f32) -> Option<&Sprite> {
+        let i = (donkey as usize * 2 + young as usize) * 4 + crate::voxart::facing(dir);
+        let baked = self.herd.get(i)?;
+        let frame = crate::voxart::walk_frame(moving, phase);
+        Some(crate::live3d::animals::pose_of(frame).map_or(&baked.sprite, |p| baked.pose(p)))
+    }
+
     fn load() -> Self {
         let buildings = BuildingKind::ALL.into_iter().map(|kind| {
             let width = match kind {
@@ -385,11 +442,23 @@ impl IllustratedArt {
             }
             (kind, s)
         }).collect();
-        let (kinds, models): (Vec<_>, Vec<_>) = crate::live3d::models().into_iter().unzip();
-        let live = kinds.into_iter().zip(crate::live3d::bake(&models)).collect();
+        let only = crate::live3d::ONLY_KINDS.get().filter(|k| !k.is_empty());
+        let buildings_todo: Vec<_> =
+            crate::live3d::models().into_iter().filter(|(k, _)| only.is_none_or(|o| o.contains(k))).map(|(k, m)| (Some(k), m)).collect();
+        // A filtered lineup shows the pen animals only with the pig farm or donkey breeder.
+        let herds = only.is_none_or(|o| o.iter().any(|k| matches!(k, BuildingKind::PigFarm | BuildingKind::DonkeyBreeder)));
+        let animals_todo: Vec<_> = if herds { crate::live3d::animals::models().into_iter().map(|m| (None, m)).collect() } else { Vec::new() };
+        let pending = Pending {
+            buildings: crate::live3d::Baker::new(buildings_todo.iter().map(|(_, m)| m)),
+            animals: crate::live3d::Baker::new(animals_todo.iter().map(|(_, m)| m)),
+            todo: buildings_todo.into_iter().chain(animals_todo).rev().collect(),
+            job: None,
+        };
         Self {
             buildings,
-            live,
+            live: Vec::new(),
+            herd: Vec::new(),
+            pending: Some(pending),
             mill: crate::mill3d::Mill::new(),
             oak: Sprite::new(illustrated_png!("oak"), 25.0),
             pine: Sprite::new(illustrated_png!("pine"), 20.0),
@@ -485,9 +554,20 @@ impl Art {
         if self.style == Style::Illustrated {
             if let Some(art) = &mut self.illustrated {
                 art.mill.prepare(zoom);
+                // A little each frame, so the game runs on while the live models bake.
+                art.advance(Some(0.03));
             }
         }
     }
+
+    /// Bakes every live model of the illustrated style still waiting (for screenshots and the
+    /// lineup, which want them all at once).
+    pub fn finish_baking(&mut self) {
+        if let Some(art) = &mut self.illustrated {
+            art.advance(None);
+        }
+    }
+
 
     pub fn mill(&self, kind: BuildingKind) -> Option<&crate::mill3d::Mill> {
         self.illustrated().filter(|_| kind == BuildingKind::Mill).map(|art| &art.mill)
@@ -519,6 +599,7 @@ impl Art {
     }
 
     /// Bakes the models of `style` in `theme` unless that was done already (a second or so).
+    /// The illustrated style's live models then bake a few a frame (see `Art::prepare_frame`).
     fn ensure(&mut self, style: Style, theme: Theme) {
         if style == Style::Illustrated {
             self.illustrated.get_or_insert_with(IllustratedArt::load);
@@ -566,6 +647,16 @@ impl Art {
         }
         let modelled = self.models.get(&(self.style, theme)).and_then(|m| m.buildings.iter().find(|(k, _)| *k == kind));
         &modelled.or_else(|| self.sprites.iter().find(|(k, _)| *k == kind)).expect("every kind has a sprite").1
+    }
+
+    /// A pig or `donkey` for a pen (`young`: a piglet or foal) heading `dir` on screen, in the
+    /// current style, if it draws pens with animals.
+    pub fn pen_animal(&self, donkey: bool, young: bool, dir: Vec2, moving: bool, phase: f32) -> Option<&Sprite> {
+        match (self.models(), self.illustrated()) {
+            (Some(m), _) => Some(m.pen_animal(donkey, young, dir, moving, phase)),
+            (None, Some(i)) => i.pen_animal(donkey, young, dir, moving, phase),
+            (None, None) => None,
+        }
     }
 
     /// The kinds the illustrated style draws from `live3d` models.

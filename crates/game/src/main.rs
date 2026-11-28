@@ -129,8 +129,8 @@ struct Game {
     drag: Option<(Vec2, Vec2, bool)>,
     palette_open: bool,
     stock_open: bool,
-    /// Mill sails and sawmill blades per building: (angle, angular speed), eased so they spin up
-    /// and coast to a stop.
+    /// Mill sails, sawmill blades and the smelter's fire per building: (angle, angular speed),
+    /// eased so they spin up and coast to a stop.
     sails: Vec<(f32, f32)>,
     /// Smoke, steam, sparks, dust and glow over working buildings.
     fx: fx::Fx,
@@ -249,6 +249,8 @@ fn parse_args() -> Args {
             "--zoom" => args.zoom = it.next().and_then(|v| v.parse().ok()),
             "--palette" => args.palette = true,
             "--lineup" => args.lineup = true,
+            "--hq" => live3d::HQ_CASTLE.store(it.next().as_deref() == Some("castle"), std::sync::atomic::Ordering::Relaxed),
+            "--debug-parts" => live3d::DEBUG_PARTS.store(true, std::sync::atomic::Ordering::Relaxed),
             "--stock" => args.stock = true,
             "--headless" => args.headless = true,
             "--minutes" => args.minutes = it.next().and_then(|v| v.parse().ok()).unwrap_or(20),
@@ -296,6 +298,9 @@ fn parse_args() -> Args {
             }
             _ => eprintln!("unknown argument {a}"),
         }
+    }
+    if args.lineup {
+        let _ = live3d::ONLY_KINDS.set(args.kinds.clone());
     }
     args
 }
@@ -416,6 +421,9 @@ async fn play(args: Args) {
     }
     game.art.set_theme(args.theme.unwrap_or(options.theme));
     game.art.set_style(args.art.unwrap_or(options.art));
+    if screenshot || args.lineup {
+        game.art.finish_baking();
+    }
     app.sync_style();
     if let Some(page) = &args.menu {
         app.show(page);
@@ -426,13 +434,14 @@ async fn play(args: Args) {
     // Native only: the browser paces frames itself, and `Instant` panics on the web.
     let frame_budget = args.max_fps.filter(|_| !cfg!(target_arch = "wasm32")).map(|fps| Duration::from_secs_f64(1.0 / f64::from(fps.get())));
     let mut frame = 0;
+    let mut lineup_scroll = 0.0;
     loop {
         let frame_start = frame_budget.map(|_| Instant::now());
         if args.lineup {
             if is_quit_requested() {
                 break;
             }
-            live3d::lineup::draw(&app.game.art, args.zoom.unwrap_or(2.0), &args.kinds);
+            live3d::lineup::draw(&app.game.art, args.zoom.unwrap_or(2.0), &args.kinds, &mut lineup_scroll);
         } else if !app.frame() {
             break;
         }
@@ -584,9 +593,14 @@ impl Game {
             let (full, dt, ease) = match b.kind {
                 BuildingKind::Mill => (-1.4, dt, 0.8), // Clockwise as seen from the sail side.
                 BuildingKind::Sawmill => (3.6, real_dt, 1.2),
+                // The smelter's fire flickers through its poses, about seven a second.
+                BuildingKind::IronSmelter => (1.8, real_dt, 4.0),
+                // The mint's press strikes through its poses, a stroke about every 1.3 s.
+                BuildingKind::Mint => (0.75, real_dt, 3.0),
                 _ => continue,
             };
-            let target = if b.work_timer > 0 { full } else { 0.0 };
+            // The furnace is never let go out; the rest turn only while they work.
+            let target = if b.work_timer > 0 || b.kind == BuildingKind::IronSmelter { full } else { 0.0 };
             *speed += (target - *speed) * (dt * ease).min(1.0);
             *angle += *speed * dt;
         }
@@ -607,7 +621,6 @@ impl Game {
 
         // Pigs and donkeys follow breeding: a pair, the young one, the grown ones waiting.
         let (art, node_pos) = (&self.art, &self.node_pos);
-        let modelled = art.models().is_some();
         self.herds.update(world.buildings.len(), real_dt, |b| {
             let bl = &world.buildings[b];
             let donkey = match bl.kind {
@@ -615,7 +628,8 @@ impl Game {
                 BuildingKind::DonkeyBreeder => true,
                 _ => return None,
             };
-            if !modelled || !matches!(bl.state, BuildState::Active) {
+            // Only styles whose buildings have pens keep animals (not the paintings).
+            if !matches!(bl.state, BuildState::Active) || art.get(bl.kind).pens().is_empty() {
                 return None;
             }
             let sprite = art.get(bl.kind);
@@ -942,7 +956,10 @@ impl Game {
         let mut sprites: Vec<(f32, Sprite)> = Vec::new();
         for n in 0..map.len() as NodeId {
             let p = self.sp(n);
-            if !on_screen(p, 50.0 * z) {
+            // A building's sprite reaches far above its node (the spired castle's top is about
+            // 80 world pixels up), so keep it while its node is that far below the screen.
+            let tall = matches!(map.object[n as usize], Object::Building(_)) && on_screen(p - vec2(0.0, 60.0 * z), 70.0 * z);
+            if !on_screen(p, 50.0 * z) && !tall {
                 continue;
             }
             match map.object[n as usize] {
@@ -1186,6 +1203,7 @@ impl Game {
                 }
                 if let Some(live) = self.art.live(bl.kind).filter(|_| bl.is_active()) {
                     live.shadow(self.sp(bl.node), z);
+                    self.draw_herd(b as usize, z, true);
                     return;
                 }
                 let sprite = self.art.get(bl.kind);
@@ -1423,13 +1441,12 @@ impl Game {
 
     /// The animals in building `b`'s pens, or their `shadow`s.
     fn draw_herd(&self, b: usize, z: f32, shadow: bool) {
-        let Some(models) = self.art.models() else { return };
         let bl = &self.world.buildings[b];
         let sprite = self.art.get(bl.kind);
         let node = self.sp(bl.node);
         for v in self.herds.views(b) {
             let (Some(at), Some(ahead)) = (sprite.ground_point(v.pos), sprite.ground_point(v.pos + v.heading)) else { continue };
-            let s = models.pen_animal(v.donkey, v.young, ahead - at, v.moving, v.phase);
+            let Some(s) = self.art.pen_animal(v.donkey, v.young, ahead - at, v.moving, v.phase) else { continue };
             let place = s.place(node + at * z, z);
             if shadow {
                 s.draw_shadow(place, 1.0);

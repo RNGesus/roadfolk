@@ -21,7 +21,8 @@ code, so a new model gets them for free. Only the last section needs judgement.
 - **Light** (`shaders.rs`): warm sun, a sky fill that is bluer on top and warmer below, scaled
   by the sky occlusion to a warm dark brown (not grey), contact darkening near the ground, and
   a saturation push in the shade, because painted shadows keep their colour. `Grain::Glow`
-  materials (`Ember`, `HotBread`, `Lamp`) are self-lit.
+  materials (`Ember`, `Flame`, `Blaze`, `HotBread`, `Lamp`) are self-lit. A fire is layered
+  tongues: red-orange `Flame` outside, orange `Ember` inside, a yellow `Blaze` heart.
 - **Lamp** (`Model::lamp`, optional): one warm point light, unshadowed, that lights only the
   faces turned towards it. It is for a lantern inside an open bay, which the high sun and the
   sky occlusion would otherwise leave dark. Keep it inside the walls: it shines through them.
@@ -41,7 +42,9 @@ code, so a new model gets them for free. Only the last section needs judgement.
 
 Every surface takes a `Mat`, and each `Mat` has one RGB value, sampled from the paintings
 (Tile, Moss, Slate, Limestone, Plaster, Oak, Plank, Clay, Iron, Steel, Sack, Wicker, Bark,
-Endgrain, Leaf, Water, …). Models don't pick their own colours. Variation comes from a per-piece `jitter`
+Endgrain, Leaf, Water, Rock, RustRock (iron mine), CoalRock (coal mine), Pine, Pig, Donkey,
+Thatch (the farm's straw roofs), Banner (flags and the shield's field), Ashlar (the castle's
+pale dressed stone), …). Models don't pick their own colours. Variation comes from a per-piece `jitter`
 (±6–10 %) and from grain (`Grain`: wood, stone, tile, plaster, cloth, end-grain rings, glow),
 which the shader adds procedurally. A colour that is missing becomes a new `Mat` entry, with
 the painting it was sampled from noted beside it.
@@ -74,7 +77,20 @@ Parts:
   lengthwise), `log`, `plank_stack`, `bench`, `saw_blade`, `chopping_block` + `axe`, `anvil`
   (on a stump), `grindstone`, `workbench`, `hammer`, `hanging_tools` (a rack of hammers, saws
   and tongs), `lantern` (returns the flame for a `Glow` emitter), `planter` + `sapling` +
-  `leaf`.
+  `leaf`, `cask` (a barrel on any axis, e.g. lying in a rack), `pine` (tiers of pointed cones),
+  `bush` (a low clump of leaf balls, for shrubs at the foot of rock and walls).
+- Towers: `round_wall` (coursed round wall with `Slot` openings), `round_window`,
+  `corbel_ring`, `cone_roof` (pantile courses round a steep cone; returns its point),
+  `battlements` (skips corbels over the `Hole`s it is given, so merlons never cut a window),
+  `banner` (pole, knob and a waving double-sided swallowtail flag), `stepped_gable` (a stone
+  gable in one part, so no ink seams run through it).
+- Thatch: a `Gable` or `slope` with `tile: Mat::Thatch` lays bundled straw courses with a thick
+  eave and a rolled ridge held by hazel spars instead of tiles.
+- Rock: `outcrop` lays a hill of big bevelled `Boulder` blocks in staggered courses under a
+  height function, as the paintings' quarry and mine hills are built. Each block knows its
+  `top` and its open faces (`face`), so seams, moss and shrubs go only where they show.
+- Animals: `animals.rs` bakes pigs and donkeys (and their young) in four facings and four walk
+  frames; the pig farm and donkey breeder keep them in pens the herds walk in.
 - Primitives: `cuboid`, `block`, `lathe`, `lathe_arc`, `rod`, `disc`.
 
 A model is composed from these. A part that two buildings would want goes into the kit, not
@@ -89,7 +105,8 @@ into the building.
 - Nothing below door height leaves the footprint diamond (`footprint_half`, ±0.3).
   Eaves may overhang by 0.9.
 - The building fills its footprint (it reaches at least half way to each front edge).
-- The height stays under 2.1 × the half footprint.
+- The height stays under 2.1 × the half footprint; the headquarters may reach 3.2 ×, so it
+  towers over the settlement as the castles of the early settlement games do.
 
 `emitters_sit_on_the_model` checks that smoke and glow points are on the mesh. Each building
 adds its own (e.g. `smoke_comes_from_the_flue_top`).
@@ -98,6 +115,10 @@ A slanted `strut` that starts at z = 0 dips below ground by half its width; star
 little up (the grindstone's trestles start at 0.18).
 
 ## 5. Judgement: what a model shows
+
+Turning a painting into a model raises the same conflicts again and again (camera angle,
+enlarged props, things hidden by roofs or in the dark). The rules that held up, the strategies
+that failed and a checklist are in [painting-to-model.md](painting-to-model.md).
 
 - **Props show the building's real inputs and outputs, where the work would put them.** The
   bakery shows flour sacks by the window, a water barrel by the steps, loaves baking in the
@@ -133,7 +154,11 @@ little up (the grindstone's trestles start at 0.18).
   Check the door shows between the posts (the forester's porch sits off-centre of its door
   for this).
 - **Foliage is broad pointed leaves (`leaf`), not balls.** Round clumps of leaves read as
-  broccoli next to the painted saplings.
+  broccoli next to the painted saplings. The exception is the low `bush` at the foot of rock
+  and walls, where the paintings themselves show round shrub clumps; conifers are `pine`.
+- **Say the product with colour.** Buildings that share a shape (the four mines) tell apart by
+  colour at gameplay zoom: dark coal-seamed rock and a coal heap, rust-red rock and ore, gold
+  crystals, cut granite blocks. The cart and heap by the mouth carry the product too.
 
 ## 6. Animation: baked frames
 
@@ -149,6 +174,12 @@ frames match exactly. The game picks the pose with `Baked::frame(angle)`.
   would jump back at the end of each loop.
 - Turn it the way the work goes. The sawmill's teeth come down onto the log's end, and the
   hooked tooth faces lead.
+- A model with no spin may still animate: `Model::poses` hold whole alternative geometries
+  (same parts, other shapes) and become the frames, picked by `Baked::frame(angle)` with a
+  cycle of 1. The smelter's fire flickers this way through `smelter::FIRE_FRAMES` (4),
+  driven in real time from the sails loop in `main.rs`, always on (the furnace never goes
+  out). The mint's press strikes the same way (`mint::PRESS_FRAMES`, 6 poses of the arm and
+  screw), but only while the mint works.
 - Record a cropped MP4 clip in the running game to judge it. A still can't show speed or
   strobing.
 
@@ -160,10 +191,37 @@ frames match exactly. The game picks the pose with `Baked::frame(angle)`.
 3. `cargo test -p roadfolk live3d`.
 4. Review on the lineup sheet: `?lineup&art=illustrated` (native: `--lineup`) shows each
    painting beside its live model, with the footprint and a carrier, at zoom 2. Up close, one
-   kind fits the window: `&kinds=sawmill&zoom=6`. Then check it
+   kind fits the window: `&kinds=sawmill&zoom=6`. A sheet taller than the window scrolls
+   with the mouse wheel, the arrow keys, W/S or Page Up/Down. Then check it
    in a settlement at zoom 2.8 (`?demo&art=illustrated&seed=7&warmup=12000&zoom=2.8`).
+   Go through the checklist in [painting-to-model.md](painting-to-model.md#checking-a-model).
 
 The models so far, each with its painting in `assets/buildings/sprites/illustrated/`: bakery,
 forester (half-timbered cottage, porch, saplings in planters), woodcutter (mossy roof, log bay,
 chopping block), sawmill (open shed with the turning blade, lean-to, plank stacks), toolmaker
-(`metalworks.png`: slate roof, open bay with workbench and tools, anvil, grindstone).
+(`metalworks.png`: slate roof, open bay with workbench and tools, anvil, grindstone), storehouse,
+quarry (block outcrop with a gantry crane), fisher, hunter (antlers on the gable, a pelt on a
+frame, pine), well (stone ring, windlass, tiled hood), farm, pig farm (sty and pens with live
+pigs), slaughterhouse, brewery (open arch with casks, a cask rack, hops), donkey breeder
+(paddock with live donkeys), the four mines (`mine.rs`: one block hill, timber portal, cart on
+rails and headframe, coloured by deposit), iron smelter (arched furnace mouth with a flickering
+fire, coal shed, tall stack), armory, mint (a big fly press striking before the portico, a
+gold coin sign) and headquarters; the mill has its own model in `mill3d.rs`.
+
+The headquarters has two models. The default (`headquarters.rs`) is a Z-plan tower house: a
+square battlemented keep with round towers on two diagonally opposite corners, so they stand
+at screen-left and screen-right as in the painting, but on a plan a real castle would have;
+the gate is in the keep wall facing the viewer and a half-timbered hall sits inside the
+parapet. The other (`castle.rs`, `?hq=castle` / `--hq castle`) is a tall pale ashlar castle in
+the manner of the early settlement games, made to look as if it grew over time rather than
+being planned. A hall under a steep red gable has battlemented blocks of different heights
+crowded round it, and round towers that each differ in radius, height and spire: engaged in
+walls, rising from a roof, or corbelled out in mid-air. A small gatehouse faces the viewer
+between two short turrets. Nothing is mirrored. The tests cover both models.
+
+`?lineup&kinds=…` bakes only those kinds (`live3d::ONLY_KINDS`), and the pen animals only
+with the pig farm or donkey breeder, so a close-up loads fast.
+In a settlement the live models bake in `models()` order, a step at a time (`Baker::step`:
+the depth from the sun, three sky directions, one pose or the ground shadow), as many steps as
+fit in about 30 ms a frame, so no frame waits for a whole model. The headquarters comes last,
+so give a screenshot enough time or it still shows the painting.

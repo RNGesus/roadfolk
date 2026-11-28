@@ -48,6 +48,9 @@ struct Animal {
 struct Herd {
     /// Donkeys (true) or pigs; `None` for a building without a herd.
     donkey: Option<bool>,
+    /// The pens the animals were placed in. Another style (or a live model baked in place of
+    /// the painting) brings another layout, and the herd starts afresh in it.
+    pens: Vec<Pen>,
     animals: Vec<Animal>,
 }
 
@@ -88,6 +91,14 @@ fn body(donkey: bool, young: bool) -> (f32, f32, f32) {
         (true, false) => (3.3, 1.2, 1.3),
         (true, true) => (2.0, 0.8, 1.7),
     }
+}
+
+/// How far a grown pig or `donkey` can walk to and fro along pen `p`'s long axis (herd units);
+/// at 0 or less it stands still.
+#[cfg(test)]
+pub fn walk_room(p: &Pen, donkey: bool) -> f32 {
+    let (hl, _, _) = body(donkey, false);
+    (p.hi[0] - p.lo[0]).max(p.hi[1] - p.lo[1]) - 2.0 * hl
 }
 
 /// The pen's long axis (0 = x, 1 = y), and the range of centres along it and across it for an
@@ -143,8 +154,8 @@ impl Herds {
             let mut herd = std::mem::take(&mut self.herds[b]);
             match source(b) {
                 Some(src) if !src.pens.is_empty() => {
-                    if herd.donkey != Some(src.donkey) {
-                        herd = Herd { donkey: Some(src.donkey), animals: Vec::new() };
+                    if herd.donkey != Some(src.donkey) || herd.pens != src.pens {
+                        herd = Herd { donkey: Some(src.donkey), pens: src.pens.to_vec(), animals: Vec::new() };
                     }
                     self.reconcile(&mut herd, &src);
                     self.walk(&mut herd, &src, dt);
@@ -366,5 +377,49 @@ mod tests {
         }
         step(&mut h, &pens, false, None, 0, 0.1);
         assert!(roles(&h).iter().all(|r| *r == Role::Leaving), "{:?}", roles(&h));
+    }
+
+    /// The breeding pair in the live donkey breeder's own pens walks about, the pen behind
+    /// included (it once was too short for a grown donkey, which stood at its spawn).
+    #[test]
+    fn the_pair_walks_in_the_live_breeders_pens() {
+        let u = crate::live3d::animals::HERD_UNIT;
+        let pens: Vec<Pen> = crate::live3d::donkeys::model()
+            .pens
+            .iter()
+            .map(|p| Pen { lo: p.lo.map(|c| c / u), hi: p.hi.map(|c| c / u), gate: p.gate.map(|g| g.map(|c| c / u)) })
+            .collect();
+        let mut h = Herds::default();
+        step(&mut h, &pens, true, None, 0, 0.1);
+        let start: Vec<Vec2> = h.herds[0].animals.iter().map(|a| a.pos).collect();
+        let mut moved = vec![0.0f32; start.len()];
+        for _ in 0..1200 {
+            step(&mut h, &pens, true, None, 0, 0.1);
+            for (m, (a, s)) in moved.iter_mut().zip(h.herds[0].animals.iter().zip(&start)) {
+                *m = m.max(a.pos.distance(*s));
+            }
+        }
+        for (a, m) in h.herds[0].animals.iter().zip(&moved) {
+            assert!(*m > 0.5, "the donkey in pen {} moved only {m} in 120 s", a.pen);
+        }
+    }
+
+    #[test]
+    fn another_pen_layout_starts_the_herd_afresh_inside_it() {
+        let mut h = Herds::default();
+        step(&mut h, &pens(), true, None, 1, 0.1);
+        // Another style's (or the live model's) pens, elsewhere and with the gate on the other.
+        let moved: Vec<Pen> = pens().iter().rev().map(|p| Pen {
+            lo: [p.lo[0] - 9.0, p.lo[1] - 9.0],
+            hi: [p.hi[0] - 9.0, p.hi[1] - 9.0],
+            gate: if p.gate.is_some() { None } else { Some([p.hi[0] - 11.0, p.hi[1] - 8.5]) },
+        }).collect();
+        step(&mut h, &moved, true, None, 1, 0.1);
+        assert_eq!(roles(&h), [Role::Pair, Role::Pair, Role::Waiting]);
+        for a in &h.herds[0].animals {
+            let p = &moved[a.pen];
+            let inside = a.pos.x >= p.lo[0] && a.pos.x <= p.hi[0] && a.pos.y >= p.lo[1] && a.pos.y <= p.hi[1];
+            assert!(inside, "{:?} outside the new pens at {}", a.role, a.pos);
+        }
     }
 }

@@ -60,7 +60,9 @@ varying highp vec3 pos;
 varying highp vec2 uv;
 varying lowp vec3 albedo;
 varying highp vec4 nrm;
+varying highp float part;
 void main() {
+    part = color0.a;
     pos = position;
     uv = texcoord;
     albedo = color0.rgb / 255.0;
@@ -87,6 +89,9 @@ uniform vec2 AoGrid;
 uniform sampler2D AoMap;
 // A warm lamp inside the building: position and strength (0: none).
 uniform vec4 Lamp;
+// Above zero: every part in its own flat colour, for hunting glitches.
+uniform float DebugParts;
+varying highp float part;
 
 float hash(vec3 p) {
     p = fract(p * 0.3183099 + 0.1);
@@ -171,6 +176,12 @@ void main() {
         g = 1.03 - 0.12 * smoothstep(0.72, 0.96, d) - 0.5 * (1.0 - smoothstep(0.07, 0.12, d)) - 0.16 * ring - 0.25 * check;
     }
     vec3 base = albedo * g;
+    if (DebugParts > 0.5) {
+        float h = fract(part * 0.6180339);
+        vec3 hue = clamp(abs(mod(h * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0);
+        gl_FragColor = vec4(mix(vec3(0.35), hue, 0.8) * (0.55 + 0.45 * max(dot(n, Sun), 0.0)), 1.0);
+        return;
+    }
     if (kind == 6) {
         gl_FragColor = vec4(base * (1.0 + 0.4 * noise(pos * 3.0)), 1.0);
         return;
@@ -194,5 +205,10 @@ void main() {
     // Painted shading keeps its colour: push saturation back up where the light is low.
     float l = dot(c, vec3(0.299, 0.587, 0.114));
     c = mix(vec3(l), c, 1.12 + 0.25 * (1.0 - sun));
+    if (kind == 8) {
+        // Polished metal: a tight warm highlight where the sun glints towards the camera.
+        vec3 h = normalize(Sun + vec3(0.6124, 0.6124, 0.5));
+        c += albedo * vec3(0.9, 0.8, 0.6) * pow(max(dot(n, h), 0.0), 28.0) * sun;
+    }
     gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
 }"#;

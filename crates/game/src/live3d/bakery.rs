@@ -40,7 +40,7 @@ pub fn model() -> Model {
         // A stone plinth, cream plaster above, dressed stone up the corners.
         kit::masonry(&mut g, &mut rng, f, len, (0.0, PLINTH * 0.7), &holes, Mat::Limestone);
         kit::plaster(&mut g, &mut rng, f, len, (PLINTH * 0.7, EAVE - 0.5), &holes);
-        kit::quoins(&mut g, &mut rng, f, len, (PLINTH * 0.7, EAVE - 0.55), Mat::Limestone);
+        kit::quoins(&mut g, &mut rng, f, len, (PLINTH * 0.7, EAVE - 0.55), &holes, Mat::Limestone);
         // Oak wall plate under the eaves.
         f.boxed(&mut g, Mat::Oak, kit::jitter(&mut rng, 0.04), (-0.05, len + 0.05), (EAVE - 0.55, EAVE), (-WALL, 0.14), kit::BEVEL);
     }
@@ -73,7 +73,7 @@ pub fn model() -> Model {
     kit::barrel(&mut g, &mut rng, vec3(7.1, 3.4, 0.0), 0.95, 2.4, Mat::Water);
     kit::bread_basket(&mut g, &mut rng, vec3(5.4, 5.8, 0.0), 1.6);
 
-    Model { geo: g, emitters: vec![(Emit::Smoke, smoke), (Emit::Glow, mouth)], spin: None, lamp: None }
+    Model { geo: g, emitters: vec![(Emit::Smoke, smoke), (Emit::Glow, mouth)], spin: None, lamp: None, ..Default::default() }
 }
 
 /// The domed oven on a ring of stone blocks, its arched brick mouth turned to the front with

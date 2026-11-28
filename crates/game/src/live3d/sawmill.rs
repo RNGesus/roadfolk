@@ -88,5 +88,5 @@ pub fn model() -> Model {
     kit::plank_stack(&mut g, &mut rng, vec3(X1 + 1.6, Y1 + 5.0, 0.0), Vec3::X, 3.2, 2, 3);
 
     let spin = Spin { vertices: blade, centre, axis: -Vec3::X, cycle: TAU / TEETH as f32 };
-    Model { geo: g, emitters: vec![(Emit::Smoke, smoke), (Emit::Dust, dust)], spin: Some(spin), lamp: None }
+    Model { geo: g, emitters: vec![(Emit::Smoke, smoke), (Emit::Dust, dust)], spin: Some(spin), lamp: None, ..Default::default() }
 }

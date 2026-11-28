@@ -1,0 +1,186 @@
+# From painting to model
+
+Each live 3D building (`crates/game/src/live3d/`) replaces a painting in
+`assets/buildings/sprites/illustrated/`. A painting is not a view of a real object: it bends the
+camera, scale and light so that what matters faces you and reads well. A model has one fixed
+camera, real geometry, real occlusion and a footprint it must stay inside. This page records
+how those conflicts were settled: rules that held up, strategies that failed, and how to
+check a model. It was built from the work and the user's feedback on the first 22 models and
+the mill (Nov 2026).
+
+The style rules every model follows are in [live3d-style.md](live3d-style.md); its section 5
+("Judgement") covers the props a building shows, fidelity, noise, gameplay zoom, chunky tiles,
+filling the footprint, open bays, doors, foliage and colour. That is not repeated here.
+
+## The camera conflict
+
+The game looks at every model along (1, 1) in plan and 30° down. Only two walls show, the +x
+face (lower left on screen) and the +y face (lower right), each at 45°. Most paintings are drawn
+nearer to frontal, with the building's identity (a furnace mouth, an open bay) turned towards
+the viewer.
+
+**Keep the game's camera. Don't turn the geometry to copy the painting's view.**
+- The smelter's furnace was rebuilt as an octagon with its mouth turned to face the camera
+  head on. The user rejected it ("does not look at all"), and the previous version came back.
+- The well was turned to face the camera and looked worse, so it was turned back.
+
+Get the painting's effect another way. Put the identity on one of the two visible walls, bring
+it forward, make it big, and light it (see below).
+
+## Rules
+
+How firmly each rule is established:
+- **Strong:** repeated, or approved by the user.
+- **Pending:** one case, not yet confirmed.
+
+1. **Recognisable first, faithful second.** (Strong.)
+   - Most complaints were "what is this building?":
+     - "isn't recognizable enough" (hunter);
+     - "does not show that it is a brewery";
+     - "could look more well-like".
+   - Answer with the trade's unmistakable things before matching the painting's details.
+2. **Make identity props bigger than life, and model them properly.** (Strong.)
+   - The paintings enlarge them, so a model at true scale loses them. Size them against the
+     carrier until they read at zoom 2.8, typically 1.3–1.5× real size. Examples: the
+     hunter's antlers and pelt, the brewery's casks and sign, the mines' carts, the
+     toolmaker's anvil and grindstone.
+   - Shapes must also say what they are. The armory's suit of armour was a stack of rounded
+     shapes that read as a grey blob. It became a helmet with a visor slit and crest, a
+     ridged breastplate, shoulder plates, arms with gauntlets and legs.
+3. **What sits in an opening sits inside it.** (Pending.)
+   - A fire or a display stays behind the opening's face, partly covered by the arch or jamb.
+     That covering is what makes it read as inside.
+   - The smelter's fire was moved forward to show more of it, and then read as spilling out
+     of the furnace ("too far out").
+   - Light the inside with `Model::lamp` placed in the opening, not in front of it. A light in
+     front washes out the steps below.
+4. **Fire is layered and moves.** (Strong for the layering.)
+   - The layers are a red-orange `Flame` outside, an orange `Ember` body and a yellow `Blaze`
+     heart, on a bed of embers.
+   - It flickers through baked poses (see live3d-style.md §6). A single yellow glow reads as
+     a yellow lump.
+5. **A roof hides what is under it.** (Strong.)
+   - Under a low roof the contents go dark, or out of sight under the eave. Raise the eave
+     over the open side or flatten the pitch until the contents show.
+   - Examples: the smelter's coal heap; the dark bays of the toolmaker and armory (solved
+     with a lamp).
+6. **Outbuildings attach to the building.** (Pending.)
+   - A shed roof on its own posts, standing in the open, looks disconnected ("looks
+     disconnected from the building"). Build it as a lean-to hung off a wall of the main
+     building, and extend that building if needed.
+   - Example: the smelter's coal shed.
+7. **Rock is big irregular blocks in courses.** (Strong.)
+   - Small even cubes read as sugar cubes or crates (the quarry's first pass). Use
+     `kit::outcrop`, as the quarry and the mines do.
+8. **Repeated details belong to each part.** (Pending.)
+   - Log end rings laid on a world grid instead of centred on each log looked wrong.
+   - When a detail is wrong, fix where it sits rather than deleting it. After the rings were
+     removed, the user said "I still want rings but they should be centered correctly".
+9. **A thin prop must not line up with a long edge behind it.** (Pending.)
+   - The woodcutter's axe handle disappeared against the sill beam. Angle it across the
+     edges behind it.
+10. **The building touches the ground.** (Pending.)
+    - A stone apron or path, contact shading, and steps that join the flag path.
+    - Effects below a pixel at game zoom don't count. On the mill, a worn-earth patch,
+      tiles past the roof edge and flexing sail cloth were all invisible in game and were
+      removed.
+11. **Gates and pens are sized against the animal.** (Strong.)
+    - A gate narrower than a pig was caught in review. Pens fill the plot so the animals have
+      room (pig farm, donkey breeder).
+
+## Strategies that failed
+
+- **Projecting the painting onto simple geometry** (mill, first version): "too good to just
+  have this plain 3D representation". Model the shapes and materials.
+- **Turning geometry to face the camera** (smelter octagon, well). See above.
+- **Marks that only read as noise**: score lines on loaves, rolled verge tiles, domed glossy
+  tiles, round leaf balls. Already in live3d-style.md.
+- **Deleting a detail the user asked to fix** (the woodcutter's log rings).
+- **Detail below a pixel at game zoom** (the mill's ground patch, edge tiles and cloth flex).
+- **Reporting "no glitches" after a scan.** Twice an agent's scan or "verified" claim missed
+  what the user then saw at once: the armour blob, the fire placement, the detached shed, the
+  mill's invisible details. A scan finds broken geometry. It doesn't judge whether a model
+  reads.
+
+## When a redesign looks worse
+
+If a bigger change towards the painting comes out worse than what was there, restore the
+previous version and carry over only the parts that worked. The smelter kept its new fire and
+raised shed roof from the rejected octagon. Keep the failed attempt in the scratchpad until the
+user has seen both.
+
+## Checking a model
+
+1. Run `cargo test -p roadfolk live3d`. It checks the footprint, the height limit, that
+   every vertex is finite and that nothing of a wall reaches into its openings. A NaN vertex
+   hides footprint faults: one in the fisher's boat hid a shrub outside the plot.
+   Clamp before `powf` on a sine or cosine.
+2. Look at the lineup up close beside the painting: `?lineup&art=illustrated&kinds=<Kind>&zoom=6`.
+   Then add `&debug-parts` to look for glitches (see "Detecting glitches").
+3. Look at it in a settlement at zoom 2.8:
+   `?demo&art=illustrated&seed=7&warmup=12000&zoom=2.8`. This decides whether it reads.
+4. Ask these questions of the model:
+   - At zoom 2.8, can you tell what the building makes?
+   - Is its identity prop visible, or hidden by a roof, jamb, post, the dark or a long edge
+     behind it?
+   - Does every outbuilding attach to something?
+   - Does it fill the footprint diamond?
+   - Does it touch the ground?
+   - Do the colours match the painting's?
+5. For anything that moves, record a cropped clip in the running game (live3d-style.md §6).
+6. Show the user before and after crops beside the painting. Say what was looked at and what is
+   a known compromise, rather than "verified" or "nothing broken".
+
+## Detecting glitches
+
+A glitch is broken geometry, such as two parts that overlap or a shape that pokes through
+another. It is not the same as a model that doesn't read. These are the kinds seen so far, and
+what catches each one:
+
+| Glitch | Example | Caught by |
+|---|---|---|
+| Wall dressing reaching into an opening | Corner stones (quoins) alternating long and short cut into the smelter's furnace mouth, so its sides looked ragged | Test `nothing_of_a_wall_reaches_into_its_openings` |
+| A beam or post across an opening | Sill beams and wall plates ran across doors and the armory's bay; a corner post stood inside the donkey breeder's door | The same test |
+| Parts outside the plot | A shrub past the fisher's footprint | Footprint test |
+| NaN vertices | The fisher's boat (`powf` on a negative sine) | Finite-vertex test |
+| Floating or buried parts, overlapping faces that flicker, slivers too thin to read | — | The parts view (below) and the eye |
+
+**The openings test.** The kit records each opening and each piece of wall dressing it lays
+(quoins, sill beams, wall plates, posts) in `Geo::walls`, using `Geo::mark`. The test fails if a
+piece on the same wall overlaps an opening by more than 0.03. A new wall builder should mark
+what it lays the same way, so the test covers it too. The kit avoids this glitch itself:
+`kit::quoins` takes the wall's holes and stops each course of corner stones short of them, and
+`kit::half_timber` splits its sill beam and wall plate around them. Pass every hole to both.
+
+**The parts view.** Open the lineup with `&debug-parts` added, or run natively with
+`--debug-parts`:
+`?lineup&art=illustrated&kinds=<Kind>&zoom=6&debug-parts`. Each part is drawn in its own flat
+colour with plain sun shading and no textures. This shows:
+- where a part really ends, such as a stone that runs into an opening;
+- parts sunk into each other or floating above the ground;
+- parts merged by mistake (one colour across what should be two pieces);
+- slivers, and faces that flicker between two colours where they overlap.
+
+Look at it next to the normal lineup at zoom 6. A clean parts view doesn't mean the model reads
+(see "Strategies that failed").
+
+## Case log
+
+| Building | What the user saw | What worked |
+|---|---|---|
+| Mill | Plain 3D; poor ground contact | Stepped roof courses, linen sails, a stone apron |
+| Bakery | "Slop" props; low fidelity; humpy tiles; flat steps | Real inputs and outputs, separate stones and tiles, chunky slab tiles, tall block steps |
+| Forester | Door off to the side | Door moved, porch posts clear of it |
+| Toolmaker | Lacked the painting's detail | Shallow lit bay, low tool rack, flagged floor |
+| Woodcutter | Rings off-centre, axe lost against the sill | Rings centred per log, axe angled across the edges |
+| Hunter | Not recognizable | Big antlers on the gable, pelt frame, bow, pine |
+| Quarry | Stones looked odd | `outcrop` block hill |
+| Mines | Unlike the paintings; coal mine unclear | Block hill, big portal and carts, colour per deposit |
+| Pig farm, donkey breeder | Too small for the animals | Pens fill the plot, wide gates |
+| Brewery | Didn't say brewery | Cask rack, tankard sign, hops |
+| Well | Not well-like | Neat courses, small roof, bucket; kept the original angle |
+| Smelter | Unfinished; fire boring; then fire too far out; coal shed detached | Old furnace kept, layered flickering fire inside the mouth, shed as a lean-to (pending) |
+| Armory, mint | Unused space; armour a blob | Larger houses, props at the edges, a modelled suit of armour |
+| Headquarters | Towers placed oddly, "too far from reality" | A Z-plan tower house (towers on opposite corners), gate in the keep; a spired ashlar castle as the `hq=castle` alternative. The castle was first a tidy square with four equal turrets; it read better made irregular and tall (its own height limit, 3.2 × the half footprint) |
+| Mint | The press was tiny and hidden in the portico | A big bronze fly press out in front of the portico with a swinging ball arm (animated), the coin sign beside it, not behind it |
+| Farm | Green roof; didn't read as a farm | Thatch (a roof colour no other building has), a board barn with open wagon doors, a cart of sheaves, stooks, a bale stack; a smooth haystack read as an egg, then striped courses as a beehive, so bales replaced it |

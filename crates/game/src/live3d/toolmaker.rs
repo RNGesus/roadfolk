@@ -121,5 +121,6 @@ pub fn model() -> Model {
         emitters: vec![(Emit::Sparks, anvil + Vec3::Z * 3.4), (Emit::Glow, flame)],
         spin: None,
         lamp: Some((flame + Vec3::Y * 0.6, 1.5)),
+        ..Default::default()
     }
 }
