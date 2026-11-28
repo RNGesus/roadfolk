@@ -38,6 +38,7 @@ pub mod mint;
 pub mod headquarters;
 pub mod castle;
 pub mod animals;
+pub mod nature;
 pub mod kit;
 pub mod lineup;
 mod shaders;
@@ -159,6 +160,17 @@ pub enum Mat {
     /// Pale, almost white dressed stone of the spired castle (`hq=castle`), cooler than the
     /// cream limestone.
     Ashlar,
+    /// An oak's crown: olive green going yellow where the sun catches it (oak.png).
+    Foliage,
+    /// The warm orange-brown of the painted trees' trunks (oak.png, pine.png).
+    Trunk,
+    /// Fresh green blades of young grain (the vector fields' young green).
+    Shoot,
+    /// Ripe wheat: deep orange-gold ears and straw (wheat.png).
+    Wheat,
+    /// Weathered grey rock of the stone heaps, cooler and darker than the quarry's crag, so a
+    /// heap reads as rock of the land, not as the dressed stone carried on the roads.
+    Granite,
 }
 
 /// Grain kinds the shader knows (the fourth component of the vertex normal).
@@ -228,6 +240,11 @@ impl Mat {
             Banner => [44, 92, 196],
             Thatch => [186, 140, 76],
             Ashlar => [226, 220, 206],
+            Foliage => [150, 176, 46],
+            Trunk => [188, 110, 50],
+            Shoot => [118, 184, 68],
+            Wheat => [244, 160, 24],
+            Granite => [134, 138, 140],
         }
     }
 
@@ -235,14 +252,14 @@ impl Mat {
         use Mat::*;
         match self {
             Tile | TileRidge | Slate | Moss | Ochre => Grain::Tile,
-            Limestone | Ashlar | Mortar | Clay | Soil | Rock | RustRock | CoalRock | Coal | Ore | Mud => Grain::Stone,
+            Limestone | Ashlar | Mortar | Clay | Soil | Rock | RustRock | CoalRock | Coal | Ore | Mud | Granite => Grain::Stone,
             Plaster => Grain::Plaster,
-            Oak | Plank | DarkWood | Bark | Wicker | Thatch => Grain::Wood,
+            Oak | Trunk | Plank | DarkWood | Bark | Wicker | Thatch => Grain::Wood,
             Sack | Hay | Red | Banner => Grain::Cloth,
             Ember | Flame | Blaze | HotBread | Lamp => Grain::Glow,
             Endgrain => Grain::Rings,
             Gold | Copper => Grain::Metal,
-            Iron | Steel | Bread | Void | Water | Leaf | Pine | Pig | Donkey | DonkeyPale | Meat | Bone | Fish => Grain::Plain,
+            Iron | Steel | Bread | Void | Water | Leaf | Foliage | Shoot | Wheat | Pine | Pig | Donkey | DonkeyPale | Meat | Bone | Fish => Grain::Plain,
         }
     }
 }
@@ -284,6 +301,11 @@ pub static HQ_CASTLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicB
 /// The only kinds to bake (`--lineup --kinds ...`), so a close look at one model doesn't wait for
 /// all of them. Empty or unset: every model.
 pub static ONLY_KINDS: std::sync::OnceLock<Vec<sim::BuildingKind>> = std::sync::OnceLock::new();
+
+/// Set in a lineup: `true` for the nature lineup (`--lineup --nature`), which bakes only the
+/// trees, stone heaps and fields, `false` for the buildings lineup, which bakes no nature. Unset
+/// in the game: everything bakes.
+pub static NATURE_LINEUP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
 /// Bake every part in its own flat colour instead of lit materials (`--debug-parts`,
 /// `?lineup&debug-parts`): pieces poking into openings, slivers and overlaps stand out.
@@ -414,6 +436,12 @@ pub struct Model {
     /// Other poses of the whole model (an animal's walk), baked as frames with the shadow and
     /// occlusion of `geo` (see [`Baked::pose`]).
     pub poses: Vec<Geo>,
+    /// Made of parts a pixel or two thin (blades and stalks of grain): inked lightly, so the
+    /// contour and the lines between parts don't swallow their colour.
+    pub fine: bool,
+    /// The game draws its shadow from the sprite's silhouette, as it does a painting's (trees,
+    /// stones and fields), so the bake makes no ground shadow.
+    pub silhouette_shadow: bool,
 }
 
 /// Vertices of a model that turn about `axis` through `centre` while the building works. The
@@ -456,12 +484,15 @@ pub fn footprint_half(size: sim::Size) -> f32 {
 }
 
 /// A baked model: the sprite the game draws, its frames while working (if part of it turns),
-/// and its ground shadow (a white mask and where it lies, in world pixels from the node).
+/// and its ground shadow (a white mask and where it lies, in world pixels from the node; none
+/// for a model with [`Model::silhouette_shadow`]).
 pub struct Baked {
     pub sprite: crate::art::Sprite,
+    /// How far the model's top stands above its node on screen (see [`top`]).
+    pub top: f32,
     frames: Vec<crate::art::Sprite>,
     cycle: f32,
-    shadow: (Texture2D, Rect),
+    shadow: Option<(Texture2D, Rect)>,
 }
 
 impl Baked {
@@ -484,10 +515,18 @@ impl Baked {
     /// along the same sun offset as every other sprite (`SUN_SHADOW`), so it matches trees and
     /// people around it.
     pub fn shadow(&self, node: Vec2, zoom: f32) {
-        let (tex, r) = &self.shadow;
+        let Some((tex, r)) = &self.shadow else { return };
         let params = DrawTextureParams { dest_size: Some(r.size() * zoom), ..Default::default() };
         draw_texture_ex(tex, node.x + r.x * zoom, node.y + r.y * zoom, WHITE, params);
     }
+}
+
+/// How far the top of `geo` stands above its node on screen, in world pixels at zoom 1: how
+/// tall the model is drawn, without the margin round its sprite.
+pub fn top(geo: &Geo) -> f32 {
+    let view = Mat4::look_at_rh(VIEW.normalize() * 100.0, Vec3::ZERO, Vec3::Z);
+    let node = view.transform_point3(Vec3::ZERO).y;
+    geo.vertices.iter().map(|v| view.transform_point3(v.position).y - node).fold(0.0, f32::max) * UNIT
 }
 
 /// The model flattened onto the ground along the sun offset, in world pixels from the node.
@@ -679,10 +718,26 @@ impl Baker {
         lit.set_texture("AoMap", ao_rt.texture.clone());
         lit.set_uniform("DebugParts", if DEBUG_PARTS.load(std::sync::atomic::Ordering::Relaxed) { 1.0f32 } else { 0.0 });
 
-        let room = models.into_iter().map(|m| image_size(fit(&m.geo, VIEW, 1.5).1)).fold((1, 1), |(a, b), (w, h)| (a.max(w), b.max(h)));
+        let room = Baker::room(models);
         let rt = target(room.0 * SUPERSAMPLE, room.1 * SUPERSAMPLE);
         let parts_rt = target(room.0 * SUPERSAMPLE, room.1 * SUPERSAMPLE);
         Baker { depth, parts, lit, shadow_rt, ao_rt, scratch, sky, rt, parts_rt, room }
+    }
+
+    /// The image size (before supersampling) that fits the largest of `models`.
+    pub fn room<'a>(models: impl IntoIterator<Item = &'a Model>) -> (usize, usize) {
+        models.into_iter().map(|m| image_size(fit(&m.geo, VIEW, 1.5).1)).fold((1, 1), |(a, b), (w, h)| (a.max(w), b.max(h)))
+    }
+
+    /// Fits the pose targets to `room` (from [`Baker::room`]), keeping the rest of the rig: one
+    /// rig can bake the big buildings and then the small trees and animals, which would be slow
+    /// to read back from building-sized targets.
+    pub fn resize(&mut self, room: (usize, usize)) {
+        if room != self.room {
+            self.rt = target(room.0 * SUPERSAMPLE, room.1 * SUPERSAMPLE);
+            self.parts_rt = target(room.0 * SUPERSAMPLE, room.1 * SUPERSAMPLE);
+            self.room = room;
+        }
     }
 
     /// Starts baking `model`, which must be one of those the rig was made for (or no larger),
@@ -738,10 +793,11 @@ impl Baker {
             let frame = self.shoot(job, &meshes);
             job.frames.push(frame);
         } else {
-            let shadow = bake_shadow(&self.rt, &self.depth, &job.model.geo, &job.meshes);
+            let shadow = (!job.model.silhouette_shadow).then(|| bake_shadow(&self.rt, &self.depth, &job.model.geo, &job.meshes));
             let cycle = job.model.spin.as_ref().map_or(1.0, |spin| spin.cycle);
             let sprite = job.sprite.take().expect("the plain pose is baked before the shadow");
-            return Some(Baked { sprite, frames: std::mem::take(&mut job.frames), cycle, shadow });
+            let top = top(&job.model.geo);
+            return Some(Baked { sprite, top, frames: std::mem::take(&mut job.frames), cycle, shadow });
         }
         None
     }
@@ -765,10 +821,11 @@ impl Baker {
         render(parts_rt, (sw, sh), matrix, BLANK, &self.parts, meshes);
         pop_camera_state();
         let mut image = read(rt, sw, sh);
-        ink(&mut image, &read(parts_rt, sw, sh), sw, sh, extent.z);
+        let ink_strength = if model.fine { 0.45 } else { 1.0 };
+        ink(&mut image, &read(parts_rt, sw, sh), sw, sh, extent.z, ink_strength);
         let mut rgba = downsample(&image, sw, sh, SUPERSAMPLE);
         sharpen(&mut rgba, w, h, 0.45);
-        outline(&mut rgba, w, h);
+        outline(&mut rgba, w, h, if model.fine { 0.3 } else { 0.7 });
         let size = (w as f32, h as f32);
         // The ground in `herds` units, and the pens in them, for the animals that walk there.
         let u = animals::HERD_UNIT;
@@ -823,7 +880,8 @@ const INK: [f32; 3] = [52.0, 30.0, 20.0];
 /// the part ids and depths of `ids` (`depth_range` units deep): a firm line on the far side of
 /// an edge where a part stands in front of another (the eave over the wall, a barrel against
 /// it), and a light one where parts touch (stone against stone, tile against tile).
-fn ink(image: &mut [u8], ids: &[u8], w: usize, h: usize, depth_range: f32) {
+/// `strength` scales every line (1 for buildings).
+fn ink(image: &mut [u8], ids: &[u8], w: usize, h: usize, depth_range: f32, strength: f32) {
     let at = |x: usize, y: usize| {
         let i = (y * w + x) * 4;
         (ids[i], (ids[i + 1] as f32 + ids[i + 2] as f32 / 255.0) / 255.0 * depth_range, ids[i + 3])
@@ -864,6 +922,7 @@ fn ink(image: &mut [u8], ids: &[u8], w: usize, h: usize, depth_range: f32) {
         if k == 0.0 {
             continue;
         }
+        let k = k * strength;
         let p = i * 4;
         let a = image[p + 3] as f32 / 255.0;
         for c in 0..3 {
@@ -932,8 +991,8 @@ fn sharpen(rgba: &mut [u8], w: usize, h: usize, amount: f32) {
 }
 
 /// Darkens the outermost pixel ring of the silhouette into a warm brown contour, like the ink
-/// line round the painted buildings.
-fn outline(rgba: &mut [u8], w: usize, h: usize) {
+/// line round the painted buildings, `k` (0..1) of the way to the ink.
+fn outline(rgba: &mut [u8], w: usize, h: usize, k: f32) {
     let alpha = |x: isize, y: isize| -> u8 {
         if x < 0 || y < 0 || x >= w as isize || y >= h as isize { 0 } else { rgba[(y as usize * w + x as usize) * 4 + 3] }
     };
@@ -951,7 +1010,7 @@ fn outline(rgba: &mut [u8], w: usize, h: usize) {
     }
     for i in edge {
         for c in 0..3 {
-            rgba[i + c] = (rgba[i + c] as f32 * 0.3 + INK[c] * 0.7) as u8;
+            rgba[i + c] = (rgba[i + c] as f32 * (1.0 - k) + INK[c] * k) as u8;
         }
     }
 }

@@ -181,6 +181,8 @@ struct Args {
     palette: bool,
     /// `--lineup`: the live models beside their paintings (see `live3d::lineup`).
     lineup: bool,
+    /// `--nature`: the lineup shows the trees, stone heaps and fields instead.
+    nature: bool,
     stock: bool,
     /// Run the simulation only, print a report, never open a window.
     headless: bool,
@@ -221,6 +223,7 @@ fn parse_args() -> Args {
         zoom: None,
         palette: false,
         lineup: false,
+        nature: false,
         stock: false,
         headless: false,
         minutes: 20,
@@ -250,6 +253,7 @@ fn parse_args() -> Args {
             "--palette" => args.palette = true,
             "--lineup" => args.lineup = true,
             "--hq" => live3d::HQ_CASTLE.store(it.next().as_deref() == Some("castle"), std::sync::atomic::Ordering::Relaxed),
+            "--nature" => args.nature = true,
             "--debug-parts" => live3d::DEBUG_PARTS.store(true, std::sync::atomic::Ordering::Relaxed),
             "--stock" => args.stock = true,
             "--headless" => args.headless = true,
@@ -301,6 +305,7 @@ fn parse_args() -> Args {
     }
     if args.lineup {
         let _ = live3d::ONLY_KINDS.set(args.kinds.clone());
+        let _ = live3d::NATURE_LINEUP.set(args.nature);
     }
     args
 }
@@ -421,7 +426,9 @@ async fn play(args: Args) {
     }
     game.art.set_theme(args.theme.unwrap_or(options.theme));
     game.art.set_style(args.art.unwrap_or(options.art));
-    if screenshot || args.lineup {
+    // The nature lineup bakes a few models a frame, as the game does, so the page answers while
+    // it fills in.
+    if screenshot || (args.lineup && !args.nature) {
         game.art.finish_baking();
     }
     app.sync_style();
@@ -441,7 +448,13 @@ async fn play(args: Args) {
             if is_quit_requested() {
                 break;
             }
-            live3d::lineup::draw(&app.game.art, args.zoom.unwrap_or(2.0), &args.kinds, &mut lineup_scroll);
+            if args.nature {
+                app.game.art.prepare_frame(args.zoom.unwrap_or(2.0));
+                set_default_camera();
+                live3d::lineup::draw_nature(&app.game.art, args.zoom.unwrap_or(2.0), &mut lineup_scroll);
+            } else {
+                live3d::lineup::draw(&app.game.art, args.zoom.unwrap_or(2.0), &args.kinds, &mut lineup_scroll);
+            }
         } else if !app.frame() {
             break;
         }
@@ -904,10 +917,15 @@ impl Game {
             }
         }
         // The soil of modelled grain fields, likewise.
-        if self.art.modelled() {
+        if self.art.modelled() || self.art.illustrated().is_some() {
             for n in 0..map.len() as NodeId {
                 if let Object::Field { age } = map.object[n as usize] {
-                    if on_screen(self.sp(n), 30.0 * z) {
+                    if !on_screen(self.sp(n), 30.0 * z) {
+                        continue;
+                    }
+                    if let Some((soil, at)) = self.illustrated_soil(n, age, z) {
+                        soil.draw(at, WHITE);
+                    } else if self.art.modelled() {
                         let ((_, soil), at) = self.vox_field(n, age, z);
                         soil.draw(at, WHITE);
                     }
@@ -1131,6 +1149,8 @@ impl Game {
     /// Silhouette of a sprite's shadow, cast away from the sun onto the ground.
     fn draw_shadow(&self, s: &Sprite, z: f32, t: f32) {
         let up = |p: Vec2, h: f32| p + SUN_SHADOW * h;
+        // Live nature casts its shadow as the paintings do, from its silhouette, so a tree's
+        // shadow stays the size of the painted one's.
         if let Some((sprite, at)) = self.illustrated_nature(s, z) {
             sprite.draw_shadow(at, 1.0);
             return;
@@ -1597,15 +1617,51 @@ impl Game {
         }
     }
 
+    /// A tree, stone heap or grain field in the illustrated style: its sprite and where it goes,
+    /// the live model's once that is baked. Until then the painting stands in, or for a field that isn't ripe, nothing (it is drawn
+    /// by `draw_field`).
     fn illustrated_nature(&self, object: &Sprite, z: f32) -> Option<(&art::Sprite, art::Placement)> {
+        use live3d::nature;
         let art = self.art.illustrated()?;
-        let (sprite, node, scale) = match *object {
-            Sprite::Tree(n, age) => (if self.is_pine(n) { &art.pine } else { &art.oak }, n, tree_scale(z, age, n)),
-            Sprite::Rock(n, amount) => (&art.stones, n, rock_scale(z, amount)),
-            Sprite::Field(n, age) if age >= GRAIN_RIPE => (&art.wheat, n, z),
+        let pick = |n: NodeId| (n.wrapping_mul(2654435761) >> 7) as usize;
+        let (live, painting, node, scale) = match *object {
+            Sprite::Tree(n, age) => {
+                let pine = self.is_pine(n);
+                let growth = age.min(TREE_MATURE) as f32 / TREE_MATURE as f32;
+                // Grows as the painting does; a young model is drawn as tall as its grown tree.
+                let model = nature::tree_model(pine, pick(n), growth, |i| art.nature(i).map(|b| b.top));
+                let live = model.and_then(|(i, _)| art.nature(i));
+                let scale = tree_scale(z, age, n) * model.map_or(1.0, |(_, k)| k);
+                (live, Some(if pine { &art.pine } else { &art.oak }), n, scale)
+            }
+            Sprite::Rock(n, amount) => {
+                // Heaps are cut down as they are quarried, so they keep their scale.
+                let live = art.nature(nature::stones(pick(n) >> 3, nature::stone_size(amount)));
+                let scale = if live.is_some() { z } else { rock_scale(z, amount) };
+                (live, Some(&art.stones), n, scale)
+            }
+            Sprite::Field(n, age) => {
+                let live = art.nature(nature::field(nature::field_stage(age as f32 / GRAIN_RIPE as f32)));
+                (live, (age >= GRAIN_RIPE).then_some(&art.wheat), n, z)
+            }
             _ => return None,
         };
-        Some((sprite, sprite.place(self.sp(node), scale)))
+        let p = self.sp(node);
+        match (live, painting) {
+            (Some(baked), _) => Some((&baked.sprite, baked.sprite.place(p, scale))),
+            (None, Some(sprite)) => Some((sprite, sprite.place(p, scale))),
+            (None, None) => None,
+        }
+    }
+
+    /// The baked soil under a live grain field of `age` in the illustrated style, and where it
+    /// goes (flat on the ground, drawn with the yards under roads).
+    fn illustrated_soil(&self, n: NodeId, age: u32, z: f32) -> Option<(&art::Sprite, art::Placement)> {
+        use live3d::nature;
+        let art = self.art.illustrated()?;
+        art.nature(nature::field(nature::field_stage(age as f32 / GRAIN_RIPE as f32)))?;
+        let soil = &art.nature(nature::SOIL)?.sprite;
+        Some((soil, soil.place(self.sp(n), z)))
     }
 
     /// The modelled sprite of a stone pile, a deer or a pack donkey, and where it goes; `None` in

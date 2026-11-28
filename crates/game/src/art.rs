@@ -358,6 +358,9 @@ pub struct IllustratedArt {
     live: Vec<(BuildingKind, crate::live3d::Baked)>,
     /// The pigs and donkeys of the live pens, as `live3d::animals::models` orders them.
     herd: Vec<crate::live3d::Baked>,
+    /// Trees, stone heaps and grain fields, as `live3d::nature::models` orders them; each stands
+    /// in for its painting (or the drawn young field) once baked.
+    nature: Vec<crate::live3d::Baked>,
     /// The models still to bake (see [`IllustratedArt::advance`]): baking all of them takes a
     /// while without a fast GPU, so they bake a few a frame and each replaces its painting
     /// (or fills its pen) as it is done.
@@ -377,17 +380,36 @@ macro_rules! illustrated_png {
     };
 }
 
-/// The live models of the illustrated style not baked yet, in the order they bake, with a rig
-/// each for the buildings and the much smaller animals (the rig's targets fit the largest model
-/// it is given, and reading back building-sized targets for every animal pose is slow).
+/// The live models of the illustrated style not baked yet, in the order they bake, and the rig
+/// that bakes them. Its targets are fitted to each group in turn (see [`Group`]): reading back
+/// building-sized targets for every tree and animal pose would be slow.
 struct Pending {
-    buildings: crate::live3d::Baker,
-    animals: crate::live3d::Baker,
-    /// Popped from the back: the buildings in `live3d::models` order, then the animals (their
-    /// pens appear only with their buildings' models).
-    todo: Vec<(Option<BuildingKind>, crate::live3d::Model)>,
+    baker: crate::live3d::Baker,
+    /// The image size that fits each group's largest model.
+    rooms: [(usize, usize); 3],
+    /// Popped from the back: the buildings in `live3d::models` order, then nature, then the
+    /// animals (their pens appear only with their buildings' models).
+    todo: Vec<(Group, crate::live3d::Model)>,
     /// The model baking now, a step a frame or more (see [`crate::live3d::Baker::step`]).
-    job: Option<(Option<BuildingKind>, crate::live3d::BakeJob)>,
+    job: Option<(Group, crate::live3d::BakeJob)>,
+}
+
+/// What a live model is baked for.
+#[derive(Clone, Copy, PartialEq)]
+enum Group {
+    Building(BuildingKind),
+    Nature,
+    Animal,
+}
+
+impl Group {
+    fn room(self) -> usize {
+        match self {
+            Group::Building(_) => 0,
+            Group::Nature => 1,
+            Group::Animal => 2,
+        }
+    }
 }
 
 impl IllustratedArt {
@@ -398,16 +420,16 @@ impl IllustratedArt {
         let start = get_time();
         loop {
             if pending.job.is_none() {
-                let Some((kind, model)) = pending.todo.pop() else { break };
-                let baker = if kind.is_some() { &pending.buildings } else { &pending.animals };
-                pending.job = Some((kind, baker.start(model)));
+                let Some((group, model)) = pending.todo.pop() else { break };
+                pending.baker.resize(pending.rooms[group.room()]);
+                pending.job = Some((group, pending.baker.start(model)));
             }
-            let (kind, job) = pending.job.as_mut().expect("a job was just started");
-            let baker = if kind.is_some() { &pending.buildings } else { &pending.animals };
-            if let Some(baked) = baker.step(job) {
-                match *kind {
-                    Some(kind) => self.live.push((kind, baked)),
-                    None => self.herd.push(baked),
+            let (group, job) = pending.job.as_mut().expect("a job was just started");
+            if let Some(baked) = pending.baker.step(job) {
+                match *group {
+                    Group::Building(kind) => self.live.push((kind, baked)),
+                    Group::Nature => self.nature.push(baked),
+                    Group::Animal => self.herd.push(baked),
                 }
                 pending.job = None;
             }
@@ -419,6 +441,11 @@ impl IllustratedArt {
             self.pending = None;
         }
         self.pending.is_some()
+    }
+
+    /// Live nature model `i` (by `live3d::nature` index), once it is baked.
+    pub fn nature(&self, i: usize) -> Option<&crate::live3d::Baked> {
+        self.nature.get(i)
     }
 
     /// A pig or `donkey` in a live pen (`young`: a piglet or foal), heading `dir` on screen.
@@ -443,21 +470,31 @@ impl IllustratedArt {
             (kind, s)
         }).collect();
         let only = crate::live3d::ONLY_KINDS.get().filter(|k| !k.is_empty());
-        let buildings_todo: Vec<_> =
-            crate::live3d::models().into_iter().filter(|(k, _)| only.is_none_or(|o| o.contains(k))).map(|(k, m)| (Some(k), m)).collect();
-        // A filtered lineup shows the pen animals only with the pig farm or donkey breeder.
-        let herds = only.is_none_or(|o| o.iter().any(|k| matches!(k, BuildingKind::PigFarm | BuildingKind::DonkeyBreeder)));
-        let animals_todo: Vec<_> = if herds { crate::live3d::animals::models().into_iter().map(|m| (None, m)).collect() } else { Vec::new() };
+        // The buildings lineup bakes no nature and the nature lineup only nature; a filtered
+        // lineup shows the pen animals only with the pig farm or donkey breeder.
+        let lineup = crate::live3d::NATURE_LINEUP.get().copied();
+        let (buildings_baked, nature) = (lineup != Some(true), lineup != Some(false));
+        let herds = buildings_baked && only.is_none_or(|o| o.iter().any(|k| matches!(k, BuildingKind::PigFarm | BuildingKind::DonkeyBreeder)));
+        let todo: Vec<_> = crate::live3d::models()
+            .into_iter()
+            .filter(|(k, _)| buildings_baked && only.is_none_or(|o| o.contains(k)))
+            .map(|(k, m)| (Group::Building(k), m))
+            .chain(crate::live3d::nature::models().into_iter().filter(|_| nature).map(|m| (Group::Nature, m)))
+            .chain(crate::live3d::animals::models().into_iter().filter(|_| herds).map(|m| (Group::Animal, m)))
+            .collect();
+        let room = |g: usize| crate::live3d::Baker::room(todo.iter().filter(|(k, _)| k.room() == g).map(|(_, m)| m));
+        let rooms = [room(0), room(1), room(2)];
         let pending = Pending {
-            buildings: crate::live3d::Baker::new(buildings_todo.iter().map(|(_, m)| m)),
-            animals: crate::live3d::Baker::new(animals_todo.iter().map(|(_, m)| m)),
-            todo: buildings_todo.into_iter().chain(animals_todo).rev().collect(),
+            baker: crate::live3d::Baker::new(todo.iter().filter(|(k, _)| k.room() == 0).map(|(_, m)| m)),
+            rooms,
+            todo: todo.into_iter().rev().collect(),
             job: None,
         };
         Self {
             buildings,
             live: Vec::new(),
             herd: Vec::new(),
+            nature: Vec::new(),
             pending: Some(pending),
             mill: crate::mill3d::Mill::new(),
             oak: Sprite::new(illustrated_png!("oak"), 25.0),
