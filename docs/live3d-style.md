@@ -165,9 +165,12 @@ that failed and a checklist are in [painting-to-model.md](painting-to-model.md).
 - **Model every side.** The map shows only the +x and +y walls, but the first-person walk
   goes all the way round. Every building has windows on its back walls and a back or side door
   where the work would want one (to the yard, the pens, the woodpile), signs and emblems on
-  both faces, and round towers coursed and slit all round. Lay what only the walk sees on its
-  own `Rng` stream, so the front, and the map's baked sprite, stays as it was. Check it with
-  `--walk-lineup DIR` (four views of each building as the walk draws it).
+  both faces, and round towers coursed and slit all round. The front walls keep their shapes,
+  so the map's baked sprite looks the same; its random jitter (stone and tile offsets) may
+  reshuffle when back walls are drawn from the same `Rng`, so compare the map lineups before
+  and after. Where a part can be added late (tower backs, mine seams, wheat ears) give it its
+  own `Rng` and the front stays byte for byte. Check every side with `--walk-lineup DIR` (four
+  views of each building as the walk draws it).
 - **The walk's mill is its own model.** The map keeps the painted tower (`mill3d`), which has
   only its two front faces. The walk draws `live3d::mill`, built from the kit after the
   painting, and turns `mill3d`'s rotor on its bearing at `mill::HUB`. It is not in `models()`,

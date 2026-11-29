@@ -28,18 +28,18 @@ pub fn footing(map: &Map, n: NodeId, half: f32, yaw: f32) -> Vec3 {
 /// The ground round the square `half` out from `center` turned by `yaw`, sampled finely enough to
 /// follow the terrain's creases. A square no wider than a node's ring of faces peaks at its node
 /// or on this rim.
-pub fn rim(map: &Map, center: Vec2, half: f32, yaw: f32) -> Vec<Vec3> {
-    const PER_SIDE: usize = 6;
+/// A fixed array, not a `Vec`: the walk samples it for every building every frame.
+pub fn rim(map: &Map, center: Vec2, half: f32, yaw: f32) -> [Vec3; 4 * RIM_PER_SIDE] {
     let turn = Vec2::from_angle(yaw);
     let corners = [vec2(-1., -1.), vec2(1., -1.), vec2(1., 1.), vec2(-1., 1.)];
-    (0..4 * PER_SIDE)
-        .map(|i| {
-            let (side, t) = (i / PER_SIDE, (i % PER_SIDE) as f32 / PER_SIDE as f32);
-            let p = center + turn.rotate(corners[side].lerp(corners[(side + 1) % 4], t) * half);
-            p.extend(surface(map, p).map_or(0., |(_, z)| z))
-        })
-        .collect()
+    std::array::from_fn(|i| {
+        let (side, t) = (i / RIM_PER_SIDE, (i % RIM_PER_SIDE) as f32 / RIM_PER_SIDE as f32);
+        let p = center + turn.rotate(corners[side].lerp(corners[(side + 1) % 4], t) * half);
+        p.extend(surface(map, p).map_or(0., |(_, z)| z))
+    })
 }
+
+const RIM_PER_SIDE: usize = 6;
 
 fn corners(map: &Map, x: u32, y: u32) -> [NodeId; 4] {
     let a = map.node(x, y);

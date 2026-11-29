@@ -137,9 +137,11 @@ The first-person walk breaks the one-camera rule: a player can stand behind any 
 model built only for the map is a stage flat from behind: blank back walls, a sign with no
 emblem, a tower whose stones stop at the back, a sail rotor on a tower with no roof behind it.
 What held up:
-- **Add, don't move.** Back walls get their own windows and doors, laid on a separate random
-  stream, so the two front walls come out the same and the map's sprite does not change. The
-  map lineups before and after differed by only a few silhouette pixels (PSNR 42–50 dB).
+- **Add, don't move.** Back walls get their own windows and doors; the two front walls keep
+  their shapes, so the map's sprite looks the same. Most back walls share the model's random
+  stream, so the fronts' stone and tile jitter reshuffles; the map lineups before and after
+  differed by only a few silhouette pixels (PSNR 42–50 dB). Parts laid after everything else
+  (tower backs, mine seams, the wheat's hidden ears) get their own stream and change nothing.
 - **A back door goes where the work goes out:** the woodcutter's to its log pile, the
   storehouse's to the yard. Not every building needs one; the pig farm has only windows.
 - **The same window band all round.** `kit::back_wall` sizes and spaces the windows from the
