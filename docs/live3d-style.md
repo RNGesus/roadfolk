@@ -216,11 +216,11 @@ rails and headframe, coloured by deposit), iron smelter (arched furnace mouth wi
 fire, coal shed, tall stack), armory, mint (a big fly press striking before the portico, a
 gold coin sign) and headquarters; the mill has its own model in `mill3d.rs`.
 
-The headquarters has two models. The default (`headquarters.rs`) is a Z-plan tower house: a
+The headquarters has two models. The optional tower house (`headquarters.rs`, `--hq tower` or `?hq=tower`) has a Z-plan with a
 square battlemented keep with round towers on two diagonally opposite corners, so they stand
 at screen-left and screen-right as in the painting, but on a plan a real castle would have;
 the gate is in the keep wall facing the viewer and a half-timbered hall sits inside the
-parapet. The other (`castle.rs`, `?hq=castle` / `--hq castle`) is a tall pale ashlar castle in
+parapet. The default (`castle.rs`) is a tall pale ashlar castle in
 the manner of the early settlement games, made to look as if it grew over time rather than
 being planned. A hall under a steep red gable has battlemented blocks of different heights
 crowded round it, and round towers that each differ in radius, height and spire: engaged in
@@ -230,10 +230,11 @@ between two short turrets. Nothing is mirrored. The tests cover both models.
 `?lineup&kinds=…` bakes only those kinds (`live3d::ONLY_KINDS`), and the pen animals only
 with the pig farm or donkey breeder, so a close-up loads fast. The buildings lineup bakes no
 nature and the nature lineup only nature (`live3d::NATURE_LINEUP`).
-In a settlement the live models bake in `models()` order, a step at a time (`Baker::step`:
-the depth from the sun, three sky directions, one pose or the ground shadow), as many steps as
-fit in about 30 ms a frame, so no frame waits for a whole model. The headquarters comes last,
-so give a screenshot enough time or it still shows the painting.
+In a settlement the headquarters bakes first, as the view opens on it, followed by the
+remaining models in `models()` order, a step at a time (`Baker::step`: the depth from the sun,
+three sky directions, one pose or the ground shadow), as many steps as fit in about 30 ms a
+frame, so no frame waits for a whole model. The lineups keep `models()` order. Give a
+screenshot enough time or the later models still show their paintings.
 
 ## 8. Nature: trees, stone heaps and fields (`live3d/nature.rs`)
 

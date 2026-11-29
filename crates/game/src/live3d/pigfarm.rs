@@ -22,6 +22,12 @@ const PX0: f32 = 0.4;
 const EDGE: f32 = 7.4;
 const SPLIT: f32 = 0.0;
 
+const GATE: (f32, f32) = (3.4, 6.3);
+pub const PENS: [Pen; 2] = [
+    Pen { lo: [PX0 + 0.5, -EDGE + 2.0], hi: [EDGE - 0.6, SPLIT - 0.6], gate: None },
+    Pen { lo: [PX0 + 1.8, SPLIT + 0.6], hi: [EDGE - 0.6, EDGE - 0.6], gate: Some([EDGE + 0.3, (GATE.0 + GATE.1) * 0.5]) },
+];
+
 pub fn model() -> Model {
     let mut g = Geo::default();
     let mut rng = Rng::new(0x9165);
@@ -64,7 +70,7 @@ pub fn model() -> Model {
     }
     let h = 1.7;
     // Wide enough for a grown pig (about 1.9 across) to pass between the posts.
-    let gate = (3.4, 6.3);
+    let gate = GATE;
     kit::fence(&mut g, &mut rng, vec3(PX0, -EDGE, 0.0), vec3(EDGE, -EDGE, 0.0), h);
     kit::fence(&mut g, &mut rng, vec3(EDGE, -EDGE, 0.0), vec3(EDGE, gate.0, 0.0), h);
     kit::fence(&mut g, &mut rng, vec3(EDGE, gate.1, 0.0), vec3(EDGE, EDGE, 0.0), h);
@@ -84,9 +90,5 @@ pub fn model() -> Model {
     }
     kit::bush(&mut g, &mut rng, vec3(-6.4, 6.6, 0.0), 1.3);
 
-    let pens = vec![
-        Pen { lo: [PX0 + 0.5, -EDGE + 2.0], hi: [EDGE - 0.6, SPLIT - 0.6], gate: None },
-        Pen { lo: [PX0 + 1.8, SPLIT + 0.6], hi: [EDGE - 0.6, EDGE - 0.6], gate: Some([EDGE + 0.3, (gate.0 + gate.1) * 0.5]) },
-    ];
-    Model { geo: g, pens, ..Default::default() }
+    Model { geo: g, pens: PENS.to_vec(), ..Default::default() }
 }

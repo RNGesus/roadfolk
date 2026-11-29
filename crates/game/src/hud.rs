@@ -28,7 +28,7 @@ const TOP_WARES: [Ware; 3] = [Ware::Plank, Ware::Stone, Ware::Tools];
 pub(crate) struct Palette {
     pub rect: Rect,
     headers: Vec<(f32, Category)>,
-    tiles: Vec<(Rect, BuildingKind)>,
+    pub(crate) tiles: Vec<(Rect, BuildingKind)>,
     s: f32,
 }
 
@@ -42,6 +42,7 @@ impl Game {
             ("2 Road", Action::Tool(Tool::Road)),
             ("B Build", Action::Palette),
             ("I Stock", Action::Stock),
+            (if self.walk.is_some() { "F Map" } else { "F Walk" }, Action::Walk),
             ("Demo economy", Action::Demo),
             ("-", Action::Slower),
             ("Pause", Action::Pause),
@@ -211,6 +212,7 @@ impl Game {
 
     fn help(&self) -> String {
         match (self.tool, self.road_start) {
+            (Tool::Inspect, _) if self.walk.is_some() => "WASD walk | Shift run | Right-drag or arrows to look | B build | 1 flag | 2 road | F map".into(),
             (Tool::Inspect, _) => {
                 "Hover to inspect | 1 flag, 2 road, B build, I stock | WASD / right-drag scroll | wheel zoom | Space pause | +/- speed | Esc menu".into()
             }
@@ -221,6 +223,7 @@ impl Game {
             }
             (Tool::Build(k), _) => {
                 let where_ = match k.size() {
+                    Size::Mine if self.walk.is_some() => "on a mountain",
                     Size::Mine => "on a mountain; the dots show what lies underneath",
                     Size::Large => "where there is room for a large building",
                     Size::Medium => "where there is room for a medium building",

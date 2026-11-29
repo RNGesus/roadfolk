@@ -1,8 +1,9 @@
-//! The headquarters: a stone tower house on the Z-plan of the old border castles. A square keep
-//! with two round towers on diagonally opposite corners, so from the game's corner-on view one
-//! tower stands at each side and the keep between them, as in the painting it replaces. The
-//! painting stands its towers beside a gate that faces the viewer, which no real plan allows;
-//! here the gate is in the keep's front wall, between the towers' feet.
+//! The tower-house headquarters (`hq=tower`; the spired castle is the default): a stone tower
+//! house on the Z-plan of the old border castles. A square keep with two round towers on
+//! diagonally opposite corners, so from the game's corner-on view one tower stands at each side
+//! and the keep between them, as in the painting it replaces. The painting stands its towers
+//! beside a gate that faces the viewer, which no real plan allows; here the gate is in the
+//! keep's front wall, between the towers' feet.
 //!
 //! The keep is crowned by battlements on corbels. Set back behind them on the wall walk stands a
 //! half-timbered hall under a red gable roof. The towers are corbelled out under red conical roofs,

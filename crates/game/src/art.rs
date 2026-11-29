@@ -172,6 +172,16 @@ impl Sprite {
         self.emitters.iter().map(move |&(k, f)| (k, at.pos + f * at.size))
     }
 
+    /// Upright, camera-facing sprite in model space. The depth-tested walk material
+    /// discards transparent texels so the outline leaves the scenery visible.
+    pub fn billboard(&self, at: Vec3, right: Vec3, scale: f32, tint: Color) {
+        let width = self.world_w * scale;
+        let height = width * self.tex.height() / self.tex.width();
+        let anchor = self.anchor.unwrap_or(vec2(0.5, 0.94));
+        let top_left = at - right * width * anchor.x + Vec3::Z * height * anchor.y;
+        draw_affine_parallelogram(top_left, -Vec3::Z * height, right * width, Some(&self.tex), tint);
+    }
+
     /// The whole sprite fitted into `r` (keeping its aspect ratio, bottom-aligned), for menus.
     pub fn draw_icon(&self, r: Rect, tint: Color) {
         if let Some(top) = &self.overlay {
@@ -435,6 +445,10 @@ macro_rules! illustrated_png {
     };
 }
 
+pub fn walk_carrier() -> Sprite {
+    Sprite::new(illustrated_png!("carrier_idle"), 13.0)
+}
+
 /// The live models of the illustrated style not baked yet, in the order they bake, and the rig
 /// that bakes them. Its targets are fitted to each group in turn (see [`Group`]): reading back
 /// building-sized targets for every tree and animal pose would be slow.
@@ -442,7 +456,7 @@ struct Pending {
     baker: crate::live3d::Baker,
     /// The image size that fits each group's largest model.
     rooms: [(usize, usize); 3],
-    /// Popped from the back: the buildings in `live3d::models` order, then nature, then the
+    /// Popped from the back: the buildings (HQ first in play), then nature, then the
     /// animals (their pens appear only with their buildings' models).
     todo: Vec<(Group, crate::live3d::Model)>,
     /// The model baking now, a step a frame or more (see [`crate::live3d::Baker::step`]).
@@ -530,13 +544,20 @@ impl IllustratedArt {
         let lineup = crate::live3d::NATURE_LINEUP.get().copied();
         let (buildings_baked, nature) = (lineup != Some(true), lineup != Some(false));
         let herds = buildings_baked && only.is_none_or(|o| o.iter().any(|k| matches!(k, BuildingKind::PigFarm | BuildingKind::DonkeyBreeder)));
-        let todo: Vec<_> = crate::live3d::models()
+        let mut todo: Vec<_> = crate::live3d::models()
             .into_iter()
             .filter(|(k, _)| buildings_baked && only.is_none_or(|o| o.contains(k)))
             .map(|(k, m)| (Group::Building(k), m))
             .chain(crate::live3d::nature::models().into_iter().filter(|_| nature).map(|m| (Group::Nature, m)))
             .chain(crate::live3d::animals::models().into_iter().filter(|_| herds).map(|m| (Group::Animal, m)))
             .collect();
+        // The player's initial view opens at HQ. Bake it first there, while
+        // keeping the established model order on the comparison sheets.
+        if lineup.is_none() {
+            if let Some(hq) = todo.iter().position(|(group, _)| *group == Group::Building(BuildingKind::Headquarters)) {
+                todo[..=hq].rotate_right(1);
+            }
+        }
         let room = |g: usize| crate::live3d::Baker::room(todo.iter().filter(|(k, _)| k.room() == g).map(|(_, m)| m));
         let rooms = [room(0), room(1), room(2)];
         let pending = Pending {
@@ -640,10 +661,18 @@ impl Art {
 
     /// Draws the settlers and animals as pixel art (`on`) or as the style's own, in every style.
     pub fn set_pixel_folk(&mut self, on: bool) {
-        if on && self.pixel_folk.is_none() && self.pixel_bake.is_none() {
+        if on { self.prepare_walk_folk(); }
+        self.pixel_on = on;
+    }
+
+    pub fn prepare_walk_folk(&mut self) {
+        if self.pixel_folk.is_none() && self.pixel_bake.is_none() {
             self.pixel_bake = Some(crate::pixfolk::PixelBake::new());
         }
-        self.pixel_on = on;
+    }
+
+    pub fn walk_folk(&self) -> Option<&crate::pixfolk::PixelFolk> {
+        self.pixel_folk.as_ref()
     }
 
     /// Whether the pixel folk are switched on (they may still be rendering).

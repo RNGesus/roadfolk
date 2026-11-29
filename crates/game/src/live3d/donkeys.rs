@@ -22,6 +22,14 @@ const PX0: f32 = -0.6;
 const EDGE: f32 = 7.4;
 const SPLIT: f32 = 0.0;
 
+const GATE: (f32, f32) = (1.8, 4.9);
+pub const PENS: [Pen; 2] = [
+    // Long enough along y for a grown donkey to walk a few steps (`herds::walk_room`): its
+    // muzzle may reach between the rails.
+    Pen { lo: [PX0 + 2.0, -EDGE + 0.4], hi: [EDGE - 0.7, SPLIT - 0.4], gate: None },
+    Pen { lo: [PX0 + 2.0, SPLIT + 0.4], hi: [EDGE - 0.7, EDGE - 0.4], gate: Some([(GATE.0 + GATE.1) * 0.5, EDGE + 0.3]) },
+];
+
 pub fn model() -> Model {
     let mut g = Geo::default();
     let mut rng = Rng::new(0xD0E7);
@@ -78,7 +86,7 @@ pub fn model() -> Model {
     kit::block(&mut g, Mat::Soil, 1.08, vec3(PX0, -EDGE + 0.2, 0.0), vec3(EDGE - 0.2, EDGE - 0.2, 0.06), 0.0);
     let h = 2.0;
     // Wide enough for a grown donkey (about 2.0 across) to pass between the posts.
-    let gate = (1.8, 4.9);
+    let gate = GATE;
     kit::fence(&mut g, &mut rng, vec3(PX0, -EDGE, 0.0), vec3(EDGE, -EDGE, 0.0), h);
     kit::fence(&mut g, &mut rng, vec3(EDGE, -EDGE, 0.0), vec3(EDGE, EDGE, 0.0), h);
     kit::fence(&mut g, &mut rng, vec3(PX0, EDGE, 0.0), vec3(gate.0, EDGE, 0.0), h);
@@ -88,11 +96,5 @@ pub fn model() -> Model {
     kit::trough(&mut g, &mut rng, vec3(PX0 + 1.0, -4.2, 0.0), Vec3::Y, 3.6, 1.2, 0.9, Mat::Water);
     kit::trough(&mut g, &mut rng, vec3(PX0 + 1.0, 3.0, 0.0), Vec3::Y, 3.2, 1.2, 1.0, Mat::Hay);
 
-    let pens = vec![
-        // Long enough along y for a grown donkey to walk a few steps (`herds::walk_room`): its
-        // muzzle may reach between the rails.
-        Pen { lo: [PX0 + 2.0, -EDGE + 0.4], hi: [EDGE - 0.7, SPLIT - 0.4], gate: None },
-        Pen { lo: [PX0 + 2.0, SPLIT + 0.4], hi: [EDGE - 0.7, EDGE - 0.4], gate: Some([(gate.0 + gate.1) * 0.5, EDGE + 0.3]) },
-    ];
-    Model { geo: g, pens, ..Default::default() }
+    Model { geo: g, pens: PENS.to_vec(), ..Default::default() }
 }

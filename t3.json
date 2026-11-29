@@ -5,9 +5,13 @@
       "name": "Play in browser (live)",
       "command": "python3 -I tools/web-dev.py",
       "icon": "play",
-      "previewUrl": "http://localhost:8080/?demo&art=illustrated&seed=7&warmup=12000&zoom=2.8",
+      "previewUrl": "http://localhost:8080/?demo&art=illustrated&settlers=pixel&seed=7&warmup=12000&zoom=2.8",
       "autoOpenPreview": true,
       "stopOnSettle": true
+    },
+    {
+      "name": "Test first-person construction",
+      "command": "./tools/test-walk.sh"
     },
     {
       "name": "Play over VNC",

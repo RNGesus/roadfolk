@@ -1,6 +1,6 @@
-//! The headquarters as a spired castle (`hq=castle`): the bright fairy-tale stronghold of the
-//! early settlement games, built in this game's own way. The walls are pale dressed stone, and
-//! slender round turrets carry tall red cones.
+//! The headquarters as a spired castle (the default; `hq=tower` draws the tower house instead):
+//! the bright fairy-tale stronghold of the early settlement games, built in this game's own way.
+//! The walls are pale dressed stone, and slender round turrets carry tall red cones.
 //!
 //! It is meant to look as if it grew over centuries rather than being drawn on a grid. A tall
 //! hall under a steep red gable stands in the middle. Blocks of different heights crowd round

@@ -13,7 +13,7 @@ cargo run --release -p roadfolk -- --seed 7   # skip the menu: a new game on map
 cargo run --release -p roadfolk -- --continue # skip the menu: load the most recent save
 cargo run --release -p roadfolk -- --ui-scale 2   # override display scale (or ROADFOLK_UI_SCALE=2)
 cargo run --release -p roadfolk -- --headless [--seed 7] [--minutes 60]   # no window: demo economy report
-cargo run --release -p roadfolk -- --demo --art smooth   # art style: voxel (default), smooth, fine or painted (cycle in game with V)
+cargo run --release -p roadfolk -- --demo --art smooth   # override the illustrated default (cycle styles with V)
 cargo run --release -p roadfolk -- --art fine --voxel-sheet sheet.png   # every model in that style on one image, no window
 cargo run --release -p roadfolk -- --style-sheet styles.png   # a few models in every candidate style, one row each
 cargo run --release -p roadfolk -- --demo --art smooth --theme desert   # building theme: default, desert or asian (cycle with T)
@@ -68,9 +68,40 @@ Press Ctrl+C in the launcher terminal to end the game session.
 
 Screenshots for checking the renderer:
 `roadfolk --demo --warmup 12000 --screenshot shot.png [--size 1600x1000] [--palette] [--stock] [--zoom 2]`;
-add `--menu PAGE` (main, new, load, save or options) to capture a menu page.
+add `--menu PAGE` (main, new, load, save or options) to capture a menu page, `--walk` to capture
+the first-person view, and `--screenshot-frame N` to wait N frames (10 by default) so smoke and
+other real-time effects have built up.
 They render on a virtual display through `xvfb-run` (Debian: `apt install xvfb xauth`, Arch: `pacman -S xorg-server-xvfb`), so no window
 appears and nothing grabs the mouse; without Xvfb, or with `--visible`, a normal window opens briefly.
+
+### Walking and building in first person
+
+Press **F** or click **F Walk** to step into the settlement. Use **WASD** to walk, **Shift** to run,
+and the **arrow keys** or a **right-drag** to look. The cursor stays free for the toolbar and the ground.
+Open **B Build**, choose a building and point to a nearby site. Green outlines mark a legal footprint.
+Click to place the site, then point at an existing flag to preview the road and click to connect it.
+Use **1** for a standalone flag, **2** to start a road at a flag, and **F Map** to return to the overhead view.
+
+[Watch the settlement walk and Woodcutter construction demo (32-second MP4)](docs/concepts/first-person-settlement-walk.mp4).
+
+Fresh preferences use illustrated scenery and pixel settlers and animals. The 3D headquarters is the irregular-spired castle. Select the tower house with `--hq tower` or `?hq=tower`. In first person, oaks, firs,
+stone heaps, grain fields and pixel-style animals have geometry you can walk around. Grain grows through five stages, from green shoots in furrowed soil to golden ears. Trees grow, quarrying lowers
+the outcrops, and staffed pig farms and donkey breeders populate their pens.
+
+To start at ground level in a working settlement, run
+`cargo run --release -p roadfolk -- --walk --demo --seed 7 --warmup 12000`.
+The browser accepts `?walk&demo&seed=7&warmup=12000`.
+
+#### Automated walk test
+
+Run `./tools/test-walk.sh` on Linux with Xvfb, xauth and Mesa. It starts a fresh, fixed-seed game,
+moves the camera, checks the view is not mirrored against the map, selects a well through the
+build palette, picks a site in perspective (at and off the screen's centre), connects the new flag
+to headquarters and verifies the simulation completes construction.
+The command returns a failing exit code on an assertion and writes five PNGs under
+`target/walk-test/`: `settlement-placement.png`, `settlement-route.png`, `settlement-construction.png`,
+`settlement-wildlife.png` and `settlement.png`.
+Pass a directory as the first argument to collect the screenshots elsewhere. The run disables game saves.
 
 ## Controls
 | Input | Action |
@@ -80,7 +111,8 @@ appears and nothing grabs the mouse; without Xvfb, or with `--visible`, a normal
 | `I` | Stock panel: wares in store and made so far |
 | Left click | Use tool (after placing a building, you're dropped into road mode from its flag); inspect otherwise |
 | Right click / `Esc` | Cancel / close the menu |
-| Right-drag, `WASD`/arrows, wheel | Scroll / zoom |
+| `F` | Switch between the overhead map and first person |
+| Right-drag, `WASD`/arrows, wheel | Scroll / zoom on the map |
 | `Space`, `+` / `-` | Pause, game speed |
 | `Ctrl` + `+` / `-` / `0` | Display scale up / down / reset |
 | `V` | Next art style: painted, voxel, smooth, fine, illustrated |
@@ -215,7 +247,7 @@ cones, ellipsoids, rods and gable prisms, painted in order, with carves. They gi
 same palette, light and outlines: **smooth** (rays marched to the true surfaces, flat colours with board
 seams, stone courses and roof rows drawn at pixel scale) and **fine** (the shapes turned into voxels a third
 the size). All styles bake to images of the same size, so the game places them alike. `--art` picks the
-style at start (voxel by default), `V` cycles painted → voxel → smooth → fine; a style's sprites are baked
+style at start (illustrated with fresh preferences), `V` cycles painted → voxel → smooth → fine → illustrated; a style's sprites are baked
 on first use, on all cores (well under a second).
 
 Construction sites in the modelled styles show the building going up (`vox/src/build.rs`): every

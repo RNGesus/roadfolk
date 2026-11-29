@@ -547,7 +547,9 @@ varying highp vec2 uv;
 uniform sampler2D Texture;
 uniform vec3 Hub;
 uniform vec2 Turn;
+uniform float Cut;
 void main() {
+    if (local.z > Cut) discard;
     vec4 paint = texture2D(Texture, uv);
     if (paint.a < 0.25) discard;
     float gap = Hub.x - local.x;
@@ -595,6 +597,7 @@ impl Mill {
                 uniforms: vec![
                     UniformDesc::new("Hub", UniformType::Float3),
                     UniformDesc::new("Turn", UniformType::Float2),
+                    UniformDesc::new("Cut", UniformType::Float1),
                 ],
                 pipeline_params: PipelineParams {
                     depth_test: Comparison::LessOrEqual,
@@ -654,18 +657,39 @@ impl Mill {
         unsafe { get_internal_gl().quad_gl.pop_model_matrix() };
     }
 
+    pub fn draw_model(&self, angle: f32) {
+        self.tower_material.set_uniform("Hub", HUB);
+        self.tower_material
+            .set_uniform("Turn", vec2(angle.cos(), angle.sin()));
+        self.tower_material.set_uniform("Cut", 1e4f32);
+        gl_use_material(&self.tower_material);
+        draw_mesh(&self.tower);
+        gl_use_default_material();
+        self.draw_rotor(angle);
+    }
+
+    /// The tower built up to `cut` (model units above the ground), with no sails yet: a mill
+    /// under construction.
+    pub fn draw_rising(&self, cut: f32) {
+        // The sails' shade painted on the tower falls nowhere: they are not up yet.
+        self.tower_material.set_uniform("Hub", vec3(1e4, 0., 0.));
+        self.tower_material.set_uniform("Turn", vec2(1., 0.));
+        self.tower_material.set_uniform("Cut", cut);
+        gl_use_material(&self.tower_material);
+        draw_mesh(&self.tower);
+    }
+
+    /// How tall the tower stands, in model units (the sails reach higher).
+    pub fn height(&self) -> f32 {
+        self.tower.vertices.iter().map(|v| v.position.z).fold(0., f32::max)
+    }
+
     pub fn draw(&self, node: Vec2, zoom: f32, angle: f32) {
         push_camera_state();
         // This camera switch flushes the last mill composite before its target is reused.
         set_camera(&self.camera);
         clear_background(BLANK);
-        self.tower_material.set_uniform("Hub", HUB);
-        self.tower_material
-            .set_uniform("Turn", vec2(angle.cos(), angle.sin()));
-        gl_use_material(&self.tower_material);
-        draw_mesh(&self.tower);
-        gl_use_default_material();
-        self.draw_rotor(angle);
+        self.draw_model(angle);
         pop_camera_state();
         let size = Vec2::splat(FRAME * WORLD_SCALE * zoom);
         let pos = node - size * 0.5 - vec2(0., CENTRE_Z * 0.8660254 * WORLD_SCALE * zoom);
