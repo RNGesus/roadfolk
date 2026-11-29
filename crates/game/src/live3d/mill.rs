@@ -51,8 +51,13 @@ pub fn model() -> Model {
     for (f, holes) in stone.iter().zip(&stone_holes) {
         kit::masonry(&mut g, &mut rng, f, len, (0.0, STONE_TOP), holes, Mat::Limestone);
         kit::quoins(&mut g, &mut rng, f, len, (0.0, STONE_TOP), holes, Mat::Limestone);
-        // A plinth course standing proud at the foot.
-        f.boxed(&mut g, Mat::Limestone, kit::jitter(&mut rng, 0.05), (-0.3, len + 0.3), (0.0, 1.0), (-WALL, 0.3), kit::BEVEL);
+        // A plinth course standing proud at the foot, broken by a door at the ground.
+        let mut from = -0.3;
+        for h in holes.iter().filter(|h| h.z.0 < 1.0) {
+            f.boxed(&mut g, Mat::Limestone, kit::jitter(&mut rng, 0.05), (from, h.u.0), (0.0, 1.0), (-WALL, 0.3), kit::BEVEL);
+            from = h.u.1;
+        }
+        f.boxed(&mut g, Mat::Limestone, kit::jitter(&mut rng, 0.05), (from, len + 0.3), (0.0, 1.0), (-WALL, 0.3), kit::BEVEL);
         for h in holes.iter().filter(|h| h.u.1 - h.u.0 < 2.0) {
             kit::casement(&mut g, f, h.u.0, h.z.0, h.u.1 - h.u.0, h.z.1 - h.z.0);
         }

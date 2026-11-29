@@ -391,11 +391,11 @@ impl Scene {
         // Back to front, so the translucent puffs blend over one another.
         let mut dots: Vec<(f32, Vec3, f32, Color)> = Vec::new();
         for (i, b) in game.world.buildings.iter().enumerate() {
-            let base = base(map, b);
             let Some(emitters) = self.buildings.get(&b.kind).map(|m| &m.emitters) else { continue };
-            if emitters.is_empty() || !b.is_active() || !visible(base) {
+            if emitters.is_empty() || !b.is_active() || !visible(point(map, b.node)) {
                 continue;
             }
+            let base = base(map, b);
             let at = |e: Vec3| base + turn.rotate(e.truncate()).extend(e.z);
             for &(_, e) in emitters.iter().filter(|(k, _)| *k == Emit::Glow) {
                 let a = game.fx.glow(i, e.truncate());
@@ -489,6 +489,7 @@ impl Scene {
             // of it before the first materials come, all of it when done.
             let height = self.building(b.kind).height;
             let cut = height * b.build_fraction();
+            let scaffold = drawn_height(height, b);
             let model = &self.buildings[&b.kind];
             if !b.is_active() {
                 self.material.set_uniform("Cut", cut);
@@ -511,7 +512,7 @@ impl Scene {
                 // Scaffolding a little above the work done, so the walls rise inside it.
                 let wood = Color::from_rgba(150, 100, 57, 255);
                 let r = radius * 0.83;
-                let h = (cut + 1.2).max(2.4);
+                let h = scaffold;
                 for x in [-r, r] {
                     for y in [-r, r] {
                         solid(vec3(x, y, h * 0.5), vec3(0.35, 0.35, h), wood);
@@ -724,10 +725,10 @@ impl Scene {
         let turn = Vec2::from_angle(MODEL_YAW);
         let unit = live3d::animals::HERD_UNIT;
         for (i, b) in world.buildings.iter().enumerate() {
-            let base = base(map, b);
-            if !visible(base) || !matches!(b.kind, BuildingKind::PigFarm | BuildingKind::DonkeyBreeder) {
+            if !matches!(b.kind, BuildingKind::PigFarm | BuildingKind::DonkeyBreeder) || !visible(point(map, b.node)) {
                 continue;
             }
+            let base = base(map, b);
             for a in game.herds.views(i) {
                 let animal = if a.donkey {
                     Animal::Donkey { young: a.young }
@@ -895,6 +896,16 @@ pub(super) fn sunk(map: &Map, p: Vec3, r: f32) -> Vec3 {
         .map(|k| grounded(map, p.truncate() + Vec2::from_angle(k as f32 * std::f32::consts::TAU / 12.) * r, 0.).z)
         .fold(p.z, f32::min);
     p.truncate().extend(low)
+}
+
+/// How tall `b` is drawn when its finished model is `full` tall: under construction, its
+/// scaffolding, a little above the work done. Picking uses the same, so clicks pass over a site.
+pub(super) fn drawn_height(full: f32, b: &sim::Building) -> f32 {
+    if b.is_active() {
+        full
+    } else {
+        (full * b.build_fraction() + 1.2).max(2.4)
+    }
 }
 
 /// Where `b`'s model stands: its node, raised to the highest ground under its footprint.

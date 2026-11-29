@@ -46,7 +46,39 @@ fn corners(map: &Map, x: u32, y: u32) -> [NodeId; 4] {
     [a, a + 1, a + map.w, a + map.w + 1]
 }
 
+/// The node nearest `p` and the height of the land drawn there (sunk to the bed under water).
 pub fn surface(map: &Map, p: Vec2) -> Option<(NodeId, f32)> {
+    let tri = face(map, p)?;
+    // Equilateral faces: the nearest corner has the largest barycentric weight.
+    let nearest = tri.iter().max_by(|a, b| a.1.total_cmp(&b.1))?.0;
+    Some((nearest, tri.iter().map(|&(n, w)| ground(map, n).z * w).sum()))
+}
+
+/// The level of the water over `p`, if it lies under water: walking, picking and drawing
+/// agree where the shore is.
+pub fn water(map: &Map, p: Vec2) -> Option<f32> {
+    let tri = face(map, p)?;
+    let level = level(map, tri.map(|(n, _)| n))?;
+    let land: f32 = tri.iter().map(|&(n, w)| ground(map, n).z * w).sum();
+    (land < level).then_some(level)
+}
+
+fn wet(map: &Map, n: NodeId) -> bool {
+    map.terrain[n as usize] == Terrain::Water
+}
+
+/// A node as the ground is drawn: water nodes sunk to their bed.
+fn ground(map: &Map, n: NodeId) -> Vec3 {
+    point(map, n) - if wet(map, n) { Vec3::Z * BED } else { Vec3::ZERO }
+}
+
+/// The water's level over a face that touches water: at the surface of its lowest water node.
+fn level(map: &Map, t: [NodeId; 3]) -> Option<f32> {
+    t.iter().filter(|&&n| wet(map, n)).map(|&n| point(map, n).z - SURFACE).reduce(f32::min)
+}
+
+/// The face under `p` and each corner's barycentric weight.
+fn face(map: &Map, p: Vec2) -> Option<[(NodeId, f32); 3]> {
     let row = -p.y / ROW;
     let y = row.floor() as i32;
     if !(0..map.h as i32 - 1).contains(&y) {
@@ -61,7 +93,7 @@ pub fn surface(map: &Map, p: Vec2) -> Option<(NodeId, f32)> {
     }
     let u = col.fract();
     let [a, b, c, d] = corners(map, x as u32, y as u32);
-    let tri = if odd && u > v {
+    Some(if odd && u > v {
         [(a, 1. - u), (b, u - v), (d, v)]
     } else if odd {
         [(a, 1. - v), (c, v - u), (d, u)]
@@ -69,10 +101,7 @@ pub fn surface(map: &Map, p: Vec2) -> Option<(NodeId, f32)> {
         [(a, 1. - u - v), (b, u), (c, v)]
     } else {
         [(b, 1. - v), (c, 1. - u), (d, u + v - 1.)]
-    };
-    // Equilateral faces: the nearest corner has the largest barycentric weight.
-    let nearest = tri.iter().max_by(|a, b| a.1.total_cmp(&b.1))?.0;
-    Some((nearest, tri.iter().map(|&(n, w)| point(map, n).z * w).sum()))
+    })
 }
 
 /// How far below its node a water node's bed lies, and the water's surface: under the lowest
@@ -85,7 +114,7 @@ pub fn meshes(map: &Map) -> Vec<Mesh> {
     let mut out = Vec::new();
     let mut land = Meshes::default();
     let mut water = Meshes::default();
-    let wet = |n: NodeId| map.terrain[n as usize] == Terrain::Water;
+    let wet = |n: NodeId| wet(map, n);
     for y in 0..map.h - 1 {
         for x in 0..map.w - 1 {
             let [a, b, c, d] = corners(map, x, y);
@@ -95,7 +124,7 @@ pub fn meshes(map: &Map) -> Vec<Mesh> {
                 [[a, d, c], [a, b, d]]
             };
             for t in tris {
-                let ground = |n: NodeId| point(map, n) - if wet(n) { Vec3::Z * BED } else { Vec3::ZERO };
+                let ground = |n: NodeId| ground(map, n);
                 let [a, b, c] = t.map(ground);
                 // Rows run south, so the winding is clockwise seen from above: take the upward side.
                 let normal = (b - a).cross(c - a).normalize();
@@ -115,8 +144,7 @@ pub fn meshes(map: &Map) -> Vec<Mesh> {
                 }
                 // The water over every face that touches it, level, at the surface of its
                 // lowest water node.
-                if t.iter().any(|&n| wet(n)) {
-                    let level = t.iter().filter(|&&n| wet(n)).map(|&n| point(map, n).z).fold(f32::MAX, f32::min) - SURFACE;
+                if let Some(level) = level(map, t) {
                     for n in t {
                         let ripple = 0.95 + crate::hash01(n.wrapping_mul(31)) * 0.08;
                         water.push(&mut out, point(map, n).truncate().extend(level), crate::shade(Color::from_rgba(77, 148, 161, 255), ripple));

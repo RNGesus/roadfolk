@@ -889,6 +889,8 @@ impl Game {
             Action::Walk => {
                 self.drag = None;
                 self.hover = None;
+                // Particles hold offsets from emitters that each view places differently.
+                self.fx.clear();
                 if let Some(walk) = self.walk.take() {
                     self.view.cam = self.node_pos[walk.node(&self.world.map) as usize];
                     self.walk_scene = Some(walk.leave());

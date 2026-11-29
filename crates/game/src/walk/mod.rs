@@ -132,7 +132,7 @@ impl Walk {
     fn obstruction(world: &World, p: Vec2) -> f32 {
         let map = &world.map;
         let Some((n, _)) = surface(map, p) else { return 1e6 };
-        if !map.is_interior(n) || map.terrain[n as usize] == Terrain::Water {
+        if !map.is_interior(n) || map.terrain[n as usize] == Terrain::Water || ground::water(map, p).is_some() {
             return 1e6;
         }
         let center = point(map, n).truncate();
@@ -198,6 +198,10 @@ impl Walk {
         self.pitch += axis(KeyCode::Up, KeyCode::Down) * dt * 1.4;
         if is_mouse_button_pressed(MouseButton::Right) && !over_ui {
             self.drag = Some((mouse, mouse, false));
+        } else if !is_mouse_button_down(MouseButton::Right) && !is_mouse_button_released(MouseButton::Right) {
+            // Released while the walk wasn't listening (in the menu, say): no looking about
+            // with a free cursor.
+            self.drag = None;
         }
         if let Some((start, prev, moved)) = &mut self.drag {
             *moved |= mouse.distance(*start) > 3.;
@@ -237,10 +241,9 @@ impl Walk {
             .buildings
             .iter()
             .filter_map(|b| {
-                let base = scene::base(map, b);
                 let half = crate::live3d::footprint_half(b.kind.size()) + WALL_REACH;
-                (base.truncate().distance(origin.truncate()) < REACH + 2. * half)
-                    .then(|| (base, half, self.scene.building_height(b.kind), b.node))
+                let near = point(map, b.node).truncate().distance(origin.truncate()) < REACH + 2. * half;
+                near.then(|| (scene::base(map, b), half, scene::drawn_height(self.scene.building_height(b.kind), b), b.node))
             })
             .collect();
         let mut distance = 0.25;
@@ -264,6 +267,8 @@ impl Walk {
                 }
                 _ => false,
             };
+            // The ground, or the water over it.
+            let z = ground::water(map, p.truncate()).map_or(z, |level| level.max(z));
             if p.z <= z || hit {
                 return Some(n);
             }
@@ -283,8 +288,68 @@ impl Walk {
         Self::build_clear(world, kind, n, self.pos)
     }
 
+    /// Whether `kind` can go up on `n` without the walker at `pos` standing in it: neither on
+    /// its footprint's nodes nor inside the walls it will be kept out of once it stands.
     pub(super) fn build_clear(world: &World, kind: sim::BuildingKind, n: NodeId, pos: Vec2) -> bool {
         let Some((here, _)) = surface(&world.map, pos) else { return false };
-        here != n && !world.footprint(kind.size(), n).contains(&here)
+        let half = crate::live3d::footprint_half(kind.size()) + WALL_REACH + BODY;
+        let local = Vec2::from_angle(-scene::MODEL_YAW).rotate(pos - point(&world.map, n).truncate());
+        here != n && !world.footprint(kind.size(), n).contains(&here) && local.x.abs().max(local.y.abs()) >= half
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sim::BuildingKind;
+
+    /// Standing on the next node east, but within the walls a sawmill on this one would have:
+    /// the preview must not offer it, or the walker would end up inside.
+    #[test]
+    fn no_building_goes_up_round_the_walker() {
+        let world = World::new(7);
+        let map = &world.map;
+        let site = (0..map.len() as NodeId).find(|&n| world.can_place(BuildingKind::Sawmill, n)).expect("a site");
+        let at = point(map, site).truncate();
+        let inside = at + vec2(10., 0.);
+        assert_ne!(surface(map, inside).unwrap().0, site, "the walker stands on the neighbour's node");
+        assert!(Walk::obstruction(&{
+            let mut w = World::new(7);
+            w.apply(sim::Command::PlaceBuilding(BuildingKind::Sawmill, site)).unwrap();
+            w
+        }, inside) > 0., "the sawmill's walls reach the walker");
+        assert!(!Walk::build_clear(&world, BuildingKind::Sawmill, site, inside));
+        let away = [vec2(3., 0.), vec2(-3., 0.), vec2(0., 3.), vec2(0., -3.)]
+            .map(|d| at + d * STEP)
+            .into_iter()
+            .find(|&p| surface(map, p).is_some())
+            .unwrap();
+        assert!(Walk::build_clear(&world, BuildingKind::Sawmill, site, away));
+    }
+
+    /// Along a shore the walker stops where the water is drawn, and a pick lands on it.
+    #[test]
+    fn the_shore_is_where_the_water_is_drawn() {
+        let world = World::new(7);
+        let map = &world.map;
+        let wet = |n: NodeId| map.terrain[n as usize] == Terrain::Water;
+        let (land, sea) = (0..map.len() as NodeId)
+            .filter(|&n| !wet(n) && map.is_interior(n))
+            .find_map(|n| map.neighbors(n).find(|&m| wet(m) && map.height[m as usize] == map.height[n as usize]).map(|m| (n, m)))
+            .expect("a level shore");
+        let (a, b) = (point(map, land), point(map, sea));
+        let mut last_dry = 0.;
+        for k in 0..=40 {
+            let t = k as f32 / 40.;
+            let p = a.truncate().lerp(b.truncate(), t);
+            let drowned = ground::water(map, p).is_some();
+            if !drowned {
+                last_dry = t;
+            }
+            assert_eq!(Walk::obstruction(&world, p) >= 1e5, drowned || surface(map, p).unwrap().0 == sea, "at {t}");
+        }
+        // The bank meets the water about a fifth of the way out, well before the midpoint where
+        // the nearest node turns to water.
+        assert!((0.1..0.35).contains(&last_dry), "dry to {last_dry}");
     }
 }
