@@ -31,12 +31,17 @@ pub fn model() -> Model {
     let (door_u, door_z) = (5.2, 0.35);
     let door = Hole { u: (door_u - 0.32, door_u + DOOR_W + 0.32), z: (0.0, door_z + DOOR_H + 0.42) };
     let footing = 1.0;
-    for (f, len, holes) in [(&gable, deep, vec![door]), (&back, long, vec![]), (&rear, deep, vec![])] {
+    // The back two walls, which the map never shows: the walk goes round.
+    let back_holes = kit::back_wall(long, (2.8, 4.6), None);
+    let rear_holes = kit::back_wall(deep, (2.8, 4.6), Some(0.0));
+    for (f, len, holes) in [(&gable, deep, vec![door]), (&back, long, back_holes.clone()), (&rear, deep, rear_holes.clone())] {
         kit::masonry(&mut g, &mut rng, f, len, (0.0, footing), &holes, Mat::Limestone);
         kit::plaster(&mut g, &mut rng, f, len, (footing, EAVE - 0.5), &holes);
         kit::half_timber(&mut g, &mut rng, f, len, (footing, EAVE - 0.5), &holes);
         f.boxed(&mut g, Mat::Oak, kit::jitter(&mut rng, 0.04), (-0.05, len + 0.05), (EAVE - 0.55, EAVE), (-WALL, 0.14), kit::BEVEL);
     }
+    kit::dress(&mut g, &mut rng, &back, &back_holes, true);
+    kit::dress(&mut g, &mut rng, &rear, &rear_holes, true);
     // The bay's back wall: rough boards, mostly hidden by the logs.
     kit::boards(&mut g, &mut rng, &bay, long, (0.0, EAVE - 0.5), &[], Mat::Plank);
     kit::door(&mut g, &mut rng, &gable, door_u, door_z, DOOR_W, DOOR_H);

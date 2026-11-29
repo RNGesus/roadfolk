@@ -643,6 +643,7 @@ pub(crate) fn field_plants(stage: usize) -> Model {
     // Ripe grain stands packed as tight as wheat.png's, over a floor of straw, so no soil shows.
     let (rows, gap) = if stage == FIELD_STAGES - 1 { (RIPE_ROWS, RIPE_GAP) } else { (ROWS, ROW_GAP) };
     let place = |k: usize| (k as f32 - (rows - 1) as f32 * 0.5) * gap;
+    let mut hidden = Vec::new();
     if stage == FIELD_STAGES - 1 {
         let h = FIELD_HALF;
         // A sheaf-high mass of straw inside the outer rows, so no soil or shade shows
@@ -715,9 +716,20 @@ pub(crate) fn field_plants(stage: usize) -> Model {
                         let low = at - out * 0.2 + Vec3::Z * rng.range(0.45, 0.75);
                         ear(&mut g, Mat::Wheat, shade * 0.95, low, out * 0.2 + Vec3::Z, 1.7, 0.38);
                     }
+                    // And the two sides out of view, for the walk.
+                    let away = -vec3((j == 0) as u8 as f32, (k == 0) as u8 as f32, 0.0);
+                    if away != Vec3::ZERO {
+                        hidden.push((at, away, shade));
+                    }
                 }
             }
         }
+    }
+    // Laid after the rest from their own random stream, so the sides in view stay as they were.
+    let mut back = Rng::new(907 + stage as u64);
+    for (at, out, shade) in hidden {
+        let low = at - out * 0.2 + Vec3::Z * back.range(0.45, 0.75);
+        ear(&mut g, Mat::Wheat, shade * 0.95, low, out * 0.2 + Vec3::Z, 1.7, 0.38);
     }
     Model { geo: g, fine: true, ..Default::default() }
 }
@@ -814,7 +826,8 @@ mod tests {
             let reach = if i < stones(0, 0) { 6.4 } else if i < SOIL { HEAP_REACH } else { FIELD_HALF + 0.5 };
             assert!(lo.x > -reach && lo.y > -reach && hi.x < reach && hi.y < reach, "nature model {i} spreads too far: {lo} .. {hi}");
             assert!(hi.z < 16.0, "nature model {i} is too tall: {}", hi.z);
-            assert!(g.vertices.len() < 16_000, "nature model {i} has {} vertices", g.vertices.len());
+            // The ripe field is the heaviest: ears droop over all four edges, for the walk.
+            assert!(g.vertices.len() < 20_000, "nature model {i} has {} vertices", g.vertices.len());
         }
     }
 

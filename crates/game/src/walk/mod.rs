@@ -1,6 +1,8 @@
 //! Ground-level view of the live simulation. The ordinary toolbar and Game::click
 //! handle all edits. Only movement, picking and rendering depend on the camera.
 mod ground;
+#[cfg(not(target_arch = "wasm32"))]
+mod lineup;
 mod models;
 mod scene;
 mod smoke;
@@ -9,6 +11,8 @@ use ground::{point, surface, STEP};
 use macroquad::prelude::*;
 use sim::{Map, NodeId, Object, Terrain, World};
 pub use smoke::smoke;
+#[cfg(not(target_arch = "wasm32"))]
+pub use lineup::lineup;
 
 /// The live pens of a pig farm or donkey breeder in herd units, and its flag in them, as
 /// `herds` wants them (the map view takes both from the baked sprite).
@@ -233,7 +237,7 @@ impl Walk {
             .buildings
             .iter()
             .filter_map(|b| {
-                let base = point(map, b.node);
+                let base = scene::base(map, b);
                 let half = crate::live3d::footprint_half(b.kind.size()) + WALL_REACH;
                 (base.truncate().distance(origin.truncate()) < REACH + 2. * half)
                     .then(|| (base, half, self.scene.building_height(b.kind), b.node))
@@ -256,7 +260,7 @@ impl Walk {
                 Object::Tree { .. } => radial < 2. && p.z < center.z + 10.,
                 Object::Rock { amount } => {
                     let (radius, height) = rock_extent(amount);
-                    radial < radius && p.z < center.z + height
+                    radial < radius && p.z < scene::sunk(map, center, radius).z + height
                 }
                 _ => false,
             };

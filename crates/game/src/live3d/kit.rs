@@ -451,6 +451,9 @@ impl Gable {
             thatch_ridge(g, rng, top, r, len);
             return;
         }
+        // A ridge board under the rolls, so no light shows between them and the tiles' tops when
+        // the roof is seen from below, as in first person.
+        cuboid(g, Mat::DarkWood, 0.8, top - s * 0.6 - r * len, r * len * 2.0, s * 1.2, Vec3::Z * (TILE_T + 0.2), 0.0);
         let caps = (len * 2.0 / TILE_W).ceil() as usize;
         for k in 0..caps {
             let a0 = -len + k as f32 * TILE_W;
@@ -619,6 +622,65 @@ pub fn lean_to(g: &mut Geo, rng: &mut Rng, tile: Mat, top: Vec3, r: Vec3, len: f
     let r = r.normalize();
     cuboid(g, Mat::Oak, 0.9, top - r * len - Vec3::Z * 0.75 - out * 0.1, r * len * 2.0, out * 0.5, Vec3::Z * 0.55, BEVEL);
     top.z - reach * pitch.tan()
+}
+
+/// A hipped roof over a square: four slopes of `tile` at `pitch` rising from eaves `half` out
+/// from `centre` (walls plus overhang) at height `eave` to a point, each course of tiles
+/// narrowing with the slope, over a dark underlay, with rolls down the four hips and a fascia
+/// round the eave. Returns the apex.
+pub fn hip_roof(g: &mut Geo, rng: &mut Rng, tile: Mat, centre: Vec2, half: f32, eave: f32, pitch: f32) -> Vec3 {
+    let rise = half * pitch.tan();
+    let apex = centre.extend(eave + rise);
+    let slope_len = half / pitch.cos();
+    // Underlay: a dark pyramid just under the tiles.
+    lathe_arc(g, Mat::DarkWood, 0.8, centre.extend(eave - 0.1), Vec3::Z, &[(0.0, 0.0), (half * std::f32::consts::SQRT_2, 0.0), (0.0, rise)], 4, PI * 0.25, PI * 2.25);
+    for side in 0..4 {
+        let out = round(side as f32 * FRAC_PI_2);
+        let r = Vec3::Z.cross(out);
+        let down = (out * pitch.cos() - Vec3::Z * pitch.sin()).normalize();
+        let up = {
+            let n = r.cross(down).normalize();
+            if n.z < 0.0 { -n } else { n }
+        };
+        let rows = (slope_len / TILE_STEP).ceil() as usize;
+        for row in 0..rows {
+            let start = (slope_len - (row as f32 + 1.0) * TILE_STEP).max(0.0);
+            let l = (slope_len - row as f32 * TILE_STEP - start).min(TILE_STEP + 0.45);
+            // The course is as wide as the slope where its tiles' fronts lie, so it reaches the
+            // hips; the hip rolls cover the ends.
+            let hw = (start + l) * pitch.cos();
+            let count = ((hw * 2.0) / TILE_W).round().max(1.0) as usize;
+            let tw = hw * 2.0 / count as f32;
+            for k in 0..count {
+                let a0 = -hw + k as f32 * tw;
+                let tilt = 0.3 + rng.range(-0.03, 0.03);
+                let along = (down * tilt.cos() + up * tilt.sin()).normalize();
+                let mut thick = r.cross(along).normalize();
+                if thick.dot(up) < 0.0 {
+                    thick = -thick;
+                }
+                let o = apex + down * start + r * (a0 + 0.04) + up * 0.02;
+                let shade = jitter(rng, 0.12) * if row == rows - 1 { 0.92 } else { 1.0 };
+                let first = g.vertices.len();
+                pantile(g, tile, shade, o, r, along, thick, (tw - 0.12, l), TILE_T, TILE_ARCH);
+                tuck(g, first, o, along, l);
+            }
+        }
+        // Fascia under the eave.
+        let eave_mid = apex + down * slope_len;
+        cuboid(g, Mat::Oak, 0.85, eave_mid - r * half - Vec3::Z * 0.5, r * half * 2.0, out * 0.14, Vec3::Z * 0.5, 0.03);
+        // A roll of ridge tiles down the hip to the next side's corner.
+        let corner = eave_mid + r * half;
+        let hip = corner - apex;
+        let n = (hip.length() / TILE_W).ceil() as usize;
+        let cap = if tile == Mat::Tile { Mat::TileRidge } else { tile };
+        for k in 0..n {
+            let base = apex + hip * (k as f32 / n as f32) + Vec3::Z * (TILE_T + 0.1);
+            let seg = hip.length() / n as f32;
+            lathe_arc(g, cap, jitter(rng, 0.06), base, hip.normalize(), &[(0.0, 0.0), (0.7, 0.02), (0.62, seg - 0.1), (0.58, seg + 0.08), (0.0, seg + 0.08)], 10, 0.0, TAU);
+        }
+    }
+    apex
 }
 
 /// One chunky roof tile from `o`: a thick slab `size.0` across (unit `across`), `size.1` down
@@ -885,6 +947,47 @@ pub fn steps(g: &mut Geo, rng: &mut Rng, f: &Frame, u0: f32, u1: f32, n: usize, 
             let out = rng.range(-0.05, 0.05);
             f.boxed(g, Mat::Limestone, 1.06 * jitter(rng, 0.07), (u + 0.04, u + l - 0.04), (z0 + 0.02, z1 + lift), (-0.1, depth + out), BEVEL * 2.4);
             u += l;
+        }
+    }
+}
+
+/// Openings for a wall the map never shows: the walk goes round every building, and a blank
+/// back reads as a stage flat. Windows in the band `z` (use the front windows' band, so the
+/// house reads the same all round), as many as fit along `len` with their shutters and a pier
+/// between, and with `door` (its threshold) a door in the middle in place of the windows nearest
+/// it. Lay the walls with these holes, then [`dress`] them.
+pub fn back_wall(len: f32, z: (f32, f32), door: Option<f32>) -> Vec<Hole> {
+    let w = ((z.1 - z.0) * 0.8).clamp(1.5, 2.2);
+    // A window, its two shutters swung open, and a pier.
+    let pitch = w * 2.0 + 1.6;
+    let n = ((len - 1.0) / pitch).floor().clamp(0.0, 3.0) as usize;
+    let mid = len * 0.5;
+    let mut holes: Vec<Hole> = (0..n)
+        .map(|i| len * (i as f32 + 0.5) / n as f32)
+        .filter(|c| door.is_none() || (c - mid).abs() >= DOOR_W * 0.5 + w + 1.0)
+        .map(|c| Hole { u: (c - w * 0.5, c + w * 0.5), z })
+        .collect();
+    if let Some(floor) = door {
+        holes.push(Hole { u: (mid - DOOR_W * 0.5, mid + DOOR_W * 0.5), z: (floor, floor + DOOR_H) });
+    }
+    holes
+}
+
+/// Fills the holes of [`back_wall`] on `f`: doors (holes as tall as one) over a sill stone,
+/// windows with their shutters, or bare casements without (`shutters`). Back doors open low,
+/// to a store room: walls stand too near the footprint's edge for a flight of steps.
+pub fn dress(g: &mut Geo, rng: &mut Rng, f: &Frame, holes: &[Hole], shutters: bool) {
+    for h in holes {
+        let (w, tall) = (h.u.1 - h.u.0, h.z.1 - h.z.0);
+        if tall >= DOOR_H - 0.01 {
+            door(g, rng, f, h.u.0, h.z.0, w, tall);
+            if h.z.0 > 0.05 {
+                f.boxed(g, Mat::Limestone, jitter(rng, 0.05), (h.u.0 - 0.3, h.u.1 + 0.3), (0.0, h.z.0), (-0.5, 0.28), BEVEL);
+            }
+        } else if shutters {
+            window(g, rng, f, h.u.0, h.z.0, w, tall);
+        } else {
+            casement(g, f, h.u.0, h.z.0, w, tall);
         }
     }
 }
@@ -1658,8 +1761,9 @@ pub fn trough(g: &mut Geo, rng: &mut Rng, at: Vec3, dir: Vec3, len: f32, w: f32,
 
 /// A shop sign hanging from an iron bracket at `at` on a wall, reaching `out` (horizontal): a
 /// plank board `w` wide and `h` high on two short chains, its face square to the wall so the
-/// camera sees it. Returns the middle of the board's face turned to the camera, and that face's
-/// normal (to put the trade's emblem on).
+/// camera sees it, framed on both faces. Returns the middle of the board's face turned to the
+/// camera, and that face's normal (to put the trade's emblem on); the other face is
+/// [`sign_back`] of it, for the walk, which sees both.
 pub fn sign(g: &mut Geo, rng: &mut Rng, at: Vec3, out: Vec3, w: f32, h: f32) -> (Vec3, Vec3) {
     let o = vec3(out.x, out.y, 0.0).normalize();
     let reach = w + 0.9;
@@ -1677,10 +1781,17 @@ pub fn sign(g: &mut Geo, rng: &mut Rng, at: Vec3, out: Vec3, w: f32, h: f32) -> 
     cuboid(g, Mat::Plank, jitter(rng, 0.05), top - Vec3::Z * h - n * 0.12 + o * 0.55, o * w, n * 0.24, Vec3::Z * h, 0.08);
     // A darker frame round the face.
     let f = 0.18;
-    for (u, z, du, dz) in [(0.0, 0.0, w, f), (0.0, h - f, w, f), (0.0, 0.0, f, h), (w - f, 0.0, f, h)] {
-        cuboid(g, Mat::DarkWood, 1.0, top - Vec3::Z * h + o * (0.55 + u) + Vec3::Z * z + n * 0.1, o * du, n * 0.06, Vec3::Z * dz, 0.0);
+    for side in [0.1, -0.16] {
+        for (u, z, du, dz) in [(0.0, 0.0, w, f), (0.0, h - f, w, f), (0.0, 0.0, f, h), (w - f, 0.0, f, h)] {
+            cuboid(g, Mat::DarkWood, 1.0, top - Vec3::Z * h + o * (0.55 + u) + Vec3::Z * z + n * side, o * du, n * 0.06, Vec3::Z * dz, 0.0);
+        }
     }
     (top + o * (0.55 + w * 0.5) - Vec3::Z * (h * 0.5) + n * 0.16, n)
+}
+
+/// The middle and normal of the back face of a [`sign`] whose front face is `(face, n)`.
+pub fn sign_back((face, n): (Vec3, Vec3)) -> (Vec3, Vec3) {
+    (face - n * 0.32, -n)
 }
 
 /// A spoked wheel of radius `r` round `c` turning about `axis`: a thick rim, an iron tyre, a
@@ -1730,35 +1841,57 @@ pub fn round_wall(g: &mut Geo, rng: &mut Rng, c: Vec3, r: f32, z: (f32, f32), sl
     g.one_part(|g| lathe(g, Mat::Mortar, 1.0, c + Vec3::Z * z.0, Vec3::Z, &[(r - CORE_IN, 0.0), (r - CORE_IN, z.1 - z.0)], 28));
     let courses = ((z.1 - z.0) / COURSE).round().max(1.0) as usize;
     let ch = (z.1 - z.0) / courses as f32;
-    // The camera looks along -(1, 1): the half from -3/4 pi .. 5/4 pi round (1, 1) shows.
+    // The camera looks along -(1, 1): the half from -3/4 pi .. 5/4 pi round (1, 1) shows. That
+    // arc is laid first, as the bake has always had it; the back is laid after with its own
+    // random stream, so walking round the tower finds stone there too without the front
+    // changing.
     let face = FRAC_PI_2 * 0.5;
+    let mut back = Rng::new((c.x * 97.0 + c.y * 13.0 + z.0 * 7.0).to_bits() as u64 ^ 0x70E7);
     for k in 0..courses {
         let (c0, c1) = (z.0 + k as f32 * ch + 0.04, z.0 + (k + 1) as f32 * ch - 0.04);
-        let mut a = face - PI * 0.62 + if k % 2 == 0 { 0.0 } else { rng.range(0.18, 0.3) };
+        let start = face - PI * 0.62 + if k % 2 == 0 { 0.0 } else { rng.range(0.18, 0.3) };
         let end = face + PI * 0.62;
+        let mut a = start;
+        let mut reached = start;
         while a < end {
             let len = rng.range(1.1, 1.6);
             let da = len / r;
             let (a0, a1) = (a, (a + da).min(end + 0.2));
             a += da;
-            let mid = (a0 + a1) * 0.5;
-            let half = (a1 - a0) * 0.5 * r + 0.06;
-            let hit = slots.iter().any(|s| {
-                let d = (mid - s.a + PI).rem_euclid(TAU) - PI;
-                d.abs() * r < s.w * 0.5 + half - 0.1 && s.z.0 < c1 && s.z.1 > c0
-            });
-            if hit {
-                continue;
-            }
-            // A flat block on the chord, pushed out so its middle stands a little proud.
-            let (p0, p1) = (round(a0) * r, round(a1) * r);
-            let n = round(mid);
-            let sag = r - (p0 + p1).length() * 0.5;
-            let proud = rng.range(0.02, 0.09);
-            let o = c + p0 + n * (sag - 0.12) + Vec3::Z * c0;
-            cuboid(g, mat, jitter(rng, 0.06), o + (p1 - p0).normalize() * 0.04, (p1 - p0) * (1.0 - 0.08 / (p1 - p0).length()), Vec3::Z * (c1 - c0), n * (0.12 + proud), BEVEL);
+            reached = a1;
+            round_block(g, rng, c, r, (a0, a1), (c0, c1), slots, mat);
+        }
+        // Round the back to where the front began.
+        let stop = start + TAU;
+        let mut a = reached;
+        while a < stop - 0.02 {
+            let da = back.range(1.1, 1.6) / r;
+            let (a0, a1) = (a, (a + da).min(stop));
+            a += da;
+            round_block(g, &mut back, c, r, (a0, a1), (c0, c1), slots, mat);
         }
     }
+}
+
+/// One block of a [`round_wall`] course from angle `a.0` to `a.1`, unless a slot is there.
+#[allow(clippy::too_many_arguments)]
+fn round_block(g: &mut Geo, rng: &mut Rng, c: Vec3, r: f32, (a0, a1): (f32, f32), (c0, c1): (f32, f32), slots: &[Slot], mat: Mat) {
+    let mid = (a0 + a1) * 0.5;
+    let half = (a1 - a0) * 0.5 * r + 0.06;
+    let hit = slots.iter().any(|s| {
+        let d = (mid - s.a + PI).rem_euclid(TAU) - PI;
+        d.abs() * r < s.w * 0.5 + half - 0.1 && s.z.0 < c1 && s.z.1 > c0
+    });
+    if hit {
+        return;
+    }
+    // A flat block on the chord, pushed out so its middle stands a little proud.
+    let (p0, p1) = (round(a0) * r, round(a1) * r);
+    let n = round(mid);
+    let sag = r - (p0 + p1).length() * 0.5;
+    let proud = rng.range(0.02, 0.09);
+    let o = c + p0 + n * (sag - 0.12) + Vec3::Z * c0;
+    cuboid(g, mat, jitter(rng, 0.06), o + (p1 - p0).normalize() * 0.04, (p1 - p0) * (1.0 - 0.08 / (p1 - p0).length()), Vec3::Z * (c1 - c0), n * (0.12 + proud), BEVEL);
 }
 
 /// How far a [`round_wall`]'s mortar core stands inside its radius (on the flats between its

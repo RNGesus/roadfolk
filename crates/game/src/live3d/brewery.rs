@@ -34,12 +34,17 @@ pub fn model() -> Model {
     let (door_u, door_z) = (4.8, 1.2);
     let door = kit::arched_hole(door_u, door_z, DOOR_W, DOOR_H);
     let gwin = Hole { u: (2.0, 3.6), z: (4.2, 5.6) };
-    for (f, len, holes) in [(&long, wide, vec![window, door]), (&gable, deep, vec![gwin]), (&back, wide, vec![]), (&rear, deep, vec![])] {
+    // The back two walls, which the map never shows: the walk goes round.
+    let back_holes = kit::back_wall(wide, (3.0, 5.2), None);
+    let rear_holes = kit::back_wall(deep, (3.0, 5.2), Some(0.3));
+    for (f, len, holes) in [(&long, wide, vec![window, door]), (&gable, deep, vec![gwin]), (&back, wide, back_holes.clone()), (&rear, deep, rear_holes.clone())] {
         kit::masonry(&mut g, &mut rng, f, len, (0.0, PLINTH * 0.6), &holes, Mat::Limestone);
         kit::plaster(&mut g, &mut rng, f, len, (PLINTH * 0.6, EAVE - 0.5), &holes);
         kit::quoins(&mut g, &mut rng, f, len, (PLINTH * 0.6, EAVE - 0.55), &holes, Mat::Limestone);
         f.boxed(&mut g, Mat::Oak, kit::jitter(&mut rng, 0.04), (-0.05, len + 0.05), (EAVE - 0.55, EAVE), (-WALL, 0.14), kit::BEVEL);
     }
+    kit::dress(&mut g, &mut rng, &back, &back_holes, true);
+    kit::dress(&mut g, &mut rng, &rear, &rear_holes, true);
     kit::window(&mut g, &mut rng, &long, window.u.0, window.z.0, window.u.1 - window.u.0, window.z.1 - window.z.0);
     kit::casement(&mut g, &gable, gwin.u.0, gwin.z.0, gwin.u.1 - gwin.u.0, gwin.z.1 - gwin.z.0);
     // The door stands open on the cellar: casks racked on their sides inside.
@@ -77,8 +82,10 @@ pub fn model() -> Model {
     kit::barrel(&mut g, &mut rng, vec3(HEARTH.x + 2.4, HEARTH.y + 2.2, 0.0), 1.0, 2.2, Mat::Plank);
     kit::barrel(&mut g, &mut rng, vec3(-4.4, Y1 + 1.4, 0.0), 1.0, 2.2, Mat::Plank);
     // A tankard on the sign, and hops climbing the corner.
-    let (face, n) = kit::sign(&mut g, &mut rng, vec3(X1 + 0.1, Y0 + 0.4, 7.0), Vec3::X, 2.2, 1.9);
-    tankard(&mut g, face + n * 0.05, n, 0.55);
+    let sign = kit::sign(&mut g, &mut rng, vec3(X1 + 0.1, Y0 + 0.4, 7.0), Vec3::X, 2.2, 1.9);
+    for (face, n) in [sign, kit::sign_back(sign)] {
+        tankard(&mut g, face + n * 0.05, n, 0.55);
+    }
     hops(&mut g, &mut rng, vec3(X1 + 0.3, Y0 + 1.1, 0.0), 6.6);
     kit::bush(&mut g, &mut rng, vec3(X0 + 0.6, Y1 + 1.2, 0.0), 1.5);
 

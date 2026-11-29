@@ -131,6 +131,28 @@ user has seen both.
 6. Show the user before and after crops beside the painting. Say what was looked at and what is
    a known compromise, rather than "verified" or "nothing broken".
 
+## The walk sees every side
+
+The first-person walk breaks the one-camera rule: a player can stand behind any building. A
+model built only for the map is a stage flat from behind: blank back walls, a sign with no
+emblem, a tower whose stones stop at the back, a sail rotor on a tower with no roof behind it.
+What held up:
+- **Add, don't move.** Back walls get their own windows and doors, laid on a separate random
+  stream, so the two front walls come out the same and the map's sprite does not change. The
+  map lineups before and after differed by only a few silhouette pixels (PSNR 42–50 dB).
+- **A back door goes where the work goes out:** the woodcutter's to its log pile, the
+  storehouse's to the yard. Not every building needs one; the pig farm has only windows.
+- **The same window band all round.** `kit::back_wall` sizes and spaces the windows from the
+  band the front uses, so the back matches the front's rhythm.
+- **A walk-only model where the painting can't be extended.** The map's mill is a painted
+  tower with only two front faces. The walk draws its own mill from the kit, after the same
+  painting, and keeps the map's rotor.
+- **Slopes get a footing, not stilts.** A building stands on the highest ground under its
+  footprint, and the walk lays dry-stone courses from there down to the terrain. A plain flat
+  skirt read as a concrete slab.
+
+Check every side with `--walk-lineup DIR [--kinds …]`: one PNG per kind, four views round it.
+
 ## Detecting glitches
 
 A glitch is broken geometry, such as two parts that overlap or a shape that pokes through
@@ -184,3 +206,4 @@ Look at it next to the normal lineup at zoom 6. A clean parts view doesn't mean 
 | Headquarters | Towers placed oddly, "too far from reality" | A spired ashlar castle by default, with a Z-plan tower house (towers on opposite corners, gate in the keep) available via `hq=tower`. The castle was first a tidy square with four equal turrets; it read better made irregular and tall (its own height limit, 3.2 × the half footprint) |
 | Mint | The press was tiny and hidden in the portico | A big bronze fly press out in front of the portico with a swinging ball arm (animated), the coin sign beside it, not behind it |
 | Farm | Green roof; didn't read as a farm | Thatch (a roof colour no other building has), a board barn with open wagon doors, a cart of sheaves, stooks, a bale stack; a smooth haystack read as an egg, then striped courses as a beehive, so bales replaced it |
+| All buildings (walk) | "Buildings need to be modelled from all sides"; the mill looked unfinished in first person | Back windows and doors on every building, emblems on both sides of signs, towers coursed all round; a walk-only kit mill with a hipped roof and a bearing for the map's rotor; stone footings on slopes |

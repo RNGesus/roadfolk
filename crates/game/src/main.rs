@@ -184,6 +184,9 @@ struct Args {
     menu: Option<String>,
     walk: bool,
     walk_test: bool,
+    /// `--walk-lineup DIR`: each live building as the walk draws it, from four sides, one PNG
+    /// per kind (`--kinds` picks some), then exit.
+    walk_lineup: Option<String>,
     warmup: u64,
     screenshot: Option<String>,
     /// `--screenshot-frame N`: take the screenshot on frame N (10 by default); later frames
@@ -235,6 +238,7 @@ fn parse_args() -> Args {
         menu: None,
         walk: false,
         walk_test: false,
+        walk_lineup: None,
         warmup: 0,
         screenshot: None,
         screenshot_frame: 10,
@@ -264,6 +268,9 @@ fn parse_args() -> Args {
         match a.as_str() {
             "--seed" => args.seed = it.next().filter(|v| !v.trim().is_empty()),
             "--walk" => args.walk = true,
+            // Native only, as the lineup it draws is written to files.
+            #[cfg(not(target_arch = "wasm32"))]
+            "--walk-lineup" => { args.walk_lineup = it.next(); args.walk = true; },
             // A native check: in the browser it would stop the game after ten frames.
             #[cfg(not(target_arch = "wasm32"))]
             "--walk-test" => { args.walk_test = true; args.walk = true; },
@@ -416,7 +423,7 @@ fn main() {
         voxart::write_style_sheet(path);
         return;
     }
-    if (args.screenshot.is_some() || args.walk_test) && !args.visible {
+    if (args.screenshot.is_some() || args.walk_test || args.walk_lineup.is_some()) && !args.visible {
         if let Some(code) = rerun_offscreen(args.size) {
             std::process::exit(code);
         }
@@ -442,7 +449,7 @@ fn detect_scale(cli: Option<f32>, saved: Option<f32>) -> f32 {
 
 async fn play(args: Args) {
     // Screenshots are reproducible: they ignore the player's options and never save.
-    let screenshot = args.screenshot.is_some() || args.walk_test;
+    let screenshot = args.screenshot.is_some() || args.walk_test || args.walk_lineup.is_some();
     let options = if screenshot { saves::Options::default() } else { saves::Options::load() };
     let start = if args.resume {
         menu::Start::Continue
@@ -500,6 +507,11 @@ async fn play(args: Args) {
         }
         frame += 1;
         if args.walk_test && frame == 3 { walk::smoke(&mut app.game, args.screenshot.as_deref()); }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(dir) = args.walk_lineup.as_deref().filter(|_| frame == 3) {
+            walk::lineup(&app.game, &args.kinds, dir);
+            break;
+        }
         if args.walk_test && frame == 10 && args.screenshot.is_none() { break; }
         if let Some(path) = &args.screenshot {
             if frame == args.screenshot_frame {

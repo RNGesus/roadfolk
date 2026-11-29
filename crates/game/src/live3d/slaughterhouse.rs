@@ -30,13 +30,18 @@ pub fn model() -> Model {
 
     let (arch_u, arch_z, arch_w, arch_h) = (2.2, 0.8, 4.2, 4.6);
     let arch = kit::arched_hole(arch_u, arch_z, arch_w, arch_h);
-    for (f, len, holes) in [(&front, wide, vec![arch]), (&side, deep, vec![]), (&back, wide, vec![]), (&rear, deep, vec![])] {
+    // The back two walls, which the map never shows: the walk goes round.
+    let back_holes = kit::back_wall(wide, (4.2, 6.0), None);
+    let rear_holes = kit::back_wall(deep, (4.2, 6.0), Some(0.3));
+    for (f, len, holes) in [(&front, wide, vec![arch]), (&side, deep, vec![]), (&back, wide, back_holes.clone()), (&rear, deep, rear_holes.clone())] {
         kit::masonry(&mut g, &mut rng, f, len, (0.0, STONE), &holes, Mat::Limestone);
         kit::quoins(&mut g, &mut rng, f, len, (0.0, STONE), &holes, Mat::Limestone);
         kit::plaster(&mut g, &mut rng, f, len, (STONE, EAVE - 0.5), &holes);
         kit::half_timber(&mut g, &mut rng, f, len, (STONE, EAVE - 0.5), &holes);
         f.boxed(&mut g, Mat::Oak, kit::jitter(&mut rng, 0.04), (-0.05, len + 0.05), (EAVE - 0.55, EAVE), (-WALL, 0.14), kit::BEVEL);
     }
+    kit::dress(&mut g, &mut rng, &back, &back_holes, true);
+    kit::dress(&mut g, &mut rng, &rear, &rear_holes, true);
     kit::arched_opening(&mut g, &mut rng, &front, arch_u, arch_z, arch_w, arch_h, 2.6, Mat::Limestone);
     kit::steps(&mut g, &mut rng, &front, arch_u - 0.6, arch_u + arch_w + 0.6, 2, arch_z * 0.5, 0.75);
     // Hams hanging from a rail across the opening.
@@ -67,10 +72,12 @@ pub fn model() -> Model {
     let (fire, puff) = smokehouse(&mut g, &mut rng, vec3(0.4, Y1 + 3.3, 0.0));
 
     // The butcher's sign on the gable corner, a cleaver painted on it.
-    let (face, n) = kit::sign(&mut g, &mut rng, vec3(X1 + 0.1, Y1 - 0.6, 6.3), Vec3::X, 2.6, 1.7);
-    let along = Vec3::Z.cross(n).normalize();
-    kit::cuboid(&mut g, Mat::Steel, 1.0, face - along * 0.9 - Vec3::Z * 0.1, along * 1.3, Vec3::Z * 0.75, n * 0.06, 0.04);
-    kit::cuboid(&mut g, Mat::DarkWood, 1.0, face + along * 0.4 + Vec3::Z * 0.1, along * 0.8, Vec3::Z * 0.26, n * 0.06, 0.03);
+    let sign = kit::sign(&mut g, &mut rng, vec3(X1 + 0.1, Y1 - 0.6, 6.3), Vec3::X, 2.6, 1.7);
+    for (face, n) in [sign, kit::sign_back(sign)] {
+        let along = Vec3::Z.cross(n).normalize();
+        kit::cuboid(&mut g, Mat::Steel, 1.0, face - along * 0.9 - Vec3::Z * 0.1, along * 1.3, Vec3::Z * 0.75, n * 0.06, 0.04);
+        kit::cuboid(&mut g, Mat::DarkWood, 1.0, face + along * 0.4 + Vec3::Z * 0.1, along * 0.8, Vec3::Z * 0.26, n * 0.06, 0.03);
+    }
 
     // The block with a cleaver and a cut of meat, a barrel of brine beside it.
     let block = vec3(X1 + 2.4, Y0 + 1.8, 0.0);

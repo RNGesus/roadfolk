@@ -36,7 +36,10 @@ pub fn model() -> Model {
     let (door_u, door_z) = (5.3, 1.65);
     let door = kit::arched_hole(door_u, door_z, DOOR_W, DOOR_H);
 
-    for (f, len, holes) in [(&front, wide, vec![window, door]), (&side, deep, vec![]), (&back, wide, vec![]), (&rear, deep, vec![])] {
+    // The back two walls, which the map never shows: the walk goes round.
+    let back_holes = kit::back_wall(wide, (3.0, 5.5), None);
+    let rear_holes = kit::back_wall(deep, (3.0, 5.5), Some(0.3));
+    for (f, len, holes) in [(&front, wide, vec![window, door]), (&side, deep, vec![]), (&back, wide, back_holes.clone()), (&rear, deep, rear_holes.clone())] {
         // A stone plinth, cream plaster above, dressed stone up the corners.
         kit::masonry(&mut g, &mut rng, f, len, (0.0, PLINTH * 0.7), &holes, Mat::Limestone);
         kit::plaster(&mut g, &mut rng, f, len, (PLINTH * 0.7, EAVE - 0.5), &holes);
@@ -44,6 +47,8 @@ pub fn model() -> Model {
         // Oak wall plate under the eaves.
         f.boxed(&mut g, Mat::Oak, kit::jitter(&mut rng, 0.04), (-0.05, len + 0.05), (EAVE - 0.55, EAVE), (-WALL, 0.14), kit::BEVEL);
     }
+    kit::dress(&mut g, &mut rng, &back, &back_holes, true);
+    kit::dress(&mut g, &mut rng, &rear, &rear_holes, true);
     kit::window(&mut g, &mut rng, &front, window.u.0, window.z.0, window.u.1 - window.u.0, window.z.1 - window.z.0);
     kit::arched_door(&mut g, &mut rng, &front, door_u, door_z, DOOR_W, DOOR_H);
     kit::steps(&mut g, &mut rng, &front, door_u - 0.6, door_u + DOOR_W + 0.6, 3, door_z / 3.0, 0.72);

@@ -37,6 +37,7 @@ pub mod armory;
 pub mod mint;
 pub mod headquarters;
 pub mod castle;
+pub mod mill;
 pub mod animals;
 pub mod nature;
 pub mod kit;
@@ -1066,6 +1067,8 @@ mod tests {
     fn all_models() -> Vec<(sim::BuildingKind, Model)> {
         let mut all = models();
         all.push((sim::BuildingKind::Headquarters, headquarters::model()));
+        // Only the walk draws this one; the map paints its mill (`mill3d`).
+        all.push((sim::BuildingKind::Mill, mill::model()));
         all
     }
 
@@ -1085,7 +1088,12 @@ mod tests {
             }
             // The headquarters may tower over the settlement, as the castles of the early
             // settlement games do; everything else stays low.
-            let tall = if kind == sim::BuildingKind::Headquarters { 3.2 } else { 2.1 };
+            // So may the mill, whose sails must clear the roofs round it.
+            let tall = match kind {
+                sim::BuildingKind::Headquarters => 3.2,
+                sim::BuildingKind::Mill => 3.7,
+                _ => 2.1,
+            };
             if hi.z >= half * tall {
                 faults.push(format!("{kind:?} is too tall: {} > {}", hi.z, half * tall));
             }

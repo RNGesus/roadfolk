@@ -103,6 +103,10 @@ The command returns a failing exit code on an assertion and writes five PNGs und
 `settlement-wildlife.png` and `settlement.png`.
 Pass a directory as the first argument to collect the screenshots elsewhere. The run disables game saves.
 
+To check every side of the buildings as the walk draws them, run
+`cargo run -p roadfolk -- --walk-lineup target/walk-lineup [--kinds Mill,Bakery]`. It writes one
+PNG per building with four views round it (native only).
+
 ## Controls
 | Input | Action |
 |---|---|

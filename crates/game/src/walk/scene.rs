@@ -1,4 +1,4 @@
-use super::ground::{meshes, point, surface, STEP};
+use super::ground::{footing, meshes, point, surface, STEP};
 use super::models::{Animal, Kind, Models};
 use crate::{art, hash01, live3d, mill3d, pixfolk, worker_shirt, Game, Tool};
 use macroquad::miniquad::{Comparison, PipelineParams};
@@ -32,54 +32,124 @@ attribute vec4 color0;
 attribute vec4 normal;
 uniform mat4 Projection;
 uniform mat4 Model;
-uniform vec3 Sun;
-varying vec2 uv;
-varying lowp vec3 tint;
+varying highp vec2 uv;
+varying lowp vec3 albedo;
 varying highp vec3 world;
+varying highp vec3 pos;
+varying highp vec4 nrm;
 varying highp float distanceToEye;
-varying highp float grain;
-varying highp float height;
 void main() {
     uv = texcoord;
     vec4 p = Model * vec4(position,1.0);
     world = p.xyz;
-    height = position.z;
+    pos = position;
     gl_Position = Projection * p;
     distanceToEye = gl_Position.w;
-    grain = normal.w;
-    float light = 1.0;
-    if (length(normal.xyz) > 0.1 && normal.w != 6.0) {
-        light = 0.70 + 0.36 * max(0.0,dot(normalize(mat3(Model)*normal.xyz),Sun));
-    }
-    tint = color0.rgb / 255.0 * light;
+    albedo = color0.rgb / 255.0;
+    // The normal turned into the ground frame (models are turned and evenly scaled), and the
+    // material's grain kept in w.
+    vec3 n = normal.xyz;
+    nrm = vec4(length(n) > 0.1 ? normalize(mat3(Model) * n) : vec3(0.0), normal.w);
 }"#;
 
+/// The light the live models are baked with (`live3d::shaders::LIT_FRAGMENT`): warm sun, a sky
+/// cooler overhead than the bounce from the ground, the building's lamp, contact darkening and
+/// the same grain per material. The bake's sun shadows and sky occlusion are left out: they
+/// need depth maps per model.
 const FRAGMENT: &str = r#"#version 100
 precision highp float;
 uniform sampler2D Texture;
 uniform float Cut;
-varying vec2 uv;
-varying lowp vec3 tint;
+uniform vec3 Sun;
+uniform vec3 Eye;
+// The building's lamp, on the ground: position and strength (0: none).
+uniform vec4 Lamp;
+// Above zero: a placement preview, screened and tinted green (or red: can't build there).
+uniform vec4 Ghost;
+varying highp vec2 uv;
+varying lowp vec3 albedo;
 varying highp vec3 world;
+varying highp vec3 pos;
+varying highp vec4 nrm;
 varying highp float distanceToEye;
-varying highp float grain;
-varying highp float height;
-float hash(vec2 p) { return fract(sin(dot(p,vec2(12.9898,78.233))) * 43758.5453); }
-float noise(vec2 p) {
-    vec2 i=floor(p), t=fract(p); t=t*t*(3.0-2.0*t);
-    return mix(mix(hash(i),hash(i+vec2(1,0)),t.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1)),t.x),t.y);
+float hash(vec3 p) {
+    p = fract(p * 0.3183099 + 0.1);
+    p *= 17.0;
+    return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+}
+float noise(vec3 x) {
+    vec3 i = floor(x);
+    vec3 f = fract(x);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(mix(hash(i), hash(i + vec3(1,0,0)), f.x), mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y),
+               mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x), mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y), f.z);
 }
 void main() {
-    if (height > Cut) discard;
-    vec4 tex = texture2D(Texture,uv);
+    if (pos.z > Cut) discard;
+    if (Ghost.a > 0.5 && mod(floor(gl_FragCoord.x) + floor(gl_FragCoord.y), 2.0) < 1.0) discard;
+    vec4 tex = texture2D(Texture, uv);
     if (tex.a < 0.45) discard;
-    vec3 c = tint * tex.rgb;
-    if (grain < -0.5) {
-        c *= 0.88 + 0.16*noise(world.xy*0.24) + 0.10*noise(world.xy*4.0);
-    } else if (grain > 0.5) {
-        c *= 0.95 + 0.08*noise(uv*vec2(1.3,4.0));
+    vec3 c = albedo * tex.rgb;
+    float kind = nrm.w;
+    if (kind < -0.5) {
+        // The ground and what lies flat on it: lit in the vertex colour, mottled in the plane.
+        if (length(nrm.xyz) > 0.1) c *= 0.70 + 0.36 * max(0.0, dot(nrm.xyz, Sun));
+        if (kind < -1.5) {
+            // A footing's dry stone: courses with staggered joints, each stone its own shade.
+            float row = floor(world.z / 0.9);
+            float along = dot(world.xy, vec2(-nrm.y, nrm.x)) / 1.7 + row * 0.5;
+            vec2 cell = vec2(fract(along), fract(world.z / 0.9));
+            float joint = smoothstep(0.0, 0.06, min(cell.x, 1.0 - cell.x)) * smoothstep(0.0, 0.1, min(cell.y, 1.0 - cell.y));
+            c *= (0.62 + 0.38 * joint) * (0.86 + 0.18 * hash(vec3(floor(along), row, 3.0)));
+        }
+        c *= 0.88 + 0.16 * noise(vec3(world.xy * 0.24, 0.0)) + 0.10 * noise(vec3(world.xy * 4.0, 0.0));
+    } else if (length(nrm.xyz) > 0.1) {
+        vec3 n = nrm.xyz;
+        int k = int(kind + 0.5);
+        float g = 1.0;
+        if (k == 1) {
+            g = 0.90 + 0.14 * noise(vec3(uv.x * 0.7, uv.y * 9.0, 0.0)) + 0.05 * noise(vec3(uv * 3.0, 4.0));
+        } else if (k == 2) {
+            g = 0.92 + 0.10 * noise(pos * 2.2) + 0.05 * noise(pos * 7.0);
+        } else if (k == 3) {
+            g = 0.92 + 0.10 * noise(pos * 1.3) + 0.05 * noise(pos * 6.0) - 0.07 * smoothstep(0.62, 0.9, noise(pos * 16.0));
+        } else if (k == 4) {
+            g = 0.97 + 0.035 * noise(pos * 0.9) + 0.03 * noise(pos * 5.0);
+        } else if (k == 5) {
+            g = 0.94 + 0.08 * noise(pos * 1.6) + 0.04 * noise(vec3(uv * 14.0, 1.0));
+        } else if (k == 7) {
+            float d = length(uv);
+            float a = atan(uv.y, uv.x);
+            float rr = d * 4.5 + 0.12 * noise(vec3(uv * 2.5, 5.0));
+            float ring = smoothstep(0.34, 0.47, abs(fract(rr) - 0.5)) * smoothstep(0.1, 0.2, d) * (1.0 - smoothstep(0.86, 0.94, d));
+            float check = smoothstep(0.96, 0.995, cos(a * 5.0 + 1.6 * noise(vec3(uv * 1.5, 2.0))))
+                * smoothstep(0.12, 0.22, d) * (1.0 - smoothstep(0.5, 0.72, d));
+            g = 1.03 - 0.12 * smoothstep(0.72, 0.96, d) - 0.5 * (1.0 - smoothstep(0.07, 0.12, d)) - 0.16 * ring - 0.25 * check;
+        }
+        c *= g;
+        if (k == 6) {
+            c *= 1.0 + 0.4 * noise(pos * 3.0);
+        } else {
+            float sun = max(dot(n, Sun), 0.0);
+            float up = 0.5 + 0.5 * n.z;
+            vec3 sky = mix(vec3(0.58, 0.50, 0.50), vec3(0.68, 0.68, 0.74), up);
+            vec3 light = min(sky + vec3(0.72, 0.64, 0.50) * sun, vec3(1.15));
+            if (Lamp.w > 0.0) {
+                vec3 d = Lamp.xyz - world;
+                float dist = max(length(d), 0.001);
+                light += vec3(1.0, 0.72, 0.40) * Lamp.w * max(dot(n, d / dist), 0.0) / (1.0 + 0.07 * dist * dist);
+            }
+            c *= light * mix(0.82, 1.0, smoothstep(0.0, 1.4, pos.z));
+            float l = dot(c, vec3(0.299, 0.587, 0.114));
+            c = mix(vec3(l), c, 1.12 + 0.25 * (1.0 - sun));
+            if (k == 8) {
+                vec3 h = normalize(Sun + normalize(Eye - world));
+                c += albedo * vec3(0.9, 0.8, 0.6) * pow(max(dot(n, h), 0.0), 28.0) * sun;
+            }
+        }
     }
-    gl_FragColor = vec4(mix(c,vec3(0.80,0.86,0.83),smoothstep(65.,205.,distanceToEye)),1.0);
+    if (Ghost.a > 0.5) c = mix(c, Ghost.rgb, 0.45);
+    gl_FragColor = vec4(mix(clamp(c, 0.0, 1.0), vec3(0.80,0.86,0.83), smoothstep(65.,205.,distanceToEye)), 1.0);
 }"#;
 
 struct BuildingMesh {
@@ -90,13 +160,17 @@ struct BuildingMesh {
     frames: Vec<Vec<Mesh>>,
     cycle: f32,
     height: f32,
+    /// The lamp inside, in model space, and its strength.
+    lamp: Option<(Vec3, f32)>,
     /// Where smoke, sparks and glows come from, in model space.
     emitters: Vec<(vox::shape::Emit, Vec3)>,
 }
 
 impl BuildingMesh {
     fn new(kind: BuildingKind) -> Self {
-        let model = live3d::model(kind).expect("live building");
+        // The mill on the map is a painted tower (`mill3d`) with no back; the walk has a
+        // modelled one, with `mill3d`'s sails turning on it.
+        let model = if kind == BuildingKind::Mill { live3d::mill::model() } else { live3d::model(kind).expect("live building") };
         let height = model.geo.vertices.iter().map(|v| v.position.z).fold(0., f32::max);
         let (frames, cycle) = match &model.spin {
             Some(spin) => (
@@ -112,6 +186,7 @@ impl BuildingMesh {
             frames,
             cycle,
             height,
+            lamp: model.lamp,
             emitters: model.emitters,
         }
     }
@@ -148,7 +223,13 @@ impl Scene {
                 fragment: FRAGMENT,
             },
             MaterialParams {
-                uniforms: vec![UniformDesc::new("Cut", UniformType::Float1), UniformDesc::new("Sun", UniformType::Float3)],
+                uniforms: vec![
+                    UniformDesc::new("Cut", UniformType::Float1),
+                    UniformDesc::new("Sun", UniformType::Float3),
+                    UniformDesc::new("Eye", UniformType::Float3),
+                    UniformDesc::new("Lamp", UniformType::Float4),
+                    UniformDesc::new("Ghost", UniformType::Float4),
+                ],
                 pipeline_params: PipelineParams {
                     depth_test: Comparison::LessOrEqual,
                     depth_write: true,
@@ -184,19 +265,9 @@ impl Scene {
         self.made_for == Self::key(map)
     }
 
-    /// `kind`'s meshes, made the first time they are wanted. The mill has none here (it draws
-    /// itself), only its height.
+    /// `kind`'s meshes, made the first time they are wanted.
     fn building(&mut self, kind: BuildingKind) -> &BuildingMesh {
-        if !self.buildings.contains_key(&kind) {
-            let mesh = if kind == BuildingKind::Mill {
-                let height = self.mill.get_or_insert_with(mill3d::Mill::new).height();
-                BuildingMesh { meshes: Vec::new(), frames: Vec::new(), cycle: 1., height, emitters: Vec::new() }
-            } else {
-                BuildingMesh::new(kind)
-            };
-            self.buildings.insert(kind, mesh);
-        }
-        &self.buildings[&kind]
+        self.buildings.entry(kind).or_insert_with(|| BuildingMesh::new(kind))
     }
 
     /// Where `kind`'s smoke, sparks and glows come from. The game asks for every building's
@@ -209,6 +280,57 @@ impl Scene {
     /// How tall `kind`'s model stands, once its meshes are made (a tall guess before).
     pub(super) fn building_height(&self, kind: BuildingKind) -> f32 {
         self.buildings.get(&kind).map_or(12., |b| b.height)
+    }
+
+    /// `kind` finished and at work, on a patch of lawn, seen from `azimuth` (radians round the
+    /// model from its +x wall; π/4 is the map's view) a little above the ground, in the walk's
+    /// light, drawn into `viewport` (GL pixels, rows from the bottom). For `--walk-lineup`.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn portrait(&mut self, kind: BuildingKind, azimuth: f32, viewport: (i32, i32, i32, i32)) {
+        let height = self.building(kind).height;
+        let half = live3d::footprint_half(kind.size());
+        let fovy = 45f32.to_radians();
+        let dist = (half * std::f32::consts::SQRT_2 * 2.4).max(height * 0.62 / (fovy * 0.5).tan());
+        let target = vec3(0., 0., height * 0.42);
+        let cam = Camera3D {
+            position: target + vec3(azimuth.cos(), azimuth.sin(), 0.27) * dist,
+            target,
+            up: Vec3::Z,
+            fovy,
+            aspect: Some(viewport.2 as f32 / viewport.3 as f32),
+            viewport: Some(viewport),
+            ..Default::default()
+        };
+        set_camera(&cam);
+        self.material.set_uniform("Cut", 10000f32);
+        self.material.set_uniform("Sun", live3d::SUN);
+        self.material.set_uniform("Eye", cam.position);
+        self.material.set_uniform("Ghost", Vec4::ZERO);
+        let model = &self.buildings[&kind];
+        self.material.set_uniform("Lamp", model.lamp.map_or(Vec4::ZERO, |(at, strength)| at.extend(strength)));
+        gl_use_material(&self.material);
+        let r = half * 1.6;
+        let lawn = Color::from_rgba(118, 148, 72, 255);
+        face([vec3(-r, -r, -0.02), vec3(r, -r, -0.02), vec3(r, r, -0.02), vec3(-r, r, -0.02)], lawn);
+        let angle = 0.4;
+        for mesh in model.at(angle) {
+            draw_mesh(mesh);
+        }
+        if kind == BuildingKind::Mill {
+            self.sails(angle);
+        }
+        self.material.set_uniform("Lamp", Vec4::ZERO);
+        gl_use_default_material();
+    }
+
+    /// The painted mill's sails at `angle`, turning on the walk's mill (`live3d::mill`), in the
+    /// model frame of the building being drawn.
+    fn sails(&mut self, angle: f32) {
+        let mill = self.mill.get_or_insert_with(mill3d::Mill::new);
+        let shift = Mat4::from_translation(live3d::mill::HUB - mill3d::HUB);
+        unsafe { get_internal_gl().quad_gl.push_model_matrix(shift) };
+        mill.draw_rotor(angle);
+        unsafe { get_internal_gl().quad_gl.pop_model_matrix() };
     }
 
     pub(super) fn draw(&mut self, game: &Game, cam: &Camera3D, right: Vec2, forward: Vec2) {
@@ -230,6 +352,9 @@ impl Scene {
         set_camera(cam);
         self.material.set_uniform("Cut", 10000f32);
         self.material.set_uniform("Sun", SUN);
+        self.material.set_uniform("Eye", cam.position);
+        self.material.set_uniform("Lamp", Vec4::ZERO);
+        self.material.set_uniform("Ghost", Vec4::ZERO);
         gl_use_material(&self.material);
         for m in &self.terrain {
             draw_mesh(m);
@@ -266,7 +391,7 @@ impl Scene {
         // Back to front, so the translucent puffs blend over one another.
         let mut dots: Vec<(f32, Vec3, f32, Color)> = Vec::new();
         for (i, b) in game.world.buildings.iter().enumerate() {
-            let base = point(map, b.node);
+            let base = base(map, b);
             let Some(emitters) = self.buildings.get(&b.kind).map(|m| &m.emitters) else { continue };
             if emitters.is_empty() || !b.is_active() || !visible(base) {
                 continue;
@@ -332,8 +457,8 @@ impl Scene {
         let world = &game.world;
         let map = &world.map;
         for (i, b) in world.buildings.iter().enumerate() {
-            let p = point(map, b.node);
-            if !visible(p) {
+            let ground = point(map, b.node);
+            if !visible(ground) {
                 continue;
             }
             strip(
@@ -345,7 +470,16 @@ impl Scene {
                 Color::from_rgba(179, 151, 107, 255),
             );
             let radius = live3d::footprint_half(b.kind.size());
-            patch(map, p.truncate(), radius * 1.15, 0.055, Color::from_rgba(145, 134, 94, 255));
+            patch(map, ground.truncate(), radius * 1.15, 0.055, Color::from_rgba(145, 134, 94, 255));
+            // On a slope the building stands level on its highest ground, on a stone footing
+            // down to the lowest, its top a yard of beaten earth.
+            let p = base(map, b);
+            if p.z > ground.z + 0.05 || super::ground::rim(map, ground.truncate(), radius, MODEL_YAW).iter().any(|r| r.z < p.z - 0.05) {
+                skirt(map, ground, radius, p.z, Color::from_rgba(166, 150, 122, 255), true);
+                let turn = Vec2::from_angle(MODEL_YAW);
+                let corners = [vec2(-1., -1.), vec2(1., -1.), vec2(1., 1.), vec2(-1., 1.)];
+                face(corners.map(|c| (ground.truncate() + turn.rotate(c * radius)).extend(p.z + 0.06)), Color::from_rgba(145, 134, 94, 255));
+            }
             let angle = game.sails.get(i).map_or(0., |s| s.0);
             let transform = Mat4::from_translation(p) * Mat4::from_rotation_z(MODEL_YAW);
             unsafe {
@@ -355,25 +489,23 @@ impl Scene {
             // of it before the first materials come, all of it when done.
             let height = self.building(b.kind).height;
             let cut = height * b.build_fraction();
-            if b.kind == BuildingKind::Mill {
-                let mill = self.mill.get_or_insert_with(mill3d::Mill::new);
-                if b.is_active() {
-                    mill.draw_model(angle);
-                } else {
-                    mill.draw_rising(cut);
-                }
-                gl_use_material(&self.material);
-            } else {
-                let model = &self.buildings[&b.kind];
-                if !b.is_active() {
-                    self.material.set_uniform("Cut", cut);
-                }
-                for mesh in model.at(if b.is_active() { angle } else { 0. }) {
-                    draw_mesh(mesh);
-                }
-                if !b.is_active() {
-                    self.material.set_uniform("Cut", 10000f32);
-                }
+            let model = &self.buildings[&b.kind];
+            if !b.is_active() {
+                self.material.set_uniform("Cut", cut);
+            }
+            if let Some((at, strength)) = model.lamp.filter(|_| b.is_active()) {
+                let at = p + Vec2::from_angle(MODEL_YAW).rotate(at.truncate()).extend(at.z);
+                self.material.set_uniform("Lamp", at.extend(strength));
+            }
+            for mesh in model.at(if b.is_active() { angle } else { 0. }) {
+                draw_mesh(mesh);
+            }
+            self.material.set_uniform("Lamp", Vec4::ZERO);
+            if !b.is_active() {
+                self.material.set_uniform("Cut", 10000f32);
+            } else if b.kind == BuildingKind::Mill {
+                // The sails go up last, with the mill done.
+                self.sails(angle);
             }
             if !b.is_active() {
                 // Scaffolding a little above the work done, so the walls rise inside it.
@@ -422,15 +554,19 @@ impl Scene {
                         young,
                     };
                     patch(map, p.truncate(), scale * 2.3, 0.055, Color::from_rgba(102, 123, 72, 255));
-                    self.nature
-                        .draw(kind, p, yaw, if young { scale / live3d::nature::YOUNG_SIZE } else { scale });
+                    self.nature.draw(
+                        kind,
+                        sunk(map, p, scale * 0.8),
+                        yaw,
+                        if young { scale / live3d::nature::YOUNG_SIZE } else { scale },
+                    );
                 }
                 Object::Rock { amount } => {
                     let kind = Kind::Stones {
                         shape: (variant >> 3) % live3d::nature::STONE_SHAPES,
                         size: live3d::nature::stone_size(amount),
                     };
-                    self.nature.draw(kind, p, yaw, NATURE_SCALE);
+                    self.nature.draw(kind, sunk(map, p, super::rock_extent(amount).0), yaw, NATURE_SCALE);
                 }
                 Object::Field { age } => {
                     let scale = NATURE_SCALE;
@@ -520,6 +656,31 @@ impl Scene {
                     px.ware(crate::ware_index(world.goods[gid].ware)).billboard(at, right, FOLK_SCALE, WHITE);
                 }
             }
+            // At a building site, its materials laid out in two rows beside it, as the map's
+            // checklist: what has come, and a bare patch for each still to come.
+            for b in &world.buildings {
+                let sim::BuildState::Construction { delivered, .. } = &b.state else { continue };
+                let base = base(map, b);
+                if !visible(base) {
+                    continue;
+                }
+                let half = live3d::footprint_half(b.kind.size());
+                let turn = Vec2::from_angle(MODEL_YAW);
+                let cost = b.kind.cost();
+                let mut i = 0;
+                for ware in sim::Ware::ALL {
+                    for k in 0..cost[ware] {
+                        let local = vec2(half * 0.7 - (i / 2) as f32 * 1.7, half + 1.2 + (i % 2) as f32 * 1.7);
+                        let at = grounded(map, base.truncate() + turn.rotate(local), 0.);
+                        if k < delivered[ware] {
+                            px.ware(crate::ware_index(ware)).billboard(at, right, FOLK_SCALE, WHITE);
+                        } else {
+                            patch(map, at.truncate(), 0.55, 0.07, Color::from_rgba(196, 186, 150, 255));
+                        }
+                        i += 1;
+                    }
+                }
+            }
         }
         for (i, c) in world.carriers.iter().enumerate() {
             figure(
@@ -563,7 +724,7 @@ impl Scene {
         let turn = Vec2::from_angle(MODEL_YAW);
         let unit = live3d::animals::HERD_UNIT;
         for (i, b) in world.buildings.iter().enumerate() {
-            let base = point(map, b.node);
+            let base = base(map, b);
             if !visible(base) || !matches!(b.kind, BuildingKind::PigFarm | BuildingKind::DonkeyBreeder) {
                 continue;
             }
@@ -588,7 +749,7 @@ impl Scene {
         }
     }
 
-    fn draw_placement(&self, game: &Game, cam: &Camera3D) {
+    fn draw_placement(&mut self, game: &Game, cam: &Camera3D) {
         let world = &game.world;
         let map = &world.map;
         if matches!(game.tool, Tool::Build(_) | Tool::Flag) {
@@ -666,6 +827,15 @@ impl Scene {
                     if let Some(f) = map.neighbor(n, sim::map::SE) {
                         strip(map, n, f, 0.35, 0.26, color);
                     }
+                    // The building itself, see-through and tinted, standing where it would.
+                    let p = footing(map, n, live3d::footprint_half(k.size()), MODEL_YAW);
+                    self.material.set_uniform("Ghost", vec4(color.r, color.g, color.b, 1.));
+                    unsafe { get_internal_gl().quad_gl.push_model_matrix(Mat4::from_translation(p) * Mat4::from_rotation_z(MODEL_YAW)) };
+                    for mesh in self.building(k).at(0.) {
+                        draw_mesh(mesh);
+                    }
+                    unsafe { get_internal_gl().quad_gl.pop_model_matrix() };
+                    self.material.set_uniform("Ghost", Vec4::ZERO);
                 }
             }
         }
@@ -718,26 +888,40 @@ fn work_spot(game: &Game, i: usize) -> Option<(crate::Pose, Vec3, Vec2)> {
 
 /// Level the seedbed (turned by [`MODEL_YAW`]) across the terrain triangles and join its exposed
 /// edges to the hillside. Even the first green tips stay above ground.
+/// `p` sunk to the lowest ground within `r` of it, so on a slope a trunk or a heap of stones
+/// goes into the hill on its high side rather than hang over it on its low side.
+pub(super) fn sunk(map: &Map, p: Vec3, r: f32) -> Vec3 {
+    let low = (0..12)
+        .map(|k| grounded(map, p.truncate() + Vec2::from_angle(k as f32 * std::f32::consts::TAU / 12.) * r, 0.).z)
+        .fold(p.z, f32::min);
+    p.truncate().extend(low)
+}
+
+/// Where `b`'s model stands: its node, raised to the highest ground under its footprint.
+pub(super) fn base(map: &Map, b: &sim::Building) -> Vec3 {
+    footing(map, b.node, live3d::footprint_half(b.kind.size()), MODEL_YAW)
+}
+
 fn field_bed(map: &Map, center: Vec3, half: f32) -> Vec3 {
-    // The bed lies within one ring of terrain faces round its node, so the ground under it peaks
-    // at the node or on its rim; the rim is sampled finely enough to follow the faces' creases.
-    const PER_SIDE: usize = 6;
-    let turn = Vec2::from_angle(MODEL_YAW);
-    let corners = [vec2(-1., -1.), vec2(1., -1.), vec2(1., 1.), vec2(-1., 1.)];
-    let rim: Vec<Vec3> = (0..4 * PER_SIDE)
-        .map(|i| {
-            let (side, t) = (i / PER_SIDE, (i % PER_SIDE) as f32 / PER_SIDE as f32);
-            let local = corners[side].lerp(corners[(side + 1) % 4], t) * half;
-            grounded(map, center.truncate() + turn.rotate(local), 0.)
-        })
-        .collect();
-    let top = rim.iter().fold(center.z, |z, p| z.max(p.z)) + 0.035;
+    skirt(map, center, half, center.z, Color::from_rgba(108, 82, 55, 255), false) + Vec3::Z * 0.035
+}
+
+/// Sides from the ground up to `top` round the square `half` out from `center` (turned as the
+/// models are): a field's bed of earth, a building's stone footing on a slope. Returns the
+/// middle of its top, raised to the highest ground under it if that is above `top`.
+fn skirt(map: &Map, center: Vec3, half: f32, top: f32, color: Color, stone: bool) -> Vec3 {
+    let rim = super::ground::rim(map, center.truncate(), half, MODEL_YAW);
+    let top = rim.iter().fold(top, |z, p| z.max(p.z));
     for i in 0..rim.len() {
         let (a, b) = (rim[i], rim[(i + 1) % rim.len()]);
-        face(
-            [a, b, b.truncate().extend(top), a.truncate().extend(top)],
-            Color::from_rgba(108, 82, 55, 255),
-        );
+        let side = [a, b, b.truncate().extend(top), a.truncate().extend(top)];
+        let normal = (b - a).cross(Vec3::Z).normalize_or_zero();
+        let normal = if normal.dot(a.truncate().extend(0.) - center.truncate().extend(0.)) < 0. { -normal } else { normal };
+        quad(side.map(|p| {
+            let mut v = Vertex::new2(p, Vec2::ZERO, color);
+            v.normal = normal.extend(if stone { -2. } else { -1. });
+            v
+        }));
     }
     center.truncate().extend(top)
 }

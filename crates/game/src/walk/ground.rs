@@ -16,6 +16,31 @@ pub fn point(map: &Map, n: NodeId) -> Vec3 {
     )
 }
 
+/// Where a building on `n` stands: on the highest ground under its square footprint, `half`
+/// out from the node and turned as the models are (`yaw`), so on a slope no corner hangs in the
+/// air; the walk lays a stone footing down to the ground round it ([`rim`]).
+pub fn footing(map: &Map, n: NodeId, half: f32, yaw: f32) -> Vec3 {
+    let center = point(map, n);
+    let top = rim(map, center.truncate(), half, yaw).iter().fold(center.z, |z, p| z.max(p.z));
+    center.truncate().extend(top)
+}
+
+/// The ground round the square `half` out from `center` turned by `yaw`, sampled finely enough to
+/// follow the terrain's creases. A square no wider than a node's ring of faces peaks at its node
+/// or on this rim.
+pub fn rim(map: &Map, center: Vec2, half: f32, yaw: f32) -> Vec<Vec3> {
+    const PER_SIDE: usize = 6;
+    let turn = Vec2::from_angle(yaw);
+    let corners = [vec2(-1., -1.), vec2(1., -1.), vec2(1., 1.), vec2(-1., 1.)];
+    (0..4 * PER_SIDE)
+        .map(|i| {
+            let (side, t) = (i / PER_SIDE, (i % PER_SIDE) as f32 / PER_SIDE as f32);
+            let p = center + turn.rotate(corners[side].lerp(corners[(side + 1) % 4], t) * half);
+            p.extend(surface(map, p).map_or(0., |(_, z)| z))
+        })
+        .collect()
+}
+
 fn corners(map: &Map, x: u32, y: u32) -> [NodeId; 4] {
     let a = map.node(x, y);
     [a, a + 1, a + map.w, a + map.w + 1]
@@ -50,13 +75,17 @@ pub fn surface(map: &Map, p: Vec2) -> Option<(NodeId, f32)> {
     Some((nearest, tri.iter().map(|&(n, w)| point(map, n).z * w).sum()))
 }
 
+/// How far below its node a water node's bed lies, and the water's surface: under the lowest
+/// shore (water and the grass beside it share a height), so the water meets the bank on the
+/// slope down to the bed, and no blue runs up the bank.
+const BED: f32 = 1.3;
+const SURFACE: f32 = 0.25;
+
 pub fn meshes(map: &Map) -> Vec<Mesh> {
     let mut out = Vec::new();
-    let mut mesh = Mesh {
-        vertices: vec![],
-        indices: vec![],
-        texture: None,
-    };
+    let mut land = Meshes::default();
+    let mut water = Meshes::default();
+    let wet = |n: NodeId| map.terrain[n as usize] == Terrain::Water;
     for y in 0..map.h - 1 {
         for x in 0..map.w - 1 {
             let [a, b, c, d] = corners(map, x, y);
@@ -66,40 +95,61 @@ pub fn meshes(map: &Map) -> Vec<Mesh> {
                 [[a, d, c], [a, b, d]]
             };
             for t in tris {
-                let [a, b, c] = t.map(|n| point(map, n));
+                let ground = |n: NodeId| point(map, n) - if wet(n) { Vec3::Z * BED } else { Vec3::ZERO };
+                let [a, b, c] = t.map(ground);
                 // Rows run south, so the winding is clockwise seen from above: take the upward side.
                 let normal = (b - a).cross(c - a).normalize();
                 let normal = if normal.z < 0. { -normal } else { normal };
                 for n in t {
                     let i = n as usize;
                     let rgb = match map.terrain[i] {
-                        Terrain::Water => [77, 148, 161],
-                        Terrain::Grass if map.neighbors(n).any(|m| map.terrain[m as usize] == Terrain::Water) => [177, 177, 117],
+                        // The bed: wet sand, under the water but for the shallows at its edge.
+                        Terrain::Water => [146, 146, 104],
+                        Terrain::Grass if map.neighbors(n).any(wet) => [177, 177, 117],
                         Terrain::Grass => [138, 164, 88],
                         Terrain::Mountain => [151, 146, 129],
                     };
                     let col = Color::from_rgba(rgb[0], rgb[1], rgb[2], 255);
                     let light = 0.76 + normal.dot(super::scene::SUN).max(0.) * 0.22 + crate::hash01(n) * 0.11;
-                    mesh.indices.push(mesh.vertices.len() as u16);
-                    let mut v = Vertex::new2(point(map, n), Vec2::ZERO, crate::shade(col, light));
-                    v.normal.w = -1.; // Ground grain in the scene material.
-                    mesh.vertices.push(v);
+                    land.push(&mut out, ground(n), crate::shade(col, light));
                 }
-                if mesh.indices.len() >= 4800 {
-                    out.push(mesh);
-                    mesh = Mesh {
-                        vertices: vec![],
-                        indices: vec![],
-                        texture: None,
-                    };
+                // The water over every face that touches it, level, at the surface of its
+                // lowest water node.
+                if t.iter().any(|&n| wet(n)) {
+                    let level = t.iter().filter(|&&n| wet(n)).map(|&n| point(map, n).z).fold(f32::MAX, f32::min) - SURFACE;
+                    for n in t {
+                        let ripple = 0.95 + crate::hash01(n.wrapping_mul(31)) * 0.08;
+                        water.push(&mut out, point(map, n).truncate().extend(level), crate::shade(Color::from_rgba(77, 148, 161, 255), ripple));
+                    }
                 }
             }
         }
     }
-    if !mesh.indices.is_empty() {
-        out.push(mesh);
-    }
+    land.finish(&mut out);
+    water.finish(&mut out);
     out
+}
+
+/// Ground faces, a vertex each corner (flat shaded), split into meshes small enough for the
+/// batcher.
+#[derive(Default)]
+struct Meshes(Option<Mesh>);
+
+impl Meshes {
+    fn push(&mut self, out: &mut Vec<Mesh>, at: Vec3, color: Color) {
+        let mesh = self.0.get_or_insert_with(|| Mesh { vertices: vec![], indices: vec![], texture: None });
+        mesh.indices.push(mesh.vertices.len() as u16);
+        let mut v = Vertex::new2(at, Vec2::ZERO, color);
+        v.normal.w = -1.; // Ground grain in the scene material.
+        mesh.vertices.push(v);
+        if mesh.indices.len() >= 4800 {
+            out.extend(self.0.take());
+        }
+    }
+
+    fn finish(&mut self, out: &mut Vec<Mesh>) {
+        out.extend(self.0.take().filter(|m| !m.indices.is_empty()));
+    }
 }
 
 #[cfg(test)]

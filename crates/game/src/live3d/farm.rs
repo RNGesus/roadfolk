@@ -58,7 +58,11 @@ fn barn(g: &mut Geo, rng: &mut Rng) -> (Vec3, f32) {
     let (door_u, door_w, door_h) = (3.0, 4.6, 5.6);
     let doors = Hole { u: (door_u, door_u + door_w), z: (0.0, door_h) };
     let plinth = 1.2;
-    for (f, len, holes) in [(&long, deep, vec![doors]), (&gable, wide, vec![]), (&back, deep, vec![]), (&rear, wide, vec![])] {
+    // The back two walls, which the map never shows: the walk goes round. A barn has few
+    // windows, unglazed and high, and a door to the fields.
+    let back_holes = kit::back_wall(deep, (3.4, 4.9), Some(0.0));
+    let rear_holes = kit::back_wall(wide, (3.4, 4.9), None);
+    for (f, len, holes) in [(&long, deep, vec![doors]), (&gable, wide, vec![]), (&back, deep, back_holes.clone()), (&rear, wide, rear_holes.clone())] {
         kit::masonry(g, rng, f, len, (0.0, plinth), &holes, Mat::Limestone);
         kit::boards(g, rng, f, len, (plinth, BARN_EAVE - 0.5), &holes, Mat::Plank);
         // Corner posts and a wall plate of oak.
@@ -68,6 +72,8 @@ fn barn(g: &mut Geo, rng: &mut Rng) -> (Vec3, f32) {
         }
         f.boxed(g, Mat::Oak, kit::jitter(rng, 0.04), (-0.05, len + 0.05), (BARN_EAVE - 0.55, BARN_EAVE), (-WALL, 0.2), kit::BEVEL);
     }
+    kit::dress(g, rng, &back, &back_holes, false);
+    kit::dress(g, rng, &rear, &rear_holes, false);
     // The wagon doors: an oak frame round the opening, the dark inside, the floor of beaten
     // earth, hay bales stacked just inside, and the two leaves swung back against the wall.
     long.boxed(g, Mat::Void, 1.0, doors.u, (0.0, door_h), (-3.2, -3.0), 0.0);
@@ -144,12 +150,17 @@ fn house(g: &mut Geo, rng: &mut Rng) {
     let footing = 2.0;
     let mut long_holes = windows.to_vec();
     long_holes.push(door);
-    for (f, len, holes) in [(&long, wide, long_holes), (&gable, deep, vec![gable_window]), (&back, wide, vec![]), (&rear, deep, vec![])] {
+    // The back two walls, which the map never shows: the walk goes round.
+    let back_holes = kit::back_wall(wide, (3.0, 4.8), None);
+    let rear_holes = kit::back_wall(deep, (3.0, 4.8), Some(0.3));
+    for (f, len, holes) in [(&long, wide, long_holes), (&gable, deep, vec![gable_window]), (&back, wide, back_holes.clone()), (&rear, deep, rear_holes.clone())] {
         kit::masonry(g, rng, f, len, (0.0, footing), &holes, Mat::Limestone);
         kit::plaster(g, rng, f, len, (footing, HOUSE_EAVE - 0.5), &holes);
         kit::half_timber(g, rng, f, len, (footing, HOUSE_EAVE - 0.5), &holes);
         f.boxed(g, Mat::Oak, kit::jitter(rng, 0.04), (-0.05, len + 0.05), (HOUSE_EAVE - 0.55, HOUSE_EAVE), (-WALL, 0.14), kit::BEVEL);
     }
+    kit::dress(g, rng, &back, &back_holes, true);
+    kit::dress(g, rng, &rear, &rear_holes, true);
     for w in windows {
         kit::window(g, rng, &long, w.u.0, w.z.0, w.u.1 - w.u.0, w.z.1 - w.z.0);
     }

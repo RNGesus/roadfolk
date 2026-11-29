@@ -73,8 +73,14 @@ Parts:
   `Hole`s and `arched_hole`s for doors and windows; `door`, `arched_door`, `window`
   (= `casement` + `shutters`), `casement`, `frame`, `awning`, `steps`, `post` (an oak post on
   a stone pad), `strut` (braces).
-- Roofs: `Gable` (`build` + `gable_end`), `slope` (one tiled plane), `lean_to` (a porch or
-  side roof off a wall, with its header beam; returns its eave height), `pantile`, `chimney`.
+- Backs: `back_wall` lays out the windows (and an optional door) of a wall the map never
+  sees, and `dress` frames them: a door with a sill stone, windows with or without shutters.
+  Pass the same holes to the wall builder and to `dress`. `sign_back` gives a hanging sign's
+  other face, so the emblem shows from both sides.
+- Roofs: `Gable` (`build` + `gable_end`; lays a ridge board, so no gap shows along the
+  ridge from below), `slope` (one tiled plane), `lean_to` (a porch or side roof off a wall,
+  with its header beam; returns its eave height), `hip_roof` (four tiled slopes to a point;
+  returns the apex, for a chimney), `pantile`, `chimney`.
 - Props: `barrel` (separate staves), `sack`, `loaf`, `bread_basket`, `woodpile` (logs
   lengthwise), `log`, `plank_stack`, `bench`, `saw_blade`, `chopping_block` + `axe`, `anvil`
   (on a stump), `grindstone`, `workbench`, `hammer`, `hanging_tools` (a rack of hammers, saws
@@ -82,7 +88,8 @@ Parts:
   `leaf`, `cask` (a barrel on any axis, e.g. lying in a rack), `pine` (tiers of pointed cones),
   `bush` (a low clump of leaf balls, for shrubs at the foot of rock and walls), `leaf_in`
   (a pointed leaf in any `Mat`, used for the oak, fir and wheat blades).
-- Towers: `round_wall` (coursed round wall with `Slot` openings), `round_window`,
+- Towers: `round_wall` (coursed round wall with `Slot` openings, laid all the way round:
+  the back arc on its own random stream, so the front stays as the map bakes it), `round_window`,
   `corbel_ring`, `cone_roof` (pantile courses round a steep cone; returns its point),
   `battlements` (skips corbels over the `Hole`s it is given, so merlons never cut a window),
   `banner` (pole, knob and a waving double-sided swallowtail flag), `stepped_gable` (a stone
@@ -103,14 +110,15 @@ into the building.
 ## 4. Footprint and height: checked by tests
 
 `live3d::tests::every_model_keeps_to_its_footprint` runs on every model in
-`live3d::models()`:
+`live3d::models()`, the headquarters and the walk's mill:
 
 - Nothing goes below ground.
 - Nothing below door height leaves the footprint diamond (`footprint_half`, ±0.3).
   Eaves may overhang by 0.9.
 - The building fills its footprint (it reaches at least half way to each front edge).
 - The height stays under 2.1 × the half footprint; the headquarters may reach 3.2 ×, so it
-  towers over the settlement as the castles of the early settlement games do.
+  towers over the settlement as the castles of the early settlement games do, and the mill
+  3.7 × (it is a tower with sails).
 
 `emitters_sit_on_the_model` checks that smoke and glow points are on the mesh. Each building
 adds its own (e.g. `smoke_comes_from_the_flue_top`).
@@ -154,6 +162,16 @@ that failed and a checklist are in [painting-to-model.md](painting-to-model.md).
   deep building), hang what the bay shows low (its tool rack tops out at 4.4), keep it to
   the left of the back wall (the near side wall hides the right), and light it with a
   `Model::lamp`.
+- **Model every side.** The map shows only the +x and +y walls, but the first-person walk
+  goes all the way round. Every building has windows on its back walls and a back or side door
+  where the work would want one (to the yard, the pens, the woodpile), signs and emblems on
+  both faces, and round towers coursed and slit all round. Lay what only the walk sees on its
+  own `Rng` stream, so the front, and the map's baked sprite, stays as it was. Check it with
+  `--walk-lineup DIR` (four views of each building as the walk draws it).
+- **The walk's mill is its own model.** The map keeps the painted tower (`mill3d`), which has
+  only its two front faces. The walk draws `live3d::mill`, built from the kit after the
+  painting, and turns `mill3d`'s rotor on its bearing at `mill::HUB`. It is not in `models()`,
+  so the map bakes no sprite from it.
 - **Keep doors in view.** A porch post or prop in front of a door hides it from the camera.
   Check the door shows between the posts (the forester's porch sits off-centre of its door
   for this).
