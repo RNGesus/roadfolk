@@ -17,6 +17,8 @@ const STONE_TOP: f32 = 10.2;
 const BELT_TOP: f32 = 11.05;
 const TIMBER: f32 = 5.7;
 const EAVE: f32 = 18.8;
+/// How far the hood over the front door reaches out from the wall.
+const PORCH: f32 = 0.8;
 /// Where the sails turn (their axle along +x): half a unit further out than on the painted
 /// tower, to clear this roof's overhang.
 pub const HUB: Vec3 = Vec3::new(7.4, 0.0, 17.0);
@@ -66,9 +68,10 @@ pub fn model() -> Model {
     }
     kit::door(&mut g, &mut rng, &stone[0], door_u, door_z, DOOR_W, DOOR_H);
     kit::steps(&mut g, &mut rng, &stone[0], door_u - 0.5, door_u + DOOR_W + 0.5, 3, door_z / 3.0, 0.66);
-    // The porch over the door, as in the painting.
-    let porch = stone[0].at(door_u + DOOR_W * 0.5, door_z + DOOR_H + 1.9, 0.0);
-    kit::lean_to(&mut g, &mut rng, Mat::Tile, porch, Vec3::Y, DOOR_W * 0.5 + 1.0, Vec3::X, 0.55, 1.9);
+    // The hood over the door, as in the painting: shallow, as the sails sweep just in front of
+    // it (`nothing_stands_where_the_sails_turn`).
+    let porch = stone[0].at(door_u + DOOR_W * 0.5, door_z + DOOR_H + 1.5, 0.0);
+    kit::lean_to(&mut g, &mut rng, Mat::Tile, porch, Vec3::Y, DOOR_W * 0.5 + 0.8, Vec3::X, 0.62, PORCH);
     kit::door(&mut g, &mut rng, &stone[3], rear_door.u.0, rear_door.z.0, DOOR_W, DOOR_H);
     kit::steps(&mut g, &mut rng, &stone[3], rear_door.u.0 - 0.3, rear_door.u.1 + 0.3, 1, 0.45, 0.8);
 
@@ -111,6 +114,18 @@ pub fn model() -> Model {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Nothing but the bearing may stand in the disc the sails sweep: they turn from `HUB.x`
+    /// out, 11.2 long. A porch roof that reached into it had the blades cut through it.
+    #[test]
+    fn nothing_stands_where_the_sails_turn() {
+        let m = model();
+        let hit = m.geo.vertices.iter().map(|v| v.position).find(|p| {
+            let r = vec2(p.y - HUB.y, p.z - HUB.z).length();
+            p.x > HUB.x - 0.15 && r < 11.6
+        });
+        assert!(hit.is_none(), "{hit:?} is in the sails' sweep (from x {})", HUB.x);
+    }
 
     #[test]
     fn the_roof_clears_the_sails() {
