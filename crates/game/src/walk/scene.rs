@@ -180,7 +180,22 @@ void main() {
             // A leaf cube (uv 0..1 across each face), in the leaf light the bake's are: its
             // detail (rounded edges, gradients, creases) fading out with distance, where it
             // would only shimmer.
+            vec3 leaf = c;
             c = leaf_light(c, n, uv, tanU, tanV, Sun, shadow, seen, pos, 1.0 - smoothstep(45.0, 140.0, distanceToEye));
+            // From the eye a crown shows its sides and undersides, which the map never does,
+            // and the map's leaf light leaves the sides dark and the undersides bright (all sky
+            // and grass bounce). Real leaves are thin: the sun comes through them, so a crown's
+            // sides glow green even where the sun doesn't fall on them, most on the side turned
+            // from the sun and when the eye looks towards it; the undersides, which see neither
+            // sky nor sun, stay the darkest. So, in the walk only: undersides half as bright,
+            // sides lit through, both less deep in a crown, where the sky can't reach.
+            vec3 look = normalize(world - Eye);
+            float deep = mix(0.4, 1.0, seen);
+            float side = 1.0 - abs(n.z);
+            float lit = max(dot(n, Sun), 0.0) * shadow;
+            float away = max(-dot(n, Sun), 0.0) * (0.6 + 0.4 * pow(max(dot(look, Sun), 0.0), 3.0));
+            float glow = side * (0.35 * (1.0 - lit) + 0.4 * away);
+            c = c * (1.0 - 0.5 * max(-n.z, 0.0)) + leaf * deep * vec3(0.50, 0.60, 0.28) * glow;
         } else if (k == 6) {
             c *= 1.0 + 0.4 * noise(pos * 3.0);
         } else {
