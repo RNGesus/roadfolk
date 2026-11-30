@@ -335,6 +335,28 @@ fn rerun_offscreen(size: (i32, i32)) -> Option<i32> {
     }
 }
 
+/// Create output directories before opening a window or baking the art.
+#[cfg(not(target_arch = "wasm32"))]
+fn prepare_output_dirs(args: &Args) -> Result<(), String> {
+    use std::{fs, path::Path};
+
+    let create = |flag: &str, dir: &Path| {
+        fs::create_dir_all(dir).map_err(|e| format!("{flag}: cannot create directory {}: {e}", dir.display()))
+    };
+    if let Some(path) = args.screenshot.as_deref().map(Path::new) {
+        if path.file_name().is_none() || path.is_dir() {
+            return Err(format!("--screenshot: expected a file path, got {}", path.display()));
+        }
+        if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+            create("--screenshot", dir)?;
+        }
+    }
+    if let Some(dir) = &args.walk_lineup {
+        create("--walk-lineup", Path::new(dir))?;
+    }
+    Ok(())
+}
+
 fn main() {
     let args = parse_args();
     if args.headless {
@@ -344,6 +366,11 @@ fn main() {
         }
         run_headless(&args);
         return;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Err(e) = prepare_output_dirs(&args) {
+        eprintln!("{e}");
+        std::process::exit(1);
     }
     if (args.screenshot.is_some() || args.walk_test || args.walk_lineup.is_some()) && !args.visible {
         if let Some(code) = rerun_offscreen(args.size) {

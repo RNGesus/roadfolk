@@ -18,7 +18,6 @@ const VIEWS: [(f32, &str); 4] = [
 pub fn lineup(game: &Game, kinds: &[BuildingKind], dir: &str) {
     let kinds = if kinds.is_empty() { &BuildingKind::ALL[..] } else { kinds };
     let mut scene = Scene::new(&game.world.map);
-    std::fs::create_dir_all(dir).expect("lineup directory");
     for &kind in kinds {
         clear_background(Color::from_rgba(204, 219, 212, 255));
         let (w, h) = (screen_width() * 0.5, screen_height() * 0.5);
@@ -45,7 +44,6 @@ pub fn lineup(game: &Game, kinds: &[BuildingKind], dir: &str) {
 /// a road flag with the sun behind the eye and in front of it, into `DIR/fields.png`.
 pub fn nature_lineup(game: &Game, dir: &str) {
     let mut scene = Scene::new(&game.world.map);
-    std::fs::create_dir_all(dir).expect("lineup directory");
     // An oak and a pine close up, full size (before any text is drawn).
     clear_background(Color::from_rgba(204, 219, 212, 255));
     scene.grove(super::scene::Grove::Close, (0, 0, screen_width() as i32, screen_height() as i32));
