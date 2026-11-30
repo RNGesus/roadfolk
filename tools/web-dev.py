@@ -12,7 +12,7 @@ Like `vite --host`, it listens on every interface and prints the local and netwo
 into target/web and exits (a static copy you can serve anywhere). Cargo's build artifacts still use
 its configured target directory, including CARGO_TARGET_DIR.
 Page options use the game's flags as query parameters, e.g. ?demo&seed=7&zoom=2.8 or
-?lineup&kinds=Mill,Well. Native file capture and walk-test flags are not available in the browser.
+?lineup&kinds=Bakery,Well. Native file capture and walk-test flags are not available in the browser.
 """
 
 import argparse

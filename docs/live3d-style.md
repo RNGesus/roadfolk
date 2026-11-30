@@ -1,10 +1,10 @@
 # Live 3D buildings: the design system
 
-The illustrated style can draw a building from a small 3D model (`crates/game/src/live3d/`)
-instead of its painting. The model is baked once at load into a sprite that sits where the
-painting sat. This page holds the rules every model keeps to, so the bakery, forester,
-toolmaker, woodcutter and sawmill (and later the mill) read as one set. The rules live in
-code, so a new model gets them for free. Only the last section needs judgement.
+All 24 building kinds, including headquarters, have live 3D models. The overhead map bakes
+23 of them (`crates/game/src/live3d/`) into sprites in stages, with each painting standing in
+until its sprite is ready. The overhead mill draws its tower and rotor in 3D in `mill3d.rs`;
+the first-person walk uses the kit-built tower in `live3d/mill.rs` with that same rotor. These
+are the shared rules that make the models read as one set.
 
 ## 1. One rig (`live3d/mod.rs`): never per model
 
@@ -99,8 +99,9 @@ Parts:
 - Rock: `outcrop` lays a hill of big bevelled `Boulder` blocks in staggered courses under a
   height function, as the paintings' quarry and mine hills are built. Each block knows its
   `top` and its open faces (`face`), so seams, moss and shrubs go only where they show.
-- Animals: `animals.rs` bakes pigs and donkeys (and their young) in four facings and four walk
-  frames; the pig farm and donkey breeder keep them in pens the herds walk in.
+- Animals: `animals.rs` bakes pigs and donkeys (and their young) in four facings and four
+  walk frames for lineups and overhead stand-ins. `pixfolk.rs` supplies the final overhead sprites;
+  the walk draws 3D animals. `herds.rs` moves the animals in their pens.
 - Primitives: `cuboid`, `block`, `lathe`, `lathe_arc`, `rod`, `disc`.
 
 A model is composed from these. A part that two buildings would want goes into the kit, not
@@ -119,8 +120,8 @@ into the building.
   towers over the settlement as the castles of the early settlement games do, and the mill
   3.7 × (it is a tower with sails).
 
-`emitters_sit_on_the_model` checks that smoke and glow points are on the mesh. Each building
-adds its own (e.g. `smoke_comes_from_the_flue_top`).
+`emitters_sit_on_the_model` checks that smoke and glow points are on the mesh. Some models add
+their own checks, such as the bakery's `smoke_comes_from_the_chimney_top`.
 
 A slanted `strut` that starts at z = 0 dips below ground by half its width; start its foot a
 little up (the grindstone's trestles start at 0.18).
@@ -243,14 +244,14 @@ frames match exactly. The game picks the pose with `Baked::frame(angle)`.
    smoke and glow.
 2. Add it to `live3d::models()`. The illustrated style now draws it.
 3. `cargo test -p roadfolk live3d`.
-4. Review on the lineup sheet: `?lineup` (native: `--lineup`) shows each
-   painting beside its live model, with the footprint and a carrier, at zoom 2. Up close, one
-   kind fits the window: `&kinds=sawmill&zoom=6`. A sheet taller than the window scrolls
-   with the mouse wheel, the arrow keys, W/S or Page Up/Down. Then check it
+4. Review in the lineup: `?lineup` (native: `--lineup`) shows the baked building models beside
+   their paintings, with the footprint and a carrier, at zoom 2. Up close, one kind fits the
+   window: `&kinds=sawmill&zoom=6`. Use the wheel, up/down arrows, W/S or Page Up/Down to
+   scroll. Use the walk lineup to review the mill. Then check the model
    in a settlement at zoom 2.8 (`?demo&seed=7&warmup=12000&zoom=2.8`).
    Go through the checklist in [painting-to-model.md](painting-to-model.md#checking-a-model).
 
-The models so far, each with its painting in `assets/buildings/sprites/illustrated/`: bakery,
+The baked models, each with its painting in `assets/buildings/sprites/illustrated/`: bakery,
 forester (half-timbered cottage, porch, saplings in planters), woodcutter (mossy roof, log bay,
 chopping block), sawmill (open shed with the turning blade, lean-to, plank stacks), toolmaker
 (`metalworks.png`: slate roof, open bay with workbench and tools, anvil, grindstone), storehouse,
@@ -337,13 +338,13 @@ as the paintings do, not from the projected mesh. So a tree's shadow is the size
 of the painted tree's. Nature models set `Model::silhouette_shadow`, so the bake makes no
 ground shadow for them.
 
-Choosing a variant: `pick(node)` hashes the node, the same way the painted style varies.
+Choosing a variant: `pick(node)` hashes the node so a tree or stone heap keeps its appearance.
 Nature bakes after the buildings, a step at a time like them (20 models, about 0.3–1 s of
 baking each on the browser's one thread). `Baker::resize` gives each group its own render
 room, so the small models don't pay for a building-sized target.
 
 Review: `?lineup&nature&zoom=6` (native: `--lineup --nature`) shows each painting beside its models: the trees and young trees, the heaps at
-every size, and the field stages on their soil; the sheet scrolls like the buildings lineup.
+every size, and the field stages on their soil. The controls are the same as for the building lineup.
 Tests in `nature.rs` check that every model is finite, stays above ground and within its node,
 and is under 16k vertices. They also check that the trees match the paintings' width, that the
 young trees match `YOUNG_SIZE` and don't jump in height when they swap to the grown model, and

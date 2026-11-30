@@ -10,8 +10,19 @@
       "stopOnSettle": true
     },
     {
+      "name": "Test workspace",
+      "command": "cargo test -q --locked --workspace",
+      "icon": "test"
+    },
+    {
       "name": "Test first-person construction",
-      "command": "./tools/test-walk.sh"
+      "command": "./tools/test-walk.sh",
+      "icon": "test"
+    },
+    {
+      "name": "Lint workspace",
+      "command": "cargo clippy --workspace --all-targets -- -D warnings",
+      "icon": "lint"
     },
     {
       "name": "Play over VNC",

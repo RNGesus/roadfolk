@@ -1,12 +1,11 @@
 # From painting to model
 
-Each live 3D building (`crates/game/src/live3d/`) replaces a painting in
-`assets/buildings/sprites/illustrated/`. A painting is not a view of a real object: it bends the
-camera, scale and light so that what matters faces you and reads well. A model has one fixed
-camera, real geometry, real occlusion and a footprint it must stay inside. This page records
-how those conflicts were settled: rules that held up, strategies that failed, and how to
-check a model. It was built from the work and the user's feedback on the first 22 models and
-the mill (Nov 2026).
+Each live 3D building takes its cues from a painting in
+`assets/buildings/sprites/illustrated/`. The painting stands in while the overhead sprite bakes
+and still serves as menu art. A painting bends the camera, scale and light so that what matters
+faces you. A model has real geometry, real occlusion and a footprint it must stay inside. The
+overhead view uses one fixed camera, but in the walk players see every side. This page records
+the rules that held up, the strategies that failed, and how to check a model.
 
 The style rules every model follows are in [live3d-style.md](live3d-style.md); its section 5
 ("Judgement") covers the props a building shows, fidelity, noise, gameplay zoom, chunky tiles,
@@ -115,8 +114,9 @@ user has seen both.
    every vertex is finite and that nothing of a wall reaches into its openings. A NaN vertex
    hides footprint faults: one in the fisher's boat hid a shrub outside the plot.
    Clamp before `powf` on a sine or cosine.
-2. Look at the lineup up close beside the painting: `?lineup&kinds=<Kind>&zoom=6`.
-   Then add `&debug-parts` to look for glitches (see "Detecting glitches").
+2. Look at a baked model up close beside the painting: `?lineup&kinds=<Kind>&zoom=6`.
+   Then add `&debug-parts` to look for glitches (see "Detecting glitches"). For the mill,
+   use the settlement or the walk lineup instead.
 3. Look at it in a settlement at zoom 2.8:
    `?demo&seed=7&warmup=12000&zoom=2.8`. This decides whether it reads.
 4. Ask these questions of the model:
@@ -153,7 +153,8 @@ What held up:
   footprint, and the walk lays dry-stone courses from there down to the terrain. A plain flat
   skirt read as a concrete slab.
 
-Check every side with `--walk-lineup DIR [--kinds …]`: one PNG per kind, four views round it.
+Check every side with native `--walk-lineup DIR [--kinds …]`: one PNG per kind, four views
+round it. The command creates the output directory if it is missing.
 
 ## Detecting glitches
 
@@ -205,7 +206,7 @@ Look at it next to the normal lineup at zoom 6. A clean parts view doesn't mean 
 | Well | Not well-like | Neat courses, small roof, bucket; kept the original angle |
 | Smelter | Unfinished; fire boring; then fire too far out; coal shed detached | Old furnace kept, layered flickering fire inside the mouth, shed as a lean-to (pending) |
 | Armory, mint | Unused space; armour a blob | Larger houses, props at the edges, a modelled suit of armour |
-| Headquarters | Towers placed oddly, "too far from reality" | A spired ashlar castle by default, with a Z-plan tower house (towers on opposite corners, gate in the keep) available via `hq=tower`. The castle was first a tidy square with four equal turrets; it read better made irregular and tall (its own height limit, 3.2 × the half footprint) |
+| Headquarters | Towers placed oddly, "too far from reality" | A spired ashlar castle by default, with a Z-plan tower house (towers on opposite corners, gate in the keep) available via `--hq tower` or `?hq=tower`. The castle was first a tidy square with four equal turrets; it read better made irregular and tall (its own height limit, 3.2 × the half footprint) |
 | Mint | The press was tiny and hidden in the portico | A big bronze fly press out in front of the portico with a swinging ball arm (animated), the coin sign beside it, not behind it |
 | Farm | Green roof; didn't read as a farm | Thatch (a roof colour no other building has), a board barn with open wagon doors, a cart of sheaves, stooks, a bale stack; a smooth haystack read as an egg, then striped courses as a beehive, so bales replaced it |
 | All buildings (walk) | "Buildings need to be modelled from all sides"; the mill looked unfinished in first person | Back windows and doors on every building, emblems on both sides of signs, towers coursed all round; a walk-only kit mill with a hipped roof and a bearing for the map's rotor; stone footings on slopes |

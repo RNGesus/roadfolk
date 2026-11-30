@@ -25,7 +25,7 @@ Game:
 Art review:
   --lineup               Show live models beside their illustrations
   --nature               Show nature in the lineup instead of buildings
-  --kinds KIND,...       Filter the lineup by building kind (e.g. Mill,Well)
+  --kinds KIND,...       Filter the lineup by building kind (e.g. Bakery,Well)
   --debug-parts          Draw model parts in flat colours
 
 Native:

@@ -13,17 +13,17 @@ cargo run --release -p roadfolk -- --seed 7   # skip the menu: a new game on map
 cargo run --release -p roadfolk -- --continue # skip the menu: load the most recent save
 cargo run --release -p roadfolk -- --ui-scale 2   # override display scale (or ROADFOLK_UI_SCALE=2)
 cargo run --release -p roadfolk -- --headless [--seed 7] [--minutes 60]   # no window: demo economy report
-cargo run --release -p roadfolk -- --lineup [--kinds Mill,Well] [--zoom 6]   # each building's live model beside its illustration
+cargo run --release -p roadfolk -- --lineup [--kinds Bakery,Well] [--zoom 6]   # baked building models beside their illustrations
 cargo run --release -p roadfolk -- --lineup --nature   # the trees, stone heaps and grain fields beside their illustrations
-cargo test --workspace                        # headless economy + determinism tests
+cargo run --release -p roadfolk -- --help     # all command-line options
 ```
 
 ### Playing in the browser (live build)
 
 The game also builds for the browser (WebAssembly, WebGL 2), where it renders on your own machine's GPU.
-`tools/web-dev.py` builds it, serves it and rebuilds on every change under `crates/`, `web/` and the sprites;
-open pages reload themselves after each successful build, and a failed build shows the compiler error on
-the page while the last good build keeps running.
+`tools/web-dev.py` builds it, serves it and rebuilds when Rust sources, Cargo files, web files or embedded
+art change. Open pages reload after a successful build; a failed build shows the compiler error while
+the last good build keeps running.
 ```
 rustup target add wasm32-unknown-unknown      # once
 python3 -I tools/web-dev.py                   # serves on every interface, prints Local and Network URLs
@@ -31,11 +31,11 @@ python3 -I tools/web-dev.py --host 127.0.0.1 --port 8081   # this machine only, 
 python3 -I tools/web-dev.py --once            # build target/web once (static files, serve anywhere)
 ```
 Like `vite --host`, it lists the network addresses, including the Tailscale name, so on the same tailnet
-you can open e.g. `http://t3code:8080/?demo`. The URL query takes the command-line flags:
-`?demo&seed=7&zoom=2.8`. In T3 Code, import the **Play in browser (live)** action from
-`t3.json`. `?demo` (and `?seed=…`) skip the start menu; a plain URL opens it. Saves and options live in
-the browser's local storage, per site address. The live models bake a few a frame after the start, the
-illustrations standing in until each is done.
+you can open e.g. `http://t3code:8080/?demo`. Pass game options in the URL query, as in
+`?demo&seed=7&zoom=2.8`; native-only options like file capture don't apply. Bad query options warn in the
+browser console without stopping the game. In T3 Code, import **Play in browser (live)** from `t3.json`.
+`?demo` (and `?seed=…`) skip the start menu; a plain URL opens it. Saves and options live in the browser's
+local storage, per site address. Models bake in stages, with illustrations standing in as they bake.
 
 ### Playing on a headless Debian host
 
@@ -65,8 +65,8 @@ Screenshots for checking the renderer:
 `roadfolk --demo --warmup 12000 --screenshot shot.png [--size 1600x1000] [--palette] [--stock] [--zoom 2]`;
 add `--menu PAGE` (main, new, load, save or options) to capture a menu page, `--walk` to capture
 the first-person view, and `--screenshot-frame N` to wait N frames (10 by default) so smoke and
-other real-time effects have built up.
-They render on a virtual display through `xvfb-run` (Debian: `apt install xvfb xauth`, Arch: `pacman -S xorg-server-xvfb`), so no window
+other real-time effects have built up. Missing output directories are created at startup.
+Screenshots render on a virtual display through `xvfb-run` (Debian: `apt install xvfb xauth`, Arch: `pacman -S xorg-server-xvfb`), so no window
 appears and nothing grabs the mouse; without Xvfb, or with `--visible`, a normal window opens briefly.
 
 ### Walking and building in first person
@@ -87,23 +87,11 @@ To start at ground level in a working settlement, run
 `cargo run --release -p roadfolk -- --walk --demo --seed 7 --warmup 12000`.
 The browser accepts `?walk&demo&seed=7&warmup=12000`.
 
-#### Automated walk test
-
-Run `./tools/test-walk.sh` on Linux with Xvfb, xauth and Mesa. It starts a fresh, fixed-seed game,
-moves the camera, checks the view is not mirrored against the map, selects a well through the
-build palette, picks a site in perspective (at and off the screen's centre), connects the new flag
-to headquarters and verifies the simulation completes construction.
-The command returns a failing exit code on an assertion and writes five PNGs under
-`target/walk-test/`: `settlement-placement.png`, `settlement-route.png`, `settlement-construction.png`,
-`settlement-wildlife.png` and `settlement.png`.
-Pass a directory as the first argument to collect the screenshots elsewhere. The run disables game saves.
-
 To check every side of the buildings as the walk draws them, run
 `cargo run -p roadfolk -- --walk-lineup target/walk-lineup [--kinds Mill,Bakery]`. It writes one
-PNG per building with four views round it (native only). Add `--nature` for a grove of the trees
-and stone heaps instead (`nature.png`: from the eye, from above as the map, and close up). To
-step into the walk somewhere else than home, add `--look-at forest` (the thickest woods with stones
-in them) or `--look-at X,Y` to `--walk`.
+PNG per building with four views round it (native only). Add `--nature` for trees, stone heaps,
+fields and flags instead. To step into the walk somewhere other than home, add `--look-at forest`
+(the thickest woods with stones in them) or `--look-at X,Y` to `--walk`.
 
 ## Controls
 | Input | Action |
@@ -112,11 +100,19 @@ in them) or `--look-at X,Y` to `--walk`.
 | `B` | Build menu (hover a tile for cost, size and inputs/outputs) |
 | `I` | Stock panel: wares in store and made so far |
 | Left click | Use tool (after placing a building, you're dropped into road mode from its flag); inspect otherwise |
-| Right click / `Esc` | Cancel / close the menu |
+| Right click | Cancel the active tool or road |
+| `Esc` | Close the build palette, cancel the tool/road, or open/close the game menu |
 | `F` | Switch between the overhead map and first person |
-| Right-drag, `WASD`/arrows, wheel | Scroll / zoom on the map |
-| `Space`, `+` / `-` | Pause, game speed |
-| `Ctrl` + `+` / `-` / `0` | Display scale up / down / reset |
+| Map: right-drag, `WASD` or arrows | Pan the map |
+| Map: mouse wheel | Zoom around the cursor |
+| Walk: `WASD`, hold `Shift` | Move, or run |
+| Walk: arrows or right-drag | Look around |
+| `Space` | Pause/resume |
+| `+`/`=` or keypad `+`, `-` or keypad `-` | Increase or decrease simulation speed |
+| `Ctrl` + `+`/`=` / `-` / `0` (also keypad) | Display scale up / down / reset |
+| Lineup: wheel, `W`/`S` or up/down arrows | Scroll |
+| Lineup: `Page Up`; `Page Down` or `Space` | Page up; page down |
+| Menus: `Enter`, up/down arrows | Confirm or continue; select a save slot |
 
 Display scale is detected from the desktop (`GDK_SCALE` / `QT_SCALE_FACTOR`, needed under XWayland with
 zero-scaling where the window gets raw pixels) and scales both the map and the HUD; the HUD shrinks if the
@@ -146,7 +142,7 @@ Every building kind is one row in the table in `crates/sim/src/economy.rs` (size
 warehouse, field worker, workshop or mine).
 - **Sizes.** Small and medium buildings take one node (medium needs its neighbours free of trees and rocks),
   large ones (farm, pig farm, donkey breeder) also cover the W, E, NW and NE nodes, mines need mountain.
-  While placing, each free node shows the largest size that fits.
+  While placing, legal sites show the selected building's size.
 - **Chains.** Wood → sawmill; quarry; fisher, hunter (chases deer), farm (sows and reaps fields) → mill →
   bakery (+ water from a well); pig farm → slaughterhouse; brewery; coal, iron, gold and granite mines →
   iron smelter → toolmaker, armory (swords and shields), mint.
@@ -176,21 +172,11 @@ crates/sim    pure simulation, zero dependencies, deterministic (fixed 20 Hz tic
                 Command API, checksum
   scenario.rs   auto-placement helpers (demo economy; a starting point for an AI player)
   save.rs       world to bytes and back: versioned, checksummed, validated on load
-crates/vox    scripted 3D art, zero dependencies (the earlier modelled styles; the pixel folk are
-              rendered from its figures, wares and animals)
-  lib.rs        shared palette (materials as short colour ramps), Model grid
-  kit.rs        parts: walls, half-timbering, gable/cone roofs, towers, doors, windows, logs, saw blade...
-  catalog.rs    the voxel models, each a few lines of kit calls
-  bake.rs       CPU ray caster to isometric sprites: face light, corner AO, self-shadow, outlines
-  shape.rs      models as shapes (signed distance fields): smooth renderer, voxelizer at any density;
-                emitters (where a building smokes, steams, sparks or glows while it works)
-  parts.rs      the kit again as shapes: round logs, recessed windows, proud beams, sloped roofs
-  models.rs     every catalog model as shapes, same layout and units; workers' work poses
-  nature.rs     stones, rubble, deer, pack donkeys, decoration (bushes, flowers, reeds, outcrops)
-  props.rs      wares, flags, grain fields, mill sails, per theme
-  look.rs       face light and pixel-scale surface patterns for the smooth renderer
+crates/vox    shared art code, including shapes and CPU rendering used by the pixel folk
 crates/game   macroquad renderer + input; turns clicks into sim::Command
-  main.rs       input, map drawing, stand-in sprites (deer, donkeys, young fields, wares)
+  main.rs       start-up, input, and map drawing
+  args.rs       game options, usage and validation
+  web.rs        native arguments and browser URL query parsing
   hud.rs        top bar, build menu, stock panel, inspector text
   art.rs        the illustrations and the live models baked over them: placement, sheared shadows,
                 construction reveal, emitter points
@@ -215,39 +201,29 @@ tools/sprites     local sprite generation, background removal, variant picker
 The renderer only reads `World` and sends `Command`s, so the sim can be driven headless
 (tests, balancing bots, servers) and later moved behind lockstep networking.
 
-## Building art
-Building sprites are generated locally with FLUX.2 klein 4B (run through Unsloth Studio's Python) from
-`assets/buildings/buildings.toml`, which lists every building role of the classic road-economy games with
-a shared style prompt and reference image. Nothing leaves the machine.
-```
-PY=~/.unsloth/studio/unsloth_studio/bin/python
-$PY -I tools/sprites/gen_buildings.py mill -n 6          # candidates -> assets/buildings/gen/ (git-ignored)
-$PY -I tools/sprites/gen_buildings.py --recut            # redo background removal
-python3 tools/sprites/sails.py                           # mill previews with the sails the game draws
-python3 tools/sprites/picker.py page                     # clickable picker -> gen/picker.html
-python3 tools/sprites/picker.py apply 'keep: mill_3  redo: bakery'   # export picks to assets/buildings/sprites
-```
-This made the first painted set (`assets/buildings/sprites/*.png`), which the game no longer draws. The
-illustrations it draws are in `assets/buildings/sprites/illustrated`, one for each of the 24 building kinds
-(the toolmaker uses the metalworks art). The mill's illustration has no sails: in menus the game draws
-them on its hub, with the geometry in `sails.py`; on the map the mill is modelled (`mill3d.rs`).
-
 ## Illustrated art and live models
-The game draws one style. Every building, tree, stone heap and grain field is modelled in 3D in
-`crates/game/src/live3d` after its illustration (`assets/buildings/sprites/illustrated`) and baked into a
-sprite a few a frame after the start; until a model is done its illustration stands in, so the
-illustrations stay in the game. `--lineup` (`?lineup`) shows each live model beside its illustration,
-`--lineup --nature` the trees, heaps and fields; [docs/live3d-style.md](docs/live3d-style.md) and
-[docs/painting-to-model.md](docs/painting-to-model.md) describe how a painting becomes a model.
+The 24 building illustrations in `assets/buildings/sprites/illustrated/` serve as menu art and stand in
+for the overhead sprites while `crates/game/src/live3d/` bakes their models. Trees, stone heaps and grain
+fields also have both paintings and models. The overhead mill renders its moving sails in 3D each frame
+(`mill3d.rs`), so review it in a settlement or in `--walk-lineup`. `--lineup` (`?lineup`) shows the baked
+building models beside their illustrations; `--lineup --nature` shows the trees, heaps and fields.
+See [docs/art-notes.md](docs/art-notes.md),
+[docs/live3d-style.md](docs/live3d-style.md) and [docs/painting-to-model.md](docs/painting-to-model.md).
 
-Earlier versions also had voxel, smooth and fine styles built in `crates/vox`, three building themes
-(default, desert, asian) and a first painted set (`assets/buildings/sprites/*.png`). The game no longer
-draws them; the crate stays for the pixel folk, which are rendered from its figures, wares and
-animals, and the git history has the code that drew the rest (`crates/game/src/voxart.rs`).
+## Testing
 
-Style direction, known weak spots and the planned next steps are in [docs/art-notes.md](docs/art-notes.md).
+```sh
+cargo test -q --locked --workspace
+./tools/test-walk.sh                 # Linux with Xvfb, xauth and Mesa
+cargo clippy --workspace --all-targets -- -D warnings
+```
+
+The walk test uses a fixed seed and disables saves. It checks movement, map orientation, first-person
+picking, placing a well, connecting it to headquarters and completing construction. It exits nonzero
+on failure and writes placement, route, construction, wildlife and settlement PNGs to `target/walk-test/`.
+Pass an output directory as the first argument to write the PNGs elsewhere.
 
 ## Not in the POC yet
 Demolition, territory/borders, military buildings and soldiers (swords and shields are made but not used yet),
 harbours and ships, worker walk-in from HQ, building priorities and stock-target controls in the UI,
-AI opponent, painted sprites for trees, rocks and people.
+and an AI opponent.
