@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 """Live browser build of Roadfolk.
 
-Builds the game for the web (wasm32), serves it, and rebuilds whenever a file under crates/, web/ or
-the embedded sprites changes. Open pages reload themselves after each successful build; a failed
-build keeps the last good one running and shows the compiler error on the page.
+Builds the game for WebAssembly (WebGL 2), serves it, and rebuilds when Rust sources, Cargo files,
+web files or embedded art change. Open pages reload themselves after each successful build; a
+failed build keeps the last good one running and shows the compiler error on the page.
 
     python3 -I tools/web-dev.py [--port 8080] [--host 0.0.0.0] [--once]
 
 Like `vite --host`, it listens on every interface and prints the local and network addresses
 (including the Tailscale name). Pass --host 127.0.0.1 to keep it on this machine. --once builds
-into target/web and exits (a static copy you can serve anywhere).
-Page options: ?demo&seed=7&zoom=2.8 (the same as the native command-line flags).
+into target/web and exits (a static copy you can serve anywhere). Cargo's build artifacts still use
+its configured target directory, including CARGO_TARGET_DIR.
+Page options use the game's flags as query parameters, e.g. ?demo&seed=7&zoom=2.8 or
+?lineup&kinds=Mill,Well. Native file capture and walk-test flags are not available in the browser.
 """
 
 import argparse
@@ -29,8 +31,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "target" / "web"
 TARGET = "wasm32-unknown-unknown"
-WASM = ROOT / "target" / TARGET / "release" / "roadfolk.wasm"
-WATCHED = [ROOT / "crates", ROOT / "web", ROOT / "assets" / "buildings" / "sprites", ROOT / "assets" / "icon.svg",
+WATCHED = [ROOT / "crates", ROOT / "web", ROOT / "assets" / "buildings" / "sprites" / "illustrated",
+           ROOT / "assets" / "buildings" / "mill3d", ROOT / "assets" / "icon.svg",
            ROOT / "Cargo.toml", ROOT / "Cargo.lock"]
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
@@ -48,11 +50,15 @@ def cargo_env():
     return env
 
 
-def gl_js():
+def cargo_metadata():
+    run = subprocess.run(["cargo", "metadata", "--format-version", "1", "--locked"], cwd=ROOT, env=cargo_env(),
+                         check=True, capture_output=True, text=True)
+    return json.loads(run.stdout)
+
+
+def gl_js(meta):
     """miniquad's JavaScript loader, from the exact miniquad version in Cargo.lock."""
-    meta = subprocess.run(["cargo", "metadata", "--format-version", "1", "--locked"], cwd=ROOT, env=cargo_env(),
-                          check=True, capture_output=True, text=True)
-    for pkg in json.loads(meta.stdout)["packages"]:
+    for pkg in meta["packages"]:
         if pkg["name"] == "miniquad":
             return Path(pkg["manifest_path"]).parent / "js" / "gl.js"
     sys.exit("miniquad not found in cargo metadata")
@@ -80,7 +86,9 @@ class Builds:
     """Builds into OUT and keeps build.json up to date for the pages."""
 
     def __init__(self):
-        self.gl_js = gl_js()
+        meta = cargo_metadata()
+        self.gl_js = gl_js(meta)
+        self.wasm = Path(meta["target_directory"]) / TARGET / "release" / "roadfolk.wasm"
         self.state = {"id": None, "ok": False, "building": False, "error": None}
         OUT.mkdir(parents=True, exist_ok=True)
 
@@ -109,7 +117,7 @@ class Builds:
         shutil.copyfile(self.gl_js, OUT / "gl.js")
         shutil.copyfile(ROOT / "assets" / "icon.svg", OUT / "icon.svg")
         tmp = OUT / "roadfolk.wasm.tmp"
-        shutil.copyfile(WASM, tmp)
+        shutil.copyfile(self.wasm, tmp)
         tmp.replace(OUT / "roadfolk.wasm")
         build_id = f"{int(time.time() * 1000)}"
         size = (OUT / "roadfolk.wasm").stat().st_size / 1e6
