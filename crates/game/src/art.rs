@@ -601,6 +601,11 @@ impl Art {
         self.pixel_bake = None;
     }
 
+    /// No map sprites are needed for a walk-only test; the palette can use the paintings.
+    pub fn skip_map_baking(&mut self) {
+        self.illustrated.pending = None;
+    }
+
     /// The pixel folk, once they are rendered.
     pub fn walk_folk(&self) -> Option<&crate::pixfolk::PixelFolk> {
         self.pixel_folk.as_ref()

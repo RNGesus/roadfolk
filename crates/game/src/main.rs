@@ -302,8 +302,24 @@ async fn play(args: Args) {
     for _ in 0..args.warmup {
         game.world.tick();
     }
-    // The lineups show no settlers: don't spend their first seconds drawing them.
-    if args.lineup { game.art.skip_folk(); }
+    // Walk portraits render their own meshes and don't show a HUD or settlers.
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(dir) = &args.walk_lineup {
+        if args.nature {
+            walk::nature_lineup(game, dir);
+        } else {
+            walk::lineup(game, &args.kinds, dir);
+        }
+        return;
+    }
+    if args.lineup {
+        // Map lineups use the illustrated carrier for scale, not the pixel folk.
+        game.art.skip_folk();
+    }
+    if args.walk_test {
+        // Keep the settlers, but use mesh buildings and the palette's illustrated icons.
+        game.art.skip_map_baking();
+    }
     if let Some(spec) = &args.look_at {
         match look_target(&game.world.map, spec) {
             Some(n) => game.view.cam = game.node_pos[n as usize],
@@ -361,11 +377,6 @@ async fn play(args: Args) {
         frame += 1;
         if args.walk_test && frame == WALK_TEST_FRAME {
             walk::smoke(&mut app.game, args.screenshot.as_deref());
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Some(dir) = args.walk_lineup.as_deref().filter(|_| frame == 3) {
-            if args.nature { walk::nature_lineup(&app.game, dir) } else { walk::lineup(&app.game, &args.kinds, dir) }
-            return;
         }
         if args.walk_test && frame == 10 && args.screenshot.is_none() {
             return;
