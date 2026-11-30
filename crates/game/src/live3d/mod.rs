@@ -45,7 +45,7 @@ pub mod kit;
 pub mod lineup;
 mod shaders;
 
-/// World pixels per model unit, shared with the live mill (`mill3d::WORLD_SCALE`).
+/// World pixels per model unit, shared with the live mill.
 pub const UNIT: f32 = 2.45;
 /// Texture pixels per world pixel when baking: sharp up to the closest zoom (3.5) on a HiDPI screen
 /// once mipmapped.
@@ -554,12 +554,20 @@ pub fn top(geo: &Geo) -> f32 {
     geo.vertices.iter().map(|v| view.transform_point3(v.position).y - node).fold(0.0, f32::max) * UNIT
 }
 
-/// The model flattened onto the ground along the sun offset, in world pixels from the node.
-fn shadow_matrix() -> Mat4 {
-    let x = vec2(-0.707_106_8, 0.353_553_4) * UNIT;
-    let y = vec2(0.707_106_8, 0.353_553_4) * UNIT;
-    let h = crate::SUN_SHADOW * (0.866_025_4 * UNIT);
-    Mat4::from_cols(x.extend(0.0).extend(0.0), y.extend(0.0).extend(0.0), h.extend(0.0).extend(0.0), Vec4::W)
+/// The model flattened onto the ground along the sun offset, at `node` and `zoom`.
+pub(super) fn shadow_matrix(node: Vec2, zoom: f32) -> Mat4 {
+    use std::f32::consts::FRAC_1_SQRT_2;
+
+    let k = UNIT * zoom;
+    let x = vec2(-1.0, 0.5) * FRAC_1_SQRT_2 * k;
+    let y = vec2(1.0, 0.5) * FRAC_1_SQRT_2 * k;
+    let h = crate::SUN_SHADOW * (0.866_025_4 * k);
+    Mat4::from_cols(
+        x.extend(0.0).extend(0.0),
+        y.extend(0.0).extend(0.0),
+        h.extend(0.0).extend(0.0),
+        node.extend(0.0).extend(1.0),
+    )
 }
 
 struct View {
@@ -884,7 +892,7 @@ pub struct BakeJob {
 /// The ground shadow of `geo` as a white mask on clear, rendered through the corner of `rt`
 /// ([`BAKE`] pixels per world pixel), and where it lies in world pixels from the node.
 fn bake_shadow(rt: &RenderTarget, material: &Material, geo: &Geo, meshes: &[Mesh]) -> (Texture2D, Rect) {
-    let m = shadow_matrix();
+    let m = shadow_matrix(Vec2::ZERO, 1.0);
     let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
     for v in &geo.vertices {
         let p = m.transform_point3(v.position).truncate();

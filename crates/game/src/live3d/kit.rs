@@ -37,6 +37,7 @@ pub const BEVEL: f32 = 0.16;
 // ------------------------------------------------------------------ primitives
 
 /// A box from `o` along three perpendicular edges `a`, `b`, `c`, its edges chamfered by `bevel`.
+#[allow(clippy::too_many_arguments)]
 pub fn cuboid(g: &mut Geo, mat: Mat, shade: f32, o: Vec3, a: Vec3, b: Vec3, c: Vec3, bevel: f32) {
     cuboid_where(g, mat, shade, o, [a, b, c], bevel, |_| true);
 }
@@ -132,6 +133,7 @@ pub fn lathe(g: &mut Geo, mat: Mat, shade: f32, base: Vec3, axis: Vec3, profile:
     lathe_arc(g, mat, shade, base, axis, profile, segments, 0.0, TAU);
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn lathe_arc(g: &mut Geo, mat: Mat, shade: f32, base: Vec3, axis: Vec3, profile: &[(f32, f32)], segments: usize, from: f32, to: f32) {
     g.next_part();
     let axis = axis.normalize();
@@ -181,6 +183,7 @@ pub fn disc(g: &mut Geo, mat: Mat, shade: f32, centre: Vec3, n: Vec3, r: f32, se
 }
 
 /// A log or post: a cylinder from `a` to `b` with `side` bark and `ends` on its caps.
+#[allow(clippy::too_many_arguments)]
 pub fn rod(g: &mut Geo, side: Mat, ends: Mat, shade: f32, a: Vec3, b: Vec3, r: f32, segments: usize) {
     let axis = b - a;
     lathe(g, side, shade, a, axis, &[(r, 0.0), (r, axis.length())], segments);
@@ -225,6 +228,7 @@ impl Frame {
         self.o + self.u * u + Vec3::Z * z + self.n * d
     }
     /// A box spanning `u0..u1`, `z0..z1` and `d0..d1` (negative depth is inside the wall).
+    #[allow(clippy::too_many_arguments)]
     pub fn boxed(&self, g: &mut Geo, mat: Mat, shade: f32, u: (f32, f32), z: (f32, f32), d: (f32, f32), bevel: f32) {
         cuboid(g, mat, shade, self.at(u.0, z.0, d.0), self.u * (u.1 - u.0), Vec3::Z * (z.1 - z.0), self.n * (d.1 - d.0), bevel);
     }
@@ -504,6 +508,7 @@ impl Gable {
 /// running `slope_len` down `down` (unit, down the slope and outwards): dark boards, courses of
 /// [`pantile`]s in columns from verge to verge (the same tile throughout), barge boards down
 /// both verges and a fascia under the eave.
+#[allow(clippy::too_many_arguments)]
 pub fn slope(g: &mut Geo, rng: &mut Rng, tile: Mat, top: Vec3, r: Vec3, len: f32, down: Vec3, slope_len: f32) {
     let r = r.normalize();
     let mut up = r.cross(down).normalize();
@@ -554,6 +559,7 @@ pub fn slope(g: &mut Geo, rng: &mut Rng, tile: Mat, top: Vec3, r: Vec3, len: f32
 /// Thatch on one roof slope (see [`slope`]): thick courses of straw laid in bundles of uneven
 /// width, each course lapping the one below with a rounded, ragged front, on a dark straw bed.
 /// The eave course is the thickest and hangs out past the rest, as thatch is cut.
+#[allow(clippy::too_many_arguments)]
 fn thatch(g: &mut Geo, rng: &mut Rng, top: Vec3, r: Vec3, len: f32, down: Vec3, up: Vec3, slope_len: f32) {
     let len = len + 0.25;
     cuboid(g, Mat::Thatch, 0.62, top - r * len - up * 0.2, r * len * 2.0, down * slope_len, up * 0.3, 0.0);
@@ -605,6 +611,7 @@ fn thatch_ridge(g: &mut Geo, rng: &mut Rng, top: Vec3, r: Vec3, len: f32) {
 /// A lean-to roof against a wall: hangs from the line through `top` along `r` (`len` either
 /// way), sloping `out` (horizontal) at `pitch` until it reaches `reach` out from the wall, with
 /// a header beam against the wall under its top. Returns the height of its eave.
+#[allow(clippy::too_many_arguments)]
 pub fn lean_to(g: &mut Geo, rng: &mut Rng, tile: Mat, top: Vec3, r: Vec3, len: f32, out: Vec3, pitch: f32, reach: f32) -> f32 {
     let out = vec3(out.x, out.y, 0.0).normalize();
     let down = (out * pitch.cos() - Vec3::Z * pitch.sin()).normalize();
@@ -678,6 +685,7 @@ pub fn hip_roof(g: &mut Geo, rng: &mut Rng, tile: Mat, centre: Vec2, half: f32, 
 /// the slope (unit `along`) and `t` thick (along `up`), nearly flat on top (`arch` of crown),
 /// its sides and front edge rounded by a small bevel, its front a straight face that stands
 /// proud of the course below.
+#[allow(clippy::too_many_arguments)]
 pub fn pantile(g: &mut Geo, mat: Mat, shade: f32, o: Vec3, across: Vec3, along: Vec3, up: Vec3, size: (f32, f32), t: f32, arch: f32) {
     g.next_part();
     let first = g.vertices.len();
@@ -754,8 +762,8 @@ fn edge_shine(g: &mut Geo, first: usize, o: Vec3, axes: (Vec3, Vec3, Vec3), size
         let band = smoothstep(0.0, 0.3 * b, d) * (1.0 - smoothstep(0.5 * b, b, d));
         let facing = 0.35 + 0.65 * v.normal.truncate().dot(sun).clamp(0.0, 1.0);
         let k = 0.6 * band * facing;
-        for c in 0..3 {
-            v.color[c] = (v.color[c] as f32 + (SHINE[c] - v.color[c] as f32) * k) as u8;
+        for (c, shine) in v.color.iter_mut().zip(SHINE) {
+            *c = (*c as f32 + (shine - *c as f32) * k) as u8;
         }
     }
 }
@@ -823,6 +831,7 @@ pub fn arched_door(g: &mut Geo, rng: &mut Rng, f: &Frame, u0: f32, z0: f32, w: f
 
 /// Jambs, voussoirs of `mat` and stone over the shoulders round an arched opening (see
 /// [`arched_hole`]).
+#[allow(clippy::too_many_arguments)]
 pub fn arch_ring(g: &mut Geo, rng: &mut Rng, f: &Frame, u0: f32, z0: f32, w: f32, h: f32, mat: Mat) {
     let r = w * 0.5;
     let uc = u0 + r;
@@ -920,6 +929,7 @@ pub fn shutters(g: &mut Geo, rng: &mut Rng, f: &Frame, u0: f32, z0: f32, w: f32,
 }
 
 /// Stone steps up to a door threshold at `rise * n`, in front of `u0..u1`.
+#[allow(clippy::too_many_arguments)]
 pub fn steps(g: &mut Geo, rng: &mut Rng, f: &Frame, u0: f32, u1: f32, n: usize, rise: f32, run: f32) {
     // Each tread is laid from a few big dressed blocks, well rounded, so the flight reads as
     // heavy stone at gameplay zoom.
@@ -1104,6 +1114,7 @@ pub fn bread_basket(g: &mut Geo, rng: &mut Rng, at: Vec3, r: f32) {
 }
 
 /// Logs stacked lengthwise along `dir` (horizontal), `rows` high, `per_row` in the bottom row.
+#[allow(clippy::too_many_arguments)]
 pub fn woodpile(g: &mut Geo, rng: &mut Rng, at: Vec3, dir: Vec3, across: Vec3, len: f32, r: f32, per_row: usize, rows: usize) {
     for row in 0..rows {
         let n = per_row - row;
@@ -1515,6 +1526,7 @@ pub fn lantern(g: &mut Geo, at: Vec3, out: Vec3) -> Vec3 {
 /// and voussoirs of `mat`, into a dark recess `deep` into the building with a plank floor.
 /// Leave [`arched_hole`] open in the wall; what is stored inside goes between the wall and
 /// `deep`.
+#[allow(clippy::too_many_arguments)]
 pub fn arched_opening(g: &mut Geo, rng: &mut Rng, f: &Frame, u0: f32, z0: f32, w: f32, h: f32, deep: f32, mat: Mat) {
     let top = z0 + h;
     f.boxed(g, Mat::Void, 1.0, (u0, u0 + w), (z0, top), (-deep - 0.1, -deep), 0.0);
@@ -1739,6 +1751,7 @@ pub fn hay_bale(g: &mut Geo, rng: &mut Rng, at: Vec3, dir: Vec3, size: Vec3) {
 
 /// A plank trough `len` along `dir` and `w` across at `at` (bottom centre), `h` high, holding
 /// `fill` (water, grain, feed).
+#[allow(clippy::too_many_arguments)]
 pub fn trough(g: &mut Geo, rng: &mut Rng, at: Vec3, dir: Vec3, len: f32, w: f32, h: f32, fill: Mat) {
     let a = vec3(dir.x, dir.y, 0.0).normalize();
     let b = Vec3::Z.cross(a);
@@ -1928,6 +1941,7 @@ pub fn round_window(g: &mut Geo, rng: &mut Rng, c: Vec3, r: f32, s: Slot, mat: M
 /// A ring of stone corbels round a tower of radius `r` at `c` (its foot), under a course that
 /// steps out `out` from `z` to `z + h`: where a tower's roof or its battlements are carried
 /// out over the wall.
+#[allow(clippy::too_many_arguments)]
 pub fn corbel_ring(g: &mut Geo, rng: &mut Rng, c: Vec3, r: f32, z: f32, out: f32, h: f32, mat: Mat) {
     let n = (TAU * r / 1.1).round().max(6.0) as usize;
     for k in 0..n {
@@ -1991,6 +2005,7 @@ pub fn cone_roof(g: &mut Geo, rng: &mut Rng, tile: Mat, c: Vec3, r: f32, h: f32,
 /// Battlements along a wall face: a parapet from `z` up `h`, carried `out` past the wall on a
 /// row of corbels, with merlons along its top and a coping on each. A corbel that would meet
 /// one of `keep` (openings and whatever hangs round them, as wall rectangles) is left out.
+#[allow(clippy::too_many_arguments)]
 pub fn battlements(g: &mut Geo, rng: &mut Rng, f: &Frame, len: f32, z: f32, out: f32, h: f32, keep: &[Hole], mat: Mat) {
     // Corbels under the parapet.
     let n = (len / 1.25).round().max(1.0) as usize;
@@ -2035,6 +2050,7 @@ pub fn battlements(g: &mut Geo, rng: &mut Rng, f: &Frame, len: f32, z: f32, out:
 /// A gable end filled with stepped courses of `mat` (stone, not plaster and oak): the triangle
 /// under a roof of half span `hs` and `rise`, its foot centred on `base`, across `s`, `depth`
 /// deep behind it along `-r`. One part, so no ink runs between the steps.
+#[allow(clippy::too_many_arguments)]
 pub fn stepped_gable(g: &mut Geo, mat: Mat, base: Vec3, s: Vec3, r: Vec3, hs: f32, rise: f32, depth: f32) {
     let steps = 8;
     g.one_part(|g| {

@@ -77,7 +77,7 @@ fn sheet(art: &Art, zoom: f32, only: &[sim::BuildingKind], scroll: f32) -> f32 {
                 let width = (pen.hi[0] - pen.lo[0]).min(pen.hi[1] - pen.lo[1]);
                 for (k, young) in [(-1.0, true), (1.0, false)] {
                     let p = c + across * k * width * 0.22 + along * k * 0.8;
-                    let heading = if (i + (k > 0.0) as usize) % 2 == 0 { along } else { -along };
+                    let heading = if (i + (k > 0.0) as usize).is_multiple_of(2) { along } else { -along };
                     let (Some(g), Some(ahead)) = (sprite.ground_point(p), sprite.ground_point(p + heading)) else { continue };
                     if let Some(s) = art.pen_animal(donkey, young, ahead - g, i == 0, angle / 4.0) {
                         s.draw(s.place(node + g * zoom, zoom), WHITE);
@@ -87,7 +87,7 @@ fn sheet(art: &Art, zoom: f32, only: &[sim::BuildingKind], scroll: f32) -> f32 {
             let c = &ill.carrier[0];
             let p = node + vec2(half * 1.414 + 8.0 * zoom, 0.0);
             c.draw(c.place(p, zoom), WHITE);
-            draw_text(&format!("{kind:?} {label}"), node.x - 60.0, node.y + half + 24.0, 22.0, WHITE);
+            draw_text(format!("{kind:?} {label}"), node.x - 60.0, node.y + half + 24.0, 22.0, WHITE);
             node.x += half * 3.6;
         }
         node.x += half * 0.6;

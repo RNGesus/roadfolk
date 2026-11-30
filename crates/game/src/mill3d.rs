@@ -2,9 +2,10 @@
 //! geometry; the resulting image occupies one slot in the map's sprite order.
 use macroquad::prelude::*;
 
+use crate::live3d::{shadow_matrix, UNIT};
+
 const FRAME: f32 = 42.0;
 const CENTRE_Z: f32 = 11.0;
-const WORLD_SCALE: f32 = 2.45;
 pub(crate) const HUB: Vec3 = Vec3::new(6.9, 0.0, 17.0);
 
 struct Geometry(Mesh);
@@ -626,7 +627,7 @@ impl Mill {
     pub fn prepare(&mut self, zoom: f32) {
         // Zoom is logical pixels per world unit. Round physical pixels up in buckets
         // so wheel events within a bucket can reuse the same multisampled target.
-        let pixels = (FRAME * WORLD_SCALE * zoom * screen_dpi_scale()).ceil() as u32;
+        let pixels = (FRAME * UNIT * zoom * screen_dpi_scale()).ceil() as u32;
         // Give normal gameplay zoom extra samples without multiplying the HiDPI allocation.
         let side = pixels
             .max(pixels.saturating_mul(2).min(640))
@@ -647,7 +648,6 @@ impl Mill {
             RenderTargetParams {
                 depth: true,
                 sample_count: 4,
-                ..Default::default()
             },
         );
         rt.texture.set_filter(FilterMode::Linear);
@@ -677,8 +677,8 @@ impl Mill {
         gl_use_default_material();
         self.draw_rotor(angle);
         pop_camera_state();
-        let size = Vec2::splat(FRAME * WORLD_SCALE * zoom);
-        let pos = node - size * 0.5 - vec2(0., CENTRE_Z * 0.8660254 * WORLD_SCALE * zoom);
+        let size = Vec2::splat(FRAME * UNIT * zoom);
+        let pos = node - size * 0.5 - vec2(0., CENTRE_Z * 0.8660254 * UNIT * zoom);
         draw_texture_ex(
             &self
                 .camera
@@ -701,7 +701,7 @@ impl Mill {
         node + vec2(
             (y - x) * std::f32::consts::FRAC_1_SQRT_2,
             (x + y) * 0.5 * std::f32::consts::FRAC_1_SQRT_2,
-        ) * (zoom * WORLD_SCALE)
+        ) * (zoom * UNIT)
     }
 
     pub fn approach(node: Vec2, zoom: f32, flag: Vec2) -> [Vec2; 3] {
@@ -788,17 +788,7 @@ impl Mill {
     }
 
     pub fn shadow(&self, node: Vec2, zoom: f32, angle: f32) {
-        let k = WORLD_SCALE * zoom;
-        // Flatten along the game's sunlight vector into the existing ground shadow pass.
-        let x = vec2(-0.707107, 0.353553) * k;
-        let y = vec2(0.707107, 0.353553) * k;
-        let h = crate::SUN_SHADOW * (0.8660254 * k);
-        let matrix = Mat4::from_cols(
-            x.extend(0.).extend(0.),
-            y.extend(0.).extend(0.),
-            h.extend(0.).extend(0.),
-            node.extend(0.).extend(1.),
-        );
+        let matrix = shadow_matrix(node, zoom);
         unsafe { get_internal_gl().quad_gl.push_model_matrix(matrix) };
         draw_mesh(&self.tower);
         self.draw_rotor(angle);

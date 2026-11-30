@@ -991,9 +991,9 @@ mod tests {
         for model in (0..PINES).map(fir).chain(std::iter::once(young_fir())) {
             let g = &model.geo;
             let mut spans = Vec::new();
-            for face in g.indices.chunks_exact(3) {
+            for &face in g.indices.as_chunks::<3>().0 {
                 if (g.vertices[face[0] as usize].normal.w - WALK_LEAF).abs() < 0.5 {
-                    let [a, b, c] = [face[0], face[1], face[2]].map(|i| g.vertices[i as usize].position.z);
+                    let [a, b, c] = face.map(|i| g.vertices[i as usize].position.z);
                     spans.push((a.min(b).min(c), a.max(b).max(c)));
                 }
             }
