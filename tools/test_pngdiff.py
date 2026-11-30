@@ -80,6 +80,24 @@ class PngDiffTest(unittest.TestCase):
         self.assertEqual(allowed.returncode, 0, allowed.stderr)
         self.assertTrue(self.overlay.exists())
 
+    def test_suite_reports_missing_and_changed_shots(self):
+        base, new, out = (self.root / name for name in ("base", "new", "diffs"))
+        for path in (base / "walk", new / "walk"):
+            path.mkdir(parents=True)
+        white = png([b"\xff" * 3], 3)
+        black = png([b"\x00" * 3], 3)
+        for directory in (base, new):
+            (directory / "same.png").write_bytes(white)
+        (base / "walk" / "changed.png").write_bytes(white)
+        (new / "walk" / "changed.png").write_bytes(black)
+        (base / "missing.png").write_bytes(white)
+        result = subprocess.run([TOOLS / "shots.sh", "compare", base, new, "--out", out],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(len(result.stdout.splitlines()), 3)
+        self.assertIn("missing.png: missing from NEW", result.stdout)
+        self.assertEqual(list(out.rglob("*.png")), [out / "walk" / "changed.png"])
+
     def test_sizes_and_malformed_png(self):
         valid = png([b"\xff" * 6], 3)
         for data in (valid[:-1], valid[:-1] + bytes([valid[-1] ^ 1]), b"not PNG"):
