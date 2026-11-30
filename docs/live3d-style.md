@@ -168,7 +168,8 @@ that failed and a checklist are in [painting-to-model.md](painting-to-model.md).
   both faces, and round towers coursed and slit all round. The front walls keep their shapes,
   so the map's baked sprite looks the same; its random jitter (stone and tile offsets) may
   reshuffle when back walls are drawn from the same `Rng`, so compare the map lineups before
-  and after. Where a part can be added late (tower backs, mine seams, wheat ears) give it its
+  and after with [`tools/shots.sh`](../README.md#testing). Where a part can be added late
+  (tower backs, mine seams, wheat ears) give it its
   own `Rng` and the front stays byte for byte. Check every side with `--walk-lineup DIR` (four
   views of each building as the walk draws it).
 - **The walk draws nature as the bake does, by other means.** Its trees and stone heaps are the
@@ -280,8 +281,10 @@ nature and the nature lineup only nature (`live3d::NATURE_LINEUP`).
 In a settlement the headquarters bakes first, as the view opens on it, followed by the
 remaining models in `models()` order, a step at a time (`Baker::step`: the depth from the sun,
 three sky directions, one pose or the ground shadow), as many steps as fit in about 30 ms a
-frame, so no frame waits for a whole model. The lineups keep `models()` order. Give a
-screenshot enough time or the later models still show their paintings.
+frame, so no frame waits for a whole model. The lineups keep `models()` order. Native
+`--lineup --screenshot` finishes all the required bakes first and uses a fixed frame clock,
+including for `--nature`. For a filtered before/after pair, use the same `--kinds`, `--zoom`
+and `--screenshot-frame` on both revisions, then run `python3 -I tools/pngdiff.py BASE NEW`.
 
 ## 8. Nature: trees, stone heaps and fields (`live3d/nature.rs`)
 

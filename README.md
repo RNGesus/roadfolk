@@ -64,9 +64,10 @@ Press Ctrl+C in the launcher terminal to end the game session.
 Screenshots for checking the renderer:
 `roadfolk --demo --warmup 12000 --screenshot shot.png [--size 1600x1000] [--palette] [--stock] [--zoom 2]`;
 add `--menu PAGE` (main, new, load, save or options) to capture a menu page, `--walk` to capture
-the first-person view, and `--screenshot-frame N` to wait N frames (10 by default) so smoke and
-other real-time effects have built up. Missing output directories are created at startup.
-Screenshots render on a virtual display through `xvfb-run` (Debian: `apt install xvfb xauth`, Arch: `pacman -S xorg-server-xvfb`), so no window
+the first-person view, and `--screenshot-frame N` to advance N frames at a fixed 60 Hz
+(10 by default), so smoke and other effects have time to build up. Missing output directories
+are created at startup. Screenshots render on a virtual display through `xvfb-run`
+(Debian: `apt install xvfb xauth`, Arch: `pacman -S xorg-server-xvfb`), so no window
 appears and nothing grabs the mouse; without Xvfb, or with `--visible`, a normal window opens briefly.
 
 ### Walking and building in first person
@@ -222,6 +223,37 @@ The walk test uses a fixed seed and disables saves. It checks movement, map orie
 picking, placing a well, connecting it to headquarters and completing construction. It exits nonzero
 on failure and writes placement, route, construction, wildlife and settlement PNGs to `target/walk-test/`.
 Pass an output directory as the first argument to write the PNGs elsewhere.
+
+### Before/after screenshots
+
+On Linux with Xvfb, xauth, Mesa and Python 3.10+, `./tools/shots.sh capture DIR` builds release
+once (reusing Cargo's cache) and renders the 1600×1000 reference set with seed 7 and UI scale 1:
+
+- `demo.png`: settlement after 12,000 simulation ticks, zoom 2.8.
+- `buildings.png` and `nature.png`: overhead lineups at zoom 1.5 and 2.8 respectively.
+- `walk-lineup/`: four views each of the Mill, Bakery and Well.
+- `walk-test/`: the five walk-test frames listed above.
+
+Compare on the same machine and Mesa version. Captures use software rendering and a fixed 60 Hz
+frame clock; interactive play (including the browser) still uses real time. Capture needs a new or
+empty directory and prints one line per PNG.
+
+With these tools in the baseline commit and your changes not yet committed:
+
+```sh
+shots=$(mktemp -d)
+git stash push -u
+./tools/shots.sh capture "$shots/before"
+git stash pop
+./tools/shots.sh capture "$shots/after"
+./tools/shots.sh compare "$shots/before" "$shots/after" --out "$shots/diffs"
+```
+
+`compare` prints the changed-pixel count and percentage, PSNR, and bounding box per shot, and
+exits nonzero on any difference or missing shot. `--out` highlights differences in magenta on
+otherwise dimmed copies; it only writes overlays for changed images of equal size. For one pair,
+run `python3 -I tools/pngdiff.py BASE.png NEW.png [--out DIFF.png] [--threshold PERCENT]`.
+The threshold is the maximum allowed percentage of changed pixels (default: 0).
 
 ## Not in the POC yet
 Demolition, territory/borders, military buildings and soldiers (swords and shields are made but not used yet),

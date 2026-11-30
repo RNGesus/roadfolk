@@ -153,8 +153,13 @@ What held up:
   footprint, and the walk lays dry-stone courses from there down to the terrain. A plain flat
   skirt read as a concrete slab.
 
-Check every side with native `--walk-lineup DIR [--kinds …]`: one PNG per kind, four views
-round it. The command creates the output directory if it is missing.
+Check for unintended changes with the [reference screenshot workflow](../README.md#testing):
+run `tools/shots.sh capture` before and after the edit, then `tools/shots.sh compare` to
+highlight the pixels that changed. For a close-up of one baked model, capture the same
+`--lineup --kinds <Kind> --zoom 6 --screenshot PATH` on both revisions and run
+`python3 -I tools/pngdiff.py BASE NEW --out DIFF.png`. Check every side with native
+`--walk-lineup DIR [--kinds …]`: one PNG per kind, four views round it. The command creates
+the output directory if it is missing.
 
 ## Detecting glitches
 
