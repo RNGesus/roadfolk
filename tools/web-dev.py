@@ -10,7 +10,7 @@ build keeps the last good one running and shows the compiler error on the page.
 Like `vite --host`, it listens on every interface and prints the local and network addresses
 (including the Tailscale name). Pass --host 127.0.0.1 to keep it on this machine. --once builds
 into target/web and exits (a static copy you can serve anywhere).
-Page options: ?demo&art=fine&theme=desert&seed=7 (the same as the native command-line flags).
+Page options: ?demo&seed=7&zoom=2.8 (the same as the native command-line flags).
 """
 
 import argparse
@@ -178,7 +178,7 @@ def main():
     print("\n  Roadfolk live build\n")
     for label, url in addresses(args.host, args.port):
         print(f"  ➜  {label + ':':9}{url}")
-    print(f"\n  Options: {addresses(args.host, args.port)[0][1]}?demo&art=fine&theme=desert\n", flush=True)
+    print(f"\n  Options: {addresses(args.host, args.port)[0][1]}?demo&seed=7&zoom=2.8\n", flush=True)
 
     seen = snapshot()
     builds.build()

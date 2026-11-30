@@ -20,15 +20,14 @@
 //! - a one-texel ink outline runs round the silhouette;
 //! - the shirt comes again on its own layer in neutral greys, tinted per trade when drawn.
 //!
-//! `--settlers pixel` (`?settlers=pixel`) turns them on; `P` switches between them and the
-//! style's own folk. They render a few images a frame ([`PixelBake`]), the style's own folk
-//! standing in until they are done. Sprites from here are [`Sprite::pixel`]s: `Sprite::place`
+//! They render a few images a frame ([`PixelBake`]), the illustrated carriers standing in until
+//! they are done. Sprites from here are [`Sprite::pixel`]s: `Sprite::place`
 //! scales them all by the same whole number of device pixels per texel ([`crate::art::pixel_texel`])
 //! and snaps them to the pixel grid.
 
 use crate::art::Sprite;
 use crate::live3d::Mat as LMat;
-use crate::voxart::{facing, walk_frame, FACINGS, PX_PER_WORLD};
+use crate::figures::{facing, walk_frame, FACINGS, PX_PER_WORLD};
 use macroquad::prelude::Vec2;
 use vox::bake::{A, H};
 use vox::models::{self, Pose, POSE_FRAMES};
@@ -551,7 +550,7 @@ impl PixelBake {
             let rest = self.jobs.len().saturating_sub(batch);
             let mut chunk = self.jobs.split_off(rest);
             chunk.reverse();
-            self.images.extend(crate::voxart::parallel(chunk));
+            self.images.extend(crate::figures::parallel(chunk));
             if budget.is_some_and(|b| macroquad::time::get_time() - start >= b) {
                 break;
             }
@@ -663,7 +662,7 @@ mod tests {
         let Ok(path) = std::env::var("PIXEL_SHEET") else { return };
         let zoom: usize = std::env::var("PIXEL_ZOOM").ok().and_then(|v| v.parse().ok()).unwrap_or(6);
         let started = std::time::Instant::now();
-        let images: Vec<Image> = crate::voxart::parallel(jobs());
+        let images: Vec<Image> = crate::figures::parallel(jobs());
         eprintln!("{} images in {:.2?}", images.len(), started.elapsed());
         let rows: Vec<usize> = [FACINGS * PERSON_FRAMES; 2].into_iter()
             .chain(Pose::ALL.iter().map(|_| FACINGS * POSE_FRAMES))
@@ -724,7 +723,7 @@ mod tests {
             assert!(hands(i, true)[0] > CAP_TOP - 1.5, "frame {i}: the carrying hand is not up at the load");
             assert!(hands(i, false).iter().all(|&z| z < 4.5), "frame {i}: an empty-handed figure raises a hand");
         }
-        let images = crate::voxart::parallel(jobs().into_iter().take(2 * FACINGS * PERSON_FRAMES).collect());
+        let images = crate::figures::parallel(jobs().into_iter().take(2 * FACINGS * PERSON_FRAMES).collect());
         let mut differ = 0;
         for carrying in [false, true] {
             for f in 0..FACINGS {

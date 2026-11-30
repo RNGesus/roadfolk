@@ -3,6 +3,7 @@
 mod ground;
 #[cfg(not(target_arch = "wasm32"))]
 mod lineup;
+mod occlusion;
 mod models;
 mod scene;
 mod smoke;
@@ -12,7 +13,7 @@ use macroquad::prelude::*;
 use sim::{Map, NodeId, Object, Terrain, World};
 pub use smoke::smoke;
 #[cfg(not(target_arch = "wasm32"))]
-pub use lineup::lineup;
+pub use lineup::{lineup, nature_lineup};
 
 /// The live pens of a pig farm or donkey breeder in herd units, and its flag in them, as
 /// `herds` wants them (the map view takes both from the baked sprite).
@@ -54,7 +55,7 @@ fn rock_extent(amount: u8) -> (f32, f32) {
     extents[nature::stone_size(amount).min(extents.len() - 1)]
 }
 
-const EYE: f32 = 4.1;
+pub(super) const EYE: f32 = 4.1;
 const REACH: f32 = 6. * STEP;
 /// How close the walker's eye may come to a wall, trunk or rock.
 const BODY: f32 = 0.9;

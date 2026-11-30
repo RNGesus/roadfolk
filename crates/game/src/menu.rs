@@ -8,7 +8,6 @@ use sim::{scenario, World};
 use crate::hud::{draw_text_px, text_width, BUTTON, BUTTON_EDGE, BUTTON_HOVER, BUTTON_ON, DIM, PANEL, TEXT, WARN};
 use crate::preview::Preview;
 use crate::saves::{self, Meta, Options, Slot, SlotInfo, AUTOSAVE_CHOICES};
-use crate::voxart::Style;
 use crate::{detect_scale, store, Game, Mode};
 
 /// How the game starts.
@@ -48,8 +47,6 @@ pub struct App {
     /// The menu page on screen; `None` while playing.
     page: Option<Page>,
     options: Options,
-    /// Art style and theme as last seen, to notice V and T in the game and remember them.
-    style_seen: (Style, vox::Theme),
     /// Saves and options are written (off for screenshots).
     saving: bool,
     /// Seconds of unpaused play since the last autosave.
@@ -115,8 +112,7 @@ impl App {
             world.tick();
         }
         let game = Game::new(world, scale);
-        let style_seen = (game.art.style(), game.art.theme());
-        let mut app = App { game, session: None, page: None, options, style_seen, saving, since_save: 0.0, note: None };
+        let mut app = App { game, session: None, page: None, options, saving, since_save: 0.0, note: None };
         match start {
             Start::Menu => app.open_main(),
             Start::New { seed_text, demo } => app.start_new(seed_text, demo),
@@ -145,12 +141,6 @@ impl App {
         });
     }
 
-    /// Take the current art style and theme as the starting point (set from the command line or
-    /// the options), without remembering them as a new choice.
-    pub fn sync_style(&mut self) {
-        self.style_seen = (self.game.art.style(), self.game.art.theme());
-    }
-
     /// One frame: update and draw the game and whatever menu is open. False when the game should end.
     pub fn frame(&mut self) -> bool {
         if self.saving && is_quit_requested() {
@@ -161,7 +151,6 @@ impl App {
             None => {
                 self.game.update(Mode::Play);
                 self.game.draw(true);
-                self.remember_style();
                 self.tick_autosave();
                 if std::mem::take(&mut self.game.menu_requested) {
                     self.open_main();
@@ -317,17 +306,6 @@ impl App {
         self.since_save += get_frame_time() as f64;
         if self.since_save >= self.options.autosave as f64 * 60.0 {
             self.autosave(true);
-        }
-    }
-
-    /// V and T in the game change the player's art style and theme: remember them.
-    fn remember_style(&mut self) {
-        let now = (self.game.art.style(), self.game.art.theme());
-        if now != self.style_seen {
-            self.style_seen = now;
-            self.options.art = now.0;
-            self.options.theme = now.1;
-            self.save_options();
         }
     }
 
@@ -693,11 +671,10 @@ impl App {
         let pad = 26.0 * s;
         let w = (560.0 * s).min(screen_width() - 16.0);
         let notes = [
-            "V and T change the art style and theme while playing, too. Painted and illustrated art use the default building theme.".to_owned(),
             format!("Saves are kept in {}.", store::location()),
         ];
         let lines: Vec<String> = notes.iter().flat_map(|n| wrap(n, w - 2.0 * pad, 14.0 * s)).collect();
-        let h = pad + 66.0 * s + 4.0 * 52.0 * s + lines.len() as f32 * 19.0 * s + 16.0 * s + 44.0 * s + pad;
+        let h = pad + 66.0 * s + 2.0 * 52.0 * s + lines.len() as f32 * 19.0 * s + 16.0 * s + 44.0 * s + pad;
         let p = panel(w, h);
         draw_text_px("Options", p.x + pad, p.y + pad + 26.0 * s, 32.0 * s, TITLE);
         let o = self.options;
@@ -705,9 +682,7 @@ impl App {
             Some(v) => format!("{:.0}%", v * 100.0),
             None => format!("Auto ({:.0}%)", detect_scale(None, None) * 100.0),
         };
-        let rows: [(&str, String); 4] = [
-            ("Art style", capitalize(o.art.name())),
-            ("Building theme", capitalize(o.theme.name())),
+        let rows: [(&str, String); 2] = [
             ("Display scale", scale_name(o.scale)),
             ("Autosave", if o.autosave == 0 { "Off".into() } else { format!("Every {} min", o.autosave) }),
         ];
@@ -749,20 +724,11 @@ impl App {
         let o = &mut self.options;
         match row {
             0 => {
-                o.art = cycle(&Style::ALL, o.art, dir);
-                self.game.art.set_style(o.art);
-            }
-            1 => {
-                o.theme = cycle(&vox::Theme::ALL, o.theme, dir);
-                self.game.art.set_theme(o.theme);
-            }
-            2 => {
                 o.scale = cycle(&SCALES, o.scale, dir);
                 self.game.view.scale = o.scale.unwrap_or_else(|| detect_scale(None, None));
             }
             _ => o.autosave = cycle(&AUTOSAVE_CHOICES, o.autosave, dir),
         }
-        self.style_seen = (self.game.art.style(), self.game.art.theme());
         self.save_options();
     }
 }
@@ -958,9 +924,4 @@ fn wrap(text: &str, w: f32, fs: f32) -> Vec<String> {
         lines.push(line);
     }
     lines
-}
-
-fn capitalize(s: &str) -> String {
-    let mut c = s.chars();
-    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
 }

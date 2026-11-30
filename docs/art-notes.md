@@ -1,5 +1,15 @@
 # Art notes: style, weak spots, next steps
 
+> **Since 2026-11-29 the game has one style:** the illustrated one, drawn from the live 3D models
+> (`crates/game/src/live3d/`, [live3d-style.md](live3d-style.md)) with the illustrations standing in
+> while they bake, and pixel settlers and animals (`pixfolk.rs`). The voxel, smooth and fine styles,
+> the desert and asian themes and the first painted set were taken out of the game, with their
+> contact sheets (`--voxel-sheet`, `--theme-sheet`, `--game-sheet`, `--props-sheet`,
+> `--style-sheet`) and the `V`/`T`/`P` keys. The notes on them below are history; the code that drew
+> them is `crates/game/src/voxart.rs` in the git history. To see the illustrations now, use the
+> lineup: `--lineup [--kinds Mill]` or `--lineup --nature` (`?lineup`, `?lineup&nature`) puts each
+> live model beside its illustration.
+
 Working notes on the modelled art (`crates/vox`, baked in `crates/game/src/voxart.rs`), written to pick
 the work up again later. State as of 2026-11-24 (after commit 8dd0b19, desert and asian themes), plus a
 first look in the running game on 2026-11-25 (see below).
@@ -41,29 +51,24 @@ model is done; screenshots and the lineup wait for all.
 The dev machine has no display, but the browser build runs headless, so the art can be checked in the
 running game there (see the last item). Contact sheets remain the quickest way to compare models side by side.
 
-- `--art <style> --voxel-sheet out.png` writes every model of one style.
-- `--art fine --theme-sheet out.png [--kinds Mill,Well]` writes the same buildings in every theme.
-- `--art fine --game-sheet out.png` writes everything at game size (0.58 screen px per sprite px, HiDPI).
-- `--art fine --props-sheet out.png` writes the small things (see below): one sheet per theme
-  (`out-<theme>.png`) and all themes at game size (`out-game.png`). `PROPS_ZOOM=4 PROPS_ROWS=3,4` zooms in
-  on chosen rows (0 ware icons, 1 flags, fields and mills, 2 decoration, 3 and 4 work poses).
-- For close-ups: `FOCUS=out.png [FOCUS_CLOSE=Bakery,Fisher] [FOCUS_THEME=desert] cargo test -p roadfolk focus -- --ignored`.
+- `--lineup [--kinds Mill,Well] [--zoom 6]` shows each live building model beside its illustration;
+  `--lineup --nature` the trees, stone heaps and fields. `--walk-lineup DIR` writes each building from
+  four sides as the first-person walk draws it, `--walk-lineup DIR --nature` the trees and stones,
+  and `--walk --look-at forest` steps into the walk among trees and stones.
 - **In the running game, on the dev machine:** serve the live browser build with
   `python3 -I tools/web-dev.py --host 127.0.0.1 --port 8081` (it rebuilds and reloads on every change), and
   drive it with the `agent-browser` CLI. Its headless Chrome renders WebGL 2 without a display:
   ```
   agent-browser set viewport 1600 1000
-  agent-browser open "http://127.0.0.1:8081/?demo&art=fine&seed=7"
+  agent-browser open "http://127.0.0.1:8081/?demo&seed=7"
   agent-browser press +                          # 4 times for x16, so buildings finish quickly
   agent-browser mouse move 800 300; agent-browser mouse wheel -300   # zoom in at a point
-  agent-browser press v                          # next art style (t: next theme)
   agent-browser screenshot shot.png
   agent-browser close
   ```
   Hovering a building shows its state in the bottom left. The T3 Code preview pane cannot open the game
-  here (the T3 server runs as root, so Chrome's sandbox does not start). `V` cycles painted → voxel →
-  smooth → fine, and the message naming the style fades quickly, so note which style a screenshot shows.
-  Each switch bakes on one thread for a few seconds.
+  here (the T3 server runs as root, so Chrome's sandbox does not start). The live models bake for a
+  while after the start (the illustrations stand in meanwhile), so wait before judging a screenshot.
 - **Recording animations** (smoke, sails, the saw blade, the pens): `agent-browser` records the page to
   video, and ffmpeg cuts out the region to show as a cropped MP4. The dev machine's ffmpeg comes from mise and is not on `PATH` by
   default:

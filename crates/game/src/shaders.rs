@@ -50,7 +50,8 @@ float fbm(vec2 p) {
 "#;
 
 /// Terrain: texcoord = ground-plane world position, color0 = (sand, rock, snow, water depth),
-/// normal = (surface normal xyz, water mask). Everything else is procedural.
+/// normal = (surface normal xy, height above the nearest water's level, water mask); the normal
+/// points up, so its z is rebuilt. Everything else is procedural.
 const TERRAIN_BODY: &str = r#"
 varying highp vec2 uv;
 varying highp vec4 attr;
@@ -58,7 +59,6 @@ varying highp vec4 nrm;
 
 uniform float Time;
 uniform float Zoom;
-uniform float Illustrated;
 
 const vec3 LIGHT = vec3(-0.5345, -0.5345, 0.6547); // normalize(-1, -1, 1.4): sun from the north-west
 const vec3 SUN = vec3(1.0, 0.95, 0.84);
@@ -67,7 +67,7 @@ const vec3 SKY = vec3(0.62, 0.72, 0.92);
 void main() {
     vec2 wp = uv;
     vec2 p = wp / 32.0; // in node units
-    vec3 n = normalize(nrm.xyz);
+    vec3 n = vec3(nrm.xy, sqrt(max(1.0 - dot(nrm.xy, nrm.xy), 0.0)));
     // Fine detail fades out when zoomed out so it doesn't shimmer.
     float fine = clamp((Zoom - 0.6) / 1.2, 0.0, 1.0);
 
@@ -102,8 +102,9 @@ void main() {
     // --- Snow
     vec3 snow = vec3(0.93, 0.95, 0.99) * (0.96 + 0.06 * detail);
 
-    if (Illustrated > 0.5) {
-        // Golden meadow broken into broad patches with short, directional brush marks.
+    // The illustrated look: golden meadow broken into broad patches with short, directional
+    // brush marks, and warmer rock.
+    {
         float patch = smoothstep(0.28, 0.73, macro);
         float stroke = noise(vec2(wp.x * 0.37 + wp.y * 0.21, wp.y * 0.65));
         grass = mix(vec3(0.48, 0.54, 0.22), vec3(0.72, 0.70, 0.32), patch);
@@ -114,7 +115,10 @@ void main() {
 
     float slope = 1.0 - n.z;
     // Beaches hug the shoreline: driven by the (noisy) water mask, not a free-floating field.
-    float waterN = nrm.w + edge * 0.28;
+    // Water is flat: where a bank rises more than a height step above the water's level, the
+    // water and its beach end, so they never climb a slope up the screen.
+    float bank = nrm.z - 1.0 - edge * 1.6;
+    float waterN = nrm.w + edge * 0.28 - max(bank, 0.0) * 0.6;
     float sandW = max(smoothstep(0.13, 0.30, waterN), smoothstep(0.55, 0.75, attr.x + edge * 0.25)) * (1.0 - smoothstep(0.4, 0.7, attr.y));
     float rockW = smoothstep(0.40, 0.60, attr.y + edge * 0.5 + smoothstep(0.30, 0.55, slope) * 0.5);
     float snowW = smoothstep(0.40, 0.60, attr.z + edge * 0.5 - slope * 0.3);
@@ -161,6 +165,8 @@ void main() {
         float waves = sin(shore * 70.0 - t * 1.8 + fbm(p * 3.0) * 5.0) * 0.5 + 0.5;
         float foam = smoothstep(0.18, 0.0, shore) * smoothstep(0.6, 0.95, waves * 0.7 + noise(wp * 0.25 + t * 0.6) * 0.5);
         foam += smoothstep(0.025, 0.0, shore) * 0.9;
+        // Surf where a bank rises out of the water (the cut above leaves only a sliver of shore).
+        foam += smoothstep(-0.7, 0.0, bank) * 0.8;
         wc = mix(wc, vec3(0.96, 0.98, 1.0), clamp(foam, 0.0, 1.0) * 0.85);
 
         // Soften the transition so the coast isn't aliased

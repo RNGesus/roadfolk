@@ -2,13 +2,12 @@
 //! darker crumbling edge, the dirt itself with a little give in its width, two wheel ruts with a
 //! lighter worn strip between them, pebbles, and grass tufts along the edges. Busy roads (those
 //! that got a donkey) are wider and gravelled; the footpaths from buildings to their flags are
-//! narrow and rutless. Each theme has its own earth.
+//! narrow and rutless.
 //!
 //! Corners are rounded slightly, so the road still passes close to every node the carriers walk
 //! through. Everything is seeded by the road's end nodes, so the details stay put frame to frame.
 
 use macroquad::prelude::*;
-use vox::Theme;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -50,50 +49,20 @@ fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color {
     Color::from_rgba(r, g, b, a)
 }
 
-fn palette(theme: Theme) -> Palette {
-    let tufts = (rgb(54, 100, 32), rgb(104, 156, 56));
-    match theme {
-        Theme::Default => Palette {
-            verge: rgba(92, 86, 40, 80),
-            edge: rgb(124, 96, 60),
-            dirt: rgb(178, 148, 100),
-            worn: rgba(204, 178, 132, 200),
-            rut: rgba(138, 108, 70, 150),
-            gravel: rgb(170, 158, 134),
-            gravel_worn: rgba(194, 184, 160, 200),
-            stone_light: rgb(216, 206, 184),
-            stone_dark: rgb(98, 86, 70),
-            tuft_dark: tufts.0,
-            tuft_light: tufts.1,
-        },
-        // Pale sand packed hard, adobe-coloured gravel.
-        Theme::Desert => Palette {
-            verge: rgba(150, 128, 76, 80),
-            edge: rgb(166, 132, 86),
-            dirt: rgb(212, 182, 132),
-            worn: rgba(230, 208, 162, 200),
-            rut: rgba(176, 144, 98, 150),
-            gravel: rgb(204, 184, 148),
-            gravel_worn: rgba(224, 208, 176, 200),
-            stone_light: rgb(236, 222, 192),
-            stone_dark: rgb(130, 104, 72),
-            tuft_dark: rgb(96, 110, 44),
-            tuft_light: rgb(150, 156, 74),
-        },
-        // Darker, greyer earth and blue-grey gravel.
-        Theme::Asian => Palette {
-            verge: rgba(70, 76, 40, 80),
-            edge: rgb(104, 88, 64),
-            dirt: rgb(160, 138, 104),
-            worn: rgba(182, 162, 128, 200),
-            rut: rgba(122, 104, 78, 150),
-            gravel: rgb(146, 144, 136),
-            gravel_worn: rgba(170, 168, 160, 200),
-            stone_light: rgb(200, 198, 190),
-            stone_dark: rgb(84, 82, 78),
-            tuft_dark: tufts.0,
-            tuft_light: tufts.1,
-        },
+/// Packed brown earth and grey gravel.
+fn palette() -> Palette {
+    Palette {
+        verge: rgba(92, 86, 40, 80),
+        edge: rgb(124, 96, 60),
+        dirt: rgb(178, 148, 100),
+        worn: rgba(204, 178, 132, 200),
+        rut: rgba(138, 108, 70, 150),
+        gravel: rgb(170, 158, 134),
+        gravel_worn: rgba(194, 184, 160, 200),
+        stone_light: rgb(216, 206, 184),
+        stone_dark: rgb(98, 86, 70),
+        tuft_dark: rgb(54, 100, 32),
+        tuft_light: rgb(104, 156, 56),
     }
 }
 
@@ -213,8 +182,8 @@ impl Strip {
 
 /// Draws all `roads` and a trodden patch round each flag in `flags` (screen px), layer by layer
 /// so roads meeting at a flag merge instead of overlapping.
-pub fn draw(roads: &[Strip], flags: &[Vec2], z: f32, theme: Theme) {
-    let pal = palette(theme);
+pub fn draw(roads: &[Strip], flags: &[Vec2], z: f32) {
+    let pal = palette();
     let disc = |p: Vec2, r: f32, c: Color| draw_poly(p.x, p.y, 20, r, 0.0, c);
     // Worn grass, then the crumbling edge, then the earth.
     for r in roads {
