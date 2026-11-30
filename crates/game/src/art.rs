@@ -1,21 +1,20 @@
-//! Painted building sprites (assets/buildings/sprites, exported by tools/sprites/picker.py).
+//! Building, nature and folk sprites: the illustrations (assets/buildings/sprites/illustrated) and
+//! the live models baked over them (see `live3d`).
 //!
-//! Each sprite is an isometric painting lit from the upper left, like the rest of the scene. It is placed
-//! so the centre of its footprint sits on the building's node, scaled to a fixed width in world pixels
-//! per size class.
+//! Each illustration is an isometric painting lit from the upper left, like the rest of the scene.
+//! It is placed so the centre of its footprint sits on the building's node, scaled to a fixed width
+//! in world pixels per size class. They stand in while the live models bake, and the lineup
+//! (`--lineup`) shows each model beside its illustration.
 //!
-//! The mill sprite is a tower without sails (the image model never got them right); the game draws
-//! turning sails on its hub, with the same geometry as tools/sprites/sails.py. Modelled mills have
-//! baked sails instead (see `voxart`), laid over the tower.
+//! The mill's illustration is a tower without sails; in menus the game draws turning sails on its
+//! hub (see [`Sails`]), with the same geometry as tools/sprites/sails.py. On the map the mill is
+//! drawn by `mill3d`.
 
-use crate::voxart::{ModelArt, Style};
 use crate::SUN_SHADOW;
 use macroquad::miniquad::{FilterMode, MipmapFilterMode, TextureParams};
 use macroquad::prelude::*;
 use sim::{BuildingKind, Size};
-use std::collections::HashMap;
 use vox::shape::{Emit, Pen};
-use vox::Theme;
 
 #[derive(Clone)]
 pub struct Sprite {
@@ -28,8 +27,6 @@ pub struct Sprite {
     /// Ground point that sits on the node, as a fraction of the sprite's size (baked voxel sprites
     /// know it exactly); without it the footprint diamond is assumed to fill the sprite's width.
     anchor: Option<Vec2>,
-    /// Drawn over the sprite in menus, placed on the same node (a modelled mill's sails).
-    overlay: Option<Box<Sprite>>,
     /// Where the building gives off smoke, steam, sparks, glow or dust while it works, as fractions
     /// of the sprite's size (see `fx`).
     emitters: Vec<(Emit, Vec2)>,
@@ -93,7 +90,7 @@ impl Sprite {
     fn new(png: &[u8], world_w: f32) -> Sprite {
         let img = Image::from_file_with_format(png, Some(ImageFormat::Png)).expect("building sprite is a valid PNG");
         let tex = mip_texture(img.width as u32, img.height as u32, &img.bytes, false);
-        Sprite { tex, world_w, hub: None, anchor: None, overlay: None, emitters: Vec::new(), ground_map: None, pens: Vec::new(), pixel: None }
+        Sprite { tex, world_w, hub: None, anchor: None, emitters: Vec::new(), ground_map: None, pens: Vec::new(), pixel: None }
     }
 
     /// A baked model sprite (`rgba` of `width` × `height`, `px_per_world` pixels per world unit),
@@ -104,7 +101,7 @@ impl Sprite {
 
     fn with_texture(tex: Texture2D, anchor: (f32, f32), px_per_world: f32) -> Sprite {
         let (w, h) = (tex.width(), tex.height());
-        Sprite { tex, world_w: w / px_per_world, hub: None, anchor: Some(vec2(anchor.0 / w, anchor.1 / h)), overlay: None, emitters: Vec::new(), ground_map: None, pens: Vec::new(), pixel: None }
+        Sprite { tex, world_w: w / px_per_world, hub: None, anchor: Some(vec2(anchor.0 / w, anchor.1 / h)), emitters: Vec::new(), ground_map: None, pens: Vec::new(), pixel: None }
     }
 
     /// Pixel art (`rgba` of `width` × `height`, `texels_per_world` texels per world pixel), its
@@ -118,12 +115,6 @@ impl Sprite {
     /// pixel), its node at `anchor` pixels. Smoothly filtered, unlike voxel bakes.
     pub fn from_baked(width: usize, height: usize, rgba: &[u8], anchor: (f32, f32), px_per_world: f32) -> Sprite {
         Sprite::with_texture(mip_texture(width as u32, height as u32, rgba, false), anchor, px_per_world)
-    }
-
-    /// `top` drawn over this sprite in menus, placed on the same node.
-    pub fn with_overlay(mut self, top: Sprite) -> Sprite {
-        self.overlay = Some(Box::new(top));
-        self
     }
 
     /// The sprite with emitters at these pixel positions (`px` of a `size` image).
@@ -184,16 +175,6 @@ impl Sprite {
 
     /// The whole sprite fitted into `r` (keeping its aspect ratio, bottom-aligned), for menus.
     pub fn draw_icon(&self, r: Rect, tint: Color) {
-        if let Some(top) = &self.overlay {
-            // Fit both, as placed on one node, into `r`.
-            let (a, b) = (self.place(Vec2::ZERO, 1.0), top.place(Vec2::ZERO, 1.0));
-            let (lo, hi) = (a.pos.min(b.pos), (a.pos + a.size).max(b.pos + b.size));
-            let k = (r.w / (hi.x - lo.x)).min(r.h / (hi.y - lo.y));
-            let node = vec2(r.x + (r.w - (hi.x - lo.x) * k) / 2.0, r.y + r.h - (hi.y - lo.y) * k) - lo * k;
-            self.draw(self.place(node, k), tint);
-            top.draw(top.place(node, k), tint);
-            return;
-        }
         // A mill's sails reach well past its tower: leave room for them.
         // (They rise ~17% above the tower and reach ~36% of its width left of it.)
         let (room, shift) = if self.hub.is_some() { (0.85, 0.18) } else { (1.0, 0.0) };
@@ -368,17 +349,6 @@ impl Sails {
         }
     }
 
-    /// Silhouette for the shadow layer, lifted off the ground line like the sprite's shadow.
-    pub fn draw_shadow(&self, ground: f32) {
-        let lift = |p: Vec2| p + SUN_SHADOW * (ground - p.y).max(0.0);
-        for (stock, canvas, ..) in self.blades() {
-            for q in [stock, canvas] {
-                let q = q.map(lift);
-                draw_triangle(q[0], q[1], q[2], WHITE);
-                draw_triangle(q[0], q[2], q[3], WHITE);
-            }
-        }
-    }
 }
 
 impl Sprite {
@@ -389,22 +359,14 @@ impl Sprite {
     }
 }
 
+/// The game's one art style: buildings, trees, stones and fields modelled with `live3d` and
+/// baked a few a frame, each standing in for its illustration (assets/buildings/sprites/
+/// illustrated) as it is done, and the settlers and animals as pixel art (see `pixfolk`), with the
+/// illustrated carriers standing in until those are rendered.
 pub struct Art {
-    sprites: Vec<(BuildingKind, Sprite)>,
-    illustrated: Option<IllustratedArt>,
-    /// The modelled styles (see `voxart`) per theme, each baked on first use.
-    models: HashMap<(Style, Theme), ModelArt>,
-    /// How buildings, trees and people are drawn; see [`Art::set_style`].
-    style: Style,
-    /// The building tradition the modelled styles draw; see [`Art::set_theme`]. The painted
-    /// sprites exist in the default theme only.
-    theme: Theme,
-    /// The settlers and animals as pixel art (see `pixfolk`), rendered a few images a frame
-    /// once first turned on (`pixel_bake` meanwhile).
+    illustrated: IllustratedArt,
     pixel_folk: Option<crate::pixfolk::PixelFolk>,
     pixel_bake: Option<crate::pixfolk::PixelBake>,
-    /// Whether they replace the style's own folk; see [`Art::set_pixel_folk`].
-    pixel_on: bool,
 }
 
 /// Footprint widths in world pixels (node spacing is 32).
@@ -519,9 +481,9 @@ impl IllustratedArt {
 
     /// A pig or `donkey` in a live pen (`young`: a piglet or foal), heading `dir` on screen.
     pub fn pen_animal(&self, donkey: bool, young: bool, dir: Vec2, moving: bool, phase: f32) -> Option<&Sprite> {
-        let i = (donkey as usize * 2 + young as usize) * 4 + crate::voxart::facing(dir);
+        let i = (donkey as usize * 2 + young as usize) * 4 + crate::figures::facing(dir);
         let baked = self.herd.get(i)?;
-        let frame = crate::voxart::walk_frame(moving, phase);
+        let frame = crate::figures::walk_frame(moving, phase);
         Some(crate::live3d::animals::pose_of(frame).map_or(&baked.sprite, |p| baked.pose(p)))
     }
 
@@ -532,7 +494,7 @@ impl IllustratedArt {
                 BuildingKind::Well => 30.0,
                 _ => world_width(kind.size()),
             };
-            let mut s = Sprite::new(building_png(kind, true), width);
+            let mut s = Sprite::new(building_png(kind), width);
             if kind == BuildingKind::Mill {
                 s.hub = Some((vec2(0.13, 0.44), 0.54));
             }
@@ -591,13 +553,11 @@ impl IllustratedArt {
     }
 }
 
-fn building_png(kind: BuildingKind, illustrated: bool) -> &'static [u8] {
+fn building_png(kind: BuildingKind) -> &'static [u8] {
     use BuildingKind::*;
     macro_rules! sprite {
         ($file:literal) => {
-            if illustrated { illustrated_png!($file) } else {
-                include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/buildings/sprites/", $file, ".png"))
-            }
+            illustrated_png!($file)
         };
     }
     match kind {
@@ -629,55 +589,20 @@ fn building_png(kind: BuildingKind, illustrated: bool) -> &'static [u8] {
 }
 
 impl Art {
+    /// Loads the illustrations and queues the live models and pixel folk to bake (see
+    /// [`Art::prepare_frame`]). Set `live3d::ONLY_KINDS` and `NATURE_LINEUP` before.
     pub fn load() -> Art {
-        use BuildingKind::*;
-        let sprites = BuildingKind::ALL
-            .into_iter()
-            .map(|k| {
-                let mut s = Sprite::new(building_png(k, false), world_width(k.size()));
-                if k == Mill {
-                    // assets/buildings/buildings.toml: hub of mill_11 at (96, 210) in its 394x737 cut-out.
-                    s.hub = Some((vec2(96.0 / 394.0, 210.0 / 737.0), 0.45));
-                }
-                // Set by eye on the painted sprites, in their pixels.
-                use Emit::*;
-                s = match k {
-                    Headquarters => s.with_emitters((360.0, 428.0), [(Smoke, (137.0, 208.0))]),
-                    Bakery => s.with_emitters((360.0, 388.0), [(Smoke, (241.0, 98.0))]),
-                    IronSmelter => s.with_emitters(
-                        (360.0, 421.0),
-                        [(Soot, (185.0, 88.0)), (Sparks, (185.0, 88.0)), (Glow, (185.0, 95.0)), (Glow, (122.0, 318.0))],
-                    ),
-                    Brewery => s.with_emitters((360.0, 391.0), [(Steam, (78.0, 216.0))]),
-                    Toolmaker => s.with_emitters((360.0, 357.0), [(Sparks, (112.0, 262.0))]),
-                    Sawmill => s.with_emitters((360.0, 275.0), [(Dust, (178.0, 168.0))]),
-                    _ => s,
-                };
-                (k, s)
-            })
-            .collect();
-        Art { sprites, illustrated: None, models: HashMap::new(), style: Style::Painted, theme: Theme::Default, pixel_folk: None, pixel_bake: None, pixel_on: false }
+        Art { illustrated: IllustratedArt::load(), pixel_folk: None, pixel_bake: Some(crate::pixfolk::PixelBake::new()) }
     }
 
-    /// Draws the settlers and animals as pixel art (`on`) or as the style's own, in every style.
-    pub fn set_pixel_folk(&mut self, on: bool) {
-        if on { self.prepare_walk_folk(); }
-        self.pixel_on = on;
+    /// Never renders the pixel folk (for the lineups, which show no settlers).
+    pub fn skip_folk(&mut self) {
+        self.pixel_bake = None;
     }
 
-    pub fn prepare_walk_folk(&mut self) {
-        if self.pixel_folk.is_none() && self.pixel_bake.is_none() {
-            self.pixel_bake = Some(crate::pixfolk::PixelBake::new());
-        }
-    }
-
+    /// The pixel folk, once they are rendered.
     pub fn walk_folk(&self) -> Option<&crate::pixfolk::PixelFolk> {
         self.pixel_folk.as_ref()
-    }
-
-    /// Whether the pixel folk are switched on (they may still be rendering).
-    pub fn pixel_folk_on(&self) -> bool {
-        self.pixel_on
     }
 
     /// Renders pixel folk for about `budget` seconds (or all of them with `None`).
@@ -690,46 +615,37 @@ impl Art {
         }
     }
 
-    /// The pixel folk, while they are on.
+    /// The pixel folk, once they are rendered (the illustrated carriers stand in meanwhile).
     pub fn pixel_folk(&self) -> Option<&crate::pixfolk::PixelFolk> {
-        self.pixel_folk.as_ref().filter(|_| self.pixel_on)
+        self.pixel_folk.as_ref()
     }
 
-    pub fn illustrated(&self) -> Option<&IllustratedArt> {
-        self.illustrated.as_ref().filter(|_| self.style == Style::Illustrated)
+    pub fn illustrated(&self) -> &IllustratedArt {
+        &self.illustrated
     }
 
     pub fn prepare_frame(&mut self, zoom: f32) {
-        // A few pixel folk a frame, while the style's own folk stand in.
+        // A few pixel folk a frame, while the illustrated carriers stand in.
         self.advance_pixel_folk(Some(0.012));
-        if self.style == Style::Illustrated {
-            if let Some(art) = &mut self.illustrated {
-                art.mill.prepare(zoom);
-                // A little each frame, so the game runs on while the live models bake.
-                art.advance(Some(0.03));
-            }
-        }
+        self.illustrated.mill.prepare(zoom);
+        // A little each frame, so the game runs on while the live models bake.
+        self.illustrated.advance(Some(0.03));
     }
 
-    /// Bakes every live model of the illustrated style still waiting, and the pixel folk if
-    /// they are rendering (for screenshots and the lineup, which want them all at once).
+    /// Bakes every live model still waiting, and the pixel folk if they are rendering (for
+    /// screenshots and the lineup, which want them all at once).
     pub fn finish_baking(&mut self) {
         self.advance_pixel_folk(None);
-        if let Some(art) = &mut self.illustrated {
-            art.advance(None);
-        }
+        self.illustrated.advance(None);
     }
 
-
     pub fn mill(&self, kind: BuildingKind) -> Option<&crate::mill3d::Mill> {
-        self.illustrated().filter(|_| kind == BuildingKind::Mill).map(|art| &art.mill)
+        (kind == BuildingKind::Mill).then_some(&self.illustrated.mill)
     }
 
     pub fn draw_yard(&self, kind: BuildingKind, p: Vec2, z: f32) {
         if let Some(mill) = self.mill(kind) {
             mill.yard(p, z);
-        } else if let Some(yard) = self.yard(kind) {
-            yard.draw(self.get(kind).place(p, z), WHITE);
         }
     }
 
@@ -742,109 +658,36 @@ impl Art {
         }
     }
 
-    pub fn style(&self) -> Style {
-        self.style
-    }
-
-    pub fn theme(&self) -> Theme {
-        self.theme
-    }
-
-    /// Bakes the models of `style` in `theme` unless that was done already (a second or so).
-    /// The illustrated style's live models then bake a few a frame (see `Art::prepare_frame`).
-    fn ensure(&mut self, style: Style, theme: Theme) {
-        if style == Style::Illustrated {
-            self.illustrated.get_or_insert_with(IllustratedArt::load);
-        }
-        if Style::MODELLED.contains(&style) {
-            self.models.entry((style, theme)).or_insert_with(|| ModelArt::load(style, theme));
-        }
-    }
-
-    /// Switches to `style`, baking its models in the current theme first if needed.
-    pub fn set_style(&mut self, style: Style) {
-        self.ensure(style, self.theme);
-        self.style = style;
-    }
-
-    /// Switches to `theme`, baking the current style's models in it first if needed.
-    pub fn set_theme(&mut self, theme: Theme) {
-        self.ensure(self.style, theme);
-        self.theme = theme;
-    }
-
-    /// Whether buildings, trees and people are drawn from models.
-    pub fn modelled(&self) -> bool {
-        self.models().is_some()
-    }
-
-    /// The baked models of the current style, unless it is the painted one.
-    pub fn models(&self) -> Option<&ModelArt> {
-        self.models.get(&(self.style, self.theme))
-    }
-
-    /// The sprite of a building of `kind` in the current theme.
+    /// The sprite of a building of `kind`: its live model once baked, its illustration until then.
     pub fn get(&self, kind: BuildingKind) -> &Sprite {
-        self.building(self.theme, kind)
-    }
-
-    /// The sprite of a building of `kind` drawn in `theme` and the current style. Falls back to
-    /// the painted sprite while that theme is not baked in this style (see [`Art::set_theme`]).
-    pub fn building(&self, theme: Theme, kind: BuildingKind) -> &Sprite {
-        if let Some(art) = self.illustrated() {
-            if let Some(live) = self.live(kind) {
-                return &live.sprite;
-            }
-            return &art.buildings.iter().find(|(k, _)| *k == kind).expect("every kind has an illustration").1;
+        match self.live(kind) {
+            Some(live) => &live.sprite,
+            None => self.painting(kind),
         }
-        let modelled = self.models.get(&(self.style, theme)).and_then(|m| m.buildings.iter().find(|(k, _)| *k == kind));
-        &modelled.or_else(|| self.sprites.iter().find(|(k, _)| *k == kind)).expect("every kind has a sprite").1
     }
 
-    /// A pig or `donkey` for a pen (`young`: a piglet or foal) heading `dir` on screen, in the
-    /// current style, if it draws pens with animals.
+    /// A pig or `donkey` for a pen (`young`: a piglet or foal) heading `dir` on screen: pixel
+    /// art, or the live model until that is rendered.
     pub fn pen_animal(&self, donkey: bool, young: bool, dir: Vec2, moving: bool, phase: f32) -> Option<&Sprite> {
-        if let Some(px) = self.pixel_folk() {
-            return Some(px.pen_animal(donkey, young, dir, moving, phase));
-        }
-        match (self.models(), self.illustrated()) {
-            (Some(m), _) => Some(m.pen_animal(donkey, young, dir, moving, phase)),
-            (None, Some(i)) => i.pen_animal(donkey, young, dir, moving, phase),
-            (None, None) => None,
+        match self.pixel_folk() {
+            Some(px) => Some(px.pen_animal(donkey, young, dir, moving, phase)),
+            None => self.illustrated.pen_animal(donkey, young, dir, moving, phase),
         }
     }
 
-    /// The kinds the illustrated style draws from `live3d` models.
+    /// The kinds drawn from `live3d` models so far.
     pub fn live_kinds(&self) -> Vec<BuildingKind> {
-        self.illustrated().map_or(Vec::new(), |a| a.live.iter().map(|(k, _)| *k).collect())
+        self.illustrated.live.iter().map(|(k, _)| *k).collect()
     }
 
-    /// The painting of `kind` in the illustrated set, even where a live model replaces it.
-    pub fn painting(&self, kind: BuildingKind) -> Option<&Sprite> {
-        self.illustrated()?.buildings.iter().find(|(k, _)| *k == kind).map(|(_, s)| s)
+    /// The illustration of `kind`, even where a live model replaces it.
+    pub fn painting(&self, kind: BuildingKind) -> &Sprite {
+        &self.illustrated.buildings.iter().find(|(k, _)| *k == kind).expect("every kind has an illustration").1
     }
 
-    /// The `live3d` model of `kind`, when the illustrated style draws it from one.
+    /// The `live3d` model of `kind`, once it is baked.
     pub fn live(&self, kind: BuildingKind) -> Option<&crate::live3d::Baked> {
-        self.illustrated()?.live.iter().find(|(k, _)| *k == kind).map(|(_, b)| b)
-    }
-
-    /// A building of `kind` in the current style and theme with `frac` (0..1) of its construction
-    /// done, when it is drawn from a model (see [`ModelArt::stage`]).
-    pub fn stage(&self, kind: BuildingKind, frac: f32) -> Option<Sprite> {
-        Some(self.models()?.stage(kind, frac))
-    }
-
-    /// The yard under a building of `kind` in the current theme, when it is drawn from a model
-    /// that has one. It shares the building sprite's size and anchor, so the building's placement
-    /// fits it.
-    pub fn yard(&self, kind: BuildingKind) -> Option<&Sprite> {
-        self.yard_in(self.theme, kind)
-    }
-
-    /// The yard under a building of `kind` drawn in `theme`, as [`Art::yard`].
-    pub fn yard_in(&self, theme: Theme, kind: BuildingKind) -> Option<&Sprite> {
-        self.models.get(&(self.style, theme))?.yards.iter().find(|(k, _)| *k == kind).map(|(_, s)| s)
+        self.illustrated.live.iter().find(|(k, _)| *k == kind).map(|(_, b)| b)
     }
 }
 

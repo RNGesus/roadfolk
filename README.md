@@ -13,13 +13,8 @@ cargo run --release -p roadfolk -- --seed 7   # skip the menu: a new game on map
 cargo run --release -p roadfolk -- --continue # skip the menu: load the most recent save
 cargo run --release -p roadfolk -- --ui-scale 2   # override display scale (or ROADFOLK_UI_SCALE=2)
 cargo run --release -p roadfolk -- --headless [--seed 7] [--minutes 60]   # no window: demo economy report
-cargo run --release -p roadfolk -- --demo --art smooth   # override the illustrated default (cycle styles with V)
-cargo run --release -p roadfolk -- --art fine --voxel-sheet sheet.png   # every model in that style on one image, no window
-cargo run --release -p roadfolk -- --style-sheet styles.png   # a few models in every candidate style, one row each
-cargo run --release -p roadfolk -- --demo --art smooth --theme desert   # building theme: default, desert or asian (cycle with T)
-cargo run --release -p roadfolk -- --art fine --theme-sheet themes.png [--kinds Mill,Well]   # the same buildings in every theme
-cargo run --release -p roadfolk -- --art fine --game-sheet game.png   # every model at game size (0.58 screen px per sprite px), all themes
-cargo run --release -p roadfolk -- --art fine --props-sheet props.png  # wares, flags, fields, sails, work poses, decoration: props-<theme>.png, props-game.png
+cargo run --release -p roadfolk -- --lineup [--kinds Mill,Well] [--zoom 6]   # each building's live model beside its illustration
+cargo run --release -p roadfolk -- --lineup --nature   # the trees, stone heaps and grain fields beside their illustrations
 cargo test --workspace                        # headless economy + determinism tests
 ```
 
@@ -37,10 +32,10 @@ python3 -I tools/web-dev.py --once            # build target/web once (static fi
 ```
 Like `vite --host`, it lists the network addresses, including the Tailscale name, so on the same tailnet
 you can open e.g. `http://t3code:8080/?demo`. The URL query takes the command-line flags:
-`?demo&art=fine&theme=desert&seed=7`. In T3 Code, import the **Play in browser (live)** action from
+`?demo&seed=7&zoom=2.8`. In T3 Code, import the **Play in browser (live)** action from
 `t3.json`. `?demo` (and `?seed=…`) skip the start menu; a plain URL opens it. Saves and options live in
-the browser's local storage, per site address. In the browser sprites bake on one thread, so the first switch
-to a modelled style or theme takes a few seconds.
+the browser's local storage, per site address. The live models bake a few a frame after the start, the
+illustrations standing in until each is done.
 
 ### Playing on a headless Debian host
 
@@ -84,7 +79,7 @@ Use **1** for a standalone flag, **2** to start a road at a flag, and **F Map** 
 
 [Watch the settlement walk and Woodcutter construction demo (32-second MP4)](docs/concepts/first-person-settlement-walk.mp4).
 
-Fresh preferences use illustrated scenery and pixel settlers and animals. The 3D headquarters is the irregular-spired castle. Select the tower house with `--hq tower` or `?hq=tower`. In first person, oaks, firs,
+The game has one look: the illustrated scenery, drawn from live 3D models, with pixel settlers and animals. The 3D headquarters is the irregular-spired castle. Select the tower house with `--hq tower` or `?hq=tower`. In first person, oaks, firs,
 stone heaps, grain fields and pixel-style animals have geometry you can walk around. Grain grows through five stages, from green shoots in furrowed soil to golden ears. Trees grow, quarrying lowers
 the outcrops, and staffed pig farms and donkey breeders populate their pens.
 
@@ -105,7 +100,10 @@ Pass a directory as the first argument to collect the screenshots elsewhere. The
 
 To check every side of the buildings as the walk draws them, run
 `cargo run -p roadfolk -- --walk-lineup target/walk-lineup [--kinds Mill,Bakery]`. It writes one
-PNG per building with four views round it (native only).
+PNG per building with four views round it (native only). Add `--nature` for a grove of the trees
+and stone heaps instead (`nature.png`: from the eye, from above as the map, and close up). To
+step into the walk somewhere else than home, add `--look-at forest` (the thickest woods with stones
+in them) or `--look-at X,Y` to `--walk`.
 
 ## Controls
 | Input | Action |
@@ -119,8 +117,6 @@ PNG per building with four views round it (native only).
 | Right-drag, `WASD`/arrows, wheel | Scroll / zoom on the map |
 | `Space`, `+` / `-` | Pause, game speed |
 | `Ctrl` + `+` / `-` / `0` | Display scale up / down / reset |
-| `V` | Next art style: painted, voxel, smooth, fine, illustrated |
-| `T` | Next building theme: default, desert, asian (modelled styles only) |
 
 Display scale is detected from the desktop (`GDK_SCALE` / `QT_SCALE_FACTOR`, needed under XWayland with
 zero-scaling where the window gets raw pixels) and scales both the map and the HUD; the HUD shrinks if the
@@ -139,7 +135,7 @@ save), **New game**, **Load game**, **Save game** (in game) and **Options**.
 - **Saves**: eight slots plus an autosave (every 2 minutes by default, set in Options, and when you load
   another game or quit). The load and save lists show name, seed, time played, buildings and a preview.
   Delete asks twice. A save from an incompatible game version is listed but not loaded.
-- **Options**: art style, building theme, display scale and autosave interval, remembered between runs.
+- **Options**: display scale and autosave interval, remembered between runs.
 - Saves go to `ROADFOLK_SAVE_DIR` if set, else `~/.local/share/roadfolk` (Linux, `$XDG_DATA_HOME`),
   `~/Library/Application Support/Roadfolk` (macOS) or `%APPDATA%\Roadfolk` (Windows). The world format is
   in `crates/sim/src/save.rs`: versioned, checksummed, about 30 KB, and a loaded game plays on exactly
@@ -180,7 +176,8 @@ crates/sim    pure simulation, zero dependencies, deterministic (fixed 20 Hz tic
                 Command API, checksum
   scenario.rs   auto-placement helpers (demo economy; a starting point for an AI player)
   save.rs       world to bytes and back: versioned, checksummed, validated on load
-crates/vox    scripted 3D art, zero dependencies
+crates/vox    scripted 3D art, zero dependencies (the earlier modelled styles; the pixel folk are
+              rendered from its figures, wares and animals)
   lib.rs        shared palette (materials as short colour ramps), Model grid
   kit.rs        parts: walls, half-timbering, gable/cone roofs, towers, doors, windows, logs, saw blade...
   catalog.rs    the voxel models, each a few lines of kit calls
@@ -193,15 +190,19 @@ crates/vox    scripted 3D art, zero dependencies
   props.rs      wares, flags, grain fields, mill sails, per theme
   look.rs       face light and pixel-scale surface patterns for the smooth renderer
 crates/game   macroquad renderer + input; turns clicks into sim::Command
-  main.rs       input, map drawing, procedural sprites (trees, people, deer, donkeys, fields, wares)
+  main.rs       input, map drawing, stand-in sprites (deer, donkeys, young fields, wares)
   hud.rs        top bar, build menu, stock panel, inspector text
-  art.rs        painted building sprites: placement, sheared shadows, construction reveal, mill sails,
-                emitter points
+  art.rs        the illustrations and the live models baked over them: placement, sheared shadows,
+                construction reveal, emitter points
+  live3d/       the buildings, trees, stone heaps, fields and pen animals as 3D models, baked to
+                sprites a few a frame; `lineup.rs` shows each beside its illustration
+  mill3d.rs     the mill on the map, its sails turning in 3D
+  pixfolk.rs    settlers, donkeys, deer and pen animals as pixel art
+  figures.rs    a figure's facing and walk frame, shared by the pixel folk and the walk
+  walk/         the first-person walk through the settlement
   fx.rs         working buildings: chimney smoke, furnace soot, steam, sparks, sawdust, fire glow
-                (the sawmill's spinning blade is baked frames, `voxart.rs`)
   herds.rs      pigs and donkeys in their pens, following breeding and the animals waiting to leave
   roads.rs      roads as packed earth: rounded corners, verge, ruts, pebbles, tufts; gravel when busy
-  voxart.rs     art styles; bakes a style's models on first use, person facing/walk frame, sheets
   gfx.rs        terrain mesh, render targets, shadow layer, bloom + colour grading
   shaders.rs    GLSL: procedural terrain/water, shadow blur, bloom, final grade
   menu.rs       start/in-game menu: pages, seed field, slot lists, options, autosave
@@ -226,65 +227,23 @@ python3 tools/sprites/sails.py                           # mill previews with th
 python3 tools/sprites/picker.py page                     # clickable picker -> gen/picker.html
 python3 tools/sprites/picker.py apply 'keep: mill_3  redo: bakery'   # export picks to assets/buildings/sprites
 ```
-The game embeds the sprites of all 24 building kinds the sim has (the toolmaker uses the metalworks art).
-Mills get no painted sails (the model draws them wrong): the tower sprite has a hub (`hubs` in the manifest)
-where the game draws the sails, turning while the mill works; `sails.py` holds the same geometry.
+This made the first painted set (`assets/buildings/sprites/*.png`), which the game no longer draws. The
+illustrations it draws are in `assets/buildings/sprites/illustrated`, one for each of the 24 building kinds
+(the toolmaker uses the metalworks art). The mill's illustration has no sails: in menus the game draws
+them on its hub, with the geometry in `sails.py`; on the map the mill is modelled (`mill3d.rs`).
 
-## Modelled art (prototype)
-An alternative style built entirely in code, no textures: models are voxel grids assembled from a small
-kit of parts (`crates/vox`), coloured from one shared palette and baked once at start-up into sprites with
-the same light, voxel size and outline for everything, which keeps buildings, trees and people cohesive.
-All 24 buildings (`vox/src/catalog.rs`, mostly 10–25 lines each on the kit's `cottage`, `fence`, `heap`,
-`rock_mass`, `cart`...), three broadleaf trees, two pines and a carrier with four facings and a four-frame
-walk cycle (the shirt is a separate layer, tinted per trade), and the land's stones and animals
-(`vox/src/nature.rs`): stone piles in four sizes that shrink as a quarry works them, roe deer (every third a
-stag) walking or grazing, and the carriers' pack donkeys, all with four facings. Neighbouring stone
-piles are joined into one outcrop by beds of rubble along the edges between them and a pile in the middle
-of each triangle of three (`Game::push_rubble`); this is drawing only, each node is still quarried on its own. The voxel style draws the
-deer and donkeys from hand-placed voxels (`catalog::deer`, `catalog::pack_donkey`), as it does people,
-since one voxel per unit is too coarse for legs and heads. Scale: a small building is 16 × 16 voxels, a person 8 voxels tall, 2.75 baked px per world px.
-Each building stands in a yard of packed earth a few voxels wider all round: a flat ground layer of the
-model (`kit::yard`, `kit::trodden_path`), baked into its own image and drawn under roads and shadows.
+## Illustrated art and live models
+The game draws one style. Every building, tree, stone heap and grain field is modelled in 3D in
+`crates/game/src/live3d` after its illustration (`assets/buildings/sprites/illustrated`) and baked into a
+sprite a few a frame after the start; until a model is done its illustration stands in, so the
+illustrations stay in the game. `--lineup` (`?lineup`) shows each live model beside its illustration,
+`--lineup --nature` the trees, heaps and fields; [docs/live3d-style.md](docs/live3d-style.md) and
+[docs/painting-to-model.md](docs/painting-to-model.md) describe how a painting becomes a model.
 
-The same models also exist as shapes (`vox/src/models.rs`, built from `parts.rs`): boxes, cylinders,
-cones, ellipsoids, rods and gable prisms, painted in order, with carves. They give two more styles with the
-same palette, light and outlines: **smooth** (rays marched to the true surfaces, flat colours with board
-seams, stone courses and roof rows drawn at pixel scale) and **fine** (the shapes turned into voxels a third
-the size). All styles bake to images of the same size, so the game places them alike. `--art` picks the
-style at start (illustrated with fresh preferences), `V` cycles painted → voxel → smooth → fine → illustrated; a style's sprites are baked
-on first use, on all cores (well under a second).
-
-Construction sites in the modelled styles show the building going up (`vox/src/build.rs`): every
-material belongs to a phase of the work (masonry, timber frame, walls, roof, fittings), the phases follow
-one another and each rises from the ground up, with scaffolding of the theme's wood around the body until
-it is done. Natural rock (mine knolls) stands from the start. A kind's 8 stages are baked the first time
-one is built. `STAGE_SHEET=out.png STAGE_KINDS=Mill,Bakery cargo test --release -p roadfolk stage_sheet --
---ignored` draws them (`FOCUS_THEME=desert` for another theme).
-
-The small things are modelled too, per theme (`vox/src/props.rs`, `models::worker`, `nature::decor`):
-the wares (three times finer than buildings; baked once for the map and once larger for the HUD), waving
-flags whose cloth is tinted in the owner's colour, grain fields in five growth stages with their soil as a
-ground layer, the mill's sails in 12 frames laid over the tower and picked from the sail angle, workers at
-work (chop, pick, dig, fish, reap, sow, shoot) standing beside their spot and facing it, and decoration
-on open land: reeds by the water, bushes and flowers on grass, outcrops on mountains. The decoration is
-only drawn, never simulated; it is placed per node by a hash and kept off roads and away from buildings and
-flags. The voxel style builds the thin things (wares, flag cloth, sails, tools) from fine voxels. The
-painted style keeps the 2D drawings of all of these and the 2D mill sails.
-
-### Themes
-Three building traditions share the same palette, light and outlines: **default** (timber, plaster and
-tiled gables), **desert** (rounded adobe walls with beam ends, flat roofs with parapets, domes, barrel
-vaults, arched doors and windows, awnings, palms and thorn trees) and **asian** (post-and-beam walls with
-paper lattice screens, curved hip and gable roofs with upturned eaves, stone plinths, pavilion roofs,
-maples and windswept pines). A `Theme` (`vox/src/theme.rs`) is set on a `Scene` and threaded through the
-parts in `parts.rs`: walls, roofs, doors, windows, chimneys, fences, battlements, barrels and banners pick
-the theme's version, and `Theme::swap` turns stone, rock, yard earth and leaves into the theme's materials.
-The headquarters, storehouse, mill, armory and (desert) well have their own models in `desert.rs` and
-`asian.rs`; every building keeps its grid size, yard margin and mill hub in every theme. Smooth and fine
-render the themed shapes; the voxel style keeps the hand-built catalog for the default theme and voxelizes
-the themed shapes at full voxel size for desert and asian, so those are coarser. Painted and illustrated art use the
-default building theme. Sprites are baked per (style, theme) on first use. `FOCUS_THEME=desert` picks the
-theme for the ignored focus test in `voxart.rs`.
+Earlier versions also had voxel, smooth and fine styles built in `crates/vox`, three building themes
+(default, desert, asian) and a first painted set (`assets/buildings/sprites/*.png`). The game no longer
+draws them; the crate stays for the pixel folk, which are rendered from its figures, wares and
+animals, and the git history has the code that drew the rest (`crates/game/src/voxart.rs`).
 
 Style direction, known weak spots and the planned next steps are in [docs/art-notes.md](docs/art-notes.md).
 

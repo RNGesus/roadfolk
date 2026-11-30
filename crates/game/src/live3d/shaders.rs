@@ -1,5 +1,62 @@
 //! The one light model every live building is baked with.
 
+/// The painted leaf cubes' light (oak.png, pine.png), shared by the bake and the walk, so a tree
+/// looks the same on the map and from the eye. Unlike walls and roofs, whose light is mostly sky,
+/// the painted cubes are lit warm from the sun and filled green: tops a warm yellow, the faces
+/// turned from the sun a fresh green, crevices sinking into dark green, never grey or brown.
+/// Each cube's edges are rounded (the normal leans out over them) and catch a soft warm rim
+/// where they turn to the sun; its side faces are lighter towards the top; its faces are
+/// mottled. No ink: the cubes part by their light and shade. `f` runs 0..1 across the face
+/// along `tu` and `tv` (the face's axes), `shadow` is 1 in the sun, `ao` how much sky the point
+/// sees, `p` the model position (for the mottle), `near` fades the small detail out with
+/// distance.
+macro_rules! leaf_light {
+    () => {
+        r#"
+vec3 leaf_light(vec3 albedo, vec3 n, vec2 f, vec3 tu, vec3 tv, vec3 sun, float shadow, float ao, vec3 p, float near) {
+    vec2 e2 = min(f, 1.0 - f);
+    float edge = min(e2.x, e2.y);
+    vec2 lean = (1.0 - smoothstep(0.0, 0.16, f)) - (1.0 - smoothstep(0.0, 0.16, 1.0 - f));
+    vec3 m = normalize(n - (tu * lean.x + tv * lean.y) * 0.9 * near);
+    float key = max(dot(m, sun), 0.0) * shadow;
+    float up = 0.5 + 0.5 * m.z;
+    // Sky from above, the sunlit grass's green bounce from below (which only the walk sees).
+    vec3 fill = (vec3(0.60, 0.76, 0.50) * (0.75 + 0.25 * up) + vec3(0.22, 0.26, 0.08) * max(-m.z, 0.0)) * mix(0.6, 1.0, ao);
+    vec3 light = fill + vec3(0.78, 0.56, 0.28) * key * mix(0.6, 1.0, ao);
+    float rise = clamp(tu.z * f.x + tv.z * f.y, 0.0, 1.0);
+    float side = step(abs(n.z), 0.5);
+    float grad = mix(1.0, mix(0.62, 1.1, rise * rise), side * near);
+    float mottle = mix(1.0, 0.96 + 0.07 * noise(p * 2.3) - 0.08 * smoothstep(0.6, 0.85, noise(p * 4.7 + 3.0)), near);
+    vec3 c = albedo * light * grad * mottle;
+    // A soft warm highlight along every edge the sun finds, as the painted cubes' rounded rims.
+    float rim = 1.0 - smoothstep(0.0, 0.15, edge);
+    return c + vec3(1.0, 0.9, 0.5) * albedo * rim * key * 0.35 * near;
+}
+"#
+    };
+}
+pub(crate) use leaf_light;
+
+/// A leaf face's frame from its normal `n` and its `uv`, as `nature::leaf_box` packs them: `f`
+/// where on the face (0..1 each way), `tu` and `tv` the ways those run. The turn of `tu` round
+/// `n` is the bucket in `uv.x` above 0..1.
+macro_rules! leaf_frame {
+    () => {
+        r#"
+void leaf_frame(vec3 n, vec2 t, out vec2 f, out vec3 tu, out vec3 tv) {
+    float b = floor(t.x * 0.5);
+    f = vec2(t.x - 2.0 * b, t.y);
+    float a = b / 256.0 * 6.2831853;
+    vec3 r1 = normalize(cross(abs(n.z) < 0.9 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0), n));
+    vec3 r2 = cross(n, r1);
+    tu = cos(a) * r1 + sin(a) * r2;
+    tv = cross(n, tu);
+}
+"#
+    };
+}
+pub(crate) use leaf_frame;
+
 /// Depth from the sun, packed into red and green (16 bits) of a colour target.
 pub const DEPTH_VERTEX: &str = r#"#version 100
 attribute vec3 position;
@@ -33,20 +90,24 @@ uniform mat4 Model;
 uniform mat4 Projection;
 varying highp float depth;
 varying highp float id;
+varying lowp float leaf;
 void main() {
     gl_Position = Projection * Model * vec4(position, 1.0);
     depth = gl_Position.z * 0.5 + 0.5;
     id = color0.a / 255.0;
+    leaf = normal.w > 8.5 && normal.w < 9.5 ? 1.0 : 0.0;
 }"#;
 
 pub const PARTS_FRAGMENT: &str = r#"#version 100
 precision highp float;
 varying highp float depth;
 varying highp float id;
+varying lowp float leaf;
 void main() {
     float hi = floor(depth * 255.0) / 255.0;
     float lo = (depth - hi) * 255.0;
-    gl_FragColor = vec4(id, hi, lo, 1.0);
+    // Leaf cubes are marked by a half alpha: no ink is drawn on them (see `live3d::ink`).
+    gl_FragColor = vec4(id, hi, lo, leaf > 0.5 ? 0.5 : 1.0);
 }"#;
 
 pub const LIT_VERTEX: &str = r#"#version 100
@@ -72,7 +133,8 @@ void main() {
 
 /// Lambert sun with soft shadows, a warm sky over a cool bounce, a little contact darkening near
 /// the ground, and painterly grain per material (wood streaks, stone speckle, tile mottling).
-pub const LIT_FRAGMENT: &str = r#"#version 100
+pub const LIT_FRAGMENT: &str = concat!(
+    r#"#version 100
 precision highp float;
 varying highp vec3 pos;
 varying highp vec2 uv;
@@ -146,10 +208,22 @@ float sky_seen(vec3 n) {
     }
     return total > 0.0 ? sum / total : 1.0;
 }
-
+"#,
+    leaf_light!(),
+    leaf_frame!(),
+    r#"
 void main() {
     vec3 n = normalize(nrm.xyz);
     int kind = int(nrm.w + 0.5);
+    if (kind == 9 && DebugParts < 0.5) {
+        // A leaf box (`nature::leaf_box`).
+        vec2 f;
+        vec3 tu;
+        vec3 tv;
+        leaf_frame(n, uv, f, tu, tv);
+        gl_FragColor = vec4(clamp(leaf_light(albedo, n, f, tu, tv, Sun, lit(n), sky_seen(n), pos, 1.0), 0.0, 1.0), 1.0);
+        return;
+    }
     float g = 1.0;
     if (kind == 1) {
         // Wood: streaks along u, a few darker knots.
@@ -211,4 +285,5 @@ void main() {
         c += albedo * vec3(0.9, 0.8, 0.6) * pow(max(dot(n, h), 0.0), 28.0) * sun;
     }
     gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
-}"#;
+}"#
+);

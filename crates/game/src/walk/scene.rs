@@ -1,13 +1,13 @@
 use super::ground::{footing, meshes, point, surface, STEP};
 use super::models::{Animal, Kind, Models};
 use crate::{art, hash01, live3d, mill3d, pixfolk, worker_shirt, Game, Tool};
-use macroquad::miniquad::{Comparison, PipelineParams};
+use macroquad::miniquad::{Comparison, CullFace, PipelineParams};
 use macroquad::prelude::*;
 use sim::{BuildingKind, Map, NodeId, Object, Walker, WorkerState, GRAIN_RIPE, STEP_TICKS};
 use std::collections::HashMap;
 
 const HAZE: Color = Color::new(0.80, 0.86, 0.83, 1.);
-const ANIMAL_SCALE: f32 = 0.34 * vox::bake::H / crate::voxart::PX_PER_WORLD;
+const ANIMAL_SCALE: f32 = 0.34 * vox::bake::H / crate::figures::PX_PER_WORLD;
 const SPRITE_SCALE: f32 = STEP / crate::TW;
 /// Trees, stones and fields: model units to walk units, as big against the ground as on the map.
 pub(super) const NATURE_SCALE: f32 = SPRITE_SCALE * live3d::UNIT;
@@ -25,41 +25,74 @@ pub(super) const MODEL_YAW: f32 = -3. * std::f32::consts::FRAC_PI_4;
 /// on the same faces as its sprite.
 pub(super) const SUN: Vec3 = vec3(-0.247_487_4, -0.459_619_4, 0.85);
 
-const VERTEX: &str = r#"#version 100
+const VERTEX: &str = concat!(
+    r#"#version 100
 attribute vec3 position;
 attribute vec2 texcoord;
 attribute vec4 color0;
 attribute vec4 normal;
 uniform mat4 Projection;
 uniform mat4 Model;
+uniform vec3 Eye;
+// Above zero: the vertex alpha is how much sky the vertex sees (trees and stones, see
+// `occlusion`); elsewhere it is the bake's part and the sky is open.
+uniform float Occluded;
 varying highp vec2 uv;
 varying lowp vec3 albedo;
+varying lowp float seen;
 varying highp vec3 world;
 varying highp vec3 pos;
 varying highp vec4 nrm;
+// A leaf cube's face: the ways its uv runs, in the ground frame (see the fragment shader).
+varying highp vec3 tanU;
+varying highp vec3 tanV;
 varying highp float distanceToEye;
+"#,
+    crate::live3d::leaf_frame!(),
+    r#"
 void main() {
     uv = texcoord;
     vec4 p = Model * vec4(position,1.0);
+    if (normal.w > 10.5) {
+        // Ink round a part (`occlusion::hull`): pushed out about two pixels at any distance.
+        p.xyz += normalize(mat3(Model) * normal.xyz) * 0.0032 * length(p.xyz - Eye);
+    }
     world = p.xyz;
     pos = position;
     gl_Position = Projection * p;
     distanceToEye = gl_Position.w;
     albedo = color0.rgb / 255.0;
+    seen = Occluded > 0.5 ? color0.a / 255.0 : 1.0;
     // The normal turned into the ground frame (models are turned and evenly scaled), and the
     // material's grain kept in w.
     vec3 n = normal.xyz;
     nrm = vec4(length(n) > 0.1 ? normalize(mat3(Model) * n) : vec3(0.0), normal.w);
-}"#;
+    // A leaf box (`nature::leaf_box`): where on its face, and the ways that runs.
+    tanU = vec3(0.0);
+    tanV = vec3(0.0);
+    if (normal.w > 8.5 && normal.w < 9.5) {
+        vec2 f;
+        vec3 u;
+        vec3 v;
+        leaf_frame(normalize(n), texcoord, f, u, v);
+        uv = f;
+        tanU = normalize(mat3(Model) * u);
+        tanV = normalize(mat3(Model) * v);
+    }
+}"#
+);
 
 /// The light the live models are baked with (`live3d::shaders::LIT_FRAGMENT`): warm sun, a sky
 /// cooler overhead than the bounce from the ground, the building's lamp, contact darkening and
-/// the same grain per material. The bake's sun shadows and sky occlusion are left out: they
-/// need depth maps per model.
-const FRAGMENT: &str = r#"#version 100
+/// the same grain per material, and for trees and stones the sky occlusion (traced per vertex,
+/// see `occlusion`). The bake's sun shadows are left out: they need depth maps per model. The
+/// walk's leaf cubes are drawn with the rounded edges and ink of the bake's.
+const FRAGMENT: &str = concat!(
+    r#"#version 100
 precision highp float;
 uniform sampler2D Texture;
 uniform float Cut;
+uniform float Occluded;
 uniform vec3 Sun;
 uniform vec3 Eye;
 // The building's lamp, on the ground: position and strength (0: none).
@@ -68,9 +101,12 @@ uniform vec4 Lamp;
 uniform vec4 Ghost;
 varying highp vec2 uv;
 varying lowp vec3 albedo;
+varying lowp float seen;
 varying highp vec3 world;
 varying highp vec3 pos;
 varying highp vec4 nrm;
+varying highp vec3 tanU;
+varying highp vec3 tanV;
 varying highp float distanceToEye;
 float hash(vec3 p) {
     p = fract(p * 0.3183099 + 0.1);
@@ -84,7 +120,14 @@ float noise(vec3 x) {
     return mix(mix(mix(hash(i), hash(i + vec3(1,0,0)), f.x), mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y),
                mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x), mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y), f.z);
 }
+"#,
+    crate::live3d::leaf_light!(),
+    r#"
 void main() {
+    if (nrm.w > 10.5) {
+        gl_FragColor = vec4(mix(vec3(0.204, 0.118, 0.078), vec3(0.80,0.86,0.83), smoothstep(45.,160.,distanceToEye)), 1.0);
+        return;
+    }
     if (pos.z > Cut) discard;
     if (Ghost.a > 0.5 && mod(floor(gl_FragCoord.x) + floor(gl_FragCoord.y), 2.0) < 1.0) discard;
     vec4 tex = texture2D(Texture, uv);
@@ -106,11 +149,17 @@ void main() {
     } else if (length(nrm.xyz) > 0.1) {
         vec3 n = nrm.xyz;
         int k = int(kind + 0.5);
+        // Traced sun shadow, kept under the grain (`occlusion::SHADE`): 1 in the sun.
+        float shadow = clamp(1.0 + (kind - float(k)) / 0.45, 0.0, 1.0);
         float g = 1.0;
+        float ink = 0.0;
         if (k == 1) {
             g = 0.90 + 0.14 * noise(vec3(uv.x * 0.7, uv.y * 9.0, 0.0)) + 0.05 * noise(vec3(uv * 3.0, 4.0));
         } else if (k == 2) {
             g = 0.92 + 0.10 * noise(pos * 2.2) + 0.05 * noise(pos * 7.0);
+            // The painted stones are pale: from the eye a crag shows its sides, not the tops
+            // that light it up on the map.
+            if (Occluded > 0.5) g *= 1.12;
         } else if (k == 3) {
             g = 0.92 + 0.10 * noise(pos * 1.3) + 0.05 * noise(pos * 6.0) - 0.07 * smoothstep(0.62, 0.9, noise(pos * 16.0));
         } else if (k == 4) {
@@ -127,13 +176,19 @@ void main() {
             g = 1.03 - 0.12 * smoothstep(0.72, 0.96, d) - 0.5 * (1.0 - smoothstep(0.07, 0.12, d)) - 0.16 * ring - 0.25 * check;
         }
         c *= g;
-        if (k == 6) {
+        if (k == 9) {
+            // A leaf cube (uv 0..1 across each face), in the leaf light the bake's are: its
+            // detail (rounded edges, gradients, creases) fading out with distance, where it
+            // would only shimmer.
+            c = leaf_light(c, n, uv, tanU, tanV, Sun, shadow, seen, pos, 1.0 - smoothstep(45.0, 140.0, distanceToEye));
+        } else if (k == 6) {
             c *= 1.0 + 0.4 * noise(pos * 3.0);
         } else {
-            float sun = max(dot(n, Sun), 0.0);
+            float sun = max(dot(n, Sun), 0.0) * shadow;
             float up = 0.5 + 0.5 * n.z;
-            vec3 sky = mix(vec3(0.58, 0.50, 0.50), vec3(0.68, 0.68, 0.74), up);
-            vec3 light = min(sky + vec3(0.72, 0.64, 0.50) * sun, vec3(1.15));
+            // Occluded corners go a warm dark brown, not grey, as in the bake.
+            vec3 sky = mix(vec3(0.58, 0.50, 0.50), vec3(0.68, 0.68, 0.74), up) * mix(vec3(0.22, 0.17, 0.15), vec3(1.0), seen);
+            vec3 light = min(sky + vec3(0.72, 0.64, 0.50) * sun * mix(0.55, 1.0, seen), vec3(1.15));
             if (Lamp.w > 0.0) {
                 vec3 d = Lamp.xyz - world;
                 float dist = max(length(d), 0.001);
@@ -146,11 +201,30 @@ void main() {
                 vec3 h = normalize(Sun + normalize(Eye - world));
                 c += albedo * vec3(0.9, 0.8, 0.6) * pow(max(dot(n, h), 0.0), 28.0) * sun;
             }
+            if (Occluded > 0.5) {
+                // Trees and stones: faces turning away round the silhouette darken into the ink
+                // the bake draws round every part, so a crag or a trunk keeps its outline
+                // against what stands behind it.
+                float facing = abs(dot(n, normalize(Eye - world)));
+                ink = max(ink, (1.0 - smoothstep(0.08, 0.42, facing)) * 0.6);
+            }
+            c = mix(c, vec3(0.204, 0.118, 0.078), ink * (1.0 - smoothstep(45.0, 140.0, distanceToEye)));
         }
     }
     if (Ghost.a > 0.5) c = mix(c, Ghost.rgb, 0.45);
+    // The map's finish (`shaders::BRIGHT_FRAGMENT` and `COMPOSITE_FRAGMENT`), per pixel: bright
+    // colours bloom a little, shadows go cool and highlights warm, with a little more
+    // saturation and contrast. The haze stays as the sky is drawn.
+    c = clamp(c, 0.0, 1.0);
+    c += c * smoothstep(0.78, 1.0, max(c.r, max(c.g, c.b))) * 0.25;
+    float lum = dot(c, vec3(0.299, 0.587, 0.114));
+    c = mix(c, c * vec3(0.90, 0.97, 1.10), smoothstep(0.45, 0.0, lum) * 0.6);
+    c = mix(c, c * vec3(1.05, 1.00, 0.93), smoothstep(0.55, 1.0, lum) * 0.5);
+    c = mix(vec3(lum), c, 1.12);
+    c = (c - 0.5) * 1.05 + 0.5;
     gl_FragColor = vec4(mix(clamp(c, 0.0, 1.0), vec3(0.80,0.86,0.83), smoothstep(65.,205.,distanceToEye)), 1.0);
-}"#;
+}"#
+);
 
 struct BuildingMesh {
     meshes: Vec<Mesh>,
@@ -202,6 +276,22 @@ impl BuildingMesh {
     }
 }
 
+/// What `Scene::grove` looks at.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy)]
+pub(super) enum Grove {
+    /// The whole grove from the walker's eye.
+    Eye,
+    /// The whole grove from high up, as the map looks at it.
+    Map,
+    /// An oak and a pine up close.
+    Trees,
+    /// Two stone heaps up close.
+    Stones,
+    /// An oak and a pine filling the frame, from a few steps off.
+    Close,
+}
+
 pub struct Scene {
     /// The map the terrain was built for: its size and seed.
     made_for: (u32, u32, u64),
@@ -209,6 +299,8 @@ pub struct Scene {
     buildings: HashMap<BuildingKind, BuildingMesh>,
     mill: Option<mill3d::Mill>,
     material: Material,
+    /// The same shaders, front faces culled, for the ink round trees' trunks and stones.
+    ink: Material,
     carrier: art::Sprite,
     nature: Models,
     /// A round dot for smoke puffs and glows.
@@ -217,34 +309,16 @@ pub struct Scene {
 
 impl Scene {
     pub(super) fn new(map: &Map) -> Self {
-        let material = load_material(
-            ShaderSource::Glsl {
-                vertex: VERTEX,
-                fragment: FRAGMENT,
-            },
-            MaterialParams {
-                uniforms: vec![
-                    UniformDesc::new("Cut", UniformType::Float1),
-                    UniformDesc::new("Sun", UniformType::Float3),
-                    UniformDesc::new("Eye", UniformType::Float3),
-                    UniformDesc::new("Lamp", UniformType::Float4),
-                    UniformDesc::new("Ghost", UniformType::Float4),
-                ],
-                pipeline_params: PipelineParams {
-                    depth_test: Comparison::LessOrEqual,
-                    depth_write: true,
-                    ..Default::default()
-                },
-                ..Default::default()
-            },
-        )
-        .expect("walk scene material");
+        let material = walk_material(CullFace::Nothing);
+        // Ink shells: their near side culled, so only the far side shows round the part.
+        let ink = walk_material(CullFace::Front);
         Self {
             made_for: Self::key(map),
             terrain: meshes(map),
             buildings: HashMap::new(),
             mill: None,
             material,
+            ink,
             carrier: art::walk_carrier(),
             nature: Models::default(),
             puff: puff_texture(),
@@ -306,6 +380,7 @@ impl Scene {
         self.material.set_uniform("Sun", live3d::SUN);
         self.material.set_uniform("Eye", cam.position);
         self.material.set_uniform("Ghost", Vec4::ZERO);
+        self.material.set_uniform("Occluded", 0f32);
         let model = &self.buildings[&kind];
         self.material.set_uniform("Lamp", model.lamp.map_or(Vec4::ZERO, |(at, strength)| at.extend(strength)));
         gl_use_material(&self.material);
@@ -320,6 +395,71 @@ impl Scene {
             self.sails(angle);
         }
         self.material.set_uniform("Lamp", Vec4::ZERO);
+        gl_use_default_material();
+    }
+
+    /// The trees and stone heaps in a grove on a lawn, seen as `view` says, in the walk's light,
+    /// drawn into `viewport` (GL pixels, rows from the bottom). For `--walk-lineup DIR --nature`.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn grove(&mut self, view: Grove, viewport: (i32, i32, i32, i32)) {
+        use live3d::nature::{OAKS, PINES, STONE_SHAPES, STONE_SIZES};
+        let (position, target, fovy) = match view {
+            Grove::Eye => (vec3(18., -58., super::EYE), vec3(18., 0., 7.), 55.),
+            Grove::Map => (vec3(18., -72., 58.), vec3(18., 2., 3.), 42.),
+            Grove::Trees => (vec3(-5., -21., super::EYE), vec3(-4., 0., 9.), 65.),
+            Grove::Stones => (vec3(47., -18., super::EYE), vec3(47., 0., 2.5), 65.),
+            Grove::Close => (vec3(6.5, -24., super::EYE), vec3(6.5, 0., 9.5), 50.),
+        };
+        let cam = Camera3D {
+            position,
+            target,
+            up: Vec3::Z,
+            fovy: f32::to_radians(fovy),
+            aspect: Some(viewport.2 as f32 / viewport.3 as f32),
+            viewport: Some(viewport),
+            ..Default::default()
+        };
+        set_camera(&cam);
+        self.material.set_uniform("Cut", 10000f32);
+        self.material.set_uniform("Sun", SUN);
+        self.material.set_uniform("Eye", cam.position);
+        self.material.set_uniform("Ghost", Vec4::ZERO);
+        self.material.set_uniform("Lamp", Vec4::ZERO);
+        gl_use_material(&self.material);
+        let r = 120.;
+        let lawn = Color::from_rgba(138, 164, 88, 255);
+        face([vec3(-r, -r, 0.), vec3(r, -r, 0.), vec3(r, r, 0.), vec3(-r, r, 0.)], lawn);
+        self.material.set_uniform("Occluded", 1f32);
+        let s = NATURE_SCALE;
+        let tree = |pine: bool, variant: usize, young: bool, at: Vec2| (at, Kind::Tree { pine, variant: variant % if pine { PINES } else { OAKS }, young });
+        let trees = [
+            tree(false, 0, false, vec2(-26., 0.)),
+            tree(true, 0, false, vec2(-13., 0.)),
+            tree(false, 1, false, vec2(0., 0.)),
+            tree(true, 1, false, vec2(13., 0.)),
+            tree(false, 2, false, vec2(26., 0.)),
+            tree(false, 0, true, vec2(-8., 16.)),
+            tree(true, 2, false, vec2(6., 16.)),
+            tree(true, 0, true, vec2(18., 16.)),
+        ];
+        let mut placed = Vec::new();
+        for (at, kind) in trees {
+            let young = matches!(kind, Kind::Tree { young: true, .. });
+            placed.push((kind, at.extend(0.), if young { s * 0.6 / live3d::nature::YOUNG_SIZE } else { s }));
+        }
+        for (shape, at) in [vec2(40., 0.), vec2(54., 0.), vec2(47., 15.), vec2(61., 15.)].into_iter().enumerate() {
+            let kind = Kind::Stones { shape: shape % STONE_SHAPES, size: STONE_SIZES - 1 - shape / 3 };
+            placed.push((kind, at.extend(0.), s));
+        }
+        for &(kind, at, scale) in &placed {
+            self.nature.draw(kind, at, MODEL_YAW, scale);
+        }
+        self.material.set_uniform("Occluded", 0f32);
+        self.ink.set_uniform("Eye", cam.position);
+        gl_use_material(&self.ink);
+        for &(kind, at, scale) in &placed {
+            self.nature.draw_ink(kind, at, MODEL_YAW, scale);
+        }
         gl_use_default_material();
     }
 
@@ -355,6 +495,8 @@ impl Scene {
         self.material.set_uniform("Eye", cam.position);
         self.material.set_uniform("Lamp", Vec4::ZERO);
         self.material.set_uniform("Ghost", Vec4::ZERO);
+        self.material.set_uniform("Occluded", 0f32);
+        self.ink.set_uniform("Eye", cam.position);
         gl_use_material(&self.material);
         for m in &self.terrain {
             draw_mesh(m);
@@ -533,6 +675,9 @@ impl Scene {
 
     fn draw_scenery(&mut self, game: &Game, visible: &impl Fn(Vec3) -> bool) {
         let map = &game.world.map;
+        self.material.set_uniform("Occluded", 1f32);
+        // What gets inked, once the rest is drawn (another material).
+        let mut inked = Vec::new();
         for n in 0..map.len() as NodeId {
             let p = point(map, n);
             if !visible(p) {
@@ -555,19 +700,19 @@ impl Scene {
                         young,
                     };
                     patch(map, p.truncate(), scale * 2.3, 0.055, Color::from_rgba(102, 123, 72, 255));
-                    self.nature.draw(
-                        kind,
-                        sunk(map, p, scale * 0.8),
-                        yaw,
-                        if young { scale / live3d::nature::YOUNG_SIZE } else { scale },
-                    );
+                    let (at, scale) = (sunk(map, p, scale * 0.8), if young { scale / live3d::nature::YOUNG_SIZE } else { scale });
+                    self.nature.draw(kind, at, yaw, scale);
+                    inked.push((kind, at, yaw, scale));
                 }
                 Object::Rock { amount } => {
                     let kind = Kind::Stones {
                         shape: (variant >> 3) % live3d::nature::STONE_SHAPES,
                         size: live3d::nature::stone_size(amount),
                     };
-                    self.nature.draw(kind, sunk(map, p, super::rock_extent(amount).0), yaw, NATURE_SCALE);
+                    // Turned as on the map: their sun shadows are traced that way (`occlusion`).
+                    let at = sunk(map, p, super::rock_extent(amount).0);
+                    self.nature.draw(kind, at, MODEL_YAW, NATURE_SCALE);
+                    inked.push((kind, at, MODEL_YAW, NATURE_SCALE));
                 }
                 Object::Field { age } => {
                     let scale = NATURE_SCALE;
@@ -599,6 +744,12 @@ impl Scene {
                 _ => {}
             }
         }
+        self.material.set_uniform("Occluded", 0f32);
+        gl_use_material(&self.ink);
+        for (kind, at, yaw, scale) in inked {
+            self.nature.draw_ink(kind, at, yaw, scale);
+        }
+        gl_use_material(&self.material);
     }
 
     fn draw_folk(&mut self, game: &Game, cam: &Camera3D, right: Vec3, forward: Vec2, visible: &impl Fn(Vec3) -> bool) {
@@ -614,7 +765,7 @@ impl Scene {
                 a.lerp(b, t),
                 delta.to_angle(),
                 vec2(delta.dot(right.truncate()), -delta.dot(forward) * 0.6),
-                crate::voxart::walk_phase(w.path.len(), t),
+                crate::figures::walk_phase(w.path.len(), t),
             )
         };
         let mut figure = |w: &Walker, id, shirt, load: Option<sim::Ware>, donkey| {
@@ -624,7 +775,7 @@ impl Scene {
             }
             let scale = FOLK_SCALE;
             if donkey {
-                let frame = crate::voxart::walk_frame(w.is_moving(), phase);
+                let frame = crate::figures::walk_frame(w.is_moving(), phase);
                 self.nature.draw(Kind::Animal(Animal::PackDonkey, frame), p, yaw, ANIMAL_SCALE);
             } else if let Some(px) = folk {
                 let (body, cloth) = px.person(dir, w.is_moving(), phase, load.is_some());
@@ -716,7 +867,7 @@ impl Scene {
                 let frame = if !a.walker.is_moving() && (world.tick / 60 + u64::from(id)).is_multiple_of(3) {
                     vox::nature::GRAZE
                 } else {
-                    crate::voxart::walk_frame(a.walker.is_moving(), phase)
+                    crate::figures::walk_frame(a.walker.is_moving(), phase)
                 };
                 self.nature
                     .draw(Kind::Animal(Animal::Deer { stag: id.is_multiple_of(3) }, frame), p, yaw, ANIMAL_SCALE);
@@ -739,7 +890,7 @@ impl Scene {
                 // under it rises higher.
                 let at = base.truncate() + turn.rotate(a.pos * unit);
                 let ground = surface(map, at).map_or(base.z, |(_, z)| z.max(base.z));
-                let frame = crate::voxart::walk_frame(a.moving, a.phase);
+                let frame = crate::figures::walk_frame(a.moving, a.phase);
                 self.nature.draw(
                     Kind::Animal(animal, frame),
                     at.extend(ground + 0.05),
@@ -938,6 +1089,26 @@ fn skirt(map: &Map, center: Vec3, half: f32, top: f32, color: Color, stone: bool
 }
 
 /// A white disc with a soft rim, for puffs and glows.
+/// The walk's material: lit as the bake lights, depth tested, culling `cull`.
+fn walk_material(cull: CullFace) -> Material {
+    load_material(
+        ShaderSource::Glsl { vertex: VERTEX, fragment: FRAGMENT },
+        MaterialParams {
+            uniforms: vec![
+                UniformDesc::new("Cut", UniformType::Float1),
+                UniformDesc::new("Sun", UniformType::Float3),
+                UniformDesc::new("Eye", UniformType::Float3),
+                UniformDesc::new("Lamp", UniformType::Float4),
+                UniformDesc::new("Ghost", UniformType::Float4),
+                UniformDesc::new("Occluded", UniformType::Float1),
+            ],
+            pipeline_params: PipelineParams { depth_test: Comparison::LessOrEqual, depth_write: true, cull_face: cull, ..Default::default() },
+            ..Default::default()
+        },
+    )
+    .expect("walk scene material")
+}
+
 fn puff_texture() -> Texture2D {
     const N: u16 = 32;
     let mut image = Image::gen_image_color(N, N, Color::new(1., 1., 1., 0.));

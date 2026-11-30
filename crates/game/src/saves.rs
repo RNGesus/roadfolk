@@ -7,7 +7,6 @@
 use sim::World;
 
 use crate::store;
-use crate::voxart::Style;
 
 const MAGIC: &[u8] = b"RFSAVE1\n";
 /// Manual save slots (the autosave comes on top).
@@ -198,8 +197,6 @@ pub fn delete(slot: Slot) {
 /// Player preferences, kept between runs.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Options {
-    pub art: Style,
-    pub theme: vox::Theme,
     /// Display scale; `None` follows the desktop.
     pub scale: Option<f32>,
     /// Minutes of play between autosaves; 0 turns autosaving off.
@@ -208,7 +205,7 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Options {
-        Options { art: Style::Illustrated, theme: vox::Theme::Default, scale: None, autosave: 2 }
+        Options { scale: None, autosave: 2 }
     }
 }
 
@@ -232,8 +229,7 @@ impl Options {
         for line in text.lines() {
             let Some((k, v)) = line.split_once('=') else { continue };
             match k.trim() {
-                "art" => o.art = Style::parse(v.trim()).unwrap_or(o.art),
-                "theme" => o.theme = vox::Theme::parse(v.trim()).unwrap_or(o.theme),
+                // Older options also name an art style and a building theme; there is one of each now.
                 "scale" => o.scale = v.trim().parse().ok().filter(|s: &f32| s.is_finite() && *s > 0.0),
                 "autosave" => o.autosave = v.trim().parse().unwrap_or(o.autosave),
                 _ => {}
@@ -244,7 +240,7 @@ impl Options {
 
     fn text(&self) -> String {
         let scale = self.scale.map_or("auto".to_owned(), |s| s.to_string());
-        format!("art={}\ntheme={}\nscale={scale}\nautosave={}\n", self.art.name(), self.theme.name(), self.autosave)
+        format!("scale={scale}\nautosave={}\n", self.autosave)
     }
 }
 
@@ -327,8 +323,10 @@ mod tests {
 
     #[test]
     fn options_read_back() {
-        let o = Options { art: Style::Fine, theme: vox::Theme::Asian, scale: Some(1.25), autosave: 5 };
+        let o = Options { scale: Some(1.25), autosave: 5 };
         assert_eq!(Options::parse(&o.text()), o);
+        // Options saved when there were art styles and themes still read.
+        assert_eq!(Options::parse("art=fine\ntheme=asian\nscale=1.25\nautosave=5\n"), o);
         assert_eq!(Options::parse("scale=auto\nnonsense"), Options::default());
     }
 

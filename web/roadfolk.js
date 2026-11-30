@@ -1,7 +1,7 @@
 // Page glue for the browser build of Roadfolk (loaded after miniquad's gl.js).
 //
 // - Hands the page's URL query to the game, which reads it as its command line
-//   (`?demo&art=fine&theme=desert` = `--demo --art fine --theme desert`).
+//   (`?demo&seed=7` = `--demo --seed 7`).
 // - Storage for saves and options: localStorage, keys prefixed `roadfolk/`, values base64.
 // - Clipboard: copies text for the game and queues pasted text (Ctrl+V into a text field).
 // - Live reload: `tools/web-dev.py` rewrites build.json after every build. The page polls it, reloads

@@ -16,6 +16,7 @@ use macroquad::prelude::*;
 use macroquad::texture::RenderPass;
 use vox::shape::Emit;
 
+pub(crate) use shaders::{leaf_frame, leaf_light};
 pub mod bakery;
 pub mod toolmaker;
 pub mod sawmill;
@@ -608,7 +609,8 @@ const AO_DIRS: usize = 24;
 const AO_COLS: usize = 6;
 const AO_TILE: usize = 640;
 
-fn sky_directions() -> Vec<Vec3> {
+/// The sky directions the bake's occlusion looks along (the walk traces the same ones).
+pub(crate) fn sky_directions() -> Vec<Vec3> {
     let golden = std::f32::consts::PI * (3.0 - 5f32.sqrt());
     (0..AO_DIRS)
         .map(|i| {
@@ -846,10 +848,14 @@ impl Baker {
         pop_camera_state();
         let mut image = read(rt, sw, sh);
         let ink_strength = if model.fine { 0.45 } else { 1.0 };
-        ink(&mut image, &read(parts_rt, sw, sh), sw, sh, extent.z, ink_strength);
+        let ids = read(parts_rt, sw, sh);
+        ink(&mut image, &ids, sw, sh, extent.z, ink_strength);
         let mut rgba = downsample(&image, sw, sh, SUPERSAMPLE);
         sharpen(&mut rgba, w, h, 0.45);
-        outline(&mut rgba, w, h, if model.fine { 0.3 } else { 0.7 });
+        // Leaf cubes keep only a faint contour: the painted crowns are edged by their own dark
+        // greens, not by a line.
+        let leafy = leaf_mask(&ids, sw, sh, SUPERSAMPLE);
+        outline(&mut rgba, w, h, if model.fine { 0.3 } else { 0.7 }, &leafy);
         let size = (w as f32, h as f32);
         // The ground in `herds` units, and the pens in them, for the animals that walk there.
         let u = animals::HERD_UNIT;
@@ -916,7 +922,8 @@ fn ink(image: &mut [u8], ids: &[u8], w: usize, h: usize, depth_range: f32, stren
     for y in 0..h {
         for x in 0..w {
             let (id, d, a) = at(x, y);
-            if a == 0 {
+            // Nothing there, or a leaf cube (the painted crowns have no ink between their cubes).
+            if a == 0 || a < 200 {
                 continue;
             }
             let mut k: f32 = 0.0;
@@ -1014,9 +1021,27 @@ fn sharpen(rgba: &mut [u8], w: usize, h: usize, amount: f32) {
     }
 }
 
+/// Which pixels of the final (top-down) image show a leaf cube, from the part ids of the
+/// (bottom-up, supersampled `k` times) render: leaves are marked with a half alpha.
+fn leaf_mask(ids: &[u8], sw: usize, sh: usize, k: usize) -> Vec<bool> {
+    let (w, h) = (sw / k, sh / k);
+    let mut out = vec![false; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            out[y * w + x] = (0..k * k).any(|j| {
+                let sy = sh - 1 - (y * k + j / k);
+                let a = ids[(sy * sw + x * k + j % k) * 4 + 3];
+                a > 0 && a < 200
+            });
+        }
+    }
+    out
+}
+
 /// Darkens the outermost pixel ring of the silhouette into a warm brown contour, like the ink
-/// line round the painted buildings, `k` (0..1) of the way to the ink.
-fn outline(rgba: &mut [u8], w: usize, h: usize, k: f32) {
+/// line round the painted buildings, `k` (0..1) of the way to the ink (a third of that on the
+/// pixels `leafy` marks).
+fn outline(rgba: &mut [u8], w: usize, h: usize, k: f32, leafy: &[bool]) {
     let alpha = |x: isize, y: isize| -> u8 {
         if x < 0 || y < 0 || x >= w as isize || y >= h as isize { 0 } else { rgba[(y as usize * w + x as usize) * 4 + 3] }
     };
@@ -1033,6 +1058,7 @@ fn outline(rgba: &mut [u8], w: usize, h: usize, k: f32) {
         }
     }
     for i in edge {
+        let k = if leafy[i / 4] { k * 0.3 } else { k };
         for c in 0..3 {
             rgba[i + c] = (rgba[i + c] as f32 * (1.0 - k) + INK[c] * k) as u8;
         }

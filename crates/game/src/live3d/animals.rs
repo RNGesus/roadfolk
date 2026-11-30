@@ -3,7 +3,7 @@
 //! light and ink: plump pink pigs on short legs, grey donkeys with pale bellies and muzzles,
 //! dark manes and long ears, and their young a size smaller.
 //!
-//! Each is baked in the four facings the game picks from (see `voxart::facing`) and the four
+//! Each is baked in the four facings the game picks from (see `figures::facing`) and the four
 //! frames of its walk; `herds` moves them in units of the voxel animals they share sizes with
 //! ([`HERD_UNIT`] model units each).
 use super::kit;

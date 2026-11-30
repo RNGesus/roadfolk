@@ -115,10 +115,10 @@ user has seen both.
    every vertex is finite and that nothing of a wall reaches into its openings. A NaN vertex
    hides footprint faults: one in the fisher's boat hid a shrub outside the plot.
    Clamp before `powf` on a sine or cosine.
-2. Look at the lineup up close beside the painting: `?lineup&art=illustrated&kinds=<Kind>&zoom=6`.
+2. Look at the lineup up close beside the painting: `?lineup&kinds=<Kind>&zoom=6`.
    Then add `&debug-parts` to look for glitches (see "Detecting glitches").
 3. Look at it in a settlement at zoom 2.8:
-   `?demo&art=illustrated&seed=7&warmup=12000&zoom=2.8`. This decides whether it reads.
+   `?demo&seed=7&warmup=12000&zoom=2.8`. This decides whether it reads.
 4. Ask these questions of the model:
    - At zoom 2.8, can you tell what the building makes?
    - Is its identity prop visible, or hidden by a roof, jamb, post, the dark or a long edge
@@ -178,7 +178,7 @@ what it lays the same way, so the test covers it too. The kit avoids this glitch
 
 **The parts view.** Open the lineup with `&debug-parts` added, or run natively with
 `--debug-parts`:
-`?lineup&art=illustrated&kinds=<Kind>&zoom=6&debug-parts`. Each part is drawn in its own flat
+`?lineup&kinds=<Kind>&zoom=6&debug-parts`. Each part is drawn in its own flat
 colour with plain sun shading and no textures. This shows:
 - where a part really ends, such as a stone that runs into an opening;
 - parts sunk into each other or floating above the ground;

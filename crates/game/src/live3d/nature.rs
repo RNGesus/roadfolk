@@ -34,15 +34,27 @@ pub const YOUNG_UNTIL: f32 = 0.4;
 /// of that to all of it while young.
 pub const YOUNG_SIZE: f32 = 0.5;
 
+/// The grain (vertex normal's w) of the leaf cubes, which the leaf light shades (see
+/// [`leaf_cube`]).
+pub const WALK_LEAF: f32 = 9.0;
+
+/// Which tree models are built for: the map's bake (seen from one side, from above: what is
+/// never seen is left out), or the walk's perspective (all round).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Look {
+    Map,
+    Walk,
+}
+
 /// Every nature model, in the order the indices below count them: oaks, a young oak, firs, a
 /// young fir, stone heaps (shape by shape, small to big), the field's soil, then the field's
 /// stages.
 pub fn models() -> Vec<Model> {
     let mut out = Vec::new();
-    out.extend((0..OAKS).map(oak::<false>));
-    out.push(young_oak::<false>());
-    out.extend((0..PINES).map(fir::<false>));
-    out.push(young_fir::<false>());
+    out.extend((0..OAKS).map(|v| oak(Look::Map, v)));
+    out.push(young_oak(Look::Map));
+    out.extend((0..PINES).map(fir));
+    out.push(young_fir());
     for shape in 0..STONE_SHAPES {
         out.extend((0..STONE_SIZES).map(|size| stone_heap(shape, size)));
     }
@@ -55,13 +67,13 @@ pub fn models() -> Vec<Model> {
     out
 }
 
-/// All-sided canopy for the perspective renderer.
+/// A tree for the walk's perspective, modelled all round.
 pub fn walk_tree(pine: bool, variant: usize, young: bool) -> Model {
     match (pine, young) {
-        (true, true) => young_fir::<true>(),
-        (true, false) => fir::<true>(variant),
-        (false, true) => young_oak::<true>(),
-        (false, false) => oak::<true>(variant),
+        (true, true) => young_fir(),
+        (true, false) => fir(variant),
+        (false, true) => young_oak(Look::Walk),
+        (false, false) => oak(Look::Walk, variant),
     }
 }
 
@@ -117,8 +129,8 @@ pub fn stone_size(amount: u8) -> usize {
 /// top, pine.png from deep to mid green.
 const OAK_UNDER: Vec3 = Vec3::new(68.0, 98.0, 20.0);
 const OAK_TOP: Vec3 = Vec3::new(192.0, 186.0, 38.0);
-const FIR_UNDER: Vec3 = Vec3::new(40.0, 98.0, 50.0);
-const FIR_TOP: Vec3 = Vec3::new(106.0, 166.0, 74.0);
+const FIR_UNDER: Vec3 = Vec3::new(34.0, 76.0, 40.0);
+const FIR_TOP: Vec3 = Vec3::new(87.0, 139.0, 78.0);
 
 /// The shape of an oak, as oak.png draws it: a short thick trunk on a flared foot of roots, and
 /// a big rounded crown (centred `centre` high, `rx` across and `rz` up and down) of clusters of
@@ -133,21 +145,21 @@ struct OakShape {
     roots: bool,
 }
 
-fn oak<const WALK: bool>(variant: usize) -> Model {
+fn oak(look: Look, variant: usize) -> Model {
     let shape = match variant % OAKS {
         0 => OakShape { seed: 101, girth: 1.0, centre: 8.5, rx: 4.9, rz: 3.9, cube: 1.2, roots: true },
         1 => OakShape { seed: 118, girth: 1.05, centre: 8.2, rx: 5.1, rz: 3.6, cube: 1.22, roots: true },
         _ => OakShape { seed: 135, girth: 0.95, centre: 8.8, rx: 4.65, rz: 4.1, cube: 1.18, roots: true },
     };
-    broadleaf::<WALK>(&shape)
+    broadleaf(look, &shape)
 }
 
 /// A young oak, [`YOUNG_SIZE`] of a grown one: a slim stem under a small crown of the same cubes.
-fn young_oak<const WALK: bool>() -> Model {
-    broadleaf::<WALK>(&OakShape { seed: 151, girth: 0.42, centre: 4.5, rx: 2.6, rz: 2.05, cube: 0.66, roots: false })
+fn young_oak(look: Look) -> Model {
+    broadleaf(look, &OakShape { seed: 151, girth: 0.42, centre: 4.5, rx: 2.6, rz: 2.05, cube: 0.66, roots: false })
 }
 
-fn broadleaf<const WALK: bool>(o: &OakShape) -> Model {
+fn broadleaf(look: Look, o: &OakShape) -> Model {
     let mut rng = Rng::new(o.seed);
     let mut g = Geo::default();
     let r = o.girth;
@@ -174,7 +186,7 @@ fn broadleaf<const WALK: bool>(o: &OakShape) -> Model {
         let len = (to - fork).length();
         kit::lathe(&mut g, Mat::Trunk, 0.92, fork - Vec3::Z * r, to - fork + Vec3::Z * r, &[(r * 0.6, 0.0), (r * 0.32, len)], 6);
     }
-    cube_crown::<WALK>(&mut g, &mut rng, Vec3::Z * o.centre, o.rx, o.rz, o.cube, (OAK_UNDER, OAK_TOP));
+    cube_crown(look, &mut g, &mut rng, Vec3::Z * o.centre, o.rx, o.rz, o.cube, (OAK_UNDER, OAK_TOP));
     Model { geo: g, ..Default::default() }
 }
 
@@ -188,15 +200,51 @@ fn paint(g: &mut Geo, from: usize, rgb: Vec3) {
     }
 }
 
-/// A leaf cube from `lo` to `hi`, its own part (so ink runs round it, unless inside
-/// [`Geo::one_part`]): its top `rgb`, its sides going to `side`, as the painted leaf cubes are
-/// lit yellow on top and greener down their sides.
-fn leaf_cube<const WALK: bool>(g: &mut Geo, lo: Vec3, hi: Vec3, rgb: Vec3, side: Vec3, bevel: f32) {
+/// A leaf cube from `lo` to `hi` (see [`leaf_box`]).
+fn leaf_cube(g: &mut Geo, lo: Vec3, hi: Vec3, rgb: Vec3, side: Vec3) {
+    let d = hi - lo;
+    leaf_box(g, lo, [Vec3::X * d.x, Vec3::Y * d.y, Vec3::Z * d.z], rgb, side);
+}
+
+/// The buckets [`leaf_box`] packs a face's turn into.
+const LEAF_TURNS: f32 = 256.0;
+
+/// A leaf box from `o` along three square edges, its own part: its top `rgb`, its sides going
+/// to `side`, as the painted leaf cubes are lit yellow on top and greener down their sides. A
+/// plain box whose faces carry [`WALK_LEAF`], for the leaf light (`live3d::shaders::leaf_light`,
+/// in the bake and the walk alike), which rounds its edges and shades its faces from where on
+/// a face it is and which ways the face runs. Each face's `uv` holds both: `v` runs 0..1 up
+/// the face (or along its second edge, on a top), `u` runs 0..1 along the edge square to that,
+/// plus twice the bucket of that edge's turn round the normal (`leaf_frame` in the shaders).
+fn leaf_box(g: &mut Geo, o: Vec3, axes: [Vec3; 3], rgb: Vec3, side: Vec3) {
     let from = g.vertices.len();
-    if WALK {
-        kit::block(g, Mat::Foliage, 1.0, lo, hi, 0.0);
-    } else {
-        kit::front_block(g, Mat::Foliage, 1.0, lo, hi, (hi.x - lo.x) * bevel);
+    kit::cuboid(g, Mat::Foliage, 1.0, o, axes[0], axes[1], axes[2], 0.0);
+    let len = axes.map(|a| a.length());
+    let unit = [axes[0] / len[0], axes[1] / len[1], axes[2] / len[2]];
+    for v in &mut g.vertices[from..] {
+        let n = v.normal.truncate();
+        let k = (0..3).max_by(|&a, &b| n.dot(unit[a]).abs().total_cmp(&n.dot(unit[b]).abs())).unwrap();
+        let (mut i, mut j) = ((k + 1) % 3, (k + 2) % 3);
+        if unit[i].z.abs() > unit[j].z.abs() + 1e-3 {
+            std::mem::swap(&mut i, &mut j);
+        }
+        let p = v.position - o;
+        let mut f = vec2(p.dot(unit[i]) / len[i], p.dot(unit[j]) / len[j]);
+        let (mut tu, mut tv) = (unit[i], unit[j]);
+        if tv.z < -1e-3 {
+            tv = -tv;
+            f.y = 1.0 - f.y;
+        }
+        if n.cross(tu).dot(tv) < 0.0 {
+            tu = -tu;
+            f.x = 1.0 - f.x;
+        }
+        let r1 = (if n.z.abs() < 0.9 { Vec3::Z } else { Vec3::X }).cross(n).normalize();
+        let r2 = n.cross(r1);
+        let turn = tu.dot(r2).atan2(tu.dot(r1)).rem_euclid(TAU);
+        let bucket = (turn / TAU * LEAF_TURNS).round() % LEAF_TURNS;
+        v.uv = vec2(f.x + 2.0 * bucket, f.y);
+        v.normal.w = WALK_LEAF;
     }
     paint(g, from, rgb);
     let side = side.clamp(Vec3::ZERO, Vec3::splat(255.0));
@@ -210,14 +258,14 @@ fn leaf_cube<const WALK: bool>(g: &mut Geo, lo: Vec3, hi: Vec3, rgb: Vec3, side:
 }
 
 /// A rounded crown of leaf blocks, as the paintings build theirs: blocks of eight small rounded
-/// cubes (two by two by two, `s` on a side, one part, so only their grooves show inside a
-/// block) heaped over an egg round `centre`, `rx` across and `rz` up and down, on a dark heart
+/// cubes (`s` on a side, one part, so the ink runs round the block) heaped over an egg round `centre`, `rx` across and `rz` up and down, on a dark heart
 /// that fills what shows between them. The blocks sit where an even spiral over the egg puts
 /// them, each shifted a little, so the crown is round like the painted one and every tree is its
 /// own, never a grid. Each block is coloured by how high it is and how much it faces up, from
-/// `under` to `top`, its sides greener than its top. Blocks round the far side and cubes turned
-/// into the crown (never seen) are left out.
-fn cube_crown<const WALK: bool>(g: &mut Geo, rng: &mut Rng, centre: Vec3, rx: f32, rz: f32, s: f32, (under, top): (Vec3, Vec3)) {
+/// `under` to `top`, its sides greener than its top. On the map, blocks round the far side
+/// (never seen) are left out.
+#[allow(clippy::too_many_arguments)]
+fn cube_crown(look: Look, g: &mut Geo, rng: &mut Rng, centre: Vec3, rx: f32, rz: f32, s: f32, (under, top): (Vec3, Vec3)) {
     let block = s * 2.0;
     let (hx, hz) = (rx - block * 0.6, rz - block * 0.6);
     let from = g.vertices.len();
@@ -241,7 +289,7 @@ fn cube_crown<const WALK: bool>(g: &mut Geo, rng: &mut Rng, centre: Vec3, rx: f3
         let ring = (1.0 - dz * dz).max(0.0).sqrt();
         let ang = turn + i as f32 * golden + rng.range(-0.15, 0.15);
         let dir = vec3(ang.cos() * ring, ang.sin() * ring, dz);
-        if !WALK && dir.dot(view) < -0.4 {
+        if look == Look::Map && dir.dot(view) < -0.4 {
             continue;
         }
         let on = vec3(dir.x * rx, dir.y * rx, dir.z * rz);
@@ -250,24 +298,25 @@ fn cube_crown<const WALK: bool>(g: &mut Geo, rng: &mut Rng, centre: Vec3, rx: f3
         let high = ((c.z - (centre.z - rz)) / (2.0 * rz)).clamp(0.0, 1.0);
         let t = (0.5 * high + 0.5 * (normal.z * 0.5 + 0.5)).clamp(0.0, 1.0).powf(1.2);
         let rgb = under.lerp(top, t) * jitter(rng, 0.05);
-        // The walking camera sees every side. Use a solid block per leaf cluster
-        // so an entire forest can be drawn in perspective each frame.
-        if WALK {
-            let half = Vec3::splat(s * 0.97);
-            leaf_cube::<true>(g, c-half, c+half, rgb, rgb.lerp(under, 0.4), 0.);
-            continue;
-        }
+        // Eight small cubes, two by two by two, each a little bigger or smaller than the next,
+        // set a little off its place and its own shade, so the block reads as a clump of
+        // cubes, never a grid. Cubes turned into the crown, or (on the map) away from the
+        // camera behind the block, are never seen.
         g.one_part(|g| {
+            // A darker heart, filling the gaps between the eight so no sky or branch shows
+            // through: they read as cracks in one clump.
+            let heart = Vec3::splat(s * 0.8);
+            leaf_cube(g, c - heart, c + heart, rgb.lerp(under, 0.5), under);
             for q in 0..8 {
                 let o = vec3(if q & 1 == 0 { -1.0 } else { 1.0 }, if q & 2 == 0 { -1.0 } else { 1.0 }, if q & 4 == 0 { -1.0 } else { 1.0 });
-                // Cubes turned into the crown, or away from the camera behind the block: hidden.
-                if o.normalize().dot(normal) < -0.25 || (o.x < 0.0 && o.y < 0.0 && o.z < 0.0) {
+                if o.normalize().dot(normal) < -0.25 || (look == Look::Map && o.x < 0.0 && o.y < 0.0 && o.z < 0.0) {
                     continue;
                 }
-                let m = s * rng.range(0.96, 1.02);
-                let at = c + o * (s * 0.5 + 0.01);
-                let rgb = rgb * jitter(rng, 0.025);
-                leaf_cube::<WALK>(g, at - Vec3::splat(m * 0.5), at + Vec3::splat(m * 0.5), rgb, rgb.lerp(under, 0.4), 0.1);
+                let m = s * rng.range(0.84, 1.0);
+                let off = vec3(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0), rng.range(-1.0, 1.0)) * s * 0.09 + normal * s * rng.range(-0.05, 0.08);
+                let at = c + o * (s * 0.5 + 0.01) + off;
+                let rgb = rgb * jitter(rng, 0.05);
+                leaf_cube(g, at - Vec3::splat(m * 0.5), at + Vec3::splat(m * 0.5), rgb, rgb.lerp(under, 0.15));
             }
         });
     }
@@ -282,29 +331,30 @@ fn basis(n: Vec3) -> (Vec3, Vec3) {
 /// A fir as pine.png draws it: a short thick trunk under tiers of leaf cubes, each tier a wide
 /// ring of cubes stepping up to a narrower ring and a heart, the tiers narrowing into a rounded
 /// cone with a cube on top.
-fn fir<const WALK: bool>(variant: usize) -> Model {
+fn fir(variant: usize) -> Model {
     let mut rng = Rng::new(211 + variant as u64 * 23);
     let (h, r, tiers) = match variant % PINES {
-        0 => (14.2, 4.0, 5),
-        1 => (13.2, 4.3, 5),
-        _ => (14.8, 3.7, 6),
+        0 => (14.2, 4.0, 4),
+        1 => (13.2, 4.3, 4),
+        _ => (14.8, 3.7, 5),
     };
     let mut g = Geo::default();
-    conifer::<WALK>(&mut g, &mut rng, h, r, tiers, 0.95, 1.1);
+    conifer(&mut g, &mut rng, h, r, tiers, 0.95, 1.1);
     Model { geo: g, ..Default::default() }
 }
 
 /// A young fir, [`YOUNG_SIZE`] of a grown one.
-fn young_fir<const WALK: bool>() -> Model {
+fn young_fir() -> Model {
     let mut rng = Rng::new(241);
     let mut g = Geo::default();
-    conifer::<WALK>(&mut g, &mut rng, 14.2 * YOUNG_SIZE, 4.0 * YOUNG_SIZE * 1.15, 3, 0.3, 0.72);
+    conifer(&mut g, &mut rng, 14.2 * YOUNG_SIZE, 4.0 * YOUNG_SIZE * 1.15, 3, 0.3, 0.72);
     Model { geo: g, ..Default::default() }
 }
 
-fn conifer<const WALK: bool>(g: &mut Geo, rng: &mut Rng, h: f32, r: f32, tiers: usize, girth: f32, s: f32) {
+#[allow(clippy::too_many_arguments)]
+fn conifer(g: &mut Geo, rng: &mut Rng, h: f32, r: f32, tiers: usize, girth: f32, s: f32) {
     // The trunk shows under the lowest tier, as pine.png's: short, thick and flared.
-    let z0 = h * 0.24;
+    let z0 = h * 0.27;
     let trunk = [(girth * 1.9, 0.0), (girth * 1.35, 0.3), (girth * 1.1, 0.9), (girth, z0 + s), (girth * 0.7, h * 0.6)];
     kit::lathe(g, Mat::Trunk, 1.0, Vec3::ZERO, Vec3::Z, &trunk, 8);
     let a0 = rng.range(0.0, TAU);
@@ -316,55 +366,56 @@ fn conifer<const WALK: bool>(g: &mut Geo, rng: &mut Rng, h: f32, r: f32, tiers: 
         let len = (to - from).length();
         kit::lathe(g, Mat::Trunk, 0.92, from, to - from, &[(girth * 0.6, 0.0), (girth * 0.4, len * 0.6), (girth * 0.12, len)], 6);
     }
-    // The tiers' dark heart, so no light shows between their cubes.
-    let ztop = h - s * 2.3;
-    let from = g.vertices.len();
-    g.one_part(|g| {
-        kit::lathe(g, Mat::Pine, 1.0, Vec3::Z * z0, Vec3::Z, &[(r * 0.5, 0.0), (r * 0.25, (ztop - z0) * 0.7), (s * 0.3, ztop - z0 + s * 0.5)], 8);
-    });
-    paint(g, from, FIR_UNDER * 0.6);
+    paint(g, 0, vec3(200.0, 122.0, 67.0));
+    let ztop = h - s * 1.72;
     let colour = |q: Vec3, lift: f32, rng: &mut Rng| {
         let t = (0.55 * (q.z / h) + 0.45 * lift).clamp(0.0, 1.0);
         FIR_UNDER.lerp(FIR_TOP, t) * jitter(rng, 0.05)
     };
-    let cube = |g: &mut Geo, q: Vec3, m: f32, rgb: Vec3| leaf_cube::<WALK>(g, q - Vec3::splat(m * 0.5), q + Vec3::splat(m * 0.5), rgb, rgb.lerp(FIR_UNDER, 0.4), 0.2);
-    for i in 0..tiers {
-        let t = i as f32 / (tiers - 1) as f32;
+    let cube = |g: &mut Geo, q: Vec3, m: f32, rgb: Vec3| leaf_cube(g, q - Vec3::splat(m * 0.5), q + Vec3::splat(m * 0.5), rgb, rgb.lerp(FIR_UNDER, 0.3));
+    for i in 0..=tiers {
+        let t = i as f32 / tiers as f32;
         let zb = z0 + (ztop - z0) * t;
-        let big = r * (1.0 - 0.72 * t);
+        let big = r * (h - zb) / (h - z0);
+        let s = s * (1.0 - 0.33 * t);
+        if i > 0 {
+            let half = vec3(big, big, 0.0) * 0.36;
+            let below = zb - (ztop - z0) / tiers as f32;
+            leaf_cube(g, Vec3::Z * below - half, Vec3::Z * (zb + s) + half, FIR_UNDER.lerp(FIR_TOP, 0.45), FIR_UNDER);
+        }
         let turn = rng.range(0.0, TAU);
-        // A flat tier, as pine.png's: rings from its wide rim inwards, each a little higher.
+        // A tier as pine.png's: rings from its wide rim inwards, each a step higher, the rim
+        // hanging a second ring under it, so from the side a tier is a thick skirt sloping up
+        // to the heart, never a flat disc; the rim's cubes bunch in clumps, so its edge is
+        // lobed.
         let outer = (big - s * 0.5).max(0.0);
         let steps = (outer / (s * 0.95)).ceil() as usize;
         for k in 0..=steps {
             let rad = outer * (1.0 - k as f32 / steps.max(1) as f32);
-            if k > 1 && rad < s * 0.45 && i + 1 < tiers {
+            if k > 1 && rad < s * 0.45 && i < tiers {
                 // The heart of a tier under another: hidden.
                 continue;
             }
-            let up = s * 0.24 * k as f32;
+            let up = s * 0.35 * k as f32;
             let lift = if k == 0 { 0.2 } else { 0.7 };
             let n = if rad < s * 0.45 { 1 } else { ((TAU * rad / s).round() as usize).max(3) };
             let turn = turn + k as f32 * 0.5;
-            for j in 0..n {
-                let a = turn + j as f32 / n as f32 * TAU;
-                let m = s * rng.range(0.94, 1.04);
-                let q = vec3(a.cos() * rad, a.sin() * rad, zb + up + m * 0.5 + rng.range(-0.05, 0.05) * s);
-                let rgb = colour(q, lift, rng);
-                cube(g, q, m, rgb);
+            let rings: &[(f32, f32, f32)] = if k == 0 { &[(1.0, 0.0, 0.2), (0.92, -0.48, 0.0)] } else { &[(1.0, 0.0, lift)] };
+            for &(wide, down, lift) in rings {
+                for j in 0..n {
+                    let a = turn + j as f32 / n as f32 * TAU;
+                    // Clumps of two or three: the rim's lobes.
+                    let lobe = if k == 0 { 1.0 + 0.07 * (a * n as f32 / 2.5).cos() } else { 1.0 };
+                    let m = s * rng.range(0.92, 1.02);
+                    let q = vec3(a.cos(), a.sin(), 0.0) * rad * wide * lobe + Vec3::Z * (zb + up + down * s + m * 0.5 + rng.range(-0.06, 0.06) * s);
+                    let rgb = colour(q, lift, rng);
+                    cube(g, q, m, rgb);
+                }
             }
         }
     }
-    // The top: four cubes and one on them.
-    let zt = ztop + s * 1.1;
-    let m = s * 0.8;
-    for q in 0..4 {
-        let o = vec3(if q & 1 == 0 { -0.5 } else { 0.5 }, if q & 2 == 0 { -0.5 } else { 0.5 }, 0.0) * m;
-        let rgb = colour(Vec3::Z * zt, 0.8, rng);
-        cube(g, o + Vec3::Z * (zt + m * 0.5), m * 0.98, rgb);
-    }
-    let rgb = colour(Vec3::Z * h, 1.0, rng);
-    cube(g, Vec3::Z * (zt + m * 1.45), m * 0.9, rgb);
+    let half = vec3(s * 0.31, s * 0.31, 0.0);
+    leaf_cube(g, Vec3::Z * (ztop + s * 0.65) - half, Vec3::Z * h + half, FIR_TOP, FIR_TOP.lerp(FIR_UNDER, 0.3));
 }
 
 // ------------------------------------------------------------------ stones
@@ -795,6 +846,63 @@ fn ear(g: &mut Geo, mat: Mat, shade: f32, base: Vec3, dir: Vec3, len: f32, r: f3
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A fir's crown, as `pine.png`'s, tapers to its tip: every leaf cube lies inside the cone
+    /// from its widest rim up to its top (give or take `slack` of a cube for the tiers' lobes).
+    /// It catches a top that swells out over the tier under it, or a tier wider than the one
+    /// below. The leaf cubes' greatest reach from the trunk is measured in slices up the tree.
+    fn fits_its_cone(model: &Model, cube: f32) -> Result<(), String> {
+        let slice = 0.25;
+        let mut reach: Vec<(f32, f32)> = Vec::new();
+        for v in model.geo.vertices.iter().filter(|v| (v.normal.w - WALK_LEAF).abs() < 0.5) {
+            let z = (v.position.z / slice).floor() * slice;
+            let r = v.position.truncate().length();
+            match reach.iter_mut().find(|(at, _)| *at == z) {
+                Some((_, most)) => *most = most.max(r),
+                None => reach.push((z, r)),
+            }
+        }
+        reach.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let top = reach.last().map(|&(z, _)| z + slice).ok_or("no leaf cubes")?;
+        let &(z0, widest) = reach.iter().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
+        let slack = cube * 0.5;
+        for &(z, r) in reach.iter().filter(|&&(z, _)| z > z0) {
+            let cone = widest * (top - z) / (top - z0);
+            if r > cone + slack {
+                return Err(format!("at height {z:.2} of {top:.2} the crown reaches {r:.2} from the trunk, the cone only {cone:.2} (+{slack:.2})"));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn firs_taper_to_their_tips() {
+        for v in 0..PINES {
+            fits_its_cone(&fir(v), 1.1).unwrap_or_else(|e| panic!("fir {v}: {e}"));
+        }
+        fits_its_cone(&young_fir(), 0.72).unwrap_or_else(|e| panic!("young fir: {e}"));
+    }
+
+    /// A clear horizontal gap makes an upper tier appear suspended in the walk.
+    #[test]
+    fn fir_foliage_is_continuous_in_height() {
+        for model in (0..PINES).map(fir).chain(std::iter::once(young_fir())) {
+            let g = &model.geo;
+            let mut spans = Vec::new();
+            for face in g.indices.chunks_exact(3) {
+                if (g.vertices[face[0] as usize].normal.w - WALK_LEAF).abs() < 0.5 {
+                    let [a, b, c] = [face[0], face[1], face[2]].map(|i| g.vertices[i as usize].position.z);
+                    spans.push((a.min(b).min(c), a.max(b).max(c)));
+                }
+            }
+            spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut reached = spans[0].0;
+            for (lo, hi) in spans {
+                assert!(lo <= reached + 0.001, "gap in fir foliage between {reached} and {lo}");
+                reached = reached.max(hi);
+            }
+        }
+    }
 
     #[test]
     fn the_indices_count_every_model() {

@@ -1,4 +1,5 @@
 //! Reuse each nature mesh across instances, including each animal's walk poses.
+use super::occlusion;
 use crate::{live3d, pixfolk};
 use macroquad::prelude::*;
 use std::collections::HashMap;
@@ -20,28 +21,67 @@ pub enum Kind {
     Animal(Animal, usize),
 }
 
+/// Each kind's meshes, and the ink round its parts (see `occlusion::hull`), if it has any.
 #[derive(Default)]
-pub struct Models(HashMap<Kind, Vec<Mesh>>);
+pub struct Models(HashMap<Kind, (Vec<Mesh>, Vec<Mesh>)>);
 
 impl Models {
     pub fn draw(&mut self, kind: Kind, pos: Vec3, yaw: f32, scale: f32) {
-        let meshes = self.0.entry(kind).or_insert_with(|| match kind {
-            Kind::Tree { pine, variant, young } => live3d::nature::walk_tree(pine, variant, young).geo.meshes(),
-            Kind::Stones { shape, size } => live3d::nature::stone_heap(shape, size).geo.meshes(),
-            Kind::Soil => live3d::nature::soil().geo.meshes(),
-            Kind::Grain(stage) => live3d::nature::field_plants(stage).geo.meshes(),
-            Kind::Animal(species, frame) => animal_mesh(species, frame).meshes(),
-        });
-        let transform = Mat4::from_scale_rotation_translation(Vec3::splat(scale), Quat::from_rotation_z(yaw), pos);
-        unsafe {
-            get_internal_gl().quad_gl.push_model_matrix(transform);
-        }
-        for mesh in meshes {
-            draw_mesh(mesh);
-        }
-        unsafe {
-            get_internal_gl().quad_gl.pop_model_matrix();
-        }
+        let (meshes, _) = self.get(kind);
+        draw_at(meshes, pos, yaw, scale);
+    }
+
+    /// The ink round `kind`'s parts, placed as [`Models::draw`] places it, in the ink material.
+    pub fn draw_ink(&mut self, kind: Kind, pos: Vec3, yaw: f32, scale: f32) {
+        let (_, ink) = self.get(kind);
+        draw_at(ink, pos, yaw, scale);
+    }
+
+    fn get(&mut self, kind: Kind) -> &(Vec<Mesh>, Vec<Mesh>) {
+        // Trees and stones keep how much sky each vertex sees in its alpha (see `occlusion`),
+        // which the scene's material reads while it draws these models.
+        self.0.entry(kind).or_insert_with(|| {
+            // Stone heaps stand turned as on the map (`MODEL_YAW`), so their crags' shadows are
+            // traced from the sun; trees turn every which way, so from the sun round about.
+            // Stones are inked round every crag and chip, trees round their trunks and roots
+            // (their leaf cubes are inked on their faces).
+            let (mut geo, suns, ink) = match kind {
+                Kind::Tree { pine, variant, young } => {
+                    let geo = live3d::nature::walk_tree(pine, variant, young).geo;
+                    let ink = occlusion::hull(&geo, 0.0, |v| v.normal.w == 1.0);
+                    (geo, Some(occlusion::suns_round(8)), Some(ink))
+                }
+                Kind::Stones { shape, size } => {
+                    let geo = live3d::nature::stone_heap(shape, size).geo;
+                    let ink = occlusion::hull(&geo, 1.0, |_| true);
+                    (geo, Some(vec![live3d::SUN]), Some(ink))
+                }
+                Kind::Soil => (live3d::nature::soil().geo, None, None),
+                Kind::Grain(stage) => (live3d::nature::field_plants(stage).geo, None, None),
+                Kind::Animal(species, frame) => (animal_mesh(species, frame), None, None),
+            };
+            match suns {
+                Some(suns) => occlusion::bake(&mut geo, &suns),
+                None => occlusion::clear(&mut geo),
+            }
+            (geo.meshes(), ink.map_or(Vec::new(), |g| g.meshes()))
+        })
+    }
+}
+
+fn draw_at(meshes: &[Mesh], pos: Vec3, yaw: f32, scale: f32) {
+    if meshes.is_empty() {
+        return;
+    }
+    let transform = Mat4::from_scale_rotation_translation(Vec3::splat(scale), Quat::from_rotation_z(yaw), pos);
+    unsafe {
+        get_internal_gl().quad_gl.push_model_matrix(transform);
+    }
+    for mesh in meshes {
+        draw_mesh(mesh);
+    }
+    unsafe {
+        get_internal_gl().quad_gl.pop_model_matrix();
     }
 }
 
