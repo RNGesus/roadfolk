@@ -41,15 +41,6 @@ pub fn cuboid(g: &mut Geo, mat: Mat, shade: f32, o: Vec3, a: Vec3, b: Vec3, c: V
     cuboid_where(g, mat, shade, o, [a, b, c], bevel, |_| true);
 }
 
-/// An axis-aligned bevelled box with only the faces the camera and the sun can see (those
-/// turned towards +x, +y or +z, and the chamfers round their rims): 60 vertices, not 96, for
-/// models built of many small cubes (the painted trees' leaf cubes). The faces left out are
-/// the ones hidden behind the box itself.
-pub fn front_block(g: &mut Geo, mat: Mat, shade: f32, lo: Vec3, hi: Vec3, bevel: f32) {
-    let d = hi - lo;
-    cuboid_where(g, mat, shade, lo, [Vec3::X * d.x, Vec3::Y * d.y, Vec3::Z * d.z], bevel, |n| n.x + n.y + n.z > -0.05);
-}
-
 fn cuboid_where(g: &mut Geo, mat: Mat, shade: f32, o: Vec3, [a, b, c]: [Vec3; 3], bevel: f32, keep: impl Fn(Vec3) -> bool) {
     g.next_part();
     let axes = [a, b, c];

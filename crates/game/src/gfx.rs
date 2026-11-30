@@ -83,7 +83,7 @@ impl Gfx {
             chunks: terrain_chunks(map, tw),
             terrain: material(
                 &shaders::terrain_fragment(),
-                &[("Time", UniformType::Float1), ("Zoom", UniformType::Float1), ("Illustrated", UniformType::Float1)],
+                &[("Time", UniformType::Float1), ("Zoom", UniformType::Float1)],
                 &[],
                 false,
             ),
@@ -131,11 +131,10 @@ impl Gfx {
         clear_background(BACKGROUND);
     }
 
-    pub fn draw_terrain(&self, time: f32, zoom: f32, illustrated: bool) {
+    pub fn draw_terrain(&self, time: f32, zoom: f32) {
         gl_use_material(&self.terrain);
         self.terrain.set_uniform("Time", time);
         self.terrain.set_uniform("Zoom", zoom);
-        self.terrain.set_uniform("Illustrated", if illustrated { 1.0f32 } else { 0.0 });
         for c in &self.chunks {
             draw_mesh(&c.mesh);
         }
@@ -240,6 +239,28 @@ fn terrain_chunks(map: &Map, tw: f32) -> Vec<Chunk> {
         }
     }
 
+    // Height above the level of the nearest water (BFS from the water, carrying its level), so the
+    // shader keeps the water and its beach off banks that rise from it: water is flat.
+    let mut above = vec![f32::INFINITY; n];
+    let mut level = vec![0i32; n];
+    let mut queue = std::collections::VecDeque::new();
+    for v in 0..n as NodeId {
+        if is_water(v) {
+            above[v as usize] = 0.0;
+            level[v as usize] = map.height[v as usize];
+            queue.push_back(v);
+        }
+    }
+    while let Some(v) = queue.pop_front() {
+        for m in map.neighbors(v) {
+            if above[m as usize].is_infinite() {
+                level[m as usize] = level[v as usize];
+                above[m as usize] = (map.height[m as usize] - level[v as usize]).max(0) as f32;
+                queue.push_back(m);
+            }
+        }
+    }
+
     // Per-node material fields (sand, rock, snow, water), softened by neighbour averaging so the
     // 0.5 contours the shader thresholds on curve between nodes instead of zig-zagging along
     // triangle edges.
@@ -272,7 +293,9 @@ fn terrain_chunks(map: &Map, tw: f32) -> Vec<Chunk> {
             position: Vec3::ZERO,
             uv: ground(v),
             color: [byte(f.x), byte(f.y), byte(f.z), byte(d)],
-            normal: normals[i].try_normalize().unwrap_or(Vec3::Z).extend(f.w),
+            // The normal points up, so the shader rebuilds its z; that slot carries the height
+            // above the water (capped: far from water it no longer matters).
+            normal: normals[i].try_normalize().unwrap_or(Vec3::Z).truncate().extend(above[i].min(64.0)).extend(f.w),
         }
     };
 

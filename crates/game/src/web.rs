@@ -1,6 +1,5 @@
 //! The command line, natively or in the browser. In the browser build (`wasm32`) the page's URL query
-//! stands in for it: `?demo&art=fine&theme=desert&seed=7` reads as `--demo --art fine --theme desert
-//! --seed 7`. `web/roadfolk.js` hands the query to the game.
+//! stands in for it: `?demo&seed=7&zoom=2.8` reads as `--demo --seed 7 --zoom 2.8`. `web/roadfolk.js` hands the query to the game.
 
 /// The game's arguments, without the program name.
 pub fn args() -> Vec<String> {
@@ -83,7 +82,7 @@ mod tests {
 
     #[test]
     fn query_becomes_arguments() {
-        assert_eq!(query_args("demo&art=fine&theme=desert&seed=7"), ["--demo", "--art", "fine", "--theme", "desert", "--seed", "7"]);
+        assert_eq!(query_args("demo&seed=7&zoom=2.8"), ["--demo", "--seed", "7", "--zoom", "2.8"]);
         assert_eq!(query_args(""), Vec::<String>::new());
         assert_eq!(query_args("kinds=Mill%2CWell&x=a+b"), ["--kinds", "Mill,Well", "--x", "a b"]);
     }

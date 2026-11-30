@@ -101,8 +101,7 @@ Parts:
   `top` and its open faces (`face`), so seams, moss and shrubs go only where they show.
 - Animals: `animals.rs` bakes pigs and donkeys (and their young) in four facings and four walk
   frames; the pig farm and donkey breeder keep them in pens the herds walk in.
-- Primitives: `cuboid`, `block`, `front_block` (a bevelled block with only the faces the
-  camera can see, for models built from hundreds of cubes), `lathe`, `lathe_arc`, `rod`, `disc`.
+- Primitives: `cuboid`, `block`, `lathe`, `lathe_arc`, `rod`, `disc`.
 
 A model is composed from these. A part that two buildings would want goes into the kit, not
 into the building.
@@ -171,6 +170,23 @@ that failed and a checklist are in [painting-to-model.md](painting-to-model.md).
   and after. Where a part can be added late (tower backs, mine seams, wheat ears) give it its
   own `Rng` and the front stays byte for byte. Check every side with `--walk-lineup DIR` (four
   views of each building as the walk draws it).
+- **The walk draws nature as the bake does, by other means.** Its trees and stone heaps are the
+  same models (trees with one solid block per leaf block: `nature::walk_tree`), and it has no
+  depth maps or ink pass, so it fakes them (`walk/occlusion.rs`, `walk/scene.rs`). Sky occlusion
+  and sun shadow are traced once per model on the CPU into the vertices (stones from the sun as
+  on the map, so heaps stand turned as there; trees from the sun all round, since they turn any
+  way). The ink round crags, chips and trunks is a shell pushed out about two pixels and drawn
+  with its near side culled. Leaf cubes take the same leaf light as on the map (below). The whole walk takes the map's
+  colour grade (`shaders::COMPOSITE_FRAGMENT`) per pixel. Check with `--walk-lineup DIR --nature`
+  (`trees.png`, `nature.png`, and `fields.png` for the fields and a road flag with the sun
+  behind the eye and in front of it).
+- **The walk lights what the map never shows from below or behind.** Leaf crowns: their
+  undersides are halved and their sides glow green, as if the sun came through thin leaves
+  (the map's leaf light alone left sides dark and undersides bright from the eye). Thin
+  things (`nature::WALK_THIN`: grain, the sailcloth, flag cloth) are lit on whichever side the
+  eye sees, and where the sun is on their far side it shines through them, deep in their own
+  colour, most when the eye looks towards the sun. All of it is in the walk's shader only;
+  the map's look stays as it is.
 - **The walk's mill is its own model.** The map keeps the painted tower (`mill3d`), which has
   only its two front faces. The walk draws `live3d::mill`, built from the kit after the
   painting, and turns `mill3d`'s rotor on its bearing at `mill::HUB`. It is not in `models()`,
@@ -179,9 +195,18 @@ that failed and a checklist are in [painting-to-model.md](painting-to-model.md).
   Check the door shows between the posts (the forester's porch sits off-centre of its door
   for this).
 - **Foliage follows its painting.** The map's trees (`oak.png`, `pine.png`) are painted as
-  clumps of bevelled leaf cubes, so the live trees are built from bevelled cube clumps too,
-  sized, coloured and outlined like their painting: yellow-green on top, darker underneath,
-  with a clean silhouette. The cubes sit in a random arrangement, never a voxel grid; each
+  clumps of rounded leaf cubes, so the live trees are built from cube clumps too, sized and
+  coloured like their painting: yellow-green on top, darker underneath, with a clean
+  silhouette.
+- **Leaf cubes have their own light** (`shaders::leaf_light`, shared by the bake and the
+  walk): the painted cubes are lit hard and warm from the sun and filled green from the sky
+  (and the grass below), not mostly by the sky as walls and roofs are, so their tops go a
+  warm yellow, their shaded faces a fresh green and their crevices a dark green, never brown
+  or grey. The shader rounds each cube's edges (the normal leans out over them), gives the
+  sunny edges a soft warm rim, darkens a side face towards its foot and mottles it. Leaf cubes
+  get no ink (the bake skips them and outlines a crown faintly): they part by light and shade.
+  Leaf cubes may be turned any way (`nature::leaf_box`): each face's uv packs where on the
+  face a point is with the turn of the face's axes, which `leaf_frame` unpacks. The cubes sit in a random arrangement, never a voxel grid; each
   species has three such crowns, picked per node. The
   buildings' saplings and planters use broad pointed leaves (`leaf`), as their paintings do;
   the low `bush` at the foot of rock and walls is round shrub clumps.
@@ -218,11 +243,11 @@ frames match exactly. The game picks the pose with `Baked::frame(angle)`.
    smoke and glow.
 2. Add it to `live3d::models()`. The illustrated style now draws it.
 3. `cargo test -p roadfolk live3d`.
-4. Review on the lineup sheet: `?lineup&art=illustrated` (native: `--lineup`) shows each
+4. Review on the lineup sheet: `?lineup` (native: `--lineup`) shows each
    painting beside its live model, with the footprint and a carrier, at zoom 2. Up close, one
    kind fits the window: `&kinds=sawmill&zoom=6`. A sheet taller than the window scrolls
    with the mouse wheel, the arrow keys, W/S or Page Up/Down. Then check it
-   in a settlement at zoom 2.8 (`?demo&art=illustrated&seed=7&warmup=12000&zoom=2.8`).
+   in a settlement at zoom 2.8 (`?demo&seed=7&warmup=12000&zoom=2.8`).
    Go through the checklist in [painting-to-model.md](painting-to-model.md#checking-a-model).
 
 The models so far, each with its painting in `assets/buildings/sprites/illustrated/`: bakery,
@@ -264,14 +289,22 @@ The illustrated style also models the map's nature. The paintings `oak.png`, `pi
 
 - **Oak**: a short, thick `Trunk` with a strong root flare (five thick roots) and two boughs,
   under a rounded crown of leaf cubes, as `oak.png`'s. `cube_crown` spreads clumps over an egg
-  in a golden spiral, turned at random per variant, round a dark heart. Each clump is one ink
-  part of up to eight bevelled `front_block` cubes (2×2×2), so the ink draws the clump's
-  outline, not every cube. Colour runs from `OAK_UNDER` (dark olive) at the bottom to `OAK_TOP`
+  in a golden spiral, turned at random per variant, round a dark heart. Each clump is eight
+  smaller cubes, 2×2×2, each a little bigger or smaller than the next and set a little off its
+  place, round a darker heart cube that fills the cracks between them, so a clump reads as a
+  loose heap of cubes, never a grid. Colour runs from `OAK_UNDER` (dark olive) at the bottom to `OAK_TOP`
   (yellow-green) at the top, and each cube's top face is lighter than its sides. 3 variants,
   24–26 world px wide (the painting is 25).
-- **Fir**: a trunk under stacked tiers of deep green `Pine` cubes, each tier a flat stepped
-  ring from its rim inwards, narrowing upwards into a rounded cone with a cube on top, as
-  `pine.png`'s. 3 variants, 18.5–21.5 px wide (the painting is 20).
+- **Fir**: laid out by hand from `pine.png`, tier by tier (`FIR_PLANS`: each tier's height,
+  reach, lobe count and turn, and per-lobe nudges to reach and hang that make the rim uneven
+  but always the same way). Each tier is an umbrella of bars running out from the trunk, a
+  cube wide, stepping down a cube at a time to the rim. The bars go in lobes of two, so
+  grooves fan in to the trunk and the rim is lobed with notches between. A dark heart around
+  the trunk fills the space between tiers. On top sits a cross of four cubes round a raised
+  one, then a cube. Colours run blue-green (`FIR_UNDER`) to lit green (`FIR_TOP`). The first
+  variant is the painting; the second is squatter; the third is taller with a fifth tier.
+  The young fir is the painting's top three tiers, small. `firs_taper_to_their_tips` and
+  `fir_foliage_is_continuous_in_height` guard the outline.
 - **Young trees**: one young oak and one young fir, at `YOUNG_SIZE` of the grown height. The game
   draws a tree younger than `YOUNG_UNTIL` with them, as tall on screen as its grown variant
   would be at that growth (`tree_model`, from each baked model's projected height
@@ -309,8 +342,7 @@ Nature bakes after the buildings, a step at a time like them (20 models, about 0
 baking each on the browser's one thread). `Baker::resize` gives each group its own render
 room, so the small models don't pay for a building-sized target.
 
-Review: `?lineup&nature&art=illustrated&zoom=6` (native: `--lineup --nature --art
-illustrated`) shows each painting beside its models: the trees and young trees, the heaps at
+Review: `?lineup&nature&zoom=6` (native: `--lineup --nature`) shows each painting beside its models: the trees and young trees, the heaps at
 every size, and the field stages on their soil; the sheet scrolls like the buildings lineup.
 Tests in `nature.rs` check that every model is finite, stays above ground and within its node,
 and is under 16k vertices. They also check that the trees match the paintings' width, that the

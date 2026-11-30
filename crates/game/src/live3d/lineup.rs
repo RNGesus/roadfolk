@@ -46,10 +46,7 @@ fn scrolled(scroll: &mut f32, sheet: impl FnOnce(f32) -> f32) {
 
 /// Draws the sheet scrolled down by `scroll` pixels and returns where it ends on screen.
 fn sheet(art: &Art, zoom: f32, only: &[sim::BuildingKind], scroll: f32) -> f32 {
-    let Some(ill) = art.illustrated() else {
-        draw_text("--lineup needs --art illustrated", 20.0, 40.0, 28.0, WHITE);
-        return 0.0;
-    };
+    let ill = art.illustrated();
     let kinds: Vec<_> = art.live_kinds().into_iter().filter(|k| only.is_empty() || only.contains(k)).collect();
     let angle = get_time() as f32 * 3.6;
     // Rows as tall as the biggest building, wrapped to fit the window.
@@ -61,7 +58,7 @@ fn sheet(art: &Art, zoom: f32, only: &[sim::BuildingKind], scroll: f32) -> f32 {
         if node.x > left && node.x + half * 6.0 > screen_width() {
             node = vec2(left, node.y + big * 4.6);
         }
-        for (label, sprite) in [("painted", art.painting(kind)), ("live", art.live(kind).map(|b| b.frame(angle)))] {
+        for (label, sprite) in [("painted", Some(art.painting(kind))), ("live", art.live(kind).map(|b| b.frame(angle)))] {
             let Some(sprite) = sprite else { continue };
             // The footprint diamond, as the game lays it out.
             let d = [vec2(-half * 1.414, 0.0), vec2(0.0, half * 0.707), vec2(half * 1.414, 0.0), vec2(0.0, -half * 0.707)];
@@ -109,10 +106,7 @@ pub fn draw_nature(art: &Art, zoom: f32, scroll: &mut f32) {
 /// Draws the nature sheet scrolled down by `scroll` pixels and returns where it ends on screen.
 fn nature_sheet(art: &Art, zoom: f32, scroll: f32) -> f32 {
     use super::nature::{self, FIELD_STAGES, OAKS, PINES, STONE_SHAPES, STONE_SIZES};
-    let Some(ill) = art.illustrated() else {
-        draw_text("--lineup needs --art illustrated", 20.0, 40.0, 28.0, WHITE);
-        return 0.0;
-    };
+    let ill = art.illustrated();
     let live = |i: usize| ill.nature(i).map(|b| &b.sprite);
     let step = 30.0 * zoom;
     let mut node = vec2(step, 34.0 * zoom - scroll);

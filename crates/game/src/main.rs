@@ -15,7 +15,7 @@ mod roads;
 mod saves;
 mod shaders;
 mod store;
-mod voxart;
+mod figures;
 mod web;
 mod walk;
 
@@ -26,7 +26,6 @@ use art::Art;
 use gfx::Gfx;
 use macroquad::prelude::*;
 use vox::models::Pose;
-use vox::nature::Decor;
 use sim::{
     scenario, BuildState, BuildingKind, Command, Deposit, Job, Map, NodeId, Object, Size, Terrain, Walker,
     Ware, WorkerState, World, GRAIN_RIPE, STEP_TICKS, TICKS_PER_SECOND, TREE_MATURE,
@@ -39,7 +38,6 @@ const TOP_BAR: f32 = 44.0;
 const BOTTOM_BAR: f32 = 30.0;
 /// Ground offset of a shadow per screen pixel of height (sun in the north-west, late morning).
 const SUN_SHADOW: Vec2 = Vec2::new(0.55, 0.38);
-const CARRIER_SHIRT: Color = Color::new(230.0 / 255.0, 200.0 / 255.0, 120.0 / 255.0, 1.0);
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tool {
@@ -56,12 +54,6 @@ enum Action {
     Palette,
     /// Open or close the stock panel.
     Stock,
-    /// Cycle the art styles: painted, voxel, smooth, fine, illustrated.
-    ArtStyle,
-    /// Cycle the building themes: default, desert, asian.
-    Theme,
-    /// Switch the settlers and animals between pixel art and the style's own.
-    Settlers,
     Demo,
     Walk,
     /// Open the game menu (save, load, options...).
@@ -103,14 +95,7 @@ impl View {
 enum Sprite {
     Tree(NodeId, u32),
     Rock(NodeId, u8),
-    /// A piece of rubble joining neighbouring stone piles (modelled styles only): where it lies on
-    /// screen, its scale, which piece, and whether it is a whole pile (the middle of a triangle of
-    /// piles) rather than a bed of rubble.
-    Rubble(Vec2, f32, u32, bool),
     Field(NodeId, u32),
-    /// Decoration on open land (modelled styles only): where it stands on screen, its scale, what
-    /// it is, and which one.
-    Decor(Vec2, f32, Decor, u32),
     Animal(u32),
     Flag(u32),
     Building(u32),
@@ -187,6 +172,9 @@ struct Args {
     /// `--walk-lineup DIR`: each live building as the walk draws it, from four sides, one PNG
     /// per kind (`--kinds` picks some), then exit.
     walk_lineup: Option<String>,
+    /// `--look-at forest` or `--look-at X,Y`: the map looks there first, so `--walk` steps in
+    /// before it (`forest`: the thickest woods with stones in them), for screenshots.
+    look_at: Option<String>,
     warmup: u64,
     screenshot: Option<String>,
     /// `--screenshot-frame N`: take the screenshot on frame N (10 by default); later frames
@@ -197,7 +185,7 @@ struct Args {
     palette: bool,
     /// `--lineup`: the live models beside their paintings (see `live3d::lineup`).
     lineup: bool,
-    /// `--nature`: the lineup shows the trees, stone heaps and fields instead.
+    /// `--nature`: the lineup (or `--walk-lineup`) shows the trees, stone heaps and fields instead.
     nature: bool,
     stock: bool,
     /// Run the simulation only, print a report, never open a window.
@@ -208,26 +196,8 @@ struct Args {
     max_fps: Option<NonZeroU32>,
     /// Take screenshots in a visible window instead of on a virtual display.
     visible: bool,
-    /// Start in this art style (`--art smooth`; illustrated for new preferences; `--voxels` is `--art voxel`).
-    art: Option<voxart::Style>,
-    /// Draw the settlers and animals as pixel art (`--settlers pixel`; `--settlers style` keeps
-    /// the art style's own).
-    pixel_settlers: bool,
-    /// Write every model of the `--art` style (voxel by default) to a PNG sheet and exit (no window).
-    voxel_sheet: Option<String>,
-    /// Write sample models in each candidate art style to a PNG and exit (no window).
-    style_sheet: Option<String>,
-    /// Draw the modelled buildings and trees in this theme (`--theme desert`).
-    theme: Option<vox::Theme>,
-    /// Write a few buildings in every theme (one theme per row) to a PNG and exit (no window).
-    theme_sheet: Option<String>,
-    /// The buildings for `--theme-sheet` (`--kinds Mill,Well`); a default few if empty.
+    /// The buildings for `--lineup` and `--walk-lineup` (`--kinds Mill,Well`); all if empty.
     kinds: Vec<BuildingKind>,
-    /// Write every building and tree in every theme at in-game size to a PNG and exit.
-    game_sheet: Option<String>,
-    /// Write the wares, flags, fields, decoration, work poses and mill sails in every theme to a
-    /// PNG (and at game size to `<name>-game.png`) and exit.
-    props_sheet: Option<String>,
 }
 
 fn parse_args() -> Args {
@@ -239,6 +209,7 @@ fn parse_args() -> Args {
         walk: false,
         walk_test: false,
         walk_lineup: None,
+        look_at: None,
         warmup: 0,
         screenshot: None,
         screenshot_frame: 10,
@@ -253,15 +224,7 @@ fn parse_args() -> Args {
         size: (1280, 800),
         max_fps: None,
         visible: false,
-        art: None,
-        pixel_settlers: true,
-        voxel_sheet: None,
-        style_sheet: None,
-        theme: None,
-        theme_sheet: None,
         kinds: Vec::new(),
-        game_sheet: None,
-        props_sheet: None,
     };
     let mut it = web::args().into_iter().peekable();
     while let Some(a) = it.next() {
@@ -274,6 +237,7 @@ fn parse_args() -> Args {
             // A native check: in the browser it would stop the game after ten frames.
             #[cfg(not(target_arch = "wasm32"))]
             "--walk-test" => { args.walk_test = true; args.walk = true; },
+            "--look-at" => args.look_at = it.next(),
             "--demo" => args.demo = true,
             "--continue" => args.resume = true,
             "--menu" => args.menu = it.next(),
@@ -308,32 +272,6 @@ fn parse_args() -> Args {
                 }
             }
             "--visible" => args.visible = true,
-            "--voxels" => args.art = Some(voxart::Style::Voxel),
-            "--art" => {
-                let v = it.next().unwrap_or_default();
-                args.art = voxart::Style::parse(&v);
-                if args.art.is_none() {
-                    eprintln!("--art wants one of: painted, voxel, smooth, fine, illustrated");
-                }
-            }
-            // A missing value (`?settlers=&demo`) leaves the next flag alone.
-            "--settlers" => match it.next_if(|v| !v.starts_with("--")).unwrap_or_default().as_str() {
-                "pixel" => args.pixel_settlers = true,
-                "style" => args.pixel_settlers = false,
-                v => eprintln!("--settlers wants pixel or style, not {v:?}"),
-            },
-            "--voxel-sheet" => args.voxel_sheet = it.next(),
-            "--style-sheet" => args.style_sheet = it.next(),
-            "--theme" => {
-                let v = it.next().unwrap_or_default();
-                args.theme = vox::Theme::parse(&v);
-                if args.theme.is_none() {
-                    eprintln!("--theme wants one of: default, desert, asian");
-                }
-            }
-            "--theme-sheet" => args.theme_sheet = it.next(),
-            "--game-sheet" => args.game_sheet = it.next(),
-            "--props-sheet" => args.props_sheet = it.next(),
             "--kinds" => {
                 for name in it.next().unwrap_or_default().split(',') {
                     match BuildingKind::ALL.into_iter().find(|k| format!("{k:?}").eq_ignore_ascii_case(name)) {
@@ -403,26 +341,6 @@ fn main() {
         run_headless(&args);
         return;
     }
-    if let Some(path) = &args.voxel_sheet {
-        voxart::write_sheet(path, args.art.unwrap_or(voxart::Style::Voxel), args.theme.unwrap_or_default());
-        return;
-    }
-    if let Some(path) = &args.theme_sheet {
-        voxart::write_theme_sheet(path, args.art.unwrap_or(voxart::Style::Smooth), &args.kinds);
-        return;
-    }
-    if let Some(path) = &args.game_sheet {
-        voxart::write_game_sheet(path, args.art.unwrap_or(voxart::Style::Smooth));
-        return;
-    }
-    if let Some(path) = &args.props_sheet {
-        voxart::write_props_sheet(path, args.art.unwrap_or(voxart::Style::Smooth));
-        return;
-    }
-    if let Some(path) = &args.style_sheet {
-        voxart::write_style_sheet(path);
-        return;
-    }
     if (args.screenshot.is_some() || args.walk_test || args.walk_lineup.is_some()) && !args.visible {
         if let Some(code) = rerun_offscreen(args.size) {
             std::process::exit(code);
@@ -467,17 +385,20 @@ async fn play(args: Args) {
     for _ in 0..args.warmup {
         game.world.tick();
     }
-    game.art.set_theme(args.theme.unwrap_or(options.theme));
-    game.art.set_style(args.art.unwrap_or(options.art));
     // The lineups show no settlers: don't spend their first seconds drawing them.
-    game.art.set_pixel_folk(args.pixel_settlers && !args.lineup);
+    if args.lineup { game.art.skip_folk(); }
+    if let Some(spec) = &args.look_at {
+        match look_target(&game.world.map, spec) {
+            Some(n) => game.view.cam = game.node_pos[n as usize],
+            None => eprintln!("--look-at wants forest or X,Y on the map"),
+        }
+    }
     if args.walk { game.run(Action::Walk); }
     // The nature lineup bakes a few models a frame, as the game does, so the page answers while
     // it fills in.
     if screenshot || (args.lineup && !args.nature) {
         game.art.finish_baking();
     }
-    app.sync_style();
     if let Some(page) = &args.menu {
         app.show(page);
     }
@@ -509,7 +430,7 @@ async fn play(args: Args) {
         if args.walk_test && frame == 3 { walk::smoke(&mut app.game, args.screenshot.as_deref()); }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(dir) = args.walk_lineup.as_deref().filter(|_| frame == 3) {
-            walk::lineup(&app.game, &args.kinds, dir);
+            if args.nature { walk::nature_lineup(&app.game, dir) } else { walk::lineup(&app.game, &args.kinds, dir) }
             break;
         }
         if args.walk_test && frame == 10 && args.screenshot.is_none() { break; }
@@ -806,12 +727,8 @@ impl Game {
             (KeyCode::B, Action::Palette),
             (KeyCode::F, Action::Walk),
             (KeyCode::I, Action::Stock),
-            (KeyCode::V, Action::ArtStyle),
-            (KeyCode::T, Action::Theme),
-            (KeyCode::P, Action::Settlers),
         ];
         for (k, a) in keys {
-            if self.walk.is_some() && matches!(a, Action::ArtStyle | Action::Theme | Action::Settlers) { continue; }
             if is_key_pressed(k) {
                 self.run(a);
             }
@@ -869,23 +786,6 @@ impl Game {
             }
             Action::Palette => self.palette_open = !self.palette_open,
             Action::Stock => self.stock_open = !self.stock_open,
-            Action::ArtStyle => {
-                let style = self.art.style().next();
-                self.art.set_style(style);
-                self.say(format!("{} art (V for the next style)", style.name()));
-            }
-            Action::Theme => {
-                let theme = self.art.theme().next();
-                self.art.set_theme(theme);
-                let note = if self.art.modelled() { "" } else { "; this art set has only the default theme, V for a modelled style" };
-                self.say(format!("{} buildings (T for the next theme{note})", theme.name()));
-            }
-            Action::Settlers => {
-                let on = !self.art.pixel_folk_on();
-                self.art.set_pixel_folk(on);
-                let ready = if on && self.art.pixel_folk().is_none() { ", drawing them" } else { "" };
-                self.say(format!("{} settlers (P to switch{ready})", if on { "pixel" } else { "the art style's" }));
-            }
             Action::Walk => {
                 self.drag = None;
                 self.hover = None;
@@ -895,7 +795,6 @@ impl Game {
                     self.view.cam = self.node_pos[walk.node(&self.world.map) as usize];
                     self.walk_scene = Some(walk.leave());
                 } else {
-                    self.art.prepare_walk_folk();
                     let scene = self.walk_scene.take();
                     self.walk = Some(walk::Walk::enter(self, scene));
                 }
@@ -993,7 +892,7 @@ impl Game {
 
         self.art.prepare_frame(z);
         self.gfx.begin_scene();
-        self.gfx.draw_terrain(t, z, self.art.illustrated().is_some());
+        self.gfx.draw_terrain(t, z);
 
         // Placement hints (and, for mines and fishers, what lies underneath)
         match self.tool {
@@ -1030,26 +929,21 @@ impl Game {
             _ => {}
         }
 
-        // Yards of modelled buildings: flat on the ground, under roads and shadows.
+        // The mill's yard: flat on the ground, under roads and shadows.
         for b in &self.world.buildings {
             let p = self.sp(b.node);
             if on_screen(p, 60.0 * z) {
                 self.art.draw_yard(b.kind, p, z);
             }
         }
-        // The soil of modelled grain fields, likewise.
-        if self.art.modelled() || self.art.illustrated().is_some() {
-            for n in 0..map.len() as NodeId {
-                if let Object::Field { age } = map.object[n as usize] {
-                    if !on_screen(self.sp(n), 30.0 * z) {
-                        continue;
-                    }
-                    if let Some((soil, at)) = self.illustrated_soil(n, age, z) {
-                        soil.draw(at, WHITE);
-                    } else if self.art.modelled() {
-                        let ((_, soil), at) = self.vox_field(n, age, z);
-                        soil.draw(at, WHITE);
-                    }
+        // The soil of grain fields, likewise.
+        for n in 0..map.len() as NodeId {
+            if let Object::Field { age } = map.object[n as usize] {
+                if !on_screen(self.sp(n), 30.0 * z) {
+                    continue;
+                }
+                if let Some((soil, at)) = self.illustrated_soil(n, age, z) {
+                    soil.draw(at, WHITE);
                 }
             }
         }
@@ -1074,7 +968,7 @@ impl Game {
             strips.push(roads::Strip::new(&pts, z, kind, a.wrapping_mul(7919) ^ b.wrapping_mul(31)));
         }
         let flag_spots: Vec<Vec2> = self.world.flags.iter().map(|f| self.sp(f.node)).filter(|&p| on_screen(p, 20.0 * z)).collect();
-        roads::draw(&strips, &flag_spots, z, self.art.theme());
+        roads::draw(&strips, &flag_spots, z);
 
         // Road preview
         if let (Tool::Road, Some(start), Some(h)) = (self.tool, self.road_start, self.hover) {
@@ -1111,11 +1005,7 @@ impl Game {
                     sprites.push((p.y, Sprite::Building(b)))
                 }
                 Object::Building(_) => {}
-                Object::None => {
-                    if let (true, Some((at, scale, kind, seed))) = (self.art.modelled(), self.decor_at(n, z)) {
-                        sprites.push((at.y, Sprite::Decor(at, scale, kind, seed)));
-                    }
-                }
+                Object::None => {}
             }
         }
         for (i, c) in self.world.carriers.iter().enumerate() {
@@ -1132,17 +1022,14 @@ impl Game {
         }
         for (i, w) in self.world.workers.iter().enumerate() {
             if w.state != WorkerState::Inside {
-                // Modelled workers at work stand beside their spot.
-                let posed = self.art.models().is_some() || self.art.pixel_folk().is_some();
+                // Pixel workers at work stand beside their spot.
+                let posed = self.art.pixel_folk().is_some();
                 let stand = posed.then(|| self.work_pose(i as u32, z)).flatten().map(|(_, at, _)| at);
                 let p = stand.unwrap_or_else(|| self.walker_pos(&w.walker));
                 if on_screen(p, 20.0 * z) {
                     sprites.push((p.y + 0.2, Sprite::Worker(i as u32)));
                 }
             }
-        }
-        if self.art.modelled() {
-            self.push_rubble(&mut sprites, z, &on_screen);
         }
         sprites.sort_by(|a, b| a.0.total_cmp(&b.0));
 
@@ -1162,36 +1049,9 @@ impl Game {
                 continue;
             }
             match *s {
-                Sprite::Tree(n, age) if self.art.modelled() => {
-                    let (sprite, at) = self.vox_tree(n, age, z);
-                    sprite.draw(at, WHITE);
-                }
-                Sprite::Tree(n, age) => draw_tree(self.sp(n), z, age, n, self.is_pine(n), t),
-                Sprite::Rock(..) | Sprite::Animal(_) | Sprite::Rubble(..) if self.art.modelled() => {
-                    let (sprite, at) = self.vox_nature(s, z, t).expect("stones and deer are modelled");
-                    sprite.draw(at, WHITE);
-                }
-                Sprite::Carrier(i) if self.art.modelled() && self.world.carriers[i as usize].donkey => {
-                    let (sprite, at) = self.vox_nature(s, z, t).expect("donkeys are modelled");
-                    sprite.draw(at, WHITE);
-                    let c = &self.world.carriers[i as usize];
-                    if let Some(ware) = c.carrying.map(|g| self.world.goods[&g].ware) {
-                        let load = vox::nature::DONKEY_LOAD_Z * vox::bake::H / voxart::PX_PER_WORLD + 2.5;
-                        self.draw_ware(vec2(at.pos.x + at.size.x / 2.0, at.ground - load * z), z, ware);
-                    }
-                }
-                Sprite::Rock(n, amount) => draw_rock(self.sp(n), z, amount),
-                Sprite::Rubble(..) => {}
-                Sprite::Field(n, age) if self.art.modelled() => {
-                    let ((plants, _), at) = self.vox_field(n, age, z);
-                    plants.draw(at, WHITE);
-                }
+                // Drawn by `illustrated_nature`, live or painted.
+                Sprite::Tree(..) | Sprite::Rock(..) => {}
                 Sprite::Field(n, age) => draw_field(self.sp(n), z, age, n, t),
-                Sprite::Decor(..) => {
-                    if let Some((sprite, at)) = self.vox_decor(s) {
-                        sprite.draw(at, WHITE);
-                    }
-                }
                 Sprite::Animal(id) => {
                     let a = &self.world.animals[&id];
                     draw_deer(self.walker_pos(&a.walker), z, self.facing(&a.walker, id), a.walker.is_moving(), id, t);
@@ -1204,37 +1064,18 @@ impl Game {
                     let p = self.walker_pos(&c.walker);
                     if c.donkey {
                         draw_donkey(p, z, self.facing(&c.walker, i), ware, c.walker.is_moving(), t);
-                    } else if let Some(art) = self.art.illustrated() {
-                        self.draw_illustrated_person(art, &c.walker, i, None, ware, z);
-                    } else if self.art.modelled() {
-                        self.draw_vox_person(&c.walker, i, CARRIER_SHIRT, ware, z);
                     } else {
-                        draw_person(p, z, CARRIER_SHIRT, ware, c.walker.is_moving(), false, t);
-                    }
-                }
-                Sprite::Worker(i) if self.art.modelled() => {
-                    let w = &self.world.workers[i as usize];
-                    match self.vox_worker(i, z, t) {
-                        Some(((body, cloth), at)) => {
-                            body.draw(at, WHITE);
-                            cloth.draw(at, shirt_tint(worker_shirt(w.kind)));
-                        }
-                        None => self.draw_vox_person(&w.walker, i + 10_000, worker_shirt(w.kind), w.carrying, z),
+                        self.draw_illustrated_person(&c.walker, i, None, ware, z);
                     }
                 }
                 Sprite::Worker(i) => {
                     let w = &self.world.workers[i as usize];
-                    let working = w.state == WorkerState::Working;
-                    if let Some(art) = self.art.illustrated() {
-                        self.draw_illustrated_person(art, &w.walker, i + 10_000, Some(worker_shirt(w.kind)), w.carrying, z);
-                        if working {
-                            let p = self.walker_pos(&w.walker);
-                            let hand = p + vec2(self.facing(&w.walker, i) * 2.0, -7.0) * z;
-                            let swing = (t * 8.0).sin();
-                            draw_line(hand.x, hand.y, hand.x + self.facing(&w.walker, i) * 5.0 * z, hand.y - swing * 4.0 * z, z, BROWN);
-                        }
-                    } else {
-                        draw_person(self.walker_pos(&w.walker), z, worker_shirt(w.kind), w.carrying, w.walker.is_moving(), working, t);
+                    self.draw_illustrated_person(&w.walker, i + 10_000, Some(worker_shirt(w.kind)), w.carrying, z);
+                    if w.state == WorkerState::Working {
+                        let p = self.walker_pos(&w.walker);
+                        let hand = p + vec2(self.facing(&w.walker, i) * 2.0, -7.0) * z;
+                        let swing = (t * 8.0).sin();
+                        draw_line(hand.x, hand.y, hand.x + self.facing(&w.walker, i) * 5.0 * z, hand.y - swing * 4.0 * z, z, BROWN);
                     }
                 }
             }
@@ -1284,60 +1125,8 @@ impl Game {
             return;
         }
         match *s {
-            Sprite::Tree(n, age) if self.art.modelled() => {
-                let (sprite, at) = self.vox_tree(n, age, z);
-                sprite.draw_shadow(at, 1.0);
-            }
-            Sprite::Rock(..) | Sprite::Animal(_) | Sprite::Carrier(_) | Sprite::Rubble(..) if self.vox_nature(s, z, t).is_some() => {
-                let (sprite, at) = self.vox_nature(s, z, t).expect("just checked");
-                sprite.draw_shadow(at, 1.0);
-            }
-            Sprite::Carrier(i) if self.art.modelled() && !self.world.carriers[i as usize].donkey => {
-                let ((body, _), at) = self.vox_person(&self.world.carriers[i as usize].walker, i, z);
-                body.draw_shadow(at, 1.0);
-            }
-            Sprite::Worker(i) if self.art.modelled() => {
-                let ((body, _), at) = match self.vox_worker(i, z, t) {
-                    Some(pose) => pose,
-                    None => self.vox_person(&self.world.workers[i as usize].walker, i + 10_000, z),
-                };
-                body.draw_shadow(at, 1.0);
-            }
-            Sprite::Field(n, age) if self.art.modelled() => {
-                let ((plants, _), at) = self.vox_field(n, age, z);
-                plants.draw_shadow(at, 1.0);
-            }
-            Sprite::Decor(..) => {
-                if let Some((sprite, at)) = self.vox_decor(s) {
-                    sprite.draw_shadow(at, 1.0);
-                }
-            }
-            Sprite::Flag(f) if self.art.modelled() => {
-                let ((flag, _), at) = self.vox_flag(f, z, t);
-                flag.draw_shadow(at, 1.0);
-            }
-            Sprite::Tree(n, age) => {
-                let p = self.sp(n);
-                let s = tree_scale(z, age, n);
-                thick_line(p, up(p, 8.0 * s), 2.2 * s);
-                if self.is_pine(n) {
-                    for k in 0..7 {
-                        let f = k as f32 / 6.0;
-                        let c = up(p, (4.0 + 19.0 * f) * s);
-                        draw_circle(c.x, c.y, (6.5 * (1.0 - f) + 0.8) * s, WHITE);
-                    }
-                } else {
-                    let c = up(p, 12.0 * s) + vec2(tree_sway(n, t) * s * 0.6, 0.0);
-                    draw_ellipse(c.x, c.y, 8.5 * s, 6.0 * s, 35.0, WHITE);
-                }
-            }
-            Sprite::Rubble(..) => {}
-            Sprite::Rock(n, amount) => {
-                let p = self.sp(n);
-                let s = rock_scale(z, amount);
-                let c = up(p, 4.0 * s);
-                draw_ellipse(c.x, c.y - 1.5 * s, 9.5 * s, 5.0 * s, 35.0, WHITE);
-            }
+            // Cast by `illustrated_nature`, live or painted.
+            Sprite::Tree(..) | Sprite::Rock(..) => {}
             Sprite::Flag(f) => {
                 let p = self.sp(self.world.flags[f as usize].node);
                 thick_line(p, up(p, 15.0 * z), 1.5 * z);
@@ -1356,17 +1145,7 @@ impl Game {
                 }
                 let sprite = self.art.get(bl.kind);
                 let at = sprite.place(self.sp(bl.node), z);
-                let frac = bl.build_fraction();
-                match self.art.stage(bl.kind, frac).filter(|_| matches!(bl.state, BuildState::Construction { .. })) {
-                    Some(stage) => stage.draw_shadow(at, 1.0),
-                    None => sprite.draw_shadow(at, frac),
-                }
-                if let Some(sails) = self.sails_of(b as usize, at) {
-                    sails.draw_shadow(at.ground);
-                }
-                if let Some((sails, at)) = self.vox_sails(b as usize, z) {
-                    sails.draw_shadow(at, 1.0);
-                }
+                sprite.draw_shadow(at, bl.build_fraction());
                 self.draw_herd(b as usize, z, true);
             }
             Sprite::Field(n, age) => {
@@ -1423,18 +1202,11 @@ impl Game {
             for (i, gid) in flag.goods.iter().enumerate() {
                 let (dx, dy) = SLOTS[i % SLOTS.len()];
                 if (dy < 0.0) == behind {
-                    self.draw_ware(vec2(p.x + dx * z, p.y + dy * z), z, self.world.goods[gid].ware);
+                    draw_ware(vec2(p.x + dx * z, p.y + dy * z), z, self.world.goods[gid].ware);
                 }
             }
         };
         wares(true);
-        if self.art.modelled() {
-            let ((pole, cloth), at) = self.vox_flag(f, z, get_time() as f32);
-            pole.draw(at, WHITE);
-            cloth.draw(at, shirt_tint(FLAG_BLUE));
-            wares(false);
-            return;
-        }
         draw_line(p.x, p.y, p.x, p.y - 15.0 * z, 1.5 * z, Color::from_rgba(60, 45, 30, 255));
         let wave = (get_time() as f32 * 4.0 + f as f32).sin() * 1.2 * z;
         let (a, b, c) = (vec2(p.x, p.y - 15.0 * z), vec2(p.x, p.y - 9.0 * z), vec2(p.x + 8.0 * z, p.y - 12.5 * z + wave));
@@ -1444,72 +1216,7 @@ impl Game {
         wares(false);
     }
 
-    /// A modelled flag waving at time `t`: the flag and its cloth, and where they go.
-    fn vox_flag(&self, f: u32, z: f32, t: f32) -> (&(art::Sprite, art::Sprite), art::Placement) {
-        let pair = self.art.models().expect("a modelled style").flag(t, f);
-        (pair, pair.0.place(self.sp(self.world.flags[f as usize].node), z))
-    }
-
-    /// A modelled grain field of `age`: the plants and the soil, and where they go.
-    fn vox_field(&self, n: NodeId, age: u32, z: f32) -> (&(art::Sprite, art::Sprite), art::Placement) {
-        let pair = self.art.models().expect("a modelled style").field(age as f32 / GRAIN_RIPE as f32);
-        (pair, pair.0.place(self.sp(n), z))
-    }
-
-    /// The baked sails of a modelled mill, turned to its angle, and where they go (over the mill).
-    fn vox_sails(&self, b: usize, z: f32) -> Option<(&art::Sprite, art::Placement)> {
-        let bl = &self.world.buildings[b];
-        if bl.kind != BuildingKind::Mill || !matches!(bl.state, BuildState::Active) {
-            return None;
-        }
-        let sails = self.art.models()?.sails(self.sails.get(b).map_or(0.9, |s| s.0));
-        Some((sails, sails.place(self.sp(bl.node), z)))
-    }
-
-    /// The decoration for an open node, if it gets any: where it stands, its scale, what it is and
-    /// which one. Reeds by the water, bushes and flowers here and there on grass, outcrops on the
-    /// mountains; never on roads or next to buildings and flags. Only looks, nothing in the game
-    /// knows about it (a tree planted or a field sown there replaces it).
-    fn decor_at(&self, n: NodeId, z: f32) -> Option<(Vec2, f32, Decor, u32)> {
-        let map = &self.world.map;
-        let i = n as usize;
-        if map.object[i] != Object::None || map.road[i].is_some() {
-            return None;
-        }
-        if map.neighbors(n).any(|nb| matches!(map.object[nb as usize], Object::Building(_) | Object::Flag(_))) {
-            return None;
-        }
-        let h = |k: u32| hash01(n.wrapping_mul(0x2C1B_3C6D).wrapping_add(k * 0x9E37));
-        let p = self.sp(n);
-        let mut at = p + vec2((h(4) - 0.5) * 10.0, (h(5) - 0.5) * 5.0) * z;
-        let kind = match map.terrain[i] {
-            Terrain::Grass => {
-                let water = map.neighbors(n).find(|&nb| map.terrain[nb as usize] == Terrain::Water);
-                match water {
-                    Some(w) if h(1) < 0.55 => {
-                        // In the shallows, between the node and the water.
-                        at = p.lerp(self.sp(w), 0.3 + 0.15 * h(4));
-                        Decor::Reeds
-                    }
-                    _ if h(2) < 0.09 => Decor::Bush,
-                    _ if h(2) < 0.16 => Decor::Flowers,
-                    _ => return None,
-                }
-            }
-            Terrain::Mountain if h(3) < 0.35 => Decor::Outcrop,
-            _ => return None,
-        };
-        Some((at, z * (0.8 + 0.4 * h(6)), kind, (h(7) * 1024.0) as u32))
-    }
-
-    /// The sprite of a piece of decoration, and where it goes.
-    fn vox_decor(&self, s: &Sprite) -> Option<(&art::Sprite, art::Placement)> {
-        let Sprite::Decor(at, scale, kind, seed) = *s else { return None };
-        let sprite = self.art.models()?.decor(kind, seed);
-        Some((sprite, sprite.place(at, scale)))
-    }
-
-    /// What a worker at work does, for the modelled styles: the pose, where they stand (screen
+    /// What a worker at work does, for the pixel folk: the pose, where they stand (screen
     /// space) and which way they face. They stand beside the tree, stone, field or animal they work
     /// on, facing it, and fishers at the water's edge; `None` unless at work.
     fn work_pose(&self, i: u32, z: f32) -> Option<(Pose, Vec2, Vec2)> {
@@ -1548,14 +1255,6 @@ impl Game {
         Some((pose, at, dir))
     }
 
-    /// The modelled figure of a worker at work (see [`Game::work_pose`]), in step with time `t`, and
-    /// where it goes.
-    fn vox_worker(&self, i: u32, z: f32, t: f32) -> Option<(&(art::Sprite, art::Sprite), art::Placement)> {
-        let (pose, at, dir) = self.work_pose(i, z)?;
-        let pair = self.art.models()?.worker(pose, dir, self.work_frame(pose, i, t));
-        Some((pair, pair.0.place(at, z)))
-    }
-
     /// The frame of `pose` worker `i` shows at time `t`.
     fn work_frame(&self, pose: Pose, i: u32, t: f32) -> usize {
         // Frames in order, at four a second: a long wind-up and a quick blow for tools, a slow
@@ -1569,27 +1268,6 @@ impl Game {
         };
         let k = (t * 4.0 + hash01(i + 77) * 6.0) as usize;
         seq[k % seq.len()]
-    }
-
-    /// A ware lying at `p` (its middle) or carried there, `z` as for [`draw_ware`]: modelled in the
-    /// modelled styles.
-    fn draw_ware(&self, p: Vec2, z: f32, w: Ware) {
-        match self.art.models() {
-            Some(m) => {
-                let sprite = m.ware(ware_index(w));
-                sprite.draw(sprite.place(p + vec2(0.0, 1.5 * z), z), WHITE);
-            }
-            None => draw_ware(p, z, w),
-        }
-    }
-
-    /// A ware in the HUD, `z` as for [`draw_ware`]: the modelled one baked large in the modelled
-    /// styles.
-    pub fn draw_ware_icon(&self, p: Vec2, z: f32, w: Ware) {
-        match self.art.models() {
-            Some(m) => m.ware_icon(ware_index(w)).draw_icon(Rect::new(p.x - 3.4 * z, p.y - 3.4 * z, 6.8 * z, 6.8 * z), WHITE),
-            None => draw_ware(p, z, w),
-        }
     }
 
     /// The animals in building `b`'s pens, or their `shadow`s.
@@ -1607,16 +1285,6 @@ impl Game {
                 s.draw(place, WHITE);
             }
         }
-    }
-
-    /// Turning sails for a mill, placed on its sprite.
-    fn sails_of(&self, b: usize, at: art::Placement) -> Option<art::Sails> {
-        let bl = &self.world.buildings[b];
-        if !bl.is_active() {
-            return None;
-        }
-        let angle = self.sails.get(b).map_or(0.9, |s| s.0);
-        self.art.get(bl.kind).sails(at, angle)
     }
 
     fn live_mill(&self, b: usize) -> Option<(&mill3d::Mill, f32)> {
@@ -1637,81 +1305,22 @@ impl Game {
         let at = sprite.place(self.sp(bl.node), z);
         match bl.state {
             BuildState::Active => {
-                // A modelled sawmill is drawn whole with its blade turned to its angle.
+                // A live model with a turning part (the sawmill's blade) is drawn turned to its angle.
                 let angle = self.sails.get(b).map_or(0.0, |s| s.0);
-                // So is a live model with a turning part.
-                match (self.art.models().filter(|_| bl.kind == BuildingKind::Sawmill), self.art.live(bl.kind)) {
-                    (Some(m), _) => m.saw(angle).draw(at, WHITE),
-                    (None, Some(live)) => live.frame(angle).draw(at, WHITE),
-                    (None, None) => sprite.draw(at, WHITE),
-                }
-                if let Some(sails) = self.sails_of(b, at) {
-                    sails.draw();
-                }
-                if let Some((sails, at)) = self.vox_sails(b, z) {
-                    sails.draw(at, WHITE);
+                match self.art.live(bl.kind) {
+                    Some(live) => live.frame(angle).draw(at, WHITE),
+                    None => sprite.draw(at, WHITE),
                 }
                 self.draw_herd(b, z, false);
                 let emitters: Vec<_> = sprite.emitters().collect();
                 self.fx.draw(b, self.sp(bl.node), z, &emitters);
             }
             BuildState::Construction { delivered, .. } => {
-                // A faint ghost of the finished building, the work done so far (the modelled stage
-                // with its scaffolding, or the painted sprite rising out of the ground), and the
-                // material checklist beside the site.
+                // A faint ghost of the finished building, the work done so far (the building
+                // rising out of the ground), and the material checklist beside the site.
                 sprite.draw(at, Color::new(1.0, 1.0, 1.0, 0.16));
-                match self.art.stage(bl.kind, bl.build_fraction()) {
-                    Some(stage) => stage.draw(at, WHITE),
-                    None => sprite.draw_rising(at, bl.build_fraction()),
-                }
-                draw_checklist(vec2(at.pos.x + at.size.x * 0.85, at.ground), z, bl.kind, &delivered, &|q, w| self.draw_ware(q, z, w));
-            }
-        }
-    }
-
-    /// A modelled tree, grown to its age.
-    fn vox_tree(&self, n: NodeId, age: u32, z: f32) -> (&art::Sprite, art::Placement) {
-        let sprite = self.art.models().expect("a modelled style").tree(n, self.is_pine(n));
-        (sprite, sprite.place(self.sp(n), tree_scale(z, age, n)))
-    }
-
-    /// Rubble between neighbouring stone piles, so a cluster of stone nodes reads as one outcrop:
-    /// two beds of rubble along each edge joining two piles and a pile in the middle of each
-    /// triangle of three, smaller where the piles have been quarried down. Each piece sits at its own place on
-    /// screen (following slopes) and is sorted by depth like any sprite. Only nodes on screen
-    /// start an edge, so pieces at the very border may pop in a little late.
-    fn push_rubble(&self, sprites: &mut Vec<(f32, Sprite)>, z: f32, on_screen: &dyn Fn(Vec2, f32) -> bool) {
-        let map = &self.world.map;
-        let stones = |n: Option<NodeId>| match n.map(|n| map.object[n as usize]) {
-            Some(Object::Rock { amount }) => Some(amount),
-            _ => None,
-        };
-        let scale = |amount: u8| z * (0.6 + 0.06 * amount.min(8) as f32);
-        for n in 0..map.len() as NodeId {
-            let Some(a) = stones(Some(n)) else { continue };
-            let p = self.sp(n);
-            if !on_screen(p, 60.0 * z) {
-                continue;
-            }
-            let [e, se, sw] = [sim::E, sim::SE, sim::SW].map(|d| map.neighbor(n, d));
-            for (k, nb) in [e, se, sw].into_iter().enumerate() {
-                let Some(b) = stones(nb) else { continue };
-                let q = self.sp(nb.expect("has stones"));
-                let side = (q - p).perp().normalize_or_zero();
-                for (i, t) in [0.36, 0.64].into_iter().enumerate() {
-                    let seed = n.wrapping_mul(97) + (k * 7 + i) as u32;
-                    let off = (hash01(seed) - 0.5) * 4.0 * z;
-                    let at = p.lerp(q, t + (hash01(seed + 3) - 0.5) * 0.06) + side * off;
-                    sprites.push((at.y, Sprite::Rubble(at, scale(a.min(b)), seed, false)));
-                }
-            }
-            // The middles of the triangles below n: (n, E, SE) and (n, SE, SW).
-            for (k, (u, v)) in [(e, se), (se, sw)].into_iter().enumerate() {
-                if let (Some(b), Some(c)) = (stones(u), stones(v)) {
-                    let at = (p + self.sp(u.expect("has stones")) + self.sp(v.expect("has stones"))) / 3.0;
-                    let seed = n.wrapping_mul(131) + k as u32;
-                    sprites.push((at.y, Sprite::Rubble(at, scale(a.min(b).min(c)), seed, true)));
-                }
+                sprite.draw_rising(at, bl.build_fraction());
+                draw_checklist(vec2(at.pos.x + at.size.x * 0.85, at.ground), z, bl.kind, &delivered, &|q, w| draw_ware(q, z, w));
             }
         }
     }
@@ -1722,20 +1331,16 @@ impl Game {
             Some(n) => self.node_pos[n as usize] - self.node_pos[w.pos as usize],
             None => vec2(self.facing(w, id), 0.0),
         };
-        let phase = voxart::walk_phase(w.path.len(), (w.step as f32 + self.alpha()) / STEP_TICKS as f32);
+        let phase = figures::walk_phase(w.path.len(), (w.step as f32 + self.alpha()) / STEP_TICKS as f32);
         (dir, phase)
     }
 
-    /// The modelled figure for a walker: facing where it goes, in step with its stride.
-    fn vox_person(&self, w: &Walker, id: u32, z: f32) -> (&(art::Sprite, art::Sprite), art::Placement) {
-        let (dir, phase) = self.walk_pose(w, id);
-        let pair = self.art.models().expect("a modelled style").person(dir, w.is_moving(), phase);
-        (pair, pair.0.place(self.walker_pos(w), z))
-    }
-
-    fn draw_illustrated_person(&self, art: &art::IllustratedArt, walker: &Walker, id: u32, shirt: Option<Color>, ware: Option<Ware>, z: f32) {
+    /// A settler as the illustrated carrier (until the pixel folk are rendered): `shirt` tints a
+    /// worker's clothes.
+    fn draw_illustrated_person(&self, walker: &Walker, id: u32, shirt: Option<Color>, ware: Option<Ware>, z: f32) {
         let (dir, phase) = self.walk_pose(walker, id);
         let frame = if walker.is_moving() { 1 + usize::from(phase >= 0.5) } else { 0 };
+        let art = self.art.illustrated();
         let body = &art.carrier[frame];
         let p = self.walker_pos(walker);
         let at = body.place(p, z);
@@ -1745,16 +1350,16 @@ impl Game {
             art.cloth[frame].draw_facing(at, left, shirt_tint(color));
         }
         if let Some(load) = ware {
-            self.draw_ware(p + vec2(if left { 3.0 } else { -3.0 }, -10.0) * z, z, load);
+            draw_ware(p + vec2(if left { 3.0 } else { -3.0 }, -10.0) * z, z, load);
         }
     }
 
-    /// A tree, stone heap or grain field in the illustrated style: its sprite and where it goes,
-    /// the live model's once that is baked. Until then the painting stands in, or for a field that isn't ripe, nothing (it is drawn
-    /// by `draw_field`).
+    /// A tree, stone heap or grain field: its sprite and where it goes, the live model's once that
+    /// is baked. Until then the painting stands in, or for a field that isn't ripe, nothing (it is
+    /// drawn by `draw_field`).
     fn illustrated_nature(&self, object: &Sprite, z: f32) -> Option<(&art::Sprite, art::Placement)> {
         use live3d::nature;
-        let art = self.art.illustrated()?;
+        let art = self.art.illustrated();
         let pick = |n: NodeId| (n.wrapping_mul(2654435761) >> 7) as usize;
         let (live, painting, node, scale) = match *object {
             Sprite::Tree(n, age) => {
@@ -1786,18 +1391,18 @@ impl Game {
         }
     }
 
-    /// The baked soil under a live grain field of `age` in the illustrated style, and where it
-    /// goes (flat on the ground, drawn with the yards under roads).
+    /// The baked soil under a live grain field of `age`, and where it goes (flat on the ground,
+    /// drawn with the mill's yard under roads).
     fn illustrated_soil(&self, n: NodeId, age: u32, z: f32) -> Option<(&art::Sprite, art::Placement)> {
         use live3d::nature;
-        let art = self.art.illustrated()?;
+        let art = self.art.illustrated();
         art.nature(nature::field(nature::field_stage(age as f32 / GRAIN_RIPE as f32)))?;
         let soil = &art.nature(nature::SOIL)?.sprite;
         Some((soil, soil.place(self.sp(n), z)))
     }
 
-    /// Draws a carrier, pack donkey, worker or deer as pixel art (or its `shadow`), when the pixel
-    /// folk are on; returns whether it did.
+    /// Draws a carrier, pack donkey, worker or deer as pixel art (or its `shadow`), once the pixel
+    /// folk are rendered; returns whether it did.
     fn draw_pixel_folk(&self, s: &Sprite, z: f32, t: f32, shadow: bool) -> bool {
         let Some(px) = self.art.pixel_folk() else { return false };
         let draw = |sprite: &art::Sprite, at: art::Placement, tint: Color| {
@@ -1864,42 +1469,6 @@ impl Game {
         true
     }
 
-    /// The modelled sprite of a stone pile, a deer or a pack donkey, and where it goes; `None` in
-    /// the painted style and for anything else.
-    fn vox_nature(&self, s: &Sprite, z: f32, t: f32) -> Option<(&art::Sprite, art::Placement)> {
-        let models = self.art.models()?;
-        let (sprite, at) = match *s {
-            Sprite::Rock(n, amount) => (models.stones(n, amount), self.sp(n)),
-            Sprite::Rubble(p, scale, seed, pile) => {
-                let sprite = if pile { models.stones(seed, 5) } else { models.rubble(seed) };
-                return Some((sprite, sprite.place(p, scale)));
-            }
-            Sprite::Animal(id) => {
-                let a = &self.world.animals[&id];
-                let (dir, phase) = self.walk_pose(&a.walker, id);
-                // Every third deer is a stag; standing deer graze now and then.
-                let grazing = (t * 0.5 + id as f32 * 1.7).sin() > 0.3;
-                (models.deer(dir, a.walker.is_moving(), phase, id.is_multiple_of(3), grazing), self.walker_pos(&a.walker))
-            }
-            Sprite::Carrier(i) if self.world.carriers[i as usize].donkey => {
-                let c = &self.world.carriers[i as usize];
-                let (dir, phase) = self.walk_pose(&c.walker, i);
-                (models.donkey(dir, c.walker.is_moving(), phase), self.walker_pos(&c.walker))
-            }
-            _ => return None,
-        };
-        Some((sprite, sprite.place(at, z)))
-    }
-
-    fn draw_vox_person(&self, w: &Walker, id: u32, shirt: Color, carrying: Option<Ware>, z: f32) {
-        let ((body, cloth), at) = self.vox_person(w, id, z);
-        body.draw(at, WHITE);
-        cloth.draw(at, shirt_tint(shirt));
-        if let Some(ware) = carrying {
-            self.draw_ware(vec2(at.pos.x + at.size.x / 2.0, at.ground - 17.5 * z), z, ware);
-        }
-    }
-
     /// +1 facing right, -1 facing left; standing walkers keep a fixed per-id direction.
     fn facing(&self, w: &Walker, id: u32) -> f32 {
         let dx = w.next.map_or(0.0, |n| self.node_pos[n as usize].x - self.node_pos[w.pos as usize].x);
@@ -1934,74 +1503,42 @@ fn draw_polyline(pts: &[Vec2], width: f32, c: Color) {
     }
 }
 
+/// Where `--look-at` points the map: a node `X,Y`, or `forest`, the open node with the most
+/// trees and stone heaps round it (at least one heap).
+fn look_target(map: &Map, spec: &str) -> Option<NodeId> {
+    if spec == "forest" {
+        let (w, h) = (map.w as i32, map.h as i32);
+        let score = |n: NodeId| {
+            let (x, y) = map.xy(n);
+            let (mut trees, mut rocks) = (0, 0);
+            for dy in -4..=4i32 {
+                for dx in -4..=4i32 {
+                    let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+                    if (0..w).contains(&nx) && (0..h).contains(&ny) {
+                        match map.object[map.node(nx as u32, ny as u32) as usize] {
+                            Object::Tree { .. } => trees += 1,
+                            Object::Rock { .. } => rocks += 1,
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            (rocks > 0).then_some(trees + 3 * rocks.min(3))
+        };
+        return (0..map.len() as NodeId).filter(|&n| map.object[n as usize] == Object::None).filter_map(|n| score(n).map(|s| (n, s))).max_by_key(|&(_, s)| s).map(|(n, _)| n);
+    }
+    let (x, y) = spec.split_once(',')?;
+    let (x, y) = (x.trim().parse().ok()?, y.trim().parse().ok()?);
+    (x < map.w && y < map.h).then(|| map.node(x, y))
+}
+
 fn tree_scale(z: f32, age: u32, n: NodeId) -> f32 {
     let g = 0.3 + 0.7 * (age.min(TREE_MATURE) as f32 / TREE_MATURE as f32);
     z * g * (0.85 + 0.3 * hash01(n))
 }
 
-/// Gentle sideways sway of a tree crown, in units of the tree's scale.
-fn tree_sway(n: NodeId, t: f32) -> f32 {
-    let phase = hash01(n + 11) * std::f32::consts::TAU;
-    (t * 1.3 + phase).sin() * 0.45 + (t * 2.9 + phase * 1.7).sin() * 0.15
-}
-
 fn rock_scale(z: f32, amount: u8) -> f32 {
     z * (0.55 + amount as f32 * 0.08)
-}
-
-fn draw_tree(p: Vec2, z: f32, age: u32, n: NodeId, pine: bool, t: f32) {
-    let s = tree_scale(z, age, n);
-    let sway = tree_sway(n, t) * s;
-    let hue = hash01(n + 7) * 0.12;
-    let trunk = Color::from_rgba(95, 62, 35, 255);
-    if pine {
-        draw_line(p.x, p.y, p.x, p.y - 6.0 * s, 2.0 * s, trunk);
-        let dark = Color::new(0.07 + hue * 0.4, 0.25 + hue, 0.18, 1.0);
-        let lit = Color::new(0.15 + hue * 0.4, 0.38 + hue, 0.24, 1.0);
-        for i in 0..3 {
-            let f = i as f32;
-            let base = p.y - 4.0 * s - f * 5.0 * s;
-            let half = (7.5 - f * 1.8) * s;
-            let sx = sway * (0.2 + f * 0.25);
-            let apex = vec2(p.x + sx * 1.6, base - 9.0 * s);
-            draw_triangle(vec2(p.x - half + sx, base), vec2(p.x + half + sx, base), apex, dark);
-            draw_triangle(vec2(p.x - half + sx, base), vec2(p.x + sx, base + 0.5 * s), apex, lit);
-        }
-    } else {
-        draw_line(p.x, p.y, p.x + sway * 0.3, p.y - 8.0 * s, 2.2 * s, trunk);
-        let c = vec2(p.x + sway, p.y - 12.0 * s);
-        draw_circle(c.x + 1.0 * s, c.y + 1.3 * s, 7.0 * s, Color::new(0.07 + hue, 0.24 + hue, 0.09, 1.0));
-        draw_circle(c.x, c.y, 6.5 * s, Color::new(0.14 + hue, 0.40 + hue, 0.15, 1.0));
-        draw_circle(c.x - 2.2 * s, c.y - 2.2 * s, 4.2 * s, Color::new(0.24 + hue, 0.53 + hue, 0.21, 1.0));
-        draw_circle(c.x - 3.2 * s, c.y - 3.5 * s, 1.8 * s, Color::new(0.38 + hue, 0.66 + hue, 0.30, 1.0));
-    }
-}
-
-fn draw_rock(p: Vec2, z: f32, amount: u8) {
-    let s = rock_scale(z, amount);
-    draw_circle(p.x - 3.0 * s, p.y - 3.0 * s, 5.0 * s, Color::from_rgba(104, 102, 108, 255));
-    draw_circle(p.x + 3.0 * s, p.y - 4.0 * s, 6.0 * s, Color::from_rgba(134, 132, 138, 255));
-    draw_circle(p.x + 1.5 * s, p.y - 6.5 * s, 2.5 * s, Color::from_rgba(182, 180, 186, 255));
-    draw_circle(p.x - 4.0 * s, p.y - 4.5 * s, 1.6 * s, Color::from_rgba(150, 148, 154, 255));
-}
-
-fn draw_person(p: Vec2, z: f32, shirt: Color, carrying: Option<Ware>, moving: bool, working: bool, t: f32) {
-    let bob = if moving { (t * 14.0).sin().abs() * 1.2 * z } else { 0.0 };
-    let legs = Color::from_rgba(60, 50, 45, 255);
-    draw_line(p.x - 1.0 * z, p.y, p.x - 1.0 * z, p.y - 4.0 * z - bob, 1.2 * z, legs);
-    draw_line(p.x + 1.0 * z, p.y, p.x + 1.0 * z, p.y - 4.0 * z - bob, 1.2 * z, legs);
-    draw_rectangle(p.x - 2.3 * z, p.y - 9.5 * z - bob, 4.6 * z, 5.8 * z, shirt);
-    draw_rectangle(p.x + 0.6 * z, p.y - 9.5 * z - bob, 1.7 * z, 5.8 * z, shade(shirt, 0.78));
-    draw_circle(p.x, p.y - 11.5 * z - bob, 2.2 * z, Color::from_rgba(240, 200, 165, 255));
-    draw_circle(p.x - 0.4 * z, p.y - 12.6 * z - bob, 1.6 * z, Color::from_rgba(110, 75, 45, 255));
-    if working {
-        let a = (t * 10.0).sin() * 1.1 - 0.6;
-        let hand = vec2(p.x + 2.0 * z, p.y - 8.0 * z);
-        draw_line(hand.x, hand.y, hand.x + a.cos() * 7.0 * z, hand.y - a.sin() * 7.0 * z, 1.2 * z, Color::from_rgba(70, 60, 55, 255));
-    }
-    if let Some(w) = carrying {
-        draw_ware(vec2(p.x, p.y - 16.0 * z - bob), z, w);
-    }
 }
 
 /// Material checklist next to a construction site: delivered wares, empty slots for the missing ones.
@@ -2182,7 +1719,7 @@ fn draw_donkey(p: Vec2, z: f32, dir: f32, carrying: Option<Ware>, moving: bool, 
 }
 
 /// A ware as a little icon, `z` = 1 for a 5 px wide one.
-fn draw_ware(p: Vec2, z: f32, w: Ware) {
+pub(crate) fn draw_ware(p: Vec2, z: f32, w: Ware) {
     let rgb = |r, g, b| Color::from_rgba(r, g, b, 255);
     let ink = rgb(40, 30, 25);
     let sq = |c: Color| {
