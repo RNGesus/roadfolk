@@ -448,7 +448,8 @@ impl IllustratedArt {
     /// step), or all of them with `None`. Returns whether any are left.
     fn advance(&mut self, budget: Option<f64>) -> bool {
         let Some(pending) = &mut self.pending else { return false };
-        let start = get_time();
+        // This is a work budget, not animation time. Captures pass None.
+        let deadline = budget.map(|seconds| get_time() + seconds);
         loop {
             if pending.job.is_none() {
                 let Some((group, model)) = pending.todo.pop() else { break };
@@ -464,7 +465,7 @@ impl IllustratedArt {
                 }
                 pending.job = None;
             }
-            if budget.is_some_and(|b| get_time() - start >= b) {
+            if deadline.is_some_and(|end| get_time() >= end) {
                 break;
             }
         }

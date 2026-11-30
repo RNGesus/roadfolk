@@ -6,7 +6,7 @@ use sim::{
     FLAG_CAPACITY, FOOD, GRAIN_RIPE, MINE_RADIUS, TICKS_PER_SECOND, TREE_MATURE,
 };
 
-use crate::{draw_ware, Action, Game, Tool, BOTTOM_BAR, MIN_SCALE, TOP_BAR};
+use crate::{clock, draw_ware, Action, Game, Tool, BOTTOM_BAR, MIN_SCALE, TOP_BAR};
 
 const fn rgb(r: u8, g: u8, b: u8) -> Color {
     Color::new(r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, 1.0)
@@ -175,7 +175,7 @@ impl Game {
 
         // Bottom: help or message, stats on the right if there is room
         let line = match &self.msg {
-            Some((m, until)) if get_time() < *until => m.clone(),
+            Some((m, until)) if clock::now() < *until => m.clone(),
             _ => self.help(),
         };
         let baseline = sh - bottom + 21.0 * s;

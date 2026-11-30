@@ -3,6 +3,7 @@
 
 mod args;
 mod art;
+mod clock;
 mod fx;
 mod gfx;
 mod mill3d;
@@ -281,6 +282,9 @@ fn detect_scale(cli: Option<f32>, saved: Option<f32>) -> f32 {
 async fn play(args: Args) {
     // Screenshots are reproducible: they ignore the player's options and never save.
     let screenshot = args.screenshot.is_some() || args.walk_test || args.walk_lineup.is_some();
+    if screenshot {
+        clock::set_capture_frame(0);
+    }
     let options = if screenshot { saves::Options::default() } else { saves::Options::load() };
     let start = if args.resume {
         menu::Start::Continue
@@ -310,8 +314,8 @@ async fn play(args: Args) {
         }
     }
     if args.walk { game.run(Action::Walk); }
-    // The nature lineup bakes a few models a frame, as the game does, so the page answers while
-    // it fills in.
+    // Captures cannot depend on how much work fits in a wall-clock bake budget. The
+    // interactive nature lineup still fills in a few models at a time.
     if screenshot || (args.lineup && !args.nature) {
         game.art.finish_baking();
     }
@@ -336,6 +340,9 @@ async fn play(args: Args) {
     let mut frame = 0;
     let mut lineup_scroll = 0.0;
     loop {
+        if screenshot {
+            clock::set_capture_frame(frame);
+        }
         let frame_start = frame_budget.map(|_| Instant::now());
         if (args.lineup || args.walk_test) && is_quit_requested() {
             break;
@@ -432,7 +439,7 @@ impl Game {
         self.msg = Some((
             "Welcome! Open the build menu (B), place a building, then connect its flag to your headquarters with a road (2)."
                 .into(),
-            get_time() + 8.0,
+            clock::now() + 8.0,
         ));
         self.hover = None;
         self.drag = None;
@@ -450,7 +457,7 @@ impl Game {
     }
 
     fn say(&mut self, text: impl Into<String>) {
-        self.msg = Some((text.into(), get_time() + 4.0));
+        self.msg = Some((text.into(), clock::now() + 4.0));
     }
 
     fn sp(&self, n: NodeId) -> Vec2 {
@@ -473,7 +480,8 @@ impl Game {
     // ------------------------------------------------------------------ input
 
     fn update(&mut self, mode: Mode) {
-        let dt = get_frame_time() as f64;
+        let frame_dt = clock::dt();
+        let dt = f64::from(frame_dt);
         if mode == Mode::Play {
             self.input(dt);
         } else {
@@ -483,7 +491,7 @@ impl Game {
         }
         if mode == Mode::Attract {
             // A slow drift around the headquarters, like a visitor looking around.
-            let t = get_time() as f32;
+            let t = clock::now() as f32;
             self.view.cam = self.hq_pos() + vec2((t * 0.045).sin() * 260.0, (t * 0.031).sin() * 110.0 - 30.0);
             self.view.zoom = 1.45;
         }
@@ -511,7 +519,7 @@ impl Game {
 
         // Mill sails spin up while the miller works and coast to a stop when idle. So does the
         // sawmill's blade, in real time: at x16 its few frames would strobe.
-        let real_dt = if self.paused { 0.0 } else { get_frame_time().min(0.1) };
+        let real_dt = if self.paused { 0.0 } else { frame_dt.min(0.1) };
         let dt = if self.paused { 0.0 } else { dt as f32 * self.speed as f32 };
         self.sails.resize(self.world.buildings.len(), (0.9, 0.0));
         for (b, (angle, speed)) in self.world.buildings.iter().zip(&mut self.sails) {
@@ -818,7 +826,7 @@ impl Game {
         }
         let z = self.view.z();
         let ds = self.view.scale;
-        let t = get_time() as f32;
+        let t = clock::now() as f32;
         let (sw, sh) = (screen_width(), screen_height());
         let on_screen = |p: Vec2, m: f32| p.x > -m && p.x < sw + m && p.y > -m && p.y < sh + m;
         let map = &self.world.map;
@@ -1141,7 +1149,7 @@ impl Game {
         };
         wares(true);
         draw_line(p.x, p.y, p.x, p.y - 15.0 * z, 1.5 * z, Color::from_rgba(60, 45, 30, 255));
-        let wave = (get_time() as f32 * 4.0 + f as f32).sin() * 1.2 * z;
+        let wave = (clock::now() as f32 * 4.0 + f as f32).sin() * 1.2 * z;
         let (a, b, c) = (vec2(p.x, p.y - 15.0 * z), vec2(p.x, p.y - 9.0 * z), vec2(p.x + 8.0 * z, p.y - 12.5 * z + wave));
         draw_triangle(a, b, c, FLAG_BLUE);
         // Lit upper half of the cloth

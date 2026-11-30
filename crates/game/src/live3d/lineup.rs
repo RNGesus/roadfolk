@@ -6,7 +6,7 @@
 //! shows the trees, stone heaps and grain fields instead (see [`draw_nature`]). Either sheet
 //! scrolls with the mouse wheel, the arrow keys, W/S or Page Up/Down when it is taller than
 //! the window.
-use crate::art::Art;
+use crate::{art::Art, clock};
 use macroquad::prelude::*;
 
 /// Draws the sheet scrolled down by `scroll` pixels, after taking this frame's scrolling input
@@ -20,7 +20,7 @@ pub fn draw(art: &Art, zoom: f32, only: &[sim::BuildingKind], scroll: &mut f32) 
 /// down it is scrolled, returning where it ends on screen) and keeps `scroll` within it.
 fn scrolled(scroll: &mut f32, sheet: impl FnOnce(f32) -> f32) {
     let page = screen_height() * 0.8;
-    let step = get_frame_time() * 900.0;
+    let step = clock::dt() * 900.0;
     // One notch scrolls the same however the platform scales wheel deltas (f32::signum is 1
     // for 0, so test first).
     let wheel = mouse_wheel().1;
@@ -48,7 +48,7 @@ fn scrolled(scroll: &mut f32, sheet: impl FnOnce(f32) -> f32) {
 fn sheet(art: &Art, zoom: f32, only: &[sim::BuildingKind], scroll: f32) -> f32 {
     let ill = art.illustrated();
     let kinds: Vec<_> = art.live_kinds().into_iter().filter(|k| only.is_empty() || only.contains(k)).collect();
-    let angle = get_time() as f32 * 3.6;
+    let angle = clock::now() as f32 * 3.6;
     // Rows as tall as the biggest building, wrapped to fit the window.
     let big = kinds.iter().map(|k| super::footprint_half(k.size()) * super::UNIT * zoom).fold(0.0, f32::max);
     let left = big * 2.0 + 40.0;

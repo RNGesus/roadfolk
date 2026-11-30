@@ -544,14 +544,14 @@ impl PixelBake {
     /// Renders images for about `budget` seconds (at least one batch: one image on the web, one
     /// per core natively), or all of them with `None`. Returns the folk once every image is done.
     pub fn advance(&mut self, budget: Option<f64>) -> Option<PixelFolk> {
-        let start = macroquad::time::get_time();
+        let deadline = budget.map(|seconds| macroquad::time::get_time() + seconds);
         let batch = if cfg!(target_arch = "wasm32") { 1 } else { std::thread::available_parallelism().map_or(4, |n| n.get()) };
         while !self.jobs.is_empty() {
             let rest = self.jobs.len().saturating_sub(batch);
             let mut chunk = self.jobs.split_off(rest);
             chunk.reverse();
             self.images.extend(crate::figures::parallel(chunk));
-            if budget.is_some_and(|b| macroquad::time::get_time() - start >= b) {
+            if deadline.is_some_and(|end| macroquad::time::get_time() >= end) {
                 break;
             }
         }

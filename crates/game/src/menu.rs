@@ -8,7 +8,7 @@ use sim::{scenario, World};
 use crate::hud::{draw_text_px, text_width, BUTTON, BUTTON_EDGE, BUTTON_HOVER, BUTTON_ON, DIM, PANEL, TEXT, WARN};
 use crate::preview::Preview;
 use crate::saves::{self, Meta, Options, Slot, SlotInfo, AUTOSAVE_CHOICES};
-use crate::{detect_scale, store, Game, Mode};
+use crate::{clock, detect_scale, store, Game, Mode};
 
 /// How the game starts.
 pub enum Start {
@@ -180,7 +180,7 @@ impl App {
                 if let Err(e) = self.load(slot) {
                     match &mut self.page {
                         Some(Page::Load(sl)) => sl.error = Some(format!("Can't load: {e}")),
-                        _ => self.note = Some((format!("Can't load: {e}"), get_time() + 6.0)),
+                        _ => self.note = Some((format!("Can't load: {e}"), clock::now() + 6.0)),
                     }
                 }
             }
@@ -292,9 +292,9 @@ impl App {
         self.since_save = 0.0;
         let Some(name) = self.session.as_ref().map(|s| s.name.clone()).filter(|_| self.saving) else { return };
         match saves::save(Slot::Auto, &self.meta(name), &self.game.world) {
-            Ok(()) if show => self.note = Some(("Autosaved".into(), get_time() + 2.0)),
+            Ok(()) if show => self.note = Some(("Autosaved".into(), clock::now() + 2.0)),
             Ok(()) => {}
-            Err(e) => self.note = Some((format!("Autosave failed: {e}"), get_time() + 6.0)),
+            Err(e) => self.note = Some((format!("Autosave failed: {e}"), clock::now() + 6.0)),
         }
     }
 
@@ -302,7 +302,7 @@ impl App {
         if self.options.autosave == 0 || self.game.paused {
             return;
         }
-        self.since_save += get_frame_time() as f64;
+        self.since_save += f64::from(clock::dt());
         if self.since_save >= self.options.autosave as f64 * 60.0 {
             self.autosave(true);
         }
@@ -316,7 +316,7 @@ impl App {
 
     fn draw_note(&self) {
         let Some((text, until)) = &self.note else { return };
-        if get_time() > *until {
+        if clock::now() > *until {
             return;
         }
         let s = self.game.view.ui;
@@ -456,7 +456,7 @@ impl App {
             let ctrl = is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
             if ctrl && is_key_pressed(KeyCode::C) {
                 store::copy_text(ng.seed.text.trim());
-                ng.copied = get_time();
+                ng.copied = clock::now();
             }
             ng.seed.edit(true);
             draw_text_px("Seed", x, y + 4.0 * s, 16.0 * s, TEXT);
@@ -466,11 +466,11 @@ impl App {
             if ui.button(Rect::new(x, y, half, 38.0 * s), "New seed", true, false) {
                 ng.seed.text = saves::random_seed().to_string();
             }
-            let copied = get_time() - ng.copied < 1.5;
+            let copied = clock::now() - ng.copied < 1.5;
             let has_seed = !ng.seed.text.trim().is_empty();
             if ui.button(Rect::new(x + half + 10.0 * s, y, half, 38.0 * s), if copied { "Copied" } else { "Copy" }, has_seed, copied) {
                 store::copy_text(ng.seed.text.trim());
-                ng.copied = get_time();
+                ng.copied = clock::now();
             }
             y += 52.0 * s;
             draw_text_px("Ctrl+V pastes a seed, Ctrl+C copies it", x, y, 14.0 * s, DIM);
@@ -491,7 +491,7 @@ impl App {
         let area = Rect::new(px, p.y + pad, p.right() - pad - px, p.h - 2.0 * pad - 30.0 * s);
         if let Some((sd, preview)) = &ng.preview {
             let fitted = preview.fit(area);
-            preview.draw(area, get_time() as f32);
+            preview.draw(area, clock::now() as f32);
             let caption = match seed {
                 Some(_) if ng.random && ng.seed.text.trim().parse::<u64>().is_ok() => format!("Seed {sd}"),
                 Some(_) if ng.random => format!("Seed \"{}\"  (map number {sd})", ng.seed.text.trim()),
@@ -576,8 +576,8 @@ impl App {
             draw_text_px(&line1, r.x + 10.0 * s, r.y + row_h * 0.45, fs1, TEXT);
             draw_text_px(&line2, r.x + 10.0 * s, r.y + row_h * 0.82, fs2, if warn { WARN } else { DIM });
             if hover && ui.click {
-                let double = sl.last_click.0 == i && get_time() - sl.last_click.1 < 0.4;
-                sl.last_click = (i, get_time());
+                let double = sl.last_click.0 == i && clock::now() - sl.last_click.1 < 0.4;
+                sl.last_click = (i, clock::now());
                 picked = Some(i);
                 if double && !saving && info.loadable() {
                     go = Go::Load(info.slot);
@@ -620,7 +620,7 @@ impl App {
         match &sl.preview {
             Some((_, Ok(preview))) => {
                 let fitted = preview.fit(area);
-                preview.draw(area, get_time() as f32);
+                preview.draw(area, clock::now() as f32);
                 let (summary, fs) = fit_text(&preview.summary, area.w, 14.0 * s);
                 draw_text_px(&summary, fitted.x, fitted.bottom() + 24.0 * s, fs, DIM);
             }
@@ -825,7 +825,7 @@ impl Field {
             text.chars().for_each(|c| self.push(c));
         }
         let ctrl = is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
-        let now = get_time();
+        let now = clock::now();
         if is_key_pressed(KeyCode::Backspace) {
             self.held = Some(now);
             if ctrl {
@@ -852,7 +852,7 @@ impl Field {
             draw_text_px(placeholder, r.x + 10.0 * s, base, fs, DIM);
         }
         draw_text_px(&self.text, r.x + 10.0 * s, base, fs, TEXT);
-        if (get_time() * 2.0) as i64 % 2 == 0 {
+        if (clock::now() * 2.0) as i64 % 2 == 0 {
             let cx = r.x + 10.0 * s + text_width(&self.text, fs) + 2.0 * s;
             draw_line(cx, r.y + r.h * 0.22, cx, r.bottom() - r.h * 0.22, (1.5 * s).max(1.0), TEXT);
         }

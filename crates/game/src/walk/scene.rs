@@ -1,6 +1,6 @@
 use super::ground::{footing, meshes, point, surface, STEP};
 use super::models::{Animal, Kind, Models};
-use crate::{art, hash01, live3d, mill3d, pixfolk, worker_shirt, Game, Tool};
+use crate::{art, clock, hash01, live3d, mill3d, pixfolk, worker_shirt, Game, Tool};
 use macroquad::miniquad::{Comparison, CullFace, PipelineParams};
 use macroquad::prelude::*;
 use sim::{BuildingKind, Map, NodeId, Object, Walker, WorkerState, GRAIN_RIPE, STEP_TICKS};
@@ -891,7 +891,7 @@ impl Scene {
                 c.donkey,
             );
         }
-        let t = get_time() as f32;
+        let t = clock::now() as f32;
         for (i, w) in world.workers.iter().enumerate() {
             if w.state == WorkerState::Inside {
                 continue;
@@ -1201,7 +1201,7 @@ fn lit_face(points: [Vec3; 4], color: Color, cloth: bool) {
 /// apart from its neighbours').
 fn road_flag(p: Vec3, seed: f32) {
     solid(p + Vec3::Z * 2.15, vec3(0.25, 0.25, 4.3), Color::from_rgba(96, 70, 44, 255));
-    let t = get_time() as f32 * 4. + seed;
+    let t = clock::now() as f32 * 4. + seed;
     let sway = |k: f32| vec3(0., (t - k).sin() * 0.22 * k, 0.);
     let blue = Color::from_rgba(52, 100, 193, 255);
     let cloth = [

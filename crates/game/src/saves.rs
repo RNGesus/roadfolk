@@ -263,8 +263,9 @@ pub fn seed_from_text(text: &str) -> u64 {
 
 /// A fresh random seed (nine digits: easy to read out, type and share).
 pub fn random_seed() -> u64 {
-    // SplitMix64 over the clock: different every call, no RNG crate needed.
-    let mut z = store::now().to_bits() ^ (store::now() * 1e6) as u64;
+    // SplitMix64 over the clock: fresh in play, repeatable for captured menus.
+    let time = crate::clock::capture_time().unwrap_or_else(store::now);
+    let mut z = time.to_bits() ^ (time * 1e6) as u64;
     z = z.wrapping_add(0x9E37_79B9_7F4A_7C15);
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
