@@ -338,6 +338,10 @@ fn rerun_offscreen(size: (i32, i32)) -> Option<i32> {
 fn main() {
     let args = parse_args();
     if args.headless {
+        if args.walk_test {
+            eprintln!("--walk-test requires a window; it cannot run with --headless");
+            std::process::exit(2);
+        }
         run_headless(&args);
         return;
     }
@@ -405,17 +409,24 @@ async fn play(args: Args) {
     let game = &mut app.game;
     game.palette_open = args.palette;
     game.stock_open = args.stock;
-    if args.walk_test { game.paused = true; }
+    const WALK_TEST_FRAME: u32 = 3;
+    let mut screenshot_frame = args.screenshot_frame;
+    if args.walk_test {
+        game.paused = true;
+        prevent_quit();
+        // Capture the settlement after the scenario has run and a new frame has drawn it.
+        screenshot_frame = screenshot_frame.max(WALK_TEST_FRAME + 1);
+    }
     // Native only: the browser paces frames itself, and `Instant` panics on the web.
     let frame_budget = args.max_fps.filter(|_| !cfg!(target_arch = "wasm32")).map(|fps| Duration::from_secs_f64(1.0 / f64::from(fps.get())));
     let mut frame = 0;
     let mut lineup_scroll = 0.0;
     loop {
         let frame_start = frame_budget.map(|_| Instant::now());
+        if (args.lineup || args.walk_test) && is_quit_requested() {
+            break;
+        }
         if args.lineup {
-            if is_quit_requested() {
-                break;
-            }
             if args.nature {
                 app.game.art.prepare_frame(args.zoom.unwrap_or(2.0));
                 set_default_camera();
@@ -427,23 +438,31 @@ async fn play(args: Args) {
             break;
         }
         frame += 1;
-        if args.walk_test && frame == 3 { walk::smoke(&mut app.game, args.screenshot.as_deref()); }
+        if args.walk_test && frame == WALK_TEST_FRAME {
+            walk::smoke(&mut app.game, args.screenshot.as_deref());
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(dir) = args.walk_lineup.as_deref().filter(|_| frame == 3) {
             if args.nature { walk::nature_lineup(&app.game, dir) } else { walk::lineup(&app.game, &args.kinds, dir) }
             break;
         }
-        if args.walk_test && frame == 10 && args.screenshot.is_none() { break; }
+        if args.walk_test && frame == 10 && args.screenshot.is_none() {
+            return;
+        }
         if let Some(path) = &args.screenshot {
-            if frame == args.screenshot_frame {
+            if frame == screenshot_frame {
                 get_screen_data().export_png(path);
-                break;
+                return;
             }
         }
         if let Some((budget, start)) = frame_budget.zip(frame_start) {
             std::thread::sleep(budget.saturating_sub(start.elapsed()));
         }
         next_frame().await;
+    }
+    if args.walk_test {
+        eprintln!("walk-test ended before the run completed");
+        std::process::exit(1);
     }
 }
 
