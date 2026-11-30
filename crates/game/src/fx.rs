@@ -19,6 +19,9 @@ const WIND: Vec2 = vec2(2.6, -0.4);
 
 struct Particle {
     kind: Emit,
+    /// The emitter it came from, by its place in the building's list, and where that was.
+    from: usize,
+    origin: Vec2,
     /// World px from the building's node.
     pos: Vec2,
     vel: Vec2,
@@ -28,6 +31,45 @@ struct Particle {
     size: (f32, f32),
     /// 0..1, varies the shade and wobble of each particle.
     seed: f32,
+}
+
+/// How a particle looks at the moment, sizes in world px.
+pub enum Look {
+    /// A square spark.
+    Spark { size: f32, color: Color },
+    /// A round puff, and the lighter cap on its upper left.
+    Puff { radius: f32, body: Color, cap: Color },
+}
+
+impl Particle {
+    fn look(&self) -> Option<Look> {
+        let k = (self.age / self.life).clamp(0.0, 1.0);
+        match self.kind {
+            Emit::Sparks => {
+                let hot = 1.0 - k;
+                Some(Look::Spark { size: self.size.0, color: Color::new(1.0, 0.45 + 0.5 * hot, 0.12 + 0.4 * hot * hot, 1.0 - k * k) })
+            }
+            Emit::Glow => None,
+            _ => {
+                // Quick to appear, slow to thin out.
+                let fade = (k * 8.0).min(1.0) * (1.0 - k).powf(1.3);
+                let (base, light, alpha) = match self.kind {
+                    Emit::Soot => (vec3(0.24, 0.22, 0.21), vec3(0.4, 0.38, 0.36), 0.7),
+                    Emit::Steam => (vec3(0.86, 0.88, 0.9), vec3(0.98, 0.99, 1.0), 0.55),
+                    Emit::Dust => (vec3(0.94, 0.86, 0.66), vec3(1.0, 0.97, 0.86), 0.9),
+                    // Wood smoke greys and lightens as it rises.
+                    _ => (vec3(0.5, 0.49, 0.48).lerp(vec3(0.7, 0.69, 0.67), k), vec3(0.8, 0.79, 0.76), 0.6),
+                };
+                let shade = 0.94 + 0.12 * self.seed;
+                let col = |v: Vec3, a: f32| Color::new(v.x * shade, v.y * shade, v.z * shade, a);
+                Some(Look::Puff {
+                    radius: self.size.0 + (self.size.1 - self.size.0) * k.sqrt(),
+                    body: col(base, alpha * fade),
+                    cap: col(light, alpha * fade * 0.7),
+                })
+            }
+        }
+    }
 }
 
 #[derive(Default)]
@@ -111,7 +153,7 @@ impl Fx {
                     while fx.owed[i] >= 1.0 {
                         fx.owed[i] -= 1.0;
                         if fx.parts.len() < MAX_PARTS {
-                            let p = self.spawn(kind, at);
+                            let p = self.spawn(kind, i, at);
                             fx.parts.push(p);
                         }
                     }
@@ -135,7 +177,7 @@ impl Fx {
         }
     }
 
-    fn spawn(&mut self, kind: Emit, at: Vec2) -> Particle {
+    fn spawn(&mut self, kind: Emit, from: usize, at: Vec2) -> Particle {
         let (r1, r2, r3, seed) = (self.rand(), self.rand(), self.rand(), self.rand());
         let jitter = vec2(r1 - 0.5, r2 - 0.5);
         let (pos, vel, life, size) = match kind {
@@ -149,7 +191,19 @@ impl Fx {
             Emit::Dust => (at + jitter * 0.6, vec2(-6.0 - r1 * 12.0, -6.0 - r3 * 8.0), 0.7 + r2 * 0.6, (0.55, 1.2)),
             Emit::Glow => (at, Vec2::ZERO, 0.0, (0.0, 0.0)),
         };
-        Particle { kind, pos, vel, age: 0.0, life, size, seed }
+        Particle { kind, from, origin: at, pos, vel, age: 0.0, life, size, seed }
+    }
+
+    /// How lit building `b`'s glows are now, flickering (0 when out); `at` tells glows apart.
+    pub fn glow(&self, b: usize, at: Vec2) -> f32 {
+        let activity = self.buildings.get(b).map_or(0.0, |fx| fx.activity);
+        activity * (0.75 + 0.25 * ((self.t * 11.0 + at.x).sin() * (self.t * 7.3 + at.y).sin()))
+    }
+
+    /// Building `b`'s particles as they look now, for drawing them in another view: where each
+    /// is from its emitter (world px, y down) and the emitter's place in the list.
+    pub fn particles(&self, b: usize) -> impl Iterator<Item = (usize, Vec2, Look)> + '_ {
+        self.buildings.get(b).into_iter().flat_map(|fx| fx.parts.iter()).filter_map(|p| Some((p.from, p.pos - p.origin, p.look()?)))
     }
 
     /// Draws building `b`'s glows and particles: `node` is its node on screen, `z` world-to-screen.
@@ -162,40 +216,26 @@ impl Fx {
         // Snapped to whole screen pixels, so particles sit on the same grid as the sprites.
         let snap = |p: Vec2| (node + p * z).round();
         for &(_, at) in emitters.iter().filter(|(k, _)| *k == Emit::Glow) {
-            let flicker = 0.75 + 0.25 * ((self.t * 11.0 + at.x).sin() * (self.t * 7.3 + at.y).sin());
-            let a = fx.activity * flicker;
+            let a = self.glow(b, at);
+            let flicker = a / fx.activity.max(1e-6);
             let c = snap(at);
             draw_circle(c.x, c.y, 3.0 * z * flicker, Color::new(1.0, 0.5, 0.12, 0.25 * a));
             draw_circle(c.x, c.y, 1.5 * z * flicker, Color::new(1.0, 0.8, 0.4, 0.55 * a));
         }
         for p in &fx.parts {
-            let k = (p.age / p.life).clamp(0.0, 1.0);
             let c = snap(p.pos);
-            match p.kind {
-                Emit::Sparks => {
-                    let hot = 1.0 - k;
-                    let col = Color::new(1.0, 0.45 + 0.5 * hot, 0.12 + 0.4 * hot * hot, 1.0 - k * k);
-                    let s = (p.size.0 * z).max(1.0);
-                    draw_rectangle(c.x, c.y, s, s, col);
+            match p.look() {
+                Some(Look::Spark { size, color }) => {
+                    let s = (size * z).max(1.0);
+                    draw_rectangle(c.x, c.y, s, s, color);
                 }
-                Emit::Glow => {}
-                _ => {
-                    let r = (p.size.0 + (p.size.1 - p.size.0) * k.sqrt()) * z;
-                    // Quick to appear, slow to thin out.
-                    let fade = (k * 8.0).min(1.0) * (1.0 - k).powf(1.3);
-                    let (base, light, alpha) = match p.kind {
-                        Emit::Soot => (vec3(0.24, 0.22, 0.21), vec3(0.4, 0.38, 0.36), 0.7),
-                        Emit::Steam => (vec3(0.86, 0.88, 0.9), vec3(0.98, 0.99, 1.0), 0.55),
-                        Emit::Dust => (vec3(0.94, 0.86, 0.66), vec3(1.0, 0.97, 0.86), 0.9),
-                        // Wood smoke greys and lightens as it rises.
-                        _ => (vec3(0.5, 0.49, 0.48).lerp(vec3(0.7, 0.69, 0.67), k), vec3(0.8, 0.79, 0.76), 0.6),
-                    };
-                    let shade = 0.94 + 0.12 * p.seed;
-                    let col = |v: Vec3, a: f32| Color::new(v.x * shade, v.y * shade, v.z * shade, a);
+                Some(Look::Puff { radius, body, cap }) => {
+                    let r = radius * z;
                     // A puff lit from the upper left, like the sprites: the body, then a lighter cap.
-                    draw_circle(c.x, c.y, r, col(base, alpha * fade));
-                    draw_circle(c.x - r * 0.25, c.y - r * 0.3, r * 0.62, col(light, alpha * fade * 0.7));
+                    draw_circle(c.x, c.y, r, body);
+                    draw_circle(c.x - r * 0.25, c.y - r * 0.3, r * 0.62, cap);
                 }
+                None => {}
             }
         }
     }

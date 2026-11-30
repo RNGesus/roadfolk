@@ -39,10 +39,10 @@ pub const YOUNG_SIZE: f32 = 0.5;
 /// stages.
 pub fn models() -> Vec<Model> {
     let mut out = Vec::new();
-    out.extend((0..OAKS).map(oak));
-    out.push(young_oak());
-    out.extend((0..PINES).map(fir));
-    out.push(young_fir());
+    out.extend((0..OAKS).map(oak::<false>));
+    out.push(young_oak::<false>());
+    out.extend((0..PINES).map(fir::<false>));
+    out.push(young_fir::<false>());
     for shape in 0..STONE_SHAPES {
         out.extend((0..STONE_SIZES).map(|size| stone_heap(shape, size)));
     }
@@ -53,6 +53,16 @@ pub fn models() -> Vec<Model> {
         m.silhouette_shadow = true;
     }
     out
+}
+
+/// All-sided canopy for the perspective renderer.
+pub fn walk_tree(pine: bool, variant: usize, young: bool) -> Model {
+    match (pine, young) {
+        (true, true) => young_fir::<true>(),
+        (true, false) => fir::<true>(variant),
+        (false, true) => young_oak::<true>(),
+        (false, false) => oak::<true>(variant),
+    }
 }
 
 /// The index of a tree: `variant` picks one of the grown shapes (any number, wrapped).
@@ -123,21 +133,21 @@ struct OakShape {
     roots: bool,
 }
 
-fn oak(variant: usize) -> Model {
+fn oak<const WALK: bool>(variant: usize) -> Model {
     let shape = match variant % OAKS {
         0 => OakShape { seed: 101, girth: 1.0, centre: 8.5, rx: 4.9, rz: 3.9, cube: 1.2, roots: true },
         1 => OakShape { seed: 118, girth: 1.05, centre: 8.2, rx: 5.1, rz: 3.6, cube: 1.22, roots: true },
         _ => OakShape { seed: 135, girth: 0.95, centre: 8.8, rx: 4.65, rz: 4.1, cube: 1.18, roots: true },
     };
-    broadleaf(&shape)
+    broadleaf::<WALK>(&shape)
 }
 
 /// A young oak, [`YOUNG_SIZE`] of a grown one: a slim stem under a small crown of the same cubes.
-fn young_oak() -> Model {
-    broadleaf(&OakShape { seed: 151, girth: 0.42, centre: 4.5, rx: 2.6, rz: 2.05, cube: 0.66, roots: false })
+fn young_oak<const WALK: bool>() -> Model {
+    broadleaf::<WALK>(&OakShape { seed: 151, girth: 0.42, centre: 4.5, rx: 2.6, rz: 2.05, cube: 0.66, roots: false })
 }
 
-fn broadleaf(o: &OakShape) -> Model {
+fn broadleaf<const WALK: bool>(o: &OakShape) -> Model {
     let mut rng = Rng::new(o.seed);
     let mut g = Geo::default();
     let r = o.girth;
@@ -164,7 +174,7 @@ fn broadleaf(o: &OakShape) -> Model {
         let len = (to - fork).length();
         kit::lathe(&mut g, Mat::Trunk, 0.92, fork - Vec3::Z * r, to - fork + Vec3::Z * r, &[(r * 0.6, 0.0), (r * 0.32, len)], 6);
     }
-    cube_crown(&mut g, &mut rng, Vec3::Z * o.centre, o.rx, o.rz, o.cube, (OAK_UNDER, OAK_TOP));
+    cube_crown::<WALK>(&mut g, &mut rng, Vec3::Z * o.centre, o.rx, o.rz, o.cube, (OAK_UNDER, OAK_TOP));
     Model { geo: g, ..Default::default() }
 }
 
@@ -181,9 +191,13 @@ fn paint(g: &mut Geo, from: usize, rgb: Vec3) {
 /// A leaf cube from `lo` to `hi`, its own part (so ink runs round it, unless inside
 /// [`Geo::one_part`]): its top `rgb`, its sides going to `side`, as the painted leaf cubes are
 /// lit yellow on top and greener down their sides.
-fn leaf_cube(g: &mut Geo, lo: Vec3, hi: Vec3, rgb: Vec3, side: Vec3, bevel: f32) {
+fn leaf_cube<const WALK: bool>(g: &mut Geo, lo: Vec3, hi: Vec3, rgb: Vec3, side: Vec3, bevel: f32) {
     let from = g.vertices.len();
-    kit::front_block(g, Mat::Foliage, 1.0, lo, hi, (hi.x - lo.x) * bevel);
+    if WALK {
+        kit::block(g, Mat::Foliage, 1.0, lo, hi, 0.0);
+    } else {
+        kit::front_block(g, Mat::Foliage, 1.0, lo, hi, (hi.x - lo.x) * bevel);
+    }
     paint(g, from, rgb);
     let side = side.clamp(Vec3::ZERO, Vec3::splat(255.0));
     for v in &mut g.vertices[from..] {
@@ -203,7 +217,7 @@ fn leaf_cube(g: &mut Geo, lo: Vec3, hi: Vec3, rgb: Vec3, side: Vec3, bevel: f32)
 /// own, never a grid. Each block is coloured by how high it is and how much it faces up, from
 /// `under` to `top`, its sides greener than its top. Blocks round the far side and cubes turned
 /// into the crown (never seen) are left out.
-fn cube_crown(g: &mut Geo, rng: &mut Rng, centre: Vec3, rx: f32, rz: f32, s: f32, (under, top): (Vec3, Vec3)) {
+fn cube_crown<const WALK: bool>(g: &mut Geo, rng: &mut Rng, centre: Vec3, rx: f32, rz: f32, s: f32, (under, top): (Vec3, Vec3)) {
     let block = s * 2.0;
     let (hx, hz) = (rx - block * 0.6, rz - block * 0.6);
     let from = g.vertices.len();
@@ -227,7 +241,7 @@ fn cube_crown(g: &mut Geo, rng: &mut Rng, centre: Vec3, rx: f32, rz: f32, s: f32
         let ring = (1.0 - dz * dz).max(0.0).sqrt();
         let ang = turn + i as f32 * golden + rng.range(-0.15, 0.15);
         let dir = vec3(ang.cos() * ring, ang.sin() * ring, dz);
-        if dir.dot(view) < -0.4 {
+        if !WALK && dir.dot(view) < -0.4 {
             continue;
         }
         let on = vec3(dir.x * rx, dir.y * rx, dir.z * rz);
@@ -236,6 +250,13 @@ fn cube_crown(g: &mut Geo, rng: &mut Rng, centre: Vec3, rx: f32, rz: f32, s: f32
         let high = ((c.z - (centre.z - rz)) / (2.0 * rz)).clamp(0.0, 1.0);
         let t = (0.5 * high + 0.5 * (normal.z * 0.5 + 0.5)).clamp(0.0, 1.0).powf(1.2);
         let rgb = under.lerp(top, t) * jitter(rng, 0.05);
+        // The walking camera sees every side. Use a solid block per leaf cluster
+        // so an entire forest can be drawn in perspective each frame.
+        if WALK {
+            let half = Vec3::splat(s * 0.97);
+            leaf_cube::<true>(g, c-half, c+half, rgb, rgb.lerp(under, 0.4), 0.);
+            continue;
+        }
         g.one_part(|g| {
             for q in 0..8 {
                 let o = vec3(if q & 1 == 0 { -1.0 } else { 1.0 }, if q & 2 == 0 { -1.0 } else { 1.0 }, if q & 4 == 0 { -1.0 } else { 1.0 });
@@ -246,7 +267,7 @@ fn cube_crown(g: &mut Geo, rng: &mut Rng, centre: Vec3, rx: f32, rz: f32, s: f32
                 let m = s * rng.range(0.96, 1.02);
                 let at = c + o * (s * 0.5 + 0.01);
                 let rgb = rgb * jitter(rng, 0.025);
-                leaf_cube(g, at - Vec3::splat(m * 0.5), at + Vec3::splat(m * 0.5), rgb, rgb.lerp(under, 0.4), 0.1);
+                leaf_cube::<WALK>(g, at - Vec3::splat(m * 0.5), at + Vec3::splat(m * 0.5), rgb, rgb.lerp(under, 0.4), 0.1);
             }
         });
     }
@@ -261,7 +282,7 @@ fn basis(n: Vec3) -> (Vec3, Vec3) {
 /// A fir as pine.png draws it: a short thick trunk under tiers of leaf cubes, each tier a wide
 /// ring of cubes stepping up to a narrower ring and a heart, the tiers narrowing into a rounded
 /// cone with a cube on top.
-fn fir(variant: usize) -> Model {
+fn fir<const WALK: bool>(variant: usize) -> Model {
     let mut rng = Rng::new(211 + variant as u64 * 23);
     let (h, r, tiers) = match variant % PINES {
         0 => (14.2, 4.0, 5),
@@ -269,19 +290,19 @@ fn fir(variant: usize) -> Model {
         _ => (14.8, 3.7, 6),
     };
     let mut g = Geo::default();
-    conifer(&mut g, &mut rng, h, r, tiers, 0.95, 1.1);
+    conifer::<WALK>(&mut g, &mut rng, h, r, tiers, 0.95, 1.1);
     Model { geo: g, ..Default::default() }
 }
 
 /// A young fir, [`YOUNG_SIZE`] of a grown one.
-fn young_fir() -> Model {
+fn young_fir<const WALK: bool>() -> Model {
     let mut rng = Rng::new(241);
     let mut g = Geo::default();
-    conifer(&mut g, &mut rng, 14.2 * YOUNG_SIZE, 4.0 * YOUNG_SIZE * 1.15, 3, 0.3, 0.72);
+    conifer::<WALK>(&mut g, &mut rng, 14.2 * YOUNG_SIZE, 4.0 * YOUNG_SIZE * 1.15, 3, 0.3, 0.72);
     Model { geo: g, ..Default::default() }
 }
 
-fn conifer(g: &mut Geo, rng: &mut Rng, h: f32, r: f32, tiers: usize, girth: f32, s: f32) {
+fn conifer<const WALK: bool>(g: &mut Geo, rng: &mut Rng, h: f32, r: f32, tiers: usize, girth: f32, s: f32) {
     // The trunk shows under the lowest tier, as pine.png's: short, thick and flared.
     let z0 = h * 0.24;
     let trunk = [(girth * 1.9, 0.0), (girth * 1.35, 0.3), (girth * 1.1, 0.9), (girth, z0 + s), (girth * 0.7, h * 0.6)];
@@ -306,7 +327,7 @@ fn conifer(g: &mut Geo, rng: &mut Rng, h: f32, r: f32, tiers: usize, girth: f32,
         let t = (0.55 * (q.z / h) + 0.45 * lift).clamp(0.0, 1.0);
         FIR_UNDER.lerp(FIR_TOP, t) * jitter(rng, 0.05)
     };
-    let cube = |g: &mut Geo, q: Vec3, m: f32, rgb: Vec3| leaf_cube(g, q - Vec3::splat(m * 0.5), q + Vec3::splat(m * 0.5), rgb, rgb.lerp(FIR_UNDER, 0.4), 0.2);
+    let cube = |g: &mut Geo, q: Vec3, m: f32, rgb: Vec3| leaf_cube::<WALK>(g, q - Vec3::splat(m * 0.5), q + Vec3::splat(m * 0.5), rgb, rgb.lerp(FIR_UNDER, 0.4), 0.2);
     for i in 0..tiers {
         let t = i as f32 / (tiers - 1) as f32;
         let zb = z0 + (ztop - z0) * t;
@@ -444,7 +465,7 @@ fn heap_cut(size: usize) -> f32 {
 /// Quarried down (`size` 2, 1, 0) it is cut from the top: the crag goes first, each lump cut
 /// flat where the masons stopped, the cut face pale and fresh, the chips gathering round the
 /// foot.
-fn stone_heap(shape: usize, size: usize) -> Model {
+pub(crate) fn stone_heap(shape: usize, size: usize) -> Model {
     Model { geo: heap(shape, size).0, ..Default::default() }
 }
 
@@ -598,7 +619,7 @@ const RIPE_GAP: f32 = 0.68;
 
 /// The ploughed bed under a field: dark earth with a ridge along every row, the furrows between
 /// them in shade. Drawn flat on the ground under roads.
-fn soil() -> Model {
+pub(crate) fn soil() -> Model {
     let mut rng = Rng::new(401);
     let mut g = Geo::default();
     let h = FIELD_HALF;
@@ -615,13 +636,14 @@ fn row_y(k: usize) -> f32 {
 }
 
 /// The plants of a field at growth `stage`, standing in rows on the soil's ridges.
-fn field_plants(stage: usize) -> Model {
+pub(crate) fn field_plants(stage: usize) -> Model {
     let mut rng = Rng::new(503 + stage as u64);
     let mut g = Geo::default();
     let golden = PI * (3.0 - 5f32.sqrt());
     // Ripe grain stands packed as tight as wheat.png's, over a floor of straw, so no soil shows.
     let (rows, gap) = if stage == FIELD_STAGES - 1 { (RIPE_ROWS, RIPE_GAP) } else { (ROWS, ROW_GAP) };
     let place = |k: usize| (k as f32 - (rows - 1) as f32 * 0.5) * gap;
+    let mut hidden = Vec::new();
     if stage == FIELD_STAGES - 1 {
         let h = FIELD_HALF;
         // A sheaf-high mass of straw inside the outer rows, so no soil or shade shows
@@ -694,9 +716,20 @@ fn field_plants(stage: usize) -> Model {
                         let low = at - out * 0.2 + Vec3::Z * rng.range(0.45, 0.75);
                         ear(&mut g, Mat::Wheat, shade * 0.95, low, out * 0.2 + Vec3::Z, 1.7, 0.38);
                     }
+                    // And the two sides out of view, for the walk.
+                    let away = -vec3((j == 0) as u8 as f32, (k == 0) as u8 as f32, 0.0);
+                    if away != Vec3::ZERO {
+                        hidden.push((at, away, shade));
+                    }
                 }
             }
         }
+    }
+    // Laid after the rest from their own random stream, so the sides in view stay as they were.
+    let mut back = Rng::new(907 + stage as u64);
+    for (at, out, shade) in hidden {
+        let low = at - out * 0.2 + Vec3::Z * back.range(0.45, 0.75);
+        ear(&mut g, Mat::Wheat, shade * 0.95, low, out * 0.2 + Vec3::Z, 1.7, 0.38);
     }
     Model { geo: g, fine: true, ..Default::default() }
 }
@@ -793,7 +826,8 @@ mod tests {
             let reach = if i < stones(0, 0) { 6.4 } else if i < SOIL { HEAP_REACH } else { FIELD_HALF + 0.5 };
             assert!(lo.x > -reach && lo.y > -reach && hi.x < reach && hi.y < reach, "nature model {i} spreads too far: {lo} .. {hi}");
             assert!(hi.z < 16.0, "nature model {i} is too tall: {}", hi.z);
-            assert!(g.vertices.len() < 16_000, "nature model {i} has {} vertices", g.vertices.len());
+            // The ripe field is the heaviest: ears droop over all four edges, for the walk.
+            assert!(g.vertices.len() < 20_000, "nature model {i} has {} vertices", g.vertices.len());
         }
     }
 

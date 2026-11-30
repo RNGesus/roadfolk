@@ -42,11 +42,16 @@ fn build(frame: usize) -> Model {
     let back = Frame::new(vec3(X0, Y1, 0.0), -Vec3::Y, -Vec3::X);
     let rear = Frame::new(vec3(X0, Y0, 0.0), Vec3::X, -Vec3::Y);
     let gwin = Hole { u: (1.6, 3.2), z: (2.8, 4.6) };
-    for (f, len, holes) in [(&long, wide, vec![]), (&gable, deep, vec![gwin]), (&back, wide, vec![]), (&rear, deep, vec![])] {
+    // The back two walls, which the map never shows: the walk goes round.
+    let back_holes = kit::back_wall(wide, (2.8, 4.6), None);
+    let rear_holes = kit::back_wall(deep, (2.8, 4.6), None);
+    for (f, len, holes) in [(&long, wide, vec![]), (&gable, deep, vec![gwin]), (&back, wide, back_holes.clone()), (&rear, deep, rear_holes.clone())] {
         kit::masonry(&mut g, &mut rng, f, len, (0.0, EAVE - 0.5), &holes, Mat::Limestone);
         kit::quoins(&mut g, &mut rng, f, len, (0.0, EAVE - 0.55), &holes, Mat::Limestone);
         f.boxed(&mut g, Mat::Oak, kit::jitter(&mut rng, 0.04), (-0.05, len + 0.05), (EAVE - 0.55, EAVE), (-WALL, 0.14), kit::BEVEL);
     }
+    kit::dress(&mut g, &mut rng, &back, &back_holes, false);
+    kit::dress(&mut g, &mut rng, &rear, &rear_holes, false);
     kit::casement(&mut g, &gable, gwin.u.0, gwin.z.0, gwin.u.1 - gwin.u.0, gwin.z.1 - gwin.z.0);
     let roof = Gable {
         centre: vec2((X0 + X1) * 0.5, (Y0 + Y1) * 0.5),

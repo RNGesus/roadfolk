@@ -31,13 +31,18 @@ pub fn model() -> Model {
     let (bay_u, bay_z, bay_w, bay_h) = (1.9, 0.6, 6.4, 4.8);
     let bay = kit::arched_hole(bay_u, bay_z, bay_w, bay_h);
     let window = Hole { u: (3.4, 5.6), z: (4.2, 6.1) };
-    for (f, len, holes) in [(&front, wide, vec![bay]), (&side, deep, vec![window]), (&back, wide, vec![]), (&rear, deep, vec![])] {
+    // The back two walls, which the map never shows: the walk goes round.
+    let back_holes = kit::back_wall(wide, (4.2, 6.1), None);
+    let rear_holes = kit::back_wall(deep, (4.2, 6.1), Some(0.3));
+    for (f, len, holes) in [(&front, wide, vec![bay]), (&side, deep, vec![window]), (&back, wide, back_holes.clone()), (&rear, deep, rear_holes.clone())] {
         kit::masonry(&mut g, &mut rng, f, len, (0.0, STONE), &holes, Mat::Limestone);
         kit::quoins(&mut g, &mut rng, f, len, (0.0, STONE), &holes, Mat::Limestone);
         kit::plaster(&mut g, &mut rng, f, len, (STONE, EAVE - 0.5), &holes);
         kit::half_timber(&mut g, &mut rng, f, len, (STONE, EAVE - 0.5), &holes);
         f.boxed(&mut g, Mat::Oak, kit::jitter(&mut rng, 0.04), (-0.05, len + 0.05), (EAVE - 0.55, EAVE), (-WALL, 0.14), kit::BEVEL);
     }
+    kit::dress(&mut g, &mut rng, &back, &back_holes, true);
+    kit::dress(&mut g, &mut rng, &rear, &rear_holes, true);
     kit::window(&mut g, &mut rng, &side, window.u.0, window.z.0, window.u.1 - window.u.0, window.z.1 - window.z.0);
     kit::arched_opening(&mut g, &mut rng, &front, bay_u, bay_z, bay_w, bay_h, 3.4, Mat::Limestone);
     kit::steps(&mut g, &mut rng, &front, bay_u - 0.6, bay_u + bay_w + 0.6, 2, bay_z * 0.5, 0.75);
@@ -71,8 +76,10 @@ pub fn model() -> Model {
     let smoke = kit::chimney(&mut g, &mut rng, vec2(X0 + 2.4, Y0 + 2.4), ridge - 2.8, ridge + 1.6, 2.2, Mat::Limestone);
 
     // The sign: a red shield on a bracket off the gable corner.
-    let (face, n) = kit::sign(&mut g, &mut rng, vec3(X1 + 0.1, Y0 + 0.5, 6.4), Vec3::X, 2.0, 1.8);
-    shield(&mut g, face + n * 0.05, n, 0.6);
+    let sign = kit::sign(&mut g, &mut rng, vec3(X1 + 0.1, Y0 + 0.5, 6.4), Vec3::X, 2.0, 1.8);
+    for (face, n) in [sign, kit::sign_back(sign)] {
+        shield(&mut g, face + n * 0.05, n, 0.6);
+    }
 
     // A suit of armour on its stand, a rack of spears, a crate of coal.
     armour_stand(&mut g, &mut rng, vec3(X1 + 2.0, Y0 + 1.0, 0.0));

@@ -174,7 +174,7 @@ fn thin(mat: Mat) -> bool {
 
 /// The colour of `paint` in light band `band`, with a little warmth in the light and coolness in
 /// the shade, rounded to the 6-bit steps of the period's display palettes.
-fn shade(paint: Paint, band: usize) -> [u8; 3] {
+pub(crate) fn shade(paint: Paint, band: usize) -> [u8; 3] {
     let (mat, tone) = paint;
     let k = BANDS[band].1 * tone_factor(mat, tone);
     let tint = match band {
@@ -430,7 +430,19 @@ fn worker(pose: Pose, frame: usize) -> Scene {
 /// a larger pale rump patch, thicker legs, and when grazing the head turned out to one side, so
 /// a deer seen from behind still shows it. `facing` (the quarter turn it will be drawn at)
 /// picks the side the camera sees ([`towards_camera`]).
-fn deer(frame: usize, stag: bool, facing: u32) -> Scene {
+pub(crate) fn deer(frame: usize, stag: bool, facing: u32) -> Scene {
+    deer_with_head(frame, stag, 1.5 * towards_camera(facing))
+}
+
+/// The deer for the first-person walk, seen from every side: grazing, its head goes straight
+/// down in front instead of turning towards one camera.
+pub(crate) fn deer_all_round(frame: usize, stag: bool) -> Scene {
+    deer_with_head(frame, stag, 0.0)
+}
+
+/// A deer whose grazing head is turned `aside` along its y: a sprite turns it out from behind
+/// the rump towards the camera.
+fn deer_with_head(frame: usize, stag: bool, aside: f32) -> Scene {
     let mut s = Scene::new(8, 8, 10, 0);
     let graze = frame == GRAZE;
     let st = if graze { 0.0 } else { [1.0, 0.0, -1.0, 0.0][frame % 4] * 0.9 };
@@ -443,7 +455,7 @@ fn deer(frame: usize, stag: bool, facing: u32) -> Scene {
     s.ellipsoid(Mat::Coat, [4.0, y, 4.1], [2.45, 1.05, 1.05]);
     s.ellipsoid(Mat::Coat, [3.9, y, 3.6], [2.0, 0.9, 0.6]).tone(3);
     s.ellipsoid(Mat::Plaster, [1.65, y, 4.35], [0.55, 0.85, 0.85]).tone(2);
-    let head = if graze { [6.9, y + 1.5 * towards_camera(facing), 1.6] } else { [6.6, y, 7.0] };
+    let head = if graze { [6.9, y + aside, 1.6] } else { [6.6, y, 7.0] };
     s.rod(Mat::Coat, [5.6, y, 4.6], [head[0] - 0.3, head[1], head[2] - 0.1], 0.55);
     s.ellipsoid(Mat::Coat, head, [0.95, 0.6, 0.62]);
     s.ellipsoid(Mat::Dark, [head[0] + 0.85, head[1], head[2] - 0.15], [0.26, 0.28, 0.26]).tone(0);

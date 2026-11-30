@@ -1,8 +1,9 @@
-//! The headquarters: a stone tower house on the Z-plan of the old border castles. A square keep
-//! with two round towers on diagonally opposite corners, so from the game's corner-on view one
-//! tower stands at each side and the keep between them, as in the painting it replaces. The
-//! painting stands its towers beside a gate that faces the viewer, which no real plan allows;
-//! here the gate is in the keep's front wall, between the towers' feet.
+//! The tower-house headquarters (`hq=tower`; the spired castle is the default): a stone tower
+//! house on the Z-plan of the old border castles. A square keep with two round towers on
+//! diagonally opposite corners, so from the game's corner-on view one tower stands at each side
+//! and the keep between them, as in the painting it replaces. The painting stands its towers
+//! beside a gate that faces the viewer, which no real plan allows; here the gate is in the
+//! keep's front wall, between the towers' feet.
 //!
 //! The keep is crowned by battlements on corbels. Set back behind them on the wall walk stands a
 //! half-timbered hall under a red gable roof. The towers are corbelled out under red conical roofs,
@@ -49,7 +50,10 @@ pub fn model() -> Model {
     let shield_at = (gate_u + gate_w * 0.5, STONE - 0.95);
     let badge = Hole { u: (shield_at.0 - 0.8, shield_at.0 + 0.8), z: (shield_at.1 - 0.9, STONE) };
     let side_holes = vec![slit, low, high[0], high[1]];
-    for (f, len, holes, extra) in [(&front, wide, vec![gate_hole], vec![badge]), (&side, deep, side_holes, vec![]), (&back, wide, vec![], vec![]), (&rear, deep, vec![], vec![])] {
+    // The back two walls, which the map never shows: high windows, and a postern at the rear.
+    let back_holes = kit::back_wall(wide, high[0].z, None);
+    let rear_holes = kit::back_wall(deep, high[0].z, Some(0.0));
+    for (f, len, holes, extra) in [(&front, wide, vec![gate_hole], vec![badge]), (&side, deep, side_holes, vec![]), (&back, wide, back_holes.clone(), vec![]), (&rear, deep, rear_holes.clone(), vec![])] {
         kit::masonry(&mut g, &mut rng, f, len, (0.0, STONE), &holes, Mat::Limestone);
         kit::quoins(&mut g, &mut rng, f, len, (0.0, STONE), &holes, Mat::Limestone);
         // Corbels keep clear of the openings with their frames and sills, and of the shield.
@@ -57,6 +61,8 @@ pub fn model() -> Model {
         kit::battlements(&mut g, &mut rng, f, len, STONE, 0.45, 0.9, &keep, Mat::Limestone);
     }
     gate(&mut g, &mut rng, &front, gate_u, gate_z, gate_w, gate_h);
+    kit::dress(&mut g, &mut rng, &back, &back_holes, false);
+    kit::dress(&mut g, &mut rng, &rear, &rear_holes, false);
     kit::steps(&mut g, &mut rng, &front, gate_u - 0.7, gate_u + gate_w + 0.7, 2, gate_z * 0.5, 0.85);
     side.boxed(&mut g, Mat::Void, 1.0, slit.u, slit.z, (-0.45, -0.35), 0.0);
     side.boxed(&mut g, Mat::Limestone, 1.0, (slit.u.0 - 0.3, slit.u.1 + 0.3), (slit.z.1, slit.z.1 + 0.4), (-0.2, 0.18), kit::BEVEL);
@@ -80,12 +86,14 @@ pub fn model() -> Model {
     let hz = (STONE, HALL_EAVE - 0.5);
     let fw = [Hole { u: (2.9, 4.5), z: (9.1, 10.6) }, Hole { u: (5.8, 7.4), z: (9.1, 10.6) }];
     let sw = [Hole { u: (1.2, 2.8), z: (9.1, 10.6) }, Hole { u: (4.2, 5.8), z: (9.1, 10.6) }];
-    for (f, len, holes) in [(&hfront, hw, fw.to_vec()), (&hside, hd, sw.to_vec()), (&hback, hw, vec![]), (&hrear, hd, vec![])] {
+    let hbw = kit::back_wall(hw, fw[0].z, None);
+    let hrw = kit::back_wall(hd, fw[0].z, None);
+    for (f, len, holes) in [(&hfront, hw, fw.to_vec()), (&hside, hd, sw.to_vec()), (&hback, hw, hbw.clone()), (&hrear, hd, hrw.clone())] {
         kit::plaster(&mut g, &mut rng, f, len, hz, &holes);
         kit::half_timber(&mut g, &mut rng, f, len, hz, &holes);
         f.boxed(&mut g, Mat::Oak, kit::jitter(&mut rng, 0.04), (-0.05, len + 0.05), (HALL_EAVE - 0.55, HALL_EAVE), (-WALL, 0.14), kit::BEVEL);
     }
-    for (f, holes) in [(&hfront, &fw), (&hside, &sw)] {
+    for (f, holes) in [(&hfront, &fw[..]), (&hside, &sw[..]), (&hback, &hbw[..]), (&hrear, &hrw[..])] {
         for w in holes.iter() {
             kit::casement(&mut g, f, w.u.0, w.z.0, w.u.1 - w.u.0, w.z.1 - w.z.0);
         }
@@ -105,11 +113,14 @@ pub fn model() -> Model {
     let smoke = kit::chimney(&mut g, &mut rng, vec2(hx0 + 1.6, hy0 + 1.4), ridge - 2.4, ridge + 1.4, 1.9, Mat::Limestone);
 
     // The two towers on opposite corners. Their windows look out where the keep leaves them
-    // free (the tower on the right is the left one mirrored across the view).
+    // free, front and back (the tower on the right is the left one mirrored across the view).
     let left = [
         (Slot { a: 0.4, w: 0.5, z: (2.2, 4.4) }, false),
         (Slot { a: -0.05, w: 1.2, z: (8.4, 10.0) }, true),
         (Slot { a: 0.95, w: 0.5, z: (11.1, 12.9) }, false),
+        // Slits out of the back, which the walk sees.
+        (Slot { a: -1.3, w: 0.5, z: (5.4, 7.4) }, false),
+        (Slot { a: -1.95, w: 0.5, z: (10.6, 12.4) }, false),
     ];
     for (c, flip) in [(vec3(X1, Y0, 0.0), false), (vec3(X0, Y1, 0.0), true)] {
         let slots: Vec<(Slot, bool)> = left.iter().map(|&(s, arched)| (if flip { Slot { a: FRAC_PI_2 - s.a, ..s } } else { s }, arched)).collect();

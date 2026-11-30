@@ -1,6 +1,6 @@
-//! The headquarters as a spired castle (`hq=castle`): the bright fairy-tale stronghold of the
-//! early settlement games, built in this game's own way. The walls are pale dressed stone, and
-//! slender round turrets carry tall red cones.
+//! The headquarters as a spired castle (the default; `hq=tower` draws the tower house instead):
+//! the bright fairy-tale stronghold of the early settlement games, built in this game's own way.
+//! The walls are pale dressed stone, and slender round turrets carry tall red cones.
 //!
 //! It is meant to look as if it grew over centuries rather than being drawn on a grid. A tall
 //! hall under a steep red gable stands in the middle. Blocks of different heights crowd round
@@ -18,7 +18,7 @@ use super::headquarters::{gate, shield};
 use super::kit::{self, Frame, Gable, Hole, Slot, WALL};
 use super::{Geo, Mat, Model, Rng};
 use macroquad::prelude::*;
-use std::f32::consts::FRAC_PI_4;
+use std::f32::consts::{FRAC_PI_4, PI};
 use vox::shape::Emit;
 
 const STONE: Mat = Mat::Ashlar;
@@ -48,9 +48,9 @@ pub fn model() -> Model {
 
     // The blocks round the hall, each its own height: a low wing to the left, a middling one to
     // the right, and a tall square tower at the back. Holes run front, side, back, rear.
-    block(&mut g, &mut rng, vec2(-2.4, -9.2), vec2(4.0, -3.6), 7.6, [vec![slit(2.4, 3.4)], vec![], vec![], vec![]], false);
-    block(&mut g, &mut rng, vec2(-8.4, 2.6), vec2(-2.2, 6.6), 9.6, [vec![slit(1.6, 4.6)], vec![slit(2.0, 3.6), slit(5.0, 6.2)], vec![], vec![]], false);
-    block(&mut g, &mut rng, vec2(-9.0, -9.0), vec2(-4.6, -4.6), 17.0, [vec![slit(1.9, 9.0), slit(1.9, 13.4)], vec![slit(1.9, 5.0), slit(1.9, 11.0)], vec![], vec![]], true);
+    block(&mut g, &mut rng, vec2(-2.4, -9.2), vec2(4.0, -3.6), 7.6, [vec![slit(2.4, 3.4)], vec![], vec![], vec![slit(2.6, 3.4)]], false);
+    block(&mut g, &mut rng, vec2(-8.4, 2.6), vec2(-2.2, 6.6), 9.6, [vec![slit(1.6, 4.6)], vec![slit(2.0, 3.6), slit(5.0, 6.2)], vec![slit(1.7, 4.2)], vec![]], false);
+    block(&mut g, &mut rng, vec2(-9.0, -9.0), vec2(-4.6, -4.6), 17.0, [vec![slit(1.9, 9.0), slit(1.9, 13.4)], vec![slit(1.9, 5.0), slit(1.9, 11.0)], vec![slit(1.9, 7.0), slit(1.9, 12.4)], vec![slit(1.9, 4.0), slit(1.9, 10.0)]], true);
     let smoke = kit::chimney(&mut g, &mut rng, vec2(-6.8, 3.8), 9.4, 12.4, 1.3, STONE);
 
     // The hall: tall plain walls, arched windows in the gable end to the right, a steep red
@@ -85,6 +85,10 @@ pub fn model() -> Model {
         let mut k = 0;
         while z + 1.6 < t.z.1 - 1.0 {
             slots.push(Slot { a: face + [-0.5, 0.45, -0.1][(i + k) % 3], w: 0.45, z: (z, z + 1.6) });
+            // And round the back, which the walk sees, between the front ones.
+            if z + 3.4 < t.z.1 - 1.0 {
+                slots.push(Slot { a: face + PI + [0.4, -0.55, 0.1][(i + k) % 3], w: 0.45, z: (z + 1.8, z + 3.4) });
+            }
             z += 3.6 + (i % 2) as f32 * 0.8;
             k += 1;
         }
@@ -148,13 +152,26 @@ fn hall(g: &mut Geo, rng: &mut Rng) {
         kit::arched_hole(4.2, 8.4, ww, wh),
     ];
     let front_w = [kit::arched_hole(0.3, 5.6, 0.7, 1.4), kit::arched_hole(2.6, 9.2, 0.9, 1.3)];
-    for (f, len, holes) in [(&front, wide, front_w.to_vec()), (&side, deep, side_w.to_vec()), (&back, wide, vec![]), (&rear, deep, vec![])] {
+    // Round the back, which the map never shows, the same tall windows on both floors.
+    let tall = |len: f32| -> Vec<Hole> {
+        kit::back_wall(len, (4.6, 4.6 + wh), None)
+            .iter()
+            .flat_map(|h| {
+                let u = (h.u.0 + h.u.1 - ww) * 0.5;
+                [kit::arched_hole(u, 4.6, ww, wh), kit::arched_hole(u, 8.4, ww, wh)]
+            })
+            .collect()
+    };
+    let (back_w, rear_w) = (tall(wide), tall(deep));
+    for (f, len, holes) in [(&front, wide, front_w.to_vec()), (&side, deep, side_w.to_vec()), (&back, wide, back_w.clone()), (&rear, deep, rear_w.clone())] {
         kit::masonry(g, rng, f, len, (0.0, HALL_EAVE - 0.5), &holes, STONE);
         kit::quoins(g, rng, f, len, (0.0, HALL_EAVE - 0.5), &holes, STONE);
         f.boxed(g, STONE, 1.04, (-0.15, len + 0.15), (HALL_EAVE - 0.55, HALL_EAVE), (-WALL, 0.3), kit::BEVEL);
     }
-    for h in &side_w {
-        arched_window(g, rng, &side, h.u.0 + 0.55, h.z.0, ww, wh);
+    for (f, holes) in [(&side, &side_w[..]), (&back, &back_w[..]), (&rear, &rear_w[..])] {
+        for h in holes {
+            arched_window(g, rng, f, h.u.0 + 0.55, h.z.0, ww, wh);
+        }
     }
     arched_window(g, rng, &front, 0.3, 5.6, 0.7, 1.4);
     arched_window(g, rng, &front, 2.6, 9.2, 0.9, 1.3);
@@ -188,13 +205,15 @@ fn gatehouse(g: &mut Geo, rng: &mut Rng) {
     let (gate_u, gate_z, gate_w, gate_h) = (0.75, 0.7, 2.7, 4.6);
     let gh = kit::arched_hole(gate_u, gate_z, gate_w, gate_h);
     let gwin = Hole { u: (1.4, 2.1), z: (4.4, 5.8) };
-    for (f, len, holes) in [(&gf, gw, vec![gh]), (&gs, gd, vec![gwin]), (&gr, gd, vec![])] {
+    for (f, len, holes) in [(&gf, gw, vec![gh]), (&gs, gd, vec![gwin]), (&gr, gd, vec![gwin])] {
         kit::masonry(g, rng, f, len, (0.0, GATE_EAVE - 0.5), &holes, STONE);
         kit::quoins(g, rng, f, len, (0.0, GATE_EAVE - 0.5), &holes, STONE);
         f.boxed(g, STONE, 1.04, (-0.15, len + 0.15), (GATE_EAVE - 0.55, GATE_EAVE), (-WALL, 0.3), kit::BEVEL);
     }
-    gs.boxed(g, Mat::Void, 1.0, gwin.u, gwin.z, (-0.45, -0.35), 0.0);
-    gs.boxed(g, STONE, 1.0, (gwin.u.0 - 0.3, gwin.u.1 + 0.3), (gwin.z.1, gwin.z.1 + 0.4), (-0.2, 0.18), kit::BEVEL);
+    for f in [&gs, &gr] {
+        f.boxed(g, Mat::Void, 1.0, gwin.u, gwin.z, (-0.45, -0.35), 0.0);
+        f.boxed(g, STONE, 1.0, (gwin.u.0 - 0.3, gwin.u.1 + 0.3), (gwin.z.1, gwin.z.1 + 0.4), (-0.2, 0.18), kit::BEVEL);
+    }
     gate(g, rng, &gf, gate_u, gate_z, gate_w, gate_h);
     kit::steps(g, rng, &gf, gate_u - 0.5, gate_u + gate_w + 0.5, 2, gate_z * 0.5, 0.8);
     shield(g, gf.at(gate_u + gate_w * 0.5, gate_z + gate_h + 1.0, 0.2), Vec3::X);

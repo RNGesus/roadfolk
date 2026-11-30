@@ -27,12 +27,17 @@ pub fn model() -> Model {
     let back = Frame::new(vec3(X0, Y1, 0.0), -Vec3::Y, -Vec3::X);
     let rear = Frame::new(vec3(X0, Y0, 0.0), Vec3::X, -Vec3::Y);
     let footing = 1.2;
-    for (f, len) in [(&side, deep), (&back, wide), (&rear, deep)] {
-        kit::masonry(&mut g, &mut rng, f, len, (0.0, footing), &[], Mat::Limestone);
-        kit::plaster(&mut g, &mut rng, f, len, (footing, EAVE - 0.5), &[]);
-        kit::half_timber(&mut g, &mut rng, f, len, (footing, EAVE - 0.5), &[]);
+    // The back two walls, which the map never shows: the walk goes round.
+    let back_holes = kit::back_wall(wide, (3.0, 4.8), None);
+    let rear_holes = kit::back_wall(deep, (3.0, 4.8), Some(0.0));
+    for (f, len, holes) in [(&side, deep, vec![]), (&back, wide, back_holes.clone()), (&rear, deep, rear_holes.clone())] {
+        kit::masonry(&mut g, &mut rng, f, len, (0.0, footing), &holes, Mat::Limestone);
+        kit::plaster(&mut g, &mut rng, f, len, (footing, EAVE - 0.5), &holes);
+        kit::half_timber(&mut g, &mut rng, f, len, (footing, EAVE - 0.5), &holes);
         f.boxed(&mut g, Mat::Oak, kit::jitter(&mut rng, 0.04), (-0.05, len + 0.05), (EAVE - 0.55, EAVE), (-WALL, 0.14), kit::BEVEL);
     }
+    kit::dress(&mut g, &mut rng, &back, &back_holes, true);
+    kit::dress(&mut g, &mut rng, &rear, &rear_holes, true);
 
     // The open gable: two stout posts on stone pads, braced into the tie beam under the gable.
     let w = 1.0;

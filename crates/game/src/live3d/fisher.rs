@@ -34,12 +34,17 @@ pub fn model() -> Model {
     let window = Hole { u: (1.0, 2.9), z: (3.0, 4.8) };
     let side_window = Hole { u: (3.6, 5.2), z: (3.2, 4.7) };
     let footing = 1.6;
-    for (f, len, holes) in [(&front, wide, vec![window, door]), (&side, deep, vec![side_window]), (&back, wide, vec![]), (&rear, deep, vec![])] {
+    // The back two walls, which the map never shows: the walk goes round.
+    let back_holes = kit::back_wall(wide, (3.0, 4.8), None);
+    let rear_holes = kit::back_wall(deep, (3.0, 4.8), Some(0.3));
+    for (f, len, holes) in [(&front, wide, vec![window, door]), (&side, deep, vec![side_window]), (&back, wide, back_holes.clone()), (&rear, deep, rear_holes.clone())] {
         kit::masonry(&mut g, &mut rng, f, len, (0.0, footing), &holes, Mat::Limestone);
         kit::plaster(&mut g, &mut rng, f, len, (footing, EAVE - 0.5), &holes);
         kit::half_timber(&mut g, &mut rng, f, len, (footing, EAVE - 0.5), &holes);
         f.boxed(&mut g, Mat::Oak, kit::jitter(&mut rng, 0.04), (-0.05, len + 0.05), (EAVE - 0.55, EAVE), (-WALL, 0.14), kit::BEVEL);
     }
+    kit::dress(&mut g, &mut rng, &back, &back_holes, false);
+    kit::dress(&mut g, &mut rng, &rear, &rear_holes, false);
     kit::casement(&mut g, &front, window.u.0, window.z.0, window.u.1 - window.u.0, window.z.1 - window.z.0);
     kit::casement(&mut g, &side, side_window.u.0, side_window.z.0, side_window.u.1 - side_window.u.0, side_window.z.1 - side_window.z.0);
     kit::door(&mut g, &mut rng, &front, door_u, door_z, DOOR_W, DOOR_H);

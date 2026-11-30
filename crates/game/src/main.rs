@@ -17,6 +17,7 @@ mod shaders;
 mod store;
 mod voxart;
 mod web;
+mod walk;
 
 use std::num::NonZeroU32;
 use std::time::{Duration, Instant};
@@ -62,6 +63,7 @@ enum Action {
     /// Switch the settlers and animals between pixel art and the style's own.
     Settlers,
     Demo,
+    Walk,
     /// Open the game menu (save, load, options...).
     Menu,
     Pause,
@@ -118,6 +120,9 @@ enum Sprite {
 
 struct Game {
     world: World,
+    walk: Option<walk::Walk>,
+    /// The meshes the last walk left, for a quick way back in.
+    walk_scene: Option<walk::Scene>,
     view: View,
     tool: Tool,
     road_start: Option<NodeId>,
@@ -177,8 +182,16 @@ struct Args {
     resume: bool,
     /// `--menu PAGE`: open this menu page (main, new, load, save, options), e.g. for screenshots.
     menu: Option<String>,
+    walk: bool,
+    walk_test: bool,
+    /// `--walk-lineup DIR`: each live building as the walk draws it, from four sides, one PNG
+    /// per kind (`--kinds` picks some), then exit.
+    walk_lineup: Option<String>,
     warmup: u64,
     screenshot: Option<String>,
+    /// `--screenshot-frame N`: take the screenshot on frame N (10 by default); later frames
+    /// show smoke and other effects that take a few seconds to build up.
+    screenshot_frame: u32,
     ui_scale: Option<f32>,
     zoom: Option<f32>,
     palette: bool,
@@ -195,10 +208,10 @@ struct Args {
     max_fps: Option<NonZeroU32>,
     /// Take screenshots in a visible window instead of on a virtual display.
     visible: bool,
-    /// Start in this art style (`--art smooth`; voxel if not given; `--voxels` is `--art voxel`).
+    /// Start in this art style (`--art smooth`; illustrated for new preferences; `--voxels` is `--art voxel`).
     art: Option<voxart::Style>,
     /// Draw the settlers and animals as pixel art (`--settlers pixel`; `--settlers style` keeps
-    /// the art style's own, the default).
+    /// the art style's own).
     pixel_settlers: bool,
     /// Write every model of the `--art` style (voxel by default) to a PNG sheet and exit (no window).
     voxel_sheet: Option<String>,
@@ -223,8 +236,12 @@ fn parse_args() -> Args {
         demo: false,
         resume: false,
         menu: None,
+        walk: false,
+        walk_test: false,
+        walk_lineup: None,
         warmup: 0,
         screenshot: None,
+        screenshot_frame: 10,
         ui_scale: None,
         zoom: None,
         palette: false,
@@ -237,7 +254,7 @@ fn parse_args() -> Args {
         max_fps: None,
         visible: false,
         art: None,
-        pixel_settlers: false,
+        pixel_settlers: true,
         voxel_sheet: None,
         style_sheet: None,
         theme: None,
@@ -250,16 +267,28 @@ fn parse_args() -> Args {
     while let Some(a) = it.next() {
         match a.as_str() {
             "--seed" => args.seed = it.next().filter(|v| !v.trim().is_empty()),
+            "--walk" => args.walk = true,
+            // Native only, as the lineup it draws is written to files.
+            #[cfg(not(target_arch = "wasm32"))]
+            "--walk-lineup" => { args.walk_lineup = it.next(); args.walk = true; },
+            // A native check: in the browser it would stop the game after ten frames.
+            #[cfg(not(target_arch = "wasm32"))]
+            "--walk-test" => { args.walk_test = true; args.walk = true; },
             "--demo" => args.demo = true,
             "--continue" => args.resume = true,
             "--menu" => args.menu = it.next(),
             "--warmup" => args.warmup = it.next().and_then(|v| v.parse().ok()).unwrap_or(0),
             "--screenshot" => args.screenshot = it.next(),
+            "--screenshot-frame" => args.screenshot_frame = it.next().and_then(|v| v.parse().ok()).unwrap_or(10).max(1),
             "--ui-scale" => args.ui_scale = it.next().and_then(|v| v.parse().ok()),
             "--zoom" => args.zoom = it.next().and_then(|v| v.parse().ok()),
             "--palette" => args.palette = true,
             "--lineup" => args.lineup = true,
-            "--hq" => live3d::HQ_CASTLE.store(it.next().as_deref() == Some("castle"), std::sync::atomic::Ordering::Relaxed),
+            "--hq" => match it.next_if(|v| !v.starts_with("--")).as_deref() {
+                Some("castle") => live3d::HQ_CASTLE.store(true, std::sync::atomic::Ordering::Relaxed),
+                Some("tower") => live3d::HQ_CASTLE.store(false, std::sync::atomic::Ordering::Relaxed),
+                _ => eprintln!("--hq wants castle or tower"),
+            },
             "--nature" => args.nature = true,
             "--debug-parts" => live3d::DEBUG_PARTS.store(true, std::sync::atomic::Ordering::Relaxed),
             "--stock" => args.stock = true,
@@ -316,6 +345,7 @@ fn parse_args() -> Args {
             _ => eprintln!("unknown argument {a}"),
         }
     }
+    if args.walk_test && args.seed.is_none() { args.seed = Some("7".into()); }
     if args.lineup {
         let _ = live3d::ONLY_KINDS.set(args.kinds.clone());
         let _ = live3d::NATURE_LINEUP.set(args.nature);
@@ -393,7 +423,7 @@ fn main() {
         voxart::write_style_sheet(path);
         return;
     }
-    if args.screenshot.is_some() && !args.visible {
+    if (args.screenshot.is_some() || args.walk_test || args.walk_lineup.is_some()) && !args.visible {
         if let Some(code) = rerun_offscreen(args.size) {
             std::process::exit(code);
         }
@@ -419,11 +449,11 @@ fn detect_scale(cli: Option<f32>, saved: Option<f32>) -> f32 {
 
 async fn play(args: Args) {
     // Screenshots are reproducible: they ignore the player's options and never save.
-    let screenshot = args.screenshot.is_some();
+    let screenshot = args.screenshot.is_some() || args.walk_test || args.walk_lineup.is_some();
     let options = if screenshot { saves::Options::default() } else { saves::Options::load() };
     let start = if args.resume {
         menu::Start::Continue
-    } else if args.demo || args.seed.is_some() || (screenshot && args.menu.is_none()) || args.warmup > 0 {
+    } else if args.walk || args.demo || args.seed.is_some() || (screenshot && args.menu.is_none()) || args.warmup > 0 {
         menu::Start::New { seed_text: args.seed.clone().unwrap_or_default(), demo: args.demo }
     } else {
         menu::Start::Menu
@@ -439,7 +469,9 @@ async fn play(args: Args) {
     }
     game.art.set_theme(args.theme.unwrap_or(options.theme));
     game.art.set_style(args.art.unwrap_or(options.art));
-    game.art.set_pixel_folk(args.pixel_settlers);
+    // The lineups show no settlers: don't spend their first seconds drawing them.
+    game.art.set_pixel_folk(args.pixel_settlers && !args.lineup);
+    if args.walk { game.run(Action::Walk); }
     // The nature lineup bakes a few models a frame, as the game does, so the page answers while
     // it fills in.
     if screenshot || (args.lineup && !args.nature) {
@@ -452,6 +484,7 @@ async fn play(args: Args) {
     let game = &mut app.game;
     game.palette_open = args.palette;
     game.stock_open = args.stock;
+    if args.walk_test { game.paused = true; }
     // Native only: the browser paces frames itself, and `Instant` panics on the web.
     let frame_budget = args.max_fps.filter(|_| !cfg!(target_arch = "wasm32")).map(|fps| Duration::from_secs_f64(1.0 / f64::from(fps.get())));
     let mut frame = 0;
@@ -473,8 +506,15 @@ async fn play(args: Args) {
             break;
         }
         frame += 1;
+        if args.walk_test && frame == 3 { walk::smoke(&mut app.game, args.screenshot.as_deref()); }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(dir) = args.walk_lineup.as_deref().filter(|_| frame == 3) {
+            walk::lineup(&app.game, &args.kinds, dir);
+            break;
+        }
+        if args.walk_test && frame == 10 && args.screenshot.is_none() { break; }
         if let Some(path) = &args.screenshot {
-            if frame == 10 {
+            if frame == args.screenshot_frame {
                 get_screen_data().export_png(path);
                 break;
             }
@@ -492,6 +532,8 @@ impl Game {
         let mut game = Game {
             view: View { cam: Vec2::ZERO, zoom: 1.6, scale, ui: scale },
             world,
+            walk: None,
+            walk_scene: None,
             tool: Tool::Inspect,
             road_start: None,
             speed: 1,
@@ -525,6 +567,7 @@ impl Game {
     fn fresh_start(&mut self) {
         let map = &self.world.map;
         self.node_pos = (0..map.len() as NodeId).map(|n| node_world(map, n)).collect();
+        self.walk = None;
         self.view.cam = self.hq_pos();
         self.view.zoom = 1.6;
         self.tool = Tool::Inspect;
@@ -591,6 +634,7 @@ impl Game {
             self.view.zoom = 1.45;
         }
         if mode == Mode::Frozen {
+            if self.walk.is_some() { return; }
             let view = &self.view;
             self.gfx.update(&self.node_pos, |p| view.to_screen(p));
             return;
@@ -632,20 +676,7 @@ impl Game {
             *angle += *speed * dt;
         }
 
-        // Smoke, sparks and the rest follow work like the sails, in real time (x16 would turn
-        // smoke into a jet), standing still while paused.
-        let emitters: Vec<Vec<(vox::shape::Emit, Vec2)>> = self.world.buildings.iter().map(|b| self.art.get(b.kind).emitters().collect()).collect();
         let world = &self.world;
-        self.fx.update(world.buildings.len(), real_dt, |b| {
-            let bl = &world.buildings[b];
-            if !matches!(bl.state, BuildState::Active) || emitters[b].is_empty() {
-                return None;
-            }
-            // The headquarters' hearth is always lit; trades smoke while they work.
-            let target = if bl.kind == BuildingKind::Headquarters || bl.work_timer > 0 { 1.0 } else { 0.0 };
-            Some(fx::Source { target, emitters: &emitters[b] })
-        });
-
         // Pigs and donkeys follow breeding: a pair, the young one, the grown ones waiting.
         let (art, node_pos) = (&self.art, &self.node_pos);
         self.herds.update(world.buildings.len(), real_dt, |b| {
@@ -656,17 +687,42 @@ impl Game {
                 _ => return None,
             };
             // Only styles whose buildings have pens keep animals (not the paintings).
-            if !matches!(bl.state, BuildState::Active) || art.get(bl.kind).pens().is_empty() {
+            if !matches!(bl.state, BuildState::Active) {
                 return None;
             }
-            let sprite = art.get(bl.kind);
-            let flag = node_pos[world.flags[bl.flag as usize].node as usize] - node_pos[bl.node as usize];
+            let (pens,flag) = if self.walk.is_some() {
+                walk::herd_ground(donkey)
+            } else {
+                let sprite = art.get(bl.kind);
+                if sprite.pens().is_empty() { return None; }
+                let offset = node_pos[world.flags[bl.flag as usize].node as usize] - node_pos[bl.node as usize];
+                (sprite.pens(), sprite.ground_coords(offset)?)
+            };
             let progress = (bl.work_timer > 0).then(|| match bl.spec().job {
                 Job::Produce { ticks, .. } => 1.0 - bl.work_timer as f32 / ticks.max(1) as f32,
                 _ => 0.5,
             });
-            Some(herds::Source { donkey, pens: sprite.pens(), flag: sprite.ground_coords(flag)?, staffed: bl.staffed, progress, waiting: bl.output.len() })
+            Some(herds::Source { donkey, pens, flag, staffed: bl.staffed, progress, waiting: bl.output.len() })
         });
+
+        // Smoke, sparks and the rest follow work like the sails, in real time (x16 would turn
+        // smoke into a jet), standing still while paused. First person draws the live models, so
+        // their emitters (where they are is the walk's business; only the kinds and order matter).
+        let emitters: Vec<Vec<(vox::shape::Emit, Vec2)>> = match &mut self.walk {
+            Some(walk) => self.world.buildings.iter().map(|b| walk.emitters(b.kind).iter().map(|&(k, _)| (k, Vec2::ZERO)).collect()).collect(),
+            None => self.world.buildings.iter().map(|b| self.art.get(b.kind).emitters().collect()).collect(),
+        };
+        let world = &self.world;
+        self.fx.update(world.buildings.len(), real_dt, |b| {
+            let bl = &world.buildings[b];
+            if !matches!(bl.state, BuildState::Active) || emitters[b].is_empty() {
+                return None;
+            }
+            // The headquarters' hearth is always lit; trades smoke while they work.
+            let target = if bl.kind == BuildingKind::Headquarters || bl.work_timer > 0 { 1.0 } else { 0.0 };
+            Some(fx::Source { target, emitters: &emitters[b] })
+        });
+        if self.walk.is_some() { return; }
 
         let view = &self.view;
         self.gfx.update(&self.node_pos, |p| view.to_screen(p));
@@ -699,42 +755,48 @@ impl Game {
         let over_ui = self.over_hud(mouse);
 
         // Camera
-        let pan = 650.0 * dt as f32 / self.view.zoom;
-        if is_key_down(KeyCode::A) || is_key_down(KeyCode::Left) {
-            self.view.cam.x -= pan;
-        }
-        if is_key_down(KeyCode::D) || is_key_down(KeyCode::Right) {
-            self.view.cam.x += pan;
-        }
-        if is_key_down(KeyCode::W) || is_key_down(KeyCode::Up) {
-            self.view.cam.y -= pan;
-        }
-        if is_key_down(KeyCode::S) || is_key_down(KeyCode::Down) {
-            self.view.cam.y += pan;
-        }
-        let (_, wheel) = mouse_wheel();
-        if wheel != 0.0 && !over_ui {
-            let before = self.view.to_world(mouse);
-            let f = if wheel > 0.0 { 1.15 } else { 1.0 / 1.15 };
-            self.view.zoom = (self.view.zoom * f).clamp(0.5, 3.5);
-            self.view.cam += before - self.view.to_world(mouse);
-        }
-        if is_mouse_button_pressed(MouseButton::Right) {
-            self.drag = Some((mouse, self.view.cam, false));
-        }
-        if let Some((m0, c0, moved)) = &mut self.drag {
-            if mouse.distance(*m0) > 5.0 * s {
-                *moved = true;
-            }
-            if *moved {
-                self.view.cam = *c0 - (mouse - *m0) / self.view.z();
-            }
-        }
-        if is_mouse_button_released(MouseButton::Right) {
-            if let Some((_, _, false)) = self.drag {
+        if let Some(walk) = &mut self.walk {
+            if walk.input(&self.world, mouse, dt as f32, over_ui) {
                 self.cancel();
             }
-            self.drag = None;
+        } else {
+            let pan = 650.0 * dt as f32 / self.view.zoom;
+            if is_key_down(KeyCode::A) || is_key_down(KeyCode::Left) {
+                self.view.cam.x -= pan;
+            }
+            if is_key_down(KeyCode::D) || is_key_down(KeyCode::Right) {
+                self.view.cam.x += pan;
+            }
+            if is_key_down(KeyCode::W) || is_key_down(KeyCode::Up) {
+                self.view.cam.y -= pan;
+            }
+            if is_key_down(KeyCode::S) || is_key_down(KeyCode::Down) {
+                self.view.cam.y += pan;
+            }
+            let (_, wheel) = mouse_wheel();
+            if wheel != 0.0 && !over_ui {
+                let before = self.view.to_world(mouse);
+                let f = if wheel > 0.0 { 1.15 } else { 1.0 / 1.15 };
+                self.view.zoom = (self.view.zoom * f).clamp(0.5, 3.5);
+                self.view.cam += before - self.view.to_world(mouse);
+            }
+            if is_mouse_button_pressed(MouseButton::Right) {
+                self.drag = Some((mouse, self.view.cam, false));
+            }
+            if let Some((m0, c0, moved)) = &mut self.drag {
+                if mouse.distance(*m0) > 5.0 * s {
+                    *moved = true;
+                }
+                if *moved {
+                    self.view.cam = *c0 - (mouse - *m0) / self.view.z();
+                }
+            }
+            if is_mouse_button_released(MouseButton::Right) {
+                if let Some((_, _, false)) = self.drag {
+                    self.cancel();
+                }
+                self.drag = None;
+            }
         }
 
         // Keys
@@ -742,12 +804,14 @@ impl Game {
             (KeyCode::Key1, Action::Tool(Tool::Flag)),
             (KeyCode::Key2, Action::Tool(Tool::Road)),
             (KeyCode::B, Action::Palette),
+            (KeyCode::F, Action::Walk),
             (KeyCode::I, Action::Stock),
             (KeyCode::V, Action::ArtStyle),
             (KeyCode::T, Action::Theme),
             (KeyCode::P, Action::Settlers),
         ];
         for (k, a) in keys {
+            if self.walk.is_some() && matches!(a, Action::ArtStyle | Action::Theme | Action::Settlers) { continue; }
             if is_key_pressed(k) {
                 self.run(a);
             }
@@ -772,14 +836,26 @@ impl Game {
         }
 
         // Mouse
-        self.hover = if over_ui { None } else { self.pick(mouse) };
-        if is_mouse_button_pressed(MouseButton::Left) {
-            if let Some(a) = self.hud_hit(mouse) {
-                self.run(a);
-            } else if !over_ui {
-                if let Some(n) = self.hover {
-                    self.click(n);
-                }
+        self.hover = self.hover_at(mouse);
+        if is_mouse_button_pressed(MouseButton::Left) { self.left_click(mouse); }
+    }
+
+    fn hover_at(&self, mouse: Vec2) -> Option<NodeId> {
+        if self.over_hud(mouse) {
+            None
+        } else if let Some(walk) = &self.walk {
+            walk.pick(&self.world, mouse)
+        } else {
+            self.pick(mouse)
+        }
+    }
+
+    fn left_click(&mut self, mouse: Vec2) {
+        if let Some(a) = self.hud_hit(mouse) {
+            self.run(a);
+        } else if !self.over_hud(mouse) {
+            if let Some(n) = self.hover {
+                self.click(n);
             }
         }
     }
@@ -809,6 +885,21 @@ impl Game {
                 self.art.set_pixel_folk(on);
                 let ready = if on && self.art.pixel_folk().is_none() { ", drawing them" } else { "" };
                 self.say(format!("{} settlers (P to switch{ready})", if on { "pixel" } else { "the art style's" }));
+            }
+            Action::Walk => {
+                self.drag = None;
+                self.hover = None;
+                // Particles hold offsets from emitters that each view places differently.
+                self.fx.clear();
+                if let Some(walk) = self.walk.take() {
+                    self.view.cam = self.node_pos[walk.node(&self.world.map) as usize];
+                    self.walk_scene = Some(walk.leave());
+                } else {
+                    self.art.prepare_walk_folk();
+                    let scene = self.walk_scene.take();
+                    self.walk = Some(walk::Walk::enter(self, scene));
+                }
+                self.msg = None;
             }
             Action::Demo => {
                 let built = scenario::build_demo_economy(&mut self.world);
@@ -866,6 +957,9 @@ impl Game {
                     }
                 }
             },
+            Tool::Build(kind) if self.walk.as_ref().is_some_and(|w| !w.build_clear_here(&self.world, kind, n)) => {
+                self.say("Step clear of the building footprint first.");
+            }
             Tool::Build(kind) => match self.world.apply(Command::PlaceBuilding(kind, n)) {
                 Ok(()) => {
                     let b = self.world.buildings.last().unwrap();
@@ -884,6 +978,12 @@ impl Game {
 
     /// Draw the world, and the HUD with it when `hud` (not behind a menu).
     fn draw(&mut self, hud: bool) {
+        if let Some(mut walk) = self.walk.take() {
+            walk.draw(self);
+            self.walk = Some(walk);
+            if hud { self.draw_ui(); }
+            return;
+        }
         let z = self.view.z();
         let ds = self.view.scale;
         let t = get_time() as f32;

@@ -5,7 +5,7 @@ use macroquad::prelude::*;
 const FRAME: f32 = 42.0;
 const CENTRE_Z: f32 = 11.0;
 const WORLD_SCALE: f32 = 2.45;
-const HUB: Vec3 = Vec3::new(6.9, 0.0, 17.0);
+pub(crate) const HUB: Vec3 = Vec3::new(6.9, 0.0, 17.0);
 
 struct Geometry(Mesh);
 
@@ -646,7 +646,9 @@ impl Mill {
         self.camera.render_target = Some(rt);
     }
 
-    fn draw_rotor(&self, angle: f32) {
+    /// The sails at `angle` round [`HUB`], in whatever material is in use: the walk draws them
+    /// on its own model of the tower (`live3d::mill`).
+    pub(crate) fn draw_rotor(&self, angle: f32) {
         let transform = Mat4::from_translation(HUB) * Mat4::from_rotation_x(angle);
         unsafe { get_internal_gl().quad_gl.push_model_matrix(transform) };
         draw_mesh(&self.rotor);

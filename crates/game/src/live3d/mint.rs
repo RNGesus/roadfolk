@@ -51,12 +51,17 @@ fn build(frame: usize) -> Model {
     let (win_u, win_z, win_w, win_h) = (2.4, 1.8, 3.0, 4.6);
     let tall = kit::arched_hole(win_u, win_z, win_w, win_h);
     let small = Hole { u: (6.2, 7.4), z: (3.4, 5.0) };
-    for (f, len, holes) in [(&front, wide, vec![door]), (&side, deep, vec![tall, small]), (&back, wide, vec![]), (&rear, deep, vec![])] {
+    // The back two walls, which the map never shows: the walk goes round.
+    let back_holes = kit::back_wall(wide, (3.4, 5.4), None);
+    let rear_holes = kit::back_wall(deep, (3.4, 5.4), Some(0.6));
+    for (f, len, holes) in [(&front, wide, vec![door]), (&side, deep, vec![tall, small]), (&back, wide, back_holes.clone()), (&rear, deep, rear_holes.clone())] {
         kit::masonry(&mut g, &mut rng, f, len, (0.0, EAVE - 0.5), &holes, Mat::Limestone);
         kit::quoins(&mut g, &mut rng, f, len, (0.0, EAVE - 0.55), &holes, Mat::Limestone);
         // A dressed cornice instead of an oak plate.
         f.boxed(&mut g, Mat::Limestone, 1.05, (-0.15, len + 0.15), (EAVE - 0.55, EAVE), (-WALL, 0.3), kit::BEVEL);
     }
+    kit::dress(&mut g, &mut rng, &back, &back_holes, false);
+    kit::dress(&mut g, &mut rng, &rear, &rear_holes, false);
     kit::arched_door(&mut g, &mut rng, &front, door_u, 0.6, DOOR_W, DOOR_H);
     lattice_window(&mut g, &mut rng, &side, win_u, win_z, win_w, win_h);
     kit::casement(&mut g, &side, small.u.0, small.z.0, small.u.1 - small.u.0, small.z.1 - small.z.0);
@@ -255,9 +260,12 @@ fn coin_sign(g: &mut Geo, rng: &mut Rng, at: Vec3) {
     }
     // A thick milled rim, a raised face with a crowned head in the middle, both sides gilt.
     kit::lathe(g, Mat::Gold, kit::jitter(rng, 0.03), c - n * 0.14, n, &[(0.0, 0.0), (r - 0.1, 0.0), (r, 0.06), (r, 0.22), (r - 0.1, 0.28), (0.0, 0.28)], 24);
-    kit::lathe(g, Mat::Gold, 0.9, c + n * 0.12, n, &[(r - 0.3, 0.0), (r - 0.12, 0.02), (r - 0.12, 0.1), (r - 0.3, 0.12)], 24);
-    kit::lathe(g, Mat::Gold, 0.94, c + n * 0.12 + Vec3::Z * 0.05, n, &[(0.0, 0.0), (0.42, 0.0), (0.38, 0.1), (0.0, 0.14)], 14);
-    kit::cuboid(g, Mat::Gold, 0.85, c + n * 0.14 - out * 0.32 + Vec3::Z * 0.45, out * 0.64, Vec3::Z * 0.22, n * 0.1, 0.03);
+    // The face struck on both sides: the walk sees the back.
+    for n in [n, -n] {
+        kit::lathe(g, Mat::Gold, 0.9, c + n * 0.12, n, &[(r - 0.3, 0.0), (r - 0.12, 0.02), (r - 0.12, 0.1), (r - 0.3, 0.12)], 24);
+        kit::lathe(g, Mat::Gold, 0.94, c + n * 0.12 + Vec3::Z * 0.05, n, &[(0.0, 0.0), (0.42, 0.0), (0.38, 0.1), (0.0, 0.14)], 14);
+        kit::cuboid(g, Mat::Gold, 0.85, c + n * 0.14 - out * 0.32 + Vec3::Z * 0.45, out * 0.64, Vec3::Z * 0.22, n * 0.1, 0.03);
+    }
 }
 
 /// A pair of balance scales standing at `at`: a post, a beam and two gold pans on cords.

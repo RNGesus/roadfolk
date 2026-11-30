@@ -22,6 +22,14 @@ const PX0: f32 = -0.6;
 const EDGE: f32 = 7.4;
 const SPLIT: f32 = 0.0;
 
+const GATE: (f32, f32) = (1.8, 4.9);
+pub const PENS: [Pen; 2] = [
+    // Long enough along y for a grown donkey to walk a few steps (`herds::walk_room`): its
+    // muzzle may reach between the rails.
+    Pen { lo: [PX0 + 2.0, -EDGE + 0.4], hi: [EDGE - 0.7, SPLIT - 0.4], gate: None },
+    Pen { lo: [PX0 + 2.0, SPLIT + 0.4], hi: [EDGE - 0.7, EDGE - 0.4], gate: Some([(GATE.0 + GATE.1) * 0.5, EDGE + 0.3]) },
+];
+
 pub fn model() -> Model {
     let mut g = Geo::default();
     let mut rng = Rng::new(0xD0E7);
@@ -36,12 +44,17 @@ pub fn model() -> Model {
     let (door_u, door_z) = (4.3, 0.0);
     let door = Hole { u: (door_u - 0.32, door_u + DOOR_W + 0.6), z: (0.0, DOOR_H + 0.42) };
     let footing = 1.4;
-    for (f, len, holes) in [(&long, wide, vec![window, door]), (&gable, deep, vec![]), (&back, wide, vec![]), (&rear, deep, vec![])] {
+    // The back two walls, which the map never shows: the walk goes round.
+    let back_holes = kit::back_wall(wide, (3.0, 4.8), Some(0.0));
+    let rear_holes = kit::back_wall(deep, (3.0, 4.8), None);
+    for (f, len, holes) in [(&long, wide, vec![window, door]), (&gable, deep, vec![]), (&back, wide, back_holes.clone()), (&rear, deep, rear_holes.clone())] {
         kit::masonry(&mut g, &mut rng, f, len, (0.0, footing), &holes, Mat::Limestone);
         kit::plaster(&mut g, &mut rng, f, len, (footing, EAVE - 0.5), &holes);
         kit::half_timber(&mut g, &mut rng, f, len, (footing, EAVE - 0.5), &holes);
         f.boxed(&mut g, Mat::Oak, kit::jitter(&mut rng, 0.04), (-0.05, len + 0.05), (EAVE - 0.55, EAVE), (-WALL, 0.14), kit::BEVEL);
     }
+    kit::dress(&mut g, &mut rng, &back, &back_holes, true);
+    kit::dress(&mut g, &mut rng, &rear, &rear_holes, true);
     kit::window(&mut g, &mut rng, &long, window.u.0, window.z.0, window.u.1 - window.u.0, window.z.1 - window.z.0);
     // A stable door in two leaves, the top one open.
     kit::door(&mut g, &mut rng, &long, door_u, door_z, DOOR_W + 0.3, DOOR_H);
@@ -78,7 +91,7 @@ pub fn model() -> Model {
     kit::block(&mut g, Mat::Soil, 1.08, vec3(PX0, -EDGE + 0.2, 0.0), vec3(EDGE - 0.2, EDGE - 0.2, 0.06), 0.0);
     let h = 2.0;
     // Wide enough for a grown donkey (about 2.0 across) to pass between the posts.
-    let gate = (1.8, 4.9);
+    let gate = GATE;
     kit::fence(&mut g, &mut rng, vec3(PX0, -EDGE, 0.0), vec3(EDGE, -EDGE, 0.0), h);
     kit::fence(&mut g, &mut rng, vec3(EDGE, -EDGE, 0.0), vec3(EDGE, EDGE, 0.0), h);
     kit::fence(&mut g, &mut rng, vec3(PX0, EDGE, 0.0), vec3(gate.0, EDGE, 0.0), h);
@@ -88,11 +101,5 @@ pub fn model() -> Model {
     kit::trough(&mut g, &mut rng, vec3(PX0 + 1.0, -4.2, 0.0), Vec3::Y, 3.6, 1.2, 0.9, Mat::Water);
     kit::trough(&mut g, &mut rng, vec3(PX0 + 1.0, 3.0, 0.0), Vec3::Y, 3.2, 1.2, 1.0, Mat::Hay);
 
-    let pens = vec![
-        // Long enough along y for a grown donkey to walk a few steps (`herds::walk_room`): its
-        // muzzle may reach between the rails.
-        Pen { lo: [PX0 + 2.0, -EDGE + 0.4], hi: [EDGE - 0.7, SPLIT - 0.4], gate: None },
-        Pen { lo: [PX0 + 2.0, SPLIT + 0.4], hi: [EDGE - 0.7, EDGE - 0.4], gate: Some([(gate.0 + gate.1) * 0.5, EDGE + 0.3]) },
-    ];
-    Model { geo: g, pens, ..Default::default() }
+    Model { geo: g, pens: PENS.to_vec(), ..Default::default() }
 }

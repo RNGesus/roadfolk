@@ -30,16 +30,21 @@ pub fn model() -> Model {
     let rear = Frame::new(vec3(X0, Y0, 0.0), Vec3::X, -Vec3::Y);
     // A stone footing to about waist height (it shows inside the bay too), plaster and oak above.
     let footing = 2.2;
-    for (f, len) in [(&side, deep), (&back, wide), (&rear, deep)] {
-        kit::masonry(&mut g, &mut rng, f, len, (0.0, footing), &[], Mat::Limestone);
-        kit::plaster(&mut g, &mut rng, f, len, (footing, EAVE - 0.5), &[]);
+    // The back two walls, which the map never shows: the walk goes round.
+    let back_holes = kit::back_wall(wide, (3.2, 5.0), None);
+    let rear_holes = kit::back_wall(deep, (3.2, 5.0), Some(0.3));
+    for (f, len, holes) in [(&side, deep, vec![]), (&back, wide, back_holes.clone()), (&rear, deep, rear_holes.clone())] {
+        kit::masonry(&mut g, &mut rng, f, len, (0.0, footing), &holes, Mat::Limestone);
+        kit::plaster(&mut g, &mut rng, f, len, (footing, EAVE - 0.5), &holes);
         // The long wall is plain plaster between its corner posts, as painted, so the finished
         // tools hung on it read.
         if !std::ptr::eq(f, &side) {
-            kit::half_timber(&mut g, &mut rng, f, len, (footing, EAVE - 0.5), &[]);
+            kit::half_timber(&mut g, &mut rng, f, len, (footing, EAVE - 0.5), &holes);
         }
         f.boxed(&mut g, Mat::Oak, kit::jitter(&mut rng, 0.04), (-0.05, len + 0.05), (EAVE - 0.55, EAVE), (-WALL, 0.14), kit::BEVEL);
     }
+    kit::dress(&mut g, &mut rng, &back, &back_holes, true);
+    kit::dress(&mut g, &mut rng, &rear, &rear_holes, true);
     // An oak post up the back corner of the long wall, where its plaster stops.
     side.boxed(&mut g, Mat::Oak, kit::jitter(&mut rng, 0.04), (deep - 0.75, deep + 0.05), (footing, EAVE - 0.5), (-WALL, 0.2), kit::BEVEL);
     // Big corner stones at the back, as painted.

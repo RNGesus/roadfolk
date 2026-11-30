@@ -85,6 +85,27 @@ pub fn model(deposit: Deposit) -> Model {
             }
         }
     }
+    // And on the faces round the back, which the walk sees: from their own random stream, so the
+    // front the map shows stays as it was.
+    let mut back = Rng::new(0x5EA3 + i32::from(deposit == Deposit::Coal) as u64 + 2 * i32::from(deposit == Deposit::Gold) as u64);
+    for (i, b) in blocks.iter().enumerate() {
+        for dir in [-Vec2::X, -Vec2::Y] {
+            if !front(b, dir) || b.at.x + b.at.y > 6.0 || (i % 3 == 2 && deposit != Deposit::Coal) {
+                continue;
+            }
+            let (s, h) = (back.range(-0.5, 0.5), back.range(0.35, 0.7));
+            let (p, n) = b.face(dir.extend(0.0), h, s);
+            if p.x.abs().max(p.y.abs()) > half - 1.0 {
+                continue;
+            }
+            match deposit {
+                Deposit::Gold => crystals(&mut g, &mut back, p, n),
+                Deposit::Iron if i % 2 == 0 => seam(&mut g, &mut back, Mat::Ore, b, dir, h),
+                Deposit::Coal => seam(&mut g, &mut back, Mat::Coal, b, dir, h),
+                _ => {}
+            }
+        }
+    }
     // Moss on the open tops at the hill's sides and green at its foot, as painted.
     for (i, b) in blocks.iter().enumerate() {
         if b.open && i % 3 == 0 && (b.at.y.abs() > 3.5 || b.at.x < -4.0) {

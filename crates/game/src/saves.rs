@@ -208,7 +208,7 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Options {
-        Options { art: Style::Voxel, theme: vox::Theme::Default, scale: None, autosave: 2 }
+        Options { art: Style::Illustrated, theme: vox::Theme::Default, scale: None, autosave: 2 }
     }
 }
 

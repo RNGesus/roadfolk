@@ -37,6 +37,7 @@ pub mod armory;
 pub mod mint;
 pub mod headquarters;
 pub mod castle;
+pub mod mill;
 pub mod animals;
 pub mod nature;
 pub mod kit;
@@ -157,7 +158,7 @@ pub enum Mat {
     /// Weathered straw thatch, browner than ripe wheat so a thatched roof stands apart from
     /// the field beside it (the farm).
     Thatch,
-    /// Pale, almost white dressed stone of the spired castle (`hq=castle`), cooler than the
+    /// Pale, almost white dressed stone of the spired castle (the headquarters), cooler than the
     /// cream limestone.
     Ashlar,
     /// An oak's crown: olive green going yellow where the sun catches it (oak.png).
@@ -306,9 +307,8 @@ pub struct WallMark {
     pub what: &'static str,
 }
 
-/// Draw the headquarters as the spired castle (`--hq castle`, `?hq=castle`) instead of the
-/// tower house.
-pub static HQ_CASTLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The irregular-spired castle is the default. `--hq tower` selects the Z-plan tower house.
+pub static HQ_CASTLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 /// The only kinds to bake (`--lineup --kinds ...`), so a close look at one model doesn't wait for
 /// all of them. Empty or unset: every model.
@@ -379,7 +379,7 @@ impl Geo {
 
     /// Split into meshes that fit one macroquad draw call (by default at most 10 000 vertices
     /// and 5 000 indices; larger meshes are silently clamped).
-    fn meshes(&self) -> Vec<Mesh> {
+    pub(super) fn meshes(&self) -> Vec<Mesh> {
         const MAX_VERTICES: usize = 9_990;
         const MAX_INDICES: usize = 4_998;
         let mut out = Vec::new();
@@ -405,31 +405,43 @@ impl Geo {
 
 /// Every building drawn from a live model, in the order they were made.
 pub fn models() -> Vec<(sim::BuildingKind, Model)> {
-    vec![
-        (sim::BuildingKind::Bakery, bakery::model()),
-        (sim::BuildingKind::Forester, forester::model()),
-        (sim::BuildingKind::Woodcutter, woodcutter::model()),
-        (sim::BuildingKind::Sawmill, sawmill::model()),
-        (sim::BuildingKind::Toolmaker, toolmaker::model()),
-        (sim::BuildingKind::Storehouse, storehouse::model()),
-        (sim::BuildingKind::Quarry, quarry::model()),
-        (sim::BuildingKind::Fisher, fisher::model()),
-        (sim::BuildingKind::Hunter, hunter::model()),
-        (sim::BuildingKind::Well, well::model()),
-        (sim::BuildingKind::Farm, farm::model()),
-        (sim::BuildingKind::PigFarm, pigfarm::model()),
-        (sim::BuildingKind::Slaughterhouse, slaughterhouse::model()),
-        (sim::BuildingKind::Brewery, brewery::model()),
-        (sim::BuildingKind::DonkeyBreeder, donkeys::model()),
-        (sim::BuildingKind::CoalMine, mine::model(mine::Deposit::Coal)),
-        (sim::BuildingKind::IronMine, mine::model(mine::Deposit::Iron)),
-        (sim::BuildingKind::GoldMine, mine::model(mine::Deposit::Gold)),
-        (sim::BuildingKind::GraniteMine, mine::model(mine::Deposit::Granite)),
-        (sim::BuildingKind::IronSmelter, smelter::model()),
-        (sim::BuildingKind::Armory, armory::model()),
-        (sim::BuildingKind::Mint, mint::model()),
-        (sim::BuildingKind::Headquarters, if HQ_CASTLE.load(std::sync::atomic::Ordering::Relaxed) { castle::model() } else { headquarters::model() }),
-    ]
+    use sim::BuildingKind::*;
+    [
+        Bakery, Forester, Woodcutter, Sawmill, Toolmaker, Storehouse, Quarry, Fisher, Hunter, Well,
+        Farm, PigFarm, Slaughterhouse, Brewery, DonkeyBreeder, CoalMine, IronMine, GoldMine,
+        GraniteMine, IronSmelter, Armory, Mint, Headquarters,
+    ].into_iter().filter_map(|k| model(k).map(|m| (k, m))).collect()
+}
+
+/// The mill has its own textured mesh in `mill3d`.
+pub fn model(kind: sim::BuildingKind) -> Option<Model> {
+    use sim::BuildingKind::*;
+    Some(match kind {
+        Bakery => bakery::model(),
+        Forester => forester::model(),
+        Woodcutter => woodcutter::model(),
+        Sawmill => sawmill::model(),
+        Toolmaker => toolmaker::model(),
+        Storehouse => storehouse::model(),
+        Quarry => quarry::model(),
+        Fisher => fisher::model(),
+        Hunter => hunter::model(),
+        Well => well::model(),
+        Farm => farm::model(),
+        PigFarm => pigfarm::model(),
+        Slaughterhouse => slaughterhouse::model(),
+        Brewery => brewery::model(),
+        DonkeyBreeder => donkeys::model(),
+        CoalMine => mine::model(mine::Deposit::Coal),
+        IronMine => mine::model(mine::Deposit::Iron),
+        GoldMine => mine::model(mine::Deposit::Gold),
+        GraniteMine => mine::model(mine::Deposit::Granite),
+        IronSmelter => smelter::model(),
+        Armory => armory::model(),
+        Mint => mint::model(),
+        Headquarters => if HQ_CASTLE.load(std::sync::atomic::Ordering::Relaxed) { castle::model() } else { headquarters::model() },
+        Mill => return None,
+    })
 }
 
 /// A building model: its geometry, where it gives off smoke or glow while it works, and the
@@ -471,7 +483,7 @@ pub const SPIN_FRAMES: usize = 4;
 
 impl Geo {
     /// A copy with the vertices in `spin` turned by `angle` radians (right-handed about its axis).
-    fn turned(&self, spin: &Spin, angle: f32) -> Geo {
+    pub(crate) fn turned(&self, spin: &Spin, angle: f32) -> Geo {
         let q = Quat::from_axis_angle(spin.axis.normalize(), angle);
         let mut vertices = self.vertices.clone();
         for v in &mut vertices[spin.vertices.clone()] {
@@ -1051,10 +1063,12 @@ impl Rng {
 mod tests {
     use super::*;
 
-    /// Every model the game can bake, the spired castle (`hq=castle`) included.
+    /// Every model the game can bake, including the optional tower house.
     fn all_models() -> Vec<(sim::BuildingKind, Model)> {
         let mut all = models();
-        all.push((sim::BuildingKind::Headquarters, castle::model()));
+        all.push((sim::BuildingKind::Headquarters, headquarters::model()));
+        // Only the walk draws this one; the map paints its mill (`mill3d`).
+        all.push((sim::BuildingKind::Mill, mill::model()));
         all
     }
 
@@ -1074,7 +1088,12 @@ mod tests {
             }
             // The headquarters may tower over the settlement, as the castles of the early
             // settlement games do; everything else stays low.
-            let tall = if kind == sim::BuildingKind::Headquarters { 3.2 } else { 2.1 };
+            // So may the mill, whose sails must clear the roofs round it.
+            let tall = match kind {
+                sim::BuildingKind::Headquarters => 3.2,
+                sim::BuildingKind::Mill => 3.7,
+                _ => 2.1,
+            };
             if hi.z >= half * tall {
                 faults.push(format!("{kind:?} is too tall: {} > {}", hi.z, half * tall));
             }
