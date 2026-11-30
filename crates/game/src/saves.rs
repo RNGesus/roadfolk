@@ -229,10 +229,9 @@ impl Options {
         for line in text.lines() {
             let Some((k, v)) = line.split_once('=') else { continue };
             match k.trim() {
-                // Older options also name an art style and a building theme; there is one of each now.
                 "scale" => o.scale = v.trim().parse().ok().filter(|s: &f32| s.is_finite() && *s > 0.0),
                 "autosave" => o.autosave = v.trim().parse().unwrap_or(o.autosave),
-                _ => {}
+                _ => {} // Ignore unknown keys, including legacy art and theme preferences.
             }
         }
         o

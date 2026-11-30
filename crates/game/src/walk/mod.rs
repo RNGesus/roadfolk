@@ -17,14 +17,14 @@ pub use lineup::{lineup, nature_lineup};
 
 /// The live pens of a pig farm or donkey breeder in herd units, and its flag in them, as
 /// `herds` wants them (the map view takes both from the baked sprite).
-pub(super) fn herd_ground(donkey: bool) -> (&'static [vox::shape::Pen], Vec2) {
+pub(super) fn herd_ground(donkey: bool) -> (&'static [crate::live3d::Pen], Vec2) {
     use std::sync::OnceLock;
-    static PENS: OnceLock<[Vec<vox::shape::Pen>; 2]> = OnceLock::new();
+    static PENS: OnceLock<[Vec<crate::live3d::Pen>; 2]> = OnceLock::new();
     let u = crate::live3d::animals::HERD_UNIT;
     let pens = PENS.get_or_init(|| {
         [&crate::live3d::pigfarm::PENS[..], &crate::live3d::donkeys::PENS[..]].map(|pens| {
             pens.iter()
-                .map(|p| vox::shape::Pen { lo: p.lo.map(|c| c / u), hi: p.hi.map(|c| c / u), gate: p.gate.map(|g| g.map(|c| c / u)) })
+                .map(|p| crate::live3d::Pen { lo: p.lo.map(|c| c / u), hi: p.hi.map(|c| c / u), gate: p.gate.map(|g| g.map(|c| c / u)) })
                 .collect()
         })
     });
@@ -119,7 +119,7 @@ impl Walk {
     }
 
     /// Where `kind`'s smoke and glows come from on its live model.
-    pub fn emitters(&mut self, kind: sim::BuildingKind) -> &[(vox::shape::Emit, Vec3)] {
+    pub fn emitters(&mut self, kind: sim::BuildingKind) -> &[(crate::live3d::Emit, Vec3)] {
         self.scene.emitters(kind)
     }
 

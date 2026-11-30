@@ -6,10 +6,9 @@
 //! into the big circular blade, which turns while the mill works (the one moving part, baked as a
 //! few frames), and the sawn planks stacked outside by the lean-to.
 use super::kit::{self, Frame, Gable, WALL};
-use super::{Geo, Mat, Model, Rng, Spin};
+use super::{Emit, Geo, Mat, Model, Rng, Spin};
 use macroquad::prelude::*;
 use std::f32::consts::TAU;
-use vox::shape::Emit;
 
 // The shed, in model units around the node: the ridge runs along x, the open gable faces +x.
 const X0: f32 = -7.2;

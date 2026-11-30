@@ -559,7 +559,7 @@ impl Game {
                 BuildingKind::DonkeyBreeder => true,
                 _ => return None,
             };
-            // Only styles whose buildings have pens keep animals (not the paintings).
+            // Only active buildings have herds. On the map the pens arrive with the live model.
             if !matches!(bl.state, BuildState::Active) {
                 return None;
             }
@@ -581,7 +581,7 @@ impl Game {
         // Smoke, sparks and the rest follow work like the sails, in real time (x16 would turn
         // smoke into a jet), standing still while paused. First person draws the live models, so
         // their emitters (where they are is the walk's business; only the kinds and order matter).
-        let emitters: Vec<Vec<(vox::shape::Emit, Vec2)>> = match &mut self.walk {
+        let emitters: Vec<Vec<(live3d::Emit, Vec2)>> = match &mut self.walk {
             Some(walk) => self.world.buildings.iter().map(|b| walk.emitters(b.kind).iter().map(|&(k, _)| (k, Vec2::ZERO)).collect()).collect(),
             None => self.world.buildings.iter().map(|b| self.art.get(b.kind).emitters().collect()).collect(),
         };
@@ -1000,6 +1000,7 @@ impl Game {
             if self.draw_pixel_folk(s, z, t, false) {
                 continue;
             }
+            // Young fields and folk still need stand-ins while their models and sprites bake.
             match *s {
                 // Drawn by `illustrated_nature`, live or painted.
                 Sprite::Tree(..) | Sprite::Rock(..) => {}
@@ -1577,7 +1578,7 @@ fn field_height(age: u32) -> f32 {
     1.5 + 5.0 * (age.min(GRAIN_RIPE) as f32 / GRAIN_RIPE as f32)
 }
 
-/// A small patch of ploughed soil with grain rows, green when young and golden when ripe.
+/// A field stand-in while the model bakes, if the ripe-grain painting doesn't fit its age.
 fn draw_field(p: Vec2, z: f32, age: u32, n: NodeId, t: f32) {
     let soil = Color::from_rgba(122, 92, 58, 255);
     let (hw, hh) = (11.0 * z, 5.5 * z);
@@ -1611,7 +1612,7 @@ fn draw_field(p: Vec2, z: f32, age: u32, n: NodeId, t: f32) {
     }
 }
 
-/// A roe deer; `dir` is +1 facing right, -1 facing left.
+/// Startup stand-in for a roe deer before the pixel atlas is ready.
 fn draw_deer(p: Vec2, z: f32, dir: f32, moving: bool, id: u32, t: f32) {
     let coat = Color::from_rgba(150, 98, 58, 255);
     let dark = Color::from_rgba(96, 62, 38, 255);
@@ -1639,7 +1640,7 @@ fn draw_deer(p: Vec2, z: f32, dir: f32, moving: bool, id: u32, t: f32) {
     }
 }
 
-/// A pack donkey with its load on its back.
+/// Startup stand-in for a pack donkey before the pixel atlas is ready.
 fn draw_donkey(p: Vec2, z: f32, dir: f32, carrying: Option<Ware>, moving: bool, t: f32) {
     let coat = Color::from_rgba(132, 124, 118, 255);
     let dark = Color::from_rgba(70, 64, 60, 255);

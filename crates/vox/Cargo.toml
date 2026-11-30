@@ -3,5 +3,5 @@ name = "vox"
 version = "0.1.0"
 edition = "2021"
 
-# Scripted voxel models and a CPU baker that turns them into isometric sprites. No dependencies.
+# Signed distance fields and posed models for pixel sprites and walk animals. No dependencies.
 [dependencies]

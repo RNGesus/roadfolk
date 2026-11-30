@@ -10,7 +10,7 @@
 //! building model's ground coordinates (see `Sprite::ground_point`), in real time.
 
 use macroquad::prelude::*;
-use vox::shape::Pen;
+use crate::live3d::Pen;
 
 /// Walking animals at most per building on their way to the flag (the rest vanish at once, so a
 /// fast game doesn't pile them up).
@@ -48,8 +48,8 @@ struct Animal {
 struct Herd {
     /// Donkeys (true) or pigs; `None` for a building without a herd.
     donkey: Option<bool>,
-    /// The pens the animals were placed in. Another style (or a live model baked in place of
-    /// the painting) brings another layout, and the herd starts afresh in it.
+    /// The pens the animals were placed in. Switching between the map and the walk can change
+    /// the layout, and the herd starts afresh in the new pens.
     pens: Vec<Pen>,
     animals: Vec<Animal>,
 }
@@ -408,7 +408,7 @@ mod tests {
     fn another_pen_layout_starts_the_herd_afresh_inside_it() {
         let mut h = Herds::default();
         step(&mut h, &pens(), true, None, 1, 0.1);
-        // Another style's (or the live model's) pens, elsewhere and with the gate on the other.
+        // A different layout, with pens elsewhere and the gate on the other side.
         let moved: Vec<Pen> = pens().iter().rev().map(|p| Pen {
             lo: [p.lo[0] - 9.0, p.lo[1] - 9.0],
             hi: [p.hi[0] - 9.0, p.hi[1] - 9.0],

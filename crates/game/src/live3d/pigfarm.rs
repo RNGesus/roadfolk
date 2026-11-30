@@ -6,9 +6,8 @@
 //! What it shows follows what it does (raises pigs on grain and water): straw in the sty, a
 //! feed trough and a water trough in the pens, and hay bales stacked by the sty.
 use super::kit::{self, Frame, Gable, WALL};
-use super::{Geo, Mat, Model, Rng};
+use super::{Pen, Geo, Mat, Model, Rng};
 use macroquad::prelude::*;
-use vox::shape::Pen;
 
 // The sty, in model units around the node: the ridge runs along y, open to +x.
 const X0: f32 = -7.0;

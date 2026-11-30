@@ -6,9 +6,8 @@
 //! piled by the furnace mouth, the fire roaring in it, and finished iron bars stacked by the
 //! barrels.
 use super::kit::{self, Frame, Gable, Hole, WALL};
-use super::{Geo, Mat, Model, Rng};
+use super::{Emit, Geo, Mat, Model, Rng};
 use macroquad::prelude::*;
-use vox::shape::Emit;
 
 // The hall, in model units around the node: the ridge runs along y.
 const X0: f32 = -7.2;

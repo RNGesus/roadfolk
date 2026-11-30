@@ -7,9 +7,8 @@
 //! suit of armour on a stand and a rack of spears out front, coal in
 //! a crate and the forge's smoke over the roof.
 use super::kit::{self, Frame, Gable, Hole, WALL};
-use super::{Geo, Mat, Model, Rng};
+use super::{Emit, Geo, Mat, Model, Rng};
 use macroquad::prelude::*;
-use vox::shape::Emit;
 
 // The house, in model units around the node: the ridge runs along x, the gable faces +x.
 const X0: f32 = -7.5;

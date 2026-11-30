@@ -6,10 +6,9 @@
 //! fire smoking more in the smokehouse, a block with a cleaver and a cut of meat out front, and
 //! a barrel of brine.
 use super::kit::{self, Frame, Gable, WALL};
-use super::{Geo, Mat, Model, Rng};
+use super::{Emit, Geo, Mat, Model, Rng};
 use macroquad::prelude::*;
 use std::f32::consts::{PI, TAU};
-use vox::shape::Emit;
 
 // The house, in model units around the node: the ridge runs along x, the gable faces +x.
 const X0: f32 = -6.8;

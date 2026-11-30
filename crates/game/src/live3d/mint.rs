@@ -9,9 +9,8 @@
 //! big gold coin hanging from the portico's corner, a chest heaped with coins, a table with
 //! scales and coin stacks, a crate of coal, and the furnace's smoke over the roof.
 use super::kit::{self, Frame, Gable, Hole, DOOR_H, DOOR_W, WALL};
-use super::{Geo, Mat, Model, Rng};
+use super::{Emit, Geo, Mat, Model, Rng};
 use macroquad::prelude::*;
-use vox::shape::Emit;
 
 // The house, in model units around the node: the ridge runs along x, the gable faces +x.
 const X0: f32 = -7.5;

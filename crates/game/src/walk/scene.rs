@@ -1,13 +1,13 @@
 use super::ground::{footing, meshes, point, surface, STEP};
 use super::models::{Animal, Kind, Models};
-use crate::{art, clock, hash01, live3d, mill3d, pixfolk, worker_shirt, Game, Tool};
+use crate::{clock, hash01, live3d, mill3d, pixfolk, worker_shirt, Game, Tool};
 use macroquad::miniquad::{Comparison, CullFace, PipelineParams};
 use macroquad::prelude::*;
 use sim::{BuildingKind, Map, NodeId, Object, Walker, WorkerState, GRAIN_RIPE, STEP_TICKS};
 use std::collections::HashMap;
 
 const HAZE: Color = Color::new(0.80, 0.86, 0.83, 1.);
-const ANIMAL_SCALE: f32 = 0.34 * vox::bake::H / crate::figures::PX_PER_WORLD;
+const ANIMAL_SCALE: f32 = 0.34 * pixfolk::MODEL_H / crate::figures::PX_PER_WORLD;
 const SPRITE_SCALE: f32 = STEP / crate::TW;
 /// Trees, stones and fields: model units to walk units, as big against the ground as on the map.
 pub(super) const NATURE_SCALE: f32 = SPRITE_SCALE * live3d::UNIT;
@@ -264,7 +264,7 @@ struct BuildingMesh {
     /// The lamp inside, in model space, and its strength.
     lamp: Option<(Vec3, f32)>,
     /// Where smoke, sparks and glows come from, in model space.
-    emitters: Vec<(vox::shape::Emit, Vec3)>,
+    emitters: Vec<(live3d::Emit, Vec3)>,
 }
 
 impl BuildingMesh {
@@ -345,7 +345,6 @@ pub struct Scene {
     material: Material,
     /// The same shaders, front faces culled, for the ink round trees' trunks and stones.
     ink: Material,
-    carrier: art::Sprite,
     nature: Models,
     /// A round dot for smoke puffs and glows.
     puff: Texture2D,
@@ -363,7 +362,6 @@ impl Scene {
             mill: None,
             material,
             ink,
-            carrier: art::walk_carrier(),
             nature: Models::default(),
             puff: puff_texture(),
         }
@@ -391,7 +389,7 @@ impl Scene {
     /// Where `kind`'s smoke, sparks and glows come from. The game asks for every building's
     /// each frame (to keep its smoke going whether or not it is in view), so this also makes
     /// the meshes of every kind standing before the first frame is drawn.
-    pub(super) fn emitters(&mut self, kind: BuildingKind) -> &[(vox::shape::Emit, Vec3)] {
+    pub(super) fn emitters(&mut self, kind: BuildingKind) -> &[(live3d::Emit, Vec3)] {
         &self.building(kind).emitters
     }
 
@@ -589,7 +587,7 @@ impl Scene {
     /// east, whichever way the walker looks.
     fn draw_fx(&self, game: &Game, cam: &Camera3D, right: Vec3, visible: &impl Fn(Vec3) -> bool) {
         use crate::fx::Look;
-        use vox::shape::Emit;
+        use live3d::Emit;
         let map = &game.world.map;
         let turn = Vec2::from_angle(MODEL_YAW);
         // World px of the map view to model units: across as drawn, upright foreshortened by the
@@ -803,7 +801,7 @@ impl Scene {
     fn draw_folk(&mut self, game: &Game, cam: &Camera3D, right: Vec3, forward: Vec2, visible: &impl Fn(Vec3) -> bool) {
         let world = &game.world;
         let map = &world.map;
-        let folk = game.art.walk_folk();
+        let folk = game.art.pixel_folk();
         let pose = |w: &Walker, id: u32| {
             let a = point(map, w.pos);
             let b = w.next.map_or(a, |n| point(map, n));
@@ -830,7 +828,7 @@ impl Scene {
                 body.billboard(p, right, scale, WHITE);
                 cloth.billboard(p, right, scale, crate::shirt_tint(shirt));
             } else {
-                self.carrier.billboard(p, right, scale, WHITE);
+                game.art.illustrated().carrier[0].billboard(p, right, scale, WHITE);
             }
             if let (Some(px), Some(ware)) = (folk, load) {
                 let h = if donkey {

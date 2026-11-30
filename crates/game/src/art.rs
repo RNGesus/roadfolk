@@ -7,14 +7,14 @@
 //! (`--lineup`) shows each model beside its illustration.
 //!
 //! The mill's illustration is a tower without sails; in menus the game draws turning sails on its
-//! hub (see [`Sails`]), with the same geometry as tools/sprites/sails.py. On the map the mill is
+//! hub (see [`Sails`]). On the map the mill is
 //! drawn by `mill3d`.
 
 use crate::SUN_SHADOW;
 use macroquad::miniquad::{FilterMode, MipmapFilterMode, TextureParams};
 use macroquad::prelude::*;
 use sim::{BuildingKind, Size};
-use vox::shape::{Emit, Pen};
+use crate::live3d::{Emit, Pen};
 
 #[derive(Clone)]
 pub struct Sprite {
@@ -24,8 +24,8 @@ pub struct Sprite {
     /// Sail hub as a fraction of the sprite's size, and the sail radius as a fraction of its
     /// height (mills only).
     hub: Option<(Vec2, f32)>,
-    /// Ground point that sits on the node, as a fraction of the sprite's size (baked voxel sprites
-    /// know it exactly); without it the footprint diamond is assumed to fill the sprite's width.
+    /// Ground point that sits on the node, as a fraction of the sprite's size. Without it the
+    /// footprint diamond is assumed to fill the sprite's width.
     anchor: Option<Vec2>,
     /// Where the building gives off smoke, steam, sparks, glow or dust while it works, as fractions
     /// of the sprite's size (see `fx`).
@@ -407,10 +407,6 @@ macro_rules! illustrated_png {
     };
 }
 
-pub fn walk_carrier() -> Sprite {
-    Sprite::new(illustrated_png!("carrier_idle"), 13.0)
-}
-
 /// The live models of the illustrated style not baked yet, in the order they bake, and the rig
 /// that bakes them. Its targets are fitted to each group in turn (see [`Group`]): reading back
 /// building-sized targets for every tree and animal pose would be slow.
@@ -445,9 +441,9 @@ impl Group {
 
 impl IllustratedArt {
     /// Bakes the next live models for about `budget` seconds, a step at a time (at least one
-    /// step), or all of them with `None`. Returns whether any are left.
-    fn advance(&mut self, budget: Option<f64>) -> bool {
-        let Some(pending) = &mut self.pending else { return false };
+    /// step), or all of them with `None`.
+    fn advance(&mut self, budget: Option<f64>) {
+        let Some(pending) = &mut self.pending else { return };
         // This is a work budget, not animation time. Captures pass None.
         let deadline = budget.map(|seconds| get_time() + seconds);
         loop {
@@ -472,7 +468,6 @@ impl IllustratedArt {
         if pending.todo.is_empty() && pending.job.is_none() {
             self.pending = None;
         }
-        self.pending.is_some()
     }
 
     /// Live nature model `i` (by `live3d::nature` index), once it is baked.
@@ -604,11 +599,6 @@ impl Art {
     /// No map sprites are needed for a walk-only test; the palette can use the paintings.
     pub fn skip_map_baking(&mut self) {
         self.illustrated.pending = None;
-    }
-
-    /// The pixel folk, once they are rendered.
-    pub fn walk_folk(&self) -> Option<&crate::pixfolk::PixelFolk> {
-        self.pixel_folk.as_ref()
     }
 
     /// Renders pixel folk for about `budget` seconds (or all of them with `None`).
