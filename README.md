@@ -80,7 +80,7 @@ Use **1** for a standalone flag, **2** to start a road at a flag, and **F Map** 
 
 [Watch the settlement walk and Woodcutter construction demo (32-second MP4)](docs/concepts/first-person-settlement-walk.mp4).
 
-The game has one look: the illustrated scenery, drawn from live 3D models, with pixel settlers and animals. The 3D headquarters is the irregular-spired castle. Select the tower house with `--hq tower` or `?hq=tower`. In first person, oaks, firs,
+The map pairs modelled illustrations with pixel settlers and animals; the walk shows the same settlement at ground level. The 3D headquarters is the irregular-spired castle. Select the tower house with `--hq tower` or `?hq=tower`. In first person, oaks, firs,
 stone heaps, grain fields and pixel-style animals have geometry you can walk around. Grain grows through five stages, from green shoots in furrowed soil to golden ears. Trees grow, quarrying lowers
 the outcrops, and staffed pig farms and donkey breeders populate their pens.
 
@@ -173,7 +173,12 @@ crates/sim    pure simulation, zero dependencies, deterministic (fixed 20 Hz tic
                 Command API, checksum
   scenario.rs   auto-placement helpers (demo economy; a starting point for an AI player)
   save.rs       world to bytes and back: versioned, checksummed, validated on load
-crates/vox    shared art code, including shapes and CPU rendering used by the pixel folk
+crates/vox    dependency-free shapes shared by the pixel atlas and the walk's animal meshes
+  shape.rs      signed distance fields and voxel sampling
+  models.rs     tools, grips and stances for workers' work poses
+  nature.rs     walking poses for pigs and donkeys
+  props.rs      wares for the pixel atlas
+  look.rs       face lighting and palette interpolation for the pixel atlas
 crates/game   macroquad renderer + input; turns clicks into sim::Command
   main.rs       start-up, input, and map drawing
   args.rs       game options, usage and validation
@@ -196,20 +201,35 @@ crates/game   macroquad renderer + input; turns clicks into sim::Command
   saves.rs      save slots (meta header + world), options file, text seeds
   preview.rs    map preview for seeds and saves: terrain contours, roads, buildings, HQ
   store.rs      files natively, localStorage in the browser; clipboard, clock
-assets/buildings  building art: manifest (buildings.toml), chosen variants (picks.toml), game sprites
-tools/sprites     local sprite generation, background removal, variant picker
+assets/buildings  illustrated stand-ins and references, map mill textures, and offline art inputs
+tools/sprites     optional offline FLUX generation and variant picker
 ```
 The renderer only reads `World` and sends `Command`s, so the sim can be driven headless
 (tests, balancing bots, servers) and later moved behind lockstep networking.
 
-## Illustrated art and live models
-The 24 building illustrations in `assets/buildings/sprites/illustrated/` serve as menu art and stand in
-for the overhead sprites while `crates/game/src/live3d/` bakes their models. Trees, stone heaps and grain
-fields also have both paintings and models. The overhead mill renders its moving sails in 3D each frame
-(`mill3d.rs`), so review it in a settlement or in `--walk-lineup`. `--lineup` (`?lineup`) shows the baked
-building models beside their illustrations; `--lineup --nature` shows the trees, heaps and fields.
+## Game views and art
+
+- **Pixel settlers:** on the map, settlers and animals use purpose-built pixel sprites. Illustrated
+  carriers and a few simple drawings stand in while the pixel atlas bakes.
+- **First-person walk:** explore and build in the same settlement at ground level. The walk uses
+  live models, pixel sprites for people, and all-sided meshes for animals.
+- **Modelled illustrations:** buildings, trees, stone heaps and grain fields are made in
+  `crates/game/src/live3d/` and baked into map sprites after startup. Paintings in
+  `assets/buildings/sprites/illustrated/` serve as menu art, stand-ins and visual references.
+  The overhead mill renders in 3D each frame with its own textures (`mill3d.rs`).
+
+`--lineup` (`?lineup`) shows each building model beside its painting; `--lineup --nature` shows
+the trees, stone heaps and fields. `--walk-lineup DIR` shows the walk models from four sides.
 See [docs/art-notes.md](docs/art-notes.md),
 [docs/live3d-style.md](docs/live3d-style.md) and [docs/painting-to-model.md](docs/painting-to-model.md).
+
+### Offline FLUX tools
+
+`tools/sprites/` made the old painted set, which is no longer shipped. The offline generator,
+manifest, reference image, picker and variant metadata are kept for possible future art work;
+rembg is an optional matte tool for that pipeline. Picker exports to `assets/buildings/sprites/`
+are not read by the game. The illustrated paintings in `sprites/illustrated/` and the map mill
+textures in `mill3d/` are separate runtime assets.
 
 ## Testing
 
