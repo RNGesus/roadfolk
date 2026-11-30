@@ -456,6 +456,14 @@ fn sailcloth() -> Mesh {
                     corners.map(|(u, v)| uv(u, v)),
                     1.,
                 );
+                // The walk lights the cloth, through from behind too (`WALK_THIN`); the map
+                // draws it as painted, in the default material, which ignores normals.
+                let n = m.mesh.vertices.len();
+                for (vertex, (u, v)) in m.mesh.vertices[n - 4..].iter_mut().zip(corners) {
+                    let d = 0.01;
+                    let normal = (point(u + d, v) - point(u, v)).cross(point(u, v + d) - point(u, v)).normalize();
+                    vertex.normal = normal.extend(crate::live3d::nature::WALK_THIN);
+                }
             }
         }
     }

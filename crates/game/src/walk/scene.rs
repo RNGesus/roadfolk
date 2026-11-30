@@ -93,6 +93,9 @@ precision highp float;
 uniform sampler2D Texture;
 uniform float Cut;
 uniform float Occluded;
+// Above zero: what is drawn turns round its own frame up in the air (the mill's sails), so it
+// isn't darkened where its frame is near zero, as what stands on the ground is.
+uniform float Aloft;
 uniform vec3 Sun;
 uniform vec3 Eye;
 // The building's lamp, on the ground: position and strength (0: none).
@@ -199,17 +202,26 @@ void main() {
         } else if (k == 6) {
             c *= 1.0 + 0.4 * noise(pos * 3.0);
         } else {
+            // Thin things (`nature::WALK_THIN`: grain, sailcloth, flags) are lit on the side the
+            // eye sees, and where the sun is on their other side it shines through them, warm
+            // and deep in their own colour, most when the eye looks towards the sun.
+            float through = 0.0;
+            if (k == 10) {
+                if (dot(n, Eye - world) < 0.0) n = -n;
+                through = max(-dot(n, Sun), 0.0) * shadow * (0.55 + 0.45 * pow(max(dot(normalize(world - Eye), Sun), 0.0), 2.0));
+            }
             float sun = max(dot(n, Sun), 0.0) * shadow;
             float up = 0.5 + 0.5 * n.z;
             // Occluded corners go a warm dark brown, not grey, as in the bake.
             vec3 sky = mix(vec3(0.58, 0.50, 0.50), vec3(0.68, 0.68, 0.74), up) * mix(vec3(0.22, 0.17, 0.15), vec3(1.0), seen);
             vec3 light = min(sky + vec3(0.72, 0.64, 0.50) * sun * mix(0.55, 1.0, seen), vec3(1.15));
+            light += (vec3(0.45, 0.38, 0.22) + 0.5 * albedo) * through * 0.75;
             if (Lamp.w > 0.0) {
                 vec3 d = Lamp.xyz - world;
                 float dist = max(length(d), 0.001);
                 light += vec3(1.0, 0.72, 0.40) * Lamp.w * max(dot(n, d / dist), 0.0) / (1.0 + 0.07 * dist * dist);
             }
-            c *= light * mix(0.82, 1.0, smoothstep(0.0, 1.4, pos.z));
+            c *= light * mix(0.82, 1.0, Aloft > 0.5 ? 1.0 : smoothstep(0.0, 1.4, pos.z));
             float l = dot(c, vec3(0.299, 0.587, 0.114));
             c = mix(vec3(l), c, 1.12 + 0.25 * (1.0 - sun));
             if (k == 8) {
@@ -305,6 +317,23 @@ pub(super) enum Grove {
     Stones,
     /// An oak and a pine filling the frame, from a few steps off.
     Close,
+    /// The fields at each stage of growth and a road flag, from the eye: with the sun behind
+    /// the eye (`against: false`) or in front of it, shining through them; `close` on the ripe
+    /// field and the flag.
+    Fields { against: bool, close: bool },
+}
+
+/// Where `Grove::Fields` puts the ripe field, away from the grove, and which way its eye
+/// looks with the sun behind it.
+#[cfg(not(target_arch = "wasm32"))]
+const FIELDS_AT: Vec2 = vec2(20., 90.);
+#[cfg(not(target_arch = "wasm32"))]
+const FIELDS_LOOK: Vec2 = vec2(0.474_1, 0.880_5);
+
+/// From one field to the next in `Grove::Fields`' row, square to the eye.
+#[cfg(not(target_arch = "wasm32"))]
+fn fields_across() -> Vec2 {
+    vec2(-FIELDS_LOOK.y, FIELDS_LOOK.x) * live3d::nature::FIELD_HALF * NATURE_SCALE * 2.5
 }
 
 pub struct Scene {
@@ -424,6 +453,12 @@ impl Scene {
             Grove::Trees => (vec3(-5., -21., super::EYE), vec3(-4., 0., 9.), 65.),
             Grove::Stones => (vec3(47., -18., super::EYE), vec3(47., 0., 2.5), 65.),
             Grove::Close => (vec3(6.5, -24., super::EYE), vec3(6.5, 0., 9.5), 50.),
+            Grove::Fields { against, close } => {
+                // Away from the grove, looking along the sun or into it.
+                let look = FIELDS_LOOK * if against { -1. } else { 1. };
+                let (at, back, fovy) = if close { (FIELDS_AT, 15., 50.) } else { (FIELDS_AT - fields_across() * 1.5, 42., 55.) };
+                ((at - look * back).extend(super::EYE), at.extend(if close { 2.2 } else { 1.0 }), fovy)
+            }
         };
         let cam = Camera3D {
             position,
@@ -446,6 +481,20 @@ impl Scene {
         face([vec3(-r, -r, 0.), vec3(r, -r, 0.), vec3(r, r, 0.), vec3(-r, r, 0.)], lawn);
         self.material.set_uniform("Occluded", 1f32);
         let s = NATURE_SCALE;
+        if let Grove::Fields { .. } = view {
+            // The stages in a row across the view, the ripe field in the middle of the close
+            // views, and a road flag beside it.
+            let across = fields_across();
+            for stage in 1..live3d::nature::FIELD_STAGES {
+                let at = FIELDS_AT - across * (live3d::nature::FIELD_STAGES - 1 - stage) as f32;
+                self.nature.draw(Kind::Soil, at.extend(0.), MODEL_YAW, s);
+                self.nature.draw(Kind::Grain(stage), at.extend(0.), MODEL_YAW, s);
+            }
+            road_flag((FIELDS_AT + across * 0.7).extend(0.), 0.);
+            self.material.set_uniform("Occluded", 0f32);
+            gl_use_default_material();
+            return;
+        }
         let tree = |pine: bool, variant: usize, young: bool, at: Vec2| (at, Kind::Tree { pine, variant: variant % if pine { PINES } else { OAKS }, young });
         let trees = [
             tree(false, 0, false, vec2(-26., 0.)),
@@ -484,7 +533,9 @@ impl Scene {
         let mill = self.mill.get_or_insert_with(mill3d::Mill::new);
         let shift = Mat4::from_translation(live3d::mill::HUB - mill3d::HUB);
         unsafe { get_internal_gl().quad_gl.push_model_matrix(shift) };
+        self.material.set_uniform("Aloft", 1f32);
         mill.draw_rotor(angle);
+        self.material.set_uniform("Aloft", 0f32);
         unsafe { get_internal_gl().quad_gl.pop_model_matrix() };
     }
 
@@ -737,25 +788,7 @@ impl Scene {
                     self.nature.draw(Kind::Soil, bed, MODEL_YAW, scale);
                     self.nature.draw(Kind::Grain(stage), bed, MODEL_YAW, scale);
                 }
-                Object::Flag(id) => {
-                    solid(p + Vec3::Z * 2.15, vec3(0.25, 0.25, 4.3), Color::from_rgba(96, 70, 44, 255));
-                    // The cloth waves as the map's does, and takes the sun on whichever side.
-                    let t = get_time() as f32 * 4. + id as f32;
-                    let sway = |k: f32| vec3(0., (t - k).sin() * 0.22 * k, 0.);
-                    let blue = Color::from_rgba(52, 100, 193, 255);
-                    let cloth = [
-                        [vec3(0., 0., 4.25), vec3(0.9, 0.34, 4.16) + sway(1.), vec3(0.9, 0.34, 3.13) + sway(1.), vec3(0., 0., 2.98)],
-                        [
-                            vec3(0.9, 0.34, 4.16) + sway(1.),
-                            vec3(2.1, 0.06, 4.02) + sway(2.),
-                            vec3(1.95, 0.10, 3.38) + sway(2.),
-                            vec3(0.9, 0.34, 3.13) + sway(1.),
-                        ],
-                    ];
-                    for half in cloth {
-                        lit_face(half.map(|v| p + v), blue, true);
-                    }
-                }
+                Object::Flag(id) => road_flag(p, id as f32),
                 _ => {}
             }
         }
@@ -1116,6 +1149,7 @@ fn walk_material(cull: CullFace) -> Material {
                 UniformDesc::new("Lamp", UniformType::Float4),
                 UniformDesc::new("Ghost", UniformType::Float4),
                 UniformDesc::new("Occluded", UniformType::Float1),
+                UniformDesc::new("Aloft", UniformType::Float1),
             ],
             pipeline_params: PipelineParams { depth_test: Comparison::LessOrEqual, depth_write: true, cull_face: cull, ..Default::default() },
             ..Default::default()
@@ -1153,15 +1187,35 @@ fn face(points: [Vec3; 4], color: Color) {
 /// A quad lit by the sun on its front (counter-clockwise seen from there), or on both sides when
 /// it is thin cloth.
 fn lit_face(points: [Vec3; 4], color: Color, cloth: bool) {
-    let mut normal = (points[1] - points[0]).cross(points[3] - points[0]).normalize_or_zero();
-    if cloth && normal.dot(SUN) < 0. {
-        normal = -normal;
-    }
+    let normal = (points[1] - points[0]).cross(points[3] - points[0]).normalize_or_zero();
+    // Cloth is lit on the side seen, and glows where the sun is behind it (`WALK_THIN`).
+    let grain = if cloth { live3d::nature::WALK_THIN } else { 0. };
     quad(points.map(|p| {
         let mut v = Vertex::new2(p, Vec2::ZERO, color);
-        v.normal = normal.extend(0.);
+        v.normal = normal.extend(grain);
         v
     }));
+}
+
+/// A road flag at `p`: its pole, and its blue cloth waving as the map's does (`seed` sets it
+/// apart from its neighbours').
+fn road_flag(p: Vec3, seed: f32) {
+    solid(p + Vec3::Z * 2.15, vec3(0.25, 0.25, 4.3), Color::from_rgba(96, 70, 44, 255));
+    let t = get_time() as f32 * 4. + seed;
+    let sway = |k: f32| vec3(0., (t - k).sin() * 0.22 * k, 0.);
+    let blue = Color::from_rgba(52, 100, 193, 255);
+    let cloth = [
+        [vec3(0., 0., 4.25), vec3(0.9, 0.34, 4.16) + sway(1.), vec3(0.9, 0.34, 3.13) + sway(1.), vec3(0., 0., 2.98)],
+        [
+            vec3(0.9, 0.34, 4.16) + sway(1.),
+            vec3(2.1, 0.06, 4.02) + sway(2.),
+            vec3(1.95, 0.10, 3.38) + sway(2.),
+            vec3(0.9, 0.34, 3.13) + sway(1.),
+        ],
+    ];
+    for half in cloth {
+        lit_face(half.map(|v| p + v), blue, true);
+    }
 }
 
 /// A box lit by the sun on each face (`draw_cube` gives its faces no normals, so they would

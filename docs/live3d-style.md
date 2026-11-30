@@ -177,7 +177,16 @@ that failed and a checklist are in [painting-to-model.md](painting-to-model.md).
   on the map, so heaps stand turned as there; trees from the sun all round, since they turn any
   way). The ink round crags, chips and trunks is a shell pushed out about two pixels and drawn
   with its near side culled. Leaf cubes take the same leaf light as on the map (below). The whole walk takes the map's
-  colour grade (`shaders::COMPOSITE_FRAGMENT`) per pixel. Check with `--walk-lineup DIR --nature`.
+  colour grade (`shaders::COMPOSITE_FRAGMENT`) per pixel. Check with `--walk-lineup DIR --nature`
+  (`trees.png`, `nature.png`, and `fields.png` for the fields and a road flag with the sun
+  behind the eye and in front of it).
+- **The walk lights what the map never shows from below or behind.** Leaf crowns: their
+  undersides are halved and their sides glow green, as if the sun came through thin leaves
+  (the map's leaf light alone left sides dark and undersides bright from the eye). Thin
+  things (`nature::WALK_THIN`: grain, the sailcloth, flag cloth) are lit on whichever side the
+  eye sees, and where the sun is on their far side it shines through them, deep in their own
+  colour, most when the eye looks towards the sun. All of it is in the walk's shader only;
+  the map's look stays as it is.
 - **The walk's mill is its own model.** The map keeps the painted tower (`mill3d`), which has
   only its two front faces. The walk draws `live3d::mill`, built from the kit after the
   painting, and turns `mill3d`'s rotor on its bearing at `mill::HUB`. It is not in `models()`,

@@ -64,6 +64,12 @@ impl Models {
                 Some(suns) => occlusion::bake(&mut geo, &suns),
                 None => occlusion::clear(&mut geo),
             }
+            // Blades, stalks and ears of grain let the sun through.
+            if let Kind::Grain(_) = kind {
+                for v in &mut geo.vertices {
+                    v.normal.w = live3d::nature::WALK_THIN;
+                }
+            }
             (geo.meshes(), ink.map_or(Vec::new(), |g| g.meshes()))
         })
     }

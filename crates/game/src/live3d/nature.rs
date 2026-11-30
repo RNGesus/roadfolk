@@ -38,6 +38,11 @@ pub const YOUNG_SIZE: f32 = 0.5;
 /// [`leaf_cube`]).
 pub const WALK_LEAF: f32 = 9.0;
 
+/// The grain of thin things the sun shines through in the walk (grain, sailcloth, a flag's
+/// cloth): lit on whichever side the eye sees, and glowing from behind where the sun is on the
+/// other side. The map never sees their backs, so only the walk gives it.
+pub const WALK_THIN: f32 = 10.0;
+
 /// Which tree models are built for: the map's bake (seen from one side, from above: what is
 /// never seen is left out), or the walk's perspective (all round).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
