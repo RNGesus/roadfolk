@@ -286,10 +286,16 @@ The illustrated style also models the map's nature. The paintings `oak.png`, `pi
   loose heap of cubes, never a grid. Colour runs from `OAK_UNDER` (dark olive) at the bottom to `OAK_TOP`
   (yellow-green) at the top, and each cube's top face is lighter than its sides. 3 variants,
   24–26 world px wide (the painting is 25).
-- **Fir**: a flared trunk under tiers of upright green cubes. Each tier steps up toward
-  the trunk and has a recessed lower row beneath its rim. The tiers and their cubes narrow
-  toward a small collar and one upright tip, following `pine.png`. Narrow leaf blocks
-  join the tiers at the centre. Three grown variants and a young fir.
+- **Fir**: laid out by hand from `pine.png`, tier by tier (`FIR_PLANS`: each tier's height,
+  reach, lobe count and turn, and per-lobe nudges to reach and hang that make the rim uneven
+  but always the same way). Each tier is an umbrella of bars running out from the trunk, a
+  cube wide, stepping down a cube at a time to the rim. The bars go in lobes of two, so
+  grooves fan in to the trunk and the rim is lobed with notches between. A dark heart around
+  the trunk fills the space between tiers. On top sits a cross of four cubes round a raised
+  one, then a cube. Colours run blue-green (`FIR_UNDER`) to lit green (`FIR_TOP`). The first
+  variant is the painting; the second is squatter; the third is taller with a fifth tier.
+  The young fir is the painting's top three tiers, small. `firs_taper_to_their_tips` and
+  `fir_foliage_is_continuous_in_height` guard the outline.
 - **Young trees**: one young oak and one young fir, at `YOUNG_SIZE` of the grown height. The game
   draws a tree younger than `YOUNG_UNTIL` with them, as tall on screen as its grown variant
   would be at that growth (`tree_model`, from each baked model's projected height

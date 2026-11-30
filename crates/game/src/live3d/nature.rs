@@ -129,8 +129,8 @@ pub fn stone_size(amount: u8) -> usize {
 /// top, pine.png from deep to mid green.
 const OAK_UNDER: Vec3 = Vec3::new(68.0, 98.0, 20.0);
 const OAK_TOP: Vec3 = Vec3::new(192.0, 186.0, 38.0);
-const FIR_UNDER: Vec3 = Vec3::new(34.0, 76.0, 40.0);
-const FIR_TOP: Vec3 = Vec3::new(87.0, 139.0, 78.0);
+const FIR_UNDER: Vec3 = Vec3::new(22.0, 74.0, 64.0);
+const FIR_TOP: Vec3 = Vec3::new(86.0, 142.0, 112.0);
 
 /// The shape of an oak, as oak.png draws it: a short thick trunk on a flared foot of roots, and
 /// a big rounded crown (centred `centre` high, `rx` across and `rz` up and down) of clusters of
@@ -328,94 +328,186 @@ fn basis(n: Vec3) -> (Vec3, Vec3) {
     (e1, n.cross(e1).normalize())
 }
 
-/// A fir as pine.png draws it: a short thick trunk under tiers of leaf cubes, each tier a wide
-/// ring of cubes stepping up to a narrower ring and a heart, the tiers narrowing into a rounded
-/// cone with a cube on top.
+/// One tier of a fir as `pine.png` lays it out: lobes fanning out from the trunk, each a pair
+/// of bars of leaf cubes stepping down to the rim (see [`conifer`]).
+struct Tier {
+    /// The foot of its rim, where a lobe hangs as written.
+    z: f32,
+    /// How far out a lobe reaches, to the middle of its end cube.
+    reach: f32,
+    lobes: usize,
+    /// Which way its first lobe points, in lobes from the viewer (0 = straight at the viewer,
+    /// 0.5 = the viewer looks into the cleft between two).
+    turn: f32,
+}
+
+/// A fir's layout, read off `pine.png` tier by tier, in model units.
+struct FirPlan {
+    tiers: &'static [Tier],
+    /// The cross of four cubes round a raised one over the top tier: its foot.
+    cross: f32,
+    /// The cube on top: its foot and its top (the tree's height).
+    top: (f32, f32),
+    /// Each lobe's reach and hang are nudged by these in turn, a different start each tier,
+    /// so the rim is as uneven as the painted one but always the same way.
+    reach: &'static [f32],
+    hang: &'static [f32],
+}
+
+/// The grown firs. The first is `pine.png` as drawn: four tiers of 9, 9, 7 and 5 lobes, the
+/// lower two as wide as each other, a cross and a cube on top. The second is squatter, its
+/// lowest tier wider and its lobes turned. The third is taller and slimmer, with a fifth tier.
+const FIR_PLANS: [FirPlan; PINES] = [
+    FirPlan {
+        tiers: &[
+            Tier { z: 3.9, reach: 3.6, lobes: 9, turn: 0.5 },
+            Tier { z: 6.1, reach: 3.5, lobes: 9, turn: 0.0 },
+            Tier { z: 8.6, reach: 2.4, lobes: 7, turn: 0.0 },
+            Tier { z: 10.8, reach: 1.5, lobes: 5, turn: 0.0 },
+        ],
+        cross: 12.5,
+        top: (13.8, 14.7),
+        reach: &[0.0, -0.2, 0.1, -0.08, 0.05, -0.15, 0.08],
+        hang: &[0.0, -0.08, 0.04, -0.12, 0.0, 0.05, -0.05],
+    },
+    FirPlan {
+        tiers: &[
+            Tier { z: 3.7, reach: 3.8, lobes: 10, turn: 0.0 },
+            Tier { z: 5.8, reach: 3.4, lobes: 9, turn: 0.5 },
+            Tier { z: 8.1, reach: 2.3, lobes: 7, turn: 0.25 },
+            Tier { z: 10.2, reach: 1.4, lobes: 5, turn: 0.5 },
+        ],
+        cross: 11.8,
+        top: (13.0, 13.9),
+        reach: &[0.1, -0.2, -0.05, 0.15, -0.3, 0.0],
+        hang: &[-0.1, 0.05, -0.2, 0.0, 0.1, -0.05],
+    },
+    FirPlan {
+        tiers: &[
+            Tier { z: 4.0, reach: 3.4, lobes: 9, turn: 0.0 },
+            Tier { z: 6.0, reach: 3.35, lobes: 9, turn: 0.5 },
+            Tier { z: 8.1, reach: 2.6, lobes: 8, turn: 0.0 },
+            Tier { z: 10.1, reach: 1.95, lobes: 6, turn: 0.5 },
+            Tier { z: 11.9, reach: 1.3, lobes: 5, turn: 0.0 },
+        ],
+        cross: 13.4,
+        top: (14.6, 15.6),
+        reach: &[-0.1, 0.1, -0.25, 0.05, 0.0, -0.15, 0.15, -0.05],
+        hang: &[0.05, -0.2, 0.0, -0.1, 0.1, -0.15, 0.0, 0.05],
+    },
+];
+
+/// The young fir: the painted one's last three tiers, small.
+const YOUNG_FIR: FirPlan = FirPlan {
+    tiers: &[
+        Tier { z: 1.7, reach: 1.9, lobes: 7, turn: 0.5 },
+        Tier { z: 3.0, reach: 1.35, lobes: 6, turn: 0.0 },
+        Tier { z: 4.2, reach: 0.85, lobes: 5, turn: 0.0 },
+    ],
+    cross: 5.2,
+    top: (5.9, 6.6),
+    reach: &[0.0, -0.12, 0.06, -0.06],
+    hang: &[0.0, -0.08, 0.04, -0.12, 0.0],
+};
+
+/// The size of the grown firs' cubes: a lobe's end is as wide as this and two of its bars, the
+/// cube on top a little less, as `pine.png`'s.
+const FIR_BLOCK: f32 = 1.2;
+
+/// A fir as `pine.png` draws it: a short thick trunk under tiers of lobes, each tier an
+/// umbrella of bars stepping down from the trunk to a lobed rim, the tiers narrowing up to a
+/// cross of cubes and a cube on top. Each variant is laid out by hand in [`FIR_PLANS`].
 fn fir(variant: usize) -> Model {
     let mut rng = Rng::new(211 + variant as u64 * 23);
-    let (h, r, tiers) = match variant % PINES {
-        0 => (14.2, 4.0, 4),
-        1 => (13.2, 4.3, 4),
-        _ => (14.8, 3.7, 5),
-    };
     let mut g = Geo::default();
-    conifer(&mut g, &mut rng, h, r, tiers, 0.95, 1.1);
+    conifer(&mut g, &mut rng, &FIR_PLANS[variant % PINES], 1.15, FIR_BLOCK);
     Model { geo: g, ..Default::default() }
 }
 
-/// A young fir, [`YOUNG_SIZE`] of a grown one.
+/// A young fir, about [`YOUNG_SIZE`] of a grown one, its cubes smaller.
 fn young_fir() -> Model {
     let mut rng = Rng::new(241);
     let mut g = Geo::default();
-    conifer(&mut g, &mut rng, 14.2 * YOUNG_SIZE, 4.0 * YOUNG_SIZE * 1.15, 3, 0.3, 0.72);
+    conifer(&mut g, &mut rng, &YOUNG_FIR, 0.4, FIR_BLOCK * 0.62);
     Model { geo: g, ..Default::default() }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn conifer(g: &mut Geo, rng: &mut Rng, h: f32, r: f32, tiers: usize, girth: f32, s: f32) {
-    // The trunk shows under the lowest tier, as pine.png's: short, thick and flared.
-    let z0 = h * 0.27;
-    let trunk = [(girth * 1.9, 0.0), (girth * 1.35, 0.3), (girth * 1.1, 0.9), (girth, z0 + s), (girth * 0.7, h * 0.6)];
+fn conifer(g: &mut Geo, rng: &mut Rng, plan: &FirPlan, girth: f32, b: f32) {
+    let h = plan.top.1;
+    // The trunk shows under the lowest tier, as pine.png's: thick, straight, a little flared.
+    let z0 = plan.tiers[0].z;
+    let trunk = [(girth * 1.35, 0.0), (girth * 1.1, 0.35), (girth, 1.0), (girth * 0.95, z0 + b), (girth * 0.6, h * 0.6)];
     kit::lathe(g, Mat::Trunk, 1.0, Vec3::ZERO, Vec3::Z, &trunk, 8);
-    let a0 = rng.range(0.0, TAU);
     for i in 0..4 {
-        let a = a0 + i as f32 / 4.0 * TAU;
+        let a = 0.3 + i as f32 / 4.0 * TAU;
         let d = vec3(a.cos(), a.sin(), 0.0);
-        let from = d * girth * 0.5 + Vec3::Z * (girth * 1.4);
-        let to = d * girth * 2.1 + Vec3::Z * 0.08;
+        let from = d * girth * 0.5 + Vec3::Z * (girth * 0.8);
+        let to = d * girth * 1.45 + Vec3::Z * 0.08;
         let len = (to - from).length();
-        kit::lathe(g, Mat::Trunk, 0.92, from, to - from, &[(girth * 0.6, 0.0), (girth * 0.4, len * 0.6), (girth * 0.12, len)], 6);
+        kit::lathe(g, Mat::Trunk, 0.92, from, to - from, &[(girth * 0.5, 0.0), (girth * 0.35, len * 0.6), (girth * 0.1, len)], 6);
     }
     paint(g, 0, vec3(200.0, 122.0, 67.0));
-    let ztop = h - s * 1.72;
-    let colour = |q: Vec3, lift: f32, rng: &mut Rng| {
-        let t = (0.55 * (q.z / h) + 0.45 * lift).clamp(0.0, 1.0);
-        FIR_UNDER.lerp(FIR_TOP, t) * jitter(rng, 0.05)
-    };
-    let cube = |g: &mut Geo, q: Vec3, m: f32, rgb: Vec3| leaf_cube(g, q - Vec3::splat(m * 0.5), q + Vec3::splat(m * 0.5), rgb, rgb.lerp(FIR_UNDER, 0.3));
-    for i in 0..=tiers {
-        let t = i as f32 / tiers as f32;
-        let zb = z0 + (ztop - z0) * t;
-        let big = r * (h - zb) / (h - z0);
-        let s = s * (1.0 - 0.33 * t);
-        if i > 0 {
-            let half = vec3(big, big, 0.0) * 0.36;
-            let below = zb - (ztop - z0) / tiers as f32;
-            leaf_cube(g, Vec3::Z * below - half, Vec3::Z * (zb + s) + half, FIR_UNDER.lerp(FIR_TOP, 0.45), FIR_UNDER);
-        }
-        let turn = rng.range(0.0, TAU);
-        // A tier as pine.png's: rings from its wide rim inwards, each a step higher, the rim
-        // hanging a second ring under it, so from the side a tier is a thick skirt sloping up
-        // to the heart, never a flat disc; the rim's cubes bunch in clumps, so its edge is
-        // lobed.
-        let outer = (big - s * 0.5).max(0.0);
-        let steps = (outer / (s * 0.95)).ceil() as usize;
-        for k in 0..=steps {
-            let rad = outer * (1.0 - k as f32 / steps.max(1) as f32);
-            if k > 1 && rad < s * 0.45 && i < tiers {
-                // The heart of a tier under another: hidden.
-                continue;
-            }
-            let up = s * 0.35 * k as f32;
-            let lift = if k == 0 { 0.2 } else { 0.7 };
-            let n = if rad < s * 0.45 { 1 } else { ((TAU * rad / s).round() as usize).max(3) };
-            let turn = turn + k as f32 * 0.5;
-            let rings: &[(f32, f32, f32)] = if k == 0 { &[(1.0, 0.0, 0.2), (0.92, -0.48, 0.0)] } else { &[(1.0, 0.0, lift)] };
-            for &(wide, down, lift) in rings {
-                for j in 0..n {
-                    let a = turn + j as f32 / n as f32 * TAU;
-                    // Clumps of two or three: the rim's lobes.
-                    let lobe = if k == 0 { 1.0 + 0.07 * (a * n as f32 / 2.5).cos() } else { 1.0 };
-                    let m = s * rng.range(0.92, 1.02);
-                    let q = vec3(a.cos(), a.sin(), 0.0) * rad * wide * lobe + Vec3::Z * (zb + up + down * s + m * 0.5 + rng.range(-0.06, 0.06) * s);
-                    let rgb = colour(q, lift, rng);
-                    cube(g, q, m, rgb);
+    // Up the tree the blocks go from the shaded blue-green to the sunlit yellow-green, and out
+    // a lobe from its root to its lit end.
+    let colour = |z: f32, out: f32| FIR_UNDER.lerp(FIR_TOP, (0.5 + 0.3 * (z / h) + 0.3 * out).clamp(0.0, 1.0));
+    // The viewer looks along -(1, 1): a lobe at turn 0 points at them.
+    let front = PI * 0.25;
+    // The stem the tiers grow from, dark, up through their hearts to the cross.
+    let stem = vec3(b, b, 0.0) * 0.45;
+    leaf_cube(g, Vec3::Z * z0 - stem, Vec3::Z * plan.cross + stem, FIR_UNDER, FIR_UNDER * 0.7);
+    for (i, tier) in plan.tiers.iter().enumerate() {
+        // A tier as the painted ones: an umbrella of bars half a block wide running out from
+        // the trunk, stepping down a cube at a time to the rim, so its top is rows of cubes
+        // with grooves fanning between them. The bars go in lobes of two or three, the middle
+        // ones reaching furthest, so the rim is lobed, with a notch between lobes.
+        let w = b * 0.72;
+        let run = w;
+        let rise = b * 0.3;
+        let end_high = b * 0.75;
+        let per = TAU * tier.reach / tier.lobes as f32;
+        let bars = ((per / w - 0.6).floor() as usize).clamp(2, 3);
+        // The heart: dark, under the umbrella's middle and up to the next, so between the
+        // tiers the walk sees shade round the trunk, never the trunk.
+        let next = plan.tiers.get(i + 1).map_or(plan.cross, |t| t.z);
+        let core = vec3(1.0, 1.0, 0.0) * (tier.reach * 0.3).max(b * 0.5);
+        leaf_cube(g, Vec3::Z * (tier.z + b * 0.3) - core, Vec3::Z * (next + b * 0.3) + core, FIR_UNDER, FIR_UNDER * 0.7);
+        for l in 0..tier.lobes {
+            let reach = tier.reach + plan.reach[(l + i * 3) % plan.reach.len()] * b;
+            let hang = plan.hang[(l + i * 2) % plan.hang.len()] * b;
+            let mid = front + (l as f32 + tier.turn) / tier.lobes as f32 * TAU;
+            for k in 0..bars {
+                let off = k as f32 - (bars - 1) as f32 * 0.5;
+                let a = mid + off * w / tier.reach;
+                let (d, t) = (vec3(a.cos(), a.sin(), 0.0), vec3(-a.sin(), a.cos(), 0.0));
+                let end = reach + w * 0.5 - off.abs() * w * 0.5;
+                // One of the pair hangs a little lower, the left or the right by turns.
+                let foot = tier.z + hang - if (k + l) % 2 == 0 { 0.0 } else { b * 0.1 };
+                // A hair apart per bar, so the tops of neighbouring bars, where they run
+                // into each other by the trunk, never lie in one plane.
+                let hair = k as f32 * 0.012;
+                for j in 0.. {
+                    let r1 = end - run * j as f32;
+                    if r1 < tier.reach * 0.25 {
+                        break;
+                    }
+                    let r0 = (r1 - run * if j == 0 { 1.0 } else { 1.04 }).max(tier.reach * 0.15);
+                    let z0 = foot + rise * 0.6 * j as f32;
+                    let z1 = foot + end_high + rise * j as f32 + hair;
+                    let rgb = colour(z1, 1.0 - 0.15 * j as f32) * jitter(rng, 0.04);
+                    leaf_box(g, d * r0 - t * (w * 0.47) + Vec3::Z * z0, [d * (r1 - r0), t * (w * 0.94), Vec3::Z * (z1 - z0)], rgb, rgb.lerp(FIR_UNDER, 0.4));
                 }
             }
         }
     }
-    let half = vec3(s * 0.31, s * 0.31, 0.0);
-    leaf_cube(g, Vec3::Z * (ztop + s * 0.65) - half, Vec3::Z * h + half, FIR_TOP, FIR_TOP.lerp(FIR_UNDER, 0.3));
+    // The cross: four short lobes round a raised cube, the first at the viewer, and the tall
+    // cube on top, a little narrower.
+    let cube = |g: &mut Geo, x: Vec3, half: f32, tall: f32, rgb: Vec3| leaf_cube(g, x - vec3(half, half, 0.0), x + vec3(half, half, tall), rgb, rgb.lerp(FIR_UNDER, 0.45));
+    for l in 0..4 {
+        let a = front + l as f32 / 4.0 * TAU;
+        cube(g, vec3(a.cos(), a.sin(), 0.0) * b * 0.62 + Vec3::Z * plan.cross, b * 0.38, b * 0.8, colour(plan.cross + b, 0.9) * jitter(rng, 0.04));
+    }
+    cube(g, Vec3::Z * (plan.cross + b * 0.3), b * 0.42, plan.top.0 - plan.cross, colour(plan.top.0, 0.8));
+    cube(g, Vec3::Z * plan.top.0, b * 0.46, plan.top.1 - plan.top.0, FIR_TOP);
 }
 
 // ------------------------------------------------------------------ stones
@@ -850,7 +942,10 @@ mod tests {
     /// A fir's crown, as `pine.png`'s, tapers to its tip: every leaf cube lies inside the cone
     /// from its widest rim up to its top (give or take `slack` of a cube for the tiers' lobes).
     /// It catches a top that swells out over the tier under it, or a tier wider than the one
-    /// below. The leaf cubes' greatest reach from the trunk is measured in slices up the tree.
+    /// below. The leaf cubes' greatest reach from the trunk is measured in slices up the tree;
+    /// the cone stands on the highest slice as wide as the widest (within the slack), as the
+    /// painted fir's two lowest tiers are as wide as each other, and ends in a `cube` across, as
+    /// the painted one ends in a cube, not a point.
     fn fits_its_cone(model: &Model, cube: f32) -> Result<(), String> {
         let slice = 0.25;
         let mut reach: Vec<(f32, f32)> = Vec::new();
@@ -864,10 +959,12 @@ mod tests {
         }
         reach.sort_by(|a, b| a.0.total_cmp(&b.0));
         let top = reach.last().map(|&(z, _)| z + slice).ok_or("no leaf cubes")?;
-        let &(z0, widest) = reach.iter().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
+        let widest = reach.iter().map(|&(_, r)| r).fold(0.0, f32::max);
         let slack = cube * 0.5;
+        let z0 = reach.iter().filter(|&&(_, r)| r >= widest - slack).map(|&(z, _)| z).fold(f32::MIN, f32::max);
         for &(z, r) in reach.iter().filter(|&&(z, _)| z > z0) {
-            let cone = widest * (top - z) / (top - z0);
+            let tip = cube * 0.5;
+            let cone = tip + (widest - tip) * (top - z) / (top - z0);
             if r > cone + slack {
                 return Err(format!("at height {z:.2} of {top:.2} the crown reaches {r:.2} from the trunk, the cone only {cone:.2} (+{slack:.2})"));
             }
