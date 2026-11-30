@@ -288,8 +288,11 @@ pub struct World {
 }
 
 impl World {
+    /// Side length in nodes of a newly generated world.
+    pub const DEFAULT_MAP_SIZE: u32 = 64;
+
     pub fn new(seed: u64) -> World {
-        let map = Map::generate(64, 64, seed);
+        let map = Map::generate(Self::DEFAULT_MAP_SIZE, Self::DEFAULT_MAP_SIZE, seed);
         let n = map.len();
         let mut world = World {
             seed,

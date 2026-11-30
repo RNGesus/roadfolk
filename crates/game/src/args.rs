@@ -1,0 +1,339 @@
+//! Command-line options shared by the native executable and the browser query.
+
+use std::{iter::Peekable, num::NonZeroU32};
+
+use sim::{BuildingKind, World};
+
+pub const HELP: &str = "Roadfolk — road-economy POC
+Usage: roadfolk [OPTIONS]
+
+Game:
+  -h, --help             Show this help
+  --demo                 Start with a built economy
+  --seed TEXT            Start on a map seeded by a number or word
+  --continue             Load the most recent save
+  --menu PAGE            Open main, new, load, save (in a game), or options
+  --walk                 Start in first person
+  --look-at forest|X,Y   Aim at the woods or a map node before entering the walk
+  --warmup TICKS         Advance the simulation before drawing
+  --palette              Open the build palette
+  --stock                Open the stock panel
+  --ui-scale SCALE       Set the initial display scale
+  --zoom ZOOM            Set the initial zoom (also used by lineups)
+  --hq castle|tower      Choose the headquarters model (default: castle)
+
+Art review:
+  --lineup               Show live models beside their illustrations
+  --nature               Show nature in the lineup instead of buildings
+  --kinds KIND,...       Filter the lineup by building kind (e.g. Mill,Well)
+  --debug-parts          Draw model parts in flat colours
+
+Native:
+  --headless             Print a simulation report without opening a window
+  --minutes N            Set report length in game minutes (default: 20)
+  --size WIDTHxHEIGHT    Set the window size (default: 1280x800; min: 320x240)
+  --max-fps N            Cap the frame rate
+  --screenshot FILE      Write a PNG and exit
+  --screenshot-frame N   Capture on frame N (default: 10; after any walk test)
+  --walk-test            Run the first-person construction test and exit
+  --walk-lineup DIR      Write four views of each building (or --nature) and exit
+  --visible              Use a normal window instead of Xvfb for captures";
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum LookAt {
+    Forest,
+    Node(u32, u32),
+}
+
+pub struct Args {
+    pub help: bool,
+    pub seed: Option<String>,
+    pub demo: bool,
+    pub resume: bool,
+    pub menu: Option<String>,
+    pub walk: bool,
+    pub walk_test: bool,
+    pub walk_lineup: Option<String>,
+    pub look_at: Option<LookAt>,
+    pub warmup: u64,
+    pub screenshot: Option<String>,
+    pub screenshot_frame: u32,
+    pub ui_scale: Option<f32>,
+    pub zoom: Option<f32>,
+    pub palette: bool,
+    pub lineup: bool,
+    pub nature: bool,
+    pub stock: bool,
+    pub headless: bool,
+    pub minutes: u32,
+    pub size: (i32, i32),
+    pub max_fps: Option<NonZeroU32>,
+    pub visible: bool,
+    pub kinds: Vec<BuildingKind>,
+    pub hq_castle: bool,
+    pub debug_parts: bool,
+}
+
+impl Args {
+    /// Keep valid options even if another option fails, so a browser URL can still open the game.
+    pub fn parse(input: impl IntoIterator<Item = String>) -> (Self, Vec<String>) {
+        let mut args = Self {
+            help: false,
+            seed: None,
+            demo: false,
+            resume: false,
+            menu: None,
+            walk: false,
+            walk_test: false,
+            walk_lineup: None,
+            look_at: None,
+            warmup: 0,
+            screenshot: None,
+            screenshot_frame: 10,
+            ui_scale: None,
+            zoom: None,
+            palette: false,
+            lineup: false,
+            nature: false,
+            stock: false,
+            headless: false,
+            minutes: 20,
+            size: (1280, 800),
+            max_fps: None,
+            visible: false,
+            kinds: Vec::new(),
+            hq_castle: true,
+            debug_parts: false,
+        };
+        let mut errors = Vec::new();
+        let mut it = input.into_iter().peekable();
+        while let Some(flag) = it.next() {
+            if let Err(e) = args.apply(&flag, &mut it) {
+                errors.push(e);
+            }
+        }
+        if args.walk_test {
+            if args.headless || args.lineup || args.walk_lineup.is_some() {
+                errors.push(
+                    "--walk-test cannot run with --headless, --lineup or --walk-lineup".into(),
+                );
+            }
+            args.seed.get_or_insert_with(|| "7".into());
+        }
+        if args.menu.as_deref() == Some("save")
+            && !(args.resume || args.walk || args.demo || args.seed.is_some() || args.warmup > 0)
+        {
+            errors.push("--menu save requires a game (e.g. --demo, --seed or --continue)".into());
+            args.menu = None;
+        }
+        if let Some(LookAt::Node(x, y)) = args.look_at {
+            if !args.resume && x.max(y) >= World::DEFAULT_MAP_SIZE {
+                errors.push(format!(
+                    "--look-at: X,Y must be on the {0}x{0} map",
+                    World::DEFAULT_MAP_SIZE
+                ));
+                args.look_at = None;
+            }
+        }
+        (args, errors)
+    }
+
+    fn apply(
+        &mut self,
+        flag: &str,
+        it: &mut Peekable<impl Iterator<Item = String>>,
+    ) -> Result<(), String> {
+        let mut value = || {
+            it.next_if(|v| !v.starts_with("--") && v != "-h")
+                .filter(|v| !v.trim().is_empty())
+                .ok_or_else(|| format!("{flag} requires a value"))
+        };
+        let bad = |expected| format!("{flag} wants {expected}");
+        let positive_finite = |text: String| {
+            text.parse::<f32>()
+                .ok()
+                .filter(|v| v.is_finite() && *v > 0.0)
+        };
+        match flag {
+            "-h" | "--help" => self.help = true,
+            "--seed" => self.seed = Some(value()?),
+            "--walk" => self.walk = true,
+            "--look-at" => {
+                self.look_at = Some(match value()?.as_str() {
+                    "forest" => LookAt::Forest,
+                    xy => {
+                        let (x, y) = xy
+                            .split_once(',')
+                            .and_then(|(x, y)| {
+                                Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
+                            })
+                            .ok_or_else(|| bad("forest or X,Y on the map"))?;
+                        LookAt::Node(x, y)
+                    }
+                });
+            }
+            "--demo" => self.demo = true,
+            "--continue" => self.resume = true,
+            "--menu" => {
+                let page = value()?;
+                if !matches!(page.as_str(), "main" | "new" | "load" | "save" | "options") {
+                    return Err(bad("one of: main, new, load, save, options"));
+                }
+                self.menu = Some(page);
+            }
+            "--warmup" => {
+                self.warmup = value()?.parse().map_err(|_| bad("a nonnegative integer"))?
+            }
+            "--ui-scale" => {
+                self.ui_scale =
+                    Some(positive_finite(value()?).ok_or_else(|| bad("a finite positive number"))?)
+            }
+            "--zoom" => {
+                self.zoom =
+                    Some(positive_finite(value()?).ok_or_else(|| bad("a finite positive number"))?)
+            }
+            "--palette" => self.palette = true,
+            "--lineup" => self.lineup = true,
+            "--hq" => {
+                self.hq_castle = match value()?.as_str() {
+                    "castle" => true,
+                    "tower" => false,
+                    _ => return Err(bad("castle or tower")),
+                }
+            }
+            "--nature" => self.nature = true,
+            "--debug-parts" => self.debug_parts = true,
+            "--stock" => self.stock = true,
+            #[cfg(not(target_arch = "wasm32"))]
+            "--size" => {
+                let size = value()?;
+                self.size = size
+                    .split_once('x')
+                    .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
+                    .filter(|&(w, h)| w >= 320 && h >= 240)
+                    .ok_or_else(|| bad("WIDTHxHEIGHT, at least 320x240"))?;
+            }
+            "--kinds" => {
+                let kinds = value()?
+                    .split(',')
+                    .map(|name| {
+                        BuildingKind::ALL
+                            .into_iter()
+                            .find(|k| format!("{k:?}").eq_ignore_ascii_case(name.trim()))
+                            .ok_or_else(|| format!("--kinds: no building kind {name:?}"))
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                self.kinds.extend(kinds);
+            }
+            // File output, smoke test and text report are only useful on native builds.
+            #[cfg(not(target_arch = "wasm32"))]
+            "--walk-lineup" => {
+                self.walk_lineup = Some(value()?);
+                self.walk = true;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            "--walk-test" => {
+                self.walk_test = true;
+                self.walk = true;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            "--screenshot" => self.screenshot = Some(value()?),
+            #[cfg(not(target_arch = "wasm32"))]
+            "--screenshot-frame" => {
+                self.screenshot_frame = value()?
+                    .parse::<NonZeroU32>()
+                    .map_err(|_| bad("a positive integer"))?
+                    .get();
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            "--headless" => self.headless = true,
+            #[cfg(not(target_arch = "wasm32"))]
+            "--minutes" => {
+                self.minutes = value()?.parse().map_err(|_| bad("a nonnegative integer"))?
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            "--max-fps" => {
+                self.max_fps = Some(value()?.parse().map_err(|_| bad("a positive integer"))?)
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            "--visible" => self.visible = true,
+            _ => return Err(format!("unknown argument {flag:?}")),
+        }
+        Ok(())
+    }
+}
+
+/// Natively, report argument errors before returning to the shell. In the browser, warn and
+/// continue: stderr has no visible destination on wasm32-unknown-unknown.
+pub fn report_errors(errors: &[String]) {
+    if errors.is_empty() {
+        return;
+    }
+    for e in errors {
+        #[cfg(not(target_arch = "wasm32"))]
+        eprintln!("{e}");
+        #[cfg(target_arch = "wasm32")]
+        macroquad::logging::warn!("{e}");
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        eprintln!("Try --help for usage.");
+        std::process::exit(2);
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    fn parse(flags: &str) -> (Args, Vec<String>) {
+        Args::parse(flags.split_whitespace().map(str::to_owned))
+    }
+
+    #[test]
+    fn accepts_help_and_valid_options() {
+        let (args, errors) = parse("--help --seed meadow --demo --menu save --look-at 63,0 --size 1600x1000 --hq tower --kinds mill,Well --zoom 6");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(args.help && args.demo && !args.hq_castle);
+        assert_eq!(args.look_at, Some(LookAt::Node(63, 0)));
+        assert_eq!(args.size, (1600, 1000));
+        assert_eq!(args.kinds, [BuildingKind::Mill, BuildingKind::Well]);
+        assert_eq!(args.zoom, Some(6.0));
+    }
+
+    #[test]
+    fn reports_bad_values_and_keeps_later_flags() {
+        for (flag, value) in [
+            ("--minuets", ""),
+            ("--minutes", "no"),
+            ("--warmup", "-1"),
+            ("--screenshot-frame", "0"),
+            ("--max-fps", "0"),
+            ("--size", "319x240"),
+            ("--ui-scale", "inf"),
+            ("--zoom", "NaN"),
+            ("--menu", "foo"),
+            ("--menu", "save"),
+            ("--hq", "large"),
+            ("--kinds", "Mill,Wrong"),
+            ("--look-at", "bad"),
+            ("--look-at", "64,0"),
+            ("--seed", ""),
+            ("--screenshot", ""),
+            ("--walk-lineup", ""),
+        ] {
+            let (args, errors) = parse(&format!("{flag} {value} --stock"));
+            assert_eq!(errors.len(), 1, "{flag} {value}: {errors:?}");
+            assert!(errors[0].contains(flag), "{errors:?}");
+            assert!(args.stock);
+            assert!(args.kinds.is_empty());
+        }
+    }
+
+    #[test]
+    fn walk_test_cannot_be_bypassed_by_another_mode() {
+        for mode in ["--headless", "--lineup", "--walk-lineup dir"] {
+            assert_eq!(parse(&format!("--walk-test {mode}")).1.len(), 1);
+        }
+    }
+}

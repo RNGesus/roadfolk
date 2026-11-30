@@ -1,6 +1,7 @@
 //! Roadfolk POC front-end: draws the `sim` world with macroquad and turns input into sim Commands.
 //! All game rules live in the `sim` crate; this file only renders and handles input.
 
+mod args;
 mod art;
 mod fx;
 mod gfx;
@@ -19,9 +20,10 @@ mod figures;
 mod web;
 mod walk;
 
-use std::num::NonZeroU32;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
+use args::{Args, LookAt};
 use art::Art;
 use gfx::Gfx;
 use macroquad::prelude::*;
@@ -159,138 +161,6 @@ fn window_conf(size: (i32, i32)) -> Conf {
     }
 }
 
-struct Args {
-    /// `--seed`: a number or any word (see [`saves::seed_from_text`]); starts that map directly.
-    seed: Option<String>,
-    demo: bool,
-    /// `--continue`: load the most recent save, skipping the start menu.
-    resume: bool,
-    /// `--menu PAGE`: open this menu page (main, new, load, save, options), e.g. for screenshots.
-    menu: Option<String>,
-    walk: bool,
-    walk_test: bool,
-    /// `--walk-lineup DIR`: each live building as the walk draws it, from four sides, one PNG
-    /// per kind (`--kinds` picks some), then exit.
-    walk_lineup: Option<String>,
-    /// `--look-at forest` or `--look-at X,Y`: the map looks there first, so `--walk` steps in
-    /// before it (`forest`: the thickest woods with stones in them), for screenshots.
-    look_at: Option<String>,
-    warmup: u64,
-    screenshot: Option<String>,
-    /// `--screenshot-frame N`: take the screenshot on frame N (10 by default); later frames
-    /// show smoke and other effects that take a few seconds to build up.
-    screenshot_frame: u32,
-    ui_scale: Option<f32>,
-    zoom: Option<f32>,
-    palette: bool,
-    /// `--lineup`: the live models beside their paintings (see `live3d::lineup`).
-    lineup: bool,
-    /// `--nature`: the lineup (or `--walk-lineup`) shows the trees, stone heaps and fields instead.
-    nature: bool,
-    stock: bool,
-    /// Run the simulation only, print a report, never open a window.
-    headless: bool,
-    minutes: u32,
-    /// Window size (also the virtual screen size for offscreen screenshots).
-    size: (i32, i32),
-    max_fps: Option<NonZeroU32>,
-    /// Take screenshots in a visible window instead of on a virtual display.
-    visible: bool,
-    /// The buildings for `--lineup` and `--walk-lineup` (`--kinds Mill,Well`); all if empty.
-    kinds: Vec<BuildingKind>,
-}
-
-fn parse_args() -> Args {
-    let mut args = Args {
-        seed: None,
-        demo: false,
-        resume: false,
-        menu: None,
-        walk: false,
-        walk_test: false,
-        walk_lineup: None,
-        look_at: None,
-        warmup: 0,
-        screenshot: None,
-        screenshot_frame: 10,
-        ui_scale: None,
-        zoom: None,
-        palette: false,
-        lineup: false,
-        nature: false,
-        stock: false,
-        headless: false,
-        minutes: 20,
-        size: (1280, 800),
-        max_fps: None,
-        visible: false,
-        kinds: Vec::new(),
-    };
-    let mut it = web::args().into_iter().peekable();
-    while let Some(a) = it.next() {
-        match a.as_str() {
-            "--seed" => args.seed = it.next().filter(|v| !v.trim().is_empty()),
-            "--walk" => args.walk = true,
-            // Native only, as the lineup it draws is written to files.
-            #[cfg(not(target_arch = "wasm32"))]
-            "--walk-lineup" => { args.walk_lineup = it.next(); args.walk = true; },
-            // A native check: in the browser it would stop the game after ten frames.
-            #[cfg(not(target_arch = "wasm32"))]
-            "--walk-test" => { args.walk_test = true; args.walk = true; },
-            "--look-at" => args.look_at = it.next(),
-            "--demo" => args.demo = true,
-            "--continue" => args.resume = true,
-            "--menu" => args.menu = it.next(),
-            "--warmup" => args.warmup = it.next().and_then(|v| v.parse().ok()).unwrap_or(0),
-            "--screenshot" => args.screenshot = it.next(),
-            "--screenshot-frame" => args.screenshot_frame = it.next().and_then(|v| v.parse().ok()).unwrap_or(10).max(1),
-            "--ui-scale" => args.ui_scale = it.next().and_then(|v| v.parse().ok()),
-            "--zoom" => args.zoom = it.next().and_then(|v| v.parse().ok()),
-            "--palette" => args.palette = true,
-            "--lineup" => args.lineup = true,
-            "--hq" => match it.next_if(|v| !v.starts_with("--")).as_deref() {
-                Some("castle") => live3d::HQ_CASTLE.store(true, std::sync::atomic::Ordering::Relaxed),
-                Some("tower") => live3d::HQ_CASTLE.store(false, std::sync::atomic::Ordering::Relaxed),
-                _ => eprintln!("--hq wants castle or tower"),
-            },
-            "--nature" => args.nature = true,
-            "--debug-parts" => live3d::DEBUG_PARTS.store(true, std::sync::atomic::Ordering::Relaxed),
-            "--stock" => args.stock = true,
-            "--headless" => args.headless = true,
-            "--minutes" => args.minutes = it.next().and_then(|v| v.parse().ok()).unwrap_or(20),
-            "--max-fps" => {
-                args.max_fps = it.next().and_then(|v| v.parse().ok());
-                if args.max_fps.is_none() {
-                    eprintln!("--max-fps wants a positive integer");
-                }
-            }
-            "--size" => {
-                let v = it.next().unwrap_or_default();
-                match v.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))) {
-                    Some((w, h)) if w >= 320 && h >= 240 => args.size = (w, h),
-                    _ => eprintln!("--size wants WIDTHxHEIGHT, e.g. 1600x1000"),
-                }
-            }
-            "--visible" => args.visible = true,
-            "--kinds" => {
-                for name in it.next().unwrap_or_default().split(',') {
-                    match BuildingKind::ALL.into_iter().find(|k| format!("{k:?}").eq_ignore_ascii_case(name)) {
-                        Some(k) => args.kinds.push(k),
-                        None => eprintln!("--kinds: no building kind {name:?}"),
-                    }
-                }
-            }
-            _ => eprintln!("unknown argument {a}"),
-        }
-    }
-    if args.walk_test && args.seed.is_none() { args.seed = Some("7".into()); }
-    if args.lineup {
-        let _ = live3d::ONLY_KINDS.set(args.kinds.clone());
-        let _ = live3d::NATURE_LINEUP.set(args.nature);
-    }
-    args
-}
-
 /// `--headless`: no window, no GPU. Builds the demo economy (there is no player to build anything)
 /// and prints what it makes per in-game minute.
 fn run_headless(args: &Args) {
@@ -358,12 +228,18 @@ fn prepare_output_dirs(args: &Args) -> Result<(), String> {
 }
 
 fn main() {
-    let args = parse_args();
-    if args.headless {
-        if args.walk_test {
-            eprintln!("--walk-test requires a window; it cannot run with --headless");
-            std::process::exit(2);
+    let (args, errors) = Args::parse(web::args());
+    args::report_errors(&errors);
+    if args.help {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            println!("{}", args::HELP);
+            return;
         }
+        #[cfg(target_arch = "wasm32")]
+        macroquad::logging::info!("{}", args::HELP);
+    }
+    if args.headless {
         run_headless(&args);
         return;
     }
@@ -376,6 +252,12 @@ fn main() {
         if let Some(code) = rerun_offscreen(args.size) {
             std::process::exit(code);
         }
+    }
+    live3d::HQ_CASTLE.store(args.hq_castle, Ordering::Relaxed);
+    live3d::DEBUG_PARTS.store(args.debug_parts, Ordering::Relaxed);
+    if args.lineup {
+        let _ = live3d::ONLY_KINDS.set(args.kinds.clone());
+        let _ = live3d::NATURE_LINEUP.set(args.nature);
     }
     macroquad::Window::from_config(window_conf(args.size), play(args));
 }
@@ -421,7 +303,10 @@ async fn play(args: Args) {
     if let Some(spec) = &args.look_at {
         match look_target(&game.world.map, spec) {
             Some(n) => game.view.cam = game.node_pos[n as usize],
-            None => eprintln!("--look-at wants forest or X,Y on the map"),
+            None => args::report_errors(&[match spec {
+                LookAt::Forest => "--look-at: no woods with stones found".into(),
+                LookAt::Node(x, y) => format!("--look-at: {x},{y} is outside the {}x{} map", game.world.map.w, game.world.map.h),
+            }]),
         }
     }
     if args.walk { game.run(Action::Walk); }
@@ -431,7 +316,9 @@ async fn play(args: Args) {
         game.art.finish_baking();
     }
     if let Some(page) = &args.menu {
-        app.show(page);
+        if let Err(e) = app.show(page) {
+            args::report_errors(&[e.into()]);
+        }
     }
     let game = &mut app.game;
     game.palette_open = args.palette;
@@ -471,7 +358,7 @@ async fn play(args: Args) {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(dir) = args.walk_lineup.as_deref().filter(|_| frame == 3) {
             if args.nature { walk::nature_lineup(&app.game, dir) } else { walk::lineup(&app.game, &args.kinds, dir) }
-            break;
+            return;
         }
         if args.walk_test && frame == 10 && args.screenshot.is_none() {
             return;
@@ -1551,31 +1438,29 @@ fn draw_polyline(pts: &[Vec2], width: f32, c: Color) {
 
 /// Where `--look-at` points the map: a node `X,Y`, or `forest`, the open node with the most
 /// trees and stone heaps round it (at least one heap).
-fn look_target(map: &Map, spec: &str) -> Option<NodeId> {
-    if spec == "forest" {
-        let (w, h) = (map.w as i32, map.h as i32);
-        let score = |n: NodeId| {
-            let (x, y) = map.xy(n);
-            let (mut trees, mut rocks) = (0, 0);
-            for dy in -4..=4i32 {
-                for dx in -4..=4i32 {
-                    let (nx, ny) = (x as i32 + dx, y as i32 + dy);
-                    if (0..w).contains(&nx) && (0..h).contains(&ny) {
-                        match map.object[map.node(nx as u32, ny as u32) as usize] {
-                            Object::Tree { .. } => trees += 1,
-                            Object::Rock { .. } => rocks += 1,
-                            _ => {}
-                        }
+fn look_target(map: &Map, spec: &LookAt) -> Option<NodeId> {
+    if let LookAt::Node(x, y) = *spec {
+        return (x < map.w && y < map.h).then(|| map.node(x, y));
+    }
+    let (w, h) = (map.w as i32, map.h as i32);
+    let score = |n: NodeId| {
+        let (x, y) = map.xy(n);
+        let (mut trees, mut rocks) = (0, 0);
+        for dy in -4..=4i32 {
+            for dx in -4..=4i32 {
+                let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+                if (0..w).contains(&nx) && (0..h).contains(&ny) {
+                    match map.object[map.node(nx as u32, ny as u32) as usize] {
+                        Object::Tree { .. } => trees += 1,
+                        Object::Rock { .. } => rocks += 1,
+                        _ => {}
                     }
                 }
             }
-            (rocks > 0).then_some(trees + 3 * rocks.min(3))
-        };
-        return (0..map.len() as NodeId).filter(|&n| map.object[n as usize] == Object::None).filter_map(|n| score(n).map(|s| (n, s))).max_by_key(|&(_, s)| s).map(|(n, _)| n);
-    }
-    let (x, y) = spec.split_once(',')?;
-    let (x, y) = (x.trim().parse().ok()?, y.trim().parse().ok()?);
-    (x < map.w && y < map.h).then(|| map.node(x, y))
+        }
+        (rocks > 0).then_some(trees + 3 * rocks.min(3))
+    };
+    (0..map.len() as NodeId).filter(|&n| map.object[n as usize] == Object::None).filter_map(|n| score(n).map(|s| (n, s))).max_by_key(|&(_, s)| s).map(|(n, _)| n)
 }
 
 fn tree_scale(z: f32, age: u32, n: NodeId) -> f32 {

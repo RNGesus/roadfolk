@@ -127,18 +127,17 @@ impl App {
     }
 
     /// Open a menu page by name (`--menu`): main, new, load, save (during a game) or options.
-    pub fn show(&mut self, name: &str) {
+    pub fn show(&mut self, name: &str) -> Result<(), &'static str> {
         self.page = Some(match name {
             "new" => Page::New(NewGame::new()),
             "load" => Page::Load(Slots::new(false)),
             "save" if self.session.is_some() => Page::Save(Slots::new(true)),
             "options" => Page::Options,
             "main" => self.main(),
-            _ => {
-                eprintln!("--menu wants one of: main, new, load, save (with --demo or --seed), options");
-                self.main()
-            }
+            "save" => return Err("--menu save requires an active game"),
+            _ => return Err("--menu wants one of: main, new, load, save, options"),
         });
+        Ok(())
     }
 
     /// One frame: update and draw the game and whatever menu is open. False when the game should end.
