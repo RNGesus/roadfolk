@@ -143,13 +143,27 @@ mod tests {
     fn worker_tools_fit_their_scenes() {
         for pose in Pose::ALL {
             for f in 0..POSE_FRAMES {
-                let (sc, _, _) = worker(pose, f);
+                let (sc, hands, stride) = worker(pose, f);
+                let margin = 0.3;
+                let [w, d, h] = [sc.w, sc.d, sc.h].map(|n| n as f32 + margin);
+                // Tools can dip below ground (e.g. the spade).
+                let fits = |lo: V3, hi: V3| {
+                    lo[0] >= -margin && lo[1] >= -margin && hi[0] <= w && hi[1] <= d && hi[2] <= h
+                };
                 assert!(!sc.prims.is_empty(), "{pose:?} {f} has no tool");
                 for p in &sc.prims {
                     let (lo, hi) = p.sdf.aabb();
-                    let inside = (0..2).all(|i| lo[i] >= -0.3 && hi[i] <= 10.3) && hi[2] <= 11.3;
-                    assert!(inside, "{pose:?} {f}: {:?} leaves the box", p.sdf);
+                    assert!(fits(lo, hi), "{pose:?} {f}: {:?} leaves the box", p.sdf);
                 }
+                for (i, [x, y, z]) in hands.into_iter().enumerate() {
+                    let hand = [x + WORKER_OFFSET, y + WORKER_OFFSET, z];
+                    assert!(fits(hand, hand) && z >= -margin, "{pose:?} {f} hand {i} leaves the box: {hand:?}");
+                    let distance = sc.prims.iter().map(|p| p.sdf.d(hand)).fold(f32::INFINITY, f32::min);
+                    // The free sowing hand reaches about 2.053 units from the nearest prim.
+                    assert!(distance <= 2.1, "{pose:?} {f} hand {i} is {distance} units from the tool");
+                }
+                // Keep the stance within the pixel settler's normal walk stride, in either direction.
+                assert!((-1.0..=1.0).contains(&stride), "{pose:?} {f} has invalid stride {stride}");
             }
         }
     }
