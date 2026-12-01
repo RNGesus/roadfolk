@@ -336,7 +336,6 @@ fn fields_across() -> Vec2 {
 pub struct Scene {
     /// The map and regional geography the terrain was built for.
     made_for: (u32, u32, u64),
-    pub(super) regions: Regions,
     looks: Vec<Look>,
     terrain: Vec<MeshBuffer>,
     buildings: HashMap<BuildingKind, BuildingMesh>,
@@ -350,14 +349,12 @@ pub struct Scene {
 }
 
 impl Scene {
-    pub(super) fn new(world: &World) -> Self {
+    pub(super) fn new(world: &World, regions: &Regions) -> Self {
         let map = &world.map;
-        let regions = world.regions();
-        let looks = regions::looks(map, &regions);
+        let looks = regions::looks(map, regions);
         let terrain = meshes(map, &looks).into_iter().map(MeshBuffer::from_mesh).collect();
         Self {
             made_for: Self::key(world),
-            regions,
             looks,
             terrain,
             buildings: HashMap::new(),

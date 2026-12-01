@@ -12,7 +12,7 @@ mod smoke;
 use crate::Game;
 use ground::{point, surface, STEP};
 use macroquad::prelude::*;
-use sim::{Map, NodeId, Object, Terrain, World};
+use sim::{Map, NodeId, Object, Regions, Terrain, World};
 pub use smoke::smoke;
 #[cfg(not(target_arch = "wasm32"))]
 pub use lineup::{lineup, nature_lineup};
@@ -112,8 +112,8 @@ impl Walk {
             })
             .unwrap_or(world.flags[world.hq_flag() as usize].node);
         let pos = point(map, spawn).truncate();
-        let scene = scene.filter(|s| s.fits(world)).unwrap_or_else(|| Scene::new(world));
-        let region_notice = regions::Notice::new(scene.regions.at(spawn));
+        let scene = scene.filter(|s| s.fits(world)).unwrap_or_else(|| Scene::new(world, &game.regions));
+        let region_notice = regions::Notice::new(game.regions.at(spawn));
         Self {
             pos,
             yaw: (look_at - pos).to_angle(),
@@ -198,7 +198,7 @@ impl Walk {
         }
     }
 
-    pub fn input(&mut self, world: &World, mouse: Vec2, dt: f32, over_ui: bool) -> bool {
+    pub fn input(&mut self, world: &World, regions: &Regions, mouse: Vec2, dt: f32, over_ui: bool) -> bool {
         let axis = |plus, minus| is_key_down(plus) as i32 as f32 - is_key_down(minus) as i32 as f32;
         let dt = dt.min(0.08);
         self.yaw -= axis(KeyCode::Right, KeyCode::Left) * dt * 1.7;
@@ -228,7 +228,7 @@ impl Walk {
         };
         self.move_by(world, dir.normalize_or_zero() * dt * speed);
         if let Some(face) = ground::face(&world.map, self.pos) {
-            self.region_notice.update(&self.scene.regions, face, dt);
+            self.region_notice.update(regions, face, dt);
         }
         is_mouse_button_released(MouseButton::Right) && self.drag.take().is_some_and(|(_, _, moved)| !moved)
     }
@@ -294,8 +294,8 @@ impl Walk {
         self.scene.draw(game, &cam, self.right(), self.forward());
     }
 
-    pub fn draw_region_notice(&self, ui: f32) {
-        self.region_notice.draw(&self.scene.regions, ui);
+    pub fn draw_region_notice(&self, regions: &Regions, ui: f32) {
+        self.region_notice.draw(regions, ui);
     }
 
     pub fn build_clear_here(&self, world: &World, kind: sim::BuildingKind, n: NodeId) -> bool {

@@ -2,7 +2,7 @@
 
 use macroquad::prelude::*;
 use sim::{
-    BuildState, BuildingKind, Category, Deposit, Job, NodeId, Object, Size, Task, Terrain, Ware, WorkerState,
+    BuildState, BuildingKind, Category, Deposit, Job, NodeId, Object, RegionKind, Size, Task, Terrain, Ware, WorkerState,
     FLAG_CAPACITY, FOOD, GRAIN_RIPE, MINE_RADIUS, TICKS_PER_SECOND, TREE_MATURE,
 };
 
@@ -43,6 +43,7 @@ impl Game {
             ("B Build", Action::Palette),
             ("I Stock", Action::Stock),
             (if self.walk.is_some() { "F Map" } else { "F Walk" }, Action::Walk),
+            ("R Regions", Action::Regions),
             ("Demo economy", Action::Demo),
             ("-", Action::Slower),
             ("Pause", Action::Pause),
@@ -50,8 +51,11 @@ impl Game {
         ];
         let mut x = 8.0 * s;
         let mut out = Vec::new();
-        for (i, (label, a)) in items.into_iter().enumerate() {
-            if i == 1 || i == 5 || i == 6 {
+        for (label, a) in items {
+            if matches!(a, Action::Regions) && self.walk.is_some() {
+                continue;
+            }
+            if matches!(a, Action::Tool(Tool::Flag) | Action::Walk | Action::Demo) {
                 x += 12.0 * s;
             }
             let w = (text_width(label, 18.0 * s) + 18.0 * s).max(28.0 * s);
@@ -138,6 +142,38 @@ impl Game {
 
     // ------------------------------------------------------------- drawing
 
+    pub(crate) fn draw_region_labels(&self) {
+        let s = self.view.ui;
+        let inset = 8. * s;
+        let area = Rect::new(
+            inset,
+            TOP_BAR * s + inset,
+            screen_width() - 2. * inset,
+            screen_height() - (TOP_BAR + BOTTOM_BAR) * s - 2. * inset,
+        );
+        let size = 22. * s;
+        let mut occupied = Vec::with_capacity(self.regions.all().len() + 2);
+        if self.palette_open {
+            occupied.push(self.palette().rect);
+        }
+        if self.stock_open {
+            occupied.push(self.stock_rect());
+        }
+        let gap = 7. * s;
+        for region in self.regions.all() {
+            let anchor = self.sp(region.anchor);
+            // Leave room for the tall headquarters sprite above its ground anchor.
+            let lift = if region.kind == RegionKind::Seat { gap + 70. * self.view.z() } else { gap };
+            let label = vec2(text_width(&region.name, size) + 18. * s, 26. * s);
+            if let Some(r) = place_region_label(anchor, label, area, lift, gap, &occupied) {
+                draw_rectangle(r.x, r.y, r.w, r.h, PANEL);
+                draw_rectangle(r.x, r.bottom() - s, r.w, s, BUTTON_EDGE);
+                draw_text_px(&region.name, r.x + 9. * s, r.y + 18. * s, size, TEXT);
+                occupied.push(r);
+            }
+        }
+    }
+
     pub(crate) fn draw_ui(&self) {
         let (sw, sh) = (screen_width(), screen_height());
         let s = self.view.ui;
@@ -152,6 +188,7 @@ impl Game {
                 Action::Tool(t) => t == self.tool,
                 Action::Palette => self.palette_open || matches!(self.tool, Tool::Build(_)),
                 Action::Stock => self.stock_open,
+                Action::Regions => self.show_regions,
                 Action::Pause => self.paused,
                 _ => false,
             };
@@ -214,7 +251,7 @@ impl Game {
         match (self.tool, self.road_start) {
             (Tool::Inspect, _) if self.walk.is_some() => "WASD walk | Shift run | Right-drag or arrows to look | B build | 1 flag | 2 road | F map".into(),
             (Tool::Inspect, _) => {
-                "Hover to inspect | 1 flag, 2 road, B build, I stock | WASD / right-drag scroll | wheel zoom | Space pause | +/- speed | Esc menu".into()
+                "1 flag, 2 road, B build, I stock, R regions | WASD / right-drag scroll | wheel zoom | Space pause | +/- speed | Esc menu".into()
             }
             (Tool::Flag, _) => "Click to place a flag. Flags on roads split them and add a carrier. Esc/right-click: cancel".into(),
             (Tool::Road, None) => "Click a flag to start a road".into(),
@@ -514,6 +551,18 @@ pub(crate) fn button(r: Rect, label: &str, fs: f32, active: bool, hover: bool, s
     draw_text_px(label, r.x + (r.w - text_width(label, fs)) / 2.0, r.y + 19.0 * s, fs, TEXT);
 }
 
+/// Keep a label near its on-screen anchor without covering another label or panel.
+fn place_region_label(anchor: Vec2, size: Vec2, area: Rect, lift: f32, gap: f32, occupied: &[Rect]) -> Option<Rect> {
+    if !area.contains(anchor) || size.x > area.w {
+        return None;
+    }
+    let x = (anchor.x - size.x * 0.5).clamp(area.x, area.right() - size.x);
+    [anchor.y - lift - size.y, anchor.y + gap]
+        .into_iter()
+        .map(|y| Rect::new(x, y, size.x, size.y))
+        .find(|r| r.y >= area.y && r.bottom() <= area.bottom() && !occupied.iter().any(|o| o.overlaps(r)))
+}
+
 /// A panel of text lines, anchored at its bottom-left (`from_bottom`) or top-left corner.
 fn panel_text(lines: &[&str], at: Vec2, s: f32, from_bottom: bool) {
     let fs = 17.0 * s;
@@ -540,6 +589,22 @@ pub(crate) fn draw_text_px(t: &str, x: f32, y: f32, size: f32, c: Color) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn region_label_stays_near_its_anchor_without_clipping_or_overlap() {
+        let area = Rect::new(0., 40., 100., 80.);
+        let size = vec2(30., 20.);
+        let at = vec2(98., 72.);
+        let above = Rect::new(70., 45., 30., 20.);
+        let below = Rect::new(70., 79., 30., 20.);
+        assert_eq!(place_region_label(at, size, area, 7., 7., &[]), Some(above));
+        assert_eq!(place_region_label(at, size, area, 7., 7., &[above]), Some(below));
+        assert_eq!(place_region_label(at, size, area, 7., 7., &[above, below]), None);
+
+        let near_top = vec2(25., 45.);
+        assert_eq!(place_region_label(near_top, size, area, 7., 7., &[]), Some(Rect::new(10., 52., 30., 20.)));
+        assert_eq!(place_region_label(vec2(-1., 72.), size, area, 7., 7., &[]), None);
+    }
 
     #[test]
     fn every_producer_shows_a_time() {
