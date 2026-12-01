@@ -8,9 +8,8 @@
 //! shows in the rock (seams of coal, rust-red ore, glinting gold) — the granite mine cuts blocks
 //! from its face, and has no shaft to wind.
 use super::kit::{self, Boulder, Gable};
-use super::{Geo, Mat, Model, Rng};
+use super::{Emit, Geo, Mat, Model, Rng};
 use macroquad::prelude::*;
-use vox::shape::Emit;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Deposit {

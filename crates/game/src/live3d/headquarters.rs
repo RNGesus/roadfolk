@@ -10,10 +10,9 @@
 //! each with the owner's banner. The hall's hearth smokes all the time. It keeps the settlement's
 //! wares: crates, sacks and barrels wait by the gate.
 use super::kit::{self, Frame, Gable, Hole, Slot, WALL};
-use super::{Geo, Mat, Model, Rng};
+use super::{Emit, Geo, Mat, Model, Rng};
 use macroquad::prelude::*;
 use std::f32::consts::{FRAC_PI_2, PI};
-use vox::shape::Emit;
 
 // The keep, in model units around the node.
 const X0: f32 = -6.4;

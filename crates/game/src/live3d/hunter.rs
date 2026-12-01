@@ -6,10 +6,9 @@
 //! door, a pelt stretched to dry on a frame, the bow and a quiver of arrows leaning by the door,
 //! the pine wood it hunts in behind, and a lantern for coming home after dark.
 use super::kit::{self, Frame, Gable, Hole, DOOR_H, DOOR_W, WALL};
-use super::{Geo, Mat, Model, Rng};
+use super::{Emit, Geo, Mat, Model, Rng};
 use macroquad::prelude::*;
 use std::f32::consts::PI;
-use vox::shape::Emit;
 
 // The cabin, in model units around the node: the ridge runs along x, the gable faces +x.
 const X0: f32 = -6.0;

@@ -7,9 +7,8 @@
 //! What it shows follows what it does (raises donkeys on grain and water): hay under the
 //! shelter, a water trough and a manger in the paddock, sacks of grain by the stable door.
 use super::kit::{self, Frame, Gable, Hole, DOOR_H, DOOR_W, WALL};
-use super::{Geo, Mat, Model, Rng};
+use super::{Pen, Geo, Mat, Model, Rng};
 use macroquad::prelude::*;
-use vox::shape::Pen;
 
 // The stable, in model units around the node: the ridge runs along y, the gable faces +y.
 const X0: f32 = -7.0;

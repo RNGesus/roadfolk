@@ -6,9 +6,8 @@
 //! with iron bars, tongs and a hammer on it, a rack of tools on the back wall, a lantern lighting
 //! the bay, finished tools hung on the outside wall, and the anvil and grindstone out front.
 use super::kit::{self, Frame, Gable, WALL};
-use super::{Geo, Mat, Model, Rng};
+use super::{Emit, Geo, Mat, Model, Rng};
 use macroquad::prelude::*;
-use vox::shape::Emit;
 
 // The shop, in model units around the node: the ridge runs along x, the open gable faces +x.
 // It fills its footprint as painted, but the open bay is only the front of it: a partition at

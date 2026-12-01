@@ -7,10 +7,9 @@
 //! basket of finished loaves in front of it. The door is shut; no bread lies about anywhere a
 //! baker would not put it.
 use super::kit::{self, Frame, Gable, Hole, DOOR_H, DOOR_W, EAVE, PLINTH, WALL};
-use super::{Geo, Mat, Model, Rng};
+use super::{Emit, Geo, Mat, Model, Rng};
 use macroquad::prelude::*;
 use std::f32::consts::{PI, TAU};
-use vox::shape::Emit;
 
 // The house, in model units around the node.
 const X0: f32 = -5.0;

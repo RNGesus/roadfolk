@@ -9,7 +9,7 @@
 //! follow the camera and zoom.
 
 use macroquad::prelude::*;
-use vox::shape::Emit;
+use crate::live3d::Emit;
 
 /// Most particles one building keeps alive.
 const MAX_PARTS: usize = 90;

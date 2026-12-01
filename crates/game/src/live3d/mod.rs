@@ -14,7 +14,6 @@
 //! right).
 use macroquad::prelude::*;
 use macroquad::texture::RenderPass;
-use vox::shape::Emit;
 
 pub(crate) use shaders::{leaf_frame, leaf_light};
 pub mod bakery;
@@ -445,6 +444,34 @@ pub fn model(kind: sim::BuildingKind) -> Option<Model> {
     })
 }
 
+/// A fenced pen the game keeps animals in (a pig farm's pigs, a breeder's donkeys), in scene
+/// coordinates. Not baked: the game draws the animals walking about.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Pen {
+    /// The open ground inside the fence (x, y).
+    pub lo: [f32; 2],
+    pub hi: [f32; 2],
+    /// A gap in the fence where animals leave for the flag, if they leave from this pen.
+    pub gate: Option<[f32; 2]>,
+}
+
+/// What a building gives off while it works. Not baked: the game draws these over the sprite.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Emit {
+    /// Grey wood smoke rising from a chimney or flue.
+    Smoke,
+    /// Thick dark smoke (a furnace).
+    Soot,
+    /// White steam that thins out quickly (a brewing kettle).
+    Steam,
+    /// Short-lived bright sparks thrown up and falling (a forge, a grindstone, a furnace top).
+    Sparks,
+    /// A flickering glow over a fire.
+    Glow,
+    /// Pale dust or chips puffing low (a saw).
+    Dust,
+}
+
 /// A building model: its geometry, where it gives off smoke or glow while it works, and the
 /// part that turns while it works (the sawmill's blade), if any.
 #[derive(Default)]
@@ -457,7 +484,7 @@ pub struct Model {
     pub lamp: Option<(Vec3, f32)>,
     /// Pens the game's live animals walk in (see `herds`), in model units on the ground: the
     /// bake hands them to the sprite with the ground map that places them.
-    pub pens: Vec<vox::shape::Pen>,
+    pub pens: Vec<Pen>,
     /// Other poses of the whole model (an animal's walk), baked as frames with the shadow and
     /// occlusion of `geo` (see [`Baked::pose`]).
     pub poses: Vec<Geo>,
@@ -868,7 +895,7 @@ impl Baker {
         // The ground in `herds` units, and the pens in them, for the animals that walk there.
         let u = animals::HERD_UNIT;
         let ground = [pixel(Vec3::ZERO), pixel(Vec3::X * u), pixel(Vec3::Y * u)];
-        let pens = model.pens.iter().map(|p| vox::shape::Pen {
+        let pens = model.pens.iter().map(|p| Pen {
             lo: p.lo.map(|c| c / u),
             hi: p.hi.map(|c| c / u),
             gate: p.gate.map(|g| g.map(|c| c / u)),
@@ -1178,7 +1205,7 @@ mod tests {
         for (kind, m) in all_models() {
             let donkey = kind == sim::BuildingKind::DonkeyBreeder;
             for (i, p) in m.pens.iter().enumerate() {
-                let pen = vox::shape::Pen { lo: p.lo.map(|c| c / u), hi: p.hi.map(|c| c / u), gate: None };
+                let pen = Pen { lo: p.lo.map(|c| c / u), hi: p.hi.map(|c| c / u), gate: None };
                 let room = crate::herds::walk_room(&pen, donkey);
                 assert!(room >= 1.0, "{kind:?} pen {i}: a grown animal can walk only {room} herd units");
             }

@@ -16,10 +16,9 @@
 //! turrets with little cones.
 use super::headquarters::{gate, shield};
 use super::kit::{self, Frame, Gable, Hole, Slot, WALL};
-use super::{Geo, Mat, Model, Rng};
+use super::{Emit, Geo, Mat, Model, Rng};
 use macroquad::prelude::*;
 use std::f32::consts::{FRAC_PI_4, PI};
-use vox::shape::Emit;
 
 const STONE: Mat = Mat::Ashlar;
 /// The hall in the middle, and its eave.

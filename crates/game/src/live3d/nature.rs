@@ -8,7 +8,7 @@
 //! - **Stone heaps**: craggy grey outcrops well over a settler's height, fused into a few big
 //!   lumps on bare earth with scree round the foot, cut down from the top as they are
 //!   quarried (fresh cuts pale, the chips gathering).
-//! - **Grain**: a ploughed bed (drawn flat under roads, as the modelled styles' soil) and the
+//! - **Grain**: a ploughed bed (drawn flat under roads) and the
 //!   plants in five stages, from the first green blades to a full, golden ripe field.
 //!
 //! Each species has [`OAKS`] or [`PINES`] grown crowns, built once and picked per node, and one
@@ -26,8 +26,8 @@ pub const PINES: usize = 3;
 /// Stone heaps: shapes, and sizes as they are quarried down (see [`stone_size`]).
 pub const STONE_SHAPES: usize = 6;
 pub const STONE_SIZES: usize = 4;
-/// Grain growth stages, as the modelled styles have them.
-pub const FIELD_STAGES: usize = vox::props::FIELD_STAGES;
+/// Grain growth stages: sown, sprouting, young, tall and green, ripe.
+pub const FIELD_STAGES: usize = 5;
 /// A tree younger than this (of its time to grow up) is drawn from the young model.
 pub const YOUNG_UNTIL: f32 = 0.4;
 /// How big a young tree's model is against a grown one's; the game grows it from about half
@@ -116,8 +116,7 @@ pub fn field(stage: usize) -> usize {
     SOIL + 1 + stage.min(FIELD_STAGES - 1)
 }
 
-/// The stage of a field `growth` (0..1) of the way to ripe (1 and over is ripe), as the
-/// modelled styles pick theirs: four growing stages, and ripe only when it is ready to reap.
+/// The stage of a field `growth` (0..1) of the way to ripe: four growing stages, then ripe at 1.
 pub fn field_stage(growth: f32) -> usize {
     if growth >= 1.0 { FIELD_STAGES - 1 } else { ((growth.max(0.0) * (FIELD_STAGES - 1) as f32) as usize).min(FIELD_STAGES - 2) }
 }

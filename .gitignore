@@ -1,5 +1,6 @@
 target/
 
-# Generated sprite candidates (tools/sprites)
+# Offline FLUX candidates and picker exports (tools/sprites)
 assets/buildings/gen/
+assets/buildings/sprites/*.png
 __pycache__/

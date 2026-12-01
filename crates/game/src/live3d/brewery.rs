@@ -7,9 +7,8 @@
 //! open cellar door and on their sides out front waiting to go out, a tankard on the sign and
 //! hops climbing the wall.
 use super::kit::{self, Frame, Gable, Hole, DOOR_H, DOOR_W, PLINTH, WALL};
-use super::{Geo, Mat, Model, Rng};
+use super::{Emit, Geo, Mat, Model, Rng};
 use macroquad::prelude::*;
-use vox::shape::Emit;
 
 // The brewhouse, in model units around the node: the ridge runs along y, the gable faces +y.
 const X0: f32 = -7.0;

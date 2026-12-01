@@ -327,8 +327,8 @@ The illustrated style also models the map's nature. The paintings `oak.png`, `pi
   heap down from the top (`heap_cut`, by `stone_size`): each lump is cut off flat where the masons
   stopped, the cut face pale and fresh, the rock below the cut exactly as it stood, and more chips gather at the foot. The
   game draws every size at the same scale.
-- **Fields**: one ploughed `soil` bed (ridges and furrows), drawn flat under roads like the voxel
-  soil, and one model of plants for each `vox::props::FIELD_STAGES` stage. Rows of shoots grow
+- **Fields**: one ploughed `soil` bed (ridges and furrows), drawn flat under roads, and one
+  plant model for each of the five `live3d::nature::FIELD_STAGES`. Rows of shoots grow
   into blades, then green stalks with upright ears. Those stages show the soil. Ripe grain is
   packed as full as `wheat.png`: 10×10 golden stalks with fat, nearly upright chevron ears over
   a sheaf-high mass of straw, and the rows along the sides in view carry a second, lower ear.

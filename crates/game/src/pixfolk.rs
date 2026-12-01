@@ -2,8 +2,7 @@
 //! isometric settlement games: chunky figures a couple of dozen pixels tall, three flat shades
 //! per colour and a dark outline, drawn with hard pixel edges at whole-pixel steps.
 //!
-//! They are rendered from shape models, but models drawn for this size rather than the modelled
-//! styles' scaled down (which averages a settler into a blob): [`figure`] has a head and red
+//! They are rendered from shape models designed to read at this size: [`figure`] has a head and red
 //! cap a third of its height, a short body with a dark belt between the shirt and the breeches,
 //! thick limbs that swing clear of the body, big hands and boots, and dots for eyes; workers
 //! keep `models::worker`'s tools and grips on that body; deer ([`deer`]) get bigger heads and
@@ -12,7 +11,7 @@
 //! - every texel takes 4 × 4 rays and is one colour, never a blend: the nearest material that
 //!   [`FRONT_RAYS`] of them hit (so a hand in front of the body keeps its texels), else the one
 //!   most rays hit, or none when less than half hit anything;
-//! - the light (the voxel baker's fixed face light, and the model's own shadow) falls into
+//! - the light (face light and the model's own shadow) falls into
 //!   three [`BANDS`], each a fixed shade of the material's colour from the live models' palette
 //!   (`live3d::Mat`), so the folk sit with the buildings;
 //! - a texel just behind a nearer part (an arm over the body, a leg past the other, the cap
@@ -29,12 +28,17 @@ use crate::art::Sprite;
 use crate::live3d::Mat as LMat;
 use crate::figures::{facing, walk_frame, FACINGS, PX_PER_WORLD};
 use macroquad::prelude::Vec2;
-use vox::bake::{A, H};
 use vox::models::{self, Pose, POSE_FRAMES};
 use vox::nature::{self, GRAZE, WALK_FRAMES};
 use vox::props::{self, WARES, WARE_DETAIL};
-use vox::shape::{Field, Paint, Scene, Sdf, V3};
-use vox::{look, Mat, Theme};
+use vox::shape::{Field, Paint, Scene, V3};
+#[cfg(test)]
+use vox::shape::Sdf;
+use vox::{look, Mat};
+
+// Projection scale of one model unit, before converting to world pixels.
+const A: f32 = 4.0;
+pub(crate) const MODEL_H: f32 = 5.0;
 
 /// Texels per world pixel. At the usual zoom of 2.8 one texel is two screen pixels, and a
 /// walking figure stands about 22 texels tall.
@@ -90,22 +94,21 @@ const INK: [u8; 3] = [40, 26, 20];
 /// How much nearer (model units, along the view) a neighbour must be to drop a texel a band.
 const STEP: f32 = 0.9;
 
-/// Towards the sun, as the voxel baker's: upper left on screen.
+/// Towards the sun: upper left on screen.
 const SUN: V3 = [-0.6, 0.2, 0.78];
 
 /// Where a carried ware sits above the ground, in world pixels: on the walker's cap, which
 /// reaches [`CAP_TOP`] units.
-pub const HEAD_TOP: f32 = (CAP_TOP - 0.3) / FOLK * H / PX_PER_WORLD;
+pub const HEAD_TOP: f32 = (CAP_TOP - 0.3) / FOLK * MODEL_H / PX_PER_WORLD;
 
 /// The top of a pack donkey's pack frame, in world pixels.
-pub const LOAD_TOP: f32 = nature::DONKEY_LOAD_Z * H / PX_PER_WORLD - 0.4;
+pub const LOAD_TOP: f32 = nature::DONKEY_LOAD_Z * MODEL_H / PX_PER_WORLD - 0.4;
 
 /// The carriers' shirt: the blue of the painted carriers (carrier_idle.png), so they stand out
-/// from the roads (the modelled styles' cream shirt reads as road dust at this size).
+/// from the roads.
 pub const CARRIER_SHIRT: macroquad::prelude::Color = macroquad::prelude::Color::new(78.0 / 255.0, 104.0 / 255.0, 160.0 / 255.0, 1.0);
 
-/// How much larger than true to scale wares are drawn (as in the modelled styles).
-/// Larger than there: the period's carriers bear loads nearly as wide as themselves.
+/// Wares are drawn larger than true to scale: carriers bear loads nearly as wide as themselves.
 const WARE_ENLARGE: f32 = 2.0;
 
 /// One model rendered: the figure, the texels of its tinted material on their own, and where the
@@ -125,28 +128,23 @@ fn base(mat: Mat) -> [u8; 3] {
         Mat::Skin => L::Skin,
         Mat::Hair => L::Hair,
         Mat::Trousers => L::Breeches,
-        Mat::Boots | Mat::Shingle => L::DarkWood,
-        Mat::Shirt | Mat::Dye => return [214, 214, 214],
+        Mat::Boots => L::DarkWood,
+        Mat::Shirt => return [214, 214, 214],
         Mat::Plank | Mat::Lacquer => L::Plank,
-        Mat::Beam | Mat::PalmWood | Mat::Bamboo => L::Oak,
+        Mat::Beam => L::Oak,
         Mat::Bark => L::Bark,
         Mat::LogEnd => L::Endgrain,
-        Mat::Stone | Mat::Rock | Mat::Slate | Mat::DarkTile => L::Rock,
-        Mat::Sandstone | Mat::Sandrock | Mat::Adobe | Mat::Sand => L::Limestone,
+        Mat::Stone | Mat::Rock => L::Rock,
         Mat::Plaster | Mat::Paper => L::Bone,
         Mat::Thatch | Mat::Grain => L::Hay,
-        Mat::Tile => L::Tile,
-        Mat::Leaves | Mat::Palm => L::Leaf,
-        Mat::Pine => L::Pine,
-        Mat::Maple | Mat::Banner => L::Red,
+        Mat::Banner => L::Red,
         Mat::Iron => L::Steel,
         Mat::Dark => L::Void,
         Mat::Gold => L::Gold,
-        Mat::Dirt | Mat::Yard => L::Soil,
-        Mat::Water | Mat::Glaze => L::Water,
+        Mat::Dirt => L::Soil,
+        Mat::Water => L::Water,
         Mat::Ore => L::Ore,
         Mat::Pig => L::Pig,
-        Mat::Fire => L::Ember,
         Mat::Copper => L::Copper,
         Mat::Canvas => L::Sack,
         Mat::Coat => L::Deer,
@@ -189,12 +187,12 @@ fn band_of(light: f32) -> usize {
     BANDS.iter().position(|&(top, _)| light < top).unwrap_or(BANDS.len() - 1)
 }
 
-/// Renders `sc` (modelled `scale` units to one unit of the normal grid, as `shape::render_at`),
+/// Renders `sc` (modelled at `scale` units per unit of the normal grid),
 /// with the texels of `tint` also on their own layer.
 pub fn render(sc: &Scene, scale: f32, tint: Option<Mat>) -> Image {
     let f = Field::new(sc);
     let a = A * DENSITY / PX_PER_WORLD / scale;
-    let hh = H * DENSITY / PX_PER_WORLD / scale;
+    let hh = MODEL_H * DENSITY / PX_PER_WORLD / scale;
     let size = [sc.w as f32, sc.d as f32, sc.h as f32];
     let k = hh / a;
     let dl = (2.0 * k * k + 1.0).sqrt();
@@ -392,7 +390,7 @@ fn figure(s: &mut Scene, off: f32, hands: [V3; 2], stride: f32, lifted: Option<u
 /// or standing ([`STAND`]), feet together on the ground. `carrying`: the right hand up steadying
 /// the load on the cap instead.
 fn walker(frame: usize, carrying: bool) -> Scene {
-    let mut s = Scene::new(4, 4, 9, 0);
+    let mut s = Scene::new(4, 4, 9);
     // Frame 0 has the left foot forward, frame 2 the right: from 0 to 2 the right foot swings
     // forward past the planted left, lifted in frame 1, and from 2 back to 0 the left, in 3.
     let (stride, lifted) = if frame == STAND { (0.0, None) } else { ([1.0, 0.0, -1.0, 0.0][frame % 4], [None, Some(0), None, Some(1)][frame % 4]) };
@@ -402,31 +400,16 @@ fn walker(frame: usize, carrying: bool) -> Scene {
     s
 }
 
-/// A settler at work, as `models::worker` (its tool, where it holds it and how it stands) with
-/// the [`figure`] in place of the modelled styles' body.
+/// A settler at work, holding the tools for this pose.
 fn worker(pose: Pose, frame: usize) -> Scene {
-    /// Where `models::worker` puts the person's footprint in its own.
-    const OFF: f32 = 3.0;
-    let mut s = models::worker(pose, frame);
-    let mut hands = Vec::new();
-    let mut boot = None;
-    for p in &s.prims {
-        match (p.mat, &p.sdf) {
-            (Some(Mat::Skin), Sdf::Ellipsoid { c, r }) if r[0] < 0.5 => hands.push([c[0] - OFF, c[1] - OFF, c[2]]),
-            (Some(Mat::Boots), Sdf::Ellipsoid { c, .. }) if boot.is_none() => boot = Some(c[0] - OFF),
-            _ => {}
-        }
-    }
-    // The first boot is the right one, `stride` behind: at 2.2 - 0.75 stride.
-    let stride = boot.map_or(0.0, |x| (2.2 - x) / 0.75);
-    s.prims.retain(|p| !matches!(p.mat, Some(Mat::Trousers | Mat::Boots | Mat::Shirt | Mat::Skin | Mat::Hair)));
-    figure(&mut s, OFF, [hands[0], hands[1]], stride, None);
-    s
+    let (mut scene, hands, stride) = models::worker(pose, frame);
+    figure(&mut scene, models::WORKER_OFFSET, hands, stride, None);
+    scene
 }
 
 /// A roe deer facing +x in walk frame `frame` (0..4), or grazing ([`GRAZE`]), as
-/// `nature::deer` but drawn to read at a few texels from any side: a bigger head with long ears,
-/// a larger pale rump patch, thicker legs, and when grazing the head turned out to one side, so
+/// drawn to read at a few texels from any side: a big head with long ears, a pale rump patch,
+/// thick legs and, when grazing, the head turned out to one side, so
 /// a deer seen from behind still shows it. `facing` (the quarter turn it will be drawn at)
 /// picks the side the camera sees ([`towards_camera`]).
 pub(crate) fn deer(frame: usize, stag: bool, facing: u32) -> Scene {
@@ -442,7 +425,7 @@ pub(crate) fn deer_all_round(frame: usize, stag: bool) -> Scene {
 /// A deer whose grazing head is turned `aside` along its y: a sprite turns it out from behind
 /// the rump towards the camera.
 fn deer_with_head(frame: usize, stag: bool, aside: f32) -> Scene {
-    let mut s = Scene::new(8, 8, 10, 0);
+    let mut s = Scene::new(8, 8, 10);
     let graze = frame == GRAZE;
     let st = if graze { 0.0 } else { [1.0, 0.0, -1.0, 0.0][frame % 4] * 0.9 };
     let y = 4.0;
@@ -521,7 +504,7 @@ fn jobs() -> Vec<Job> {
         }
     }
     for i in 0..WARES.len() {
-        jobs.push(Box::new(move || render(&props::ware(Theme::Default, i), WARE_DETAIL / WARE_ENLARGE, None)));
+        jobs.push(Box::new(move || render(&props::ware(i), WARE_DETAIL / WARE_ENLARGE, None)));
     }
     jobs
 }
