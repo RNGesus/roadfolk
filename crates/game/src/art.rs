@@ -7,8 +7,8 @@
 //! (`--lineup`) shows each model beside its illustration.
 //!
 //! The mill's illustration is a tower without sails; in menus the game draws turning sails on its
-//! hub (see [`Sails`]). On the map the mill is
-//! drawn by `mill3d`.
+//! hub (see [`Sails`]), using the same geometry as `tools/sprites/sails.py` in the optional offline
+//! FLUX tools (see "Offline FLUX tools" in the README). On the map the mill is drawn by `mill3d`.
 
 use crate::SUN_SHADOW;
 use macroquad::miniquad::{FilterMode, MipmapFilterMode, TextureParams};
