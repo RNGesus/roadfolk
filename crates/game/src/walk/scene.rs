@@ -1,10 +1,11 @@
 use super::gpu::{self, Instance, MeshBuffer, Renderer, View};
 use super::ground::{footing, meshes, point, surface, STEP};
 use super::models::{Animal, Kind, Models};
+use super::regions::{self, Look};
 use crate::{clock, hash01, live3d, mill3d, pixfolk, worker_shirt, Game, Tool};
 use macroquad::miniquad::CullFace;
 use macroquad::prelude::*;
-use sim::{BuildingKind, Map, NodeId, Object, Walker, WorkerState, GRAIN_RIPE, STEP_TICKS};
+use sim::{BuildingKind, Map, NodeId, Object, Regions, Walker, WorkerState, World, GRAIN_RIPE, STEP_TICKS};
 use std::collections::HashMap;
 
 const HAZE: Color = Color::new(0.80, 0.86, 0.83, 1.);
@@ -333,8 +334,10 @@ fn fields_across() -> Vec2 {
 }
 
 pub struct Scene {
-    /// The map the terrain was built for: its size and seed.
+    /// The map and regional geography the terrain was built for.
     made_for: (u32, u32, u64),
+    pub(super) regions: Regions,
+    looks: Vec<Look>,
     terrain: Vec<MeshBuffer>,
     buildings: HashMap<BuildingKind, BuildingMesh>,
     mill: Option<[MeshBuffer; 2]>,
@@ -347,10 +350,16 @@ pub struct Scene {
 }
 
 impl Scene {
-    pub(super) fn new(map: &Map) -> Self {
+    pub(super) fn new(world: &World) -> Self {
+        let map = &world.map;
+        let regions = world.regions();
+        let looks = regions::looks(map, &regions);
+        let terrain = meshes(map, &looks).into_iter().map(MeshBuffer::from_mesh).collect();
         Self {
-            made_for: Self::key(map),
-            terrain: meshes(map).into_iter().map(MeshBuffer::from_mesh).collect(),
+            made_for: Self::key(world),
+            regions,
+            looks,
+            terrain,
             buildings: HashMap::new(),
             mill: None,
             gpu: Renderer::new(VERTEX, FRAGMENT),
@@ -360,18 +369,21 @@ impl Scene {
         }
     }
 
-    fn key(map: &Map) -> (u32, u32, u64) {
-        // The ground never changes during a game; a new game or a loaded one has another.
+    fn key(world: &World) -> (u32, u32, u64) {
+        // The ground never changes during a game; a new game or a loaded one may have another.
         use std::hash::{Hash, Hasher};
+        let map = &world.map;
         let mut h = std::hash::DefaultHasher::new();
+        world.seed.hash(&mut h);
+        world.buildings[world.hq as usize].node.hash(&mut h);
         map.height.hash(&mut h);
         map.terrain.iter().for_each(|&t| (t as u8).hash(&mut h));
         (map.w, map.h, h.finish())
     }
 
-    /// Whether this scene's ground is `map`'s.
-    pub(crate) fn fits(&self, map: &Map) -> bool {
-        self.made_for == Self::key(map)
+    /// Whether this scene's ground and regions match the world.
+    pub(crate) fn fits(&self, world: &World) -> bool {
+        self.made_for == Self::key(world)
     }
 
     /// `kind`'s meshes, made the first time they are wanted.
@@ -552,7 +564,7 @@ impl Scene {
         };
         self.draw_roads(game, &visible);
         self.draw_buildings(&view, game, &visible);
-        self.draw_scenery(&view, game, &visible);
+        self.draw_scenery(&view, &game.world.map, &visible);
         self.draw_folk(&view, game, right.extend(0.), forward, &visible);
         self.draw_placement(&view, game);
         gl_use_default_material();
@@ -705,8 +717,7 @@ impl Scene {
         }
     }
 
-    fn draw_scenery(&mut self, view: &View, game: &Game, visible: &impl Fn(Vec3) -> bool) {
-        let map = &game.world.map;
+    fn draw_scenery(&mut self, view: &View, map: &Map, visible: &impl Fn(Vec3) -> bool) {
         // Flush building details before changing the uniform; macroquad restores the last
         // queued draw's uniforms when flushed by the next GPU mesh.
         unsafe { get_internal_gl() }.flush();
@@ -722,7 +733,7 @@ impl Scene {
             let yaw = hash01(n) * std::f32::consts::TAU;
             match map.object[n as usize] {
                 Object::Tree { age } => {
-                    let pine = game.is_pine(n);
+                    let pine = hash01(n.wrapping_mul(7).wrapping_add(3)) < self.looks[n as usize].fir_share;
                     let young = (age as f32) < sim::TREE_MATURE as f32 * live3d::nature::YOUNG_UNTIL;
                     let scale = crate::tree_scale(NATURE_SCALE, age, n);
                     let kind = Kind::Tree {

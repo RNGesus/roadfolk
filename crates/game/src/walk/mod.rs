@@ -6,6 +6,7 @@ mod lineup;
 mod occlusion;
 mod gpu;
 mod models;
+mod regions;
 mod scene;
 mod smoke;
 use crate::Game;
@@ -70,6 +71,7 @@ pub struct Walk {
     pitch: f32,
     drag: Option<(Vec2, Vec2, bool)>,
     scene: Scene,
+    region_notice: regions::Notice,
 }
 
 /// The meshes of a walk, kept by the game between walks so toggling back is instant.
@@ -110,12 +112,15 @@ impl Walk {
             })
             .unwrap_or(world.flags[world.hq_flag() as usize].node);
         let pos = point(map, spawn).truncate();
+        let scene = scene.filter(|s| s.fits(world)).unwrap_or_else(|| Scene::new(world));
+        let region_notice = regions::Notice::new(scene.regions.at(spawn));
         Self {
             pos,
             yaw: (look_at - pos).to_angle(),
             pitch: if focus == hq { 0.23 } else { -0.04 },
             drag: None,
-            scene: scene.filter(|s| s.fits(map)).unwrap_or_else(|| Scene::new(map)),
+            scene,
+            region_notice,
         }
     }
 
@@ -222,6 +227,9 @@ impl Walk {
             16.
         };
         self.move_by(world, dir.normalize_or_zero() * dt * speed);
+        if let Some(face) = ground::face(&world.map, self.pos) {
+            self.region_notice.update(&self.scene.regions, face, dt);
+        }
         is_mouse_button_released(MouseButton::Right) && self.drag.take().is_some_and(|(_, _, moved)| !moved)
     }
 
@@ -284,6 +292,10 @@ impl Walk {
         game.art.prepare_frame(game.view.z());
         let cam = self.camera(&game.world.map);
         self.scene.draw(game, &cam, self.right(), self.forward());
+    }
+
+    pub fn draw_region_notice(&self, ui: f32) {
+        self.region_notice.draw(&self.scene.regions, ui);
     }
 
     pub fn build_clear_here(&self, world: &World, kind: sim::BuildingKind, n: NodeId) -> bool {

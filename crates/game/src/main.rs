@@ -430,7 +430,7 @@ impl Game {
     /// Play `world` from now on (a new or loaded game): fresh tools, panels and camera; the art,
     /// the display scale and the terrain shaders stay.
     fn reset(&mut self, world: World) {
-        self.walk_scene = self.walk_scene.take().filter(|scene| scene.fits(&world.map));
+        self.walk_scene = self.walk_scene.take().filter(|scene| scene.fits(&world));
         self.world = world;
         self.gfx.set_map(&self.world.map, TW);
         self.fresh_start();
@@ -831,6 +831,9 @@ impl Game {
     fn draw(&mut self, hud: bool) {
         if let Some(mut walk) = self.walk.take() {
             walk.draw(self);
+            if hud {
+                walk.draw_region_notice(self.view.ui);
+            }
             self.walk = Some(walk);
             if hud { self.draw_ui(); }
             return;

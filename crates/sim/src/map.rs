@@ -131,8 +131,7 @@ impl Map {
 
     pub fn generate(w: u32, h: u32, seed: u64) -> Map {
         let mut rng = Rng::new(seed);
-        let elev = noise_field(&mut rng, w, h, &[(14, 1.0), (6, 0.45), (3, 0.15)]);
-        let forest = noise_field(&mut rng, w, h, &[(9, 1.0), (4, 0.35)]);
+        let (elev, forest) = landscape_noise(&mut rng, w, h);
         let ore_a = noise_field(&mut rng, w, h, &[(5, 1.0), (2, 0.3)]);
         let ore_b = noise_field(&mut rng, w, h, &[(4, 1.0), (2, 0.3)]);
         let n = (w * h) as usize;
@@ -261,7 +260,15 @@ fn clump(map: &mut Map, rng: &mut Rng, center: NodeId, rock: bool) {
     }
 }
 
-/// Multi-octave value noise, normalised to 0..1. Only used at map generation time.
+/// The first two draws of map generation, shared with the derived geography so a
+/// cleared or replanted forest doesn't rename the land. Keep their order for old seeds.
+pub(crate) fn landscape_noise(rng: &mut Rng, w: u32, h: u32) -> (Vec<f32>, Vec<f32>) {
+    let elev = noise_field(rng, w, h, &[(14, 1.0), (6, 0.45), (3, 0.15)]);
+    let forest = noise_field(rng, w, h, &[(9, 1.0), (4, 0.35)]);
+    (elev, forest)
+}
+
+/// Multi-octave value noise, normalised to 0..1.
 fn noise_field(rng: &mut Rng, w: u32, h: u32, octaves: &[(u32, f32)]) -> Vec<f32> {
     let mut out = vec![0f32; (w * h) as usize];
     for &(scale, amp) in octaves {

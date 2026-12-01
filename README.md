@@ -88,6 +88,10 @@ To start at ground level in a working settlement, run
 `cargo run --release -p roadfolk -- --walk --demo --seed 7 --warmup 12000`.
 The browser accepts `?walk&demo&seed=7&warmup=12000`.
 
+Each map has named regions based on its landscape, including a region around headquarters. In
+first person, the name appears briefly when you step into a new region. The ground tint and the
+mix of oaks and firs change gradually as you cross between regions.
+
 To check every side of the buildings as the walk draws them, run
 `cargo run -p roadfolk -- --walk-lineup target/walk-lineup [--kinds Mill,Bakery]`. It writes one
 PNG per building with four views round it (native only). Add `--nature` for trees, stone heaps,
