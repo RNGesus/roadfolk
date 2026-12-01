@@ -10,13 +10,12 @@ pub mod shape;
 /// A material: a short ramp of shades from dark to light. Cells store a palette index, see [`Mat::idx`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mat {
-    // Keep the original discriminants: the walk's animal voxel shades use them as hash seeds.
     Plank,
     Beam,
     Stone,
     Plaster,
     Thatch,
-    Bark = 9,
+    Bark,
     LogEnd,
     Skin,
     Hair,
@@ -28,16 +27,16 @@ pub enum Mat {
     Banner,
     Gold,
     Dirt,
-    Water = 22,
+    Water,
     Grain,
     Ore,
     Pig,
-    Copper = 28,
+    Copper,
     Rock,
-    Canvas = 37,
+    Canvas,
     Lacquer,
-    Paper = 41,
-    Coat = 43,
+    Paper,
+    Coat,
     Hide,
 }
 
@@ -72,6 +71,40 @@ impl Mat {
         Mat::Coat,
         Mat::Hide,
     ];
+
+    /// Stable seed for voxel shade variation; keep these values to preserve existing shading.
+    pub(crate) fn seed(self) -> u32 {
+        match self {
+            Mat::Plank => 0,
+            Mat::Beam => 1,
+            Mat::Stone => 2,
+            Mat::Plaster => 3,
+            Mat::Thatch => 4,
+            Mat::Bark => 9,
+            Mat::LogEnd => 10,
+            Mat::Skin => 11,
+            Mat::Hair => 12,
+            Mat::Shirt => 13,
+            Mat::Trousers => 14,
+            Mat::Boots => 15,
+            Mat::Iron => 16,
+            Mat::Dark => 17,
+            Mat::Banner => 18,
+            Mat::Gold => 19,
+            Mat::Dirt => 20,
+            Mat::Water => 22,
+            Mat::Grain => 23,
+            Mat::Ore => 24,
+            Mat::Pig => 25,
+            Mat::Copper => 28,
+            Mat::Rock => 29,
+            Mat::Canvas => 37,
+            Mat::Lacquer => 38,
+            Mat::Paper => 41,
+            Mat::Coat => 43,
+            Mat::Hide => 44,
+        }
+    }
 
     /// Shades from dark to light (sRGB).
     pub fn ramp(self) -> &'static [[u8; 3]] {

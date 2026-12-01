@@ -342,7 +342,7 @@ pub fn voxelize(sc: &Scene, s: i32) -> Model {
             for x in 0..m.w {
                 let c = [(x as f32 + 0.5) / k, (y as f32 + 0.5) / k, (z as f32 + 0.5) / k];
                 if let Some((mat, tone)) = f.mat_at(c) {
-                    let shade = tone.map_or_else(|| hash(x, y, z, mat as u32) as usize % mat.ramp().len(), usize::from);
+                    let shade = tone.map_or_else(|| hash(x, y, z, mat.seed()) as usize % mat.ramp().len(), usize::from);
                     m.set(x, y, z, mat.idx(shade));
                 }
             }
