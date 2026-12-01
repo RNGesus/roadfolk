@@ -26,6 +26,10 @@ building themes can be found in [the project history](https://github.com/RNGesus
   and carried ware sprites finish baking during play. Simple drawings stand in for deer and pack
   donkeys on the map until their sprites are ready. Young fields use a drawn patch until the model
   bakes; only ripe grain has a painting.
+- **Named geography in the walk.** Regional ground colours and oak/fir proportions are blended
+  across the border, not painted as hard bands. For seed 7, compare the sandy oak shore with
+  the darker, mixed woods and the cooler grass and stone in the fir-heavy highlands. The
+  overhead map keeps its existing palette and sprites; press `R` there to toggle region names.
 - **Work is visible.** Mills turn, sawmill blades spin, and the smelter fire and mint press have
   animated poses. `fx.rs` adds smoke, steam, sparks and dust at the model's emitter points.
   Staffed pig farms and donkey breeders populate their pens; `herds.rs` tracks the breeding

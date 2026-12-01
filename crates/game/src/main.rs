@@ -30,7 +30,7 @@ use gfx::Gfx;
 use macroquad::prelude::*;
 use vox::models::Pose;
 use sim::{
-    scenario, BuildState, BuildingKind, Command, Deposit, Job, Map, NodeId, Object, Size, Terrain, Walker,
+    scenario, BuildState, BuildingKind, Command, Deposit, Job, Map, NodeId, Object, Regions, Size, Terrain, Walker,
     Ware, WorkerState, World, GRAIN_RIPE, STEP_TICKS, TICKS_PER_SECOND, TREE_MATURE,
 };
 
@@ -59,6 +59,8 @@ enum Action {
     Stock,
     Demo,
     Walk,
+    /// Toggle names on the overhead map.
+    Regions,
     /// Open the game menu (save, load, options...).
     Menu,
     Pause,
@@ -108,6 +110,8 @@ enum Sprite {
 
 struct Game {
     world: World,
+    regions: Regions,
+    show_regions: bool,
     walk: Option<walk::Walk>,
     /// The meshes the last walk left, for a quick way back in.
     walk_scene: Option<walk::Scene>,
@@ -402,6 +406,8 @@ impl Game {
         let gfx = Gfx::new(&world.map, TW);
         let mut game = Game {
             view: View { cam: Vec2::ZERO, zoom: 1.6, scale, ui: scale },
+            regions: world.regions(),
+            show_regions: false,
             world,
             walk: None,
             walk_scene: None,
@@ -430,7 +436,8 @@ impl Game {
     /// Play `world` from now on (a new or loaded game): fresh tools, panels and camera; the art,
     /// the display scale and the terrain shaders stay.
     fn reset(&mut self, world: World) {
-        self.walk_scene = self.walk_scene.take().filter(|scene| scene.fits(&world.map));
+        self.walk_scene = self.walk_scene.take().filter(|scene| scene.fits(&world));
+        self.regions = world.regions();
         self.world = world;
         self.gfx.set_map(&self.world.map, TW);
         self.fresh_start();
@@ -629,7 +636,7 @@ impl Game {
 
         // Camera
         if let Some(walk) = &mut self.walk {
-            if walk.input(&self.world, mouse, dt as f32, over_ui) {
+            if walk.input(&self.world, &self.regions, mouse, dt as f32, over_ui) {
                 self.cancel();
             }
         } else {
@@ -679,6 +686,7 @@ impl Game {
             (KeyCode::B, Action::Palette),
             (KeyCode::F, Action::Walk),
             (KeyCode::I, Action::Stock),
+            (KeyCode::R, Action::Regions),
         ];
         for (k, a) in keys {
             if is_key_pressed(k) {
@@ -738,6 +746,11 @@ impl Game {
             }
             Action::Palette => self.palette_open = !self.palette_open,
             Action::Stock => self.stock_open = !self.stock_open,
+            Action::Regions => {
+                if self.walk.is_none() {
+                    self.show_regions = !self.show_regions;
+                }
+            }
             Action::Walk => {
                 self.drag = None;
                 self.hover = None;
@@ -831,6 +844,9 @@ impl Game {
     fn draw(&mut self, hud: bool) {
         if let Some(mut walk) = self.walk.take() {
             walk.draw(self);
+            if hud {
+                walk.draw_region_notice(&self.regions, self.view.ui);
+            }
             self.walk = Some(walk);
             if hud { self.draw_ui(); }
             return;
@@ -1034,7 +1050,10 @@ impl Game {
             return;
         }
 
-        // Markers sit on top of the graded image, like the HUD.
+        // Labels and markers sit on top of the graded image, like the HUD.
+        if self.show_regions {
+            self.draw_region_labels();
+        }
         if let Some(h) = self.hover {
             let p = self.sp(h);
             draw_circle_lines(p.x, p.y, 5.0 * z, 1.5 * ds, Color::new(1.0, 1.0, 1.0, 0.8));

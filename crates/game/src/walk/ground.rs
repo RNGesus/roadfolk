@@ -1,6 +1,7 @@
 //! The same odd-row triangles as the map renderer, in horizontal model units: +x east, +y north
 //! (map rows grow south, so their y is negated) and +z up, a right-handed frame like the camera's,
 //! so the ground is not seen mirrored.
+use super::regions::Look;
 use macroquad::prelude::*;
 use sim::{Map, NodeId, Terrain};
 
@@ -78,7 +79,7 @@ fn level(map: &Map, t: [NodeId; 3]) -> Option<f32> {
 }
 
 /// The face under `p` and each corner's barycentric weight.
-fn face(map: &Map, p: Vec2) -> Option<[(NodeId, f32); 3]> {
+pub(super) fn face(map: &Map, p: Vec2) -> Option<[(NodeId, f32); 3]> {
     let row = -p.y / ROW;
     let y = row.floor() as i32;
     if !(0..map.h as i32 - 1).contains(&y) {
@@ -110,7 +111,7 @@ fn face(map: &Map, p: Vec2) -> Option<[(NodeId, f32); 3]> {
 const BED: f32 = 1.3;
 const SURFACE: f32 = 0.25;
 
-pub fn meshes(map: &Map) -> Vec<Mesh> {
+pub(super) fn meshes(map: &Map, looks: &[Look]) -> Vec<Mesh> {
     let mut out = Vec::new();
     let mut land = Meshes::default();
     let mut water = Meshes::default();
@@ -131,14 +132,16 @@ pub fn meshes(map: &Map) -> Vec<Mesh> {
                 let normal = if normal.z < 0. { -normal } else { normal };
                 for n in t {
                     let i = n as usize;
+                    let grass = looks[i].grass;
+                    let tint = grass - vec3(138., 164., 88.);
                     let rgb = match map.terrain[i] {
-                        // The bed: wet sand, under the water but for the shallows at its edge.
-                        Terrain::Water => [146, 146, 104],
-                        Terrain::Grass if map.neighbors(n).any(wet) => [177, 177, 117],
-                        Terrain::Grass => [138, 164, 88],
-                        Terrain::Mountain => [151, 146, 129],
-                    };
-                    let col = Color::from_rgba(rgb[0], rgb[1], rgb[2], 255);
+                        // Keep the wet bed, sandy bank and rock readable under the regional tint.
+                        Terrain::Water => vec3(146., 146., 104.),
+                        Terrain::Grass if map.neighbors(n).any(wet) => vec3(177., 177., 117.) + tint * 0.35,
+                        Terrain::Grass => grass,
+                        Terrain::Mountain => vec3(151., 146., 129.) + tint * 0.35,
+                    } / 255.;
+                    let col = Color::new(rgb.x, rgb.y, rgb.z, 1.);
                     let light = 0.76 + normal.dot(super::scene::SUN).max(0.) * 0.22 + crate::hash01(n) * 0.11;
                     land.push(&mut out, ground(n), crate::shade(col, light));
                 }

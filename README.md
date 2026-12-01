@@ -88,6 +88,11 @@ To start at ground level in a working settlement, run
 `cargo run --release -p roadfolk -- --walk --demo --seed 7 --warmup 12000`.
 The browser accepts `?walk&demo&seed=7&warmup=12000`.
 
+Each map has named regions based on its landscape, including a region around headquarters. In
+first person, the name appears briefly when you step into a new region. The ground tint and the
+mix of oaks and firs change gradually as you cross between regions. On the overhead map, press
+`R` or click **R Regions** to show or hide the same names. Zoom out to see more of them.
+
 To check every side of the buildings as the walk draws them, run
 `cargo run -p roadfolk -- --walk-lineup target/walk-lineup [--kinds Mill,Bakery]`. It writes one
 PNG per building with four views round it (native only). Add `--nature` for trees, stone heaps,
@@ -104,6 +109,7 @@ fields and flags instead. To step into the walk somewhere other than home, add `
 | Right click | Cancel the active tool or road |
 | `Esc` | Close the build palette, cancel the tool/road, or open/close the game menu |
 | `F` | Switch between the overhead map and first person |
+| Map: `R` | Show or hide region names (off by default) |
 | Map: right-drag, `WASD` or arrows | Pan the map |
 | Map: mouse wheel | Zoom around the cursor |
 | Walk: `WASD`, hold `Shift` | Move, or run |

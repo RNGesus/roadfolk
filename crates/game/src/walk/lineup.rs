@@ -17,7 +17,7 @@ const VIEWS: [(f32, &str); 4] = [
 
 pub fn lineup(game: &Game, kinds: &[BuildingKind], dir: &str) {
     let kinds = if kinds.is_empty() { &BuildingKind::ALL[..] } else { kinds };
-    let mut scene = Scene::new(&game.world.map);
+    let mut scene = Scene::new(&game.world, &game.regions);
     // Preserve the reference montage lighting. Macroquad restored the last queued draw's
     // uniforms on camera switches, so the mill's sails left contact darkening off for later
     // portraits. Keep that legacy look here without carrying the uniform into the live walk.
@@ -48,7 +48,7 @@ pub fn lineup(game: &Game, kinds: &[BuildingKind], dir: &str) {
 /// walker's eye and from above as the map sees them, into `DIR/nature.png`, and the fields and
 /// a road flag with the sun behind the eye and in front of it, into `DIR/fields.png`.
 pub fn nature_lineup(game: &Game, dir: &str) {
-    let mut scene = Scene::new(&game.world.map);
+    let mut scene = Scene::new(&game.world, &game.regions);
     // An oak and a pine close up, full size (before any text is drawn).
     clear_background(Color::from_rgba(204, 219, 212, 255));
     scene.grove(super::scene::Grove::Close, (0, 0, screen_width() as i32, screen_height() as i32));
