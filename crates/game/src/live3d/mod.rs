@@ -172,11 +172,11 @@ pub enum Mat {
     /// Weathered grey rock of the stone heaps, cooler and darker than the quarry's crag, so a
     /// heap reads as rock of the land, not as the dressed stone carried on the roads.
     Granite,
-    /// Skin of the settlers (carrier_idle.png).
+    /// Skin of the pixel settlers.
     Skin,
-    /// Their brown hair (carrier_idle.png).
+    /// Their brown hair.
     Hair,
-    /// Their tan breeches (carrier_idle.png).
+    /// Their tan breeches.
     Breeches,
     /// A roe deer's red-brown summer coat, between `Oak` and `Bread` (no painting has a deer).
     Deer,

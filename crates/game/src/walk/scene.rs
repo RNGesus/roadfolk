@@ -802,12 +802,10 @@ impl Scene {
                 let frame = crate::figures::walk_frame(w.is_moving(), phase);
                 let kind = Kind::Animal(Animal::PackDonkey, frame);
                 self.gpu.draw(view, self.nature.mesh(kind), Instance::at(model_at(p, yaw, ANIMAL_SCALE)));
-            } else if let Some(px) = folk {
-                let (body, cloth) = px.person(dir, w.is_moving(), phase, load.is_some());
+            } else {
+                let (body, cloth) = game.art.settlers.person(dir, w.is_moving(), phase, load.is_some());
                 body.billboard(p, right, scale, WHITE);
                 cloth.billboard(p, right, scale, crate::shirt_tint(shirt));
-            } else {
-                game.art.illustrated().carrier[0].billboard(p, right, scale, WHITE);
             }
             if let (Some(px), Some(ware)) = (folk, load) {
                 let h = if donkey {

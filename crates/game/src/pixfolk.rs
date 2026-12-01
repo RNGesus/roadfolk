@@ -19,8 +19,9 @@
 //! - a one-texel ink outline runs round the silhouette;
 //! - the shirt comes again on its own layer in neutral greys, tinted per trade when drawn.
 //!
-//! They render a few images a frame ([`PixelBake`]), the illustrated carriers standing in until
-//! they are done. Sprites from here are [`Sprite::pixel`]s: `Sprite::place`
+//! The walking and standing settlers ([`Settlers`]) bake before the first frame; the work poses,
+//! animals and wares render a few images a frame ([`PixelBake`]). Sprites from here are
+//! [`Sprite::pixel`]s: `Sprite::place`
 //! scales them all by the same whole number of device pixels per texel ([`crate::art::pixel_texel`])
 //! and snaps them to the pixel grid.
 
@@ -56,7 +57,7 @@ pub const STAND: usize = WALK_FRAMES;
 /// A person's frames: walking, then standing.
 const PERSON_FRAMES: usize = WALK_FRAMES + 1;
 
-/// Where a person's image is among [`PixelFolk::person`]'s (and the order [`jobs`] renders them).
+/// Where a person's image is among [`Settlers::person`]'s, in the order [`person_jobs`] renders them.
 fn person_slot(carrying: bool, facing: usize, frame: usize) -> usize {
     (usize::from(carrying) * FACINGS + facing) * PERSON_FRAMES + frame
 }
@@ -104,8 +105,7 @@ pub const HEAD_TOP: f32 = (CAP_TOP - 0.3) / FOLK * MODEL_H / PX_PER_WORLD;
 /// The top of a pack donkey's pack frame, in world pixels.
 pub const LOAD_TOP: f32 = nature::DONKEY_LOAD_Z * MODEL_H / PX_PER_WORLD - 0.4;
 
-/// The carriers' shirt: the blue of the painted carriers (carrier_idle.png), so they stand out
-/// from the roads.
+/// The carriers' blue shirt stands out from the roads.
 pub const CARRIER_SHIRT: macroquad::prelude::Color = macroquad::prelude::Color::new(78.0 / 255.0, 104.0 / 255.0, 160.0 / 255.0, 1.0);
 
 /// Wares are drawn larger than true to scale: carriers bear loads nearly as wide as themselves.
@@ -331,10 +331,23 @@ pub fn render(sc: &Scene, scale: f32, tint: Option<Mat>) -> Image {
     Image { width, height, rgba, tint: tinted, anchor }
 }
 
-/// Everything the pixel folk are drawn with, rendered once.
+/// Walking and standing figures and their shirt layers, by [`person_slot`].
+pub struct Settlers(Vec<(Sprite, Sprite)>);
+
+impl Settlers {
+    pub fn bake() -> Self {
+        Self(crate::figures::parallel(person_jobs()).iter().map(person_sprites).collect())
+    }
+
+    /// A figure heading along `dir` (screen space), walking at walk phase `phase` or standing;
+    /// `carrying` holds a load on its head.
+    pub fn person(&self, dir: Vec2, moving: bool, phase: f32, carrying: bool) -> &(Sprite, Sprite) {
+        &self.0[person_slot(carrying, facing(dir), person_frame(moving, phase))]
+    }
+}
+
+/// The pixel sprites baked in the background after the walking and standing settlers.
 pub struct PixelFolk {
-    /// By [`person_slot`]: a walking or standing figure, and its shirt alone (drawn tinted on top).
-    person: Vec<(Sprite, Sprite)>,
     /// `[pose][facing][frame]`: at work, and the shirt.
     workers: Vec<Vec<Vec<(Sprite, Sprite)>>>,
     /// `[stag][facing][frame]`: hinds and stags, walking, then grazing.
@@ -351,7 +364,7 @@ pub struct PixelFolk {
 const CAP_TOP: f32 = 7.85;
 
 /// The folk are modelled this much larger than they are drawn, so a walking figure stands
-/// about 23 texels tall (46 screen pixels at zoom 2.8, as the painted carriers).
+/// about 23 texels tall (46 screen pixels at zoom 2.8).
 const FOLK: f32 = 1.12;
 
 /// The body of a pixel settler, standing on the middle of a 4 × 4 footprint (moved by `off`
@@ -464,14 +477,17 @@ fn towards_camera(facing: u32) -> f32 {
 
 type Job = Box<dyn FnOnce() -> Image + Send>;
 
-/// What to render, in the order [`PixelFolk::from_images`] takes the images.
+/// The walking and standing poses, by [`person_slot`].
+fn person_jobs() -> Vec<Job> {
+    (0..2 * FACINGS * PERSON_FRAMES).map(|slot| {
+        let (carrying, f, i) = (slot >= FACINGS * PERSON_FRAMES, (slot / PERSON_FRAMES % FACINGS) as u32, slot % PERSON_FRAMES);
+        Box::new(move || render(&walker(i, carrying).turned(f), FOLK, Some(Mat::Shirt))) as Job
+    }).collect()
+}
+
+/// The remaining poses and wares, in the order [`PixelFolk::from_images`] takes the images.
 fn jobs() -> Vec<Job> {
     let mut jobs: Vec<Job> = Vec::new();
-    // People by [`person_slot`].
-    for slot in 0..2 * FACINGS * PERSON_FRAMES {
-        let (carrying, f, i) = (slot >= FACINGS * PERSON_FRAMES, (slot / PERSON_FRAMES % FACINGS) as u32, slot % PERSON_FRAMES);
-        jobs.push(Box::new(move || render(&walker(i, carrying).turned(f), FOLK, Some(Mat::Shirt))));
-    }
     for pose in Pose::ALL {
         for f in 0..FACINGS as u32 {
             for i in 0..POSE_FRAMES {
@@ -509,8 +525,7 @@ fn jobs() -> Vec<Job> {
     jobs
 }
 
-/// The pixel folk while they render: a few images a frame, so turning them on doesn't stop the
-/// game for the seconds the whole set takes (in the browser, on one thread).
+/// The remaining pixel art renders a few images a frame to keep the game responsive.
 pub struct PixelBake {
     /// Still to render, the next last.
     jobs: Vec<Job>,
@@ -542,26 +557,26 @@ impl PixelBake {
     }
 }
 
+fn sprite(im: &Image) -> Sprite {
+    Sprite::pixel(im.width, im.height, &im.rgba, im.anchor, DENSITY)
+}
+
+fn person_sprites(im: &Image) -> (Sprite, Sprite) {
+    let shirt = im.tint.as_ref().expect("baked with its shirt");
+    (sprite(im), Sprite::pixel(im.width, im.height, shirt, im.anchor, DENSITY))
+}
+
 impl PixelFolk {
-    /// The folk from every image of [`jobs`], in its order.
+    /// The sprites from every image of [`jobs`], in its order.
     fn from_images(images: Vec<Image>) -> PixelFolk {
         let mut it = images.iter();
-        let sprite = |im: &Image| Sprite::pixel(im.width, im.height, &im.rgba, im.anchor, DENSITY);
-        let pair = |im: &Image| (sprite(im), Sprite::pixel(im.width, im.height, im.tint.as_ref().expect("baked with its shirt"), im.anchor, DENSITY));
         let mut take = |n: usize| it.by_ref().take(n).collect::<Vec<_>>();
-        let person = take(2 * FACINGS * PERSON_FRAMES).into_iter().map(pair).collect();
-        let workers = Pose::ALL.iter().map(|_| (0..FACINGS).map(|_| take(POSE_FRAMES).into_iter().map(pair).collect()).collect()).collect();
+        let workers = Pose::ALL.iter().map(|_| (0..FACINGS).map(|_| take(POSE_FRAMES).into_iter().map(person_sprites).collect()).collect()).collect();
         let deer = (0..2).map(|_| (0..FACINGS).map(|_| take(GRAZE + 1).into_iter().map(sprite).collect()).collect()).collect();
         let donkey = (0..FACINGS).map(|_| take(WALK_FRAMES).into_iter().map(sprite).collect()).collect();
         let herd = (0..4).map(|_| (0..FACINGS).map(|_| take(WALK_FRAMES).into_iter().map(sprite).collect()).collect()).collect();
         let wares = take(WARES.len()).into_iter().map(sprite).collect();
-        PixelFolk { person, workers, deer, donkey, herd, wares }
-    }
-
-    /// A figure heading along `dir` (screen space), walking at walk phase `phase` or standing;
-    /// `carrying` holds a load on its head.
-    pub fn person(&self, dir: Vec2, moving: bool, phase: f32, carrying: bool) -> &(Sprite, Sprite) {
-        &self.person[person_slot(carrying, facing(dir), person_frame(moving, phase))]
+        PixelFolk { workers, deer, donkey, herd, wares }
     }
 
     /// A worker at work in frame `frame` of `pose`, facing `dir`.
@@ -645,7 +660,7 @@ mod tests {
         let Ok(path) = std::env::var("PIXEL_SHEET") else { return };
         let zoom: usize = std::env::var("PIXEL_ZOOM").ok().and_then(|v| v.parse().ok()).unwrap_or(6);
         let started = std::time::Instant::now();
-        let images: Vec<Image> = crate::figures::parallel(jobs());
+        let images: Vec<Image> = crate::figures::parallel(person_jobs().into_iter().chain(jobs()).collect());
         eprintln!("{} images in {:.2?}", images.len(), started.elapsed());
         let rows: Vec<usize> = [FACINGS * PERSON_FRAMES; 2].into_iter()
             .chain(Pose::ALL.iter().map(|_| FACINGS * POSE_FRAMES))
@@ -693,7 +708,7 @@ mod tests {
     }
 
     /// A carrying figure raises its right hand to the load on its cap, the others keep their
-    /// hands low; and [`PixelFolk::person`]'s slots hold the figure asked for.
+    /// hands low; and [`Settlers::person`]'s slots hold the figure asked for.
     #[test]
     fn carriers_raise_a_hand_to_the_load() {
         let hands = |frame: usize, carrying: bool| -> Vec<f32> {
@@ -706,7 +721,7 @@ mod tests {
             assert!(hands(i, true)[0] > CAP_TOP - 1.5, "frame {i}: the carrying hand is not up at the load");
             assert!(hands(i, false).iter().all(|&z| z < 4.5), "frame {i}: an empty-handed figure raises a hand");
         }
-        let images = crate::figures::parallel(jobs().into_iter().take(2 * FACINGS * PERSON_FRAMES).collect());
+        let images = crate::figures::parallel(person_jobs());
         let mut differ = 0;
         for carrying in [false, true] {
             for f in 0..FACINGS {

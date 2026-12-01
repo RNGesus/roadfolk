@@ -225,11 +225,6 @@ impl Sprite {
         draw_texture_ex(&self.tex, at.pos.x, at.pos.y, tint, params);
     }
 
-    pub fn draw_facing(&self, at: Placement, left: bool, tint: Color) {
-        let params = DrawTextureParams { dest_size: Some(at.size), flip_x: left, ..Default::default() };
-        draw_texture_ex(&self.tex, at.pos.x, at.pos.y, tint, params);
-    }
-
     /// Only the lowest `frac` of the sprite (a building rising out of its construction site).
     pub fn draw_rising(&self, at: Placement, frac: f32) {
         let f = frac.clamp(0.0, 1.0);
@@ -361,10 +356,10 @@ impl Sprite {
 
 /// The game's one art style: buildings, trees, stones and fields modelled with `live3d` and
 /// baked a few a frame, each standing in for its illustration (assets/buildings/sprites/
-/// illustrated) as it is done, and the settlers and animals as pixel art (see `pixfolk`), with the
-/// illustrated carriers standing in until those are rendered.
+/// illustrated) as it is done. Settlers and animals use pixel art (see `pixfolk`).
 pub struct Art {
     illustrated: IllustratedArt,
+    pub settlers: crate::pixfolk::Settlers,
     pixel_folk: Option<crate::pixfolk::PixelFolk>,
     pixel_bake: Option<crate::pixfolk::PixelBake>,
 }
@@ -397,8 +392,6 @@ pub struct IllustratedArt {
     pub pine: Sprite,
     pub stones: Sprite,
     pub wheat: Sprite,
-    pub carrier: [Sprite; 3],
-    pub cloth: [Sprite; 3],
 }
 
 macro_rules! illustrated_png {
@@ -535,16 +528,6 @@ impl IllustratedArt {
             pine: Sprite::new(illustrated_png!("pine"), 20.0),
             stones: Sprite::new(illustrated_png!("stones"), 21.0),
             wheat: Sprite::new(illustrated_png!("wheat"), 23.0),
-            cloth: [
-                Sprite::new(illustrated_png!("carrier_idle_cloth"), 13.0),
-                Sprite::new(illustrated_png!("carrier_walk_a_cloth"), 13.0),
-                Sprite::new(illustrated_png!("carrier_walk_b_cloth"), 13.0),
-            ],
-            carrier: [
-                Sprite::new(illustrated_png!("carrier_idle"), 13.0),
-                Sprite::new(illustrated_png!("carrier_walk_a"), 13.0),
-                Sprite::new(illustrated_png!("carrier_walk_b"), 13.0),
-            ],
         }
     }
 }
@@ -585,14 +568,19 @@ fn building_png(kind: BuildingKind) -> &'static [u8] {
 }
 
 impl Art {
-    /// Loads the illustrations and queues the live models and pixel folk to bake (see
+    /// Loads the illustrations and pixel settlers and queues the remaining art to bake (see
     /// [`Art::prepare_frame`]). Set `live3d::ONLY_KINDS` and `NATURE_LINEUP` before.
     pub fn load() -> Art {
-        Art { illustrated: IllustratedArt::load(), pixel_folk: None, pixel_bake: Some(crate::pixfolk::PixelBake::new()) }
+        Art {
+            illustrated: IllustratedArt::load(),
+            settlers: crate::pixfolk::Settlers::bake(),
+            pixel_folk: None,
+            pixel_bake: Some(crate::pixfolk::PixelBake::new()),
+        }
     }
 
-    /// Never renders the pixel folk (for the lineups, which show no settlers).
-    pub fn skip_folk(&mut self) {
+    /// The lineups need walking/standing settlers for scale, but not the rest of the pixel bake.
+    pub fn skip_folk_baking(&mut self) {
         self.pixel_bake = None;
     }
 
@@ -611,7 +599,7 @@ impl Art {
         }
     }
 
-    /// The pixel folk, once they are rendered (the illustrated carriers stand in meanwhile).
+    /// Work poses, pixel animals and wares, once their sprites are rendered.
     pub fn pixel_folk(&self) -> Option<&crate::pixfolk::PixelFolk> {
         self.pixel_folk.as_ref()
     }
@@ -621,7 +609,6 @@ impl Art {
     }
 
     pub fn prepare_frame(&mut self, zoom: f32) {
-        // A few pixel folk a frame, while the illustrated carriers stand in.
         self.advance_pixel_folk(Some(0.012));
         self.illustrated.mill.prepare(zoom);
         // A little each frame, so the game runs on while the live models bake.

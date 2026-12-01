@@ -6,7 +6,7 @@
 //! shows the trees, stone heaps and grain fields instead (see [`draw_nature`]). Either sheet
 //! scrolls with the mouse wheel, the arrow keys, W/S or Page Up/Down when it is taller than
 //! the window.
-use crate::{art::Art, clock};
+use crate::{art::Art, clock, pixfolk::CARRIER_SHIRT, shirt_tint};
 use macroquad::prelude::*;
 
 /// Draws the sheet scrolled down by `scroll` pixels, after taking this frame's scrolling input
@@ -46,7 +46,6 @@ fn scrolled(scroll: &mut f32, sheet: impl FnOnce(f32) -> f32) {
 
 /// Draws the sheet scrolled down by `scroll` pixels and returns where it ends on screen.
 fn sheet(art: &Art, zoom: f32, only: &[sim::BuildingKind], scroll: f32) -> f32 {
-    let ill = art.illustrated();
     let kinds: Vec<_> = art.live_kinds().into_iter().filter(|k| only.is_empty() || only.contains(k)).collect();
     let angle = clock::now() as f32 * 3.6;
     // Rows as tall as the biggest building, wrapped to fit the window.
@@ -84,15 +83,19 @@ fn sheet(art: &Art, zoom: f32, only: &[sim::BuildingKind], scroll: f32) -> f32 {
                     }
                 }
             }
-            let c = &ill.carrier[0];
-            let p = node + vec2(half * 1.414 + 8.0 * zoom, 0.0);
-            c.draw(c.place(p, zoom), WHITE);
+            draw_carrier(art, node + vec2(half * 1.414 + 8.0 * zoom, 0.0), zoom);
             draw_text(format!("{kind:?} {label}"), node.x - 60.0, node.y + half + 24.0, 22.0, WHITE);
             node.x += half * 3.6;
         }
         node.x += half * 0.6;
     }
     node.y + big * 1.2 + 40.0
+}
+
+fn draw_carrier(art: &Art, p: Vec2, zoom: f32) {
+    let (body, cloth) = art.settlers.person(Vec2::X, false, 0.0, false);
+    body.draw(body.place(p, zoom), WHITE);
+    cloth.draw(cloth.place(p, zoom), shirt_tint(CARRIER_SHIRT));
 }
 
 /// Trees, stone heaps and grain fields beside their paintings, at the sizes the game draws them:
@@ -124,8 +127,7 @@ fn nature_sheet(art: &Art, zoom: f32, scroll: f32) -> f32 {
         draw_text(label, node.x - 26.0, node.y + 12.0 * zoom, 18.0, WHITE);
         node.x += step;
     };
-    let c = &ill.carrier[0];
-    c.draw(c.place(node, zoom), WHITE);
+    draw_carrier(art, node, zoom);
     node.x += step * 0.6;
     put(&mut node, "oak painted", Some(&ill.oak), zoom, None);
     for v in 0..OAKS {
@@ -139,7 +141,7 @@ fn nature_sheet(art: &Art, zoom: f32, scroll: f32) -> f32 {
     put(&mut node, "young pine", live(nature::tree(true, 0, true)), zoom, None);
     node = vec2(step, node.y + 44.0 * zoom);
     // A carrier by the heaps too, to judge them against a settler's height.
-    c.draw(c.place(node, zoom), WHITE);
+    draw_carrier(art, node, zoom);
     node.x += step * 0.6;
     put(&mut node, "stones painted", Some(&ill.stones), zoom * 1.19, None);
     for shape in 0..STONE_SHAPES {

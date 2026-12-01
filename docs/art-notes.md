@@ -22,9 +22,10 @@ building themes can be found in [the project history](https://github.com/RNGesus
   for the pixel scale: big hands and boots, clear walking poses and silhouettes, and a few flat
   shades with ink. Tool hafts and fishing lines use a lower coverage threshold so they stay
   visible. Settlers and their carried wares share a device-pixel scale; at low zoom they fall back
-  to filtered sprites. Until the pixel sprites are ready, illustrated carriers and simple
-  drawings stand in for people, deer and pack donkeys on the map. Young fields use a drawn patch
-  until the model bakes; only ripe grain has a painting.
+  to filtered sprites. Walking and standing settlers use pixel art from the first frame; work poses
+  and carried ware sprites finish baking during play. Simple drawings stand in for deer and pack
+  donkeys on the map until their sprites are ready. Young fields use a drawn patch until the model
+  bakes; only ripe grain has a painting.
 - **Work is visible.** Mills turn, sawmill blades spin, and the smelter fire and mint press have
   animated poses. `fx.rs` adds smoke, steam, sparks and dust at the model's emitter points.
   Staffed pig farms and donkey breeders populate their pens; `herds.rs` tracks the breeding

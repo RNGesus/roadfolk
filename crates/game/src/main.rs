@@ -313,8 +313,7 @@ async fn play(args: Args) {
         return;
     }
     if args.lineup {
-        // Map lineups use the illustrated carrier for scale, not the pixel folk.
-        game.art.skip_folk();
+        game.art.skip_folk_baking();
     }
     if args.walk_test {
         // Keep the settlers, but use mesh buildings and the palette's illustrated icons.
@@ -1001,10 +1000,10 @@ impl Game {
             if self.draw_pixel_folk(s, z, t, false) {
                 continue;
             }
-            // Young fields and folk still need stand-ins while their models and sprites bake.
+            // Young fields and animals still have stand-ins while their sprites bake.
             match *s {
-                // Drawn by `illustrated_nature`, live or painted.
-                Sprite::Tree(..) | Sprite::Rock(..) => {}
+                // Trees and rocks are drawn by `illustrated_nature`, workers by `draw_pixel_folk`.
+                Sprite::Tree(..) | Sprite::Rock(..) | Sprite::Worker(_) => {}
                 Sprite::Field(n, age) => draw_field(self.sp(n), z, age, n, t),
                 Sprite::Animal(id) => {
                     let a = &self.world.animals[&id];
@@ -1012,25 +1011,11 @@ impl Game {
                 }
                 Sprite::Flag(f) => self.draw_flag(f, z),
                 Sprite::Building(b) => self.draw_building(b as usize, z),
+                // Only pack donkeys reach this arm; human carriers always use pixel sprites.
                 Sprite::Carrier(i) => {
                     let c = &self.world.carriers[i as usize];
                     let ware = c.carrying.map(|g| self.world.goods[&g].ware);
-                    let p = self.walker_pos(&c.walker);
-                    if c.donkey {
-                        draw_donkey(p, z, self.facing(&c.walker, i), ware, c.walker.is_moving(), t);
-                    } else {
-                        self.draw_illustrated_person(&c.walker, i, None, ware, z);
-                    }
-                }
-                Sprite::Worker(i) => {
-                    let w = &self.world.workers[i as usize];
-                    self.draw_illustrated_person(&w.walker, i + 10_000, Some(worker_shirt(w.kind)), w.carrying, z);
-                    if w.state == WorkerState::Working {
-                        let p = self.walker_pos(&w.walker);
-                        let hand = p + vec2(self.facing(&w.walker, i) * 2.0, -7.0) * z;
-                        let swing = (t * 8.0).sin();
-                        draw_line(hand.x, hand.y, hand.x + self.facing(&w.walker, i) * 5.0 * z, hand.y - swing * 4.0 * z, z, BROWN);
-                    }
+                    draw_donkey(self.walker_pos(&c.walker), z, self.facing(&c.walker, i), ware, c.walker.is_moving(), t);
                 }
             }
         }
@@ -1115,34 +1100,15 @@ impl Game {
                 draw_ellipse(c.x, c.y, 5.5 * z, 2.5 * z, 20.0, WHITE);
                 thick_line(p, up(p, 11.0 * z), 1.6 * z);
             }
-            Sprite::Carrier(i) if self.world.carriers[i as usize].donkey => {
+            // Only pack donkeys need a stand-in shadow.
+            Sprite::Carrier(i) => {
                 let c = &self.world.carriers[i as usize];
                 let p = self.walker_pos(&c.walker);
                 let body = up(p, 6.0 * z);
                 draw_ellipse(body.x, body.y, 6.0 * z, 2.8 * z, 20.0, WHITE);
                 thick_line(p, up(p, 12.0 * z), 2.0 * z);
             }
-            Sprite::Carrier(_) | Sprite::Worker(_) => {
-                let (walker, carrying) = match *s {
-                    Sprite::Carrier(i) => {
-                        let c = &self.world.carriers[i as usize];
-                        (&c.walker, c.carrying.is_some())
-                    }
-                    Sprite::Worker(i) => {
-                        let w = &self.world.workers[i as usize];
-                        (&w.walker, w.carrying.is_some())
-                    }
-                    _ => unreachable!(),
-                };
-                let p = self.walker_pos(walker);
-                thick_line(p, up(p, 10.0 * z), 3.6 * z);
-                let head = up(p, 12.0 * z);
-                draw_circle(head.x, head.y, 2.2 * z, WHITE);
-                if carrying {
-                    let c = up(p, 16.0 * z);
-                    draw_rectangle(c.x - 2.5 * z, c.y - 2.5 * z, 5.0 * z, 5.0 * z, WHITE);
-                }
-            }
+            Sprite::Worker(_) => {}
         }
     }
 
@@ -1289,25 +1255,6 @@ impl Game {
         (dir, phase)
     }
 
-    /// A settler as the illustrated carrier (until the pixel folk are rendered): `shirt` tints a
-    /// worker's clothes.
-    fn draw_illustrated_person(&self, walker: &Walker, id: u32, shirt: Option<Color>, ware: Option<Ware>, z: f32) {
-        let (dir, phase) = self.walk_pose(walker, id);
-        let frame = if walker.is_moving() { 1 + usize::from(phase >= 0.5) } else { 0 };
-        let art = self.art.illustrated();
-        let body = &art.carrier[frame];
-        let p = self.walker_pos(walker);
-        let at = body.place(p, z);
-        let left = dir.x < 0.0;
-        body.draw_facing(at, left, WHITE);
-        if let Some(color) = shirt {
-            art.cloth[frame].draw_facing(at, left, shirt_tint(color));
-        }
-        if let Some(load) = ware {
-            draw_ware(p + vec2(if left { 3.0 } else { -3.0 }, -10.0) * z, z, load);
-        }
-    }
-
     /// A tree, stone heap or grain field: its sprite and where it goes, the live model's once that
     /// is baked. Until then the painting stands in, or for a field that isn't ripe, nothing (it is
     /// drawn by `draw_field`).
@@ -1355,10 +1302,11 @@ impl Game {
         Some((soil, soil.place(self.sp(n), z)))
     }
 
-    /// Draws a carrier, pack donkey, worker or deer as pixel art (or its `shadow`), once the pixel
-    /// folk are rendered; returns whether it did.
+    /// Draws a settler or, once baked, a pack donkey or deer as pixel art (or its `shadow`).
+    /// Returns whether it drew the figure.
     fn draw_pixel_folk(&self, s: &Sprite, z: f32, t: f32, shadow: bool) -> bool {
-        let Some(px) = self.art.pixel_folk() else { return false };
+        let settlers = &self.art.settlers;
+        let folk = self.art.pixel_folk();
         let draw = |sprite: &art::Sprite, at: art::Placement, tint: Color| {
             if shadow {
                 sprite.draw_shadow(at, 1.0);
@@ -1369,10 +1317,15 @@ impl Game {
         // A ware `top` world pixels above `p`, on a head or a donkey's back: lifted by the zoom
         // the folk are really drawn at, and its shadow cast from `p`'s ground.
         let load = |w: Ware, p: Vec2, top: f32| {
-            let load = px.ware(ware_index(w));
-            let mut at = load.place(p - vec2(0.0, top) * pixfolk::zoom(z), z);
-            at.ground = p.y;
-            draw(load, at, WHITE);
+            let anchor = p - vec2(0.0, top) * pixfolk::zoom(z);
+            if let Some(px) = folk {
+                let load = px.ware(ware_index(w));
+                let mut at = load.place(anchor, z);
+                at.ground = p.y;
+                draw(load, at, WHITE);
+            } else if !shadow {
+                draw_ware(anchor, z, w);
+            }
         };
         // A figure, its shirt tinted, and a ware on its head.
         let figure = |(body, cloth): &(art::Sprite, art::Sprite), p: Vec2, shirt: Color, ware: Option<Ware>| {
@@ -1391,27 +1344,29 @@ impl Game {
                 let p = self.walker_pos(&c.walker);
                 let ware = c.carrying.map(|g| self.world.goods[&g].ware);
                 if c.donkey {
+                    let Some(px) = folk else { return false };
                     let d = px.donkey(dir, c.walker.is_moving(), phase);
                     draw(d, d.place(p, z), WHITE);
                     if let Some(w) = ware {
                         load(w, p, pixfolk::LOAD_TOP);
                     }
                 } else {
-                    figure(px.person(dir, c.walker.is_moving(), phase, ware.is_some()), p, pixfolk::CARRIER_SHIRT, ware);
+                    figure(settlers.person(dir, c.walker.is_moving(), phase, ware.is_some()), p, pixfolk::CARRIER_SHIRT, ware);
                 }
             }
             Sprite::Worker(i) => {
                 let w = &self.world.workers[i as usize];
-                match self.work_pose(i, z) {
-                    Some((pose, at, dir)) => figure(px.worker(pose, dir, self.work_frame(pose, i, t)), at, worker_shirt(w.kind), None),
+                match folk.and_then(|px| self.work_pose(i, z).map(|pose| (px, pose))) {
+                    Some((px, (pose, at, dir))) => figure(px.worker(pose, dir, self.work_frame(pose, i, t)), at, worker_shirt(w.kind), None),
                     None => {
                         let (dir, phase) = self.walk_pose(&w.walker, i + 10_000);
                         let p = self.walker_pos(&w.walker);
-                        figure(px.person(dir, w.walker.is_moving(), phase, w.carrying.is_some()), p, worker_shirt(w.kind), w.carrying);
+                        figure(settlers.person(dir, w.walker.is_moving(), phase, w.carrying.is_some()), p, worker_shirt(w.kind), w.carrying);
                     }
                 }
             }
             Sprite::Animal(id) => {
+                let Some(px) = folk else { return false };
                 let a = &self.world.animals[&id];
                 let (dir, phase) = self.walk_pose(&a.walker, id);
                 let grazing = (t * 0.5 + id as f32 * 1.7).sin() > 0.3;
