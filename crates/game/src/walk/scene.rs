@@ -1,7 +1,8 @@
+use super::gpu::{self, Instance, MeshBuffer, Renderer, View};
 use super::ground::{footing, meshes, point, surface, STEP};
 use super::models::{Animal, Kind, Models};
 use crate::{clock, hash01, live3d, mill3d, pixfolk, worker_shirt, Game, Tool};
-use macroquad::miniquad::{Comparison, CullFace, PipelineParams};
+use macroquad::miniquad::CullFace;
 use macroquad::prelude::*;
 use sim::{BuildingKind, Map, NodeId, Object, Walker, WorkerState, GRAIN_RIPE, STEP_TICKS};
 use std::collections::HashMap;
@@ -254,11 +255,9 @@ void main() {
 );
 
 struct BuildingMesh {
-    meshes: Vec<Mesh>,
-    /// The model with its turning part turned through one cycle (the sawmill's blade), or its
-    /// other poses (the smelter's fire, the mint's press), as the bake has them: the building's
-    /// angle in `Game::sails` picks one, as it does the baked frame on the map.
-    frames: Vec<Vec<Mesh>>,
+    /// One mesh for a static model, or one per pose as in the bake (e.g. the sawmill's blade).
+    /// The building's angle in `Game::sails` picks the frame.
+    frames: Vec<MeshBuffer>,
     cycle: f32,
     height: f32,
     /// The lamp inside, in model space, and its strength.
@@ -276,14 +275,14 @@ impl BuildingMesh {
         let (frames, cycle) = match &model.spin {
             Some(spin) => (
                 (0..live3d::SPIN_FRAMES)
-                    .map(|f| model.geo.turned(spin, spin.cycle * f as f32 / live3d::SPIN_FRAMES as f32).meshes())
+                    .map(|f| MeshBuffer::from_geo(&model.geo.turned(spin, spin.cycle * f as f32 / live3d::SPIN_FRAMES as f32)))
                     .collect(),
                 spin.cycle,
             ),
-            None => (model.poses.iter().map(|g| g.meshes()).collect(), 1.),
+            None if !model.poses.is_empty() => (model.poses.iter().map(MeshBuffer::from_geo).collect(), 1.),
+            None => (vec![MeshBuffer::from_geo(&model.geo)], 1.),
         };
         Self {
-            meshes: model.geo.meshes(),
             frames,
             cycle,
             height,
@@ -293,10 +292,7 @@ impl BuildingMesh {
     }
 
     /// The model at `angle` (see `live3d::Baked::frame`).
-    fn at(&self, angle: f32) -> &[Mesh] {
-        if self.frames.is_empty() {
-            return &self.meshes;
-        }
+    fn at(&self, angle: f32) -> &MeshBuffer {
         let n = self.frames.len();
         let f = (angle.rem_euclid(self.cycle) / self.cycle * n as f32) as usize;
         &self.frames[f.min(n - 1)]
@@ -339,12 +335,12 @@ fn fields_across() -> Vec2 {
 pub struct Scene {
     /// The map the terrain was built for: its size and seed.
     made_for: (u32, u32, u64),
-    terrain: Vec<Mesh>,
+    terrain: Vec<MeshBuffer>,
     buildings: HashMap<BuildingKind, BuildingMesh>,
-    mill: Option<mill3d::Mill>,
+    mill: Option<[MeshBuffer; 2]>,
+    gpu: Renderer,
+    /// The same shader for dynamic geometry still batched through macroquad.
     material: Material,
-    /// The same shaders, front faces culled, for the ink round trees' trunks and stones.
-    ink: Material,
     nature: Models,
     /// A round dot for smoke puffs and glows.
     puff: Texture2D,
@@ -352,16 +348,13 @@ pub struct Scene {
 
 impl Scene {
     pub(super) fn new(map: &Map) -> Self {
-        let material = walk_material(CullFace::Nothing);
-        // Ink shells: their near side culled, so only the far side shows round the part.
-        let ink = walk_material(CullFace::Front);
         Self {
             made_for: Self::key(map),
-            terrain: meshes(map),
+            terrain: meshes(map).into_iter().map(MeshBuffer::from_mesh).collect(),
             buildings: HashMap::new(),
             mill: None,
-            material,
-            ink,
+            gpu: Renderer::new(VERTEX, FRAGMENT),
+            material: walk_material(),
             nature: Models::default(),
             puff: puff_texture(),
         }
@@ -377,7 +370,7 @@ impl Scene {
     }
 
     /// Whether this scene's ground is `map`'s.
-    pub(super) fn fits(&self, map: &Map) -> bool {
+    pub(crate) fn fits(&self, map: &Map) -> bool {
         self.made_for == Self::key(map)
     }
 
@@ -402,7 +395,7 @@ impl Scene {
     /// model from its +x wall; π/4 is the map's view) a little above the ground, in the walk's
     /// light, drawn into `viewport` (GL pixels, rows from the bottom). For `--walk-lineup`.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn portrait(&mut self, kind: BuildingKind, azimuth: f32, viewport: (i32, i32, i32, i32)) {
+    pub(super) fn portrait(&mut self, kind: BuildingKind, azimuth: f32, viewport: (i32, i32, i32, i32), aloft: bool) {
         let height = self.building(kind).height;
         let half = live3d::footprint_half(kind.size());
         let fovy = 45f32.to_radians();
@@ -417,26 +410,21 @@ impl Scene {
             viewport: Some(viewport),
             ..Default::default()
         };
-        set_camera(&cam);
-        self.material.set_uniform("Cut", 10000f32);
-        self.material.set_uniform("Sun", live3d::SUN);
-        self.material.set_uniform("Eye", cam.position);
-        self.material.set_uniform("Ghost", Vec4::ZERO);
-        self.material.set_uniform("Occluded", 0f32);
-        let model = &self.buildings[&kind];
-        self.material.set_uniform("Lamp", model.lamp.map_or(Vec4::ZERO, |(at, strength)| at.extend(strength)));
-        gl_use_material(&self.material);
+        let view = self.begin_view(&cam, live3d::SUN);
         let r = half * 1.6;
         let lawn = Color::from_rgba(118, 148, 72, 255);
         face([vec3(-r, -r, -0.02), vec3(r, -r, -0.02), vec3(r, r, -0.02), vec3(-r, r, -0.02)], lawn);
         let angle = 0.4;
-        for mesh in model.at(angle) {
-            draw_mesh(mesh);
-        }
+        let model = &self.buildings[&kind];
+        let instance = Instance {
+            lamp: model.lamp.map_or(Vec4::ZERO, |(at, strength)| at.extend(strength)),
+            aloft,
+            ..Instance::at(Mat4::IDENTITY)
+        };
+        self.gpu.draw(&view, [model.at(angle)], instance);
         if kind == BuildingKind::Mill {
-            self.sails(angle);
+            self.sails(&view, instance, angle);
         }
-        self.material.set_uniform("Lamp", Vec4::ZERO);
         gl_use_default_material();
     }
 
@@ -467,17 +455,10 @@ impl Scene {
             viewport: Some(viewport),
             ..Default::default()
         };
-        set_camera(&cam);
-        self.material.set_uniform("Cut", 10000f32);
-        self.material.set_uniform("Sun", SUN);
-        self.material.set_uniform("Eye", cam.position);
-        self.material.set_uniform("Ghost", Vec4::ZERO);
-        self.material.set_uniform("Lamp", Vec4::ZERO);
-        gl_use_material(&self.material);
+        let camera_view = self.begin_view(&cam, SUN);
         let r = 120.;
         let lawn = Color::from_rgba(138, 164, 88, 255);
         face([vec3(-r, -r, 0.), vec3(r, -r, 0.), vec3(r, r, 0.), vec3(-r, r, 0.)], lawn);
-        self.material.set_uniform("Occluded", 1f32);
         let s = NATURE_SCALE;
         if let Grove::Fields { .. } = view {
             // The stages in a row across the view, the ripe field in the middle of the close
@@ -485,11 +466,12 @@ impl Scene {
             let across = fields_across();
             for stage in 1..live3d::nature::FIELD_STAGES {
                 let at = FIELDS_AT - across * (live3d::nature::FIELD_STAGES - 1 - stage) as f32;
-                self.nature.draw(Kind::Soil, at.extend(0.), MODEL_YAW, s);
-                self.nature.draw(Kind::Grain(stage), at.extend(0.), MODEL_YAW, s);
+                let instance = scenery_instance(at.extend(0.), MODEL_YAW, s);
+                self.gpu.draw(&camera_view, self.nature.mesh(Kind::Soil), instance);
+                self.gpu.draw(&camera_view, self.nature.mesh(Kind::Grain(stage)), instance);
             }
+            self.material.set_uniform("Occluded", 1f32);
             road_flag((FIELDS_AT + across * 0.7).extend(0.), 0.);
-            self.material.set_uniform("Occluded", 0f32);
             gl_use_default_material();
             return;
         }
@@ -513,28 +495,34 @@ impl Scene {
             let kind = Kind::Stones { shape: shape % STONE_SHAPES, size: STONE_SIZES - 1 - shape / 3 };
             placed.push((kind, at.extend(0.), s));
         }
-        for &(kind, at, scale) in &placed {
-            self.nature.draw(kind, at, MODEL_YAW, scale);
+        let mut inked = Vec::new();
+        for (kind, at, scale) in placed {
+            let instance = scenery_instance(at, MODEL_YAW, scale);
+            self.gpu.draw(&camera_view, self.nature.mesh(kind), instance);
+            inked.push((kind, instance));
         }
-        self.material.set_uniform("Occluded", 0f32);
-        self.ink.set_uniform("Eye", cam.position);
-        gl_use_material(&self.ink);
-        for &(kind, at, scale) in &placed {
-            self.nature.draw_ink(kind, at, MODEL_YAW, scale);
-        }
+        self.draw_ink(&camera_view, &inked);
         gl_use_default_material();
     }
 
-    /// The painted mill's sails at `angle`, turning on the walk's mill (`live3d::mill`), in the
-    /// model frame of the building being drawn.
-    fn sails(&mut self, angle: f32) {
-        let mill = self.mill.get_or_insert_with(mill3d::Mill::new);
+    /// The painted mill's sails and cloth, turning in the model frame of the walk's mill.
+    fn sails(&mut self, view: &View, mut instance: Instance, angle: f32) {
+        let meshes = self.mill.get_or_insert_with(|| [mill3d::rotor(), mill3d::sailcloth()].map(MeshBuffer::from_mesh));
         let shift = Mat4::from_translation(live3d::mill::HUB - mill3d::HUB);
-        unsafe { get_internal_gl().quad_gl.push_model_matrix(shift) };
-        self.material.set_uniform("Aloft", 1f32);
-        mill.draw_rotor(angle);
-        self.material.set_uniform("Aloft", 0f32);
-        unsafe { get_internal_gl().quad_gl.pop_model_matrix() };
+        let turn = Mat4::from_translation(mill3d::HUB) * Mat4::from_rotation_x(angle);
+        instance.model = (instance.model * shift) * turn;
+        instance.aloft = true;
+        self.gpu.draw(view, meshes.iter(), instance);
+    }
+
+    fn begin_view(&self, cam: &Camera3D, sun: Vec3) -> View {
+        set_camera(cam);
+        self.material.set_uniform("Cut", gpu::OPEN_CUT);
+        self.material.set_uniform("Sun", sun);
+        self.material.set_uniform("Eye", cam.position);
+        self.material.set_uniform("Occluded", 0f32);
+        gl_use_material(&self.material);
+        View::new(cam, sun)
     }
 
     pub(super) fn draw(&mut self, game: &Game, cam: &Camera3D, right: Vec2, forward: Vec2) {
@@ -553,18 +541,8 @@ impl Scene {
             (0., horizon, HAZE),
         ];
         quad(sky_quad.map(|(x, y, c)| Vertex::new(x, y, 0., 0., 0., c)));
-        set_camera(cam);
-        self.material.set_uniform("Cut", 10000f32);
-        self.material.set_uniform("Sun", SUN);
-        self.material.set_uniform("Eye", cam.position);
-        self.material.set_uniform("Lamp", Vec4::ZERO);
-        self.material.set_uniform("Ghost", Vec4::ZERO);
-        self.material.set_uniform("Occluded", 0f32);
-        self.ink.set_uniform("Eye", cam.position);
-        gl_use_material(&self.material);
-        for m in &self.terrain {
-            draw_mesh(m);
-        }
+        let view = self.begin_view(cam, SUN);
+        self.gpu.draw(&view, &self.terrain, Instance::at(Mat4::IDENTITY));
         let half_width = (cam.fovy * 0.5).tan() * screen_width() / screen_height();
         let visible = |p: Vec3| {
             let d = p.truncate() - cam.position.truncate();
@@ -573,10 +551,10 @@ impl Scene {
                 && d.dot(right).abs() < (d.dot(forward).max(0.) + 22.) * half_width + 22.
         };
         self.draw_roads(game, &visible);
-        self.draw_buildings(game, &visible);
-        self.draw_scenery(game, &visible);
-        self.draw_folk(game, cam, right.extend(0.), forward, &visible);
-        self.draw_placement(game, cam);
+        self.draw_buildings(&view, game, &visible);
+        self.draw_scenery(&view, game, &visible);
+        self.draw_folk(&view, game, right.extend(0.), forward, &visible);
+        self.draw_placement(&view, game);
         gl_use_default_material();
         self.draw_fx(game, cam, right.extend(0.), &visible);
         set_default_camera();
@@ -659,7 +637,7 @@ impl Scene {
         }
     }
 
-    fn draw_buildings(&mut self, game: &Game, visible: &impl Fn(Vec3) -> bool) {
+    fn draw_buildings(&mut self, view: &View, game: &Game, visible: &impl Fn(Vec3) -> bool) {
         let world = &game.world;
         let map = &world.map;
         for (i, b) in world.buildings.iter().enumerate() {
@@ -688,37 +666,29 @@ impl Scene {
             }
             let angle = game.sails.get(i).map_or(0., |s| s.0);
             let transform = Mat4::from_translation(p) * Mat4::from_rotation_z(MODEL_YAW);
-            unsafe {
-                get_internal_gl().quad_gl.push_model_matrix(transform);
-            }
-            // Under construction it rises out of the ground as on the map (`draw_rising`): none
-            // of it before the first materials come, all of it when done.
             let height = self.building(b.kind).height;
-            let cut = height * b.build_fraction();
-            let scaffold = drawn_height(height, b);
             let model = &self.buildings[&b.kind];
-            if !b.is_active() {
-                self.material.set_uniform("Cut", cut);
+            let mut instance = Instance::at(transform);
+            let active = b.is_active();
+            if !active {
+                // The same mesh rises as materials arrive: clip in model space, not on the CPU.
+                instance.cut = height * b.build_fraction();
             }
-            if let Some((at, strength)) = model.lamp.filter(|_| b.is_active()) {
+            if let Some((at, strength)) = model.lamp.filter(|_| active) {
                 let at = p + Vec2::from_angle(MODEL_YAW).rotate(at.truncate()).extend(at.z);
-                self.material.set_uniform("Lamp", at.extend(strength));
+                instance.lamp = at.extend(strength);
             }
-            for mesh in model.at(if b.is_active() { angle } else { 0. }) {
-                draw_mesh(mesh);
-            }
-            self.material.set_uniform("Lamp", Vec4::ZERO);
-            if !b.is_active() {
-                self.material.set_uniform("Cut", 10000f32);
-            } else if b.kind == BuildingKind::Mill {
+            self.gpu.draw(view, [model.at(if active { angle } else { 0. })], instance);
+            if active && b.kind == BuildingKind::Mill {
                 // The sails go up last, with the mill done.
-                self.sails(angle);
+                self.sails(view, Instance::at(transform), angle);
             }
-            if !b.is_active() {
+            if !active {
+                unsafe { get_internal_gl().quad_gl.push_model_matrix(transform) };
                 // Scaffolding a little above the work done, so the walls rise inside it.
                 let wood = Color::from_rgba(150, 100, 57, 255);
                 let r = radius * 0.83;
-                let h = scaffold;
+                let h = drawn_height(height, b);
                 for x in [-r, r] {
                     for y in [-r, r] {
                         solid(vec3(x, y, h * 0.5), vec3(0.35, 0.35, h), wood);
@@ -730,15 +700,16 @@ impl Scene {
                     solid(vec3(x, 0., h - 0.45), vec3(0.25, 2. * r, 0.32), wood);
                     solid(vec3(0., x, h - 0.45), vec3(2. * r, 0.25, 0.32), wood);
                 }
-            }
-            unsafe {
-                get_internal_gl().quad_gl.pop_model_matrix();
+                unsafe { get_internal_gl().quad_gl.pop_model_matrix() };
             }
         }
     }
 
-    fn draw_scenery(&mut self, game: &Game, visible: &impl Fn(Vec3) -> bool) {
+    fn draw_scenery(&mut self, view: &View, game: &Game, visible: &impl Fn(Vec3) -> bool) {
         let map = &game.world.map;
+        // Flush building details before changing the uniform; macroquad restores the last
+        // queued draw's uniforms when flushed by the next GPU mesh.
+        unsafe { get_internal_gl() }.flush();
         self.material.set_uniform("Occluded", 1f32);
         // What gets inked, once the rest is drawn (another material).
         let mut inked = Vec::new();
@@ -765,8 +736,9 @@ impl Scene {
                     };
                     patch(map, p.truncate(), scale * 2.3, 0.055, Color::from_rgba(102, 123, 72, 255));
                     let (at, scale) = (sunk(map, p, scale * 0.8), if young { scale / live3d::nature::YOUNG_SIZE } else { scale });
-                    self.nature.draw(kind, at, yaw, scale);
-                    inked.push((kind, at, yaw, scale));
+                    let instance = scenery_instance(at, yaw, scale);
+                    self.gpu.draw(view, self.nature.mesh(kind), instance);
+                    inked.push((kind, instance));
                 }
                 Object::Rock { amount } => {
                     let kind = Kind::Stones {
@@ -775,30 +747,36 @@ impl Scene {
                     };
                     // Turned as on the map: their sun shadows are traced that way (`occlusion`).
                     let at = sunk(map, p, super::rock_extent(amount).0);
-                    self.nature.draw(kind, at, MODEL_YAW, NATURE_SCALE);
-                    inked.push((kind, at, MODEL_YAW, NATURE_SCALE));
+                    let instance = scenery_instance(at, MODEL_YAW, NATURE_SCALE);
+                    self.gpu.draw(view, self.nature.mesh(kind), instance);
+                    inked.push((kind, instance));
                 }
                 Object::Field { age } => {
                     let scale = NATURE_SCALE;
                     let bed = field_bed(map, p, live3d::nature::FIELD_HALF * scale);
                     let stage = live3d::nature::field_stage(age as f32 / GRAIN_RIPE as f32);
                     // Square to the buildings, so a field is the diamond it is on the map.
-                    self.nature.draw(Kind::Soil, bed, MODEL_YAW, scale);
-                    self.nature.draw(Kind::Grain(stage), bed, MODEL_YAW, scale);
+                    let instance = scenery_instance(bed, MODEL_YAW, scale);
+                    self.gpu.draw(view, self.nature.mesh(Kind::Soil), instance);
+                    self.gpu.draw(view, self.nature.mesh(Kind::Grain(stage)), instance);
                 }
                 Object::Flag(id) => road_flag(p, id as f32),
                 _ => {}
             }
         }
+        self.draw_ink(view, &inked);
         self.material.set_uniform("Occluded", 0f32);
-        gl_use_material(&self.ink);
-        for (kind, at, yaw, scale) in inked {
-            self.nature.draw_ink(kind, at, yaw, scale);
-        }
-        gl_use_material(&self.material);
     }
 
-    fn draw_folk(&mut self, game: &Game, cam: &Camera3D, right: Vec3, forward: Vec2, visible: &impl Fn(Vec3) -> bool) {
+    fn draw_ink(&self, view: &View, inked: &[(Kind, Instance)]) {
+        self.gpu.pass(view, true, |pass| {
+            for &(kind, instance) in inked {
+                pass.draw(self.nature.ink(kind), instance);
+            }
+        });
+    }
+
+    fn draw_folk(&mut self, view: &View, game: &Game, right: Vec3, forward: Vec2, visible: &impl Fn(Vec3) -> bool) {
         let world = &game.world;
         let map = &world.map;
         let folk = game.art.pixel_folk();
@@ -816,13 +794,14 @@ impl Scene {
         };
         let mut figure = |w: &Walker, id, shirt, load: Option<sim::Ware>, donkey| {
             let (p, yaw, dir, phase) = pose(w, id);
-            if !visible(p) || p.truncate().distance(cam.position.truncate()) < NEAREST {
+            if !visible(p) || p.truncate().distance(view.eye.truncate()) < NEAREST {
                 return;
             }
             let scale = FOLK_SCALE;
             if donkey {
                 let frame = crate::figures::walk_frame(w.is_moving(), phase);
-                self.nature.draw(Kind::Animal(Animal::PackDonkey, frame), p, yaw, ANIMAL_SCALE);
+                let kind = Kind::Animal(Animal::PackDonkey, frame);
+                self.gpu.draw(view, self.nature.mesh(kind), Instance::at(model_at(p, yaw, ANIMAL_SCALE)));
             } else if let Some(px) = folk {
                 let (body, cloth) = px.person(dir, w.is_moving(), phase, load.is_some());
                 body.billboard(p, right, scale, WHITE);
@@ -897,7 +876,7 @@ impl Scene {
             // At work in the field, as on the map: beside the tree, stone, field or water,
             // facing it, swinging the tool.
             if let (Some(px), Some((pose, at, toward))) = (folk, work_spot(game, i)) {
-                if visible(at) && at.truncate().distance(cam.position.truncate()) >= NEAREST {
+                if visible(at) && at.truncate().distance(view.eye.truncate()) >= NEAREST {
                     let dir = vec2(toward.dot(right.truncate()), -toward.dot(forward) * 0.6);
                     let (body, cloth) = px.worker(pose, dir, game.work_frame(pose, i as u32, t));
                     body.billboard(at, right, FOLK_SCALE, WHITE);
@@ -915,8 +894,8 @@ impl Scene {
                 } else {
                     crate::figures::walk_frame(a.walker.is_moving(), phase)
                 };
-                self.nature
-                    .draw(Kind::Animal(Animal::Deer { stag: id.is_multiple_of(3) }, frame), p, yaw, ANIMAL_SCALE);
+                let kind = Kind::Animal(Animal::Deer { stag: id.is_multiple_of(3) }, frame);
+                self.gpu.draw(view, self.nature.mesh(kind), Instance::at(model_at(p, yaw, ANIMAL_SCALE)));
             }
         }
         let turn = Vec2::from_angle(MODEL_YAW);
@@ -937,17 +916,14 @@ impl Scene {
                 let at = base.truncate() + turn.rotate(a.pos * unit);
                 let ground = surface(map, at).map_or(base.z, |(_, z)| z.max(base.z));
                 let frame = crate::figures::walk_frame(a.moving, a.phase);
-                self.nature.draw(
-                    Kind::Animal(animal, frame),
-                    at.extend(ground + 0.05),
-                    MODEL_YAW + a.heading.to_angle(),
-                    unit,
-                );
+                let kind = Kind::Animal(animal, frame);
+                let model = model_at(at.extend(ground + 0.05), MODEL_YAW + a.heading.to_angle(), unit);
+                self.gpu.draw(view, self.nature.mesh(kind), Instance::at(model));
             }
         }
     }
 
-    fn draw_placement(&mut self, game: &Game, cam: &Camera3D) {
+    fn draw_placement(&mut self, view: &View, game: &Game) {
         let world = &game.world;
         let map = &world.map;
         if matches!(game.tool, Tool::Build(_) | Tool::Flag) {
@@ -963,7 +939,7 @@ impl Scene {
             };
             for n in 0..map.len() as NodeId {
                 let p = point(map, n);
-                if p.distance_squared(cam.position) > super::REACH * super::REACH {
+                if p.distance_squared(view.eye) > super::REACH * super::REACH {
                     continue;
                 }
                 let r = map.resource[n as usize];
@@ -976,7 +952,7 @@ impl Scene {
                     patch(map, p.truncate() + vec2(1.4, 1.4), 0.6 + r.amount as f32 * 0.14, 0.2, c);
                 }
                 let valid = match game.tool {
-                    Tool::Build(k) => world.can_place(k, n) && super::Walk::build_clear(world, k, n, cam.position.truncate()),
+                    Tool::Build(k) => world.can_place(k, n) && super::Walk::build_clear(world, k, n, view.eye.truncate()),
                     _ => world.can_place_flag(n),
                 };
                 if valid {
@@ -996,7 +972,7 @@ impl Scene {
         if let Some(n) = game.hover {
             let red = Color::from_rgba(240, 94, 77, 255);
             let valid = match game.tool {
-                Tool::Build(k) => world.can_place(k, n) && super::Walk::build_clear(world, k, n, cam.position.truncate()),
+                Tool::Build(k) => world.can_place(k, n) && super::Walk::build_clear(world, k, n, view.eye.truncate()),
                 Tool::Flag => world.can_place_flag(n),
                 Tool::Road => match game.road_start {
                     None => world.flag_at(n).is_some(),
@@ -1027,20 +1003,27 @@ impl Scene {
                     }
                     // The building itself, see-through and tinted, standing where it would.
                     let p = footing(map, n, live3d::footprint_half(k.size()), MODEL_YAW);
-                    self.material.set_uniform("Ghost", vec4(color.r, color.g, color.b, 1.));
-                    unsafe { get_internal_gl().quad_gl.push_model_matrix(Mat4::from_translation(p) * Mat4::from_rotation_z(MODEL_YAW)) };
-                    for mesh in self.building(k).at(0.) {
-                        draw_mesh(mesh);
-                    }
-                    unsafe { get_internal_gl().quad_gl.pop_model_matrix() };
-                    self.material.set_uniform("Ghost", Vec4::ZERO);
+                    let instance = Instance {
+                        ghost: vec4(color.r, color.g, color.b, 1.),
+                        ..Instance::at(Mat4::from_translation(p) * Mat4::from_rotation_z(MODEL_YAW))
+                    };
+                    self.building(k);
+                    self.gpu.draw(view, [self.buildings[&k].at(0.)], instance);
                 }
             }
         }
     }
 }
 
-/// Where worker `i` stands at work in the field (as `Game::work_pose` places it on the map), in
+fn model_at(pos: Vec3, yaw: f32, scale: f32) -> Mat4 {
+    Mat4::from_scale_rotation_translation(Vec3::splat(scale), Quat::from_rotation_z(yaw), pos)
+}
+
+fn scenery_instance(at: Vec3, yaw: f32, scale: f32) -> Instance {
+    Instance { occluded: true, ..Instance::at(model_at(at, yaw, scale)) }
+}
+
+/// Where worker `i` stands at work in the field (`Game::work_pose` places it on the map), in
 /// what pose, and which way (on the ground) it faces.
 fn work_spot(game: &Game, i: usize) -> Option<(crate::Pose, Vec3, Vec2)> {
     use crate::Pose;
@@ -1134,28 +1117,20 @@ fn skirt(map: &Map, center: Vec3, half: f32, top: f32, color: Color, stone: bool
     center.truncate().extend(top)
 }
 
-/// A white disc with a soft rim, for puffs and glows.
-/// The walk's material: lit as the bake lights, depth tested, culling `cull`.
-fn walk_material(cull: CullFace) -> Material {
+/// The walk's material for the dynamic geometry, with the same lighting and depth as the meshes.
+fn walk_material() -> Material {
     load_material(
         ShaderSource::Glsl { vertex: VERTEX, fragment: FRAGMENT },
         MaterialParams {
-            uniforms: vec![
-                UniformDesc::new("Cut", UniformType::Float1),
-                UniformDesc::new("Sun", UniformType::Float3),
-                UniformDesc::new("Eye", UniformType::Float3),
-                UniformDesc::new("Lamp", UniformType::Float4),
-                UniformDesc::new("Ghost", UniformType::Float4),
-                UniformDesc::new("Occluded", UniformType::Float1),
-                UniformDesc::new("Aloft", UniformType::Float1),
-            ],
-            pipeline_params: PipelineParams { depth_test: Comparison::LessOrEqual, depth_write: true, cull_face: cull, ..Default::default() },
+            uniforms: gpu::INSTANCE_UNIFORMS.into_iter().map(|(name, ty)| UniformDesc::new(name, ty)).collect(),
+            pipeline_params: gpu::pipeline_params(CullFace::Nothing),
             ..Default::default()
         },
     )
     .expect("walk scene material")
 }
 
+/// A white disc with a soft rim, for puffs and glows.
 fn puff_texture() -> Texture2D {
     const N: u16 = 32;
     let mut image = Image::gen_image_color(N, N, Color::new(1., 1., 1., 0.));

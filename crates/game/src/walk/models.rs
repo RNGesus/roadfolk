@@ -1,5 +1,5 @@
 //! Reuse each nature mesh across instances, including each animal's walk poses.
-use super::occlusion;
+use super::{gpu::MeshBuffer, occlusion};
 use crate::{live3d, pixfolk};
 use macroquad::prelude::*;
 use std::collections::HashMap;
@@ -21,23 +21,26 @@ pub enum Kind {
     Animal(Animal, usize),
 }
 
-/// Each kind's meshes, and the ink round its parts (see `occlusion::hull`), if it has any.
+struct Model {
+    mesh: Option<MeshBuffer>,
+    /// The ink round its parts (see `occlusion::hull`).
+    ink: Option<MeshBuffer>,
+}
+
 #[derive(Default)]
-pub struct Models(HashMap<Kind, (Vec<Mesh>, Vec<Mesh>)>);
+pub struct Models(HashMap<Kind, Model>);
 
 impl Models {
-    pub fn draw(&mut self, kind: Kind, pos: Vec3, yaw: f32, scale: f32) {
-        let (meshes, _) = self.get(kind);
-        draw_at(meshes, pos, yaw, scale);
+    pub fn mesh(&mut self, kind: Kind) -> Option<&MeshBuffer> {
+        self.get(kind).mesh.as_ref()
     }
 
-    /// The ink round `kind`'s parts, placed as [`Models::draw`] places it, in the ink material.
-    pub fn draw_ink(&mut self, kind: Kind, pos: Vec3, yaw: f32, scale: f32) {
-        let (_, ink) = self.get(kind);
-        draw_at(ink, pos, yaw, scale);
+    /// Only requested after the corresponding model has been drawn (and cached).
+    pub fn ink(&self, kind: Kind) -> Option<&MeshBuffer> {
+        self.0[&kind].ink.as_ref()
     }
 
-    fn get(&mut self, kind: Kind) -> &(Vec<Mesh>, Vec<Mesh>) {
+    fn get(&mut self, kind: Kind) -> &Model {
         // Trees and stones keep how much sky each vertex sees in its alpha (see `occlusion`),
         // which the scene's material reads while it draws these models.
         self.0.entry(kind).or_insert_with(|| {
@@ -70,24 +73,9 @@ impl Models {
                     v.normal.w = live3d::nature::WALK_THIN;
                 }
             }
-            (geo.meshes(), ink.map_or(Vec::new(), |g| g.meshes()))
+            let upload = |g: &live3d::Geo| (!g.indices.is_empty()).then(|| MeshBuffer::from_geo(g));
+            Model { mesh: upload(&geo), ink: ink.as_ref().and_then(upload) }
         })
-    }
-}
-
-fn draw_at(meshes: &[Mesh], pos: Vec3, yaw: f32, scale: f32) {
-    if meshes.is_empty() {
-        return;
-    }
-    let transform = Mat4::from_scale_rotation_translation(Vec3::splat(scale), Quat::from_rotation_z(yaw), pos);
-    unsafe {
-        get_internal_gl().quad_gl.push_model_matrix(transform);
-    }
-    for mesh in meshes {
-        draw_mesh(mesh);
-    }
-    unsafe {
-        get_internal_gl().quad_gl.pop_model_matrix();
     }
 }
 

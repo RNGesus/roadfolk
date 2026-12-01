@@ -4,6 +4,7 @@ mod ground;
 #[cfg(not(target_arch = "wasm32"))]
 mod lineup;
 mod occlusion;
+mod gpu;
 mod models;
 mod scene;
 mod smoke;

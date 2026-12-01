@@ -18,6 +18,10 @@ const VIEWS: [(f32, &str); 4] = [
 pub fn lineup(game: &Game, kinds: &[BuildingKind], dir: &str) {
     let kinds = if kinds.is_empty() { &BuildingKind::ALL[..] } else { kinds };
     let mut scene = Scene::new(&game.world.map);
+    // Preserve the reference montage lighting. Macroquad restored the last queued draw's
+    // uniforms on camera switches, so the mill's sails left contact darkening off for later
+    // portraits. Keep that legacy look here without carrying the uniform into the live walk.
+    let mut aloft = false;
     for &kind in kinds {
         clear_background(Color::from_rgba(204, 219, 212, 255));
         let (w, h) = (screen_width() * 0.5, screen_height() * 0.5);
@@ -25,7 +29,8 @@ pub fn lineup(game: &Game, kinds: &[BuildingKind], dir: &str) {
             let (col, row) = (i % 2, i / 2);
             // GL viewports count rows from the bottom.
             let viewport = ((col as f32 * w) as i32, ((1 - row) as f32 * h) as i32, w as i32, h as i32);
-            scene.portrait(kind, azimuth.to_radians(), viewport);
+            scene.portrait(kind, azimuth.to_radians(), viewport, aloft);
+            aloft |= kind == BuildingKind::Mill;
             set_default_camera();
             draw_text(label, col as f32 * w + 12., row as f32 * h + 26., 24., BLACK);
         }
@@ -48,9 +53,7 @@ pub fn nature_lineup(game: &Game, dir: &str) {
     clear_background(Color::from_rgba(204, 219, 212, 255));
     scene.grove(super::scene::Grove::Close, (0, 0, screen_width() as i32, screen_height() as i32));
     set_default_camera();
-    let path = format!("{dir}/trees.png");
-    get_screen_data().export_png(&path);
-    println!("{path}");
+    capture_grove(&format!("{dir}/trees.png"));
     clear_background(Color::from_rgba(204, 219, 212, 255));
     let (w, h) = (screen_width() * 0.5, screen_height() * 0.5);
     let views = [
@@ -69,9 +72,7 @@ pub fn nature_lineup(game: &Game, dir: &str) {
     set_default_camera();
     draw_line(w, 0., w, screen_height(), 2., WHITE);
     draw_line(0., h, screen_width(), h, 2., WHITE);
-    let path = format!("{dir}/nature.png");
-    get_screen_data().export_png(&path);
-    println!("{path}");
+    capture_grove(&format!("{dir}/nature.png"));
     // The fields and a road flag with the sun behind the eye and shining through them.
     clear_background(Color::from_rgba(204, 219, 212, 255));
     let views = [
@@ -90,7 +91,13 @@ pub fn nature_lineup(game: &Game, dir: &str) {
     set_default_camera();
     draw_line(w, 0., w, screen_height(), 2., WHITE);
     draw_line(0., h, screen_width(), h, 2., WHITE);
-    let path = format!("{dir}/fields.png");
-    get_screen_data().export_png(&path);
+    capture_grove(&format!("{dir}/fields.png"));
+}
+
+fn capture_grove(path: &str) {
+    get_screen_data().export_png(path);
+    // Macroquad's readback binds the screen copy directly. Reset miniquad's cached texture
+    // bindings before the next panel, or untextured models can pick up the screen copy's tint.
+    unsafe { get_internal_gl() }.quad_context.commit_frame();
     println!("{path}");
 }

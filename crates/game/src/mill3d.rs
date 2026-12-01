@@ -427,7 +427,7 @@ fn tower() -> Mesh {
     s.mesh
 }
 
-fn sailcloth() -> Mesh {
+pub(crate) fn sailcloth() -> Mesh {
     let mut m = Surface::new(
         include_bytes!("../../../assets/buildings/mill3d/linen.png"),
         vec2(130., 151.),
@@ -471,7 +471,7 @@ fn sailcloth() -> Mesh {
     m.mesh
 }
 
-fn rotor() -> Mesh {
+pub(crate) fn rotor() -> Mesh {
     let mut g = Geometry::new();
     let wood = [133, 81, 40];
     for i in 0..4 {
@@ -654,9 +654,8 @@ impl Mill {
         self.camera.render_target = Some(rt);
     }
 
-    /// The sails at `angle` round [`HUB`], in whatever material is in use: the walk draws them
-    /// on its own model of the tower (`live3d::mill`).
-    pub(crate) fn draw_rotor(&self, angle: f32) {
+    /// The sails at `angle` round [`HUB`].
+    fn draw_rotor(&self, angle: f32) {
         let transform = Mat4::from_translation(HUB) * Mat4::from_rotation_x(angle);
         unsafe { get_internal_gl().quad_gl.push_model_matrix(transform) };
         draw_mesh(&self.rotor);
