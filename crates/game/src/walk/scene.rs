@@ -889,6 +889,7 @@ impl Scene {
 
     /// The ruin of `kind` at the model origin through `cam`: its body, floating pieces and ink,
     /// then (with `glow`) its halos and mist.
+    #[cfg(not(target_arch = "wasm32"))]
     fn draw_ruin(&mut self, kind: RuinKind, view: &View, cam: &Camera3D, t: f32, glow: bool) {
         unsafe { get_internal_gl() }.flush();
         self.material.set_uniform("Occluded", 1f32);

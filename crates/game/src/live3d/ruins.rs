@@ -174,6 +174,7 @@ pub struct RuinModel {
 
 /// The radius of the ground a ruin of `kind` stands on, as its painting's island shows it: its
 /// footprint (`RuinKind::radius` steps round its node) out to halfway to the next node.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn island(kind: RuinKind) -> f32 {
     (kind.radius() as f32 + 0.5) * 18.0
 }

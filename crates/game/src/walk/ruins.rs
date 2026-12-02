@@ -31,6 +31,8 @@ pub(super) struct Meshes {
     pub accent: Vec3,
     pub halos: Vec<Halo>,
     pub mist: Vec<Mist>,
+    /// The top of the stone, for the lineup's framing.
+    #[cfg(not(target_arch = "wasm32"))]
     pub height: f32,
 }
 
@@ -69,6 +71,7 @@ impl Meshes {
             accent: m.accent,
             halos: m.halos,
             mist: m.mist,
+            #[cfg(not(target_arch = "wasm32"))]
             height: m.height,
         }
     }
