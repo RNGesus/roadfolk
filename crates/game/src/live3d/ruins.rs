@@ -809,6 +809,8 @@ const TOWER_BAND: (f32, f32, f32, f32) = (9.85, 9.9, 54.2, 60.0);
 /// How far in from its corner each seam's middle runs, and half its width (groove to lip).
 const SEAM_IN: f32 = 4.2;
 const SEAM_HALF: f32 = 1.1;
+/// How far the whole seam stands off its face, past the ink round the stone beside it.
+const SEAM_PROUD: f32 = 0.15;
 /// Whether a faint glow (halos) spills round the seams onto the stone, as painted.
 const SEAM_GLOW: bool = true;
 
@@ -830,7 +832,7 @@ fn seam(g: &mut Geo, rng: &mut Rng, a: Vec3, b: Vec3, n: Vec3, toward: Vec3, (ca
     // the ends), `lift` off the face; `deep` > 1 deepens the colour away from its strongest
     // channel, `white` mixes it towards white.
     let quad = |g: &mut Geo, corners: [(f32, f32); 4], lift: f32, shade: f32, deep: f32, white: f32| {
-        let mut p = corners.map(|(u, v)| a + side * u + up * v.clamp(end_lo(u), end_hi(u)) + n * lift);
+        let mut p = corners.map(|(u, v)| a + side * u + up * v.clamp(end_lo(u), end_hi(u)) + n * (lift + SEAM_PROUD));
         if (p[1] - p[0]).cross(p[2] - p[0]).dot(n) < 0.0 {
             p.reverse();
         }
@@ -868,20 +870,23 @@ fn seam(g: &mut Geo, rng: &mut Rng, a: Vec3, b: Vec3, n: Vec3, toward: Vec3, (ca
     band(g, -core, core, 0.17, 0.3, 1.5, 0.0);
     // The cells: long, their few joints slanting, each brighter down its middle than at its
     // sides, so the crystal looks rounded. Inside, each is a fine mottle of facets: cut across
-    // at a slant every half unit or so and along once, every piece its own shade, a few paler.
+    // at a slant every third to four fifths of a unit and along once, every piece its own shade, a few paler.
     let (lo, hi) = (-core + edge, core - edge);
+    // Where the seam runs on into the next stretch, the cells end square there and meet the
+    // next one's edge to edge (the stretches are all lifted along the face's own normal), so no
+    // joint shows.
     let mut v = 0.0;
-    let mut slant = rng.range(-0.5, 0.5);
+    let mut slant = if cap_lo { rng.range(-0.5, 0.5) } else { 0.0 };
     while v < len {
-        let next_slant = rng.range(-0.5, 0.5);
         let v1 = if len - v < 2.5 { len } else { v + rng.range(1.8, 3.6) };
+        let next_slant = if v1 < len || cap_hi { rng.range(-0.5, 0.5) } else { 0.0 };
         let gap = if v1 < len { 0.03 } else { 0.0 };
         // Where the cuts across this cell run: (height at the middle, slant either side).
         let mut cuts = vec![(v, slant)];
-        let inner = ((v1 - v) / 0.5) as usize;
-        for k in 1..inner {
-            let base = v + (v1 - v) * (k as f32 + rng.range(-0.3, 0.3)) / inner as f32;
+        let mut base = v + rng.range(0.3, 0.8);
+        while base < v1 - gap - 0.3 {
             cuts.push((base, rng.range(-0.45, 0.45)));
+            base += rng.range(0.3, 0.8);
         }
         cuts.push((v1 - gap, next_slant));
         let at = |(base, slant): (f32, f32), u: f32| base + slant * u / hi;
@@ -889,11 +894,11 @@ fn seam(g: &mut Geo, rng: &mut Rng, a: Vec3, b: Vec3, n: Vec3, toward: Vec3, (ca
         for pair in cuts.windows(2) {
             let (c0, c1) = (pair[0], pair[1]);
             let split = rng.range(-0.22, 0.22);
-            let pieces = [(lo, lo + side_w, 0.8), (lo + side_w, split, 1.0), (split, hi - side_w, 1.0), (hi - side_w, hi, 0.85)];
-            let (left, right) = (rng.range(0.55, 0.8), rng.range(0.66, 0.92));
+            let pieces = [(lo, lo + side_w, 0.85), (lo + side_w, split, 1.0), (split, hi - side_w, 1.0), (hi - side_w, hi, 0.88)];
+            let (left, right) = (rng.range(0.6, 0.78), rng.range(0.68, 0.88));
             for (i, (u0, u1, k)) in pieces.into_iter().enumerate() {
                 let base = if i < 2 { left } else { right };
-                let white = if i == 1 || i == 2 { if rng.f() < 0.22 { rng.range(0.1, 0.24) } else { 0.0 } } else { 0.0 };
+                let white = if i == 1 || i == 2 { if rng.f() < 0.22 { rng.range(0.08, 0.18) } else { 0.0 } } else { 0.0 };
                 quad(g, [(u0, at(c0, u0)), (u1, at(c0, u1)), (u1, at(c1, u1)), (u0, at(c1, u0))], 0.22, base * k, 1.5, white);
             }
         }
@@ -1065,35 +1070,57 @@ fn watchtower() -> RuinModel {
     let shade = 1.03;
     g.one_part(|g| {
         block(g, shade, TOWER_BAND);
+        let mut wear = Rng::new(0x51_11);
         let off = -(SEAM_IN + SEAM_HALF) * 0.5;
         for (n, along, shift) in [(Vec3::X, Vec3::Y, off), (Vec3::Y, -Vec3::X, 0.0), (-Vec3::X, -Vec3::Y, off), (-Vec3::Y, Vec3::X, 0.0)] {
-            let (z0, z1, w, t, sill) = (56.6, 59.3, 8.6, 0.8, 1.3);
+            // Each sill a little different in depth, as worn stone is.
+            let (z0, z1, w, t, sill) = (56.6, 59.3, 8.6, 0.8, wear.range(1.15, 1.45));
             let c = o3 + n * half_at(TOWER_BAND, 58.0) + along * shift;
             let q = |u: f32, z: f32, d: f32| c + along * u + Vec3::Z * z + n * d;
-            let face = |g: &mut Geo, mat: Mat, shade: f32, nn: Vec3, mut p: [Vec3; 4]| {
+            let face = |g: &mut Geo, mat: Mat, shade: f32, nn: Vec3, p: &[Vec3]| {
+                let mut p = p.to_vec();
                 if (p[1] - p[0]).cross(p[2] - p[0]).dot(n) < 0.0 {
                     p.reverse();
                 }
-                let uv = p.map(|p| vec2((p - c).dot(along), p.z));
+                let uv: Vec<Vec2> = p.iter().map(|&p| vec2((p - c).dot(along), p.z)).collect();
                 g.face(mat, shade, nn.normalize(), &p, &uv);
             };
             let (a, b) = (-w * 0.5, w * 0.5);
             // The head's reveal stops short of the crown's joint, or it reads as a lintel.
             let (oa, ob, oz0, oz1) = (a - t, b + t, z0 - sill, z1 + 0.6);
             let d = 0.03;
-            face(g, stone, shade * 1.08, n * 0.55 + Vec3::Z * 0.83, [q(oa, oz0, d), q(ob, oz0, d), q(b, z0, d), q(a, z0, d)]);
-            face(g, stone, shade * 0.9, n * 0.55 - Vec3::Z * 0.83, [q(a, z1, d), q(b, z1, d), q(ob, oz1, d), q(oa, oz1, d)]);
-            face(g, stone, shade, n * 0.55 + along * 0.83, [q(oa, oz0, d), q(a, z0, d), q(a, z1, d), q(oa, oz1, d)]);
-            face(g, stone, shade, n * 0.55 - along * 0.83, [q(b, z0, d), q(ob, oz0, d), q(ob, oz1, d), q(b, z1, d)]);
-            face(g, Mat::Void, 0.5, n, [q(a, z0, 0.05), q(b, z0, 0.05), q(b, z1, 0.05), q(a, z1, 0.05)]);
+            // A reveal from its outer edge (o0, o1) in to the opening's (i0, i1): the outer half
+            // in the light, the inner half falling into shadow, so it reads as the wall's depth.
+            let reveal = |g: &mut Geo, shade: f32, nn: Vec3, [o0, o1, i1, i0]: [Vec3; 4]| {
+                let (m0, m1) = (o0.lerp(i0, 0.5), o1.lerp(i1, 0.5));
+                face(g, stone, shade, nn, &[o0, o1, m1, m0]);
+                face(g, stone, shade * 0.8, nn, &[m0, m1, i1, i0]);
+            };
+            // The sill: its outer half in pieces of their own light, as worn stone catches it
+            // unevenly, its inner half in shadow. (Built into the sill, not laid over it: thin
+            // faces laid on a face come out dark in the shade.)
+            let sill_n = n * 0.55 + Vec3::Z * 0.83;
+            let mid = |u: f32| (u.clamp((oa + a) * 0.5, (ob + b) * 0.5), (z0 + oz0) * 0.5);
+            let mut u = oa;
+            while u < ob {
+                let u1 = if ob - u < 1.6 { ob } else { u + wear.range(0.8, 2.6) };
+                let (m0, m1) = (mid(u), mid(u1));
+                face(g, stone, shade * 1.08 * wear.range(0.94, 1.14), sill_n, &[q(u, oz0, d), q(u1, oz0, d), q(m1.0, m1.1, d), q(m0.0, m0.1, d)]);
+                u = u1;
+            }
+            face(g, stone, shade * 1.08 * 0.8, sill_n, &[q(a + (oa - a) * 0.5, (z0 + oz0) * 0.5, d), q(b + (ob - b) * 0.5, (z0 + oz0) * 0.5, d), q(b, z0, d), q(a, z0, d)]);
+            reveal(g, shade * 0.9, n * 0.55 - Vec3::Z * 0.83, [q(oa, oz1, d), q(ob, oz1, d), q(b, z1, d), q(a, z1, d)]);
+            reveal(g, shade, n * 0.55 + along * 0.83, [q(oa, oz0, d), q(oa, oz1, d), q(a, z1, d), q(a, z0, d)]);
+            reveal(g, shade, n * 0.55 - along * 0.83, [q(ob, oz0, d), q(ob, oz1, d), q(b, z1, d), q(b, z0, d)]);
+            face(g, Mat::Void, 0.5, n, &[q(a, z0, 0.05), q(b, z0, 0.05), q(b, z1, 0.05), q(a, z1, 0.05)]);
             // Inside the opening, the reveals carry on into the wall and into shadow: the
             // sill's top catching some light, the jambs dim, the head's underside darkest.
             let (rs, rj, rh) = (0.3, 0.3, 0.38);
             let e = 0.06;
-            face(g, stone, shade * 0.78, n * 0.3 + Vec3::Z, [q(a, z0, e), q(b, z0, e), q(b - rj, z0 + rs, e), q(a + rj, z0 + rs, e)]);
-            face(g, stone, shade * 0.32, n * 0.3 - Vec3::Z, [q(a + rj, z1 - rh, e), q(b - rj, z1 - rh, e), q(b, z1, e), q(a, z1, e)]);
-            face(g, stone, shade * 0.5, n * 0.3 + along, [q(a, z0, e), q(a + rj, z0 + rs, e), q(a + rj, z1 - rh, e), q(a, z1, e)]);
-            face(g, stone, shade * 0.42, n * 0.3 - along, [q(b - rj, z0 + rs, e), q(b, z0, e), q(b, z1, e), q(b - rj, z1 - rh, e)]);
+            face(g, stone, shade * 0.78, n * 0.3 + Vec3::Z, &[q(a, z0, e), q(b, z0, e), q(b - rj, z0 + rs, e), q(a + rj, z0 + rs, e)]);
+            face(g, stone, shade * 0.32, n * 0.3 - Vec3::Z, &[q(a + rj, z1 - rh, e), q(b - rj, z1 - rh, e), q(b, z1, e), q(a, z1, e)]);
+            face(g, stone, shade * 0.5, n * 0.3 + along, &[q(a, z0, e), q(a + rj, z0 + rs, e), q(a + rj, z1 - rh, e), q(a, z1, e)]);
+            face(g, stone, shade * 0.42, n * 0.3 - along, &[q(b - rj, z0 + rs, e), q(b, z0, e), q(b, z1, e), q(b - rj, z1 - rh, e)]);
         }
     });
 
@@ -1109,21 +1136,16 @@ fn watchtower() -> RuinModel {
         let (sh, bd) = (TOWER_SHAFT, TOWER_BAND);
         // Across the window block's overhang, the seam leans out on its wedge (above).
         let (rz, foot, _, head) = lean(s);
-        let lean_n = (n * (head - foot).z - Vec3::Z * (head - foot).dot(n)).normalize();
-        let path = [
-            (on(half_at(sh, 40.0), 40.0), foot, n),
-            (foot, head, lean_n),
-            (head, on(bd.1, bd.3), n),
-            (on(h, bd.3), on(h, z_top), n),
-        ];
+        let path = [(on(half_at(sh, 40.0), 40.0), foot), (foot, head), (head, on(bd.1, bd.3)), (on(h, bd.3), on(h, z_top))];
         g.one_part(|g| {
-            for (i, &(a, b, n)) in path.iter().enumerate() {
+            for (i, &(a, b)) in path.iter().enumerate() {
+                // Lifted along the face's normal, even where it leans, so the stretches meet.
                 seam(g, &mut seam_rng, a, b, n, Vec3::Y * s, (i == 0, i == path.len() - 1));
             }
         });
         if SEAM_GLOW {
             // Not quite to the top, or the rear one's glow shows over the broken crown.
-            let (from, to) = (path[0].0, path[3].1 - Vec3::Z * 2.5);
+            let (from, to) = (path[0].0 + Vec3::Z * 1.5, path[3].1 - Vec3::Z * 2.5);
             let count = ((to.z - from.z) / 2.4).round() as usize;
             for i in 0..=count {
                 let at = from.lerp(to, (i as f32 + 0.5) / (count as f32 + 1.0));
