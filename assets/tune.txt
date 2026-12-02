@@ -9,9 +9,10 @@
 # Views the /tune.html page offers (a game URL query each):
 @view Stone ring = demo&seed=7&walk&look-at=18,9
 @view Stone ring, behind = demo&seed=7&walk&look-at=24,4
-@view Harbour light = demo&seed=7&walk&look-at=26,14
-@view Harbour light, ice blue = demo&seed=7&walk&look-at=55,5
-@view Shrine = demo&seed=7&walk&look-at=21,48
+@view Harbour light, face on (ice blue) = demo&seed=7&walk&look-at=55,5&look-up=28
+@view Harbour light, amber, far = demo&seed=7&walk&look-at=26,17&look-up=12
+@view Shrine = demo&seed=7&walk&look-at=21,46&look-up=24
+@view Shrine, far = demo&seed=7&walk&look-at=21,48
 @view Map: stone ring = demo&seed=7&look-at=18,5&zoom=2
 @view Map: harbour light = demo&seed=7&look-at=26,11&zoom=2
 
@@ -26,9 +27,11 @@ stone-ring.vapour.rise = 28          # 0..80  how high it climbs
 stone-ring.vapour.linger = 1.18      # 1..3  how long the dots linger at the source before climbing
 stone-ring.vapour.life = 9           # 2..30  seconds a dot takes to climb
 stone-ring.vapour.gather = 16.35     # 0..20  how far either way along the capstone the dots start
-stone-ring.vapour.wrap = 240         # 0..300 int  dots in a cloud wrapping the floating piece
-stone-ring.vapour.surround = 2       # 0..12  how far out from the piece that cloud sits
-stone-ring.vapour.swirl = 0.25       # 0..2  how fast the cloud circles the piece
+stone-ring.vapour.wrap = 240         # 0..300 int  dots in a cloud wrapping the source
+stone-ring.vapour.wrap-alpha = 0.16  # 0..1  opacity of a cloud dot at its densest
+stone-ring.vapour.wrap-size = 3.2    # 0.2..10  radius of a cloud dot
+stone-ring.vapour.surround = 2       # 0..12  how far out from the source that cloud sits
+stone-ring.vapour.swirl = 0.25       # 0..2  how fast the cloud circles the source
 stone-ring.vapour.size-low = 3.2     # 0.2..10  dot radius at the source
 stone-ring.vapour.size-high = 4.2    # 0.2..10  dot radius at the top
 stone-ring.vapour.sway = 2.2         # 0..10  how far a wave running up it swings it
@@ -47,9 +50,11 @@ harbour-light.vapour.rise = 30       # 0..80  how high it climbs
 harbour-light.vapour.linger = 1.6    # 1..3  how long the dots linger at the source before climbing
 harbour-light.vapour.life = 9        # 2..30  seconds a dot takes to climb
 harbour-light.vapour.gather = 2.2    # 0..20  how far either way round the crystal the dots start
-harbour-light.vapour.wrap = 0        # 0..300 int  dots in a cloud wrapping the floating piece
-harbour-light.vapour.surround = 0    # 0..12  how far out from the piece that cloud sits
-harbour-light.vapour.swirl = 0.25    # 0..2  how fast the cloud circles the piece
+harbour-light.vapour.wrap = 0        # 0..300 int  dots in a cloud wrapping the source
+harbour-light.vapour.wrap-alpha = 0.34 # 0..1  opacity of a cloud dot at its densest
+harbour-light.vapour.wrap-size = 1.6 # 0.2..10  radius of a cloud dot
+harbour-light.vapour.surround = 0    # 0..12  how far out from the source that cloud sits
+harbour-light.vapour.swirl = 0.25    # 0..2  how fast the cloud circles the source
 harbour-light.vapour.size-low = 1.6  # 0.2..10  dot radius at the source
 harbour-light.vapour.size-high = 3   # 0.2..10  dot radius at the top
 harbour-light.vapour.sway = 1.8      # 0..10  how far a wave running up it swings it
@@ -68,9 +73,13 @@ shrine.vapour.rise = 38              # 0..80  how high it climbs
 shrine.vapour.linger = 1.6           # 1..3  how long the dots linger at the source before climbing
 shrine.vapour.life = 10              # 2..30  seconds a dot takes to climb
 shrine.vapour.gather = 0             # 0..20  how far either way along the seam the dots start
-shrine.vapour.wrap = 0               # 0..300 int  dots in a cloud wrapping the floating piece
-shrine.vapour.surround = 0           # 0..12  how far out from the piece that cloud sits
-shrine.vapour.swirl = 0.25           # 0..2  how fast the cloud circles the piece
+shrine.vapour.wrap = 0               # 0..300 int  dots in a cloud wrapping the source
+shrine.vapour.wrap-alpha = 0.35      # 0..1  opacity of a cloud dot at its densest
+shrine.vapour.wrap-size = 0.8        # 0.2..10  radius of a cloud dot
+shrine.vapour.surround = 0           # 0..12  how far out from the source that cloud sits
+shrine.vapour.swirl = 0.25           # 0..2  how fast the cloud circles the source
+shrine.vapour.arc = 360              # 0..360  degrees of the door's rim the cloud covers, centred on top
+shrine.vapour.arc-turn = 0           # -90..90  turns that arc towards the door's left
 shrine.vapour.size-low = 0.8         # 0.2..10  dot radius at the source
 shrine.vapour.size-high = 1.05       # 0.2..10  dot radius at the top
 shrine.vapour.sway = 2.3             # 0..10  how far a wave running up it swings it

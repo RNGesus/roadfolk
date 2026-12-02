@@ -265,9 +265,9 @@ leaves 64, 76, 14 to 186, 182, 46; sand clay at 0.92.
 - A small amber glow round it: three soft dots stacked smaller and stronger inwards, facing the eye, the largest
   reaching 4 from its middle, so it is deep orange at the crystal and fades out with no edge. It breathes slowly and
   shows over the trees from a distance.
-- Amber fume (`Mist`) wraps the crystal and rises 30 in two strands twisting round each other, slanting to the
-  painting's right from the start so it leaves through the ring's break, paler towards the top. It bobs and turns
-  with the crystal.
+- Amber fume (`Mist`) gathers round the crystal and rises 30 in two strands twisting round each other, slanting to the
+  painting's right from the start so it leaves through the ring's break, paler towards the top. It bobs with the
+  crystal but doesn't turn with it, or the spin would swing its slant round.
 
 ## Woodland: the shrine
 
@@ -547,6 +547,9 @@ tufts). Ink is drawn round the stone only.
 - Each floating piece (tower slab and chip, harbour crystal, the two capstones) is its own buffer. Only its transform moves it: a slow bob and turn, with no re-upload.
 - Halos and vapour are soft billboard dots, tinted with the ruin's accent and worked out from the clock each frame.
   The vapour's dots come from `Mist::puffs`, which the map uses too, so it moves the same in both.
+  Every ruin's vapour has the stone ring's cloud knobs (`wrap`, `surround`, ...): round a shell the size of its
+  source (`Mist::shell`), or for the shrine round the door's rim (`Mist::rim`, limited by `arc`). The harbour's and
+  shrine's clouds are off (`wrap = 0`) until their vapour pass is picked.
 - The tower's seam and the shrine's door ticks use a new emissive grain (`Rune`). The lit shader draws it unlit.
 - Every ruin has walk collision: circles round its masses.
 - The stone ring is open in the middle, so you can walk inside it.

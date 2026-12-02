@@ -16,6 +16,7 @@ pub(super) const QUAY_EDGE: f32 = live3d::ruins::QUAY_X + 2.5;
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) const QUAY_SIDE: (f32, f32) = (live3d::ruins::QUAY_Y - 2.5, live3d::ruins::QUAY_BACK - 4.0);
 
+#[derive(Clone, Copy)]
 pub(super) struct Motion {
     pivot: Vec3,
     bob: (f32, f32),
@@ -170,9 +171,10 @@ pub(super) fn dots(m: &Meshes, frame: Mat4, t: f32, eye: Vec3, toward: Vec3, rig
         }
     }
     for mist in &m.mist {
-        // From the floating piece it follows, turning and bobbing with it.
+        // From the floating piece it follows, bobbing with it but not turning: a spinning
+        // crystal would swing the plume's lean round with it.
         let source = match mist.follow.and_then(|k| m.floating.get(k)) {
-            Some((_, _, motion)) => floating(frame, motion, t),
+            Some((_, _, motion)) => floating(frame, &Motion { turn: 0.0, ..*motion }, t),
             None => frame,
         };
         for puff in mist.puffs(t, 1, accent) {

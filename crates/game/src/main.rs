@@ -431,6 +431,9 @@ async fn play(args: Args) {
         }
     }
     if args.walk { game.run(Action::Walk); }
+    if let (Some(deg), Some(walk)) = (args.look_up, game.walk.as_mut()) {
+        walk.look_up(deg.to_radians());
+    }
     // Captures cannot depend on how much work fits in a wall-clock bake budget. The
     // interactive nature lineup still fills in a few models at a time.
     if screenshot || (args.lineup && !args.nature) {

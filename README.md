@@ -106,7 +106,7 @@ To check every side of the buildings as the walk draws them, run
 `cargo run -p roadfolk -- --walk-lineup target/walk-lineup [--kinds Mill,Bakery]`. It writes one
 PNG per building with four views round it (native only). Add `--nature` for trees, stone heaps,
 fields and flags instead, or `--ruins` for each ruin beside its painting. To step into the walk somewhere other than home, add `--look-at forest`
-(the thickest woods with stones in them) or `--look-at X,Y` to `--walk`.
+(the thickest woods with stones in them) or `--look-at X,Y` to `--walk`, and `--look-up DEGREES` to tilt the first view.
 
 ## Controls
 | Input | Action |

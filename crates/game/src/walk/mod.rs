@@ -131,6 +131,11 @@ impl Walk {
         self.scene.emitters(kind)
     }
 
+    /// Tilts the view up by `angle` radians (down if negative) from level.
+    pub fn look_up(&mut self, angle: f32) {
+        self.pitch = angle.clamp(-1.4, 1.3);
+    }
+
     /// Steps out of the walk, handing back its meshes for the next one.
     pub fn leave(self) -> Scene {
         self.scene

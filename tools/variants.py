@@ -97,16 +97,18 @@ def main():
         sys.exit("ffmpeg not found: put it on PATH or set FFMPEG")
     subprocess.run(["cargo", "build", "--release", "-q", "-p", "roadfolk"], cwd=ROOT, check=True)
     exe = ROOT / "target" / "release" / "roadfolk"
-    WORK.mkdir(parents=True, exist_ok=True)
+    # Each variant's knobs and shot go in their own folder, so a sheet can't overwrite a shot.
+    shot_dir = WORK / "shots"
+    shot_dir.mkdir(parents=True, exist_ok=True)
 
     base = knobs(committed())
     shots = []
     for name in args.variants:
         label, about, text = variant(name)
         values = {**base, **knobs(text)}
-        file = WORK / f"{label}.tune.txt"
+        file = shot_dir / f"{label}.tune.txt"
         file.write_text("".join(f"{k} = {v}\n" for k, v in values.items()))
-        shots.append((label, about, file, WORK / f"{label}.png"))
+        shots.append((label, about, file, shot_dir / f"{label}.png"))
 
     def shoot(shot):
         label, _, file, png = shot
@@ -131,7 +133,10 @@ def main():
     inputs, filters = [], []
     for i, (png, label, about, crop) in enumerate(tiles):
         inputs += ["-i", str(png)]
-        chain = [f"crop={args.crop}"] if crop and args.crop else []
+        # A game shot's alpha is whatever the blending left in the framebuffer, which the window
+        # ignores: drop it, or the vapour comes out blended with the sheet's background.
+        chain = ["format=rgb24"] if crop else []
+        chain += [f"crop={args.crop}"] if crop and args.crop else []
         chain += [f"scale={TILE}:{th}:force_original_aspect_ratio=decrease", f"pad={TILE}:{th}:(ow-iw)/2:(oh-ih)/2:color=0x26201a",
                   drawtext(label, 10, 26)]
         if about:

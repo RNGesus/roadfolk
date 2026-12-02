@@ -67,9 +67,12 @@ pub struct Mist {
     pub scale: f32,
     /// Scales how long a dot takes to climb, so two columns don't move in step.
     pub pace: f32,
-    /// Half the size of the floating piece below `at` (along, across, up), for the `wrap` dots
-    /// that swirl round it: zero for a source the vapour doesn't wrap.
+    /// Half the size of what the `wrap` dots swirl round (along, across, up), its middle that
+    /// far below `at`: a capstone, the harbour's crystal, the shrine's door.
     pub shell: Vec3,
+    /// The wrap rings the shell's rim, upright in the `along` and up plane (round the shrine's
+    /// door), instead of covering it.
+    pub rim: bool,
 }
 
 /// One dot of a [`Mist`] at some moment: its place on the mist's middle line (model space), how
@@ -119,15 +122,17 @@ impl Mist {
             let c = accent.lerp(VAPOUR, pale.0 + (pale.1 - pale.0) * u) * dark;
             Puff { at, across: sway + spin * twist.sin(), toward: spin * 0.5 * twist.cos(), r, color: Color::new(c.x, c.y, c.z, alpha * fade) }
         });
-        // The wrap: dots on a shell `surround` out from the floating piece (an ellipsoid round
-        // its half-size), circling it slowly and drifting up into the column, each fading in
-        // and out on its own clock, so the piece sits in a cloud.
-        let k = if self.shell == Vec3::ZERO { 0.0 } else { 1.0 };
-        let wrap = (knob("wrap") * k).max(0.0) as usize / every.max(1);
-        let (gap, swirl) = (knob("surround") * s, knob("swirl"));
+        // The wrap: dots on a shell `surround` out from what it wraps (an ellipsoid round its
+        // half-size), circling it slowly and drifting up into the column, each fading in and
+        // out on its own clock, so it sits in a cloud.
+        let wrap = knob("wrap").max(0.0) as usize / every.max(1);
+        let (gap, swirl, wrap_alpha, wrap_size) = (knob("surround") * s, knob("swirl"), knob("wrap-alpha"), knob("wrap-size") * s);
         let shell = self.shell + Vec3::splat(gap);
         let centre = self.at - Vec3::Z * self.shell.z;
         let side = self.along.cross(Vec3::Z).normalize_or_zero();
+        // A rim's arc: how much of it the cloud covers, centred over the top and turned that far
+        // towards the source's left (the painting's door glows over the top and down its left).
+        let (arc, arc_turn) = if self.rim { (knob("arc").to_radians(), knob("arc-turn").to_radians()) } else { (TAU, 0.0) };
         let cloud = (0..wrap).map(move |i| {
             let h = |salt: u32| hash01(i as u32 * 0x2C1B + salt);
             let u = (t / (life * 0.6) + h(1)).fract();
@@ -135,12 +140,22 @@ impl Mist {
             let z = h(4) * 2.0 - 1.0;
             let ring = (1.0 - z * z).sqrt();
             let out = 1.0 + 0.3 * h(5);
-            let at = centre + (self.along * shell.x * a.cos() + side * shell.y * a.sin()) * ring * out + Vec3::Z * (shell.z * z * out + gap * u);
-            let fade = (u * PI).sin();
+            let (at, taper) = if self.rim {
+                // Round the edge along its arc, sliding along it and fainter towards its ends, a
+                // little either side of the edge, front to back.
+                let p = a / TAU;
+                let p = p - p.floor();
+                let a = FRAC_PI_2 - arc_turn + (p - 0.5) * arc;
+                let taper = if arc < TAU - 0.01 { 1.0 - 0.8 * (2.0 * p - 1.0).powi(2) } else { 1.0 };
+                (centre + (self.along * shell.x * a.cos() + Vec3::Z * shell.z * a.sin()) * out + side * shell.y * z + Vec3::Z * gap * u, taper)
+            } else {
+                (centre + (self.along * shell.x * a.cos() + side * shell.y * a.sin()) * ring * out + Vec3::Z * (shell.z * z * out + gap * u), 1.0)
+            };
+            let fade = (u * PI).sin() * taper;
             let dark = if h(6) < 0.4 { shade } else { 1.0 };
             let c = accent.lerp(VAPOUR, pale.0 + (pale.1 - pale.0) * 0.3 * h(7)) * dark;
-            let r = size.0 * (0.8 + 0.5 * h(8));
-            Puff { at, across: 0.0, toward: 0.0, r, color: Color::new(c.x, c.y, c.z, alpha * fade) }
+            let r = wrap_size * (0.8 + 0.5 * h(8));
+            Puff { at, across: 0.0, toward: 0.0, r, color: Color::new(c.x, c.y, c.z, wrap_alpha * fade) }
         });
         column.chain(cloud)
     }
@@ -1227,7 +1242,7 @@ fn stone_ring() -> RuinModel {
         // ring's whole accent: the user had the painting's crimson seam removed (2026-12-02).
         let at = pivot + Vec3::Z * thick * 0.55;
         let lean = vec3(-1.0, 1.0, 0.0).normalize();
-        mist.push(Mist { at, follow: Some(k), along: along.extend(0.0), lean, sink: (Vec3::ZERO, 0.0), tune: "stone-ring.vapour", scale: [1.0, 0.86][k], pace: [1.0, 1.14][k], shell: vec3(len, depth, thick) * 0.5 });
+        mist.push(Mist { at, follow: Some(k), along: along.extend(0.0), lean, sink: (Vec3::ZERO, 0.0), tune: "stone-ring.vapour", scale: [1.0, 0.86][k], pace: [1.0, 1.14][k], shell: vec3(len, depth, thick) * 0.5, rim: false });
     }
 
     RuinModel { geo: g, floating, accent: Vec3::ZERO, halos: Vec::new(), mist, height: 0.0 }
@@ -1509,7 +1524,7 @@ fn harbour_light() -> RuinModel {
         halos: vec![Halo { at: crystal_at, r: 4.0, strength: 1.5 }],
         // Fume wrapping the crystal, rolling up out through the ring's break in a twisted plume.
         mist: vec![Mist {
-            at: crystal_at + Vec3::Z * 0.5,
+            at: crystal_at + Vec3::Z * 2.5,
             follow: Some(0),
             along: turn * Vec3::X,
             lean: vec3(-1.0, 1.0, 0.0).normalize(),
@@ -1517,7 +1532,8 @@ fn harbour_light() -> RuinModel {
             tune: "harbour-light.vapour",
             scale: 1.0,
             pace: 1.0,
-            shell: Vec3::ZERO,
+            shell: Vec3::splat(2.5),
+            rim: false,
         }],
         height: 0.0,
     }
@@ -2143,7 +2159,7 @@ fn shrine() -> RuinModel {
         accent: Vec3::ZERO,
         halos,
         mist: vec![
-            Mist { at: seam_top, follow: None, along: turn * Vec3::X, lean: turn * Vec3::X, sink, tune: "shrine.vapour", scale: 1.0, pace: 1.0, shell: Vec3::ZERO },
+            Mist { at: seam_top, follow: None, along: turn * Vec3::X, lean: turn * Vec3::X, sink, tune: "shrine.vapour", scale: 1.0, pace: 1.0, shell: vec3(door_r, 1.5, door_r), rim: true },
         ],
         height: 0.0,
     }

@@ -15,6 +15,7 @@ Game:
   --menu PAGE            Open main, new, load, save (in a game), or options
   --walk                 Start in first person
   --look-at forest|X,Y   Aim at the woods or a map node before entering the walk
+  --look-up DEGREES      Tilt the walk's first view up (negative: down)
   --warmup TICKS         Advance the simulation before drawing
   --palette              Open the build palette
   --stock                Open the stock panel
@@ -76,6 +77,7 @@ pub struct Args {
     pub hq_castle: bool,
     pub debug_parts: bool,
     pub tune: Option<String>,
+    pub look_up: Option<f32>,
 }
 
 impl Args {
@@ -110,6 +112,7 @@ impl Args {
             hq_castle: true,
             debug_parts: false,
             tune: None,
+            look_up: None,
         };
         let mut errors = Vec::new();
         let mut it = input.into_iter().peekable();
@@ -212,6 +215,7 @@ impl Args {
             "--debug-parts" => self.debug_parts = true,
             // In the browser the page does the watching (`?tune`), so the value is only native's.
             "--tune" => self.tune = Some(it.next_if(|v| !v.starts_with("--") && v != "-h").unwrap_or_else(|| "assets/tune.txt".into())),
+            "--look-up" => self.look_up = Some(value()?.trim().parse::<f32>().ok().filter(|v| v.is_finite() && v.abs() <= 80.0).ok_or_else(|| bad("degrees from -80 to 80"))?),
             "--stock" => self.stock = true,
             #[cfg(not(target_arch = "wasm32"))]
             "--size" => {
