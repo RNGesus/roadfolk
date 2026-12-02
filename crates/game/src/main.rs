@@ -30,7 +30,7 @@ use gfx::Gfx;
 use macroquad::prelude::*;
 use vox::models::Pose;
 use sim::{
-    scenario, BuildState, BuildingKind, Command, Deposit, Job, Map, NodeId, Object, Regions, Size, Terrain, Walker,
+    scenario, BuildState, BuildingKind, Command, Deposit, Job, Map, NodeId, Object, Regions, RuinKind, Size, Terrain, Walker,
     Ware, WorkerState, World, GRAIN_RIPE, STEP_TICKS, TICKS_PER_SECOND, TREE_MATURE,
 };
 
@@ -106,6 +106,8 @@ enum Sprite {
     Building(u32),
     Carrier(u32),
     Worker(u32),
+    /// A landmark ruin, by its index in `world.ruins`.
+    Ruin(u32),
 }
 
 struct Game {
@@ -309,7 +311,9 @@ async fn play(args: Args) {
     // Walk portraits render their own meshes and don't show a HUD or settlers.
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(dir) = &args.walk_lineup {
-        if args.nature {
+        if args.ruins {
+            walk::ruin_lineup(game, dir);
+        } else if args.nature {
             walk::nature_lineup(game, dir);
         } else {
             walk::lineup(game, &args.kinds, dir);
@@ -976,6 +980,12 @@ impl Game {
                 Object::None => {}
             }
         }
+        for (i, r) in self.world.ruins.all().iter().enumerate() {
+            let p = self.sp(r.node);
+            if on_screen(p - vec2(0.0, 50.0 * z), 90.0 * z) {
+                sprites.push((p.y, Sprite::Ruin(i as u32)));
+            }
+        }
         for (i, c) in self.world.carriers.iter().enumerate() {
             let p = self.walker_pos(&c.walker);
             if on_screen(p, 20.0 * z) {
@@ -1026,6 +1036,10 @@ impl Game {
                     draw_deer(self.walker_pos(&a.walker), z, self.facing(&a.walker, id), a.walker.is_moving(), id, t);
                 }
                 Sprite::Flag(f) => self.draw_flag(f, z),
+                Sprite::Ruin(i) => {
+                    let r = &self.world.ruins.all()[i as usize];
+                    draw_ruin(r.kind, self.sp(r.node), z, t);
+                }
                 Sprite::Building(b) => self.draw_building(b as usize, z),
                 // Only pack donkeys reach this arm; human carriers always use pixel sprites.
                 Sprite::Carrier(i) => {
@@ -1128,6 +1142,18 @@ impl Game {
                 thick_line(p, up(p, 12.0 * z), 2.0 * z);
             }
             Sprite::Worker(_) => {}
+            Sprite::Ruin(i) => {
+                let r = &self.world.ruins.all()[i as usize];
+                let p = self.sp(r.node);
+                let (w, h) = match r.kind {
+                    RuinKind::StoneRing => (54.0, 12.0),
+                    RuinKind::Watchtower => (16.0, 60.0),
+                    RuinKind::HarbourLight => (18.0, 50.0),
+                    RuinKind::Shrine => (16.0, 40.0),
+                };
+                let c = up(p, h * 0.35 * z);
+                draw_ellipse(c.x, c.y, w * z, w * 0.42 * z, 0.0, WHITE);
+            }
         }
     }
 
@@ -1612,6 +1638,81 @@ fn draw_deer(p: Vec2, z: f32, dir: f32, moving: bool, id: u32, t: f32) {
         let a = vec2(head.x - 0.2 * dir * z, head.y - 1.2 * z);
         draw_line(a.x, a.y, a.x - 0.6 * dir * z, a.y - 3.0 * z, 0.5 * z, dark);
         draw_line(a.x - 0.4 * dir * z, a.y - 1.8 * z, a.x + 0.8 * dir * z, a.y - 2.8 * z, 0.5 * z, dark);
+    }
+}
+
+/// A placeholder for a landmark ruin on the overhead map, until it gets painted sprites: its
+/// shape in a few flat strokes, its floating piece bobbing, its accent glowing.
+fn draw_ruin(kind: RuinKind, p: Vec2, z: f32, t: f32) {
+    let ink = Color::from_rgba(52, 30, 20, 255);
+    let quad = |a: Vec2, b: Vec2, c: Vec2, d: Vec2, fill: Color| {
+        draw_triangle(a, b, c, fill);
+        draw_triangle(a, c, d, fill);
+        for (u, v) in [(a, b), (b, c), (c, d), (d, a)] {
+            draw_line(u.x, u.y, v.x, v.y, 1.0 * z, ink);
+        }
+    };
+    // A tapering block from `foot` up `h`, `w0` wide at its foot and `w1` at its top.
+    let block = |foot: Vec2, w0: f32, w1: f32, h: f32, fill: Color| {
+        let top = foot - vec2(0.0, h * z);
+        quad(foot - vec2(w0 * 0.5 * z, 0.0), foot + vec2(w0 * 0.5 * z, 0.0), top + vec2(w1 * 0.5 * z, 0.0), top - vec2(w1 * 0.5 * z, 0.0), fill);
+    };
+    let glow = |c: Vec2, r: f32, rgb: (u8, u8, u8)| {
+        for (k, a) in [(1.0, 0.18), (0.6, 0.3), (0.3, 0.8)] {
+            draw_circle(c.x, c.y, r * k * z, Color::from_rgba(rgb.0, rgb.1, rgb.2, (a * 255.0) as u8));
+        }
+    };
+    let bob = |period: f32| (t / period * std::f32::consts::TAU).sin() * 1.2 * z;
+    match kind {
+        RuinKind::Watchtower => {
+            let stone = Color::from_rgba(150, 128, 112, 255);
+            block(p + vec2(0.0, 2.0 * z), 22.0, 19.0, 26.0, stone);
+            block(p - vec2(0.0, 24.0 * z), 19.0, 20.0, 30.0, Color::from_rgba(160, 138, 120, 255));
+            draw_line(p.x, p.y - 20.0 * z, p.x, p.y - 48.0 * z, 1.6 * z, Color::from_rgba(92, 238, 226, 255));
+            draw_rectangle(p.x - 8.0 * z, p.y - 47.0 * z, 5.0 * z, 2.0 * z, ink);
+            draw_rectangle(p.x + 3.0 * z, p.y - 47.0 * z, 5.0 * z, 2.0 * z, ink);
+            let slab = p - vec2(-3.0 * z, 64.0 * z) + vec2(0.0, bob(7.0));
+            quad(slab + vec2(-9.0, -2.0) * z, slab + vec2(8.0, -4.0) * z, slab + vec2(9.0, 1.0) * z, slab + vec2(-7.0, 3.0) * z, stone);
+        }
+        RuinKind::HarbourLight => {
+            let stone = Color::from_rgba(214, 184, 148, 255);
+            for side in [-1.0, 1.0] {
+                block(p + vec2(side * 6.0 * z, 2.0 * z), 11.0, 7.0, 30.0, stone);
+                draw_rectangle(p.x + side * 6.0 * z - 3.6 * z, p.y - 26.0 * z, 7.2 * z, 2.5 * z, Color::from_rgba(200, 104, 60, 255));
+            }
+            let c = p - vec2(0.0, 42.0 * z);
+            draw_poly_lines(c.x, c.y, 16, 11.0 * z, 0.0, 6.0 * z, stone);
+            glow(c + vec2(0.0, bob(4.6)), 7.0, (255, 150, 60));
+        }
+        RuinKind::Shrine => {
+            let stone = Color::from_rgba(138, 122, 110, 255);
+            let (l, r) = (p + vec2(-9.0, 0.0) * z, p + vec2(9.0, 0.0) * z);
+            draw_triangle(l - vec2(0.0, 16.0 * z), r - vec2(0.0, 16.0 * z), p - vec2(0.0, 40.0 * z), stone);
+            quad(l, r, r - vec2(0.0, 16.0 * z), l - vec2(0.0, 16.0 * z), stone);
+            draw_triangle(p + vec2(-2.0, -18.0) * z, p + vec2(2.0, -18.0) * z, p + vec2(0.0, -32.0) * z, Color::from_rgba(204, 219, 212, 255));
+            draw_circle_lines(p.x, p.y - 9.0 * z, 6.0 * z, 1.0 * z, ink);
+            glow(p - vec2(0.0, 18.0 * z) + vec2(0.0, -bob(6.0).abs()), 4.0, (184, 120, 255));
+            for (dx, dy) in [(-11.0, -6.0), (-10.0, -14.0), (11.0, -4.0)] {
+                draw_circle(p.x + dx * z, p.y + dy * z, 3.0 * z, Color::from_rgba(170, 180, 60, 255));
+            }
+        }
+        RuinKind::StoneRing => {
+            let stone = Color::from_rgba(176, 160, 138, 255);
+            // The back stones first, so the front ones stand over them.
+            let mut spots: Vec<Vec2> = (0..7).map(|i| {
+                let a = (i as f32 / 7.0 + 0.04) * std::f32::consts::TAU;
+                p + vec2(a.cos() * 40.0, a.sin() * 22.0) * z
+            }).collect();
+            spots.sort_by(|a, b| a.y.total_cmp(&b.y));
+            for (i, &s) in spots.iter().enumerate() {
+                block(s, 9.0, 7.0, 18.0 + (i % 3) as f32 * 3.0, stone);
+            }
+            for (k, dx) in [-16.0f32, 18.0].into_iter().enumerate() {
+                let c = p + vec2(dx, -54.0) * z + vec2(0.0, bob(8.0 + k as f32 * 1.7));
+                draw_ellipse(c.x, c.y + 2.0 * z, 14.0 * z, 5.0 * z, 0.0, Color::from_rgba(232, 58, 70, 50));
+                quad(c + vec2(-11.0, -3.0) * z, c + vec2(11.0, -4.0) * z, c + vec2(12.0, 2.0) * z, c + vec2(-10.0, 3.0) * z, stone);
+            }
+        }
     }
 }
 

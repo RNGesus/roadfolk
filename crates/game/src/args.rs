@@ -36,7 +36,8 @@ Native:
   --screenshot FILE      Write a PNG and exit
   --screenshot-frame N   Capture on frame N (default: 10; after any walk test)
   --walk-test            Run the first-person construction test and exit
-  --walk-lineup DIR      Write four views of each building (or --nature) and exit
+  --walk-lineup DIR      Write four views of each building (or --nature, --ruins) and exit
+  --ruins                With --walk-lineup: each ruin beside its painting, and from four sides
   --visible              Use a normal window instead of Xvfb for captures";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -63,6 +64,7 @@ pub struct Args {
     pub palette: bool,
     pub lineup: bool,
     pub nature: bool,
+    pub ruins: bool,
     pub stock: bool,
     pub headless: bool,
     pub minutes: u32,
@@ -95,6 +97,7 @@ impl Args {
             palette: false,
             lineup: false,
             nature: false,
+            ruins: false,
             stock: false,
             headless: false,
             minutes: 20,
@@ -202,6 +205,7 @@ impl Args {
                 }
             }
             "--nature" => self.nature = true,
+            "--ruins" => self.ruins = true,
             "--debug-parts" => self.debug_parts = true,
             "--stock" => self.stock = true,
             #[cfg(not(target_arch = "wasm32"))]

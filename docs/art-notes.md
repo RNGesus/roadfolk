@@ -30,6 +30,20 @@ building themes can be found in [the project history](https://github.com/RNGesus
   across the border, not painted as hard bands. For seed 7, compare the sandy oak shore with
   the darker, mixed woods and the cooler grass and stone in the fir-heavy highlands. The
   overhead map keeps its existing palette and sprites; press `R` there to toggle region names.
+- **Landmark ruins** ([ruins.md](ruins.md)). There is one per region outside the seat, modelled from approved
+  paintings in `docs/concepts/ruins/`.
+  - **Style:** the house kit, a little too tall and too precise next to the settlers' houses.
+  - **One impossible touch each:** a floating crown, a floating crystal, a sealed door, floating capstones.
+  - **One cool accent each:** cyan, amber, violet or crimson.
+  - **Keep the effects quiet:** an emissive seam or tick, a few tinted puff billboards, a slow bob and turn on separate GPU meshes. Don't add more glow.
+  - **Weak spots:**
+    - the shrine's flanking rocks are boxy;
+    - the capstones are loaf-like;
+    - the stone ring's capstone haze is a thinner rim than the painted halo;
+    - the shrine's wall ring follows the plan sheet (centred on the gate), so it hides behind the slab in the painting's view;
+    - the overhead map sprites are drawn placeholders, not baked models yet.
+  - **Check them with:** `--walk-lineup DIR --ruins` (painting beside model, plus four sides and a plan from overhead), and
+    `--walk --look-at X,Y` at a ruin's node.
 - **Work is visible.** Mills turn, sawmill blades spin, and the smelter fire and mint press have
   animated poses. `fx.rs` adds smoke, steam, sparks and dust at the model's emitter points.
   Staffed pig farms and donkey breeders populate their pens; `herds.rs` tracks the breeding
@@ -48,7 +62,8 @@ building themes can be found in [the project history](https://github.com/RNGesus
   `?lineup&kinds=Bakery,Well&zoom=6`). Use `--lineup --nature` for trees, stone heaps and fields.
   Add `--debug-parts` to spot overlaps, floating pieces and gaps.
 - **From every side:** `--walk-lineup DIR --kinds Mill,Well` writes four views per building.
-  Use `--walk-lineup DIR --nature` for trees, heaps, fields and flags; `--walk --look-at forest`
+  Use `--walk-lineup DIR --nature` for trees, heaps, fields and flags, `--walk-lineup DIR --ruins`
+  for the ruins beside their paintings; `--walk --look-at forest`
   starts at ground level in the woods.
 
 ## What to watch for

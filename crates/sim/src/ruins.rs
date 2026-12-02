@@ -1,0 +1,259 @@
+//! Landmark ruins: one per region outside the seat, left by whoever lived here before the settlers.
+//!
+//! Like regions, ruins are derived from the permanent landscape, the seed and the headquarters,
+//! never stored: old saves gain them on load and the save format stays the same. A ruin is fixed
+//! scenery. Nobody builds, flags, paves or plants on its footprint, walkers go round it, and
+//! there is no way to remove it. Later steps turn ruins into dig sites and portals, so keep a
+//! ruin a plain record that can grow fields.
+use crate::regions::{RegionId, RegionKind, Regions};
+use crate::{Deposit, Map, NodeId, Object, Terrain, World};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RuinKind {
+    /// Highland: a tapered tower with a broken crown hovering above it.
+    Watchtower,
+    /// Lakeshore: two pillars under a broken ring, standing half in the water.
+    HarbourLight,
+    /// Woodland: a split arch over a sealed round door.
+    Shrine,
+    /// Meadow: seven uprights in a ring, two capstones floating above them.
+    StoneRing,
+}
+
+impl RuinKind {
+    pub const ALL: [RuinKind; 4] = [RuinKind::Watchtower, RuinKind::HarbourLight, RuinKind::Shrine, RuinKind::StoneRing];
+
+    /// The ruin a region of this kind gets, if any (the seat has the headquarters).
+    pub fn of(region: RegionKind) -> Option<RuinKind> {
+        match region {
+            RegionKind::Seat => None,
+            RegionKind::Highland => Some(RuinKind::Watchtower),
+            RegionKind::Lakeshore => Some(RuinKind::HarbourLight),
+            RegionKind::Woodland => Some(RuinKind::Shrine),
+            RegionKind::Meadow => Some(RuinKind::StoneRing),
+        }
+    }
+
+    /// Steps from the centre node to the edge of the footprint.
+    pub fn radius(self) -> u32 {
+        match self {
+            RuinKind::StoneRing => 2,
+            _ => 1,
+        }
+    }
+
+    /// The landmark's title, for a region root such as "Randoja".
+    pub fn title(self, root: &str) -> String {
+        match self {
+            RuinKind::Watchtower => format!("the Tower of {root}"),
+            RuinKind::HarbourLight => format!("the Beacon of {root}"),
+            RuinKind::Shrine => format!("the Shrine of {root}"),
+            RuinKind::StoneRing => format!("the Stones of {root}"),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ruin {
+    pub kind: RuinKind,
+    pub region: RegionId,
+    /// The centre of the footprint, where the model stands.
+    pub node: NodeId,
+    /// Every node within `kind.radius()` of `node`, centre first.
+    pub footprint: Vec<NodeId>,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Ruins {
+    list: Vec<Ruin>,
+    /// Index into `list` per node, for the nodes a ruin covers.
+    by_node: Vec<Option<u8>>,
+}
+
+impl Ruins {
+    pub fn all(&self) -> &[Ruin] {
+        &self.list
+    }
+
+    /// The ruin covering `n`, if any.
+    pub fn at(&self, n: NodeId) -> Option<&Ruin> {
+        self.by_node.get(n as usize).copied().flatten().map(|i| &self.list[i as usize])
+    }
+
+    /// Nothing may be built, flagged, paved or planted here, and walkers go round.
+    pub fn blocks(&self, n: NodeId) -> bool {
+        self.by_node.get(n as usize).is_some_and(Option::is_some)
+    }
+
+    /// Whether a walker may step from `from` to `to`: never into a ruin, except outwards
+    /// from inside one (an animal that was grazing there before the ruin was known walks out).
+    pub fn can_step(&self, map: &Map, from: NodeId, to: NodeId) -> bool {
+        match (self.at(to), self.at(from)) {
+            (None, _) => true,
+            (Some(r), Some(here)) if r.node == here.node => map.dist(to, r.node) > map.dist(from, r.node),
+            _ => false,
+        }
+    }
+
+    /// The ruins of a newly generated world, from its untouched objects (before the headquarters).
+    pub(crate) fn of_new(world: &World, pristine: &[Object]) -> Ruins {
+        Self::derive(world, pristine)
+    }
+
+    /// The ruins of a loaded world. The untouched objects come from regenerating its map; a ruin
+    /// whose footprint an older save has since built on, paved or planted is left out.
+    pub(crate) fn of_loaded(world: &World) -> Ruins {
+        let map = &world.map;
+        let fresh = Map::generate(map.w, map.h, world.seed);
+        let pristine = if fresh.terrain == map.terrain && fresh.height == map.height { fresh.object } else { map.object.clone() };
+        Self::derive(world, &pristine)
+    }
+
+    fn derive(world: &World, pristine: &[Object]) -> Ruins {
+        let map = &world.map;
+        let hq = world.buildings[world.hq as usize].node;
+        let regions = world.regions();
+        let mut list: Vec<Ruin> = Vec::new();
+        for region in regions.all() {
+            let Some(kind) = RuinKind::of(region.kind) else { continue };
+            let site = Site { map, pristine, regions: &regions, hq, seed: world.seed, region: region.id, kind };
+            let taken: Vec<NodeId> = list.iter().map(|r| r.node).collect();
+            let Some(node) = site.best(&taken) else { continue };
+            let footprint = disc(map, node, kind.radius());
+            // An older save may have put something here before ruins existed.
+            let clear = footprint.iter().all(|&n| map.object[n as usize] == Object::None && map.road[n as usize].is_none());
+            if clear {
+                list.push(Ruin { kind, region: region.id, node, footprint, name: kind.title(&region.root) });
+            }
+        }
+        let mut by_node = vec![None; map.len()];
+        for (i, r) in list.iter().enumerate() {
+            for &n in &r.footprint {
+                by_node[n as usize] = Some(i as u8);
+            }
+        }
+        Ruins { list, by_node }
+    }
+}
+
+/// `n` and every node within `r` steps, centre first and then in node order.
+fn disc(map: &Map, n: NodeId, r: u32) -> Vec<NodeId> {
+    let (x, y) = map.xy(n);
+    let mut out = vec![n];
+    for yy in y.saturating_sub(r)..(y + r + 1).min(map.h) {
+        for xx in x.saturating_sub(r + 1)..(x + r + 2).min(map.w) {
+            let o = map.node(xx, yy);
+            if o != n && map.dist(o, n) <= r {
+                out.push(o);
+            }
+        }
+    }
+    out
+}
+
+struct Site<'a> {
+    map: &'a Map,
+    pristine: &'a [Object],
+    regions: &'a Regions,
+    hq: NodeId,
+    seed: u64,
+    region: RegionId,
+    kind: RuinKind,
+}
+
+impl Site<'_> {
+    /// Rules from strict to lenient: the first that leaves any spot wins.
+    const PASSES: [Rules; 3] = [
+        Rules { from_hq: 10, spacing: 10, spread: 2, in_region: true },
+        Rules { from_hq: 9, spacing: 8, spread: 3, in_region: true },
+        Rules { from_hq: 8, spacing: 6, spread: 4, in_region: false },
+    ];
+
+    fn best(&self, taken: &[NodeId]) -> Option<NodeId> {
+        Self::PASSES.iter().find_map(|rules| {
+            (0..self.map.len() as NodeId)
+                .filter(|&n| self.fits(n, rules, taken))
+                .max_by_key(|&n| (self.score(n), n))
+        })
+    }
+
+    fn fits(&self, n: NodeId, rules: &Rules, taken: &[NodeId]) -> bool {
+        let map = self.map;
+        let r = self.kind.radius();
+        let (x, y) = map.xy(n);
+        // The whole footprint plus a ring around it stays off the map border.
+        if x <= r + 1 || y <= r + 1 || x + r + 2 >= map.w || y + r + 2 >= map.h {
+            return false;
+        }
+        if map.dist(n, self.hq) < rules.from_hq || taken.iter().any(|&t| map.dist(n, t) < rules.spacing) {
+            return false;
+        }
+        if rules.in_region && self.regions.at(n) != self.region {
+            return false;
+        }
+        let terrain = map.terrain[n as usize];
+        if terrain == Terrain::Water {
+            return false;
+        }
+        let feet = disc(map, n, r);
+        let dry = |m: &NodeId| map.terrain[*m as usize] != Terrain::Water;
+        if feet.iter().filter(|m| dry(m)).any(|&m| self.pristine[m as usize] != Object::None) {
+            return false;
+        }
+        let heights = feet.iter().filter(|m| dry(m)).map(|&m| map.height[m as usize]);
+        let (lo, hi) = heights.fold((i32::MAX, i32::MIN), |(lo, hi), h| (lo.min(h), hi.max(h)));
+        let spread = if terrain == Terrain::Mountain { rules.spread + 2 } else { rules.spread };
+        if hi - lo > spread as i32 {
+            return false;
+        }
+        let wet = map.neighbors(n).filter(|&m| map.terrain[m as usize] == Terrain::Water).count();
+        match self.kind {
+            // Half in the water: open water on one side, a firm bank on the other.
+            RuinKind::HarbourLight => terrain == Terrain::Grass && (2..=4).contains(&wet),
+            RuinKind::Watchtower => terrain != Terrain::Water && wet == 0 && feet.iter().all(dry),
+            RuinKind::Shrine | RuinKind::StoneRing => terrain == Terrain::Grass && feet.iter().all(dry),
+        }
+    }
+
+    /// High and conspicuous, but not on the best building land or the ore.
+    fn score(&self, n: NodeId) -> i64 {
+        let map = self.map;
+        let feet = disc(map, n, self.kind.radius());
+        let mut score = map.height[n as usize] as i64 * 4;
+        for &m in &feet {
+            let i = m as usize;
+            let flat = map.neighbors(m).all(|o| (map.height[o as usize] - map.height[i]).abs() <= 1);
+            if map.terrain[i] == Terrain::Grass && flat {
+                score -= 5;
+            }
+            score -= match map.resource[i].kind {
+                Deposit::Coal | Deposit::Iron | Deposit::Gold => 30,
+                Deposit::Granite => 4,
+                _ => 0,
+            };
+        }
+        // Out where the settlers will find it, not on the doorstep.
+        score += map.dist(n, self.hq).min(22) as i64;
+        if self.kind == RuinKind::HarbourLight {
+            let wet = map.neighbors(n).filter(|&m| map.terrain[m as usize] == Terrain::Water).count();
+            score += 6 * wet.min(3) as i64;
+        }
+        // A seeded tiebreak, so equal spots don't always resolve towards one corner.
+        score * 16 + (mix(self.seed ^ u64::from(n)) % 16) as i64
+    }
+}
+
+struct Rules {
+    from_hq: u32,
+    spacing: u32,
+    spread: u32,
+    in_region: bool,
+}
+
+fn mix(x: u64) -> u64 {
+    let x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    let x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^ (x >> 31)
+}

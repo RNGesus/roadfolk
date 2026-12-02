@@ -40,6 +40,7 @@ pub mod castle;
 pub mod mill;
 pub mod animals;
 pub mod nature;
+pub mod ruins;
 pub mod kit;
 pub mod lineup;
 mod shaders;
@@ -180,6 +181,25 @@ pub enum Mat {
     Breeches,
     /// A roe deer's red-brown summer coat, between `Oak` and `Bread` (no painting has a deer).
     Deer,
+    /// The ruins' foreign stone (docs/ruins.md): the watchtower's warm brown basalt.
+    Basalt,
+    /// The stone ring's pale weathered uprights.
+    Megalith,
+    /// The harbour light's warm sandstone pillars.
+    Sandstone,
+    /// The shrine's warm brown slab and the blocks round it.
+    Brownstone,
+    /// Yellow lichen on old stone.
+    Lichen,
+    /// Grey-brown wood long in the water: the harbour light's jetty posts.
+    Driftwood,
+    /// Old dull copper-red, weathered to the stone's grain: the harbour light's bands and straps.
+    OldCopper,
+    /// The ruins' one cool accent each, lit on their own (`Grain::Rune`).
+    RuneCyan,
+    RuneAmber,
+    RuneViolet,
+    RuneCrimson,
 }
 
 /// Grain kinds the shader knows (the fourth component of the vertex normal).
@@ -195,6 +215,9 @@ enum Grain {
     Rings = 7,
     /// Polished metal: a sharp sun highlight (gold, copper).
     Metal = 8,
+    /// A ruin's glowing seam or crystal: emissive, unlit, and kept through the walk's haze.
+    /// Past the walk's ink (11), which only its hulls carry.
+    Rune = 12,
 }
 
 impl Mat {
@@ -258,6 +281,17 @@ impl Mat {
             Hair => [106, 60, 32],
             Breeches => [168, 120, 80],
             Deer => [176, 104, 56],
+            Basalt => [112, 100, 86],
+            Megalith => [164, 144, 116],
+            Sandstone => [214, 182, 148],
+            Brownstone => [148, 126, 106],
+            Lichen => [214, 192, 70],
+            Driftwood => [168, 136, 104],
+            OldCopper => [150, 86, 62],
+            RuneCyan => [92, 238, 226],
+            RuneAmber => [200, 84, 30],
+            RuneViolet => [128, 100, 255],
+            RuneCrimson => [150, 26, 38],
         }
     }
 
@@ -265,9 +299,12 @@ impl Mat {
         use Mat::*;
         match self {
             Tile | TileRidge | Slate | Moss | Ochre => Grain::Tile,
-            Limestone | Ashlar | Mortar | Clay | Soil | Rock | RustRock | CoalRock | Coal | Ore | Mud | Granite => Grain::Stone,
+            Limestone | Ashlar | Mortar | Clay | Soil | Rock | RustRock | CoalRock | Coal | Ore | Mud | Granite | Basalt | Megalith | Sandstone | Brownstone | OldCopper => Grain::Stone,
+            // Flat marks on the stone: no grain, and so no ink of their own round them.
+            Lichen => Grain::Plain,
+            RuneCyan | RuneAmber | RuneViolet | RuneCrimson => Grain::Rune,
             Plaster => Grain::Plaster,
-            Oak | Trunk | Plank | DarkWood | Bark | Wicker | Thatch => Grain::Wood,
+            Oak | Trunk | Plank | DarkWood | Bark | Wicker | Thatch | Driftwood => Grain::Wood,
             Sack | Hay | Red | Banner => Grain::Cloth,
             Ember | Flame | Blaze | HotBread | Lamp => Grain::Glow,
             Endgrain => Grain::Rings,

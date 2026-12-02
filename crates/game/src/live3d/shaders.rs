@@ -260,6 +260,11 @@ void main() {
         gl_FragColor = vec4(base * (1.0 + 0.4 * noise(pos * 3.0)), 1.0);
         return;
     }
+    if (kind == 12) {
+        // A ruin's glowing seam or crystal: lit on its own, evenly, brighter than embers.
+        gl_FragColor = vec4(clamp(base * (1.08 + 0.22 * noise(pos * 1.7)), 0.0, 1.0), 1.0);
+        return;
+    }
     float sun = max(dot(n, Sun), 0.0) * lit(n);
     float up = 0.5 + 0.5 * n.z;
     // Warm sun, a sky that is cooler overhead than the bounce from the ground: lit faces come

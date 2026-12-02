@@ -7,6 +7,7 @@ mod occlusion;
 mod gpu;
 mod models;
 mod regions;
+mod ruins;
 mod scene;
 mod smoke;
 use crate::Game;
@@ -15,7 +16,7 @@ use macroquad::prelude::*;
 use sim::{Map, NodeId, Object, Regions, Terrain, World};
 pub use smoke::smoke;
 #[cfg(not(target_arch = "wasm32"))]
-pub use lineup::{lineup, nature_lineup};
+pub use lineup::{lineup, nature_lineup, ruin_lineup};
 
 /// The live pens of a pig farm or donkey breeder in herd units, and its flag in them, as
 /// `herds` wants them (the map view takes both from the baked sprite).
@@ -148,6 +149,14 @@ impl Walk {
             Object::Rock { amount } => rock_extent(amount).0 + BODY * 0.5 - p.distance(center),
             _ => 0f32,
         };
+        for ruin in world.ruins.all() {
+            if point(map, ruin.node).truncate().distance(p) > ruins::reach(ruin.kind) + STEP {
+                continue;
+            }
+            for (c, r) in ruins::colliders(map, ruin) {
+                depth = depth.max(r + BODY * 0.5 - p.distance(c));
+            }
+        }
         for b in &world.buildings {
             let base = point(map, b.node).truncate();
             let half = crate::live3d::footprint_half(b.kind.size()) + WALL_REACH + BODY;
@@ -256,10 +265,24 @@ impl Walk {
                 near.then(|| (scene::base(map, b), half, scene::drawn_height(self.scene.building_height(b.kind), b), b.node))
             })
             .collect();
+        // Ruins within reach, as their colliders up to a good height.
+        let stones: Vec<(Vec2, f32, f32, NodeId)> = world
+            .ruins
+            .all()
+            .iter()
+            .filter(|r| point(map, r.node).truncate().distance(origin.truncate()) < REACH + ruins::reach(r.kind))
+            .flat_map(|r| {
+                let z = point(map, r.node).z + 30.;
+                ruins::colliders(map, r).map(move |(c, radius)| (c, radius, z, r.node))
+            })
+            .collect();
         let mut distance = 0.25;
         while distance <= REACH {
             let p = origin + dir * distance;
             let (n, z) = surface(map, p.truncate())?;
+            if let Some(&(.., node)) = stones.iter().find(|&&(c, r, top, _)| p.truncate().distance(c) < r && p.z < top) {
+                return Some(node);
+            }
             for &(base, half, height, node) in &boxes {
                 let local = turn.rotate(p.truncate() - base.truncate());
                 if local.x.abs().max(local.y.abs()) < half && p.z < base.z + height {

@@ -93,10 +93,19 @@ first person, the name appears briefly when you step into a new region. The grou
 mix of oaks and firs change gradually as you cross between regions. On the overhead map, press
 `R` or click **R Regions** to show or hide the same names. Zoom out to see more of them.
 
+Every region except the one around headquarters has a landmark ruin that stands above the trees:
+- a watchtower in the highlands;
+- a harbour light on the lakeshore;
+- a shrine in the woods;
+- a stone ring in the meadows.
+
+Each takes its region's name ("the Tower of Hartriren"). You can't build on a ruin's ground or remove it, and in
+first person you can walk round it (and into the stone ring). See [docs/ruins.md](docs/ruins.md).
+
 To check every side of the buildings as the walk draws them, run
 `cargo run -p roadfolk -- --walk-lineup target/walk-lineup [--kinds Mill,Bakery]`. It writes one
 PNG per building with four views round it (native only). Add `--nature` for trees, stone heaps,
-fields and flags instead. To step into the walk somewhere other than home, add `--look-at forest`
+fields and flags instead, or `--ruins` for each ruin beside its painting. To step into the walk somewhere other than home, add `--look-at forest`
 (the thickest woods with stones in them) or `--look-at X,Y` to `--walk`.
 
 ## Controls
