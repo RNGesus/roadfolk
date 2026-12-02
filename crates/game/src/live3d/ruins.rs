@@ -77,7 +77,7 @@ pub struct Rim {
 pub struct RuinModel {
     pub geo: Geo,
     pub floating: Vec<Floating>,
-    /// The accent colour (0..1), for its halos and mist.
+    /// The accent colour (0..1), for its halos and mist (set by [`model`] from [`accent`]).
     pub accent: Vec3,
     pub halos: Vec<Halo>,
     pub mist: Vec<Mist>,
@@ -110,11 +110,12 @@ pub fn colliders(kind: RuinKind) -> Vec<(Vec2, f32)> {
         }
         RuinKind::Shrine => {
             let turn = Vec2::from_angle(HARBOUR_TURN);
-            // The slab, the blocks against its right side and the outcrops round it, the
-            // boulders, and the wall ring.
+            // The slab's two legs (the opening between them is the way into the yard), the
+            // blocks against its right side and the outcrops round it, the boulders, and the
+            // wall ring.
             let mid = SHRINE_FRONT - 3.5;
-            let mut out: Vec<(Vec2, f32)> = (0..5).map(|i| (vec2(-2.0 + i as f32 * 3.4, mid), 3.6)).collect();
-            out.extend([(vec2(-5.6, mid + 0.5), 3.6), (vec2(-10.2, 1.0), 5.0), (vec2(-6.2, 9.0), 2.8), (vec2(-17.8, -2.0), 2.9), (vec2(18.3, 0.5), 5.0), (vec2(25.0, 4.6), 2.9)]);
+            let mut out: Vec<(Vec2, f32)> = [10.6, -2.15].into_iter().flat_map(|x| [1.3, 3.6, 5.9].map(|d| (vec2(x, SHRINE_FRONT - d), 1.25))).collect();
+            out.extend([(vec2(-5.6, mid + 0.5), 3.6), (vec2(-10.2, 1.0), 5.0), (vec2(-6.2, 9.0), 2.8), (vec2(-17.8, -2.0), 2.9), (vec2(18.3, 0.5), 5.0), (vec2(14.8, -0.6), 3.0), (vec2(25.0, 4.6), 2.9)]);
             out.extend([(vec2(17.5, 10.5), 2.4), (vec2(12.2, 14.0), 1.9), (vec2(1.0, 19.5), 1.6), (vec2(-8.2, 16.0), 2.2)]);
             out.extend(shrine_wall().map(|(c, _)| (c, 1.5)));
             out.into_iter().map(|(c, r)| (turn.rotate(c), r)).collect()
@@ -167,16 +168,116 @@ const RING: [Upright; 7] = [
 /// along the ring, width, height).
 const FALLEN: [(f32, f32, f32, Vec3); 2] = [(16.0, 37.0, 8.0, vec3(21.0, 9.0, 7.0)), (63.0, 37.0, -15.0, vec3(13.0, 8.4, 8.0))];
 
-pub fn model(kind: RuinKind) -> RuinModel {
+/// A ruin's accent: the colour of its glowing stone (its `Grain::Rune` faces) and of the light
+/// round it (halos, mist and haze, 0..1).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Accent {
+    pub rune: Mat,
+    pub stone: [u8; 3],
+    pub light: Vec3,
+}
+
+/// The accents of ruins of `kind`: the painted one first, then one for each repeat of the kind
+/// on a map (`sim::Ruin::variant`), each far from the others and from the other kinds' first.
+pub fn accents(kind: RuinKind) -> [Accent; 2] {
+    let painted = |rune: Mat, light: Vec3| Accent { rune, stone: rune.rgb(), light };
+    let repeat = |rune: Mat, stone: [u8; 3], light: Vec3| Accent { rune, stone, light };
+    match kind {
+        // Cyan, then spring green.
+        RuinKind::Watchtower => [painted(Mat::RuneCyan, vec3(0.36, 0.93, 0.89)), repeat(Mat::RuneCyan, [124, 240, 104], vec3(0.52, 0.95, 0.42))],
+        // Amber, then ice blue.
+        RuinKind::HarbourLight => [painted(Mat::RuneAmber, vec3(1.0, 0.56, 0.16)), repeat(Mat::RuneAmber, [70, 140, 236], vec3(0.46, 0.72, 1.0))],
+        // Violet, then rose.
+        RuinKind::Shrine => [painted(Mat::RuneViolet, vec3(0.56, 0.3, 0.86)), repeat(Mat::RuneViolet, [240, 84, 160], vec3(0.92, 0.34, 0.62))],
+        // Crimson, then emerald.
+        RuinKind::StoneRing => [painted(Mat::RuneCrimson, vec3(0.88, 0.22, 0.28)), repeat(Mat::RuneCrimson, [26, 128, 84], vec3(0.24, 0.8, 0.52))],
+    }
+}
+
+/// The accent of the `variant`th ruin of `kind` on a map (they take turns past the last).
+pub fn accent(kind: RuinKind, variant: u8) -> Accent {
+    let all = accents(kind);
+    all[variant as usize % all.len()]
+}
+
+/// The model of the `variant`th ruin of `kind` on a map: the same stone, in its own accent.
+pub fn model(kind: RuinKind, variant: u8) -> RuinModel {
     let mut m = match kind {
         RuinKind::Watchtower => watchtower(),
         RuinKind::HarbourLight => harbour_light(),
         RuinKind::Shrine => shrine(),
         RuinKind::StoneRing => stone_ring(),
     };
+    let accent = accent(kind, variant);
+    m.accent = accent.light;
+    if accent.stone != accent.rune.rgb() {
+        // Every glowing face is the rune colour times its shade: scale each channel across.
+        let (from, to) = (accent.rune.rgb(), accent.stone);
+        let recolour = |g: &mut Geo| {
+            for v in g.vertices.iter_mut().filter(|v| v.normal.w as i32 == super::Grain::Rune as i32) {
+                for c in 0..3 {
+                    v.color[c] = (v.color[c] as f32 * to[c] as f32 / from[c] as f32).round().min(255.0) as u8;
+                }
+            }
+        };
+        recolour(&mut m.geo);
+        m.floating.iter_mut().for_each(|f| recolour(&mut f.geo));
+    }
     let top = |g: &Geo| g.vertices.iter().map(|v| v.position.z).fold(0.0, f32::max);
     m.height = m.floating.iter().map(|f| top(&f.geo) + f.bob.0).fold(top(&m.geo), f32::max);
     m
+}
+
+// ------------------------------------------------------------------ the map
+
+/// How much smaller a ruin is baked for the map than the walk draws it, so its island fills its
+/// footprint there too: map nodes are 32 world pixels apart and walk nodes 18 units, while the
+/// bake draws [`super::UNIT`] pixels a unit. (Buildings keep the bake's own scale.)
+pub const MAP_SCALE: f32 = 32.0 / 18.0 / super::UNIT;
+
+/// What the map draws round a baked ruin (in model units already scaled by [`MAP_SCALE`]): its
+/// accent, its halos and mist, and how each floating piece bobs (pivot, rise and period, phase).
+pub struct MapEffects {
+    pub accent: Vec3,
+    pub halos: Vec<Halo>,
+    pub mist: Vec<Mist>,
+    pub pieces: Vec<(Vec3, (f32, f32), f32)>,
+}
+
+/// The `variant`th ruin of `kind` for the map bake, turned by `turn` radians about its middle
+/// (the harbour light faces its water) and scaled by [`MAP_SCALE`]: its stone as one model, cut
+/// off just under the ground (the walk sinks the rest into uneven ground; the map's ground is
+/// drawn flat), each floating piece as a model of its own (the map bobs it, but doesn't turn
+/// it), and what glows round them.
+pub fn for_map(kind: RuinKind, variant: u8, turn: f32) -> (super::Model, Vec<super::Model>, MapEffects) {
+    let m = model(kind, variant);
+    let k = MAP_SCALE;
+    let q = Quat::from_rotation_z(turn);
+    let at = |p: Vec3| q * p * k;
+    let scaled = |mut geo: Geo, floor: Option<f32>| {
+        for v in &mut geo.vertices {
+            v.position = at(v.position);
+            v.normal = (q * v.normal.truncate()).extend(v.normal.w);
+            if let Some(floor) = floor {
+                v.position.z = v.position.z.max(floor);
+            }
+        }
+        geo
+    };
+    let body = super::Model { geo: scaled(m.geo, Some(-0.2)), ..Default::default() };
+    let mut pieces = Vec::new();
+    let mut motion = Vec::new();
+    for f in m.floating {
+        motion.push((at(f.pivot), (f.bob.0 * k, f.bob.1), f.phase));
+        pieces.push(super::Model { geo: scaled(f.geo, None), silhouette_shadow: true, ..Default::default() });
+    }
+    let halos = m.halos.into_iter().map(|h| Halo { at: at(h.at), r: h.r * k, ..h }).collect();
+    let mist = m
+        .mist
+        .into_iter()
+        .map(|mist| Mist { at: at(mist.at), spread: mist.spread * k, rise: mist.rise * k, size: (mist.size.0 * k, mist.size.1 * k), wisp: mist.wisp * k, sink: (at(mist.sink.0), mist.sink.1 * k), ..mist })
+        .collect();
+    (body, pieces, MapEffects { accent: m.accent, halos, mist, pieces: motion })
 }
 
 // ------------------------------------------------------------------ shared pieces
@@ -911,7 +1012,7 @@ fn watchtower() -> RuinModel {
             Floating { geo: piece, pivot: slab_at, bob: (0.7, 7.0), turn: 0.03, phase: 0.0 },
             Floating { geo: chip, pivot: chip_at, bob: (0.5, 5.3), turn: -0.08, phase: 0.4 },
         ],
-        accent: vec3(0.36, 0.93, 0.89),
+        accent: Vec3::ZERO,
         halos: Vec::new(),
         mist: Vec::new(),
         height: 0.0,
@@ -1078,7 +1179,7 @@ fn stone_ring() -> RuinModel {
         mist.push(Mist { at: pivot, spread: 0.0, rise: 0.0, size: (r * 0.95, r), count: 0, life: 1.0, alpha: 0.85, rim: Some(Rim { follow: k }), wisp: 0.0, sink: (Vec3::ZERO, 0.0) });
     }
 
-    RuinModel { geo: g, floating, accent: vec3(0.88, 0.22, 0.28), halos: Vec::new(), mist, height: 0.0 }
+    RuinModel { geo: g, floating, accent: Vec3::ZERO, halos: Vec::new(), mist, height: 0.0 }
 }
 
 // ------------------------------------------------------------------ the harbour light
@@ -1352,7 +1453,7 @@ fn harbour_light() -> RuinModel {
     RuinModel {
         geo: g,
         floating: vec![Floating { geo: crystal, pivot: crystal_at, bob: (0.5, 4.6), turn: 0.35, phase: 0.0 }],
-        accent: vec3(1.0, 0.56, 0.16),
+        accent: Vec3::ZERO,
         halos: vec![Halo { at: crystal_at, r: 5.4, strength: 1.8 }],
         mist: Vec::new(),
         height: 0.0,
@@ -1470,13 +1571,20 @@ fn tube(g: &mut Geo, mat: Mat, shade: f32, points: &[Vec3], r: (f32, f32), flat:
 /// A flat-sided piece of the shrine's slab: `outline` (x, z points round a simple shape), its
 /// face at y = 0 and its back at y = -(`depth.0` + `depth.1` z), so it can thin as it rises.
 /// One part.
-fn prism(g: &mut Geo, mat: Mat, shade: f32, outline: &[Vec2], (d0, dz): (f32, f32)) {
+fn prism(g: &mut Geo, mat: Mat, shade: f32, outline: &[Vec2], depth: (f32, f32)) {
+    prism_open(g, mat, shade, outline, depth, &[]);
+}
+
+/// [`prism`] with no sides along the edges in `seams` (edge `i` runs from `outline[i]` to the
+/// next point): where it meets another piece of the same stone face to face, so neither shows
+/// a wall there (nor ink round it) inside the stone.
+fn prism_open(g: &mut Geo, mat: Mat, shade: f32, outline: &[Vec2], (d0, dz): (f32, f32), seams: &[usize]) {
     let front = |p: Vec2| vec3(p.x, 0.0, p.y);
     let back = |p: Vec2| vec3(p.x, -(d0 + dz * p.y), p.y);
     let n = outline.len();
     let ccw = (0..n).map(|i| outline[i].perp_dot(outline[(i + 1) % n])).sum::<f32>() > 0.0;
     g.one_part(|g| {
-        for i in 0..n {
+        for i in (0..n).filter(|i| !seams.contains(i)) {
             let (a, b) = (outline[i], outline[(i + 1) % n]);
             let t = (b - a).normalize_or_zero();
             let out = if ccw { vec2(t.y, -t.x) } else { vec2(-t.y, t.x) };
@@ -1579,8 +1687,11 @@ fn squared(rng: &mut Rng, c: Vec2, half: Vec2, turn: f32, cut: f32) -> Vec<Vec2>
 /// apex, as `a + b z`.
 const SHRINE_FRONT: f32 = -1.0;
 const SHRINE_DEPTH: (f32, f32) = (7.0 + 4.0 / 43.3 * 6.3, -4.0 / 43.3);
-/// The sealed door: its middle across and up, and its radius.
-const SHRINE_DOOR: (f32, f32, f32) = (4.0, 14.3, 6.6);
+/// The top of the opening under the door panel: a settler (4.5 tall) walks through it into the
+/// yard with room to spare.
+const SHRINE_LINTEL: f32 = 7.5;
+/// The sealed door: its middle across and up, and its radius. It sits just over the lintel.
+const SHRINE_DOOR: (f32, f32, f32) = (4.0, SHRINE_LINTEL + 0.6 + 6.6, 6.6);
 /// The wall ring round the yard: its middle, its radius, and the angles it runs between (from
 /// +x, round the back). The slab is the yard's gate: the ring's middle lies straight behind
 /// the door, and its two ends come round to meet the great blocks either side of the slab.
@@ -1628,7 +1739,7 @@ fn shrine() -> RuinModel {
     // sloping. One part, so no ink crosses it.
     let (d0, dz) = SHRINE_DEPTH;
     let depth = |z: f32| d0 + dz * z;
-    let foot = depth(6.3);
+    let foot = depth(SHRINE_LINTEL);
     // The lancet's two sides, bottom to top: (z, its edge on the left, on the right); round
     // it a reveal `REVEAL` wide slopes in from both faces.
     const REVEAL: f32 = 1.1;
@@ -1638,17 +1749,20 @@ fn shrine() -> RuinModel {
     let apex = vec2(4.4, 49.6);
     g.one_part(|g| {
         for (x0, x1) in [(9.6, 11.6), (-3.2, -1.1)] {
-            prism(g, stone, 0.95, &[vec2(x0, -2.0), vec2(x1, -2.0), vec2(x1, 6.3), vec2(x0, 6.3)], (foot, 0.0));
+            prism(g, stone, 0.95, &[vec2(x0, -2.0), vec2(x1, -2.0), vec2(x1, SHRINE_LINTEL), vec2(x0, SHRINE_LINTEL)], (foot, 0.0));
         }
-        let mut left = vec![vec2(3.7, 6.3), vec2(12.3, 6.3), vec2(12.3, 26.8), vec2(12.0, 33.0), vec2(11.0, 39.0), vec2(9.6, 42.4), vec2(7.0, 45.8), apex];
+        let mut left = vec![vec2(3.7, SHRINE_LINTEL), vec2(12.3, SHRINE_LINTEL), vec2(12.3, 26.8), vec2(12.0, 33.0), vec2(11.0, 39.0), vec2(9.6, 42.4), vec2(7.0, 45.8), apex];
         left.extend(lancet.iter().rev().map(|&(z, l, _)| wide(vec2(l, z))));
-        prism(g, stone, 1.0, &left, SHRINE_DEPTH);
+        // The two halves meet under the lancet (down through the door) and over it (up to
+        // the apex): no walls there.
+        let seams = [7, left.len() - 1];
+        prism_open(g, stone, 1.0, &left, SHRINE_DEPTH, &seams);
         // The right half: up the lancet's right side to the apex, then broken: a narrow spike
         // beside the lancet's top and a deep notch under it.
-        let mut right = vec![vec2(3.7, 6.3)];
+        let mut right = vec![vec2(3.7, SHRINE_LINTEL)];
         right.extend(lancet.iter().map(|&(z, _, r)| wide(vec2(r, z))));
-        right.extend([apex, vec2(3.2, 47.6), vec2(2.4, 45.6), vec2(1.6, 44.1), vec2(0.6, 44.7), vec2(-0.6, 43.0), vec2(-1.3, 41.0), vec2(-0.9, 39.2), vec2(-1.5, 37.0), vec2(-3.2, 36.0), vec2(-3.2, 6.3)]);
-        prism(g, stone, 1.0, &right, SHRINE_DEPTH);
+        right.extend([apex, vec2(3.2, 47.6), vec2(2.4, 45.6), vec2(1.6, 44.1), vec2(0.6, 44.7), vec2(-0.6, 43.0), vec2(-1.3, 41.0), vec2(-0.9, 39.2), vec2(-1.5, 37.0), vec2(-3.2, 36.0), vec2(-3.2, SHRINE_LINTEL)]);
+        prism_open(g, stone, 1.0, &right, SHRINE_DEPTH, &[0, lancet.len()]);
         // The reveal: round the lancet, a slope in from each face and the opening's own sides
         // between them.
         let mut ring: Vec<Vec2> = lancet.iter().map(|&(z, l, _)| vec2(l, z)).collect();
@@ -1963,7 +2077,7 @@ fn shrine() -> RuinModel {
     RuinModel {
         geo: g,
         floating: Vec::new(),
-        accent: vec3(0.56, 0.3, 0.86),
+        accent: Vec3::ZERO,
         halos,
         mist: vec![
             Mist { at: seam_top, spread: 0.0, rise: 38.0, size: (0.8, 1.05), count: 140, life: 10.0, alpha: 0.62, rim: None, wisp: 2.3, sink },
@@ -1993,4 +2107,56 @@ fn ivy(g: &mut Geo, rng: &mut Rng, at: Vec3, r: f32, flat: f32) {
             nature::leaf_cube(g, c - Vec3::splat(m * 0.5), c + Vec3::splat(m * 0.5), rgb, side * (0.9 + 0.1 * z));
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A repeat of a kind is the same stone with only its glowing faces and light recoloured,
+    /// and no two accents of a kind (or first accents of two kinds) are alike.
+    #[test]
+    fn repeats_change_only_their_accent() {
+        for kind in RuinKind::ALL {
+            let (a, b) = (model(kind, 0), model(kind, 1));
+            assert_ne!(a.accent, b.accent);
+            let pairs = a.geo.vertices.iter().zip(&b.geo.vertices).chain(a.floating.iter().zip(&b.floating).flat_map(|(p, q)| p.geo.vertices.iter().zip(&q.geo.vertices)));
+            let mut glowing = 0;
+            for (p, q) in pairs {
+                assert_eq!((p.position, p.normal), (q.position, q.normal));
+                if p.normal.w as i32 == super::super::Grain::Rune as i32 {
+                    glowing += 1;
+                    assert_ne!(p.color[..3], q.color[..3], "{kind:?}");
+                } else {
+                    assert_eq!(p.color, q.color, "{kind:?}");
+                }
+            }
+            assert!(glowing > 0, "{kind:?} has glowing faces");
+            assert_eq!(model(kind, 2).accent, a.accent, "the accents take turns");
+        }
+        let firsts: Vec<_> = RuinKind::ALL.iter().map(|&k| accent(k, 0).light).collect();
+        for k in RuinKind::ALL {
+            let second = accent(k, 1).light;
+            assert!(firsts.iter().all(|f| f.distance(second) > 0.25), "{k:?}'s repeat looks like another kind");
+        }
+    }
+
+    /// A settler (4.5 tall, the walk's 0.9 wide body) walks straight from in front of the
+    /// shrine through the opening under its door into the middle of the yard, with headroom
+    /// under the lintel to spare.
+    #[test]
+    fn a_settler_walks_through_the_shrine_into_its_yard() {
+        const SETTLER: f32 = 4.5;
+        const BODY: f32 = 0.9;
+        const { assert!(SHRINE_LINTEL >= SETTLER + 3.0, "headroom under the lintel") };
+        let turn = Vec2::from_angle(HARBOUR_TURN);
+        let (from, to) = (vec2(SHRINE_DOOR.0, 14.0), SHRINE_WALL.0);
+        let colliders = colliders(RuinKind::Shrine);
+        for i in 0..=200 {
+            let p = turn.rotate(from.lerp(to, i as f32 / 200.0));
+            for &(c, r) in &colliders {
+                assert!(p.distance(c) >= r + BODY * 0.5, "blocked at step {i} of 200 by the collider at {c:?}");
+            }
+        }
+    }
 }

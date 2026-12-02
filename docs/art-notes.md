@@ -34,16 +34,17 @@ building themes can be found in [the project history](https://github.com/RNGesus
   paintings in `docs/concepts/ruins/`.
   - **Style:** the house kit, a little too tall and too precise next to the settlers' houses.
   - **One impossible touch each:** a floating crown, a floating crystal, a sealed door, floating capstones.
-  - **One cool accent each:** cyan, amber, violet or crimson.
+  - **One cool accent each:** cyan, amber, violet or crimson. A second ruin of a kind takes a second accent (spring green, ice blue, rose, emerald), so two landmarks never look alike.
   - **Keep the effects quiet:** an emissive seam or tick, a few tinted puff billboards, a slow bob and turn on separate GPU meshes. Don't add more glow.
   - **Weak spots:**
     - the shrine's flanking rocks are boxy;
     - the capstones are loaf-like;
     - the stone ring's capstone haze is a thinner rim than the painted halo;
     - the shrine's wall ring follows the plan sheet (centred on the gate), so it hides behind the slab in the painting's view;
-    - the overhead map sprites are drawn placeholders, not baked models yet.
+    - on the overhead map, the stone ring's capstone haze reads as dark crimson plates, a little heavy;
+    - the map sprites bake after the buildings, so a slow GPU shows the drawn stand-ins for a while (about two minutes in software GL).
   - **Check them with:** `--walk-lineup DIR --ruins` (painting beside model, plus four sides and a plan from overhead), and
-    `--walk --look-at X,Y` at a ruin's node.
+    `--walk --look-at X,Y` at a ruin's node, and `--look-at X,Y --zoom 2 --screenshot FILE` for the map sprites.
 - **Work is visible.** Mills turn, sawmill blades spin, and the smelter fire and mint press have
   animated poses. `fx.rs` adds smoke, steam, sparks and dust at the model's emitter points.
   Staffed pig farms and donkey breeders populate their pens; `herds.rs` tracks the breeding

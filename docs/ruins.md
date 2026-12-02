@@ -34,10 +34,19 @@ These are concept paintings, not screenshots of the game. Drafts and rejected va
 - **Built by someone else:** monolithic, seamless, slightly too tall or too precise next to the settlers' houses.
 - **One impossible touch per ruin,** kept restrained (a floating fragment, floating capstones, a sealed perfect circle).
 - **One cool accent colour per ruin,** as a glow, mist or haze. It's small against the warm scene, and it is what you
-  spot from far away.
+  spot from far away. A map's second ruin of a kind takes that kind's second accent, so no two landmarks look alike:
+
+  | Kind | First | Second |
+  |---|---|---|
+  | Watchtower | cyan | spring green |
+  | Harbour light | amber | ice blue |
+  | Shrine | violet | rose |
+  | Stone ring | crimson | emerald |
+
+  Only the glowing faces, halos, mist and light change; the stone stays the same. A third repeat goes back to the first accent.
 - **Otherwise the house style:** chunky bevelled masses, heavy and immovable, leaf-cube vegetation; see
   [live3d-style.md](live3d-style.md) and [painting-to-model.md](painting-to-model.md).
-- **The map sprite is a placeholder for now.**
+- **On the overhead map, the same models baked to sprites,** at the scale that fits their footprint.
 
 ## Highland: the watchtower
 
@@ -317,9 +326,9 @@ camera; the frame is turned −45° into place, as the harbour light's is):
 
 | Part | Size (units) | Height z |
 |---|---|---|
-| Legs | two square legs under the door panel: the left 2 wide (x 9.6–11.6), the right 2.1 (x −1.1 to −3.2); the opening between them is 10.7 wide | 0–6.3 |
-| Door panel | the slab's lower half, x −3.2 to 12.3, flat-faced | 6.3–26.8 |
-| Door | a sealed round stone disc, 6.6 radius, its middle at x 4, set in a dark groove on both faces; four violet ticks at the quarters of its rim | 7.7–20.9, middle 14.3 |
+| Legs | two square legs under the door panel: the left 2 wide (x 9.6–11.6), the right 2.1 (x −1.1 to −3.2); the opening between them is 10.7 wide and 7.5 tall, so a settler (4.5 tall) walks through into the yard with 3 to spare | 0–7.5 |
+| Door panel | the slab's lower half, x −3.2 to 12.3, flat-faced | 7.5–26.8 |
+| Door | a sealed round stone disc, 6.6 radius, its middle at x 4, set in a dark groove on both faces, its foot 0.6 over the lintel; four violet ticks at the quarters of its rim | 8.1–21.3, middle 14.7 |
 | Lancet | a pointed-oval opening through the slab, 6.6 wide at z 34, its middle at x 3.7 | 26.8–42.9 |
 | Left gable | upright to z 40 on its outer edge (x 12.3 to 10.2), then sloping to the apex at x 4.1 | to 50 |
 | Right gable | broken down in steps from the apex: x 3 at z 48, x −1.1 at 44.6, x −3.2 at 38 | 38–48 |
@@ -502,7 +511,11 @@ landscape, the seed and the headquarters, and are never saved:
 - The harbour light needs grass with two to four water neighbours, so it stands on the shoreline with open water on one side.
 
 **Names** come from the region root: "the Tower of Hartriren", "the Beacon of Harrola", "the Shrine of Fendola",
-"the Stones of Arra" (seed 7). A map with two lakeshore regions gets two harbour lights.
+"the Stones of Arra" (seed 7). A map with two lakeshore regions gets two harbour lights; the second ("the Beacon of
+Arlimor" on seed 7) is variant 1 and takes the second accent (see Shared look).
+
+**Older saves.** Every site chosen stays reserved for the spacing checks, even when an older save's flag, road or
+building leaves its ruin out. So what an old save put on one ruin never moves another one.
 
 ### Models and effects
 
@@ -510,14 +523,24 @@ Each model is in `live3d::ruins` and built from the house kit (bevelled `hewn` b
 tufts). Ink is drawn round the stone only.
 
 **In the walk** (`walk::ruins`):
-- The body is uploaded to the GPU once per kind.
+- The body is uploaded to the GPU once per kind and accent.
 - Each floating piece (tower slab and chip, harbour crystal, the two capstones) is its own buffer. Only its transform moves it: a slow bob and turn, with no re-upload.
 - Halos and mist are the smoke-puff billboards, tinted with the ruin's accent and worked out from the clock each frame.
 - The tower's seam, the shrine's door ticks and the capstone seam use a new emissive grain (`Rune`). The lit shader draws it unlit.
 - Every ruin has walk collision: circles round its masses.
 - The stone ring is open in the middle, so you can walk inside it.
+- The shrine's opening under the door is open too: you walk through between the legs into the yard. A test walks
+  a settler's body straight from in front of the slab to the yard's middle.
 
-**On the overhead map**, each ruin is a simple drawn placeholder (blocks, accent line or glow, a bobbing piece), with a shadow.
+**On the overhead map** (`live3d::ruins::for_map`, baked by `art::Art::want_ruins`):
+- Each ruin is its walk model baked to a sprite, scaled by `MAP_SCALE` (32 px a node on the map against 18 units a
+  node in the walk) so it covers its footprint as in the walk.
+- The stone is cut off just under the ground, since the map's ground is flat.
+- Each floating piece is its own sprite, and the map bobs it as the walk does.
+- Halos, rim haze and the shrine's wisp are drawn round them in the accent colour.
+- The harbour light is baked turned to face its water, in sixteenths of a turn, as in the walk.
+- A sprite is baked for each kind, accent and turn the map has, right after the buildings' models. Until then a
+  simple drawn stand-in shows.
 
 ### Where the models differ from the paintings
 
@@ -534,7 +557,8 @@ tufts). Ink is drawn round the stone only.
 - **Shrine:**
   - The arch is two thick slabs: a pointed left gable and a stepped, broken right side.
   - The sealed door is a stone disc in a dark rim with four violet ticks.
-  - The slab stands on two short legs, so the door sits higher than in the painting and there is a low gap under it.
+  - The slab stands on two legs with a walk-through opening 7.5 tall under the door, so the door sits higher than
+    in the painting, right on the lintel.
   - The back of the slab repeats the door (rim and ticks) instead of showing plain stone.
   - The flanking rocks are blockier than the painting's crags.
   - The violet mist is a two-strand wisp of soft dots, a little brighter and taller than the painted swirl.
@@ -565,7 +589,14 @@ tufts). Ink is drawn round the stone only.
 - The stone ring from behind, its capstones' haze an even rim from this side too: ![The stone ring from behind](concepts/ruins-walk-ring-back.png)
 - The tower's floating crown: [MP4](concepts/ruins-tower-floating.mp4)
 
-**Overhead map placeholders:** ![Ruin placeholders on the map](concepts/ruins-map.png)
+**Second accent:** the Beacon of Harrola (amber) and the Beacon of Arlimor (ice blue), seed 7.
+![Two harbour lights](concepts/ruins-walk-harbours.png)
+
+**The shrine's opening,** tall enough to walk through into the yard: ![The shrine's opening](concepts/ruins-walk-shrine-door.png)
+
+**On the overhead map,** baked from the models (tower, stone ring, shrine, and the two harbour lights):
+![Ruins on the map](concepts/ruins-map.png)
+- The tower's crown bobbing on the map: [MP4](concepts/ruins-map-floating.mp4)
 
 **To look again:**
 - `cargo run --release -p roadfolk -- --seed 7 --walk-lineup DIR --ruins` writes the lineups: the painting

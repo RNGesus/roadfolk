@@ -62,6 +62,9 @@ pub struct Ruin {
     /// Every node within `kind.radius()` of `node`, centre first.
     pub footprint: Vec<NodeId>,
     pub name: String,
+    /// How many ruins of the same kind the map has before this one (0 for the first). Each
+    /// repeat of a kind gets its own accent colour, so no two landmarks look alike.
+    pub variant: u8,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -115,16 +118,21 @@ impl Ruins {
         let hq = world.buildings[world.hq as usize].node;
         let regions = world.regions();
         let mut list: Vec<Ruin> = Vec::new();
+        // Every site chosen so far, kept even when its ruin is left out below, so that what an
+        // older save put on one ruin never moves another.
+        let mut taken: Vec<(NodeId, RuinKind)> = Vec::new();
         for region in regions.all() {
             let Some(kind) = RuinKind::of(region.kind) else { continue };
             let site = Site { map, pristine, regions: &regions, hq, seed: world.seed, region: region.id, kind };
-            let taken: Vec<NodeId> = list.iter().map(|r| r.node).collect();
-            let Some(node) = site.best(&taken) else { continue };
+            let sites: Vec<NodeId> = taken.iter().map(|&(n, _)| n).collect();
+            let Some(node) = site.best(&sites) else { continue };
+            let variant = taken.iter().filter(|&&(_, k)| k == kind).count().min(u8::MAX as usize) as u8;
+            taken.push((node, kind));
             let footprint = disc(map, node, kind.radius());
             // An older save may have put something here before ruins existed.
             let clear = footprint.iter().all(|&n| map.object[n as usize] == Object::None && map.road[n as usize].is_none());
             if clear {
-                list.push(Ruin { kind, region: region.id, node, footprint, name: kind.title(&region.root) });
+                list.push(Ruin { kind, region: region.id, node, footprint, name: kind.title(&region.root), variant });
             }
         }
         let mut by_node = vec![None; map.len()];

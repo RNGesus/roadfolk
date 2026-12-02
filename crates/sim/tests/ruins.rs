@@ -19,6 +19,8 @@ fn every_region_but_the_seat_gets_its_own_ruin() {
             assert_eq!(Some(ruin.kind), RuinKind::of(region.kind));
             assert!(ruin.name.ends_with(&format!(" of {}", region.root)), "seed {seed}: {}", ruin.name);
             assert_eq!(ruin.footprint[0], ruin.node);
+            let before = ruins.iter().take_while(|r| r.node != ruin.node).filter(|r| r.kind == ruin.kind).count();
+            assert_eq!(ruin.variant as usize, before, "seed {seed}: repeats of a kind count up");
             for &n in &ruin.footprint {
                 assert_eq!(world.ruins.at(n).map(|r| r.node), Some(ruin.node), "seed {seed}: footprints overlap");
                 assert!(world.map.dist(n, ruin.node) <= ruin.kind.radius());
@@ -92,4 +94,32 @@ fn an_older_save_that_built_on_a_ruin_keeps_what_it_built() {
     assert!(loaded.flag_at(ring.node).is_some());
     assert_eq!(loaded.ruins.all().len(), others);
     assert!(loaded.ruins.all().iter().all(|r| r.node != ring.node));
+    // The ring's site stays reserved, so the other ruins don't move to fill it.
+    let kept: Vec<_> = world_new_without(7, ring.node);
+    assert_eq!(loaded.ruins.all().iter().map(|r| r.node).collect::<Vec<_>>(), kept);
+}
+
+/// The ruin sites of a fresh world at `seed`, leaving out the one at `node`.
+fn world_new_without(seed: u64, node: NodeId) -> Vec<NodeId> {
+    World::new(seed).ruins.all().iter().map(|r| r.node).filter(|&n| n != node).collect()
+}
+
+#[test]
+fn an_older_save_blocking_one_ruin_never_moves_another() {
+    // Block each ruin in turn with a flag, as a save from before ruins might have, and check
+    // the rest stay where a fresh world puts them, before and after the flag goes.
+    for seed in [3, 7, 8, 42] {
+        let fresh = World::new(seed);
+        for blocked in fresh.ruins.all() {
+            let mut world = World::new(seed);
+            world.ruins = Ruins::default();
+            if world.apply(Command::PlaceFlag(blocked.node)).is_err() {
+                continue;
+            }
+            let loaded = World::from_bytes(&world.to_bytes()).unwrap();
+            let want = world_new_without(seed, blocked.node);
+            let got: Vec<_> = loaded.ruins.all().iter().map(|r| r.node).collect();
+            assert_eq!(got, want, "seed {seed}: blocking {} moved another ruin", blocked.name);
+        }
+    }
 }

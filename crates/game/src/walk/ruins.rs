@@ -1,4 +1,4 @@
-//! The landmark ruins in the walk (`live3d::ruins`): uploaded once per kind, the body and
+//! The landmark ruins in the walk (`live3d::ruins`): uploaded once per kind and accent, the body and
 //! each floating piece their own buffers, the pieces turned and bobbed by their transform
 //! alone. Halos and mist are billboards in the ruin's accent colour, worked out from the
 //! clock each frame (nothing to keep or upload).
@@ -42,8 +42,9 @@ fn inked(v: &Vertex) -> bool {
 }
 
 impl Meshes {
-    pub fn new(kind: RuinKind) -> Self {
-        let m = live3d::ruins::model(kind);
+    /// The meshes of the `variant`th ruin of `kind` on the map (see `sim::Ruin::variant`).
+    pub fn new(kind: RuinKind, variant: u8) -> Self {
+        let m = live3d::ruins::model(kind, variant);
         // Turned as the buildings are, the body is traced from the one sun, so its shadows fall
         // as the buildings' do; the harbour light turns to face its water, and the floating
         // pieces turn as they hover, so they are traced from the sun all round.
@@ -103,6 +104,16 @@ pub(super) fn place(map: &Map, ruin: &Ruin) -> (Vec3, f32) {
     (c.truncate().extend(low.max(c.z - 2.6)), yaw)
 }
 
+/// How much further `ruin` is turned than the buildings are (the harbour light faces its
+/// water): for the map, which bakes it turned so.
+pub(crate) fn map_turn(map: &Map, ruin: &Ruin) -> f32 {
+    if ruin.kind == RuinKind::HarbourLight {
+        place(map, ruin).1 - super::scene::MODEL_YAW
+    } else {
+        0.0
+    }
+}
+
 /// The transform of a ruin standing at `base` turned by `yaw`.
 pub(super) fn transform(base: Vec3, yaw: f32) -> Mat4 {
     Mat4::from_translation(base) * Mat4::from_rotation_z(yaw)
@@ -135,7 +146,8 @@ fn haze(mist: &Mist, rim: Rim, motion: &Motion, frame: Mat4, t: f32, eye: Vec3, 
     let round: f32 = edges.iter().map(|(p, q)| p.distance(*q)).sum();
     let r = mist.size.1;
     let puffs = (round / (r * 0.5)).round() as usize;
-    let body = accent.lerp(vec3(0.24, 0.02, 0.05), 0.9);
+    // Near black in the accent's own hue.
+    let body = accent.lerp(accent * accent * 0.35, 0.9);
     for j in 0..puffs {
         // Walk the outline to this puff's share of the way round, then in from the edge,
         // square to it (the hull runs anticlockwise).
@@ -260,7 +272,7 @@ pub(super) fn dots(m: &Meshes, frame: Mat4, t: f32, eye: Vec3, toward: Vec3, rig
                 let fade = (u * 8.).min(1.) * (1. - u).powf(0.6);
                 let width = 1.1 + 0.5 * (u * TAU * 2.3 + strand * 1.3 - t * 0.4).sin();
                 let size = (mist.size.0 + (mist.size.1 - mist.size.0) * u) * width * (1.0 - 0.3 * u.powi(4));
-                let c = vec3(140., 80., 200.) / 255.;
+                let c = accent * 0.95;
                 out.push(((eye - p).dot(toward), p, size, Color::new(c.x, c.y, c.z, mist.alpha * fade), true));
                 continue;
             }

@@ -17,6 +17,7 @@ use sim::{Map, NodeId, Object, Regions, Terrain, World};
 pub use smoke::smoke;
 #[cfg(not(target_arch = "wasm32"))]
 pub use lineup::{lineup, nature_lineup, ruin_lineup};
+pub(crate) use ruins::map_turn;
 
 /// The live pens of a pig farm or donkey breeder in herd units, and its flag in them, as
 /// `herds` wants them (the map view takes both from the baked sprite).

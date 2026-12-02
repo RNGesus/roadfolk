@@ -354,7 +354,7 @@ pub struct Scene {
     material: Material,
     nature: Models,
     /// Each kind of ruin's meshes, made the first time one is in view.
-    ruins: HashMap<RuinKind, ruins::Meshes>,
+    ruins: HashMap<(RuinKind, u8), ruins::Meshes>,
     /// A round dot for smoke puffs and glows, and a soft one fading from its middle for haze.
     puff: Texture2D,
     haze: Texture2D,
@@ -629,7 +629,7 @@ impl Scene {
             }
         }
         for ruin in game.world.ruins.all() {
-            let Some(m) = self.ruins.get(&ruin.kind) else { continue };
+            let Some(m) = self.ruins.get(&(ruin.kind, ruin.variant)) else { continue };
             if !ruin_in_view(map, ruin, visible) {
                 continue;
             }
@@ -807,23 +807,23 @@ impl Scene {
     fn draw_ruins(&mut self, view: &View, game: &Game, visible: &impl Fn(Vec3) -> bool) {
         let map = &game.world.map;
         let t = game.fx.t;
-        let mut inks: Vec<(RuinKind, Option<usize>, Instance)> = Vec::new();
+        let mut inks: Vec<((RuinKind, u8), Option<usize>, Instance)> = Vec::new();
         for ruin in game.world.ruins.all() {
             if !ruin_in_view(map, ruin, visible) {
                 continue;
             }
-            let meshes = self.ruins.entry(ruin.kind).or_insert_with(|| ruins::Meshes::new(ruin.kind));
+            let meshes = self.ruins.entry((ruin.kind, ruin.variant)).or_insert_with(|| ruins::Meshes::new(ruin.kind, ruin.variant));
             let (base, yaw) = ruins::place(map, ruin);
             let frame = ruins::transform(base, yaw);
             unsafe { get_internal_gl() }.flush();
             self.material.set_uniform("Occluded", 1f32);
             let instance = Instance { occluded: true, ..Instance::at(frame) };
             self.gpu.draw(view, [&meshes.body], instance);
-            inks.push((ruin.kind, None, instance));
+            inks.push(((ruin.kind, ruin.variant), None, instance));
             for (i, (mesh, _, motion)) in meshes.floating.iter().enumerate() {
                 let instance = Instance { occluded: true, aloft: true, ..Instance::at(ruins::floating(frame, motion, t)) };
                 self.gpu.draw(view, [mesh], instance);
-                inks.push((ruin.kind, Some(i), instance));
+                inks.push(((ruin.kind, ruin.variant), Some(i), instance));
             }
         }
         if inks.is_empty() {
@@ -848,7 +848,7 @@ impl Scene {
     /// (GL pixels, rows from the bottom). For `--walk-lineup DIR --ruins`.
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn ruin_portrait(&mut self, kind: RuinKind, azimuth: f32, elevation: f32, fovy: f32, viewport: (i32, i32, i32, i32), t: f32) {
-        let m = self.ruins.entry(kind).or_insert_with(|| ruins::Meshes::new(kind));
+        let m = self.ruins.entry((kind, 0)).or_insert_with(|| ruins::Meshes::new(kind, 0));
         let height = m.height;
         let fovy = fovy.to_radians();
         let reach = ruins::reach(kind);
@@ -892,7 +892,7 @@ impl Scene {
     fn draw_ruin(&mut self, kind: RuinKind, view: &View, cam: &Camera3D, t: f32, glow: bool) {
         unsafe { get_internal_gl() }.flush();
         self.material.set_uniform("Occluded", 1f32);
-        let m = &self.ruins[&kind];
+        let m = &self.ruins[&(kind, 0)];
         let instance = Instance { occluded: true, ..Instance::at(Mat4::IDENTITY) };
         self.gpu.draw(view, [&m.body], instance);
         let pieces: Vec<Instance> =
@@ -933,7 +933,7 @@ impl Scene {
     #[cfg(not(target_arch = "wasm32"))]
     #[allow(clippy::too_many_arguments)]
     pub(super) fn ruin_ortho(&mut self, kind: RuinKind, ppu: f32, anchor: Vec2, viewport: (i32, i32, i32, i32), target: Option<RenderTarget>, mask: bool, t: f32) {
-        self.ruins.entry(kind).or_insert_with(|| ruins::Meshes::new(kind));
+        self.ruins.entry((kind, 0)).or_insert_with(|| ruins::Meshes::new(kind, 0));
         let (w, h) = (viewport.2 as f32, viewport.3 as f32);
         let toward = live3d::VIEW.normalize();
         let right = vec3(-1., 1., 0.).normalize();

@@ -383,6 +383,11 @@ pub struct IllustratedArt {
     /// Trees, stone heaps and grain fields, as `live3d::nature::models` orders them; each stands
     /// in for its painting (or the drawn young field) once baked.
     nature: Vec<crate::live3d::Baked>,
+    /// The landmark ruins the map has asked for (see [`Art::want_ruins`]), by kind and variant,
+    /// each filling in as its stone and pieces bake.
+    ruins: Vec<(RuinKey, RuinArt)>,
+    /// Whether the map's art bakes at all (not for a walk-only test).
+    map_baking: bool,
     /// The models still to bake (see [`IllustratedArt::advance`]): baking all of them takes a
     /// while without a fast GPU, so they bake a few a frame and each replaces its painting
     /// (or fills its pen) as it is done.
@@ -406,7 +411,7 @@ macro_rules! illustrated_png {
 struct Pending {
     baker: crate::live3d::Baker,
     /// The image size that fits each group's largest model.
-    rooms: [(usize, usize); 3],
+    rooms: [(usize, usize); 4],
     /// Popped from the back: the buildings (HQ first in play), then nature, then the
     /// animals (their pens appear only with their buildings' models).
     todo: Vec<(Group, crate::live3d::Model)>,
@@ -420,7 +425,13 @@ enum Group {
     Building(BuildingKind),
     Nature,
     Animal,
+    /// A ruin's stone (`None`) or one of its floating pieces.
+    Ruin(RuinKey, Option<usize>),
 }
+
+/// Which map art a ruin needs: its kind, its variant (accent), and how far it is turned from
+/// the others of its kind, in sixteenths of a turn (the harbour light faces its water).
+pub type RuinKey = (sim::RuinKind, u8, i8);
 
 impl Group {
     fn room(self) -> usize {
@@ -428,8 +439,17 @@ impl Group {
             Group::Building(_) => 0,
             Group::Nature => 1,
             Group::Animal => 2,
+            Group::Ruin(..) => 3,
         }
     }
+}
+
+/// A landmark ruin baked for the map: its stone and floating pieces once baked, and what the
+/// map draws round them (see `main::draw_landmark`).
+pub struct RuinArt {
+    pub body: Option<crate::live3d::Baked>,
+    pub pieces: Vec<Option<crate::live3d::Baked>>,
+    pub effects: crate::live3d::ruins::MapEffects,
 }
 
 impl IllustratedArt {
@@ -451,6 +471,14 @@ impl IllustratedArt {
                     Group::Building(kind) => self.live.push((kind, baked)),
                     Group::Nature => self.nature.push(baked),
                     Group::Animal => self.herd.push(baked),
+                    Group::Ruin(key, piece) => {
+                        if let Some((_, art)) = self.ruins.iter_mut().find(|(k, _)| *k == key) {
+                            match piece {
+                                None => art.body = Some(baked),
+                                Some(i) => art.pieces[i] = Some(baked),
+                            }
+                        }
+                    }
                 }
                 pending.job = None;
             }
@@ -510,7 +538,7 @@ impl IllustratedArt {
             }
         }
         let room = |g: usize| crate::live3d::Baker::room(todo.iter().filter(|(k, _)| k.room() == g).map(|(_, m)| m));
-        let rooms = [room(0), room(1), room(2)];
+        let rooms = [room(0), room(1), room(2), (1, 1)];
         let pending = Pending {
             baker: crate::live3d::Baker::new(todo.iter().filter(|(k, _)| k.room() == 0).map(|(_, m)| m)),
             rooms,
@@ -522,6 +550,8 @@ impl IllustratedArt {
             live: Vec::new(),
             herd: Vec::new(),
             nature: Vec::new(),
+            ruins: Vec::new(),
+            map_baking: true,
             pending: Some(pending),
             mill: crate::mill3d::Mill::new(),
             oak: Sprite::new(illustrated_png!("oak"), 25.0),
@@ -587,6 +617,53 @@ impl Art {
     /// No map sprites are needed for a walk-only test; the palette can use the paintings.
     pub fn skip_map_baking(&mut self) {
         self.illustrated.pending = None;
+        self.illustrated.map_baking = false;
+    }
+
+    /// Which map art `ruin` on `map` needs.
+    pub fn ruin_key(map: &sim::Map, ruin: &sim::Ruin) -> RuinKey {
+        let turn = crate::walk::map_turn(map, ruin) / std::f32::consts::TAU * 16.0;
+        (ruin.kind, ruin.variant, turn.round().rem_euclid(16.0) as i8)
+    }
+
+    /// Queues the map art of every ruin on `world` not asked for yet (each kind in each accent
+    /// and facing it has there), to bake right after the buildings.
+    pub fn want_ruins(&mut self, world: &sim::World) {
+        let art = &mut self.illustrated;
+        if !art.map_baking || crate::live3d::NATURE_LINEUP.get().is_some() {
+            return;
+        }
+        for r in world.ruins.all() {
+            let key = Art::ruin_key(&world.map, r);
+            if art.ruins.iter().any(|(k, _)| *k == key) {
+                continue;
+            }
+            let turn = key.2 as f32 / 16.0 * std::f32::consts::TAU;
+            let (body, pieces, effects) = crate::live3d::ruins::for_map(r.kind, r.variant, turn);
+            art.ruins.push((key, RuinArt { body: None, pieces: pieces.iter().map(|_| None).collect(), effects }));
+            let jobs: Vec<(Group, crate::live3d::Model)> = std::iter::once((Group::Ruin(key, None), body))
+                .chain(pieces.into_iter().enumerate().map(|(i, m)| (Group::Ruin(key, Some(i)), m)))
+                .collect();
+            let room = crate::live3d::Baker::room(jobs.iter().map(|(_, m)| m));
+            let pending = art.pending.get_or_insert_with(|| Pending {
+                baker: crate::live3d::Baker::new(jobs.iter().map(|(_, m)| m)),
+                rooms: [(1, 1); 4],
+                todo: Vec::new(),
+                job: None,
+            });
+            pending.rooms[3] = (pending.rooms[3].0.max(room.0), pending.rooms[3].1.max(room.1));
+            // Popped from the back: after the buildings still waiting, before the rest.
+            let at = pending.todo.iter().position(|(g, _)| matches!(g, Group::Building(_))).unwrap_or(pending.todo.len());
+            for job in jobs {
+                pending.todo.insert(at, job);
+            }
+        }
+    }
+
+    /// The map art of `ruin` on `map`, if asked for (see [`Art::want_ruins`]).
+    pub fn ruin(&self, map: &sim::Map, ruin: &sim::Ruin) -> Option<&RuinArt> {
+        let key = Art::ruin_key(map, ruin);
+        self.illustrated.ruins.iter().find(|(k, _)| *k == key).map(|(_, a)| a)
     }
 
     /// Renders pixel folk for about `budget` seconds (or all of them with `None`).
