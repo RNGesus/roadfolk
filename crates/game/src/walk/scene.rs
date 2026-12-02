@@ -634,7 +634,7 @@ impl Scene {
                 continue;
             }
             let (base, yaw) = ruins::place(map, ruin);
-            ruins::dots(m, ruins::transform(base, yaw), game.fx.t, cam.position, toward, right, ruin.node, true, &mut dots);
+            ruins::dots(m, ruins::transform(base, yaw), game.fx.t, cam.position, toward, right, true, &mut dots);
         }
         dots.sort_by(|a, b| b.0.total_cmp(&a.0));
         for (_, p, r, color, soft) in dots {
@@ -916,7 +916,7 @@ impl Scene {
         let mut dots = Vec::new();
         // An orthographic camera sees along parallel rays: as if from very far back.
         let eye = if matches!(cam.projection, Projection::Orthographics) { cam.position + toward * 1e4 } else { cam.position };
-        ruins::dots(m, Mat4::IDENTITY, t, eye, toward, right, 7, false, &mut dots);
+        ruins::dots(m, Mat4::IDENTITY, t, eye, toward, right, false, &mut dots);
         dots.sort_by(|a, b| b.0.total_cmp(&a.0));
         for (_, p, r, color, soft) in dots {
             // Haze faces the eye squarely, so the big overlapping dots never cut into each other.

@@ -35,13 +35,12 @@ building themes can be found in [the project history](https://github.com/RNGesus
   - **Style:** the house kit, a little too tall and too precise next to the settlers' houses.
   - **One impossible touch each:** a floating crown, a floating crystal, a sealed door, floating capstones.
   - **One cool accent each:** cyan, amber, violet or crimson. A second ruin of a kind takes a second accent (spring green, ice blue, rose, emerald), so two landmarks never look alike.
-  - **Keep the effects quiet:** an emissive seam or tick, a few tinted puff billboards, a slow bob and turn on separate GPU meshes. Don't add more glow.
+  - **Keep the effects quiet:** an emissive seam or tick, a small glow, vapour swirling up into the sky (faint soft dots, paler as they climb; see the `*vapour*` concepts), a slow bob and turn on separate GPU meshes. Don't add more glow, and no dark rims round the stone.
   - **Weak spots:**
     - the shrine's flanking rocks are boxy;
     - the capstones are loaf-like;
-    - the stone ring's capstone haze is a thinner rim than the painted halo;
+    - the stone ring's vapour cloud is soft dots, so up close it reads a little beaded;
     - the shrine's wall ring follows the plan sheet (centred on the gate), so it hides behind the slab in the painting's view;
-    - on the overhead map, the stone ring's capstone haze reads as dark crimson plates, a little heavy;
     - the map sprites bake after the buildings, so a slow GPU shows the drawn stand-ins for a while (about two minutes in software GL).
   - **Check them with:** `--walk-lineup DIR --ruins` (painting beside model, plus four sides and a plan from overhead), and
     `--walk --look-at X,Y` at a ruin's node, and `--look-at X,Y --zoom 2 --screenshot FILE` for the map sprites.
@@ -51,6 +50,10 @@ building themes can be found in [the project history](https://github.com/RNGesus
   cycle and animals leaving for the flag.
 
 ## How to look at the art
+
+**New models and effects go through [art-review.md](art-review.md):** stages with gates, an independent
+reviewer before you show anything, variant sheets to pick from (`tools/variants.py`), and live knobs
+(`assets/tune.txt`, the `/tune.html` page of `tools/web-dev.py`).
 
 - **In a settlement:** `cargo run --release -p roadfolk -- --demo --seed 7 --warmup 12000 --zoom 2.8`.
   For a native capture add `--screenshot /path/to/shot.png`. With Xvfb and xauth installed, it

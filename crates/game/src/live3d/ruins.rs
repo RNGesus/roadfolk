@@ -1,7 +1,7 @@
 //! The four landmark ruins (docs/ruins.md), modelled from their front paintings in
 //! `docs/concepts/ruins/`, with the backs designed from the back views. Monolithic foreign
 //! stone in the house style, one impossible touch each (pieces floating above the stone) and
-//! one cool accent each (a glowing seam, a crystal, mist, a haze).
+//! one cool accent each (a glowing seam, a glowing crystal, vapour rising into the sky).
 //!
 //! Model space as for the buildings: +x is the front left on the map, +y the front right, z up,
 //! the ruin's centre node at the origin. Units are the walk's (a settler is about 4.5 tall,
@@ -9,7 +9,7 @@
 //! reaches well below z = 0 and is sunk to the lowest ground under it.
 //!
 //! The floating pieces are separate geometry with a pivot, so the walk turns and bobs them
-//! with a transform; the glow halos, mist and haze are the walk's billboards in the accent
+//! with a transform; the glow halos and the vapour are the walk's billboards in the accent
 //! colour.
 use super::kit::{self, jitter};
 use super::nature::{self, Lump};
@@ -41,37 +41,109 @@ pub struct Halo {
     pub strength: f32,
 }
 
-/// Puffs of mist or haze rising from round `at` (model space), within `spread` of it.
+/// Vapour rising from a ruin's accent, as the vapour concepts (`docs/concepts/ruins/*vapour*`)
+/// paint it: soft dots gathering round the source, then drawing in to a column of strands that
+/// twist round each other as they climb, swaying as a wave runs up them and leaning over, paler
+/// and thinner as they go until they fade out. The dots linger at the source before they climb,
+/// so the vapour gathers there first.
+///
+/// Where it rises from is the model's; how it looks is the knobs `<tune>.*` in
+/// `assets/tune.txt` (see [`crate::tune`]), read afresh each frame so they can be tuned live.
 #[derive(Clone, Copy)]
 pub struct Mist {
     pub at: Vec3,
-    pub spread: f32,
-    /// How high they rise over their life.
-    pub rise: f32,
-    /// Puff radius at birth and at the end.
-    pub size: (f32, f32),
-    /// Puffs alive at once, and their life in seconds.
-    pub count: usize,
-    pub life: f32,
-    /// Peak opacity.
-    pub alpha: f32,
-    /// A dark cloud round a floating stone instead (`count` unused).
-    pub rim: Option<Rim>,
-    /// A wisp instead, when above zero: two strands of soft dots (`count` in all) twisting
-    /// round each other up from `at` to `rise` above it, swaying this far each way as a wave
-    /// runs up them.
-    pub wisp: f32,
-    /// How far a wisp steps back (into an opening in the stone, so the stone above hides it),
-    /// and how high up it does so.
+    /// The floating piece it rises from, if any: `at` turns and bobs with it.
+    pub follow: Option<usize>,
+    /// The way along the source the dots spread (`gather` knob units either way).
+    pub along: Vec3,
+    /// The way the top drifts over (`lean` knob units).
+    pub lean: Vec3,
+    /// How far it steps back (into an opening in the stone, so the stone above hides it), and
+    /// how high up it does so.
     pub sink: (Vec3, f32),
+    /// Its knobs' prefix, e.g. `stone-ring.vapour`.
+    pub tune: &'static str,
+    /// Scales every length its knobs give (a smaller capstone's column, the map's scale).
+    pub scale: f32,
+    /// Scales how long a dot takes to climb, so two columns don't move in step.
+    pub pace: f32,
+    /// Half the size of the floating piece below `at` (along, across, up), for the `wrap` dots
+    /// that swirl round it: zero for a source the vapour doesn't wrap.
+    pub shell: Vec3,
 }
 
-/// A haze round the floating piece `follow`: puffs `size` across evenly round its outline as
-/// the eye sees it, each set in a little and just behind its back from the eye, so it stands
-/// dark-edged against an even rim of them from any side. They turn and bob with it.
-#[derive(Clone, Copy)]
-pub struct Rim {
-    pub follow: usize,
+/// One dot of a [`Mist`] at some moment: its place on the mist's middle line (model space), how
+/// far it swings off it across the view and towards the eye, its radius, colour and opacity.
+pub struct Puff {
+    pub at: Vec3,
+    pub across: f32,
+    pub toward: f32,
+    pub r: f32,
+    pub color: Color,
+}
+
+/// The pale grey vapour turns towards as it rises.
+const VAPOUR: Vec3 = vec3(0.88, 0.86, 0.86);
+
+impl Mist {
+    /// Its dots at `t` seconds in the `accent` colour, one for every `every` (the map draws
+    /// fewer). The walk and the map both draw these, so the vapour moves the same in each.
+    pub fn puffs(&self, t: f32, every: usize, accent: Vec3) -> impl Iterator<Item = Puff> + '_ {
+        let knob = |name: &str| crate::tune::get(&format!("{}.{name}", self.tune));
+        let s = self.scale;
+        let (alpha, rise, linger, life) = (knob("alpha"), knob("rise") * s, knob("linger"), knob("life").max(0.1) * self.pace);
+        let (gather, size, sway, spin) = (knob("gather") * s, (knob("size-low") * s, knob("size-high") * s), knob("sway") * s, knob("spin") * s);
+        let (lean, curl, pale, shade) = (self.lean * knob("lean") * s, knob("curl"), (knob("pale-low"), knob("pale-high")), knob("shade"));
+        let n = knob("count").max(0.0) as usize / every.max(1);
+        let strands = (knob("strands").round() as usize).max(1);
+        let column = (0..n).map(move |i| {
+            let strand = (i % strands) as f32;
+            let u = (t / life + i as f32 / n as f32).fract();
+            let up = rise * u.powf(linger);
+            // Widest midway, drawing in to a thin curl at the top.
+            let reach = (0.6 + 0.4 * u) * (1.0 - 0.45 * u.powi(4));
+            let sway = sway * reach * (u * TAU * 2.2 - t * 1.1).sin();
+            let twist = u * TAU * 3.0 - t * 1.6 + strand * TAU / strands as f32;
+            let spin = spin * reach;
+            let back = ((up - self.sink.1 * s) / 2.0).clamp(0.0, 1.0);
+            // Where along the source it set out, gathering in to the column as it rises.
+            let from = (hash01(i as u32 * 0x9E37 + 11) * 2.0 - 1.0) * (1.0 - u).powf(1.5);
+            let at = self.at + Vec3::Z * up + self.sink.0 * back + self.along * gather * from + lean * u.powf(curl);
+            // Thick and soft low down, gathering, then thinning out.
+            let fade = (u * 10.0).min(1.0) * (1.0 - u).powf(0.8);
+            let width = 1.1 + 0.4 * (u * TAU * 2.3 + strand * 1.3 - t * 0.4).sin();
+            let r = (size.0 + (size.1 - size.0) * u.sqrt()) * width * (1.0 - 0.35 * u.powi(4));
+            // The accent at the source, paler as it rises; one strand a shade darker, so the
+            // swirl shows inside it.
+            let dark = if strand == 0.0 && strands > 1 { shade } else { 1.0 };
+            let c = accent.lerp(VAPOUR, pale.0 + (pale.1 - pale.0) * u) * dark;
+            Puff { at, across: sway + spin * twist.sin(), toward: spin * 0.5 * twist.cos(), r, color: Color::new(c.x, c.y, c.z, alpha * fade) }
+        });
+        // The wrap: dots on a shell `surround` out from the floating piece (an ellipsoid round
+        // its half-size), circling it slowly and drifting up into the column, each fading in
+        // and out on its own clock, so the piece sits in a cloud.
+        let k = if self.shell == Vec3::ZERO { 0.0 } else { 1.0 };
+        let wrap = (knob("wrap") * k).max(0.0) as usize / every.max(1);
+        let (gap, swirl) = (knob("surround") * s, knob("swirl"));
+        let shell = self.shell + Vec3::splat(gap);
+        let centre = self.at - Vec3::Z * self.shell.z;
+        let side = self.along.cross(Vec3::Z).normalize_or_zero();
+        let cloud = (0..wrap).map(move |i| {
+            let h = |salt: u32| hash01(i as u32 * 0x2C1B + salt);
+            let u = (t / (life * 0.6) + h(1)).fract();
+            let a = h(2) * TAU + t * swirl * (0.7 + 0.6 * h(3));
+            let z = h(4) * 2.0 - 1.0;
+            let ring = (1.0 - z * z).sqrt();
+            let out = 1.0 + 0.3 * h(5);
+            let at = centre + (self.along * shell.x * a.cos() + side * shell.y * a.sin()) * ring * out + Vec3::Z * (shell.z * z * out + gap * u);
+            let fade = (u * PI).sin();
+            let dark = if h(6) < 0.4 { shade } else { 1.0 };
+            let c = accent.lerp(VAPOUR, pale.0 + (pale.1 - pale.0) * 0.3 * h(7)) * dark;
+            let r = size.0 * (0.8 + 0.5 * h(8));
+            Puff { at, across: 0.0, toward: 0.0, r, color: Color::new(c.x, c.y, c.z, alpha * fade) }
+        });
+        column.chain(cloud)
+    }
 }
 
 pub struct RuinModel {
@@ -275,7 +347,7 @@ pub fn for_map(kind: RuinKind, variant: u8, turn: f32) -> (super::Model, Vec<sup
     let mist = m
         .mist
         .into_iter()
-        .map(|mist| Mist { at: at(mist.at), spread: mist.spread * k, rise: mist.rise * k, size: (mist.size.0 * k, mist.size.1 * k), wisp: mist.wisp * k, sink: (at(mist.sink.0), mist.sink.1 * k), ..mist })
+        .map(|mist| Mist { at: at(mist.at), along: q * mist.along, lean: q * mist.lean, sink: (at(mist.sink.0), mist.sink.1), scale: mist.scale * k, shell: mist.shell * k, ..mist })
         .collect();
     (body, pieces, MapEffects { accent: m.accent, halos, mist, pieces: motion })
 }
@@ -719,20 +791,6 @@ fn strip(g: &mut Geo, mat: Mat, shade: f32, a: Vec3, b: Vec3, n: Vec3, half: f32
     g.face(mat, shade, n, &q, &[vec2(0., 0.), vec2(0., 1.), vec2(1., 1.), vec2(1., 0.)]);
 }
 
-/// A glowing strip from `a` to `b` on a surface facing `n`, `w` wide, in a dark groove.
-fn seam(g: &mut Geo, mat: Mat, a: Vec3, b: Vec3, n: Vec3, w: f32) {
-    let along = (b - a).normalize();
-    let side = n.cross(along).normalize();
-    g.one_part(|g| {
-        let groove = |g: &mut Geo, half: f32, lift: f32, mat: Mat, shade: f32| {
-            let q = [a - side * half + n * lift, b - side * half + n * lift, b + side * half + n * lift, a + side * half + n * lift];
-            g.face(mat, shade, n, &q, &[vec2(0., 0.), vec2(0., 1.), vec2(1., 1.), vec2(1., 0.)]);
-        };
-        groove(g, w * 1.25, 0.2, Mat::Void, 1.0);
-        groove(g, w * 0.55, 0.28, mat, 1.0);
-    });
-}
-
 // ------------------------------------------------------------------ the watchtower
 
 /// The watchtower's blocks, as (half at the foot, half at the top, foot, top); see the modelling
@@ -1160,23 +1218,16 @@ fn stone_ring() -> RuinModel {
         let mut piece = Geo::default();
         let mut prng = Rng::new(0xca9 + k as u64);
         capstone(&mut piece, &mut prng, stone, 1.02, (len, depth, thick), humps);
-        if k == 1 {
-            // A crimson seam zigzagging along its lower front edge.
-            let y = -depth * 0.5 - 0.35;
-            let pts = [(0.36, -0.24), (0.2, -0.17), (0.05, -0.25), (-0.12, -0.18), (-0.27, -0.26), (-0.38, -0.2)];
-            for w in pts.windows(2) {
-                let (p, q) = (vec3(len * w[0].0, y, thick * w[0].1), vec3(len * w[1].0, y, thick * w[1].1));
-                seam(&mut piece, Mat::RuneCrimson, p, q, -Vec3::Y, 0.45);
-            }
-        }
         tilt(&mut piece, Quat::from_rotation_z(along.to_angle()) * Quat::from_rotation_y(-tip));
         let pivot = mid.extend(z);
         shift(&mut piece, pivot);
         floating.push(Floating { geo: piece, pivot, bob: (0.6, 8.0 + k as f32 * 1.7), turn: if k == 0 { 0.02 } else { -0.025 }, phase: k as f32 * 0.45 });
-        // A dark crimson cloud round it, behind it from the eye: puffs evenly round its outline
-        // as the eye sees it, worked out afresh each frame (see `Rim`).
-        let r = [3.6, 3.2][k];
-        mist.push(Mist { at: pivot, spread: 0.0, rise: 0.0, size: (r * 0.95, r), count: 0, life: 1.0, alpha: 0.85, rim: Some(Rim { follow: k }), wisp: 0.0, sink: (Vec3::ZERO, 0.0) });
+        // Crimson vapour wrapping it and rising off it in a column that leans over to the
+        // painting's right in a curl, as the vapour concept paints it. The vapour is the stone
+        // ring's whole accent: the user had the painting's crimson seam removed (2026-12-02).
+        let at = pivot + Vec3::Z * thick * 0.55;
+        let lean = vec3(-1.0, 1.0, 0.0).normalize();
+        mist.push(Mist { at, follow: Some(k), along: along.extend(0.0), lean, sink: (Vec3::ZERO, 0.0), tune: "stone-ring.vapour", scale: [1.0, 0.86][k], pace: [1.0, 1.14][k], shell: vec3(len, depth, thick) * 0.5 });
     }
 
     RuinModel { geo: g, floating, accent: Vec3::ZERO, halos: Vec::new(), mist, height: 0.0 }
@@ -1454,8 +1505,20 @@ fn harbour_light() -> RuinModel {
         geo: g,
         floating: vec![Floating { geo: crystal, pivot: crystal_at, bob: (0.5, 4.6), turn: 0.35, phase: 0.0 }],
         accent: Vec3::ZERO,
-        halos: vec![Halo { at: crystal_at, r: 5.4, strength: 1.8 }],
-        mist: Vec::new(),
+        // A small glow at the crystal, and amber vapour rising from it up through the ring.
+        halos: vec![Halo { at: crystal_at, r: 4.0, strength: 1.5 }],
+        // Fume wrapping the crystal, rolling up out through the ring's break in a twisted plume.
+        mist: vec![Mist {
+            at: crystal_at + Vec3::Z * 0.5,
+            follow: Some(0),
+            along: turn * Vec3::X,
+            lean: vec3(-1.0, 1.0, 0.0).normalize(),
+            sink: (Vec3::ZERO, 0.0),
+            tune: "harbour-light.vapour",
+            scale: 1.0,
+            pace: 1.0,
+            shell: Vec3::ZERO,
+        }],
         height: 0.0,
     }
 }
@@ -2080,7 +2143,7 @@ fn shrine() -> RuinModel {
         accent: Vec3::ZERO,
         halos,
         mist: vec![
-            Mist { at: seam_top, spread: 0.0, rise: 38.0, size: (0.8, 1.05), count: 140, life: 10.0, alpha: 0.62, rim: None, wisp: 2.3, sink },
+            Mist { at: seam_top, follow: None, along: turn * Vec3::X, lean: turn * Vec3::X, sink, tune: "shrine.vapour", scale: 1.0, pace: 1.0, shell: Vec3::ZERO },
         ],
         height: 0.0,
     }
@@ -2113,6 +2176,20 @@ fn ivy(g: &mut Geo, rng: &mut Rng, at: Vec3, r: f32, flat: f32) {
 mod tests {
     use super::*;
 
+    /// Every vapour's knobs are in `assets/tune.txt` (a missing one panics in `tune::get`), and
+    /// the vapour shows: it has dots, all of them seen.
+    #[test]
+    fn every_vapour_has_its_knobs() {
+        for kind in RuinKind::ALL {
+            let m = model(kind, 0);
+            for mist in &m.mist {
+                let puffs: Vec<_> = mist.puffs(3.0, 1, m.accent).collect();
+                assert!(!puffs.is_empty(), "{kind:?}");
+                assert!(puffs.iter().all(|p| p.r > 0.0 && p.color.a >= 0.0 && p.at.is_finite()), "{kind:?}");
+            }
+        }
+    }
+
     /// A repeat of a kind is the same stone with only its glowing faces and light recoloured,
     /// and no two accents of a kind (or first accents of two kinds) are alike.
     #[test]
@@ -2131,7 +2208,8 @@ mod tests {
                     assert_eq!(p.color, q.color, "{kind:?}");
                 }
             }
-            assert!(glowing > 0, "{kind:?} has glowing faces");
+            // The stone ring's accent is its vapour alone.
+            assert!(glowing > 0 || kind == RuinKind::StoneRing, "{kind:?} has glowing faces");
             assert_eq!(model(kind, 2).accent, a.accent, "the accents take turns");
         }
         let firsts: Vec<_> = RuinKind::ALL.iter().map(|&k| accent(k, 0).light).collect();

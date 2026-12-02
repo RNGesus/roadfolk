@@ -4,6 +4,7 @@ Concept images in this repo are generated, then modelled in `crates/game/src/liv
 [painting-to-model.md](painting-to-model.md)). A single angled painting fixes identity, colour and mood, but not
 proportions, depth, layout or scale. The first ruin models drifted badly because of that (see [ruins.md](ruins.md)).
 This page sets what every generated image set must contain so that a modeller can build from it.
+After the first set, later targets are paintovers of the game itself; see [art-review.md](art-review.md).
 
 ## Before generating
 

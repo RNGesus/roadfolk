@@ -27,6 +27,7 @@ Art review:
   --nature               Show nature in the lineup instead of buildings
   --kinds KIND,...       Filter the lineup by building kind (e.g. Bakery,Well)
   --debug-parts          Draw model parts in flat colours
+  --tune [FILE]          Re-read the art knobs from FILE (default: assets/tune.txt) as it changes
 
 Native:
   --headless             Print a simulation report without opening a window
@@ -74,6 +75,7 @@ pub struct Args {
     pub kinds: Vec<BuildingKind>,
     pub hq_castle: bool,
     pub debug_parts: bool,
+    pub tune: Option<String>,
 }
 
 impl Args {
@@ -107,6 +109,7 @@ impl Args {
             kinds: Vec::new(),
             hq_castle: true,
             debug_parts: false,
+            tune: None,
         };
         let mut errors = Vec::new();
         let mut it = input.into_iter().peekable();
@@ -207,6 +210,8 @@ impl Args {
             "--nature" => self.nature = true,
             "--ruins" => self.ruins = true,
             "--debug-parts" => self.debug_parts = true,
+            // In the browser the page does the watching (`?tune`), so the value is only native's.
+            "--tune" => self.tune = Some(it.next_if(|v| !v.starts_with("--") && v != "-h").unwrap_or_else(|| "assets/tune.txt".into())),
             "--stock" => self.stock = true,
             #[cfg(not(target_arch = "wasm32"))]
             "--size" => {

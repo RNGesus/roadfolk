@@ -23,7 +23,7 @@ These are concept paintings, not screenshots of the game. Drafts and rejected va
   on the rear corner, so the tower glows on two opposite corners: front and rear.
 - **Harbour light:** the back is close to a mirror of the front. Keep the front's water side and quay, and use the back
   only for the sandy land side and its rocks and bushes.
-- **Shrine:** the back shows the rear wall ring and the roots on the other side; use it for those. The mist rises from
+- **Shrine:** the back shows the rear wall ring and the roots on the other side; use it for those. The vapour rises from
   the door's seam, as in the front.
 - **Stone ring:** the back gets the count and the floating wrong. Keep seven uprights and two fallen stones, and make
   the capstones clearly float above the uprights, as in the front. Use the back only for the far side's spacing and
@@ -33,7 +33,8 @@ These are concept paintings, not screenshots of the game. Drafts and rejected va
 
 - **Built by someone else:** monolithic, seamless, slightly too tall or too precise next to the settlers' houses.
 - **One impossible touch per ruin,** kept restrained (a floating fragment, floating capstones, a sealed perfect circle).
-- **One cool accent colour per ruin,** as a glow, mist or haze. It's small against the warm scene, and it is what you
+- **One cool accent colour per ruin,** as a glowing seam or crystal, and as vapour swirling up from it into the sky.
+  It's small against the warm scene, and it is what you
   spot from far away. A map's second ruin of a kind takes that kind's second accent, so no two landmarks look alike:
 
   | Kind | First | Second |
@@ -43,7 +44,17 @@ These are concept paintings, not screenshots of the game. Drafts and rejected va
   | Shrine | violet | rose |
   | Stone ring | crimson | emerald |
 
-  Only the glowing faces, halos, mist and light change; the stone stays the same. A third repeat goes back to the first accent.
+  Only the glowing faces, halos, vapour and light change; the stone stays the same. A third repeat goes back to the first accent.
+- **Vapour, not a flat halo.** The glow is vapour or fume: it gathers round its source, then swirls up into the sky
+  in a twisting column, paler and thinner as it climbs, until it fades out. No dark rims or plates round the stone.
+  The vapour concepts repaint the approved fronts with it (the tower has no vapour; its seams are its accent):
+
+  | Stone ring | Harbour light | Shrine |
+  |---|---|---|
+  | ![Stone ring vapour](concepts/ruins/meadow-stone-ring-vapour.png) | ![Harbour light vapour](concepts/ruins/lakeshore-harbour-light-vapour.png) | ![Shrine vapour](concepts/ruins/woodland-shrine-vapour.png) |
+
+  [The vapour's motion on one capstone](concepts/ruins/ruins-vapour-sheet.png) and
+  [the stone ring's vapour on the overhead map](concepts/ruins/meadow-stone-ring-vapour-map.png).
 - **Otherwise the house style:** chunky bevelled masses, heavy and immovable, leaf-cube vegetation; see
   [live3d-style.md](live3d-style.md) and [painting-to-model.md](painting-to-model.md).
 - **On the overhead map, the same models baked to sprites,** at the scale that fits their footprint.
@@ -153,7 +164,8 @@ The model's basalt is tuned until its lit face renders at about the painted valu
 - **Mass:** two tapered pillars with copper-red bands, joined under a broken stone ring.
 - **Setting:** a stone quay half in the water, paired wooden jetty posts, a sandy bank behind.
 - **Impossible touch:** a faceted crystal floats inside the ring.
-- **Accent:** a dark **orange** crystal inside a lighter **amber** halo.
+- **Accent:** a dark **orange** crystal with a small **amber** glow, and amber fume rising from it out through the
+  ring's break into the sky.
 - **Placement:** it stands on the shoreline, half in the water.
 
 **References:**
@@ -250,9 +262,12 @@ leaves 64, 76, 14 to 186, 182, 46; sand clay at 0.92.
 - The crystal is a dark orange faceted gem, 5 across (0.4 of the hole), in the emissive `Rune` grain, its facets
   never darker than half its colour (so it doesn't go black against the glow from behind) and brighter where the sun
   would catch them. It bobs and turns slowly in the ring's middle.
-- An amber halo glowing from it: four soft dots stacked smaller and stronger inwards, facing the eye, the
-  largest reaching 6 from its middle, so the glow is deep orange at the crystal and fades out just inside the ring's
-  inner rim, with no edge. It breathes slowly and shows over the trees from a distance.
+- A small amber glow round it: three soft dots stacked smaller and stronger inwards, facing the eye, the largest
+  reaching 4 from its middle, so it is deep orange at the crystal and fades out with no edge. It breathes slowly and
+  shows over the trees from a distance.
+- Amber fume (`Mist`) wraps the crystal and rises 30 in two strands twisting round each other, slanting to the
+  painting's right from the start so it leaves through the ring's break, paler towards the top. It bobs and turns
+  with the crystal.
 
 ## Woodland: the shrine
 
@@ -264,7 +279,7 @@ leaves 64, 76, 14 to 186, 182, 46; sand clay at 0.92.
 - **Mass:** a split pointed arch over a sealed round stone door, with a low broken wall ring behind it.
 - **Vegetation:** roots and ivy climb the stone; translate them into leaf-cube clumps and simple root shapes.
 - **Impossible touch:** the roots grow around the door but never on it.
-- **Accent:** **violet** mist rising from the door's seam up through the arch, plus thin violet marks on the door rim.
+- **Accent:** **violet** vapour rising from the door's seam up through the arch, plus thin violet marks on the door rim.
 
 **References:**
 - Ivy gathers at the foot and climbs one edge in clumps, leaving the tall opening and pale gable legible.
@@ -364,9 +379,9 @@ The model's base colours: the shrine stone ("brownstone") 150, 112, 82; the wall
 - A leafy clump on the right front block, small clumps and tufts at the feet.
 
 **Effects:**
-- Violet mist rises from the top of the door's seam as a wisp: two strands of soft dots twisting round each
+- Violet vapour rises from the top of the door's seam as a wisp: two strands of soft dots twisting round each
   other, swaying wider as they climb, up through the lancet (stepping back into it, so the stone above hides
-  them) and on to a thin curl above the apex.
+  them) and on to a thin curl above the apex, paler as it goes.
 - A soft violet glow hugs the top of the door's rim, with a fainter wash down its left side; the groove's top
   third is faintly violet (128, 100, 255 at half strength), lit from within.
 - The four violet ticks on the rim, in the emissive `Rune` grain.
@@ -381,7 +396,7 @@ The model's base colours: the shrine stone ("brownstone") 150, 112, 82; the wall
 - **Mass:** seven craggy standing stones in a ring with yellow lichen marks, two fallen stones, and a flat plinth in
   the centre. You can walk inside the ring.
 - **Impossible touch:** two capstones float above the uprights.
-- **Accent:** soft **crimson** clouds hug the floating capstones.
+- **Accent:** **crimson** vapour gathers on the floating capstones and swirls up off them into the sky.
 
 **References:**
 - Space the stones irregularly round a grassy centre and vary their heights without losing the circle.
@@ -442,7 +457,7 @@ on a ring 33–40 units out that is a little deeper than wide along the view.
 | Fallen F8, front right | 63°, r 37 | the stump of an upright, 13 wide, 8.4 thick, 8 high | snapped off at 35° |
 | Plinth | the middle, a little back (−2.9, −2.6) | an uneven nine-sided slab 28 across the view and 13 deep, its edge 1–1.8 high, grass over its middle | |
 | Big capstone | over S1 and S2, along the pair, level | 36 long, 14 deep, 11 thick; the left hump 5 over the saddle, the right 2; bottom 5 above S1 | |
-| Small capstone | over S3 and S4, along the pair, its near end tipped up 4° | 30 long, 10 deep, 7.5 thick; humps 2.8 and 2.2 over the saddle; a crimson seam zigzags along its lower front edge; bottom 5 above S4 | |
+| Small capstone | over S3 and S4, along the pair, its near end tipped up 4° | 30 long, 10 deep, 7.5 thick; humps 2.8 and 2.2 over the saddle; bottom 5 above S4 | |
 | Path | from the front edge (45°) between F7 and F8 to the plinth | five broken patches of trodden earth, 4.4–5.8 across | |
 | Hedge and bushes | twelve separate yellow-olive clumps of big leaf cubes (r 4.4–6) round the back half, grass between them; 8–10 tall round the back, 5–6 at the sides; three more about 6 tall in the gaps between the back stones, five in the side gaps | | |
 
@@ -478,17 +493,22 @@ bottom.
 | Haze | 89, 42, 39 |
 
 The model's base colours: megalith 164, 144, 116; meadow leaves 60, 66, 12 to 172, 160, 32; path (sack) 222,
-186, 134 at 0.84; plinth megalith at 0.72; seam 150, 26, 38.
+186, 134 at 0.84; plinth megalith at 0.72.
 
 **Effects:**
-- The haze is a dark crimson-maroon rim round each capstone. Soft dots (r 3.6 and 3.2, opaque in the middle
-  and fading over their outer third) sit evenly round the stone's outline as the eye sees it, worked out each
-  frame: the stone's corners cast from the eye onto a plane just behind it, and their convex hull. Each dot is
-  set in a little, so the stone stands dark-edged against an even, centred rim from any side. Each sits a hair further back than the
-  last, or the level dots would cut square notches out of each other in the depth test. They turn and bob
-  with it and breathe a little. They're drawn back to front by depth, facing the eye, and aren't fogged, so
-  they carry from far away.
-- The small capstone has an emissive crimson seam zigzagging along its lower front edge.
+- Crimson vapour (`Mist`) wraps each capstone and rises off it, as the vapour concept paints it. The look is
+  the user's, tuned live on `/tune.html` (the `stone-ring.vapour.*` knobs in `assets/tune.txt`; see
+  docs/art-review.md):
+  - A cloud of 240 faint soft dots (r about 3.2, alpha 0.16) sits on a shell 2 out from the stone all round it.
+    It circles the stone slowly, each dot fading in and out on its own clock and drifting up into the column.
+  - Dots gather along the capstone's top, linger briefly, then draw in to a column of two strands twisting round
+    each other. The column climbs 28 (24 over the small capstone), swaying as a wave runs up it, and curls over
+    to the painting's right near the top.
+  - It turns from rose-crimson at the stone to a pale grey-rose and fades out. It turns and bobs with its
+    capstone. The dots face the eye, are drawn back to front by depth, and aren't fogged, so they carry from far
+    away.
+- There is no seam: the user had the small capstone's crimson seam removed (2026-12-02), so the vapour is the
+  ring's whole accent.
 - The capstones bob ±0.6 units over 8–10 s and turn slowly.
 
 ## As built
@@ -525,8 +545,9 @@ tufts). Ink is drawn round the stone only.
 **In the walk** (`walk::ruins`):
 - The body is uploaded to the GPU once per kind and accent.
 - Each floating piece (tower slab and chip, harbour crystal, the two capstones) is its own buffer. Only its transform moves it: a slow bob and turn, with no re-upload.
-- Halos and mist are the smoke-puff billboards, tinted with the ruin's accent and worked out from the clock each frame.
-- The tower's seam, the shrine's door ticks and the capstone seam use a new emissive grain (`Rune`). The lit shader draws it unlit.
+- Halos and vapour are soft billboard dots, tinted with the ruin's accent and worked out from the clock each frame.
+  The vapour's dots come from `Mist::puffs`, which the map uses too, so it moves the same in both.
+- The tower's seam and the shrine's door ticks use a new emissive grain (`Rune`). The lit shader draws it unlit.
 - Every ruin has walk collision: circles round its masses.
 - The stone ring is open in the middle, so you can walk inside it.
 - The shrine's opening under the door is open too: you walk through between the legs into the yard. A test walks
@@ -537,7 +558,8 @@ tufts). Ink is drawn round the stone only.
   node in the walk) so it covers its footprint as in the walk.
 - The stone is cut off just under the ground, since the map's ground is flat.
 - Each floating piece is its own sprite, and the map bobs it as the walk does.
-- Halos, rim haze and the shrine's wisp are drawn round them in the accent colour.
+- Halos and vapour are drawn round them in the accent colour: the vapour from the same `Mist::puffs` as the walk,
+  every second dot, rising with the piece it follows.
 - The harbour light is baked turned to face its water, in sixteenths of a turn, as in the walk.
 - A sprite is baked for each kind, accent and turn the map has, right after the buildings' models. Until then a
   simple drawn stand-in shows.
@@ -554,6 +576,7 @@ tufts). Ink is drawn round the stone only.
   - The model turns its quay side (model +x) to the nearest water, so in play it faces the lake, not the overhead camera.
   - The ring has seven large voussoirs and a broken stub.
   - Seen side-on along the shore, the ring hides the crystal. It shows from the land side and the water side.
+  - The painting's wide amber halo is a small glow plus fume rising through the break, as the vapour concept paints it.
 - **Shrine:**
   - The arch is two thick slabs: a pointed left gable and a stepped, broken right side.
   - The sealed door is a stone disc in a dark rim with four violet ticks.
@@ -561,14 +584,17 @@ tufts). Ink is drawn round the stone only.
     in the painting, right on the lintel.
   - The back of the slab repeats the door (rim and ticks) instead of showing plain stone.
   - The flanking rocks are blockier than the painting's crags.
-  - The violet mist is a two-strand wisp of soft dots, a little brighter and taller than the painted swirl.
+  - The violet vapour is a two-strand wisp of soft dots, a little brighter and taller than the painted swirl.
   - The wall ring is centred on the gate, as the plan sheet draws it, not off to the painting's right as the
     front painting shows it: the slab is the yard's gate on the ring. So from the painting's view the ring
     hides mostly behind the slab (IoU 0.867 against the painting, 0.903 before).
 - **Stone ring:**
   - Seven uprights (the painting shows six from its angle) and two fallen stones.
   - The capstones float over the pairs 1–2 and 3–4.
-  - The crimson haze is a rim of puffs round each capstone's outline plus a thin crimson seam on one of them. It is quieter than the painted halo.
+  - The painting's dark crimson halo is vapour wrapping the capstones and rising off them, as the vapour concept
+    paints it. The painting's thin crimson seam on the small capstone is left out at the user's request. The cloud
+    is made of soft dots, so up close it reads a little beaded, and the column's top curls the same way on both
+    capstones.
   - The lichen is flat yellow four-leaf crosses.
 
 ### Screenshots
@@ -586,7 +612,8 @@ tufts). Ink is drawn round the stone only.
 **First person, seed 7:**
 - Up close: ![Ruins up close](concepts/ruins-walk-near.png)
 - From a few regions away, above the trees: ![Ruins from a distance](concepts/ruins-walk-far.png)
-- The stone ring from behind, its capstones' haze an even rim from this side too: ![The stone ring from behind](concepts/ruins-walk-ring-back.png)
+- The stone ring from behind, its vapour rising from this side too: ![The stone ring from behind](concepts/ruins-walk-ring-back.png)
+- The stone ring's vapour: [MP4](concepts/ruins-ring-vapour.mp4); the harbour light's fume: [MP4](concepts/ruins-harbour-vapour.mp4)
 - The tower's floating crown: [MP4](concepts/ruins-tower-floating.mp4)
 
 **Second accent:** the Beacon of Harrola (amber) and the Beacon of Arlimor (ice blue), seed 7.

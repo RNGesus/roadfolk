@@ -17,6 +17,7 @@ mod roads;
 mod saves;
 mod shaders;
 mod store;
+mod tune;
 mod figures;
 mod web;
 mod walk;
@@ -286,6 +287,9 @@ fn detect_scale(cli: Option<f32>, saved: Option<f32>) -> f32 {
 }
 
 async fn play(args: Args) {
+    if let Some(path) = &args.tune {
+        tune::watch(path);
+    }
     // Screenshots are reproducible: they ignore the player's options and never save.
     let screenshot = args.screenshot.is_some() || args.walk_test || args.walk_lineup.is_some();
     if screenshot {
@@ -370,6 +374,7 @@ async fn play(args: Args) {
             clock::set_capture_frame(frame);
         }
         let frame_start = frame_budget.map(|_| Instant::now());
+        tune::poll();
         if (args.lineup || args.walk_test) && is_quit_requested() {
             break;
         }
@@ -1657,7 +1662,7 @@ fn draw_deer(p: Vec2, z: f32, dir: f32, moving: bool, id: u32, t: f32) {
 /// in its accent. The map's effects are flat: the wisp shows over the stone where the walk
 /// hides it in the lancet.
 fn draw_landmark(art: &art::RuinArt, p: Vec2, z: f32, t: f32) {
-    use std::f32::consts::{FRAC_1_SQRT_2, PI, TAU};
+    use std::f32::consts::{FRAC_1_SQRT_2, TAU};
     let Some(body) = &art.body else { return };
     let fx = &art.effects;
     let k = live3d::UNIT * z;
@@ -1670,18 +1675,6 @@ fn draw_landmark(art: &art::RuinArt, p: Vec2, z: f32, t: f32) {
         let (_, (height, period), phase) = fx.pieces[i];
         let lift = vec2(0.0, -height * (TAU * (t / period + phase)).sin() * 0.866 * k);
         let at = piece.sprite.place(p + lift, z);
-        // A dark rim round it, as the walk's haze rings it: soft ellipses a little wider than
-        // the piece, breathing.
-        for mist in fx.mist.iter().filter(|m| m.rim.is_some_and(|r| r.follow == i)) {
-            let c = at.pos + at.size * 0.5;
-            let dark = fx.accent.lerp(fx.accent * fx.accent * 0.35, 0.9);
-            let breath = 1.0 + 0.03 * (t * 0.7 + i as f32 * 2.3).sin();
-            let pad = mist.size.1 * 0.5 * k;
-            for (grow, a) in [(1.0, 0.22), (0.7, 0.35), (0.4, 0.5)] {
-                let half = (at.size * 0.5 - vec2(1.0, 1.0) * 1.5 * live3d::ruins::MAP_SCALE * k + vec2(pad, pad) * grow) * breath;
-                draw_ellipse(c.x, c.y, half.x, half.y, 0.0, rgba(dark, a * mist.alpha));
-            }
-        }
         piece.sprite.draw(at, WHITE);
     }
     for (i, h) in fx.halos.iter().enumerate() {
@@ -1692,22 +1685,16 @@ fn draw_landmark(art: &art::RuinArt, p: Vec2, z: f32, t: f32) {
             draw_circle(c.x, c.y, h.r * size * (0.94 + 0.06 * a) * k, rgba(col, (alpha * a * h.strength).min(0.9)));
         }
     }
-    for mist in fx.mist.iter().filter(|m| m.wisp > 0.0) {
-        // The walk's two twisting strands, flat on the screen, a dot for every two of its.
-        let n = mist.count / 2;
-        for i in 0..n {
-            let strand = (i % 2) as f32;
-            let u = (t / mist.life + i as f32 / n as f32).fract();
-            let up = mist.rise * u;
-            let reach = (0.6 + 0.4 * u) * (1.0 - 0.45 * u.powi(4));
-            let sway = mist.wisp * reach * (u * TAU * 2.2 - t * 1.1).sin();
-            let twist = u * TAU * 3.0 - t * 1.6 + strand * PI;
-            let back = ((up - mist.sink.1) / 2.0).clamp(0.0, 1.0);
-            let c = screen(mist.at + Vec3::Z * up + mist.sink.0 * back) + vec2((sway + 0.55 * reach * twist.sin()) * k, 0.0);
-            let fade = (u * 8.0).min(1.0) * (1.0 - u).powf(0.6);
-            let width = 1.1 + 0.5 * (u * TAU * 2.3 + strand * 1.3 - t * 0.4).sin();
-            let size = (mist.size.0 + (mist.size.1 - mist.size.0) * u) * width * (1.0 - 0.3 * u.powi(4));
-            draw_circle(c.x, c.y, size * k, rgba(fx.accent * 0.95, mist.alpha * fade * 0.8));
+    for mist in &fx.mist {
+        // The walk's vapour, flat on the screen, a dot for every two of its, bobbing with the
+        // piece it rises from.
+        let lift = mist.follow.map_or(0.0, |i| {
+            let (_, (height, period), phase) = fx.pieces[i];
+            -height * (TAU * (t / period + phase)).sin() * 0.866 * k
+        });
+        for puff in mist.puffs(t, 2, fx.accent) {
+            let c = screen(puff.at) + vec2(puff.across * k, lift);
+            draw_circle(c.x, c.y, puff.r * k, Color { a: puff.color.a * 0.8, ..puff.color });
         }
     }
 }

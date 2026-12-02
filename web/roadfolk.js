@@ -6,6 +6,8 @@
 // - Clipboard: copies text for the game and queues pasted text (Ctrl+V into a text field).
 // - Live reload: `tools/web-dev.py` rewrites build.json after every build. The page polls it, reloads
 //   when a newer build succeeded, and shows "rebuilding" and compiler errors in a corner panel.
+// - Art knobs: with `?tune` (or `?tune=URL`), polls the server's tune.txt twice a second and hands each
+//   change to the game (`crate::tune`). The dev server's /tune.html page edits that file.
 "use strict";
 
 const STORE_PREFIX = "roadfolk/";
@@ -41,6 +43,25 @@ function copyFallback(text) {
 }
 
 const pastes = [];
+
+// The newest knob text the game hasn't taken yet (see `?tune` above).
+let tuneText = null;
+const tuneUrl = new URLSearchParams(location.search).get("tune");
+if (tuneUrl !== null) {
+  let last = null;
+  const pollTune = async () => {
+    try {
+      const response = await fetch(tuneUrl || "tune.txt", { cache: "no-store" });
+      const text = response.ok ? await response.text() : null;
+      if (text !== null && text !== last) {
+        last = text;
+        tuneText = new TextEncoder().encode(text);
+      }
+    } catch { /* no server: keep the built-in knobs */ }
+    setTimeout(pollTune, 500);
+  };
+  pollTune();
+}
 window.addEventListener("paste", (event) => {
   const text = (event.clipboardData || window.clipboardData)?.getData("text");
   if (text) pastes.push(new TextEncoder().encode(text));
@@ -48,7 +69,7 @@ window.addEventListener("paste", (event) => {
 
 miniquad_add_plugin({
   name: "roadfolk",
-  version: 2,
+  version: 3,
   register_plugin(importObject) {
     const env = importObject.env;
     const query = new TextEncoder().encode(location.search.replace(/^\?/, ""));
@@ -88,6 +109,12 @@ miniquad_add_plugin({
         copyFallback(text);
       }
     };
+    env.roadfolk_tune_len = () => (tuneText ? tuneText.length : -1);
+    env.roadfolk_tune_take = (ptr) => {
+      if (tuneText) bytesAt(ptr, tuneText.length).set(tuneText);
+      tuneText = null;
+    };
+
     env.roadfolk_paste_len = () => (pastes.length ? pastes[0].length : 0);
     env.roadfolk_paste_take = (ptr) => {
       const text = pastes.shift();
