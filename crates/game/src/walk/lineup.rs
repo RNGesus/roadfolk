@@ -39,7 +39,7 @@ pub fn lineup(game: &Game, kinds: &[BuildingKind], dir: &str) {
         draw_line(0., h, screen_width(), h, 2., WHITE);
         draw_text(format!("{kind:?}"), 12., screen_height() - 14., 30., BLACK);
         let path = format!("{dir}/{}.png", format!("{kind:?}").to_lowercase());
-        get_screen_data().export_png(&path);
+        crate::save_screen(&path);
         println!("{path}");
     }
 }
@@ -95,7 +95,7 @@ pub fn nature_lineup(game: &Game, dir: &str) {
 }
 
 fn capture_grove(path: &str) {
-    get_screen_data().export_png(path);
+    crate::save_screen(path);
     // Macroquad's readback binds the screen copy directly. Reset miniquad's cached texture
     // bindings before the next panel, or untextured models can pick up the screen copy's tint.
     unsafe { get_internal_gl() }.quad_context.commit_frame();

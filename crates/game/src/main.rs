@@ -159,10 +159,21 @@ fn window_conf(size: (i32, i32)) -> Conf {
         window_title: "Roadfolk - road economy POC".to_owned(),
         window_width: size.0,
         window_height: size.1,
-        sample_count: 4,
+        // GLES can't read pixels back from a multisampled window (the GPU off-screen run's
+        // screenshots); the scene has its own multisampled target either way.
+        sample_count: if std::env::var_os(GPU_OFFSCREEN).is_some() { 1 } else { 4 },
         // The scene renders into a multisampled target, which the browser only offers on WebGL 2.
         platform: macroquad::miniquad::conf::Platform {
             webgl_version: macroquad::miniquad::conf::WebGLVersion::WebGL2,
+            // GLES copies the window into a screenshot's RGBA texture only if it has alpha too.
+            framebuffer_alpha: std::env::var_os(GPU_OFFSCREEN).is_some(),
+            // The off-screen re-run on a GPU (see `rerun_offscreen`) draws through a headless
+            // Wayland compositor; everything else keeps to X11.
+            linux_backend: if std::env::var_os(GPU_OFFSCREEN).is_some() {
+                macroquad::miniquad::conf::LinuxBackend::WaylandOnly
+            } else {
+                macroquad::miniquad::conf::LinuxBackend::X11Only
+            },
             ..Default::default()
         },
         ..Default::default()
@@ -181,15 +192,37 @@ fn run_headless(args: &Args) {
     }
 }
 
-/// Screenshots render on a virtual X display (Xvfb) so no window appears and nothing grabs the
-/// mouse. Re-runs this binary under `xvfb-run`; returns its exit code, or `None` when we already
-/// are the inner run or Xvfb is not installed (then the screenshot uses a normal window).
+/// Writes what's on screen to the PNG `path`, opaque: the GPU off-screen run's window has an
+/// alpha channel (see `window_conf`), which blending leaves below 1 under the HUD and sky.
+pub fn save_screen(path: &str) {
+    let mut image = get_screen_data();
+    for alpha in image.bytes.iter_mut().skip(3).step_by(4) {
+        *alpha = 255;
+    }
+    image.export_png(path);
+}
+
+/// Set for the off-screen re-run that draws through a headless Wayland compositor on the GPU.
+const GPU_OFFSCREEN: &str = "ROADFOLK_GPU_OFFSCREEN";
+/// Set for any off-screen re-run, so it doesn't re-run again.
+const INNER: &str = "ROADFOLK_OFFSCREEN";
+
+/// Screenshots render off screen so no window appears and nothing grabs the mouse. Re-runs this
+/// binary on a GPU through a headless Wayland compositor (`weston`) where there is one, else on a
+/// virtual X display (`xvfb-run`, software GL); returns its exit code, or `None` when we already
+/// are the inner run or neither is installed (then the screenshot uses a normal window).
+/// `ROADFOLK_NO_GPU=1` skips the GPU.
 fn rerun_offscreen(size: (i32, i32)) -> Option<i32> {
-    const INNER: &str = "ROADFOLK_OFFSCREEN";
     if std::env::var_os(INNER).is_some() {
         return None;
     }
     let exe = std::env::current_exe().ok()?;
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("ROADFOLK_NO_GPU").is_none() {
+        if let Some(code) = rerun_on_gpu(&exe, size) {
+            return Some(code);
+        }
+    }
     let status = std::process::Command::new("xvfb-run")
         .arg("-a")
         .arg("-s")
@@ -268,6 +301,63 @@ fn main() {
         let _ = live3d::NATURE_LINEUP.set(args.nature);
     }
     macroquad::Window::from_config(window_conf(args.size), play(args));
+}
+
+/// Re-runs this binary inside a headless `weston` drawing with GL on the first GPU render node,
+/// returning its exit code, or `None` when there is no render node or weston won't start.
+#[cfg(target_os = "linux")]
+fn rerun_on_gpu(exe: &std::path::Path, size: (i32, i32)) -> Option<i32> {
+    use std::os::unix::fs::DirBuilderExt;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+    let gpu = std::fs::read_dir("/dev/dri").ok()?.flatten().any(|e| e.file_name().to_string_lossy().starts_with("renderD"));
+    if !gpu {
+        return None;
+    }
+    // Weston's socket path must stay under 108 bytes, so the runtime directory is short.
+    let dir = std::path::PathBuf::from(format!("/tmp/roadfolk-wl-{}", std::process::id()));
+    std::fs::DirBuilder::new().mode(0o700).create(&dir).ok()?;
+    let log = std::fs::File::create(dir.join("weston.log")).ok();
+    let weston = Command::new("weston")
+        .args(["--backend=headless", "--renderer=gl", "--socket=wl", "--idle-time=0"])
+        .arg(format!("--width={}", size.0))
+        .arg(format!("--height={}", size.1))
+        .env("XDG_RUNTIME_DIR", &dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(log.map_or(Stdio::null(), Stdio::from))
+        .spawn();
+    let code = weston.ok().and_then(|mut weston| {
+        let start = Instant::now();
+        let ready = loop {
+            if dir.join("wl").exists() {
+                break true;
+            }
+            if start.elapsed() > Duration::from_secs(5) || weston.try_wait().ok().flatten().is_some() {
+                break false;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let code = ready
+            .then(|| {
+                Command::new(exe)
+                    .args(std::env::args_os().skip(1))
+                    .env(INNER, "1")
+                    .env(GPU_OFFSCREEN, "1")
+                    .env("XDG_RUNTIME_DIR", &dir)
+                    .env("WAYLAND_DISPLAY", "wl")
+                    .env_remove("DISPLAY")
+                    .status()
+                    .ok()
+            })
+            .flatten()
+            .map(|s| s.code().unwrap_or(1));
+        let _ = weston.kill();
+        let _ = weston.wait();
+        code
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+    code
 }
 
 /// Initial display scale: `--ui-scale`, then `ROADFOLK_UI_SCALE`, then the scale chosen in the
@@ -398,7 +488,7 @@ async fn play(args: Args) {
         }
         if let Some(path) = &args.screenshot {
             if frame == screenshot_frame {
-                get_screen_data().export_png(path);
+                save_screen(path);
                 return;
             }
         }
