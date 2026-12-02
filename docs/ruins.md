@@ -20,7 +20,8 @@ These are concept paintings, not screenshots of the game. Drafts and rejected va
 
 **Where front and back disagree, the front wins.** The back views were generated separately and drift in places:
 - **Watchtower:** the back adds slit windows on the rear faces, which is fine. It also shows a second cyan seam
-  on the rear corner, so the tower glows on two opposite corners: front and rear.
+  by the rear corner, so the tower glows by two opposite corners: front and rear. The back paints that seam on the
+  corner itself; the user had it set in from the corner like the front one (2026-12-02).
 - **Harbour light:** the back is close to a mirror of the front. Keep the front's water side and quay, and use the back
   only for the sandy land side and its rocks and bushes.
 - **Shrine:** the back shows the rear wall ring and the roots on the other side; use it for those. The vapour rises from
@@ -68,7 +69,8 @@ These are concept paintings, not screenshots of the game. Drafts and rejected va
 **What to model:**
 - **Mass:** a tall tapered square tower on a craggy outcrop, with a low door and two slit windows at the top.
 - **Impossible touch:** the broken crown hovers in two pieces above the top.
-- **Accent:** bright **cyan** glowing seams running up the front corner and the opposite rear corner.
+- **Accent:** bright **cyan** glowing seams running up beside the front corner and the opposite rear corner, set a
+  little into the face, not on the edge.
 
 **References:**
 - Keep one tall, continuous wall mass under a broken crown, with lookout slits that stay legible in shadow.
@@ -100,7 +102,8 @@ At this height it stands far above the woods round it, as the distance painting 
    . . . . . . . . . . . . . . . . . . . . . . . . . . .
    .  R5 (h 19)     R6 (h 14)         bush    R7 (h 7)  .   camera
    .     R4 (h 16)       chip                R8 (h 6)   .     ↗
-   .          +------------------------* front corner (+x +y): seam z 40-67
+   .          +------------------------* front corner (+x +y); the seam runs
+   .          |                        |   beside it in the +x face, z 40-67
    .  R3      | right corner broken    |                .
    . (h 12)   | down; slab floats      |                .
    .          | over this half         |== door ==> path to the +x edge
@@ -123,12 +126,12 @@ At this height it stands far above the woods round it, as the distance painting 
 | Base course | 20.8 square, hardly tapering; steps out 0.75 past the shaft | 0–26, reaching below ground |
 | Shaft | 19.3 square, tapering to 18.8; centred 0.45 towards screen-left (+x −y) like the painting's | 26–53 |
 | Window block | 19.7 square, overhanging the shaft by 0.45 a side over a bevelled foot (53–54.2); chamfered corners, as are the shaft's | 54.2–60 |
-| Slit window, one per face | 8.6 long, 2.7 high, black all through, in a frame of the wall's stone 0.75 thick raised 0.35 off the face, pale along its top edge, built as one part with the window block | 56.6–59.3 |
+| Slit window, one per face | on the two faces with a seam (±x), in the middle of what the seam leaves (2.65 off the face's middle, away from the seam); on the ±y faces, in the middle; 8.6 long, 2.7 high, black all through, cut into the block: bevelled stone reveals 0.8 wide (the sill 1.3) slope in to the opening, the sill lit pale and the head in shade, and inside it narrow inner reveals fall into shadow (sill dim, jambs darker, head darkest), built as one part with the window block | 56.6–59.3 |
 | Crown remnant | four courses, about 4 deep, along the −y edge and the back half of the +x edge | up to z 72.4 at the −y edge, 71.3 at the left corner, 71.5 along the +x edge |
 | Crown, rest | solid, chamfered like the band: whole to z 70 on the left half (65.6 at the back corner, 67.4 at the front corner where the seam ends), then three steps with pale tops cut by skew lines towards the screen-right (−x +y) corner; the risers face away from the map camera | 64.4, 62.8, 61.6 |
 | Door | on the +x face 2 units towards the front corner (+y), 3.8 wide, with jambs and a lintel | 3.4–12.6, on a rock step |
-| Front-corner seam (+x +y) | one unbroken glowing strip 1.1 wide with a paler core, in a dark groove 2.5 wide, along the corner chamfers and across the bevel | 40–67 |
-| Rear-corner seam (−x −y), from the back view | same | 40 to the broken top at 64.6 |
+| Front seam | in the +x face, its middle 4.2 in from the front (+x +y) corner, straight up, and leaning out gently from z 47 on a wedge of the shaft's stone so it runs past the window block's overhang nearly straight, as painted; both ends cut at a slant, lower on the groove's side. 2.2 across, as the painting's: a dark teal groove wall on the far side; a crystal 1.3 wide of faceted glowing cells 1.8–3.6 long, cut by slanting joints and cracks, each split into narrow darker rim facets and two brighter middle facets of different shades, a few of them washed pale; a thin dark line; a chipped pale lip, ragged at its outer edge, lit by the glow on the corner side | 40–67 |
+| Rear seam | the same in the −x face, 4.2 in from the rear (−x −y) corner (the back painting has it on the corner; set in at the user's request) | 40 to 64.2, under the broken top |
 | Floating slab | a faceted lump: an irregular 7-sided top about 16 × 9, its long axis across the view (along −x +y), tipped about 7° to the screen-right, with a crest ridge 2.3–2.7 above the rim; at least 3.5 thick everywhere, about 11 at the right; the underside facets close to a blunt keel edge 2.7 long under the right end | centre (−1.6, −0.4, 81.2); keel about z 70, top about z 84; 7.2 clear of the crown |
 | Floating chip | a faceted wedge about 5 across with a ridge and a short keel | (−4.9, 4.7), z 87–91 |
 | Crags | a rock bed (z −1.5 to 1.2, r 17–21, wavy) under 17 faceted `nature::crag` lumps 7–13 across, leaning in on the tower and cut off flat well below their peak, so each ends in a broad pale top. Screen-left (+x −y) and screen-right (−x +y) masses rise in three tiers from a lump against the base corner; low, wide boulders at the front (+x +y), clear of the door path; a lower mound at the hidden back | left mass to z 20.5, right to 18, back 5–9.5, front 3.5–5; out to the island's edge (r 26) |
@@ -150,7 +153,9 @@ At this height it stands far above the woods round it, as the distance painting 
 The model's basalt is tuned until its lit face renders at about the painted value.
 
 **Effects:**
-- The seams use the emissive `Rune` grain in cyan, with no halo or mist.
+- The seams use the emissive `Rune` grain in cyan, in shades set so the walk renders them at the painting's colours
+  (the walk lights a glowing face 1.4 to 2 times brighter than its shade). A row of faint halos (r 1.7, every 2.4 up, stopping short of the top)
+  spills a little cyan onto the stone either side, as painted. No mist.
 - The slab bobs ±0.7 units over 7 s and turns 0.03 rad/s.
 - The chip bobs ±0.5 units over 5.3 s and turns −0.08 rad/s.
 
@@ -572,9 +577,8 @@ tufts). Ink is drawn round the stone only.
 - **Watchtower:**
   - The crown is one floating slab plus a small chip, as in the painting.
   - The broken top is a few stepped courses instead of the painting's ragged edge.
-  - There are no glow halos: the seam alone reads from a distance.
-  - The model has the seam on the front corner only. The regenerated back painting adds a second seam on the rear
-    corner; the model doesn't have it yet.
+  - The seams' glow onto the stone is a row of faint halos, softer than the painting's.
+  - The seam leans out a little over the window block's overhang; the painting's runs dead straight past it.
 - **Harbour light:**
   - The model turns its quay side (model +x) to the nearest water, so in play it faces the lake, not the overhead camera.
   - The ring has seven large voussoirs and a broken stub.
@@ -608,6 +612,9 @@ tufts). Ink is drawn round the stone only.
 | Harbour light | ![](concepts/ruins-harbour-light-lineup.png) | ![](concepts/ruins-harbour-light-sides.png) |
 | Shrine | ![](concepts/ruins-shrine-lineup.png) | ![](concepts/ruins-shrine-sides.png) |
 | Stone ring | ![](concepts/ruins-stone-ring-lineup.png) | ![](concepts/ruins-stone-ring-sides.png) |
+
+**The watchtower's seam close up:** painting and model.
+![Watchtower seam, painting and model](concepts/ruins-watchtower-seam.png)
 
 **The shrine from above:** the slab is the gate on the wall ring, as the plan sheet draws it.
 ![Shrine from above](concepts/ruins-shrine-top.png)
