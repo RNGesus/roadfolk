@@ -124,7 +124,7 @@ The two banks with the highest shoulders lie at −x +y and +x −y. The survivi
 | Crown parapet | Seven blocks about 2.9–3.85 deep. A corner block joins four on −y to two on +x. The joints rake across the wall, the beds sit just inside the fascia, and chips of different widths expose the inner corners and rims | nominal tops 72.4 at the corner, then 73.05, 72.6, 72.1 and 71.0 along −y, and 72.05 and 71.4 along +x |
 | Crown deck | Eight tilted stones. Joints bend as they cross the deck. A drop exposes a chipped rim up to 1.65 wide. The outer wall reaches the lookout while the internal faces stop just below the next stone. The intact half breaks into two planes with a lower corner at either end. Across the break, the two halves of the next course tip in opposite directions, then fall to a shelf and a low −x +y ledge. Grass takes root in the troughs | high deck 69.0 and 68.5, corners 67.5 and 67.7, broken planes 66.1 and 66.7, shelf 64.15, ledge 62.45 |
 | Door | Cut into +x, 2 towards the front corner. The throat is 3.8 wide and 10.7 high. The jambs are 1.22 wide and the chipped head 1.55 high. Their lips stand at most 0.28 proud. The earth passes between the jambs and continues 3.2 behind the throat to the shaded back | path at 0.09, lintel at 10.78 |
-| Front seam | 4.2 in from the +x face's front corner. The mineral follows the taper, leaning out from z 47 to the lookout. Up to 2.2 across including the teal banks. Pale inclusions sit in a brighter core. Both ends dim and narrow. A dark cleft below has uneven banks about 0.2–0.5 apart | 39.4–67.6 including the tips, cleft from 26 |
+| Front seam | 4.2 in from the +x face's front corner. The mineral follows the taper, leaning out from z 47 to the lookout. Up to 2.2 across including the teal banks. The mineral stands 0.22 clear of the wall at its banks. Pale inclusions sit in a brighter core. Both ends dim and narrow. A dark cleft below has uneven banks about 0.2–0.5 apart | 39.4–67.6 including the tips, cleft from 26 |
 | Rear seam | In the −x face, 4.2 in from the rear corner at the user's request. The vein ends under the broken roof edge | 39.4–66.3 including the tips |
 | Floating slab | About 18 × 9 along −x +y, tipped about 10°. A ridge crosses the broad top planes. A transverse fracture offsets the two sides, with a few tufts in the joint. The sides break again below the bevel. Two long underside planes meet at a short heel under the thicker end | pivot (−0.25, 4.6, 83.95), stone 75.5–86.3 at rest |
 | Floating chip | About 5 × 2.7, with a shallow feathered edge and a thick sheared end. It floats above the shoulder of the larger slab | pivot (−3.47, 8.38, 90.3), stone 88.3–91.2 at rest |
@@ -136,7 +136,7 @@ The two banks with the highest shoulders lie at −x +y and +x −y. The survivi
 
 | Surface | RGB |
 |---|---|
-| Lit stone (+x face) | 119, 93, 76 (basalt set to 112, 100, 86) |
+| Lit stone (+x face) | 119, 93, 76 (basalt set to 110, 100, 81) |
 | Shaded stone (+y face) | 69, 61, 56 |
 | Crags, lit | 105, 86, 74 |
 | Top, with moss | 134, 107, 60 |
@@ -144,7 +144,7 @@ The two banks with the highest shoulders lie at −x +y and +x −y. The survivi
 | Path | 210, 150, 95 |
 | Seam core | 12, 225, 224 |
 
-The walk and the map bake light the tower's basalt and gravel with warm sun, cool sky and light reflected into the hollows. Fine angular grains break up the stone's broader patches of iron stain. On chipped faces, the distance to the edge sets the width of the worn highlight. The path has a finer, softer grain.
+The walk and the map bake light the tower's basalt and gravel with warm sun, cool sky and light reflected into the hollows. Fine angular grains break up the stone's broader patches of iron stain. On chipped faces, the distance to the edge sets the width of the worn highlight. The path has a finer, softer grain. The walk draws brown ink around the basalt at 48% of its usual width so the narrow worn lips remain visible.
 
 **Effects:**
 - Both crystal seams use the emissive rune grain. Each runs across the changes of plane in one ribbon, with its colour interpolated through the crystal and into its edges. Soft cyan halos, spaced about 1.9 apart, spill a little light onto the adjacent stone. No mist.

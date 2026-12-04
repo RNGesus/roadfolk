@@ -58,7 +58,7 @@ void main() {
     vec4 p = Model * vec4(position,1.0);
     if (normal.w > 10.5 && normal.w < 11.5) {
         // Ink round a part (`occlusion::hull`): pushed out about two pixels at any distance.
-        p.xyz += normalize(mat3(Model) * normal.xyz) * 0.0032 * length(p.xyz - Eye);
+        p.xyz += normalize(mat3(Model) * normal.xyz) * (0.0032 * texcoord.x) * length(p.xyz - Eye);
     }
     world = p.xyz;
     pos = position;

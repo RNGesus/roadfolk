@@ -44,8 +44,8 @@ macro_rules! highland_light {
         r#"
 vec3 highland_light(vec3 stone, vec3 p, int kind, float edge, vec3 n, vec3 sun, float shadow, float sky) {
     float key = max(dot(n, sun), 0.0) * mix(0.15, 1.0, shadow);
-    vec3 fill = vec3(0.65, 0.64, 0.67) * (0.94 + 0.08 * n.z) * mix(0.54, 1.0, sqrt(sky));
-    vec3 light = fill + vec3(0.88, 0.72, 0.61) * key;
+    vec3 fill = vec3(0.63, 0.63, 0.66) * (0.94 + 0.08 * n.z) * mix(0.54, 1.0, sqrt(sky));
+    vec3 light = fill + vec3(0.86, 0.73, 0.60) * key;
     if (kind == 15) return stone * (0.91 + 0.13 * noise(p * 1.7) + 0.06 * noise(p * 5.2)) * light;
     vec3 grain = vec3(p.x + p.z * 0.32, p.y - p.z * 0.46, p.z * 0.73);
     float stain = noise(grain * 0.58);
@@ -61,7 +61,7 @@ vec3 highland_light(vec3 stone, vec3 p, int kind, float edge, vec3 n, vec3 sun, 
     mineral *= 0.968 + 0.064 * chip;
     float rim = kind == 14 ? 1.0 - smoothstep(0.02, 0.06 + 0.32 * fleck + 0.12 * chip, edge) : 0.0;
     vec3 face = mineral * light;
-    return face + mineral * vec3(0.35, 0.29, 0.22) * rim * (0.18 + key) * (0.40 + worn);
+    return face + mineral * vec3(0.17, 0.15, 0.10) * rim * (0.35 + key * 0.65) * (0.65 + worn * 0.35);
 }
 "#
     };

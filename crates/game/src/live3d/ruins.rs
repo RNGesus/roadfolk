@@ -868,8 +868,8 @@ const TOWER_BAND: (f32, f32, f32, f32) = (9.85, 9.9, 54.2, 61.5);
 /// How far in from its corner each seam's middle runs, and half its width (groove to lip).
 const SEAM_IN: f32 = 4.2;
 const SEAM_HALF: f32 = 1.1;
-/// A little clearance over the shaft and crown where their planes meet.
-const SEAM_PROUD: f32 = 0.035;
+/// The mineral lip stands just clear of the ink on the overhanging lookout.
+const SEAM_PROUD: f32 = 0.22;
 /// Whether a faint glow (halos) spills round the seams onto the stone, as painted.
 const SEAM_GLOW: bool = true;
 

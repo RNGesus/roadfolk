@@ -81,7 +81,8 @@ pub const SHADE: f32 = 0.45;
 /// along it a line's width. Drawn with front faces culled, only the far side of the shell shows:
 /// a line round the part wherever something else, or nothing, lies behind it, as the bake inks
 /// a part against the next.
-pub fn hull(geo: &Geo, least: f32, keep: impl Fn(&Vertex) -> bool) -> Geo {
+/// The shell carries its stroke width in texcoord.x. A width of 1 is the usual two-pixel line.
+pub fn hull(geo: &Geo, least: f32, width: f32, keep: impl Fn(&Vertex) -> bool) -> Geo {
     let key = |v: &Vertex| (v.color[3], (v.position * 64.0).round().as_ivec3());
     let mut smooth: HashMap<(u8, IVec3), Vec3> = HashMap::new();
     let mut bounds: HashMap<u8, (Vec3, Vec3)> = HashMap::new();
@@ -103,7 +104,7 @@ pub fn hull(geo: &Geo, least: f32, keep: impl Fn(&Vertex) -> bool) -> Geo {
         let base = out.vertices.len() as u32;
         for v in corners {
             let n = smooth[&key(v)].normalize_or_zero();
-            out.vertices.push(Vertex { position: v.position, uv: Vec2::ZERO, color: [52, 30, 20, 255], normal: n.extend(INK) });
+            out.vertices.push(Vertex { position: v.position, uv: vec2(width, 0.0), color: [52, 30, 20, 255], normal: n.extend(INK) });
         }
         out.indices.extend([base, base + 1, base + 2]);
     }
@@ -233,7 +234,7 @@ mod tests {
     #[test]
     fn heaps_are_inked_round_their_crags() {
         let geo = live3d::nature::stone_heap(0, live3d::nature::STONE_SIZES - 1).geo;
-        let ink = hull(&geo, 1.0, |_| true);
+        let ink = hull(&geo, 1.0, 1.0, |_| true);
         assert!(!ink.indices.is_empty() && ink.indices.len() < geo.indices.len());
         assert!(ink.vertices.iter().all(|v| v.normal.w == INK && v.normal.truncate().length() > 0.5));
         let tri = |g: &Geo, t: &[u32]| {

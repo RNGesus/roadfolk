@@ -51,12 +51,12 @@ impl Models {
             let (mut geo, suns, ink) = match kind {
                 Kind::Tree { pine, variant, young } => {
                     let geo = live3d::nature::walk_tree(pine, variant, young).geo;
-                    let ink = occlusion::hull(&geo, 0.0, |v| v.normal.w == 1.0);
+                    let ink = occlusion::hull(&geo, 0.0, 1.0, |v| v.normal.w == 1.0);
                     (geo, Some(occlusion::suns_round(8)), Some(ink))
                 }
                 Kind::Stones { shape, size } => {
                     let geo = live3d::nature::stone_heap(shape, size).geo;
-                    let ink = occlusion::hull(&geo, 1.0, |_| true);
+                    let ink = occlusion::hull(&geo, 1.0, 1.0, |_| true);
                     (geo, Some(vec![live3d::SUN]), Some(ink))
                 }
                 Kind::Soil => (live3d::nature::soil().geo, None, None),

@@ -38,7 +38,7 @@ pub(super) struct Meshes {
 
 /// The ruins' stone is inked round its blocks as the stone heaps are; leaves and glow are not.
 fn inked(v: &Vertex) -> bool {
-    matches!(v.normal.w as i32, 2 | 3)
+    matches!(v.normal.w as i32, 2 | 3 | 13 | 14)
 }
 
 impl Meshes {
@@ -49,8 +49,10 @@ impl Meshes {
         // as the buildings' do; the harbour light turns to face its water, and the floating
         // pieces turn as they hover, so they are traced from the sun all round.
         let suns = if kind == RuinKind::HarbourLight { occlusion::suns_round(8) } else { vec![live3d::SUN] };
+        // A finer line along the tower's silhouette leaves the narrow chipped lips visible.
+        let stroke = if kind == RuinKind::Watchtower { 0.48 } else { 1.0 };
         let mut geo = m.geo;
-        let ink = occlusion::hull(&geo, 1.0, inked);
+        let ink = occlusion::hull(&geo, 1.0, stroke, inked);
         occlusion::bake(&mut geo, &suns);
         let upload = |g: &live3d::Geo| (!g.indices.is_empty()).then(|| MeshBuffer::from_geo(g));
         let floating = m
@@ -58,7 +60,7 @@ impl Meshes {
             .into_iter()
             .map(|f| {
                 let mut geo = f.geo;
-                let ink = occlusion::hull(&geo, 1.0, inked);
+                let ink = occlusion::hull(&geo, 1.0, stroke, inked);
                 occlusion::bake(&mut geo, &occlusion::suns_round(8));
                 let motion = Motion { pivot: f.pivot, bob: f.bob, turn: f.turn, phase: f.phase };
                 (MeshBuffer::from_geo(&geo), upload(&ink), motion)
