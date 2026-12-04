@@ -906,12 +906,15 @@ fn tower_vein(g: &mut Geo, o: Vec2, s: f32, top: f32) {
     let levels = [-100., 38.30, 38.95, 44.8, 46.5, 49.6, 53., 54.2, 58.2, 61.5, top, 100.];
     let n = Vec3::X * s;
     let u = |p: Vec3| (p.y - o.y) * s - (TOWER_BAND.1 - SEAM_IN);
-    // Two straight cuts meet at the mineral's root. The narrow point dies into the
-    // existing crack while both banks reach full width a little higher up.
+    // The stone lips turn into the crack in the lowest fifteen percent of the vein.
+    // The bright bed runs straight a little farther, then closes to a chisel point.
+    let taper = (top - levels[2]) * 0.15;
     let height = |p: Vec3, level: f32| {
         let side = u(p) - across[4];
-        let cut = if level == levels[1] || level == levels[2] { (-2.15 * side).max(3.2 * side) }
-            else if level == top { -0.63 * u(p) } else { 0.0 };
+        let cut = if level == levels[1] || level == levels[2] {
+            let edge = (side / (across[8] - across[4])).max(-side / (across[4] - across[0])).min(1.0);
+            taper * (0.50 * edge + 0.50 * ((edge - 0.64) / 0.36).max(0.0))
+        } else if level == top { -0.63 * u(p) } else { 0.0 };
         p.z - level - cut
     };
     let old = std::mem::take(&mut g.indices);
@@ -954,7 +957,10 @@ fn tower_vein(g: &mut Geo, o: Vec2, s: f32, top: f32) {
                 let base = g.vertices.len() as u32;
                 let mid = p(poly.iter().copied().sum::<Vec2>() / poly.len() as f32);
                 let bank = band > 0 && band < across.len() && row > 0 && (mid.x - o.x) * s > 8.0 && height(mid, top) < 0.85;
-                let bed = bank && (3..=6).contains(&band) && row >= 2 && row < levels.len() - 2 && (mid.x - o.x) * s > 9.15 && v[0].normal.truncate().dot(n) > 0.4;
+                // At the root the mineral also lines the steep side of the hairline
+                // crack. Higher up it follows only the outward faces of the courses.
+                let wall = mid.z < 41.0 || v[0].normal.truncate().dot(n) > 0.4;
+                let bed = bank && (3..=6).contains(&band) && row >= 2 && row < levels.len() - 2 && (mid.x - o.x) * s > 9.15 && wall;
                 for &t in &poly {
                     let at = p(t);
                     let mut vert = v[0];
@@ -999,7 +1005,7 @@ fn tower_vein(g: &mut Geo, o: Vec2, s: f32, top: f32) {
                             // Clear faces catch more light than the cloudy inclusions.
                             let facet = (at.z * 1.53 + u(at) * 3.8).sin() * (at.z * 0.72 - u(at) * 2.1).cos();
                             let flash = facet.max(0.0).powi(2);
-                            let root = ((at.z - levels[2]) / 2.6).clamp(0.0, 1.0);
+                            let root = ((at.z - levels[2]) / 0.95).clamp(0.0, 1.0);
                             let c = (tint * (0.90 + 0.21 * facet) + vec3(58., 26., 23.) * flash) * (0.68 + 0.32 * root);
                             vert.color[..3].copy_from_slice(&c.to_array().map(|v| v as u8));
                             vert.normal.w = super::Grain::Rune as u8 as f32;
