@@ -3012,7 +3012,7 @@ fn shrine() -> RuinModel {
     let bark = (Mat::Driftwood, 0.92);
     // The vines stand a little proud of the stone and thick from the roots up, thinning
     // as they climb; the leaf clumps sit beside them and behind, so the winding wood shows.
-    let proud = |p: Vec3| p + vec3(0.0, 0.9 * (1.0 - p.z / 50.0).max(0.2), 0.0);
+    let proud = |p: Vec3| p + vec3(0.0, 0.45 * (1.0 - p.z / 50.0).max(0.2), 0.0);
     let (wa, wb): (Vec<Vec3>, Vec<Vec3>) = (twist(0.7, 0.0).into_iter().map(proud).collect(), twist(0.7, PI).into_iter().map(proud).collect());
     tube(&mut g, bark.0, bark.1, &wa, (0.95, 0.32), 1.0, 7);
     tube(&mut g, bark.0, bark.1 * 0.9, &wb, (0.8, 0.26), 1.0, 7);
@@ -3020,16 +3020,19 @@ fn shrine() -> RuinModel {
         let side = if i % 2 == 0 { 1.0 } else { -1.0 };
         let p = w[0].lerp(w[1], 0.55);
         // None low down, so the trunks show rising from their roots.
-        if p.z < 7.0 {
+        if p.z < 5.0 {
             continue;
         }
         let r = leaf_rng.range(1.9, 2.4) * if p.z > 38.0 { 0.8 } else { 1.0 };
         let at = p + vec3(side * leaf_rng.range(1.9, 2.5), leaf_rng.range(-0.4, 0.3), leaf_rng.range(-0.4, 0.4));
         ivy(&mut g, &mut leaf_rng, at, r, 0.7);
+        // A smaller clump on the other side, and one behind the wood.
+        let q = w[0].lerp(w[1], 0.1) + vec3(-side * 2.1, leaf_rng.range(-0.3, 0.3), 0.0);
+        let r2 = leaf_rng.range(1.4, 1.8);
+        ivy(&mut g, &mut leaf_rng, q, r2, 0.7);
         if i % 2 == 1 {
-            let q = w[0].lerp(w[1], 0.05) + vec3(-side * 2.0, 0.0, 0.0);
-            let r = leaf_rng.range(1.3, 1.7);
-            ivy(&mut g, &mut leaf_rng, q, r, 0.7);
+            let q = w[0].lerp(w[1], 0.8) + vec3(side * 0.4, -1.4, 0.6);
+            ivy(&mut g, &mut leaf_rng, q, r * 0.8, 0.7);
         }
         // Every third one spills a smaller clump below it.
         if i % 3 == 1 && p.z > 10.0 && p.z < 30.0 {
