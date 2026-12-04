@@ -422,22 +422,6 @@ fn chamfered(c: Vec2, half: Vec2, z: f32, chamfer: f32) -> [Vec3; 8] {
     ]
 }
 
-/// A block standing on `outline` (counter-clockwise from above, star-shaped round `inside`)
-/// from `z0` to `z1`. One part.
-fn column(g: &mut Geo, mat: Mat, shade: f32, outline: &[Vec2], inside: Vec2, z0: f32, z1: f32) {
-    g.one_part(|g| {
-        let n = outline.len();
-        for i in 0..n {
-            let (a, b) = (outline[i], outline[(i + 1) % n]);
-            let normal = (b - a).perp().normalize_or_zero() * -1.0;
-            let along = (b - a).normalize_or_zero();
-            fine_quad(g, mat, shade, normal.extend(0.0), [a.extend(z0), b.extend(z0), b.extend(z1), a.extend(z1)], |p| vec2(p.truncate().dot(along), p.z), CELL);
-            g.face(mat, shade, Vec3::Z, &[inside.extend(z1), a.extend(z1), b.extend(z1)], &[inside, a, b]);
-            g.face(mat, shade, -Vec3::Z, &[inside.extend(z0), b.extend(z0), a.extend(z0)], &[inside, b, a]);
-        }
-    });
-}
-
 /// A chunk of broken stone standing on `outline` (convex, counter-clockwise from above) from
 /// `z0`, its top the plane `top` (its height at a point). Each side's rim is bevelled in and
 /// down by `bevel` (of the side's two ends), so its edges read worn; a side against a
@@ -973,10 +957,6 @@ fn seam(g: &mut Geo, rng: &mut Rng, a: Vec3, b: Vec3, n: Vec3, toward: Vec3, (ca
     }
 }
 
-/// TEMPORARY: the broken-planed shaft, off for the crown's A/B renders.
-const SHAFT_V2: bool = true;
-/// TEMPORARY: the low angular rock base on bare earth.
-const BASE_V2: bool = true;
 /// The bare earth round the watchtower's foot.
 const BARE: [u8; 3] = [196, 160, 112];
 
@@ -1132,8 +1112,8 @@ fn tower_shaft(g: &mut Geo, mat: Mat, shade: f32, o: Vec2, b: (f32, f32, f32, f3
 /// barely narrower, a band over it with a slit window in each face), its crown broken: a
 /// stepped remnant still stands over the left corner, and the piece that broke off the right
 /// hovers above the gap with a chip of it. Cyan seams glow up its front and rear corners.
-/// It stands on a craggy outcrop with leaf-cube bushes round it and a trodden path to a low
-/// door in its left face.
+/// It stands among broad angular rocks on bare earth, with leaf-cube bushes between them and a
+/// trodden path to a low door in its left face.
 fn watchtower() -> RuinModel {
     let mut g = Geo::default();
     let mut rng = Rng::new(0x70_3e_e1);
@@ -1142,12 +1122,8 @@ fn watchtower() -> RuinModel {
     let o = vec2(0.45, -0.45);
     let ch = 0.1;
     let block = |g: &mut Geo, shade: f32, b: (f32, f32, f32, f32)| hewn(g, stone, shade, (o, Vec2::splat(b.0), b.2), (o, Vec2::splat(b.1), b.3), ch);
-    if BASE_V2 {
-        // Cut fine, so where the rocks lean into it, their shadow on it doesn't smear far up.
-        hewn_cells(&mut g, stone, 1.0, (o, Vec2::splat(TOWER_BASE.0), TOWER_BASE.2), (o, Vec2::splat(TOWER_BASE.1), TOWER_BASE.3), ch, 1.4);
-    } else {
-        block(&mut g, 1.0, TOWER_BASE);
-    }
+    // Cut fine, so where the rocks lean into it, their shadow on it doesn't smear far up.
+    hewn_cells(&mut g, stone, 1.0, (o, Vec2::splat(TOWER_BASE.0), TOWER_BASE.2), (o, Vec2::splat(TOWER_BASE.1), TOWER_BASE.3), ch, 1.4);
     // A block's half at height z.
     let half_at = |b: (f32, f32, f32, f32), z: f32| b.0 + (b.1 - b.0) * (z - b.2) / (b.3 - b.2);
     let o3 = o.extend(0.0);
@@ -1162,11 +1138,7 @@ fn watchtower() -> RuinModel {
     };
     let mut shaft_top = Vec::new();
     g.one_part(|g| {
-        if SHAFT_V2 {
-            shaft_top = tower_shaft(g, stone, 0.97, o, TOWER_SHAFT);
-        } else {
-            block(g, 0.97, TOWER_SHAFT);
-        }
+        shaft_top = tower_shaft(g, stone, 0.97, o, TOWER_SHAFT);
         for s in [1.0, -1.0] {
             let (_, foot, corner, head) = lean(s);
             let n = Vec3::X * s;
@@ -1186,9 +1158,6 @@ fn watchtower() -> RuinModel {
         }
     });
     // The window block overhangs the shaft, its lower edge bevelled back to it.
-    if !SHAFT_V2 {
-        block(&mut g, 1.03, (TOWER_SHAFT.1, TOWER_BAND.0, TOWER_SHAFT.3 - 0.01, TOWER_BAND.2 + 0.01));
-    }
     let h = TOWER_BAND.1;
     let top = TOWER_BAND.3;
 
@@ -1307,108 +1276,58 @@ fn watchtower() -> RuinModel {
         tuft(&mut g, &mut wear, vec2(x, y).extend(crown_at(vec2(x, y))) + o3, 0.9);
     }
 
-    // The outcrop: one bedrock mass round the foot. A low bed with an uneven edge, sunk into
-    // the grass, and on it a few big faceted lumps (the stone heaps' crags, cut flat and pale
-    // on top), sunk into each other and stepping down outwards in tiers: highest at the screen's
-    // left (+x -y) and right (-x +y), where the inner lump shoulders against the base course;
-    // low at the front, clear of the path to the door on the +x face; medium at the back.
-    if BASE_V2 {
-        // As painted: a dozen broad angular rocks, low (none above two thirds of the base course), their
-        // pale tops slanting down and away from the tower, the inner ones leaning on it; a few
-        // stones strewn round them; all of it on bare earth that fades into the grass.
-        yard(&mut g, Mat::Clay, vec2(2.0, 1.0), &[(Vec2::ZERO, 17.5), (vec2(15.0, 4.0), 9.0)], 0.04, 4.0, (BARE, YARD_EDGE));
-        // (bearing in degrees, distance, half out, half along, top, fall outwards a unit)
-        let rocks: [(f32, f32, f32, f32, f32, f32); 19] = [
-            // the left mass, against the +x face beside the door and round the corner
-            (-38.0, 15.4, 4.4, 5.2, 13.0, 0.6),
-            (-62.0, 15.8, 5.6, 7.0, 18.0, 0.55),
-            (-95.0, 14.8, 4.6, 5.6, 10.0, 0.5),
-            (-46.0, 22.5, 4.0, 4.6, 5.5, 0.45),
-            // the right mass
-            (122.0, 15.8, 5.6, 7.0, 15.5, 0.55),
-            (152.0, 15.0, 5.0, 6.2, 18.0, 0.55),
-            (92.0, 15.4, 4.6, 5.2, 8.5, 0.5),
-            (136.0, 23.0, 4.2, 4.8, 6.0, 0.45),
-            // the back
-            (-135.0, 16.0, 5.6, 6.4, 14.0, 0.55),
-            (-168.0, 15.4, 4.6, 5.6, 9.0, 0.5),
-            (-116.0, 22.0, 3.8, 4.2, 4.5, 0.45),
-            // the front, by the path: low and flat
-            (56.0, 17.8, 4.0, 3.6, 4.0, 0.2),
-            (80.0, 20.0, 3.0, 3.0, 2.6, 0.2),
-            (30.0, 23.0, 2.2, 2.4, 1.8, 0.2),
-            // small wedges stepping down at the tall ones' toes, half sunk
-            (-28.0, 21.0, 2.4, 2.8, 3.4, 0.3),
-            (-74.0, 22.8, 2.6, 3.0, 3.8, 0.3),
-            (110.0, 22.0, 2.6, 3.0, 3.6, 0.3),
-            (160.0, 22.6, 2.4, 2.8, 4.2, 0.3),
-            (-150.0, 22.4, 2.4, 2.6, 3.2, 0.3),
-        ];
-        let mut rough = Rng::new(0xc1a6);
-        for (i, &(bearing, r, out, along, top, fall)) in rocks.iter().enumerate() {
-            let toward = Vec2::from_angle(bearing.to_radians());
-            let turn = toward.to_angle() + rough.range(-0.2, 0.2);
-            let base = squared(&mut rough, toward * r, vec2(out, along), turn, 1.4);
-            // Their tops only a little off level, as painted: broad and pale, worn round the rim.
-            let slope = toward * -fall * 0.45 + toward.perp() * rough.range(-0.1, 0.1);
-            // The inner ones taper little, so they stay seated against the wall, and are broken
-            // into rougher facets.
-            let (taper, facets) = if r < 17.0 { (0.08, 0.95) } else { (0.22, 0.6) };
-            let rim = (out.min(along) * 0.2).clamp(0.35, 1.0);
-            outcrop_rim(&mut g, &mut rough, stone, ([0.96, 0.9, 1.0, 0.93][i % 4], 1.22), &base, (-2.0, top), slope, taper, facets, rim);
-        }
-        for (bearing, r, size) in [(34.0, 25.0, 1.3), (66.0, 26.0, 1.0), (-48.0, 26.0, 1.2), (162.0, 24.0, 1.1), (-150.0, 23.5, 1.3), (100.0, 23.5, 0.9)] {
-            let at = Vec2::from_angle(f32::to_radians(bearing)) * r;
-            let (turn, tip) = (rough.range(0.0, 1.5), Vec2::from_angle(rough.range(0.0, TAU)) * 0.2);
-            let base = squared(&mut rough, at, Vec2::splat(size), turn, size * 0.4);
-            outcrop(&mut g, &mut rough, stone, (0.95, 1.2), &base, (-0.6, size * 1.1), tip, 0.15, 0.1);
-        }
-    } else {
-        let bed: Vec<Vec2> = (0..16)
-            .map(|i| {
-                let a = i as f32 / 16.0 * TAU;
-                let r = 18.5 + 1.6 * (a * 3.0 + 0.7).sin() + 1.0 * (a * 5.0 + 2.1).cos();
-                Vec2::from_angle(a) * r
-            })
-            .collect();
-        column(&mut g, stone, 0.9, &bed, Vec2::ZERO, -1.5, 1.2);
-        let crags: [(f32, f32, f32, f32, f32); 17] = [
-            // (bearing in degrees, distance, half out, half along, top z)
-            // the left mass: an inner lump on the corner and one along the -y face, a middle tier,
-            // an outer one
-            (-45.0, 15.0, 5.5, 6.5, 20.5),
-            (-78.0, 13.5, 4.5, 4.5, 15.5),
-            (-40.0, 21.5, 4.5, 5.0, 12.5),
-            (-25.0, 16.5, 4.0, 3.6, 9.5),
-            (-52.0, 24.0, 3.5, 3.5, 5.0),
-            // the right mass
-            (135.0, 15.0, 5.5, 6.5, 18.0),
-            (168.0, 13.5, 4.5, 4.5, 13.5),
-            (130.0, 21.5, 4.5, 5.0, 11.5),
-            (103.0, 16.5, 4.0, 4.0, 8.5),
-            (142.0, 24.0, 3.5, 3.5, 4.5),
-            // the back
-            (-135.0, 15.0, 5.0, 5.5, 9.0),
-            (-163.0, 18.0, 4.5, 4.5, 8.5),
-            (-105.0, 18.0, 4.5, 4.5, 9.5),
-            (-133.0, 22.5, 3.4, 3.4, 5.0),
-            // the front: big low flat-topped blocks
-            (52.0, 16.5, 4.5, 4.0, 5.0),
-            (82.0, 17.0, 3.8, 3.4, 4.0),
-            (36.0, 19.5, 3.2, 3.2, 3.5),
-        ];
-        let mut rough = Rng::new(0xc1a6);
-        for (i, &(bearing, r, out, along, z)) in crags.iter().enumerate() {
-            let toward = Vec2::from_angle(bearing.to_radians());
-            let from = g.vertices.len();
-            // Built on its own axes (x out from the tower, y along it), from below the bed, leaning
-            // in towards the tower, and cut flat a little under its full height.
-            let foot = -2.5;
-            let lump = Lump { at: vec3(i as f32 * 0.013, 0.0, foot), half: vec2(out, along), height: (z - foot) * 1.5, lean: vec2(-out * 0.35, 0.0), hold: 1.0 };
-            nature::crag(&mut g, &mut rough, &lump, z - foot, stone, [0.96, 0.9, 1.02, 0.93, 1.0, 0.88][i % 6]);
-            let turn = [0.15, -0.2, 0.05, -0.1, 0.25, -0.05][i % 6];
-            pose(&mut g, from, Quat::from_rotation_z(toward.to_angle() + turn), (toward * r).extend(0.0));
-        }
+    // The rocks round the foot, as painted: broad angular ones, low (none above two thirds of
+    // the base course), stepping down outwards in tiers: highest at the screen's left (+x -y)
+    // and right (-x +y), where the inner ones lean on the base course; low at the front, clear
+    // of the path to the door on the +x face; medium at the back. Their pale tops slant a little
+    // down and away from the tower, worn round the rim. A few stones strewn round them; all of
+    // it on bare earth that fades into the grass.
+    yard(&mut g, Mat::Clay, vec2(2.0, 1.0), &[(Vec2::ZERO, 17.5), (vec2(15.0, 4.0), 9.0)], 0.04, 4.0, (BARE, YARD_EDGE));
+    // (bearing in degrees, distance, half out, half along, top, fall outwards a unit)
+    let rocks: [(f32, f32, f32, f32, f32, f32); 19] = [
+        // the left mass, against the +x face beside the door and round the corner
+        (-38.0, 15.4, 4.4, 5.2, 13.0, 0.6),
+        (-62.0, 15.8, 5.6, 7.0, 18.0, 0.55),
+        (-95.0, 14.8, 4.6, 5.6, 10.0, 0.5),
+        (-46.0, 22.5, 4.0, 4.6, 5.5, 0.45),
+        // the right mass
+        (122.0, 15.8, 5.6, 7.0, 15.5, 0.55),
+        (152.0, 15.0, 5.0, 6.2, 18.0, 0.55),
+        (92.0, 15.4, 4.6, 5.2, 8.5, 0.5),
+        (136.0, 23.0, 4.2, 4.8, 6.0, 0.45),
+        // the back
+        (-135.0, 16.0, 5.6, 6.4, 14.0, 0.55),
+        (-168.0, 15.4, 4.6, 5.6, 9.0, 0.5),
+        (-116.0, 22.0, 3.8, 4.2, 4.5, 0.45),
+        // the front, by the path: low and flat
+        (56.0, 17.8, 4.0, 3.6, 4.0, 0.2),
+        (80.0, 20.0, 3.0, 3.0, 2.6, 0.2),
+        (30.0, 23.0, 2.2, 2.4, 1.8, 0.2),
+        // small wedges stepping down at the tall ones' toes, half sunk
+        (-28.0, 21.0, 2.4, 2.8, 3.4, 0.3),
+        (-74.0, 22.8, 2.6, 3.0, 3.8, 0.3),
+        (110.0, 22.0, 2.6, 3.0, 3.6, 0.3),
+        (160.0, 22.6, 2.4, 2.8, 4.2, 0.3),
+        (-150.0, 22.4, 2.4, 2.6, 3.2, 0.3),
+    ];
+    let mut rough = Rng::new(0xc1a6);
+    for (i, &(bearing, r, out, along, top, fall)) in rocks.iter().enumerate() {
+        let toward = Vec2::from_angle(bearing.to_radians());
+        let turn = toward.to_angle() + rough.range(-0.2, 0.2);
+        let base = squared(&mut rough, toward * r, vec2(out, along), turn, 1.4);
+        // Their tops only a little off level, as painted: broad and pale, worn round the rim.
+        let slope = toward * -fall * 0.45 + toward.perp() * rough.range(-0.1, 0.1);
+        // The inner ones taper little, so they stay seated against the wall, and are broken
+        // into rougher facets.
+        let (taper, facets) = if r < 17.0 { (0.08, 0.95) } else { (0.22, 0.6) };
+        let rim = (out.min(along) * 0.2).clamp(0.35, 1.0);
+        outcrop_rim(&mut g, &mut rough, stone, ([0.96, 0.9, 1.0, 0.93][i % 4], 1.22), &base, (-2.0, top), slope, taper, facets, rim);
+    }
+    for (bearing, r, size) in [(34.0, 25.0, 1.3), (66.0, 26.0, 1.0), (-48.0, 26.0, 1.2), (162.0, 24.0, 1.1), (-150.0, 23.5, 1.3), (100.0, 23.5, 0.9)] {
+        let at = Vec2::from_angle(f32::to_radians(bearing)) * r;
+        let (turn, tip) = (rough.range(0.0, 1.5), Vec2::from_angle(rough.range(0.0, TAU)) * 0.2);
+        let base = squared(&mut rough, at, Vec2::splat(size), turn, size * 0.4);
+        outcrop(&mut g, &mut rough, stone, (0.95, 1.2), &base, (-0.6, size * 1.1), tip, 0.15, 0.1);
     }
 
     // ---- detail
@@ -1521,100 +1440,72 @@ fn watchtower() -> RuinModel {
         }
     }
 
-    // A low doorway in the base's left face (+x), on a rock step, under a lintel between jambs.
+    // A low doorway in the base's left face (+x), over a worn sill, under a lintel between jambs.
     let door_y = 2.0;
     let face_x = |z: f32| o.x + half_at(TOWER_BASE, z);
-    // On bare earth, the door stands a little over the ground, so the path runs into it.
-    let (dw, dz0, dz1) = if BASE_V2 { (3.8, 0.5, 11.2) } else { (3.8, 3.4, 12.6) };
+    // It stands only a little over the ground, so the path runs into it.
+    let (dw, dz0, dz1) = (3.8, 0.5, 11.2);
     g.one_part(|g| {
         let x = face_x(8.0) + 0.04;
         let y = o.y + door_y;
         g.face(Mat::Void, 1.0, Vec3::X, &[vec3(x, y - dw * 0.5, dz0), vec3(x, y + dw * 0.5, dz0), vec3(x, y + dw * 0.5, dz1), vec3(x, y - dw * 0.5, dz1)], &[Vec2::ZERO; 4]);
     });
     let y = o.y + door_y;
-    if BASE_V2 {
-        // A thick lintel, a little tipped, over broad jambs set into the wall, as painted.
-        slab(&mut g, &mut rng, stone, vec3(face_x(dz1) - 0.6, y - dw * 0.5 - 1.8, dz1 - 0.1), Vec3::X * 1.5, Vec3::Y * (dw + 3.6) + Vec3::Z * 0.45, Vec3::Z * 2.1);
-        for side in [-1.0, 1.0] {
-            let y0 = if side < 0.0 { y - dw * 0.5 - 1.7 } else { y + dw * 0.5 };
-            slab(&mut g, &mut rng, stone, vec3(face_x(dz0) - 0.6, y0, -0.4), Vec3::X * 1.2, Vec3::Y * 1.7, Vec3::Z * (dz1 + 0.3));
-        }
-    } else {
-        slab(&mut g, &mut rng, stone, vec3(face_x(dz1) - 0.5, y - dw * 0.5 - 1.1, dz1), Vec3::X * 1.3, Vec3::Y * (dw + 2.2), Vec3::Z * 1.4);
-        for side in [-1.0, 1.0] {
-            let y0 = if side < 0.0 { y - dw * 0.5 - 1.0 } else { y + dw * 0.5 };
-            slab(&mut g, &mut rng, stone, vec3(face_x(dz0) - 0.5, y0, dz0 - 0.3), Vec3::X * 1.1, Vec3::Y * 1.0, Vec3::Z * (dz1 - dz0 + 0.3));
-        }
+    // A thick lintel, a little tipped, over broad jambs set into the wall, as painted.
+    slab(&mut g, &mut rng, stone, vec3(face_x(dz1) - 0.6, y - dw * 0.5 - 1.8, dz1 - 0.1), Vec3::X * 1.5, Vec3::Y * (dw + 3.6) + Vec3::Z * 0.45, Vec3::Z * 2.1);
+    for side in [-1.0, 1.0] {
+        let y0 = if side < 0.0 { y - dw * 0.5 - 1.7 } else { y + dw * 0.5 };
+        slab(&mut g, &mut rng, stone, vec3(face_x(dz0) - 0.6, y0, -0.4), Vec3::X * 1.2, Vec3::Y * 1.7, Vec3::Z * (dz1 + 0.3));
     }
-    // The step: a flat rock in front of the door, up from the bed; on bare earth, a low worn
-    // sill.
-    let (step_out, step_half) = if BASE_V2 { (0.8, vec2(1.1, 2.2)) } else { (1.6, vec2(2.2, 2.9)) };
+    // The sill: a low worn step, almost flush with the ground.
+    let (step_out, step_half) = (0.8, vec2(1.1, 2.2));
     hewn(&mut g, stone, 1.06, (vec2(face_x(0.0) + step_out, y), step_half, -0.5), (vec2(face_x(0.0) + step_out - 0.2, y), step_half - 0.3, dz0), 0.3);
 
-    // Weathering: cracks across the faces.
+    // Weathering: cracks across the base's faces. (The shaft takes none: they'd float off its
+    // planes.)
     let fx = |b: (f32, f32, f32, f32), z: f32| half_at(b, z) + 0.01;
     for (pts, n) in [
-        (vec![vec3(fx(TOWER_SHAFT, 50.0), -6.0, 50.0), vec3(fx(TOWER_SHAFT, 45.0), -4.4, 45.0), vec3(fx(TOWER_SHAFT, 40.0), -5.6, 40.0), vec3(fx(TOWER_SHAFT, 34.0), -3.8, 34.0)], Vec3::X),
         (vec![vec3(fx(TOWER_BASE, 23.0), -5.0, 23.0), vec3(fx(TOWER_BASE, 19.0), -6.6, 19.0), vec3(fx(TOWER_BASE, 15.5), -5.6, 15.5)], Vec3::X),
-        (vec![vec3(-3.0, fx(TOWER_SHAFT, 48.0), 48.0), vec3(-1.0, fx(TOWER_SHAFT, 42.0), 42.0), vec3(-3.4, fx(TOWER_SHAFT, 35.0), 35.0)], Vec3::Y),
         (vec![vec3(-6.0, fx(TOWER_BASE, 23.0), 23.0), vec3(-4.4, fx(TOWER_BASE, 18.5), 18.5), vec3(-5.4, fx(TOWER_BASE, 14.0), 14.0)], Vec3::Y),
-        (vec![vec3(-fx(TOWER_SHAFT, 47.0), 2.0, 47.0), vec3(-fx(TOWER_SHAFT, 41.0), 0.4, 41.0), vec3(-fx(TOWER_SHAFT, 35.0), 1.8, 35.0)], -Vec3::X),
-        (vec![vec3(2.6, -fx(TOWER_SHAFT, 49.0), 49.0), vec3(0.8, -fx(TOWER_SHAFT, 43.0), 43.0), vec3(2.2, -fx(TOWER_SHAFT, 36.0), 36.0)], -Vec3::Y),
     ] {
-        // The broken-planed shaft takes none: they'd float off its planes.
-        if SHAFT_V2 && pts[0].z > TOWER_SHAFT.2 {
-            continue;
-        }
         let pts: Vec<Vec3> = pts.iter().map(|&p| p + o3).collect();
         crack(&mut g, &pts, n, 0.16);
     }
 
     // Under the front seam's foot, the split runs on down the flat strip as a dark joint,
     // almost to the plinth, as painted.
-    if SHAFT_V2 {
-        let y = o.y + h - SEAM_IN;
-        let pts: Vec<Vec3> = [(40.0, 0.0), (36.5, 0.12), (32.0, -0.1), (28.4, 0.08)].iter().map(|&(z, dy)| vec3(o.x + fx(TOWER_SHAFT, z), y + dy, z)).collect();
-        crack(&mut g, &pts, Vec3::X, 0.2);
-    }
+    let y = o.y + h - SEAM_IN;
+    let pts: Vec<Vec3> = [(40.0, 0.0), (36.5, 0.12), (32.0, -0.1), (28.4, 0.08)].iter().map(|&(z, dy)| vec3(o.x + fx(TOWER_SHAFT, z), y + dy, z)).collect();
+    crack(&mut g, &pts, Vec3::X, 0.2);
 
-    // Grass in the crown's joints and on the remnant, bushes on the crags' shoulders and round
-    // the foot, tufts in the seams.
+    // Grass in the crown's joints and on the remnant; bushes and tufts round the foot.
     let mut bush_rng = Rng::new(77);
     for (x, y) in [(4.0, -3.0), (7.0, 1.5), (1.0, -5.0), (8.6, -8.6), (-2.0, 4.0), (-6.0, 6.5), (-5.0, 2.0), (-8.0, 8.0)] {
         tuft(&mut g, &mut bush_rng, vec2(x, y).extend(crown_at(vec2(x, y))) + o3, 1.1);
     }
-    if BASE_V2 {
-        // On the ground, tucked in between the rocks, as painted.
-        for (bearing, r, size) in [(-16.0, 21.5, 4.2), (-75.0, 22.0, 4.0), (-100.0, 22.5, 4.0), (-160.0, 21.5, 4.2), (108.0, 21.5, 4.0), (168.0, 21.0, 4.0), (42.0, 19.5, 3.6), (150.0, 25.5, 3.8)] {
-            clump_bush(&mut g, &mut bush_rng, (Vec2::from_angle(f32::to_radians(bearing)) * r).extend(0.4), size, 0.62, OLIVE, 1.1);
-        }
-        // Grass in a fringe round the rocks' feet, at the threshold either side of the sill,
-        // and in the gaps between the rocks.
-        for (bearing, r) in [(14.0, 17.0), (-8.0, 18.5), (24.0, 18.0), (-40.0, 19.0), (70.0, 18.5), (100.0, 20.0), (-128.0, 19.5), (175.0, 18.5), (-60.0, 24.5), (60.0, 24.0), (-52.0, 21.0), (-80.0, 21.5), (138.0, 21.0), (110.0, 24.0), (-120.0, 22.0), (-150.0, 20.0), (32.0, 21.5), (84.0, 16.5)] {
-            tuft(&mut g, &mut bush_rng, (Vec2::from_angle(f32::to_radians(bearing)) * r).extend(0.05), 1.3);
-        }
-        for dy in [-2.2, 6.4] {
-            tuft(&mut g, &mut bush_rng, vec3(o.x + TOWER_BASE.0 + 1.6, o.y + door_y + dy, 0.05), 1.1);
-        }
-        // Along the path's edges, so it frays into the grass.
-        for (x, dy) in [(14.5, -2.6), (16.2, 2.9), (18.6, -2.8), (21.0, 3.4), (23.4, -3.4), (25.6, 3.8), (27.4, -2.2)] {
-            tuft(&mut g, &mut bush_rng, vec3(x, door_y + 0.6 + (x - 13.6) * 0.12 + dy, 0.05), 1.0);
-        }
-        // On the plinth's shoulder, where the shaft steps in from it.
-        let shoulder = TOWER_BASE.1 - 0.3;
-        for (x, y) in [(shoulder, -7.5), (shoulder, -2.5), (shoulder, 6.5), (3.5, shoulder), (-4.0, shoulder), (-8.0, shoulder)] {
-            tuft(&mut g, &mut bush_rng, vec3(o.x + x, o.y + y, TOWER_BASE.3), 0.9);
-        }
-    } else {
-        for (x, y, z, r) in [(19.0, -11.0, 0.6, 4.6), (12.0, -15.5, 19.0, 4.2), (-15.0, 10.0, 12.6, 4.0), (14.5, 17.0, 0.8, 4.4), (2.0, 21.0, 0.8, 4.0), (-19.0, 16.0, 3.8, 4.0), (-14.0, -19.0, 0.6, 4.2), (-20.0, -8.0, 3.0, 4.0)] {
-            clump_bush(&mut g, &mut bush_rng, vec3(x, y, z), r, 0.62, OLIVE, 1.1);
-        }
-        for (x, y, z) in [(15.5, 3.5, 1.2), (18.0, -4.5, 1.2), (12.0, 7.0, 1.2), (8.0, -17.5, 9.0), (-9.0, 15.5, 8.0), (-15.0, -14.0, 8.8), (22.5, 6.0, 0.0), (-4.0, -21.0, 0.0)] {
-            tuft(&mut g, &mut bush_rng, vec3(x, y, z), 1.3);
-        }
+    // On the ground, tucked in between the rocks, as painted.
+    for (bearing, r, size) in [(-16.0, 21.5, 4.2), (-75.0, 22.0, 4.0), (-100.0, 22.5, 4.0), (-160.0, 21.5, 4.2), (108.0, 21.5, 4.0), (168.0, 21.0, 4.0), (42.0, 19.5, 3.6), (150.0, 25.5, 3.8)] {
+        clump_bush(&mut g, &mut bush_rng, (Vec2::from_angle(f32::to_radians(bearing)) * r).extend(0.4), size, 0.62, OLIVE, 1.1);
     }
-    // The path: trodden earth from the door's step out over the bed to the front left.
-    let bed = if BASE_V2 { 0.1 } else { 1.25 };
+    // Grass in a fringe round the rocks' feet, at the threshold either side of the sill,
+    // and in the gaps between the rocks.
+    for (bearing, r) in [(14.0, 17.0), (-8.0, 18.5), (24.0, 18.0), (-40.0, 19.0), (70.0, 18.5), (100.0, 20.0), (-128.0, 19.5), (175.0, 18.5), (-60.0, 24.5), (60.0, 24.0), (-52.0, 21.0), (-80.0, 21.5), (138.0, 21.0), (110.0, 24.0), (-120.0, 22.0), (-150.0, 20.0), (32.0, 21.5), (84.0, 16.5)] {
+        tuft(&mut g, &mut bush_rng, (Vec2::from_angle(f32::to_radians(bearing)) * r).extend(0.05), 1.3);
+    }
+    for dy in [-2.2, 6.4] {
+        tuft(&mut g, &mut bush_rng, vec3(o.x + TOWER_BASE.0 + 1.6, o.y + door_y + dy, 0.05), 1.1);
+    }
+    // Along the path's edges, so it frays into the grass.
+    for (x, dy) in [(14.5, -2.6), (16.2, 2.9), (18.6, -2.8), (21.0, 3.4), (23.4, -3.4), (25.6, 3.8), (27.4, -2.2)] {
+        tuft(&mut g, &mut bush_rng, vec3(x, door_y + 0.6 + (x - 13.6) * 0.12 + dy, 0.05), 1.0);
+    }
+    // On the plinth's shoulder, where the shaft steps in from it.
+    let shoulder = TOWER_BASE.1 - 0.3;
+    for (x, y) in [(shoulder, -7.5), (shoulder, -2.5), (shoulder, 6.5), (3.5, shoulder), (-4.0, shoulder), (-8.0, shoulder)] {
+        tuft(&mut g, &mut bush_rng, vec3(o.x + x, o.y + y, TOWER_BASE.3), 0.9);
+    }
+    // The path: trodden earth from the sill out over the bare earth to the front left.
+    let bed = 0.1;
     for (i, (x, r, z)) in [(12.0, 1.9, bed), (13.6, 2.3, bed), (15.4, 2.3, bed), (17.0, 2.2, bed), (20.4, 2.5, 0.06), (22.3, 2.7, 0.06), (24.2, 2.9, 0.06), (26.0, 3.1, 0.06)].into_iter().enumerate() {
         ground_patch(&mut g, Mat::Clay, 0.84, vec2(x, door_y + 0.6 + (x - 13.6) * 0.12), r, z + i as f32 * 0.004, i as f32 + 1.0);
     }
