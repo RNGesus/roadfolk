@@ -227,6 +227,7 @@ enum Grain {
     Gravel = 15,
     /// Basalt on the inside of a mineral channel, shaded by its walls.
     VeinBank = 16,
+    HighlandGrass = 17,
 }
 
 impl Mat {
@@ -290,7 +291,7 @@ impl Mat {
             Hair => [106, 60, 32],
             Breeches => [168, 120, 80],
             Deer => [176, 104, 56],
-            Basalt => [110, 100, 81],
+            Basalt => [117, 101, 91],
             Gravel => [150, 122, 93],
             Megalith => [164, 144, 116],
             Sandstone => [214, 182, 148],

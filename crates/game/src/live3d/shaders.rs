@@ -46,22 +46,38 @@ vec3 highland_light(vec3 stone, vec3 p, int kind, float edge, vec3 n, vec3 sun, 
     float key = max(dot(n, sun), 0.0) * mix(0.15, 1.0, shadow);
     vec3 fill = vec3(0.63, 0.63, 0.66) * (0.94 + 0.08 * n.z) * mix(0.54, 1.0, sqrt(sky));
     vec3 light = fill + vec3(0.86, 0.73, 0.60) * key;
+    if (kind == 17) return stone * (vec3(0.68, 0.75, 0.59) + vec3(0.51, 0.45, 0.32) * key) * mix(0.64, 1.0, sqrt(sky));
     if (kind == 15) return stone * (0.91 + 0.13 * noise(p * 1.7) + 0.06 * noise(p * 5.2)) * light;
-    vec3 grain = vec3(p.x + p.z * 0.32, p.y - p.z * 0.46, p.z * 0.73);
-    float stain = noise(grain * 0.58);
-    float fleck = noise(grain * 2.4 + stain);
-    float grit = noise(p * 7.5);
-    float worn = smoothstep(0.42, 0.82, stain * 0.64 + fleck * 0.36);
-    vec3 mineral = stone * mix(vec3(0.986, 0.975, 1.00), vec3(1.091, 1.068, 1.055), worn);
-    mineral *= 0.94 + 0.075 * fleck + 0.055 * grit;
-    // Tiny angular grains run through each broader patch. A fresh edge has a narrow
-    // sunlit rim, chipped wider here and there along the stone.
-    vec2 st = vec2(0.74 * (p.x - p.y), 0.43 * (p.x + p.y) - 0.82 * p.z) * 1.65 + vec2(stain, fleck) * 0.75;
-    float chip = hash(vec3(floor(st), step(1.0, fract(st.x) + fract(st.y))));
-    mineral *= 0.968 + 0.064 * chip;
-    float rim = kind == 14 ? 1.0 - smoothstep(0.02, 0.06 + 0.32 * fleck + 0.12 * chip, edge) : 0.0;
-    vec3 face = mineral * light;
-    return face + mineral * vec3(0.17, 0.15, 0.10) * rim * (0.35 + key * 0.65) * (0.65 + worn * 0.35);
+    // Flakes split across the grain. Most have weathered flush with the surrounding
+    // stone. A few edges still carry a hairline crack or a pale fresh chip.
+    vec2 st = vec2(0.69 * p.x - 0.78 * p.y + 0.26 * p.z, 0.42 * p.x + 0.35 * p.y + 0.94 * p.z) * 0.74;
+    float fold = noise(p * 0.70);
+    st += vec2(fold - 0.5, noise(p * 0.53 + 7.0) - 0.5) * 0.41;
+    vec2 cell = floor(st), f = fract(st);
+    float nearest = 8.0, next = 9.0, grain = 0.5;
+    for (int j = -1; j <= 1; ++j) {
+        for (int i = -1; i <= 1; ++i) {
+            vec2 tile = vec2(float(i), float(j));
+            float seed = hash(vec3(cell + tile, 3.7));
+            vec2 delta = tile + 0.16 + 0.68 * vec2(seed, hash(vec3(cell + tile, 8.3))) - f;
+            float d = dot(delta, delta);
+            if (d < nearest) { next = nearest; nearest = d; grain = seed; }
+            else { next = min(next, d); }
+        }
+    }
+    // A flake has a scuffed interior and uneven colour all the way to its broken edge.
+    vec3 cleft = vec3(p.x + 0.41 * p.z, p.y - 0.31 * p.z, p.z * 0.78);
+    float scuff = noise(cleft * 1.55 + vec3(fold, grain * 0.25, 0.0));
+    float grit = noise(cleft * 4.6);
+    float joint = next - nearest;
+    float weather = smoothstep(0.40, 0.78, 0.7 * fold + 0.3 * scuff + 0.26 * (grain - 0.5));
+    float crack = (1.0 - smoothstep(0.0, 0.052, joint)) * weather;
+    float chip = (1.0 - smoothstep(0.0, 0.15, joint)) * smoothstep(0.58, 0.93, grain) * weather;
+    float wear = 0.88 + 0.047 * grain + 0.089 * fold + 0.13 * scuff + 0.046 * grit;
+    vec3 face = stone * (wear - 0.15 * crack - 0.08 * min(nearest, 0.65));
+    face += stone * vec3(0.17, 0.13, 0.10) * chip;
+    float rim = kind == 14 ? 1.0 - smoothstep(0.03, 0.14 + 0.26 * fold, edge) : 0.0;
+    return face * light + stone * vec3(0.28, 0.22, 0.17) * rim * (0.30 + key * 0.70) * (0.54 + 0.46 * grain);
 }
 "#
     };
@@ -288,7 +304,7 @@ void main() {
         gl_FragColor = vec4(mix(vec3(0.35), hue, 0.8) * (0.55 + 0.45 * max(dot(n, Sun), 0.0)), 1.0);
         return;
     }
-    if (kind >= 13 && kind <= 16) {
+    if (kind >= 13 && kind <= 17) {
         gl_FragColor = vec4(highland_light(albedo, pos, kind, uv.x, n, Sun, lit(n), sky_seen(n)), 1.0);
         return;
     }

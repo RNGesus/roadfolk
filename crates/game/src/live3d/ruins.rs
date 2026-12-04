@@ -1146,7 +1146,7 @@ fn tower_shaft(g: &mut Geo, mat: Mat, shade: f32, o: Vec2, b: (f32, f32, f32, f3
         for j in 0..=last {
             let [a, b, c, d] = [grid[i][j], grid[k][j], grid[k][j + 1], grid[i][j + 1]];
             let pair = if rng.f() < 0.5 { [[a, b, c], [a, c, d]] } else { [[a, b, d], [b, c, d]] };
-            let tone = if j == joint { 0.86 } else if j == joint + 1 { 0.67 } else { rng.range(0.96, 1.04) };
+            let tone = if j == joint { 0.86 } else if j == joint + 1 { 0.67 } else { rng.range(0.986, 1.014) };
             // How much warmer it catches the light: the ledges most, the front corner's narrow
             // bevel only a little.
             let warm = if j == joint { 0.20 } else if cols[i].0 == 3 { 0.35 } else if corner { 0.8 } else { 0.0 };
@@ -1160,6 +1160,10 @@ fn tower_shaft(g: &mut Geo, mat: Mat, shade: f32, o: Vec2, b: (f32, f32, f32, f3
             if n == Vec3::ZERO { continue; }
             let out = ((t[0] + t[1] + t[2]).truncate() / 3.0 - o).extend(0.0);
             let n = if n.dot(out).abs() < 0.05 * out.length() { n * n.z.signum() } else { n * n.dot(out).signum() };
+            // The broad wall changes bearing gently between breaks. Keep the bevels,
+            // pockets and chipped ledges sharp where they turn away from that face.
+            let wall = if n.x.abs() > n.y.abs() { Vec3::X * n.x.signum() } else { Vec3::Y * n.y.signum() };
+            let n = if warm == 0.0 && tone > 0.94 && n.dot(wall) > 0.83 { n.lerp(wall, 0.77).normalize() } else { n };
             let start = g.vertices.len();
             let cuts = cuts_for(std::iter::once(t));
             cut_tri(g, mat, shade * tone * (1.0 + 0.06 * warm), n, t, cuts);
@@ -1280,9 +1284,9 @@ fn tower_grass(g: &mut Geo, rng: &mut Rng, at: Vec3, size: f32) {
                 let from = g.vertices.len();
                 face_to(g, Mat::Foliage, 1.0, (d * 0.24).extend(1.0).normalize(), &t);
                 for v in &mut g.vertices[from..] {
-                    let k = if v.position == tip { 1.10 } else { 0.79 };
-                    v.normal.w = nature::WALK_THIN;
-                    v.color[..3].copy_from_slice(&[197., 184., 56.].map(|c| (c * k * light) as u8));
+                    let leaf = if v.position == tip { [179., 196., 55.] } else { [126., 153., 44.] };
+                    v.normal.w = super::Grain::HighlandGrass as u8 as f32;
+                    v.color[..3].copy_from_slice(&leaf.map(|c| (c * light) as u8));
                 }
             }
         }
