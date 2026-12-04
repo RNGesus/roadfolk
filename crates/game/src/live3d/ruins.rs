@@ -246,8 +246,10 @@ pub fn colliders(kind: RuinKind) -> Vec<(Vec2, f32)> {
             // wall ring.
             let mid = SHRINE_FRONT - 3.5;
             let mut out: Vec<(Vec2, f32)> = [10.6, -2.15].into_iter().flat_map(|x| [1.3, 3.6, 5.9].map(|d| (vec2(x, SHRINE_FRONT - d), 1.25))).collect();
-            out.extend([(vec2(-5.6, mid + 0.5), 3.6), (vec2(-10.2, 1.0), 5.0), (vec2(-6.2, 9.0), 2.8), (vec2(-17.8, -2.0), 2.9), (vec2(18.3, 0.5), 5.0), (vec2(14.8, -0.6), 3.0), (vec2(25.0, 4.6), 2.9)]);
-            out.extend([(vec2(17.5, 10.5), 2.4), (vec2(12.2, 14.0), 1.9), (vec2(1.0, 19.5), 1.6), (vec2(-8.2, 16.0), 2.2)]);
+            out.push((vec2(-5.6, mid + 0.5), 3.6));
+            out.extend(SHRINE_BLOCKS.iter().map(|&(c, half, ..)| (c, half.max_element() * 0.95)));
+            out.extend(SHRINE_BOULDERS.iter().map(|&(c, half, ..)| (c, half.max_element() * 0.8)));
+            out.push((vec2(-12.6, 10.4), 1.2));
             out.extend(shrine_wall().map(|(c, _)| (c, 1.5)));
             out.into_iter().map(|(c, r)| (turn.rotate(c), r)).collect()
         }
@@ -319,7 +321,7 @@ pub fn accents(kind: RuinKind) -> [Accent; 2] {
         // Amber, then ice blue.
         RuinKind::HarbourLight => [painted(Mat::RuneAmber, vec3(1.0, 0.56, 0.16)), repeat(Mat::RuneAmber, [70, 140, 236], vec3(0.46, 0.72, 1.0))],
         // Violet, then rose.
-        RuinKind::Shrine => [painted(Mat::RuneViolet, vec3(0.56, 0.3, 0.86)), repeat(Mat::RuneViolet, [240, 84, 160], vec3(0.92, 0.34, 0.62))],
+        RuinKind::Shrine => [painted(Mat::RuneViolet, vec3(0.66, 0.46, 0.88)), repeat(Mat::RuneViolet, [240, 84, 160], vec3(0.92, 0.34, 0.62))],
         // Crimson, then emerald.
         RuinKind::StoneRing => [painted(Mat::RuneCrimson, vec3(0.88, 0.22, 0.28)), repeat(Mat::RuneCrimson, [26, 128, 84], vec3(0.24, 0.8, 0.52))],
     }
@@ -779,26 +781,6 @@ fn crack(g: &mut Geo, points: &[Vec3], n: Vec3, w: f32) {
             let lift = n * 0.04;
             let q = [p[0] - side + lift, p[1] - side + lift, p[1] + side + lift, p[0] + side + lift];
             g.face(Mat::Void, 1.4, n, &q, &[Vec2::ZERO; 4]);
-        }
-    });
-}
-
-/// A clump of leaf cubes round `at`, about `r` across, `leaf` (the lit tops, and the sides),
-/// as the paintings tuck them into the rocks.
-fn cube_bush(g: &mut Geo, rng: &mut Rng, at: Vec3, r: f32, (top, side): (Vec3, Vec3)) {
-    let top = top * jitter(rng, 0.06);
-    let s = (r * 0.42).max(0.5);
-    let n = ((r / s) * (r / s) * 1.6).round().clamp(3.0, 14.0) as usize;
-    g.one_part(|g| {
-        nature::leaf_cube(g, at - vec3(r * 0.45, r * 0.45, 0.2), at + vec3(r * 0.45, r * 0.45, r * 0.55), side * 0.9, side * 0.7);
-        for i in 0..n {
-            let a = i as f32 * 2.399 + rng.range(-0.3, 0.3);
-            let d = if i == 0 { 0.0 } else { r * rng.range(0.25, 0.62) };
-            let h = if i == 0 { r * 0.55 } else { r * rng.range(0.05, 0.45) * (1.0 - d / r) };
-            let m = s * rng.range(0.8, 1.15);
-            let c = at + vec3(a.cos() * d, a.sin() * d, h + m * 0.5);
-            let rgb = top * jitter(rng, 0.07) * (0.88 + 0.12 * (h / r));
-            nature::leaf_cube(g, c - Vec3::splat(m * 0.5), c + Vec3::splat(m * 0.5), rgb, side);
         }
     });
 }
@@ -2703,17 +2685,6 @@ fn outcrop_rim(g: &mut Geo, rng: &mut Rng, mat: Mat, (tone, lid): (f32, f32), ba
     });
 }
 
-/// `n` corners round an ellipse of `half` about `c`, turned by `turn`, each a little off.
-fn ragged(rng: &mut Rng, c: Vec2, half: Vec2, turn: f32, n: usize) -> Vec<Vec2> {
-    (0..n)
-        .map(|i| {
-            let a = (i as f32 + 0.5 + rng.range(-0.2, 0.2)) / n as f32 * TAU;
-            let p = vec2(a.cos() * half.x, a.sin() * half.y) * rng.range(0.9, 1.06);
-            c + Vec2::from_angle(turn).rotate(p)
-        })
-        .collect()
-}
-
 /// The corners of a rectangle of `half` about `c`, turned by `turn`, each corner cut back by
 /// about `cut`.
 fn squared(rng: &mut Rng, c: Vec2, half: Vec2, turn: f32, cut: f32) -> Vec<Vec2> {
@@ -2741,7 +2712,7 @@ const SHRINE_DOOR: (f32, f32, f32) = (4.0, SHRINE_LINTEL + 0.6 + 6.6, 6.6);
 /// the door, and its two ends come round to meet the great blocks either side of the slab.
 const SHRINE_WALL: (Vec2, f32, f32, f32) = (vec2(SHRINE_DOOR.0, -17.0), 20.0, 44.0, -226.0);
 /// How many blocks the wall ring's courses are long.
-const SHRINE_WALL_N: usize = 35;
+const SHRINE_WALL_N: usize = 46;
 
 /// The stones of the low wall ring round the yard behind the shrine (slab frame): for each
 /// block of its bottom course, its middle and the angle it runs along.
@@ -2756,11 +2727,34 @@ fn shrine_wall_at(k: f32) -> (Vec2, f32) {
     (c + Vec2::from_angle(a) * r, a + FRAC_PI_2)
 }
 
-/// The shrine yard's olive grass, and the greener grass its rim fades into.
-const YARD: [u8; 3] = [156, 160, 88];
-const YARD_EDGE: [u8; 3] = [128, 162, 92];
+/// The faceted blocks flanking the shrine's slab (slab frame): (middle, half size, turn, top
+/// over the middle, its tip, how it narrows, tone). The painting's right: the tall block in
+/// front of the slab's right side, its top at the door's middle and falling to the right, a
+/// low one before it and one behind. The painting's left: the great block under the ivy, a
+/// tall step on its inner shoulder against the slab, and a lower one outside it.
+const SHRINE_BLOCKS: [(Vec2, Vec2, f32, f32, Vec2, f32, f32); 6] = [
+    (vec2(-10.0, 3.4), vec2(5.0, 4.0), 0.05, 14.6, vec2(0.36, 0.05), 0.16, 0.98),
+    (vec2(-5.6, 10.6), vec2(2.8, 2.4), -0.2, 6.0, vec2(0.25, 0.2), 0.2, 0.94),
+    (vec2(18.3, 0.5), vec2(5.2, 4.6), -0.05, 17.5, vec2(-0.34, 0.08), 0.16, 1.0),
+    (vec2(14.8, -0.6), vec2(2.4, 3.2), 0.1, 29.0, vec2(-0.5, 0.12), 0.14, 1.02),
+    (vec2(25.0, 4.6), vec2(3.2, 2.8), 0.3, 5.4, vec2(-0.3, 0.12), 0.2, 0.95),
+    (vec2(-17.8, -2.0), vec2(2.8, 3.0), 0.4, 5.5, vec2(0.3, 0.0), 0.22, 0.93),
+];
+/// The fallen boulders out front: (middle, half size, top, tip): two at the left front, a
+/// small one at front centre and two at the right front.
+const SHRINE_BOULDERS: [(Vec2, Vec2, f32, Vec2); 5] = [
+    (vec2(17.5, 10.5), vec2(2.9, 2.5), 3.8, vec2(-0.27, 0.1)),
+    (vec2(12.2, 14.4), vec2(2.6, 2.2), 2.2, vec2(0.2, 0.18)),
+    (vec2(1.0, 19.5), vec2(2.3, 2.0), 1.9, vec2(-0.15, 0.22)),
+    (vec2(-8.2, 16.0), vec2(3.0, 2.5), 2.5, vec2(0.25, 0.12)),
+    (vec2(-17.0, 9.0), vec2(2.4, 2.1), 3.0, vec2(0.3, 0.05)),
+];
+
+/// The shrine yard's ochre-olive grass, and the duller grass its rim fades into.
+const YARD: [u8; 3] = [170, 150, 66];
+const YARD_EDGE: [u8; 3] = [150, 140, 60];
 /// The olive leaves of the shrine's ivy and clumps: lit tops, and the darker sides under them.
-const IVY: (Vec3, Vec3) = (vec3(192.0, 175.0, 66.0), vec3(140.0, 128.0, 44.0));
+const IVY: (Vec3, Vec3) = (vec3(198.0, 186.0, 74.0), vec3(142.0, 132.0, 48.0));
 
 /// Woodland: a warm brown slab in a forest clearing, its pointed top split by a tall lancet
 /// opening, the right half of the point broken down in steps. A sealed round stone door is set
@@ -2883,7 +2877,7 @@ fn shrine() -> RuinModel {
             for k in 0..12 {
                 let (a, b) = (PI / 6.0 + k as f32 * PI / 18.0, PI / 6.0 + (k + 1) as f32 * PI / 18.0);
                 let at = |ang: f32, r: f32| c + n * 0.06 + (-side * ang.cos() + up * ang.sin()) * r;
-                face_to(g, Mat::RuneViolet, 0.5, n, &[at(a, door_r - 0.05), at(b, door_r - 0.05), at(b, door_r + 0.3), at(a, door_r + 0.3)]);
+                face_to(g, Mat::RuneViolet, 0.36, n, &[at(a, door_r - 0.05), at(b, door_r - 0.05), at(b, door_r + 0.3), at(a, door_r + 0.3)]);
             }
         });
         g.one_part(|g| {
@@ -2919,54 +2913,39 @@ fn shrine() -> RuinModel {
         // Moss in a cushion along the middle of its top, as painted.
         let lid: Vec<Vec2> = base.iter().map(|&p| c + (p - c) * 0.95 - (p - c).normalize_or_zero() * 0.75).collect();
         let hx = (x0 - x1) * 0.5;
-        shrine_moss(&mut g, &mut moss, (c - vec2(hx * 0.6, 0.0), c + vec2(hx * 0.6, 0.0)), deep * 0.2, &lid, (c, top, slope));
+        shrine_moss(&mut g, &mut moss, (c - vec2(hx * 0.7, 0.0), c + vec2(hx * 0.7, 0.0)), deep * 0.3, &lid, (c, top, slope));
     }
-    // The faceted outcrops flanking it: (middle, half size, turn, corners, top over the
-    // middle, its tip, how it narrows).
-    let blocks: [(Vec2, Vec2, f32, usize, f32, Vec2, f32); 6] = [
-        // The painting's right: the tall block in front of the column, its top falling to
-        // the right, and a low one before it.
-        (vec2(-10.2, 1.0), vec2(5.4, 4.2), 0.05, 7, 15.5, vec2(0.29, -0.06), 0.22),
-        (vec2(-6.2, 9.0), vec2(3.0, 2.6), -0.2, 6, 6.0, vec2(0.15, 0.25), 0.25),
-        // The painting's left: the great block under the ivy, a step on its inner shoulder,
-        // and a lower one outside it.
-        (vec2(18.3, 0.5), vec2(5.2, 4.6), -0.05, 7, 17.5, vec2(-0.26, 0.08), 0.2),
-        (vec2(14.8, -0.6), vec2(2.4, 3.2), 0.1, 6, 29.0, vec2(-0.4, 0.12), 0.18),
-        (vec2(25.0, 4.6), vec2(3.4, 3.0), 0.3, 6, 5.4, vec2(-0.3, 0.12), 0.22),
-        // A low one at the right column's foot, behind the tall block.
-        (vec2(-17.8, -2.0), vec2(2.8, 3.0), 0.4, 6, 5.5, vec2(0.3, 0.0), 0.25),
-    ];
-    for (i, &(c, half, turn, n, top, tip, taper)) in blocks.iter().enumerate() {
-        // Broad flat faces round the big ones, their corners cut back unevenly; the small
-        // ones rougher.
-        let base = if n == 7 { squared(&mut rng, c, half, turn, half.min_element() * 0.4) } else { ragged(&mut rng, c, half, turn, n) };
-        let z0 = if i == 3 { 12.0 } else { -2.0 };
-        outcrop(&mut g, &mut rng, stone, ([0.98, 0.94, 1.0, 1.02, 0.95, 0.93][i], 1.0), &base, (z0, top), tip, taper, 0.35);
+    // The faceted outcrops flanking it, broad flat facets with worn rims and angled tops:
+    // (middle, half size, turn, top over the middle, its tip, how it narrows, tone).
+    for &(c, half, turn, top, tip, taper, tone) in &SHRINE_BLOCKS {
+        let base = squared(&mut rng, c, half, turn, half.min_element() * 0.45);
+        let z0 = if half.x < 2.6 && top > 20.0 { 12.0 } else { -2.0 };
+        outcrop_rim(&mut g, &mut rng, stone, (tone, 1.1), &base, (z0, top), tip, taper, 0.16, 0.45);
+        if top > 10.0 {
+            let lid: Vec<Vec2> = base.iter().map(|&p| c + (p - c) * (1.0 - taper) - (p - c).normalize_or_zero() * 0.8).collect();
+            let w = Vec2::from_angle(turn) * half.x * 0.55;
+            shrine_moss(&mut g, &mut moss, (c - w, c + w), half.y * 0.32, &lid, (c, top, tip));
+        }
     }
-    // The four painted boulders: two at the left front, a small one at front centre and one
-    // at the right front, low and wider than tall, each sunk half its depth into the grass.
-    for &(c, half, top, tip, n) in &[
-        (vec2(17.5, 10.5), vec2(3.0, 2.6), 3.8, vec2(-0.27, 0.1), 6),
-        (vec2(12.2, 14.4), vec2(2.7, 2.3), 2.2, vec2(0.2, 0.18), 5),
-        (vec2(1.0, 19.5), vec2(2.4, 2.1), 1.9, vec2(-0.15, 0.22), 6),
-        (vec2(-8.2, 16.0), vec2(3.1, 2.6), 2.5, vec2(0.25, 0.12), 5),
-    ] {
+    // The fallen boulders out front, low and wider than tall, each sunk into the grass.
+    for &(c, half, top, tip) in &SHRINE_BOULDERS {
         let turn = rng.range(0.0, TAU);
-        let base = ragged(&mut rng, c, half, turn, n);
-        outcrop(&mut g, &mut rng, stone, (0.92, 1.0), &base, (-1.5, top), tip, 0.18, 0.2);
+        let base = squared(&mut rng, c, half, turn, half.min_element() * 0.5);
+        outcrop_rim(&mut g, &mut rng, stone, (0.95, 1.12), &base, (-1.5, top), tip, 0.2, 0.18, 0.35);
     }
 
-    // The low ruined wall ring round the yard behind: three level courses of blocks set
+    // The low ruined wall ring round the yard behind: four level courses of small blocks set
     // square to the ring where it stands, its top broken in steps and a few gaps. A block of
     // an upper course stands where both blocks under it do. Each run of a course is one part,
     // inked round its outline, its joints drawn darker.
-    let keep: [usize; SHRINE_WALL_N] = [1, 2, 2, 3, 2, 2, 3, 3, 3, 2, 3, 3, 3, 0, 1, 3, 3, 3, 3, 3, 2, 3, 3, 3, 3, 1, 0, 2, 3, 3, 3, 2, 3, 2, 1];
+    let keep: [usize; SHRINE_WALL_N] = [2, 3, 3, 4, 4, 3, 3, 4, 4, 4, 3, 2, 3, 4, 4, 4, 3, 3, 1, 0, 2, 3, 4, 4, 4, 3, 3, 4, 4, 4, 4, 3, 2, 2, 3, 4, 4, 3, 0, 1, 3, 4, 4, 3, 2, 1];
     let mut wall_rng = Rng::new(0x5_4220);
     let (ring_c, ..) = SHRINE_WALL;
-    let half_deep = 1.15;
-    for course in 0..3 {
+    let half_deep = 1.0;
+    let half_long = std::f32::consts::PI * SHRINE_WALL.1 * (SHRINE_WALL.2 - SHRINE_WALL.3).abs() / 180.0 / SHRINE_WALL_N as f32 * 0.5 - 0.04;
+    for course in 0..4 {
         let shift = if course % 2 == 1 { 0.5 } else { 0.0 };
-        let (z0, z1) = if course == 0 { (-1.0, 1.6) } else { (1.7 * course as f32, 1.7 * course as f32 + 1.6) };
+        let (z0, z1) = if course == 0 { (-1.0, 1.2) } else { (1.3 * course as f32, 1.3 * course as f32 + 1.2) };
         let stands = |i: usize| if shift > 0.0 { i + 1 < SHRINE_WALL_N && keep[i] > course && keep[i + 1] > course } else { keep[i] > course };
         let mut i = 0;
         while i < SHRINE_WALL_N {
@@ -2978,133 +2957,193 @@ fn shrine() -> RuinModel {
                 let first = i;
                 while i < SHRINE_WALL_N && stands(i) {
                     let (c, along) = shrine_wall_at(i as f32 + 0.5 + shift);
-                    let base = squared(&mut wall_rng, c, vec2(1.34, half_deep), along, 0.05);
-                    let tone = 0.82 * jitter(&mut wall_rng, 0.05);
-                    outcrop(g, &mut wall_rng, Mat::Sandstone, (tone, 1.1), &base, (z0, z1), Vec2::ZERO, 0.0, 0.0);
+                    let base = squared(&mut wall_rng, c, vec2(half_long, half_deep), along, 0.06);
+                    let tone = 0.7 * jitter(&mut wall_rng, 0.06);
+                    // The top course's blocks a little uneven, as weathered.
+                    let tip = if keep[i] == course + 1 { vec2(wall_rng.range(-0.05, 0.05), wall_rng.range(-0.05, 0.05)) } else { Vec2::ZERO };
+                    outcrop_rim(g, &mut wall_rng, Mat::Sandstone, (tone, 1.12), &base, (z0, z1), tip, 0.02, 0.0, 0.12);
                     if i > first {
                         // The joint with the block before: a dark line down its outer and inner
                         // faces and across its top.
                         let (p, along) = shrine_wall_at(i as f32 + shift);
                         let out = (p - ring_c).normalize();
-                        let t = Vec2::from_angle(along) * 0.07;
+                        let t = Vec2::from_angle(along) * 0.06;
                         for side in [1.0, -1.0] {
                             let q = p + out * (half_deep + 0.03) * side;
-                            let pts = [(q - t).extend(z0 + 0.9), (q + t).extend(z0 + 0.9), (q + t).extend(z1 - 0.03), (q - t).extend(z1 - 0.03)];
+                            let pts = [(q - t).extend(z0 + 0.9), (q + t).extend(z0 + 0.9), (q + t).extend(z1 - 0.15), (q - t).extend(z1 - 0.15)];
                             face_to(g, Mat::Sandstone, 0.5, (out * side).extend(0.0), &pts);
                         }
-                        let (a, b) = (p - out * half_deep, p + out * half_deep);
-                        face_to(g, Mat::Sandstone, 0.55, Vec3::Z, &[(a - t).extend(z1 + 0.03), (b - t).extend(z1 + 0.03), (b + t).extend(z1 + 0.03), (a + t).extend(z1 + 0.03)]);
                     }
                     i += 1;
                 }
             });
         }
     }
-
-    // Ivy from the left blocks up to the gable's top: a thin vine, and rounded clumps on it
-    // bulging out past the outline, as painted.
-    let vine = [vec3(24.0, 5.0, -0.5), vec3(23.2, 4.4, 7.0), vec3(21.6, 3.0, 13.5), vec3(19.4, 1.6, 20.5), vec3(17.4, 0.6, 26.0), vec3(16.2, 0.0, 31.0), vec3(14.2, -0.4, 36.5), vec3(10.6, -0.8, 42.0)];
-    for w in vine.windows(2) {
-        let (a, b) = (w[0], w[1]);
-        hewn(&mut g, Mat::Bark, 0.8, (a.truncate(), Vec2::splat(0.22), a.z), (b.truncate(), Vec2::splat(0.18), b.z + 0.3), 0.3);
-    }
+    // Ivy hanging over the wall's top here and there, flat against it.
     let mut leaf_rng = Rng::new(0x5_421f);
-    for &(x, y, z, r) in &[(10.8, -0.6, 41.6, 2.0), (14.8, 0.0, 36.4, 3.2), (16.0, 0.4, 31.6, 3.4), (16.6, 1.0, 26.8, 3.4), (18.6, 1.6, 21.6, 3.2), (22.6, 3.4, 13.0, 2.8), (24.6, 5.2, 4.0, 2.4)] {
-        ivy(&mut g, &mut leaf_rng, vec3(x, y, z), r, 0.6);
+    for k in [4.5, 13.5, 24.5, 34.0, 42.0] {
+        let (p, _) = shrine_wall_at(k);
+        let out = (p - ring_c).normalize();
+        let z = 1.3 * keep[k as usize] as f32 - 0.4;
+        ivy(&mut g, &mut leaf_rng, (p + out * 0.9).extend(z), 1.9, 0.5);
     }
-    // Flatter ones spilling down the great block's face.
-    for &(x, y, z, r) in &[(20.0, 5.0, 11.0, 2.6), (16.0, 5.0, 6.0, 2.4)] {
-        ivy(&mut g, &mut leaf_rng, vec3(x, y, z), r, 0.45);
-    }
-    // Roots: a thick, sinuous trunk down the left great block's front and one down the right
-    // front block, each rising into a leafy clump. Its foot flares into buttresses that split
-    // into broad, flattened roots, flowing low toward the eye and down over the ground, a
-    // finer fork off each. None near the door.
-    let root = (Mat::Driftwood, 1.1);
-    let mut root_rng = Rng::new(0x5_2007);
-    for ((top, foot, sway, press), fan) in [
-        ((vec3(23.0, 4.0, 12.6), vec3(21.6, 6.0, 0.5), 0.7, 0.0), [72.0, 100.0, 45.0, 128.0]),
-        ((vec3(-11.4, 4.3, 15.2), vec3(-9.6, 6.0, 0.5), -0.7, 0.25), [108.0, 80.0, 135.0, 52.0]),
-    ] {
-        // Bending two or three times as it follows the rock down.
-        let trunk: Vec<Vec3> = (0..=10)
-            .map(|k| {
-                let u = k as f32 / 10.0;
-                top.lerp(foot, u) + Vec3::X * sway * (u * PI * 2.6).sin() * (1.0 - 0.6 * u) - Vec3::Y * press * (u * PI).sin()
+
+    // Ivy up the left blocks and the gable's left edge: two thick vines twisting round each
+    // other, and many small leaf clumps along them, standing out past the outline and
+    // spilling down the great block's face, as painted.
+    let vine = [
+        vec3(22.4, 6.4, -0.4), vec3(21.0, 6.0, 4.0), vec3(20.0, 5.6, 8.5), vec3(19.2, 5.2, 13.0), vec3(18.2, 4.4, 17.4), vec3(16.8, 3.4, 20.6),
+        vec3(15.6, 2.8, 24.6), vec3(14.2, 1.6, 28.6), vec3(12.8, 0.0, 32.2), vec3(12.2, -0.4, 36.0), vec3(11.0, -0.4, 39.6), vec3(9.2, -0.4, 43.0),
+    ];
+    let twist = |k: f32, phase: f32| -> Vec<Vec3> {
+        (0..vine.len() * 3 - 2)
+            .map(|i| {
+                let u = i as f32 / 3.0;
+                let (j, f) = ((u as usize).min(vine.len() - 2), u.fract());
+                let f = if u as usize >= vine.len() - 1 { 1.0 } else { f };
+                let p = vine[j].lerp(vine[j + 1], f);
+                let a = u * 2.2 + phase;
+                p + vec3(a.cos() * k, a.sin() * k * 0.6, 0.0)
             })
-            .collect();
-        tube(&mut g, root.0, root.1, &trunk, (0.5, 1.0), 1.0, 7);
+            .collect()
+    };
+    let bark = (Mat::Driftwood, 0.92);
+    tube(&mut g, bark.0, bark.1, &twist(0.45, 0.0), (0.62, 0.22), 1.0, 6);
+    tube(&mut g, bark.0, bark.1 * 0.94, &twist(0.45, PI), (0.5, 0.18), 1.0, 6);
+    for (i, w) in vine.windows(2).enumerate() {
+        let side = if i % 2 == 0 { 1.0 } else { -1.0 };
+        let p = w[0].lerp(w[1], 0.55);
+        let r = leaf_rng.range(2.0, 2.6) * if p.z > 38.0 { 0.8 } else { 1.0 };
+        let at = p + vec3(side * leaf_rng.range(1.0, 1.7), leaf_rng.range(0.5, 1.0), leaf_rng.range(-0.4, 0.4));
+        ivy(&mut g, &mut leaf_rng, at, r, 0.7);
+        if i % 2 == 1 {
+            let q = w[0].lerp(w[1], 0.05) + vec3(-side * 1.3, 0.8, 0.0);
+            let r = leaf_rng.range(1.4, 1.8);
+            ivy(&mut g, &mut leaf_rng, q, r, 0.7);
+        }
+        // Every third one spills a smaller clump below it.
+        if i % 3 == 1 && p.z > 6.0 && p.z < 30.0 {
+            ivy(&mut g, &mut leaf_rng, at + vec3(side * 0.6, 0.6, -2.4), r * 0.7, 0.6);
+        }
+    }
+    // Roots: the vines' foot, and a short gnarled tree standing on the ground in front of the
+    // right block. Each foot flares into buttresses that split into broad, flattened roots
+    // flowing low over the ground and the boulders, a finer fork off each. None near the door.
+    let root = (Mat::Driftwood, 1.0);
+    let mut root_rng = Rng::new(0x5_2007);
+    let tree_foot = vec3(-12.6, 10.4, 0.3);
+    for (foot, fan) in [(vine[0] + Vec3::Z * 0.9, [72.0, 100.0, 40.0, 130.0]), (tree_foot, [100.0, 70.0, 140.0, 40.0])] {
         for (k, deg) in fan.into_iter().enumerate() {
             let dir = Vec2::from_angle((deg as f32).to_radians());
             let side = dir.perp();
-            let len = root_rng.range(6.0, 8.4);
+            let len = root_rng.range(4.2, 5.6);
             let bend = root_rng.range(-0.7, 0.7);
             let main = k < 3;
-            // The first three leave the trunk as buttresses, flaring the foot out.
             let from = if main {
-                let b = (foot.truncate() + dir * 1.3).extend(0.4);
-                tube(&mut g, root.0, root.1, &[foot + Vec3::Z * 1.4, foot + Vec3::Z * 0.6 + (dir * 0.6).extend(0.0), b], (0.85, 1.0), 0.8, 7);
+                let b = (foot.truncate() + dir * 1.2).extend(0.4);
+                tube(&mut g, root.0, root.1, &[foot + Vec3::Z * 1.4, foot + Vec3::Z * 0.6 + (dir * 0.6).extend(0.0), b], (0.85, 0.95), 0.8, 7);
                 b
             } else {
                 foot
             };
             let at = |u: f32, z: f32, s: f32| (from.truncate() + dir * len * u + side * s).extend(z);
-            let path = [from, at(0.3, 0.35, bend * 0.4), at(0.6, 0.25, bend), at(0.85, 0.05, bend * 0.6), at(1.0, -0.25, bend * 0.2)];
-            let r = if main { (1.0, 0.22) } else { (0.7, 0.16) };
+            let path = [from, at(0.3, 0.45, bend * 0.4), at(0.6, 0.3, bend), at(0.85, 0.08, bend * 0.6), at(1.0, -0.25, bend * 0.2)];
+            let r = if main { (0.95, 0.22) } else { (0.65, 0.16) };
             tube(&mut g, root.0, root.1 * 0.97, &path, r, 0.45, 6);
-            // A finer fork off its middle, swinging out to one side.
             let s = if bend > 0.0 { -1.0 } else { 1.0 };
             let (a, fdir) = (path[1].lerp(path[2], 0.5), (dir + side * s * 0.6).normalize());
-            let fork = [a, (a.truncate() + fdir * len * 0.25).extend(0.2), (a.truncate() + fdir * len * 0.5).extend(-0.2)];
-            tube(&mut g, root.0, root.1 * 0.94, &fork, (0.45, 0.12), 0.55, 5);
+            let fork = [a, (a.truncate() + fdir * len * 0.25).extend(0.2), (a.truncate() + fdir * len * 0.45).extend(-0.2)];
+            tube(&mut g, root.0, root.1 * 0.94, &fork, (0.42, 0.12), 0.55, 5);
         }
     }
-    // The yard's warm olive grass inside the wall ring and out in front, with a few orange
-    // flowers.
-    yard(&mut g, Mat::Hay, vec2(2.0, -6.0), &[(SHRINE_WALL.0, SHRINE_WALL.1 + 2.0), (vec2(1.0, 3.0), 19.5)], 0.05, 2.5, (YARD, YARD_EDGE));
+    // The right tree: a thick trunk twisting up out of its roots, splitting into three
+    // limbs, under a wide, low crown of leaf clumps.
+    let trunk: Vec<Vec3> = (0..=6).map(|k| {
+        let u = k as f32 / 6.0;
+        tree_foot + vec3((u * 5.0).sin() * 0.5, (u * 4.0).cos() * 0.3 - 0.3, u * 6.4)
+    }).collect();
+    tube(&mut g, root.0, root.1, &trunk, (1.05, 0.6), 1.0, 7);
+    let fork = *trunk.last().unwrap();
+    for (k, dir) in [vec2(1.0, 0.3), vec2(-0.9, 0.5), vec2(0.1, -1.0)].into_iter().enumerate() {
+        let tip = fork + (dir.normalize() * 3.6).extend(2.2 + k as f32 * 0.5);
+        tube(&mut g, root.0, root.1, &[fork - Vec3::Z * 0.6, fork.lerp(tip, 0.5) + Vec3::Z * 0.5, tip], (0.55, 0.3), 1.0, 6);
+    }
+    for i in 0..8 {
+        let a = i as f32 * 2.399;
+        let d = if i == 0 { 0.0 } else { 2.4 + 2.2 * ((i % 3) as f32 / 2.0) };
+        let at = fork + vec3(a.cos() * d, a.sin() * d * 0.8, 3.0 + leaf_rng.range(-0.6, 1.2) - d * 0.12);
+        let r = leaf_rng.range(1.7, 2.2);
+        ivy(&mut g, &mut leaf_rng, at, r, 0.8);
+    }
+
+    // The warm olive grass over the whole island, the yard inside the wall ring and out in
+    // front, with orange flowers scattered over it and tufts along its edge.
+    let floor = g.vertices.len();
+    yard(&mut g, Mat::Hay, vec2(2.0, -6.0), &[(SHRINE_WALL.0, SHRINE_WALL.1 + 2.0), (vec2(1.0, 3.0), 19.5), (Vec2::ZERO, 25.0)], 0.05, 3.5, (YARD, YARD_EDGE));
+    // Under the door panel the slab's shade would leave a dark tunnel: the painting shows
+    // lit grass through the opening, so the grass there is painted lighter.
+    for v in &mut g.vertices[floor..] {
+        let p = v.position.truncate();
+        let k = 1.0 + 0.4 * ((1.5 - ((p.x - 4.2) / 5.2).abs()).clamp(0.0, 1.0) * (1.5 - ((p.y + 6.5) / 6.5).abs()).clamp(0.0, 1.0)).min(1.0);
+        for ch in &mut v.color[..3] {
+            *ch = (*ch as f32 * k).min(255.0) as u8;
+        }
+    }
     let mut bloom = Rng::new(0x5_4221);
     g.one_part(|g| {
-        for _ in 0..16 {
-            let at = vec2(bloom.range(-16.0, 18.0), bloom.range(-34.0, 20.0));
-            if at.distance(SHRINE_WALL.0) > SHRINE_WALL.1 - 2.0 && at.distance(vec2(2.0, 5.0)) > 19.0 {
+        for _ in 0..70 {
+            let at = vec2(bloom.range(-24.0, 26.0), bloom.range(-36.0, 24.0));
+            if at.distance(SHRINE_WALL.0) > SHRINE_WALL.1 - 2.0 && at.length() > 23.0 {
                 continue;
             }
-            let k = 0.28;
-            face_to(g, Mat::Ochre, 1.0, Vec3::Z, &[(at + vec2(-k, 0.0)).extend(0.1), (at + vec2(0.0, -k)).extend(0.1), (at + vec2(k, 0.0)).extend(0.1), (at + vec2(0.0, k)).extend(0.1)]);
+            if at.x > -3.6 && at.x < 12.6 && at.y > -12.0 && at.y < 0.0 {
+                continue;
+            }
+            let k = bloom.range(0.32, 0.46);
+            let turn = Vec2::from_angle(bloom.range(0.0, FRAC_PI_2));
+            let tone = bloom.range(0.9, 1.08);
+            for petal in [vec2(1.0, 0.0), vec2(0.0, 1.0), vec2(-1.0, 0.0), vec2(0.0, -1.0)] {
+                let c = at + turn.rotate(petal) * k * 0.7;
+                let (u, v) = (turn.rotate(petal) * k * 0.55, turn.rotate(petal.perp()) * k * 0.4);
+                face_to(g, Mat::Ochre, tone, Vec3::Z, &[(c - u).extend(0.1), (c + v).extend(0.1), (c + u).extend(0.1), (c - v).extend(0.1)]);
+            }
         }
     });
-    // A leafy clump on the right front block, and small ones at the feet.
-    ivy(&mut g, &mut leaf_rng, vec3(-11.5, 2.5, 16.0), 3.2, 0.8);
-    for (x, y, r) in [(-2.0, 8.0, 1.8), (9.0, 8.0, 2.0), (-20.0, 6.0, 2.2), (27.0, 1.0, 2.0)] {
-        cube_bush(&mut g, &mut leaf_rng, vec3(x, y, 0.0), r, IVY);
+    // Small leafy clumps tucked against the rocks' feet.
+    for (x, y, r) in [(-2.6, 7.6, 1.5), (8.6, 7.6, 1.6), (-19.0, 5.0, 1.8), (26.0, 1.0, 1.7), (14.6, 12.6, 1.5), (-5.0, 16.8, 1.5)] {
+        ivy(&mut g, &mut leaf_rng, vec3(x, y, r * 0.35), r, 0.9);
     }
     for (x, y) in [(5.0, 6.0), (-2.0, 12.0), (0.0, -12.0), (-6.0, -14.0), (6.0, -16.0), (10.0, 12.0), (-10.0, 14.0), (14.0, 18.0)] {
         tuft(&mut g, &mut leaf_rng, vec3(x, y, 0.0), 1.3);
     }
-    // Thicker grass round the feet of the rocks (their fronts and flanks) and inside the wall,
-    // none on the path through the door.
+    // Thicker grass round the feet of the rocks (their fronts and flanks), inside the wall
+    // and round the island's edge, none on the path through the door.
     let mut grass = Rng::new(0x5_7071);
     let mut spots = Vec::new();
-    for (c, half, k) in [
-        (vec2(-10.2, 1.0), vec2(5.4, 4.2), 4),
-        (vec2(18.3, 0.5), vec2(5.2, 4.6), 4),
-        (vec2(25.0, 4.6), vec2(3.4, 3.0), 2),
-        (vec2(-6.2, 9.0), vec2(3.0, 2.6), 2),
-        (vec2(-17.8, -2.0), vec2(2.8, 3.0), 2),
-        (vec2(17.5, 10.5), vec2(3.0, 2.6), 2),
-        (vec2(-8.2, 16.0), vec2(3.1, 2.6), 2),
-    ] {
-        for _ in 0..k {
+    for &(c, half, ..) in SHRINE_BLOCKS.iter() {
+        for _ in 0..3 {
             let a = grass.range(-0.5, PI + 0.5);
             spots.push(c + vec2(a.cos() * (half.x + 0.5), a.sin() * (half.y + 0.5)));
         }
     }
+    for &(c, half, ..) in SHRINE_BOULDERS.iter() {
+        let a = grass.range(0.0, PI);
+        spots.push(c + vec2(a.cos() * (half.x + 0.4), a.sin() * (half.y + 0.4)));
+    }
     for i in (1..SHRINE_WALL_N).step_by(4) {
         let (p, _) = shrine_wall_at(i as f32 + 0.5);
-        spots.push(p + (SHRINE_WALL.0 - p).normalize() * grass.range(1.8, 2.6));
+        spots.push(p + (SHRINE_WALL.0 - p).normalize() * grass.range(1.6, 2.4));
+    }
+    for i in 0..30 {
+        let a = (i as f32 + grass.range(-0.3, 0.3)) / 30.0 * TAU;
+        let p = Vec2::from_angle(a) * grass.range(23.5, 25.5);
+        if p.distance(SHRINE_WALL.0) < SHRINE_WALL.1 + 1.5 {
+            continue;
+        }
+        spots.push(p);
     }
     for p in spots.into_iter().filter(|p| !(p.x > -2.0 && p.x < 10.5 && p.y > -2.0 && p.y < 14.0)) {
-        let r = grass.range(1.0, 1.5);
+        let r = grass.range(1.0, 1.6);
         tuft(&mut g, &mut grass, p.extend(0.0), r);
     }
     // Each face of the stone its own value, as painted: faces turned to the painting's light
@@ -3128,7 +3167,7 @@ fn shrine() -> RuinModel {
     let turn = Quat::from_rotation_z(HARBOUR_TURN);
     // The glow hugs the top of the door's rim, with a fainter wash down its left side.
     let rim = |deg: f32, out: f32| turn * vec3(door_x + deg.to_radians().cos() * (door_r + 0.2), SHRINE_FRONT + out, door_z + deg.to_radians().sin() * (door_r + 0.2));
-    let halos = [(58.0, 0.7, 0.4), (74.0, 0.85, 0.4), (90.0, 0.9, 0.4), (106.0, 0.85, 0.4), (122.0, 0.7, 0.4), (40.0, 0.5, -0.1), (22.0, 0.35, -0.1)]
+    let halos = [(62.0, 0.4, 0.4), (78.0, 0.5, 0.4), (90.0, 0.55, 0.4), (102.0, 0.5, 0.4), (118.0, 0.4, 0.4), (42.0, 0.25, -0.1)]
         .into_iter()
         .map(|(deg, strength, out)| Halo { at: rim(deg, out), r: 2.5, strength, tune: "" })
         .collect();
@@ -3170,7 +3209,14 @@ fn shrine_joint(g: &mut Geo, mat: Mat, points: &[Vec3], n: Vec3) {
 /// A cushion of moss along the top of a shrine block: from `a` to `b` (x, y), `width` across,
 /// kept inside `lid` and laid on the plane `top` over `c`, tipping `slope` a unit.
 fn shrine_moss(g: &mut Geo, rng: &mut Rng, (a, b): (Vec2, Vec2), width: f32, lid: &[Vec2], (c, top, slope): (Vec2, f32, Vec2)) {
-    joint_moss(g, rng, a, b, width, lid, |p| top + slope.dot(p - c) + 0.12);
+    let from = g.vertices.len();
+    joint_moss(g, rng, a, b, width, lid, |p| top + slope.dot(p - c) + 0.3);
+    // Lighter and warmer than the watchtower's: the painting's moss catches the sun.
+    for v in &mut g.vertices[from..] {
+        for (ch, k) in v.color[..3].iter_mut().zip([1.5, 1.45, 1.15]) {
+            *ch = (*ch as f32 * k).min(255.0) as u8;
+        }
+    }
 }
 
 /// A rounded clump of ivy leaves round `at` (its middle), about `r` across: leaf cubes in a
