@@ -2787,8 +2787,11 @@ fn shrine() -> RuinModel {
     let wide = |p: Vec2| mid + (p - mid) * (half + Vec2::splat(REVEAL)) / half;
     let apex = vec2(4.4, 49.6);
     g.one_part(|g| {
+        // The legs set back under the door panel on both faces, so its lintel overhangs them.
         for (x0, x1) in [(9.6, 11.6), (-3.2, -1.1)] {
-            prism_bevel(g, stone, 0.95, &[vec2(x0, -2.0), vec2(x1, -2.0), vec2(x1, SHRINE_LINTEL), vec2(x0, SHRINE_LINTEL)], (foot, 0.0), &[0, 2], BEVEL);
+            let from = g.vertices.len();
+            prism_bevel(g, stone, 0.92, &[vec2(x0, -2.0), vec2(x1, -2.0), vec2(x1, SHRINE_LINTEL), vec2(x0, SHRINE_LINTEL)], (foot - 1.6, 0.0), &[0, 2], BEVEL);
+            pose(g, from, Quat::IDENTITY, -Vec3::Y * 0.8);
         }
         // The left arm: straight up its outer edge, then one clean slope to the apex.
         let mut left = vec![vec2(3.7, SHRINE_LINTEL), vec2(12.3, SHRINE_LINTEL), vec2(12.3, 14.2), vec2(11.6, 14.9), vec2(11.7, 16.3), vec2(12.3, 16.8), vec2(12.3, 26.8), vec2(12.1, 33.0), vec2(11.4, 38.6), vec2(10.9, 39.4), vec2(10.3, 39.5), vec2(9.8, 42.2), apex];
@@ -2910,7 +2913,11 @@ fn shrine() -> RuinModel {
         let base = squared(&mut rng, c, vec2((x0 - x1) * 0.5, deep * 0.5), turn, 0.7);
         let (top, slope) = ((t0 + t1) * 0.5, vec2((t0 - t1) / (x0 - x1), tip_y));
         outcrop_rim(&mut g, &mut rng, stone, (0.97, 1.08), &base, (z0, top), slope, 0.1, 0.22, 0.45);
-        // Moss in a cushion along the middle of its top, as painted.
+        // Moss in a cushion along the middle of its top, as painted (none on the low block,
+        // whose top sits in the slab's shade and would read as a hole).
+        if z0 < 0.0 {
+            continue;
+        }
         let lid: Vec<Vec2> = base.iter().map(|&p| c + (p - c) * 0.95 - (p - c).normalize_or_zero() * 0.75).collect();
         let hx = (x0 - x1) * 0.5;
         shrine_moss(&mut g, &mut moss, (c - vec2(hx * 0.7, 0.0), c + vec2(hx * 0.7, 0.0)), deep * 0.3, &lid, (c, top, slope));
@@ -3099,7 +3106,7 @@ fn shrine() -> RuinModel {
             if at.x > -3.6 && at.x < 12.6 && at.y > -12.0 && at.y < 0.0 {
                 continue;
             }
-            let k = bloom.range(0.32, 0.46);
+            let k = bloom.range(0.5, 0.7);
             let turn = Vec2::from_angle(bloom.range(0.0, FRAC_PI_2));
             let tone = bloom.range(0.9, 1.08);
             for petal in [vec2(1.0, 0.0), vec2(0.0, 1.0), vec2(-1.0, 0.0), vec2(0.0, -1.0)] {
