@@ -1218,22 +1218,26 @@ fn tower_rim(g: &mut Geo, from: usize, a: Vec3, b: Vec3) {
 /// a flake has come away, leaving a shelf that peters out round the other side.
 fn tower_crag(g: &mut Geo, rng: &mut Rng, base: &[Vec2], out: Vec2, top: f32, fall: f32, shade: f32) -> ([Vec3; 3], Vec3) {
     let c = base.iter().copied().sum::<Vec2>() / base.len() as f32;
-    let flank = Vec2::from_angle(out.to_angle() + rng.range(-1.3, 1.3));
-    let slope = out * -fall + out.perp() * rng.range(-0.15, 0.15);
+    let flank = Vec2::from_angle(out.to_angle() + rng.range(-0.77, 0.77));
+    let slope = out * (-fall * 0.46) + out.perp() * rng.range(-0.10, 0.10);
     let mut profile = Vec::new();
     for &p in base {
         let v = (p - c).normalize();
-        let brow = p - out * (top * 0.09) - v * rng.range(0.3, 1.75);
-        let rim = rng.range(0.32, 1.55);
+        let batter = rng.range(0.18, 0.45);
+        let rim = rng.range(0.16, 0.55);
+        let nick = rng.range(-0.18, 0.18);
+        let shelf = p - out * 0.22 - v * rng.range(0.06, 0.30);
+        let z = top * (0.46 + v.dot(flank.perp()) * 0.11) + rng.range(-0.25, 0.25);
+        let bite = (v.dot(flank) + 0.28).clamp(0.0, 1.0) * rng.range(0.88, 1.12) * (top * 0.22).min(3.0);
+        let step = shelf - flank * bite;
+        let brow = step - v * batter;
         let lid = brow - v * rim;
-        let h = top + slope.dot(lid - c) + rng.range(-0.35, 0.35);
-        let shelf = p - out * 0.45 - v * rng.range(-0.18, 0.48);
-        let z = h * (0.50 + v.dot(flank.perp()) * 0.20) + rng.range(-0.13, 0.13) * h;
-        let bite = (v.dot(flank) + 0.14).clamp(0.0, 1.0).powi(3) * rng.range(0.75, 1.25) * (top * 0.14).min(1.95);
-        profile.push([p.extend(-2.2), shelf.extend(z), (shelf - v * bite).extend(z + 0.035 + bite * 0.62),
-            brow.extend(h - rim * rng.range(0.65, 1.35)), lid.extend(h)]);
+        let h = top + slope.dot(lid - c) + nick;
+        profile.push([p.extend(-2.2), shelf.extend(z), step.extend(z + bite * 0.13),
+            brow.extend(h - rim * rng.range(0.75, 1.45)), lid.extend(h)]);
     }
-    let crest = (c - out * 0.9).extend(top + 0.45);
+    let centre = c - out * 0.9;
+    let crest = centre.extend(top + slope.dot(centre - c));
     g.one_part(|g| {
         for i in 0..profile.len() {
             let (a, b) = (profile[i], profile[(i + 1) % profile.len()]);
@@ -1651,13 +1655,13 @@ fn watchtower() -> RuinModel {
         let inner = r < 17.0;
         let c = toward * (r - if inner { 1.75 } else { 0.6 });
         let half = vec2(out + if inner { 1.55 } else { 0.3 }, along + 0.4);
-        let base = squared(&mut rough, c, half, turn, (half.min_element() * 0.60).min(3.2));
+        let base = squared(&mut rough, c, half, turn, (half.min_element() * 0.39).min(2.4));
         if inner {
             shelves.push(tower_crag(&mut g, &mut rough, &base, toward, top, fall, [0.98, 1.01, 0.95, 1.0][i % 4]));
         } else {
-            let slope = toward * -fall + toward.perp() * rough.range(-0.18, 0.18);
+            let slope = toward * (-fall * 0.65) + toward.perp() * rough.range(-0.12, 0.12);
             let tone = if bearing == 56.0 { 0.89 } else { 0.98 };
-            outcrop_rim(&mut g, &mut rough, stone, (tone, 1.08), &base, (-2.0, top), slope, 0.28, 0.32, 0.50);
+            outcrop_rim(&mut g, &mut rough, stone, (tone, 1.08), &base, (-2.0, top), slope, 0.16, 0.21, 0.27);
         }
     }
     for (bearing, r, size) in [(34.0, 25.0, 1.3), (66.0, 26.0, 1.0), (-48.0, 26.0, 1.2), (162.0, 24.0, 1.1), (-150.0, 23.5, 1.3), (100.0, 23.5, 0.9)] {
