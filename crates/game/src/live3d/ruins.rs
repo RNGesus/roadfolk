@@ -1315,7 +1315,7 @@ fn tower_grass(g: &mut Geo, rng: &mut Rng, at: Vec3, size: f32) {
                 let from = g.vertices.len();
                 face_to(g, Mat::Foliage, 1.0, (d * 0.24).extend(1.0).normalize(), &t);
                 for v in &mut g.vertices[from..] {
-                    let leaf = if v.position == tip { [179., 196., 55.] } else { [126., 153., 44.] };
+                    let leaf = if v.position == tip { [185., 159., 83.] } else { [128., 112., 60.] };
                     v.normal.w = super::Grain::HighlandGrass as u8 as f32;
                     v.color[..3].copy_from_slice(&leaf.map(|c| (c * light) as u8));
                 }
