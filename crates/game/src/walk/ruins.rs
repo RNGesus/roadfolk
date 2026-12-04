@@ -165,13 +165,14 @@ pub(super) fn dots(m: &Meshes, frame: Mat4, t: f32, eye: Vec3, toward: Vec3, rig
         let p = frame.transform_point3(h.at) + toward * 0.4;
         let d = p.distance(eye);
         let far = if walk { ((d / STEP - 6.0) / 4.0).clamp(0.0, 1.0) } else { 0.0 };
-        let k = h.strength * (1.0 + 0.5 * far);
+        let (strength, r) = h.tuned();
+        let k = strength * (1.0 + 0.5 * far);
         // Soft dots stacked smaller and brighter towards the middle, so the glow is strongest
         // at its heart and fades out with no edge, `r` its outer reach. No faint outer layer:
         // thin amber over a blue sky blends to grey, a pale fringe.
         for (j, (size, alpha, white)) in [(1.0, 0.14, 0.0), (0.82, 0.26, 0.0), (0.65, 0.45, 0.05)].into_iter().enumerate() {
             let c = accent.lerp(Vec3::ONE, white);
-            let size = h.r * size * (0.94 + 0.06 * a) * (1.0 + 0.3 * far);
+            let size = r * size * (0.94 + 0.06 * a) * (1.0 + 0.3 * far);
             out.push((d - 0.01 * j as f32, p + toward * 0.03 * j as f32, size, Color::new(c.x, c.y, c.z, (alpha * a * k).min(0.9)), true));
         }
     }

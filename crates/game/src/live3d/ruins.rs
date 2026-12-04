@@ -39,6 +39,20 @@ pub struct Halo {
     pub r: f32,
     /// How bright against a plain halo.
     pub strength: f32,
+    /// Its knob group in `assets/tune.txt` (`GROUP.glow` scales `strength`, `GROUP.reach`
+    /// scales `r`), or empty for none.
+    pub tune: &'static str,
+}
+
+impl Halo {
+    /// Its strength and reach as drawn now, after its knobs.
+    pub fn tuned(&self) -> (f32, f32) {
+        if self.tune.is_empty() {
+            return (self.strength, self.r);
+        }
+        let knob = |name: &str| crate::tune::get(&format!("{}.{name}", self.tune));
+        (self.strength * knob("glow"), self.r * knob("reach"))
+    }
 }
 
 /// Vapour rising from a ruin's accent, as the vapour concepts (`docs/concepts/ruins/*vapour*`)
@@ -1675,7 +1689,7 @@ fn watchtower() -> RuinModel {
             let count = ((to - from) / 1.65).round() as usize;
             for i in 0..count {
                 let z = from + (to - from) * (i as f32 + 0.5) / count as f32;
-                halos.push(Halo { at: o3 + vec3(s * (vein_face(z) + 0.05), s * (h - SEAM_IN), z), r: 1.45, strength: 0.13 });
+                halos.push(Halo { at: o3 + vec3(s * (vein_face(z) + 0.05), s * (h - SEAM_IN), z), r: 1.45, strength: 0.13, tune: "watchtower.vein" });
             }
         }
     }
@@ -2280,7 +2294,7 @@ fn harbour_light() -> RuinModel {
         floating: vec![Floating { geo: crystal, pivot: crystal_at, bob: (0.5, 4.6), turn: 0.35, phase: 0.0 }],
         accent: Vec3::ZERO,
         // A small glow at the crystal, and amber vapour rising from it up through the ring.
-        halos: vec![Halo { at: crystal_at, r: 4.0, strength: 1.5 }],
+        halos: vec![Halo { at: crystal_at, r: 4.0, strength: 1.5, tune: "" }],
         // Fume wrapping the crystal, rolling up out through the ring's break in a twisted plume.
         mist: vec![Mist {
             at: crystal_at + Vec3::Z * 2.5,
@@ -2950,7 +2964,7 @@ fn shrine() -> RuinModel {
     let rim = |deg: f32, out: f32| turn * vec3(door_x + deg.to_radians().cos() * (door_r + 0.2), SHRINE_FRONT + out, door_z + deg.to_radians().sin() * (door_r + 0.2));
     let halos = [(58.0, 0.7, 0.4), (74.0, 0.85, 0.4), (90.0, 0.9, 0.4), (106.0, 0.85, 0.4), (122.0, 0.7, 0.4), (40.0, 0.5, -0.1), (22.0, 0.35, -0.1)]
         .into_iter()
-        .map(|(deg, strength, out)| Halo { at: rim(deg, out), r: 2.5, strength })
+        .map(|(deg, strength, out)| Halo { at: rim(deg, out), r: 2.5, strength, tune: "" })
         .collect();
     // The wisp leaves the seam in front of the stone, then steps back into the lancet's
     // middle, so the stone above hides it until it curls out over the tip.
@@ -2995,12 +3009,16 @@ fn ivy(g: &mut Geo, rng: &mut Rng, at: Vec3, r: f32, flat: f32) {
 mod tests {
     use super::*;
 
-    /// Every vapour's knobs are in `assets/tune.txt` (a missing one panics in `tune::get`), and
-    /// the vapour shows: it has dots, all of them seen.
+    /// Every vapour's and halo's knobs are in `assets/tune.txt` (a missing one panics in
+    /// `tune::get`), and the vapour shows: it has dots, all of them seen.
     #[test]
     fn every_vapour_has_its_knobs() {
         for kind in RuinKind::ALL {
             let m = model(kind, 0);
+            for halo in &m.halos {
+                let (strength, r) = halo.tuned();
+                assert!(strength >= 0.0 && r > 0.0, "{kind:?}");
+            }
             for mist in &m.mist {
                 let puffs: Vec<_> = mist.puffs(3.0, 1, m.accent).collect();
                 assert!(!puffs.is_empty(), "{kind:?}");

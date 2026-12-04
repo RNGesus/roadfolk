@@ -1773,9 +1773,10 @@ fn draw_landmark(art: &art::RuinArt, p: Vec2, z: f32, t: f32) {
     for (i, h) in fx.halos.iter().enumerate() {
         let a = 0.78 + 0.22 * (t * 0.8 + i as f32 * 1.7).sin();
         let c = screen(h.at);
+        let (strength, r) = h.tuned();
         for (size, alpha, white) in [(1.0, 0.14, 0.0), (0.82, 0.26, 0.0), (0.65, 0.45, 0.05)] {
             let col = fx.accent.lerp(Vec3::ONE, white);
-            draw_circle(c.x, c.y, h.r * size * (0.94 + 0.06 * a) * k, rgba(col, (alpha * a * h.strength).min(0.9)));
+            draw_circle(c.x, c.y, r * size * (0.94 + 0.06 * a) * k, rgba(col, (alpha * a * strength).min(0.9)));
         }
     }
     for mist in &fx.mist {

@@ -138,7 +138,7 @@ function build(text) {
   box.replaceChildren();
   for (const section of sections) {
     const det = document.createElement("details");
-    det.open = true;
+    det.dataset.group = section.group;
     const sum = document.createElement("summary");
     sum.textContent = section.group;
     det.append(sum);
@@ -171,6 +171,18 @@ function build(text) {
     show(start);
     select.value = [...select.options].some((o) => o.value === start) ? start : "";
   }
+  focusSections();
+}
+
+// Only the knobs of the ruin in view are open (a view named "Watchtower, looking up" opens the
+// `watchtower.*` sections), so a long file doesn't bury them; with no match, all are open.
+function focusSections() {
+  const name = $("views").selectedOptions[0]?.value ? $("views").selectedOptions[0].text : "";
+  const slug = name.toLowerCase().replace(/^map:\s*/, "").split(",")[0].trim().replace(/\s+/g, "-");
+  const sections = [...document.querySelectorAll("#knobs details")];
+  const match = (d) => slug && (d.dataset.group === slug || d.dataset.group.startsWith(`${slug}.`));
+  const any = sections.some(match);
+  for (const d of sections) d.open = !any || match(d);
 }
 
 function show(query) {
@@ -179,7 +191,7 @@ function show(query) {
   $("game").src = `./?${q}${q ? "&" : ""}tune`;
   history.replaceState(null, "", `?${q}`);
 }
-$("views").onchange = () => { if ($("views").value) show($("views").value); else $("query").focus(); };
+$("views").onchange = () => { focusSections(); if ($("views").value) show($("views").value); else $("query").focus(); };
 $("go").onclick = () => show($("query").value);
 $("query").onkeydown = (e) => { if (e.key === "Enter") show($("query").value); };
 

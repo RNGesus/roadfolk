@@ -75,6 +75,8 @@ it runs:
   left and the knobs are sliders on the right. A slider rewrites `assets/tune.txt`, and the game (opened with
   `?tune`) shows the change within half a second, without a rebuild.
   - **Views** are the `@view Name = query` lines of `tune.txt`.
+    Picking one opens only the knob sections of the ruin it names ("Watchtower, looking up" opens `watchtower.*`), so
+    the page stays short. Keep each model to a handful of knobs.
   - **Variants** flips between the saved sets; **Save** stores the current knobs as a new one.
   - **Send note** appends a note to `target/tune-notes.md`, with the view, the variant and every knob that differs
     from the committed file. Read the notes before the next round.

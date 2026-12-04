@@ -14,6 +14,8 @@
 @view Shrine = demo&seed=7&walk&look-at=21,46&look-up=24
 @view Shrine, far = demo&seed=7&walk&look-at=21,48
 @view Map: stone ring = demo&seed=7&look-at=18,5&zoom=2
+@view Watchtower, looking up = demo&seed=7&walk&look-at=56,47&look-up=35
+@view Watchtower = demo&seed=7&walk&look-at=56,47&look-up=10
 @view Map: harbour light = demo&seed=7&look-at=26,11&zoom=2
 
 # Vapour (`live3d::ruins::Mist`): soft dots that gather at a ruin's accent and swirl up into the
@@ -89,3 +91,7 @@ shrine.vapour.curl = 2               # 0.5..4  1 slants from the start, higher c
 shrine.vapour.pale-low = 0.25        # 0..1  how far from the accent towards pale grey at the source
 shrine.vapour.pale-high = 0.6        # 0..1  the same at the top
 shrine.vapour.shade = 0.8            # 0..1  brightness of the darker strand
+
+# The watchtower: the soft cyan glow its two veins spill onto the stone beside them.
+watchtower.vein.glow = 1             # 0..4  brightness of the glow
+watchtower.vein.reach = 1            # 0.3..3  how far it spreads from the vein
