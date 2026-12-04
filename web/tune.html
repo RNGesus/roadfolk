@@ -169,7 +169,9 @@ function build(text) {
     select.add(new Option("Other (type a query)", ""));
     const start = new URLSearchParams(location.search).toString() || views[0]?.query || "demo&seed=7&walk";
     show(start);
-    select.value = [...select.options].some((o) => o.value === start) ? start : "";
+    // The address bar spells a query its own way (`demo=&seed=7`), so compare them normalised.
+    const norm = (q) => new URLSearchParams(q).toString();
+    select.value = [...select.options].find((o) => o.value && norm(o.value) === norm(start))?.value ?? "";
   }
   focusSections();
 }
