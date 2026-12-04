@@ -150,7 +150,7 @@ At this height it stands far above the woods round it, as the distance painting 
 | Path | 210, 150, 95 |
 | Seam core | 12, 225, 224 |
 
-The model's basalt is tuned until its lit face renders at about the painted value.
+The tower has its own basalt grain in the walk and the map bake. Fine grit runs through broader patches of warm iron stain. Shaded faces take cooler sky light, with some light reflected back into the hollows between rocks. Worn faces and bevels pick out the edges of the stone.
 
 **Effects:**
 - The seams use the emissive `Rune` grain in cyan, in shades set so the walk renders them at the painting's colours

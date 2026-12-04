@@ -130,6 +130,7 @@ float noise(vec3 x) {
 }
 "#,
     crate::live3d::leaf_light!(),
+    crate::live3d::basalt_light!(),
     r#"
 void main() {
     if (nrm.w > 10.5 && nrm.w < 11.5) {
@@ -207,6 +208,8 @@ void main() {
             float away = max(-dot(n, Sun), 0.0) * (0.6 + 0.4 * pow(max(dot(look, Sun), 0.0), 3.0));
             float glow = side * (0.35 * (1.0 - lit) + 0.4 * away);
             c = c * (1.0 - 0.5 * max(-n.z, 0.0)) + leaf * deep * vec3(0.50, 0.60, 0.28) * glow;
+        } else if (k == 13) {
+            c = basalt_light(albedo, pos, n, Sun, shadow, seen);
         } else if (k == 12) {
             c = albedo * (1.08 + 0.22 * noise(pos * 1.7 + vec3(0.0, 0.0, 3.0)));
             emissive = 1.0;

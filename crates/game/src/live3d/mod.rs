@@ -15,7 +15,7 @@
 use macroquad::prelude::*;
 use macroquad::texture::RenderPass;
 
-pub(crate) use shaders::{leaf_frame, leaf_light};
+pub(crate) use shaders::{basalt_light, leaf_frame, leaf_light};
 pub mod bakery;
 pub mod toolmaker;
 pub mod sawmill;
@@ -218,6 +218,8 @@ enum Grain {
     /// A ruin's glowing seam or crystal: emissive, unlit, and kept through the walk's haze.
     /// Past the walk's ink (11), which only its hulls carry.
     Rune = 12,
+    /// Weathered basalt on the highland watchtower. Its broken edges catch the light.
+    Basalt = 13,
 }
 
 impl Mat {
@@ -299,7 +301,8 @@ impl Mat {
         use Mat::*;
         match self {
             Tile | TileRidge | Slate | Moss | Ochre => Grain::Tile,
-            Limestone | Ashlar | Mortar | Clay | Soil | Rock | RustRock | CoalRock | Coal | Ore | Mud | Granite | Basalt | Megalith | Sandstone | Brownstone | OldCopper => Grain::Stone,
+            Limestone | Ashlar | Mortar | Clay | Soil | Rock | RustRock | CoalRock | Coal | Ore | Mud | Granite | Megalith | Sandstone | Brownstone | OldCopper => Grain::Stone,
+            Basalt => Grain::Basalt,
             // Flat marks on the stone: no grain, and so no ink of their own round them.
             Lichen => Grain::Plain,
             RuneCyan | RuneAmber | RuneViolet | RuneCrimson => Grain::Rune,
