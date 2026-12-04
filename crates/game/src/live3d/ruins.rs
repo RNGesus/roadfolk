@@ -896,7 +896,7 @@ fn tower_vein(g: &mut Geo, o: Vec2, s: f32, top: f32) {
     let mut kept = vec![None; source.len()];
     g.vertices.reserve(source.len());
     g.indices.reserve(old.len());
-    for idx in old.chunks_exact(3) {
+    for idx in old.as_chunks::<3>().0 {
         let v = [idx[0], idx[1], idx[2]].map(|i| source[i as usize]);
         let stone = v[0].normal.w == super::Grain::Basalt as u8 as f32 || v[0].normal.w == super::Grain::ChippedBasalt as u8 as f32;
         if !stone || v.iter().all(|v| (v.position.x - o.x) * s <= 8.0) || v.iter().all(|v| height(v.position, levels[1]) <= 0.0)
