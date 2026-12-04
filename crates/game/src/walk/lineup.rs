@@ -102,7 +102,7 @@ fn capture_grove(path: &str) {
     println!("{path}");
 }
 
-/// `--walk-lineup DIR --ruins`: for each ruin, into `DIR`:
+/// `--walk-lineup DIR --ruins [NAME,...]`: for each ruin (or those whose slug contains a NAME), into `DIR`:
 /// - `ruin-NAME.png`: its front painting beside the model, seen as the painting sees it
 ///   (orthographic, 45° round, 30° up) at the painting's scale: the painted island is the
 ///   ruin's footprint ([`live3d::ruins::island`]);
@@ -111,13 +111,16 @@ fn capture_grove(path: &str) {
 ///   `ruin-NAME-overlay-full.png`;
 /// - `ruin-NAME-sides.png`: four sides at about eye height.
 /// - `ruin-NAME-top.png`: from overhead, its front at the bottom.
-pub fn ruin_lineup(game: &Game, dir: &str) {
+pub fn ruin_lineup(game: &Game, names: &[String], dir: &str) {
     use crate::live3d;
     use sim::RuinKind;
     let mut scene = Scene::new(&game.world, &game.regions);
     let t = 2.0;
     for kind in RuinKind::ALL {
         let slug = super::ruins::slug(kind);
+        if !names.is_empty() && !names.iter().any(|n| slug.contains(n.as_str())) {
+            continue;
+        }
         let path = format!("{}/../../docs/concepts/ruins/{slug}-front.png", env!("CARGO_MANIFEST_DIR"));
         let painting = match std::fs::read(&path) {
             Ok(bytes) => Image::from_file_with_format(&bytes, Some(ImageFormat::Png)).expect("a PNG painting"),

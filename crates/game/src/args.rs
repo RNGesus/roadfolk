@@ -39,7 +39,8 @@ Native:
   --screenshot-frame N   Capture on frame N (default: 10; after any walk test)
   --walk-test            Run the first-person construction test and exit
   --walk-lineup DIR      Write four views of each building (or --nature, --ruins) and exit
-  --ruins                With --walk-lineup: each ruin beside its painting, and from four sides
+  --ruins [NAME,...]     With --walk-lineup: each ruin beside its painting, and from four sides;
+                         names (e.g. watchtower) keep only the ruins whose slug contains one
   --visible              Use a normal window instead of Xvfb for captures";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -67,6 +68,8 @@ pub struct Args {
     pub lineup: bool,
     pub nature: bool,
     pub ruins: bool,
+    /// With `--ruins`: keep only ruins whose slug contains one of these (all when empty).
+    pub ruin_names: Vec<String>,
     pub stock: bool,
     pub headless: bool,
     pub minutes: u32,
@@ -102,6 +105,7 @@ impl Args {
             lineup: false,
             nature: false,
             ruins: false,
+            ruin_names: Vec::new(),
             stock: false,
             headless: false,
             minutes: 20,
@@ -211,7 +215,12 @@ impl Args {
                 }
             }
             "--nature" => self.nature = true,
-            "--ruins" => self.ruins = true,
+            "--ruins" => {
+                self.ruins = true;
+                if let Some(names) = it.next_if(|v| !v.starts_with("--") && v != "-h") {
+                    self.ruin_names.extend(names.split(',').map(|n| n.trim().to_lowercase()).filter(|n| !n.is_empty()));
+                }
+            }
             "--debug-parts" => self.debug_parts = true,
             // In the browser the page does the watching (`?tune`), so the value is only native's.
             "--tune" => self.tune = Some(it.next_if(|v| !v.starts_with("--") && v != "-h").unwrap_or_else(|| "assets/tune.txt".into())),
@@ -305,13 +314,15 @@ mod tests {
 
     #[test]
     fn accepts_help_and_valid_options() {
-        let (args, errors) = parse("--help --seed meadow --demo --menu save --look-at 63,0 --size 1600x1000 --hq tower --kinds mill,Well --zoom 6");
+        let (args, errors) = parse("--help --seed meadow --demo --menu save --look-at 63,0 --size 1600x1000 --hq tower --kinds mill,Well --zoom 6 --ruins Watchtower,ring --lineup");
         assert!(errors.is_empty(), "{errors:?}");
         assert!(args.help && args.demo && !args.hq_castle);
         assert_eq!(args.look_at, Some(LookAt::Node(63, 0)));
         assert_eq!(args.size, (1600, 1000));
         assert_eq!(args.kinds, [BuildingKind::Mill, BuildingKind::Well]);
         assert_eq!(args.zoom, Some(6.0));
+        assert!(args.ruins && args.lineup);
+        assert_eq!(args.ruin_names, ["watchtower", "ring"]);
     }
 
     #[test]

@@ -406,7 +406,7 @@ async fn play(args: Args) {
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(dir) = &args.walk_lineup {
         if args.ruins {
-            walk::ruin_lineup(game, dir);
+            walk::ruin_lineup(game, &args.ruin_names, dir);
         } else if args.nature {
             walk::nature_lineup(game, dir);
         } else {
