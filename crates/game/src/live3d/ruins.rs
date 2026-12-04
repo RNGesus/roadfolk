@@ -422,11 +422,10 @@ fn chamfered(c: Vec2, half: Vec2, z: f32, chamfer: f32) -> [Vec3; 8] {
     ]
 }
 
-/// A chunk of broken stone standing on `outline` (convex, counter-clockwise from above) from
-/// `z0`, its top the plane `top` (its height at a point). Each side's rim is bevelled in and
-/// down by `bevel` (of the side's two ends), so its edges read worn; a side against a
-/// neighbour as high as it is takes 0, so no groove runs along the joint. One part.
-fn chunk(g: &mut Geo, mat: Mat, shade: f32, outline: &[Vec2], z0: f32, top: impl Fn(Vec2) -> f32, bevel: impl Fn(Vec2, Vec2) -> f32) {
+/// One stone of the crown. Each side gives its exposed foot and the width of its bevel.
+/// The lid meets its neighbour flush where the joint runs across a single plane.
+fn tower_chunk(g: &mut Geo, shade: f32, outline: &[Vec2], top: impl Fn(Vec2) -> f32, side: impl Fn(Vec2, Vec2) -> (f32, f32)) {
+    let mat = Mat::Basalt;
     // Corners that close up to under a tenth (as clipping leaves them) dropped first.
     let mut kept: Vec<Vec2> = Vec::new();
     for &p in outline {
@@ -439,7 +438,8 @@ fn chunk(g: &mut Geo, mat: Mat, shade: f32, outline: &[Vec2], z0: f32, top: impl
     }
     let outline = &kept[..];
     let n = outline.len();
-    let d: Vec<f32> = (0..n).map(|i| bevel(outline[i], outline[(i + 1) % n])).collect();
+    if n < 3 { return; }
+    let (foot, d): (Vec<_>, Vec<_>) = (0..n).map(|i| side(outline[i], outline[(i + 1) % n])).unzip();
     // The lid's corners: where the sides, each moved in by its bevel, cross.
     let lid: Vec<Vec3> = (0..n)
         .map(|i| {
@@ -448,7 +448,7 @@ fn chunk(g: &mut Geo, mat: Mat, shade: f32, outline: &[Vec2], z0: f32, top: impl
             let (n0, n1) = ((a - p).perp().normalize_or_zero(), (b - a).perp().normalize_or_zero());
             let det = n0.perp_dot(n1);
             let u = if det.abs() < 0.2 { (n0 + n1) * (d[j] + d[i]) * 0.5 / (1.0 + n0.dot(n1)).max(0.2) } else { vec2(d[j] * n1.y - d[i] * n0.y, d[i] * n0.x - d[j] * n1.x) / det };
-            let q = a + u;
+            let q = a + u.clamp_length_max(0.44 * a.distance(p).min(a.distance(b)));
             q.extend(top(q))
         })
         .collect();
@@ -461,7 +461,9 @@ fn chunk(g: &mut Geo, mat: Mat, shade: f32, outline: &[Vec2], z0: f32, top: impl
             let out = -(b - a).perp().normalize_or_zero();
             let along = (b - a).normalize_or_zero();
             let (ta, tb) = (a.extend(top(a) - drop[i]), b.extend(top(b) - drop[k]));
-            fine_quad(g, mat, shade, out.extend(0.0), [a.extend(z0), b.extend(z0), tb, ta], |p| vec2(p.truncate().dot(along), p.z), CELL);
+            if foot[i] < ta.z.max(tb.z) {
+                fine_quad(g, mat, shade, out.extend(0.0), [a.extend(foot[i].min(ta.z)), b.extend(foot[i].min(tb.z)), tb, ta], |p| vec2(p.truncate().dot(along), p.z), CELL);
+            }
             // The bevel, or where a side without one meets a bevelled corner, the wall's last
             // sliver up to the lid.
             let mut rim: Vec<Vec3> = Vec::new();
@@ -475,12 +477,19 @@ fn chunk(g: &mut Geo, mat: Mat, shade: f32, outline: &[Vec2], z0: f32, top: impl
             }
             let nrm = if d[i] > 0.0 { (rim[1] - rim[0]).cross(rim[2] - rim[0]).normalize_or_zero() } else { out.extend(0.0) };
             let nrm = if nrm.dot(out.extend(0.5)) < 0.0 { -nrm } else { nrm };
+            let start = g.vertices.len();
             face_to(g, mat, shade, nrm, &rim);
+            if d[i] > 0.0 { tower_rim(g, start, lid[i], lid[k]); }
         }
         let mid = lid.iter().copied().sum::<Vec3>() / n as f32;
         let tris: Vec<[Vec3; 3]> = (0..n).map(|i| [mid, lid[i], lid[(i + 1) % n]]).collect();
         let nrm = (lid[1] - lid[0]).cross(lid[2] - lid[0]).normalize_or_zero();
-        fine_tris(g, mat, shade, nrm * nrm.z.signum(), &tris);
+        let cuts = cuts_for(tris.iter());
+        for (i, t) in tris.iter().enumerate() {
+            let start = g.vertices.len();
+            cut_tri(g, mat, shade, nrm * nrm.z.signum(), t, cuts);
+            if d[i] > 0.0 { tower_rim(g, start, t[1], t[2]); }
+        }
     });
 }
 
@@ -757,7 +766,7 @@ fn clump_bush(g: &mut Geo, rng: &mut Rng, at: Vec3, r: f32, tall: f32, leaf: (Ve
 }
 
 /// The highland bushes' leaves, dark to light: olive.
-const OLIVE: (Vec3, Vec3) = (vec3(58.0, 62.0, 12.0), vec3(164.0, 148.0, 30.0));
+const OLIVE: (Vec3, Vec3) = (vec3(67.0, 68.0, 18.0), vec3(172.0, 149.0, 35.0));
 /// The meadow's: yellow-olive.
 const MEADOW: (Vec3, Vec3) = (vec3(60.0, 66.0, 12.0), vec3(172.0, 160.0, 32.0));
 /// The lakeshore's: yellow-green.
@@ -879,14 +888,14 @@ fn seam(g: &mut Geo, path: &[Vec3], n: Vec3, side: Vec3) {
         let steps = ((pair[1].z - pair[0].z) / 0.63).ceil() as usize;
         for j in usize::from(i > 0)..=steps {
             let at = pair[0].lerp(pair[1], j as f32 / steps as f32);
-            let end = ((at.z - lo).min(hi - at.z) / 1.65).clamp(0.0, 1.0);
+            let end = ((at.z - lo).min(hi - at.z) / 1.05).clamp(0.0, 1.0);
             let mut row = Vec::new();
             for (k, &(u, lift, tint)) in bands.iter().enumerate() {
                 let fleck = hash01((at.z.to_bits() >> 8) ^ (k as u32 * 7919));
-                let width = SEAM_HALF * (0.21 + 0.79 * end.sqrt()) * (0.95 + 0.07 * (at.z * 1.9 + u).sin());
+                let width = SEAM_HALF * (0.43 + 0.57 * end.sqrt()) * (0.985 + 0.03 * (at.z * 1.9 + u).sin());
                 let offset = 0.055 * (at.z * 1.3).sin() + 0.035 * (at.z * 2.8).cos();
                 let p = at + side * (u * width + offset) + n * (SEAM_PROUD + lift)
-                    + Vec3::Z * ((1.0 - end) * u * 0.39 + (fleck - 0.5) * 0.26 * end);
+                    + Vec3::Z * ((1.0 - end) * u * 0.64 + (fleck - 0.5) * 0.26 * end);
                 let mut rgb = Vec3::from_array(tint);
                 rgb = rgb.lerp(vec3(109., 199., 186.), ((fleck - 0.68) * 2.3).max(0.0) * (1.0 - u.abs()));
                 rgb = vec3(50., 70., 65.).lerp(rgb * (0.93 + 0.12 * fleck), 0.30 + 0.70 * end);
@@ -1029,7 +1038,7 @@ fn tower_shaft(g: &mut Geo, mat: Mat, shade: f32, o: Vec2, b: (f32, f32, f32, f3
     // Each cell in two triangles, split either way, each its own plane.
     // Each cell's tone, a little lighter or darker than its neighbours, so its planes read as
     // separate stones; the ledge lighter, worn by the weather.
-    let mut tris: Vec<([Vec3; 3], f32, f32)> = Vec::new();
+    let mut tris = Vec::new();
     for i in 0..cols.len() {
         let k = (i + 1) % cols.len();
         let corner = cols[i].0 % 2 == 1;
@@ -1049,7 +1058,7 @@ fn tower_shaft(g: &mut Geo, mat: Mat, shade: f32, o: Vec2, b: (f32, f32, f32, f3
             for w in rows.windows(2) {
                 for (j, tone) in [1.01, 0.56, 0.79, 0.99].into_iter().enumerate() {
                     let (a, b, c, d) = (w[0][j], w[0][j + 1], w[1][j + 1], w[1][j]);
-                    tris.extend([([a, b, c], 0.0, tone), ([a, c, d], 0.0, tone)]);
+                    tris.extend([([a, b, c], 0.0, tone, None), ([a, c, d], 0.0, tone, None)]);
                 }
             }
             continue;
@@ -1057,15 +1066,16 @@ fn tower_shaft(g: &mut Geo, mat: Mat, shade: f32, o: Vec2, b: (f32, f32, f32, f3
         for j in 0..=last {
             let [a, b, c, d] = [grid[i][j], grid[k][j], grid[k][j + 1], grid[i][j + 1]];
             let pair = if rng.f() < 0.5 { [[a, b, c], [a, c, d]] } else { [[a, b, d], [b, c, d]] };
-            let tone = if j == joint { 0.96 } else if j == joint + 1 { 0.67 } else { rng.range(0.96, 1.04) };
+            let tone = if j == joint { 0.86 } else if j == joint + 1 { 0.67 } else { rng.range(0.96, 1.04) };
             // How much warmer it catches the light: the ledges most, the front corner's narrow
             // bevel only a little.
             let warm = if j == joint { 0.20 } else if cols[i].0 == 3 { 0.35 } else if corner { 0.8 } else { 0.0 };
-            tris.extend(pair.map(|t| (t, warm, tone)));
+            let rim = if corner { Some((a, d)) } else if (j + 1 == joint && fracture(cols[i].0 as f32 + cols[i].1).1 > 0.3) || j == last { Some((d, c)) } else { None };
+            tris.extend(pair.map(|t| (t, warm, tone, rim)));
         }
     }
     g.one_part(|g| {
-        for &(ref t, warm, tone) in &tris {
+        for &(ref t, warm, tone, rim) in &tris {
             let n = (t[1] - t[0]).cross(t[2] - t[0]).normalize_or_zero();
             if n == Vec3::ZERO { continue; }
             let out = ((t[0] + t[1] + t[2]).truncate() / 3.0 - o).extend(0.0);
@@ -1073,6 +1083,7 @@ fn tower_shaft(g: &mut Geo, mat: Mat, shade: f32, o: Vec2, b: (f32, f32, f32, f3
             let start = g.vertices.len();
             let cuts = cuts_for(std::iter::once(t));
             cut_tri(g, mat, shade * tone * (1.0 + 0.06 * warm), n, t, cuts);
+            if let Some((a, b)) = rim { tower_rim(g, start, a, b); }
             // The worn edges catch the light warmer.
             for v in &mut g.vertices[start..] {
                 v.color[0] = (v.color[0] as f32 * (1.0 + 0.05 * warm)).min(255.0) as u8;
@@ -1083,9 +1094,20 @@ fn tower_shaft(g: &mut Geo, mat: Mat, shade: f32, o: Vec2, b: (f32, f32, f32, f3
     cols.iter().zip(&grid).map(|(&(side, t, _), col)| (col[last + 1], side, t)).collect()
 }
 
+/// Distance across a face to a chipped edge. The stone grain breaks the highlight up
+/// along this edge in the light. The distance stays in stone units through the map bake.
+fn tower_rim(g: &mut Geo, from: usize, a: Vec3, b: Vec3) {
+    let edge = b - a;
+    for v in &mut g.vertices[from..] {
+        let t = ((v.position - a).dot(edge) / edge.length_squared().max(1e-6)).clamp(0.0, 1.0);
+        v.normal.w = super::Grain::ChippedBasalt as u8 as f32;
+        v.uv.x = v.position.distance(a + edge * t);
+    }
+}
+
 /// A large rock at the foot of the tower. Its back runs into the wall. Along one flank
 /// a flake has come away, leaving a shelf that peters out round the other side.
-fn tower_crag(g: &mut Geo, rng: &mut Rng, base: &[Vec2], out: Vec2, top: f32, fall: f32, shade: f32) -> Vec3 {
+fn tower_crag(g: &mut Geo, rng: &mut Rng, base: &[Vec2], out: Vec2, top: f32, fall: f32, shade: f32) -> ([Vec3; 3], Vec3) {
     let c = base.iter().copied().sum::<Vec2>() / base.len() as f32;
     let flank = Vec2::from_angle(out.to_angle() + rng.range(-1.3, 1.3));
     let slope = out * -fall + out.perp() * rng.range(-0.15, 0.15);
@@ -1113,14 +1135,21 @@ fn tower_crag(g: &mut Geo, rng: &mut Rng, base: &[Vec2], out: Vec2, top: f32, fa
                 // where a corner twists, but keep the break at the ledge sharp.
                 let q = [a[j], b[j], b[j + 1], a[j + 1]];
                 let n = ((q[2] - q[0]).cross(q[3] - q[1])).normalize_or_zero();
+                let start = g.vertices.len();
                 fine_quad(g, Mat::Basalt, shade * tone, n, q, |p| vec2(p.dot(u), p.dot(v)), 1.85);
+                if j == 1 || j == 3 { tower_rim(g, start, q[3], q[2]); } else if i % 2 == 0 { tower_rim(g, start, q[0], q[3]); }
             }
             let t = [a[4], b[4], crest];
             let n = (b[4] - a[4]).cross(crest - a[4]).normalize_or_zero();
+            let start = g.vertices.len();
             cut_tri(g, Mat::Basalt, shade * 1.12, n, &t, 3);
+            tower_rim(g, start, a[4], b[4]);
         }
     });
-    crest
+    // Grass follows the seam between the rock and the wall, and the widest shelf on its flank.
+    let top = std::array::from_fn(|i| crest.lerp(profile[(i + 1) % profile.len()][4], 0.47));
+    let shelf = profile.iter().max_by(|a, b| a[1].distance_squared(a[2]).total_cmp(&b[1].distance_squared(b[2]))).unwrap();
+    (top, shelf[1].lerp(shelf[2], 0.64))
 }
 
 /// Earth between the rocks and under the door. The path broadens and splits into the turf
@@ -1138,7 +1167,7 @@ fn tower_ground(g: &mut Geo) {
         for j in 0..steps {
             for i in 0..spokes {
                 let q = [at(i, j), at(i, j + 1), at(i + 1, j + 1), at(i + 1, j)];
-                g.face(Mat::Basalt, 1.0, Vec3::Z, &q, &q.map(|p| p.truncate()));
+                g.face(Mat::Gravel, 1.0, Vec3::Z, &q, &q.map(|p| p.truncate()));
             }
         }
     });
@@ -1150,34 +1179,69 @@ fn tower_ground(g: &mut Geo) {
         let path = (width + 1.0 + edge - (p.y - path_y).abs()).clamp(0.0, 1.0)
             * ((27.0 + edge - p.length()) / 4.5).clamp(0.0, 1.0) * ((p.x - 4.0) / 2.0).clamp(0.0, 1.0);
         let verges = vec3(98.0, 104.0, 58.0).lerp(vec3(123.0, 123.0, 69.0), edge + 0.45);
-        let earth = verges.lerp(vec3(150.0, 122.0, 93.0), path);
+        let earth = verges.lerp(Vec3::from_array(Mat::Gravel.rgb().map(f32::from)), path);
         let rgb = earth.lerp(vec3(104.0, 123.0, 69.0), ((p.length() - 23.8) / 2.2).clamp(0.0, 1.0));
         v.color[..3].copy_from_slice(&[rgb.x as u8, rgb.y as u8, rgb.z as u8]);
     }
 }
 
-/// Short, ochre-green grass grows in pockets of grit. Each blade has a lit fold and
-/// a shaded one; it takes only two triangles a side.
+/// Short, ochre-green grass grows in pockets of grit. Two triangles fold each blade.
 fn tower_grass(g: &mut Geo, rng: &mut Rng, at: Vec3, size: f32) {
     g.one_part(|g| {
-        for i in 0..8 {
+        for i in 0..9 {
             let a = i as f32 * 2.399 + rng.range(-0.4, 0.4);
             let d = Vec2::from_angle(a);
             let root = at + (d * size * rng.range(0.02, 0.34)).extend(-0.03);
-            let w = (d.perp() * size * rng.range(0.19, 0.32)).extend(0.0);
-            let tip = root + (d * size * rng.range(0.35, 0.9)).extend(size * rng.range(0.55, 1.14));
+            let w = (d.perp() * size * rng.range(0.24, 0.41)).extend(0.0);
+            let tip = root + (d * size * rng.range(0.38, 1.0)).extend(size * rng.range(0.60, 1.22));
             let fold = root + (d * size * 0.10).extend(size * 0.19);
             let shade = rng.range(0.77, 1.04);
             for (t, light) in [([root - w, fold, tip], shade), ([fold, root + w, tip], shade * 0.82)] {
                 let from = g.vertices.len();
                 face_to(g, Mat::Foliage, 1.0, (d * 0.24).extend(1.0).normalize(), &t);
                 for v in &mut g.vertices[from..] {
-                    let k = if v.position == tip { 1.05 } else { 0.72 };
-                    v.color[..3].copy_from_slice(&[183., 169., 49.].map(|c| (c * k * light) as u8));
+                    let k = if v.position == tip { 1.10 } else { 0.79 };
+                    v.normal.w = nature::WALK_THIN;
+                    v.color[..3].copy_from_slice(&[197., 184., 56.].map(|c| (c * k * light) as u8));
                 }
             }
         }
     });
+}
+
+/// A scar down a base stone, cut into its face. Four adjoining planes form the broad
+/// spall and its short return. The cut dies out at the top course and below the rocks.
+fn tower_base_panel(g: &mut Geo, wall: [Vec3; 4], n: Vec3, along: Vec3, side: usize) {
+    let uv = |p: Vec3| vec2(p.dot(along), p.z);
+    let poly = wall.map(uv);
+    let plane = |z: f32| wall[0].dot(n) - (z - wall[0].z) * (TOWER_BASE.0 - TOWER_BASE.1) / (TOWER_BASE.3 - TOWER_BASE.2);
+    let limits = [-60.0, -2.7, -0.15, 0.22, 2.45, 60.0];
+    let loss = [0.0, 0.0, 0.53, 0.10, 0.0, 0.0];
+    for (lo, hi, u0, u1) in if side == 2 {
+        [(-9., 7., -7.5, -7.1), (7., 17., -7.1, -6.15), (17., 26., -6.15, -8.8)]
+    } else {
+        [(-9., 7., 3.2, 3.1), (7., 17., 3.1, 4.65), (17., 26., 4.65, 3.35)]
+    } {
+        let u = |z: f32| u0 + (u1 - u0) * (z - lo) / (hi - lo);
+        let band = clip(&clip(&poly, |p| p.y - lo), |p| hi - p.y);
+        for j in 0..limits.len() - 1 {
+            let (left, right) = (limits[j], limits[j + 1]);
+            let cell = clip(&clip(&band, |p| p.x - u(p.y) - left), |p| u(p.y) + right - p.x);
+            let at = |p: Vec2| {
+                let t = ((p.x - u(p.y) - left) / (right - left)).clamp(0.0, 1.0);
+                let depth = (loss[j] + (loss[j + 1] - loss[j]) * t)
+                    * ((26.0 - p.y) / 8.0).clamp(0.0, 1.0) * ((p.y + 1.0) / 7.0).clamp(0.0, 1.0);
+                along * p.x + n * (plane(p.y) - depth) + Vec3::Z * p.y
+            };
+            for i in 2..cell.len() {
+                let tri = [at(cell[0]), at(cell[i - 1]), at(cell[i])];
+                let normal = (tri[1] - tri[0]).cross(tri[2] - tri[0]).normalize_or_zero();
+                if normal.length_squared() < 0.5 { continue; }
+                let cuts = cuts_for(std::iter::once(&tri));
+                cut_tri(g, Mat::Basalt, if j == 2 { 0.91 } else { 1.0 }, normal * normal.dot(n).signum(), &tri, cuts);
+            }
+        }
+    }
 }
 
 /// The floor course and the window course. Leave a hole through the face for each opening;
@@ -1194,8 +1258,14 @@ fn tower_course(g: &mut Geo, o: Vec2, (lo, hi, foot, head): (f32, f32, f32, f32)
             let wall = [a[side], a[k], b[k], b[side]];
             let uv = |p: Vec3| vec2(p.dot(along), p.z);
             let tone = if side % 2 == 1 { 1.10 } else { 1.0 };
+            if !windows && side == 4 {
+                tower_base_panel(g, wall, n, along, side);
+                continue;
+            }
             if side != 2 && (!windows || side % 2 == 1) {
+                let start = g.vertices.len();
                 fine_quad(g, stone, tone, n, wall, uv, cell);
+                if side % 2 == 1 { tower_rim(g, start, wall[0], wall[3]); } else { tower_rim(g, start, wall[3], wall[2]); }
                 continue;
             }
             let at = |u: f32, z: f32, recess: f32| {
@@ -1205,7 +1275,7 @@ fn tower_course(g: &mut Geo, o: Vec2, (lo, hi, foot, head): (f32, f32, f32, f32)
             let (centre, half, sill, lintel) = if windows {
                 (if side == 2 || side == 6 { -(SEAM_IN + SEAM_HALF) * 0.5 } else { 0.0 }, 4.3, 56.6, 59.3)
             } else {
-                (2.0, 1.9, 0.08, 11.2)
+                (2.0, 1.9, 0.08, 10.78)
             };
             // Across the mouth, some corners knocked back further than others. The blocks
             // beside the door stand only a hand's breadth out of the parent stone.
@@ -1232,18 +1302,28 @@ fn tower_course(g: &mut Geo, o: Vec2, (lo, hi, foot, head): (f32, f32, f32, f32)
             for j in 0..4 {
                 let k = (j + 1) % 4;
                 let corner = |i: usize| at(outer[i].x, outer[i].y, 0.0);
-                fine_quad(g, stone, 1.0, n, [wall[j], wall[k], corner(k), corner(j)], uv, cell);
+                let start = g.vertices.len();
+                let panel = [wall[j], wall[k], corner(k), corner(j)];
+                if windows {
+                    fine_quad(g, stone, 1.0, n, panel, uv, cell);
+                } else {
+                    tower_base_panel(g, panel, n, along, side);
+                }
+                tower_rim(g, start, wall[j], wall[k]);
                 face_to(g, stone, 1.0, n, &[corner(j), mouth[j * 2 + 1], mouth[j * 2]]);
             }
             for i in 0..8 {
                 let k = (i + 1) % 8;
-                let floor = i == 1 && !windows;
+                face_to(g, Mat::Void, 0.48, n, &[back[i], back[k], at(centre, (sill + lintel) * 0.5, if windows { 3.1 } else { 4.5 })]);
+                // The path passes through the open bottom of the doorway and meets its back.
+                if i == 1 && !windows { continue; }
                 for (outer, inner, shade) in [(&mouth, &rolled, 1.11), (&rolled, &throat, 0.96), (&throat, &back, if windows { 0.36 } else { 0.48 })] {
                     let q = [outer[i], outer[k], inner[k], inner[i]];
                     let nn = (q[1] - q[0]).cross(q[3] - q[0]).normalize_or_zero();
-                    fine_quad(g, if floor { Mat::Clay } else { stone }, if floor { shade * 0.79 } else { shade }, nn, q, uv, 1.6);
+                    let start = g.vertices.len();
+                    fine_quad(g, stone, shade, nn, q, uv, 1.6);
+                    if shade > 0.9 { tower_rim(g, start, outer[i], outer[k]); }
                 }
-                face_to(g, Mat::Void, 0.48, n, &[back[i], back[k], at(centre, (sill + lintel) * 0.5, if windows { 3.1 } else { 4.5 })]);
             }
         }
         for (ring, z, n) in [(a, foot, -Vec3::Z), (b, head, Vec3::Z)] {
@@ -1314,108 +1394,114 @@ fn watchtower() -> RuinModel {
     let k = h * ch;
     let square = [vec2(h - k, -h), vec2(h, -h + k), vec2(h, h - k), vec2(h - k, h), vec2(-h + k, h), vec2(-h, h - k), vec2(-h, -h + k), vec2(-h + k, -h)];
     let cd = |p: Vec2| vec2(p.y - p.x, p.x + p.y);
-    // The lines across (c = at + skew d, from the whole half out) and the splits along each
-    // band between them (d = at + skew c).
-    let across = [(2.0, 0.1), (8.4, -0.06), (14.6, 0.05)];
-    // Each chunk: (band, d from, d to, its height in the middle, fall across, rise along). The
-    // whole half's deck, in one piece so no joint rules it off, and its two corners; then the
-    // break in two broad shelves (the first in two pieces) down to the low ledge.
-    let chunks: [(usize, f32, f32, f32, f32, f32); 7] = [
-        (0, -12.5, 11.5, 69.8, -0.02, -0.02),
-        (0, 11.5, 99.0, 67.9, -0.05, -0.3),
-        (0, -99.0, -12.5, 67.4, -0.05, 0.35),
-        (1, 0.0, 99.0, 66.8, -0.14, -0.05),
-        (1, -99.0, 0.0, 67.2, -0.14, 0.02),
-        (2, -99.0, 99.0, 64.6, -0.1, 0.04),
-        (3, -99.0, 99.0, 62.6, -0.06, 0.05),
+    // Each line crosses the deck at a different angle on either side of the middle.
+    let across = [(1.2, -0.22, 0.30), (8.5, 0.22, -0.14), (14.2, -0.11, 0.20)];
+    // The long joints change direction at the middle of the deck. Both halves of a
+    // broken stone use the same height plane and meet exactly along the bend.
+    let chunks = [
+        (0, -12.5, 3.8, 68.98, -0.04, -0.025), (0, 3.8, 11.5, 68.48, -0.055, 0.035),
+        (0, 11.5, 99.0, 67.7, -0.13, -0.32),
+        (0, -99.0, -12.5, 67.5, -0.05, 0.31), (1, 0.0, 99.0, 66.7, -0.23, -0.06),
+        (1, -99.0, 0.0, 66.1, -0.19, 0.12), (2, -99.0, 99.0, 64.15, -0.24, 0.07),
+        (3, -99.0, 99.0, 62.45, -0.16, 0.03),
     ];
-    // Every chunk's outline and the plane of its top: (outline, a point on it, its height
-    // there, its slope in x and y), the parapet's blocks after.
     let mut crown: Vec<(Vec<Vec2>, Vec2, f32, Vec2, f32)> = Vec::new();
-    for &(b, d0, d1, z, fall, rise) in &chunks {
-        let mut poly = square.to_vec();
-        if b > 0 {
-            let (at, skew) = across[b - 1];
-            poly = clip(&poly, |p| cd(p).x - (at + skew * cd(p).y));
+    for &(band, from, to, z, fall, rise) in &chunks {
+        let along = |p: Vec2| cd(p).y - cd(p).x * 0.08;
+        let mut halves = Vec::new();
+        for (lo, hi, front) in [(from, f32::min(to, 0.0), false), (f32::max(from, 0.0), to, true)] {
+            if hi <= lo { continue; }
+            let mut poly = clip(&square, |p| along(p) - lo);
+            poly = clip(&poly, |p| hi - along(p));
+            let split = |i: usize, p: Vec2| {
+                let (at, back, fore) = across[i];
+                cd(p).x - at - along(p) * if front { fore } else { back }
+            };
+            if band > 0 { poly = clip(&poly, |p| split(band - 1, p)); }
+            if band < across.len() { poly = clip(&poly, |p| -split(band, p)); }
+            if poly.len() >= 3 { halves.push(poly); }
         }
-        if b < across.len() {
-            let (at, skew) = across[b];
-            poly = clip(&poly, |p| (at + skew * cd(p).y) - cd(p).x);
+        let count = halves.iter().map(Vec::len).sum::<usize>();
+        let mid = halves.iter().flatten().copied().sum::<Vec2>() / count as f32;
+        for poly in halves {
+            crown.push((poly, mid, z, vec2(rise - fall, rise + fall), if band == 0 { 0.68 } else { 0.5 }));
         }
-        poly = clip(&poly, |p| cd(p).y - (d0 + 0.08 * cd(p).x));
-        poly = clip(&poly, |p| (d1 + 0.08 * cd(p).x) - cd(p).y);
-        if poly.len() < 3 {
-            continue;
-        }
-        let mid = poly.iter().copied().sum::<Vec2>() / poly.len() as f32;
-        // c = y - x and d = x + y, so a slope across and along is this in x and y.
-        crown.push((poly, mid, z, vec2(rise - fall, rise + fall), if b == 0 { 0.7 } else { 0.25 }));
     }
+    let deck = crown.len();
     // The parapet: a block on the left corner's +x edge a step down, then blocks along the -y
     // edge, the last chipped and sloping down to the break. (x from, x to, y from, y to, top,
     // its slope in x.)
+    let mut wear = Rng::new(0xc0_77);
     for (x0, x1, y0, y1, z, slope) in [
-        (h - 3.4, h, -h + 3.0, -h + 6.0, 71.6, 0.0),
-        (h - 3.0, h, -h + 6.1, -h + 8.6, 70.8, 0.0),
-        (h - 3.4, h, -h, -h + 2.9, 72.2, 0.0),
-        (h - 6.2, h - 3.0, -h, -h + 3.4, 72.9, 0.03),
-        (h - 9.0, h - 6.3, -h, -h + 3.6, 72.5, -0.04),
-        (h - 11.6, h - 9.1, -h, -h + 3.2, 72.1, 0.06),
-        (h - 13.6, h - 11.7, -h, -h + 2.8, 71.0, 0.4),
+        (h - 3.8, h, -h + 3.4, -h + 6.7, 72.05, 0.17), (h - 3.2, h, -h + 6.7, -h + 9.5, 71.4, -0.20),
+        (h - 3.55, h, -h, -h + 3.4, 72.4, -0.12), (h - 6.55, h - 3.55, -h, -h + 3.85, 73.05, 0.16),
+        (h - 9.25, h - 6.55, -h, -h + 3.42, 72.6, -0.10), (h - 11.7, h - 9.25, -h, -h + 3.64, 72.1, 0.2),
+        (h - 14.0, h - 11.7, -h, -h + 2.9, 70.98, 0.48),
     ] {
-        let rect = [vec2(x0, y0), vec2(x1, y0), vec2(x1, y1), vec2(x0, y1)];
-        let mut poly = rect.to_vec();
+        let mut poly = vec![vec2(x0, y0), vec2(x1, y0), vec2(x1, y1), vec2(x0, y1)];
+        // A corner broken off the inside, and a slight rake to the joints between blocks.
+        let chip = wear.range(0.35, 0.95);
+        poly = clip(&poly, |p| (p.x - x0) + (y1 - p.y) - chip);
+        for p in &mut poly {
+            p.x += (p.y + h) * 0.075;
+            p.y += (h - p.x) * -0.045;
+        }
         for i in 0..square.len() {
             let (a, b) = (square[i], square[(i + 1) % square.len()]);
             poly = clip(&poly, |p| (b - a).perp_dot(p - a));
         }
+        // The foot beds into the deck just behind its outer face.
+        for p in &mut poly { *p *= 0.984; }
         let mid = vec2(x0 + x1, y0 + y1) * 0.5;
-        crown.push((poly, mid, z, vec2(slope, 0.0), 0.22));
+        crown.push((poly, mid, z, vec2(slope, wear.range(-0.18, 0.15)), wear.range(0.30, 0.49)));
     }
-    let crown_at = |p: Vec2| -> f32 {
-        crown
+    let surface = |p: Vec2, pieces: usize| -> f32 {
+        crown[..pieces]
             .iter()
             .filter(|(poly, ..)| (0..poly.len()).all(|i| (poly[(i + 1) % poly.len()] - poly[i]).perp_dot(p - poly[i]) >= 0.0))
             .map(|&(_, mid, z, slope, _)| z + slope.dot(p - mid))
             .fold(top, f32::max)
     };
-    let mut wear = Rng::new(0xc0_77);
+    let crown_at = |p| surface(p, crown.len());
     // The deck and the break are one part, so no ink rules them off from each other: one mass of
     // stone, its changes of plane picked out by the light alone. The parapet's blocks are each
     // their own, so their joints show.
     let mut piece = |g: &mut Geo, i: usize| {
         let (poly, mid, z, slope, bevel) = &crown[i];
         let at: Vec<Vec2> = poly.iter().map(|&p| p + o).collect();
-        let shade = if i < chunks.len() { [1.04, 1.07, 1.05, 1.08, 1.06, 1.09, 1.1][i] } else { 1.08 };
-        let z0 = if i < chunks.len() { top - 0.1 } else { 69.2 };
+        let shade = if i < deck { 1.04 + slope.length() * 0.15 } else { 1.08 };
         let height = |p: Vec2| z + slope.dot(p - *mid);
-        // A side is bevelled where it's on the crown's edge, or where the stone past it is lower.
-        let bevel = |a: Vec2, b: Vec2| {
+        let side = |a: Vec2, b: Vec2| {
             let (a, b) = (a - o, b - o);
-            let past = (a + b) * 0.5 - (b - a).perp().normalize_or_zero() * 0.3;
+            let centre = (a + b) * 0.5;
+            let out = -(b - a).perp().normalize_or_zero() * 0.10;
+            let past = centre + out;
             let edge = !(0..square.len()).all(|j| (square[(j + 1) % square.len()] - square[j]).perp_dot(past - square[j]) >= 0.0);
-            if edge || height((a + b) * 0.5) - crown_at(past) > 0.3 { *bevel } else { 0.0 }
+            let drop = height(centre) - crown_at(past);
+            let rim = if edge { *bevel } else if drop > 0.3 && i < deck { (drop * 0.67).clamp(0.3, 1.65) } else if drop > 0.3 { *bevel } else { 0.0 };
+            // Only the outside wall reaches the lookout. Deep internal walls can show
+            // through its face in the grazing view from the ground.
+            let foot = if i >= deck {
+                surface(a.lerp(centre, 0.04) - out, deck).min(surface(b.lerp(centre, 0.04) - out, deck)) - 0.8
+            } else if edge {
+                top
+            } else {
+                surface(a.lerp(centre, 0.04) + out, deck).min(surface(b.lerp(centre, 0.04) + out, deck)) - 0.55
+            };
+            (foot, rim)
         };
-        chunk(g, stone, shade * jitter(&mut wear, 0.03), &at, z0, |p| height(p - o), bevel);
+        tower_chunk(g, shade * jitter(&mut wear, 0.03), &at, |p| height(p - o), side);
     };
-    for i in chunks.len()..crown.len() {
+    for i in deck..crown.len() {
         piece(&mut g, i);
     }
     g.one_part(|g| {
-        for i in 0..chunks.len() {
+        for i in 0..deck {
             piece(g, i);
         }
     });
-    // The joints run on over the lip and down the left (+x) face, as painted.
-    {
-        let (y, wander) = (-6.2, -0.25);
-        let x = o.x + h + 0.01;
-        let z1 = crown_at(vec2(h - 0.05, y)) - 0.7;
-        let pts = [vec3(x, o.y + y, z1), vec3(x, o.y + y + wander, z1 - 1.4), vec3(x, o.y + y - wander * 0.5, z1 - 2.6), vec3(x, o.y + y + wander, z1 - 3.4)];
-        crack(&mut g, &pts, Vec3::X, 0.16);
-    }
     // Moss in the break's troughs, as painted.
-    for (x, y) in [(-0.5, 6.5), (-3.5, 2.5), (-7.0, 4.0), (-4.0, 8.5), (2.0, 8.6)] {
+    for (x, y) in [(-0.8, 6.0), (-1.6, 6.3), (-5.9, 5.1), (-6.7, 5.5)] {
         tower_grass(&mut g, &mut wear, vec2(x, y).extend(crown_at(vec2(x, y))) + o3, 0.9);
     }
 
@@ -1427,7 +1513,7 @@ fn watchtower() -> RuinModel {
     // it on bare earth that fades into the grass.
     tower_ground(&mut g);
     // (bearing in degrees, distance, half out, half along, top, fall outwards a unit)
-    let rocks: [(f32, f32, f32, f32, f32, f32); 20] = [
+    let rocks: [(f32, f32, f32, f32, f32, f32); 21] = [
         // the left mass, against the +x face beside the door and round the corner
         (-38.0, 15.4, 4.4, 5.2, 13.0, 0.6),
         (-62.0, 15.8, 5.6, 7.0, 18.0, 0.55),
@@ -1439,7 +1525,7 @@ fn watchtower() -> RuinModel {
         (92.0, 15.4, 4.6, 5.2, 8.5, 0.5),
         (136.0, 23.0, 4.2, 4.8, 6.0, 0.45),
         // the back
-        (-135.0, 16.0, 5.6, 6.4, 14.0, 0.55),
+        (-135.0, 16.0, 5.3, 5.6, 8.7, 0.55),
         (-168.0, 15.4, 4.6, 5.6, 9.0, 0.5),
         (-116.0, 22.0, 3.8, 4.2, 4.5, 0.45),
         // the front, by the path: low and flat
@@ -1453,6 +1539,7 @@ fn watchtower() -> RuinModel {
         (160.0, 22.6, 2.4, 2.8, 4.2, 0.3),
         (-150.0, 22.4, 2.4, 2.6, 3.2, 0.3),
         (53.0, 15.9, 2.9, 2.25, 6.8, 0.62),
+        (-136.0, 22.8, 3.5, 5.75, 4.9, 0.52),
     ];
     let mut rough = Rng::new(0xc1a6);
     let mut shelves = Vec::new();
@@ -1464,7 +1551,7 @@ fn watchtower() -> RuinModel {
         let half = vec2(out + if inner { 1.55 } else { 0.3 }, along + 0.4);
         let base = squared(&mut rough, c, half, turn, (half.min_element() * 0.60).min(3.2));
         if inner {
-            shelves.push((i, tower_crag(&mut g, &mut rough, &base, toward, top, fall, [0.98, 1.01, 0.95, 1.0][i % 4])));
+            shelves.push(tower_crag(&mut g, &mut rough, &base, toward, top, fall, [0.98, 1.01, 0.95, 1.0][i % 4]));
         } else {
             let slope = toward * -fall + toward.perp() * rough.range(-0.18, 0.18);
             outcrop_rim(&mut g, &mut rough, stone, (0.98, 1.13), &base, (-2.0, top), slope, 0.28, 0.32, 0.50);
@@ -1501,7 +1588,7 @@ fn watchtower() -> RuinModel {
     let mut halos = Vec::new();
     for s in [1.0, -1.0] {
         // Up into the broken crown, its tip a little under the stone's bevelled edge.
-        let z_top = crown_at(vec2(s * (h - 0.05), s * (h - SEAM_IN))) - 1.1;
+        let z_top = crown_at(vec2(s * (h - 0.05), s * (h - SEAM_IN))) - if s > 0.0 { 1.1 } else { 1.7 };
         let n = Vec3::X * s;
         let on = |half: f32, z: f32| o3 + vec3(s * half, s * (h - SEAM_IN), z);
         let (sh, bd) = (TOWER_SHAFT, TOWER_BAND);
@@ -1517,26 +1604,15 @@ fn watchtower() -> RuinModel {
                 let at = from.lerp(to, (i as f32 + 0.5) / (count as f32 + 1.0));
                 let lean = (at.z - rz) / (bd.2 - rz);
                 let half = if at.z < rz { half_at(sh, at.z) } else if at.z < bd.2 { half_at(sh, rz) + (bd.0 - half_at(sh, rz)) * lean } else { h };
-                halos.push(Halo { at: vec3(o.x + s * (half + 0.4), at.y, at.z), r: 2.05, strength: 0.29 });
+                halos.push(Halo { at: vec3(o.x + s * (half + 0.4), at.y, at.z), r: 1.85, strength: 0.22 });
             }
         }
     }
 
     let door_y = 2.0;
-    // Weathering: cracks across the base's faces. (The shaft takes none: they'd float off its
-    // planes.)
-    let fx = |b: (f32, f32, f32, f32), z: f32| half_at(b, z) + 0.01;
-    for (pts, n) in [
-        (vec![vec3(fx(TOWER_BASE, 23.0), -5.0, 23.0), vec3(fx(TOWER_BASE, 19.0), -6.6, 19.0), vec3(fx(TOWER_BASE, 15.5), -5.6, 15.5)], Vec3::X),
-        (vec![vec3(-6.0, fx(TOWER_BASE, 23.0), 23.0), vec3(-4.4, fx(TOWER_BASE, 18.5), 18.5), vec3(-5.4, fx(TOWER_BASE, 14.0), 14.0)], Vec3::Y),
-    ] {
-        let pts: Vec<Vec3> = pts.iter().map(|&p| p + o3).collect();
-        crack(&mut g, &pts, n, 0.16);
-    }
-
     // Grass in the crown's joints and on the remnant; bushes and tufts round the foot.
     let mut bush_rng = Rng::new(77);
-    for (x, y) in [(4.0, -3.0), (7.0, 1.5), (1.0, -5.0), (8.6, -8.6), (-2.0, 4.0), (-6.0, 6.5), (-5.0, 2.0), (-8.0, 8.0)] {
+    for (x, y) in [(6.3, -4.8), (5.7, -5.7), (4.7, -6.0), (5.6, -4.6), (0.2, -5.9), (-7.2, 4.8)] {
         tower_grass(&mut g, &mut bush_rng, vec2(x, y).extend(crown_at(vec2(x, y))) + o3, 1.1);
     }
     // Two shrubs behind the shoulders show above the flanks, as in both paintings. The
@@ -1549,13 +1625,12 @@ fn watchtower() -> RuinModel {
     ] {
         let from = g.vertices.len();
         clump_bush(&mut g, &mut bush_rng, Vec3::ZERO, size, tall, OLIVE, 1.05);
-        pose(&mut g, from, Quat::from_rotation_z(turn), (Vec2::from_angle(f32::to_radians(bearing)) * r).extend(z));
+        pose(&mut g, from, Quat::from_rotation_z(turn) * Quat::from_rotation_x(turn * 0.36), (Vec2::from_angle(f32::to_radians(bearing)) * r).extend(z));
     }
-    for (i, p) in shelves {
-        let inwards = -p.truncate().normalize();
-        for j in 0..if i % 3 == 0 { 3 } else { 2 } {
-            let off = inwards.perp() * (j as f32 - 0.5) * 0.85;
-            tower_grass(&mut g, &mut bush_rng, p + off.extend(-0.16), 1.22);
+    for (brow, shelf) in shelves {
+        tower_grass(&mut g, &mut bush_rng, shelf, 1.55);
+        for (p, size) in brow.into_iter().zip([1.62, 1.25, 1.48]) {
+            tower_grass(&mut g, &mut bush_rng, p - Vec3::Z * 0.12, size);
         }
     }
     // Grass in a fringe round the rocks' feet, at the threshold either side of the sill,
@@ -1563,8 +1638,10 @@ fn watchtower() -> RuinModel {
     for (bearing, r) in [(14.0, 17.0), (-8.0, 18.5), (24.0, 18.0), (-40.0, 19.0), (70.0, 18.5), (100.0, 20.0), (-128.0, 19.5), (175.0, 18.5), (-60.0, 24.5), (60.0, 24.0), (-52.0, 21.0), (-80.0, 21.5), (138.0, 21.0), (110.0, 24.0), (-120.0, 22.0), (-150.0, 20.0), (32.0, 21.5), (84.0, 16.5)] {
         tower_grass(&mut g, &mut bush_rng, (Vec2::from_angle(f32::to_radians(bearing)) * r).extend(0.05), 1.3);
     }
-    for dy in [-2.2, 6.4] {
-        tower_grass(&mut g, &mut bush_rng, vec3(o.x + TOWER_BASE.0 + 1.6, o.y + door_y + dy, 0.05), 1.1);
+    // Smaller tufts follow the jambs into the sheltered opening.
+    for (x, y, size) in [(7.6, 2.95, 0.93), (9.1, 0.18, 1.02), (10.3, 3.48, 1.15), (11.4, -0.5, 1.62),
+        (12.6, -0.92, 1.42), (13.7, -0.68, 1.2), (12.5, 4.65, 1.53), (13.55, 5.0, 1.29), (15.8, 6.15, 1.51)] {
+        tower_grass(&mut g, &mut bush_rng, vec3(x, y, 0.085), size);
     }
     // Along the path's edges, so it frays into the grass.
     for (x, dy) in [(14.5, -2.6), (16.2, 2.9), (18.6, -2.8), (21.0, 3.4), (23.4, -3.4), (25.6, 3.8), (27.4, -2.2)] {
@@ -1581,82 +1658,126 @@ fn watchtower() -> RuinModel {
     }
     // On the plinth's shoulder, where the shaft steps in from it.
     let shoulder = TOWER_BASE.1 - 0.3;
-    for (x, y) in [(shoulder, -7.5), (shoulder, -2.5), (shoulder, 6.5), (3.5, shoulder), (-4.0, shoulder), (-8.0, shoulder)] {
+    for (x, y) in [(shoulder, -6.6), (shoulder, -5.9), (3.6, shoulder), (3.0, shoulder), (-7.9, shoulder)] {
         tower_grass(&mut g, &mut bush_rng, vec3(o.x + x, o.y + y, TOWER_BASE.3), 0.9);
     }
-    // The piece of the crown that broke off the right corner hovers over the gap: a chunky,
-    // faceted rock with an uneven top tipped towards the camera and the screen's right, and an
-    // underside of big facets closing to a keel that overhangs its right end. A chip of it, a
-    // faceted wedge, floats higher up on the right. Built across the view (x to the screen's
-    // right, y away from the camera), then turned into place.
-    let across_view = Quat::from_rotation_z(std::f32::consts::FRAC_PI_4 * 3.0);
-    let tip_to = |d: Vec2, a: f32| Quat::from_axis_angle(Vec3::Z.cross(d.normalize().extend(0.0)), a);
-    let slab_at = vec3(-2.4, 0.2, 81.4);
-    let mut piece = Geo::default();
-    // Its outline, and how high its top's edge stands there, each side broken once more at an
-    // uneven point between.
-    let rim = [vec2(7.2, -1.0), vec2(5.6, 3.2), vec2(-1.0, 3.9), vec2(-5.4, 3.3), vec2(-7.1, -1.4), vec2(-3.8, -3.7), vec2(3.2, -3.8)].map(|p| p * 1.12);
-    let crest = [0.3, 0.6, 0.8, 0.2, -0.3, -0.6, -0.4];
-    let mut broke = Rng::new(0xb7_0e);
-    let mut edge: Vec<(Vec2, f32)> = Vec::new();
-    for i in 0..rim.len() {
-        let k = (i + 1) % rim.len();
-        edge.push((rim[i], crest[i]));
-        let t = broke.range(0.35, 0.65);
-        let out = (rim[k] - rim[i]).perp().normalize() * -broke.range(-0.5, 0.6);
-        edge.push((rim[i].lerp(rim[k], t) + out, crest[i] + (crest[k] - crest[i]) * t + broke.range(-0.3, 0.2)));
-    }
-    let middle = edge.iter().map(|e| e.0).sum::<Vec2>() / edge.len() as f32;
-    // The top's flat, its edge bevelled down, the side broken in an uneven ring of facets
-    // partway down, and the underside narrowing under the right end to a keel that overhangs it.
-    let top_ring: Vec<Vec3> = edge.iter().map(|&(p, z)| (middle + (p - middle) * 0.88).extend(z)).collect();
-    let bevel_ring: Vec<Vec3> = edge.iter().map(|&(p, z)| p.extend(z - broke.range(0.5, 0.9))).collect();
-    let low_at = |p: Vec2| (p * vec2(0.97, 0.66) + vec2(1.0, 0.45)).extend(-(2.4 + 6.8 * ((p.x + 8.0) / 16.0).clamp(0.0, 1.0).powf(1.4)));
-    let low_ring: Vec<Vec3> = edge.iter().map(|&(p, _)| low_at(p)).collect();
-    let mid_ring: Vec<Vec3> = bevel_ring
-        .iter()
-        .zip(&low_ring)
-        .map(|(a, b)| {
-            let p = a.lerp(*b, broke.range(0.3, 0.55));
-            p + ((p.truncate() - middle).normalize_or_zero() * broke.range(0.1, 1.2)).extend(broke.range(-0.9, 0.9))
-        })
-        .collect();
-    // Its top rises to a ridge towards the back, kinked where a fracture crosses it, and its
-    // low end finishes in a short blunt face.
-    let ridge = [vec3(-5.6, 0.8, 2.2), vec3(-0.4, 2.4, 3.0), vec3(5.0, 1.0, 2.6)];
-    lump_rings(&mut piece, stone, 1.02, &[&top_ring, &bevel_ring, &mid_ring, &low_ring], &ridge, &[vec3(5.6, -2.0, -8.6), vec3(6.6, 2.2, -9.2), vec3(9.0, 0.2, -9.8)]);
-    // Its underside a shade darker, as painted, so from the ground it stands off the crown.
-    for v in &mut piece.vertices {
-        if v.normal.z < -0.25 {
-            for c in &mut v.color[..3] {
-                *c = (*c as f32 * 0.78) as u8;
-            }
-        }
-    }
-    tilt(&mut piece, across_view * tip_to(vec2(1.0, 0.6), 0.2));
-    shift(&mut piece, slab_at);
-    let mut chip = Geo::default();
-    // Over the slab's high shoulder, a little behind it, with a narrow gap of air between.
-    let chip_at = slab_at + across_view * vec3(5.6, 3.0, 6.8);
-    // A shallow splinter, its top sloping down to one end, the other broken off steep.
-    let rim = [vec2(3.2, -0.2), vec2(2.2, 1.2), vec2(-2.4, 1.3), vec2(-3.0, 0.1), vec2(-2.2, -1.2), vec2(2.0, -1.3)].map(|p| p * 0.75);
-    let top_ring: Vec<Vec3> = rim.iter().zip([1.1, 0.9, 0.1, -0.3, -0.1, 0.7]).map(|(p, z)| p.extend(z)).collect();
-    let low_ring: Vec<Vec3> = rim.iter().map(|p| (*p * 0.8 + vec2(0.5, 0.0)).extend(-1.0)).collect();
-    lump(&mut chip, stone, 1.06, &top_ring, &low_ring, &[vec3(-1.2, 0.1, 0.6), vec3(1.8, 0.0, 1.3)], &[vec3(0.4, 0.0, -1.7), vec3(2.0, 0.1, -1.9)]);
-    tilt(&mut chip, across_view * Quat::from_rotation_z(0.3) * tip_to(vec2(1.0, -1.0), 0.2));
-    shift(&mut chip, chip_at);
-
     RuinModel {
         geo: g,
-        floating: vec![
-            Floating { geo: piece, pivot: slab_at, bob: (0.7, 7.0), turn: 0.03, phase: 0.0 },
-            Floating { geo: chip, pivot: chip_at, bob: (0.5, 5.3), turn: -0.08, phase: 0.4 },
-        ],
+        floating: tower_fragments(&mut wear),
         accent: Vec3::ZERO,
         halos,
         mist: Vec::new(),
         height: 0.0,
     }
+}
+
+/// The floating parts of the broken deck. A transverse fracture displaces the right
+/// half of the larger slab. Two planes meet at a blunt heel below it.
+fn tower_fragments(wear: &mut Rng) -> Vec<Floating> {
+    let stone = Mat::Basalt;
+    let across_view = Quat::from_rotation_z(std::f32::consts::FRAC_PI_4 * 3.0);
+    let tip_to = |d: Vec2, a: f32| Quat::from_axis_angle(Vec3::Z.cross(d.normalize().extend(0.0)), a);
+    let slab_at = vec3(-0.25, 4.6, 83.95);
+    let mut piece = Geo::default();
+    let mut sections = Vec::new();
+    for (i, (front, ridge, back, low)) in [
+        (vec3(-8.55, -1.42, -0.3), vec3(-8.46, 0.65, 0.46), vec3(-7.65, 2.10, 0.32), -2.60),
+        (vec3(-5.4, -3.58, 0.26), vec3(-4.8, 1.25, 1.72), vec3(-5.55, 4.15, 1.04), -2.85),
+        (vec3(-0.88, -4.18, 0.75), vec3(0.85, 2.1, 2.60), vec3(1.98, 4.52, 2.34), -4.25),
+        (vec3(3.90, -4.27, -0.22), vec3(4.8, 1.01, 1.85), vec3(5.14, 3.74, 1.22), -5.65),
+        (vec3(7.01, -1.6, -1.88), vec3(7.01, 0.25, -0.75), vec3(6.84, 1.98, -0.25), -7.52),
+    ].into_iter().enumerate() {
+        let f = front + vec3(0.06, -[0.39, 0.62, 0.35, 0.82, 0.45][i], -[0.54, 0.78, 0.39, 0.99, 0.55][i]);
+        let b = back + vec3(-0.07, 0.38, -0.55);
+        let mut row = [front, ridge, back, b,
+            vec3(back.x + 0.55, b.y * 0.66, low + 0.68),
+            vec3(ridge.x + 0.84, 0.35, low - 0.45),
+            vec3(front.x + 0.69, f.y * 0.72, low + 0.42), f];
+        // The heel juts out past the broken end, narrowing to a short blunt underside.
+        if i == 4 {
+            row[4] += vec3(1.59, 0.53, 0.34);
+            row[5] += vec3(0.88, -0.15, 0.88);
+            row[6] += vec3(1.38, -0.30, 0.53);
+            // Knock off the bottom corner across the width of the heel.
+            let previous: &[Vec3; 8] = sections.last().unwrap();
+            let mut heel = std::array::from_fn(|j| previous[j].lerp(row[j], 0.81));
+            for j in 4..=6 {
+                heel[j].z -= 0.35;
+                row[j].z += 0.86;
+            }
+            sections.push(heel);
+        }
+        sections.push(row);
+        if i == 2 {
+            for (p, shift) in row.iter_mut().zip([0.20, 0.34, 0.15, 0.08, 0.0, 0.0, 0.0, 0.10]) {
+                p.x += shift * 0.58;
+                p.z -= shift;
+            }
+            sections.push(row);
+        }
+    }
+    // A flake has broken off each long side. Its upper face catches the light while the
+    // lower face turns under the slab. The two meet at a different height at each end.
+    let shoulder = |row: &[Vec3; 8], front: bool| {
+        let (hi, lo, side) = if front { (row[7], row[6], -1.0) } else { (row[3], row[4], 1.0) };
+        let f = 0.40 + 0.12 * (hi.x * 0.84).sin();
+        hi.lerp(lo, f) + vec3(hi.x * 0.045, side * (0.54 + 0.26 * (hi.x * 0.93).cos()), 0.07)
+    };
+    piece.one_part(|g| {
+        for (i, pair) in sections.windows(2).enumerate() {
+            for (j, tone) in [1.10, 1.02, 1.16, 0.96, 0.82, 0.76, 0.91, 1.13].into_iter().enumerate() {
+                let k = (j + 1) % 8;
+                let q = [pair[0][j], pair[1][j], pair[1][k], pair[0][k]];
+                let face = |g: &mut Geo, q: [Vec3; 4], shade: f32| {
+                    let n = (q[2] - q[0]).cross(q[3] - q[1]).normalize_or_zero();
+                    if n == Vec3::ZERO { return; }
+                    let from = g.vertices.len();
+                    fine_quad(g, stone, shade, n, q, |p| vec2(p.x, p.y + p.z), 1.3);
+                    if (i == 1 || i == 2) && j < 3 { tower_rim(g, from, q[1], q[2]); }
+                    else if j == 0 || j == 7 || j == 2 { tower_rim(g, from, q[0], q[1]); }
+                };
+                if j == 3 || j == 6 {
+                    let (a, b) = (shoulder(&pair[0], j == 6), shoulder(&pair[1], j == 6));
+                    face(g, [q[0], q[1], b, a], tone * if j == 6 { 0.94 } else { 1.12 });
+                    face(g, [a, b, q[2], q[3]], tone * if j == 6 { 1.12 } else { 0.94 });
+                } else {
+                    face(g, q, if i == 2 { 0.78 } else { tone });
+                }
+            }
+        }
+        // Split each broken end across its thickness, along the same facets as the sides.
+        for (row, sign) in [(sections[0], -1.0), (sections[sections.len() - 1], 1.0)] {
+            let a = shoulder(&row, true);
+            let b = shoulder(&row, false);
+            for t in [[row[0], row[1], a], [row[1], row[5], a], [a, row[5], row[6]], [row[0], a, row[7]],
+                [row[1], row[2], b], [row[1], b, row[5]], [b, row[4], row[5]], [row[2], row[3], b]] {
+                let n = (t[1] - t[0]).cross(t[2] - t[0]).normalize_or_zero();
+                cut_tri(g, stone, 1.0, n * (n.x * sign).signum(), &t, 2);
+            }
+        }
+    });
+    for (side, t, size) in [(0, 0.12, 0.39), (0, 0.20, 0.22), (0, 0.81, 0.23), (1, 0.34, 0.33), (1, 0.47, 0.19)] {
+        let p = sections[2][side].lerp(sections[2][side + 1], t);
+        tower_grass(&mut piece, wear, p - Vec3::Z * 0.04, size);
+    }
+    tilt(&mut piece, across_view * tip_to(vec2(1.0, 0.45), 0.18));
+    shift(&mut piece, slab_at);
+    let mut chip = Geo::default();
+    let chip_at = slab_at + across_view * vec3(4.95, -0.4, 6.35);
+    // A splinter of the same slab, with a square torn end and a long feathered edge.
+    let upper = [vec3(-2.35, -0.54, 0.20), vec3(-1.6, -1.38, 0.37), vec3(2.42, -1.12, 0.76),
+        vec3(2.45, 0.86, 1.05), vec3(1.17, 1.28, 1.02), vec3(-2.4, 0.72, 0.30)];
+    let lower = [vec3(-2.4, -0.43, -0.33), vec3(-1.4, -1.32, -0.59), vec3(2.58, -0.98, -1.68),
+        vec3(2.47, 0.70, -1.45), vec3(1.31, 1.15, -1.32), vec3(-2.2, 0.54, -0.47)];
+    lump(&mut chip, stone, 1.08, &upper, &lower, &[vec3(-1.7, 0.37, 0.52), vec3(1.78, 0.55, 1.02)],
+        &[vec3(-1.6, -0.1, -0.58), vec3(2.2, -0.12, -1.81)]);
+    tilt(&mut chip, across_view * Quat::from_rotation_z(-0.09) * tip_to(vec2(1.0, -0.45), 0.12));
+    shift(&mut chip, chip_at);
+
+    vec![
+        Floating { geo: piece, pivot: slab_at, bob: (0.7, 7.0), turn: 0.03, phase: 0.0 },
+        Floating { geo: chip, pivot: chip_at, bob: (0.5, 5.3), turn: -0.08, phase: 0.4 },
+    ]
 }
 
 /// Turns the vertices of `g` from `from` on by `q` about the origin, then moves them to `at`:
@@ -2339,7 +2460,12 @@ fn outcrop_rim(g: &mut Geo, rng: &mut Rng, mat: Mat, (tone, lid): (f32, f32), ba
     let cuts = cuts_for(faces.iter().map(|f| &f.0));
     g.one_part(|g| {
         for (t, nrm, shade) in &faces {
+            let from = g.vertices.len();
             cut_tri(g, mat, *shade, *nrm, t, cuts);
+            if mat == Mat::Basalt && rim > 0.0 {
+                let mut edge = t.iter().filter(|v| lid_ring.contains(v));
+                if let (Some(a), Some(b)) = (edge.next(), edge.next()) { tower_rim(g, from, *a, *b); }
+            }
         }
     });
 }

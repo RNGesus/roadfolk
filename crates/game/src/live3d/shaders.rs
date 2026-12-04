@@ -39,25 +39,34 @@ pub(crate) use leaf_light;
 
 /// Weathered stone on the tower. Broad patches of iron stain lie under the fine grain.
 /// Sky reflected off the neighbouring rock still reaches the walls in the foot's hollows.
-macro_rules! basalt_light {
+macro_rules! highland_light {
     () => {
         r#"
-vec3 basalt_light(vec3 stone, vec3 p, vec3 n, vec3 sun, float shadow, float sky) {
+vec3 highland_light(vec3 stone, vec3 p, int kind, float edge, vec3 n, vec3 sun, float shadow, float sky) {
+    float key = max(dot(n, sun), 0.0) * mix(0.15, 1.0, shadow);
+    vec3 fill = vec3(0.65, 0.64, 0.67) * (0.94 + 0.08 * n.z) * mix(0.54, 1.0, sqrt(sky));
+    vec3 light = fill + vec3(0.88, 0.72, 0.61) * key;
+    if (kind == 15) return stone * (0.91 + 0.13 * noise(p * 1.7) + 0.06 * noise(p * 5.2)) * light;
     vec3 grain = vec3(p.x + p.z * 0.32, p.y - p.z * 0.46, p.z * 0.73);
     float stain = noise(grain * 0.58);
     float fleck = noise(grain * 2.4 + stain);
     float grit = noise(p * 7.5);
     float worn = smoothstep(0.42, 0.82, stain * 0.64 + fleck * 0.36);
-    float key = max(dot(n, sun), 0.0) * mix(0.15, 1.0, shadow);
     vec3 mineral = stone * mix(vec3(0.986, 0.975, 1.00), vec3(1.091, 1.068, 1.055), worn);
     mineral *= 0.94 + 0.075 * fleck + 0.055 * grit;
-    vec3 fill = vec3(0.65, 0.64, 0.67) * (0.94 + 0.08 * n.z) * mix(0.54, 1.0, sqrt(sky));
-    return mineral * (fill + vec3(0.88, 0.72, 0.61) * key);
+    // Tiny angular grains run through each broader patch. A fresh edge has a narrow
+    // sunlit rim, chipped wider here and there along the stone.
+    vec2 st = vec2(0.74 * (p.x - p.y), 0.43 * (p.x + p.y) - 0.82 * p.z) * 1.65 + vec2(stain, fleck) * 0.75;
+    float chip = hash(vec3(floor(st), step(1.0, fract(st.x) + fract(st.y))));
+    mineral *= 0.968 + 0.064 * chip;
+    float rim = kind == 14 ? 1.0 - smoothstep(0.02, 0.06 + 0.32 * fleck + 0.12 * chip, edge) : 0.0;
+    vec3 face = mineral * light;
+    return face + mineral * vec3(0.35, 0.29, 0.22) * rim * (0.18 + key) * (0.40 + worn);
 }
 "#
     };
 }
-pub(crate) use basalt_light;
+pub(crate) use highland_light;
 
 /// A leaf face's frame from its normal `n` and its `uv`, as `nature::leaf_box` packs them: `f`
 /// where on the face (0..1 each way), `tu` and `tv` the ways those run. The turn of `tu` round
@@ -232,7 +241,7 @@ float sky_seen(vec3 n) {
 }
 "#,
     leaf_light!(),
-    basalt_light!(),
+    highland_light!(),
     leaf_frame!(),
     r#"
 void main() {
@@ -279,8 +288,8 @@ void main() {
         gl_FragColor = vec4(mix(vec3(0.35), hue, 0.8) * (0.55 + 0.45 * max(dot(n, Sun), 0.0)), 1.0);
         return;
     }
-    if (kind == 13) {
-        gl_FragColor = vec4(basalt_light(albedo, pos, n, Sun, lit(n), sky_seen(n)), 1.0);
+    if (kind >= 13 && kind <= 15) {
+        gl_FragColor = vec4(highland_light(albedo, pos, kind, uv.x, n, Sun, lit(n), sky_seen(n)), 1.0);
         return;
     }
     if (kind == 6) {

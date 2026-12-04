@@ -15,7 +15,7 @@
 use macroquad::prelude::*;
 use macroquad::texture::RenderPass;
 
-pub(crate) use shaders::{basalt_light, leaf_frame, leaf_light};
+pub(crate) use shaders::{highland_light, leaf_frame, leaf_light};
 pub mod bakery;
 pub mod toolmaker;
 pub mod sawmill;
@@ -183,6 +183,8 @@ pub enum Mat {
     Deer,
     /// The ruins' foreign stone (docs/ruins.md): the watchtower's warm brown basalt.
     Basalt,
+    /// Packed earth and fine gravel at the foot of the watchtower.
+    Gravel,
     /// The stone ring's pale weathered uprights.
     Megalith,
     /// The harbour light's warm sandstone pillars.
@@ -220,6 +222,9 @@ enum Grain {
     Rune = 12,
     /// Weathered basalt on the highland watchtower. Its broken edges catch the light.
     Basalt = 13,
+    /// A chipped basalt face carries the distance to its edge in uv.x.
+    ChippedBasalt = 14,
+    Gravel = 15,
 }
 
 impl Mat {
@@ -284,6 +289,7 @@ impl Mat {
             Breeches => [168, 120, 80],
             Deer => [176, 104, 56],
             Basalt => [112, 100, 86],
+            Gravel => [150, 122, 93],
             Megalith => [164, 144, 116],
             Sandstone => [214, 182, 148],
             Brownstone => [148, 126, 106],
@@ -303,6 +309,7 @@ impl Mat {
             Tile | TileRidge | Slate | Moss | Ochre => Grain::Tile,
             Limestone | Ashlar | Mortar | Clay | Soil | Rock | RustRock | CoalRock | Coal | Ore | Mud | Granite | Megalith | Sandstone | Brownstone | OldCopper => Grain::Stone,
             Basalt => Grain::Basalt,
+            Gravel => Grain::Gravel,
             // Flat marks on the stone: no grain, and so no ink of their own round them.
             Lichen => Grain::Plain,
             RuneCyan | RuneAmber | RuneViolet | RuneCrimson => Grain::Rune,

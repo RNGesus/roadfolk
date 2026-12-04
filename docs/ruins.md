@@ -89,54 +89,48 @@ These are concept paintings, not screenshots of the game. Drafts and rejected va
 
 | Part | Height (units) | Against a house (19.4) | Against a grown tree (17–23) |
 |---|---|---|---|
-| Tower to its top course | 70 | 3.6× | about 3.5× |
-| Crown parapet | 72.9 | | |
-| Floating slab and chip | about 85 (slab top), 89.5 (chip top) | | |
+| Tower to the high deck | about 69 | 3.6× | about 3.5× |
+| Crown parapet | 73.5 | | |
+| Floating slab and chip at rest | 86.3 (slab top), 91.2 (chip top) | | |
 
 At this height it stands far above the woods round it, as the distance painting has it.
 
-**Plan** (top-down, about 2 units per character; +x right, +y up; the painting's camera looks down from the top right):
+**Plan.** Looking down on the tower, +x runs right and +y runs up. The front painting looks in from the upper right.
 
 ```
-                              +y
-   . . . . . . . . . . . . . . . . . . . . . . . . . . .
-   .  R5 (h 19)     R6 (h 14)         bush    R7 (h 7)  .   camera
-   .     R4 (h 16)       chip                R8 (h 6)   .     ↗
-   .          +------------------------* front corner (+x +y); the seam runs
-   .          |                        |   beside it in the +x face, z 40-67
-   .  R3      | right corner broken    |                .
-   . (h 12)   | down; slab floats      |                .
-   .          | over this half         |== door ==> path to the +x edge
-   .  R2      |  TOWER 21 x 21         C   (+x face)    .
-   . (h 10)   |                        C   R9 (h 10)    .
-   .          *CCCCCCCCCCCCCCCCCCCCCCCCC  crown remnant  .
-   .  rear corner (-x -y): seam   R0 (h 16)   R1 (h 20)  .
-   .      bush      R10 (h 8)       bush      R11 (h 18) .
-   . . . . . . . . . . . . . . . . . . . . . . . . . . .
-                              -y
+                                  +y
+           high crags       low rocks in the grass       front view
+                 +----------------------------+              ↙
+                 | low ledge             seam *
+                 |   slab and chip above      |
+         crags   |        broken deck         | door → path
+                 |                            |
+                 |                  high deck C
+                 * rear seam                  C     high crags
+                 +--------CCCCCCCCCCCCCCCCCCCCC
+                              −y
 ```
 
-- `C`: the crown remnant, which still stands along the −y edge and the back half of the +x edge.
-- `R`: crags. On screen the left is +x −y (bottom right here) and the right is −x +y (top left).
+The two banks with the highest shoulders lie at −x +y and +x −y. The surviving parapet blocks (C) turn the +x −y corner.
 
-**Parts:**
+**Parts**
 
 | Part | Size (units) | Height z |
 |---|---|---|
-| Base course | 20.8 square, hardly tapering; steps out 0.75 past the shaft, grass tufts on that shoulder; cut into cells 1.4 across, so the rocks' shadow on it doesn't smear far up; two cracks, on the +x and +y faces | −9 to 26 |
-| Shaft | 19.3 square, tapering to 18.8; centred 0.45 towards screen-left (+x −y) like the painting's. Each face broken into a few broad planes a little in or out of the plain block, split either way into triangles, each cell a shade lighter or darker; the cut corners chipped back unevenly and lit warmer (the front corner only a little), and chipped deeper twice: under the window block at the left corner, and partway down the front corner. A strip either side of each seam stays flat. Each fracture has a chipped lower lip below a recessed pocket. The upper stone stands back by as much as 0.83. On the shaded +y face one climbs from just past the front corner towards the outer edge in uneven steps; on the back, one climbs the −x face towards its seam, and one steps down the −y face, round the left corner, and drops across the lit +x face's outer part into the plinth; between them it runs on unseen, so the lit and shaded faces' breaks stay apart, as painted. A broad shallow scoop under the left window | 26–53 |
-| Window block | 19.7 square, overhanging the shaft by 0.45 a side over a bevelled foot from the shaft's uneven top (about 52.4–53) to 54.2, part of the block so only one joint shows; chamfered corners, as are the shaft's; plain stone runs on 2 above the windows before the crown's joint | 54.2–61.5 |
-| Slit window, one per face | 8.6 wide and 2.7 high at the throat. Centred in the ±y faces, 2.65 off centre on ±x away from the seam. The wall opens around clipped corners. A sill 1.0 high and jambs 0.62 wide roll back 0.8–1.15 into the block, then continue another 1.8 into shadow | 56.6–59.3 |
-| Crown parapet | thick, uneven cut blocks, 2.8–3.6 deep and 1.9–3.2 long, each a little tipped, with joints between: a corner block, then four along the −y edge, the last chipped and sloping down to the break; two more along the +x edge, each a step down; each block's rim bevelled | 72.2 at the left corner; 72.9, 72.5, 72.1, then the chipped one 71.0 towards the back; 71.6 and 70.8 on the +x edge |
-| Crown, rest | seven broken chunks, all one part so no ink rules them off, each a tilted plane bevelled only along the edges where it drops to a lower one or to the outside, so the top edges read worn and chunky: the whole left half's deck in one piece (a joint there drew a dark seam); its front and back corners split off and sloping down to them, so the seams' tips run up into a broken edge; then the break in three bands across (skew lines from the front to the back), each a step lower: two chunks split along the middle, a shelf, and a low ledge at the screen-right (−x +y) corner; tufts of moss in its troughs; one crack runs down the +x face from the lip | 69.8 on the whole half, 67.4–67.9 at its corners; the break 66.8–67.2, 64.6, 62.6 |
-| Door | cut into the +x face, 2 towards the front corner. The throat is 3.8 wide. The jambs are 1.22 wide and the chipped head 1.55 high. Their lips stand at most 0.28 proud. Inside, 3.2 of shadowed stone and an earthen floor lead to the dark back | floor at ground level, head at 11.2 |
-| Front seam | 4.2 in from the +x face's front corner. The mineral follows the taper and leans out on the wedge from z 47 to the lookout. Up to 2.2 across including its dull teal banks. The centre has depth, with pale inclusions through a brighter core. Both ends dim and narrow. Below it a meandering cleft with uneven banks 0.2–0.5 apart reaches the base course | 40–about 67, dark cleft from 26 |
-| Rear seam | the same in the −x face, 4.2 in from the rear (−x −y) corner (the back painting has it on the corner; set in at the user's request) | 40 to 64.2, under the broken top |
-| Floating slab | a faceted lump: an irregular 7-sided top about 16 × 9, its long axis across the view (along −x +y), tipped about 11° to the screen-right, its top rising to a ridge 2.2–3 above the rim towards the back, kinked where a fracture crosses it; at least 4 thick everywhere (a blunt nose on the left), about 10 at the right; its top's edge bevelled down about 0.7 and broken once more between each two corners; the side broken in an uneven ring of facets partway down; the underside closes to a blunt heel of three points under the right end, not a spike, and is a shade darker (× 0.78), so from the ground it stands off the crown with sky under it | centre (−2.4, 0.2, 81.4); heel about z 71.6, top about z 85; clear of the crown from the front and in play |
-| Floating chip | a shallow splinter about 4.6 × 2, its six-sided top sloping down to one end, the other broken off steep, with a ridge and a short keel; over the slab's high shoulder, a little behind it | (−8.5, 2.0), z about 86.3–89.5; a narrow gap of air over the slab |
-| Rocks | Two banks bedded into the wall. Their exposed flanks break on sloping shelves that narrow away around the far side. Unequal chips round the upper shoulders. Smaller blocks fit against their toes, with six stones strewn in the grass | 20 rocks sunk about 2, the two tallest to about 18, back 9–14, toe stones 1.8–6.8 |
-| Bushes and grass | eight olive leaf-cube clumps, radii 3.15–4.5, growing between rocks and on the shoulders behind each flank. Folded ochre-green blades grow along the path and beneath the toe stones, with small pockets on the shelves and in joints on the tower | bushes rooted at z 0–15 |
-| Path | worn earth, about 3.8 wide at the door, widening to about 7 before it fades. It shares a surface with the stony turf and continues inside the opening | ground level |
+| Base course | 20.8 square at the foot and 20.6 at the head. The shoulder projects 0.65 past the shaft and catches grass. Shallow scars cut into the +x and +y faces, with a lip and a sloping return that die out below the crags | −9 to 26 |
+| Shaft | 19.3 square, tapering to 18.8. The tower is centred at (+0.45, −0.45). Uneven faces meet at chipped corners, with a shallow scoop under the lit window. The upper stone stands back by up to 0.83 along a break, above a narrow undercut and a worn lower lip. One break climbs the shaded +y face. On the back, another climbs the −x face to its seam. A third steps down the −y face, turns the left corner and runs into the plinth on +x | 26–53 |
+| Window block | 19.7 square at its foot and 19.8 at the head. A bevel joins the uneven top of the shaft to the overhang, 0.45 on each side. About 2 of plain stone stand above the slits | 54.2–61.5 |
+| Slit window, one per face | 8.6 wide and 2.7 high at the throat. Centred in the ±y faces, 2.65 off centre on ±x away from the seam. A sill 1.0 high and jambs 0.62 wide roll back 0.8–1.15 around clipped corners, then continue another 1.8 into shadow | 56.6–59.3 |
+| Crown parapet | Seven blocks about 2.9–3.85 deep. A corner block joins four on −y to two on +x. The joints rake across the wall, the beds sit just inside the fascia, and chips of different widths expose the inner corners and rims | nominal tops 72.4 at the corner, then 73.05, 72.6, 72.1 and 71.0 along −y, and 72.05 and 71.4 along +x |
+| Crown deck | Eight tilted stones. Joints bend as they cross the deck. A drop exposes a chipped rim up to 1.65 wide. The outer wall reaches the lookout while the internal faces stop just below the next stone. The intact half breaks into two planes with a lower corner at either end. Across the break, the two halves of the next course tip in opposite directions, then fall to a shelf and a low −x +y ledge. Grass takes root in the troughs | high deck 69.0 and 68.5, corners 67.5 and 67.7, broken planes 66.1 and 66.7, shelf 64.15, ledge 62.45 |
+| Door | Cut into +x, 2 towards the front corner. The throat is 3.8 wide and 10.7 high. The jambs are 1.22 wide and the chipped head 1.55 high. Their lips stand at most 0.28 proud. The earth passes between the jambs and continues 3.2 behind the throat to the shaded back | path at 0.09, lintel at 10.78 |
+| Front seam | 4.2 in from the +x face's front corner. The mineral follows the taper, leaning out from z 47 to the lookout. Up to 2.2 across including the teal banks. Pale inclusions sit in a brighter core. Both ends dim and narrow. A dark cleft below has uneven banks about 0.2–0.5 apart | 39.4–67.6 including the tips, cleft from 26 |
+| Rear seam | In the −x face, 4.2 in from the rear corner at the user's request. The vein ends under the broken roof edge | 39.4–66.3 including the tips |
+| Floating slab | About 18 × 9 along −x +y, tipped about 10°. A ridge crosses the broad top planes. A transverse fracture offsets the two sides, with a few tufts in the joint. The sides break again below the bevel. Two long underside planes meet at a short heel under the thicker end | pivot (−0.25, 4.6, 83.95), stone 75.5–86.3 at rest |
+| Floating chip | About 5 × 2.7, with a shallow feathered edge and a thick sheared end. It floats above the shoulder of the larger slab | pivot (−3.47, 8.38, 90.3), stone 88.3–91.2 at rest |
+| Rocks | Two banks bedded into the wall. Their exposed flanks break on sloping shelves that narrow away around the far side. Unequal chips round the upper shoulders. Smaller blocks fit against their toes, with six stones strewn in the grass | 21 rocks sunk about 2, the two tallest about 18, inner rear crags about 9, rear toe 4.9, other toe stones 1.8–6.8 |
+| Bushes and grass | Eight olive leaf-cube clumps, radii 3.3–4.5, grow between rocks and on the shoulders behind each flank. Folded ochre-green blades grow along the path and into the jambs, with pockets on the shelves and in joints on the tower | bushes rooted at z 0–15 |
+| Path | Packed earth and gravel, about 3.8 wide at the door, widening to about 7 before it fades. Earth and turf share a surface, with a ragged verge picked out by grit and grass | ground level |
 
 **Colours** sampled from the painting:
 
@@ -150,7 +144,7 @@ At this height it stands far above the woods round it, as the distance painting 
 | Path | 210, 150, 95 |
 | Seam core | 12, 225, 224 |
 
-The tower has its own basalt grain in the walk and the map bake. Fine grit runs through broader patches of warm iron stain. Shaded faces take cooler sky light, with some light reflected back into the hollows between rocks. Worn faces and bevels pick out the edges of the stone.
+The walk and the map bake light the tower's basalt and gravel with warm sun, cool sky and light reflected into the hollows. Fine angular grains break up the stone's broader patches of iron stain. On chipped faces, the distance to the edge sets the width of the worn highlight. The path has a finer, softer grain.
 
 **Effects:**
 - Both crystal seams use the emissive rune grain. Each runs across the changes of plane in one ribbon, with its colour interpolated through the crystal and into its edges. Soft cyan halos, spaced about 1.9 apart, spill a little light onto the adjacent stone. No mist.
