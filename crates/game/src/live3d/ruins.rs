@@ -2279,7 +2279,7 @@ fn harbour_stone(g: &mut Geo, mat: Mat, shade: f32, c: Vec3, (a0, a1): (f32, f32
 }
 
 /// The harbour light's bushes, dark to light: olive to olive-yellow, as painted.
-const HARBOUR_BUSH: (Vec3, Vec3) = (vec3(84.0, 84.0, 24.0), vec3(178.0, 152.0, 40.0));
+const HARBOUR_BUSH: (Vec3, Vec3) = (vec3(80.0, 76.0, 22.0), vec3(170.0, 138.0, 36.0));
 
 /// A quay block of the harbour light: square-sided, its top pillowed (its edges rounded well
 /// back), its foot drawn in a little so the joint under it reads.
@@ -2335,12 +2335,12 @@ fn harbour_ripples(g: &mut Geo, p: Vec2, r: f32) {
 /// The harbour light's island of sand: a disc with a scalloped edge round the landward side,
 /// stopping at the quay's water faces, a shade darker towards its rim.
 fn harbour_ground(g: &mut Geo) {
-    let (steps, spokes) = (12, 96);
+    let (steps, spokes) = (24, 160);
     let at = |i: usize, j: usize| {
         let a = TAU * (i % spokes) as f32 / spokes as f32;
         let t = j as f32 / steps as f32;
         let edge = 26.4 + 1.1 * (8.0 * a + 0.4).sin().abs() + 0.3 * (3.0 * a).cos();
-        let p = Vec2::from_angle(a) * (3.0 + (edge - 3.0) * t);
+        let p = Vec2::from_angle(a) * (0.5 + (edge - 0.5) * t);
         let p = vec2(p.x.min(QUAY_X + 2.4), p.y);
         let p = if p.x > QUAY_BACK - 4.0 { vec2(p.x, p.y.max(QUAY_Y - 2.4)) } else { p };
         p.extend(0.09)
@@ -2478,11 +2478,11 @@ fn harbour_light() -> RuinModel {
     let ring_c = vec3(-0.4, back, HARBOUR_RING.0);
     let shape = |a: f32| {
         let bump = |c: f32, w: f32| (-((a - c) / w).powi(2)).exp();
-        let r0 = HARBOUR_RING.1 - 0.5 * bump(150.0, 45.0) + 0.4 * bump(370.0, 30.0);
+        let r0 = HARBOUR_RING.1 - 0.6 * bump(170.0, 40.0) + 0.9 * bump(85.0, 35.0) + 0.4 * bump(370.0, 30.0);
         let r1 = HARBOUR_RING.2 + 1.0 * bump(180.0, 45.0) - 0.7 * bump(370.0, 35.0);
         let d = 2.4 + 0.35 * bump(140.0, 50.0) - 0.3 * bump(370.0, 40.0);
         let y = -HARBOUR_CURL * (2.0 * a.to_radians()).cos() * (1.0 - 0.55 * bump(270.0, 35.0));
-        let twist = (1.2 * y / ((r0 + r1) * 0.5)).atan();
+        let twist = (1.2 * y / ((r0 + r1) * 0.5)).atan() * (1.0 - 0.45 * bump(90.0, 40.0));
         (r0, r1, d, y, twist)
     };
     let from = g.vertices.len();
