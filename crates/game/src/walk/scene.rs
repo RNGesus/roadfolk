@@ -208,7 +208,7 @@ void main() {
             float away = max(-dot(n, Sun), 0.0) * (0.6 + 0.4 * pow(max(dot(look, Sun), 0.0), 3.0));
             float glow = side * (0.35 * (1.0 - lit) + 0.4 * away);
             c = c * (1.0 - 0.5 * max(-n.z, 0.0)) + leaf * deep * vec3(0.50, 0.60, 0.28) * glow;
-        } else if (k >= 13 && k <= 15) {
+        } else if (k >= 13 && k <= 16) {
             c = highland_light(albedo, pos, k, uv.x, n, Sun, shadow, seen);
         } else if (k == 12) {
             c = albedo * (1.08 + 0.22 * noise(pos * 1.7 + vec3(0.0, 0.0, 3.0)));

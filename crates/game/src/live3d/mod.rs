@@ -225,6 +225,8 @@ enum Grain {
     /// A chipped basalt face carries the distance to its edge in uv.x.
     ChippedBasalt = 14,
     Gravel = 15,
+    /// Basalt on the inside of a mineral channel, shaded by its walls.
+    VeinBank = 16,
 }
 
 impl Mat {

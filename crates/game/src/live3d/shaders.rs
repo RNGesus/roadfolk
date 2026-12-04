@@ -288,7 +288,7 @@ void main() {
         gl_FragColor = vec4(mix(vec3(0.35), hue, 0.8) * (0.55 + 0.45 * max(dot(n, Sun), 0.0)), 1.0);
         return;
     }
-    if (kind >= 13 && kind <= 15) {
+    if (kind >= 13 && kind <= 16) {
         gl_FragColor = vec4(highland_light(albedo, pos, kind, uv.x, n, Sun, lit(n), sky_seen(n)), 1.0);
         return;
     }
