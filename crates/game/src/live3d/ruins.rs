@@ -2394,8 +2394,8 @@ fn harbour_fern(g: &mut Geo, rng: &mut Rng, at: Vec3, size: f32) {
             let d = Vec2::from_angle(a);
             let root = at + (d * size * rng.range(0.02, 0.2)).extend(-0.03);
             let w = (d.perp() * size * rng.range(0.18, 0.28)).extend(0.0);
-            let tip = root + (d * size * rng.range(0.6, 1.0)).extend(size * rng.range(0.55, 0.95));
-            let fold = root + (d * size * 0.45).extend(size * 0.55);
+            let tip = root + (d * size * rng.range(0.7, 1.05)).extend(size * rng.range(0.32, 0.58));
+            let fold = root + (d * size * 0.45).extend(size * 0.4);
             let shade = rng.range(0.82, 1.04);
             for (t, light) in [([root, fold - w, tip], shade), ([root, tip, fold + w], shade * 0.8)] {
                 let from = g.vertices.len();
@@ -2413,7 +2413,7 @@ fn harbour_fern(g: &mut Geo, rng: &mut Rng, at: Vec3, size: f32) {
 /// caps on each and a keystone between them, holding up a great ring of chunky stones broken
 /// open at its top right, curling out of its own plane so it reads as a crescent from the side;
 /// a dark orange crystal hovers in the ring in an amber glow. It stands on an island of sand: a
-/// low quay of pillowed blocks between it and the water, paired jetty posts out in the water,
+/// stepped quay of chiselled blocks between it and the water, paired jetty posts out in the water,
 /// pebbles, ferns and rounded boulders on the landward side, olive bushes behind.
 ///
 /// Model space: the water lies out along +x (the painting's front left); the walk turns it so.
@@ -2495,7 +2495,7 @@ fn harbour_light() -> RuinModel {
     let saddle = |hx: f32, hy: f32, z: f32| (vec2(0.0, back + 0.2), vec2(hx, hy), z, Vec2::ZERO, 0.2);
     harbour_block(&mut g, stone, 0.9, &[saddle(2.6, 3.2, kz), saddle(2.6, 3.2, kz + 3.9), saddle(2.3, 2.9, kz + 4.2)], 1.6);
     let key = |hx: f32, hy: f32, z: f32| (vec2(0.0, back + 3.4), vec2(hx, hy), z, Vec2::ZERO, 0.4);
-    let top = HARBOUR_BAND + 6.4;
+    let top = HARBOUR_BAND + 7.0;
     harbour_block(&mut g, stone, 1.06, &[key(0.3, 0.7, HARBOUR_BAND - 2.4), key(0.95, 1.2, HARBOUR_BAND - 0.4), key(1.75, 1.55, HARBOUR_BAND + 2.0), key(1.75, 1.55, top - 0.35), key(1.4, 1.2, top)], 1.6);
     harbour_tint(&mut g, from, HARBOUR_WARM);
     // The ring: eight chunky stones, bevelled, the gap at the top right between the top stone's
@@ -2514,7 +2514,7 @@ fn harbour_light() -> RuinModel {
         (r0, r1, d, y, twist)
     };
     let from = g.vertices.len();
-    for (k, (a0, a1)) in [(60.0, 104.0), (104.0, 150.0), (150.0, 196.0), (196.0, 238.0), (238.0, 268.0), (272.0, 312.0), (312.0, 345.0), (345.0, 374.0)].into_iter().enumerate() {
+    for (k, (a0, a1)) in [(67.0, 106.0), (106.0, 150.0), (150.0, 196.0), (196.0, 238.0), (238.0, 268.0), (272.0, 312.0), (312.0, 345.0), (345.0, 374.0)].into_iter().enumerate() {
         let shade = [1.04, 0.98, 1.0, 0.95, 0.98, 1.02, 0.97, 1.0][k];
         let gap = 0.6;
         harbour_stone(&mut g, stone, shade, ring_c, (a0 + gap, a1 - gap), shape, 0.32, 2);
@@ -2617,8 +2617,14 @@ fn harbour_light() -> RuinModel {
         if at.length() > 24.0 || at.distance(pillars) < 15.0 {
             continue;
         }
-        let s = rng.range(0.35, 0.6);
-        slab(&mut g, &mut rng, Mat::Sandstone, (at - Vec2::splat(s * 0.5)).extend(0.0), Vec3::X * s, Vec3::Y * s, Vec3::Z * s * 0.6);
+        // Plain, so no ink of their own: inked, pebbles this small read as dark specks.
+        let s = rng.range(0.4, 0.7);
+        let from = g.vertices.len();
+        g.one_part(|g| slab(g, &mut rng, Mat::Bone, (at - Vec2::splat(s * 0.5)).extend(0.0), Vec3::X * s, Vec3::Y * s, Vec3::Z * s * 0.45));
+        let tone = rng.range(0.85, 1.0);
+        for v in &mut g.vertices[from..] {
+            v.color[..3].copy_from_slice(&[(206.0 * tone) as u8, (162.0 * tone) as u8, (118.0 * tone) as u8]);
+        }
     }
     let from = g.vertices.len();
     let mut rough = Rng::new(0x4a7d);
@@ -2655,7 +2661,7 @@ fn harbour_light() -> RuinModel {
         floating: vec![Floating { geo: crystal, pivot: crystal_at, bob: (0.5, 4.6), turn: 0.35, phase: 0.0 }],
         accent: Vec3::ZERO,
         // A small glow at the crystal, and amber vapour rising from it up through the ring.
-        halos: vec![Halo { at: crystal_at, r: 4.8, strength: 2.0, tune: "" }],
+        halos: vec![Halo { at: crystal_at, r: 5.0, strength: 2.3, tune: "" }],
         // Fume wrapping the crystal, rolling up out through the ring's break in a twisted plume.
         mist: vec![Mist {
             at: crystal_at + Vec3::Z * 2.5,
