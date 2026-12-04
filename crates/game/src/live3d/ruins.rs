@@ -2199,10 +2199,23 @@ fn harbour_moss(g: &mut Geo, from: usize, base: Vec3, (z0, z1): (f32, f32), most
 
 /// A stone of the harbour light built up through `rings` from its foot, each (centre, half
 /// size, height, how far its plane tips a unit along x and y, corner chamfer), so it can splay,
-/// bevel and pillow; capped top and bottom, its sides cut into cells about `cell` across. One
-/// part.
+/// bevel and pillow; capped top and bottom, its sides cut into cells about `cell` across. Each
+/// upright corner is chipped back by its own share of the chamfer, the same all the way up, so
+/// no two stones are cut alike. One part.
 fn harbour_block(g: &mut Geo, mat: Mat, shade: f32, rings: &[(Vec2, Vec2, f32, Vec2, f32)], cell: f32) {
-    let pts: Vec<[Vec3; 8]> = rings.iter().map(|&(c, half, z, tilt, ch)| chamfered(c, half, 0.0, ch).map(|p| p + Vec3::Z * (z + tilt.dot(p.truncate() - c)))).collect();
+    let (c0, _, z0, _, _) = rings[0];
+    let seed = ((c0.x * 7.3 + c0.y * 13.1 + z0 * 3.7) * 100.0) as i32 as u32;
+    let chip: [f32; 4] = std::array::from_fn(|i| 0.55 + hash01(seed.wrapping_add(i as u32 * 7919)));
+    let outline = |c: Vec2, half: Vec2, ch: f32| -> [Vec2; 8] {
+        let k = |i: usize| half.min_element() * ch * chip[i];
+        let (lo, hi) = (c - half, c + half);
+        [vec2(lo.x + k(0), lo.y), vec2(hi.x - k(1), lo.y), vec2(hi.x, lo.y + k(1)), vec2(hi.x, hi.y - k(2)), vec2(hi.x - k(2), hi.y), vec2(lo.x + k(3), hi.y), vec2(lo.x, hi.y - k(3)), vec2(lo.x, lo.y + k(0))]
+    };
+    let pts: Vec<[Vec3; 8]> = rings.iter().map(|&(c, half, z, tilt, ch)| outline(c, half, ch).map(|p| p.extend(z + tilt.dot(p - c)))).collect();
+    // Every band of a side cut into as many cells along as the others, so their corners meet
+    // and no crack opens along the bevels.
+    let cuts = |len: f32| ((len / cell).ceil() as usize).clamp(1, 16);
+    let along_cuts: Vec<usize> = (0..8).map(|i| pts.iter().map(|r| cuts(r[i].distance(r[(i + 1) % 8]))).max().unwrap_or(1)).collect();
     g.one_part(|g| {
         for w in pts.windows(2) {
             let (a, b) = (w[0], w[1]);
@@ -2210,7 +2223,17 @@ fn harbour_block(g: &mut Geo, mat: Mat, shade: f32, rings: &[(Vec2, Vec2, f32, V
                 let k = (i + 1) % 8;
                 let n = (a[k] - a[i]).cross(b[i] - a[i]).normalize_or_zero();
                 let along = (a[k] - a[i]).normalize_or_zero();
-                fine_quad(g, mat, shade, n, [a[i], a[k], b[k], b[i]], |p| vec2(p.dot(along), p.z), cell);
+                let (nu, nv) = (along_cuts[i], cuts(a[i].distance(b[i]).max(a[k].distance(b[k]))));
+                let at = |u: usize, v: usize| {
+                    let (u, v) = (u as f32 / nu as f32, v as f32 / nv as f32);
+                    a[i].lerp(a[k], u).lerp(b[i].lerp(b[k], u), v)
+                };
+                for v in 0..nv {
+                    for u in 0..nu {
+                        let q = [at(u, v), at(u + 1, v), at(u + 1, v + 1), at(u, v + 1)];
+                        g.face(mat, shade, n, &q, &q.map(|p| vec2(p.dot(along), p.z)));
+                    }
+                }
             }
         }
         let (top, mut bottom) = (pts[pts.len() - 1], pts[0]);
@@ -2429,9 +2452,12 @@ fn harbour_light() -> RuinModel {
         let joints = [(HARBOUR_FOOT, Vec2::ZERO), (j0, vec2(0.1 * side, 0.03)), (j1, vec2(-0.08 * side, -0.04)), (HARBOUR_BAND, Vec2::ZERO)];
         for (k, j) in joints.windows(2).enumerate() {
             let ((z0, t0), (z1, t1)) = (j[0], j[1]);
-            let ch = [0.16, 0.24, 0.18][k];
+            let ch = [0.22, 0.3, 0.24][k];
             let b = 0.25;
-            let rings = [ring(z0, 0.18, t0, ch), ring(z0 + b, 0.0, t0, ch), ring(z1 - b, 0.0, t1, ch), ring(z1, 0.18, t1, ch)];
+            // Its foot sunk a little into the bevel of the block under it, so no sliver opens
+            // (nor ink shows) along the joint.
+            let foot = if k == 0 { ring(z0, 0.18, t0, ch) } else { ring(z0 - 0.12, 0.26, t0, ch) };
+            let rings = [foot, ring(z0 + b, 0.0, t0, ch), ring(z1 - b, 0.0, t1, ch), ring(z1, 0.18, t1, ch)];
             harbour_block(&mut g, stone, tone * [1.0, 0.97, 1.02][k], &rings, 1.6);
         }
         harbour_tint(&mut g, from, HARBOUR_WARM);
