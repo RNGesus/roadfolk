@@ -292,7 +292,7 @@ impl Mat {
             Breeches => [168, 120, 80],
             Deer => [176, 104, 56],
             Basalt => [117, 101, 91],
-            Gravel => [150, 122, 93],
+            Gravel => [158, 124, 92],
             Megalith => [164, 144, 116],
             Sandstone => [214, 182, 148],
             Brownstone => [148, 126, 106],

@@ -1243,7 +1243,9 @@ fn tower_ground(g: &mut Geo) {
     let at = |i: usize, j: usize| {
         let a = TAU * (i % spokes) as f32 / spokes as f32;
         let t = j as f32 / steps as f32;
+        let lane = ((a.cos() - 0.89) * 10.0).clamp(0.0, 1.0);
         let edge = 25.9 + 0.65 * (3.0 * a).sin() + 0.42 * (7.0 * a).cos();
+        let edge = edge + (27.0 - edge) * lane;
         (Vec2::from_angle(a) * (5.0 + (edge - 5.0) * t)).extend(0.09)
     };
     let from = g.vertices.len();
@@ -1259,12 +1261,12 @@ fn tower_ground(g: &mut Geo) {
         let p = v.position.truncate();
         let edge = (0.7 * p.x + 0.3 * p.y).sin() * 0.48 + (0.8 * p.y - p.x * 0.33).sin() * 0.32;
         let path_y = 1.55 + (p.x - 10.8).max(0.0) * 0.13;
-        let width = 1.85 + (p.x - 11.0).max(0.0) * 0.12;
+        let width = 1.92 + (p.x - 10.0).max(0.0) * 0.20;
         let path = (width + 1.0 + edge - (p.y - path_y).abs()).clamp(0.0, 1.0)
-            * ((27.0 + edge - p.length()) / 4.5).clamp(0.0, 1.0) * ((p.x - 4.0) / 2.0).clamp(0.0, 1.0);
+            * ((p.x - 4.0) / 2.0).clamp(0.0, 1.0);
         let verges = vec3(98.0, 104.0, 58.0).lerp(vec3(123.0, 123.0, 69.0), edge + 0.45);
-        let earth = verges.lerp(Vec3::from_array(Mat::Gravel.rgb().map(f32::from)), path);
-        let rgb = earth.lerp(vec3(104.0, 123.0, 69.0), ((p.length() - 23.8) / 2.2).clamp(0.0, 1.0));
+        let turf = verges.lerp(vec3(104.0, 123.0, 69.0), ((p.length() - 23.8) / 2.2).clamp(0.0, 1.0));
+        let rgb = turf.lerp(Vec3::from_array(Mat::Gravel.rgb().map(f32::from)), path);
         v.color[..3].copy_from_slice(&[rgb.x as u8, rgb.y as u8, rgb.z as u8]);
     }
 }
@@ -1363,7 +1365,7 @@ fn tower_course(g: &mut Geo, o: Vec2, (lo, hi, foot, head): (f32, f32, f32, f32)
             };
             // Across the mouth, some corners knocked back further than others. The blocks
             // beside the door stand only a hand's breadth out of the parent stone.
-            let (jamb, below, above) = if windows { (0.62, 1.0, 0.65) } else { (1.22, 0.35, 1.55) };
+            let (jamb, below, above) = if windows { (0.62, 1.0, 0.65) } else { (1.66, 0.35, 1.96) };
             let rect = |w: f32, bot: f32, top: f32| [
                 vec2(centre - w, bot), vec2(centre + w, bot), vec2(centre + w, top), vec2(centre - w, top),
             ];
@@ -1380,7 +1382,9 @@ fn tower_course(g: &mut Geo, o: Vec2, (lo, hi, foot, head): (f32, f32, f32, f32)
             };
             let mouth = ring(outer, chips, [0.0; 4]);
             let rolled = ring(std::array::from_fn(|i| outer[i].lerp(inner[i], 0.34)), chips.map(|v| v * 0.82),
-                if windows { [0.26, 0.22, 0.14, 0.09] } else { [-0.06, -0.10, -0.28, -0.21] });
+                if windows { [0.26, 0.22, 0.14, 0.09] } else { [-0.46, -0.38, -0.88, -0.72] });
+            // A broad dressed face on the jambs and head, just proud of the wall.
+            let dressed = ring(std::array::from_fn(|i| outer[i].lerp(inner[i], 0.77)), chips.map(|v| v * 0.55), [-0.40, -0.32, -0.77, -0.65]);
             let throat = ring(inner, chips.map(|v| v * 0.44), if windows { [0.95, 1.15, 0.8, 0.85] } else { [0.94, 1.05, 0.68, 0.85] });
             let back = throat.map(|v| v - n * if windows { 1.8 } else { 3.2 });
             for j in 0..4 {
@@ -1401,7 +1405,13 @@ fn tower_course(g: &mut Geo, o: Vec2, (lo, hi, foot, head): (f32, f32, f32, f32)
                 face_to(g, Mat::Void, 0.48, n, &[back[i], back[k], at(centre, (sill + lintel) * 0.5, if windows { 3.1 } else { 4.5 })]);
                 // The path passes through the open bottom of the doorway and meets its back.
                 if i == 1 && !windows { continue; }
-                for (outer, inner, shade) in [(&mouth, &rolled, 1.11), (&rolled, &throat, 0.96), (&throat, &back, if windows { 0.36 } else { 0.48 })] {
+                let lip = if windows { &rolled } else { &dressed };
+                if !windows {
+                    let q = [rolled[i], rolled[k], dressed[k], dressed[i]];
+                    let nn = (q[1] - q[0]).cross(q[3] - q[0]).normalize_or_zero();
+                    fine_quad(g, stone, if i == 5 { 1.09 } else { 1.04 }, nn, q, uv, 1.4);
+                }
+                for (outer, inner, shade) in [(&mouth, &rolled, 1.11), (lip, &throat, 0.96), (&throat, &back, if windows { 0.36 } else { 0.48 })] {
                     let q = [outer[i], outer[k], inner[k], inner[i]];
                     let nn = (q[1] - q[0]).cross(q[3] - q[0]).normalize_or_zero();
                     let start = g.vertices.len();
@@ -1581,7 +1591,7 @@ fn watchtower() -> RuinModel {
     // it on bare earth that fades into the grass.
     tower_ground(&mut g);
     // (bearing in degrees, distance, half out, half along, top, fall outwards a unit)
-    let rocks: [(f32, f32, f32, f32, f32, f32); 21] = [
+    let rocks: [(f32, f32, f32, f32, f32, f32); 20] = [
         // the left mass, against the +x face beside the door and round the corner
         (-38.0, 15.4, 4.4, 5.2, 13.0, 0.6),
         (-62.0, 15.8, 5.6, 7.0, 18.0, 0.55),
@@ -1606,7 +1616,6 @@ fn watchtower() -> RuinModel {
         (110.0, 22.0, 2.6, 3.0, 3.6, 0.3),
         (160.0, 22.6, 2.4, 2.8, 4.2, 0.3),
         (-150.0, 22.4, 2.4, 2.6, 3.2, 0.3),
-        (53.0, 15.9, 2.9, 2.25, 6.8, 0.62),
         (-136.0, 22.8, 3.5, 5.75, 4.9, 0.52),
     ];
     let mut rough = Rng::new(0xc1a6);
@@ -1622,7 +1631,8 @@ fn watchtower() -> RuinModel {
             shelves.push(tower_crag(&mut g, &mut rough, &base, toward, top, fall, [0.98, 1.01, 0.95, 1.0][i % 4]));
         } else {
             let slope = toward * -fall + toward.perp() * rough.range(-0.18, 0.18);
-            outcrop_rim(&mut g, &mut rough, stone, (0.98, 1.13), &base, (-2.0, top), slope, 0.28, 0.32, 0.50);
+            let tone = if bearing == 56.0 { 0.89 } else { 0.98 };
+            outcrop_rim(&mut g, &mut rough, stone, (tone, 1.08), &base, (-2.0, top), slope, 0.28, 0.32, 0.50);
         }
     }
     for (bearing, r, size) in [(34.0, 25.0, 1.3), (66.0, 26.0, 1.0), (-48.0, 26.0, 1.2), (162.0, 24.0, 1.1), (-150.0, 23.5, 1.3), (100.0, 23.5, 0.9)] {
