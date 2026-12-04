@@ -119,3 +119,45 @@ reviewer's verdict attached. **Never call a stage matching or done when the revi
 - Vapour and halos are soft billboard dots. Pushed thin (small dots, few per strand), the dots show as chains of
   beads, not painted wisps (the `thin-wisps` and `single-trail` stone-ring variants, 2026-12-02). Thin wisps need
   a different technique, such as soft ribbons or textured strips, before a target can ask for them.
+
+## 7. Roles, and what made a round work
+
+The watchtower's 2026-12-04 round (commits `54a915c`–`5a8bc50`) was the first that a blind reviewer preferred on
+every part. Earlier rounds plateaued: crown, shaft and base each ran four or five rounds of geometry nudges and all
+failed. These are the roles and habits behind that round. They apply to every model, not only the watchtower.
+
+**What helped:**
+- **Material and light, not more shape nudges.** The big step came from the surface: a weathered stone grain, light
+  bounced into hollows, and openings and fractures cut into the stone instead of applied to it. When geometry rounds
+  stop gaining, change the surface.
+- **A numbered list of open problems** from the last blind review, each tied to a view, as the brief.
+- **Freedom to find problems nobody reported.** The modeller checked views the lineup hides and fixed what it found
+  there (striped sills, inner crown faces showing through), and threw away its own changes that didn't help.
+- **More views than the front.** The four sides and the 35° walk-up shot exposed the slab gap closing and faces
+  showing through.
+- **Guardrails:** the other ruins re-rendered pixel-identical, and commits are split into readable chunks.
+- **A blind review against the last pushed state.** It caught where the round made things worse (parapet, vein,
+  door frame, path), so the round wasn't taken as a win wholesale.
+
+**Roles:**
+
+| Role | Who | Does |
+|---|---|---|
+| Modeller | Codex GPT-6.2 Astra, xhigh | Art changes only: geometry, materials, shaders, effects |
+| Reviewer | Claude Opus, fresh each round | Blind A/B review per §5 |
+| Coordinator | Claude (the main thread) | Baseline renders, review sheets, briefs, docs, tests, clippy, commits, pushes, tooling |
+
+The reviewer only has to be a different provider from the modeller (§5). With Codex modelling, an Opus review is
+enough. Codex reviewers are only needed when Claude models.
+
+**Making OpenAI usage last.** One watchtower round cost about 21% of the weekly ChatGPT Plus allowance. Two starts
+hit the 5-hour cap within about 25 minutes each.
+- No Codex reviews while Codex models; Opus reviews.
+- The coordinator does everything that isn't art: renders the before state, builds sheets, keeps docs in step, runs
+  tests and clippy, commits. The modeller gets a fixed render script and the review sheets with problems marked.
+- Render only the model being worked on, not every model in its lineup.
+- A tight brief: the top problems first, with image locations and a direction for the fix, and a render budget
+  ("stop after about N renders and report").
+- One task per round. Resume it only when a usage cap stops it.
+- Check usage before each round (see the delegation notes). Try `high` instead of `xhigh` only if usage gets tight,
+  since the modeller's judgement is what made the round work.
