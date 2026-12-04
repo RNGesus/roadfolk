@@ -15,7 +15,7 @@
 use macroquad::prelude::*;
 use macroquad::texture::RenderPass;
 
-pub(crate) use shaders::{highland_light, leaf_frame, leaf_light};
+pub(crate) use shaders::{highland_light, leaf_frame, leaf_light, ring_light};
 pub mod bakery;
 pub mod toolmaker;
 pub mod sawmill;
@@ -228,6 +228,7 @@ enum Grain {
     /// Basalt on the inside of a mineral channel, shaded by its walls.
     VeinBank = 16,
     HighlandGrass = 17,
+    Megalith = 18,
 }
 
 impl Mat {
@@ -293,7 +294,7 @@ impl Mat {
             Deer => [176, 104, 56],
             Basalt => [117, 101, 91],
             Gravel => [158, 124, 92],
-            Megalith => [164, 144, 116],
+            Megalith => [181, 164, 142],
             Sandstone => [214, 182, 148],
             Brownstone => [148, 126, 106],
             Lichen => [214, 192, 70],
@@ -310,7 +311,8 @@ impl Mat {
         use Mat::*;
         match self {
             Tile | TileRidge | Slate | Moss | Ochre => Grain::Tile,
-            Limestone | Ashlar | Mortar | Clay | Soil | Rock | RustRock | CoalRock | Coal | Ore | Mud | Granite | Megalith | Sandstone | Brownstone | OldCopper => Grain::Stone,
+            Limestone | Ashlar | Mortar | Clay | Soil | Rock | RustRock | CoalRock | Coal | Ore | Mud | Granite | Sandstone | Brownstone | OldCopper => Grain::Stone,
+            Megalith => Grain::Megalith,
             Basalt => Grain::Basalt,
             Gravel => Grain::Gravel,
             // Flat marks on the stone: no grain, and so no ink of their own round them.

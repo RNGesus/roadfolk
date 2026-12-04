@@ -84,6 +84,27 @@ vec3 highland_light(vec3 stone, vec3 p, int kind, float edge, vec3 n, vec3 sun, 
 }
 pub(crate) use highland_light;
 
+/// Sandy bedding shows through the weathered faces. Light from the open meadow
+/// reaches the backs of the stones even when the sun is on the other side.
+macro_rules! ring_light {
+    () => {
+        r#"
+vec3 ring_light(vec3 stone, vec3 p, vec3 n, vec3 sun, float shadow, float sky) {
+    float wash = noise(p * 0.39);
+    vec3 bed = vec3(p.x * 0.66, p.y * 0.72, p.z * 1.55 + p.x * 0.32 - p.y * 0.18);
+    float grain = noise(bed * 1.32 + wash);
+    float fleck = noise(bed * 4.3);
+    float skin = 0.87 + 0.12 * wash + 0.11 * grain + 0.035 * fleck;
+    float key = max(dot(n, sun), 0.0) * mix(0.20, 1.0, shadow);
+    float open = 0.91 + 0.10 * dot(n, vec3(-0.55, 0.34, 0.76));
+    vec3 fill = vec3(0.68, 0.70, 0.75) * open * mix(0.65, 1.0, sqrt(sky));
+    return stone * skin * (fill + vec3(0.57, 0.49, 0.38) * key);
+}
+"#
+    };
+}
+pub(crate) use ring_light;
+
 /// A leaf face's frame from its normal `n` and its `uv`, as `nature::leaf_box` packs them: `f`
 /// where on the face (0..1 each way), `tu` and `tv` the ways those run. The turn of `tu` round
 /// `n` is the bucket in `uv.x` above 0..1.
@@ -258,6 +279,7 @@ float sky_seen(vec3 n) {
 "#,
     leaf_light!(),
     highland_light!(),
+    ring_light!(),
     leaf_frame!(),
     r#"
 void main() {
@@ -302,6 +324,10 @@ void main() {
         float h = fract(part * 0.6180339);
         vec3 hue = clamp(abs(mod(h * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0);
         gl_FragColor = vec4(mix(vec3(0.35), hue, 0.8) * (0.55 + 0.45 * max(dot(n, Sun), 0.0)), 1.0);
+        return;
+    }
+    if (kind == 18) {
+        gl_FragColor = vec4(ring_light(albedo, pos, n, Sun, lit(n), sky_seen(n)), 1.0);
         return;
     }
     if (kind >= 13 && kind <= 17) {

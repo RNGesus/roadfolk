@@ -527,17 +527,13 @@ fn fine_quad(g: &mut Geo, mat: Mat, shade: f32, n: Vec3, [p0, p1, p2, p3]: [Vec3
     }
 }
 
-/// A standing stone built at the origin, its broad faces across x (`half` at the foot: x
-/// across, y along), from 3 under the ground to about `height`. Ten straight facets round,
-/// in five bands, tapering to `top` of the foot with its top `lean` over; cut off at the top
-/// by a plane tipped `slope` degrees towards `cut` degrees round, with a few chamfers. Lichen
-/// crosses at `lichen` (heights as fractions, offsets along as fractions of the half) on the
-/// face at `side` (+1 or -1 along x). One part, the lichen others.
+/// A tapered standing stone with a broken crown tipped towards `cut`. The lichen
+/// grows on the broad face picked by `side`, at fractions of the stone's height and width.
 #[allow(clippy::too_many_arguments)]
 fn menhir(g: &mut Geo, rng: &mut Rng, mat: Mat, shade: f32, (half, top): (Vec2, f32), height: f32, lean: Vec2, (cut, slope): (f32, f32), lichen: &[(f32, f32)], side: f32) {
     let (hx, hy) = (half.x, half.y);
     // The outline: broad flat faces across x, the ends cut back.
-    let outline: Vec<Vec2> = [(1.0, -0.5), (1.03, 0.0), (0.97, 0.45), (0.5, 1.0), (-0.55, 0.95), (-1.0, 0.4), (-1.02, -0.05), (-0.98, -0.5), (-0.5, -1.0), (0.55, -0.95)]
+    let outline: Vec<Vec2> = [(1.0, -0.5), (1.03, 0.0), (0.97, 0.45), (0.76, 0.80), (0.5, 1.0), (-0.08, 1.02), (-0.55, 0.95), (-1.0, 0.4), (-1.02, -0.05), (-0.98, -0.5), (-0.5, -1.0), (0.06, -1.04), (0.55, -0.95), (0.84, -0.75)]
         .iter()
         .map(|&(x, y): &(f32, f32)| {
             let jx = if x.abs() > 0.9 { rng.range(-0.03, 0.03) } else { rng.range(-0.1, 0.1) };
@@ -551,8 +547,11 @@ fn menhir(g: &mut Geo, rng: &mut Rng, mat: Mat, shade: f32, (half, top): (Vec2, 
     let level = |rng: &mut Rng, f: f32, z: f32| -> Vec<Vec3> {
         // Chiselled: the corners in the middle bands knocked in or out a little, so each band
         // of each face breaks into facets.
-        let wobble = if f > 0.0 && f < 1.0 { 0.85 } else { 0.0 };
-        outline.iter().map(|p| (centre(f) + *p * taper(f) + vec2(rng.range(-wobble, wobble), rng.range(-wobble, wobble) * 0.6)).extend(z)).collect()
+        let wobble = if f > 0.0 && f < 1.0 { 0.53 } else { 0.0 };
+        outline.iter().map(|p| {
+            let at = centre(f) + *p * taper(f) + vec2(rng.range(-wobble, wobble), rng.range(-wobble, wobble));
+            at.extend(z + wobble * rng.range(-1.6, 1.6))
+        }).collect()
     };
     let dir = Vec2::from_angle(cut.to_radians());
     let tip = slope.to_radians().tan();
@@ -565,16 +564,16 @@ fn menhir(g: &mut Geo, rng: &mut Rng, mat: Mat, shade: f32, (half, top): (Vec2, 
         .iter()
         .enumerate()
         .map(|(i, p)| {
-            let k = if (i + n - big) % n < 3 { 0.55 } else { 0.84 };
+            let k = if (i + n - big) % n < 4 { 0.58 } else { rng.range(0.74, 0.92) };
             let q = centre(1.0) + (p.truncate() - centre(1.0)) * k;
-            q.extend(plane(q))
+            q.extend(plane(q) + rng.range(-0.25, 0.35))
         })
         .collect();
     let shoulder: Vec<Vec3> = top
         .iter()
         .enumerate()
         .map(|(i, p)| {
-            let drop = if (i + n - big) % n < 3 { rng.range(2.0, 2.8) } else { rng.range(0.6, 1.1) };
+            let drop = if (i + n - big) % n < 4 { rng.range(1.9, 3.2) } else { rng.range(0.65, 1.65) };
             p.truncate().extend(plane(p.truncate()) - drop)
         })
         .collect();
@@ -588,11 +587,21 @@ fn menhir(g: &mut Geo, rng: &mut Rng, mat: Mat, shade: f32, (half, top): (Vec2, 
     }
     let refs: Vec<&[Vec3]> = rings.iter().map(|r| r.as_slice()).collect();
     let mid = cap.iter().copied().sum::<Vec3>() / cap.len() as f32;
-    let first = g.indices.len();
-    lump_rings(g, mat, shade, &refs, &[mid], &[Vec3::Z * z0]);
+    let ridge = [-0.29, 0.23].map(|d| {
+        let q = mid.truncate() + vec2(0.13 * hx, d * hy) * taper(1.0);
+        q.extend(plane(q) + rng.range(0.48, 1.18))
+    });
+    let (first, start) = (g.indices.len(), g.vertices.len());
+    lump_rings(g, mat, shade, &refs, &ridge, &[Vec3::Z * z0]);
+    let end = g.indices.len();
+    for v in &mut g.vertices[start..] {
+        let f = (v.position.z / height).clamp(0.0, 1.0);
+        let k = 0.87 + 0.16 * f + 0.055 * v.normal.z.max(0.0) * f;
+        for c in &mut v.color[..3] { *c = (*c as f32 * k).round() as u8; }
+    }
     // Where the face at `side` is at (y, z): a ray in along x onto the stone's own facets.
     let face_x = |g: &Geo, y: f32, z: f32| -> Option<f32> {
-        g.indices[first..]
+        g.indices[first..end]
             .chunks(3)
             .filter_map(|t| {
                 let [a, b, c] = [0, 1, 2].map(|i| g.vertices[t[i] as usize].position);
@@ -607,65 +616,88 @@ fn menhir(g: &mut Geo, rng: &mut Rng, mat: Mat, shade: f32, (half, top): (Vec2, 
             })
             .max_by(|p, q| (p * side).total_cmp(&(q * side)))
     };
-    // Lichen: little crosses of squares on the broad face.
+    let on = |g: &Geo, p: Vec2| face_x(g, p.x, p.y).map(|x| vec3(x + side * 0.055, p.x, p.y));
+    // A few fine splits follow the same planes as the lichen. Vary their course from stone to stone.
+    if height > 20.0 && (cut < 90.0 || cut > 220.0) {
+        let dir = if cut > 150.0 { -1.0 } else { 1.0 };
+        let crown = height - 2.3;
+        let size = (cut * 0.06).cos() * 0.3 + 0.91;
+        let points: Vec<_> = [(0.8, 0.0), (0.65, 1.5), (-0.46, 2.25), (-0.93, 4.65), (-1.38, 5.3), (-1.58, 6.35)]
+            .iter().filter_map(|&(y, h)| on(g, vec2(lean.y + (y * size + hy * 0.24) * dir, crown - h * size))).collect();
+        let start = g.vertices.len();
+        crack(g, &points, Vec3::X * side, 0.12);
+        for v in &mut g.vertices[start..] { v.color[..3].copy_from_slice(&[105, 94, 82]); }
+    }
     for &(f, along) in lichen {
-        let fh = (z0 + (height - z0) * f - z0) / (height - z0);
-        let c = vec2(along * hy * taper(fh) + centre(fh).y, z0 + (height - z0) * f);
-        // Two or three flat four-leaf crosses, their squares laid on the face (each corner on
-        // the facet under it, 0.1 proud), the patch one part so no ink runs between them.
-        let mut squares = Vec::new();
-        for (cy, cz) in [(0.0, 0.0), (1.9, 2.4), (-1.6, -2.6)] {
-            for (dy, dz) in [(0.0, 0.0), (0.75, 0.0), (-0.75, 0.0), (0.0, 0.75), (0.0, -0.75)] {
-                let (y, z) = (c.x + cy + dy, c.y + cz + dz);
-                let corners = [(-0.36, -0.36), (0.36, -0.36), (0.36, 0.36), (-0.36, 0.36)].map(|(a, b)| face_x(g, y + a, z + b).map(|x| vec3(x + side * 0.1, y + a, z + b)));
-                if let [Some(a), Some(b), Some(c), Some(d)] = corners {
-                    squares.push([a, b, c, d]);
-                }
-            }
-        }
+        let c = vec2(along * hy * taper(f) + centre(f).y, z0 + (height - z0) * f);
         g.one_part(|g| {
-            for q in &squares {
-                let n = (q[1] - q[0]).cross(q[3] - q[0]).normalize_or_zero();
-                let n = if n.x * side < 0.0 { -n } else { n };
-                face_to(g, Mat::Lichen, 1.0, n, q);
+            for (dy, dz, r) in [(0.0, 0.0, 0.86), (1.35, 1.32, 0.66), (-1.0, -1.5, 0.63), (-0.36, 2.29, 0.46), (0.94, -0.88, 0.44), (-1.46, 0.46, 0.52)] {
+                let centre = c + vec2(dy, dz);
+                let Some(mid) = on(g, centre) else { continue };
+                let turn = rng.range(0.0, PI);
+                let edge: Vec<_> = (0..16).filter_map(|i| {
+                    let a = i as f32 * TAU / 16.0;
+                    let ray = Vec2::from_angle(a + turn) * vec2(0.91, 1.0);
+                    on(g, centre + ray * (r * (0.87 + 0.29 * (4.0 * a).cos()) * rng.range(0.92, 1.05)))
+                }).collect();
+                let ochre = vec3(167.0, 147.0, 77.0) * rng.range(0.89, 1.06);
+                let start = g.vertices.len();
+                for (i, &p) in edge.iter().enumerate() {
+                    let q = edge[(i + 1) % edge.len()];
+                    let n = (p - mid).cross(q - mid).normalize_or_zero() * side;
+                    face_to(g, Mat::Lichen, 1.0, n, &[mid, p, q]);
+                }
+                for v in &mut g.vertices[start..] {
+                    let shade = if v.position == mid { 1.04 } else { 0.93 };
+                    v.color[..3].copy_from_slice(&(ochre * shade).to_array().map(|c| c as u8));
+                }
             }
         });
     }
 }
 
-/// A floating capstone along x, `len` × `depth` × `thick` round the origin: a rounded-off
-/// slab, its ends blunt, its underside flat with a chamfer round it, its top in a dozen
-/// facets rising to two humps, `humps` over the saddle between them (the -x one first).
-fn capstone(g: &mut Geo, rng: &mut Rng, mat: Mat, shade: f32, (len, depth, thick): (f32, f32, f32), humps: (f32, f32)) {
-    let n = 12;
-    let outline: Vec<Vec2> = (0..n)
-        .map(|i| {
-            let a = (i as f32 + 0.5) / n as f32 * TAU;
-            let (c, s) = (a.cos(), a.sin());
-            // A rounded oblong: square-ish ends, so they're blunt, not pointed.
-            vec2(c.signum() * c.abs().powf(0.45) * len * 0.5, s.signum() * s.abs().powf(0.75) * depth * 0.5) * rng.range(0.93, 1.0)
-        })
-        .collect();
-    let (h0, h1) = humps;
-    let crest = |x: f32| {
-        let bump = |c: f32, h: f32| h * (-((x - c) / (len * 0.17)).powi(2)).exp();
-        thick * 0.3 + bump(-len * 0.26, h0) + bump(len * 0.27, h1)
+/// A floating capstone along x. The shoulders and underside follow the humps too:
+/// on the shorter cap the saddle shows through to the thin crimson joint below it.
+fn capstone(g: &mut Geo, rng: &mut Rng, (len, depth, thick): (f32, f32, f32), humps: (f32, f32), small: bool) {
+    let n = 24;
+    let outline: Vec<Vec2> = (0..n).map(|i| {
+        let a = (i as f32 + 0.27) * TAU / n as f32;
+        let (s, c) = a.sin_cos();
+        vec2(c.signum() * c.abs().powf(0.82) * len * 0.5, s.signum() * s.abs().powf(0.64) * depth * 0.5) * rng.range(0.96, 1.0)
+    }).collect();
+    let rise = |u: f32| {
+        let peak = |at: f32, span: f32| (1.0 - (u - at).abs() / span).max(0.0);
+        if small { (humps.0 - 0.4) * peak(-0.31, 0.28) + (humps.1 + 0.85) * peak(0.25, 0.27) }
+        else { 2.8 * peak(-0.37, 0.18) + (humps.0 + 1.7) * peak(-0.12, 0.27) + 1.8 * peak(0.14, 0.19) + humps.1 * peak(0.36, 0.19) }
     };
-    let ring = |rng: &mut Rng, k: f32, z: &dyn Fn(f32) -> f32| -> Vec<Vec3> { outline.iter().map(|p| (*p * k).extend(z(p.x * k) + rng.range(-0.25, 0.25))).collect() };
-    let shoulder_z = |x: f32| thick * 0.05 + (crest(x) - thick * 0.3) * 0.75 + thick * 0.08;
-    // Broad across the top, so it isn't a tent: a ring well in, nearly as high as the crest.
-    let crown = ring(rng, 0.5, &|x| shoulder_z(x) + (crest(x) - shoulder_z(x)) * 0.85);
-    let shoulder = ring(rng, 0.8, &shoulder_z);
-    let side = ring(rng, 1.0, &|_| -thick * 0.05);
-    let under = ring(rng, 0.97, &|_| -thick * 0.34);
-    let flat = ring(rng, 0.8, &|_| -thick * 0.5);
-    // Each hump a short blunt ridge, not a point.
-    let hump = |x: f32, y: f32| [vec3(x - len * 0.05, y, crest(x) - 0.7), vec3(x + len * 0.05, -y, crest(x) - 0.8)];
-    let [a0, a1] = hump(-len * 0.26, depth * 0.04);
-    let [b0, b1] = hump(len * 0.27, depth * 0.02);
-    let ridge = [a0, a1, vec3(0.0, -depth * 0.03, crest(0.0) * 0.98), b0, b1];
-    let keel = [vec3(-len * 0.2, 0.0, -thick * 0.52), vec3(len * 0.2, 0.0, -thick * 0.52)];
-    lump_rings(g, mat, shade, &[&crown, &shoulder, &side, &under, &flat], &ridge, &keel);
+    let ring = |rng: &mut Rng, k: f32, z: f32, wave: f32| -> Vec<Vec3> {
+        outline.iter().map(|p| (*p * k).extend(thick * z + wave * rise(k * p.x / len) + rng.range(-0.14, 0.14))).collect()
+    };
+    let crown = ring(rng, 0.68, 0.25, 0.96);
+    let shoulder = ring(rng, 0.90, 0.09, 0.68);
+    let side = ring(rng, 1.0, -0.15, 0.41);
+    let under = ring(rng, 0.94, -0.38, 0.31);
+    let flat = ring(rng, 0.79, -0.52, 0.27);
+    let mut upper = Vec::new();
+    let mut lower = Vec::new();
+    for (&a, &b) in side.iter().zip(&under) {
+        let t = 0.63 + (a.x * 0.55 + a.y * 0.13).sin() * 0.10;
+        let lip = a.lerp(b, t);
+        let width = if small { 0.12 + 0.12 * (-a.y / depth + 0.52) } else { 0.045 };
+        upper.push(lip + Vec3::Z * width);
+        lower.push(lip - Vec3::Z * width);
+    }
+    let spine: Vec<Vec3> = [-0.40, -0.31, -0.12, 0.02, 0.14, 0.25, 0.37].iter().map(|&u| {
+        vec3(u * len, depth * 0.09 * (u * 9.0_f32).sin(), thick * 0.33 + rise(u))
+    }).collect();
+    let keel = [-0.35, 0.0, 0.32].map(|u| vec3(len * u, 0.0, -thick * 0.54 + rise(u) * 0.23));
+    let rings: &[&[Vec3]] = &[&crown, &shoulder, &side, &upper, &lower, &under, &flat];
+    layered_lump(g, Mat::Megalith, 1.01, rings, &spine, &keel, |layer, i| {
+        if layer == 3 {
+            let face = (-outline[i].y / depth + 0.5).clamp(0.0, 1.0);
+            (Mat::RuneCrimson, if small { 0.27 + 0.47 * face } else { 0.24 + 0.08 * face })
+        } else { (Mat::Megalith, [1.08, 1.02, 0.95, 1.0, 0.87, 0.91][layer]) }
+    });
 }
 
 /// How finely [`fine_quad`] cuts a wall.
@@ -683,7 +715,12 @@ fn lump(g: &mut Geo, mat: Mat, shade: f32, top: &[Vec3], low: &[Vec3], ridge: &[
 /// many corners), the top closing up to the line of points `ridge` and the underside down to
 /// `keel`, every ring corner joined to the nearest point. One part.
 fn lump_rings(g: &mut Geo, mat: Mat, shade: f32, rings: &[&[Vec3]], ridge: &[Vec3], keel: &[Vec3]) {
-    let tri = |g: &mut Geo, a: Vec3, b: Vec3, c: Vec3, up: f32| {
+    layered_lump(g, mat, shade, rings, ridge, keel, |_, _| (mat, shade));
+}
+
+/// As lump_rings, with a choice of stone for the faces between two rings.
+fn layered_lump(g: &mut Geo, mat: Mat, shade: f32, rings: &[&[Vec3]], ridge: &[Vec3], keel: &[Vec3], wall: impl Fn(usize, usize) -> (Mat, f32)) {
+    let tri = |g: &mut Geo, a: Vec3, b: Vec3, c: Vec3, up: f32, (mat, shade)| {
         // Facing `up` (+1) or down (-1), or outwards (0) as given: turned round if not.
         let (b, c) = if up != 0.0 && (b - a).cross(c - a).z * up < 0.0 { (c, b) } else { (b, c) };
         let n = (b - a).cross(c - a).normalize_or_zero();
@@ -701,24 +738,25 @@ fn lump_rings(g: &mut Geo, mat: Mat, shade: f32, rings: &[&[Vec3]], ridge: &[Vec
         for i in 0..n {
             let k = (i + 1) % n;
             let (ri, rk) = (near(line, ring[i]), near(line, ring[k]));
-            tri(g, line[ri], ring[i], ring[k], up);
+            tri(g, line[ri], ring[i], ring[k], up, (mat, shade));
             let mut j = ri;
             while j != rk {
                 let next = if rk > j { j + 1 } else { j - 1 };
-                tri(g, line[j], ring[k], line[next], up);
+                tri(g, line[j], ring[k], line[next], up, (mat, shade));
                 j = next;
             }
         }
     };
     g.one_part(|g| {
         close(g, rings[0], ridge, 1.0);
-        for pair in rings.windows(2) {
+        for (layer, pair) in rings.windows(2).enumerate() {
             let (a, b) = (pair[0], pair[1]);
             for i in 0..a.len() {
                 let k = (i + 1) % a.len();
                 // The sides, outward: counter-clockwise seen from outside.
-                tri(g, b[i], b[k], a[k], 0.0);
-                tri(g, b[i], a[k], a[i], 0.0);
+                let material = wall(layer, i);
+                tri(g, b[i], b[k], a[k], 0.0, material);
+                tri(g, b[i], a[k], a[i], 0.0, material);
             }
         }
         close(g, rings[rings.len() - 1], keel, -1.0);
@@ -2020,7 +2058,7 @@ fn stone_ring() -> RuinModel {
         let side = if (u.face - 45.0).to_radians().cos() > 0.0 { 1.0 } else { -1.0 };
         // The stones turned to the camera narrow more, as the painting's slabs do, and the two
         // at the front sides most.
-        let top = if u.face == u.angle { 1.0 / 1.3 } else if i == 4 || i == 5 { 0.56 } else { 0.7 };
+        let top = if i == 4 || i == 5 { 0.51 } else if u.face == u.angle { 0.64 } else { 0.61 };
         menhir(&mut g, &mut rng, stone, [1.0, 0.95, 1.03, 0.97][i % 4], (u.half, top), u.height, lean, cuts[i], u.lichen, side);
         pose(&mut g, start, Quat::from_rotation_z(u.face.to_radians()), u.spot().extend(0.0));
     }
@@ -2103,14 +2141,13 @@ fn stone_ring() -> RuinModel {
         let z = a.height.max(b.height) + 5.0 + thick * 0.5;
         let mut piece = Geo::default();
         let mut prng = Rng::new(0xca9 + k as u64);
-        capstone(&mut piece, &mut prng, stone, 1.02, (len, depth, thick), humps);
+        capstone(&mut piece, &mut prng, (len, depth, thick), humps, k == 1);
         tilt(&mut piece, Quat::from_rotation_z(along.to_angle()) * Quat::from_rotation_y(-tip));
         let pivot = mid.extend(z);
         shift(&mut piece, pivot);
         floating.push(Floating { geo: piece, pivot, bob: (0.6, 8.0 + k as f32 * 1.7), turn: if k == 0 { 0.02 } else { -0.025 }, phase: k as f32 * 0.45 });
         // Crimson vapour wrapping it and rising off it in a column that leans over to the
-        // painting's right in a curl, as the vapour concept paints it. The vapour is the stone
-        // ring's whole accent: the user had the painting's crimson seam removed (2026-12-02).
+        // painting's right in a curl, as the vapour concept paints it.
         let at = pivot + Vec3::Z * thick * 0.55;
         let lean = vec3(-1.0, 1.0, 0.0).normalize();
         mist.push(Mist { at, follow: Some(k), along: along.extend(0.0), lean, sink: (Vec3::ZERO, 0.0), tune: "stone-ring.vapour", scale: [1.0, 0.86][k], pace: [1.0, 1.14][k], shell: vec3(len, depth, thick) * 0.5, rim: false });

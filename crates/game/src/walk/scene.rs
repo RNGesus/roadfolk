@@ -131,6 +131,7 @@ float noise(vec3 x) {
 "#,
     crate::live3d::leaf_light!(),
     crate::live3d::highland_light!(),
+    crate::live3d::ring_light!(),
     r#"
 void main() {
     if (nrm.w > 10.5 && nrm.w < 11.5) {
@@ -208,6 +209,8 @@ void main() {
             float away = max(-dot(n, Sun), 0.0) * (0.6 + 0.4 * pow(max(dot(look, Sun), 0.0), 3.0));
             float glow = side * (0.35 * (1.0 - lit) + 0.4 * away);
             c = c * (1.0 - 0.5 * max(-n.z, 0.0)) + leaf * deep * vec3(0.50, 0.60, 0.28) * glow;
+        } else if (k == 18) {
+            c = ring_light(albedo, pos, n, Sun, shadow, seen);
         } else if (k >= 13 && k <= 17) {
             c = highland_light(albedo, pos, k, uv.x, n, Sun, shadow, seen);
         } else if (k == 12) {
