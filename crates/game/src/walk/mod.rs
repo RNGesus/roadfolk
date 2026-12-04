@@ -69,6 +69,8 @@ const WALL_REACH: f32 = 0.3;
 
 pub struct Walk {
     pos: Vec2,
+    /// The spot the walk first faced, which `circle` walks round.
+    focus: Vec2,
     yaw: f32,
     pitch: f32,
     drag: Option<(Vec2, Vec2, bool)>,
@@ -118,6 +120,7 @@ impl Walk {
         let region_notice = regions::Notice::new(game.regions.at(spawn));
         Self {
             pos,
+            focus: look_at,
             yaw: (look_at - pos).to_angle(),
             pitch: if focus == hq { 0.23 } else { -0.04 },
             drag: None,
@@ -129,6 +132,19 @@ impl Walk {
     /// Where `kind`'s smoke and glows come from on its live model.
     pub fn emitters(&mut self, kind: sim::BuildingKind) -> &[(crate::live3d::Emit, Vec3)] {
         self.scene.emitters(kind)
+    }
+
+    /// Walks round the spot first faced by `angle` radians (counter-clockwise seen from above),
+    /// still facing it: π looks at it from behind. `steps` nodes away from it if given, else as
+    /// far as before; steps out further if that spot is taken. False, staying put, if there is
+    /// no room out there (off the map, in water).
+    pub fn circle(&mut self, world: &World, angle: f32, steps: Option<f32>) -> bool {
+        let arm = Vec2::from_angle(angle).rotate(self.pos - self.focus);
+        let arm = steps.map_or(arm, |s| arm.normalize_or_zero() * s * STEP);
+        let Some(p) = (0..12).map(|i| self.focus + arm * (1. + i as f32 * 0.25)).find(|&p| Self::obstruction(world, p) <= 0.) else { return false };
+        self.pos = p;
+        self.yaw = (self.focus - p).to_angle();
+        true
     }
 
     /// Tilts the view up by `angle` radians (down if negative) from level.

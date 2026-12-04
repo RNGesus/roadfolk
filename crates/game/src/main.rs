@@ -431,6 +431,11 @@ async fn play(args: Args) {
         }
     }
     if args.walk { game.run(Action::Walk); }
+    if let (Some((deg, steps)), Some(walk)) = (args.circle, game.walk.as_mut()) {
+        if !walk.circle(&game.world, deg.to_radians(), steps) {
+            args::report_errors(&["--circle: no room to stand there (off the map or in water); try fewer steps".into()]);
+        }
+    }
     if let (Some(deg), Some(walk)) = (args.look_up, game.walk.as_mut()) {
         walk.look_up(deg.to_radians());
     }

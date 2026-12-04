@@ -43,7 +43,7 @@ building themes can be found in [the project history](https://github.com/RNGesus
     - the shrine's wall ring follows the plan sheet (centred on the gate), so it hides behind the slab in the painting's view;
     - the map sprites bake after the buildings, so a slow GPU shows the drawn stand-ins for a while (about two minutes in software GL).
   - **Check them with:** `--walk-lineup DIR --ruins` (painting beside model, plus four sides and a plan from overhead), and
-    `--walk --look-at X,Y` at a ruin's node (`--look-up DEGREES` tilts the first view), and `--look-at X,Y --zoom 2 --screenshot FILE` for the map sprites.
+    `--walk --look-at X,Y` at a ruin's node (`--look-up DEGREES` tilts the first view, `--circle DEG[,STEPS]` walks it round the ruin, 180 from behind), and `--look-at X,Y --zoom 2 --screenshot FILE` for the map sprites.
 - **Work is visible.** Mills turn, sawmill blades spin, and the smelter fire and mint press have
   animated poses. `fx.rs` adds smoke, steam, sparks and dust at the model's emitter points.
   Staffed pig farms and donkey breeders populate their pens; `herds.rs` tracks the breeding
