@@ -209,8 +209,10 @@ void main() {
             float away = max(-dot(n, Sun), 0.0) * (0.6 + 0.4 * pow(max(dot(look, Sun), 0.0), 3.0));
             float glow = side * (0.35 * (1.0 - lit) + 0.4 * away);
             c = c * (1.0 - 0.5 * max(-n.z, 0.0)) + leaf * deep * vec3(0.50, 0.60, 0.28) * glow;
-        } else if (k == 18) {
-            c = ring_light(albedo, pos, n, Sun, shadow, seen);
+        } else if (k == 19) {
+            c = ring_meadow(albedo, uv, shadow, seen);
+        } else if (k == 18 || k == 20) {
+            c = ring_light(albedo, pos, n, Sun, shadow, seen, k == 20);
         } else if (k >= 13 && k <= 17) {
             c = highland_light(albedo, pos, k, uv.x, n, Sun, shadow, seen);
         } else if (k == 12) {
@@ -966,11 +968,14 @@ impl Scene {
         view.haze = 0.;
         self.material.set_uniform("Haze", 0f32);
         let r = live3d::ruins::island(kind);
-        let ground = if mask { WHITE } else { Color::from_rgba(118, 148, 72, 255) };
-        let rim = |a: f32| vec3(a.cos() * r, a.sin() * r, -0.02);
-        for i in 0..48 {
-            let (a, b) = (i as f32 / 48. * std::f32::consts::TAU, (i + 1) as f32 / 48. * std::f32::consts::TAU);
-            face([vec3(0., 0., -0.02), rim(a), rim(b), rim(b)], ground);
+        // The ring brings its own path and scalloped meadow.
+        if kind != RuinKind::StoneRing {
+            let ground = if mask { WHITE } else { Color::from_rgba(118, 148, 72, 255) };
+            let rim = |a: f32| vec3(a.cos() * r, a.sin() * r, -0.02);
+            for i in 0..48 {
+                let (a, b) = (i as f32 / 48. * std::f32::consts::TAU, (i + 1) as f32 / 48. * std::f32::consts::TAU);
+                face([vec3(0., 0., -0.02), rim(a), rim(b), rim(b)], ground);
+            }
         }
         if kind == RuinKind::HarbourLight && !mask {
             let water = Color::from_rgba(78, 160, 170, 255);

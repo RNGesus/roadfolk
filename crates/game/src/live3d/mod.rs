@@ -187,6 +187,10 @@ pub enum Mat {
     Gravel,
     /// The stone ring's pale weathered uprights.
     Megalith,
+    /// The fallen stone and dais collect moss on their upper faces.
+    MossyMegalith,
+    /// Sun-dried meadow turf and the sandy path through the ring.
+    RingMeadow,
     /// The harbour light's warm sandstone pillars.
     Sandstone,
     /// The shrine's warm brown slab and the blocks round it.
@@ -227,8 +231,10 @@ enum Grain {
     Gravel = 15,
     /// Basalt on the inside of a mineral channel, shaded by its walls.
     VeinBank = 16,
-    HighlandGrass = 17,
+    GrassBlade = 17,
     Megalith = 18,
+    RingMeadow = 19,
+    MossyMegalith = 20,
 }
 
 impl Mat {
@@ -294,7 +300,8 @@ impl Mat {
             Deer => [176, 104, 56],
             Basalt => [117, 101, 91],
             Gravel => [158, 124, 92],
-            Megalith => [181, 164, 142],
+            Megalith | MossyMegalith => [181, 164, 142],
+            RingMeadow => [156, 153, 71],
             Sandstone => [214, 182, 148],
             Brownstone => [148, 126, 106],
             Lichen => [214, 192, 70],
@@ -313,6 +320,8 @@ impl Mat {
             Tile | TileRidge | Slate | Moss | Ochre => Grain::Tile,
             Limestone | Ashlar | Mortar | Clay | Soil | Rock | RustRock | CoalRock | Coal | Ore | Mud | Granite | Sandstone | Brownstone | OldCopper => Grain::Stone,
             Megalith => Grain::Megalith,
+            MossyMegalith => Grain::MossyMegalith,
+            RingMeadow => Grain::RingMeadow,
             Basalt => Grain::Basalt,
             Gravel => Grain::Gravel,
             // Flat marks on the stone: no grain, and so no ink of their own round them.

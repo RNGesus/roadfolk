@@ -38,7 +38,7 @@ pub(super) struct Meshes {
 
 /// The ruins' stone is inked round its blocks as the stone heaps are; leaves and glow are not.
 fn inked(v: &Vertex) -> bool {
-    matches!(v.normal.w as i32, 2 | 3 | 13 | 14 | 18)
+    matches!(v.normal.w as i32, 2 | 3 | 13 | 14 | 18 | 20)
 }
 
 impl Meshes {
@@ -49,7 +49,7 @@ impl Meshes {
         // as the buildings' do; the harbour light turns to face its water, and the floating
         // pieces turn as they hover, so they are traced from the sun all round.
         let suns = if kind == RuinKind::HarbourLight { occlusion::suns_round(8) } else { vec![live3d::SUN] };
-        // A finer line along the tower's silhouette leaves the narrow chipped lips visible.
+        // A finer line leaves the chipped lips visible on the tower and the ring.
         let stroke = match kind { RuinKind::Watchtower => 0.48, RuinKind::StoneRing => 0.62, _ => 1.0 };
         let mut geo = m.geo;
         let ink = occlusion::hull(&geo, 1.0, stroke, inked);

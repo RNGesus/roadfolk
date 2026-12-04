@@ -89,16 +89,43 @@ pub(crate) use highland_light;
 macro_rules! ring_light {
     () => {
         r#"
-vec3 ring_light(vec3 stone, vec3 p, vec3 n, vec3 sun, float shadow, float sky) {
+vec3 ring_light(vec3 stone, vec3 p, vec3 n, vec3 sun, float shadow, float sky, bool mossy) {
     float wash = noise(p * 0.39);
     vec3 bed = vec3(p.x * 0.66, p.y * 0.72, p.z * 1.55 + p.x * 0.32 - p.y * 0.18);
     float grain = noise(bed * 1.32 + wash);
     float fleck = noise(bed * 4.3);
+    if (mossy && n.z > 0.60) {
+        float tufts = noise(vec3(p.xy * vec2(0.26, 0.42), 4.0));
+        float patch = smoothstep(0.21, 0.62, tufts * 0.67 + grain * 0.28 + fleck * 0.05) * smoothstep(0.60, 0.94, n.z);
+        vec3 moss = mix(vec3(0.44, 0.46, 0.23), vec3(0.67, 0.64, 0.35), smoothstep(0.23, 0.81, grain));
+        stone = mix(stone, moss, patch * (0.78 + 0.22 * fleck));
+    }
     float skin = 0.87 + 0.12 * wash + 0.11 * grain + 0.035 * fleck;
-    float key = max(dot(n, sun), 0.0) * mix(0.20, 1.0, shadow);
+    vec3 sunward = normalize(sun * vec3(1.70, 0.70, 0.86));
+    float key = max(dot(n, sunward), 0.0) * mix(0.20, 1.0, shadow);
     float open = 0.91 + 0.10 * dot(n, vec3(-0.55, 0.34, 0.76));
-    vec3 fill = vec3(0.68, 0.70, 0.75) * open * mix(0.65, 1.0, sqrt(sky));
-    return stone * skin * (fill + vec3(0.57, 0.49, 0.38) * key);
+    vec3 fill = vec3(0.67, 0.69, 0.73) * open * mix(0.65, 1.0, sqrt(sky));
+    return stone * skin * (fill + vec3(0.59, 0.51, 0.40) * key);
+}
+// Short turf, bare in the middle of the trodden path. The path's ragged edges
+// come from the same soil and grass colours as the tracks through it.
+vec3 ring_meadow(vec3 turf, vec2 p, float shadow, float sky) {
+    vec2 lane = vec2(p.x + p.y, p.y - p.x) * 0.707107;
+    float beds = noise(vec3(p * vec2(0.19, 0.28), 8.0));
+    float clods = noise(vec3(p * 0.87, 2.0));
+    float seed = noise(vec3(p * vec2(4.2, 6.1), 5.0));
+    float grass = smoothstep(0.30, 0.69, beds * 0.74 + clods * 0.26);
+    vec3 sod = mix(turf * vec3(0.75, 0.84, 0.76), turf * vec3(1.13, 1.06, 0.98), grass);
+    vec2 blades = vec2(p.x * 1.05 + p.y * 0.56, p.y * 3.73 - p.x * 0.88 + beds);
+    float stubble = smoothstep(0.61, 0.88, noise(vec3(blades, 11.0)));
+    sod += vec3(0.15, 0.115, 0.038) * stubble;
+    float bend = 0.2 + 1.55 * sin(lane.x * 0.14 - 1.2) + 0.72 * sin(lane.x * 0.38 + 1.0);
+    float width = 2.2 + 0.043 * max(lane.x, 0.0);
+    float edge = width - abs(lane.y - bend) + (beds - 0.5) * 4.1 + (clods - 0.5) * 2.4;
+    float path = smoothstep(-2.0, 2.7, edge) * smoothstep(-1.0, 5.0, lane.x);
+    vec3 earth = mix(vec3(0.61, 0.52, 0.35), vec3(0.83, 0.71, 0.50), clods * 0.65 + seed * 0.35);
+    vec3 ground = mix(sod, earth, path * (0.78 + 0.20 * seed)) * (0.91 + 0.15 * seed);
+    return ground * (0.55 + 0.22 * sky + 0.21 * shadow);
 }
 "#
     };
@@ -326,8 +353,12 @@ void main() {
         gl_FragColor = vec4(mix(vec3(0.35), hue, 0.8) * (0.55 + 0.45 * max(dot(n, Sun), 0.0)), 1.0);
         return;
     }
-    if (kind == 18) {
-        gl_FragColor = vec4(ring_light(albedo, pos, n, Sun, lit(n), sky_seen(n)), 1.0);
+    if (kind == 19) {
+        gl_FragColor = vec4(ring_meadow(albedo, uv, lit(n), sky_seen(n)), 1.0);
+        return;
+    }
+    if (kind == 18 || kind == 20) {
+        gl_FragColor = vec4(ring_light(albedo, pos, n, Sun, lit(n), sky_seen(n), kind == 20), 1.0);
         return;
     }
     if (kind >= 13 && kind <= 17) {
