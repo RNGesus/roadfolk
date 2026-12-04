@@ -901,10 +901,17 @@ fn tower_vein(g: &mut Geo, o: Vec2, s: f32, top: f32) {
     let across = [-1.64, -1.28, -0.93, -0.58, 0.06, 0.62, 0.96, 1.21, 1.58];
     let depth = [0.0, -0.045, 0.47, 0.54, 0.47, 0.44, 0.38, -0.07, 0.0];
     let crystal = [vec3(10., 92., 97.), vec3(13., 157., 164.), vec3(52., 196., 188.), vec3(24., 169., 166.), vec3(19., 125., 130.)];
-    let levels = [-100., 39.65, 40.2, 43.4, 46.5, 53., 54.2, 61.5, top, 100.];
+    let levels = [-100., 38.30, 38.95, 44.8, 46.5, 49.6, 53., 54.2, 58.2, 61.5, top, 100.];
     let n = Vec3::X * s;
     let u = |p: Vec3| (p.y - o.y) * s - (TOWER_BAND.1 - SEAM_IN);
-    let height = |p: Vec3, level: f32| p.z - level - u(p) * if level <= 43.4 { 0.76 } else if level == top { -0.63 } else { 0.0 };
+    // Two straight cuts meet at the mineral's root. The narrow point dies into the
+    // existing crack while both banks reach full width a little higher up.
+    let height = |p: Vec3, level: f32| {
+        let side = u(p) - across[4];
+        let cut = if level == levels[1] || level == levels[2] { (-2.15 * side).max(3.2 * side) }
+            else if level == top { -0.63 * u(p) } else { 0.0 };
+        p.z - level - cut
+    };
     let old = std::mem::take(&mut g.indices);
     let source = std::mem::take(&mut g.vertices);
     let mut kept = vec![None; source.len()];
@@ -913,7 +920,7 @@ fn tower_vein(g: &mut Geo, o: Vec2, s: f32, top: f32) {
     for idx in old.as_chunks::<3>().0 {
         let v = [idx[0], idx[1], idx[2]].map(|i| source[i as usize]);
         let stone = v[0].normal.w == super::Grain::Basalt as u8 as f32 || v[0].normal.w == super::Grain::ChippedBasalt as u8 as f32;
-        if !stone || v.iter().all(|v| (v.position.x - o.x) * s <= 8.0) || v.iter().all(|v| height(v.position, levels[1]) <= 0.0)
+        if !stone || v.iter().all(|v| (v.position.x - o.x) * s <= 8.0) || v.iter().all(|v| v.position.z <= levels[1])
             || v.iter().all(|v| height(v.position, top) >= 0.85)
             || v.iter().all(|v| u(v.position) <= across[0]) || v.iter().all(|v| u(v.position) >= across[8]) {
             // Carry each untouched corner once. Superseded wall normals must also
@@ -987,8 +994,12 @@ fn tower_vein(g: &mut Geo, o: Vec2, s: f32, top: f32) {
                         }
                         if bed {
                             let tint = crystal[j - 2].lerp(crystal[j - 1], f);
-                            let fleck = 0.97 + 0.095 * (at.z * 2.71 + u(at) * 4.7).sin();
-                            vert.color[..3].copy_from_slice(&(tint * fleck).to_array().map(|c| c as u8));
+                            // Clear faces catch more light than the cloudy inclusions.
+                            let facet = (at.z * 1.53 + u(at) * 3.8).sin() * (at.z * 0.72 - u(at) * 2.1).cos();
+                            let flash = facet.max(0.0).powi(2);
+                            let root = ((at.z - levels[2]) / 2.6).clamp(0.0, 1.0);
+                            let c = (tint * (0.90 + 0.21 * facet) + vec3(58., 26., 23.) * flash) * (0.68 + 0.32 * root);
+                            vert.color[..3].copy_from_slice(&c.to_array().map(|v| v as u8));
                             vert.normal.w = super::Grain::Rune as u8 as f32;
                         }
                     }
@@ -1056,7 +1067,7 @@ fn tower_shaft(g: &mut Geo, mat: Mat, shade: f32, o: Vec2, b: (f32, f32, f32, f3
     let keys = [
         (1.0, 0.2, 0.7), (2.0, 0.13, 1.0), (2.3, 0.0, 0.0), (2.56, 0.0, 0.0), (2.75, 0.16, 0.0), (3.0, 0.28, 0.0),
         (4.0, 0.3, 0.0), (4.2, 0.39, 0.26), (4.4, 0.46, 0.9), (4.6, 0.55, 0.38),
-        (4.8, 0.64, 1.0), (5.0, 0.74, 0.4), (5.01, 0.74, 0.0),
+        (4.8, 0.64, 0.32), (5.0, 0.70, 0.0), (5.01, 0.70, 0.0),
         (5.99, 0.38, 0.0), (6.0, 0.38, 0.3), (6.3, 0.46, 1.0), (6.56, 0.6, 1.0), (6.75, 0.64, 0.0),
         (7.99, 0.72, 0.0), (8.0, 0.72, 0.3), (8.25, 0.6, 1.0), (8.5, 0.5, 1.0), (8.75, 0.22, 1.0), (9.0, 0.06, 0.5),
     ];
