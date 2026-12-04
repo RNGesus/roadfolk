@@ -1664,6 +1664,8 @@ fn watchtower() -> RuinModel {
             if delta.length() < 2.3 { continue; }
             let inside = delta.normalize().perp();
             let p = a.lerp(b, 0.5);
+            // None at the parapet's foot: in that pocket its baked shade reads as a hole.
+            if (p.y < -h + 4.6 && p.x > h - 15.3) || (p.x > h - 4.5 && p.y < -h + 10.2) { continue; }
             let (offset, width) = if i < deck {
                 if crown_at(p - inside * 0.22) < z + slope.dot(p - *mid) + 0.27 { continue; }
                 (inside * 0.28, 0.46)
@@ -1697,7 +1699,7 @@ fn watchtower() -> RuinModel {
     // (bearing in degrees, distance, half out, half along, top, fall outwards a unit)
     let rocks: [(f32, f32, f32, f32, f32, f32); 20] = [
         // the left mass, against the +x face beside the door and round the corner
-        (-38.0, 15.4, 4.4, 5.2, 13.0, 0.6),
+        (-38.0, 15.4, 4.4, 5.2, 15.5, 0.6),
         (-62.0, 15.8, 5.6, 7.0, 18.0, 0.55),
         (-95.0, 14.8, 4.6, 5.6, 10.0, 0.5),
         (-46.0, 22.5, 4.0, 4.6, 5.5, 0.45),
