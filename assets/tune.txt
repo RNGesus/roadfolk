@@ -93,5 +93,5 @@ shrine.vapour.pale-high = 0.6        # 0..1  the same at the top
 shrine.vapour.shade = 0.8            # 0..1  brightness of the darker strand
 
 # The watchtower: the soft cyan glow its two veins spill onto the stone beside them.
-watchtower.vein.glow = 1             # 0..4  brightness of the glow
+watchtower.vein.glow = 2             # 0..4  brightness of the glow
 watchtower.vein.reach = 1            # 0.3..3  how far it spreads from the vein
