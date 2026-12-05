@@ -646,7 +646,10 @@ fn menhir(g: &mut Geo, rng: &mut Rng, mat: Mat, shade: f32, (half, top): (Vec2, 
                 (hash01(i as u32 * 131 + (f * 997.0) as u32 + cut as u32 * 7) - 0.55).max(0.0) * 0.36
             } else { 0.0 };
             let at = centre(f) + (*p * (1.0 - knock) + fold) * taper(f) - vec2(0.0, p.y.signum() * step) + vec2(rng.range(-wobble, wobble), rng.range(-wobble, wobble));
-            at.extend(z + wobble * rng.range(-1.6, 1.6))
+            // A fallen slab settles unevenly along its length, its lower edge under the grass
+            // along some stretches (+x is down once it lies).
+            let settle = if fallen && f < 1.0 { 1.5 * hash01((f * 997.0) as u32 * 13 + 5) * (0.55 + 0.45 * (p.x / hx).max(0.0)) } else { 0.0 };
+            (at + vec2(settle, 0.0)).extend(z + wobble * rng.range(-1.6, 1.6))
         }).collect()
     };
     let dir = Vec2::from_angle(cut.to_radians());
@@ -669,17 +672,23 @@ fn menhir(g: &mut Geo, rng: &mut Rng, mat: Mat, shade: f32, (half, top): (Vec2, 
         let (a, b) = (v.dot(chip), v.dot(back));
         let k = (limit / a.max(limit)).min(back_limit / b.max(back_limit)).min(0.93);
         let q = lean + v * k;
-        cap.push(q.extend(plane(q)));
-        let depth = if fallen { 0.39 } else { 0.58 } + (a - limit).max(0.0) * 2.75 + (b - back_limit).max(0.0) * 2.25;
+        // A fallen slab's end is snapped rough: its cap stands out and falls back unevenly.
+        let i = cap.len() as u32;
+        let jag = if fallen { 2.0 * (hash01(i * 71 + 3) - 0.45) } else { 0.0 };
+        cap.push(q.extend(plane(q) + jag));
+        let depth = if fallen { 0.39 + 0.9 * hash01(i * 37 + 11) } else { 0.58 } + (a - limit).max(0.0) * 2.75 + (b - back_limit).max(0.0) * 2.25;
         shoulder.push(p.truncate().extend(plane(p.truncate()) - depth));
-        if !fallen {
+        if fallen {
+            let at = lean + (q.lerp(p.truncate(), 0.35 + 0.35 * hash01(i * 53 + 7)) - lean) * (1.0 - 0.2 * hash01(i * 19 + 2));
+            lip.push(at.extend(plane(at) + jag * 0.3 - depth * (0.2 + 0.6 * hash01(i * 29 + 1))));
+        } else {
             let at = q.lerp(p.truncate(), 0.29);
             lip.push(at.extend(plane(at) - depth * 0.14));
         }
     }
     let low = shoulder.iter().map(|p| p.z).fold(height, f32::min);
     rings.push(cap);
-    if !fallen { rings.push(lip); }
+    rings.push(lip);
     rings.push(shoulder);
     for f in [0.67, 0.33, 0.0] {
         let z = z0 + (low - z0) * f;
@@ -2310,8 +2319,20 @@ fn ring_stump(g: &mut Geo, size: Vec3) {
     let height = |p: Vec2| {
         size.z * 0.66 - 0.34 * p.x + 0.16 * p.y + 0.32 * (1.3 * p.y + 0.6 * p.x + 0.8).sin() + 0.22 * (2.1 * p.x - 0.9 * p.y).cos()
     };
-    let crown = |p: Vec2| (p * 0.78).extend(height(p));
-    let shoulder = |p: Vec2| (p * 0.88).extend(height(p) - 0.62);
+    // Two unequal shoulders chipped off its upper edge, and one stretch where the stone runs
+    // down into the grass (by angle round it, so pieces cut from it agree along their seams).
+    let bump = |p: Vec2, at: f32, wide: f32| {
+        let d = (p.to_angle() - at.to_radians() + PI).rem_euclid(TAU) - PI;
+        (1.0 - (d / wide.to_radians()).abs()).max(0.0).powf(0.7)
+    };
+    let chip = |p: Vec2| 2.3 * bump(p, 45.0, 40.0) + 1.1 * bump(p, -70.0, 30.0);
+    let sunk = |p: Vec2| bump(p, -12.0, 30.0);
+    let crown = |p: Vec2| (p * (0.78 - 0.05 * chip(p))).extend(height(p) - 0.12 * chip(p) - 0.4 * sunk(p));
+    let shoulder = |p: Vec2| {
+        let rough = 0.22 * (p.to_angle() * 5.0 + 0.7).sin() + 0.14 * (p.to_angle() * 9.0 - 1.1).cos();
+        let z = height(p) - 0.62 - rough - chip(p);
+        (p * (0.88 - 0.05 * chip(p) + 0.08 * sunk(p))).extend(z.min(height(p) - 0.3) * (1.0 - 0.75 * sunk(p)) - 0.4 * sunk(p))
+    };
     g.one_part(|g| {
         for (i, band) in cuts.windows(2).enumerate() {
             let piece = clip(&clip(&base, |p| along(p, i) - band[0]), |p| band[1] - along(p, i + 1));
@@ -2455,6 +2476,8 @@ fn stone_ring() -> RuinModel {
             pose(&mut g, start, Quat::from_rotation_z((angle + turn + 90.0).to_radians()), ring_spot(angle, r).extend(0.0));
         } else {
             ring_stump(&mut g, size);
+            // Settled askew, its front left corner deeper in the grass than its back.
+            pose(&mut g, start, Quat::from_rotation_x(-0.09) * Quat::from_rotation_y(0.06), vec3(0.0, 0.0, -0.45));
             pose(&mut g, start, Quat::from_rotation_z((angle + turn).to_radians()), ring_spot(angle, r).extend(0.0));
         }
     }
