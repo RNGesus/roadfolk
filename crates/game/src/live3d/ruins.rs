@@ -327,6 +327,20 @@ struct Upright {
     /// Lichen on the face the painting shows, at these heights (fractions of its height) and
     /// offsets along.
     lichen: &'static [(f32, f32)],
+    /// How it was dressed: each its own.
+    carve: Carve,
+}
+
+/// How an upright was dressed, so no two read alike: its lean (across, along), the shoulder
+/// where one edge breaks inwards above the middle (the edge's side along it, and how far in at
+/// the crown, a fraction of its half length), and a few broad planes knocked off its corners,
+/// each (the way it faces in degrees, 0° the face the painting doesn't see and 90° along +y;
+/// how far it looks up, -1..1; the height it is set at, a fraction of the stone's; how far out
+/// it cuts, a fraction of the stone's reach that way).
+struct Carve {
+    lean: Vec2,
+    shoulder: f32,
+    planes: &'static [(f32, f32, f32, f32)],
 }
 
 impl Upright {
@@ -339,12 +353,18 @@ impl Upright {
 /// tall and broad at the back left, the front left and the front right, the gap at the front
 /// where the path comes in between the two fallen stones.
 const RING: [Upright; 6] = [
-    Upright { angle: 282.0, r: 36.0, half: vec2(5.5, 9.6), height: 31.0, face: 248.0, lichen: &[(0.62, -0.1)] },
-    Upright { angle: 232.0, r: 33.0, half: vec2(4.0, 7.2), height: 29.0, face: 249.0, lichen: &[(0.66, 0.25)] },
-    Upright { angle: 206.0, r: 35.0, half: vec2(3.8, 5.8), height: 25.0, face: 206.0, lichen: &[] },
-    Upright { angle: 162.0, r: 37.0, half: vec2(5.2, 8.6), height: 27.0, face: 205.0, lichen: &[(0.6, 0.2)] },
-    Upright { angle: 349.0, r: 40.0, half: vec2(5.2, 7.4), height: 26.0, face: 10.0, lichen: &[(0.45, 0.2)] },
-    Upright { angle: 94.0, r: 40.0, half: vec2(5.2, 8.6), height: 25.0, face: 73.0, lichen: &[(0.5, -0.3)] },
+    Upright { angle: 282.0, r: 36.0, half: vec2(5.5, 9.6), height: 31.0, face: 248.0, lichen: &[(0.62, -0.1)],
+        carve: Carve { lean: vec2(-0.5, 1.6), shoulder: 0.13, planes: &[(35.0, 0.04, 0.62, 0.8), (-60.0, -0.15, 0.35, 0.78)] } },
+    Upright { angle: 232.0, r: 33.0, half: vec2(4.0, 7.2), height: 29.0, face: 249.0, lichen: &[(0.66, 0.25)],
+        carve: Carve { lean: vec2(0.7, -1.5), shoulder: -0.12, planes: &[(-30.0, 0.06, 0.66, 0.8), (70.0, 0.05, 0.4, 0.8)] } },
+    Upright { angle: 206.0, r: 35.0, half: vec2(3.8, 5.8), height: 25.0, face: 206.0, lichen: &[],
+        carve: Carve { lean: vec2(-1.2, 0.9), shoulder: 0.11, planes: &[(50.0, 0.0, 0.6, 0.8), (-45.0, -0.2, 0.3, 0.8)] } },
+    Upright { angle: 162.0, r: 37.0, half: vec2(5.2, 8.6), height: 27.0, face: 205.0, lichen: &[(0.6, 0.2)],
+        carve: Carve { lean: vec2(0.9, -1.8), shoulder: 0.14, planes: &[(-40.0, 0.05, 0.64, 0.8), (25.0, -0.1, 0.4, 0.76)] } },
+    Upright { angle: 349.0, r: 40.0, half: vec2(5.2, 7.4), height: 26.0, face: 10.0, lichen: &[(0.45, 0.2)],
+        carve: Carve { lean: vec2(-0.7, -1.2), shoulder: -0.14, planes: &[(40.0, 0.06, 0.66, 0.8), (-70.0, 0.0, 0.45, 0.78)] } },
+    Upright { angle: 94.0, r: 40.0, half: vec2(5.2, 8.6), height: 25.0, face: 73.0, lichen: &[(0.5, -0.3)],
+        carve: Carve { lean: vec2(0.6, 1.4), shoulder: 0.12, planes: &[(-55.0, 0.03, 0.6, 0.8), (60.0, -0.15, 0.35, 0.8)] } },
 ];
 
 /// The fallen stones: (angle, distance, turn off the ring's line in degrees, size: length
@@ -581,7 +601,8 @@ fn fine_quad(g: &mut Geo, mat: Mat, shade: f32, n: Vec3, [p0, p1, p2, p3]: [Vec3
 /// A tapered standing stone with a broken crown tipped towards `cut`. The lichen
 /// grows on the broad face picked by `side`, at fractions of the stone's height and width.
 #[allow(clippy::too_many_arguments)]
-fn menhir(g: &mut Geo, rng: &mut Rng, mat: Mat, shade: f32, (half, top): (Vec2, f32), height: f32, lean: Vec2, (cut, slope): (f32, f32), lichen: &[(f32, f32)], side: f32) {
+#[allow(clippy::too_many_arguments)]
+fn menhir(g: &mut Geo, rng: &mut Rng, mat: Mat, shade: f32, (half, top): (Vec2, f32), height: f32, lean: Vec2, (cut, slope): (f32, f32), lichen: &[(f32, f32)], side: f32, carve: Option<&Carve>) {
     let (hx, hy) = (half.x, half.y);
     // The outline: broad flat faces across x, the ends cut back.
     let fallen = mat == Mat::MossyMegalith;
@@ -609,7 +630,9 @@ fn menhir(g: &mut Geo, rng: &mut Rng, mat: Mat, shade: f32, (half, top): (Vec2, 
             // The broad face folds along an oblique ridge, still visible from the shaded back.
             let ridge = if fallen { 0.0 } else { (1.0 - (p.y / hy).abs() / 0.53).max(0.0) };
             let fold = vec2(p.x.signum() * hx * 0.33, hy * (f * 0.79 - 0.42)) * ridge;
-            let at = centre(f) + (*p + fold) * taper(f) + vec2(rng.range(-wobble, wobble), rng.range(-wobble, wobble));
+            // Above the shoulder one end draws in more steeply.
+            let step = carve.map_or(0.0, |c| if p.y * c.shoulder > 0.0 { c.shoulder.abs() * hy * ((f - 0.55) / 0.45).max(0.0) * (p.y.abs() / hy).min(1.0) } else { 0.0 });
+            let at = centre(f) + (*p + fold) * taper(f) - vec2(0.0, p.y.signum() * step) + vec2(rng.range(-wobble, wobble), rng.range(-wobble, wobble));
             at.extend(z + wobble * rng.range(-1.6, 1.6))
         }).collect()
     };
@@ -685,6 +708,21 @@ fn menhir(g: &mut Geo, rng: &mut Rng, mat: Mat, shade: f32, (half, top): (Vec2, 
             *ring = corners;
         }
     }
+    // A few broad planes knocked off its corners, each flattening whatever stands past it into
+    // one face that carries round the stone.
+    for &(angle, up, at, depth) in carve.map_or(&[][..], |c| c.planes) {
+        let a = angle.to_radians();
+        let dir = vec2(-side * a.cos(), a.sin());
+        let n = (dir * (1.0 - up * up).sqrt()).extend(up);
+        let axis = |z: f32| centre((z / height).clamp(0.0, 1.0));
+        let reach = rings.iter().flatten().filter(|p| p.z > z0 + 0.5).map(|p| (p.truncate() - axis(p.z)).dot(dir)).fold(0.0, f32::max);
+        let z = z0 + (height - z0) * at;
+        let origin = (axis(z) + dir * reach * depth).extend(z);
+        for p in rings.iter_mut().flatten().filter(|p| p.z > z0 + 0.5) {
+            let d = (*p - origin).dot(n);
+            if d > 0.0 { *p -= n * d; }
+        }
+    }
     let refs: Vec<&[Vec3]> = rings.iter().map(|r| r.as_slice()).collect();
     let mid = rings[0].iter().copied().sum::<Vec3>() / rings[0].len() as f32;
     let (first, start) = (g.indices.len(), g.vertices.len());
@@ -698,6 +736,13 @@ fn menhir(g: &mut Geo, rng: &mut Rng, mat: Mat, shade: f32, (half, top): (Vec2, 
         let (f, up) = if fallen { (0.5 - 0.5 * v.position.x / hx, -v.normal.x) } else { (v.position.z / height, v.normal.z) };
         let f = f.clamp(0.0, 1.0);
         let k = 0.85 + 0.18 * f + 0.055 * up.max(0.0) * f;
+        // Broad faces turned different ways weathered a touch more ochre or browner.
+        let tint = if carve.is_some() {
+            let key = (v.normal.truncate() * 2.2).round();
+            let t = hash01((key.x as i32 * 41 + key.y as i32 * 23 + key.z as i32 * 7 + cut as i32 + 500) as u32);
+            vec3(1.035, 1.0, 0.93).lerp(vec3(0.97, 0.935, 0.91), t)
+        } else { Vec3::ONE };
+        for (c, t) in v.color[..3].iter_mut().zip(tint.to_array()) { *c = (*c as f32 * t).round().min(255.0) as u8; }
         if fallen {
             v.uv = vec2(v.position.y / hy - 0.18 + v.position.z / height * 0.24, v.position.z / height);
         }
@@ -2330,7 +2375,7 @@ fn stone_ring() -> RuinModel {
         let side = if (u.face - 45.0).to_radians().cos() > 0.0 { 1.0 } else { -1.0 };
         // The stones at the gate narrow most towards the crown.
         let top = if i == 4 || i == 5 { 0.51 } else if u.face == u.angle { 0.64 } else { 0.61 };
-        menhir(&mut g, &mut rng, stone, [1.0, 0.95, 1.03, 0.97][i % 4], (u.half, top), u.height, lean, cuts[i], u.lichen, side);
+        menhir(&mut g, &mut rng, stone, [1.0, 0.95, 1.03, 0.97][i % 4], (u.half, top), u.height, lean + u.carve.lean, cuts[i], u.lichen, side, Some(&u.carve));
         pose(&mut g, start, Quat::from_rotation_z(u.face.to_radians()), u.spot().extend(0.0));
     }
     // A fallen slab lies across the grass beside the foot of a snapped upright.
@@ -2338,7 +2383,7 @@ fn stone_ring() -> RuinModel {
         let start = g.vertices.len();
         if k == 0 {
             // Laid over from standing, onto its side (its broad face up), a little tipped.
-            menhir(&mut g, &mut rng, Mat::MossyMegalith, 0.98, (vec2(size.z * 0.5, size.y * 0.5), 0.94), size.x - 3.0, vec2(0.0, 0.3), (195.0, 24.0), &[(0.33, -0.07)], -1.0);
+            menhir(&mut g, &mut rng, Mat::MossyMegalith, 0.98, (vec2(size.z * 0.5, size.y * 0.5), 0.94), size.x - 3.0, vec2(0.0, 0.3), (195.0, 24.0), &[(0.33, -0.07)], -1.0, None);
             let q = Quat::from_rotation_x(0.06) * Quat::from_rotation_y(FRAC_PI_2 + 0.105);
             pose(&mut g, start, q, vec3(-(size.x - 6.0) * 0.5, 0.0, size.z * 0.5 - 0.26));
             pose(&mut g, start, Quat::from_rotation_z((angle + turn + 90.0).to_radians()), ring_spot(angle, r).extend(0.0));
