@@ -881,12 +881,14 @@ fn capstone(g: &mut Geo, rng: &mut Rng, (len, depth, thick): (f32, f32, f32), sm
         let (step, rise) = if small { (1.0, 0.0) } else { under[s] };
         let (drop_front, drop_back) = if small { keel[s] } else { (keel[s].0 * 0.6, keel[s].1 * 0.6) };
         let seam = thick * (0.12 + 0.055 * h);
-        let w = if small { 0.17 } else { 0.055 };
+        let w = if small { 0.15 } else { 0.055 };
+        // The small one's groove is cut in a little all along, so it reads as one channel.
+        let cut = if small { 0.95 } else { 1.0 };
         sections.push([
-            point(0.52, front * 0.82 * step, sole + (rise + drop_front) * thick), point(0.34, front * 0.99, seam - w), point(0.34, front, seam + w),
+            point(0.52, front * 0.82 * step, sole + (rise + drop_front) * thick), point(0.34, front * 0.99 * cut, seam - w), point(0.34, front * cut, seam + w),
             point(0.49, front * 0.92, high * shoulder), point(0.86, front * 0.57, high * 0.89),
             point(1.0, depth * rng.range(-0.04, 0.15), high), point(0.82, back * 0.67, high * 0.82),
-            point(-0.31, back, high * 0.42), point(-0.5, back * 0.96, seam + w), point(-0.5, back * 0.95, seam - w),
+            point(-0.31, back, high * 0.42), point(-0.5, back * 0.96 * cut, seam + w), point(-0.5, back * 0.95 * cut, seam - w),
             point(-0.47, back * 0.83, sole + thick * (0.014 + drop_back))
         ]);
     }
@@ -897,8 +899,6 @@ fn capstone(g: &mut Geo, rng: &mut Rng, (len, depth, thick): (f32, f32, f32), sm
                 let q = [ss[0][j], ss[1][j], ss[1][k], ss[0][k]];
                 let n = (q[2] - q[0]).cross(q[3] - q[1]).normalize_or_zero();
                 let (mat, shade) = match j {
-                    // The small one's back seam is broken off along a few stretches.
-                    8 if small && [1, 4, 5].contains(&i) => (Mat::Megalith, 0.8),
                     1 | 8 => (Mat::RuneCrimson, if small && j == 1 { 0.72 } else { 0.28 }),
                     10 => (Mat::Megalith, 0.73 * [0.94, 1.08, 0.9, 1.04, 0.96, 1.1, 0.92, 1.02][i]),
                     0 | 9 => (Mat::Megalith, 0.73),
