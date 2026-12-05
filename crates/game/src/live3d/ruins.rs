@@ -860,9 +860,10 @@ fn capstone(g: &mut Geo, rng: &mut Rng, (len, depth, thick): (f32, f32, f32), sm
     } else {
         [(0.0, 0.0), (-0.07, 0.02), (-0.13, 0.0), (-0.15, -0.07), (-0.08, -0.13), (0.0, -0.15), (0.02, -0.09), (-0.05, -0.02), (0.0, 0.0)]
     };
-    let saddle = [(-0.55, 0.33, 0.29, 0.66), (-0.45, 0.43, 0.41, 0.78), (-0.28, 0.50, 0.43, 0.97),
-        (-0.17, 0.44, 0.48, 0.89), (0.025, 0.36, 0.41, 0.57), (0.16, 0.44, 0.42, 0.70),
-        (0.30, 0.45, 0.48, 1.05), (0.43, 0.46, 0.38, 1.03), (0.54, 0.26, 0.31, 0.59)];
+    // The small one: a shallow saddle between two low humps, the left a little lower.
+    let saddle = [(-0.55, 0.33, 0.29, 0.62), (-0.45, 0.43, 0.41, 0.76), (-0.28, 0.50, 0.43, 0.9),
+        (-0.17, 0.44, 0.48, 0.87), (0.025, 0.36, 0.41, 0.72), (0.16, 0.44, 0.42, 0.8),
+        (0.30, 0.45, 0.48, 1.0), (0.43, 0.46, 0.38, 0.99), (0.54, 0.26, 0.31, 0.59)];
     let mut sections = Vec::new();
     for (s, &(u, near, far, h)) in if small { &saddle } else { &large }.iter().enumerate() {
         let foot = (-0.225 + 0.037 * u + 0.66 * (f32::abs(u) - 0.39).max(0.0) + if small { 0.06 * (h - 0.80) } else { 0.0 }) * thick;
@@ -2650,8 +2651,9 @@ fn stone_ring() -> RuinModel {
     let mut mist = Vec::new();
     // (pair, length, depth, thickness, tip up at +x in radians, how far it hangs below the
     // usual height). The large one tips down to its lower inner support and hangs lower, so a
-    // like narrow strip of air shows over both.
-    let caps = [((0usize, 1usize), 36.0f32, 14.0f32, 11.0f32, -0.11f32, 2.6f32), ((2, 3), 30.0, 10.0, 7.5, 0.12, 0.0)];
+    // like narrow strip of air shows over both. The small one hangs lower still, tipped so its
+    // near right end stays a little higher over its outer support than its left over its inner.
+    let caps = [((0usize, 1usize), 36.0f32, 14.0f32, 11.0f32, -0.11f32, 2.6f32), ((2, 3), 30.0, 10.0, 7.5, 0.1, 3.9)];
     for (k, (pair, len, depth, thick, tip, sink)) in caps.into_iter().enumerate() {
         let (a, b) = (&RING[pair.0], &RING[pair.1]);
         let mid = (a.spot() + b.spot()) * 0.5;
