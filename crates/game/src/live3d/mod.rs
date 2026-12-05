@@ -303,7 +303,7 @@ impl Mat {
             Megalith | MossyMegalith => [181, 164, 142],
             RingMeadow => [156, 153, 71],
             Sandstone => [214, 182, 148],
-            Brownstone => [148, 126, 106],
+            Brownstone => [156, 125, 94],
             Lichen => [214, 192, 70],
             Driftwood => [168, 136, 104],
             OldCopper => [150, 86, 62],
@@ -318,11 +318,11 @@ impl Mat {
         use Mat::*;
         match self {
             Tile | TileRidge | Slate | Moss | Ochre => Grain::Tile,
-            Limestone | Ashlar | Mortar | Clay | Soil | Rock | RustRock | CoalRock | Coal | Ore | Mud | Granite | Sandstone | Brownstone | OldCopper => Grain::Stone,
+            Limestone | Ashlar | Mortar | Clay | Soil | Rock | RustRock | CoalRock | Coal | Ore | Mud | Granite | Sandstone | OldCopper => Grain::Stone,
             Megalith => Grain::Megalith,
             MossyMegalith => Grain::MossyMegalith,
             RingMeadow => Grain::RingMeadow,
-            Basalt => Grain::Basalt,
+            Basalt | Brownstone => Grain::Basalt,
             Gravel => Grain::Gravel,
             // Flat marks on the stone: no grain, and so no ink of their own round them.
             Lichen => Grain::Plain,
