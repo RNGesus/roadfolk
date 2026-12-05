@@ -108,10 +108,10 @@ vec3 ring_light(vec3 stone, vec3 p, vec3 n, vec3 sun, float shadow, float sky, v
     vec3 bed = vec3(p.x * 0.66, p.y * 0.72, p.z * 1.55 + p.x * 0.32 - p.y * 0.18);
     float grain = noise(bed * 1.32 + wash);
     float fleck = noise(bed * 4.3);
-    if (moss.y >= 0.0 && n.z > 0.58) {
+    if (moss.y >= 0.0 && n.z > 0.42) {
         float tufts = noise(vec3(p.xy * vec2(0.26, 0.42), 4.0));
         float bank = abs(moss.x + (tufts - 0.5) * 0.34) + 0.50 * abs(moss.y - 0.52);
-        float patch = (1.0 - smoothstep(0.49, 0.55, bank + (grain - 0.5) * 0.13)) * smoothstep(0.58, 0.77, n.z);
+        float patch = (1.0 - smoothstep(0.43, 0.58, bank + (grain - 0.5) * 0.2)) * smoothstep(0.42, 0.72, n.z);
         vec3 turf = mix(vec3(0.44, 0.48, 0.23), vec3(0.67, 0.66, 0.33), smoothstep(0.23, 0.81, grain));
         stone = mix(stone, turf, patch * (0.86 + 0.12 * fleck));
     }

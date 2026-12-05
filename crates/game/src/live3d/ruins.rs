@@ -632,7 +632,12 @@ fn menhir(g: &mut Geo, rng: &mut Rng, mat: Mat, shade: f32, (half, top): (Vec2, 
             let fold = vec2(p.x.signum() * hx * 0.33, hy * (f * 0.79 - 0.42)) * ridge;
             // Above the shoulder one end draws in more steeply.
             let step = carve.map_or(0.0, |c| if p.y * c.shoulder > 0.0 { c.shoulder.abs() * hy * ((f - 0.55) / 0.45).max(0.0) * (p.y.abs() / hy).min(1.0) } else { 0.0 });
-            let at = centre(f) + (*p + fold) * taper(f) - vec2(0.0, p.y.signum() * step) + vec2(rng.range(-wobble, wobble), rng.range(-wobble, wobble));
+            // Along a fallen slab's top, the long edges are knocked back unevenly from one band
+            // to the next.
+            let knock = if fallen && f < 1.0 && p.x < -0.5 * hx && p.y.abs() > 0.6 * hy {
+                0.1 + 0.24 * hash01((f * 997.0) as u32 + (p.y > 0.0) as u32 * 31)
+            } else { 0.0 };
+            let at = centre(f) + (*p * (1.0 - knock) + fold) * taper(f) - vec2(0.0, p.y.signum() * step) + vec2(rng.range(-wobble, wobble), rng.range(-wobble, wobble));
             at.extend(z + wobble * rng.range(-1.6, 1.6))
         }).collect()
     };
@@ -2281,9 +2286,9 @@ fn ring_stump(g: &mut Geo, size: Vec3) {
         (0.46, 0.96), (-0.37, 0.92), (-0.94, 0.47), (-0.98, -0.12)].into_iter().map(|(x, y)| vec2(x, y) * half).collect();
     let along = |p: Vec2, i: usize| p.y - p.x * if i < 3 { 0.52 } else { 0.27 };
     let cuts = [-20.0, -1.76, -1.11, 1.37, 2.10, 20.0];
+    // One broken face sloping down towards the path and the painting's view, uneven across.
     let height = |p: Vec2| {
-        size.z * 0.60 + 0.13 * p.y - 0.13 * p.x + 1.48 * ((along(p, 1) - cuts[1]) / (cuts[2] - cuts[1])).clamp(0.0, 1.0)
-            + 1.17 * ((along(p, 3) - cuts[3]) / (cuts[4] - cuts[3])).clamp(0.0, 1.0)
+        size.z * 0.66 - 0.34 * p.x + 0.16 * p.y + 0.32 * (1.3 * p.y + 0.6 * p.x + 0.8).sin() + 0.22 * (2.1 * p.x - 0.9 * p.y).cos()
     };
     let crown = |p: Vec2| (p * 0.78).extend(height(p));
     let shoulder = |p: Vec2| (p * 0.88).extend(height(p) - 0.62);
@@ -2303,7 +2308,7 @@ fn ring_stump(g: &mut Geo, size: Vec3) {
                 }
                 let (pa, pb) = (crown(a), crown(b));
                 let n = (pb - pa).cross(mid - pa).normalize_or_zero();
-                face_to(g, Mat::Megalith, if i % 2 == 0 { 1.03 } else { 0.93 }, n, &[pa, pb, mid]);
+                face_to(g, Mat::Megalith, if i % 2 == 0 { 1.02 } else { 0.97 }, n, &[pa, pb, mid]);
             }
         }
         // Two small ochre colonies on the outward face below the lower shelf.
