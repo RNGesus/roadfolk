@@ -50,7 +50,7 @@ impl Meshes {
         // pieces turn as they hover, so they are traced from the sun all round.
         let suns = if kind == RuinKind::HarbourLight { occlusion::suns_round(8) } else { vec![live3d::SUN] };
         // A finer line leaves the chipped lips visible on the tower and the ring.
-        let stroke = match kind { RuinKind::Watchtower => 0.48, RuinKind::StoneRing => 0.62, _ => 1.0 };
+        let stroke = match kind { RuinKind::Watchtower => 0.48, RuinKind::StoneRing => 0.62, RuinKind::HarbourLight => 0.6, _ => 1.0 };
         let mut geo = m.geo;
         let ink = occlusion::hull(&geo, 1.0, stroke, inked);
         occlusion::bake(&mut geo, &suns);
