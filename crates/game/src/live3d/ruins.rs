@@ -339,6 +339,8 @@ struct Upright {
 /// it cuts, a fraction of the stone's reach that way).
 struct Carve {
     lean: Vec2,
+    /// How much more (below 1) or less it narrows to its crown.
+    taper: f32,
     shoulder: f32,
     planes: &'static [(f32, f32, f32, f32)],
 }
@@ -354,17 +356,17 @@ impl Upright {
 /// where the path comes in between the two fallen stones.
 const RING: [Upright; 6] = [
     Upright { angle: 282.0, r: 36.0, half: vec2(5.5, 9.6), height: 31.0, face: 248.0, lichen: &[(0.62, -0.1)],
-        carve: Carve { lean: vec2(-0.5, 1.6), shoulder: 0.13, planes: &[(35.0, 0.04, 0.62, 0.8), (-60.0, -0.15, 0.35, 0.78)] } },
+        carve: Carve { lean: vec2(-0.5, 1.6), taper: 1.08, shoulder: 0.17, planes: &[(35.0, 0.04, 0.62, 0.68), (-60.0, -0.15, 0.35, 0.7), (150.0, -0.1, 0.5, 0.74)] } },
     Upright { angle: 232.0, r: 33.0, half: vec2(4.0, 7.2), height: 29.0, face: 249.0, lichen: &[(0.66, 0.25)],
-        carve: Carve { lean: vec2(0.7, -1.5), shoulder: -0.12, planes: &[(-30.0, 0.06, 0.66, 0.8), (70.0, 0.05, 0.4, 0.8)] } },
+        carve: Carve { lean: vec2(0.7, -1.5), taper: 0.9, shoulder: -0.2, planes: &[(-30.0, 0.06, 0.66, 0.68), (70.0, -0.12, 0.4, 0.7), (-140.0, 0.0, 0.3, 0.74)] } },
     Upright { angle: 206.0, r: 35.0, half: vec2(3.8, 5.8), height: 25.0, face: 206.0, lichen: &[],
-        carve: Carve { lean: vec2(-1.2, 0.9), shoulder: 0.11, planes: &[(50.0, 0.0, 0.6, 0.8), (-45.0, -0.2, 0.3, 0.8)] } },
+        carve: Carve { lean: vec2(-1.2, 0.9), taper: 1.0, shoulder: 0.14, planes: &[(50.0, 0.0, 0.6, 0.7), (-45.0, -0.2, 0.3, 0.7), (-120.0, -0.1, 0.55, 0.76)] } },
     Upright { angle: 162.0, r: 37.0, half: vec2(5.2, 8.6), height: 27.0, face: 205.0, lichen: &[(0.6, 0.2)],
-        carve: Carve { lean: vec2(0.9, -1.8), shoulder: 0.14, planes: &[(-40.0, 0.05, 0.64, 0.8), (25.0, -0.1, 0.4, 0.76)] } },
+        carve: Carve { lean: vec2(0.9, -1.8), taper: 0.88, shoulder: 0.22, planes: &[(-40.0, 0.05, 0.64, 0.68), (25.0, -0.15, 0.4, 0.68), (130.0, -0.05, 0.45, 0.74)] } },
     Upright { angle: 349.0, r: 40.0, half: vec2(5.2, 7.4), height: 26.0, face: 10.0, lichen: &[(0.45, 0.2)],
-        carve: Carve { lean: vec2(-0.7, -1.2), shoulder: -0.14, planes: &[(40.0, 0.06, 0.66, 0.8), (-70.0, 0.0, 0.45, 0.78)] } },
+        carve: Carve { lean: vec2(-0.7, -1.2), taper: 1.06, shoulder: -0.16, planes: &[(40.0, 0.06, 0.66, 0.7), (-70.0, -0.1, 0.45, 0.7), (160.0, -0.1, 0.35, 0.76)] } },
     Upright { angle: 94.0, r: 40.0, half: vec2(5.2, 8.6), height: 25.0, face: 73.0, lichen: &[(0.5, -0.3)],
-        carve: Carve { lean: vec2(0.6, 1.4), shoulder: 0.12, planes: &[(-55.0, 0.03, 0.6, 0.8), (60.0, -0.15, 0.35, 0.8)] } },
+        carve: Carve { lean: vec2(0.6, 1.4), taper: 0.94, shoulder: 0.19, planes: &[(-55.0, 0.03, 0.6, 0.68), (60.0, -0.15, 0.35, 0.7), (-150.0, -0.05, 0.5, 0.75)] } },
 ];
 
 /// The fallen stones: (angle, distance, turn off the ring's line in degrees, size: length
@@ -628,7 +630,7 @@ fn menhir(g: &mut Geo, rng: &mut Rng, mat: Mat, shade: f32, (half, top): (Vec2, 
         // Chiselled: the corners in the middle bands knocked in or out a little, so each band
         // of each face breaks into facets.
         let wobble = if f > 0.0 && f < 1.0 { 0.24 } else { 0.0 };
-        outline.iter().map(|p| {
+        outline.iter().enumerate().map(|(i, p)| {
             // The broad face folds along an oblique ridge, still visible from the shaded back.
             let ridge = if fallen { 0.0 } else { (1.0 - (p.y / hy).abs() / 0.53).max(0.0) };
             let fold = vec2(p.x.signum() * hx * 0.33, hy * (f * 0.79 - 0.42)) * ridge;
@@ -636,8 +638,12 @@ fn menhir(g: &mut Geo, rng: &mut Rng, mat: Mat, shade: f32, (half, top): (Vec2, 
             let step = carve.map_or(0.0, |c| if p.y * c.shoulder > 0.0 { c.shoulder.abs() * hy * ((f - 0.55) / 0.45).max(0.0) * (p.y.abs() / hy).min(1.0) } else { 0.0 });
             // Along a fallen slab's top, the long edges are knocked back unevenly from one band
             // to the next.
+            // On an upright, a few corners are knocked in at one band and not the next, so no
+            // facet runs the whole height.
             let knock = if fallen && f < 1.0 && p.x < -0.5 * hx && p.y.abs() > 0.6 * hy {
                 0.1 + 0.24 * hash01((f * 997.0) as u32 + (p.y > 0.0) as u32 * 31)
+            } else if carve.is_some() && wobble > 0.0 {
+                (hash01(i as u32 * 131 + (f * 997.0) as u32 + cut as u32 * 7) - 0.55).max(0.0) * 0.36
             } else { 0.0 };
             let at = centre(f) + (*p * (1.0 - knock) + fold) * taper(f) - vec2(0.0, p.y.signum() * step) + vec2(rng.range(-wobble, wobble), rng.range(-wobble, wobble));
             at.extend(z + wobble * rng.range(-1.6, 1.6))
@@ -2398,7 +2404,7 @@ fn stone_ring() -> RuinModel {
     let mut rng = Rng::new(0x5_7013);
     let stone = Mat::Megalith;
     // Each cut off at the top by a plane tipped its own way.
-    let cuts = [(30.0, 22.0), (200.0, 18.0), (115.0, 24.0), (300.0, 16.0), (245.0, 23.0), (160.0, 19.0)];
+    let cuts = [(30.0, 26.0), (200.0, 13.0), (115.0, 28.0), (300.0, 12.0), (245.0, 25.0), (160.0, 17.0)];
     for (i, u) in RING.iter().enumerate() {
         let start = g.vertices.len();
         // Built on the +x axis (across the ring along x), then turned to its place. The lichen
@@ -2407,7 +2413,7 @@ fn stone_ring() -> RuinModel {
         let lean = vec2(rng.range(-1.2, 0.5), rng.range(-0.8, 0.8));
         let side = if (u.face - 45.0).to_radians().cos() > 0.0 { 1.0 } else { -1.0 };
         // The stones at the gate narrow most towards the crown.
-        let top = if i == 4 || i == 5 { 0.51 } else if u.face == u.angle { 0.64 } else { 0.61 };
+        let top = if i == 4 || i == 5 { 0.51 } else if u.face == u.angle { 0.64 } else { 0.61 } * u.carve.taper;
         menhir(&mut g, &mut rng, stone, [1.0, 0.95, 1.03, 0.97][i % 4], (u.half, top), u.height, lean + u.carve.lean, cuts[i], u.lichen, side, Some(&u.carve));
         pose(&mut g, start, Quat::from_rotation_z(u.face.to_radians()), u.spot().extend(0.0));
     }
