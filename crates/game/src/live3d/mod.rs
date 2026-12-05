@@ -235,6 +235,11 @@ enum Grain {
     Megalith = 18,
     RingMeadow = 19,
     MossyMegalith = 20,
+    /// Broad cleavage planes on the watchtower and the worn edge of a freshly broken one.
+    HewnBasalt = 21,
+    HewnBasaltRim = 22,
+    /// The leathery yellow-green leaves at the watchtower's foot.
+    MatteLeaf = 23,
 }
 
 impl Mat {
@@ -298,7 +303,7 @@ impl Mat {
             Hair => [106, 60, 32],
             Breeches => [168, 120, 80],
             Deer => [176, 104, 56],
-            Basalt => [117, 101, 91],
+            Basalt => [122, 103, 89],
             Gravel => [158, 124, 92],
             Megalith | MossyMegalith => [178, 154, 127],
             RingMeadow => [156, 153, 71],
@@ -322,7 +327,8 @@ impl Mat {
             Megalith => Grain::Megalith,
             MossyMegalith => Grain::MossyMegalith,
             RingMeadow => Grain::RingMeadow,
-            Basalt | Brownstone => Grain::Basalt,
+            Basalt => Grain::HewnBasalt,
+            Brownstone => Grain::Basalt,
             Gravel => Grain::Gravel,
             // Flat marks on the stone: no grain, and so no ink of their own round them.
             Lichen => Grain::Plain,

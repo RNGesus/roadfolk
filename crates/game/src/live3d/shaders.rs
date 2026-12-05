@@ -51,8 +51,10 @@ vec3 highland_light(vec3 stone, vec3 p, int kind, float edge, vec3 n, vec3 sun, 
     // Flakes split across the grain. Most have weathered flush with the surrounding
     // stone. A few edges still carry a hairline crack or a pale fresh chip.
     vec2 st = vec2(0.69 * p.x - 0.78 * p.y + 0.26 * p.z, 0.42 * p.x + 0.35 * p.y + 0.94 * p.z) * 0.74;
+    bool hewn = kind == 21 || kind == 22 || kind == 16;
+    if (hewn) st *= 0.55;
     float fold = noise(p * 0.70);
-    st += vec2(fold - 0.5, noise(p * 0.53 + 7.0) - 0.5) * 0.41;
+    st += vec2(fold - 0.5, noise(p * 0.53 + 7.0) - 0.5) * (hewn ? 0.15 : 0.41);
     vec2 cell = floor(st), f = fract(st);
     float nearest = 8.0, next = 9.0, grain = 0.5;
     for (int j = -1; j <= 1; ++j) {
@@ -71,6 +73,18 @@ vec3 highland_light(vec3 stone, vec3 p, int kind, float edge, vec3 n, vec3 sun, 
     float grit = noise(cleft * 4.6);
     float joint = next - nearest;
     float weather = smoothstep(0.40, 0.78, 0.7 * fold + 0.3 * scuff + 0.26 * (grain - 0.5));
+    if (hewn) {
+        // Scuffs pick out one bank of a split for a short distance. Across the
+        // broad face, fine grains of pale stone show through the iron staining.
+        float cut = smoothstep(0.49, 0.72, 0.39 * scuff + 0.29 * fold + 0.32 * grain);
+        float fissure = (1.0 - smoothstep(0.008, 0.060, joint)) * cut;
+        float lip = (1.0 - smoothstep(0.03, 0.17, joint)) * weather * smoothstep(0.58, 0.86, grain);
+        float gritLight = smoothstep(0.36, 0.74, grit);
+        float skin = 0.87 + 0.112 * grain + 0.069 * fold + 0.11 * scuff + 0.045 * gritLight;
+        float rim = kind == 22 ? 1.0 - smoothstep(0.03, 0.14 + 0.22 * fold, edge) : 0.0;
+        return stone * (skin - 0.205 * fissure - 0.040 * min(nearest, 0.70)) * light
+            + stone * vec3(0.34, 0.27, 0.20) * (0.50 * lip + rim * (0.38 + 0.58 * gritLight)) * (0.28 + key * 0.72);
+    }
     float crack = (1.0 - smoothstep(0.0, 0.052, joint)) * weather;
     float chip = (1.0 - smoothstep(0.0, 0.15, joint)) * smoothstep(0.58, 0.93, grain) * weather;
     float wear = 0.88 + 0.047 * grain + 0.089 * fold + 0.13 * scuff + 0.046 * grit;
@@ -321,13 +335,13 @@ float sky_seen(vec3 n) {
 void main() {
     vec3 n = normalize(nrm.xyz);
     int kind = int(nrm.w + 0.5);
-    if (kind == 9 && DebugParts < 0.5) {
+    if ((kind == 9 || kind == 23) && DebugParts < 0.5) {
         // A leaf box (`nature::leaf_box`).
         vec2 f;
         vec3 tu;
         vec3 tv;
         leaf_frame(n, uv, f, tu, tv);
-        gl_FragColor = vec4(clamp(leaf_light(albedo, n, f, tu, tv, Sun, lit(n), sky_seen(n), pos, 1.0), 0.0, 1.0), 1.0);
+        gl_FragColor = vec4(clamp(leaf_light(albedo, n, f, tu, tv, Sun, lit(n), sky_seen(n), pos, kind == 23 ? 0.14 : 1.0), 0.0, 1.0), 1.0);
         return;
     }
     float g = 1.0;
@@ -370,7 +384,7 @@ void main() {
         gl_FragColor = vec4(ring_light(albedo, pos, n, Sun, lit(n), sky_seen(n), kind == 20 ? uv : vec2(0.0, -1.0)), 1.0);
         return;
     }
-    if (kind >= 13 && kind <= 17) {
+    if ((kind >= 13 && kind <= 17) || kind == 21 || kind == 22) {
         gl_FragColor = vec4(highland_light(albedo, pos, kind, uv.x, n, Sun, lit(n), sky_seen(n)), 1.0);
         return;
     }

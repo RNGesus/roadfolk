@@ -73,7 +73,7 @@ void main() {
     // A leaf box (`nature::leaf_box`): where on its face, and the ways that runs.
     tanU = vec3(0.0);
     tanV = vec3(0.0);
-    if (normal.w > 8.5 && normal.w < 9.5) {
+    if ((normal.w > 8.5 && normal.w < 9.5) || (normal.w > 22.5 && normal.w < 23.5)) {
         vec2 f;
         vec3 u;
         vec3 v;
@@ -189,12 +189,12 @@ void main() {
             g = 1.03 - 0.12 * smoothstep(0.72, 0.96, d) - 0.5 * (1.0 - smoothstep(0.07, 0.12, d)) - 0.16 * ring - 0.25 * check;
         }
         c *= g;
-        if (k == 9) {
+        if (k == 9 || k == 23) {
             // A leaf cube (uv 0..1 across each face), in the leaf light the bake's are: its
             // detail (rounded edges, gradients, creases) fading out with distance, where it
             // would only shimmer.
             vec3 leaf = c;
-            c = leaf_light(c, n, uv, tanU, tanV, Sun, shadow, seen, pos, 1.0 - smoothstep(45.0, 140.0, distanceToEye));
+            c = leaf_light(c, n, uv, tanU, tanV, Sun, shadow, seen, pos, (k == 23 ? 0.14 : 1.0) * (1.0 - smoothstep(45.0, 140.0, distanceToEye)));
             // From the eye a crown shows its sides and undersides, which the map never does,
             // and the map's leaf light leaves the sides dark and the undersides bright (all sky
             // and grass bounce). Real leaves are thin: the sun comes through them, so a crown's
@@ -213,7 +213,7 @@ void main() {
             c = ring_meadow(albedo, uv, shadow, seen);
         } else if (k == 18 || k == 20) {
             c = ring_light(albedo, pos, n, Sun, shadow, seen, k == 20 ? uv : vec2(0.0, -1.0));
-        } else if (k >= 13 && k <= 17) {
+        } else if ((k >= 13 && k <= 17) || k == 21 || k == 22) {
             c = highland_light(albedo, pos, k, uv.x, n, Sun, shadow, seen);
         } else if (k == 12) {
             c = albedo * (1.08 + 0.22 * noise(pos * 1.7 + vec3(0.0, 0.0, 3.0)));

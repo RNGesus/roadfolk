@@ -38,7 +38,7 @@ pub(super) struct Meshes {
 
 /// The ruins' stone is inked round its blocks as the stone heaps are; leaves and glow are not.
 fn inked(v: &Vertex) -> bool {
-    matches!(v.normal.w as i32, 2 | 3 | 13 | 14 | 18 | 20)
+    matches!(v.normal.w as i32, 2 | 3 | 13 | 14 | 18 | 20 | 21 | 22)
 }
 
 impl Meshes {
