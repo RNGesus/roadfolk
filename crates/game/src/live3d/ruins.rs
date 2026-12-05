@@ -874,9 +874,11 @@ fn capstone(g: &mut Geo, rng: &mut Rng, (len, depth, thick): (f32, f32, f32), sm
             let end = if !small && f32::abs(u) > 0.49 { u.signum() * (z * 0.16 - y * 0.18) } else { 0.0 };
             vec3(x + dx * rake + y * 0.11 - end, y, foot + z)
         };
-        let sole = if small { 0.0 } else { -thick * 0.13 * (1.0 - (u * 1.65).abs()) };
+        // The large one's belly is shallow through the middle and bevels up into either end, a
+        // shallow wedge under the ridge.
+        let sole = if small { 0.0 } else { thick * (0.15 * (f32::abs(u) / 0.52).powf(1.6) - 0.03) };
         let (step, rise) = if small { (1.0, 0.0) } else { under[s] };
-        let (drop_front, drop_back) = keel[s];
+        let (drop_front, drop_back) = if small { keel[s] } else { (keel[s].0 * 0.6, keel[s].1 * 0.6) };
         let seam = thick * (0.12 + 0.055 * h);
         let w = if small { 0.17 } else { 0.055 };
         sections.push([
@@ -2631,7 +2633,9 @@ fn stone_ring() -> RuinModel {
         capstone(&mut piece, &mut prng, (len, depth, thick), k == 1);
         tilt(&mut piece, Quat::from_rotation_z(along.to_angle()) * Quat::from_rotation_y(-tip));
         let pivot = mid.extend(z);
-        shift(&mut piece, pivot);
+        // The large one's shallower belly sits that much lower round its pivot, so the gap over
+        // its supports and the vapour round it stay where they were.
+        shift(&mut piece, pivot - Vec3::Z * if k == 0 { 1.3 } else { 0.0 });
         floating.push(Floating { geo: piece, pivot, bob: (0.6, 8.0 + k as f32 * 1.7), turn: if k == 0 { 0.02 } else { -0.025 }, phase: k as f32 * 0.45 });
         // Crimson vapour wrapping it and rising off it in a column that leans over to the
         // painting's right in a curl, as the vapour concept paints it.
