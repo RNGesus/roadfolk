@@ -3389,10 +3389,15 @@ fn harbour_light(painted: bool) -> RuinModel {
         // so no bevel runs on bright from stone to stone.
         // Only its outer face and its depth: the inner curve carries on unbroken through every
         // joint, and the upper stones, where the curl turns, keep the one depth.
-        let (wide, deep, roll) = ([0.1, 0.2, -0.2, 0.2, -0.15, 0.15][k], [0.0, 0.0, 0.03, -0.03, 0.03, 0.0][k], [0.0, 0.0, 0.015, -0.015, 0.015, 0.0][k]);
+        // The middle stones down either side each stood a hair in or out of the curl, a little
+        // thicker or thinner, and their faces turned a touch their own ways along it, so they
+        // catch the light each its own way and never run on as one band; the top stone and
+        // the short arm as they were.
+        let (wide, deep, roll) = ([0.1, 0.2, -0.2, 0.2, -0.15, 0.15][k], [0.0, 0.06, -0.02, 0.05, -0.03, 0.0][k], [0.0, 0.035, -0.02, 0.035, -0.025, 0.0][k]);
+        let stand = [0.0, 0.06, -0.05, 0.05, -0.05, 0.0][k];
         let own = move |a: f32| {
             let (r0, r1, d, y, t) = shape(a);
-            (r0, r1 + wide * 0.5, d + deep, y, t + roll)
+            (r0, r1 + wide * 0.5, d + deep, y + stand, t + roll)
         };
         let bevel = [0.34, 0.27, 0.38, 0.28, 0.36, 0.28][k];
         // Lofted finely, so the curl runs round each stone smoothly.
