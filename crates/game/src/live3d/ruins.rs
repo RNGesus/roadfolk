@@ -2448,16 +2448,18 @@ fn stone_ring() -> RuinModel {
     let toward = vec2(1.0, 1.0).normalize();
     let plinth_at = vec2(-2.9, -2.6);
     // A chipped chamfer round the flat dais, with grass growing in clumps above it.
-    let plinth: Vec<Vec3> = [(14.0, 0.5, 1.2), (9.7, -5.5, 1.3), (3.0, -6.6, 1.1), (-5.4, -5.0, 0.7), (-8.4, -5.6, 1.15), (-13.5, -1.2, 1.0), (-11.0, 3.1, 0.2), (-6.0, 6.8, 1.8), (-0.1, 5.4, 1.1), (3.4, 6.5, 1.15), (9.5, 5.4, 1.5)]
+    // Bedded in the clearing: its edge stands proud along some stretches and sinks to the
+    // grass along others.
+    let plinth: Vec<Vec3> = [(14.0, 0.5, 1.2), (9.7, -5.5, 0.3), (3.0, -6.6, 1.0), (-5.4, -5.0, -0.3), (-8.4, -5.6, 0.9), (-13.5, -1.2, 0.2), (-11.0, 3.1, -0.5), (-6.0, 6.8, 1.5), (-0.1, 5.4, 0.8), (3.4, 6.5, 0.0), (9.5, 5.4, 1.2)]
         .iter()
-        .map(|&(a, d, z)| (plinth_at + across * a + toward * d).extend(1.39 + z + a * 0.026))
+        .map(|&(a, d, z)| (plinth_at + across * a + toward * d).extend(0.85 + z + a * 0.026))
         .collect();
     let rim: Vec<_> = plinth.iter().map(|p| (plinth_at + (p.truncate() - plinth_at) * 1.065).extend(p.z - 0.90)).collect();
     let foot: Vec<_> = plinth.iter().map(|p| (plinth_at + (p.truncate() - plinth_at) * 1.02).extend(-1.0)).collect();
     let start = g.vertices.len();
-    layered_lump(&mut g, stone, 1.0, &[&plinth, &rim, &foot], &[(plinth_at - across * 2.0).extend(3.0), (plinth_at + across * 4.0).extend(3.09)], &[plinth_at.extend(-1.0)], |band, _| (stone, if band == 0 { 1.06 } else { 0.89 }));
+    layered_lump(&mut g, stone, 1.0, &[&plinth, &rim, &foot], &[(plinth_at - across * 2.0).extend(2.3), (plinth_at + across * 4.0).extend(2.38)], &[plinth_at.extend(-1.0)], |band, _| (stone, if band == 0 { 0.97 } else { 0.86 }));
     // Pick points inside the crown triangles so the shoots sit on the chipped surface.
-    let beds: Vec<_> = g.vertices[start..].as_chunks::<3>().0.iter().filter(|t| t[0].normal.z > 0.8 && t.iter().all(|v| v.position.z > 1.2))
+    let beds: Vec<_> = g.vertices[start..].as_chunks::<3>().0.iter().filter(|t| t[0].normal.z > 0.8 && t.iter().all(|v| v.position.z > 0.6))
         .map(|t| [t[0].position, t[1].position, t[2].position]).collect();
     for (i, [a, b, c]) in beds.into_iter().enumerate() {
         if i % 4 == 2 { continue; }
@@ -2477,7 +2479,7 @@ fn stone_ring() -> RuinModel {
     }
     // A mat of turf grown over most of the dais: one ragged piece, reaching nearly to the edge
     // along some stretches and drawn well back along others, where the stone shows.
-    let ridge = 3.05;
+    let ridge = 2.35;
     let edge: Vec<Vec3> = (0..plinth.len() * 3).map(|i| plinth[i / 3].lerp(plinth[(i / 3 + 1) % plinth.len()], (i % 3) as f32 / 3.0)).collect();
     let count = edge.len() as f32;
     let mat: Vec<Vec3> = edge.iter().enumerate().map(|(i, p)| {
@@ -2490,8 +2492,10 @@ fn stone_ring() -> RuinModel {
     let skirt: Vec<Vec3> = edge.iter().zip(&mat).map(|(p, m)| {
         let k = (m.truncate() - plinth_at).length() / (p.truncate() - plinth_at).length();
         let spill = ((k - 0.95) / 0.08).clamp(0.0, 1.0);
-        let k = k + 0.035 + 0.03 * spill;
-        (plinth_at + (p.truncate() - plinth_at) * k).extend(p.z * k.min(1.0) + ridge * (1.0 - k.min(1.0)) - 0.06 - 0.75 * spill)
+        let k = k + 0.035 + 0.16 * spill;
+        // Down onto the lawn round it, where it spills.
+        let z = p.z * k.min(1.0) + ridge * (1.0 - k.min(1.0)) - 0.06;
+        (plinth_at + (p.truncate() - plinth_at) * k).extend(z + (0.12 - z) * spill)
     }).collect();
     // The lawn's own grass, so it reads as the meadow grown up over the stone; its grain taken
     // from well off the path, which the lawn draws through the middle.
