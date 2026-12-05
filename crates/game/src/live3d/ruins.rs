@@ -2353,7 +2353,7 @@ fn stone_ring() -> RuinModel {
     let start = g.vertices.len();
     layered_lump(&mut g, stone, 1.0, &[&plinth, &rim, &foot], &[(plinth_at - across * 2.0).extend(3.60), (plinth_at + across * 4.0).extend(3.69)], &[plinth_at.extend(-1.0)], |band, _| (stone, if band == 0 { 1.06 } else { 0.89 }));
     // Pick points inside the crown triangles so the shoots sit on the chipped surface.
-    let beds: Vec<_> = g.vertices[start..].chunks_exact(3).filter(|t| t[0].normal.z > 0.8 && t.iter().all(|v| v.position.z > 1.8))
+    let beds: Vec<_> = g.vertices[start..].as_chunks::<3>().0.iter().filter(|t| t[0].normal.z > 0.8 && t.iter().all(|v| v.position.z > 1.8))
         .map(|t| [t[0].position, t[1].position, t[2].position]).collect();
     for (i, [a, b, c]) in beds.into_iter().enumerate() {
         if i % 4 == 2 { continue; }
