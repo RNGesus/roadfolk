@@ -753,7 +753,7 @@ fn menhir(g: &mut Geo, rng: &mut Rng, mat: Mat, shade: f32, (half, top): (Vec2, 
         let tint = if carve.is_some() {
             let key = (v.normal.truncate() * 2.2).round();
             let t = hash01((key.x as i32 * 41 + key.y as i32 * 23 + key.z as i32 * 7 + cut as i32 + 500) as u32);
-            vec3(1.035, 1.0, 0.93).lerp(vec3(0.97, 0.935, 0.91), t)
+            vec3(1.05, 1.0, 0.91).lerp(vec3(0.95, 0.91, 0.89), t)
         } else { Vec3::ONE };
         for (c, t) in v.color[..3].iter_mut().zip(tint.to_array()) { *c = (*c as f32 * t).round().min(255.0) as u8; }
         if fallen {
