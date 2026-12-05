@@ -357,7 +357,7 @@ impl Upright {
 const RING: [Upright; 6] = [
     Upright { angle: 282.0, r: 36.0, half: vec2(5.5, 9.6), height: 31.0, face: 248.0, lichen: &[(0.62, -0.1)],
         carve: Carve { lean: vec2(-0.5, 1.6), taper: 1.08, shoulder: 0.17, planes: &[(35.0, 0.04, 0.62, 0.68), (-60.0, -0.15, 0.35, 0.7), (150.0, -0.1, 0.5, 0.74)] } },
-    Upright { angle: 232.0, r: 33.0, half: vec2(4.0, 7.2), height: 29.0, face: 249.0, lichen: &[(0.66, 0.25)],
+    Upright { angle: 232.0, r: 33.0, half: vec2(4.6, 8.6), height: 29.0, face: 249.0, lichen: &[(0.66, 0.25)],
         carve: Carve { lean: vec2(0.7, -1.5), taper: 0.9, shoulder: -0.2, planes: &[(-30.0, 0.06, 0.66, 0.68), (70.0, -0.12, 0.4, 0.7), (-140.0, 0.0, 0.3, 0.74)] } },
     Upright { angle: 206.0, r: 35.0, half: vec2(3.8, 5.8), height: 25.0, face: 206.0, lichen: &[],
         carve: Carve { lean: vec2(-1.2, 0.9), taper: 1.0, shoulder: 0.14, planes: &[(50.0, 0.0, 0.6, 0.7), (-45.0, -0.2, 0.3, 0.7), (-120.0, -0.1, 0.55, 0.76)] } },
@@ -365,7 +365,7 @@ const RING: [Upright; 6] = [
         carve: Carve { lean: vec2(0.9, -1.8), taper: 0.88, shoulder: 0.22, planes: &[(-40.0, 0.05, 0.64, 0.68), (25.0, -0.15, 0.4, 0.68), (130.0, -0.05, 0.45, 0.74)] } },
     Upright { angle: 349.0, r: 40.0, half: vec2(5.2, 7.4), height: 26.0, face: 10.0, lichen: &[(0.45, 0.2)],
         carve: Carve { lean: vec2(-0.7, -1.2), taper: 1.06, shoulder: -0.16, planes: &[(40.0, 0.06, 0.66, 0.7), (-70.0, -0.1, 0.45, 0.7), (160.0, -0.1, 0.35, 0.76)] } },
-    Upright { angle: 94.0, r: 40.0, half: vec2(5.2, 8.6), height: 25.0, face: 73.0, lichen: &[(0.5, -0.3)],
+    Upright { angle: 94.0, r: 40.0, half: vec2(5.8, 9.4), height: 25.0, face: 73.0, lichen: &[(0.5, -0.3)],
         carve: Carve { lean: vec2(0.6, 1.4), taper: 0.94, shoulder: 0.19, planes: &[(-55.0, 0.03, 0.6, 0.68), (60.0, -0.15, 0.35, 0.7), (-150.0, -0.05, 0.5, 0.75)] } },
 ];
 
@@ -624,7 +624,8 @@ fn menhir(g: &mut Geo, rng: &mut Rng, mat: Mat, shade: f32, (half, top): (Vec2, 
         .collect();
     let n = outline.len();
     let z0 = -3.0;
-    let taper = |f: f32| 1.0 - (1.0 - top) * f;
+    // An upright keeps its mass through the middle and draws in towards the shoulders.
+    let taper = |f: f32| 1.0 - (1.0 - top) * if carve.is_some() { f.powf(1.5) } else { f };
     let centre = |f: f32| lean * f;
     let level = |rng: &mut Rng, f: f32, z: f32| -> Vec<Vec3> {
         // Chiselled: the corners in the middle bands knocked in or out a little, so each band
@@ -2483,7 +2484,7 @@ fn stone_ring() -> RuinModel {
     let mut rng = Rng::new(0x5_7013);
     let stone = Mat::Megalith;
     // Each cut off at the top by a plane tipped its own way.
-    let cuts = [(30.0, 26.0), (200.0, 13.0), (115.0, 28.0), (300.0, 12.0), (245.0, 25.0), (160.0, 17.0)];
+    let cuts = [(30.0, 26.0), (200.0, 13.0), (115.0, 28.0), (300.0, 12.0), (245.0, 25.0), (62.0, 27.0)];
     for (i, u) in RING.iter().enumerate() {
         let start = g.vertices.len();
         // Built on the +x axis (across the ring along x), then turned to its place. The lichen
@@ -2492,7 +2493,9 @@ fn stone_ring() -> RuinModel {
         let lean = vec2(rng.range(-1.2, 0.5), rng.range(-0.8, 0.8));
         let side = if (u.face - 45.0).to_radians().cos() > 0.0 { 1.0 } else { -1.0 };
         // The stones at the gate narrow most towards the crown.
-        let top = if i == 4 || i == 5 { 0.51 } else if u.face == u.angle { 0.64 } else { 0.61 } * u.carve.taper;
+        // The stone at the front left narrows most towards its crown; the front right keeps a
+        // broad, steeply sloping one.
+        let top = if i == 4 { 0.51 } else if i == 5 { 0.66 } else if u.face == u.angle { 0.64 } else { 0.61 } * u.carve.taper;
         menhir(&mut g, &mut rng, stone, [1.0, 0.95, 1.03, 0.97][i % 4], (u.half, top), u.height, lean + u.carve.lean, cuts[i], u.lichen, side, Some(&u.carve));
         pose(&mut g, start, Quat::from_rotation_z(u.face.to_radians()), u.spot().extend(0.0));
     }
