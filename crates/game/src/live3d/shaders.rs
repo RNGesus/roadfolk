@@ -121,11 +121,11 @@ vec3 ring_light(vec3 stone, vec3 p, vec3 n, vec3 sun, float shadow, float sky, v
     vec3 sunward = normalize(sun * vec3(1.70, 0.70, 0.86));
     float key = max(dot(n, sunward), 0.0) * mix(0.20, 1.0, shadow);
     // Sand keeps its honey colour in the sun. On the far side the open
-    // sky picks up the paler grains, with a mauve cast in the deepest cuts.
+    // sky picks up the paler grains, still sandy tan in the deepest cuts.
     float luma = dot(stone, vec3(0.30, 0.58, 0.12));
-    vec3 shaded = mix(stone, luma * vec3(1.02, 0.985, 1.052), 0.54 * (1.0 - key));
+    vec3 shaded = mix(stone, luma * vec3(1.05, 0.99, 0.92), 0.38 * (1.0 - key));
     float open = 0.98 + 0.18 * dot(n, vec3(-0.60, 0.28, 0.75));
-    vec3 fill = shaded * vec3(0.76, 0.755, 0.765) * open * mix(0.70, 1.0, sqrt(sky));
+    vec3 fill = shaded * vec3(0.79, 0.75, 0.70) * open * mix(0.70, 1.0, sqrt(sky));
     vec3 lit = skin * (fill + stone * vec3(0.50, 0.46, 0.39) * key);
     float peak = max(lit.r, max(lit.g, lit.b));
     return lit * (1.0 - 0.49 * max(peak - 0.72, 0.0) / max(peak, 0.72));

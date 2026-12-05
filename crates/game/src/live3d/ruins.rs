@@ -335,18 +335,16 @@ impl Upright {
     }
 }
 
-/// Seven uprights where the painting has them (see the modelling sheet in docs/ruins.md):
+/// Six uprights where the painting has them (see the modelling sheet in docs/ruins.md):
 /// tall and broad at the back left, the front left and the front right, the gap at the front
-/// where the path comes in between the two fallen stones. The seventh, low, stands where the
-/// painting's view hides it, behind the front right one.
-const RING: [Upright; 7] = [
+/// where the path comes in between the two fallen stones.
+const RING: [Upright; 6] = [
     Upright { angle: 282.0, r: 36.0, half: vec2(5.5, 9.6), height: 31.0, face: 248.0, lichen: &[(0.62, -0.1)] },
     Upright { angle: 232.0, r: 33.0, half: vec2(4.0, 7.2), height: 29.0, face: 249.0, lichen: &[(0.66, 0.25)] },
     Upright { angle: 206.0, r: 35.0, half: vec2(3.8, 5.8), height: 25.0, face: 206.0, lichen: &[] },
     Upright { angle: 162.0, r: 37.0, half: vec2(5.2, 8.6), height: 27.0, face: 205.0, lichen: &[(0.6, 0.2)] },
     Upright { angle: 349.0, r: 40.0, half: vec2(5.2, 7.4), height: 26.0, face: 10.0, lichen: &[(0.45, 0.2)] },
     Upright { angle: 94.0, r: 40.0, half: vec2(5.2, 8.6), height: 25.0, face: 73.0, lichen: &[(0.5, -0.3)] },
-    Upright { angle: 125.0, r: 30.0, half: vec2(3.6, 5.6), height: 12.0, face: 125.0, lichen: &[] },
 ];
 
 /// The fallen stones: (angle, distance, turn off the ring's line in degrees, size: length
@@ -2305,7 +2303,7 @@ fn ring_lawn(g: &mut Geo) {
     }
 }
 
-/// Meadow: seven craggy pale uprights in a wide ring on a lawn, taller than the trees, their
+/// Meadow: six craggy pale uprights in a wide ring on a lawn, taller than the trees, their
 /// broad faces turned inwards and yellow lichen on them, two more fallen at the front where a
 /// trodden path comes in to a low flat stone in the middle. Two capstones float over the back
 /// uprights, each over the pair it once lay on, in soft crimson haze; one has a crimson seam
@@ -2315,7 +2313,7 @@ fn stone_ring() -> RuinModel {
     let mut rng = Rng::new(0x5_7013);
     let stone = Mat::Megalith;
     // Each cut off at the top by a plane tipped its own way.
-    let cuts = [(30.0, 22.0), (200.0, 18.0), (115.0, 24.0), (300.0, 16.0), (245.0, 23.0), (160.0, 19.0), (60.0, 18.0)];
+    let cuts = [(30.0, 22.0), (200.0, 18.0), (115.0, 24.0), (300.0, 16.0), (245.0, 23.0), (160.0, 19.0)];
     for (i, u) in RING.iter().enumerate() {
         let start = g.vertices.len();
         // Built on the +x axis (across the ring along x), then turned to its place. The lichen
@@ -2350,14 +2348,14 @@ fn stone_ring() -> RuinModel {
     // A chipped chamfer round the flat dais, with grass growing in clumps above it.
     let plinth: Vec<Vec3> = [(14.0, 0.5, 1.2), (9.7, -5.5, 1.3), (3.0, -6.6, 1.1), (-5.4, -5.0, 0.7), (-8.4, -5.6, 1.15), (-13.5, -1.2, 1.0), (-11.0, 3.1, 0.2), (-6.0, 6.8, 1.8), (-0.1, 5.4, 1.1), (3.4, 6.5, 1.15), (9.5, 5.4, 1.5)]
         .iter()
-        .map(|&(a, d, z)| (plinth_at + across * a + toward * d).extend(1.99 + z + a * 0.026))
+        .map(|&(a, d, z)| (plinth_at + across * a + toward * d).extend(1.39 + z + a * 0.026))
         .collect();
     let rim: Vec<_> = plinth.iter().map(|p| (plinth_at + (p.truncate() - plinth_at) * 1.065).extend(p.z - 0.90)).collect();
     let foot: Vec<_> = plinth.iter().map(|p| (plinth_at + (p.truncate() - plinth_at) * 1.02).extend(-1.0)).collect();
     let start = g.vertices.len();
-    layered_lump(&mut g, stone, 1.0, &[&plinth, &rim, &foot], &[(plinth_at - across * 2.0).extend(3.60), (plinth_at + across * 4.0).extend(3.69)], &[plinth_at.extend(-1.0)], |band, _| (stone, if band == 0 { 1.06 } else { 0.89 }));
+    layered_lump(&mut g, stone, 1.0, &[&plinth, &rim, &foot], &[(plinth_at - across * 2.0).extend(3.0), (plinth_at + across * 4.0).extend(3.09)], &[plinth_at.extend(-1.0)], |band, _| (stone, if band == 0 { 1.06 } else { 0.89 }));
     // Pick points inside the crown triangles so the shoots sit on the chipped surface.
-    let beds: Vec<_> = g.vertices[start..].as_chunks::<3>().0.iter().filter(|t| t[0].normal.z > 0.8 && t.iter().all(|v| v.position.z > 1.8))
+    let beds: Vec<_> = g.vertices[start..].as_chunks::<3>().0.iter().filter(|t| t[0].normal.z > 0.8 && t.iter().all(|v| v.position.z > 1.2))
         .map(|t| [t[0].position, t[1].position, t[2].position]).collect();
     for (i, [a, b, c]) in beds.into_iter().enumerate() {
         if i % 4 == 2 { continue; }
@@ -2373,6 +2371,43 @@ fn stone_ring() -> RuinModel {
                 v.color[..3].copy_from_slice(&leaf.to_array().map(|c| c as u8));
                 v.normal.w = super::Grain::GrassBlade as u8 as f32;
             }
+        }
+    }
+    // A mat of turf grown over most of the dais: one ragged piece, reaching nearly to the edge
+    // along some stretches and drawn well back along others, where the stone shows.
+    let ridge = 3.05;
+    let edge: Vec<Vec3> = (0..plinth.len() * 3).map(|i| plinth[i / 3].lerp(plinth[(i / 3 + 1) % plinth.len()], (i % 3) as f32 / 3.0)).collect();
+    let count = edge.len() as f32;
+    let mat: Vec<Vec3> = edge.iter().enumerate().map(|(i, p)| {
+        let a = i as f32 / count * TAU;
+        let reach = 0.86 + 0.11 * (a * 3.0 + 0.4).sin() + 0.05 * (a * 7.0 + 2.4).sin() + if i % 2 == 0 { 0.03 } else { -0.03 };
+        let k = (reach + rng.range(-0.02, 0.02)).min(1.03);
+        (plinth_at + (p.truncate() - plinth_at) * k).extend(p.z * k.min(1.0) + ridge * (1.0 - k.min(1.0)) + 0.32)
+    }).collect();
+    // Where it reaches the edge it spills over and hangs down the chamfer.
+    let skirt: Vec<Vec3> = edge.iter().zip(&mat).map(|(p, m)| {
+        let k = (m.truncate() - plinth_at).length() / (p.truncate() - plinth_at).length();
+        let spill = ((k - 0.95) / 0.08).clamp(0.0, 1.0);
+        let k = k + 0.035 + 0.03 * spill;
+        (plinth_at + (p.truncate() - plinth_at) * k).extend(p.z * k.min(1.0) + ridge * (1.0 - k.min(1.0)) - 0.06 - 0.75 * spill)
+    }).collect();
+    // The lawn's own grass, so it reads as the meadow grown up over the stone; its grain taken
+    // from well off the path, which the lawn draws through the middle.
+    let from = g.vertices.len();
+    lump_rings(&mut g, Mat::RingMeadow, 1.0, &[&mat, &skirt], &[plinth_at.extend(ridge + 0.45)], &[plinth_at.extend(ridge - 1.0)]);
+    for v in &mut g.vertices[from..] {
+        v.uv = v.position.truncate() + across * 30.0;
+    }
+    for (k, p) in mat.iter().enumerate().filter(|(k, _)| k % 2 == 0) {
+        let at = plinth_at.extend(ridge + 0.32).lerp(*p, rng.range(0.4, 0.92));
+        let from = g.vertices.len();
+        let size = rng.range(0.7, 1.3) + if k % 3 == 0 { 0.4 } else { 0.0 };
+        tuft(&mut g, &mut rng, at - Vec3::Z * 0.1, size);
+        for v in &mut g.vertices[from..] {
+            let tip = ((v.position.z - at.z) / size).clamp(0.0, 1.0);
+            let leaf = vec3(134., 141., 57.).lerp(vec3(199., 184., 83.), tip);
+            v.color[..3].copy_from_slice(&leaf.to_array().map(|c| c as u8));
+            v.normal.w = super::Grain::GrassBlade as u8 as f32;
         }
     }
     ring_lawn(&mut g);
