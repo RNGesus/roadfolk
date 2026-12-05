@@ -678,6 +678,25 @@ impl Scene {
                 }
             }
         }
+        // The shrine's worn track up to its door and through it, a few orange petals on it.
+        for ruin in world.ruins.all().iter().filter(|r| r.kind == RuinKind::Shrine) {
+            let (base, yaw) = ruins::place(map, ruin);
+            if !visible(base) {
+                continue;
+            }
+            let turn = Vec2::from_angle(yaw);
+            let track: Vec<(Vec2, f32)> = live3d::ruins::shrine_track().into_iter().map(|(p, half)| (base.truncate() + turn.rotate(p), half)).collect();
+            worn_track(map, &track, 1.1, 0.09, Color::from_rgba(140, 132, 74, 255));
+            worn_track(map, &track, 0.82, 0.12, Color::from_rgba(164, 136, 92, 255));
+            for i in 0..22u32 {
+                let k = 2 + (hash01(i * 0x3F1 + 7) * (track.len() - 5) as f32) as usize;
+                let ((a, half), (b, _)) = (track[k], track[k + 1]);
+                let side = (b - a).normalize_or_zero().perp();
+                let at = a.lerp(b, hash01(i * 0x51D + 3)) + side * half * (hash01(i * 0x2A7 + 5) * 1.6 - 0.8);
+                let (u, v) = (Vec2::from_angle(hash01(i * 0x13 + 1) * 6.3) * 0.4, Vec2::from_angle(hash01(i * 0x13 + 1) * 6.3).perp() * 0.25);
+                face([at - u, at + v, at + u, at - v].map(|q| grounded(map, q, 0.15)), Color::from_rgba(232, 138, 52, 255));
+            }
+        }
     }
 
     fn draw_buildings(&mut self, view: &View, game: &Game, visible: &impl Fn(Vec3) -> bool) {
@@ -1452,6 +1471,22 @@ fn strip(map: &Map, a: NodeId, b: NodeId, width: f32, lift: f32, color: Color) {
         };
         let [xl, xr] = edges(x);
         let [yl, yr] = edges(y);
+        face([xl, xr, yr, yl].map(|p| grounded(map, p, lift)), color);
+    }
+}
+
+/// A worn track along `points` ((middle, half width), each a short step from the last), `width`
+/// times as wide, its edges ragged, laid `lift` over the ground.
+fn worn_track(map: &Map, points: &[(Vec2, f32)], width: f32, lift: f32, color: Color) {
+    let edges = |i: usize| {
+        let (p, half) = points[i];
+        let (a, b) = (points[i.saturating_sub(1)].0, points[(i + 1).min(points.len() - 1)].0);
+        let side = (b - a).normalize_or_zero().perp();
+        let wear = 0.12 * (p.x * 0.57 + p.y * 0.84).sin() + 0.1 * (p.y * 1.74 - p.x * 0.6).cos();
+        [p - side * half * width * (1.0 + wear), p + side * half * width * (1.0 - wear)]
+    };
+    for i in 0..points.len() - 1 {
+        let ([xl, xr], [yl, yr]) = (edges(i), edges(i + 1));
         face([xl, xr, yr, yl].map(|p| grounded(map, p, lift)), color);
     }
 }
