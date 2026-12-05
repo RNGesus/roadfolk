@@ -686,6 +686,8 @@ impl Scene {
             }
             let turn = Vec2::from_angle(yaw);
             let track: Vec<(Vec2, f32)> = live3d::ruins::shrine_track().into_iter().map(|(p, half)| (base.truncate() + turn.rotate(p), half)).collect();
+            // Under it a wider, greener band, so the wear fades into the hillside's grass.
+            worn_track(map, &track, 1.45, 0.07, Color::from_rgba(128, 144, 70, 255));
             worn_track(map, &track, 1.1, 0.09, Color::from_rgba(140, 132, 74, 255));
             // The sandy middle starts later than the olive wear round it, so the front end
             // steps from grass to olive to sand.
