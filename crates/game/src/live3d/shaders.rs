@@ -89,25 +89,32 @@ pub(crate) use highland_light;
 macro_rules! ring_light {
     () => {
         r#"
-vec3 ring_light(vec3 stone, vec3 p, vec3 n, vec3 sun, float shadow, float sky, float moss) {
+vec3 ring_light(vec3 stone, vec3 p, vec3 n, vec3 sun, float shadow, float sky, vec2 moss) {
     float wash = noise(p * 0.39);
     vec3 bed = vec3(p.x * 0.66, p.y * 0.72, p.z * 1.55 + p.x * 0.32 - p.y * 0.18);
     float grain = noise(bed * 1.32 + wash);
     float fleck = noise(bed * 4.3);
-    if (moss > 0.0 && n.z > 0.60) {
+    if (moss.y >= 0.0 && n.z > 0.58) {
         float tufts = noise(vec3(p.xy * vec2(0.26, 0.42), 4.0));
-        float patch = smoothstep(0.12, 0.57, tufts * 0.67 + grain * 0.28 + fleck * 0.05 + 0.40 * max(moss - 1.0, 0.0)) * smoothstep(0.60, 0.94, n.z);
+        float bank = abs(moss.x + (tufts - 0.5) * 0.34) + 0.50 * abs(moss.y - 0.52);
+        float patch = (1.0 - smoothstep(0.49, 0.55, bank + (grain - 0.5) * 0.13)) * smoothstep(0.58, 0.77, n.z);
         vec3 turf = mix(vec3(0.44, 0.48, 0.23), vec3(0.67, 0.66, 0.33), smoothstep(0.23, 0.81, grain));
-        stone = mix(stone, turf, patch * smoothstep(0.02, 0.58, moss) * (0.78 + 0.22 * fleck));
+        stone = mix(stone, turf, patch * (0.86 + 0.12 * fleck));
     }
     float beds = noise(bed * 0.22 + vec3(0.0, 1.2, 0.3));
     float flakes = smoothstep(0.55, 0.61, beds * 0.73 + wash * 0.27);
-    float skin = 0.83 + 0.13 * wash + 0.10 * grain + 0.035 * fleck + 0.072 * flakes;
+    float skin = 0.89 + 0.078 * wash + 0.080 * grain + 0.036 * fleck + 0.052 * flakes;
     vec3 sunward = normalize(sun * vec3(1.70, 0.70, 0.86));
     float key = max(dot(n, sunward), 0.0) * mix(0.20, 1.0, shadow);
-    float open = 0.91 + 0.10 * dot(n, vec3(-0.55, 0.34, 0.76));
-    vec3 fill = vec3(0.65, 0.622, 0.615) * open * mix(0.65, 1.0, sqrt(sky));
-    return stone * skin * (fill + vec3(0.59, 0.54, 0.48) * key);
+    // Sand keeps its honey colour in the sun. On the far side the open
+    // sky picks up the paler grains, with a mauve cast in the deepest cuts.
+    float luma = dot(stone, vec3(0.30, 0.58, 0.12));
+    vec3 shaded = mix(stone, luma * vec3(1.02, 0.985, 1.052), 0.54 * (1.0 - key));
+    float open = 0.98 + 0.18 * dot(n, vec3(-0.60, 0.28, 0.75));
+    vec3 fill = shaded * vec3(0.76, 0.755, 0.765) * open * mix(0.70, 1.0, sqrt(sky));
+    vec3 lit = skin * (fill + stone * vec3(0.50, 0.46, 0.39) * key);
+    float peak = max(lit.r, max(lit.g, lit.b));
+    return lit * (1.0 - 0.49 * max(peak - 0.72, 0.0) / max(peak, 0.72));
 }
 // Short turf, bare in the middle of the trodden path. The path's ragged edges
 // come from the same soil and grass colours as the tracks through it.
@@ -117,16 +124,16 @@ vec3 ring_meadow(vec3 turf, vec2 p, float shadow, float sky) {
     float clods = noise(vec3(p * 0.87, 2.0));
     float seed = noise(vec3(p * vec2(4.2, 6.1), 5.0));
     float grass = smoothstep(0.30, 0.69, beds * 0.74 + clods * 0.26);
-    vec3 sod = mix(turf * vec3(0.75, 0.84, 0.76), turf * vec3(1.13, 1.06, 0.98), grass);
+    vec3 sod = mix(turf * vec3(0.86, 0.93, 0.79), turf * vec3(1.13, 1.085, 0.98), grass);
     vec2 blades = vec2(p.x * 1.05 + p.y * 0.56, p.y * 3.73 - p.x * 0.88 + beds);
     float stubble = smoothstep(0.61, 0.88, noise(vec3(blades, 11.0)));
     sod += vec3(0.15, 0.115, 0.038) * stubble;
     float bend = 0.2 + 1.55 * sin(lane.x * 0.14 - 1.2) + 0.72 * sin(lane.x * 0.38 + 1.0);
-    float width = 2.2 + 0.043 * max(lane.x, 0.0);
-    float edge = width - abs(lane.y - bend) + (beds - 0.5) * 4.1 + (clods - 0.5) * 2.4;
+    float width = 2.55 + 0.047 * max(lane.x, 0.0);
+    float edge = width - abs(lane.y - bend) + (beds - 0.5) * 2.7 + (clods - 0.5) * 2.2;
     float path = smoothstep(-2.0, 2.7, edge) * smoothstep(-1.0, 5.0, lane.x);
-    vec3 earth = mix(vec3(0.61, 0.52, 0.35), vec3(0.83, 0.71, 0.50), clods * 0.65 + seed * 0.35);
-    vec3 ground = mix(sod, earth, path * (0.78 + 0.20 * seed)) * (0.91 + 0.15 * seed);
+    vec3 earth = mix(vec3(0.70, 0.58, 0.395), vec3(0.86, 0.74, 0.55), clods * 0.65 + seed * 0.35);
+    vec3 ground = mix(sod, earth, path * (0.89 + 0.11 * seed)) * (0.91 + 0.15 * seed);
     return ground * (0.55 + 0.22 * sky + 0.21 * shadow);
 }
 "#
@@ -360,7 +367,7 @@ void main() {
         return;
     }
     if (kind == 18 || kind == 20) {
-        gl_FragColor = vec4(ring_light(albedo, pos, n, Sun, lit(n), sky_seen(n), kind == 20 ? uv.x : 0.0), 1.0);
+        gl_FragColor = vec4(ring_light(albedo, pos, n, Sun, lit(n), sky_seen(n), kind == 20 ? uv : vec2(0.0, -1.0)), 1.0);
         return;
     }
     if (kind >= 13 && kind <= 17) {

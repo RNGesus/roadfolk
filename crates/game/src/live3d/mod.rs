@@ -187,7 +187,7 @@ pub enum Mat {
     Gravel,
     /// The stone ring's pale weathered uprights.
     Megalith,
-    /// The fallen stone and dais collect moss on their upper faces.
+    /// Moss on the upper face of the fallen stone.
     MossyMegalith,
     /// Sun-dried meadow turf and the sandy path through the ring.
     RingMeadow,
@@ -300,7 +300,7 @@ impl Mat {
             Deer => [176, 104, 56],
             Basalt => [117, 101, 91],
             Gravel => [158, 124, 92],
-            Megalith | MossyMegalith => [174, 147, 122],
+            Megalith | MossyMegalith => [178, 154, 127],
             RingMeadow => [156, 153, 71],
             Sandstone => [214, 182, 148],
             Brownstone => [156, 125, 94],
