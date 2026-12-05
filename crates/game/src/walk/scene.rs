@@ -704,9 +704,11 @@ impl Scene {
                 let k = (hash01(i * 0x2B9 + 11) * 9.0) as usize;
                 let ((a, half), (b, _)) = (track[k], track[k + 1]);
                 let side = (b - a).normalize_or_zero().perp();
-                let at = a.lerp(b, hash01(i * 0x1C3 + 2)) + side * (half + 1.2) * (hash01(i * 0x4E1 + 9) * 2.4 - 1.2);
-                let color = if i % 3 == 0 { Color::from_rgba(164, 136, 92, 255) } else { Color::from_rgba(140, 132, 74, 255) };
-                patch(map, at, 0.35 + 0.55 * hash01(i * 0x67 + 4), 0.1, color);
+                let at = a.lerp(b, hash01(i * 0x1C3 + 2)) + side * (half + 0.9) * (hash01(i * 0x4E1 + 9) * 2.0 - 1.0);
+                // Small, and only a little off the grass's green, so they soften the edge
+                // rather than break it into patches.
+                let color = if i % 3 == 0 { Color::from_rgba(150, 136, 82, 255) } else { Color::from_rgba(134, 138, 72, 255) };
+                patch(map, at, 0.25 + 0.3 * hash01(i * 0x67 + 4), 0.1, color);
             }
         }
     }
