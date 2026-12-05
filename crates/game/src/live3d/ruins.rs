@@ -879,7 +879,7 @@ fn capstone(g: &mut Geo, rng: &mut Rng, (len, depth, thick): (f32, f32, f32), sm
                     8 if small && [1, 4, 5].contains(&i) => (Mat::Megalith, 0.8),
                     1 | 8 => (Mat::RuneCrimson, if small && j == 1 { 0.72 } else { 0.28 }),
                     10 => (Mat::Megalith, 0.73 * [0.94, 1.08, 0.9, 1.04, 0.96, 1.1, 0.92, 1.02][i]),
-                    0 | 9 | 10 => (Mat::Megalith, 0.73),
+                    0 | 9 => (Mat::Megalith, 0.73),
                     2 | 7 => (Mat::Megalith, 0.84),
                     3 | 6 => (Mat::Megalith, 0.98),
                     _ => (Mat::Megalith, 1.055),
@@ -2545,9 +2545,11 @@ fn stone_ring() -> RuinModel {
     // The capstones, each floating over the pair of uprights it lay on, 5 clear of the taller.
     let mut floating = Vec::new();
     let mut mist = Vec::new();
-    // (pair, length, depth, thickness, tip up at +x in radians).
-    let caps = [((0usize, 1usize), 36.0f32, 14.0f32, 11.0f32, 0.0f32), ((2, 3), 30.0, 10.0, 7.5, 0.12)];
-    for (k, (pair, len, depth, thick, tip)) in caps.into_iter().enumerate() {
+    // (pair, length, depth, thickness, tip up at +x in radians, how far it hangs below the
+    // usual height). The large one tips down to its lower inner support and hangs lower, so a
+    // like narrow strip of air shows over both.
+    let caps = [((0usize, 1usize), 36.0f32, 14.0f32, 11.0f32, -0.11f32, 2.6f32), ((2, 3), 30.0, 10.0, 7.5, 0.12, 0.0)];
+    for (k, (pair, len, depth, thick, tip, sink)) in caps.into_iter().enumerate() {
         let (a, b) = (&RING[pair.0], &RING[pair.1]);
         let mid = (a.spot() + b.spot()) * 0.5;
         // Along the pair, its +x end on the painting's right, so its front (-y) faces the
@@ -2555,7 +2557,7 @@ fn stone_ring() -> RuinModel {
         // it spans the pair with an open gap over either.
         let along = (b.spot() - a.spot()).normalize();
         let along = if along.dot(vec2(-1.0, 1.0)) < 0.0 { -along } else { along };
-        let z = a.height.max(b.height) + 5.0 + thick * 0.5;
+        let z = a.height.max(b.height) + 5.0 + thick * 0.5 - sink;
         let mut piece = Geo::default();
         let mut prng = Rng::new(0xca9 + k as u64);
         capstone(&mut piece, &mut prng, (len, depth, thick), k == 1);
