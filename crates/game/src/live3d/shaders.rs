@@ -89,23 +89,25 @@ pub(crate) use highland_light;
 macro_rules! ring_light {
     () => {
         r#"
-vec3 ring_light(vec3 stone, vec3 p, vec3 n, vec3 sun, float shadow, float sky, bool mossy) {
+vec3 ring_light(vec3 stone, vec3 p, vec3 n, vec3 sun, float shadow, float sky, float moss) {
     float wash = noise(p * 0.39);
     vec3 bed = vec3(p.x * 0.66, p.y * 0.72, p.z * 1.55 + p.x * 0.32 - p.y * 0.18);
     float grain = noise(bed * 1.32 + wash);
     float fleck = noise(bed * 4.3);
-    if (mossy && n.z > 0.60) {
+    if (moss > 0.0 && n.z > 0.60) {
         float tufts = noise(vec3(p.xy * vec2(0.26, 0.42), 4.0));
-        float patch = smoothstep(0.21, 0.62, tufts * 0.67 + grain * 0.28 + fleck * 0.05) * smoothstep(0.60, 0.94, n.z);
-        vec3 moss = mix(vec3(0.44, 0.46, 0.23), vec3(0.67, 0.64, 0.35), smoothstep(0.23, 0.81, grain));
-        stone = mix(stone, moss, patch * (0.78 + 0.22 * fleck));
+        float patch = smoothstep(0.12, 0.57, tufts * 0.67 + grain * 0.28 + fleck * 0.05 + 0.40 * max(moss - 1.0, 0.0)) * smoothstep(0.60, 0.94, n.z);
+        vec3 turf = mix(vec3(0.44, 0.48, 0.23), vec3(0.67, 0.66, 0.33), smoothstep(0.23, 0.81, grain));
+        stone = mix(stone, turf, patch * smoothstep(0.02, 0.58, moss) * (0.78 + 0.22 * fleck));
     }
-    float skin = 0.87 + 0.12 * wash + 0.11 * grain + 0.035 * fleck;
+    float beds = noise(bed * 0.22 + vec3(0.0, 1.2, 0.3));
+    float flakes = smoothstep(0.55, 0.61, beds * 0.73 + wash * 0.27);
+    float skin = 0.83 + 0.13 * wash + 0.10 * grain + 0.035 * fleck + 0.072 * flakes;
     vec3 sunward = normalize(sun * vec3(1.70, 0.70, 0.86));
     float key = max(dot(n, sunward), 0.0) * mix(0.20, 1.0, shadow);
     float open = 0.91 + 0.10 * dot(n, vec3(-0.55, 0.34, 0.76));
-    vec3 fill = vec3(0.67, 0.69, 0.73) * open * mix(0.65, 1.0, sqrt(sky));
-    return stone * skin * (fill + vec3(0.59, 0.51, 0.40) * key);
+    vec3 fill = vec3(0.65, 0.622, 0.615) * open * mix(0.65, 1.0, sqrt(sky));
+    return stone * skin * (fill + vec3(0.59, 0.54, 0.48) * key);
 }
 // Short turf, bare in the middle of the trodden path. The path's ragged edges
 // come from the same soil and grass colours as the tracks through it.
@@ -358,7 +360,7 @@ void main() {
         return;
     }
     if (kind == 18 || kind == 20) {
-        gl_FragColor = vec4(ring_light(albedo, pos, n, Sun, lit(n), sky_seen(n), kind == 20), 1.0);
+        gl_FragColor = vec4(ring_light(albedo, pos, n, Sun, lit(n), sky_seen(n), kind == 20 ? uv.x : 0.0), 1.0);
         return;
     }
     if (kind >= 13 && kind <= 17) {

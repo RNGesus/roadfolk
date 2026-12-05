@@ -212,7 +212,7 @@ void main() {
         } else if (k == 19) {
             c = ring_meadow(albedo, uv, shadow, seen);
         } else if (k == 18 || k == 20) {
-            c = ring_light(albedo, pos, n, Sun, shadow, seen, k == 20);
+            c = ring_light(albedo, pos, n, Sun, shadow, seen, k == 20 ? uv.x : 0.0);
         } else if (k >= 13 && k <= 17) {
             c = highland_light(albedo, pos, k, uv.x, n, Sun, shadow, seen);
         } else if (k == 12) {

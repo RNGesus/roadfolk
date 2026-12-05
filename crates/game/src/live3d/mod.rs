@@ -300,7 +300,7 @@ impl Mat {
             Deer => [176, 104, 56],
             Basalt => [117, 101, 91],
             Gravel => [158, 124, 92],
-            Megalith | MossyMegalith => [181, 164, 142],
+            Megalith | MossyMegalith => [174, 147, 122],
             RingMeadow => [156, 153, 71],
             Sandstone => [214, 182, 148],
             Brownstone => [156, 125, 94],
