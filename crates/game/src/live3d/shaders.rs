@@ -108,10 +108,10 @@ vec3 ring_light(vec3 stone, vec3 p, vec3 n, vec3 sun, float shadow, float sky, v
     vec3 bed = vec3(p.x * 0.66, p.y * 0.72, p.z * 1.55 + p.x * 0.32 - p.y * 0.18);
     float grain = noise(bed * 1.32 + wash);
     float fleck = noise(bed * 4.3);
-    if (moss.y >= 0.0 && n.z > 0.58) {
+    if (moss.y >= 0.0 && n.z > 0.42) {
         float tufts = noise(vec3(p.xy * vec2(0.26, 0.42), 4.0));
         float bank = abs(moss.x + (tufts - 0.5) * 0.34) + 0.50 * abs(moss.y - 0.52);
-        float patch = (1.0 - smoothstep(0.49, 0.55, bank + (grain - 0.5) * 0.13)) * smoothstep(0.58, 0.77, n.z);
+        float patch = (1.0 - smoothstep(0.43, 0.58, bank + (grain - 0.5) * 0.2)) * smoothstep(0.42, 0.72, n.z);
         vec3 turf = mix(vec3(0.44, 0.48, 0.23), vec3(0.67, 0.66, 0.33), smoothstep(0.23, 0.81, grain));
         stone = mix(stone, turf, patch * (0.86 + 0.12 * fleck));
     }
@@ -121,11 +121,11 @@ vec3 ring_light(vec3 stone, vec3 p, vec3 n, vec3 sun, float shadow, float sky, v
     vec3 sunward = normalize(sun * vec3(1.70, 0.70, 0.86));
     float key = max(dot(n, sunward), 0.0) * mix(0.20, 1.0, shadow);
     // Sand keeps its honey colour in the sun. On the far side the open
-    // sky picks up the paler grains, with a mauve cast in the deepest cuts.
+    // sky picks up the paler grains, still sandy tan in the deepest cuts.
     float luma = dot(stone, vec3(0.30, 0.58, 0.12));
-    vec3 shaded = mix(stone, luma * vec3(1.02, 0.985, 1.052), 0.54 * (1.0 - key));
+    vec3 shaded = mix(stone, luma * vec3(1.05, 0.99, 0.92), 0.38 * (1.0 - key));
     float open = 0.98 + 0.18 * dot(n, vec3(-0.60, 0.28, 0.75));
-    vec3 fill = shaded * vec3(0.76, 0.755, 0.765) * open * mix(0.70, 1.0, sqrt(sky));
+    vec3 fill = shaded * vec3(0.79, 0.75, 0.70) * open * mix(0.70, 1.0, sqrt(sky));
     vec3 lit = skin * (fill + stone * vec3(0.50, 0.46, 0.39) * key);
     float peak = max(lit.r, max(lit.g, lit.b));
     return lit * (1.0 - 0.49 * max(peak - 0.72, 0.0) / max(peak, 0.72));
