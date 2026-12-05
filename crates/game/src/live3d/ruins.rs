@@ -766,14 +766,19 @@ fn menhir(g: &mut Geo, rng: &mut Rng, mat: Mat, shade: f32, (half, top): (Vec2, 
 /// saddle. The underside is one bed of stone. Its ends broke across that bed at a slant.
 fn capstone(g: &mut Geo, rng: &mut Rng, (len, depth, thick): (f32, f32, f32), small: bool) {
     // Position along the slab, depth on either side, height of the ridge above its foot.
-    let large = [(-0.52, 0.38, 0.37, 0.61), (-0.42, 0.49, 0.40, 0.92), (-0.28, 0.43, 0.46, 0.83),
-        (-0.15, 0.48, 0.44, 1.32), (-0.075, 0.45, 0.45, 1.36), (0.12, 0.39, 0.42, 0.69),
-        (0.28, 0.46, 0.47, 0.96), (0.40, 0.45, 0.43, 0.81), (0.51, 0.36, 0.32, 0.55)];
+    // The large one: one crest a little left of the middle, falling away in a gentle wave to
+    // the lower far shoulder.
+    let large = [(-0.52, 0.38, 0.37, 0.63), (-0.42, 0.49, 0.40, 0.93), (-0.28, 0.43, 0.46, 1.08),
+        (-0.15, 0.48, 0.44, 1.34), (-0.075, 0.45, 0.45, 1.38), (0.12, 0.39, 0.42, 0.95),
+        (0.28, 0.46, 0.47, 0.86), (0.40, 0.45, 0.43, 0.72), (0.51, 0.36, 0.32, 0.5)];
+    // Under the large one's seam the lower band breaks into broad faces at a slant: how far
+    // each section's foot steps in and up.
+    let under = [(1.0, 0.0), (0.84, 0.07), (1.06, -0.03), (0.9, 0.1), (1.02, 0.0), (0.78, 0.09), (0.98, -0.02), (0.86, 0.08), (1.0, 0.0)];
     let saddle = [(-0.55, 0.33, 0.29, 0.66), (-0.45, 0.43, 0.41, 0.78), (-0.28, 0.50, 0.43, 0.97),
         (-0.17, 0.44, 0.48, 0.89), (0.025, 0.36, 0.41, 0.57), (0.16, 0.44, 0.42, 0.70),
         (0.30, 0.45, 0.48, 1.05), (0.43, 0.46, 0.38, 1.03), (0.54, 0.26, 0.31, 0.59)];
     let mut sections = Vec::new();
-    for &(u, near, far, h) in if small { &saddle } else { &large } {
+    for (s, &(u, near, far, h)) in if small { &saddle } else { &large }.iter().enumerate() {
         let foot = (-0.225 + 0.037 * u + 0.66 * (f32::abs(u) - 0.39).max(0.0) + if small { 0.06 * (h - 0.80) } else { 0.0 }) * thick;
         let x = u * len;
         let rake = rng.range(-0.048, 0.048) * len;
@@ -786,10 +791,11 @@ fn capstone(g: &mut Geo, rng: &mut Rng, (len, depth, thick): (f32, f32, f32), sm
             vec3(x + dx * rake + y * 0.11 - end, y, foot + z)
         };
         let sole = if small { 0.0 } else { -thick * 0.13 * (1.0 - (u * 1.65).abs()) };
+        let (step, rise) = if small { (1.0, 0.0) } else { under[s] };
         let seam = thick * (0.12 + 0.055 * h);
         let w = if small { 0.17 } else { 0.055 };
         sections.push([
-            point(0.52, front * 0.82, sole), point(0.34, front * 0.99, seam - w), point(0.34, front, seam + w),
+            point(0.52, front * 0.82 * step, sole + rise * thick), point(0.34, front * 0.99, seam - w), point(0.34, front, seam + w),
             point(0.49, front * 0.92, high * shoulder), point(0.86, front * 0.57, high * 0.89),
             point(1.0, depth * rng.range(-0.04, 0.15), high), point(0.82, back * 0.67, high * 0.82),
             point(-0.31, back, high * 0.42), point(-0.5, back * 0.96, seam + w), point(-0.5, back * 0.95, seam - w),
@@ -810,7 +816,8 @@ fn capstone(g: &mut Geo, rng: &mut Rng, (len, depth, thick): (f32, f32, f32), sm
                     _ => (Mat::Megalith, 1.055),
                 };
                 let shade = shade * jitter(rng, 0.034);
-                if (j == 3 || j == 6) && (i == 1 || i == 3 || i == 6) {
+                let broken = !small && (j == 0 || j == 10) && i % 2 == 1;
+                if broken || (j == 3 || j == 6) && (i == 1 || i == 3 || i == 6) {
                     // A chip crosses the shoulder at an angle and leaves two planes.
                     for t in [[q[0], q[1], q[3]], [q[1], q[2], q[3]]] {
                         let cut = (t[1] - t[0]).cross(t[2] - t[0]).normalize_or_zero();
@@ -2452,12 +2459,13 @@ fn stone_ring() -> RuinModel {
     let mut floating = Vec::new();
     let mut mist = Vec::new();
     // (pair, length, depth, thickness, tip up at +x in radians).
-    let caps = [((0usize, 1usize), 36.0f32, 14.0f32, 11.0f32, 0.0f32), ((2, 3), 30.0, 10.0, 7.5, 0.25)];
+    let caps = [((0usize, 1usize), 36.0f32, 14.0f32, 11.0f32, 0.0f32), ((2, 3), 30.0, 10.0, 7.5, 0.12)];
     for (k, (pair, len, depth, thick, tip)) in caps.into_iter().enumerate() {
         let (a, b) = (&RING[pair.0], &RING[pair.1]);
         let mid = (a.spot() + b.spot()) * 0.5;
         // Along the pair, its +x end on the painting's right, so its front (-y) faces the
-        // painting's camera; level, but the small one tipped up at its near end.
+        // painting's camera; level, but the small one tipped up a little at its near end, so
+        // it spans the pair with an open gap over either.
         let along = (b.spot() - a.spot()).normalize();
         let along = if along.dot(vec2(-1.0, 1.0)) < 0.0 { -along } else { along };
         let z = a.height.max(b.height) + 5.0 + thick * 0.5;
