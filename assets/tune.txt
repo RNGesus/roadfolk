@@ -68,7 +68,7 @@ harbour-light.vapour.pale-high = 0.6 # 0..1  the same at the top
 harbour-light.vapour.shade = 0.8     # 0..1  brightness of the darker strand
 
 # The shrine: a soft violet cloud rising slowly off the door's rim, drawn in through the lancet.
-shrine.vapour.alpha = 0.24           # 0..1  opacity of a dot at its densest
+shrine.vapour.alpha = 0.22           # 0..1  opacity of a dot at its densest
 shrine.vapour.count = 320            # 10..400 int  dots in the cloud
 shrine.vapour.strands = 1            # 1..5 int  unused round a rim
 shrine.vapour.rise = 40              # 0..80  how high it climbs over where it sets out
@@ -80,12 +80,12 @@ shrine.vapour.eye = 22               # 0..40  how high over the rim's top the op
 shrine.vapour.eye-alpha = 0.6        # 0..1  how much of its opacity the cloud keeps inside the opening
 shrine.vapour.wave = 1.8             # 0..6  how far the column drifts either way as it climbs, in a slow S
 shrine.vapour.wave-length = 18       # 4..60  how far it climbs for each bend of the S
-shrine.vapour.clump = 10             # 1..16 int  dots in each puff that rises as one
-shrine.vapour.billow = 1.8           # 0..8  how far a puff's dots spread round its middle
+shrine.vapour.clump = 4              # 1..16 int  dots in each puff that rises as one
+shrine.vapour.billow = 3.0           # 0..8  how far a puff's dots spread round its middle
 shrine.vapour.puff-curl = 0.25       # 0..2  how fast a puff's dots curl round its middle
 shrine.vapour.wrap = 40              # 0..300 int  dots in a glow hugging the rim
-shrine.vapour.wrap-alpha = 0.2       # 0..1  opacity of a rim dot at its densest
-shrine.vapour.wrap-size = 1.3        # 0.2..10  radius of a rim dot
+shrine.vapour.wrap-alpha = 0.06      # 0..1  opacity of a rim dot at its densest
+shrine.vapour.wrap-size = 2.2        # 0.2..10  radius of a rim dot
 shrine.vapour.surround = 0.4         # 0..12  how far out from the rim the rim dots sit
 shrine.vapour.swirl = 0.08           # 0..2  how fast the rim dots slide round it
 shrine.vapour.arc = 100              # 0..360  degrees of the door's rim the cloud rises from, centred on top
