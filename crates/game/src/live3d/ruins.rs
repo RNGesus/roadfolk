@@ -635,7 +635,9 @@ fn menhir(g: &mut Geo, rng: &mut Rng, mat: Mat, shade: f32, (half, top): (Vec2, 
             let ridge = if fallen { 0.0 } else { (1.0 - (p.y / hy).abs() / 0.53).max(0.0) };
             let fold = vec2(p.x.signum() * hx * 0.33, hy * (f * 0.79 - 0.42)) * ridge;
             // Above the shoulder one end draws in more steeply.
-            let step = carve.map_or(0.0, |c| if p.y * c.shoulder > 0.0 { c.shoulder.abs() * hy * ((f - 0.55) / 0.45).max(0.0) * (p.y.abs() / hy).min(1.0) } else { 0.0 });
+            // Each stone's shoulder starts at its own height.
+            let rise = 0.42 + 0.26 * hash01(cut as u32 * 29 + 3);
+            let step = carve.map_or(0.0, |c| if p.y * c.shoulder > 0.0 { 1.3 * c.shoulder.abs() * hy * ((f - rise) / (1.0 - rise)).max(0.0) * (p.y.abs() / hy).min(1.0) } else { 0.0 });
             // Along a fallen slab's top, the long edges are knocked back unevenly from one band
             // to the next.
             // On an upright, a few corners are knocked in at one band and not the next, so no
@@ -643,7 +645,8 @@ fn menhir(g: &mut Geo, rng: &mut Rng, mat: Mat, shade: f32, (half, top): (Vec2, 
             let knock = if fallen && f < 1.0 && p.x < -0.5 * hx && p.y.abs() > 0.6 * hy {
                 0.1 + 0.24 * hash01((f * 997.0) as u32 + (p.y > 0.0) as u32 * 31)
             } else if carve.is_some() && wobble > 0.0 {
-                (hash01(i as u32 * 131 + (f * 997.0) as u32 + cut as u32 * 7) - 0.55).max(0.0) * 0.36
+                // (eased out towards the foot, so the shaft meets the ground without a kink)
+                (hash01(i as u32 * 131 + (f * 997.0) as u32 + cut as u32 * 7) - 0.55).max(0.0) * 0.36 * (f / 0.45).min(1.0)
             } else { 0.0 };
             let at = centre(f) + (*p * (1.0 - knock) + fold) * taper(f) - vec2(0.0, p.y.signum() * step) + vec2(rng.range(-wobble, wobble), rng.range(-wobble, wobble));
             // A fallen slab settles unevenly along its length, its lower edge under the grass
@@ -690,7 +693,9 @@ fn menhir(g: &mut Geo, rng: &mut Rng, mat: Mat, shade: f32, (half, top): (Vec2, 
     rings.push(cap);
     rings.push(lip);
     rings.push(shoulder);
-    for f in [0.67, 0.33, 0.0] {
+    // An upright's shaft has more bands, so its broad planes can break at different heights.
+    let bands: &[f32] = if carve.is_some() { &[0.8, 0.58, 0.37, 0.17, 0.0] } else { &[0.67, 0.33, 0.0] };
+    for &f in bands {
         let z = z0 + (low - z0) * f;
         rings.push(level(rng, f * (low - z0) / (height - z0), z));
     }
@@ -731,7 +736,9 @@ fn menhir(g: &mut Geo, rng: &mut Rng, mat: Mat, shade: f32, (half, top): (Vec2, 
         }
     }
     // A few broad planes knocked off its corners, each flattening whatever stands past it into
-    // one face that carries round the stone.
+    // one face that carries round the stone. Each dies out above its own height, so the faces
+    // break at different heights, and runs on (fading slowly) into the buried foot so the shaft
+    // neither kinks nor flares where it meets the ground.
     for &(angle, up, at, depth) in carve.map_or(&[][..], |c| c.planes) {
         let a = angle.to_radians();
         let dir = vec2(-side * a.cos(), a.sin());
@@ -740,8 +747,11 @@ fn menhir(g: &mut Geo, rng: &mut Rng, mat: Mat, shade: f32, (half, top): (Vec2, 
         let reach = rings.iter().flatten().filter(|p| p.z > z0 + 0.5).map(|p| (p.truncate() - axis(p.z)).dot(dir)).fold(0.0, f32::max);
         let z = z0 + (height - z0) * at;
         let origin = (axis(z) + dir * reach * depth).extend(z);
-        for p in rings.iter_mut().flatten().filter(|p| p.z > z0 + 0.5) {
-            let d = (*p - origin).dot(n);
+        for p in rings.iter_mut().flatten() {
+            let f = (p.z - z0) / (height - z0) - at;
+            let away = if f > 0.0 { f } else { -f * 0.4 };
+            let fade = ((away - 0.24) / 0.26).clamp(0.0, 1.0);
+            let d = (*p - origin).dot(n) * (1.0 - fade * fade * (3.0 - 2.0 * fade));
             if d > 0.0 { *p -= n * d; }
         }
     }
