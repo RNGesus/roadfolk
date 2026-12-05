@@ -687,7 +687,9 @@ impl Scene {
             let turn = Vec2::from_angle(yaw);
             let track: Vec<(Vec2, f32)> = live3d::ruins::shrine_track().into_iter().map(|(p, half)| (base.truncate() + turn.rotate(p), half)).collect();
             worn_track(map, &track, 1.1, 0.09, Color::from_rgba(140, 132, 74, 255));
-            worn_track(map, &track, 0.82, 0.12, Color::from_rgba(164, 136, 92, 255));
+            // The sandy middle starts later than the olive wear round it, so the front end
+            // steps from grass to olive to sand.
+            worn_track(map, &track[5..], 0.82, 0.12, Color::from_rgba(164, 136, 92, 255));
             for i in 0..22u32 {
                 let k = 2 + (hash01(i * 0x3F1 + 7) * (track.len() - 5) as f32) as usize;
                 let ((a, half), (b, _)) = (track[k], track[k + 1]);
@@ -695,6 +697,16 @@ impl Scene {
                 let at = a.lerp(b, hash01(i * 0x51D + 3)) + side * half * (hash01(i * 0x2A7 + 5) * 1.6 - 0.8);
                 let (u, v) = (Vec2::from_angle(hash01(i * 0x13 + 1) * 6.3) * 0.4, Vec2::from_angle(hash01(i * 0x13 + 1) * 6.3).perp() * 0.25);
                 face([at - u, at + v, at + u, at - v].map(|q| grounded(map, q, 0.15)), Color::from_rgba(232, 138, 52, 255));
+            }
+            // Flecks of bare dirt scattered round the track's frayed front end, so it feathers
+            // into the grass.
+            for i in 0..26u32 {
+                let k = (hash01(i * 0x2B9 + 11) * 9.0) as usize;
+                let ((a, half), (b, _)) = (track[k], track[k + 1]);
+                let side = (b - a).normalize_or_zero().perp();
+                let at = a.lerp(b, hash01(i * 0x1C3 + 2)) + side * (half + 1.2) * (hash01(i * 0x4E1 + 9) * 2.4 - 1.2);
+                let color = if i % 3 == 0 { Color::from_rgba(164, 136, 92, 255) } else { Color::from_rgba(140, 132, 74, 255) };
+                patch(map, at, 0.35 + 0.55 * hash01(i * 0x67 + 4), 0.1, color);
             }
         }
     }
