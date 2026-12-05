@@ -2436,7 +2436,7 @@ fn ring_tuck(g: &mut Geo, rng: &mut Rng, at: Vec3, size: f32) {
 fn ring_lawn(g: &mut Geo) {
     let start = g.vertices.len();
     let grass = Mat::RingMeadow.rgb();
-    yard(g, Mat::RingMeadow, Vec2::ZERO, &[(Vec2::ZERO, 44.3)], 0.08, 2.0, (grass, [159, 159, 78]));
+    yard(g, Mat::RingMeadow, Vec2::ZERO, &[(Vec2::ZERO, 44.3)], 0.08, 3.0, (grass, [148, 156, 72]));
     let front = vec2(1.0, 1.0).normalize();
     for v in &mut g.vertices[start..] {
         let p = v.position.truncate();
@@ -2446,13 +2446,30 @@ fn ring_lawn(g: &mut Geo) {
         let scallop = 0.72 * (a * 31.0 + 1.3).sin() + 0.57 * (a * 19.0 - 0.5).sin();
         let facing = outward.dot(front).max(0.0);
         let advance = outward * ((scallop + 5.2 * facing) * rim) + front * (6.6 * rim * facing * facing);
+        // Its rim runs out and down at a slant, so where the field falls away behind the ring
+        // the lawn sinks into it along an uneven line rather than ending in a step.
         let skirt = ((0.08 - v.position.z) / DROP).clamp(0.0, 1.0);
-        v.position += advance.extend(-1.28 * skirt);
+        v.position += (advance + outward * 3.5 * skirt).extend(-2.0 * skirt);
         let across = front.perp();
         let lateral = v.position.truncate().dot(across);
         let beyond = (lateral.abs() - 37.5).max(0.0);
         v.position -= (across * lateral.signum() * (beyond - 8.0 * (1.0 - (-beyond / 8.0).exp()))).extend(0.0);
         v.uv = v.position.truncate();
+    }
+    // A few tufts along its back edge.
+    let mut rng = Rng::new(0x5_7018);
+    for k in 0..14 {
+        let a = (front.to_angle() + PI) + (k as f32 / 13.0 - 0.5) * 3.4 + rng.range(-0.08, 0.08);
+        let at = Vec2::from_angle(a) * (44.3 + rng.range(-1.6, 0.6));
+        let from = g.vertices.len();
+        let size = rng.range(0.8, 1.5);
+        tuft(g, &mut rng, at.extend(0.0), size);
+        for v in &mut g.vertices[from..] {
+            let tip = (v.position.z / size).clamp(0.0, 1.0);
+            let leaf = vec3(134., 141., 57.).lerp(vec3(199., 184., 83.), tip);
+            v.color[..3].copy_from_slice(&leaf.to_array().map(|c| c as u8));
+            v.normal.w = super::Grain::GrassBlade as u8 as f32;
+        }
     }
 }
 
