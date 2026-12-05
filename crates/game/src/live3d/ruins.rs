@@ -3528,11 +3528,11 @@ fn shrine() -> RuinModel {
     let lie = |p: Vec2, z: f32| p.extend(z.max(shrine_rock(p) + 0.3));
     for (foot, fan, reach) in [(vine[0] + Vec3::Z * 0.9, &[72.0_f32, 100.0, 40.0, 130.0][..], (4.2, 5.6)), (tree_foot, &[100.0, 70.0, 140.0, 40.0, 165.0][..], (6.4, 8.0))] {
         for (k, deg) in fan.iter().copied().enumerate() {
-            let dir = Vec2::from_angle((deg as f32).to_radians());
+            let dir = Vec2::from_angle(deg.to_radians());
             let side = dir.perp();
             let len = root_rng.range(reach.0, reach.1);
             let bend = root_rng.range(-0.7, 0.7);
-            let main = k < 3 || k > 3;
+            let main = k != 3;
             let from = if main {
                 let b = lie(foot.truncate() + dir * 1.2, 0.4);
                 tube(&mut g, root.0, root.1, &[foot + Vec3::Z * 1.4, foot + Vec3::Z * 0.6 + (dir * 0.6).extend(0.0), b], (0.85, 0.95), 0.8, 7);
