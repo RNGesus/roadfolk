@@ -675,23 +675,21 @@ fn menhir(g: &mut Geo, rng: &mut Rng, mat: Mat, shade: f32, (half, top): (Vec2, 
         let (a, b) = (v.dot(chip), v.dot(back));
         let k = (limit / a.max(limit)).min(back_limit / b.max(back_limit)).min(0.93);
         let q = lean + v * k;
-        // A fallen slab's end is snapped rough: its cap stands out and falls back unevenly.
+        // A fallen slab's end is one solid snapped face, stepped back across part of it and
+        // a little uneven, inside a blunt bevel.
         let i = cap.len() as u32;
-        let jag = if fallen { 2.0 * (hash01(i * 71 + 3) - 0.45) } else { 0.0 };
+        let jag = if fallen { -0.9 * (v.dot(vec2(0.55, 0.84)) > 0.1 * hy) as u32 as f32 + 0.35 * (hash01(i * 71 + 3) - 0.5) } else { 0.0 };
         cap.push(q.extend(plane(q) + jag));
-        let depth = if fallen { 0.39 + 0.9 * hash01(i * 37 + 11) } else { 0.58 } + (a - limit).max(0.0) * 2.75 + (b - back_limit).max(0.0) * 2.25;
+        let depth = if fallen { 0.8 + 0.35 * hash01(i * 37 + 11) } else { 0.58 } + (a - limit).max(0.0) * 2.75 + (b - back_limit).max(0.0) * 2.25;
         shoulder.push(p.truncate().extend(plane(p.truncate()) - depth));
-        if fallen {
-            let at = lean + (q.lerp(p.truncate(), 0.35 + 0.35 * hash01(i * 53 + 7)) - lean) * (1.0 - 0.2 * hash01(i * 19 + 2));
-            lip.push(at.extend(plane(at) + jag * 0.3 - depth * (0.2 + 0.6 * hash01(i * 29 + 1))));
-        } else {
+        if !fallen {
             let at = q.lerp(p.truncate(), 0.29);
             lip.push(at.extend(plane(at) - depth * 0.14));
         }
     }
     let low = shoulder.iter().map(|p| p.z).fold(height, f32::min);
     rings.push(cap);
-    rings.push(lip);
+    if !fallen { rings.push(lip); }
     rings.push(shoulder);
     // An upright's shaft has more bands, so its broad planes can break at different heights.
     let bands: &[f32] = if carve.is_some() { &[0.8, 0.58, 0.37, 0.17, 0.0] } else { &[0.67, 0.33, 0.0] };
