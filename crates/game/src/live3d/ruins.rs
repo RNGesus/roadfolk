@@ -2496,14 +2496,13 @@ fn stone_ring() -> RuinModel {
     let across = vec2(-1.0, 1.0).normalize();
     let toward = vec2(1.0, 1.0).normalize();
     let plinth_at = vec2(-2.9, -2.6);
-    // A chipped chamfer round the flat dais, with grass growing in clumps above it.
-    // Bedded in the clearing: its edge stands proud along some stretches and sinks to the
-    // grass along others.
+    // One low, irregular slab bedded in the clearing: a narrow chipped chamfer over a short
+    // front face that stands a little higher along some stretches than others, all round.
     let plinth: Vec<Vec3> = [(14.0, 0.5, 1.2), (9.7, -5.5, 0.3), (3.0, -6.6, 1.0), (-5.4, -5.0, -0.3), (-8.4, -5.6, 0.9), (-13.5, -1.2, 0.2), (-11.0, 3.1, -0.5), (-6.0, 6.8, 1.5), (-0.1, 5.4, 0.8), (3.4, 6.5, 0.0), (9.5, 5.4, 1.2)]
         .iter()
-        .map(|&(a, d, z)| (plinth_at + across * a + toward * d).extend(0.85 + z + a * 0.026))
+        .map(|&(a, d, z)| (plinth_at + across * a + toward * d).extend(1.3 + 0.45 * z + a * 0.01 + 0.012 * d))
         .collect();
-    let rim: Vec<_> = plinth.iter().map(|p| (plinth_at + (p.truncate() - plinth_at) * 1.065).extend(p.z - 0.90)).collect();
+    let rim: Vec<_> = plinth.iter().map(|p| (plinth_at + (p.truncate() - plinth_at) * 1.04).extend(p.z - 0.42)).collect();
     let foot: Vec<_> = plinth.iter().map(|p| (plinth_at + (p.truncate() - plinth_at) * 1.02).extend(-1.0)).collect();
     let start = g.vertices.len();
     layered_lump(&mut g, stone, 1.0, &[&plinth, &rim, &foot], &[(plinth_at - across * 2.0).extend(2.3), (plinth_at + across * 4.0).extend(2.38)], &[plinth_at.extend(-1.0)], |band, _| (stone, if band == 0 { 0.97 } else { 0.86 }));
@@ -2526,14 +2525,14 @@ fn stone_ring() -> RuinModel {
             }
         }
     }
-    // A mat of turf grown over most of the dais: one ragged piece, reaching nearly to the edge
-    // along some stretches and drawn well back along others, where the stone shows.
+    // A mat of turf grown over the dais: one ragged piece, spilling over the edge along a few
+    // stretches and drawn well back along the others, where the slab's top shows.
     let ridge = 2.35;
     let edge: Vec<Vec3> = (0..plinth.len() * 3).map(|i| plinth[i / 3].lerp(plinth[(i / 3 + 1) % plinth.len()], (i % 3) as f32 / 3.0)).collect();
     let count = edge.len() as f32;
     let mat: Vec<Vec3> = edge.iter().enumerate().map(|(i, p)| {
         let a = i as f32 / count * TAU;
-        let reach = 0.86 + 0.11 * (a * 3.0 + 0.4).sin() + 0.05 * (a * 7.0 + 2.4).sin() + if i % 2 == 0 { 0.03 } else { -0.03 };
+        let reach = 0.72 + 0.17 * (a + 2.0).sin() + 0.13 * (a * 3.0 + 0.4).sin() + 0.05 * (a * 7.0 + 2.4).sin() + if i % 2 == 0 { 0.03 } else { -0.03 };
         let k = (reach + rng.range(-0.02, 0.02)).min(1.03);
         (plinth_at + (p.truncate() - plinth_at) * k).extend(p.z * k.min(1.0) + ridge * (1.0 - k.min(1.0)) + 0.32)
     }).collect();
