@@ -2402,7 +2402,8 @@ fn matte(g: &mut Geo, from: usize) {
 /// of small low clusters tucked in at its foot.
 fn ring_mound(g: &mut Geo, rng: &mut Rng, at: Vec3, size: f32, tall: f32) {
     let from = g.vertices.len();
-    clump_bush(g, rng, at - Vec3::Z * 0.9, size * 0.74, tall * 1.45, MEADOW, 1.14);
+    let cube = rng.range(0.92, 1.3);
+    clump_bush(g, rng, at - Vec3::Z * 0.9, size * 0.74, tall * 1.45, MEADOW, cube);
     let turn = rng.range(0.0, TAU);
     for k in 0..3 {
         let d = Vec2::from_angle(turn + k as f32 * TAU / 3.0 + rng.range(-0.5, 0.5));
@@ -2571,9 +2572,21 @@ fn stone_ring() -> RuinModel {
     // Tall domes stand in the shelter of the rear stones. Their lower neighbours
     // sit alternately in front and behind, with openings onto the stone at its foot.
     let mut bush_rng = Rng::new(0x5_7014);
-    for (angle, r, size, tall) in [(115.0, 39.3, 5.1, 0.64), (146.0, 40.4, 6.05, 0.62), (179.0, 39.4, 5.8, 0.66),
-        (219.0, 40.8, 5.55, 0.61), (257.0, 41.0, 6.05, 0.68), (299.0, 39.4, 5.85, 0.62), (331.0, 40.1, 5.35, 0.65)] {
+    let back = [(115.0, 39.3, 4.5, 0.56), (146.0, 40.4, 6.6, 0.76), (179.0, 39.4, 5.0, 0.55),
+        (219.0, 40.8, 6.0, 0.72), (257.0, 41.0, 4.7, 0.6), (299.0, 39.4, 6.8, 0.72), (331.0, 40.1, 5.0, 0.63)];
+    for (angle, r, size, tall) in back {
         ring_mound(&mut g, &mut bush_rng, ring_spot(angle, r).extend(-0.85), size, tall);
+    }
+    // Smaller offshoots run out into the gaps between them.
+    let mut shoot_rng = Rng::new(0x5_7017);
+    for pair in back.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        for t in [0.38, 0.62] {
+            let angle = a.0 + (b.0 - a.0) * (t + shoot_rng.range(-0.06, 0.06));
+            let r = a.1 + (b.1 - a.1) * t + shoot_rng.range(-1.5, 2.0);
+            let size = shoot_rng.range(1.5, 2.7);
+            ring_tuck(&mut g, &mut shoot_rng, ring_spot(angle, r).extend(-0.2), size);
+        }
     }
     for (angle, r, size, tall) in [(3.5, 43.1, 2.5, 0.55), (11.0, 42.0, 3.2, 0.52), (72.0, 41.0, 2.6, 0.56),
         (78.0, 43.0, 2.9, 0.58), (105.0, 43.5, 4.3, 0.73), (132.0, 38.3, 4.7, 0.67),
