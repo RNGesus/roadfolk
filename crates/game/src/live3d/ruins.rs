@@ -2787,6 +2787,26 @@ fn harbour_wear(g: &mut Geo, from: usize) {
     }
 }
 
+/// The harbour light's stone from `from` on, lit as it stands: the bevels and edges
+/// turned square to the sun lowered a little, each stone by its own amount, so no near-white
+/// band runs round them; and the faces turned from it given each stone's own warm sandstone,
+/// from a deeper orange to a paler cream, so its shaded side never goes one flat brown.
+fn harbour_finish(g: &mut Geo, from: usize) {
+    let sun = super::SUN.normalize();
+    for v in g.vertices[from..].iter_mut().filter(|v| v.normal.w as i32 == super::Grain::Stone as i32) {
+        let lit = v.normal.truncate().normalize_or_zero().dot(sun);
+        let part = v.color[3] as u32;
+        let (h, h2) = (hash01(part.wrapping_mul(0x9E37) + 11), hash01(part.wrapping_mul(0x85EB) + 3));
+        let glare = ((lit - 0.84) / 0.1).clamp(0.0, 1.0) * (0.08 + 0.08 * h);
+        let away = ((0.2 - lit) / 0.5).clamp(0.0, 1.0);
+        let warm = vec3(1.1, 1.02, 0.89).lerp(vec3(1.05, 1.04, 1.0), h2) * (0.98 + 0.09 * h);
+        let k = Vec3::splat(1.0 - glare) * Vec3::ONE.lerp(warm, away);
+        for c in 0..3 {
+            v.color[c] = (v.color[c] as f32 * k[c]).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+}
+
 /// Every corner from `from` on, its colour multiplied channel by channel by `k`.
 fn harbour_tint(g: &mut Geo, from: usize, k: Vec3) {
     for v in &mut g.vertices[from..] {
@@ -2826,7 +2846,12 @@ fn harbour_moss_to(g: &mut Geo, from: usize, base: Vec3, (z0, z1): (f32, f32), m
 /// no two stones are cut alike. One part.
 fn harbour_block(g: &mut Geo, mat: Mat, shade: f32, rings: &[(Vec2, Vec2, f32, Vec2, f32)], cell: f32) {
     let (c0, _, z0, _, _) = rings[0];
-    let seed = ((c0.x * 7.3 + c0.y * 13.1 + z0 * 3.7) * 100.0) as i32 as u32;
+    harbour_block_cut(g, mat, shade, rings, cell, ((c0.x * 7.3 + c0.y * 13.1 + z0 * 3.7) * 100.0) as i32 as u32);
+}
+
+/// [`harbour_block`], its corners chipped as `seed` says, so stones laid one on another can
+/// share their corners' cuts and stand in line across the joint.
+fn harbour_block_cut(g: &mut Geo, mat: Mat, shade: f32, rings: &[(Vec2, Vec2, f32, Vec2, f32)], cell: f32, seed: u32) {
     let chip: [f32; 4] = std::array::from_fn(|i| 0.55 + hash01(seed.wrapping_add(i as u32 * 7919)));
     let outline = |c: Vec2, half: Vec2, ch: f32| -> [Vec2; 8] {
         let k = |i: usize| half.min_element() * ch * chip[i];
@@ -3175,15 +3200,17 @@ fn harbour_light(painted: bool) -> RuinModel {
             let ch = [0.24, 0.28][k];
             let b = 0.25;
             // Its foot sunk a little into the bevel of the block under it, so no sliver opens
-            // (nor ink shows) along the joint.
-            let foot = if k == 0 { ring(z0, 0.18, t0, ch) } else { ring(z0 - 0.1, 0.15, t0, ch) };
+            // (nor ink shows) along the joint; the upper block's corners cut there as the lower
+            // one's top, and its foot drawn in only a little, so nothing overhangs the joint.
+            let foot = if k == 0 { ring(z0, 0.18, t0, ch) } else { ring(z0 - 0.1, 0.1, t0, 0.42) };
             let ridge = z0 + (z1 - z0) * [0.42, 0.56][k];
             // The faces in line from block to block, the ridge only a little proud, and both
             // edges of the joint bevelled alike, so it reads as one even seam with no lip over it;
             // the lower block's top corners only a little chipped.
             let chip = if k == 0 { 0.18 } else { 0.0 };
-            let rings = [foot, ring(z0 + b, 0.0, t0, ch), ring(ridge, -0.08, t0.lerp(t1, 0.5) + vec2(-0.03, 0.02) * side, ch + 0.1), ring(z1 - b, 0.0, t1, ch + chip), ring(z1, 0.15, t1, ch + chip)];
-            harbour_block(&mut g, stone, tone * [1.0, 1.02][k], &rings, 1.6);
+            let rings = [foot, ring(z0 + [b, 0.16][k], 0.0, t0, [ch, 0.36][k]), ring(ridge, -0.08, t0.lerp(t1, 0.5) + vec2(-0.03, 0.02) * side, ch + 0.1), ring(z1 - b, 0.0, t1, ch + chip), ring(z1, 0.15, t1, ch + chip)];
+            // Both blocks of a pillar chipped alike at their corners, so they stand in line.
+            harbour_block_cut(&mut g, stone, tone * [1.0, 1.02][k], &rings, 1.6, if side > 0.0 { 0x51a7 } else { 0x1d3b });
         }
         harbour_tint(&mut g, from, HARBOUR_WARM);
         // Damp staining carried a good way up the shafts' feet, streaked, fading as it climbs.
@@ -3205,10 +3232,9 @@ fn harbour_light(painted: bool) -> RuinModel {
                 *c = (*c as f32 * (1.0 + (k - 1.0) * catch)).round().min(255.0) as u8;
             }
         }
-        // Two bevelled caps over it, each its own stone, laid nearly flush as one capital in two
-        // courses: the lower broad over the band, the upper a little in from it. Both stop short
-        // of the cleft, so each pillar has its own capital with the keystone between them, and
-        // tip up a little at their outer edges as the band does.
+        // A bevelled cap over it, broad over the band, stopping short of the cleft, so each
+        // pillar has its own capital with the keystone between them, and tipped up a little at
+        // its outer edge as the band does.
         let from = g.vertices.len();
         let cap = |outer: f32, cy: f32, hy: f32, (z0, z1): (f32, f32), ch: f32| {
             let (cx, hx) = ((outer + 1.45) * 0.5, (outer - 1.45) * 0.5);
@@ -3217,7 +3243,6 @@ fn harbour_light(painted: bool) -> RuinModel {
         };
         let z = HARBOUR_BAND + 2.6;
         harbour_block(&mut g, stone, tone * 0.97, &cap(c + hx + 0.85, 0.0, hy + 0.75, (z - 0.3, z + 1.9), 0.18), 1.6);
-        harbour_block(&mut g, stone, tone * 1.03, &cap(c + hx + 0.72, -0.05, hy + 0.55, (z + 1.9, z + 3.9), 0.24), 1.6);
         harbour_tint(&mut g, from, HARBOUR_WARM);
     }
     // The cleft between them in warm shadow: a stone wall down its middle front and back,
@@ -3260,36 +3285,44 @@ fn harbour_light(painted: bool) -> RuinModel {
         v.color[..3].copy_from_slice(&[128, 222, 228]);
     }
     let from = g.vertices.len();
-    // Over the upper caps, three stones side by side, each its own: the ring's two feet, square
-    // blocks its arms come down into, and between them the lintel, wide and flat-topped, its
-    // faces flush with theirs and lit, the floor of the ring's hole. Under the lintel on the
-    // front and the back a chunky keystone tapers down between the lower caps, standing out
-    // from them, with a full pendant stone hanging from its foot below the bands into the cleft.
+    // Over the caps, three stones side by side, each its own, their faces flush front and back:
+    // the ring's two shoulders, tall blocks its arms come down onto, and between them one broad
+    // bridge stone, flat-topped, the floor of the ring's hole, each meeting the next in one
+    // clean upright seam. Under the bridge on the front and the back a chunky keystone tapers
+    // down between the caps, standing out from them, with a full pendant stone hanging from its
+    // foot below the bands into the cleft.
     let (_, _, hy) = shaft(HARBOUR_BAND);
-    let (l0, cap_top) = (HARBOUR_BAND + 4.4, HARBOUR_BAND + 6.5);
-    // The lintel spanning flush between the feet, the ring's inner circle resting on it.
-    let lintel = |hx: f32, hy: f32, z: f32| (vec2(0.0, back), vec2(hx, hy), z, Vec2::ZERO, 0.2);
-    let lid = HARBOUR_BAND + 7.45;
+    let l0 = HARBOUR_BAND + 4.4;
+    // The bridge centred under the ring, as wide as the ring's hole where its inner arc comes
+    // down to the bridge's top: the arms come down past its ends into the shoulders, so the
+    // arc meets its top only at the seams.
+    let seat = -0.4;
+    let lintel = |hx: f32, hy: f32, z: f32| (vec2(seat, back), vec2(hx, hy), z, Vec2::ZERO, 0.2);
+    let lid = HARBOUR_BAND + 7.75;
     let block = g.vertices.len();
-    harbour_block(&mut g, stone, 1.04, &[lintel(2.6, 3.55, l0), lintel(2.75, 3.8, l0 + 0.3), lintel(2.75, 3.8, lid - 0.55), lintel(2.25, 3.35, lid)], 1.6);
+    harbour_block(&mut g, stone, 1.04, &[lintel(2.6, 3.7, l0), lintel(2.75, 3.85, l0 + 0.25), lintel(2.75, 3.85, lid - 0.3), lintel(2.45, 3.55, lid)], 1.6);
     // Its top laid again over the fanned cap in a fine grid, so the shade the feet and the
     // ring's arms cast on it fades evenly in from its ends instead of crossing it in an X: of
     // the same part, so no ink runs round it.
     let top = g.vertices.len();
-    let (ex, ey, z) = (1.55, 2.95, lid + 0.02);
-    let q = [vec3(-ex, back - ey, z), vec3(ex, back - ey, z), vec3(ex, back + ey, z), vec3(-ex, back + ey, z)];
+    let (ex, ey, z) = (1.55, 3.2, lid + 0.02);
+    let q = [vec3(seat - ex, back - ey, z), vec3(seat + ex, back - ey, z), vec3(seat + ex, back + ey, z), vec3(seat - ex, back + ey, z)];
     fine_quad(&mut g, stone, 1.04, Vec3::Z, q, |p| p.truncate(), 0.7);
     let part = g.vertices[block].color[3];
     for v in &mut g.vertices[top..] {
         v.color[3] = part;
     }
-    // The feet under the arms' ends: broad bearing stones either side of the low lintel,
-    // their inner faces upright against it, their tops nearly level, a little over the
-    // lintel's and rising only gently outwards under the ring's inner arc; no deeper than the
-    // arms, so the arms' ends read as seated straight on the capital, fitted round the lintel.
-    for (side, top, shade) in [(1.0, l0 + 3.75, 1.03), (-1.0, l0 + 3.6, 0.97)] {
-        let foot = |k: f32, out: f32, z: f32, rise: f32| (vec2(side * (4.5 + out * 0.5), back), vec2(1.8 + out * 0.5, 3.0) - Vec2::splat(k), z, vec2(rise * side, 0.0), 0.2);
-        harbour_block(&mut g, stone, shade, &[foot(0.12, 1.0, cap_top - 0.2, 0.0), foot(0.0, 1.0, cap_top + 0.15, 0.0), foot(0.0, 0.6, top - 0.4, 0.3), foot(0.35, 0.3, top, 0.35)], 1.6);
+    // The shoulders under the arms: tall bearing stones either side of the bridge, from the cap
+    // up, their inner faces upright against it with one seam between, as deep as it, so they
+    // stand proud of the arms; their tops level with the bridge's at the seam and rising
+    // outwards a little less steeply than the arc, so each arm comes down onto its shoulder's
+    // top all along and never stands clear of it.
+    for (side, inner, rise, shade) in [(1.0, lid + 0.05, 0.2, 1.03), (-1.0, lid, 0.18, 0.97)] {
+        let (x0, x1) = (2.82 + seat * side, 7.0);
+        let half_x = (x1 - x0) * 0.5;
+        let mid = inner + rise * half_x;
+        let shoulder = |k: f32, d: f32, z: f32, rise: f32| (vec2(side * (x0 + x1) * 0.5, back), vec2(half_x, d) - Vec2::splat(k), z, vec2(rise * side, 0.0), 0.2);
+        harbour_block(&mut g, stone, shade, &[shoulder(0.1, 3.85, l0 - 0.05, 0.0), shoulder(0.0, 3.85, l0 + 0.25, 0.0), shoulder(0.0, 3.85, mid - 0.3, rise), shoulder(0.3, 3.85, mid, rise)], 1.6);
     }
     for (face, shade) in [(1.0, 1.06), (-1.0, 0.98)] {
         // A deep block wedged in the cleft between the capitals, its broad trapezoid face well
@@ -3387,6 +3420,7 @@ fn harbour_light(painted: bool) -> RuinModel {
     harbour_tint(&mut g, from, HARBOUR_WARM);
     let turn = Quat::from_rotation_z(HARBOUR_TURN);
     pose(&mut g, start, turn, turn * Vec3::X * HARBOUR_LEFT);
+    harbour_finish(&mut g, start);
 
     // The quay: one wall in an L, its long arm along the water at the front left (x = QUAY_X)
     // and its short arm back along the water at the left (y = QUAY_Y), wrapping the left
@@ -3485,6 +3519,21 @@ fn harbour_light(painted: bool) -> RuinModel {
         }
     }
     harbour_wear(&mut g, quay_from);
+    // Above the moss, broken patches of green weathering on the faces to the water, carried a
+    // little higher than the rest, in blotches with clean stone between them.
+    let wet = |n: Vec3| (n.x.max(-n.y) * 1.6).clamp(0.0, 1.0);
+    for v in g.vertices[quay_from..].iter_mut().filter(|v| v.normal.w as i32 == super::Grain::Stone as i32) {
+        let p = v.position;
+        let blot = (p.x * 0.55 + p.y * 0.71 + 1.3).sin() * (p.x * 0.37 - p.y * 0.52 + 0.4).sin() + 0.5 * (p.x * 1.3 - p.y * 1.1).sin();
+        let patch = ((blot - 0.1) / 0.3).clamp(0.0, 1.0);
+        let band = ((QUAY_HIGH * 0.75 - p.z) / (QUAY_HIGH * 0.75 - QUAY_HIGH * 0.4)).clamp(0.0, 1.0) * (p.z > QUAY_WET) as u8 as f32;
+        let f = 0.65 * patch * band * wet(v.normal.truncate());
+        let to = HARBOUR_MOSS / HARBOUR_WARM_RGB;
+        for c in 0..3 {
+            v.color[c] = (v.color[c] as f32 * (1.0 + (to[c] - 1.0) * f)).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+    harbour_finish(&mut g, quay_from);
     // Thin pale foam lapping along the quay's water face a little out from it (any nearer,
     // the bake darkens it): short tapered dashes with gaps between, wavering, following each
     // lower block's face, now and then a second fainter one further out.
@@ -3628,7 +3677,7 @@ fn harbour_light(painted: bool) -> RuinModel {
     for (x, y, r, tall) in [(-20.0, -1.0, 5.6, 0.95), (-4.0, -19.5, 5.0, 0.92)] {
         let spin = heap.range(0.0, TAU);
         for (k, (off, size, s, high)) in [(0.0, 0.74, 1.1, 1.08), (0.4, 0.62, 1.25, 0.9), (0.42, 0.58, 0.95, 0.85), (0.5, 0.46, 0.85, 0.78)].into_iter().enumerate() {
-            let free = if k == 0 { 0.5 } else { 0.8 };
+            let free = if k == 0 { 0.6 } else { 1.0 };
             let along = Vec2::from_angle(spin + k as f32 * 1.75 + heap.range(-0.3, 0.3)) * r * off;
             let (rx, rz) = (r * size, r * size * tall * high);
             let from = g.vertices.len();
@@ -3641,8 +3690,8 @@ fn harbour_light(painted: bool) -> RuinModel {
                 let end = (at..g.vertices.len()).find(|&i| g.vertices[i].color[3] != part).unwrap_or(g.vertices.len());
                 if at > from {
                     let mid = g.vertices[at..end].iter().map(|v| v.position).sum::<Vec3>() / (end - at) as f32;
-                    let q = Quat::from_rotation_z(heap.range(-0.35, 0.35) * free) * Quat::from_rotation_x(heap.range(-0.18, 0.18) * free) * Quat::from_rotation_y(heap.range(-0.18, 0.18) * free);
-                    let k = 1.0 + heap.range(-0.14, 0.14) * free;
+                    let q = Quat::from_rotation_z(heap.range(-0.45, 0.45) * free) * Quat::from_rotation_x(heap.range(-0.24, 0.24) * free) * Quat::from_rotation_y(heap.range(-0.24, 0.24) * free);
+                    let k = 1.0 + heap.range(-0.2, 0.2) * free;
                     for v in &mut g.vertices[at..end] {
                         v.position = mid + q * (v.position - mid) * k;
                         v.normal = (q * v.normal.truncate()).extend(v.normal.w);
@@ -3662,12 +3711,13 @@ fn harbour_light(painted: bool) -> RuinModel {
             pose(&mut g, from, lean, vec3(x + along.x, y + along.y, 0.0));
         }
     }
-    // Ferns on the sand, thickest against the boulders and the pillars' feet.
-    for (x, y) in [(-4.0, 3.5), (-9.0, 11.0), (-1.0, 12.5), (-12.5, 14.0), (4.5, 9.0), (-18.0, 10.0), (-10.0, 1.0), (-6.5, 9.0), (2.0, 5.5), (-15.5, 15.0), (-3.0, 18.5), (-17.0, 4.0), (-14.0, -12.0), (-10.0, -16.5), (-20.0, -5.0), (-4.0, -17.5)] {
+    // Ferns on the sand, thickest against the boulders and the pillars' feet; behind, tucked in
+    // among the half-buried rocks at the bushes' feet rather than poking out of the bushes.
+    for (x, y) in [(-4.0, 3.5), (-9.0, 11.0), (-1.0, 12.5), (-12.5, 14.0), (4.5, 9.0), (-18.0, 10.0), (-10.0, 1.0), (-6.5, 9.0), (2.0, 5.5), (-15.5, 15.0), (-3.0, 18.5), (-17.0, 4.0), (-16.7, -10.1), (-9.9, -17.6), (-14.9, -4.1), (-3.5, -14.0)] {
         harbour_fern(&mut g, &mut bush_rng, vec3(x, y, 0.1), 1.7);
     }
     // Chunkier tufts along the foot of the quay's inner wall and against the boulders.
-    for (x, y) in [(5.4, -6.0), (5.2, 1.5), (5.0, 8.0), (5.2, 12.0), (-13.5, 7.0), (-18.0, -3.0), (-9.0, -16.0), (-0.5, -20.5), (-11.0, 3.0)] {
+    for (x, y) in [(5.4, -6.0), (5.2, 1.5), (5.0, 8.0), (5.2, 12.0), (-13.5, 7.0), (-15.2, -1.2), (-11.4, -15.6), (-0.5, -20.5), (-11.0, 3.0)] {
         harbour_fern(&mut g, &mut bush_rng, vec3(x, y, 0.1), 2.5);
     }
     // Fuller tufts round the pillars' plinths, where they stand on sand, and at the quay's ends.
