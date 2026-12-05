@@ -973,7 +973,7 @@ fn clump_bush(g: &mut Geo, rng: &mut Rng, at: Vec3, r: f32, tall: f32, leaf: (Ve
 /// The highland bushes' leaves, dark to light: olive.
 const OLIVE: (Vec3, Vec3) = (vec3(96.0, 100.0, 32.0), vec3(186.0, 168.0, 52.0));
 /// The meadow's: yellow-olive.
-const MEADOW: (Vec3, Vec3) = (vec3(114.0, 119.0, 44.0), vec3(178.0, 174.0, 69.0));
+const MEADOW: (Vec3, Vec3) = (vec3(112.0, 116.0, 36.0), vec3(214.0, 196.0, 62.0));
 
 /// A tuft of grass blades on a ledge.
 fn tuft(g: &mut Geo, rng: &mut Rng, at: Vec3, r: f32) {
@@ -2335,6 +2335,31 @@ fn ring_stump(g: &mut Geo, size: Vec3) {
     });
 }
 
+/// The meadow's leaves from `from` on take the light softly, with no glossy highlight.
+fn matte(g: &mut Geo, from: usize) {
+    for v in &mut g.vertices[from..] {
+        if v.normal.w == nature::WALK_LEAF { v.normal.w = super::Grain::MatteLeaf as u8 as f32; }
+    }
+}
+
+/// A heaped mound of the meadow's leaf cubes behind the ring: a high middle clump and a few
+/// lower ones round it, each its own size, height and cube, the lowest sunk into the ground.
+fn ring_mound(g: &mut Geo, rng: &mut Rng, at: Vec3, size: f32, tall: f32) {
+    let from = g.vertices.len();
+    clump_bush(g, rng, at - Vec3::Z * 0.3, size * 0.74, tall * 1.25, MEADOW, 1.08);
+    let turn = rng.range(0.0, TAU);
+    for k in 0..3 {
+        let d = Vec2::from_angle(turn + k as f32 * TAU / 3.0 + rng.range(-0.5, 0.5));
+        let r = size * rng.range(0.36, 0.54);
+        let c = at.truncate() + d * size * rng.range(0.52, 0.66);
+        let high = tall * rng.range(0.8, 1.2);
+        let cube = rng.range(0.78, 1.02);
+        let sunk = at.z - rng.range(1.0, 1.9);
+        clump_bush(g, rng, c.extend(sunk), r, high, MEADOW, cube);
+    }
+    matte(g, from);
+}
+
 /// Tussocks scallop the edge of the lawn. A longer apron of turf at the gate
 /// takes the path past both fallen stones before it runs into the surrounding meadow.
 fn ring_lawn(g: &mut Geo) {
@@ -2473,23 +2498,15 @@ fn stone_ring() -> RuinModel {
     let mut bush_rng = Rng::new(0x5_7014);
     for (angle, r, size, tall) in [(115.0, 39.3, 5.1, 0.64), (146.0, 40.4, 6.05, 0.62), (179.0, 39.4, 5.8, 0.66),
         (219.0, 40.8, 5.55, 0.61), (257.0, 41.0, 6.05, 0.68), (299.0, 39.4, 5.85, 0.62), (331.0, 40.1, 5.35, 0.65)] {
-        let at = ring_spot(angle, r);
-        clump_bush(&mut g, &mut bush_rng, at.extend(-0.85), size, tall, MEADOW, 1.13);
-        // Low runners root the hedge where the real ground falls away behind the ring.
-        g.one_part(|g| {
-            for j in 0..7 {
-                let d = Vec2::from_angle(TAU * j as f32 / 7.0 + angle.to_radians());
-                let c = (at + d * size * 0.56).extend(-1.09);
-                let half = vec3(1.38, 1.38, 1.48) * (size / 5.4);
-                nature::leaf_cube(g, c - half, c + half, MEADOW.0 * 0.85, MEADOW.0 * 0.75);
-            }
-        });
+        ring_mound(&mut g, &mut bush_rng, ring_spot(angle, r).extend(-0.85), size, tall);
     }
     for (angle, r, size, tall) in [(3.5, 43.1, 2.5, 0.55), (11.0, 42.0, 3.2, 0.52), (72.0, 41.0, 2.6, 0.56),
         (78.0, 43.0, 2.9, 0.58), (105.0, 43.5, 4.3, 0.73), (132.0, 38.3, 4.7, 0.67),
         (218.5, 31.7, 3.85, 0.64), (193.0, 36.3, 5.2, 0.80), (244.0, 37.2, 5.15, 0.74),
         (271.0, 40.6, 5.25, 0.78), (314.0, 37.7, 4.8, 0.72), (340.0, 42.5, 3.55, 0.65)] {
+        let from = g.vertices.len();
         clump_bush(&mut g, &mut bush_rng, ring_spot(angle, r).extend(-0.42), size, tall, MEADOW, 1.09);
+        matte(&mut g, from);
     }
     for u in &RING {
         let turn = Vec2::from_angle(u.face.to_radians());
