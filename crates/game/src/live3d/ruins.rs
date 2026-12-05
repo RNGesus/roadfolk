@@ -935,24 +935,21 @@ const SEAM_IN: f32 = 4.2;
 /// Whether a faint glow (halos) spills round the seams onto the stone, as painted.
 const SEAM_GLOW: bool = true;
 
-/// Where the stone beside the mineral meets the air. Above the middle of the shaft
-/// the banks lean out to meet the projecting lookout.
+/// The two lips follow one shallow rake from the shaft up to the lookout.
 fn vein_face(z: f32) -> f32 {
-    let half = |(a, b, lo, hi): (f32, f32, f32, f32), z: f32| a + (b - a) * (z - lo) / (hi - lo);
-    if z <= 46.5 { return half(TOWER_SHAFT, z); }
-    if z >= TOWER_BAND.2 { return half(TOWER_BAND, z.min(TOWER_BAND.3)); }
-    let at = half(TOWER_SHAFT, 46.5);
-    at + (TOWER_BAND.0 - at) * (z - 46.5) / (TOWER_BAND.2 - 46.5)
+    9.46 + (z - 39.0) * 0.0105
 }
 
-/// Cut the vein into the outside faces themselves. Its bed follows each course and turns
-/// with the overhang. The stone closes round its tip at the broken edge of the crown.
+/// Cut the crystal into the existing faces. The long edges of the cut have a
+/// common bearing. Between them the bed keeps the relief of the surrounding course.
 fn tower_vein(g: &mut Geo, o: Vec2, s: f32, top: f32) {
     // Across the cut: undisturbed wall, chipped lip, shadowed bank, mineral bed, far lip.
     let across = [-1.64, -1.28, -0.93, -0.58, 0.06, 0.62, 0.96, 1.21, 1.58];
     let depth = [0.0, -0.045, 0.47, 0.54, 0.47, 0.44, 0.38, -0.07, 0.0];
     let crystal = [vec3(10., 92., 97.), vec3(13., 157., 164.), vec3(52., 196., 188.), vec3(24., 169., 166.), vec3(19., 125., 130.)];
-    let levels = [-100., 38.30, 38.95, 44.8, 46.5, 49.6, 53., 54.2, 58.2, 61.5, top, 100.];
+    let root = 38.95;
+    let length = top - root;
+    let levels = [-100., 38.30, root, root + 0.20 * length, root + 0.46 * length, root + 0.70 * length, root + 0.86 * length, top, 100.];
     let n = Vec3::X * s;
     let u = |p: Vec3| (p.y - o.y) * s - (TOWER_BAND.1 - SEAM_IN);
     // The stone lips turn into the crack in the lowest fifteen percent of the vein.
@@ -963,7 +960,11 @@ fn tower_vein(g: &mut Geo, o: Vec2, s: f32, top: f32) {
         let cut = if level == levels[1] || level == levels[2] {
             let edge = (side / (across[8] - across[4])).max(-side / (across[4] - across[0])).min(1.0);
             taper * (0.50 * edge + 0.50 * ((edge - 0.64) / 0.36).max(0.0))
-        } else if level == top { -0.63 * u(p) } else { 0.0 };
+        } else if level == top { -0.63 * u(p) } else if level > root && level < top {
+            // Oblique ends of the long crystal facets. Each stops at its neighbour's edge.
+            let across = u(p).clamp(-1.64, 1.58);
+            if level == levels[3] || level == levels[5] { 0.82 * across } else { -0.67 * across }
+        } else { 0.0 };
         p.z - level - cut
     };
     let old = std::mem::take(&mut g.indices);
@@ -1003,75 +1004,103 @@ fn tower_vein(g: &mut Geo, o: Vec2, s: f32, top: f32) {
                 if strip.iter().all(|&t| height(p(t), zz[1]) >= 0.0) || strip.iter().all(|&t| height(p(t), zz[0]) < 0.0) { continue; }
                 let poly = clip(&clip(&strip, |t| height(p(t), zz[0])), |t| -height(p(t), zz[1]));
                 if poly.len() < 3 { continue; }
-                let base = g.vertices.len() as u32;
                 let mid = p(poly.iter().copied().sum::<Vec2>() / poly.len() as f32);
                 let bank = band > 0 && band < across.len() && row > 0 && (mid.x - o.x) * s > 8.0 && height(mid, top) < 0.85;
                 // At the root the mineral also lines the steep side of the hairline
                 // crack. Higher up it follows only the outward faces of the courses.
                 let wall = mid.z < 41.0 || v[0].normal.truncate().dot(n) > 0.4;
                 let bed = bank && (3..=6).contains(&band) && row >= 2 && row < levels.len() - 2 && (mid.x - o.x) * s > 9.15 && wall;
-                for &t in &poly {
-                    let at = p(t);
-                    let mut vert = v[0];
-                    vert.position = at;
-                    vert.uv += (v[1].uv - v[0].uv) * t.x + (v[2].uv - v[0].uv) * t.y;
-                    for k in 0..3 {
-                        let c = v[0].color[k] as f32;
-                        vert.color[k] = (c + (v[1].color[k] as f32 - c) * t.x + (v[2].color[k] as f32 - c) * t.y).round() as u8;
-                    }
-                    if band > 0 && band < across.len() {
-                        let j = band - 1;
-                        let f = ((u(at) - across[j]) / (across[band] - across[j])).clamp(0.0, 1.0);
-                        let d = depth[j] + (depth[band] - depth[j]) * f;
-                        let end = (height(at, levels[1]) / (levels[2] - levels[1])).clamp(0.0, 1.0) * (1.0 - height(at, top) / 0.85).clamp(0.0, 1.0);
-                        // The bed changes depth where a flake has come off one bank. Its
-                        // long margins stay parallel, even along the deeper chips.
-                        let chip = 0.92 + 0.19 * (at.z * 0.83 + u(at) * 0.6).cos();
-                        let face = (((at.x - o.x) * s - 8.0) / 1.25).clamp(0.0, 1.0);
-                        // The lookout overhangs the shaft. Below the mineral the same
-                        // stone leans out to meet it, sparing the vein a sudden jog.
-                        if (46.5..TOWER_BAND.2).contains(&at.z) {
-                            let shoulder = ((1.48 - u(at).abs()) / 0.48).clamp(0.0, 1.0);
-                            vert.position += n * (vein_face(at.z) - (at.x - o.x) * s) * shoulder * face;
+                // A long diagonal cleavage splits the two clear middle slivers. It
+                // crosses the underlying wall triangles on one plane, keeping the
+                // facets continuous when the crystal passes a course or a crack.
+                let blade = bed && (band == 4 || band == 5);
+                let pieces = if blade {
+                    let cleave = |t: Vec2| {
+                        let at = p(t);
+                        let f = (u(at) - across[band - 1]) / (across[band] - across[band - 1]);
+                        let up = if (row + band) % 2 == 0 { f } else { 1.0 - f };
+                        at.z - zz[0] - (zz[1] - zz[0]) * (0.08 + 0.84 * up)
+                    };
+                    [clip(&poly, cleave), clip(&poly, |t| -cleave(t))]
+                } else { [poly, Vec::new()] };
+                for (half, piece) in pieces.into_iter().enumerate() {
+                    if piece.len() < 3 { continue; }
+                    // Each cleavage face has one value, with a little light from
+                    // the next sliver transmitted across their shared edge.
+                    let mineral = bed.then(|| {
+                        let gleam = if blade && half == (row + band) % 2 { vec3(46., 23., 18.) } else { Vec3::ZERO };
+                        let value = 0.90 + 0.16 * hash01((row * 47 + band * 257) as u32);
+                        [crystal[band - 3], crystal[band - 2]].map(|c| c * value + gleam)
+                    });
+                    let base = g.vertices.len() as u32;
+                    for &t in &piece {
+                        let at = p(t);
+                        let mut vert = v[0];
+                        vert.position = at;
+                        vert.uv += (v[1].uv - v[0].uv) * t.x + (v[2].uv - v[0].uv) * t.y;
+                        for k in 0..3 {
+                            let c = v[0].color[k] as f32;
+                            vert.color[k] = (c + (v[1].color[k] as f32 - c) * t.x + (v[2].color[k] as f32 - c) * t.y).round() as u8;
                         }
-                        vert.position -= n * (d * end * chip * face);
-                        if bank {
-                            // Ink belongs on the silhouette. The cut has its own dark
-                            // return and a pale, mineral-stained lip on the other bank.
-                            vert.normal.w = super::Grain::VeinBank as u8 as f32;
-                            if band == 2 {
-                                let shadow = 1.0 - end * (0.25 + 0.32 * f);
-                                for c in &mut vert.color[..3] { *c = (*c as f32 * shadow) as u8; }
-                            } else if band >= 7 {
-                                let tint = vec3(161., 139., 112.);
-                                let k = (1.0 - (u(at) - 1.16).abs() / 0.42).clamp(0.0, 1.0) * (0.50 + 0.30 * chip) * end;
+                        if band > 0 && band < across.len() {
+                            let j = band - 1;
+                            let f = ((u(at) - across[j]) / (across[band] - across[j])).clamp(0.0, 1.0);
+                            let d = depth[j] + (depth[band] - depth[j]) * f;
+                            let end = (height(at, levels[1]) / (levels[2] - levels[1])).clamp(0.0, 1.0) * (1.0 - height(at, top) / 0.85).clamp(0.0, 1.0);
+                            // Seat both sides of the groove on the same ruled plane. The
+                            // outside blends back into the old stone. Only the middle of
+                            // the bed keeps the small steps and hollows in its original face.
+                            let across_cut = u(at);
+                            let old_depth = (at.x - o.x) * s;
+                            let outer = ((old_depth - 8.0) / 1.06).clamp(0.0, 1.0);
+                            let near = ((across_cut - across[0]) / (across[1] - across[0])).clamp(0.0, 1.0);
+                            let far = ((across[8] - across_cut) / (across[8] - across[7])).clamp(0.0, 1.0);
+                            let centre = (across[2] + across[6]) * 0.5;
+                            let interior = (1.0 - ((across_cut - centre) / (across[6] - centre)).abs()).max(0.0);
+                            let guide = vein_face(at.z);
+                            let floor = guide - d + (old_depth - guide).clamp(-0.49, 0.49) * interior * 0.45;
+                            vert.position += n * ((floor - old_depth) * near * far * outer * end);
+                            if bank {
+                                // Ink belongs on the silhouette. The cut has its own dark
+                                // return and a pale, mineral-stained lip on the other bank.
+                                vert.normal.w = super::Grain::VeinBank as u8 as f32;
+                                if band == 2 {
+                                    let shadow = 1.0 - end * (0.25 + 0.32 * f);
+                                    for c in &mut vert.color[..3] { *c = (*c as f32 * shadow) as u8; }
+                                } else if band >= 7 {
+                                    let tint = vec3(161., 139., 112.);
+                                    let k = (1.0 - (u(at) - 1.16).abs() / 0.42).clamp(0.0, 1.0) * 0.73 * end;
+                                    let rock = vec3(vert.color[0] as f32, vert.color[1] as f32, vert.color[2] as f32);
+                                    vert.color[..3].copy_from_slice(&rock.lerp(tint, k).to_array().map(|c| c as u8));
+                                }
+                            }
+                            if let Some([a, b]) = mineral {
+                                let root_light = ((at.z - root) / 0.95).clamp(0.0, 1.0);
+                                let c = a.lerp(b, 0.38 + 0.24 * f) * (0.68 + 0.32 * root_light);
+                                vert.color[..3].copy_from_slice(&c.to_array().map(|v| v as u8));
+                                vert.normal.w = super::Grain::Rune as u8 as f32;
+                            } else if bank && row == 1 {
+                                // The chip immediately beneath the point lies in the shadow
+                                // of the crystal. The crack below it keeps its own stone.
+                                let throat = (1.0 - ((across_cut - 0.06) / 1.51).abs().powi(2)).max(0.0);
+                                let k = throat * (0.62 + 0.38 * end) * outer;
                                 let rock = vec3(vert.color[0] as f32, vert.color[1] as f32, vert.color[2] as f32);
-                                vert.color[..3].copy_from_slice(&rock.lerp(tint, k).to_array().map(|c| c as u8));
+                                vert.color[..3].copy_from_slice(&rock.lerp(vec3(68., 58., 51.), k).to_array().map(|v| v as u8));
                             }
                         }
-                        if bed {
-                            let tint = crystal[j - 2].lerp(crystal[j - 1], f);
-                            // Clear faces catch more light than the cloudy inclusions.
-                            let facet = (at.z * 1.53 + u(at) * 3.8).sin() * (at.z * 0.72 - u(at) * 2.1).cos();
-                            let flash = facet.max(0.0).powi(2);
-                            let root = ((at.z - levels[2]) / 0.95).clamp(0.0, 1.0);
-                            let c = (tint * (0.90 + 0.21 * facet) + vec3(58., 26., 23.) * flash) * (0.68 + 0.32 * root);
-                            vert.color[..3].copy_from_slice(&c.to_array().map(|v| v as u8));
-                            vert.normal.w = super::Grain::Rune as u8 as f32;
-                        }
+                        g.vertices.push(vert);
                     }
-                    g.vertices.push(vert);
-                }
-                let face = &mut g.vertices[base as usize..];
-                let area = (1..face.len() - 1).map(|i| (face[i].position - face[0].position).cross(face[i + 1].position - face[0].position)).sum::<Vec3>();
-                if area.length_squared() < 1e-12 { g.vertices.truncate(base as usize); continue; }
-                let normal = area.normalize();
-                let normal = normal * normal.dot(v[0].normal.truncate()).signum();
-                if bank {
-                    for v in face.iter_mut() { v.normal = normal.extend(v.normal.w); }
-                }
-                for i in 1..face.len() as u32 - 1 {
-                    g.indices.extend([base, base + i, base + i + 1]);
+                    let face = &mut g.vertices[base as usize..];
+                    let area = (1..face.len() - 1).map(|i| (face[i].position - face[0].position).cross(face[i + 1].position - face[0].position)).sum::<Vec3>();
+                    if area.length_squared() < 1e-12 { g.vertices.truncate(base as usize); continue; }
+                    let normal = area.normalize();
+                    let normal = normal * normal.dot(v[0].normal.truncate()).signum();
+                    if bank {
+                        for v in face.iter_mut() { v.normal = normal.extend(v.normal.w); }
+                    }
+                    for i in 1..face.len() as u32 - 1 {
+                        g.indices.extend([base, base + i, base + i + 1]);
+                    }
                 }
             }
         }
