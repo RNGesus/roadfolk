@@ -831,7 +831,14 @@ fn capstone(g: &mut Geo, rng: &mut Rng, (len, depth, thick): (f32, f32, f32), sm
         (0.28, 0.46, 0.47, 0.86), (0.40, 0.45, 0.43, 0.72), (0.51, 0.36, 0.32, 0.5)];
     // Under the large one's seam the lower band breaks into broad faces at a slant: how far
     // each section's foot steps in and up.
-    let under = [(1.0, 0.0), (0.84, 0.07), (1.06, -0.03), (0.9, 0.1), (1.02, 0.0), (0.78, 0.09), (0.98, -0.02), (0.86, 0.08), (1.0, 0.0)];
+    let under = [(1.0, 0.0), (0.9, 0.05), (0.84, 0.08), (0.84, 0.08), (0.96, 0.0), (0.82, 0.09), (0.8, 0.1), (0.92, 0.04), (1.0, 0.0)];
+    // The underside broke away in a few broad planes: how far the front and back of each
+    // section's sole drop (fractions of the thickness), each run of sections twisting its own way.
+    let keel = if small {
+        [(0.0, 0.0), (-0.08, 0.0), (-0.13, -0.04), (-0.05, -0.11), (0.02, -0.07), (-0.07, 0.02), (-0.13, -0.02), (-0.06, 0.0), (0.0, 0.0)]
+    } else {
+        [(0.0, 0.0), (-0.07, 0.02), (-0.13, 0.0), (-0.15, -0.07), (-0.08, -0.13), (0.0, -0.15), (0.02, -0.09), (-0.05, -0.02), (0.0, 0.0)]
+    };
     let saddle = [(-0.55, 0.33, 0.29, 0.66), (-0.45, 0.43, 0.41, 0.78), (-0.28, 0.50, 0.43, 0.97),
         (-0.17, 0.44, 0.48, 0.89), (0.025, 0.36, 0.41, 0.57), (0.16, 0.44, 0.42, 0.70),
         (0.30, 0.45, 0.48, 1.05), (0.43, 0.46, 0.38, 1.03), (0.54, 0.26, 0.31, 0.59)];
@@ -850,14 +857,15 @@ fn capstone(g: &mut Geo, rng: &mut Rng, (len, depth, thick): (f32, f32, f32), sm
         };
         let sole = if small { 0.0 } else { -thick * 0.13 * (1.0 - (u * 1.65).abs()) };
         let (step, rise) = if small { (1.0, 0.0) } else { under[s] };
+        let (drop_front, drop_back) = keel[s];
         let seam = thick * (0.12 + 0.055 * h);
         let w = if small { 0.17 } else { 0.055 };
         sections.push([
-            point(0.52, front * 0.82 * step, sole + rise * thick), point(0.34, front * 0.99, seam - w), point(0.34, front, seam + w),
+            point(0.52, front * 0.82 * step, sole + (rise + drop_front) * thick), point(0.34, front * 0.99, seam - w), point(0.34, front, seam + w),
             point(0.49, front * 0.92, high * shoulder), point(0.86, front * 0.57, high * 0.89),
             point(1.0, depth * rng.range(-0.04, 0.15), high), point(0.82, back * 0.67, high * 0.82),
             point(-0.31, back, high * 0.42), point(-0.5, back * 0.96, seam + w), point(-0.5, back * 0.95, seam - w),
-            point(-0.47, back * 0.83, sole + thick * 0.014)
+            point(-0.47, back * 0.83, sole + thick * (0.014 + drop_back))
         ]);
     }
     g.one_part(|g| {
@@ -867,14 +875,17 @@ fn capstone(g: &mut Geo, rng: &mut Rng, (len, depth, thick): (f32, f32, f32), sm
                 let q = [ss[0][j], ss[1][j], ss[1][k], ss[0][k]];
                 let n = (q[2] - q[0]).cross(q[3] - q[1]).normalize_or_zero();
                 let (mat, shade) = match j {
+                    // The small one's back seam is broken off along a few stretches.
+                    8 if small && [1, 4, 5].contains(&i) => (Mat::Megalith, 0.8),
                     1 | 8 => (Mat::RuneCrimson, if small && j == 1 { 0.72 } else { 0.28 }),
+                    10 => (Mat::Megalith, 0.73 * [0.94, 1.08, 0.9, 1.04, 0.96, 1.1, 0.92, 1.02][i]),
                     0 | 9 | 10 => (Mat::Megalith, 0.73),
                     2 | 7 => (Mat::Megalith, 0.84),
                     3 | 6 => (Mat::Megalith, 0.98),
                     _ => (Mat::Megalith, 1.055),
                 };
                 let shade = shade * jitter(rng, 0.034);
-                let broken = !small && (j == 0 || j == 10) && i % 2 == 1;
+                let broken = j == 10 || !small && j == 0 && i % 2 == 1;
                 if broken || (j == 3 || j == 6) && (i == 1 || i == 3 || i == 6) {
                     // A chip crosses the shoulder at an angle and leaves two planes.
                     for t in [[q[0], q[1], q[3]], [q[1], q[2], q[3]]] {
