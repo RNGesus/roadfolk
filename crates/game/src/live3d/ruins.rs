@@ -4398,12 +4398,14 @@ fn shrine() -> RuinModel {
             let post = [vec2(x0 - flare, -2.0), vec2(x1 + flare, -2.0), vec2(x1 + flare, 0.2), vec2(x1, 1.6), vec2(x1, SHRINE_LINTEL), vec2(x0, SHRINE_LINTEL), vec2(x0, 1.6), vec2(x0 - flare, 0.2)];
             // Set well back on both faces behind the jamb standing at its inner edge (built after),
             // so the doorway steps back from its opening into the side masses.
-            prism_bevel(g, stone, 0.96, &post, (foot - 1.4, 0.0), &[0, 4], BEVEL * 1.7);
-            pose(g, from, Quat::IDENTITY, -Vec3::Y * 0.7);
+            // Deep enough behind it that the jamb's outer side shows as a return of its own.
+            let back = 1.8;
+            prism_bevel(g, stone, 0.96, &post, (foot - back * 2.0, 0.0), &[0, 4], BEVEL * 1.7);
+            pose(g, from, Quat::IDENTITY, -Vec3::Y * back);
             // Carved out of one stone with the panel: no courses, a long fracture slanting down
             // the part of its face that shows beside the jamb.
             let m = if inner < 0.0 { x1 - 0.6 } else { x0 + 0.6 };
-            shrine_seam(g, stone, &[vec3(m + 0.3 * inner, -0.7, 6.2), vec3(m - 0.1 * inner, -0.7, 4.0), vec3(m - 0.35 * inner, -0.7, 1.6)], Vec3::Y, 0.14);
+            shrine_seam(g, stone, &[vec3(m + 0.3 * inner, -back, 6.2), vec3(m - 0.1 * inner, -back, 4.0), vec3(m - 0.35 * inner, -back, 1.6)], Vec3::Y, 0.14);
         }
         // The left arm: straight up its outer edge, then one clean slope to the apex.
         let mut left = vec![vec2(3.7, SHRINE_LINTEL), vec2(12.9, SHRINE_LINTEL), vec2(12.9, 14.2), vec2(12.3, 14.9), vec2(12.4, 16.3), vec2(12.9, 16.8), vec2(12.9, 27.6), vec2(12.1, 33.4), vec2(11.4, 38.6), vec2(10.9, 39.5), vec2(10.3, 39.6), vec2(9.8, 42.6), apex];
@@ -4561,7 +4563,8 @@ fn shrine() -> RuinModel {
         let arc_to = header.len() - 1;
         header.extend([vec2(-1.4, 10.05), vec2(-2.9, 9.6)]);
         let open: Vec<usize> = (arc_from..arc_to).collect();
-        prism_bevel(g, stone, 1.06, &header, (foot + out * 2.0, 0.0), &open, 0.5);
+        // Its edges bevelled broad, so round its underside it reads as a block with depth.
+        prism_bevel(g, stone, 1.06, &header, (foot + out * 2.0, 0.0), &open, 0.75);
         pose(g, from, Quat::IDENTITY, Vec3::Y * out);
         // Front: a big bite out of the left chamfer's foot, a small one over the right jamb.
         shrine_chip(g, stone, vec3(-0.45, out, l0 - 0.35), Vec3::Y, vec3(1.0, 0.0, 1.0).normalize(), 0.75);
@@ -4570,9 +4573,10 @@ fn shrine() -> RuinModel {
         shrine_chip(g, stone, vec3(7.9, -foot - out + 0.45, l0 - 0.05), -Vec3::Z, Vec3::Y, 0.55);
         shrine_seam(g, stone, &[vec3(9.9, out, l0 + 0.6), vec3(10.2, out, l0 + 1.1), vec3(10.05, out, 9.6)], Vec3::Y, 0.1);
     });
-    // The jambs: a dressed stone up each side of the passage to the lintel's underside, flush
-    // with both faces and standing forward of the post behind it, its upright edges deeply
-    // chamfered. Two of its front corners broken away, one by the passage and one by its outer
+    // The jambs: a dressed stone up each side of the passage to the lintel's underside, set a
+    // little back from both faces (so the header overhangs it and its bevelled underside shows
+    // in front of it, round into the passage) and standing well forward of the post behind
+    // it, so its outer side is a return of its own; its upright edges deeply chamfered. Two of its front corners broken away, one by the passage and one by its outer
     // side, at heights staggered side to side: each a deep bevelled bite carrying round the
     // corner from the face along the side, its chamfer widening into it and narrowing out
     // again with no overhang, so it stays lit and the stone's own outline runs on unbroken
@@ -4583,17 +4587,18 @@ fn shrine() -> RuinModel {
             let (lo, hi) = (edge.min(out), edge.max(out));
             // Its plan (x, and y back from the face), the front corner on side `chip` broken `k`
             // of the way in (0 its plain chamfer): further along the side than across the face,
-            // hollowed between.
-            let c = 0.55;
+            // hollowed between. Its faces `set` back from the panel's.
+            let (c, set) = (0.55, 0.7);
             let plan = |chip: f32, k: f32| {
                 let corner = |sx: f32, inw: f32| {
                     let k = if chip == sx { k } else { 0.0 };
-                    let at = |(a, b): (f32, f32), (x, y): (f32, f32)| vec2(sx + inw * (a + (x - a) * k), -(b + (y - b) * k));
+                    let at = |(a, b): (f32, f32), (x, y): (f32, f32)| vec2(sx + inw * (a + (x - a) * k), -set - (b + (y - b) * k));
                     vec![at((0.0, c), (0.0, 1.3)), at((c * 0.5, c * 0.5), (0.55, 0.6)), at((c, 0.0), (0.7, 0.0))]
                 };
                 let mut p = corner(lo, 1.0);
                 p.extend(corner(hi, -1.0).into_iter().rev());
-                p.extend([vec2(hi, -foot + c), vec2(hi - c, -foot), vec2(lo + c, -foot), vec2(lo, -foot + c)]);
+                let back = -foot + set;
+                p.extend([vec2(hi, back + c), vec2(hi - c, back), vec2(lo + c, back), vec2(lo, back + c)]);
                 p
             };
             // (the side broken, the break's foot and top), its deepest a little under halfway.
