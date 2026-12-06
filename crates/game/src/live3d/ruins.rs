@@ -3418,10 +3418,10 @@ fn harbour_light(painted: bool) -> RuinModel {
         }
     });
     // Pale at its edges, as the slot's own shade darkens it to a taupe that still reads as
-    // stone; a warm dark brown down its fold.
+    // stone; a warm brown down its fold, light enough that the fold still shows in its shade.
     for v in &mut g.vertices[wall..] {
         let fold = (1.0 - v.position.x.abs() / 0.7).clamp(0.0, 1.0);
-        let rgb = vec3(182.0, 146.0, 122.0).lerp(vec3(134.0, 100.0, 80.0), fold);
+        let rgb = vec3(198.0, 162.0, 134.0).lerp(vec3(160.0, 122.0, 96.0), fold);
         v.color[..3].copy_from_slice(&[rgb.x, rgb.y, rgb.z].map(|c| c.round() as u8));
     }
     // The lake's water run in along the foot of the cleft, between the plinths' front blocks:
@@ -3600,6 +3600,16 @@ fn harbour_light(painted: bool) -> RuinModel {
         }
     }
     harbour_tint(&mut g, from, HARBOUR_WARM);
+    // The pillars' faces into the cleft lit by the warm light thrown across it off each other,
+    // so in its shade they still show as two stone faces going in, not one black split.
+    for v in &mut g.vertices[start..wall] {
+        let (p, n) = (v.position, v.normal.truncate());
+        if p.x.abs() < 1.5 && n.x * p.x.signum() < -0.7 {
+            for (c, k) in v.color[..3].iter_mut().zip([1.32, 1.26, 1.2]) {
+                *c = (*c as f32 * k).round().min(255.0) as u8;
+            }
+        }
+    }
     let turn = Quat::from_rotation_z(HARBOUR_TURN);
     pose(&mut g, start, turn, turn * Vec3::X * HARBOUR_LEFT);
     harbour_finish(&mut g, start);
