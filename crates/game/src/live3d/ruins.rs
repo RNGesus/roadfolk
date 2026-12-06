@@ -4451,27 +4451,45 @@ fn shrine() -> RuinModel {
             shrine_joint(g, stone, &front, Vec3::Y);
         }
     });
-    // The lintel: one deep dressed stone laid straight on the two jambs and a little past
-    // them, standing well out of the panel on both faces so its underside shows from below,
-    // bevelled all round. Its own part, so it is outlined against the panel and the jambs it
-    // bears on. Its lower edges chipped, front and under, and a short seam running up from one
-    // chip.
-    let (l0, l1) = (SHRINE_LINTEL - 0.05, SHRINE_LINTEL + 1.4);
+    // The header: one thick, irregular stone bearing on the two jambs, standing only a little
+    // out of the panel on both faces, its top following the disc's surround round from under
+    // it (thin under the disc, thick at its ends), so it reads as the panel's own stone carried
+    // down to the passage rather than a beam laid across. The opening's upper corners
+    // chamfered off, unevenly, the chamfers running through the passage's depth. Its own part,
+    // so it is outlined against the panel and the jambs. A few chips of their own sizes where
+    // it meets the jambs, and a short seam running up from one.
+    let l0 = SHRINE_LINTEL - 0.05;
     g.one_part(|g| {
         let from = g.vertices.len();
-        let out = 1.2;
-        let beam = [vec2(-2.9, l0), vec2(11.3, l0), vec2(11.3, l1), vec2(-2.9, l1)];
-        prism_bevel(g, stone, 1.06, &beam, (foot + out * 2.0, 0.0), &[], 0.42);
+        let out = 0.45;
+        let header = [
+            vec2(-2.9, l0 + 0.1),
+            vec2(-0.9, l0),
+            vec2(-0.9, l0 - 0.85),
+            vec2(0.35, l0 - 0.05),
+            vec2(4.6, l0 + 0.05),
+            vec2(8.5, l0 - 0.1),
+            vec2(9.3, l0 - 0.6),
+            vec2(9.3, l0),
+            vec2(11.3, l0 + 0.15),
+            vec2(11.3, 9.5),
+            vec2(10.0, 9.95),
+            vec2(8.6, 9.35),
+            vec2(6.4, 8.75),
+            vec2(4.4, 8.6),
+            vec2(2.2, 8.8),
+            vec2(0.2, 9.45),
+            vec2(-1.4, 10.05),
+            vec2(-2.9, 9.6),
+        ];
+        prism_bevel(g, stone, 1.06, &header, (foot + out * 2.0, 0.0), &[], 0.5);
         pose(g, from, Quat::IDENTITY, Vec3::Y * out);
-        for (x, size, lean) in [(1.4, 0.5, 0.3), (5.9, 0.4, 0.0), (9.4, 0.45, -0.5)] {
-            shrine_chip(g, stone, vec3(x, out, l0 + 0.45), Vec3::Y, (Vec3::Z + Vec3::X * lean).normalize(), size);
-        }
-        // Under it, bites out of the soffit's front and back edges, seen from the path.
-        for (x, y, size) in [(3.2, out - 0.45, 0.55), (7.6, out - 0.45, 0.45), (2.2, -foot - out + 0.45, 0.5)] {
-            let inw = if y > 0.0 { -Vec3::Y } else { Vec3::Y };
-            shrine_chip(g, stone, vec3(x, y, l0), -Vec3::Z, inw, size);
-        }
-        shrine_seam(g, stone, &[vec3(8.1, out, l0 + 0.55), vec3(8.5, out, l0 + 0.85), vec3(8.9, out, l1 - 0.12)], Vec3::Y, 0.1);
+        // Front: a big bite out of the left chamfer's foot, a small one over the right jamb.
+        shrine_chip(g, stone, vec3(-0.45, out, l0 - 0.35), Vec3::Y, vec3(1.0, 0.0, 1.0).normalize(), 0.75);
+        shrine_chip(g, stone, vec3(9.9, out, l0 + 0.35), Vec3::Y, vec3(-0.4, 0.0, 1.0).normalize(), 0.35);
+        // Under it, one bite out of the soffit's back edge by the right chamfer.
+        shrine_chip(g, stone, vec3(7.9, -foot - out + 0.45, l0 - 0.05), -Vec3::Z, Vec3::Y, 0.55);
+        shrine_seam(g, stone, &[vec3(9.9, out, l0 + 0.6), vec3(10.2, out, l0 + 1.1), vec3(10.05, out, 9.6)], Vec3::Y, 0.1);
     });
     // The jambs: a dressed stone up each side of the passage to the lintel's underside, flush
     // with both faces and standing forward of the post behind it, its edges deeply chamfered
