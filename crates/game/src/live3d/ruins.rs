@@ -4531,10 +4531,11 @@ fn shrine() -> RuinModel {
     let base = squared(&mut fill, vec2(13.3, -4.2), vec2(1.5, 3.4), 0.0, 0.5);
     outcrop_rim(&mut g, &mut fill, stone, (0.92, 1.06), &base, (-2.0, 8.2), vec2(-0.1, 0.0), 0.06, 0.16, 0.4);
 
-    // The sealed door on both faces: a stone disc set in a bevelled groove (a lit chamfer
-    // down from the face, a shaded wall, a dark floor and the disc's own bevelled edge), the
-    // groove glowing faintly violet over its top, and on the front tapered violet ticks
-    // inlaid across the groove and the disc's edge. One part, so no ink rings it.
+    // The sealed door on both faces: a disc of the panel's own stone, standing proud of it
+    // inside one narrow dark seam (a hair of face, a shaded wall, a dark floor and the disc's
+    // own bevelled edge), the seam glowing faintly violet over its top, and on the front
+    // tapered violet ticks inlaid across the seam and the disc's edge. One part, so no ink
+    // rings it.
     let (door_x, door_z, door_r) = SHRINE_DOOR;
     let disc_from = g.vertices.len();
     let back_n = vec3(0.0, -1.0, -dz).normalize();
@@ -4548,10 +4549,12 @@ fn shrine() -> RuinModel {
         let r = door_r;
         // The disc stands proud of the groove, its edge bevelled, so it shows in relief from
         // the side.
-        // Seated low, its ring a slim cut joint rather than a raised bezel.
+        // Seated low, its ring a single narrow seam rather than a raised bezel.
         let lift = 0.45;
-        let profile = [(r + 0.34, 0.03), (r + 0.22, 0.07), (r + 0.14, 0.025), (r + 0.02, 0.025), (r - 0.2, lift)];
-        let tones = [0.98, 0.8, 0.66, 0.84];
+        let profile = [(r + 0.22, 0.025), (r + 0.18, 0.025), (r + 0.14, 0.02), (r + 0.02, 0.02), (r - 0.2, lift)];
+        // The disc's face as light as the panel round it, its edge bevel the same stone.
+        let face = if front { 0.95 } else { 0.98 };
+        let tones = [1.0, 0.55, 0.5, face];
         const SEGS: usize = 48;
         g.one_part(|g| {
             for k in 0..SEGS {
@@ -4561,39 +4564,23 @@ fn shrine() -> RuinModel {
                 let glow = (m - FRAC_PI_2).abs() < 0.38;
                 // Brighter on the back, as the back painting has it.
                 let groove_glow = if front { 0.46 } else { 0.7 };
-                // A shallow raised surround round the groove, so the disc sits in a recess cut
-                // into the stone; left off under the lancet's point.
-                // Its stone softly mottled round the ring, and worn back warm in a few stretches.
-                if (m - FRAC_PI_2).abs() > 0.32 {
-                    let (o, i, h) = (r + 1.05, r + 0.56, 0.06);
-                    let mineral = 1.0 + 0.05 * (m * 3.0 + 1.0).sin() * (m * 7.0).cos() + 0.025 * (m * 11.0 + 0.4).sin();
-                    let worn = if [8, 9, 22, 23, 24, 37].contains(&k) { 1.12 } else { 1.0 };
-                    face_to(g, stone, 0.76 * mineral * worn, (n + rad(m) * 0.3).normalize(), &[at(a, (o, 0.0)), at(b, (o, 0.0)), at(b, (i + 0.15, h)), at(a, (i + 0.15, h))]);
-                    face_to(g, stone, 0.74 * mineral, n, &[at(a, (i + 0.15, h)), at(b, (i + 0.15, h)), at(b, (i, h)), at(a, (i, h))]);
-                    face_to(g, stone, 0.7, -rad(m), &[at(a, (i, h)), at(b, (i, h)), at(b, (i, 0.02)), at(a, (i, 0.02))]);
-                }
                 for w in 0..4 {
                     let (p0, p1) = (profile[w], profile[w + 1]);
                     let (dr, dh): (f32, f32) = (p1.0 - p0.0, p1.1 - p0.1);
                     let nrm = (rad(m) * dh.abs() * -dr.signum() * dh.signum() + n * dr.abs()).normalize_or_zero();
                     let nrm = if dh == 0.0 { n } else { nrm };
-                    // A few stretches of the lit outer chamfer worn back warm.
-                    let warm = if w == 0 && [5, 6, 17, 29, 30, 41].contains(&k) { 1.14 } else { 1.0 };
-                    let (mat, tone) = if w == 2 && glow { (Mat::RuneViolet, groove_glow) } else { (stone, tones[w] * 0.74 * warm) };
+                    let (mat, tone) = if w == 2 && glow { (Mat::RuneViolet, groove_glow) } else { (stone, tones[w]) };
                     face_to(g, mat, tone, nrm, &[at(a, p0), at(b, p0), at(b, p1), at(a, p1)]);
                 }
                 // The disc's face in small cells, so the shade traced at its corners doesn't
                 // smear into spokes.
-                // Lighter than before, the back's lifted most, finely mottled warm cell to cell and
-                // worn paler round its edge.
+                // Of a piece with the panel: only a soft broad swell across it, no speckle cell to
+                // cell and no paler rings, so it reads as the same stone, not a fitted medallion.
                 for j in 0..6 {
                     let (r0, r1) = (profile[4].0 * j as f32 / 6.0, profile[4].0 * (j + 1) as f32 / 6.0);
                     let q = at(m, ((r0 + r1) * 0.5, lift));
-                    // Fine mineral mottling: a soft broad swell, a finer grain over it and a speck
-                    // of its own in each cell; the outer ring worn paler, unevenly.
-                    let mottle = 1.0 + 0.035 * (q.x * 0.9 + q.z * 0.6).sin() * (q.x * 0.5 - q.z * 1.1 + q.y).cos() + 0.03 * (q.x * 3.1 + q.z * 2.3).sin() * (q.z * 2.7 - q.x * 1.3).cos() + 0.02 * (q.x * 7.3 - q.z * 5.9).sin() + 0.03 * (j as f32 / 5.0) * (hash01(k as u32 * 0x3B + j as u32 * 0x1F1 + 7) - 0.5);
-                    let worn = if j == 5 { 1.05 + 0.04 * (m * 5.0).sin() } else if j == 4 { 1.02 } else { 1.0 };
-                    let tone = if front { 0.85 } else { 0.96 } * mottle * worn;
+                    let mottle = 1.0 + 0.03 * (q.x * 0.45 + q.z * 0.3).sin() * (q.x * 0.25 - q.z * 0.55 + q.y).cos() + 0.012 * (q.x * 1.3 + q.z * 0.9).sin();
+                    let tone = face * mottle;
                     if j == 0 {
                         face_to(g, stone, tone, n, &[c + n * lift, at(a, (r1, lift)), at(b, (r1, lift))]);
                     } else {
@@ -4635,9 +4622,6 @@ fn shrine() -> RuinModel {
                 for line in [
                     &[(130.0_f32, 4.4), (140.0, 4.9), (146.0, 5.4)][..],
                     &[(214.0, 3.9), (222.0, 4.7)][..],
-                    // Two running round inside the rim, as the stone has weathered.
-                    &[(152.0, 5.45), (166.0, 5.6), (181.0, 5.55)][..],
-                    &[(316.0, 5.35), (329.0, 5.5)][..],
                 ] {
                     let pts: Vec<Vec3> = line.iter().map(|&(deg, d)| at(deg.to_radians(), (d * r / 6.1, lift + 0.035))).collect();
                     for p in pts.windows(2) {
