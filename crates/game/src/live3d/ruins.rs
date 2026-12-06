@@ -907,12 +907,16 @@ fn capstone(g: &mut Geo, rng: &mut Rng, (len, depth, thick): (f32, f32, f32), sm
         let sole = if small { 0.0 } else { thick * (0.15 * (f32::abs(u) / 0.52).powf(1.6) - 0.03) };
         let (step, rise) = if small { (1.0, 0.0) } else { under[s] };
         let (drop_front, drop_back) = if small { keel[s] } else { (keel[s].0 * 0.6, keel[s].1 * 0.6) };
+        // Over the large one's taller support the lower band of its front is bevelled back and
+        // up, so from behind, looking up past that post's crown, a sliver of sky shows over it.
+        let tuck = if small { 0.0 } else { [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.2, 0.62, 0.72][s] };
         let seam = thick * (0.12 + 0.055 * h);
         let w = if small { 0.15 } else { 0.055 };
         // The small one's groove is cut in a little all along, so it reads as one channel.
         let cut = if small { 0.95 } else { 1.0 };
         sections.push([
-            point(0.52, front * 0.82 * step, sole + (rise + drop_front) * thick), point(0.34, front * 0.99 * cut, seam - w), point(0.34, front * cut, seam + w),
+            point(0.52, front * 0.82 * step * (1.0 - 0.4 * tuck), sole + (rise + drop_front + 0.26 * tuck) * thick),
+            point(0.34, front * 0.99 * cut * (1.0 - 0.28 * tuck), seam - w + 0.18 * tuck * thick), point(0.34, front * cut * (1.0 - 0.28 * tuck), seam + w + 0.18 * tuck * thick),
             point(0.49, front * 0.92, high * shoulder), point(0.86, front * 0.57, high * 0.89),
             point(1.0, depth * rng.range(-0.04, 0.15), high), point(0.82, back * 0.67, high * 0.82),
             point(-0.31, back, high * 0.42), point(-0.5, back * 0.96 * cut, seam + w), point(-0.5, back * 0.95 * cut, seam - w),
