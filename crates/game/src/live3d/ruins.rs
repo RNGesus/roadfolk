@@ -882,9 +882,10 @@ fn capstone(g: &mut Geo, rng: &mut Rng, (len, depth, thick): (f32, f32, f32), sm
     } else {
         [(0.0, 0.0), (-0.07, 0.02), (-0.13, 0.0), (-0.15, -0.07), (-0.08, -0.13), (0.0, -0.15), (0.02, -0.09), (-0.05, -0.02), (0.0, 0.0)]
     };
-    // The small one: a shallow saddle between two low humps, the left a little lower.
-    let saddle = [(-0.55, 0.33, 0.29, 0.62), (-0.45, 0.43, 0.41, 0.76), (-0.28, 0.50, 0.43, 0.9),
-        (-0.17, 0.44, 0.48, 0.87), (0.025, 0.36, 0.41, 0.72), (0.16, 0.44, 0.42, 0.8),
+    // The small one: a clear dip between two unequal shoulders, the left long and low, the
+    // right short and higher.
+    let saddle = [(-0.55, 0.33, 0.29, 0.62), (-0.45, 0.43, 0.41, 0.8), (-0.28, 0.50, 0.43, 0.88),
+        (-0.17, 0.44, 0.48, 0.84), (0.025, 0.36, 0.41, 0.6), (0.16, 0.44, 0.42, 0.78),
         (0.30, 0.45, 0.48, 1.0), (0.43, 0.46, 0.38, 0.99), (0.54, 0.26, 0.31, 0.59)];
     let mut sections = Vec::new();
     for (s, &(u, near, far, h)) in if small { &saddle } else { &large }.iter().enumerate() {
@@ -896,7 +897,9 @@ fn capstone(g: &mut Geo, rng: &mut Rng, (len, depth, thick): (f32, f32, f32), sm
         let high = h * thick * 0.86;
         let shoulder = rng.range(0.43, 0.58) + if u > 0.18 { 0.11 } else { 0.0 };
         let point = |dx: f32, y: f32, z: f32| {
-            let end = if !small && f32::abs(u) > 0.49 { u.signum() * (z * 0.16 - y * 0.18) } else { 0.0 };
+            // Its ends broke across it at a slant, the small one's each its own way.
+            let end = if f32::abs(u) < 0.49 { 0.0 } else if !small { u.signum() * (z * 0.16 - y * 0.18) }
+                else if u < 0.0 { -(z * 0.22 - y * 0.42) } else { z * 0.26 + y * 0.12 };
             vec3(x + dx * rake + y * 0.11 - end, y, foot + z)
         };
         // The large one's belly is shallow through the middle and bevels up into either end, a
@@ -942,7 +945,9 @@ fn capstone(g: &mut Geo, rng: &mut Rng, (len, depth, thick): (f32, f32, f32), sm
             }
         }
         for (row, sign) in [(&sections[0], -1.0), (sections.last().unwrap(), 1.0)] {
-            let cheek = row[3].lerp(row[7], 0.57);
+            // The small one's ends are each a snapped face, nearly flat, standing a little proud
+            // only towards the top.
+            let cheek = if small { row.iter().copied().sum::<Vec3>() / row.len() as f32 + vec3(sign * 0.35, 0.0, thick * 0.12) } else { row[3].lerp(row[7], 0.57) };
             for j in 0..row.len() {
                 let t = [row[j], row[(j + 1) % row.len()], cheek];
                 let n = (t[1] - t[0]).cross(t[2] - t[0]).normalize_or_zero();
