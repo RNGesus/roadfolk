@@ -358,9 +358,9 @@ const RING: [Upright; 6] = [
     Upright { angle: 282.0, r: 36.0, half: vec2(5.5, 9.6), height: 31.0, face: 248.0, lichen: &[(0.62, -0.1)],
         carve: Carve { lean: vec2(-0.5, 1.6), taper: 1.08, shoulder: 0.17, planes: &[(35.0, 0.04, 0.62, 0.68), (-60.0, -0.15, 0.35, 0.7), (150.0, -0.1, 0.5, 0.74)] } },
     Upright { angle: 232.0, r: 33.0, half: vec2(4.6, 8.6), height: 29.0, face: 249.0, lichen: &[(0.66, 0.25)],
-        carve: Carve { lean: vec2(0.7, -1.5), taper: 0.9, shoulder: -0.2, planes: &[(-30.0, 0.06, 0.66, 0.68), (70.0, -0.12, 0.4, 0.7), (-140.0, 0.0, 0.3, 0.74)] } },
+        carve: Carve { lean: vec2(0.7, -1.5), taper: 0.9, shoulder: -0.2, planes: &[(-30.0, 0.06, 0.66, 0.68), (70.0, -0.12, 0.4, 0.7), (-140.0, 0.0, 0.3, 0.74), (10.0, 0.45, 0.9, 0.72), (-20.0, 0.34, 0.36, 0.84)] } },
     Upright { angle: 206.0, r: 35.0, half: vec2(3.8, 5.8), height: 25.0, face: 206.0, lichen: &[],
-        carve: Carve { lean: vec2(-1.2, 0.9), taper: 1.0, shoulder: 0.14, planes: &[(50.0, 0.0, 0.6, 0.7), (-45.0, -0.2, 0.3, 0.7), (-120.0, -0.1, 0.55, 0.76)] } },
+        carve: Carve { lean: vec2(-1.2, 0.9), taper: 1.0, shoulder: 0.14, planes: &[(50.0, 0.0, 0.6, 0.7), (-45.0, -0.2, 0.3, 0.7), (-120.0, -0.1, 0.55, 0.76), (-15.0, 0.45, 0.88, 0.7), (20.0, 0.3, 0.42, 0.78)] } },
     Upright { angle: 162.0, r: 37.0, half: vec2(5.2, 8.6), height: 27.0, face: 205.0, lichen: &[(0.6, 0.2)],
         carve: Carve { lean: vec2(0.9, -1.8), taper: 0.88, shoulder: 0.22, planes: &[(-40.0, 0.05, 0.64, 0.68), (25.0, -0.15, 0.4, 0.68), (130.0, -0.05, 0.45, 0.74)] } },
     Upright { angle: 349.0, r: 40.0, half: vec2(5.2, 7.4), height: 26.0, face: 10.0, lichen: &[(0.45, 0.2)],
@@ -715,9 +715,13 @@ fn menhir(g: &mut Geo, rng: &mut Rng, mat: Mat, shade: f32, (half, top): (Vec2, 
     let mut worn = Vec::new();
     if !fallen {
         let chips: Vec<_> = rings[2].iter().zip(&rings[3]).enumerate().map(|(i, (&a, &b))| {
-            let at = a.lerp(b, 0.18 + 0.29 * hash01(i as u32 * 157 + cut as u32));
+            // On the face of an upright the painting doesn't see, the crown's chipped
+            // edge runs evenly, so its facets don't hang down from the crown in long thin teeth:
+            // the broad planes below break that face instead.
+            let rear = carve.is_some() && outline[i].x * side < 0.0;
+            let at = a.lerp(b, if rear { 0.3 + 0.05 * (i as f32 * 1.7 + cut).sin() } else { 0.18 + 0.29 * hash01(i as u32 * 157 + cut as u32) });
             let axis = (at.truncate() - centre(at.z / height)).normalize_or_zero();
-            let bite = match i { 1 | 8 => 0.78, 4 | 10 => 0.55, _ => 0.0 };
+            let bite = if rear { 0.0 } else { match i { 1 | 8 => 0.78, 4 | 10 => 0.55, _ => 0.0 } };
             at - (axis * bite).extend(0.0)
         }).collect();
         rings.insert(3, chips);
