@@ -118,8 +118,10 @@ vec3 ring_light(vec3 stone, vec3 p, vec3 n, vec3 sun, float shadow, float sky, v
     float beds = noise(bed * 0.22 + vec3(0.0, 1.2, 0.3));
     float flakes = smoothstep(0.55, 0.61, beds * 0.73 + wash * 0.27);
     float skin = 0.89 + 0.078 * wash + 0.080 * grain + 0.036 * fleck + 0.052 * flakes;
-    // Weathering blotched at the scale of the larger facets.
+    // Weathering blotched at the scale of the larger facets, and within a broad face a gentle
+    // drift between warmer and cooler stone.
     skin *= 0.92 + 0.16 * noise(p * 0.085 + vec3(3.1, 0.0, 1.7));
+    stone *= mix(vec3(1.035, 1.0, 0.95), vec3(0.965, 0.98, 1.02), noise(p * 0.16 + vec3(7.3, 2.1, 0.0)));
     vec3 sunward = normalize(sun * vec3(1.70, 0.70, 0.86));
     float key = max(dot(n, sunward), 0.0) * mix(0.20, 1.0, shadow);
     // Breaks that look up catch a warmer light.
@@ -129,8 +131,8 @@ vec3 ring_light(vec3 stone, vec3 p, vec3 n, vec3 sun, float shadow, float sky, v
     float luma = dot(stone, vec3(0.30, 0.58, 0.12));
     // Planes turning away from both sun and sky go a deeper, cooler grey-brown.
     float open = 0.93 + 0.30 * dot(n, vec3(-0.60, 0.28, 0.75));
-    vec3 shaded = mix(stone, luma * vec3(0.99, 0.95, 0.93), (0.44 + 0.16 * (1.0 - clamp(open, 0.0, 1.0))) * (1.0 - key));
-    vec3 fill = shaded * vec3(0.78, 0.75, 0.72) * open * mix(0.70, 1.0, sqrt(sky));
+    vec3 shaded = mix(stone, luma * vec3(0.96, 0.94, 0.94), (0.48 + 0.18 * (1.0 - clamp(open, 0.0, 1.0))) * (1.0 - key));
+    vec3 fill = shaded * vec3(0.75, 0.73, 0.71) * open * mix(0.70, 1.0, sqrt(sky));
     vec3 lit = skin * (fill + stone * mix(vec3(0.50, 0.46, 0.39), vec3(0.58, 0.50, 0.37), upward) * key);
     float peak = max(lit.r, max(lit.g, lit.b));
     return lit * (1.0 - 0.49 * max(peak - 0.72, 0.0) / max(peak, 0.72));
