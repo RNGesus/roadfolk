@@ -3576,11 +3576,23 @@ fn harbour_light(painted: bool) -> RuinModel {
         // catch the light each its own way and never run on as one band, the waist, the
         // shoulders and the crown each its own plane; the top stone and the short arm as they
         // were.
-        let (wide, deep, roll) = ([0.1, 0.2, -0.2, 0.2, -0.15, 0.15][k], [0.0, 0.16, -0.12, 0.14, -0.1, 0.0][k], [0.0, 0.08, -0.06, 0.075, -0.045, 0.0][k]);
-        let stand = [0.0, 0.13, -0.11, 0.12, -0.1, 0.0][k];
+        let wide = [0.1, 0.2, -0.2, 0.2, -0.15, 0.15][k];
+        let set = |j: usize| vec3([0.0, 0.16, -0.12, 0.14, -0.1, 0.0][j], [0.0, 0.08, -0.06, 0.075, -0.045, 0.0][j], [0.0, 0.13, -0.11, 0.12, -0.1, 0.0][j]);
+        // At each joint between two stones both ends eased to meet halfway, depth, roll and how
+        // far each stands out alike, over their last few degrees only, so their mating faces
+        // fit, the inner curve carries across the seam with no dark wedge, and each stone keeps
+        // its own set through its body; only its outer width and its bevels change at the seam.
+        let (prev, next) = ([None, Some(0), Some(1), Some(2), None, Some(4)][k], [Some(1), Some(2), Some(3), None, Some(5), None][k]);
         let own = move |a: f32| {
             let (r0, r1, d, y, t) = shape(a);
-            (r0, r1 + wide * 0.5, d + deep, y + stand, t + roll)
+            let mut o = set(k);
+            for (end, other) in [(a0, prev), (a1, next)] {
+                if let Some(j) = other {
+                    let w = (1.0 - (a - end).abs() / 12.0).max(0.0);
+                    o += (set(j) - set(k)) * 0.5 * w * w * (3.0 - 2.0 * w);
+                }
+            }
+            (r0, r1 + wide * 0.5, d + o.x, y + o.z, t + o.y)
         };
         let bevel = [0.34, 0.27, 0.38, 0.28, 0.36, 0.28][k];
         // Lofted finely, so the curl runs round each stone smoothly.
