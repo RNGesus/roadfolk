@@ -832,7 +832,8 @@ fn menhir(g: &mut Geo, rng: &mut Rng, mat: Mat, shade: f32, (half, top): (Vec2, 
         let c = vec2(along * hy * taper(f) + centre(f).y, z0 + (height - z0) * f);
         let spread = Vec2::from_angle(rng.range(-0.49, 0.49));
         g.one_part(|g| {
-            for (dy, dz, r) in [(0.0, 0.0, 1.14), (1.32, 1.82, 0.91), (-1.42, -1.72, 0.90), (-0.94, 1.63, 0.70)] {
+            // Small colonies, unevenly spread: one larger, the rest scattered at odd distances.
+            for (dy, dz, r) in [(0.0, 0.0, 0.95), (1.85, 2.5, 0.6), (-1.05, -1.25, 0.72), (-0.45, 3.2, 0.46), (2.7, -0.55, 0.4)] {
                 let centre = c + spread.rotate(vec2(dy, dz)) * rng.range(0.94, 1.22);
                 let Some(mid) = on(g, centre) else { continue };
                 let turn = rng.range(0.0, PI);
