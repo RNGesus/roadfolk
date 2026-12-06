@@ -343,6 +343,9 @@ struct Carve {
     taper: f32,
     shoulder: f32,
     planes: &'static [(f32, f32, f32, f32)],
+    /// How much broader than usual its broken crown stays before it chips away down the
+    /// shoulders, 0..1.
+    crown: f32,
 }
 
 impl Upright {
@@ -356,17 +359,17 @@ impl Upright {
 /// where the path comes in between the two fallen stones.
 const RING: [Upright; 6] = [
     Upright { angle: 282.0, r: 36.0, half: vec2(5.5, 9.6), height: 31.0, face: 248.0, lichen: &[(0.62, -0.1)],
-        carve: Carve { lean: vec2(-0.5, 1.6), taper: 1.08, shoulder: 0.17, planes: &[(35.0, 0.04, 0.62, 0.68), (-60.0, -0.15, 0.35, 0.7), (150.0, -0.1, 0.5, 0.74)] } },
+        carve: Carve { lean: vec2(-0.5, 1.6), taper: 1.08, shoulder: 0.17, planes: &[(35.0, 0.04, 0.62, 0.68), (-60.0, -0.15, 0.35, 0.7), (150.0, -0.1, 0.5, 0.74)], crown: 0.0 } },
     Upright { angle: 232.0, r: 33.0, half: vec2(4.6, 8.6), height: 29.0, face: 249.0, lichen: &[(0.66, 0.25)],
-        carve: Carve { lean: vec2(0.7, -1.5), taper: 0.9, shoulder: -0.2, planes: &[(-30.0, 0.06, 0.66, 0.68), (70.0, -0.12, 0.4, 0.7), (-140.0, 0.0, 0.3, 0.74), (10.0, 0.45, 0.9, 0.72), (-20.0, 0.34, 0.36, 0.84)] } },
+        carve: Carve { lean: vec2(0.7, -1.5), taper: 1.12, shoulder: -0.12, planes: &[(-30.0, 0.06, 0.66, 0.68), (70.0, -0.12, 0.4, 0.7), (-140.0, 0.0, 0.3, 0.74), (10.0, 0.45, 0.9, 0.72), (-20.0, 0.34, 0.36, 0.84)], crown: 1.0 } },
     Upright { angle: 206.0, r: 35.0, half: vec2(3.8, 5.8), height: 25.0, face: 206.0, lichen: &[],
-        carve: Carve { lean: vec2(-1.2, 0.9), taper: 1.0, shoulder: 0.14, planes: &[(50.0, 0.0, 0.6, 0.7), (-45.0, -0.2, 0.3, 0.7), (-120.0, -0.1, 0.55, 0.76), (-15.0, 0.45, 0.88, 0.7), (20.0, 0.3, 0.42, 0.78)] } },
+        carve: Carve { lean: vec2(-1.2, 0.9), taper: 1.22, shoulder: 0.08, planes: &[(50.0, 0.0, 0.6, 0.7), (-45.0, -0.2, 0.3, 0.7), (-120.0, -0.1, 0.55, 0.76), (-15.0, 0.45, 0.88, 0.7), (20.0, 0.3, 0.42, 0.78)], crown: 1.0 } },
     Upright { angle: 162.0, r: 37.0, half: vec2(5.2, 8.6), height: 27.0, face: 205.0, lichen: &[(0.6, 0.2)],
-        carve: Carve { lean: vec2(0.9, -1.8), taper: 0.88, shoulder: 0.22, planes: &[(-40.0, 0.05, 0.64, 0.68), (25.0, -0.15, 0.4, 0.68), (130.0, -0.05, 0.45, 0.74)] } },
+        carve: Carve { lean: vec2(0.9, -1.8), taper: 0.88, shoulder: 0.22, planes: &[(-40.0, 0.05, 0.64, 0.68), (25.0, -0.15, 0.4, 0.68), (130.0, -0.05, 0.45, 0.74)], crown: 0.0 } },
     Upright { angle: 349.0, r: 40.0, half: vec2(5.2, 7.4), height: 26.0, face: 10.0, lichen: &[(0.45, 0.2)],
-        carve: Carve { lean: vec2(-0.7, -1.2), taper: 1.06, shoulder: -0.16, planes: &[(40.0, 0.06, 0.66, 0.7), (-70.0, -0.1, 0.45, 0.7), (160.0, -0.1, 0.35, 0.76)] } },
+        carve: Carve { lean: vec2(-0.7, -1.2), taper: 1.06, shoulder: -0.16, planes: &[(40.0, 0.06, 0.66, 0.7), (-70.0, -0.1, 0.45, 0.7), (160.0, -0.1, 0.35, 0.76)], crown: 0.0 } },
     Upright { angle: 94.0, r: 40.0, half: vec2(5.8, 9.4), height: 25.0, face: 73.0, lichen: &[(0.5, -0.3)],
-        carve: Carve { lean: vec2(0.6, 1.4), taper: 0.94, shoulder: 0.19, planes: &[(-55.0, 0.03, 0.6, 0.68), (60.0, -0.15, 0.35, 0.7), (-150.0, -0.05, 0.5, 0.75)] } },
+        carve: Carve { lean: vec2(0.6, 1.4), taper: 1.04, shoulder: 0.07, planes: &[(-55.0, 0.03, 0.6, 0.68), (60.0, -0.15, 0.35, 0.7), (-150.0, -0.05, 0.5, 0.75)], crown: 1.0 } },
 ];
 
 /// The fallen stones: (angle, distance, turn off the ring's line in degrees, size: length
@@ -661,7 +664,10 @@ fn menhir(g: &mut Geo, rng: &mut Rng, mat: Mat, shade: f32, (half, top): (Vec2, 
     };
     let dir = Vec2::from_angle(cut.to_radians());
     let tip = slope.to_radians().tan();
-    let plane = |p: Vec2| height + (p - centre(1.0)).dot(dir) * tip;
+    let crown = carve.map_or(0.0, |c| c.crown);
+    // A broad crown's high side broke off level a little above its middle, so it ends blunt
+    // in a second, offset break instead of rising to a wedge.
+    let plane = |p: Vec2| (height + (p - centre(1.0)).dot(dir) * tip).min(if crown > 0.0 { height + 1.6 } else { f32::INFINITY });
     let mut rings: Vec<Vec<Vec3>> = Vec::new();
     // Two planes meet at the crown. The longer chip cuts diagonally down one
     // shoulder; the rest of the crown retains the narrow bevel of the bedding plane.
@@ -669,8 +675,8 @@ fn menhir(g: &mut Geo, rng: &mut Rng, mat: Mat, shade: f32, (half, top): (Vec2, 
     let chip = vec2(side, rng.range(-0.88, 0.88)).normalize();
     let back = vec2(-side, -chip.y * 0.45 + dir.y * 0.70).normalize();
     let reach = |axis: Vec2| top.iter().map(|p| (p.truncate() - lean).dot(axis)).fold(0.0, f32::max);
-    let limit = reach(chip) * if fallen { 0.84 } else { 0.58 };
-    let back_limit = reach(back) * if fallen { 1.0 } else { 0.73 };
+    let limit = reach(chip) * if fallen { 0.84 } else { 0.58 + 0.16 * crown };
+    let back_limit = reach(back) * if fallen { 1.0 } else { 0.73 + 0.12 * crown };
     let mut cap = Vec::new();
     let mut lip = Vec::new();
     let mut shoulder = Vec::new();
