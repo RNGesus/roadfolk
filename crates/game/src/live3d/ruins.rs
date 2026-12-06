@@ -4554,29 +4554,42 @@ fn shrine() -> RuinModel {
         shrine_seam(g, stone, &[vec3(9.9, out, l0 + 0.6), vec3(10.2, out, l0 + 1.1), vec3(10.05, out, 9.6)], Vec3::Y, 0.1);
     });
     // The jambs: a dressed stone up each side of the passage to the lintel's underside, flush
-    // with both faces and standing forward of the post behind it, its edges deeply chamfered
-    // and chipped. Three joints, at heights staggered side to side, run across both its faces
-    // and round its corners on along its side in the passage.
+    // with both faces and standing forward of the post behind it, its upright edges deeply
+    // chamfered. Two of its front corners broken away, one by the passage and one by its outer
+    // side, at heights staggered side to side: each a deep bevelled bite carrying round the
+    // corner from the face along the side, its chamfer widening into it and narrowing out
+    // again with no overhang, so it stays lit and the stone's own outline runs on unbroken
+    // round it. No joints or flakes laid over it.
     for (edge, inner) in [(9.3_f32, -1.0_f32), (-0.9, 1.0)] {
         g.one_part(|g| {
             let out = edge - inner * 1.5;
             let (lo, hi) = (edge.min(out), edge.max(out));
-            let jamb = [vec2(lo, -2.0), vec2(hi, -2.0), vec2(hi, l0), vec2(lo, l0)];
-            prism_bevel(g, stone, 1.06, &jamb, (foot, 0.0), &[0, 2], 0.55);
-            let into = Vec3::X * inner;
-            for (z, tilt) in [(2.3 - 0.5 * inner, 0.16), (4.7 + 0.3 * inner, -0.12), (6.5 - 0.3 * inner, 0.1)] {
-                for (y, n) in [(0.0, Vec3::Y), (-foot, -Vec3::Y)] {
-                    shrine_joint(g, stone, &[vec3(out + 0.5 * inner, y, z + tilt), vec3((edge + out) * 0.5, y, z - tilt * 0.4), vec3(edge - 0.5 * inner, y, z - tilt)], n);
-                }
-                // Along its side in the passage, wandering.
-                let x = edge;
-                shrine_joint(g, stone, &[vec3(x, -0.6, z - tilt), vec3(x, -foot * 0.35, z - tilt + 0.22), vec3(x, -foot * 0.65, z - tilt - 0.12), vec3(x, -foot + 0.6, z - tilt + 0.1)], into);
+            // Its plan (x, and y back from the face), the front corner on side `chip` broken `k`
+            // of the way in (0 its plain chamfer): further along the side than across the face,
+            // hollowed between.
+            let c = 0.55;
+            let plan = |chip: f32, k: f32| {
+                let corner = |sx: f32, inw: f32| {
+                    let k = if chip == sx { k } else { 0.0 };
+                    let at = |(a, b): (f32, f32), (x, y): (f32, f32)| vec2(sx + inw * (a + (x - a) * k), -(b + (y - b) * k));
+                    vec![at((0.0, c), (0.0, 1.3)), at((c * 0.5, c * 0.5), (0.55, 0.6)), at((c, 0.0), (0.7, 0.0))]
+                };
+                let mut p = corner(lo, 1.0);
+                p.extend(corner(hi, -1.0).into_iter().rev());
+                p.extend([vec2(hi, -foot + c), vec2(hi - c, -foot), vec2(lo + c, -foot), vec2(lo, -foot + c)]);
+                p
+            };
+            // (the side broken, the break's foot and top), its deepest a little under halfway.
+            let breaks = if inner < 0.0 { [(out, 1.0, 2.6), (edge, 4.2, 5.9)] } else { [(edge, 2.0, 3.7), (out, 4.9, 6.4)] };
+            let mut under = -2.0;
+            for (sx, za, zb) in breaks {
+                let zm = za + (zb - za) * 0.45;
+                shrine_course(g, stone, 1.06, (&plan(sx, 0.0), under), (&plan(sx, 0.0), za));
+                shrine_course(g, stone, 1.06, (&plan(sx, 0.0), za), (&plan(sx, 1.0), zm));
+                shrine_course(g, stone, 1.06, (&plan(sx, 1.0), zm), (&plan(sx, 0.0), zb));
+                under = zb;
             }
-            // Chips out of its front edges: a large one at the passage corner, carrying in along
-            // the side, and a small one at the outer corner.
-            shrine_chip(g, stone, vec3(edge - 0.55 * inner, 0.0, 5.3 - 0.6 * inner), Vec3::Y, into * -1.0, 0.65);
-            shrine_chip(g, stone, vec3(edge, -0.55, 3.4 + 0.8 * inner), into, -Vec3::Y, 0.6);
-            shrine_chip(g, stone, vec3(out + 0.55 * inner, 0.0, 1.2 - 0.3 * inner), Vec3::Y, into, 0.4);
+            shrine_course(g, stone, 1.06, (&plan(lo, 0.0), under), (&plan(lo, 0.0), l0));
         });
     }
     // The top chiselled narrow front to back: over z 38 both faces lean in towards the slab's
@@ -4726,10 +4739,13 @@ fn shrine() -> RuinModel {
         // only past its edge and the lancet's frame runs on clean in front of them. Behind,
         // each stands out past the back face by its own amount, so from the side the shoulder
         // comes down in staggered ledges, not one plane.
-        (0.6, -5.4, 35.0, (45.2, 37.6), -0.15, (0.2, -0.8, -0.12), 0.24),
+        // Its inner end stopped short of the lancet and standing up past the gable's edge in a
+        // blunt step (its top's line kept), so neither pokes into the opening nor runs out
+        // past the edge in a thin wedge.
+        (-2.6, -5.4, 35.0, (41.15, 37.6), -0.15, (0.2, -0.8, -0.12), 0.24),
         // Halfway down, a crag standing well out to the right, its top falling steeply away,
         // so the gable spreads into the painting's broad A.
-        (-0.8, -7.2, 27.6, (38.8, 32.4), 0.1, (-0.1, -0.65, 0.16), 0.2),
+        (-1.8, -7.2, 27.6, (37.8, 32.4), 0.1, (-0.1, -0.65, 0.16), 0.2),
         // The tall block by the door, in four stones, each set in or out of the one under it
         // and turned a little, so its sides step and angle where they meet; the lower ones
         // further forward and deeper, so the door panel sits back between the buttresses and
@@ -5416,6 +5432,33 @@ fn shrine_chip(g: &mut Geo, mat: Mat, p: Vec3, n: Vec3, inw: Vec3, s: f32) {
     let (a, b, i, m) = (p - t * s, p + t * s * 0.8, p + inw * s * 0.9 + t * s * 0.2, p + inw * s * 0.2 - t * s * 0.1);
     face_to(g, mat, 1.0, (n * 0.6 - inw * 0.5 + t * 0.45).normalize(), &[a, m, i]);
     face_to(g, mat, 0.8, (n * 0.6 - inw * 0.5 - t * 0.45).normalize(), &[m, b, i]);
+}
+
+/// A course of a shrine stone from its plan at the foot to its plan at the top (x, and y back
+/// from the face; either way round, the two point for point), each at its level, both ends
+/// capped. Its sides lit as a bevelled prism's: a chamfer turned to the front a shade
+/// lighter, one turned to the back a shade darker. Laid in the part being built.
+fn shrine_course(g: &mut Geo, mat: Mat, shade: f32, (low, z0): (&[Vec2], f32), (high, z1): (&[Vec2], f32)) {
+    let n = low.len();
+    let ccw = (0..n).map(|i| low[i].perp_dot(low[(i + 1) % n])).sum::<f32>() > 0.0;
+    for i in 0..n {
+        let j = (i + 1) % n;
+        let q = [low[i].extend(z0), low[j].extend(z0), high[j].extend(z1), high[i].extend(z1)];
+        let t = (low[j] - low[i] + high[j] - high[i]).normalize_or_zero();
+        let out = if ccw { -t.perp() } else { t.perp() };
+        let mut nrm = (q[2] - q[0]).cross(q[3] - q[1]).normalize_or_zero();
+        if nrm.dot(out.extend(0.0)) < 0.0 {
+            nrm = -nrm;
+        }
+        let lit = if out.x.abs() > 0.2 && out.y.abs() > 0.2 { 1.0 + 0.04 * out.y.signum() } else { 1.0 };
+        let q = if (q[1] - q[0]).cross(q[3] - q[0]).dot(nrm) < 0.0 { [q[3], q[2], q[1], q[0]] } else { q };
+        fine_quad(g, mat, shade * lit, nrm, q, |p| vec2(p.x + p.y, p.z), CELL);
+    }
+    let tris = ear_clip(low);
+    for (plan, z, up) in [(low, z0, -Vec3::Z), (high, z1, Vec3::Z)] {
+        let tris: Vec<[Vec3; 3]> = tris.iter().map(|t| t.map(|k| plan[k].extend(z))).collect();
+        fine_tris(g, mat, shade, up, &tris);
+    }
 }
 
 /// A chiselled plane on a shrine face (facing `n`), its corners `pts` (three or four, laid on
