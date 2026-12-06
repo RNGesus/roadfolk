@@ -3143,12 +3143,16 @@ fn harbour_pillow(g: &mut Geo, mat: Mat, shade: f32, c: Vec2, half: Vec2, (z0, z
 }
 
 /// A driftwood post at `p`, `r` across, from under the water up to `top`: eight facets round,
-/// each its own shade as grain, its top edge bevelled all round to a flat end split straight
-/// across by a dark crack. One part, and the crack.
-fn harbour_post(g: &mut Geo, rng: &mut Rng, p: Vec2, r: f32, top: f32) {
+/// each its own shade as grain, its top sawn off aslant by `cut` (its rise across it) and
+/// bevelled all round, `lid` of it left flat, split across by a dark crack; down its sides
+/// the timber split along its grain, `splits` (a facet, how far down from its top). One part,
+/// and the cracks.
+#[allow(clippy::too_many_arguments)]
+fn harbour_post(g: &mut Geo, rng: &mut Rng, p: Vec2, r: f32, top: f32, cut: Vec2, lid: f32, splits: &[(usize, f32)]) {
     let mat = Mat::Driftwood;
     let turn = rng.range(0.0, TAU);
     let corner = |i: usize, k: f32| p + Vec2::from_angle(turn + (i % 8) as f32 / 8.0 * TAU) * r * k;
+    let at = |q: Vec2, z: f32| q.extend(z + cut.dot(q - p));
     let shoulder = top - 0.3;
     g.one_part(|g| {
         for i in 0..8 {
@@ -3156,16 +3160,27 @@ fn harbour_post(g: &mut Geo, rng: &mut Rng, p: Vec2, r: f32, top: f32) {
             let n = ((a + b) * 0.5 - p).normalize_or_zero().extend(0.0);
             let shade = rng.range(0.8, 1.06);
             let along = (b - a).normalize_or_zero().extend(0.0);
-            fine_quad(g, mat, shade, n, [a.extend(-6.0), b.extend(-6.0), b.extend(shoulder), a.extend(shoulder)], |q| vec2(q.dot(along), q.z), 1.6);
-            let (c, d) = (corner(i, 0.74).extend(top), corner(i + 1, 0.74).extend(top));
-            let bevel = (b.extend(shoulder) - a.extend(shoulder)).cross(c - a.extend(shoulder)).normalize_or_zero();
-            face_to(g, mat, shade * 1.04, if bevel.z < 0.0 { -bevel } else { bevel }, &[a.extend(shoulder), b.extend(shoulder), d, c]);
+            fine_quad(g, mat, shade, n, [a.extend(-6.0), b.extend(-6.0), at(b, shoulder), at(a, shoulder)], |q| vec2(q.dot(along), q.z), 1.6);
+            let (c, d) = (at(corner(i, lid), top), at(corner(i + 1, lid), top));
+            let bevel = (at(b, shoulder) - at(a, shoulder)).cross(c - at(a, shoulder)).normalize_or_zero();
+            face_to(g, mat, shade * 1.04, if bevel.z < 0.0 { -bevel } else { bevel }, &[at(a, shoulder), at(b, shoulder), d, c]);
         }
-        let lid: Vec<Vec3> = (0..8).map(|i| corner(i, 0.74).extend(top)).collect();
-        face_to(g, mat, 1.08, Vec3::Z, &lid);
+        let face: Vec<Vec3> = (0..8).map(|i| at(corner(i, lid), top)).collect();
+        face_to(g, mat, 1.08, (-cut).extend(1.0).normalize(), &face);
     });
-    let across = Vec2::from_angle(turn + 0.2) * r * 0.74;
-    crack(g, &[(p - across).extend(top), (p + across).extend(top)], Vec3::Z, 0.14);
+    let across = Vec2::from_angle(turn + 0.2) * r * lid;
+    crack(g, &[at(p - across, top), at(p + across, top)], (-cut).extend(1.0).normalize(), 0.14);
+    // A shorter check out from its heart the other way.
+    crack(g, &[at(p + across * 0.1, top), at(p + Vec2::from_angle(turn + 2.1) * r * lid * 0.9, top)], (-cut).extend(1.0).normalize(), 0.1);
+    // Each split down the middle of its facet from just under the bevel, wandering a little.
+    for &(i, long) in splits {
+        let (a, b) = (corner(i, 1.0), corner(i + 1, 1.0));
+        let n = ((a + b) * 0.5 - p).normalize_or_zero();
+        let along = (b - a).normalize_or_zero();
+        let z0 = at((a + b) * 0.5, shoulder).z - 0.05;
+        let points: Vec<Vec3> = [0.0, 0.4, 1.0].iter().zip([0.0, 0.1, -0.06]).map(|(&t, w)| ((a + b) * 0.5 + along * w * r).extend(z0 - long * t)).collect();
+        crack(g, &points, n.extend(0.0), 0.1);
+    }
 }
 
 /// Broken pale foam round a post at `p`, `r` across, on the water: two rings of flecks of
@@ -3793,42 +3808,51 @@ fn harbour_light(painted: bool) -> RuinModel {
         }
         pose(&mut g, from, turn, at);
     }
-    // Paired jetty posts out in the open water, cut off at uneven heights with split tops,
-    // grained, mossy up their lower third, a riveted copper band round each and two straps
-    // round the pair; ripples round their feet.
+    // Paired jetty posts out in the open water, each cut off at its own height and slant, its
+    // timber split down its sides, grained, mossy up their lower third; an iron band wrapped
+    // round each, riveted, and a short iron bar between the two; ripples round their feet.
     let mut foam = Rng::new(0x4a82);
-    for (c, h) in [(vec2(18.0, -15.0), 8.2), (vec2(21.0, -1.0), 7.4)] {
+    for (pair, (c, h)) in [(vec2(18.0, -15.0), 8.2), (vec2(21.0, -1.0), 7.4)].into_iter().enumerate() {
         let across = vec2(-1.0, 1.0).normalize() * 1.6;
         let (a, b) = (c - across, c + across);
         let r = 1.25;
         let from = g.vertices.len();
-        for (i, p) in [a, b].into_iter().enumerate() {
-            let top = h + i as f32 * 0.9 + rng.range(-0.3, 0.3);
-            harbour_post(&mut g, &mut rng, p, r, top);
+        // (how much taller or shorter, its top's slant, how much of it left flat, its splits)
+        let posts = [
+            [(0.0, vec2(0.26, 0.1), 0.66, [(1, 2.6), (2, 1.2), (4, 1.4), (6, 3.4)]), (1.6, vec2(-0.06, 0.04), 0.78, [(0, 1.8), (3, 3.8), (5, 1.1), (7, 2.6)])],
+            [(1.3, vec2(-0.12, -0.24), 0.6, [(0, 1.6), (2, 3.0), (5, 2.0), (7, 1.2)]), (-0.1, vec2(0.3, -0.12), 0.72, [(1, 1.5), (3, 2.4), (4, 1.0), (6, 2.9)])],
+        ][pair];
+        for (p, (more, cut, lid, splits)) in [a, b].into_iter().zip(posts) {
+            let top = h + more + rng.range(-0.3, 0.3);
+            harbour_post(&mut g, &mut rng, p, r, top, cut, lid, &splits);
         }
         let wood = Vec3::from_array(Mat::Driftwood.rgb().map(f32::from));
         harbour_moss(&mut g, from, wood, (-0.3, h * 0.5), 1.0, c.x);
         let z = h * 0.55;
         let iron = g.vertices.len();
-        for p in [a, b] {
-            kit::rod(&mut g, Mat::OldCopper, Mat::OldCopper, 0.95, p.extend(z - 0.45), p.extend(z + 0.45), r + 0.22, 12);
+        let along = (b - a).normalize();
+        for (p, toward) in [(a, along), (b, -along)] {
+            // Each band wrapped close round its post, a lap where its ends overlap, away from
+            // the bar.
+            kit::rod(&mut g, Mat::OldCopper, Mat::OldCopper, 0.95, p.extend(z - 0.42), p.extend(z + 0.42), r + 0.12, 12);
+            let lap = -toward.perp() * (r + 0.14);
+            kit::cuboid(&mut g, Mat::OldCopper, 0.9, (p + lap - toward * 0.35).extend(z - 0.46), (toward * 0.7).extend(0.0), (lap.normalize() * 0.14).extend(0.0), Vec3::Z * 0.92, 0.04);
             // Rivets of dark iron, plain, so they add no ink of their own.
             for k in 0..3 {
-                let q = (p + Vec2::from_angle(k as f32 / 3.0 * TAU + 0.4) * (r + 0.24)).extend(z);
-                kit::cuboid(&mut g, Mat::Iron, 0.7, q - Vec3::splat(0.14), Vec3::X * 0.28, Vec3::Y * 0.28, Vec3::Z * 0.28, 0.07);
+                let q = (p + Vec2::from_angle(k as f32 / 3.0 * TAU + 0.4) * (r + 0.16)).extend(z);
+                kit::cuboid(&mut g, Mat::Iron, 0.7, q - Vec3::splat(0.12), Vec3::X * 0.24, Vec3::Y * 0.24, Vec3::Z * 0.24, 0.06);
             }
             harbour_ripples(&mut g, &mut foam, p, r);
         }
-        // The straps lie flush on the bands, a thin plate either side of the pair.
-        let along = (b - a).normalize();
-        let side = vec2(-along.y, along.x);
-        for s in [-1.0, 1.0] {
-            let o = (a + side * s * (r + 0.16)).extend(z - 0.4);
-            kit::cuboid(&mut g, Mat::OldCopper, 0.95, o, (b - a).extend(0.0), (side * 0.12 * s).extend(0.0), Vec3::Z * 0.8, 0.04);
-            // Chunky studs along it, plain iron, so they add no ink of their own.
-            for t in [0.22, 0.5, 0.78] {
-                let q = (a + (b - a) * t + side * s * (r + 0.36)).extend(z);
-                kit::cuboid(&mut g, Mat::Iron, 0.75, q - Vec3::splat(0.22), Vec3::X * 0.44, Vec3::Y * 0.44, Vec3::Z * 0.44, 0.12);
+        // The bar between them, from band to band across the gap, as broad as the gap is and
+        // a little lower than the bands, two bolt heads on either face.
+        let side = along.perp();
+        let (s0, s1) = (a + along * (r - 0.2), b - along * (r - 0.2));
+        kit::cuboid(&mut g, Mat::OldCopper, 0.95, (s0 - side * 0.75).extend(z - 0.36), (s1 - s0).extend(0.0), (side * 1.5).extend(0.0), Vec3::Z * 0.72, 0.05);
+        for q in [s0.lerp(s1, 0.3), s0.lerp(s1, 0.7)] {
+            for s in [-1.0, 1.0] {
+                let q = (q + side * s * 0.78).extend(z);
+                kit::cuboid(&mut g, Mat::Iron, 0.75, q - Vec3::splat(0.13), Vec3::X * 0.26, Vec3::Y * 0.26, Vec3::Z * 0.26, 0.06);
             }
         }
         // The bands and straps weathered dark iron, not the tower's red collar: inked still, a
