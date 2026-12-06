@@ -358,9 +358,9 @@ const RING: [Upright; 6] = [
     Upright { angle: 282.0, r: 36.0, half: vec2(5.5, 9.6), height: 31.0, face: 248.0, lichen: &[(0.62, -0.1)],
         carve: Carve { lean: vec2(-0.5, 1.6), taper: 1.08, shoulder: 0.17, planes: &[(35.0, 0.04, 0.62, 0.68), (-60.0, -0.15, 0.35, 0.7), (150.0, -0.1, 0.5, 0.74)] } },
     Upright { angle: 232.0, r: 33.0, half: vec2(4.6, 8.6), height: 29.0, face: 249.0, lichen: &[(0.66, 0.25)],
-        carve: Carve { lean: vec2(0.7, -1.5), taper: 0.9, shoulder: -0.2, planes: &[(-30.0, 0.06, 0.66, 0.68), (70.0, -0.12, 0.4, 0.7), (-140.0, 0.0, 0.3, 0.74)] } },
+        carve: Carve { lean: vec2(0.7, -1.5), taper: 0.9, shoulder: -0.2, planes: &[(-30.0, 0.06, 0.66, 0.68), (70.0, -0.12, 0.4, 0.7), (-140.0, 0.0, 0.3, 0.74), (10.0, 0.45, 0.9, 0.72), (-20.0, 0.34, 0.36, 0.84)] } },
     Upright { angle: 206.0, r: 35.0, half: vec2(3.8, 5.8), height: 25.0, face: 206.0, lichen: &[],
-        carve: Carve { lean: vec2(-1.2, 0.9), taper: 1.0, shoulder: 0.14, planes: &[(50.0, 0.0, 0.6, 0.7), (-45.0, -0.2, 0.3, 0.7), (-120.0, -0.1, 0.55, 0.76)] } },
+        carve: Carve { lean: vec2(-1.2, 0.9), taper: 1.0, shoulder: 0.14, planes: &[(50.0, 0.0, 0.6, 0.7), (-45.0, -0.2, 0.3, 0.7), (-120.0, -0.1, 0.55, 0.76), (-15.0, 0.45, 0.88, 0.7), (20.0, 0.3, 0.42, 0.78)] } },
     Upright { angle: 162.0, r: 37.0, half: vec2(5.2, 8.6), height: 27.0, face: 205.0, lichen: &[(0.6, 0.2)],
         carve: Carve { lean: vec2(0.9, -1.8), taper: 0.88, shoulder: 0.22, planes: &[(-40.0, 0.05, 0.64, 0.68), (25.0, -0.15, 0.4, 0.68), (130.0, -0.05, 0.45, 0.74)] } },
     Upright { angle: 349.0, r: 40.0, half: vec2(5.2, 7.4), height: 26.0, face: 10.0, lichen: &[(0.45, 0.2)],
@@ -715,9 +715,13 @@ fn menhir(g: &mut Geo, rng: &mut Rng, mat: Mat, shade: f32, (half, top): (Vec2, 
     let mut worn = Vec::new();
     if !fallen {
         let chips: Vec<_> = rings[2].iter().zip(&rings[3]).enumerate().map(|(i, (&a, &b))| {
-            let at = a.lerp(b, 0.18 + 0.29 * hash01(i as u32 * 157 + cut as u32));
+            // On the face of an upright the painting doesn't see, the crown's chipped
+            // edge runs evenly, so its facets don't hang down from the crown in long thin teeth:
+            // the broad planes below break that face instead.
+            let rear = carve.is_some() && outline[i].x * side < 0.0;
+            let at = a.lerp(b, if rear { 0.3 + 0.05 * (i as f32 * 1.7 + cut).sin() } else { 0.18 + 0.29 * hash01(i as u32 * 157 + cut as u32) });
             let axis = (at.truncate() - centre(at.z / height)).normalize_or_zero();
-            let bite = match i { 1 | 8 => 0.78, 4 | 10 => 0.55, _ => 0.0 };
+            let bite = if rear { 0.0 } else { match i { 1 | 8 => 0.78, 4 | 10 => 0.55, _ => 0.0 } };
             at - (axis * bite).extend(0.0)
         }).collect();
         rings.insert(3, chips);
@@ -878,9 +882,10 @@ fn capstone(g: &mut Geo, rng: &mut Rng, (len, depth, thick): (f32, f32, f32), sm
     } else {
         [(0.0, 0.0), (-0.07, 0.02), (-0.13, 0.0), (-0.15, -0.07), (-0.08, -0.13), (0.0, -0.15), (0.02, -0.09), (-0.05, -0.02), (0.0, 0.0)]
     };
-    // The small one: a shallow saddle between two low humps, the left a little lower.
-    let saddle = [(-0.55, 0.33, 0.29, 0.62), (-0.45, 0.43, 0.41, 0.76), (-0.28, 0.50, 0.43, 0.9),
-        (-0.17, 0.44, 0.48, 0.87), (0.025, 0.36, 0.41, 0.72), (0.16, 0.44, 0.42, 0.8),
+    // The small one: a clear dip between two unequal shoulders, the left long and low, the
+    // right short and higher.
+    let saddle = [(-0.55, 0.33, 0.29, 0.62), (-0.45, 0.43, 0.41, 0.8), (-0.28, 0.50, 0.43, 0.88),
+        (-0.17, 0.44, 0.48, 0.84), (0.025, 0.36, 0.41, 0.6), (0.16, 0.44, 0.42, 0.78),
         (0.30, 0.45, 0.48, 1.0), (0.43, 0.46, 0.38, 0.99), (0.54, 0.26, 0.31, 0.59)];
     let mut sections = Vec::new();
     for (s, &(u, near, far, h)) in if small { &saddle } else { &large }.iter().enumerate() {
@@ -892,7 +897,9 @@ fn capstone(g: &mut Geo, rng: &mut Rng, (len, depth, thick): (f32, f32, f32), sm
         let high = h * thick * 0.86;
         let shoulder = rng.range(0.43, 0.58) + if u > 0.18 { 0.11 } else { 0.0 };
         let point = |dx: f32, y: f32, z: f32| {
-            let end = if !small && f32::abs(u) > 0.49 { u.signum() * (z * 0.16 - y * 0.18) } else { 0.0 };
+            // Its ends broke across it at a slant, the small one's each its own way.
+            let end = if f32::abs(u) < 0.49 { 0.0 } else if !small { u.signum() * (z * 0.16 - y * 0.18) }
+                else if u < 0.0 { -(z * 0.22 - y * 0.42) } else { z * 0.26 + y * 0.12 };
             vec3(x + dx * rake + y * 0.11 - end, y, foot + z)
         };
         // The large one's belly is shallow through the middle and bevels up into either end, a
@@ -938,7 +945,9 @@ fn capstone(g: &mut Geo, rng: &mut Rng, (len, depth, thick): (f32, f32, f32), sm
             }
         }
         for (row, sign) in [(&sections[0], -1.0), (sections.last().unwrap(), 1.0)] {
-            let cheek = row[3].lerp(row[7], 0.57);
+            // The small one's ends are each a snapped face, nearly flat, standing a little proud
+            // only towards the top.
+            let cheek = if small { row.iter().copied().sum::<Vec3>() / row.len() as f32 + vec3(sign * 0.35, 0.0, thick * 0.12) } else { row[3].lerp(row[7], 0.57) };
             for j in 0..row.len() {
                 let t = [row[j], row[(j + 1) % row.len()], cheek];
                 let n = (t[1] - t[0]).cross(t[2] - t[0]).normalize_or_zero();
@@ -2687,9 +2696,10 @@ fn stone_ring() -> RuinModel {
     let mut mist = Vec::new();
     // (pair, length, depth, thickness, tip up at +x in radians, how far it hangs below the
     // usual height). The large one tips down to its lower inner support and hangs lower, so a
-    // like narrow strip of air shows over both. The small one hangs lower still, tipped so its
-    // near right end stays a little higher over its outer support than its left over its inner.
-    let caps = [((0usize, 1usize), 36.0f32, 14.0f32, 11.0f32, -0.11f32, 2.6f32), ((2, 3), 30.0, 10.0, 7.5, 0.1, 3.9)];
+    // like narrow strip of air shows over both. The small one hangs a little lower and tips up
+    // only gently at its near right end, so a like clear strip of air shows over both its
+    // supports from the front and from behind.
+    let caps = [((0usize, 1usize), 36.0f32, 14.0f32, 11.0f32, -0.11f32, 2.6f32), ((2, 3), 30.0, 10.0, 7.5, 0.07, 0.8)];
     for (k, (pair, len, depth, thick, tip, sink)) in caps.into_iter().enumerate() {
         let (a, b) = (&RING[pair.0], &RING[pair.1]);
         let mid = (a.spot() + b.spot()) * 0.5;
