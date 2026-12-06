@@ -1099,22 +1099,25 @@ fn vein_face(z: f32) -> f32 {
 
 /// Cut the crystal into the existing faces. The long edges of the cut have a
 /// common bearing. Between them the bed keeps the relief of the surrounding course.
-fn tower_vein(g: &mut Geo, o: Vec2, s: f32, top: f32) {
+fn tower_vein(g: &mut Geo, o: Vec2, s: f32, fracture: f32, top: f32) {
     // Across the cut: undisturbed wall, chipped lip, shadowed bank, mineral bed, far lip.
     let across = [-1.51, -1.28, -0.93, -0.58, 0.06, 0.62, 0.96, 1.21, 1.58];
     let depth = [0.0, -0.078, 0.47, 0.54, 0.47, 0.44, 0.38, -0.07, 0.0];
     let crystal = [vec3(10., 92., 97.), vec3(13., 157., 164.), vec3(52., 196., 188.), vec3(24., 169., 166.), vec3(19., 125., 130.)];
     let root = SEAM_ROOT;
-    let length = top - root;
-    let levels = [-100., root - 0.44, root, root + 0.20 * length, root + 0.46 * length, root + 0.70 * length, root + 0.86 * length, top, 100.];
+    let length = fracture - root;
+    let head = top - 0.65;
+    let levels = [-100., root - 0.44, root, root + 0.20 * length, root + 0.46 * length, root + 0.70 * length, root + 0.86 * length, head, top, 100.];
     let n = Vec3::X * s;
     let u = |p: Vec3| ((p.y - o.y) * s - (TOWER_BAND.1 - SEAM_IN)) / SEAM_WIDTH_SCALE;
+    // The stone returns from the slanted head of the crystal to the back of the notch.
+    let head_slope = |p: Vec3| -0.45 * u(p).clamp(across[2], across[6]);
     // One shear cuts through the whole crystal at an angle. The lower
     // corner meets the narrow crack below, on the same side as the lit lip.
     let height = |p: Vec3, level: f32| {
         let cut = if level == levels[1] || level == root {
             1.03 * u(p).clamp(across[2], across[6]) + 0.46
-        } else if level == top { -0.63 * u(p) } else if level > root && level < top {
+        } else if level == head { head_slope(p) } else if level > root && level < head {
             // Oblique ends of the long crystal facets. Each stops at its neighbour's edge.
             let span = u(p).clamp(across[0], across[8]);
             if level == levels[3] || level == levels[5] { 0.82 * span } else { -0.67 * span }
@@ -1130,7 +1133,7 @@ fn tower_vein(g: &mut Geo, o: Vec2, s: f32, top: f32) {
         let v = [idx[0], idx[1], idx[2]].map(|i| source[i as usize]);
         let stone = v[0].normal.w == super::Grain::HewnBasalt as u8 as f32 || v[0].normal.w == super::Grain::HewnBasaltRim as u8 as f32;
         if !stone || v.iter().all(|v| (v.position.x - o.x) * s <= 8.0) || v.iter().all(|v| height(v.position, levels[1]) <= 0.0)
-            || v.iter().all(|v| height(v.position, top) >= 0.85)
+            || v.iter().all(|v| v.position.z >= top)
             || v.iter().all(|v| u(v.position) <= across[0]) || v.iter().all(|v| u(v.position) >= across[8]) {
             // Carry each untouched corner once. Superseded wall normals must also
             // leave the mesh: the ink and sky bake average every corner at a position.
@@ -1159,21 +1162,23 @@ fn tower_vein(g: &mut Geo, o: Vec2, s: f32, top: f32) {
                 let poly = clip(&clip(&strip, |t| height(p(t), zz[0])), |t| -height(p(t), zz[1]));
                 if poly.len() < 3 { continue; }
                 let mid = p(poly.iter().copied().sum::<Vec2>() / poly.len() as f32);
-                let bank = band > 0 && band < across.len() && row > 0 && (mid.x - o.x) * s > 8.0 && height(mid, top) < 0.85;
+                let bank = band > 0 && band < across.len() && row > 0 && row < levels.len() - 2 && (mid.x - o.x) * s > 8.0;
                 // At the root the mineral also lines the steep side of the hairline
                 // crack. Higher up it follows only the outward faces of the courses.
                 let wall = mid.z < 41.0 || v[0].normal.truncate().dot(n) > 0.4;
-                let bed = bank && (3..=6).contains(&band) && row >= 2 && row < levels.len() - 2 && (mid.x - o.x) * s > 9.15 && wall;
+                let bed = bank && (3..=6).contains(&band) && row >= 2 && row < levels.len() - 3 && (mid.x - o.x) * s > 9.15 && wall;
                 // A long diagonal cleavage splits the two clear middle slivers. It
                 // crosses the underlying wall triangles on one plane, keeping the
                 // facets continuous when the crystal passes a course or a crack.
                 let blade = bed && (band == 4 || band == 5);
                 let pieces = if blade {
+                    // The notch crops the last facet partway across its natural diagonal.
+                    let facet_top = if zz[1] == head { fracture } else { zz[1] };
                     let cleave = |t: Vec2| {
                         let at = p(t);
                         let f = (u(at) - across[band - 1]) / (across[band] - across[band - 1]);
                         let up = if (row + band) % 2 == 0 { f } else { 1.0 - f };
-                        at.z - zz[0] - (zz[1] - zz[0]) * (0.08 + 0.84 * up)
+                        at.z - zz[0] - (facet_top - zz[0]) * (0.08 + 0.84 * up)
                     };
                     [clip(&poly, cleave), clip(&poly, |t| -cleave(t))]
                 } else { [poly, Vec::new()] };
@@ -1200,7 +1205,8 @@ fn tower_vein(g: &mut Geo, o: Vec2, s: f32, top: f32) {
                             let j = band - 1;
                             let f = ((u(at) - across[j]) / (across[band] - across[j])).clamp(0.0, 1.0);
                             let d = depth[j] + (depth[band] - depth[j]) * f;
-                            let end = (height(at, levels[1]) / (levels[2] - levels[1])).clamp(0.0, 1.0) * (1.0 - height(at, top) / 0.85).clamp(0.0, 1.0);
+                            let top_bevel = ((top - at.z) / (top - head - head_slope(at))).clamp(0.0, 1.0);
+                            let end = (height(at, levels[1]) / (levels[2] - levels[1])).clamp(0.0, 1.0) * top_bevel;
                             // Seat both sides of the groove on the same ruled plane. The
                             // outside blends back into the old stone. Only the middle of
                             // the bed keeps the small steps and hollows in its original face.
@@ -1921,7 +1927,7 @@ fn watchtower() -> RuinModel {
     g.one_part(|g| {
         for i in 0..deck {
             let mut lid: Vec<Vec2> = piece(g, i).into_iter().map(|p| p.truncate()).collect();
-            // Leave bare stone at the two exposed lips where the vein cuts back into the rim.
+            // Leave bare stone along the two exposed lips above the veins.
             for s in [-1.0, 1.0] { lid = clip(&lid, |p| h - 1.50 - s * (p.x - o.x)); }
             lids.push(lid);
         }
@@ -2045,20 +2051,23 @@ fn watchtower() -> RuinModel {
 
     // The seams, where the stone has split: one in the +x face a little in from the front
     // (+x +y) corner, and one in the -x face as far in from the rear (-x -y) corner, as the
-    // paintings set them off the edge. Each runs from the shaft's middle up through the band
-    // into the crown (the rear one only to its broken top), with a faint glow spilling round it.
+    // paintings set them off the edge. Each runs from the shaft's middle to the notch at
+    // the head of the window band, with a faint glow spilling round it.
     let mut halos = Vec::new();
     for s in [1.0, -1.0] {
-        // Up into the broken crown, its tip a little under the stone's bevelled edge.
+        // The break overhead sets the spacing of the facets and glow along each seam.
         let shoulder = |offset| crown_at(vec2(s * (h - 0.05), s * (h - SEAM_IN + offset)));
-        let z_top = 0.5 * (shoulder(-1.1) + shoulder(1.1)) - if s > 0.0 { 0.75 } else { 1.15 };
-        tower_vein(&mut g, o, s, z_top);
+        let fracture = 0.5 * (shoulder(-1.1) + shoulder(1.1)) - if s > 0.0 { 0.75 } else { 1.15 };
+        // The notches over the windows follow the bed that falls toward the broken shoulder.
+        let notch = 64.48 + 0.15 * s * SEAM_IN;
+        tower_vein(&mut g, o, s, fracture, notch);
         if SEAM_GLOW {
             let from = SEAM_ROOT + 1.45;
-            let to = z_top - 0.8;
+            let to = fracture - 0.8;
             let count = ((to - from) / 1.65).round() as usize;
             for i in 0..count {
                 let z = from + (to - from) * (i as f32 + 0.5) / count as f32;
+                if z > notch - 0.8 { break; }
                 halos.push(Halo { at: o3 + vec3(s * (vein_face(z) + 0.05), s * (h - SEAM_IN), z), r: 1.45, strength: 0.13, tune: "watchtower.vein" });
             }
         }
@@ -2136,20 +2145,20 @@ fn watchtower() -> RuinModel {
 }
 
 /// The floating parts of the broken deck. A transverse fracture displaces the right
-/// half of the larger slab. The underside narrows to a broken keel below its right end.
+/// half of the larger slab. Its shallow underside ends in a short wedge on the right.
 fn tower_fragments(wear: &mut Rng) -> Vec<Floating> {
     let stone = Mat::Basalt;
     let across_view = Quat::from_rotation_z(std::f32::consts::FRAC_PI_4 * 3.0);
     let tip_to = |d: Vec2, a: f32| Quat::from_axis_angle(Vec3::Z.cross(d.normalize().extend(0.0)), a);
-    let slab_at = vec3(1.20, 6.05, 85.88);
+    let slab_at = vec3(1.20, 6.05, 86.82);
     let mut piece = Geo::default();
     let mut sections = Vec::new();
     for (i, (front, ridge, back, low)) in [
-        (vec3(-8.55, -2.29, -0.26), vec3(-8.44, 0.56, 0.51), vec3(-7.82, 2.75, 0.57), -2.60),
-        (vec3(-5.85, -3.68, 0.17), vec3(-5.14, 1.25, 1.42), vec3(-5.55, 4.15, 1.05), -2.85),
-        (vec3(-0.88, -4.18, 0.82), vec3(0.85, 2.10, 2.48), vec3(1.98, 4.52, 2.33), -4.25),
-        (vec3(3.90, -4.27, -0.22), vec3(4.8, 0.62, 1.95), vec3(5.14, 3.74, 1.22), -5.65),
-        (vec3(6.86, -2.34, -1.35), vec3(6.91, 0.4, -0.80), vec3(6.48, 2.42, -0.34), -7.52),
+        (vec3(-8.55, -2.29, -0.26), vec3(-8.44, 0.56, 0.51), vec3(-7.82, 2.75, 0.57), -2.25),
+        (vec3(-5.85, -3.68, 0.17), vec3(-5.14, 1.25, 1.42), vec3(-5.55, 4.15, 1.05), -2.46),
+        (vec3(-0.88, -4.18, 0.82), vec3(0.85, 2.10, 2.22), vec3(1.98, 4.52, 2.06), -2.43),
+        (vec3(3.90, -4.27, -0.22), vec3(4.8, 0.62, 1.76), vec3(5.14, 3.74, 1.22), -2.93),
+        (vec3(6.86, -2.94, -1.35), vec3(6.91, 0.4, -0.80), vec3(6.48, 2.70, -0.34), -3.70),
     ].into_iter().enumerate() {
         let f = front + vec3(0.06, -[0.39, 0.62, 0.35, 0.82, 0.45][i], -[0.54, 0.78, 0.39, 0.99, 0.55][i]);
         let b = back + vec3(-0.07, 0.38, -0.55);
@@ -2157,16 +2166,17 @@ fn tower_fragments(wear: &mut Rng) -> Vec<Floating> {
             vec3(back.x + 0.55, b.y * 0.66, low + 0.68),
             vec3(ridge.x + 0.84, 0.35, low - 0.45),
             vec3(front.x + 0.69, f.y * 0.72, low + 0.42), f];
-        // Save the point of the fracture where the two inclined beds meet.
-        // On either side a larger chip has taken away the square heel.
+        // A short heel where the two inclined beds meet. It ends in a
+        // bevel across the slab's thickness, visible even from the narrow side.
         if i == 3 {
-            row[5].z -= 0.46;
+            row[5].z -= 0.18;
             row[6] += vec3(0.14, 0.22, 0.34);
         } else if i == 4 {
-            row[4] += vec3(1.28, -0.48, 0.94);
-            row[5] += vec3(2.84, -0.49, -0.38);
-            row[6] += vec3(1.18, 0.59, 0.79);
+            row[4] += vec3(1.73, 0.33, -0.07);
+            row[5] += vec3(1.89, -0.64, 0.46);
+            row[6] += vec3(1.62, -0.31, 0.01);
         }
+        for p in &mut row { p.y *= 1.18; }
         sections.push(row);
         if i == 2 {
             for (p, shift) in row.iter_mut().zip([0.20, 0.34, 0.15, 0.08, 0.0, 0.0, 0.0, 0.10]) {
@@ -2230,10 +2240,10 @@ fn tower_fragments(wear: &mut Rng) -> Vec<Floating> {
         let p = sections[2][side].lerp(sections[2][side + 1], t);
         tower_grass(&mut piece, wear, p - Vec3::Z * 0.04, size);
     }
-    tilt(&mut piece, across_view * tip_to(vec2(1.0, 0.45), 0.31));
+    tilt(&mut piece, across_view * Quat::from_rotation_z(-0.50) * tip_to(vec2(0.90, 1.0), 0.28));
     shift(&mut piece, slab_at);
     let mut chip = Geo::default();
-    let chip_at = slab_at + across_view * vec3(5.58, -0.02, 6.60);
+    let chip_at = slab_at + across_view * vec3(5.80, -0.02, 7.00);
     // A splinter of the same slab, with a square torn end and a long feathered edge.
     let upper = [vec3(-2.35, -0.54, 0.20), vec3(-1.6, -1.38, 0.37), vec3(2.42, -1.12, 0.76),
         vec3(2.45, 0.86, 1.05), vec3(1.17, 1.28, 1.02), vec3(-2.4, 0.72, 0.30)];
