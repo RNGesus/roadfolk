@@ -4473,9 +4473,10 @@ fn shrine() -> RuinModel {
         }
     });
     // The header: one thick, irregular stone bearing on the two jambs, standing only a little
-    // out of the panel on both faces, its top following the disc's surround round from under
-    // it (thin under the disc, thick at its ends), so it reads as the panel's own stone carried
-    // down to the passage rather than a beam laid across. The opening's upper corners
+    // out of the panel on both faces, its top rising to the disc's seam and following it round
+    // from under it, unbevelled there so no shelf or band of panel lies between them (thin
+    // under the disc, thick at its ends), so it reads as the panel's own stone carried down to
+    // the passage rather than a beam laid across. The opening's upper corners
     // chamfered off, unevenly, the chamfers running through the passage's depth. Its own part,
     // so it is outlined against the panel and the jambs. A few chips of their own sizes where
     // it meets the jambs, and a short seam running up from one.
@@ -4495,15 +4496,20 @@ fn shrine() -> RuinModel {
             vec2(11.3, l0 + 0.15),
             vec2(11.3, 9.5),
             vec2(10.0, 9.95),
-            vec2(8.6, 9.35),
-            vec2(6.4, 8.75),
-            vec2(4.4, 8.6),
-            vec2(2.2, 8.8),
-            vec2(0.2, 9.45),
-            vec2(-1.4, 10.05),
-            vec2(-2.9, 9.6),
         ];
-        prism_bevel(g, stone, 1.06, &header, (foot + out * 2.0, 0.0), &[], 0.5);
+        // Up to the seam's outer edge and round under it, a little either side of the passage.
+        let (cx, cz, cr) = SHRINE_DOOR;
+        let (seam, reach) = (cr + 0.2, 42.5_f32.to_radians());
+        let arc_from = header.len();
+        let mut header = header.to_vec();
+        header.extend((0..=10).map(|i| {
+            let a = reach * (1.0 - i as f32 / 5.0);
+            vec2(cx + seam * a.sin(), cz - seam * a.cos())
+        }));
+        let arc_to = header.len() - 1;
+        header.extend([vec2(-1.4, 10.05), vec2(-2.9, 9.6)]);
+        let open: Vec<usize> = (arc_from..arc_to).collect();
+        prism_bevel(g, stone, 1.06, &header, (foot + out * 2.0, 0.0), &open, 0.5);
         pose(g, from, Quat::IDENTITY, Vec3::Y * out);
         // Front: a big bite out of the left chamfer's foot, a small one over the right jamb.
         shrine_chip(g, stone, vec3(-0.45, out, l0 - 0.35), Vec3::Y, vec3(1.0, 0.0, 1.0).normalize(), 0.75);
@@ -5302,7 +5308,9 @@ fn shrine() -> RuinModel {
             let u = i as f32 / 10.0;
             (30.0 + 120.0 * u, 0.3 + 0.42 * (u * std::f32::consts::PI).sin(), back - 0.55)
         }))
-        .map(|(deg, strength, out)| Halo { at: rim(deg, out), r: 3.0, strength: strength * if out < 0.0 { 0.55 } else { 0.32 }, tune: "" })
+        // The back set small and faint: from the side its bloom would otherwise hang out past
+        // the back face as a patch of its own.
+        .map(|(deg, strength, out)| if out < 0.0 { Halo { at: rim(deg, out), r: 1.8, strength: strength * 0.08, tune: "" } } else { Halo { at: rim(deg, out), r: 3.0, strength: strength * 0.32, tune: "" } })
         .collect();
     // The wisp leaves the seam in front of the stone, then steps back into the lancet's
     // middle, so the stone above hides it until it curls out over the tip.
