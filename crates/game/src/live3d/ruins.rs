@@ -369,7 +369,7 @@ const RING: [Upright; 6] = [
     Upright { angle: 349.0, r: 40.0, half: vec2(5.2, 7.4), height: 26.0, face: 10.0, lichen: &[(0.45, 0.2)],
         carve: Carve { lean: vec2(-0.7, -1.2), taper: 1.06, shoulder: -0.16, planes: &[(40.0, 0.06, 0.66, 0.7), (-70.0, -0.1, 0.45, 0.7), (160.0, -0.1, 0.35, 0.76)], crown: 0.0 } },
     Upright { angle: 94.0, r: 40.0, half: vec2(5.8, 9.4), height: 25.0, face: 73.0, lichen: &[(0.5, -0.3)],
-        carve: Carve { lean: vec2(0.6, 1.4), taper: 1.04, shoulder: 0.07, planes: &[(-55.0, 0.03, 0.6, 0.68), (60.0, -0.15, 0.35, 0.7), (-150.0, -0.05, 0.5, 0.75)], crown: 1.0 } },
+        carve: Carve { lean: vec2(0.6, 1.4), taper: 1.04, shoulder: 0.07, planes: &[(-55.0, 0.03, 0.6, 0.68), (60.0, -0.15, 0.35, 0.7), (-150.0, -0.05, 0.5, 0.75), (118.0, 0.5, 0.86, 0.5), (152.0, 0.36, 0.8, 0.62), (180.0, 0.45, 0.85, 0.6)], crown: 1.0 } },
 ];
 
 /// The fallen stones: (angle, distance, turn off the ring's line in degrees, size: length
