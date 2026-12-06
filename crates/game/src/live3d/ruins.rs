@@ -346,6 +346,9 @@ struct Carve {
     /// How much broader than usual its broken crown stays before it chips away down the
     /// shoulders, 0..1.
     crown: f32,
+    /// Dressed plain: no corners knocked in, no worn bevels and no extra oblique plane, so
+    /// its outer face reads as the one or two broad planes it is given.
+    plain: bool,
 }
 
 impl Upright {
@@ -359,17 +362,17 @@ impl Upright {
 /// where the path comes in between the two fallen stones.
 const RING: [Upright; 6] = [
     Upright { angle: 282.0, r: 36.0, half: vec2(5.5, 9.6), height: 31.0, face: 248.0, lichen: &[(0.62, -0.1)],
-        carve: Carve { lean: vec2(-0.5, 1.6), taper: 1.08, shoulder: 0.17, planes: &[(35.0, 0.04, 0.62, 0.68), (-60.0, -0.15, 0.35, 0.7), (150.0, -0.1, 0.5, 0.74)], crown: 0.0 } },
+        carve: Carve { lean: vec2(-0.5, 1.6), taper: 1.08, shoulder: 0.17, planes: &[(35.0, 0.04, 0.62, 0.68), (-60.0, -0.15, 0.35, 0.7), (150.0, -0.1, 0.5, 0.74)], crown: 0.0, plain: false } },
     Upright { angle: 232.0, r: 33.0, half: vec2(4.6, 8.6), height: 29.0, face: 249.0, lichen: &[(0.66, 0.25)],
-        carve: Carve { lean: vec2(0.7, -1.5), taper: 1.12, shoulder: -0.12, planes: &[(-30.0, 0.06, 0.66, 0.68), (70.0, -0.12, 0.4, 0.7), (-140.0, 0.0, 0.3, 0.74), (10.0, 0.45, 0.9, 0.72), (-20.0, 0.34, 0.36, 0.84)], crown: 1.0 } },
+        carve: Carve { lean: vec2(0.7, -1.5), taper: 1.12, shoulder: -0.12, planes: &[(-30.0, 0.06, 0.66, 0.68), (70.0, -0.12, 0.4, 0.7), (-140.0, 0.0, 0.3, 0.74), (10.0, 0.45, 0.9, 0.72), (-20.0, 0.34, 0.36, 0.84)], crown: 1.0, plain: false } },
     Upright { angle: 206.0, r: 35.0, half: vec2(3.8, 5.8), height: 25.0, face: 206.0, lichen: &[],
-        carve: Carve { lean: vec2(-1.2, 0.9), taper: 1.22, shoulder: 0.08, planes: &[(50.0, 0.0, 0.6, 0.7), (-45.0, -0.2, 0.3, 0.7), (-120.0, -0.1, 0.55, 0.76), (-15.0, 0.45, 0.88, 0.7), (20.0, 0.3, 0.42, 0.78)], crown: 1.0 } },
+        carve: Carve { lean: vec2(-1.2, 0.9), taper: 1.22, shoulder: 0.08, planes: &[(-120.0, -0.1, 0.55, 0.76), (-15.0, 0.45, 0.88, 0.7)], crown: 1.0, plain: true } },
     Upright { angle: 162.0, r: 37.0, half: vec2(5.2, 8.6), height: 27.0, face: 205.0, lichen: &[(0.6, 0.2)],
-        carve: Carve { lean: vec2(0.9, -1.8), taper: 0.88, shoulder: 0.22, planes: &[(-40.0, 0.05, 0.64, 0.68), (25.0, -0.15, 0.4, 0.68), (130.0, -0.05, 0.45, 0.74)], crown: 0.0 } },
+        carve: Carve { lean: vec2(0.9, -1.8), taper: 0.88, shoulder: 0.22, planes: &[(-40.0, 0.05, 0.64, 0.68), (25.0, -0.15, 0.4, 0.68), (130.0, -0.05, 0.45, 0.74)], crown: 0.0, plain: false } },
     Upright { angle: 349.0, r: 40.0, half: vec2(5.2, 7.4), height: 26.0, face: 10.0, lichen: &[(0.45, 0.2)],
-        carve: Carve { lean: vec2(-0.7, -1.2), taper: 1.06, shoulder: -0.16, planes: &[(40.0, 0.06, 0.66, 0.7), (-70.0, -0.1, 0.45, 0.7), (160.0, -0.1, 0.35, 0.76)], crown: 0.0 } },
+        carve: Carve { lean: vec2(-0.7, -1.2), taper: 1.06, shoulder: -0.16, planes: &[(40.0, 0.06, 0.66, 0.7), (-70.0, -0.1, 0.45, 0.7), (160.0, -0.1, 0.35, 0.76)], crown: 0.0, plain: false } },
     Upright { angle: 94.0, r: 40.0, half: vec2(5.8, 9.4), height: 25.0, face: 73.0, lichen: &[(0.5, -0.3)],
-        carve: Carve { lean: vec2(0.6, 1.4), taper: 1.04, shoulder: 0.07, planes: &[(-55.0, 0.03, 0.6, 0.68), (60.0, -0.15, 0.35, 0.7), (-150.0, -0.05, 0.5, 0.75), (118.0, 0.5, 0.86, 0.5), (152.0, 0.36, 0.8, 0.62), (180.0, 0.45, 0.85, 0.6)], crown: 1.0 } },
+        carve: Carve { lean: vec2(0.6, 1.4), taper: 1.04, shoulder: 0.07, planes: &[(-55.0, 0.03, 0.6, 0.68), (60.0, -0.15, 0.35, 0.7), (-150.0, -0.05, 0.5, 0.75), (118.0, 0.5, 0.86, 0.5), (152.0, 0.36, 0.8, 0.62), (180.0, 0.45, 0.85, 0.6)], crown: 1.0, plain: false } },
 ];
 
 /// The fallen stones: (angle, distance, turn off the ring's line in degrees, size: length
@@ -648,7 +651,7 @@ fn menhir(g: &mut Geo, rng: &mut Rng, mat: Mat, shade: f32, (half, top): (Vec2, 
             // facet runs the whole height.
             let knock = if fallen && f < 1.0 && p.x < -0.5 * hx && p.y.abs() > 0.6 * hy {
                 0.1 + 0.24 * hash01((f * 997.0) as u32 + (p.y > 0.0) as u32 * 31)
-            } else if carve.is_some() && wobble > 0.0 {
+            } else if carve.is_some_and(|c| !c.plain) && wobble > 0.0 {
                 // (eased out towards the foot, so the shaft meets the ground without a kink)
                 (hash01(i as u32 * 131 + (f * 997.0) as u32 + cut as u32 * 7) - 0.55).max(0.0) * 0.36 * (f / 0.45).min(1.0)
             } else { 0.0 };
@@ -734,7 +737,7 @@ fn menhir(g: &mut Geo, rng: &mut Rng, mat: Mat, shade: f32, (half, top): (Vec2, 
         for (row, ring) in rings.iter_mut().enumerate() {
             let mut corners = Vec::with_capacity(n + 4);
             for (i, &p) in ring.iter().enumerate() {
-                if [1, 4, 8, 10].contains(&i) {
+                if [1, 4, 8, 10].contains(&i) && !carve.is_some_and(|c| c.plain) {
                     if row == 0 { worn.push(corners.len()); }
                     let f = (p.z / height).clamp(0.0, 1.0);
                     let spread = 0.42 + 0.64 * hash01(i as u32 * 67 + cut as u32);
@@ -755,7 +758,7 @@ fn menhir(g: &mut Geo, rng: &mut Rng, mat: Mat, shade: f32, (half, top): (Vec2, 
     // show as a seam) forms below it.
     // On an upright one more breaks its outer face obliquely, rising across it.
     let mut planes = carve.map_or(Vec::new(), |c| c.planes.to_vec());
-    if carve.is_some() {
+    if carve.is_some_and(|c| !c.plain) {
         let t = if hash01(cut as u32 * 13 + 7) > 0.5 { 32.0 } else { -32.0 };
         let angle = if side > 0.0 { 180.0 - t } else { t };
         planes.push((angle, 0.3, 0.45 + 0.2 * hash01(cut as u32 * 17 + 1), 0.8));
@@ -2722,7 +2725,10 @@ fn stone_ring() -> RuinModel {
         let mut piece = Geo::default();
         let mut prng = Rng::new(0xca9 + k as u64);
         capstone(&mut piece, &mut prng, (len, depth, thick), k == 1);
-        tilt(&mut piece, Quat::from_rotation_z(along.to_angle()) * Quat::from_rotation_y(-tip));
+        // The small one turned a little off the line of its pair, its near right end back, so
+        // from the front it hangs less steeply across the view.
+        let yaw = if k == 1 { 0.15 } else { 0.0 };
+        tilt(&mut piece, Quat::from_rotation_z(along.to_angle() + yaw) * Quat::from_rotation_y(-tip));
         let pivot = mid.extend(z);
         // The large one's shallower belly sits that much lower round its pivot, so the gap over
         // its supports and the vapour round it stay where they were.
