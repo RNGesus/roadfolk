@@ -2145,38 +2145,31 @@ fn watchtower() -> RuinModel {
 }
 
 /// The floating parts of the broken deck. A transverse fracture displaces the right
-/// half of the larger slab. Its shallow underside ends in a short wedge on the right.
+/// half of the larger slab. Its flat bed thickens towards a blunt, sheared heel.
 fn tower_fragments(wear: &mut Rng) -> Vec<Floating> {
     let stone = Mat::Basalt;
     let across_view = Quat::from_rotation_z(std::f32::consts::FRAC_PI_4 * 3.0);
     let tip_to = |d: Vec2, a: f32| Quat::from_axis_angle(Vec3::Z.cross(d.normalize().extend(0.0)), a);
-    let slab_at = vec3(1.20, 6.05, 86.82);
+    let slab_at = vec3(-0.15, 3.26, 83.91);
     let mut piece = Geo::default();
     let mut sections = Vec::new();
-    for (i, (front, ridge, back, low)) in [
-        (vec3(-8.55, -2.29, -0.26), vec3(-8.44, 0.56, 0.51), vec3(-7.82, 2.75, 0.57), -2.25),
-        (vec3(-5.85, -3.68, 0.17), vec3(-5.14, 1.25, 1.42), vec3(-5.55, 4.15, 1.05), -2.46),
-        (vec3(-0.88, -4.18, 0.82), vec3(0.85, 2.10, 2.22), vec3(1.98, 4.52, 2.06), -2.43),
-        (vec3(3.90, -4.27, -0.22), vec3(4.8, 0.62, 1.76), vec3(5.14, 3.74, 1.22), -2.93),
-        (vec3(6.86, -2.94, -1.35), vec3(6.91, 0.4, -0.80), vec3(6.48, 2.70, -0.34), -3.70),
+    // Front to back on the flat bed, then back to front along the broken underside.
+    // Below the low end a shear carries the whole heel out past the upper corners.
+    for (i, [front, ridge, back, far, heel, near]) in [
+        [vec3(-9.0, -7.4, 0.70), vec3(-9.1, -6.2, 0.92), vec3(-8.1, -3.4, 1.08),
+            vec3(-7.6, -3.3, -1.20), vec3(-8.4, -4.9, -1.66), vec3(-8.8, -7.2, -1.62)],
+        [vec3(-7.7, -6.9, 1.32), vec3(-6.4, -3.8, 1.32), vec3(-3.8, 0.9, 1.32),
+            vec3(-3.7, -0.1, -1.52), vec3(-5.3, -4.4, -2.20), vec3(-6.2, -5.7, -1.67)],
+        [vec3(1.8, -5.6, 1.32), vec3(0.7, 0.1, 1.32), vec3(-1.5, 3.4, 1.32),
+            vec3(0.6, 2.2, -2.94), vec3(2.6, -3.4, -3.76), vec3(2.3, -6.3, -3.15)],
+        [vec3(3.1, -5.5, 1.00), vec3(2.6, 1.5, 1.06), vec3(0.7, 6.4, 1.06),
+            vec3(3.4, 4.6, -3.45), vec3(5.7, -2.9, -4.38), vec3(5.3, -6.0, -3.98)],
+        [vec3(6.5, -5.8, 0.20), vec3(7.3, 1.0, 0.25), vec3(7.2, 4.8, 0.22),
+            vec3(9.0, 1.5, -4.15), vec3(9.2, -2.7, -4.65), vec3(8.9, -5.2, -4.50)],
     ].into_iter().enumerate() {
         let f = front + vec3(0.06, -[0.39, 0.62, 0.35, 0.82, 0.45][i], -[0.54, 0.78, 0.39, 0.99, 0.55][i]);
         let b = back + vec3(-0.07, 0.38, -0.55);
-        let mut row = [front, ridge, back, b,
-            vec3(back.x + 0.55, b.y * 0.66, low + 0.68),
-            vec3(ridge.x + 0.84, 0.35, low - 0.45),
-            vec3(front.x + 0.69, f.y * 0.72, low + 0.42), f];
-        // A short heel where the two inclined beds meet. It ends in a
-        // bevel across the slab's thickness, visible even from the narrow side.
-        if i == 3 {
-            row[5].z -= 0.18;
-            row[6] += vec3(0.14, 0.22, 0.34);
-        } else if i == 4 {
-            row[4] += vec3(1.73, 0.33, -0.07);
-            row[5] += vec3(1.89, -0.64, 0.46);
-            row[6] += vec3(1.62, -0.31, 0.01);
-        }
-        for p in &mut row { p.y *= 1.18; }
+        let mut row = [front, ridge, back, b, far, heel, near, f];
         sections.push(row);
         if i == 2 {
             for (p, shift) in row.iter_mut().zip([0.20, 0.34, 0.15, 0.08, 0.0, 0.0, 0.0, 0.10]) {
@@ -2236,14 +2229,17 @@ fn tower_fragments(wear: &mut Rng) -> Vec<Floating> {
             }
         }
     });
+    let [a, b] = [sections[2][0], sections[2][1]].map(|p| p.truncate());
+    let lid = [sections[1][0], sections[2][0], sections[2][1], sections[1][1]].map(|p| p.truncate());
+    joint_moss(&mut piece, wear, a.lerp(b, 0.12), a.lerp(b, 0.69), 0.42, &lid, |_| sections[2][0].z);
     for (side, t, size) in [(0, 0.12, 0.39), (0, 0.20, 0.22), (0, 0.81, 0.23), (1, 0.34, 0.33), (1, 0.47, 0.19)] {
         let p = sections[2][side].lerp(sections[2][side + 1], t);
         tower_grass(&mut piece, wear, p - Vec3::Z * 0.04, size);
     }
-    tilt(&mut piece, across_view * Quat::from_rotation_z(-0.50) * tip_to(vec2(0.90, 1.0), 0.28));
+    tilt(&mut piece, across_view * Quat::from_rotation_y(23_f32.to_radians()));
     shift(&mut piece, slab_at);
     let mut chip = Geo::default();
-    let chip_at = slab_at + across_view * vec3(5.80, -0.02, 7.00);
+    let chip_at = slab_at + across_view * vec3(6.70, -2.25, 7.95);
     // A splinter of the same slab, with a square torn end and a long feathered edge.
     let upper = [vec3(-2.35, -0.54, 0.20), vec3(-1.6, -1.38, 0.37), vec3(2.42, -1.12, 0.76),
         vec3(2.45, 0.86, 1.05), vec3(1.17, 1.28, 1.02), vec3(-2.4, 0.72, 0.30)];
