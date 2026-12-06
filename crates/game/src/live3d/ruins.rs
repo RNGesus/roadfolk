@@ -4403,9 +4403,12 @@ fn shrine() -> RuinModel {
             prism_bevel(g, stone, 0.96, &post, (foot - back * 2.0, 0.0), &[0, 4], BEVEL * 1.7);
             pose(g, from, Quat::IDENTITY, -Vec3::Y * back);
             // Carved out of one stone with the panel: no courses, a long fracture slanting down
-            // the part of its face that shows beside the jamb.
-            let m = if inner < 0.0 { x1 - 0.6 } else { x0 + 0.6 };
-            shrine_seam(g, stone, &[vec3(m + 0.3 * inner, -back, 6.2), vec3(m - 0.1 * inner, -back, 4.0), vec3(m - 0.35 * inner, -back, 1.6)], Vec3::Y, 0.14);
+            // the part of its face that shows beside the jamb. Not on the right, where it would
+            // run along the pier's edge as a second line.
+            if inner < 0.0 {
+                let m = x1 - 0.6;
+                shrine_seam(g, stone, &[vec3(m + 0.3 * inner, -back, 6.2), vec3(m - 0.1 * inner, -back, 4.0), vec3(m - 0.35 * inner, -back, 1.6)], Vec3::Y, 0.14);
+            }
         }
         // The left arm: straight up its outer edge, then one clean slope to the apex.
         let mut left = vec![vec2(3.7, SHRINE_LINTEL), vec2(12.9, SHRINE_LINTEL), vec2(12.9, 14.2), vec2(12.3, 14.9), vec2(12.4, 16.3), vec2(12.9, 16.8), vec2(12.9, 27.6), vec2(12.1, 33.4), vec2(11.4, 38.6), vec2(10.9, 39.5), vec2(10.3, 39.6), vec2(9.8, 42.6), apex];
@@ -4520,7 +4523,8 @@ fn shrine() -> RuinModel {
             // Under the disc, either side, a joint from the panel's edge down to the lintel, so
             // its corners read as dressed blocks fitted round the door.
             &[(12.9, 10.9), (11.7, 10.5), (11.0, 9.0), (10.9, SHRINE_LINTEL + BEVEL)][..],
-            &[(-3.9, 11.6), (-2.6, 11.0), (-2.0, 9.4), (-2.0, SHRINE_LINTEL + BEVEL)][..],
+            // On the right it ends behind the header's top, so the two meet in one line.
+            &[(-3.9, 11.6), (-2.6, 11.0), (-2.3, 9.7)][..],
         ] {
             let front: Vec<Vec3> = line.iter().map(|&(x, z)| vec3(x, 0.0, z)).collect();
             shrine_joint(g, stone, &front, Vec3::Y);
@@ -4539,7 +4543,9 @@ fn shrine() -> RuinModel {
         let from = g.vertices.len();
         let out = 0.45;
         let header = [
-            vec2(-2.9, l0 + 0.1),
+            // Its right end run on into the pier beside it, so they meet in one line (and no
+            // further, so behind it stays within the panel's edge).
+            vec2(-3.8, l0 + 0.1),
             vec2(-0.9, l0),
             vec2(-0.9, l0 - 0.85),
             vec2(0.35, l0 - 0.05),
@@ -4561,7 +4567,7 @@ fn shrine() -> RuinModel {
             vec2(cx + seam * a.sin(), cz - seam * a.cos())
         }));
         let arc_to = header.len() - 1;
-        header.extend([vec2(-1.4, 10.05), vec2(-2.9, 9.6)]);
+        header.extend([vec2(-1.4, 10.05), vec2(-3.8, 9.6)]);
         let open: Vec<usize> = (arc_from..arc_to).collect();
         // Its edges bevelled broad, so round its underside it reads as a block with depth.
         prism_bevel(g, stone, 1.06, &header, (foot + out * 2.0, 0.0), &open, 0.75);
@@ -4764,7 +4770,8 @@ fn shrine() -> RuinModel {
         // Its inner end stopped short of the lancet and standing up past the gable's edge in a
         // blunt step (its top's line kept), so neither pokes into the opening nor runs out
         // past the edge in a thin wedge.
-        (-2.6, -5.4, 35.0, (41.15, 37.6), -0.15, (0.2, -0.8, -0.12), 0.24),
+        // Its foot sunk into the crag below, so no lip of it hangs past that one's sloping top.
+        (-2.6, -5.4, 33.0, (41.15, 37.6), -0.15, (0.2, -0.8, -0.12), 0.24),
         // Halfway down, a crag standing well out to the right, its top falling steeply away,
         // so the gable spreads into the painting's broad A.
         (-1.8, -7.2, 27.6, (37.8, 32.4), 0.1, (-0.1, -0.65, 0.16), 0.2),
