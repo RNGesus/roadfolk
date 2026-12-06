@@ -4560,8 +4560,9 @@ fn shrine() -> RuinModel {
     // under the disc, thick at its ends), so it reads as the panel's own stone carried down to
     // the passage rather than a beam laid across. The opening's upper corners
     // chamfered off, unevenly, the chamfers running through the passage's depth. Its own part,
-    // so it is outlined against the panel and the jambs. A few chips of their own sizes where
-    // it meets the jambs, and a short seam running up from one.
+    // so it is outlined against the panel and the jambs. At each end it stands further out
+    // and turns back into the wall in a short return, seated on its jamb's impost. A chip
+    // out of the left chamfer's foot and one under it.
     let l0 = SHRINE_LINTEL - 0.05;
     g.one_part(|g| {
         let from = g.vertices.len();
@@ -4598,10 +4599,20 @@ fn shrine() -> RuinModel {
         pose(g, from, Quat::IDENTITY, Vec3::Y * out);
         // Front: a big bite out of the left chamfer's foot, a small one over the right jamb.
         shrine_chip(g, stone, vec3(-0.45, out, l0 - 0.35), Vec3::Y, vec3(1.0, 0.0, 1.0).normalize(), 0.75);
-        shrine_chip(g, stone, vec3(9.9, out, l0 + 0.35), Vec3::Y, vec3(-0.4, 0.0, 1.0).normalize(), 0.35);
         // Under it, one bite out of the soffit's back edge by the right chamfer.
         shrine_chip(g, stone, vec3(7.9, -foot - out + 0.45, l0 - 0.05), -Vec3::Z, Vec3::Y, 0.55);
-        shrine_seam(g, stone, &[vec3(9.9, out, l0 + 0.6), vec3(10.2, out, l0 + 1.1), vec3(10.05, out, 9.6)], Vec3::Y, 0.1);
+        // Its ends over the jambs: the stone standing further out of both faces, only lightly
+        // bevelled, so each end shows a return turning back into the wall, and the header
+        // reads as one block laid over its bearings, not a facing.
+        for end in [
+            [vec2(-2.5, l0), vec2(-0.9, l0), vec2(-0.9, 9.8), vec2(-2.5, 9.6)],
+            [vec2(9.3, l0), vec2(10.9, l0), vec2(10.9, 9.5), vec2(9.3, 9.85)],
+        ] {
+            let from = g.vertices.len();
+            let proud = 0.7;
+            prism_bevel(g, stone, 1.08, &end, (foot + proud * 2.0, 0.0), &[], 0.3);
+            pose(g, from, Quat::IDENTITY, Vec3::Y * proud);
+        }
     });
     // The jambs: a dressed stone up each side of the passage to the lintel's underside, set a
     // little back from both faces (so the header overhangs it and its bevelled underside shows
@@ -4642,6 +4653,18 @@ fn shrine() -> RuinModel {
                 under = zb;
             }
             shrine_course(g, stone, 1.06, (&plan(lo, 0.0), under), (&plan(lo, 0.0), l0));
+            // Its top an impost the header's end sits on: the jamb's faces sloping out, front
+            // and back, to a little short of the header's end, then rising straight to it, so
+            // the end bears on a corbelled block of the jamb's own width and not on nothing.
+            let cap = |f: f32, b: f32, c: f32| {
+                vec![
+                    vec2(lo, f - c), vec2(lo + c, f), vec2(hi - c, f), vec2(hi, f - c),
+                    vec2(hi, b + c), vec2(hi - c, b), vec2(lo + c, b), vec2(lo, b + c),
+                ]
+            };
+            let (jamb, flare) = (cap(-set, set - foot, c), cap(0.55, -foot - 0.55, 0.35));
+            shrine_course(g, stone, 1.04, (&jamb, l0 - 1.25), (&flare, l0 - 0.55));
+            shrine_course(g, stone, 1.04, (&flare, l0 - 0.55), (&flare, l0));
         });
     }
     // The top chiselled narrow front to back: over z 38 both faces lean in towards the slab's
