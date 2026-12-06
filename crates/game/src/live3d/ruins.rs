@@ -3452,12 +3452,12 @@ fn harbour_light(painted: bool) -> RuinModel {
     // Standing a little proud of the shoulders, a lintel over the keystone.
     let lid = HARBOUR_BAND + 7.6;
     let block = g.vertices.len();
-    harbour_block(&mut g, stone, 1.04, &[lintel(2.7, 3.5, l0), lintel(2.8, 3.65, l0 + 0.25), lintel(2.5, 2.9, lid - 0.25), lintel(2.37, 2.6, lid)], 1.6);
+    harbour_block(&mut g, stone, 1.04, &[lintel(2.7, 3.75, l0), lintel(2.8, 3.9, l0 + 0.25), lintel(2.5, 3.15, lid - 0.25), lintel(2.37, 2.85, lid)], 1.6);
     // Its top laid again over the fanned cap in a fine grid, so the shade the feet and the
     // ring's arms cast on it fades evenly in from its ends instead of crossing it in an X: of
     // the same part, so no ink runs round it; over all its flat top, so no edge of it shows.
     let top = g.vertices.len();
-    let (ex, ey, z) = (2.22, 2.42, lid + 0.02);
+    let (ex, ey, z) = (2.22, 2.65, lid + 0.02);
     let q = [vec3(seat - ex, back + 0.15 - ey, z), vec3(seat + ex, back + 0.15 - ey, z), vec3(seat + ex, back + 0.15 + ey, z), vec3(seat - ex, back + 0.15 + ey, z)];
     fine_quad(&mut g, stone, 1.04, Vec3::Z, q, |p| p.truncate(), 0.7);
     let part = g.vertices[block].color[3];
@@ -3465,21 +3465,40 @@ fn harbour_light(painted: bool) -> RuinModel {
         v.color[3] = part;
     }
     // The shoulders under the arms: chunky springers either side of the bridge, from the cap
-    // up, their inner faces upright against it with one seam between, proud of the arms. Each
-    // tapers as it rises, its outer face drawn in and its faces drawn back, and its top leans
-    // into the arc: a clear step under the bridge's at the seam and climbing steeply outwards,
-    // yet less steeply than the arc, so each arm comes down onto its shoulder's top all along
-    // and never stands clear of it, and its bevels stand clear of the shoulder's top instead of
-    // grazing it; the two at their own slopes.
+    // up, their inner faces leaning with the bridge's ends with one narrow seam between, proud
+    // of the arms. Each tapers as it rises, its outer face drawn in and its faces drawn back,
+    // and its top leans into the arc: a clear step under the bridge's at the seam and climbing
+    // steeply outwards, yet less steeply than the arc, so each arm comes down onto its
+    // shoulder's top all along and never stands clear of it, and its bevels stand clear of the
+    // shoulder's top instead of grazing it; the two at their own slopes.
+    // The capitals' tops, tipped up towards their outer edges.
+    let (cap_c, cap_hx, _) = shaft(HARBOUR_BAND);
+    let cap_mid = (cap_c + cap_hx + 0.85 + 1.45) * 0.5;
     for (side, inner, rise, shade) in [(1.0, lid - 0.65, 0.58, 1.03), (-1.0, lid - 0.7, 0.6, 0.97)] {
+        // Measured out from the middle; its top a plane, `inner` high at 2.85 out from under
+        // the ring's middle and climbing `rise` outwards.
         let x0 = 2.85 + seat * side;
-        // A ring from `x0` out to `x1`, `d` deep, drawn in by `k`, its inner edge at `z`.
-        let shoulder = |x1: f32, k: f32, d: f32, z: f32, rise: f32| {
-            let half_x = (x1 - x0) * 0.5;
-            (vec2(side * (x0 + x1) * 0.5, back), vec2(half_x, d) - Vec2::splat(k), z + rise * half_x, vec2(rise * side, 0.0), 0.2)
+        let top = |x: f32| inner + rise * (x - x0);
+        // A ring from `xa` out from under the ring's middle out to `x1`, `d` deep about `y`
+        // back, drawn in by `k`, at `z` across its middle.
+        let ring = |xa: f32, x1: f32, k: f32, (d, y): (f32, f32), z: &dyn Fn(f32) -> f32, rise: f32| {
+            let xa = xa + seat * side;
+            let mid = (xa + x1) * 0.5;
+            (vec2(side * mid, back + y), vec2((x1 - xa) * 0.5, d) - Vec2::splat(k), z(mid), vec2(rise * side, 0.0), 0.2)
         };
-        let (out, deep) = if side > 0.0 { (6.3, 3.6) } else { (6.15, 3.4) };
-        harbour_block(&mut g, stone, shade, &[shoulder(7.0, 0.1, 3.85, l0 - 0.05, 0.0), shoulder(7.0, 0.0, 3.85, l0 + 0.25, 0.0), shoulder(out, 0.0, deep, inner - 0.3, rise), shoulder(out, 0.3, deep, inner, rise)], 1.6);
+        // Its foot bedded on the capital, tipped with its top so none of the capital's bevel
+        // rises through it. As deep as the arm curling down through it, and set back with it,
+        // so the arm's faces and corners never break out through its own: on the painting's
+        // left the arm's section, rolled furthest, swings its outer corner well back.
+        let bed = |m: f32| HARBOUR_BAND + 4.5 + 0.06 * (m - cap_mid);
+        let (out, foot_d, deep) = if side > 0.0 { (6.3, (3.95, 0.35), (3.7, 0.25)) } else { (6.15, (3.85, 0.0), (3.4, 0.0)) };
+        let rings = [
+            ring(2.88, 7.0, 0.1, foot_d, &|m| bed(m) - 0.2, 0.06),
+            ring(2.88, 7.0, 0.0, foot_d, &|m| bed(m) + 0.12, 0.06),
+            ring(2.58, out, 0.0, deep, &|m| top(m) - 0.3, rise),
+            ring(2.58, out, 0.3, deep, &top, rise),
+        ];
+        harbour_block(&mut g, stone, shade, &rings, 1.6);
     }
     for (face, shade) in [(1.0, 1.06), (-1.0, 0.98)] {
         // A deep block wedged in the cleft between the capitals, its broad trapezoid face well
