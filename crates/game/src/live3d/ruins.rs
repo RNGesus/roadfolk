@@ -2691,9 +2691,10 @@ fn stone_ring() -> RuinModel {
     let mut mist = Vec::new();
     // (pair, length, depth, thickness, tip up at +x in radians, how far it hangs below the
     // usual height). The large one tips down to its lower inner support and hangs lower, so a
-    // like narrow strip of air shows over both. The small one hangs lower still, tipped so its
-    // near right end stays a little higher over its outer support than its left over its inner.
-    let caps = [((0usize, 1usize), 36.0f32, 14.0f32, 11.0f32, -0.11f32, 2.6f32), ((2, 3), 30.0, 10.0, 7.5, 0.1, 3.9)];
+    // like narrow strip of air shows over both. The small one hangs a little lower and tips up
+    // only gently at its near right end, so a like clear strip of air shows over both its
+    // supports from the front and from behind.
+    let caps = [((0usize, 1usize), 36.0f32, 14.0f32, 11.0f32, -0.11f32, 2.6f32), ((2, 3), 30.0, 10.0, 7.5, 0.07, 0.8)];
     for (k, (pair, len, depth, thick, tip, sink)) in caps.into_iter().enumerate() {
         let (a, b) = (&RING[pair.0], &RING[pair.1]);
         let mid = (a.spot() + b.spot()) * 0.5;
