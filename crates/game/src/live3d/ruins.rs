@@ -649,7 +649,10 @@ fn menhir(g: &mut Geo, rng: &mut Rng, mat: Mat, shade: f32, (half, top): (Vec2, 
                 // (eased out towards the foot, so the shaft meets the ground without a kink)
                 (hash01(i as u32 * 131 + (f * 997.0) as u32 + cut as u32 * 7) - 0.55).max(0.0) * 0.36 * (f / 0.45).min(1.0)
             } else { 0.0 };
-            let at = centre(f) + (*p * (1.0 - knock) + fold) * taper(f) - vec2(0.0, p.y.signum() * step) + vec2(rng.range(-wobble, wobble), rng.range(-wobble, wobble));
+            // An upright's bands turn a little one way and back, so its long edges zig-zag
+            // instead of running straight up.
+            let twist = if carve.is_some() && wobble > 0.0 { Vec2::from_angle(0.075 * (f * 17.0 + cut * 0.1).sin()) } else { Vec2::X };
+            let at = centre(f) + twist.rotate((*p * (1.0 - knock) + fold) * taper(f)) - vec2(0.0, p.y.signum() * step) + vec2(rng.range(-wobble, wobble), rng.range(-wobble, wobble));
             // A fallen slab settles unevenly along its length, its lower edge under the grass
             // along some stretches (+x is down once it lies).
             let settle = if fallen && f < 1.0 { 1.5 * hash01((f * 997.0) as u32 * 13 + 5) * (0.55 + 0.45 * (p.x / hx).max(0.0)) } else { 0.0 };
@@ -725,7 +728,8 @@ fn menhir(g: &mut Geo, rng: &mut Rng, mat: Mat, shade: f32, (half, top): (Vec2, 
                     if row == 0 { worn.push(corners.len()); }
                     let f = (p.z / height).clamp(0.0, 1.0);
                     let spread = 0.42 + 0.64 * hash01(i as u32 * 67 + cut as u32);
-                    let width = 0.035 + spread * f * f * if row == 3 { 1.24 } else { 1.0 };
+                    // (never so narrow at the foot that the bevel becomes a sliver)
+                    let width = 0.035 + if carve.is_some() { 0.2 } else { 0.0 } + spread * f * f * if row == 3 { 1.24 } else { 1.0 };
                     for k in [(i + n - 1) % n, (i + 1) % n] {
                         corners.push(p.lerp(ring[k], (width / p.distance(ring[k]).max(0.01)).min(0.34)));
                     }
@@ -736,9 +740,17 @@ fn menhir(g: &mut Geo, rng: &mut Rng, mat: Mat, shade: f32, (half, top): (Vec2, 
     }
     // A few broad planes knocked off its corners, each flattening whatever stands past it into
     // one face that carries round the stone. Each dies out above its own height, so the faces
-    // break at different heights, and runs on (fading slowly) into the buried foot so the shaft
-    // neither kinks nor flares where it meets the ground.
-    for &(angle, up, at, depth) in carve.map_or(&[][..], |c| c.planes) {
+    // break at different heights, and runs on whole into the buried foot so the shaft neither
+    // kinks nor flares where it meets the ground, and no shallow valley (which the ink would
+    // show as a seam) forms below it.
+    // On an upright one more breaks its outer face obliquely, rising across it.
+    let mut planes = carve.map_or(Vec::new(), |c| c.planes.to_vec());
+    if carve.is_some() {
+        let t = if hash01(cut as u32 * 13 + 7) > 0.5 { 32.0 } else { -32.0 };
+        let angle = if side > 0.0 { 180.0 - t } else { t };
+        planes.push((angle, 0.3, 0.45 + 0.2 * hash01(cut as u32 * 17 + 1), 0.8));
+    }
+    for &(angle, up, at, depth) in &planes {
         let a = angle.to_radians();
         let dir = vec2(-side * a.cos(), a.sin());
         let n = (dir * (1.0 - up * up).sqrt()).extend(up);
@@ -748,7 +760,7 @@ fn menhir(g: &mut Geo, rng: &mut Rng, mat: Mat, shade: f32, (half, top): (Vec2, 
         let origin = (axis(z) + dir * reach * depth).extend(z);
         for p in rings.iter_mut().flatten() {
             let f = (p.z - z0) / (height - z0) - at;
-            let away = if f > 0.0 { f } else { -f * 0.4 };
+            let away = f.max(0.0);
             let fade = ((away - 0.24) / 0.26).clamp(0.0, 1.0);
             let d = (*p - origin).dot(n) * (1.0 - fade * fade * (3.0 - 2.0 * fade));
             if d > 0.0 { *p -= n * d; }
@@ -757,7 +769,7 @@ fn menhir(g: &mut Geo, rng: &mut Rng, mat: Mat, shade: f32, (half, top): (Vec2, 
     let refs: Vec<&[Vec3]> = rings.iter().map(|r| r.as_slice()).collect();
     let mid = rings[0].iter().copied().sum::<Vec3>() / rings[0].len() as f32;
     let (first, start) = (g.indices.len(), g.vertices.len());
-    layered_lump(g, mat, shade, &refs, &[mid], &[heel], |band, i| {
+    layered_lump(g, mat, shade, &refs, &[mid], &[heel], carve.is_some(), |band, i| {
         let light = if !fallen && band == 0 { 1.06 + 0.08 * hash01(i as u32 * 17) } else if band == 0 || (!fallen && band == 1) { 1.07 }
             else if worn.contains(&i) && band < 4 { 1.065 } else { 1.0 };
         (mat, shade * light)
@@ -945,11 +957,14 @@ fn lump(g: &mut Geo, mat: Mat, shade: f32, top: &[Vec3], low: &[Vec3], ridge: &[
 /// many corners), the top closing up to the line of points `ridge` and the underside down to
 /// `keel`, every ring corner joined to the nearest point. One part.
 fn lump_rings(g: &mut Geo, mat: Mat, shade: f32, rings: &[&[Vec3]], ridge: &[Vec3], keel: &[Vec3]) {
-    layered_lump(g, mat, shade, rings, ridge, keel, |_, _| (mat, shade));
+    layered_lump(g, mat, shade, rings, ridge, keel, false, |_, _| (mat, shade));
 }
 
 /// As lump_rings, with a choice of stone for the faces between two rings.
-fn layered_lump(g: &mut Geo, mat: Mat, shade: f32, rings: &[&[Vec3]], ridge: &[Vec3], keel: &[Vec3], wall: impl Fn(usize, usize) -> (Mat, f32)) {
+/// Called `convex`, each side quad folds along whichever diagonal bends it outwards, so a
+/// twisted band never folds into a shallow valley (which the walk's ink shows as a seam).
+#[allow(clippy::too_many_arguments)]
+fn layered_lump(g: &mut Geo, mat: Mat, shade: f32, rings: &[&[Vec3]], ridge: &[Vec3], keel: &[Vec3], convex: bool, wall: impl Fn(usize, usize) -> (Mat, f32)) {
     let tri = |g: &mut Geo, a: Vec3, b: Vec3, c: Vec3, up: f32, (mat, shade)| {
         // Facing `up` (+1) or down (-1), or outwards (0) as given: turned round if not.
         let (b, c) = if up != 0.0 && (b - a).cross(c - a).z * up < 0.0 { (c, b) } else { (b, c) };
@@ -985,8 +1000,14 @@ fn layered_lump(g: &mut Geo, mat: Mat, shade: f32, rings: &[&[Vec3]], ridge: &[V
                 let k = (i + 1) % a.len();
                 // The sides, outward: counter-clockwise seen from outside.
                 let material = wall(layer, i);
-                tri(g, b[i], b[k], a[k], 0.0, material);
-                tri(g, b[i], a[k], a[i], 0.0, material);
+                let out = (b[k] - b[i]).cross(a[k] - b[i]);
+                if convex && (a[i] - b[i]).dot(out) > 0.0 {
+                    tri(g, b[i], b[k], a[i], 0.0, material);
+                    tri(g, b[k], a[k], a[i], 0.0, material);
+                } else {
+                    tri(g, b[i], b[k], a[k], 0.0, material);
+                    tri(g, b[i], a[k], a[i], 0.0, material);
+                }
             }
         }
         close(g, rings[rings.len() - 1], keel, -1.0);
@@ -2530,7 +2551,7 @@ fn stone_ring() -> RuinModel {
     let rim: Vec<_> = plinth.iter().map(|p| (plinth_at + (p.truncate() - plinth_at) * 1.04).extend(p.z - 0.42)).collect();
     let foot: Vec<_> = plinth.iter().map(|p| (plinth_at + (p.truncate() - plinth_at) * 1.02).extend(-1.0)).collect();
     let start = g.vertices.len();
-    layered_lump(&mut g, stone, 1.0, &[&plinth, &rim, &foot], &[(plinth_at - across * 2.0).extend(2.3), (plinth_at + across * 4.0).extend(2.38)], &[plinth_at.extend(-1.0)], |band, _| (stone, if band == 0 { 0.97 } else { 0.86 }));
+    layered_lump(&mut g, stone, 1.0, &[&plinth, &rim, &foot], &[(plinth_at - across * 2.0).extend(2.3), (plinth_at + across * 4.0).extend(2.38)], &[plinth_at.extend(-1.0)], false, |band, _| (stone, if band == 0 { 0.97 } else { 0.86 }));
     // Pick points inside the crown triangles so the shoots sit on the chipped surface.
     let beds: Vec<_> = g.vertices[start..].as_chunks::<3>().0.iter().filter(|t| t[0].normal.z > 0.8 && t.iter().all(|v| v.position.z > 0.6))
         .map(|t| [t[0].position, t[1].position, t[2].position]).collect();
