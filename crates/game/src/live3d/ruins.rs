@@ -3090,16 +3090,17 @@ fn harbour_post(g: &mut Geo, rng: &mut Rng, p: Vec2, r: f32, top: f32) {
     crack(g, &[(p - across).extend(top), (p + across).extend(top)], Vec3::Z, 0.14);
 }
 
-/// Broken pale foam round a post at `p`, `r` across, on the water: a few flecks of uneven
-/// length and width with gaps between, no ring.
+/// Broken pale foam round a post at `p`, `r` across, on the water: two rings of flecks of
+/// uneven length and width with gaps between, the outer wider apart, so the rings round a
+/// pair of posts run into each other.
 fn harbour_ripples(g: &mut Geo, rng: &mut Rng, p: Vec2, r: f32) {
     let from = g.vertices.len();
-    g.one_part(|g| {
+    g.one_part(|g| for (out, spread, fat) in [(1.25, 0.15, 1.0), (2.15, 0.25, 0.8)] {
         let mut a = rng.range(0.0, TAU);
         let end = a + TAU;
         while a < end {
-            let (len, gap) = (rng.range(0.45, 1.0), rng.range(0.15, 0.45));
-            let (r0, w) = (r + rng.range(1.2, 1.4), rng.range(0.1, 0.2));
+            let (len, gap) = (rng.range(0.45, 1.0) * (1.0 + 0.4 * (out - 1.25)), rng.range(0.15, 0.45));
+            let (r0, w) = (r + out + rng.range(-spread, spread), rng.range(0.14, 0.24) * fat);
             let cuts = 4;
             for i in 0..cuts {
                 let t = |i: usize| a + len.min(end - a) * i as f32 / cuts as f32;
@@ -3114,7 +3115,7 @@ fn harbour_ripples(g: &mut Geo, rng: &mut Rng, p: Vec2, r: f32) {
     });
     // Pale foam, set out past the posts' shadow (any nearer, the bake darkens it).
     for v in &mut g.vertices[from..] {
-        v.color[..3].copy_from_slice(&[226, 246, 244]);
+        v.color[..3].copy_from_slice(&[238, 252, 250]);
     }
 }
 
