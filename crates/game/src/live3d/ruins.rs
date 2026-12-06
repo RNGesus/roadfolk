@@ -750,6 +750,11 @@ fn menhir(g: &mut Geo, rng: &mut Rng, mat: Mat, shade: f32, (half, top): (Vec2, 
         let angle = if side > 0.0 { 180.0 - t } else { t };
         planes.push((angle, 0.3, 0.45 + 0.2 * hash01(cut as u32 * 17 + 1), 0.8));
     }
+    // A fallen slab's upper long edges are broken off in two broad planes, slanting along it,
+    // each dying out at its own point along the stone.
+    if fallen {
+        planes.extend([(148.0, 0.22, 0.62, 0.74), (-138.0, -0.18, 0.4, 0.78)]);
+    }
     for &(angle, up, at, depth) in &planes {
         let a = angle.to_radians();
         let dir = vec2(-side * a.cos(), a.sin());
@@ -2352,8 +2357,11 @@ fn ring_stump(g: &mut Geo, size: Vec3) {
     let along = |p: Vec2, i: usize| p.y - p.x * if i < 3 { 0.52 } else { 0.27 };
     let cuts = [-20.0, -1.76, -1.11, 1.37, 2.10, 20.0];
     // One broken face sloping down towards the path and the painting's view, uneven across.
+    // Its right side breaks down a steep riser to a lower ledge: a stepped shoulder.
     let height = |p: Vec2| {
-        size.z * 0.66 - 0.34 * p.x + 0.16 * p.y + 0.32 * (1.3 * p.y + 0.6 * p.x + 0.8).sin() + 0.22 * (2.1 * p.x - 0.9 * p.y).cos()
+        let out = p.y - p.x * 0.27;
+        let ledge = 0.7 * ((out - 1.37) / 0.73).clamp(0.0, 1.0) + 0.3 * (out - 2.1).max(0.0);
+        size.z * 0.66 - 0.34 * p.x + 0.16 * p.y + 0.32 * (1.3 * p.y + 0.6 * p.x + 0.8).sin() + 0.22 * (2.1 * p.x - 0.9 * p.y).cos() - ledge
     };
     // Two unequal shoulders chipped off its upper edge, and one stretch where the stone runs
     // down into the grass (by angle round it, so pieces cut from it agree along their seams).
@@ -2363,7 +2371,7 @@ fn ring_stump(g: &mut Geo, size: Vec3) {
     };
     let chip = |p: Vec2| 2.3 * bump(p, 45.0, 40.0) + 1.1 * bump(p, -70.0, 30.0);
     let sunk = |p: Vec2| bump(p, -12.0, 30.0);
-    let crown = |p: Vec2| (p * (0.78 - 0.05 * chip(p))).extend(height(p) - 0.12 * chip(p) - 0.4 * sunk(p));
+    let crown = |p: Vec2| (p * (0.78 - 0.05 * chip(p))).extend(height(p) - 0.4 * sunk(p));
     let shoulder = |p: Vec2| {
         let rough = 0.22 * (p.to_angle() * 5.0 + 0.7).sin() + 0.14 * (p.to_angle() * 9.0 - 1.1).cos();
         let z = height(p) - 0.62 - rough - chip(p);
@@ -2528,7 +2536,7 @@ fn stone_ring() -> RuinModel {
             // Laid over from standing, onto its side (its broad face up), a little tipped.
             menhir(&mut g, &mut rng, Mat::MossyMegalith, 0.98, (vec2(size.z * 0.5, size.y * 0.5), 0.94), size.x - 3.0, vec2(0.0, 0.3), (195.0, 24.0), &[(0.33, -0.07)], -1.0, None);
             let q = Quat::from_rotation_x(0.06) * Quat::from_rotation_y(FRAC_PI_2 + 0.105);
-            pose(&mut g, start, q, vec3(-(size.x - 6.0) * 0.5, 0.0, size.z * 0.5 - 0.26));
+            pose(&mut g, start, q, vec3(-(size.x - 6.0) * 0.5, 0.0, size.z * 0.5 - 1.0));
             pose(&mut g, start, Quat::from_rotation_z((angle + turn + 90.0).to_radians()), ring_spot(angle, r).extend(0.0));
         } else {
             ring_stump(&mut g, size);
