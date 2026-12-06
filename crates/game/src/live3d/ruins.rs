@@ -2767,7 +2767,7 @@ const HARBOUR_LEFT: f32 = 0.85;
 const HARBOUR_BACK: f32 = 5.0;
 /// Where the pillars' copper bands start.
 const HARBOUR_BAND: f32 = 27.0;
-/// The top of the pillars' mossy plinths, a little under the quay's.
+/// Where the pillars' lowest course ends, a little under the quay's top.
 const HARBOUR_FOOT: f32 = 4.4;
 /// The ring's middle above the ground, and its inner and outer radii.
 const HARBOUR_RING: (f32, f32, f32) = (41.4, 7.2, 12.6);
@@ -3245,7 +3245,7 @@ fn harbour_fern(g: &mut Geo, rng: &mut Rng, at: Vec3, size: f32) {
     });
 }
 
-/// Lakeshore: two splayed sandstone pillars side by side on stepped plinths, a copper-red band
+/// Lakeshore: two splayed sandstone pillars side by side on rough footings, a copper-red band
 /// and two stepped caps on each and a lintel between them with a keystone under it front and
 /// back, holding up a great ring of chunky stones broken open at its top right in a stair of
 /// blocks, curling out of its own plane so it reads as a crescent from the side; a dark orange
@@ -3282,47 +3282,46 @@ fn harbour_light(painted: bool) -> RuinModel {
         };
         // The right-hand pillar a shade darker, as painted.
         let tone = if side > 0.0 { 1.0 } else { 0.9 };
-        // The plinth in two steps, each proud of the one over it, bevelled at its top, mossy:
-        // the lower four corner blocks, each its own height and a little out of line.
+        // No plinth under it: the pillar's lowest course carried on down into the sand, flaring
+        // on with it, so the cleft between the two runs right down to the ground; round it a few
+        // rough footing blocks, each its own width, height and depth, standing proud of it or
+        // sunk to a low lump in the sand, none lining up with the next into a ledge.
+        // Its top joint at its own height and slant on either pillar, so no seam runs level
+        // across the pair.
+        let (foot, foot_tilt) = if side > 0.0 { (HARBOUR_FOOT + 0.5, vec2(0.07, -0.03)) } else { (HARBOUR_FOOT - 0.6, vec2(-0.06, 0.05)) };
         let from = g.vertices.len();
-        let (c0, hx0, hy0) = shaft(HARBOUR_FOOT);
-        let step = HARBOUR_FOOT - 2.0;
-        // Its feet stepping out only a little, so the legs look set into the shore.
-        let quarter = vec2(hx0 + 1.75, hy0 + 1.75) * 0.5;
-        // The front ones stop square at the cleft, which the water runs into between them.
-        let cleft = |c: Vec2, half: Vec2, front: bool| {
-            let (lo, hi) = (c.x - half.x, c.x + half.x);
-            let (lo, hi) = if !front { (lo, hi) } else if side > 0.0 { (lo.max(0.65), hi) } else { (lo, hi.min(-0.65)) };
-            (vec2((lo + hi) * 0.5, c.y), vec2((hi - lo) * 0.5, half.y))
+        harbour_block(&mut g, stone, tone * 0.97, &[ring(-1.0, 0.0, Vec2::ZERO, 0.24), ring(foot - 0.35, 0.0, foot_tilt, 0.24), ring(foot + 0.05, 0.12, foot_tilt, 0.3)], 1.6);
+        let (c0, hx0, hy0) = shaft(0.0);
+        // (face: front, back or outer; from and to along it, from the cleft or the front;
+        // how far out; how high its top), none on the face to the cleft.
+        let feet = if side > 0.0 {
+            [(0, 0.05, 0.36, 0.95, 3.0), (0, 0.39, 0.68, 0.55, 1.4), (0, 0.71, 1.06, 1.25, 3.8), (2, 0.0, 0.46, 0.85, 2.2), (2, 0.49, 1.0, 0.6, 1.0), (1, 0.06, 0.5, 0.7, 1.8), (1, 0.53, 1.04, 1.05, 2.9)]
+        } else {
+            [(0, 0.05, 0.43, 0.7, 2.2), (0, 0.46, 0.76, 1.15, 3.7), (0, 0.79, 1.07, 0.75, 2.7), (2, 0.0, 0.55, 1.1, 2.8), (2, 0.58, 1.0, 0.7, 1.3), (1, 0.06, 0.45, 1.0, 2.5), (1, 0.48, 1.05, 0.6, 1.5)]
         };
-        for (k, (sx, sy)) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)].into_iter().enumerate() {
-            let (rise, out) = ([0.0, 0.4, 0.25, -0.2][k] * side, [0.1, -0.05, 0.0, 0.15][k]);
-            let c = vec2(side * c0 + sx * quarter.x, back + sy * quarter.y) + vec2(sx, sy) * out;
-            let (c, quarter) = cleft(c, quarter, sy > 0.0);
-            // Each dressed its own way: its top bevel broad or narrow, high or low, its top
-            // tipped a little, its corners cut broader or squarer.
-            let (bevel, high, tip, ch) = ([0.5, 0.3, 0.64, 0.4][k], [0.55, 0.36, 0.75, 0.46][k], [vec2(0.03, -0.02), vec2(-0.04, 0.0), vec2(0.0, 0.04), vec2(0.025, 0.03)][k] * side, [0.25, 0.4, 0.18, 0.32][k]);
-            let r = |k: f32, z: f32, t: Vec2| (c, quarter - Vec2::splat(0.05 + k), z, t, ch);
-            let top = step + 0.1 + rise;
-            harbour_block(&mut g, stone, tone * [0.98, 0.94, 1.0, 0.96][k], &[r(0.0, -3.0, Vec2::ZERO), r(0.0, top - high, tip * 0.5), r(bevel, top, tip)], 1.6);
-        }
-        // The upper step two blocks, front and back, the front one standing further out.
-        for (sy, grow, shade) in [(1.0, 0.6, 1.0), (-1.0, 0.35, 0.96)] {
-            let half = vec2(hx0, hy0 * 0.5);
-            let r = |k: f32, out: f32, z: f32| {
-                let (c, half) = cleft(vec2(side * c0, back + sy * (half.y + out * 0.5) - sy * 0.02), vec2(half.x + out, half.y + out * 0.5), sy > 0.0);
-                (c, half - Vec2::splat(k), z, Vec2::ZERO, 0.2)
+        for (i, (face, u0, u1, out, top)) in feet.into_iter().enumerate() {
+            let h = |n: u32| hash01(0x5f1 + 13 * i as u32 + n + if side > 0.0 { 0 } else { 0x100 });
+            // Set a little into the pillar's foot, so no slit opens behind it.
+            let along = |u: f32| side * (c0 - hx0 + u * 2.0 * hx0);
+            let (lo, hi) = match face {
+                0 => (vec2(along(u0), back + hy0 - 1.0), vec2(along(u1), back + hy0 + out)),
+                1 => (vec2(along(u0), back - hy0 - out), vec2(along(u1), back - hy0 + 1.0)),
+                _ => (vec2(side * (c0 + hx0 - 1.0), back + hy0 - u0 * 2.0 * hy0), vec2(side * (c0 + hx0 + out), back + hy0 - u1 * 2.0 * hy0)),
             };
-            let (bevel, high) = if sy > 0.0 { (0.45, 0.5) } else { (0.3, 0.34) };
-            harbour_block(&mut g, stone, tone * shade, &[r(0.0, grow, step - 0.2), r(0.0, grow, HARBOUR_FOOT - high), r(bevel, grow, HARBOUR_FOOT), r(0.0, -0.1, HARBOUR_FOOT + 0.05)], 1.6);
+            let (c, half) = ((lo + hi) * 0.5, (hi - lo).abs() * 0.5);
+            // Its top tipped its own way, the low ones more, half sunk aslant in the sand.
+            let tip = vec2(0.12 * h(1) - 0.06, 0.1 * h(2) - 0.05) * if top < 1.6 { 2.0 } else { 1.0 };
+            let (bevel, high, ch) = (0.25 + 0.3 * h(3), 0.35 + 0.25 * h(4), 0.18 + 0.2 * h(5));
+            let r = |k: f32, z: f32, t: Vec2| (c, half - Vec2::splat(0.05 + k), z, t, ch);
+            harbour_block(&mut g, stone, tone * (0.93 + 0.08 * h(6)), &[r(0.0, -1.5, Vec2::ZERO), r(0.0, top - high, tip * 0.5), r(bevel, top, tip)], 1.6);
         }
-        // Fresh moss creeping up the plinth from the sand, its stone showing above.
+        // Fresh moss creeping up the footings from the sand, their stone showing above.
         harbour_tint(&mut g, from, HARBOUR_WARM);
         // Thickest on the left pillar's faces to the water and both faces to the wet cleft, a
         // muted damp green all round the rest.
         let wet = move |n: Vec3| if side > 0.0 { (n.x * 1.6).clamp(0.0, 1.0) } else { 0.0 }.max((-n.x * side * 1.6).clamp(0.0, 1.0)).max(0.5);
         harbour_moss_to(&mut g, from, HARBOUR_WARM_RGB, (-0.3, 2.6), 0.75, side * 3.0, HARBOUR_DAMP, wet);
-        // The plinth's foot, which the sand and the step over it shade deepest, lifted a little.
+        // The footings' feet, which the sand shades deepest, lifted a little.
         for v in &mut g.vertices[from..] {
             let k = 1.0 + 0.14 * (1.0 - v.position.z / 1.6).clamp(0.0, 1.0);
             for c in &mut v.color[..3] {
@@ -3336,7 +3335,7 @@ fn harbour_light(painted: bool) -> RuinModel {
         // cut broader there, and drawn back in above and below it.
         // The joints at their own heights and slants, so no course seam runs on across the cleft.
         let (j0, slant) = if side > 0.0 { (16.1, vec2(0.19, -0.04)) } else { (14.2, vec2(-0.13, 0.09)) };
-        let joints = [(HARBOUR_FOOT, Vec2::ZERO), (j0, slant), (HARBOUR_BAND, Vec2::ZERO)];
+        let joints = [(foot, foot_tilt), (j0, slant), (HARBOUR_BAND, Vec2::ZERO)];
         for (k, j) in joints.windows(2).enumerate() {
             let ((z0, t0), (z1, t1)) = (j[0], j[1]);
             let ch = [0.24, 0.28][k];
@@ -3430,7 +3429,7 @@ fn harbour_light(painted: bool) -> RuinModel {
         let rgb = vec3(198.0, 162.0, 134.0).lerp(vec3(160.0, 122.0, 96.0), fold);
         v.color[..3].copy_from_slice(&[rgb.x, rgb.y, rgb.z].map(|c| c.round() as u8));
     }
-    // The lake's water run in along the foot of the cleft, between the plinths' front blocks:
+    // The lake's water run in along the foot of the cleft, between the pillars' feet:
     // paler than the open water's, as the slot's shade darkens it.
     let pool = g.vertices.len();
     let (_, _, hy0) = shaft(HARBOUR_FOOT);
