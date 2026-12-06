@@ -2722,7 +2722,10 @@ fn stone_ring() -> RuinModel {
         let mut piece = Geo::default();
         let mut prng = Rng::new(0xca9 + k as u64);
         capstone(&mut piece, &mut prng, (len, depth, thick), k == 1);
-        tilt(&mut piece, Quat::from_rotation_z(along.to_angle()) * Quat::from_rotation_y(-tip));
+        // The small one turned a little off the line of its pair, its near right end back, so
+        // from the front it hangs less steeply across the view.
+        let yaw = if k == 1 { 0.15 } else { 0.0 };
+        tilt(&mut piece, Quat::from_rotation_z(along.to_angle() + yaw) * Quat::from_rotation_y(-tip));
         let pivot = mid.extend(z);
         // The large one's shallower belly sits that much lower round its pivot, so the gap over
         // its supports and the vapour round it stay where they were.
