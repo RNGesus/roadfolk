@@ -361,17 +361,17 @@ impl Upright {
 /// tall and broad at the back left, the front left and the front right, the gap at the front
 /// where the path comes in between the two fallen stones.
 const RING: [Upright; 6] = [
-    Upright { angle: 282.0, r: 36.0, half: vec2(5.5, 9.6), height: 31.0, face: 248.0, lichen: &[(0.62, -0.1)],
+    Upright { angle: 282.0, r: 36.0, half: vec2(5.5, 9.6), height: 31.0, face: 248.0, lichen: &[(0.7, -0.1)],
         carve: Carve { lean: vec2(-0.5, 1.6), taper: 1.08, shoulder: 0.17, planes: &[(35.0, 0.04, 0.62, 0.68), (-60.0, -0.15, 0.35, 0.7), (150.0, -0.1, 0.5, 0.74)], crown: 0.0, plain: false } },
-    Upright { angle: 232.0, r: 33.0, half: vec2(4.6, 8.6), height: 29.0, face: 249.0, lichen: &[(0.66, 0.25)],
+    Upright { angle: 232.0, r: 33.0, half: vec2(4.6, 8.6), height: 29.0, face: 249.0, lichen: &[(0.72, 0.25)],
         carve: Carve { lean: vec2(0.7, -1.5), taper: 1.12, shoulder: -0.12, planes: &[(-30.0, 0.06, 0.66, 0.68), (70.0, -0.12, 0.4, 0.7), (-140.0, 0.0, 0.3, 0.74), (10.0, 0.45, 0.9, 0.72), (-20.0, 0.34, 0.36, 0.84)], crown: 1.0, plain: false } },
     Upright { angle: 206.0, r: 35.0, half: vec2(3.8, 5.8), height: 25.0, face: 206.0, lichen: &[],
         carve: Carve { lean: vec2(-1.2, 0.9), taper: 1.22, shoulder: 0.08, planes: &[(-120.0, -0.1, 0.55, 0.76), (-15.0, 0.45, 0.88, 0.7)], crown: 1.0, plain: true } },
-    Upright { angle: 162.0, r: 37.0, half: vec2(5.2, 8.6), height: 27.0, face: 205.0, lichen: &[(0.6, 0.2)],
+    Upright { angle: 162.0, r: 37.0, half: vec2(5.2, 8.6), height: 27.0, face: 205.0, lichen: &[(0.68, 0.2)],
         carve: Carve { lean: vec2(0.9, -1.8), taper: 0.88, shoulder: 0.22, planes: &[(-40.0, 0.05, 0.64, 0.68), (25.0, -0.15, 0.4, 0.68), (130.0, -0.05, 0.45, 0.74)], crown: 0.0, plain: false } },
-    Upright { angle: 349.0, r: 40.0, half: vec2(5.2, 7.4), height: 26.0, face: 10.0, lichen: &[(0.45, 0.2)],
+    Upright { angle: 349.0, r: 40.0, half: vec2(5.2, 7.4), height: 26.0, face: 10.0, lichen: &[(0.56, 0.2)],
         carve: Carve { lean: vec2(-0.7, -1.2), taper: 1.06, shoulder: -0.16, planes: &[(40.0, 0.06, 0.66, 0.7), (-70.0, -0.1, 0.45, 0.7), (160.0, -0.1, 0.35, 0.76)], crown: 0.0, plain: false } },
-    Upright { angle: 94.0, r: 40.0, half: vec2(5.8, 9.4), height: 25.0, face: 73.0, lichen: &[(0.5, -0.3)],
+    Upright { angle: 94.0, r: 40.0, half: vec2(5.8, 9.4), height: 25.0, face: 73.0, lichen: &[(0.6, -0.3)],
         carve: Carve { lean: vec2(0.6, 1.4), taper: 1.04, shoulder: 0.07, planes: &[(-55.0, 0.03, 0.6, 0.68), (60.0, -0.15, 0.35, 0.7), (-150.0, -0.05, 0.5, 0.75), (118.0, 0.5, 0.86, 0.5), (152.0, 0.36, 0.8, 0.62), (180.0, 0.45, 0.85, 0.6)], crown: 1.0, plain: false } },
 ];
 
@@ -796,15 +796,21 @@ fn menhir(g: &mut Geo, rng: &mut Rng, mat: Mat, shade: f32, (half, top): (Vec2, 
     for v in &mut g.vertices[start..] {
         let (f, up) = if fallen { (0.5 - 0.5 * v.position.x / hx, -v.normal.x) } else { (v.position.z / height, v.normal.z) };
         let f = f.clamp(0.0, 1.0);
-        // An upright's crown stands a step lighter than its shaft.
-        let k = if carve.is_some() { 0.81 + 0.25 * f } else { 0.85 + 0.18 * f } + 0.055 * up.max(0.0) * f;
-        // Broad faces turned different ways weathered a touch more ochre or browner; the
-        // shoulders and upper chips of an upright warmer still.
+        // An upright's crown stands only a little lighter than its shaft, so it doesn't read as
+        // a bright cap over a duller body.
+        let k = if carve.is_some() { 0.85 + 0.17 * f + 0.02 * up.max(0.0) * f } else { 0.85 + 0.18 * f + 0.055 * up.max(0.0) * f };
+        // Broad faces turned different ways weathered a touch warmer, ochre, or cooler, towards
+        // a pale grey; some of the ridges and facets all the way down catch a warm, pale light;
+        // and the faces turned up at the crown held back from orange towards a paler stone.
         let tint = if carve.is_some() {
             let key = (v.normal.truncate() * 2.2).round();
             let t = hash01((key.x as i32 * 41 + key.y as i32 * 23 + key.z as i32 * 7 + cut as i32 + 500) as u32);
-            let warm = f * f * (0.45 + 0.55 * up.max(0.0));
-            vec3(1.05, 1.0, 0.91).lerp(vec3(0.95, 0.91, 0.89), t) * Vec3::ONE.lerp(vec3(1.07, 1.0, 0.85), warm)
+            let ridge = hash01((key.x as i32 * 13 + key.y as i32 * 59 + key.z as i32 * 31 + cut as i32 + 900) as u32);
+            let pale = ((ridge - 0.55) / 0.2).clamp(0.0, 1.0) * (1.0 - 0.6 * f * f);
+            let warm = f * f * 0.45 * (1.0 - up.max(0.0));
+            let top = f * f * up.max(0.0);
+            vec3(1.07, 1.0, 0.9).lerp(vec3(0.95, 0.95, 0.98), t) * Vec3::ONE.lerp(vec3(1.14, 1.11, 1.03), pale)
+                * Vec3::ONE.lerp(vec3(1.05, 1.0, 0.9), warm) * Vec3::ONE.lerp(vec3(0.98, 0.98, 1.0), top)
         } else { Vec3::ONE };
         for (c, t) in v.color[..3].iter_mut().zip(tint.to_array()) { *c = (*c as f32 * t).round().min(255.0) as u8; }
         if fallen {
