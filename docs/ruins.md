@@ -26,9 +26,8 @@ These are concept paintings, not screenshots of the game. Drafts and rejected va
   only for the sandy land side and its rocks and bushes.
 - **Shrine:** the back shows the rear wall ring and the roots on the other side; use it for those. The vapour rises from
   the door's seam, as in the front.
-- **Stone ring:** the back gets the count and the floating wrong. Keep seven uprights and two fallen stones, and make
-  the capstones clearly float above the uprights, as in the front. Use the back only for the far side's spacing and
-  bushes.
+- **Stone ring:** the back gets the count and the floating wrong. Use the front's six visible uprights and two
+  fallen stones. The capstones clearly float above them. Use the back for spacing and bushes only.
 
 ## Shared look
 
@@ -220,7 +219,7 @@ tracing doesn't smudge them:
 
 | Part | Size (units) | Height z |
 |---|---|---|
-| Base course | one block under each pillar, 0.5 proud of the shaft, its top level with the quay's; moss creeping up its foot | −3 to 7.6 (moss to 1.4) |
+| Pillar feet | The shaft stones run down into the sand, with the centre split open to the ground. Seven irregular, tilted footing blocks sit around each foot; the joint above them sits at a different height on each side. | At ground level |
 | Pillar shafts | across the view, each tapers from 10 wide at the ground to 6.8 at its band; front to back, from 13 deep to 8, so the side view is a broad trapezoid. Two blocks each, with an inked joint a little out of level at z 15.5, chamfered corners and a crack down each front. The right-hand pillar is a shade darker, as painted | 7.6–24.3 |
 | Cleft | the inner faces stay upright: 2.5 apart at the foot, 2 at the band. A dark warm-brown wall down the middle of the gap keeps it in shadow from every side | |
 | Copper bands | round each pillar, 0.2 proud, with a 0.35 lip on top | 24.3–26.9 |
@@ -229,7 +228,7 @@ tracing doesn't smudge them:
 | Ring | seven stones, 6.2 inside and 12.4 outside (a band 6.2 thick), 4.8 deep; its middle 0.4 to the right of the cleft. Open at the top right from 18° to 70° (0° the painting's right, turning up over the top) | middle at 38.6; 26.2–51 |
 | Broken stub | three chunks on the right arm's end | about 44–49 |
 | Quay | boxy butted hewn blocks, 5–8 long and 6.8 deep, flat-topped with only a 0.4 chamfer on the top edges (no dome), the top course's tops ±0.3 uneven and a shade darker than the sides, so the joints still read in the sun, in two courses 3.8 high: the lower stands in the water with a moss band at the waterline, the upper sits flush over it with its joints staggered | −6 to 3.8; 3.8–7.6, level with the pillars' base course |
-| Jetty posts | two pairs of driftwood posts, 2.5 across and 3.2 apart, cut off at uneven heights, moss at the waterline; a copper band round each post, joined by two straps round the pair | tops at 6.4–8.1 |
+| Jetty posts | Two pairs of split driftwood posts, 2.5 across and 3.2 apart, with different heights and top cuts. Each post has a riveted dark iron band; a short iron bar joins each pair. Moss and ripples sit at the waterline. | tops about 7–10 |
 | Landward side | sand patches with pebbles round the right and front (+y); six rounded sandstone boulders (crags, 3–5 across) in a row along the sand's back edge behind the right pillar; thirteen tufts of sea grass, thickest against the boulders and the pillars' feet | |
 | Bushes | four yellow-green leaf-cube bushes, built as the oak's crown: a big one (r 5.6) behind the right pillar, one behind the left, two more at the back | about 6–10 tall |
 
@@ -338,9 +337,9 @@ camera; the frame is turned −45° into place, as the harbour light's is):
 
 | Part | Size (units) | Height z |
 |---|---|---|
-| Legs | two square legs under the door panel: the left 2 wide (x 9.6–11.6), the right 2.1 (x −1.1 to −3.2); the opening between them is 10.7 wide and 7.5 tall, so a settler (4.5 tall) walks through into the yard with 3 to spare | 0–7.5 |
-| Door panel | the slab's lower half, x −3.2 to 12.3, flat-faced | 7.5–26.8 |
-| Door | a sealed round stone disc, 6.6 radius, its middle at x 4, set in a dark groove on both faces, its foot 0.6 over the lintel; four violet ticks at the quarters of its rim | 8.1–21.3, middle 14.7 |
+| Jambs and lintel | Two recessed jambs support the doorway. Each ends in a sloped bearing block; the lintel projects at those ends and steps down onto them. The opening is about 7.6 tall at the middle, so a 4.5-unit settler can walk through. | ground to lintel |
+| Door panel | the slab's lower half, with the thick lintel rising to the disc's seam | above the lintel |
+| Door | a sealed stone disc, radius 6.9, centred at x 4.4 and set in a dark groove on both faces, with four violet ticks round its rim | 9.5–23.3, middle 16.4 |
 | Lancet | a pointed-oval opening through the slab, 6.6 wide at z 34, its middle at x 3.7 | 26.8–42.9 |
 | Left gable | upright to z 40 on its outer edge (x 12.3 to 10.2), then sloping to the apex at x 4.1 | to 50 |
 | Right gable | broken down in steps from the apex: x 3 at z 48, x −1.1 at 44.6, x −3.2 at 38 | 38–48 |
@@ -390,7 +389,7 @@ The model's base colours: the shrine stone ("brownstone") 150, 112, 82; the wall
 | ![Stone ring, front](concepts/ruins/meadow-stone-ring-front.png) | ![Stone ring, back](concepts/ruins/meadow-stone-ring-back.png) | ![Stone ring from a distance](concepts/ruins/meadow-stone-ring-distance.png) |
 
 **What to model:**
-- **Mass:** seven craggy standing stones in a ring with yellow lichen marks, two fallen stones, and a flat plinth in
+- **Mass:** six craggy standing stones in a ring with yellow lichen marks, two fallen stones, and a low plinth in
   the centre. You can walk inside the ring.
 - **Impossible touch:** two capstones float above the uprights.
 - **Accent:** **crimson** vapour gathers on the floating capstones and swirls up off them into the sky.
@@ -419,7 +418,6 @@ on a ring 33–40 units out that is a little deeper than wide along the view.
 |---|---|---|---|
 | Tallest uprights (back left, back middle) | 29–31 | 1.5–1.6× | about 1.4× |
 | Other uprights | 25–27 | 1.3× | about 1.2× |
-| Lowest upright, behind the front right one | 12 | | |
 | Big capstone | floats at z 36–50 | | |
 | Small capstone | floats at z 32–41 | | |
 
@@ -428,7 +426,7 @@ on a ring 33–40 units out that is a little deeper than wide along the view.
 ```
                              +y
    . . . . . . . . . . . . . . . . . . . . . . .
-   .       S4 (27)      S7 (12)     S6 (25)     .   camera
+   .       S4 (27)                  S6 (25)     .   camera
    .  S3 (25)                          F8       .     ↗
    .   cap 2                        (stump 13)  .
    .  S2 (29)          plinth       path        .
@@ -449,10 +447,9 @@ on a ring 33–40 units out that is a little deeper than wide along the view.
 | S4, right | 162°, r 37; face turned to 205° | 17.2 × 10.4, 27 tall | 12° towards 300° |
 | S5, front left | 349°, r 40; face turned to 10° | 14.8 × 10.4, 26 tall | 20° towards 245° |
 | S6, front right | 94°, r 40; face turned to 65° | 17.2 × 10.4, 25 tall | 16° towards 160° |
-| S7, hidden behind S6 in the painting's view | 125°, r 30 | 11.2 × 7.2, 12 tall | 15° towards 60° |
-| Fallen F7, front left | 16°, r 37 | a long slab lying along the ring on its side, 21 long, 9 wide, 7 high, one end a little sunk | |
-| Fallen F8, front right | 63°, r 37 | the stump of an upright, 13 wide, 8.4 thick, 8 high | snapped off at 35° |
-| Plinth | the middle, a little back (−2.9, −2.6) | an uneven nine-sided slab 28 across the view and 13 deep, its edge 1–1.8 high, grass over its middle | |
+| Fallen F7, front left | 22°, r 40.2 | a long slab lying on its side, about 16 long, 9 wide, 7 high, one end a little sunk | |
+| Fallen F8, front right | 63°, r 38.2 | the stump of an upright, about 12 wide, 10 thick, 8 high | |
+| Plinth | the middle, a little back (−2.9, −2.6) | About 28 across the view and 13 deep, with an irregular chipped edge and different bevels. The side facing the path stands taller, while turf spills over the sides and back. | |
 | Big capstone | over S1 and S2, along the pair, level | 36 long, 14 deep, 11 thick; the left hump 5 over the saddle, the right 2; bottom 5 above S1 | |
 | Small capstone | over S3 and S4, along the pair, its near end tipped up 4° | 30 long, 10 deep, 7.5 thick; humps 2.8 and 2.2 over the saddle; bottom 5 above S4 | |
 | Path | from the front edge (45°) between F7 and F8 to the plinth | five broken patches of trodden earth, 4.4–5.8 across | |
@@ -504,8 +501,7 @@ The model's base colours: megalith 164, 144, 116; meadow leaves 60, 66, 12 to 17
   - It turns from rose-crimson at the stone to a pale grey-rose and fades out. It turns and bobs with its
     capstone. The dots face the eye, are drawn back to front by depth, and aren't fogged, so they carry from far
     away.
-- There is no seam: the user had the small capstone's crimson seam removed (2026-12-02), so the vapour is the
-  ring's whole accent.
+- Both capstones have narrow glowing seams, stronger on the small one's front. The vapour remains the larger accent.
 - The capstones bob ±0.6 units over 8–10 s and turn slowly.
 
 ## As built
@@ -579,8 +575,8 @@ tufts). Ink is drawn round the stone only.
 - **Shrine:**
   - The arch is two thick slabs: a pointed left gable and a stepped, broken right side.
   - The sealed door is a stone disc in a dark rim with four violet ticks.
-  - The slab stands on two legs with a walk-through opening 7.5 tall under the door, so the door sits higher than
-    in the painting, right on the lintel.
+  - The slab stands on two jambs with a walk-through opening about 7.6 units tall at the middle. That places the
+    disc higher than in the painting, with the lintel reaching up under it.
   - The back of the slab repeats the door (rim and ticks) instead of showing plain stone.
   - The flanking rocks are blockier than the painting's crags.
   - The violet vapour is a two-strand wisp of soft dots, a little brighter and taller than the painted swirl.
@@ -588,15 +584,32 @@ tufts). Ink is drawn round the stone only.
     front painting shows it: the slab is the yard's gate on the ring. So from the painting's view the ring
     hides mostly behind the slab (IoU 0.867 against the painting, 0.903 before).
 - **Stone ring:**
-  - Seven uprights (the painting shows six from its angle) and two fallen stones.
+  - Six uprights and two fallen stones. The extra upright from the initial brief was dropped to match the front.
   - The capstones float over the pairs 1–2 and 3–4.
-  - The painting's dark crimson halo is vapour wrapping the capstones and rising off them, as the vapour concept
-    paints it. The painting's thin crimson seam on the small capstone is left out at the user's request. The cloud
-    is made of soft dots, so up close it reads a little beaded, and the column's top curls the same way on both
-    capstones.
+  - Vapour wraps and rises off both capstones. Both stones have thin emissive seams, including a fainter seam
+    on the large one that the front painting does not show. The vapour still reads a little beaded up close.
   - The lichen is flat yellow four-leaf crosses.
 
+### Remaining art work
+
+All four landmarks are playable. The accepted models below are the starting point for future art, not final
+art sign-off. Make one small change at a time and compare the same lineup, sides and walk views against the
+current model. Keep `assets/tune.txt` and the user-selected watchtower crown intact unless a new choice is made.
+
+| Ruin | Accepted model | Next pass (not started here) |
+|---|---|---|
+| Watchtower | Round 8: a lower, tilted floating slab with a more angular underside. | Round 10: keep the foot boulders' count and heights, but tilt and facet their tops, chamfer the edges and break up the crate-like sides. Do not retry round 9's smooth slopes and deep shaft cuts. Leave the crown ridge, shaft and veins as they are. |
+| Harbour light | Round 26: the revised pillar feet and varied, split driftwood posts with iron bands. | Round 29: soften the hard quay-to-water edge and tie the existing broken foam into the thin ripples at the posts. Leave the ring seat and quay block shapes alone; the previous reshaping passes did not beat the baseline. |
+| Shrine | Round 28: the lintel bears on shaped blocks at the tops of the jambs. | Round 29: give the bearing blocks distinct joints and shapes, and chip the lower lintel edge in two or three places without shrinking the opening. |
+| Stone ring | Round 15: the broken centre slab reads better from the path. It won the blind comparison narrowly; neither version passed the overall art bar. | Keep that slab. Revisit vapour first; the extra back facets tried in round 14 read as bands of triangles. Keep both capstone seams unless the user chooses the painting's small-capstone-only accent. |
+
+**Shared priority:** The stone ring and harbour vapour still look beaded up close. Test a softer overlap that
+reads as continuous fume without losing the detail of the stones or crystal, the distance read, or the user's
+chosen density and colour. Check it in first person and on the overhead map before changing any defaults.
+
 ### Screenshots
+
+These are native captures from seed 7 of the accepted models above. The linked videos are earlier motion studies.
 
 | Ruin | Painting and model | Four sides |
 |---|---|---|
@@ -613,15 +626,15 @@ tufts). Ink is drawn round the stone only.
 
 **First person, seed 7:**
 - Up close: ![Ruins up close](concepts/ruins-walk-near.png)
-- From a few regions away, above the trees: ![Ruins from a distance](concepts/ruins-walk-far.png)
+- From a distance: ![Ruins from a distance](concepts/ruins-walk-far.png)
 - The stone ring from behind, its vapour rising from this side too: ![The stone ring from behind](concepts/ruins-walk-ring-back.png)
 - The stone ring's vapour: [MP4](concepts/ruins-ring-vapour.mp4); the harbour light's fume: [MP4](concepts/ruins-harbour-vapour.mp4)
 - The tower's floating crown: [MP4](concepts/ruins-tower-floating.mp4)
 
-**Second accent:** the Beacon of Harrola (amber) and the Beacon of Arlimor (ice blue), seed 7.
+**Second accent (earlier comparison):** the Beacon of Harrola (amber) and the Beacon of Arlimor (ice blue), seed 7.
 ![Two harbour lights](concepts/ruins-walk-harbours.png)
 
-**The shrine's opening,** tall enough to walk through into the yard: ![The shrine's opening](concepts/ruins-walk-shrine-door.png)
+**The shrine's opening,** tall enough to walk through into the yard. The updated lintel is visible in the near-view grid above.
 
 **On the overhead map,** baked from the models (tower, stone ring, shrine, and the two harbour lights):
 ![Ruins on the map](concepts/ruins-map.png)
