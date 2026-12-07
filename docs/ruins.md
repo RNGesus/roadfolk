@@ -511,8 +511,8 @@ The model's base colours: megalith 164, 144, 116; meadow leaves 60, 66, 12 to 17
 `sim::ruins` places one ruin per region outside the seat. Ruins are **derived** like the regions, from the
 landscape, the seed and the headquarters, and are never saved:
 - The save format and the checksum don't change. Old saves gain their ruins on load.
-- A ruin is left out if an older save has already built, paved or planted on its footprint.
-- The footprint is one step round the centre node, or two for the stone ring.
+- A ruin is left out if an older save has occupied its footprint or a worker has reserved a site there.
+- The footprint is one step round the centre node, two for the stone ring, and three for the shrine and its yard.
 - Nothing can be built, flagged, paved or planted there, and nothing can remove a ruin.
 - Settlers walk round it.
 
@@ -520,7 +520,8 @@ landscape, the seed and the headquarters, and are never saved:
 - Prefers high ground away from home.
 - Avoids flat building grass and ore.
 - Needs fairly even ground, and keeps clear of the headquarters and the other ruins.
-- Rules relax in three passes if nothing fits.
+- Rules relax in three passes if nothing fits. The shrine has a final fallback that allows more uneven ground
+  around the yard but keeps the slab's footing fairly level.
 - The harbour light needs grass with two to four water neighbours, so it stands on the shoreline with open water on one side.
 
 **Names** come from the region root: "the Tower of Hartriren", "the Beacon of Harrola", "the Shrine of Fendola",

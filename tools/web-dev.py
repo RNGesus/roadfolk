@@ -14,8 +14,8 @@ its configured target directory, including CARGO_TARGET_DIR.
 Page options use the game's flags as query parameters, e.g. ?demo&seed=7&zoom=2.8 or
 ?lineup&kinds=Bakery,Well. Native file capture and walk-test flags are not available in the browser.
 
-Art knobs (docs/art-review.md): /tune.html shows the game beside sliders for assets/tune.txt. Moving
-one rewrites that file and the game (opened with ?tune) picks it up live, without a rebuild. Saved
+Art knobs (docs/art-review.md): open the private tuning link printed at startup to edit
+assets/tune.txt. The game (opened with ?tune) picks up changes live, without a rebuild. Saved
 variants live in target/tune-variants/NAME.txt (knobs that differ from the committed file), notes
 sent from the page in target/tune-notes.md.
 """
@@ -26,6 +26,7 @@ import http.server
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -226,9 +227,28 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.reply(404, "no such variant")
         return super().do_GET()
 
+    def can_write_tune(self):
+        # Do not trust proxy headers, or expose the key in any GET response. The startup
+        # link carries it in a fragment, which stays in the developer's browser.
+        hosts = self.headers.get_all("Host", [])
+        origins = self.headers.get_all("Origin", [])
+        keys = self.headers.get_all("X-Roadfolk-Tune-Key", [])
+        if len(hosts) != 1 or len(origins) != 1 or len(keys) != 1:
+            return False
+        direct = f"http://{hosts[0].lower().removesuffix(':80')}"
+        return (origins[0] in (direct, self.server.tune_origin)
+                and keys[0].isascii() and secrets.compare_digest(keys[0], self.server.tune_key))
+
     def do_POST(self):
+        if not self.can_write_tune():
+            return self.reply(403, "Open the private tuning link printed by tools/web-dev.py on this origin")
         path = self.path.split("?")[0]
-        size = int(self.headers.get("Content-Length") or 0)
+        try:
+            size = int(self.headers.get("Content-Length", 0))
+        except ValueError:
+            return self.reply(400, "invalid content length")
+        if size < 0:
+            return self.reply(400, "invalid content length")
         if size > 65536:
             return self.reply(413, "too large")
         try:
@@ -277,6 +297,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         pass
 
 
+class DevServer(http.server.ThreadingHTTPServer):
+    def __init__(self, address, tune_origin=None):
+        self.tune_key = secrets.token_urlsafe(32)
+        self.tune_origin = tune_origin
+        super().__init__(address, functools.partial(Handler, directory=str(OUT)))
+
+
 def addresses(host, port):
     if host not in ("0.0.0.0", "::", ""):
         return [("Local" if host.startswith("127.") or host == "localhost" else "Network", f"http://{host}:{port}/")]
@@ -302,8 +329,11 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", type=int, default=int(os.environ.get("ROADFOLK_WEB_PORT", 8080)))
     ap.add_argument("--host", default=os.environ.get("ROADFOLK_WEB_HOST", "0.0.0.0"))
+    ap.add_argument("--tune-origin", help="also allow this exact browser origin for authenticated tuning behind a proxy (e.g. https://dev.example.com)")
     ap.add_argument("--once", action="store_true", help="build target/web once and exit")
     args = ap.parse_args()
+    if args.tune_origin is not None and not re.fullmatch(r"https?://[^/\s?#@]+", args.tune_origin):
+        ap.error("--tune-origin must be an HTTP(S) origin with no path or trailing slash")
 
     installed = subprocess.run(["rustup", "target", "list", "--installed"], capture_output=True, text=True, env=cargo_env()).stdout
     if TARGET not in installed.split():
@@ -313,12 +343,15 @@ def main():
     if args.once:
         sys.exit(0 if builds.build() else 1)
 
-    server = http.server.ThreadingHTTPServer((args.host, args.port), functools.partial(Handler, directory=str(OUT)))
+    server = DevServer((args.host, args.port), args.tune_origin)
     threading.Thread(target=server.serve_forever, daemon=True).start()
+    urls = addresses(args.host, server.server_port)
+    home = urls[0][1]
     print("\n  Roadfolk live build\n")
-    for label, url in addresses(args.host, args.port):
+    for label, url in urls:
         print(f"  ➜  {label + ':':9}{url}")
-    print(f"\n  Options: {addresses(args.host, args.port)[0][1]}?demo&seed=7&zoom=2.8\n", flush=True)
+    print(f"\n  Options: {home}?demo&seed=7&zoom=2.8")
+    print(f"  Private tuning link: {args.tune_origin + '/' if args.tune_origin else home}tune.html#key={server.tune_key}\n", flush=True)
 
     seen = snapshot()
     builds.build()

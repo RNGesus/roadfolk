@@ -71,9 +71,12 @@ Numbers that are a matter of taste (opacity, size, rise, colour mix, sway) live 
 code. Each line is `key = value   # min..max  what it does`. The game builds the file in, and reads it again while
 it runs:
 
-- **In the browser:** run `python3 -I tools/web-dev.py` and open `http://HOST:8080/tune.html`. The game is on the
-  left and the knobs are sliders on the right. A slider rewrites `assets/tune.txt`, and the game (opened with
-  `?tune`) shows the change within half a second, without a rebuild.
+- **In the browser:** run `python3 -I tools/web-dev.py` and open the **Private tuning link** printed at startup.
+  The link's fragment grants write access for that server run. Keep it private; `/tune.html` without the key is
+  read-only in a fresh tab. For a different direct address, copy the fragment onto that address's `/tune.html`.
+  Use loopback or a trusted encrypted connection when tuning remotely (for HTTPS behind a proxy, pass
+  `--tune-origin https://HOST` with the exact browser origin). The game is on the left and the sliders are on the
+  right. A slider rewrites `assets/tune.txt`, and the game (opened with `?tune`) picks it up without a rebuild.
   - **Views** are the `@view Name = query` lines of `tune.txt`.
     Picking one opens only the knob sections of the ruin it names ("Watchtower, looking up" opens `watchtower.*`), so
     the page stays short. Keep each model to a handful of knobs.

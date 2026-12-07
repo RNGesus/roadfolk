@@ -189,3 +189,30 @@ pub(super) fn dots(m: &Meshes, frame: Mat4, t: f32, eye: Vec3, toward: Vec3, rig
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_shrine_and_its_track_fit_inside_the_reserved_ground() {
+        let world = sim::World::new(7);
+        let shrine = world.ruins.all().iter().find(|r| r.kind == RuinKind::Shrine).unwrap();
+        let (base, yaw) = place(&world.map, shrine);
+        let frame = transform(base, yaw);
+        let model = live3d::ruins::model(shrine.kind, shrine.variant);
+        let assert_reserved = |p: Vec3| {
+            let at = frame.transform_point3(p).truncate();
+            let (node, _) = super::super::ground::surface(&world.map, at).unwrap();
+            assert!(shrine.footprint.contains(&node), "the shrine reaches unreserved ground at {p:?}");
+        };
+        for v in &model.geo.vertices {
+            assert_reserved(v.position);
+        }
+        for (c, half) in live3d::ruins::shrine_track() {
+            for d in [Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y] {
+                assert_reserved((c + d * half * 1.45).extend(0.0));
+            }
+        }
+    }
+}

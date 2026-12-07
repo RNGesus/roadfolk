@@ -82,6 +82,13 @@ const KNOB = /^\s*([\w.-]+)\s*=\s*([^#\s]+)\s*(?:#\s*(-?[\d.]+)\.\.(-?[\d.]+)\s*
 const VIEW = /^@view\s+(.+?)\s*=\s*(.+)$/;
 let committed = {}, current = {}, activeVariant = "", typingUntil = 0;
 
+const keyParam = new URLSearchParams(location.hash.slice(1)).get("key");
+if (keyParam) {
+  sessionStorage.setItem("roadfolk-tune-key", keyParam);
+  history.replaceState(null, "", location.pathname + location.search);
+}
+const tuneKey = sessionStorage.getItem("roadfolk-tune-key");
+
 function parse(text) {
   const knobs = [], views = [], sections = [];
   let comment = [];
@@ -103,22 +110,45 @@ const values = (text) => Object.fromEntries(parse(text).knobs.map((k) => [k.key,
 function status(text, kind = "") { const s = $("status"); s.textContent = text; s.className = kind; }
 
 async function post(url, body) {
-  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const r = await fetch(url, {
+    method: "POST", headers: { "Content-Type": "application/json", "X-Roadfolk-Tune-Key": tuneKey },
+    body: JSON.stringify(body),
+  });
   if (!r.ok) throw new Error(await r.text());
 }
 
-const pending = {};
-let sendTimer = null;
+let pending = {}, retry = {}, sendTimer = null;
+const drafts = {}; // latest unsaved edit per knob, including edits already queued
+let writeQueue = Promise.resolve(), queuedWrites = 0;
+
+// A single queue orders slider writes and actions that snapshot or overwrite the knob file.
+function withKnobsSaved(action) {
+  clearTimeout(sendTimer);
+  const batch = pending;
+  pending = {};
+  queuedWrites++;
+  const run = writeQueue.then(async () => {
+    retry = { ...retry, ...batch };
+    const edits = Object.entries(retry);
+    if (edits.length) {
+      await post("tune", Object.fromEntries(edits.map(([k, edit]) => [k, edit.value])));
+      retry = {}; // on failure keep the batch for the next flush
+      for (const [k, edit] of edits) if (drafts[k] === edit) delete drafts[k];
+    }
+    await action();
+  }).finally(() => queuedWrites--);
+  writeQueue = run.catch(() => {}); // a failed action must not poison the queue
+  return run;
+}
+
 function change(key, value) {
   current[key] = value;
-  pending[key] = value;
+  drafts[key] = pending[key] = { value };
   mark(key);
   clearTimeout(sendTimer);
-  sendTimer = setTimeout(async () => {
-    const batch = { ...pending };
-    for (const k in batch) delete pending[k];
-    try { await post("tune", batch); status("Saved to assets/tune.txt", "good"); }
-    catch (e) { status(`Not saved: ${e.message}`, "bad"); }
+  sendTimer = setTimeout(() => {
+    withKnobsSaved(() => status("Saved to assets/tune.txt", "good"))
+      .catch((e) => status(`Not saved: ${e.message}`, "bad"));
   }, 120);
 }
 
@@ -152,12 +182,14 @@ function build(text) {
       row.querySelector("b").textContent = k.name;
       row.querySelector("span").textContent = k.about;
       const [range, num] = row.querySelectorAll("input");
-      for (const input of [range, num]) Object.assign(input, { min: k.min, max: k.max, step: k.whole ? 1 : +step.toPrecision(2), value: k.value });
+      for (const input of [range, num]) Object.assign(input, { min: k.min, max: k.max, step: k.whole ? 1 : +step.toPrecision(2), value: k.value, disabled: !tuneKey });
       range.oninput = () => change(k.key, +range.value);
       num.onchange = () => change(k.key, +num.value);
       num.onfocus = () => (typingUntil = Infinity);
       num.onblur = () => (typingUntil = Date.now() + 500);
-      row.querySelector("button").onclick = () => change(k.key, committed[k.key]);
+      const reset = row.querySelector("button");
+      reset.disabled = !tuneKey;
+      reset.onclick = () => change(k.key, committed[k.key]);
       det.append(row);
     }
     box.append(det);
@@ -204,6 +236,7 @@ async function listVariants() {
   for (const name of ["committed", ...names]) {
     const b = document.createElement("button");
     b.textContent = name;
+    b.disabled = !tuneKey;
     b.className = name === (activeVariant || "committed") ? "on" : "";
     b.onclick = () => applyVariant(name);
     box.append(b);
@@ -211,38 +244,61 @@ async function listVariants() {
 }
 
 async function applyVariant(name) {
-  const over = name === "committed" ? {} : values(await (await fetch(`tune/variants/${name}`, { cache: "no-store" })).text());
-  const all = { ...committed, ...over };
   try {
-    await post("tune", all);
-    activeVariant = name === "committed" ? "" : name;
-    for (const k in all) { current[k] = all[k]; mark(k); }
-    status(`Showing ${name}`, "good");
+    await withKnobsSaved(async () => {
+      let over = {};
+      if (name !== "committed") {
+        const r = await fetch(`tune/variants/${name}`, { cache: "no-store" });
+        if (!r.ok) throw new Error(await r.text());
+        over = values(await r.text());
+      }
+      const all = { ...committed, ...over };
+      await post("tune", all);
+      activeVariant = name === "committed" ? "" : name;
+      for (const k in all) { current[k] = drafts[k]?.value ?? all[k]; mark(k); }
+      status(`Showing ${name}`, "good");
+    });
+    listVariants();
   } catch (e) { status(`Not applied: ${e.message}`, "bad"); }
-  listVariants();
 }
 
 $("save").onclick = async () => {
   const name = $("variantName").value.trim().toLowerCase().replace(/[^a-z0-9-]+/g, "-");
   if (!name) return status("Name the variant first", "bad");
-  try { await post(`tune/variants/${name}`, {}); activeVariant = name; status(`Saved variant ${name}`, "good"); listVariants(); }
-  catch (e) { status(`Not saved: ${e.message}`, "bad"); }
+  try {
+    await withKnobsSaved(async () => {
+      await post(`tune/variants/${name}`, {});
+      activeVariant = name;
+      status(`Saved variant ${name}`, "good");
+    });
+    listVariants();
+  } catch (e) { status(`Not saved: ${e.message}`, "bad"); }
 };
 
 $("send").onclick = async () => {
   const text = $("note").value.trim();
   if (!text) return;
-  const view = $("views").selectedOptions[0]?.text || $("query").value;
-  try { await post("tune/note", { text, view: `${view} (${$("query").value})`, variant: activeVariant }); $("note").value = ""; status("Note sent", "good"); }
-  catch (e) { status(`Not sent: ${e.message}`, "bad"); }
+  const query = $("query").value;
+  const view = $("views").selectedOptions[0]?.text || query;
+  try {
+    await withKnobsSaved(async () => {
+      await post("tune/note", { text, view: `${view} (${query})`, variant: activeVariant });
+      if ($("note").value.trim() === text) $("note").value = "";
+      status("Note sent", "good");
+    });
+  } catch (e) { status(`Not sent: ${e.message}`, "bad"); }
 };
 
 // Pick up changes made elsewhere (another tab, a variant written by hand) while nobody is typing.
+const idle = () => Date.now() > typingUntil && !queuedWrites && !Object.keys(drafts).length;
 async function refresh() {
   try {
-    if (Date.now() > typingUntil && !Object.keys(pending).length) {
+    if (idle()) {
+      const before = writeQueue;
       const now = values(await (await fetch("tune.txt", { cache: "no-store" })).text());
-      for (const k in now) if (now[k] !== current[k]) { current[k] = now[k]; mark(k); }
+      if (idle() && writeQueue === before) {
+        for (const k in now) if (now[k] !== current[k]) { current[k] = now[k]; mark(k); }
+      }
     }
   } catch { /* server gone: keep what's shown */ }
   setTimeout(refresh, 1500);
@@ -253,7 +309,9 @@ async function refresh() {
     committed = values(await (await fetch("tune/committed", { cache: "no-store" })).text());
     build(await (await fetch("tune.txt", { cache: "no-store" })).text());
     await listVariants();
-    status("Move a slider: the game changes within half a second.");
+    $("save").disabled = $("send").disabled = !tuneKey;
+    status(tuneKey ? "Move a slider: the game changes within half a second."
+      : "Read only: open the private tuning link printed by tools/web-dev.py to edit.");
     refresh();
   } catch (e) {
     status(`This page needs tools/web-dev.py (${e.message})`, "bad");

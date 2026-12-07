@@ -8,7 +8,8 @@ fn run(world: &mut World, ticks: u32) {
 
 #[test]
 fn every_region_but_the_seat_gets_its_own_ruin() {
-    for seed in 0..24 {
+    // Also cover worlds where the larger shrine needs the last siting pass.
+    for seed in (0..24).chain([42, 110, 148]) {
         let world = World::new(seed);
         let regions = world.regions();
         let ruins = world.ruins.all();
@@ -27,7 +28,11 @@ fn every_region_but_the_seat_gets_its_own_ruin() {
                 assert!(world.map.is_interior(n));
                 assert!(world.map.terrain[n as usize] == Terrain::Water || world.map.object[n as usize] == Object::None);
             }
-            assert_eq!(ruin.footprint.len(), if ruin.kind == RuinKind::StoneRing { 19 } else { 7 });
+            assert_eq!(ruin.footprint.len(), match ruin.kind {
+                RuinKind::Shrine => 37,
+                RuinKind::StoneRing => 19,
+                _ => 7,
+            });
             let wet = world.map.neighbors(ruin.node).filter(|&m| world.map.terrain[m as usize] == Terrain::Water).count();
             match ruin.kind {
                 RuinKind::HarbourLight => assert!((2..=4).contains(&wet), "seed {seed}: the harbour light stands on the shore"),
@@ -66,37 +71,73 @@ fn nothing_goes_on_a_ruin() {
             assert!(BuildingKind::ALL.iter().all(|&k| !world.can_place(k, n)), "{} at {n}", ruin.name);
         }
     }
-    // A road can't cut through: with flags either side of the tower, the road goes round.
-    let tower = world.ruins.all().iter().find(|r| r.kind == RuinKind::Watchtower).unwrap();
-    let map = &world.map;
-    let (x, y) = map.xy(tower.node);
-    let (a, b) = (map.node(x - 2, y), map.node(x + 2, y));
-    let mut world = World::new(7);
-    if world.can_place_flag(a) && world.can_place_flag(b) {
-        world.apply(Command::PlaceFlag(a)).unwrap();
-        world.apply(Command::PlaceFlag(b)).unwrap();
-        if let Some(path) = world.find_road_path(a, b) {
-            assert!(path.iter().all(|&n| !world.ruins.blocks(n)));
-        }
-    }
 }
 
 #[test]
-fn an_older_save_that_built_on_a_ruin_keeps_what_it_built() {
+fn roads_go_around_the_shrine_yard() {
     let mut world = World::new(7);
-    let ring = world.ruins.all().iter().find(|r| r.kind == RuinKind::StoneRing).unwrap().clone();
-    let others = world.ruins.all().len() - 1;
-    // As if saved before ruins existed: a flag right in the middle of the stone ring.
+    let shrine = world.ruins.all().iter().find(|r| r.kind == RuinKind::Shrine).unwrap().clone();
+    let (x, y) = world.map.xy(shrine.node);
+    // The straight route crosses the back of the yard, outside the old one-step footprint.
+    let (a, b) = (world.map.node(x - 4, y - 2), world.map.node(x + 4, y - 2));
+    world.apply(Command::PlaceFlag(a)).unwrap();
+    world.apply(Command::PlaceFlag(b)).unwrap();
+    let detour = world.find_road_path(a, b).unwrap();
+    assert!(detour.iter().all(|&n| !world.ruins.blocks(n)));
     world.ruins = Ruins::default();
-    world.apply(Command::PlaceFlag(ring.node)).unwrap();
-    assert!(world.flag_at(ring.node).is_some());
+    let direct = world.find_road_path(a, b).unwrap();
+    assert!(direct.iter().any(|n| shrine.footprint.contains(n)));
+    assert!(direct.iter().all(|&n| world.map.dist(n, shrine.node) > 1));
+    assert!(detour.len() > direct.len());
+}
+
+#[test]
+fn an_older_save_that_built_in_the_shrine_yard_keeps_what_it_built() {
+    let mut world = World::new(7);
+    let shrine = world.ruins.all().iter().find(|r| r.kind == RuinKind::Shrine).unwrap();
+    let centre = shrine.node;
+    let yard = shrine.footprint.iter().copied().find(|&n| world.map.dist(n, centre) == 3
+        && world.map.terrain[n as usize] == Terrain::Grass).expect("the shrine reserves the outer yard");
+    assert!(!world.can_place_flag(yard));
+    // As in an older save: a flag in the yard, well outside the old one-step footprint.
+    world.ruins = Ruins::default();
+    world.apply(Command::PlaceFlag(yard)).unwrap();
     let loaded = World::from_bytes(&world.to_bytes()).unwrap();
-    assert!(loaded.flag_at(ring.node).is_some());
-    assert_eq!(loaded.ruins.all().len(), others);
-    assert!(loaded.ruins.all().iter().all(|r| r.node != ring.node));
-    // The ring's site stays reserved, so the other ruins don't move to fill it.
-    let kept: Vec<_> = world_new_without(7, ring.node);
+    assert!(loaded.flag_at(yard).is_some());
+    let kept = world_new_without(7, centre);
     assert_eq!(loaded.ruins.all().iter().map(|r| r.node).collect::<Vec<_>>(), kept);
+}
+
+#[test]
+fn an_older_save_keeps_a_foresters_reserved_work_site() {
+    let mut world = World::new(7);
+    let target = world.ruins.all().iter().find(|r| r.kind == RuinKind::StoneRing).unwrap().node;
+    let home = (0..world.map.len() as NodeId)
+        .find(|&n| (3..=5).contains(&world.map.dist(n, target)) && world.can_place(BuildingKind::Forester, n))
+        .unwrap();
+    world.apply(Command::PlaceBuilding(BuildingKind::Forester, home)).unwrap();
+    let building = (world.buildings.len() - 1) as u32;
+
+    // Save just before the forester arrives at an empty node inside the future ruin.
+    world.ruins = Ruins::default();
+    world.reserved[target as usize] = true;
+    let from = world.map.neighbors(target).find(|&n| world.map.dist(n, home) < world.map.dist(target, home)).unwrap();
+    let mut walker = Walker::new(from);
+    walker.next = Some(target);
+    walker.step = STEP_TICKS - 1;
+    world.buildings[building as usize].worker = Some(world.workers.len() as u32);
+    world.workers.push(Worker {
+        building, kind: BuildingKind::Forester, walker, state: WorkerState::GoingOut,
+        timer: 0, target: Some(target), carrying: None, prey: None,
+    });
+
+    let mut loaded = World::from_bytes(&world.to_bytes()).unwrap();
+    assert!(!loaded.ruins.blocks(target));
+    assert!(loaded.reserved[target as usize]);
+    run(&mut loaded, 45);
+    assert!(matches!(loaded.map.object[target as usize], Object::Tree { .. }));
+    assert!(!loaded.reserved[target as usize]);
+    assert_eq!(loaded.ruins, World::from_bytes(&loaded.to_bytes()).unwrap().ruins);
 }
 
 /// The ruin sites of a fresh world at `seed`, leaving out the one at `node`.

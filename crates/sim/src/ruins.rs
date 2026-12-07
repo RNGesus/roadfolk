@@ -37,6 +37,9 @@ impl RuinKind {
     /// Steps from the centre node to the edge of the footprint.
     pub fn radius(self) -> u32 {
         match self {
+            // The shrine includes the whole yard, with a rear wall over 45 walk units
+            // from the centre (more than two 18-unit steps).
+            RuinKind::Shrine => 3,
             RuinKind::StoneRing => 2,
             _ => 1,
         }
@@ -105,7 +108,7 @@ impl Ruins {
     }
 
     /// The ruins of a loaded world. The untouched objects come from regenerating its map; a ruin
-    /// whose footprint an older save has since built on, paved or planted is left out.
+    /// whose footprint an older save has occupied or reserved for work is left out.
     pub(crate) fn of_loaded(world: &World) -> Ruins {
         let map = &world.map;
         let fresh = Map::generate(map.w, map.h, world.seed);
@@ -124,13 +127,15 @@ impl Ruins {
         for region in regions.all() {
             let Some(kind) = RuinKind::of(region.kind) else { continue };
             let site = Site { map, pristine, regions: &regions, hq, seed: world.seed, region: region.id, kind };
-            let sites: Vec<NodeId> = taken.iter().map(|&(n, _)| n).collect();
-            let Some(node) = site.best(&sites) else { continue };
+            let Some(node) = site.best(&taken) else { continue };
             let variant = taken.iter().filter(|&&(_, k)| k == kind).count().min(u8::MAX as usize) as u8;
             taken.push((node, kind));
             let footprint = disc(map, node, kind.radius());
             // An older save may have put something here before ruins existed.
-            let clear = footprint.iter().all(|&n| map.object[n as usize] == Object::None && map.road[n as usize].is_none());
+            let clear = footprint.iter().all(|&n| {
+                let i = n as usize;
+                map.object[i] == Object::None && map.road[i].is_none() && !world.reserved[i]
+            });
             if clear {
                 list.push(Ruin { kind, region: region.id, node, footprint, name: kind.title(&region.root), variant });
             }
@@ -178,15 +183,19 @@ impl Site<'_> {
         Rules { from_hq: 8, spacing: 6, spread: 4, in_region: false },
     ];
 
-    fn best(&self, taken: &[NodeId]) -> Option<NodeId> {
-        Self::PASSES.iter().find_map(|rules| {
+    // Across the shrine's wider yard the outer ground can vary more than the slab's footing.
+    const SHRINE_FALLBACK: Rules = Rules { from_hq: 8, spacing: 6, spread: 8, in_region: false };
+
+    fn best(&self, taken: &[(NodeId, RuinKind)]) -> Option<NodeId> {
+        let fallback = (self.kind == RuinKind::Shrine).then_some(&Self::SHRINE_FALLBACK);
+        Self::PASSES.iter().chain(fallback).find_map(|rules| {
             (0..self.map.len() as NodeId)
                 .filter(|&n| self.fits(n, rules, taken))
                 .max_by_key(|&n| (self.score(n), n))
         })
     }
 
-    fn fits(&self, n: NodeId, rules: &Rules, taken: &[NodeId]) -> bool {
+    fn fits(&self, n: NodeId, rules: &Rules, taken: &[(NodeId, RuinKind)]) -> bool {
         let map = self.map;
         let r = self.kind.radius();
         let (x, y) = map.xy(n);
@@ -194,7 +203,9 @@ impl Site<'_> {
         if x <= r + 1 || y <= r + 1 || x + r + 2 >= map.w || y + r + 2 >= map.h {
             return false;
         }
-        if map.dist(n, self.hq) < rules.from_hq || taken.iter().any(|&t| map.dist(n, t) < rules.spacing) {
+        if map.dist(n, self.hq) < rules.from_hq
+            || taken.iter().any(|&(t, kind)| map.dist(n, t) < rules.spacing.max(r + kind.radius() + 1))
+        {
             return false;
         }
         if rules.in_region && self.regions.at(n) != self.region {
@@ -214,6 +225,17 @@ impl Site<'_> {
         let spread = if terrain == Terrain::Mountain { rules.spread + 2 } else { rules.spread };
         if hi - lo > spread as i32 {
             return false;
+        }
+        // Even in the shrine's last pass the slab itself needs reasonably level ground.
+        if self.kind == RuinKind::Shrine && rules.spread > 4 {
+            let h = map.height[n as usize];
+            let (lo, hi) = map.neighbors(n).fold((h, h), |(lo, hi), m| {
+                let height = map.height[m as usize];
+                (lo.min(height), hi.max(height))
+            });
+            if hi - lo > 4 {
+                return false;
+            }
         }
         let wet = map.neighbors(n).filter(|&m| map.terrain[m as usize] == Terrain::Water).count();
         match self.kind {

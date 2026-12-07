@@ -81,8 +81,8 @@ pub struct Mist {
     pub scale: f32,
     /// Scales how long a dot takes to climb, so two columns don't move in step.
     pub pace: f32,
-    /// Half the size of what the `wrap` dots swirl round (along, across, up), its middle that
-    /// far below `at`: a capstone, the harbour's crystal, the shrine's door.
+    /// Model-space half size of the capstone, crystal or door the dots swirl round (along,
+    /// across, up), with its middle `shell.z` below `at`. Like `at`, already scaled for the map.
     pub shell: Vec3,
     /// The wrap rings the shell's rim, upright in the `along` and up plane (round the shrine's
     /// door), instead of covering it.
@@ -137,12 +137,13 @@ impl Mist {
                 let own = |salt: u32| hash01(i as u32 * 0x2F6B + salt);
                 let u = (t / life + h(1)).fract();
                 let a = FRAC_PI_2 - arc_turn + (h(2) - 0.5) * arc;
-                let (along, high) = (a.cos() * (self.shell.x + 1.4) * s, (a.sin() - 1.0) * (self.shell.z + 1.4) * s);
+                let gap = 1.4 * s;
+                let (along, high) = (a.cos() * (self.shell.x + gap), (a.sin() - 1.0) * (self.shell.z + gap));
                 let up = rise * u.powf(linger);
                 let z = high + up;
-                let q = ((z + 1.0 * s) / ((self.sink.1 + 1.0) * s).max(0.1)).clamp(0.0, 1.0);
+                let q = ((z + s) / ((self.sink.1 + 1.0).max(0.1) * s)).clamp(0.0, 1.0);
                 let inward = draw * q * q * (3.0 - 2.0 * q);
-                let back = ((z - self.sink.1 * s) / 2.0).clamp(0.0, 1.0);
+                let back = ((z - self.sink.1 * s) / (2.0 * s)).clamp(0.0, 1.0);
                 let drift = sway * (u * TAU * 0.9 - t * 0.35 + h(3) * TAU).sin() * (0.2 + 0.8 * u) * (1.0 - 0.6 * u * u);
                 let off = along * (1.0 - inward);
                 let bend = wave.0 * (z / wave.1 * TAU - t * 0.25).sin() * (z / ((self.sink.1 + 4.0) * s)).clamp(0.0, 1.0);
@@ -154,7 +155,7 @@ impl Mist {
                 let at = self.at + self.along * (off + bend) + Vec3::Z * z + self.sink.0 * back + lean * u.powf(curl) + lump;
                 // What hasn't drawn in to the opening by then thins away instead of sinking
                 // into the stone beside it; in the opening itself it is a light wisp.
-                let wide = ((off.abs() / (self.shell.x * s) - 0.2) / 0.25).clamp(0.0, 1.0);
+                let wide = ((off.abs() / self.shell.x - 0.2) / 0.25).clamp(0.0, 1.0);
                 let through = back * (1.0 - ((z - eye.0) / (3.0 * s)).clamp(0.0, 1.0));
                 let fade = (up / (4.0 * s)).clamp(0.0, 1.0) * (1.0 - u).powf(1.3) * (1.0 - back * wide) * (1.0 + (eye.1 - 1.0) * through);
                 // The dots at a puff's middle bigger and denser than round its edge.
@@ -176,7 +177,7 @@ impl Mist {
             let sway = sway * reach * (u * TAU * 2.2 - t * 1.1).sin();
             let twist = u * TAU * 3.0 - t * 1.6 + strand * TAU / strands as f32;
             let spin = spin * reach;
-            let back = ((up - self.sink.1 * s) / 2.0).clamp(0.0, 1.0);
+            let back = ((up - self.sink.1 * s) / (2.0 * s)).clamp(0.0, 1.0);
             // Where along the source it set out, gathering in to the column as it rises.
             let from = (hash01(i as u32 * 0x9E37 + 11) * 2.0 - 1.0) * (1.0 - u).powf(1.5);
             let at = self.at + Vec3::Z * up + self.sink.0 * back + self.along * gather * from + lean * u.powf(curl);
@@ -5188,9 +5189,10 @@ fn shrine() -> RuinModel {
     }
 
     // The warm olive grass over the whole island, the yard inside the wall ring and out in
-    // front, with orange flowers scattered over it and tufts along its edge.
+    // front, with orange flowers scattered over it and tufts along its edge. Keep the
+    // feathered fringe inside the shrine's three-step reservation too.
     let (floor, floor_idx) = (g.vertices.len(), g.indices.len());
-    yard(&mut g, Mat::Hay, vec2(2.0, -6.0), &[(SHRINE_WALL.0, SHRINE_WALL.1 + 2.0), (vec2(1.0, 3.0), 19.5), (Vec2::ZERO, 25.0)], 0.05, 6.5, (YARD, YARD_EDGE));
+    yard(&mut g, Mat::Hay, vec2(2.0, -6.0), &[(SHRINE_WALL.0, SHRINE_WALL.1 + 2.0), (vec2(1.0, 3.0), 19.5), (Vec2::ZERO, 25.0)], 0.05, 3.0, (YARD, YARD_EDGE));
     // Under the slab the grass lit softly, as by the light bounced in off the yard and the
     // path, not left a dark tunnel: whole cells (each its own corners), so none is lit two ways.
     let blade = super::Grain::GrassBlade as u8 as f32;
@@ -5769,6 +5771,30 @@ mod tests {
                 let puffs: Vec<_> = mist.puffs(3.0, 1, m.accent).collect();
                 assert!(!puffs.is_empty(), "{kind:?}");
                 assert!(puffs.iter().all(|p| p.r > 0.0 && p.color.a >= 0.0 && p.at.is_finite()), "{kind:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn map_puffs_match_walk_puffs_at_the_same_density() {
+        let turn = 0.37;
+        let rotation = Quat::from_rotation_z(turn);
+        for kind in RuinKind::ALL {
+            let walk = model(kind, 0);
+            let (_, _, map) = for_map(kind, 0, turn);
+            assert_eq!(walk.mist.len(), map.mist.len());
+            for (walk_mist, map_mist) in walk.mist.iter().zip(&map.mist) {
+                for t in [0.0, 1.25, 3.0] {
+                    let walk_puffs: Vec<_> = walk_mist.puffs(t, 1, walk.accent).collect();
+                    let map_puffs: Vec<_> = map_mist.puffs(t, 1, map.accent).collect();
+                    assert!(!walk_puffs.is_empty());
+                    assert_eq!(walk_puffs.len(), map_puffs.len());
+                    for (a, b) in walk_puffs.iter().zip(&map_puffs) {
+                        assert!(b.at.distance(rotation * a.at * MAP_SCALE) < 0.0001, "{kind:?} at {t}s");
+                        assert!((b.across - a.across * MAP_SCALE).abs() < 0.0001, "{kind:?} at {t}s");
+                        assert!((b.toward - a.toward * MAP_SCALE).abs() < 0.0001, "{kind:?} at {t}s");
+                    }
+                }
             }
         }
     }
