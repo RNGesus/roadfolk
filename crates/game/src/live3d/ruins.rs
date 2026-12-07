@@ -3704,9 +3704,12 @@ fn harbour_light(painted: bool) -> RuinModel {
                     let proud = lay.range(-0.22, 0.3);
                     // Some joints closed up tight, their blocks' faces nearly touching and their
                     // bevels slight; the rest open their own depths.
-                    let seed = (x * 37.0) as i32 as u32 + course as u32 * 0x95 + arm as u32 * 0x3c1;
+                    // A staggered course starts at negative x. Wrap the hash inputs so
+                    // debug builds generate the same joints as release builds.
+                    let seed = ((x * 37.0) as i32 as u32)
+                        .wrapping_add(course as u32 * 0x95 + arm as u32 * 0x3c1);
                     let tight = hash01(seed) < 0.35;
-                    let gap = if tight { 0.03 } else { 0.06 + 0.1 * hash01(seed + 7) };
+                    let gap = if tight { 0.03 } else { 0.06 + 0.1 * hash01(seed.wrapping_add(7)) };
                     let c = vec2((a + b) * 0.5, (y0 + QUAY_DEEP) * 0.5 - proud * 0.5);
                     let half = vec2((b - a) * 0.5 - gap, (QUAY_DEEP - y0 + proud) * 0.5 - 0.1);
                     let shade = jitter(&mut lay, 0.07) * [0.9, 0.98][course];
