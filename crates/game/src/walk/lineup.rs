@@ -104,8 +104,7 @@ fn capture_grove(path: &str) {
 
 /// `--walk-lineup DIR --ruins [NAME,...]`: for each ruin (or those whose slug contains a NAME), into `DIR`:
 /// - `ruin-NAME.png`: its front painting beside the model, seen as the painting sees it
-///   (orthographic, 45° round, 30° up) at the painting's scale: the painted island is the
-///   ruin's footprint ([`live3d::ruins::island`]);
+///   (orthographic, 45° round, 30° up), calibrated from the painted island's width;
 /// - `ruin-NAME-overlay.png`: the two outlines laid over each other (red: painting only, blue:
 ///   model only), scored as intersection over union, with the full-size overlay beside it as
 ///   `ruin-NAME-overlay-full.png`;
@@ -131,7 +130,7 @@ pub fn ruin_lineup(game: &Game, names: &[String], dir: &str) {
         };
         let (pw, ph) = (painting.width as usize, painting.height as usize);
         let painted = |x: usize, y: usize| painting.bytes[(y * pw + x) * 4 + 3] > 128;
-        // The island's widest row is level with the node, and as wide as the footprint.
+        // Use the painting's widest row to calibrate the width of the reference island.
         let (y0, x0, x1) = (0..ph)
             .filter_map(|y| {
                 let x0 = (0..pw).find(|&x| painted(x, y))?;
@@ -140,7 +139,7 @@ pub fn ruin_lineup(game: &Game, names: &[String], dir: &str) {
             })
             .max_by_key(|&(y, x0, x1)| (x1 - x0, y))
             .expect("a painting with an outline");
-        let ppu = (x1 - x0) as f32 / (2. * live3d::ruins::island(kind));
+        let ppu = (x1 - x0) as f32 / (2. * live3d::ruins::painted_island_radius(kind));
         let anchor = vec2((x0 + x1) as f32 * 0.5, y0 as f32);
         // The stone ring's widest row is its front stones' and hedge's, well below the ring's
         // middle: its node is the plinth's middle, 62% of the way down.

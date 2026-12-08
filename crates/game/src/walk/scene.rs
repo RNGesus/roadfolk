@@ -1002,7 +1002,7 @@ impl Scene {
         }
         view.haze = 0.;
         self.material.set_uniform("Haze", 0f32);
-        let r = live3d::ruins::island(kind);
+        let r = live3d::ruins::painted_island_radius(kind);
         // The ring brings its own path and scalloped meadow.
         if kind != RuinKind::StoneRing {
             let ground = if mask { WHITE } else { Color::from_rgba(118, 148, 72, 255) };

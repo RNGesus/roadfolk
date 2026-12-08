@@ -248,11 +248,14 @@ pub struct RuinModel {
     pub height: f32,
 }
 
-/// The radius of the ground a ruin of `kind` stands on, as its painting's island shows it: its
-/// footprint (`RuinKind::radius` steps round its node) out to halfway to the next node.
+/// The radius in walk units represented by the concept painting's island. This is the
+/// lineup's art calibration, independent of how much ground the simulation reserves.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn island(kind: RuinKind) -> f32 {
-    (kind.radius() as f32 + 0.5) * 18.0
+pub fn painted_island_radius(kind: RuinKind) -> f32 {
+    match kind {
+        RuinKind::StoneRing => 45.0,
+        RuinKind::Watchtower | RuinKind::HarbourLight | RuinKind::Shrine => 27.0,
+    }
 }
 
 /// The worn dirt track at the shrine, as the walk lays it over its ground (model space, turned):
@@ -5756,6 +5759,12 @@ fn ivy(g: &mut Geo, rng: &mut Rng, at: Vec3, r: f32, flat: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn shrine_lineup_keeps_the_paintings_scale() {
+        assert_eq!(painted_island_radius(RuinKind::Shrine), 27.0);
+    }
 
     /// Every vapour's and halo's knobs are in `assets/tune.txt` (a missing one panics in
     /// `tune::get`), and the vapour shows: it has dots, all of them seen.

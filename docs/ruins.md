@@ -287,12 +287,13 @@ leaves 64, 76, 14 to 186, 182, 46; sand clay at 0.92.
 
 ### Shrine modelling sheet
 
-**Scale.** The painting's widest row is 1104 px across, the footprint's 54 units. That gives 20.44 px per unit
-(13.2 in the lineup's 800 px panel). But that row is the top of the wall ring's right end, about 4 above the
-ground. The grass island's own middle is 0.77 of the way down the painting, where its front edge is a
-footprint's radius away. So the lineup anchors the shrine's node there, as it anchors the stone ring at its
-plinth. Anchoring at the widest row would put the slab 13 in front of the node and the front boulders off
-the footprint.
+**Scale.** The painting's widest row is 1104 px across, corresponding to 54 walk units in the lineup
+(20.44 px per unit, or 13.2 in the lineup's 800 px panel). This art calibration is independent of the
+larger footprint reserved in play. That row is the top of the wall ring's right end, about 4 above the
+ground. The grass island's own middle is 0.77 of the way down the painting, one reference radius from
+its front edge. The lineup anchors the shrine's node there, as it anchors the stone ring at its plinth.
+Anchoring at the widest row would put the slab 13 in front of the node and the front boulders off the
+reference island.
 
 The plan sheet gives the apex as 30 tall. Measured against the front painting's island it stands 50 tall, so
 the front painting wins, as it does for the other three.
