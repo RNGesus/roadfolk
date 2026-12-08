@@ -143,5 +143,5 @@ fn capture(game: &mut Game, screenshot: Option<&str>, stage: &str) {
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("walk");
     let image = path.with_file_name(format!("{stem}-{stage}.png"));
     game.draw(true);
-    get_screen_data().export_png(image.to_str().unwrap());
+    crate::save_screen(image.to_str().unwrap());
 }

@@ -37,6 +37,131 @@ vec3 leaf_light(vec3 albedo, vec3 n, vec2 f, vec3 tu, vec3 tv, vec3 sun, float s
 }
 pub(crate) use leaf_light;
 
+/// Weathered stone on the tower. Broad patches of iron stain lie under the fine grain.
+/// Sky reflected off the neighbouring rock still reaches the walls in the foot's hollows.
+macro_rules! highland_light {
+    () => {
+        r#"
+vec3 highland_light(vec3 stone, vec3 p, int kind, float edge, vec3 n, vec3 sun, float shadow, float sky) {
+    float key = max(dot(n, sun), 0.0) * mix(0.15, 1.0, shadow);
+    vec3 fill = vec3(0.63, 0.63, 0.66) * (0.94 + 0.08 * n.z) * mix(0.54, 1.0, sqrt(sky));
+    vec3 light = fill + vec3(0.86, 0.73, 0.60) * key;
+    if (kind == 17) return stone * (vec3(0.68, 0.75, 0.59) + vec3(0.51, 0.45, 0.32) * key) * mix(0.64, 1.0, sqrt(sky));
+    if (kind == 15) return stone * (0.91 + 0.13 * noise(p * 1.7) + 0.06 * noise(p * 5.2)) * light;
+    // Flakes split across the grain. Most have weathered flush with the surrounding
+    // stone. A few edges still carry a hairline crack or a pale fresh chip.
+    vec2 st = vec2(0.69 * p.x - 0.78 * p.y + 0.26 * p.z, 0.42 * p.x + 0.35 * p.y + 0.94 * p.z) * 0.74;
+    bool hewn = kind == 21 || kind == 22 || kind == 16;
+    if (hewn) st *= 0.55;
+    float fold = noise(p * 0.70);
+    st += vec2(fold - 0.5, noise(p * 0.53 + 7.0) - 0.5) * (hewn ? 0.15 : 0.41);
+    vec2 cell = floor(st), f = fract(st);
+    float nearest = 8.0, next = 9.0, grain = 0.5;
+    for (int j = -1; j <= 1; ++j) {
+        for (int i = -1; i <= 1; ++i) {
+            vec2 tile = vec2(float(i), float(j));
+            float seed = hash(vec3(cell + tile, 3.7));
+            vec2 delta = tile + 0.16 + 0.68 * vec2(seed, hash(vec3(cell + tile, 8.3))) - f;
+            float d = dot(delta, delta);
+            if (d < nearest) { next = nearest; nearest = d; grain = seed; }
+            else { next = min(next, d); }
+        }
+    }
+    // A flake has a scuffed interior and uneven colour all the way to its broken edge.
+    vec3 cleft = vec3(p.x + 0.41 * p.z, p.y - 0.31 * p.z, p.z * 0.78);
+    float scuff = noise(cleft * 1.55 + vec3(fold, grain * 0.25, 0.0));
+    float grit = noise(cleft * 4.6);
+    float joint = next - nearest;
+    float weather = smoothstep(0.40, 0.78, 0.7 * fold + 0.3 * scuff + 0.26 * (grain - 0.5));
+    if (hewn) {
+        // Scuffs pick out one bank of a split for a short distance. Across the
+        // broad face, fine grains of pale stone show through the iron staining.
+        float cut = smoothstep(0.49, 0.72, 0.39 * scuff + 0.29 * fold + 0.32 * grain);
+        float fissure = (1.0 - smoothstep(0.008, 0.060, joint)) * cut;
+        float lip = (1.0 - smoothstep(0.03, 0.17, joint)) * weather * smoothstep(0.58, 0.86, grain);
+        float gritLight = smoothstep(0.36, 0.74, grit);
+        float skin = 0.87 + 0.112 * grain + 0.069 * fold + 0.11 * scuff + 0.045 * gritLight;
+        float rim = kind == 22 ? 1.0 - smoothstep(0.03, 0.14 + 0.22 * fold, edge) : 0.0;
+        return stone * (skin - 0.205 * fissure - 0.040 * min(nearest, 0.70)) * light
+            + stone * vec3(0.34, 0.27, 0.20) * (0.50 * lip + rim * (0.38 + 0.58 * gritLight)) * (0.28 + key * 0.72);
+    }
+    float crack = (1.0 - smoothstep(0.0, 0.052, joint)) * weather;
+    float chip = (1.0 - smoothstep(0.0, 0.15, joint)) * smoothstep(0.58, 0.93, grain) * weather;
+    float wear = 0.88 + 0.047 * grain + 0.089 * fold + 0.13 * scuff + 0.046 * grit;
+    vec3 face = stone * (wear - 0.15 * crack - 0.08 * min(nearest, 0.65));
+    face += stone * vec3(0.17, 0.13, 0.10) * chip;
+    float rim = kind == 14 ? 1.0 - smoothstep(0.03, 0.14 + 0.26 * fold, edge) : 0.0;
+    return face * light + stone * vec3(0.28, 0.22, 0.17) * rim * (0.30 + key * 0.70) * (0.54 + 0.46 * grain);
+}
+"#
+    };
+}
+pub(crate) use highland_light;
+
+/// Sandy bedding shows through the weathered faces. Light from the open meadow
+/// reaches the backs of the stones even when the sun is on the other side.
+macro_rules! ring_light {
+    () => {
+        r#"
+vec3 ring_light(vec3 stone, vec3 p, vec3 n, vec3 sun, float shadow, float sky, vec2 moss) {
+    float wash = noise(p * 0.39);
+    vec3 bed = vec3(p.x * 0.66, p.y * 0.72, p.z * 1.55 + p.x * 0.32 - p.y * 0.18);
+    float grain = noise(bed * 1.32 + wash);
+    float fleck = noise(bed * 4.3);
+    if (moss.y >= 0.0 && n.z > 0.42) {
+        float tufts = noise(vec3(p.xy * vec2(0.26, 0.42), 4.0));
+        float bank = abs(moss.x + (tufts - 0.5) * 0.34) + 0.50 * abs(moss.y - 0.52);
+        float patch = (1.0 - smoothstep(0.43, 0.58, bank + (grain - 0.5) * 0.2)) * smoothstep(0.42, 0.72, n.z);
+        vec3 turf = mix(vec3(0.44, 0.48, 0.23), vec3(0.67, 0.66, 0.33), smoothstep(0.23, 0.81, grain));
+        stone = mix(stone, turf, patch * (0.86 + 0.12 * fleck));
+    }
+    float beds = noise(bed * 0.22 + vec3(0.0, 1.2, 0.3));
+    float flakes = smoothstep(0.55, 0.61, beds * 0.73 + wash * 0.27);
+    float skin = 0.89 + 0.078 * wash + 0.080 * grain + 0.036 * fleck + 0.052 * flakes;
+    // Weathering blotched at the scale of the larger facets, and within a broad face a gentle
+    // drift between warmer and cooler stone.
+    skin *= 0.92 + 0.16 * noise(p * 0.085 + vec3(3.1, 0.0, 1.7));
+    stone *= mix(vec3(1.035, 1.0, 0.95), vec3(0.965, 0.98, 1.02), noise(p * 0.16 + vec3(7.3, 2.1, 0.0)));
+    vec3 sunward = normalize(sun * vec3(1.70, 0.70, 0.86));
+    float key = max(dot(n, sunward), 0.0) * mix(0.20, 1.0, shadow);
+    // Breaks that look up catch a warmer light.
+    float upward = smoothstep(0.35, 0.85, n.z);
+    // Sand keeps its honey colour in the sun. On the far side the open
+    // sky picks up the paler grains, still sandy tan in the deepest cuts.
+    float luma = dot(stone, vec3(0.30, 0.58, 0.12));
+    // Planes turning away from both sun and sky go a deeper, cooler grey-brown.
+    float open = 0.93 + 0.30 * dot(n, vec3(-0.60, 0.28, 0.75));
+    vec3 shaded = mix(stone, luma * vec3(0.96, 0.94, 0.94), (0.48 + 0.18 * (1.0 - clamp(open, 0.0, 1.0))) * (1.0 - key));
+    vec3 fill = shaded * vec3(0.75, 0.73, 0.71) * open * mix(0.70, 1.0, sqrt(sky));
+    vec3 lit = skin * (fill + stone * mix(vec3(0.50, 0.46, 0.39), vec3(0.58, 0.50, 0.37), upward) * key);
+    float peak = max(lit.r, max(lit.g, lit.b));
+    return lit * (1.0 - 0.49 * max(peak - 0.72, 0.0) / max(peak, 0.72));
+}
+// Short turf, bare in the middle of the trodden path. The path's ragged edges
+// come from the same soil and grass colours as the tracks through it.
+vec3 ring_meadow(vec3 turf, vec2 p, float shadow, float sky) {
+    vec2 lane = vec2(p.x + p.y, p.y - p.x) * 0.707107;
+    float beds = noise(vec3(p * vec2(0.19, 0.28), 8.0));
+    float clods = noise(vec3(p * 0.87, 2.0));
+    float seed = noise(vec3(p * vec2(4.2, 6.1), 5.0));
+    float grass = smoothstep(0.30, 0.69, beds * 0.74 + clods * 0.26);
+    vec3 sod = mix(turf * vec3(0.86, 0.93, 0.79), turf * vec3(1.13, 1.085, 0.98), grass);
+    vec2 blades = vec2(p.x * 1.05 + p.y * 0.56, p.y * 3.73 - p.x * 0.88 + beds);
+    float stubble = smoothstep(0.61, 0.88, noise(vec3(blades, 11.0)));
+    sod += vec3(0.15, 0.115, 0.038) * stubble;
+    float bend = 0.2 + 1.55 * sin(lane.x * 0.14 - 1.2) + 0.72 * sin(lane.x * 0.38 + 1.0);
+    float width = 2.55 + 0.047 * max(lane.x, 0.0);
+    float edge = width - abs(lane.y - bend) + (beds - 0.5) * 2.7 + (clods - 0.5) * 2.2;
+    float path = smoothstep(-2.0, 2.7, edge) * smoothstep(-1.0, 5.0, lane.x);
+    vec3 earth = mix(vec3(0.70, 0.58, 0.395), vec3(0.86, 0.74, 0.55), clods * 0.65 + seed * 0.35);
+    vec3 ground = mix(sod, earth, path * (0.89 + 0.11 * seed)) * (0.91 + 0.15 * seed);
+    return ground * (0.55 + 0.22 * sky + 0.21 * shadow);
+}
+"#
+    };
+}
+pub(crate) use ring_light;
+
 /// A leaf face's frame from its normal `n` and its `uv`, as `nature::leaf_box` packs them: `f`
 /// where on the face (0..1 each way), `tu` and `tv` the ways those run. The turn of `tu` round
 /// `n` is the bucket in `uv.x` above 0..1.
@@ -210,18 +335,20 @@ float sky_seen(vec3 n) {
 }
 "#,
     leaf_light!(),
+    highland_light!(),
+    ring_light!(),
     leaf_frame!(),
     r#"
 void main() {
     vec3 n = normalize(nrm.xyz);
     int kind = int(nrm.w + 0.5);
-    if (kind == 9 && DebugParts < 0.5) {
+    if ((kind == 9 || kind == 23) && DebugParts < 0.5) {
         // A leaf box (`nature::leaf_box`).
         vec2 f;
         vec3 tu;
         vec3 tv;
         leaf_frame(n, uv, f, tu, tv);
-        gl_FragColor = vec4(clamp(leaf_light(albedo, n, f, tu, tv, Sun, lit(n), sky_seen(n), pos, 1.0), 0.0, 1.0), 1.0);
+        gl_FragColor = vec4(clamp(leaf_light(albedo, n, f, tu, tv, Sun, lit(n), sky_seen(n), pos, kind == 23 ? 0.14 : 1.0), 0.0, 1.0), 1.0);
         return;
     }
     float g = 1.0;
@@ -256,8 +383,25 @@ void main() {
         gl_FragColor = vec4(mix(vec3(0.35), hue, 0.8) * (0.55 + 0.45 * max(dot(n, Sun), 0.0)), 1.0);
         return;
     }
+    if (kind == 19) {
+        gl_FragColor = vec4(ring_meadow(albedo, uv, lit(n), sky_seen(n)), 1.0);
+        return;
+    }
+    if (kind == 18 || kind == 20) {
+        gl_FragColor = vec4(ring_light(albedo, pos, n, Sun, lit(n), sky_seen(n), kind == 20 ? uv : vec2(0.0, -1.0)), 1.0);
+        return;
+    }
+    if ((kind >= 13 && kind <= 17) || kind == 21 || kind == 22) {
+        gl_FragColor = vec4(highland_light(albedo, pos, kind, uv.x, n, Sun, lit(n), sky_seen(n)), 1.0);
+        return;
+    }
     if (kind == 6) {
         gl_FragColor = vec4(base * (1.0 + 0.4 * noise(pos * 3.0)), 1.0);
+        return;
+    }
+    if (kind == 12) {
+        // A ruin's glowing seam or crystal: lit on its own, evenly, brighter than embers.
+        gl_FragColor = vec4(clamp(base * (1.08 + 0.22 * noise(pos * 1.7)), 0.0, 1.0), 1.0);
         return;
     }
     float sun = max(dot(n, Sun), 0.0) * lit(n);

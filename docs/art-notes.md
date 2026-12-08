@@ -30,12 +30,30 @@ building themes can be found in [the project history](https://github.com/RNGesus
   across the border, not painted as hard bands. For seed 7, compare the sandy oak shore with
   the darker, mixed woods and the cooler grass and stone in the fir-heavy highlands. The
   overhead map keeps its existing palette and sprites; press `R` there to toggle region names.
+- **Landmark ruins** ([ruins.md](ruins.md)). There is one per region outside the seat, modelled from approved
+  paintings in `docs/concepts/ruins/`.
+  - **Style:** the house kit, a little too tall and too precise next to the settlers' houses.
+  - **One impossible touch each:** a floating crown, a floating crystal, a sealed door, floating capstones.
+  - **One cool accent each:** cyan, amber, violet or crimson. A second ruin of a kind takes a second accent (spring green, ice blue, rose, emerald), so two landmarks never look alike.
+  - **Keep the effects quiet:** an emissive seam or tick, a small glow, vapour swirling up into the sky (faint soft dots, paler as they climb; see the `*vapour*` concepts), a slow bob and turn on separate GPU meshes. Don't add more glow, and no dark rims round the stone.
+  - **Weak spots:**
+    - the shrine's flanking rocks are boxy;
+    - the capstones are loaf-like;
+    - the stone ring's vapour cloud is soft dots, so up close it reads a little beaded;
+    - the shrine's wall ring follows the plan sheet (centred on the gate), so it hides behind the slab in the painting's view;
+    - the map sprites bake after the buildings, so a slow GPU shows the drawn stand-ins for a while (about two minutes in software GL).
+  - **Check them with:** `--walk-lineup DIR --ruins` (painting beside model, plus four sides and a plan from overhead), and
+    `--walk --look-at X,Y` at a ruin's node (`--look-up DEGREES` tilts the first view, `--circle DEG[,STEPS]` walks it round the ruin, 180 from behind), and `--look-at X,Y --zoom 2 --screenshot FILE` for the map sprites.
 - **Work is visible.** Mills turn, sawmill blades spin, and the smelter fire and mint press have
   animated poses. `fx.rs` adds smoke, steam, sparks and dust at the model's emitter points.
   Staffed pig farms and donkey breeders populate their pens; `herds.rs` tracks the breeding
   cycle and animals leaving for the flag.
 
 ## How to look at the art
+
+**New models and effects go through [art-review.md](art-review.md):** stages with gates, an independent
+reviewer before you show anything, variant sheets to pick from (`tools/variants.py`), and live knobs
+(`assets/tune.txt`, the `/tune.html` page of `tools/web-dev.py`).
 
 - **In a settlement:** `cargo run --release -p roadfolk -- --demo --seed 7 --warmup 12000 --zoom 2.8`.
   For a native capture add `--screenshot /path/to/shot.png`. With Xvfb and xauth installed, it
@@ -48,7 +66,8 @@ building themes can be found in [the project history](https://github.com/RNGesus
   `?lineup&kinds=Bakery,Well&zoom=6`). Use `--lineup --nature` for trees, stone heaps and fields.
   Add `--debug-parts` to spot overlaps, floating pieces and gaps.
 - **From every side:** `--walk-lineup DIR --kinds Mill,Well` writes four views per building.
-  Use `--walk-lineup DIR --nature` for trees, heaps, fields and flags; `--walk --look-at forest`
+  Use `--walk-lineup DIR --nature` for trees, heaps, fields and flags, `--walk-lineup DIR --ruins`
+  for the ruins beside their paintings; `--walk --look-at forest`
   starts at ground level in the woods.
 
 ## What to watch for

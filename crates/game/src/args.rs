@@ -15,6 +15,9 @@ Game:
   --menu PAGE            Open main, new, load, save (in a game), or options
   --walk                 Start in first person
   --look-at forest|X,Y   Aim at the woods or a map node before entering the walk
+  --look-up DEGREES      Tilt the walk's first view up (negative: down)
+  --circle DEG[,STEPS]   Walk the first view round the spot it faces (180: from behind),
+                         STEPS nodes away from it
   --warmup TICKS         Advance the simulation before drawing
   --palette              Open the build palette
   --stock                Open the stock panel
@@ -27,6 +30,7 @@ Art review:
   --nature               Show nature in the lineup instead of buildings
   --kinds KIND,...       Filter the lineup by building kind (e.g. Bakery,Well)
   --debug-parts          Draw model parts in flat colours
+  --tune [FILE]          Re-read the art knobs from FILE (default: assets/tune.txt) as it changes
 
 Native:
   --headless             Print a simulation report without opening a window
@@ -36,7 +40,9 @@ Native:
   --screenshot FILE      Write a PNG and exit
   --screenshot-frame N   Capture on frame N (default: 10; after any walk test)
   --walk-test            Run the first-person construction test and exit
-  --walk-lineup DIR      Write four views of each building (or --nature) and exit
+  --walk-lineup DIR      Write four views of each building (or --nature, --ruins) and exit
+  --ruins [NAME,...]     With --walk-lineup: each ruin beside its painting, and from four sides;
+                         names (e.g. watchtower) keep only the ruins whose slug contains one
   --visible              Use a normal window instead of Xvfb for captures";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -63,6 +69,9 @@ pub struct Args {
     pub palette: bool,
     pub lineup: bool,
     pub nature: bool,
+    pub ruins: bool,
+    /// With `--ruins`: keep only ruins whose slug contains one of these (all when empty).
+    pub ruin_names: Vec<String>,
     pub stock: bool,
     pub headless: bool,
     pub minutes: u32,
@@ -72,6 +81,9 @@ pub struct Args {
     pub kinds: Vec<BuildingKind>,
     pub hq_castle: bool,
     pub debug_parts: bool,
+    pub tune: Option<String>,
+    pub look_up: Option<f32>,
+    pub circle: Option<(f32, Option<f32>)>,
 }
 
 impl Args {
@@ -95,6 +107,8 @@ impl Args {
             palette: false,
             lineup: false,
             nature: false,
+            ruins: false,
+            ruin_names: Vec::new(),
             stock: false,
             headless: false,
             minutes: 20,
@@ -104,6 +118,9 @@ impl Args {
             kinds: Vec::new(),
             hq_castle: true,
             debug_parts: false,
+            tune: None,
+            look_up: None,
+            circle: None,
         };
         let mut errors = Vec::new();
         let mut it = input.into_iter().peekable();
@@ -202,7 +219,27 @@ impl Args {
                 }
             }
             "--nature" => self.nature = true,
+            "--ruins" => {
+                self.ruins = true;
+                if let Some(names) = it.next_if(|v| !v.starts_with("--") && v != "-h") {
+                    self.ruin_names.extend(names.split(',').map(|n| n.trim().to_lowercase()).filter(|n| !n.is_empty()));
+                }
+            }
             "--debug-parts" => self.debug_parts = true,
+            // In the browser the page does the watching (`?tune`), so the value is only native's.
+            "--tune" => self.tune = Some(it.next_if(|v| !v.starts_with("--") && v != "-h").unwrap_or_else(|| "assets/tune.txt".into())),
+            "--look-up" => self.look_up = Some(value()?.trim().parse::<f32>().ok().filter(|v| v.is_finite() && v.abs() <= 80.0).ok_or_else(|| bad("degrees from -80 to 80"))?),
+            "--circle" => {
+                let v = value()?;
+                let (deg, steps) = v.split_once(',').map_or((v.as_str(), None), |(d, s)| (d, Some(s)));
+                let deg = deg.trim().parse::<f32>().ok().filter(|v| v.is_finite() && v.abs() <= 360.0);
+                let steps = steps.map(|s| s.trim().parse::<f32>().ok().filter(|v| (0.5..=30.0).contains(v)));
+                match (deg, steps) {
+                    (Some(deg), None) => self.circle = Some((deg, None)),
+                    (Some(deg), Some(Some(steps))) => self.circle = Some((deg, Some(steps))),
+                    _ => return Err(bad("degrees from -360 to 360, then optionally ,steps from 0.5 to 30")),
+                }
+            }
             "--stock" => self.stock = true,
             #[cfg(not(target_arch = "wasm32"))]
             "--size" => {
@@ -292,13 +329,16 @@ mod tests {
 
     #[test]
     fn accepts_help_and_valid_options() {
-        let (args, errors) = parse("--help --seed meadow --demo --menu save --look-at 63,0 --size 1600x1000 --hq tower --kinds mill,Well --zoom 6");
+        let (args, errors) = parse("--help --seed meadow --demo --menu save --look-at 63,0 --size 1600x1000 --hq tower --kinds mill,Well --zoom 6 --ruins Watchtower,ring --lineup --circle 180,8");
         assert!(errors.is_empty(), "{errors:?}");
         assert!(args.help && args.demo && !args.hq_castle);
         assert_eq!(args.look_at, Some(LookAt::Node(63, 0)));
         assert_eq!(args.size, (1600, 1000));
         assert_eq!(args.kinds, [BuildingKind::Mill, BuildingKind::Well]);
         assert_eq!(args.zoom, Some(6.0));
+        assert!(args.ruins && args.lineup);
+        assert_eq!(args.ruin_names, ["watchtower", "ring"]);
+        assert_eq!(args.circle, Some((180.0, Some(8.0))));
     }
 
     #[test]
@@ -312,6 +352,8 @@ mod tests {
             ("--size", "319x240"),
             ("--ui-scale", "inf"),
             ("--zoom", "NaN"),
+            ("--circle", "400"),
+            ("--circle", "90,0"),
             ("--menu", "foo"),
             ("--menu", "save"),
             ("--hq", "large"),

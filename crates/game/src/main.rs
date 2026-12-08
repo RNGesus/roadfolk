@@ -17,6 +17,7 @@ mod roads;
 mod saves;
 mod shaders;
 mod store;
+mod tune;
 mod figures;
 mod web;
 mod walk;
@@ -30,7 +31,7 @@ use gfx::Gfx;
 use macroquad::prelude::*;
 use vox::models::Pose;
 use sim::{
-    scenario, BuildState, BuildingKind, Command, Deposit, Job, Map, NodeId, Object, Regions, Size, Terrain, Walker,
+    scenario, BuildState, BuildingKind, Command, Deposit, Job, Map, NodeId, Object, Regions, RuinKind, Size, Terrain, Walker,
     Ware, WorkerState, World, GRAIN_RIPE, STEP_TICKS, TICKS_PER_SECOND, TREE_MATURE,
 };
 
@@ -106,6 +107,8 @@ enum Sprite {
     Building(u32),
     Carrier(u32),
     Worker(u32),
+    /// A landmark ruin, by its index in `world.ruins`.
+    Ruin(u32),
 }
 
 struct Game {
@@ -156,10 +159,21 @@ fn window_conf(size: (i32, i32)) -> Conf {
         window_title: "Roadfolk - road economy POC".to_owned(),
         window_width: size.0,
         window_height: size.1,
-        sample_count: 4,
+        // GLES can't read pixels back from a multisampled window (the GPU off-screen run's
+        // screenshots); the scene has its own multisampled target either way.
+        sample_count: if std::env::var_os(GPU_OFFSCREEN).is_some() { 1 } else { 4 },
         // The scene renders into a multisampled target, which the browser only offers on WebGL 2.
         platform: macroquad::miniquad::conf::Platform {
             webgl_version: macroquad::miniquad::conf::WebGLVersion::WebGL2,
+            // GLES copies the window into a screenshot's RGBA texture only if it has alpha too.
+            framebuffer_alpha: std::env::var_os(GPU_OFFSCREEN).is_some(),
+            // The off-screen re-run on a GPU (see `rerun_offscreen`) draws through a headless
+            // Wayland compositor; everything else keeps to X11.
+            linux_backend: if std::env::var_os(GPU_OFFSCREEN).is_some() {
+                macroquad::miniquad::conf::LinuxBackend::WaylandOnly
+            } else {
+                macroquad::miniquad::conf::LinuxBackend::X11Only
+            },
             ..Default::default()
         },
         ..Default::default()
@@ -178,15 +192,37 @@ fn run_headless(args: &Args) {
     }
 }
 
-/// Screenshots render on a virtual X display (Xvfb) so no window appears and nothing grabs the
-/// mouse. Re-runs this binary under `xvfb-run`; returns its exit code, or `None` when we already
-/// are the inner run or Xvfb is not installed (then the screenshot uses a normal window).
+/// Writes what's on screen to the PNG `path`, opaque: the GPU off-screen run's window has an
+/// alpha channel (see `window_conf`), which blending leaves below 1 under the HUD and sky.
+pub fn save_screen(path: &str) {
+    let mut image = get_screen_data();
+    for alpha in image.bytes.iter_mut().skip(3).step_by(4) {
+        *alpha = 255;
+    }
+    image.export_png(path);
+}
+
+/// Set for the off-screen re-run that draws through a headless Wayland compositor on the GPU.
+const GPU_OFFSCREEN: &str = "ROADFOLK_GPU_OFFSCREEN";
+/// Set for any off-screen re-run, so it doesn't re-run again.
+const INNER: &str = "ROADFOLK_OFFSCREEN";
+
+/// Screenshots render off screen so no window appears and nothing grabs the mouse. Re-runs this
+/// binary on a GPU through a headless Wayland compositor (`weston`) where there is one, else on a
+/// virtual X display (`xvfb-run`, software GL); returns its exit code, or `None` when we already
+/// are the inner run or neither is installed (then the screenshot uses a normal window).
+/// `ROADFOLK_NO_GPU=1` skips the GPU.
 fn rerun_offscreen(size: (i32, i32)) -> Option<i32> {
-    const INNER: &str = "ROADFOLK_OFFSCREEN";
     if std::env::var_os(INNER).is_some() {
         return None;
     }
     let exe = std::env::current_exe().ok()?;
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("ROADFOLK_NO_GPU").is_none() {
+        if let Some(code) = rerun_on_gpu(&exe, size) {
+            return Some(code);
+        }
+    }
     let status = std::process::Command::new("xvfb-run")
         .arg("-a")
         .arg("-s")
@@ -267,6 +303,63 @@ fn main() {
     macroquad::Window::from_config(window_conf(args.size), play(args));
 }
 
+/// Re-runs this binary inside a headless `weston` drawing with GL on the first GPU render node,
+/// returning its exit code, or `None` when there is no render node or weston won't start.
+#[cfg(target_os = "linux")]
+fn rerun_on_gpu(exe: &std::path::Path, size: (i32, i32)) -> Option<i32> {
+    use std::os::unix::fs::DirBuilderExt;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+    let gpu = std::fs::read_dir("/dev/dri").ok()?.flatten().any(|e| e.file_name().to_string_lossy().starts_with("renderD"));
+    if !gpu {
+        return None;
+    }
+    // Weston's socket path must stay under 108 bytes, so the runtime directory is short.
+    let dir = std::path::PathBuf::from(format!("/tmp/roadfolk-wl-{}", std::process::id()));
+    std::fs::DirBuilder::new().mode(0o700).create(&dir).ok()?;
+    let log = std::fs::File::create(dir.join("weston.log")).ok();
+    let weston = Command::new("weston")
+        .args(["--backend=headless", "--renderer=gl", "--socket=wl", "--idle-time=0"])
+        .arg(format!("--width={}", size.0))
+        .arg(format!("--height={}", size.1))
+        .env("XDG_RUNTIME_DIR", &dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(log.map_or(Stdio::null(), Stdio::from))
+        .spawn();
+    let code = weston.ok().and_then(|mut weston| {
+        let start = Instant::now();
+        let ready = loop {
+            if dir.join("wl").exists() {
+                break true;
+            }
+            if start.elapsed() > Duration::from_secs(5) || weston.try_wait().ok().flatten().is_some() {
+                break false;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let code = ready
+            .then(|| {
+                Command::new(exe)
+                    .args(std::env::args_os().skip(1))
+                    .env(INNER, "1")
+                    .env(GPU_OFFSCREEN, "1")
+                    .env("XDG_RUNTIME_DIR", &dir)
+                    .env("WAYLAND_DISPLAY", "wl")
+                    .env_remove("DISPLAY")
+                    .status()
+                    .ok()
+            })
+            .flatten()
+            .map(|s| s.code().unwrap_or(1));
+        let _ = weston.kill();
+        let _ = weston.wait();
+        code
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+    code
+}
+
 /// Initial display scale: `--ui-scale`, then `ROADFOLK_UI_SCALE`, then the scale chosen in the
 /// options (`saved`), then the desktop's scale hints.
 /// Under XWayland with zero-scaling (e.g. Hyprland) the window gets raw pixels and no DPI info,
@@ -284,6 +377,9 @@ fn detect_scale(cli: Option<f32>, saved: Option<f32>) -> f32 {
 }
 
 async fn play(args: Args) {
+    if let Some(path) = &args.tune {
+        tune::watch(path);
+    }
     // Screenshots are reproducible: they ignore the player's options and never save.
     let screenshot = args.screenshot.is_some() || args.walk_test || args.walk_lineup.is_some();
     if screenshot {
@@ -309,7 +405,9 @@ async fn play(args: Args) {
     // Walk portraits render their own meshes and don't show a HUD or settlers.
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(dir) = &args.walk_lineup {
-        if args.nature {
+        if args.ruins {
+            walk::ruin_lineup(game, &args.ruin_names, dir);
+        } else if args.nature {
             walk::nature_lineup(game, dir);
         } else {
             walk::lineup(game, &args.kinds, dir);
@@ -333,9 +431,20 @@ async fn play(args: Args) {
         }
     }
     if args.walk { game.run(Action::Walk); }
+    if let (Some((deg, steps)), Some(walk)) = (args.circle, game.walk.as_mut()) {
+        if !walk.circle(&game.world, deg.to_radians(), steps) {
+            args::report_errors(&["--circle: no room to stand there (off the map or in water); try fewer steps".into()]);
+        }
+    }
+    if let (Some(deg), Some(walk)) = (args.look_up, game.walk.as_mut()) {
+        walk.look_up(deg.to_radians());
+    }
     // Captures cannot depend on how much work fits in a wall-clock bake budget. The
     // interactive nature lineup still fills in a few models at a time.
     if screenshot || (args.lineup && !args.nature) {
+        if !args.lineup {
+            game.art.want_ruins(&game.world);
+        }
         game.art.finish_baking();
     }
     if let Some(page) = &args.menu {
@@ -363,6 +472,7 @@ async fn play(args: Args) {
             clock::set_capture_frame(frame);
         }
         let frame_start = frame_budget.map(|_| Instant::now());
+        tune::poll();
         if (args.lineup || args.walk_test) && is_quit_requested() {
             break;
         }
@@ -386,7 +496,7 @@ async fn play(args: Args) {
         }
         if let Some(path) = &args.screenshot {
             if frame == screenshot_frame {
-                get_screen_data().export_png(path);
+                save_screen(path);
                 return;
             }
         }
@@ -858,6 +968,7 @@ impl Game {
         let on_screen = |p: Vec2, m: f32| p.x > -m && p.x < sw + m && p.y > -m && p.y < sh + m;
         let map = &self.world.map;
 
+        self.art.want_ruins(&self.world);
         self.art.prepare_frame(z);
         self.gfx.begin_scene();
         self.gfx.draw_terrain(t, z);
@@ -976,6 +1087,12 @@ impl Game {
                 Object::None => {}
             }
         }
+        for (i, r) in self.world.ruins.all().iter().enumerate() {
+            let p = self.sp(r.node);
+            if on_screen(p - vec2(0.0, 50.0 * z), 120.0 * z) {
+                sprites.push((p.y, Sprite::Ruin(i as u32)));
+            }
+        }
         for (i, c) in self.world.carriers.iter().enumerate() {
             let p = self.walker_pos(&c.walker);
             if on_screen(p, 20.0 * z) {
@@ -1026,6 +1143,13 @@ impl Game {
                     draw_deer(self.walker_pos(&a.walker), z, self.facing(&a.walker, id), a.walker.is_moving(), id, t);
                 }
                 Sprite::Flag(f) => self.draw_flag(f, z),
+                Sprite::Ruin(i) => {
+                    let r = &self.world.ruins.all()[i as usize];
+                    match self.art.ruin(&self.world.map, r) {
+                        Some(art) if art.body.is_some() => draw_landmark(art, self.sp(r.node), z, t),
+                        _ => draw_ruin(r.kind, self.sp(r.node), z, t),
+                    }
+                }
                 Sprite::Building(b) => self.draw_building(b as usize, z),
                 // Only pack donkeys reach this arm; human carriers always use pixel sprites.
                 Sprite::Carrier(i) => {
@@ -1128,6 +1252,22 @@ impl Game {
                 thick_line(p, up(p, 12.0 * z), 2.0 * z);
             }
             Sprite::Worker(_) => {}
+            Sprite::Ruin(i) => {
+                let r = &self.world.ruins.all()[i as usize];
+                let p = self.sp(r.node);
+                if let Some(body) = self.art.ruin(&self.world.map, r).and_then(|a| a.body.as_ref()) {
+                    body.shadow(p, z);
+                    return;
+                }
+                let (w, h) = match r.kind {
+                    RuinKind::StoneRing => (54.0, 12.0),
+                    RuinKind::Watchtower => (16.0, 60.0),
+                    RuinKind::HarbourLight => (18.0, 50.0),
+                    RuinKind::Shrine => (16.0, 40.0),
+                };
+                let c = up(p, h * 0.35 * z);
+                draw_ellipse(c.x, c.y, w * z, w * 0.42 * z, 0.0, WHITE);
+            }
         }
     }
 
@@ -1612,6 +1752,124 @@ fn draw_deer(p: Vec2, z: f32, dir: f32, moving: bool, id: u32, t: f32) {
         let a = vec2(head.x - 0.2 * dir * z, head.y - 1.2 * z);
         draw_line(a.x, a.y, a.x - 0.6 * dir * z, a.y - 3.0 * z, 0.5 * z, dark);
         draw_line(a.x - 0.4 * dir * z, a.y - 1.8 * z, a.x + 0.8 * dir * z, a.y - 2.8 * z, 0.5 * z, dark);
+    }
+}
+
+/// A landmark ruin on the map from its baked models (`live3d::ruins::for_map`): the stone, then
+/// for each floating piece the haze behind it and the piece bobbing, then the glow and the wisp
+/// in its accent. The map's effects are flat: the wisp shows over the stone where the walk
+/// hides it in the lancet.
+fn draw_landmark(art: &art::RuinArt, p: Vec2, z: f32, t: f32) {
+    use std::f32::consts::{FRAC_1_SQRT_2, TAU};
+    let Some(body) = &art.body else { return };
+    let fx = &art.effects;
+    let k = live3d::UNIT * z;
+    // A model point on screen, as the bake's view sees it.
+    let screen = |q: Vec3| p + vec2((q.y - q.x) * FRAC_1_SQRT_2, (q.x + q.y) * 0.5 * FRAC_1_SQRT_2 - q.z * 0.866) * k;
+    let rgba = |c: Vec3, a: f32| Color::new(c.x, c.y, c.z, a);
+    body.sprite.draw(body.sprite.place(p, z), WHITE);
+    for (i, piece) in art.pieces.iter().enumerate() {
+        let Some(piece) = piece else { continue };
+        let (_, (height, period), phase) = fx.pieces[i];
+        let lift = vec2(0.0, -height * (TAU * (t / period + phase)).sin() * 0.866 * k);
+        let at = piece.sprite.place(p + lift, z);
+        piece.sprite.draw(at, WHITE);
+    }
+    for (i, h) in fx.halos.iter().enumerate() {
+        let a = 0.78 + 0.22 * (t * 0.8 + i as f32 * 1.7).sin();
+        let c = screen(h.at);
+        let (strength, r) = h.tuned();
+        for (size, alpha, white) in [(1.0, 0.14, 0.0), (0.82, 0.26, 0.0), (0.65, 0.45, 0.05)] {
+            let col = fx.accent.lerp(Vec3::ONE, white);
+            draw_circle(c.x, c.y, r * size * (0.94 + 0.06 * a) * k, rgba(col, (alpha * a * strength).min(0.9)));
+        }
+    }
+    for mist in &fx.mist {
+        // The walk's vapour, flat on the screen, a dot for every two of its, bobbing with the
+        // piece it rises from.
+        let lift = mist.follow.map_or(0.0, |i| {
+            let (_, (height, period), phase) = fx.pieces[i];
+            -height * (TAU * (t / period + phase)).sin() * 0.866 * k
+        });
+        for puff in mist.puffs(t, 2, fx.accent) {
+            let c = screen(puff.at) + vec2(puff.across * k, lift);
+            draw_circle(c.x, c.y, puff.r * k, Color { a: puff.color.a * 0.8, ..puff.color });
+        }
+    }
+}
+
+/// A stand-in for a landmark ruin on the overhead map while its models bake: its shape in a
+/// few flat strokes, its floating piece bobbing, its accent glowing.
+fn draw_ruin(kind: RuinKind, p: Vec2, z: f32, t: f32) {
+    let ink = Color::from_rgba(52, 30, 20, 255);
+    let quad = |a: Vec2, b: Vec2, c: Vec2, d: Vec2, fill: Color| {
+        draw_triangle(a, b, c, fill);
+        draw_triangle(a, c, d, fill);
+        for (u, v) in [(a, b), (b, c), (c, d), (d, a)] {
+            draw_line(u.x, u.y, v.x, v.y, 1.0 * z, ink);
+        }
+    };
+    // A tapering block from `foot` up `h`, `w0` wide at its foot and `w1` at its top.
+    let block = |foot: Vec2, w0: f32, w1: f32, h: f32, fill: Color| {
+        let top = foot - vec2(0.0, h * z);
+        quad(foot - vec2(w0 * 0.5 * z, 0.0), foot + vec2(w0 * 0.5 * z, 0.0), top + vec2(w1 * 0.5 * z, 0.0), top - vec2(w1 * 0.5 * z, 0.0), fill);
+    };
+    let glow = |c: Vec2, r: f32, rgb: (u8, u8, u8)| {
+        for (k, a) in [(1.0, 0.18), (0.6, 0.3), (0.3, 0.8)] {
+            draw_circle(c.x, c.y, r * k * z, Color::from_rgba(rgb.0, rgb.1, rgb.2, (a * 255.0) as u8));
+        }
+    };
+    let bob = |period: f32| (t / period * std::f32::consts::TAU).sin() * 1.2 * z;
+    match kind {
+        RuinKind::Watchtower => {
+            let stone = Color::from_rgba(150, 128, 112, 255);
+            block(p + vec2(0.0, 2.0 * z), 22.0, 19.0, 26.0, stone);
+            block(p - vec2(0.0, 24.0 * z), 19.0, 20.0, 30.0, Color::from_rgba(160, 138, 120, 255));
+            draw_line(p.x, p.y - 20.0 * z, p.x, p.y - 48.0 * z, 1.6 * z, Color::from_rgba(92, 238, 226, 255));
+            draw_rectangle(p.x - 8.0 * z, p.y - 47.0 * z, 5.0 * z, 2.0 * z, ink);
+            draw_rectangle(p.x + 3.0 * z, p.y - 47.0 * z, 5.0 * z, 2.0 * z, ink);
+            let slab = p - vec2(-3.0 * z, 64.0 * z) + vec2(0.0, bob(7.0));
+            quad(slab + vec2(-9.0, -2.0) * z, slab + vec2(8.0, -4.0) * z, slab + vec2(9.0, 1.0) * z, slab + vec2(-7.0, 3.0) * z, stone);
+        }
+        RuinKind::HarbourLight => {
+            let stone = Color::from_rgba(214, 184, 148, 255);
+            for side in [-1.0, 1.0] {
+                block(p + vec2(side * 6.0 * z, 2.0 * z), 11.0, 7.0, 30.0, stone);
+                draw_rectangle(p.x + side * 6.0 * z - 3.6 * z, p.y - 26.0 * z, 7.2 * z, 2.5 * z, Color::from_rgba(200, 104, 60, 255));
+            }
+            let c = p - vec2(0.0, 42.0 * z);
+            draw_poly_lines(c.x, c.y, 16, 11.0 * z, 0.0, 6.0 * z, stone);
+            glow(c + vec2(0.0, bob(4.6)), 7.0, (255, 150, 60));
+        }
+        RuinKind::Shrine => {
+            let stone = Color::from_rgba(138, 122, 110, 255);
+            let (l, r) = (p + vec2(-9.0, 0.0) * z, p + vec2(9.0, 0.0) * z);
+            draw_triangle(l - vec2(0.0, 16.0 * z), r - vec2(0.0, 16.0 * z), p - vec2(0.0, 40.0 * z), stone);
+            quad(l, r, r - vec2(0.0, 16.0 * z), l - vec2(0.0, 16.0 * z), stone);
+            draw_triangle(p + vec2(-2.0, -18.0) * z, p + vec2(2.0, -18.0) * z, p + vec2(0.0, -32.0) * z, Color::from_rgba(204, 219, 212, 255));
+            draw_circle_lines(p.x, p.y - 9.0 * z, 6.0 * z, 1.0 * z, ink);
+            glow(p - vec2(0.0, 18.0 * z) + vec2(0.0, -bob(6.0).abs()), 4.0, (184, 120, 255));
+            for (dx, dy) in [(-11.0, -6.0), (-10.0, -14.0), (11.0, -4.0)] {
+                draw_circle(p.x + dx * z, p.y + dy * z, 3.0 * z, Color::from_rgba(170, 180, 60, 255));
+            }
+        }
+        RuinKind::StoneRing => {
+            let stone = Color::from_rgba(176, 160, 138, 255);
+            // The back stones first, so the front ones stand over them.
+            let mut spots: Vec<Vec2> = (0..7).map(|i| {
+                let a = (i as f32 / 7.0 + 0.04) * std::f32::consts::TAU;
+                p + vec2(a.cos() * 40.0, a.sin() * 22.0) * z
+            }).collect();
+            spots.sort_by(|a, b| a.y.total_cmp(&b.y));
+            for (i, &s) in spots.iter().enumerate() {
+                block(s, 9.0, 7.0, 18.0 + (i % 3) as f32 * 3.0, stone);
+            }
+            for (k, dx) in [-16.0f32, 18.0].into_iter().enumerate() {
+                let c = p + vec2(dx, -54.0) * z + vec2(0.0, bob(8.0 + k as f32 * 1.7));
+                draw_ellipse(c.x, c.y + 2.0 * z, 14.0 * z, 5.0 * z, 0.0, Color::from_rgba(232, 58, 70, 50));
+                quad(c + vec2(-11.0, -3.0) * z, c + vec2(11.0, -4.0) * z, c + vec2(12.0, 2.0) * z, c + vec2(-10.0, 3.0) * z, stone);
+            }
+        }
     }
 }
 

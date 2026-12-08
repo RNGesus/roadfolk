@@ -5,7 +5,9 @@ Each live 3D building takes its cues from a painting in
 and still serves as menu art. A painting bends the camera, scale and light so that what matters
 faces you. A model has real geometry, real occlusion and a footprint it must stay inside. The
 overhead view uses one fixed camera, but in the walk players see every side. This page records
-the rules that held up, the strategies that failed, and how to check a model.
+the rules that held up, the strategies that failed, and how to check a model. The stages, gates,
+independent review and tuning that every new model and effect goes through are in
+[art-review.md](art-review.md).
 
 The style rules every model follows are in [live3d-style.md](live3d-style.md); its section 5
 ("Judgement") covers the props a building shows, fidelity, noise, gameplay zoom, chunky tiles,

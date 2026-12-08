@@ -47,7 +47,7 @@ impl Drop for MeshBuffer {
 
 pub(super) const OPEN_CUT: f32 = 10_000.;
 
-pub(super) const INSTANCE_UNIFORMS: [(&str, UniformType); 7] = [
+pub(super) const INSTANCE_UNIFORMS: [(&str, UniformType); 8] = [
     ("Cut", UniformType::Float1),
     ("Sun", UniformType::Float3),
     ("Eye", UniformType::Float3),
@@ -55,6 +55,7 @@ pub(super) const INSTANCE_UNIFORMS: [(&str, UniformType); 7] = [
     ("Ghost", UniformType::Float4),
     ("Occluded", UniformType::Float1),
     ("Aloft", UniformType::Float1),
+    ("Haze", UniformType::Float1),
 ];
 
 pub(super) fn pipeline_params(cull_face: CullFace) -> PipelineParams {
@@ -67,6 +68,8 @@ pub(super) struct View {
     viewport: Option<(i32, i32, i32, i32)>,
     sun: Vec3,
     pub eye: Vec3,
+    /// How much the distance hazes what is drawn: 1 in the walk, 0 for portraits.
+    pub haze: f32,
 }
 
 impl View {
@@ -75,7 +78,7 @@ impl View {
         let gl = unsafe { get_internal_gl() }.quad_gl;
         let pass = gl.get_active_render_pass();
         let projection = gl.get_projection_matrix();
-        Self { projection, pass, viewport: cam.viewport, sun, eye: cam.position }
+        Self { projection, pass, viewport: cam.viewport, sun, eye: cam.position, haze: 1. }
     }
 }
 
@@ -107,6 +110,7 @@ struct Uniforms {
     ghost: [f32; 4],
     occluded: f32,
     aloft: f32,
+    haze: f32,
 }
 
 pub(super) struct Renderer {
@@ -193,6 +197,7 @@ impl Pass<'_> {
             ghost: instance.ghost.to_array(),
             occluded: if instance.occluded { 1. } else { 0. },
             aloft: if instance.aloft { 1. } else { 0. },
+            haze: self.view.haze,
         };
         self.ctx.apply_uniforms(UniformsSource::table(&uniforms));
         for mesh in meshes {

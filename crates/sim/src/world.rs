@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, BinaryHeap, VecDeque};
 use crate::economy::*;
 use crate::map::*;
 use crate::rng::Rng;
+use crate::ruins::Ruins;
 
 pub const TICKS_PER_SECOND: u32 = 20;
 /// Ticks to walk from one node to the next.
@@ -278,6 +279,8 @@ pub struct World {
     /// Nodes a worker is heading to (tree to cut, spot to plant...).
     pub reserved: Vec<bool>,
     pub hq: u32,
+    /// Landmark ruins, derived from the map and seed (not saved).
+    pub ruins: Ruins,
     pub produced: Stock,
     /// Producers pause while the warehouses hold at least this many of their product.
     pub stock_target: Stock,
@@ -294,6 +297,7 @@ impl World {
     pub fn new(seed: u64) -> World {
         let map = Map::generate(Self::DEFAULT_MAP_SIZE, Self::DEFAULT_MAP_SIZE, seed);
         let n = map.len();
+        let pristine = map.object.clone();
         let mut world = World {
             seed,
             tick: 0,
@@ -308,6 +312,7 @@ impl World {
             animals: BTreeMap::new(),
             reserved: vec![false; n],
             hq: 0,
+            ruins: Ruins::default(),
             produced: Stock::ZERO,
             // Building materials are never too many.
             stock_target: Stock(Ware::ALL.map(|w| match w {
@@ -339,6 +344,8 @@ impl World {
         for _ in 0..MAX_ANIMALS * 3 / 4 {
             world.spawn_animal();
         }
+        // After the first animals, which keeps the generator's draws of older versions.
+        world.ruins = Ruins::of_new(&world, &pristine);
         world
     }
 
@@ -377,6 +384,7 @@ impl World {
             && m.object[i] == Object::None
             && (allow_road || m.road[i].is_none())
             && !self.reserved[i]
+            && !self.ruins.blocks(n)
             && m.neighbors(n).all(|nb| !matches!(m.object[nb as usize], Object::Flag(_)))
     }
 
@@ -404,7 +412,11 @@ impl World {
         let m = &self.map;
         let free = |x: NodeId| {
             let i = x as usize;
-            m.is_interior(x) && m.object[i] == Object::None && m.road[i].is_none() && !self.reserved[i]
+            m.is_interior(x)
+                && m.object[i] == Object::None
+                && m.road[i].is_none()
+                && !self.reserved[i]
+                && !self.ruins.blocks(x)
         };
         let ground = if size == Size::Mine { Terrain::Mountain } else { Terrain::Grass };
         let slope = if size == Size::Mine { 4 } else { 2 };
@@ -462,7 +474,11 @@ impl World {
         let m = &self.map;
         let passable = |n: NodeId| {
             let i = n as usize;
-            n == to || (m.terrain[i] != Terrain::Water && m.object[i] == Object::None && m.road[i].is_none())
+            n == to
+                || (m.terrain[i] != Terrain::Water
+                    && m.object[i] == Object::None
+                    && m.road[i].is_none()
+                    && !self.ruins.blocks(n))
         };
         let (parent, _) = self.bfs(from, 40, passable, Some(to));
         path_from(&parent, from, to)
@@ -1002,8 +1018,12 @@ impl World {
         let (parent, candidates) = {
             let m = &self.map;
             let reserved = &self.reserved;
-            let walkable =
-                |n: NodeId| m.terrain[n as usize] != Terrain::Water && !matches!(m.object[n as usize], Object::Building(_));
+            let ruins = &self.ruins;
+            let walkable = |n: NodeId| {
+                m.terrain[n as usize] != Terrain::Water
+                    && !matches!(m.object[n as usize], Object::Building(_))
+                    && !ruins.blocks(n)
+            };
             let (parent, order) = self.bfs(home, radius, walkable, None);
             let order: Vec<NodeId> = order.into_iter().skip(1).filter(|&n| !reserved[n as usize]).collect();
             // Free grass away from buildings and flags, for planting.
@@ -1013,6 +1033,7 @@ impl World {
                     && m.terrain[i] == Terrain::Grass
                     && m.object[i] == Object::None
                     && m.road[i].is_none()
+                    && !ruins.blocks(n)
                     && m.neighbors(n).all(|nb| !matches!(m.object[nb as usize], Object::Building(_) | Object::Flag(_)))
             };
             let first = |ok: &dyn Fn(usize) -> bool| -> Vec<NodeId> {
@@ -1068,7 +1089,10 @@ impl World {
     fn walk_path(&self, from: NodeId, to: NodeId) -> Vec<NodeId> {
         let m = &self.map;
         let walkable = |n: NodeId| {
-            n == to || (m.terrain[n as usize] != Terrain::Water && !matches!(m.object[n as usize], Object::Building(_)))
+            n == to
+                || (m.terrain[n as usize] != Terrain::Water
+                    && !matches!(m.object[n as usize], Object::Building(_))
+                    && !self.ruins.blocks(n))
         };
         let (parent, _) = self.bfs(from, 64, walkable, Some(to));
         path_from(&parent, from, to).unwrap_or_else(|| vec![to])
@@ -1085,6 +1109,7 @@ impl World {
                 && self.map.terrain[i] == Terrain::Grass
                 && matches!(self.map.object[i], Object::None | Object::Tree { .. })
                 && self.map.dist(n, hq) >= 8
+                && !self.ruins.blocks(n)
             {
                 let id = self.next_animal;
                 self.next_animal += 1;
@@ -1118,7 +1143,8 @@ impl World {
                 let Some(nb) = self.map.neighbor(at, dir) else { break };
                 let open = self.map.is_interior(nb)
                     && self.map.terrain[nb as usize] == Terrain::Grass
-                    && matches!(self.map.object[nb as usize], Object::None | Object::Tree { .. } | Object::Field { .. });
+                    && matches!(self.map.object[nb as usize], Object::None | Object::Tree { .. } | Object::Field { .. })
+                    && self.ruins.can_step(&self.map, at, nb);
                 if !open {
                     break;
                 }

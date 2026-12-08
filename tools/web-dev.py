@@ -13,6 +13,11 @@ into target/web and exits (a static copy you can serve anywhere). Cargo's build 
 its configured target directory, including CARGO_TARGET_DIR.
 Page options use the game's flags as query parameters, e.g. ?demo&seed=7&zoom=2.8 or
 ?lineup&kinds=Bakery,Well. Native file capture and walk-test flags are not available in the browser.
+
+Art knobs (docs/art-review.md): open the private tuning link printed at startup to edit
+assets/tune.txt. The game (opened with ?tune) picks up changes live, without a rebuild. Saved
+variants live in target/tune-variants/NAME.txt (knobs that differ from the committed file), notes
+sent from the page in target/tune-notes.md.
 """
 
 import argparse
@@ -21,6 +26,7 @@ import http.server
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -35,6 +41,12 @@ WATCHED = [ROOT / "crates", ROOT / "web", ROOT / "assets" / "buildings" / "sprit
            ROOT / "assets" / "buildings" / "mill3d", ROOT / "assets" / "icon.svg",
            ROOT / "Cargo.toml", ROOT / "Cargo.lock"]
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
+TUNE = ROOT / "assets" / "tune.txt"
+VARIANTS = ROOT / "target" / "tune-variants"
+NOTES = ROOT / "target" / "tune-notes.md"
+KNOB = re.compile(r"^(\s*)([\w.-]+)(\s*=\s*)([^#\s]+)([ \t]*)(.*)$")
+NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
+tune_lock = threading.Lock()
 
 
 def log(msg):
@@ -133,6 +145,55 @@ def errors_of(stderr):
     return "\n".join(keep).strip()[-12000:] or text.strip()[-12000:]
 
 
+def knobs(text):
+    """The `key = value` pairs of a knob file, in order."""
+    found = {}
+    for line in text.splitlines():
+        m = KNOB.match(line)
+        if m:
+            try:
+                found[m.group(2)] = float(m.group(4))
+            except ValueError:
+                pass
+    return found
+
+
+def number(v):
+    return f"{v:.4f}".rstrip("0").rstrip(".") if v != int(v) else str(int(v))
+
+
+def set_knobs(changes):
+    """Rewrites the values of existing knobs in assets/tune.txt, keeping its comments in their column.
+    A knob whose range says `int` is rounded to a whole number."""
+    with tune_lock:
+        lines = TUNE.read_text().splitlines(keepends=True)
+        matches = [KNOB.match(line.rstrip("\n")) for line in lines]
+        cols = [len(m.group(1) + m.group(2) + m.group(3) + m.group(4) + m.group(5)) for m in matches if m and m.group(6)]
+        usual = max(set(cols), key=cols.count) if cols else 0
+        for i, (line, m) in enumerate(zip(lines, matches)):
+            if not m or m.group(2) not in changes:
+                continue
+            lead, key, eq, old, gap, rest = m.groups()
+            value = changes[key]
+            if re.match(r"#\s*\S+\s+int\b", rest):
+                value = round(value)
+            head = lead + key + eq + number(value)
+            tail = (" " * max(1, usual - len(head)) + rest) if rest else ""
+            lines[i] = head + tail + ("\n" if line.endswith("\n") else "")
+        tmp = TUNE.with_suffix(".txt.tmp")
+        tmp.write_text("".join(lines))
+        tmp.replace(TUNE)
+
+
+STARTING_TUNE = TUNE.read_text() if TUNE.is_file() else ""
+
+
+def committed_tune():
+    """The knob file as committed, or as it was when the server started if it isn't committed yet."""
+    run = subprocess.run(["git", "show", "HEAD:assets/tune.txt"], cwd=ROOT, capture_output=True, text=True)
+    return run.stdout if run.returncode == 0 else STARTING_TUNE
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
     extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map,
                       ".wasm": "application/wasm", ".js": "text/javascript", ".json": "application/json"}
@@ -141,8 +202,106 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         super().end_headers()
 
+    def reply(self, code, body, kind="text/plain; charset=utf-8"):
+        data = body.encode() if isinstance(body, str) else body
+        self.send_response(code)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        path = self.path.split("?")[0]
+        if path == "/tune.txt":
+            return self.reply(200, TUNE.read_text())
+        if path == "/tune/committed":
+            return self.reply(200, committed_tune())
+        if path == "/tune/variants":
+            names = sorted(p.stem for p in VARIANTS.glob("*.txt")) if VARIANTS.is_dir() else []
+            return self.reply(200, json.dumps(names), "application/json")
+        if path.startswith("/tune/variants/"):
+            name = path.rsplit("/", 1)[1]
+            file = VARIANTS / f"{name}.txt"
+            if NAME.match(name) and file.is_file():
+                return self.reply(200, file.read_text())
+            return self.reply(404, "no such variant")
+        return super().do_GET()
+
+    def can_write_tune(self):
+        # Do not trust proxy headers, or expose the key in any GET response. The startup
+        # link carries it in a fragment, which stays in the developer's browser.
+        hosts = self.headers.get_all("Host", [])
+        origins = self.headers.get_all("Origin", [])
+        keys = self.headers.get_all("X-Roadfolk-Tune-Key", [])
+        if len(hosts) != 1 or len(origins) != 1 or len(keys) != 1:
+            return False
+        direct = f"http://{hosts[0].lower().removesuffix(':80')}"
+        return (origins[0] in (direct, self.server.tune_origin)
+                and keys[0].isascii() and secrets.compare_digest(keys[0], self.server.tune_key))
+
+    def do_POST(self):
+        if not self.can_write_tune():
+            return self.reply(403, "Open the private tuning link printed by tools/web-dev.py on this origin")
+        path = self.path.split("?")[0]
+        try:
+            size = int(self.headers.get("Content-Length", 0))
+        except ValueError:
+            return self.reply(400, "invalid content length")
+        if size < 0:
+            return self.reply(400, "invalid content length")
+        if size > 65536:
+            return self.reply(413, "too large")
+        try:
+            body = json.loads(self.rfile.read(size) or b"{}")
+        except ValueError:
+            return self.reply(400, "expected JSON")
+        if path == "/tune":
+            # {key: value}: only knobs already in the file, only finite numbers.
+            known = knobs(TUNE.read_text())
+            if not isinstance(body, dict) or not body:
+                return self.reply(400, "expected {key: value}")
+            changes = {}
+            for key, value in body.items():
+                if key not in known or not isinstance(value, (int, float)) or value != value or abs(value) == float("inf"):
+                    return self.reply(400, f"bad knob {key!r}")
+                changes[key] = float(value)
+            set_knobs(changes)
+            return self.reply(200, "ok")
+        if path.startswith("/tune/variants/"):
+            # Saves the knobs that differ from the committed file as a variant.
+            name = path.rsplit("/", 1)[1]
+            if not NAME.match(name):
+                return self.reply(400, "a variant name is lowercase letters, digits and dashes")
+            base, now = knobs(committed_tune()), knobs(TUNE.read_text())
+            lines = [f"# {str(body.get('about', '')).strip()[:200]}\n"] if isinstance(body, dict) and body.get("about") else []
+            lines += [f"{k} = {number(v)}\n" for k, v in now.items() if base.get(k) != v]
+            VARIANTS.mkdir(parents=True, exist_ok=True)
+            (VARIANTS / f"{name}.txt").write_text("".join(lines))
+            return self.reply(200, "ok")
+        if path == "/tune/note":
+            if not isinstance(body, dict) or not str(body.get("text", "")).strip():
+                return self.reply(400, "empty note")
+            base, now = knobs(committed_tune()), knobs(TUNE.read_text())
+            changed = [f"`{k} = {number(v)}`" for k, v in now.items() if base.get(k) != v]
+            entry = (f"\n## {time.strftime('%Y-%m-%d %H:%M')}, view: {str(body.get('view', ''))[:200]}, "
+                     f"variant: {str(body.get('variant', '') or 'none')[:60]}\n\n{str(body['text']).strip()[:4000]}\n\n"
+                     f"Changed from committed: {', '.join(changed) or 'nothing'}\n")
+            NOTES.parent.mkdir(parents=True, exist_ok=True)
+            with NOTES.open("a") as f:
+                f.write(entry)
+            log(f"tune note: {str(body['text']).strip()[:80]}")
+            return self.reply(200, "ok")
+        return self.reply(404, "not found")
+
     def log_message(self, *args):
         pass
+
+
+class DevServer(http.server.ThreadingHTTPServer):
+    def __init__(self, address, tune_origin=None):
+        self.tune_key = secrets.token_urlsafe(32)
+        self.tune_origin = tune_origin
+        super().__init__(address, functools.partial(Handler, directory=str(OUT)))
 
 
 def addresses(host, port):
@@ -170,8 +329,11 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", type=int, default=int(os.environ.get("ROADFOLK_WEB_PORT", 8080)))
     ap.add_argument("--host", default=os.environ.get("ROADFOLK_WEB_HOST", "0.0.0.0"))
+    ap.add_argument("--tune-origin", help="also allow this exact browser origin for authenticated tuning behind a proxy (e.g. https://dev.example.com)")
     ap.add_argument("--once", action="store_true", help="build target/web once and exit")
     args = ap.parse_args()
+    if args.tune_origin is not None and not re.fullmatch(r"https?://[^/\s?#@]+", args.tune_origin):
+        ap.error("--tune-origin must be an HTTP(S) origin with no path or trailing slash")
 
     installed = subprocess.run(["rustup", "target", "list", "--installed"], capture_output=True, text=True, env=cargo_env()).stdout
     if TARGET not in installed.split():
@@ -181,12 +343,15 @@ def main():
     if args.once:
         sys.exit(0 if builds.build() else 1)
 
-    server = http.server.ThreadingHTTPServer((args.host, args.port), functools.partial(Handler, directory=str(OUT)))
+    server = DevServer((args.host, args.port), args.tune_origin)
     threading.Thread(target=server.serve_forever, daemon=True).start()
+    urls = addresses(args.host, server.server_port)
+    home = urls[0][1]
     print("\n  Roadfolk live build\n")
-    for label, url in addresses(args.host, args.port):
+    for label, url in urls:
         print(f"  ➜  {label + ':':9}{url}")
-    print(f"\n  Options: {addresses(args.host, args.port)[0][1]}?demo&seed=7&zoom=2.8\n", flush=True)
+    print(f"\n  Options: {home}?demo&seed=7&zoom=2.8")
+    print(f"  Private tuning link: {args.tune_origin + '/' if args.tune_origin else home}tune.html#key={server.tune_key}\n", flush=True)
 
     seen = snapshot()
     builds.build()

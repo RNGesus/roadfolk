@@ -205,7 +205,7 @@ fn paint(g: &mut Geo, from: usize, rgb: Vec3) {
 }
 
 /// A leaf cube from `lo` to `hi` (see [`leaf_box`]).
-fn leaf_cube(g: &mut Geo, lo: Vec3, hi: Vec3, rgb: Vec3, side: Vec3) {
+pub(super) fn leaf_cube(g: &mut Geo, lo: Vec3, hi: Vec3, rgb: Vec3, side: Vec3) {
     let d = hi - lo;
     leaf_box(g, lo, [Vec3::X * d.x, Vec3::Y * d.y, Vec3::Z * d.z], rgb, side);
 }
@@ -220,7 +220,7 @@ const LEAF_TURNS: f32 = 256.0;
 /// a face it is and which ways the face runs. Each face's `uv` holds both: `v` runs 0..1 up
 /// the face (or along its second edge, on a top), `u` runs 0..1 along the edge square to that,
 /// plus twice the bucket of that edge's turn round the normal (`leaf_frame` in the shaders).
-fn leaf_box(g: &mut Geo, o: Vec3, axes: [Vec3; 3], rgb: Vec3, side: Vec3) {
+pub(super) fn leaf_box(g: &mut Geo, o: Vec3, axes: [Vec3; 3], rgb: Vec3, side: Vec3) {
     let from = g.vertices.len();
     kit::cuboid(g, Mat::Foliage, 1.0, o, axes[0], axes[1], axes[2], 0.0);
     let len = axes.map(|a| a.length());
@@ -269,7 +269,7 @@ fn leaf_box(g: &mut Geo, o: Vec3, axes: [Vec3; 3], rgb: Vec3, side: Vec3) {
 /// `under` to `top`, its sides greener than its top. On the map, blocks round the far side
 /// (never seen) are left out.
 #[allow(clippy::too_many_arguments)]
-fn cube_crown(look: Look, g: &mut Geo, rng: &mut Rng, centre: Vec3, rx: f32, rz: f32, s: f32, (under, top): (Vec3, Vec3)) {
+pub(super) fn cube_crown(look: Look, g: &mut Geo, rng: &mut Rng, centre: Vec3, rx: f32, rz: f32, s: f32, (under, top): (Vec3, Vec3)) {
     let block = s * 2.0;
     let (hx, hz) = (rx - block * 0.6, rz - block * 0.6);
     let from = g.vertices.len();
@@ -520,17 +520,17 @@ fn conifer(g: &mut Geo, rng: &mut Rng, plan: &FirPlan, girth: f32, b: f32) {
 /// narrowing and leaning as it goes up, so its sides break into the uneven facets of weathered
 /// rock rather than the flat faces of a block.
 #[derive(Clone, Copy)]
-struct Lump {
+pub(super) struct Lump {
     /// Where its foot stands (on the ground, or on the lump it leans on).
-    at: Vec3,
+    pub at: Vec3,
     /// Half its width at the foot.
-    half: Vec2,
-    height: f32,
+    pub half: Vec2,
+    pub height: f32,
     /// How far its top stands off its foot.
-    lean: Vec2,
+    pub lean: Vec2,
     /// What the masons leave of it, against the heap's cut: 1 = cut at the heap's cut height,
     /// more = it stands taller in every cut.
-    hold: f32,
+    pub hold: f32,
 }
 
 /// The rock of a heap of `shape`, before any of it is quarried, as the early games' quarry rock
@@ -624,7 +624,7 @@ fn heap(shape: usize, size: usize) -> (Geo, usize) {
     for (i, l) in heap_rock(shape).iter().enumerate() {
         let top = (cut * l.hold - l.at.z).min(l.height);
         if top > 0.3 {
-            crag(&mut g, &mut Rng::new(500 + shape as u64 * 97 + i as u64), l, top, [0.97, 0.95, 1.06, 0.9, 1.0, 0.92, 1.03, 0.98, 1.0, 0.94][i % 10]);
+            crag(&mut g, &mut Rng::new(500 + shape as u64 * 97 + i as u64), l, top, Mat::Granite, [0.97, 0.95, 1.06, 0.9, 1.0, 0.92, 1.03, 0.98, 1.0, 0.94][i % 10]);
         }
     }
     let core = g.vertices.len();
@@ -672,7 +672,7 @@ type Ring = (Vec2, Vec2, [f32; 4], f32, [f32; 8]);
 /// eight corners, each corner of the rectangle cut by its own chamfer and every ring a little
 /// off the one below, joined by triangles so each face breaks into facets. Uncut, it ends in a
 /// low ridge; cut, in a flat pale face. One part.
-fn crag(g: &mut Geo, rng: &mut Rng, l: &Lump, top: f32, tone: f32) {
+pub(super) fn crag(g: &mut Geo, rng: &mut Rng, l: &Lump, top: f32, mat: Mat, tone: f32) {
     // A ring about every one and a half units up. Every ring is drawn from the same numbers
     // whatever the cut, so the rock below a cut is the rock that stood there.
     let rings_n = (l.height / 1.5).ceil().clamp(3.0, 8.0) as usize;
@@ -730,7 +730,7 @@ fn crag(g: &mut Geo, rng: &mut Rng, l: &Lump, top: f32, tone: f32) {
             let n = (p[1] - p[0]).cross(p[2] - p[0]).normalize_or_zero();
             let along = (p[1] - p[0]).normalize_or_zero();
             let uv: Vec<Vec2> = p.iter().map(|q| vec2(q.dot(along), q.z)).collect();
-            g.face(Mat::Granite, shade, n, &p, &uv);
+            g.face(mat, shade, n, &p, &uv);
         };
         for w in pts.windows(2) {
             let (a, b) = (w[0], w[1]);

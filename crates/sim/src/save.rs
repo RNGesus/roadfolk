@@ -13,6 +13,7 @@ use std::fmt;
 use crate::economy::*;
 use crate::map::*;
 use crate::rng::Rng;
+use crate::ruins::Ruins;
 use crate::world::*;
 
 const MAGIC: &[u8; 7] = b"RFWORLD";
@@ -75,11 +76,12 @@ impl World {
             return Err(LoadError::Corrupt("checksum mismatch"));
         }
         let mut r = Reader { data: body, pos: 0 };
-        let world = read_world(&mut r)?;
+        let mut world = read_world(&mut r)?;
         if r.pos != body.len() {
             return Err(LoadError::Corrupt("trailing bytes"));
         }
         validate(&world)?;
+        world.ruins = Ruins::of_loaded(&world);
         Ok(world)
     }
 }
@@ -291,6 +293,7 @@ fn read_world(r: &mut Reader) -> Result<World, LoadError> {
         animals,
         reserved,
         hq: r.u32()?,
+        ruins: Ruins::default(),
         produced: r.stock()?,
         stock_target: r.stock()?,
         stored: r.stock()?,

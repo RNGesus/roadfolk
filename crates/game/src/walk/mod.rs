@@ -7,6 +7,7 @@ mod occlusion;
 mod gpu;
 mod models;
 mod regions;
+mod ruins;
 mod scene;
 mod smoke;
 use crate::Game;
@@ -15,7 +16,8 @@ use macroquad::prelude::*;
 use sim::{Map, NodeId, Object, Regions, Terrain, World};
 pub use smoke::smoke;
 #[cfg(not(target_arch = "wasm32"))]
-pub use lineup::{lineup, nature_lineup};
+pub use lineup::{lineup, nature_lineup, ruin_lineup};
+pub(crate) use ruins::map_turn;
 
 /// The live pens of a pig farm or donkey breeder in herd units, and its flag in them, as
 /// `herds` wants them (the map view takes both from the baked sprite).
@@ -67,6 +69,8 @@ const WALL_REACH: f32 = 0.3;
 
 pub struct Walk {
     pos: Vec2,
+    /// The spot the walk first faced, which `circle` walks round.
+    focus: Vec2,
     yaw: f32,
     pitch: f32,
     drag: Option<(Vec2, Vec2, bool)>,
@@ -116,6 +120,7 @@ impl Walk {
         let region_notice = regions::Notice::new(game.regions.at(spawn));
         Self {
             pos,
+            focus: look_at,
             yaw: (look_at - pos).to_angle(),
             pitch: if focus == hq { 0.23 } else { -0.04 },
             drag: None,
@@ -127,6 +132,24 @@ impl Walk {
     /// Where `kind`'s smoke and glows come from on its live model.
     pub fn emitters(&mut self, kind: sim::BuildingKind) -> &[(crate::live3d::Emit, Vec3)] {
         self.scene.emitters(kind)
+    }
+
+    /// Walks round the spot first faced by `angle` radians (counter-clockwise seen from above),
+    /// still facing it: π looks at it from behind. `steps` nodes away from it if given, else as
+    /// far as before; steps out further if that spot is taken. False, staying put, if there is
+    /// no room out there (off the map, in water).
+    pub fn circle(&mut self, world: &World, angle: f32, steps: Option<f32>) -> bool {
+        let arm = Vec2::from_angle(angle).rotate(self.pos - self.focus);
+        let arm = steps.map_or(arm, |s| arm.normalize_or_zero() * s * STEP);
+        let Some(p) = (0..12).map(|i| self.focus + arm * (1. + i as f32 * 0.25)).find(|&p| Self::obstruction(world, p) <= 0.) else { return false };
+        self.pos = p;
+        self.yaw = (self.focus - p).to_angle();
+        true
+    }
+
+    /// Tilts the view up by `angle` radians (down if negative) from level.
+    pub fn look_up(&mut self, angle: f32) {
+        self.pitch = angle.clamp(-1.4, 1.3);
     }
 
     /// Steps out of the walk, handing back its meshes for the next one.
@@ -148,6 +171,14 @@ impl Walk {
             Object::Rock { amount } => rock_extent(amount).0 + BODY * 0.5 - p.distance(center),
             _ => 0f32,
         };
+        for ruin in world.ruins.all() {
+            if point(map, ruin.node).truncate().distance(p) > ruins::reach(ruin.kind) + STEP {
+                continue;
+            }
+            for (c, r) in ruins::colliders(map, ruin) {
+                depth = depth.max(r + BODY * 0.5 - p.distance(c));
+            }
+        }
         for b in &world.buildings {
             let base = point(map, b.node).truncate();
             let half = crate::live3d::footprint_half(b.kind.size()) + WALL_REACH + BODY;
@@ -256,10 +287,24 @@ impl Walk {
                 near.then(|| (scene::base(map, b), half, scene::drawn_height(self.scene.building_height(b.kind), b), b.node))
             })
             .collect();
+        // Ruins within reach, as their colliders up to a good height.
+        let stones: Vec<(Vec2, f32, f32, NodeId)> = world
+            .ruins
+            .all()
+            .iter()
+            .filter(|r| point(map, r.node).truncate().distance(origin.truncate()) < REACH + ruins::reach(r.kind))
+            .flat_map(|r| {
+                let z = point(map, r.node).z + 30.;
+                ruins::colliders(map, r).map(move |(c, radius)| (c, radius, z, r.node))
+            })
+            .collect();
         let mut distance = 0.25;
         while distance <= REACH {
             let p = origin + dir * distance;
             let (n, z) = surface(map, p.truncate())?;
+            if let Some(&(.., node)) = stones.iter().find(|&&(c, r, top, _)| p.truncate().distance(c) < r && p.z < top) {
+                return Some(node);
+            }
             for &(base, half, height, node) in &boxes {
                 let local = turn.rotate(p.truncate() - base.truncate());
                 if local.x.abs().max(local.y.abs()) < half && p.z < base.z + height {

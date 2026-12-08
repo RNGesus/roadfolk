@@ -1,0 +1,168 @@
+# Art review: how a model or effect gets built and approved
+
+Concepts come from image generation ([imagegen.md](imagegen.md)) and are modelled in code
+([painting-to-model.md](painting-to-model.md)). That step kept failing in the same ways:
+
+- The modeller judged its own work. Outline overlap and a glance at screenshots said "close"; the user then found a
+  model that looked wrong from the start, or an effect that looked horrible (the stone ring's vapour, 2026-12-02).
+- The user was the only real reviewer, and had to put taste into words ("more like vapour swirling up") and
+  then guess what to ask for next.
+- Each round jumped from painting to finished model with effects, so problems stacked up and were hard to name.
+- Concepts were idealised paintings, so they asked for things the renderer can't do (painted wisps from
+  soft dots), and nobody found out until the thing was built.
+
+So the work now goes in stages, each checked by an independent reviewer before the user sees it, and the user
+**picks** between real renders or **tunes** them live instead of describing fixes.
+
+## 1. Stages, each with a gate
+
+Don't start a stage before the one before it has passed. A problem is cheapest in the stage that makes it.
+
+| Stage | What exists | What the gate checks |
+|---|---|---|
+| Concept | The image set of [imagegen.md](imagegen.md); the user approves the front. | Identity, mood, part list. |
+| Blockout | Masses only: no bevels, vegetation or effects, flat part colours (`--debug-parts`). | Silhouette, proportions, part count and placement, the gaps. `--walk-lineup DIR --ruins` gives the overlay and IoU against the painting. |
+| Shapes | Bevels, breakup, vegetation clumps, ink. | Form quality: nothing loaf-like, boxy or noisy; reads at play zoom. |
+| Materials | Colours, grains, emissive parts. | Colours against the sampled concept colours, light and shade. |
+| Effects | Glow, vapour, motion, with their look in knobs (section 4). | Density, colour, shape and motion against the target; quiet enough. |
+
+At each gate: build, run the independent check (section 5), fix what it finds, and only then show the user a sheet
+(section 3) or the tuning page (section 4). The user answers with a pick or a yes/no, and that decision is recorded
+in the subject's brief (for ruins, [ruins.md](ruins.md)).
+
+## 2. Paint over the game, not over an ideal
+
+The first concept sets identity. **Every later target is a paintover of a real capture from the game,** at the
+game's camera and in the game's look:
+
+1. Capture the current state: the lineup's "model, as the painting sees it" half, or a walk or map screenshot.
+2. Hand that capture to image generation as the locked base. Change only the thing under review ("replace the
+   pink cloud over each capstone with …"), and keep the renderer's look: flat-shaded facets, dark ink outlines,
+   leaf cubes, the same light. Ask for several distinct takes when the direction is open.
+3. Keep the capture and the paintover side by side in `docs/concepts/<set>/`, named
+   `<subject>-<view>-paintover-<topic>.png`, with the prompt in `prompts.md` as usual.
+4. Build towards the paintover and compare at the same camera: a side-by-side tile on the variant sheet
+   (`tools/variants.py --with`), and `tools/pngdiff.py` for a pixel diff.
+
+A paintover of the game shows what the engine can reach. If the paintover itself needs something the renderer can't
+draw, that comes out before anything is built (the soft-dot vapour can't make thin painted wisps; see section 6).
+
+## 3. Pick, don't describe
+
+When something looks wrong, render real variants and let the user pick:
+
+```sh
+FFMPEG=/path/to/ffmpeg python3 -I tools/variants.py --view "demo&seed=7&walk&look-at=18,9" \
+    --crop 1000:520:100:40 --with docs/concepts/ruins/meadow-stone-ring-vapour.png \
+    committed thin-wisps faint-veil single-trail no-vapour
+```
+
+- A variant is a knob file in `target/tune-variants/NAME.txt`. It lists only the knobs that differ from the
+  committed `assets/tune.txt`, and its first comment line says what it tries; that line becomes its label.
+- Make the variants **distinct directions**, not small steps: the current version, three or four different
+  ideas, a "none" baseline, and the target tile.
+- Every variant is shot natively at the same view and the same moment of the animation, so only the knobs differ.
+- The user answers with a name, or "that one, but less of X". The winning values go into `assets/tune.txt`
+  and are committed; variant files stay out of the repo.
+
+## 4. Tune live
+
+Numbers that are a matter of taste (opacity, size, rise, colour mix, sway) live in `assets/tune.txt`, not in
+code. Each line is `key = value   # min..max  what it does`. The game builds the file in, and reads it again while
+it runs:
+
+- **In the browser:** run `python3 -I tools/web-dev.py` and open the **Private tuning link** printed at startup.
+  The link's fragment grants write access for that server run. Keep it private; `/tune.html` without the key is
+  read-only in a fresh tab. For a different direct address, copy the fragment onto that address's `/tune.html`.
+  Use loopback or a trusted encrypted connection when tuning remotely (for HTTPS behind a proxy, pass
+  `--tune-origin https://HOST` with the exact browser origin). The game is on the left and the sliders are on the
+  right. A slider rewrites `assets/tune.txt`, and the game (opened with `?tune`) picks it up without a rebuild.
+  - **Views** are the `@view Name = query` lines of `tune.txt`.
+    Picking one opens only the knob sections of the ruin it names ("Watchtower, looking up" opens `watchtower.*`), so
+    the page stays short. Keep each model to a handful of knobs.
+  - **Variants** flips between the saved sets; **Save** stores the current knobs as a new one.
+  - **Send note** appends a note to `target/tune-notes.md`, with the view, the variant and every knob that differs
+    from the committed file. Read the notes before the next round.
+- **Natively:** `--tune [FILE]` re-reads FILE (default `assets/tune.txt`) whenever it changes.
+- **Adding a knob:** add its line to `assets/tune.txt` with a range and a short description, and read it with
+  `crate::tune::get("key")` where it's drawn, every frame. Then it tunes live. A knob read only when a mesh is built
+  needs a rebuild to show. The tests fail on a knob the code reads that the file lacks, and on a value outside its
+  range.
+
+## 5. The independent check
+
+Before the user sees a stage, a reviewer who didn't build it checks it:
+
+- **Different eyes:** a different model and provider from the modeller (Codex/GPT reviews Claude's work, and the
+  other way round), started fresh each round. Don't reuse a reviewer that has already accepted the work.
+- **Only pictures and the rubric:** the target (concept or paintover) and the render at the same camera, labelled A
+  and B in a random order. Don't send the modeller's description of what it did or how close it is.
+- **Differences first:** the reviewer lists every difference it sees between A and B, then scores the rubric.
+
+| # | Rubric item | Score 1–5 |
+|---|---|---|
+| 1 | Silhouette and proportions against the target | |
+| 2 | Part count and placement, gaps under floating parts | |
+| 3 | Form quality: nothing loaf-like, boxy, noisy or broken | |
+| 4 | Colour and material against the target | |
+| 5 | Effects: density, colour, shape and motion against the target; never heavier than it | |
+| 6 | Reads at gameplay zoom and from a distance | |
+| 7 | Would this pass in a polished, shipped game? | |
+
+**Pass:** no item below 3, and item 7 at 4 or more. The reviewer also gives the five worst problems, ranked, each
+with where on the image it is. Fix and re-check up to five rounds. Then report to the user anyway, with the
+reviewer's verdict attached. **Never call a stage matching or done when the reviewer failed it.**
+
+## 6. What the reviewer and the user get
+
+- A sheet: target | current | variants, at the same camera, labelled.
+- The reviewer's verdict and its top problems.
+- What was decided earlier and what is open, with open points as choices between renders, not as questions in prose.
+- For motion, a short cropped MP4 from the running game.
+
+**Known limits of the tools, so a target doesn't ask for them:**
+- Vapour and halos are soft billboard dots. Pushed thin (small dots, few per strand), the dots show as chains of
+  beads, not painted wisps (the `thin-wisps` and `single-trail` stone-ring variants, 2026-12-02). Thin wisps need
+  a different technique, such as soft ribbons or textured strips, before a target can ask for them.
+
+## 7. Roles, and what made a round work
+
+The watchtower's 2026-12-04 round (commits `54a915c`–`5a8bc50`) was the first that a blind reviewer preferred on
+every part. Earlier rounds plateaued: crown, shaft and base each ran four or five rounds of geometry nudges and all
+failed. These are the roles and habits behind that round. They apply to every model, not only the watchtower.
+
+**What helped:**
+- **Material and light, not more shape nudges.** The big step came from the surface: a weathered stone grain, light
+  bounced into hollows, and openings and fractures cut into the stone instead of applied to it. When geometry rounds
+  stop gaining, change the surface.
+- **A numbered list of open problems** from the last blind review, each tied to a view, as the brief.
+- **Freedom to find problems nobody reported.** The modeller checked views the lineup hides and fixed what it found
+  there (striped sills, inner crown faces showing through), and threw away its own changes that didn't help.
+- **More views than the front.** The four sides and the 35° walk-up shot exposed the slab gap closing and faces
+  showing through.
+- **Guardrails:** the other ruins re-rendered pixel-identical, and commits are split into readable chunks.
+- **A blind review against the last pushed state.** It caught where the round made things worse (parapet, vein,
+  door frame, path), so the round wasn't taken as a win wholesale.
+
+**Roles:**
+
+| Role | Who | Does |
+|---|---|---|
+| Modeller | Codex GPT-6.2 Astra, xhigh | Art changes only: geometry, materials, shaders, effects |
+| Reviewer | Claude Opus, fresh each round | Blind A/B review per §5 |
+| Coordinator | Claude (the main thread) | Baseline renders, review sheets, briefs, docs, tests, clippy, commits, pushes, tooling |
+
+The reviewer only has to be a different provider from the modeller (§5). With Codex modelling, an Opus review is
+enough. Codex reviewers are only needed when Claude models.
+
+**Making OpenAI usage last.** One watchtower round cost about 21% of the weekly ChatGPT Plus allowance. Two starts
+hit the 5-hour cap within about 25 minutes each.
+- No Codex reviews while Codex models; Opus reviews.
+- The coordinator does everything that isn't art: renders the before state, builds sheets, keeps docs in step, runs
+  tests and clippy, commits. The modeller gets a fixed render script and the review sheets with problems marked.
+- Render only the model being worked on, not every model in its lineup.
+- A tight brief: the top problems first, with image locations and a direction for the fix, and a render budget
+  ("stop after about N renders and report").
+- One task per round. Resume it only when a usage cap stops it.
+- Check usage before each round (see the delegation notes). Try `high` instead of `xhigh` only if usage gets tight,
+  since the modeller's judgement is what made the round work.

@@ -2,10 +2,11 @@ use super::gpu::{self, Instance, MeshBuffer, Renderer, View};
 use super::ground::{footing, meshes, point, surface, STEP};
 use super::models::{Animal, Kind, Models};
 use super::regions::{self, Look};
+use super::ruins;
 use crate::{clock, hash01, live3d, mill3d, pixfolk, worker_shirt, Game, Tool};
 use macroquad::miniquad::CullFace;
 use macroquad::prelude::*;
-use sim::{BuildingKind, Map, NodeId, Object, Regions, Walker, WorkerState, World, GRAIN_RIPE, STEP_TICKS};
+use sim::{BuildingKind, Map, NodeId, Object, Regions, RuinKind, Walker, WorkerState, World, GRAIN_RIPE, STEP_TICKS};
 use std::collections::HashMap;
 
 const HAZE: Color = Color::new(0.80, 0.86, 0.83, 1.);
@@ -55,9 +56,9 @@ varying highp float distanceToEye;
 void main() {
     uv = texcoord;
     vec4 p = Model * vec4(position,1.0);
-    if (normal.w > 10.5) {
+    if (normal.w > 10.5 && normal.w < 11.5) {
         // Ink round a part (`occlusion::hull`): pushed out about two pixels at any distance.
-        p.xyz += normalize(mat3(Model) * normal.xyz) * 0.0032 * length(p.xyz - Eye);
+        p.xyz += normalize(mat3(Model) * normal.xyz) * (0.0032 * texcoord.x) * length(p.xyz - Eye);
     }
     world = p.xyz;
     pos = position;
@@ -72,7 +73,7 @@ void main() {
     // A leaf box (`nature::leaf_box`): where on its face, and the ways that runs.
     tanU = vec3(0.0);
     tanV = vec3(0.0);
-    if (normal.w > 8.5 && normal.w < 9.5) {
+    if ((normal.w > 8.5 && normal.w < 9.5) || (normal.w > 22.5 && normal.w < 23.5)) {
         vec2 f;
         vec3 u;
         vec3 v;
@@ -98,6 +99,8 @@ uniform float Occluded;
 // Above zero: what is drawn turns round its own frame up in the air (the mill's sails), so it
 // isn't darkened where its frame is near zero, as what stands on the ground is.
 uniform float Aloft;
+// 1 in the walk; 0 for portraits, which look from far off and shouldn't haze.
+uniform float Haze;
 uniform vec3 Sun;
 uniform vec3 Eye;
 // The building's lamp, on the ground: position and strength (0: none).
@@ -127,10 +130,12 @@ float noise(vec3 x) {
 }
 "#,
     crate::live3d::leaf_light!(),
+    crate::live3d::highland_light!(),
+    crate::live3d::ring_light!(),
     r#"
 void main() {
-    if (nrm.w > 10.5) {
-        gl_FragColor = vec4(mix(vec3(0.204, 0.118, 0.078), vec3(0.80,0.86,0.83), smoothstep(45.,160.,distanceToEye)), 1.0);
+    if (nrm.w > 10.5 && nrm.w < 11.5) {
+        gl_FragColor = vec4(mix(vec3(0.204, 0.118, 0.078), vec3(0.80,0.86,0.83), smoothstep(45.,160.,distanceToEye) * Haze), 1.0);
         return;
     }
     if (pos.z > Cut) discard;
@@ -138,6 +143,9 @@ void main() {
     vec4 tex = texture2D(Texture, uv);
     if (tex.a < 0.45) discard;
     vec3 c = albedo * tex.rgb;
+    // A ruin's glowing seam or crystal (`live3d::Grain::Rune`, past the ink): lit on its own,
+    // and the haze takes it later than the rest, so it still shows from afar.
+    float emissive = 0.0;
     float kind = nrm.w;
     if (kind < -0.5) {
         // The ground and what lies flat on it: lit in the vertex colour, mottled in the plane.
@@ -181,12 +189,12 @@ void main() {
             g = 1.03 - 0.12 * smoothstep(0.72, 0.96, d) - 0.5 * (1.0 - smoothstep(0.07, 0.12, d)) - 0.16 * ring - 0.25 * check;
         }
         c *= g;
-        if (k == 9) {
+        if (k == 9 || k == 23) {
             // A leaf cube (uv 0..1 across each face), in the leaf light the bake's are: its
             // detail (rounded edges, gradients, creases) fading out with distance, where it
             // would only shimmer.
             vec3 leaf = c;
-            c = leaf_light(c, n, uv, tanU, tanV, Sun, shadow, seen, pos, 1.0 - smoothstep(45.0, 140.0, distanceToEye));
+            c = leaf_light(c, n, uv, tanU, tanV, Sun, shadow, seen, pos, (k == 23 ? 0.14 : 1.0) * (1.0 - smoothstep(45.0, 140.0, distanceToEye)));
             // From the eye a crown shows its sides and undersides, which the map never does,
             // and the map's leaf light leaves the sides dark and the undersides bright (all sky
             // and grass bounce). Real leaves are thin: the sun comes through them, so a crown's
@@ -201,6 +209,15 @@ void main() {
             float away = max(-dot(n, Sun), 0.0) * (0.6 + 0.4 * pow(max(dot(look, Sun), 0.0), 3.0));
             float glow = side * (0.35 * (1.0 - lit) + 0.4 * away);
             c = c * (1.0 - 0.5 * max(-n.z, 0.0)) + leaf * deep * vec3(0.50, 0.60, 0.28) * glow;
+        } else if (k == 19) {
+            c = ring_meadow(albedo, uv, shadow, seen);
+        } else if (k == 18 || k == 20) {
+            c = ring_light(albedo, pos, n, Sun, shadow, seen, k == 20 ? uv : vec2(0.0, -1.0));
+        } else if ((k >= 13 && k <= 17) || k == 21 || k == 22) {
+            c = highland_light(albedo, pos, k, uv.x, n, Sun, shadow, seen);
+        } else if (k == 12) {
+            c = albedo * (1.08 + 0.22 * noise(pos * 1.7 + vec3(0.0, 0.0, 3.0)));
+            emissive = 1.0;
         } else if (k == 6) {
             c *= 1.0 + 0.4 * noise(pos * 3.0);
         } else {
@@ -251,7 +268,7 @@ void main() {
     c = mix(c, c * vec3(1.05, 1.00, 0.93), smoothstep(0.55, 1.0, lum) * 0.5);
     c = mix(vec3(lum), c, 1.12);
     c = (c - 0.5) * 1.05 + 0.5;
-    gl_FragColor = vec4(mix(clamp(c, 0.0, 1.0), vec3(0.80,0.86,0.83), smoothstep(65.,205.,distanceToEye)), 1.0);
+    gl_FragColor = vec4(mix(clamp(c, 0.0, 1.0), vec3(0.80,0.86,0.83), smoothstep(65.,205.,distanceToEye) * Haze * (1.0 - 0.5 * emissive)), 1.0);
 }"#
 );
 
@@ -344,8 +361,11 @@ pub struct Scene {
     /// The same shader for dynamic geometry still batched through macroquad.
     material: Material,
     nature: Models,
-    /// A round dot for smoke puffs and glows.
+    /// Each kind of ruin's meshes, made the first time one is in view.
+    ruins: HashMap<(RuinKind, u8), ruins::Meshes>,
+    /// A round dot for smoke puffs and glows, and a soft one fading from its middle for haze.
     puff: Texture2D,
+    haze: Texture2D,
 }
 
 impl Scene {
@@ -362,7 +382,9 @@ impl Scene {
             gpu: Renderer::new(VERTEX, FRAGMENT),
             material: walk_material(),
             nature: Models::default(),
-            puff: puff_texture(),
+            ruins: HashMap::new(),
+            puff: puff_texture(false),
+            haze: puff_texture(true),
         }
     }
 
@@ -530,6 +552,7 @@ impl Scene {
         self.material.set_uniform("Sun", sun);
         self.material.set_uniform("Eye", cam.position);
         self.material.set_uniform("Occluded", 0f32);
+        self.material.set_uniform("Haze", 1f32);
         gl_use_material(&self.material);
         View::new(cam, sun)
     }
@@ -562,6 +585,7 @@ impl Scene {
         self.draw_roads(game, &visible);
         self.draw_buildings(&view, game, &visible);
         self.draw_scenery(&view, &game.world.map, &visible);
+        self.draw_ruins(&view, game, &visible);
         self.draw_folk(&view, game, right.extend(0.), forward, &visible);
         self.draw_placement(&view, game);
         gl_use_default_material();
@@ -582,7 +606,7 @@ impl Scene {
         let (across, up) = (1. / live3d::UNIT, 1. / (live3d::UNIT * 0.866));
         let toward = (cam.position - cam.target).normalize();
         // Back to front, so the translucent puffs blend over one another.
-        let mut dots: Vec<(f32, Vec3, f32, Color)> = Vec::new();
+        let mut dots: Vec<ruins::Dot> = Vec::new();
         for (i, b) in game.world.buildings.iter().enumerate() {
             let Some(emitters) = self.buildings.get(&b.kind).map(|m| &m.emitters) else { continue };
             if emitters.is_empty() || !b.is_active() || !visible(point(map, b.node)) {
@@ -594,8 +618,8 @@ impl Scene {
                 let a = game.fx.glow(i, e.truncate());
                 if a > 0.01 {
                     let p = at(e) + toward * 0.3;
-                    dots.push((p.distance(cam.position), p, 3. * across * a.sqrt(), Color::new(1.0, 0.5, 0.12, 0.3 * a)));
-                    dots.push((p.distance(cam.position) - 0.01, p + toward * 0.02, 1.5 * across, Color::new(1.0, 0.8, 0.4, 0.6 * a)));
+                    dots.push((p.distance(cam.position), p, 3. * across * a.sqrt(), Color::new(1.0, 0.5, 0.12, 0.3 * a), false));
+                    dots.push((p.distance(cam.position) - 0.01, p + toward * 0.02, 1.5 * across, Color::new(1.0, 0.8, 0.4, 0.6 * a), false));
                 }
             }
             for (from, offset, look) in game.fx.particles(i) {
@@ -603,18 +627,28 @@ impl Scene {
                 let p = at(e) + Vec3::X * offset.x * across - Vec3::Z * offset.y * up;
                 let d = p.distance(cam.position);
                 match look {
-                    Look::Spark { size, color } => dots.push((d, p, size * across * 0.6, color)),
+                    Look::Spark { size, color } => dots.push((d, p, size * across * 0.6, color, false)),
                     Look::Puff { radius, body, cap } => {
                         let r = radius * across;
-                        dots.push((d, p, r, body));
-                        dots.push((d - 0.01, p + (Vec3::Z * 0.3 - right * 0.25) * r + toward * 0.03, r * 0.62, cap));
+                        dots.push((d, p, r, body, false));
+                        dots.push((d - 0.01, p + (Vec3::Z * 0.3 - right * 0.25) * r + toward * 0.03, r * 0.62, cap, false));
                     }
                 }
             }
         }
+        for ruin in game.world.ruins.all() {
+            let Some(m) = self.ruins.get(&(ruin.kind, ruin.variant)) else { continue };
+            if !ruin_in_view(map, ruin, visible) {
+                continue;
+            }
+            let (base, yaw) = ruins::place(map, ruin);
+            ruins::dots(m, ruins::transform(base, yaw), game.fx.t, cam.position, toward, right, true, &mut dots);
+        }
         dots.sort_by(|a, b| b.0.total_cmp(&a.0));
-        for (_, p, r, color) in dots {
-            draw_affine_parallelogram(p - right * r + Vec3::Z * r, -Vec3::Z * 2. * r, right * 2. * r, Some(&self.puff), color);
+        for (_, p, r, color, soft) in dots {
+            // Haze faces the eye squarely, so the big overlapping dots never cut into each other.
+            let (texture, up) = if soft { (&self.haze, toward.cross(right)) } else { (&self.puff, Vec3::Z) };
+            draw_affine_parallelogram(p - right * r + up * r, -up * 2. * r, right * 2. * r, Some(texture), color);
         }
     }
 
@@ -642,6 +676,41 @@ impl Scene {
                     patch(map, p.truncate(), 1.65 * scale, 0.09, edge);
                     patch(map, p.truncate(), 1.28 * scale, 0.12, dirt);
                 }
+            }
+        }
+        // The shrine's worn track up to its door and through it, a few orange petals on it.
+        for ruin in world.ruins.all().iter().filter(|r| r.kind == RuinKind::Shrine) {
+            let (base, yaw) = ruins::place(map, ruin);
+            if !visible(base) {
+                continue;
+            }
+            let turn = Vec2::from_angle(yaw);
+            let track: Vec<(Vec2, f32)> = live3d::ruins::shrine_track().into_iter().map(|(p, half)| (base.truncate() + turn.rotate(p), half)).collect();
+            // Under it a wider, greener band, so the wear fades into the hillside's grass.
+            worn_track(map, &track, 1.45, 0.07, Color::from_rgba(128, 144, 70, 255));
+            worn_track(map, &track, 1.1, 0.09, Color::from_rgba(140, 132, 74, 255));
+            // The sandy middle starts later than the olive wear round it, so the front end
+            // steps from grass to olive to sand.
+            worn_track(map, &track[5..], 0.82, 0.12, Color::from_rgba(164, 136, 92, 255));
+            for i in 0..22u32 {
+                let k = 2 + (hash01(i * 0x3F1 + 7) * (track.len() - 5) as f32) as usize;
+                let ((a, half), (b, _)) = (track[k], track[k + 1]);
+                let side = (b - a).normalize_or_zero().perp();
+                let at = a.lerp(b, hash01(i * 0x51D + 3)) + side * half * (hash01(i * 0x2A7 + 5) * 1.6 - 0.8);
+                let (u, v) = (Vec2::from_angle(hash01(i * 0x13 + 1) * 6.3) * 0.4, Vec2::from_angle(hash01(i * 0x13 + 1) * 6.3).perp() * 0.25);
+                face([at - u, at + v, at + u, at - v].map(|q| grounded(map, q, 0.15)), Color::from_rgba(232, 138, 52, 255));
+            }
+            // Flecks of bare dirt scattered round the track's frayed front end, so it feathers
+            // into the grass.
+            for i in 0..26u32 {
+                let k = (hash01(i * 0x2B9 + 11) * 9.0) as usize;
+                let ((a, half), (b, _)) = (track[k], track[k + 1]);
+                let side = (b - a).normalize_or_zero().perp();
+                let at = a.lerp(b, hash01(i * 0x1C3 + 2)) + side * (half + 0.9) * (hash01(i * 0x4E1 + 9) * 2.0 - 1.0);
+                // Small, and only a little off the grass's green, so they soften the edge
+                // rather than break it into patches.
+                let color = if i % 3 == 0 { Color::from_rgba(150, 136, 82, 255) } else { Color::from_rgba(134, 138, 72, 255) };
+                patch(map, at, 0.25 + 0.3 * hash01(i * 0x67 + 4), 0.1, color);
             }
         }
     }
@@ -774,6 +843,183 @@ impl Scene {
         }
         self.draw_ink(view, &inked);
         self.material.set_uniform("Occluded", 0f32);
+    }
+
+    /// The ruins in view, traced and inked as the stone heaps are, their floating pieces turning
+    /// and bobbing on the animation clock.
+    fn draw_ruins(&mut self, view: &View, game: &Game, visible: &impl Fn(Vec3) -> bool) {
+        let map = &game.world.map;
+        let t = game.fx.t;
+        let mut inks: Vec<((RuinKind, u8), Option<usize>, Instance)> = Vec::new();
+        for ruin in game.world.ruins.all() {
+            if !ruin_in_view(map, ruin, visible) {
+                continue;
+            }
+            let meshes = self.ruins.entry((ruin.kind, ruin.variant)).or_insert_with(|| ruins::Meshes::new(ruin.kind, ruin.variant));
+            let (base, yaw) = ruins::place(map, ruin);
+            let frame = ruins::transform(base, yaw);
+            unsafe { get_internal_gl() }.flush();
+            self.material.set_uniform("Occluded", 1f32);
+            let instance = Instance { occluded: true, ..Instance::at(frame) };
+            self.gpu.draw(view, [&meshes.body], instance);
+            inks.push(((ruin.kind, ruin.variant), None, instance));
+            for (i, (mesh, _, motion)) in meshes.floating.iter().enumerate() {
+                let instance = Instance { occluded: true, aloft: true, ..Instance::at(ruins::floating(frame, motion, t)) };
+                self.gpu.draw(view, [mesh], instance);
+                inks.push(((ruin.kind, ruin.variant), Some(i), instance));
+            }
+        }
+        if inks.is_empty() {
+            return;
+        }
+        let meshes = &self.ruins;
+        self.gpu.pass(view, true, |pass| {
+            for &(kind, piece, instance) in &inks {
+                let m = &meshes[&kind];
+                let ink = match piece {
+                    None => m.ink.as_ref(),
+                    Some(i) => m.floating[i].1.as_ref(),
+                };
+                pass.draw(ink, instance);
+            }
+        });
+        self.material.set_uniform("Occluded", 0f32);
+    }
+
+    /// `kind`'s ruin as the walk draws it, on a lawn, seen from `azimuth` round it (π/4 is the
+    /// painting's view) and `elevation` up, its pieces and mist at `t` seconds, into `viewport`
+    /// (GL pixels, rows from the bottom). For `--walk-lineup DIR --ruins`.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn ruin_portrait(&mut self, kind: RuinKind, azimuth: f32, elevation: f32, fovy: f32, viewport: (i32, i32, i32, i32), t: f32) {
+        let m = self.ruins.entry((kind, 0)).or_insert_with(|| ruins::Meshes::new(kind, 0));
+        let height = m.height;
+        let fovy = fovy.to_radians();
+        let reach = ruins::reach(kind);
+        let size = height.max(reach * 1.5);
+        let dist = size * 0.62 / (fovy * 0.5).tan();
+        let target = vec3(0., 0., height * 0.45);
+        let cam = Camera3D {
+            position: target + vec3(azimuth.cos() * elevation.cos(), azimuth.sin() * elevation.cos(), elevation.sin()) * dist,
+            target,
+            up: Vec3::Z,
+            fovy,
+            aspect: Some(viewport.2 as f32 / viewport.3 as f32),
+            viewport: Some(viewport),
+            // Near and far no wider than the model needs, so the lawn, water and ground
+            // patches a hair apart don't fight in the depth test.
+            z_near: dist * 0.2,
+            z_far: dist * 3.,
+            ..Default::default()
+        };
+        // In model space: the sun as the bake has it, the lawn under the model.
+        let mut view = self.begin_view(&cam, live3d::SUN);
+        // Seen from far off, nearly square on as the painting is: no haze.
+        view.haze = 0.;
+        self.material.set_uniform("Haze", 0f32);
+        let r = reach * 1.6;
+        let lawn = Color::from_rgba(118, 148, 72, 255);
+        face([vec3(-r, -r, -0.02), vec3(r, -r, -0.02), vec3(r, r, -0.02), vec3(-r, r, -0.02)], lawn);
+        if kind == RuinKind::HarbourLight {
+            // Its quay stands in the water, out front.
+            let water = Color::from_rgba(78, 160, 170, 255);
+            let (a, b) = (super::ruins::QUAY_EDGE, 0.05);
+            let ((side, from), r) = (super::ruins::QUAY_SIDE, r * 1.5);
+            face([vec3(a, -r, b), vec3(r, -r, b), vec3(r, r, b), vec3(a, r, b)], water);
+            face([vec3(from, -r, b), vec3(a, -r, b), vec3(a, side, b), vec3(from, side, b)], water);
+        }
+        self.draw_ruin(kind, &view, &cam, t, true);
+    }
+
+    /// The ruin of `kind` at the model origin through `cam`: its body, floating pieces and ink,
+    /// then (with `glow`) its halos and mist.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn draw_ruin(&mut self, kind: RuinKind, view: &View, cam: &Camera3D, t: f32, glow: bool) {
+        unsafe { get_internal_gl() }.flush();
+        self.material.set_uniform("Occluded", 1f32);
+        let m = &self.ruins[&(kind, 0)];
+        let instance = Instance { occluded: true, ..Instance::at(Mat4::IDENTITY) };
+        self.gpu.draw(view, [&m.body], instance);
+        let pieces: Vec<Instance> =
+            m.floating.iter().map(|(_, _, motion)| Instance { occluded: true, aloft: true, ..Instance::at(ruins::floating(Mat4::IDENTITY, motion, t)) }).collect();
+        for ((mesh, _, _), &instance) in m.floating.iter().zip(&pieces) {
+            self.gpu.draw(view, [mesh], instance);
+        }
+        self.gpu.pass(view, true, |pass| {
+            pass.draw(m.ink.as_ref(), instance);
+            for ((_, ink, _), &instance) in m.floating.iter().zip(&pieces) {
+                pass.draw(ink.as_ref(), instance);
+            }
+        });
+        self.material.set_uniform("Occluded", 0f32);
+        gl_use_default_material();
+        if !glow {
+            return;
+        }
+        let toward = (cam.position - cam.target).normalize();
+        let right = Vec3::Z.cross(toward).normalize();
+        let mut dots = Vec::new();
+        // An orthographic camera sees along parallel rays: as if from very far back.
+        let eye = if matches!(cam.projection, Projection::Orthographics) { cam.position + toward * 1e4 } else { cam.position };
+        ruins::dots(m, Mat4::IDENTITY, t, eye, toward, right, false, &mut dots);
+        dots.sort_by(|a, b| b.0.total_cmp(&a.0));
+        for (_, p, r, color, soft) in dots {
+            // Haze faces the eye squarely, so the big overlapping dots never cut into each other.
+            let (texture, up) = if soft { (&self.haze, toward.cross(right)) } else { (&self.puff, Vec3::Z) };
+            draw_affine_parallelogram(p - right * r + up * r, -up * 2. * r, right * 2. * r, Some(texture), color);
+        }
+    }
+
+    /// `kind` as its painting shows it: orthographic, 45° round and 30° up, `ppu` pixels per
+    /// unit, its node at `anchor` (pixels from the top left of `viewport`), on a disc as wide as
+    /// its painted island. Into `target` if given, else onto the screen; `viewport` is x, y from
+    /// the bottom, w, h. A `mask` leaves out the halos and mist and draws the island plain, for
+    /// comparing the outline with the painting's.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn ruin_ortho(&mut self, kind: RuinKind, ppu: f32, anchor: Vec2, viewport: (i32, i32, i32, i32), target: Option<RenderTarget>, mask: bool, t: f32) {
+        self.ruins.entry((kind, 0)).or_insert_with(|| ruins::Meshes::new(kind, 0));
+        let (w, h) = (viewport.2 as f32, viewport.3 as f32);
+        let toward = live3d::VIEW.normalize();
+        let right = vec3(-1., 1., 0.).normalize();
+        let up = toward.cross(right);
+        let centre = -(right * (anchor.x - w * 0.5) + up * (h * 0.5 - anchor.y)) / ppu;
+        // Near enough that the ink is about as thick as in play.
+        let cam = Camera3D {
+            position: centre + toward * 150.,
+            target: centre,
+            up: Vec3::Z,
+            fovy: h / ppu,
+            aspect: Some(w / h),
+            projection: Projection::Orthographics,
+            render_target: target,
+            viewport: Some(viewport),
+            z_near: 1.,
+            z_far: 400.,
+        };
+        let mut view = self.begin_view(&cam, live3d::SUN);
+        if cam.render_target.is_some() {
+            clear_background(Color::new(0., 0., 0., 0.));
+        }
+        view.haze = 0.;
+        self.material.set_uniform("Haze", 0f32);
+        let r = live3d::ruins::painted_island_radius(kind);
+        // The ring brings its own path and scalloped meadow.
+        if kind != RuinKind::StoneRing {
+            let ground = if mask { WHITE } else { Color::from_rgba(118, 148, 72, 255) };
+            let rim = |a: f32| vec3(a.cos() * r, a.sin() * r, -0.02);
+            for i in 0..48 {
+                let (a, b) = (i as f32 / 48. * std::f32::consts::TAU, (i + 1) as f32 / 48. * std::f32::consts::TAU);
+                face([vec3(0., 0., -0.02), rim(a), rim(b), rim(b)], ground);
+            }
+        }
+        if kind == RuinKind::HarbourLight && !mask {
+            let water = Color::from_rgba(78, 160, 170, 255);
+            let (a, b) = (super::ruins::QUAY_EDGE, 0.05);
+            let ((side, from), r) = (super::ruins::QUAY_SIDE, r * 1.5);
+            face([vec3(a, -r, b), vec3(r, -r, b), vec3(r, r, b), vec3(a, r, b)], water);
+            face([vec3(from, -r, b), vec3(a, -r, b), vec3(a, side, b), vec3(from, side, b)], water);
+        }
+        self.draw_ruin(kind, &view, &cam, t, !mask);
     }
 
     fn draw_ink(&self, view: &View, inked: &[(Kind, Instance)]) {
@@ -1021,6 +1267,13 @@ impl Scene {
     }
 }
 
+/// Whether any of `ruin` is in view: its middle, or a point out at its edge.
+fn ruin_in_view(map: &Map, ruin: &sim::Ruin, visible: &impl Fn(Vec3) -> bool) -> bool {
+    let c = point(map, ruin.node);
+    let r = ruins::reach(ruin.kind);
+    [Vec2::ZERO, Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y].iter().any(|&d| visible(c + (d * r).extend(0.)))
+}
+
 fn model_at(pos: Vec3, yaw: f32, scale: f32) -> Mat4 {
     Mat4::from_scale_rotation_translation(Vec3::splat(scale), Quat::from_rotation_z(yaw), pos)
 }
@@ -1137,13 +1390,15 @@ fn walk_material() -> Material {
 }
 
 /// A white disc with a soft rim, for puffs and glows.
-fn puff_texture() -> Texture2D {
+/// A white dot: crisp-edged, or `soft`, fading out over its outer third.
+fn puff_texture(soft: bool) -> Texture2D {
     const N: u16 = 32;
     let mut image = Image::gen_image_color(N, N, Color::new(1., 1., 1., 0.));
     for y in 0..N {
         for x in 0..N {
             let d = vec2(x as f32 + 0.5, y as f32 + 0.5).distance(Vec2::splat(N as f32 * 0.5)) / (N as f32 * 0.5);
-            image.set_pixel(x as u32, y as u32, Color::new(1., 1., 1., ((1. - d) * 6.).clamp(0., 1.)));
+            let a = if soft { ((1. - d) / 0.35).clamp(0., 1.).powf(1.3) } else { ((1. - d) * 6.).clamp(0., 1.) };
+            image.set_pixel(x as u32, y as u32, Color::new(1., 1., 1., a));
         }
     }
     let texture = Texture2D::from_image(&image);
@@ -1232,6 +1487,22 @@ fn strip(map: &Map, a: NodeId, b: NodeId, width: f32, lift: f32, color: Color) {
         };
         let [xl, xr] = edges(x);
         let [yl, yr] = edges(y);
+        face([xl, xr, yr, yl].map(|p| grounded(map, p, lift)), color);
+    }
+}
+
+/// A worn track along `points` ((middle, half width), each a short step from the last), `width`
+/// times as wide, its edges ragged, laid `lift` over the ground.
+fn worn_track(map: &Map, points: &[(Vec2, f32)], width: f32, lift: f32, color: Color) {
+    let edges = |i: usize| {
+        let (p, half) = points[i];
+        let (a, b) = (points[i.saturating_sub(1)].0, points[(i + 1).min(points.len() - 1)].0);
+        let side = (b - a).normalize_or_zero().perp();
+        let wear = 0.12 * (p.x * 0.57 + p.y * 0.84).sin() + 0.1 * (p.y * 1.74 - p.x * 0.6).cos();
+        [p - side * half * width * (1.0 + wear), p + side * half * width * (1.0 - wear)]
+    };
+    for i in 0..points.len() - 1 {
+        let ([xl, xr], [yl, yr]) = (edges(i), edges(i + 1));
         face([xl, xr, yr, yl].map(|p| grounded(map, p, lift)), color);
     }
 }

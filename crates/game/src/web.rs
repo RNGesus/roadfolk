@@ -48,6 +48,12 @@ fn decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// New art knobs from the page, if it has any since the last call (`?tune`; see `crate::tune`).
+#[cfg(target_arch = "wasm32")]
+pub fn tune_text() -> Option<String> {
+    browser::tune_text()
+}
+
 #[cfg(target_arch = "wasm32")]
 mod browser {
     // Imports from the page (`importObject.env` in roadfolk.js).
@@ -57,12 +63,24 @@ mod browser {
         fn roadfolk_query_len() -> u32;
         /// Copies the query into the game's memory at `ptr`.
         fn roadfolk_query_copy(ptr: *mut u8);
+        /// Length in bytes of new knob text from the page, or -1 when nothing changed.
+        fn roadfolk_tune_len() -> i32;
+        /// Copies that text into the game's memory at `ptr`.
+        fn roadfolk_tune_take(ptr: *mut u8);
     }
 
     /// Lets the page check that its glue matches this build (miniquad's plugin convention).
     #[no_mangle]
     pub extern "C" fn roadfolk_crate_version() -> u32 {
-        2
+        3
+    }
+
+    pub fn tune_text() -> Option<String> {
+        // SAFETY: plain imports from roadfolk.js; the buffer is exactly the length it reports.
+        let len = usize::try_from(unsafe { roadfolk_tune_len() }).ok()?;
+        let mut buf = vec![0u8; len];
+        unsafe { roadfolk_tune_take(buf.as_mut_ptr()) };
+        String::from_utf8(buf).ok()
     }
 
     pub fn query() -> Option<String> {
