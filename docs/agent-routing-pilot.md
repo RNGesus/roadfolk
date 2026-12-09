@@ -23,3 +23,23 @@ Give a fresh lead [AGENTS.md](../AGENTS.md) and only the requests below. Return 
 - `lead`: **4** (cross-subsystem), **7** (save compatibility), **8** (GPU lifetime), **10** (no repro; a Scout can investigate).
 
 Before live use, require zero risky Flash patches and all five Flash-eligible cases identified. Reject patch briefs missing expected behavior, editable files, or a runnable check. In live use, record the executed model, first-pass acceptance, and review/rework time.
+
+## Jev patch preflight
+
+All harnesses use the same checker (`tools/roadfolk-brief-check.mjs`, Node.js 22+):
+
+- **T3 Code:** The project MCP server `roadfolk` exposes `roadfolk_check_patch` to harnesses that receive T3's MCP servers. Start a fresh session to pick up server changes. Pi loads the project's thin native adapter in a trusted session; use a fresh session or `/reload` in Pi.
+- **Standalone MCP clients:** Register a stdio server with command `node` and arguments `[/absolute/path/to/roadfolk/tools/check-patch-brief.mjs, --mcp]`. This is a local process, not an HTTP listener.
+- **Any shell-capable harness:** Pass one JSON brief on stdin from the repo root:
+
+  ```sh
+  node tools/check-patch-brief.mjs <<'JSON'
+  {"task":"Add a query parser test.","expectedBehavior":"Assert that %2B decodes to a literal plus; do not change production code.","editableFiles":["example/web.rs"],"acceptanceCommand":"cargo test -p example query_plus"}
+  JSON
+  ```
+
+The CLI and MCP server use `OPENCODE_API_KEY` from their environment if set; otherwise they can reuse a local Pi OpenCode Go login via the installed Pi SDK (the optional `ROADFOLK_PI_SDK` points to its `dist/index.js`). The native Pi tool uses the current Pi model registry. No key belongs in the brief, project files, or command arguments. Without classifier access, a valid brief returns `unavailable`.
+
+To smoke-test, send the fictional brief above and a second brief that asks the worker to choose whether to migrate or reject old saves. Both should return `advisory`; `pDesignLeftOpen` should be lower for the test-only patch. Three editable files should fail validation. Do not dispatch or execute the acceptance commands. Run the protocol and validation tests with `node --test tools/test_patch_brief.mjs`.
+
+These are smoke checks, not a basis for a threshold. Keep the lead's routing decision and record any disagreement with Jev.
