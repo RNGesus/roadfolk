@@ -21,9 +21,10 @@ building themes can be found in [the project history](https://github.com/RNGesus
 - **Pixel settlers and animals.** `pixfolk.rs` renders small shape models into sprites designed
   for the pixel scale: big hands and boots, clear walking poses and silhouettes, and a few flat
   shades with ink. Tool hafts and fishing lines use a lower coverage threshold so they stay
-  visible. Settlers and their carried wares share a device-pixel scale; at low zoom they fall back
+  visible. Settlers and wares share a device-pixel scale; at low zoom they fall back
   to filtered sprites. Walking and standing settlers use pixel art from the first frame; work poses
-  and carried ware sprites finish baking during play. Simple drawings stand in for deer and pack
+  and ware sprites finish baking during play (simple drawings stand in for wares on carriers, at
+  flags and at construction sites until then). Simple drawings stand in for deer and pack
   donkeys on the map until their sprites are ready. Young fields use a drawn patch until the model
   bakes; only ripe grain has a painting.
 - **Named geography in the walk.** Regional ground colours and oak/fir proportions are blended
