@@ -1210,9 +1210,13 @@ impl Game {
             // Cast by `illustrated_nature`, live or painted.
             Sprite::Tree(..) | Sprite::Rock(..) => {}
             Sprite::Flag(f) => {
-                let p = self.sp(self.world.flags[f as usize].node);
+                let flag = &self.world.flags[f as usize];
+                let p = self.sp(flag.node);
                 thick_line(p, up(p, 15.0 * z), 1.5 * z);
                 draw_triangle(up(p, 15.0 * z), up(p, 9.0 * z), up(p, 12.5 * z) + vec2(8.0 * z, 0.0), WHITE);
+                for (i, q) in flag_ware_slots(flag.goods.len(), p, z, None) {
+                    self.draw_ground_ware_shadow(q, z, self.world.goods[&flag.goods[i]].ware);
+                }
             }
             Sprite::Building(b) => {
                 let bl = &self.world.buildings[b as usize];
@@ -1229,6 +1233,13 @@ impl Game {
                 let at = sprite.place(self.sp(bl.node), z);
                 sprite.draw_shadow(at, bl.build_fraction());
                 self.draw_herd(b as usize, z, true);
+                if let BuildState::Construction { delivered, .. } = &bl.state {
+                    for (q, ware, present) in checklist_slots(vec2(at.pos.x + at.size.x * 0.85, at.ground), z, bl.kind, delivered) {
+                        if present {
+                            self.draw_ground_ware_shadow(q, z, ware);
+                        }
+                    }
+                }
             }
             Sprite::Field(n, age) => {
                 let p = self.sp(n);
@@ -1271,18 +1282,32 @@ impl Game {
         }
     }
 
+    /// A ware lying on the ground at `p`: its pixel sprite once baked, simple icon until then.
+    fn draw_ground_ware(&self, p: Vec2, z: f32, w: Ware) {
+        match self.art.pixel_folk() {
+            Some(px) => {
+                let sprite = px.ware(ware_index(w));
+                sprite.draw(sprite.place(p, z), WHITE);
+            }
+            None => draw_ware(p, z, w),
+        }
+    }
+
+    /// Shadow of a pixel ware lying on the ground at `p`.
+    fn draw_ground_ware_shadow(&self, p: Vec2, z: f32, w: Ware) {
+        if let Some(px) = self.art.pixel_folk() {
+            let sprite = px.ware(ware_index(w));
+            sprite.draw_shadow(sprite.place(p, z), 1.0);
+        }
+    }
+
     fn draw_flag(&self, f: u32, z: f32) {
         let flag = &self.world.flags[f as usize];
         let p = self.sp(flag.node);
-        const SLOTS: [(f32, f32); 8] =
-            [(-6.0, 1.0), (6.0, 1.0), (-4.0, 5.0), (4.0, 5.0), (-9.0, -3.0), (9.0, -3.0), (0.0, 7.0), (0.0, -4.0)];
-        // The wares waiting behind the pole, the flag, then those in front of it.
+        // The wares waiting behind the pole, the flag, then those in front of it, back to front.
         let wares = |behind: bool| {
-            for (i, gid) in flag.goods.iter().enumerate() {
-                let (dx, dy) = SLOTS[i % SLOTS.len()];
-                if (dy < 0.0) == behind {
-                    draw_ware(vec2(p.x + dx * z, p.y + dy * z), z, self.world.goods[gid].ware);
-                }
+            for (i, q) in flag_ware_slots(flag.goods.len(), p, z, Some(behind)) {
+                self.draw_ground_ware(q, z, self.world.goods[&flag.goods[i]].ware);
             }
         };
         wares(true);
@@ -1399,7 +1424,7 @@ impl Game {
                 // rising out of the ground), and the material checklist beside the site.
                 sprite.draw(at, Color::new(1.0, 1.0, 1.0, 0.16));
                 sprite.draw_rising(at, bl.build_fraction());
-                draw_checklist(vec2(at.pos.x + at.size.x * 0.85, at.ground), z, bl.kind, &delivered, &|q, w| draw_ware(q, z, w));
+                draw_checklist(vec2(at.pos.x + at.size.x * 0.85, at.ground), z, bl.kind, &delivered, &|q, w| self.draw_ground_ware(q, z, w));
             }
         }
     }
@@ -1607,19 +1632,47 @@ fn rock_scale(z: f32, amount: u8) -> f32 {
     z * (0.55 + amount as f32 * 0.08)
 }
 
-/// Material checklist next to a construction site: delivered wares, empty slots for the missing ones.
-fn draw_checklist(at: Vec2, z: f32, kind: BuildingKind, delivered: &sim::Stock, ware_at: &dyn Fn(Vec2, Ware)) {
+/// Places round a flag pole where waiting wares lie, in world pixels.
+const FLAG_SLOTS: [(f32, f32); 8] =
+    [(-6.0, 1.0), (6.0, 1.0), (-4.0, 5.0), (4.0, 5.0), (-9.0, -3.0), (9.0, -3.0), (0.0, 7.0), (0.0, -4.0)];
+
+/// Positions of `count` wares waiting at a flag on `p`, sorted back-to-front. `behind`: `Some(true)`
+/// for wares behind the pole, `Some(false)` for those in front, `None` for all.
+fn flag_ware_slots(count: usize, p: Vec2, z: f32, behind: Option<bool>) -> Vec<(usize, Vec2)> {
+    let mut slots: Vec<(usize, f32, Vec2)> = (0..count)
+        .filter_map(|i| {
+            let (dx, dy) = FLAG_SLOTS[i % FLAG_SLOTS.len()];
+            behind.is_none_or(|b| (dy < 0.0) == b).then(|| (i, dy, vec2(p.x + dx * z, p.y + dy * z)))
+        })
+        .collect();
+    slots.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+    slots.into_iter().map(|(i, _, q)| (i, q)).collect()
+}
+
+/// Slots of a construction site's material checklist beside `at`, sorted back-to-front:
+/// `(screen pos, ware, already delivered)`.
+fn checklist_slots(at: Vec2, z: f32, kind: BuildingKind, delivered: &sim::Stock) -> Vec<(Vec2, Ware, bool)> {
     let cost = kind.cost();
+    let mut slots = Vec::new();
     let mut i = 0;
     for ware in Ware::ALL {
         for k in 0..cost[ware] {
             let q = vec2(at.x + (i / 2) as f32 * 6.0 * z, at.y - (i % 2) as f32 * 6.0 * z);
-            if k < delivered[ware] {
-                ware_at(q, ware);
-            } else {
-                draw_rectangle_lines(q.x - 2.5 * z, q.y - 2.5 * z, 5.0 * z, 5.0 * z, 0.6 * z, Color::new(1.0, 1.0, 1.0, 0.5));
-            }
+            slots.push((q, ware, k < delivered[ware]));
             i += 1;
+        }
+    }
+    slots.sort_by(|a, b| a.0.y.total_cmp(&b.0.y));
+    slots
+}
+
+/// Material checklist next to a construction site: delivered wares, empty slots for the missing ones.
+fn draw_checklist(at: Vec2, z: f32, kind: BuildingKind, delivered: &sim::Stock, ware_at: &dyn Fn(Vec2, Ware)) {
+    for (q, ware, present) in checklist_slots(at, z, kind, delivered) {
+        if present {
+            ware_at(q, ware);
+        } else {
+            draw_rectangle_lines(q.x - 2.5 * z, q.y - 2.5 * z, 5.0 * z, 5.0 * z, 0.6 * z, Color::new(1.0, 1.0, 1.0, 0.5));
         }
     }
 }
@@ -2004,4 +2057,43 @@ fn hash01(n: u32) -> f32 {
     x = x.wrapping_mul(0x85EB_CA77);
     x ^= x >> 13;
     (x & 0xFFFF) as f32 / 65535.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flag_ware_slots_sort_back_to_front_and_split_by_pole() {
+        let p = vec2(100.0, 200.0);
+        let z = 2.5;
+        let behind = flag_ware_slots(8, p, z, Some(true));
+        let front = flag_ware_slots(8, p, z, Some(false));
+        let all = flag_ware_slots(8, p, z, None);
+
+        assert_eq!(behind.len(), 3);
+        assert_eq!(front.len(), 5);
+        assert_eq!(all.len(), 8);
+        assert_eq!(behind[0].0, 7, "slot 7 (dy = -4) should draw before slots 4 and 5 (dy = -3)");
+        assert!(behind.iter().all(|&(_, q)| q.y < p.y));
+        assert!(front.iter().all(|&(_, q)| q.y >= p.y));
+        for list in [&behind, &front, &all] {
+            assert!(list.windows(2).all(|w| w[0].1.y <= w[1].1.y), "slots not sorted back-to-front");
+        }
+        let mut seen: Vec<usize> = behind.iter().chain(&front).map(|&(i, _)| i).collect();
+        seen.sort();
+        assert_eq!(seen, (0..8).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn checklist_slots_draw_back_row_before_front_row() {
+        let mut delivered = sim::Stock::default();
+        delivered[Ware::Plank] = 1;
+        let slots = checklist_slots(vec2(50.0, 80.0), 2.0, BuildingKind::Bakery, &delivered);
+        let total: u32 = Ware::ALL.iter().map(|&w| BuildingKind::Bakery.cost()[w]).sum();
+        assert_eq!(slots.len(), total as usize);
+        assert!(slots.windows(2).all(|w| w[0].0.y <= w[1].0.y), "back row must precede front row");
+        assert_eq!(slots.iter().filter(|s| s.1 == Ware::Plank && s.2).count(), 1);
+        assert_eq!(slots.iter().filter(|s| s.1 != Ware::Plank && s.2).count(), 0);
+    }
 }

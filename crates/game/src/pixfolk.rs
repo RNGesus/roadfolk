@@ -356,7 +356,7 @@ pub struct PixelFolk {
     donkey: Vec<Vec<Sprite>>,
     /// `[donkey * 2 + young][facing][frame]`: pigs and donkeys in their pens.
     herd: Vec<Vec<Vec<Sprite>>>,
-    /// The wares as carried, by [`WARES`] index.
+    /// The wares, by [`WARES`] index.
     wares: Vec<Sprite>,
 }
 
@@ -601,7 +601,7 @@ impl PixelFolk {
         &self.herd[donkey as usize * 2 + young as usize][facing(dir)][walk_frame(moving, phase)]
     }
 
-    /// Ware `i` (by [`WARES`] index) as carried.
+    /// Ware `i` (by [`WARES`] index).
     pub fn ware(&self, i: usize) -> &Sprite {
         &self.wares[i]
     }
