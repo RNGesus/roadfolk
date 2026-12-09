@@ -17,9 +17,37 @@ Offer this as an opt-in start. Classic keeps its unrestricted **F Walk / F Map**
 
 Start with three readable silhouettes for the existing pixel people: **cap-tip, shoulder stretch, and look down the road**. Vary pauses, not just frame speed; let people stand still. Use a seed and a stable worker/carrier key for habits, not the economy RNG. No simulated friendship, new pathfinding, dialogue tree, or voice recording is necessary. A quiet-greetings option suppresses the attention cues without hiding useful work states.
 
+## Utility buildings for first person
+
+The [original 1993 Settlers building roster](https://github.com/freeserf/freeserf/blob/master/src/building.h) did not have these buildings. They solve four problems that are harder from ground level: finding a route, diagnosing a stalled delivery, planning a build, and avoiding a long return trip. Put each service where players already pass. If a signpost or a site board does the job just as well, use that instead. The stories show the utility in use; they're not quests or unlock requirements.
+
+### Wayhouse — The fork in the woods
+
+On your first trip out from HQ, two dirt roads vanish into the trees. The open-sided wayhouse at their fork has a tall painted gable you can spot from the last bend. Under it, one board points towards home, the other towards the quarry and the old shrine. On the way back you recognize the gable before you can read the lettering.
+
+Build one at a fork that serves several destinations, not at every flag. Read the arrows at a glance, or pick a known destination to see the next turn and the name of the following junction. Use the actual road graph so the board doesn't point along a removed road. One direction is a signpost; several routes are what might justify a wayhouse. The test: a new player can find the quarry and get home with fewer wrong turns than with a plain signpost.
+
+### Works Office — The plank that never came
+
+A half-built bakery looks idle. At the works office on the road through the district, its slate reads “Planks: 2 here, 0 incoming, 1 missing. Site flag not connected to a storehouse.” The board points you to the unconnected flag. You walk over and lay the missing link. On the way back you watch a carrier drop off the last plank; next time you pass, the slate is marked complete.
+
+Start with a board on the site fence; build a district office only if checking several projects in one stop saves repeat walks. Show the difference between **stock unavailable**, **route disconnected**, and **supplies on the road**, using actual stock, dispatch and connectivity. Let the player pin the relevant flag or site and go there directly. The office doesn't reroute carriers or replace the storehouse. The test: a player can tell which site needs action and fix it without checking every site in person.
+
+### Surveyor’s Yard — Room for the farm and its road
+
+A patch looks big enough for a farm from the roadside. At the surveyor's table you preview the farm, its flag and the connecting road together. The farm fits, but its flag leaves no legal connection to the road at that spot. You move the draft before spending a plank, then see the new footprint marked by stakes when you walk the field.
+
+Start with one local draft at the HQ table. Use the same placement rules and costs as the ordinary build tools. A draft neither reserves land nor requests wares, and you can adjust, discard or confirm it at the site without walking back to the table. Ordinary on-foot building stays available. A separate yard earns its place only if planning several steps together prevents failed layouts or repeated scouting. The test: the player lays out a site and its connection on the first attempt without switching to overhead.
+
+### Ferry House — Home across the water
+
+You walked around the lake to find the harbour light. From its quay you can see the roofs of your town just across the water. With a road-supplied ferry house at each bank, you can step aboard and cross instead of hiking around the same shore again.
+
+Try one short crossing where boarding and travel together are clearly faster than walking around. The boat serves the player on demand: no timetable, fare, rowing minigame or freight. Both shores remain reachable on foot; the ferry joins opposite banks, while the proposed gates link distant places more freely. The test: players choose it again on ordinary return trips, not just the first time.
+
 ## Digs are building projects, not loot rolls
 
-A worked resource exposes a *lead*: e.g. a bronze edge in quarry stone, then a stamped plate in iron-bearing rock. Record the lead even if the player is elsewhere or that deposit runs out. Guarantee a reachable first lead near HQ, with a signpost hint if it goes unnoticed. Stake a buildable patch beside it, attach its flag to a road, and post a known bill of materials. Carriers supply it; the crew works once the bill is filled. Progress continues while the player is away.
+A worked resource exposes a *lead*: e.g. a bronze edge in quarry stone, then a stamped plate in iron-bearing rock. Record the lead even if the player is elsewhere or that deposit runs out. Guarantee a reachable first lead near HQ, with a hint at the wayhouse or a plain signpost if it goes unnoticed. Stake a buildable patch beside it, attach its flag to a road, and post a known bill of materials. Carriers supply it; the crew works once the bill is filled. Progress continues while the player is away.
 
 | Commission | Exact cost per job | Guaranteed first find |
 |---|---|---|
@@ -39,12 +67,12 @@ Each commission type has the same price and result on every seed. Mark a layer w
 
 1. **A bell you can interpret.** One strike when the last crate reaches a dig. The raised pennant means the same thing with sound off. No repeated idle chimes.
 2. **Local directions.** Ask an idle carrier “Where's the dig?” They point along the first road you should take. More useful on foot than another quest arrow; never required for navigation.
-3. **A shelf at HQ.** Each recovered object gets a place and a short label naming the site that found it. This gives later digs a purpose without piling on powers.
+3. **Display finds.** Later digs can add named pieces to the HQ porch instead of granting duplicate powers. No separate building needed.
 4. **Small scenes that don't need the player.** Two idle carriers already near the same flag exchange a glance; a donkey shakes its pack after a delivery. Don't reroute people to stage the scene. Save markets, daily schedules and crowds for later.
 
 ## Build and test in this order
 
-1. **One lively road.** In `crates/game/src/pixfolk.rs` and `walk/scene.rs`, try the three poses on existing visible settlers before adding people. Watch the same road twice: habits should be recognizable, a job should always pre-empt an idle, and simply looking at a carrier must never change the world checksum. Check sprite bake time and walk frame time on native and web.
+1. **One useful fork and one blocked site.** On an HQ-to-quarry walk, compare a plain signpost with the wayhouse board, and check whether a site slate lets the player identify and fix a missing connection. Try one farm-and-road draft at the HQ table before giving it a yard. Use stand-ins before modelling buildings. On the same road, try the three poses on existing settlers in `crates/game/src/pixfolk.rs` and `walk/scene.rs`: habits should be recognizable, work should pre-empt idles, and simply looking at a carrier must never change the world checksum. Check sprite bake time and walk frame time on native and web.
 2. **One quarry, one cut, one lens.** Extend the plank/stone building bill in `crates/sim/src/economy.rs` to support a project `Stock`; use the delivered/incoming counters in `world.rs`. Reuse the walk's material display, grouping large counts into stacks. Test a stalled road and save/load mid-dig, mid-view and after collection: no lost stock, duplicate find or lens teleport. Persist walk pose, mode and lens time alongside the view in `crates/game/src/saves.rs`; keep project state in `crates/sim/src/save.rs`.
 3. **Two stores and competing bread demand.** Add a sim command for the standing order and an explicit reserved destination rather than ordinary flexible warehouse routing. Prove that a five-minute dispatch conserves bread, respects both reserves, survives save/load in transit and doesn't interrupt normal deliveries. Playtest whether staging stock before posting the next bill actually helps; don't add a caravan AI to rescue a weak order.
-4. **One gate pair, then balance.** A seed-7 demo headless run made 46 planks and 37 stone by minute five (cumulative production, **not** available stock). The gate pair already exceeds that stone output, before counting its refined goods. Test several fresh starts as well as demo economies; record the time to the lens, what ordinary construction is delayed, and whether anyone returns to use the gates. First success criterion: a player can explain what a settler was waiting for, get the lens, and find their way back to that same worker without a tutorial popup.
+4. **One gate pair, then balance.** A seed-7 demo headless run made 46 planks and 37 stone by minute five (cumulative production, **not** available stock). The gate pair already exceeds that stone output, before counting its refined goods. Test several fresh starts as well as demo economies; record the time to the lens, what ordinary construction is delayed, and whether anyone returns to use the gates. First success criterion: a player can explain what a settler was waiting for, get the lens, and find their way back to that same worker without a tutorial popup. The ferry is a separate experiment, not an unlock step; try it only if playtesters keep retracing a long lakeshore route.
