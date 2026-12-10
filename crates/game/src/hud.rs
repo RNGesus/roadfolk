@@ -126,6 +126,10 @@ impl Game {
         self.office_panel().is_some_and(|p| p.rect.contains(m))
     }
 
+    pub(crate) fn office_pages(&self) -> usize {
+        self.office_panel().map_or(1, |p| p.pages)
+    }
+
     fn pin_banner(&self) -> Option<(Rect, Rect, String, f32)> {
         let node = self.pinned_node?;
         let s = self.view.ui;
@@ -1057,6 +1061,16 @@ pub(crate) fn text_width(t: &str, size: f32) -> f32 {
     measure_text(t, None, size.round().max(1.0) as u16, 1.0).width
 }
 
+pub(crate) fn step_office_page(current: usize, pages: usize, delta: isize) -> usize {
+    let max_page = pages.saturating_sub(1);
+    let clamped = current.min(max_page);
+    if delta < 0 {
+        clamped.saturating_sub(delta.unsigned_abs())
+    } else {
+        clamped.saturating_add(delta as usize).min(max_page)
+    }
+}
+
 pub(crate) fn draw_text_px(t: &str, x: f32, y: f32, size: f32, c: Color) {
     draw_text(t, x.round(), y.round(), size.round().max(1.0), c);
 }
@@ -1090,5 +1104,23 @@ mod tests {
                 assert!(info.iter().any(|l| l.starts_with("Time per ")), "{}", k.name());
             }
         }
+    }
+
+    #[test]
+    fn step_office_page_clamps_before_and_after_navigation() {
+        // Overscrolling past the last page stays on the last page so one Prev steps back.
+        let p = step_office_page(2, 3, 1);
+        assert_eq!(p, 2);
+        assert_eq!(step_office_page(p, 3, -1), 1);
+
+        // When resolved issues shrink the page count, Prev steps back from the new last page.
+        assert_eq!(step_office_page(4, 2, -1), 0);
+        assert_eq!(step_office_page(4, 2, 1), 1);
+
+        // Single-page and zero-page bounds never underflow or exceed page 0.
+        assert_eq!(step_office_page(0, 1, -1), 0);
+        assert_eq!(step_office_page(0, 1, 1), 0);
+        assert_eq!(step_office_page(3, 1, -1), 0);
+        assert_eq!(step_office_page(3, 0, 1), 0);
     }
 }

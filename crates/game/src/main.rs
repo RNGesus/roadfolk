@@ -957,10 +957,10 @@ impl Game {
             Action::Slower => self.speed = (self.speed / 2).max(1),
             Action::CloseOffice => self.office_open = None,
             Action::OfficePrev => {
-                self.office_page = self.office_page.saturating_sub(1);
+                self.office_page = hud::step_office_page(self.office_page, self.office_pages(), -1);
             }
             Action::OfficeNext => {
-                self.office_page = self.office_page.saturating_add(1);
+                self.office_page = hud::step_office_page(self.office_page, self.office_pages(), 1);
             }
             Action::PinIssue(node) => {
                 self.pinned_node = Some(node);
