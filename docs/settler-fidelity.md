@@ -1,193 +1,98 @@
-# Settler fidelity: findings and plan
+# Pixel settler fidelity
 
-Status: findings only, no code changed. This is the brief for the first implementation
-session on pixel settler fidelity (faces and clothes), to run on Antigravity with reviews
-from Pi `openai-codex/gpt-6.2-sol` (`thinking: xhigh`).
+Status: **implemented** in PR #12 (`8eaef90`) on `main` (Steps 1–4 shipped; Step 5 eye-level walk bake remains optional).
 
-![Walking and standing settlers today, 8× nearest-neighbour](concepts/settlers-before.png)
+## Before and after
 
-*The sheet the crop came from: `PIXEL_SHEET=/tmp/pixel_sheet.png PIXEL_ZOOM=8 cargo test --locked -p roadfolk pixel_sheet -- --ignored --nocapture`.*
+| Before (`a8d683b`, `DENSITY = 1.4`, ~23 texels tall) |
+| --- |
+| ![Walking and standing settlers before, 8× nearest-neighbour](concepts/settlers-before.png) |
 
-## What is wrong today
+| After (`8eaef90`, `DENSITY = 2.0`, ~36 texels tall) |
+| --- |
+| ![Walking and standing settlers after, 8× nearest-neighbour](concepts/settlers-after.png) |
 
-The settlers are baked in `crates/game/src/pixfolk.rs` by ray-marching a small SDF figure
-(`figure()`) at [`DENSITY`] texels per world pixel. Three things make them read as faceless
-and plain. All numbers below were checked against the code at commit `a8d683b`.
+### Trade outfits (front-right and rear-left standing, 8× nearest-neighbour)
 
-1. **Not enough texels for a face.** A walking figure stands about 22–23 texels tall
-   (`DENSITY = 1.4`, `FOLK = 1.12`). The head is an ellipsoid 1.3 units wide on a 4 × 4
-   footprint, which leaves roughly 5 × 4 texels of skin. Two eyes, a nose and a mouth cannot
-   be drawn in that area; the whole head is about the size of one letter in this sentence.
-2. **One eye is lost in the outline.** The eyes are two small `Mat::Dark` ellipsoids on the
-   skin sphere (`figure()`). In the two oblique facings the far eye sits on the silhouette
-   and merges with the one-texel `INK` outline. What remains is a single dark dot low on a
-   flat peach shape. `render()` also gives `Mat::Skin` no self-shadow (`lit = 1.0`) and
-   skips the inner edge line under hair or cap next to skin (the `face` exception), so the
-   face has no brow shadow, cheek or chin shading at all. The red cap (`Mat::Banner`) covers
-   the upper half of the head and its peak points away from the camera in most facings.
-3. **Every settler wears the same five-piece outfit.** `figure()` draws one rounded box for
-   the shirt, one dark strip for the belt, two trouser rods with boot ellipsoids, two arm
-   rods and the same cap. The only per-trade difference is the shirt tint from
-   `worker_shirt()` in `crates/game/src/main.rs` (five trades, a default blue for the rest).
-   There is no collar, vest, apron, sleeve, cloak, hair or headgear variation, and carriers
-   and workers share the body.
-4. **The same top-down sprite is shown at eye level.** `crates/game/src/walk/scene.rs`
-   billboards the map sprite in the first-person walk (`FOLK_SCALE`). The map is rendered
-   from an elevated isometric angle, so the head is tilted away from the camera and the face
-   is even less visible when the player walks past a settler.
+From left to right: **Carrier (cap)**, **Carrier (bare)**, **Farm**, **Woodcutter**, **Forester**, **Hunter**, **Fisher**, **Quarry / other trades**.
 
-### The constraint that shapes every fix: texel snapping
+![All eight settler outfits, front-right and rear-left views](concepts/settlers-trades.png)
 
-[`crate::art::pixel_texel`] rounds the on-screen size of a texel to a whole number of device
-pixels, nearest to `zoom / DENSITY`. On-screen height is therefore *texels × round(zoom /
-DENSITY)*, and the two factors pull against each other:
+*Crops generated from `PIXEL_SHEET=/tmp/pixel_sheet.png PIXEL_ZOOM=8 cargo test --locked -p roadfolk pixel_sheet -- --ignored --nocapture`.*
 
-| `DENSITY` | Texels tall | Texel size at zoom 2.8 | Height on screen |
+## What was wrong before
+
+At `a8d683b`, settlers baked in `crates/game/src/pixfolk.rs` (`DENSITY = 1.4`, `FOLK = 1.12`) stood ~22–23 texels tall:
+
+1. **Not enough texels for a face.** The head left roughly 5 × 4 texels of skin.
+2. **One eye lost in the outline.** Geometry eyes on an oblique sphere merged with the 1-texel `INK` silhouette, leaving a single dark dot on flat peach skin with no brow or cheek shading.
+3. **One outfit for every trade.** Only the shirt tint (`worker_shirt()`) varied; carriers and all workers shared the same cap, shirt, belt, trousers and boots.
+4. **Flat brightness bands.** Three unshifted brightness bands and near-black outlines everywhere flattened silhouettes and swallowed facial features.
+
+## What shipped
+
+All implementation lives in `crates/game/src/pixfolk.rs`, wired into `art.rs`, `main.rs`, `figures.rs`, `live3d/lineup.rs` and `walk/scene.rs`.
+
+### 1. Resolution and texel snapping
+
+- Raised `DENSITY` from `1.4` to **`2.0`** and set `FOLK = 1.0`, so a walking figure stands **35–36 texels tall** (tested within `32..=38`).
+- Kept whole-device-pixel snapping in `crate::art::pixel_texel`: at 1× display scale and zoom `2.0–2.8`, each texel is 1 device pixel (~36 px tall on screen, matching building door height); from zoom `3.0` upward, each texel snaps to 2 device pixels.
+- `head_top(trade)` lifts carried wares by an extra `+0.45` model units for `Trade::Farm` and `Trade::Woodcutter` so loads clear the taller straw hat crown and knit cap bobble.
+
+### 2. 2D face pass and softened skin outline
+
+- `shade_grid()` runs a 2D texel-space face pass anchored at `(anchor.0, anchor.1 - HEAD_Z * hh)`, restricted to texels belonging to `grid.head_part` (`Mat::Skin`) so raised hands and tools in work poses are never overwritten.
+- **Front three-quarter views (`facing 0 | 1`):** two 1 × 2 `INK` eyes strictly inside the skin silhouette with a 2-texel skin bridge, a darker brow row directly above, soft cast shadow under hat brims/hoods/hairlines, bright cheek/bridge highlights, and either a warm chin shade or a trimmed jaw-and-chin beard separated from the eyes by a skin-shadow row (`eye_y + 2`).
+- **Rear three-quarter views (`facing 2 | 3`):** subtle temple/cheek shading on the visible crescent and crisp hairline/nape contrast.
+- **Softened skin outline:** outer silhouette pixels bordering only `Mat::Skin` use `skin_ink()` (warm dark brown derived from the settler's skin tone) instead of `INK`, so the silhouette encloses the face without competing with the far eye.
+
+### 3. Trade wardrobe and per-settler variants
+
+Each settler selects an `Outfit` from its `Trade` (and for carriers, `id % 3 == 1` uses `Outfit::CarrierBare` so roads are not rows of clones). Base tunics add a skirt hem below the belt, a pale linen collar, a leather belt with brass buckle, and either rolled sleeves showing bare forearms or cuffed sleeves.
+
+| Trade | Headgear | Over the shirt | Sleeves |
 | --- | --- | --- | --- |
-| 1.4 (today) | ~23 | 2 px | ~46 px |
-| 1.95 | ~32 | 1 px (1.44 rounds down) | ~32 px, smaller than today |
-| 1.95 | ~32 | 2 px only from zoom 3.9 | ~64 px |
+| **Carrier (cap)** | Peaked cloth cap | Diagonal satchel strap + hip satchel | Cuffed |
+| **Carrier (bare)** | Tousled bare hair (`id % 3 == 1`) | Diagonal satchel strap + hip satchel | Cuffed |
+| **Farm** | Wide-brimmed straw hat with band | Dark open vest | Rolled |
+| **Woodcutter** | Domed knit cap with fur cuff & bobble + sculpted beard | Sleeveless leather jerkin with shoulder pads | Rolled |
+| **Forester** | Swept-back pointed cap with pale feather | Short draped cloak + gold throat clasp | Cuffed |
+| **Hunter** | Deep pointed ranger hood | Angled back quiver with pale fletching + strap | Cuffed |
+| **Fisher** | Broad oilskin sou'wester with rear rain flap | Pale canvas bib-and-waist apron | Cuffed |
+| **Quarry** *(and other workshops/mines)* | Tied forehead bandana with fluttering back tails | Heavy tan leather workman's apron | Rolled |
 
-So raising `DENSITY` alone makes settlers *smaller* on screen. A taller texel budget needs
-one of these decisions, which is why density is a lead decision and not a patch:
+- **Variants at zero extra ray-march cost:** `render_person_variants()` ray-marches each pose once into a `TexelGrid` and shades **`VARIANTS = 3`** palette variants (skin tone, hair colour, trade-specific accent/cap colour, and beard toggle) sharing one neutral-grey `Mat::Shirt` tint layer.
+- Both overhead map (`main.rs`) and first-person walk (`walk/scene.rs`) select sprites via `Art::settler(trade, id, ...)` and `PixelFolk::worker(pose, id, ...)`.
 
-- **Bigger on screen:** about 32 texels at 2 px each (about 64 px tall at zoom 2.8). Check
-  the settlers against doors (`live3d/ruins.rs` notes a settler is about 4.5 tall and walks
-  through them) and against buildings and animals.
-- **Smaller texels:** 1 device pixel per texel, about 32 px tall at zoom 2.8, with the
-  default zoom raised if that reads too small. Fine detail is then limited by the display,
-  not by the sprite.
-- **People only:** a separate density for people, keeping animals and wares at 1.4. The
-  shared texel size (`pixel_texel` is worked out "from the density") would then differ
-  between sprites on one screen, so this needs care.
+### 4. Hue-shifted shading, rim light and inner seams
 
-Measure before choosing: bake at each setting and compare the same crop at 1×, 2× and 4×
-against a building and a door.
+- **Four hue-shifted `BANDS`:** shadows shift cooler and more saturated toward `COOL_SHADOW`; highlights shift warmer toward `WARM_SUN`; midtone stays faithful to `live3d::Mat`, all 6-bit quantized (`quant6`). Neutral `Mat::Shirt` skips additive tint mixes so draw-time shirt tinting stays clean.
+- **Rim light:** upper-left (`SUN`) outer top/left edges that received direct sun (`t.sunlit`) get a 1-texel warm `rim_shade` (never darker than the band it replaces; omitted on `Mat::Skin`).
+- **Inner seams:** part-overlap lines use `inner_line_shade()` (`0.72×` the garment's own deep shadow band) rather than near-black `INK`.
+- **3D walk animals:** `walk_albedo()` preserves the original neutral `0.84` multiplier for GPU-lit animal meshes in `walk/models.rs`.
 
-## What recent HD-2D and pixel-2.5D games do
+### 5. Bake performance and pacing
 
-References to study: *Octopath Traveler*, *Triangle Strategy*, *Dragon Quest III HD-2D*,
-*Star Ocean: The Second Story R*, *Songs of Conquest*, *Eastward*, *Sea of Stars*, and the
-3D-to-pixels pipelines behind *Dead Cells* (t3ssel8r's "Pixelization" shader). The points
-below are the working notes from the first analysis. The pixel sizes are approximations
-from memory and have not been measured from screenshots; measure a few before treating them
-as targets.
+- `ray_march()` computes a padded conservative AABB of positive primitives so empty rays reject immediately.
+- **Startup (`Settlers::bake()`):** bakes the 40 capped carrier slots (3 variants each) in parallel before the first frame (~110 ms natively).
+- **Background (`PixelBake` / `BakeQueue`):** incrementally ray-marches and uploads the remaining 504 jobs (bare-headed carriers, 6 worker trades, 7 work poses, deer, donkeys, pen animals and wares) within a shared per-frame time budget. Interactive native batches cap at 4 cores (`batch_size(true) <= 4`) and WASM at 1, and the deadline is checked after each GPU upload so finishing never stalls a frame.
+- Measured native parallel bake in `pixel_sheet`: **544 ray-marches in ~1.42 s** (40 startup carrier slots in ~110 ms, 504 background jobs in ~1.31 s).
 
-1. **Spend 32–42 pixels on a person.** Sprites of 16–24 pixels cannot hold a face and
-   layered clothing. Around 32–38 pixels tall the head gets 9–11 pixels, which is where a
-   face stops being a smudge and a torso can hold a collar, a vest, a belt and cuffs.
-2. **Draw the face as a 2D graphic, not as lit geometry.**
-   - Eyes one pixel wide and two tall, or two clean dots, with a darker pixel row for the
-     brow or hairline directly above them. That contrast is what makes a small face read.
-   - No mouth or nose unless there is room. Use hair, beard, scarf or hat for expression,
-     and a warm cheek or nose pixel against a cooler shadow under the brow.
-   - Turn the face a little more towards the camera than the torso in oblique views. A
-     sphere seen from an isometric three-quarter angle puts the far eye on the silhouette.
-   - *Dead Cells* renders the face from a high-resolution 3D head and lets the
-     pixelisation keep it, instead of modelling it at sprite resolution.
-3. **Build clothes from two or three contrasting zones, each with its own silhouette.**
-   - An outer layer over the shirt: an open vest or jerkin, an apron, a hood or coif, a
-     shawl, a short cloak, rolled sleeves showing forearms, or a pale collar and cuffs.
-   - One asymmetric detail: a satchel strap, a quiver, a shoulder pad, a tucked tool or a
-     scarf tail. It makes the outfit feel alive and shows which way the figure faces.
-   - Most of the recognition comes from headgear and hair: straw hat, hood, knit or fur
-     cap, bare head with a beard, bandana, baker's white cap. *The Settlers II* works the
-     same way.
-4. **Shade with hue-shifted ramps and selective outlines.** Three or four steps, with
-     warmer highlights and cooler, more saturated shadows. Internal seams (an arm over the
-     body, a fold) use a dark shade of the garment itself; near-black ink is kept for the
-     outer silhouette, often softened to dark brown or indigo so it does not swallow thin
-     features such as the far eye. A one-pixel rim light on the sun-facing shoulder, hat
-     crown or hair helps the figure sit in a lit 3D scene.
+## Remaining / optional work
 
-## Recommended approach
+- **Eye-level walk view (Step 5):** the first-person walk (`crates/game/src/walk/scene.rs`) still billboards the isometric map sprites (`FOLK_SCALE`), now with the upgraded faces, trade outfits and variants. A dedicated lower-pitch camera bake in `render()` remains optional if eye-level viewing ever needs less top-down foreshortening.
 
-Stay with the procedural `pixfolk.rs` baker. It already produces every walk frame, all four
-facings, the carrying pose and the seven work poses with their tools from one body, which
-hand-drawn sheets would have to repeat for each outfit. Hand-authored sheets remain the
-alternative if the baked results are not good enough after the steps below.
+## Verification commands
 
-### Step 1: Resolution and size (lead decision)
+```sh
+# Full test suite (includes face eyes/brow/beard separation, distinct trade silhouettes,
+# worker tool occlusion, hue-shifted ramps/rim/soft skin outline, and BakeQueue pacing)
+cargo test -q --locked --workspace
 
-- Choose the texel budget and the on-screen size from the table above, after measuring.
-- A higher `DENSITY` costs ray-march pixels: the count scales with the square, so 1.95 is
-  about twice today's work. The walk and stand bakes take under a second natively today;
-  the work poses bake a few images per frame (`PixelBake::advance`) and the WASM build runs
-  the same bake, so time both before and after.
-- Keep the snap rule: texels stay whole device pixels.
+# Regenerate the magnified sprite sheet and print ray-march timing
+PIXEL_SHEET=/tmp/pixel_sheet.png PIXEL_ZOOM=8 cargo test --locked -p roadfolk pixel_sheet -- --ignored --nocapture
 
-### Step 2: A face that reads in every facing and frame
-
-- Make the head slightly wider than deep (flatten the front), and move the eyes in from the
-  silhouette so both land on skin in the two front-facing views.
-- Draw the face with a small 2D pass in texel space, anchored on the projected head centre
-  and chosen by facing, rather than relying on geometry: a brow or hairline row, two eyes
-  one texel wide and two tall, and an optional beard or cheek pixel. This is the more
-  reliable route at this size and keeps the face stable across animation frames.
-- Alternatively give face features priority in `render()` (the way `FRONT_RAYS` keeps a
-  hand in front of the body) so they win their texels. Try the simpler one first and
-  compare crops.
-- Reshape or shrink the default cap so it leaves the brow and eyes clear.
-
-### Step 3: A wardrobe built from the same SDF pieces
-
-- Give the base tunic structure: a pale collar, a hem below the belt, rolled sleeves with
-  skin or cuffs showing, and a belt buckle.
-- Add an outfit per trade from cheap primitives (`s.rod`, `s.ellipsoid`,
-  `s.rounded`), for example:
-
-  | Trade | Headgear | Over the shirt |
-  | --- | --- | --- |
-  | Carrier | cloth cap, or bare head with varied hair | open vest or a cross-body strap |
-  | Farm | straw hat with a wide brim | dark vest, rolled sleeves |
-  | Woodcutter | knit or fur cap, or a beard | sleeveless leather jerkin |
-  | Hunter | hood | quiver strap |
-  | Fisher | broad hat | waist apron |
-  | Forester | green hood or cap | short cloak |
-  | Others | apron, helmet or bandana by trade | linen or leather apron |
-
-- Vary settlers within a trade: two or three hair, cap and skin variants chosen per
-  settler, so a group is not a row of clones.
-- The shirt is already a separate tint layer. A second tintable layer (vest, apron or hat)
-  would let one bake serve more variation; check the cost in bake time and texture memory
-  first.
-
-### Step 4: Shading and outlines in `render()`
-
-- Replace the flat brightness bands (`BANDS`) with hue-shifted steps: warmer in the light,
-  cooler and more saturated in the shade. The palette comes from `live3d::Mat`, so keep the
-  folk sitting with the buildings.
-- Add a one-texel rim light on sun-facing top edges (the `SUN` direction is upper left).
-- Use a dark shade of the neighbouring material for inner lines, and keep `INK` for the
-  outer silhouette. Soften the outline where it meets skin so it does not take the far eye.
-
-### Step 5: Eye-level view for the walk (optional, after 1–4)
-
-- Render the figures a second time from a lower camera pitch for the first-person walk, or
-  tilt the map bake less. The sprite is the same body, so this is a projection change in
-  `render()` (`dn`, the view direction) plus a second bake. Decide after seeing Step 2 at
-  eye level.
-
-## Checks
-
-- `cargo test -q --locked --workspace`
-- Sprite sheet: `PIXEL_SHEET=/tmp/pixel_sheet.png PIXEL_ZOOM=8 cargo test --locked -p roadfolk pixel_sheet -- --ignored --nocapture`, then crop the first rows (walking and standing settlers) and compare with `concepts/settlers-before.png` at the same magnification.
-- Overhead: `cargo run -p roadfolk -- --demo --warmup 12000 --screenshot /tmp/demo.png --zoom 2.8`, and at zoom 2.
-- Eye level: `cargo run -p roadfolk -- --walk --demo --seed 7 --warmup 12000 --screenshot /tmp/walk.png` with a settler close by; see the [README](../README.md#testing) for `--look-at`.
-- Bake time before and after, native and WASM (`tools/web-dev.py`).
-- Screenshot comparisons of the same seed before and after, at 1× and magnified.
-
-## Brief for the implementation session
-
-- **Provider:** Antigravity, in its next usage window, in a fresh worktree with this
-  document. Work through Steps 1–4 in order; Step 5 only if the window allows.
-- **Decisions stay with the lead:** the texel budget and on-screen size (Step 1), anything
-  that changes bake time on WASM, and anything touching save compatibility or determinism.
-  Follow the routing table in [AGENTS.md](../AGENTS.md).
-- **Reviews:** after each step, send a `delegate_task` review to Pi
-  `openai-codex/gpt-6.2-sol` with `thinking: xhigh` (provider `pi`), with the diff, the
-  before and after crops and the check results. Ask specifically: does the face read at 1×
-  in all four facings, do the trades read by silhouette alone, and does anything exceed
-  the step's scope? Fix findings in the same session and send a new review for a re-check.
-- **Hand back with:** commands run and their results, the crops and screenshots, the
-  bake-time numbers, the review verdicts, and any open design choice.
+# Overhead and first-person screenshot checks
+cargo run -p roadfolk -- --demo --warmup 12000 --screenshot /tmp/demo.png --zoom 2.8
+cargo run -p roadfolk -- --walk --demo --seed 7 --warmup 12000 --screenshot /tmp/walk.png
+```
