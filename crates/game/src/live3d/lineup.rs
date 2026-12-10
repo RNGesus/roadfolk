@@ -93,7 +93,7 @@ fn sheet(art: &Art, zoom: f32, only: &[sim::BuildingKind], scroll: f32) -> f32 {
 }
 
 fn draw_carrier(art: &Art, p: Vec2, zoom: f32) {
-    let (body, cloth) = art.settlers.person(Vec2::X, false, 0.0, false);
+    let (body, cloth) = art.settlers.person(0, Vec2::X, false, 0.0, false);
     body.draw(body.place(p, zoom), WHITE);
     cloth.draw(cloth.place(p, zoom), shirt_tint(CARRIER_SHIRT));
 }

@@ -1489,7 +1489,6 @@ impl Game {
     /// Draws a settler or, once baked, a pack donkey or deer as pixel art (or its `shadow`).
     /// Returns whether it drew the figure.
     fn draw_pixel_folk(&self, s: &Sprite, z: f32, t: f32, shadow: bool) -> bool {
-        let settlers = &self.art.settlers;
         let folk = self.art.pixel_folk();
         let draw = |sprite: &art::Sprite, at: art::Placement, tint: Color| {
             if shadow {
@@ -1512,13 +1511,13 @@ impl Game {
             }
         };
         // A figure, its shirt tinted, and a ware on its head.
-        let figure = |(body, cloth): &(art::Sprite, art::Sprite), p: Vec2, shirt: Color, ware: Option<Ware>| {
+        let figure = |(body, cloth): (&art::Sprite, &art::Sprite), p: Vec2, shirt: Color, ware: Option<(Ware, pixfolk::Trade)>| {
             draw(body, body.place(p, z), WHITE);
             if !shadow {
                 cloth.draw(cloth.place(p, z), shirt_tint(shirt));
             }
-            if let Some(w) = ware {
-                load(w, p, pixfolk::HEAD_TOP);
+            if let Some((w, trade)) = ware {
+                load(w, p, pixfolk::head_top(trade));
             }
         };
         match *s {
@@ -1535,17 +1534,18 @@ impl Game {
                         load(w, p, pixfolk::LOAD_TOP);
                     }
                 } else {
-                    figure(settlers.person(dir, c.walker.is_moving(), phase, ware.is_some()), p, pixfolk::CARRIER_SHIRT, ware);
+                    figure(self.art.settler(pixfolk::Trade::Carrier, i, dir, c.walker.is_moving(), phase, ware.is_some()), p, pixfolk::CARRIER_SHIRT, ware.map(|w| (w, pixfolk::Trade::Carrier)));
                 }
             }
             Sprite::Worker(i) => {
                 let w = &self.world.workers[i as usize];
                 match folk.and_then(|px| self.work_pose(i, z).map(|pose| (px, pose))) {
-                    Some((px, (pose, at, dir))) => figure(px.worker(pose, dir, self.work_frame(pose, i, t)), at, worker_shirt(w.kind), None),
+                    Some((px, (pose, at, dir))) => figure(px.worker(pose, i, dir, self.work_frame(pose, i, t)), at, worker_shirt(w.kind), None),
                     None => {
                         let (dir, phase) = self.walk_pose(&w.walker, i + 10_000);
                         let p = self.walker_pos(&w.walker);
-                        figure(settlers.person(dir, w.walker.is_moving(), phase, w.carrying.is_some()), p, worker_shirt(w.kind), w.carrying);
+                        let trade = pixfolk::Trade::of(w.kind);
+                        figure(self.art.settler(trade, i, dir, w.walker.is_moving(), phase, w.carrying.is_some()), p, worker_shirt(w.kind), w.carrying.map(|c| (c, trade)));
                     }
                 }
             }
