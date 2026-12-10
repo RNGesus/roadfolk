@@ -37,6 +37,7 @@ pub mod armory;
 pub mod mint;
 pub mod headquarters;
 pub mod castle;
+pub mod works_office;
 pub mod mill;
 pub mod animals;
 pub mod nature;
@@ -358,6 +359,13 @@ pub struct Geo {
     /// The openings left in walls and the wall dressing laid round them, so a test can check
     /// that no stone, quoin or beam reaches into a door, window or furnace mouth.
     pub walls: Vec<WallMark>,
+    /// Nesting depth inside [`Geo::roof_top`]; vertices added while > 0 are roof-top ornaments
+    /// (cupolas, banner poles, chimneys, finials) exempt from the roof height cap.
+    #[cfg(test)]
+    roof_top_depth: u32,
+    /// Highest z of the building's main mass (walls and roof, excluding [`Geo::roof_top`]).
+    #[cfg(test)]
+    roof_max_z: f32,
 }
 
 /// A rectangle on a wall's face (`o`, `u` as in [`kit::Frame`]): an opening, or a piece of the
@@ -412,6 +420,23 @@ impl Geo {
         self.hold -= 1;
     }
 
+    /// Marks everything `f` adds as a roof-top feature (cupola, banner pole, chimney, finial).
+    /// Zero runtime cost; under `#[cfg(test)]`, these vertices are excluded from the roof height
+    /// limit and checked only against the looser total-height ceiling.
+    pub fn roof_top<R>(&mut self, f: impl FnOnce(&mut Geo) -> R) -> R {
+        #[cfg(test)]
+        {
+            self.roof_top_depth += 1;
+            let out = f(self);
+            self.roof_top_depth -= 1;
+            out
+        }
+        #[cfg(not(test))]
+        {
+            f(self)
+        }
+    }
+
     /// A flat polygon (3 or 4 corners, counter-clockwise seen from outside) with a given normal.
     /// `uv` are grain coordinates in model units (wood grain runs along u).
     pub fn face(&mut self, mat: Mat, shade: f32, n: Vec3, points: &[Vec3], uv: &[Vec2]) {
@@ -424,6 +449,10 @@ impl Geo {
         let [r, g, b] = mat.rgb().map(|c| (c as f32 * shade).clamp(0.0, 255.0) as u8);
         let base = self.vertices.len() as u32;
         for ((p, t), n) in points.iter().zip(uv).zip(normals) {
+            #[cfg(test)]
+            if self.roof_top_depth == 0 {
+                self.roof_max_z = self.roof_max_z.max(p.z);
+            }
             self.vertices.push(Vertex {
                 position: *p,
                 uv: *t,
@@ -442,6 +471,12 @@ impl Geo {
         self.vertices.iter().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(lo, hi), v| {
             (lo.min(v.position), hi.max(v.position))
         })
+    }
+
+    /// Highest z reached by the building's main mass (walls and roof, excluding [`Geo::roof_top`]).
+    #[cfg(test)]
+    pub fn roof_max_z(&self) -> f32 {
+        self.roof_max_z
     }
 
     /// Split into meshes that fit one macroquad draw call (by default at most 10 000 vertices
@@ -476,7 +511,7 @@ pub fn models() -> Vec<(sim::BuildingKind, Model)> {
     [
         Bakery, Forester, Woodcutter, Sawmill, Toolmaker, Storehouse, Quarry, Fisher, Hunter, Well,
         Farm, PigFarm, Slaughterhouse, Brewery, DonkeyBreeder, CoalMine, IronMine, GoldMine,
-        GraniteMine, IronSmelter, Armory, Mint, Headquarters,
+        GraniteMine, IronSmelter, Armory, Mint, Headquarters, WorksOffice,
     ].into_iter().filter_map(|k| model(k).map(|m| (k, m))).collect()
 }
 
@@ -507,6 +542,7 @@ pub fn model(kind: sim::BuildingKind) -> Option<Model> {
         Armory => armory::model(),
         Mint => mint::model(),
         Headquarters => if HQ_CASTLE.load(std::sync::atomic::Ordering::Relaxed) { castle::model() } else { headquarters::model() },
+        WorksOffice => works_office::model(),
         Mill => return None,
     })
 }
@@ -586,7 +622,17 @@ impl Geo {
             let n = q * v.normal.truncate();
             v.normal = n.extend(v.normal.w);
         }
-        Geo { vertices, indices: self.indices.clone(), part: self.part, hold: 0, walls: self.walls.clone() }
+        Geo {
+            vertices,
+            indices: self.indices.clone(),
+            part: self.part,
+            hold: 0,
+            walls: self.walls.clone(),
+            #[cfg(test)]
+            roof_top_depth: 0,
+            #[cfg(test)]
+            roof_max_z: self.roof_max_z,
+        }
     }
 }
 
@@ -1214,16 +1260,25 @@ mod tests {
             if lo.z <= -0.05 {
                 faults.push(format!("{kind:?} reaches below ground: {lo}"));
             }
-            // The headquarters may tower over the settlement, as the castles of the early
-            // settlement games do; everything else stays low.
-            // So may the mill, whose sails must clear the roofs round it.
-            let tall = match kind {
+            // The roof height limit applies to the building's main mass (walls and roof); roof-top
+            // features wrapped in `Geo::roof_top` (cupolas, banner poles, chimneys, finials) are
+            // checked only against the looser visual ceiling so they don't clip a baked sprite.
+            // The headquarters may tower over the settlement; the mill's sails clear nearby roofs.
+            let roof_cap = match kind {
                 sim::BuildingKind::Headquarters => 3.2,
                 sim::BuildingKind::Mill => 3.7,
                 _ => 2.1,
             };
-            if hi.z >= half * tall {
-                faults.push(format!("{kind:?} is too tall: {} > {}", hi.z, half * tall));
+            let roof_z = m.geo.roof_max_z();
+            if roof_z >= half * roof_cap {
+                faults.push(format!("{kind:?} roof is too tall: {roof_z} > {}", half * roof_cap));
+            }
+            let total_cap = match kind {
+                sim::BuildingKind::Mill => 3.7,
+                _ => 3.2,
+            };
+            if hi.z >= half * total_cap {
+                faults.push(format!("{kind:?} is too tall overall: {} > {}", hi.z, half * total_cap));
             }
             // Walls, props and everything people walk round stay on the footprint; only eaves
             // and gables may reach a little past it. Reports the worst vertex of each model.

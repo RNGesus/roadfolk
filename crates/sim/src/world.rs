@@ -829,7 +829,7 @@ impl World {
                 match kind.spec().job {
                     Job::Produce { outputs, ticks, .. } => self.produce(b, outputs, ticks, None),
                     Job::Mine { deposit, output, ticks } => self.produce(b, &[output], ticks, Some(deposit)),
-                    Job::Warehouse | Job::Field { .. } => {}
+                    Job::Warehouse | Job::WorksOffice | Job::Field { .. } => {}
                 }
             }
         }

@@ -194,6 +194,31 @@ impl Walk {
         surface(map, self.pos).expect("walker on terrain").0
     }
 
+    /// Straight-line distance (in map steps) and relative facing direction from the walker to
+    /// `target`.
+    pub fn bearing_to(&self, map: &Map, target: NodeId) -> (u32, &'static str) {
+        let delta = point(map, target).truncate() - self.pos;
+        let steps = (delta.length() / STEP).round() as u32;
+        if steps == 0 {
+            return (0, "here");
+        }
+        let fwd = delta.dot(self.forward());
+        let right = delta.dot(self.right());
+        let angle = right.atan2(fwd);
+        let oct = ((angle / std::f32::consts::FRAC_PI_4).round() as i32).rem_euclid(8);
+        let dir = match oct {
+            0 => "ahead",
+            1 => "ahead-right",
+            2 => "right",
+            3 => "behind-right",
+            4 => "behind",
+            5 => "behind-left",
+            6 => "left",
+            _ => "ahead-left",
+        };
+        (steps, dir)
+    }
+
     fn forward(&self) -> Vec2 {
         Vec2::from_angle(self.yaw)
     }

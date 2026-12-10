@@ -594,6 +594,7 @@ fn building_png(kind: BuildingKind) -> &'static [u8] {
         Toolmaker => sprite!("metalworks"),
         Armory => sprite!("armory"),
         Mint => sprite!("mint"),
+        WorksOffice => sprite!("storehouse"),
     }
 }
 

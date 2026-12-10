@@ -231,6 +231,8 @@ const fn input(wares: &'static [Ware], cap: u32) -> Input {
 pub enum Job {
     /// Stores wares and hands them out (headquarters, storehouse).
     Warehouse,
+    /// District logistics office: no production; visiting it opens the settlement issue overview.
+    WorksOffice,
     /// The worker walks out within `radius` nodes, spends `work` ticks at the spot, rests `rest` ticks.
     Field { task: Task, radius: u32, work: u32, rest: u32 },
     /// One of every input slot becomes the next of `outputs` (cycling) after `ticks`.
@@ -280,10 +282,11 @@ pub enum BuildingKind {
     Toolmaker,
     Armory,
     Mint,
+    WorksOffice,
 }
 
 impl BuildingKind {
-    pub const ALL: [BuildingKind; 24] = [
+    pub const ALL: [BuildingKind; 25] = [
         BuildingKind::Headquarters,
         BuildingKind::Storehouse,
         BuildingKind::Woodcutter,
@@ -308,6 +311,7 @@ impl BuildingKind {
         BuildingKind::Toolmaker,
         BuildingKind::Armory,
         BuildingKind::Mint,
+        BuildingKind::WorksOffice,
     ];
 
     /// Everything the player can build (all but the headquarters).
@@ -334,6 +338,7 @@ impl BuildingKind {
         }
         const HQ: Spec = s("Headquarters", Large, Storage, 0, 0, Job::Warehouse, false);
         const STOREHOUSE: Spec = s("Storehouse", Medium, Storage, 3, 3, Job::Warehouse, false);
+        const WORKS_OFFICE: Spec = s("Works office", Small, Storage, 2, 1, Job::WorksOffice, false);
         const WOODCUTTER: Spec = s("Woodcutter", Small, Materials, 2, 0, field(Task::CutTree, 7, 50, 30), true);
         const FORESTER: Spec = s("Forester", Small, Materials, 2, 0, field(Task::PlantTree, 5, 40, 50), true);
         const QUARRY: Spec = s("Quarry", Small, Materials, 2, 0, field(Task::Quarry, 7, 70, 30), true);
@@ -412,6 +417,7 @@ impl BuildingKind {
             Toolmaker => &TOOLMAKER,
             Armory => &ARMORY,
             Mint => &MINT,
+            WorksOffice => &WORKS_OFFICE,
         }
     }
 
@@ -453,7 +459,7 @@ impl BuildingKind {
         const IRON_ORE: &[Ware] = &[Ware::IronOre];
         const GOLD: &[Ware] = &[Ware::Gold];
         match self.spec().job {
-            Job::Warehouse => &[],
+            Job::Warehouse | Job::WorksOffice => &[],
             Job::Produce { outputs, .. } => outputs,
             Job::Field { task, .. } => match task {
                 Task::CutTree => LOG,
@@ -477,7 +483,7 @@ impl BuildingKind {
     /// and, for farms, the grain ripening (enough fields hide it).
     pub fn cycle_ticks(self) -> Option<u32> {
         match self.spec().job {
-            Job::Warehouse => None,
+            Job::Warehouse | Job::WorksOffice => None,
             Job::Produce { ticks, .. } | Job::Mine { ticks, .. } => Some(ticks),
             Job::Field { task, radius, work, rest } => {
                 // Targets lie about two thirds of the radius away on average; fields are spread

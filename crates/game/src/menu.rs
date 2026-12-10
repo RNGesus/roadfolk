@@ -3,7 +3,7 @@
 //! map preview, the save and load slots, and the options. Also autosaves.
 
 use macroquad::prelude::*;
-use sim::{scenario, World};
+use sim::{scenario::{self, Scenario}, World};
 
 use crate::hud::{draw_text_px, text_width, BUTTON, BUTTON_EDGE, BUTTON_HOVER, BUTTON_ON, DIM, PANEL, TEXT, WARN};
 use crate::preview::Preview;
@@ -14,9 +14,9 @@ use crate::{clock, detect_scale, store, Game, Mode};
 pub enum Start {
     /// The start menu, over a demo economy at work.
     Menu,
-    /// Straight into a new game: an empty `seed_text` is the standard map; `demo` builds the demo
-    /// economy on it.
-    New { seed_text: String, demo: bool },
+    /// Straight into a new game: an empty `seed_text` is the standard map; `demo` builds the
+    /// requested scripted demo scenario on it.
+    New { seed_text: String, demo: Option<Scenario> },
     /// Straight into the most recent save (the start menu if there is none).
     Continue,
 }
@@ -53,11 +53,14 @@ pub struct App {
     since_save: f64,
     /// A short note in the corner ("Autosaved") and until when it shows.
     note: Option<(String, f64)>,
+    /// Timestamp of the last handled touch start, used to ignore delayed synthesized mouse clicks.
+    last_tap: f64,
 }
 
 enum Page {
     /// The start menu, or the game menu when a game is on; the latest save for Continue.
     Main(Option<SlotInfo>),
+    Demos,
     New(NewGame),
     Load(Slots),
     Save(Slots),
@@ -93,6 +96,7 @@ enum Go {
     Page(Box<Page>),
     Resume,
     NewGame(String),
+    Demo(Scenario),
     Load(Slot),
     Save(Slot, String),
     Delete(Slot),
@@ -112,7 +116,7 @@ impl App {
             world.tick();
         }
         let game = Game::new(world, scale);
-        let mut app = App { game, session: None, page: None, options, saving, since_save: 0.0, note: None };
+        let mut app = App { game, session: None, page: None, options, saving, since_save: 0.0, note: None, last_tap: -1.0 };
         match start {
             Start::Menu => app.open_main(),
             Start::New { seed_text, demo } => app.start_new(seed_text, demo),
@@ -126,16 +130,17 @@ impl App {
         app
     }
 
-    /// Open a menu page by name (`--menu`): main, new, load, save (during a game) or options.
+    /// Open a menu page by name (`--menu`): main, demos, new, load, save (during a game) or options.
     pub fn show(&mut self, name: &str) -> Result<(), &'static str> {
         self.page = Some(match name {
+            "demos" => Page::Demos,
             "new" => Page::New(NewGame::new()),
             "load" => Page::Load(Slots::new(false)),
             "save" if self.session.is_some() => Page::Save(Slots::new(true)),
             "options" => Page::Options,
             "main" => self.main(),
             "save" => return Err("--menu save requires an active game"),
-            _ => return Err("--menu wants one of: main, new, load, save, options"),
+            _ => return Err("--menu wants one of: main, demos, new, load, save, options"),
         });
         Ok(())
     }
@@ -175,7 +180,23 @@ impl App {
             Go::Stay => {}
             Go::Page(p) => self.page = Some(*p),
             Go::Resume => self.page = None,
-            Go::NewGame(seed_text) => self.start_new(seed_text, false),
+            Go::NewGame(seed_text) => self.start_new(seed_text, None),
+            Go::Demo(sc) => {
+                self.start_new("7".into(), Some(sc));
+                for _ in 0..3000 {
+                    self.game.step_sim();
+                }
+                let hint = if sc == Scenario::Economy {
+                    "Demo economy: baseline settlement running — build a Works office (B -> Logistics) or press F to walk."
+                        .to_owned()
+                } else {
+                    format!(
+                        "{}: click the Works office to view the settlement issue overview (F to walk).",
+                        sc.title()
+                    )
+                };
+                self.game.say(hint);
+            }
             Go::Load(slot) => {
                 if let Err(e) = self.load(slot) {
                     match &mut self.page {
@@ -222,19 +243,19 @@ impl App {
         Page::Main(if self.session.is_none() { saves::latest() } else { None })
     }
 
-    fn start_new(&mut self, seed_text: String, demo: bool) {
+    fn start_new(&mut self, seed_text: String, demo: Option<Scenario>) {
         self.autosave(false);
         let seed_text = seed_text.trim().to_owned();
         let seed = if seed_text.is_empty() { STANDARD_SEED } else { saves::seed_from_text(&seed_text) };
         let mut world = World::new(seed);
-        if demo {
-            scenario::build_demo_economy(&mut world);
+        if let Some(sc) = demo {
+            scenario::build_scenario(&mut world, sc);
         }
         self.game.reset(world);
         let name = match (demo, seed_text.is_empty()) {
-            (true, _) => "Demo economy".to_owned(),
-            (false, true) => "Standard map".to_owned(),
-            (false, false) => format!("Seed {seed_text}"),
+            (Some(sc), _) => sc.title().to_owned(),
+            (None, true) => "Standard map".to_owned(),
+            (None, false) => format!("Seed {seed_text}"),
         };
         self.session = Some(Session { name, seed_text });
         self.page = None;
@@ -333,10 +354,16 @@ impl App {
         let (sw, sh) = (screen_width(), screen_height());
         let shade = if self.session.is_some() { 0.55 } else { 0.25 };
         draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.02, 0.02, 0.04, shade));
+        let now = clock::now();
+        let tap = touches().into_iter().find(|t| t.phase == TouchPhase::Started);
+        if tap.is_some() {
+            self.last_tap = now;
+        }
+        let mouse_click = is_mouse_button_pressed(MouseButton::Left) && now - self.last_tap > 0.35;
         let ui = Ui {
             s: self.game.view.scale.min(sw / 1000.0).min(sh / 680.0).max(0.45),
-            mouse: mouse_position().into(),
-            click: is_mouse_button_pressed(MouseButton::Left),
+            mouse: tap.as_ref().map_or_else(|| mouse_position().into(), |t| t.position),
+            click: tap.is_some() || mouse_click,
         };
         if is_key_pressed(KeyCode::Escape) {
             return match page {
@@ -347,6 +374,7 @@ impl App {
         }
         match page {
             Page::Main(latest) => self.main_page(&ui, latest.as_ref()),
+            Page::Demos => self.demos_page(&ui),
             Page::New(ng) => self.new_page(&ui, ng),
             Page::Load(sl) => self.slots_page(&ui, sl, false),
             Page::Save(sl) => self.slots_page(&ui, sl, true),
@@ -362,6 +390,7 @@ impl App {
         let mut items: Vec<Item> = if in_game {
             vec![
                 ("Resume", true, || Go::Resume),
+                ("Demos", true, || Go::Page(Box::new(Page::Demos))),
                 ("Save game", true, || Go::Page(Box::new(Page::Save(Slots::new(true))))),
                 ("Load game", true, || Go::Page(Box::new(Page::Load(Slots::new(false))))),
                 ("New game", true, || Go::Page(Box::new(Page::New(NewGame::new())))),
@@ -370,6 +399,7 @@ impl App {
         } else {
             vec![
                 ("Continue", latest.is_some(), || Go::Stay),
+                ("Demos", true, || Go::Page(Box::new(Page::Demos))),
                 ("New game", true, || Go::Page(Box::new(Page::New(NewGame::new())))),
                 ("Load game", true, || Go::Page(Box::new(Page::Load(Slots::new(false))))),
                 ("Options", true, || Go::Page(Box::new(Page::Options))),
@@ -419,6 +449,51 @@ impl App {
             if let Some(info) = latest {
                 return Go::Load(info.slot);
             }
+        }
+        go
+    }
+
+    fn demos_page(&mut self, ui: &Ui) -> Go {
+        let s = ui.s;
+        let demos = [
+            (Scenario::Bottleneck, "Bottleneck junction", "Single funnel flag hits 8/8 full & blocks carriers"),
+            (Scenario::Disconnected, "Disconnected site", "Starter village + unlinked Bakery (lay 1 road)"),
+            (Scenario::LongRoad, "Long unsplit road", "Distant cluster over one 10+ step spine road"),
+            (Scenario::Shortage, "Stock shortage", "Connected sites run HQ out of stone (no Quarry)"),
+            (Scenario::Economy, "Balanced economy", "Healthy 15-building baseline with split roads"),
+        ];
+        let bw = (420.0 * s).min(screen_width() - 60.0 * s);
+        let bh = 54.0 * s;
+        let gap = 10.0 * s;
+        let w = bw + 48.0 * s;
+        let h = 112.0 * s + demos.len() as f32 * (bh + gap) + 56.0 * s;
+        let p = panel(w, h);
+
+        let title = "Transport Demos";
+        let fs = 36.0 * s;
+        draw_text_px(title, p.x + (p.w - text_width(title, fs)) / 2.0, p.y + 52.0 * s, fs, TITLE);
+        let sub = "Stress demos start on seed 7 (warmed up) with a Works office ready to visit";
+        let (sub, sfs) = fit_text(sub, p.w - 32.0 * s, 15.0 * s);
+        draw_text_px(&sub, p.x + (p.w - text_width(&sub, sfs)) / 2.0, p.y + 82.0 * s, sfs, DIM);
+
+        let mut go = Go::Stay;
+        let mut y = p.y + 104.0 * s;
+        for (sc, label, desc) in demos {
+            let r = Rect::new(p.x + (p.w - bw) / 2.0, y, bw, bh);
+            let hover = r.contains(ui.mouse);
+            draw_rectangle(r.x, r.y, r.w, r.h, if hover { BUTTON_HOVER } else { BUTTON });
+            draw_rectangle_lines(r.x, r.y, r.w, r.h, s.max(1.0), if hover { BUTTON_ON } else { BUTTON_EDGE });
+            draw_text_px(label, r.x + 14.0 * s, r.y + 23.0 * s, 19.0 * s, TEXT);
+            let (dtext, dfs) = fit_text(desc, r.w - 28.0 * s, 14.0 * s);
+            draw_text_px(&dtext, r.x + 14.0 * s, r.y + 44.0 * s, dfs, DIM);
+            if hover && ui.click {
+                go = Go::Demo(sc);
+            }
+            y += bh + gap;
+        }
+        let back = Rect::new(p.x + (p.w - 140.0 * s) / 2.0, y + 6.0 * s, 140.0 * s, 38.0 * s);
+        if ui.button(back, "Back", true, false) {
+            go = Go::Page(Box::new(self.main()));
         }
         go
     }

@@ -2,8 +2,9 @@
 
 use macroquad::prelude::*;
 use sim::{
-    BuildState, BuildingKind, Category, Deposit, Job, NodeId, Object, RegionKind, Size, Task, Terrain, Ware, WorkerState,
-    FLAG_CAPACITY, FOOD, GRAIN_RIPE, MINE_RADIUS, TICKS_PER_SECOND, TREE_MATURE,
+    metrics::slot_ware_label, BuildState, BuildingKind, Category, Deposit, IssueKind, IssueSeverity, Job, NodeId,
+    Object, RegionKind, Size, SupplyIssue, Task, Terrain, Ware, WorkerState, FLAG_CAPACITY, FOOD, GRAIN_RIPE,
+    MINE_RADIUS, TICKS_PER_SECOND, TREE_MATURE,
 };
 
 use crate::{clock, draw_ware, Action, Game, Tool, BOTTOM_BAR, MIN_SCALE, TOP_BAR};
@@ -29,6 +30,22 @@ pub(crate) struct Palette {
     pub rect: Rect,
     headers: Vec<(f32, Category)>,
     pub(crate) tiles: Vec<(Rect, BuildingKind)>,
+    s: f32,
+}
+
+struct OfficePanel {
+    rect: Rect,
+    close: Rect,
+    prev: Option<Rect>,
+    next: Option<Rect>,
+    page: usize,
+    pages: usize,
+    rows: Vec<(Rect, NodeId, IssueSeverity, String, String)>,
+    metrics_line: String,
+    bottleneck_line: String,
+    disconnected_self: bool,
+    total_issues: usize,
+    start_idx: usize,
     s: f32,
 }
 
@@ -96,6 +113,282 @@ impl Game {
         Rect::new(screen_width() - w - 8.0 * s, TOP_BAR * s + 8.0 * s, w, h)
     }
 
+    fn ensure_office_cache(&self) {
+        let tick = self.world.tick;
+        let stale = self.office_cache.borrow().as_ref().is_none_or(|(t, ..)| *t != tick);
+        if stale {
+            let (sum, issues) = self.metrics.overview(&self.world);
+            *self.office_cache.borrow_mut() = Some((tick, sum, issues));
+        }
+    }
+
+    pub(crate) fn over_office(&self, m: Vec2) -> bool {
+        self.office_panel().is_some_and(|p| p.rect.contains(m))
+    }
+
+    fn pin_banner(&self) -> Option<(Rect, Rect, String, f32)> {
+        let node = self.pinned_node?;
+        let s = self.view.ui;
+        let (x, y) = self.world.map.xy(node);
+        let label = match self.world.map.object[node as usize] {
+            Object::Building(bi) => format!("{} ({x},{y})", self.world.buildings[bi as usize].spec().name),
+            Object::Flag(fi) => self.flag_label(fi),
+            _ => format!("({x},{y})"),
+        };
+        let raw = if let Some(walk) = &self.walk {
+            let (steps, dir) = walk.bearing_to(&self.world.map, node);
+            if steps == 0 {
+                format!("Pinned: {label} — here")
+            } else {
+                format!("Pinned: {label} — ~{steps} steps away ({dir})")
+            }
+        } else {
+            format!("Pinned: {label}")
+        };
+        let fs = 16.0 * s;
+        let clear_w = text_width("Clear", fs) + 16.0 * s;
+        let max_w = (screen_width() - 20.0 * s).max(clear_w + 48.0 * s);
+        let text_max = (max_w - clear_w - 28.0 * s).max(20.0 * s);
+        let (text, text_fs) = fit_line(&raw, text_max, fs);
+        let w = (text_width(&text, text_fs) + clear_w + 28.0 * s).min(max_w);
+        let h = 30.0 * s;
+        let rect = Rect::new((screen_width() - w) * 0.5, TOP_BAR * s + 8.0 * s, w, h);
+        let clear = Rect::new(rect.right() - clear_w - 5.0 * s, rect.y + 3.0 * s, clear_w, h - 6.0 * s);
+        Some((rect, clear, text, text_fs))
+    }
+
+    fn office_panel(&self) -> Option<OfficePanel> {
+        let bi = self.office_open? as usize;
+        let b = self.world.buildings.get(bi)?;
+        if b.kind != BuildingKind::WorksOffice || !b.is_active() {
+            return None;
+        }
+        self.ensure_office_cache();
+        let cache = self.office_cache.borrow();
+        let (_, sum, issues) = cache.as_ref()?;
+
+        let s = self.view.ui;
+        let sw = screen_width();
+        let sh = screen_height();
+        let max_w = (sw - 24.0 * s).max(260.0);
+        let w = (640.0 * s).min(max_w);
+        let max_h = (sh - (TOP_BAR + BOTTOM_BAR) * s - 28.0 * s).max(200.0);
+        let metrics_line = format!(
+            "Transit: avg {:.1}s (p95 {:.1}s, {:.1}x)  |  Flag wait: avg {:.1}s (max {:.0}s)  |  Blocked: {:.0}s",
+            sum.avg_transit_secs,
+            sum.p95_transit_secs,
+            sum.avg_delay_ratio,
+            sum.avg_flag_dwell_secs,
+            sum.max_flag_dwell_secs,
+            sum.blocked_carrier_secs,
+        );
+        let bottleneck_line = format!(
+            "In flight: {}  |  Delivered: {}  |  Issues: {} disconnected, {} delayed, {} stock-starved",
+            sum.in_flight_goods,
+            sum.completed_deliveries,
+            sum.disconnected_sites,
+            sum.delayed_sites,
+            sum.stock_starved_sites,
+        );
+        let total_issues = issues.len();
+        let header_h = 92.0 * s;
+        let row_h = 42.0 * s;
+        let row_gap = 6.0 * s;
+        let footer_h = 34.0 * s;
+        let page_size = (((max_h - header_h - footer_h) / (row_h + row_gap)).floor() as usize).max(1);
+        let pages = total_issues.div_ceil(page_size).max(1);
+        let page = self.office_page.min(pages - 1);
+        let start_idx = page * page_size;
+        let slice = &issues[start_idx..total_issues.min(start_idx + page_size)];
+        let shown = slice.len();
+        let body_h = if shown == 0 { 44.0 * s } else { shown as f32 * (row_h + row_gap) };
+        let h = (header_h + body_h + footer_h).min(max_h);
+        let rect = Rect::new(
+            (sw - w) * 0.5,
+            TOP_BAR * s + ((sh - (TOP_BAR + BOTTOM_BAR) * s - h) * 0.5).max(8.0 * s),
+            w,
+            h,
+        );
+        let close_w = 64.0 * s;
+        let close = Rect::new(rect.right() - close_w - 10.0 * s, rect.y + 8.0 * s, close_w, 26.0 * s);
+
+        let nav_w = 56.0 * s;
+        let nav_h = 22.0 * s;
+        let nav_y = rect.bottom() - nav_h - 6.0 * s;
+        let next = (pages > 1).then(|| Rect::new(rect.right() - nav_w - 10.0 * s, nav_y, nav_w, nav_h));
+        let prev = (pages > 1).then(|| Rect::new(rect.right() - nav_w * 2.0 - 16.0 * s, nav_y, nav_w, nav_h));
+
+        let mut rows = Vec::with_capacity(shown);
+        let mut y = rect.y + header_h;
+        for issue in slice {
+            let (title, detail) = self.format_office_issue(issue);
+            let r = Rect::new(rect.x + 12.0 * s, y, rect.w - 24.0 * s, row_h);
+            rows.push((r, issue.target_node, issue.severity, title, detail));
+            y += row_h + row_gap;
+        }
+        Some(OfficePanel {
+            rect,
+            close,
+            prev,
+            next,
+            page,
+            pages,
+            rows,
+            metrics_line,
+            bottleneck_line,
+            disconnected_self: !self.world.connected_to_hq(b.flag),
+            total_issues,
+            start_idx,
+            s,
+        })
+    }
+
+    fn format_office_issue(&self, issue: &sim::SettlementIssue) -> (String, String) {
+        let tps = TICKS_PER_SECOND as u64;
+        match issue.kind {
+            IssueKind::DisconnectedSite { building } => {
+                let b = &self.world.buildings[building as usize];
+                let (x, y) = self.world.map.xy(b.node);
+                (
+                    format!("DISCONNECTED  {} ({x},{y})", b.spec().name),
+                    "Site flag is not connected to any storehouse — click to pin its flag".into(),
+                )
+            }
+            IssueKind::DelayedDelivery {
+                building,
+                ware,
+                is_food_group,
+                here,
+                incoming,
+                missing,
+                flag,
+                dwell_ticks,
+                flag_full,
+                carrier_blocked,
+            } => {
+                let b = &self.world.buildings[building as usize];
+                let (x, y) = self.world.map.xy(b.node);
+                let secs = (dwell_ticks / tps).max(1);
+                let tag = if carrier_blocked {
+                    " (carrier blocked)"
+                } else if flag_full {
+                    " (full)"
+                } else {
+                    ""
+                };
+                let label = if is_food_group && incoming == 0 {
+                    slot_ware_label(FOOD, ware)
+                } else {
+                    ware.name()
+                };
+                (
+                    format!("DELAYED  {} ({x},{y}) — {label}", b.spec().name),
+                    format!(
+                        "{here} here, {incoming} in, {missing} missing · waiting {secs}s at {}{tag}",
+                        self.flag_label(flag)
+                    ),
+                )
+            }
+            IssueKind::CongestedFlag { flag, occupancy, oldest_dwell_ticks, blocked_carriers, state } => {
+                let secs = (oldest_dwell_ticks / tps).max(1);
+                let blocked = if blocked_carriers > 0 {
+                    format!(" · {blocked_carriers} carrier(s) blocked")
+                } else {
+                    String::new()
+                };
+                (
+                    format!("BOTTLENECK  {}", self.flag_label(flag)),
+                    format!("Goods {occupancy}/{FLAG_CAPACITY} · oldest {secs}s ({}){blocked}", state.label()),
+                )
+            }
+            IssueKind::StockShortage { building, ware, is_food_group, here, incoming, missing, waiting_ticks } => {
+                let b = &self.world.buildings[building as usize];
+                let (x, y) = self.world.map.xy(b.node);
+                let secs = waiting_ticks / tps;
+                let label = if is_food_group { slot_ware_label(FOOD, ware) } else { ware.name() };
+                (
+                    format!("NO STOCK  {} ({x},{y}) — {label}", b.spec().name),
+                    format!("{here} here, {incoming} in, {missing} missing · none in storehouse (waiting {secs}s)"),
+                )
+            }
+        }
+    }
+
+    fn draw_office(&self, p: &OfficePanel, mouse: Vec2) {
+        let s = p.s;
+        draw_rectangle(p.rect.x, p.rect.y, p.rect.w, p.rect.h, PANEL);
+        draw_rectangle_lines(p.rect.x, p.rect.y, p.rect.w, p.rect.h, (1.5 * s).max(1.0), BUTTON_EDGE);
+
+        let raw_title = if p.disconnected_self {
+            "Works office — Overview (office flag unconnected)"
+        } else {
+            "Works office — Settlement issue overview"
+        };
+        let title_max = (p.close.x - p.rect.x - 20.0 * s).max(40.0 * s);
+        let (title, tfs) = fit_line(raw_title, title_max, 20.0 * s);
+        draw_text_px(&title, p.rect.x + 12.0 * s, p.rect.y + 26.0 * s, tfs, TEXT);
+        button(p.close, "Close", 15.0 * s, false, p.close.contains(mouse), s);
+
+        let line_max = (p.rect.w - 24.0 * s).max(40.0 * s);
+        let (mline, mfs) = fit_line(&p.metrics_line, line_max, 14.5 * s);
+        let (bline, bfs) = fit_line(&p.bottleneck_line, line_max, 14.5 * s);
+        draw_text_px(&mline, p.rect.x + 12.0 * s, p.rect.y + 52.0 * s, mfs, DIM);
+        draw_text_px(&bline, p.rect.x + 12.0 * s, p.rect.y + 72.0 * s, bfs, DIM);
+        draw_line(
+            p.rect.x + 10.0 * s,
+            p.rect.y + 82.0 * s,
+            p.rect.right() - 10.0 * s,
+            p.rect.y + 82.0 * s,
+            1.0,
+            BUTTON_EDGE,
+        );
+
+        if p.rows.is_empty() {
+            let (empty, efs) = fit_line("All sites are supplied and roads are flowing cleanly.", line_max, 16.0 * s);
+            draw_text_px(&empty, p.rect.x + 14.0 * s, p.rect.y + 114.0 * s, efs, TEXT);
+        } else {
+            for (r, _, sev, head, detail) in &p.rows {
+                let hover = r.contains(mouse);
+                let bg = if hover { BUTTON_HOVER } else { Color::new(0.14, 0.12, 0.10, 0.92) };
+                draw_rectangle(r.x, r.y, r.w, r.h, bg);
+                draw_rectangle_lines(r.x, r.y, r.w, r.h, s.max(1.0), if hover { BUTTON_ON } else { BUTTON_EDGE });
+                let col = if *sev == IssueSeverity::High { WARN } else { TEXT };
+                let row_max = (r.w - 20.0 * s).max(40.0 * s);
+                let (h_txt, hfs) = fit_line(head, row_max, 15.5 * s);
+                let (d_txt, dfs) = fit_line(detail, row_max, 13.5 * s);
+                draw_text_px(&h_txt, r.x + 10.0 * s, r.y + 17.0 * s, hfs, col);
+                draw_text_px(&d_txt, r.x + 10.0 * s, r.y + 34.0 * s, dfs, DIM);
+            }
+        }
+
+        let action_hint = if self.walk.is_some() {
+            "Click an issue to pin it (Esc closes)"
+        } else {
+            "Click an issue to pin & jump to it (Esc closes)"
+        };
+        let raw_foot = if p.pages > 1 {
+            format!(
+                "{}–{} of {} (page {}/{}) · {action_hint}",
+                p.start_idx + 1,
+                p.start_idx + p.rows.len(),
+                p.total_issues,
+                p.page + 1,
+                p.pages
+            )
+        } else {
+            action_hint.to_owned()
+        };
+        let foot_max = p.prev.map_or(line_max, |prev_r| (prev_r.x - p.rect.x - 20.0 * s).max(40.0 * s));
+        let (foot, ffs) = fit_line(&raw_foot, foot_max, 13.5 * s);
+        draw_text_px(&foot, p.rect.x + 12.0 * s, p.rect.bottom() - 11.0 * s, ffs, DIM);
+        if let Some(r) = p.prev {
+            button(r, "< Prev", 13.5 * s, false, p.page > 0 && r.contains(mouse), s);
+        }
+        if let Some(r) = p.next {
+            button(r, "Next >", 13.5 * s, false, p.page + 1 < p.pages && r.contains(mouse), s);
+        }
+    }
+
     /// Is the mouse over the HUD (so map clicks and hover don't go through)?
     pub(crate) fn over_hud(&self, m: Vec2) -> bool {
         let s = self.view.ui;
@@ -103,12 +396,39 @@ impl Game {
             || m.y > screen_height() - BOTTOM_BAR * s
             || (self.palette_open && self.palette().rect.contains(m))
             || (self.stock_open && self.stock_rect().contains(m))
+            || self.office_panel().is_some_and(|p| p.rect.contains(m))
+            || self.pin_banner().is_some_and(|(r, ..)| r.contains(m))
     }
 
     /// The HUD control under the mouse.
     pub(crate) fn hud_hit(&self, m: Vec2) -> Option<Action> {
         if let Some((_, _, a)) = self.buttons(self.view.ui).into_iter().find(|(r, _, _)| r.contains(m)) {
             return Some(a);
+        }
+        if let Some(p) = self.office_panel() {
+            if p.close.contains(m) {
+                return Some(Action::CloseOffice);
+            }
+            if p.prev.is_some_and(|r| r.contains(m)) && p.page > 0 {
+                return Some(Action::OfficePrev);
+            }
+            if p.next.is_some_and(|r| r.contains(m)) && p.page + 1 < p.pages {
+                return Some(Action::OfficeNext);
+            }
+            if let Some((_, node, _, _, _)) = p.rows.into_iter().find(|(r, ..)| r.contains(m)) {
+                return Some(Action::PinIssue(node));
+            }
+            if p.rect.contains(m) {
+                return None;
+            }
+        }
+        if let Some((rect, clear, _, _)) = self.pin_banner() {
+            if clear.contains(m) {
+                return Some(Action::ClearPin);
+            }
+            if rect.contains(m) {
+                return None;
+            }
         }
         if self.palette_open {
             return self.palette().tiles.into_iter().find(|(r, _)| r.contains(m)).map(|(_, k)| Action::Tool(Tool::Build(k)));
@@ -238,12 +558,23 @@ impl Game {
         if self.stock_open {
             self.draw_stock();
         }
+        if let Some((rect, clear, text, text_fs)) = self.pin_banner() {
+            draw_rectangle(rect.x, rect.y, rect.w, rect.h, PANEL);
+            draw_rectangle_lines(rect.x, rect.y, rect.w, rect.h, s.max(1.0), BUTTON_ON);
+            draw_text_px(&text, rect.x + 10.0 * s, rect.y + 20.0 * s, text_fs, WARN);
+            button(clear, "Clear", 14.0 * s, false, clear.contains(mouse), s);
+        }
+        if let Some(p) = self.office_panel() {
+            self.draw_office(&p, mouse);
+        }
 
         // Inspector
-        if let Some(info) = self.hover.and_then(|h| self.describe(h)) {
-            let left = palette.as_ref().map_or(10.0 * s, |p| p.rect.right() + 10.0 * s);
-            let lines: Vec<&str> = info.lines().collect();
-            panel_text(&lines, vec2(left, sh - bottom - 10.0 * s), s, true);
+        if self.office_open.is_none() {
+            if let Some(info) = self.hover.and_then(|h| self.describe(h)) {
+                let left = palette.as_ref().map_or(10.0 * s, |p| p.rect.right() + 10.0 * s);
+                let lines: Vec<&str> = info.lines().collect();
+                panel_text(&lines, vec2(left, sh - bottom - 10.0 * s), s, true);
+            }
         }
     }
 
@@ -331,10 +662,7 @@ impl Game {
         let i = n as usize;
         match m.object[i] {
             Object::Building(b) => Some(self.describe_building(b as usize)),
-            Object::Flag(f) => {
-                let f = &wd.flags[f as usize];
-                Some(format!("Flag\nGoods waiting: {}/{}\nRoads: {}", f.goods.len(), FLAG_CAPACITY, f.roads.len()))
-            }
+            Object::Flag(fid) => Some(self.describe_flag(fid)),
             Object::Tree { age } if age < TREE_MATURE => Some(format!("Young tree ({}% grown)", age * 100 / TREE_MATURE)),
             Object::Tree { .. } => Some("Tree".into()),
             Object::Rock { amount } => Some(format!("Rock ({amount} stones left)")),
@@ -352,19 +680,91 @@ impl Game {
         }
     }
 
+    fn flag_label(&self, flag: u32) -> String {
+        let f = &self.world.flags[flag as usize];
+        let (x, y) = self.world.map.xy(f.node);
+        if let Some(bi) = f.building {
+            format!("{} flag ({x},{y})", self.world.buildings[bi as usize].spec().name)
+        } else {
+            let region = self.regions.get(self.regions.at(f.node));
+            format!("{} flag ({x},{y})", region.name)
+        }
+    }
+
+    fn describe_flag(&self, fid: u32) -> String {
+        let wd = &self.world;
+        let f = &wd.flags[fid as usize];
+        let snap = self.metrics.flag_snapshot(wd, fid);
+        let tps = TICKS_PER_SECOND as f32;
+        let mut s = format!(
+            "Flag\nGoods waiting: {}/{}{}\nRoads: {}",
+            snap.occupancy,
+            FLAG_CAPACITY,
+            if snap.occupancy >= FLAG_CAPACITY { " (full)" } else { "" },
+            f.roads.len()
+        );
+        if snap.oldest_dwell_ticks > 0 {
+            let secs = snap.oldest_dwell_ticks as f32 / tps;
+            s += &format!("\nOldest waiting: {:.0}s ({})", secs.ceil(), snap.state.label());
+        }
+        if snap.blocked_carriers > 0 {
+            let plural = if snap.blocked_carriers == 1 { "" } else { "s" };
+            s += &format!("\nDelayed: {} carrier{plural} waiting to unload", snap.blocked_carriers);
+        }
+        if snap.avg_dwell_ticks > 0.0 {
+            s += &format!(
+                "\nAvg wait: {:.1}s (peak {:.0}s)",
+                snap.avg_dwell_ticks / tps,
+                snap.max_dwell_ticks as f32 / tps
+            );
+        }
+        s
+    }
+
     fn describe_building(&self, bi: usize) -> String {
         let wd = &self.world;
         let b = &wd.buildings[bi];
         let spec = b.spec();
+        let diags = self.metrics.diagnose_building(wd, bi);
         let mut s = spec.name.to_string();
         match b.state {
             BuildState::Construction { delivered, progress } => {
                 s += &format!("\nUnder construction {}%", progress * 100 / b.kind.build_ticks());
+                let disconnected = diags.iter().any(|d| matches!(d.issue, SupplyIssue::RouteDisconnected));
                 for (w, need) in b.kind.cost().items() {
-                    s += &format!("\n{} {}/{}", w.name(), delivered[w], need);
+                    if delivered[w] >= need {
+                        s += &format!("\n{}: {}/{} (ready)", w.name(), delivered[w], need);
+                        continue;
+                    }
+                    if let Some(d) = diags.iter().find(|d| d.ware == w) {
+                        s += &format!("\n{}: {} here, {} incoming, {} missing", w.name(), d.here, d.incoming, d.missing);
+                        if !disconnected {
+                            s += "\n";
+                            s += &self.format_supply_issue(d.issue, None);
+                        }
+                    } else {
+                        s += &format!("\n{} {}/{}", w.name(), delivered[w], need);
+                    }
                 }
+                if disconnected {
+                    s += "\nNot connected to a storehouse!";
+                }
+            }
+            BuildState::Active if b.kind == BuildingKind::WorksOffice => {
+                self.ensure_office_cache();
+                let cache = self.office_cache.borrow();
+                let (_, sum, issues) = cache.as_ref().unwrap();
+                let total = issues.len();
+                s += &format!(
+                    "\nOpen — click to view issue overview\nIssues: {total} ({} disconnected, {} delayed, {} no stock)\nTransit avg {:.1}s · Flag wait max {:.0}s",
+                    sum.disconnected_sites,
+                    sum.delayed_sites,
+                    sum.stock_starved_sites,
+                    sum.avg_transit_secs,
+                    sum.max_flag_dwell_secs,
+                );
                 if !wd.connected_to_hq(b.flag) {
-                    s += "\nNot connected to a road!";
+                    s += "\nNot connected to a storehouse!";
                 }
             }
             BuildState::Active if b.kind.is_warehouse() => {
@@ -389,12 +789,55 @@ impl Game {
                 }
                 s += "\n";
                 s += &self.activity(bi);
+                let disconnected = diags.iter().any(|d| matches!(d.issue, SupplyIssue::RouteDisconnected));
+                if disconnected {
+                    s += "\nNot connected to a storehouse!";
+                } else {
+                    for d in &diags {
+                        if matches!(d.issue, SupplyIssue::StockUnavailable | SupplyIssue::DelayedOnRoad { .. }) {
+                            s += "\n";
+                            s += &self.format_supply_issue(d.issue, Some(d.label()));
+                        }
+                    }
+                }
                 if !b.output.is_empty() {
                     s += &format!("\nFinished goods waiting: {}", b.output.len());
                 }
             }
         }
         s
+    }
+
+    fn format_supply_issue(&self, issue: SupplyIssue, ware_prefix: Option<&str>) -> String {
+        let tps = TICKS_PER_SECOND as u64;
+        match issue {
+            SupplyIssue::RouteDisconnected => "Not connected to a storehouse!".into(),
+            SupplyIssue::StockUnavailable => match ware_prefix {
+                Some(name) => format!("None in storehouse stock ({name})"),
+                None => "None in storehouse stock".into(),
+            },
+            SupplyIssue::DelayedOnRoad { flag, dwell_ticks, flag_full, carrier_blocked } => {
+                let secs = (dwell_ticks / tps).max(1);
+                let tag = if carrier_blocked {
+                    " (carrier blocked)"
+                } else if flag_full {
+                    " (full)"
+                } else {
+                    ""
+                };
+                match ware_prefix {
+                    Some(name) => format!("Delayed: {name} waiting {secs}s at {}{tag}", self.flag_label(flag)),
+                    None => format!("Delayed: waiting {secs}s at {}{tag}", self.flag_label(flag)),
+                }
+            }
+            SupplyIssue::OnTheRoad { eta_ticks, .. } => {
+                if eta_ticks > 0 {
+                    format!("On the road (~{}s away)", (eta_ticks / tps).max(1))
+                } else {
+                    "On the road".into()
+                }
+            }
+        }
     }
 
     /// What the building's worker is doing right now.
@@ -407,6 +850,7 @@ impl Game {
         let paused = wd.saturated(b.kind);
         match b.spec().job {
             Job::Warehouse => String::new(),
+            Job::WorksOffice => "Tracking settlement supply issues".into(),
             Job::Produce { .. } | Job::Mine { .. } => {
                 if b.work_timer > 0 {
                     "Working...".into()
@@ -498,6 +942,7 @@ fn kind_info(k: BuildingKind) -> Vec<String> {
             out.push(format!("Digs {} within {MINE_RADIUS} steps", deposit_name(deposit).to_lowercase()))
         }
         Job::Warehouse if k == BuildingKind::Storehouse => out.push("Stores wares closer to where they are needed".into()),
+        Job::WorksOffice => out.push("Visit to view settlement supply issues and road bottlenecks".into()),
         _ => {}
     }
     if k == BuildingKind::DonkeyBreeder {
@@ -572,9 +1017,39 @@ fn panel_text(lines: &[&str], at: Vec2, s: f32, from_bottom: bool) {
     let y = if from_bottom { at.y - h } else { at.y.min(screen_height() - BOTTOM_BAR * s - h - 8.0 * s) };
     draw_rectangle(at.x, y, w, h, PANEL);
     for (i, l) in lines.iter().enumerate() {
-        let warn = l.starts_with("Not connected") || l.starts_with("Nothing left") || l.starts_with("Waiting for a worker");
+        let warn = l.starts_with("Not connected")
+            || l.starts_with("Nothing left")
+            || l.starts_with("Waiting for a worker")
+            || l.starts_with("None in storehouse")
+            || l.starts_with("Delayed:")
+            || l.contains("(stalled)");
         draw_text_px(l, at.x + 10.0 * s, y + 22.0 * s + i as f32 * lh, fs, if warn { WARN } else { TEXT });
     }
+}
+
+/// Shrink font slightly (down to 75%) and ellipsize so a HUD line never overflows `max_w`.
+fn fit_line(text: &str, max_w: f32, fs: f32) -> (String, f32) {
+    if text_width(text, fs) <= max_w {
+        return (text.to_owned(), fs);
+    }
+    let min_fs = (fs * 0.78).max(10.0);
+    let mut size = fs;
+    while size > min_fs {
+        size = (size - 1.0).max(min_fs);
+        if text_width(text, size) <= max_w {
+            return (text.to_owned(), size);
+        }
+    }
+    let mut chars: Vec<char> = text.chars().collect();
+    while !chars.is_empty() {
+        chars.pop();
+        let mut s: String = chars.iter().collect();
+        s.push_str("...");
+        if text_width(&s, min_fs) <= max_w {
+            return (s, min_fs);
+        }
+    }
+    ("...".into(), min_fs)
 }
 
 /// Text is rasterised at an integer pixel size; keep measuring and drawing consistent.
@@ -611,7 +1086,7 @@ mod tests {
         for k in BuildingKind::placeable() {
             let info = kind_info(k);
             println!("{}\n", info.join("\n  "));
-            if k != BuildingKind::Storehouse {
+            if k != BuildingKind::Storehouse && k != BuildingKind::WorksOffice {
                 assert!(info.iter().any(|l| l.starts_with("Time per ")), "{}", k.name());
             }
         }
