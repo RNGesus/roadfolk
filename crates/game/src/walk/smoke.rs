@@ -73,7 +73,7 @@ pub fn smoke(game: &mut Game, screenshot: Option<&str>) {
             game.hover = None;
             capture(game, screenshot, "construction");
         }
-        game.world.tick();
+        game.step_sim();
     }
     assert!(
         game.world.buildings.last().unwrap().is_active(),

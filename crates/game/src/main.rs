@@ -31,8 +31,8 @@ use gfx::Gfx;
 use macroquad::prelude::*;
 use vox::models::Pose;
 use sim::{
-    scenario, BuildState, BuildingKind, Command, Deposit, Job, Map, NodeId, Object, Regions, RuinKind, Size, Terrain, Walker,
-    Ware, WorkerState, World, GRAIN_RIPE, STEP_TICKS, TICKS_PER_SECOND, TREE_MATURE,
+    scenario, BuildState, BuildingKind, Command, Deposit, Job, Map, NodeId, Object, Regions, RuinKind, Size, Terrain,
+    TransportMetrics, Walker, Ware, WorkerState, World, GRAIN_RIPE, STEP_TICKS, TICKS_PER_SECOND, TREE_MATURE,
 };
 
 const TW: f32 = 32.0; // horizontal node spacing (world px)
@@ -67,6 +67,15 @@ enum Action {
     Pause,
     Slower,
     Faster,
+    /// Close the Works Office issue overview panel.
+    CloseOffice,
+    /// Page through overflow issues in the Works Office panel.
+    OfficePrev,
+    OfficeNext,
+    /// Pin (and pan to, in overhead view) a problem site or bottleneck flag from the Works office.
+    PinIssue(NodeId),
+    /// Clear the active pinned target.
+    ClearPin,
 }
 
 const MIN_SCALE: f32 = 0.5;
@@ -113,6 +122,7 @@ enum Sprite {
 
 struct Game {
     world: World,
+    metrics: TransportMetrics,
     regions: Regions,
     show_regions: bool,
     walk: Option<walk::Walk>,
@@ -132,6 +142,17 @@ struct Game {
     drag: Option<(Vec2, Vec2, bool)>,
     palette_open: bool,
     stock_open: bool,
+    /// Active Works office currently being visited (opens the settlement issue overview panel).
+    office_open: Option<u32>,
+    /// Current page index in the Works Office issue list.
+    office_page: usize,
+    /// Tick-cached `(tick, summary, issues)` so `over_hud`/`hud_hit`/`draw_ui` don't recompute
+    /// Dijkstras or sort sample buffers multiple times per frame.
+    office_cache: std::cell::RefCell<Option<(u64, sim::TransportSummary, Vec<sim::SettlementIssue>)>>,
+    /// Site or bottleneck flag pinned from the Works office.
+    pinned_node: Option<NodeId>,
+    /// Timestamp of the last handled touch start, used to ignore delayed synthesized mouse clicks.
+    last_tap: f64,
     /// Mill sails, sawmill blades and the smelter's fire per building: (angle, angular speed),
     /// eased so they spin up and coast to a stop.
     sails: Vec<(f32, f32)>,
@@ -184,9 +205,10 @@ fn window_conf(size: (i32, i32)) -> Conf {
 /// and prints what it makes per in-game minute.
 fn run_headless(args: &Args) {
     let seed = saves::seed_from_text(args.seed.as_deref().unwrap_or("42"));
+    let sc = args.demo.unwrap_or(scenario::Scenario::Economy);
     let mut world = World::new(seed);
-    let built = scenario::build_demo_economy(&mut world);
-    println!("seed {seed}: demo economy with {} buildings, {} roads", built.len(), world.roads.len());
+    let built = scenario::build_scenario(&mut world, sc);
+    println!("seed {seed}: {} with {} buildings, {} roads", sc.title(), built.len(), world.roads.len());
     if let Err(e) = sim::report::run(&mut world, args.minutes, &mut std::io::stdout().lock()) {
         eprintln!("{e}");
     }
@@ -388,7 +410,7 @@ async fn play(args: Args) {
     let options = if screenshot { saves::Options::default() } else { saves::Options::load() };
     let start = if args.resume {
         menu::Start::Continue
-    } else if args.walk || args.demo || args.seed.is_some() || (screenshot && args.menu.is_none()) || args.warmup > 0 {
+    } else if args.walk || args.demo.is_some() || args.seed.is_some() || (screenshot && args.menu.is_none()) || args.warmup > 0 {
         menu::Start::New { seed_text: args.seed.clone().unwrap_or_default(), demo: args.demo }
     } else {
         menu::Start::Menu
@@ -400,7 +422,7 @@ async fn play(args: Args) {
         game.view.zoom = z.clamp(0.5, 3.5);
     }
     for _ in 0..args.warmup {
-        game.world.tick();
+        game.step_sim();
     }
     // Walk portraits render their own meshes and don't show a HUD or settlers.
     #[cfg(not(target_arch = "wasm32"))]
@@ -514,11 +536,13 @@ async fn play(args: Args) {
 impl Game {
     fn new(world: World, scale: f32) -> Game {
         let gfx = Gfx::new(&world.map, TW);
+        let metrics = TransportMetrics::new(&world);
         let mut game = Game {
             view: View { cam: Vec2::ZERO, zoom: 1.6, scale, ui: scale },
             regions: world.regions(),
             show_regions: false,
             world,
+            metrics,
             walk: None,
             walk_scene: None,
             tool: Tool::Inspect,
@@ -534,6 +558,11 @@ impl Game {
             drag: None,
             palette_open: false,
             stock_open: false,
+            office_open: None,
+            office_page: 0,
+            office_cache: std::cell::RefCell::new(None),
+            pinned_node: None,
+            last_tap: -1.0,
             sails: Vec::new(),
             fx: fx::Fx::default(),
             herds: herds::Herds::default(),
@@ -548,9 +577,15 @@ impl Game {
     fn reset(&mut self, world: World) {
         self.walk_scene = self.walk_scene.take().filter(|scene| scene.fits(&world));
         self.regions = world.regions();
+        self.metrics = TransportMetrics::new(&world);
         self.world = world;
         self.gfx.set_map(&self.world.map, TW);
         self.fresh_start();
+    }
+
+    pub(crate) fn step_sim(&mut self) {
+        self.world.tick();
+        self.metrics.observe(&self.world);
     }
 
     fn fresh_start(&mut self) {
@@ -573,6 +608,10 @@ impl Game {
         self.drag = None;
         self.palette_open = false;
         self.stock_open = false;
+        self.office_open = None;
+        self.office_page = 0;
+        self.office_cache.borrow_mut().take();
+        self.pinned_node = None;
         self.sails.clear();
         self.fx.clear();
         self.herds.clear();
@@ -636,7 +675,7 @@ impl Game {
             self.acc += dt.min(0.25) * self.speed as f64;
             let mut budget = 200;
             while self.acc >= step && budget > 0 {
-                self.world.tick();
+                self.step_sim();
                 self.acc -= step;
                 budget -= 1;
             }
@@ -744,6 +783,16 @@ impl Game {
         let s = self.view.ui;
         let over_ui = self.over_hud(mouse);
 
+        // Mouse wheel scrolls Works Office issue pages when hovering over the open panel.
+        let (_, wheel) = mouse_wheel();
+        if wheel != 0.0 && self.over_office(mouse) {
+            if wheel < 0.0 {
+                self.run(Action::OfficeNext);
+            } else {
+                self.run(Action::OfficePrev);
+            }
+        }
+
         // Camera
         if let Some(walk) = &mut self.walk {
             if walk.input(&self.world, &self.regions, mouse, dt as f32, over_ui) {
@@ -763,7 +812,6 @@ impl Game {
             if is_key_down(KeyCode::S) || is_key_down(KeyCode::Down) {
                 self.view.cam.y += pan;
             }
-            let (_, wheel) = mouse_wheel();
             if wheel != 0.0 && !over_ui {
                 let before = self.view.to_world(mouse);
                 let f = if wheel > 0.0 { 1.15 } else { 1.0 / 1.15 };
@@ -804,10 +852,14 @@ impl Game {
             }
         }
         if is_key_pressed(KeyCode::Escape) {
-            if self.palette_open {
+            if self.office_open.is_some() {
+                self.office_open = None;
+            } else if self.palette_open {
                 self.palette_open = false;
             } else if self.road_start.is_some() || self.tool != Tool::Inspect {
                 self.cancel();
+            } else if self.pinned_node.is_some() {
+                self.pinned_node = None;
             } else {
                 self.run(Action::Menu);
             }
@@ -822,9 +874,18 @@ impl Game {
             self.run(Action::Slower);
         }
 
-        // Mouse
-        self.hover = self.hover_at(mouse);
-        if is_mouse_button_pressed(MouseButton::Left) { self.left_click(mouse); }
+        // Mouse (and single-finger tap on touch screens, debounced against synthesized mouse clicks)
+        let now = clock::now();
+        if let Some(t) = touches().into_iter().find(|t| t.phase == TouchPhase::Started) {
+            self.last_tap = now;
+            self.hover = self.hover_at(t.position);
+            self.left_click(t.position);
+        } else if is_mouse_button_pressed(MouseButton::Left) && now - self.last_tap > 0.35 {
+            self.hover = self.hover_at(mouse);
+            self.left_click(mouse);
+        } else {
+            self.hover = self.hover_at(mouse);
+        }
     }
 
     fn hover_at(&self, mouse: Vec2) -> Option<NodeId> {
@@ -853,9 +914,20 @@ impl Game {
                 self.tool = t;
                 self.road_start = None;
                 self.palette_open = false;
+                self.office_open = None;
             }
-            Action::Palette => self.palette_open = !self.palette_open,
-            Action::Stock => self.stock_open = !self.stock_open,
+            Action::Palette => {
+                self.palette_open = !self.palette_open;
+                if self.palette_open {
+                    self.office_open = None;
+                }
+            }
+            Action::Stock => {
+                self.stock_open = !self.stock_open;
+                if self.stock_open {
+                    self.office_open = None;
+                }
+            }
             Action::Regions => {
                 if self.walk.is_none() {
                     self.show_regions = !self.show_regions;
@@ -883,6 +955,25 @@ impl Game {
             Action::Pause => self.paused = !self.paused,
             Action::Faster => self.speed = (self.speed * 2).min(16),
             Action::Slower => self.speed = (self.speed / 2).max(1),
+            Action::CloseOffice => self.office_open = None,
+            Action::OfficePrev => {
+                self.office_page = hud::step_office_page(self.office_page, self.office_pages(), -1);
+            }
+            Action::OfficeNext => {
+                self.office_page = hud::step_office_page(self.office_page, self.office_pages(), 1);
+            }
+            Action::PinIssue(node) => {
+                self.pinned_node = Some(node);
+                self.office_open = None;
+                let (x, y) = self.world.map.xy(node);
+                if self.walk.is_none() {
+                    self.view.cam = self.node_pos[node as usize];
+                    self.say(format!("Pinned ({x},{y}) — centered on the map."));
+                } else {
+                    self.say(format!("Pinned ({x},{y}) — follow the bearing banner above."));
+                }
+            }
+            Action::ClearPin => self.pinned_node = None,
         }
     }
 
@@ -907,12 +998,27 @@ impl Game {
 
     fn click(&mut self, n: NodeId) {
         match self.tool {
-            Tool::Inspect => {}
-            Tool::Flag => {
-                if let Err(e) = self.world.apply(Command::PlaceFlag(n)) {
-                    self.say(e);
+            Tool::Inspect => {
+                if let Object::Building(bi) = self.world.map.object[n as usize] {
+                    let b = &self.world.buildings[bi as usize];
+                    if b.kind == BuildingKind::WorksOffice {
+                        if b.is_active() {
+                            self.palette_open = false;
+                            self.stock_open = false;
+                            self.office_open = Some(bi);
+                            self.office_page = 0;
+                        } else {
+                            self.say("Works office is still under construction.");
+                        }
+                    }
                 }
             }
+            Tool::Flag => match self.world.apply(Command::PlaceFlag(n)) {
+                Ok(()) => {
+                    self.office_cache.borrow_mut().take();
+                }
+                Err(e) => self.say(e),
+            },
             Tool::Road => match self.road_start {
                 None => {
                     if self.world.flag_at(n).is_some() {
@@ -926,7 +1032,10 @@ impl Game {
                     let existing = self.world.flag_at(n).is_some();
                     match self.world.apply(Command::BuildRoad { from: s, to: n }) {
                         // Ended on an existing flag: done. Ended on a new flag: keep drawing from there.
-                        Ok(()) => self.road_start = if existing { None } else { Some(n) },
+                        Ok(()) => {
+                            self.office_cache.borrow_mut().take();
+                            self.road_start = if existing { None } else { Some(n) };
+                        }
                         Err(e) => self.say(e),
                     }
                 }
@@ -936,6 +1045,7 @@ impl Game {
             }
             Tool::Build(kind) => match self.world.apply(Command::PlaceBuilding(kind, n)) {
                 Ok(()) => {
+                    self.office_cache.borrow_mut().take();
                     let b = self.world.buildings.last().unwrap();
                     if !self.world.connected_to_hq(b.flag) {
                         self.tool = Tool::Road;
@@ -1185,6 +1295,12 @@ impl Game {
         if let Some(s) = self.road_start {
             let p = self.sp(s);
             draw_circle_lines(p.x, p.y, 7.0 * z, 2.0 * ds, Color::new(1.0, 1.0, 0.4, 0.9));
+        }
+        if let Some(pin) = self.pinned_node {
+            let p = self.sp(pin);
+            let pulse = 1.0 + 0.25 * (clock::now() as f32 * 4.5).sin();
+            draw_circle_lines(p.x, p.y, 9.5 * z * pulse, 2.4 * ds, Color::new(1.0, 0.72, 0.22, 0.95));
+            draw_circle_lines(p.x, p.y, 15.0 * z * pulse, 1.4 * ds, Color::new(1.0, 0.72, 0.22, 0.55));
         }
 
         self.draw_ui();

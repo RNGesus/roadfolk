@@ -996,17 +996,19 @@ pub fn dress(g: &mut Geo, rng: &mut Rng, f: &Frame, holes: &[Hole], shutters: bo
 /// A square stone chimney from `z0` to `z1` around `at`, `w` wide, with a capping course.
 /// Returns the middle of its mouth (where smoke comes out).
 pub fn chimney(g: &mut Geo, rng: &mut Rng, at: Vec2, z0: f32, z1: f32, w: f32, mat: Mat) -> Vec3 {
-    let h = w * 0.5;
-    let courses = ((z1 - z0) / (COURSE * 0.9)).round().max(1.0) as usize;
-    let ch = (z1 - z0) / courses as f32;
-    for c in 0..courses {
-        let z = z0 + c as f32 * ch;
-        block(g, mat, jitter(rng, 0.06), vec3(at.x - h, at.y - h, z + 0.02), vec3(at.x + h, at.y + h, z + ch - 0.02), BEVEL);
-    }
-    let cap = h + 0.18;
-    block(g, mat, 0.95, vec3(at.x - cap, at.y - cap, z1), vec3(at.x + cap, at.y + cap, z1 + 0.35), BEVEL);
-    block(g, Mat::Void, 1.0, vec3(at.x - h + 0.18, at.y - h + 0.18, z1 + 0.2), vec3(at.x + h - 0.18, at.y + h - 0.18, z1 + 0.37), 0.0);
-    vec3(at.x, at.y, z1 + 0.4)
+    g.roof_top(|g| {
+        let h = w * 0.5;
+        let courses = ((z1 - z0) / (COURSE * 0.9)).round().max(1.0) as usize;
+        let ch = (z1 - z0) / courses as f32;
+        for c in 0..courses {
+            let z = z0 + c as f32 * ch;
+            block(g, mat, jitter(rng, 0.06), vec3(at.x - h, at.y - h, z + 0.02), vec3(at.x + h, at.y + h, z + ch - 0.02), BEVEL);
+        }
+        let cap = h + 0.18;
+        block(g, mat, 0.95, vec3(at.x - cap, at.y - cap, z1), vec3(at.x + cap, at.y + cap, z1 + 0.35), BEVEL);
+        block(g, Mat::Void, 1.0, vec3(at.x - h + 0.18, at.y - h + 0.18, z1 + 0.2), vec3(at.x + h - 0.18, at.y + h - 0.18, z1 + 0.37), 0.0);
+        vec3(at.x, at.y, z1 + 0.4)
+    })
 }
 
 // ------------------------------------------------------------------ props
@@ -2064,36 +2066,43 @@ pub fn stepped_gable(g: &mut Geo, mat: Mat, base: Vec3, s: Vec3, r: Vec3, hs: f3
 }
 
 /// A flag pole from `at` up `h`, a gilt knob on top, and a banner `w` long and `fh` deep
-/// streaming along `dir` (horizontal) in waves.
+/// streaming along `dir` (horizontal) in waves (`Mat::Banner`, the owner's blue).
 pub fn banner(g: &mut Geo, at: Vec3, h: f32, dir: Vec3, w: f32, fh: f32) {
-    rod(g, Mat::Oak, Mat::Oak, 1.0, at, at + Vec3::Z * h, 0.16, 6);
-    lathe(g, Mat::Gold, 1.0, at + Vec3::Z * h, Vec3::Z, &[(0.0, 0.0), (0.24, 0.05), (0.28, 0.2), (0.2, 0.36), (0.0, 0.42)], 8);
-    let d = vec3(dir.x, dir.y, 0.0).normalize();
-    let side = Vec3::Z.cross(d);
-    let top = at + Vec3::Z * (h - 0.15);
-    let n = 6;
-    g.one_part(|g| {
-        for k in 0..n {
-            let (t0, t1) = (k as f32 / n as f32, (k + 1) as f32 / n as f32);
-            let wave = |t: f32| side * ((t * 5.0).sin() * 0.28 * t) - Vec3::Z * (t * t * 0.35);
-            // The fly end is cut in a swallowtail: the last piece loses its middle.
-            let taper = |t: f32| 1.0 - 0.18 * t;
-            let (a0, a1) = (top + d * (w * t0) + wave(t0), top + d * (w * t1) + wave(t1));
-            let (h0, h1) = (fh * taper(t0), fh * taper(t1));
-            let nn = (a1 - a0).cross(Vec3::Z).normalize();
-            if k + 1 < n {
-                for s in [1.0f32, -1.0] {
-                    g.face(Mat::Banner, 1.0, nn * s, &[a0 + nn * 0.05 * s, a1 + nn * 0.05 * s, a1 - Vec3::Z * h1 + nn * 0.05 * s, a0 - Vec3::Z * h0 + nn * 0.05 * s], &[vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(1.0, 1.0), vec2(0.0, 1.0)]);
-                }
-            } else {
-                for s in [1.0f32, -1.0] {
-                    let o = nn * 0.05 * s;
-                    let m0 = a0 - Vec3::Z * (h0 * 0.5);
-                    let m1 = (a0 + a1) * 0.5 - Vec3::Z * (h0 * 0.5);
-                    g.face(Mat::Banner, 1.0, nn * s, &[a0 + o, a1 + o, m1 + o, m0 + o], &[vec2(0.0, 0.0); 4]);
-                    g.face(Mat::Banner, 1.0, nn * s, &[m0 + o, m1 + o, a1 - Vec3::Z * h1 + o, a0 - Vec3::Z * h0 + o], &[vec2(0.0, 0.0); 4]);
+    banner_mat(g, Mat::Banner, at, h, dir, w, fh);
+}
+
+/// Like [`banner`], using `mat` for the flag cloth (e.g. `Mat::Red` for a crimson pennant).
+pub fn banner_mat(g: &mut Geo, mat: Mat, at: Vec3, h: f32, dir: Vec3, w: f32, fh: f32) {
+    g.roof_top(|g| {
+        rod(g, Mat::Oak, Mat::Oak, 1.0, at, at + Vec3::Z * h, 0.16, 6);
+        lathe(g, Mat::Gold, 1.0, at + Vec3::Z * h, Vec3::Z, &[(0.0, 0.0), (0.24, 0.05), (0.28, 0.2), (0.2, 0.36), (0.0, 0.42)], 8);
+        let d = vec3(dir.x, dir.y, 0.0).normalize();
+        let side = Vec3::Z.cross(d);
+        let top = at + Vec3::Z * (h - 0.15);
+        let n = 6;
+        g.one_part(|g| {
+            for k in 0..n {
+                let (t0, t1) = (k as f32 / n as f32, (k + 1) as f32 / n as f32);
+                let wave = |t: f32| side * ((t * 5.0).sin() * 0.28 * t) - Vec3::Z * (t * t * 0.35);
+                // The fly end is cut in a swallowtail: the last piece loses its middle.
+                let taper = |t: f32| 1.0 - 0.18 * t;
+                let (a0, a1) = (top + d * (w * t0) + wave(t0), top + d * (w * t1) + wave(t1));
+                let (h0, h1) = (fh * taper(t0), fh * taper(t1));
+                let nn = (a1 - a0).cross(Vec3::Z).normalize();
+                if k + 1 < n {
+                    for s in [1.0f32, -1.0] {
+                        g.face(mat, 1.0, nn * s, &[a0 + nn * 0.05 * s, a1 + nn * 0.05 * s, a1 - Vec3::Z * h1 + nn * 0.05 * s, a0 - Vec3::Z * h0 + nn * 0.05 * s], &[vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(1.0, 1.0), vec2(0.0, 1.0)]);
+                    }
+                } else {
+                    for s in [1.0f32, -1.0] {
+                        let o = nn * 0.05 * s;
+                        let m0 = a0 - Vec3::Z * (h0 * 0.5);
+                        let m1 = (a0 + a1) * 0.5 - Vec3::Z * (h0 * 0.5);
+                        g.face(mat, 1.0, nn * s, &[a0 + o, a1 + o, m1 + o, m0 + o], &[vec2(0.0, 0.0); 4]);
+                        g.face(mat, 1.0, nn * s, &[m0 + o, m1 + o, a1 - Vec3::Z * h1 + o, a0 - Vec3::Z * h0 + o], &[vec2(0.0, 0.0); 4]);
+                    }
                 }
             }
-        }
+        });
     });
 }

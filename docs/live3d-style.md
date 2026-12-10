@@ -116,9 +116,13 @@ into the building.
 - Nothing below door height leaves the footprint diamond (`footprint_half`, ±0.3).
   Eaves may overhang by 0.9.
 - The building fills its footprint (it reaches at least half way to each front edge).
-- The height stays under 2.1 × the half footprint; the headquarters may reach 3.2 ×, so it
-  towers over the settlement as the castles of the early settlement games do, and the mill
-  3.7 × (it is a tower with sails).
+- The **roof height** (walls and main roof mass, outside `Geo::roof_top`) stays under 2.1 × the
+  half footprint; the headquarters may reach 3.2 ×, so it towers over the settlement as the
+  castles of the early settlement games do, and the mill 3.7 × (it is a tower with sails).
+- **Roof-top features** wrapped in `Geo::roof_top` (cupolas, banner poles, chimneys, finials;
+  `kit::banner` and `kit::chimney` wrap themselves automatically) are exempt from the roof limit
+  and checked only against a looser total-height ceiling (3.2 × the half footprint; 3.7 × for the
+  mill) so they stay inside the baked sprite frame without squashing eaves.
 
 `emitters_sit_on_the_model` checks that smoke and glow points are on the mesh. Some models add
 their own checks, such as the bakery's `smoke_comes_from_the_chimney_top`.

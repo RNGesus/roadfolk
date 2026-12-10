@@ -2,17 +2,18 @@
 
 use std::{iter::Peekable, num::NonZeroU32};
 
-use sim::{BuildingKind, World};
+use sim::{scenario::Scenario, BuildingKind, World};
 
 pub const HELP: &str = "Roadfolk — road-economy POC
 Usage: roadfolk [OPTIONS]
 
 Game:
   -h, --help             Show this help
-  --demo                 Start with a built economy
+  --demo [NAME]          Start with a built demo (economy, disconnected, long-road,
+                         bottleneck, shortage; default: economy)
   --seed TEXT            Start on a map seeded by a number or word
   --continue             Load the most recent save
-  --menu PAGE            Open main, new, load, save (in a game), or options
+  --menu PAGE            Open main, demos, new, load, save (in a game), or options
   --walk                 Start in first person
   --look-at forest|X,Y   Aim at the woods or a map node before entering the walk
   --look-up DEGREES      Tilt the walk's first view up (negative: down)
@@ -54,7 +55,7 @@ pub enum LookAt {
 pub struct Args {
     pub help: bool,
     pub seed: Option<String>,
-    pub demo: bool,
+    pub demo: Option<Scenario>,
     pub resume: bool,
     pub menu: Option<String>,
     pub walk: bool,
@@ -92,7 +93,7 @@ impl Args {
         let mut args = Self {
             help: false,
             seed: None,
-            demo: false,
+            demo: None,
             resume: false,
             menu: None,
             walk: false,
@@ -138,7 +139,7 @@ impl Args {
             args.seed.get_or_insert_with(|| "7".into());
         }
         if args.menu.as_deref() == Some("save")
-            && !(args.resume || args.walk || args.demo || args.seed.is_some() || args.warmup > 0)
+            && !(args.resume || args.walk || args.demo.is_some() || args.seed.is_some() || args.warmup > 0)
         {
             errors.push("--menu save requires a game (e.g. --demo, --seed or --continue)".into());
             args.menu = None;
@@ -189,12 +190,19 @@ impl Args {
                     }
                 });
             }
-            "--demo" => self.demo = true,
+            "--demo" => {
+                self.demo = Some(match it.next_if(|v| !v.starts_with("--") && v != "-h") {
+                    Some(name) => Scenario::parse(&name).ok_or_else(|| {
+                        bad("one of: economy, disconnected, long-road, bottleneck, shortage")
+                    })?,
+                    None => Scenario::Economy,
+                });
+            }
             "--continue" => self.resume = true,
             "--menu" => {
                 let page = value()?;
-                if !matches!(page.as_str(), "main" | "new" | "load" | "save" | "options") {
-                    return Err(bad("one of: main, new, load, save, options"));
+                if !matches!(page.as_str(), "main" | "demos" | "new" | "load" | "save" | "options") {
+                    return Err(bad("one of: main, demos, new, load, save, options"));
                 }
                 self.menu = Some(page);
             }
@@ -331,7 +339,7 @@ mod tests {
     fn accepts_help_and_valid_options() {
         let (args, errors) = parse("--help --seed meadow --demo --menu save --look-at 63,0 --size 1600x1000 --hq tower --kinds mill,Well --zoom 6 --ruins Watchtower,ring --lineup --circle 180,8");
         assert!(errors.is_empty(), "{errors:?}");
-        assert!(args.help && args.demo && !args.hq_castle);
+        assert!(args.help && args.demo == Some(Scenario::Economy) && !args.hq_castle);
         assert_eq!(args.look_at, Some(LookAt::Node(63, 0)));
         assert_eq!(args.size, (1600, 1000));
         assert_eq!(args.kinds, [BuildingKind::Mill, BuildingKind::Well]);
@@ -339,6 +347,12 @@ mod tests {
         assert!(args.ruins && args.lineup);
         assert_eq!(args.ruin_names, ["watchtower", "ring"]);
         assert_eq!(args.circle, Some((180.0, Some(8.0))));
+
+        let (args, errors) = parse("--demo bottleneck --walk --menu demos");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(args.demo, Some(Scenario::Bottleneck));
+        assert!(args.walk);
+        assert_eq!(args.menu.as_deref(), Some("demos"));
     }
 
     #[test]
@@ -356,6 +370,7 @@ mod tests {
             ("--circle", "90,0"),
             ("--menu", "foo"),
             ("--menu", "save"),
+            ("--demo", "unknown"),
             ("--hq", "large"),
             ("--kinds", "Mill,Wrong"),
             ("--look-at", "bad"),
