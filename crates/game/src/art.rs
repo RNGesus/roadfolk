@@ -681,6 +681,15 @@ impl Art {
         self.pixel_folk.as_ref()
     }
 
+    /// A walking or standing settler of `trade` with appearance variant from `id`, falling back to
+    /// the startup carrier sprites while [`PixelFolk`] finishes baking.
+    pub fn settler(&self, trade: crate::pixfolk::Trade, id: u32, dir: Vec2, moving: bool, phase: f32, carrying: bool) -> (&Sprite, &Sprite) {
+        self.pixel_folk
+            .as_ref()
+            .and_then(|px| px.person(trade, id, dir, moving, phase, carrying))
+            .unwrap_or_else(|| self.settlers.person(id, dir, moving, phase, carrying))
+    }
+
     pub fn illustrated(&self) -> &IllustratedArt {
         &self.illustrated
     }
@@ -780,8 +789,8 @@ mod tests {
                 }
             }
         }
-        // The review's case: at zoom 2.1, 1.5 device pixels a texel round to 2 for every sprite,
+        // The review's case: at 1.5 device pixels a texel, it rounds to 2 for every sprite,
         // whatever its texture's width (the old rule worked back from the width and split them).
-        assert_eq!(pixel_texel(2.1, density, 1.0), 2.0);
+        assert_eq!(pixel_texel(1.5 * density, density, 1.0), 2.0);
     }
 }

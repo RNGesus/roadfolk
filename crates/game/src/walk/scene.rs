@@ -1046,7 +1046,7 @@ impl Scene {
                 crate::figures::walk_phase(w.path.len(), t),
             )
         };
-        let mut figure = |w: &Walker, id, shirt, load: Option<sim::Ware>, donkey| {
+        let mut figure = |w: &Walker, trade: pixfolk::Trade, id, shirt, load: Option<sim::Ware>, donkey| {
             let (p, yaw, dir, phase) = pose(w, id);
             if !visible(p) || p.truncate().distance(view.eye.truncate()) < NEAREST {
                 return;
@@ -1057,7 +1057,7 @@ impl Scene {
                 let kind = Kind::Animal(Animal::PackDonkey, frame);
                 self.gpu.draw(view, self.nature.mesh(kind), Instance::at(model_at(p, yaw, ANIMAL_SCALE)));
             } else {
-                let (body, cloth) = game.art.settlers.person(dir, w.is_moving(), phase, load.is_some());
+                let (body, cloth) = game.art.settler(trade, id, dir, w.is_moving(), phase, load.is_some());
                 body.billboard(p, right, scale, WHITE);
                 cloth.billboard(p, right, scale, crate::shirt_tint(shirt));
             }
@@ -1065,7 +1065,7 @@ impl Scene {
                 let h = if donkey {
                     vox::nature::DONKEY_LOAD_Z * ANIMAL_SCALE
                 } else {
-                    pixfolk::HEAD_TOP * scale
+                    pixfolk::head_top(trade) * scale
                 };
                 px.ware(crate::ware_index(ware)).billboard(p + Vec3::Z * h, right, scale, WHITE);
             }
@@ -1114,6 +1114,7 @@ impl Scene {
         for (i, c) in world.carriers.iter().enumerate() {
             figure(
                 &c.walker,
+                pixfolk::Trade::Carrier,
                 i as u32,
                 pixfolk::CARRIER_SHIRT,
                 c.carrying.map(|id| world.goods[&id].ware),
@@ -1130,13 +1131,13 @@ impl Scene {
             if let (Some(px), Some((pose, at, toward))) = (folk, work_spot(game, i)) {
                 if visible(at) && at.truncate().distance(view.eye.truncate()) >= NEAREST {
                     let dir = vec2(toward.dot(right.truncate()), -toward.dot(forward) * 0.6);
-                    let (body, cloth) = px.worker(pose, dir, game.work_frame(pose, i as u32, t));
+                    let (body, cloth) = px.worker(pose, i as u32, dir, game.work_frame(pose, i as u32, t));
                     body.billboard(at, right, FOLK_SCALE, WHITE);
                     cloth.billboard(at, right, FOLK_SCALE, crate::shirt_tint(worker_shirt(w.kind)));
                 }
                 continue;
             }
-            figure(&w.walker, i as u32, worker_shirt(w.kind), w.carrying, false);
+            figure(&w.walker, pixfolk::Trade::of(w.kind), i as u32, worker_shirt(w.kind), w.carrying, false);
         }
         for (&id, a) in &world.animals {
             let (p, yaw, _, phase) = pose(&a.walker, id);
