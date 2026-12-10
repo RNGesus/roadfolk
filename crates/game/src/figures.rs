@@ -45,10 +45,13 @@ pub(crate) fn parallel<T: Send>(jobs: Vec<Box<dyn FnOnce() -> T + Send + '_>>) -
     jobs.into_iter().map(|job| job()).collect()
 }
 
-/// Runs the jobs on all cores, results in order.
+/// Runs the jobs on up to `jobs.len()` cores, results in order.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn parallel<T: Send>(jobs: Vec<Box<dyn FnOnce() -> T + Send + '_>>) -> Vec<T> {
-    let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+    if jobs.is_empty() {
+        return Vec::new();
+    }
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(jobs.len());
     let queue = std::sync::Mutex::new(jobs.into_iter().enumerate().collect::<Vec<_>>());
     let done = std::sync::Mutex::new(Vec::new());
     std::thread::scope(|s| {

@@ -685,14 +685,13 @@ fn shade_grid(grid: &TexelGrid, tint: Option<Mat>, face: Option<u32>, palette: O
                             }
                         }
                     }
-                    // Subtle warm jaw/chin shade, or a trimmed jaw-and-chin beard on bearded variants.
+                    // Subtle warm jaw/chin shade, or a trimmed jaw-and-chin beard separated from the
+                    // eyes by a skin-shadow row (`eye_y + 2`, `dx = 0..=3`) so eyes never merge with the beard.
                     for dx in -1..=3 {
                         let x = fx(dx);
                         if has_beard {
-                            if is_head_skin(x, eye_y + 2) && (dx == -1 || dx == 0 || dx == 3) {
-                                put(x, eye_y + 2, hair_shade);
-                            } else if is_head_skin(x, eye_y + 2) {
-                                put(x, eye_y + 2, cheek_shade);
+                            if is_head_skin(x, eye_y + 2) {
+                                put(x, eye_y + 2, if dx == -1 { hair_shade } else { cheek_shade });
                             }
                             if is_head_skin(x, eye_y + 3) {
                                 put(x, eye_y + 3, if dx == 1 || dx == 2 { hair_mid } else { hair_shade });
@@ -894,9 +893,11 @@ fn figure(s: &mut Scene, off: f32, hands: [V3; 2], stride: f32, lifted: Option<u
             s.ellipsoid(Mat::Gold, o([2.96, 2.0, 4.82]), [0.22, 0.28, 0.22]);
         }
         Outfit::Hunter => {
-            // Back quiver with pale arrow fletchings rising clearly past the shoulder + chest strap.
-            s.rod(Mat::Bark, o([0.72, 2.58, 3.10]), o([0.55, 0.96, 6.00]), 0.44);
-            s.rod(Mat::Plaster, o([0.55, 0.96, 6.00]), o([0.32, 0.62, 7.28]), 0.34);
+            // Back quiver with pale arrow fletching angled outward behind the left shoulder
+            // (inside the 4×4 scene box) so it projects ~2 texels laterally past the hood in
+            // facing 0 while remaining visible against the background in facing 1.
+            s.rod(Mat::Bark, o([0.92, 1.35, 3.10]), o([0.58, 2.28, 5.95]), 0.42);
+            s.rod(Mat::Plaster, o([0.58, 2.28, 5.95]), o([0.31, 2.77, 7.24]), 0.30);
             s.rod(Mat::Bark, o([2.62, 1.15, 4.78]), o([2.62, 2.85, 2.65]), 0.20);
         }
         Outfit::Fisher => {
@@ -1181,8 +1182,17 @@ impl<U> BakeQueue<U> {
     /// per call), or drains everything when `budget` is `None`. Checks the deadline after every
     /// uploaded item so texture/mipmap creation never stalls a frame.
     fn advance(&mut self, budget: Option<f64>, now: impl FnMut() -> f64, upload: impl FnMut(Baked) -> U) -> Option<Vec<U>> {
-        let batch = if cfg!(target_arch = "wasm32") { 1 } else { std::thread::available_parallelism().map_or(4, |n| n.get()) };
+        let batch = Self::batch_size(budget.is_some());
         self.advance_with_batch(budget, batch, now, upload)
+    }
+
+    fn batch_size(interactive: bool) -> usize {
+        if cfg!(target_arch = "wasm32") {
+            1
+        } else {
+            let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
+            if interactive { cores.min(4) } else { cores }
+        }
     }
 
     fn advance_with_batch(
@@ -1613,6 +1623,17 @@ mod tests {
                         for dx in [1, 2, 4] {
                             assert_eq!(&px(fx(dx), eye_y)[..3], &skin_hi, "{outfit:?} missing skin at dx={dx} f={f} frame={frame}");
                         }
+                        // On bearded variants, a skin-shadow texel separates each eye from the beard below.
+                        if pal.beard {
+                            let cheek_shade = shade_with((Mat::Skin, None), 1, Some(pal));
+                            for edx in [0, 3] {
+                                assert_eq!(
+                                    &px(fx(edx), eye_y + 2)[..3],
+                                    &cheek_shade,
+                                    "{outfit:?} beard touches eye at dx={edx} f={f} frame={frame}"
+                                );
+                            }
+                        }
                     }
                 }
             }
@@ -1747,6 +1768,10 @@ mod tests {
             per_frame_uploads.iter().all(|&u| u <= 4),
             "no single frame should stall uploading a huge batch: {per_frame_uploads:?}"
         );
+        // Interactive native batch size is capped at 4 (full parallelism kept for unbudgeted finish_baking).
+        assert!(BakeQueue::<usize>::batch_size(true) <= 4);
+        assert!(BakeQueue::<usize>::batch_size(false) >= BakeQueue::<usize>::batch_size(true));
+        assert!(crate::figures::parallel::<usize>(Vec::new()).is_empty());
     }
 
     #[test]
