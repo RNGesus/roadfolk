@@ -85,5 +85,9 @@ pub fn model() -> Model {
         kit::planter(&mut g, &mut rng, vec3(x, 4.0, 0.0), 2.2, 1.5, tree);
     }
 
+    for (x, y, size) in [(-5.4, 4.25, 1.23), (-3.8, 5.65, 0.64), (2.65, 4.8, 0.95), (4.6, -4.35, 1.34), (5.5, -3.3, 0.63)] {
+        kit::verge(&mut g, &mut rng, vec2(x, y), size);
+    }
+
     Model { geo: g, emitters: vec![], spin: None, lamp: None, ..Default::default() }
 }

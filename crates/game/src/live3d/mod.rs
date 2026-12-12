@@ -15,7 +15,7 @@
 use macroquad::prelude::*;
 use macroquad::texture::RenderPass;
 
-pub(crate) use shaders::{highland_light, leaf_frame, leaf_light, ring_light};
+pub(crate) use shaders::{finish, highland_light, leaf_frame, leaf_light, ring_light};
 pub mod bakery;
 pub mod toolmaker;
 pub mod sawmill;

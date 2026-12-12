@@ -529,9 +529,18 @@ pub fn slope(g: &mut Geo, rng: &mut Rng, tile: Mat, top: Vec3, r: Vec3, len: f32
     for row in 0..rows {
         let start = (slope_len - (row as f32 + 1.0) * TILE_STEP).max(0.0);
         let l = (slope_len - row as f32 * TILE_STEP - start).min(TILE_STEP + 0.45);
+        // Let neighbouring courses slip a little. Both tiles sharing a joint
+        // use the same offset, so the narrow gap stays constant at the verges.
+        let seam = |k: usize| {
+            let offset = if k == 0 || k == count { 0. } else {
+                let t = (k as f32 * 2.73 + row as f32 * 3.81 + len).sin();
+                tw * (0.052 * t + if row.is_multiple_of(2) { -0.07 } else { 0.07 })
+            };
+            -len + k as f32 * tw + offset
+        };
         for k in 0..count {
-            let a0 = -len + k as f32 * tw;
-            let tilt = 0.3 + rng.range(-0.03, 0.03);
+            let a0 = seam(k);
+            let tilt = 0.3 + rng.range(-0.045, 0.045);
             let along = (down * tilt.cos() + up * tilt.sin()).normalize();
             let mut thick = r.cross(along).normalize();
             if thick.dot(up) < 0.0 {
@@ -540,7 +549,7 @@ pub fn slope(g: &mut Geo, rng: &mut Rng, tile: Mat, top: Vec3, r: Vec3, len: f32
             let o = top + down * start + r * (a0 + 0.04) + up * 0.02;
             let shade = jitter(rng, 0.12) * if row == rows - 1 { 0.92 } else { 1.0 };
             let first = g.vertices.len();
-            pantile(g, tile, shade, o, r, along, thick, (tw - 0.12, l), TILE_T, TILE_ARCH);
+            pantile(g, tile, shade, o, r, along, thick, (seam(k + 1) - a0 - 0.12, l), TILE_T, TILE_ARCH);
             // Darker only where the tile tucks under the course above, so every course reads and
             // the exposed top stays flat and matte, as painted.
             tuck(g, first, o, along, l);
@@ -1210,16 +1219,16 @@ pub fn leaf_in(g: &mut Geo, mat: Mat, shade: f32, base: Vec3, dir: Vec3, len: f3
 pub fn sapling(g: &mut Geo, rng: &mut Rng, at: Vec3, h: f32) {
     let top = at + vec3(rng.range(-0.08, 0.08), rng.range(-0.08, 0.08), h * 0.86);
     rod(g, Mat::Bark, Mat::Bark, 1.0, at, top, 0.13, 6);
-    let tiers = 3;
+    let tiers = 4;
     let mut a = rng.range(0.0, TAU);
     for i in 0..tiers {
         let t = i as f32 / (tiers - 1) as f32;
         let z = at + (top - at) * (0.5 + 0.42 * t);
-        let len = h * (0.36 - 0.08 * t);
+        let len = h * (0.37 - 0.09 * t);
         for side in [-1.0f32, 1.0] {
             let out = vec3(a.cos(), a.sin(), 0.0) * side;
             let shade = jitter(rng, 0.08);
-            leaf(g, shade, z, out + Vec3::Z * (0.55 + 0.25 * t), len, len * 0.72);
+            leaf(g, shade, z, out + Vec3::Z * (0.55 + 0.25 * t), len, len * 0.84);
         }
         a += PI * 0.5 + rng.range(-0.35, 0.35);
     }
@@ -2105,4 +2114,35 @@ pub fn banner_mat(g: &mut Geo, mat: Mat, at: Vec3, h: f32, dir: Vec3, w: f32, fh
             }
         });
     });
+}
+
+/// Low plants growing between a few stones. Each cluster has a darker skirt of
+/// broad leaves and a lighter upright centre. Keep doorways and work paths clear.
+pub fn verge(g: &mut Geo, rng: &mut Rng, at: Vec2, size: f32) {
+    for i in 0..3 {
+        let angle = i as f32 * 2.4 + rng.range(-0.3, 0.3);
+        let d = Vec2::from_angle(angle);
+        let r = size * rng.range(0.35, 0.7);
+        stone(g, rng, Mat::Rock, (at + d * size * 0.55).extend(0.), vec3(1., 0.72, 0.46) * r, angle);
+    }
+    for i in 0..12 {
+        let a = i as f32 * 2.4 + rng.range(-0.18, 0.18);
+        let d = Vec2::from_angle(a);
+        let t = i as f32 / 11.;
+        let dir = d.extend(0.32 + t * 1.65);
+        let len = size * rng.range(0.64, 1.04);
+        let base = (at + d * size * 0.12).extend(0.08);
+        leaf(g, 0.69 + 0.4 * t, base, dir, len, size * (0.54 - t * 0.22));
+    }
+}
+
+/// A fan of pale splinters and bark where wood is cut.
+pub fn chips(g: &mut Geo, rng: &mut Rng, at: Vec2, along: Vec2) {
+    for i in 0..10 {
+        let d = Vec2::from_angle(rng.range(0., TAU));
+        let p = at + along * rng.range(-1., 1.) + d * rng.range(0.1, 0.45);
+        let size = rng.range(0.3, 0.68);
+        let mat = if i % 3 == 0 { Mat::Bark } else { Mat::Plank };
+        stone(g, rng, mat, p.extend(0.04), vec3(size, size * 0.44, 0.16), d.y.atan2(d.x));
+    }
 }

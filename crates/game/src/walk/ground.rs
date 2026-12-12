@@ -111,6 +111,30 @@ pub(super) fn face(map: &Map, p: Vec2) -> Option<[(NodeId, f32); 3]> {
 const BED: f32 = 1.3;
 const SURFACE: f32 = 0.25;
 
+fn triangles(map: &Map, x: u32, y: u32) -> [[NodeId; 3]; 2] {
+    let [a, b, c, d] = corners(map, x, y);
+    if y.is_multiple_of(2) { [[a, b, c], [b, d, c]] } else { [[a, d, c], [a, b, d]] }
+}
+
+/// Terrain receivers for a building shadow, including triangles across a row boundary.
+pub(super) fn nearby_faces(map: &Map, node: NodeId, half: f32, mut draw: impl FnMut([Vec3; 3])) {
+    let (cx, cy) = map.xy(node);
+    let at = point(map, node).truncate();
+    let reach = half * std::f32::consts::SQRT_2;
+    let r = (reach / ROW).ceil() as u32 + 1;
+    for y in cy.saturating_sub(r)..(cy + r).min(map.h - 1) {
+        for x in cx.saturating_sub(r)..(cx + r).min(map.w - 1) {
+            for nodes in triangles(map, x, y) {
+                let tri = nodes.map(|n| ground(map, n));
+                let centre = (tri[0] + tri[1] + tri[2]).truncate() / 3.;
+                if centre.distance_squared(at) < (reach + STEP * 0.6).powi(2) {
+                    draw(tri);
+                }
+            }
+        }
+    }
+}
+
 pub(super) fn meshes(map: &Map, looks: &[Look]) -> Vec<Mesh> {
     let mut out = Vec::new();
     let mut land = Meshes::default();
@@ -118,13 +142,7 @@ pub(super) fn meshes(map: &Map, looks: &[Look]) -> Vec<Mesh> {
     let wet = |n: NodeId| wet(map, n);
     for y in 0..map.h - 1 {
         for x in 0..map.w - 1 {
-            let [a, b, c, d] = corners(map, x, y);
-            let tris = if y % 2 == 0 {
-                [[a, b, c], [b, d, c]]
-            } else {
-                [[a, d, c], [a, b, d]]
-            };
-            for t in tris {
+            for t in triangles(map, x, y) {
                 let ground = |n: NodeId| ground(map, n);
                 let [a, b, c] = t.map(ground);
                 // Rows run south, so the winding is clockwise seen from above: take the upward side.

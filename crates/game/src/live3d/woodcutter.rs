@@ -73,5 +73,11 @@ pub fn model() -> Model {
     kit::chopping_block(&mut g, &mut rng, vec3(1.6, Y1 + 1.9, 0.0), 1.3, 1.5, vec3(-1.0, 0.4, 0.0));
     kit::log(&mut g, &mut rng, vec3(3.9, Y1 + 2.5, 0.62), vec3(4.9, Y1 + 2.0, 0.62), 0.62);
 
+    kit::chips(&mut g, &mut rng, vec2(3.42, 4.65), vec2(0.18, 1.0));
+    kit::chips(&mut g, &mut rng, vec2(1.5, 6.05), vec2(1.64, 0.05));
+    for (x, y, size) in [(5.45, -4.7, 1.18), (5.15, -3.1, 0.64), (5.45, 2.9, 0.95), (-5.2, 4.0, 1.26), (-3.9, 4.15, 0.6)] {
+        kit::verge(&mut g, &mut rng, vec2(x, y), size);
+    }
+
     Model { geo: g, emitters: vec![], spin: None, lamp: None, ..Default::default() }
 }

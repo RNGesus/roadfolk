@@ -9,6 +9,7 @@ mod models;
 mod regions;
 mod ruins;
 mod scene;
+mod shade;
 mod smoke;
 use crate::Game;
 use ground::{point, surface, STEP};

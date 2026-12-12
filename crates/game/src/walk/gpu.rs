@@ -82,19 +82,28 @@ impl View {
     }
 }
 
+/// Values of the Occluded uniform. Both baked modes use the vertex sky
+/// visibility. Architecture has a separate highlight response to full sun.
+#[derive(Clone, Copy)]
+pub(super) enum Lighting {
+    Open = 0,
+    Scenery = 1,
+    Building = 2,
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Instance {
     pub model: Mat4,
     pub cut: f32,
     pub lamp: Vec4,
     pub ghost: Vec4,
-    pub occluded: bool,
+    pub lighting: Lighting,
     pub aloft: bool,
 }
 
 impl Instance {
     pub fn at(model: Mat4) -> Self {
-        Self { model, cut: OPEN_CUT, lamp: Vec4::ZERO, ghost: Vec4::ZERO, occluded: false, aloft: false }
+        Self { model, cut: OPEN_CUT, lamp: Vec4::ZERO, ghost: Vec4::ZERO, lighting: Lighting::Open, aloft: false }
     }
 }
 
@@ -195,7 +204,7 @@ impl Pass<'_> {
             eye: self.view.eye.to_array(),
             lamp: instance.lamp.to_array(),
             ghost: instance.ghost.to_array(),
-            occluded: if instance.occluded { 1. } else { 0. },
+            occluded: instance.lighting as u8 as f32,
             aloft: if instance.aloft { 1. } else { 0. },
             haze: self.view.haze,
         };

@@ -1,8 +1,8 @@
-use super::gpu::{self, Instance, MeshBuffer, Renderer, View};
+use super::gpu::{self, Instance, Lighting, MeshBuffer, Renderer, View};
 use super::ground::{footing, meshes, point, surface, STEP};
 use super::models::{Animal, Kind, Models};
 use super::regions::{self, Look};
-use super::ruins;
+use super::{occlusion, ruins, shade};
 use crate::{clock, hash01, live3d, mill3d, pixfolk, worker_shirt, Game, Tool};
 use macroquad::miniquad::CullFace;
 use macroquad::prelude::*;
@@ -37,7 +37,7 @@ attribute vec4 normal;
 uniform mat4 Projection;
 uniform mat4 Model;
 uniform vec3 Eye;
-// Above zero: the vertex alpha is how much sky the vertex sees (trees and stones, see
+// Above zero: the vertex alpha is how much sky the vertex sees (including buildings, see
 // `occlusion`); elsewhere it is the bake's part and the sky is open.
 uniform float Occluded;
 varying highp vec2 uv;
@@ -87,8 +87,8 @@ void main() {
 
 /// The light the live models are baked with (`live3d::shaders::LIT_FRAGMENT`): warm sun, a sky
 /// cooler overhead than the bounce from the ground, the building's lamp, contact darkening and
-/// the same grain per material, and for trees and stones the sky occlusion (traced per vertex,
-/// see `occlusion`). The bake's sun shadows are left out: they need depth maps per model. The
+/// the same grain per material. Buildings, ruins, trees and stones trace sky and sun visibility
+/// once at each vertex (see `occlusion`) instead of sampling depth maps every frame. The
 /// walk's leaf cubes are drawn with the rounded edges and ink of the bake's.
 const FRAGMENT: &str = concat!(
     r#"#version 100
@@ -129,6 +129,7 @@ float noise(vec3 x) {
                mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x), mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y), f.z);
 }
 "#,
+    crate::live3d::finish!(),
     crate::live3d::leaf_light!(),
     crate::live3d::highland_light!(),
     crate::live3d::ring_light!(),
@@ -172,11 +173,9 @@ void main() {
             g = 0.92 + 0.10 * noise(pos * 2.2) + 0.05 * noise(pos * 7.0);
             // The painted stones are pale: from the eye a crag shows its sides, not the tops
             // that light it up on the map.
-            if (Occluded > 0.5) g *= 1.12;
-        } else if (k == 3) {
-            g = 0.92 + 0.10 * noise(pos * 1.3) + 0.05 * noise(pos * 6.0) - 0.07 * smoothstep(0.62, 0.9, noise(pos * 16.0));
-        } else if (k == 4) {
-            g = 0.97 + 0.035 * noise(pos * 0.9) + 0.03 * noise(pos * 5.0);
+            if (Occluded > 0.5 && Occluded < 1.5) g *= 1.12;
+        } else if (k == 3 || k == 4) {
+            g = finish(k, pos);
         } else if (k == 5) {
             g = 0.94 + 0.08 * noise(pos * 1.6) + 0.04 * noise(vec3(uv * 14.0, 1.0));
         } else if (k == 7) {
@@ -261,8 +260,16 @@ void main() {
     // The map's finish (`shaders::BRIGHT_FRAGMENT` and `COMPOSITE_FRAGMENT`), per pixel: bright
     // colours bloom a little, shadows go cool and highlights warm, with a little more
     // saturation and contrast. The haze stays as the sky is drawn.
+    // Keep detail on pale masonry and roof bevels before the warm grade.
+    // Leave fire, windows and lamps free to glow above the surface highlights.
+    bool surface = Occluded > 1.5 && abs(kind - 6.0) > 0.5;
+    if (surface) {
+        vec3 high = max(c - 0.68, vec3(0.0));
+        c = min(c, vec3(0.68)) + high / (1.0 + 2.8 * high);
+        c += vec3(0.022, 0.018, 0.014) * (1.0 - smoothstep(0.0, 0.26, max(c.r, max(c.g, c.b))));
+    }
     c = clamp(c, 0.0, 1.0);
-    c += c * smoothstep(0.78, 1.0, max(c.r, max(c.g, c.b))) * 0.25;
+    c += c * smoothstep(0.78, 1.0, max(c.r, max(c.g, c.b))) * (surface ? 0.10 : 0.25);
     float lum = dot(c, vec3(0.299, 0.587, 0.114));
     c = mix(c, c * vec3(0.90, 0.97, 1.10), smoothstep(0.45, 0.0, lum) * 0.6);
     c = mix(c, c * vec3(1.05, 1.00, 0.93), smoothstep(0.55, 1.0, lum) * 0.5);
@@ -273,8 +280,9 @@ void main() {
 );
 
 struct BuildingMesh {
+    shade: shade::Shade,
     /// One mesh for a static model, or one per pose as in the bake (e.g. the sawmill's blade).
-    /// The building's angle in `Game::sails` picks the frame.
+    /// The work or inventory phase in `Game::building_phase` picks the frame.
     frames: Vec<MeshBuffer>,
     cycle: f32,
     height: f32,
@@ -288,8 +296,23 @@ impl BuildingMesh {
     fn new(kind: BuildingKind) -> Self {
         // The mill on the map is a painted tower (`mill3d`) with no back; the walk has a
         // modelled one, with `mill3d`'s sails turning on it.
-        let model = if kind == BuildingKind::Mill { live3d::mill::model() } else { live3d::model(kind).expect("live building") };
+        let mut model = if kind == BuildingKind::Mill { live3d::mill::model() } else { live3d::model(kind).expect("live building") };
         let height = model.geo.vertices.iter().map(|v| v.position.z).fold(0., f32::max);
+        let shade = shade::Shade::new(&model.geo);
+        // The large, shared corners of a wall can sample deep inside the eaves.
+        // Leave some reflected daylight for door panels, shutters and open bays.
+        let light = |geo: &mut live3d::Geo| {
+            occlusion::bake(geo, &[live3d::SUN]);
+            for v in &mut geo.vertices {
+                v.color[3] = 100 + (v.color[3] as f32 * (155. / 255.)) as u8;
+                v.normal.w += (v.normal.w.round() - v.normal.w) * 0.18;
+            }
+        };
+        if model.poses.is_empty() {
+            light(&mut model.geo);
+        } else {
+            model.poses.iter_mut().for_each(light);
+        }
         let (frames, cycle) = match &model.spin {
             Some(spin) => (
                 (0..live3d::SPIN_FRAMES)
@@ -301,6 +324,7 @@ impl BuildingMesh {
             None => (vec![MeshBuffer::from_geo(&model.geo)], 1.),
         };
         Self {
+            shade,
             frames,
             cycle,
             height,
@@ -360,6 +384,7 @@ pub struct Scene {
     gpu: Renderer,
     /// The same shader for dynamic geometry still batched through macroquad.
     material: Material,
+    shade: Material,
     nature: Models,
     /// Each kind of ruin's meshes, made the first time one is in view.
     ruins: HashMap<(RuinKind, u8), ruins::Meshes>,
@@ -381,6 +406,7 @@ impl Scene {
             mill: None,
             gpu: Renderer::new(VERTEX, FRAGMENT),
             material: walk_material(),
+            shade: shade::material(),
             nature: Models::default(),
             ruins: HashMap::new(),
             puff: puff_texture(false),
@@ -438,6 +464,9 @@ impl Scene {
             up: Vec3::Z,
             fovy,
             aspect: Some(viewport.2 as f32 / viewport.3 as f32),
+            // Keep enough depth precision for the oven lining, shutters and roof trim.
+            z_near: dist * 0.1,
+            z_far: dist * 3.,
             viewport: Some(viewport),
             ..Default::default()
         };
@@ -445,9 +474,12 @@ impl Scene {
         let r = half * 1.6;
         let lawn = Color::from_rgba(118, 148, 72, 255);
         face([vec3(-r, -r, -0.02), vec3(r, -r, -0.02), vec3(r, r, -0.02), vec3(-r, r, -0.02)], lawn);
-        let angle = 0.4;
+        let angle = live3d::lineup::display_phase(kind, 0.4);
         let model = &self.buildings[&kind];
+        model.shade.draw(&self.shade, Vec3::ZERO, 0., r, None);
+        gl_use_material(&self.material);
         let instance = Instance {
+            lighting: Lighting::Building,
             lamp: model.lamp.map_or(Vec4::ZERO, |(at, strength)| at.extend(strength)),
             aloft,
             ..Instance::at(Mat4::IDENTITY)
@@ -543,6 +575,7 @@ impl Scene {
         let turn = Mat4::from_translation(mill3d::HUB) * Mat4::from_rotation_x(angle);
         instance.model = (instance.model * shift) * turn;
         instance.aloft = true;
+        instance.lighting = Lighting::Open;
         self.gpu.draw(view, meshes.iter(), instance);
     }
 
@@ -732,7 +765,10 @@ impl Scene {
                 Color::from_rgba(179, 151, 107, 255),
             );
             let radius = live3d::footprint_half(b.kind.size());
-            patch(map, ground.truncate(), radius * 1.15, 0.055, Color::from_rgba(145, 134, 94, 255));
+            let active = b.is_active();
+            if !active {
+                patch(map, ground.truncate(), radius * 1.15, 0.055, Color::from_rgba(145, 134, 94, 255));
+            }
             // On a slope the building stands level on its highest ground, on a stone footing
             // down to the lowest, its top a yard of beaten earth.
             let p = base(map, b);
@@ -742,19 +778,24 @@ impl Scene {
                 let corners = [vec2(-1., -1.), vec2(1., -1.), vec2(1., 1.), vec2(-1., 1.)];
                 face(corners.map(|c| (ground.truncate() + turn.rotate(c * radius)).extend(p.z + 0.06)), Color::from_rgba(145, 134, 94, 255));
             }
-            let angle = game.sails.get(i).map_or(0., |s| s.0);
+            let angle = game.building_phase(i);
             let transform = Mat4::from_translation(p) * Mat4::from_rotation_z(MODEL_YAW);
             let height = self.building(b.kind).height;
             let model = &self.buildings[&b.kind];
             let mut instance = Instance::at(transform);
-            let active = b.is_active();
-            if !active {
+            instance.lighting = Lighting::Building;
+            if active {
+                model.shade.draw(&self.shade, p, MODEL_YAW, radius, Some((map, b.node)));
+                gl_use_material(&self.material);
+            } else {
                 // The same mesh rises as materials arrive: clip in model space, not on the CPU.
                 instance.cut = height * b.build_fraction();
             }
             if let Some((at, strength)) = model.lamp.filter(|_| active) {
+                // Let the oven light ease in and out with the existing ember effect.
+                let intensity = if b.kind == BuildingKind::Bakery { 0.24 + game.fx.glow(i, at.truncate()) } else { 1. };
                 let at = p + Vec2::from_angle(MODEL_YAW).rotate(at.truncate()).extend(at.z);
-                instance.lamp = at.extend(strength);
+                instance.lamp = at.extend(strength * intensity);
             }
             self.gpu.draw(view, [model.at(if active { angle } else { 0. })], instance);
             if active && b.kind == BuildingKind::Mill {
@@ -860,11 +901,11 @@ impl Scene {
             let frame = ruins::transform(base, yaw);
             unsafe { get_internal_gl() }.flush();
             self.material.set_uniform("Occluded", 1f32);
-            let instance = Instance { occluded: true, ..Instance::at(frame) };
+            let instance = Instance { lighting: Lighting::Scenery, ..Instance::at(frame) };
             self.gpu.draw(view, [&meshes.body], instance);
             inks.push(((ruin.kind, ruin.variant), None, instance));
             for (i, (mesh, _, motion)) in meshes.floating.iter().enumerate() {
-                let instance = Instance { occluded: true, aloft: true, ..Instance::at(ruins::floating(frame, motion, t)) };
+                let instance = Instance { lighting: Lighting::Scenery, aloft: true, ..Instance::at(ruins::floating(frame, motion, t)) };
                 self.gpu.draw(view, [mesh], instance);
                 inks.push(((ruin.kind, ruin.variant), Some(i), instance));
             }
@@ -937,10 +978,10 @@ impl Scene {
         unsafe { get_internal_gl() }.flush();
         self.material.set_uniform("Occluded", 1f32);
         let m = &self.ruins[&(kind, 0)];
-        let instance = Instance { occluded: true, ..Instance::at(Mat4::IDENTITY) };
+        let instance = Instance { lighting: Lighting::Scenery, ..Instance::at(Mat4::IDENTITY) };
         self.gpu.draw(view, [&m.body], instance);
         let pieces: Vec<Instance> =
-            m.floating.iter().map(|(_, _, motion)| Instance { occluded: true, aloft: true, ..Instance::at(ruins::floating(Mat4::IDENTITY, motion, t)) }).collect();
+            m.floating.iter().map(|(_, _, motion)| Instance { lighting: Lighting::Scenery, aloft: true, ..Instance::at(ruins::floating(Mat4::IDENTITY, motion, t)) }).collect();
         for ((mesh, _, _), &instance) in m.floating.iter().zip(&pieces) {
             self.gpu.draw(view, [mesh], instance);
         }
@@ -1279,7 +1320,7 @@ fn model_at(pos: Vec3, yaw: f32, scale: f32) -> Mat4 {
 }
 
 fn scenery_instance(at: Vec3, yaw: f32, scale: f32) -> Instance {
-    Instance { occluded: true, ..Instance::at(model_at(at, yaw, scale)) }
+    Instance { lighting: Lighting::Scenery, ..Instance::at(model_at(at, yaw, scale)) }
 }
 
 /// Where worker `i` stands at work in the field (`Game::work_pose` places it on the map), in

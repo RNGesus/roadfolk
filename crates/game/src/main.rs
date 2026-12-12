@@ -1482,6 +1482,17 @@ impl Game {
         }
     }
 
+    /// One visual state for both cameras. The well follows the actual batch
+    /// timer, and only delivered flour occupies a slot on the bakery rack.
+    fn building_phase(&self, index: usize) -> f32 {
+        let b = &self.world.buildings[index];
+        match b.kind {
+            BuildingKind::Well => live3d::well::phase(b.work_timer),
+            BuildingKind::Bakery => live3d::bakery::phase(b.stock[Ware::Flour]),
+            _ => self.sails.get(index).map_or(0., |s| s.0),
+        }
+    }
+
     fn live_mill(&self, b: usize) -> Option<(&mill3d::Mill, f32)> {
         let bl = &self.world.buildings[b];
         if !bl.is_active() {
@@ -1500,10 +1511,8 @@ impl Game {
         let at = sprite.place(self.sp(bl.node), z);
         match bl.state {
             BuildState::Active => {
-                // A live model with a turning part (the sawmill's blade) is drawn turned to its angle.
-                let angle = self.sails.get(b).map_or(0.0, |s| s.0);
                 match self.art.live(bl.kind) {
-                    Some(live) => live.frame(angle).draw(at, WHITE),
+                    Some(live) => live.frame(self.building_phase(b)).draw(at, WHITE),
                     None => sprite.draw(at, WHITE),
                 }
                 self.draw_herd(b, z, false);
