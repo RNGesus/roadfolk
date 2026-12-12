@@ -139,7 +139,6 @@ pub(super) fn meshes(map: &Map, looks: &[Look]) -> Vec<Mesh> {
     let mut out = Vec::new();
     let mut land = Meshes::default();
     let mut water = Meshes::default();
-    let wet = |n: NodeId| wet(map, n);
     for y in 0..map.h - 1 {
         for x in 0..map.w - 1 {
             for t in triangles(map, x, y) {
@@ -149,18 +148,7 @@ pub(super) fn meshes(map: &Map, looks: &[Look]) -> Vec<Mesh> {
                 let normal = (b - a).cross(c - a).normalize();
                 let normal = if normal.z < 0. { -normal } else { normal };
                 for n in t {
-                    let i = n as usize;
-                    let grass = looks[i].grass;
-                    let tint = grass - vec3(138., 164., 88.);
-                    let rgb = match map.terrain[i] {
-                        // Keep the wet bed, sandy bank and rock readable under the regional tint.
-                        Terrain::Water => vec3(146., 146., 104.),
-                        Terrain::Grass if map.neighbors(n).any(wet) => vec3(177., 177., 117.) + tint * 0.35,
-                        Terrain::Grass => grass,
-                        Terrain::Mountain => vec3(151., 146., 129.) + tint * 0.35,
-                    } / 255.;
-                    let col = Color::new(rgb.x, rgb.y, rgb.z, 1.);
-                    land.push(&mut out, ground(n), crate::shade(col, 0.94 + crate::hash01(n) * 0.11), normal);
+                    land.push(&mut out, ground(n), tint(map, looks, n), normal);
                 }
                 // The water over every face that touches it, level, at the surface of its
                 // lowest water node.
@@ -176,6 +164,34 @@ pub(super) fn meshes(map: &Map, looks: &[Look]) -> Vec<Mesh> {
     land.finish(&mut out);
     water.finish(&mut out);
     out
+}
+
+/// The colour the ground is drawn in at node `n`.
+fn tint(map: &Map, looks: &[Look], n: NodeId) -> Color {
+    let i = n as usize;
+    let grass = looks[i].grass;
+    let tint = grass - vec3(138., 164., 88.);
+    let rgb = match map.terrain[i] {
+        // Keep the wet bed, sandy bank and rock readable under the regional tint.
+        Terrain::Water => vec3(146., 146., 104.),
+        Terrain::Grass if map.neighbors(n).any(|m| wet(map, m)) => vec3(177., 177., 117.) + tint * 0.35,
+        Terrain::Grass => grass,
+        Terrain::Mountain => vec3(151., 146., 129.) + tint * 0.35,
+    } / 255.;
+    crate::shade(Color::new(rgb.x, rgb.y, rgb.z, 1.), 0.94 + crate::hash01(n) * 0.11)
+}
+
+/// The ground's colour at `p` as drawn (blended between its face's corners) and that face's
+/// normal, so what lies on the ground can fade into it without a seam.
+pub(super) fn color_at(map: &Map, looks: &[Look], p: Vec2) -> Option<(Vec3, Vec3)> {
+    let tri = face(map, p)?;
+    let rgb = tri.iter().fold(Vec3::ZERO, |sum, &(n, w)| {
+        let c = tint(map, looks, n);
+        sum + vec3(c.r, c.g, c.b) * w
+    });
+    let [a, b, c] = tri.map(|(n, _)| ground(map, n));
+    let normal = (b - a).cross(c - a).normalize_or_zero();
+    Some((rgb, if normal.z < 0. { -normal } else { normal }))
 }
 
 /// Ground faces, a vertex each corner (flat shaded), split into meshes small enough for the

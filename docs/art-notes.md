@@ -18,6 +18,31 @@ building themes can be found in [the project history](https://github.com/RNGesus
 - **Ground contact.** The roads are packed earth with rounded corners, ruts and a worn verge.
   Busy roads with a donkey are wider grey gravel. In the walk, sloped sites get stone footings
   down to the terrain; walls, roofs and signs need to read from every side.
+  - **Grass at every foot.** As in the paintings, each model (but the mines, on bare mountain
+    rock) gets grass tufts and the odd flower along the outside of its walls and crags, and
+    now and then by a prop (`kit::foot_greenery`, planted into every pose). Doorways, floors,
+    paths and the ground inside walls stay clear. Each blade is one flat kite: the walk traces
+    light at every corner, and leafier tufts delayed the weathering pass by seconds. Blades are
+    cut short at the footprint edge.
+  - **Worn yards and road edges in the walk.** A flat building sits on a rounded apron of worn
+    earth that frays into the grass (`apron` in `walk/scene.rs`). Roads and flag circles get a
+    ragged shoulder that blends from earth into the local grass colour (`shoulder`,
+    `ring_shoulder`). Both take their grass from `ground::color_at` and fade the sun term out
+    at their edge so they don't leave a seam.
+- **Surfaces.** Moss and ochre roof tiles are mottled per tile (dark, sunny and patchy tiles,
+  some bare), with a weaker tile-edge shine than clay. Stone and timber darken near the
+  ground (`grime` in both the map and walk shaders). Mine and quarry crags are faceted rock
+  (`kit::Boulder`: cut corners, a ragged waist, tapered and tilted tops), not rounded
+  blocks. The pig pen is plain mud with soft, ragged wallows (`kit::wallow`), not discs.
+- **Building weak spots** (blind reviews, 2026-12-12):
+  - in the walk, the castle's lower masonry shows a dark horizontal seam and diagonal hatching
+    down the front-left corner;
+  - the coal mine's pale blocks (one with three dark dots reads as a face), the coiled coal in
+    its cart, and the grid-like backs of the mines;
+  - the moss clumps on the rocks are round "broccoli balls" beside the faceted stone;
+  - an unstaffed pig pen is empty and the fisher's boat sits on a stand over dry ground, so
+    neither reads like its painting in the lineup;
+  - a dark slit down the woodcutter's front plaster, and a crate in front of the storehouse steps.
 - **Pixel settlers and animals.** `pixfolk.rs` renders small shape models into sprites designed
   for the pixel scale: big hands and boots, clear walking poses and silhouettes, and a few flat
   shades with ink. Tool hafts and fishing lines use a lower coverage threshold so they stay
@@ -49,6 +74,8 @@ building themes can be found in [the project history](https://github.com/RNGesus
     `--walk --look-at X,Y` at a ruin's node (`--look-up DEGREES` tilts the first view, `--circle DEG[,STEPS]` walks it round the ruin, 180 from behind), and `--look-at X,Y --zoom 2 --screenshot FILE` for the map sprites.
 - **Work is visible.** Mills turn, sawmill blades spin, and the smelter fire and mint press have
   animated poses. `fx.rs` adds smoke, steam, sparks and dust at the model's emitter points.
+  Chimney smoke is a continuous plume of soft vapour-brush puffs that curl and sway, not a row
+  of beads; its `smoke.*` knobs are in `assets/tune.txt` (views "Village smoke" and "Map: village smoke").
   Staffed pig farms and donkey breeders populate their pens; `herds.rs` tracks the breeding
   cycle and animals leaving for the flag.
 

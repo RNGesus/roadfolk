@@ -7,12 +7,18 @@
 //! while it works (`work_timer > 0`), so smoke thickens when work starts and the last puffs drift
 //! away after it stops. Particles live in world pixels relative to their building's node, so they
 //! follow the camera and zoom.
+//!
+//! Smoke, soot and steam use the ruins' vapour lesson (docs/ruins.md): many faint, soft-edged puffs
+//! close together along one rising curve, never a few hard dots, which read as a string of beads.
+//! Every puff of a chimney sways on the same wave running up the plume, so the column bends as one.
+//! How dense, opaque, wide and wavy it is are the `smoke.*` knobs in `assets/tune.txt`.
 
 use macroquad::prelude::*;
+use std::f32::consts::TAU;
 use crate::live3d::Emit;
 
 /// Most particles one building keeps alive.
-const MAX_PARTS: usize = 90;
+const MAX_PARTS: usize = 360;
 
 /// Light breeze every plume leans with (world px per second).
 const WIND: Vec2 = vec2(2.6, -0.4);
@@ -31,6 +37,13 @@ struct Particle {
     size: (f32, f32),
     /// 0..1, varies the shade and wobble of each particle.
     seed: f32,
+    /// How far the wave running up its plume has swung it sideways (world px).
+    curl: f32,
+}
+
+/// Smoke, soot and steam: the plumes drawn with the soft vapour brush.
+fn plume(kind: Emit) -> bool {
+    matches!(kind, Emit::Smoke | Emit::Soot | Emit::Steam)
 }
 
 /// How a particle looks at the moment, sizes in world px.
@@ -60,10 +73,12 @@ impl Particle {
                     // Wood smoke greys and lightens as it rises.
                     _ => (vec3(0.5, 0.49, 0.48).lerp(vec3(0.7, 0.69, 0.67), k), vec3(0.8, 0.79, 0.76), 0.6),
                 };
+                let alpha = if plume(self.kind) { alpha * crate::tune::get("smoke.alpha") } else { alpha };
+                let widen = if plume(self.kind) { crate::tune::get("smoke.size") } else { 1.0 };
                 let shade = 0.94 + 0.12 * self.seed;
                 let col = |v: Vec3, a: f32| Color::new(v.x * shade, v.y * shade, v.z * shade, a);
                 Some(Look::Puff {
-                    radius: self.size.0 + (self.size.1 - self.size.0) * k.sqrt(),
+                    radius: (self.size.0 + (self.size.1 - self.size.0) * k.sqrt()) * widen,
                     body: col(base, alpha * fade),
                     cap: col(light, alpha * fade * 0.7),
                 })
@@ -117,6 +132,7 @@ impl Fx {
         self.buildings.resize_with(n, BuildingFx::default);
         self.t += dt;
         let t = self.t;
+        let (sway, waves, pace) = (crate::tune::get("smoke.sway"), crate::tune::get("smoke.waves"), crate::tune::get("smoke.pace"));
         for b in 0..n {
             let src = source(b);
             let target = src.as_ref().map_or(0.0, |s| s.target);
@@ -136,10 +152,14 @@ impl Fx {
                         p.vel *= 1.0 - 2.0 * dt;
                     }
                     _ => {
-                        // Rising puffs slow down and lean with the wind, wobbling a little.
+                        // Rising puffs slow down and lean with the wind. A wave runs up the
+                        // plume: every puff of one emitter swings with it by how far it has
+                        // climbed, so the column bends as one instead of scattering.
                         let k = (p.age / p.life).min(1.0);
-                        let wobble = ((t * 1.7 + p.seed * 9.0).sin() * 0.8) * k;
-                        p.vel = p.vel.lerp(WIND + vec2(wobble, -2.2), (0.9 * dt).min(1.0));
+                        let jitter = (p.seed - 0.5) * 0.5 * k;
+                        p.vel = p.vel.lerp(WIND + vec2(jitter, -2.2), (0.9 * dt).min(1.0));
+                        let phase = b as f32 * 0.37 + p.from as f32 * 1.7;
+                        p.curl = sway * k.powf(0.8) * (TAU * waves * k - t * pace + phase).sin();
                     }
                 }
                 p.pos += p.vel * dt;
@@ -168,9 +188,9 @@ impl Fx {
     fn rate(&self, kind: Emit, b: usize, t: f32) -> f32 {
         let beat = |hz: f32, duty: f32| if (t * hz + b as f32 * 0.37).fract() < duty { 1.0 } else { 0.0 };
         match kind {
-            Emit::Smoke => 2.6,
-            Emit::Soot => 4.5,
-            Emit::Steam => 3.5,
+            Emit::Smoke => 2.6 * crate::tune::get("smoke.density"),
+            Emit::Soot => 4.5 * crate::tune::get("smoke.density"),
+            Emit::Steam => 3.5 * crate::tune::get("smoke.density"),
             Emit::Sparks => 60.0 * beat(1.4, 0.2),
             Emit::Dust => 22.0 * beat(0.6, 0.6),
             Emit::Glow => 0.0,
@@ -191,7 +211,7 @@ impl Fx {
             Emit::Dust => (at + jitter * 0.6, vec2(-6.0 - r1 * 12.0, -6.0 - r3 * 8.0), 0.7 + r2 * 0.6, (0.55, 1.2)),
             Emit::Glow => (at, Vec2::ZERO, 0.0, (0.0, 0.0)),
         };
-        Particle { kind, from, origin: at, pos, vel, age: 0.0, life, size, seed }
+        Particle { kind, from, origin: at, pos, vel, age: 0.0, life, size, seed, curl: 0.0 }
     }
 
     /// How lit building `b`'s glows are now, flickering (0 when out); `at` tells glows apart.
@@ -203,12 +223,13 @@ impl Fx {
     /// Building `b`'s particles as they look now, for drawing them in another view: where each
     /// is from its emitter (world px, y down) and the emitter's place in the list.
     pub fn particles(&self, b: usize) -> impl Iterator<Item = (usize, Vec2, Look)> + '_ {
-        self.buildings.get(b).into_iter().flat_map(|fx| fx.parts.iter()).filter_map(|p| Some((p.from, p.pos - p.origin, p.look()?)))
+        self.buildings.get(b).into_iter().flat_map(|fx| fx.parts.iter()).filter_map(|p| Some((p.from, p.pos + vec2(p.curl, 0.0) - p.origin, p.look()?)))
     }
 
-    /// Draws building `b`'s glows and particles: `node` is its node on screen, `z` world-to-screen.
+    /// Draws building `b`'s glows and particles: `node` is its node on screen, `z` world-to-screen,
+    /// `brush` the soft vapour dot the plumes are drawn with.
     /// Call right after drawing the building, so whatever stands in front covers them.
-    pub fn draw(&self, b: usize, node: Vec2, z: f32, emitters: &[(Emit, Vec2)]) {
+    pub fn draw(&self, b: usize, node: Vec2, z: f32, emitters: &[(Emit, Vec2)], brush: &Texture2D) {
         let Some(fx) = self.buildings.get(b) else { return };
         if fx.activity <= 0.01 && fx.parts.is_empty() {
             return;
@@ -222,16 +243,28 @@ impl Fx {
             draw_circle(c.x, c.y, 3.0 * z * flicker, Color::new(1.0, 0.5, 0.12, 0.25 * a));
             draw_circle(c.x, c.y, 1.5 * z * flicker, Color::new(1.0, 0.8, 0.4, 0.55 * a));
         }
+        let soft = |c: Vec2, r: f32, color: Color| {
+            let params = DrawTextureParams { dest_size: Some(Vec2::splat(2.0 * r)), ..Default::default() };
+            draw_texture_ex(brush, c.x - r, c.y - r, color, params);
+        };
         for p in &fx.parts {
-            let c = snap(p.pos);
             match p.look() {
                 Some(Look::Spark { size, color }) => {
+                    let c = snap(p.pos);
                     let s = (size * z).max(1.0);
                     draw_rectangle(c.x, c.y, s, s, color);
                 }
-                Some(Look::Puff { radius, body, cap }) => {
+                Some(Look::Puff { radius, body, cap }) if plume(p.kind) => {
+                    // Soft dots, not snapped: they overlap into one plume.
+                    let c = node + (p.pos + vec2(p.curl, 0.0)) * z;
                     let r = radius * z;
-                    // A puff lit from the upper left, like the sprites: the body, then a lighter cap.
+                    // Lit from the upper left, like the sprites: the body, then a paler cap.
+                    soft(c, r * 1.25, body);
+                    soft(c - vec2(r * 0.25, r * 0.3), r * 0.8, cap);
+                }
+                Some(Look::Puff { radius, body, cap }) => {
+                    let c = snap(p.pos);
+                    let r = radius * z;
                     draw_circle(c.x, c.y, r, body);
                     draw_circle(c.x - r * 0.25, c.y - r * 0.3, r * 0.62, cap);
                 }

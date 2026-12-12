@@ -163,7 +163,10 @@ void main() {
     float kind = nrm.w;
     if (kind < -0.5) {
         // The ground and what lies flat on it: lit in the vertex colour, mottled in the plane.
-        if (length(nrm.xyz) > 0.1) c *= 0.70 + 0.36 * max(0.0, dot(nrm.xyz, Sun));
+        // Sunlit by its normal, unlit where it has none (a road, a path): a vertex of each in
+        // one face (a road's shoulder fading into the grass) blends between the two.
+        float lit = clamp(length(nrm.xyz), 0.0, 1.0);
+        if (lit > 0.001) c *= mix(1.0, 0.70 + 0.36 * max(0.0, dot(nrm.xyz / lit, Sun)), lit);
         if (kind < -1.5) {
             // A footing's dry stone: courses with staggered joints, each stone its own shade.
             float row = floor(world.z / 0.9);
@@ -182,9 +185,9 @@ void main() {
         float g = 1.0;
         float ink = 0.0;
         if (k == 1) {
-            g = 0.90 + 0.14 * noise(vec3(uv.x * 0.7, uv.y * 9.0, 0.0)) + 0.05 * noise(vec3(uv * 3.0, 4.0));
+            g = (0.90 + 0.14 * noise(vec3(uv.x * 0.7, uv.y * 9.0, 0.0)) + 0.05 * noise(vec3(uv * 3.0, 4.0))) * grime(pos);
         } else if (k == 2) {
-            g = 0.92 + 0.10 * noise(pos * 2.2) + 0.05 * noise(pos * 7.0);
+            g = (0.92 + 0.10 * noise(pos * 2.2) + 0.05 * noise(pos * 7.0)) * grime(pos);
             // The painted stones are pale: from the eye a crag shows its sides, not the tops
             // that light it up on the map.
             if (Occluded > 0.5 && Occluded < 1.5) g *= 1.12;
@@ -779,10 +782,12 @@ impl Scene {
                 let d = p.distance(cam.position);
                 match look {
                     Look::Spark { size, color } => dots.push((d, p, size * across * 0.6, color, Brush::Puff)),
+                    // Smoke, soot and steam in the ruins' soft vapour brush, a little wider than
+                    // the hard dot it replaces, so the close-set puffs run into one plume.
                     Look::Puff { radius, body, cap } => {
-                        let r = radius * across;
-                        dots.push((d, p, r, body, Brush::Puff));
-                        dots.push((d - 0.01, p + (Vec3::Z * 0.3 - right * 0.25) * r + toward * 0.03, r * 0.62, cap, Brush::Puff));
+                        let r = radius * across * 1.25;
+                        dots.push((d, p, r, body, Brush::Vapour));
+                        dots.push((d - 0.01, p + (Vec3::Z * 0.3 - right * 0.25) * r + toward * 0.03, r * 0.65, cap, Brush::Vapour));
                     }
                 }
             }
@@ -825,6 +830,7 @@ impl Scene {
                 if !visible(point(map, ab[0])) && !visible(point(map, ab[1])) {
                     continue;
                 }
+                shoulder(map, &self.looks, ab[0], ab[1], (1.62 * scale, 2.7 * scale), edge);
                 strip(map, ab[0], ab[1], 1.65 * scale, 0.09, edge);
                 strip(map, ab[0], ab[1], 1.28 * scale, 0.12, dirt);
             }
@@ -832,6 +838,7 @@ impl Scene {
             for &n in &r.path {
                 let p = point(map, n);
                 if visible(p) {
+                    ring_shoulder(map, &self.looks, p.truncate(), (1.62 * scale, 2.7 * scale), edge);
                     patch(map, p.truncate(), 1.65 * scale, 0.09, edge);
                     patch(map, p.truncate(), 1.28 * scale, 0.12, dirt);
                 }
@@ -887,13 +894,15 @@ impl Scene {
             );
             let radius = live3d::footprint_half(b.kind.size());
             let active = b.is_active();
-            if !active {
-                patch(map, ground.truncate(), radius * 1.15, 0.055, Color::from_rgba(145, 134, 94, 255));
-            }
             // On a slope the building stands level on its highest ground, on a stone footing
             // down to the lowest, its top a yard of beaten earth.
             let p = base(map, b);
-            if p.z > ground.z + 0.05 || super::ground::rim(map, ground.truncate(), radius, MODEL_YAW).iter().any(|r| r.z < p.z - 0.05) {
+            let sloped = p.z > ground.z + 0.05 || super::ground::rim(map, ground.truncate(), radius, MODEL_YAW).iter().any(|r| r.z < p.z - 0.05);
+            if !sloped {
+                // On the level, the ground round it trodden thin, fading into the grass; a
+                // building site's bare.
+                apron(map, &self.looks, ground.truncate(), radius, if active { 0.65 } else { 0.9 }, i as u32);
+            } else {
                 skirt(map, ground, radius, p.z, Color::from_rgba(166, 150, 122, 255), true);
                 let turn = Vec2::from_angle(MODEL_YAW);
                 let corners = [vec2(-1., -1.), vec2(1., -1.), vec2(1., 1.), vec2(-1., 1.)];
@@ -1683,6 +1692,81 @@ fn worn_track(map: &Map, points: &[(Vec2, f32)]) {
             quad([prev[j], prev[j + 1], next[j + 1], next[j]]);
         }
         prev = next;
+    }
+}
+
+/// A ground vertex at `p` raised `lift`: in `color` unlit (no normal) for `fade` 0, in the
+/// ground's own colour and light for `fade` 1, so a road or yard can fade into the grass with no
+/// seam at its outer edge.
+fn ground_vertex(map: &Map, looks: &[Look], p: Vec2, lift: f32, color: Vec3, fade: f32) -> Vertex {
+    let (grass, normal) = super::ground::color_at(map, looks, p).unwrap_or((color, Vec3::ZERO));
+    let c = color.lerp(grass, fade);
+    let mut v = Vertex::new2(grounded(map, p, lift), Vec2::ZERO, Color::new(c.x, c.y, c.z, 1.));
+    v.normal = (normal * fade).extend(-1.);
+    v
+}
+
+/// A road's grassy shoulders from `a` to `b`: from its edge (`reach.0` out, in `edge`) to
+/// `reach.1` out, fading into the grass, so the road has no hard edge.
+fn shoulder(map: &Map, looks: &[Look], a: NodeId, b: NodeId, reach: (f32, f32), edge: Color) {
+    let (a, b) = (point(map, a).truncate(), point(map, b).truncate());
+    let side = (b - a).normalize_or_zero().perp();
+    let edge = vec3(edge.r, edge.g, edge.b);
+    let n = ((b - a).length() / 1.5).ceil().max(1.) as usize;
+    for i in 0..n {
+        let (x, y) = (a.lerp(b, i as f32 / n as f32), a.lerp(b, (i + 1) as f32 / n as f32));
+        for s in [-1f32, 1.] {
+            // The edge frays: wider here, narrower there.
+            let out = |p: Vec2| reach.1 + 0.45 * ((p.x * 0.43 + p.y * 0.71).sin() + 0.6 * (p.y * 1.37 - p.x * 0.29).cos());
+            let v = |p: Vec2, r: f32, fade: f32| ground_vertex(map, looks, p + side * s * r, 0.07, edge, fade);
+            quad([v(x, reach.0, 0.), v(y, reach.0, 0.), v(y, out(y), 1.), v(x, out(x), 1.)]);
+        }
+    }
+}
+
+/// [`shoulder`] round a road's node, so its bends fade as its sides do.
+fn ring_shoulder(map: &Map, looks: &[Look], p: Vec2, reach: (f32, f32), edge: Color) {
+    let edge = vec3(edge.r, edge.g, edge.b);
+    let d = |j: usize| Vec2::from_angle(j as f32 * std::f32::consts::TAU / 12.);
+    for i in 0..12 {
+        let v = |j: usize, r: f32, fade: f32| ground_vertex(map, looks, p + d(j) * r, 0.07, edge, fade);
+        quad([v(i, reach.0, 0.), v(i + 1, reach.0, 0.), v(i + 1, reach.1, 1.), v(i, reach.1, 1.)]);
+    }
+}
+
+/// The trodden ground round a building `half` out from `centre` (a square turned as the models
+/// are, its corners rounded): worn to `wear` of the way to bare earth under and close round it,
+/// thinning out over half a footprint into the grass, its edge ragged (from `seed`).
+fn apron(map: &Map, looks: &[Look], centre: Vec2, half: f32, wear: f32, seed: u32) {
+    const EARTH: Vec3 = vec3(158. / 255., 138. / 255., 96. / 255.);
+    const SEGMENTS: usize = 40;
+    let turn = Vec2::from_angle(MODEL_YAW);
+    // A rounded square: the distance to its edge along `a`.
+    let reach = |a: f32| {
+        let (c, s) = (a.cos().abs(), a.sin().abs());
+        half / (c.powi(4) + s.powi(4)).powf(0.25)
+    };
+    let rag = |a: f32| 1. + 0.09 * (a * 5. + seed as f32 * 1.7).sin() + 0.06 * (a * 11. + seed as f32 * 0.6).cos();
+    // Rings out from the middle: how far (of the edge's reach) and how worn.
+    let rings = [(0.0, 1.0), (0.85, 1.0), (1.08, 0.7), (1.28, 0.35), (1.5, 0.0)];
+    let at = |j: usize, f: f32| {
+        let a = j as f32 / SEGMENTS as f32 * std::f32::consts::TAU;
+        centre + turn.rotate(Vec2::from_angle(a) * reach(a) * f * if f > 1. { rag(a) } else { 1. })
+    };
+    let v = |j: usize, (f, w): (f32, f32)| {
+        let p = at(j, f);
+        let mut v = ground_vertex(map, looks, p, 0.05, EARTH, 1.);
+        // Worn towards bare earth, a little unevenly.
+        let k = w * wear * (0.85 + 0.3 * hash01(seed.wrapping_mul(97).wrapping_add(j as u32 * 7 + (f * 10.) as u32)));
+        let c = vec3(v.color[0] as f32, v.color[1] as f32, v.color[2] as f32) / 255.;
+        let c = c.lerp(EARTH, k.min(1.));
+        v.color = [(c.x * 255.) as u8, (c.y * 255.) as u8, (c.z * 255.) as u8, 255];
+        v
+    };
+    for r in 0..rings.len() - 1 {
+        for j in 0..SEGMENTS {
+            quad([v(j, rings[r]), v(j + 1, rings[r]), v(j + 1, rings[r + 1]), v(j, rings[r + 1])]);
+        }
     }
 }
 

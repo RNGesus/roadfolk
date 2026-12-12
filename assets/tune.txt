@@ -18,6 +18,8 @@
 @view Watchtower, looking up = demo&seed=7&walk&look-at=56,47&look-up=35
 @view Watchtower = demo&seed=7&walk&look-at=56,47&look-up=10
 @view Map: harbour light = demo&seed=7&look-at=26,11&zoom=2
+@view Village smoke = demo&seed=7&walk&circle=60,2
+@view Map: village smoke = demo&seed=7&zoom=4
 
 # Vapour (`live3d::ruins::Mist`): soft dots that gather at a ruin's accent and swirl up into the
 # sky. Lengths are walk units (a settler is 4.5 tall, a node 18 across).
@@ -104,3 +106,12 @@ shrine.vapour.shade = 0.92           # 0..1  brightness of the darker dots
 # The watchtower: the soft cyan glow its two veins spill onto the stone beside them.
 watchtower.vein.glow = 2             # 0..4  brightness of the glow
 watchtower.vein.reach = 1            # 0.3..3  how far it spreads from the vein
+
+# Chimney smoke, furnace soot and kettle steam over working buildings (`fx`), on the map and in the
+# walk. Many faint soft puffs along one plume, as the ruins' vapour, not a few hard dots.
+smoke.density = 4                    # 1..8  puffs per second, times the old rate (1 = the old dotted plume)
+smoke.alpha = 0.42                   # 0..1  opacity of one puff, times its kind's (smoke, soot, steam)
+smoke.size = 1.15                    # 0.5..2  puff radius, times its kind's
+smoke.sway = 2.2                     # 0..8  how far the wave running up a plume swings it (map px)
+smoke.waves = 0.9                    # 0..3  bends of that wave over the plume's height
+smoke.pace = 1.3                     # 0..4  how fast the wave climbs

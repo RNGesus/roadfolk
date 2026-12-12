@@ -14,6 +14,12 @@ float finish(int kind, vec3 p) {
     float stain = (1.0 - smoothstep(1.0, 3.8, p.z)) * (1.0 - wash);
     return 0.90 + 0.14 * wash + 0.069 * noise(p * 4.0) - 0.21 * stain;
 }
+// Damp and splashed earth at the foot of stone and timber, as plaster has its stain: darkest at
+// the ground, gone by a little over a course up, its top edge ragged.
+float grime(vec3 p) {
+    float rag = noise(p * vec3(0.9, 0.9, 0.35));
+    return 1.0 - 0.16 * (1.0 - smoothstep(0.15, 1.6 + 1.1 * rag, p.z)) * (0.55 + 0.45 * noise(p * 2.6));
+}
 "#
     };
 }
@@ -392,9 +398,9 @@ void main() {
     float g = 1.0;
     if (kind == 1) {
         // Wood: streaks along u, a few darker knots.
-        g = 0.90 + 0.14 * noise(vec3(uv.x * 0.7, uv.y * 9.0, 0.0)) + 0.05 * noise(vec3(uv * 3.0, 4.0));
+        g = (0.90 + 0.14 * noise(vec3(uv.x * 0.7, uv.y * 9.0, 0.0)) + 0.05 * noise(vec3(uv * 3.0, 4.0))) * grime(pos);
     } else if (kind == 2) {
-        g = 0.92 + 0.10 * noise(pos * 2.2) + 0.05 * noise(pos * 7.0);
+        g = (0.92 + 0.10 * noise(pos * 2.2) + 0.05 * noise(pos * 7.0)) * grime(pos);
     } else if (kind == 3 || kind == 4) {
         g = finish(kind, pos);
     } else if (kind == 5) {

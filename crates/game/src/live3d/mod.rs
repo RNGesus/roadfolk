@@ -522,8 +522,24 @@ pub fn models() -> Vec<(sim::BuildingKind, Model)> {
     ].into_iter().filter_map(|k| model(k).map(|m| (k, m))).collect()
 }
 
-/// The mill has its own textured mesh in `mill3d`.
+/// The mill has its own textured mesh in `mill3d`. Each but the mines comes with grass tucked
+/// round its foot ([`kit::foot_greenery`]).
 pub fn model(kind: sim::BuildingKind) -> Option<Model> {
+    let mut m = bare_model(kind)?;
+    let seed = 0x6EA5 ^ (kind as u64).wrapping_mul(0x9E37);
+    let half = footprint_half(kind.size());
+    // Mines stand on bare mountain rock: no grass there.
+    if kind.size() == sim::Size::Mine {
+        return Some(m);
+    }
+    let spots = kit::foot_greenery(&m.geo, seed, half);
+    for g in std::iter::once(&mut m.geo).chain(m.poses.iter_mut()) {
+        kit::plant_greenery(g, &spots, seed, half);
+    }
+    Some(m)
+}
+
+fn bare_model(kind: sim::BuildingKind) -> Option<Model> {
     use sim::BuildingKind::*;
     Some(match kind {
         Bakery => bakery::model(),

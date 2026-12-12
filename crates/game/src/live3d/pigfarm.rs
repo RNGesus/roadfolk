@@ -68,9 +68,24 @@ pub fn model() -> Model {
 
     // The pens: mud inside a post-and-rail fence, split by a fence across the middle, a gap in
     // the front fence for the pigs to leave by.
-    kit::block(&mut g, Mat::Mud, 1.0, vec3(PX0, -EDGE + 0.2, 0.0), vec3(EDGE - 0.2, EDGE - 0.2, 0.08), 0.0);
-    for (c, r) in [(vec2(2.2, -3.6), 1.6f32), (vec2(4.6, 4.0), 1.3), (vec2(2.9, 2.4), 1.0)] {
-        kit::disc(&mut g, Mat::Soil, 0.9, c.extend(0.1), Vec3::Z, r, 12);
+    // Laid as a grid of small faces, not one big box top: the walk traces the sun and sky at the
+    // corners, and one face's corners all sit in the fences' shade, which darkened the whole pen.
+    let (lo, hi) = (vec2(PX0, -EDGE + 0.2), vec2(EDGE - 0.2, EDGE - 0.2));
+    let (nx, ny) = (((hi.x - lo.x) / 1.2).ceil() as usize, ((hi.y - lo.y) / 1.2).ceil() as usize);
+    g.one_part(|g| {
+        for i in 0..nx {
+            for j in 0..ny {
+                let at = |a: usize, b: usize| (lo + (hi - lo) * vec2(a as f32 / nx as f32, b as f32 / ny as f32)).extend(0.08);
+                let ps = [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)];
+                g.face(Mat::Mud, 1.0, Vec3::Z, &ps, &ps.map(|p| p.truncate()));
+            }
+        }
+    });
+    // Wallows churned darker in it, ragged and fading out into the pen's mud, not stamped
+    // round puddles.
+    let mut churn = Rng::new(0x3A11);
+    for (c, r) in [(vec2(2.6, -3.4), 2.0f32), (vec2(4.4, 3.9), 1.6), (vec2(1.4, -1.2), 1.1)] {
+        kit::wallow(&mut g, &mut churn, c.extend(0.09), r);
     }
     let h = 1.7;
     // Wide enough for a grown pig (about 1.9 across) to pass between the posts.

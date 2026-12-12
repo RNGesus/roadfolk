@@ -182,6 +182,272 @@ pub fn disc(g: &mut Geo, mat: Mat, shade: f32, centre: Vec3, n: Vec3, r: f32, se
     }
 }
 
+/// A wallow of churned [`Mat::Soil`] lying flat at `centre` in a pen's [`Mat::Mud`], about `r`
+/// across: a ragged outline, wettest and darkest in the middle, its rim fading out into the mud
+/// round it (the outer ring takes the mud's own colour), so it has no hard edge. One part.
+pub fn wallow(g: &mut Geo, rng: &mut Rng, centre: Vec3, r: f32) {
+    let n = 18;
+    let turn = rng.range(0.0, TAU);
+    let stretch = rng.range(1.0, 1.35);
+    // A ragged radius, each point eased towards its neighbours so the edge wanders, not spikes.
+    let raw: Vec<f32> = (0..n).map(|_| rng.range(0.72, 1.18)).collect();
+    let edge: Vec<Vec2> = (0..n)
+        .map(|i| {
+            let k = (raw[(i + n - 1) % n] + raw[i] * 2.0 + raw[(i + 1) % n]) * 0.25;
+            let a = i as f32 / n as f32 * TAU;
+            Vec2::from_angle(turn).rotate(vec2(a.cos() * stretch, a.sin())) * r * k
+        })
+        .collect();
+    let ring = |f: f32| -> Vec<Vec3> { edge.iter().map(|&p| centre + (p * f).extend(0.0)).collect() };
+    let bands = [(ring(0.0), 0.78), (ring(0.5), 0.84), (ring(1.0), 0.95), (ring(1.45), 1.0)];
+    let mud = Mat::Mud.rgb();
+    g.one_part(|g| {
+        for w in bands.windows(2) {
+            let ((lo, a), (hi, b)) = (&w[0], &w[1]);
+            for i in 0..n {
+                let k = (i + 1) % n;
+                let first = g.vertices.len();
+                let ps = [lo[i], lo[k], hi[k], hi[i]];
+                let uv = ps.map(|p| p.truncate());
+                g.smooth(Mat::Soil, 1.0, &[Vec3::Z; 4], &ps, &uv);
+                // Each corner in its band's shade; the outermost in the mud's colour.
+                let last = std::ptr::eq(hi, &bands[3].0);
+                for (j, v) in g.vertices[first..].iter_mut().enumerate() {
+                    let shade = if j < 2 { *a } else { *b };
+                    if j >= 2 && last {
+                        v.color[..3].copy_from_slice(&mud);
+                    } else {
+                        for c in &mut v.color[..3] {
+                            *c = (*c as f32 * shade).min(255.0) as u8;
+                        }
+                    }
+                }
+            }
+        }
+    });
+}
+
+/// Grass and the odd flower where a building meets the ground, as the paintings tuck green round
+/// the foot of every wall, crate and rock: laid once a model is built, from its own geometry.
+/// Free ground beside anything standing (stone, timber, plaster or tile reaching down to the
+/// ground) gets a tuft now and then; ground already covered (floors, steps, paths, bushes), the
+/// ground in front of a doorway (see [`Geo::walls`]) and the edge of the footprint (`half`) stay
+/// clear. Returns where to plant (each spot with the way out from what it grows against), for
+/// [`plant_greenery`].
+pub fn foot_greenery(g: &Geo, seed: u64, half: f32) -> Vec<(Vec2, Vec2)> {
+    const CELL: f32 = 0.4;
+    let n = ((half + 1.0) * 2.0 / CELL).ceil() as usize;
+    let cell_of = |p: Vec2| -> Option<(usize, usize)> {
+        let q = (p + Vec2::splat(half + 1.0)) / CELL;
+        (q.x >= 0.0 && q.y >= 0.0 && (q.x as usize) < n && (q.y as usize) < n).then_some((q.x as usize, q.y as usize))
+    };
+    let centre_of = |i: usize, j: usize| vec2(i as f32 + 0.5, j as f32 + 0.5) * CELL - Vec2::splat(half + 1.0);
+    // Covered: anything low over the ground. Standing: an upright face of a hard material that
+    // comes down to the ground.
+    let mut covered = vec![false; n * n];
+    let mut blocked = vec![false; n * n];
+    let mut standing = vec![false; n * n];
+    // Standing ground cells of a wall or crag (taller than a barrel or a crate).
+    let mut tall = vec![false; n * n];
+    for t in g.indices.as_chunks::<3>().0 {
+        let v = t.map(|k| &g.vertices[k as usize]);
+        let p = v.map(|v| v.position);
+        let lo = p[0].z.min(p[1].z).min(p[2].z);
+        if lo > 1.0 {
+            continue;
+        }
+        let grain = v[0].normal.w as i32;
+        let hi = p[0].z.max(p[1].z).max(p[2].z);
+        let upright = v[0].normal.z.abs() < 0.4 && (1..=4).contains(&grain) && lo < 0.35 && hi > 0.45;
+        // Lying flat on the ground (a floor, a path, a pen's mud): grass keeps off it, but it
+        // doesn't shut the ground beyond it in.
+        let flat = p[0].z.max(p[1].z).max(p[2].z) < 0.3 && v[0].normal.z > 0.9;
+        let reach = (p[1] - p[0]).length().max((p[2] - p[0]).length()).max((p[2] - p[1]).length());
+        let steps = ((reach / (CELL * 0.5)).ceil() as usize).clamp(1, 120);
+        for a in 0..=steps {
+            for b in 0..=steps - a {
+                let (u, w) = (a as f32 / steps as f32, b as f32 / steps as f32);
+                let q = p[0] + (p[1] - p[0]) * u + (p[2] - p[0]) * w;
+                if q.z > 1.0 {
+                    continue;
+                }
+                if let Some((i, j)) = cell_of(q.truncate()) {
+                    covered[i * n + j] = true;
+                    blocked[i * n + j] |= !flat;
+                    if upright && q.z < 0.5 {
+                        standing[i * n + j] = true;
+                        tall[i * n + j] |= hi > 1.6;
+                    }
+                }
+            }
+        }
+    }
+    // The ground in front of each doorway, and a little inside it.
+    let doors: Vec<(Vec2, Vec2, Vec2)> = g.walls.iter().filter(|w| w.hole && w.zs.0 < 0.8).map(|w| {
+        let out = w.u.cross(Vec3::Z).truncate().normalize_or_zero();
+        (w.o.truncate() + w.u.truncate() * w.us.0, w.o.truncate() + w.u.truncate() * w.us.1, out)
+    }).collect();
+    let by_door = |p: Vec2| doors.iter().any(|&(a, b, out)| {
+        let along = (b - a).normalize_or_zero();
+        let t = (p - a).dot(along);
+        let d = (p - a).dot(out);
+        t > -1.0 && t < (b - a).length() + 1.0 && d > -0.8 && d < 2.6
+    });
+    // Only the ground outside: cells reached from the edge without crossing anything standing
+    // (so never the ground of a room or a yard shut in by walls).
+    let mut outside = vec![false; n * n];
+    let mut queue: Vec<(usize, usize)> = (0..n).flat_map(|k| [(k, 0), (k, n - 1), (0, k), (n - 1, k)]).collect();
+    while let Some((i, j)) = queue.pop() {
+        if outside[i * n + j] || blocked[i * n + j] {
+            continue;
+        }
+        outside[i * n + j] = true;
+        if i > 0 { queue.push((i - 1, j)); }
+        if j > 0 { queue.push((i, j - 1)); }
+        if i + 1 < n { queue.push((i + 1, j)); }
+        if j + 1 < n { queue.push((i, j + 1)); }
+    }
+    let mut rng = Rng::new(seed);
+    let mut spots: Vec<(Vec2, Vec2, bool)> = Vec::new();
+    for i in 1..n - 1 {
+        for j in 1..n - 1 {
+            if !outside[i * n + j] || covered[i * n + j] {
+                continue;
+            }
+            let c = centre_of(i, j);
+            if c.x.abs().max(c.y.abs()) > half + 0.4 || by_door(c) {
+                continue;
+            }
+            // Away from the standing neighbours.
+            let mut away = Vec2::ZERO;
+            let mut by_tall = false;
+            for (di, dj) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1)] {
+                let k = (i as i32 + di) as usize * n + (j as i32 + dj) as usize;
+                if standing[k] {
+                    away -= vec2(di as f32, dj as f32);
+                    by_tall |= tall[k];
+                }
+            }
+            if away != Vec2::ZERO {
+                spots.push((c, away.normalize(), by_tall));
+            }
+        }
+    }
+    // Sparse and uneven: a shuffled walk along the candidates, each kept clear of the last.
+    for k in (1..spots.len()).rev() {
+        spots.swap(k, (rng.f() * (k + 1) as f32) as usize % (k + 1));
+    }
+    let mut placed: Vec<(Vec2, Vec2)> = Vec::new();
+    for (c, away, by_tall) in spots {
+        // Mostly along walls and crags; a barrel or a crate only now and then, so the grass
+        // doesn't crowd the props.
+        let keep = if by_tall { 0.65 } else { 0.3 };
+        if rng.f() > keep || placed.iter().any(|(q, _)| q.distance(c) < 1.5) {
+            continue;
+        }
+        placed.push((c, away));
+    }
+    placed
+}
+
+/// Lays the grass [`foot_greenery`] picked, from its own random stream (`seed`), so every pose
+/// of a model gets the same. Nothing reaches past the footprint's low-reach limit (`half` + 0.3).
+pub fn plant_greenery(g: &mut Geo, spots: &[(Vec2, Vec2)], seed: u64, half: f32) {
+    let bound = half + 0.25;
+    let mut rng = Rng::new(seed ^ 0x7F4A);
+    for &(c, away) in spots {
+        let at = c + away * 0.05;
+        if rng.f() < 0.12 {
+            // Now and then a bigger clump, as the paintings' corners have.
+            let h = rng.range(0.9, 1.25);
+            tuft(g, &mut rng, (at + away * 0.3).extend(0.0), h, bound);
+            tuft(g, &mut rng, (at + away * 0.5 + vec2(-away.y, away.x) * 0.5).extend(0.0), h * 0.7, bound);
+            continue;
+        }
+        let h = rng.range(0.7, 1.05);
+        tuft(g, &mut rng, at.extend(0.0), h, bound);
+        if rng.f() < 0.55 {
+            let side = vec2(-away.y, away.x) * rng.range(-0.7, 0.7) + away * 0.4;
+            let h = rng.range(0.45, 0.7);
+            tuft(g, &mut rng, (at + side).extend(0.0), h, bound);
+        }
+        if rng.f() < 0.16 {
+            let at = at + away * 0.35;
+            // A flower's head spreads 0.4 round its stalk.
+            if at.x.abs().max(at.y.abs()) + 0.5 < bound {
+                flower(g, &mut rng, at.extend(0.0));
+            }
+        }
+    }
+}
+
+/// A tuft of grass blades about `h` tall, splayed out from `at`. Each blade one flat kite (four
+/// corners), not a [`leaf`]'s folded eight faces: a building's foot carries dozens of tufts, and
+/// the walk traces sky and sun at every corner. No blade reaches past `bound` (on x or y): one
+/// that would is cut shorter, as if cropped, so the model keeps to its footprint.
+pub fn tuft(g: &mut Geo, rng: &mut Rng, at: Vec3, h: f32, bound: f32) {
+    let k = rng.range(8.0, 14.0) as usize;
+    let turn = rng.range(0.0, TAU);
+    // Each tuft its own green, some fresher, some duller, and its own droop.
+    let tone = rng.range(0.84, 1.04);
+    let droop = rng.range(0.04, 0.24);
+    g.one_part(|g| {
+        for i in 0..k {
+            let a = turn + i as f32 * 2.399 + rng.range(-0.25, 0.25);
+            let d = Vec2::from_angle(a);
+            let lean = rng.range(0.6, 1.25);
+            let mut len = h * rng.range(0.7, 1.15);
+            let dir = (d * lean).extend(1.0).normalize();
+            let side = d.perp().extend(0.0) * 0.19;
+            let base = (at + (d * 0.08).extend(0.0)).clamp(Vec3::new(-bound, -bound, f32::MIN), Vec3::new(bound, bound, f32::MAX));
+            // Bowed out a little past half way, so the blade arches. Each corner is `base` plus
+            // `len` times one of these.
+            let reach = [dir * 0.45 + (d * 0.08).extend(0.0) - side, dir + (d * 0.22).extend(-droop), dir * 0.45 + (d * 0.08).extend(0.0) + side];
+            for w in reach {
+                for (b, w) in [(base.x, w.x), (base.y, w.y)] {
+                    if w.abs() > 1e-4 {
+                        len = len.min(((bound - b * w.signum()) / w.abs()).max(0.0));
+                    }
+                }
+            }
+            if len < h * 0.25 {
+                continue;
+            }
+            let ps = [base, base + reach[0] * len, base + reach[1] * len, base + reach[2] * len];
+            let mut n = (side * len).cross(ps[2] - base).normalize_or_zero();
+            if n.z < 0.0 {
+                n = -n;
+            }
+            // Lighter than a bush's leaves, so a tuft reads as the meadow's grass growing up the wall.
+            let shade = tone * jitter(rng, 0.1) * if i % 2 == 0 { 0.96 } else { 1.1 };
+            g.face(Mat::Leaf, shade, n, &ps, &ps.map(|q| vec2(q.x + q.z, q.y - q.z)));
+        }
+    });
+}
+
+/// A small meadow flower at `at`: a stalk, a flat star of five pale petals round a yellow eye.
+/// Flat pieces, a few corners each, like [`tuft`]'s blades.
+pub fn flower(g: &mut Geo, rng: &mut Rng, at: Vec3) {
+    let h = rng.range(0.6, 0.9);
+    let turn = rng.range(0.0, TAU);
+    let lean = Vec2::from_angle(turn) * 0.12;
+    let head = at + lean.extend(h);
+    g.one_part(|g| {
+        let side = Vec2::from_angle(turn).perp().extend(0.0) * 0.05;
+        let stalk = [at - side, at + side, head + side * 0.6, head - side * 0.6];
+        let n = side.cross(head - at).normalize_or_zero();
+        g.face(Mat::Leaf, 0.8, n, &stalk, &stalk.map(|q| q.truncate()));
+        let star: Vec<Vec3> = (0..10).map(|k| {
+            let a = turn + k as f32 / 10.0 * TAU;
+            head + Vec2::from_angle(a).extend(0.0) * if k % 2 == 0 { 0.36 } else { 0.14 } + Vec3::Z * 0.02
+        }).collect();
+        let fan: Vec<Vec3> = std::iter::once(head + Vec3::Z * 0.03).chain(star.iter().copied()).chain([star[0]]).collect();
+        g.face(Mat::Plaster, 1.12, Vec3::Z, &fan, &fan.iter().map(|q| q.truncate()).collect::<Vec<_>>());
+        let eye: Vec<Vec3> = (0..5).map(|k| head + Vec2::from_angle(turn + k as f32 / 5.0 * TAU).extend(0.0) * 0.11 + Vec3::Z * 0.06).collect();
+        g.face(Mat::Ochre, 1.0, Vec3::Z, &eye, &eye.iter().map(|q| q.truncate()).collect::<Vec<_>>());
+    });
+}
+
 /// A log or post: a cylinder from `a` to `b` with `side` bark and `ends` on its caps.
 #[allow(clippy::too_many_arguments)]
 pub fn rod(g: &mut Geo, side: Mat, ends: Mat, shade: f32, a: Vec3, b: Vec3, r: f32, segments: usize) {
@@ -193,6 +459,37 @@ pub fn rod(g: &mut Geo, side: Mat, ends: Mat, shade: f32, a: Vec3, b: Vec3, r: f
 
 /// Darkens the vertices from `first` on where a tile tucks under the course above (its first
 /// fifth along `along`), leaving the rest of it at full colour.
+/// Moss and ochre tiles as painted: never one flat colour over the roof. Each tile leans to a
+/// darker or a sunnier tint by a broad patch across the roof (so the tints gather in drifts, as
+/// the shrine's moss does) and a little by itself, a few moss tiles show the old brown tile
+/// through, and each is speckled across its face. Without a random draw, so the model's stream,
+/// and all laid after the roof, stay as they were.
+fn mottle(g: &mut Geo, first: usize, tile: Mat, o: Vec3) {
+    let (dark, mid, sunny, bare): ([f32; 3], [f32; 3], [f32; 3], [f32; 3]) = match tile {
+        Mat::Moss => ([78.0, 102.0, 38.0], [116.0, 136.0, 48.0], [170.0, 176.0, 70.0], [126.0, 112.0, 68.0]),
+        Mat::Ochre => ([196.0, 120.0, 46.0], [214.0, 156.0, 62.0], [234.0, 198.0, 112.0], [176.0, 128.0, 74.0]),
+        _ => return,
+    };
+    let hash = |p: Vec3, k: f32| ((p.x * 12.9898 + p.y * 78.233 + p.z * 37.719 + k).sin() * 43758.547).fract().abs();
+    let drift = 0.5 + 0.5 * ((o.x * 0.33 + o.y * 0.21 + 1.3).sin() * (o.y * 0.37 - o.x * 0.13 + o.z * 0.4).cos());
+    let t = (drift * 0.65 + hash(o, 0.0) * 0.35).clamp(0.0, 1.0);
+    let (to, k) = if hash(o, 5.0) < if tile == Mat::Moss { 0.12 } else { 0.0 } {
+        (bare, 0.55)
+    } else if t < 0.4 {
+        (dark, 0.35 + (0.4 - t) / 0.4 * 0.6)
+    } else if t > 0.68 {
+        (sunny, (t - 0.68) / 0.32 * 0.7)
+    } else {
+        (mid, 0.45)
+    };
+    for v in &mut g.vertices[first..] {
+        let speck = 0.9 + 0.16 * hash((v.position * 3.0).floor(), 2.0);
+        for (c, to) in v.color.iter_mut().zip(to).take(3) {
+            *c = ((*c as f32 + (to - *c as f32) * k) * speck).clamp(0.0, 255.0) as u8;
+        }
+    }
+}
+
 fn tuck(g: &mut Geo, first: usize, o: Vec3, along: Vec3, len: f32) {
     for v in &mut g.vertices[first..] {
         let t = ((v.position - o).dot(along) / len).clamp(0.0, 1.0);
@@ -469,7 +766,9 @@ impl Gable {
                 }
             } else {
                 let w = 0.95;
+                let first = g.vertices.len();
                 cuboid(g, self.tile, jitter(rng, 0.07) * 1.05, base - s * w - Vec3::Z * 0.55 + r * 0.04, s * w * 2.0, r * (a1 - a0 - 0.08), Vec3::Z * (TILE_T + 0.35), BEVEL);
+                mottle(g, first, self.tile, base);
             }
         }
     }
@@ -553,6 +852,7 @@ pub fn slope(g: &mut Geo, rng: &mut Rng, tile: Mat, top: Vec3, r: Vec3, len: f32
             // Darker only where the tile tucks under the course above, so every course reads and
             // the exposed top stays flat and matte, as painted.
             tuck(g, first, o, along, l);
+            mottle(g, first, tile, o);
         }
     }
     // Barge boards along both verges.
@@ -671,6 +971,7 @@ pub fn hip_roof(g: &mut Geo, rng: &mut Rng, tile: Mat, centre: Vec2, half: f32, 
                 let first = g.vertices.len();
                 pantile(g, tile, shade, o, r, along, thick, (tw - 0.12, l), TILE_T, TILE_ARCH);
                 tuck(g, first, o, along, l);
+                mottle(g, first, tile, o);
             }
         }
         // Fascia under the eave.
@@ -751,12 +1052,18 @@ pub fn pantile(g: &mut Geo, mat: Mat, shade: f32, o: Vec3, across: Vec3, along: 
         g.face(mat, shade, -along, &[at(x0, 0.0, 0.0), at(x1, 0.0, 0.0), at(x1, 0.0, h(x1, 0.0)), at(x0, 0.0, h(x0, 0.0))], &[vec2(x0, 0.0); 4]);
     }
     g.face(mat, shade, -up, &[at(0.0, 0.0, 0.0), at(0.0, l, 0.0), at(w, l, 0.0), at(w, 0.0, 0.0)], &[vec2(0.0, 0.0); 4]);
-    edge_shine(g, first, o, (across, along, up), (w, l, t), b);
+    // Moss and ochre are matte: a cream shine over them reads as glazed plastic.
+    let shine = match mat {
+        Mat::Moss => 0.18,
+        Mat::Ochre => 0.3,
+        _ => 0.45,
+    };
+    edge_shine(g, first, o, (across, along, up), (w, l, t), b, shine);
 }
 
 /// The painted tile's shine: a thin pale band along the crest of each rounded edge (the front and
 /// both sides), brightest on the edges turned to the sun, over an otherwise matte top.
-fn edge_shine(g: &mut Geo, first: usize, o: Vec3, axes: (Vec3, Vec3, Vec3), size: (f32, f32, f32), b: f32) {
+fn edge_shine(g: &mut Geo, first: usize, o: Vec3, axes: (Vec3, Vec3, Vec3), size: (f32, f32, f32), b: f32, strength: f32) {
     const SHINE: [f32; 3] = [255.0, 228.0, 184.0];
     let (across, along, up) = axes;
     let (w, l, t) = size;
@@ -770,7 +1077,7 @@ fn edge_shine(g: &mut Geo, first: usize, o: Vec3, axes: (Vec3, Vec3, Vec3), size
         let d = x.min(w - x).min(l - y);
         let band = smoothstep(0.0, 0.3 * b, d) * (1.0 - smoothstep(0.5 * b, b, d));
         let facing = 0.35 + 0.65 * v.normal.truncate().dot(sun).clamp(0.0, 1.0);
-        let k = 0.6 * band * facing;
+        let k = strength * band * facing;
         for (c, shine) in v.color.iter_mut().zip(SHINE) {
             *c = (*c as f32 + (shine - *c as f32) * k) as u8;
         }
@@ -1632,17 +1939,87 @@ impl Boulder {
         } else {
             (b * b.dot(dir).signum(), self.size.y * 0.5, a, self.size.x * 0.5)
         };
-        (self.at + n * half + across * (s * w) + up * (self.size.z * h), n)
+        // Drawn in as the sides lean, and clear of the cut-back corners.
+        let k = 1.0 - BOULDER_TAPER * h;
+        (self.at + n * (half * k) + across * (s * 0.85 * w * k) + up * (self.size.z * h), n)
     }
 
-    /// Lays it in `mat`: crisp-edged, its corners eased.
+    /// Lays it in `mat` as broken rock, not a squared block: its corners cut back unevenly, each
+    /// side broken into flat facets by a ring half way up, leaning in a little, the top tipped
+    /// and rising to a blunt point, its edge worn back in a band between the sides' tone and the
+    /// lighter top's, as the ruins' outcrops (`ruins::outcrop_rim`). One part.
     pub fn build(&self, g: &mut Geo, rng: &mut Rng, mat: Mat) {
+        // One draw from the model's stream, as the squared block took, so what a model lays
+        // after its rock (seams, moss) stays where it was.
+        let tone = jitter(rng, 0.11);
+        let mut rng = Rng::new((tone.to_bits() as u64) ^ ((self.at.x.to_bits() as u64) << 21) ^ ((self.at.y.to_bits() as u64) << 7) ^ self.at.z.to_bits() as u64);
+        let rng = &mut rng;
         let (a, b, up) = self.axes();
-        let o = self.at - a * self.size.x * 0.5 - b * self.size.y * 0.5;
-        let bevel = (self.size.min_element() * 0.16).min(0.45);
-        cuboid(g, mat, jitter(rng, 0.11), o, a * self.size.x, b * self.size.y, up * self.size.z, bevel);
+        let world = |p: Vec2, z: f32| self.at + a * p.x + b * p.y + up * z;
+        let (hx, hy, h) = (self.size.x * 0.5, self.size.y * 0.5, self.size.z);
+        let small = hx.min(hy) * 2.0;
+        let rough = small * 0.045;
+        // The foot: a rectangle, each corner cut back by its own amount (a chamfer of 8 to 20 %
+        // of the narrow side, so [`Boulder::face`]'s points stay on a side).
+        let mut cut = || small * rng.range(0.08, 0.2);
+        let (c0, c1, c2, c3) = (cut(), cut(), cut(), cut());
+        let foot = [
+            vec2(-hx + c0, -hy), vec2(hx - c1, -hy), vec2(hx, -hy + c1), vec2(hx, hy - c2),
+            vec2(hx - c2, hy), vec2(-hx + c3, hy), vec2(-hx, hy - c3), vec2(-hx, -hy + c0),
+        ];
+        let n = foot.len();
+        let slope = vec2(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0)) * (h * 0.05 / hx.max(hy));
+        let top = |p: Vec2| h * 0.97 + slope.dot(p);
+        let ring = |rng: &mut Rng, f: f32| -> Vec<Vec2> {
+            foot.iter().map(|&p| p * (1.0 - BOULDER_TAPER * f) + vec2(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0)) * rough).collect()
+        };
+        let mid_f = rng.range(0.4, 0.6);
+        let r0: Vec<Vec3> = foot.iter().map(|&p| world(p * 0.97, 0.0)).collect();
+        let r1: Vec<Vec3> = ring(rng, mid_f).into_iter().map(|p| world(p, top(p) * mid_f + rng.range(-0.5, 0.5) * rough)).collect();
+        let r2: Vec<Vec2> = ring(rng, 1.0);
+        // The worn rim, deeper at one corner.
+        let rim = small * 0.07;
+        let chip = rng.range(0.0, n as f32) as usize;
+        let depth: Vec<f32> = (0..n).map(|i| rim * if i == chip { rng.range(1.6, 2.2) } else { rng.range(0.6, 1.1) }).collect();
+        let outer: Vec<Vec3> = (0..n).map(|i| world(r2[i], top(r2[i]) - depth[i] * 0.9)).collect();
+        let inner2: Vec<Vec2> = (0..n).map(|i| r2[i] - r2[i].normalize_or_zero() * depth[i]).collect();
+        let inner: Vec<Vec3> = inner2.iter().map(|&p| world(p, top(p))).collect();
+        let peak = inner2.iter().copied().sum::<Vec2>() / n as f32 + vec2(rng.range(-0.2, 0.2) * hx, rng.range(-0.2, 0.2) * hy);
+        let apex = world(peak, top(peak) + rough * rng.range(0.4, 1.2));
+        let mid = self.at + up * (h * 0.45);
+        let mut faces: Vec<([Vec3; 3], f32)> = Vec::new();
+        for (lo, hi, shade) in [(&r0, &r1, 1.0), (&r1, &outer, 1.0), (&outer, &inner, 1.03)] {
+            for i in 0..n {
+                let k = (i + 1) % n;
+                for t in [[lo[i], lo[k], hi[k]], [lo[i], hi[k], hi[i]]] {
+                    faces.push((t, tone * shade * jitter(rng, 0.06)));
+                }
+            }
+        }
+        for i in 0..n {
+            faces.push(([inner[i], inner[(i + 1) % n], apex], tone * 1.06 * jitter(rng, 0.03)));
+        }
+        g.one_part(|g| {
+            for (t, shade) in &faces {
+                let mut nrm = (t[1] - t[0]).cross(t[2] - t[0]).normalize_or_zero();
+                let centre = (t[0] + t[1] + t[2]) / 3.0;
+                let t = if nrm.dot(centre - mid) < 0.0 {
+                    nrm = -nrm;
+                    [t[0], t[2], t[1]]
+                } else {
+                    *t
+                };
+                let u = if a.dot(nrm).abs() > 0.9 { b } else { a };
+                let v = nrm.cross(u).normalize_or_zero();
+                let uv = t.map(|p| vec2(p.dot(u), p.dot(v)));
+                g.face(mat, *shade, nrm, &t, &uv);
+            }
+        });
     }
 }
+
+/// How much a [`Boulder`]'s sides lean in, of its width, from its foot to its top.
+const BOULDER_TAPER: f32 = 0.1;
 
 /// An outcrop of big squared blocks over the ground from `lo` to `hi`, as the painted quarry and
 /// mines heap their rock: courses about `course` high of blocks about `cell` across, each course
@@ -2037,6 +2414,7 @@ pub fn cone_roof(g: &mut Geo, rng: &mut Rng, tile: Mat, c: Vec3, r: f32, h: f32,
             let first = g.vertices.len();
             pantile(g, tile, shade, o, across, along, thick, (tw - 0.1 * scale, l), TILE_T * scale, TILE_ARCH);
             tuck(g, first, o, along, l);
+            mottle(g, first, tile, o);
         }
     }
     // A cap of ridge tile over the point, and an iron finial.

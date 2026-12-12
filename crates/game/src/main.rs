@@ -1544,7 +1544,7 @@ impl Game {
                 }
                 self.draw_herd(b, z, None);
                 let emitters: Vec<_> = sprite.emitters().collect();
-                self.fx.draw(b, self.sp(bl.node), z, &emitters);
+                self.fx.draw(b, self.sp(bl.node), z, &emitters, &self.art.vapour);
             }
             BuildState::Construction { delivered, .. } => {
                 // A faint ghost of the finished building, the work done so far (the building
