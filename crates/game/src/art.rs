@@ -376,6 +376,8 @@ fn world_width(size: Size) -> f32 {
 
 pub struct IllustratedArt {
     pub mill: crate::mill3d::Mill,
+    // Preserve the model-space locations even when the map bake queue is dropped.
+    walk_emitters: Vec<(BuildingKind, Vec<(Emit, Vec3)>)>,
     /// Buildings modelled with the shared `live3d` kit, baked once; they replace the painting.
     live: Vec<(BuildingKind, crate::live3d::Baked)>,
     /// The pigs and donkeys of the live pens, as `live3d::animals::models` orders them.
@@ -523,7 +525,9 @@ impl IllustratedArt {
         let lineup = crate::live3d::NATURE_LINEUP.get().copied();
         let (buildings_baked, nature) = (lineup != Some(true), lineup != Some(false));
         let herds = buildings_baked && only.is_none_or(|o| o.iter().any(|k| matches!(k, BuildingKind::PigFarm | BuildingKind::DonkeyBreeder)));
-        let mut todo: Vec<_> = crate::live3d::models()
+        let models = crate::live3d::models();
+        let walk_emitters = models.iter().filter(|(_, m)| !m.emitters.is_empty()).map(|(k, m)| (*k, m.emitters.clone())).collect();
+        let mut todo: Vec<_> = models
             .into_iter()
             .filter(|(k, _)| buildings_baked && only.is_none_or(|o| o.contains(k)))
             .map(|(k, m)| (Group::Building(k), m))
@@ -547,6 +551,7 @@ impl IllustratedArt {
         };
         Self {
             buildings,
+            walk_emitters,
             live: Vec::new(),
             herd: Vec::new(),
             nature: Vec::new(),
@@ -691,6 +696,11 @@ impl Art {
             .or_else(|| self.pixel_bake.as_ref().map(|bake| bake.walkers()))
             .and_then(|walkers| walkers.person(trade, id, dir, moving, phase, carrying))
             .unwrap_or_else(|| self.settlers.person(id, dir, moving, phase, carrying))
+    }
+
+    /// Smoke can keep running off screen without constructing walk meshes.
+    pub fn walk_emitters(&self, kind: BuildingKind) -> &[(Emit, Vec3)] {
+        self.illustrated.walk_emitters.iter().find(|(k, _)| *k == kind).map_or(&[], |(_, e)| e)
     }
 
     pub fn illustrated(&self) -> &IllustratedArt {

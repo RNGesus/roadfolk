@@ -3,7 +3,7 @@ use super::ground::{footing, meshes, point, surface, STEP};
 use super::models::{Animal, Kind, Models};
 use super::regions::{self, Look};
 use super::{occlusion, ruins, shade};
-use crate::sunlight::{Light, Shade};
+use crate::sunlight::{Light, Shade, ShadeBake};
 use crate::{clock, hash01, live3d, mill3d, pixfolk, worker_shirt, Game, Tool};
 use macroquad::miniquad::CullFace;
 use macroquad::prelude::*;
@@ -325,7 +325,8 @@ void main() {
 );
 
 struct BuildingMesh {
-    shade: Shade,
+    pending: Option<Box<BuildingBake>>,
+    shade: Option<Shade>,
     station: Option<live3d::kit::Station>,
     /// One mesh for a static model, or one per pose as in the bake (e.g. the sawmill's blade).
     /// The work or inventory phase in `Game::building_phase` picks the frame.
@@ -334,42 +335,84 @@ struct BuildingMesh {
     height: f32,
     /// The lamp inside, in model space, and its strength.
     lamp: Option<(Vec3, f32)>,
-    /// Where smoke, sparks and glows come from, in model space.
-    emitters: Vec<(live3d::Emit, Vec3)>,
+}
+
+/// Keep the unoccluded mesh drawable while the CPU traces the poses. Swap all
+/// poses together so a working building never flashes between shading modes.
+struct BuildingBake {
+    model: live3d::Model,
+    mask: Option<ShadeBake>,
+    trace: Option<occlusion::Trace>,
+    pose: usize,
+}
+
+impl BuildingBake {
+    fn new(model: live3d::Model) -> Self {
+        Self { model, mask: None, trace: None, pose: 0 }
+    }
+
+    fn trace_step(&mut self) -> bool {
+        let geo = if self.model.poses.is_empty() { &mut self.model.geo } else { &mut self.model.poses[self.pose] };
+        let trace = self.trace.get_or_insert_with(|| occlusion::Trace::building(geo));
+        if trace.step(geo) {
+            self.trace = None;
+            self.pose += 1;
+        }
+        self.pose == self.model.poses.len().max(1)
+    }
+
+    fn upload(&self) -> Vec<MeshBuffer> {
+        let model = &self.model;
+        match &model.spin {
+            Some(spin) => (0..live3d::SPIN_FRAMES)
+                .map(|f| MeshBuffer::from_geo(&model.geo.turned(spin, spin.cycle * f as f32 / live3d::SPIN_FRAMES as f32)))
+                .collect(),
+            None if !model.poses.is_empty() => model.poses.iter().map(MeshBuffer::from_geo).collect(),
+            None => vec![MeshBuffer::from_geo(&model.geo)],
+        }
+    }
 }
 
 impl BuildingMesh {
-    fn new(kind: BuildingKind) -> Self {
-        // The mill on the map is a painted tower (`mill3d`) with no back; the walk has a
-        // modelled one, with `mill3d`'s sails turning on it.
-        let mut model = if kind == BuildingKind::Mill { live3d::mill::model() } else { live3d::model(kind).expect("live building") };
-        let height = model.geo.vertices.iter().map(|v| v.position.z).fold(0., f32::max);
-        let shade = Shade::new(&model.geo);
-        let light = occlusion::building;
-        if model.poses.is_empty() {
-            light(&mut model.geo);
-        } else {
-            model.poses.iter_mut().for_each(light);
-        }
-        let (frames, cycle) = match &model.spin {
-            Some(spin) => (
-                (0..live3d::SPIN_FRAMES)
-                    .map(|f| MeshBuffer::from_geo(&model.geo.turned(spin, spin.cycle * f as f32 / live3d::SPIN_FRAMES as f32)))
-                    .collect(),
-                spin.cycle,
-            ),
-            None if !model.poses.is_empty() => (model.poses.iter().map(MeshBuffer::from_geo).collect(), 1.),
-            None => (vec![MeshBuffer::from_geo(&model.geo)], 1.),
-        };
+    fn new(kind: BuildingKind, preview: bool) -> Self {
+        // The mill on the map is a painted tower with no back.
+        let model = if kind == BuildingKind::Mill { live3d::mill::model() } else { live3d::model(kind).expect("live building") };
+        let bake = Box::new(BuildingBake::new(model));
         Self {
-            shade,
-            station: model.geo.station,
-            frames,
-            cycle,
-            height,
-            lamp: model.lamp,
-            emitters: model.emitters,
+            shade: None,
+            station: bake.model.geo.station,
+            frames: if preview { bake.upload() } else { Vec::new() },
+            cycle: bake.model.spin.as_ref().map_or(1., |spin| spin.cycle),
+            height: bake.model.geo.vertices.iter().map(|v| v.position.z).fold(0., f32::max),
+            lamp: bake.model.lamp,
+            pending: Some(bake),
         }
+    }
+
+    fn advance(&mut self, budget: &mut Option<f64>) {
+        let Some(bake) = self.pending.as_mut() else { return };
+        if budget.is_some_and(|left| left <= 0.) { return; }
+        let start = get_time();
+        while budget.is_none_or(|left| get_time() - start < left) {
+            if self.shade.is_none() {
+                let geo = &bake.model.geo;
+                let mask = bake.mask.get_or_insert_with(|| ShadeBake::new(geo));
+                if mask.step(geo) {
+                    self.shade = Some(bake.mask.take().unwrap().upload());
+                }
+            } else if bake.trace_step() {
+                self.frames = bake.upload();
+                self.pending = None;
+                break;
+            }
+        }
+        if let Some(left) = budget {
+            *left -= get_time() - start;
+        }
+    }
+
+    fn lighting(&self) -> Lighting {
+        if self.pending.is_some() { Lighting::Open } else { Lighting::Building }
     }
 
     /// Depth testing against the actual window and furniture clips the
@@ -494,15 +537,10 @@ impl Scene {
     }
 
     /// `kind`'s meshes, made the first time they are wanted.
-    fn building(&mut self, kind: BuildingKind) -> &BuildingMesh {
-        self.buildings.entry(kind).or_insert_with(|| BuildingMesh::new(kind))
-    }
-
-    /// Where `kind`'s smoke, sparks and glows come from. The game asks for every building's
-    /// each frame (to keep its smoke going whether or not it is in view), so this also makes
-    /// the meshes of every kind standing before the first frame is drawn.
-    pub(super) fn emitters(&mut self, kind: BuildingKind) -> &[(live3d::Emit, Vec3)] {
-        &self.building(kind).emitters
+    fn building(&mut self, kind: BuildingKind, budget: &mut Option<f64>) -> &BuildingMesh {
+        let mesh = self.buildings.entry(kind).or_insert_with(|| BuildingMesh::new(kind, budget.is_some()));
+        mesh.advance(budget);
+        mesh
     }
 
     /// How tall `kind`'s model stands, once its meshes are made (a tall guess before).
@@ -516,7 +554,7 @@ impl Scene {
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn portrait(&mut self, kind: BuildingKind, azimuth: f32, viewport: (i32, i32, i32, i32), aloft: bool, game: &Game) {
         let tick = game.world.tick;
-        let height = self.building(kind).height;
+        let height = self.building(kind, &mut None).height;
         let half = live3d::footprint_half(kind.size());
         let fovy = 45f32.to_radians();
         let dist = (half * std::f32::consts::SQRT_2 * 2.4).max(height * 0.62 / (fovy * 0.5).tan());
@@ -542,7 +580,7 @@ impl Scene {
         face([vec3(-r, -r, -0.02), vec3(r, -r, -0.02), vec3(r, r, -0.02), vec3(-r, r, -0.02)], lawn);
         let angle = live3d::lineup::display_phase(kind, 0.4);
         let model = &self.buildings[&kind];
-        model.shade.draw(&self.shade, view.light, Vec3::ZERO, 0., r, None);
+        model.shade.as_ref().expect("portrait fully baked").draw(&self.shade, view.light, Vec3::ZERO, 0., r, None);
         gl_use_material(&self.material);
         let instance = Instance {
             lighting: Lighting::Building,
@@ -689,11 +727,14 @@ impl Scene {
                 && d.dot(right).abs() < (d.dot(forward).max(0.) + 22.) * half_width + 22.
         };
         self.draw_roads(game, &visible);
-        self.draw_buildings(&view, game, &visible);
+        // Charge only CPU bake work so slow draw calls cannot starve the
+        // last visible kind. Captures always finish before drawing.
+        let mut budget = clock::capture_time().is_none().then_some(0.004);
+        self.draw_buildings(&view, game, &visible, &mut budget);
         self.draw_scenery(&view, &game.world.map, &visible);
         self.draw_ruins(&view, game, &visible);
         self.draw_folk(&view, game, right.extend(0.), forward, &visible);
-        self.draw_placement(&view, game);
+        self.draw_placement(&view, game, &mut budget);
         gl_use_default_material();
         self.draw_fx(game, cam, right.extend(0.), &visible);
         set_default_camera();
@@ -714,7 +755,7 @@ impl Scene {
         // Back to front, so the translucent puffs blend over one another.
         let mut dots: Vec<ruins::Dot> = Vec::new();
         for (i, b) in game.world.buildings.iter().enumerate() {
-            let Some(emitters) = self.buildings.get(&b.kind).map(|m| &m.emitters) else { continue };
+            let emitters = game.art.walk_emitters(b.kind);
             if emitters.is_empty() || !b.is_active() || !visible(point(map, b.node)) {
                 continue;
             }
@@ -821,7 +862,7 @@ impl Scene {
         }
     }
 
-    fn draw_buildings(&mut self, view: &View, game: &Game, visible: &impl Fn(Vec3) -> bool) {
+    fn draw_buildings(&mut self, view: &View, game: &Game, visible: &impl Fn(Vec3) -> bool, budget: &mut Option<f64>) {
         let world = &game.world;
         let map = &world.map;
         for (i, b) in world.buildings.iter().enumerate() {
@@ -853,14 +894,16 @@ impl Scene {
             }
             let angle = game.building_phase(i);
             let transform = Mat4::from_translation(p) * Mat4::from_rotation_z(MODEL_YAW);
-            let height = self.building(b.kind).height;
+            let height = self.building(b.kind, budget).height;
             let model = &self.buildings[&b.kind];
             let mut instance = Instance::at(transform);
-            instance.lighting = Lighting::Building;
+            instance.lighting = model.lighting();
             instance.condition = crate::sunlight::condition(world, b);
             if active {
-                model.shade.draw(&self.shade, view.light, p, MODEL_YAW, radius, Some((map, b.node)));
-                gl_use_material(&self.material);
+                if let Some(shade) = &model.shade {
+                    shade.draw(&self.shade, view.light, p, MODEL_YAW, radius, Some((map, b.node)));
+                    gl_use_material(&self.material);
+                }
             } else {
                 // The same mesh rises as materials arrive: clip in model space, not on the CPU.
                 instance.cut = height * b.build_fraction();
@@ -1292,7 +1335,7 @@ impl Scene {
         }
     }
 
-    fn draw_placement(&mut self, view: &View, game: &Game) {
+    fn draw_placement(&mut self, view: &View, game: &Game, budget: &mut Option<f64>) {
         let world = &game.world;
         let map = &world.map;
         if matches!(game.tool, Tool::Build(_) | Tool::Flag) {
@@ -1373,11 +1416,10 @@ impl Scene {
                     // The building itself, see-through and tinted, standing where it would.
                     let p = footing(map, n, live3d::footprint_half(k.size()), MODEL_YAW);
                     let instance = Instance {
-                        lighting: Lighting::Building,
+                        lighting: self.building(k, budget).lighting(),
                         ghost: vec4(color.r, color.g, color.b, 1.),
                         ..Instance::at(Mat4::from_translation(p) * Mat4::from_rotation_z(MODEL_YAW))
                     };
-                    self.building(k);
                     self.gpu.draw(view, [self.buildings[&k].at(0.)], instance);
                 }
             }
@@ -1646,6 +1688,21 @@ fn outline(map: &Map, n: NodeId, color: Color) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn walk_lighting_yields_and_finishes_every_pose() {
+        let mut bake = BuildingBake::new(live3d::model(BuildingKind::Well).unwrap());
+        assert!(!bake.trace_step());
+        assert_eq!(bake.pose, 0);
+        let mut steps = 1;
+        while !bake.trace_step() { steps += 1; }
+        assert_eq!(bake.pose, bake.model.poses.len());
+        assert!(steps > bake.pose);
+        for pose in &bake.model.poses {
+            assert!(pose.vertices.iter().all(|v| v.color[3] >= 100));
+            assert!(pose.vertices.iter().any(|v| v.normal.w >= 32.));
+        }
+    }
 
     /// The walk's light is the bake's sun turned with the models, so a model's faces are lit
     /// in first person as on its sprite.

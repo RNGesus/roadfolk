@@ -87,39 +87,74 @@ pub fn project(p: Vec3, sun: Vec3) -> Vec2 {
     p.truncate() - sun.truncate() * (p.z / sun.z)
 }
 
-fn mask(geo: &crate::live3d::Geo) -> (f32, Vec<u8>) {
-    let suns = directions();
-    // Projection is affine in hour, so the two ends bound the whole path.
-    let half = geo
-        .vertices
-        .iter()
-        .flat_map(|v| {
-            let p = v.position;
-            [p.truncate(), project(p, suns[0]), project(p, suns[SAMPLES - 1])]
-        })
-        .map(|q| q.abs().max_element())
-        .fold(0., f32::max)
-        + 2.;
-    let scale = SIDE as f32 / (2. * half);
-    let mut pixels = vec![0; WIDTH * SIDE * 4];
-    let mut plane = vec![0.; SIDE * SIDE];
-    for (i, sun) in suns.into_iter().chain([Vec3::Z]).enumerate() {
-        plane.fill(0.);
-        let contact = i == SAMPLES;
-        for tri in geo.indices.as_chunks::<3>().0 {
-            let p = [0, 1, 2].map(|k| geo.vertices[tri[k] as usize].position);
-            if !contact || p.iter().all(|v| v.z <= 1.25) {
-                fill(&mut plane, p.map(|v| (project(v, sun) + half) * scale));
-            }
-        }
-        let softness = if contact { 0.38 } else { 0.24 + 0.30 * (1. - sun.z) };
-        blur(&mut plane, (scale * softness).round() as usize);
-        for (j, value) in plane.iter().enumerate() {
-            let index = j / SIDE * WIDTH + i / 4 * SIDE + j % SIDE;
-            pixels[4 * index + i % 4] = (value * 255.) as u8;
+/// Rasterize the projections in batches so an interactive walk can share
+/// the work across frames. The map bake uses the same steps to completion.
+pub struct ShadeBake {
+    half: f32,
+    pixels: Vec<u8>,
+    plane: Vec<f32>,
+    layer: usize,
+    triangle: usize,
+}
+
+impl ShadeBake {
+    pub fn new(geo: &crate::live3d::Geo) -> Self {
+        let suns = directions();
+        // Projection is affine in hour, so the two ends bound the whole path.
+        let half = geo
+            .vertices
+            .iter()
+            .flat_map(|v| {
+                let p = v.position;
+                [p.truncate(), project(p, suns[0]), project(p, suns[SAMPLES - 1])]
+            })
+            .map(|q| q.abs().max_element())
+            .fold(0., f32::max)
+            + 2.;
+        Self {
+            half,
+            pixels: vec![0; WIDTH * SIDE * 4],
+            plane: vec![0.; SIDE * SIDE],
+            layer: 0,
+            triangle: 0,
         }
     }
-    (half, pixels)
+
+    pub fn step(&mut self, geo: &crate::live3d::Geo) -> bool {
+        let i = self.layer;
+        let contact = i == SAMPLES;
+        let sun = if contact { Vec3::Z } else { directions()[i] };
+        let scale = SIDE as f32 / (2. * self.half);
+        let triangles = geo.indices.as_chunks::<3>().0;
+        let end = (self.triangle + 2048).min(triangles.len());
+        for tri in &triangles[self.triangle..end] {
+            let p = tri.map(|k| geo.vertices[k as usize].position);
+            if !contact || p.iter().all(|v| v.z <= 1.25) {
+                fill(&mut self.plane, p.map(|v| (project(v, sun) + self.half) * scale));
+            }
+        }
+        self.triangle = end;
+        if end < triangles.len() {
+            return false;
+        }
+        let softness = if contact { 0.38 } else { 0.24 + 0.30 * (1. - sun.z) };
+        blur(&mut self.plane, (scale * softness).round() as usize);
+        for (j, value) in self.plane.iter().enumerate() {
+            let index = j / SIDE * WIDTH + i / 4 * SIDE + j % SIDE;
+            self.pixels[4 * index + i % 4] = (value * 255.) as u8;
+        }
+        self.plane.fill(0.);
+        self.triangle = 0;
+        self.layer += 1;
+        contact
+    }
+
+    pub fn upload(self) -> Shade {
+        debug_assert_eq!(self.layer, SAMPLES + 1);
+        let texture = Texture2D::from_rgba8(WIDTH as u16, SIDE as u16, &self.pixels);
+        texture.set_filter(FilterMode::Linear);
+        Shade { texture, half: self.half }
+    }
 }
 
 // Scanline union, so overlapping roof tiles never darken the shadow twice.
@@ -164,10 +199,9 @@ fn blur(buffer: &mut [f32], radius: usize) {
 
 impl Shade {
     pub fn new(geo: &crate::live3d::Geo) -> Self {
-        let (half, pixels) = mask(geo);
-        let texture = Texture2D::from_rgba8(WIDTH as u16, SIDE as u16, &pixels);
-        texture.set_filter(FilterMode::Linear);
-        Self { texture, half }
+        let mut bake = ShadeBake::new(geo);
+        while !bake.step(geo) {}
+        bake.upload()
     }
 
     pub fn map(&self, node: Vec2, zoom: f32, material: &Material) {
@@ -255,7 +289,12 @@ mod tests {
         let mut geo = Geo::default();
         kit::block(&mut geo, Mat::Rock, 1., vec3(-1., -1., 0.), vec3(1., 1., 0.6), 0.);
         kit::block(&mut geo, Mat::Tile, 1., vec3(-1., -1., 8.), vec3(1., 1., 8.3), 0.);
-        let (half, pixels) = mask(&geo);
+        let mut bake = ShadeBake::new(&geo);
+        for _ in 0..SAMPLES {
+            assert!(!bake.step(&geo));
+        }
+        assert!(bake.step(&geo));
+        let ShadeBake { half, pixels, .. } = bake;
         let sample = |at: Vec2| {
             let p = ((at / (half * 2.) + 0.5) * SIDE as f32).as_uvec2();
             let i = (p.y as usize * WIDTH + p.x as usize) * 4;

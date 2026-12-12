@@ -738,8 +738,8 @@ impl Game {
         // Smoke, sparks and the rest follow work like the sails, in real time (x16 would turn
         // smoke into a jet), standing still while paused. First person draws the live models, so
         // their emitters (where they are is the walk's business; only the kinds and order matter).
-        let emitters: Vec<Vec<(live3d::Emit, Vec2)>> = match &mut self.walk {
-            Some(walk) => self.world.buildings.iter().map(|b| walk.emitters(b.kind).iter().map(|&(k, _)| (k, Vec2::ZERO)).collect()).collect(),
+        let emitters: Vec<Vec<(live3d::Emit, Vec2)>> = match &self.walk {
+            Some(_) => self.world.buildings.iter().map(|b| self.art.walk_emitters(b.kind).iter().map(|&(k, _)| (k, Vec2::ZERO)).collect()).collect(),
             None => self.world.buildings.iter().map(|b| self.art.get(b.kind).emitters().collect()).collect(),
         };
         let world = &self.world;

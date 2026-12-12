@@ -130,11 +130,6 @@ impl Walk {
         }
     }
 
-    /// Where `kind`'s smoke and glows come from on its live model.
-    pub fn emitters(&mut self, kind: sim::BuildingKind) -> &[(crate::live3d::Emit, Vec3)] {
-        self.scene.emitters(kind)
-    }
-
     /// Walks round the spot first faced by `angle` radians (counter-clockwise seen from above),
     /// still facing it: π looks at it from behind. `steps` nodes away from it if given, else as
     /// far as before; steps out further if that spot is taken. False, staying put, if there is
