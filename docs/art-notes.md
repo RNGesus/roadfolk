@@ -21,11 +21,12 @@ building themes can be found in [the project history](https://github.com/RNGesus
 - **Pixel settlers and animals.** `pixfolk.rs` renders small shape models into sprites designed
   for the pixel scale: big hands and boots, clear walking poses and silhouettes, and a few flat
   shades with ink. Tool hafts and fishing lines use a lower coverage threshold so they stay
-  visible. Settlers and their carried wares share a device-pixel scale; at low zoom they fall back
+  visible. Settlers and wares share a device-pixel scale. At low zoom they fall back
   to filtered sprites. The game bakes capped carriers and the people behind counters at
   startup. Both views use a stable worker ID to select the same face and outfit. As soon as
   a trade has all its walking and carrying frames, it replaces the capped carrier stand-in.
-  Work poses and carried ware sprites finish baking during play. Simple drawings stand in for deer and pack
+  Work poses and ware sprites finish baking during play. Simple drawings stand in for wares
+  on carriers, at flags and at construction sites, as well as for deer and pack
   donkeys on the map until their sprites are ready. Young fields use a drawn patch until the model
   bakes; only ripe grain has a painting.
 - **Named geography in the walk.** Regional ground colours and oak/fir proportions are blended

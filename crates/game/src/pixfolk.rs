@@ -1,29 +1,30 @@
 //! Pixel folk: the settlers and animals as small pixel sprites in the manner of early-90s
-//! isometric settlement games: chunky figures a couple of dozen pixels tall, three flat shades
-//! per colour and a dark outline, drawn with hard pixel edges at whole-pixel steps.
+//! isometric settlement games: chunky figures around 36 texels tall, four hue-shifted shades
+//! per colour, warm top-left rim highlights, and crisp pixel outlines at whole-pixel steps.
 //!
-//! They are rendered from shape models designed to read at this size: [`figure`] has a head and red
-//! cap a third of its height, a short body with a dark belt between the shirt and the breeches,
-//! thick limbs that swing clear of the body, big hands and boots, and dots for eyes; workers
-//! keep `models::worker`'s tools and grips on that body; deer ([`deer`]) get bigger heads and
-//! ears, and turn the head out to the camera's side when grazing. Then, at [`DENSITY`] texels
-//! per world pixel:
+//! They are rendered from shape models designed to read at this size: [`figure`] builds a base
+//! tunic with collar, belt, trousers, boots and cuffed or rolled sleeves, layered with per-trade
+//! headgear and over-garments ([`Outfit`]) and shaded into [`VARIANTS`] appearance palettes from
+//! one ray-march; workers keep `models::worker`'s tools and grips on their trade's body; deer
+//! ([`deer`]) get bigger heads and ears, and turn the head out to the camera's side when grazing.
+//! Then, at [`DENSITY`] texels per world pixel:
 //! - every texel takes 4 × 4 rays and is one colour, never a blend: the nearest material that
 //!   [`FRONT_RAYS`] of them hit (so a hand in front of the body keeps its texels), else the one
 //!   most rays hit, or none when less than half hit anything;
-//! - the light (face light and the model's own shadow) falls into
-//!   three [`BANDS`], each a fixed shade of the material's colour from the live models' palette
-//!   (`live3d::Mat`), so the folk sit with the buildings;
+//! - the light (face light and the model's own shadow) falls into four hue-shifted [`BANDS`]
+//!   derived from the live models' palette (`live3d::Mat`), cooler in shadow and warmer in light,
+//!   with a one-texel warm rim highlight on sun-facing top-left edges;
 //! - a texel just behind a nearer part (an arm over the body, a leg past the other, the cap
-//!   over the hair) takes a darker inner line, which draws the parts apart;
-//! - a one-texel ink outline runs round the silhouette;
+//!   over the hair) takes a dark shade of its own material, which draws the parts apart;
+//! - a one-texel outline runs round the silhouette (`INK`, softened to [`skin_ink`] where it
+//!   borders only skin), and a 2D texel-space face pass paints readable eyes, brows and beards;
 //! - the shirt comes again on its own layer in neutral greys, tinted per trade when drawn.
 //!
-//! The walking and standing settlers ([`Settlers`]) bake before the first frame; the work poses,
-//! animals and wares render a few images a frame ([`PixelBake`]). Sprites from here are
-//! [`Sprite::pixel`]s: `Sprite::place`
-//! scales them all by the same whole number of device pixels per texel ([`crate::art::pixel_texel`])
-//! and snaps them to the pixel grid.
+//! Capped carriers and counter staff ([`Settlers`]) bake before the first frame. The
+//! bare-headed carrier variant, trade walkers, work poses, animals and wares ray-march and upload
+//! incrementally within a frame budget ([`PixelBake`]). Sprites from here are [`Sprite::pixel`]s:
+//! `Sprite::place` scales them all by the same whole number of device pixels per texel
+//! ([`crate::art::pixel_texel`]) and snaps them to the pixel grid.
 
 use crate::art::Sprite;
 use crate::live3d::Mat as LMat;

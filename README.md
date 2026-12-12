@@ -234,9 +234,9 @@ The renderer only reads `World` and sends `Command`s, so the sim can be driven h
 
 ## Game views and art
 
-- **Pixel settlers** wear the same outfits in both views. The capped carrier sprites are ready
-  at startup. Bare heads and field trade outfits appear as each set of poses finishes baking.
-  Animals and work poses finish in the background.
+- **Pixel settlers** keep their faces and trade outfits in both views. Capped carriers are ready
+  before the first frame. Each trade outfit and the bare-headed carrier appear as soon as their
+  walking and carrying frames are ready. Work poses, animals and wares bake in the background.
 - **First-person walk:** explore and build in the same settlement at ground level. The walk uses
   live models, pixel sprites for people, and all-sided meshes for animals.
 - **Modelled illustrations:** buildings, trees, stone heaps and grain fields are made in
@@ -247,7 +247,9 @@ The renderer only reads `World` and sends `Command`s, so the sim can be driven h
 `--lineup` (`?lineup`) shows each building model beside its painting; `--lineup --nature` shows
 the trees, stone heaps and fields. `--walk-lineup DIR` shows the walk models from four sides.
 See [docs/art-notes.md](docs/art-notes.md),
-[docs/live3d-style.md](docs/live3d-style.md) and [docs/painting-to-model.md](docs/painting-to-model.md).
+[docs/live3d-style.md](docs/live3d-style.md),
+[docs/painting-to-model.md](docs/painting-to-model.md) and
+[docs/settler-fidelity.md](docs/settler-fidelity.md).
 
 ### Offline FLUX tools
 
