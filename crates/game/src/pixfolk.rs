@@ -20,7 +20,7 @@
 //!   borders only skin), and a 2D texel-space face pass paints readable eyes, brows and beards;
 //! - the shirt comes again on its own layer in neutral greys, tinted per trade when drawn.
 //!
-//! The walking and standing capped carriers ([`Settlers`]) bake before the first frame; the
+//! Capped carriers and counter staff ([`Settlers`]) bake before the first frame. The
 //! bare-headed carrier variant, trade walkers, work poses, animals and wares ray-march and upload
 //! incrementally within a frame budget ([`PixelBake`]). Sprites from here are [`Sprite::pixel`]s:
 //! `Sprite::place` scales them all by the same whole number of device pixels per texel
@@ -179,7 +179,8 @@ impl Trade {
             sim::BuildingKind::Forester => Trade::Forester,
             sim::BuildingKind::Hunter => Trade::Hunter,
             sim::BuildingKind::Fisher => Trade::Fisher,
-            _ => Trade::Quarry,
+            sim::BuildingKind::Quarry => Trade::Quarry,
+            _ => Trade::Carrier,
         }
     }
 
@@ -805,26 +806,44 @@ impl PersonSprite {
 
 /// Walking and standing carrier figures (capped, 3 appearance variants) and their shirt layers,
 /// by [`person_slot`].
-pub struct Settlers(Vec<PersonSprite>);
+pub struct Settlers {
+    walkers: Vec<PersonSprite>,
+    counters: Vec<PersonSprite>,
+}
 
 impl Settlers {
     pub fn bake() -> Self {
-        Self(crate::figures::parallel(person_jobs()).iter().map(PersonSprite::from_images).collect())
+        let mut jobs = person_jobs();
+        let split = jobs.len();
+        for f in 0..FACINGS as u32 {
+            for reach in [-1., 0., 1.] {
+                jobs.push(Box::new(move || {
+                    let mut scene = Scene::new(4, 4, 9);
+                    figure(&mut scene, 0., [[3.3, 1.0, 4.0 + reach], [3.1, 2.96, 3.9 - reach * 0.5]], 0., None, Outfit::CarrierBare);
+                    render_person_variants(&scene.turned(f), f, Trade::Carrier)
+                }));
+            }
+        }
+        let mut walkers: Vec<_> = crate::figures::parallel(jobs).iter().map(PersonSprite::from_images).collect();
+        let counters = walkers.split_off(split);
+        Self { walkers, counters }
+    }
+
+    /// Indoors, the hands move across a counter and the feet stay planted.
+    pub fn counter(&self, id: u32, dir: Vec2, motion: f32) -> (&Sprite, &Sprite) {
+        self.counters[3 * facing(dir) + (motion.clamp(-1., 1.).round() + 1.) as usize].get(id)
     }
 
     /// A figure heading along `dir` (screen space), walking at walk phase `phase` or standing;
     /// `carrying` holds a load on its head. `id` selects one of [`VARIANTS`] appearance variants.
     pub fn person(&self, id: u32, dir: Vec2, moving: bool, phase: f32, carrying: bool) -> (&Sprite, &Sprite) {
-        self.0[person_slot(carrying, facing(dir), person_frame(moving, phase))].get(id)
+        self.walkers[person_slot(carrying, facing(dir), person_frame(moving, phase))].get(id)
     }
 }
 
 /// The pixel sprites baked in the background after the walking and standing carriers.
 pub struct PixelFolk {
-    /// Bare-headed carrier variant (`id % VARIANTS == 1`), by [`person_slot`].
-    carrier_bare: Vec<(Sprite, Sprite)>,
-    /// `[trade_idx][person_slot]`: walking/standing figures for each non-carrier [`Trade`].
-    trade_walkers: Vec<Vec<PersonSprite>>,
+    walking: Vec<Uploaded>,
     /// `[pose][facing][frame]`: at work (wearing the pose's trade outfit), 3 variants each.
     workers: Vec<Vec<Vec<PersonSprite>>>,
     /// `[stag][facing][frame]`: hinds and stags, walking, then grazing.
@@ -1104,7 +1123,34 @@ fn person_jobs() -> Vec<PersonJob> {
     }).collect()
 }
 
-/// The remaining poses, trade outfits, animals and wares, in the order [`PixelFolk::from_baked`]
+const OUTFIT_SLOTS: usize = 2 * FACINGS * PERSON_FRAMES;
+
+/// The first block in jobs() is the bare carrier, then one per worker trade.
+/// Wait for a whole outfit so turning or picking up a load never changes clothes.
+fn outfit_range(trade: Trade, id: u32) -> Option<std::ops::Range<usize>> {
+    let block = match trade {
+        Trade::Carrier if id as usize % VARIANTS == 1 => 0,
+        Trade::Carrier => return None,
+        _ => 1 + Trade::WORKER_TRADES.iter().position(|&t| t == trade)?,
+    };
+    Some(block * OUTFIT_SLOTS..(block + 1) * OUTFIT_SLOTS)
+}
+
+pub struct Walkers<'a>(&'a [Uploaded]);
+
+impl<'a> Walkers<'a> {
+    pub fn person(self, trade: Trade, id: u32, dir: Vec2, moving: bool, phase: f32, carrying: bool) -> Option<(&'a Sprite, &'a Sprite)> {
+        let outfit = self.0.get(outfit_range(trade, id)?)?;
+        let slot = person_slot(carrying, facing(dir), person_frame(moving, phase));
+        match &outfit[slot] {
+            Uploaded::Pair((body, shirt)) => Some((body, shirt)),
+            Uploaded::Person(p) => Some(p.get(id)),
+            Uploaded::Sprite(_) => unreachable!("walker without a shirt"),
+        }
+    }
+}
+
+/// The remaining poses, trade outfits, animals and wares, in the order [`PixelFolk::from_uploaded`]
 /// takes them.
 fn jobs() -> Vec<Job> {
     let mut jobs: Vec<Job> = Vec::new();
@@ -1243,6 +1289,10 @@ impl PixelBake {
         PixelBake(BakeQueue::new(jobs()))
     }
 
+    pub fn walkers(&self) -> Walkers<'_> {
+        Walkers(&self.0.uploaded)
+    }
+
     /// Renders and uploads images for about `budget` seconds (at least one ray-march batch or
     /// upload item), or finishes all of them with `None`. Returns the folk once every image is
     /// rendered and uploaded.
@@ -1273,48 +1323,24 @@ impl PixelFolk {
                 _ => panic!("expected Sprite"),
             }).collect()
         }
-        fn take_pair(it: &mut std::vec::IntoIter<Uploaded>, n: usize) -> Vec<(Sprite, Sprite)> {
-            it.by_ref().take(n).map(|u| match u {
-                Uploaded::Pair(p) => p,
-                _ => panic!("expected (Sprite, Sprite)"),
-            }).collect()
-        }
         fn take_person(it: &mut std::vec::IntoIter<Uploaded>, n: usize) -> Vec<PersonSprite> {
             it.by_ref().take(n).map(|u| match u {
                 Uploaded::Person(p) => *p,
                 _ => panic!("expected PersonSprite"),
             }).collect()
         }
-        let slots = 2 * FACINGS * PERSON_FRAMES;
-        let carrier_bare = take_pair(&mut it, slots);
-        let trade_walkers = Trade::WORKER_TRADES.iter().map(|_| take_person(&mut it, slots)).collect();
+        let walking = it.by_ref().take(OUTFIT_SLOTS * (1 + Trade::WORKER_TRADES.len())).collect();
         let workers = Pose::ALL.iter().map(|_| (0..FACINGS).map(|_| take_person(&mut it, POSE_FRAMES)).collect()).collect();
         let deer = (0..2).map(|_| (0..FACINGS).map(|_| take_sprite(&mut it, GRAZE + 1)).collect()).collect();
         let donkey = (0..FACINGS).map(|_| take_sprite(&mut it, WALK_FRAMES)).collect();
         let herd = (0..4).map(|_| (0..FACINGS).map(|_| take_sprite(&mut it, WALK_FRAMES)).collect()).collect();
         let wares = take_sprite(&mut it, WARES.len());
         debug_assert!(it.next().is_none(), "every uploaded item was consumed");
-        PixelFolk { carrier_bare, trade_walkers, workers, deer, donkey, herd, wares }
+        PixelFolk { walking, workers, deer, donkey, herd, wares }
     }
 
-    /// Walking or standing figure for `trade` and settler `id`, or `None` when the caller should
-    /// use [`Settlers::person`] (capped carrier variants).
-    pub fn person(&self, trade: Trade, id: u32, dir: Vec2, moving: bool, phase: f32, carrying: bool) -> Option<(&Sprite, &Sprite)> {
-        let slot = person_slot(carrying, facing(dir), person_frame(moving, phase));
-        match trade {
-            Trade::Carrier => {
-                if id as usize % VARIANTS == 1 {
-                    let (b, s) = &self.carrier_bare[slot];
-                    Some((b, s))
-                } else {
-                    None
-                }
-            }
-            _ => {
-                let idx = Trade::WORKER_TRADES.iter().position(|&t| t == trade)?;
-                Some(self.trade_walkers[idx][slot].get(id))
-            }
-        }
+    pub fn walkers(&self) -> Walkers<'_> {
+        Walkers(&self.walking)
     }
 
     /// A worker at work in frame `frame` of `pose`, facing `dir`, for settler `id`.
@@ -1351,6 +1377,22 @@ mod tests {
 
     fn opaque(im: &Image, rgba: &[u8]) -> usize {
         (0..im.width * im.height).filter(|i| rgba[i * 4 + 3] > 0).count()
+    }
+
+    #[test]
+    fn outfits_unlock_in_order_before_the_rest_of_the_atlas() {
+        assert_eq!(outfit_range(Trade::Carrier, 0), None);
+        assert_eq!(outfit_range(Trade::Carrier, 1), Some(0..OUTFIT_SLOTS));
+        let mut uploaded = vec![(); OUTFIT_SLOTS];
+        for trade in Trade::WORKER_TRADES {
+            let slots = outfit_range(trade, 0).unwrap();
+            assert_eq!(slots.start, uploaded.len());
+            uploaded.extend(vec![(); OUTFIT_SLOTS - 1]);
+            assert!(uploaded.get(slots.clone()).is_none());
+            uploaded.push(());
+            assert_eq!(uploaded.get(slots).unwrap().len(), OUTFIT_SLOTS);
+        }
+        assert!(uploaded.len() < jobs().len());
     }
 
     #[test]

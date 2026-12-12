@@ -43,7 +43,14 @@ pub fn model() -> Model {
 
     kit::door(&mut g, &mut rng, &front_r, door_u, door_z, DOOR_W, DOOR_H);
     kit::steps(&mut g, &mut rng, &front_r, door_u - 0.45, door_u + DOOR_W + 0.45, 2, door_z * 0.5, 1.0);
-    kit::dress(&mut g, &mut rng, &front_l, &[win_l], true);
+    // The clerk serves the outdoor writing bench through an open window.
+    let (u, z) = (win_l.u.0, win_l.z.0);
+    let (w, h) = (win_l.u.1 - u, win_l.z.1 - z);
+    kit::frame(&mut g, &front_l, u, z, w, h, false);
+    kit::room(&mut g, &front_l, u, z, w, h);
+    kit::shutters(&mut g, &mut rng, &front_l, u, z, w, h);
+    front_l.boxed(&mut g, Mat::Plank, 1., (u - 0.3, u + w + 0.3), (z - 0.2, z), (-0.4, 0.44), kit::BEVEL);
+    g.station = Some(kit::Station { at: front_l.at(u + 1.28, 0.51, -0.3), outward: front_l.n });
     kit::dress(&mut g, &mut rng, &back_l, &back_l_holes, true);
     kit::dress(&mut g, &mut rng, &back_r, &back_r_holes, true);
 
@@ -72,7 +79,7 @@ pub fn model() -> Model {
         let cw = 1.35;
         let z_base = ridge_z - 0.90;
         let z_sill = ridge_z + 1.96;
-        let z_eave = z_sill + 2.15;
+        let z_eave = z_sill + 2.96;
 
         // Saddle pedestal straddling the slate ridge and oak sill ledge.
         kit::cuboid(
@@ -154,7 +161,7 @@ pub fn model() -> Model {
         );
 
         // Hanging gold bell + iron clapper centered inside the open turret.
-        let bell_h = 1.42;
+        let bell_h = 1.83;
         let bell_bot = yoke_z - bell_h + 0.04;
         kit::lathe(
             g,
@@ -164,12 +171,12 @@ pub fn model() -> Model {
             Vec3::Z,
             &[
                 (0.0, 0.12),
-                (0.56, 0.08),
-                (0.70, 0.0),
-                (0.60, 0.22),
-                (0.44, 0.56),
-                (0.38, 1.0),
-                (0.22, 1.28),
+                (0.83, 0.08),
+                (0.96, 0.0),
+                (0.84, 0.26),
+                (0.60, 0.62),
+                (0.5, 1.27),
+                (0.27, 1.62),
                 (0.0, bell_h),
             ],
             14,
@@ -221,5 +228,15 @@ pub fn model() -> Model {
         kit::cuboid(&mut g, Mat::Oak, 0.9, vec3(tx + 0.2, ty + dy, 0.0), Vec3::X * 1.1, Vec3::Y * 0.24, Vec3::Z * 1.8, 0.02);
     }
 
-    Model { geo: g, emitters: vec![(Emit::Glow, flame)], spin: None, lamp: None, ..Default::default() }
+    // A ledger left open on the writing bench with a bound spine.
+    kit::block(&mut g, Mat::DarkWood, 0.82, vec3(tx + 0.16, ty + 1.56, 2.06), vec3(tx + 1.31, ty + 1.74, 2.20), 0.03);
+    for sign in [-1., 1.] {
+        let page = vec3(tx + 0.22, ty + 1.65, 2.08);
+        kit::cuboid(&mut g, Mat::Sack, 1.12, page, Vec3::X * 1.04, vec3(0., sign * 0.85, 0.12), Vec3::Z * 0.13, 0.03);
+    }
+    kit::verge(&mut g, &mut rng, vec2(5.33, 2.85), 1.22);
+    kit::verge(&mut g, &mut rng, vec2(-5.45, 5.5), 1.03);
+    kit::verge(&mut g, &mut rng, vec2(5.15, -4.6), 0.96);
+
+    Model { geo: g, emitters: vec![(Emit::Glow, flame)], spin: None, lamp: Some((flame, 0.68)), ..Default::default() }
 }

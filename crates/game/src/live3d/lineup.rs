@@ -9,6 +9,15 @@
 use crate::{art::Art, clock, pixfolk::CARRIER_SHIRT, shirt_tint};
 use macroquad::prelude::*;
 
+/// Show stored supplies and the raised bucket in both inspection lineups.
+pub(crate) fn display_phase(kind: sim::BuildingKind, angle: f32) -> f32 {
+    match kind {
+        sim::BuildingKind::Bakery => super::bakery::phase(4),
+        sim::BuildingKind::Well => super::well::phase(0),
+        _ => angle,
+    }
+}
+
 /// Draws the sheet scrolled down by `scroll` pixels, after taking this frame's scrolling input
 /// and keeping `scroll` within the sheet.
 pub fn draw(art: &Art, zoom: f32, only: &[sim::BuildingKind], scroll: &mut f32) {
@@ -57,7 +66,7 @@ fn sheet(art: &Art, zoom: f32, only: &[sim::BuildingKind], scroll: f32) -> f32 {
         if node.x > left && node.x + half * 6.0 > screen_width() {
             node = vec2(left, node.y + big * 4.6);
         }
-        for (label, sprite) in [("painted", Some(art.painting(kind))), ("live", art.live(kind).map(|b| b.frame(angle)))] {
+        for (label, sprite) in [("painted", Some(art.painting(kind))), ("live", art.live(kind).map(|b| b.frame(display_phase(kind, angle))))] {
             let Some(sprite) = sprite else { continue };
             // The footprint diamond, as the game lays it out.
             let d = [vec2(-half * 1.414, 0.0), vec2(0.0, half * 0.707), vec2(half * 1.414, 0.0), vec2(0.0, -half * 0.707)];

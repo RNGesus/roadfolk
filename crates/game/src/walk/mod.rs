@@ -9,6 +9,7 @@ mod models;
 mod regions;
 mod ruins;
 mod scene;
+mod shade;
 mod smoke;
 use crate::Game;
 use ground::{point, surface, STEP};
@@ -127,11 +128,6 @@ impl Walk {
             scene,
             region_notice,
         }
-    }
-
-    /// Where `kind`'s smoke and glows come from on its live model.
-    pub fn emitters(&mut self, kind: sim::BuildingKind) -> &[(crate::live3d::Emit, Vec3)] {
-        self.scene.emitters(kind)
     }
 
     /// Walks round the spot first faced by `angle` radians (counter-clockwise seen from above),

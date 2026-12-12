@@ -84,6 +84,14 @@ The map pairs modelled illustrations with pixel settlers and animals; the walk s
 stone heaps, grain fields and pixel-style animals have geometry you can walk around. Grain grows through five stages, from green shoots in furrowed soil to golden ears. Trees grow, quarrying lowers
 the outcrops, and staffed pig farms and donkey breeders populate their pens.
 
+A day lasts eight simulation minutes, starting at noon. The clock stops when paused and
+speeds up with the game. The HUD timer still shows elapsed minutes and seconds.
+Shadows swing across yards, and occupied windows light up after dusk. Look through
+the bakery hatch or into a workshop in first person to see the people inside.
+Field workers leave their buildings when they go out. Timber, plaster, masonry and roofs
+weather over the first three days after construction. This is cosmetic. Save slots keep
+the dates, and buildings in older saves start weathering when first loaded.
+
 To start at ground level in a working settlement, run
 `cargo run --release -p roadfolk -- --walk --demo --seed 7 --warmup 12000`.
 The browser accepts `?walk&demo&seed=7&warmup=12000`.
@@ -104,7 +112,9 @@ first person you can walk round it (and into the stone ring). See [docs/ruins.md
 
 To check every side of the buildings as the walk draws them, run
 `cargo run -p roadfolk -- --walk-lineup target/walk-lineup [--kinds Mill,Bakery]`. It writes one
-PNG per building with four views round it (native only). Add `--nature` for trees, stone heaps,
+PNG per building with four views round it (native only). The portraits show staffed buildings
+working from tick zero. Try `--warmup 2200` for dusk, `--warmup 4800` for midnight, or
+`--warmup 28800` for three days of wear at noon. Add `--nature` for trees, stone heaps,
 fields and flags instead, or `--ruins` for each ruin beside its painting. To step into the walk somewhere other than home, add `--look-at forest`
 (the thickest woods with stones in them) or `--look-at X,Y` to `--walk`, `--look-up DEGREES` to tilt the first view, and `--circle DEG[,STEPS]` to walk it round the spot it faces (180 views it from behind, STEPS nodes away).
 
@@ -224,9 +234,9 @@ The renderer only reads `World` and sends `Command`s, so the sim can be driven h
 
 ## Game views and art
 
-- **Pixel settlers:** on the map, settlers and animals use purpose-built pixel sprites with
-  per-trade outfits and appearance variants. Capped carriers bake before the first frame and stand
-  in while the remaining trade outfits, work poses, animals and wares bake in the background.
+- **Pixel settlers** keep their faces and trade outfits in both views. Capped carriers are ready
+  before the first frame. Each trade outfit and the bare-headed carrier appear as soon as their
+  walking and carrying frames are ready. Work poses, animals and wares bake in the background.
 - **First-person walk:** explore and build in the same settlement at ground level. The walk uses
   live models, pixel sprites for people, and all-sided meshes for animals.
 - **Modelled illustrations:** buildings, trees, stone heaps and grain fields are made in

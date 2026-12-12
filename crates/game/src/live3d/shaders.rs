@@ -1,5 +1,24 @@
 //! The one light model every live building is baked with.
 
+/// Weathered roof tiles and limewash. Use the same model-space stains in both
+/// cameras, so a change of viewpoint never slides the grain over the surface.
+macro_rules! finish {
+    () => {
+        r#"
+float finish(int kind, vec3 p) {
+    float wash = noise(p * 0.76);
+    if (kind == 3) {
+        float grit = smoothstep(0.62, 0.9, noise(p * 16.0));
+        return 0.85 + 0.19 * wash + 0.095 * noise(p * 4.0) - 0.08 * grit;
+    }
+    float stain = (1.0 - smoothstep(1.0, 3.8, p.z)) * (1.0 - wash);
+    return 0.90 + 0.14 * wash + 0.069 * noise(p * 4.0) - 0.21 * stain;
+}
+"#
+    };
+}
+pub(crate) use finish;
+
 /// The painted leaf cubes' light (oak.png, pine.png), shared by the bake and the walk, so a tree
 /// looks the same on the map and from the eye. Unlike walls and roofs, whose light is mostly sky,
 /// the painted cubes are lit warm from the sun and filled green: tops a warm yellow, the faces
@@ -215,24 +234,28 @@ uniform mat4 Model;
 uniform mat4 Projection;
 varying highp float depth;
 varying highp float id;
-varying lowp float leaf;
+varying highp float surfaceCode;
 void main() {
     gl_Position = Projection * Model * vec4(position, 1.0);
     depth = gl_Position.z * 0.5 + 0.5;
     id = color0.a / 255.0;
-    leaf = normal.w > 8.5 && normal.w < 9.5 ? 1.0 : 0.0;
+    // 200..249 are opaque to the ink pass. Save five face orientations
+    // per material there for the map's relighting and patina layer.
+    float grain = normal.w == 24.0 ? 9.0 : clamp(normal.w, 0.0, 8.0);
+    float side = clamp((normal.y - normal.x) * 2.0 + 2.0, 0.0, 4.0);
+    surfaceCode = normal.w == 9.0 ? 128.0 : 200.0 + grain * 5.0 + side;
 }"#;
 
 pub const PARTS_FRAGMENT: &str = r#"#version 100
 precision highp float;
 varying highp float depth;
 varying highp float id;
-varying lowp float leaf;
+varying highp float surfaceCode;
 void main() {
     float hi = floor(depth * 255.0) / 255.0;
     float lo = (depth - hi) * 255.0;
     // Leaf cubes are marked by a half alpha: no ink is drawn on them (see `live3d::ink`).
-    gl_FragColor = vec4(id, hi, lo, leaf > 0.5 ? 0.5 : 1.0);
+    gl_FragColor = vec4(id, hi, lo, floor(surfaceCode + 0.5) / 255.0);
 }"#;
 
 pub const LIT_VERTEX: &str = r#"#version 100
@@ -334,6 +357,7 @@ float sky_seen(vec3 n) {
     return total > 0.0 ? sum / total : 1.0;
 }
 "#,
+    finish!(),
     leaf_light!(),
     highland_light!(),
     ring_light!(),
@@ -357,11 +381,8 @@ void main() {
         g = 0.90 + 0.14 * noise(vec3(uv.x * 0.7, uv.y * 9.0, 0.0)) + 0.05 * noise(vec3(uv * 3.0, 4.0));
     } else if (kind == 2) {
         g = 0.92 + 0.10 * noise(pos * 2.2) + 0.05 * noise(pos * 7.0);
-    } else if (kind == 3) {
-        // Tile: matte fired clay, broad blotches and a fine speckle of darker grit.
-        g = 0.92 + 0.10 * noise(pos * 1.3) + 0.05 * noise(pos * 6.0) - 0.07 * smoothstep(0.62, 0.9, noise(pos * 16.0));
-    } else if (kind == 4) {
-        g = 0.97 + 0.035 * noise(pos * 0.9) + 0.03 * noise(pos * 5.0);
+    } else if (kind == 3 || kind == 4) {
+        g = finish(kind, pos);
     } else if (kind == 5) {
         g = 0.94 + 0.08 * noise(pos * 1.6) + 0.04 * noise(vec3(uv * 14.0, 1.0));
     } else if (kind == 7) {

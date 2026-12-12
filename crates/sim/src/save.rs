@@ -222,6 +222,8 @@ fn read_world(r: &mut Reader) -> Result<World, LoadError> {
             node,
             flag,
             state,
+            // The game restores visual ages from optional slot metadata.
+            completed_at: if state == BuildState::Active { tick } else { 0 },
             stock: r.stock()?,
             incoming: r.stock()?,
             output: r.list(|r| r.ware())?,

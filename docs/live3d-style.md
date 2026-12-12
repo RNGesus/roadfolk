@@ -1,7 +1,7 @@
 # Live 3D buildings: the design system
 
-All 24 building kinds, including headquarters, have live 3D models. The overhead map bakes
-23 of them (`crates/game/src/live3d/`) into sprites in stages, with each painting standing in
+All 25 building kinds, including headquarters and the Works Office, have live 3D models. The overhead map bakes
+24 of them (`crates/game/src/live3d/`) into sprites in stages, with each painting standing in
 until its sprite is ready. The overhead mill draws its tower and rotor in 3D in `mill3d.rs`;
 the first-person walk uses the kit-built tower in `live3d/mill.rs` with that same rotor. These
 are the shared rules that make the models read as one set.
@@ -176,6 +176,17 @@ that failed and a checklist are in [painting-to-model.md](painting-to-model.md).
   (tower backs, mine seams, wheat ears) give it its
   own `Rng` and the front stays byte for byte. Check every side with `--walk-lineup DIR` (four
   views of each building as the walk draws it).
+- **Give buildings depth at street level.** The walk traces sun and sky visibility into
+  building vertices once per model or pose. A little reflected light keeps the woodwork
+  legible under deep eaves. Both views use `sunlight.rs` to blend adjacent projections
+  from 17 sun directions. A separate contact mask grounds the building at night.
+  Ground shadows use the base pose so moving parts leave a stable silhouette. The map
+  keeps its baked self-shading and uses the parts pass to tint faces by direction,
+  material and age. Walk meshes store direct visibility for all 17 directions per vertex.
+- **Give a window a view inside.** Use `kit::room` for a recessed shelf and furnishings.
+  The walk draws one resident per occupied building at `Geo::station`, facing the opening.
+  Override the default position after dressing the walls if the trade has a counter or
+  workbench. Check the depth of the sill and the view past the mullion from both sides.
 - **The walk draws nature as the bake does, by other means.** Its trees and stone heaps are the
   same models (trees with one solid block per leaf block: `nature::walk_tree`), and it has no
   depth maps or ink pass, so it fakes them (`walk/occlusion.rs`, `walk/scene.rs`). Sky occlusion
@@ -240,6 +251,11 @@ frames match exactly. The game picks the pose with `Baked::frame(angle)`.
   driven in real time from the sails loop in `main.rs`, always on (the furnace never goes
   out). The mint's press strikes the same way (`mint::PRESS_FRAMES`, 6 poses of the arm and
   screw), but only while the mint works.
+- Both cameras use `Game::building_phase` for the working well and the bakery's flour rack.
+  The well follows the water batch timer through five bucket heights and turns its crank
+  as the rope pays out. The bakery shows one sack per unit of flour in stock, up to four.
+  The lineups show the bucket at rest and the rack full. Keep a separate random stream
+  for variable props so adding a sack leaves the permanent details in place.
 - Record a cropped MP4 clip in the running game to judge it. A still can't show speed or
   strobing.
 

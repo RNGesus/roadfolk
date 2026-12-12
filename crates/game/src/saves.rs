@@ -117,23 +117,34 @@ impl Meta {
 pub fn encode(meta: &Meta, world: &World) -> Vec<u8> {
     let mut out = MAGIC.to_vec();
     out.extend_from_slice(meta.to_text().as_bytes());
+    // Buildings are append-only. A cosmetic date per slot keeps the simulation
+    // body byte-compatible, including with readers that predate weathering.
+    let dates = world.buildings.iter().map(|b| b.completed_at.to_string()).collect::<Vec<_>>().join(",");
+    out.extend_from_slice(format!("completed={dates}\n").as_bytes());
     out.push(0);
     out.extend_from_slice(&world.to_bytes());
     out
 }
 
 /// Split a save into its description and the world bytes.
-fn split(bytes: &[u8]) -> Option<(Meta, &[u8])> {
+fn split(bytes: &[u8]) -> Option<(&str, &[u8])> {
     let rest = bytes.strip_prefix(MAGIC)?;
     let end = rest.iter().position(|&b| b == 0)?;
-    let meta = Meta::parse(std::str::from_utf8(&rest[..end]).ok()?);
+    let meta = std::str::from_utf8(&rest[..end]).ok()?;
     Some((meta, &rest[end + 1..]))
 }
 
 pub fn decode(bytes: &[u8]) -> Result<(Meta, World), String> {
     let (meta, world) = split(bytes).ok_or("not a Roadfolk save")?;
-    let world = World::from_bytes(world).map_err(|e| e.to_string())?;
-    Ok((meta, world))
+    let mut world = World::from_bytes(world).map_err(|e| e.to_string())?;
+    if let Some(dates) = meta.lines().find_map(|line| line.strip_prefix("completed=")) {
+        for (b, date) in world.buildings.iter_mut().zip(dates.split(',')) {
+            if let Some(t) = date.parse::<u64>().ok().filter(|&t| t <= world.tick) {
+                b.completed_at = t;
+            }
+        }
+    }
+    Ok((Meta::parse(meta), world))
 }
 
 /// A slot as the menus list it.
@@ -166,7 +177,7 @@ pub fn info(slot: Slot) -> SlotInfo {
                 Some(v) => Some(sim::save::LoadError::Version(v).to_string()),
                 None => Some("the save is damaged".into()),
             };
-            SlotInfo { slot, meta: Some(meta), problem }
+            SlotInfo { slot, meta: Some(Meta::parse(meta)), problem }
         }
     }
 }
@@ -319,6 +330,25 @@ mod tests {
         assert_eq!(loaded.checksum(), world.checksum());
         assert!(decode(b"RFSAVE1\nname=x").is_err());
         assert!(decode(b"something else").is_err());
+    }
+
+    #[test]
+    fn visual_dates_round_trip_without_changing_the_simulation_save() {
+        let mut world = World::new(7);
+        sim::scenario::build_demo_economy(&mut world);
+        for _ in 0..4000 { world.tick(); }
+        assert!(world.buildings.iter().any(|b| b.is_active() && b.completed_at > 0 && b.completed_at < world.tick));
+        let dates = |w: &World| w.buildings.iter().map(|b| b.completed_at).collect::<Vec<_>>();
+        let bytes = encode(&Meta::parse(""), &world);
+        assert_eq!(split(&bytes).unwrap().1, world.to_bytes());
+        assert_eq!(dates(&decode(&bytes).unwrap().1), dates(&world));
+
+        let mut legacy = MAGIC.to_vec();
+        legacy.extend(b"name=Old town\n\0");
+        legacy.extend(world.to_bytes());
+        let loaded = decode(&legacy).unwrap().1;
+        assert_eq!(loaded.checksum(), world.checksum());
+        assert!(loaded.buildings.iter().filter(|b| b.is_active()).all(|b| b.completed_at == world.tick));
     }
 
     #[test]

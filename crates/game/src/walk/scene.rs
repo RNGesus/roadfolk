@@ -1,8 +1,9 @@
-use super::gpu::{self, Instance, MeshBuffer, Renderer, View};
+use super::gpu::{self, Instance, Lighting, MeshBuffer, Renderer, View};
 use super::ground::{footing, meshes, point, surface, STEP};
 use super::models::{Animal, Kind, Models};
 use super::regions::{self, Look};
-use super::ruins;
+use super::{occlusion, ruins, shade};
+use crate::sunlight::{Light, Shade, ShadeBake};
 use crate::{clock, hash01, live3d, mill3d, pixfolk, worker_shirt, Game, Tool};
 use macroquad::miniquad::CullFace;
 use macroquad::prelude::*;
@@ -26,6 +27,7 @@ const NEAREST: f32 = 3.5;
 pub(super) const MODEL_YAW: f32 = -3. * std::f32::consts::FRAC_PI_4;
 /// The bake's sun (`live3d::SUN`, in model space) turned by [`MODEL_YAW`], so a model is lit
 /// on the same faces as its sprite.
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) const SUN: Vec3 = vec3(-0.247_487_4, -0.459_619_4, 0.85);
 
 const VERTEX: &str = concat!(
@@ -37,9 +39,10 @@ attribute vec4 normal;
 uniform mat4 Projection;
 uniform mat4 Model;
 uniform vec3 Eye;
-// Above zero: the vertex alpha is how much sky the vertex sees (trees and stones, see
+// Above zero: the vertex alpha is how much sky the vertex sees (including buildings, see
 // `occlusion`); elsewhere it is the bake's part and the sky is open.
 uniform float Occluded;
+uniform highp vec4 Day;
 varying highp vec2 uv;
 varying lowp vec3 albedo;
 varying lowp float seen;
@@ -70,10 +73,16 @@ void main() {
     // material's grain kept in w.
     vec3 n = normal.xyz;
     nrm = vec4(length(n) > 0.1 ? normalize(mat3(Model) * n) : vec3(0.0), normal.w);
+    if (Occluded > 1.5) {
+        float bits = floor(normal.w / 32.0);
+        float pair = floor(bits / exp2(floor(Day.x)));
+        float openSun = mix(mod(pair, 2.0), mod(floor(pair * 0.5), 2.0), fract(Day.x));
+        nrm.w = mod(normal.w, 32.0) - 0.45 * 0.82 * (1.0 - openSun);
+    }
     // A leaf box (`nature::leaf_box`): where on its face, and the ways that runs.
     tanU = vec3(0.0);
     tanV = vec3(0.0);
-    if ((normal.w > 8.5 && normal.w < 9.5) || (normal.w > 22.5 && normal.w < 23.5)) {
+    if ((nrm.w > 8.5 && nrm.w < 9.5) || (nrm.w > 22.5 && nrm.w < 23.5)) {
         vec2 f;
         vec3 u;
         vec3 v;
@@ -87,15 +96,17 @@ void main() {
 
 /// The light the live models are baked with (`live3d::shaders::LIT_FRAGMENT`): warm sun, a sky
 /// cooler overhead than the bounce from the ground, the building's lamp, contact darkening and
-/// the same grain per material, and for trees and stones the sky occlusion (traced per vertex,
-/// see `occlusion`). The bake's sun shadows are left out: they need depth maps per model. The
+/// the same grain per material. Buildings, ruins, trees and stones trace sky and sun visibility
+/// once at each vertex (see `occlusion`) instead of sampling depth maps every frame. The
 /// walk's leaf cubes are drawn with the rounded edges and ink of the bake's.
 const FRAGMENT: &str = concat!(
     r#"#version 100
 precision highp float;
 uniform sampler2D Texture;
 uniform float Cut;
+uniform vec4 Condition;
 uniform float Occluded;
+uniform highp vec4 Day;
 // Above zero: what is drawn turns round its own frame up in the air (the mill's sails), so it
 // isn't darkened where its frame is near zero, as what stands on the ground is.
 uniform float Aloft;
@@ -129,13 +140,15 @@ float noise(vec3 x) {
                mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x), mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y), f.z);
 }
 "#,
+    crate::live3d::finish!(),
     crate::live3d::leaf_light!(),
     crate::live3d::highland_light!(),
     crate::live3d::ring_light!(),
     r#"
 void main() {
+    vec3 haze = mix(mix(vec3(0.80,0.86,0.83), vec3(1.0,0.70,0.48), Day.z), vec3(0.20,0.26,0.41), Day.w);
     if (nrm.w > 10.5 && nrm.w < 11.5) {
-        gl_FragColor = vec4(mix(vec3(0.204, 0.118, 0.078), vec3(0.80,0.86,0.83), smoothstep(45.,160.,distanceToEye) * Haze), 1.0);
+        gl_FragColor = vec4(mix(vec3(0.204, 0.118, 0.078), haze, smoothstep(45.,160.,distanceToEye) * Haze), 1.0);
         return;
     }
     if (pos.z > Cut) discard;
@@ -164,6 +177,7 @@ void main() {
         int k = int(kind + 0.5);
         // Traced sun shadow, kept under the grain (`occlusion::SHADE`): 1 in the sun.
         float shadow = clamp(1.0 + (kind - float(k)) / 0.45, 0.0, 1.0);
+        shadow *= Day.y;
         float g = 1.0;
         float ink = 0.0;
         if (k == 1) {
@@ -172,11 +186,9 @@ void main() {
             g = 0.92 + 0.10 * noise(pos * 2.2) + 0.05 * noise(pos * 7.0);
             // The painted stones are pale: from the eye a crag shows its sides, not the tops
             // that light it up on the map.
-            if (Occluded > 0.5) g *= 1.12;
-        } else if (k == 3) {
-            g = 0.92 + 0.10 * noise(pos * 1.3) + 0.05 * noise(pos * 6.0) - 0.07 * smoothstep(0.62, 0.9, noise(pos * 16.0));
-        } else if (k == 4) {
-            g = 0.97 + 0.035 * noise(pos * 0.9) + 0.03 * noise(pos * 5.0);
+            if (Occluded > 0.5 && Occluded < 1.5) g *= 1.12;
+        } else if (k == 3 || k == 4) {
+            g = finish(k, pos);
         } else if (k == 5) {
             g = 0.94 + 0.08 * noise(pos * 1.6) + 0.04 * noise(vec3(uv * 14.0, 1.0));
         } else if (k == 7) {
@@ -189,6 +201,26 @@ void main() {
             g = 1.03 - 0.12 * smoothstep(0.72, 0.96, d) - 0.5 * (1.0 - smoothstep(0.07, 0.12, d)) - 0.16 * ring - 0.25 * check;
         }
         c *= g;
+        // The pattern stays fixed in model space as the building weathers.
+        if (Occluded > 1.5 && Condition.x > 0.0 && k >= 1 && k <= 4) {
+            vec3 q = pos + vec3(Condition.y, -Condition.y, 0.0);
+            float damp = 1.0 - smoothstep(0.0, 3.2, pos.z);
+            float patch = noise(q * 0.76) * 0.68 + noise(q * 3.7) * 0.32;
+            float age = Condition.x;
+            if (k == 1) {
+                // Exposed oak silvers, especially on the horizontal faces.
+                float grey = dot(c, vec3(0.30, 0.56, 0.14));
+                c = mix(c, vec3(grey * 1.08, grey, grey * 0.88), age * (0.25 + 0.6 * patch));
+            } else if (k == 4) {
+                float drip = noise(q * vec3(2.4, 2.4, 0.28));
+                c *= 1.0 - age * (0.24 * smoothstep(0.39, 0.85, drip) + 0.14 * damp);
+            } else {
+                float moss = smoothstep(0.83 - age * 0.28, 0.98 - age * 0.28, patch + 0.21 * damp);
+                float exposure = k == 3 ? 0.64 + 0.35 * n.z : 0.24 + 0.74 * damp;
+                c = mix(c, vec3(0.34, 0.42, 0.16) * (0.68 + patch * 0.40), moss * exposure * age * 0.78);
+                c *= 1.0 - age * (0.08 + 0.16 * damp);
+            }
+        }
         if (k == 9 || k == 23) {
             // A leaf cube (uv 0..1 across each face), in the leaf light the bake's are: its
             // detail (rounded edges, gradients, creases) fading out with distance, where it
@@ -218,6 +250,10 @@ void main() {
         } else if (k == 12) {
             c = albedo * (1.08 + 0.22 * noise(pos * 1.7 + vec3(0.0, 0.0, 3.0)));
             emissive = 1.0;
+        } else if (k == 24) {
+            float flame = (0.93 + 0.07 * Condition.w + 0.06 * noise(pos * 2.3)) * (0.48 + albedo.r);
+            vec3 lamplight = vec3(1.0, 0.61, 0.20) * (0.43 + 0.72 * Day.w) * flame;
+            c = mix(albedo * 0.50, lamplight, Condition.z);
         } else if (k == 6) {
             c *= 1.0 + 0.4 * noise(pos * 3.0);
         } else {
@@ -257,56 +293,149 @@ void main() {
             c = mix(c, vec3(0.204, 0.118, 0.078), ink * (1.0 - smoothstep(45.0, 140.0, distanceToEye)));
         }
     }
+    if (abs(kind - 6.0) > 0.5 && kind < 23.5 && emissive < 0.5) {
+        c *= mix(vec3(1.0), vec3(1.12, 0.88, 0.68), Day.z);
+        c *= mix(vec3(1.0), vec3(0.54, 0.68, 0.96), Day.w);
+        if (Lamp.w > 0.0) {
+            vec3 delta = Lamp.xyz - world;
+            c += Day.w * Lamp.w * vec3(0.32, 0.13, 0.034) / (1.0 + dot(delta, delta));
+        }
+    }
     if (Ghost.a > 0.5) c = mix(c, Ghost.rgb, 0.45);
     // The map's finish (`shaders::BRIGHT_FRAGMENT` and `COMPOSITE_FRAGMENT`), per pixel: bright
     // colours bloom a little, shadows go cool and highlights warm, with a little more
     // saturation and contrast. The haze stays as the sky is drawn.
+    // Keep detail on pale masonry and roof bevels before the warm grade.
+    // Leave fire, windows and lamps free to glow above the surface highlights.
+    bool surface = Occluded > 1.5 && abs(kind - 6.0) > 0.5 && kind < 23.5;
+    if (surface) {
+        vec3 high = max(c - 0.68, vec3(0.0));
+        c = min(c, vec3(0.68)) + high / (1.0 + 2.8 * high);
+        c += vec3(0.022, 0.018, 0.014) * (1.0 - smoothstep(0.0, 0.26, max(c.r, max(c.g, c.b))));
+    }
     c = clamp(c, 0.0, 1.0);
-    c += c * smoothstep(0.78, 1.0, max(c.r, max(c.g, c.b))) * 0.25;
+    c += c * smoothstep(0.78, 1.0, max(c.r, max(c.g, c.b))) * (surface ? 0.10 : 0.25);
     float lum = dot(c, vec3(0.299, 0.587, 0.114));
     c = mix(c, c * vec3(0.90, 0.97, 1.10), smoothstep(0.45, 0.0, lum) * 0.6);
     c = mix(c, c * vec3(1.05, 1.00, 0.93), smoothstep(0.55, 1.0, lum) * 0.5);
     c = mix(vec3(lum), c, 1.12);
     c = (c - 0.5) * 1.05 + 0.5;
-    gl_FragColor = vec4(mix(clamp(c, 0.0, 1.0), vec3(0.80,0.86,0.83), smoothstep(65.,205.,distanceToEye) * Haze * (1.0 - 0.5 * emissive)), 1.0);
+    gl_FragColor = vec4(mix(clamp(c, 0.0, 1.0), haze, smoothstep(65.,205.,distanceToEye) * Haze * (1.0 - 0.5 * emissive)), 1.0);
 }"#
 );
 
 struct BuildingMesh {
+    pending: Option<Box<BuildingBake>>,
+    shade: Option<Shade>,
+    station: Option<live3d::kit::Station>,
     /// One mesh for a static model, or one per pose as in the bake (e.g. the sawmill's blade).
-    /// The building's angle in `Game::sails` picks the frame.
+    /// The work or inventory phase in `Game::building_phase` picks the frame.
     frames: Vec<MeshBuffer>,
     cycle: f32,
     height: f32,
     /// The lamp inside, in model space, and its strength.
     lamp: Option<(Vec3, f32)>,
-    /// Where smoke, sparks and glows come from, in model space.
-    emitters: Vec<(live3d::Emit, Vec3)>,
+}
+
+/// Keep the unoccluded mesh drawable while the CPU traces the poses. Swap all
+/// poses together so a working building never flashes between shading modes.
+struct BuildingBake {
+    model: live3d::Model,
+    mask: Option<ShadeBake>,
+    trace: Option<occlusion::Trace>,
+    pose: usize,
+}
+
+impl BuildingBake {
+    fn new(model: live3d::Model) -> Self {
+        Self { model, mask: None, trace: None, pose: 0 }
+    }
+
+    fn trace_step(&mut self) -> bool {
+        let geo = if self.model.poses.is_empty() { &mut self.model.geo } else { &mut self.model.poses[self.pose] };
+        let trace = self.trace.get_or_insert_with(|| occlusion::Trace::building(geo));
+        if trace.step(geo) {
+            self.trace = None;
+            self.pose += 1;
+        }
+        self.pose == self.model.poses.len().max(1)
+    }
+
+    fn upload(&self) -> Vec<MeshBuffer> {
+        let model = &self.model;
+        match &model.spin {
+            Some(spin) => (0..live3d::SPIN_FRAMES)
+                .map(|f| MeshBuffer::from_geo(&model.geo.turned(spin, spin.cycle * f as f32 / live3d::SPIN_FRAMES as f32)))
+                .collect(),
+            None if !model.poses.is_empty() => model.poses.iter().map(MeshBuffer::from_geo).collect(),
+            None => vec![MeshBuffer::from_geo(&model.geo)],
+        }
+    }
 }
 
 impl BuildingMesh {
-    fn new(kind: BuildingKind) -> Self {
-        // The mill on the map is a painted tower (`mill3d`) with no back; the walk has a
-        // modelled one, with `mill3d`'s sails turning on it.
+    fn new(kind: BuildingKind, preview: bool) -> Self {
+        // The mill on the map is a painted tower with no back.
         let model = if kind == BuildingKind::Mill { live3d::mill::model() } else { live3d::model(kind).expect("live building") };
-        let height = model.geo.vertices.iter().map(|v| v.position.z).fold(0., f32::max);
-        let (frames, cycle) = match &model.spin {
-            Some(spin) => (
-                (0..live3d::SPIN_FRAMES)
-                    .map(|f| MeshBuffer::from_geo(&model.geo.turned(spin, spin.cycle * f as f32 / live3d::SPIN_FRAMES as f32)))
-                    .collect(),
-                spin.cycle,
-            ),
-            None if !model.poses.is_empty() => (model.poses.iter().map(MeshBuffer::from_geo).collect(), 1.),
-            None => (vec![MeshBuffer::from_geo(&model.geo)], 1.),
-        };
+        let bake = Box::new(BuildingBake::new(model));
         Self {
-            frames,
-            cycle,
-            height,
-            lamp: model.lamp,
-            emitters: model.emitters,
+            shade: None,
+            station: bake.model.geo.station,
+            frames: if preview { bake.upload() } else { Vec::new() },
+            cycle: bake.model.spin.as_ref().map_or(1., |spin| spin.cycle),
+            height: bake.model.geo.vertices.iter().map(|v| v.position.z).fold(0., f32::max),
+            lamp: bake.model.lamp,
+            pending: Some(bake),
         }
+    }
+
+    fn advance(&mut self, budget: &mut Option<f64>) {
+        let Some(bake) = self.pending.as_mut() else { return };
+        if budget.is_some_and(|left| left <= 0.) { return; }
+        let start = get_time();
+        while budget.is_none_or(|left| get_time() - start < left) {
+            if self.shade.is_none() {
+                let geo = &bake.model.geo;
+                let mask = bake.mask.get_or_insert_with(|| ShadeBake::new(geo));
+                if mask.step(geo) {
+                    self.shade = Some(bake.mask.take().unwrap().upload());
+                }
+            } else if bake.trace_step() {
+                self.frames = bake.upload();
+                self.pending = None;
+                break;
+            }
+        }
+        if let Some(left) = budget {
+            *left -= get_time() - start;
+        }
+    }
+
+    fn lighting(&self) -> Lighting {
+        if self.pending.is_some() { Lighting::Open } else { Lighting::Building }
+    }
+
+    /// Depth testing against the actual window and furniture clips the
+    /// resident. Face the opening, so no billboard corner pokes out of a wall.
+    fn resident(&self, game: &Game, kind: BuildingKind, id: u32, instance: Instance, view: &View) {
+        let Some(station) = self.station.filter(|_| instance.condition.z > 0.) else { return };
+        let outward = instance.model.transform_vector3(station.outward);
+        let right = Vec3::Z.cross(outward);
+        let motion = instance.condition.w;
+        let centre = instance.model.transform_point3(station.at);
+        let at = centre + right * motion * 0.16 - Vec3::Z * motion.abs() * 0.10;
+        // A reach must not turn the resident around when viewed head on.
+        let to_eye = view.eye - centre;
+        if to_eye.length_squared() > 95. * 95. { return; }
+        let facing = vec2(-to_eye.dot(right), to_eye.dot(outward));
+        let trade = pixfolk::Trade::of(kind);
+        let (body, shirt) = if trade != pixfolk::Trade::Carrier {
+            game.art.settler(trade, id, facing, false, 0., false)
+        } else {
+            game.art.settlers.counter(id, facing, motion)
+        };
+        body.billboard(at, right, FOLK_SCALE, WHITE);
+        shirt.billboard(at, right, FOLK_SCALE, crate::shirt_tint(worker_shirt(kind)));
     }
 
     /// The model at `angle` (see `live3d::Baked::frame`).
@@ -360,6 +489,7 @@ pub struct Scene {
     gpu: Renderer,
     /// The same shader for dynamic geometry still batched through macroquad.
     material: Material,
+    shade: Material,
     nature: Models,
     /// Each kind of ruin's meshes, made the first time one is in view.
     ruins: HashMap<(RuinKind, u8), ruins::Meshes>,
@@ -381,6 +511,7 @@ impl Scene {
             mill: None,
             gpu: Renderer::new(VERTEX, FRAGMENT),
             material: walk_material(),
+            shade: shade::material(),
             nature: Models::default(),
             ruins: HashMap::new(),
             puff: puff_texture(false),
@@ -406,15 +537,10 @@ impl Scene {
     }
 
     /// `kind`'s meshes, made the first time they are wanted.
-    fn building(&mut self, kind: BuildingKind) -> &BuildingMesh {
-        self.buildings.entry(kind).or_insert_with(|| BuildingMesh::new(kind))
-    }
-
-    /// Where `kind`'s smoke, sparks and glows come from. The game asks for every building's
-    /// each frame (to keep its smoke going whether or not it is in view), so this also makes
-    /// the meshes of every kind standing before the first frame is drawn.
-    pub(super) fn emitters(&mut self, kind: BuildingKind) -> &[(live3d::Emit, Vec3)] {
-        &self.building(kind).emitters
+    fn building(&mut self, kind: BuildingKind, budget: &mut Option<f64>) -> &BuildingMesh {
+        let mesh = self.buildings.entry(kind).or_insert_with(|| BuildingMesh::new(kind, budget.is_some()));
+        mesh.advance(budget);
+        mesh
     }
 
     /// How tall `kind`'s model stands, once its meshes are made (a tall guess before).
@@ -426,8 +552,9 @@ impl Scene {
     /// model from its +x wall; π/4 is the map's view) a little above the ground, in the walk's
     /// light, drawn into `viewport` (GL pixels, rows from the bottom). For `--walk-lineup`.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn portrait(&mut self, kind: BuildingKind, azimuth: f32, viewport: (i32, i32, i32, i32), aloft: bool) {
-        let height = self.building(kind).height;
+    pub(super) fn portrait(&mut self, kind: BuildingKind, azimuth: f32, viewport: (i32, i32, i32, i32), aloft: bool, game: &Game) {
+        let tick = game.world.tick;
+        let height = self.building(kind, &mut None).height;
         let half = live3d::footprint_half(kind.size());
         let fovy = 45f32.to_radians();
         let dist = (half * std::f32::consts::SQRT_2 * 2.4).max(height * 0.62 / (fovy * 0.5).tan());
@@ -438,21 +565,32 @@ impl Scene {
             up: Vec3::Z,
             fovy,
             aspect: Some(viewport.2 as f32 / viewport.3 as f32),
+            // Keep enough depth precision for the oven lining, shutters and roof trim.
+            z_near: dist * 0.1,
+            z_far: dist * 3.,
             viewport: Some(viewport),
             ..Default::default()
         };
-        let view = self.begin_view(&cam, live3d::SUN);
+        let light = Light::at(tick);
+        let mut view = self.begin_view(&cam, light.sun);
+        self.material.set_uniform("Day", light.phase);
+        view.light = light;
         let r = half * 1.6;
-        let lawn = Color::from_rgba(118, 148, 72, 255);
+        let lawn = light.sky(Color::from_rgba(118, 148, 72, 255), Color::from_rgba(133, 119, 54, 255), Color::from_rgba(61, 93, 66, 255));
         face([vec3(-r, -r, -0.02), vec3(r, -r, -0.02), vec3(r, r, -0.02), vec3(-r, r, -0.02)], lawn);
-        let angle = 0.4;
+        let angle = live3d::lineup::display_phase(kind, 0.4);
         let model = &self.buildings[&kind];
+        model.shade.as_ref().expect("portrait fully baked").draw(&self.shade, view.light, Vec3::ZERO, 0., r, None);
+        gl_use_material(&self.material);
         let instance = Instance {
-            lamp: model.lamp.map_or(Vec4::ZERO, |(at, strength)| at.extend(strength)),
+            lighting: Lighting::Building,
+            condition: crate::sunlight::appearance(tick, 0, 0, true, true),
+            lamp: model.lamp.map_or(Vec4::ZERO, |(at, strength)| at.extend(strength * (1. + 1.4 * light.phase.w))),
             aloft,
             ..Instance::at(Mat4::IDENTITY)
         };
         self.gpu.draw(&view, [model.at(angle)], instance);
+        model.resident(game, kind, 0, instance, &view);
         if kind == BuildingKind::Mill {
             self.sails(&view, instance, angle);
         }
@@ -543,6 +681,7 @@ impl Scene {
         let turn = Mat4::from_translation(mill3d::HUB) * Mat4::from_rotation_x(angle);
         instance.model = (instance.model * shift) * turn;
         instance.aloft = true;
+        instance.lighting = Lighting::Open;
         self.gpu.draw(view, meshes.iter(), instance);
     }
 
@@ -550,6 +689,7 @@ impl Scene {
         set_camera(cam);
         self.material.set_uniform("Cut", gpu::OPEN_CUT);
         self.material.set_uniform("Sun", sun);
+        self.material.set_uniform("Day", Light::at(0).phase);
         self.material.set_uniform("Eye", cam.position);
         self.material.set_uniform("Occluded", 0f32);
         self.material.set_uniform("Haze", 1f32);
@@ -559,8 +699,10 @@ impl Scene {
 
     pub(super) fn draw(&mut self, game: &Game, cam: &Camera3D, right: Vec2, forward: Vec2) {
         set_default_camera();
-        clear_background(HAZE);
-        let sky = Color::from_rgba(122, 176, 207, 255);
+        let light = Light::at(game.world.tick);
+        let haze = light.sky(HAZE, Color::new(1., 0.70, 0.48, 1.), Color::new(0.20, 0.26, 0.41, 1.));
+        clear_background(haze);
+        let sky = light.sky(Color::from_rgba(122, 176, 207, 255), Color::from_rgba(157, 125, 165, 255), Color::from_rgba(24, 35, 69, 255));
         let horizon = screen_height()
             * (0.5
                 + (cam.target.z - cam.position.z) / ((cam.target - cam.position).truncate().length() * 2. * (cam.fovy * 0.5).tan()));
@@ -569,11 +711,13 @@ impl Scene {
         let sky_quad = [
             (0., top, sky),
             (screen_width(), top, sky),
-            (screen_width(), horizon, HAZE),
-            (0., horizon, HAZE),
+            (screen_width(), horizon, haze),
+            (0., horizon, haze),
         ];
         quad(sky_quad.map(|(x, y, c)| Vertex::new(x, y, 0., 0., 0., c)));
-        let view = self.begin_view(cam, SUN);
+        let mut view = self.begin_view(cam, light.world_sun(MODEL_YAW));
+        view.light = light;
+        self.material.set_uniform("Day", light.phase);
         self.gpu.draw(&view, &self.terrain, Instance::at(Mat4::IDENTITY));
         let half_width = (cam.fovy * 0.5).tan() * screen_width() / screen_height();
         let visible = |p: Vec3| {
@@ -583,11 +727,14 @@ impl Scene {
                 && d.dot(right).abs() < (d.dot(forward).max(0.) + 22.) * half_width + 22.
         };
         self.draw_roads(game, &visible);
-        self.draw_buildings(&view, game, &visible);
+        // Charge only CPU bake work so slow draw calls cannot starve the
+        // last visible kind. Captures always finish before drawing.
+        let mut budget = clock::capture_time().is_none().then_some(0.004);
+        self.draw_buildings(&view, game, &visible, &mut budget);
         self.draw_scenery(&view, &game.world.map, &visible);
         self.draw_ruins(&view, game, &visible);
         self.draw_folk(&view, game, right.extend(0.), forward, &visible);
-        self.draw_placement(&view, game);
+        self.draw_placement(&view, game, &mut budget);
         gl_use_default_material();
         self.draw_fx(game, cam, right.extend(0.), &visible);
         set_default_camera();
@@ -608,7 +755,7 @@ impl Scene {
         // Back to front, so the translucent puffs blend over one another.
         let mut dots: Vec<ruins::Dot> = Vec::new();
         for (i, b) in game.world.buildings.iter().enumerate() {
-            let Some(emitters) = self.buildings.get(&b.kind).map(|m| &m.emitters) else { continue };
+            let emitters = game.art.walk_emitters(b.kind);
             if emitters.is_empty() || !b.is_active() || !visible(point(map, b.node)) {
                 continue;
             }
@@ -715,7 +862,7 @@ impl Scene {
         }
     }
 
-    fn draw_buildings(&mut self, view: &View, game: &Game, visible: &impl Fn(Vec3) -> bool) {
+    fn draw_buildings(&mut self, view: &View, game: &Game, visible: &impl Fn(Vec3) -> bool, budget: &mut Option<f64>) {
         let world = &game.world;
         let map = &world.map;
         for (i, b) in world.buildings.iter().enumerate() {
@@ -732,7 +879,10 @@ impl Scene {
                 Color::from_rgba(179, 151, 107, 255),
             );
             let radius = live3d::footprint_half(b.kind.size());
-            patch(map, ground.truncate(), radius * 1.15, 0.055, Color::from_rgba(145, 134, 94, 255));
+            let active = b.is_active();
+            if !active {
+                patch(map, ground.truncate(), radius * 1.15, 0.055, Color::from_rgba(145, 134, 94, 255));
+            }
             // On a slope the building stands level on its highest ground, on a stone footing
             // down to the lowest, its top a yard of beaten earth.
             let p = base(map, b);
@@ -742,21 +892,30 @@ impl Scene {
                 let corners = [vec2(-1., -1.), vec2(1., -1.), vec2(1., 1.), vec2(-1., 1.)];
                 face(corners.map(|c| (ground.truncate() + turn.rotate(c * radius)).extend(p.z + 0.06)), Color::from_rgba(145, 134, 94, 255));
             }
-            let angle = game.sails.get(i).map_or(0., |s| s.0);
+            let angle = game.building_phase(i);
             let transform = Mat4::from_translation(p) * Mat4::from_rotation_z(MODEL_YAW);
-            let height = self.building(b.kind).height;
+            let height = self.building(b.kind, budget).height;
             let model = &self.buildings[&b.kind];
             let mut instance = Instance::at(transform);
-            let active = b.is_active();
-            if !active {
+            instance.lighting = model.lighting();
+            instance.condition = crate::sunlight::condition(world, b);
+            if active {
+                if let Some(shade) = &model.shade {
+                    shade.draw(&self.shade, view.light, p, MODEL_YAW, radius, Some((map, b.node)));
+                    gl_use_material(&self.material);
+                }
+            } else {
                 // The same mesh rises as materials arrive: clip in model space, not on the CPU.
                 instance.cut = height * b.build_fraction();
             }
             if let Some((at, strength)) = model.lamp.filter(|_| active) {
+                // Let the oven light ease in and out with the existing ember effect.
+                let intensity = if b.kind == BuildingKind::Bakery { 0.24 + game.fx.glow(i, at.truncate()) } else { 1. };
                 let at = p + Vec2::from_angle(MODEL_YAW).rotate(at.truncate()).extend(at.z);
-                instance.lamp = at.extend(strength);
+                instance.lamp = at.extend(strength * intensity * (1. + 1.4 * view.light.phase.w));
             }
             self.gpu.draw(view, [model.at(if active { angle } else { 0. })], instance);
+            model.resident(game, b.kind, b.worker.unwrap_or(b.node), instance, view);
             if active && b.kind == BuildingKind::Mill {
                 // The sails go up last, with the mill done.
                 self.sails(view, Instance::at(transform), angle);
@@ -860,11 +1019,11 @@ impl Scene {
             let frame = ruins::transform(base, yaw);
             unsafe { get_internal_gl() }.flush();
             self.material.set_uniform("Occluded", 1f32);
-            let instance = Instance { occluded: true, ..Instance::at(frame) };
+            let instance = Instance { lighting: Lighting::Scenery, ..Instance::at(frame) };
             self.gpu.draw(view, [&meshes.body], instance);
             inks.push(((ruin.kind, ruin.variant), None, instance));
             for (i, (mesh, _, motion)) in meshes.floating.iter().enumerate() {
-                let instance = Instance { occluded: true, aloft: true, ..Instance::at(ruins::floating(frame, motion, t)) };
+                let instance = Instance { lighting: Lighting::Scenery, aloft: true, ..Instance::at(ruins::floating(frame, motion, t)) };
                 self.gpu.draw(view, [mesh], instance);
                 inks.push(((ruin.kind, ruin.variant), Some(i), instance));
             }
@@ -937,10 +1096,10 @@ impl Scene {
         unsafe { get_internal_gl() }.flush();
         self.material.set_uniform("Occluded", 1f32);
         let m = &self.ruins[&(kind, 0)];
-        let instance = Instance { occluded: true, ..Instance::at(Mat4::IDENTITY) };
+        let instance = Instance { lighting: Lighting::Scenery, ..Instance::at(Mat4::IDENTITY) };
         self.gpu.draw(view, [&m.body], instance);
         let pieces: Vec<Instance> =
-            m.floating.iter().map(|(_, _, motion)| Instance { occluded: true, aloft: true, ..Instance::at(ruins::floating(Mat4::IDENTITY, motion, t)) }).collect();
+            m.floating.iter().map(|(_, _, motion)| Instance { lighting: Lighting::Scenery, aloft: true, ..Instance::at(ruins::floating(Mat4::IDENTITY, motion, t)) }).collect();
         for ((mesh, _, _), &instance) in m.floating.iter().zip(&pieces) {
             self.gpu.draw(view, [mesh], instance);
         }
@@ -1176,7 +1335,7 @@ impl Scene {
         }
     }
 
-    fn draw_placement(&mut self, view: &View, game: &Game) {
+    fn draw_placement(&mut self, view: &View, game: &Game, budget: &mut Option<f64>) {
         let world = &game.world;
         let map = &world.map;
         if matches!(game.tool, Tool::Build(_) | Tool::Flag) {
@@ -1257,10 +1416,10 @@ impl Scene {
                     // The building itself, see-through and tinted, standing where it would.
                     let p = footing(map, n, live3d::footprint_half(k.size()), MODEL_YAW);
                     let instance = Instance {
+                        lighting: self.building(k, budget).lighting(),
                         ghost: vec4(color.r, color.g, color.b, 1.),
                         ..Instance::at(Mat4::from_translation(p) * Mat4::from_rotation_z(MODEL_YAW))
                     };
-                    self.building(k);
                     self.gpu.draw(view, [self.buildings[&k].at(0.)], instance);
                 }
             }
@@ -1280,7 +1439,7 @@ fn model_at(pos: Vec3, yaw: f32, scale: f32) -> Mat4 {
 }
 
 fn scenery_instance(at: Vec3, yaw: f32, scale: f32) -> Instance {
-    Instance { occluded: true, ..Instance::at(model_at(at, yaw, scale)) }
+    Instance { lighting: Lighting::Scenery, ..Instance::at(model_at(at, yaw, scale)) }
 }
 
 /// Where worker `i` stands at work in the field (`Game::work_pose` places it on the map), in
@@ -1529,6 +1688,21 @@ fn outline(map: &Map, n: NodeId, color: Color) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn walk_lighting_yields_and_finishes_every_pose() {
+        let mut bake = BuildingBake::new(live3d::model(BuildingKind::Well).unwrap());
+        assert!(!bake.trace_step());
+        assert_eq!(bake.pose, 0);
+        let mut steps = 1;
+        while !bake.trace_step() { steps += 1; }
+        assert_eq!(bake.pose, bake.model.poses.len());
+        assert!(steps > bake.pose);
+        for pose in &bake.model.poses {
+            assert!(pose.vertices.iter().all(|v| v.color[3] >= 100));
+            assert!(pose.vertices.iter().any(|v| v.normal.w >= 32.));
+        }
+    }
 
     /// The walk's light is the bake's sun turned with the models, so a model's faces are lit
     /// in first person as on its sprite.

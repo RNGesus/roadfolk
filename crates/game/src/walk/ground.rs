@@ -111,6 +111,30 @@ pub(super) fn face(map: &Map, p: Vec2) -> Option<[(NodeId, f32); 3]> {
 const BED: f32 = 1.3;
 const SURFACE: f32 = 0.25;
 
+fn triangles(map: &Map, x: u32, y: u32) -> [[NodeId; 3]; 2] {
+    let [a, b, c, d] = corners(map, x, y);
+    if y.is_multiple_of(2) { [[a, b, c], [b, d, c]] } else { [[a, d, c], [a, b, d]] }
+}
+
+/// Terrain receivers for a building shadow, including triangles across a row boundary.
+pub(super) fn nearby_faces(map: &Map, node: NodeId, half: f32, mut draw: impl FnMut([Vec3; 3])) {
+    let (cx, cy) = map.xy(node);
+    let at = point(map, node).truncate();
+    let reach = half * std::f32::consts::SQRT_2;
+    let r = (reach / ROW).ceil() as u32 + 1;
+    for y in cy.saturating_sub(r)..(cy + r).min(map.h - 1) {
+        for x in cx.saturating_sub(r)..(cx + r).min(map.w - 1) {
+            for nodes in triangles(map, x, y) {
+                let tri = nodes.map(|n| ground(map, n));
+                let centre = (tri[0] + tri[1] + tri[2]).truncate() / 3.;
+                if centre.distance_squared(at) < (reach + STEP * 0.6).powi(2) {
+                    draw(tri);
+                }
+            }
+        }
+    }
+}
+
 pub(super) fn meshes(map: &Map, looks: &[Look]) -> Vec<Mesh> {
     let mut out = Vec::new();
     let mut land = Meshes::default();
@@ -118,13 +142,7 @@ pub(super) fn meshes(map: &Map, looks: &[Look]) -> Vec<Mesh> {
     let wet = |n: NodeId| wet(map, n);
     for y in 0..map.h - 1 {
         for x in 0..map.w - 1 {
-            let [a, b, c, d] = corners(map, x, y);
-            let tris = if y % 2 == 0 {
-                [[a, b, c], [b, d, c]]
-            } else {
-                [[a, d, c], [a, b, d]]
-            };
-            for t in tris {
+            for t in triangles(map, x, y) {
                 let ground = |n: NodeId| ground(map, n);
                 let [a, b, c] = t.map(ground);
                 // Rows run south, so the winding is clockwise seen from above: take the upward side.
@@ -142,15 +160,14 @@ pub(super) fn meshes(map: &Map, looks: &[Look]) -> Vec<Mesh> {
                         Terrain::Mountain => vec3(151., 146., 129.) + tint * 0.35,
                     } / 255.;
                     let col = Color::new(rgb.x, rgb.y, rgb.z, 1.);
-                    let light = 0.76 + normal.dot(super::scene::SUN).max(0.) * 0.22 + crate::hash01(n) * 0.11;
-                    land.push(&mut out, ground(n), crate::shade(col, light));
+                    land.push(&mut out, ground(n), crate::shade(col, 0.94 + crate::hash01(n) * 0.11), normal);
                 }
                 // The water over every face that touches it, level, at the surface of its
                 // lowest water node.
                 if let Some(level) = level(map, t) {
                     for n in t {
                         let ripple = 0.95 + crate::hash01(n.wrapping_mul(31)) * 0.08;
-                        water.push(&mut out, point(map, n).truncate().extend(level), crate::shade(Color::from_rgba(77, 148, 161, 255), ripple));
+                        water.push(&mut out, point(map, n).truncate().extend(level), crate::shade(Color::from_rgba(77, 148, 161, 255), ripple), Vec3::ZERO);
                     }
                 }
             }
@@ -167,11 +184,11 @@ pub(super) fn meshes(map: &Map, looks: &[Look]) -> Vec<Mesh> {
 struct Meshes(Option<Mesh>);
 
 impl Meshes {
-    fn push(&mut self, out: &mut Vec<Mesh>, at: Vec3, color: Color) {
+    fn push(&mut self, out: &mut Vec<Mesh>, at: Vec3, color: Color, normal: Vec3) {
         let mesh = self.0.get_or_insert_with(|| Mesh { vertices: vec![], indices: vec![], texture: None });
         mesh.indices.push(mesh.vertices.len() as u16);
         let mut v = Vertex::new2(at, Vec2::ZERO, color);
-        v.normal.w = -1.; // Ground grain in the scene material.
+        v.normal = normal.extend(-1.); // Ground grain in the scene material.
         mesh.vertices.push(v);
         if mesh.indices.len() >= 4800 {
             out.extend(self.0.take());

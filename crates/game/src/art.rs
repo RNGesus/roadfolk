@@ -10,7 +10,6 @@
 //! hub (see [`Sails`]), using the same geometry as `tools/sprites/sails.py` in the optional offline
 //! FLUX tools (see "Offline FLUX tools" in the README). On the map the mill is drawn by `mill3d`.
 
-use crate::SUN_SHADOW;
 use macroquad::miniquad::{FilterMode, MipmapFilterMode, TextureParams};
 use macroquad::prelude::*;
 use sim::{BuildingKind, Size};
@@ -19,6 +18,7 @@ use crate::live3d::{Emit, Pen};
 #[derive(Clone)]
 pub struct Sprite {
     tex: Texture2D,
+    pub(crate) surface: Option<Texture2D>,
     /// Width on screen per unit of zoom (world pixels).
     world_w: f32,
     /// Sail hub as a fraction of the sprite's size, and the sail radius as a fraction of its
@@ -90,7 +90,7 @@ impl Sprite {
     fn new(png: &[u8], world_w: f32) -> Sprite {
         let img = Image::from_file_with_format(png, Some(ImageFormat::Png)).expect("building sprite is a valid PNG");
         let tex = mip_texture(img.width as u32, img.height as u32, &img.bytes, false);
-        Sprite { tex, world_w, hub: None, anchor: None, emitters: Vec::new(), ground_map: None, pens: Vec::new(), pixel: None }
+        Sprite { tex, surface: None, world_w, hub: None, anchor: None, emitters: Vec::new(), ground_map: None, pens: Vec::new(), pixel: None }
     }
 
     /// A baked model sprite (`rgba` of `width` × `height`, `px_per_world` pixels per world unit),
@@ -101,7 +101,7 @@ impl Sprite {
 
     fn with_texture(tex: Texture2D, anchor: (f32, f32), px_per_world: f32) -> Sprite {
         let (w, h) = (tex.width(), tex.height());
-        Sprite { tex, world_w: w / px_per_world, hub: None, anchor: Some(vec2(anchor.0 / w, anchor.1 / h)), emitters: Vec::new(), ground_map: None, pens: Vec::new(), pixel: None }
+        Sprite { tex, surface: None, world_w: w / px_per_world, hub: None, anchor: Some(vec2(anchor.0 / w, anchor.1 / h)), emitters: Vec::new(), ground_map: None, pens: Vec::new(), pixel: None }
     }
 
     /// Pixel art (`rgba` of `width` × `height`, `texels_per_world` texels per world pixel), its
@@ -239,7 +239,7 @@ impl Sprite {
 
     /// Shadow silhouette for the shadow layer: the part above the ground line is sheared away from the
     /// sun in proportion to its height, the part in front of it stays put.
-    pub fn draw_shadow(&self, at: Placement, frac: f32) {
+    pub fn draw_shadow(&self, at: Placement, frac: f32, offset: Vec2) {
         let f = frac.clamp(0.0, 1.0);
         let (x0, x1) = (at.pos.x, at.pos.x + at.size.x);
         let bottom = at.pos.y + at.size.y;
@@ -249,7 +249,7 @@ impl Sprite {
         // Where the lift stops growing: the ground, or the sprite's bottom if that is higher.
         let foot = ground.min(bottom);
         let v = |y: f32| (y - at.pos.y) / at.size.y;
-        let lift = |y: f32| SUN_SHADOW * (ground - y).max(0.0);
+        let lift = |y: f32| offset * (ground - y).max(0.0);
         let vert = |x: f32, y: f32, u: f32| {
             let p = vec2(x, y) + lift(y);
             Vertex::new(p.x, p.y, 0.0, u, v(y), WHITE)
@@ -376,6 +376,8 @@ fn world_width(size: Size) -> f32 {
 
 pub struct IllustratedArt {
     pub mill: crate::mill3d::Mill,
+    // Preserve the model-space locations even when the map bake queue is dropped.
+    walk_emitters: Vec<(BuildingKind, Vec<(Emit, Vec3)>)>,
     /// Buildings modelled with the shared `live3d` kit, baked once; they replace the painting.
     live: Vec<(BuildingKind, crate::live3d::Baked)>,
     /// The pigs and donkeys of the live pens, as `live3d::animals::models` orders them.
@@ -523,7 +525,9 @@ impl IllustratedArt {
         let lineup = crate::live3d::NATURE_LINEUP.get().copied();
         let (buildings_baked, nature) = (lineup != Some(true), lineup != Some(false));
         let herds = buildings_baked && only.is_none_or(|o| o.iter().any(|k| matches!(k, BuildingKind::PigFarm | BuildingKind::DonkeyBreeder)));
-        let mut todo: Vec<_> = crate::live3d::models()
+        let models = crate::live3d::models();
+        let walk_emitters = models.iter().filter(|(_, m)| !m.emitters.is_empty()).map(|(k, m)| (*k, m.emitters.clone())).collect();
+        let mut todo: Vec<_> = models
             .into_iter()
             .filter(|(k, _)| buildings_baked && only.is_none_or(|o| o.contains(k)))
             .map(|(k, m)| (Group::Building(k), m))
@@ -547,6 +551,7 @@ impl IllustratedArt {
         };
         Self {
             buildings,
+            walk_emitters,
             live: Vec::new(),
             herd: Vec::new(),
             nature: Vec::new(),
@@ -683,12 +688,19 @@ impl Art {
     }
 
     /// A walking or standing settler of `trade` with appearance variant from `id`, falling back to
-    /// the startup carrier sprites while [`PixelFolk`] finishes baking.
+    /// the startup carrier sprites until this outfit is ready.
     pub fn settler(&self, trade: crate::pixfolk::Trade, id: u32, dir: Vec2, moving: bool, phase: f32, carrying: bool) -> (&Sprite, &Sprite) {
         self.pixel_folk
             .as_ref()
-            .and_then(|px| px.person(trade, id, dir, moving, phase, carrying))
+            .map(|px| px.walkers())
+            .or_else(|| self.pixel_bake.as_ref().map(|bake| bake.walkers()))
+            .and_then(|walkers| walkers.person(trade, id, dir, moving, phase, carrying))
             .unwrap_or_else(|| self.settlers.person(id, dir, moving, phase, carrying))
+    }
+
+    /// Smoke can keep running off screen without constructing walk meshes.
+    pub fn walk_emitters(&self, kind: BuildingKind) -> &[(Emit, Vec3)] {
+        self.illustrated.walk_emitters.iter().find(|(k, _)| *k == kind).map_or(&[], |(_, e)| e)
     }
 
     pub fn illustrated(&self) -> &IllustratedArt {

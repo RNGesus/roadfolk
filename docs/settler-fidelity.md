@@ -74,9 +74,10 @@ Each settler selects an `Outfit` from its `Trade` (and for carriers, `id % 3 == 
 ### 5. Bake performance and pacing
 
 - `ray_march()` computes a padded conservative AABB of positive primitives so empty rays reject immediately.
-- **Startup (`Settlers::bake()`):** bakes the 40 capped carrier slots (3 variants each) in parallel before the first frame (~110 ms natively).
+- **Startup (`Settlers::bake()`):** bakes 40 capped carrier slots and 12 counter poses (3 variants each) before the first frame.
 - **Background (`PixelBake` / `BakeQueue`):** incrementally ray-marches and uploads the remaining 504 jobs (bare-headed carriers, 6 worker trades, 7 work poses, deer, donkeys, pen animals and wares) within a shared per-frame time budget. Interactive native batches cap at 4 cores (`batch_size(true) <= 4`) and WASM at 1, and the deadline is checked after each GPU upload so finishing never stalls a frame.
-- Measured native parallel bake in `pixel_sheet`: **544 ray-marches in ~1.42 s** (40 startup carrier slots in ~110 ms, 504 background jobs in ~1.31 s).
+- The game uses each outfit once its walking and carrying frames are complete.
+- Native `pixel_sheet` measurement for PR #12, excluding the new counter poses — **544 ray-marches in ~1.42 s** (40 startup carrier slots in ~110 ms, 504 background jobs in ~1.31 s).
 
 ## Remaining / optional work
 

@@ -126,7 +126,7 @@ fn block(g: &mut Geo, rng: &mut Rng, lo: Vec2, hi: Vec2, top: f32, holes: [Vec<H
         let keep: Vec<Hole> = holes.iter().map(|h| Hole { u: (h.u.0 - 0.4, h.u.1 + 0.4), z: (h.z.0, h.z.1 + 0.4) }).collect();
         kit::battlements(g, rng, f, *len, top, 0.35, 0.8, &keep, STONE);
         for h in holes {
-            f.boxed(g, Mat::Void, 1.0, h.u, h.z, (-0.45, -0.35), 0.0);
+            f.boxed(g, Mat::Interior, 1.0, h.u, h.z, (-0.45, -0.35), 0.0);
             f.boxed(g, STONE, 1.0, (h.u.0 - 0.3, h.u.1 + 0.3), (h.z.1, h.z.1 + 0.4), (-0.2, 0.18), kit::BEVEL);
         }
     }
@@ -210,7 +210,7 @@ fn gatehouse(g: &mut Geo, rng: &mut Rng) {
         f.boxed(g, STONE, 1.04, (-0.15, len + 0.15), (GATE_EAVE - 0.55, GATE_EAVE), (-WALL, 0.3), kit::BEVEL);
     }
     for f in [&gs, &gr] {
-        f.boxed(g, Mat::Void, 1.0, gwin.u, gwin.z, (-0.45, -0.35), 0.0);
+        f.boxed(g, Mat::Interior, 1.0, gwin.u, gwin.z, (-0.45, -0.35), 0.0);
         f.boxed(g, STONE, 1.0, (gwin.u.0 - 0.3, gwin.u.1 + 0.3), (gwin.z.1, gwin.z.1 + 0.4), (-0.2, 0.18), kit::BEVEL);
     }
     gate(g, rng, &gf, gate_u, gate_z, gate_w, gate_h);
@@ -248,7 +248,7 @@ fn turret(g: &mut Geo, rng: &mut Rng, t: &Tower, slots: &[Slot]) {
 fn arched_window(g: &mut Geo, rng: &mut Rng, f: &Frame, u0: f32, z0: f32, w: f32, h: f32) {
     let r = w * 0.5;
     let spring = z0 + h - r;
-    f.boxed(g, Mat::Void, 1.0, (u0, u0 + w), (z0, spring + r), (-0.5, -0.4), 0.0);
+    kit::room(g, f, u0, z0, w, h);
     f.boxed(g, Mat::DarkWood, 1.0, (u0 + r - 0.07, u0 + r + 0.07), (z0, spring + r - 0.05), (-0.42, -0.34), 0.0);
     kit::arch_ring(g, rng, f, u0, z0, w, h, STONE);
     f.boxed(g, STONE, 1.05, (u0 - 0.6, u0 + w + 0.6), (z0 - 0.35, z0), (-0.1, 0.35), kit::BEVEL);

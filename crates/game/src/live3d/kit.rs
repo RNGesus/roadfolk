@@ -529,9 +529,18 @@ pub fn slope(g: &mut Geo, rng: &mut Rng, tile: Mat, top: Vec3, r: Vec3, len: f32
     for row in 0..rows {
         let start = (slope_len - (row as f32 + 1.0) * TILE_STEP).max(0.0);
         let l = (slope_len - row as f32 * TILE_STEP - start).min(TILE_STEP + 0.45);
+        // Let neighbouring courses slip a little. Both tiles sharing a joint
+        // use the same offset, so the narrow gap stays constant at the verges.
+        let seam = |k: usize| {
+            let offset = if k == 0 || k == count { 0. } else {
+                let t = (k as f32 * 2.73 + row as f32 * 3.81 + len).sin();
+                tw * (0.052 * t + if row.is_multiple_of(2) { -0.07 } else { 0.07 })
+            };
+            -len + k as f32 * tw + offset
+        };
         for k in 0..count {
-            let a0 = -len + k as f32 * tw;
-            let tilt = 0.3 + rng.range(-0.03, 0.03);
+            let a0 = seam(k);
+            let tilt = 0.3 + rng.range(-0.045, 0.045);
             let along = (down * tilt.cos() + up * tilt.sin()).normalize();
             let mut thick = r.cross(along).normalize();
             if thick.dot(up) < 0.0 {
@@ -540,7 +549,7 @@ pub fn slope(g: &mut Geo, rng: &mut Rng, tile: Mat, top: Vec3, r: Vec3, len: f32
             let o = top + down * start + r * (a0 + 0.04) + up * 0.02;
             let shade = jitter(rng, 0.12) * if row == rows - 1 { 0.92 } else { 1.0 };
             let first = g.vertices.len();
-            pantile(g, tile, shade, o, r, along, thick, (tw - 0.12, l), TILE_T, TILE_ARCH);
+            pantile(g, tile, shade, o, r, along, thick, (seam(k + 1) - a0 - 0.12, l), TILE_T, TILE_ARCH);
             // Darker only where the tile tucks under the course above, so every course reads and
             // the exposed top stays flat and matte, as painted.
             tuck(g, first, o, along, l);
@@ -897,15 +906,48 @@ pub fn frame(g: &mut Geo, f: &Frame, u0: f32, z0: f32, w: f32, h: f32, to_ground
     f.boxed(g, Mat::Oak, 1.0, (u0 - t - 0.15, u0 + w + t + 0.15), (z0 + h, z0 + h + 0.42), (-0.45, 0.18), BEVEL);
 }
 
-/// A window with dark glass, a mullion cross, a stone sill and open shutters.
+/// A resident's feet and the direction they look out of the building.
+#[derive(Clone, Copy)]
+pub struct Station {
+    pub at: Vec3,
+    pub outward: Vec3,
+}
+
+/// Recess the room behind the wall. The shelf, crock and books sit behind
+/// the resident so they move in parallax as the walker passes the sill.
+pub fn room(g: &mut Geo, f: &Frame, u: f32, z: f32, w: f32, h: f32) {
+    let (end, top) = (u + w, z + h);
+    f.boxed(g, Mat::Interior, 1., (u, end), (z, top), (-1.84, -1.76), 0.);
+    for side in [u, end] {
+        f.boxed(g, Mat::Interior, 0.68, (side - 0.04, side + 0.04), (z, top), (-1.84, -0.36), 0.);
+    }
+    for level in [z, top] {
+        f.boxed(g, Mat::Interior, 0.55, (u, end), (level - 0.06, level + 0.06), (-1.84, -0.33), 0.);
+    }
+    if w < 1.35 || h < 1.3 { return; }
+    let level = z + h * 0.32;
+    f.boxed(g, Mat::Plank, 1.2, (u, end), (level - 0.11, level), (-1.77, -1.27), 0.025);
+    for (i, mat) in [Mat::Red, Mat::Sack, Mat::Banner].into_iter().enumerate() {
+        let start = end - 0.19 * (i + 1) as f32;
+        f.boxed(g, mat, 1.3, (start, start + 0.16), (level, level + [0.50, 0.42, 0.55][i]), (-1.69, -1.33), 0.015);
+    }
+    lathe(g, Mat::Copper, 1.2, f.at(u + 0.31, level, -1.51), Vec3::Z, &[(0.14, 0.), (0.22, 0.18), (0.10, 0.36), (0.13, 0.41)], 8);
+    // Prefer a street-facing window. Put the face to one side of the mullion.
+    if g.station.is_none_or(|s| f.n.dot(super::VIEW) > s.outward.dot(super::VIEW)) {
+        let at = f.at(u + 0.63 * w, (top - 4.92).max(0.06), -0.48);
+        g.station = Some(Station { at, outward: f.n });
+    }
+}
+
+/// A window with a mullion cross, a stone sill and open shutters.
 pub fn window(g: &mut Geo, rng: &mut Rng, f: &Frame, u0: f32, z0: f32, w: f32, h: f32) {
     casement(g, f, u0, z0, w, h);
     shutters(g, rng, f, u0, z0, w, h);
 }
 
-/// A window with dark glass, a mullion cross, an oak frame and a stone sill (no shutters).
+/// A recessed room with an oak frame and a stone sill (no shutters).
 pub fn casement(g: &mut Geo, f: &Frame, u0: f32, z0: f32, w: f32, h: f32) {
-    f.boxed(g, Mat::Void, 1.0, (u0, u0 + w), (z0, z0 + h), (-0.45, -0.35), 0.0);
+    room(g, f, u0, z0, w, h);
     let m = 0.16;
     f.boxed(g, Mat::Oak, 0.9, (u0 + w * 0.5 - m * 0.5, u0 + w * 0.5 + m * 0.5), (z0, z0 + h), (-0.4, -0.2), 0.0);
     f.boxed(g, Mat::Oak, 0.9, (u0, u0 + w), (z0 + h * 0.55 - m * 0.5, z0 + h * 0.55 + m * 0.5), (-0.4, -0.2), 0.0);
@@ -1210,16 +1252,16 @@ pub fn leaf_in(g: &mut Geo, mat: Mat, shade: f32, base: Vec3, dir: Vec3, len: f3
 pub fn sapling(g: &mut Geo, rng: &mut Rng, at: Vec3, h: f32) {
     let top = at + vec3(rng.range(-0.08, 0.08), rng.range(-0.08, 0.08), h * 0.86);
     rod(g, Mat::Bark, Mat::Bark, 1.0, at, top, 0.13, 6);
-    let tiers = 3;
+    let tiers = 4;
     let mut a = rng.range(0.0, TAU);
     for i in 0..tiers {
         let t = i as f32 / (tiers - 1) as f32;
         let z = at + (top - at) * (0.5 + 0.42 * t);
-        let len = h * (0.36 - 0.08 * t);
+        let len = h * (0.37 - 0.09 * t);
         for side in [-1.0f32, 1.0] {
             let out = vec3(a.cos(), a.sin(), 0.0) * side;
             let shade = jitter(rng, 0.08);
-            leaf(g, shade, z, out + Vec3::Z * (0.55 + 0.25 * t), len, len * 0.72);
+            leaf(g, shade, z, out + Vec3::Z * (0.55 + 0.25 * t), len, len * 0.84);
         }
         a += PI * 0.5 + rng.range(-0.35, 0.35);
     }
@@ -1916,7 +1958,7 @@ pub fn round_window(g: &mut Geo, rng: &mut Rng, c: Vec3, r: f32, s: Slot, mat: M
     let t = vec3(-n.y, n.x, 0.0);
     let at = |u: f32, zz: f32, d: f32| c + n * (r + d) + t * u + Vec3::Z * zz;
     let (w, (z0, z1)) = (s.w, s.z);
-    cuboid(g, Mat::Void, 1.0, at(-w * 0.5, z0, -SLIT_IN), t * w, Vec3::Z * (z1 - z0), n * 0.04, 0.0);
+    cuboid(g, Mat::Interior, 1.0, at(-w * 0.5, z0, -SLIT_IN), t * w, Vec3::Z * (z1 - z0), n * 0.04, 0.0);
     for side in [-1.0f32, 1.0] {
         let u0 = if side < 0.0 { -w * 0.5 - 0.42 } else { w * 0.5 };
         cuboid(g, mat, jitter(rng, 0.05), at(u0, z0, -0.25), t * 0.42, Vec3::Z * (z1 - z0), n * 0.4, BEVEL);
@@ -1933,7 +1975,7 @@ pub fn round_window(g: &mut Geo, rng: &mut Rng, c: Vec3, r: f32, s: Slot, mat: M
             let o = at(0.0, z1, -0.25) + radial * (w * 0.5) - tangent * (len * 0.5);
             cuboid(g, mat, jitter(rng, 0.05), o, tangent * len, radial * 0.42, n * 0.4, BEVEL);
         }
-        cuboid(g, Mat::Void, 1.0, at(-w * 0.5, z1, -SLIT_IN), t * w, Vec3::Z * (w * 0.45), n * 0.04, 0.0);
+        cuboid(g, Mat::Interior, 1.0, at(-w * 0.5, z1, -SLIT_IN), t * w, Vec3::Z * (w * 0.45), n * 0.04, 0.0);
     } else {
         cuboid(g, mat, jitter(rng, 0.05), at(-w * 0.5 - 0.5, z1, -0.25), t * (w + 1.0), Vec3::Z * 0.45, n * 0.42, BEVEL);
     }
@@ -2105,4 +2147,35 @@ pub fn banner_mat(g: &mut Geo, mat: Mat, at: Vec3, h: f32, dir: Vec3, w: f32, fh
             }
         });
     });
+}
+
+/// Low plants growing between a few stones. Each cluster has a darker skirt of
+/// broad leaves and a lighter upright centre. Keep doorways and work paths clear.
+pub fn verge(g: &mut Geo, rng: &mut Rng, at: Vec2, size: f32) {
+    for i in 0..3 {
+        let angle = i as f32 * 2.4 + rng.range(-0.3, 0.3);
+        let d = Vec2::from_angle(angle);
+        let r = size * rng.range(0.35, 0.7);
+        stone(g, rng, Mat::Rock, (at + d * size * 0.55).extend(0.), vec3(1., 0.72, 0.46) * r, angle);
+    }
+    for i in 0..12 {
+        let a = i as f32 * 2.4 + rng.range(-0.18, 0.18);
+        let d = Vec2::from_angle(a);
+        let t = i as f32 / 11.;
+        let dir = d.extend(0.32 + t * 1.65);
+        let len = size * rng.range(0.64, 1.04);
+        let base = (at + d * size * 0.12).extend(0.08);
+        leaf(g, 0.69 + 0.4 * t, base, dir, len, size * (0.54 - t * 0.22));
+    }
+}
+
+/// A fan of pale splinters and bark where wood is cut.
+pub fn chips(g: &mut Geo, rng: &mut Rng, at: Vec2, along: Vec2) {
+    for i in 0..10 {
+        let d = Vec2::from_angle(rng.range(0., TAU));
+        let p = at + along * rng.range(-1., 1.) + d * rng.range(0.1, 0.45);
+        let size = rng.range(0.3, 0.68);
+        let mat = if i % 3 == 0 { Mat::Bark } else { Mat::Plank };
+        stone(g, rng, mat, p.extend(0.04), vec3(size, size * 0.44, 0.16), d.y.atan2(d.x));
+    }
 }

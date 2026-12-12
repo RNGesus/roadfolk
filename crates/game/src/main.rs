@@ -17,6 +17,7 @@ mod roads;
 mod saves;
 mod shaders;
 mod store;
+mod sunlight;
 mod tune;
 mod figures;
 mod web;
@@ -40,8 +41,6 @@ const TH: f32 = 20.0; // row spacing (squashed for a 2.5D look)
 const HS: f32 = 3.0; // pixels per height unit
 const TOP_BAR: f32 = 44.0;
 const BOTTOM_BAR: f32 = 30.0;
-/// Ground offset of a shadow per screen pixel of height (sun in the north-west, late morning).
-const SUN_SHADOW: Vec2 = Vec2::new(0.55, 0.38);
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tool {
@@ -424,7 +423,7 @@ async fn play(args: Args) {
     for _ in 0..args.warmup {
         game.step_sim();
     }
-    // Walk portraits render their own meshes and don't show a HUD or settlers.
+    // Walk portraits render their own meshes. Building residents wear their trade outfits.
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(dir) = &args.walk_lineup {
         if args.ruins {
@@ -432,6 +431,8 @@ async fn play(args: Args) {
         } else if args.nature {
             walk::nature_lineup(game, dir);
         } else {
+            game.art.skip_map_baking();
+            game.art.finish_baking();
             walk::lineup(game, &args.kinds, dir);
         }
         return;
@@ -737,8 +738,8 @@ impl Game {
         // Smoke, sparks and the rest follow work like the sails, in real time (x16 would turn
         // smoke into a jet), standing still while paused. First person draws the live models, so
         // their emitters (where they are is the walk's business; only the kinds and order matter).
-        let emitters: Vec<Vec<(live3d::Emit, Vec2)>> = match &mut self.walk {
-            Some(walk) => self.world.buildings.iter().map(|b| walk.emitters(b.kind).iter().map(|&(k, _)| (k, Vec2::ZERO)).collect()).collect(),
+        let emitters: Vec<Vec<(live3d::Emit, Vec2)>> = match &self.walk {
+            Some(_) => self.world.buildings.iter().map(|b| self.art.walk_emitters(b.kind).iter().map(|&(k, _)| (k, Vec2::ZERO)).collect()).collect(),
             None => self.world.buildings.iter().map(|b| self.art.get(b.kind).emitters().collect()).collect(),
         };
         let world = &self.world;
@@ -1081,7 +1082,8 @@ impl Game {
         self.art.want_ruins(&self.world);
         self.art.prepare_frame(z);
         self.gfx.begin_scene();
-        self.gfx.draw_terrain(t, z);
+        let light = sunlight::Light::at(self.world.tick);
+        self.gfx.draw_terrain(t, z, light);
 
         // Placement hints (and, for mines and fishers, what lies underneath)
         match self.tool {
@@ -1229,18 +1231,18 @@ impl Game {
         sprites.sort_by(|a, b| a.0.total_cmp(&b.0));
 
         // Soft shadows: silhouettes into their own layer, so overlapping shadows merge.
-        self.gfx.begin_shadows();
+        self.gfx.begin_shadows(light);
         for (_, s) in &sprites {
-            self.draw_shadow(s, z, t);
+            self.draw_shadow(s, z, t, light.shadow());
         }
-        self.gfx.end_shadows();
+        self.gfx.end_shadows(light);
 
         for (_, s) in &sprites {
             if let Some((sprite, at)) = self.illustrated_nature(s, z) {
                 sprite.draw(at, WHITE);
                 continue;
             }
-            if self.draw_pixel_folk(s, z, t, false) {
+            if self.draw_pixel_folk(s, z, t, None) {
                 continue;
             }
             // Young fields and animals still have stand-ins while their sprites bake.
@@ -1279,7 +1281,7 @@ impl Game {
             }
         }
 
-        self.gfx.finish();
+        self.gfx.finish(light);
         if !hud {
             return;
         }
@@ -1311,15 +1313,15 @@ impl Game {
     }
 
     /// Silhouette of a sprite's shadow, cast away from the sun onto the ground.
-    fn draw_shadow(&self, s: &Sprite, z: f32, t: f32) {
-        let up = |p: Vec2, h: f32| p + SUN_SHADOW * h;
+    fn draw_shadow(&self, s: &Sprite, z: f32, t: f32, offset: Vec2) {
+        let up = |p: Vec2, h: f32| p + offset * h;
         // Live nature casts its shadow as the paintings do, from its silhouette, so a tree's
         // shadow stays the size of the painted one's.
         if let Some((sprite, at)) = self.illustrated_nature(s, z) {
-            sprite.draw_shadow(at, 1.0);
+            sprite.draw_shadow(at, 1.0, offset);
             return;
         }
-        if self.draw_pixel_folk(s, z, t, true) {
+        if self.draw_pixel_folk(s, z, t, Some(offset)) {
             return;
         }
         match *s {
@@ -1331,28 +1333,28 @@ impl Game {
                 thick_line(p, up(p, 15.0 * z), 1.5 * z);
                 draw_triangle(up(p, 15.0 * z), up(p, 9.0 * z), up(p, 12.5 * z) + vec2(8.0 * z, 0.0), WHITE);
                 for (i, q) in flag_ware_slots(flag.goods.len(), p, z, None) {
-                    self.draw_ground_ware_shadow(q, z, self.world.goods[&flag.goods[i]].ware);
+                    self.draw_ground_ware_shadow(q, z, self.world.goods[&flag.goods[i]].ware, offset);
                 }
             }
             Sprite::Building(b) => {
                 let bl = &self.world.buildings[b as usize];
                 if let Some((mill, angle)) = self.live_mill(b as usize) {
-                    mill.shadow(self.sp(bl.node), z, angle);
+                    mill.shadow(self.sp(bl.node), z, angle, offset);
                     return;
                 }
                 if let Some(live) = self.art.live(bl.kind).filter(|_| bl.is_active()) {
-                    live.shadow(self.sp(bl.node), z);
-                    self.draw_herd(b as usize, z, true);
+                    live.shadow(self.sp(bl.node), z, &self.gfx.cast);
+                    self.draw_herd(b as usize, z, Some(offset));
                     return;
                 }
                 let sprite = self.art.get(bl.kind);
                 let at = sprite.place(self.sp(bl.node), z);
-                sprite.draw_shadow(at, bl.build_fraction());
-                self.draw_herd(b as usize, z, true);
+                sprite.draw_shadow(at, bl.build_fraction(), offset);
+                self.draw_herd(b as usize, z, Some(offset));
                 if let BuildState::Construction { delivered, .. } = &bl.state {
                     for (q, ware, present) in checklist_slots(vec2(at.pos.x + at.size.x * 0.85, at.ground), z, bl.kind, delivered) {
                         if present {
-                            self.draw_ground_ware_shadow(q, z, ware);
+                            self.draw_ground_ware_shadow(q, z, ware, offset);
                         }
                     }
                 }
@@ -1383,7 +1385,7 @@ impl Game {
                 let r = &self.world.ruins.all()[i as usize];
                 let p = self.sp(r.node);
                 if let Some(body) = self.art.ruin(&self.world.map, r).and_then(|a| a.body.as_ref()) {
-                    body.shadow(p, z);
+                    body.shadow(p, z, &self.gfx.cast);
                     return;
                 }
                 let (w, h) = match r.kind {
@@ -1410,10 +1412,10 @@ impl Game {
     }
 
     /// Shadow of a pixel ware lying on the ground at `p`.
-    fn draw_ground_ware_shadow(&self, p: Vec2, z: f32, w: Ware) {
+    fn draw_ground_ware_shadow(&self, p: Vec2, z: f32, w: Ware, offset: Vec2) {
         if let Some(px) = self.art.pixel_folk() {
             let sprite = px.ware(ware_index(w));
-            sprite.draw_shadow(sprite.place(p, z), 1.0);
+            sprite.draw_shadow(sprite.place(p, z), 1.0, offset);
         }
     }
 
@@ -1491,7 +1493,7 @@ impl Game {
     }
 
     /// The animals in building `b`'s pens, or their `shadow`s.
-    fn draw_herd(&self, b: usize, z: f32, shadow: bool) {
+    fn draw_herd(&self, b: usize, z: f32, shadow: Option<Vec2>) {
         let bl = &self.world.buildings[b];
         let sprite = self.art.get(bl.kind);
         let node = self.sp(bl.node);
@@ -1499,11 +1501,22 @@ impl Game {
             let (Some(at), Some(ahead)) = (sprite.ground_point(v.pos), sprite.ground_point(v.pos + v.heading)) else { continue };
             let Some(s) = self.art.pen_animal(v.donkey, v.young, ahead - at, v.moving, v.phase) else { continue };
             let place = s.place(node + at * z, z);
-            if shadow {
-                s.draw_shadow(place, 1.0);
+            if let Some(offset) = shadow {
+                s.draw_shadow(place, 1.0, offset);
             } else {
                 s.draw(place, WHITE);
             }
+        }
+    }
+
+    /// One visual state for both cameras. The well follows the actual batch
+    /// timer, and only delivered flour occupies a slot on the bakery rack.
+    fn building_phase(&self, index: usize) -> f32 {
+        let b = &self.world.buildings[index];
+        match b.kind {
+            BuildingKind::Well => live3d::well::phase(b.work_timer),
+            BuildingKind::Bakery => live3d::bakery::phase(b.stock[Ware::Flour]),
+            _ => self.sails.get(index).map_or(0., |s| s.0),
         }
     }
 
@@ -1518,20 +1531,18 @@ impl Game {
     fn draw_building(&self, b: usize, z: f32) {
         let bl = &self.world.buildings[b];
         if let Some((mill, angle)) = self.live_mill(b) {
-            mill.draw(self.sp(bl.node), z, angle);
+            mill.draw(self.sp(bl.node), z, angle, sunlight::Light::at(self.world.tick), sunlight::condition(&self.world, bl).x);
             return;
         }
         let sprite = self.art.get(bl.kind);
         let at = sprite.place(self.sp(bl.node), z);
         match bl.state {
             BuildState::Active => {
-                // A live model with a turning part (the sawmill's blade) is drawn turned to its angle.
-                let angle = self.sails.get(b).map_or(0.0, |s| s.0);
                 match self.art.live(bl.kind) {
-                    Some(live) => live.frame(angle).draw(at, WHITE),
+                    Some(live) => self.gfx.building(live.frame(self.building_phase(b)), at, sunlight::condition(&self.world, bl)),
                     None => sprite.draw(at, WHITE),
                 }
-                self.draw_herd(b, z, false);
+                self.draw_herd(b, z, None);
                 let emitters: Vec<_> = sprite.emitters().collect();
                 self.fx.draw(b, self.sp(bl.node), z, &emitters);
             }
@@ -1604,11 +1615,11 @@ impl Game {
 
     /// Draws a settler or, once baked, a pack donkey or deer as pixel art (or its `shadow`).
     /// Returns whether it drew the figure.
-    fn draw_pixel_folk(&self, s: &Sprite, z: f32, t: f32, shadow: bool) -> bool {
+    fn draw_pixel_folk(&self, s: &Sprite, z: f32, t: f32, shadow: Option<Vec2>) -> bool {
         let folk = self.art.pixel_folk();
         let draw = |sprite: &art::Sprite, at: art::Placement, tint: Color| {
-            if shadow {
-                sprite.draw_shadow(at, 1.0);
+            if let Some(offset) = shadow {
+                sprite.draw_shadow(at, 1.0, offset);
             } else {
                 sprite.draw(at, tint);
             }
@@ -1622,14 +1633,14 @@ impl Game {
                 let mut at = load.place(anchor, z);
                 at.ground = p.y;
                 draw(load, at, WHITE);
-            } else if !shadow {
+            } else if shadow.is_none() {
                 draw_ware(anchor, z, w);
             }
         };
         // A figure, its shirt tinted, and a ware on its head.
         let figure = |(body, cloth): (&art::Sprite, &art::Sprite), p: Vec2, shirt: Color, ware: Option<(Ware, pixfolk::Trade)>| {
             draw(body, body.place(p, z), WHITE);
-            if !shadow {
+            if shadow.is_none() {
                 cloth.draw(cloth.place(p, z), shirt_tint(shirt));
             }
             if let Some((w, trade)) = ware {
@@ -1809,6 +1820,9 @@ fn ware_index(w: Ware) -> usize {
 
 fn worker_shirt(kind: BuildingKind) -> Color {
     match kind {
+        BuildingKind::Bakery => Color::from_rgba(232, 210, 158, 255),
+        BuildingKind::Sawmill => Color::from_rgba(191, 95, 43, 255),
+        BuildingKind::Toolmaker => Color::from_rgba(91, 150, 155, 255),
         BuildingKind::Woodcutter => Color::from_rgba(190, 60, 50, 255),
         BuildingKind::Forester => Color::from_rgba(60, 140, 70, 255),
         BuildingKind::Fisher => Color::from_rgba(50, 120, 150, 255),

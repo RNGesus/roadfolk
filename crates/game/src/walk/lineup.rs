@@ -29,7 +29,7 @@ pub fn lineup(game: &Game, kinds: &[BuildingKind], dir: &str) {
             let (col, row) = (i % 2, i / 2);
             // GL viewports count rows from the bottom.
             let viewport = ((col as f32 * w) as i32, ((1 - row) as f32 * h) as i32, w as i32, h as i32);
-            scene.portrait(kind, azimuth.to_radians(), viewport, aloft);
+            scene.portrait(kind, azimuth.to_radians(), viewport, aloft, game);
             aloft |= kind == BuildingKind::Mill;
             set_default_camera();
             draw_text(label, col as f32 * w + 12., row as f32 * h + 26., 24., BLACK);

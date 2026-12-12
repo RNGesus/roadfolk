@@ -21,7 +21,21 @@ const OVEN: Vec2 = Vec2::new(-0.6, 4.62);
 const OVEN_R: f32 = 3.15;
 const HEARTH: f32 = 2.5;
 
+const SACKS: usize = 4;
+
+pub fn phase(flour: u32) -> f32 {
+    (flour.min(SACKS as u32) as f32 + 0.5) / (SACKS + 1) as f32
+}
+
 pub fn model() -> Model {
+    // The map shares sun and sky maps across poses, and both views share a
+    // ground shadow. Only the permanent rack can cast into those maps.
+    let mut m = build(0);
+    m.poses = (0..=SACKS).map(|n| build(n).geo).collect();
+    m
+}
+
+fn build(flour: usize) -> Model {
     let mut g = Geo::default();
     let mut rng = Rng::new(0xBA4E);
     let front = Frame::new(vec3(X1, Y0, 0.0), Vec3::Y, Vec3::X);
@@ -30,8 +44,8 @@ pub fn model() -> Model {
     let rear = Frame::new(vec3(X0, Y0, 0.0), Vec3::X, -Vec3::Y);
     let (wide, deep) = (Y1 - Y0, X1 - X0);
 
-    // The front: a shuttered window, then the arched door up two steps beside the oven.
-    let window = Hole { u: (1.6, 3.7), z: (3.0, 5.5) };
+    // The front: a serving hatch, then the arched door up two steps beside the oven.
+    let window = Hole { u: (1.28, 4.04), z: (2.86, 5.64) };
     let (door_u, door_z) = (5.3, 1.65);
     let door = kit::arched_hole(door_u, door_z, DOOR_W, DOOR_H);
 
@@ -48,7 +62,17 @@ pub fn model() -> Model {
     }
     kit::dress(&mut g, &mut rng, &back, &back_holes, true);
     kit::dress(&mut g, &mut rng, &rear, &rear_holes, true);
-    kit::window(&mut g, &mut rng, &front, window.u.0, window.z.0, window.u.1 - window.u.0, window.z.1 - window.z.0);
+    // An open serving hatch, with the baker behind the cooling shelf.
+    let (u, z) = (window.u.0, window.z.0);
+    let (w, h) = (window.u.1 - u, window.z.1 - z);
+    kit::frame(&mut g, &front, u, z, w, h, false);
+    kit::room(&mut g, &front, u, z, w, h);
+    g.station = Some(kit::Station { at: front.at(u + 1.34, z - 2.32, -0.30), outward: front.n });
+    let mut bread = Rng::new(0xB0A7);
+    front.boxed(&mut g, Mat::Plank, 1., (u - 0.08, u + w + 0.08), (z - 0.12, z + 0.1), (-1.1, 0.32), 0.04);
+    for centre in [u + 0.58, u + 1.38, u + 2.18] {
+        kit::loaf(&mut g, &mut bread, Mat::Bread, front.at(centre, z + 0.12, -0.08), Vec3::X, 0.93, 0.37);
+    }
     kit::arched_door(&mut g, &mut rng, &front, door_u, door_z, DOOR_W, DOOR_H);
     kit::steps(&mut g, &mut rng, &front, door_u - 0.6, door_u + DOOR_W + 0.6, 3, door_z / 3.0, 0.72);
     kit::awning(&mut g, &mut rng, &front, (door_u - 0.8, door_u + DOOR_W + 0.8), door_z + DOOR_H + 0.5, 1.7, 0.8);
@@ -72,12 +96,28 @@ pub fn model() -> Model {
     let mouth = oven(&mut g, &mut rng);
 
     // Flour by the window, water by the steps, bread out by the oven.
-    kit::sack(&mut g, &mut rng, vec3(6.8, -6.5, 0.0), 1.0, 2.0);
-    kit::sack(&mut g, &mut rng, vec3(6.9, -4.6, 0.0), 0.95, 1.85);
+    // A stepped rack keeps the flour off damp ground. Use a separate stream so
+    // delivering a sack never rearranges the loaves, barrel staves or garden.
+    let mut cloth = Rng::new(0xF10A);
+    for (x, h) in [(5.86, 0.88), (6.95, 0.33)] {
+        for y in [-7.36, -4.58] {
+            kit::block(&mut g, Mat::Oak, 0.85, vec3(x, y, 0.), vec3(x + 1.08, y + 0.27, h - 0.18), 0.04);
+        }
+        kit::block(&mut g, Mat::Plank, 1., vec3(x, -7.55, h - 0.18), vec3(x + 1.09, -4.08, h), 0.05);
+    }
+    let slots = [(6.42, -6.84, 0.88), (6.42, -5.23, 0.88), (7.47, -6.48, 0.33), (7.47, -4.84, 0.33)];
+    for (x, y, z) in slots.into_iter().take(flour) {
+        kit::sack(&mut g, &mut cloth, vec3(x, y, z), 0.57, 1.65);
+    }
     kit::barrel(&mut g, &mut rng, vec3(7.1, 3.4, 0.0), 0.95, 2.4, Mat::Water);
     kit::bread_basket(&mut g, &mut rng, vec3(5.4, 5.8, 0.0), 1.6);
 
-    Model { geo: g, emitters: vec![(Emit::Smoke, smoke), (Emit::Glow, mouth)], spin: None, lamp: None, ..Default::default() }
+    kit::verge(&mut g, &mut rng, vec2(-4.4, 3.2), 1.53);
+    kit::verge(&mut g, &mut rng, vec2(-4.45, 5.0), 0.88);
+    kit::verge(&mut g, &mut rng, vec2(3.2, 2.3), 0.91);
+    kit::verge(&mut g, &mut rng, vec2(-5.9, -6.3), 1.35);
+
+    Model { geo: g, emitters: vec![(Emit::Smoke, smoke), (Emit::Glow, mouth)], spin: None, lamp: Some((mouth + Vec3::Z * 0.25, 0.58)), ..Default::default() }
 }
 
 /// The domed oven on a ring of stone blocks, its arched brick mouth turned to the front with
@@ -159,6 +199,26 @@ fn oven(g: &mut Geo, rng: &mut Rng) -> Vec3 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_visible_sack_for_each_unit_of_delivered_flour() {
+        let building = model();
+        let cap = sim::BuildingKind::Bakery.inputs().iter().find(|i| i.wares.contains(&sim::Ware::Flour)).unwrap().cap;
+        let n = building.poses.len();
+        assert_eq!(n, cap as usize + 1);
+        let empty = building.poses[0].vertices.len();
+        assert_eq!(building.geo.vertices.len(), empty, "shared shadow caster must exclude flour");
+        let (view, _) = super::super::fit(&building.geo, super::super::VIEW, 1.5);
+        let sack = building.poses[1].vertices.len() - empty;
+        assert!(sack > 0);
+        for count in 0..=cap {
+            let frame = (phase(count) * n as f32) as usize;
+            let pose = &building.poses[frame];
+            assert_eq!(pose.vertices.len(), empty + count as usize * sack);
+            assert!(pose.vertices.iter().all(|v| view.project_point3(v.position).abs().max_element() < 1.), "sacks clipped by shared view");
+        }
+        assert_eq!(phase(cap + 1), phase(cap));
+    }
 
     #[test]
     fn smoke_comes_from_the_chimney_top() {
