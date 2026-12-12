@@ -21,6 +21,16 @@ const REACH: f32 = 28.0;
 /// passes the one sun; one drawn turned any way passes the sun from round about at its height,
 /// so it is shaded where the sun can't reach from any side (a trunk under its crown).
 pub fn bake(geo: &mut Geo, suns: &[Vec3]) {
+    trace(geo, suns, false);
+}
+
+/// Pack 17 sun visibility bits above the five material bits. The largest
+/// value fits exactly in a float. Decode before interpolating across a face.
+pub fn building(geo: &mut Geo) {
+    trace(geo, &crate::sunlight::directions(), true);
+}
+
+fn trace(geo: &mut Geo, suns: &[Vec3], building: bool) {
     let Some(grid) = Grid::of(geo) else { return };
     let sky = live3d::sky_directions();
     let suns: Vec<Vec3> = suns.iter().map(|s| s.normalize()).collect();
@@ -56,6 +66,12 @@ pub fn bake(geo: &mut Geo, suns: &[Vec3]) {
         }
         let seen = if total > 0.0 { seen / total } else { 1.0 };
         v.color[3] = (seen * 255.0).round() as u8;
+        if building {
+            debug_assert!((0. ..32.).contains(&v.normal.w));
+            v.normal.w += (sun_open * 32) as f32;
+            v.color[3] = 100 + (seen * 155.) as u8;
+            continue;
+        }
         let facing = suns.iter().enumerate().filter(|(_, s)| n.dot(**s) > 0.0);
         let (lit, facing) = facing.fold((0, 0), |(lit, all), (i, _)| (lit + (sun_open >> i & 1), all + 1));
         if facing > 0 {

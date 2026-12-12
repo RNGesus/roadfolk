@@ -46,6 +46,8 @@ pub struct Building {
     pub node: NodeId,
     pub flag: u32,
     pub state: BuildState,
+    /// Tick when construction finished. Only meaningful for active buildings.
+    pub completed_at: u64,
     /// Inputs waiting to be processed (warehouse stock for warehouses).
     pub stock: Stock,
     /// Goods already on their way here.
@@ -656,6 +658,7 @@ impl World {
             node: n,
             flag: fid,
             state: BuildState::Construction { delivered: Stock::ZERO, progress: 0 },
+            completed_at: 0,
             stock: Stock::ZERO,
             incoming: Stock::ZERO,
             output: Vec::new(),
@@ -805,6 +808,7 @@ impl World {
                     let progress = progress + 1;
                     if progress >= kind.build_ticks() {
                         self.buildings[b].state = BuildState::Active;
+                        self.buildings[b].completed_at = self.tick;
                         if !kind.spec().tool {
                             self.staff(b);
                         }

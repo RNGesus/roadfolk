@@ -1,6 +1,6 @@
 //! Immutable walk geometry. Macroquad still batches roads, flags and billboards; each raw
 //! pass flushes that work first and loads the same color/depth buffers without clearing them.
-use crate::live3d::Geo;
+use crate::{live3d::Geo, sunlight::Light};
 use macroquad::miniquad::{
     self as mq, BufferLayout, BufferSource, BufferType, BufferUsage, Comparison, CullFace,
     PassAction, PipelineParams, RenderingBackend, ShaderMeta, TextureId, UniformBlockLayout,
@@ -47,7 +47,7 @@ impl Drop for MeshBuffer {
 
 pub(super) const OPEN_CUT: f32 = 10_000.;
 
-pub(super) const INSTANCE_UNIFORMS: [(&str, UniformType); 8] = [
+pub(super) const INSTANCE_UNIFORMS: [(&str, UniformType); 10] = [
     ("Cut", UniformType::Float1),
     ("Sun", UniformType::Float3),
     ("Eye", UniformType::Float3),
@@ -56,6 +56,8 @@ pub(super) const INSTANCE_UNIFORMS: [(&str, UniformType); 8] = [
     ("Occluded", UniformType::Float1),
     ("Aloft", UniformType::Float1),
     ("Haze", UniformType::Float1),
+    ("Day", UniformType::Float4),
+    ("Condition", UniformType::Float4),
 ];
 
 pub(super) fn pipeline_params(cull_face: CullFace) -> PipelineParams {
@@ -68,6 +70,7 @@ pub(super) struct View {
     viewport: Option<(i32, i32, i32, i32)>,
     sun: Vec3,
     pub eye: Vec3,
+    pub light: Light,
     /// How much the distance hazes what is drawn: 1 in the walk, 0 for portraits.
     pub haze: f32,
 }
@@ -78,7 +81,7 @@ impl View {
         let gl = unsafe { get_internal_gl() }.quad_gl;
         let pass = gl.get_active_render_pass();
         let projection = gl.get_projection_matrix();
-        Self { projection, pass, viewport: cam.viewport, sun, eye: cam.position, haze: 1. }
+        Self { projection, pass, viewport: cam.viewport, sun, eye: cam.position, haze: 1., light: Light::at(0) }
     }
 }
 
@@ -98,12 +101,13 @@ pub(super) struct Instance {
     pub lamp: Vec4,
     pub ghost: Vec4,
     pub lighting: Lighting,
+    pub condition: Vec4,
     pub aloft: bool,
 }
 
 impl Instance {
     pub fn at(model: Mat4) -> Self {
-        Self { model, cut: OPEN_CUT, lamp: Vec4::ZERO, ghost: Vec4::ZERO, lighting: Lighting::Open, aloft: false }
+        Self { model, cut: OPEN_CUT, lamp: Vec4::ZERO, ghost: Vec4::ZERO, lighting: Lighting::Open, condition: Vec4::ZERO, aloft: false }
     }
 }
 
@@ -120,6 +124,8 @@ struct Uniforms {
     occluded: f32,
     aloft: f32,
     haze: f32,
+    day: [f32; 4],
+    condition: [f32; 4],
 }
 
 pub(super) struct Renderer {
@@ -207,6 +213,8 @@ impl Pass<'_> {
             occluded: instance.lighting as u8 as f32,
             aloft: if instance.aloft { 1. } else { 0. },
             haze: self.view.haze,
+            day: self.view.light.phase.to_array(),
+            condition: instance.condition.to_array(),
         };
         self.ctx.apply_uniforms(UniformsSource::table(&uniforms));
         for mesh in meshes {

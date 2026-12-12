@@ -102,6 +102,7 @@ pub fn model() -> Model {
     let bench_at = Frame::new(vec3(XB + 0.1, Y0 + WALL, 0.0), Vec3::Y, Vec3::X);
     let (bu, bd, bh) = ((4.0, 7.4), 1.6, 2.6);
     kit::workbench(&mut g, &mut rng, &bench_at, bu, bd, bh);
+    g.station = Some(kit::Station { at: bench_at.at(5.5, 0.25, bd + 0.96), outward: -Vec3::X });
     let top = bh + 0.22;
     // A bundle of iron bars (the iron coming in), a pair of tongs and a hammer.
     for k in 0..3 {

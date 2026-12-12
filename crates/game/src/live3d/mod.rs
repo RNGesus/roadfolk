@@ -76,6 +76,8 @@ pub enum Mat {
     Limestone,
     /// The mortar and the wall core between blocks.
     Mortar,
+    /// The back wall of a room visible through a window.
+    Interior,
     /// Lime plaster.
     Plaster,
     /// Structural timber: posts, beams, frames, lintels.
@@ -241,6 +243,7 @@ enum Grain {
     HewnBasaltRim = 22,
     /// The leathery yellow-green leaves at the watchtower's foot.
     MatteLeaf = 23,
+    Interior = 24,
 }
 
 impl Mat {
@@ -270,6 +273,7 @@ impl Mat {
             Blaze => [255, 212, 64],
             HotBread => [212, 118, 48],
             Void => [40, 26, 20],
+            Interior => [108, 61, 33],
             Endgrain => [226, 170, 104],
             Bark => [110, 68, 38],
             Water => [64, 118, 140],
@@ -335,6 +339,7 @@ impl Mat {
             Lichen => Grain::Plain,
             RuneCyan | RuneAmber | RuneViolet | RuneCrimson => Grain::Rune,
             Plaster => Grain::Plaster,
+            Interior => Grain::Interior,
             Oak | Trunk | Plank | DarkWood | Bark | Wicker | Thatch | Driftwood => Grain::Wood,
             Sack | Hay | Red | Banner => Grain::Cloth,
             Ember | Flame | Blaze | HotBread | Lamp => Grain::Glow,
@@ -359,6 +364,8 @@ pub struct Geo {
     /// The openings left in walls and the wall dressing laid round them, so a test can check
     /// that no stone, quoin or beam reaches into a door, window or furnace mouth.
     pub walls: Vec<WallMark>,
+    /// One place for a resident, even if the room has several windows.
+    pub station: Option<kit::Station>,
     /// Nesting depth inside [`Geo::roof_top`]; vertices added while > 0 are roof-top ornaments
     /// (cupolas, banner poles, chimneys, finials) exempt from the roof height cap.
     #[cfg(test)]
@@ -628,6 +635,7 @@ impl Geo {
             part: self.part,
             hold: 0,
             walls: self.walls.clone(),
+            station: self.station,
             #[cfg(test)]
             roof_top_depth: 0,
             #[cfg(test)]
@@ -657,7 +665,7 @@ pub struct Baked {
     pub top: f32,
     frames: Vec<crate::art::Sprite>,
     cycle: f32,
-    shadow: Option<(Texture2D, Rect)>,
+    shadow: Option<crate::sunlight::Shade>,
 }
 
 impl Baked {
@@ -676,13 +684,10 @@ impl Baked {
         self.frames.get(i).unwrap_or(&self.sprite)
     }
 
-    /// The building's shadow for the game's shadow layer: the model flattened onto the ground
-    /// along the same sun offset as every other sprite (`SUN_SHADOW`), so it matches trees and
-    /// people around it.
-    pub fn shadow(&self, node: Vec2, zoom: f32) {
-        let Some((tex, r)) = &self.shadow else { return };
-        let params = DrawTextureParams { dest_size: Some(r.size() * zoom), ..Default::default() };
-        draw_texture_ex(tex, node.x + r.x * zoom, node.y + r.y * zoom, WHITE, params);
+    pub fn shadow(&self, node: Vec2, zoom: f32, material: &Material) {
+        if let Some(shade) = &self.shadow {
+            shade.map(node, zoom, material);
+        }
     }
 }
 
@@ -695,13 +700,13 @@ pub fn top(geo: &Geo) -> f32 {
 }
 
 /// The model flattened onto the ground along the sun offset, at `node` and `zoom`.
-pub(super) fn shadow_matrix(node: Vec2, zoom: f32) -> Mat4 {
+pub(super) fn shadow_matrix(node: Vec2, zoom: f32, offset: Vec2) -> Mat4 {
     use std::f32::consts::FRAC_1_SQRT_2;
 
     let k = UNIT * zoom;
     let x = vec2(-1.0, 0.5) * FRAC_1_SQRT_2 * k;
     let y = vec2(1.0, 0.5) * FRAC_1_SQRT_2 * k;
-    let h = crate::SUN_SHADOW * (0.866_025_4 * k);
+    let h = offset * (0.866_025_4 * k);
     Mat4::from_cols(
         x.extend(0.0).extend(0.0),
         y.extend(0.0).extend(0.0),
@@ -967,7 +972,7 @@ impl Baker {
             let frame = self.shoot(job, &meshes);
             job.frames.push(frame);
         } else {
-            let shadow = (!job.model.silhouette_shadow).then(|| bake_shadow(&self.rt, &self.depth, &job.model.geo, &job.meshes));
+            let shadow = (!job.model.silhouette_shadow).then(|| crate::sunlight::Shade::new(&job.model.geo));
             let cycle = job.model.spin.as_ref().map_or(1.0, |spin| spin.cycle);
             let sprite = job.sprite.take().expect("the plain pose is baked before the shadow");
             let top = top(&job.model.geo);
@@ -1013,7 +1018,26 @@ impl Baker {
             hi: p.hi.map(|c| c / u),
             gate: p.gate.map(|g| g.map(|c| c / u)),
         });
-        crate::art::Sprite::from_baked(w, h, &rgba, anchor, BAKE).with_emitters(size, emitters).with_ground(size, ground, pens.collect())
+        let mut sprite = crate::art::Sprite::from_baked(w, h, &rgba, anchor, BAKE).with_emitters(size, emitters).with_ground(size, ground, pens.collect());
+        if !model.silhouette_shadow {
+            // Recover only opaque material samples from the parts pass. Keep
+            // the colour sprite unchanged for menus, placement and lineups.
+            let mut surface = vec![0u8; w * h * 4];
+            for (i, dst) in surface.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                let x = i % w * SUPERSAMPLE;
+                let y = sh - 1 - i / w * SUPERSAMPLE;
+                let code = ids[(y * sw + x) * 4 + 3];
+                if let Some(value) = code.checked_sub(200) {
+                    let grain = value / 5;
+                    dst[0] = (value % 5) * 63;
+                    dst[1] = match grain { 2 | 3 => 255, 1 | 4 => 110, _ => 0 };
+                    dst[2] = if grain == 9 { 255 } else { 0 };
+                    dst[3] = if grain == 6 { 0 } else { 255 };
+                }
+            }
+            sprite.surface = Some(crate::art::mip_texture(w as u32, h as u32, &surface, false));
+        }
+        sprite
     }
 }
 
@@ -1027,28 +1051,6 @@ pub struct BakeJob {
     step: usize,
     sprite: Option<crate::art::Sprite>,
     frames: Vec<crate::art::Sprite>,
-}
-
-/// The ground shadow of `geo` as a white mask on clear, rendered through the corner of `rt`
-/// ([`BAKE`] pixels per world pixel), and where it lies in world pixels from the node.
-fn bake_shadow(rt: &RenderTarget, material: &Material, geo: &Geo, meshes: &[Mesh]) -> (Texture2D, Rect) {
-    let m = shadow_matrix(Vec2::ZERO, 1.0);
-    let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
-    for v in &geo.vertices {
-        let p = m.transform_point3(v.position).truncate();
-        lo = lo.min(p);
-        hi = hi.max(p);
-    }
-    let (lo, hi) = (lo - 1.0, hi + 1.0);
-    let (w, h) = (((hi.x - lo.x) * BAKE).ceil() as usize, ((hi.y - lo.y) * BAKE).ceil() as usize);
-    // The top of the shadow at -1, so the first row read back is its top row.
-    let flat = Mat4::orthographic_rh_gl(lo.x, hi.x, lo.y, hi.y, -1.0, 1.0) * m;
-    push_camera_state();
-    render(rt, (w, h), flat, BLANK, material, meshes);
-    pop_camera_state();
-    let mask: Vec<u8> = read(rt, w, h).chunks(4).flat_map(|p| [255, 255, 255, p[3]]).collect();
-    let tex = crate::art::mip_texture(w as u32, h as u32, &mask, false);
-    (tex, Rect::new(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y))
 }
 
 /// The warm dark brown of the paintings' line work.

@@ -17,6 +17,7 @@ mod roads;
 mod saves;
 mod shaders;
 mod store;
+mod sunlight;
 mod tune;
 mod figures;
 mod web;
@@ -40,8 +41,6 @@ const TH: f32 = 20.0; // row spacing (squashed for a 2.5D look)
 const HS: f32 = 3.0; // pixels per height unit
 const TOP_BAR: f32 = 44.0;
 const BOTTOM_BAR: f32 = 30.0;
-/// Ground offset of a shadow per screen pixel of height (sun in the north-west, late morning).
-const SUN_SHADOW: Vec2 = Vec2::new(0.55, 0.38);
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tool {
@@ -424,7 +423,7 @@ async fn play(args: Args) {
     for _ in 0..args.warmup {
         game.step_sim();
     }
-    // Walk portraits render their own meshes and don't show a HUD or settlers.
+    // Walk portraits render their own meshes. Building residents wear their trade outfits.
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(dir) = &args.walk_lineup {
         if args.ruins {
@@ -432,6 +431,8 @@ async fn play(args: Args) {
         } else if args.nature {
             walk::nature_lineup(game, dir);
         } else {
+            game.art.skip_map_baking();
+            game.art.finish_baking();
             walk::lineup(game, &args.kinds, dir);
         }
         return;
@@ -1081,7 +1082,8 @@ impl Game {
         self.art.want_ruins(&self.world);
         self.art.prepare_frame(z);
         self.gfx.begin_scene();
-        self.gfx.draw_terrain(t, z);
+        let light = sunlight::Light::at(self.world.tick);
+        self.gfx.draw_terrain(t, z, light);
 
         // Placement hints (and, for mines and fishers, what lies underneath)
         match self.tool {
@@ -1229,18 +1231,18 @@ impl Game {
         sprites.sort_by(|a, b| a.0.total_cmp(&b.0));
 
         // Soft shadows: silhouettes into their own layer, so overlapping shadows merge.
-        self.gfx.begin_shadows();
+        self.gfx.begin_shadows(light);
         for (_, s) in &sprites {
-            self.draw_shadow(s, z, t);
+            self.draw_shadow(s, z, t, light.shadow());
         }
-        self.gfx.end_shadows();
+        self.gfx.end_shadows(light);
 
         for (_, s) in &sprites {
             if let Some((sprite, at)) = self.illustrated_nature(s, z) {
                 sprite.draw(at, WHITE);
                 continue;
             }
-            if self.draw_pixel_folk(s, z, t, false) {
+            if self.draw_pixel_folk(s, z, t, None) {
                 continue;
             }
             // Young fields and animals still have stand-ins while their sprites bake.
@@ -1279,7 +1281,7 @@ impl Game {
             }
         }
 
-        self.gfx.finish();
+        self.gfx.finish(light);
         if !hud {
             return;
         }
@@ -1311,15 +1313,15 @@ impl Game {
     }
 
     /// Silhouette of a sprite's shadow, cast away from the sun onto the ground.
-    fn draw_shadow(&self, s: &Sprite, z: f32, t: f32) {
-        let up = |p: Vec2, h: f32| p + SUN_SHADOW * h;
+    fn draw_shadow(&self, s: &Sprite, z: f32, t: f32, offset: Vec2) {
+        let up = |p: Vec2, h: f32| p + offset * h;
         // Live nature casts its shadow as the paintings do, from its silhouette, so a tree's
         // shadow stays the size of the painted one's.
         if let Some((sprite, at)) = self.illustrated_nature(s, z) {
-            sprite.draw_shadow(at, 1.0);
+            sprite.draw_shadow(at, 1.0, offset);
             return;
         }
-        if self.draw_pixel_folk(s, z, t, true) {
+        if self.draw_pixel_folk(s, z, t, Some(offset)) {
             return;
         }
         match *s {
@@ -1333,18 +1335,18 @@ impl Game {
             Sprite::Building(b) => {
                 let bl = &self.world.buildings[b as usize];
                 if let Some((mill, angle)) = self.live_mill(b as usize) {
-                    mill.shadow(self.sp(bl.node), z, angle);
+                    mill.shadow(self.sp(bl.node), z, angle, offset);
                     return;
                 }
                 if let Some(live) = self.art.live(bl.kind).filter(|_| bl.is_active()) {
-                    live.shadow(self.sp(bl.node), z);
-                    self.draw_herd(b as usize, z, true);
+                    live.shadow(self.sp(bl.node), z, &self.gfx.cast);
+                    self.draw_herd(b as usize, z, Some(offset));
                     return;
                 }
                 let sprite = self.art.get(bl.kind);
                 let at = sprite.place(self.sp(bl.node), z);
-                sprite.draw_shadow(at, bl.build_fraction());
-                self.draw_herd(b as usize, z, true);
+                sprite.draw_shadow(at, bl.build_fraction(), offset);
+                self.draw_herd(b as usize, z, Some(offset));
             }
             Sprite::Field(n, age) => {
                 let p = self.sp(n);
@@ -1372,7 +1374,7 @@ impl Game {
                 let r = &self.world.ruins.all()[i as usize];
                 let p = self.sp(r.node);
                 if let Some(body) = self.art.ruin(&self.world.map, r).and_then(|a| a.body.as_ref()) {
-                    body.shadow(p, z);
+                    body.shadow(p, z, &self.gfx.cast);
                     return;
                 }
                 let (w, h) = match r.kind {
@@ -1466,7 +1468,7 @@ impl Game {
     }
 
     /// The animals in building `b`'s pens, or their `shadow`s.
-    fn draw_herd(&self, b: usize, z: f32, shadow: bool) {
+    fn draw_herd(&self, b: usize, z: f32, shadow: Option<Vec2>) {
         let bl = &self.world.buildings[b];
         let sprite = self.art.get(bl.kind);
         let node = self.sp(bl.node);
@@ -1474,8 +1476,8 @@ impl Game {
             let (Some(at), Some(ahead)) = (sprite.ground_point(v.pos), sprite.ground_point(v.pos + v.heading)) else { continue };
             let Some(s) = self.art.pen_animal(v.donkey, v.young, ahead - at, v.moving, v.phase) else { continue };
             let place = s.place(node + at * z, z);
-            if shadow {
-                s.draw_shadow(place, 1.0);
+            if let Some(offset) = shadow {
+                s.draw_shadow(place, 1.0, offset);
             } else {
                 s.draw(place, WHITE);
             }
@@ -1504,7 +1506,7 @@ impl Game {
     fn draw_building(&self, b: usize, z: f32) {
         let bl = &self.world.buildings[b];
         if let Some((mill, angle)) = self.live_mill(b) {
-            mill.draw(self.sp(bl.node), z, angle);
+            mill.draw(self.sp(bl.node), z, angle, sunlight::Light::at(self.world.tick), sunlight::condition(&self.world, bl).x);
             return;
         }
         let sprite = self.art.get(bl.kind);
@@ -1512,10 +1514,10 @@ impl Game {
         match bl.state {
             BuildState::Active => {
                 match self.art.live(bl.kind) {
-                    Some(live) => live.frame(self.building_phase(b)).draw(at, WHITE),
+                    Some(live) => self.gfx.building(live.frame(self.building_phase(b)), at, sunlight::condition(&self.world, bl)),
                     None => sprite.draw(at, WHITE),
                 }
-                self.draw_herd(b, z, false);
+                self.draw_herd(b, z, None);
                 let emitters: Vec<_> = sprite.emitters().collect();
                 self.fx.draw(b, self.sp(bl.node), z, &emitters);
             }
@@ -1588,12 +1590,11 @@ impl Game {
 
     /// Draws a settler or, once baked, a pack donkey or deer as pixel art (or its `shadow`).
     /// Returns whether it drew the figure.
-    fn draw_pixel_folk(&self, s: &Sprite, z: f32, t: f32, shadow: bool) -> bool {
-        let settlers = &self.art.settlers;
+    fn draw_pixel_folk(&self, s: &Sprite, z: f32, t: f32, shadow: Option<Vec2>) -> bool {
         let folk = self.art.pixel_folk();
         let draw = |sprite: &art::Sprite, at: art::Placement, tint: Color| {
-            if shadow {
-                sprite.draw_shadow(at, 1.0);
+            if let Some(offset) = shadow {
+                sprite.draw_shadow(at, 1.0, offset);
             } else {
                 sprite.draw(at, tint);
             }
@@ -1607,18 +1608,18 @@ impl Game {
                 let mut at = load.place(anchor, z);
                 at.ground = p.y;
                 draw(load, at, WHITE);
-            } else if !shadow {
+            } else if shadow.is_none() {
                 draw_ware(anchor, z, w);
             }
         };
         // A figure, its shirt tinted, and a ware on its head.
-        let figure = |(body, cloth): &(art::Sprite, art::Sprite), p: Vec2, shirt: Color, ware: Option<Ware>| {
+        let figure = |(body, cloth): (&art::Sprite, &art::Sprite), p: Vec2, shirt: Color, ware: Option<(Ware, pixfolk::Trade)>| {
             draw(body, body.place(p, z), WHITE);
-            if !shadow {
+            if shadow.is_none() {
                 cloth.draw(cloth.place(p, z), shirt_tint(shirt));
             }
-            if let Some(w) = ware {
-                load(w, p, pixfolk::HEAD_TOP);
+            if let Some((w, trade)) = ware {
+                load(w, p, pixfolk::head_top(trade));
             }
         };
         match *s {
@@ -1635,17 +1636,18 @@ impl Game {
                         load(w, p, pixfolk::LOAD_TOP);
                     }
                 } else {
-                    figure(settlers.person(dir, c.walker.is_moving(), phase, ware.is_some()), p, pixfolk::CARRIER_SHIRT, ware);
+                    figure(self.art.settler(pixfolk::Trade::Carrier, i, dir, c.walker.is_moving(), phase, ware.is_some()), p, pixfolk::CARRIER_SHIRT, ware.map(|w| (w, pixfolk::Trade::Carrier)));
                 }
             }
             Sprite::Worker(i) => {
                 let w = &self.world.workers[i as usize];
                 match folk.and_then(|px| self.work_pose(i, z).map(|pose| (px, pose))) {
-                    Some((px, (pose, at, dir))) => figure(px.worker(pose, dir, self.work_frame(pose, i, t)), at, worker_shirt(w.kind), None),
+                    Some((px, (pose, at, dir))) => figure(px.worker(pose, i, dir, self.work_frame(pose, i, t)), at, worker_shirt(w.kind), None),
                     None => {
                         let (dir, phase) = self.walk_pose(&w.walker, i + 10_000);
                         let p = self.walker_pos(&w.walker);
-                        figure(settlers.person(dir, w.walker.is_moving(), phase, w.carrying.is_some()), p, worker_shirt(w.kind), w.carrying);
+                        let trade = pixfolk::Trade::of(w.kind);
+                        figure(self.art.settler(trade, i, dir, w.walker.is_moving(), phase, w.carrying.is_some()), p, worker_shirt(w.kind), w.carrying.map(|c| (c, trade)));
                     }
                 }
             }
@@ -1765,6 +1767,9 @@ fn ware_index(w: Ware) -> usize {
 
 fn worker_shirt(kind: BuildingKind) -> Color {
     match kind {
+        BuildingKind::Bakery => Color::from_rgba(232, 210, 158, 255),
+        BuildingKind::Sawmill => Color::from_rgba(191, 95, 43, 255),
+        BuildingKind::Toolmaker => Color::from_rgba(91, 150, 155, 255),
         BuildingKind::Woodcutter => Color::from_rgba(190, 60, 50, 255),
         BuildingKind::Forester => Color::from_rgba(60, 140, 70, 255),
         BuildingKind::Fisher => Color::from_rgba(50, 120, 150, 255),

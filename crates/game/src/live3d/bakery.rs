@@ -42,8 +42,8 @@ fn build(flour: usize) -> Model {
     let rear = Frame::new(vec3(X0, Y0, 0.0), Vec3::X, -Vec3::Y);
     let (wide, deep) = (Y1 - Y0, X1 - X0);
 
-    // The front: a shuttered window, then the arched door up two steps beside the oven.
-    let window = Hole { u: (1.6, 3.7), z: (3.0, 5.5) };
+    // The front: a serving hatch, then the arched door up two steps beside the oven.
+    let window = Hole { u: (1.28, 4.04), z: (2.86, 5.64) };
     let (door_u, door_z) = (5.3, 1.65);
     let door = kit::arched_hole(door_u, door_z, DOOR_W, DOOR_H);
 
@@ -60,22 +60,16 @@ fn build(flour: usize) -> Model {
     }
     kit::dress(&mut g, &mut rng, &back, &back_holes, true);
     kit::dress(&mut g, &mut rng, &rear, &rear_holes, true);
-    // An open serving hatch. Two cooling shelves sit behind the jambs so
-    // walking past the window reveals the loaves in depth.
+    // An open serving hatch, with the baker behind the cooling shelf.
     let (u, z) = (window.u.0, window.z.0);
     let (w, h) = (window.u.1 - u, window.z.1 - z);
     kit::frame(&mut g, &front, u, z, w, h, false);
-    kit::shutters(&mut g, &mut rng, &front, u, z, w, h);
-    front.boxed(&mut g, Mat::DarkWood, 0.8, (u - 0.2, u + w + 0.2), (z - 0.1, z + h + 0.1), (-1.18, -1.05), 0.);
-    for side in [u, u + w] {
-        front.boxed(&mut g, Mat::Oak, 0.8, (side - 0.05, side + 0.05), (z, z + h), (-1.1, -0.3), 0.);
-    }
+    kit::room(&mut g, &front, u, z, w, h);
+    g.station = Some(kit::Station { at: front.at(u + 1.34, z - 2.32, -0.30), outward: front.n });
     let mut bread = Rng::new(0xB0A7);
-    for level in [z, z + 1.16] {
-        front.boxed(&mut g, Mat::Plank, 1., (u - 0.08, u + w + 0.08), (level - 0.12, level + 0.1), (-1.1, 0.18), 0.04);
-        for centre in [u + 0.55, u + 1.55] {
-            kit::loaf(&mut g, &mut bread, Mat::HotBread, front.at(centre, level + 0.12, -0.38), Vec3::X, 0.93, 0.37);
-        }
+    front.boxed(&mut g, Mat::Plank, 1., (u - 0.08, u + w + 0.08), (z - 0.12, z + 0.1), (-1.1, 0.32), 0.04);
+    for centre in [u + 0.58, u + 1.38, u + 2.18] {
+        kit::loaf(&mut g, &mut bread, Mat::Bread, front.at(centre, z + 0.12, -0.08), Vec3::X, 0.93, 0.37);
     }
     kit::arched_door(&mut g, &mut rng, &front, door_u, door_z, DOOR_W, DOOR_H);
     kit::steps(&mut g, &mut rng, &front, door_u - 0.6, door_u + DOOR_W + 0.6, 3, door_z / 3.0, 0.72);

@@ -60,7 +60,7 @@ varying highp vec4 nrm;
 uniform float Time;
 uniform float Zoom;
 
-const vec3 LIGHT = vec3(-0.5345, -0.5345, 0.6547); // normalize(-1, -1, 1.4): sun from the north-west
+uniform vec3 Light;
 const vec3 SUN = vec3(1.0, 0.95, 0.84);
 const vec3 SKY = vec3(0.62, 0.72, 0.92);
 
@@ -127,7 +127,7 @@ void main() {
     col = mix(col, snow, snowW);
 
     // --- Lighting: sun + sky, drifting cloud shadows
-    float diff = max(dot(n, LIGHT), 0.0);
+    float diff = max(dot(n, Light), 0.0);
     float cloud = smoothstep(0.52, 0.78, fbm(wp * 0.0022 + Time * vec2(0.010, 0.004)));
     vec3 light = SKY * 0.55 + SUN * 0.75 * diff * (1.0 - 0.55 * cloud);
 
@@ -156,7 +156,7 @@ void main() {
         wc *= 0.85 + 0.25 * (1.0 - 0.5 * cloud);
 
         vec3 view = vec3(0.0, 0.55, 0.835);
-        vec3 h = normalize(LIGHT + view);
+        vec3 h = normalize(Light + view);
         float spec = pow(max(dot(wn, h), 0.0), 400.0) * 1.4 * (1.0 - 0.8 * cloud);
         float sky = pow(1.0 - max(dot(wn, view), 0.0), 3.0);
         wc += SKY * sky * 0.25 + SUN * spec;
@@ -240,12 +240,13 @@ varying highp vec2 uv;
 uniform sampler2D Texture;
 uniform sampler2D Bloom;
 uniform vec2 Aspect;
+uniform vec4 Day;
 void main() {
     vec3 c = texture2D(Texture, uv).rgb;
     c += texture2D(Bloom, uv).rgb * 0.45;
 
     // Warm light falling in from the top-left, cooler bottom-right
-    vec2 sv = vec2(uv.x, 1.0 - uv.y);
+    vec2 sv = vec2(mix(uv.x, 1.0 - uv.x, smoothstep(8.0, 14.0, Day.x)), 1.0 - uv.y);
     float sunward = clamp(1.0 - (sv.x + (1.0 - sv.y)) * 0.5, 0.0, 1.0);
     c *= mix(vec3(0.96, 0.98, 1.04), vec3(1.07, 1.03, 0.95), sunward);
 
@@ -256,9 +257,40 @@ void main() {
     c = mix(vec3(l), c, 1.12);
     c = (c - 0.5) * 1.05 + 0.5;
 
+    c *= mix(vec3(1.0), vec3(1.08, 0.87, 0.68), Day.z);
+    // Keep windows and furnaces luminous in the cool evening grade.
+    float lit = smoothstep(0.94, 1.12, c.r) * smoothstep(0.26, 0.46, c.g - c.b);
+    c *= mix(vec3(1.0), vec3(0.48, 0.61, 0.92), Day.w * (1.0 - 0.84 * lit));
     // Vignette
     vec2 d = (uv - 0.5) * Aspect;
     c *= mix(0.70, 1.0, smoothstep(0.95, 0.30, length(d)));
     gl_FragColor = vec4(c, 1.0);
 }
 "#;
+
+pub fn surface_fragment() -> String {
+    ["#version 100\nprecision highp float;\n", NOISE, r#"
+uniform sampler2D Texture;
+uniform vec4 Condition, Day;
+varying highp vec2 uv;
+void main() {
+    vec4 s = texture2D(Texture, uv);
+    float shift = (Day.x - 8.0) * 0.125 * (s.r * 2.0 - 1.0) * Day.y;
+    vec2 p = uv * 21.0 + Condition.y;
+    float patch = 0.67 * noise(p) + 0.33 * noise(p * 3.9);
+    float age = Condition.x;
+    float moss = smoothstep(0.83 - 0.28 * age, 0.98 - 0.28 * age, patch + 0.12 * uv.y);
+    float stain = s.g * age * (0.08 + 0.41 * moss);
+    vec3 tint = shift > 0.0 ? vec3(1.0, 0.79, 0.52) : vec3(0.12, 0.08, 0.10);
+    float strength = abs(shift) * 0.27;
+    vec3 wear = mix(vec3(0.23, 0.15, 0.10), vec3(0.31, 0.39, 0.15), moss);
+    tint = mix(tint, wear, stain / max(strength + stain, 0.001));
+    // Cool the baked highlights before grading. Fire and lamps have no
+    // surface overlay, and occupied windows replace this layer below.
+    float dusk = 0.27 * Day.w;
+    strength += stain;
+    tint = mix(tint, vec3(0.04, 0.07, 0.14), dusk / max(strength + dusk, 0.001));
+    float glow = min(1.0, s.b * Condition.z * (0.28 + 1.38 * Day.w + 0.06 * Condition.w));
+    gl_FragColor = vec4(mix(tint, vec3(1.0, 0.68, 0.24), glow), s.a * min(1.0, strength + dusk + glow));
+}"#].concat()
+}

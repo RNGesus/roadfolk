@@ -906,15 +906,48 @@ pub fn frame(g: &mut Geo, f: &Frame, u0: f32, z0: f32, w: f32, h: f32, to_ground
     f.boxed(g, Mat::Oak, 1.0, (u0 - t - 0.15, u0 + w + t + 0.15), (z0 + h, z0 + h + 0.42), (-0.45, 0.18), BEVEL);
 }
 
-/// A window with dark glass, a mullion cross, a stone sill and open shutters.
+/// A resident's feet and the direction they look out of the building.
+#[derive(Clone, Copy)]
+pub struct Station {
+    pub at: Vec3,
+    pub outward: Vec3,
+}
+
+/// Recess the room behind the wall. The shelf, crock and books sit behind
+/// the resident so they move in parallax as the walker passes the sill.
+pub fn room(g: &mut Geo, f: &Frame, u: f32, z: f32, w: f32, h: f32) {
+    let (end, top) = (u + w, z + h);
+    f.boxed(g, Mat::Interior, 1., (u, end), (z, top), (-1.84, -1.76), 0.);
+    for side in [u, end] {
+        f.boxed(g, Mat::Interior, 0.68, (side - 0.04, side + 0.04), (z, top), (-1.84, -0.36), 0.);
+    }
+    for level in [z, top] {
+        f.boxed(g, Mat::Interior, 0.55, (u, end), (level - 0.06, level + 0.06), (-1.84, -0.33), 0.);
+    }
+    if w < 1.35 || h < 1.3 { return; }
+    let level = z + h * 0.32;
+    f.boxed(g, Mat::Plank, 1.2, (u, end), (level - 0.11, level), (-1.77, -1.27), 0.025);
+    for (i, mat) in [Mat::Red, Mat::Sack, Mat::Banner].into_iter().enumerate() {
+        let start = end - 0.19 * (i + 1) as f32;
+        f.boxed(g, mat, 1.3, (start, start + 0.16), (level, level + [0.50, 0.42, 0.55][i]), (-1.69, -1.33), 0.015);
+    }
+    lathe(g, Mat::Copper, 1.2, f.at(u + 0.31, level, -1.51), Vec3::Z, &[(0.14, 0.), (0.22, 0.18), (0.10, 0.36), (0.13, 0.41)], 8);
+    // Prefer a street-facing window. Put the face to one side of the mullion.
+    if g.station.is_none_or(|s| f.n.dot(super::VIEW) > s.outward.dot(super::VIEW)) {
+        let at = f.at(u + 0.63 * w, (top - 4.92).max(0.06), -0.48);
+        g.station = Some(Station { at, outward: f.n });
+    }
+}
+
+/// A window with a mullion cross, a stone sill and open shutters.
 pub fn window(g: &mut Geo, rng: &mut Rng, f: &Frame, u0: f32, z0: f32, w: f32, h: f32) {
     casement(g, f, u0, z0, w, h);
     shutters(g, rng, f, u0, z0, w, h);
 }
 
-/// A window with dark glass, a mullion cross, an oak frame and a stone sill (no shutters).
+/// A recessed room with an oak frame and a stone sill (no shutters).
 pub fn casement(g: &mut Geo, f: &Frame, u0: f32, z0: f32, w: f32, h: f32) {
-    f.boxed(g, Mat::Void, 1.0, (u0, u0 + w), (z0, z0 + h), (-0.45, -0.35), 0.0);
+    room(g, f, u0, z0, w, h);
     let m = 0.16;
     f.boxed(g, Mat::Oak, 0.9, (u0 + w * 0.5 - m * 0.5, u0 + w * 0.5 + m * 0.5), (z0, z0 + h), (-0.4, -0.2), 0.0);
     f.boxed(g, Mat::Oak, 0.9, (u0, u0 + w), (z0 + h * 0.55 - m * 0.5, z0 + h * 0.55 + m * 0.5), (-0.4, -0.2), 0.0);
@@ -1925,7 +1958,7 @@ pub fn round_window(g: &mut Geo, rng: &mut Rng, c: Vec3, r: f32, s: Slot, mat: M
     let t = vec3(-n.y, n.x, 0.0);
     let at = |u: f32, zz: f32, d: f32| c + n * (r + d) + t * u + Vec3::Z * zz;
     let (w, (z0, z1)) = (s.w, s.z);
-    cuboid(g, Mat::Void, 1.0, at(-w * 0.5, z0, -SLIT_IN), t * w, Vec3::Z * (z1 - z0), n * 0.04, 0.0);
+    cuboid(g, Mat::Interior, 1.0, at(-w * 0.5, z0, -SLIT_IN), t * w, Vec3::Z * (z1 - z0), n * 0.04, 0.0);
     for side in [-1.0f32, 1.0] {
         let u0 = if side < 0.0 { -w * 0.5 - 0.42 } else { w * 0.5 };
         cuboid(g, mat, jitter(rng, 0.05), at(u0, z0, -0.25), t * 0.42, Vec3::Z * (z1 - z0), n * 0.4, BEVEL);
@@ -1942,7 +1975,7 @@ pub fn round_window(g: &mut Geo, rng: &mut Rng, c: Vec3, r: f32, s: Slot, mat: M
             let o = at(0.0, z1, -0.25) + radial * (w * 0.5) - tangent * (len * 0.5);
             cuboid(g, mat, jitter(rng, 0.05), o, tangent * len, radial * 0.42, n * 0.4, BEVEL);
         }
-        cuboid(g, Mat::Void, 1.0, at(-w * 0.5, z1, -SLIT_IN), t * w, Vec3::Z * (w * 0.45), n * 0.04, 0.0);
+        cuboid(g, Mat::Interior, 1.0, at(-w * 0.5, z1, -SLIT_IN), t * w, Vec3::Z * (w * 0.45), n * 0.04, 0.0);
     } else {
         cuboid(g, mat, jitter(rng, 0.05), at(-w * 0.5 - 0.5, z1, -0.25), t * (w + 1.0), Vec3::Z * 0.45, n * 0.42, BEVEL);
     }

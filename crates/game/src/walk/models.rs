@@ -99,7 +99,7 @@ fn animal_mesh(species: Animal, frame: usize) -> live3d::Geo {
                 let value = model.get(x, y, z);
                 let Some((mat, _)) = vox::Mat::of(value) else { continue };
                 let shade = value - mat.idx(0);
-                let [r, g, b] = pixfolk::shade((mat, Some(shade)), 1);
+                let [r, g, b] = pixfolk::walk_albedo((mat, Some(shade)));
                 let center = origin + (vec3(x as f32, y as f32, z as f32) + 0.5) * cell;
                 for (normal, u, v) in [
                     (IVec3::X, Vec3::Y, Vec3::Z),

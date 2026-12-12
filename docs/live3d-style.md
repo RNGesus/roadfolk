@@ -178,10 +178,15 @@ that failed and a checklist are in [painting-to-model.md](painting-to-model.md).
   views of each building as the walk draws it).
 - **Give buildings depth at street level.** The walk traces sun and sky visibility into
   building vertices once per model or pose. A little reflected light keeps the woodwork
-  legible under deep eaves. For completed buildings, `walk/shade.rs` stores two masks in
-  one texture. Low geometry gives contact shade around the foot of the model. The full
-  silhouette projects along the sun onto the yard and surrounding terrain triangles.
-  The masks use the base pose, so moving parts leave a stable ground shadow.
+  legible under deep eaves. Both views use `sunlight.rs` to blend adjacent projections
+  from 17 sun directions. A separate contact mask grounds the building at night.
+  Ground shadows use the base pose so moving parts leave a stable silhouette. The map
+  keeps its baked self-shading and uses the parts pass to tint faces by direction,
+  material and age. Walk meshes store direct visibility for all 17 directions per vertex.
+- **Give a window a view inside.** Use `kit::room` for a recessed shelf and furnishings.
+  The walk draws one resident per occupied building at `Geo::station`, facing the opening.
+  Override the default position after dressing the walls if the trade has a counter or
+  workbench. Check the depth of the sill and the view past the mullion from both sides.
 - **The walk draws nature as the bake does, by other means.** Its trees and stone heaps are the
   same models (trees with one solid block per leaf block: `nature::walk_tree`), and it has no
   depth maps or ink pass, so it fakes them (`walk/occlusion.rs`, `walk/scene.rs`). Sky occlusion

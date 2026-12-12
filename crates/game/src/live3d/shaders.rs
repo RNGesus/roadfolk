@@ -234,24 +234,28 @@ uniform mat4 Model;
 uniform mat4 Projection;
 varying highp float depth;
 varying highp float id;
-varying lowp float leaf;
+varying highp float surfaceCode;
 void main() {
     gl_Position = Projection * Model * vec4(position, 1.0);
     depth = gl_Position.z * 0.5 + 0.5;
     id = color0.a / 255.0;
-    leaf = normal.w > 8.5 && normal.w < 9.5 ? 1.0 : 0.0;
+    // 200..249 are opaque to the ink pass. Save five face orientations
+    // per material there for the map's relighting and patina layer.
+    float grain = normal.w == 24.0 ? 9.0 : clamp(normal.w, 0.0, 8.0);
+    float side = clamp((normal.y - normal.x) * 2.0 + 2.0, 0.0, 4.0);
+    surfaceCode = normal.w == 9.0 ? 128.0 : 200.0 + grain * 5.0 + side;
 }"#;
 
 pub const PARTS_FRAGMENT: &str = r#"#version 100
 precision highp float;
 varying highp float depth;
 varying highp float id;
-varying lowp float leaf;
+varying highp float surfaceCode;
 void main() {
     float hi = floor(depth * 255.0) / 255.0;
     float lo = (depth - hi) * 255.0;
     // Leaf cubes are marked by a half alpha: no ink is drawn on them (see `live3d::ink`).
-    gl_FragColor = vec4(id, hi, lo, leaf > 0.5 ? 0.5 : 1.0);
+    gl_FragColor = vec4(id, hi, lo, floor(surfaceCode + 0.5) / 255.0);
 }"#;
 
 pub const LIT_VERTEX: &str = r#"#version 100

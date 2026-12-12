@@ -43,7 +43,14 @@ pub fn model() -> Model {
 
     kit::door(&mut g, &mut rng, &front_r, door_u, door_z, DOOR_W, DOOR_H);
     kit::steps(&mut g, &mut rng, &front_r, door_u - 0.45, door_u + DOOR_W + 0.45, 2, door_z * 0.5, 1.0);
-    kit::dress(&mut g, &mut rng, &front_l, &[win_l], true);
+    // The clerk serves the outdoor writing bench through an open window.
+    let (u, z) = (win_l.u.0, win_l.z.0);
+    let (w, h) = (win_l.u.1 - u, win_l.z.1 - z);
+    kit::frame(&mut g, &front_l, u, z, w, h, false);
+    kit::room(&mut g, &front_l, u, z, w, h);
+    kit::shutters(&mut g, &mut rng, &front_l, u, z, w, h);
+    front_l.boxed(&mut g, Mat::Plank, 1., (u - 0.3, u + w + 0.3), (z - 0.2, z), (-0.4, 0.44), kit::BEVEL);
+    g.station = Some(kit::Station { at: front_l.at(u + 1.28, 0.51, -0.3), outward: front_l.n });
     kit::dress(&mut g, &mut rng, &back_l, &back_l_holes, true);
     kit::dress(&mut g, &mut rng, &back_r, &back_r_holes, true);
 

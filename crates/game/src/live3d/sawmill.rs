@@ -91,6 +91,7 @@ pub fn model() -> Model {
     kit::plank_stack(&mut g, &mut rng, vec3(X1 + 1.0, Y1 + 2.4, 0.0), Vec3::X, 3.6, 3, 5);
     kit::plank_stack(&mut g, &mut rng, vec3(X1 + 1.6, Y1 + 5.0, 0.0), Vec3::X, 3.2, 2, 3);
 
+    g.station = Some(kit::Station { at: vec3(bx - 1.46, mid + 1.16, 0.16), outward: Vec3::X });
     let spin = Spin { vertices: blade, centre, axis: -Vec3::X, cycle: TAU / TEETH as f32 };
     kit::chips(&mut g, &mut rng, vec2(6.7, -4.1), vec2(0.24, 1.8));
     kit::verge(&mut g, &mut rng, vec2(-6.3, 5.2), 1.38);

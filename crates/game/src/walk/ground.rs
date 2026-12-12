@@ -160,15 +160,14 @@ pub(super) fn meshes(map: &Map, looks: &[Look]) -> Vec<Mesh> {
                         Terrain::Mountain => vec3(151., 146., 129.) + tint * 0.35,
                     } / 255.;
                     let col = Color::new(rgb.x, rgb.y, rgb.z, 1.);
-                    let light = 0.76 + normal.dot(super::scene::SUN).max(0.) * 0.22 + crate::hash01(n) * 0.11;
-                    land.push(&mut out, ground(n), crate::shade(col, light));
+                    land.push(&mut out, ground(n), crate::shade(col, 0.94 + crate::hash01(n) * 0.11), normal);
                 }
                 // The water over every face that touches it, level, at the surface of its
                 // lowest water node.
                 if let Some(level) = level(map, t) {
                     for n in t {
                         let ripple = 0.95 + crate::hash01(n.wrapping_mul(31)) * 0.08;
-                        water.push(&mut out, point(map, n).truncate().extend(level), crate::shade(Color::from_rgba(77, 148, 161, 255), ripple));
+                        water.push(&mut out, point(map, n).truncate().extend(level), crate::shade(Color::from_rgba(77, 148, 161, 255), ripple), Vec3::ZERO);
                     }
                 }
             }
@@ -185,11 +184,11 @@ pub(super) fn meshes(map: &Map, looks: &[Look]) -> Vec<Mesh> {
 struct Meshes(Option<Mesh>);
 
 impl Meshes {
-    fn push(&mut self, out: &mut Vec<Mesh>, at: Vec3, color: Color) {
+    fn push(&mut self, out: &mut Vec<Mesh>, at: Vec3, color: Color, normal: Vec3) {
         let mesh = self.0.get_or_insert_with(|| Mesh { vertices: vec![], indices: vec![], texture: None });
         mesh.indices.push(mesh.vertices.len() as u16);
         let mut v = Vertex::new2(at, Vec2::ZERO, color);
-        v.normal.w = -1.; // Ground grain in the scene material.
+        v.normal = normal.extend(-1.); // Ground grain in the scene material.
         mesh.vertices.push(v);
         if mesh.indices.len() >= 4800 {
             out.extend(self.0.take());

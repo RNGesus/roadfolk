@@ -556,11 +556,13 @@ varying highp vec2 uv;
 uniform sampler2D Texture;
 uniform vec3 Hub;
 uniform vec2 Turn;
+uniform vec4 Sun;
+uniform float Age;
 void main() {
     vec4 paint = texture2D(Texture, uv);
     if (paint.a < 0.25) discard;
     float gap = Hub.x - local.x;
-    vec2 hit = local.yz - Hub.yz + gap * vec2(-0.42, 1.35);
+    vec2 hit = local.yz - Hub.yz + gap * Sun.yz / max(Sun.x, 0.05);
     vec2 arm = vec2(dot(hit, Turn), dot(hit, vec2(-Turn.y, Turn.x)));
     float cloth = 0.0;
     for (int i = 0; i < 4; ++i) {
@@ -568,7 +570,9 @@ void main() {
         cloth = max(cloth, 1.0 - smoothstep(-0.18, 0.36, max(d.x, d.y)));
         arm = vec2(arm.y, -arm.x);
     }
-    float shade = cloth * step(0.0, gap);
+    float shade = cloth * step(0.0, gap) * smoothstep(0.0, 0.15, Sun.x) * Sun.w;
+    float damp = 1.0 - smoothstep(0.0, 5.0, local.z + 0.6 * sin(local.x * 2.0 + local.y));
+    paint.rgb *= mix(vec3(1.0), vec3(0.62, 0.75, 0.51), Age * (0.2 + 0.8 * damp));
     gl_FragColor = vec4(paint.rgb * mix(vec3(1.0), vec3(0.70,0.72,0.77), shade), paint.a);
 }"#;
 
@@ -604,6 +608,8 @@ impl Mill {
                 uniforms: vec![
                     UniformDesc::new("Hub", UniformType::Float3),
                     UniformDesc::new("Turn", UniformType::Float2),
+                    UniformDesc::new("Sun", UniformType::Float4),
+                    UniformDesc::new("Age", UniformType::Float1),
                 ],
                 pipeline_params: PipelineParams {
                     depth_test: Comparison::LessOrEqual,
@@ -663,12 +669,14 @@ impl Mill {
         unsafe { get_internal_gl().quad_gl.pop_model_matrix() };
     }
 
-    pub fn draw(&self, node: Vec2, zoom: f32, angle: f32) {
+    pub fn draw(&self, node: Vec2, zoom: f32, angle: f32, light: crate::sunlight::Light, age: f32) {
         push_camera_state();
         // This camera switch flushes the last mill composite before its target is reused.
         set_camera(&self.camera);
         clear_background(BLANK);
         self.tower_material.set_uniform("Hub", HUB);
+        self.tower_material.set_uniform("Sun", light.sun.extend(light.phase.y));
+        self.tower_material.set_uniform("Age", age);
         self.tower_material
             .set_uniform("Turn", vec2(angle.cos(), angle.sin()));
         gl_use_material(&self.tower_material);
@@ -678,6 +686,8 @@ impl Mill {
         pop_camera_state();
         let size = Vec2::splat(FRAME * UNIT * zoom);
         let pos = node - size * 0.5 - vec2(0., CENTRE_Z * 0.8660254 * UNIT * zoom);
+        // The painted tower and rotating sails bypass the building surface pass.
+        let dusk = light.phase.w;
         draw_texture_ex(
             &self
                 .camera
@@ -687,7 +697,7 @@ impl Mill {
                 .texture,
             pos.x,
             pos.y,
-            WHITE,
+            Color::new(1. - 0.27 * dusk, 1. - 0.23 * dusk, 1. - 0.12 * dusk, 1.),
             DrawTextureParams {
                 dest_size: Some(size),
                 flip_y: true,
@@ -786,8 +796,8 @@ impl Mill {
         unsafe { get_internal_gl().quad_gl.pop_model_matrix() };
     }
 
-    pub fn shadow(&self, node: Vec2, zoom: f32, angle: f32) {
-        let matrix = shadow_matrix(node, zoom);
+    pub fn shadow(&self, node: Vec2, zoom: f32, angle: f32, offset: Vec2) {
+        let matrix = shadow_matrix(node, zoom, offset);
         unsafe { get_internal_gl().quad_gl.push_model_matrix(matrix) };
         draw_mesh(&self.tower);
         self.draw_rotor(angle);

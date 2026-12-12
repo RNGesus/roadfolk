@@ -8,7 +8,7 @@
 //!   screen        <- scene + bloom, colour graded, vignetted
 //! The HUD is drawn on top of the screen afterwards so it stays crisp and ungraded.
 
-use crate::shaders;
+use crate::{shaders, sunlight::{self, Light}};
 use macroquad::miniquad::{BlendFactor, BlendState, BlendValue, Equation, PipelineParams, UniformType};
 use macroquad::prelude::*;
 use sim::{Map, NodeId, Terrain};
@@ -35,6 +35,8 @@ pub struct Gfx {
     chunks: Vec<Chunk>,
     terrain: Material,
     shadow: Material,
+    pub cast: Material,
+    surface: Material,
     bright: Material,
     blur: Material,
     composite: Material,
@@ -83,14 +85,18 @@ impl Gfx {
             chunks: terrain_chunks(map, tw),
             terrain: material(
                 &shaders::terrain_fragment(),
-                &[("Time", UniformType::Float1), ("Zoom", UniformType::Float1)],
+                &[("Time", UniformType::Float1), ("Zoom", UniformType::Float1), ("Light", UniformType::Float3)],
                 &[],
                 false,
             ),
+            surface: material(&shaders::surface_fragment(), &[("Day", UniformType::Float4), ("Condition", UniformType::Float4)], &[], true),
+            cast: material(&["#version 100\nprecision highp float;\nvarying highp vec2 uv;\n", sunlight::SAMPLE,
+                "void main() { gl_FragColor = vec4(1., 1., 1., max(castShade(uv), 0.6 * layer(uv, 17.0))); }"].concat(),
+                &[("Day", UniformType::Float4)], &[], true),
             shadow: material(shaders::SHADOW_FRAGMENT, &[("Texel", UniformType::Float2), ("Tint", UniformType::Float4)], &[], true),
             bright: material(shaders::BRIGHT_FRAGMENT, &[("Texel", UniformType::Float2)], &[], false),
             blur: material(shaders::BLUR_FRAGMENT, &[("Dir", UniformType::Float2)], &[], false),
-            composite: material(shaders::COMPOSITE_FRAGMENT, &[("Aspect", UniformType::Float2)], &["Bloom"], false),
+            composite: material(shaders::COMPOSITE_FRAGMENT, &[("Aspect", UniformType::Float2), ("Day", UniformType::Float4)], &["Bloom"], false),
             targets: None,
         }
     }
@@ -131,7 +137,9 @@ impl Gfx {
         clear_background(BACKGROUND);
     }
 
-    pub fn draw_terrain(&self, time: f32, zoom: f32) {
+    pub fn draw_terrain(&self, time: f32, zoom: f32, light: Light) {
+        let s = light.shadow();
+        self.terrain.set_uniform("Light", vec3(-s.x, -s.y * 2., 1.).normalize());
         gl_use_material(&self.terrain);
         self.terrain.set_uniform("Time", time);
         self.terrain.set_uniform("Zoom", zoom);
@@ -142,25 +150,40 @@ impl Gfx {
     }
 
     /// Switch to the shadow layer: draw silhouettes in any opaque colour.
-    pub fn begin_shadows(&self) {
+    pub fn begin_shadows(&self, light: Light) {
+        self.cast.set_uniform("Day", light.phase);
+        self.surface.set_uniform("Day", light.phase);
         set_camera(&target_camera(&self.targets().shadow));
         clear_background(Color::new(0.0, 0.0, 0.0, 0.0));
     }
 
     /// Back to the scene, laying the soft shadow layer over the ground.
-    pub fn end_shadows(&self) {
+    pub fn end_shadows(&self, light: Light) {
         let t = self.targets();
         set_camera(&target_camera(&t.scene));
         let tex = &t.shadow.texture;
         gl_use_material(&self.shadow);
         self.shadow.set_uniform("Texel", vec2(1.0 / tex.width(), 1.0 / tex.height()));
-        self.shadow.set_uniform("Tint", vec4(0.04, 0.07, 0.18, 0.42));
+        self.shadow.set_uniform("Tint", vec4(0.04, 0.07, 0.18, 0.15 + 0.27 * light.phase.y));
         full_screen(tex);
         gl_use_default_material();
     }
 
+    /// Overlay the current light and age on the matching pose, without
+    /// rebaking every combination of stock, lighting and age.
+    pub fn building(&self, sprite: &crate::art::Sprite, at: crate::art::Placement, condition: Vec4) {
+        sprite.draw(at, WHITE);
+        if let Some(surface) = &sprite.surface {
+            gl_use_material(&self.surface);
+            self.surface.set_uniform("Condition", condition);
+            draw_texture_ex(surface, at.pos.x, at.pos.y, WHITE, DrawTextureParams { dest_size: Some(at.size), ..Default::default() });
+            gl_use_default_material();
+        }
+    }
+
     /// Bloom + grade the scene onto the screen. The HUD is drawn after this.
-    pub fn finish(&self) {
+    pub fn finish(&self, light: Light) {
+        self.composite.set_uniform("Day", light.phase);
         let t = self.targets();
         let scene = &t.scene.texture;
 
