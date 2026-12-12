@@ -36,8 +36,8 @@ pub fn model() -> Model {
             let (t, n) = b.face(Vec3::X, 1.0, rng.range(-0.5, 0.5));
             let r = rng.range(0.8, 1.1);
             let t = t - n * r * 0.5;
-            if t.x.abs().max(t.y.abs()) < half - r * 1.1 {
-                kit::bush(&mut g, &mut rng, t - Vec3::Z * 0.2, r * 1.3);
+            if t.x.abs().max(t.y.abs()) < half - r * 1.3 * 1.45 {
+                kit::moss(&mut g, &mut rng, t - Vec3::Z * 0.08, n, r * 1.3);
             }
         }
     }
@@ -92,8 +92,8 @@ pub fn model() -> Model {
     cut_block(&mut g, &mut rng, vec3(5.2, -1.6, 0.0), 1.6);
     cut_block(&mut g, &mut rng, vec3(5.0, 1.0, 0.0), 1.4);
     pick(&mut g, vec3(5.0, -0.1, 0.15), vec3(5.1, -1.0, 1.6));
-        kit::bush(&mut g, &mut rng, vec3(5.4, 5.3, 0.0), 1.4);
-    kit::bush(&mut g, &mut rng, vec3(5.3, -5.3, 0.0), 1.5);
+        kit::moss(&mut g, &mut rng, vec3(5.4, 5.3, 0.0), Vec3::ZERO, 1.4);
+    kit::moss(&mut g, &mut rng, vec3(5.3, -5.3, 0.0), Vec3::ZERO, 1.5);
 
     Model { geo: g, emitters: vec![], spin: None, lamp: None, ..Default::default() }
 }

@@ -25,7 +25,9 @@ pub fn model() -> Model {
     let gable = Frame::new(vec3(X1, Y1, 0.0), -Vec3::X, Vec3::Y);
     let back = Frame::new(vec3(X0, Y1, 0.0), -Vec3::Y, -Vec3::X);
     let rear = Frame::new(vec3(X0, Y0, 0.0), Vec3::X, -Vec3::Y);
-    let bay = Frame::new(vec3(XW, Y0, 0.0), Vec3::Y, Vec3::X);
+    // Its ends stop inside the end walls: flush with their outer faces, the boards' dark core
+    // showed there as a slit down the plaster.
+    let bay = Frame::new(vec3(XW, Y0 + 0.25, 0.0), Vec3::Y, Vec3::X);
 
     // The gable front: a plank door off-centre, over a low stone footing.
     let (door_u, door_z) = (5.2, 0.35);
@@ -43,7 +45,7 @@ pub fn model() -> Model {
     kit::dress(&mut g, &mut rng, &back, &back_holes, true);
     kit::dress(&mut g, &mut rng, &rear, &rear_holes, true);
     // The bay's back wall: rough boards, mostly hidden by the logs.
-    kit::boards(&mut g, &mut rng, &bay, long, (0.0, EAVE - 0.5), &[], Mat::Plank);
+    kit::boards(&mut g, &mut rng, &bay, long - 0.5, (0.0, EAVE - 0.5), &[], Mat::Plank);
     kit::door(&mut g, &mut rng, &gable, door_u, door_z, DOOR_W, DOOR_H);
     kit::steps(&mut g, &mut rng, &gable, door_u - 0.4, door_u + DOOR_W + 0.4, 1, door_z, 0.8);
 

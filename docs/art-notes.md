@@ -34,15 +34,23 @@ building themes can be found in [the project history](https://github.com/RNGesus
   ground (`grime` in both the map and walk shaders). Mine and quarry crags are faceted rock
   (`kit::Boulder`: cut corners, a ragged waist, tapered and tilted tops), not rounded
   blocks. The pig pen is plain mud with soft, ragged wallows (`kit::wallow`), not discs.
-- **Building weak spots** (blind reviews, 2026-12-12):
-  - in the walk, the castle's lower masonry shows a dark horizontal seam and diagonal hatching
-    down the front-left corner;
-  - the coal mine's pale blocks (one with three dark dots reads as a face), the coiled coal in
-    its cart, and the grid-like backs of the mines;
-  - the moss clumps on the rocks are round "broccoli balls" beside the faceted stone;
-  - an unstaffed pig pen is empty and the fisher's boat sits on a stand over dry ground, so
-    neither reads like its painting in the lineup;
-  - a dark slit down the woodcutter's front plaster, and a crate in front of the storehouse steps.
+- **Building weak spots** (blind reviews, 2026-12-12), and what was done about them:
+  - the coal mine's pale blocks with a dotted seam read as faces: its rock is now all coal-dark,
+    and seams run as a continuous wandering vein rather than a row of dots;
+  - the cart's coal was laid in a spiral and read as a coil: it is now a scattered mound of lumps;
+  - the mines' and quarry's backs read as a grid of cubes: `kit::outcrop` now staggers each
+    course and each row by its own amount and mixes in long and short blocks. Still blocky from
+    the back; real breaks (cracks, slumped blocks, ledges) would help more. The ore seams still
+    show as neat rows of small beads (iron's orange most of all);
+  - moss on rocks read as round "broccoli balls": `kit::moss` lays low pads along a block's edge,
+    a few hanging over it. Bushes on open ground keep `kit::bush`;
+  - the walk lineup now stands a few still pigs (or donkeys) in the pens, which the game fills
+    with its herds. The fisher's boat is hauled up on two log rollers instead of trestles;
+  - the woodcutter's slit was the log bay's board wall ending flush with the end walls' plaster.
+    The storehouse's lone crate moved from in front of the steps to the stack's far end;
+  - the castle's diagonal hatching appears only in GPU off-screen captures, which have 16-bit
+    depth (see the README's screenshot notes). A faint line at eye height across its lower wall
+    is in Xvfb captures too and is still unexplained.
 - **Pixel settlers and animals.** `pixfolk.rs` renders small shape models into sprites designed
   for the pixel scale: big hands and boots, clear walking poses and silhouettes, and a few flat
   shades with ink. Tool hafts and fishing lines use a lower coverage threshold so they stay

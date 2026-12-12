@@ -1,7 +1,7 @@
 //! The fisher's hut: a half-timbered cottage under a mossy roof, its gable to the front-left
 //! opening onto a plank landing stage on posts, as in the painting it replaces. The painting
 //! stands it over water; the building's node is on land, so here the landing stands on the
-//! bank, and the boat is drawn up on trestles beside it.
+//! bank, and the boat is hauled up on log rollers beside it.
 //!
 //! What it shows follows what it does (catches fish): fish drying on a rack at the end of the
 //! landing, a net hung out on the wall, the boat with its oars, and barrels for the catch.
@@ -94,16 +94,15 @@ pub fn model() -> Model {
     // The net hung out to dry on the long wall.
     net(&mut g, &side, (0.4, 3.2), 5.6, 2.8);
 
-    // The boat drawn up on trestles beside the landing, its oars across it.
+    // The boat hauled up on the bank beside the landing, its keel on two log rollers laid
+    // across its path (low, so it reads as drawn up out of the water, not set on a stand), its
+    // oars across it.
     let boat_at = vec3(-1.6, 4.4, 0.0);
-    for x in [-3.6, 0.4] {
-        let t = boat_at + Vec3::X * (x + 1.6);
-        for s in [-1.0f32, 1.0] {
-            kit::strut(&mut g, Mat::Oak, t + vec3(0.0, s * 0.9, 0.0), t + vec3(0.0, s * 0.2, 1.1), Vec3::X, 0.3);
-        }
-        kit::block(&mut g, Mat::Oak, 0.95, t + vec3(-0.25, -1.1, 0.9), t + vec3(0.25, 1.1, 1.25), 0.05);
+    for x in [-2.0, 2.1] {
+        let t = boat_at + Vec3::X * x;
+        kit::log(&mut g, &mut rng, t + vec3(0.0, -1.25, 0.26), t + vec3(0.1, 1.25, 0.26), 0.26);
     }
-    boat(&mut g, &mut rng, boat_at + Vec3::Z * 1.25, 8.2, 2.5);
+    boat(&mut g, &mut rng, boat_at + Vec3::Z * 0.58, 8.2, 2.5);
 
     kit::shrub(&mut g, &mut rng, vec3(X0 + 0.6, Y1 + 1.2, 0.0), 1.5);
 

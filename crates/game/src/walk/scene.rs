@@ -601,6 +601,24 @@ impl Scene {
         if kind == BuildingKind::Mill {
             self.sails(&view, instance, angle);
         }
+        // The model's pens are empty (the game's herds fill them), so stand a few still ones in,
+        // as a working farm keeps them: (pen, across its x and y, facing, young).
+        type Still = (usize, f32, f32, f32, bool);
+        let (herd, pens): (&[Still], _) = match kind {
+            BuildingKind::PigFarm => (
+                &[(0, 0.35, 0.55, 2.2, false), (0, 0.72, 0.3, 0.3, true), (1, 0.45, 0.45, -1.2, false), (1, 0.75, 0.7, 2.9, true)],
+                &live3d::pigfarm::PENS[..],
+            ),
+            BuildingKind::DonkeyBreeder => (&[(0, 0.5, 0.45, 1.4, false), (1, 0.5, 0.55, -0.4, true)], &live3d::donkeys::PENS[..]),
+            _ => (&[], &[][..]),
+        };
+        for &(pen, u, v, yaw, young) in herd {
+            let p = &pens[pen];
+            let at = vec3(p.lo[0] + (p.hi[0] - p.lo[0]) * u, p.lo[1] + (p.hi[1] - p.lo[1]) * v, 0.05);
+            let animal = if kind == BuildingKind::PigFarm { Animal::Pig { young } } else { Animal::Donkey { young } };
+            let mesh = self.nature.mesh(Kind::Animal(animal, crate::figures::walk_frame(false, 0.)));
+            self.gpu.draw(&view, mesh, Instance::at(model_at(at, yaw, live3d::animals::HERD_UNIT)));
+        }
         gl_use_default_material();
     }
 

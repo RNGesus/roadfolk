@@ -69,6 +69,11 @@ the first-person view, and `--screenshot-frame N` to advance N frames at a fixed
 are created at startup. Screenshots render on a virtual display through `xvfb-run`
 (Debian: `apt install xvfb xauth`, Arch: `pacman -S xorg-server-xvfb`), so no window
 appears and nothing grabs the mouse; without Xvfb, or with `--visible`, a normal window opens briefly.
+Where a GPU and a headless Wayland compositor are available, captures run there first (much faster).
+That path gets only a 16-bit depth buffer (miniquad's EGL setup asks for no more), so in walk
+captures, stone set close together far from the eye can show fine diagonal hatching, as on the
+castle's lower wall. Play (X11, 24-bit depth) doesn't show it. Set `ROADFOLK_NO_GPU=1` to capture
+through Xvfb instead and confirm.
 
 ### Walking and building in first person
 

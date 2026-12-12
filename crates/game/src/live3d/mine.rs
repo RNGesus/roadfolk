@@ -56,16 +56,20 @@ pub fn model(deposit: Deposit) -> Model {
         !blocks.iter().any(|o| (o.at.z - b.at.z).abs() < 0.8 && (o.at.truncate() - (b.at.truncate() + dir * 3.1)).length() < 1.9)
     };
     for b in &blocks {
-        // The iron mine's rock runs rust-red in places, the coal mine's is dark with coal.
+        // The iron mine's rock runs rust-red in places; the coal mine's is dark with coal all
+        // through (a pale block among the dark ones, its seam of coal across it, read as a face).
+        let pick = rng.range(0.0, 1.0);
         let mat = match deposit {
-            Deposit::Iron if rng.range(0.0, 1.0) < 0.22 => Mat::RustRock,
-            Deposit::Coal if rng.range(0.0, 1.0) < 0.75 => Mat::CoalRock,
+            Deposit::Iron if pick < 0.22 => Mat::RustRock,
+            Deposit::Coal => Mat::CoalRock,
             _ => Mat::Rock,
         };
         b.build(&mut g, &mut rng, mat);
     }
 
-    // What the rock shows, on the faces the player sees.
+    // What the rock shows, on the faces the player sees, kept off the footprint's edge (the gold
+    // crystals stick out the furthest).
+    let edge = if deposit == Deposit::Gold { 2.1 } else { 1.0 };
     for (i, b) in blocks.iter().enumerate() {
         for dir in [Vec2::X, Vec2::Y] {
             if !front(b, dir) || b.at.x + b.at.y < -6.0 || (i % 3 == 2 && deposit != Deposit::Coal) {
@@ -73,7 +77,7 @@ pub fn model(deposit: Deposit) -> Model {
             }
             let (s, h) = (rng.range(-0.5, 0.5), rng.range(0.35, 0.7));
             let (p, n) = b.face(dir.extend(0.0), h, s);
-            if p.x.abs().max(p.y.abs()) > half - 1.0 {
+            if p.x.abs().max(p.y.abs()) > half - edge {
                 continue;
             }
             match deposit {
@@ -94,7 +98,7 @@ pub fn model(deposit: Deposit) -> Model {
             }
             let (s, h) = (back.range(-0.5, 0.5), back.range(0.35, 0.7));
             let (p, n) = b.face(dir.extend(0.0), h, s);
-            if p.x.abs().max(p.y.abs()) > half - 1.0 {
+            if p.x.abs().max(p.y.abs()) > half - edge {
                 continue;
             }
             match deposit {
@@ -111,13 +115,14 @@ pub fn model(deposit: Deposit) -> Model {
             let r = rng.range(1.1, 1.5);
             let (t, n) = b.face(if b.at.y > 0.0 { Vec3::Y } else { Vec3::X }, 1.0, rng.range(-0.5, 0.5));
             let t = t - n * r * 0.5;
-            if t.x.abs().max(t.y.abs()) < half - r * 1.1 {
-                kit::bush(&mut g, &mut rng, t - Vec3::Z * 0.2, r);
+            // Clear of the footprint's edge, with the pads it hangs over the block's side.
+            if t.x.abs().max(t.y.abs()) < half - r * 1.45 {
+                kit::moss(&mut g, &mut rng, t - Vec3::Z * 0.08, n, r);
             }
         }
     }
     for (x, y, r) in [(6.6, -6.5, 1.3), (-6.3, 6.4, 1.4), (6.7, 6.7, 1.1), (4.2, -6.9, 1.1), (7.0, -3.4, 0.9)] {
-        kit::bush(&mut g, &mut rng, vec3(x, y, 0.0), r * 1.2);
+        kit::moss(&mut g, &mut rng, vec3(x, y, 0.0), Vec3::ZERO, r * 1.2);
     }
 
     // The adit and all in front of it are built down the middle, then moved over to the cut.
@@ -217,11 +222,15 @@ fn beam(g: &mut Geo, mat: Mat, a: Vec3, b: Vec3, w: f32) {
 /// A seam of coal or ore across the face of `b` towards `dir`, at `h` (0..1) up it: a row of
 /// lumps set into the face.
 fn seam(g: &mut Geo, rng: &mut Rng, mat: Mat, b: &Boulder, dir: Vec2, h: f32) {
-    let k = rng.range(3.0, 5.0) as usize;
+    // Lumps close enough to run together into a band, wandering a little up and down, so the
+    // seam reads as one vein across the face rather than a few dots (which read as eyes).
+    let k = rng.range(6.0, 8.0) as usize;
+    let mut drift = rng.range(-0.06, 0.06);
     for j in 0..k {
-        let s = -0.75 + 1.5 * (j as f32 + rng.range(0.2, 0.8)) / k as f32;
-        let (p, n) = b.face(dir.extend(0.0), h + rng.range(-0.1, 0.1), s);
-        let size = rng.range(0.4, 0.62);
+        let s = -0.8 + 1.6 * (j as f32 + rng.range(0.35, 0.65)) / k as f32;
+        drift = (drift + rng.range(-0.04, 0.04)).clamp(-0.12, 0.12);
+        let (p, n) = b.face(dir.extend(0.0), h + drift, s);
+        let size = rng.range(0.42, 0.6);
         if p.x.abs().max(p.y.abs()) > 7.4 {
             continue;
         }
@@ -284,11 +293,13 @@ fn mine_cart(g: &mut Geo, rng: &mut Rng, at: Vec3, gauge: f32, deposit: Deposit)
                 Deposit::Iron => Mat::Ore,
                 _ => Mat::Gold,
             };
-            for i in 0..34 {
-                let a = i as f32 * 2.4;
-                let r = 0.2 + 1.5 * ((i % 7) as f32 / 6.0);
-                let p = at + vec3(a.cos() * r * 1.4, a.sin() * r * 0.9, rim - 0.4 + (1.7 - r) * 0.8);
-                let s = rng.range(0.5, 0.72);
+            // Lumps scattered evenly over the cart's mouth (not a spiral, which reads as a coil),
+            // bigger in the middle where the heap rises.
+            for i in 0..30 {
+                let r = ((i as f32 + 0.5) / 30.0).sqrt() * rng.range(0.85, 1.05);
+                let a = rng.range(0.0, std::f32::consts::TAU);
+                let p = at + vec3(a.cos() * r * 2.0, a.sin() * r * 1.25, rim - 0.35 + (1.0 - r * r) * 1.0);
+                let s = rng.range(0.62, 0.9) * (1.15 - r * 0.3);
                 nugget(g, rng, mat, p, s);
             }
         }

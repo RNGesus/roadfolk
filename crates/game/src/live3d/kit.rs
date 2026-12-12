@@ -2022,9 +2022,9 @@ impl Boulder {
 const BOULDER_TAPER: f32 = 0.1;
 
 /// An outcrop of big squared blocks over the ground from `lo` to `hi`, as the painted quarry and
-/// mines heap their rock: courses about `course` high of blocks about `cell` across, each course
-/// set half a block over the one under it, standing wherever `height` (at a block's middle) is
-/// above the course. Returns the blocks, not yet built, so a model can pick their material and
+/// mines heap their rock: courses about `course` high of blocks about `cell` across (some long,
+/// some short), each course and each row in it set over by its own amount so the joints don't
+/// line up, standing wherever `height` (at a block's middle) is above the course. Returns the blocks, not yet built, so a model can pick their material and
 /// dress the open ones (moss, seams of ore); [`Boulder::build`] lays them.
 pub fn outcrop(rng: &mut Rng, lo: Vec2, hi: Vec2, cell: f32, course: f32, height: impl Fn(Vec2) -> f32) -> Vec<Boulder> {
     let mut out: Vec<Boulder> = Vec::new();
@@ -2032,17 +2032,26 @@ pub fn outcrop(rng: &mut Rng, lo: Vec2, hi: Vec2, cell: f32, course: f32, height
     let mut z = 0.0;
     let mut layer = 0;
     while z < top {
-        let shift = if layer % 2 == 1 { cell * 0.5 } else { 0.0 };
+        // Each course is set over the one under it by its own amount, and each row of a course
+        // slides along by its own amount too, so the joints don't line up into a grid.
+        let shift = vec2(rng.range(0.25, 0.75), rng.range(0.2, 0.6)) * cell * (layer % 2) as f32;
         let (nx, ny) = (((hi.x - lo.x) / cell).ceil() as i32 + 1, ((hi.y - lo.y) / cell).ceil() as i32 + 1);
         let h = course * rng.range(0.88, 1.1);
         let mut any = false;
-        for i in 0..nx {
-            for j in 0..ny {
-                let mut c = vec2(lo.x + cell * 0.5 + i as f32 * cell - shift, lo.y + cell * 0.5 + j as f32 * cell - shift * 0.6);
-                c += vec2(rng.range(-0.18, 0.18), rng.range(-0.18, 0.18)) * cell;
+        for j in 0..ny {
+            let slide = rng.range(-0.35, 0.35) * cell;
+            for i in 0..nx {
+                let mut c = vec2(lo.x + cell * 0.5 + i as f32 * cell - shift.x + slide, lo.y + cell * 0.5 + j as f32 * cell - shift.y);
+                c += vec2(rng.range(-0.22, 0.22), rng.range(-0.22, 0.22)) * cell;
                 // Inside the ground it may cover, a block's own width in from the edge.
                 let k = if layer == 0 { 1.0 } else { 0.92 };
-                let (sx, sy) = (cell * k * rng.range(0.86, 1.28), cell * k * rng.range(0.82, 1.14));
+                // Mostly squarish, now and then a long block or a short one.
+                let long = match rng.range(0.0, 1.0) {
+                    p if p < 0.14 => rng.range(1.35, 1.6),
+                    p if p < 0.3 => rng.range(0.7, 0.82),
+                    _ => 1.0,
+                };
+                let (sx, sy) = (cell * k * rng.range(0.86, 1.22) * long, cell * k * rng.range(0.8, 1.14));
                 let turn = rng.range(-0.22, 0.22);
                 let m = sx.max(sy) * 0.5 * (turn.cos() + turn.abs().sin());
                 c = c.clamp(lo + Vec2::splat(m), hi - Vec2::splat(m));
@@ -2093,6 +2102,34 @@ pub fn bush(g: &mut Geo, rng: &mut Rng, at: Vec3, r: f32) {
         // Resting on what it grows from, not sunk through it.
         let c = at + vec3(a.cos() * d, a.sin() * d, z.max(r * k * 0.85));
         ball(g, Mat::Leaf, jitter(rng, 0.1) * (0.7 + 0.03 * i as f32), c, r * k, 0.85);
+    }
+}
+
+/// A cushion of moss on a rock top at `at`, about `r` across, spread along the edge that faces
+/// `out` (flat, or zero for a patch on open ground) and spilling a little over it: a few broad,
+/// low pads rather than [`bush`]'s ball of clumps, which on bare rock read as round heads.
+pub fn moss(g: &mut Geo, rng: &mut Rng, at: Vec3, out: Vec3, r: f32) {
+    let out = vec3(out.x, out.y, 0.0).normalize_or_zero();
+    let along = if out == Vec3::ZERO { Vec3::X } else { vec3(-out.y, out.x, 0.0) };
+    let across = if out == Vec3::ZERO { Vec3::Y } else { out };
+    let tone = rng.range(0.62, 0.78);
+    // On open ground a rounder patch, resting on the ground rather than sunk into it.
+    let (reach, ground) = if out == Vec3::ZERO { (0.75, true) } else { (1.5, false) };
+    for i in 0..7 {
+        let u = (i as f32 / 6.0 - 0.5) * reach + rng.range(-0.15, 0.15);
+        let v = rng.range(-0.35, 0.25);
+        let k = rng.range(0.42, 0.56) * (1.0 - 0.35 * u.abs());
+        let squash = rng.range(0.4, 0.5);
+        let c = at + (along * u + across * v) * r + if ground { Vec3::Z * r * k * squash } else { Vec3::ZERO };
+        ball(g, Mat::Leaf, tone * jitter(rng, 0.08), c, r * k, squash);
+    }
+    // A few pads hanging over the edge, a little down its face.
+    if out != Vec3::ZERO {
+        for _ in 0..rng.range(1.0, 3.99) as i32 {
+            let u = rng.range(-0.5, 0.5);
+            let c = at + along * u * r + out * r * 0.56 - Vec3::Z * r * rng.range(0.25, 0.45);
+            ball(g, Mat::Leaf, tone * 0.9 * jitter(rng, 0.08), c, r * rng.range(0.26, 0.34), 0.6);
+        }
     }
 }
 

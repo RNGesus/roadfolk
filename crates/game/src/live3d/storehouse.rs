@@ -74,7 +74,9 @@ pub fn model() -> Model {
     kit::crate_box(&mut g, &mut rng, vec3(2.4, Y1 + 1.5, 0.0), Vec3::X, 2.6);
     kit::crate_box(&mut g, &mut rng, vec3(-0.5, Y1 + 1.5, 0.0), vec3(1.0, 0.08, 0.0), 2.5);
     kit::crate_box(&mut g, &mut rng, vec3(1.0, Y1 + 1.4, 2.6), vec3(1.0, -0.1, 0.0), 2.3);
-    kit::crate_box(&mut g, &mut rng, vec3(X1 + 1.6, Y1 + 0.8, 0.0), vec3(1.0, 0.3, 0.0), 2.0);
+    // The small one at the stack's far end, clear of the steps (by the front corner it stood in
+    // front of them).
+    kit::crate_box(&mut g, &mut rng, vec3(-3.1, Y1 + 1.3, 0.0), vec3(1.0, 0.3, 0.0), 2.0);
 
     kit::shrub(&mut g, &mut rng, vec3(X0 + 1.0, Y1 + 1.6, 0.0), 1.8);
     kit::shrub(&mut g, &mut rng, vec3(X1 + 0.9, Y0 - 0.2, 0.0), 1.3);
