@@ -41,8 +41,8 @@ building themes can be found in [the project history](https://github.com/RNGesus
   - **Keep the effects quiet:** an emissive seam or tick, a small glow, vapour swirling up into the sky (faint soft dots, paler as they climb; see the `*vapour*` concepts), a slow bob and turn on separate GPU meshes. Don't add more glow, and no dark rims round the stone.
   - **Weak spots:**
     - the shrine's flanking rocks are boxy;
-    - the capstones are loaf-like;
-    - the stone ring's vapour cloud is soft dots, so up close it reads a little beaded;
+    - the stone ring's hedge still shows distinct blocks at eye level;
+    - the capstone curls have less detail inside the cloud than the painted wisps;
     - the shrine's wall ring follows the plan sheet (centred on the gate), so it hides behind the slab in the painting's view;
     - the map sprites bake after the buildings, so a slow GPU shows the drawn stand-ins for a while (about two minutes in software GL).
   - **Check them with:** `--walk-lineup DIR --ruins` (painting beside model, plus four sides and a plan from overhead), and

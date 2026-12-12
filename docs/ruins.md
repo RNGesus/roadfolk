@@ -470,9 +470,9 @@ cut deep. The lichen is two or three flat four-leaf crosses per stone, set 0.1 p
 casting onto its facets, each cross one flat part so no ink or dark cube shows inside it. Grass tufts gather
 round the plinth's foot.
 
-**Capstones.** Each is a rounded oblong with blunt, square-ish ends. Its top is a broad crown rising to a spine of
-two humps, each a short blunt ridge, with a saddle between. Its sides are steep. Underneath, a chamfer runs in to a nearly flat
-bottom.
+**Capstones.** The larger stone rises in two steps to a tilted crest, then drops to a low spur.
+The smaller has a saddle between two unequal shoulders. Flakes have broken off along both ridges,
+leaving broad sloping cuts that vary in depth. The underside of each stone bevels in to a nearly flat bed.
 
 **Colours** sampled from the painting:
 
@@ -487,21 +487,19 @@ bottom.
 | Lichen | about 230, 170, 30 |
 | Haze | 89, 42, 39 |
 
-The model's base colours: megalith 164, 144, 116; meadow leaves 60, 66, 12 to 172, 160, 32; path (sack) 222,
-186, 134 at 0.84; plinth megalith at 0.72.
+The stone starts at RGB (178, 154, 127). Patches of pale mineral crust follow the grain across the
+facets. Ochre lichen gathers in small colonies, with taller yellow-olive bushes in the rear gaps.
+Yellow-tipped grass grows along the feet of the fallen stones and across the path between worn patches.
 
-**Effects:**
-- Crimson vapour (`Mist`) wraps each capstone and rises off it, as the vapour concept paints it. The look is
-  the user's, tuned live on `/tune.html` (the `stone-ring.vapour.*` knobs in `assets/tune.txt`; see
-  docs/art-review.md):
-  - A cloud of 240 faint soft dots (r about 3.2, alpha 0.16) sits on a shell 2 out from the stone all round it.
-    It circles the stone slowly, each dot fading in and out on its own clock and drifting up into the column.
-  - Dots gather along the capstone's top, linger briefly, then draw in to a column of two strands twisting round
-    each other. The column climbs 28 (24 over the small capstone), swaying as a wave runs up it, and curls over
-    to the painting's right near the top.
-  - It turns from rose-crimson at the stone to a pale grey-rose and fades out. It turns and bobs with its
-    capstone. The dots face the eye, are drawn back to front by depth, and aren't fogged, so they carry from far
-    away.
+**Effects**
+- The `stone-ring.vapour.*` controls in `assets/tune.txt` keep the user's live settings.
+  Each capstone has a cloud of 240 overlapping puffs around it and 115 in the rising column.
+  The map draws 120 around the stone and keeps all 115 in the curl at reduced opacity so the
+  narrow tip stays continuous. The cloud pools on the shoulders and fades underneath to keep the gaps clear.
+- A darker inner strand and a pale edge gather into a curl that rises 23.6 units above the large capstone and about 20
+  above the small one. The curls move out of step and fade from rose-crimson to pale grey-rose.
+  In the walk each cloud turns and bobs with its capstone while the wind stays fixed.
+  On the map the cloud and the baked stone bob together without turning.
 - Both capstones have narrow glowing seams, stronger on the small one's front. The vapour remains the larger accent.
 - The capstones bob ±0.6 units over 8–10 s and turn slowly.
 
@@ -543,7 +541,7 @@ tufts). Ink is drawn round the stone only.
 - Halos and vapour are soft billboard dots, tinted with the ruin's accent and worked out from the clock each frame.
   The vapour's dots come from `Mist::puffs`, which the map uses too, so it moves the same in both.
   Every ruin's vapour has the stone ring's cloud knobs (`wrap`, `surround`, ...): round a shell the size of its
-  source (`Mist::shell`), or for the shrine round the door's rim (`Mist::rim`, limited by `arc`). The harbour's and
+  source (`Mist::shell`), or for the shrine round the door's rim (`MistSource::Rim`, limited by `arc`). The harbour's and
   shrine's clouds are off (`wrap = 0`) until their vapour pass is picked.
 - The tower's seam and the shrine's door ticks use a new emissive grain (`Rune`). The lit shader draws it unlit.
 - Every ruin has walk collision: circles round its masses.
@@ -556,8 +554,8 @@ tufts). Ink is drawn round the stone only.
   node in the walk) so it covers its footprint as in the walk.
 - The stone is cut off just under the ground, since the map's ground is flat.
 - Each floating piece is its own sprite, and the map bobs it as the walk does.
-- Halos and vapour are drawn round them in the accent colour: the vapour from the same `Mist::puffs` as the walk,
-  every second dot, rising with the piece it follows.
+- Halos and vapour use the accent colour. Vapour rises with the piece it follows. The map uses
+  the walk's `Mist::puffs` at half density except along the narrow capstone curls.
 - The harbour light is baked turned to face its water, in sixteenths of a turn, as in the walk.
 - A sprite is baked for each kind, accent and turn the map has, right after the buildings' models. Until then a
   simple drawn stand-in shows.
@@ -589,8 +587,9 @@ tufts). Ink is drawn round the stone only.
   - Six uprights and two fallen stones. The extra upright from the initial brief was dropped to match the front.
   - The capstones float over the pairs 1–2 and 3–4.
   - Vapour wraps and rises off both capstones. Both stones have thin emissive seams, including a fainter seam
-    on the large one that the front painting does not show. The vapour still reads a little beaded up close.
-  - The lichen is flat yellow four-leaf crosses.
+    on the large one that the front painting does not show. The cloud now fades smoothly around the shoulders.
+  - The lichen is flat and four-lobed. The painted vapour has finer internal wisps than the model.
+    The hedge still shows individual leaf cubes at eye level.
 
 ### Remaining art work
 
@@ -603,15 +602,14 @@ current model. Keep `assets/tune.txt` and the user-selected watchtower crown int
 | Watchtower | Round 8: a lower, tilted floating slab with a more angular underside. | Round 10: keep the foot boulders' count and heights, but tilt and facet their tops, chamfer the edges and break up the crate-like sides. Do not retry round 9's smooth slopes and deep shaft cuts. Leave the crown ridge, shaft and veins as they are. |
 | Harbour light | Round 26: the revised pillar feet and varied, split driftwood posts with iron bands. | Round 29: soften the hard quay-to-water edge and tie the existing broken foam into the thin ripples at the posts. Leave the ring seat and quay block shapes alone; the previous reshaping passes did not beat the baseline. |
 | Shrine | Round 28: the lintel bears on shaped blocks at the tops of the jambs. | Round 29: give the bearing blocks distinct joints and shapes, and chip the lower lintel edge in two or three places without shrinking the opening. |
-| Stone ring | Round 15: the broken centre slab reads better from the path. It won the blind comparison narrowly; neither version passed the overall art bar. | Keep that slab. Revisit vapour first; the extra back facets tried in round 14 read as bands of triangles. Keep both capstone seams unless the user chooses the painting's small-capstone-only accent. |
+| Stone ring | Round 15: the broken centre slab reads better from the path. It won the blind comparison narrowly; neither version passed the overall art bar. | The current pass keeps that slab and both seams. It breaks up the capstone ridges, draws the cloud into two tapering strands and banks grass against the fallen stones. The extra back facets tried in round 14 read as bands of triangles. |
 
-**Shared priority:** The stone ring and harbour vapour still look beaded up close. Test a softer overlap that
-reads as continuous fume without losing the detail of the stones or crystal, the distance read, or the user's
-chosen density and colour. Check it in first person and on the overhead map before changing any defaults.
+**Harbour vapour** still looks beaded up close. Test the stone ring's softer overlap against the crystal
+in first person and on the overhead map before changing any defaults.
 
 ### Screenshots
 
-These are native captures from seed 7 of the accepted models above. The linked videos are earlier motion studies.
+These are native captures from seed 7 of the accepted models above. The stone ring captures and linked videos predate the softer vapour pass.
 
 | Ruin | Painting and model | Four sides |
 |---|---|---|

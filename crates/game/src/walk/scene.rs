@@ -2,6 +2,7 @@ use super::gpu::{self, Instance, Lighting, MeshBuffer, Renderer, View};
 use super::ground::{footing, meshes, point, surface, STEP};
 use super::models::{Animal, Kind, Models};
 use super::regions::{self, Look};
+use super::ruins::Brush;
 use super::{occlusion, ruins, shade};
 use crate::sunlight::{Light, Shade, ShadeBake};
 use crate::{clock, hash01, live3d, mill3d, pixfolk, worker_shirt, Game, Tool};
@@ -496,6 +497,7 @@ pub struct Scene {
     /// A round dot for smoke puffs and glows, and a soft one fading from its middle for haze.
     puff: Texture2D,
     haze: Texture2D,
+    vapour: Texture2D,
 }
 
 impl Scene {
@@ -516,6 +518,7 @@ impl Scene {
             ruins: HashMap::new(),
             puff: puff_texture(false),
             haze: puff_texture(true),
+            vapour: live3d::ruins::vapour_texture(),
         }
     }
 
@@ -765,8 +768,8 @@ impl Scene {
                 let a = game.fx.glow(i, e.truncate());
                 if a > 0.01 {
                     let p = at(e) + toward * 0.3;
-                    dots.push((p.distance(cam.position), p, 3. * across * a.sqrt(), Color::new(1.0, 0.5, 0.12, 0.3 * a), false));
-                    dots.push((p.distance(cam.position) - 0.01, p + toward * 0.02, 1.5 * across, Color::new(1.0, 0.8, 0.4, 0.6 * a), false));
+                    dots.push((p.distance(cam.position), p, 3. * across * a.sqrt(), Color::new(1.0, 0.5, 0.12, 0.3 * a), Brush::Puff));
+                    dots.push((p.distance(cam.position) - 0.01, p + toward * 0.02, 1.5 * across, Color::new(1.0, 0.8, 0.4, 0.6 * a), Brush::Puff));
                 }
             }
             for (from, offset, look) in game.fx.particles(i) {
@@ -774,11 +777,11 @@ impl Scene {
                 let p = at(e) + Vec3::X * offset.x * across - Vec3::Z * offset.y * up;
                 let d = p.distance(cam.position);
                 match look {
-                    Look::Spark { size, color } => dots.push((d, p, size * across * 0.6, color, false)),
+                    Look::Spark { size, color } => dots.push((d, p, size * across * 0.6, color, Brush::Puff)),
                     Look::Puff { radius, body, cap } => {
                         let r = radius * across;
-                        dots.push((d, p, r, body, false));
-                        dots.push((d - 0.01, p + (Vec3::Z * 0.3 - right * 0.25) * r + toward * 0.03, r * 0.62, cap, false));
+                        dots.push((d, p, r, body, Brush::Puff));
+                        dots.push((d - 0.01, p + (Vec3::Z * 0.3 - right * 0.25) * r + toward * 0.03, r * 0.62, cap, Brush::Puff));
                     }
                 }
             }
@@ -791,10 +794,18 @@ impl Scene {
             let (base, yaw) = ruins::place(map, ruin);
             ruins::dots(m, ruins::transform(base, yaw), game.fx.t, cam.position, toward, right, true, &mut dots);
         }
+        self.draw_dots(dots, toward, right);
+    }
+
+    fn draw_dots(&self, mut dots: Vec<ruins::Dot>, toward: Vec3, right: Vec3) {
         dots.sort_by(|a, b| b.0.total_cmp(&a.0));
-        for (_, p, r, color, soft) in dots {
+        for (_, p, r, color, brush) in dots {
             // Haze faces the eye squarely, so the big overlapping dots never cut into each other.
-            let (texture, up) = if soft { (&self.haze, toward.cross(right)) } else { (&self.puff, Vec3::Z) };
+            let (texture, up) = match brush {
+                Brush::Puff => (&self.puff, Vec3::Z),
+                Brush::Haze => (&self.haze, toward.cross(right)),
+                Brush::Vapour => (&self.vapour, toward.cross(right)),
+            };
             draw_affine_parallelogram(p - right * r + up * r, -up * 2. * r, right * 2. * r, Some(texture), color);
         }
     }
@@ -1120,12 +1131,7 @@ impl Scene {
         // An orthographic camera sees along parallel rays: as if from very far back.
         let eye = if matches!(cam.projection, Projection::Orthographics) { cam.position + toward * 1e4 } else { cam.position };
         ruins::dots(m, Mat4::IDENTITY, t, eye, toward, right, false, &mut dots);
-        dots.sort_by(|a, b| b.0.total_cmp(&a.0));
-        for (_, p, r, color, soft) in dots {
-            // Haze faces the eye squarely, so the big overlapping dots never cut into each other.
-            let (texture, up) = if soft { (&self.haze, toward.cross(right)) } else { (&self.puff, Vec3::Z) };
-            draw_affine_parallelogram(p - right * r + up * r, -up * 2. * r, right * 2. * r, Some(texture), color);
-        }
+        self.draw_dots(dots, toward, right);
     }
 
     /// `kind` as its painting shows it: orthographic, 45° round and 30° up, `ppu` pixels per

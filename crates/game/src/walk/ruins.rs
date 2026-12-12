@@ -5,7 +5,7 @@
 use super::gpu::MeshBuffer;
 use super::ground::{point, STEP};
 use super::occlusion;
-use crate::live3d::{self, ruins::{Halo, Mist}};
+use crate::live3d::{self, ruins::{Halo, Mist, MistSource}};
 use macroquad::prelude::*;
 use sim::{Map, Ruin, RuinKind, Terrain};
 
@@ -149,9 +149,23 @@ pub(super) fn reach(kind: RuinKind) -> f32 {
     STEP * (kind.radius() as f32 + 0.6)
 }
 
-/// A dot to draw: distance from the eye (for sorting), where, radius, colour, and whether it
-/// is a soft haze dot rather than a crisp puff.
-pub(super) type Dot = (f32, Vec3, f32, Color, bool);
+#[derive(Clone, Copy)]
+pub(super) enum Brush {
+    Puff,
+    Haze,
+    Vapour,
+}
+
+/// Depth, position, radius, colour and texture.
+pub(super) type Dot = (f32, Vec3, f32, Color, Brush);
+
+/// Turn the long source with its stone, keeping the wind fixed. The harbour
+/// crystal spins inside its round cloud.
+fn turn_source(mist: &mut Mist, angle: f32) {
+    if mist.source == MistSource::Capstone {
+        mist.along = Quat::from_rotation_z(angle) * mist.along;
+    }
+}
 
 /// The halos and mist of a ruin at `frame`, at `t` seconds, seen from `eye` (`toward` the eye,
 /// `right` across the view). In the walk (`walk`), a halo grows a little stronger from afar
@@ -173,19 +187,22 @@ pub(super) fn dots(m: &Meshes, frame: Mat4, t: f32, eye: Vec3, toward: Vec3, rig
         for (j, (size, alpha, white)) in [(1.0, 0.14, 0.0), (0.82, 0.26, 0.0), (0.65, 0.45, 0.05)].into_iter().enumerate() {
             let c = accent.lerp(Vec3::ONE, white);
             let size = r * size * (0.94 + 0.06 * a) * (1.0 + 0.3 * far);
-            out.push((d - 0.01 * j as f32, p + toward * 0.03 * j as f32, size, Color::new(c.x, c.y, c.z, (alpha * a * k).min(0.9)), true));
+            out.push((d - 0.01 * j as f32, p + toward * 0.03 * j as f32, size, Color::new(c.x, c.y, c.z, (alpha * a * k).min(0.9)), Brush::Haze));
         }
     }
-    for mist in &m.mist {
-        // From the floating piece it follows, bobbing with it but not turning: a spinning
-        // crystal would swing the plume's lean round with it.
+    for mut mist in m.mist.iter().copied() {
+        let cap = mist.source == MistSource::Capstone;
+        let brush = if cap { Brush::Vapour } else { Brush::Haze };
         let source = match mist.follow.and_then(|k| m.floating.get(k)) {
-            Some((_, _, motion)) => floating(frame, &Motion { turn: 0.0, ..*motion }, t),
+            Some((_, _, motion)) => {
+                turn_source(&mut mist, motion.turn * t);
+                floating(frame, &Motion { turn: 0.0, ..*motion }, t)
+            }
             None => frame,
         };
         for puff in mist.puffs(t, 1, accent) {
             let p = source.transform_point3(puff.at) + right * puff.across + toward * puff.toward;
-            out.push(((eye - p).dot(toward), p, puff.r, puff.color, true));
+            out.push(((eye - p).dot(toward), p, puff.r, puff.color, brush));
         }
     }
 }
@@ -193,6 +210,22 @@ pub(super) fn dots(m: &Meshes, frame: Mat4, t: f32, eye: Vec3, toward: Vec3, rig
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_capstone_clouds_turn_and_the_wind_stays_fixed() {
+        for kind in [RuinKind::StoneRing, RuinKind::HarbourLight] {
+            let model = live3d::ruins::model(kind, 0);
+            assert_eq!(model.mist.len(), model.floating.len());
+            for (i, mut mist) in model.mist.into_iter().enumerate() {
+                assert_eq!(mist.follow, Some(i));
+                let (along, wind) = (mist.along, mist.lean);
+                turn_source(&mut mist, std::f32::consts::FRAC_PI_2);
+                let expected = if kind == RuinKind::StoneRing { Vec3::Z.cross(along) } else { along };
+                assert!(mist.along.distance(expected) < 1e-5);
+                assert_eq!(mist.lean, wind);
+            }
+        }
+    }
 
     #[test]
     fn the_shrine_and_its_track_fit_inside_the_reserved_ground() {

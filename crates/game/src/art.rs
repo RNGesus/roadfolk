@@ -360,6 +360,7 @@ impl Sprite {
 pub struct Art {
     illustrated: IllustratedArt,
     pub settlers: crate::pixfolk::Settlers,
+    pub vapour: Texture2D,
     pixel_folk: Option<crate::pixfolk::PixelFolk>,
     pixel_bake: Option<crate::pixfolk::PixelBake>,
 }
@@ -610,6 +611,7 @@ impl Art {
         Art {
             illustrated: IllustratedArt::load(),
             settlers: crate::pixfolk::Settlers::bake(),
+            vapour: crate::live3d::ruins::vapour_texture(),
             pixel_folk: None,
             pixel_bake: Some(crate::pixfolk::PixelBake::new()),
         }

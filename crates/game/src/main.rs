@@ -1258,7 +1258,7 @@ impl Game {
                 Sprite::Ruin(i) => {
                     let r = &self.world.ruins.all()[i as usize];
                     match self.art.ruin(&self.world.map, r) {
-                        Some(art) if art.body.is_some() => draw_landmark(art, self.sp(r.node), z, t),
+                        Some(art) if art.body.is_some() => draw_landmark(art, &self.art.vapour, self.sp(r.node), z, t),
                         _ => draw_ruin(r.kind, self.sp(r.node), z, t),
                     }
                 }
@@ -1942,7 +1942,7 @@ fn draw_deer(p: Vec2, z: f32, dir: f32, moving: bool, id: u32, t: f32) {
 /// for each floating piece the haze behind it and the piece bobbing, then the glow and the wisp
 /// in its accent. The map's effects are flat: the wisp shows over the stone where the walk
 /// hides it in the lancet.
-fn draw_landmark(art: &art::RuinArt, p: Vec2, z: f32, t: f32) {
+fn draw_landmark(art: &art::RuinArt, vapour: &Texture2D, p: Vec2, z: f32, t: f32) {
     use std::f32::consts::{FRAC_1_SQRT_2, TAU};
     let Some(body) = &art.body else { return };
     let fx = &art.effects;
@@ -1968,15 +1968,25 @@ fn draw_landmark(art: &art::RuinArt, p: Vec2, z: f32, t: f32) {
         }
     }
     for mist in &fx.mist {
-        // The walk's vapour, flat on the screen, a dot for every two of its, bobbing with the
-        // piece it rises from.
+        // Project the walk's vapour onto the map and lift it with its source.
         let lift = mist.follow.map_or(0.0, |i| {
             let (_, (height, period), phase) = fx.pieces[i];
             -height * (TAU * (t / period + phase)).sin() * 0.866 * k
         });
         for puff in mist.puffs(t, 2, fx.accent) {
             let c = screen(puff.at) + vec2(puff.across * k, lift);
-            draw_circle(c.x, c.y, puff.r * k, Color { a: puff.color.a * 0.8, ..puff.color });
+            let r = puff.r * k;
+            if mist.source == live3d::ruins::MistSource::Capstone {
+                // Spread the sparse wrap over the baked stone. Recover opacity
+                // above the crown so the curl stands out against grass and trees.
+                let above = ((puff.at.z - mist.at.z) / mist.shell.z).clamp(0.0, 1.0);
+                let r = r * (1.2 - 0.15 * above);
+                let color = Color { a: (puff.color.a * (0.8 + 0.8 * above)).min(1.0), ..puff.color };
+                let params = DrawTextureParams { dest_size: Some(Vec2::splat(2.0 * r)), ..Default::default() };
+                draw_texture_ex(vapour, c.x - r, c.y - r, color, params);
+            } else {
+                draw_circle(c.x, c.y, r, Color { a: puff.color.a * 0.8, ..puff.color });
+            }
         }
     }
 }

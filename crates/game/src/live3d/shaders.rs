@@ -136,7 +136,11 @@ vec3 ring_light(vec3 stone, vec3 p, vec3 n, vec3 sun, float shadow, float sky, v
     }
     float beds = noise(bed * 0.22 + vec3(0.0, 1.2, 0.3));
     float flakes = smoothstep(0.55, 0.61, beds * 0.73 + wash * 0.27);
-    float skin = 0.89 + 0.078 * wash + 0.080 * grain + 0.036 * fleck + 0.052 * flakes;
+    // Broken patches of mineral crust follow the bedding. Pale grains
+    // catch on their edges, while the exposed stone has a warmer cast.
+    float crust = smoothstep(0.42, 0.68, wash * 0.44 + grain * 0.39 + fleck * 0.17);
+    float skin = 0.83 + 0.105 * wash + 0.106 * grain + 0.065 * fleck + 0.066 * flakes;
+    stone = mix(stone, stone * vec3(1.055, 1.08, 1.10), crust);
     // Weathering blotched at the scale of the larger facets, and within a broad face a gentle
     // drift between warmer and cooler stone.
     skin *= 0.92 + 0.16 * noise(p * 0.085 + vec3(3.1, 0.0, 1.7));
@@ -151,10 +155,10 @@ vec3 ring_light(vec3 stone, vec3 p, vec3 n, vec3 sun, float shadow, float sky, v
     // Planes turning away from both sun and sky go a deeper, cooler grey-brown.
     float open = 0.93 + 0.30 * dot(n, vec3(-0.60, 0.28, 0.75));
     vec3 shaded = mix(stone, luma * vec3(0.96, 0.94, 0.94), (0.48 + 0.18 * (1.0 - clamp(open, 0.0, 1.0))) * (1.0 - key));
-    vec3 fill = shaded * vec3(0.75, 0.73, 0.71) * open * mix(0.70, 1.0, sqrt(sky));
-    vec3 lit = skin * (fill + stone * mix(vec3(0.50, 0.46, 0.39), vec3(0.58, 0.50, 0.37), upward) * key);
+    vec3 fill = shaded * vec3(0.67, 0.65, 0.64) * open * mix(0.70, 1.0, sqrt(sky));
+    vec3 lit = skin * (fill + stone * mix(vec3(0.64, 0.53, 0.46), vec3(0.79, 0.68, 0.54), upward) * key);
     float peak = max(lit.r, max(lit.g, lit.b));
-    return lit * (1.0 - 0.49 * max(peak - 0.72, 0.0) / max(peak, 0.72));
+    return lit * (1.0 - 0.44 * max(peak - 0.72, 0.0) / max(peak, 0.72));
 }
 // Short turf, bare in the middle of the trodden path. The path's ragged edges
 // come from the same soil and grass colours as the tracks through it.
@@ -165,15 +169,20 @@ vec3 ring_meadow(vec3 turf, vec2 p, float shadow, float sky) {
     float seed = noise(vec3(p * vec2(4.2, 6.1), 5.0));
     float grass = smoothstep(0.30, 0.69, beds * 0.74 + clods * 0.26);
     vec3 sod = mix(turf * vec3(0.86, 0.93, 0.79), turf * vec3(1.13, 1.085, 0.98), grass);
-    vec2 blades = vec2(p.x * 1.05 + p.y * 0.56, p.y * 3.73 - p.x * 0.88 + beds);
-    float stubble = smoothstep(0.61, 0.88, noise(vec3(blades, 11.0)));
-    sod += vec3(0.15, 0.115, 0.038) * stubble;
+    // The grass lies in patches across the path. On each bank the tips
+    // fan out in slightly different directions.
+    vec2 blades = vec2(lane.y * 2.4 + 2.3 * beds + 0.6 * lane.x, lane.x * 1.05 + 1.3 * clods);
+    float tips = noise(vec3(blades, 11.0));
+    float straw = smoothstep(0.44, 0.76, tips * 0.51 + beds * 0.31 + clods * 0.18);
+    sod += vec3(0.112, 0.098, 0.047) * straw;
     float bend = 0.2 + 1.55 * sin(lane.x * 0.14 - 1.2) + 0.72 * sin(lane.x * 0.38 + 1.0);
-    float width = 2.55 + 0.047 * max(lane.x, 0.0);
+    // Short tongues of grass grow back across the footpath between worn spots.
+    float tread = sin(lane.x * 0.79 + 1.8 * beds);
+    float width = 2.05 + 0.033 * max(lane.x, 0.0) + 1.2 * tread;
     float edge = width - abs(lane.y - bend) + (beds - 0.5) * 2.7 + (clods - 0.5) * 2.2;
     float path = smoothstep(-2.0, 2.7, edge) * smoothstep(-1.0, 5.0, lane.x);
     vec3 earth = mix(vec3(0.70, 0.58, 0.395), vec3(0.86, 0.74, 0.55), clods * 0.65 + seed * 0.35);
-    vec3 ground = mix(sod, earth, path * (0.89 + 0.11 * seed)) * (0.91 + 0.15 * seed);
+    vec3 ground = mix(sod, earth, path * (0.66 + 0.16 * seed + 0.15 * tread)) * (0.91 + 0.15 * seed);
     return ground * (0.55 + 0.22 * sky + 0.21 * shadow);
 }
 "#
