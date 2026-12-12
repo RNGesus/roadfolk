@@ -30,6 +30,11 @@ At each gate: build, run the independent check (section 5), fix what it finds, a
 (section 3) or the tuning page (section 4). The user answers with a pick or a yes/no, and that decision is recorded
 in the subject's brief (for ruins, [ruins.md](ruins.md)).
 
+When a user approves a 3D layout, check future changes against that layout. For the
+[shrine](ruins.md#shrine-modelling-sheet), use the overhead view to check that the entrance
+is centred on the circular yard. The perspective painting hides part of the wall, so a higher
+outline overlap can reward a distorted circle.
+
 ## 2. Paint over the game, not over an ideal
 
 The first concept sets identity. **Every later target is a paintover of a real capture from the game,** at the
@@ -45,7 +50,7 @@ game's camera and in the game's look:
    (`tools/variants.py --with`), and `tools/pngdiff.py` for a pixel diff.
 
 A paintover of the game shows what the engine can reach. If the paintover itself needs something the renderer can't
-draw, that comes out before anything is built (the soft-dot vapour can't make thin painted wisps; see section 6).
+draw, that comes out before anything is built (see section 6 for the limits of soft-dot vapour).
 
 ## 3. Pick, don't describe
 
@@ -121,9 +126,11 @@ reviewer's verdict attached. **Never call a stage matching or done when the revi
 - For motion, a short cropped MP4 from the running game.
 
 **Known limits of the tools, so a target doesn't ask for them:**
-- Vapour and halos are soft billboard dots. Pushed thin (small dots, few per strand), the dots show as chains of
-  beads, not painted wisps (the `thin-wisps` and `single-trail` stone-ring variants, 2026-12-02). Thin wisps need
-  a different technique, such as soft ribbons or textured strips, before a target can ask for them.
+- Sparse billboard dots show as beads in narrow wisps (the `thin-wisps` and `single-trail` stone ring trials).
+  The [stone ring and shrine passes](ruins.md#applying-the-stone-ring-pass-to-the-shrine) kept the full
+  sample count along each curl, tapered its width and used a brush that fades smoothly at its edge.
+  Check the curl against sky in motion and against grass at map zoom. Its finest edges still look softer
+  than the painted wisps.
 
 ## 7. Roles, and what made a round work
 

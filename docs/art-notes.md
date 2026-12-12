@@ -43,7 +43,7 @@ building themes can be found in [the project history](https://github.com/RNGesus
     - the shrine's flanking rocks are boxy;
     - the stone ring's hedge still shows distinct blocks at eye level;
     - the capstone curls have less detail inside the cloud than the painted wisps;
-    - the shrine's wall ring follows the plan sheet (centred on the gate), so it hides behind the slab in the painting's view;
+    - the shrine’s rear wall has regular courses, and its [curl above the arch](ruins.md#applying-the-stone-ring-pass-to-the-shrine) is taller and softer than painted;
     - the map sprites bake after the buildings, so a slow GPU shows the drawn stand-ins for a while (about two minutes in software GL).
   - **Check them with:** `--walk-lineup DIR --ruins` (painting beside model, plus four sides and a plan from overhead), and
     `--walk --look-at X,Y` at a ruin's node (`--look-up DEGREES` tilts the first view, `--circle DEG[,STEPS]` walks it round the ruin, 180 from behind), and `--look-at X,Y --zoom 2 --screenshot FILE` for the map sprites.

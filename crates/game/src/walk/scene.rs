@@ -492,7 +492,8 @@ pub struct Scene {
     material: Material,
     shade: Material,
     nature: Models,
-    /// Each kind of ruin's meshes, made the first time one is in view.
+    /// Each site's meshes, including grass fitted to the hillside. The variant
+    /// counts sites of this kind even when the accent colours cycle.
     ruins: HashMap<(RuinKind, u8), ruins::Meshes>,
     /// A round dot for smoke puffs and glows, and a soft one fading from its middle for haze.
     puff: Texture2D,
@@ -844,12 +845,7 @@ impl Scene {
             }
             let turn = Vec2::from_angle(yaw);
             let track: Vec<(Vec2, f32)> = live3d::ruins::shrine_track().into_iter().map(|(p, half)| (base.truncate() + turn.rotate(p), half)).collect();
-            // Under it a wider, greener band, so the wear fades into the hillside's grass.
-            worn_track(map, &track, 1.45, 0.07, Color::from_rgba(128, 144, 70, 255));
-            worn_track(map, &track, 1.1, 0.09, Color::from_rgba(140, 132, 74, 255));
-            // The sandy middle starts later than the olive wear round it, so the front end
-            // steps from grass to olive to sand.
-            worn_track(map, &track[5..], 0.82, 0.12, Color::from_rgba(164, 136, 92, 255));
+            worn_track(map, &track);
             for i in 0..22u32 {
                 let k = 2 + (hash01(i * 0x3F1 + 7) * (track.len() - 5) as f32) as usize;
                 let ((a, half), (b, _)) = (track[k], track[k + 1]);
@@ -1025,9 +1021,14 @@ impl Scene {
             if !ruin_in_view(map, ruin, visible) {
                 continue;
             }
-            let meshes = self.ruins.entry((ruin.kind, ruin.variant)).or_insert_with(|| ruins::Meshes::new(ruin.kind, ruin.variant));
             let (base, yaw) = ruins::place(map, ruin);
             let frame = ruins::transform(base, yaw);
+            let meshes = self.ruins.entry((ruin.kind, ruin.variant)).or_insert_with(|| {
+                ruins::Meshes::new(ruin.kind, ruin.variant, &|p| {
+                    let at = frame.transform_point3(p.extend(0.0));
+                    surface(map, at.truncate()).map_or(0.0, |(_, z)| z - at.z)
+                })
+            });
             unsafe { get_internal_gl() }.flush();
             self.material.set_uniform("Occluded", 1f32);
             let instance = Instance { lighting: Lighting::Scenery, ..Instance::at(frame) };
@@ -1061,7 +1062,7 @@ impl Scene {
     /// (GL pixels, rows from the bottom). For `--walk-lineup DIR --ruins`.
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn ruin_portrait(&mut self, kind: RuinKind, azimuth: f32, elevation: f32, fovy: f32, viewport: (i32, i32, i32, i32), t: f32) {
-        let m = self.ruins.entry((kind, 0)).or_insert_with(|| ruins::Meshes::new(kind, 0));
+        let m = self.ruins.entry((kind, 0)).or_insert_with(|| ruins::Meshes::new(kind, 0, &|_| 0.0));
         let height = m.height;
         let fovy = fovy.to_radians();
         let reach = ruins::reach(kind);
@@ -1142,7 +1143,7 @@ impl Scene {
     #[cfg(not(target_arch = "wasm32"))]
     #[allow(clippy::too_many_arguments)]
     pub(super) fn ruin_ortho(&mut self, kind: RuinKind, ppu: f32, anchor: Vec2, viewport: (i32, i32, i32, i32), target: Option<RenderTarget>, mask: bool, t: f32) {
-        self.ruins.entry((kind, 0)).or_insert_with(|| ruins::Meshes::new(kind, 0));
+        self.ruins.entry((kind, 0)).or_insert_with(|| ruins::Meshes::new(kind, 0, &|_| 0.0));
         let (w, h) = (viewport.2 as f32, viewport.3 as f32);
         let toward = live3d::VIEW.normalize();
         let right = vec3(-1., 1., 0.).normalize();
@@ -1657,19 +1658,31 @@ fn strip(map: &Map, a: NodeId, b: NodeId, width: f32, lift: f32, color: Color) {
     }
 }
 
-/// A worn track along `points` ((middle, half width), each a short step from the last), `width`
-/// times as wide, its edges ragged, laid `lift` over the ground.
-fn worn_track(map: &Map, points: &[(Vec2, f32)], width: f32, lift: f32, color: Color) {
-    let edges = |i: usize| {
+/// A single strip across the shrine approach. Grade the worn middle into
+/// the grassy shoulders on the same mesh so the layers never cross on slopes.
+fn worn_track(map: &Map, points: &[(Vec2, f32)]) {
+    let row = |i: usize| {
         let (p, half) = points[i];
         let (a, b) = (points[i.saturating_sub(1)].0, points[(i + 1).min(points.len() - 1)].0);
         let side = (b - a).normalize_or_zero().perp();
         let wear = 0.12 * (p.x * 0.57 + p.y * 0.84).sin() + 0.1 * (p.y * 1.74 - p.x * 0.6).cos();
-        [p - side * half * width * (1.0 + wear), p + side * half * width * (1.0 - wear)]
+        let tread = (0.68 + 0.32 * (i as f32 * 1.58 + wear).sin()) * (i as f32 / 7.0).min(1.0);
+        [-1.25_f32, -0.55, 0.0, 0.55, 1.25].map(|x| {
+            let at = p + side * half * (x - wear);
+            let dirt = tread * (1.0 - x.abs()).max(0.0);
+            let c = vec3(129., 146., 76.).lerp(vec3(182., 139., 92.), dirt);
+            let mut v = Vertex::new2(grounded(map, at, 0.09), Vec2::ZERO, Color::new(c.x / 255., c.y / 255., c.z / 255., 1.0));
+            v.normal.w = -1.;
+            v
+        })
     };
-    for i in 0..points.len() - 1 {
-        let ([xl, xr], [yl, yr]) = (edges(i), edges(i + 1));
-        face([xl, xr, yr, yl].map(|p| grounded(map, p, lift)), color);
+    let mut prev = row(0);
+    for i in 1..points.len() {
+        let next = row(i);
+        for j in 0..prev.len() - 1 {
+            quad([prev[j], prev[j + 1], next[j + 1], next[j]]);
+        }
+        prev = next;
     }
 }
 

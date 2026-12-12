@@ -1940,9 +1940,9 @@ fn draw_deer(p: Vec2, z: f32, dir: f32, moving: bool, id: u32, t: f32) {
 
 /// A landmark ruin on the map from its baked models (`live3d::ruins::for_map`): the stone, then
 /// for each floating piece the haze behind it and the piece bobbing, then the glow and the wisp
-/// in its accent. The map's effects are flat: the wisp shows over the stone where the walk
-/// hides it in the lancet.
+/// in its accent. The shrine masks the curl behind the tip of its arch.
 fn draw_landmark(art: &art::RuinArt, vapour: &Texture2D, p: Vec2, z: f32, t: f32) {
+    use live3d::ruins::MistSource;
     use std::f32::consts::{FRAC_1_SQRT_2, TAU};
     let Some(body) = &art.body else { return };
     let fx = &art.effects;
@@ -1976,17 +1976,25 @@ fn draw_landmark(art: &art::RuinArt, vapour: &Texture2D, p: Vec2, z: f32, t: f32
         for puff in mist.puffs(t, 2, fx.accent) {
             let c = screen(puff.at) + vec2(puff.across * k, lift);
             let r = puff.r * k;
-            if mist.source == live3d::ruins::MistSource::Capstone {
-                // Spread the sparse wrap over the baked stone. Recover opacity
-                // above the crown so the curl stands out against grass and trees.
-                let above = ((puff.at.z - mist.at.z) / mist.shell.z).clamp(0.0, 1.0);
-                let r = r * (1.2 - 0.15 * above);
-                let color = Color { a: (puff.color.a * (0.8 + 0.8 * above)).min(1.0), ..puff.color };
-                let params = DrawTextureParams { dest_size: Some(Vec2::splat(2.0 * r)), ..Default::default() };
-                draw_texture_ex(vapour, c.x - r, c.y - r, color, params);
-            } else {
-                draw_circle(c.x, c.y, r, Color { a: puff.color.a * 0.8, ..puff.color });
-            }
+            let above = ((puff.at.z - mist.at.z) / mist.shell.z).clamp(0.0, 1.0);
+            let (r, opacity) = match mist.source {
+                MistSource::Capstone => {
+                    // Spread the sparse wrap over the baked stone. Recover opacity
+                    // above the crown so the curl stands out against grass and trees.
+                    (r * (1.2 - 0.15 * above), 0.8 + 0.8 * above)
+                }
+                MistSource::Rim => {
+                    // The curl crosses the dark opening and then the grass behind it.
+                    (r * 1.12, (1.0 + 1.65 * above) * mist.arch_visibility(puff.at))
+                }
+                MistSource::Crystal => {
+                    draw_circle(c.x, c.y, r, Color { a: puff.color.a * 0.8, ..puff.color });
+                    continue;
+                }
+            };
+            let color = Color { a: (puff.color.a * opacity).min(1.0), ..puff.color };
+            let params = DrawTextureParams { dest_size: Some(Vec2::splat(2.0 * r)), ..Default::default() };
+            draw_texture_ex(vapour, c.x - r, c.y - r, color, params);
         }
     }
 }

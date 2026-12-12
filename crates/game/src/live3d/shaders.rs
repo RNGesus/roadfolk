@@ -104,6 +104,11 @@ vec3 highland_light(vec3 stone, vec3 p, int kind, float edge, vec3 n, vec3 sun, 
         return stone * (skin - 0.205 * fissure - 0.040 * min(nearest, 0.70)) * light
             + stone * vec3(0.34, 0.27, 0.20) * (0.50 * lip + rim * (0.38 + 0.58 * gritLight)) * (0.28 + key * 0.72);
     }
+    // The shrine's brownstone (13/14). Pale mineral deposits pick out
+    // slanting beds across adjacent facets, as on the meadow stones.
+    float beds = noise(cleft * vec3(0.21, 0.22, 0.62) + fold * 0.23);
+    float crust = smoothstep(0.48, 0.68, beds * 0.50 + scuff * 0.30 + grit * 0.20);
+    stone *= mix(vec3(0.97, 0.95, 0.95), vec3(1.07, 1.08, 1.10), crust);
     float crack = (1.0 - smoothstep(0.0, 0.052, joint)) * weather;
     float chip = (1.0 - smoothstep(0.0, 0.15, joint)) * smoothstep(0.58, 0.93, grain) * weather;
     float wear = 0.88 + 0.047 * grain + 0.089 * fold + 0.13 * scuff + 0.046 * grit;

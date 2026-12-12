@@ -24,8 +24,8 @@ These are concept paintings, not screenshots of the game. Drafts and rejected va
   corner itself; the user had it set in from the corner like the front one (2026-12-02).
 - **Harbour light:** the back is close to a mirror of the front. Keep the front's water side and quay, and use the back
   only for the sandy land side and its rocks and bushes.
-- **Shrine:** the back shows the rear wall ring and the roots on the other side; use it for those. The vapour rises from
-  the door's seam, as in the front.
+- **Shrine.** The [approved 3D plan](#shrine-modelling-sheet) governs the gate and courtyard.
+  Use the front painting for the stone, vegetation and vapour, and the back for the rear roots.
 - **Stone ring:** the back gets the count and the floating wrong. Use the front's six visible uprights and two
   fallen stones. The capstones clearly float above them. Use the back for spacing and bushes only.
 
@@ -273,7 +273,7 @@ leaves 64, 76, 14 to 186, 182, 46; sand clay at 0.92.
 
 **What to model:**
 - **Mass:** a split pointed arch over a sealed round stone door, with a low broken wall ring behind it.
-- **Vegetation:** roots and ivy climb the stone; translate them into leaf-cube clumps and simple root shapes.
+- **Vegetation.** Group folded ivy leaves along climbing stems. Let the roots show between clusters.
 - **Impossible touch:** the roots grow around the door but never on it.
 - **Accent:** **violet** vapour rising from the door's seam up through the arch, plus thin violet marks on the door rim.
 
@@ -287,6 +287,12 @@ leaves 64, 76, 14 to 186, 182, 46; sand clay at 0.92.
 
 ### Shrine modelling sheet
 
+**Approved geometry (2026-12-12).** The user confirmed the centred entrance and circular
+courtyard. Use the [overhead model view](concepts/ruins-shrine-top.png) as the reference for
+alignment. Keep the gate square to the courtyard diameter and the wall at a constant radius.
+The painting's perspective hides more of the wall on one side. Preserve the plan even when
+that changes how much wall the game camera shows behind each shoulder.
+
 **Scale.** The painting's widest row is 1104 px across, corresponding to 54 walk units in the lineup
 (20.44 px per unit, or 13.2 in the lineup's 800 px panel). This art calibration is independent of the
 larger footprint reserved in play. That row is the top of the wall ring's right end, about 4 above the
@@ -295,61 +301,65 @@ its front edge. The lineup anchors the shrine's node there, as it anchors the st
 Anchoring at the widest row would put the slab 13 in front of the node and the front boulders off the
 reference island.
 
-The plan sheet gives the apex as 30 tall. Measured against the front painting's island it stands 50 tall, so
-the front painting wins, as it does for the other three.
+The original plan sketch gave the apex a height of 30. The front painting suggests about 50
+against the island width. The approved model uses 48.8.
 
 **Size against the walk:**
 
 | Part | Height (units) | Against a house (19.4) | Against a grown tree (17–23) |
 |---|---|---|---|
-| Door top | 21 | 1.1× | about 1× |
-| Lancet | 27–43 | | |
-| Apex | 50 | 2.6× | about 2.5× |
-| Wall ring | 3–4.5 | a garden wall | |
+| Door top | 23.3 | 1.2× | about 1× |
+| Lancet | 24.9–44.4 | | |
+| Apex | 48.8 | 2.5× | about 2.5× |
+| Wall ring | 1–4 courses of 1.84 | under two fifths of a house | |
 
-**Plan** (top-down, roughly to scale, in the slab frame: +x towards the painting's left, +y towards the
-camera; the frame is turned −45° into place, as the harbour light's is):
+**Plan.** The diagram shows the slab frame from above, with +y towards the camera.
+The model turns this frame by −45° into place.
 
 ```
-                         -y (back)
-                  W  W  W  W  W  W  W
-              W                       W
-           W                             W
-          W   yard (grass, orange flowers) W
-          W                                W
-           W                             W
-        R4 R3 W [========S========] W F1  F2
-       R1       legs  |door|  legs     F3
-        R2                               B1
-            B4        B3          B2
-                        +y (camera)
-   -x (painting's right)                +x (painting's left)
+                       −y (back)
+                     W  W  W  W  W
+               W           │           W
+           W               │               W
+         W                 │                 W
+        W      yard        C                  W
+         W                 │                 W
+           W               │               W
+       R4 R3  W   [========S========]   W F1  F2
+        R1           jamb  │  jamb       F3
+            R2           path           B1
+              B5    B4     │     B2
+                    B3     │
+                      +y (front)
+   −x (viewer’s right)           +x (viewer’s left)
 ```
 
-- `S`: the slab, 15.5 across (x −3.2 to 12.3) and 4.4 deep (y −1 to −5.4), centred a little to the painting's
-  left of the node and just behind it.
-- `F1`–`F3`: the ivy-covered blocks on the painting's left. `R1`–`R4`: the stacked broken blocks against the
-  slab's right side and the tall block in front of them. `B1`–`B4`: fallen boulders out front.
-- `W`: the low wall ring round the yard behind. The slab is the yard's gate: the ring's middle lies straight
-  behind the door, and its two ends come round to meet the great blocks either side of the slab, as the plan
-  sheet shows.
+- `C` is the courtyard centre. The vertical line marks the diameter through the passage.
+- `S` is the slab, 16.8 across from x −3.9 to 12.9. Its front stands at y −1. Its back slopes
+  towards it as it rises, with depth 13 − 0.16z before the ridge narrows.
+- `F` marks the ivy-covered blocks, `R` the broken stack and `B` the fallen boulders.
+- `W` is the sandstone wall. Its centre is (4.2, −19.4) in the slab frame.
 
-**Parts** (the slab frame, z up from the ground):
+**Front alignment.** Check the [overhead view](#screenshots) first. The painting shows more
+courtyard on the right because of the viewpoint. In plan the gate cuts straight across the circle.
+The line from the centre of the yard through the middle of the passage meets the façade at 90°.
+The wall centreline intersects the front plane at y −1, 16.18 units either side of the passage centre.
+The blocks follow the tangent of the same circle all the way around. The broken courses, shoulders,
+ivy and roots keep their individual shapes. A low run opposite the gate leaves the lancet clear.
 
-| Part | Size (units) | Height z |
+The passage edges are at x −0.9 and 9.3. Their midpoint, x 4.2, sets the disc, lancet, peak, path
+through the gate and courtyard diameter. The landmark node is at (4.2, 0) in the slab frame.
+Subtract that origin before the shared −45° turn for the mesh, effects, ground samples, path and
+collision circles. Entering the walk on the shrine node places the camera on that diameter when
+the approach is clear.
+
+| Part | Size in the slab frame | Height z |
 |---|---|---|
-| Jambs and lintel | Two recessed jambs support the doorway. Each ends in a sloped bearing block; the lintel projects at those ends and steps down onto them. The opening is about 7.6 tall at the middle, so a 4.5-unit settler can walk through. | ground to lintel |
-| Door panel | the slab's lower half, with the thick lintel rising to the disc's seam | above the lintel |
-| Door | a sealed stone disc, radius 6.9, centred at x 4.4 and set in a dark groove on both faces, with four violet ticks round its rim | 9.5–23.3, middle 16.4 |
-| Lancet | a pointed-oval opening through the slab, 6.6 wide at z 34, its middle at x 3.7 | 26.8–42.9 |
-| Left gable | upright to z 40 on its outer edge (x 12.3 to 10.2), then sloping to the apex at x 4.1 | to 50 |
-| Right gable | broken down in steps from the apex: x 3 at z 48, x −1.1 at 44.6, x −3.2 at 38 | 38–48 |
-| Right column (R1–R4) | four broken blocks stacked against the slab's right side, x −3.2 to −8.5, each narrower and lower-topped than the one below, tops aslant | 0–36 |
-| Right front block (R3) | a tall block 10.5 across, 8 deep, x −4.9 to −15.4, y −3 to 5, its top sloping down to the painting's right | top 14–17 |
-| Lower blocks | a low block in front of R3 (x −3 to −9, y 6.5–11.5), and one by the left leg (x 10.5–15) | 6–8.5 |
-| Left blocks (F1–F3) | a great block x 10.8–22, y −4 to 5, its top stepped and aslant; a lower block outside it; both under ivy | top 20; 8.5 |
-| Boulders | chunky fallen blocks out front, 2–6 tall | 2–6 |
-| Wall ring | 35 sandstone blocks 2.7 long, 2.3 deep, 1.6 high, in 1–3 courses, the joints staggered, a few gaps. Round a circle of radius 20 whose middle is straight behind the door (x 4, y −17), from 44° round the back to −226°, so its ends meet F1 and R3 | 0–5 |
+| Jambs and lintel | Recessed posts with separate, flared bearing blocks. Two chips break the lower edge between them. | 7.6 clearance in the middle for a 4.5-unit settler |
+| Door | Sealed stone disc of radius 6.9, with a dark groove on both faces and four violet ticks on the front | 9.5–23.3, middle 16.4 |
+| Lancet | A real opening up to 7.6 wide, with a sloping reveal on both faces | 24.9–44.4 |
+| Gable | Ivy climbs the left slope. The right edge steps down from the peak. | 48.8 at the peak |
+| Wall ring | Radius 24.5, running from 48.68° round the back to −228.68°. The height profile has 40 intervals. Staggered blocks average about 3.7 long and 2.9 deep. | Up to about 7.3 on either side of the low rear run |
 
 **Colours** (sampled from the painting):
 
@@ -361,27 +371,63 @@ camera; the frame is turned −45° into place, as the harbour light's is):
 | Wall | pale sandstone |
 | Grass | 174, 137, 43, warm olive |
 
-The model's base colours: the shrine stone ("brownstone") 150, 112, 82; the wall the harbour light's sandstone,
-214, 182, 148.
+The base colours before weathering and lighting are brownstone (156, 125, 94) and sandstone (214, 182, 148).
+The disc sits darker than the slab. The thin violet ticks use the emissive `Rune` grain.
 
-**Vegetation:**
-- Ivy climbs the left edge of the gable from the left blocks to near the apex, in leaf-cube clumps that stand
-  out past the outline, as painted.
-- Roots: a trunk down the left blocks' front and one down the right front block, each a smooth tube that sways
-  as it comes down. At the foot it splits into a fan of roots that crawl over the ground: three buttressed
-  main roots and a thinner one, each forking once. None touches the door.
-- The yard is warm olive grass (156, 160, 88) inside the wall and out in front, fading to green (128, 162, 92)
-  over a 2.5 wide feathered rim; a few orange flowers; thicker tufts round the rocks' feet and inside the wall,
-  none on the path through the door.
-- A leafy clump on the right front block, small clumps and tufts at the feet.
+**Ivy.** On the climbing vine and the small tree at the right, each spray has five broad leaves.
+Each leaf folds along a central ridge, with its tip and edges turned down. The blades use the ring’s
+matte lighting with a neutral UV so the shader leaves the outline to the mesh. Dark olive sprays fill
+gaps under the sunlit tips. Thin shoots trail across the rock, leaving stretches of wood and the
+edge of the disc exposed.
 
-**Effects:**
-- Violet vapour rises from the top of the door's seam as a wisp: two strands of soft dots twisting round each
-  other, swaying wider as they climb, up through the lancet (stepping back into it, so the stone above hides
-  them) and on to a thin curl above the apex, paler as it goes.
-- A soft violet glow hugs the top of the door's rim, with a fainter wash down its left side; the groove's top
-  third is faintly violet (128, 100, 255 at half strength), lit from within.
-- The four violet ticks on the rim, in the emissive `Rune` grain.
+Check the [front and sides](#screenshots) and the close view at
+`--demo --seed 7 --walk --look-at 36,55 --circle 0,1.9 --look-up 13`.
+From the path the leaves should form loose, connected groups. At the gate look for the folds, the
+breaks between the leaves and the thin stems where the vine crosses bare stone.
+
+**Moss.** Low olive cushions grow along the coping stones, in the joints and at the foot of the
+wall. The top patches follow the spans and slopes of the laid blocks. Smaller lobes break up the
+edges, with the darkest green where each patch meets the stone. The same shapes soften the feet
+of the rocks and the grass edge. The climbing ivy has its own seed so edits to the moss leave it
+in place.
+
+For a close check use `--demo --seed 7 --walk --look-at 36,55 --circle 180,3.2 --look-up 0`.
+Use `--circle 150,3.05` to see the joints in profile and `--circle 220,2.85` for the coping.
+Look for low, uneven edges and contact with the stone at each step down the wall.
+
+### Applying the stone ring pass to the shrine
+
+[Improve Stone Ring Ruin Fidelity](t3-thread://v2/d72982db-2c06-4032-b77c-c8b5de647273/fc689533-25fb-4a81-9ff5-3b357c0b42f6)
+and commit `72cb5ca` supplied the vapour and ground techniques. The shrine’s old cloud spread across
+the disc, left a gap in the arch and all but disappeared above the peak at play zoom.
+
+- **Keep the curl continuous.** The ring uses overlapping soft dots with a darker fold and a paler edge.
+  Keep the samples close together along the rising curve. Scatter them at the source, then draw them
+  together and taper the radius. Reducing the sample count breaks a narrow tip into beads.
+- **Fit the source.** The ring’s clouds turn with the floating stones. Here pairs of dots leave a fixed
+  55° arc at the top of the seal. They step back into the opening, drift in an S and emerge above the
+  ridge. Leave sky on either side. The rim glow has its own 50 dots in the walk.
+- **Check both cameras.** Walk depth hides the curl behind the stone. The flat map fades it out between
+  the lancet top and peak. Both views keep all 400 rising samples. The map halves their initial opacity,
+  restores contrast as they rise over grass and uses 25 rim dots. Check the fully baked sprite at 2×.
+- **Anchor the vegetation.** Use the ring’s matte leaf lighting and golden tufts in irregular banks at rock
+  feet, with gaps along the approach. The yard fades from olive (170, 150, 66) to green (122, 150, 62)
+  over three units. In the walk, rising ground lifts the grass and low root tips. The stone stays fixed.
+  One graded strip carries the worn path across the terrain, avoiding overlapping surfaces on slopes.
+
+**Review on seed 7.** Run `cargo run --release --locked -p roadfolk -- --seed 7 --size 1600x1000 --walk-lineup target/shrine-review --ruins shrine`.
+For the front use `--demo --seed 7 --walk --look-at 36,55 --circle 0,3.8 --look-up 16`, then
+`--circle 0,5 --look-up 13` for distance. For the map use `--demo --seed 7 --look-at 36,55 --zoom 2`.
+
+**How to read the overlay.** At 20.44 px per unit the approved geometry scored 0.774 silhouette
+intersection over union against the painting. The old offset gate and squeezed wall scored 0.815.
+These numbers measure overlap in one projection. Use the overlay to locate visible differences
+and the overhead view to judge alignment. Check the diameter, arc endpoints and block tangents with
+`cargo test --locked -p roadfolk shrine_gate_faces_out_along_the_yard_diameter`.
+
+The blind still comparison favoured the revised curl, scoring effects 2→3 and distance readability
+and overall polish 3→4 out of 5. That review preceded the final centring, darker curl and new ivy.
+Check the [front in motion](concepts/ruins-shrine-vapour.mp4) for the break behind the ridge.
 
 ## Meadow: the stone ring
 
@@ -541,8 +587,8 @@ tufts). Ink is drawn round the stone only.
 - Halos and vapour are soft billboard dots, tinted with the ruin's accent and worked out from the clock each frame.
   The vapour's dots come from `Mist::puffs`, which the map uses too, so it moves the same in both.
   Every ruin's vapour has the stone ring's cloud knobs (`wrap`, `surround`, ...): round a shell the size of its
-  source (`Mist::shell`), or for the shrine round the door's rim (`MistSource::Rim`, limited by `arc`). The harbour's and
-  shrine's clouds are off (`wrap = 0`) until their vapour pass is picked.
+  source (`Mist::shell`), or for the shrine round the door's rim (`MistSource::Rim`, limited by `arc`).
+  The harbour’s wrap is off. The shrine uses a faint wrap at the seam.
 - The tower's seam and the shrine's door ticks use a new emissive grain (`Rune`). The lit shader draws it unlit.
 - Every ruin has walk collision: circles round its masses.
 - The stone ring is open in the middle, so you can walk inside it.
@@ -555,7 +601,7 @@ tufts). Ink is drawn round the stone only.
 - The stone is cut off just under the ground, since the map's ground is flat.
 - Each floating piece is its own sprite, and the map bobs it as the walk does.
 - Halos and vapour use the accent colour. Vapour rises with the piece it follows. The map uses
-  the walk's `Mist::puffs` at half density except along the narrow capstone curls.
+  the walk's `Mist::puffs` at half density except along the capstone and shrine curls.
 - The harbour light is baked turned to face its water, in sixteenths of a turn, as in the walk.
 - A sprite is baked for each kind, accent and turn the map has, right after the buildings' models. Until then a
   simple drawn stand-in shows.
@@ -577,12 +623,9 @@ tufts). Ink is drawn round the stone only.
   - The sealed door is a stone disc in a dark rim with four violet ticks.
   - The slab stands on two jambs with a walk-through opening about 7.6 units tall at the middle. That places the
     disc higher than in the painting, with the lintel reaching up under it.
-  - The back of the slab repeats the door (rim and ticks) instead of showing plain stone.
-  - The flanking rocks are blockier than the painting's crags.
-  - The violet vapour is a two-strand wisp of soft dots, a little brighter and taller than the painted swirl.
-  - The wall ring is centred on the gate, as the plan sheet draws it, not off to the painting's right as the
-    front painting shows it: the slab is the yard's gate on the ring. So from the painting's view the ring
-    hides mostly behind the slab (IoU 0.867 against the painting, 0.903 before).
+  - The back repeats the disc and groove. Only the front has the four ticks.
+  - The flanking rocks are blockier than the painting and the rear courses more regular. The ivy leaves have sharper tips than the painted ones.
+  - The violet tip is taller and softer than the painted curl. The disc’s fine fractures fade at distance.
 - **Stone ring:**
   - Six uprights and two fallen stones. The extra upright from the initial brief was dropped to match the front.
   - The capstones float over the pairs 1–2 and 3–4.
@@ -597,11 +640,11 @@ All four landmarks are playable. The accepted models below are the starting poin
 art sign-off. Make one small change at a time and compare the same lineup, sides and walk views against the
 current model. Keep `assets/tune.txt` and the user-selected watchtower crown intact unless a new choice is made.
 
-| Ruin | Accepted model | Next pass (not started here) |
+| Ruin | Accepted model | Current work and next pass |
 |---|---|---|
 | Watchtower | Round 8: a lower, tilted floating slab with a more angular underside. | Round 10: keep the foot boulders' count and heights, but tilt and facet their tops, chamfer the edges and break up the crate-like sides. Do not retry round 9's smooth slopes and deep shaft cuts. Leave the crown ridge, shaft and veins as they are. |
 | Harbour light | Round 26: the revised pillar feet and varied, split driftwood posts with iron bands. | Round 29: soften the hard quay-to-water edge and tie the existing broken foam into the thin ripples at the posts. Leave the ring seat and quay block shapes alone; the previous reshaping passes did not beat the baseline. |
-| Shrine | Round 28: the lintel bears on shaped blocks at the tops of the jambs. | Round 29: give the bearing blocks distinct joints and shapes, and chip the lower lintel edge in two or three places without shrinking the opening. |
+| Shrine | Round 28 established the bearing blocks. | The lintel now has separate joints and two chipped edges. The passage, seal and arch line up with the courtyard diameter. Folded leaves replace the ivy cubes. Next check the disc’s fine cracks at walk distance. |
 | Stone ring | Round 15: the broken centre slab reads better from the path. It won the blind comparison narrowly; neither version passed the overall art bar. | The current pass keeps that slab and both seams. It breaks up the capstone ridges, draws the cloud into two tapering strands and banks grass against the fallen stones. The extra back facets tried in round 14 read as bands of triangles. |
 
 **Harbour vapour** still looks beaded up close. Test the stone ring's softer overlap against the crystal
@@ -609,7 +652,8 @@ in first person and on the overhead map before changing any defaults.
 
 ### Screenshots
 
-These are native captures from seed 7 of the accepted models above. The stone ring captures and linked videos predate the softer vapour pass.
+Native captures from seed 7. The shrine lineup, sides, plan and [walk clip](concepts/ruins-shrine-vapour.mp4)
+show the current pass. The group shots and older stone ring captures predate the vapour changes.
 
 | Ruin | Painting and model | Four sides |
 |---|---|---|
@@ -621,7 +665,7 @@ These are native captures from seed 7 of the accepted models above. The stone ri
 **The watchtower's seam close up:** painting and model.
 ![Watchtower seam, painting and model](concepts/ruins-watchtower-seam.png)
 
-**The shrine from above:** the slab is the gate on the wall ring, as the plan sheet draws it.
+**The shrine from above.** The gate spans the opening in the circular wall. The approach points through the centre of the yard.
 ![Shrine from above](concepts/ruins-shrine-top.png)
 
 **First person, seed 7:**
@@ -633,8 +677,6 @@ These are native captures from seed 7 of the accepted models above. The stone ri
 
 **Second accent (earlier comparison):** the Beacon of Harrola (amber) and the Beacon of Arlimor (ice blue), seed 7.
 ![Two harbour lights](concepts/ruins-walk-harbours.png)
-
-**The shrine's opening,** tall enough to walk through into the yard. The updated lintel is visible in the near-view grid above.
 
 **On the overhead map,** baked from the models (tower, stone ring, shrine, and the two harbour lights):
 ![Ruins on the map](concepts/ruins-map.png)

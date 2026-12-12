@@ -17,4 +17,19 @@ Route each subtask and record one reason. The lead decides behavior and reviews 
 
 **Accept.** Require commands, results, and uncertainties. The lead checks the full diff (including new files) against scope and reruns the acceptance check. For Rust use `cargo test -q --locked --workspace`; see [README](README.md#testing) for walk and screenshot checks.
 
+## Tool-call habits
+
+These come from a 2026-12-12 review of failed tool calls across roadfolk sessions.
+
+- **Read generated files after they exist.** Read a screenshot or other output only once the command that writes it has finished, never in the same parallel batch.
+- **Don't wait with `sleep`.** `sleep N; tail …` gets blocked. Run long commands in the background and wait for the notification, or poll with Monitor and an until-loop.
+- **Don't write to finished processes.** Before sending input to a background process (Codex `write_stdin`, for example), check that it's still running.
+- **Use the installed tools.** Pillow, ImageMagick and mise's ffmpeg work in any shell. Don't hand-roll PNG readers or prepend PATH entries.
+- **Browser.** For game screenshots and timings, use agent-browser on the iGPU (`--args "--use-angle=gl-egl,--use-gl=angle,--ignore-gpu-blocklist"`) with its own `--session NAME`. The T3 preview pane works, but it renders WebGL in software (SwiftShader), so it's only good for non-GPU pages.
+
+**T3 Code tools.** These rules depend on how T3 Code behaves today and may only be needed for now. T3 ships nightly builds, so drop a rule once T3 handles the case itself.
+
+- **Thread IDs:** pass the ID exactly as a T3 tool returned it, such as `childThreadId` or the `threadId` in a link. Don't build or shorten one. If the error message suggests an ID, use that one.
+- **`t3_background_wait`:** it takes `taskIds` (an array, not `taskId`), and only for tasks that are still running.
+
 This is guidance, not T3 enforcement. See the [dry-run pilot](docs/agent-routing-pilot.md).

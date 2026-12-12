@@ -43,14 +43,14 @@ fn inked(v: &Vertex) -> bool {
 
 impl Meshes {
     /// The meshes of the `variant`th ruin of `kind` on the map (see `sim::Ruin::variant`).
-    pub fn new(kind: RuinKind, variant: u8) -> Self {
-        let m = live3d::ruins::model(kind, variant);
+    pub fn new(kind: RuinKind, variant: u8, ground: &dyn Fn(Vec2) -> f32) -> Self {
+        let m = live3d::ruins::model_on_ground(kind, variant, ground);
         // Turned as the buildings are, the body is traced from the one sun, so its shadows fall
         // as the buildings' do; the harbour light turns to face its water, and the floating
         // pieces turn as they hover, so they are traced from the sun all round.
         let suns = if kind == RuinKind::HarbourLight { occlusion::suns_round(8) } else { vec![live3d::SUN] };
-        // A finer line leaves the chipped lips visible on the tower and the ring.
-        let stroke = match kind { RuinKind::Watchtower => 0.48, RuinKind::StoneRing => 0.62, RuinKind::HarbourLight => 0.6, _ => 1.0 };
+        // A finer line leaves the chipped lips visible on the ruins.
+        let stroke = match kind { RuinKind::Watchtower => 0.48, RuinKind::StoneRing => 0.62, RuinKind::HarbourLight => 0.6, RuinKind::Shrine => 0.63 };
         let mut geo = m.geo;
         let ink = occlusion::hull(&geo, 1.0, stroke, inked);
         occlusion::bake(&mut geo, &suns);
@@ -191,8 +191,10 @@ pub(super) fn dots(m: &Meshes, frame: Mat4, t: f32, eye: Vec3, toward: Vec3, rig
         }
     }
     for mut mist in m.mist.iter().copied() {
-        let cap = mist.source == MistSource::Capstone;
-        let brush = if cap { Brush::Vapour } else { Brush::Haze };
+        let brush = match mist.source {
+            MistSource::Rim | MistSource::Capstone => Brush::Vapour,
+            MistSource::Crystal => Brush::Haze,
+        };
         let source = match mist.follow.and_then(|k| m.floating.get(k)) {
             Some((_, _, motion)) => {
                 turn_source(&mut mist, motion.turn * t);

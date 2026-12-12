@@ -98,11 +98,18 @@ impl Walk {
             .enumerate()
             .min_by(|(_, a), (_, b)| a.distance_squared(game.view.cam).total_cmp(&b.distance_squared(game.view.cam)))
             .map_or(hq, |(n, _)| n as NodeId);
-        let (preferred, look_at) = if focus == hq {
-            (home + (gate - home) * 2.3, home)
+        // Stand square to the passage on the courtyard diameter when
+        // entering the walk directly on the shrine.
+        let shrine = world.ruins.at(focus).filter(|r| r.node == focus && r.kind == sim::RuinKind::Shrine);
+        let (preferred, look_at, pitch) = if focus == hq {
+            (home + (gate - home) * 2.3, home, 0.23)
+        } else if let Some(ruin) = shrine {
+            let (base, yaw) = ruins::place(map, ruin);
+            let gate = base.truncate() + Vec2::from_angle(yaw).rotate(crate::live3d::ruins::shrine_gate());
+            (gate - Vec2::Y * 3.8 * STEP, gate, 16f32.to_radians())
         } else {
             let at = point(map, focus).truncate();
-            (at - Vec2::Y * 2.2 * STEP, at)
+            (at - Vec2::Y * 2.2 * STEP, at, -0.04)
         };
         let roads: std::collections::HashSet<NodeId> = world.roads.iter().flat_map(|r| r.path.iter().copied()).collect();
         let spawn = (0..map.len() as NodeId)
@@ -116,14 +123,19 @@ impl Walk {
                 cost(a).total_cmp(&cost(b))
             })
             .unwrap_or(world.flags[world.hq_flag() as usize].node);
-        let pos = point(map, spawn).truncate();
+        // Snapping to a hex moves the camera off axis. Keep the usual
+        // fallback if the exact approach is occupied or crosses a road.
+        let (spawn, pos) = match surface(map, preferred) {
+            Some((n, _)) if shrine.is_some() && !roads.contains(&n) && Self::obstruction(world, preferred) <= 0. => (n, preferred),
+            _ => (spawn, point(map, spawn).truncate()),
+        };
         let scene = scene.filter(|s| s.fits(world)).unwrap_or_else(|| Scene::new(world, &game.regions));
         let region_notice = regions::Notice::new(game.regions.at(spawn));
         Self {
             pos,
             focus: look_at,
             yaw: (look_at - pos).to_angle(),
-            pitch: if focus == hq { 0.23 } else { -0.04 },
+            pitch,
             drag: None,
             scene,
             region_notice,
