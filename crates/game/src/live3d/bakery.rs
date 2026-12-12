@@ -28,7 +28,9 @@ pub fn phase(flour: u32) -> f32 {
 }
 
 pub fn model() -> Model {
-    let mut m = build(SACKS);
+    // The map shares sun and sky maps across poses, and both views share a
+    // ground shadow. Only the permanent rack can cast into those maps.
+    let mut m = build(0);
     m.poses = (0..=SACKS).map(|n| build(n).geo).collect();
     m
 }
@@ -205,11 +207,15 @@ mod tests {
         let n = building.poses.len();
         assert_eq!(n, cap as usize + 1);
         let empty = building.poses[0].vertices.len();
+        assert_eq!(building.geo.vertices.len(), empty, "shared shadow caster must exclude flour");
+        let (view, _) = super::super::fit(&building.geo, super::super::VIEW, 1.5);
         let sack = building.poses[1].vertices.len() - empty;
         assert!(sack > 0);
         for count in 0..=cap {
             let frame = (phase(count) * n as f32) as usize;
-            assert_eq!(building.poses[frame].vertices.len(), empty + count as usize * sack);
+            let pose = &building.poses[frame];
+            assert_eq!(pose.vertices.len(), empty + count as usize * sack);
+            assert!(pose.vertices.iter().all(|v| view.project_point3(v.position).abs().max_element() < 1.), "sacks clipped by shared view");
         }
         assert_eq!(phase(cap + 1), phase(cap));
     }
