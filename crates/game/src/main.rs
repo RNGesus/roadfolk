@@ -1951,6 +1951,19 @@ fn draw_landmark(art: &art::RuinArt, vapour: &Texture2D, p: Vec2, z: f32, t: f32
     let screen = |q: Vec3| p + vec2((q.y - q.x) * FRAC_1_SQRT_2, (q.x + q.y) * 0.5 * FRAC_1_SQRT_2 - q.z * 0.866) * k;
     let rgba = |c: Vec3, a: f32| Color::new(c.x, c.y, c.z, a);
     body.sprite.draw(body.sprite.place(p, z), WHITE);
+    let soft_dot = |c: Vec2, r: f32, color: Color| {
+        let params = DrawTextureParams { dest_size: Some(Vec2::splat(2.0 * r)), ..Default::default() };
+        draw_texture_ex(vapour, c.x - r, c.y - r, color, params);
+    };
+    // Put the harbour glow behind the crystal so its facets remain visible.
+    // The other halos light the surface of their stone from in front.
+    let crystal = fx.mist.iter().any(|m| m.source == MistSource::Crystal);
+    let (behind, front) = fx.halos.split_at(if crystal { fx.halos.len() } else { 0 });
+    for h in behind {
+        let (strength, r) = h.tuned();
+        let pulse = 0.78 + 0.22 * (t * 0.8).sin();
+        soft_dot(screen(h.at), r * k, rgba(fx.accent, (pulse * strength).min(1.0)));
+    }
     for (i, piece) in art.pieces.iter().enumerate() {
         let Some(piece) = piece else { continue };
         let (_, (height, period), phase) = fx.pieces[i];
@@ -1958,7 +1971,7 @@ fn draw_landmark(art: &art::RuinArt, vapour: &Texture2D, p: Vec2, z: f32, t: f32
         let at = piece.sprite.place(p + lift, z);
         piece.sprite.draw(at, WHITE);
     }
-    for (i, h) in fx.halos.iter().enumerate() {
+    for (i, h) in front.iter().enumerate() {
         let a = 0.78 + 0.22 * (t * 0.8 + i as f32 * 1.7).sin();
         let c = screen(h.at);
         let (strength, r) = h.tuned();
@@ -1987,14 +2000,10 @@ fn draw_landmark(art: &art::RuinArt, vapour: &Texture2D, p: Vec2, z: f32, t: f32
                     // The curl crosses the dark opening and then the grass behind it.
                     (r * 1.12, (1.0 + 1.65 * above) * mist.arch_visibility(puff.at))
                 }
-                MistSource::Crystal => {
-                    draw_circle(c.x, c.y, r, Color { a: puff.color.a * 0.8, ..puff.color });
-                    continue;
-                }
+                MistSource::Crystal => (r * 1.1, 0.9 + 1.35 * above),
             };
             let color = Color { a: (puff.color.a * opacity).min(1.0), ..puff.color };
-            let params = DrawTextureParams { dest_size: Some(Vec2::splat(2.0 * r)), ..Default::default() };
-            draw_texture_ex(vapour, c.x - r, c.y - r, color, params);
+            soft_dot(c, r, color);
         }
     }
 }

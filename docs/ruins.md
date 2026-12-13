@@ -22,8 +22,12 @@ These are concept paintings, not screenshots of the game. Drafts and rejected va
 - **Watchtower:** the back adds slit windows on the rear faces, which is fine. It also shows a second cyan seam
   by the rear corner, so the tower glows by two opposite corners: front and rear. The back paints that seam on the
   corner itself; the user had it set in from the corner like the front one (2026-12-02).
-- **Harbour light:** the back is close to a mirror of the front. Keep the front's water side and quay, and use the back
-  only for the sandy land side and its rocks and bushes.
+- **Harbour light.** Use the [front](concepts/ruins/lakeshore-harbour-light-front.png) for silhouette and quay,
+  [no-effects](concepts/ruins/lakeshore-harbour-light-noeffects.png) for the stone and
+  [vapour](concepts/ruins/lakeshore-harbour-light-vapour.png) for the plume. The
+  [right elevation](concepts/ruins/lakeshore-harbour-light-right.png) governs the profile.
+  Use the back only for the sandy bank, rocks and bushes. Keep the water on the front painting’s side.
+  The [modelling sheet](#harbour-light-modelling-sheet) records which views to exclude.
 - **Shrine.** The [approved 3D plan](#shrine-modelling-sheet) governs the gate and courtyard.
   Use the front painting for the stone, vegetation and vapour, and the back for the rear roots.
 - **Stone ring:** the back gets the count and the floating wrong. Use the front's six visible uprights and two
@@ -152,9 +156,9 @@ The walk and the map bake light the tower's basalt and gravel with warm sun, coo
 
 ## Lakeshore: the harbour light
 
-| Front | Back | Distance |
-|---|---|---|
-| ![Harbour light, front](concepts/ruins/lakeshore-harbour-light-front.png) | ![Harbour light, back](concepts/ruins/lakeshore-harbour-light-back.png) | ![Harbour light from a distance](concepts/ruins/lakeshore-harbour-light-distance.png) |
+| Front | Right | Back | Distance |
+|---|---|---|---|
+| ![Harbour light, front](concepts/ruins/lakeshore-harbour-light-front.png) | ![Harbour light, right](concepts/ruins/lakeshore-harbour-light-right.png) | ![Harbour light, back](concepts/ruins/lakeshore-harbour-light-back.png) | ![Harbour light from a distance](concepts/ruins/lakeshore-harbour-light-distance.png) |
 
 **What to model:**
 - **Mass:** two tapered pillars with copper-red bands, joined under a broken stone ring.
@@ -174,19 +178,24 @@ The walk and the map bake light the tower's basalt and gravel with warm sun, coo
 
 ### Harbour light modelling sheet
 
-**Scale.** The island is 1115 px wide at its widest row, the footprint's 54 units. That gives 20.65 px per unit
-(14.1 in the lineup's 800 px panel) and puts the node a little in front of the pillars' feet.
+**Approved geometry (2026-12-13).** Keep the crown upright in one plane through both pier centres.
+Use the [right elevation](concepts/ruins/lakeshore-harbour-light-right.png), cropped from the valid
+`RIGHT` panel, to check how the broken stub sits in front of the far arm. The mirrored sides of
+`lakeshore-harbour-light-turnaround.png` omit the break. The `PLAN` panel of
+`lakeshore-harbour-light-plan.png` shows the wrong orientation. Exclude both from modelling and review.
+A top render can check alignment with the piers. There is no approved top painting to score it against.
 
-The plan sheet gives the whole light as 32 units tall. Measured against the front painting's island it stands
-53 tall, so the front painting wins, as it does for the other three.
+**Scale.** The island spans 1115 px across the footprint’s 54 units. This gives 20.65 px per unit
+(14.1 in the lineup’s 800 px panel) and puts the node a little in front of the pillars’ feet.
+Measured against the island in the front painting, the light stands about 53 units tall.
 
 **Size against the walk:**
 
 | Part | Height (units) | Against a house (19.4) | Against a grown tree (17–23) |
 |---|---|---|---|
 | Pillars to their heads | 31.6 | 1.6× | about 1.5× |
-| Ring top | 51 | 2.6× | about 2.5× |
-| Crystal | floats at z 36–41, in the ring's middle | | |
+| Ring top | 53.2 | 2.7× | about 2.5× |
+| Crystal | centre at z 42.5, bobbing ±0.5 | | |
 
 **Plan** (top-down, roughly to scale; +x right, +y up; the painting's camera looks down from the top
 right, so the water is at the painting's front left):
@@ -220,14 +229,14 @@ tracing doesn't smudge them:
 | Part | Size (units) | Height z |
 |---|---|---|
 | Pillar feet | The shaft stones run down into the sand, with the centre split open to the ground. Seven irregular, tilted footing blocks sit around each foot; the joint above them sits at a different height on each side. | At ground level |
-| Pillar shafts | across the view, each tapers from 10 wide at the ground to 6.8 at its band; front to back, from 13 deep to 8, so the side view is a broad trapezoid. Two blocks each, with an inked joint a little out of level at z 15.5, chamfered corners and a crack down each front. The right-hand pillar is a shade darker, as painted | 7.6–24.3 |
-| Cleft | the inner faces stay upright: 2.5 apart at the foot, 2 at the band. A dark warm-brown wall down the middle of the gap keeps it in shadow from every side | |
-| Copper bands | round each pillar, 0.2 proud, with a 0.35 lip on top | 24.3–26.9 |
-| Heads | two courses on each pillar, 0.3 then 0.7 proud of the band, so the upper steps out; a gap of about 1 between the two heads | 26.9–28.8, 28.8–31.6 |
-| Keystone | a lit wedge 1.5 wide at its squared point and 5 at its top, its side edges bevelled so it reads as a wedge, its front 0.3 proud of the upper heads'. It runs the heads' full height between them, so its edges are the joints between the two heads, and hangs down to just under the bands, in front of the ring's bottom stone | 23–31.4 |
-| Ring | seven stones, 6.2 inside and 12.4 outside (a band 6.2 thick), 4.8 deep; its middle 0.4 to the right of the cleft. Open at the top right from 18° to 70° (0° the painting's right, turning up over the top) | middle at 38.6; 26.2–51 |
-| Broken stub | three chunks on the right arm's end | about 44–49 |
-| Quay | boxy butted hewn blocks, 5–8 long and 6.8 deep, flat-topped with only a 0.4 chamfer on the top edges (no dome), the top course's tops ±0.3 uneven and a shade darker than the sides, so the joints still read in the sun, in two courses 3.8 high: the lower stands in the water with a moss band at the waterline, the upper sits flush over it with its joints staggered | −6 to 3.8; 3.8–7.6, level with the pillars' base course |
+| Pillar shafts | Each pier tapers from 10.84 wide and 15.1 deep at the foot to 5.8 wide and 7 deep at the collar. An uneven joint divides the courses. | above the foot to 27 |
+| Cleft | Open between the piers, about 2.1 wide at the foot and 1.4 at the collar. A patch of water shows at the bottom. | |
+| Copper bands | A separate bevelled collar on each pillar, tipped up towards its outer edge. | 27–29.35 |
+| Heads | Two projecting capitals support the shoulders and central lintel. | 29.3–31.5 |
+| Keystone | A bevelled wedge, 4 wide at its broadest, with a narrower pendant hanging below the bands. | 24.4–31.45 |
+| Ring | Seven bevelled radial stones. The inner ellipse has radii 7.35 and 7.7 about z 41.8, the outer 12.45 and 11.95 about z 41.1. Both centres sit 0.4 towards the painting’s right. Each stone straddles the same plane, with small differences in depth. | top about 53.2 |
+| Broken stub | Three overlapping chipped ledges bedded into the short arm. The cut is at 20.4°, the top terminal at 73°, measured up from the painting’s right. | about 43–47 |
+| Quay | Two staggered courses of bevelled blocks, 6.8 deep. The upper course steps back from the mossy lower one. | −6 to 2.6 and 1.9 to 5.2 |
 | Jetty posts | Two pairs of split driftwood posts, 2.5 across and 3.2 apart, with different heights and top cuts. Each post has a riveted dark iron band; a short iron bar joins each pair. Moss and ripples sit at the waterline. | tops about 7–10 |
 | Landward side | sand patches with pebbles round the right and front (+y); six rounded sandstone boulders (crags, 3–5 across) in a row along the sand's back edge behind the right pillar; thirteen tufts of sea grass, thickest against the boulders and the pillars' feet | |
 | Bushes | four yellow-green leaf-cube bushes, built as the oak's crown: a big one (r 5.6) behind the right pillar, one behind the left, two more at the back | about 6–10 tall |
@@ -254,16 +263,31 @@ pillars' feet.
 The model's base colours: sandstone 214, 182, 148; old copper 150, 86, 62 (stone-grained, not shiny); shore
 leaves 64, 76, 14 to 186, 182, 46; sand clay at 0.92.
 
-**Effects:**
-- The crystal is a dark orange faceted gem, 5 across (0.4 of the hole), in the emissive `Rune` grain, its facets
-  never darker than half its colour (so it doesn't go black against the glow from behind) and brighter where the sun
-  would catch them. It bobs and turns slowly in the ring's middle.
-- A small amber glow round it: three soft dots stacked smaller and stronger inwards, facing the eye, the largest
-  reaching 4 from its middle, so it is deep orange at the crystal and fades out with no edge. It breathes slowly and
-  shows over the trees from a distance.
-- Amber fume (`Mist`) gathers round the crystal and rises 30 in two strands twisting round each other, slanting to the
-  painting's right from the start so it leaves through the ring's break, paler towards the top. It bobs with the
-  crystal but doesn't turn with it, or the spin would swing its slant round.
+#### Applying the continuous curl to the harbour light
+
+The [stone ring and shrine pass](#applying-the-stone-ring-pass-to-the-shrine) showed why thinning a narrow
+plume on the map breaks the tip into beads. In `Mist::puffs` the crystal shares the capstone’s dark fold and
+pale edge. Walk and map keep all 300 samples along the two strands. The map halves their individual alpha
+before adjusting for the background. Only an optional surrounding cloud loses samples. The crystal’s
+`wrap` is zero. Both cameras draw the same soft brush, with opacity falling as `(1 − r²)²` from centre to edge.
+
+Keep the scattered starts near the gem. Their spread falls as `(1 − u)⁴` with fractional age `u`.
+The strand radii taper and the colours lighten as they rise. The crystal needs an early bend to clear
+the top stone, so its horizontal drift uses `1 − (1 − u)^curl`. At the current settings it travels 7.4
+units towards the break while climbing 19 units over nine seconds. The source bobs with the crystal.
+Its direction stays aligned with the opening as the gem turns. The walk depth-tests the plume against
+the stone. The map draws a soft halo behind the gem sprite so the amber facets remain legible at 2×.
+
+**Waterline.** Each lower block has a broken crest close to the wall and a second set of scallops
+bowing towards the posts. The same tapered stroke runs around the post feet, grading from pale foam
+to teal. The walk samples lake height at each segment’s midpoint in world space, skips dry segments
+and places the stroke 0.12 above the surface. The map and lineup use a flat water datum.
+Reflected light lifts the walk’s shadows near the sand and water, fading out by z 7.
+
+**Check in play.** With `--demo --seed 7`, compare `--walk --look-at 26,11 --circle -45,3.2 --look-up 33`
+against `--look-at 26,11 --zoom 2`. Watch the [seven-second walk clip](concepts/ruins-harbour-vapour.mp4)
+for breaks as the two strands cross. Check the lake silhouette with `--walk --look-at 26,17 --look-up 12`
+and the ice-blue repeat with `--walk --look-at 55,5 --look-up 28`. The close view is also in the tuning page.
 
 ## Woodland: the shrine
 
@@ -601,8 +625,8 @@ tufts). Ink is drawn round the stone only.
 - The stone is cut off just under the ground, since the map's ground is flat.
 - Each floating piece is its own sprite, and the map bobs it as the walk does.
 - Halos and vapour use the accent colour. Vapour rises with the piece it follows. The map uses
-  the walk's `Mist::puffs` at half density except along the capstone and shrine curls.
-- The harbour light is baked turned to face its water, in sixteenths of a turn, as in the walk.
+  the walk’s `Mist::puffs` with every rising sample and half the surrounding cloud samples.
+- The harbour light is baked turned to face its water, in sixteenths of a turn. The walk uses the exact shore angle.
 - A sprite is baked for each kind, accent and turn the map has, right after the buildings' models. Until then a
   simple drawn stand-in shows.
 
@@ -615,9 +639,11 @@ tufts). Ink is drawn round the stone only.
   - The seam leans out a little over the window block's overhang; the painting's runs dead straight past it.
 - **Harbour light:**
   - The model turns its quay side (model +x) to the nearest water, so in play it faces the lake, not the overhead camera.
-  - The ring has seven large voussoirs and a broken stub.
+  - The seven stones include the broken stub. In profile the joint below the cap can look like a dark slit.
   - Seen side-on along the shore, the ring hides the crystal. It shows from the land side and the water side.
-  - The painting's wide amber halo is a small glow plus fume rising through the break, as the vapour concept paints it.
+  - The gem has fewer bright glints and the continuous curl changes shape slowly. The painted plume
+    has finer folds and more mist around the gem. Across the lake the ember loses contrast in the haze.
+  - The map layers the crystal over the baked stone even at angles where the walk hides it.
 - **Shrine:**
   - The arch is two thick slabs: a pointed left gable and a stepped, broken right side.
   - The sealed door is a stone disc in a dark rim with four violet ticks.
@@ -643,16 +669,21 @@ current model. Keep `assets/tune.txt` and the user-selected watchtower crown int
 | Ruin | Accepted model | Current work and next pass |
 |---|---|---|
 | Watchtower | Round 8: a lower, tilted floating slab with a more angular underside. | Round 10: keep the foot boulders' count and heights, but tilt and facet their tops, chamfer the edges and break up the crate-like sides. Do not retry round 9's smooth slopes and deep shaft cuts. Leave the crown ridge, shaft and veins as they are. |
-| Harbour light | Round 26: the revised pillar feet and varied, split driftwood posts with iron bands. | Round 29: soften the hard quay-to-water edge and tie the existing broken foam into the thin ripples at the posts. Leave the ring seat and quay block shapes alone; the previous reshaping passes did not beat the baseline. |
+| Harbour light | The approved planar crown stands over two separate piers. Keep the split posts and the quay courses. | The blind review preferred the revised light but failed it on polish. Revisit the boxy cap in profile, the ember at distance and the movement inside the curl. Keep the crown on the approved plane. |
 | Shrine | Round 28 established the bearing blocks. | The lintel now has separate joints and two chipped edges. The passage, seal and arch line up with the courtyard diameter. Folded leaves replace the ivy cubes. Next check the disc’s fine cracks at walk distance. |
 | Stone ring | Round 15: the broken centre slab reads better from the path. It won the blind comparison narrowly; neither version passed the overall art bar. | The current pass keeps that slab and both seams. It breaks up the capstone ridges, draws the cloud into two tapering strands and banks grass against the fallen stones. The extra back facets tried in round 14 read as bands of triangles. |
 
-**Harbour vapour** still looks beaded up close. Test the stone ring's softer overlap against the crystal
-in first person and on the overhead map before changing any defaults.
+**Harbour review (2026-12-13).** The shape and material check scored the revision 4, 4, 3, 4, 4, 3
+with effects excluded. The final blind comparison in [rubric order](art-review.md#5-the-independent-check)
+scored the revision **3, 3, 3, 3, 4, 3, 3** and the previous version **3, 3, 3, 3, 2, 3, 3**.
+Both failed the 4/5 polish threshold. The reviewer preferred the slimmer plume and clearer pier gap,
+but found the piers too long and the crystal dull. The suggestion to bend the ring forward conflicts
+with the approved geometry. Work on the terminal’s bevel and overlap within the plane.
 
 ### Screenshots
 
-Native captures from seed 7. The shrine lineup, sides, plan and [walk clip](concepts/ruins-shrine-vapour.mp4)
+Native captures from seed 7. The harbour lineup includes headroom for the full plume. Its four side views
+have the plume turned off to expose the fracture. The shrine lineup, sides, plan and [walk clip](concepts/ruins-shrine-vapour.mp4)
 show the current pass. The group shots and older stone ring captures predate the vapour changes.
 
 | Ruin | Painting and model | Four sides |
