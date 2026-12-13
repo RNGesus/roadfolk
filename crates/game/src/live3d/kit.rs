@@ -494,8 +494,8 @@ fn tuck(g: &mut Geo, first: usize, o: Vec3, along: Vec3, len: f32) {
     for v in &mut g.vertices[first..] {
         let t = ((v.position - o).dot(along) / len).clamp(0.0, 1.0);
         let k = 0.6 + 0.42 * smoothstep(0.0, 0.22, t);
-        for c in 0..3 {
-            v.color[c] = (v.color[c] as f32 * k).min(255.0) as u8;
+        for c in v.color.iter_mut().take(3) {
+            *c = (*c as f32 * k).min(255.0) as u8;
         }
     }
 }
