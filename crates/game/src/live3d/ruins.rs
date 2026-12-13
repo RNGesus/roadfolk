@@ -498,7 +498,7 @@ pub fn model(kind: RuinKind, variant: u8) -> RuinModel {
 /// The map bake and the portraits have flat ground.
 pub fn model_on_ground(kind: RuinKind, variant: u8, ground: &dyn Fn(Vec2) -> f32) -> RuinModel {
     let mut m = match kind {
-        RuinKind::Watchtower => watchtower(),
+        RuinKind::Watchtower => watchtower(ground),
         // Only the painted amber crystal has its turned-away facets sunk to mahogany: on the
         // repeats' colours they read as dark wireframe.
         RuinKind::HarbourLight => harbour_light(accent(kind, variant).stone == Mat::RuneAmber.rgb()),
@@ -568,7 +568,12 @@ pub fn for_map(kind: RuinKind, variant: u8, turn: f32) -> (super::Model, Vec<sup
         motion.push((at(f.pivot), (f.bob.0 * k, f.bob.1), f.phase));
         pieces.push(super::Model { geo: scaled(f.geo, None), silhouette_shadow: true, ..Default::default() });
     }
-    let halos = m.halos.into_iter().map(|h| Halo { at: at(h.at), r: h.r * k, ..h }).collect();
+    // The map draws halos over a flat sprite, without the walk's depth
+    // test. Only the tower seam facing the camera (+x, +y) can spill light.
+    let halos = m.halos.into_iter()
+        .filter(|h| kind != RuinKind::Watchtower || (q * Vec3::X).dot(vec3(1., 1., 0.)) * h.at.x > 0.0)
+        .map(|h| Halo { at: at(h.at), r: h.r * k, ..h })
+        .collect();
     let mist = m
         .mist
         .into_iter()
@@ -1161,7 +1166,7 @@ fn clump_bush(g: &mut Geo, rng: &mut Rng, at: Vec3, r: f32, tall: f32, leaf: (Ve
 }
 
 /// The highland bushes' leaves, dark to light: olive.
-const OLIVE: (Vec3, Vec3) = (vec3(96.0, 100.0, 32.0), vec3(186.0, 168.0, 52.0));
+const OLIVE: (Vec3, Vec3) = (vec3(108.0, 103.0, 34.0), vec3(187.0, 165.0, 54.0));
 /// The meadow's: yellow-olive.
 const MEADOW: (Vec3, Vec3) = (vec3(129.0, 123.0, 34.0), vec3(200.0, 184.0, 57.0));
 
@@ -1250,9 +1255,9 @@ fn vein_face(z: f32) -> f32 {
 /// common bearing. Between them the bed keeps the relief of the surrounding course.
 fn tower_vein(g: &mut Geo, o: Vec2, s: f32, fracture: f32, top: f32) {
     // Across the cut: undisturbed wall, chipped lip, shadowed bank, mineral bed, far lip.
-    let across = [-1.51, -1.28, -0.93, -0.58, 0.06, 0.62, 0.96, 1.21, 1.58];
-    let depth = [0.0, -0.078, 0.47, 0.54, 0.47, 0.44, 0.38, -0.07, 0.0];
-    let crystal = [vec3(10., 92., 97.), vec3(13., 157., 164.), vec3(52., 196., 188.), vec3(24., 169., 166.), vec3(19., 125., 130.)];
+    let across = [-1.64, -1.22, -0.93, -0.56, 0.06, 0.52, 0.89, 1.51, 1.78];
+    let depth = [0.0, 0.02, 0.47, 0.54, 0.47, 0.44, 0.42, 0.04, 0.0];
+    let crystal = [vec3(9., 53., 57.), vec3(9., 142., 147.), vec3(39., 183., 181.), vec3(12., 148., 151.), vec3(8., 65., 71.)];
     let root = SEAM_ROOT;
     let length = fracture - root;
     let head = top - 0.65;
@@ -1326,7 +1331,7 @@ fn tower_vein(g: &mut Geo, o: Vec2, s: f32, fracture: f32, top: f32) {
                     let cleave = |t: Vec2| {
                         let at = p(t);
                         let f = (u(at) - across[band - 1]) / (across[band] - across[band - 1]);
-                        let up = if (row + band) % 2 == 0 { f } else { 1.0 - f };
+                        let up = if hash01((row * 67 + band * 5) as u32) < 0.5 { f } else { 1.0 - f };
                         at.z - zz[0] - (facet_top - zz[0]) * (0.08 + 0.84 * up)
                     };
                     [clip(&poly, cleave), clip(&poly, |t| -cleave(t))]
@@ -1336,7 +1341,9 @@ fn tower_vein(g: &mut Geo, o: Vec2, s: f32, fracture: f32, top: f32) {
                     // Each cleavage face has one value, with a little light from
                     // the next sliver transmitted across their shared edge.
                     let mineral = bed.then(|| {
-                        let gleam = if blade && half == (row + band) % 2 { vec3(46., 23., 18.) } else { Vec3::ZERO };
+                        let gleam = if blade && half == (row + band) % 2 {
+                            vec3(52., 32., 30.) * hash01((row * 83 + band * 17) as u32)
+                        } else { Vec3::ZERO };
                         let value = 0.90 + 0.16 * hash01((row * 47 + band * 257) as u32);
                         [crystal[band - 3], crystal[band - 2]].map(|c| c * value + gleam)
                     });
@@ -1371,24 +1378,21 @@ fn tower_vein(g: &mut Geo, o: Vec2, s: f32, fracture: f32, top: f32) {
                             let floor = guide - d + ((old_depth - guide).clamp(-0.52, 0.48) * 0.53 + 0.22 * band_step) * interior;
                             vert.position += n * ((floor - old_depth) * near * far * outer * end);
                             if bank {
-                                // Ink belongs on the silhouette. The cut has its own dark
-                                // return and a pale, mineral-stained lip on the other bank.
+                                // Shade both returns into the cut. In the oblique walk
+                                // view the far bank foreshortens to a very thin shadow.
                                 vert.normal.w = super::Grain::VeinBank as u8 as f32;
-                                if band == 2 {
-                                    let shadow = 1.0 - end * (0.25 + 0.32 * f);
+                                if band == 2 || band == 7 {
+                                    let inward = if band == 2 { f } else { 1.0 - f };
+                                    let shadow = 1.0 - end * (0.18 + 0.55 * inward);
                                     for c in &mut vert.color[..3] { *c = (*c as f32 * shadow) as u8; }
-                                }
-                                if band <= 2 || band >= 7 {
-                                    let lip = if band <= 2 { across[1] } else { across[7] };
-                                    let tint = if band <= 2 { vec3(199., 175., 141.) } else { vec3(166., 139., 110.) };
-                                    let k = (1.0 - (u(at) - lip).abs() / 0.34).clamp(0.0, 1.0) * 0.84 * end;
-                                    let rock = vec3(vert.color[0] as f32, vert.color[1] as f32, vert.color[2] as f32);
-                                    vert.color[..3].copy_from_slice(&rock.lerp(tint, k).to_array().map(|c| c as u8));
                                 }
                             }
                             if let Some([a, b]) = mineral {
                                 let root_light = (height(at, root) / 0.65).clamp(0.0, 1.0);
-                                let c = a.lerp(b, 0.38 + 0.24 * f) * (0.86 + 0.14 * root_light);
+                                // Let the outer slivers go dark where they meet
+                                // the stone. The middle catches light across the cut.
+                                let t = if blade { 0.33 + 0.34 * f } else { f };
+                                let c = a.lerp(b, t) * (0.86 + 0.14 * root_light);
                                 vert.color[..3].copy_from_slice(&c.to_array().map(|v| v as u8));
                                 vert.normal.w = super::Grain::Rune as u8 as f32;
                             } else if bank && row == 1 {
@@ -1632,25 +1636,30 @@ fn tower_rim(g: &mut Geo, from: usize, a: Vec3, b: Vec3) {
 fn tower_crag(g: &mut Geo, rng: &mut Rng, base: &[Vec2], out: Vec2, top: f32, fall: f32, shade: f32) -> ([Vec3; 3], Vec3) {
     let c = base.iter().copied().sum::<Vec2>() / base.len() as f32;
     let flank = Vec2::from_angle(out.to_angle() + rng.range(-0.77, 0.77));
-    let slope = out * (-fall * 0.46) + out.perp() * rng.range(-0.10, 0.10);
+    // Two planes meet on a slant across the shoulder. The shorter one
+    // drops out towards the exposed flank, leaving a broad bed at the wall.
+    let slope = out * (-fall * 0.40) + out.perp() * rng.range(-0.26, 0.26);
+    let centre = c - out * 0.9;
+    let height = |p: Vec2| top + slope.dot(p - c) - (p - centre).dot(flank).max(0.0) * 0.45;
+    let crest = centre.extend(height(centre));
     let mut profile = Vec::new();
     for &p in base {
         let v = (p - c).normalize();
-        let batter = rng.range(0.18, 0.45);
-        let rim = rng.range(0.16, 0.55);
-        let nick = rng.range(-0.18, 0.18);
-        let shelf = p - out * 0.22 - v * rng.range(0.06, 0.30);
-        let z = top * (0.46 + v.dot(flank.perp()) * 0.11) + rng.range(-0.25, 0.25);
-        let bite = (v.dot(flank) + 0.28).clamp(0.0, 1.0) * rng.range(0.88, 1.12) * (top * 0.22).min(3.0);
+        let batter = rng.range(0.35, 1.24);
+        let rim = rng.range(0.32, 1.15);
+        let nick = rng.range(-0.32, 0.24);
+        let shelf = p - out * 0.34 - v * rng.range(0.12, 0.69);
+        let z = top * (0.44 + v.dot(flank.perp()) * 0.18) + rng.range(-0.52, 0.52);
+        let bite = (v.dot(flank) + 0.28).clamp(0.0, 1.0) * rng.range(0.72, 1.18) * (top * 0.19).min(2.6);
         let step = shelf - flank * bite;
         let brow = step - v * batter;
         let lid = brow - v * rim;
-        let h = top + slope.dot(lid - c) + nick;
-        profile.push([p.extend(-2.2), shelf.extend(z), step.extend(z + bite * 0.13),
-            brow.extend(h - rim * rng.range(0.75, 1.45)), lid.extend(h)]);
+        let h = height(lid) + nick;
+        let shoulder = h - rim * rng.range(0.70, 1.65);
+        let ledge = z.min(shoulder - 1.1 - bite * 0.28);
+        profile.push([p.extend(-2.2), shelf.extend(ledge), step.extend(ledge + bite * 0.28),
+            brow.extend(shoulder), lid.extend(h)]);
     }
-    let centre = c - out * 0.9;
-    let crest = centre.extend(top + slope.dot(centre - c));
     g.one_part(|g| {
         for i in 0..profile.len() {
             let (a, b) = (profile[i], profile[(i + 1) % profile.len()]);
@@ -1680,7 +1689,7 @@ fn tower_crag(g: &mut Geo, rng: &mut Rng, base: &[Vec2], out: Vec2, top: f32, fa
 
 /// Earth between the rocks and under the door. The path broadens and splits into the turf
 /// at the toe. Its colours share vertices with the surrounding earth so the edge frays away.
-fn tower_ground(g: &mut Geo) {
+fn tower_ground(g: &mut Geo, ground: &dyn Fn(Vec2) -> f32) {
     let (steps, spokes) = (17, 100);
     let at = |i: usize, j: usize| {
         let a = TAU * (i % spokes) as f32 / spokes as f32;
@@ -1688,8 +1697,10 @@ fn tower_ground(g: &mut Geo) {
         let lane = ((a.cos() - 0.89) * 10.0).clamp(0.0, 1.0);
         let edge = 26.65 + 0.75 * (3.0 * a).sin() + 0.53 * (7.0 * a).cos()
             + 0.48 * (11.0 * a - 0.6).sin() + 0.34 * (19.0 * a + 0.4).sin();
-        let edge = edge + (27.0 - edge) * lane;
-        (Vec2::from_angle(a) * (5.0 + (edge - 5.0) * t)).extend(0.09)
+        let edge = edge + (27.0 - edge) * lane + 0.53 * (29.0 * a).sin();
+        let p = Vec2::from_angle(a) * (5.0 + (edge - 5.0) * t);
+        // Tuck the outer edge under the hillside, even on the downhill side.
+        p.extend(ground(p) + if j == steps { -0.16 } else { 0.11 })
     };
     let from = g.vertices.len();
     g.one_part(|g| {
@@ -1707,9 +1718,12 @@ fn tower_ground(g: &mut Geo) {
         let width = 1.92 + (p.x - 10.0).max(0.0) * 0.20;
         let path = (width + 1.0 + edge - (p.y - path_y).abs()).clamp(0.0, 1.0)
             * ((p.x - 4.0) / 2.0).clamp(0.0, 1.0);
-        let verges = vec3(98.0, 104.0, 58.0).lerp(vec3(123.0, 123.0, 69.0), edge + 0.45);
-        let turf = verges.lerp(vec3(104.0, 123.0, 69.0), ((p.length() - 23.8) / 2.2).clamp(0.0, 1.0));
-        let rgb = turf.lerp(Vec3::from_array(Mat::Gravel.rgb().map(f32::from)), path);
+        // The track peters out into the highland turf before the mesh ends.
+        let verges = vec3(106., 103., 46.).lerp(vec3(137., 126., 60.), edge + 0.45);
+        let grit = (0.9 * p.y + 1.4 * p.x).sin() * (p.x - 1.6 * p.y).cos();
+        let verge = ((p.length() + edge + 1.2 * grit - 20.7) / 5.3).clamp(0.0, 1.0);
+        let earth = Vec3::from_array(Mat::Gravel.rgb().map(f32::from)) * (0.95 + 0.06 * grit);
+        let rgb = verges.lerp(earth, path).lerp(vec3(102., 126., 83.), verge);
         v.color[..3].copy_from_slice(&[rgb.x as u8, rgb.y as u8, rgb.z as u8]);
     }
 }
@@ -1932,7 +1946,7 @@ fn joint_moss(g: &mut Geo, rng: &mut Rng, a: Vec2, b: Vec2, width: f32, lid: &[V
 /// hovers above the gap with a chip of it. Cyan seams glow up its front and rear corners.
 /// It stands among broad angular rocks on bare earth, with leaf-cube bushes between them and a
 /// trodden path to a low door in its left face.
-fn watchtower() -> RuinModel {
+fn watchtower(ground: &dyn Fn(Vec2) -> f32) -> RuinModel {
     let mut g = Geo::default();
     let stone = Mat::Basalt;
     // A little off the node, as painted.
@@ -2120,7 +2134,7 @@ fn watchtower() -> RuinModel {
     // of the path to the door on the +x face; medium at the back. Their pale tops slant a little
     // down and away from the tower, worn round the rim. A few stones strewn round them; all of
     // it on bare earth that fades into the grass.
-    tower_ground(&mut g);
+    tower_ground(&mut g, ground);
     // (bearing in degrees, distance, half out, half along, top, fall outwards a unit)
     let rocks: [(f32, f32, f32, f32, f32, f32); 20] = [
         // the left mass, against the +x face beside the door and round the corner
@@ -2158,8 +2172,8 @@ fn watchtower() -> RuinModel {
         let c = toward * (r - if inner { 1.75 } else { 0.6 });
         let gate = bearing == 56.0;
         let half = if gate { vec2(out * 0.72, along * 1.27) } else { vec2(out + if inner { 1.55 } else { 0.3 }, along + 0.4) };
-        let corner = if gate { 0.17 } else { 0.39 };
-        let mut base = squared(&mut rough, c, half, turn, (half.min_element() * corner).min(2.4));
+        let corner = if gate { 0.36 } else { 0.54 };
+        let mut base = squared(&mut rough, c, half, turn, (half.min_element() * corner).min(3.35));
         if gate {
             base[1] = base[1].lerp(base[0], 0.35);
             base[2] = base[2].lerp(base[3], 0.26);
@@ -2167,9 +2181,9 @@ fn watchtower() -> RuinModel {
         if inner {
             shelves.push(tower_crag(&mut g, &mut rough, &base, toward, top, fall, [0.98, 1.01, 0.95, 1.0][i % 4]));
         } else {
-            let slope = toward * (-fall * 0.65) + toward.perp() * rough.range(-0.12, 0.12);
+            let slope = toward * (-fall * 0.83) + toward.perp() * rough.range(-0.24, 0.24);
             let (slope, tone) = if gate { (slope - toward * 0.30 + toward.perp() * 0.20, 0.94) } else { (slope, 0.98) };
-            outcrop_rim(&mut g, &mut rough, stone, (tone, 1.08), &base, (-2.0, top), slope, 0.16, 0.21, 0.27);
+            outcrop_rim(&mut g, &mut rough, stone, (tone, 1.08), &base, (-2.0, top), slope, 0.32, 0.31, (top * 0.13).min(0.68));
         }
     }
     for (bearing, r, size) in [(34.0, 25.0, 1.3), (66.0, 26.0, 1.0), (-48.0, 26.0, 1.2), (162.0, 24.0, 1.1), (-150.0, 23.5, 1.3), (100.0, 23.5, 0.9),
@@ -2178,7 +2192,8 @@ fn watchtower() -> RuinModel {
         let (turn, tip) = (rough.range(0.0, 1.5), Vec2::from_angle(rough.range(0.0, TAU)) * 0.2);
         let (half, rise) = if r > 25.8 { (vec2(size * 1.22, size * 0.68), 0.56) } else { (Vec2::splat(size), 1.1) };
         let base = squared(&mut rough, at, half, turn, size * 0.4);
-        outcrop(&mut g, &mut rough, stone, (0.95, 1.16), &base, (-0.6, size * rise), tip, 0.15, 0.1);
+        let z = ground(at);
+        outcrop(&mut g, &mut rough, stone, (0.95, 1.16), &base, (z - 0.6, z + size * rise), tip, 0.15, 0.1);
     }
 
     // The bevel below the slits follows the uneven lip at the top of the shaft.
@@ -2231,52 +2246,72 @@ fn watchtower() -> RuinModel {
     // Two shrubs behind the shoulders show above the flanks, as in both paintings. The
     // lower ones spread along the toes, leaving a clear way to the door.
     for (bearing, r, z, size, tall, turn) in [
-        (-20.0, 20.8, 0.1, 4.3, 0.72, 0.26), (-76.0, 16.8, 13.6, 4.5, 0.78, -0.5),
-        (-110.0, 22.0, 0.0, 3.8, 0.60, 0.69), (-161.0, 19.5, 4.8, 4.1, 0.77, 0.35),
-        (104.0, 20.0, 0.15, 4.1, 0.69, -0.38), (149.0, 14.2, 15.0, 4.4, 0.75, 0.78),
+        (-20.0, 20.8, 0.1, 4.3, 0.72, 0.26), (-76.0, 15.4, 12.8, 4.5, 0.78, -0.5),
+        (-110.0, 22.0, 0.0, 3.8, 0.60, 0.69), (-161.0, 18.4, 3.9, 4.1, 0.77, 0.35),
+        (104.0, 20.0, 0.15, 4.1, 0.69, -0.38), (149.0, 14.2, 14.1, 4.4, 0.75, 0.78),
         (86.0, 21.3, 0.35, 3.4, 0.60, 0.47), (144.0, 23.8, 0.2, 3.3, 0.56, -0.64),
     ] {
         let from = g.vertices.len();
         clump_bush(&mut g, &mut bush_rng, Vec3::ZERO, size, tall, OLIVE, 1.05);
-        for v in &mut g.vertices[from..] {
-            if v.normal.w == nature::WALK_LEAF { v.normal.w = super::Grain::MatteLeaf as u8 as f32; }
-        }
-        pose(&mut g, from, Quat::from_rotation_z(turn) * Quat::from_rotation_x(turn * 0.36), (Vec2::from_angle(f32::to_radians(bearing)) * r).extend(z));
+        matte(&mut g, from);
+        let p = Vec2::from_angle(f32::to_radians(bearing)) * r;
+        let root = if z < 1.0 { ground(p) + z } else { z };
+        pose(&mut g, from, Quat::from_rotation_z(turn) * Quat::from_rotation_x(turn * 0.36), p.extend(root));
     }
     for (brow, shelf) in shelves {
-        tower_grass(&mut g, &mut bush_rng, shelf, 1.55);
+        tower_grass(&mut g, &mut bush_rng, shelf - Vec3::Z * 0.18, 1.55);
         for (p, size) in brow.into_iter().zip([1.62, 1.25, 1.48]) {
             tower_grass(&mut g, &mut bush_rng, p - Vec3::Z * 0.12, size);
         }
     }
-    // Grass in a fringe round the rocks' feet, at the threshold either side of the sill,
-    // and in the gaps between the rocks.
-    for (bearing, r) in [(14.0, 17.0), (-8.0, 18.5), (24.0, 18.0), (-40.0, 19.0), (70.0, 18.5), (100.0, 20.0), (-128.0, 19.5), (175.0, 18.5), (-60.0, 24.5), (60.0, 24.0), (-52.0, 21.0), (-80.0, 21.5), (138.0, 21.0), (110.0, 24.0), (-120.0, 22.0), (-150.0, 20.0), (32.0, 21.5), (84.0, 16.5)] {
-        tower_grass(&mut g, &mut bush_rng, (Vec2::from_angle(f32::to_radians(bearing)) * r).extend(0.05), 1.3);
+    // Taper the grass into short banks round the toes. Leave the middle
+    // of the approach bare. Only the ground tufts follow the hillside.
+    let grass_at = |p: Vec2| p.extend(ground(p) + 0.08);
+    for (bearing, r, size) in [
+        (-12.0, 19.8, 1.7), (-25.0, 24.7, 1.4), (-52.0, 25.6, 1.55), (-80.0, 22.0, 1.7),
+        (32.0, 21.5, 1.48), (47.0, 24.0, 1.31), (65.0, 22.4, 1.27), (85.0, 17.4, 1.55),
+        (110.0, 24.0, 1.5), (138.0, 21.0, 1.6), (169.0, 24.6, 1.5), (-120.0, 24.6, 1.8),
+        (-150.0, 23.8, 1.7), (-98.0, 20.5, 1.5), (-178.0, 19.0, 1.9),
+    ] {
+        let d = Vec2::from_angle(f32::to_radians(bearing));
+        for i in -2..=2 {
+            let at = d * (r + bush_rng.range(-0.65, 0.65)) + d.perp() * (i as f32 * size * 0.65);
+            let height = size * bush_rng.range(0.85, 1.24) * (1.0 - 0.16 * (i as f32).abs());
+            tower_grass(&mut g, &mut bush_rng, grass_at(at), height);
+        }
     }
     // Smaller tufts follow the jambs into the sheltered opening.
     for (x, y, size) in [(7.6, 2.95, 0.93), (9.1, 0.18, 1.02), (10.3, 3.48, 1.15), (11.4, -0.5, 1.62),
         (12.6, -0.92, 1.42), (13.7, -0.68, 1.2), (12.5, 4.65, 1.53), (13.55, 5.0, 1.29), (15.8, 6.15, 1.51)] {
-        tower_grass(&mut g, &mut bush_rng, vec3(x, y, 0.085), size);
+        tower_grass(&mut g, &mut bush_rng, grass_at(vec2(x, y)), size);
     }
     // Along the path's edges, so it frays into the grass.
     for (x, dy) in [(14.5, -2.6), (16.2, 2.9), (18.6, -2.8), (21.0, 3.4), (23.4, -3.4), (25.6, 3.8), (27.4, -2.2)] {
-        tower_grass(&mut g, &mut bush_rng, vec3(x, door_y + 0.6 + (x - 13.6) * 0.12 + dy, 0.05), 1.0);
+        tower_grass(&mut g, &mut bush_rng, grass_at(vec2(x, door_y + 0.6 + (x - 13.6) * 0.12 + dy)), 1.0);
     }
-    for _ in 0..90 {
+    for _ in 0..42 {
         let a = bush_rng.range(0.0, TAU);
         let r = bush_rng.range(17.5, 25.7);
         let p = Vec2::from_angle(a) * r;
         if p.x < 9.0 || (p.y - (1.55 + (p.x - 10.8) * 0.13)).abs() > 2.0 {
             let size = bush_rng.range(0.65, 1.4);
-            tower_grass(&mut g, &mut bush_rng, p.extend(0.095), size);
+            tower_grass(&mut g, &mut bush_rng, grass_at(p), size);
         }
     }
     // Short colonies cross the edge of the turf where the scree runs out.
     for (angle, distance, size) in [(-14.0_f32, 26.3, 1.2), (-19.0, 26.7, 1.1), (-27.0, 26.0, 1.4),
         (39.5, 26.3, 1.3), (45.0, 27.1, 1.12), (55.0, 26.4, 1.18), (108.0, 26.1, 1.24),
         (115.0, 26.5, 1.42), (-87.0, 25.7, 1.20), (-96.0, 25.2, 0.92)] {
-        tower_grass(&mut g, &mut bush_rng, ring_spot(angle, distance).extend(0.08), size);
+        tower_grass(&mut g, &mut bush_rng, grass_at(ring_spot(angle, distance)), size);
+    }
+    // Broken runs of short grass hide the join with the surrounding turf.
+    for (angle, distance) in [(-10., 24.7), (21., 24.6), (35., 25.8), (57., 25.6), (76., 24.5),
+        (97., 25.9), (130., 25.4), (158., 25.5), (-161., 25.5), (-115., 25.7), (-67., 25.5), (-38., 25.5)] {
+        for i in -2..=2 {
+            let at = ring_spot(angle + i as f32 * 2.45, distance + bush_rng.range(-0.9, 0.85));
+            let size = bush_rng.range(0.55, 1.03);
+            tower_grass(&mut g, &mut bush_rng, grass_at(at), size);
+        }
     }
     // On the plinth's shoulder, where the shaft steps in from it.
     let shoulder = TOWER_BASE.1 - 0.3;
@@ -6079,6 +6114,78 @@ mod tests {
         assert_eq!(visible(LANCET_TOP - 1.0), 1.0);
         assert_eq!(visible((LANCET_TOP + SHRINE_APEX) * 0.5), 0.0);
         assert_eq!(visible(SHRINE_APEX + 1.0), 1.0);
+    }
+
+    #[test]
+    fn watchtower_seams_have_straight_banks_and_recessed_uneven_beds() {
+        let tower = model(RuinKind::Watchtower, 0);
+        for side in [1.0, -1.0] {
+            let mut banks = [false; 2];
+            let (mut shallow, mut deep) = (f32::INFINITY, f32::NEG_INFINITY);
+            for v in &tower.geo.vertices {
+                if v.normal.w != super::super::Grain::Rune as u8 as f32 { continue; }
+                let p = v.position - vec3(0.45, -0.45, 0.0);
+                if p.x * side < 0.0 { continue; }
+                let depth = vein_face(p.z) - p.x * side;
+                assert!(depth > 0.0);
+                // Between the two slanted ends, the crystal meets the wall
+                // on straight lines even as its centre crosses the lookout.
+                if !(38.0..61.0).contains(&p.z) { continue; }
+                let u = (p.y * side - (TOWER_BAND.1 - SEAM_IN)) / SEAM_WIDTH_SCALE;
+                assert!((-0.931..0.891).contains(&u));
+                if u.abs() < 0.1 {
+                    shallow = shallow.min(depth);
+                    deep = deep.max(depth);
+                }
+                for (i, (edge, inset)) in [(-0.93, 0.47), (0.89, 0.42)].into_iter().enumerate() {
+                    if (u - edge).abs() < 1e-4 {
+                        assert!((depth - inset).abs() < 1e-4);
+                        banks[i] = true;
+                    }
+                }
+            }
+            assert!(banks[0] && banks[1] && deep - shallow > 0.1);
+        }
+    }
+
+    #[test]
+    fn watchtower_map_hides_the_far_glow_but_the_walk_keeps_both() {
+        let tower = model(RuinKind::Watchtower, 0);
+        assert!(tower.mist.is_empty());
+        for turn in [0.0, PI] {
+            let (_, _, map) = for_map(RuinKind::Watchtower, 0, turn);
+            assert!(!map.halos.is_empty());
+            assert!(map.halos.iter().all(|h| h.at.x > 0.0));
+            let front = tower.halos.iter().filter(|h| h.at.x * turn.cos() > 0.0).count();
+            assert!(front < tower.halos.len());
+            assert_eq!(map.halos.len(), front);
+        }
+    }
+
+    #[test]
+    fn watchtower_path_and_grass_follow_the_slope_but_the_tower_stays_put() {
+        use crate::live3d::Grain;
+        let slope = |p: Vec2| 0.08 * p.x - 0.04 * p.y;
+        let flat = model(RuinKind::Watchtower, 0);
+        let hill = model_on_ground(RuinKind::Watchtower, 0, &slope);
+        assert_eq!(flat.geo.vertices.len(), hill.geo.vertices.len());
+        let (mut path, mut uphill, mut downhill) = (false, false, false);
+        for (a, b) in flat.geo.vertices.iter().zip(&hill.geo.vertices) {
+            let p = a.position.truncate();
+            let dz = b.position.z - a.position.z;
+            assert_eq!(p, b.position.truncate());
+            if a.normal.w == Grain::Gravel as u8 as f32 {
+                assert!((dz - slope(p)).abs() < 1e-5);
+                path |= p.x > 18.0 && p.y.abs() < 4.0;
+            } else if a.normal.w == Grain::GrassBlade as u8 as f32 {
+                uphill |= dz > 1.0;
+                downhill |= dz < -1.0;
+            }
+            if a.position.z > TOWER_BASE.3 {
+                assert_eq!(a.position, b.position);
+            }
+        }
+        assert!(path && uphill && downhill);
     }
 
     #[test]

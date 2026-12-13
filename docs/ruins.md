@@ -122,13 +122,13 @@ The two banks with the highest shoulders lie at −x +y and +x −y. The survivi
 | Slit window, one per face | 8.6 wide and 2.7 high at the throat. Centred in the ±y faces, 2.65 off centre on ±x away from the seam. A sill 1.0 high and jambs 0.62 wide roll back 0.8–1.15 around clipped corners, then continue another 1.8 into shadow | 56.6–59.3 |
 | Crown parapet | Seven crisp, stepped blocks about 2.7–3.5 deep, nearly level, with small chipped inner corners. A corner block joins four on −y to two on +x, and the run steps down toward the break on the right. The beds sit just inside the fascia, and an inset return closes each joint when seen from below | nominal tops 72.33 at the corner, then 72.92, 72.55, 72.0 and 70.95 along −y, and 71.78 and 70.9 along +x |
 | Crown deck | Eight tilted stones. Joints bend as they cross the deck. A drop exposes a chipped rim up to 1.65 wide. The outer wall reaches the lookout while the internal faces stop just below the next stone. The intact half breaks into two planes with a lower corner at either end. Across the break, the two halves of the next course tip in opposite directions, then step down to a shelf and a −x +y ledge, so the right shoulder breaks about a third of the crown's height (the user's pick of three depths, 2026-12-04). Cushions of olive moss fill the break's joints, each trimmed to its stone's flat lid inside the bevel, none at the parapet's foot (its shade there read as holes), with bare stone where the vein cuts back into the rim. Grass takes root in the troughs | high deck 69.0 and 68.5, corners 67.5 and 67.7, broken planes 67.2 and 67.55, shelf 66.35, ledge 65.05 |
-| Door | Cut into +x, 2 towards the front corner. The throat is 3.8 wide and 10.7 high. The jambs are 1.66 wide and the chipped head 1.96 high, each with a broad dressed basalt face just proud of the wall. The earth passes between the jambs and continues 3.2 behind the throat to the shaded back | path at 0.09, lintel at 10.78 |
-| Front seam | 4.2 in from the +x face's front corner. The vein is cut into the wall itself: across the cut, undisturbed wall, a chipped lip, a shadowed bank, the mineral bed and a pale, mineral-stained far lip. The banks stay nearly parallel. The bed deepens where a flake has come off one bank. Above the middle of the shaft the banks lean out gradually to meet the lookout, and the bed turns with the overhang. Pale inclusions sit in a brighter core, with clear faces brighter than the cloudy ones. Above, it dims and narrows at the rim; below, two straight cuts meet at its root and die into the cleft. A dark cleft below has uneven banks about 0.2–0.5 apart | 39.4–67.6 including the tips, cleft from 26 |
-| Rear seam | In the −x face, 4.2 in from the rear corner at the user's request. Cut into the stone like the front seam. The stone closes round its tip under the broken roof edge, and the inner crown wall runs behind the neighbouring bevel so the vein can't show through the joint | 39.4–66.3 including the tips |
+| Door | Cut into +x, 2 towards the front corner. The throat is 3.8 wide and 10.7 high. The jambs are 1.66 wide and the chipped head 1.96 high, each with a broad dressed basalt face just proud of the wall. The earth passes between the jambs and continues 3.2 behind the throat to the shaded back | path 0.11 above local ground, lintel at 10.78 |
+| Front seam | Cut into the +x face, 4.2 in from the lookout’s front corner. The two long edges follow a common rake past the overhang. Both banks slope down to the mineral. The far bank is broader so its shadow survives foreshortening. A slanted cut meets the dark cleft below. | Crystal about 35.2–64.9, cleft from 26 |
+| Rear seam | Cut into the −x face, 4.2 in from the opposite corner. The stone closes round the tip under the lower broken roof edge. | Crystal about 35.2–63.6 |
 | Floating slab | About 18 × 9 along −x +y, tipped about 10°. A ridge crosses the broad top planes. A transverse fracture offsets the two sides, with a few tufts in the joint. The sides break again below the bevel. Two long underside planes meet at a short heel under the thicker end | pivot (−0.25, 4.6, 83.95), stone 75.5–86.3 at rest |
 | Floating chip | About 5 × 2.7, with a shallow feathered edge and a thick sheared end. It floats above the shoulder of the larger slab | pivot (−3.47, 8.38, 90.3), stone 88.3–91.2 at rest |
-| Rocks | Two banks bedded into the wall. Their exposed flanks break on flat, stepped shelves above steep upright faces, with tight bevels, narrowing away around the far side. Unequal chips round the upper shoulders. Smaller blocks fit against their toes, with stones strewn in the grass. The stones by the door share the others' tone | 20 rocks sunk about 2, the two tallest about 18, inner rear crags about 9, rear toe 4.9, other toe stones 1.8–6.8 |
-| Bushes and grass | Eight olive leaf-cube clumps, radii 3.3–4.5, grow between rocks and on the shoulders behind each flank. Folded ochre-olive blades (their own highland grass grain, the user's pick; also on the floating slab) grow along the path and into the jambs, with pockets on the shelves and in joints on the tower | bushes rooted at z 0–15 |
+| Rocks | Two banks bedded into the wall. Each high shoulder tilts across a ridge and drops towards the exposed flank. Sloping shelves break up the sides. Uneven chamfers cut deeper at some corners. Smaller blocks fit against their toes, with stones strewn in the grass. The stones by the door share the others' tone | 20 rocks sunk about 2, the two tallest about 18, inner rear crags about 9, rear toe 4.9, other toe stones 1.8–6.0 |
+| Bushes and grass | Eight olive leaf-cube clumps, radii 3.3–4.5, grow between rocks and on the shoulders behind each flank. Folded ochre-olive blades (their own highland grass grain, the user's pick; also on the floating slab) grow along the path and into the jambs, with pockets on the shelves and in joints on the tower | bushes rooted on the ground or at z 3.9–14.1 |
 | Path | Packed warm earth and gravel, about 3.8 wide at the door, widening steadily as it runs out to the edge of the disc. Earth and turf share a surface, with a ragged verge picked out by grit and grass | ground level |
 
 **Colours** sampled from the painting:
@@ -146,9 +146,57 @@ The two banks with the highest shoulders lie at −x +y and +x −y. The survivi
 The walk and the map bake light the tower's basalt and gravel with warm sun, cool sky and light reflected into the hollows. The stone breaks into broad flakes split across the grain. Most have weathered flush, with a scuffed interior and uneven colour to the edge; a few edges keep a hairline crack or a pale fresh chip. Shading turns gently across the broad shaft faces and stays sharp at bevels, pockets and fracture ledges. On chipped faces, the distance to the edge sets the width of the worn highlight. The vein's banks have their own shaded grain. The path has a finer, softer grain. The walk draws brown ink around the basalt at 48% of its usual width so the narrow worn lips remain visible.
 
 **Effects:**
-- Both crystal seams use the emissive rune grain on the bed of their cut, with the colour carried through the crystal and onto the stained lip. Small, faint cyan halos along the bed spill a little light onto the stone beside it. No mist.
+- Both crystal seams use the emissive rune grain on the bed of their cut, with a brighter core and dark outer facets. Small, faint cyan halos along the bed spill a little light onto the stone beside it. No mist.
 - The slab bobs ±0.7 units over 7 s and turns 0.03 rad/s.
 - The chip bobs ±0.5 units over 5.3 s and turns −0.08 rad/s.
+
+### Applying the stone ring and shrine passes to the watchtower
+
+- **Break the shoulder in planes.** [Improve Stone Ring Ruin Fidelity](t3-thread://v2/d72982db-2c06-4032-b77c-c8b5de647273/fc689533-25fb-4a81-9ff5-3b357c0b42f6)
+  (`72cb5ca`) used unequal ridges and chipped bevels on its capstones. On the tower’s eight inner crags,
+  keep a broad bed against the wall and drop the outer part more steeply across an oblique ridge.
+  Vary the width and depth of the chamfer around the rim. Keep a ledge below it, with enough stone
+  between the ledge and the chamfer even at the low end. The twelve outer rocks taper faster and
+  have wider corner cuts. The twenty centres and nominal heights stay fixed. Keep the same warm
+  basalt as the tower. A cooler grey trial made the foot look like a different material in every view.
+- **Root the verge in the hillside.** [Improve Shrine Ruin Fidelity](t3-thread://v2/d72982db-2c06-4032-b77c-c8b5de647273/9eddc9b0-d5e2-492d-9c96-fecd958db33d)
+  (`59d7df9`) samples terrain in the model’s frame. At the tower, a flat disc buried the path uphill and
+  left a visible lip downhill. Sample both rises and dips for the gravel, ground tufts, low shrubs and
+  loose scree. Keep the main rocks, shelf tufts and masonry fixed. The path and turf share one mesh.
+  Fade the gravel into grass over the last five units and sink the outer row just below the ground.
+  The map and lineup use a flat height sample.
+- **Group the foliage.** Use the ring’s matte leaf lighting to carry warm yellow light down the sides
+  of the olive clumps. Plant the tower’s folded blades in short banks that taper at both ends.
+  Leave gaps across the path and put the higher tufts on the actual chipped shoulders.
+- **Check the cuts separately.** The tower has no vapour. Each seam clips the wall triangles into
+  strips. The banks follow straight guides while the recessed centre retains relief from the underlying
+  facets. A continuous pale highlight on the near lip read as a raised rod from below. Set both lips
+  just inside the guide, shade both returns toward the bed and widen the foreshortened return.
+  Vary the direction and brightness of the crystal facets without moving the banks. Between the slanted ends,
+  the two bed edges sit 0.47 and 0.42 behind the guide. The centre varies from about 0.16 to 0.57.
+  Check both ends of each cut and the crossing under the window. Keep the round 8 slab and chip.
+- **Check the glow on the map.** The walk depth-tests the halos against the wall. The map draws them
+  over a flat sprite, so the far seam used to show through the lookout as a second row of cyan dots.
+  For the tower only, test each seam’s rotated face normal against the map view and keep the near
+  halos. Both cuts and both rows of lights remain in the walk.
+
+The chamfered shoulders give up a little front silhouette overlap with the painting (0.880 to 0.872
+in the 1440 × 1280 lineup). Compare the front with the door and flank in the walk, where the old
+squared ledges and floating ground were most visible. The blind reviewer preferred this warm version
+to the original for the recessed cuts, grounded foot and clean map. It scored 3/5 for shipping polish,
+below the required 4. The later grey trial lost to the original and was dropped.
+
+**Review on seed 7.** Use `--seed 7 --size 1440x1280 --walk-lineup target/tower-review --ruins watchtower`
+for the full island. In the walk, start with `--demo --seed 7 --walk --look-at 56,44` and add a view below.
+Use `--demo --seed 7 --look-at 56,44 --zoom 2.8` for the baked sprite.
+
+| View | Extra arguments |
+|---|---|
+| Door and uphill path | `--circle -24,2.4 --look-up 7` |
+| Downhill edge | `--circle 16,2.3 --look-up 8` |
+| Front and rear channels | `--circle -15,2 --look-up 56` and `--circle 166,2.1 --look-up 53` |
+| Looking up on approach | `--circle 0,3.55 --look-up 35` |
+| Distance | `--circle -25,9 --look-up 12` |
 
 ## Lakeshore: the harbour light
 
@@ -612,7 +660,8 @@ tufts). Ink is drawn round the stone only.
   - The crown is one floating slab plus a small chip, as in the painting.
   - The broken top is a handful of flat-planed chunks; the painting's edge is more ragged and its blocks more finely jointed.
   - The seams' glow onto the stone is a row of faint halos, softer than the painting's.
-  - The seam leans out a little over the window block's overhang; the painting's runs dead straight past it.
+  - The seam leans out slightly past the lookout. In the walk the clear core looks glassier than the painted mineral.
+  - The rear shoulders are squarer than the painted rocks. At distance the walk’s haze washes out more of the basalt.
 - **Harbour light:**
   - The model turns its quay side (model +x) to the nearest water, so in play it faces the lake, not the overhead camera.
   - The ring has seven large voussoirs and a broken stub.
@@ -642,7 +691,7 @@ current model. Keep `assets/tune.txt` and the user-selected watchtower crown int
 
 | Ruin | Accepted model | Current work and next pass |
 |---|---|---|
-| Watchtower | Round 8: a lower, tilted floating slab with a more angular underside. | Round 10: keep the foot boulders' count and heights, but tilt and facet their tops, chamfer the edges and break up the crate-like sides. Do not retry round 9's smooth slopes and deep shaft cuts. Leave the crown ridge, shaft and veins as they are. |
+| Watchtower | Round 8: a lower, tilted floating slab with a more angular underside. | The twenty rocks have tilted, chipped tops and the path follows the hillside. The map hides the rear glow. Next check the glassy core, weak light on the banks, rear shoulders and dotted base joint in the walk. Keep the crown, shaft and straight banks of both inset veins. Avoid round 9’s smooth slopes and deep shaft cuts. |
 | Harbour light | Round 26: the revised pillar feet and varied, split driftwood posts with iron bands. | Round 29: soften the hard quay-to-water edge and tie the existing broken foam into the thin ripples at the posts. Leave the ring seat and quay block shapes alone; the previous reshaping passes did not beat the baseline. |
 | Shrine | Round 28 established the bearing blocks. | The lintel now has separate joints and two chipped edges. The passage, seal and arch line up with the courtyard diameter. Folded leaves replace the ivy cubes. Next check the disc’s fine cracks at walk distance. |
 | Stone ring | Round 15: the broken centre slab reads better from the path. It won the blind comparison narrowly; neither version passed the overall art bar. | The current pass keeps that slab and both seams. It breaks up the capstone ridges, draws the cloud into two tapering strands and banks grass against the fallen stones. The extra back facets tried in round 14 read as bands of triangles. |
@@ -652,7 +701,7 @@ in first person and on the overhead map before changing any defaults.
 
 ### Screenshots
 
-Native captures from seed 7. The shrine lineup, sides, plan and [walk clip](concepts/ruins-shrine-vapour.mp4)
+Native captures from seed 7. The watchtower lineup and sides show the revised foot. The shrine lineup, sides, plan and [walk clip](concepts/ruins-shrine-vapour.mp4)
 show the current pass. The group shots and older stone ring captures predate the vapour changes.
 
 | Ruin | Painting and model | Four sides |
@@ -685,7 +734,7 @@ show the current pass. The group shots and older stone ring captures predate the
 **To look again:**
 - `cargo run --release -p roadfolk -- --seed 7 --walk-lineup DIR --ruins` writes the lineups: the painting
   beside the model, the outline overlay, four sides, and a plan from overhead (`ruin-NAME-top.png`).
-- `--walk --seed 7 --look-at 56,48` steps into the walk facing the tower. The browser takes `?demo&seed=7&walk&look-at=56,48`.
+- `--walk --seed 7 --look-at 56,44` steps into the walk facing the tower. The browser takes `?demo&seed=7&walk&look-at=56,44`.
 
 ## Readability at small size
 
