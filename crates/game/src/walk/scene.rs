@@ -1051,10 +1051,11 @@ impl Scene {
             let (base, yaw) = ruins::place(map, ruin);
             let frame = ruins::transform(base, yaw);
             let meshes = self.ruins.entry((ruin.kind, ruin.variant)).or_insert_with(|| {
-                ruins::Meshes::new(ruin.kind, ruin.variant, &|p| {
-                    let at = frame.transform_point3(p.extend(0.0));
-                    surface(map, at.truncate()).map_or(0.0, |(_, z)| z - at.z)
-                })
+                let world = |p: Vec2| frame.transform_point3(p.extend(0.0)).truncate();
+                ruins::Meshes::new(ruin.kind, ruin.variant,
+                    &|p| surface(map, world(p)).map_or(0.0, |(_, z)| z - base.z),
+                    &|p| super::ground::water(map, world(p)).map(|z| z - base.z),
+                )
             });
             unsafe { get_internal_gl() }.flush();
             self.material.set_uniform("Occluded", 1f32);
@@ -1089,7 +1090,7 @@ impl Scene {
     /// (GL pixels, rows from the bottom). For `--walk-lineup DIR --ruins`.
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn ruin_portrait(&mut self, kind: RuinKind, azimuth: f32, elevation: f32, fovy: f32, viewport: (i32, i32, i32, i32), t: f32) {
-        let m = self.ruins.entry((kind, 0)).or_insert_with(|| ruins::Meshes::new(kind, 0, &|_| 0.0));
+        let m = self.ruins.entry((kind, 0)).or_insert_with(|| ruins::Meshes::new(kind, 0, &|_| 0.0, &|_| Some(0.0)));
         let height = m.height;
         let fovy = fovy.to_radians();
         let reach = ruins::reach(kind);
@@ -1170,7 +1171,7 @@ impl Scene {
     #[cfg(not(target_arch = "wasm32"))]
     #[allow(clippy::too_many_arguments)]
     pub(super) fn ruin_ortho(&mut self, kind: RuinKind, ppu: f32, anchor: Vec2, viewport: (i32, i32, i32, i32), target: Option<RenderTarget>, mask: bool, t: f32) {
-        self.ruins.entry((kind, 0)).or_insert_with(|| ruins::Meshes::new(kind, 0, &|_| 0.0));
+        self.ruins.entry((kind, 0)).or_insert_with(|| ruins::Meshes::new(kind, 0, &|_| 0.0, &|_| Some(0.0)));
         let (w, h) = (viewport.2 as f32, viewport.3 as f32);
         let toward = live3d::VIEW.normalize();
         let right = vec3(-1., 1., 0.).normalize();

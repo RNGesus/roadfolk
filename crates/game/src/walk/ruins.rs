@@ -43,17 +43,25 @@ fn inked(v: &Vertex) -> bool {
 
 impl Meshes {
     /// The meshes of the `variant`th ruin of `kind` on the map (see `sim::Ruin::variant`).
-    pub fn new(kind: RuinKind, variant: u8, ground: &dyn Fn(Vec2) -> f32) -> Self {
-        let m = live3d::ruins::model_on_ground(kind, variant, ground);
+    pub fn new(kind: RuinKind, variant: u8, ground: &dyn Fn(Vec2) -> f32, lake: &dyn Fn(Vec2) -> Option<f32>) -> Self {
+        let m = live3d::ruins::model_on_ground(kind, variant, ground, lake);
         // Turned as the buildings are, the body is traced from the one sun, so its shadows fall
         // as the buildings' do; the harbour light turns to face its water, and the floating
         // pieces turn as they hover, so they are traced from the sun all round.
         let suns = if kind == RuinKind::HarbourLight { occlusion::suns_round(8) } else { vec![live3d::SUN] };
         // A finer line leaves the chipped lips visible on the ruins.
-        let stroke = match kind { RuinKind::Watchtower => 0.48, RuinKind::StoneRing => 0.62, RuinKind::HarbourLight => 0.6, RuinKind::Shrine => 0.63 };
+        let stroke = match kind { RuinKind::Watchtower => 0.48, RuinKind::StoneRing => 0.62, RuinKind::HarbourLight => 0.34, RuinKind::Shrine => 0.63 };
         let mut geo = m.geo;
         let ink = occlusion::hull(&geo, 1.0, stroke, inked);
         occlusion::bake(&mut geo, &suns);
+        if kind == RuinKind::HarbourLight {
+            // Light reflected from the water and sand fills the deep shadows
+            // under the quay lip, between the posts and beneath the grasses.
+            for v in &mut geo.vertices {
+                let bounce = 0.53 * (1.0 - v.position.z / 7.0).clamp(0.0, 1.0);
+                v.color[3] += ((255 - v.color[3]) as f32 * bounce).round() as u8;
+            }
+        }
         let upload = |g: &live3d::Geo| (!g.indices.is_empty()).then(|| MeshBuffer::from_geo(g));
         let floating = m
             .floating
@@ -159,8 +167,8 @@ pub(super) enum Brush {
 /// Depth, position, radius, colour and texture.
 pub(super) type Dot = (f32, Vec3, f32, Color, Brush);
 
-/// Turn the long source with its stone, keeping the wind fixed. The harbour
-/// crystal spins inside its round cloud.
+/// Turn the long source with its stone, keeping the wind fixed. The crystal
+/// spins beneath a plume that stays aimed through the break.
 fn turn_source(mist: &mut Mist, angle: f32) {
     if mist.source == MistSource::Capstone {
         mist.along = Quat::from_rotation_z(angle) * mist.along;
@@ -173,12 +181,19 @@ fn turn_source(mist: &mut Mist, angle: f32) {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn dots(m: &Meshes, frame: Mat4, t: f32, eye: Vec3, toward: Vec3, right: Vec3, walk: bool, out: &mut Vec<Dot>) {
     let accent = m.accent;
+    // The harbour halo follows the same bob as the foot of the plume.
+    let crystal = m.mist.iter().find(|mist| mist.source == MistSource::Crystal)
+        .and_then(|mist| mist.follow).and_then(|i| m.floating.get(i));
+    let source = crystal.map_or(frame, |(_, _, motion)| floating(frame, motion, t));
     for (i, h) in m.halos.iter().enumerate() {
         // Breathing slowly, each a little out of step.
         let a = 0.78 + 0.22 * (t * 0.8 + i as f32 * 1.7).sin();
-        let p = frame.transform_point3(h.at) + toward * 0.4;
+        let p = source.transform_point3(h.at) + toward * 0.4;
         let d = p.distance(eye);
-        let far = if walk { ((d / STEP - 6.0) / 4.0).clamp(0.0, 1.0) } else { 0.0 };
+        // In profile the near arm leaves only a sliver of crystal visible.
+        // Bring up its halo as the walker reaches the opposite bank.
+        let start = if crystal.is_some() { 4.0 } else { 6.0 };
+        let far = if walk { ((d / STEP - start) / 4.0).clamp(0.0, 1.0) } else { 0.0 };
         let (strength, r) = h.tuned();
         let k = strength * (1.0 + 0.5 * far);
         // Soft dots stacked smaller and brighter towards the middle, so the glow is strongest
@@ -191,10 +206,6 @@ pub(super) fn dots(m: &Meshes, frame: Mat4, t: f32, eye: Vec3, toward: Vec3, rig
         }
     }
     for mut mist in m.mist.iter().copied() {
-        let brush = match mist.source {
-            MistSource::Rim | MistSource::Capstone => Brush::Vapour,
-            MistSource::Crystal => Brush::Haze,
-        };
         let source = match mist.follow.and_then(|k| m.floating.get(k)) {
             Some((_, _, motion)) => {
                 turn_source(&mut mist, motion.turn * t);
@@ -204,7 +215,7 @@ pub(super) fn dots(m: &Meshes, frame: Mat4, t: f32, eye: Vec3, toward: Vec3, rig
         };
         for puff in mist.puffs(t, 1, accent) {
             let p = source.transform_point3(puff.at) + right * puff.across + toward * puff.toward;
-            out.push(((eye - p).dot(toward), p, puff.r, puff.color, brush));
+            out.push(((eye - p).dot(toward), p, puff.r, puff.color, Brush::Vapour));
         }
     }
 }
