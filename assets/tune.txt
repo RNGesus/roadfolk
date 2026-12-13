@@ -49,27 +49,30 @@ stone-ring.vapour.pale-high = 0.6    # 0..1  the same at the top
 stone-ring.vapour.shade = 0.8        # 0..1  brightness of the darker strand
 
 # The harbour light: fume off the floating crystal, out through the ring's break.
-harbour-light.vapour.alpha = 0.12    # 0..1  opacity of a dot at its densest
+harbour-light.crystal.glow = 1.14    # 0..2  brightness of the halo behind the gem
+harbour-light.crystal.reach = 1.05   # 0.5..2  radius of the halo
+harbour-light.vapour.flow = 3.1      # 0..6  speed of folds inside the curl (radians/s, 0 turns them off)
+harbour-light.vapour.alpha = 0.105   # 0..1  opacity of a dot at its densest
 harbour-light.vapour.count = 300     # 10..400 int  dots in the column
 harbour-light.vapour.strands = 2     # 1..5 int  strands twisting round each other
 harbour-light.vapour.rise = 19       # 0..80  how high it climbs
 harbour-light.vapour.linger = 1.15   # 1..3  how long the dots linger at the source before climbing
 harbour-light.vapour.life = 9        # 2..30  seconds a dot takes to climb
-harbour-light.vapour.gather = 1.65   # 0..20  how far either way round the crystal the dots start
+harbour-light.vapour.gather = 3.7    # 0..20  how far either way round the crystal the dots start
 harbour-light.vapour.wrap = 0        # 0..300 int  dots in a cloud wrapping the source
 harbour-light.vapour.wrap-alpha = 0.34 # 0..1  opacity of a cloud dot at its densest
 harbour-light.vapour.wrap-size = 1.6 # 0.2..10  radius of a cloud dot
 harbour-light.vapour.surround = 0    # 0..12  how far out from the source that cloud sits
 harbour-light.vapour.swirl = 0.25    # 0..2  how fast the cloud circles the source
-harbour-light.vapour.size-low = 1.9  # 0.2..10  dot radius at the source
-harbour-light.vapour.size-high = 3.3 # 0.2..10  dot radius at the top
+harbour-light.vapour.size-low = 1.06 # 0.2..10  dot radius at the source
+harbour-light.vapour.size-high = 2.08 # 0.2..10  dot radius at the top
 harbour-light.vapour.sway = 1.4      # 0..10  how far a wave running up it swings it
-harbour-light.vapour.spin = 1.1      # 0..10  how far the strands swing round their middle
+harbour-light.vapour.spin = 1.52     # 0..10  how far the strands swing round their middle
 harbour-light.vapour.lean = 7.4      # 0..30  how far the top drifts to the painting's right
 harbour-light.vapour.curl = 3.4      # 0.5..4  higher bends sooner to pass through the break
-harbour-light.vapour.pale-low = 0.25 # 0..1  how far from the accent towards pale grey at the source
-harbour-light.vapour.pale-high = 0.66 # 0..1  the same at the top
-harbour-light.vapour.shade = 0.8     # 0..1  brightness of the darker strand
+harbour-light.vapour.pale-low = 0.10 # 0..1  how far from the accent towards pale grey at the source
+harbour-light.vapour.pale-high = 0.54 # 0..1  the same at the top
+harbour-light.vapour.shade = 0.89    # 0..1  brightness of the darker strand
 
 # The shrine: a soft violet cloud rising slowly off the door's rim, drawn in through the lancet.
 shrine.vapour.alpha = 0.14           # 0..1  opacity of a dot at its densest

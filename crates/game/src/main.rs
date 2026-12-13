@@ -1957,18 +1957,20 @@ fn draw_landmark(art: &art::RuinArt, vapour: &Texture2D, p: Vec2, z: f32, t: f32
     };
     // Put the harbour glow behind the crystal so its facets remain visible.
     // The other halos light the surface of their stone from in front.
-    let crystal = fx.mist.iter().any(|m| m.source == MistSource::Crystal);
-    let (behind, front) = fx.halos.split_at(if crystal { fx.halos.len() } else { 0 });
+    let lift = |i: usize| {
+        let (_, (height, period), phase) = fx.pieces[i];
+        -height * (TAU * (t / period + phase)).sin() * 0.866 * k
+    };
+    let crystal = fx.mist.iter().find(|m| m.source == MistSource::Crystal).and_then(|m| m.follow);
+    let (behind, front) = fx.halos.split_at(if crystal.is_some() { fx.halos.len() } else { 0 });
     for h in behind {
         let (strength, r) = h.tuned();
         let pulse = 0.78 + 0.22 * (t * 0.8).sin();
-        soft_dot(screen(h.at), r * k, rgba(fx.accent, (pulse * strength).min(1.0)));
+        soft_dot(screen(h.at) + Vec2::Y * crystal.map_or(0.0, lift), r * k, rgba(fx.accent, (pulse * strength).min(1.0)));
     }
     for (i, piece) in art.pieces.iter().enumerate() {
         let Some(piece) = piece else { continue };
-        let (_, (height, period), phase) = fx.pieces[i];
-        let lift = vec2(0.0, -height * (TAU * (t / period + phase)).sin() * 0.866 * k);
-        let at = piece.sprite.place(p + lift, z);
+        let at = piece.sprite.place(p + Vec2::Y * lift(i), z);
         piece.sprite.draw(at, WHITE);
     }
     for (i, h) in front.iter().enumerate() {
@@ -1982,10 +1984,7 @@ fn draw_landmark(art: &art::RuinArt, vapour: &Texture2D, p: Vec2, z: f32, t: f32
     }
     for mist in &fx.mist {
         // Project the walk's vapour onto the map and lift it with its source.
-        let lift = mist.follow.map_or(0.0, |i| {
-            let (_, (height, period), phase) = fx.pieces[i];
-            -height * (TAU * (t / period + phase)).sin() * 0.866 * k
-        });
+        let lift = mist.follow.map_or(0.0, lift);
         for puff in mist.puffs(t, 2, fx.accent) {
             let c = screen(puff.at) + vec2(puff.across * k, lift);
             let r = puff.r * k;
