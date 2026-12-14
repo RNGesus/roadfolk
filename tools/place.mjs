@@ -61,6 +61,9 @@ export async function place({ session, kind, near, connect, signal }, runner = b
     } while (performance.now() < until);
     throw new Error(`Timed out waiting for ${description} (tool=${state.tool}, hover=${state.hover}, ${state.hoverReason ?? state.panel})`);
   }
+  function retry(tile, error) {
+    (result.retries ??= []).push({ tile, reason: error.message });
+  }
   async function aim({ tile, stand }, tool) {
     await runner.walk(stand, false, budget(14000));
     await runner.walk(tile, true, budget(5000));
@@ -69,6 +72,66 @@ export async function place({ session, kind, near, connect, signal }, runner = b
     await runner.input([move(point)], budget());
     await wait(`${tool} hover at ${tile}`, s => s.tool === tool && same(s.hover, tile));
     if (!state.hoverLegal) throw new Error(`Illegal ${tool} at ${tile}: ${state.hoverReason}`);
+  }
+  async function build() {
+    const tried = new Set();
+    let site = nearest(state.sites, near);
+    if (!site) throw new Error(`No reachable ${kind} site nearby`);
+    for (;;) {
+      result.site = site.tile;
+      result.stand = site.stand;
+      tried.add(site.tile.join());
+      try {
+        await aim(site, kind);
+        if (building(state)) throw new Error(`${kind} already at ${site.tile}`);
+        // Fields can cut off the road without making the footprint illegal.
+        if (state.sites && !state.sites.some(s => same(s.tile, site.tile))) {
+          throw new Error(`No longer a listed ${kind} site at ${site.tile}`);
+        }
+        clicked = true;
+        await runner.input(click, budget());
+        await wait(`${kind} at ${site.tile}`, s => building(s) ||
+          (s.tool === kind && same(s.hover, site.tile) && !s.hoverLegal));
+        if (building(state)) return;
+        throw new Error(`Illegal ${kind} at ${site.tile}: ${state.hoverReason}`);
+      } catch (error) {
+        if (tried.size >= 3) throw error;
+        await wait("updated sites", () => true);
+        // Never repeat an ambiguous click. Only a confirmed rejection is safe.
+        if (clicked && building(state)) return;
+        if (state.tool !== kind || state.panel !== "none" ||
+            (clicked && (!same(state.hover, site.tile) || state.hoverLegal))) throw error;
+        const next = nearest(state.sites.filter(s => !tried.has(s.tile.join())), near);
+        if (!next) throw error;
+        retry(site.tile, error);
+        clicked = false;
+        site = next;
+      }
+    }
+  }
+  async function link() {
+    const [x, y] = result.site;
+    const gate = [x + y % 2, y + 1];
+    const linked = s => !s.roads.start && building(s) && building(s).connected !== false;
+    let target = state.roadTarget;
+    if (!same(state.roads.start, gate) || !target) throw new Error(`No reachable linked flag from ${gate}`);
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await aim(target, "road");
+        if (!same(state.roads.start, gate)) throw new Error(`Lost road start at ${gate}`);
+        await runner.input(click, budget());
+        await wait(`connection from ${gate}`, linked);
+        return;
+      } catch (error) {
+        if (attempt) throw error;
+        await wait("updated flags", () => true);
+        if (linked(state)) return;
+        const next = [state.roadTarget, state.roadFallback].find(t => t && !same(t.tile, target.tile));
+        if (!next || !same(state.roads.start, gate)) throw error;
+        retry(target.tile, error);
+        target = next;
+      }
+    }
   }
   try {
     await wait("walk", () => true);
@@ -80,24 +143,10 @@ export async function place({ session, kind, near, connect, signal }, runner = b
     if (!Object.hasOwn(state.buildTargets ?? {}, kind)) throw new Error(`No palette entry for ${kind}`);
     await runner.input([move(state.buildTargets[kind]), ...click], budget());
     await wait(`${kind} selection`, s => s.tool === kind && s.panel === "none");
-    const site = nearest(state.sites, near);
-    if (!site) throw new Error(`No reachable ${kind} site nearby`);
-    result.site = site.tile;
-    result.stand = site.stand;
-    await aim(site, kind);
-    if (building(state)) throw new Error(`${kind} already at ${site.tile}`);
-    clicked = true;
-    await runner.input(click, budget());
-    await wait(`${kind} at ${site.tile}`, building);
+    await build();
     result.connected = building(state).connected !== false;
     if (connect && !result.connected) {
-      const [x, y] = site.tile;
-      const gate = [x + y % 2, y + 1];
-      if (!same(state.roads.start, gate) || !state.roadTarget) throw new Error(`No reachable linked flag from ${gate}`);
-      await aim(state.roadTarget, "road");
-      if (!same(state.roads.start, gate)) throw new Error(`Lost road start at ${gate}`);
-      await runner.input(click, budget());
-      await wait(`connection from ${gate}`, s => !s.roads.start && building(s) && building(s).connected !== false);
+      await link();
       result.connected = true;
     }
   } catch (error) {

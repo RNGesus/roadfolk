@@ -258,16 +258,22 @@ impl Walk {
     /// Project all tile centres once per observation using the renderer's camera.
     /// Non-finite pairs mark clipped points in the private buffer shared with the page.
     pub(super) fn screen_positions(&self, map: &Map) -> Vec<Vec2> {
+        let project = self.projector(map);
+        (0..map.len() as NodeId).map(|n| project(point(map, n))).collect()
+    }
+
+    /// Screen pixels of a world point through the renderer's camera; NaN when clipped.
+    pub(super) fn projector(&self, map: &Map) -> impl Fn(Vec3) -> Vec2 {
         let matrix = self.camera(map).matrix();
         let size = vec2(screen_width(), screen_height());
-        (0..map.len() as NodeId).map(|n| {
-            let clip = matrix * point(map, n).extend(1.);
+        move |p| {
+            let clip = matrix * p.extend(1.);
             if clip.w <= 0. || clip.truncate().abs().max_element() > clip.w {
                 return Vec2::NAN;
             }
             let ndc = clip.truncate().truncate() / clip.w;
             vec2(ndc.x + 1., 1. - ndc.y) * 0.5 * size
-        }).collect()
+        }
     }
 
     /// Walks by `delta`, sliding along whatever is in the way. Something that appeared on the

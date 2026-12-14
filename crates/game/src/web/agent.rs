@@ -62,8 +62,14 @@ pub(super) fn snapshot(app: &App) -> String {
     if let Some(w) = walk {
         write!(json, r#""walkGrid":[{}],"#, grid.chunks(world.map.w as usize)
             .map(|row| format!("{row:?}")).collect::<Vec<_>>().join(",")).unwrap();
-        if let Some((n, stand)) = game.road_start.and_then(|s| w.road_target(world, &grid, s, &dist)) {
-            write!(json, r#""roadTarget":{},"#, target(n, stand)).unwrap();
+        if let Some(start) = game.road_start {
+            let targets = w.road_targets(world, &grid, start, &dist);
+            if let Some(&(n, stand)) = targets.first() {
+                write!(json, r#""roadTarget":{},"#, target(n, stand)).unwrap();
+            }
+            if let Some(&(n, stand)) = targets.get(1) {
+                write!(json, r#""roadFallback":{},"#, target(n, stand)).unwrap();
+            }
         }
         if game.palette_open {
             json.push_str(r#""buildTargets":{"#);
@@ -78,7 +84,7 @@ pub(super) fn snapshot(app: &App) -> String {
     if let Tool::Build(kind) = game.tool {
         json.push_str(r#""sites":["#);
         if let Some(w) = walk {
-            for (i, (n, stand)) in w.build_sites(world, &grid, kind).into_iter().enumerate() {
+            for (i, (n, stand)) in w.build_sites(world, &grid, &dist, kind).into_iter().enumerate() {
                 if i > 0 { json.push(','); }
                 json.push_str(&target(n, stand));
             }

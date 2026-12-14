@@ -196,7 +196,7 @@ function fakePlace({ linked = false, fail = false, legal = true } = {}) {
   ];
   const commands = [], walks = [];
   return {
-    walks, commands,
+    walks, commands, observations,
     read: () => commands.at(-1)?.[0] === "wait"
       ? { mode: "walk", buildings: legal ? [b] : [], roads: { start: null } }
       : { mode: "walk", buildings: [], ...observations.shift() },
@@ -235,6 +235,75 @@ test("place reports partial success and cancels road selection on failures", asy
   assert.equal(placed.connected, false);
   assert.equal(placed.reason, undefined);
   assert.equal(manual.walks.length, 2);
+});
+
+test("place refreshes stale sites, skips previous tiles and stops after three", async () => {
+  const options = { session, kind: "Farm", near: [9, 13], connect: true };
+  for (const success of [true, false]) {
+    const runner = fakePlace();
+    const [first, second, third, fourth] = [9, 10, 11, 12].map(x => ({ tile: [x, 13], stand: [x, 11] }));
+    const sites = [first, second, third, fourth];
+    const illegal = ({ tile }) => ({ tool: "Farm", hover: tile, hoverLegal: false, hoverReason: "needs large site" });
+    const refresh = { tool: "Farm", panel: "none", sites };
+    runner.observations.splice(3, Infinity,
+      illegal(first), refresh,
+      // The road closed, even though the tile itself is still legal.
+      { tool: "Farm", hover: second.tile, hoverLegal: true, sites: [first, third] }, refresh,
+      success ? { tool: "Farm", hover: third.tile, hoverLegal: true, sites } : illegal(third),
+      { buildings: [{ kind: "Farm", tile: third.tile }] });
+    const result = await place(options, runner);
+    assert.deepEqual(result.retries.map(r => r.tile), [first.tile, second.tile]);
+    assert.deepEqual(result.site, third.tile);
+    assert.equal(result.connected, success ? true : null);
+    assert.equal(runner.walks.length, 6);
+    assert.equal(runner.commands.filter(c => c[1] === "down").length, success ? 2 : 1);
+    if (!success) assert.match(result.reason, /needs large site/);
+  }
+});
+
+test("place never clicks a mismatched hover and retries after its timeout", async () => {
+  const runner = fakePlace();
+  const next = { tile: [8, 14], stand: [7, 14] };
+  const read = runner.read;
+  let missed = false;
+  runner.read = () => {
+    if (runner.walks.length !== 2) return read();
+    // A legal neighbour remains under the cursor for the entire hover wait.
+    missed = true;
+    return { mode: "walk", panel: "none", tool: "Farm", hover: [9, 12], hoverLegal: true, sites: [next] };
+  };
+  runner.observations.splice(3, Infinity,
+    { tool: "Farm", hover: next.tile, hoverLegal: true },
+    { buildings: [{ kind: "Farm", tile: next.tile }] });
+  const result = await place({ session, kind: "Farm", near: [9, 13], connect: true }, runner);
+  assert.ok(missed);
+  assert.deepEqual(result.site, next.tile);
+  assert.match(result.retries[0].reason, /Timed out.*hover=9,12/);
+  assert.equal(result.connected, true);
+  assert.equal(runner.commands.filter(c => c[1] === "down").length, 2);
+});
+
+test("place tries one distinct linked flag, even if the nearest changed; never rebuilds", async () => {
+  for (const [changed, success] of [[false, true], [true, true], [false, false]]) {
+    const runner = fakePlace();
+    const old = runner.observations[4];
+    const next = { tile: [12, 14], stand: [11, 14] };
+    const road = { ...old, tool: "road", hoverLegal: false, hoverReason: "no road path" };
+    runner.observations.splice(5, 1,
+      { ...road, hover: old.roadTarget.tile },
+      { ...road, roadTarget: changed ? next : old.roadTarget, roadFallback: changed ? old.roadTarget : next },
+      { ...road, hover: next.tile, hoverLegal: success });
+    const result = await place({ session, kind: "Farm", near: [9, 13], connect: true }, runner);
+    assert.deepEqual(result.site, [9, 13]);
+    assert.deepEqual(result.retries.map(r => r.tile), [old.roadTarget.tile]);
+    assert.deepEqual(runner.walks.slice(-2), [[next.stand, false], [next.tile, true]]);
+    assert.equal(result.connected, success);
+    assert.equal(runner.commands.filter(c => c[1] === "down").length, success ? 3 : 2);
+    if (!success) {
+      assert.match(result.reason, /Illegal road at 12,14/);
+      assert.deepEqual(runner.commands.at(-2), ["press", "2"]);
+    }
+  }
 });
 
 test("Jev CLI is unavailable without credentials and never echoes input", () => {
