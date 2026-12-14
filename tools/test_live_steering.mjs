@@ -5,7 +5,8 @@ import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { fileURLToPath } from "node:url";
 import { gameState, select } from "./game-state.mjs";
-import { walkTo } from "./walk-to.mjs";
+import { findPath, walkTo } from "./walk-to.mjs";
+import { place, placeArgs } from "./place.mjs";
 import { askJev } from "./jev.mjs";
 
 const state = { tick: 0, player: { x: 1 }, buildings: [{ progress: 0 }], hover: null };
@@ -41,7 +42,7 @@ test("wait times out and bad predicates do not silently succeed", async () => {
 
 test("--screen uses the sampled terrain positions, view scale and CSS viewport, not backing pixels", async () => {
   const env = {};
-  const buffer = new ArrayBuffer(512);
+  const buffer = new ArrayBuffer(1024);
   const canvas = {
     addEventListener() {},
     getBoundingClientRect: () => ({ left: 10, top: 20, right: 650, bottom: 500 }),
@@ -62,10 +63,10 @@ test("--screen uses the sampled terrain positions, view scale and CSS viewport, 
   const publish = (mode, ox, oy, scale, extra = {}) => {
     const bytes = new TextEncoder().encode(JSON.stringify({ mode, ...extra }));
     new Uint8Array(buffer).set(bytes);
-    new Float32Array(buffer, 256).set(mode === "walk"
+    new Float32Array(buffer, 512).set(mode === "walk"
       ? [NaN, NaN, 32, 0, 16.4, 17.8, 645, 14]
       : [0, 0, 32, 0, 16, 17, 48, 14]);
-    env.roadfolk_snapshot(0, bytes.length, 256, 2, 2, ox, oy, scale);
+    env.roadfolk_snapshot(0, bytes.length, 512, 2, 2, ox, oy, scale);
     new Uint8Array(buffer).fill(0);
   };
   await assert.rejects(point("1,1"), /No state/);
@@ -77,8 +78,13 @@ test("--screen uses the sampled terrain positions, view scale and CSS viewport, 
   assert.deepEqual(await point("0,1"), { x: 558, y: 371 });
   assert.equal(await point("1,1"), null);
   publish("walk", 0, 0, 1, {
+    walkGrid: [[2, 0], [16, 0]], buildTargets: { Farm: { x: 80, y: 112 } },
     keepAll: ["Bread"], keepAllTargets: { Bread: { x: 25.8, y: 30 }, Fish: { x: 635, y: 15 } },
   });
+  assert.deepEqual(await gameState({ session, path: "buildTargets.Farm" }, run), { x: 90, y: 132 });
+  assert.equal(Object.hasOwn(run(session), "walkGrid"), false);
+  runInNewContext("window.roadfolk.walkGrid()[0][0] = 0", page);
+  assert.deepEqual(run(session, 100, "window.roadfolk.walkGrid()"), [[2, 0], [16, 0]]);
   assert.deepEqual(await gameState({ session, path: "keepAllTargets" }, run), { Bread: { x: 36, y: 50 } });
   assert.deepEqual(await gameState({ session, path: "keepAllTargets.Bread" }, run), { x: 36, y: 50 });
   assert.deepEqual(await gameState({ session, path: "keepAll" }, run), ["Bread"]);
@@ -86,6 +92,7 @@ test("--screen uses the sampled terrain positions, view scale and CSS viewport, 
   assert.equal(await point("0,0"), null); // clipped by the walk camera
   assert.equal(await point("1,1"), null); // outside the CSS viewport
   publish("menu", 0, 0, 1);
+  assert.equal(run(session, 100, "window.roadfolk.walkGrid()"), null);
   assert.equal(await point("0,1"), null);
   await assert.rejects(point("1,2);alert(1)"), /COL,ROW/);
   await assert.rejects(gameState({ session, path: "tool", screen: "1,2" }, run), /without a path/);
@@ -102,17 +109,31 @@ function fakeWalk(...poses) {
     read() {
       sampled = true;
       const pose = poses.length > 1 ? poses.shift() : poses[0];
-      return { mode: "walk", paused: true, player: { x: 0, y: 0, pitch: -0.15, heading: 0, tile: [0, 0], ...pose } };
+      return { mode: "walk", paused: true, grid: [[1, 9, 9, 9, 9, 9, 9, 9, 8]], player: { x: 0, y: 0, pitch: -0.15, heading: 0, tile: [0, 0], ...pose } };
     },
     press(keys, duration, remaining) {
       assert.ok(sampled);
       sampled = false;
-      assert.ok(duration > 0 && duration <= 600 && duration < remaining);
+      assert.ok(duration > 0 && duration <= 1200 && duration < remaining);
       presses.push(keys.join("+"));
       ms += duration + 330;
     },
   };
 }
+
+test("walk path detours around a blocked centre on staggered rows and respects reach", async () => {
+  // East is blocked. Go southeast, east, northeast; the reverse path uses odd-row NW.
+  const grid = [[2, 0, 4], [17, 40, 0]];
+  assert.deepEqual(findPath(grid, [0, 0], [2, 0]), [[0, 1], [1, 1], [2, 0]]);
+  assert.deepEqual(findPath(grid, [2, 0], [0, 0]), [[1, 1], [0, 1], [0, 0]]);
+  assert.deepEqual(findPath(grid, [0, 0], [1, 0], 1), []);
+  assert.throws(() => findPath(grid, [0, 0], [1, 0], 0), /No walkable path/);
+  const runner = fakeWalk({});
+  await assert.rejects(walkTo({ session, target: "1,0", within: 0 }, {
+    ...runner, read: () => ({ ...runner.read(), grid }),
+  }), /No walkable path/);
+  assert.deepEqual(runner.presses, []);
+});
 
 test("walk levels pitch, turns, runs and corrects drift until within one step", async () => {
   const runner = fakeWalk({ pitch: 0.23, heading: 0.4 }, { heading: 0.4 }, {}, { x: 16, y: 3 },
@@ -138,12 +159,82 @@ test("walk stops when blocked, on timeout and outside walk mode", async () => {
   const options = { session, target: "8,0" };
   const stuck = fakeWalk({});
   await assert.rejects(walkTo(options, stuck), error => /Blocked/.test(error.message) && error.player.x === 0);
-  assert.ok(stuck.now() >= 4000 && stuck.now() < 5000);
+  assert.ok(stuck.now() >= 4000 && stuck.now() < 5600);
   const slow = fakeWalk({}, { x: 4 });
   await assert.rejects(walkTo({ ...options, timeout: 1200 }, slow), /Timed out/);
   assert.deepEqual(slow.presses, ["w"]);
   await assert.rejects(walkTo(options, { ...fakeWalk(), read: () => ({ mode: "map" }) }), /first person/);
   await assert.rejects(walkTo({ session, target: "1,2;" }, fakeWalk()), /Usage/);
+});
+
+test("place validates input and emits one JSON error without starting a browser", () => {
+  assert.deepEqual(placeArgs(["--session", session, "Farm", "--near", "9,13", "--connect"]),
+    { session, kind: "Farm", near: [9, 13], connect: true });
+  for (const args of [["Farm"], ["--session", session], ["--session", session, "Farm", "Well"],
+    ["--session", session, "Farm", "--near", "1.5,2"]]) {
+    assert.throws(() => placeArgs(args), /Usage/);
+  }
+  const child = spawnSync(process.execPath, [fileURLToPath(new URL("place.mjs", import.meta.url)), "Farm"],
+    { encoding: "utf8", timeout: 5000 });
+  assert.equal(child.status, 1);
+  assert.match(JSON.parse(child.stdout).reason, /Usage/);
+  assert.equal(child.stderr, "");
+});
+
+function fakePlace({ linked = false, fail = false, legal = true } = {}) {
+  const site = { tile: [9, 13], stand: [9, 11] };
+  const b = { tile: site.tile, kind: "Farm", connected: false };
+  const roadTarget = { tile: [10, 16], stand: [10, 15] };
+  const observations = [
+    { panel: "none" },
+    { panel: "palette", buildTargets: { Farm: { x: 10, y: 20 } } },
+    { panel: "none", tool: "Farm", sites: [{ tile: [3, 5], stand: [3, 4] }, site] },
+    { tool: "Farm", hover: site.tile, hoverLegal: legal, hoverReason: "step clear" },
+    { buildings: [linked ? { kind: "Farm", tile: site.tile } : b], roads: { start: [10, 14] }, roadTarget },
+    { tool: "road", hover: roadTarget.tile, hoverLegal: true, roads: { start: [10, 14] } },
+    { buildings: [{ kind: "Farm", tile: site.tile }], roads: { start: null } },
+  ];
+  const commands = [], walks = [];
+  return {
+    walks, commands,
+    read: () => commands.at(-1)?.[0] === "wait"
+      ? { mode: "walk", buildings: legal ? [b] : [], roads: { start: null } }
+      : { mode: "walk", buildings: [], ...observations.shift() },
+    input: batch => commands.push(...batch),
+    screen: () => ({ x: 40, y: 100 }),
+    walk(tile, face) {
+      walks.push([tile, face]);
+      if (fail && walks.length === 3) throw new Error("No path to flag");
+    },
+  };
+}
+
+test("place uses --near, stands and legal hovers, then verifies a new or shared connection", async () => {
+  for (const linked of [false, true]) {
+    const runner = fakePlace({ linked });
+    const result = await place({ session, kind: "Farm", near: [9, 14], connect: true }, runner);
+    assert.ok(result.elapsedMs >= 0);
+    assert.deepEqual(result, { kind: "Farm", site: [9, 13], stand: [9, 11], connected: true, elapsedMs: result.elapsedMs });
+    assert.deepEqual(runner.walks, [[[9, 11], false], [[9, 13], true], [[10, 15], false], [[10, 16], true]].slice(0, linked ? 2 : 4));
+    assert.equal(runner.commands.filter(c => c[1] === "down").length, linked ? 2 : 3);
+  }
+});
+
+test("place reports partial success and cancels road selection on failures", async () => {
+  const options = { session, kind: "Farm", near: [9, 13], connect: true };
+  const runner = fakePlace({ fail: true });
+  const result = await place(options, runner);
+  assert.equal(result.connected, false);
+  assert.equal(result.reason, "No path to flag");
+  assert.deepEqual(runner.commands.at(-2), ["press", "2"]);
+  const illegal = fakePlace({ legal: false });
+  assert.match((await place(options, illegal)).reason, /step clear/);
+  assert.equal(illegal.commands.filter(c => c[1] === "down").length, 1); // only palette
+  const manual = fakePlace();
+  const placed = await place({ ...options, connect: false }, manual);
+  assert.equal(placed.connected, false);
+  assert.equal(placed.reason, undefined);
+  assert.equal(manual.walks.length, 2);
 });
 
 test("Jev CLI is unavailable without credentials and never echoes input", () => {

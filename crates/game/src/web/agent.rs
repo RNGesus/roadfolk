@@ -21,7 +21,7 @@ fn activity(world: &World, b: &Building) -> (&'static str, Option<&'static str>)
     }
 }
 
-pub(super) fn snapshot(app: &App, walk_screen: Option<&[Vec2]>) -> String {
+pub(super) fn snapshot(app: &App) -> String {
     let game = &app.game;
     let world = &game.world;
     let tile = |node: Option<NodeId>| match node {
@@ -55,26 +55,42 @@ pub(super) fn snapshot(app: &App, walk_screen: Option<&[Vec2]>) -> String {
     };
     write!(json, r#""hoverLegal":{},"#, legal.is_ok()).unwrap();
     if let Err(reason) = legal { write!(json, r#""hoverReason":"{reason}","#).unwrap(); }
+    let (dist, _) = world.flag_dijkstra(world.hq_flag());
+    let walk = game.walk.as_ref().filter(|_| menu.is_none());
+    let grid = walk.map(|w| w.walk_grid(world)).unwrap_or_default();
+    let target = |n, stand| format!(r#"{{"tile":{},"stand":{}}}"#, tile(Some(n)), tile(Some(stand)));
+    if let Some(w) = walk {
+        write!(json, r#""walkGrid":[{}],"#, grid.chunks(world.map.w as usize)
+            .map(|row| format!("{row:?}")).collect::<Vec<_>>().join(",")).unwrap();
+        if let Some((n, stand)) = game.road_start.and_then(|s| w.road_target(world, &grid, s, &dist)) {
+            write!(json, r#""roadTarget":{},"#, target(n, stand)).unwrap();
+        }
+        if game.palette_open {
+            json.push_str(r#""buildTargets":{"#);
+            for (i, (rect, kind)) in game.palette().tiles.into_iter().enumerate() {
+                if i > 0 { json.push(','); }
+                let p = rect.center();
+                write!(json, r#""{kind:?}":{{"x":{},"y":{}}}"#, p.x, p.y).unwrap();
+            }
+            json.push_str("},");
+        }
+    }
     if let Tool::Build(kind) = game.tool {
         json.push_str(r#""sites":["#);
-        let on_screen = |p: Vec2| (0.0..screen_width()).contains(&p.x) && (0.0..screen_height()).contains(&p.y);
-        let sites = if menu.is_some() {
-            Vec::new()
-        } else if let (Some(walk), Some(screen)) = (&game.walk, walk_screen) {
-            walk.nearby(world).into_iter().filter(|&n| {
-                let p = screen[n as usize].round();
-                on_screen(p) && world.can_place(kind, n) && walk.build_clear_here(world, kind, n)
-                    && game.hover_at(p) == Some(n)
-            }).take(8).collect()
-        } else {
-            placement::sites(world, kind, game.view.cam, &game.node_pos, |n| {
+        if let Some(w) = walk {
+            for (i, (n, stand)) in w.build_sites(world, &grid, kind).into_iter().enumerate() {
+                if i > 0 { json.push(','); }
+                json.push_str(&target(n, stand));
+            }
+        } else if menu.is_none() {
+            let sites = placement::sites(world, kind, game.view.cam, &game.node_pos, |n| {
                 let p = game.sp(n).round();
-                on_screen(p) && !game.over_hud(p)
-            })
-        };
-        for (i, n) in sites.into_iter().enumerate() {
-            if i > 0 { json.push(','); }
-            json.push_str(&tile(Some(n)));
+                (0.0..screen_width()).contains(&p.x) && (0.0..screen_height()).contains(&p.y) && !game.over_hud(p)
+            });
+            for (i, n) in sites.into_iter().enumerate() {
+                if i > 0 { json.push(','); }
+                json.push_str(&tile(Some(n)));
+            }
         }
         json.push_str("],");
     }
@@ -87,7 +103,6 @@ pub(super) fn snapshot(app: &App, walk_screen: Option<&[Vec2]>) -> String {
         let view = &game.view;
         write!(json, r#""camera":{{"x":{},"y":{},"zoom":{}}},"#, view.cam.x, view.cam.y, view.zoom).unwrap();
     }
-    let (dist, _) = world.flag_dijkstra(world.hq_flag());
     write!(json, r#""roads":{{"segments":{},"flags":{},"disconnected":{},"start":{}}}"#,
         world.roads.len(), world.flags.len(), dist.iter().filter(|&&d| d == UNREACHABLE).count(), tile(game.road_start)).unwrap();
     for (name, stock) in [("stock", world.stored()), ("produced", world.produced)] {

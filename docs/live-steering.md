@@ -42,7 +42,8 @@ Check for `radeonsi` on the AMD host before drawing GPU or timing conclusions. S
 | `camera` or `player` | Map `{x,y,zoom}` in map world pixels and user zoom; walk `{x,y,heading,pitch,tile,facing}`. Walk `x,y` are ground units (18 per tile step), angles in radians. Heading from +x towards +y; positive pitch looks up. `tile` is the node underfoot; `facing` is the centre-screen pick (possibly a building, or `null` if nothing in reach). Both tiles use `[col,row]`. |
 | `tool`, `hover`, `pin` | `inspect`, `flag`, `road` or a building kind; hovered tile and pinned issue tile, each `[column,row]` or `null`. |
 | `hoverLegal`, `hoverReason` | Would a click place the selected building/flag, start a road at a flag, or draw a valid segment? False also for inspect, no tile, a menu, or clicking the start again (cancels). A short reason such as `needs medium site` or `no road path` accompanies false. |
-| `sites` | Present with a building tool. Up to eight legal footprint centres `[col,row]`, on screen and outside the HUD. In first person, nearest player first, clear of the walker and pickable from here (six-step reach). Turn or move if empty. On the map, nearest camera first within a local search (12 steps around the approximate view centre); pan to retry. Empty in menus. Not a guarantee of road access, resources or staffing. |
+| `sites` | With a building tool in **walk** mode: up to 32 `{tile:[col,row],stand:[col,row]}` pairs within 12 hex steps, nearest player first in **all directions**. Each footprint is legal and clear; from its reachable stand the pick ray can hit the tile after turning. Move, don't just turn, if empty. **Map** mode keeps up to eight on-screen `[col,row]` pairs outside the HUD, nearest camera first in a local 12-step search. Empty in menus. No guarantee of road access, resources or staffing. |
+| `buildTargets`, `roadTarget` | In walk mode with the palette open, `buildTargets.Farm` etc. are clickable viewport CSS points. With a road started, `roadTarget` is a `{tile,stand}` pair for the nearest connected flag by hex distance from the start with a legal road path and a reachable viewpoint. Absent if none. |
 | `roads` | `segments`, `flags`, `disconnected` (flags unreachable from HQ), and `start` (selected road-start tile or `null`). |
 | `stock` | Nonzero warehouse totals keyed by ware, e.g. `Plank`, `Stone`, `Tools`. Missing means zero; excludes deliveries and workshop buffers. |
 | `keepAll` | Wares with **Keep all** enabled, excluding always-unlimited Log, Plank and Stone. |
@@ -54,42 +55,34 @@ Check for `radeonsi` on the AMD host before drawing GPU or timing conclusions. S
 
 `node tools/game-state.mjs --session NAME --screen COL,ROW` (or `state --screen COL,ROW` above) queries `window.roadfolk.screen(col,row)` on the last sample. It prints `{"x":640,"y":431}` or `null` for off-screen, behind-camera or out-of-map targets, or in a menu. These are **viewport CSS pixels**, ready for `ab mouse move X Y`; don't multiply by devicePixelRatio. It projects the tile's ground point through the sampled walk camera or map view, including terrain height and staggered rows. Projection alone doesn't check occlusion, reach, HUD or legality. Move the mouse, confirm both the exact `hover` and `hoverLegal`, then click. After moving or turning wait for `player` or `camera` to change and project again. Use `--screen` separately from paths and `--wait`.
 
-## Worked example: walk to a site, build a Well and connect it
+## First person: place and connect
 
-Start with the session and `walk_url` above. `node tools/walk-to.mjs --session NAME COL,ROW [--run] [--within N] [--timeout ms]` uses short arrow and W presses (Shift with `--run`), reading `player` between corrections. It stops within one straight-line tile step by default; `--within 0` means stand on that tile. `--face COL,ROW` turns without moving. Both aim slightly down (pitch about −0.15 radians; −0.19 worked here), good for nearby ground and flags. Facing a bearing does **not** guarantee the centre ray hits that tile. Use `--screen`.
+Start with the session and `walk_url` above. **Place large buildings (especially Farms) first**, before roads and smaller sites fill the HQ ring. **Unpause or set speed right after the first placement** so deliveries and construction can run while you build. If already running, don't toggle pause.
 
 ```sh
-ab set viewport 1280 720
-ab open "$walk_url"
-state player --wait 'state.mode === "walk"' --timeout 30000   # tile [33,34]
-ab press Space
-state paused --wait 'state.paused'                       # walking and building still work
-walk() { node tools/walk-to.mjs --session "$name" "$@"; }
-walk 37,34 --run --within 0                              # six hex steps from HQ
-ab press b
-state panel --wait 'state.panel === "palette"'
-click() { ab mouse down left && ab mouse up left; }
-ab mouse move 221 229 && click                           # Well at default scale
-state sites --wait 'state.tool === "Well" && state.panel === "none"'
-site=$(state sites.0 | node -p 'JSON.parse(require("fs").readFileSync(0)).join(",")')
-point_at() {
-  xy=$(state --screen "$1" | node -p 'const {x,y} = JSON.parse(require("fs").readFileSync(0)); x + " " + y') &&
-    ab mouse move $xy &&
-    state hover --wait "state.tool === '$2' && state.hover?.join() === '$1' && state.hoverLegal"
-}
-point_at "$site" Well && click                           # [38,33] → (284,337) in one run
-state buildings.1 --wait 'state.buildings[1]?.kind === "Well" && state.tool === "road" && !!state.roads.start'
-state roads                                              # start was [39,34]
-# Aim for HQ's flag, southeast of HQ, not the building itself.
-gate=$(state buildings.0.tile | node -p 'const [x,y] = JSON.parse(require("fs").readFileSync(0)); [x+y%2,y+1].join(",")')
-walk --face "$gate"
-point_at "$gate" road && click                           # [32,33] → (655,290) in that run
-state buildings.1 --wait 'state.roads.segments === 1 && state.roads.start === null && state.buildings[1]?.connected !== false'
-ab press Space
-state paused --wait '!state.paused'
+place() { node tools/place.mjs --session "$name" "$@" --connect; }
+place Farm
+if [ "$(state paused)" = true ]; then ab press Space; state paused --wait '!state.paused'; fi
+place Bakery --near 31,29
+place Mill
+place Well
+state roads
+state buildings
 ```
 
-Stop on a failed check. Timing changes the exact pose and available sites. If the site already shares a linked flag, skip the road. If `--screen` is `null`, turn or move closer; if `hover` differs, an obstacle may be in the way. Check `hoverReason` and try a different angle or site. The helper goes straight, not around obstacles: it prints the last player state and exits nonzero after about four seconds without progress or on timeout (default 30000 ms). Pick a clear intermediate waypoint and retry.
+`node tools/place.mjs --session NAME KIND [--near COL,ROW] [--connect]` opens the palette, selects the named kind, takes the nearest listed site to the player or to `--near` (a preference, **not** a required tile), walks, faces, checks the exact hover and legality, clicks and verifies the new building. With `--connect` it uses `roadTarget` if needed and checks the building is linked and the road selection finished. Without it, a disconnected building leaves its flag selected for manual drawing.
+
+One JSON result, e.g. `{"kind":"Farm","site":[33,36],"stand":[33,34],"connected":true,"elapsedMs":7016}`. On failure expect a nonzero exit and `reason`; stop and check `buildings` before retrying. `connected:null` means placement wasn't verified. If placement succeeded but linking failed, the building **remains** (`connected:false`); the helper cancels road selection, not the building. Press `2`, click its southeast flag, then use `roadTarget` to finish manually. Time budget about 30 s; allow cleanup to finish rather than killing a call mid-click.
+
+### Manual walking and picking
+
+`node tools/walk-to.mjs --session NAME COL,ROW [--run] [--within N] [--timeout ms]` follows a shortest path using arrow and W presses (Shift with `--run`). It replans after each observation. It stops within one straight-line tile step by default; `--within 0` means stand on that tile. A blocked destination may still have a reachable neighbour within range. No path fails immediately; a stall or timeout (default 30000 ms) prints the last player state and exits nonzero. The read-only `window.roadfolk.walkGrid()` returns a copy of the last walk graph or `null` outside walk mode. Each `[row][col]` mask has outgoing bits 0–5 for E, SE, SW, W, NW, NE. Centres and points along edges use walk collision checks; finite samples and key timing can still miss a tight corner.
+
+To use a `sites` entry or `roadTarget` yourself:
+
+1. Walk to `stand` with `--run --within 0`. Then use `node tools/walk-to.mjs --session NAME --face COL,ROW` on **tile**, not stand. This turns in place and aims slightly down. The centre ray need not hit the tile.
+2. Run `state --screen COL,ROW` for the tile, move to the returned CSS point and wait for matching `hover` and `hoverLegal:true`. A changing world or an imprecise stop can invalidate a previously good angle; check `hoverReason` before retrying.
+3. Click with `ab mouse down left && ab mouse up left`, then verify `buildings` and `roads.start`. Repeat for the road if needed.
 
 ## Worked example: keep all Bread
 

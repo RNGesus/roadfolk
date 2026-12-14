@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { Script } from "node:vm";
 
-function readState(session, timeout, expression = "window.roadfolk?.state() ?? null") {
+export function readState(session, timeout, expression = "window.roadfolk?.state() ?? null") {
   const output = execFileSync("agent-browser", ["--session", session, "--json", "eval", expression],
     { encoding: "utf8", timeout, stdio: ["ignore", "pipe", "pipe"] });
   return JSON.parse(output).data.result;

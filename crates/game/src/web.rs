@@ -69,7 +69,7 @@ pub fn observer() -> impl FnMut(&crate::menu::App) {
         if now >= next {
             let game = &app.game;
             let walk = game.walk.as_ref().map(|w| w.screen_positions(&game.world.map));
-            browser::publish(&agent::snapshot(app, walk.as_deref()), game, walk.as_deref());
+            browser::publish(&agent::snapshot(app), game, walk.as_deref());
             next = now + 0.25;
         }
     }

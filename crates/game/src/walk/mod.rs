@@ -11,6 +11,8 @@ mod ruins;
 mod scene;
 mod shade;
 mod smoke;
+#[cfg(any(target_arch = "wasm32", test))]
+mod steering;
 use crate::Game;
 use ground::{point, surface, STEP};
 use macroquad::prelude::*;
@@ -266,17 +268,6 @@ impl Walk {
             let ndc = clip.truncate().truncate() / clip.w;
             vec2(ndc.x + 1., 1. - ndc.y) * 0.5 * size
         }).collect()
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    pub(super) fn nearby(&self, world: &World) -> Vec<NodeId> {
-        // Each hex ring is at least one row spacing farther away. Allow
-        // for two off-centre endpoints; the picker enforces the exact reach.
-        let radius = (REACH / ground::ROW).ceil() as u32 + 2;
-        let mut nodes = world.nodes_within(self.node(&world.map), radius);
-        let distance = |n| point(&world.map, n).truncate().distance_squared(self.pos);
-        nodes.sort_by(|&a, &b| distance(a).total_cmp(&distance(b)));
-        nodes
     }
 
     /// Walks by `delta`, sliding along whatever is in the way. Something that appeared on the

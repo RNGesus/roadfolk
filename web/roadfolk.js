@@ -80,6 +80,7 @@ miniquad_add_plugin({
     if (agent) {
       let snapshot = null;
       let project = null;
+      let grid = null;
       // Macroquad uses logical pixels for both map and HUD. Don't apply DPR twice.
       const viewportPoint = (px, py) => {
         const rect = document.getElementById("glcanvas").getBoundingClientRect();
@@ -90,8 +91,8 @@ miniquad_add_plugin({
       };
       const state = () => {
         const copy = JSON.parse(snapshot);
-        const targets = copy?.keepAllTargets;
-        if (targets) {
+        for (const targets of [copy?.keepAllTargets, copy?.buildTargets]) {
+          if (!targets) continue;
           for (const [ware, { x, y }] of Object.entries(targets)) {
             const point = viewportPoint(x, y);
             if (point) targets[ware] = point;
@@ -101,9 +102,12 @@ miniquad_add_plugin({
         return copy;
       };
       env.roadfolk_snapshot = (ptr, len, positions, cols, rows, ox, oy, scale) => {
-        snapshot = textAt(ptr, len);
+        const sample = JSON.parse(textAt(ptr, len));
+        grid = sample.walkGrid ?? null;
+        delete sample.walkGrid;
+        snapshot = JSON.stringify(sample);
         project = null;
-        if (JSON.parse(snapshot).mode === "menu") return;
+        if (sample.mode === "menu") return;
         // Walk positions are already projected (identity scale and origin);
         // clipped points are NaN, which fails the viewport checks below.
         // A single 32 KiB copy on a 64x64 map. Keep it private, outside the JSON and
@@ -116,7 +120,7 @@ miniquad_add_plugin({
         };
       };
       Object.defineProperty(window, "roadfolk", {
-        value: Object.freeze({ state, screen: (col, row) => project?.(col, row) ?? null }),
+        value: Object.freeze({ state, walkGrid: () => grid?.map(row => row.slice()) ?? null, screen: (col, row) => project?.(col, row) ?? null }),
       });
     } else {
       env.roadfolk_snapshot = () => {};
