@@ -83,6 +83,11 @@ pub struct Walk {
 pub use scene::Scene;
 
 impl Walk {
+    #[cfg(target_arch = "wasm32")]
+    pub fn pose(&self) -> (Vec2, f32, f32) {
+        (self.pos, self.yaw, self.pitch)
+    }
+
     /// Steps in where the map view was looking: before the headquarters' gate facing home, or
     /// south of the spot the map was centred on, facing north as the map does. `scene` is the
     /// one an earlier walk of this map left behind.

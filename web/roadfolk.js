@@ -69,10 +69,22 @@ window.addEventListener("paste", (event) => {
 
 miniquad_add_plugin({
   name: "roadfolk",
-  version: 3,
+  version: 4,
   register_plugin(importObject) {
     const env = importObject.env;
-    const query = new TextEncoder().encode(location.search.replace(/^\?/, ""));
+    const params = new URLSearchParams(location.search);
+    const agent = params.has("agent");
+    params.delete("agent");
+    const query = new TextEncoder().encode(agent ? params.toString() : location.search.slice(1));
+    env.roadfolk_agent_enabled = () => Number(agent);
+    let snapshot = null;
+    env.roadfolk_snapshot = (ptr, len) => { snapshot = textAt(ptr, len); };
+    if (agent) {
+      // Return a detached copy, never a live reference to game memory or the cached value.
+      Object.defineProperty(window, "roadfolk", {
+        value: Object.freeze({ state: () => JSON.parse(snapshot) }),
+      });
+    }
     env.roadfolk_query_len = () => query.length;
     env.roadfolk_query_copy = (ptr) => bytesAt(ptr, query.length).set(query);
 

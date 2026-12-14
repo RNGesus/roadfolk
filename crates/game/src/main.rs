@@ -478,10 +478,19 @@ async fn play(args: Args) {
     let game = &mut app.game;
     game.palette_open = args.palette;
     game.stock_open = args.stock;
+    #[cfg(target_arch = "wasm32")]
+    if web::agent_enabled() {
+        return frames(app, args, screenshot, web::observer()).await;
+    }
+    frames(app, args, screenshot, |_| {}).await;
+}
+
+// Specialize the ordinary loop with a no-op: no clock checks or JS calls for steering by default.
+async fn frames(mut app: menu::App, args: Args, screenshot: bool, mut observe: impl FnMut(&menu::App)) {
     const WALK_TEST_FRAME: u32 = 3;
     let mut screenshot_frame = args.screenshot_frame;
     if args.walk_test {
-        game.paused = true;
+        app.game.paused = true;
         prevent_quit();
         // Capture the settlement after the scenario has run and a new frame has drawn it.
         screenshot_frame = screenshot_frame.max(WALK_TEST_FRAME + 1);
@@ -510,6 +519,7 @@ async fn play(args: Args) {
         } else if !app.frame() {
             break;
         }
+        observe(&app);
         frame += 1;
         if args.walk_test && frame == WALK_TEST_FRAME {
             walk::smoke(&mut app.game, args.screenshot.as_deref());

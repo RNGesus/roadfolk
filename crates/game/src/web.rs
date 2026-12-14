@@ -55,6 +55,23 @@ pub fn tune_text() -> Option<String> {
 }
 
 #[cfg(target_arch = "wasm32")]
+mod agent;
+#[cfg(target_arch = "wasm32")]
+pub use browser::agent_enabled;
+
+#[cfg(target_arch = "wasm32")]
+pub fn observer() -> impl FnMut(&crate::menu::App) {
+    let mut next = 0.0;
+    move |app| {
+        let now = crate::clock::now();
+        if now >= next {
+            browser::publish(&agent::snapshot(app));
+            next = now + 0.25;
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
 mod browser {
     // Imports from the page (`importObject.env` in roadfolk.js).
     #[link(wasm_import_module = "env")]
@@ -67,12 +84,24 @@ mod browser {
         fn roadfolk_tune_len() -> i32;
         /// Copies that text into the game's memory at `ptr`.
         fn roadfolk_tune_take(ptr: *mut u8);
+        fn roadfolk_agent_enabled() -> u32;
+        fn roadfolk_snapshot(ptr: *const u8, len: usize);
     }
 
     /// Lets the page check that its glue matches this build (miniquad's plugin convention).
     #[no_mangle]
     pub extern "C" fn roadfolk_crate_version() -> u32 {
-        3
+        4
+    }
+
+    pub fn agent_enabled() -> bool {
+        // SAFETY: plain import, no arguments.
+        unsafe { roadfolk_agent_enabled() != 0 }
+    }
+
+    pub fn publish(snapshot: &str) {
+        // SAFETY: roadfolk.js copies this UTF-8 slice synchronously.
+        unsafe { roadfolk_snapshot(snapshot.as_ptr(), snapshot.len()) };
     }
 
     pub fn tune_text() -> Option<String> {

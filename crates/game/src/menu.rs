@@ -145,6 +145,18 @@ impl App {
         Ok(())
     }
 
+    #[cfg(target_arch = "wasm32")]
+    pub fn panel(&self) -> Option<&'static str> {
+        Some(match self.page.as_ref()? {
+            Page::Main(_) => "main",
+            Page::Demos => "demos",
+            Page::New(_) => "new",
+            Page::Load(_) => "load",
+            Page::Save(_) => "save",
+            Page::Options => "options",
+        })
+    }
+
     /// One frame: update and draw the game and whatever menu is open. False when the game should end.
     pub fn frame(&mut self) -> bool {
         if self.saving && is_quit_requested() {
