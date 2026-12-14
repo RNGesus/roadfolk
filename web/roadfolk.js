@@ -103,7 +103,9 @@ miniquad_add_plugin({
       env.roadfolk_snapshot = (ptr, len, positions, cols, rows, ox, oy, scale) => {
         snapshot = textAt(ptr, len);
         project = null;
-        if (JSON.parse(snapshot).mode !== "map") return;
+        if (JSON.parse(snapshot).mode === "menu") return;
+        // Walk positions are already projected (identity scale and origin);
+        // clipped points are NaN, which fails the viewport checks below.
         // A single 32 KiB copy on a 64x64 map. Keep it private, outside the JSON and
         // detached from Wasm memory (which may grow or be reused before the query).
         const xy = new Float32Array(wasm_memory.buffer, positions, cols * rows * 2).slice();

@@ -67,7 +67,9 @@ pub fn observer() -> impl FnMut(&crate::menu::App) {
     move |app| {
         let now = crate::clock::now();
         if now >= next {
-            browser::publish(&agent::snapshot(app), &app.game);
+            let game = &app.game;
+            let walk = game.walk.as_ref().map(|w| w.screen_positions(&game.world.map));
+            browser::publish(&agent::snapshot(app, walk.as_deref()), game, walk.as_deref());
             next = now + 0.25;
         }
     }
@@ -102,15 +104,19 @@ mod browser {
         unsafe { roadfolk_agent_enabled() != 0 }
     }
 
-    pub fn publish(snapshot: &str, game: &crate::Game) {
+    pub fn publish(snapshot: &str, game: &crate::Game, walk: Option<&[macroquad::prelude::Vec2]>) {
+        use macroquad::prelude::Vec2;
         let map = &game.world.map;
-        let origin = game.view.to_screen(macroquad::prelude::Vec2::ZERO);
+        let (positions, origin, scale) = match walk {
+            Some(screen) => (screen, Vec2::ZERO, 1.),
+            None => (&game.node_pos[..], game.view.to_screen(Vec2::ZERO), game.view.z()),
+        };
         // SAFETY: roadfolk.js copies both slices synchronously. Vec2 is a repr(C) pair of
-        // floats; node_pos has one entry per map node, including its terrain height offset.
-        assert_eq!(game.node_pos.len(), map.len());
+        // floats; both views supply one entry per map node.
+        assert_eq!(positions.len(), map.len());
         unsafe {
-            roadfolk_snapshot(snapshot.as_ptr(), snapshot.len(), game.node_pos.as_ptr().cast(),
-                map.w, map.h, origin.x, origin.y, game.view.z());
+            roadfolk_snapshot(snapshot.as_ptr(), snapshot.len(), positions.as_ptr().cast(),
+                map.w, map.h, origin.x, origin.y, scale);
         }
     }
 

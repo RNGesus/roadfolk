@@ -6,7 +6,7 @@ use macroquad::prelude::*;
 use sim::{Map, NodeId, Terrain};
 
 pub const STEP: f32 = 18.0;
-const ROW: f32 = STEP * 0.8660254;
+pub(super) const ROW: f32 = STEP * 0.8660254;
 
 pub fn point(map: &Map, n: NodeId) -> Vec3 {
     let (x, y) = map.xy(n);

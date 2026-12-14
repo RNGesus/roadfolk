@@ -37,7 +37,8 @@ pub fn smoke(game: &mut Game, screenshot: Option<&str>) {
     let (yaw, pitch) = (walk.yaw, walk.pitch);
     walk.yaw += 0.22;
     walk.pitch += 0.08;
-    let drawn = on_screen(walk, map, point(map, site)).expect("site in view");
+    let drawn = walk.screen_positions(map)[site as usize];
+    assert!(drawn.is_finite(), "site in view");
     assert!(drawn.distance(center) > 60., "the off-centre pick is not off centre");
     assert_eq!(walk.pick(&game.world, drawn), Some(site), "off-centre picking");
     (walk.yaw, walk.pitch) = (yaw, pitch);
@@ -111,15 +112,6 @@ pub fn smoke(game: &mut Game, screenshot: Option<&str>) {
     println!("walk-test passed: walked, picked Well at node {site}, connected to HQ at node {gate}, completed construction");
 }
 
-/// Where `p` is drawn on screen, if in front of the camera.
-fn on_screen(walk: &Walk, map: &Map, p: Vec3) -> Option<Vec2> {
-    let clip = walk.camera(map).matrix() * p.extend(1.);
-    (clip.w > 0.).then(|| {
-        let ndc = clip.truncate().truncate() / clip.w;
-        vec2((ndc.x + 1.) * 0.5 * screen_width(), (1. - ndc.y) * 0.5 * screen_height())
-    })
-}
-
 /// Facing north from south of the headquarters, what lies east of it on the map is drawn to
 /// the right of it, and what lies north further away: the walk is not a mirror image.
 fn layout_matches_the_map(game: &mut Game) {
@@ -130,7 +122,10 @@ fn layout_matches_the_map(game: &mut Game) {
     let saved = (walk.pos, walk.yaw, walk.pitch);
     walk.pos = point(map, hq).truncate() - Vec2::Y * 4. * STEP;
     (walk.yaw, walk.pitch) = (std::f32::consts::FRAC_PI_2, 0.);
-    let at = |n| on_screen(walk, map, point(map, n)).expect("in view");
+    let positions = walk.screen_positions(map);
+    let at = |n: NodeId| positions[n as usize];
+    assert!(at(map.node(x, y + 5)).is_nan(), "behind the camera");
+    assert!(at(map.node(x + 10, y)).is_nan(), "outside the view");
     let (home, east, west) = (at(hq), at(map.node(x + 2, y)), at(map.node(x - 2, y)));
     assert!(east.x > home.x && home.x > west.x, "east is drawn left of west: the walk is mirrored");
     let (near, far) = (at(map.node(x, y + 2)), at(map.node(x, y - 2)));

@@ -3,7 +3,7 @@
 
 use super::placement;
 use crate::{menu::App, Tool};
-use macroquad::prelude::{screen_height, screen_width};
+use macroquad::prelude::{screen_height, screen_width, Vec2};
 use sim::{BuildState, Building, Job, NodeId, Ware, WorkerState, World, OUTPUT_CAP, UNREACHABLE};
 use std::fmt::Write;
 
@@ -21,7 +21,7 @@ fn activity(world: &World, b: &Building) -> (&'static str, Option<&'static str>)
     }
 }
 
-pub(super) fn snapshot(app: &App) -> String {
+pub(super) fn snapshot(app: &App, walk_screen: Option<&[Vec2]>) -> String {
     let game = &app.game;
     let world = &game.world;
     let tile = |node: Option<NodeId>| match node {
@@ -57,21 +57,32 @@ pub(super) fn snapshot(app: &App) -> String {
     if let Err(reason) = legal { write!(json, r#""hoverReason":"{reason}","#).unwrap(); }
     if let Tool::Build(kind) = game.tool {
         json.push_str(r#""sites":["#);
-        if mode == "map" {
-            let visible = |n| {
+        let on_screen = |p: Vec2| (0.0..screen_width()).contains(&p.x) && (0.0..screen_height()).contains(&p.y);
+        let sites = if menu.is_some() {
+            Vec::new()
+        } else if let (Some(walk), Some(screen)) = (&game.walk, walk_screen) {
+            walk.nearby(world).into_iter().filter(|&n| {
+                let p = screen[n as usize].round();
+                on_screen(p) && world.can_place(kind, n) && walk.build_clear_here(world, kind, n)
+                    && game.hover_at(p) == Some(n)
+            }).take(8).collect()
+        } else {
+            placement::sites(world, kind, game.view.cam, &game.node_pos, |n| {
                 let p = game.sp(n).round();
-                (0.0..screen_width()).contains(&p.x) && (0.0..screen_height()).contains(&p.y) && !game.over_hud(p)
-            };
-            for (i, n) in placement::sites(world, kind, game.view.cam, &game.node_pos, visible).into_iter().enumerate() {
-                if i > 0 { json.push(','); }
-                json.push_str(&tile(Some(n)));
-            }
+                on_screen(p) && !game.over_hud(p)
+            })
+        };
+        for (i, n) in sites.into_iter().enumerate() {
+            if i > 0 { json.push(','); }
+            json.push_str(&tile(Some(n)));
         }
         json.push_str("],");
     }
     if let Some(walk) = &game.walk {
         let (pos, heading, pitch) = walk.pose();
-        write!(json, r#""player":{{"x":{},"y":{},"heading":{heading},"pitch":{pitch}}},"#, pos.x, pos.y).unwrap();
+        let facing = walk.pick(world, Vec2::new(screen_width(), screen_height()) * 0.5);
+        write!(json, r#""player":{{"x":{},"y":{},"heading":{heading},"pitch":{pitch},"tile":{},"facing":{}}},"#,
+            pos.x, pos.y, tile(Some(walk.node(&world.map))), tile(facing)).unwrap();
     } else {
         let view = &game.view;
         write!(json, r#""camera":{{"x":{},"y":{},"zoom":{}}},"#, view.cam.x, view.cam.y, view.zoom).unwrap();
@@ -115,7 +126,16 @@ pub(super) fn snapshot(app: &App) -> String {
                 if delivered == b.kind.cost() { ("building", None) }
                 else { ("planned", Some(if linked { "materials" } else { "disconnected" })) }
             }
-            BuildState::Active => activity(world, b),
+            BuildState::Active => {
+                json.push_str(r#""inputs":{"#);
+                for (i, &ware) in b.kind.inputs().iter().flat_map(|slot| slot.wares).enumerate() {
+                    if i > 0 { json.push(','); }
+                    write!(json, r#""{ware:?}":{}"#, b.stock[ware]).unwrap();
+                }
+                json.push_str("},");
+                if !b.output.is_empty() { write!(json, r#""output":{},"#, b.output.len()).unwrap(); }
+                activity(world, b)
+            }
         };
         if let Some(reason) = reason { write!(json, r#""reason":"{reason}","#).unwrap(); }
         write!(json, r#""status":"{status}"}}"#).unwrap();
