@@ -127,12 +127,16 @@ pub(super) fn snapshot(app: &App, walk_screen: Option<&[Vec2]>) -> String {
                 else { ("planned", Some(if linked { "materials" } else { "disconnected" })) }
             }
             BuildState::Active => {
-                json.push_str(r#""inputs":{"#);
-                for (i, &ware) in b.kind.inputs().iter().flat_map(|slot| slot.wares).enumerate() {
-                    if i > 0 { json.push(','); }
-                    write!(json, r#""{ware:?}":{}"#, b.stock[ware]).unwrap();
+                // Only producers that consume something: skip empty objects (HQ, wells, farms).
+                let mut wares = b.kind.inputs().iter().flat_map(|slot| slot.wares).peekable();
+                if wares.peek().is_some() {
+                    json.push_str(r#""inputs":{"#);
+                    for (i, &ware) in wares.enumerate() {
+                        if i > 0 { json.push(','); }
+                        write!(json, r#""{ware:?}":{}"#, b.stock[ware]).unwrap();
+                    }
+                    json.push_str("},");
                 }
-                json.push_str("},");
                 if !b.output.is_empty() { write!(json, r#""output":{},"#, b.output.len()).unwrap(); }
                 activity(world, b)
             }
