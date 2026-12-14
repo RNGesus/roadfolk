@@ -55,6 +55,11 @@ impl Ware {
         Ware::Donkey,
     ];
 
+    /// Building materials are always kept, regardless of player settings.
+    pub fn always_kept(self) -> bool {
+        matches!(self, Ware::Log | Ware::Plank | Ware::Stone)
+    }
+
     pub fn idx(self) -> usize {
         self as usize
     }

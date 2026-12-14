@@ -128,7 +128,7 @@ fields and flags instead, or `--ruins` for each ruin beside its painting. To ste
 |---|---|
 | `1` / `2` | Flag tool / road tool |
 | `B` | Build menu (hover a tile for cost, size and inputs/outputs) |
-| `I` | Stock panel: wares in store and made so far |
+| `I` | Toggle the stock panel (also opens when you inspect a finished HQ or storehouse): wares in store, made so far and **Keep all** |
 | Left click | Use tool (after placing a building, you're dropped into road mode from its flag); inspect otherwise |
 | Right click | Cancel the active tool or road |
 | `Esc` | Close the build palette, cancel the tool/road, or open/close the game menu |
@@ -187,8 +187,8 @@ warehouse, field worker, workshop or mine).
   smelter → toolmaker chain matters once the 16 starting tools run out.
 - **Mines** eat one food (fish, meat or bread) per cycle and dig the deposit within two nodes until it runs out.
 - **Warehouses.** The headquarters and storehouses hand out wares nearest-first and take in whatever no one
-  needs. Producers pause once the warehouses hold their stock target (16 by default; wood, planks and stone
-  are unlimited).
+  needs. Producers pause once the warehouses together hold 16 of their product. Turn on **Keep all** for a
+  ware in the stock panel to remove that limit across the settlement. Logs, planks and stones are always unlimited.
 - **Donkeys.** Roads remember how much has been waiting at their flags; past a threshold a donkey from the
   donkey breeder (via a warehouse) joins the carrier as a second porter.
 - **Map.** Each start has a flat core, a mountain with all four ores at distance 12 and a lake at distance 10.
@@ -315,5 +315,5 @@ The threshold is the maximum allowed percentage of changed pixels (default: 0).
 
 ## Not in the POC yet
 Demolition, territory/borders, military buildings and soldiers (swords and shields are made but not used yet),
-harbours and ships, worker walk-in from HQ, building priorities and stock-target controls in the UI,
+harbours and ships, worker walk-in from HQ, building priorities and custom numeric stock targets,
 and an AI opponent.

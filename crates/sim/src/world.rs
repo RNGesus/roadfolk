@@ -262,6 +262,7 @@ pub enum Command {
     PlaceFlag(NodeId),
     BuildRoad { from: NodeId, to: NodeId },
     PlaceBuilding(BuildingKind, NodeId),
+    KeepAll { ware: Ware, on: bool },
 }
 
 pub struct World {
@@ -316,11 +317,7 @@ impl World {
             hq: 0,
             ruins: Ruins::default(),
             produced: Stock::ZERO,
-            // Building materials are never too many.
-            stock_target: Stock(Ware::ALL.map(|w| match w {
-                Ware::Log | Ware::Plank | Ware::Stone => u32::MAX,
-                _ => STOCK_TARGET,
-            })),
+            stock_target: Stock(Ware::ALL.map(|w| if w.always_kept() { u32::MAX } else { STOCK_TARGET })),
             stored: Stock::ZERO,
             next_good: 0,
             next_animal: 0,
@@ -362,6 +359,10 @@ impl World {
 
     pub fn hq_flag(&self) -> u32 {
         self.buildings[self.hq as usize].flag
+    }
+
+    pub fn keeps_all(&self, ware: Ware) -> bool {
+        self.stock_target[ware] == u32::MAX
     }
 
     /// Wares stored in all warehouses together.
@@ -583,6 +584,13 @@ impl World {
 
     pub fn apply(&mut self, cmd: Command) -> Result<(), &'static str> {
         match cmd {
+            Command::KeepAll { ware, on } => {
+                if ware.always_kept() {
+                    return Err("Building materials are always kept");
+                }
+                self.stock_target[ware] = if on { u32::MAX } else { STOCK_TARGET };
+                Ok(())
+            }
             Command::PlaceFlag(n) => {
                 if !self.flag_spot_ok(n, true) {
                     return Err("Can't place a flag here (too close to another flag?)");

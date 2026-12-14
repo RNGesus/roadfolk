@@ -80,6 +80,26 @@ miniquad_add_plugin({
     if (agent) {
       let snapshot = null;
       let project = null;
+      // Macroquad uses logical pixels for both map and HUD. Don't apply DPR twice.
+      const viewportPoint = (px, py) => {
+        const rect = document.getElementById("glcanvas").getBoundingClientRect();
+        const x = Math.round(rect.left + px);
+        const y = Math.round(rect.top + py);
+        return x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom &&
+          x >= 0 && x < innerWidth && y >= 0 && y < innerHeight ? { x, y } : null;
+      };
+      const state = () => {
+        const copy = JSON.parse(snapshot);
+        const targets = copy?.keepAllTargets;
+        if (targets) {
+          for (const [ware, { x, y }] of Object.entries(targets)) {
+            const point = viewportPoint(x, y);
+            if (point) targets[ware] = point;
+            else delete targets[ware];
+          }
+        }
+        return copy;
+      };
       env.roadfolk_snapshot = (ptr, len, positions, cols, rows, ox, oy, scale) => {
         snapshot = textAt(ptr, len);
         project = null;
@@ -90,17 +110,11 @@ miniquad_add_plugin({
         project = (col, row) => {
           if (!Number.isInteger(col) || !Number.isInteger(row) || col < 0 || row < 0 || col >= cols || row >= rows) return null;
           const i = 2 * (row * cols + col);
-          // Macroquad uses logical pixels: gl.js multiplies pointer input by the
-          // canvas DPI scale and mouse_position divides it back out. Don't apply DPR twice.
-          const rect = document.getElementById("glcanvas").getBoundingClientRect();
-          const x = Math.round(rect.left + ox + xy[i] * scale);
-          const y = Math.round(rect.top + oy + xy[i + 1] * scale);
-          return x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom &&
-            x >= 0 && x < innerWidth && y >= 0 && y < innerHeight ? { x, y } : null;
+          return viewportPoint(ox + xy[i] * scale, oy + xy[i + 1] * scale);
         };
       };
       Object.defineProperty(window, "roadfolk", {
-        value: Object.freeze({ state: () => JSON.parse(snapshot), screen: (col, row) => project?.(col, row) ?? null }),
+        value: Object.freeze({ state, screen: (col, row) => project?.(col, row) ?? null }),
       });
     } else {
       env.roadfolk_snapshot = () => {};

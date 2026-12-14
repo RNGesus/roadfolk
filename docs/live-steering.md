@@ -42,12 +42,35 @@ Check for `radeonsi` on the AMD host before drawing GPU or timing conclusions. S
 | `sites` | Present with a building tool. Up to eight legal footprint centres `[col,row]`, nearest camera first, on screen and outside the HUD. Local search only (12 steps around the approximate map centre of the view); pan and try again if empty. Empty in walk/menu mode. Not a guarantee of road access, resources or staffing. |
 | `roads` | `segments`, `flags`, `disconnected` (flags unreachable from HQ), and `start` (selected road-start tile or `null`). |
 | `stock` | Nonzero warehouse totals keyed by ware, e.g. `Plank`, `Stone`, `Tools`. Missing means zero; excludes deliveries and workshop buffers. |
+| `keepAll` | Wares with **Keep all** enabled, excluding always-unlimited Log, Plank and Stone. |
+| `keepAllTargets` | While the stock panel is visible, clickable toggle centres by ware in viewport CSS pixels, e.g. `keepAllTargets.Bread` is `{x,y}`. Fixed and off-screen controls are omitted. |
 | `produced` | Cumulative “made so far” totals by ware, **not** inventory. Missing means zero. Compare `produced.Bread`, `produced.Flour` and `produced.Water` across ticks; starting supplies don't count. |
 | `buildings` | In world order: `kind`, `tile`, `status`; `connected:false` only when disconnected from HQ. `planned` waits for materials/a road, `building` has all materials. Both include `progress` (work fraction 0–1). Completed sites are `active` (storage/office), `working`, `idle` or `paused`. Planned/paused sites include a `reason`, e.g. `disconnected`, `materials`, `tools`, `stock target`, `inputs`, `output full` or `exhausted`. |
 
 `state [dotted.path]` prints JSON, including quoted strings. `--wait` takes a **trusted local JS boolean expression** with the whole `state` in scope, or a predicate like `s => s.tick > 20`. Never run code from a page. It polls about every 250 ms, then prints the matching snapshot or selected field. Default timeout: 10000 ms. Invalid paths, timeouts and browser failures exit nonzero. Don't wait for an exact tick.
 
 `node tools/game-state.mjs --session NAME --screen COL,ROW` (or `state --screen COL,ROW` above) queries `window.roadfolk.screen(col,row)` on the last sample. It prints `{"x":640,"y":431}` or `null` for off-screen, out-of-map or non-map targets. These are **viewport CSS pixels**, ready for `ab mouse move X Y`; don't multiply by devicePixelRatio. The projection includes terrain height, staggered rows, pan, zoom and display/HUD scaling. It doesn't test HUD occlusion or legality. After moving the camera wait for `camera` to change, then project again. Use `--screen` separately from paths and `--wait`.
+
+## Worked example: keep all Bread
+
+Start on the demo map above with the inspect tool. Click an active headquarters or storehouse to open
+the same stock panel as `I`. Project the building tile, but use the toggle's CSS point directly.
+The shell helpers below use Node to extract coordinates from the sampled JSON.
+
+```sh
+ab set viewport 1280 720
+ab open "$base"
+state buildings.0 --wait 'state.mode === "map" && state.tool === "inspect" && state.buildings[0].kind === "Headquarters"' --timeout 30000
+hq=$(state buildings.0.tile | node -p 'JSON.parse(require("fs").readFileSync(0)).join(",")')
+move_to() {
+  xy=$(node -p 'const {x,y} = JSON.parse(require("fs").readFileSync(0)); x + " " + y') && ab mouse move $xy
+}
+click() { ab mouse down left && ab mouse up left; }
+state --screen "$hq" | move_to
+state hover --wait "state.hover?.join() === '$hq'" && click
+state keepAllTargets.Bread --wait 'state.panel === "stock" && !state.keepAll.includes("Bread")' | move_to && click
+state keepAll --wait 'state.keepAll.includes("Bread")'    # ["Bread"]
+```
 
 ## Worked example: build a Bakery and connect it
 

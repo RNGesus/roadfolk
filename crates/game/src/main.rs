@@ -57,6 +57,7 @@ enum Action {
     Palette,
     /// Open or close the stock panel.
     Stock,
+    KeepAll(Ware),
     Demo,
     Walk,
     /// Toggle names on the overhead map.
@@ -939,6 +940,12 @@ impl Game {
                     self.office_open = None;
                 }
             }
+            Action::KeepAll(ware) => {
+                let on = !self.world.keeps_all(ware);
+                if let Err(reason) = self.world.apply(Command::KeepAll { ware, on }) {
+                    self.say(reason);
+                }
+            }
             Action::Regions => {
                 if self.walk.is_none() {
                     self.show_regions = !self.show_regions;
@@ -1012,7 +1019,11 @@ impl Game {
             Tool::Inspect => {
                 if let Object::Building(bi) = self.world.map.object[n as usize] {
                     let b = &self.world.buildings[bi as usize];
-                    if b.kind == BuildingKind::WorksOffice {
+                    if b.kind.is_warehouse() && b.is_active() {
+                        self.palette_open = false;
+                        self.office_open = None;
+                        self.stock_open = true;
+                    } else if b.kind == BuildingKind::WorksOffice {
                         if b.is_active() {
                             self.palette_open = false;
                             self.stock_open = false;

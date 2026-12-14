@@ -4,7 +4,7 @@
 use super::placement;
 use crate::{menu::App, Tool};
 use macroquad::prelude::{screen_height, screen_width};
-use sim::{BuildState, Building, Job, NodeId, WorkerState, World, OUTPUT_CAP, UNREACHABLE};
+use sim::{BuildState, Building, Job, NodeId, Ware, WorkerState, World, OUTPUT_CAP, UNREACHABLE};
 use std::fmt::Write;
 
 fn activity(world: &World, b: &Building) -> (&'static str, Option<&'static str>) {
@@ -84,6 +84,22 @@ pub(super) fn snapshot(app: &App) -> String {
         for (i, (ware, amount)) in stock.items().enumerate() {
             if i > 0 { json.push(','); }
             write!(json, r#""{ware:?}":{amount}"#).unwrap();
+        }
+        json.push('}');
+    }
+    json.push_str(r#", "keepAll":["#);
+    let kept = Ware::ALL.into_iter().filter(|&w| !w.always_kept() && world.keeps_all(w));
+    for (i, ware) in kept.enumerate() {
+        if i > 0 { json.push(','); }
+        write!(json, r#""{ware:?}""#).unwrap();
+    }
+    json.push(']');
+    if game.stock_open && menu.is_none() {
+        json.push_str(r#", "keepAllTargets":{"#);
+        for (i, (ware, _, r)) in game.stock_rows().filter(|(w, ..)| !w.always_kept()).enumerate() {
+            if i > 0 { json.push(','); }
+            let p = r.center();
+            write!(json, r#""{ware:?}":{{"x":{},"y":{}}}"#, p.x, p.y).unwrap();
         }
         json.push('}');
     }

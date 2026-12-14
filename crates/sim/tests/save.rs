@@ -45,6 +45,19 @@ fn a_fresh_world_round_trips() {
 }
 
 #[test]
+fn keep_all_round_trips_in_the_existing_stock_targets() {
+    let mut world = World::new(7);
+    let original = world.to_bytes();
+    world.apply(Command::KeepAll { ware: Ware::Bread, on: true }).unwrap();
+    let mut loaded = World::from_bytes(&world.to_bytes()).unwrap();
+    for ware in Ware::ALL {
+        assert_eq!(loaded.keeps_all(ware), matches!(ware, Ware::Log | Ware::Plank | Ware::Stone | Ware::Bread));
+    }
+    loaded.apply(Command::KeepAll { ware: Ware::Bread, on: false }).unwrap();
+    assert_eq!(loaded.to_bytes(), original);
+}
+
+#[test]
 fn damaged_or_foreign_data_is_refused() {
     let bytes = busy(5).to_bytes();
     assert_eq!(World::from_bytes(b"hello").err(), Some(LoadError::NotASave));

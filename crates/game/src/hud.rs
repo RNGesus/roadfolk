@@ -25,6 +25,9 @@ pub(crate) const BUTTON_EDGE: Color = rgb(120, 105, 80);
 /// Wares shown in the top bar; the stock panel (I) lists all of them.
 const TOP_WARES: [Ware; 3] = [Ware::Plank, Ware::Stone, Ware::Tools];
 
+const STOCK_COLUMN: f32 = 266.0;
+const STOCK_ROWS: usize = Ware::COUNT.div_ceil(2);
+
 /// Laid-out build palette.
 pub(crate) struct Palette {
     pub rect: Rect,
@@ -109,8 +112,19 @@ impl Game {
 
     fn stock_rect(&self) -> Rect {
         let s = self.view.ui;
-        let (w, h) = (2.0 * 200.0 * s + 30.0 * s, 44.0 * s + Ware::COUNT.div_ceil(2) as f32 * 22.0 * s);
+        let (w, h) = (2.0 * STOCK_COLUMN * s, (48.0 + STOCK_ROWS as f32 * 24.0) * s);
         Rect::new(screen_width() - w - 8.0 * s, TOP_BAR * s + 8.0 * s, w, h)
+    }
+
+    /// Row origin and Keep all control, shared by drawing, input and the browser observer.
+    pub(crate) fn stock_rows(&self) -> impl Iterator<Item = (Ware, Vec2, Rect)> {
+        let s = self.view.ui;
+        let r = self.stock_rect();
+        Ware::ALL.into_iter().enumerate().map(move |(i, ware)| {
+            let x = r.x + (12.0 + (i / STOCK_ROWS) as f32 * STOCK_COLUMN) * s;
+            let y = r.y + (38.0 + (i % STOCK_ROWS) as f32 * 24.0) * s;
+            (ware, vec2(x, y), Rect::new(x + 190.0 * s, y, 52.0 * s, 20.0 * s))
+        })
     }
 
     fn ensure_office_cache(&self) {
@@ -434,6 +448,9 @@ impl Game {
                 return None;
             }
         }
+        if self.stock_open && self.stock_rect().contains(m) {
+            return self.stock_rows().find(|(w, _, r)| !w.always_kept() && r.contains(m)).map(|(w, ..)| Action::KeepAll(w));
+        }
         if self.palette_open {
             return self.palette().tiles.into_iter().find(|(r, _)| r.contains(m)).map(|(_, k)| Action::Tool(Tool::Build(k)));
         }
@@ -560,7 +577,7 @@ impl Game {
             self.draw_palette(p, mouse);
         }
         if self.stock_open {
-            self.draw_stock();
+            self.draw_stock(mouse);
         }
         if let Some((rect, clear, text, text_fs)) = self.pin_banner() {
             draw_rectangle(rect.x, rect.y, rect.w, rect.h, PANEL);
@@ -636,17 +653,23 @@ impl Game {
         }
     }
 
-    fn draw_stock(&self) {
+    fn draw_stock(&self, mouse: Vec2) {
         let s = self.view.ui;
         let r = self.stock_rect();
         draw_rectangle(r.x, r.y, r.w, r.h, PANEL);
-        draw_text_px("In store (made so far)", r.x + 12.0 * s, r.y + 24.0 * s, 17.0 * s, DIM);
         let stored = self.world.stored();
-        let rows = Ware::COUNT.div_ceil(2);
-        for (i, w) in Ware::ALL.into_iter().enumerate() {
-            let (c, row) = ((i / rows) as f32, (i % rows) as f32);
-            let x = r.x + 12.0 * s + c * 205.0 * s;
-            let y = r.y + 44.0 * s + row * 22.0 * s;
+        for (i, (w, pos, toggle)) in self.stock_rows().enumerate() {
+            let (x, y) = (pos.x, pos.y);
+            if i % STOCK_ROWS == 0 {
+                draw_text_px("In store (made so far)", x, r.y + 24.0 * s, 17.0 * s, DIM);
+                draw_text_px("Keep all", toggle.x, r.y + 24.0 * s, 16.0 * s, DIM);
+            }
+            if w.always_kept() {
+                draw_text_px("On", toggle.center().x - text_width("On", 15.0 * s) / 2.0, y + 14.0 * s, 15.0 * s, DIM);
+            } else {
+                let on = self.world.keeps_all(w);
+                button(toggle, if on { "On" } else { "Off" }, 15.0 * s, on, toggle.contains(mouse), 0.75 * s);
+            }
             draw_ware(vec2(x + 6.0 * s, y + 9.0 * s), 2.0 * s, w);
             let fs = 16.0 * s;
             let col = if stored[w] > 0 { TEXT } else { DIM };
@@ -772,7 +795,7 @@ impl Game {
                 }
             }
             BuildState::Active if b.kind.is_warehouse() => {
-                s += &format!("\nStores {} wares", b.stock.total());
+                s += &format!("\nStores {} wares — click to view stock", b.stock.total());
                 let items: Vec<String> = b.stock.items().map(|(w, n)| format!("{} {n}", w.name())).collect();
                 for chunk in items.chunks(4) {
                     s += &format!("\n{}", chunk.join(", "));

@@ -96,6 +96,45 @@ fn place_near_hq(world: &mut World, kind: BuildingKind) -> u32 {
 }
 
 #[test]
+fn keep_all_lets_a_supplied_bakery_produce_past_the_stock_target() {
+    let mut world = World::new(7);
+    let bakery = place_near_hq(&mut world, BuildingKind::Bakery) as usize;
+    let stock = &mut world.buildings[world.hq as usize].stock;
+    stock[Ware::Bread] = 16;
+    stock[Ware::Flour] = 10;
+    stock[Ware::Water] = 10;
+    run(&mut world, 3_000);
+    assert!(world.buildings[bakery].staffed && world.buildings[bakery].inputs_ready());
+    assert!(world.saturated(BuildingKind::Bakery));
+    assert_eq!(world.produced[Ware::Bread], 0);
+    assert_eq!(world.stored()[Ware::Bread], 16);
+
+    world.apply(Command::KeepAll { ware: Ware::Bread, on: true }).unwrap();
+    run(&mut world, 600);
+    assert!(world.stored()[Ware::Bread] > 16);
+    assert!(!world.saturated(BuildingKind::Bakery));
+
+    world.apply(Command::KeepAll { ware: Ware::Bread, on: false }).unwrap();
+    assert!(world.saturated(BuildingKind::Bakery));
+    run(&mut world, 200); // Let the cycle already in progress finish.
+    let made = world.produced[Ware::Bread];
+    run(&mut world, 300);
+    assert!(world.buildings[bakery].inputs_ready());
+    assert_eq!(world.produced[Ware::Bread], made);
+}
+
+#[test]
+fn building_materials_cannot_be_toggled() {
+    let mut world = World::new(7);
+    for ware in [Ware::Log, Ware::Plank, Ware::Stone] {
+        for on in [false, true] {
+            assert!(world.apply(Command::KeepAll { ware, on }).is_err());
+            assert!(world.keeps_all(ware));
+        }
+    }
+}
+
+#[test]
 fn workers_need_tools() {
     let mut world = World::new(5);
     let hq = world.hq as usize;

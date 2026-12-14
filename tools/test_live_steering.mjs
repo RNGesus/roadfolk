@@ -40,7 +40,7 @@ test("wait times out and bad predicates do not silently succeed", async () => {
 
 test("--screen uses the sampled terrain positions, view scale and CSS viewport, not backing pixels", async () => {
   const env = {};
-  const buffer = new ArrayBuffer(256);
+  const buffer = new ArrayBuffer(512);
   const canvas = {
     addEventListener() {},
     getBoundingClientRect: () => ({ left: 10, top: 20, right: 650, bottom: 500 }),
@@ -53,16 +53,16 @@ test("--screen uses the sampled terrain positions, view scale and CSS viewport, 
     URLSearchParams, TextEncoder, TextDecoder, load() {},
   };
   runInNewContext(readFileSync(new URL("../web/roadfolk.js", import.meta.url), "utf8"), page);
-  const run = (name, timeout, expression) => {
+  const run = (name, timeout, expression = "window.roadfolk.state()") => {
     assert.equal(name, session);
     return JSON.parse(JSON.stringify(runInNewContext(expression, page)));
   };
   const point = screen => gameState({ session, screen }, run);
-  const publish = (mode, ox, oy, scale) => {
-    const bytes = new TextEncoder().encode(JSON.stringify({ mode }));
+  const publish = (mode, ox, oy, scale, extra = {}) => {
+    const bytes = new TextEncoder().encode(JSON.stringify({ mode, ...extra }));
     new Uint8Array(buffer).set(bytes);
-    new Float32Array(buffer, 64).set([0, 0, 32, 0, 16, 17, 48, 14]);
-    env.roadfolk_snapshot(0, bytes.length, 64, 2, 2, ox, oy, scale);
+    new Float32Array(buffer, 256).set([0, 0, 32, 0, 16, 17, 48, 14]);
+    env.roadfolk_snapshot(0, bytes.length, 256, 2, 2, ox, oy, scale);
     new Uint8Array(buffer).fill(0);
   };
   await assert.rejects(point("1,1"), /No state/);
@@ -73,7 +73,12 @@ test("--screen uses the sampled terrain positions, view scale and CSS viewport, 
   publish("map", 500, 300, 3);
   assert.deepEqual(await point("0,1"), { x: 558, y: 371 });
   assert.equal(await point("1,1"), null);
-  publish("walk", 0, 0, 1);
+  publish("walk", 0, 0, 1, {
+    keepAll: ["Bread"], keepAllTargets: { Bread: { x: 25.8, y: 30 }, Fish: { x: 635, y: 15 } },
+  });
+  assert.deepEqual(await gameState({ session, path: "keepAllTargets" }, run), { Bread: { x: 36, y: 50 } });
+  assert.deepEqual(await gameState({ session, path: "keepAllTargets.Bread" }, run), { x: 36, y: 50 });
+  assert.deepEqual(await gameState({ session, path: "keepAll" }, run), ["Bread"]);
   assert.equal(await point("0,1"), null);
   await assert.rejects(point("1,2);alert(1)"), /COL,ROW/);
   await assert.rejects(gameState({ session, path: "tool", screen: "1,2" }, run), /without a path/);
