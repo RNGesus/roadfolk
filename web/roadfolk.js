@@ -69,7 +69,7 @@ window.addEventListener("paste", (event) => {
 
 miniquad_add_plugin({
   name: "roadfolk",
-  version: 4,
+  version: 5,
   register_plugin(importObject) {
     const env = importObject.env;
     const params = new URLSearchParams(location.search);
@@ -77,13 +77,33 @@ miniquad_add_plugin({
     params.delete("agent");
     const query = new TextEncoder().encode(agent ? params.toString() : location.search.slice(1));
     env.roadfolk_agent_enabled = () => Number(agent);
-    let snapshot = null;
-    env.roadfolk_snapshot = (ptr, len) => { snapshot = textAt(ptr, len); };
     if (agent) {
-      // Return a detached copy, never a live reference to game memory or the cached value.
+      let snapshot = null;
+      let project = null;
+      env.roadfolk_snapshot = (ptr, len, positions, cols, rows, ox, oy, scale) => {
+        snapshot = textAt(ptr, len);
+        project = null;
+        if (JSON.parse(snapshot).mode !== "map") return;
+        // A single 32 KiB copy on a 64x64 map. Keep it private, outside the JSON and
+        // detached from Wasm memory (which may grow or be reused before the query).
+        const xy = new Float32Array(wasm_memory.buffer, positions, cols * rows * 2).slice();
+        project = (col, row) => {
+          if (!Number.isInteger(col) || !Number.isInteger(row) || col < 0 || row < 0 || col >= cols || row >= rows) return null;
+          const i = 2 * (row * cols + col);
+          // Macroquad uses logical pixels: gl.js multiplies pointer input by the
+          // canvas DPI scale and mouse_position divides it back out. Don't apply DPR twice.
+          const rect = document.getElementById("glcanvas").getBoundingClientRect();
+          const x = Math.round(rect.left + ox + xy[i] * scale);
+          const y = Math.round(rect.top + oy + xy[i + 1] * scale);
+          return x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom &&
+            x >= 0 && x < innerWidth && y >= 0 && y < innerHeight ? { x, y } : null;
+        };
+      };
       Object.defineProperty(window, "roadfolk", {
-        value: Object.freeze({ state: () => JSON.parse(snapshot) }),
+        value: Object.freeze({ state: () => JSON.parse(snapshot), screen: (col, row) => project?.(col, row) ?? null }),
       });
+    } else {
+      env.roadfolk_snapshot = () => {};
     }
     env.roadfolk_query_len = () => query.length;
     env.roadfolk_query_copy = (ptr) => bytesAt(ptr, query.length).set(query);

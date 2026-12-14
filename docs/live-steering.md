@@ -38,11 +38,48 @@ Check for `radeonsi` on the AMD host before drawing GPU or timing conclusions. S
 | `seed`, `tick`, `speed`, `paused` | Generated world seed as a decimal string (lossless u64, not the typed name), simulation ticks (20 per game second), speed multiplier and pause toggle. An in-game menu also freezes play. |
 | `camera` or `player` | Map `{x,y,zoom}` in map world pixels and user zoom; walk `{x,y,heading,pitch}` in ground units (18 per tile step), angles in radians. Heading from +x towards +y; positive pitch looks up. These are **not** screen or tile coordinates. |
 | `tool`, `hover`, `pin` | `inspect`, `flag`, `road` or a building kind; hovered tile and pinned issue tile, each `[column,row]` or `null`. |
+| `hoverLegal`, `hoverReason` | Would a click place the selected building/flag, start a road at a flag, or draw a valid segment? False also for inspect, no tile, a menu, or clicking the start again (cancels). A short reason such as `needs medium site` or `no road path` accompanies false. |
+| `sites` | Present with a building tool. Up to eight legal footprint centres `[col,row]`, nearest camera first, on screen and outside the HUD. Local search only (12 steps around the approximate map centre of the view); pan and try again if empty. Empty in walk/menu mode. Not a guarantee of road access, resources or staffing. |
 | `roads` | `segments`, `flags`, `disconnected` (flags unreachable from HQ), and `start` (selected road-start tile or `null`). |
 | `stock` | Nonzero warehouse totals keyed by ware, e.g. `Plank`, `Stone`, `Tools`. Missing means zero; excludes deliveries and workshop buffers. |
+| `produced` | Cumulative “made so far” totals by ware, **not** inventory. Missing means zero. Compare `produced.Bread`, `produced.Flour` and `produced.Water` across ticks; starting supplies don't count. |
 | `buildings` | In world order: `kind`, `tile`, `status`; `connected:false` only when disconnected from HQ. `planned` waits for materials/a road, `building` has all materials. Both include `progress` (work fraction 0–1). Completed sites are `active` (storage/office), `working`, `idle` or `paused`. Planned/paused sites include a `reason`, e.g. `disconnected`, `materials`, `tools`, `stock target`, `inputs`, `output full` or `exhausted`. |
 
 `state [dotted.path]` prints JSON, including quoted strings. `--wait` takes a **trusted local JS boolean expression** with the whole `state` in scope, or a predicate like `s => s.tick > 20`. Never run code from a page. It polls about every 250 ms, then prints the matching snapshot or selected field. Default timeout: 10000 ms. Invalid paths, timeouts and browser failures exit nonzero. Don't wait for an exact tick.
+
+`node tools/game-state.mjs --session NAME --screen COL,ROW` (or `state --screen COL,ROW` above) queries `window.roadfolk.screen(col,row)` on the last sample. It prints `{"x":640,"y":431}` or `null` for off-screen, out-of-map or non-map targets. These are **viewport CSS pixels**, ready for `ab mouse move X Y`; don't multiply by devicePixelRatio. The projection includes terrain height, staggered rows, pan, zoom and display/HUD scaling. It doesn't test HUD occlusion or legality. After moving the camera wait for `camera` to change, then project again. Use `--screen` separately from paths and `--wait`.
+
+## Worked example: build a Bakery and connect it
+
+`?seed=7&agent` goes straight to a fresh map with HQ only, not the menu or demo. **Pause with Space while thinking**: tools and snapshots keep working. `B` toggles the palette; pick a building by left-clicking its icon (no building hotkey). The Food rows start with Fisher, Hunter, Well, Farm, Mill, then Bakery. At 1280×720 with default display scale, use `(221,229)` for Well, `(304,229)` for Farm, `(386,229)` for Mill and `(56,309)` for Bakery. The palette shrinks with the window, so set the viewport before opening or check the layout once. Always confirm `tool`.
+
+```sh
+ab set viewport 1280 720
+ab open 'http://127.0.0.1:8081/?seed=7&agent'
+state buildings --wait 'state.mode === "map"' --timeout 30000
+ab press Space
+state paused --wait 'state.paused'
+ab press b
+state panel --wait 'state.panel === "palette"'
+click() { ab mouse down left && ab mouse up left; }
+ab mouse move 56 309
+click
+state sites --wait 'state.tool === "Bakery" && state.panel === "none"'
+state sites.0                  # [32,34] in this run; use your result below
+state --screen 32,34           # {"x":640,"y":431}
+ab mouse move 640 431
+state --wait 'state.hover?.join() === "32,34" && state.tool === "Bakery" && state.hoverLegal' && click
+state --wait 'state.buildings[1]?.kind === "Bakery" && state.tool === "road" && !!state.roads.start'
+# The new flag [32,35] is already selected. Aim at HQ's flag, not the building.
+state --screen 32,33           # {"x":666,"y":399}
+ab mouse move 666 399
+state --wait 'state.hover?.join() === "32,33" && state.tool === "road" && state.hoverLegal' && click
+state --wait 'state.roads.segments === 1 && state.roads.start === null && state.buildings[1]?.connected !== false'
+ab press Space
+state paused --wait '!state.paused'
+```
+
+Stop if a check fails; read `hover`, `hoverReason`, `panel` and `tool` before retrying. Every building's flag is southeast: `[col + (row % 2), row + 1]`. Placement on an existing connected flag needs no road. Otherwise click an existing linked flag to finish, or a legal intermediate tile to extend and check the new `roads.start`. `2` selects the road tool manually; click a flag to start. `1` places flags, including splits on roads. A connected site still needs deliveries and time. For bread, connect a Farm → Mill and a Well to supply the Bakery. Output can pause at a stock target; check `buildings` as well as cumulative production.
 
 ## Worked example: walk, then look up
 

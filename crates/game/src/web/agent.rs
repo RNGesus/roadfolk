@@ -1,7 +1,9 @@
 //! Compact, read-only browser observations. Only numbers, fixed labels and fieldless enum
 //! names enter the JSON; never interpolate arbitrary strings (seed text, messages, saves, etc.).
 
+use super::placement;
 use crate::{menu::App, Tool};
+use macroquad::prelude::{screen_height, screen_width};
 use sim::{BuildState, Building, Job, NodeId, WorkerState, World, OUTPUT_CAP, UNREACHABLE};
 use std::fmt::Write;
 
@@ -43,6 +45,30 @@ pub(super) fn snapshot(app: &App) -> String {
         r#"{{"mode":"{mode}","panel":"{panel}","seed":"{}","tick":{},"paused":{},"speed":{},"tool":"{tool}","hover":{},"pin":{},"#,
         world.seed, world.tick, game.paused, game.speed, tile(game.hover), tile(game.pinned_node),
     );
+    let legal = match (menu, game.hover) {
+        (Some(_), _) => Err("menu"),
+        (_, None) => Err("no tile"),
+        (_, Some(n)) => match (&game.walk, game.tool) {
+            (Some(w), Tool::Build(kind)) if !w.build_clear_here(world, kind, n) => Err("step clear"),
+            _ => placement::legal(world, game.tool, game.road_start, n),
+        },
+    };
+    write!(json, r#""hoverLegal":{},"#, legal.is_ok()).unwrap();
+    if let Err(reason) = legal { write!(json, r#""hoverReason":"{reason}","#).unwrap(); }
+    if let Tool::Build(kind) = game.tool {
+        json.push_str(r#""sites":["#);
+        if mode == "map" {
+            let visible = |n| {
+                let p = game.sp(n).round();
+                (0.0..screen_width()).contains(&p.x) && (0.0..screen_height()).contains(&p.y) && !game.over_hud(p)
+            };
+            for (i, n) in placement::sites(world, kind, game.view.cam, &game.node_pos, visible).into_iter().enumerate() {
+                if i > 0 { json.push(','); }
+                json.push_str(&tile(Some(n)));
+            }
+        }
+        json.push_str("],");
+    }
     if let Some(walk) = &game.walk {
         let (pos, heading, pitch) = walk.pose();
         write!(json, r#""player":{{"x":{},"y":{},"heading":{heading},"pitch":{pitch}}},"#, pos.x, pos.y).unwrap();
@@ -51,13 +77,17 @@ pub(super) fn snapshot(app: &App) -> String {
         write!(json, r#""camera":{{"x":{},"y":{},"zoom":{}}},"#, view.cam.x, view.cam.y, view.zoom).unwrap();
     }
     let (dist, _) = world.flag_dijkstra(world.hq_flag());
-    write!(json, r#""roads":{{"segments":{},"flags":{},"disconnected":{},"start":{}}},"stock":{{"#,
+    write!(json, r#""roads":{{"segments":{},"flags":{},"disconnected":{},"start":{}}}"#,
         world.roads.len(), world.flags.len(), dist.iter().filter(|&&d| d == UNREACHABLE).count(), tile(game.road_start)).unwrap();
-    for (i, (ware, amount)) in world.stored().items().enumerate() {
-        if i > 0 { json.push(','); }
-        write!(json, r#""{ware:?}":{amount}"#).unwrap();
+    for (name, stock) in [("stock", world.stored()), ("produced", world.produced)] {
+        write!(json, r#", "{name}":{{"#).unwrap();
+        for (i, (ware, amount)) in stock.items().enumerate() {
+            if i > 0 { json.push(','); }
+            write!(json, r#""{ware:?}":{amount}"#).unwrap();
+        }
+        json.push('}');
     }
-    json.push_str(r#"},"buildings":["#);
+    json.push_str(r#", "buildings":["#);
     for (i, b) in world.buildings.iter().enumerate() {
         if i > 0 { json.push(','); }
         write!(json, r#"{{"kind":"{:?}","tile":{},"#, b.kind, tile(Some(b.node))).unwrap();

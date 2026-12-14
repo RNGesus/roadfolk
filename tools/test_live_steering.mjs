@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { runInNewContext } from "node:vm";
 import { fileURLToPath } from "node:url";
 import { gameState, select } from "./game-state.mjs";
 import { askJev } from "./jev.mjs";
@@ -34,6 +36,47 @@ test("wait times out and bad predicates do not silently succeed", async () => {
   assert.equal(await gameState({ session, wait: "s => s.tick === 0" }, run), state);
   await assert.rejects(gameState({ session, wait: "state.player" }, run), /boolean expression/);
   await assert.rejects(gameState({ session }, () => null), /No state/);
+});
+
+test("--screen uses the sampled terrain positions, view scale and CSS viewport, not backing pixels", async () => {
+  const env = {};
+  const buffer = new ArrayBuffer(256);
+  const canvas = {
+    addEventListener() {},
+    getBoundingClientRect: () => ({ left: 10, top: 20, right: 650, bottom: 500 }),
+  };
+  const window = { devicePixelRatio: 2, addEventListener() {} };
+  const page = {
+    window, innerWidth: 640, innerHeight: 480, location: { search: "?agent" },
+    document: { getElementById: () => canvas }, wasm_memory: { buffer },
+    miniquad_add_plugin: plugin => plugin.register_plugin({ env }),
+    URLSearchParams, TextEncoder, TextDecoder, load() {},
+  };
+  runInNewContext(readFileSync(new URL("../web/roadfolk.js", import.meta.url), "utf8"), page);
+  const run = (name, timeout, expression) => {
+    assert.equal(name, session);
+    return JSON.parse(JSON.stringify(runInNewContext(expression, page)));
+  };
+  const point = screen => gameState({ session, screen }, run);
+  const publish = (mode, ox, oy, scale) => {
+    const bytes = new TextEncoder().encode(JSON.stringify({ mode }));
+    new Uint8Array(buffer).set(bytes);
+    new Float32Array(buffer, 64).set([0, 0, 32, 0, 16, 17, 48, 14]);
+    env.roadfolk_snapshot(0, bytes.length, 64, 2, 2, ox, oy, scale);
+    new Uint8Array(buffer).fill(0);
+  };
+  await assert.rejects(point("1,1"), /No state/);
+  publish("map", -20, 50, 1.5);
+  assert.deepEqual(await point("1,1"), { x: 62, y: 91 });
+  assert.equal(await point("0,0"), null);
+  assert.equal(await point("2,0"), null);
+  publish("map", 500, 300, 3);
+  assert.deepEqual(await point("0,1"), { x: 558, y: 371 });
+  assert.equal(await point("1,1"), null);
+  publish("walk", 0, 0, 1);
+  assert.equal(await point("0,1"), null);
+  await assert.rejects(point("1,2);alert(1)"), /COL,ROW/);
+  await assert.rejects(gameState({ session, path: "tool", screen: "1,2" }, run), /without a path/);
 });
 
 test("Jev CLI is unavailable without credentials and never echoes input", () => {

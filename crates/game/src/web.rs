@@ -56,6 +56,8 @@ pub fn tune_text() -> Option<String> {
 
 #[cfg(target_arch = "wasm32")]
 mod agent;
+#[cfg(any(target_arch = "wasm32", test))]
+mod placement;
 #[cfg(target_arch = "wasm32")]
 pub use browser::agent_enabled;
 
@@ -65,7 +67,7 @@ pub fn observer() -> impl FnMut(&crate::menu::App) {
     move |app| {
         let now = crate::clock::now();
         if now >= next {
-            browser::publish(&agent::snapshot(app));
+            browser::publish(&agent::snapshot(app), &app.game);
             next = now + 0.25;
         }
     }
@@ -85,13 +87,14 @@ mod browser {
         /// Copies that text into the game's memory at `ptr`.
         fn roadfolk_tune_take(ptr: *mut u8);
         fn roadfolk_agent_enabled() -> u32;
-        fn roadfolk_snapshot(ptr: *const u8, len: usize);
+        fn roadfolk_snapshot(ptr: *const u8, len: usize, positions: *const f32, cols: u32, rows: u32,
+            origin_x: f32, origin_y: f32, scale: f32);
     }
 
     /// Lets the page check that its glue matches this build (miniquad's plugin convention).
     #[no_mangle]
     pub extern "C" fn roadfolk_crate_version() -> u32 {
-        4
+        5
     }
 
     pub fn agent_enabled() -> bool {
@@ -99,9 +102,16 @@ mod browser {
         unsafe { roadfolk_agent_enabled() != 0 }
     }
 
-    pub fn publish(snapshot: &str) {
-        // SAFETY: roadfolk.js copies this UTF-8 slice synchronously.
-        unsafe { roadfolk_snapshot(snapshot.as_ptr(), snapshot.len()) };
+    pub fn publish(snapshot: &str, game: &crate::Game) {
+        let map = &game.world.map;
+        let origin = game.view.to_screen(macroquad::prelude::Vec2::ZERO);
+        // SAFETY: roadfolk.js copies both slices synchronously. Vec2 is a repr(C) pair of
+        // floats; node_pos has one entry per map node, including its terrain height offset.
+        assert_eq!(game.node_pos.len(), map.len());
+        unsafe {
+            roadfolk_snapshot(snapshot.as_ptr(), snapshot.len(), game.node_pos.as_ptr().cast(),
+                map.w, map.h, origin.x, origin.y, game.view.z());
+        }
     }
 
     pub fn tune_text() -> Option<String> {
