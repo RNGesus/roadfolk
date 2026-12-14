@@ -159,7 +159,9 @@ test("walk stops when blocked, on timeout and outside walk mode", async () => {
   const options = { session, target: "8,0" };
   const stuck = fakeWalk({});
   await assert.rejects(walkTo(options, stuck), error => /Blocked/.test(error.message) && error.player.x === 0);
-  assert.ok(stuck.now() >= 4000 && stuck.now() < 5600);
+  // One back-off and replan after 2 s, then 4 s more without progress.
+  assert.equal(stuck.presses.filter(p => p === "s").length, 1);
+  assert.ok(stuck.now() >= 6000 && stuck.now() < 8400, stuck.now());
   const slow = fakeWalk({}, { x: 4 });
   await assert.rejects(walkTo({ ...options, timeout: 1200 }, slow), /Timed out/);
   assert.deepEqual(slow.presses, ["w"]);
@@ -169,7 +171,8 @@ test("walk stops when blocked, on timeout and outside walk mode", async () => {
 
 test("place validates input and emits one JSON error without starting a browser", () => {
   assert.deepEqual(placeArgs(["--session", session, "Farm", "--near", "9,13", "--connect"]),
-    { session, kind: "Farm", near: [9, 13], connect: true });
+    { session, kind: "Farm", near: [9, 13], connect: true, pause: true });
+  assert.equal(placeArgs(["--session", session, "Well", "--no-pause"]).pause, false);
   for (const args of [["Farm"], ["--session", session], ["--session", session, "Farm", "Well"],
     ["--session", session, "Farm", "--near", "1.5,2"]]) {
     assert.throws(() => placeArgs(args), /Usage/);

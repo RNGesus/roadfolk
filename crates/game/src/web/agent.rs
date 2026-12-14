@@ -7,6 +7,9 @@ use macroquad::prelude::{screen_height, screen_width, Vec2};
 use sim::{BuildState, Building, Job, NodeId, Ware, WorkerState, World, OUTPUT_CAP, UNREACHABLE};
 use std::fmt::Write;
 
+/// Flags holding at least this many goods appear under `congestion`.
+const BUSY_GOODS: usize = 6;
+
 fn activity(world: &World, b: &Building) -> (&'static str, Option<&'static str>) {
     match b.spec().job {
         Job::Warehouse | Job::WorksOffice => ("active", None),
@@ -100,6 +103,24 @@ pub(super) fn snapshot(app: &App) -> String {
         }
         json.push_str("],");
     }
+    if let (Tool::Flag, Some(w)) = (game.tool, walk) {
+        json.push_str(r#""sites":["#);
+        for (i, (n, stand, ends)) in w.flag_sites(world, &grid).into_iter().enumerate() {
+            if i > 0 { json.push(','); }
+            write!(json, r#"{{"tile":{},"stand":{},"road":[{},{}]}}"#,
+                tile(Some(n)), tile(Some(stand)), tile(Some(ends[0])), tile(Some(ends[1]))).unwrap();
+        }
+        json.push_str("],");
+    }
+    // Busiest first: where a split flag would help most.
+    let mut busy: Vec<_> = world.flags.iter().filter(|f| f.goods.len() >= BUSY_GOODS).collect();
+    busy.sort_by_key(|f| std::cmp::Reverse((f.goods.len() + f.waiting.len(), f.waiting.len())));
+    json.push_str(r#""congestion":["#);
+    for (i, f) in busy.into_iter().enumerate() {
+        if i > 0 { json.push(','); }
+        write!(json, r#"{{"tile":{},"goods":{},"waiting":{}}}"#, tile(Some(f.node)), f.goods.len(), f.waiting.len()).unwrap();
+    }
+    json.push_str("],");
     if let Some(walk) = &game.walk {
         let (pos, heading, pitch) = walk.pose();
         let facing = walk.pick(world, Vec2::new(screen_width(), screen_height()) * 0.5);

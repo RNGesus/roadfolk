@@ -8,21 +8,22 @@ import { batch, coordinates, interruptSignal, parseTile, walkTo } from "./walk-t
 export function placeArgs(args) {
   const { values, positionals } = parseArgs({ args, allowPositionals: true, options: {
     session: { type: "string" }, near: { type: "string" }, connect: { type: "boolean", default: false },
+    "no-pause": { type: "boolean", default: false },
   } });
   const near = parseTile(values.near);
   if (!values.session || positionals.length !== 1 || !/^[A-Za-z]+$/.test(positionals[0]) ||
       (values.near !== undefined && !near)) {
-    throw new Error("Usage: node tools/place.mjs --session NAME KIND [--near COL,ROW] [--connect]");
+    throw new Error("Usage: node tools/place.mjs --session NAME KIND [--near COL,ROW] [--connect] [--no-pause]");
   }
-  return { session: values.session, kind: positionals[0], near, connect: values.connect };
+  return { session: values.session, kind: positionals[0], near, connect: values.connect, pause: !values["no-pause"] };
 }
 
-function browser(session, signal) {
+export function browser(session, signal) {
   return {
     read: timeout => gameState({ session, timeout }),
     screen: (tile, timeout) => gameState({ session, screen: tile.join(), timeout }),
     input: (commands, timeout) => batch(session, commands, timeout),
-    walk: (target, face, timeout) => walkTo({ session, target: target.join(), face, run: true, within: 0, timeout, signal }),
+    walk: (target, face, timeout, within = 0) => walkTo({ session, target: target.join(), face, run: true, within, timeout, signal }),
   };
 }
 
@@ -36,14 +37,32 @@ function nearest(sites, near) {
   return sites.toSorted((a, b) => distance(a) - distance(b))[0];
 }
 
-const same = (a, b) => a?.[0] === b[0] && a?.[1] === b[1];
-const move = ({ x, y }) => ["mouse", "move", String(x), String(y)];
-const click = [["mouse", "down", "left"], ["mouse", "up", "left"]];
+export const same = (a, b) => a?.[0] === b[0] && a?.[1] === b[1];
+export const move = ({ x, y }) => ["mouse", "move", String(x), String(y)];
+export const click = [["mouse", "down", "left"], ["mouse", "up", "left"]];
 
-export async function place({ session, kind, near, connect, signal }, runner = browser(session, signal)) {
+// Space toggles pause; the walk, hover and snapshots keep working while paused. Put back the
+// caller's state however the call ended (including an interrupt), without the call's budget.
+// Returns an error message, or nothing once play has resumed.
+export async function resume(runner) {
+  try {
+    let state = await runner.read(1000);
+    if (!state.paused) return;
+    await runner.input([["press", "Space"]], 1000);
+    const until = performance.now() + 2500;
+    do {
+      await delay(100);
+      state = await runner.read(1000);
+      if (!state.paused) return;
+    } while (performance.now() < until);
+    return "game still paused";
+  } catch (error) { return error.message; }
+}
+
+export async function place({ session, kind, near, connect, pause = true, signal }, runner = browser(session, signal)) {
   const started = performance.now();
   const result = { kind, site: null, stand: null, connected: null };
-  let state, controlling = false, clicked = false;
+  let state, controlling = false, clicked = false, unpaused = false;
   const building = s => s.buildings.find(b => b.kind === kind && same(b.tile, result.site));
   function budget(limit = 2000) {
     signal?.throwIfAborted();
@@ -135,6 +154,13 @@ export async function place({ session, kind, near, connect, signal }, runner = b
   }
   try {
     await wait("walk", () => true);
+    // At ×16 farmers sow fields faster than a walk to the stand: hold the world still.
+    unpaused = pause && state.paused === false;
+    if (unpaused) {
+      await runner.input([["press", "Space"]], budget());
+      await wait("pause", s => s.paused);
+      result.pausedForCall = true;
+    }
     controlling = true;
     if (state.panel !== "palette") {
       await runner.input([["press", "b"]], budget());
@@ -161,6 +187,10 @@ export async function place({ session, kind, near, connect, signal }, runner = b
         if (final.roads.start) throw new Error("Road still selected");
       } catch (cleanup) { result.reason += `; cleanup failed: ${cleanup.message}`; }
     }
+  }
+  if (unpaused) {
+    const failed = await resume(runner);
+    if (failed) result.reason = `${result.reason ? `${result.reason}; ` : ""}resume failed: ${failed}`;
   }
   return { ...result, elapsedMs: Math.round(performance.now() - started) };
 }

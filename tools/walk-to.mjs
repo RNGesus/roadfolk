@@ -11,6 +11,8 @@ const PITCH = -0.15;
 const TOLERANCE = 0.08;
 const SAMPLE_MS = 330; // allow a new 4 Hz snapshot after keyup, including while paused
 const STALL_MS = 4000;
+// After this long without progress, back off once (S) and replan before giving up.
+const BACKOFF_MS = 2000;
 
 export function coordinates([col, row]) {
   return { x: (col + (row % 2) / 2) * STEP, y: -row * STEP * Math.sqrt(3) / 2 };
@@ -95,15 +97,18 @@ function browser(session) {
   };
 }
 
-export async function walkTo({ session, target, face = false, run = false, within = 1, timeout = 30000, signal }, runner = browser(session)) {
+// `heading` and `pitch` (radians, as `player` reports them) turn to an exact pose instead of
+// towards `target`; they need `face`. tools/map-shot.mjs uses them to restore a recorded view.
+export async function walkTo({ session, target, face = false, run = false, within = 1, timeout = 30000, signal, heading, pitch = PITCH }, runner = browser(session)) {
   const tile = parseTile(target);
-  if (!session || !tile || !Number.isFinite(within) || within < 0 || !Number.isSafeInteger(timeout) || timeout <= 0) {
-    throw new Error("Usage: node tools/walk-to.mjs --session NAME [--face] COL,ROW [--run] [--within N] [--timeout ms]");
+  if (!session || !tile || !Number.isFinite(within) || within < 0 || !Number.isSafeInteger(timeout) || timeout <= 0 ||
+      !Number.isFinite(pitch) || (heading !== undefined && (!face || !Number.isFinite(heading)))) {
+    throw new Error("Usage: node tools/walk-to.mjs --session NAME [--face [--heading RAD] [--pitch RAD]] COL,ROW [--run] [--within N] [--timeout ms]");
   }
   const goal = coordinates(tile);
   const deadline = runner.now() + timeout;
   const remaining = () => Math.ceil(deadline - runner.now());
-  let lastProgress = runner.now(), best = Infinity, player;
+  let lastProgress = runner.now(), best = Infinity, backedOff = false, player;
   try {
     while (remaining() > 0) {
       const state = await runner.read(remaining());
@@ -112,7 +117,7 @@ export async function walkTo({ session, target, face = false, run = false, withi
       player = state.player;
       const distance = p => Math.hypot(p.x - player.x, p.y - player.y);
       const arrived = within === 0 ? player.tile[0] === tile[0] && player.tile[1] === tile[1] : distance(goal) <= within * STEP;
-      const tilt = PITCH - player.pitch;
+      const tilt = pitch - player.pitch;
       const level = Math.abs(tilt) <= TOLERANCE;
       if (level && !face && arrived) return player;
 
@@ -127,14 +132,21 @@ export async function walkTo({ session, target, face = false, run = false, withi
         waypoint = p;
         steps++;
       }
-      const delta = Math.atan2(waypoint.y - player.y, waypoint.x - player.x) - player.heading;
+      const delta = (heading ?? Math.atan2(waypoint.y - player.y, waypoint.x - player.x)) - player.heading;
       const turn = Math.atan2(Math.sin(delta), Math.cos(delta));
-      const aligned = Math.abs(turn) <= TOLERANCE || distance(waypoint) < 0.01;
+      const aligned = Math.abs(turn) <= TOLERANCE || (heading === undefined && distance(waypoint) < 0.01);
       if (level && face && aligned) return player;
       const error = (face ? 0 : (path.length - steps) * STEP + distance(waypoint)) + Math.abs(tilt) + Math.abs(turn);
       if (error < best - 0.02) {
         best = error;
         lastProgress = runner.now();
+      } else if (!backedOff && !face && runner.now() - lastProgress >= BACKOFF_MS) {
+        // Pressed into a corner the graph missed: step back from it, then measure afresh.
+        backedOff = true;
+        await runner.press(["s"], 350, remaining());
+        best = Infinity;
+        lastProgress = runner.now();
+        continue;
       } else if (runner.now() - lastProgress >= STALL_MS) {
         throw new Error(`Blocked: no progress from ${player.tile} toward ${target} for ${STALL_MS} ms`);
       }
@@ -170,9 +182,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const { values, positionals } = parseArgs({ allowPositionals: true, options: {
       session: { type: "string" }, face: { type: "boolean" }, run: { type: "boolean" },
       within: { type: "string", default: "1" }, timeout: { type: "string", default: "30000" },
+      heading: { type: "string" }, pitch: { type: "string" },
     } });
     const target = positionals.length === 1 ? positionals[0] : undefined;
-    console.log(JSON.stringify(await walkTo({ ...values, target, signal: interruptSignal(), within: Number(values.within), timeout: Number(values.timeout) })));
+    const angle = value => value === undefined ? undefined : Number(value);
+    console.log(JSON.stringify(await walkTo({ ...values, target, signal: interruptSignal(), within: Number(values.within),
+      timeout: Number(values.timeout), heading: angle(values.heading), pitch: angle(values.pitch) })));
   } catch (error) {
     if (error.player) console.log(JSON.stringify(error.player));
     console.error(error.message);

@@ -205,6 +205,22 @@ impl Walk {
         depth
     }
 
+    /// Whether the segment `a`–`b` comes within the guard of a building's or a ruin's walls,
+    /// as [`Walk::obstruction`] tests them; elsewhere only trunks, rocks and water block.
+    #[cfg(any(target_arch = "wasm32", test))]
+    fn walls_near(world: &World, a: Vec2, b: Vec2) -> bool {
+        let map = &world.map;
+        let line = b - a;
+        let distance = |p: Vec2| p.distance(a + line * ((p - a).dot(line) / line.length_squared().max(1e-6)).clamp(0., 1.));
+        world.ruins.all().iter().any(|r| {
+            distance(point(map, r.node).truncate()) <= ruins::reach(r.kind) + STEP
+                && ruins::colliders(map, r).any(|(c, radius)| distance(c) < radius + BODY * 0.5)
+        }) || world.buildings.iter().any(|b| {
+            let half = crate::live3d::footprint_half(b.kind.size()) + WALL_REACH + BODY;
+            distance(point(map, b.node).truncate()) < std::f32::consts::SQRT_2 * half
+        })
+    }
+
     pub fn node(&self, map: &Map) -> NodeId {
         surface(map, self.pos).expect("walker on terrain").0
     }
@@ -280,14 +296,20 @@ impl Walk {
     /// walker (a planted tree, a building placed underfoot) never traps it: any step that leads
     /// out of it is allowed.
     fn move_by(&mut self, world: &World, delta: Vec2) {
+        self.pos = Self::slide(world, self.pos, delta);
+    }
+
+    /// Where a walker at `pos` ends up after [`Walk::move_by`].
+    fn slide(world: &World, mut pos: Vec2, delta: Vec2) -> Vec2 {
         for step in [vec2(delta.x, 0.), vec2(0., delta.y)] {
-            let p = self.pos + step;
-            let here = Self::obstruction(world, self.pos);
+            let p = pos + step;
+            let here = Self::obstruction(world, pos);
             let there = Self::obstruction(world, p);
             if there <= 0. || (there < here && there < 1e5) {
-                self.pos = p;
+                pos = p;
             }
         }
+        pos
     }
 
     pub fn input(&mut self, world: &World, regions: &Regions, mouse: Vec2, dt: f32, over_ui: bool) -> bool {
