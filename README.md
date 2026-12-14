@@ -277,6 +277,11 @@ picking, placing a well, connecting it to headquarters and completing constructi
 on failure and writes placement, route, construction, wildlife and settlement PNGs to `target/walk-test/`.
 Pass an output directory as the first argument to write the PNGs elsewhere.
 
+`python3 -I tools/token-report.py` summarises agent token usage for this project from T3 Code's
+database and Pi's transcripts, by provider and model, with the heaviest threads. Use `--since`,
+`--by day|thread`, `--json`, or `--images` (slower) to see what images cost in Claude sessions.
+Its tests run with `python3 -I tools/test_token_report.py`.
+
 ### Before/after screenshots
 
 On Linux with Xvfb, xauth, Mesa and Python 3.10+, `./tools/shots.sh capture DIR` builds release

@@ -17,6 +17,21 @@ Route each subtask and record one reason. The lead decides behavior and reviews 
 
 **Accept.** Require commands, results, and uncertainties. The lead checks the full diff (including new files) against scope and reruns the acceptance check. For Rust use `cargo test -q --locked --workspace`; see [README](README.md#testing) for walk and screenshot checks.
 
+## Context cost
+
+Most tokens go to resending long threads, not to screenshots. Check with `python3 -I tools/token-report.py`.
+
+- **One art round per thread.** The lead dispatches each modelling or review round to a fresh thread. The thread returns a summary and a path to its final images. The lead opens only crops of them, never the full reference set. Keep reference sheets in the thread that does the work.
+- **Shrink before reading.** Crop or downscale images to the part under review before reading them (`magick in.png -crop WxH+X+Y out.png`).
+
+## Live steering
+
+Drive the running game only when a script can't reach the state you need: an unreproduced bug, a sequence of inputs, or browser- or GPU-specific behavior. Judging feel is the user's job. Setup and commands are in [docs/live-steering.md](docs/live-steering.md).
+
+- **Steer from state, not pixels.** Read the game's JSON state after each step. Take a screenshot only at checkpoints, cropped to the area that matters, and at most 10 per session.
+- **Use a scout.** Steering is `flash_scout` work in its own Pi thread (`opencode-go/deepseek-v4.1-flash`, thinking max). Report the steps, the state at each checkpoint, and up to 3 screenshot paths. Use plain assertions on the state for exact checks. Use Jev only for vague yes/no questions.
+- **Script it once it's reproduced.** Turn the steps into a launch flag or a `tools/test-walk.sh` case so later checks don't need live play.
+
 ## Tool-call habits
 
 These come from a 2026-12-12 review of failed tool calls across roadfolk sessions.
