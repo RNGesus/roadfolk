@@ -49,7 +49,8 @@ export async function gameState({ session, path, wait, screen, timeout = 10000 }
       return select(state, path);
     }
     if (state) {
-      const match = predicate.runInNewContext({ state }, { timeout: Math.min(remaining, 100) });
+      // A fixed bound for runaway predicates; the overall deadline is checked by the loop.
+      const match = predicate.runInNewContext({ state }, { timeout: 100 });
       if (typeof match !== "boolean") throw new Error("--wait expects a boolean expression on state");
       if (match) return select(state, path);
     }
