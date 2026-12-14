@@ -82,3 +82,77 @@ fn saves_are_compact() {
     let bytes = busy(42).to_bytes();
     assert!(bytes.len() < 64 * 1024, "{} bytes", bytes.len());
 }
+
+/// Saved by f240d52, before flags had queues: a settlement with Keep all on, 12,000 ticks in, with
+/// four carriers standing at full flags (see `flag_queue.rs`).
+const BEFORE_QUEUES: &[u8] = include_bytes!("fixtures/jammed-flags-f240d52.rfworld");
+
+fn standing_at_full_flags(world: &World) -> usize {
+    let waiting = |c: &&Carrier| match c.job {
+        CarrierJob::Deliver { end } => {
+            let f = world.roads[c.road as usize].ends[end] as usize;
+            !c.walker.is_moving() && c.carrying.is_some() && world.flags[f].goods.len() >= FLAG_CAPACITY
+        }
+        _ => false,
+    };
+    world.carriers.iter().filter(waiting).count()
+}
+
+/// The world loaded from `BEFORE_QUEUES`, run until carriers are queued.
+fn queued() -> World {
+    let mut world = World::from_bytes(BEFORE_QUEUES).unwrap();
+    world.tick();
+    assert!(world.flags.iter().any(|f| !f.waiting.is_empty()));
+    world
+}
+
+#[test]
+fn a_save_from_before_flag_queues_loads_and_its_waiting_carriers_queue_up() {
+    assert_eq!(World::format_of(BEFORE_QUEUES), Some(FORMAT));
+    let mut world = World::from_bytes(BEFORE_QUEUES).expect("an old save loads");
+    assert_eq!(world.tick, 12_000);
+    assert_eq!(standing_at_full_flags(&world), 4);
+    assert!(world.flags.iter().all(|f| f.waiting.is_empty()), "old saves have no queues");
+    assert_eq!(world.to_bytes(), BEFORE_QUEUES, "with no queues, a world saves exactly as before");
+
+    // On their next update the waiting carriers join the queues of their flags.
+    world.tick();
+    let queued: usize = world.flags.iter().map(|f| f.waiting.len()).sum();
+    assert_eq!(queued, standing_at_full_flags(&world));
+    assert!(queued > 0);
+    for _ in 0..3_000 {
+        world.tick();
+    }
+    assert!(world.produced[Ware::Bread] > 0);
+}
+
+#[test]
+fn flag_queues_round_trip() {
+    let mut original = queued();
+    let bytes = original.to_bytes();
+    assert!(bytes.len() > BEFORE_QUEUES.len(), "the queues are stored");
+    let mut loaded = World::from_bytes(&bytes).expect("loads");
+    assert_eq!(loaded.to_bytes(), bytes);
+    assert_eq!(loaded.checksum(), original.checksum());
+    for (a, b) in loaded.flags.iter().zip(&original.flags) {
+        assert_eq!(a.waiting, b.waiting);
+    }
+    run(&mut original, 3_000);
+    run(&mut loaded, 3_000);
+    assert_eq!(loaded.to_bytes(), original.to_bytes(), "same state 3000 ticks later");
+}
+
+#[test]
+fn a_queue_naming_a_carrier_that_is_not_waiting_there_is_refused() {
+    let mut world = queued();
+    let f = world.flags.iter().position(|f| !f.waiting.is_empty()).unwrap();
+    let idle = world.carriers.iter().position(|c| c.carrying.is_none()).unwrap() as u32;
+    world.flags[f].waiting.push(idle);
+    assert_eq!(World::from_bytes(&world.to_bytes()).err(), Some(LoadError::Corrupt("flag queue")));
+
+    let mut world = queued();
+    let f = world.flags.iter().position(|f| !f.waiting.is_empty()).unwrap();
+    let again = world.flags[f].waiting[0];
+    world.flags[f].waiting.push(again);
+    assert_eq!(World::from_bytes(&world.to_bytes()).err(), Some(LoadError::Corrupt("flag queue")));
+}

@@ -6,6 +6,11 @@
 //! Enums are stored as their position in a fixed list; bump [`FORMAT`] whenever a stored type or
 //! the order of `Ware::ALL` / `BuildingKind::ALL` changes, and old saves are refused cleanly
 //! instead of loading as garbage.
+//!
+//! State added since format 1 goes in optional sections after the format-1 body, each written only
+//! when it holds something. A world without such state saves exactly as format 1 did, and a save
+//! that lacks a section loads with its default. Sections so far:
+//! 1. Carriers queued at full flags ([`Flag::waiting`]).
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
@@ -189,6 +194,15 @@ fn write_world(w: &mut Writer, world: &World) {
     w.stock(&world.stored);
     w.u32(world.next_good);
     w.u32(world.next_animal);
+    // Optional section 1: queues at full flags, as (flag, carriers in arrival order).
+    let queues: Vec<(u32, &Vec<u32>)> =
+        world.flags.iter().enumerate().filter(|(_, f)| !f.waiting.is_empty()).map(|(i, f)| (i as u32, &f.waiting)).collect();
+    if !queues.is_empty() {
+        w.list(&queues, |w, (f, q)| {
+            w.u32(*f);
+            w.list(q, |w, &c| w.u32(c));
+        });
+    }
 }
 
 fn read_world(r: &mut Reader) -> Result<World, LoadError> {
@@ -197,7 +211,13 @@ fn read_world(r: &mut Reader) -> Result<World, LoadError> {
     let rng = Rng::from_state(r.u64()?);
     let map = read_map(r)?;
     let flags = r.list(|r| {
-        Ok(Flag { node: r.u32()?, goods: r.list(|r| r.u32())?, roads: r.list(|r| r.u32())?, building: r.opt()? })
+        Ok(Flag {
+            node: r.u32()?,
+            goods: r.list(|r| r.u32())?,
+            roads: r.list(|r| r.u32())?,
+            building: r.opt()?,
+            waiting: Vec::new(),
+        })
     })?;
     let roads = r.list(|r| {
         Ok(Road {
@@ -281,7 +301,7 @@ fn read_world(r: &mut Reader) -> Result<World, LoadError> {
     for n in r.list(|r| r.u32())? {
         *reserved.get_mut(n as usize).ok_or(LoadError::Corrupt("reserved node"))? = true;
     }
-    Ok(World {
+    let mut world = World {
         seed,
         tick,
         map,
@@ -301,7 +321,18 @@ fn read_world(r: &mut Reader) -> Result<World, LoadError> {
         stored: r.stock()?,
         next_good: r.u32()?,
         next_animal: r.u32()?,
-    })
+    };
+    // Optional section 1 (absent from saves made before flag queues): carriers queued at full flags.
+    if r.pos < r.data.len() {
+        for (f, queue) in r.list(|r| Ok((r.u32()?, r.list(|r| r.u32())?)))? {
+            let flag = world.flags.get_mut(f as usize).ok_or(LoadError::Corrupt("flag queue"))?;
+            if queue.is_empty() || !flag.waiting.is_empty() {
+                return Err(LoadError::Corrupt("flag queue"));
+            }
+            flag.waiting = queue;
+        }
+    }
+    Ok(world)
 }
 
 fn write_map(w: &mut Writer, m: &Map) {
@@ -424,7 +455,20 @@ fn validate(w: &World) -> Result<(), LoadError> {
             return bad("map references");
         }
     }
-    for f in &w.flags {
+    let mut queued = vec![false; w.carriers.len()];
+    for (fi, f) in w.flags.iter().enumerate() {
+        for &c in &f.waiting {
+            // A queued carrier stands with a good at the end of its road that is this flag.
+            let here = |k: &Carrier| match k.job {
+                CarrierJob::Deliver { end } => {
+                    k.carrying.is_some() && w.roads.get(k.road as usize).is_some_and(|r| r.ends[end] == fi as u32)
+                }
+                _ => false,
+            };
+            if !w.carriers.get(c as usize).is_some_and(here) || std::mem::replace(&mut queued[c as usize], true) {
+                return bad("flag queue");
+            }
+        }
         if !node(f.node)
             || f.roads.iter().any(|&r| r >= roads)
             || f.goods.iter().any(|g| !w.goods.contains_key(g))

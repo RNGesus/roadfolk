@@ -3,7 +3,8 @@
 //! Core rules (classic "road economy"):
 //! * Roads connect flags. Each road has one carrier shuttling goods between its two flags; a busy road
 //!   also gets a donkey from a warehouse, if one is in stock.
-//! * A flag holds at most `FLAG_CAPACITY` goods, so traffic jams are real.
+//! * A flag holds at most `FLAG_CAPACITY` goods, so traffic jams are real. Carriers that find a flag full
+//!   queue up, and freed slots go to them in arrival order before anyone else can fill them.
 //! * Every good knows its destination building and picks its next road with Dijkstra over the flag graph.
 //! * Buildings request inputs; a dispatcher matches requests with free goods or warehouse stock.
 //! * A new building's worker needs tools (if the trade uses any) before starting; miners eat food.
@@ -126,6 +127,23 @@ pub struct Flag {
     pub goods: Vec<u32>,
     pub roads: Vec<u32>,
     pub building: Option<u32>,
+    /// Carriers standing here with a good while the flag is full, in the order they arrived. The next
+    /// free slots are theirs: other carriers, the flag's building and warehouse hand-outs wait until
+    /// the queue is empty, so a busy junction cannot starve one road forever.
+    pub waiting: Vec<u32>,
+}
+
+impl Flag {
+    /// A good arriving now (not from a queued carrier) may be put down.
+    pub fn has_room(&self) -> bool {
+        self.goods.len() + self.waiting.len() < FLAG_CAPACITY
+    }
+
+    /// Carrier `ci` may put its good down: there is a free slot that no carrier queued before it is owed.
+    pub fn has_room_for(&self, ci: u32) -> bool {
+        let ahead = self.waiting.iter().position(|&c| c == ci).unwrap_or(self.waiting.len());
+        self.goods.len() + ahead < FLAG_CAPACITY
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -641,7 +659,7 @@ impl World {
 
     fn place_flag(&mut self, n: NodeId) -> u32 {
         let id = self.flags.len() as u32;
-        self.flags.push(Flag { node: n, goods: Vec::new(), roads: Vec::new(), building: None });
+        self.flags.push(Flag { node: n, goods: Vec::new(), roads: Vec::new(), building: None, waiting: Vec::new() });
         self.map.object[n as usize] = Object::Flag(id);
         id
     }
@@ -760,6 +778,9 @@ impl World {
 
     /// Cancel whatever a carrier was doing; a carried good is dropped at flag `f`.
     fn release_carrier(&mut self, ci: usize, f: u32) {
+        for fl in &mut self.flags {
+            fl.waiting.retain(|&c| c != ci as u32);
+        }
         if let CarrierJob::Fetch { good, .. } = self.carriers[ci].job {
             if let Some(g) = self.goods.get_mut(&good) {
                 g.reserved = false;
@@ -827,7 +848,7 @@ impl World {
             }
             BuildState::Active => {
                 let fid = self.buildings[b].flag;
-                if !self.buildings[b].output.is_empty() && self.flags[fid as usize].goods.len() < FLAG_CAPACITY {
+                if !self.buildings[b].output.is_empty() && self.flags[fid as usize].has_room() {
                     let ware = self.buildings[b].output.remove(0);
                     self.spawn_good(ware, fid, None);
                 }
@@ -1222,11 +1243,13 @@ impl World {
                 };
                 let dest_flag = self.goods[&gid].dest.map(|d| self.buildings[d as usize].flag);
                 if dest_flag == Some(f) {
+                    self.flags[f as usize].waiting.retain(|&c| c != ci as u32);
                     self.carriers[ci].carrying = None;
                     self.carriers[ci].job = CarrierJob::Idle;
                     self.deliver(gid);
                     self.carrier_look_for_work(ci);
-                } else if self.flags[f as usize].goods.len() < FLAG_CAPACITY {
+                } else if self.flags[f as usize].has_room_for(ci as u32) {
+                    self.flags[f as usize].waiting.retain(|&c| c != ci as u32);
                     self.carriers[ci].carrying = None;
                     self.carriers[ci].job = CarrierJob::Idle;
                     self.put_good_on_flag(gid, f);
@@ -1236,14 +1259,17 @@ impl World {
                     g.next_road == Some(rid) && !g.reserved
                 }) {
                     // Flag is full but something wants to travel back: swap goods (prevents deadlock).
+                    self.flags[f as usize].waiting.retain(|&c| c != ci as u32);
                     self.flags[f as usize].goods.retain(|&g| g != other);
                     self.goods.get_mut(&other).unwrap().flag = None;
                     self.put_good_on_flag(gid, f);
                     self.carriers[ci].carrying = Some(other);
                     self.carriers[ci].job = CarrierJob::Deliver { end: 1 - end };
                     self.carrier_walk_to(ci, end_idx(1 - end));
+                } else if !self.flags[f as usize].waiting.contains(&(ci as u32)) {
+                    // Wait at the full flag, behind whoever got here first.
+                    self.flags[f as usize].waiting.push(ci as u32);
                 }
-                // else: wait at the full flag.
             }
         }
     }
@@ -1413,7 +1439,7 @@ impl World {
                         .filter(|(&w, dist)| {
                             dist[bf] != UNREACHABLE
                                 && self.buildings[w].stock[ware] > 0
-                                && self.flags[self.buildings[w].flag as usize].goods.len() < FLAG_CAPACITY
+                                && self.flags[self.buildings[w].flag as usize].has_room()
                         })
                         .min_by_key(|(&w, dist)| (dist[bf], w))
                         .map(|(&w, _)| w);
@@ -1489,6 +1515,13 @@ impl World {
         }
         for r in &self.roads {
             h.add(r.load as u64);
+        }
+        // Only non-empty queues, so worlds without waiting carriers hash as before queues existed.
+        for (fi, f) in self.flags.iter().enumerate().filter(|(_, f)| !f.waiting.is_empty()) {
+            h.add(fi as u64);
+            for &c in &f.waiting {
+                h.add(c as u64);
+            }
         }
         for c in &self.carriers {
             h.add(c.walker.pos as u64);
