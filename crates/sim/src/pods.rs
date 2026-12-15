@@ -3,7 +3,7 @@
 //! HQ, each a hub flag with its own trunk road to the HQ flag:
 //!
 //! ```text
-//! 3–4 Farms ─► Mill ─► Hub flag ─(trunk)─► HQ flag
+//! 2–5 Farms ─► Mill ─► Hub flag ─(trunk)─► HQ flag
 //!                       │    ▲
 //!              Bakery (leaf)  Well (leaf)
 //! ```
@@ -21,14 +21,13 @@ use crate::{Building, BuildingKind, Command, Map, NodeId, Object, Size, Stock, T
 pub const SPREAD: u32 = 4;
 /// A Farm wants this much field room ([`farm_room`]) where any site has it.
 pub const ROOM: usize = 12;
-/// Farms per pod: the first pod's Mill gets four, the second's three. Seven Farms grow a little
-/// less grain than two Bakeries use, so a streak lives on buffered grain.
+/// Farms per pod in the first [`Search`]: the first pod's Mill gets four, the second's three.
+/// Seven Farms grow a little less grain than two Bakeries use, so a streak lives on buffered
+/// grain. The start stock's 30 Stone allows no eighth Farm (3 Stone each).
 pub const FARMS: [usize; 2] = [4, 3];
 /// Sites the `?agent` snapshot lists round a focus: building sites, open flag sites.
 const BUILD_SITES: usize = 64;
 const OPEN_SITES: usize = 32;
-/// A trunk is 2–4 road steps long.
-const TRUNK: std::ops::RangeInclusive<usize> = 2..=4;
 
 /// Is `n` open to a new road (as `World::find_road_path` searches)?
 pub fn passable(world: &World, n: NodeId) -> bool {
@@ -249,9 +248,15 @@ pub struct Pod {
 }
 
 /// The recipe from the pods' hub tiles: Bakery, Mill and Well round each hub (first pod first),
-/// then [`FARMS`] round each Mill, as the tools place them. With `plan`, each step prefers the
-/// planned tile, as `--pod N` does. Stops at the first step that finds no site.
+/// then each pod's Farms round its Mill, as the tools place them: as many as `plan` has, or
+/// [`FARMS`] without one. With `plan`, each step prefers the planned tile, as `--pod N` does.
+/// Stops at the first step that finds no site.
 pub fn build(world: &mut World, hubs: [NodeId; 2], plan: Option<&[Pod; 2]>) -> Result<[Pod; 2], &'static str> {
+    let farms = plan.map_or(FARMS, |p| [p[0].farms.len(), p[1].farms.len()]);
+    build_with(world, hubs, farms, plan)
+}
+
+fn build_with(world: &mut World, hubs: [NodeId; 2], farms: [usize; 2], plan: Option<&[Pod; 2]>) -> Result<[Pod; 2], &'static str> {
     use BuildingKind::*;
     let hq = world.flags[world.hq_flag() as usize].node;
     let mut pods = Vec::new();
@@ -265,7 +270,7 @@ pub fn build(world: &mut World, hubs: [NodeId; 2], plan: Option<&[Pod; 2]>) -> R
     }
     for (i, pod) in pods.iter_mut().enumerate() {
         let mill_flag = world.map.neighbor(pod.mill, SE).unwrap();
-        for f in 0..FARMS[i] {
+        for f in 0..farms[i] {
             let prefer = plan.and_then(|p| p[i].farms.get(f).copied());
             pod.farms.push(place_building(world, Farm, mill_flag, prefer)?.0);
         }
@@ -286,10 +291,37 @@ pub fn bakery_running(b: &Building) -> bool {
 pub const TRIAL_STARTS: [u32; 3] = [0, 400, 800];
 pub const TRIAL_LIMIT: u32 = 20_000;
 pub const TRIAL_STREAK: u32 = 6_000;
-/// Hub pairs built in full (those whose hubs scored best alone), and ranked layouts trialled at
-/// most.
-const PAIRS: usize = 60;
-const TRIALS: usize = 6;
+
+/// One way to look for layouts: which hub tiles, which pairs of them, how the Farms split between
+/// the pods, and how many pairs to build and trial.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Search {
+    /// Hub tiles within this many steps of the HQ flag...
+    pub radius: u32,
+    /// ...with a trunk of 2 to this many road steps.
+    pub trunk: usize,
+    /// Hubs on different sides of the HQ flag: the cosine of the angle between their directions
+    /// is at most this (0: at least a right angle apart).
+    pub side: f64,
+    /// Farms round each pod's Mill.
+    pub farms: [usize; 2],
+    /// Hub pairs built in full (those whose hubs scored best alone), and ranked layouts trialled
+    /// at most.
+    pub pairs: usize,
+    pub trials: usize,
+}
+
+/// The searches [`Planner`] works through, in order, until a layout passes every trial. The first
+/// is the original picker; the later ones run only on maps where it finds nothing that passes,
+/// so a map it covers keeps its plan. They move one Farm, then two, from the first pod's Mill to
+/// the second's: on seeds 1–60 that covers four more maps (32, 42 and 46 with 3 + 4, 36 with
+/// 2 + 5). On the three maps still left (1, 12, 22) no layout passed in any split, even with hubs
+/// up to 10 steps out, trunks up to 8, sides 60° apart, 600 pairs and 30 trials.
+pub const SEARCHES: [Search; 3] = [
+    Search { radius: 6, trunk: 4, side: 0., farms: FARMS, pairs: 60, trials: 6 },
+    Search { radius: 6, trunk: 4, side: 0., farms: [3, 4], pairs: 60, trials: 6 },
+    Search { radius: 6, trunk: 4, side: 0., farms: [2, 5], pairs: 60, trials: 6 },
+];
 
 /// What [`Planner`] chose, with what the layout costs and whether it fits.
 #[derive(Clone, Debug)]
@@ -302,10 +334,13 @@ pub struct PodPlan {
     pub stock: Stock,
     /// Best both-working streak of each trial (one per [`TRIAL_STARTS`] entry, until one fails).
     pub streaks: Vec<u32>,
-    /// Layouts trialled, this one included.
+    /// Layouts trialled, this one included, over all searches.
     pub tried: usize,
-    /// Both trunks are 2–4 steps, the start stock covers the cost and every trial passed. When
-    /// false, `reason` says why; the pods are then the best-ranked layout, for reference only.
+    /// The [`SEARCHES`] entry that found it (0 for the original picker).
+    pub search: usize,
+    /// Both trunks are in the search's range, the start stock covers the cost and every trial
+    /// passed. When false, `reason` says why; the pods are then the first layout trialled, for
+    /// reference only.
     pub fits: bool,
     pub reason: Option<&'static str>,
 }
@@ -320,10 +355,12 @@ fn direction(map: &Map, a: NodeId, b: NodeId) -> (f64, f64) {
     (bx - ax, by - ay)
 }
 
-/// Hubs on different sides of the HQ flag: at least a right angle apart.
-fn apart(map: &Map, hq: NodeId, a: NodeId, b: NodeId) -> bool {
+/// Hubs on different sides of the HQ flag (`side`: see [`Search::side`]), in products and sums
+/// only, so the browser build agrees with the native one to the last bit.
+fn apart(map: &Map, hq: NodeId, a: NodeId, b: NodeId, side: f64) -> bool {
     let (da, db) = (direction(map, hq, a), direction(map, hq, b));
-    da.0 * db.0 + da.1 * db.1 <= 0.
+    let dot = da.0 * db.0 + da.1 * db.1;
+    dot <= 0. || (side > 0. && dot * dot <= side * side * (da.0 * da.0 + da.1 * da.1) * (db.0 * db.0 + db.1 * db.1))
 }
 
 /// Field room of the built Farms, each capped at 24: the headless study's best single sign of a
@@ -343,28 +380,28 @@ fn haul(world: &World, pods: &[Pod]) -> i64 {
     }).sum()
 }
 
-/// Hub tiles worth trying: open ground with four free neighbours and a 2–4 step road to the HQ
-/// flag, nearest the HQ flag first.
-fn hub_candidates(world: &World, hq: NodeId) -> Vec<NodeId> {
-    let open: Vec<_> = world.nodes_within(hq, 6).into_iter().filter(|&n| {
+/// Hub tiles worth trying: open ground with four free neighbours and a road of 2 to
+/// `search.trunk` steps to the HQ flag, within `search.radius`, nearest the HQ flag first.
+fn hub_candidates(world: &World, hq: NodeId, search: &Search) -> Vec<NodeId> {
+    let open: Vec<_> = world.nodes_within(hq, search.radius).into_iter().filter(|&n| {
         world.can_place_flag(n) && world.map.road[n as usize].is_none() && free_neighbours(world, n) >= 4
-            && world.find_road_path(hq, n).is_some_and(|p| TRUNK.contains(&p.len()))
+            && world.find_road_path(hq, n).is_some_and(|p| (2..=search.trunk).contains(&p.len()))
     }).collect();
     nearest(&world.map, open, hq)
 }
 
-/// One hub's pod built alone on a copy (hub, leaves and four Farms), scored by [`room`]; `None`
-/// when the hub doesn't come out where asked or its trunk isn't 2–4 steps.
-fn single(world: &World, hq: NodeId, hub: NodeId) -> Option<i64> {
+/// One hub's pod built alone on a copy (hub, leaves and the larger pod's Farms), scored by
+/// [`room`]; `None` when the hub doesn't come out where asked or its trunk is out of range.
+fn single(world: &World, hq: NodeId, hub: NodeId, search: &Search) -> Option<i64> {
     let mut w = world.clone();
     let (h, trunk) = place_hub(&mut w, hub, hq, Some(hub)).ok()?;
-    if h != hub || !TRUNK.contains(&trunk) { return None; }
+    if h != hub || !(2..=search.trunk).contains(&trunk) { return None; }
     let mut farms = Vec::new();
     place_building(&mut w, BuildingKind::Bakery, h, None).ok()?;
     let mill = place_building(&mut w, BuildingKind::Mill, h, None).ok()?.0;
     place_building(&mut w, BuildingKind::Well, h, None).ok()?;
     let mill_flag = w.map.neighbor(mill, SE).unwrap();
-    for _ in 0..FARMS[0] {
+    for _ in 0..search.farms[0].max(search.farms[1]) {
         farms.push(place_building(&mut w, BuildingKind::Farm, mill_flag, None).ok()?.0);
     }
     Some(farms.iter().map(|&f| farm_room(&w, f).min(24) as i64).sum())
@@ -372,10 +409,10 @@ fn single(world: &World, hq: NodeId, hub: NodeId) -> Option<i64> {
 
 /// The whole layout from hubs `a` and `b` on a copy, with its [`room`] and [`haul`]; `None` when
 /// a step finds no site or a hub or trunk doesn't come out as planned.
-fn pair(world: &World, a: NodeId, b: NodeId) -> Option<(i64, i64, [Pod; 2])> {
+fn pair(world: &World, a: NodeId, b: NodeId, search: &Search) -> Option<(i64, i64, [Pod; 2])> {
     let mut w = world.clone();
-    let pods = build(&mut w, [a, b], None).ok()?;
-    if pods[0].hub != a || pods[1].hub != b || !pods.iter().all(|p| TRUNK.contains(&p.trunk)) { return None; }
+    let pods = build_with(&mut w, [a, b], search.farms, None).ok()?;
+    if pods[0].hub != a || pods[1].hub != b || !pods.iter().all(|p| (2..=search.trunk).contains(&p.trunk)) { return None; }
     Some((room(&w, &pods), haul(&w, &pods), pods))
 }
 
@@ -389,45 +426,61 @@ struct Trial {
     best: u32,
 }
 
-/// Where the planner is. Hubs: each hub candidate (nearest the HQ flag first) scored alone by
-/// [`single`]. Pairs: the [`PAIRS`] pairs of hubs on different sides of the HQ (in either order)
-/// with the most room between them alone, built in full by [`pair`]. Trials: the layouts by [`room`] (more first), then [`haul`], then
-/// the hubs' order, trialled in turn.
+/// Where the planner is in the current search. Hubs: each hub candidate (nearest the HQ flag
+/// first) scored alone by [`single`]. Pairs: the [`Search::pairs`] pairs of hubs on different
+/// sides of the HQ (in either order) with the most room between them alone, built in full by
+/// [`pair`]. Trials: the layouts by [`room`] (more first), then [`haul`], then the hubs' order,
+/// trialled in turn, skipping any an earlier search trialled.
 enum Stage {
     Hubs { hubs: Vec<NodeId>, scored: Vec<(i64, usize, NodeId)> },
     Pairs { pairs: Vec<(usize, usize, NodeId, NodeId)>, built: Vec<(i64, i64, usize, usize, [Pod; 2])> },
     Trials,
 }
 
+/// Why there is no plan, or the plan doesn't fit (the snapshot's `reason`).
+pub const NO_SITES: &str = "no two hubs on different sides leave sites for all thirteen buildings, with the seven Farms split 4+3, 3+4 or 2+5";
+pub const NO_STREAK: &str = "no layout kept both Bakeries running in the headless trials with seven Farms split 4+3, 3+4 or 2+5, and the start stock's Stone allows no more Farms: pick another seed";
+pub const NO_STOCK: &str = "the start stock doesn't cover the buildings";
+
 /// A layout build costs about this many trial ticks of work.
 const BUILD_TICKS: u32 = 1_000;
 
-/// Chooses the recipe's two pods for `world` (normally a fresh one) without touching it: ranks
-/// layouts on copies with the tools' own choices ([`Stage`]), then trials them in order
-/// ([`TRIAL_STARTS`]) and takes the first that passes every trial. [`Planner::step`] spends a
-/// budget of ticks (a layout build counts as [`BUILD_TICKS`]), so the game can spread the work
-/// over frames; [`plan`] runs it to the end. Deterministic.
+/// Chooses the recipe's two pods for `world` (normally a fresh one) without touching it: for each
+/// of [`SEARCHES`] in turn, ranks layouts on copies with the tools' own choices ([`Stage`]), then
+/// trials them in order ([`TRIAL_STARTS`]) and takes the first that passes every trial.
+/// [`Planner::step`] spends a budget of ticks (a layout build counts as [`BUILD_TICKS`]), so the
+/// game can spread the work over frames; [`plan`] runs it to the end. Deterministic.
 pub struct Planner {
     world: World,
     hq: NodeId,
+    searches: Vec<Search>,
+    /// The search under way and its stage.
+    search: usize,
     stage: Stage,
     /// Done so far in this stage.
     count: usize,
     ranked: Vec<[Pod; 2]>,
-    /// The layout on trial, its passed trials' streaks, and the first layout's streaks.
+    /// The layout on trial (index into `ranked`), its passed trials' streaks.
     next: usize,
     streaks: Vec<u32>,
-    first: Vec<u32>,
+    /// Layouts trialled so far in all searches, and the first one with its streaks and search.
+    trialled: Vec<[Pod; 2]>,
+    first: Option<([Pod; 2], Vec<u32>, usize)>,
     trial: Option<Trial>,
     done: Option<Result<PodPlan, &'static str>>,
 }
 
 impl Planner {
     pub fn new(world: &World) -> Planner {
+        Planner::with(world, &SEARCHES)
+    }
+
+    /// A planner that works through `searches` instead of [`SEARCHES`].
+    pub fn with(world: &World, searches: &[Search]) -> Planner {
         let hq = world.flags[world.hq_flag() as usize].node;
-        let stage = Stage::Hubs { hubs: hub_candidates(world, hq), scored: Vec::new() };
-        Planner { world: world.clone(), hq, stage, count: 0, ranked: Vec::new(), next: 0, streaks: Vec::new(),
-            first: Vec::new(), trial: None, done: None }
+        let stage = Stage::Hubs { hubs: hub_candidates(world, hq, &searches[0]), scored: Vec::new() };
+        Planner { world: world.clone(), hq, searches: searches.to_vec(), search: 0, stage, count: 0, ranked: Vec::new(),
+            next: 0, streaks: Vec::new(), trialled: Vec::new(), first: None, trial: None, done: None }
     }
 
     /// The plan, once there is one.
@@ -436,26 +489,32 @@ impl Planner {
     }
 
     /// The stage (`hubs`, `pairs` or `trials`), how many of its steps are done (in trials, the
-    /// layout on trial counts) and how many it has at most.
+    /// layout on trial counts) and how many it has at most, in the search [`Planner::search`].
     pub fn progress(&self) -> (&'static str, usize, usize) {
         match &self.stage {
             Stage::Hubs { hubs, .. } => ("hubs", self.count, hubs.len()),
             Stage::Pairs { pairs, .. } => ("pairs", self.count, pairs.len()),
             Stage::Trials => {
-                let of = self.ranked.len().min(TRIALS);
+                let of = self.ranked.len().min(self.searches[self.search].trials);
                 ("trials", (self.next + 1).min(of), of)
             }
         }
+    }
+
+    /// The [`SEARCHES`] entry under way (0 for the original picker).
+    pub fn search(&self) -> usize {
+        self.search
     }
 
     /// Work through up to `budget` ticks' worth (at least one step). The plan once there is one.
     pub fn step(&mut self, mut budget: u32) -> Option<&Result<PodPlan, &'static str>> {
         budget = budget.max(1);
         while self.done.is_none() && budget > 0 {
+            let search = self.searches[self.search];
             match &mut self.stage {
                 Stage::Hubs { hubs, scored } => {
                     if let Some(&hub) = hubs.get(self.count) {
-                        if let Some(room) = single(&self.world, self.hq, hub) { scored.push((-room, self.count, hub)); }
+                        if let Some(room) = single(&self.world, self.hq, hub, &search) { scored.push((-room, self.count, hub)); }
                         self.count += 1;
                         budget = budget.saturating_sub(BUILD_TICKS);
                         continue;
@@ -463,17 +522,17 @@ impl Planner {
                     let mut pairs = Vec::new();
                     for &(ra, i, a) in scored.iter() {
                         for &(rb, j, b) in scored.iter() {
-                            if a != b && apart(&self.world.map, self.hq, a, b) { pairs.push((ra + rb, i, j, a, b)); }
+                            if a != b && apart(&self.world.map, self.hq, a, b, search.side) { pairs.push((ra + rb, i, j, a, b)); }
                         }
                     }
                     pairs.sort();
-                    let pairs = pairs.into_iter().take(PAIRS).map(|(_, i, j, a, b)| (i, j, a, b)).collect();
+                    let pairs = pairs.into_iter().take(search.pairs).map(|(_, i, j, a, b)| (i, j, a, b)).collect();
                     self.stage = Stage::Pairs { pairs, built: Vec::new() };
                     self.count = 0;
                 }
                 Stage::Pairs { pairs, built } => {
                     if let Some(&(i, j, a, b)) = pairs.get(self.count) {
-                        if let Some((room, haul, pods)) = pair(&self.world, a, b) { built.push((-room, haul, i, j, pods)); }
+                        if let Some((room, haul, pods)) = pair(&self.world, a, b, &search) { built.push((-room, haul, i, j, pods)); }
                         self.count += 1;
                         budget = budget.saturating_sub(BUILD_TICKS);
                         continue;
@@ -482,7 +541,7 @@ impl Planner {
                     self.ranked = std::mem::take(built).into_iter().map(|p| p.4).collect();
                     self.stage = Stage::Trials;
                     self.count = 0;
-                    if self.ranked.is_empty() { self.done = Some(Err("no two hubs on different sides leave sites for all thirteen buildings")); }
+                    self.next = 0;
                 }
                 Stage::Trials => budget = self.trials(budget),
             }
@@ -490,12 +549,34 @@ impl Planner {
         self.done.as_ref()
     }
 
+    /// The next search, or the end when this was the last: with no layout trialled in any search,
+    /// no plan; otherwise the first layout trialled, marked as not fitting.
+    fn next_search(&mut self) {
+        self.search += 1;
+        if let Some(&search) = self.searches.get(self.search) {
+            self.stage = Stage::Hubs { hubs: hub_candidates(&self.world, self.hq, &search), scored: Vec::new() };
+            self.count = 0;
+            self.ranked.clear();
+            return;
+        }
+        self.search -= 1;
+        self.done = Some(match self.first.take() {
+            None => Err(NO_SITES),
+            Some((pods, streaks, search)) => {
+                self.search = search;
+                Ok(self.finish(pods, streaks, Some(NO_STREAK)))
+            }
+        });
+    }
+
     /// Run trials for up to `ticks` ticks; returns the ticks left.
     fn trials(&mut self, mut ticks: u32) -> u32 {
-        if self.next >= self.ranked.len().min(TRIALS) {
-            let reason = "no layout kept both Bakeries running in the headless trials with seven Farms: more Farms (and a Quarry for their Stone) or another seed";
-            let first = std::mem::take(&mut self.first);
-            self.done = Some(Ok(self.finish(0, first, self.next, Some(reason))));
+        while self.trial.is_none() && self.next < self.ranked.len().min(self.searches[self.search].trials)
+            && self.trialled.contains(&self.ranked[self.next]) {
+            self.next += 1;
+        }
+        if self.trial.is_none() && self.next >= self.ranked.len().min(self.searches[self.search].trials) {
+            self.next_search();
             return ticks;
         }
         let pods = &self.ranked[self.next];
@@ -529,19 +610,20 @@ impl Planner {
         let Some(best) = result else { return ticks };
         self.trial = None;
         self.streaks.push(best);
-        if self.next == 0 { self.first = self.streaks.clone(); }
-        if best < TRIAL_STREAK {
-            self.next += 1;
-            self.streaks.clear();
-        } else if self.streaks.len() == TRIAL_STARTS.len() {
+        if best < TRIAL_STREAK || self.streaks.len() == TRIAL_STARTS.len() {
+            let pods = self.ranked[self.next].clone();
             let streaks = std::mem::take(&mut self.streaks);
-            self.done = Some(Ok(self.finish(self.next, streaks, self.next + 1, None)));
+            self.trialled.push(pods.clone());
+            if self.first.is_none() { self.first = Some((pods.clone(), streaks.clone(), self.search)); }
+            if best >= TRIAL_STREAK {
+                self.done = Some(Ok(self.finish(pods, streaks, None)));
+            }
+            self.next += 1;
         }
         ticks
     }
 
-    fn finish(&self, index: usize, streaks: Vec<u32>, tried: usize, reason: Option<&'static str>) -> PodPlan {
-        let pods = self.ranked[index].clone();
+    fn finish(&self, pods: [Pod; 2], streaks: Vec<u32>, reason: Option<&'static str>) -> PodPlan {
         let mut cost = Stock::ZERO;
         for pod in &pods {
             let kinds = [BuildingKind::Bakery, BuildingKind::Mill, BuildingKind::Well].into_iter()
@@ -555,14 +637,19 @@ impl Planner {
         let mut stock = Stock::ZERO;
         for ware in [Ware::Plank, Ware::Stone, Ware::Tools] { stock[ware] = stored[ware]; }
         let short = [Ware::Plank, Ware::Stone, Ware::Tools].into_iter().any(|w| cost[w] > stock[w]);
-        let reason = reason.or(short.then_some("the start stock doesn't cover the buildings"));
-        PodPlan { hq_flag: self.hq, pods, cost, stock, streaks, tried, fits: reason.is_none(), reason }
+        let reason = reason.or(short.then_some(NO_STOCK));
+        PodPlan { hq_flag: self.hq, pods, cost, stock, streaks, tried: self.trialled.len(), search: self.search, fits: reason.is_none(), reason }
     }
 }
 
 /// [`Planner`] run to the end.
 pub fn plan(world: &World) -> Result<PodPlan, &'static str> {
-    let mut planner = Planner::new(world);
+    plan_with(world, &SEARCHES)
+}
+
+/// [`Planner::with`] run to the end.
+pub fn plan_with(world: &World, searches: &[Search]) -> Result<PodPlan, &'static str> {
+    let mut planner = Planner::with(world, searches);
     loop {
         if let Some(done) = planner.step(u32::MAX) { return done.clone(); }
     }

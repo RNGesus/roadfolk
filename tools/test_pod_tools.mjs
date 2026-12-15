@@ -342,7 +342,8 @@ test("podStep reads hubs, leaves and the next planned Farm from podPlan", () => 
   const mills = [{ kind: "Mill", tile: [21, 9] }, { kind: "Mill", tile: [15, 9] }];
   assert.deepEqual(podStep(plan, 1, "Farm", [...mills, { kind: "Farm", tile: [30, 8] }, { kind: "Well", tile: [33, 8] }]),
     { near: [22, 10], connectTo: [22, 10], spread: 4, prefer: [33, 8] });
-  assert.equal(podStep(plan, 2, "Farm", [...mills, ...plan.pods[1].farms.map(tile => ({ kind: "Farm", tile }))]).prefer, null);
+  assert.throws(() => podStep(plan, 2, "Farm", [...mills, ...plan.pods[1].farms.map(tile => ({ kind: "Farm", tile }))]),
+    /Pod 2's 3 planned Farms are all placed/);
   assert.throws(() => podStep(plan, 2, "Farm", [{ kind: "Mill", tile: [16, 9] }]), /Mill isn't at its planned tile 15,9/);
   assert.throws(() => podStep(undefined, 1, "hub"), /No podPlan/);
   assert.throws(() => podStep({ ready: false, stage: "pairs" }, 1, "hub"), /not ready/);

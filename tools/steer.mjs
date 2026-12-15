@@ -128,8 +128,9 @@ export const gateOf = ([col, row]) => [col + (row % 2), row + 1];
  * list sites (`near`), which flag to link to (`connectTo`), `spread` for Farms and the planned
  * tile to take first when it is listed (`prefer`). `kind` is `"hub"` for the hub flag (its trunk
  * goes to the HQ flag), or Bakery, Mill or Well round the hub, or Farm round the Mill's flag: the
- * first planned Farm tile without a Farm in `buildings`. Throws when the plan is missing, not
- * ready, doesn't fit or has no such pod, and for Farms when the pod's Mill isn't where planned.
+ * first planned Farm tile without a Farm in `buildings` (pods have 2–5 Farms). Throws when the
+ * plan is missing, not ready, doesn't fit or has no such pod, and for Farms when the pod's Mill
+ * isn't where planned or all its planned Farms are placed.
  */
 export function podStep(plan, pod, kind, buildings = []) {
   if (!plan) throw new Error("No podPlan in the snapshot: open the game with ?agent on a current build");
@@ -142,7 +143,8 @@ export function podStep(plan, pod, kind, buildings = []) {
     if (!buildings.some(b => b.kind === "Mill" && same(b.tile, p.mill))) {
       throw new Error(`Pod ${pod}'s Mill isn't at its planned tile ${p.mill}: place its Farms with --near, --connect-to and --spread 4 on that Mill's flag`);
     }
-    const prefer = p.farms.find(f => !buildings.some(b => b.kind === "Farm" && same(b.tile, f))) ?? null;
+    const prefer = p.farms.find(f => !buildings.some(b => b.kind === "Farm" && same(b.tile, f)));
+    if (!prefer) throw new Error(`Pod ${pod}'s ${p.farms.length} planned Farms are all placed: podPlan has no more Farms for it`);
     return { near: p.millFlag, connectTo: p.millFlag, spread: 4, prefer };
   }
   const prefer = { Bakery: p.bakery, Mill: p.mill, Well: p.well }[kind];

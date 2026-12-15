@@ -111,14 +111,14 @@ A stale site, missed hover or illegal tile is retried on a different listed tile
 Goal: two Bakeries running without a pause for 6,000 ticks on `?seed=N&walk&agent`, for any seed whose plan fits. Each Bakery gets its own pod, a hub flag with a 2–4 step trunk road to the HQ flag and short spurs:
 
 ```text
-3–4 Farms ─► Mill ─► Hub flag ─(trunk)─► HQ flag
+2–5 Farms ─► Mill ─► Hub flag ─(trunk)─► HQ flag
                       │    ▲
              Bakery (leaf)  Well (leaf)
 ```
 
-Every road is split into 2–3 step segments (a 2-step segment carries 4.2 goods per 100 ticks, a 3-step one 2.8). The Bakery is a dead end off its hub, so no other goods pass its flag. The mix (2 Bakeries, 2 Mills, 2 Wells, 7 Farms) costs 33 Plank and 29 Stone of the starting 40 and 30, plus 9 of the 16 Tools: there is no material for an eighth Farm or a second try. Seven Farms grow a little less grain than two Bakeries use, so the streak lives on buffered grain and the exact tiles matter. About half of all hub pairs fail, and no simple measure of the layout tells which.
+Every road is split into 2–3 step segments (a 2-step segment carries 4.2 goods per 100 ticks, a 3-step one 2.8). The Bakery is a dead end off its hub, so no other goods pass its flag. The mix (2 Bakeries, 2 Mills, 2 Wells, 7 Farms) costs 33 Plank and 29 Stone of the starting 40 and 30, plus 9 of the 16 Tools: there is no material for an eighth Farm or a second try. Seven Farms grow a little less grain than two Bakeries use, so the streak lives on buffered grain and the exact tiles matter. About half of all hub pairs fail, and no simple measure of the layout tells which. Farms with little free grass round them (field room) grow least, and on cramped maps the split of the seven Farms between the two Mills decides whether any layout passes.
 
-**The game picks the tiles.** Under `?agent` the game plans the pods with `sim::pods`, the same code `crates/sim/tests/bread_pods.rs` runs headlessly, from the world at the first frame outside a menu (`plannedAt`). It takes hubs within 6 steps of the HQ flag with a 2–4 step trunk and four free sides, pairs hubs on different sides of the HQ whose trunks share no road, and ranks the pairs by field room round the Mills, then by haul. It then builds up to six of them on copies of the world (Keep all Bread, starting 0, 400 and 800 ticks after `plannedAt`) and keeps the first whose Bakeries both run for 6,000 ticks within 20,000 from every start. Planning is spread over frames and takes a few seconds of play; `podPlan.ready` turns true when it ends. Without `?agent` nothing is planned and the game is unchanged.
+**The game picks the tiles.** Under `?agent` the game plans the pods with `sim::pods`, the same code `crates/sim/tests/bread_pods.rs` runs headlessly, from the world at the first frame outside a menu (`plannedAt`). It takes hubs within 6 steps of the HQ flag with a 2–4 step trunk and four free sides, pairs hubs on different sides of the HQ whose trunks share no road, and ranks the pairs by field room round the Mills, then by haul. It then builds up to six of them on copies of the world (Keep all Bread, starting 0, 400 and 800 ticks after `plannedAt`) and keeps the first whose Bakeries both run for 6,000 ticks within 20,000 from every start. That is search 0, with 4 Farms round pod 1's Mill and 3 round pod 2's. Only if it finds no layout that passes does the planner search again with the Farms split 3+4 (search 1), then 2+5 (search 2), skipping layouts it already tried; `podPlan.search` says which search it is on or which one found the plan. A map search 0 covers keeps its plan. Planning is spread over frames and takes a few seconds of play, longer when it goes on to later searches; `podPlan.ready` turns true when it ends. Without `?agent` nothing is planned and the game is unchanged.
 
 `--pod N` (pod 1 or 2) makes `place-flag.mjs --new` and `place.mjs` read the tiles from `podPlan`: the hub, then the Bakery, Mill and Well round it, then each Farm round its Mill's flag in plan order. Each call places its building on the planned tile or fails without clicking, and every result says `"pod":N,"planned":true`. A missed hover on a planned tile, or on the flag a road ends at, is aimed at again from the tile's far side, then from a third side. If the planned tile isn't listed (the world has drifted from the plan), it stops with `the map differs from podPlan`. **Buildings can't be moved later**, so stop at the first failure and report it. After a result with a `reason`, check `state buildings`. With no building at its `site`, nothing was placed and the same command may be run once more. With the building there but `"connected":false`, only the road failed: don't rerun the call; draw the road from its `flag` to `connectedTo` by hand (see Manual walking and picking) and check `roads.disconnected` is 0.
 
@@ -132,18 +132,21 @@ Run each command once and read its JSON before the next. Keep the game paused fr
    ab mouse move X Y; ab mouse down left; ab mouse up left
    state keepAll --wait 'state.keepAll.includes("Bread")'; ab press i
    ```
-   With `"fits":false` **place nothing**: report the seed and `reason`, and pick another seed. The reasons are `no two hubs on different sides leave sites for all thirteen buildings`, `no layout kept both Bakeries running in the headless trials with seven Farms: more Farms (and a Quarry for their Stone) or another seed`, and `the start stock doesn't cover the buildings`. The tools have no variant with more Farms or a Quarry. With `"fits":true`, `farms` is 7 (4 in pod 1, 3 in pod 2) and `cost` is what the buildings take from `stock`.
+   With `"fits":false` **place nothing**: report the seed and `reason`, and pick another seed. The reasons are `no two hubs on different sides leave sites for all thirteen buildings, with the seven Farms split 4+3, 3+4 or 2+5`, `no layout kept both Bakeries running in the headless trials with seven Farms split 4+3, 3+4 or 2+5, and the start stock's Stone allows no more Farms: pick another seed`, and `the start stock doesn't cover the buildings`. An eighth Farm would need 32 Stone of the 30, and the tools have no Quarry variant. With `"fits":true`, `farms` is 7, split between the pods as `pods[0].farms` and `pods[1].farms` list them, and `cost` is what the buildings take from `stock`.
 2. Pod 1, its hub and three spurs:
    ```sh
    node tools/place-flag.mjs --session "$name" --new --pod 1 --split
    for kind in Bakery Mill Well; do node tools/place.mjs --session "$name" $kind --pod 1 --split || break; done
    ```
 3. Pod 2 the same way with `--pod 2`.
-4. Four Farms round pod 1's Mill, then three round pod 2's:
+4. Pod 1's Farms round its Mill, then pod 2's, one call per planned tile (4+3, 3+4 or 2+5):
    ```sh
-   for i in 1 2 3 4; do node tools/place.mjs --session "$name" Farm --pod 1 --split || break; done
-   for i in 1 2 3; do node tools/place.mjs --session "$name" Farm --pod 2 --split || break; done
+   for pod in 1 2; do
+     n=$(state podPlan.pods.$((pod - 1)).farms.length)
+     for i in $(seq "$n"); do node tools/place.mjs --session "$name" Farm --pod $pod --split || break 2; done
+   done
    ```
+   A call after the pod's last planned Farm fails with `planned Farms are all placed` and places nothing.
    Far Farms join the Mill's branch (`viaBranch:true`, `connectedTo` another flag behind the Mill), as they did in the trials.
 5. Check: every call exited 0 with `planned:true` and no `reason`; `state buildings` lists 2 Bakery, 2 Mill, 2 Well and 7 Farm, and `state roads.disconnected` is 0. If a `--split` stopped part-way, run `node tools/place-flag.mjs --session "$name" --split-road FLAG --to CONNECTEDTO` with that result's fields. `unsplit` segments are expected (no tile can take a flag).
 6. Export the world (`export-save.mjs`) if you want to replay the exact run headlessly. Then unpause and go to ×16 one step at a time: `ab press Space`, then `ab press =; state speed --wait 'state.speed === 2'`, and the same for 4, 8 and 16.
@@ -156,7 +159,7 @@ Seed 7 worked example (`podPlan` at tick 0, one layout tried, streaks 6000 from 
 | pod 1 | 36,34 (4) | 35,35 | 36,31 (37,32) | 37,33 | 40,30 · 46,26 · 48,33 · 32,39 |
 | pod 2 | 29,32 (4) | 28,33 | 30,30 (30,31) | 27,32 | 28,28 · 22,27 · 24,33 |
 
-`crates/sim/tests/bread_pods.rs` builds the picked layouts for seeds 7 and 20 exactly as the tools would, checks that each building lands on its planned tile and every Bakery flag is a leaf, and asserts the 6,000-tick streak from three other start ticks. Its ignored `report_picked_pods_on_seeds_1_to_60` prints each unique map's plan, cost and best streak: `cargo test --release -p sim --test bread_pods -- --ignored --nocapture`.
+`crates/sim/tests/bread_pods.rs` builds the picked layouts for seeds 7, 20, 46 (search 1) and 36 (search 2) exactly as the tools would, checks that each building lands on its planned tile and every Bakery flag is a leaf, and asserts the 6,000-tick streak from three other start ticks. Its ignored `report_picked_pods_on_seeds_1_to_60` prints each unique map's plan, search, cost, best streak and planning time: `cargo test --release -p sim --test bread_pods -- --ignored --nocapture`. Of the 31 maps in seeds 1–60, 28 fit and pass (24 from search 0, seeds 32, 42 and 46 from search 1, seed 36 from search 2). Seeds 1, 12 and 22 don't fit: their ground is so crowded with trees and water that no hub pair leaves seven roomy Farm sites, even with hubs up to 10 steps out, trunks up to 8 steps and ten times the pairs and trials.
 
 One run on `?seed=20&walk&agent` on the iGPU (paused at tick 10, plan ready about 9 s after load) took 15 placement calls after the Keep all step, all on planned tiles, and about 4 real minutes; pod 2's Mill needed the far-side look (`retries`). Sampling at ×16 saw both Bakeries unpaused from tick 8,245 to 14,297, and the world exported before unpausing replays headlessly with both Bakeries running from tick 3,226 to the end of the replay at tick 20,010.
 

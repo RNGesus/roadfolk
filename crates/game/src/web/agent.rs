@@ -25,7 +25,8 @@ fn activity(world: &World, b: &Building) -> (&'static str, Option<&'static str>)
 }
 
 /// `podPlan`: the bread-pod planner's progress, then its plan (`sim::pods`), as one JSON object.
-/// `tick` is the world tick it was planned from. Reasons are fixed labels.
+/// `tick` is the world tick it was planned from; `search` the `sim::pods::SEARCHES` entry under
+/// way or that found the plan. Reasons are fixed labels.
 pub(super) fn pod_plan(world: &World, tick: u64, planner: &Planner) -> String {
     let tile = |n: NodeId| {
         let (x, y) = world.map.xy(n);
@@ -34,7 +35,7 @@ pub(super) fn pod_plan(world: &World, tick: u64, planner: &Planner) -> String {
     let plan = match planner.done() {
         None => {
             let (stage, done, of) = planner.progress();
-            return format!(r#"{{"ready":false,"stage":"{stage}","done":{done},"of":{of},"plannedAt":{tick}}}"#);
+            return format!(r#"{{"ready":false,"search":{},"stage":"{stage}","done":{done},"of":{of},"plannedAt":{tick}}}"#, planner.search());
         }
         Some(Err(reason)) => return format!(r#"{{"ready":true,"fits":false,"reason":"{reason}","plannedAt":{tick}}}"#),
         Some(Ok(plan)) => plan,
@@ -42,7 +43,7 @@ pub(super) fn pod_plan(world: &World, tick: u64, planner: &Planner) -> String {
     let mut json = format!(r#"{{"ready":true,"fits":{},"#, plan.fits);
     if let Some(reason) = plan.reason { write!(json, r#""reason":"{reason}","#).unwrap(); }
     let farms: usize = plan.pods.iter().map(|p| p.farms.len()).sum();
-    write!(json, r#""hq":{},"farms":{farms},"pods":["#, tile(plan.hq_flag)).unwrap();
+    write!(json, r#""search":{},"hq":{},"farms":{farms},"pods":["#, plan.search, tile(plan.hq_flag)).unwrap();
     for (i, p) in plan.pods.iter().enumerate() {
         if i > 0 { json.push(','); }
         let farms: Vec<_> = p.farms.iter().map(|&f| tile(f)).collect();

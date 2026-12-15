@@ -5,19 +5,21 @@
 //! N --split` do, preferring the planned tile:
 //!
 //! ```text
-//! 3–4 Farms ─► Mill ─► Hub flag ─(trunk)─► HQ flag
+//! 2–5 Farms ─► Mill ─► Hub flag ─(trunk)─► HQ flag
 //!                       │    ▲
 //!              Bakery (leaf)  Well (leaf)
 //! ```
 //!
 //! Keep all is on for Bread only. Both Bakeries must then run 6,000 ticks without a pause within
-//! the first 20,000 ticks.
+//! the first 20,000 ticks. Seven Farms in all, split 4+3 unless the picker needed a later search
+//! (`pods::SEARCHES`).
 
 use sim::pods::{self, PodPlan};
 use sim::*;
 
-/// Seeds the recipe must pass on. Seed 7 is the docs' worked example.
-const SEEDS: [u64; 2] = [7, 20];
+/// Seeds the recipe must pass on, and the search that finds each one's layout. Seed 7 is the
+/// docs' worked example; 46 (3+4 Farms) and 36 (2+5) need the later searches.
+const SEEDS: [(u64, usize); 4] = [(7, 0), (20, 0), (46, 1), (36, 2)];
 /// Ticks the world runs after planning before the first command: the live game plans on its
 /// first `?agent` frames and runs a little before a scout pauses it. The planner's own trials
 /// start at `pods::TRIAL_STARTS` (0, 400, 800); these are other ticks.
@@ -69,10 +71,12 @@ fn describe(world: &World, plan: &PodPlan) -> String {
 
 #[test]
 fn picked_hub_pods_keep_both_bakeries_running_for_6000_ticks() {
-    for seed in SEEDS {
+    for (seed, search) in SEEDS {
         let plan = pods::plan(&World::new(seed)).expect("a plan");
         println!("seed {seed}: {}; trial streaks {:?} after {} layouts", describe(&World::new(seed), &plan), plan.streaks, plan.tried);
         assert!(plan.fits, "seed {seed}: plan doesn't fit: {:?}", plan.reason);
+        assert_eq!(plan.search, search, "seed {seed}: found by search {search}");
+        assert_eq!(plan.pods.each_ref().map(|p| p.farms.len()), pods::SEARCHES[search].farms);
         for start in STARTS {
             let (mut world, built) = recipe(seed, &plan, start).unwrap_or_else(|e| panic!("seed {seed} start {start}: {e}"));
             assert_eq!(built, plan.pods, "seed {seed} start {start}: the tools follow the plan");
@@ -101,49 +105,61 @@ fn picked_hub_pods_keep_both_bakeries_running_for_6000_ticks() {
     }
 }
 
-/// The game steps the planner a few hundred ticks a frame; the plan must not depend on that.
+/// The game steps the planner a few hundred ticks a frame; the plan must not depend on that,
+/// also when it goes on to later searches. Seed 36's first two searches build no whole layout, so
+/// they go from pairs straight to the next search.
 #[test]
 fn planner_in_steps_matches_one_run() {
-    let world = World::new(SEEDS[0]);
-    let whole = pods::plan(&world).unwrap();
-    let mut planner = pods::Planner::new(&world);
-    let mut stages = Vec::new();
-    let stepped = loop {
-        let (stage, ..) = planner.progress();
-        if stages.last() != Some(&stage) { stages.push(stage); }
-        if let Some(done) = planner.step(600) { break done.clone().unwrap(); }
-    };
-    assert_eq!(stages, ["hubs", "pairs", "trials"]);
-    assert_eq!((stepped.pods, stepped.streaks, stepped.tried), (whole.pods, whole.streaks, whole.tried));
+    let seed_36 = [(0, "hubs"), (0, "pairs"), (1, "hubs"), (1, "pairs"), (2, "hubs"), (2, "pairs"), (2, "trials")];
+    for (seed, expect) in [(7, &[(0, "hubs"), (0, "pairs"), (0, "trials")][..]), (36, &seed_36[..])] {
+        let world = World::new(seed);
+        let whole = pods::plan(&world).unwrap();
+        let mut planner = pods::Planner::new(&world);
+        let mut stages = Vec::new();
+        let stepped = loop {
+            let (stage, ..) = planner.progress();
+            if stages.last() != Some(&(planner.search(), stage)) { stages.push((planner.search(), stage)); }
+            if let Some(done) = planner.step(600) { break done.clone().unwrap(); }
+        };
+        assert_eq!(stages, expect, "seed {seed}");
+        assert_eq!((stepped.pods, stepped.streaks, stepped.tried, stepped.search), (whole.pods, whole.streaks, whole.tried, whole.search));
+    }
 }
 
 /// Seeds 1–60, one per map (seeds 2k and 2k+1 share one): does the picker's layout fit the
-/// start stock, and the best both-working streak within 20,000 ticks from tick 0.
+/// start stock, which search found it (`pods::SEARCHES`, with each pod's Farms), the best
+/// both-working streak within 20,000 ticks from tick 0, and how long planning took.
 /// `cargo test -p sim --release --test bread_pods -- --ignored --nocapture`
 #[test]
 #[ignore]
 fn report_picked_pods_on_seeds_1_to_60() {
     let mut maps = std::collections::HashSet::new();
-    println!("| seed | fits | hubs (trunk) | layouts tried | Plank/Stone/Tools | best streak | ends at | pass |");
-    println!("| --- | --- | --- | --- | --- | --- | --- | --- |");
+    println!("| seed | fits | search (Farms) | hubs (trunk) | layouts tried | Plank/Stone/Tools | best streak | ends at | pass | plan ms |");
+    println!("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
     let mut passed = (0, 0);
+    let mut slowest = (0, 0);
     for seed in 1..=60u64 {
         let fresh = World::new(seed);
         if !maps.insert((fresh.map.height.clone(), fresh.buildings[0].node)) { continue; }
-        let plan = match pods::plan(&fresh) {
+        let started = std::time::Instant::now();
+        let plan = pods::plan(&fresh);
+        let ms = started.elapsed().as_millis();
+        slowest = slowest.max((ms, seed));
+        let plan = match plan {
             Ok(plan) => plan,
             Err(e) => {
-                println!("| {seed} | no plan: {e} | | | | | | |");
+                println!("| {seed} | no plan: {e} | | | | | | | | {ms} |");
                 continue;
             }
         };
         let hubs = plan.pods.iter().map(|p| format!("{:?} ({})", tile(&fresh, p.hub), p.trunk)).collect::<Vec<_>>().join(", ");
+        let search = format!("{} ({}+{})", plan.search, plan.pods[0].farms.len(), plan.pods[1].farms.len());
         let c = plan.cost;
         let fits = if plan.fits { "yes".to_string() } else { format!("no: {}", plan.reason.unwrap_or("?")) };
         let (best, at) = match recipe(seed, &plan, 0) {
             Ok((mut world, _)) => best_streak(&mut world, LIMIT, LIMIT),
             Err(e) => {
-                println!("| {seed} | {fits} | {hubs} | {} | | build failed: {e} | | |", plan.tried);
+                println!("| {seed} | {fits} | {search} | {hubs} | {} | | build failed: {e} | | | {ms} |", plan.tried);
                 continue;
             }
         };
@@ -152,8 +168,8 @@ fn report_picked_pods_on_seeds_1_to_60() {
             passed.1 += 1;
             if pass { passed.0 += 1; }
         }
-        println!("| {seed} | {fits} | {hubs} | {} | {}/{}/{} | {best} | {at} | {} |", plan.tried, c[Ware::Plank], c[Ware::Stone], c[Ware::Tools],
-            if pass { "yes" } else { "no" });
+        println!("| {seed} | {fits} | {search} | {hubs} | {} | {}/{}/{} | {best} | {at} | {} | {ms} |", plan.tried, c[Ware::Plank], c[Ware::Stone],
+            c[Ware::Tools], if pass { "yes" } else { "no" });
     }
-    println!("{} of {} fitting maps passed", passed.0, passed.1);
+    println!("{} of {} fitting maps passed; slowest plan {} ms (seed {})", passed.0, passed.1, slowest.0, slowest.1);
 }
