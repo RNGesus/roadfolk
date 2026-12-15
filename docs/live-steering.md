@@ -211,6 +211,20 @@ ab close
 kill "$server"  # only the server you started
 ```
 
+## Goal trials
+
+A goal trial gives a scout a fixed amount of real time (usually 15 minutes) to reach a goal stated in game terms, for example "two Bakeries working without pause for 6,000 ticks". The lead writes the brief and checks the result from the CSV, not from the scout's report. Every trial brief should say:
+
+- **URL and mode.** For example `?seed=7&walk&agent` on the iGPU, with the radeonsi renderer confirmed. First-person trials allow F only inside `map-shot.mjs`.
+- **Pass rule.** It is checked against exact state: the window length in ticks, `paused` samples per building, and the output rise.
+- **Keep all.** Turn it on only for the final product. Keep all on intermediates removes the stock-target back-pressure and floods the roads.
+- **Sampler.** A background script appends one CSV row per real second: tick, mode, paused, speed, the status, reason and inputs of each relevant building, and produced counts.
+- **Map shots.** Take one at 5 and 10 real minutes and one at the end (`map-05.png`, `map-10.png`, `map-end.png`), saved with `--around` the HQ.
+- **Jev check per map shot (advisory).** Pipe only tick, buildings (`kind`, `tile`, `status`, `reason`, `inputs`), `congestion`, the relevant stock and produced counts to `jev-ask.mjs` with a yes/no question such as "Is the economy flowing?". Record `p` in `jev.csv`. Never decide pass or fail from it; report where it disagrees with the exact state.
+- **Budget.** Aim for under 60 tool calls: chain commands that need no judgment, and don't write offline planners. Take at most 10 screenshots in total.
+- **End.** Save `state --full` to `final-state.json`, export with `export-save.mjs` to `final.rfworld`, take the end map shot, then close the browser and the server.
+- **Report.** Outcome against the pass rule, a timeline, the final buildings, roads and stock, every problem with its exact command and output, the Jev table, artifact paths, and counts of tool calls and failed tool calls.
+
 ## Export the world and replay it headlessly
 
 `node tools/export-save.mjs --session NAME --out PATH [--timeout ms]` calls `window.roadfolk.save()`, checks the reply, writes the decoded bytes to `PATH` (creating its directory) and prints one JSON line, e.g. `{"path":"target/steer/final.rfworld","tick":5120,"seed":"7","size":9876,"buildings":4,"roads":3,"flags":4}`. The counts come from the same frame as the bytes. It exits nonzero with a reason without `?agent` or if no frame answers. The file is the plain world format, also used by `crates/sim/tests/fixtures/*.rfworld`; it has no camera, walk pose or game settings.
