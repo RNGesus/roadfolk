@@ -1,34 +1,43 @@
 //! Read-only walk queries for ?agent. Use the same collision volumes and rays as input.
-use super::{point, Walk};
+use super::{point, Walk, STEP};
 #[cfg(target_arch = "wasm32")]
-use super::{EYE, STEP};
+use super::EYE;
 use macroquad::prelude::{Vec2, Vec3};
 use sim::{BuildingKind, NodeId, World};
 
-// One bit per outgoing edge in Map::neighbor order: E, SE, SW, W, NW, NE.
+// One bit per outgoing edge: bits 0–5 to the neighbours in Map::neighbor order (E, SE, SW, W,
+// NW, NE), bits 6–11 the 30° diagonals between them (see `across`). A diagonal runs along the
+// border of the two tiles it passes, half a step from both centres, so it slips between two
+// trunks or rocks that close both tiles: the walk's colliders are round and stand on centres
+// (seed 33: the Shrine of Osdora at 7,9 lies behind a belt of trees that only diagonals cross).
 // A clear centre alone isn't enough: a wall or a ruin can cut across an edge. Trunks and rocks
-// stand on centres, so three samples find them; near walls sample every half unit, as a corner
-// can poke between coarse samples. From the walker's own spot (often pressed against a wall)
-// replay the sliding movement instead: a line that clips a corner in its first steps can leave
-// the walker pushing into it for good (seed 7: from 33,32 beside the HQ towards 32,31).
-fn grid(world: &World, start: NodeId, pos: Vec2) -> Vec<u8> {
+// stand on centres, so samples every quarter step find them (a diagonal's middle sample passes
+// closest to its flanks); near walls sample every half unit, as a corner can poke between
+// coarse samples. From the walker's own spot (often pressed against a wall) replay the sliding
+// movement instead: a line that clips a corner in its first steps can leave the walker pushing
+// into it for good (seed 7: from 33,32 beside the HQ towards 32,31).
+fn grid(world: &World, start: NodeId, pos: Vec2) -> Vec<u16> {
     let map = &world.map;
     let at = |n| if n == start { pos } else { point(map, n).truncate() };
     let clear = |p| Walk::obstruction(world, p) <= 0.;
     let line = |a: Vec2, b: Vec2| {
-        let samples = if Walk::walls_near(world, a, b) { (a.distance(b) / 0.5).ceil() as usize } else { 4 };
+        let samples = if Walk::walls_near(world, a, b) { (a.distance(b) / 0.5).ceil() as usize }
+            else { 4 * (a.distance(b) / STEP).round().max(1.) as usize };
         (1..samples).all(|i| clear(a.lerp(b, i as f32 / samples as f32)))
     };
     let open: Vec<_> = (0..map.len() as NodeId).map(|n| n == start || clear(at(n))).collect();
     let mut edges = vec![0; map.len()];
     for n in 0..map.len() as NodeId {
         if !open[n as usize] { continue; }
-        for d in 0..3 {
-            let Some(m) = map.neighbor(n, d) else { continue };
+        for d in [0, 1, 2, 6, 7, 8] {
+            let Some(m) = across(map, n, d) else { continue };
             if !open[m as usize] { continue; }
+            // A diagonal from the walker's spot is long enough for walk-to's heading tolerance
+            // to matter: it must work when turned that far off either way.
+            let turns: &[f32] = if d < 6 { &[0.] } else { &[0., -0.08, 0.08] };
             let ok = match (n == start, m == start) {
-                (true, _) => leaves(world, pos, m),
-                (_, true) => leaves(world, pos, n),
+                (true, _) => turns.iter().all(|&turn| leaves(world, pos, m, turn)),
+                (_, true) => turns.iter().all(|&turn| leaves(world, pos, n, turn)),
                 _ => line(at(n), at(m)),
             };
             if ok {
@@ -40,12 +49,23 @@ fn grid(world: &World, start: NodeId, pos: Vec2) -> Vec<u8> {
     edges
 }
 
-/// Holding run towards `to`'s centre from `pos`, as tools/walk-to.mjs does for one press, does
-/// the walker reach that node? Frame steps at 60 fps; [`Walk::slide`] decides each one.
-fn leaves(world: &World, mut pos: Vec2, to: NodeId) -> bool {
+/// The tile walk graph bit `d` of `n` leads to: the neighbour in direction `d` for 0–5; for
+/// 6–11 the tile two steps out 30° between directions `d - 6` and `d - 5`, the neighbour of both.
+/// Bit `d + 3` (mod 6 within each half) leads back.
+fn across(map: &sim::Map, n: NodeId, d: usize) -> Option<NodeId> {
+    match d {
+        0..6 => map.neighbor(n, d),
+        _ => map.neighbor(map.neighbor(n, d - 6)?, (d - 5) % 6),
+    }
+}
+
+/// Holding run towards `to`'s centre from `pos`, as tools/walk-to.mjs does for one press, turned
+/// `turn` radians off, does the walker reach that node? Frame steps at 60 fps; [`Walk::slide`]
+/// decides each one.
+fn leaves(world: &World, mut pos: Vec2, to: NodeId, turn: f32) -> bool {
     let map = &world.map;
     let goal = point(map, to).truncate();
-    let step = (goal - pos).normalize_or_zero() * 29. / 60.;
+    let step = Vec2::from_angle(turn).rotate((goal - pos).normalize_or_zero()) * 29. / 60.;
     let frames = (pos.distance(goal) / step.length().max(1e-3)).ceil() as usize;
     for _ in 0..frames {
         let next = Walk::slide(world, pos, step);
@@ -57,24 +77,41 @@ fn leaves(world: &World, mut pos: Vec2, to: NodeId) -> bool {
 }
 
 /// Reachable stands in walking order. Don't offer a point on the wrong side of a lake.
-fn stands(world: &World, start: NodeId, edges: &[u8]) -> Vec<NodeId> {
-    let mut seen = vec![false; edges.len()];
-    seen[start as usize] = true;
-    let mut order = vec![start];
-    let mut head = 0;
-    while head < order.len() {
-        let n = order[head];
-        head += 1;
-        for d in 0..6 {
+fn stands(world: &World, start: NodeId, edges: &[u16]) -> Vec<NodeId> {
+    routes(&world.map, start, edges).0
+}
+
+/// The nodes reachable from `start` on the walk graph `edges`, nearest by route first (a
+/// diagonal is √3 steps long; ties go to the node found first, so a graph without diagonals is
+/// searched breadth first, as tools/walk-to.mjs does), and each node's predecessor on its
+/// route (`u32::MAX` if unreachable; `start` is its own).
+fn routes(map: &sim::Map, start: NodeId, edges: &[u16]) -> (Vec<NodeId>, Vec<u32>) {
+    use std::cmp::Reverse;
+    // Thousandths of a step, as walk-to.mjs measures them.
+    const LENGTH: [u32; 2] = [1000, 1732];
+    let mut cost = vec![u32::MAX; edges.len()];
+    let mut parent = vec![u32::MAX; edges.len()];
+    let mut order = Vec::new();
+    let mut queue = std::collections::BinaryHeap::from([Reverse((0, 0u32, start))]);
+    let mut pushed = 1;
+    cost[start as usize] = 0;
+    parent[start as usize] = start;
+    while let Some(Reverse((c, _, n))) = queue.pop() {
+        if c > cost[n as usize] { continue; }
+        order.push(n);
+        for d in 0..12 {
             if edges[n as usize] & (1 << d) == 0 { continue; }
-            let m = world.map.neighbor(n, d).unwrap();
-            if !seen[m as usize] {
-                seen[m as usize] = true;
-                order.push(m);
+            let m = across(map, n, d).unwrap();
+            let total = c + LENGTH[d / 6];
+            if total < cost[m as usize] {
+                cost[m as usize] = total;
+                parent[m as usize] = n;
+                queue.push(Reverse((total, pushed, m)));
+                pushed += 1;
             }
         }
     }
-    order
+    (order, parent)
 }
 
 /// Heights above a ruin's ground to look at, best first: its body, then low on its footprint
@@ -264,14 +301,14 @@ impl Walk {
         positions
     }
 
-    pub(crate) fn walk_grid(&self, world: &World) -> Vec<u8> {
+    pub(crate) fn walk_grid(&self, world: &World) -> Vec<u16> {
         grid(world, self.node(&world.map), self.pos)
     }
 
     /// On the walk graph `edges`: each region's nearest reachable node well inside it (see
     /// [`region_entries`]), and each ruin's nearest reachable viewpoint with the pitch to look
     /// at it from there (see [`ruin_views`]), using the picker's own ray.
-    pub(crate) fn landmark_views(&self, world: &World, regions: &sim::Regions, edges: &[u8]) -> LandmarkViews {
+    pub(crate) fn landmark_views(&self, world: &World, regions: &sim::Regions, edges: &[u16]) -> LandmarkViews {
         let order = stands(world, self.node(&world.map), edges);
         (region_entries(world, regions, &order), ruin_views(world, &order, |eye, dir| self.hit(world, eye, dir)))
     }
@@ -304,7 +341,7 @@ impl Walk {
     // The building can close a passage or hide the destination flag. Reuse the walk
     // graph, removing edges near the new walls. Conservatively bound the rotated box
     // by its circumcircle, both for the player and for rays to the destination.
-    fn can_link(&self, world: &World, edges: &[u8], dist: &[u32], kind: BuildingKind, site: NodeId, from: NodeId) -> bool {
+    fn can_link(&self, world: &World, edges: &[u16], dist: &[u32], kind: BuildingKind, site: NodeId, from: NodeId) -> bool {
         let map = &world.map;
         let start = self.node(map);
         let at = |n| if n == start { self.pos } else { point(map, n).truncate() };
@@ -320,10 +357,11 @@ impl Walk {
         connectable(world, dist, kind, site, |flag| {
             let reachable = order.get_or_insert_with(|| {
                 let mut after = edges.to_vec();
-                for n in world.nodes_within(site, 3) {
-                    for d in 0..3 {
+                // A diagonal reaches two steps: from 4 out it can still pass the walls.
+                for n in world.nodes_within(site, 4) {
+                    for d in [0, 1, 2, 6, 7, 8] {
                         if after[n as usize] & (1 << d) == 0 { continue; }
-                        let m = map.neighbor(n, d).unwrap();
+                        let m = across(map, n, d).unwrap();
                         if distance(at(n), at(m), center) < radius + super::BODY {
                             after[n as usize] &= !(1 << d);
                             after[m as usize] &= !(1 << (d + 3));
@@ -347,7 +385,7 @@ impl Walk {
         }
     }
 
-    pub(crate) fn build_sites(&self, world: &World, edges: &[u8], dist: &[u32], kind: BuildingKind, focus: Option<&Focus>) -> Vec<(NodeId, NodeId)> {
+    pub(crate) fn build_sites(&self, world: &World, edges: &[u16], dist: &[u32], kind: BuildingKind, focus: Option<&Focus>) -> Vec<(NodeId, NodeId)> {
         let order = stands(world, self.node(&world.map), edges);
         let (start, pos, limit) = self.origin(world, focus);
         sites(world, kind, start, pos, self.pos, limit, |n| {
@@ -359,7 +397,7 @@ impl Walk {
     /// Linked flags a road from `start` can reach, each with a stand that sees it: the nearest
     /// 16 by steps from `start`. `wanted` (the focus targets) are checked first; each comes back
     /// with its stand or, in the second list, with why it can't be the road's end.
-    pub(crate) fn road_targets(&self, world: &World, edges: &[u8], start: NodeId, dist: &[u32], wanted: &[NodeId])
+    pub(crate) fn road_targets(&self, world: &World, edges: &[u16], start: NodeId, dist: &[u32], wanted: &[NodeId])
         -> RoadTargets {
         let order = stands(world, self.node(&world.map), edges);
         let linked = |n| world.flag_at(n).is_some_and(|f| dist[f as usize] != sim::UNREACHABLE);
@@ -385,7 +423,7 @@ impl Walk {
 
     /// Road tiles a new flag would split, nearest first like [`Walk::build_sites`], each with a
     /// reachable stand from which the ground pick hits it, and the flags its road joins.
-    pub(crate) fn flag_sites(&self, world: &World, edges: &[u8], focus: Option<&Focus>) -> Vec<(NodeId, NodeId, [NodeId; 2])> {
+    pub(crate) fn flag_sites(&self, world: &World, edges: &[u16], focus: Option<&Focus>) -> Vec<(NodeId, NodeId, [NodeId; 2])> {
         let order = stands(world, self.node(&world.map), edges);
         let (start, pos, limit) = self.origin(world, focus);
         road_splits(world, start, pos).into_iter()
@@ -395,7 +433,7 @@ impl Walk {
 
     /// Open ground near the focus where a new (standalone) flag may go, nearest first, each
     /// with a stand from which the ground pick hits it. Up to 32.
-    pub(crate) fn open_flag_sites(&self, world: &World, edges: &[u8], focus: &Focus) -> Vec<(NodeId, NodeId)> {
+    pub(crate) fn open_flag_sites(&self, world: &World, edges: &[u16], focus: &Focus) -> Vec<(NodeId, NodeId)> {
         let order = stands(world, self.node(&world.map), edges);
         open_flags(world, focus.near, point(&world.map, focus.near).truncate()).into_iter()
             .filter_map(|n| self.stand(world, order.iter().copied(), n, Aim::Ground).map(|s| (n, s)))
@@ -571,40 +609,32 @@ mod tests {
 
     /// tools/walk-to.mjs in miniature: replan on the walk graph after every press, aim at
     /// the furthest node of the straight run ahead, hold W (running) and let the walk slide.
+    /// Two minutes of play are enough to cross the map.
     fn steer(world: &World, mut pos: Vec2, target: NodeId, yaw_error: f32) -> Result<Vec2, String> {
         let map = &world.map;
         let goal = point(map, target).truncate();
         let (mut clock, mut best, mut progress) = (0f32, f32::INFINITY, 0f32);
-        while clock < 30. {
+        while clock < 120. {
             let here = surface(map, pos).unwrap().0;
             if here == target { return Ok(pos); }
-            let edges = grid(world, here, pos);
-            let mut parent = vec![u32::MAX; map.len()];
-            parent[here as usize] = here;
-            let mut queue = std::collections::VecDeque::from([here]);
-            while let Some(n) = queue.pop_front() {
-                for d in 0..6 {
-                    if edges[n as usize] & (1 << d) == 0 { continue; }
-                    let m = map.neighbor(n, d).unwrap();
-                    if parent[m as usize] == u32::MAX {
-                        parent[m as usize] = n;
-                        queue.push_back(m);
-                    }
-                }
-            }
+            let (_, parent) = routes(map, here, &grid(world, here, pos));
             if parent[target as usize] == u32::MAX { return Err(format!("no path from {:?}", map.xy(here))); }
             let mut path = vec![target];
             while parent[*path.last().unwrap() as usize] != here { path.push(parent[*path.last().unwrap() as usize]); }
             path.reverse();
             let start = point(map, here).truncate();
+            // The first edge, a step or a diagonal, then on while the route runs straight on.
             let (mut waypoint, mut steps) = (goal, 0);
+            let first = point(map, path[0]).truncate() - start;
             for &n in &path {
                 let p = point(map, n).truncate();
-                if p.distance(start) < (steps + 1) as f32 * STEP - 0.01 { break; }
+                if p.distance(start + first * (steps + 1) as f32) > 0.01 { break; }
                 waypoint = p;
                 steps += 1;
             }
-            let error = (path.len() - steps) as f32 * STEP + pos.distance(waypoint);
+            // Route length still to go: a diagonal is √3 steps long.
+            let rest: f32 = path[steps.max(1) - 1..].windows(2).map(|w| point(map, w[0]).truncate().distance(point(map, w[1]).truncate())).sum();
+            let error = if steps == 0 { rest + point(map, path[0]).truncate().distance(start) } else { rest } + pos.distance(waypoint);
             if error < best - 0.02 {
                 (best, progress) = (error, clock);
             } else if clock - progress >= 4. {
@@ -618,6 +648,121 @@ mod tests {
             clock += seconds + 0.33;
         }
         Err("timed out".into())
+    }
+
+    /// Within a ruin's viewpoint ring: off its footprint, at most two steps out.
+    fn by_ruin(map: &sim::Map, ruin: &sim::Ruin, n: NodeId) -> bool {
+        (ruin.kind.radius() + 1..=ruin.kind.radius() + 2).contains(&map.dist(n, ruin.node))
+    }
+
+    /// Seed 33 explorer trial: `walk-to.mjs --ruin 2` found no viewpoint of the Shrine of Osdora
+    /// (7,9). Lakes and a belt of trees close its clearing, and a graph of neighbour edges alone
+    /// can't cross a tree tile. The walk can: a trunk is a thin post on its tile's centre, and
+    /// the diagonal between two trunks passes half a step from both. Holding W along the
+    /// graph's route, sliding as the walk does, reaches the shrine's viewpoint from the spawn.
+    #[test]
+    fn the_walk_slips_between_trunks_to_the_shrine_of_osdora() {
+        let world = World::new(33);
+        let map = &world.map;
+        let shrine = &world.ruins.all()[2];
+        assert_eq!((shrine.kind, map.xy(shrine.node)), (sim::RuinKind::Shrine, (7, 9)));
+        let start = world.flags[world.hq_flag() as usize].node;
+        let pos = point(map, start).truncate();
+        let edges = grid(&world, start, pos);
+
+        // Neighbour edges only (the graph before diagonals): nothing within 10 steps of the
+        // shrine, as the trial's walkGrid showed, with open ground a step off its footprint.
+        let old: Vec<u16> = edges.iter().map(|e| e & 0x3f).collect();
+        let cut_off = stands(&world, start, &old);
+        assert_eq!(cut_off.iter().map(|&n| map.dist(n, shrine.node)).min(), Some(10));
+        assert!((0..map.len() as NodeId).any(|n| by_ruin(map, shrine, n) && Walk::obstruction(&world, point(map, n).truncate()) <= 0.));
+        // The way in: from 13,18 between the trees on 12,18 and 12,17 to 11,17, then between
+        // those on 11,16 and 12,16 to 11,15, by the clearing.
+        let tree = |c, r| matches!(map.object[map.node(c, r) as usize], sim::Object::Tree { .. });
+        assert!(tree(12, 18) && tree(12, 17) && tree(11, 16) && tree(12, 16));
+        for (a, b) in [((13, 18), (11, 17)), ((11, 17), (11, 15))] {
+            let (a, b) = (map.node(a.0, a.1), map.node(b.0, b.1));
+            let d = (6..12).find(|&d| across(map, a, d) == Some(b)).unwrap();
+            assert!(edges[a as usize] & (1 << d) != 0 && old[a as usize] & (1 << d) == 0);
+        }
+
+        let order = stands(&world, start, &edges);
+        let views = ruin_views(&world, &order, |eye, dir| ruin_sight(&world, eye, dir));
+        let (stand, _) = views[2].expect("a view of the shrine");
+        assert!(by_ruin(map, shrine, stand));
+        let at = steer(&world, pos, stand, 0.03).unwrap_or_else(|why| panic!("towards {:?}: {why}", map.xy(stand)));
+        assert_eq!(surface(map, at).unwrap().0, stand);
+    }
+
+    /// From the spawn by the HQ the walk graph reaches every ruin's viewpoint ring on seeds 1–60
+    /// but for a few cut off by water and the map's edge, where the walk can't go either
+    /// (`walk_graph_matches_the_walk_at_every_ruin`). Those are for world generation to fix.
+    #[test]
+    fn the_walk_graph_reaches_every_ruin_not_cut_off_by_water() {
+        let water_locked = [(30, 4), (31, 0), (31, 4), (40, 0), (41, 0), (46, 0), (46, 3), (47, 0), (47, 3)];
+        let mut cut_off = Vec::new();
+        for seed in 1..=60 {
+            let world = World::new(seed);
+            let map = &world.map;
+            let start = world.flags[world.hq_flag() as usize].node;
+            let order = stands(&world, start, &grid(&world, start, point(map, start).truncate()));
+            for (i, ruin) in world.ruins.all().iter().enumerate() {
+                if !order.iter().any(|&n| by_ruin(map, ruin, n)) { cut_off.push((seed, i)); }
+            }
+        }
+        assert_eq!(cut_off, water_locked);
+    }
+
+    /// Where the walk itself can get from `from`: a flood over a lattice of `h`-unit cells, moving
+    /// along x or y as [`Walk::slide`] does. Each node with a reachable spot on it is marked.
+    fn walkable_nodes(world: &World, from: Vec2, h: f32) -> Vec<bool> {
+        let map = &world.map;
+        let (w, rows) = (((map.w + 1) as f32 * STEP / h) as i32, ((map.h + 1) as f32 * STEP / h) as i32);
+        let cell = |x: i32, y: i32| (y * w + x) as usize;
+        let spot = |x: i32, y: i32| Vec2::new(x as f32 * h, -y as f32 * h);
+        let free: Vec<bool> = (0..rows).flat_map(|y| (0..w).map(move |x| (x, y)))
+            .map(|(x, y)| Walk::obstruction(world, spot(x, y)) <= 0.).collect();
+        let first = ((from.x / h).round() as i32, (-from.y / h).round() as i32);
+        let mut seen = vec![false; free.len()];
+        seen[cell(first.0, first.1)] = true;
+        let (mut todo, mut nodes) = (vec![first], vec![false; map.len()]);
+        while let Some((x, y)) = todo.pop() {
+            nodes[surface(map, spot(x, y)).unwrap().0 as usize] = true;
+            for (a, b) in [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)] {
+                if a >= 0 && b >= 0 && a < w && b < rows && free[cell(a, b)] && !seen[cell(a, b)] {
+                    seen[cell(a, b)] = true;
+                    todo.push((a, b));
+                }
+            }
+        }
+        nodes
+    }
+
+    /// The graph neither misses a ruin the walk reaches nor offers one it can't, on seeds 1–60;
+    /// it never leads to a tile the walk can't reach, and slide replay reaches every viewpoint.
+    /// Slow in a debug build: `cargo test --release -p roadfolk -- --ignored walk_graph_matches`.
+    #[test]
+    #[ignore]
+    fn walk_graph_matches_the_walk_at_every_ruin() {
+        for seed in 1..=60 {
+            let world = World::new(seed);
+            let map = &world.map;
+            let start = world.flags[world.hq_flag() as usize].node;
+            let pos = point(map, start).truncate();
+            let order = stands(&world, start, &grid(&world, start, pos));
+            let walkable = walkable_nodes(&world, pos, 1.);
+            assert!(order.iter().all(|&n| walkable[n as usize]), "seed {seed}");
+            let views = ruin_views(&world, &order, |eye, dir| ruin_sight(&world, eye, dir));
+            for (ruin, view) in world.ruins.all().iter().zip(&views) {
+                let planned = order.iter().any(|&n| by_ruin(map, ruin, n));
+                let walked = (0..map.len() as NodeId).any(|n| by_ruin(map, ruin, n) && walkable[n as usize]);
+                assert_eq!(planned, walked, "seed {seed}: {}", ruin.name);
+                assert_eq!(planned, view.is_some(), "seed {seed}: {}", ruin.name);
+                if let Some((stand, _)) = view {
+                    steer(&world, pos, *stand, 0.03).unwrap_or_else(|why| panic!("seed {seed}: {}: {why}", ruin.name));
+                }
+            }
+        }
     }
 
     /// Seed 7 trial: `place.mjs Well --near 34,30` stalled at 33,32, pressed against the HQ

@@ -21,6 +21,8 @@ const TIMEOUT_MS = 30000;
 const STEP_MS = 2000;
 // Axial offsets in sim::Map::neighbor order: E, SE, SW, W, NW, NE (rows grow south).
 const AXIAL = [[1, 0], [0, 1], [-1, 1], [-1, 0], [0, -1], [1, -1]];
+// Walk graph bits 6–11: the diagonal 30° between directions d and d+1, two steps out.
+const DIAGONAL = AXIAL.map(([aq, ar], d) => [aq + AXIAL[(d + 1) % 6][0], ar + AXIAL[(d + 1) % 6][1]]);
 
 export function coordinates([col, row]) {
   return { x: (col + (row % 2) / 2) * STEP, y: -row * STEP * Math.sqrt(3) / 2 };
@@ -35,12 +37,6 @@ export function hexDistance(a, b) {
   return (Math.abs(dq) + Math.abs(dr) + Math.abs(dq + dr)) / 2;
 }
 
-// Tiles where a diagonal may not pass: within a step of a ruin's footprint (`ruins` as the
-// snapshot lists them). A stone ring's uprights and a shrine's wall ends stand between tile
-// centres, where the edges round a diagonal's flanks can miss them.
-export function nearRuin(ruins = []) {
-  return tile => ruins.some(r => hexDistance(tile, r.tile) <= r.radius + 1);
-}
 const offset = ([q, r]) => [q + (r - (r & 1)) / 2, r];
 const edge = (grid, tile, d) => !!(grid[tile[1]]?.[tile[0]] & (1 << d));
 const step = (tile, [dq, dr], times = 1) => {
@@ -49,16 +45,14 @@ const step = (tile, [dq, dr], times = 1) => {
 };
 
 /**
- * Whether the walk can go in a straight line from tile `from` to tile `to` on the graph. Along a
- * hex direction every edge on the way must be open. Between two neighbouring directions d and
- * d+1 (30° off both) the line crosses no tile centre: from A it runs along the border between
- * B = A+d and D = A+(d+1) to C = B+(d+1). It clears whatever the walk would bump into when B and
- * D are open and the edges A–B, A–D, B–C, D–C and B–D all are: B–D is sampled where it crosses
- * the line, B and D hold no trunk or rock, and everything else stands at least a step away.
- * Diagonals keep off tiles for which `avoid` is true (see nearRuin). Returns the number of steps
- * (a diagonal counts as one), or 0 when there's no such line.
+ * Whether the walk can go in a straight line from tile `from` to tile `to` on the graph: along a
+ * hex direction, or 30° between two neighbouring directions d and d+1, where the line crosses no
+ * tile centre and runs from A along the border between A+d and A+(d+1) to the tile beyond both.
+ * Every edge on the way must be open: a diagonal is bit 6+d, which the game samples along the
+ * line itself, so it may pass between two trunks. Returns the number of edges (a diagonal counts
+ * as one), or 0 when there's no such line.
  */
-export function straightRun(grid, from, to, avoid = () => false) {
+export function straightRun(grid, from, to) {
   const [q0, r0] = axial(from), [q1, r1] = axial(to);
   const dq = q1 - q0, dr = r1 - r0;
   for (let d = 0; d < 6; d++) {
@@ -73,11 +67,7 @@ export function straightRun(grid, from, to, avoid = () => false) {
     const [cq, cr] = [aq + bq, ar + br];
     const n = cq ? dq / cq : dr / cr;
     if (Number.isInteger(n) && n > 0 && cq * n === dq && cr * n === dr) {
-      for (let i = 0; i < n; i++) {
-        const a = step(from, [cq, cr], i), b = step(a, AXIAL[d]), c = step(a, AXIAL[(d + 1) % 6]);
-        if (!edge(grid, a, d) || !edge(grid, a, (d + 1) % 6) || !edge(grid, b, (d + 1) % 6) || !edge(grid, c, d) ||
-            !edge(grid, b, (d + 2) % 6) || [a, b, c, step(a, [cq, cr])].some(avoid)) return 0;
-      }
+      for (let i = 0; i < n; i++) if (!edge(grid, step(from, [cq, cr], i), 6 + d)) return 0;
       return n;
     }
   }
@@ -90,38 +80,93 @@ export function parseTile(value) {
   return tile.every(Number.isSafeInteger) ? tile : null;
 }
 
-// Shortest route on the sampled collision graph. The bits follow sim::Map::neighbor.
-// Prefer the actual goal; if blocked (e.g. HQ), accept a reachable centre within range.
+// Edge lengths in thousandths of a step: a neighbour, then a diagonal (√3 steps).
+const LENGTH = [1000, 1732];
+
+// Shortest route on the sampled collision graph. The bits follow sim::Map::neighbor, then the
+// diagonals. Ties go to the tile found first, so a graph without diagonals is searched breadth
+// first. Prefer the actual goal; if blocked (e.g. HQ), accept a reachable centre within range.
 export function findPath(grid, start, target, within = 0) {
   if (!grid?.length) throw new Error("Missing walk grid. Rebuild and open ?walk&agent.");
   const width = grid[0].length;
   const index = ([x, y]) => y * width + x;
   const parent = new Int32Array(width * grid.length).fill(-1);
-  const queue = [start];
+  const cost = new Float64Array(width * grid.length).fill(Infinity);
+  const done = new Uint8Array(width * grid.length);
+  const queue = new Queue();
   parent[index(start)] = index(start);
+  cost[index(start)] = 0;
+  queue.push(0, start);
   const goal = coordinates(target);
   let end;
-  for (let head = 0; head < queue.length; head++) {
-    const tile = queue[head], [x, y] = tile;
+  for (let tile; (tile = queue.pop());) {
+    const [x, y] = tile;
+    if (done[index(tile)]) continue;
+    done[index(tile)] = 1;
     if (x === target[0] && y === target[1]) { end = tile; break; }
     if (!end && within > 0) {
       const p = coordinates(tile);
       if (Math.hypot(p.x - goal.x, p.y - goal.y) <= within * STEP + 1e-6) end = tile;
     }
-    const right = x + y % 2;
-    const adjacent = [[x + 1, y], [right, y + 1], [right - 1, y + 1], [x - 1, y], [right - 1, y - 1], [right, y - 1]];
-    for (let d = 0; d < 6; d++) {
+    for (let d = 0; d < 12; d++) {
       if (!(grid[y][x] & (1 << d))) continue;
-      const next = adjacent[d], id = index(next);
-      if (parent[id] !== -1) continue;
+      const next = step(tile, d < 6 ? AXIAL[d] : DIAGONAL[d - 6]), id = index(next);
+      const total = cost[index(tile)] + LENGTH[d < 6 ? 0 : 1];
+      if (done[id] || total >= cost[id]) continue;
+      cost[id] = total;
       parent[id] = index(tile);
-      queue.push(next);
+      queue.push(total, next);
     }
   }
   if (!end) throw new Error(`No walkable path from ${start} to ${target} within ${within} steps`);
   const path = [];
   for (let i = index(end); i !== index(start); i = parent[i]) path.push([i % width, Math.floor(i / width)]);
   return path.reverse();
+}
+
+// A binary heap of [cost, order, tile]: cheapest first, then first pushed.
+class Queue {
+  #heap = [];
+  #pushed = 0;
+  #less = (a, b) => a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]);
+  push(cost, tile) {
+    const heap = this.#heap;
+    heap.push([cost, this.#pushed++, tile]);
+    for (let i = heap.length - 1; i > 0;) {
+      const up = (i - 1) >> 1;
+      if (!this.#less(heap[i], heap[up])) break;
+      [heap[i], heap[up]] = [heap[up], heap[i]];
+      i = up;
+    }
+  }
+  pop() {
+    const heap = this.#heap;
+    if (!heap.length) return undefined;
+    const top = heap[0], last = heap.pop();
+    if (heap.length) {
+      heap[0] = last;
+      for (let i = 0; ;) {
+        const l = 2 * i + 1, r = l + 1;
+        let min = i;
+        if (l < heap.length && this.#less(heap[l], heap[min])) min = l;
+        if (r < heap.length && this.#less(heap[r], heap[min])) min = r;
+        if (min === i) break;
+        [heap[i], heap[min]] = [heap[min], heap[i]];
+        i = min;
+      }
+    }
+    return top[2];
+  }
+}
+
+// Length of a route of tiles in walk units.
+function routeLength(tiles) {
+  let length = 0;
+  for (let i = 1; i < tiles.length; i++) {
+    const a = coordinates(tiles[i - 1]), b = coordinates(tiles[i]);
+    length += Math.hypot(a.x - b.x, a.y - b.y);
+  }
+  return length;
 }
 
 export function batch(session, commands, timeout) {
@@ -196,16 +241,15 @@ export async function walkTo({ session, target, face = false, run = false, withi
       // runs the graph vouches for. Route length, not crow-flight distance, tracks progress.
       const path = face || arrived ? [] : findPath(state.grid, player.tile, tile, within);
       if (scaled && !planned && path.length) {
-        deadline = Math.max(deadline, begun + path.length * STEP_MS + 10000);
+        deadline = Math.max(deadline, begun + Math.ceil(routeLength([player.tile, ...path]) / STEP - 1e-6) * STEP_MS + 10000);
         planned = true;
       }
       // Head for the furthest node of the route that a straight line on the graph reaches:
       // along a hex direction, or 30° off two of them, which cuts a zigzag without a turn per
       // step. The route's shape before that node doesn't matter.
       let waypoint = goal, steps = 0, line = 0;
-      const avoid = nearRuin(state.ruins);
       for (let k = path.length - 1; k >= 0; k--) {
-        line = straightRun(state.grid, player.tile, path[k], avoid);
+        line = straightRun(state.grid, player.tile, path[k]);
         if (line) {
           waypoint = coordinates(path[k]);
           steps = k + 1;
@@ -216,7 +260,10 @@ export async function walkTo({ session, target, face = false, run = false, withi
       const turn = Math.atan2(Math.sin(delta), Math.cos(delta));
       const aligned = Math.abs(turn) <= TOLERANCE || (heading === undefined && distance(waypoint) < 0.01);
       if (level && face && aligned) return player;
-      const error = (face ? 0 : (path.length - steps) * STEP + distance(waypoint)) + Math.abs(tilt) + Math.abs(turn);
+      // Route length still to go (a diagonal is √3 steps long), so a replan onto diagonals
+      // doesn't read as lost ground.
+      const rest = steps ? routeLength(path.slice(steps - 1)) : routeLength([player.tile, ...path]);
+      const error = (face ? 0 : rest + distance(waypoint)) + Math.abs(tilt) + Math.abs(turn);
       if (error < best - 0.02) {
         best = error;
         lastProgress = runner.now();

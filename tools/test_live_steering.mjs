@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { fileURLToPath } from "node:url";
 import { gameState, select } from "./game-state.mjs";
-import { coordinates, findPath, hexDistance, nearRuin, straightRun, visit, walkTo } from "./walk-to.mjs";
+import { coordinates, findPath, hexDistance, straightRun, visit, walkTo } from "./walk-to.mjs";
 import { place, placeArgs } from "./place.mjs";
 import { askJev } from "./jev.mjs";
 
@@ -353,16 +353,27 @@ test("shared classifier forwards a typed question and suppresses provider errors
   assert.deepEqual(await askJev(state, "check", question, { piRegistry }), { status: "unavailable" });
 });
 
-// Every tile open, every edge to a tile on the map present.
-function openGrid(width, height) {
-  return Array.from({ length: height }, (_, y) => Array.from({ length: width }, (_, x) => {
-    const right = x + y % 2;
-    const adjacent = [[x + 1, y], [right, y + 1], [right - 1, y + 1], [x - 1, y], [right - 1, y - 1], [right, y - 1]];
-    return adjacent.reduce((bits, [c, r], d) => c >= 0 && r >= 0 && c < width && r < height ? bits | (1 << d) : bits, 0);
-  }));
+// The tiles round (x, y) in walk graph bit order: neighbours E, SE, SW, W, NW, NE, then the
+// diagonals between each and the next.
+function around(x, y) {
+  const right = x + y % 2;
+  const adjacent = [[x + 1, y], [right, y + 1], [right - 1, y + 1], [x - 1, y], [right - 1, y - 1], [right, y - 1]];
+  // A diagonal is the neighbour in direction d + 1 of the neighbour in direction d.
+  const diagonals = adjacent.map(([c, r], d) => {
+    const right2 = c + r % 2;
+    return [[c + 1, r], [right2, r + 1], [right2 - 1, r + 1], [c - 1, r], [right2 - 1, r - 1], [right2, r - 1]][(d + 1) % 6];
+  });
+  return [...adjacent, ...diagonals];
 }
 
-test("straight runs follow hex directions or run 30° between two, only past open edges", () => {
+// Every tile open, every edge to a tile on the map present, diagonals included unless `plain`.
+function openGrid(width, height, plain = false) {
+  return Array.from({ length: height }, (_, y) => Array.from({ length: width }, (_, x) =>
+    around(x, y).reduce((bits, [c, r], d) =>
+      (!plain || d < 6) && c >= 0 && r >= 0 && c < width && r < height ? bits | (1 << d) : bits, 0)));
+}
+
+test("straight runs follow hex directions or run 30° between two, only along open edges", () => {
   const grid = openGrid(10, 10);
   assert.equal(straightRun(grid, [1, 4], [6, 4]), 5);
   // 30° between E and SE from (2,2): (3,3), then (5,4). The first one's flanks are (3,2) and (2,3).
@@ -370,28 +381,47 @@ test("straight runs follow hex directions or run 30° between two, only past ope
   assert.equal(straightRun(grid, [2, 2], [5, 4]), 2);
   assert.equal(straightRun(grid, [2, 2], [5, 5]), 0, "not on a hex line or a diagonal");
   assert.equal(straightRun(grid, [2, 2], [2, 2]), 0);
-  // Cut the edge between the first diagonal's flanks, B = (3,2) and D = (2,3): no diagonal.
+  // Close the second diagonal, (3,3) to (5,4) (bit 6, between E and SE): only the first is left.
   const cut = structuredClone(grid);
-  cut[2][3] &= ~(1 << 2); // (3,2) SW
-  cut[3][2] &= ~(1 << 5); // (2,3) NE
+  cut[3][3] &= ~(1 << 6);
   assert.equal(straightRun(cut, [2, 2], [5, 4]), 0);
-  // A blocked flank (no edges at all) stops it too; a hex line beside it still works.
-  const tree = structuredClone(grid);
-  tree[3][2] = 0;
-  assert.equal(straightRun(tree, [2, 2], [5, 4]), 0);
-  assert.equal(straightRun(tree, [2, 2], [5, 2]), 3);
-  // Beside a ruin only hex lines: its uprights can stand between the edges a diagonal relies on.
+  assert.equal(straightRun(cut, [2, 2], [3, 3]), 1);
+  // Trunks on both flanks, B = (3,2) and D = (2,3), with no edges at all: the game still
+  // vouches for the diagonal between them, half a step from both. A hex line through one fails.
+  const trees = structuredClone(grid);
+  trees[2][3] = trees[3][2] = 0;
+  assert.equal(straightRun(trees, [2, 2], [5, 4]), 2);
+  assert.equal(straightRun(trees, [2, 2], [5, 2]), 0);
   assert.deepEqual([hexDistance([2, 2], [5, 4]), hexDistance([7, 1], [7, 9]), hexDistance([3, 3], [3, 3])], [4, 8, 0]);
-  const avoid = nearRuin([{ tile: [6, 5], radius: 1 }]);
-  assert.ok(avoid([5, 4]) && avoid([8, 5]) && !avoid([4, 4]));
-  assert.equal(straightRun(grid, [2, 2], [5, 4], avoid), 0);
-  assert.equal(straightRun(grid, [2, 2], [3, 3], avoid), 1);
-  assert.equal(straightRun(grid, [2, 4], [8, 4], avoid), 6);
 });
+
+test("routes slip between trunks on diagonals and measure them √3 steps long", () => {
+  // Column 3 of a 7×7 graph is a belt of trees, closed from top to bottom: no tile of it and no
+  // edge into it. Without diagonals there is no way across.
+  const belt = (grid, keep) => grid.map((row, y) => row.map((bits, x) => x === 3 ? 0 :
+    around(x, y).reduce((out, [c], d) => {
+      const crosses = c === 3 || (d >= 6 && (x < 3) !== (c < 3));
+      return crosses && !(keep?.[0] === x && keep?.[1] === y && keep?.[2] === d) ? out & ~(1 << d) : out;
+    }, bits)));
+  assert.throws(() => findPath(belt(openGrid(7, 7, true)), [1, 3], [5, 3]), /No walkable path/);
+  // One diagonal from (2,3) between the trunks on (3,3) and (3,4) to (4,4) (E then SE, bit 6).
+  assert.deepEqual(around(2, 3)[6], [4, 4]);
+  const gap = belt(openGrid(7, 7), [2, 3, 6]);
+  const route = findPath(gap, [1, 3], [5, 3]);
+  const at = route.findIndex(([x, y]) => x === 4 && y === 4);
+  assert.deepEqual(route[at - 1], [2, 3], JSON.stringify(route));
+  assert.throws(() => findPath(gap, [5, 3], [1, 3]), /No walkable path/, "the reverse bit is another edge");
+  // In the open a diagonal never stands in for two steps along a line: E, E stays E, E.
+  assert.deepEqual(findPath(openGrid(7, 7), [1, 3], [3, 3]), [[2, 3], [3, 3]]);
+  // But it is the shorter way to the tile beyond two neighbours.
+  assert.deepEqual(findPath(openGrid(7, 7), [2, 2], [3, 3]), [[3, 3]]);
+});
+
 
 test("walk cuts a zigzag with one turn and one run, and a long route gets a longer budget", async () => {
   const grid = openGrid(12, 12);
-  // Due south from (7,1) to (7,9): the BFS route zigzags SE and SW; 4 diagonals in a line serve.
+  // Due south from (7,1) to (7,9): without diagonals the route zigzags SE and SW; with them it
+  // is 4 diagonals in a line.
   const goal = coordinates([7, 9]);
   const from = coordinates([7, 1]);
   const presses = [];
@@ -405,9 +435,11 @@ test("walk cuts a zigzag with one turn and one run, and a long route gets a long
       if (keys.includes("w")) pose = { ...pose, ...goal, tile: [7, 9] };
     },
   };
-  const route = findPath(grid, [7, 1], [7, 9]);
-  assert.equal(route.length, 8);
-  assert.ok(route.some(([c]) => c !== 7), "the hex route leaves the straight line");
+  const zigzag = findPath(openGrid(12, 12, true), [7, 1], [7, 9]);
+  assert.equal(zigzag.length, 8);
+  assert.ok(zigzag.some(([c]) => c !== 7), "the hex route leaves the straight line");
+  assert.equal(straightRun(openGrid(12, 12, true), [7, 1], [7, 9]), 0);
+  assert.deepEqual(findPath(grid, [7, 1], [7, 9]), [[7, 3], [7, 5], [7, 7], [7, 9]]);
   assert.equal(straightRun(grid, [7, 1], [7, 9]), 4);
   const player = await walkTo({ session, target: "7,9", run: true, within: 0 }, runner);
   assert.deepEqual(player.tile, [7, 9]);
