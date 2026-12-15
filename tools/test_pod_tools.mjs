@@ -450,3 +450,19 @@ test("--pod looks at a planned tile again from other sides after a missed hover 
   assert.deepEqual([placed.reason, placed.flag, placed.planned, placed.retries.length], [undefined, hub, true, 1]);
   assert.ok(flags.log.includes(`walk ${turnAbout(hub, [26, 12], 3)} within 2`));
 });
+
+test("a road end that misses its hover is aimed at again from the flag's far side", async () => {
+  const hq = [20, 10];
+  const open = [{ tile: [26, 10], stand: [26, 12], free: 6, roadLen: 6, linkTo: hq }];
+  const game = podGame({ flags: [hq], open });
+  // The first look at the HQ flag picks its neighbour, as from a stand behind a wall.
+  const screen = game.screen;
+  let looks = 0;
+  game.screen = tile => same(tile, hq) && looks++ === 0 ? { x: 210, y: 100 } : screen(tile);
+  const result = await placeFlag({ session, near: [26, 10], create: true, connectTo: hq }, game);
+  assert.equal(result.reason, undefined);
+  assert.deepEqual([result.flag, result.connectedTo, result.roadLen], [[26, 10], hq, 6]);
+  assert.ok(game.log.includes(`walk ${turnAbout(hq, [20, 12], 3)} within 2`), "walked round to the far side");
+  assert.equal(game.clicks.filter(c => c.tool === "road" && same(c.hover, [21, 10])).length, 0, "never clicked the wrong tile");
+  assert.equal(game.roads.length, 1);
+});

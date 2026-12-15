@@ -88,6 +88,26 @@ export function rankOpenSites(sites, { near, connectTo, prefer = null } = {}) {
 const flagReady = s => s.tool === "flag" && s.panel === "none" && Array.isArray(s.sites);
 
 /**
+ * Aim the started road at `target` (a `roadTargets` entry). When the hover lands on another tile
+ * (picking from that stand hits a neighbour), nothing was clicked: walk round to the target's far
+ * side, then a third side, take the stand the game lists from there and aim again.
+ */
+async function aimRoad(ctx, target, from) {
+  for (let views = 0; ; views++) {
+    try {
+      return await ctx.aim(target, "road");
+    } catch (error) {
+      if (views >= 2 || same(ctx.state.hover, target.tile) || !same(ctx.state.roads.start, from)) throw error;
+      await ctx.runner.walk(turnAbout(target.tile, target.stand, views === 0 ? 3 : 2), false, ctx.budget(20000), 2);
+      await ctx.wait(`road targets from the ${views === 0 ? "far" : "third"} side`, s => Array.isArray(s.roadTargets));
+      const again = ctx.state.roadTargets.find(t => same(t.tile, target.tile));
+      if (!again) throw error;
+      target = again;
+    }
+  }
+}
+
+/**
  * With a road started at `from` (or the flag tool on it: then 2 and a click start one), end it at
  * the flag `to` through `roadTargets`, which lists the focus targets first. Returns its steps.
  */
@@ -106,7 +126,7 @@ export async function drawRoad(ctx, from, to) {
     throw new Error(`No road from ${from} to ${to}: ${missing?.reason ?? "not a reachable linked flag"}`);
   }
   const before = ctx.state.roads.segments;
-  await ctx.aim(target, "road");
+  await aimRoad(ctx, target, from);
   if (!same(ctx.state.roads.start, from)) throw new Error(`Lost road start at ${from}`);
   await runner.input(click, ctx.budget());
   await ctx.wait(`road ${from} to ${to}`, s => !s.roads.start && s.roads.segments === before + 1);
