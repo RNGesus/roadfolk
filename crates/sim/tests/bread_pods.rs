@@ -1,4 +1,4 @@
-//! Bread-chain recipe (hub pods), as `docs/live-steering.md` gives it to a first-person scout,
+//! Bread chain (economy) goal trial, as `docs/live-steering.md` gives it to a first-person scout,
 //! replayed with the same world commands the game's input sends. `sim::pods::plan` picks the two
 //! hubs on the fresh world (the `?agent` snapshot's `podPlan`); `sim::pods::build` then places
 //! each step the way `tools/place-flag.mjs --new --pod N --split` and `tools/place.mjs KIND --pod

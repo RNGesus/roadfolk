@@ -63,6 +63,12 @@ impl Notice {
         }
     }
 
+    /// The region whose name is on screen, while it is.
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub fn shown(&self) -> Option<RegionId> {
+        (self.alpha() > 0.).then_some(self.current)
+    }
+
     fn alpha(&self) -> f32 {
         (self.elapsed / 0.32).min((2.8 - self.elapsed) / 0.75).clamp(0., 1.)
     }
@@ -136,5 +142,8 @@ mod tests {
         assert_eq!(notice.alpha(), 0.);
         notice.update(&regions, [(a, 1.), (b, 0.), (c, 0.)], 2.5);
         assert!((0.39..0.41).contains(&notice.alpha()));
+        assert_eq!(notice.shown(), Some(regions.at(a)));
+        notice.update(&regions, [(a, 1.), (b, 0.), (c, 0.)], 0.5);
+        assert_eq!(notice.shown(), None);
     }
 }

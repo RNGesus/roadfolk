@@ -1,9 +1,9 @@
 //! Compact, read-only browser observations. Only numbers, fixed labels and fieldless enum
 //! names enter the JSON; never interpolate arbitrary strings (seed text, messages, saves, etc.).
 
-use super::placement;
+use super::{landmarks::{region_index, Landmarks}, placement};
 use crate::{menu::App, walk::steering::{farm_room, free_neighbours, link, Focus}, Tool};
-use macroquad::prelude::{screen_height, screen_width, Vec2};
+use macroquad::prelude::{is_key_down, screen_height, screen_width, KeyCode, Vec2};
 use sim::{pods::Planner, BuildState, Building, Job, NodeId, Ware, WorkerState, World, OUTPUT_CAP, SE, UNREACHABLE};
 use std::fmt::Write;
 
@@ -62,7 +62,8 @@ pub(super) fn pod_plan(world: &World, tick: u64, planner: &Planner) -> String {
 /// The observation as JSON. `full_roads` adds `roads.paths`: every segment's end flags and path
 /// tiles, which can be large, so only `window.roadfolk.fullState()` asks for it. `focus` (from
 /// `window.roadfolk.focus`) lists walk sites near its point and measures roads to its targets.
-pub(super) fn snapshot(app: &App, full_roads: bool, focus: Option<&Focus>, pod_plan: Option<&str>) -> String {
+/// `marks` holds the world's fixed `regions` and `ruins`; in walk mode each ruin gains its `view`.
+pub(super) fn snapshot(app: &App, full_roads: bool, focus: Option<&Focus>, pod_plan: Option<&str>, marks: &Landmarks) -> String {
     let game = &app.game;
     let world = &game.world;
     let tile = |node: Option<NodeId>| match node {
@@ -111,6 +112,8 @@ pub(super) fn snapshot(app: &App, full_roads: bool, focus: Option<&Focus>, pod_p
         Some((len, to)) if !wanted.is_empty() => format!(r#","roadLen":{len},"linkTo":{}"#, tile(Some(to))),
         _ => String::new(),
     };
+    let views = walk.map(|w| w.landmark_views(world, &game.regions, &grid));
+    json.push_str(&marks.json(world, views.as_ref()));
     if let Some(w) = walk {
         write!(json, r#""walkGrid":[{}],"#, grid.chunks(world.map.w as usize)
             .map(|row| format!("{row:?}")).collect::<Vec<_>>().join(",")).unwrap();
@@ -196,8 +199,15 @@ pub(super) fn snapshot(app: &App, full_roads: bool, focus: Option<&Focus>, pod_p
     if let Some(walk) = &game.walk {
         let (pos, heading, pitch) = walk.pose();
         let facing = walk.pick(world, Vec2::new(screen_width(), screen_height()) * 0.5);
-        write!(json, r#""player":{{"x":{},"y":{},"heading":{heading},"pitch":{pitch},"tile":{},"facing":{}}},"#,
-            pos.x, pos.y, tile(Some(walk.node(&world.map))), tile(facing)).unwrap();
+        let here = walk.node(&world.map);
+        // Regions and ruins by their index in `regions` and `ruins`; null for none.
+        let index = |i: Option<usize>| i.map_or("null".into(), |i| i.to_string());
+        let notice = walk.region_notice().map(|id| region_index(&game.regions, id));
+        let looking = facing.and_then(|n| world.ruins.at(n)).and_then(|r| world.ruins.all().iter().position(|o| o.node == r.node));
+        // A movement key held this frame: the walker is trying to move, whether or not it can.
+        let walking = [KeyCode::W, KeyCode::A, KeyCode::S, KeyCode::D].into_iter().any(is_key_down);
+        write!(json, r#""player":{{"x":{},"y":{},"heading":{heading},"pitch":{pitch},"tile":{},"facing":{},"region":{},"notice":{},"facingRuin":{},"walking":{walking}}},"#,
+            pos.x, pos.y, tile(Some(here)), tile(facing), region_index(&game.regions, game.regions.at(here)), index(notice), index(looking)).unwrap();
     } else {
         let view = &game.view;
         write!(json, r#""camera":{{"x":{},"y":{},"zoom":{}}},"#, view.cam.x, view.cam.y, view.zoom).unwrap();

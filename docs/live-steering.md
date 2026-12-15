@@ -44,7 +44,9 @@ Two more calls ask the game for something and return a promise that the next fra
 | --- | --- |
 | `mode`, `panel` | `map`, `walk` or `menu`. Panels: `none`, `palette`, `stock`, `office`, or menu page `main`, `demos`, `new`, `load`, `save`, `options`. Menu data describes the underlying game or attract demo, not a seed preview. |
 | `seed`, `tick`, `speed`, `paused` | Generated world seed as a decimal string (lossless u64, not the typed name), simulation ticks (20 per game second), speed multiplier and pause toggle. An in-game menu also freezes play. |
-| `camera` or `player` | Map `{x,y,zoom}` in map world pixels and user zoom; walk `{x,y,heading,pitch,tile,facing}`. Walk `x,y` are ground units (18 per tile step), angles in radians. Heading from +x towards +y; positive pitch looks up. `tile` is the node underfoot; `facing` is the centre-screen pick (possibly a building, or `null` if nothing in reach). Both tiles use `[col,row]`. |
+| `camera` or `player` | Map `{x,y,zoom}` in map world pixels and user zoom; walk `{x,y,heading,pitch,tile,facing}`. Walk `x,y` are ground units (18 per tile step), angles in radians. Heading from +x towards +y; positive pitch looks up. `tile` is the node underfoot; `facing` is the centre-screen pick (possibly a building, or `null` if nothing in reach). Both tiles use `[col,row]`. Walk also gives `region` (index into `regions`), `notice` (the region whose name notice is on screen, or `null`), `facingRuin` (index into `ruins` when `facing` is on a ruin's footprint, else `null`) and `walking` (a movement key W, A, S or D is held). |
+| `regions` | Under `?agent` only, in world order: `{id,kind,name,anchor}`, where `id` is the index the `region` fields use, `kind` one of `Seat`, `Lakeshore`, `Highland`, `Woodland`, `Meadow`, and `anchor` the tile the name was generated for. In walk mode each also has `near`: the first tile, in walking order from the player, whose neighbours all lie in that region, or `null` when none can be reached from here. |
+| `ruins` | Under `?agent` only, in world order: `{kind,title,tile,radius,region}`, where `title` is the generated name, `tile` the centre, `radius` the footprint in steps and `region` the index of the region the ruin belongs to and is named after (usually, but not always, the region holding `tile`). In walk mode each also has `view`: `{stand,pitch}`, the reachable stand nearest the player in walking order, `radius`+1 or +2 steps from `tile`, from which facing `tile` at `pitch` points the centre-screen pick at the ruin from anywhere on the stand; `null` when none can be reached from here. `near` and `view` cost one walk-graph search per snapshot; the lists themselves are built once per world. |
 | `tool`, `hover`, `pin` | `inspect`, `flag`, `road` or a building kind; hovered tile and pinned issue tile, each `[column,row]` or `null`. |
 | `hoverLegal`, `hoverReason` | Would a click place the selected building/flag, start a road at a flag, or draw a valid segment? False also for inspect, no tile, a menu, or clicking the start again (cancels). A short reason such as `needs medium site` or `no road path` accompanies false. |
 | `sites` | With a building tool in **walk** mode: up to 32 `{tile:[col,row],stand:[col,row]}` pairs within 12 hex steps, nearest player first in **all directions**. Each footprint is legal and clear, with a reachable stand from which a pick ray hits the tile. Its southeast flag either joins the HQ network on placement or has a legal road path around the new footprint to a linked flag with a reachable stand. This is a snapshot, not a reservation: e.g. a farmer can claim a tile on your way there. Move, don't just turn, if empty. **Map** mode keeps up to eight on-screen `[col,row]` pairs outside the HUD, nearest camera first in a local 12-step search. Empty in menus. No road check on the map. Neither mode guarantees resources or staffing. With the **flag tool in walk mode** (`1`), `sites` lists up to 32 road tiles where a flag would split an existing road, `{tile,stand,road:[[col,row],[col,row]]}`, nearest first within 12 steps; `road` gives the flags at that road's ends. Stands use the same pick ray and aim points as building sites. Not listed on the map. |
@@ -55,7 +57,7 @@ Two more calls ask the game for something and return a promise that the next fra
 | `stock` | Nonzero warehouse totals keyed by ware, e.g. `Plank`, `Stone`, `Tools`. Missing means zero; excludes deliveries and workshop buffers. |
 | `keepAll` | Wares with **Keep all** enabled, excluding always-unlimited Log, Plank and Stone. |
 | `keepAllTargets` | While the stock panel is visible, clickable toggle centres by ware in viewport CSS pixels, e.g. `keepAllTargets.Bread` is `{x,y}`. Fixed and off-screen controls are omitted. |
-| `podPlan` | Under `?agent` only: the bread-chain pods `sim::pods` picked for this world (see [the recipe](#bread-chain-recipe-hub-pods)). While planning, `{ready:false,stage,done,of,plannedAt}` (`stage` is `hubs`, `pairs` or `trials`). Then `{ready:true,fits,plannedAt}`, plus `reason` when `fits` is false and, when a layout was built, `hq`, `farms`, `pods` (two `{hub,trunk,bakery,mill,millFlag,well,farms}` with tiles as `[col,row]`), `cost` and `stock` (`Plank`, `Stone`, `Tools`), `streaks` (the best streak from each trial start) and `tried` (layouts trialled). It is planned once per world, from the first frame outside a menu; `plannedAt` is that tick. |
+| `podPlan` | Under `?agent` only: the bread-chain pods `sim::pods` picked for this world (see [the recipe](#bread-chain-economy)). While planning, `{ready:false,stage,done,of,plannedAt}` (`stage` is `hubs`, `pairs` or `trials`). Then `{ready:true,fits,plannedAt}`, plus `reason` when `fits` is false and, when a layout was built, `hq`, `farms`, `pods` (two `{hub,trunk,bakery,mill,millFlag,well,farms}` with tiles as `[col,row]`), `cost` and `stock` (`Plank`, `Stone`, `Tools`), `streaks` (the best streak from each trial start) and `tried` (layouts trialled). It is planned once per world, from the first frame outside a menu; `plannedAt` is that tick. |
 | `produced` | Cumulative “made so far” totals by ware, **not** inventory. Missing means zero. Compare `produced.Bread`, `produced.Flour` and `produced.Water` across ticks; starting supplies don't count. |
 | `buildings` | In world order: `kind`, `tile`, `status`; `connected:false` only when disconnected from HQ. `planned` waits for materials/a road, `building` has all materials. Both include `progress` (work fraction 0–1). Completed sites are `active` (storage/office), `working`, `idle` or `paused`. Planned/paused sites include a `reason`, e.g. `disconnected`, `materials`, `tools`, `stock target`, `inputs`, `output full` or `exhausted`. Completed buildings that consume wares have `inputs` (on-hand production wares including zeros; omitted for buildings without inputs, such as the HQ, Wells and Farms) and `output` (finished goods awaiting pickup, omitted when zero). For example `{"Flour":0,"Water":4}` identifies the Bakery's missing supply. Construction sites have neither field. |
 
@@ -80,7 +82,7 @@ state roads
 state buildings
 ```
 
-`node tools/place.mjs --session NAME KIND [--near COL,ROW] [--connect | --connect-to COL,ROW] [--spread N] [--split] [--no-pause]` (or `KIND --pod N [--split] [--no-pause]`, see [the bread-chain recipe](#bread-chain-recipe-hub-pods)) **pauses a running game for the call** (Space) and resumes it afterwards, also on failure, SIGINT or SIGTERM. A game you paused stays paused. `--no-pause` leaves the clock alone. At ×16 farmers sow fields faster than a walk to the stand, so keep the pause unless you are timing something. Walking, turning, hover and snapshots all work while paused. It then opens the palette, selects the named kind, takes the nearest listed site to the player or to `--near` (a preference, **not** a required tile; with a focus the sites are listed round that tile, so it can be anywhere the walk reaches), walks, faces, checks the exact hover and legality, clicks and verifies the new building. If a site goes stale or its hover misses or times out, it reads fresh sites and tries a different tile (up to three sites total); with `--pod` it only ever tries the planned tile. With `--connect` it uses `roadTarget` if needed, tries one different reachable linked flag on failure, and checks the building is linked and the road selection finished. Without it, a disconnected building leaves its flag selected for manual drawing.
+`node tools/place.mjs --session NAME KIND [--near COL,ROW] [--connect | --connect-to COL,ROW] [--spread N] [--split] [--no-pause]` (or `KIND --pod N [--split] [--no-pause]`, see [the bread-chain recipe](#bread-chain-economy)) **pauses a running game for the call** (Space) and resumes it afterwards, also on failure, SIGINT or SIGTERM. A game you paused stays paused. `--no-pause` leaves the clock alone. At ×16 farmers sow fields faster than a walk to the stand, so keep the pause unless you are timing something. Walking, turning, hover and snapshots all work while paused. It then opens the palette, selects the named kind, takes the nearest listed site to the player or to `--near` (a preference, **not** a required tile; with a focus the sites are listed round that tile, so it can be anywhere the walk reaches), walks, faces, checks the exact hover and legality, clicks and verifies the new building. If a site goes stale or its hover misses or times out, it reads fresh sites and tries a different tile (up to three sites total); with `--pod` it only ever tries the planned tile. With `--connect` it uses `roadTarget` if needed, tries one different reachable linked flag on failure, and checks the building is linked and the road selection finished. Without it, a disconnected building leaves its flag selected for manual drawing.
 
 Options for planned layouts:
 
@@ -106,63 +108,6 @@ One JSON result, e.g. `{"kind":"Farm","site":[27,29],"stand":[27,31],"connected"
 
 A stale site, missed hover or illegal tile is retried on a different listed tile, three tiles at most, within about 34 s (45 s with `--new`, plus 30 s for the road). A click that doesn't split a road is never repeated. One JSON line, e.g. `{"site":[34,38],"stand":[34,36],"road":[[33,36],[35,41]],"flags":9,"segments":8,"flag":[34,38],"connectedTo":null,"roadLen":null,"splits":[],"pausedForCall":true,"elapsedMs":6120}` (`--new` adds `free`, and with `--connect-to` fills `connectedTo`, `roadLen` and `splits`), plus `busiest` (the chosen `congestion` entry) and `retries` when they apply. It exits nonzero with `reason` on failure.
 
-### Bread-chain recipe (hub pods)
-
-Goal: two Bakeries running without a pause for 6,000 ticks on `?seed=N&walk&agent`, for any seed whose plan fits. Each Bakery gets its own pod, a hub flag with a 2–4 step trunk road to the HQ flag and short spurs:
-
-```text
-2–5 Farms ─► Mill ─► Hub flag ─(trunk)─► HQ flag
-                      │    ▲
-             Bakery (leaf)  Well (leaf)
-```
-
-Every road is split into 2–3 step segments (a 2-step segment carries 4.2 goods per 100 ticks, a 3-step one 2.8). The Bakery is a dead end off its hub, so no other goods pass its flag. The mix (2 Bakeries, 2 Mills, 2 Wells, 7 Farms) costs 33 Plank and 29 Stone of the starting 40 and 30, plus 9 of the 16 Tools: there is no material for an eighth Farm or a second try. Seven Farms grow a little less grain than two Bakeries use, so the streak lives on buffered grain and the exact tiles matter. About half of all hub pairs fail, and no simple measure of the layout tells which. Farms with little free grass round them (field room) grow least, and on cramped maps the split of the seven Farms between the two Mills decides whether any layout passes.
-
-**The game picks the tiles.** Under `?agent` the game plans the pods with `sim::pods`, the same code `crates/sim/tests/bread_pods.rs` runs headlessly, from the world at the first frame outside a menu (`plannedAt`). It takes hubs within 6 steps of the HQ flag with a 2–4 step trunk and four free sides, pairs hubs on different sides of the HQ whose trunks share no road, and ranks the pairs by field room round the Mills, then by haul. It then builds up to six of them on copies of the world (Keep all Bread, starting 0, 400 and 800 ticks after `plannedAt`) and keeps the first whose Bakeries both run for 6,000 ticks within 20,000 from every start. That is search 0, with 4 Farms round pod 1's Mill and 3 round pod 2's. Only if it finds no layout that passes does the planner search again with the Farms split 3+4 (search 1), then 2+5 (search 2), skipping layouts it already tried; `podPlan.search` says which search it is on or which one found the plan. A map search 0 covers keeps its plan. Planning is spread over frames and takes a few seconds of play, longer when it goes on to later searches; `podPlan.ready` turns true when it ends. Without `?agent` nothing is planned and the game is unchanged.
-
-`--pod N` (pod 1 or 2) makes `place-flag.mjs --new` and `place.mjs` read the tiles from `podPlan`: the hub, then the Bakery, Mill and Well round it, then each Farm round its Mill's flag in plan order. Each call places its building on the planned tile or fails without clicking, and every result says `"pod":N,"planned":true`. A missed hover on a planned tile, or on the flag a road ends at, is aimed at again from the tile's far side, then from a third side. If the planned tile isn't listed (the world has drifted from the plan), it stops with `the map differs from podPlan`. **Buildings can't be moved later**, so stop at the first failure and report it. After a result with a `reason`, check `state buildings`. With no building at its `site`, nothing was placed and the same command may be run once more. With the building there but `"connected":false`, only the road failed: don't rerun the call; draw the road from its `flag` to `connectedTo` by hand (see Manual walking and picking) and check `roads.disconnected` is 0.
-
-Run each command once and read its JSON before the next. Keep the game paused from the first seconds of play until everything is placed: the trials cover placement 0–800 ticks after `plannedAt`.
-
-1. Pause, read the plan and keep all Bread (and nothing else):
-   ```sh
-   ab press Space; state paused --wait 'state.paused'
-   state podPlan --wait 'state.podPlan?.ready' --timeout 60000
-   ab press i; state keepAllTargets.Bread --wait 'state.panel === "stock"'   # {"x":X,"y":Y}
-   ab mouse move X Y; ab mouse down left; ab mouse up left
-   state keepAll --wait 'state.keepAll.includes("Bread")'; ab press i
-   ```
-   With `"fits":false` **place nothing**: report the seed and `reason`, and pick another seed. The reasons are `no two hubs on different sides leave sites for all thirteen buildings, with the seven Farms split 4+3, 3+4 or 2+5`, `no layout kept both Bakeries running in the headless trials with seven Farms split 4+3, 3+4 or 2+5, and the start stock's Stone allows no more Farms: pick another seed`, and `the start stock doesn't cover the buildings`. An eighth Farm would need 32 Stone of the 30, and the tools have no Quarry variant. With `"fits":true`, `farms` is 7, split between the pods as `pods[0].farms` and `pods[1].farms` list them, and `cost` is what the buildings take from `stock`.
-2. Pod 1, its hub and three spurs:
-   ```sh
-   node tools/place-flag.mjs --session "$name" --new --pod 1 --split
-   for kind in Bakery Mill Well; do node tools/place.mjs --session "$name" $kind --pod 1 --split || break; done
-   ```
-3. Pod 2 the same way with `--pod 2`.
-4. Pod 1's Farms round its Mill, then pod 2's, one call per planned tile (4+3, 3+4 or 2+5):
-   ```sh
-   for pod in 1 2; do
-     n=$(state podPlan.pods.$((pod - 1)).farms.length)
-     for i in $(seq "$n"); do node tools/place.mjs --session "$name" Farm --pod $pod --split || break 2; done
-   done
-   ```
-   A call after the pod's last planned Farm fails with `planned Farms are all placed` and places nothing.
-   Far Farms join the Mill's branch (`viaBranch:true`, `connectedTo` another flag behind the Mill), as they did in the trials.
-5. Check: every call exited 0 with `planned:true` and no `reason`; `state buildings` lists 2 Bakery, 2 Mill, 2 Well and 7 Farm, and `state roads.disconnected` is 0. If a `--split` stopped part-way, run `node tools/place-flag.mjs --session "$name" --split-road FLAG --to CONNECTEDTO` with that result's fields. `unsplit` segments are expected (no tile can take a flag).
-6. Export the world (`export-save.mjs`) if you want to replay the exact run headlessly. Then unpause and go to ×16 one step at a time: `ab press Space`, then `ab press =; state speed --wait 'state.speed === 2'`, and the same for 4, 8 and 16.
-7. Sample `buildings` until both Bakeries have gone 6,000 ticks without `paused` (`working`, or `idle` between loaves); at ×16 that is about 20 s of real time, starting near tick 3,000.
-
-Seed 7 worked example (`podPlan` at tick 0, one layout tried, streaks 6000 from all three starts):
-
-| | hub (trunk) | Bakery | Mill (flag) | Well | Farms |
-| --- | --- | --- | --- | --- | --- |
-| pod 1 | 36,34 (4) | 35,35 | 36,31 (37,32) | 37,33 | 40,30 · 46,26 · 48,33 · 32,39 |
-| pod 2 | 29,32 (4) | 28,33 | 30,30 (30,31) | 27,32 | 28,28 · 22,27 · 24,33 |
-
-`crates/sim/tests/bread_pods.rs` builds the picked layouts for seeds 7, 20, 46 (search 1) and 36 (search 2) exactly as the tools would, checks that each building lands on its planned tile and every Bakery flag is a leaf, and asserts the 6,000-tick streak from three other start ticks. Its ignored `report_picked_pods_on_seeds_1_to_60` prints each unique map's plan, search, cost, best streak and planning time: `cargo test --release -p sim --test bread_pods -- --ignored --nocapture`. Of the 31 maps in seeds 1–60, 28 fit and pass (24 from search 0, seeds 32, 42 and 46 from search 1, seed 36 from search 2). Seeds 1, 12 and 22 don't fit: their ground is so crowded with trees and water that no hub pair leaves seven roomy Farm sites, even with hubs up to 10 steps out, trunks up to 8 steps and ten times the pairs and trials.
-
-One run on `?seed=20&walk&agent` on the iGPU (paused at tick 10, plan ready about 9 s after load) took 15 placement calls after the Keep all step, all on planned tiles, and about 4 real minutes; pod 2's Mill needed the far-side look (`retries`). Sampling at ×16 saw both Bakeries unpaused from tick 8,245 to 14,297, and the world exported before unpausing replays headlessly with both Bakeries running from tick 3,226 to the end of the replay at tick 20,010.
-
 ### Map shots during a first-person trial
 
 `node tools/map-shot.mjs --session NAME --out PATH.png [--around COL,ROW --radius N] [--width PX]` takes one cropped picture of the overhead map and then returns to first person. **In a first-person trial never press F yourself; a map shot is the one exception.** Use it every 5 real minutes and at the end of a trial. It only observes: it never left-clicks and never places anything in map mode. In order, it:
@@ -177,7 +122,9 @@ F re-enters the walk south of the spot the map looked at, not where you stood. W
 
 ### Manual walking and picking
 
-`node tools/walk-to.mjs --session NAME COL,ROW [--run] [--within N] [--timeout ms]` follows a shortest path using arrow and W presses (Shift with `--run`). It replans after each observation. It stops within one straight-line tile step by default; `--within 0` means stand on that tile. A blocked destination may still have a reachable neighbour within range. No path fails immediately. After 2 s without progress it backs off once (S) and replans. A further 4 s stall or a timeout (default 30000 ms) prints the last player state and exits nonzero. `--face COL,ROW --heading RAD [--pitch RAD]` turns to an exact recorded pose instead of towards the tile. The read-only `window.roadfolk.walkGrid()` returns a copy of the last walk graph or `null` outside walk mode. Each `[row][col]` mask has outgoing bits 0–5 for E, SE, SW, W, NW, NE. Centres and points along edges use walk collision checks: every half unit near building and ruin walls. The edges leaving the player's own spot replay the sliding movement itself, so a corner the walker would push into isn't planned. Key timing can still drift.
+`node tools/walk-to.mjs --session NAME COL,ROW [--run] [--within N] [--timeout ms]` follows a shortest path using arrow and W presses (Shift with `--run`). It heads for the furthest path tile it can reach in a straight line, along a hex direction or 30° between two (never past a blocked flank, and not diagonally within a step of a ruin), and replans after each observation; presses last up to 1.2 s, or 2.4 s along a straight run of 3 steps or more. It stops within one straight-line tile step by default; `--within 0` means stand on that tile. A blocked destination may still have a reachable neighbour within range. No path fails immediately. After 2 s without progress it backs off once (S) and replans. A further 4 s stall or a timeout (default 30000 ms, or 2 s per step of the first route plus 10 s when that is longer: about 130 s across a 60-step detour) prints the last player state and exits nonzero. `--face COL,ROW --heading RAD [--pitch RAD]` turns to an exact recorded pose instead of towards the tile. The read-only `window.roadfolk.walkGrid()` returns a copy of the last walk graph or `null` outside walk mode. Each `[row][col]` mask has outgoing bits 0–5 for E, SE, SW, W, NW, NE. Centres and points along edges use walk collision checks: every half unit near building and ruin walls. The edges leaving the player's own spot replay the sliding movement itself, so a corner the walker would push into isn't planned. Key timing can still drift.
+
+`node tools/walk-to.mjs --session NAME --ruin N` walks to ruin N's `view.stand`, faces its tile at the view's pitch (then three nearby pitches if the pick misses) and prints `{ruin,title,stand,looking,onStand,player}`; `--region N` walks to region N's `near` tile and prints `{region,name,near,entered,player}`. Both read the view once, from where you stand, and fail at once with `No reachable viewpoint` or `No reachable tile` when the snapshot has `null`.
 
 To use a `sites` entry or `roadTarget` yourself:
 
@@ -284,17 +231,98 @@ kill "$server"  # only the server you started
 
 ## Goal trials
 
-A goal trial gives a scout a fixed amount of real time (usually 15 minutes) to reach a goal stated in game terms, for example "two Bakeries working without pause for 6,000 ticks". The lead writes the brief and checks the result from the CSV, not from the scout's report. Every trial brief should say:
+A goal trial gives a scout a fixed amount of real time (usually 15 minutes) to reach a goal stated in game terms, such as "two Bakeries working without pause for 6,000 ticks" or "visit every ruin and region". The lead writes the brief and checks the result from the sampler's CSV, not from the scout's report. The trials below are worked examples; a new trial follows the same shape. Every brief says:
 
-- **URL and mode.** For example `?seed=7&walk&agent` on the iGPU, with the radeonsi renderer confirmed. First-person trials allow F only inside `map-shot.mjs`.
-- **Pass rule.** It is checked against exact state: the window length in ticks, `paused` samples per building, and the output rise.
-- **Keep all.** Turn it on only for the final product. Keep all on intermediates removes the stock-target back-pressure and floods the roads.
-- **Sampler.** Don't write one: run `node tools/sample.mjs --session NAME --out target/steer/bread.csv &` (defaults: `--kind Bakery --count 2 --ware Bread --interval 1000`) and stop it with `kill`. It appends one CSV row per real second: tick, mode, paused, speed, then tile, status, reason and inputs of each connected building of that kind, then the produced count. `node tools/sample.mjs --report target/steer/bread.csv [--need 6000]` prints the longest `strict` stretch (every building `working` in walk samples, game unpaused) and the longest `unpaused` one (no building `paused`; `idle` between two cycles counts as running), each with `from`, `to`, `span`, the produced `rise` and `pass`, plus sample counts by mode. Report both.
-- **Map shots.** Take one at 5 and 10 real minutes and one at the end (`map-05.png`, `map-10.png`, `map-end.png`), saved with `--around` the HQ.
-- **Jev check per map shot (advisory).** Pipe only tick, buildings (`kind`, `tile`, `status`, `reason`, `inputs`), `congestion`, the relevant stock and produced counts to `jev-ask.mjs` with a yes/no question such as "Is the economy flowing?". Record `p` in `jev.csv`. Never decide pass or fail from it; report where it disagrees with the exact state.
+- **URL and mode.** For example `?seed=20&walk&agent` on the iGPU, with the radeonsi renderer confirmed. First-person trials allow F only inside `map-shot.mjs`.
+- **Goal and pass rule,** checked against exact state by a sampler report, never by eye or by Jev.
+- **Sampler or tracker.** Don't write one. `tools/sample.mjs` samples once per real second into a CSV, in the background (`&`), stopped with `kill`; `--report CSV` prints the pass check as one JSON line. Buildings mode (the default) follows one building kind; `--track player` follows the walker.
+- **Map shots.** One at 5 and 10 real minutes and one at the end (`map-05.png`, `map-10.png`, `map-end.png`), with [`map-shot.mjs`](#map-shots-during-a-first-person-trial).
+- **Jev check per map shot (advisory).** Pipe only the few fields the question needs to `jev-ask.mjs` with a yes/no question (each example names them). Record `p` in `jev.csv`. Never decide pass or fail from it; report where it disagrees with the exact state.
 - **Budget.** Aim for under 60 tool calls: chain commands that need no judgment, and don't write offline planners. Take at most 10 screenshots in total.
-- **End.** Save `state --full` to `final-state.json`, export with `export-save.mjs` to `final.rfworld`, take the end map shot, then close the browser and the server.
-- **Report.** Outcome against the pass rule, a timeline, the final buildings, roads and stock, every problem with its exact command and output, the Jev table, artifact paths, and counts of tool calls and failed tool calls.
+- **End.** Stop the sampler, save `state --full` to `final-state.json`, export with `export-save.mjs` to `final.rfworld`, take the end map shot, then close the browser and the server.
+- **Report.** The `--report` JSON and the outcome against the pass rule, a timeline, the relevant final state, every problem with its exact command and output, the Jev table, artifact paths, and counts of tool calls and failed tool calls.
+
+### Bread chain (economy)
+
+**Goal:** two Bakeries running without a pause for 6,000 ticks on `?seed=N&walk&agent`, for any seed whose plan fits. **Pass rule:** `node tools/sample.mjs --report target/steer/bread.csv` gives a `strict` or `unpaused` stretch with `pass:true` (below). **Keep all** only on the final product (Bread): Keep all on intermediates removes the stock-target back-pressure and floods the roads. **Jev per map shot:** pipe tick, buildings (`kind`, `tile`, `status`, `reason`, `inputs`), `congestion`, the relevant stock and produced counts, and ask e.g. "Is the economy flowing?".
+
+Each Bakery gets its own pod, a hub flag with a 2–4 step trunk road to the HQ flag and short spurs:
+
+```text
+2–5 Farms ─► Mill ─► Hub flag ─(trunk)─► HQ flag
+                      │    ▲
+             Bakery (leaf)  Well (leaf)
+```
+
+Every road is split into 2–3 step segments (a 2-step segment carries 4.2 goods per 100 ticks, a 3-step one 2.8). The Bakery is a dead end off its hub, so no other goods pass its flag. The mix (2 Bakeries, 2 Mills, 2 Wells, 7 Farms) costs 33 Plank and 29 Stone of the starting 40 and 30, plus 9 of the 16 Tools: there is no material for an eighth Farm or a second try. Seven Farms grow a little less grain than two Bakeries use, so the streak lives on buffered grain and the exact tiles matter. About half of all hub pairs fail, and no simple measure of the layout tells which. Farms with little free grass round them (field room) grow least, and on cramped maps the split of the seven Farms between the two Mills decides whether any layout passes.
+
+**The game picks the tiles.** Under `?agent` the game plans the pods with `sim::pods`, the same code `crates/sim/tests/bread_pods.rs` runs headlessly, from the world at the first frame outside a menu (`plannedAt`). It takes hubs within 6 steps of the HQ flag with a 2–4 step trunk and four free sides, pairs hubs on different sides of the HQ whose trunks share no road, and ranks the pairs by field room round the Mills, then by haul. It then builds up to six of them on copies of the world (Keep all Bread, starting 0, 400 and 800 ticks after `plannedAt`) and keeps the first whose Bakeries both run for 6,000 ticks within 20,000 from every start. That is search 0, with 4 Farms round pod 1's Mill and 3 round pod 2's. Only if it finds no layout that passes does the planner search again with the Farms split 3+4 (search 1), then 2+5 (search 2), skipping layouts it already tried; `podPlan.search` says which search it is on or which one found the plan. A map search 0 covers keeps its plan. Planning is spread over frames and takes a few seconds of play, longer when it goes on to later searches; `podPlan.ready` turns true when it ends. Without `?agent` nothing is planned and the game is unchanged.
+
+`--pod N` (pod 1 or 2) makes `place-flag.mjs --new` and `place.mjs` read the tiles from `podPlan`: the hub, then the Bakery, Mill and Well round it, then each Farm round its Mill's flag in plan order. Each call places its building on the planned tile or fails without clicking, and every result says `"pod":N,"planned":true`. A missed hover on a planned tile, or on the flag a road ends at, is aimed at again from the tile's far side, then from a third side. If the planned tile isn't listed (the world has drifted from the plan), it stops with `the map differs from podPlan`. **Buildings can't be moved later**, so stop at the first failure and report it. After a result with a `reason`, check `state buildings`. With no building at its `site`, nothing was placed and the same command may be run once more. With the building there but `"connected":false`, only the road failed: don't rerun the call; draw the road from its `flag` to `connectedTo` by hand (see Manual walking and picking) and check `roads.disconnected` is 0.
+
+Run each command once and read its JSON before the next. Keep the game paused from the first seconds of play until everything is placed: the trials cover placement 0–800 ticks after `plannedAt`.
+
+1. Pause, read the plan and keep all Bread (and nothing else):
+   ```sh
+   ab press Space; state paused --wait 'state.paused'
+   state podPlan --wait 'state.podPlan?.ready' --timeout 60000
+   ab press i; state keepAllTargets.Bread --wait 'state.panel === "stock"'   # {"x":X,"y":Y}
+   ab mouse move X Y; ab mouse down left; ab mouse up left
+   state keepAll --wait 'state.keepAll.includes("Bread")'; ab press i
+   ```
+   With `"fits":false` **place nothing**: report the seed and `reason`, and pick another seed. The reasons are `no two hubs on different sides leave sites for all thirteen buildings, with the seven Farms split 4+3, 3+4 or 2+5`, `no layout kept both Bakeries running in the headless trials with seven Farms split 4+3, 3+4 or 2+5, and the start stock's Stone allows no more Farms: pick another seed`, and `the start stock doesn't cover the buildings`. An eighth Farm would need 32 Stone of the 30, and the tools have no Quarry variant. With `"fits":true`, `farms` is 7, split between the pods as `pods[0].farms` and `pods[1].farms` list them, and `cost` is what the buildings take from `stock`.
+2. Pod 1, its hub and three spurs:
+   ```sh
+   node tools/place-flag.mjs --session "$name" --new --pod 1 --split
+   for kind in Bakery Mill Well; do node tools/place.mjs --session "$name" $kind --pod 1 --split || break; done
+   ```
+3. Pod 2 the same way with `--pod 2`.
+4. Pod 1's Farms round its Mill, then pod 2's, one call per planned tile (4+3, 3+4 or 2+5):
+   ```sh
+   for pod in 1 2; do
+     n=$(state podPlan.pods.$((pod - 1)).farms.length)
+     for i in $(seq "$n"); do node tools/place.mjs --session "$name" Farm --pod $pod --split || break 2; done
+   done
+   ```
+   A call after the pod's last planned Farm fails with `planned Farms are all placed` and places nothing.
+   Far Farms join the Mill's branch (`viaBranch:true`, `connectedTo` another flag behind the Mill), as they did in the trials.
+5. Check: every call exited 0 with `planned:true` and no `reason`; `state buildings` lists 2 Bakery, 2 Mill, 2 Well and 7 Farm, and `state roads.disconnected` is 0. If a `--split` stopped part-way, run `node tools/place-flag.mjs --session "$name" --split-road FLAG --to CONNECTEDTO` with that result's fields. `unsplit` segments are expected (no tile can take a flag).
+6. Export the world (`export-save.mjs`) if you want to replay the exact run headlessly. Then unpause and go to ×16 one step at a time: `ab press Space`, then `ab press =; state speed --wait 'state.speed === 2'`, and the same for 4, 8 and 16.
+7. Let it run until both Bakeries have gone 6,000 ticks without `paused` (`working`, or `idle` between loaves); at ×16 that is about 20 s of real time, starting near tick 3,000.
+
+**Sampler (buildings mode).** Start it before step 1 with `node tools/sample.mjs --session "$name" --out target/steer/bread.csv &` (defaults: `--kind Bakery --count 2 --ware Bread --interval 1000`) and stop it with `kill`. It appends one CSV row per real second: tick, mode, paused, speed, then tile, status, reason and inputs of each connected building of that kind, then the produced count. `node tools/sample.mjs --report target/steer/bread.csv [--need 6000]` prints the longest `strict` stretch (every building `working` in walk samples, game unpaused) and the longest `unpaused` one (no building `paused`; `idle` between two cycles counts as running), each with `from`, `to`, `span`, the produced `rise` and `pass`, plus sample counts by mode. Report both.
+
+Seed 7 worked example (`podPlan` at tick 0, one layout tried, streaks 6000 from all three starts):
+
+| | hub (trunk) | Bakery | Mill (flag) | Well | Farms |
+| --- | --- | --- | --- | --- | --- |
+| pod 1 | 36,34 (4) | 35,35 | 36,31 (37,32) | 37,33 | 40,30 · 46,26 · 48,33 · 32,39 |
+| pod 2 | 29,32 (4) | 28,33 | 30,30 (30,31) | 27,32 | 28,28 · 22,27 · 24,33 |
+
+`crates/sim/tests/bread_pods.rs` builds the picked layouts for seeds 7, 20, 46 (search 1) and 36 (search 2) exactly as the tools would, checks that each building lands on its planned tile and every Bakery flag is a leaf, and asserts the 6,000-tick streak from three other start ticks. Its ignored `report_picked_pods_on_seeds_1_to_60` prints each unique map's plan, search, cost, best streak and planning time: `cargo test --release -p sim --test bread_pods -- --ignored --nocapture`. Of the 31 maps in seeds 1–60, 28 fit and pass (24 from search 0, seeds 32, 42 and 46 from search 1, seed 36 from search 2). Seeds 1, 12 and 22 don't fit: their ground is so crowded with trees and water that no hub pair leaves seven roomy Farm sites, even with hubs up to 10 steps out, trunks up to 8 steps and ten times the pairs and trials.
+
+One run on `?seed=20&walk&agent` on the iGPU (paused at tick 10, plan ready about 9 s after load) took 15 placement calls after the Keep all step, all on planned tiles, and about 4 real minutes; pod 2's Mill needed the far-side look (`retries`). Sampling at ×16 saw both Bakeries unpaused from tick 8,245 to 14,297, and the world exported before unpausing replays headlessly with both Bakeries running from tick 3,226 to the end of the replay at tick 20,010.
+
+### Explorer (first person)
+
+**Goal:** on `?seed=N&walk&agent`, enter every region the snapshot lists under `regions` and, for every ruin under `ruins`, reach it and look at it. Nothing is built; leave the clock as it starts. **Reached** means the player's tile within the ruin's `radius` + 2 steps of its `tile`; **looked at** means `player.facingRuin` is the ruin's index (the centre-screen pick lands on the ruin or its footprint). **Pass rule:** `node tools/sample.mjs --report target/steer/explore.csv` gives `pass:true`: `regions.missing` is empty and every `ruins.list` entry has `reached` and `lookedAt`. Report `stalls.longest` as well.
+
+1. Start the tracker right after the walk is up, then read the lists once:
+   ```sh
+   node tools/sample.mjs --session "$name" --track player --out target/steer/explore.csv & tracker=$!
+   state regions; state ruins
+   ```
+   Each region is `{id,kind,name,anchor,near}` and each ruin `{kind,title,tile,radius,region,view}`; `region` and the `player` fields `region`, `notice` and `facingRuin` are indices into these lists. `near` (a tile well inside the region) and `view` (`{stand,pitch}`: a stand within `radius` + 2 steps from which that pitch looks at the ruin) are the nearest the walk graph reaches **from where you stand now**, so they change as you walk; `null` means none can be reached from here. The seat is entered at the start.
+2. Plan a round trip once from the ruin tiles: nearest first, sweeping round the map. A ruin usually stands in its own region (`region`), but not always: seed 20's Shrine of Wendoden stands in the Randara Heights, far from Wendoden Woods. So after the ruins, read the tracker's missing regions and walk into each with `--region`.
+3. For each ruin: `node tools/walk-to.mjs --session "$name" --ruin I`. It reads the ruin's `view` once, runs to the stand, faces the ruin at the view's pitch (then at three nearby pitches if the pick misses) and prints `{ruin,title,stand,looking,onStand,player}`. Take the one cropped screenshot of the trial at a ruin right after its call (a screenshot of the canvas, cropped to the ruin).
+4. For each region not yet entered (the tracker CSV's `region` column, or `player.region` on the way): `node tools/walk-to.mjs --session "$name" --region I` runs to its `near` tile and prints `{region,name,near,entered,player}`. The region notice shows for about 3 s on entering (`player.notice`).
+5. On a nonzero exit read the JSON line: `No reachable viewpoint`/`No reachable tile` means the walk graph has no way there from here; walk towards it (`walk-to.mjs COL,ROW --run --within 3`) and try again once. `Blocked` or `Timed out` carry the last `player` state: report the tile and try the call once more.
+6. Map shots at 5 and 10 minutes while the tour lasts and at the end, `--around` the HQ with `--radius 20` (the whole tour). **Jev per map shot:** pipe `{tick, player:{tile,region}, entered, visited}` (the region and ruin indices so far, from `--report`) and ask e.g. "Is the tour on track to visit every landmark?".
+7. End: `kill "$tracker"`, then `node tools/sample.mjs --report target/steer/explore.csv` and the usual end steps.
+
+`node tools/sample.mjs --session NAME --track player [--out target/steer/explore.csv] [--interval 1000]` writes one row per real second: `ms` (wall clock since it started; walking goes on while paused), `tick`, `mode`, `paused`, `speed`, `tile`, `region`, `notice`, `facing`, `facing_ruin`, `near_ruin` (the first ruin reached from that tile), `walking` (a movement key held) and `heading`. On its first sample it writes the regions and ruins (names, tiles, radii, without views) to `explore.landmarks.json` beside the CSV. `node tools/sample.mjs --report target/steer/explore.csv [--stall 3]` prints `regions` (`entered` with each one's first `tick` and `ms`, `missing`), `ruins` (`list` with each ruin's first `reached` and `lookedAt`), `stalls` (runs of walk samples on one tile with a movement key held for at least `--stall` seconds, longest first) and `pass`. Map-mode samples count for nothing.
+
+Example, seed 20 from a fresh walk on the iGPU (2026-12-15): five ruins of four kinds and six regions. Ruins in the order 3, 1, 4, 2, 0, then `--region 5`: the Stones of Torja from 31,42 in 16 s; the Tower of Randara from 51,48 in 72 s (a 60-step detour north round the Randara Heights); the Shrine of Wendoden from 50,46 in 5 s; the Shrine of Arrona from 44,19 in 52 s; the Beacon of Belmara from 28,11 in 19 s; Wendoden Woods at 16,10 in 13 s. Every call ended `looking` or `entered`, the tour took 3 min 23 s and 6 calls, and the report gave `pass:true` with no stall. The end map shot (`--around 33,34 --radius 20`) took 49 s, most of it walking back to the pose. Allow 10 minutes for the tour, map shots and end steps.
 
 ## Export the world and replay it headlessly
 

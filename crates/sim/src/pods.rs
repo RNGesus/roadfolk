@@ -1,4 +1,4 @@
-//! Bread-chain hub pods: the layout `docs/live-steering.md` ("Bread-chain recipe") gives a
+//! Bread-chain hub pods: the layout `docs/live-steering.md` ("Bread chain (economy)" under "Goal trials") gives a
 //! first-person scout, and a picker that finds one on any map. Two pods on different sides of the
 //! HQ, each a hub flag with its own trunk road to the HQ flag:
 //!

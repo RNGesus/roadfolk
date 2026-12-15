@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { fileURLToPath } from "node:url";
 import { gameState, select } from "./game-state.mjs";
-import { findPath, walkTo } from "./walk-to.mjs";
+import { coordinates, findPath, hexDistance, nearRuin, straightRun, visit, walkTo } from "./walk-to.mjs";
 import { place, placeArgs } from "./place.mjs";
 import { askJev } from "./jev.mjs";
 
@@ -131,7 +131,7 @@ function fakeWalk(...poses) {
     press(keys, duration, remaining) {
       assert.ok(sampled);
       sampled = false;
-      assert.ok(duration > 0 && duration <= 1200 && duration < remaining);
+      assert.ok(duration > 0 && duration <= 2400 && duration < remaining);
       presses.push(keys.join("+"));
       ms += duration + 330;
     },
@@ -176,9 +176,10 @@ test("walk stops when blocked, on timeout and outside walk mode", async () => {
   const options = { session, target: "8,0" };
   const stuck = fakeWalk({});
   await assert.rejects(walkTo(options, stuck), error => /Blocked/.test(error.message) && error.player.x === 0);
-  // One back-off and replan after 2 s, then 4 s more without progress.
+  // One back-off and replan after 2 s, then 4 s more without progress (2.4 s presses on a
+  // straight run of 8 steps).
   assert.equal(stuck.presses.filter(p => p === "s").length, 1);
-  assert.ok(stuck.now() >= 6000 && stuck.now() < 8400, stuck.now());
+  assert.ok(stuck.now() >= 6000 && stuck.now() < 9000, stuck.now());
   const slow = fakeWalk({}, { x: 4 });
   await assert.rejects(walkTo({ ...options, timeout: 1200 }, slow), /Timed out/);
   assert.deepEqual(slow.presses, ["w"]);
@@ -350,4 +351,120 @@ test("shared classifier forwards a typed question and suppresses provider errors
   assert.deepEqual(await askJev(state, "check", question, { piRegistry }), { status: "advisory", p: 0 });
   piRegistry.classify = async () => { throw new Error("do not echo"); };
   assert.deepEqual(await askJev(state, "check", question, { piRegistry }), { status: "unavailable" });
+});
+
+// Every tile open, every edge to a tile on the map present.
+function openGrid(width, height) {
+  return Array.from({ length: height }, (_, y) => Array.from({ length: width }, (_, x) => {
+    const right = x + y % 2;
+    const adjacent = [[x + 1, y], [right, y + 1], [right - 1, y + 1], [x - 1, y], [right - 1, y - 1], [right, y - 1]];
+    return adjacent.reduce((bits, [c, r], d) => c >= 0 && r >= 0 && c < width && r < height ? bits | (1 << d) : bits, 0);
+  }));
+}
+
+test("straight runs follow hex directions or run 30° between two, only past open edges", () => {
+  const grid = openGrid(10, 10);
+  assert.equal(straightRun(grid, [1, 4], [6, 4]), 5);
+  // 30° between E and SE from (2,2): (3,3), then (5,4). The first one's flanks are (3,2) and (2,3).
+  assert.equal(straightRun(grid, [2, 2], [3, 3]), 1);
+  assert.equal(straightRun(grid, [2, 2], [5, 4]), 2);
+  assert.equal(straightRun(grid, [2, 2], [5, 5]), 0, "not on a hex line or a diagonal");
+  assert.equal(straightRun(grid, [2, 2], [2, 2]), 0);
+  // Cut the edge between the first diagonal's flanks, B = (3,2) and D = (2,3): no diagonal.
+  const cut = structuredClone(grid);
+  cut[2][3] &= ~(1 << 2); // (3,2) SW
+  cut[3][2] &= ~(1 << 5); // (2,3) NE
+  assert.equal(straightRun(cut, [2, 2], [5, 4]), 0);
+  // A blocked flank (no edges at all) stops it too; a hex line beside it still works.
+  const tree = structuredClone(grid);
+  tree[3][2] = 0;
+  assert.equal(straightRun(tree, [2, 2], [5, 4]), 0);
+  assert.equal(straightRun(tree, [2, 2], [5, 2]), 3);
+  // Beside a ruin only hex lines: its uprights can stand between the edges a diagonal relies on.
+  assert.deepEqual([hexDistance([2, 2], [5, 4]), hexDistance([7, 1], [7, 9]), hexDistance([3, 3], [3, 3])], [4, 8, 0]);
+  const avoid = nearRuin([{ tile: [6, 5], radius: 1 }]);
+  assert.ok(avoid([5, 4]) && avoid([8, 5]) && !avoid([4, 4]));
+  assert.equal(straightRun(grid, [2, 2], [5, 4], avoid), 0);
+  assert.equal(straightRun(grid, [2, 2], [3, 3], avoid), 1);
+  assert.equal(straightRun(grid, [2, 4], [8, 4], avoid), 6);
+});
+
+test("walk cuts a zigzag with one turn and one run, and a long route gets a longer budget", async () => {
+  const grid = openGrid(12, 12);
+  // Due south from (7,1) to (7,9): the BFS route zigzags SE and SW; 4 diagonals in a line serve.
+  const goal = coordinates([7, 9]);
+  const from = coordinates([7, 1]);
+  const presses = [];
+  let ms = 0, pose = { ...from, heading: Math.atan2(goal.y - from.y, goal.x - from.x), pitch: -0.15, tile: [7, 1] };
+  const runner = {
+    now: () => ms,
+    read: () => ({ mode: "walk", grid, player: { ...pose } }),
+    press(keys, duration) {
+      presses.push(keys.join("+"));
+      ms += duration + 330;
+      if (keys.includes("w")) pose = { ...pose, ...goal, tile: [7, 9] };
+    },
+  };
+  const route = findPath(grid, [7, 1], [7, 9]);
+  assert.equal(route.length, 8);
+  assert.ok(route.some(([c]) => c !== 7), "the hex route leaves the straight line");
+  assert.equal(straightRun(grid, [7, 1], [7, 9]), 4);
+  const player = await walkTo({ session, target: "7,9", run: true, within: 0 }, runner);
+  assert.deepEqual(player.tile, [7, 9]);
+  assert.deepEqual(presses, ["Shift+w"]);
+
+  // 41 steps east, walking (16 units a second): more than the plain 30 s, within 2 s a step
+  // plus 10 s.
+  const wide = openGrid(45, 1).map(row => row.map(bits => bits & 0b1001));
+  let at = 0;
+  ms = 0;
+  const slow = {
+    now: () => ms,
+    read: () => ({ mode: "walk", grid: wide, player: { ...coordinates([at, 0]), heading: 0, pitch: -0.15, tile: [at, 0] } }),
+    press(keys, duration) { ms += duration + 330; at = Math.min(41, at + Math.max(1, Math.floor(duration / 1000 * 16 / 18))); },
+  };
+  await walkTo({ session, target: "41,0", within: 0 }, slow);
+  assert.ok(ms > 30000 && ms < 41 * 2000 + 10000, ms);
+  at = 0;
+  ms = 0;
+  await assert.rejects(walkTo({ session, target: "41,0", within: 0, timeout: 30000 }, slow), /Timed out/);
+});
+
+test("visit walks to a ruin's view and looks at it, or into a region, from the snapshot", async () => {
+  const ruins = [{ kind: "Watchtower", title: "the Tower of Ar", tile: [6, 2], radius: 1, region: 1, view: { stand: [3, 2], pitch: 0.1 } },
+    { kind: "Shrine", title: "the Shrine of Os", tile: [9, 9], radius: 3, region: 2, view: null }];
+  const regions = [{ id: 0, name: "Home", near: [0, 0] }, { id: 1, name: "Heights", near: [4, 2] }, { id: 2, name: "Woods", near: null }];
+  const grid = openGrid(10, 4);
+  let pose = { ...coordinates([1, 2]), heading: 0, pitch: -0.15, tile: [1, 2] }, ms = 0;
+  const pitches = [];
+  // The fake walker steps straight onto `goal` when it walks, and looks at the ruin from (3,2)
+  // facing east at pitch 0 or so.
+  let goal = [3, 2];
+  const steer = {
+    now: () => ms,
+    read: () => {
+      const looking = pose.tile[0] === 3 && Math.abs(pose.heading) < 0.1 && Math.abs(pose.pitch) < 0.05;
+      return { mode: "walk", grid, ruins, regions, player: { ...pose, region: pose.tile[0] >= 4 ? 1 : 0, facingRuin: looking ? 0 : null } };
+    },
+    press(keys, duration) {
+      ms += duration + 330;
+      if (keys.includes("w")) pose = { ...pose, ...coordinates(goal), tile: goal };
+      if (keys[0] === "ArrowUp") pose.pitch += duration / 1000 * 1.4;
+      if (keys[0] === "ArrowDown") pose.pitch -= duration / 1000 * 1.4;
+      pitches.push(Number(pose.pitch.toFixed(2)));
+    },
+  };
+  const seen = await visit({ session, ruin: 0 }, steer);
+  // The view's pitch (0.1) misses in this fake; the first retry (0.1 - 0.1) looks at it.
+  assert.deepEqual([seen.ruin, seen.title, seen.looking, seen.onStand], [0, "the Tower of Ar", true, true]);
+  assert.deepEqual(seen.stand, [3, 2]);
+  assert.ok(pitches.some(p => Math.abs(p - 0.1) < 0.05) && Math.abs(seen.player.pitch) < 0.05, String(pitches));
+  await assert.rejects(visit({ session, ruin: 1 }, steer), /No reachable viewpoint of ruin 1 \(the Shrine of Os\)/);
+  await assert.rejects(visit({ session, ruin: 5 }, steer), /No ruin 5; the snapshot lists 2/);
+  goal = [4, 2];
+  const entered = await visit({ session, region: 1 }, steer);
+  assert.deepEqual([entered.region, entered.name, entered.entered], [1, "Heights", true]);
+  await assert.rejects(visit({ session, region: 2 }, steer), /No reachable tile inside region 2 \(Woods\)/);
+  await assert.rejects(visit({ session, ruin: 0, region: 1 }, steer), /Usage/);
+  await assert.rejects(visit({ session }, steer), /Usage/);
 });

@@ -57,6 +57,8 @@ pub fn tune_text() -> Option<String> {
 #[cfg(target_arch = "wasm32")]
 mod agent;
 #[cfg(any(target_arch = "wasm32", test))]
+mod landmarks;
+#[cfg(any(target_arch = "wasm32", test))]
 mod placement;
 #[cfg(target_arch = "wasm32")]
 pub use browser::agent_enabled;
@@ -71,10 +73,13 @@ pub use browser::agent_enabled;
 /// frame outside the menu, on a copy of the world as it is then, and again whenever the world's
 /// seed changes. It works through [`PLAN_BUDGET`] ticks' worth each frame until it has a plan,
 /// then keeps it: building doesn't change it.
+///
+/// The snapshot's `regions` and `ruins` are built once per world and kept (see `landmarks`).
 #[cfg(target_arch = "wasm32")]
 pub fn observer() -> impl FnMut(&crate::menu::App) {
     let mut next = 0.0;
     let mut pods: Option<(u64, u64, sim::pods::Planner)> = None;
+    let mut marks: Option<landmarks::Landmarks> = None;
     move |app| {
         let now = crate::clock::now();
         let asked = browser::requests();
@@ -97,7 +102,11 @@ pub fn observer() -> impl FnMut(&crate::menu::App) {
             let walk = game.walk.as_ref().map(|w| w.agent_positions(&game.world));
             let focus = browser::focus().and_then(|n| crate::walk::steering::Focus::parse(&game.world.map, &n));
             let plan = pods.as_ref().map(|(_, tick, planner)| agent::pod_plan(&game.world, *tick, planner));
-            browser::publish(&agent::snapshot(app, full, focus.as_ref(), plan.as_deref()), game, walk.as_deref());
+            if marks.as_ref().is_none_or(|m| m.key != landmarks::Landmarks::key(&game.world)) {
+                marks = Some(landmarks::Landmarks::new(&game.world, &game.regions));
+            }
+            let snapshot = agent::snapshot(app, full, focus.as_ref(), plan.as_deref(), marks.as_ref().unwrap());
+            browser::publish(&snapshot, game, walk.as_deref());
             next = now + 0.25;
         }
     }

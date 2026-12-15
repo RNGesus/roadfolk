@@ -13,9 +13,75 @@ const SAMPLE_MS = 330; // allow a new 4 Hz snapshot after keyup, including while
 const STALL_MS = 4000;
 // After this long without progress, back off once (S) and replan before giving up.
 const BACKOFF_MS = 2000;
+// Longest press: replan often, but less often along a straight run of 3 or more steps.
+const PRESS_MS = 1200;
+const RUN_PRESS_MS = 2400;
+// Without --timeout: 30 s, or this much per step of the first route plus 10 s if longer.
+const TIMEOUT_MS = 30000;
+const STEP_MS = 2000;
+// Axial offsets in sim::Map::neighbor order: E, SE, SW, W, NW, NE (rows grow south).
+const AXIAL = [[1, 0], [0, 1], [-1, 1], [-1, 0], [0, -1], [1, -1]];
 
 export function coordinates([col, row]) {
   return { x: (col + (row % 2) / 2) * STEP, y: -row * STEP * Math.sqrt(3) / 2 };
+}
+
+const axial = ([col, row]) => [col - (row - (row & 1)) / 2, row];
+
+// Steps between two tiles, as sim::Map::dist counts them.
+export function hexDistance(a, b) {
+  const [q0, r0] = axial(a), [q1, r1] = axial(b);
+  const dq = q0 - q1, dr = r0 - r1;
+  return (Math.abs(dq) + Math.abs(dr) + Math.abs(dq + dr)) / 2;
+}
+
+// Tiles where a diagonal may not pass: within a step of a ruin's footprint (`ruins` as the
+// snapshot lists them). A stone ring's uprights and a shrine's wall ends stand between tile
+// centres, where the edges round a diagonal's flanks can miss them.
+export function nearRuin(ruins = []) {
+  return tile => ruins.some(r => hexDistance(tile, r.tile) <= r.radius + 1);
+}
+const offset = ([q, r]) => [q + (r - (r & 1)) / 2, r];
+const edge = (grid, tile, d) => !!(grid[tile[1]]?.[tile[0]] & (1 << d));
+const step = (tile, [dq, dr], times = 1) => {
+  const [q, r] = axial(tile);
+  return offset([q + dq * times, r + dr * times]);
+};
+
+/**
+ * Whether the walk can go in a straight line from tile `from` to tile `to` on the graph. Along a
+ * hex direction every edge on the way must be open. Between two neighbouring directions d and
+ * d+1 (30° off both) the line crosses no tile centre: from A it runs along the border between
+ * B = A+d and D = A+(d+1) to C = B+(d+1). It clears whatever the walk would bump into when B and
+ * D are open and the edges A–B, A–D, B–C, D–C and B–D all are: B–D is sampled where it crosses
+ * the line, B and D hold no trunk or rock, and everything else stands at least a step away.
+ * Diagonals keep off tiles for which `avoid` is true (see nearRuin). Returns the number of steps
+ * (a diagonal counts as one), or 0 when there's no such line.
+ */
+export function straightRun(grid, from, to, avoid = () => false) {
+  const [q0, r0] = axial(from), [q1, r1] = axial(to);
+  const dq = q1 - q0, dr = r1 - r0;
+  for (let d = 0; d < 6; d++) {
+    const [aq, ar] = AXIAL[d], [bq, br] = AXIAL[(d + 1) % 6];
+    // Along direction d: m steps of (aq, ar).
+    const m = aq ? dq / aq : dr / ar;
+    if (Number.isInteger(m) && m > 0 && aq * m === dq && ar * m === dr) {
+      for (let i = 0; i < m; i++) if (!edge(grid, step(from, AXIAL[d], i), d)) return 0;
+      return m;
+    }
+    // Between d and d+1: n diagonals of (aq + bq, ar + br).
+    const [cq, cr] = [aq + bq, ar + br];
+    const n = cq ? dq / cq : dr / cr;
+    if (Number.isInteger(n) && n > 0 && cq * n === dq && cr * n === dr) {
+      for (let i = 0; i < n; i++) {
+        const a = step(from, [cq, cr], i), b = step(a, AXIAL[d]), c = step(a, AXIAL[(d + 1) % 6]);
+        if (!edge(grid, a, d) || !edge(grid, a, (d + 1) % 6) || !edge(grid, b, (d + 1) % 6) || !edge(grid, c, d) ||
+            !edge(grid, b, (d + 2) % 6) || [a, b, c, step(a, [cq, cr])].some(avoid)) return 0;
+      }
+      return n;
+    }
+  }
+  return 0;
 }
 
 export function parseTile(value) {
@@ -99,14 +165,19 @@ function browser(session) {
 
 // `heading` and `pitch` (radians, as `player` reports them) turn to an exact pose instead of
 // towards `target`; they need `face`. tools/map-shot.mjs uses them to restore a recorded view.
-export async function walkTo({ session, target, face = false, run = false, within = 1, timeout = 30000, signal, heading, pitch = PITCH }, runner = browser(session)) {
+// Without `timeout` the budget is TIMEOUT_MS, or STEP_MS per step of the first planned route
+// plus 10 s when that is longer, so a cross-map walk isn't cut short.
+export async function walkTo({ session, target, face = false, run = false, within = 1, timeout, signal, heading, pitch = PITCH }, runner = browser(session)) {
   const tile = parseTile(target);
+  const scaled = timeout === undefined;
+  if (scaled) timeout = TIMEOUT_MS;
   if (!session || !tile || !Number.isFinite(within) || within < 0 || !Number.isSafeInteger(timeout) || timeout <= 0 ||
       !Number.isFinite(pitch) || (heading !== undefined && (!face || !Number.isFinite(heading)))) {
     throw new Error("Usage: node tools/walk-to.mjs --session NAME [--face [--heading RAD] [--pitch RAD]] COL,ROW [--run] [--within N] [--timeout ms]");
   }
   const goal = coordinates(tile);
-  const deadline = runner.now() + timeout;
+  const begun = runner.now();
+  let deadline = begun + timeout, planned = false;
   const remaining = () => Math.ceil(deadline - runner.now());
   let lastProgress = runner.now(), best = Infinity, backedOff = false, player;
   try {
@@ -122,15 +193,24 @@ export async function walkTo({ session, target, face = false, run = false, withi
       if (level && !face && arrived) return player;
 
       // Replan from the latest pose (including a slide or a new tree). Aim along straight
-      // runs, never across a corner. Route length, not crow-flight distance, tracks progress.
+      // runs the graph vouches for. Route length, not crow-flight distance, tracks progress.
       const path = face || arrived ? [] : findPath(state.grid, player.tile, tile, within);
-      let waypoint = goal, steps = 0;
-      const start = coordinates(player.tile);
-      for (const node of path) {
-        const p = coordinates(node);
-        if (Math.hypot(p.x - start.x, p.y - start.y) < (steps + 1) * STEP - 0.01) break;
-        waypoint = p;
-        steps++;
+      if (scaled && !planned && path.length) {
+        deadline = Math.max(deadline, begun + path.length * STEP_MS + 10000);
+        planned = true;
+      }
+      // Head for the furthest node of the route that a straight line on the graph reaches:
+      // along a hex direction, or 30° off two of them, which cuts a zigzag without a turn per
+      // step. The route's shape before that node doesn't matter.
+      let waypoint = goal, steps = 0, line = 0;
+      const avoid = nearRuin(state.ruins);
+      for (let k = path.length - 1; k >= 0; k--) {
+        line = straightRun(state.grid, player.tile, path[k], avoid);
+        if (line) {
+          waypoint = coordinates(path[k]);
+          steps = k + 1;
+          break;
+        }
       }
       const delta = (heading ?? Math.atan2(waypoint.y - player.y, waypoint.x - player.x)) - player.heading;
       const turn = Math.atan2(Math.sin(delta), Math.cos(delta));
@@ -166,7 +246,7 @@ export async function walkTo({ session, target, face = false, run = false, withi
         const travel = path.length ? distance(waypoint) : distance(goal) - within * STEP;
         seconds = travel / (run ? 29 : 16);
       }
-      const ms = Math.min(1200, remaining() - SAMPLE_MS - 100, Math.max(40, Math.round(seconds * 1000)));
+      const ms = Math.min(line >= 3 ? RUN_PRESS_MS : PRESS_MS, remaining() - SAMPLE_MS - 100, Math.max(40, Math.round(seconds * 1000)));
       if (ms < 40) break;
       await runner.press(keys, ms, remaining());
     }
@@ -177,19 +257,73 @@ export async function walkTo({ session, target, face = false, run = false, withi
   }
 }
 
+const same = (a, b) => a?.[0] === b?.[0] && a?.[1] === b?.[1];
+
+// Pitches to try after the view's own, should the walker stand a little off the stand's centre.
+const LOOK_RETRIES = [-0.1, 0.1, -0.25];
+
+/**
+ * Visit ruin `ruin` (an index into the snapshot's `ruins`): run to its `view.stand`, face its
+ * centre tile at `view.pitch` and check `player.facingRuin`. Or enter region `region` (an index
+ * into `regions`): run to its `near` tile and check `player.region`. The stand and tile are read
+ * once, at the start. Resolves with `{ruin, title, stand, looking, player}` or `{region, name,
+ * near, entered, player}`; rejects when there is no reachable stand or tile, the walk fails, or
+ * the walker doesn't end up looking at the ruin or inside the region.
+ */
+export async function visit({ session, ruin, region, timeout, signal }, runner = browser(session)) {
+  const index = ruin ?? region;
+  if (!session || !Number.isSafeInteger(index) || index < 0 || (ruin !== undefined) === (region !== undefined)) {
+    throw new Error("Usage: node tools/walk-to.mjs --session NAME --ruin N | --region N [--timeout ms]");
+  }
+  const started = runner.now();
+  const left = () => timeout === undefined ? undefined : Math.max(1, Math.ceil(started + timeout - runner.now()));
+  const state = await runner.read(2000);
+  if (state.mode !== "walk" || !state.player) throw new Error("Expected first person. Open Roadfolk with ?walk&agent.");
+  const list = ruin !== undefined ? state.ruins : state.regions;
+  const entry = list?.[index];
+  if (!entry) throw new Error(`No ${ruin !== undefined ? "ruin" : "region"} ${index}; the snapshot lists ${list?.length ?? 0}`);
+  const walk = options => walkTo({ session, signal, run: true, within: 0, ...options, timeout: left() }, runner);
+  if (region !== undefined) {
+    if (!entry.near) throw new Error(`No reachable tile inside region ${index} (${entry.name})`);
+    await walk({ target: entry.near.join() });
+    const after = await runner.read(2000);
+    const result = { region, name: entry.name, near: entry.near, entered: after.player.region === region, player: after.player };
+    if (!result.entered) throw Object.assign(new Error(`Walked to ${entry.near} but player.region is ${after.player.region}`), { player: after.player, result });
+    return result;
+  }
+  if (!entry.view) throw new Error(`No reachable viewpoint of ruin ${index} (${entry.title})`);
+  const stand = entry.view.stand;
+  let player = await walk({ target: stand.join() });
+  const target = entry.tile.join();
+  for (const extra of [0, ...LOOK_RETRIES]) {
+    player = await walk({ target, face: true, pitch: entry.view.pitch + extra });
+    if (player.facingRuin === ruin) break;
+  }
+  const result = { ruin, title: entry.title, stand, looking: player.facingRuin === ruin, onStand: same(player.tile, stand), player };
+  if (!result.looking) throw Object.assign(new Error(`At ${player.tile} but facing ${player.facing}, not ruin ${ruin}`), { player, result });
+  return result;
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const { values, positionals } = parseArgs({ allowPositionals: true, options: {
       session: { type: "string" }, face: { type: "boolean" }, run: { type: "boolean" },
-      within: { type: "string", default: "1" }, timeout: { type: "string", default: "30000" },
-      heading: { type: "string" }, pitch: { type: "string" },
+      within: { type: "string", default: "1" }, timeout: { type: "string" },
+      heading: { type: "string" }, pitch: { type: "string" }, ruin: { type: "string" }, region: { type: "string" },
     } });
-    const target = positionals.length === 1 ? positionals[0] : undefined;
-    const angle = value => value === undefined ? undefined : Number(value);
-    console.log(JSON.stringify(await walkTo({ ...values, target, signal: interruptSignal(), within: Number(values.within),
-      timeout: Number(values.timeout), heading: angle(values.heading), pitch: angle(values.pitch) })));
+    const number = value => value === undefined ? undefined : Number(value);
+    if (values.ruin !== undefined || values.region !== undefined) {
+      if (positionals.length) throw new Error("Usage: --ruin N and --region N take no COL,ROW");
+      console.log(JSON.stringify(await visit({ session: values.session, ruin: number(values.ruin), region: number(values.region),
+        timeout: number(values.timeout), signal: interruptSignal() })));
+    } else {
+      const target = positionals.length === 1 ? positionals[0] : undefined;
+      console.log(JSON.stringify(await walkTo({ ...values, target, signal: interruptSignal(), within: Number(values.within),
+        timeout: number(values.timeout), heading: number(values.heading), pitch: number(values.pitch) })));
+    }
   } catch (error) {
-    if (error.player) console.log(JSON.stringify(error.player));
+    if (error.result) console.log(JSON.stringify(error.result));
+    else if (error.player) console.log(JSON.stringify(error.player));
     console.error(error.message);
     process.exitCode = 1;
   }

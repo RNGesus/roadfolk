@@ -422,6 +422,12 @@ impl Walk {
         self.scene.draw(game, &cam, self.right(), self.forward());
     }
 
+    /// The region whose name the notice shows now, if any (for `?agent`).
+    #[cfg(target_arch = "wasm32")]
+    pub fn region_notice(&self) -> Option<sim::RegionId> {
+        self.region_notice.shown()
+    }
+
     pub fn draw_region_notice(&self, regions: &Regions, ui: f32) {
         self.region_notice.draw(regions, ui);
     }

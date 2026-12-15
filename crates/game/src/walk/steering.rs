@@ -77,6 +77,55 @@ fn stands(world: &World, start: NodeId, edges: &[u8]) -> Vec<NodeId> {
     order
 }
 
+/// Heights above a ruin's ground to look at, best first: its body, then low on its footprint
+/// (a stone ring's middle is open ground; a ray through it lands on the footprint).
+const RUIN_AIMS: [f32; 3] = [8., 3., 0.5];
+/// Stands tried per ruin before it is reported without a view; keeps a snapshot cheap.
+const RUIN_STANDS: usize = 16;
+
+/// For each ruin (in `world.ruins` order): the first stand in walking `order` that is off its
+/// footprint but within `radius + 2` steps of its centre, from which a look at the ruin lands on
+/// it (`ray` returns the node hit, as `Walk::hit` does), with that look's pitch. The heading is
+/// towards the ruin's centre from wherever the walker is on the stand (as `walk-to.mjs --face`
+/// turns), so the pitch must work from the stand's centre and from 4 units off it each way. None
+/// when no reachable stand sees it.
+fn ruin_views(world: &World, order: &[NodeId], ray: impl Fn(Vec3, Vec3) -> Option<NodeId>) -> Vec<Option<(NodeId, f32)>> {
+    let map = &world.map;
+    world.ruins.all().iter().map(|ruin| {
+        let near = |n: NodeId| (ruin.kind.radius() + 1..=ruin.kind.radius() + 2).contains(&map.dist(n, ruin.node));
+        let centre = point(map, ruin.node);
+        order.iter().copied().filter(|&n| near(n)).take(RUIN_STANDS).find_map(|n| {
+            let eyes: Vec<Vec3> = [Vec2::ZERO, Vec2::X, Vec2::Y, -Vec2::X, -Vec2::Y].into_iter()
+                .filter_map(|d| super::surface(map, point(map, n).truncate() + d * 4.).filter(|&(m, _)| m == n || d == Vec2::ZERO)
+                    .map(|(_, z)| (point(map, n).truncate() + d * 4.).extend(z + super::EYE)))
+                .collect();
+            RUIN_AIMS.iter().find_map(|&up| {
+                let pitch = (centre + Vec3::Z * up - eyes[0]).normalize().z.asin();
+                eyes.iter().all(|&eye| {
+                    let flat = (centre.truncate() - eye.truncate()).normalize_or_zero();
+                    let hit = ray(eye, (flat * pitch.cos()).extend(pitch.sin()));
+                    hit.and_then(|h| world.ruins.at(h)).is_some_and(|r| r.node == ruin.node)
+                }).then_some((n, pitch))
+            })
+        })
+    }).collect()
+}
+
+/// For each region (in `regions.all()` order): the first node in walking `order` that lies well
+/// inside it (it and all its neighbours belong to it), where the walk's notice names it. None
+/// when the walker can't reach such a node.
+fn region_entries(world: &World, regions: &sim::Regions, order: &[NodeId]) -> Vec<Option<NodeId>> {
+    let mut entries = vec![None; regions.all().len()];
+    let index = |n: NodeId| regions.all().iter().position(|r| r.id == regions.at(n)).unwrap();
+    for &n in order {
+        let i = index(n);
+        if entries[i].is_none() && world.map.neighbors(n).all(|m| regions.at(m) == regions.at(n)) {
+            entries[i] = Some(n);
+        }
+    }
+    entries
+}
+
 /// Would the southeast gate connect after construction? Mirror World::find_road_path's
 /// 40-edge search, but start at a not-yet-existing flag, block the future footprint,
 /// and accept any targetable HQ-linked flag. Never apply a command to the live world.
@@ -158,6 +207,10 @@ fn sites(world: &World, kind: BuildingKind, start: NodeId, pos: Vec2, walker: Ve
         .filter_map(|n| stand(n).map(|s| (n, s))).take(limit).collect()
 }
 
+/// Each region's entry node and each ruin's viewpoint with its pitch, from [`Walk::landmark_views`].
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub(crate) type LandmarkViews = (Vec<Option<NodeId>>, Vec<Option<(NodeId, f32)>>);
+
 /// Road ends with their stands, and wanted ends that can't be used with the reason.
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub(crate) type RoadTargets = (Vec<(NodeId, NodeId)>, Vec<(NodeId, &'static str)>);
@@ -213,6 +266,14 @@ impl Walk {
 
     pub(crate) fn walk_grid(&self, world: &World) -> Vec<u8> {
         grid(world, self.node(&world.map), self.pos)
+    }
+
+    /// On the walk graph `edges`: each region's nearest reachable node well inside it (see
+    /// [`region_entries`]), and each ruin's nearest reachable viewpoint with the pitch to look
+    /// at it from there (see [`ruin_views`]), using the picker's own ray.
+    pub(crate) fn landmark_views(&self, world: &World, regions: &sim::Regions, edges: &[u8]) -> LandmarkViews {
+        let order = stands(world, self.node(&world.map), edges);
+        (region_entries(world, regions, &order), ruin_views(world, &order, |eye, dir| self.hit(world, eye, dir)))
     }
 
     /// Check rays to the tile's [`aims`] from a hypothetical eye, not the current camera's
@@ -413,6 +474,70 @@ mod tests {
             }
         }
         assert!(rays > 1000 && near * 2 < centre, "{rays} rays: centre misses {centre}, near side {near}");
+    }
+
+    /// Walk::hit with only the ground and the ruins' colliders (no buildings or trees).
+    fn ruin_sight(world: &World, eye: Vec3, dir: Vec3) -> Option<NodeId> {
+        let map = &world.map;
+        let mut distance = 0.25;
+        while distance <= 6. * STEP {
+            let p = eye + dir * distance;
+            let (n, z) = surface(map, p.truncate())?;
+            for r in world.ruins.all() {
+                let top = point(map, r.node).z + 30.;
+                if super::super::ruins::colliders(map, r).any(|(c, radius)| p.truncate().distance(c) < radius && p.z < top) {
+                    return Some(r.node);
+                }
+            }
+            if p.z <= super::super::ground::water(map, p.truncate()).map_or(z, |level| level.max(z)) { return Some(n); }
+            distance += 0.35;
+        }
+        None
+    }
+
+    /// Seed 20 has all four kinds (two shrines): from the spawn by the HQ every ruin has a
+    /// reachable viewpoint just off its footprint, and the reported pitch looks at it, also
+    /// from a little off the stand's centre, where walk-to.mjs may stop.
+    #[test]
+    fn every_ruin_has_a_reachable_viewpoint_that_sees_it() {
+        let world = World::new(20);
+        let map = &world.map;
+        let start = world.flags[world.hq_flag() as usize].node;
+        let pos = point(map, start).truncate();
+        let order = stands(&world, start, &grid(&world, start, pos));
+        let views = ruin_views(&world, &order, |eye, dir| ruin_sight(&world, eye, dir));
+        let regions = world.regions();
+        let entries = region_entries(&world, &regions, &order);
+        assert_eq!(entries.len(), regions.all().len());
+        for (region, entry) in regions.all().iter().zip(&entries) {
+            let n = entry.unwrap_or_else(|| panic!("no way into {}", region.name));
+            assert!(order.contains(&n) && regions.at(n) == region.id);
+            assert!(map.neighbors(n).all(|m| regions.at(m) == region.id));
+        }
+        // The seat's entry is right by the HQ; Wendoden Woods lies in the far north-west.
+        assert!(map.dist(entries[0].unwrap(), start) <= 2);
+        assert!(map.dist(entries[5].unwrap(), start) > 20);
+        assert_eq!(views.len(), world.ruins.all().len());
+        let kinds: std::collections::HashSet<_> = world.ruins.all().iter().map(|r| r.kind).collect();
+        assert_eq!(kinds.len(), 4);
+        for (ruin, view) in world.ruins.all().iter().zip(&views) {
+            let (stand, pitch) = view.unwrap_or_else(|| panic!("no view of {}", ruin.name));
+            let steps = map.dist(stand, ruin.node);
+            assert!(steps > ruin.kind.radius() && steps <= ruin.kind.radius() + 2, "{}: {steps}", ruin.name);
+            assert!(world.ruins.at(stand).is_none() && order.contains(&stand));
+            let centre = point(map, ruin.node).truncate();
+            let (mut seen, mut spots) = (0, 0);
+            for offset in [Vec2::ZERO, Vec2::X * 4., Vec2::Y * 4., -Vec2::X * 4., -Vec2::Y * 4.] {
+                let at = point(map, stand).truncate() + offset;
+                if surface(map, at).is_none_or(|(n, _)| n != stand) { continue; }
+                spots += 1;
+                let eye = at.extend(surface(map, at).unwrap().1 + EYE);
+                let flat = (centre - at).normalize();
+                let dir = (flat * pitch.cos()).extend(pitch.sin());
+                seen += ruin_sight(&world, eye, dir).and_then(|n| world.ruins.at(n)).is_some_and(|r| r.node == ruin.node) as u32;
+            }
+            assert!(spots >= 3 && seen == spots, "{}: seen from {seen} of {spots} spots", ruin.name);
+        }
     }
 
     #[test]
