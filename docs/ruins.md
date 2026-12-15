@@ -645,6 +645,26 @@ Yellow-tipped grass grows along the feet of the fallen stones and across the pat
 - Both capstones have narrow glowing seams, stronger on the small one's front. The vapour remains the larger accent.
 - The capstones bob ±0.6 units over 8–10 s and turn slowly.
 
+## Planned: build tasks and player items
+
+Idea from 2026-12-15, not built yet. Each ruin gets a **build task**. Finishing it gives the player a new **item**
+for first-person play. Rebuilding a ruin is a task in its own right, separate from the dig and portal step.
+
+| Ruin | Item | Use |
+| --- | --- | --- |
+| Harbour light | Boat | Travel on water surfaces. |
+| Watchtower, shrine, stone ring | Open | One item each, to be decided. |
+
+Constraints for world generation and tooling:
+- **The harbour light must be reachable on foot from the headquarters.** Otherwise the boat can never be won.
+  Today 6 of the 9 ruins that water cuts off in seeds 1–60 are harbour lights themselves: seeds 31 (47,59),
+  40 and 41 (58,20), 46 and 47 (38,9). See `the_walk_graph_reaches_every_ruin_not_cut_off_by_water` in
+  `crates/game/src/walk/steering.rs`. With the boat, any other ruin only needs to be reachable on foot or by
+  boat, as with seed 30's watchtower (59,48) or seed 46's stone ring (53,13).
+- Each item extends the first-person walk graph: the steering grid, `walk-to.mjs` and the explorer goal trial in
+  `docs/live-steering.md`. Each item's water or terrain edges should be marked so that a trial can tell which
+  ruins need which item.
+
 ## As built
 
 ### Placement
