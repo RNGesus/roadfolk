@@ -61,15 +61,28 @@ mod placement;
 #[cfg(target_arch = "wasm32")]
 pub use browser::agent_enabled;
 
+/// The `?agent` observer, called once per frame after the frame's simulation steps. It publishes a
+/// snapshot at most four times a second. Requests from the page (`window.roadfolk.save()` and
+/// `fullState()`) only set a bit in `roadfolk.js`; one import call per frame reads and clears them,
+/// and they are answered in the same frame, so an export always holds whole ticks.
 #[cfg(target_arch = "wasm32")]
 pub fn observer() -> impl FnMut(&crate::menu::App) {
     let mut next = 0.0;
     move |app| {
         let now = crate::clock::now();
-        if now >= next {
-            let game = &app.game;
+        let asked = browser::requests();
+        let game = &app.game;
+        if asked & browser::SAVE != 0 {
+            let world = &game.world;
+            // Numbers only (see `agent`); the seed as a string, since a u64 doesn't fit a JS number.
+            let meta = format!(r#"{{"tick":{},"seed":"{}","buildings":{},"roads":{},"flags":{}}}"#,
+                world.tick, world.seed, world.buildings.len(), world.roads.len(), world.flags.len());
+            browser::saved(&meta, &world.to_bytes());
+        }
+        let full = asked & browser::FULL_STATE != 0;
+        if full || now >= next {
             let walk = game.walk.as_ref().map(|w| w.agent_positions(&game.world));
-            browser::publish(&agent::snapshot(app), game, walk.as_deref());
+            browser::publish(&agent::snapshot(app, full), game, walk.as_deref());
             next = now + 0.25;
         }
     }
@@ -91,12 +104,31 @@ mod browser {
         fn roadfolk_agent_enabled() -> u32;
         fn roadfolk_snapshot(ptr: *const u8, len: usize, positions: *const f32, cols: u32, rows: u32,
             origin_x: f32, origin_y: f32, scale: f32);
+        /// The page's pending requests as [`SAVE`] | [`FULL_STATE`] bits; reading clears them.
+        fn roadfolk_agent_requests() -> u32;
+        /// Answers a save request: JSON about the world, then its [`sim::World::to_bytes`] bytes.
+        fn roadfolk_saved(meta: *const u8, meta_len: usize, data: *const u8, data_len: usize);
     }
+
+    /// `window.roadfolk.save()` is waiting for the world's bytes.
+    pub const SAVE: u32 = 1;
+    /// `window.roadfolk.fullState()` is waiting for a snapshot with road geometry.
+    pub const FULL_STATE: u32 = 2;
 
     /// Lets the page check that its glue matches this build (miniquad's plugin convention).
     #[no_mangle]
     pub extern "C" fn roadfolk_crate_version() -> u32 {
-        5
+        6
+    }
+
+    pub fn requests() -> u32 {
+        // SAFETY: plain import, no arguments.
+        unsafe { roadfolk_agent_requests() }
+    }
+
+    pub fn saved(meta: &str, data: &[u8]) {
+        // SAFETY: roadfolk.js copies both ranges synchronously.
+        unsafe { roadfolk_saved(meta.as_ptr(), meta.len(), data.as_ptr(), data.len()) }
     }
 
     pub fn agent_enabled() -> bool {

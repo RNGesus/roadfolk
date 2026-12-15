@@ -277,6 +277,10 @@ picking, placing a well, connecting it to headquarters and completing constructi
 on failure and writes placement, route, construction, wildlife and settlement PNGs to `target/walk-test/`.
 Pass an output directory as the first argument to write the PNGs elsewhere.
 
+A world exported from a live `?agent` trial (`tools/export-save.mjs`) replays headlessly with
+`ROADFOLK_SAVE=target/steer/final.rfworld cargo test -p sim --test replay -- --ignored --nocapture`;
+see [docs/live-steering.md](docs/live-steering.md#export-the-world-and-replay-it-headlessly).
+
 `python3 -I tools/token-report.py` summarises agent token usage for this project from T3 Code's
 database and Pi's transcripts, by provider and model, with the heaviest threads. Use `--since`,
 `--by day|thread`, `--json`, or `--images` (slower) to see what images cost in Claude sessions.

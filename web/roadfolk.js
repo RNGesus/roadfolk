@@ -8,6 +8,8 @@
 //   when a newer build succeeded, and shows "rebuilding" and compiler errors in a corner panel.
 // - Art knobs: with `?tune` (or `?tune=URL`), polls the server's tune.txt twice a second and hands each
 //   change to the game (`crate::tune`). The dev server's /tune.html page edits that file.
+// - Steering (`?agent` only): `window.roadfolk` reads snapshots and answers export requests; see
+//   docs/live-steering.md. Without `agent` the page adds nothing and the game makes no such calls.
 "use strict";
 
 const STORE_PREFIX = "roadfolk/";
@@ -69,7 +71,7 @@ window.addEventListener("paste", (event) => {
 
 miniquad_add_plugin({
   name: "roadfolk",
-  version: 5,
+  version: 6,
   register_plugin(importObject) {
     const env = importObject.env;
     const params = new URLSearchParams(location.search);
@@ -89,8 +91,39 @@ miniquad_add_plugin({
         return x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom &&
           x >= 0 && x < innerWidth && y >= 0 && y < innerHeight ? { x, y } : null;
       };
-      const state = () => {
-        const copy = JSON.parse(snapshot);
+      // Requests for the game's observer (`crate::web::observer`): a bit per kind, read and
+      // cleared once a frame by `roadfolk_agent_requests`, answered within that frame.
+      const SAVE = 1, FULL_STATE = 2;
+      let requests = 0;
+      const waiting = { [SAVE]: [], [FULL_STATE]: [] };
+      const ask = (bit, what) => new Promise((resolve, reject) => {
+        const waiter = { resolve, reject };
+        // A hidden tab or a stopped game runs no frames: fail instead of hanging the caller.
+        waiter.timer = setTimeout(() => {
+          const list = waiting[bit];
+          if (list.includes(waiter)) list.splice(list.indexOf(waiter), 1);
+          reject(new Error(`no game frame answered ${what} within 10 s (is the tab visible?)`));
+        }, 10000);
+        waiting[bit].push(waiter);
+        requests |= bit;
+      });
+      const answer = (bit, value) => {
+        for (const { resolve, timer } of waiting[bit].splice(0)) {
+          clearTimeout(timer);
+          resolve(value);
+        }
+      };
+      env.roadfolk_agent_requests = () => {
+        const asked = requests;
+        requests = 0;
+        return asked;
+      };
+      env.roadfolk_saved = (metaPtr, metaLen, dataPtr, dataLen) => {
+        const meta = JSON.parse(textAt(metaPtr, metaLen));
+        answer(SAVE, { ...meta, size: dataLen, base64: toBase64(bytesAt(dataPtr, dataLen)) });
+      };
+      const view = (json) => {
+        const copy = JSON.parse(json);
         for (const targets of [copy?.keepAllTargets, copy?.buildTargets]) {
           if (!targets) continue;
           for (const [ware, { x, y }] of Object.entries(targets)) {
@@ -101,12 +134,17 @@ miniquad_add_plugin({
         }
         return copy;
       };
+      const state = () => view(snapshot);
       env.roadfolk_snapshot = (ptr, len, positions, cols, rows, ox, oy, scale) => {
         const sample = JSON.parse(textAt(ptr, len));
         grid = sample.walkGrid ?? null;
         delete sample.walkGrid;
+        // Road geometry was asked for once: hand it to those callers, keep `state()` small.
+        const full = sample.roads?.paths ? JSON.stringify(sample) : null;
+        delete sample.roads?.paths;
         snapshot = JSON.stringify(sample);
         project = null;
+        if (full) answer(FULL_STATE, view(full));
         if (sample.mode === "menu") return;
         // Walk positions are already projected (identity scale and origin);
         // clipped points are NaN, which fails the viewport checks below.
@@ -120,10 +158,21 @@ miniquad_add_plugin({
         };
       };
       Object.defineProperty(window, "roadfolk", {
-        value: Object.freeze({ state, walkGrid: () => grid?.map(row => row.slice()) ?? null, screen: (col, row) => project?.(col, row) ?? null }),
+        value: Object.freeze({
+          state,
+          walkGrid: () => grid?.map(row => row.slice()) ?? null,
+          screen: (col, row) => project?.(col, row) ?? null,
+          // The world as `sim::World::to_bytes` writes it (a `.rfworld` file), base64, from the
+          // next frame: {tick, seed, buildings, roads, flags, size, base64}. Never touches saves.
+          save: () => ask(SAVE, "save()"),
+          // A snapshot from the next frame like `state()`, plus `roads.paths`.
+          fullState: () => ask(FULL_STATE, "fullState()"),
+        }),
       });
     } else {
       env.roadfolk_snapshot = () => {};
+      env.roadfolk_agent_requests = () => 0;
+      env.roadfolk_saved = () => {};
     }
     env.roadfolk_query_len = () => query.length;
     env.roadfolk_query_copy = (ptr) => bytesAt(ptr, query.length).set(query);

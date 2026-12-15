@@ -35,6 +35,11 @@ Check for `radeonsi` on the AMD host before drawing GPU or timing conclusions. S
 
 `window.roadfolk.state()` returns a fresh, JSON-serializable copy of the latest observation, initially `null` until the first frame. The plugin publishes at most four times a second, even while paused. Without `agent` there is no `window.roadfolk` or sampling. This is observation only: use ordinary browser input to play. There is no event log; fast transitions can be missed.
 
+Two more calls ask the game for something and return a promise that the next frame answers (agent-browser `eval` awaits it). Each only sets a request bit in the page; the game reads and clears the bits once a frame, after that frame's simulation steps, so an answer always holds whole ticks. Both work while paused or in a menu, and fail after 10 s if no frame runs (hidden tab, stopped game).
+
+- `window.roadfolk.fullState()`: a snapshot like `state()` plus `roads.paths` (below). Use `state --full`.
+- `window.roadfolk.save()`: `{tick, seed, buildings, roads, flags, size, base64}`, where `base64` is the world exactly as `sim::World::to_bytes` writes it, the same bytes a save slot holds after its metadata. It never touches save slots or localStorage. Use `tools/export-save.mjs` (see [Export the world](#export-the-world-and-replay-it-headlessly)).
+
 | Field | Meaning |
 | --- | --- |
 | `mode`, `panel` | `map`, `walk` or `menu`. Panels: `none`, `palette`, `stock`, `office`, or menu page `main`, `demos`, `new`, `load`, `save`, `options`. Menu data describes the underlying game or attract demo, not a seed preview. |
@@ -45,14 +50,14 @@ Check for `radeonsi` on the AMD host before drawing GPU or timing conclusions. S
 | `sites` | With a building tool in **walk** mode: up to 32 `{tile:[col,row],stand:[col,row]}` pairs within 12 hex steps, nearest player first in **all directions**. Each footprint is legal and clear, with a reachable stand from which a pick ray hits the tile. Its southeast flag either joins the HQ network on placement or has a legal road path around the new footprint to a linked flag with a reachable stand. This is a snapshot, not a reservation: e.g. a farmer can claim a tile on your way there. Move, don't just turn, if empty. **Map** mode keeps up to eight on-screen `[col,row]` pairs outside the HUD, nearest camera first in a local 12-step search. Empty in menus. No road check on the map. Neither mode guarantees resources or staffing. With the **flag tool in walk mode** (`1`), `sites` lists up to 32 road tiles where a flag would split an existing road, `{tile,stand,road:[[col,row],[col,row]]}`, nearest first within 12 steps; `road` gives the flags at that road's ends. Stands use the same pick ray and aim points as building sites. Not listed on the map. |
 | `congestion` | Flags holding 6 or more goods (capacity 8), busiest first: `{tile,goods,waiting}`, where `waiting` counts carriers queued with a good for a free slot. Empty when traffic flows. Split a long road at such a flag to add carriers. |
 | `buildTargets`, `roadTarget`, `roadFallback` | In walk mode with the palette open, `buildTargets.Farm` etc. are clickable viewport CSS points. With a road started, `roadTarget` is a `{tile,stand}` pair for the nearest connected flag by hex distance from the start with a legal road path and a reachable viewpoint. `roadFallback` is the next such flag. Each is absent if unavailable. |
-| `roads` | `segments`, `flags`, `disconnected` (flags unreachable from HQ), and `start` (selected road-start tile or `null`). |
+| `roads` | `segments`, `flags`, `disconnected` (flags unreachable from HQ), and `start` (selected road-start tile or `null`). With `--full` (`fullState()`) only, `paths` lists every segment in world order as `{ends:[[col,row],[col,row]],path:[[col,row],...]}`: its two flag tiles and every tile from the first to the second, inclusive. It can be large, so plain `state` omits it. |
 | `stock` | Nonzero warehouse totals keyed by ware, e.g. `Plank`, `Stone`, `Tools`. Missing means zero; excludes deliveries and workshop buffers. |
 | `keepAll` | Wares with **Keep all** enabled, excluding always-unlimited Log, Plank and Stone. |
 | `keepAllTargets` | While the stock panel is visible, clickable toggle centres by ware in viewport CSS pixels, e.g. `keepAllTargets.Bread` is `{x,y}`. Fixed and off-screen controls are omitted. |
 | `produced` | Cumulative “made so far” totals by ware, **not** inventory. Missing means zero. Compare `produced.Bread`, `produced.Flour` and `produced.Water` across ticks; starting supplies don't count. |
 | `buildings` | In world order: `kind`, `tile`, `status`; `connected:false` only when disconnected from HQ. `planned` waits for materials/a road, `building` has all materials. Both include `progress` (work fraction 0–1). Completed sites are `active` (storage/office), `working`, `idle` or `paused`. Planned/paused sites include a `reason`, e.g. `disconnected`, `materials`, `tools`, `stock target`, `inputs`, `output full` or `exhausted`. Completed buildings that consume wares have `inputs` (on-hand production wares including zeros; omitted for buildings without inputs, such as the HQ, Wells and Farms) and `output` (finished goods awaiting pickup, omitted when zero). For example `{"Flour":0,"Water":4}` identifies the Bakery's missing supply. Construction sites have neither field. |
 
-`state [dotted.path]` prints JSON, including quoted strings. `--wait` takes a **trusted local JS boolean expression** with the whole `state` in scope, or a predicate like `s => s.tick > 20`. Never run code from a page. It polls about every 250 ms, then prints the matching snapshot. **With a dotted path it prints only that field once the predicate holds**: `state paused --wait '!state.paused'` prints `false`. Default timeout: 10000 ms. Invalid paths, timeouts and browser failures exit nonzero. Don't wait for an exact tick.
+`state [dotted.path] [--full]` prints JSON, including quoted strings. `--full` reads `fullState()` instead of the latest sample, on each poll; e.g. `state roads --full`. `--wait` takes a **trusted local JS boolean expression** with the whole `state` in scope, or a predicate like `s => s.tick > 20`. Never run code from a page. It polls about every 250 ms, then prints the matching snapshot. **With a dotted path it prints only that field once the predicate holds**: `state paused --wait '!state.paused'` prints `false`. Default timeout: 10000 ms. Invalid paths, timeouts and browser failures exit nonzero. Don't wait for an exact tick.
 
 `node tools/game-state.mjs --session NAME --screen COL,ROW` (or `state --screen COL,ROW` above) queries `window.roadfolk.screen(col,row)` on the last sample. It prints `{"x":640,"y":431}` or `null` for off-screen, behind-camera or out-of-map targets, or in a menu. These are **viewport CSS pixels**, ready for `ab mouse move X Y`; don't multiply by devicePixelRatio. It projects the tile's ground point through the sampled walk camera or map view, including terrain height and staggered rows. For walk tiles within six steps it returns the first whole pixel that the game's own picker maps to that tile: a point a quarter step inside the tile on the player's side, then the centre, then the rest of a ring. Aiming at the centre vertex itself can miss on a crest, where the grazing ray passes it and lands on the lower tile beyond (e.g. hover `27,28` for `27,29`). Projection alone doesn't check occlusion, reach, HUD or legality. Move the mouse, confirm both the exact `hover` and `hoverLegal`, then click. After moving or turning wait for `player` or `camera` to change and project again. Use `--screen` separately from paths and `--wait`.
 
@@ -197,12 +202,27 @@ state buildings | node tools/jev-ask.mjs 'Does the settlement look broadly produ
 
 Arguments are question, true criterion, false criterion. `{"status":"advisory","p":0.72}` is an example probability of yes, not a verdict. `{"status":"unavailable"}` means no usable answer. Never send secrets, logs, source or arbitrary page text. No Jev access is needed for steering.
 
-Take at most 10 screenshots per session and only at visual checkpoints. Crop to the issue. Report the URL, renderer, viewport, input sequence and durations, checkpoint states (tick and relevant fields), expected vs observed behavior and at most three cropped paths. Always clean up, including on failure:
+Take at most 10 screenshots per session and only at visual checkpoints. Crop to the issue. Report the URL, renderer, viewport, input sequence and durations, checkpoint states (tick and relevant fields), expected vs observed behavior and at most three cropped paths. Always clean up, including on failure. **Before closing the browser at the end of any trial**, keep the final world and state, so a failed trial can be replayed without the browser:
 
 ```sh
+node tools/export-save.mjs --session "$name" --out target/steer/final.rfworld
+state --full > target/steer/final-state.json
 ab close
 kill "$server"  # only the server you started
 ```
+
+## Export the world and replay it headlessly
+
+`node tools/export-save.mjs --session NAME --out PATH [--timeout ms]` calls `window.roadfolk.save()`, checks the reply, writes the decoded bytes to `PATH` (creating its directory) and prints one JSON line, e.g. `{"path":"target/steer/final.rfworld","tick":5120,"seed":"7","size":9876,"buildings":4,"roads":3,"flags":4}`. The counts come from the same frame as the bytes. It exits nonzero with a reason without `?agent` or if no frame answers. The file is the plain world format, also used by `crates/sim/tests/fixtures/*.rfworld`; it has no camera, walk pose or game settings.
+
+Replay it with the sim alone (no browser, GPU or game crate):
+
+```sh
+ROADFOLK_SAVE=target/steer/final.rfworld ROADFOLK_TICKS=2400 \
+  cargo test -p sim --test replay -- --ignored --nocapture
+```
+
+The ignored `replay_an_exported_world` test in `crates/sim/tests/replay.rs` loads the file (a path relative to the repo root, or absolute), prints its tick, seed and counts, every flag's goods (grouped by ware and destination), queued carriers and roads, and every consumer's input buffers with deliveries on the way. It then runs `ROADFOLK_TICKS` ticks (default 1200, one game minute) and prints the same again. The world continues exactly as the live one would have without further input. To keep a repro, copy the file to `crates/sim/tests/fixtures/` and write a test that uses `support::load_world` (`mod support;` in `crates/sim/tests/support/mod.rs`; it also reads game save slots) and asserts on the problem.
 
 ## Preserve a repro
 

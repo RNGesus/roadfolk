@@ -24,7 +24,9 @@ fn activity(world: &World, b: &Building) -> (&'static str, Option<&'static str>)
     }
 }
 
-pub(super) fn snapshot(app: &App) -> String {
+/// The observation as JSON. `full_roads` adds `roads.paths`: every segment's end flags and path
+/// tiles, which can be large, so only `window.roadfolk.fullState()` asks for it.
+pub(super) fn snapshot(app: &App, full_roads: bool) -> String {
     let game = &app.game;
     let world = &game.world;
     let tile = |node: Option<NodeId>| match node {
@@ -130,8 +132,20 @@ pub(super) fn snapshot(app: &App) -> String {
         let view = &game.view;
         write!(json, r#""camera":{{"x":{},"y":{},"zoom":{}}},"#, view.cam.x, view.cam.y, view.zoom).unwrap();
     }
-    write!(json, r#""roads":{{"segments":{},"flags":{},"disconnected":{},"start":{}}}"#,
+    write!(json, r#""roads":{{"segments":{},"flags":{},"disconnected":{},"start":{}"#,
         world.roads.len(), world.flags.len(), dist.iter().filter(|&&d| d == UNREACHABLE).count(), tile(game.road_start)).unwrap();
+    if full_roads {
+        // In world order, so `paths[i]` is road `i` of a save exported in the same frame.
+        json.push_str(r#","paths":["#);
+        for (i, road) in world.roads.iter().enumerate() {
+            if i > 0 { json.push(','); }
+            let [a, b] = road.ends.map(|f| tile(Some(world.flags[f as usize].node)));
+            let path: Vec<_> = road.path.iter().map(|&n| tile(Some(n))).collect();
+            write!(json, r#"{{"ends":[{a},{b}],"path":[{}]}}"#, path.join(",")).unwrap();
+        }
+        json.push(']');
+    }
+    json.push('}');
     for (name, stock) in [("stock", world.stored()), ("produced", world.produced)] {
         write!(json, r#", "{name}":{{"#).unwrap();
         for (i, (ware, amount)) in stock.items().enumerate() {
