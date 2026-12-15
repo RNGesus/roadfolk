@@ -4,7 +4,7 @@
 use super::placement;
 use crate::{menu::App, walk::steering::{farm_room, free_neighbours, link, Focus}, Tool};
 use macroquad::prelude::{screen_height, screen_width, Vec2};
-use sim::{BuildState, Building, Job, NodeId, Ware, WorkerState, World, OUTPUT_CAP, UNREACHABLE};
+use sim::{pods::Planner, BuildState, Building, Job, NodeId, Ware, WorkerState, World, OUTPUT_CAP, SE, UNREACHABLE};
 use std::fmt::Write;
 
 /// Flags holding at least this many goods appear under `congestion`.
@@ -24,10 +24,44 @@ fn activity(world: &World, b: &Building) -> (&'static str, Option<&'static str>)
     }
 }
 
+/// `podPlan`: the bread-pod planner's progress, then its plan (`sim::pods`), as one JSON object.
+/// `tick` is the world tick it was planned from. Reasons are fixed labels.
+pub(super) fn pod_plan(world: &World, tick: u64, planner: &Planner) -> String {
+    let tile = |n: NodeId| {
+        let (x, y) = world.map.xy(n);
+        format!("[{x},{y}]")
+    };
+    let plan = match planner.done() {
+        None => {
+            let (stage, done, of) = planner.progress();
+            return format!(r#"{{"ready":false,"stage":"{stage}","done":{done},"of":{of},"plannedAt":{tick}}}"#);
+        }
+        Some(Err(reason)) => return format!(r#"{{"ready":true,"fits":false,"reason":"{reason}","plannedAt":{tick}}}"#),
+        Some(Ok(plan)) => plan,
+    };
+    let mut json = format!(r#"{{"ready":true,"fits":{},"#, plan.fits);
+    if let Some(reason) = plan.reason { write!(json, r#""reason":"{reason}","#).unwrap(); }
+    let farms: usize = plan.pods.iter().map(|p| p.farms.len()).sum();
+    write!(json, r#""hq":{},"farms":{farms},"pods":["#, tile(plan.hq_flag)).unwrap();
+    for (i, p) in plan.pods.iter().enumerate() {
+        if i > 0 { json.push(','); }
+        let farms: Vec<_> = p.farms.iter().map(|&f| tile(f)).collect();
+        write!(json, r#"{{"hub":{},"trunk":{},"bakery":{},"mill":{},"millFlag":{},"well":{},"farms":[{}]}}"#, tile(p.hub), p.trunk,
+            tile(p.bakery), tile(p.mill), tile(world.map.neighbor(p.mill, SE).unwrap()), tile(p.well), farms.join(",")).unwrap();
+    }
+    json.push(']');
+    for (name, stock) in [("cost", plan.cost), ("stock", plan.stock)] {
+        write!(json, r#","{name}":{{"Plank":{},"Stone":{},"Tools":{}}}"#, stock[Ware::Plank], stock[Ware::Stone], stock[Ware::Tools]).unwrap();
+    }
+    let streaks: Vec<_> = plan.streaks.iter().map(u32::to_string).collect();
+    write!(json, r#","streaks":[{}],"tried":{},"plannedAt":{tick}}}"#, streaks.join(","), plan.tried).unwrap();
+    json
+}
+
 /// The observation as JSON. `full_roads` adds `roads.paths`: every segment's end flags and path
 /// tiles, which can be large, so only `window.roadfolk.fullState()` asks for it. `focus` (from
 /// `window.roadfolk.focus`) lists walk sites near its point and measures roads to its targets.
-pub(super) fn snapshot(app: &App, full_roads: bool, focus: Option<&Focus>) -> String {
+pub(super) fn snapshot(app: &App, full_roads: bool, focus: Option<&Focus>, pod_plan: Option<&str>) -> String {
     let game = &app.game;
     let world = &game.world;
     let tile = |node: Option<NodeId>| match node {
@@ -205,6 +239,7 @@ pub(super) fn snapshot(app: &App, full_roads: bool, focus: Option<&Focus>) -> St
         }
         json.push('}');
     }
+    if let Some(plan) = pod_plan { write!(json, r#", "podPlan":{plan}"#).unwrap(); }
     json.push_str(r#", "buildings":["#);
     for (i, b) in world.buildings.iter().enumerate() {
         if i > 0 { json.push(','); }

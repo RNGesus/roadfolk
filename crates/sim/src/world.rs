@@ -283,6 +283,8 @@ pub enum Command {
     KeepAll { ware: Ware, on: bool },
 }
 
+/// `Clone` lets planners (`pods::plan`) try layouts on a copy.
+#[derive(Clone)]
 pub struct World {
     /// The map seed this game was generated from.
     pub seed: u64,

@@ -4,6 +4,7 @@
 pub mod economy;
 pub mod map;
 pub mod metrics;
+pub mod pods;
 pub mod regions;
 pub mod report;
 pub mod rng;

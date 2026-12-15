@@ -1,22 +1,33 @@
 // One first-person placement using only the ordinary palette, walking and clicks.
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { branchFlags, browser, click, controller, gateOf, hexDistance, key, move, nearer, resume, same } from "./steer.mjs";
+import { branchFlags, browser, click, controller, gateOf, hexDistance, key, move, nearer, podStep, resume, same, turnAbout } from "./steer.mjs";
 import { drawRoad, splitRoad } from "./place-flag.mjs";
 import { interruptSignal, parseTile } from "./walk-to.mjs";
 
 export { browser, click, move, resume, same };
 
-const USAGE = "Usage: node tools/place.mjs --session NAME KIND [--near COL,ROW] [--connect | --connect-to COL,ROW] [--spread N] [--split] [--no-pause]";
+const USAGE = "Usage: node tools/place.mjs --session NAME KIND [--near COL,ROW] [--connect | --connect-to COL,ROW] [--spread N] [--split] [--no-pause]\n" +
+  "       node tools/place.mjs --session NAME KIND --pod N [--split] [--no-pause]";
 
 export function placeArgs(args) {
   const { values, positionals } = parseArgs({ args, allowPositionals: true, options: {
     session: { type: "string" }, near: { type: "string" }, connect: { type: "boolean", default: false },
     "connect-to": { type: "string" }, spread: { type: "string" }, split: { type: "boolean", default: false },
-    "no-pause": { type: "boolean", default: false },
+    "no-pause": { type: "boolean", default: false }, pod: { type: "string" },
   } });
   const near = parseTile(values.near), connectTo = parseTile(values["connect-to"]);
   const spread = values.spread === undefined ? 0 : Number(values.spread);
+  if (values.pod !== undefined) {
+    // The podPlan step: --near, --connect-to and --spread come from the plan.
+    if (!values.session || positionals.length !== 1 || !/^[A-Za-z]+$/.test(positionals[0]) || !/^[12]$/.test(values.pod) ||
+        values.near !== undefined || values["connect-to"] !== undefined || values.connect || values.spread !== undefined) {
+      throw new Error(USAGE);
+    }
+    const options = { session: values.session, kind: positionals[0], near: null, connect: false, pause: !values["no-pause"], pod: Number(values.pod) };
+    if (values.split) options.split = true;
+    return options;
+  }
   if (!values.session || positionals.length !== 1 || !/^[A-Za-z]+$/.test(positionals[0]) ||
       (values.near !== undefined && !near) || (values["connect-to"] !== undefined && !connectTo) ||
       (values.connect && connectTo) || !Number.isInteger(spread) || spread < 0) {
@@ -34,13 +45,16 @@ export function placeArgs(args) {
  * tile (same-kind buildings) when any are. `connectTo`: only sites with a measured road (`roadLen`
  * and `linkTo`, from the focus) whose flag isn't the target itself; Farms by field room (12 free
  * tiles or more where any have it) and short even roads, other kinds by road length; then nearest
- * `near`. Without `connectTo`: nearest `near`, or as listed (nearest the player).
+ * `near`. Without `connectTo`: nearest `near`, or as listed (nearest the player). `prefer` (a
+ * planned tile, `--pod`) goes first whenever it is still in the list after the road filter.
  */
-export function rankSites(sites, { kind, near, connectTo, spread = 0, others = [] } = {}) {
+export function rankSites(sites, { kind, near, connectTo, spread = 0, others = [], prefer = null } = {}) {
   let list = sites ?? [];
   if (connectTo) {
     list = list.filter(s => s.roadLen !== undefined && !same(s.gate ?? gateOf(s.tile), connectTo));
   }
+  const planned = prefer && list.find(s => same(s.tile, prefer));
+  if (planned) return [planned, ...rankSites(list.filter(s => s !== planned), { kind, near, connectTo, spread, others })];
   if (spread) {
     const spaced = list.filter(s => others.every(o => hexDistance(s.tile, o) >= spread));
     if (spaced.length) list = spaced;
@@ -57,8 +71,9 @@ export function rankSites(sites, { kind, near, connectTo, spread = 0, others = [
   return list.toSorted((a, b) => a.roadLen - b.roadLen || closer(a, b));
 }
 
-export async function place({ session, kind, near, connect, connectTo = null, spread = 0, split = false, pause = true, signal },
-  runner = browser(session, signal)) {
+export async function place(options, runner = browser(options.session, options.signal)) {
+  const { kind, connect, split = false, pause = true, pod = null, signal } = options;
+  let { near, connectTo = null, spread = 0 } = options, prefer = null;
   const ctx = controller(runner, { limit: 29000, signal, timeout: "Placement timed out" });
   const started = performance.now();
   const result = { kind, site: null, stand: null, connected: null, flag: null, connectedTo: null, roadLen: null, splits: [] };
@@ -68,17 +83,18 @@ export async function place({ session, kind, near, connect, connectTo = null, sp
   const others = () => (ctx.state.buildings ?? []).filter(b => b.kind === kind).map(b => b.tile);
   const ready = s => s.tool === kind && s.panel === "none" && Array.isArray(s.sites);
   const rank = (sites, tried = new Set()) => rankSites(sites?.filter(s => !tried.has(key(s.tile))),
-    { kind, near, connectTo, spread, others: others() });
+    { kind, near, connectTo, spread, others: others(), prefer });
   function retry(tile, error) {
     (result.retries ??= []).push({ tile, reason: error.message });
   }
-  async function chooseSite() {
+  async function listed() {
     if (near || connectTo) {
       // List sites round the tile (not the player) and measure their roads to the target.
       focused = await ctx.focus({ near: near ?? connectTo, to: connectTo ? [connectTo] : [] }, `${kind} sites near ${near ?? connectTo}`, ready);
       if (connectTo && !focused) throw new Error("--connect-to needs window.roadfolk.focus: rebuild and reload the game (?agent)");
     }
     let site = rank(ctx.state.sites)[0];
+    delete result.viaBranch;
     if (connectTo && !site) {
       // No room at the flag itself: join its branch (flags that reach the HQ through it).
       const branch = branchFlags(await runner.full(ctx.budget(5000)), connectTo).slice(0, 31);
@@ -86,6 +102,19 @@ export async function place({ session, kind, near, connect, connectTo = null, sp
         await ctx.focus({ near: near ?? connectTo, to: branch }, `${kind} sites on the branch of ${connectTo}`, ready);
         site = rank(ctx.state.sites)[0];
         if (site) result.viaBranch = true;
+      }
+    }
+    return site;
+  }
+  async function chooseSite() {
+    let site = await listed();
+    if (prefer && !same(site?.tile, prefer)) {
+      // The player may stand in the planned footprint: step onto the flag it links to and list again.
+      await runner.walk(connectTo, false, ctx.budget(20000));
+      await wait(`${kind} sites`, ready);
+      site = await listed();
+      if (!same(site?.tile, prefer)) {
+        throw new Error(`Planned ${kind} site ${prefer} isn't listed with a road to ${connectTo} or its branch: the map differs from podPlan, so stop`);
       }
     }
     if (!site && near && !focused) {
@@ -106,6 +135,7 @@ export async function place({ session, kind, near, connect, connectTo = null, sp
   }
   async function build(site) {
     const tried = new Set();
+    let views = 0, from = site.stand;
     for (;;) {
       result.site = site.tile;
       result.stand = site.stand;
@@ -124,17 +154,29 @@ export async function place({ session, kind, near, connect, connectTo = null, sp
         if (building(ctx.state)) return site;
         throw new Error(`Illegal ${kind} at ${site.tile}: ${ctx.state.hoverReason}`);
       } catch (error) {
-        if (tried.size >= 3) throw error;
+        // Only the planned tile was trialled headlessly: never swap in another site for it.
+        const planned = same(site.tile, prefer);
+        if (planned ? views >= 2 : tried.size >= 3) throw error;
         await wait("updated sites", () => true);
         // Never repeat an ambiguous click. Only a confirmed rejection is safe.
         if (clicked && building(ctx.state)) return site;
         if (ctx.state.tool !== kind || ctx.state.panel !== "none" ||
-            (clicked && (!same(ctx.state.hover, site.tile) || ctx.state.hoverLegal))) throw error;
-        const next = rank(ctx.state.sites, tried)[0];
+            (clicked && (planned || !same(ctx.state.hover, site.tile) || ctx.state.hoverLegal))) throw error;
+        const next = planned ? ctx.state.sites?.find(s => same(s.tile, site.tile)) : rank(ctx.state.sites, tried)[0];
         if (!next) throw error;
         retry(site.tile, error);
         clicked = false;
         site = next;
+        if (planned && from) {
+          // A missed hover: let the game pick a stand from the tile's far side, then a third side.
+          views++;
+          await runner.walk(turnAbout(site.tile, from, views === 1 ? 3 : 2), false, ctx.budget(20000), 2);
+          await wait(`${kind} sites`, ready);
+          site = ctx.state.sites?.find(s => same(s.tile, site.tile));
+          if (!site) throw error;
+        } else if (planned) {
+          views++;
+        }
       }
     }
   }
@@ -170,6 +212,10 @@ export async function place({ session, kind, near, connect, connectTo = null, sp
       await wait("pause", s => s.paused);
       result.pausedForCall = true;
     }
+    if (pod) {
+      ({ near, connectTo, spread = 0, prefer } = podStep(ctx.state.podPlan, pod, kind, ctx.state.buildings));
+      result.pod = pod;
+    }
     controlling = true;
     if (ctx.state.panel !== "palette") {
       await runner.input([["press", "b"]], ctx.budget());
@@ -181,6 +227,7 @@ export async function place({ session, kind, near, connect, connectTo = null, sp
     const site = await build(await chooseSite());
     const gate = gateOf(result.site);
     result.flag = gate;
+    if (pod) result.planned = same(result.site, prefer);
     if (near) result.distanceToNear = hexDistance(result.site, near);
     result.connected = building(ctx.state).connected !== false;
     if (connectTo) {

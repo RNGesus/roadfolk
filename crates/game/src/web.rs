@@ -66,13 +66,25 @@ pub use browser::agent_enabled;
 /// `fullState()`) only set a bit in `roadfolk.js`; one import call per frame reads and clears them,
 /// and they are answered in the same frame, so an export always holds whole ticks. The page's
 /// focus (`window.roadfolk.focus()`) only changes what the snapshot lists, never the world.
+///
+/// The bread-pod planner (`sim::pods::Planner`, the snapshot's `podPlan`) starts on the first
+/// frame outside the menu, on a copy of the world as it is then, and again whenever the world's
+/// seed changes. It works through [`PLAN_BUDGET`] ticks' worth each frame until it has a plan,
+/// then keeps it: building doesn't change it.
 #[cfg(target_arch = "wasm32")]
 pub fn observer() -> impl FnMut(&crate::menu::App) {
     let mut next = 0.0;
+    let mut pods: Option<(u64, u64, sim::pods::Planner)> = None;
     move |app| {
         let now = crate::clock::now();
         let asked = browser::requests();
         let game = &app.game;
+        if app.panel().is_none() && pods.as_ref().is_none_or(|p| p.0 != game.world.seed) {
+            pods = Some((game.world.seed, game.world.tick, sim::pods::Planner::new(&game.world)));
+        }
+        if let Some((_, _, planner)) = &mut pods {
+            planner.step(PLAN_BUDGET);
+        }
         if asked & browser::SAVE != 0 {
             let world = &game.world;
             // Numbers only (see `agent`); the seed as a string, since a u64 doesn't fit a JS number.
@@ -84,11 +96,17 @@ pub fn observer() -> impl FnMut(&crate::menu::App) {
         if full || now >= next {
             let walk = game.walk.as_ref().map(|w| w.agent_positions(&game.world));
             let focus = browser::focus().and_then(|n| crate::walk::steering::Focus::parse(&game.world.map, &n));
-            browser::publish(&agent::snapshot(app, full, focus.as_ref()), game, walk.as_deref());
+            let plan = pods.as_ref().map(|(_, tick, planner)| agent::pod_plan(&game.world, *tick, planner));
+            browser::publish(&agent::snapshot(app, full, focus.as_ref(), plan.as_deref()), game, walk.as_deref());
             next = now + 0.25;
         }
     }
 }
+
+/// Planner work per frame, in simulation ticks (a layout build counts as 1,000): a few
+/// milliseconds, so `?agent` pages keep their frame rate while planning.
+#[cfg(target_arch = "wasm32")]
+const PLAN_BUDGET: u32 = 600;
 
 #[cfg(target_arch = "wasm32")]
 mod browser {

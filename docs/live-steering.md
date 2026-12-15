@@ -55,6 +55,7 @@ Two more calls ask the game for something and return a promise that the next fra
 | `stock` | Nonzero warehouse totals keyed by ware, e.g. `Plank`, `Stone`, `Tools`. Missing means zero; excludes deliveries and workshop buffers. |
 | `keepAll` | Wares with **Keep all** enabled, excluding always-unlimited Log, Plank and Stone. |
 | `keepAllTargets` | While the stock panel is visible, clickable toggle centres by ware in viewport CSS pixels, e.g. `keepAllTargets.Bread` is `{x,y}`. Fixed and off-screen controls are omitted. |
+| `podPlan` | Under `?agent` only: the bread-chain pods `sim::pods` picked for this world (see [the recipe](#bread-chain-recipe-hub-pods)). While planning, `{ready:false,stage,done,of,plannedAt}` (`stage` is `hubs`, `pairs` or `trials`). Then `{ready:true,fits,plannedAt}`, plus `reason` when `fits` is false and, when a layout was built, `hq`, `farms`, `pods` (two `{hub,trunk,bakery,mill,millFlag,well,farms}` with tiles as `[col,row]`), `cost` and `stock` (`Plank`, `Stone`, `Tools`), `streaks` (the best streak from each trial start) and `tried` (layouts trialled). It is planned once per world, from the first frame outside a menu; `plannedAt` is that tick. |
 | `produced` | Cumulative “made so far” totals by ware, **not** inventory. Missing means zero. Compare `produced.Bread`, `produced.Flour` and `produced.Water` across ticks; starting supplies don't count. |
 | `buildings` | In world order: `kind`, `tile`, `status`; `connected:false` only when disconnected from HQ. `planned` waits for materials/a road, `building` has all materials. Both include `progress` (work fraction 0–1). Completed sites are `active` (storage/office), `working`, `idle` or `paused`. Planned/paused sites include a `reason`, e.g. `disconnected`, `materials`, `tools`, `stock target`, `inputs`, `output full` or `exhausted`. Completed buildings that consume wares have `inputs` (on-hand production wares including zeros; omitted for buildings without inputs, such as the HQ, Wells and Farms) and `output` (finished goods awaiting pickup, omitted when zero). For example `{"Flour":0,"Water":4}` identifies the Bakery's missing supply. Construction sites have neither field. |
 
@@ -79,12 +80,13 @@ state roads
 state buildings
 ```
 
-`node tools/place.mjs --session NAME KIND [--near COL,ROW] [--connect | --connect-to COL,ROW] [--spread N] [--split] [--no-pause]` **pauses a running game for the call** (Space) and resumes it afterwards, also on failure, SIGINT or SIGTERM. A game you paused stays paused. `--no-pause` leaves the clock alone. At ×16 farmers sow fields faster than a walk to the stand, so keep the pause unless you are timing something. Walking, turning, hover and snapshots all work while paused. It then opens the palette, selects the named kind, takes the nearest listed site to the player or to `--near` (a preference, **not** a required tile; with a focus the sites are listed round that tile, so it can be anywhere the walk reaches), walks, faces, checks the exact hover and legality, clicks and verifies the new building. If a site goes stale or its hover misses or times out, it reads fresh sites and tries a different tile (up to three sites total). With `--connect` it uses `roadTarget` if needed, tries one different reachable linked flag on failure, and checks the building is linked and the road selection finished. Without it, a disconnected building leaves its flag selected for manual drawing.
+`node tools/place.mjs --session NAME KIND [--near COL,ROW] [--connect | --connect-to COL,ROW] [--spread N] [--split] [--no-pause]` (or `KIND --pod N [--split] [--no-pause]`, see [the bread-chain recipe](#bread-chain-recipe-hub-pods)) **pauses a running game for the call** (Space) and resumes it afterwards, also on failure, SIGINT or SIGTERM. A game you paused stays paused. `--no-pause` leaves the clock alone. At ×16 farmers sow fields faster than a walk to the stand, so keep the pause unless you are timing something. Walking, turning, hover and snapshots all work while paused. It then opens the palette, selects the named kind, takes the nearest listed site to the player or to `--near` (a preference, **not** a required tile; with a focus the sites are listed round that tile, so it can be anywhere the walk reaches), walks, faces, checks the exact hover and legality, clicks and verifies the new building. If a site goes stale or its hover misses or times out, it reads fresh sites and tries a different tile (up to three sites total); with `--pod` it only ever tries the planned tile. With `--connect` it uses `roadTarget` if needed, tries one different reachable linked flag on failure, and checks the building is linked and the road selection finished. Without it, a disconnected building leaves its flag selected for manual drawing.
 
 Options for planned layouts:
 
 - `--connect-to COL,ROW` links the building to **that** flag with a real road (instead of `--connect`, which takes any linked flag). It only takes sites whose `roadLen` to it is known, never one whose own flag would be that tile. Farms prefer room for fields (12 or more free tiles where any site has them) and short even roads; other kinds take the shortest road, then the site nearest `--near` (default: the flag). If no site can reach the flag, it joins the flag's branch instead (flags whose way to the HQ passes it, never a Bakery flag; `viaBranch:true`). It fails without clicking if neither works.
 - `--spread N` prefers sites at least N steps from buildings of the same kind and falls back to the other listed sites.
+- `--pod N` takes the building's tile and flag from `podPlan` for pod 1 or 2 (Bakery, Mill and Well round the hub, Farms round the Mill's flag with `--spread 4`, the next planned Farm first) and replaces `--near`, `--connect-to`, `--connect` and `--spread`. It fails without clicking unless the planned tile is listed with a road to its flag or that flag's branch, and adds `pod` and `planned` to the result.
 - `--split` (with `--connect-to`) splits the new road into 2–3 step segments with the flag tool, as `place-flag.mjs` does; a tile that can't take a flag lengthens a segment, and a segment no tile can split stays as it is (listed in `unsplit` as `[from, to, steps]`). A missed hover is aimed again once, then planned around.
 
 Ties in distance (common on the hex grid) go to the lower row, then the lower column, so the same call on the same world picks the same site.
@@ -93,11 +95,12 @@ One JSON result, e.g. `{"kind":"Farm","site":[27,29],"stand":[27,31],"connected"
 
 ### Split a busy road
 
-`node tools/place-flag.mjs --session NAME [COL,ROW | --busiest | --new --near COL,ROW [--connect-to COL,ROW [--split]]] [--no-pause]` places one flag with ordinary input: a split of an existing road or, with `--new`, a standalone hub flag. It pauses like `place.mjs`, then presses `1` and reads the flag `sites`. It walks to the stand, faces the tile, checks the exact hover, `hoverLegal` and that the tile is still listed, clicks once, and checks that `roads.flags` and `roads.segments` each rose by one. Then it presses Escape to go back to inspect and resumes. Choosing:
+`node tools/place-flag.mjs --session NAME [COL,ROW | --busiest | --new --near COL,ROW [--connect-to COL,ROW [--split]] | --new --pod N [--split]] [--no-pause]` places one flag with ordinary input: a split of an existing road or, with `--new`, a standalone hub flag. It pauses like `place.mjs`, then presses `1` and reads the flag `sites`. It walks to the stand, faces the tile, checks the exact hover, `hoverLegal` and that the tile is still listed, clicks once, and checks that `roads.flags` and `roads.segments` each rose by one. Then it presses Escape to go back to inspect and resumes. Choosing:
 
 - `COL,ROW` lists the split sites round that tile (through the focus) and takes the nearest. It is a preference, not a required tile; `flag` and `distanceToNear` say where the flag went.
 - `--split-road COL,ROW --to COL,ROW` splits an existing road between two flags the same way, following flags an earlier split left on it. Use it with a result's `flag` and `connectedTo` when a `--split` stopped part-way (its `reason` says why; `splits` lists the flags it did place). Running it again on a finished road does nothing.
 - `--new --near COL,ROW` places a flag on open ground near the tile, preferring tiles with at least four free neighbours (a trunk and three spurs), and checks that `roads.flags` rose by one and `roads.segments` didn't change. With `--connect-to COL,ROW` it only takes tiles with a road to that flag, then presses `2`, starts a road at the new flag and ends it at the target (through `roadTargets`). `--split` splits that road into 2–3 step segments.
+- `--new --pod N` places pod N's planned hub from `podPlan` and draws its trunk to the HQ flag, as `--new --near HUB --connect-to HQ` would, but only on the planned tile.
 - `--busiest` takes the first `congestion` flag that has listed sites on its roads. It tries the longest such road (most listed splits) first, starting from that road's middle. If no site is listed within 12 steps, it walks to within 3 steps of the busiest flag and looks again. It fails without pressing `1` if `congestion` is empty.
 - With neither, it takes the nearest listed site.
 
@@ -105,7 +108,7 @@ A stale site, missed hover or illegal tile is retried on a different listed tile
 
 ### Bread-chain recipe (hub pods)
 
-Goal: two Bakeries running without a pause for 6,000 ticks on `?seed=7&walk&agent`. Each Bakery gets its own pod, a hub flag with a trunk road to the HQ flag (32,33) and short spurs:
+Goal: two Bakeries running without a pause for 6,000 ticks on `?seed=N&walk&agent`, for any seed whose plan fits. Each Bakery gets its own pod, a hub flag with a 2–4 step trunk road to the HQ flag and short spurs:
 
 ```text
 3–4 Farms ─► Mill ─► Hub flag ─(trunk)─► HQ flag
@@ -113,33 +116,49 @@ Goal: two Bakeries running without a pause for 6,000 ticks on `?seed=7&walk&agen
              Bakery (leaf)  Well (leaf)
 ```
 
-Every road is split into 2–3 step segments (a 2-step segment carries 4.2 goods per 100 ticks, a 3-step one 2.8). The Bakery is a dead end off its hub, so no other goods pass its flag. The mix (2 Bakeries, 2 Mills, 2 Wells, 7 Farms) costs 33 Plank and 29 Stone of the starting 40 and 30, plus 9 of the 16 Tools: there is no material for an eighth Farm or a second try. **Buildings can't be moved later**, so use these exact tiles and stop at the first failure. Seven Farms grow a little less grain than two Bakeries use, so the streak lives on buffered grain and the layout matters: `crates/sim/tests/bread_pods.rs` replays this recipe and passes from every start tick it tried, but west 27,33 or 28,32 instead of 28,33 never passed.
+Every road is split into 2–3 step segments (a 2-step segment carries 4.2 goods per 100 ticks, a 3-step one 2.8). The Bakery is a dead end off its hub, so no other goods pass its flag. The mix (2 Bakeries, 2 Mills, 2 Wells, 7 Farms) costs 33 Plank and 29 Stone of the starting 40 and 30, plus 9 of the 16 Tools: there is no material for an eighth Farm or a second try. Seven Farms grow a little less grain than two Bakeries use, so the streak lives on buffered grain and the exact tiles matter. About half of all hub pairs fail, and no simple measure of the layout tells which.
 
-Run each command once and read its JSON before the next. Every call pauses and resumes by itself; the recipe keeps the game paused until everything is placed, so nothing moves under the scout.
+**The game picks the tiles.** Under `?agent` the game plans the pods with `sim::pods`, the same code `crates/sim/tests/bread_pods.rs` runs headlessly, from the world at the first frame outside a menu (`plannedAt`). It takes hubs within 6 steps of the HQ flag with a 2–4 step trunk and four free sides, pairs hubs on different sides of the HQ whose trunks share no road, and ranks the pairs by field room round the Mills, then by haul. It then builds up to six of them on copies of the world (Keep all Bread, starting 0, 400 and 800 ticks after `plannedAt`) and keeps the first whose Bakeries both run for 6,000 ticks within 20,000 from every start. Planning is spread over frames and takes a few seconds of play; `podPlan.ready` turns true when it ends. Without `?agent` nothing is planned and the game is unchanged.
 
-1. Pause and keep all Bread (and nothing else):
+`--pod N` (pod 1 or 2) makes `place-flag.mjs --new` and `place.mjs` read the tiles from `podPlan`: the hub, then the Bakery, Mill and Well round it, then each Farm round its Mill's flag in plan order. Each call places its building on the planned tile or fails without clicking, and every result says `"pod":N,"planned":true`. A missed hover on a planned tile is aimed at again from the tile's far side, then from a third side. If the planned tile isn't listed (the world has drifted from the plan), it stops with `the map differs from podPlan`. **Buildings can't be moved later**, so stop at the first failure and report it. A failed call placed nothing, so the same command may be run once more.
+
+Run each command once and read its JSON before the next. Keep the game paused from the first seconds of play until everything is placed: the trials cover placement 0–800 ticks after `plannedAt`.
+
+1. Pause, read the plan and keep all Bread (and nothing else):
    ```sh
    ab press Space; state paused --wait 'state.paused'
+   state podPlan --wait 'state.podPlan?.ready' --timeout 60000
    ab press i; state keepAllTargets.Bread --wait 'state.panel === "stock"'   # {"x":X,"y":Y}
    ab mouse move X Y; ab mouse down left; ab mouse up left
    state keepAll --wait 'state.keepAll.includes("Bread")'; ab press i
    ```
-2. West hub and its three spurs. `HUB` is the hub's `flag` (28,33 on seed 7); note the Mill's `flag` as `MILL` (27,34):
+   With `"fits":false` **place nothing**: report the seed and `reason`, and pick another seed. The reasons are `no two hubs on different sides leave sites for all thirteen buildings`, `no layout kept both Bakeries running in the headless trials with seven Farms: more Farms (and a Quarry for their Stone) or another seed`, and `the start stock doesn't cover the buildings`. The tools have no variant with more Farms or a Quarry. With `"fits":true`, `farms` is 7 (4 in pod 1, 3 in pod 2) and `cost` is what the buildings take from `stock`.
+2. Pod 1, its hub and three spurs:
    ```sh
-   node tools/place-flag.mjs --session "$name" --new --near 28,33 --connect-to 32,33 --split
-   for kind in Bakery Mill Well; do node tools/place.mjs --session "$name" $kind --near HUB --connect-to HUB --split; done
+   node tools/place-flag.mjs --session "$name" --new --pod 1 --split
+   for kind in Bakery Mill Well; do node tools/place.mjs --session "$name" $kind --pod 1 --split || break; done
    ```
-3. South hub the same way from `--near 32,37` (hub 32,37, Mill flag 34,36).
-4. Four Farms round the west Mill, then three round the south Mill:
+3. Pod 2 the same way with `--pod 2`.
+4. Four Farms round pod 1's Mill, then three round pod 2's:
    ```sh
-   for i in 1 2 3 4; do node tools/place.mjs --session "$name" Farm --near MILL --connect-to MILL --spread 4 --split; done
+   for i in 1 2 3 4; do node tools/place.mjs --session "$name" Farm --pod 1 --split || break; done
+   for i in 1 2 3; do node tools/place.mjs --session "$name" Farm --pod 2 --split || break; done
    ```
-   Far Farms may join the Mill's branch (`viaBranch:true`, `connectedTo` another flag behind the Mill); that is expected.
-5. Check: every call exited 0 without `reason`; `state buildings` lists 2 Bakery, 2 Mill, 2 Well and 7 Farm, and `state roads.disconnected` is 0. If a `--split` stopped part-way, run `node tools/place-flag.mjs --session "$name" --split-road FLAG --to CONNECTEDTO` with that result's fields. `unsplit` segments are expected (no tile can take a flag).
-6. Unpause and go to ×16 one step at a time: `ab press Space`, then `ab press =; state speed --wait 'state.speed === 2'`, and the same for 4, 8 and 16.
-7. Sample `buildings` until both Bakeries have been `working` (never `paused`) for 6,000 ticks; at ×16 that is about 20 s of real time, starting near tick 3,000.
+   Far Farms join the Mill's branch (`viaBranch:true`, `connectedTo` another flag behind the Mill), as they did in the trials.
+5. Check: every call exited 0 with `planned:true` and no `reason`; `state buildings` lists 2 Bakery, 2 Mill, 2 Well and 7 Farm, and `state roads.disconnected` is 0. If a `--split` stopped part-way, run `node tools/place-flag.mjs --session "$name" --split-road FLAG --to CONNECTEDTO` with that result's fields. `unsplit` segments are expected (no tile can take a flag).
+6. Export the world (`export-save.mjs`) if you want to replay the exact run headlessly. Then unpause and go to ×16 one step at a time: `ab press Space`, then `ab press =; state speed --wait 'state.speed === 2'`, and the same for 4, 8 and 16.
+7. Sample `buildings` until both Bakeries have gone 6,000 ticks without `paused` (`working`, or `idle` between loaves); at ×16 that is about 20 s of real time, starting near tick 3,000.
 
-One run of this recipe on the iGPU took 15 tool calls after the Keep all step, all of them first-time successes, and about 4 real minutes of placement. Export the world (`export-save.mjs`) before step 6 if you want to replay the exact run headlessly.
+Seed 7 worked example (`podPlan` at tick 0, one layout tried, streaks 6000 from all three starts):
+
+| | hub (trunk) | Bakery | Mill (flag) | Well | Farms |
+| --- | --- | --- | --- | --- | --- |
+| pod 1 | 36,34 (4) | 35,35 | 36,31 (37,32) | 37,33 | 40,30 · 46,26 · 48,33 · 32,39 |
+| pod 2 | 29,32 (4) | 28,33 | 30,30 (30,31) | 27,32 | 28,28 · 22,27 · 24,33 |
+
+`crates/sim/tests/bread_pods.rs` builds the picked layouts for seeds 7 and 20 exactly as the tools would, checks that each building lands on its planned tile and every Bakery flag is a leaf, and asserts the 6,000-tick streak from three other start ticks. Its ignored `report_picked_pods_on_seeds_1_to_60` prints each unique map's plan, cost and best streak: `cargo test --release -p sim --test bread_pods -- --ignored --nocapture`.
+
+One run on `?seed=20&walk&agent` on the iGPU (paused at tick 10, plan ready about 9 s after load) took 15 placement calls after the Keep all step, all on planned tiles, and about 4 real minutes; pod 2's Mill needed the far-side look (`retries`). Sampling at ×16 saw both Bakeries unpaused from tick 8,245 to 14,297, and the world exported before unpausing replays headlessly with both Bakeries running from tick 3,226 to the end of the replay at tick 20,010.
 
 ### Map shots during a first-person trial
 

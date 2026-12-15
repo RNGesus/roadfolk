@@ -99,10 +99,20 @@ export function hexDistance(a, b) {
   return (Math.abs(dq) + Math.abs(dr) + Math.abs(dq + dr)) / 2;
 }
 
+// `from` turned about `centre` by `sixths` × 60° on the hex grid: 3 gives the far side.
+export function turnAbout(centre, from, sixths) {
+  const cube = ([col, row]) => { const x = col - (row - (row & 1)) / 2; return [x, -x - row, row]; };
+  const c = cube(centre);
+  let d = cube(from).map((v, i) => v - c[i]);
+  for (let i = 0; i < ((sixths % 6) + 6) % 6; i++) d = [-d[2], -d[0], -d[1]];
+  const [x, , z] = d.map((v, i) => v + c[i]);
+  return [x + (z - (z & 1)) / 2, z];
+}
+
 /**
  * Compare tiles `a` and `b` by ground distance from `near` (odd rows half a step east), to a
  * thousandth of a step, then row, then column: hex grids have many exact ties, and this breaks
- * them as crates/sim/tests/bread_pods.rs does.
+ * them as `ground_key` in crates/sim/src/pods.rs does.
  */
 export function nearer(near) {
   const ground = ([col, row]) => Math.round(Math.hypot(col + (row % 2) / 2 - near[0] - (near[1] % 2) / 2,
@@ -114,10 +124,37 @@ export function nearer(near) {
 export const gateOf = ([col, row]) => [col + (row % 2), row + 1];
 
 /**
+ * What `--pod N` means on the snapshot's `podPlan` (the hub picker, `sim::pods::plan`): where to
+ * list sites (`near`), which flag to link to (`connectTo`), `spread` for Farms and the planned
+ * tile to take first when it is listed (`prefer`). `kind` is `"hub"` for the hub flag (its trunk
+ * goes to the HQ flag), or Bakery, Mill or Well round the hub, or Farm round the Mill's flag: the
+ * first planned Farm tile without a Farm in `buildings`. Throws when the plan is missing, not
+ * ready, doesn't fit or has no such pod, and for Farms when the pod's Mill isn't where planned.
+ */
+export function podStep(plan, pod, kind, buildings = []) {
+  if (!plan) throw new Error("No podPlan in the snapshot: open the game with ?agent on a current build");
+  if (!plan.ready) throw new Error("podPlan is not ready yet: wait for state.podPlan.ready");
+  if (!plan.fits) throw new Error(`podPlan doesn't fit this map: ${plan.reason ?? "no reason given"}`);
+  const p = plan.pods?.[pod - 1];
+  if (!p) throw new Error(`No pod ${pod} in podPlan (pods 1 and 2)`);
+  if (kind === "hub") return { near: p.hub, connectTo: plan.hq, prefer: p.hub };
+  if (kind === "Farm") {
+    if (!buildings.some(b => b.kind === "Mill" && same(b.tile, p.mill))) {
+      throw new Error(`Pod ${pod}'s Mill isn't at its planned tile ${p.mill}: place its Farms with --near, --connect-to and --spread 4 on that Mill's flag`);
+    }
+    const prefer = p.farms.find(f => !buildings.some(b => b.kind === "Farm" && same(b.tile, f))) ?? null;
+    return { near: p.millFlag, connectTo: p.millFlag, spread: 4, prefer };
+  }
+  const prefer = { Bakery: p.bakery, Mill: p.mill, Well: p.well }[kind];
+  if (!prefer) throw new Error(`--pod places Bakery, Mill, Well or Farm, not ${kind}`);
+  return { near: p.hub, connectTo: p.hub, prefer };
+}
+
+/**
  * Where to put flags on a road of `len` steps so its segments are 2–3 steps, when `legal(i)` says
  * whether the tile `i` steps from the start takes a flag. Shortest longest segment first, then
  * the most segments (more 2-step ones carry more). Returns step counts from the start, in order;
- * empty when the road needs no split. Same plan as crates/sim/tests/bread_pods.rs.
+ * empty when the road needs no split. Same plan as `split_points` in crates/sim/src/pods.rs.
  */
 export function planSplits(len, legal) {
   for (let longest = 3; longest <= Math.max(len, 3); longest++) {

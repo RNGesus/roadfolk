@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { place, placeArgs, rankSites } from "./place.mjs";
 import { placeFlag, placeFlagArgs, rankOpenSites } from "./place-flag.mjs";
-import { branchFlags, gateOf, hexDistance, nearer, planSplits, roadChain, roadPath } from "./steer.mjs";
+import { branchFlags, gateOf, hexDistance, nearer, planSplits, podStep, roadChain, roadPath, turnAbout } from "./steer.mjs";
 
 const session = "scout";
 const same = (a, b) => a?.[0] === b?.[0] && a?.[1] === b?.[1];
@@ -22,7 +22,7 @@ const line = (a, b) => {
  * flag and starts a road there, as the game does; 1 selects flags, 2 roads, b the palette. The
  * mouse hovers tile (x/10, y/10).
  */
-function podGame({ flags = [[20, 10]], roads = [], sites = () => [], open = [], buildings = [], focus = true } = {}) {
+function podGame({ flags = [[20, 10]], roads = [], sites = () => [], open = [], buildings = [], focus = true, podPlan } = {}) {
   const g = { mode: "walk", paused: true, panel: "none", tool: "inspect", hover: null, hoverLegal: false, start: null, focus: null };
   const flagSet = new Map(flags.map(f => [key(f), f]));
   const log = [], clicks = [], focuses = [];
@@ -49,6 +49,7 @@ function podGame({ flags = [[20, 10]], roads = [], sites = () => [], open = [], 
       congestion: [],
     };
     if (g.focus) s.focus = g.focus;
+    if (podPlan) s.podPlan = podPlan;
     if (listed()) s.sites = listed();
     if (openSites()) s.openSites = openSites();
     if (g.panel === "palette") s.buildTargets = { Well: { x: 2000, y: 2000 } };
@@ -114,7 +115,7 @@ test("steer: hex distance on odd-r rows, flags, road paths and the 2–3 step sp
   assert.equal(hexDistance([33, 30], [32, 29]), 1);
   assert.equal(hexDistance([30, 29], [34, 28]), 4);
   assert.deepEqual(gateOf([30, 29]), [31, 30]);
-  // 28,30 and 26,31 are both √7 from 28,33: the tie goes to the lower row, as in the sim test.
+  // 28,30 and 26,31 are both √7 from 28,33: the tie goes to the lower row, as in sim::pods.
   assert.deepEqual([[26, 31], [30, 34], [28, 30]].toSorted(nearer([28, 33])), [[30, 34], [28, 30], [26, 31]]);
   assert.deepEqual(gateOf([30, 28]), [30, 29]);
   const paths = [{ ends: [[1, 1], [4, 1]], path: line([1, 1], [4, 1]) }];
@@ -324,4 +325,128 @@ test("place-flag COL,ROW lists split sites round that tile through the focus", a
   assert.equal(result.distanceToNear, 0);
   assert.deepEqual(game.focuses[0], { near: [27, 10], to: [] });
   assert.equal(game.focuses.at(-1), null);
+});
+
+// A podPlan as the ?agent snapshot gives it (sim::pods), in the fake game's coordinates.
+const plan = {
+  ready: true, fits: true, hq: [20, 10], farms: 7,
+  pods: [
+    { hub: [26, 10], trunk: 6, bakery: [25, 11], mill: [21, 9], millFlag: [22, 10], well: [25, 9], farms: [[30, 8], [33, 8], [36, 8], [39, 8]] },
+    { hub: [14, 10], trunk: 6, bakery: [13, 11], mill: [15, 9], millFlag: [16, 10], well: [13, 9], farms: [[10, 8], [7, 8], [4, 8]] },
+  ],
+};
+
+test("podStep reads hubs, leaves and the next planned Farm from podPlan", () => {
+  assert.deepEqual(podStep(plan, 1, "hub"), { near: [26, 10], connectTo: [20, 10], prefer: [26, 10] });
+  assert.deepEqual(podStep(plan, 2, "Mill"), { near: [14, 10], connectTo: [14, 10], prefer: [15, 9] });
+  const mills = [{ kind: "Mill", tile: [21, 9] }, { kind: "Mill", tile: [15, 9] }];
+  assert.deepEqual(podStep(plan, 1, "Farm", [...mills, { kind: "Farm", tile: [30, 8] }, { kind: "Well", tile: [33, 8] }]),
+    { near: [22, 10], connectTo: [22, 10], spread: 4, prefer: [33, 8] });
+  assert.equal(podStep(plan, 2, "Farm", [...mills, ...plan.pods[1].farms.map(tile => ({ kind: "Farm", tile }))]).prefer, null);
+  assert.throws(() => podStep(plan, 2, "Farm", [{ kind: "Mill", tile: [16, 9] }]), /Mill isn't at its planned tile 15,9/);
+  assert.throws(() => podStep(undefined, 1, "hub"), /No podPlan/);
+  assert.throws(() => podStep({ ready: false, stage: "pairs" }, 1, "hub"), /not ready/);
+  assert.throws(() => podStep({ ready: true, fits: false, reason: "no layout kept both Bakeries running" }, 1, "hub"), /doesn't fit this map: no layout/);
+  assert.throws(() => podStep(plan, 3, "hub"), /No pod 3/);
+  assert.throws(() => podStep(plan, 1, "Quarry"), /not Quarry/);
+});
+
+test("--pod parses alone; the planned tile goes first when it is listed with a road", () => {
+  assert.deepEqual(placeArgs(["--session", session, "Mill", "--pod", "2", "--split"]),
+    { session, kind: "Mill", near: null, connect: false, pause: true, pod: 2, split: true });
+  assert.deepEqual(placeFlagArgs(["--session", session, "--new", "--pod", "1", "--split"]),
+    { session, near: null, busiest: false, pause: true, create: true, connectTo: null, split: true, pod: 1 });
+  for (const args of [["--session", session, "Mill", "--pod", "3"], ["--session", session, "Mill", "--pod", "1", "--near", "1,2"],
+    ["--session", session, "Farm", "--pod", "1", "--spread", "4"], ["--session", session, "Mill", "--pod", "1", "--connect"]]) {
+    assert.throws(() => placeArgs(args), /Usage/);
+  }
+  for (const args of [["--session", session, "--pod", "1"], ["--session", session, "--new", "--pod", "1", "--near", "1,2"],
+    ["--session", session, "--new", "--pod", "x"]]) {
+    assert.throws(() => placeFlagArgs(args), /Usage/);
+  }
+  const s = (col, row, extra) => ({ tile: [col, row], stand: [col, row + 2], ...extra });
+  const to = [12, 12];
+  const sites = [s(10, 11, { roadLen: 1, linkTo: to }), s(14, 10, { roadLen: 4, linkTo: to }), s(9, 9, {})];
+  assert.deepEqual(rankSites(sites, { kind: "Mill", near: to, connectTo: to, prefer: [14, 10] }).map(x => key(x.tile)), ["14,10", "10,11"]);
+  // Not listed with a road: the usual order.
+  assert.deepEqual(rankSites(sites, { kind: "Mill", near: to, connectTo: to, prefer: [9, 9] }).map(x => key(x.tile)), ["10,11", "14,10"]);
+  const open = [{ tile: [11, 10], free: 5, roadLen: 8, linkTo: to }, { tile: [13, 10], free: 3, roadLen: 6, linkTo: to }];
+  assert.deepEqual(rankOpenSites(open, { near: [10, 10], connectTo: to, prefer: [13, 10] }).map(x => key(x.tile)), ["13,10", "11,10"]);
+});
+
+test("place-flag --new --pod puts the planned hub down with its trunk; place --pod takes the planned leaf", async () => {
+  const hq = [20, 10];
+  const open = [
+    { tile: [25, 10], stand: [25, 12], free: 6, roadLen: 5, linkTo: hq },
+    { tile: [26, 10], stand: [26, 12], free: 4, roadLen: 6, linkTo: hq },
+  ];
+  const game = podGame({ flags: [hq], open, podPlan: plan });
+  const hub = await placeFlag({ session, near: null, busiest: false, create: true, connectTo: null, split: true, pod: 1 }, game);
+  assert.equal(hub.reason, undefined);
+  assert.deepEqual([hub.flag, hub.pod, hub.planned, hub.connectedTo, hub.roadLen], [[26, 10], 1, true, hq, 6]);
+  assert.deepEqual(game.focuses[0], { near: [26, 10], to: [hq] });
+
+  const sites = focus => focus?.to?.some(t => same(t, [26, 10])) ? [
+    { tile: [27, 9], stand: [27, 11], gate: [28, 10], roadLen: 2, linkTo: [26, 10] },
+    { tile: [25, 9], stand: [25, 11], gate: [26, 10], roadLen: 0, linkTo: [26, 10] },
+    { tile: [29, 9], stand: [29, 11], gate: [30, 10], roadLen: 4, linkTo: [26, 10] },
+  ] : [];
+  const leaf = podGame({ flags: [hq, [26, 10]], roads: [{ ends: [hq, [26, 10]], path: line(hq, [26, 10]) }], sites, podPlan: plan });
+  // The planned Well, 25,9, has its flag on the hub itself, so it isn't listed: after one more look
+  // from the hub the call stops instead of building somewhere the trials never saw.
+  const well = await place({ session, kind: "Well", connect: false, split: true, pod: 1 }, leaf);
+  assert.match(well.reason, /Planned Well site 25,9 isn't listed with a road to 26,10 or its branch: the map differs from podPlan/);
+  assert.ok(leaf.log.includes("walk 26,10 within 0"));
+  assert.equal(leaf.clicks.filter(c => c.tool === "Well").length, 0);
+  const moved = { ...plan, pods: [{ ...plan.pods[0], well: [29, 9] }, plan.pods[1]] };
+  const planned = podGame({ flags: [hq, [26, 10]], roads: [{ ends: [hq, [26, 10]], path: line(hq, [26, 10]) }], sites, podPlan: moved });
+  const far = await place({ session, kind: "Well", connect: false, split: true, pod: 1 }, planned);
+  assert.deepEqual([far.reason, far.site, far.planned, far.roadLen, far.splits], [undefined, [29, 9], true, 4, [[28, 10]]]);
+
+  const unready = await place({ session, kind: "Well", connect: false, pod: 1 }, podGame({ podPlan: { ready: false } }));
+  assert.match(unready.reason, /podPlan is not ready/);
+});
+
+test("--pod looks at a planned tile again from other sides after a missed hover and never takes another", async () => {
+  // Cube rotations about 29,9: the far side of 29,11 is 29,7; a third of a turn on is 28,8.
+  assert.deepEqual(turnAbout([29, 9], [29, 11], 3), [29, 7]);
+  assert.deepEqual(turnAbout([29, 9], [29, 11], 2), [28, 8]);
+  assert.deepEqual(turnAbout([29, 9], [29, 11], 6), [29, 11]);
+  assert.deepEqual(turnAbout([30, 10], [31, 10], 1), [30, 11]);
+  const hq = [20, 10], hub = [26, 10];
+  const sites = focus => focus?.to?.some(t => same(t, hub)) ? [
+    { tile: [27, 9], stand: [27, 11], gate: [28, 10], roadLen: 2, linkTo: hub },
+    { tile: [29, 9], stand: [29, 11], gate: [30, 10], roadLen: 4, linkTo: hub },
+  ] : [];
+  const moved = { ...plan, pods: [{ ...plan.pods[0], well: [29, 9] }, plan.pods[1]] };
+  const leaf = (misses) => {
+    const game = podGame({ flags: [hq, hub], roads: [{ ends: [hq, hub], path: line(hq, hub) }], sites, podPlan: moved });
+    // The planned Well, 29,9, shows the tile in front of it under the cursor `misses` times.
+    const screen = game.screen;
+    let left = misses;
+    game.screen = tile => same(tile, [29, 9]) && left-- > 0 ? { x: 270, y: 90 } : screen(tile);
+    return game;
+  };
+  const once = leaf(1);
+  const well = await place({ session, kind: "Well", connect: false, pod: 1 }, once);
+  assert.deepEqual([well.reason, well.site, well.planned, well.retries.length], [undefined, [29, 9], true, 1]);
+  assert.ok(once.log.includes("walk 29,7 within 2"), "walks to the far side before aiming again");
+  const never = leaf(9);
+  const failed = await place({ session, kind: "Well", connect: false, pod: 1 }, never);
+  assert.match(failed.reason, /hover at 29,9/);
+  assert.equal(failed.retries.length, 2);
+  assert.ok(never.log.includes("walk 28,8 within 2"));
+  assert.equal(never.clicks.filter(c => c.tool === "Well").length, 0, "no other site is clicked");
+
+  const open = [
+    { tile: [25, 10], stand: [25, 12], free: 6, roadLen: 5, linkTo: hq },
+    { tile: [26, 10], stand: [26, 12], free: 4, roadLen: 6, linkTo: hq },
+  ];
+  const flags = podGame({ flags: [hq], open, podPlan: plan });
+  const screen = flags.screen;
+  let left = 1;
+  flags.screen = tile => same(tile, hub) && left-- > 0 ? { x: 250, y: 100 } : screen(tile);
+  const placed = await placeFlag({ session, near: null, busiest: false, create: true, connectTo: null, pod: 1 }, flags);
+  assert.deepEqual([placed.reason, placed.flag, placed.planned, placed.retries.length], [undefined, hub, true, 1]);
+  assert.ok(flags.log.includes(`walk ${turnAbout(hub, [26, 12], 3)} within 2`));
 });

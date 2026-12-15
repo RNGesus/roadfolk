@@ -57,6 +57,7 @@ pub const W: usize = 3;
 pub const NW: usize = 4;
 pub const NE: usize = 5;
 
+#[derive(Clone)]
 pub struct Map {
     pub w: u32,
     pub h: u32,

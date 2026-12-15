@@ -182,76 +182,9 @@ impl Focus {
     }
 }
 
-/// Is `n` open to a new road (as `World::find_road_path` searches)?
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-fn passable(world: &World, n: NodeId) -> bool {
-    let m = &world.map;
-    let i = n as usize;
-    m.terrain[i] != sim::Terrain::Water && m.object[i] == sim::Object::None && m.road[i].is_none() && !world.ruins.blocks(n)
-}
-
-/// The road a new flag at `from` would need to the nearest of `targets` (flag nodes), as steps
-/// and the target, searching like `World::find_road_path` (40 steps) with `blocked` (a future
-/// building) in the way. With `kind`, `from` is that building's site: its southeast flag may
-/// already sit on a target (no road, 0 steps) or split a road between two targets (0 steps);
-/// on any other flag or road it joins something else, so there is no link.
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-pub(crate) fn link(world: &World, kind: Option<BuildingKind>, from: NodeId, targets: &[NodeId]) -> Option<(u32, NodeId)> {
-    let map = &world.map;
-    let mut seen = vec![false; map.len()];
-    let start = match kind {
-        Some(kind) => {
-            let gate = map.neighbor(from, sim::SE)?;
-            if targets.contains(&gate) { return Some((0, gate)); }
-            if let Some(r) = map.road[gate as usize] {
-                let ends = world.roads[r as usize].ends.map(|f| world.flags[f as usize].node);
-                return ends.iter().all(|e| targets.contains(e)).then_some((0, gate));
-            }
-            if world.flag_at(gate).is_some() { return None; }
-            for n in world.footprint(kind.size(), from).into_iter().chain([from]) {
-                seen[n as usize] = true;
-            }
-            gate
-        }
-        None => from,
-    };
-    seen[start as usize] = true;
-    let mut queue = std::collections::VecDeque::from([(start, 0)]);
-    while let Some((n, depth)) = queue.pop_front() {
-        for next in map.neighbors(n) {
-            let i = next as usize;
-            if seen[i] { continue; }
-            seen[i] = true;
-            if targets.contains(&next) && world.flag_at(next).is_some() { return Some((depth + 1, next)); }
-            if depth + 1 < 40 && passable(world, next) { queue.push_back((next, depth + 1)); }
-        }
-    }
-    None
-}
-
-/// Free grass round a Farm at `site` for its fields: tiles 2–4 steps away, clear and not
-/// beside the footprint, its flag or another building or flag. The headless bread-pod study
-/// ranked Farms by this (at least 12 kept Farms productive).
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-pub(crate) fn farm_room(world: &World, site: NodeId) -> usize {
-    let map = &world.map;
-    let mut covered = world.footprint(sim::Size::Large, site);
-    covered.push(site);
-    let gate = map.neighbor(site, sim::SE);
-    world.nodes_within(site, 4).into_iter().filter(|&n| {
-        let i = n as usize;
-        map.dist(n, site) >= 2 && !covered.contains(&n) && Some(n) != gate && map.terrain[i] == sim::Terrain::Grass
-            && passable(world, n)
-            && map.neighbors(n).all(|m| !covered.contains(&m) && Some(m) != gate
-                && !matches!(map.object[m as usize], sim::Object::Building(_) | sim::Object::Flag(_)))
-    }).count()
-}
-
-/// Neighbours open to a road: a hub flag needs one per spur and one for its trunk.
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-pub(crate) fn free_neighbours(world: &World, n: NodeId) -> usize {
-    world.map.neighbors(n).filter(|&m| passable(world, m)).count()
-}
+// The snapshot's `roadLen`, `room` and `free`: shared with the headless recipe in `sim::pods`.
+#[cfg_attr(not(target_arch = "wasm32"), allow(unused_imports))]
+pub(crate) use sim::pods::{farm_room, free_neighbours, link};
 
 /// Open ground (no road) where a new flag may stand, within 12 steps of `start`, nearest `pos`.
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
