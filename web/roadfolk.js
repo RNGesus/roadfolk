@@ -71,7 +71,7 @@ window.addEventListener("paste", (event) => {
 
 miniquad_add_plugin({
   name: "roadfolk",
-  version: 6,
+  version: 7,
   register_plugin(importObject) {
     const env = importObject.env;
     const params = new URLSearchParams(location.search);
@@ -117,6 +117,25 @@ miniquad_add_plugin({
         const asked = requests;
         requests = 0;
         return asked;
+      };
+      // Steering tools' point of interest: [nearCol, nearRow, toCol, toRow, ...] or null. The game
+      // copies it into each snapshot (`focus`) and lists walk sites near it; it never changes the world.
+      let focus = null;
+      const setFocus = (spec) => {
+        if (spec === null || spec === undefined) return (focus = null);
+        const tile = t => Array.isArray(t) && t.length === 2 && t.every(v => Number.isInteger(v) && v >= 0 && v < 4096);
+        const to = spec.to ?? [];
+        if (!tile(spec.near) || !Array.isArray(to) || to.length > 31 || !to.every(tile)) {
+          throw new TypeError("focus expects {near:[col,row], to:[[col,row], ...]} (at most 31 targets) or null");
+        }
+        focus = Int32Array.from([...spec.near, ...to.flat()]);
+        return { near: [...spec.near], to: to.map(t => [...t]) };
+      };
+      env.roadfolk_agent_focus = (ptr, cap) => {
+        if (!focus) return -1;
+        const len = Math.min(cap, focus.length);
+        new Int32Array(wasm_memory.buffer, ptr, len).set(focus.subarray(0, len));
+        return len;
       };
       env.roadfolk_saved = (metaPtr, metaLen, dataPtr, dataLen) => {
         const meta = JSON.parse(textAt(metaPtr, metaLen));
@@ -167,12 +186,15 @@ miniquad_add_plugin({
           save: () => ask(SAVE, "save()"),
           // A snapshot from the next frame like `state()`, plus `roads.paths`.
           fullState: () => ask(FULL_STATE, "fullState()"),
+          // List walk sites near a tile and measure roads to targets (or null to clear).
+          focus: setFocus,
         }),
       });
     } else {
       env.roadfolk_snapshot = () => {};
       env.roadfolk_agent_requests = () => 0;
       env.roadfolk_saved = () => {};
+      env.roadfolk_agent_focus = () => -1;
     }
     env.roadfolk_query_len = () => query.length;
     env.roadfolk_query_copy = (ptr) => bytesAt(ptr, query.length).set(query);

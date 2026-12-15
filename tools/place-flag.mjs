@@ -1,29 +1,40 @@
-// Split a road with one flag in first person, using only the 1 key, walking and clicks.
-import { setTimeout as delay } from "node:timers/promises";
+// Place one flag in first person, using only the 1 and 2 keys, walking and clicks: split an
+// existing road, or (--new) put a standalone hub flag on open ground and draw its trunk road.
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { browser, click, move, resume, same } from "./place.mjs";
+import { browser, click, controller, hexDistance, key, nearer, planSplits, resume, roadChain, roadPath, same } from "./steer.mjs";
 import { coordinates, interruptSignal, parseTile } from "./walk-to.mjs";
 
-const USAGE = "Usage: node tools/place-flag.mjs --session NAME [COL,ROW | --busiest] [--no-pause]";
+const USAGE = "Usage: node tools/place-flag.mjs --session NAME [COL,ROW | --busiest | --new --near COL,ROW [--connect-to COL,ROW [--split]] | --split-road COL,ROW --to COL,ROW] [--no-pause]";
 
 export function placeFlagArgs(args) {
   const { values, positionals } = parseArgs({ args, allowPositionals: true, options: {
     session: { type: "string" }, busiest: { type: "boolean", default: false },
+    new: { type: "boolean", default: false }, near: { type: "string" }, "connect-to": { type: "string" },
+    split: { type: "boolean", default: false }, "split-road": { type: "string" }, to: { type: "string" },
     "no-pause": { type: "boolean", default: false },
   } });
-  const near = positionals.length === 1 ? parseTile(positionals[0]) : null;
-  if (!values.session || positionals.length > 1 || (positionals.length === 1 && !near) || (near && values.busiest)) {
-    throw new Error(USAGE);
+  const tile = positionals.length === 1 ? parseTile(positionals[0]) : null;
+  const near = parseTile(values.near), connectTo = parseTile(values["connect-to"]);
+  const road = [parseTile(values["split-road"]), parseTile(values.to)];
+  if (values["split-road"] !== undefined || values.to !== undefined) {
+    if (!values.session || positionals.length || !road[0] || !road[1] || values.new || values.busiest ||
+        values.near !== undefined || values["connect-to"] !== undefined || values.split) throw new Error(USAGE);
+    return { session: values.session, near: null, busiest: false, pause: !values["no-pause"], splitRoad: road };
   }
-  return { session: values.session, near, busiest: values.busiest, pause: !values["no-pause"] };
+  const bad = !values.session || positionals.length > 1 || (positionals.length === 1 && !tile) || (tile && values.busiest) ||
+    (values.near !== undefined && !near) || (values["connect-to"] !== undefined && !connectTo) ||
+    (values.new ? !near || tile || values.busiest || (values.split && !connectTo)
+      : values.near !== undefined || values["connect-to"] !== undefined || values.split);
+  if (bad) throw new Error(USAGE);
+  const options = { session: values.session, near: tile ?? near, busiest: values.busiest, pause: !values["no-pause"] };
+  return values.new ? { ...options, create: true, connectTo, split: values.split } : options;
 }
 
 const distance = (a, b) => {
   const p = coordinates(a), q = coordinates(b);
   return Math.hypot(p.x - q.x, p.y - q.y);
 };
-const key = tile => tile.join();
 
 /**
  * Candidate `sites` (with the flag tool: `{tile, stand, road:[end, end]}`) in the order to try.
@@ -32,7 +43,7 @@ const key = tile => tile.join();
  * since halving a long road doubles its carriers. Otherwise nearest the player, as listed.
  */
 export function rankFlagSites(sites, { near, busy } = {}) {
-  if (near) return sites.toSorted((a, b) => distance(a.tile, near) - distance(b.tile, near));
+  if (near) return sites.toSorted((a, b) => nearer(near)(a.tile, b.tile));
   if (!busy) return sites;
   const roads = new Map();
   for (const site of sites) {
@@ -51,29 +62,124 @@ export function rankFlagSites(sites, { near, busy } = {}) {
   });
 }
 
-export async function placeFlag({ session, near, busiest, pause = true, signal }, runner = browser(session, signal)) {
+/**
+ * `openSites` (with a focus: `{tile, stand, free, roadLen?, linkTo?}`) for a new hub flag, in the
+ * order to try: only those with a road to `connectTo` if given; those with at least four free
+ * neighbours (a trunk and three spurs) if any; nearest `near` first.
+ */
+export function rankOpenSites(sites, { near, connectTo } = {}) {
+  let list = (sites ?? []).filter(s => !connectTo || (s.roadLen !== undefined && same(s.linkTo, connectTo)));
+  if (list.some(s => s.free >= 4)) list = list.filter(s => s.free >= 4);
+  return list.toSorted((a, b) => nearer(near)(a.tile, b.tile));
+}
+
+const flagReady = s => s.tool === "flag" && s.panel === "none" && Array.isArray(s.sites);
+
+/**
+ * With a road started at `from` (or the flag tool on it: then 2 and a click start one), end it at
+ * the flag `to` through `roadTargets`, which lists the focus targets first. Returns its steps.
+ */
+export async function drawRoad(ctx, from, to) {
+  const { runner } = ctx;
+  if (!same(ctx.state.roads.start, from)) {
+    await runner.input([["press", "2"]], ctx.budget());
+    await ctx.wait("road tool", s => s.tool === "road" && s.panel === "none");
+    await ctx.aim({ tile: from }, "road");
+    await runner.input(click, ctx.budget());
+    await ctx.wait(`road start at ${from}`, s => same(s.roads.start, from) && Array.isArray(s.roadTargets));
+  }
+  const target = ctx.state.roadTargets?.find(t => same(t.tile, to));
+  if (!target) {
+    const missing = ctx.state.roadMissing?.find(t => same(t.tile, to));
+    throw new Error(`No road from ${from} to ${to}: ${missing?.reason ?? "not a reachable linked flag"}`);
+  }
+  const before = ctx.state.roads.segments;
+  await ctx.aim(target, "road");
+  if (!same(ctx.state.roads.start, from)) throw new Error(`Lost road start at ${from}`);
+  await runner.input(click, ctx.budget());
+  await ctx.wait(`road ${from} to ${to}`, s => !s.roads.start && s.roads.segments === before + 1);
+  if (!runner.full) return null;
+  const path = roadPath((await runner.full(ctx.budget(5000))).roads.paths, from, to);
+  return path ? path.length - 1 : null;
+}
+
+/**
+ * Split the road between flags `a` and `b` (or a chain of its earlier splits) into 2–3 step
+ * segments with the flag tool, each flag verified as a split. Uses only listed split sites (tiles
+ * with a stand); a tile that can't take a flag lengthens a segment instead. A missed hover is
+ * aimed again once; a tile that misses twice is left out and the segment planned again. A segment
+ * no listed tile can split is left as it is and added to `unsplit` (`[from, to, steps]`). Returns
+ * `{splits, unsplit}`; throws (with `error.splits`) when a click doesn't split the road.
+ */
+export async function splitRoad(ctx, a, b) {
+  const { runner } = ctx;
+  const splits = [], unsplit = [], skipped = new Set(), left = new Set();
+  const fail = message => Object.assign(new Error(message), { splits });
+  let pressed = false;
+  for (;;) {
+    // Along a road split before (an earlier, unfinished call): the first segment still too long.
+    const paths = (await runner.full(ctx.budget(5000))).roads.paths;
+    const chain = roadChain(paths, a, b);
+    if (!chain) throw fail(`No road between ${a} and ${b} to split`);
+    const at = chain.findIndex((f, i) => i > 0 && !left.has(`${chain[i - 1]}|${f}`) && roadPath(paths, chain[i - 1], f).length > 4);
+    if (at < 0) return { splits, unsplit };
+    const from = chain[at - 1], to = chain[at];
+    const path = roadPath(paths, from, to), len = path.length - 1;
+    if (!pressed) await runner.input([["press", "1"]], ctx.budget());
+    pressed = true;
+    const middle = path[Math.floor(len / 2)];
+    if (!await ctx.focus({ near: middle }, `split sites near ${middle}`, flagReady)) await ctx.wait("flag tool", flagReady);
+    const listed = new Map(ctx.state.sites.filter(s => !skipped.has(key(s.tile)) && path.some(t => same(t, s.tile)))
+      .map(s => [key(s.tile), s]));
+    const plan = planSplits(len, i => listed.has(key(path[i])));
+    if (!plan.length) {
+      left.add(`${from}|${to}`);
+      unsplit.push([from, to, len]);
+      continue;
+    }
+    const site = listed.get(key(path[plan[0]]));
+    ctx.extend(25000);
+    const before = ctx.state.roads;
+    let aimed = false;
+    for (let attempt = 0; attempt < 2 && !aimed; attempt++) {
+      try {
+        await ctx.aim(site, "flag");
+        aimed = ctx.state.sites?.some(s => same(s.tile, site.tile));
+      } catch (error) {
+        if (!/hover|off screen|Illegal/.test(error.message)) throw Object.assign(error, { splits });
+      }
+    }
+    if (!aimed) {
+      skipped.add(key(site.tile));
+      continue;
+    }
+    await runner.input(click, ctx.budget());
+    const split = s => s.roads.flags === before.flags + 1 && s.roads.segments === before.segments + 1;
+    await ctx.wait(`split at ${site.tile}`, s => split(s) || (same(s.hover, site.tile) && !s.hoverLegal));
+    if (!split(ctx.state)) throw fail(`Flag at ${site.tile} did not split the road ${from}–${to}`);
+    splits.push(site.tile);
+  }
+}
+
+/** Drop a started road (2) and any tool (Escape, only while one is shown: else it opens the menu). */
+export async function dropTools(runner) {
+  const now = await runner.read(1000);
+  const commands = [["mouse", "up", "left"]];
+  if (now.roads?.start) commands.push(["press", "2"], ["wait", "330"]);
+  if (["flag", "road"].includes(now.tool) && now.panel === "none") commands.push(["press", "Escape"], ["wait", "330"]);
+  await runner.input(commands, 1500);
+}
+
+export async function placeFlag({ session, near, busiest, create = false, connectTo = null, split = false, splitRoad: road = null, pause = true, signal },
+  runner = browser(session, signal)) {
+  const ctx = controller(runner, { limit: create || road ? 45000 : 34000, signal, timeout: "Flag placement timed out" });
   const started = performance.now();
-  const result = { site: null, stand: null, road: null, flags: null, segments: null };
-  let state, unpaused = false, selected = false, clicked = false;
-  function budget(limit = 2000) {
-    signal?.throwIfAborted();
-    const ms = Math.ceil(started + 34000 - performance.now());
-    if (ms <= 0) throw new Error("Flag placement timed out");
-    return Math.min(ms, limit);
-  }
-  async function wait(description, check) {
-    const until = performance.now() + budget();
-    do {
-      state = await runner.read(budget());
-      if (state.mode !== "walk") throw new Error("Expected first person. Open Roadfolk with ?walk&agent.");
-      if (check(state)) return;
-      await delay(100);
-    } while (performance.now() < until);
-    throw new Error(`Timed out waiting for ${description} (tool=${state.tool}, hover=${state.hover}, ${state.hoverReason ?? state.panel})`);
-  }
-  const split = before => s => s.roads.flags === before.flags + 1 && s.roads.segments === before.segments + 1;
-  const ready = s => s.tool === "flag" && s.panel === "none" && Array.isArray(s.sites);
+  const result = { site: null, stand: null, road: null, flags: null, segments: null, flag: null, connectedTo: null, roadLen: null, splits: [] };
+  if (near) result.distanceToNear = null;
+  let unpaused = false, selected = false, focused = false, clicked = false;
+  const wait = (description, check) => ctx.wait(description, check);
   function candidates(s, tried) {
+    if (create) return rankOpenSites((s.openSites ?? []).filter(site => !tried.has(key(site.tile))), { near, connectTo });
     const sites = (s.sites ?? []).filter(site => !tried.has(key(site.tile)));
     if (!busiest) return rankFlagSites(sites, { near });
     for (const busy of s.congestion ?? []) {
@@ -84,40 +190,35 @@ export async function placeFlag({ session, near, busiest, pause = true, signal }
   }
   try {
     await wait("walk", () => true);
-    unpaused = pause && state.paused === false;
+    unpaused = pause && ctx.state.paused === false;
     if (unpaused) {
-      await runner.input([["press", "Space"]], budget());
+      await runner.input([["press", "Space"]], ctx.budget());
       await wait("pause", s => s.paused);
       result.pausedForCall = true;
     }
-    if (busiest && !state.congestion?.length) throw new Error("No congested flag (6 or more goods)");
-    // 1 selects flags (and closes the palette); it never touches the walk.
-    await runner.input([["press", "1"]], budget());
-    selected = true;
-    await wait("flag tool", ready);
-    const tried = new Set();
-    let site = candidates(state, tried)[0];
-    if (!site && busiest) {
-      // Sites are listed only within 12 steps: walk towards the busiest flag and look again.
-      const busy = state.congestion[0];
-      await runner.walk(busy.tile, false, budget(14000), 3);
-      await wait("flag sites", ready);
-      site = candidates(state, tried)[0];
-    }
-    if (!site) {
-      throw new Error(busiest ? "No reachable split site on a road at a congested flag" : "No reachable flag site on a road nearby");
-    }
-    await attempts(site, tried);
+    if (busiest && !ctx.state.congestion?.length) throw new Error("No congested flag (6 or more goods)");
+    if (road) {
+      // Split an existing road between two flags, e.g. one a --split left unfinished.
+      const paths = (await runner.full(ctx.budget(5000))).roads.paths;
+      const chain = roadChain(paths, road[0], road[1]);
+      if (!chain) throw new Error(`No road or split road between ${road[0]} and ${road[1]}`);
+      const roadLen = chain.slice(1).reduce((sum, f, i) => sum + roadPath(paths, chain[i], f).length - 1, 0);
+      Object.assign(result, { road, flag: null, connectedTo: road[1], roadLen });
+      selected = focused = true;
+      Object.assign(result, await splitRoad(ctx, road[0], road[1]));
+      result.flags = ctx.state.roads.flags;
+      result.segments = ctx.state.roads.segments;
+    } else await single();
   } catch (error) {
     result.reason = error.message;
+    if (error.splits) result.splits = error.splits;
   } finally {
     if (selected) {
-      // Escape drops the flag tool (to inspect). With inspect already selected it would open
-      // the menu, so only send it while the flag tool is shown.
-      try {
-        const now = await runner.read(1000);
-        if (now.tool === "flag" && now.panel === "none") await runner.input([["mouse", "up", "left"], ["press", "Escape"], ["wait", "330"]], 1000);
-      } catch (cleanup) { result.reason = `${result.reason ? `${result.reason}; ` : ""}cleanup failed: ${cleanup.message}`; }
+      try { await dropTools(runner); }
+      catch (cleanup) { result.reason = `${result.reason ? `${result.reason}; ` : ""}cleanup failed: ${cleanup.message}`; }
+    }
+    if (focused) {
+      try { await runner.focus(null, 1000); } catch { /* the next call sets its own */ }
     }
     if (unpaused) {
       const failed = await resume(runner);
@@ -126,35 +227,76 @@ export async function placeFlag({ session, near, busiest, pause = true, signal }
   }
   return { ...result, elapsedMs: Math.round(performance.now() - started) };
 
+  async function single() {
+      // 1 selects flags (and closes the palette); it never touches the walk.
+      await runner.input([["press", "1"]], ctx.budget());
+      selected = true;
+      await wait("flag tool", flagReady);
+      // List sites round the tile, not the player, and measure roads to the trunk's end.
+      if (near) focused = await ctx.focus({ near, to: connectTo ? [connectTo] : [] }, `flag sites near ${near}`, flagReady);
+      if (create && !focused) throw new Error("--new needs window.roadfolk.focus: rebuild and reload the game (?agent)");
+      const tried = new Set();
+      let site = candidates(ctx.state, tried)[0];
+      if (near && !focused && !create && (!site || hexDistance(site.tile, near) > 2)) {
+        // An older build lists sites round the player only: walk towards the tile and look again.
+        await runner.walk(near, false, ctx.budget(20000), 2);
+        await wait("flag sites", flagReady);
+        site = candidates(ctx.state, tried)[0];
+      }
+      if (!site && busiest) {
+        // Sites are listed only within 12 steps: walk towards the busiest flag and look again.
+        const busy = ctx.state.congestion[0];
+        await runner.walk(busy.tile, false, ctx.budget(14000), 3);
+        await wait("flag sites", flagReady);
+        site = candidates(ctx.state, tried)[0];
+      }
+      if (!site) {
+        throw new Error(create ? `No open flag site near ${near}${connectTo ? ` with a road path to ${connectTo}` : ""}`
+          : busiest ? "No reachable split site on a road at a congested flag" : "No reachable flag site on a road nearby");
+      }
+      await attempts(site, tried);
+      result.flag = result.site;
+      if (near) result.distanceToNear = hexDistance(result.site, near);
+      if (create) {
+        result.free = site.free;
+        if (connectTo) {
+          ctx.extend(30000);
+          result.roadLen = await drawRoad(ctx, result.site, connectTo);
+          result.connectedTo = connectTo;
+          if (split) Object.assign(result, await splitRoad(ctx, result.site, connectTo));
+        }
+      }
+  }
+
   async function attempts(site, tried) {
+    // A new flag adds a flag and no segment; a split adds one of each.
+    const done = before => s => s.roads.flags === before.flags + 1 && s.roads.segments === before.segments + (create ? 0 : 1);
+    const listed = s => (create ? s.openSites : s.sites)?.some(x => same(x.tile, site.tile));
     for (;;) {
       Object.assign(result, { site: site.tile, stand: site.stand, road: site.road ?? null });
       tried.add(key(site.tile));
       clicked = false;
       try {
-        await runner.walk(site.stand, false, budget(14000));
-        await runner.walk(site.tile, true, budget(5000));
-        const point = await runner.screen(site.tile, budget());
-        if (!point) throw new Error(`Flag target ${site.tile} off screen from ${site.stand}`);
-        await runner.input([move(point)], budget());
-        await wait(`flag hover at ${site.tile}`, s => s.tool === "flag" && same(s.hover, site.tile));
-        if (!state.hoverLegal) throw new Error(`Illegal flag at ${site.tile}: ${state.hoverReason}`);
+        await ctx.aim(site, "flag");
         // Another flag nearby, or the road moved: a legal off-road flag would split nothing.
-        if (!state.sites?.some(s => same(s.tile, site.tile))) throw new Error(`No longer a road split at ${site.tile}`);
-        const before = state.roads;
+        if (!listed(ctx.state)) throw new Error(`No longer a ${create ? "free flag spot" : "road split"} at ${site.tile}`);
+        const before = ctx.state.roads;
         clicked = true;
-        await runner.input(click, budget());
-        await wait(`split at ${site.tile}`, s => split(before)(s) || (same(s.hover, site.tile) && !s.hoverLegal));
-        if (!split(before)(state)) throw new Error(`Flag at ${site.tile} did not split a road (flags ${before.flags} → ${state.roads.flags})`);
-        result.flags = state.roads.flags;
-        result.segments = state.roads.segments;
+        await runner.input(click, ctx.budget());
+        await wait(`flag at ${site.tile}`, s => done(before)(s) || (same(s.hover, site.tile) && !s.hoverLegal));
+        if (!done(before)(ctx.state)) {
+          throw new Error(create ? `Flag at ${site.tile} not placed (flags ${before.flags} → ${ctx.state.roads.flags})`
+            : `Flag at ${site.tile} did not split a road (flags ${before.flags} → ${ctx.state.roads.flags})`);
+        }
+        result.flags = ctx.state.roads.flags;
+        result.segments = ctx.state.roads.segments;
         return;
       } catch (error) {
         if (tried.size >= 3) throw error;
-        await wait("updated flag sites", ready);
+        await wait("updated flag sites", flagReady);
         // Never click twice on one ambiguous attempt; a missing split after a click is final.
         if (clicked) throw error;
-        const next = candidates(state, tried)[0];
+        const next = candidates(ctx.state, tried)[0];
         if (!next) throw error;
         (result.retries ??= []).push({ tile: site.tile, reason: error.message });
         site = next;

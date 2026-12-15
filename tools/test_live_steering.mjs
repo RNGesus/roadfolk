@@ -96,6 +96,23 @@ test("--screen uses the sampled terrain positions, view scale and CSS viewport, 
   assert.equal(await point("0,1"), null);
   await assert.rejects(point("1,2);alert(1)"), /COL,ROW/);
   await assert.rejects(gameState({ session, path: "tool", screen: "1,2" }, run), /without a path/);
+
+  // The focus reaches the game as numbers only: near, then targets.
+  const focus = () => {
+    const len = env.roadfolk_agent_focus(64, 16);
+    return len < 0 ? null : [...new Int32Array(buffer, 64, len)];
+  };
+  assert.equal(focus(), null);
+  assert.deepEqual(run(session, 100, "window.roadfolk.focus({ near: [32, 29], to: [[32, 33], [31, 28]] })"),
+    { near: [32, 29], to: [[32, 33], [31, 28]] });
+  assert.deepEqual(focus(), [32, 29, 32, 33, 31, 28]);
+  for (const bad of ["{ near: [1.5, 2] }", "{ near: [1, 2], to: [[1]] }", "{ near: [-1, 2] }", "'1,2'",
+    "{ near: [1, 2], to: Array.from({ length: 32 }, () => [1, 1]) }"]) {
+    assert.throws(() => runInNewContext(`window.roadfolk.focus(${bad})`, page), /focus expects/);
+  }
+  assert.deepEqual(focus(), [32, 29, 32, 33, 31, 28], "a rejected focus keeps the last one");
+  runInNewContext("window.roadfolk.focus(null)", page);
+  assert.equal(focus(), null);
 });
 
 // A fresh observation is mandatory between presses. Advance a fake clock so stalls
@@ -217,7 +234,8 @@ test("place uses --near, stands and legal hovers, then verifies a new or shared 
     const runner = fakePlace({ linked });
     const result = await place({ session, kind: "Farm", near: [9, 14], connect: true }, runner);
     assert.ok(result.elapsedMs >= 0);
-    assert.deepEqual(result, { kind: "Farm", site: [9, 13], stand: [9, 11], connected: true, elapsedMs: result.elapsedMs });
+    assert.deepEqual(result, { kind: "Farm", site: [9, 13], stand: [9, 11], connected: true, flag: [10, 14],
+      connectedTo: linked ? null : [10, 16], roadLen: null, splits: [], distanceToNear: 1, elapsedMs: result.elapsedMs });
     assert.deepEqual(runner.walks, [[[9, 11], false], [[9, 13], true], [[10, 15], false], [[10, 16], true]].slice(0, linked ? 2 : 4));
     assert.equal(runner.commands.filter(c => c[1] === "down").length, linked ? 2 : 3);
   }

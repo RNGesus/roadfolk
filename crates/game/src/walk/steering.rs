@@ -123,13 +123,18 @@ fn aims(map: &sim::Map, target: NodeId, eye: Vec2) -> Vec<Vec3> {
     ring(0).into_iter().chain([centre]).chain([1, -1, 2, -2, 3].into_iter().filter_map(ring)).collect()
 }
 
-/// Legal flag spots on existing roads within 12 steps, nearest `pos` first, with the nodes of
-/// the flags at the road's ends.
-fn road_splits(world: &World, start: NodeId, pos: Vec2) -> Vec<(NodeId, [NodeId; 2])> {
+/// Nodes within 12 steps of `start`, nearest `pos` first.
+fn nearby(world: &World, start: NodeId, pos: Vec2) -> Vec<NodeId> {
     let mut nodes = world.nodes_within(start, 12);
     let distance = |n| point(&world.map, n).truncate().distance_squared(pos);
     nodes.sort_by(|&a, &b| distance(a).total_cmp(&distance(b)));
-    nodes.into_iter().filter(|&n| world.can_place_flag(n)).filter_map(|n| {
+    nodes
+}
+
+/// Legal flag spots on existing roads within 12 steps, nearest `pos` first, with the nodes of
+/// the flags at the road's ends.
+fn road_splits(world: &World, start: NodeId, pos: Vec2) -> Vec<(NodeId, [NodeId; 2])> {
+    nearby(world, start, pos).into_iter().filter(|&n| world.can_place_flag(n)).filter_map(|n| {
         let road = &world.roads[world.map.road[n as usize]? as usize];
         Some((n, road.ends.map(|f| world.flags[f as usize].node)))
     }).collect()
@@ -145,12 +150,113 @@ enum Aim {
     Flag,
 }
 
-fn sites(world: &World, kind: BuildingKind, start: NodeId, pos: Vec2, stand: impl Fn(NodeId) -> Option<NodeId>) -> Vec<(NodeId, NodeId)> {
-    let mut nodes = world.nodes_within(start, 12);
-    let distance = |n| point(&world.map, n).truncate().distance_squared(pos);
-    nodes.sort_by(|&a, &b| distance(a).total_cmp(&distance(b)));
-    nodes.into_iter().filter(|&n| world.can_place(kind, n) && Walk::build_clear(world, kind, n, pos))
-        .filter_map(|n| stand(n).map(|s| (n, s))).take(32).collect()
+/// Up to `limit` legal building sites within 12 steps of `start`, nearest `pos` first, that the
+/// walker at `walker` isn't standing in, each with its stand.
+fn sites(world: &World, kind: BuildingKind, start: NodeId, pos: Vec2, walker: Vec2, limit: usize,
+    stand: impl Fn(NodeId) -> Option<NodeId>) -> Vec<(NodeId, NodeId)> {
+    nearby(world, start, pos).into_iter().filter(|&n| world.can_place(kind, n) && Walk::build_clear(world, kind, n, walker))
+        .filter_map(|n| stand(n).map(|s| (n, s))).take(limit).collect()
+}
+
+/// Road ends with their stands, and wanted ends that can't be used with the reason.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub(crate) type RoadTargets = (Vec<(NodeId, NodeId)>, Vec<(NodeId, &'static str)>);
+
+/// A point of interest set by the page (`window.roadfolk.focus`, `?agent` only): list sites
+/// near `near` instead of near the player, and measure the roads they would need to `to`.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub(crate) struct Focus {
+    pub near: NodeId,
+    pub to: Vec<NodeId>,
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+impl Focus {
+    /// From the page's numbers: near column and row, then target columns and rows. Ignores
+    /// anything off the map.
+    pub(crate) fn parse(map: &sim::Map, numbers: &[i32]) -> Option<Focus> {
+        let tile = |c: i32, r: i32| (c >= 0 && r >= 0 && (c as u32) < map.w && (r as u32) < map.h).then(|| map.node(c as u32, r as u32));
+        let near = tile(*numbers.first()?, *numbers.get(1)?)?;
+        let to = numbers[2..].as_chunks::<2>().0.iter().filter_map(|&[c, r]| tile(c, r)).collect();
+        Some(Focus { near, to })
+    }
+}
+
+/// Is `n` open to a new road (as `World::find_road_path` searches)?
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+fn passable(world: &World, n: NodeId) -> bool {
+    let m = &world.map;
+    let i = n as usize;
+    m.terrain[i] != sim::Terrain::Water && m.object[i] == sim::Object::None && m.road[i].is_none() && !world.ruins.blocks(n)
+}
+
+/// The road a new flag at `from` would need to the nearest of `targets` (flag nodes), as steps
+/// and the target, searching like `World::find_road_path` (40 steps) with `blocked` (a future
+/// building) in the way. With `kind`, `from` is that building's site: its southeast flag may
+/// already sit on a target (no road, 0 steps) or split a road between two targets (0 steps);
+/// on any other flag or road it joins something else, so there is no link.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub(crate) fn link(world: &World, kind: Option<BuildingKind>, from: NodeId, targets: &[NodeId]) -> Option<(u32, NodeId)> {
+    let map = &world.map;
+    let mut seen = vec![false; map.len()];
+    let start = match kind {
+        Some(kind) => {
+            let gate = map.neighbor(from, sim::SE)?;
+            if targets.contains(&gate) { return Some((0, gate)); }
+            if let Some(r) = map.road[gate as usize] {
+                let ends = world.roads[r as usize].ends.map(|f| world.flags[f as usize].node);
+                return ends.iter().all(|e| targets.contains(e)).then_some((0, gate));
+            }
+            if world.flag_at(gate).is_some() { return None; }
+            for n in world.footprint(kind.size(), from).into_iter().chain([from]) {
+                seen[n as usize] = true;
+            }
+            gate
+        }
+        None => from,
+    };
+    seen[start as usize] = true;
+    let mut queue = std::collections::VecDeque::from([(start, 0)]);
+    while let Some((n, depth)) = queue.pop_front() {
+        for next in map.neighbors(n) {
+            let i = next as usize;
+            if seen[i] { continue; }
+            seen[i] = true;
+            if targets.contains(&next) && world.flag_at(next).is_some() { return Some((depth + 1, next)); }
+            if depth + 1 < 40 && passable(world, next) { queue.push_back((next, depth + 1)); }
+        }
+    }
+    None
+}
+
+/// Free grass round a Farm at `site` for its fields: tiles 2–4 steps away, clear and not
+/// beside the footprint, its flag or another building or flag. The headless bread-pod study
+/// ranked Farms by this (at least 12 kept Farms productive).
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub(crate) fn farm_room(world: &World, site: NodeId) -> usize {
+    let map = &world.map;
+    let mut covered = world.footprint(sim::Size::Large, site);
+    covered.push(site);
+    let gate = map.neighbor(site, sim::SE);
+    world.nodes_within(site, 4).into_iter().filter(|&n| {
+        let i = n as usize;
+        map.dist(n, site) >= 2 && !covered.contains(&n) && Some(n) != gate && map.terrain[i] == sim::Terrain::Grass
+            && passable(world, n)
+            && map.neighbors(n).all(|m| !covered.contains(&m) && Some(m) != gate
+                && !matches!(map.object[m as usize], sim::Object::Building(_) | sim::Object::Flag(_)))
+    }).count()
+}
+
+/// Neighbours open to a road: a hub flag needs one per spur and one for its trunk.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub(crate) fn free_neighbours(world: &World, n: NodeId) -> usize {
+    world.map.neighbors(n).filter(|&m| passable(world, m)).count()
+}
+
+/// Open ground (no road) where a new flag may stand, within 12 steps of `start`, nearest `pos`.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+fn open_flags(world: &World, start: NodeId, pos: Vec2) -> Vec<NodeId> {
+    nearby(world, start, pos).into_iter().filter(|&n| world.can_place_flag(n) && world.map.road[n as usize].is_none()).collect()
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -239,30 +345,66 @@ impl Walk {
         })
     }
 
-    pub(crate) fn build_sites(&self, world: &World, edges: &[u8], dist: &[u32], kind: BuildingKind) -> Vec<(NodeId, NodeId)> {
-        let start = self.node(&world.map);
-        let order = stands(world, start, edges);
-        sites(world, kind, start, self.pos, |n| {
+    /// Where to search: the focus (up to 64 sites) or the player (32).
+    fn origin(&self, world: &World, focus: Option<&Focus>) -> (NodeId, Vec2, usize) {
+        match focus {
+            Some(f) => (f.near, point(&world.map, f.near).truncate(), 64),
+            None => (self.node(&world.map), self.pos, 32),
+        }
+    }
+
+    pub(crate) fn build_sites(&self, world: &World, edges: &[u8], dist: &[u32], kind: BuildingKind, focus: Option<&Focus>) -> Vec<(NodeId, NodeId)> {
+        let order = stands(world, self.node(&world.map), edges);
+        let (start, pos, limit) = self.origin(world, focus);
+        sites(world, kind, start, pos, self.pos, limit, |n| {
             let from = self.stand(world, order.iter().copied(), n, Aim::Building(kind))?;
             self.can_link(world, edges, dist, kind, n, from).then_some(from)
         })
     }
 
-    pub(crate) fn road_targets(&self, world: &World, edges: &[u8], start: NodeId, dist: &[u32]) -> Vec<(NodeId, NodeId)> {
+    /// Linked flags a road from `start` can reach, each with a stand that sees it: the nearest
+    /// 16 by steps from `start`. `wanted` (the focus targets) are checked first; each comes back
+    /// with its stand or, in the second list, with why it can't be the road's end.
+    pub(crate) fn road_targets(&self, world: &World, edges: &[u8], start: NodeId, dist: &[u32], wanted: &[NodeId])
+        -> RoadTargets {
         let order = stands(world, self.node(&world.map), edges);
-        let mut flags: Vec<_> = world.flags.iter().zip(dist).filter(|(_, &d)| d != sim::UNREACHABLE).map(|(f, _)| f.node).collect();
+        let linked = |n| world.flag_at(n).is_some_and(|f| dist[f as usize] != sim::UNREACHABLE);
+        let mut missing = Vec::new();
+        let mut first = Vec::new();
+        for &n in wanted {
+            let why = if world.flag_at(n).is_none() { Some("no flag") }
+                else if !linked(n) { Some("not linked") }
+                else if n == start { Some("road start") }
+                else if world.find_road_path(start, n).is_none() { Some("no road path") }
+                else { None };
+            match why.map(Err).unwrap_or_else(|| self.stand(world, order.iter().copied(), n, Aim::Flag).ok_or("no viewpoint")) {
+                Ok(s) => first.push((n, s)),
+                Err(why) => missing.push((n, why)),
+            }
+        }
+        let mut flags: Vec<_> = world.flags.iter().map(|f| f.node).filter(|&n| linked(n) && !wanted.contains(&n)).collect();
         flags.sort_by_key(|&n| world.map.dist(start, n));
-        flags.into_iter().filter(|&n| world.find_road_path(start, n).is_some())
-            .filter_map(|n| self.stand(world, order.iter().copied(), n, Aim::Flag).map(|s| (n, s))).take(2).collect()
+        let near = flags.into_iter().filter(|&n| world.find_road_path(start, n).is_some())
+            .filter_map(|n| self.stand(world, order.iter().copied(), n, Aim::Flag).map(|s| (n, s))).take(16);
+        (first.into_iter().chain(near).collect(), missing)
     }
 
     /// Road tiles a new flag would split, nearest first like [`Walk::build_sites`], each with a
     /// reachable stand from which the ground pick hits it, and the flags its road joins.
-    pub(crate) fn flag_sites(&self, world: &World, edges: &[u8]) -> Vec<(NodeId, NodeId, [NodeId; 2])> {
-        let start = self.node(&world.map);
-        let order = stands(world, start, edges);
-        road_splits(world, start, self.pos).into_iter()
+    pub(crate) fn flag_sites(&self, world: &World, edges: &[u8], focus: Option<&Focus>) -> Vec<(NodeId, NodeId, [NodeId; 2])> {
+        let order = stands(world, self.node(&world.map), edges);
+        let (start, pos, limit) = self.origin(world, focus);
+        road_splits(world, start, pos).into_iter()
             .filter_map(|(n, ends)| self.stand(world, order.iter().copied(), n, Aim::Ground).map(|s| (n, s, ends)))
+            .take(limit).collect()
+    }
+
+    /// Open ground near the focus where a new (standalone) flag may go, nearest first, each
+    /// with a stand from which the ground pick hits it. Up to 32.
+    pub(crate) fn open_flag_sites(&self, world: &World, edges: &[u8], focus: &Focus) -> Vec<(NodeId, NodeId)> {
+        let order = stands(world, self.node(&world.map), edges);
+        open_flags(world, focus.near, point(&world.map, focus.near).truncate()).into_iter()
+            .filter_map(|n| self.stand(world, order.iter().copied(), n, Aim::Ground).map(|s| (n, s)))
             .take(32).collect()
     }
 }
@@ -358,7 +500,7 @@ mod tests {
         assert!(Walk::obstruction(&world, pos.lerp(point(map, stand).truncate(), 0.5)) > 0.);
         assert!(order.iter().all(|&n| Walk::obstruction(&world, point(map, n).truncate()) <= 0.));
         let kind = BuildingKind::Farm;
-        let found = sites(&world, kind, start, pos, |n| order.iter().copied().find(|&s| {
+        let found = sites(&world, kind, start, pos, pos, 32, |n| order.iter().copied().find(|&s| {
             map.dist(n, s) == 2 && Walk::build_clear(&world, kind, n, point(map, s).truncate())
         }));
         let delta = |n| point(map, n).truncate() - pos;
@@ -495,5 +637,62 @@ mod tests {
         world.apply(sim::Command::PlaceFlag(splits[0].0)).unwrap();
         assert_eq!((world.flags.len(), world.roads.len()), (flags + 1, roads + 1));
         assert!(road_splits(&world, start, pos).len() < splits.len());
+    }
+
+    #[test]
+    fn focus_parses_page_numbers_and_ignores_tiles_off_the_map() {
+        let world = World::new(7);
+        let map = &world.map;
+        let focus = Focus::parse(map, &[32, 29, 32, 33, -1, 4, 31, 28, 9]).unwrap();
+        assert_eq!(focus.near, map.node(32, 29));
+        assert_eq!(focus.to, vec![map.node(32, 33), map.node(31, 28)]);
+        assert!(Focus::parse(map, &[32]).is_none());
+        assert!(Focus::parse(map, &[map.w as i32, 0]).is_none());
+    }
+
+    #[test]
+    fn link_measures_the_road_the_game_then_builds() {
+        let mut world = World::new(7);
+        let map = &world.map;
+        let hq = world.flags[world.hq_flag() as usize].node;
+        // A Bakery west of the north hub of the bread recipe, and an open hub tile.
+        let (site, hub) = (map.node(30, 29), map.node(32, 29));
+        let gate = map.neighbor(site, sim::SE).unwrap();
+        let (len, to) = link(&world, Some(BuildingKind::Bakery), site, &[hq]).unwrap();
+        assert_eq!(to, hq);
+        assert_eq!(link(&world, Some(BuildingKind::Bakery), site, &[]), None);
+        // No flag at a target: no link.
+        assert_eq!(link(&world, None, hub, &[map.node(20, 20)]), None);
+        let (hub_len, _) = link(&world, None, hub, &[hq]).unwrap();
+        world.apply(sim::Command::PlaceFlag(hub)).unwrap();
+        assert_eq!(world.find_road_path(hub, hq).unwrap().len() as u32, hub_len);
+        world.apply(sim::Command::PlaceBuilding(BuildingKind::Bakery, site)).unwrap();
+        assert_eq!(world.find_road_path(gate, hq).unwrap().len() as u32, len);
+        // A building whose flag would be the target's flag joins it with no road.
+        world.apply(sim::Command::BuildRoad { from: hub, to: hq }).unwrap();
+        let below = world.map.neighbor(hub, sim::NW).unwrap();
+        assert_eq!(link(&world, Some(BuildingKind::Well), below, &[hub]), Some((0, hub)));
+        // On a road between two targets: a split, no road; with only one of them: no link.
+        let mid = world.roads.last().unwrap().path[1];
+        let above = world.map.neighbor(mid, sim::NW).unwrap();
+        assert_eq!(link(&world, Some(BuildingKind::Well), above, &[hub, hq]), Some((0, mid)));
+        assert_eq!(link(&world, Some(BuildingKind::Well), above, &[hub]), None);
+    }
+
+    #[test]
+    fn farm_room_and_free_neighbours_shrink_as_the_ground_fills() {
+        let mut world = World::new(7);
+        let map = &world.map;
+        let (farm, well, hub) = (map.node(27, 29), map.node(30, 29), map.node(32, 29));
+        let room = farm_room(&world, farm);
+        assert!(room >= 12, "open grass west of the HQ: {room}");
+        let free = free_neighbours(&world, hub);
+        assert!(free >= 4, "hub tile: {free}");
+        world.apply(sim::Command::PlaceBuilding(BuildingKind::Well, well)).unwrap();
+        world.apply(sim::Command::PlaceFlag(hub)).unwrap();
+        assert!(farm_room(&world, farm) < room);
+        let gate = world.map.neighbor(well, sim::SE).unwrap();
+        world.apply(sim::Command::BuildRoad { from: gate, to: hub }).unwrap();
+        assert!(free_neighbours(&world, hub) < free);
     }
 }

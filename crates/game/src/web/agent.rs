@@ -2,7 +2,7 @@
 //! names enter the JSON; never interpolate arbitrary strings (seed text, messages, saves, etc.).
 
 use super::placement;
-use crate::{menu::App, Tool};
+use crate::{menu::App, walk::steering::{farm_room, free_neighbours, link, Focus}, Tool};
 use macroquad::prelude::{screen_height, screen_width, Vec2};
 use sim::{BuildState, Building, Job, NodeId, Ware, WorkerState, World, OUTPUT_CAP, UNREACHABLE};
 use std::fmt::Write;
@@ -25,8 +25,9 @@ fn activity(world: &World, b: &Building) -> (&'static str, Option<&'static str>)
 }
 
 /// The observation as JSON. `full_roads` adds `roads.paths`: every segment's end flags and path
-/// tiles, which can be large, so only `window.roadfolk.fullState()` asks for it.
-pub(super) fn snapshot(app: &App, full_roads: bool) -> String {
+/// tiles, which can be large, so only `window.roadfolk.fullState()` asks for it. `focus` (from
+/// `window.roadfolk.focus`) lists walk sites near its point and measures roads to its targets.
+pub(super) fn snapshot(app: &App, full_roads: bool, focus: Option<&Focus>) -> String {
     let game = &app.game;
     let world = &game.world;
     let tile = |node: Option<NodeId>| match node {
@@ -64,16 +65,33 @@ pub(super) fn snapshot(app: &App, full_roads: bool) -> String {
     let walk = game.walk.as_ref().filter(|_| menu.is_none());
     let grid = walk.map(|w| w.walk_grid(world)).unwrap_or_default();
     let target = |n, stand| format!(r#"{{"tile":{},"stand":{}}}"#, tile(Some(n)), tile(Some(stand)));
+    let tiles = |nodes: &[NodeId]| nodes.iter().map(|&n| tile(Some(n))).collect::<Vec<_>>().join(",");
+    if let Some(f) = focus {
+        write!(json, r#""focus":{{"near":{},"to":[{}]}},"#, tile(Some(f.near)), tiles(&f.to)).unwrap();
+    }
+    let focus = focus.filter(|_| walk.is_some());
+    let wanted = focus.map_or(&[][..], |f| &f.to[..]);
+    // `,"roadLen":N,"linkTo":[c,r]` for a link to the focus targets, or nothing.
+    let linked = |kind, n| match link(world, kind, n, wanted) {
+        Some((len, to)) if !wanted.is_empty() => format!(r#","roadLen":{len},"linkTo":{}"#, tile(Some(to))),
+        _ => String::new(),
+    };
     if let Some(w) = walk {
         write!(json, r#""walkGrid":[{}],"#, grid.chunks(world.map.w as usize)
             .map(|row| format!("{row:?}")).collect::<Vec<_>>().join(",")).unwrap();
         if let Some(start) = game.road_start {
-            let targets = w.road_targets(world, &grid, start, &dist);
+            let (targets, missing) = w.road_targets(world, &grid, start, &dist, wanted);
             if let Some(&(n, stand)) = targets.first() {
                 write!(json, r#""roadTarget":{},"#, target(n, stand)).unwrap();
             }
             if let Some(&(n, stand)) = targets.get(1) {
                 write!(json, r#""roadFallback":{},"#, target(n, stand)).unwrap();
+            }
+            let list: Vec<_> = targets.iter().map(|&(n, stand)| target(n, stand)).collect();
+            write!(json, r#""roadTargets":[{}],"#, list.join(",")).unwrap();
+            if !missing.is_empty() {
+                let list: Vec<_> = missing.iter().map(|&(n, why)| format!(r#"{{"tile":{},"reason":"{why}"}}"#, tile(Some(n)))).collect();
+                write!(json, r#""roadMissing":[{}],"#, list.join(",")).unwrap();
             }
         }
         if game.palette_open {
@@ -89,9 +107,17 @@ pub(super) fn snapshot(app: &App, full_roads: bool) -> String {
     if let Tool::Build(kind) = game.tool {
         json.push_str(r#""sites":["#);
         if let Some(w) = walk {
-            for (i, (n, stand)) in w.build_sites(world, &grid, &dist, kind).into_iter().enumerate() {
+            for (i, (n, stand)) in w.build_sites(world, &grid, &dist, kind, focus).into_iter().enumerate() {
                 if i > 0 { json.push(','); }
-                json.push_str(&target(n, stand));
+                if focus.is_none() {
+                    json.push_str(&target(n, stand));
+                    continue;
+                }
+                // With a focus: the site's flag, the road to a focus target and a Farm's field room.
+                let gate = world.map.neighbor(n, sim::SE);
+                let room = if kind == sim::BuildingKind::Farm { format!(r#","room":{}"#, farm_room(world, n)) } else { String::new() };
+                write!(json, r#"{{"tile":{},"stand":{},"gate":{}{}{room}}}"#, tile(Some(n)), tile(Some(stand)), tile(gate),
+                    linked(Some(kind), n)).unwrap();
             }
         } else if menu.is_none() {
             let sites = placement::sites(world, kind, game.view.cam, &game.node_pos, |n| {
@@ -107,12 +133,21 @@ pub(super) fn snapshot(app: &App, full_roads: bool) -> String {
     }
     if let (Tool::Flag, Some(w)) = (game.tool, walk) {
         json.push_str(r#""sites":["#);
-        for (i, (n, stand, ends)) in w.flag_sites(world, &grid).into_iter().enumerate() {
+        for (i, (n, stand, ends)) in w.flag_sites(world, &grid, focus).into_iter().enumerate() {
             if i > 0 { json.push(','); }
             write!(json, r#"{{"tile":{},"stand":{},"road":[{},{}]}}"#,
                 tile(Some(n)), tile(Some(stand)), tile(Some(ends[0])), tile(Some(ends[1]))).unwrap();
         }
         json.push_str("],");
+        if let Some(f) = focus {
+            json.push_str(r#""openSites":["#);
+            for (i, (n, stand)) in w.open_flag_sites(world, &grid, f).into_iter().enumerate() {
+                if i > 0 { json.push(','); }
+                write!(json, r#"{{"tile":{},"stand":{},"free":{}{}}}"#, tile(Some(n)), tile(Some(stand)),
+                    free_neighbours(world, n), linked(None, n)).unwrap();
+            }
+            json.push_str("],");
+        }
     }
     // Busiest first: where a split flag would help most.
     let mut busy: Vec<_> = world.flags.iter().filter(|f| f.goods.len() >= BUSY_GOODS).collect();

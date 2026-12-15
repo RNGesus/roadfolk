@@ -12,7 +12,7 @@ mod scene;
 mod shade;
 mod smoke;
 #[cfg(any(target_arch = "wasm32", test))]
-mod steering;
+pub(crate) mod steering;
 use crate::Game;
 use ground::{point, surface, STEP};
 use macroquad::prelude::*;

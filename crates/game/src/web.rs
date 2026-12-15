@@ -64,7 +64,8 @@ pub use browser::agent_enabled;
 /// The `?agent` observer, called once per frame after the frame's simulation steps. It publishes a
 /// snapshot at most four times a second. Requests from the page (`window.roadfolk.save()` and
 /// `fullState()`) only set a bit in `roadfolk.js`; one import call per frame reads and clears them,
-/// and they are answered in the same frame, so an export always holds whole ticks.
+/// and they are answered in the same frame, so an export always holds whole ticks. The page's
+/// focus (`window.roadfolk.focus()`) only changes what the snapshot lists, never the world.
 #[cfg(target_arch = "wasm32")]
 pub fn observer() -> impl FnMut(&crate::menu::App) {
     let mut next = 0.0;
@@ -82,7 +83,8 @@ pub fn observer() -> impl FnMut(&crate::menu::App) {
         let full = asked & browser::FULL_STATE != 0;
         if full || now >= next {
             let walk = game.walk.as_ref().map(|w| w.agent_positions(&game.world));
-            browser::publish(&agent::snapshot(app, full), game, walk.as_deref());
+            let focus = browser::focus().and_then(|n| crate::walk::steering::Focus::parse(&game.world.map, &n));
+            browser::publish(&agent::snapshot(app, full, focus.as_ref()), game, walk.as_deref());
             next = now + 0.25;
         }
     }
@@ -108,6 +110,20 @@ mod browser {
         fn roadfolk_agent_requests() -> u32;
         /// Answers a save request: JSON about the world, then its [`sim::World::to_bytes`] bytes.
         fn roadfolk_saved(meta: *const u8, meta_len: usize, data: *const u8, data_len: usize);
+        /// Copies the page's focus (`window.roadfolk.focus`) as up to `cap` numbers to `ptr`:
+        /// near column and row, then target columns and rows. Returns how many, or -1 for none.
+        fn roadfolk_agent_focus(ptr: *mut i32, cap: u32) -> i32;
+    }
+
+    /// Most numbers a focus holds: its point and 31 targets.
+    const FOCUS_CAP: usize = 64;
+
+    pub fn focus() -> Option<Vec<i32>> {
+        let mut buf = vec![0i32; FOCUS_CAP];
+        // SAFETY: roadfolk.js writes at most `cap` aligned i32s into the buffer.
+        let len = usize::try_from(unsafe { roadfolk_agent_focus(buf.as_mut_ptr(), FOCUS_CAP as u32) }).ok()?;
+        buf.truncate(len.min(FOCUS_CAP));
+        Some(buf)
     }
 
     /// `window.roadfolk.save()` is waiting for the world's bytes.
@@ -118,7 +134,7 @@ mod browser {
     /// Lets the page check that its glue matches this build (miniquad's plugin convention).
     #[no_mangle]
     pub extern "C" fn roadfolk_crate_version() -> u32 {
-        6
+        7
     }
 
     pub fn requests() -> u32 {
