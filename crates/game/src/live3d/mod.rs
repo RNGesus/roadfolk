@@ -42,6 +42,7 @@ pub mod mill;
 pub mod animals;
 pub mod nature;
 pub mod ruins;
+pub mod yards;
 pub mod kit;
 pub mod lineup;
 mod shaders;

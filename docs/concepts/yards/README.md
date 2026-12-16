@@ -1,0 +1,51 @@
+# Trade yards in the walk
+
+The pilot for [issue 22](https://github.com/RNGesus/roadfolk/issues/22) covers the Woodcutter, Fisher, Bakery, Toolmaker and Quarry. Each finished building tries to place three groups of props on nearby ground. The first group identifies the trade. A second Woodcutter can share a nearby sawhorse.
+
+The walk leaves out groups that have no room. It checks roads, the path to the building flag, other buildings and construction sites, nearby plants and rocks, ruin grounds, water, slope and other yards. Road, flag and construction commands can change the layout while the game is paused. The props have no collision or inventory. They don't appear on the overhead map or change the simulation or save format.
+
+## Compare the pilot
+
+The [lineup](yard-lineup.png) pairs each paintover on the left with a cropped native capture on the right. The [capture notes](prompts.md) list each camera and the additions requested for the paintover. The original screenshots and paintovers have different aspect ratios. The comparison fits each paintover to the screenshot dimensions before taking the same crop from both.
+
+![Five trade paintovers and the in-game models](yard-lineup.png)
+
+## Reproduce the views
+
+Run from the repository root. Replace the three camera arguments with those from the capture notes to see the other yards.
+
+```sh
+cargo build --release --locked -p roadfolk
+target/release/roadfolk --walk --demo --seed 7 --warmup 9600 --size 1280x800 \
+    --look-at 39,26 --circle 15,2.2 --look-up -4 --screenshot target/fisher.png
+```
+
+The [Fisher gameplay shot](fisher-gameplay.png) uses the command above. For the [Toolmaker close-up](toolmaker-close.png), use `--look-at 32,36 --circle -44,1.5 --look-up -9`.
+
+## Review scope
+
+The blind review compares the yard props and the worn ground beneath them. The original [Woodcutter capture](woodcutter-walk.png) already shows horizontal streaks across the left cottage. The final review excludes that existing rendering issue.
+
+The other 20 trades are pending approval of the pilot. Dig sites stay unchanged.
+
+## Fifth blind review
+
+Claude Opus 5.5 reviewed the images in randomized order. The table maps the scores back to the [art review rubric](../../art-review.md#5-the-independent-check). Scores cover silhouette, placement, form, material, ground integration, readability and readiness, in that order. Every score must reach 3 and readiness must reach 4.
+
+| Trade | Game side | In game | Paintover | Game verdict |
+| --- | --- | --- | --- | --- |
+| Woodcutter | B | 4/4/4/4/4/4/4 | 4/3/3/3/3/4/3 | Pass |
+| Fisher | A | 3/3/3/4/3/4/3 | 4/4/4/4/4/4/4 | Fail |
+| Bakery | A | 4/4/4/4/3/4/4 | 4/4/4/4/4/3/4 | Pass |
+| Toolmaker | B | 3/3/3/4/3/3/3 | 4/4/4/4/3/4/4 | Fail |
+| Quarry | A | 3/3/3/3/3/3/3 | 4/4/4/4/4/4/4 | Fail |
+
+The reviewer ranked these issues highest.
+
+1. The Toolmaker wheel looks embedded in the planks to the right of the forge.
+2. The coal bin and ingot bench look like one dark mass beside the Toolmaker flag.
+3. The Fisher oars look oversized and their support is hard to see on the shoreline.
+4. The Quarry props recede into the grey stone at gameplay distance. The paintover brings the work area much closer to the camera.
+5. The Bakery paintover leaves the bench empty. The in-game bench already holds loaves.
+
+These judgments cover one gameplay angle per trade. The reviewer could not confirm small contact gaps under benches from these views.

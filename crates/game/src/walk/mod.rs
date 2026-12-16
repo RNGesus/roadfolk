@@ -11,6 +11,7 @@ mod ruins;
 mod scene;
 mod shade;
 mod smoke;
+mod yards;
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) mod steering;
 use crate::Game;
