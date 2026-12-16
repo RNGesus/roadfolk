@@ -293,6 +293,15 @@ Last, for screenshots only, it sets the site to the third dig's bill, part deliv
 Bakery site, and writes them on the map (`dig-bills-map.png`) and in the walk (`dig-bills-walk.png`,
 `dig-bills-walk-small.png`).
 
+Last it runs the portal test (`--portal-test`, see [docs/ruins.md](docs/ruins.md#digs)). It digs tier 1 at
+the ruin farthest from the headquarters, then on foot looks at the headquarters' arch, opens the travel menu
+with E, clicks the ruin and lands on its landing; it checks the trip back is refused during the 600-tick
+cooldown, runs the cooldown out and travels home. Each step asserts on the walker's `?agent` fields
+(`atPortal`, `facingPortal`, `portalMenu`, `travelTargets`, `portalCooldown`). Besides the dig stages it
+writes `portal-map.png`, `portal-home.png` (looking at the headquarters' arch), `portal-home-wide.png`,
+`portal-home-menu.png`, `portal-cooldown.png`, `portal-ruin.png`, `portal-ruin-wide.png`,
+`portal-ruin-menu.png` and `portal.png`.
+
 A world exported from a live `?agent` trial (`tools/export-save.mjs`) replays headlessly with
 `ROADFOLK_SAVE=target/steer/final.rfworld cargo test -p sim --test replay -- --ignored --nocapture`;
 see [docs/live-steering.md](docs/live-steering.md#export-the-world-and-replay-it-headlessly).

@@ -146,7 +146,7 @@ fn capture(game: &mut Game, screenshot: Option<&str>, stage: &str) {
 /// let the economy finish its first tier, then check the `?agent` state's digs and portals
 /// (`crate::digs::state_json`) and post the next tier from the site panel once a second ruin is
 /// found by walking up to it.
-pub fn dig_smoke(game: &mut Game, screenshot: Option<&str>) {
+pub fn dig_smoke(game: &mut Game, screenshot: Option<&str>, travel: bool) {
     use crate::{digs, Action, Tool};
     use sim::{BuildingKind, Command};
     let kind = BuildingKind::DigSite;
@@ -162,8 +162,8 @@ pub fn dig_smoke(game: &mut Game, screenshot: Option<&str>) {
     assert!(game.world.found.is_empty(), "the map view found a ruin");
     game.run(Action::Walk);
 
-    // The ruin to dig: the one whose nearest dig site has the shortest road to the headquarters.
-    let (ruin, site) = dig_target(&game.world, gate).expect("a ruin with a dig site that can reach the headquarters");
+    // For travel, take the most distant reachable ruin instead of the closest one.
+    let (ruin, site) = dig_target(&game.world, gate, travel).expect("a ruin with a dig site that can reach the headquarters");
     let walk = game.walk.as_mut().expect("walk-test starts in first person");
     let map = &game.world.map;
     // A spot out of the near rule's reach that sees the ruin when facing it and doesn't facing away.
@@ -254,8 +254,18 @@ pub fn dig_smoke(game: &mut Game, screenshot: Option<&str>) {
     let entry = format!(r#"{{"tile":{},"found":true,"dig":{{"site":{},"tier":1,"done":true}}}}"#, at(ruin), at(site));
     assert!(state.contains(&entry), "{state}");
     assert_eq!(state.matches(r#""found":true"#).count(), 1, "{state}");
-    let portals = format!(r#""portals":[{{"kind":"Headquarters","tile":{}}},{{"kind":"Ruin","tile":{}}}]}}"#, at(hq), at(ruin));
-    assert!(state.ends_with(&portals), "{state}");
+    for (kind, n) in [("Headquarters", hq), ("Ruin", ruin)] {
+        assert!(state.contains(&format!(r#"{{"kind":"{kind}","tile":{},"arch":"#, at(n))), "{state}");
+    }
+    assert_eq!(game.world.portals().len(), 2);
+    if travel {
+        game.site_open = None;
+        game.view.cam = game.node_pos[hq as usize];
+        capture_map(game, screenshot, "map");
+        game.run(Action::Walk);
+        portal_trip(game, screenshot);
+        return;
+    }
 
     // Walking up to a second ruin finds it, which unlocks the next dig here.
     game.run(Action::Walk);
@@ -346,7 +356,7 @@ fn bill_frames(game: &mut Game, id: u32, screenshot: Option<&str>) {
 
 /// The ruin, and the dig site beside it, whose site flag has the shortest road to `gate` (found
 /// on a copy of the world).
-fn dig_target(world: &World, gate: NodeId) -> Option<(NodeId, NodeId)> {
+fn dig_target(world: &World, gate: NodeId, distant: bool) -> Option<(NodeId, NodeId)> {
     let map = &world.map;
     world
         .ruins
@@ -365,7 +375,7 @@ fn dig_target(world: &World, gate: NodeId) -> Option<(NodeId, NodeId)> {
                 })
                 .min()
         })
-        .min()
+        .min_by_key(|&(steps, ruin, _)| if distant { u32::MAX - map.dist(ruin, gate) } else { steps as u32 })
         .map(|(_, ruin, site)| (ruin, site))
 }
 
@@ -385,4 +395,94 @@ fn capture_map(game: &mut Game, screenshot: Option<&str>, stage: &str) {
     let view = &game.view;
     game.gfx.update(&game.node_pos, |p| view.to_screen(p));
     capture(game, screenshot, stage);
+}
+
+/// Check the same proximity, aim, menu and cooldown state exposed to the web agent.
+fn portal_trip(game: &mut Game, screenshot: Option<&str>) {
+    let gates = portals::gates(&game.world).collect::<Vec<_>>();
+    assert_eq!(gates.len(), 2);
+    let distance = game.world.map.dist(gates[0].arch, gates[1].arch);
+    let walk = game.walk.as_mut().unwrap();
+    walk.pos = point(&game.world.map, gates[0].landing.unwrap()).truncate();
+    game.hover = None;
+    for (i, stage) in [(0, "home"), (1, "ruin")] {
+        let walk = game.walk.as_mut().unwrap();
+        let world = &game.world;
+        aim_at(walk, &world.map, gates[i].arch, 4.);
+        walk.yaw += std::f32::consts::PI;
+        walk.open_travel(world);
+        assert!(walk.travel_from.is_none(), "facing away");
+        aim_at(walk, &world.map, gates[i].arch, 4.);
+        if i == 1 {
+            walk.open_travel(world);
+            assert!(walk.travel_from.is_none(), "return during cooldown");
+            assert!(crate::digs::state_json(world).contains(r#""portalCooldown":600"#));
+            walk.arrived = None;
+            capture(game, screenshot, "cooldown");
+            for _ in 0..sim::PORTAL_COOLDOWN {
+                game.step_sim();
+            }
+        }
+        capture(game, screenshot, stage);
+        wide(game, screenshot, gates[i], stage);
+        assert!(game.travel_input(true, false, None));
+        assert!(game.travel_input(false, true, None));
+        assert_eq!(game.world.portal_cooldown, 0);
+        assert!(game.travel_input(true, false, None));
+        assert_eq!(game.walk.as_ref().unwrap().portal_json(&game.world),
+            format!(r#""atPortal":{i},"facingPortal":{i},"portalMenu":true"#));
+        capture(game, screenshot, &format!("{stage}-menu"));
+        let dest = gates[1 - i];
+        let click = portals::first_destination(game, gates[i].portal);
+        assert_eq!(game.travel_targets_json().unwrap(),
+            format!(r#""travelTargets":[{{"portal":{},"x":{},"y":{}}}]"#, 1 - i, click.x, click.y));
+        assert!(game.travel_input(false, false, Some(click)));
+        let walk = game.walk.as_ref().unwrap();
+        assert_eq!(walk.node(&game.world.map), dest.landing.unwrap());
+        assert_eq!(walk.portal_json(&game.world),
+            format!(r#""atPortal":{},"facingPortal":null,"portalMenu":false"#, 1 - i));
+        assert_eq!(game.world.portal_cooldown, sim::PORTAL_COOLDOWN);
+        assert!(crate::digs::state_json(&game.world).contains(r#""portalCooldown":600"#));
+    }
+    game.walk.as_mut().unwrap().arrived = None;
+    println!("portal-test passed: HQ to ruin ({distance} steps) and back, 600-tick cooldown");
+}
+
+/// For the docs: `portal-{stage}-wide.png`, the arch with its ruin or headquarters behind it, seen
+/// from a few steps out on the arch's outer side or obliquely, from the first spot with nothing in
+/// the way and no tree or rock beside it. Puts the walker back where it was.
+fn wide(game: &mut Game, screenshot: Option<&str>, gate: portals::Gate, stage: &str) {
+    if screenshot.is_none() {
+        return;
+    }
+    let world = &game.world;
+    let map = &world.map;
+    let (sim::Portal::Headquarters(center) | sim::Portal::Ruin(center)) = gate.portal;
+    let (arch, center) = (point(map, gate.arch).truncate(), point(map, center).truncate());
+    let facing = gate.facing(map);
+    let out = if facing.dot(arch - center) < 0. { -facing } else { facing };
+    let walk = game.walk.as_mut().unwrap();
+    let pose = (walk.pos, walk.yaw, walk.pitch);
+    let open = |walk: &Walk| {
+        let n = walk.node(map);
+        let to = point(map, gate.arch) + Vec3::Z * 4. - walk.camera(map).position;
+        Walk::obstruction(world, walk.pos) <= 0.
+            && map.neighbors(n).chain([n]).all(|o| !matches!(map.object[o as usize], Object::Tree { .. } | Object::Rock { .. }))
+            && walk.hit_within(world, walk.camera(map).position, to.normalize(), to.length() - 6.).is_none()
+    };
+    let spots = [0f32, 25., -25., 50., -50., 75., -75.].into_iter()
+        .flat_map(|turn| [3., 4., 2.5].map(|steps| arch + Vec2::from_angle(turn.to_radians()).rotate(out) * steps * STEP));
+    let look = |walk: &mut Walk, p: Vec2| {
+        walk.pos = p;
+        let d = arch.lerp(center, 0.35) - p;
+        walk.yaw = d.y.atan2(d.x);
+        walk.pitch = 0.15;
+    };
+    let first = spots.clone().next().unwrap();
+    if !spots.into_iter().any(|p| { look(walk, p); open(walk) }) {
+        look(walk, first);
+    }
+    capture(game, screenshot, &format!("{stage}-wide"));
+    let walk = game.walk.as_mut().unwrap();
+    (walk.pos, walk.yaw, walk.pitch) = pose;
 }

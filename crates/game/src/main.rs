@@ -531,7 +531,7 @@ async fn frames(mut app: menu::App, args: Args, screenshot: bool, mut observe: i
         frame += 1;
         if args.walk_test && frame == WALK_TEST_FRAME {
             if args.dig_test {
-                walk::dig_smoke(&mut app.game, args.screenshot.as_deref());
+                walk::dig_smoke(&mut app.game, args.screenshot.as_deref(), args.portal_test);
             } else {
                 walk::smoke(&mut app.game, args.screenshot.as_deref());
             }
@@ -818,6 +818,7 @@ impl Game {
         }
         self.view.ui = self.fit_ui_scale(self.view.scale);
         let s = self.view.ui;
+        if self.portal_input(mouse) { return; }
         let over_ui = self.over_hud(mouse);
 
         // Mouse wheel scrolls Works Office issue pages when hovering over the open panel.
@@ -1133,7 +1134,7 @@ impl Game {
                 walk.draw_region_notice(&self.world, &self.regions, self.view.ui);
             }
             self.walk = Some(walk);
-            if hud { self.draw_ui(); }
+            if hud { self.draw_ui(); self.draw_travel(); }
             return;
         }
         let z = self.view.z();
@@ -1351,6 +1352,11 @@ impl Game {
         }
 
         // Labels and markers sit on top of the graded image, like the HUD.
+        for g in walk::portals::gates(&self.world) {
+            let p = self.sp(g.arch);
+            draw_circle(p.x, p.y, 6. * z, DARKBLUE);
+            draw_circle_lines(p.x, p.y, 6. * z, 2. * z, SKYBLUE);
+        }
         if self.show_regions {
             self.draw_region_labels();
         }

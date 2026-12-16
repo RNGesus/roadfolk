@@ -647,7 +647,7 @@ Yellow-tipped grass grows along the feet of the fallen stones and across the pat
 
 ## Planned
 
-Dig art and settler reactions, portal travel and the build tasks that give the player items are tracked as
+Dig art and settler reactions, the portal arch's model and the build tasks that give the player items are tracked as
 issues: digs [#17](https://github.com/RNGesus/roadfolk/issues/17), rewards [#44](https://github.com/RNGesus/roadfolk/issues/44),
 portals [#18](https://github.com/RNGesus/roadfolk/issues/18), build tasks and items [#20](https://github.com/RNGesus/roadfolk/issues/20). See the first-person plan [#43](https://github.com/RNGesus/roadfolk/issues/43).
 
@@ -718,9 +718,38 @@ finished, the panel names the next dig and its bill, with a button that posts it
 says why ("Find more ruins to unlock the next dig"). After the third dig it says "All three digs are done".
 Escape or Close shuts it.
 
-**Portals.** They are derived, never saved. A ruin whose first dig is finished has one at its centre. The
-headquarters has one as soon as any ruin has one. The `?agent` state lists them; the player can't travel
-through them yet.
+**Portals.** They are derived, never saved. A ruin whose first dig is finished has one, and the headquarters
+has one as soon as any ruin has one. Only the player travels; carriers, goods and donkeys keep to the roads.
+The walk graph and `tools/walk-to.mjs` stay walking-only.
+
+- **Arches.** Each portal is drawn as a freestanding stone arch (`walk::portals`, a stand-in until the modelled
+  portal, [#52](https://github.com/RNGesus/roadfolk/issues/52)). Each arch stands on a tile the sim keeps for it
+  from the start. Nothing can be built, flagged or planted there, and settlers off the roads go round it, but a
+  road may run under the arch, so an arch is never in the way of a road and never moves. Like the ruins, these
+  tiles are derived from the generated landscape and never saved. In an older save that has already built,
+  flagged or planted on one, the next candidate still clear is used.
+  - A ruin's arch (`Ruin::arch`) stands just outside its footprint, one step out, or two at the stone ring,
+    whose fallen stones lie past its footprint. It stands on dry ground with no water next to it,
+    preferably where no tree or rock stands just outside it, then on the side nearest the headquarters.
+  - The headquarters' arch (`Ruins::hq_arch`) stands two steps from the headquarters, straight west or east
+    of it where that tile is free, on the side away from its flag and never next to the flag.
+  - Each arch faces away from its castle or ruin.
+  - A trip lands on the tile the opening faces, or else beside the arch, or last behind it, on the first one
+    that is clear and can be walked to in a straight line. The map marks each arch with a blue dot.
+- **Travelling.** On foot, within two steps of an arch and looking at it, the prompt reads "E  Travel" with the
+  portal's name. E opens the travel menu, which lists every other open portal by name. Click one to go, or
+  press Esc or right-click to cancel. A portal with no landing is listed as blocked and can't be picked. The
+  menu closes the other panels and holds the walk still. The player arrives on the landing facing away from the
+  arch, with a short flash and the region's name notice, still within reach of that portal.
+- **Cooldown.** Travel is free. Each trip starts one shared cooldown of 30 simulation seconds (600 ticks), so
+  pausing freezes it and faster game speeds run it down sooner. While it runs, looking at an arch shows
+  "Ready in Ns" instead of the prompt, and E does nothing.
+- **In the sim.** `Command::Travel { from, to }` refuses a trip during the cooldown or between portals that
+  aren't two different open ones, and otherwise only sets `World::portal_cooldown`, which each tick counts
+  down. The game checks the walker's distance, aim and landing before sending it; the walker's position stays
+  out of the sim. The checksum includes the cooldown while it runs. The save writes it as optional section 3
+  only while it runs, so a save without a cooldown is byte for byte what it was before, and older saves load
+  with no cooldown.
 
 **Looks.** The site is drawn as a well on the map and in the walk. The bill's wares lie beside it as they arrive,
 like at any building site. A bill of up to 8 units lies loose, one slot per unit, as an ordinary building's does.
@@ -733,11 +762,17 @@ units make 7 piles.
 |---|---|
 | ![The third dig's bill on the map, piled](concepts/digs/bill-tier3-map-after.png) | ![The third dig's bill in the walk, piled](concepts/digs/bill-tier3-walk-after.png) |
 
-**Checks.** `./tools/test-walk.sh` also runs `--dig-test` (see [README](../README.md#testing)).
+**Checks.** `./tools/test-walk.sh` also runs `--dig-test` and `--portal-test` (see [README](../README.md#testing)).
 
 | Found on foot | Site panel |
 |---|---|
 | ![The found notice in the walk](concepts/digs/found-notice.png) | ![The dig site panel, during the first dig and after it](concepts/digs/site-panel.png) |
+
+| Stand-in arch at a ruin | Travel menu |
+|---|---|
+| ![A stand-in arch beside the Beacon of Arlimor](concepts/portals/ruin-arch.png) | ![The travel menu in front of the headquarters' arch](concepts/portals/travel-menu.png) |
+
+One trip from the headquarters to a ruin: [MP4](concepts/portals/trip.mp4).
 
 ### Models and effects
 

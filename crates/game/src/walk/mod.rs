@@ -4,6 +4,7 @@ mod ground;
 #[cfg(not(target_arch = "wasm32"))]
 mod lineup;
 mod occlusion;
+pub(crate) mod portals;
 mod gpu;
 mod models;
 mod regions;
@@ -86,6 +87,8 @@ pub struct Walk {
     region_notice: regions::Notice,
     /// The notice for the ruin found last, while it fades.
     found_notice: Option<regions::Found>,
+    travel_from: Option<sim::Portal>,
+    arrived: Option<f64>,
 }
 
 /// The meshes of a walk, kept by the game between walks so toggling back is instant.
@@ -154,6 +157,8 @@ impl Walk {
             scene,
             region_notice,
             found_notice: None,
+            travel_from: None,
+            arrived: None,
         }
     }
 

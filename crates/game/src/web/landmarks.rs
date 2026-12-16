@@ -115,7 +115,7 @@ mod tests {
         let first = format!(r#"{{"kind":"{:?}","title":{},"tile":[{x},{y}],"radius":{},"region":{},"found":false}}"#, ruin.kind,
             json_str(&ruin.name), ruin.kind.radius(), region_index(&regions, ruin.region));
         assert!(json.contains(&format!(r#""ruins":[{first}"#)), "{json}");
-        assert!(json.ends_with(r#"],"portals":[],"#), "{json}");
+        assert!(json.ends_with(r#"],"portalCooldown":0,"portals":[],"#), "{json}");
 
         let mut views = (vec![None; regions.all().len()], vec![None; world.ruins.all().len()]);
         views.0[1] = Some(world.map.node(5, 6));

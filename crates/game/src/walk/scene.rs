@@ -773,6 +773,12 @@ impl Scene {
         self.draw_yards(&view, &game.world.map, &visible, &mut budget);
         self.draw_scenery(&view, &game.world.map, &visible);
         self.draw_ruins(&view, game, &visible);
+        for g in super::portals::gates(&game.world) {
+            let at = point(&game.world.map, g.arch);
+            if visible(at) {
+                portal_marker(at, g.facing(&game.world.map));
+            }
+        }
         self.draw_folk(&view, game, right.extend(0.), forward, &visible);
         self.draw_placement(&view, game, &mut budget);
         gl_use_default_material();
@@ -1662,6 +1668,45 @@ fn lit_face(points: [Vec3; 4], color: Color, cloth: bool) {
         v.normal = normal.extend(grain);
         v
     }));
+}
+
+/// Stand-in portal arch until its model (#52): two posts and a lintel across `facing`, with a
+/// glowing panel in the opening.
+fn portal_marker(at: Vec3, facing: Vec2) {
+    let stone = Color::from_rgba(108, 99, 91, 255);
+    let trim = Color::from_rgba(168, 150, 124, 255);
+    let across = facing.perp();
+    // `x` across the opening, `y` through it, `z` up.
+    let local = |x: f32, y: f32, z: f32| at + (across * x + facing * y).extend(z);
+    for side in [-1., 1.] {
+        turned_solid(local(side * 3.6, 0., 3.), vec3(1.6, 2., 10.), across, stone);
+        turned_solid(local(side * 3.6, 0., 0.4), vec3(2.2, 2.6, 2.), across, trim);
+        turned_solid(local(side * 3.6, 0., 7.4), vec3(2., 2.4, 0.8), across, trim);
+    }
+    turned_solid(local(0., 0., 8.5), vec3(9.8, 2.5, 1.4), across, stone);
+    for y in [-1.28, 1.28] {
+        face([local(0., y, 9.1), local(0.7, y, 8.5), local(0., y, 7.9), local(-0.7, y, 8.5)], SKYBLUE);
+    }
+    for (width, height, c) in [(2.8, 7.8, SKYBLUE), (2.5, 7.5, DARKBLUE)] {
+        for y in [-1., 1.] {
+            let y = y * (3. - width);
+            face([local(-width, y, -2.), local(width, y, -2.), local(width, y, height), local(-width, y, height)], c);
+        }
+    }
+}
+
+/// [`solid`] turned about the vertical, so that its `x` side runs along `x` (a unit vector).
+fn turned_solid(center: Vec3, size: Vec3, x: Vec2, color: Color) {
+    let axes = [x.extend(0.), x.perp().extend(0.), Vec3::Z];
+    let h = size * 0.5;
+    for (a, b, c) in [(0, 1, 2), (1, 2, 0), (2, 0, 1)] {
+        for sign in [1f32, -1.] {
+            let mid = center + axes[a] * h[a] * sign;
+            let (u, v) = (axes[b] * h[b], axes[c] * h[c]);
+            let (u, v) = if sign > 0. { (u, v) } else { (v, u) };
+            lit_face([mid - u - v, mid + u - v, mid + u + v, mid - u + v], color, false);
+        }
+    }
 }
 
 /// A road flag at `p`: its pole, and its blue cloth waving as the map's does (`seed` sets it

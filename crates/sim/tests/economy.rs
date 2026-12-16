@@ -49,7 +49,8 @@ fn placing_a_flag_on_a_road_splits_it() {
     world.apply(Command::BuildRoad { from, to }).unwrap();
     assert_eq!(world.roads.len(), 1);
 
-    let middle = world.roads[0].path[3];
+    // Near the middle; the headquarters' portal arch takes no flag.
+    let middle = *[3, 2, 4].map(|i| world.roads[0].path[i]).iter().find(|&&n| world.can_place_flag(n)).unwrap();
     world.apply(Command::PlaceFlag(middle)).unwrap();
     assert_eq!(world.roads.len(), 2);
     assert_eq!(world.carriers.len(), 2, "each half gets its own carrier");
@@ -209,7 +210,8 @@ fn splitting_a_road_keeps_its_donkey() {
     assert_eq!(world.stored()[Ware::Donkey], 0);
     assert_crewed(&world);
 
-    let middle = world.roads[0].path[3];
+    // Near the middle; the headquarters' portal arch takes no flag.
+    let middle = *[3, 2, 4].map(|i| world.roads[0].path[i]).iter().find(|&&n| world.can_place_flag(n)).unwrap();
     world.apply(Command::PlaceFlag(middle)).unwrap();
     assert_eq!(world.roads.len(), 2);
     assert_eq!(world.carriers.iter().filter(|c| c.donkey).count(), 1);

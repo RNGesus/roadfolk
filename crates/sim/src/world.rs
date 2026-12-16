@@ -81,6 +81,9 @@ pub struct Dig {
     pub tier: u8,
 }
 
+/// Shared wait after a player trip, in simulation ticks.
+pub const PORTAL_COOLDOWN: u32 = 30 * TICKS_PER_SECOND;
+
 /// A portal the player can travel through (#18). Derived from the digs, never saved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Portal {
@@ -332,6 +335,8 @@ pub enum Command {
     DiscoverRuin(NodeId),
     /// Post the next dig tier at a dig site (a building id) whose current tier is finished.
     PostDig { site: u32 },
+    /// The game checks the walker's aim and landing before requesting a trip.
+    Travel { from: Portal, to: Portal },
 }
 
 /// `Clone` lets planners (`pods::plan`) try layouts on a copy.
@@ -357,6 +362,8 @@ pub struct World {
     pub ruins: Ruins,
     /// Centre nodes of the ruins the player has found on foot. Dig sites are on `Building::dig`.
     pub found: BTreeSet<NodeId>,
+    /// Remaining ticks until the player can use any portal again.
+    pub portal_cooldown: u32,
     pub produced: Stock,
     /// Producers pause while the warehouses hold at least this many of their product.
     pub stock_target: Stock,
@@ -390,6 +397,7 @@ impl World {
             hq: 0,
             ruins: Ruins::default(),
             found: BTreeSet::new(),
+            portal_cooldown: 0,
             produced: Stock::ZERO,
             stock_target: Stock(Ware::ALL.map(|w| if w.always_kept() { u32::MAX } else { STOCK_TARGET })),
             stored: Stock::ZERO,
@@ -555,7 +563,7 @@ impl World {
                 || (m.terrain[i] != Terrain::Water
                     && m.object[i] == Object::None
                     && m.road[i].is_none()
-                    && !self.ruins.blocks(n))
+                    && !self.ruins.blocks_road(n))
         };
         let (parent, _) = self.bfs(from, 40, passable, Some(to));
         path_from(&parent, from, to)
@@ -754,6 +762,17 @@ impl World {
                 self.found.insert(ruin);
                 Ok(())
             }
+            Command::Travel { from, to } => {
+                if self.portal_cooldown > 0 {
+                    return Err("The portals are recharging");
+                }
+                let open = self.portals();
+                if from == to || !open.contains(&from) || !open.contains(&to) {
+                    return Err("Choose two different open portals");
+                }
+                self.portal_cooldown = PORTAL_COOLDOWN;
+                Ok(())
+            }
             Command::PostDig { site } => {
                 let b = self.buildings.get(site as usize).ok_or("No such building")?;
                 let dig = b.dig.ok_or("Not a dig site")?;
@@ -938,6 +957,7 @@ impl World {
 
     pub fn tick(&mut self) {
         self.tick += 1;
+        self.portal_cooldown = self.portal_cooldown.saturating_sub(1);
         self.stored = self.stored();
         self.grow();
         for b in 0..self.buildings.len() {
@@ -1692,6 +1712,9 @@ impl World {
                     BuildState::Active => u64::MAX,
                 });
             }
+        }
+        if self.portal_cooldown > 0 {
+            h.add(self.portal_cooldown as u64);
         }
         h.0
     }
