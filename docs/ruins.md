@@ -723,11 +723,19 @@ has one as soon as any ruin has one. Only the player travels; carriers, goods an
 The walk graph and `tools/walk-to.mjs` stay walking-only.
 
 - **Arches.** Each portal is drawn as a freestanding stone arch (`walk::portals`, a stand-in until the modelled
-  portal). A ruin's arch stands one or two steps outside its footprint, and the headquarters' arch one or two
-  steps from its flag. The arch tile is clear ground, off any road and clear of buildings, flags, trees, rocks
-  and the ruin's walls, and preferably on the south side. The landing is a clear neighbouring tile that can be
-  walked to in a straight line from the arch. The game works both out from the world each frame and the sim
-  reserves neither, so an arch moves if something is built on its tile. The map marks each arch with a blue dot.
+  portal, [#52](https://github.com/RNGesus/roadfolk/issues/52)). Each arch stands on a tile the sim keeps for it
+  from the start. Nothing can be built, flagged or planted there, and settlers off the roads go round it, but a
+  road may run under the arch, so an arch is never in the way of a road and never moves. Like the ruins, these
+  tiles are derived from the generated landscape and never saved. In an older save that has already built,
+  flagged or planted on one, the next candidate still clear is used.
+  - A ruin's arch (`Ruin::arch`) stands just outside its footprint, one step out, or two at the stone ring,
+    whose fallen stones lie past its footprint. It stands on dry ground with no water next to it,
+    preferably where no tree or rock stands just outside it, then on the side nearest the headquarters.
+  - The headquarters' arch (`Ruins::hq_arch`) stands two steps from the headquarters, straight west or east
+    of it where that tile is free, on the side away from its flag and never next to the flag.
+  - Each arch faces away from its castle or ruin.
+  - A trip lands on the tile the opening faces, or else beside the arch, or last behind it, on the first one
+    that is clear and can be walked to in a straight line. The map marks each arch with a blue dot.
 - **Travelling.** On foot, within two steps of an arch and looking at it, the prompt reads "E  Travel" with the
   portal's name. E opens the travel menu, which lists every other open portal by name. Click one to go, or
   press Esc or right-click to cancel. A portal with no landing is listed as blocked and can't be picked. The
