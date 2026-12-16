@@ -530,7 +530,11 @@ async fn frames(mut app: menu::App, args: Args, screenshot: bool, mut observe: i
         observe(&app);
         frame += 1;
         if args.walk_test && frame == WALK_TEST_FRAME {
-            walk::smoke(&mut app.game, args.screenshot.as_deref());
+            if args.dig_test {
+                walk::dig_smoke(&mut app.game, args.screenshot.as_deref());
+            } else {
+                walk::smoke(&mut app.game, args.screenshot.as_deref());
+            }
         }
         if args.walk_test && frame == 10 && args.screenshot.is_none() {
             return;

@@ -41,6 +41,7 @@ Native:
   --screenshot FILE      Write a PNG and exit
   --screenshot-frame N   Capture on frame N (default: 10; after any walk test)
   --walk-test            Run the first-person construction test and exit
+  --dig-test             Run the dig test (find a ruin on foot, stake a dig, finish its first tier) and exit
   --walk-lineup DIR      Write four views of each building (or --nature, --ruins) and exit
   --ruins [NAME,...]     With --walk-lineup: each ruin beside its painting, and from four sides;
                          names (e.g. watchtower) keep only the ruins whose slug contains one
@@ -60,6 +61,8 @@ pub struct Args {
     pub menu: Option<String>,
     pub walk: bool,
     pub walk_test: bool,
+    /// With `walk_test`: run the dig scenario instead of the construction one.
+    pub dig_test: bool,
     pub walk_lineup: Option<String>,
     pub look_at: Option<LookAt>,
     pub warmup: u64,
@@ -98,6 +101,7 @@ impl Args {
             menu: None,
             walk: false,
             walk_test: false,
+            dig_test: false,
             walk_lineup: None,
             look_at: None,
             warmup: 0,
@@ -133,7 +137,7 @@ impl Args {
         if args.walk_test {
             if args.headless || args.lineup || args.walk_lineup.is_some() {
                 errors.push(
-                    "--walk-test cannot run with --headless, --lineup or --walk-lineup".into(),
+                    "--walk-test and --dig-test cannot run with --headless, --lineup or --walk-lineup".into(),
                 );
             }
             args.seed.get_or_insert_with(|| "7".into());
@@ -282,6 +286,12 @@ impl Args {
                 self.walk = true;
             }
             #[cfg(not(target_arch = "wasm32"))]
+            "--dig-test" => {
+                self.walk_test = true;
+                self.dig_test = true;
+                self.walk = true;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
             "--screenshot" => self.screenshot = Some(value()?),
             #[cfg(not(target_arch = "wasm32"))]
             "--screenshot-frame" => {
@@ -391,6 +401,10 @@ mod tests {
     fn walk_test_cannot_be_bypassed_by_another_mode() {
         for mode in ["--headless", "--lineup", "--walk-lineup dir"] {
             assert_eq!(parse(&format!("--walk-test {mode}")).1.len(), 1);
+            assert_eq!(parse(&format!("--dig-test {mode}")).1.len(), 1);
         }
+        let (args, errors) = parse("--dig-test");
+        assert!(errors.is_empty() && args.walk_test && args.dig_test && args.walk);
+        assert_eq!(args.seed.as_deref(), Some("7"));
     }
 }

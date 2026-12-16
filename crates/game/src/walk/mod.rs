@@ -17,7 +17,7 @@ use crate::Game;
 use ground::{point, surface, STEP};
 use macroquad::prelude::*;
 use sim::{Map, NodeId, Object, Regions, Terrain, World};
-pub use smoke::smoke;
+pub use smoke::{dig_smoke, smoke};
 #[cfg(not(target_arch = "wasm32"))]
 pub use lineup::{lineup, nature_lineup, ruin_lineup};
 pub(crate) use ruins::map_turn;

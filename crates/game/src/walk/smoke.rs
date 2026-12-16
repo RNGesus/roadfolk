@@ -140,3 +140,197 @@ fn capture(game: &mut Game, screenshot: Option<&str>, stage: &str) {
     game.draw(true);
     crate::save_screen(image.to_str().unwrap());
 }
+
+/// Native automation for digs (#17), with `--dig-test`: find a ruin on foot by looking at it,
+/// stake a dig beside it from the map with the build palette, connect it to the headquarters,
+/// let the economy finish its first tier, then check the `?agent` state's digs and portals
+/// (`crate::digs::state_json`) and post the next tier from the site panel once a second ruin is
+/// found by walking up to it.
+pub fn dig_smoke(game: &mut Game, screenshot: Option<&str>) {
+    use crate::{digs, Action, Tool};
+    use sim::{BuildingKind, Command};
+    let kind = BuildingKind::DigSite;
+    let center = vec2(screen_width(), screen_height()) * 0.5;
+    let gate = game.world.flags[game.world.hq_flag() as usize].node;
+    assert!(game.world.found.is_empty() && !digs::site_wanted(&game.world), "a new world has found nothing");
+    // Overhead play finds nothing, wherever the map looks.
+    game.run(Action::Walk);
+    for r in game.world.ruins.all().to_vec() {
+        game.view.cam = game.node_pos[r.node as usize];
+        game.discover_ruins();
+    }
+    assert!(game.world.found.is_empty(), "the map view found a ruin");
+    game.run(Action::Walk);
+
+    // The ruin to dig: the one whose nearest dig site has the shortest road to the headquarters.
+    let (ruin, site) = dig_target(&game.world, gate).expect("a ruin with a dig site that can reach the headquarters");
+    let walk = game.walk.as_mut().expect("walk-test starts in first person");
+    let map = &game.world.map;
+    // A spot out of the near rule's reach that sees the ruin when facing it and doesn't facing away.
+    let stand = (0..map.len() as NodeId)
+        .filter(|&n| (6..=10).contains(&map.dist(n, ruin)))
+        .filter(|&n| game.world.ruins.all().iter().all(|r| r.footprint.iter().all(|&f| map.dist(n, f) > FIND_NEAR)))
+        .filter(|&n| Walk::obstruction(&game.world, point(map, n).truncate()) <= 0.)
+        .find(|&n| {
+            walk.pos = point(map, n).truncate();
+            aim_at(walk, map, ruin, 6.);
+            let seen = walk.sighted_ruin(&game.world) == Some(ruin);
+            walk.yaw += std::f32::consts::PI;
+            let away = walk.sighted_ruin(&game.world).is_none();
+            seen && away
+        })
+        .expect("a spot that sees the ruin from afar");
+    walk.pos = point(map, stand).truncate();
+    aim_at(walk, map, ruin, 6.);
+    walk.yaw += std::f32::consts::PI;
+    game.discover_ruins();
+    assert!(game.world.found.is_empty(), "found facing away");
+    let walk = game.walk.as_mut().unwrap();
+    aim_at(walk, &game.world.map, ruin, 6.);
+    game.discover_ruins();
+    assert!(game.world.found.contains(&ruin), "looking at the ruin did not find it");
+    let walk = game.walk.as_mut().unwrap();
+    walk.found_notice.as_mut().expect("a found notice").elapsed = 1.;
+    assert_eq!(walk.found_notice(), Some(ruin));
+    game.hover = None;
+    capture(game, screenshot, "found");
+
+    // Stake the dig from the map, with the build palette and a click, as the player does.
+    game.run(Action::Walk);
+    assert!(game.walk.is_none());
+    game.run(Action::Palette);
+    let tile = game.palette().tiles.into_iter().find(|(_, k)| *k == kind).expect("Dig site in the palette").0;
+    game.left_click(tile.center());
+    assert!(game.tool == Tool::Build(kind));
+    game.view.cam = game.node_pos[site as usize];
+    game.hover = game.hover_at(center);
+    assert_eq!(game.hover, Some(site), "dig site picking");
+    game.left_click(center);
+    let id = game.world.dig_site(ruin).expect("the dig site was placed");
+    let b = &game.world.buildings[id as usize];
+    assert_eq!((b.kind, b.node, b.dig.map(|d| d.tier)), (kind, site, Some(1)));
+    assert!(!digs::site_wanted(&game.world), "one site per ruin");
+    assert!(game.palette().tiles.iter().all(|(_, k)| *k != kind), "the palette still offers a dig site");
+    let flag = b.flag;
+    assert_eq!(game.road_start, Some(game.world.flags[flag as usize].node));
+    game.view.cam = game.node_pos[gate as usize];
+    game.hover = game.hover_at(center);
+    assert_eq!(game.hover, Some(gate), "HQ flag picking");
+    game.left_click(center);
+    assert!(game.world.connected_to_hq(flag), "dig-test road did not connect");
+
+    // The site panel shows the bill while carriers bring it.
+    game.run(Action::Tool(Tool::Inspect));
+    game.msg = None;
+    game.view.cam = game.node_pos[site as usize];
+    game.hover = game.hover_at(center);
+    game.left_click(center);
+    assert_eq!(game.site_open, Some(id), "clicking the dig site opens its panel");
+    let mut shown = false;
+    for _ in 0..40_000 {
+        if game.world.buildings[id as usize].is_active() {
+            break;
+        }
+        if !shown && matches!(game.world.buildings[id as usize].state, sim::BuildState::Construction { delivered, .. } if delivered.total() >= 4) {
+            shown = true;
+            let panel = game.site_panel().expect("site panel");
+            assert!(panel.post.is_none());
+            game.hover = None;
+            capture_map(game, screenshot, "site");
+        }
+        game.step_sim();
+    }
+    assert!(game.world.buildings[id as usize].is_active(), "dig-test tier 1 did not finish");
+    assert!(game.site_panel().expect("site panel").post.is_none(), "tier 2 needs a second ruin");
+
+    // What `?agent` reports: the ruin found, its first dig done, a portal there and at home.
+    let state = digs::state_json(&game.world);
+    let map = game.world.map.clone();
+    let at = |n: NodeId| {
+        let (x, y) = map.xy(n);
+        format!("[{x},{y}]")
+    };
+    let hq = game.world.buildings[game.world.hq as usize].node;
+    let entry = format!(r#"{{"tile":{},"found":true,"dig":{{"site":{},"tier":1,"done":true}}}}"#, at(ruin), at(site));
+    assert!(state.contains(&entry), "{state}");
+    assert_eq!(state.matches(r#""found":true"#).count(), 1, "{state}");
+    let portals = format!(r#""portals":[{{"kind":"Headquarters","tile":{}}},{{"kind":"Ruin","tile":{}}}]}}"#, at(hq), at(ruin));
+    assert!(state.ends_with(&portals), "{state}");
+
+    // Walking up to a second ruin finds it, which unlocks the next dig here.
+    game.run(Action::Walk);
+    let walk = game.walk.as_mut().unwrap();
+    let map = &game.world.map;
+    let (other, near) = game
+        .world
+        .ruins
+        .all()
+        .iter()
+        .filter(|r| r.node != ruin)
+        .find_map(|r| {
+            let spot = (0..map.len() as NodeId).find(|&n| {
+                r.footprint.iter().map(|&f| map.dist(n, f)).min() == Some(FIND_NEAR)
+                    && Walk::obstruction(&game.world, point(map, n).truncate()) <= 0.
+            })?;
+            Some((r.node, spot))
+        })
+        .expect("a place beside a second ruin");
+    walk.pos = point(map, near).truncate();
+    aim_at(walk, map, other, 0.);
+    walk.yaw += std::f32::consts::PI;
+    game.discover_ruins();
+    assert!(game.world.found.contains(&other), "walking up to a ruin did not find it");
+    game.run(Action::Walk);
+    let post = game.site_panel().and_then(|p| p.post).expect("a button to post the next dig");
+    game.hover = None;
+    capture_map(game, screenshot, "post");
+    game.left_click(post.center());
+    let b = &game.world.buildings[id as usize];
+    assert_eq!((b.dig.map(|d| d.tier), b.is_active()), (Some(2), false), "the next dig was not posted");
+    assert!(game.world.apply(Command::PostDig { site: id }).is_err(), "posted twice");
+    assert_eq!(game.world.portals().len(), 2, "the portals stay open");
+    println!("dig-test passed: found ruin {} on foot, staked a dig at node {site}, finished tier 1 (2 portals), posted tier 2", at(ruin));
+}
+
+/// The ruin, and the dig site beside it, whose site flag has the shortest road to `gate` (found
+/// on a copy of the world).
+fn dig_target(world: &World, gate: NodeId) -> Option<(NodeId, NodeId)> {
+    let map = &world.map;
+    world
+        .ruins
+        .all()
+        .iter()
+        .filter_map(|r| {
+            let mut copy = world.clone();
+            copy.apply(sim::Command::DiscoverRuin(r.node)).ok()?;
+            (0..map.len() as NodeId)
+                .filter(|&n| crate::digs::can_place(&copy, sim::BuildingKind::DigSite, n))
+                .filter_map(|n| {
+                    let flag = map.neighbor(n, sim::SE)?;
+                    let mut site = copy.clone();
+                    site.apply(sim::Command::PlaceBuilding(sim::BuildingKind::DigSite, n)).ok()?;
+                    Some((site.find_road_path(flag, gate)?.len(), r.node, n))
+                })
+                .min()
+        })
+        .min()
+        .map(|(_, ruin, site)| (ruin, site))
+}
+
+/// Turns the walker to look at `z` above node `n`.
+fn aim_at(walk: &mut Walk, map: &Map, n: NodeId, z: f32) {
+    let d = point(map, n) + Vec3::Z * z - walk.camera(map).position;
+    walk.yaw = d.y.atan2(d.x);
+    walk.pitch = d.z.atan2(d.truncate().length());
+}
+
+/// [`capture`] on the map, whose renderer places the frame's sprites first (`Game::update` does
+/// that in play).
+fn capture_map(game: &mut Game, screenshot: Option<&str>, stage: &str) {
+    if screenshot.is_none() {
+        return;
+    }
+    let view = &game.view;
+    game.gfx.update(&game.node_pos, |p| view.to_screen(p));
+    capture(game, screenshot, stage);
+}
