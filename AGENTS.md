@@ -32,6 +32,11 @@ Drive the running game only when a script can't reach the state you need: an unr
 - **Use a scout.** Steering is `flash_scout` work in its own Pi thread (`opencode-go/deepseek-v4.1-flash`, thinking max). Report the steps, the state at each checkpoint, and up to 3 screenshot paths. Use plain assertions on the state for exact checks. Use Jev only for vague yes/no questions.
 - **Script it once it's reproduced.** Turn the steps into a launch flag or a `tools/test-walk.sh` case so later checks don't need live play.
 
+## Art PRs
+
+- **Screenshots in the PR.** Commit painting-vs-model lineup, gameplay and close-up shots under `docs/concepts/` and embed them in the PR body.
+- **Motion as MP4.** For anything that moves, record a short cropped MP4 in the running game. Make a GIF only on request.
+
 ## Tool-call habits
 
 These come from a 2026-12-12 review of failed tool calls across roadfolk sessions.
@@ -39,6 +44,7 @@ These come from a 2026-12-12 review of failed tool calls across roadfolk session
 - **Read generated files after they exist.** Read a screenshot or other output only once the command that writes it has finished, never in the same parallel batch.
 - **Don't wait with `sleep`.** `sleep N; tail …` gets blocked. Run long commands in the background and wait for the notification, or poll with Monitor and an until-loop.
 - **Don't write to finished processes.** Before sending input to a background process (Codex `write_stdin`, for example), check that it's still running.
+- **Render on the GPU.** Never set `LIBGL_ALWAYS_SOFTWARE=1`; native captures already use the iGPU.
 - **Use the installed tools.** Pillow, ImageMagick and mise's ffmpeg work in any shell. Don't hand-roll PNG readers or prepend PATH entries.
 - **Browser.** For game screenshots and timings, use agent-browser on the iGPU (`--args "--use-angle=gl-egl,--use-gl=angle,--ignore-gpu-blocklist"`) with its own `--session NAME`. The T3 preview pane works, but it renders WebGL in software (SwiftShader), so it's only good for non-GPU pages.
 

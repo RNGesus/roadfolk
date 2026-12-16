@@ -3,7 +3,7 @@ use super::ground::{footing, meshes, point, surface, STEP};
 use super::models::{Animal, Kind, Models};
 use super::regions::{self, Look};
 use super::ruins::Brush;
-use super::{occlusion, ruins, shade};
+use super::{occlusion, ruins, shade, yards};
 use crate::sunlight::{Light, Shade, ShadeBake};
 use crate::{clock, hash01, live3d, mill3d, pixfolk, worker_shirt, Game, Tool};
 use macroquad::miniquad::CullFace;
@@ -381,6 +381,10 @@ impl BuildingMesh {
     fn new(kind: BuildingKind, preview: bool) -> Self {
         // The mill on the map is a painted tower with no back.
         let model = if kind == BuildingKind::Mill { live3d::mill::model() } else { live3d::model(kind).expect("live building") };
+        Self::from_model(model, preview)
+    }
+
+    fn from_model(model: live3d::Model, preview: bool) -> Self {
         let bake = Box::new(BuildingBake::new(model));
         Self {
             shade: None,
@@ -498,6 +502,9 @@ pub struct Scene {
     /// Each site's meshes, including grass fitted to the hillside. The variant
     /// counts sites of this kind even when the accent colours cycle.
     ruins: HashMap<(RuinKind, u8), ruins::Meshes>,
+    /// Trade yard prop clusters placed dynamically around finished buildings.
+    yards: yards::Yards,
+    yard_meshes: HashMap<live3d::yards::Cluster, BuildingMesh>,
     /// A round dot for smoke puffs and glows, and a soft one fading from its middle for haze.
     puff: Texture2D,
     haze: Texture2D,
@@ -520,6 +527,8 @@ impl Scene {
             shade: shade::material(),
             nature: Models::default(),
             ruins: HashMap::new(),
+            yards: yards::Yards::default(),
+            yard_meshes: HashMap::new(),
             puff: puff_texture(false),
             haze: puff_texture(true),
             vapour: live3d::ruins::vapour_texture(),
@@ -751,11 +760,14 @@ impl Scene {
                 && d.dot(forward) > -22.
                 && d.dot(right).abs() < (d.dot(forward).max(0.) + 22.) * half_width + 22.
         };
+        self.yards.sync(&game.world);
+        self.yards.draw_ground(&game.world.map, &self.looks, &visible);
         self.draw_roads(game, &visible);
         // Charge only CPU bake work so slow draw calls cannot starve the
         // last visible kind. Captures always finish before drawing.
         let mut budget = clock::capture_time().is_none().then_some(0.004);
         self.draw_buildings(&view, game, &visible, &mut budget);
+        self.draw_yards(&view, &game.world.map, &visible, &mut budget);
         self.draw_scenery(&view, &game.world.map, &visible);
         self.draw_ruins(&view, game, &visible);
         self.draw_folk(&view, game, right.extend(0.), forward, &visible);
@@ -891,6 +903,25 @@ impl Scene {
                 let color = if i % 3 == 0 { Color::from_rgba(150, 136, 82, 255) } else { Color::from_rgba(134, 138, 72, 255) };
                 patch(map, at, 0.25 + 0.3 * hash01(i * 0x67 + 4), 0.1, color);
             }
+        }
+    }
+
+    fn draw_yards(&mut self, view: &View, map: &Map, visible: &impl Fn(Vec3) -> bool, budget: &mut Option<f64>) {
+        for p in &self.yards.placements {
+            if !visible(p.pos) {
+                continue;
+            }
+            let mesh = self.yard_meshes.entry(p.cluster).or_insert_with(|| BuildingMesh::from_model(p.model(), budget.is_some()));
+            mesh.advance(budget);
+            if let Some(shade) = &mesh.shade {
+                // No level foundation here. Project the whole shadow onto the land.
+                shade.draw(&self.shade, view.light, p.pos, MODEL_YAW, 0., Some((map, p.node)));
+                gl_use_material(&self.material);
+            }
+            let mut instance = Instance::at(Mat4::from_translation(p.pos) * Mat4::from_rotation_z(MODEL_YAW));
+            instance.lighting = mesh.lighting();
+            instance.condition = vec4(0.18, hash01(p.seed) * 32., 0., 0.);
+            self.gpu.draw(view, [mesh.at(0.)], instance);
         }
     }
 
