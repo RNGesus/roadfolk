@@ -172,8 +172,8 @@ fn trade_slots(kind: BuildingKind) -> &'static [Slot] {
         },
         Slot {
             cluster: FisherOarsAndReeds,
-            yaw: FACE_SOUTH - 0.10,
-            candidates: &[cand(-0.39, 1.0, 6.7), cand(-1.0, 0.88, 2.2), cand(-0.68, 1.0, 1.9), cand(-1.0, 0.18, 1.6), cand(0.65, -1.0, 1.4)],
+            yaw: FACE_SOUTH - 0.58,
+            candidates: &[cand(-0.64, 1.0, 3.5), cand(-1.0, 0.88, 2.2), cand(-0.68, 1.0, 1.9), cand(-1.0, 0.18, 1.6), cand(0.65, -1.0, 1.4)],
         },
     ];
 
@@ -214,12 +214,12 @@ fn trade_slots(kind: BuildingKind) -> &'static [Slot] {
         // Open bay faces +x (SW): anvil sits on -y (NW, left), grindstone on +y (SE, right).
         Slot {
             cluster: ToolmakerCoalAndIron,
-            yaw: 1.97,
+            yaw: 2.26,
             candidates: &[cand(-0.187, -1.0, 0.41), cand(0.18, -1.0, 0.65), cand(-0.22, -1.0, 0.75), cand(0.65, -1.0, 0.75), cand(-1.0, -0.45, 0.90)],
         },
         Slot {
             cluster: ToolmakerTimberAndWheel,
-            yaw: 0.87,
+            yaw: 1.45,
             candidates: &[
                 cand(1.0, 0.305, 0.46),
                 cand(-0.08, 1.0, 1.65),
@@ -236,13 +236,13 @@ fn trade_slots(kind: BuildingKind) -> &'static [Slot] {
         Slot {
             cluster: QuarryDressedBlocks,
             yaw: FACE_SOUTH + 0.08,
-            candidates: &[cand(1.0, 0.02, 4.10), cand(1.0, -0.95, 2.8), cand(0.65, -1.0, 2.4), cand(-0.55, -1.0, 2.0), cand(1.0, -0.18, 2.0)],
+            candidates: &[cand(1.0, 0.46, 6.75), cand(1.0, -0.95, 2.8), cand(0.65, -1.0, 2.4), cand(-0.55, -1.0, 2.0), cand(1.0, -0.18, 2.0)],
         },
         Slot {
             cluster: QuarryMasonTrestle,
-            yaw: FACE_SOUTH - 0.10,
+            yaw: FACE_SOUTH + 0.43,
             candidates: &[
-                cand(0.84, 1.0, 3.8),
+                cand(0.78, 1.0, 4.7),
                 cand(1.0, 1.0, 2.22),
                 cand(1.0, 0.62, 4.4),
                 cand(1.0, 0.35, 3.0),
@@ -252,8 +252,8 @@ fn trade_slots(kind: BuildingKind) -> &'static [Slot] {
         },
         Slot {
             cluster: QuarryStoneSled,
-            yaw: FACE_SOUTH + 0.14,
-            candidates: &[cand(1.0, 0.38, 9.5), cand(1.0, -0.12, 8.2), cand(0.75, -1.0, 5.4), cand(-0.55, -1.0, 2.4), cand(-1.0, 0.20, 2.0)],
+            yaw: FACE_SOUTH + 0.86,
+            candidates: &[cand(1.0, 0.24, 14.55), cand(1.0, -0.12, 8.2), cand(0.75, -1.0, 5.4), cand(-0.55, -1.0, 2.4), cand(-1.0, 0.20, 2.0)],
         },
     ];
 

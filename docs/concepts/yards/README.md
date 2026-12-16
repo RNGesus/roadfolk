@@ -28,7 +28,13 @@ The blind review compares the yard props and the worn ground beneath them. The o
 
 The other 20 trades are pending approval of the pilot. Dig sites stay unchanged.
 
-## Fifth blind review
+## Placement adjustments
+
+The current captures show the Fisher oars leaning against the mooring post, the Toolmaker bench and timber turned apart, and the Quarry work areas spread out along the approach. The Woodcutter and Bakery layouts are unchanged.
+
+## Fifth blind review before repositioning
+
+The scores below describe the earlier lineup in commit `8b5c47d`.
 
 Claude Opus 5.5 reviewed the images in randomized order. The table maps the scores back to the [art review rubric](../../art-review.md#5-the-independent-check). Scores cover silhouette, placement, form, material, ground integration, readability and readiness, in that order. Every score must reach 3 and readiness must reach 4.
 

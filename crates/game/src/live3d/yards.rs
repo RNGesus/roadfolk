@@ -317,13 +317,12 @@ fn fisher_oars_and_reeds() -> Geo {
     let mut g = Geo::default();
     let mut rng = Rng::new(0x00F1_5A03);
 
-    // Stout weathered mooring post with a rope collar.
-    kit::rod(&mut g, Mat::Oak, Mat::Plank, 0.92, vec3(-1.12, 0.15, FOOT), vec3(-1.12, 0.15, 3.10), 0.36, 8);
-    rope_coil(&mut g, vec3(-1.12, 0.15, 2.08), 0.48);
-
-    // Fan the blades apart at ground level.
-    oar(&mut g, vec3(-2.18, -0.90, 0.0), vec3(-0.85, 0.14, 5.25));
-    oar(&mut g, vec3(-1.02, -1.26, 0.0), vec3(-0.41, 0.31, 4.92));
+    // Rest both shafts against the rim of the mooring post.
+    let post = vec3(-0.84, 0.85, 3.10);
+    kit::rod(&mut g, Mat::Oak, Mat::Plank, 0.92, post.with_z(FOOT), post, 0.36, 8);
+    rope_coil(&mut g, post.with_z(2.08), 0.48);
+    oar(&mut g, vec3(-1.97, -1.70, 0.12), post + vec3(-0.49, -0.10, 0.), 5.515);
+    oar(&mut g, vec3(-1.02, -2.07, 0.12), post + vec3(0.41, -0.28, 0.), 5.20);
 
     // Wide muted woven catch basket and full-scale oak barrel beside the post.
     creel_basket(&mut g, &mut rng, vec3(0.36, -0.32, -0.05), 1.02, 1.54);
@@ -480,7 +479,7 @@ fn toolmaker_timber_and_wheel() -> Geo {
     let mut rng = Rng::new(0x0070_0112);
 
     // Space the courses with thin battens to let air through the stack.
-    let sc = vec2(-0.97, 0.28);
+    let sc = vec2(-1.02, 0.53);
     let dir = Vec2::X;
     let across = vec2(-dir.y, dir.x);
     let len = 2.67;
@@ -506,10 +505,10 @@ fn toolmaker_timber_and_wheel() -> Geo {
     }
 
     // Tip the upper rim against a stout post beside the crate.
-    kit::block(&mut g, Mat::Oak, 1.0, vec3(0.56, -0.57, FOOT), vec3(0.96, -0.17, 3.10), 0.05);
+    kit::block(&mut g, Mat::Oak, 1.0, vec3(0.66, -0.57, FOOT), vec3(1.06, -0.17, 3.10), 0.05);
     kit::crate_box(&mut g, &mut rng, vec3(1.74, 0.35, -0.05), Vec3::X, 1.34);
     let wheel_axis = vec3(0., -1., 0.27).normalize();
-    kit::wheel(&mut g, &mut rng, vec3(1.09, -1.04, 1.28), wheel_axis, 1.23, 0.32, 8);
+    kit::wheel(&mut g, &mut rng, vec3(1.19, -1.04, 1.28), wheel_axis, 1.23, 0.32, 8);
     tuft_ring(&mut g, &mut rng, &[vec2(-1.92, 0.65), vec2(1.98, 0.15)]);
     g
 }
@@ -671,8 +670,9 @@ fn rope_coil(g: &mut Geo, at: Vec3, r: f32) {
     }
 }
 
-fn oar(g: &mut Geo, foot: Vec3, top: Vec3) {
-    let dir = (top - foot).normalize();
+fn oar(g: &mut Geo, foot: Vec3, support: Vec3, length: f32) {
+    let dir = (support - foot).normalize();
+    let top = foot + dir * length;
     let side = Vec3::Y.cross(dir).normalize();
     let face = dir.cross(side).normalize_or_zero();
     let neck = foot + dir * 1.92;
