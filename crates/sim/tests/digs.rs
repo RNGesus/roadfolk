@@ -368,3 +368,176 @@ fn saves_from_before_digs_load_with_nothing_found() {
     assert_eq!(reload(&found).found.len(), 1);
 }
 
+
+/// A world where the first `count` ruins each have a finished first dig, so the headquarters and
+/// those ruins have open portals.
+fn world_with_open_portals(count: usize) -> World {
+    let mut world = World::new(SEED);
+    let ruins = ruin_nodes(&world);
+    let chosen: Vec<NodeId> = ruins.into_iter().take(count).collect();
+    for &ruin in &chosen {
+        world.apply(Command::DiscoverRuin(ruin)).unwrap();
+    }
+    let mut sites = Vec::new();
+    for &ruin in &chosen {
+        sites.push(stake(&mut world, ruin, true));
+    }
+    for site in sites {
+        run_until(&mut world, 20_000, active(site));
+    }
+    assert_eq!(world.portals().len(), count + 1);
+    world
+}
+
+#[test]
+fn travel_needs_two_different_open_portals() {
+    // Before any first dig is finished there are no open portals at all.
+    let mut fresh = World::new(SEED);
+    let hq_node = fresh.buildings[fresh.hq as usize].node;
+    let hq = Portal::Headquarters(hq_node);
+    let ruin_portal = Portal::Ruin(ruin_nodes(&fresh)[0]);
+    let before = fresh.to_bytes();
+    let checksum = fresh.checksum();
+    assert!(fresh.portals().is_empty());
+    for (from, to) in [(hq, ruin_portal), (ruin_portal, hq), (hq, hq)] {
+        assert_eq!(fresh.apply(Command::Travel { from, to }), Err("Choose two different open portals"));
+        assert_eq!(fresh.to_bytes(), before);
+        assert_eq!(fresh.checksum(), checksum);
+        assert_eq!(fresh.portal_cooldown, 0);
+        assert_eq!(fresh.tick, 0);
+    }
+
+    let mut world = world_with_open_portals(2);
+    let portals = world.portals();
+    assert_eq!(portals.len(), 3, "the headquarters and two ruins are open");
+    let closed = Portal::Ruin(ruin_nodes(&world)[2]);
+    let wrong_hq = Portal::Headquarters(hq_node + 1);
+    let refused = [
+        (portals[0], portals[0]),
+        (portals[1], portals[1]),
+        (portals[2], portals[2]),
+        (portals[0], closed),
+        (closed, portals[0]),
+        (portals[1], closed),
+        (closed, portals[2]),
+        (portals[0], wrong_hq),
+        (wrong_hq, portals[2]),
+    ];
+    let before = world.to_bytes();
+    let checksum = world.checksum();
+    let unspent_before = unspent_all(&world);
+    let tick = world.tick;
+    for (from, to) in refused {
+        assert_eq!(
+            world.apply(Command::Travel { from, to }),
+            Err("Choose two different open portals"),
+            "{from:?} -> {to:?}"
+        );
+        assert_eq!(world.portal_cooldown, 0);
+        assert_eq!(world.tick, tick);
+        assert_eq!(unspent_all(&world), unspent_before);
+        assert_eq!(world.to_bytes(), before, "a refused trip changes nothing");
+        assert_eq!(world.checksum(), checksum);
+    }
+}
+
+#[test]
+fn a_trip_is_free_and_starts_one_shared_cooldown() {
+    let world = world_with_open_portals(2);
+    let portals = world.portals();
+    assert_eq!(portals.len(), 3);
+
+    // Every pair of distinct open portals works from rest; the same portal never does.
+    for &from in &portals {
+        for &to in &portals {
+            let mut trial = world.clone();
+            let result = trial.apply(Command::Travel { from, to });
+            if from == to {
+                assert_eq!(result, Err("Choose two different open portals"));
+                assert_eq!(trial.to_bytes(), world.to_bytes());
+            } else {
+                assert_eq!(result, Ok(()), "{from:?} -> {to:?}");
+                assert_eq!(trial.portal_cooldown, PORTAL_COOLDOWN);
+            }
+        }
+    }
+
+    let mut world = world;
+    let (from, to) = (portals[0], portals[1]);
+    let mut only_cooldown = world.clone();
+    let unspent_before = unspent_all(&world);
+    let stored_before = world.stored();
+    let checksum_before = world.checksum();
+    let tick_before = world.tick;
+    world.apply(Command::Travel { from, to }).unwrap();
+    only_cooldown.portal_cooldown = PORTAL_COOLDOWN;
+    assert_eq!(PORTAL_COOLDOWN, 600);
+    assert_eq!(world.portal_cooldown, 600);
+    assert_eq!(world.tick, tick_before, "a trip happens between ticks");
+    assert_eq!(world.to_bytes(), only_cooldown.to_bytes(), "a trip changes only the cooldown");
+    assert_eq!(world.checksum(), only_cooldown.checksum());
+    assert_ne!(world.checksum(), checksum_before, "the cooldown is part of the checksum");
+    assert_eq!(unspent_all(&world), unspent_before, "a trip costs nothing");
+    assert_eq!(world.stored(), stored_before);
+    assert_eq!(spent(&unspent_before, &world), Stock::ZERO);
+
+    // One cooldown is shared by all portals, not per pair or endpoint.
+    let after_trip = world.to_bytes();
+    let checksum_after = world.checksum();
+    for (a, b) in [(portals[0], portals[2]), (portals[1], portals[2]), (portals[2], portals[0]), (from, to)] {
+        assert_eq!(world.apply(Command::Travel { from: a, to: b }), Err("The portals are recharging"));
+        assert_eq!(world.to_bytes(), after_trip, "a trip during cooldown changes nothing");
+        assert_eq!(world.checksum(), checksum_after);
+        assert_eq!(world.portal_cooldown, PORTAL_COOLDOWN);
+    }
+}
+
+#[test]
+fn portal_cooldown_saves_loads_expires_exactly_and_continues_equivalently() {
+    let base = world_with_open_portals(1);
+    let portals = base.portals();
+    assert_eq!(portals.len(), 2);
+    let (from, to) = (portals[0], portals[1]);
+
+    let mut world = base.clone();
+    world.apply(Command::Travel { from, to }).unwrap();
+    run(&mut world, 123);
+    let remaining = PORTAL_COOLDOWN - 123;
+    assert_eq!(world.portal_cooldown, remaining);
+
+    let mut loaded = reload(&world);
+    assert_eq!(loaded.portal_cooldown, remaining, "the cooldown is saved mid-recharge");
+    assert_eq!(loaded.checksum(), world.checksum());
+
+    // Both keep cooling down in step and are still blocked on the last cooling tick.
+    run(&mut world, remaining - 1);
+    run(&mut loaded, remaining - 1);
+    assert_eq!(world.portal_cooldown, 1);
+    assert_eq!(loaded.portal_cooldown, 1);
+    assert_eq!(loaded.to_bytes(), world.to_bytes());
+    let frozen = world.to_bytes();
+    assert_eq!(loaded.apply(Command::Travel { from, to }), Err("The portals are recharging"));
+    assert_eq!(loaded.to_bytes(), frozen, "a refused trip changes nothing");
+    assert_eq!(loaded.checksum(), world.checksum());
+
+    // Exactly one tick later the shared cooldown is over.
+    run(&mut world, 1);
+    run(&mut loaded, 1);
+    assert_eq!(world.portal_cooldown, 0);
+    assert_eq!(loaded.portal_cooldown, 0);
+    assert_eq!(loaded.tick, base.tick + u64::from(PORTAL_COOLDOWN));
+    assert_eq!(loaded.to_bytes(), world.to_bytes());
+
+    // A trip that is over leaves the simulation exactly where never travelling would.
+    let mut control = base;
+    run(&mut control, PORTAL_COOLDOWN);
+    assert_eq!(control.portal_cooldown, 0);
+    assert_eq!(control.to_bytes(), loaded.to_bytes(), "after expiry the trip leaves no trace");
+    assert_eq!(control.checksum(), loaded.checksum());
+    assert_eq!(control.portals(), loaded.portals());
+
+    // And travelling is possible again at that very tick.
+    let mut again = loaded;
+    again.apply(Command::Travel { from, to }).unwrap();
+    assert_eq!(again.portal_cooldown, PORTAL_COOLDOWN);
+}
