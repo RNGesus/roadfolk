@@ -289,6 +289,13 @@ pub fn dig_smoke(game: &mut Game, screenshot: Option<&str>) {
     assert_eq!((b.dig.map(|d| d.tier), b.is_active()), (Some(2), false), "the next dig was not posted");
     assert!(game.world.apply(Command::PostDig { site: id }).is_err(), "posted twice");
     assert_eq!(game.world.portals().len(), 2, "the portals stay open");
+    // Opening the stock from the headquarters closes the dig panel: both sit top right.
+    let hq = game.world.buildings[game.world.hq as usize].node;
+    game.view.cam = game.node_pos[hq as usize];
+    game.hover = game.hover_at(center);
+    assert_eq!(game.hover, Some(hq), "HQ picking");
+    game.left_click(center);
+    assert!(game.stock_open && game.site_open.is_none(), "the stock opened under the dig panel");
     println!("dig-test passed: found ruin {} on foot, staked a dig at node {site}, finished tier 1 (2 portals), posted tier 2", at(ruin));
 }
 

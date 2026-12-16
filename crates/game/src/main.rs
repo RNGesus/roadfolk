@@ -1058,6 +1058,7 @@ impl Game {
                     if b.kind.is_warehouse() && b.is_active() {
                         self.palette_open = false;
                         self.office_open = None;
+                        self.site_open = None;
                         self.stock_open = true;
                     } else if b.dig.is_some() {
                         self.palette_open = false;
