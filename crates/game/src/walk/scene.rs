@@ -773,6 +773,12 @@ impl Scene {
         self.draw_yards(&view, &game.world.map, &visible, &mut budget);
         self.draw_scenery(&view, &game.world.map, &visible);
         self.draw_ruins(&view, game, &visible);
+        for g in super::portals::gates(&game.world) {
+            let at = point(&game.world.map, g.arch);
+            if visible(at) {
+                portal_marker(at);
+            }
+        }
         self.draw_folk(&view, game, right.extend(0.), forward, &visible);
         self.draw_placement(&view, game, &mut budget);
         gl_use_default_material();
@@ -1662,6 +1668,28 @@ fn lit_face(points: [Vec3; 4], color: Color, cloth: bool) {
         v.normal = normal.extend(grain);
         v
     }));
+}
+
+/// Temporary travel marker until the portal art pass.
+fn portal_marker(at: Vec3) {
+    let stone = Color::from_rgba(108, 99, 91, 255);
+    let trim = Color::from_rgba(168, 150, 124, 255);
+    for side in [-1., 1.] {
+        let p = at + Vec3::X * (side * 3.6);
+        solid(p + Vec3::Z * 3., vec3(1.6, 2., 10.), stone);
+        solid(p + Vec3::Z * 0.4, vec3(2.2, 2.6, 2.), trim);
+        solid(p + Vec3::Z * 7.4, vec3(2., 2.4, 0.8), trim);
+    }
+    solid(at + Vec3::Z * 8.5, vec3(9.8, 2.5, 1.4), stone);
+    for y in [-1.28, 1.28] {
+        face([vec3(0., y, 9.1), vec3(0.7, y, 8.5), vec3(0., y, 7.9), vec3(-0.7, y, 8.5)].map(|p| at + p), SKYBLUE);
+    }
+    for (width, height, c) in [(2.8, 7.8, SKYBLUE), (2.5, 7.5, DARKBLUE)] {
+        for y in [-1., 1.] {
+            let y = y * (3. - width);
+            face([vec3(-width, y, -2.), vec3(width, y, -2.), vec3(width, y, height), vec3(-width, y, height)].map(|p| at + p), c);
+        }
+    }
 }
 
 /// A road flag at `p`: its pole, and its blue cloth waving as the map's does (`seed` sets it

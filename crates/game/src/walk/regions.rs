@@ -84,7 +84,7 @@ fn fade(elapsed: f32, until: f32) -> f32 {
 }
 
 /// A centred name plate at height `y`, with an optional smaller line under the name.
-fn banner(text: &str, under: Option<&str>, alpha: f32, y: f32, ui: f32) {
+pub(super) fn banner(text: &str, under: Option<&str>, alpha: f32, y: f32, ui: f32) {
     if alpha <= 0. {
         return;
     }

@@ -41,6 +41,7 @@ Native:
   --screenshot FILE      Write a PNG and exit
   --screenshot-frame N   Capture on frame N (default: 10; after any walk test)
   --walk-test            Run the first-person construction test and exit
+  --portal-test          Finish a distant dig, then travel from HQ to its portal and back
   --dig-test             Run the dig test (find a ruin on foot, stake a dig, finish its first tier) and exit
   --walk-lineup DIR      Write four views of each building (or --nature, --ruins) and exit
   --ruins [NAME,...]     With --walk-lineup: each ruin beside its painting, and from four sides;
@@ -63,6 +64,7 @@ pub struct Args {
     pub walk_test: bool,
     /// With `walk_test`: run the dig scenario instead of the construction one.
     pub dig_test: bool,
+    pub portal_test: bool,
     pub walk_lineup: Option<String>,
     pub look_at: Option<LookAt>,
     pub warmup: u64,
@@ -102,6 +104,7 @@ impl Args {
             walk: false,
             walk_test: false,
             dig_test: false,
+            portal_test: false,
             walk_lineup: None,
             look_at: None,
             warmup: 0,
@@ -137,7 +140,7 @@ impl Args {
         if args.walk_test {
             if args.headless || args.lineup || args.walk_lineup.is_some() {
                 errors.push(
-                    "--walk-test and --dig-test cannot run with --headless, --lineup or --walk-lineup".into(),
+                    "--walk-test, --dig-test and --portal-test cannot run with --headless, --lineup or --walk-lineup".into(),
                 );
             }
             args.seed.get_or_insert_with(|| "7".into());
@@ -286,7 +289,8 @@ impl Args {
                 self.walk = true;
             }
             #[cfg(not(target_arch = "wasm32"))]
-            "--dig-test" => {
+            "--dig-test" | "--portal-test" => {
+                self.portal_test = flag == "--portal-test";
                 self.walk_test = true;
                 self.dig_test = true;
                 self.walk = true;

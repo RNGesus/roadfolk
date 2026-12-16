@@ -36,16 +36,19 @@ pub fn ruin_json(world: &World, ruin: NodeId) -> String {
     json
 }
 
-/// `"portals":[{"kind":"Headquarters"|"Ruin","tile":[c,r]},...]`, in `World::portals` order.
+/// Keep the original landmark tile and include the actual arch and safe landing separately.
 pub fn portals_json(world: &World) -> String {
     let list: Vec<_> = world.portals().into_iter().map(|p| {
         let (kind, n) = match p {
             Portal::Headquarters(n) => ("Headquarters", n),
             Portal::Ruin(n) => ("Ruin", n),
         };
-        format!(r#"{{"kind":"{kind}","tile":{}}}"#, tile(world, n))
+        let gate = crate::walk::portals::gate(world, p);
+        let location = |n: Option<NodeId>| n.map_or("null".into(), |n| tile(world, n));
+        format!(r#"{{"kind":"{kind}","tile":{},"arch":{},"landing":{}}}"#,
+            tile(world, n), location(gate.map(|g| g.arch)), location(gate.and_then(|g| g.landing)))
     }).collect();
-    format!(r#""portals":[{}]"#, list.join(","))
+    format!(r#""portalCooldown":{},"portals":[{}]"#, world.portal_cooldown, list.join(","))
 }
 
 /// The digs part of the `?agent` state on its own, for native checks (`--dig-test`):
@@ -98,7 +101,7 @@ mod tests {
         let mut world = World::new(7);
         let ruin = world.ruins.all()[0].node;
         assert_eq!(ruin_json(&world, ruin), r#""found":false"#);
-        assert_eq!(portals_json(&world), r#""portals":[]"#);
+        assert_eq!(portals_json(&world), r#""portalCooldown":0,"portals":[]"#);
         world.apply(Command::DiscoverRuin(ruin)).unwrap();
         let n = dig_spot(&world, ruin).unwrap();
         world.apply(Command::PlaceBuilding(BuildingKind::DigSite, n)).unwrap();
