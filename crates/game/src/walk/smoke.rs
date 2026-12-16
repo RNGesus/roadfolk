@@ -296,7 +296,52 @@ pub fn dig_smoke(game: &mut Game, screenshot: Option<&str>) {
     assert_eq!(game.hover, Some(hq), "HQ picking");
     game.left_click(center);
     assert!(game.stock_open && game.site_open.is_none(), "the stock opened under the dig panel");
+    if screenshot.is_some() {
+        bill_frames(game, id, screenshot);
+    }
     println!("dig-test passed: found ruin {} on foot, staked a dig at node {site}, finished tier 1 (2 portals), posted tier 2", at(ruin));
+}
+
+/// Screenshots only (`dig-bills-map.png`, `dig-bills-walk.png`, `dig-bills-walk-small.png`): the
+/// dig site raised to its deep tier 3 bill, partly delivered, beside an ordinary Bakery site, on
+/// the map and on foot. The bills are set by hand, so this runs last and nothing steps after it.
+fn bill_frames(game: &mut Game, id: u32, screenshot: Option<&str>) {
+    use sim::{BuildState, BuildingKind, Stock, Ware};
+    game.stock_open = false;
+    game.site_open = None;
+    game.hover = None;
+    let site = game.world.buildings[id as usize].node;
+    let b = &mut game.world.buildings[id as usize];
+    b.dig.as_mut().expect("a dig site").tier = 3;
+    let delivered = Stock::of(&[(Ware::Plank, 5), (Ware::Stone, 8), (Ware::Iron, 1), (Ware::Coin, 2)]);
+    b.state = BuildState::Construction { delivered, progress: 0 };
+    let map = &game.world.map;
+    let small = (0..map.len() as NodeId)
+        .filter(|&n| (4..=6).contains(&map.dist(n, site)))
+        .find(|&n| game.world.can_place(BuildingKind::Bakery, n))
+        .expect("room for a Bakery near the dig site");
+    game.world.apply(sim::Command::PlaceBuilding(BuildingKind::Bakery, small)).expect("Bakery placed");
+    let b = game.world.buildings.last_mut().unwrap();
+    b.state = BuildState::Construction { delivered: Stock::of(&[(Ware::Plank, 1), (Ware::Stone, 2)]), progress: 0 };
+    game.view.cam = (game.node_pos[site as usize] + game.node_pos[small as usize]) * 0.5;
+    game.view.zoom = 2.8;
+    capture_map(game, screenshot, "bills-map");
+    game.run(crate::Action::Walk);
+    // Look at each bill from in front of the site and to the side, a step and a half off.
+    for (stage, target) in [("bills-walk", site), ("bills-walk-small", small)] {
+        let map = &game.world.map;
+        let b = game.world.buildings.iter().find(|b| b.node == target).unwrap();
+        let half = crate::live3d::footprint_half(b.kind.size());
+        let turn = Vec2::from_angle(super::scene::MODEL_YAW);
+        let base = super::scene::base(map, b);
+        let bill = base.truncate() + turn.rotate(vec2(half * 0.7 - 2.5, half + 2.));
+        let walk = game.walk.as_mut().unwrap();
+        walk.pos = bill + turn.rotate(Vec2::from_angle(std::f32::consts::FRAC_PI_4) * 1.6 * STEP);
+        let d = bill.extend(base.z) - walk.camera(map).position;
+        walk.yaw = d.y.atan2(d.x);
+        walk.pitch = d.z.atan2(d.truncate().length());
+        capture(game, screenshot, stage);
+    }
 }
 
 /// The ruin, and the dig site beside it, whose site flag has the shortest road to `gate` (found

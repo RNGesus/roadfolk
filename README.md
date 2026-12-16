@@ -289,6 +289,9 @@ from the map's build palette, connects it to headquarters and runs until tier 1 
 on the digs part of the `?agent` state: the ruin is found, its tier 1 is done and there are 2 portals.
 Walking up to a second ruin finds it, and the site panel's button posts tier 2. It writes `dig-found.png`,
 `dig-site.png` (the panel during the dig), `dig-post.png` (the panel with the Post button) and `dig.png`.
+Last, for screenshots only, it sets the site to the third dig's bill, part delivered, beside an ordinary
+Bakery site, and writes them on the map (`dig-bills-map.png`) and in the walk (`dig-bills-walk.png`,
+`dig-bills-walk-small.png`).
 
 A world exported from a live `?agent` trial (`tools/export-save.mjs`) replays headlessly with
 `ROADFOLK_SAVE=target/steer/final.rfworld cargo test -p sim --test replay -- --ignored --nocapture`;

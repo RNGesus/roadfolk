@@ -18,6 +18,9 @@ const SPRITE_SCALE: f32 = STEP / crate::TW;
 pub(super) const NATURE_SCALE: f32 = SPRITE_SCALE * live3d::UNIT;
 /// Settlers' sprites, world px to model units.
 const FOLK_SCALE: f32 = 0.34;
+/// How far one unit of a building site's pile of wares (`crate::bill_piles`) lifts the next:
+/// about half a ware's drawn height, so they overlap as on the map.
+const PILE_LAYER: f32 = 0.55;
 /// Settlers closer than this to the eye are not drawn: one passing through the camera would
 /// fill the screen.
 const NEAREST: f32 = 3.5;
@@ -1311,7 +1314,8 @@ impl Scene {
                 }
             }
             // At a building site, its materials laid out in two rows beside it, as the map's
-            // checklist: what has come, and a bare patch for each still to come.
+            // checklist (`crate::bill_piles`): what has come, and a bare patch under each slot or
+            // pile still short. A big bill's piles rise as their units come.
             for b in &world.buildings {
                 let sim::BuildState::Construction { delivered, .. } = &b.state else { continue };
                 let base = base(map, b);
@@ -1320,18 +1324,21 @@ impl Scene {
                 }
                 let half = live3d::footprint_half(b.kind.size());
                 let turn = Vec2::from_angle(MODEL_YAW);
-                let cost = b.cost();
-                let mut i = 0;
-                for ware in sim::Ware::ALL {
-                    for k in 0..cost[ware] {
-                        let local = vec2(half * 0.7 - (i / 2) as f32 * 1.7, half + 1.2 + (i % 2) as f32 * 1.7);
-                        let at = grounded(map, base.truncate() + turn.rotate(local), 0.);
-                        if k < delivered[ware] {
-                            px.ware(crate::ware_index(ware)).billboard(at, right, FOLK_SCALE, WHITE);
-                        } else {
-                            patch(map, at.truncate(), 0.55, 0.07, Color::from_rgba(196, 186, 150, 255));
-                        }
-                        i += 1;
+                let piles = crate::bill_piles(&b.cost(), delivered);
+                // Piled, the columns spread a little and the back row sits between the front
+                // piles, which would otherwise hide it.
+                let piled = piles.iter().any(|p| p.units > 1);
+                let (step, stagger) = if piled { (2.2, 1.1) } else { (1.7, 0.) };
+                for pile in piles {
+                    let col = pile.col as f32 * step + pile.row as f32 * stagger;
+                    let local = vec2(half * 0.7 - col, half + 1.2 + pile.row as f32 * 1.7);
+                    let foot = base.truncate() + turn.rotate(local);
+                    if pile.have < pile.units {
+                        patch(map, foot, 0.55, 0.07, Color::from_rgba(196, 186, 150, 255));
+                    }
+                    let ware = px.ware(crate::ware_index(pile.ware));
+                    for level in 0..pile.have {
+                        ware.billboard(grounded(map, foot, level as f32 * PILE_LAYER), right, FOLK_SCALE, WHITE);
                     }
                 }
             }
