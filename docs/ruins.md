@@ -723,7 +723,15 @@ headquarters has one as soon as any ruin has one. The `?agent` state lists them;
 through them yet.
 
 **Looks.** The site is drawn as a well on the map and in the walk. The bill's wares lie beside it as they arrive,
-like at any building site.
+like at any building site. A bill of up to 8 units lies loose, one slot per unit, as an ordinary building's does.
+A bigger one (the second and third digs) is piled: up to 4 units of a ware to a pile, in two rows, the map and the
+walk laying out the same piles. A pile grows as its wares come. On the map, a column of empty boxes stands for
+the units still missing. In the walk, a bare patch lies under each pile that is still short. The third dig's 26
+units make 7 piles.
+
+| Third dig, map | Third dig, walk |
+|---|---|
+| ![The third dig's bill on the map, piled](concepts/digs/bill-tier3-map-after.png) | ![The third dig's bill in the walk, piled](concepts/digs/bill-tier3-walk-after.png) |
 
 **Checks.** `./tools/test-walk.sh` also runs `--dig-test` (see [README](../README.md#testing)).
 

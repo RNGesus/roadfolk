@@ -1416,9 +1416,10 @@ impl Game {
                 sprite.draw_shadow(at, bl.build_fraction(), offset);
                 self.draw_herd(b as usize, z, Some(offset));
                 if let BuildState::Construction { delivered, .. } = &bl.state {
-                    for (q, ware, present) in checklist_slots(vec2(at.pos.x + at.size.x * 0.85, at.ground), z, &bl.cost(), delivered) {
-                        if present {
-                            self.draw_ground_ware_shadow(q, z, ware, offset);
+                    // One shadow per pile, under its lowest unit.
+                    for s in checklist_slots(vec2(at.pos.x + at.size.x * 0.85, at.ground), z, &bl.cost(), delivered) {
+                        if s.present && s.level == 0 {
+                            self.draw_ground_ware_shadow(s.at, z, s.ware, offset);
                         }
                     }
                 }
@@ -1840,29 +1841,87 @@ fn flag_ware_slots(count: usize, p: Vec2, z: f32, behind: Option<bool>) -> Vec<(
     slots.into_iter().map(|(i, _, q)| (i, q)).collect()
 }
 
-/// Slots of a construction site's material checklist (its bill, `cost`) beside `at`, sorted
-/// back-to-front: `(screen pos, ware, already delivered)`.
-fn checklist_slots(at: Vec2, z: f32, cost: &sim::Stock, delivered: &sim::Stock) -> Vec<(Vec2, Ware, bool)> {
-    let mut slots = Vec::new();
-    let mut i = 0;
+/// Bills up to this many units lie loose, one slot per unit; bigger ones (a deep dig's) are piled.
+const LOOSE_BILL: u32 = 8;
+/// The most units of one ware in one pile of a big bill.
+const PILE_UNITS: u32 = 4;
+
+/// One pile of a construction site's bill: `units` of `ware`, `have` of them already on site.
+/// Piles lie in two rows (`row` 0 or 1), `col` counting along the site.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct BillPile {
+    pub col: u32,
+    pub row: u32,
+    pub ware: Ware,
+    pub units: u32,
+    pub have: u32,
+}
+
+/// A construction site's bill (`cost`) laid out beside it, the same on the map and on foot. A small
+/// bill keeps one slot per unit. A big one goes into piles of up to [`PILE_UNITS`] per ware, filled
+/// in order, so every pile but a ware's last is a full one and a pile's height shows what has come.
+pub(crate) fn bill_piles(cost: &sim::Stock, delivered: &sim::Stock) -> Vec<BillPile> {
+    let total: u32 = Ware::ALL.iter().map(|&w| cost[w]).sum();
+    let cap = if total <= LOOSE_BILL { 1 } else { PILE_UNITS };
+    let mut piles = Vec::new();
     for ware in Ware::ALL {
-        for k in 0..cost[ware] {
-            let q = vec2(at.x + (i / 2) as f32 * 6.0 * z, at.y - (i % 2) as f32 * 6.0 * z);
-            slots.push((q, ware, k < delivered[ware]));
-            i += 1;
+        let (mut left, mut have) = (cost[ware], delivered[ware].min(cost[ware]));
+        while left > 0 {
+            let units = left.min(cap);
+            let i = piles.len() as u32;
+            piles.push(BillPile { col: i / 2, row: i % 2, ware, units, have: have.min(units) });
+            left -= units;
+            have -= have.min(units);
         }
     }
-    slots.sort_by(|a, b| a.0.y.total_cmp(&b.0.y));
+    piles
+}
+
+/// One unit of a construction site's map checklist.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ChecklistSlot {
+    /// Where the unit sits on screen: its pile's foot, raised by the units below it.
+    at: Vec2,
+    ware: Ware,
+    /// How many units lie below it in its pile.
+    level: u32,
+    present: bool,
+}
+
+/// Height of one unit in a map checklist pile, per unit of zoom.
+const CHECKLIST_LAYER: f32 = 2.5;
+
+/// Units of a construction site's material checklist (its bill, `cost`) beside `at`, in draw
+/// order: back row before front row, each pile from the ground up.
+fn checklist_slots(at: Vec2, z: f32, cost: &sim::Stock, delivered: &sim::Stock) -> Vec<ChecklistSlot> {
+    let piles = bill_piles(cost, delivered);
+    // Piled, the back row stands back by a pile's height, so the front piles don't hide it.
+    let tallest = piles.iter().map(|p| p.units).max().unwrap_or(1);
+    let row_step = 6.0 + (tallest - 1) as f32 * CHECKLIST_LAYER;
+    let mut slots = Vec::new();
+    for p in piles {
+        let foot = vec2(at.x + p.col as f32 * 6.0 * z, at.y - p.row as f32 * row_step * z);
+        for level in 0..p.units {
+            let at = foot - vec2(0.0, level as f32 * CHECKLIST_LAYER * z);
+            slots.push(ChecklistSlot { at, ware: p.ware, level, present: level < p.have });
+        }
+    }
+    let foot = |s: &ChecklistSlot| s.at.y + s.level as f32 * CHECKLIST_LAYER * z;
+    slots.sort_by(|a, b| foot(a).total_cmp(&foot(b)).then(a.level.cmp(&b.level)));
     slots
 }
 
-/// Material checklist next to a construction site: delivered wares, empty slots for the missing ones.
+/// Material checklist next to a construction site: delivered wares, empty slots for the missing
+/// ones. In a pile, the missing units are a column of thin boxes above the ones that have come.
 fn draw_checklist(at: Vec2, z: f32, cost: &sim::Stock, delivered: &sim::Stock, ware_at: &dyn Fn(Vec2, Ware)) {
-    for (q, ware, present) in checklist_slots(at, z, cost, delivered) {
-        if present {
-            ware_at(q, ware);
+    let line = Color::new(1.0, 1.0, 1.0, 0.5);
+    for s in checklist_slots(at, z, cost, delivered) {
+        if s.present {
+            ware_at(s.at, s.ware);
         } else {
-            draw_rectangle_lines(q.x - 2.5 * z, q.y - 2.5 * z, 5.0 * z, 5.0 * z, 0.6 * z, Color::new(1.0, 1.0, 1.0, 0.5));
+            // A full box on the ground, a thin one for each layer above it.
+            let h = if s.level == 0 { 5.0 } else { CHECKLIST_LAYER } * z;
+            draw_rectangle_lines(s.at.x - 2.5 * z, s.at.y - 2.5 * z, 5.0 * z, h, 0.6 * z, line);
         }
     }
 }
@@ -2311,8 +2370,57 @@ mod tests {
         let slots = checklist_slots(vec2(50.0, 80.0), 2.0, &BuildingKind::Bakery.cost(), &delivered);
         let total: u32 = Ware::ALL.iter().map(|&w| BuildingKind::Bakery.cost()[w]).sum();
         assert_eq!(slots.len(), total as usize);
-        assert!(slots.windows(2).all(|w| w[0].0.y <= w[1].0.y), "back row must precede front row");
-        assert_eq!(slots.iter().filter(|s| s.1 == Ware::Plank && s.2).count(), 1);
-        assert_eq!(slots.iter().filter(|s| s.1 != Ware::Plank && s.2).count(), 0);
+        // A small bill lies loose: one slot per unit, nothing piled.
+        assert!(slots.iter().all(|s| s.level == 0));
+        assert!(slots.windows(2).all(|w| w[0].at.y <= w[1].at.y), "back row must precede front row");
+        assert_eq!(slots.iter().filter(|s| s.ware == Ware::Plank && s.present).count(), 1);
+        assert_eq!(slots.iter().filter(|s| s.ware != Ware::Plank && s.present).count(), 0);
+    }
+
+    #[test]
+    fn a_deep_dig_bill_goes_into_few_piles_that_add_up() {
+        let cost = sim::DigTier::of(3).cost();
+        let total: u32 = Ware::ALL.iter().map(|&w| cost[w]).sum();
+        assert_eq!(total, 26);
+        let mut delivered = sim::Stock::default();
+        delivered[Ware::Plank] = 5;
+        delivered[Ware::Iron] = 4;
+        delivered[Ware::Coin] = 9; // more than the bill: shows no more than the bill
+        let piles = bill_piles(&cost, &delivered);
+        assert_eq!(piles.len(), 7, "8 planks, 8 stone, 4 iron, 4 bread, 2 coins: 2 + 2 + 1 + 1 + 1 piles");
+        assert!(piles.iter().all(|p| p.col < 4 && p.row < 2 && p.units <= PILE_UNITS && p.have <= p.units));
+        for ware in Ware::ALL {
+            let of = || piles.iter().filter(move |p| p.ware == ware);
+            assert_eq!(of().map(|p| p.units).sum::<u32>(), cost[ware], "{ware:?} units");
+            assert_eq!(of().map(|p| p.have).sum::<u32>(), delivered[ware].min(cost[ware]), "{ware:?} delivered");
+        }
+        // Piles fill in order: the first plank pile is full, the second holds the fifth plank.
+        let planks: Vec<_> = piles.iter().filter(|p| p.ware == Ware::Plank).map(|p| p.have).collect();
+        assert_eq!(planks, [4, 1]);
+        // The map draws each unit once, delivered or missing, back row first, piles bottom up.
+        let slots = checklist_slots(vec2(50.0, 80.0), 2.0, &cost, &delivered);
+        assert_eq!(slots.len(), 26);
+        assert_eq!(slots.iter().filter(|s| s.present).count(), 5 + 4 + 2);
+        let foot = |s: &ChecklistSlot| s.at.y + s.level as f32 * CHECKLIST_LAYER * 2.0;
+        assert!(slots.windows(2).all(|w| foot(&w[0]) <= foot(&w[1])), "back row must precede front row");
+        // Each pile's delivered units are its lowest.
+        for p in &piles {
+            let at = vec2(50.0 + p.col as f32 * 12.0, 80.0 - p.row as f32 * (6.0 + 3.0 * CHECKLIST_LAYER) * 2.0);
+            let mine: Vec<_> = slots.iter().filter(|s| s.at.x == at.x && foot(s) == at.y).collect();
+            assert_eq!(mine.len() as u32, p.units);
+            assert!(mine.iter().all(|s| s.ware == p.ware && s.present == (s.level < p.have)));
+        }
+    }
+
+    #[test]
+    fn bills_up_to_the_loose_limit_stay_one_slot_per_unit() {
+        for kind in BuildingKind::ALL {
+            let cost = kind.cost();
+            assert!(bill_piles(&cost, &sim::Stock::default()).iter().all(|p| p.units == 1), "{kind:?}");
+        }
+        let tier1 = sim::DigTier::of(1).cost();
+        assert!(bill_piles(&tier1, &sim::Stock::default()).iter().all(|p| p.units == 1));
+        let tier2 = sim::DigTier::of(2).cost();
+        assert!(bill_piles(&tier2, &sim::Stock::default()).len() <= 8);
     }
 }
