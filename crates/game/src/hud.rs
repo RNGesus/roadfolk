@@ -2,12 +2,12 @@
 
 use macroquad::prelude::*;
 use sim::{
-    metrics::slot_ware_label, BuildState, BuildingKind, Category, Deposit, IssueKind, IssueSeverity, Job, NodeId,
-    Object, RegionKind, Size, SupplyIssue, Task, Terrain, Ware, WorkerState, FLAG_CAPACITY, FOOD, GRAIN_RIPE,
-    MINE_RADIUS, TICKS_PER_SECOND, TREE_MATURE,
+    metrics::slot_ware_label, BuildState, BuildingKind, Category, Deposit, DigTier, IssueKind, IssueSeverity, Job,
+    NodeId, Object, RegionKind, Size, SupplyIssue, Task, Terrain, Ware, WorkerState, DIG_REACH, FLAG_CAPACITY, FOOD,
+    GRAIN_RIPE, MINE_RADIUS, TICKS_PER_SECOND, TREE_MATURE,
 };
 
-use crate::{clock, draw_ware, Action, Game, Tool, BOTTOM_BAR, MIN_SCALE, TOP_BAR};
+use crate::{clock, digs, draw_ware, Action, Game, Tool, BOTTOM_BAR, MIN_SCALE, TOP_BAR};
 
 const fn rgb(r: u8, g: u8, b: u8) -> Color {
     Color::new(r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, 1.0)
@@ -26,6 +26,9 @@ pub(crate) const BUTTON_EDGE: Color = rgb(120, 105, 80);
 const TOP_WARES: [Ware; 3] = [Ware::Plank, Ware::Stone, Ware::Tools];
 
 const STOCK_COLUMN: f32 = 266.0;
+/// Text sizes in the dig site panel: its title and its other lines.
+const SITE_TITLE: f32 = 18.0;
+const SITE_TEXT: f32 = 16.0;
 const STOCK_ROWS: usize = Ware::COUNT.div_ceil(2);
 
 /// Laid-out build palette.
@@ -49,6 +52,17 @@ struct OfficePanel {
     disconnected_self: bool,
     total_issues: usize,
     start_idx: usize,
+    s: f32,
+}
+
+/// Laid-out panel of the selected dig site (`Game::site_open`).
+pub(crate) struct SitePanel {
+    pub rect: Rect,
+    close: Rect,
+    /// The button that posts the next tier, while it can be posted.
+    pub(crate) post: Option<Rect>,
+    site: u32,
+    lines: Vec<String>,
     s: f32,
 }
 
@@ -86,6 +100,8 @@ impl Game {
     }
 
     pub(crate) fn palette(&self) -> Palette {
+        // A dig site only while some found ruin has none.
+        let dig = digs::site_wanted(&self.world).then_some(BuildingKind::DigSite);
         let lay = |s: f32| {
             let (cols, tw, th, gap, pad, head) = (5, 84.0 * s, 82.0 * s, 4.0 * s, 10.0 * s, 24.0 * s);
             let (x0, y0) = (8.0 * s, TOP_BAR * self.view.ui + 8.0 * s);
@@ -94,7 +110,7 @@ impl Game {
             for cat in Category::ALL {
                 headers.push((y, cat));
                 y += head;
-                let kinds: Vec<_> = BuildingKind::placeable().filter(|k| k.spec().category == cat).collect();
+                let kinds: Vec<_> = BuildingKind::placeable().chain(dig).filter(|k| k.spec().category == cat).collect();
                 for (i, &k) in kinds.iter().enumerate() {
                     let (c, r) = ((i % cols) as f32, (i / cols) as f32);
                     tiles.push((Rect::new(x0 + pad + c * (tw + gap), y + r * (th + gap), tw, th), k));
@@ -173,6 +189,35 @@ impl Game {
         let rect = Rect::new((screen_width() - w) * 0.5, TOP_BAR * s + 8.0 * s, w, h);
         let clear = Rect::new(rect.right() - clear_w - 5.0 * s, rect.y + 3.0 * s, clear_w, h - 6.0 * s);
         Some((rect, clear, text, text_fs))
+    }
+
+    fn ruin_name(&self, ruin: NodeId) -> &str {
+        self.world.ruins.at(ruin).map_or("a ruin", |r| r.name.as_str())
+    }
+
+    /// The selected dig site's panel: what `describe_building` says about it, and a button to
+    /// post the next dig once it can be.
+    pub(crate) fn site_panel(&self) -> Option<SitePanel> {
+        let site = self.site_open?;
+        let b = self.world.buildings.get(site as usize)?;
+        let dig = b.dig?;
+        let s = self.view.ui;
+        let lines: Vec<String> = self.describe_building(site as usize).lines().map(str::to_owned).collect();
+        let next = (b.is_active() && self.world.can_post_dig(dig.ruin, dig.tier + 1).is_ok()).then(|| DigTier::of(dig.tier + 1));
+        let close_w = text_width("Close", 15.0 * s) + 24.0 * s;
+        let text_w = lines.iter().enumerate().map(|(i, l)| match i {
+            0 => text_width(l, SITE_TITLE * s) + close_w + 12.0 * s,
+            _ => text_width(l, SITE_TEXT * s),
+        }).fold(0.0, f32::max);
+        let label = next.map(|t| format!("Post {}", t.name));
+        let post_w = label.as_ref().map_or(0.0, |l| text_width(l, 16.0 * s) + 32.0 * s);
+        let w = (text_w.max(post_w) + 24.0 * s).max(280.0 * s).min(screen_width() - 16.0 * s);
+        let h = 14.0 * s + lines.len() as f32 * 22.0 * s + if next.is_some() { 40.0 * s } else { 0.0 };
+        let rect = Rect::new(screen_width() - w - 8.0 * s, TOP_BAR * s + 8.0 * s, w, h);
+        let close = Rect::new(rect.right() - close_w - 6.0 * s, rect.y + 6.0 * s, close_w, 26.0 * s);
+        let post = next.map(|_| Rect::new(rect.x + 12.0 * s, rect.bottom() - 38.0 * s, post_w, 28.0 * s));
+        let lines = lines.into_iter().chain(label).collect();
+        Some(SitePanel { rect, close, post, site, lines, s })
     }
 
     fn office_panel(&self) -> Option<OfficePanel> {
@@ -415,6 +460,7 @@ impl Game {
             || (self.palette_open && self.palette().rect.contains(m))
             || (self.stock_open && self.stock_rect().contains(m))
             || self.office_panel().is_some_and(|p| p.rect.contains(m))
+            || self.site_panel().is_some_and(|p| p.rect.contains(m))
             || self.pin_banner().is_some_and(|(r, ..)| r.contains(m))
     }
 
@@ -435,6 +481,17 @@ impl Game {
             }
             if let Some((_, node, _, _, _)) = p.rows.into_iter().find(|(r, ..)| r.contains(m)) {
                 return Some(Action::PinIssue(node));
+            }
+            if p.rect.contains(m) {
+                return None;
+            }
+        }
+        if let Some(p) = self.site_panel() {
+            if p.close.contains(m) {
+                return Some(Action::CloseSite);
+            }
+            if p.post.is_some_and(|r| r.contains(m)) {
+                return Some(Action::PostDig(p.site));
             }
             if p.rect.contains(m) {
                 return None;
@@ -588,6 +645,9 @@ impl Game {
         if let Some(p) = self.office_panel() {
             self.draw_office(&p, mouse);
         }
+        if let Some(p) = self.site_panel() {
+            draw_site(&p, mouse);
+        }
 
         // Inspector
         if self.office_open.is_none() {
@@ -610,6 +670,10 @@ impl Game {
             (Tool::Road, Some(_)) => {
                 "Click a flag (connects) or free spot (new flag, keep drawing). Esc/right-click: stop".into()
             }
+            (Tool::Build(BuildingKind::DigSite), _) => format!(
+                "Stake a Dig site within {DIG_REACH} steps of a found ruin (costs {}). Esc: cancel, B: pick another",
+                cost_text(BuildingKind::DigSite)
+            ),
             (Tool::Build(k), _) => {
                 let where_ = match k.size() {
                     Size::Mine if self.walk.is_some() => "on a mountain",
@@ -754,9 +818,14 @@ impl Game {
         let spec = b.spec();
         let diags = self.metrics.diagnose_building(wd, bi);
         let mut s = spec.name.to_string();
+        if let Some(dig) = b.dig {
+            s = format!("Dig site at {}", self.ruin_name(dig.ruin));
+            s += &format!("\nDig {} of {}: {}", dig.tier, DigTier::ALL.len(), DigTier::of(dig.tier).name);
+        }
         match b.state {
             BuildState::Construction { delivered, progress } => {
-                s += &format!("\nUnder construction {}%", progress * 100 / b.build_ticks());
+                let done = progress * 100 / b.build_ticks();
+                s += &if b.dig.is_some() { format!("\nDug {done}%") } else { format!("\nUnder construction {done}%") };
                 let disconnected = diags.iter().any(|d| matches!(d.issue, SupplyIssue::RouteDisconnected));
                 for (w, need) in b.cost().items() {
                     if delivered[w] >= need {
@@ -774,6 +843,22 @@ impl Game {
                     }
                 }
                 if disconnected {
+                    s += "\nNot connected to a storehouse!";
+                }
+            }
+            BuildState::Active if b.kind == BuildingKind::DigSite => {
+                if let Some(dig) = b.dig {
+                    s += "\nFinished";
+                    s += &match self.world.can_post_dig(dig.ruin, dig.tier + 1) {
+                        _ if dig.tier as usize == DigTier::ALL.len() => "\nAll three digs are done".into(),
+                        Ok(()) => {
+                            let next = DigTier::of(dig.tier + 1);
+                            format!("\nNext: {} ({})", next.name, bill_text(&next.cost()))
+                        }
+                        Err(reason) => format!("\n{reason}"),
+                    };
+                }
+                if !wd.connected_to_hq(b.flag) {
                     s += "\nNot connected to a storehouse!";
                 }
             }
@@ -970,6 +1055,10 @@ fn kind_info(k: BuildingKind) -> Vec<String> {
         }
         Job::Warehouse if k == BuildingKind::Storehouse => out.push("Stores wares closer to where they are needed".into()),
         Job::WorksOffice => out.push("Visit to view settlement supply issues and road bottlenecks".into()),
+        Job::Dig => {
+            out.push(format!("Goes within {DIG_REACH} steps of a ruin you found on foot"));
+            out.push(format!("Digs the {} first; click it for the next dig", DigTier::of(1).name.to_lowercase()));
+        }
         _ => {}
     }
     if k == BuildingKind::DonkeyBreeder {
@@ -991,7 +1080,11 @@ fn time_factor(k: BuildingKind) -> Option<String> {
 }
 
 fn cost_text(k: BuildingKind) -> String {
-    let parts: Vec<String> = k.cost().items().map(|(w, n)| format!("{n} {}", w.name().to_lowercase())).collect();
+    bill_text(&digs::build_cost(k))
+}
+
+fn bill_text(bill: &sim::Stock) -> String {
+    let parts: Vec<String> = bill.items().map(|(w, n)| format!("{n} {}", w.name().to_lowercase())).collect();
     if parts.is_empty() { "nothing".into() } else { parts.join(", ") }
 }
 
@@ -1021,6 +1114,24 @@ pub(crate) fn button(r: Rect, label: &str, fs: f32, active: bool, hover: bool, s
     draw_rectangle(r.x, r.y, r.w, r.h, bg);
     draw_rectangle_lines(r.x, r.y, r.w, r.h, s.max(1.0), BUTTON_EDGE);
     draw_text_px(label, r.x + (r.w - text_width(label, fs)) / 2.0, r.y + 19.0 * s, fs, TEXT);
+}
+
+fn draw_site(p: &SitePanel, mouse: Vec2) {
+    let s = p.s;
+    let r = p.rect;
+    draw_rectangle(r.x, r.y, r.w, r.h, PANEL);
+    draw_rectangle_lines(r.x, r.y, r.w, r.h, (1.5 * s).max(1.0), BUTTON_EDGE);
+    button(p.close, "Close", 15.0 * s, false, p.close.contains(mouse), s);
+    // The last line is the post button's label, when there is one.
+    let text = if p.post.is_some() { &p.lines[..p.lines.len() - 1] } else { &p.lines[..] };
+    for (i, l) in text.iter().enumerate() {
+        let col = if i == 0 { TEXT } else if l.starts_with("Not connected") || l.starts_with("Find more") || l.starts_with("None in") { WARN } else { DIM };
+        let fs = if i == 0 { SITE_TITLE * s } else { SITE_TEXT * s };
+        draw_text_px(l, r.x + 12.0 * s, r.y + 25.0 * s + i as f32 * 22.0 * s, fs, col);
+    }
+    if let (Some(b), Some(label)) = (p.post, p.lines.last()) {
+        button(b, label, 16.0 * s, false, b.contains(mouse), s);
+    }
 }
 
 /// Keep a label near its on-screen anchor without covering another label or panel.

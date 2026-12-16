@@ -6,7 +6,8 @@ use sim::{BuildingKind, NodeId, Size, World};
 
 pub(super) fn legal(world: &World, tool: Tool, start: Option<NodeId>, n: NodeId) -> Result<(), &'static str> {
     match tool {
-        Tool::Build(kind) => world.can_place(kind, n).then_some(()).ok_or(match kind.size() {
+        Tool::Build(kind) => crate::digs::can_place(world, kind, n).then_some(()).ok_or(match kind.size() {
+            _ if kind == BuildingKind::DigSite && world.can_place(kind, n) => "needs found ruin within 2",
             Size::Mine => "needs mountain spot",
             Size::Large => "needs large site",
             Size::Medium => "needs medium site",
@@ -32,7 +33,7 @@ pub(super) fn sites(world: &World, kind: BuildingKind, cam: Vec2, positions: &[V
     let mut nearby = world.nodes_within(center, 12);
     let distance = |n: NodeId| positions[n as usize].distance_squared(cam);
     nearby.sort_by(|&a, &b| distance(a).total_cmp(&distance(b)));
-    nearby.into_iter().filter(|&n| world.can_place(kind, n) && visible(n)).take(8).collect()
+    nearby.into_iter().filter(|&n| crate::digs::can_place(world, kind, n) && visible(n)).take(8).collect()
 }
 
 #[cfg(test)]

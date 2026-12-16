@@ -1,7 +1,7 @@
-//! The walk's regional palette, tree mix and place-name notice.
-use crate::hud::{draw_text_px, text_width, PANEL, TEXT};
+//! The walk's regional palette, tree mix, place-name notice and found-ruin notice.
+use crate::hud::{draw_text_px, text_width, DIM, PANEL, TEXT};
 use macroquad::prelude::*;
-use sim::{Map, NodeId, RegionId, RegionKind, Regions};
+use sim::{Map, NodeId, RegionId, RegionKind, Regions, World};
 
 pub(super) struct Look {
     pub grass: Vec3,
@@ -70,23 +70,61 @@ impl Notice {
     }
 
     fn alpha(&self) -> f32 {
-        (self.elapsed / 0.32).min((2.8 - self.elapsed) / 0.75).clamp(0., 1.)
+        fade(self.elapsed, 2.8)
     }
 
     pub fn draw(&self, regions: &Regions, ui: f32) {
-        let alpha = self.alpha();
-        if alpha <= 0. {
-            return;
-        }
-        let name = &regions.get(self.current).name;
-        let size = 30. * ui;
-        let w = text_width(name, size);
-        let x = (screen_width() - w) * 0.5;
-        let y = (crate::TOP_BAR + 18.) * ui;
-        let fade = |c: Color| Color { a: c.a * alpha, ..c };
-        draw_rectangle(x - 20. * ui, y, w + 40. * ui, 41. * ui, fade(PANEL));
-        draw_line(x - 20. * ui, y + 41. * ui, x + w + 20. * ui, y + 41. * ui, ui, fade(crate::hud::BUTTON_EDGE));
-        draw_text_px(name, x, y + 28. * ui, size, fade(TEXT));
+        banner(&regions.get(self.current).name, None, self.alpha(), (crate::TOP_BAR + 18.) * ui, ui);
+    }
+}
+
+/// Fades in quickly, then out by `until` seconds.
+fn fade(elapsed: f32, until: f32) -> f32 {
+    (elapsed / 0.32).min((until - elapsed) / 0.75).clamp(0., 1.)
+}
+
+/// A centred name plate at height `y`, with an optional smaller line under the name.
+fn banner(text: &str, under: Option<&str>, alpha: f32, y: f32, ui: f32) {
+    if alpha <= 0. {
+        return;
+    }
+    let (size, small) = (30. * ui, 16. * ui);
+    let w = under.map_or(0., |u| text_width(u, small)).max(text_width(text, size));
+    let h = if under.is_some() { 64. * ui } else { 41. * ui };
+    let x = (screen_width() - w) * 0.5;
+    let fade = |c: Color| Color { a: c.a * alpha, ..c };
+    draw_rectangle(x - 20. * ui, y, w + 40. * ui, h, fade(PANEL));
+    draw_line(x - 20. * ui, y + h, x + w + 20. * ui, y + h, ui, fade(crate::hud::BUTTON_EDGE));
+    draw_text_px(text, (screen_width() - text_width(text, size)) * 0.5, y + 28. * ui, size, fade(TEXT));
+    if let Some(u) = under {
+        draw_text_px(u, (screen_width() - text_width(u, small)) * 0.5, y + 52. * ui, small, fade(DIM));
+    }
+}
+
+/// The notice that the walker has just found a ruin, under the region's name.
+pub(super) struct Found {
+    /// The ruin's centre node.
+    ruin: NodeId,
+    pub elapsed: f32,
+}
+
+impl Found {
+    /// Seconds the notice stays.
+    const SHOWN: f32 = 5.;
+
+    pub fn new(ruin: NodeId) -> Self {
+        Self { ruin, elapsed: 0. }
+    }
+
+    pub fn shown(&self) -> Option<NodeId> {
+        (fade(self.elapsed, Self::SHOWN) > 0.).then_some(self.ruin)
+    }
+
+    pub fn draw(&self, world: &World, ui: f32) {
+        let Some(ruin) = world.ruins.at(self.ruin) else { return };
+        let text = format!("Found {}", ruin.name);
+        let under = "Stake a dig site beside it: B, then Dig site";
+        banner(&text, Some(under), fade(self.elapsed, Self::SHOWN), (crate::TOP_BAR + 66.) * ui, ui);
     }
 }
 

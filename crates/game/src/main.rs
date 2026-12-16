@@ -22,6 +22,7 @@ mod tune;
 mod figures;
 mod web;
 mod walk;
+mod digs;
 
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -74,6 +75,10 @@ enum Action {
     OfficeNext,
     /// Pin (and pan to, in overhead view) a problem site or bottleneck flag from the Works office.
     PinIssue(NodeId),
+    /// Close the dig site panel.
+    CloseSite,
+    /// Post the next dig at a dig site (a building id).
+    PostDig(u32),
     /// Clear the active pinned target.
     ClearPin,
 }
@@ -144,6 +149,8 @@ struct Game {
     stock_open: bool,
     /// Active Works office currently being visited (opens the settlement issue overview panel).
     office_open: Option<u32>,
+    /// The dig site whose panel is open (a building id).
+    site_open: Option<u32>,
     /// Current page index in the Works Office issue list.
     office_page: usize,
     /// Tick-cached `(tick, summary, issues)` so `over_hud`/`hud_hit`/`draw_ui` don't recompute
@@ -523,7 +530,11 @@ async fn frames(mut app: menu::App, args: Args, screenshot: bool, mut observe: i
         observe(&app);
         frame += 1;
         if args.walk_test && frame == WALK_TEST_FRAME {
-            walk::smoke(&mut app.game, args.screenshot.as_deref());
+            if args.dig_test {
+                walk::dig_smoke(&mut app.game, args.screenshot.as_deref());
+            } else {
+                walk::smoke(&mut app.game, args.screenshot.as_deref());
+            }
         }
         if args.walk_test && frame == 10 && args.screenshot.is_none() {
             return;
@@ -571,6 +582,7 @@ impl Game {
             palette_open: false,
             stock_open: false,
             office_open: None,
+            site_open: None,
             office_page: 0,
             office_cache: std::cell::RefCell::new(None),
             pinned_node: None,
@@ -593,6 +605,17 @@ impl Game {
         self.world = world;
         self.gfx.set_map(&self.world.map, TW);
         self.fresh_start();
+    }
+
+    /// In the walk, find the ruin the walker sees (`Walk::sighted_ruin`) and say so. Overhead
+    /// play finds nothing.
+    pub(crate) fn discover_ruins(&mut self) {
+        let Some(walk) = &mut self.walk else { return };
+        if let Some(ruin) = walk.sighted_ruin(&self.world) {
+            if self.world.apply(Command::DiscoverRuin(ruin)).is_ok() {
+                walk.show_found(ruin);
+            }
+        }
     }
 
     pub(crate) fn step_sim(&mut self) {
@@ -621,6 +644,7 @@ impl Game {
         self.palette_open = false;
         self.stock_open = false;
         self.office_open = None;
+        self.site_open = None;
         self.office_page = 0;
         self.office_cache.borrow_mut().take();
         self.pinned_node = None;
@@ -663,6 +687,7 @@ impl Game {
         let dt = f64::from(frame_dt);
         if mode == Mode::Play {
             self.input(dt);
+            self.discover_ruins();
         } else {
             self.view.ui = self.fit_ui_scale(self.view.scale);
             self.hover = None;
@@ -866,6 +891,8 @@ impl Game {
         if is_key_pressed(KeyCode::Escape) {
             if self.office_open.is_some() {
                 self.office_open = None;
+            } else if self.site_open.is_some() {
+                self.site_open = None;
             } else if self.palette_open {
                 self.palette_open = false;
             } else if self.road_start.is_some() || self.tool != Tool::Inspect {
@@ -927,6 +954,7 @@ impl Game {
                 self.road_start = None;
                 self.palette_open = false;
                 self.office_open = None;
+                self.site_open = None;
             }
             Action::Palette => {
                 self.palette_open = !self.palette_open;
@@ -938,6 +966,7 @@ impl Game {
                 self.stock_open = !self.stock_open;
                 if self.stock_open {
                     self.office_open = None;
+                    self.site_open = None;
                 }
             }
             Action::KeepAll(ware) => {
@@ -974,6 +1003,13 @@ impl Game {
             Action::Faster => self.speed = (self.speed * 2).min(16),
             Action::Slower => self.speed = (self.speed / 2).max(1),
             Action::CloseOffice => self.office_open = None,
+            Action::CloseSite => self.site_open = None,
+            Action::PostDig(site) => match self.world.apply(Command::PostDig { site }) {
+                Ok(()) => {
+                    self.office_cache.borrow_mut().take();
+                }
+                Err(e) => self.say(e),
+            },
             Action::OfficePrev => {
                 self.office_page = hud::step_office_page(self.office_page, self.office_pages(), -1);
             }
@@ -1022,11 +1058,18 @@ impl Game {
                     if b.kind.is_warehouse() && b.is_active() {
                         self.palette_open = false;
                         self.office_open = None;
+                        self.site_open = None;
                         self.stock_open = true;
+                    } else if b.dig.is_some() {
+                        self.palette_open = false;
+                        self.stock_open = false;
+                        self.office_open = None;
+                        self.site_open = Some(bi);
                     } else if b.kind == BuildingKind::WorksOffice {
                         if b.is_active() {
                             self.palette_open = false;
                             self.stock_open = false;
+                            self.site_open = None;
                             self.office_open = Some(bi);
                             self.office_page = 0;
                         } else {
@@ -1087,7 +1130,7 @@ impl Game {
         if let Some(mut walk) = self.walk.take() {
             walk.draw(self);
             if hud {
-                walk.draw_region_notice(&self.regions, self.view.ui);
+                walk.draw_region_notice(&self.world, &self.regions, self.view.ui);
             }
             self.walk = Some(walk);
             if hud { self.draw_ui(); }
@@ -1125,7 +1168,7 @@ impl Game {
                         let c = deposit_color(r.kind);
                         draw_circle(p.x, p.y, (1.0 + r.amount as f32 * 0.22) * z, Color::new(c.r, c.g, c.b, a));
                     }
-                    if self.world.can_place(kind, n) {
+                    if digs::can_place(&self.world, kind, n) {
                         draw_size_icon(p, z, kind.size(), Color::new(1.0, 1.0, 1.0, 0.65));
                     }
                 }
@@ -1295,7 +1338,7 @@ impl Game {
 
         // Where the chosen building would go
         if let (Tool::Build(kind), Some(h)) = (self.tool, self.hover) {
-            if self.world.can_place(kind, h) {
+            if digs::can_place(&self.world, kind, h) {
                 let sprite = self.art.get(kind);
                 let at = sprite.place(self.sp(h), z);
                 sprite.draw(at, Color::new(1.0, 1.0, 1.0, 0.6));
@@ -1373,7 +1416,7 @@ impl Game {
                 sprite.draw_shadow(at, bl.build_fraction(), offset);
                 self.draw_herd(b as usize, z, Some(offset));
                 if let BuildState::Construction { delivered, .. } = &bl.state {
-                    for (q, ware, present) in checklist_slots(vec2(at.pos.x + at.size.x * 0.85, at.ground), z, bl.kind, delivered) {
+                    for (q, ware, present) in checklist_slots(vec2(at.pos.x + at.size.x * 0.85, at.ground), z, &bl.cost(), delivered) {
                         if present {
                             self.draw_ground_ware_shadow(q, z, ware, offset);
                         }
@@ -1572,7 +1615,7 @@ impl Game {
                 // rising out of the ground), and the material checklist beside the site.
                 sprite.draw(at, Color::new(1.0, 1.0, 1.0, 0.16));
                 sprite.draw_rising(at, bl.build_fraction());
-                draw_checklist(vec2(at.pos.x + at.size.x * 0.85, at.ground), z, bl.kind, &delivered, &|q, w| self.draw_ground_ware(q, z, w));
+                draw_checklist(vec2(at.pos.x + at.size.x * 0.85, at.ground), z, &bl.cost(), &delivered, &|q, w| self.draw_ground_ware(q, z, w));
             }
         }
     }
@@ -1797,10 +1840,9 @@ fn flag_ware_slots(count: usize, p: Vec2, z: f32, behind: Option<bool>) -> Vec<(
     slots.into_iter().map(|(i, _, q)| (i, q)).collect()
 }
 
-/// Slots of a construction site's material checklist beside `at`, sorted back-to-front:
-/// `(screen pos, ware, already delivered)`.
-fn checklist_slots(at: Vec2, z: f32, kind: BuildingKind, delivered: &sim::Stock) -> Vec<(Vec2, Ware, bool)> {
-    let cost = kind.cost();
+/// Slots of a construction site's material checklist (its bill, `cost`) beside `at`, sorted
+/// back-to-front: `(screen pos, ware, already delivered)`.
+fn checklist_slots(at: Vec2, z: f32, cost: &sim::Stock, delivered: &sim::Stock) -> Vec<(Vec2, Ware, bool)> {
     let mut slots = Vec::new();
     let mut i = 0;
     for ware in Ware::ALL {
@@ -1815,8 +1857,8 @@ fn checklist_slots(at: Vec2, z: f32, kind: BuildingKind, delivered: &sim::Stock)
 }
 
 /// Material checklist next to a construction site: delivered wares, empty slots for the missing ones.
-fn draw_checklist(at: Vec2, z: f32, kind: BuildingKind, delivered: &sim::Stock, ware_at: &dyn Fn(Vec2, Ware)) {
-    for (q, ware, present) in checklist_slots(at, z, kind, delivered) {
+fn draw_checklist(at: Vec2, z: f32, cost: &sim::Stock, delivered: &sim::Stock, ware_at: &dyn Fn(Vec2, Ware)) {
+    for (q, ware, present) in checklist_slots(at, z, cost, delivered) {
         if present {
             ware_at(q, ware);
         } else {
@@ -2266,7 +2308,7 @@ mod tests {
     fn checklist_slots_draw_back_row_before_front_row() {
         let mut delivered = sim::Stock::default();
         delivered[Ware::Plank] = 1;
-        let slots = checklist_slots(vec2(50.0, 80.0), 2.0, BuildingKind::Bakery, &delivered);
+        let slots = checklist_slots(vec2(50.0, 80.0), 2.0, &BuildingKind::Bakery.cost(), &delivered);
         let total: u32 = Ware::ALL.iter().map(|&w| BuildingKind::Bakery.cost()[w]).sum();
         assert_eq!(slots.len(), total as usize);
         assert!(slots.windows(2).all(|w| w[0].0.y <= w[1].0.y), "back row must precede front row");

@@ -76,7 +76,7 @@ pub(super) fn snapshot(app: &App, full_roads: bool, focus: Option<&Focus>, pod_p
     let menu = app.panel();
     let mode = if menu.is_some() { "menu" } else if game.walk.is_some() { "walk" } else { "map" };
     let panel = menu.unwrap_or(if game.palette_open { "palette" } else if game.stock_open { "stock" }
-        else if game.office_open.is_some() { "office" } else { "none" });
+        else if game.office_open.is_some() { "office" } else if game.site_open.is_some() { "site" } else { "none" });
     let tool = match game.tool {
         Tool::Inspect => "inspect".into(),
         Tool::Flag => "flag".into(),
@@ -203,11 +203,12 @@ pub(super) fn snapshot(app: &App, full_roads: bool, focus: Option<&Focus>, pod_p
         // Regions and ruins by their index in `regions` and `ruins`; null for none.
         let index = |i: Option<usize>| i.map_or("null".into(), |i| i.to_string());
         let notice = walk.region_notice().map(|id| region_index(&game.regions, id));
+        let found = walk.found_notice().and_then(|n| world.ruins.all().iter().position(|r| r.node == n));
         let looking = facing.and_then(|n| world.ruins.at(n)).and_then(|r| world.ruins.all().iter().position(|o| o.node == r.node));
         // A movement key held this frame: the walker is trying to move, whether or not it can.
         let walking = [KeyCode::W, KeyCode::A, KeyCode::S, KeyCode::D].into_iter().any(is_key_down);
-        write!(json, r#""player":{{"x":{},"y":{},"heading":{heading},"pitch":{pitch},"tile":{},"facing":{},"region":{},"notice":{},"facingRuin":{},"walking":{walking}}},"#,
-            pos.x, pos.y, tile(Some(here)), tile(facing), region_index(&game.regions, game.regions.at(here)), index(notice), index(looking)).unwrap();
+        write!(json, r#""player":{{"x":{},"y":{},"heading":{heading},"pitch":{pitch},"tile":{},"facing":{},"region":{},"notice":{},"foundNotice":{},"facingRuin":{},"walking":{walking}}},"#,
+            pos.x, pos.y, tile(Some(here)), tile(facing), region_index(&game.regions, game.regions.at(here)), index(notice), index(found), index(looking)).unwrap();
     } else {
         let view = &game.view;
         write!(json, r#""camera":{{"x":{},"y":{},"zoom":{}}},"#, view.cam.x, view.cam.y, view.zoom).unwrap();
@@ -249,6 +250,11 @@ pub(super) fn snapshot(app: &App, full_roads: bool, focus: Option<&Focus>, pod_p
             write!(json, r#""{ware:?}":{{"x":{},"y":{}}}"#, p.x, p.y).unwrap();
         }
         json.push('}');
+    }
+    // The dig site panel's button that posts the next dig, while it shows.
+    if let Some(post) = game.site_panel().and_then(|p| p.post).filter(|_| menu.is_none()) {
+        let p = post.center();
+        write!(json, r#", "postDigTarget":{{"x":{},"y":{}}}"#, p.x, p.y).unwrap();
     }
     if let Some(plan) = pod_plan { write!(json, r#", "podPlan":{plan}"#).unwrap(); }
     json.push_str(r#", "buildings":["#);

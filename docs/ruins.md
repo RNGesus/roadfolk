@@ -3,8 +3,8 @@
 Every region except the headquarters region (`RegionKind::Seat`) has one landmark ruin. A ruin was built by
 someone before the settlers. It is fixed scenery: you can't build on its ground and you can't remove it. It
 stands above the tree line, so in first person you can steer by it from neighbouring regions. It takes its
-region's root as its name ("the Tower of Randoja"). Later it becomes a dig site, and once dug it holds a
-portal for the player (see [Planned](#planned)).
+region's root as its name ("the Tower of Randoja"). Once the player has found it on foot, the settlers can dig
+beside it, and once its first dig is done it holds a portal (see [Digs](#digs)).
 
 ## Files
 
@@ -647,7 +647,8 @@ Yellow-tipped grass grows along the feet of the fallen stones and across the pat
 
 ## Planned
 
-Digs, portals and the build tasks that give the player items are tracked as issues: digs [#17](https://github.com/RNGesus/roadfolk/issues/17),
+Dig art and settler reactions, portal travel and the build tasks that give the player items are tracked as
+issues: digs [#17](https://github.com/RNGesus/roadfolk/issues/17), rewards [#44](https://github.com/RNGesus/roadfolk/issues/44),
 portals [#18](https://github.com/RNGesus/roadfolk/issues/18), build tasks and items [#20](https://github.com/RNGesus/roadfolk/issues/20). See the first-person plan [#43](https://github.com/RNGesus/roadfolk/issues/43).
 
 ## As built
@@ -676,6 +677,59 @@ Arlimor" on seed 7) is variant 1 and takes the second accent (see Shared look).
 
 **Older saves.** Every site chosen stays reserved for the spacing checks, even when an older save's flag, road or
 building leaves its ruin out. So what an old save put on one ruin never moves another one.
+
+### Digs
+
+Each ruin can have one **dig site**, which runs three digs in order. A dig is a building project: the site posts
+a bill, carriers bring it and the crew digs for a while once it is all there. Work goes on while the player is
+elsewhere. Stalling costs nothing extra.
+
+**Finding a ruin.** Only on foot. In the walk a ruin counts as found the first time the player:
+- comes within **3 steps** of its footprint (`walk::FIND_NEAR`, node distance from the tile underfoot), facing
+  any way, or
+- looks at it: the centre of the view rests on its stones within **12 steps** (`walk::FIND_SIGHT`, 216 walk
+  units). The pick ray stops at the ground, trees, flags and buildings, so a ruin behind a hill or a wood isn't
+  found from afar.
+
+The game then sends `Command::DiscoverRuin`, which the sim saves (save section 2). Under the region's name a
+notice reads "Found the Tower of Randoja" for five seconds, with the hint to stake a dig. The map view never finds
+a ruin.
+
+**Staking a dig.** While some found ruin has no dig site, the build palette (B) lists **Dig site** under
+Storage. It goes on a free small-building spot within 2 steps (`sim::DIG_REACH`) of the footprint of a found
+ruin without a site. It costs the first dig's bill. The placement marks, the help line and the palette tooltip
+follow these rules, both on the map and in the walk. Placing it posts the first dig. Like any building, its flag
+must then be connected by road.
+
+**The digs.** The bills are the same on every ruin and seed.
+
+| Dig | Bill | Work once the bill is in |
+|---|---|---|
+| 1 Shallow cut | 4 planks, 2 stone, 1 bread | 30 s |
+| 2 Buried gallery | 6 planks, 4 stone, 2 tools, 2 bread | 60 s |
+| 3 Deep vault | 8 planks, 8 stone, 4 iron, 4 bread, 2 coins | 90 s |
+
+Dig `t` can be posted at a site once `t` ruins are found and dig `t - 1` is finished there. Several sites can dig
+at once.
+
+**Site panel.** Click a dig site with the inspect tool. The panel shows the ruin's name, which dig it is on and
+how far it is dug. While the bill comes in, it lists each ware as delivered, incoming or missing. Once a dig is
+finished, the panel names the next dig and its bill, with a button that posts it. If the next dig is locked, it
+says why ("Find more ruins to unlock the next dig"). After the third dig it says "All three digs are done".
+Escape or Close shuts it.
+
+**Portals.** They are derived, never saved. A ruin whose first dig is finished has one at its centre. The
+headquarters has one as soon as any ruin has one. The `?agent` state lists them; the player can't travel
+through them yet.
+
+**Looks.** The site is drawn as a well on the map and in the walk. The bill's wares lie beside it as they arrive,
+like at any building site.
+
+**Checks.** `./tools/test-walk.sh` also runs `--dig-test` (see [README](../README.md#testing)).
+
+| Found on foot | Site panel |
+|---|---|
+| ![The found notice in the walk](concepts/digs/found-notice.png) | ![The dig site panel, during the first dig and after it](concepts/digs/site-panel.png) |
 
 ### Models and effects
 

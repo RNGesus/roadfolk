@@ -1399,7 +1399,7 @@ impl Scene {
                     patch(map, p.truncate() + vec2(1.4, 1.4), 0.6 + r.amount as f32 * 0.14, 0.2, c);
                 }
                 let valid = match game.tool {
-                    Tool::Build(k) => world.can_place(k, n) && super::Walk::build_clear(world, k, n, view.eye.truncate()),
+                    Tool::Build(k) => crate::digs::can_place(world, k, n) && super::Walk::build_clear(world, k, n, view.eye.truncate()),
                     _ => world.can_place_flag(n),
                 };
                 if valid {
@@ -1419,7 +1419,7 @@ impl Scene {
         if let Some(n) = game.hover {
             let red = Color::from_rgba(240, 94, 77, 255);
             let valid = match game.tool {
-                Tool::Build(k) => world.can_place(k, n) && super::Walk::build_clear(world, k, n, view.eye.truncate()),
+                Tool::Build(k) => crate::digs::can_place(world, k, n) && super::Walk::build_clear(world, k, n, view.eye.truncate()),
                 Tool::Flag => world.can_place_flag(n),
                 Tool::Road => match game.road_start {
                     None => world.flag_at(n).is_some(),
