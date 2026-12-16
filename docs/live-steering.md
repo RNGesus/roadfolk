@@ -338,7 +338,7 @@ ROADFOLK_SAVE=target/steer/final.rfworld ROADFOLK_TICKS=2400 \
   cargo test -p sim --test replay -- --ignored --nocapture
 ```
 
-The ignored `replay_an_exported_world` test in `crates/sim/tests/replay.rs` loads the file (a path relative to the repo root, or absolute), prints its tick, seed and counts, every flag's goods (grouped by ware and destination), queued carriers and roads, and every consumer's input buffers with deliveries on the way. It then runs `ROADFOLK_TICKS` ticks (default 1200, one game minute) and prints the same again. The world continues exactly as the live one would have without further input. To keep a repro, copy the file to `crates/sim/tests/fixtures/` and write a test that uses `support::load_world` (`mod support;` in `crates/sim/tests/support/mod.rs`; it also reads game save slots) and asserts on the problem.
+The ignored `replay_an_exported_world` test in `crates/sim/tests/replay.rs` loads the file (a path relative to the repo root, or absolute), prints its tick, seed and counts, every flag's goods (grouped by ware and destination), queued carriers and roads, and every consumer's input buffers with deliveries on the way. It then runs `ROADFOLK_TICKS` ticks (default 1200, one game minute) and prints the same again. The world continues exactly as the live one would have without further input. To keep a repro, copy the file to `crates/sim/tests/fixtures/` and write a test that uses `support::load_world` (`mod support;` in `crates/sim/tests/support/mod.rs`; it also reads game save slots) and asserts on the problem. `save_fixtures.rs` loads every fixture on every build and fails until `crates/sim/tests/fixtures/checksums.txt` has a line for the new file; its message prints the line to add.
 
 ## Preserve a repro
 

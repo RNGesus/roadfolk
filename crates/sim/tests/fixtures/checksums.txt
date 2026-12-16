@@ -1,0 +1,9 @@
+# Checked by save_fixtures.rs: every file here loads with these counts and, after `after` ticks,
+# reaches this World::checksum. A missing or outdated line fails with the line to put here.
+#
+# dig-economy-0c73355.sav: a save slot of the demo economy with two ruins found, a dig site past
+#   tier 1 and the portals recharging (format 1 with optional sections 1-3: flag queues,
+#   ruins and digs, portal cooldown).
+# jammed-flags-f240d52.rfworld: format 1 from before flag queues, four carriers at full flags.
+dig-economy-0c73355.sav tick=7100 flags=22 roads=21 buildings=17 carriers=21 workers=7 after=300 checksum=dffa4d3f0d9eb4ac
+jammed-flags-f240d52.rfworld tick=12000 flags=16 roads=12 buildings=16 carriers=12 workers=6 after=300 checksum=c9b95c161d8aa454

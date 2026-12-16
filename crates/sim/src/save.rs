@@ -15,6 +15,10 @@
 //! 2. Ruins found ([`World::found`]) and dig sites ([`Building::dig`]). Ruins themselves are derived
 //!    on load, so a found ruin or dig site whose ruin is no longer there is dropped.
 //! 3. Remaining portal cooldown in ticks. Portal locations still come from digs.
+//!
+//! Each format change (a new section, or a new [`FORMAT`]) commits one small fixture saved by that
+//! version to `tests/fixtures/`. `tests/save_fixtures.rs` loads every fixture there on every build
+//! and checks it plays on to the checksum stored in `tests/fixtures/checksums.txt`.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
