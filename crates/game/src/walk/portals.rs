@@ -8,47 +8,48 @@ use sim::{Command, NodeId, Object, Portal, World, TICKS_PER_SECOND};
 pub(crate) struct Gate {
     pub portal: Portal,
     pub arch: NodeId,
+    /// The neighbouring tile the arch's opening faces. It is where a trip lands when clear.
+    pub front: NodeId,
     pub landing: Option<NodeId>,
 }
 
-fn clear(world: &World, n: NodeId) -> bool {
-    !world.ruins.blocks(n) && matches!(world.map.object[n as usize], Object::None)
-        && Walk::obstruction(world, point(&world.map, n).truncate()) <= 0.
+impl Gate {
+    /// The horizontal direction the opening faces, from the arch towards `front`.
+    pub fn facing(&self, map: &sim::Map) -> Vec2 {
+        (point(map, self.front) - point(map, self.arch)).truncate().normalize_or_zero()
+    }
 }
 
-/// Prefer the front rim, beside the HQ gate or just outside the ruin's footprint. Never
-/// reserve a building or road tile in the sim. Recheck when the surroundings change.
+/// A walker can land and stand here: no tree, rock, flag or building on it or in reach.
+fn clear(world: &World, n: NodeId) -> bool {
+    matches!(world.map.object[n as usize], Object::None) && Walk::obstruction(world, point(&world.map, n).truncate()) <= 0.
+}
+
+/// Whether a walker gets from `a`, stepping out of it, to `b` in a straight line.
+fn open(world: &World, a: NodeId, b: NodeId) -> bool {
+    let (a, b) = (point(&world.map, a).truncate(), point(&world.map, b).truncate());
+    (1..=8).all(|i| Walk::obstruction(world, a.lerp(b, i as f32 / 8.)) <= 0.)
+}
+
+/// The arch never moves and is never in the way of a road: it stands on the tile the sim keeps
+/// clear for it ([`sim::Ruins::hq_arch`], [`sim::Ruin::arch`]), which a road may pass under, and
+/// faces away from the castle or the ruin. A trip lands on the tile in front, or else beside the
+/// arch, front corners first, and only then behind it, on the castle's or ruin's side, whichever
+/// is clear first; `landing` is `None` when none is.
 pub(crate) fn gate(world: &World, portal: Portal) -> Option<Gate> {
     let map = &world.map;
-    let (center, radius) = match portal {
-        Portal::Headquarters(_) => (world.flags[world.hq_flag() as usize].node, 1),
-        Portal::Ruin(n) => (n, world.ruins.at(n)?.kind.radius() + 1),
+    let (arch, center) = match portal {
+        Portal::Headquarters(hq) => (world.ruins.hq_arch()?, hq),
+        Portal::Ruin(n) => (world.ruins.at(n)?.arch?, n),
     };
-    let mut spots = world.nodes_within(center, radius + 1);
-    spots.retain(|&n| map.dist(center, n) >= radius);
-    spots.sort_by_key(|&n| (map.dist(center, n), std::cmp::Reverse(map.xy(n).1)));
-    let mut fallback = None;
-    for arch in spots {
-        if map.road[arch as usize].is_some() || !clear(world, arch) {
-            continue;
-        }
-        let base = point(map, arch).truncate();
-        // Keep both uprights outside the landmark's walls.
-        if [Vec2::X, -Vec2::X].iter().any(|&v| Walk::obstruction(world, base + v * 4.) > 0.) {
-            continue;
-        }
-        let landing = [sim::SW, sim::SE, sim::NW, sim::NE].into_iter()
-            .filter_map(|dir| map.neighbor(arch, dir))
-            .find(|&n| clear(world, n) && (1..8).all(|i| {
-                Walk::obstruction(world, base.lerp(point(map, n).truncate(), i as f32 / 8.)) <= 0.
-            }));
-        let gate = Gate { portal, arch, landing };
-        if landing.is_some() {
-            return Some(gate);
-        }
-        fallback.get_or_insert(gate);
-    }
-    fallback
+    let out = (point(map, arch) - point(map, center)).truncate();
+    let along = |d| map.neighbor(arch, d).map(|f| (point(map, f) - point(map, arch)).truncate().dot(out));
+    let dir = (0..6).filter_map(|d| Some((d, along(d)?))).max_by(|a, b| a.1.total_cmp(&b.1))?.0;
+    let front = map.neighbor(arch, dir)?;
+    let landing = [0, 1, 5, 2, 4, 3].into_iter()
+        .filter_map(|turn| map.neighbor(arch, (dir + turn) % 6))
+        .find(|&n| clear(world, n) && open(world, arch, n));
+    Some(Gate { portal, arch, front, landing })
 }
 
 pub(crate) fn gates(world: &World) -> impl Iterator<Item = Gate> + '_ {
@@ -233,17 +234,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn arches_have_clear_approaches_outside_landmarks() {
+    fn arches_stand_on_kept_ground_with_a_landing() {
+        let (mut arches, mut fronts) = (0, 0);
         for seed in 1..=60 {
             let world = World::new(seed);
             let hq = Portal::Headquarters(world.buildings[world.hq as usize].node);
+            let flag = world.flags[world.hq_flag() as usize].node;
             for p in std::iter::once(hq).chain(world.ruins.all().iter().map(|r| Portal::Ruin(r.node))) {
                 let g = gate(&world, p).unwrap_or_else(|| panic!("no arch at {p:?} on seed {seed}"));
                 let n = g.landing.unwrap_or_else(|| panic!("no landing at {p:?} on seed {seed}"));
-                assert!(clear(&world, n) && clear(&world, g.arch));
-                assert_eq!(world.map.dist(n, g.arch), 1);
-                assert!(world.map.road[g.arch as usize].is_none());
+                assert!(clear(&world, n), "{p:?} on seed {seed}");
+                fronts += usize::from(n == g.front);
+                arches += 1;
+                // Nobody can build, flag or plant on the arch's tile, and its uprights stand free.
+                assert!(world.ruins.blocks(g.arch) && world.ruins.at(g.arch).is_none(), "{p:?} on seed {seed}");
+                assert!(!world.can_place_flag(g.arch) && world.max_size_at(g.arch).is_none());
+                let base = point(&world.map, g.arch).truncate();
+                for side in [1., -1.] {
+                    assert!(Walk::obstruction(&world, base + g.facing(&world.map).perp() * 4. * side) <= 0., "{p:?} on seed {seed}");
+                }
+                match p {
+                    Portal::Headquarters(_) => assert!(world.map.dist(g.arch, flag) >= 2),
+                    Portal::Ruin(r) => {
+                        let kind = world.ruins.at(r).unwrap().kind;
+                        assert_eq!(world.map.dist(g.arch, r), kind.arch_ring(), "{p:?} on seed {seed}: just outside the ruin");
+                    }
+                }
             }
         }
+        // A tree grown in front sends a few trips beside or behind the arch.
+        assert!(fronts * 100 >= arches * 98, "{fronts} of {arches} land in front");
     }
 }

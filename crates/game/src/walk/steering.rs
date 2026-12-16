@@ -188,7 +188,7 @@ fn connectable(world: &World, dist: &[u32], kind: BuildingKind, site: NodeId, mu
             if let Some(id) = world.flag_at(next) {
                 if linked(id) && targetable(next) { return true; }
             } else if depth + 1 < 40 && map.terrain[i] != sim::Terrain::Water && map.object[i] == sim::Object::None
-                && map.road[i].is_none() && !world.ruins.blocks(next) {
+                && map.road[i].is_none() && !world.ruins.blocks_road(next) {
                 queue.push_back((next, depth + 1));
             }
         }
@@ -817,9 +817,11 @@ mod tests {
         let start = map.node(33, 34);
         let pos = point(map, start).truncate();
         let splits = road_splits(&world, start, pos);
-        // The road, less its two ends and the tiles next to them (flags keep a step apart).
+        // The road, less its two ends and the tiles next to them (flags keep a step apart), and
+        // the headquarters' arch tile, which it passes under but no flag can take.
         let path = &world.roads.last().unwrap().path;
-        let mut expected = path[2..path.len() - 2].to_vec();
+        assert!(path.contains(&world.ruins.hq_arch().unwrap()));
+        let mut expected: Vec<_> = path[2..path.len() - 2].iter().copied().filter(|&n| world.can_place_flag(n)).collect();
         expected.sort();
         let mut found: Vec<_> = splits.iter().map(|&(n, _)| n).collect();
         found.sort();

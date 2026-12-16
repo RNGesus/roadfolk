@@ -87,7 +87,8 @@ mod tests {
         world.apply(Command::PlaceBuilding(BuildingKind::DigSite, n)).unwrap();
         assert!(!site_wanted(&world));
         assert!(spots(&world).is_empty(), "one site per ruin");
-        assert!(can_place(&world, BuildingKind::Well, open.into_iter().find(|&o| world.can_place(BuildingKind::Well, o)).unwrap()));
+        let well = (0..world.map.len() as NodeId).find(|&o| world.can_place(BuildingKind::Well, o)).unwrap();
+        assert!(can_place(&world, BuildingKind::Well, well), "other buildings place as before");
     }
 
     #[test]

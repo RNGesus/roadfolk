@@ -449,23 +449,39 @@ fn portal_trip(game: &mut Game, screenshot: Option<&str>) {
 }
 
 /// For the docs: `portal-{stage}-wide.png`, the arch with its ruin or headquarters behind it, seen
-/// from a few steps further out. Puts the walker back where it was.
+/// from a few steps out on the arch's outer side or obliquely, from the first spot with nothing in
+/// the way and no tree or rock beside it. Puts the walker back where it was.
 fn wide(game: &mut Game, screenshot: Option<&str>, gate: portals::Gate, stage: &str) {
     if screenshot.is_none() {
         return;
     }
-    let map = &game.world.map;
+    let world = &game.world;
+    let map = &world.map;
     let (sim::Portal::Headquarters(center) | sim::Portal::Ruin(center)) = gate.portal;
     let (arch, center) = (point(map, gate.arch).truncate(), point(map, center).truncate());
-    let away = (arch - center).normalize_or_zero();
-    // Steps out from the landmark and to the side; picked on seed 7 to keep trees out of the way.
-    let (out, side) = if stage == "home" { (1.8, 1.5) } else { (2.5, -1.) };
+    let facing = gate.facing(map);
+    let out = if facing.dot(arch - center) < 0. { -facing } else { facing };
     let walk = game.walk.as_mut().unwrap();
     let pose = (walk.pos, walk.yaw, walk.pitch);
-    walk.pos = arch + away * out * STEP + away.perp() * side * STEP;
-    let d = (arch + center) * 0.5 - walk.pos;
-    walk.yaw = d.y.atan2(d.x);
-    walk.pitch = 0.15;
+    let open = |walk: &Walk| {
+        let n = walk.node(map);
+        let to = point(map, gate.arch) + Vec3::Z * 4. - walk.camera(map).position;
+        Walk::obstruction(world, walk.pos) <= 0.
+            && map.neighbors(n).chain([n]).all(|o| !matches!(map.object[o as usize], Object::Tree { .. } | Object::Rock { .. }))
+            && walk.hit_within(world, walk.camera(map).position, to.normalize(), to.length() - 6.).is_none()
+    };
+    let spots = [0f32, 25., -25., 50., -50., 75., -75.].into_iter()
+        .flat_map(|turn| [3., 4., 2.5].map(|steps| arch + Vec2::from_angle(turn.to_radians()).rotate(out) * steps * STEP));
+    let look = |walk: &mut Walk, p: Vec2| {
+        walk.pos = p;
+        let d = arch.lerp(center, 0.35) - p;
+        walk.yaw = d.y.atan2(d.x);
+        walk.pitch = 0.15;
+    };
+    let first = spots.clone().next().unwrap();
+    if !spots.into_iter().any(|p| { look(walk, p); open(walk) }) {
+        look(walk, first);
+    }
     capture(game, screenshot, &format!("{stage}-wide"));
     let walk = game.walk.as_mut().unwrap();
     (walk.pos, walk.yaw, walk.pitch) = pose;
