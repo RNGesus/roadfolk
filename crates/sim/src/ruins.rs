@@ -45,6 +45,16 @@ impl RuinKind {
         }
     }
 
+    /// Steps from the centre node to the ring the portal arch stands on ([`Ruin::arch`]): just
+    /// outside the footprint, or a step further out at the stone ring, whose fallen stones lie
+    /// past its footprint (up to 48 walk units from the centre).
+    pub fn arch_ring(self) -> u32 {
+        match self {
+            RuinKind::StoneRing => self.radius() + 2,
+            _ => self.radius() + 1,
+        }
+    }
+
     /// The landmark's title, for a region root such as "Randoja".
     pub fn title(self, root: &str) -> String {
         match self {
@@ -68,6 +78,11 @@ pub struct Ruin {
     /// How many ruins of the same kind the map has before this one (0 for the first). Each
     /// repeat of a kind gets its own accent colour, so no two landmarks look alike.
     pub variant: u8,
+    /// The tile kept clear for the ruin's portal arch (#18): just outside the footprint
+    /// ([`RuinKind::arch_ring`]), on the side nearest the headquarters. As at
+    /// [`Ruins::hq_arch`], nothing may be built, flagged or planted there, and a road may pass
+    /// under. `None` if no tile round the ruin fits.
+    pub arch: Option<NodeId>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -75,6 +90,10 @@ pub struct Ruins {
     list: Vec<Ruin>,
     /// Index into `list` per node, for the nodes a ruin covers.
     by_node: Vec<Option<u8>>,
+    /// The tile beside the headquarters kept clear for its portal's arch (#18).
+    hq_arch: Option<NodeId>,
+    /// Per node, whether it is the headquarters' or a ruin's arch tile.
+    arches: Vec<bool>,
 }
 
 impl Ruins {
@@ -87,9 +106,26 @@ impl Ruins {
         self.by_node.get(n as usize).copied().flatten().map(|i| &self.list[i as usize])
     }
 
-    /// Nothing may be built, flagged, paved or planted here, and walkers go round.
+    /// Nothing may be built, flagged or planted here, and settlers off the roads go round: a
+    /// ruin's footprint, or a portal's arch tile ([`Ruins::hq_arch`], [`Ruin::arch`]).
     pub fn blocks(&self, n: NodeId) -> bool {
+        self.blocks_road(n) || self.arches.get(n as usize).copied().unwrap_or(false)
+    }
+
+    /// No road may run here: a ruin's footprint. A road may pass under a portal's arch, so an
+    /// arch is never in the way of one.
+    pub fn blocks_road(&self, n: NodeId) -> bool {
         self.by_node.get(n as usize).is_some_and(Option::is_some)
+    }
+
+    /// Where the headquarters' portal arch stands: two steps west or east of the headquarters, on
+    /// the side away from its flag and never beside the flag. Kept clear of buildings, flags and
+    /// trees from the start so the arch never moves; roads may pass under it. Derived like the
+    /// ruins: from the generated landscape, so a world keeps the same tile across saves. In an
+    /// older save that has built, flagged or planted there, the next candidate still clear;
+    /// `None` if none is.
+    pub fn hq_arch(&self) -> Option<NodeId> {
+        self.hq_arch
     }
 
     /// Whether a walker may step from `from` to `to`: never into a ruin, except outwards
@@ -137,7 +173,7 @@ impl Ruins {
                 map.object[i] == Object::None && map.road[i].is_none() && !world.reserved[i]
             });
             if clear {
-                list.push(Ruin { kind, region: region.id, node, footprint, name: kind.title(&region.root), variant });
+                list.push(Ruin { kind, region: region.id, node, footprint, name: kind.title(&region.root), variant, arch: None });
             }
         }
         let mut by_node = vec![None; map.len()];
@@ -146,8 +182,86 @@ impl Ruins {
                 by_node[n as usize] = Some(i as u8);
             }
         }
-        Ruins { list, by_node }
+        let mut arches = vec![false; map.len()];
+        let hq_arch = hq_arch(world, pristine, &by_node);
+        if let Some(n) = hq_arch {
+            arches[n as usize] = true;
+        }
+        for r in &mut list {
+            r.arch = ruin_arch(world, pristine, &by_node, &arches, r, hq);
+            if let Some(n) = r.arch {
+                arches[n as usize] = true;
+            }
+        }
+        Ruins { list, by_node, hq_arch, arches }
     }
+}
+
+/// See [`Ruins::hq_arch`]. Candidates come from the landscape and the headquarters alone, in a
+/// fixed order; only an older save's buildings, flags, plantings or work sites can rule one out.
+fn hq_arch(world: &World, pristine: &[Object], by_node: &[Option<u8>]) -> Option<NodeId> {
+    let map = &world.map;
+    let hq = world.buildings[world.hq as usize].node;
+    let flag = world.flags[world.hq_flag() as usize].node;
+    let (_, hy) = map.xy(hq);
+    let mut spots: Vec<NodeId> = disc(map, hq, 2)
+        .into_iter()
+        .filter(|&n| {
+            let i = n as usize;
+            map.dist(n, hq) == 2
+                && map.dist(n, flag) >= 2
+                && map.is_interior(n)
+                && map.terrain[i] == Terrain::Grass
+                && pristine[i] == Object::None
+                && by_node[i].is_none()
+        })
+        .collect();
+    spots.sort_by_key(|&n| (map.xy(n).1.abs_diff(hy), std::cmp::Reverse(map.dist(n, flag)), n));
+    spots.into_iter().find(|&n| {
+        let i = n as usize;
+        map.object[i] == Object::None && !world.reserved[i]
+    })
+}
+
+/// See [`Ruin::arch`]. As for [`hq_arch`], candidates come from the landscape alone, in a fixed
+/// order: dry ground (grass, or a watchtower's mountainside) whose neighbours are dry too, so the
+/// arch and its landing stand clear of the water, outside every footprint and on no other arch's
+/// tile. Spots with no tree or rock just outside them come first, then the nearest the
+/// headquarters.
+fn ruin_arch(
+    world: &World,
+    pristine: &[Object],
+    by_node: &[Option<u8>],
+    arches: &[bool],
+    ruin: &Ruin,
+    hq: NodeId,
+) -> Option<NodeId> {
+    let map = &world.map;
+    let ring = ruin.kind.arch_ring();
+    let mut spots: Vec<NodeId> = disc(map, ruin.node, ring)
+        .into_iter()
+        .filter(|&n| {
+            let i = n as usize;
+            map.dist(n, ruin.node) == ring
+                && map.is_interior(n)
+                && map.terrain[i] != Terrain::Water
+                && map.neighbors(n).all(|o| map.terrain[o as usize] != Terrain::Water)
+                && pristine[i] == Object::None
+                && by_node[i].is_none()
+                && !arches[i]
+        })
+        .collect();
+    // Rather a spot whose outer neighbours, where the opening faces and a trip lands, are clear.
+    let open = |n: NodeId| {
+        map.neighbors(n)
+            .filter(|&o| map.dist(o, ruin.node) > ring)
+            .all(|o| pristine[o as usize] == Object::None && by_node[o as usize].is_none())
+    };
+    spots.sort_by_key(|&n| (!open(n), map.dist(n, hq), n));
+    spots.into_iter().find(|&n| {
+        let i = n as usize;
+        map.object[i] == Object::None && !world.reserved[i]
+    })
 }
 
 /// `n` and every node within `r` steps, centre first and then in node order.

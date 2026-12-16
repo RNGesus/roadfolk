@@ -33,7 +33,7 @@ const OPEN_SITES: usize = 32;
 pub fn passable(world: &World, n: NodeId) -> bool {
     let m = &world.map;
     let i = n as usize;
-    m.terrain[i] != Terrain::Water && m.object[i] == Object::None && m.road[i].is_none() && !world.ruins.blocks(n)
+    m.terrain[i] != Terrain::Water && m.object[i] == Object::None && m.road[i].is_none() && !world.ruins.blocks_road(n)
 }
 
 /// The road a new flag at `from` would need to the nearest of `targets` (flag nodes), as steps

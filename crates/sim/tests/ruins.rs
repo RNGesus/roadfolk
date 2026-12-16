@@ -83,7 +83,7 @@ fn roads_go_around_the_shrine_yard() {
     world.apply(Command::PlaceFlag(a)).unwrap();
     world.apply(Command::PlaceFlag(b)).unwrap();
     let detour = world.find_road_path(a, b).unwrap();
-    assert!(detour.iter().all(|&n| !world.ruins.blocks(n)));
+    assert!(detour.iter().all(|&n| !world.ruins.blocks_road(n)));
     world.ruins = Ruins::default();
     let direct = world.find_road_path(a, b).unwrap();
     assert!(direct.iter().any(|n| shrine.footprint.contains(n)));
@@ -163,4 +163,68 @@ fn an_older_save_blocking_one_ruin_never_moves_another() {
             assert_eq!(got, want, "seed {seed}: blocking {} moved another ruin", blocked.name);
         }
     }
+}
+
+#[test]
+fn the_headquarters_keeps_one_tile_clear_for_its_portal_arch() {
+    for seed in 0..60 {
+        let world = World::new(seed);
+        let arch = world.ruins.hq_arch().unwrap_or_else(|| panic!("seed {seed}: no arch tile"));
+        let hq = world.buildings[world.hq as usize].node;
+        let flag = world.flags[world.hq_flag() as usize].node;
+        assert_eq!(world.map.dist(arch, hq), 2, "seed {seed}");
+        assert!(world.map.dist(arch, flag) >= 2, "seed {seed}: the flag's neighbours stay free for roads");
+        assert_eq!(world.map.xy(arch).1.abs_diff(world.map.xy(hq).1), 0, "seed {seed}: beside the headquarters");
+        assert!(world.ruins.blocks(arch) && world.ruins.at(arch).is_none(), "seed {seed}");
+        assert!(!world.can_place_flag(arch) && world.max_size_at(arch).is_none(), "seed {seed}");
+        // A road may pass under the arch, straight between flags on either side.
+        let map = &world.map;
+        let through = (0..3).find_map(|d| {
+            let (a, b) = (map.neighbor(arch, d)?, map.neighbor(arch, d + 3)?);
+            (world.can_place_flag(a) && world.can_place_flag(b)).then_some((a, b))
+        });
+        if let Some((a, b)) = through {
+            let mut w = world.clone();
+            w.apply(Command::PlaceFlag(a)).unwrap();
+            w.apply(Command::PlaceFlag(b)).unwrap();
+            assert_eq!(w.find_road_path(a, b), Some(vec![arch, b]), "seed {seed}");
+        }
+        // Derived, not saved: the same tile after a round trip.
+        assert_eq!(World::from_bytes(&world.to_bytes()).unwrap().ruins.hq_arch(), Some(arch), "seed {seed}");
+    }
+}
+
+#[test]
+fn every_ruin_keeps_one_tile_clear_for_its_portal_arch_just_outside() {
+    for seed in 0..60 {
+        let world = World::new(seed);
+        let loaded = World::from_bytes(&world.to_bytes()).unwrap();
+        for (i, ruin) in world.ruins.all().iter().enumerate() {
+            let arch = ruin.arch.unwrap_or_else(|| panic!("seed {seed}: no arch tile at {}", ruin.name));
+            assert_eq!(world.map.dist(arch, ruin.node), ruin.kind.arch_ring(), "seed {seed}: {}", ruin.name);
+            assert!(world.ruins.at(arch).is_none() && world.ruins.blocks(arch) && !world.ruins.blocks_road(arch));
+            assert!(!world.can_place_flag(arch) && world.max_size_at(arch).is_none(), "seed {seed}: {}", ruin.name);
+            assert!(world.map.neighbors(arch).chain([arch]).all(|n| world.map.terrain[n as usize] != Terrain::Water));
+            assert_ne!(world.ruins.hq_arch(), Some(arch));
+            assert!(world.ruins.all()[..i].iter().all(|r| r.arch != Some(arch)));
+            assert_eq!(loaded.ruins.all()[i].arch, Some(arch), "seed {seed}: derived, not saved");
+        }
+    }
+}
+
+#[test]
+fn an_older_save_with_a_flag_on_the_arch_tile_keeps_the_flag() {
+    let mut world = World::new(7);
+    let arch = world.ruins.hq_arch().unwrap();
+    let hq = world.buildings[world.hq as usize].node;
+    // As in a save from before the arch: a flag on its tile.
+    world.ruins = Ruins::default();
+    world.apply(Command::PlaceFlag(arch)).unwrap();
+    let loaded = World::from_bytes(&world.to_bytes()).unwrap();
+    assert!(loaded.flag_at(arch).is_some());
+    let moved = loaded.ruins.hq_arch().expect("the next candidate");
+    assert_ne!(moved, arch);
+    assert_eq!(loaded.map.dist(moved, hq), 2);
+    assert!(!loaded.can_place_flag(moved));
+    assert_eq!(loaded.ruins.all(), World::new(7).ruins.all(), "the ruins stay where they were");
 }

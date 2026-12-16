@@ -563,7 +563,7 @@ impl World {
                 || (m.terrain[i] != Terrain::Water
                     && m.object[i] == Object::None
                     && m.road[i].is_none()
-                    && !self.ruins.blocks(n))
+                    && !self.ruins.blocks_road(n))
         };
         let (parent, _) = self.bfs(from, 40, passable, Some(to));
         path_from(&parent, from, to)

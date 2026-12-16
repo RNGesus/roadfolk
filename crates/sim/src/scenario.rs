@@ -475,11 +475,13 @@ pub fn connect_flag(world: &mut World, flag: u32) -> bool {
         return false;
     }
     // Flags split the road into segments of at most DEMO_SEGMENT steps, spread evenly along it (a
-    // carrier per segment), not at every spot that could take one.
+    // carrier per segment), not at every spot that could take one. Where the even spot can't take
+    // a flag (the headquarters' portal arch, say), the node before or after it can.
     let steps = path.len();
     let segments = steps.div_ceil(DEMO_SEGMENT);
     for k in 1..segments {
-        let _ = world.apply(Command::PlaceFlag(path[k * steps / segments - 1]));
+        let i = k * steps / segments - 1;
+        let _ = [i, i - 1, i + 1].into_iter().any(|j| world.apply(Command::PlaceFlag(path[j])).is_ok());
     }
     true
 }
