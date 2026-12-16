@@ -203,11 +203,12 @@ pub(super) fn snapshot(app: &App, full_roads: bool, focus: Option<&Focus>, pod_p
         // Regions and ruins by their index in `regions` and `ruins`; null for none.
         let index = |i: Option<usize>| i.map_or("null".into(), |i| i.to_string());
         let notice = walk.region_notice().map(|id| region_index(&game.regions, id));
+        let found = walk.found_notice().and_then(|n| world.ruins.all().iter().position(|r| r.node == n));
         let looking = facing.and_then(|n| world.ruins.at(n)).and_then(|r| world.ruins.all().iter().position(|o| o.node == r.node));
         // A movement key held this frame: the walker is trying to move, whether or not it can.
         let walking = [KeyCode::W, KeyCode::A, KeyCode::S, KeyCode::D].into_iter().any(is_key_down);
-        write!(json, r#""player":{{"x":{},"y":{},"heading":{heading},"pitch":{pitch},"tile":{},"facing":{},"region":{},"notice":{},"facingRuin":{},"walking":{walking}}},"#,
-            pos.x, pos.y, tile(Some(here)), tile(facing), region_index(&game.regions, game.regions.at(here)), index(notice), index(looking)).unwrap();
+        write!(json, r#""player":{{"x":{},"y":{},"heading":{heading},"pitch":{pitch},"tile":{},"facing":{},"region":{},"notice":{},"foundNotice":{},"facingRuin":{},"walking":{walking}}},"#,
+            pos.x, pos.y, tile(Some(here)), tile(facing), region_index(&game.regions, game.regions.at(here)), index(notice), index(found), index(looking)).unwrap();
     } else {
         let view = &game.view;
         write!(json, r#""camera":{{"x":{},"y":{},"zoom":{}}},"#, view.cam.x, view.cam.y, view.zoom).unwrap();

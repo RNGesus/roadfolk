@@ -595,6 +595,17 @@ impl Game {
         self.fresh_start();
     }
 
+    /// In the walk, find the ruin the walker sees (`Walk::sighted_ruin`) and say so. Overhead
+    /// play finds nothing.
+    pub(crate) fn discover_ruins(&mut self) {
+        let Some(walk) = &mut self.walk else { return };
+        if let Some(ruin) = walk.sighted_ruin(&self.world) {
+            if self.world.apply(Command::DiscoverRuin(ruin)).is_ok() {
+                walk.show_found(ruin);
+            }
+        }
+    }
+
     pub(crate) fn step_sim(&mut self) {
         self.world.tick();
         self.metrics.observe(&self.world);
@@ -663,6 +674,7 @@ impl Game {
         let dt = f64::from(frame_dt);
         if mode == Mode::Play {
             self.input(dt);
+            self.discover_ruins();
         } else {
             self.view.ui = self.fit_ui_scale(self.view.scale);
             self.hover = None;
@@ -1087,7 +1099,7 @@ impl Game {
         if let Some(mut walk) = self.walk.take() {
             walk.draw(self);
             if hud {
-                walk.draw_region_notice(&self.regions, self.view.ui);
+                walk.draw_region_notice(&self.world, &self.regions, self.view.ui);
             }
             self.walk = Some(walk);
             if hud { self.draw_ui(); }

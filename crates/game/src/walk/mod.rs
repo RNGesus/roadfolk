@@ -64,6 +64,10 @@ fn rock_extent(amount: u8) -> (f32, f32) {
 
 pub(super) const EYE: f32 = 4.1;
 const REACH: f32 = 6. * STEP;
+/// The walker finds a ruin on coming within this many steps of its footprint (node distance)...
+pub const FIND_NEAR: u32 = 3;
+/// ...or on looking at it: the centre of the view rests on its stones within this many steps.
+pub const FIND_SIGHT: f32 = 12.;
 /// How close the walker's eye may come to a wall, trunk or rock.
 const BODY: f32 = 0.9;
 /// Walls may reach this far past a building's footprint (eaves, steps, props: the size rules in
@@ -79,6 +83,8 @@ pub struct Walk {
     drag: Option<(Vec2, Vec2, bool)>,
     scene: Scene,
     region_notice: regions::Notice,
+    /// The notice for the ruin found last, while it fades.
+    found_notice: Option<regions::Found>,
 }
 
 /// The meshes of a walk, kept by the game between walks so toggling back is instant.
@@ -146,6 +152,7 @@ impl Walk {
             drag: None,
             scene,
             region_notice,
+            found_notice: None,
         }
     }
 
@@ -344,6 +351,9 @@ impl Walk {
         if let Some(face) = ground::face(&world.map, self.pos) {
             self.region_notice.update(regions, face, dt);
         }
+        if let Some(found) = &mut self.found_notice {
+            found.elapsed += dt;
+        }
         is_mouse_button_released(MouseButton::Right) && self.drag.take().is_some_and(|(_, _, moved)| !moved)
     }
 
@@ -357,6 +367,12 @@ impl Walk {
     }
 
     fn hit(&self, world: &World, origin: Vec3, dir: Vec3) -> Option<NodeId> {
+        self.hit_within(world, origin, dir, REACH)
+    }
+
+    /// What a ray from `origin` along `dir` meets first within `reach` (walk units): a building,
+    /// a ruin's stones (its centre node), a flag, tree or rock, or the ground or water.
+    fn hit_within(&self, world: &World, origin: Vec3, dir: Vec3, reach: f32) -> Option<NodeId> {
         let map = &world.map;
         // Buildings within reach, as boxes the size of their drawn models: the footprint square
         // turned as the model is, up to the model's top (towers and spires included).
@@ -366,7 +382,7 @@ impl Walk {
             .iter()
             .filter_map(|b| {
                 let half = crate::live3d::footprint_half(b.kind.size()) + WALL_REACH;
-                let near = point(map, b.node).truncate().distance(origin.truncate()) < REACH + 2. * half;
+                let near = point(map, b.node).truncate().distance(origin.truncate()) < reach + 2. * half;
                 near.then(|| (scene::base(map, b), half, scene::drawn_height(self.scene.building_height(b.kind), b), b.node))
             })
             .collect();
@@ -375,14 +391,14 @@ impl Walk {
             .ruins
             .all()
             .iter()
-            .filter(|r| point(map, r.node).truncate().distance(origin.truncate()) < REACH + ruins::reach(r.kind))
+            .filter(|r| point(map, r.node).truncate().distance(origin.truncate()) < reach + ruins::reach(r.kind))
             .flat_map(|r| {
                 let z = point(map, r.node).z + 30.;
                 ruins::colliders(map, r).map(move |(c, radius)| (c, radius, z, r.node))
             })
             .collect();
         let mut distance = 0.25;
-        while distance <= REACH {
+        while distance <= reach {
             let p = origin + dir * distance;
             let (n, z) = surface(map, p.truncate())?;
             if let Some(&(.., node)) = stones.iter().find(|&&(c, r, top, _)| p.truncate().distance(c) < r && p.z < top) {
@@ -415,6 +431,39 @@ impl Walk {
         None
     }
 
+    /// A ruin not yet in `world.found` that the walker sees now: one whose footprint is within
+    /// [`FIND_NEAR`] steps of the walker's node, or whose stones the centre of the view rests on
+    /// within [`FIND_SIGHT`] steps (the ground, trees and buildings in front hide it). Its centre.
+    pub fn sighted_ruin(&self, world: &World) -> Option<NodeId> {
+        let map = &world.map;
+        let here = self.node(map);
+        let mut unfound = world.ruins.all().iter().filter(|r| !world.found.contains(&r.node)).peekable();
+        unfound.peek()?;
+        let mut in_sight = false;
+        for r in unfound {
+            if r.footprint.iter().any(|&f| map.dist(here, f) <= FIND_NEAR) {
+                return Some(r.node);
+            }
+            in_sight |= point(map, r.node).truncate().distance(self.pos) < FIND_SIGHT * STEP + ruins::reach(r.kind);
+        }
+        if !in_sight {
+            return None;
+        }
+        let cam = self.camera(map);
+        let n = self.hit_within(world, cam.position, (cam.target - cam.position).normalize(), FIND_SIGHT * STEP)?;
+        world.ruins.at(n).map(|r| r.node).filter(|r| !world.found.contains(r))
+    }
+
+    /// Show that the ruin centred on `ruin` was just found.
+    pub fn show_found(&mut self, ruin: NodeId) {
+        self.found_notice = Some(regions::Found::new(ruin));
+    }
+
+    /// The ruin whose found notice is on screen, while it is.
+    pub fn found_notice(&self) -> Option<NodeId> {
+        self.found_notice.as_ref().and_then(regions::Found::shown)
+    }
+
     pub fn draw(&mut self, game: &mut Game) {
         // Baking and offscreen passes may switch cameras, so finish them first.
         game.art.prepare_frame(game.view.z());
@@ -428,8 +477,11 @@ impl Walk {
         self.region_notice.shown()
     }
 
-    pub fn draw_region_notice(&self, regions: &Regions, ui: f32) {
+    pub fn draw_region_notice(&self, world: &World, regions: &Regions, ui: f32) {
         self.region_notice.draw(regions, ui);
+        if let Some(found) = &self.found_notice {
+            found.draw(world, ui);
+        }
     }
 
     pub fn build_clear_here(&self, world: &World, kind: sim::BuildingKind, n: NodeId) -> bool {
