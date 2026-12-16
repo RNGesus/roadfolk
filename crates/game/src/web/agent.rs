@@ -10,6 +10,16 @@ use std::fmt::Write;
 /// Flags holding at least this many goods appear under `congestion`.
 const BUSY_GOODS: usize = 6;
 
+/// `, "name":{"Ware":{"x":X,"y":Y},...}`: clickable controls by ware.
+fn points(json: &mut String, name: &str, points: impl Iterator<Item = (Ware, Vec2)>) {
+    write!(json, r#", "{name}":{{"#).unwrap();
+    for (i, (ware, p)) in points.enumerate() {
+        if i > 0 { json.push(','); }
+        write!(json, r#""{ware:?}":{{"x":{},"y":{}}}"#, p.x, p.y).unwrap();
+    }
+    json.push('}');
+}
+
 fn activity(world: &World, b: &Building) -> (&'static str, Option<&'static str>) {
     match b.spec().job {
         Job::Warehouse | Job::WorksOffice | Job::Dig => ("active", None),
@@ -243,14 +253,24 @@ pub(super) fn snapshot(app: &App, full_roads: bool, focus: Option<&Focus>, pod_p
         write!(json, r#""{ware:?}""#).unwrap();
     }
     json.push(']');
-    if game.stock_open && menu.is_none() {
-        json.push_str(r#", "keepAllTargets":{"#);
-        for (i, (ware, _, r)) in game.stock_rows().filter(|(w, ..)| !w.always_kept()).enumerate() {
-            if i > 0 { json.push(','); }
-            let p = r.center();
-            write!(json, r#""{ware:?}":{{"x":{},"y":{}}}"#, p.x, p.y).unwrap();
+    // Each ware's stock target, `null` while Keep all is on.
+    json.push_str(r#", "stockTargets":{"#);
+    for (i, ware) in Ware::ALL.into_iter().filter(|w| !w.always_kept()).enumerate() {
+        if i > 0 { json.push(','); }
+        if world.keeps_all(ware) {
+            write!(json, r#""{ware:?}":null"#).unwrap();
+        } else {
+            write!(json, r#""{ware:?}":{}"#, world.stock_target[ware]).unwrap();
         }
-        json.push('}');
+    }
+    json.push('}');
+    if game.stock_open && menu.is_none() {
+        let rows: Vec<_> = game.stock_rows().filter(|r| !r.ware.always_kept()).collect();
+        // The Keep all toggles, then the target's - and + buttons where a click would change it.
+        points(&mut json, "keepAllTargets", rows.iter().map(|r| (r.ware, r.keep.center())));
+        let live = |up: bool| rows.iter().filter(move |r| game.stock_step(r.ware, up, false).is_some());
+        points(&mut json, "stockDownTargets", live(false).map(|r| (r.ware, r.less.center())));
+        points(&mut json, "stockUpTargets", live(true).map(|r| (r.ware, r.more.center())));
     }
     // The dig site panel's button that posts the next dig, while it shows.
     if let Some(post) = game.site_panel().and_then(|p| p.post).filter(|_| menu.is_none()) {

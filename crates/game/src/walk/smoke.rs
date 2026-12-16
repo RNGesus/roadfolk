@@ -109,7 +109,68 @@ pub fn smoke(game: &mut Game, screenshot: Option<&str>) {
         let walk = game.walk.as_mut().unwrap();
         (walk.pos, walk.yaw, walk.pitch) = saved;
     }
-    println!("walk-test passed: walked, picked Well at node {site}, connected to HQ at node {gate}, completed construction");
+    stock_targets(game, screenshot);
+    println!("walk-test passed: walked, picked Well at node {site}, connected to HQ at node {gate}, completed construction, set stock targets");
+}
+
+/// Open the stock from the headquarters on foot and set targets with its - and + buttons, then
+/// once more on the map (`walk-stock.png`, `walk-stock-map.png`).
+fn stock_targets(game: &mut Game, screenshot: Option<&str>) {
+    use crate::Action;
+    use sim::{Ware, MAX_STOCK_TARGET, STOCK_TARGET};
+    let center = vec2(screen_width(), screen_height()) * 0.5;
+    let hq = game.world.buildings[game.world.hq as usize].node;
+    let walk = game.walk.as_mut().unwrap();
+    let map = &game.world.map;
+    let stand = (0..map.len() as NodeId)
+        .filter(|&n| map.dist(n, hq) == 3 && Walk::obstruction(&game.world, point(map, n).truncate()) <= 0.)
+        .find(|&n| {
+            walk.pos = point(map, n).truncate();
+            aim_at(walk, map, hq, 2.);
+            walk.pick(&game.world, center) == Some(hq)
+        })
+        .expect("a spot that sees the headquarters");
+    walk.pos = point(map, stand).truncate();
+    game.hover = game.hover_at(center);
+    assert_eq!(game.hover, Some(hq), "HQ picking on foot");
+    game.left_click(center);
+    assert!(game.stock_open, "the headquarters opened the stock on foot");
+
+    let row = |game: &Game, ware: Ware| game.stock_rows().find(|r| r.ware == ware).unwrap();
+    let click = |game: &mut Game, at: Vec2, times: usize| (0..times).for_each(|_| game.left_click(at));
+    let target = |game: &Game, ware: Ware| game.world.stock_target[ware];
+    let fish = row(game, Ware::Fish);
+    click(game, fish.more.center(), 3);
+    assert_eq!(target(game, Ware::Fish), STOCK_TARGET + 3, "+ raises the target by one");
+    let water = row(game, Ware::Water);
+    click(game, water.less.center(), STOCK_TARGET as usize + 2);
+    assert_eq!(target(game, Ware::Water), 0, "- stops at 0");
+    assert!(game.stock_step(Ware::Water, false, false).is_none(), "- is off at 0");
+    // Keep all switches the number off; a number set later switches Keep all off again.
+    let meat = row(game, Ware::Meat);
+    game.left_click(meat.keep.center());
+    assert!(game.world.keeps_all(Ware::Meat));
+    click(game, meat.more.center(), 1);
+    assert!(game.world.keeps_all(Ware::Meat), "+ does nothing while Keep all is on");
+    let coal = row(game, Ware::Coal);
+    click(game, coal.more.center(), 120);
+    assert_eq!(target(game, Ware::Coal), MAX_STOCK_TARGET, "+ stops at the maximum");
+    // Building materials have no target to set.
+    let planks = row(game, Ware::Plank);
+    click(game, planks.less.center(), 1);
+    assert!(game.world.keeps_all(Ware::Plank));
+    game.hover = None;
+    capture(game, screenshot, "stock");
+
+    // The same panel on the map.
+    game.run(Action::Walk);
+    assert!(game.walk.is_none() && game.stock_open);
+    game.view.cam = game.node_pos[hq as usize];
+    let fish = row(game, Ware::Fish);
+    click(game, fish.less.center(), 1);
+    assert_eq!(target(game, Ware::Fish), STOCK_TARGET + 2, "- lowers the target on the map");
+    game.hover = None;
+    capture_map(game, screenshot, "stock-map");
 }
 
 /// Facing north from south of the headquarters, what lies east of it on the map is drawn to

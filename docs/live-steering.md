@@ -60,6 +60,8 @@ Two more calls ask the game for something and return a promise that the next fra
 | `stock` | Nonzero warehouse totals keyed by ware, e.g. `Plank`, `Stone`, `Tools`. Missing means zero; excludes deliveries and workshop buffers. |
 | `keepAll` | Wares with **Keep all** enabled, excluding always-unlimited Log, Plank and Stone. |
 | `keepAllTargets` | While the stock panel is visible, clickable toggle centres by ware in viewport CSS pixels, e.g. `keepAllTargets.Bread` is `{x,y}`. Fixed and off-screen controls are omitted. |
+| `stockTargets` | Each ware's stock target, the number of it the warehouses together may hold before its producers pause: 0–99, or `null` while **Keep all** is on. Log, Plank and Stone are always unlimited and omitted. |
+| `stockDownTargets`, `stockUpTargets` | While the stock panel is visible, the centres of each ware's target `-` and `+` buttons, in viewport CSS pixels like `keepAllTargets`. A click changes the target by 1 (10 with Shift held). A button is omitted while it would change nothing: at 0 or 99, while Keep all is on, or off-screen. |
 | `podPlan` | Under `?agent` only: the bread-chain pods `sim::pods` picked for this world (see [the recipe](#bread-chain-economy)). While planning, `{ready:false,stage,done,of,plannedAt}` (`stage` is `hubs`, `pairs` or `trials`). Then `{ready:true,fits,plannedAt}`, plus `reason` when `fits` is false and, when a layout was built, `hq`, `farms`, `pods` (two `{hub,trunk,bakery,mill,millFlag,well,farms}` with tiles as `[col,row]`), `cost` and `stock` (`Plank`, `Stone`, `Tools`), `streaks` (the best streak from each trial start) and `tried` (layouts trialled). It is planned once per world, from the first frame outside a menu; `plannedAt` is that tick. |
 | `produced` | Cumulative “made so far” totals by ware, **not** inventory. Missing means zero. Compare `produced.Bread`, `produced.Flour` and `produced.Water` across ticks; starting supplies don't count. |
 | `buildings` | In world order: `kind`, `tile`, `status`; `connected:false` only when disconnected from HQ. `planned` waits for materials/a road, `building` has all materials. Both include `progress` (work fraction 0–1). Completed sites are `active` (storage/office), `working`, `idle` or `paused`. Planned/paused sites include a `reason`, e.g. `disconnected`, `materials`, `tools`, `stock target`, `inputs`, `output full` or `exhausted`. Completed buildings that consume wares have `inputs` (on-hand production wares including zeros; omitted for buildings without inputs, such as the HQ, Wells and Farms) and `output` (finished goods awaiting pickup, omitted when zero). For example `{"Flour":0,"Water":4}` identifies the Bakery's missing supply. Construction sites have neither field. |
@@ -135,7 +137,7 @@ To use a `sites` entry or `roadTarget` yourself:
 2. Run `state --screen COL,ROW` for the tile, move to the returned CSS point and wait for matching `hover` and `hoverLegal:true`. A changing world or an imprecise stop can invalidate a previously good angle; check `hoverReason` before retrying.
 3. Click with `ab mouse down left && ab mouse up left`, then verify `buildings` and `roads.start`. Repeat for the road if needed.
 
-## Worked example: keep all Bread
+## Worked example: keep all Bread, or set a stock target
 
 Open the demo map (`$base`) with the inspect tool. Click an active headquarters or storehouse to open
 the same stock panel as `I`. Project the building tile, but use the toggle's CSS point directly.
@@ -154,6 +156,13 @@ state --screen "$hq" | move_to
 state hover --wait "state.hover?.join() === '$hq'" && click
 state keepAllTargets.Bread --wait 'state.panel === "stock" && !state.keepAll.includes("Bread")' | move_to && click
 state keepAll --wait 'state.keepAll.includes("Bread")'    # ["Bread"]
+```
+
+To set a number instead, click `-` or `+` once per step and wait for each to land before the next:
+
+```sh
+state stockUpTargets.Fish --wait 'state.panel === "stock" && state.stockTargets.Fish === 16' | move_to && click
+state stockTargets.Fish --wait 'state.stockTargets.Fish === 17'    # 17
 ```
 
 ## Worked example: build a Bakery and connect it

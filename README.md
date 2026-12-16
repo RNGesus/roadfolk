@@ -128,7 +128,7 @@ fields and flags instead, or `--ruins` for each ruin beside its painting. To ste
 |---|---|
 | `1` / `2` | Flag tool / road tool |
 | `B` | Build menu (hover a tile for cost, size and inputs/outputs) |
-| `I` | Toggle the stock panel (also opens when you inspect a finished HQ or storehouse): wares in store, made so far and **Keep all** |
+| `I` | Toggle the stock panel (also opens when you inspect a finished HQ or storehouse): wares in store, made so far, each ware's stock target (**-**/**+**, Shift for 10) and **Keep all** |
 | Left click | Use tool (after placing a building, you're dropped into road mode from its flag); inspect otherwise |
 | Right click | Cancel the active tool or road |
 | `Esc` | Close the build palette, cancel the tool/road, or open/close the game menu |
@@ -187,8 +187,10 @@ warehouse, field worker, workshop or mine).
   smelter → toolmaker chain matters once the 16 starting tools run out.
 - **Mines** eat one food (fish, meat or bread) per cycle and dig the deposit within two nodes until it runs out.
 - **Warehouses.** The headquarters and storehouses hand out wares nearest-first and take in whatever no one
-  needs. Producers pause once the warehouses together hold 16 of their product. Turn on **Keep all** for a
-  ware in the stock panel to remove that limit across the settlement. Logs, planks and stones are always unlimited.
+  needs. Producers pause once the warehouses together hold their product's stock target, 16 unless you change it.
+  Set it per ware in the stock panel, from 0 (stop making it) to 99, with **-** and **+** (Shift for steps of 10);
+  turn on **Keep all** to remove the limit across the settlement, and off again to go back to 16. Logs, planks and
+  stones are always unlimited.
 - **Donkeys.** Roads remember how much has been waiting at their flags; past a threshold a donkey from the
   donkey breeder (via a warehouse) joins the carrier as a second porter.
 - **Works Office.** Its board lists stalled sites and consumers as **route disconnected**, **stock unavailable**,
@@ -281,6 +283,8 @@ cargo clippy --workspace --all-targets -- -D warnings
 The walk test uses a fixed seed and disables saves. It checks movement, map orientation, first-person
 picking, placing a well, connecting it to headquarters and completing construction. It exits nonzero
 on failure and writes placement, route, construction, wildlife and settlement PNGs to `target/walk-test/`.
+Last it opens the stock from the headquarters on foot and sets stock targets with the panel's buttons, on foot
+(`settlement-stock.png`) and on the map (`settlement-stock-map.png`).
 Pass an output directory as the first argument to write the PNGs elsewhere.
 
 The script then runs the dig test (`--dig-test`, see [docs/ruins.md](docs/ruins.md#digs)). The map view

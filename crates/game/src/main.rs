@@ -59,6 +59,8 @@ enum Action {
     /// Open or close the stock panel.
     Stock,
     KeepAll(Ware),
+    /// Lower or raise a ware's stock target (by 10 with Shift held).
+    StockTarget { ware: Ware, up: bool },
     Demo,
     Walk,
     /// Toggle names on the overhead map.
@@ -974,6 +976,14 @@ impl Game {
                 let on = !self.world.keeps_all(ware);
                 if let Err(reason) = self.world.apply(Command::KeepAll { ware, on }) {
                     self.say(reason);
+                }
+            }
+            Action::StockTarget { ware, up } => {
+                let big = is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift);
+                if let Some(target) = self.stock_step(ware, up, big) {
+                    if let Err(reason) = self.world.apply(Command::SetStockTarget { ware, target }) {
+                        self.say(reason);
+                    }
                 }
             }
             Action::Regions => {

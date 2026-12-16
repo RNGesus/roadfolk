@@ -4,7 +4,7 @@ use macroquad::prelude::*;
 use sim::{
     metrics::slot_ware_label, BuildState, BuildingKind, Category, Deposit, DigTier, IssueKind, IssueSeverity, Job,
     NodeId, Object, RegionKind, Size, SupplyIssue, Task, Terrain, Ware, WorkerState, DIG_REACH, FLAG_CAPACITY, FOOD,
-    GRAIN_RIPE, MINE_RADIUS, TICKS_PER_SECOND, TREE_MATURE,
+    GRAIN_RIPE, MAX_STOCK_TARGET, MINE_RADIUS, TICKS_PER_SECOND, TREE_MATURE,
 };
 
 use crate::{clock, digs, draw_ware, Action, Game, Tool, BOTTOM_BAR, MIN_SCALE, TOP_BAR};
@@ -25,11 +25,34 @@ pub(crate) const BUTTON_EDGE: Color = rgb(120, 105, 80);
 /// Wares shown in the top bar; the stock panel (I) lists all of them.
 const TOP_WARES: [Ware; 3] = [Ware::Plank, Ware::Stone, Ware::Tools];
 
-const STOCK_COLUMN: f32 = 266.0;
+const STOCK_COLUMN: f32 = 344.0;
 /// Text sizes in the dig site panel: its title and its other lines.
 const SITE_TITLE: f32 = 18.0;
 const SITE_TEXT: f32 = 16.0;
 const STOCK_ROWS: usize = Ware::COUNT.div_ceil(2);
+
+/// One ware's line in the stock panel: where it starts and its controls.
+pub(crate) struct StockRow {
+    pub ware: Ware,
+    pub pos: Vec2,
+    /// The stock target's - and + buttons.
+    pub less: Rect,
+    pub more: Rect,
+    /// The Keep all toggle.
+    pub keep: Rect,
+}
+
+/// The stock target a click on - (`up` false) or + sets, from `current`: steps of 1, or of 10
+/// with Shift (`big`), within 0 and [`MAX_STOCK_TARGET`]. `None` while Keep all is on (`current`
+/// above the maximum) or when the target is already at that end.
+pub(crate) fn stepped_target(current: u32, up: bool, big: bool) -> Option<u32> {
+    if current > MAX_STOCK_TARGET {
+        return None;
+    }
+    let step = if big { 10 } else { 1 };
+    let next = if up { (current + step).min(MAX_STOCK_TARGET) } else { current.saturating_sub(step) };
+    (next != current).then_some(next)
+}
 
 /// Laid-out build palette.
 pub(crate) struct Palette {
@@ -132,15 +155,21 @@ impl Game {
         Rect::new(screen_width() - w - 8.0 * s, TOP_BAR * s + 8.0 * s, w, h)
     }
 
-    /// Row origin and Keep all control, shared by drawing, input and the browser observer.
-    pub(crate) fn stock_rows(&self) -> impl Iterator<Item = (Ware, Vec2, Rect)> {
+    /// Row origins and controls, shared by drawing, input and the browser observer.
+    pub(crate) fn stock_rows(&self) -> impl Iterator<Item = StockRow> {
         let s = self.view.ui;
         let r = self.stock_rect();
         Ware::ALL.into_iter().enumerate().map(move |(i, ware)| {
             let x = r.x + (12.0 + (i / STOCK_ROWS) as f32 * STOCK_COLUMN) * s;
             let y = r.y + (38.0 + (i % STOCK_ROWS) as f32 * 24.0) * s;
-            (ware, vec2(x, y), Rect::new(x + 190.0 * s, y, 52.0 * s, 20.0 * s))
+            let at = |dx: f32, w: f32| Rect::new(x + dx * s, y, w * s, 20.0 * s);
+            StockRow { ware, pos: vec2(x, y), less: at(190.0, 20.0), more: at(240.0, 20.0), keep: at(270.0, 52.0) }
         })
+    }
+
+    /// The stock target a click on `ware`'s - or + would set, if that button is live.
+    pub(crate) fn stock_step(&self, ware: Ware, up: bool, big: bool) -> Option<u32> {
+        (!ware.always_kept()).then(|| stepped_target(self.world.stock_target[ware], up, big)).flatten()
     }
 
     fn ensure_office_cache(&self) {
@@ -506,7 +535,13 @@ impl Game {
             }
         }
         if self.stock_open && self.stock_rect().contains(m) {
-            return self.stock_rows().find(|(w, _, r)| !w.always_kept() && r.contains(m)).map(|(w, ..)| Action::KeepAll(w));
+            let row = self.stock_rows().find(|r| !r.ware.always_kept() && [r.less, r.more, r.keep].iter().any(|c| c.contains(m)))?;
+            return if row.keep.contains(m) {
+                Some(Action::KeepAll(row.ware))
+            } else {
+                let up = row.more.contains(m);
+                self.stock_step(row.ware, up, false).map(|_| Action::StockTarget { ware: row.ware, up })
+            };
         }
         if self.palette_open {
             return self.palette().tiles.into_iter().find(|(r, _)| r.contains(m)).map(|(_, k)| Action::Tool(Tool::Build(k)));
@@ -722,17 +757,35 @@ impl Game {
         let r = self.stock_rect();
         draw_rectangle(r.x, r.y, r.w, r.h, PANEL);
         let stored = self.world.stored();
-        for (i, (w, pos, toggle)) in self.stock_rows().enumerate() {
-            let (x, y) = (pos.x, pos.y);
+        for (i, row) in self.stock_rows().enumerate() {
+            let (w, toggle) = (row.ware, row.keep);
+            let (x, y) = (row.pos.x, row.pos.y);
             if i % STOCK_ROWS == 0 {
                 draw_text_px("In store (made so far)", x, r.y + 24.0 * s, 17.0 * s, DIM);
+                let head = "Target";
+                let mid = (row.less.x + row.more.right()) / 2.0;
+                draw_text_px(head, mid - text_width(head, 16.0 * s) / 2.0, r.y + 24.0 * s, 16.0 * s, DIM);
                 draw_text_px("Keep all", toggle.x, r.y + 24.0 * s, 16.0 * s, DIM);
+            }
+            // The target between its - and + buttons; "all" while there is no limit.
+            let kept = self.world.keeps_all(w);
+            let target = if kept { "all".to_string() } else { self.world.stock_target[w].to_string() };
+            let mid = (row.less.right() + row.more.x) / 2.0;
+            draw_text_px(&target, mid - text_width(&target, 15.0 * s) / 2.0, y + 14.0 * s, 15.0 * s, if kept { DIM } else { TEXT });
+            if !w.always_kept() {
+                for (b, label, up) in [(row.less, "-", false), (row.more, "+", true)] {
+                    if self.stock_step(w, up, false).is_some() {
+                        button(b, label, 15.0 * s, false, b.contains(mouse), 0.75 * s);
+                    } else {
+                        draw_rectangle_lines(b.x, b.y, b.w, b.h, s.max(1.0), BUTTON);
+                        draw_text_px(label, b.x + (b.w - text_width(label, 15.0 * s)) / 2.0, y + 14.0 * s, 15.0 * s, BUTTON_EDGE);
+                    }
+                }
             }
             if w.always_kept() {
                 draw_text_px("On", toggle.center().x - text_width("On", 15.0 * s) / 2.0, y + 14.0 * s, 15.0 * s, DIM);
             } else {
-                let on = self.world.keeps_all(w);
-                button(toggle, if on { "On" } else { "Off" }, 15.0 * s, on, toggle.contains(mouse), 0.75 * s);
+                button(toggle, if kept { "On" } else { "Off" }, 15.0 * s, kept, toggle.contains(mouse), 0.75 * s);
             }
             draw_ware(vec2(x + 6.0 * s, y + 9.0 * s), 2.0 * s, w);
             let fs = 16.0 * s;
@@ -1256,5 +1309,17 @@ mod tests {
         assert_eq!(step_office_page(0, 1, 1), 0);
         assert_eq!(step_office_page(3, 1, -1), 0);
         assert_eq!(step_office_page(3, 0, 1), 0);
+    }
+
+    #[test]
+    fn stock_target_steps_stay_within_bounds() {
+        assert_eq!(stepped_target(16, true, false), Some(17));
+        assert_eq!(stepped_target(16, false, false), Some(15));
+        assert_eq!(stepped_target(16, true, true), Some(26));
+        assert_eq!(stepped_target(5, false, true), Some(0), "Shift stops at 0");
+        assert_eq!(stepped_target(95, true, true), Some(MAX_STOCK_TARGET), "and at the maximum");
+        assert_eq!(stepped_target(0, false, false), None);
+        assert_eq!(stepped_target(MAX_STOCK_TARGET, true, true), None);
+        assert_eq!(stepped_target(u32::MAX, false, false), None, "no steps while Keep all is on");
     }
 }

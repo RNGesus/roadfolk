@@ -143,7 +143,7 @@ miniquad_add_plugin({
       };
       const view = (json) => {
         const copy = JSON.parse(json);
-        for (const targets of [copy?.keepAllTargets, copy?.buildTargets]) {
+        for (const targets of [copy?.keepAllTargets, copy?.stockDownTargets, copy?.stockUpTargets, copy?.buildTargets]) {
           if (!targets) continue;
           for (const [ware, { x, y }] of Object.entries(targets)) {
             const point = viewportPoint(x, y);
