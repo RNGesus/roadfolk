@@ -1289,7 +1289,7 @@ impl Scene {
                 }
                 let half = live3d::footprint_half(b.kind.size());
                 let turn = Vec2::from_angle(MODEL_YAW);
-                let cost = b.kind.cost();
+                let cost = b.cost();
                 let mut i = 0;
                 for ware in sim::Ware::ALL {
                     for k in 0..cost[ware] {

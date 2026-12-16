@@ -566,6 +566,8 @@ fn bare_model(kind: sim::BuildingKind) -> Option<Model> {
         Mint => mint::model(),
         Headquarters => if HQ_CASTLE.load(std::sync::atomic::Ordering::Relaxed) { castle::model() } else { headquarters::model() },
         WorksOffice => works_office::model(),
+        // A stand-in until the dig stages are modelled (#17 step 3).
+        DigSite => well::model(),
         Mill => return None,
     })
 }

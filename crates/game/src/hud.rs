@@ -756,9 +756,9 @@ impl Game {
         let mut s = spec.name.to_string();
         match b.state {
             BuildState::Construction { delivered, progress } => {
-                s += &format!("\nUnder construction {}%", progress * 100 / b.kind.build_ticks());
+                s += &format!("\nUnder construction {}%", progress * 100 / b.build_ticks());
                 let disconnected = diags.iter().any(|d| matches!(d.issue, SupplyIssue::RouteDisconnected));
-                for (w, need) in b.kind.cost().items() {
+                for (w, need) in b.cost().items() {
                     if delivered[w] >= need {
                         s += &format!("\n{}: {}/{} (ready)", w.name(), delivered[w], need);
                         continue;
@@ -876,7 +876,7 @@ impl Game {
         }
         let paused = wd.saturated(b.kind);
         match b.spec().job {
-            Job::Warehouse => String::new(),
+            Job::Warehouse | Job::Dig => String::new(),
             Job::WorksOffice => "Tracking settlement supply issues".into(),
             Job::Produce { .. } | Job::Mine { .. } => {
                 if b.work_timer > 0 {
