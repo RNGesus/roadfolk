@@ -4,7 +4,7 @@ Every region except the headquarters region (`RegionKind::Seat`) has one landmar
 someone before the settlers. It is fixed scenery: you can't build on its ground and you can't remove it. It
 stands above the tree line, so in first person you can steer by it from neighbouring regions. It takes its
 region's root as its name ("the Tower of Randoja"). Later it becomes a dig site, and once dug it holds a
-portal for the player.
+portal for the player (see [Planned](#planned)).
 
 ## Files
 
@@ -645,25 +645,10 @@ Yellow-tipped grass grows along the feet of the fallen stones and across the pat
 - Both capstones have narrow glowing seams, stronger on the small one's front. The vapour remains the larger accent.
 - The capstones bob ±0.6 units over 8–10 s and turn slowly.
 
-## Planned: build tasks and player items
+## Planned
 
-Idea from 2026-12-15, not built yet. Each ruin gets a **build task**. Finishing it gives the player a new **item**
-for first-person play. Rebuilding a ruin is a task in its own right, separate from the dig and portal step.
-
-| Ruin | Item | Use |
-| --- | --- | --- |
-| Harbour light | Boat | Travel on water surfaces. |
-| Watchtower, shrine, stone ring | Open | One item each, to be decided. |
-
-Constraints for world generation and tooling:
-- **The harbour light must be reachable on foot from the headquarters.** Otherwise the boat can never be won.
-  Today 6 of the 9 ruins that water cuts off in seeds 1–60 are harbour lights themselves: seeds 31 (47,59),
-  40 and 41 (58,20), 46 and 47 (38,9). See `the_walk_graph_reaches_every_ruin_not_cut_off_by_water` in
-  `crates/game/src/walk/steering.rs`. With the boat, any other ruin only needs to be reachable on foot or by
-  boat, as with seed 30's watchtower (59,48) or seed 46's stone ring (53,13).
-- Each item extends the first-person walk graph: the steering grid, `walk-to.mjs` and the explorer goal trial in
-  `docs/live-steering.md`. Each item's water or terrain edges should be marked so that a trial can tell which
-  ruins need which item.
+Digs, portals and the build tasks that give the player items are tracked as issues: digs [#17](https://github.com/RNGesus/roadfolk/issues/17),
+portals [#18](https://github.com/RNGesus/roadfolk/issues/18), build tasks and items [#20](https://github.com/RNGesus/roadfolk/issues/20). See the first-person plan [#43](https://github.com/RNGesus/roadfolk/issues/43).
 
 ## As built
 
@@ -755,35 +740,11 @@ tufts). Ink is drawn round the stone only.
 
 ### Remaining art work
 
-All four landmarks are playable. The accepted models below are the starting point for future art, not final
+All four landmarks are playable. The accepted models are the starting point for future art, not final
 art sign-off. Make one small change at a time and compare the same lineup, sides and walk views against the
 current model. Keep `assets/tune.txt` and the user-selected watchtower crown intact unless a new choice is made.
-
-| Ruin | Accepted model | Current work and next pass |
-|---|---|---|
-| Watchtower | Round 8: a lower, tilted floating slab with a more angular underside. | The twenty rocks have tilted, chipped tops and the path follows the hillside. The map hides the rear glow. Next check the glassy core, weak light on the banks, rear shoulders and dotted base joint in the walk. Keep the crown, shaft and straight banks of both inset veins. Avoid round 9’s smooth slopes and deep shaft cuts. |
-| Harbour light | The approved planar crown stands over two separate piers. Keep the split posts and the quay courses. | The latest comparison shows quieter strands and deeper pier shading. Check the open cleft head-on, the ring’s striped shading and the edge of the sand bank in the next blind review. |
-| Shrine | Round 28 established the bearing blocks. | The lintel now has separate joints and two chipped edges. The passage, seal and arch line up with the courtyard diameter. Folded leaves replace the ivy cubes. Next check the disc’s fine cracks at walk distance. |
-| Stone ring | Round 15: the broken centre slab reads better from the path. It won the blind comparison narrowly; neither version passed the overall art bar. | The current pass keeps that slab and both seams. It breaks up the capstone ridges, draws the cloud into two tapering strands and banks grass against the fallen stones. The extra back facets tried in round 14 read as bands of triangles. |
-
-**Harbour review (2026-12-13).** The shape and material check scored the revision 4, 4, 3, 4, 4, 3
-with effects excluded. The final blind comparison in [rubric order](art-review.md#5-the-independent-check)
-scored the revision **3, 3, 3, 3, 4, 3, 3** and the previous version **3, 3, 3, 3, 2, 3, 3**.
-Both failed the 4/5 polish threshold. The reviewer preferred the slimmer plume and clearer pier gap,
-but found the piers too long and the crystal dull. The suggestion to bend the ring forward conflicts
-with the approved geometry.
-
-**Follow-up to that review.** The terminal now catches light on a wider, sloping bevel above the
-broken stub. The top view still puts both arms on the pier axis. The piers keep their original height.
-Against `3c4e7d4` the front outline IoU went from 0.820 to 0.821. The clearest difference at ground
-level is the sand bank that used to disappear into the slope.
-
-**Blind comparison against `3c4e7d4`.** Opus 5.5 preferred the revised gem, broken end, cap,
-rocks and grounding. The scores rose from **3, 4, 2, 3, 3, 3, 2** to **3, 4, 3, 3, 3, 3, 3**.
-Both failed the polish threshold. The reviewer saw one brown plume, a bright opening between
-the piers, a patch of glare at the foot, stripes on the ring and a sharp sand edge. The ice-blue
-repeat lacked a target and was left unscored. The captures below include the subsequent changes
-to the strands and pier shading. Those changes have yet to receive a blind review.
+The next pass, the user's directions and the review history for each ruin are in its issue: watchtower
+[#31](https://github.com/RNGesus/roadfolk/issues/31), harbour light [#32](https://github.com/RNGesus/roadfolk/issues/32), shrine [#33](https://github.com/RNGesus/roadfolk/issues/33), stone ring [#34](https://github.com/RNGesus/roadfolk/issues/34).
 
 ### Screenshots
 

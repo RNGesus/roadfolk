@@ -191,6 +191,12 @@ warehouse, field worker, workshop or mine).
   ware in the stock panel to remove that limit across the settlement. Logs, planks and stones are always unlimited.
 - **Donkeys.** Roads remember how much has been waiting at their flags; past a threshold a donkey from the
   donkey breeder (via a warehouse) joins the carrier as a second porter.
+- **Works Office.** Its board lists stalled sites and consumers as **route disconnected**, **stock unavailable**,
+  **delayed on the road** (naming the bottleneck flag) or **on the road** (with an ETA). Click an issue to pin it;
+  on the map the view also jumps there. The figures come from `crates/sim/src/metrics.rs`, an observer that never changes
+  `World::checksum` or saves: a delivery is congested above 4× its free-flow walking time and stalled above 7×;
+  a good waiting at a flag is busy after 10 s and stalled after 25 s. `--demo disconnected|long-road|bottleneck|shortage`
+  builds each case on purpose (`crates/sim/tests/transport_demos.rs`).
 - **Map.** Each start has a flat core, a mountain with all four ores at distance 12 and a lake at distance 10.
 
 ## Layout
@@ -318,6 +324,6 @@ run `python3 -I tools/pngdiff.py BASE.png NEW.png [--out DIFF.png] [--threshold 
 The threshold is the maximum allowed percentage of changed pixels (default: 0).
 
 ## Not in the POC yet
-Demolition, territory/borders, military buildings and soldiers (swords and shields are made but not used yet),
-harbours and ships, worker walk-in from HQ, building priorities and custom numeric stock targets,
-and an AI opponent.
+Ideas and planned features are [GitHub issues](https://github.com/RNGesus/roadfolk/issues), not documents in the repo.
+The first-person plan is tracked in [#43](https://github.com/RNGesus/roadfolk/issues/43). Proposals that aren't agreed yet
+carry the `idea` label.

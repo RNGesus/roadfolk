@@ -81,7 +81,7 @@ Each settler selects an `Outfit` from its `Trade` (and for carriers, `id % 3 == 
 
 ## Remaining / optional work
 
-- **Eye-level walk view (Step 5):** the first-person walk (`crates/game/src/walk/scene.rs`) still billboards the isometric map sprites (`FOLK_SCALE`), now with the upgraded faces, trade outfits and variants. A dedicated lower-pitch camera bake in `render()` remains optional if eye-level viewing ever needs less top-down foreshortening.
+A dedicated sprite bake for the eye-level walk camera is tracked in [#29](https://github.com/RNGesus/roadfolk/issues/29).
 
 ## Verification commands
 
