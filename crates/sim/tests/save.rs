@@ -1,4 +1,4 @@
-use sim::save::{LoadError, FORMAT};
+use sim::save::{LoadError, DEPOSITS, FORMAT};
 use sim::*;
 
 fn run(world: &mut World, ticks: u32) {
@@ -155,4 +155,30 @@ fn a_queue_naming_a_carrier_that_is_not_waiting_there_is_refused() {
     let again = world.flags[f].waiting[0];
     world.flags[f].waiting.push(again);
     assert_eq!(World::from_bytes(&world.to_bytes()).err(), Some(LoadError::Corrupt("flag queue")));
+}
+
+/// Saves store wares, building kinds and deposits by their position in these lists, as they were in
+/// format 1 (#16). New entries may go at the end; anything else changes what old saves mean.
+#[test]
+fn enum_tables_only_grow_at_the_end() {
+    const WARES: [&str; 20] = [
+        "Log", "Plank", "Stone", "Tools", "Grain", "Flour", "Water", "Bread", "Fish", "Meat", "Pig", "Beer", "Coal",
+        "IronOre", "Iron", "Gold", "Coin", "Sword", "Shield", "Donkey",
+    ];
+    const KINDS: [&str; 25] = [
+        "Headquarters", "Storehouse", "Woodcutter", "Forester", "Quarry", "Sawmill", "Fisher", "Hunter", "Well", "Farm",
+        "Mill", "Bakery", "PigFarm", "Slaughterhouse", "Brewery", "DonkeyBreeder", "CoalMine", "IronMine", "GoldMine",
+        "GraniteMine", "IronSmelter", "Toolmaker", "Armory", "Mint", "WorksOffice",
+    ];
+    const DEPOSIT_NAMES: [&str; 6] = ["None", "Fish", "Coal", "Iron", "Gold", "Granite"];
+    fn check(table: &str, pinned: &[&str], now: Vec<String>) {
+        assert!(
+            now.len() >= pinned.len() && now.iter().zip(pinned).all(|(a, b)| a == b),
+            "{table} no longer starts with the format-1 list: append at the end, or raise FORMAT and add a reader (#16)\n\
+             format 1: {pinned:?}\nnow:      {now:?}"
+        );
+    }
+    check("Ware::ALL", &WARES, Ware::ALL.iter().map(|w| format!("{w:?}")).collect());
+    check("BuildingKind::ALL", &KINDS, BuildingKind::ALL.iter().map(|k| format!("{k:?}")).collect());
+    check("DEPOSITS", &DEPOSIT_NAMES, DEPOSITS.iter().map(|d| format!("{d:?}")).collect());
 }

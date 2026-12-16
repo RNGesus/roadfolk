@@ -12,7 +12,7 @@ const BUSY_GOODS: usize = 6;
 
 fn activity(world: &World, b: &Building) -> (&'static str, Option<&'static str>) {
     match b.spec().job {
-        Job::Warehouse | Job::WorksOffice => ("active", None),
+        Job::Warehouse | Job::WorksOffice | Job::Dig => ("active", None),
         _ if !b.staffed => ("paused", Some("tools")),
         Job::Field { .. } if b.worker.is_some_and(|id| world.workers[id as usize].state != WorkerState::Inside) => ("working", None),
         _ if b.work_timer > 0 => ("working", None),
@@ -260,7 +260,7 @@ pub(super) fn snapshot(app: &App, full_roads: bool, focus: Option<&Focus>, pod_p
         let (status, reason) = match b.state {
             BuildState::Construction { delivered, .. } => {
                 write!(json, r#""progress":{:.3},"#, b.build_fraction()).unwrap();
-                if delivered == b.kind.cost() { ("building", None) }
+                if delivered == b.cost() { ("building", None) }
                 else { ("planned", Some(if linked { "materials" } else { "disconnected" })) }
             }
             BuildState::Active => {

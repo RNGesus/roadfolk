@@ -12,7 +12,7 @@
 //! What each building kind needs and makes lives in the `economy` table.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BinaryHeap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap, VecDeque};
 
 use crate::economy::*;
 use crate::map::*;
@@ -34,6 +34,8 @@ pub const DONKEY_LOAD: u32 = 64 * 2;
 const MAX_ANIMALS: usize = 20;
 /// Default stock target: producers pause while the warehouses hold this many of their product.
 pub const STOCK_TARGET: u32 = 16;
+/// A dig site goes within this many steps of its ruin's footprint.
+pub const DIG_REACH: u32 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BuildState {
@@ -64,6 +66,28 @@ pub struct Building {
     pub cycles: u32,
     /// A mine that found nothing left to dig.
     pub exhausted: bool,
+    /// A dig site's ruin and tier. While under construction the site works on `tier`; once
+    /// active, `tier` is finished. `None` for every other kind (and for a site whose ruin a
+    /// loaded save no longer has).
+    pub dig: Option<Dig>,
+}
+
+/// What a dig site is digging (#17).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Dig {
+    /// The centre node of the ruin, which identifies it (ruins are derived, not saved).
+    pub ruin: NodeId,
+    /// 1 to `DigTier::ALL.len()`.
+    pub tier: u8,
+}
+
+/// A portal the player can travel through (#18). Derived from the digs, never saved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Portal {
+    /// At the headquarters' node, once any ruin has one.
+    Headquarters(NodeId),
+    /// At a ruin's centre node, once its first dig is finished.
+    Ruin(NodeId),
 }
 
 impl Building {
@@ -75,10 +99,35 @@ impl Building {
         self.kind.spec()
     }
 
+    /// What this building's construction takes: a dig site's current tier, else the kind's cost.
+    pub fn cost(&self) -> Stock {
+        match self.dig {
+            Some(d) => DigTier::of(d.tier).cost(),
+            None => self.kind.cost(),
+        }
+    }
+
+    /// Ticks of construction work once the whole cost is on site.
+    pub fn build_ticks(&self) -> u32 {
+        match self.dig {
+            Some(d) => DigTier::of(d.tier).ticks,
+            None => self.kind.build_ticks(),
+        }
+    }
+
+    /// Dig tiers finished at this site (0 for other buildings).
+    pub fn digs_done(&self) -> u8 {
+        match self.dig {
+            Some(d) if self.is_active() => d.tier,
+            Some(d) => d.tier - 1,
+            None => 0,
+        }
+    }
+
     /// Fraction of the construction work done (1.0 once active).
     pub fn build_fraction(&self) -> f32 {
         match self.state {
-            BuildState::Construction { progress, .. } => progress as f32 / self.kind.build_ticks() as f32,
+            BuildState::Construction { progress, .. } => progress as f32 / self.build_ticks() as f32,
             BuildState::Active => 1.0,
         }
     }
@@ -86,9 +135,7 @@ impl Building {
     /// Outstanding request for `w` that nobody is delivering yet.
     pub fn demand(&self, w: Ware) -> u32 {
         match &self.state {
-            BuildState::Construction { delivered, .. } => {
-                self.kind.cost()[w].saturating_sub(delivered[w] + self.incoming[w])
-            }
+            BuildState::Construction { delivered, .. } => self.cost()[w].saturating_sub(delivered[w] + self.incoming[w]),
             BuildState::Active => {
                 if self.kind.is_warehouse() {
                     return 0;
@@ -281,6 +328,10 @@ pub enum Command {
     BuildRoad { from: NodeId, to: NodeId },
     PlaceBuilding(BuildingKind, NodeId),
     KeepAll { ware: Ware, on: bool },
+    /// The player saw the ruin covering this node (any node of its footprint). Idempotent.
+    DiscoverRuin(NodeId),
+    /// Post the next dig tier at a dig site (a building id) whose current tier is finished.
+    PostDig { site: u32 },
 }
 
 /// `Clone` lets planners (`pods::plan`) try layouts on a copy.
@@ -304,6 +355,8 @@ pub struct World {
     pub hq: u32,
     /// Landmark ruins, derived from the map and seed (not saved).
     pub ruins: Ruins,
+    /// Centre nodes of the ruins the player has found on foot. Dig sites are on `Building::dig`.
+    pub found: BTreeSet<NodeId>,
     pub produced: Stock,
     /// Producers pause while the warehouses hold at least this many of their product.
     pub stock_target: Stock,
@@ -336,6 +389,7 @@ impl World {
             reserved: vec![false; n],
             hq: 0,
             ruins: Ruins::default(),
+            found: BTreeSet::new(),
             produced: Stock::ZERO,
             stock_target: Stock(Ware::ALL.map(|w| if w.always_kept() { u32::MAX } else { STOCK_TARGET })),
             stored: Stock::ZERO,
@@ -590,6 +644,60 @@ impl World {
         out
     }
 
+    /// The dig site at the ruin centred on `ruin`, if one is staked.
+    pub fn dig_site(&self, ruin: NodeId) -> Option<u32> {
+        self.buildings.iter().position(|b| b.dig.is_some_and(|d| d.ruin == ruin)).map(|b| b as u32)
+    }
+
+    /// The found ruin without a dig site whose footprint is nearest `n`, if one is within
+    /// `DIG_REACH` steps (ties go to the earlier ruin).
+    pub fn dig_ruin_near(&self, n: NodeId) -> Option<NodeId> {
+        let m = &self.map;
+        self.ruins
+            .all()
+            .iter()
+            .filter(|r| self.found.contains(&r.node) && self.dig_site(r.node).is_none())
+            .map(|r| (r.footprint.iter().map(|&f| m.dist(n, f)).min().unwrap_or(u32::MAX), r.node))
+            .filter(|&(d, _)| d <= DIG_REACH)
+            .min_by_key(|&(d, _)| d)
+            .map(|(_, ruin)| ruin)
+    }
+
+    /// Whether dig tier `tier` may be posted at the ruin centred on `ruin`: enough ruins found and
+    /// the tier before finished there. Err gives the reason.
+    pub fn can_post_dig(&self, ruin: NodeId, tier: u8) -> Result<(), &'static str> {
+        if !self.found.contains(&ruin) {
+            return Err("This ruin hasn't been found yet");
+        }
+        if tier as usize > DigTier::ALL.len() {
+            return Err("Every dig at this ruin is done");
+        }
+        if self.found.len() < tier as usize {
+            return Err("Find more ruins to unlock the next dig");
+        }
+        let done = self.dig_site(ruin).map_or(0, |s| self.buildings[s as usize].digs_done());
+        if done + 1 != tier {
+            return Err("The dig before this one isn't finished");
+        }
+        Ok(())
+    }
+
+    /// Where the player can travel: a ruin whose first dig is finished has a portal, and the
+    /// headquarters has one as soon as any ruin does. Headquarters first, then ruins in map order.
+    pub fn portals(&self) -> Vec<Portal> {
+        let ruins: Vec<Portal> = self
+            .ruins
+            .all()
+            .iter()
+            .filter(|r| self.dig_site(r.node).is_some_and(|s| self.buildings[s as usize].digs_done() >= 1))
+            .map(|r| Portal::Ruin(r.node))
+            .collect();
+        if ruins.is_empty() {
+            return ruins;
+        }
+        std::iter::once(Portal::Headquarters(self.buildings[self.hq as usize].node)).chain(ruins).collect()
+    }
+
     /// Units of `kind` a mine at `n` could still dig.
     pub fn deposit_left(&self, n: NodeId, kind: Deposit) -> u32 {
         self.nodes_within(n, MINE_RADIUS)
@@ -641,10 +749,34 @@ impl World {
                 self.add_road(path, fa, fb);
                 Ok(())
             }
+            Command::DiscoverRuin(n) => {
+                let ruin = self.ruins.at(n).ok_or("There is no ruin here")?.node;
+                self.found.insert(ruin);
+                Ok(())
+            }
+            Command::PostDig { site } => {
+                let b = self.buildings.get(site as usize).ok_or("No such building")?;
+                let dig = b.dig.ok_or("Not a dig site")?;
+                if !b.is_active() {
+                    return Err("The current dig isn't finished yet");
+                }
+                self.can_post_dig(dig.ruin, dig.tier + 1)?;
+                let b = &mut self.buildings[site as usize];
+                b.dig = Some(Dig { tier: dig.tier + 1, ..dig });
+                b.state = BuildState::Construction { delivered: Stock::ZERO, progress: 0 };
+                Ok(())
+            }
             Command::PlaceBuilding(kind, n) => {
                 if kind == BuildingKind::Headquarters {
                     return Err("Only one headquarters");
                 }
+                let ruin = if kind == BuildingKind::DigSite {
+                    let ruin = self.dig_ruin_near(n).ok_or("A dig site goes beside a found ruin that has none")?;
+                    self.can_post_dig(ruin, 1)?;
+                    Some(ruin)
+                } else {
+                    None
+                };
                 if !self.can_place(kind, n) {
                     return Err(match kind.size() {
                         Size::Mine => "Mines go on a free mountain spot",
@@ -653,7 +785,8 @@ impl World {
                         Size::Small => "Can't build here",
                     });
                 }
-                self.place_building(kind, n);
+                let b = self.place_building(kind, n);
+                self.buildings[b as usize].dig = ruin.map(|ruin| Dig { ruin, tier: 1 });
                 Ok(())
             }
         }
@@ -695,6 +828,7 @@ impl World {
             work_timer: 0,
             cycles: 0,
             exhausted: false,
+            dig: None,
         });
         id
     }
@@ -835,9 +969,9 @@ impl World {
         let kind = self.buildings[b].kind;
         match self.buildings[b].state {
             BuildState::Construction { delivered, progress } => {
-                if delivered == kind.cost() {
+                if delivered == self.buildings[b].cost() {
                     let progress = progress + 1;
-                    if progress >= kind.build_ticks() {
+                    if progress >= self.buildings[b].build_ticks() {
                         self.buildings[b].state = BuildState::Active;
                         self.buildings[b].completed_at = self.tick;
                         if !kind.spec().tool {
@@ -864,7 +998,7 @@ impl World {
                 match kind.spec().job {
                     Job::Produce { outputs, ticks, .. } => self.produce(b, outputs, ticks, None),
                     Job::Mine { deposit, output, ticks } => self.produce(b, &[output], ticks, Some(deposit)),
-                    Job::Warehouse | Job::WorksOffice | Job::Field { .. } => {}
+                    Job::Warehouse | Job::WorksOffice | Job::Field { .. } | Job::Dig => {}
                 }
             }
         }
@@ -1541,6 +1675,23 @@ impl World {
             h.add(*id as u64);
             h.add(g.flag.map_or(u64::MAX, |f| f as u64));
             h.add(g.dest.map_or(u64::MAX, |d| d as u64));
+        }
+        // Only once something is found or dug, so older worlds hash as before digs existed.
+        if !self.found.is_empty() || self.buildings.iter().any(|b| b.dig.is_some()) {
+            h.add(self.found.len() as u64);
+            for &n in &self.found {
+                h.add(n as u64);
+            }
+            for (bi, b) in self.buildings.iter().enumerate() {
+                let Some(d) = b.dig else { continue };
+                h.add(bi as u64);
+                h.add(d.ruin as u64);
+                h.add(d.tier as u64);
+                h.add(match b.state {
+                    BuildState::Construction { progress, .. } => progress as u64,
+                    BuildState::Active => u64::MAX,
+                });
+            }
         }
         h.0
     }

@@ -537,7 +537,7 @@ impl TransportMetrics {
                 BuildState::Construction { delivered, .. } => {
                     // Under-construction Storehouses need planks/stone like any other site.
                     self.building_active[bi] = false;
-                    for (w, need) in b.kind.cost().items() {
+                    for (w, need) in b.cost().items() {
                         if delivered[w] < need {
                             self.demand_since.entry((b_id, w)).or_insert(now);
                         } else {
@@ -549,7 +549,7 @@ impl TransportMetrics {
                     if !self.building_active[bi] {
                         // Building just completed construction: clear its construction clocks once.
                         self.building_active[bi] = true;
-                        for (w, _) in b.kind.cost().items() {
+                        for (w, _) in b.cost().items() {
                             self.demand_since.remove(&(b_id, w));
                         }
                     }
@@ -630,7 +630,7 @@ impl TransportMetrics {
         let mut out = Vec::new();
         match b.state {
             BuildState::Construction { delivered, .. } => {
-                for (w, need) in b.kind.cost().items() {
+                for (w, need) in b.cost().items() {
                     let here = delivered[w];
                     if here >= need {
                         continue;

@@ -9,10 +9,13 @@
 //!
 //! State added since format 1 goes in optional sections after the format-1 body, each written only
 //! when it holds something. A world without such state saves exactly as format 1 did, and a save
-//! that lacks a section loads with its default. Sections so far:
+//! that lacks a section loads with its default. A later section needs the ones before it, so they
+//! are written (empty if need be) whenever a later one is. Sections so far:
 //! 1. Carriers queued at full flags ([`Flag::waiting`]).
+//! 2. Ruins found ([`World::found`]) and dig sites ([`Building::dig`]). Ruins themselves are derived
+//!    on load, so a found ruin or dig site whose ruin is no longer there is dropped.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 
 use crate::economy::*;
@@ -87,6 +90,14 @@ impl World {
         }
         validate(&world)?;
         world.ruins = Ruins::of_loaded(&world);
+        // Found ruins and digs refer to ruins by centre node; drop those the map no longer has.
+        let centres: BTreeSet<NodeId> = world.ruins.all().iter().map(|r| r.node).collect();
+        world.found.retain(|n| centres.contains(n));
+        for b in &mut world.buildings {
+            if b.dig.is_some_and(|d| !centres.contains(&d.ruin)) {
+                b.dig = None;
+            }
+        }
         Ok(world)
     }
 }
@@ -197,10 +208,24 @@ fn write_world(w: &mut Writer, world: &World) {
     // Optional section 1: queues at full flags, as (flag, carriers in arrival order).
     let queues: Vec<(u32, &Vec<u32>)> =
         world.flags.iter().enumerate().filter(|(_, f)| !f.waiting.is_empty()).map(|(i, f)| (i as u32, &f.waiting)).collect();
-    if !queues.is_empty() {
+    let digs: Vec<(u32, Dig)> =
+        world.buildings.iter().enumerate().filter_map(|(i, b)| b.dig.map(|d| (i as u32, d))).collect();
+    let digging = !world.found.is_empty() || !digs.is_empty();
+    if !queues.is_empty() || digging {
         w.list(&queues, |w, (f, q)| {
             w.u32(*f);
             w.list(q, |w, &c| w.u32(c));
+        });
+    }
+    // Optional section 2: ruin centres found, then dig sites as (building, ruin centre, tier).
+    // Whether a site's tier is finished is its building's state.
+    if digging {
+        let found: Vec<NodeId> = world.found.iter().copied().collect();
+        w.list(&found, |w, &n| w.u32(n));
+        w.list(&digs, |w, &(b, d)| {
+            w.u32(b);
+            w.u32(d.ruin);
+            w.u8(d.tier);
         });
     }
 }
@@ -252,6 +277,7 @@ fn read_world(r: &mut Reader) -> Result<World, LoadError> {
             work_timer: r.u32()?,
             cycles: r.u32()?,
             exhausted: r.bool()?,
+            dig: None,
         })
     })?;
     let carriers = r.list(|r| {
@@ -316,6 +342,7 @@ fn read_world(r: &mut Reader) -> Result<World, LoadError> {
         reserved,
         hq: r.u32()?,
         ruins: Ruins::default(),
+        found: BTreeSet::new(),
         produced: r.stock()?,
         stock_target: r.stock()?,
         stored: r.stock()?,
@@ -330,6 +357,27 @@ fn read_world(r: &mut Reader) -> Result<World, LoadError> {
                 return Err(LoadError::Corrupt("flag queue"));
             }
             flag.waiting = queue;
+        }
+    }
+    // Optional section 2 (absent from saves made before digs): ruins found and dig sites.
+    if r.pos < r.data.len() {
+        for n in r.list(|r| r.u32())? {
+            if !world.found.insert(n) {
+                return Err(LoadError::Corrupt("found ruin"));
+            }
+        }
+        for (b, ruin, tier) in r.list(|r| Ok((r.u32()?, r.u32()?, r.u8()?)))? {
+            let taken = world.buildings.iter().any(|x| x.dig.is_some_and(|d| d.ruin == ruin));
+            let building = world.buildings.get_mut(b as usize).ok_or(LoadError::Corrupt("dig site"))?;
+            if building.kind != BuildingKind::DigSite
+                || building.dig.is_some()
+                || taken
+                || !world.found.contains(&ruin)
+                || !(1..=DigTier::ALL.len() as u8).contains(&tier)
+            {
+                return Err(LoadError::Corrupt("dig site"));
+            }
+            building.dig = Some(Dig { ruin, tier });
         }
     }
     Ok(world)
@@ -523,7 +571,9 @@ fn validate(w: &World) -> Result<(), LoadError> {
 
 // ------------------------------------------------------------- enum codes
 
-const DEPOSITS: [Deposit; 6] = [Deposit::None, Deposit::Fish, Deposit::Coal, Deposit::Iron, Deposit::Gold, Deposit::Granite];
+/// Deposits in the order saves store them. Like `Ware::ALL` and `BuildingKind::ALL`, only append
+/// (the `enum_tables_only_grow_at_the_end` test pins the order).
+pub const DEPOSITS: [Deposit; 6] = [Deposit::None, Deposit::Fish, Deposit::Coal, Deposit::Iron, Deposit::Gold, Deposit::Granite];
 
 fn deposit_index(d: Deposit) -> u8 {
     DEPOSITS.iter().position(|&x| x == d).expect("every deposit is listed") as u8
