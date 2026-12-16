@@ -760,6 +760,12 @@ units make 7 piles.
 |---|---|
 | ![The found notice in the walk](concepts/digs/found-notice.png) | ![The dig site panel, during the first dig and after it](concepts/digs/site-panel.png) |
 
+| Stand-in arch at a ruin | Travel menu |
+|---|---|
+| ![A stand-in arch beside the Beacon of Arlimor](concepts/portals/ruin-arch.png) | ![The travel menu in front of the headquarters' arch](concepts/portals/travel-menu.png) |
+
+One trip from the headquarters to a ruin: [MP4](concepts/portals/trip.mp4).
+
 ### Models and effects
 
 Each model is in `live3d::ruins` and built from the house kit (bevelled `hewn` blocks, crags, leaf-cube bushes,
