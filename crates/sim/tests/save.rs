@@ -58,6 +58,24 @@ fn keep_all_round_trips_in_the_existing_stock_targets() {
 }
 
 #[test]
+fn numeric_stock_targets_round_trip() {
+    let mut world = busy(42);
+    world.apply(Command::SetStockTarget { ware: Ware::Bread, target: 5 }).unwrap();
+    world.apply(Command::SetStockTarget { ware: Ware::Fish, target: 0 }).unwrap();
+    world.apply(Command::SetStockTarget { ware: Ware::Tools, target: MAX_STOCK_TARGET }).unwrap();
+    world.apply(Command::KeepAll { ware: Ware::Meat, on: true }).unwrap();
+    let bytes = world.to_bytes();
+    let mut loaded = World::from_bytes(&bytes).expect("loads");
+    assert_eq!(loaded.to_bytes(), bytes);
+    assert_eq!(loaded.stock_target, world.stock_target);
+    assert_eq!((loaded.stock_target[Ware::Bread], loaded.stock_target[Ware::Fish]), (5, 0));
+    assert!(loaded.keeps_all(Ware::Meat));
+    run(&mut world, 2_000);
+    run(&mut loaded, 2_000);
+    assert_eq!(loaded.to_bytes(), world.to_bytes(), "the loaded world keeps to the same targets");
+}
+
+#[test]
 fn damaged_or_foreign_data_is_refused() {
     let bytes = busy(5).to_bytes();
     assert_eq!(World::from_bytes(b"hello").err(), Some(LoadError::NotASave));
@@ -113,6 +131,12 @@ fn a_save_from_before_flag_queues_loads_and_its_waiting_carriers_queue_up() {
     assert_eq!(world.tick, 12_000);
     assert_eq!(standing_at_full_flags(&world), 4);
     assert!(world.flags.iter().all(|f| f.waiting.is_empty()), "old saves have no queues");
+    // Its stock targets are the old two settings: the default, or Keep all (the bread chain and
+    // building materials).
+    for ware in Ware::ALL {
+        let kept = ware.always_kept() || matches!(ware, Ware::Grain | Ware::Flour | Ware::Water | Ware::Bread);
+        assert_eq!(world.stock_target[ware], if kept { u32::MAX } else { STOCK_TARGET }, "{}", ware.name());
+    }
     assert_eq!(world.to_bytes(), BEFORE_QUEUES, "with no queues, a world saves exactly as before");
 
     // On their next update the waiting carriers join the queues of their flags.

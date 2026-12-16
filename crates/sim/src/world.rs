@@ -34,6 +34,8 @@ pub const DONKEY_LOAD: u32 = 64 * 2;
 const MAX_ANIMALS: usize = 20;
 /// Default stock target: producers pause while the warehouses hold this many of their product.
 pub const STOCK_TARGET: u32 = 16;
+/// The highest number the player can set as a stock target; **Keep all** lifts the limit instead.
+pub const MAX_STOCK_TARGET: u32 = 99;
 /// A dig site goes within this many steps of its ruin's footprint.
 pub const DIG_REACH: u32 = 2;
 
@@ -337,6 +339,9 @@ pub enum Command {
     PostDig { site: u32 },
     /// The game checks the walker's aim and landing before requesting a trip.
     Travel { from: Portal, to: Portal },
+    /// Producers of `ware` pause once the warehouses together hold `target` (0 to
+    /// [`MAX_STOCK_TARGET`]). Turns **Keep all** off for that ware.
+    SetStockTarget { ware: Ware, target: u32 },
 }
 
 /// `Clone` lets planners (`pods::plan`) try layouts on a copy.
@@ -725,6 +730,16 @@ impl World {
                     return Err("Building materials are always kept");
                 }
                 self.stock_target[ware] = if on { u32::MAX } else { STOCK_TARGET };
+                Ok(())
+            }
+            Command::SetStockTarget { ware, target } => {
+                if ware.always_kept() {
+                    return Err("Building materials are always kept");
+                }
+                if target > MAX_STOCK_TARGET {
+                    return Err("Stock target too high: use Keep all to lift the limit");
+                }
+                self.stock_target[ware] = target;
                 Ok(())
             }
             Command::PlaceFlag(n) => {
