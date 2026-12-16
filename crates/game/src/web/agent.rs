@@ -76,7 +76,7 @@ pub(super) fn snapshot(app: &App, full_roads: bool, focus: Option<&Focus>, pod_p
     let menu = app.panel();
     let mode = if menu.is_some() { "menu" } else if game.walk.is_some() { "walk" } else { "map" };
     let panel = menu.unwrap_or(if game.palette_open { "palette" } else if game.stock_open { "stock" }
-        else if game.office_open.is_some() { "office" } else { "none" });
+        else if game.office_open.is_some() { "office" } else if game.site_open.is_some() { "site" } else { "none" });
     let tool = match game.tool {
         Tool::Inspect => "inspect".into(),
         Tool::Flag => "flag".into(),
@@ -250,6 +250,11 @@ pub(super) fn snapshot(app: &App, full_roads: bool, focus: Option<&Focus>, pod_p
             write!(json, r#""{ware:?}":{{"x":{},"y":{}}}"#, p.x, p.y).unwrap();
         }
         json.push('}');
+    }
+    // The dig site panel's button that posts the next dig, while it shows.
+    if let Some(post) = game.site_panel().and_then(|p| p.post).filter(|_| menu.is_none()) {
+        let p = post.center();
+        write!(json, r#", "postDigTarget":{{"x":{},"y":{}}}"#, p.x, p.y).unwrap();
     }
     if let Some(plan) = pod_plan { write!(json, r#", "podPlan":{plan}"#).unwrap(); }
     json.push_str(r#", "buildings":["#);

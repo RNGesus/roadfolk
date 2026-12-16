@@ -240,7 +240,7 @@ enum Aim {
 /// walker at `walker` isn't standing in, each with its stand.
 fn sites(world: &World, kind: BuildingKind, start: NodeId, pos: Vec2, walker: Vec2, limit: usize,
     stand: impl Fn(NodeId) -> Option<NodeId>) -> Vec<(NodeId, NodeId)> {
-    nearby(world, start, pos).into_iter().filter(|&n| world.can_place(kind, n) && Walk::build_clear(world, kind, n, walker))
+    nearby(world, start, pos).into_iter().filter(|&n| crate::digs::can_place(world, kind, n) && Walk::build_clear(world, kind, n, walker))
         .filter_map(|n| stand(n).map(|s| (n, s))).take(limit).collect()
 }
 

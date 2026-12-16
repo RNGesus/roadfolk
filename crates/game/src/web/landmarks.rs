@@ -1,8 +1,9 @@
-//! The snapshot's `regions` and `ruins` (`?agent` only). Both are fixed for a world, so the
-//! observer builds them once and reuses them; only a ruin's `view` changes as the walker moves.
+//! The snapshot's `regions`, `ruins` and `portals` (`?agent` only). Regions and ruins are fixed
+//! for a world, so the observer builds them once and reuses them; only a ruin's `view`, whether
+//! it is `found` and its `dig` change (see `crate::digs`).
 //! Region names and ruin titles come from the name generator: they are the only generated text
 //! in the snapshot, and always go through [`json_str`].
-use crate::walk::steering::LandmarkViews;
+use crate::{digs, walk::steering::LandmarkViews};
 use sim::{NodeId, RegionId, Regions, World};
 use std::fmt::Write;
 
@@ -63,7 +64,8 @@ impl Landmarks {
         (world.seed, world.ruins.all().len())
     }
 
-    /// `"regions":[...],"ruins":[...],`. In walk mode `views` (from `Walk::landmark_views`)
+    /// `"regions":[...],"ruins":[...],"portals":[...],`. Each ruin has `found` and, once staked,
+    /// its `dig` (`crate::digs::ruin_json`). In walk mode `views` (from `Walk::landmark_views`)
     /// adds each region's `near` (`[c,r]` or null) and each ruin's `view` (`{"stand":[c,r],
     /// "pitch":P}` or null).
     pub fn json(&self, world: &World, views: Option<&LandmarkViews>) -> String {
@@ -72,12 +74,15 @@ impl Landmarks {
             Some(&near) => format!(r#"{r},"near":{}}}"#, tile_or_null(near)),
             None => format!("{r}}}"),
         }).collect();
-        let ruins: Vec<_> = self.ruins.iter().enumerate().map(|(i, r)| match views.and_then(|v| v.1.get(i)) {
-            Some(Some((stand, pitch))) => format!(r#"{r},"view":{{"stand":{},"pitch":{pitch:.3}}}}}"#, tile(world, *stand)),
-            Some(None) => format!(r#"{r},"view":null}}"#),
-            None => format!("{r}}}"),
+        let ruins: Vec<_> = self.ruins.iter().zip(world.ruins.all()).enumerate().map(|(i, (r, ruin))| {
+            let r = format!("{r},{}", digs::ruin_json(world, ruin.node));
+            match views.and_then(|v| v.1.get(i)) {
+                Some(Some((stand, pitch))) => format!(r#"{r},"view":{{"stand":{},"pitch":{pitch:.3}}}}}"#, tile(world, *stand)),
+                Some(None) => format!(r#"{r},"view":null}}"#),
+                None => format!("{r}}}"),
+            }
         }).collect();
-        format!(r#""regions":[{}],"ruins":[{}],"#, regions.join(","), ruins.join(","))
+        format!(r#""regions":[{}],"ruins":[{}],{},"#, regions.join(","), ruins.join(","), digs::portals_json(world))
     }
 }
 
@@ -107,10 +112,10 @@ mod tests {
         }
         let ruin = &world.ruins.all()[0];
         let (x, y) = world.map.xy(ruin.node);
-        let first = format!(r#"{{"kind":"{:?}","title":{},"tile":[{x},{y}],"radius":{},"region":{}}}"#, ruin.kind,
+        let first = format!(r#"{{"kind":"{:?}","title":{},"tile":[{x},{y}],"radius":{},"region":{},"found":false}}"#, ruin.kind,
             json_str(&ruin.name), ruin.kind.radius(), region_index(&regions, ruin.region));
         assert!(json.contains(&format!(r#""ruins":[{first}"#)), "{json}");
-        assert!(json.ends_with("],"));
+        assert!(json.ends_with(r#"],"portals":[],"#), "{json}");
 
         let mut views = (vec![None; regions.all().len()], vec![None; world.ruins.all().len()]);
         views.0[1] = Some(world.map.node(5, 6));
