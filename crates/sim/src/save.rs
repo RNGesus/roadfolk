@@ -14,6 +14,7 @@
 //! 1. Carriers queued at full flags ([`Flag::waiting`]).
 //! 2. Ruins found ([`World::found`]) and dig sites ([`Building::dig`]). Ruins themselves are derived
 //!    on load, so a found ruin or dig site whose ruin is no longer there is dropped.
+//! 3. Remaining portal cooldown in ticks. Portal locations still come from digs.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
@@ -210,7 +211,7 @@ fn write_world(w: &mut Writer, world: &World) {
         world.flags.iter().enumerate().filter(|(_, f)| !f.waiting.is_empty()).map(|(i, f)| (i as u32, &f.waiting)).collect();
     let digs: Vec<(u32, Dig)> =
         world.buildings.iter().enumerate().filter_map(|(i, b)| b.dig.map(|d| (i as u32, d))).collect();
-    let digging = !world.found.is_empty() || !digs.is_empty();
+    let digging = !world.found.is_empty() || !digs.is_empty() || world.portal_cooldown > 0;
     if !queues.is_empty() || digging {
         w.list(&queues, |w, (f, q)| {
             w.u32(*f);
@@ -227,6 +228,9 @@ fn write_world(w: &mut Writer, world: &World) {
             w.u32(d.ruin);
             w.u8(d.tier);
         });
+    }
+    if world.portal_cooldown > 0 {
+        w.u32(world.portal_cooldown);
     }
 }
 
@@ -343,6 +347,7 @@ fn read_world(r: &mut Reader) -> Result<World, LoadError> {
         hq: r.u32()?,
         ruins: Ruins::default(),
         found: BTreeSet::new(),
+        portal_cooldown: 0,
         produced: r.stock()?,
         stock_target: r.stock()?,
         stored: r.stock()?,
@@ -378,6 +383,13 @@ fn read_world(r: &mut Reader) -> Result<World, LoadError> {
                 return Err(LoadError::Corrupt("dig site"));
             }
             building.dig = Some(Dig { ruin, tier });
+        }
+    }
+    // Optional section 3: a trip still cooling down.
+    if r.pos < r.data.len() {
+        world.portal_cooldown = r.u32()?;
+        if !(1..=PORTAL_COOLDOWN).contains(&world.portal_cooldown) {
+            return Err(LoadError::Corrupt("portal cooldown"));
         }
     }
     Ok(world)
