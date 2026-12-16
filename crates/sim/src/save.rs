@@ -523,7 +523,9 @@ fn validate(w: &World) -> Result<(), LoadError> {
 
 // ------------------------------------------------------------- enum codes
 
-const DEPOSITS: [Deposit; 6] = [Deposit::None, Deposit::Fish, Deposit::Coal, Deposit::Iron, Deposit::Gold, Deposit::Granite];
+/// Deposits in the order saves store them. Like `Ware::ALL` and `BuildingKind::ALL`, only append
+/// (the `enum_tables_only_grow_at_the_end` test pins the order).
+pub const DEPOSITS: [Deposit; 6] = [Deposit::None, Deposit::Fish, Deposit::Coal, Deposit::Iron, Deposit::Gold, Deposit::Granite];
 
 fn deposit_index(d: Deposit) -> u8 {
     DEPOSITS.iter().position(|&x| x == d).expect("every deposit is listed") as u8
