@@ -426,11 +426,18 @@ struct PersonImages {
 /// Ray-marches `sc` (modelled at `scale`) into a [`TexelGrid`], using a conservative AABB slab
 /// early-out so empty rays skip marching.
 fn ray_march(sc: &Scene, scale: f32) -> TexelGrid {
+    march_view::<false>(sc, scale)
+}
+
+// Keep the footprint centre, vertical scale and face grid fixed. The walk sees only a
+// quarter as much of the tops (8° instead of 29.5°). Only the offline atlas uses this view.
+fn march_view<const WALK: bool>(sc: &Scene, scale: f32) -> TexelGrid {
     let f = Field::new(sc);
     let a = A * DENSITY / PX_PER_WORLD / scale;
     let hh = MODEL_H * DENSITY / PX_PER_WORLD / scale;
     let size = [sc.w as f32, sc.d as f32, sc.h as f32];
-    let k = hh / a;
+    let rise = a * if WALK { 0.125 } else { 0.5 };
+    let k = hh / (2.0 * rise);
     let dl = (2.0 * k * k + 1.0).sqrt();
     let dn = [-k / dl, -k / dl, -1.0 / dl];
     let sun = {
@@ -477,16 +484,16 @@ fn ray_march(sc: &Scene, scale: f32) -> TexelGrid {
         Some((tmin, tmax))
     };
     // Image space: the footprint's centre lands on a texel corner.
-    let project = |p: V3| ((p[0] - p[1]) * a + size[1] * a, (p[0] + p[1]) * a / 2.0 - p[2] * hh + size[2] * hh);
+    let project = |p: V3| ((p[0] - p[1]) * a + size[1] * a, (p[0] + p[1]) * rise - p[2] * hh + size[2] * hh);
     let centre = project([size[0] / 2.0, size[1] / 2.0, 0.0]);
     let shift = (centre.0.fract(), centre.1.fract());
     let width = ((size[0] + size[1]) * a + 2.0 * MARGIN).ceil() as usize + 1;
-    let height = ((size[0] + size[1]) * a / 2.0 + size[2] * hh + 2.0 * MARGIN).ceil() as usize + 1;
+    let height = ((size[0] + size[1]) * rise + size[2] * hh + 2.0 * MARGIN).ceil() as usize + 1;
     let anchor = ((centre.0 - shift.0 + MARGIN).round(), (centre.1 - shift.1 + MARGIN).round());
     // The ray through image point (sx, sy), from the top of the box.
     let origin = |sx: f32, sy: f32| {
         let (x, y) = (sx - MARGIN + shift.0 - size[1] * a, sy - MARGIN + shift.1 - size[2] * hh);
-        let sum = 2.0 * (y + size[2] * hh) / a;
+        let sum = (y + size[2] * hh) / rise;
         let diff = x / a;
         [(sum + diff) / 2.0, (sum - diff) / 2.0, size[2]]
     };
@@ -530,7 +537,10 @@ fn ray_march(sc: &Scene, scale: f32) -> TexelGrid {
                     // The part: the last shape covering the point just inside the surface.
                     let inside = at(p, n, -0.05);
                     let part = sc.prims.iter().rposition(|q| q.mat.is_some() && q.sdf.d(inside) <= 0.0).unwrap_or(usize::MAX);
-                    hits.push((paint, look::face_light(n) * lit, t / dl / scale, part, direct_sun));
+                    // Near horizontal, depth measured down from the box lid loses the
+                    // separation between overlapping limbs. Measure along the view instead.
+                    let depth = if WALK { p[0] * dn[0] + p[1] * dn[1] + p[2] * dn[2] } else { t / dl };
+                    hits.push((paint, look::face_light(n) * lit, depth / scale, part, direct_sun));
                 }
             }
             // The nearest material that [`FRONT_RAYS`] rays hit (a thin one fewer), else the one
@@ -770,11 +780,14 @@ fn render_person_variant(sc: &Scene, facing: u32, trade: Trade, variant: usize) 
 
 /// Ray-marches `sc` once and shades all [`VARIANTS`] palette variants sharing one shirt layer.
 fn render_person_variants(sc: &Scene, facing: u32, trade: Trade) -> PersonImages {
-    let grid = ray_march(sc, FOLK);
+    shade_person(&ray_march(sc, FOLK), facing, trade)
+}
+
+fn shade_person(grid: &TexelGrid, facing: u32, trade: Trade) -> PersonImages {
     let f = Some(facing % 4);
-    let im0 = shade_grid(&grid, Some(Mat::Shirt), f, Some(palette_for(trade, 0)));
-    let im1 = shade_grid(&grid, None, f, Some(palette_for(trade, 1)));
-    let im2 = shade_grid(&grid, None, f, Some(palette_for(trade, 2)));
+    let im0 = shade_grid(grid, Some(Mat::Shirt), f, Some(palette_for(trade, 0)));
+    let im1 = shade_grid(grid, None, f, Some(palette_for(trade, 1)));
+    let im2 = shade_grid(grid, None, f, Some(palette_for(trade, 2)));
     PersonImages {
         width: im0.width,
         height: im0.height,
@@ -1136,6 +1149,20 @@ fn outfit_range(trade: Trade, id: u32) -> Option<std::ops::Range<usize>> {
     Some(block * OUTFIT_SLOTS..(block + 1) * OUTFIT_SLOTS)
 }
 
+/// Walk atlas columns are poses. Each outfit has three body rows and a shirt mask.
+/// Pad each cell to keep neighbouring silhouettes apart in the mip chain.
+pub const WALK_CELL: (usize, usize) = (32, 48);
+pub const WALK_ANCHOR: (usize, usize) = (16, 38);
+pub const WALK_ATLAS: &[u8] = include_bytes!("../../../assets/walk-settlers.png");
+
+pub fn walk_cells(trade: Trade, id: u32, dir: Vec2, moving: bool, phase: f32, carrying: bool) -> (usize, usize, usize) {
+    // Put the capped carrier first, then use exactly the map's outfit order.
+    let outfit = outfit_range(trade, id).map_or(0, |r| 1 + r.start / OUTFIT_SLOTS);
+    let row = outfit * (VARIANTS + 1);
+    let col = person_slot(carrying, facing(dir), person_frame(moving, phase));
+    (col, row + id as usize % VARIANTS, row + VARIANTS)
+}
+
 pub struct Walkers<'a>(&'a [Uploaded]);
 
 impl<'a> Walkers<'a> {
@@ -1374,6 +1401,85 @@ impl PixelFolk {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn walk_pose(outfit: usize, slot: usize) -> PersonImages {
+        let (trade, clothes) = match outfit {
+            0 => (Trade::Carrier, Outfit::CarrierCap),
+            1 => (Trade::Carrier, Outfit::CarrierBare),
+            i => {
+                let trade = Trade::WORKER_TRADES[i - 2];
+                (trade, Outfit::of_trade(trade))
+            }
+        };
+        let f = (slot / PERSON_FRAMES % FACINGS) as u32;
+        let sc = walker_outfit(slot % PERSON_FRAMES, slot >= OUTFIT_SLOTS / 2, clothes).turned(f);
+        let mut grid = march_view::<true>(&sc, FOLK);
+        // From below the sou'wester the top of the forehead catches a bright strip.
+        // Keep the skin under the brim in the same shade as the brow.
+        if trade == Trade::Fisher && f < 2 {
+            let brow = (grid.anchor.1 - HEAD_Z * grid.hh).round() as usize - 1;
+            for t in grid.texels[..brow * grid.width].iter_mut().flatten() {
+                if Some(t.part) == grid.head_part && t.paint.0 == Mat::Skin {
+                    t.light = 0.45;
+                }
+            }
+        }
+        shade_person(&grid, f, trade)
+    }
+
+    const OUTFITS: usize = 2 + Trade::WORKER_TRADES.len();
+    const WIDTH: usize = WALK_CELL.0 * OUTFIT_SLOTS;
+    const HEIGHT: usize = WALK_CELL.1 * (VARIANTS + 1) * OUTFITS;
+
+    // Regenerate the checked-in texture with WALK_ATLAS=/path/to/walk-settlers.png.
+    #[test]
+    #[ignore]
+    fn bake_walk_atlas() {
+        let Ok(path) = std::env::var("WALK_ATLAS") else { return };
+        let mut pixels = vec![0; WIDTH * HEIGHT * 4];
+        for outfit in 0..OUTFITS {
+            for col in 0..OUTFIT_SLOTS {
+                let im = walk_pose(outfit, col);
+                let x = col * WALK_CELL.0 + WALK_ANCHOR.0 - im.anchor.0 as usize;
+                for (layer, rgba) in im.bodies.iter().chain([&im.shirt]).enumerate() {
+                    let row = outfit * (VARIANTS + 1) + layer;
+                    let top = row * WALK_CELL.1 + WALK_ANCHOR.1 - im.anchor.1 as usize;
+                    assert!(x + im.width <= (col + 1) * WALK_CELL.0 && top + im.height <= (row + 1) * WALK_CELL.1);
+                    for (dy, line) in rgba.chunks_exact(im.width * 4).enumerate() {
+                        // export_png flips the rows.
+                        let dst = ((HEIGHT - 1 - top - dy) * WIDTH + x) * 4;
+                        pixels[dst..dst + line.len()].copy_from_slice(line);
+                    }
+                }
+            }
+        }
+        macroquad::texture::Image { bytes: pixels, width: WIDTH as u16, height: HEIGHT as u16 }.export_png(&path);
+    }
+
+    #[test]
+    fn walk_atlas_matches_the_outfit_and_phase() {
+        let atlas = macroquad::texture::Image::from_file_with_format(WALK_ATLAS, None).unwrap();
+        assert_eq!((atlas.width as usize, atlas.height as usize), (WIDTH, HEIGHT));
+        for (i, trade) in [Trade::Carrier, Trade::Carrier].into_iter().chain(Trade::WORKER_TRADES).enumerate() {
+            let id = (i % VARIANTS) as u32;
+            let f = i % FACINGS;
+            let dir = [Vec2::ONE, Vec2::new(-1., 1.), -Vec2::ONE, Vec2::new(1., -1.)][f];
+            let moving = i % 2 == 0;
+            let carrying = i % 3 == 0;
+            let (col, body, shirt) = walk_cells(trade, id, dir, moving, 0.5, carrying);
+            let slot = person_slot(carrying, f, if moving { 2 } else { STAND });
+            assert_eq!(col, slot);
+            let im = walk_pose(i, slot);
+            for (row, layer) in [(body, &im.bodies[id as usize]), (shirt, &im.shirt)] {
+                let x = col * WALK_CELL.0 + WALK_ANCHOR.0 - im.anchor.0 as usize;
+                let y = row * WALK_CELL.1 + WALK_ANCHOR.1 - im.anchor.1 as usize;
+                for (dy, line) in layer.chunks_exact(im.width * 4).enumerate() {
+                    let start = ((y + dy) * WIDTH + x) * 4;
+                    assert_eq!(&atlas.bytes[start..start + line.len()], line, "stale walk atlas for {trade:?}, row {row}");
+                }
+            }
+        }
+    }
 
     fn opaque(im: &Image, rgba: &[u8]) -> usize {
         (0..im.width * im.height).filter(|i| rgba[i * 4 + 3] > 0).count()

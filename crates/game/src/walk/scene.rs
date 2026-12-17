@@ -504,6 +504,7 @@ pub struct Scene {
     /// The same shader for dynamic geometry still batched through macroquad.
     material: Material,
     shade: Material,
+    settlers: Texture2D,
     nature: Models,
     /// Each site's meshes, including grass fitted to the hillside. The variant
     /// counts sites of this kind even when the accent colours cycle.
@@ -531,6 +532,7 @@ impl Scene {
             gpu: Renderer::new(VERTEX, FRAGMENT),
             material: walk_material(),
             shade: shade::material(),
+            settlers: settler_texture(),
             nature: Models::default(),
             ruins: HashMap::new(),
             yards: yards::Yards::default(),
@@ -1294,9 +1296,8 @@ impl Scene {
                 let kind = Kind::Animal(Animal::PackDonkey, frame);
                 self.gpu.draw(view, self.nature.mesh(kind), Instance::at(model_at(p, yaw, ANIMAL_SCALE)));
             } else {
-                let (body, cloth) = game.art.settler(trade, id, dir, w.is_moving(), phase, load.is_some());
-                body.billboard(p, right, scale, WHITE);
-                cloth.billboard(p, right, scale, crate::shirt_tint(shirt));
+                let cells = pixfolk::walk_cells(trade, id, dir, w.is_moving(), phase, load.is_some());
+                draw_settler(&self.settlers, cells, p, right, shirt);
             }
             if let (Some(px), Some(ware)) = (folk, load) {
                 let h = if donkey {
@@ -1304,7 +1305,10 @@ impl Scene {
                 } else {
                     pixfolk::head_top(trade) * scale
                 };
-                px.ware(crate::ware_index(ware)).billboard(p + Vec3::Z * h, right, scale, WHITE);
+                // Keep the load just in front of the cap. Coplanar billboards can
+                // leave a hairline through the load on a 16-bit depth buffer.
+                let at = if donkey { p } else { p - forward.extend(0.) * 0.04 };
+                px.ware(crate::ware_index(ware)).billboard(at + Vec3::Z * h, right, scale, WHITE);
             }
         };
         // Wares waiting at the flags, in the map's places round the pole (`Game::draw_flag`).
@@ -1652,6 +1656,31 @@ fn puff_texture(soft: bool) -> Texture2D {
     let texture = Texture2D::from_image(&image);
     texture.set_filter(FilterMode::Linear);
     texture
+}
+
+// Decode once per walk scene. Returning to the map keeps the scene for the next walk.
+fn settler_texture() -> Texture2D {
+    let image = Image::from_file_with_format(pixfolk::WALK_ATLAS, Some(ImageFormat::Png)).expect("walk settler atlas");
+    crate::art::mip_texture(image.width as u32, image.height as u32, &image.bytes, true)
+}
+
+/// The same upright quad as Sprite::billboard, with both layers in one texture.
+fn draw_settler(tex: &Texture2D, (col, body, cloth): (usize, usize, usize), at: Vec3, right: Vec3, shirt: Color) {
+    let (w, h) = pixfolk::WALK_CELL;
+    let (x, y) = pixfolk::WALK_ANCHOR;
+    let pixel = FOLK_SCALE / pixfolk::DENSITY;
+    let top = at + (Vec3::Z * y as f32 - right * x as f32) * pixel;
+    let across = right * (w as f32 * pixel);
+    let down = -Vec3::Z * (h as f32 * pixel);
+    let cell = vec2(w as f32 / tex.width(), h as f32 / tex.height());
+    let gl = unsafe { get_internal_gl() }.quad_gl;
+    gl.texture(Some(tex));
+    gl.draw_mode(DrawMode::Triangles);
+    for (row, tint) in [(body, WHITE), (cloth, crate::shirt_tint(shirt))] {
+        let corner = |u, v| Vertex::new2(top + down * v + across * u, cell * vec2(col as f32 + u, row as f32 + v), tint);
+        let vertices = [corner(0., 0.), corner(0., 1.), corner(1., 1.), corner(1., 0.)];
+        gl.geometry(&vertices, &[0, 1, 2, 0, 2, 3]);
+    }
 }
 
 fn grounded(map: &Map, p: Vec2, lift: f32) -> Vec3 {
