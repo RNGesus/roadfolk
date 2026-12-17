@@ -1287,11 +1287,16 @@ fn tower_vein(g: &mut Geo, o: Vec2, s: f32, fracture: f32, top: f32) {
     // Across the cut: undisturbed wall, chipped lip, shadowed bank, mineral bed, far lip.
     let across = [-1.64, -1.22, -0.93, -0.56, 0.06, 0.52, 0.89, 1.51, 1.78];
     let depth = [0.0, 0.02, 0.47, 0.54, 0.47, 0.44, 0.42, 0.04, 0.0];
-    let crystal = [vec3(9., 53., 57.), vec3(9., 142., 147.), vec3(39., 183., 181.), vec3(12., 148., 151.), vec3(8., 65., 71.)];
+    let crystal = [vec3(9., 53., 57.), vec3(8., 122., 129.), vec3(14., 204., 202.), vec3(10., 130., 137.), vec3(8., 65., 71.)];
     let root = SEAM_ROOT;
-    let length = fracture - root;
     let head = top - 0.65;
-    let levels = [-100., root - 0.44, root, root + 0.20 * length, root + 0.46 * length, root + 0.70 * length, root + 0.86 * length, head, top, 100.];
+    // Short, oblique flakes across the bed. Leave room at either end for the
+    // slanted tip and foot, and keep the cuts apart even at the outer lips.
+    let mut levels = vec![-100., root - 0.44, root];
+    for i in 0..15 {
+        levels.push(root + 2.4 + (head - root - 4.2) * (i as f32 + 0.32 * hash01(i)) / 14.0);
+    }
+    levels.extend([head, top, 100.]);
     let n = Vec3::X * s;
     let u = |p: Vec3| ((p.y - o.y) * s - (TOWER_BAND.1 - SEAM_IN)) / SEAM_WIDTH_SCALE;
     // The stone returns from the slanted head of the crystal to the back of the notch.
@@ -1302,9 +1307,9 @@ fn tower_vein(g: &mut Geo, o: Vec2, s: f32, fracture: f32, top: f32) {
         let cut = if level == levels[1] || level == root {
             1.03 * u(p).clamp(across[2], across[6]) + 0.46
         } else if level == head { head_slope(p) } else if level > root && level < head {
-            // Oblique ends of the long crystal facets. Each stops at its neighbour's edge.
+            // Oblique ends of the crystal facets. Each stops at its neighbour's edge.
             let span = u(p).clamp(across[0], across[8]);
-            if level == levels[3] || level == levels[5] { 0.82 * span } else { -0.67 * span }
+            (hash01(level.to_bits()) - 0.5) * 0.62 * span
         } else { 0.0 };
         p.z - level - cut
     };
@@ -1351,7 +1356,7 @@ fn tower_vein(g: &mut Geo, o: Vec2, s: f32, fracture: f32, top: f32) {
                 // crack. Higher up it follows only the outward faces of the courses.
                 let wall = mid.z < 41.0 || v[0].normal.truncate().dot(n) > 0.4;
                 let bed = bank && (3..=6).contains(&band) && row >= 2 && row < levels.len() - 3 && (mid.x - o.x) * s > 9.15 && wall;
-                // A long diagonal cleavage splits the two clear middle slivers. It
+                // A diagonal cleavage splits each of the two middle slivers. It
                 // crosses the underlying wall triangles on one plane, keeping the
                 // facets continuous when the crystal passes a course or a crack.
                 let blade = bed && (band == 4 || band == 5);
@@ -1372,9 +1377,9 @@ fn tower_vein(g: &mut Geo, o: Vec2, s: f32, fracture: f32, top: f32) {
                     // the next sliver transmitted across their shared edge.
                     let mineral = bed.then(|| {
                         let gleam = if blade && half == (row + band) % 2 {
-                            vec3(52., 32., 30.) * hash01((row * 83 + band * 17) as u32)
+                            vec3(24., 30., 29.) * hash01((row * 83 + band * 17) as u32)
                         } else { Vec3::ZERO };
-                        let value = 0.90 + 0.16 * hash01((row * 47 + band * 257) as u32);
+                        let value = 0.855 + 0.18 * hash01((row * 47 + band * 257) as u32);
                         [crystal[band - 3], crystal[band - 2]].map(|c| c * value + gleam)
                     });
                     let base = g.vertices.len() as u32;
@@ -1421,7 +1426,7 @@ fn tower_vein(g: &mut Geo, o: Vec2, s: f32, fracture: f32, top: f32) {
                                 let root_light = (height(at, root) / 0.65).clamp(0.0, 1.0);
                                 // Let the outer slivers go dark where they meet
                                 // the stone. The middle catches light across the cut.
-                                let t = if blade { 0.33 + 0.34 * f } else { f };
+                                let t = if blade { 0.12 + 0.76 * f } else { f };
                                 let c = a.lerp(b, t) * (0.86 + 0.14 * root_light);
                                 vert.color[..3].copy_from_slice(&c.to_array().map(|v| v as u8));
                                 vert.normal.w = super::Grain::Rune as u8 as f32;
@@ -1681,11 +1686,14 @@ fn tower_crag(g: &mut Geo, rng: &mut Rng, base: &[Vec2], out: Vec2, top: f32, fa
         let shelf = p - out * 0.34 - v * rng.range(0.12, 0.69);
         let z = top * (0.44 + v.dot(flank.perp()) * 0.18) + rng.range(-0.52, 0.52);
         let bite = (v.dot(flank) + 0.28).clamp(0.0, 1.0) * rng.range(0.72, 1.18) * (top * 0.19).min(2.6);
+        // The tall crags have lost a corner towards the back of the tower.
+        // Leave the shelf in place and break the rim above it in two planes.
+        let rear = if top > 17.0 { (-v.x - v.y - 0.45).max(0.0) } else { 0.0 };
         let step = shelf - flank * bite;
-        let brow = step - v * batter;
-        let lid = brow - v * rim;
-        let h = height(lid) + nick;
-        let shoulder = h - rim * rng.range(0.70, 1.65);
+        let brow = step - v * (batter + 1.15 * rear);
+        let lid = brow - v * (rim + 0.65 * rear);
+        let h = height(lid) + nick - 1.7 * rear;
+        let shoulder = h - rim * rng.range(0.70, 1.65) - 1.2 * rear;
         let ledge = z.min(shoulder - 1.1 - bite * 0.28);
         profile.push([p.extend(-2.2), shelf.extend(ledge), step.extend(ledge + bite * 0.28),
             brow.extend(shoulder), lid.extend(h)]);
@@ -1920,10 +1928,17 @@ fn tower_course(g: &mut Geo, o: Vec2, (lo, hi, foot, head): (f32, f32, f32, f32)
             }
             return;
         }
-        for (ring, z, n) in [(a, foot, -Vec3::Z), (b, head, Vec3::Z)] {
-            for i in 0..8 {
-                face_to(g, stone, 1.06, n, &[ring[i], ring[(i + 1) % 8], o.extend(z)]);
-            }
+        // Use the vein's uninked basalt inside the joint too. Seen from
+        // below, the ink shell on the flat ledge breaks into dots.
+        let lid = chamfered(o, Vec2::splat(hi - 0.08), head + 0.18, 0.1);
+        for i in 0..8 {
+            let k = (i + 1) % 8;
+            let n = (b[k] - b[i]).cross(lid[i] - b[i]).normalize();
+            let start = g.vertices.len();
+            face_to(g, stone, 0.38, n, &[b[i], b[k], lid[k], lid[i]]);
+            face_to(g, stone, 0.86, Vec3::Z, &[lid[i], lid[k], o.extend(lid[i].z)]);
+            for v in &mut g.vertices[start..] { v.normal.w = super::Grain::VeinBank as u8 as f32; }
+            face_to(g, stone, 1.06, -Vec3::Z, &[a[i], a[k], o.extend(foot)]);
         }
     });
 }
@@ -2257,12 +2272,11 @@ fn watchtower(ground: &dyn Fn(Vec2) -> f32) -> RuinModel {
         tower_vein(&mut g, o, s, fracture, notch);
         if SEAM_GLOW {
             let from = SEAM_ROOT + 1.45;
-            let to = fracture - 0.8;
+            let to = (fracture - 0.8).min(notch - 1.0);
             let count = ((to - from) / 1.65).round() as usize;
             for i in 0..count {
                 let z = from + (to - from) * (i as f32 + 0.5) / count as f32;
-                if z > notch - 0.8 { break; }
-                halos.push(Halo { at: o3 + vec3(s * (vein_face(z) + 0.05), s * (h - SEAM_IN), z), r: 1.45, strength: 0.13, tune: "watchtower.vein" });
+                halos.push(Halo { at: o3 + vec3(s * (vein_face(z) + 0.16), s * (h - SEAM_IN + 0.24), z), r: 2.12, strength: 0.096, tune: "watchtower.vein" });
             }
         }
     }
