@@ -287,8 +287,9 @@ pub fn bakery_running(b: &Building) -> bool {
 /// The headless trial a layout must pass before [`Planner`] offers it: from each of these tick
 /// offsets after planning (the scout pauses a little after the plan appears), build it with Keep
 /// all on Bread and run until both Bakeries have run [`TRIAL_STREAK`] ticks without a pause,
-/// within [`TRIAL_LIMIT`] ticks.
-pub const TRIAL_STARTS: [u32; 3] = [0, 400, 800];
+/// within [`TRIAL_LIMIT`] ticks. Six starts, not three: a layout can pass 0, 400 and 800 and
+/// still stall from a start in between (seed 36's first 2+5 layout once workers walk in, #57).
+pub const TRIAL_STARTS: [u32; 6] = [0, 100, 300, 400, 600, 800];
 pub const TRIAL_LIMIT: u32 = 20_000;
 pub const TRIAL_STREAK: u32 = 6_000;
 
@@ -314,9 +315,11 @@ pub struct Search {
 /// The searches [`Planner`] works through, in order, until a layout passes every trial. The first
 /// is the original picker; the later ones run only on maps where it finds nothing that passes,
 /// so a map it covers keeps its plan. They move one Farm, then two, from the first pod's Mill to
-/// the second's: on seeds 1–60 that covers four more maps (32, 42 and 46 with 3 + 4, 36 with
-/// 2 + 5). On the three maps still left (1, 12, 22) no layout passed in any split, even with hubs
-/// up to 10 steps out, trunks up to 8, sides 60° apart, 600 pairs and 30 trials.
+/// the second's: on seeds 1–60 that covers six more maps (32, 42 and 46 with 3 + 4; 16, 36 and
+/// 50 with 2 + 5). Seeds 12 and 22 have no sites for any split. On seed 1 no layout passed in any
+/// split, even with hubs up to 10 steps out, trunks up to 8, sides 60° apart, 600 pairs and 30
+/// trials; seed 48 stopped passing once workers walk to their buildings. The `bread_pods` report
+/// prints the current picks.
 pub const SEARCHES: [Search; 3] = [
     Search { radius: 6, trunk: 4, side: 0., farms: FARMS, pairs: 60, trials: 6 },
     Search { radius: 6, trunk: 4, side: 0., farms: [3, 4], pairs: 60, trials: 6 },

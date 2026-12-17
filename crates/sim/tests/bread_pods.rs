@@ -22,8 +22,9 @@ use sim::*;
 const SEEDS: [(u64, usize); 4] = [(7, 0), (20, 0), (46, 1), (36, 2)];
 /// Ticks the world runs after planning before the first command: the live game plans on its
 /// first `?agent` frames and runs a little before a scout pauses it. The planner's own trials
-/// start at `pods::TRIAL_STARTS` (0, 400, 800); these are other ticks.
-const STARTS: [u32; 3] = [100, 300, 600];
+/// start at `pods::TRIAL_STARTS` (0, 100, 300, 400, 600, 800); these are the other hundreds in
+/// that 0–800 window, so the test still checks starts the planner never tried.
+const STARTS: [u32; 3] = [200, 500, 700];
 const LIMIT: u32 = 20_000;
 const STREAK: u32 = 6_000;
 
@@ -78,6 +79,7 @@ fn picked_hub_pods_keep_both_bakeries_running_for_6000_ticks() {
         assert_eq!(plan.search, search, "seed {seed}: found by search {search}");
         assert_eq!(plan.pods.each_ref().map(|p| p.farms.len()), pods::SEARCHES[search].farms);
         for start in STARTS {
+            assert!(!pods::TRIAL_STARTS.contains(&start), "start {start} is one the planner trials");
             let (mut world, built) = recipe(seed, &plan, start).unwrap_or_else(|e| panic!("seed {seed} start {start}: {e}"));
             assert_eq!(built, plan.pods, "seed {seed} start {start}: the tools follow the plan");
             let count = |kind| world.buildings.iter().filter(|b| b.kind == kind).count();
