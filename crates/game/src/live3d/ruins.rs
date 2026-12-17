@@ -1930,10 +1930,10 @@ fn tower_course(g: &mut Geo, o: Vec2, (lo, hi, foot, head): (f32, f32, f32, f32)
         }
         // Use the vein's uninked basalt inside the joint too. Seen from
         // below, the ink shell on the flat ledge breaks into dots.
-        let lid = chamfered(o, Vec2::splat(hi - 0.08), head + 0.18, 0.1);
+        let lid = b.map(|p| p + Vec3::Z * 0.22);
         for i in 0..8 {
             let k = (i + 1) % 8;
-            let n = (b[k] - b[i]).cross(lid[i] - b[i]).normalize();
+            let n = (b[k] - b[i]).cross(Vec3::Z).normalize();
             let start = g.vertices.len();
             face_to(g, stone, 0.38, n, &[b[i], b[k], lid[k], lid[i]]);
             face_to(g, stone, 0.86, Vec3::Z, &[lid[i], lid[k], o.extend(lid[i].z)]);
