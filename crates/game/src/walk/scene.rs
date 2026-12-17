@@ -893,7 +893,7 @@ impl Scene {
                 continue;
             }
             let turn = Vec2::from_angle(yaw);
-            let track: Vec<(Vec2, f32)> = live3d::ruins::shrine_track().into_iter().map(|(p, half)| (base.truncate() + turn.rotate(p), half)).collect();
+            let track = live3d::ruins::shrine_track().map(|(p, half)| (base.truncate() + turn.rotate(p), half));
             worn_track(map, &track);
             for i in 0..22u32 {
                 let k = 2 + (hash01(i * 0x3F1 + 7) * (track.len() - 5) as f32) as usize;

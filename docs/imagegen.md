@@ -20,7 +20,7 @@ After the first set, later targets are paintovers of the game itself; see [art-r
 ## Style, every image
 
 - **Camera:** the game's camera looks along (1, 1) in plan, 30° down, so only two walls show.
-- **Light:** high sun from the viewer's left (`SUN` in `shaders.rs`), warm, with soft shadows.
+- **Light:** high sun from the viewer's left (`SUN` in `crates/game/src/live3d/mod.rs`), warm, with soft shadows.
 - **Look:** chunky bevelled masses. Stones are heavy, fused, immovable outcrops, never loose blocks. Vegetation is
   rounded clumps of bevelled leaf cubes. Detail must survive at gameplay size: no thin ivy strands, pebble scatter or
   hairline cracks as main features.

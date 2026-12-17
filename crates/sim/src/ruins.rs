@@ -16,7 +16,7 @@ pub enum RuinKind {
     HarbourLight,
     /// Woodland: a split arch over a sealed round door.
     Shrine,
-    /// Meadow: seven uprights in a ring, two capstones floating above them.
+    /// Meadow: six uprights and two fallen stones in a ring, two capstones floating above them.
     StoneRing,
 }
 

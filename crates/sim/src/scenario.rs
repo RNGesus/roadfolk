@@ -31,25 +31,6 @@ pub enum Scenario {
 }
 
 impl Scenario {
-    pub const ALL: [Scenario; 5] = [
-        Scenario::Economy,
-        Scenario::Disconnected,
-        Scenario::LongRoad,
-        Scenario::Bottleneck,
-        Scenario::Shortage,
-    ];
-
-    /// CLI / query token for this scenario.
-    pub fn name(self) -> &'static str {
-        match self {
-            Scenario::Economy => "economy",
-            Scenario::Disconnected => "disconnected",
-            Scenario::LongRoad => "long-road",
-            Scenario::Bottleneck => "bottleneck",
-            Scenario::Shortage => "shortage",
-        }
-    }
-
     /// Human-readable label for session titles and headless headers.
     pub fn title(self) -> &'static str {
         match self {

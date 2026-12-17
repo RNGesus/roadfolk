@@ -4,10 +4,10 @@
 
 A small Settlers-like proof of concept: flags, roads, one carrier per road (plus a donkey when it gets busy),
 goods routed over the flag graph to the nearest consumer or warehouse, construction sites requesting materials,
-and 24 data-driven building kinds covering the wood/stone, food, mining and metal chains.
+and 26 data-driven building kinds (24 placeable, plus headquarters and dig sites) covering the wood/stone, food, mining and metal chains.
 
 ```
-cargo run --release -p roadfolk               # start menu: continue, new game, load, options
+cargo run --release -p roadfolk               # start menu: continue, demos, new game, load, options
 cargo run --release -p roadfolk -- --demo     # skip the menu: a prepared game with an auto-built economy
 cargo run --release -p roadfolk -- --seed 7   # skip the menu: a new game on map 7 (any text works: --seed meadow)
 cargo run --release -p roadfolk -- --seed 7 --map-size 128   # the same, on a 128×128 map (64, 96 or 128; default 64)
@@ -64,7 +64,7 @@ Press Ctrl+C in the launcher terminal to end the game session.
 
 Screenshots for checking the renderer:
 `roadfolk --demo --warmup 12000 --screenshot shot.png [--size 1600x1000] [--palette] [--stock] [--zoom 2]`;
-add `--menu PAGE` (main, new, load, save or options) to capture a menu page, `--walk` to capture
+add `--menu PAGE` (main, demos, new, load, save or options) to capture a menu page, `--walk` to capture
 the first-person view, and `--screenshot-frame N` to advance N frames at a fixed 60 Hz
 (10 by default), so smoke and other effects have time to build up. Missing output directories
 are created at startup. Screenshots render on a virtual display through `xvfb-run`
@@ -154,7 +154,7 @@ Tip: put flags on long roads (tool `1`): each split adds a carrier and increases
 
 ## Menu, saves and seeds
 The start menu (and `Esc` or the **Menu** button in game, which pauses) has **Continue** (the most recent
-save), **New game**, **Load game**, **Save game** (in game) and **Options**.
+save), **Demos**, **New game**, **Load game**, **Save game** (in game) and **Options**.
 
 - **New game** picks **Standard map** (seed 42) or **Random map**, which rolls a fresh seed each time,
   and the **map size**: 64 × 64 (the default), 96 × 96 or 128 × 128 nodes, `--map-size N` or `?map-size=N` in
@@ -175,7 +175,7 @@ save), **New game**, **Load game**, **Save game** (in game) and **Options**.
 
 ## Economy
 Every building kind is one row in the table in `crates/sim/src/economy.rs` (size, category, cost, and a job:
-warehouse, field worker, workshop or mine).
+warehouse, works office, field worker, workshop, mine or dig).
 - **Sizes.** Small and medium buildings take one node (medium needs its neighbours free of trees and rocks),
   large ones (farm, pig farm, donkey breeder) also cover the W, E, NW and NE nodes, mines need mountain.
   While placing, legal sites show the selected building's size.
@@ -208,7 +208,7 @@ warehouse, field worker, workshop or mine).
   **delayed on the road** (naming the bottleneck flag) or **on the road** (with an ETA). A tool trade's
   worker shows as **no tool in any storehouse** or **worker on the road** (with an ETA). Click an issue to pin it;
   on the map the view also jumps there. The figures come from `crates/sim/src/metrics.rs`, an observer that never changes
-  `World::checksum` or saves: a delivery is congested above 4× its free-flow walking time and stalled above 7×;
+  `World::checksum` or saves: a delivery is congested above 4× its free-flow walking time;
   a good waiting at a flag is busy after 10 s and stalled after 25 s. `--demo disconnected|long-road|bottleneck|shortage`
   builds each case on purpose (`crates/sim/tests/transport_demos.rs`).
 - **Map.** Each start has a flat core, a mountain with all four ores at distance 12 and a lake at distance 10,
@@ -224,6 +224,11 @@ crates/sim    pure simulation, zero dependencies, deterministic (fixed 20 Hz tic
                 Command API, checksum
   scenario.rs   auto-placement helpers (demo economy; a starting point for an AI player)
   save.rs       world to bytes and back: versioned, checksummed, validated on load
+  metrics.rs    non-authoritative transport observer and Works Office diagnostics
+  pods.rs       bread-chain hub pod layout and planner
+  regions.rs    named geography derived from landscape and seed
+  rng.rs        tiny deterministic PRNG (xorshift64*)
+  ruins.rs      landmark ruins derived from landscape, seed and headquarters
 crates/vox    dependency-free shapes shared by the pixel atlas and the walk's animal meshes
   shape.rs      signed distance fields and voxel sampling
   models.rs     tools, grips and stances for workers' work poses
@@ -232,8 +237,11 @@ crates/vox    dependency-free shapes shared by the pixel atlas and the walk's an
   look.rs       face lighting and palette interpolation for the pixel atlas
 crates/game   macroquad renderer + input; turns clicks into sim::Command
   main.rs       start-up, input, and map drawing
+  clock.rs      frame time for simulation, input and rendering; fixed clock in captures
   args.rs       game options, usage and validation
-  web.rs        native arguments and browser URL query parsing
+  web.rs        native arguments and browser URL query parsing; `web/` holds the `?agent` observer
+                (`web/agent.rs` compact JSON state, `web/landmarks.rs` regions/ruins/portals,
+                `web/placement.rs` read-only placement queries)
   hud.rs        top bar, build menu, stock panel, inspector text
   art.rs        the illustrations and the live models baked over them: placement, sheared shadows,
                 construction reveal, emitter points
@@ -248,9 +256,12 @@ crates/game   macroquad renderer + input; turns clicks into sim::Command
   roads.rs      roads as packed earth: rounded corners, verge, ruts, pebbles, tufts; gravel when busy
   gfx.rs        terrain mesh, render targets, shadow layer, bloom + colour grading
   shaders.rs    GLSL: procedural terrain/water, shadow blur, bloom, final grade
+  sunlight.rs   one clock and sun path for map, walk and portraits; baked ground shadows
+  tune.rs       live art knobs from `assets/tune.txt` (`--tune`, `?tune`)
   menu.rs       start/in-game menu: pages, seed field, slot lists, options, autosave
   saves.rs      save slots (meta header + world), options file, text seeds
   preview.rs    map preview for seeds and saves: terrain contours, roads, buildings, HQ
+  digs.rs       dig-site placement, costs and `?agent` ruin/portal state
   store.rs      files natively, localStorage in the browser; clipboard, clock
 assets/buildings  illustrated stand-ins and references, map mill textures, and offline art inputs
 tools/sprites     optional offline FLUX generation and variant picker

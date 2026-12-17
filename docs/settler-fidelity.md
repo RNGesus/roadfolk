@@ -14,7 +14,7 @@ Status: **implemented** in PR #12 (`8eaef90`) on `main` (Steps 1–4 shipped; St
 
 ### Trade outfits (front-right and rear-left standing, 8× nearest-neighbour)
 
-From left to right: **Carrier (cap)**, **Carrier (bare)**, **Farm**, **Woodcutter**, **Forester**, **Hunter**, **Fisher**, **Quarry / other trades**.
+From left to right: **Carrier (cap)**, **Carrier (bare)**, **Farm**, **Woodcutter**, **Forester**, **Hunter**, **Fisher**, **Quarry**. Other non-field trades use carrier outfits and counter sprites.
 
 ![All eight settler outfits, front-right and rear-left views](concepts/settlers-trades.png)
 
@@ -59,7 +59,9 @@ Each settler selects an `Outfit` from its `Trade` (and for carriers, `id % 3 == 
 | **Forester** | Swept-back pointed cap with pale feather | Short draped cloak + gold throat clasp | Cuffed |
 | **Hunter** | Deep pointed ranger hood | Angled back quiver with pale fletching + strap | Cuffed |
 | **Fisher** | Broad oilskin sou'wester with rear rain flap | Pale canvas bib-and-waist apron | Cuffed |
-| **Quarry** *(and other workshops/mines)* | Tied forehead bandana with fluttering back tails | Heavy tan leather workman's apron | Rolled |
+| **Quarry** | Tied forehead bandana with fluttering back tails | Heavy tan leather workman's apron | Rolled |
+
+Only `BuildingKind::Quarry` maps to `Trade::Quarry`; other non-field trades fall back to `Trade::Carrier` and use carrier outfits / bare-headed carrier counter staff.
 
 - **Variants at zero extra ray-march cost:** `render_person_variants()` ray-marches each pose once into a `TexelGrid` and shades **`VARIANTS = 3`** palette variants (skin tone, hair colour, trade-specific accent/cap colour, and beard toggle) sharing one neutral-grey `Mat::Shirt` tint layer.
 - Both overhead map (`main.rs`) and first-person walk (`walk/scene.rs`) select sprites via `Art::settler(trade, id, ...)` and `PixelFolk::worker(pose, id, ...)`.

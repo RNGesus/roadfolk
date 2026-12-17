@@ -8,7 +8,7 @@ beside it, and once its first dig is done it holds a portal (see [Digs](#digs)).
 
 ## Files
 
-All images are in [`concepts/ruins/`](concepts/ruins/). Each ruin has three, named `<ruin>-<view>.png`:
+All images are in [`concepts/ruins/`](concepts/ruins/). Each ruin has the [six-view set](imagegen.md#what-a-set-contains) named `<ruin>-<view>.png` (`front`, `back`, `turnaround`, `plan`, `noeffects`, `distance`), plus optional extra views such as `-right` (an elevation) and `-vapour*` (effect studies). The three most-used views:
 
 | View | What it is | Use it for |
 |---|---|---|

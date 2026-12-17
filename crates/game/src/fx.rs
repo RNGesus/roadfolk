@@ -99,16 +99,10 @@ struct BuildingFx {
 pub struct Fx {
     buildings: Vec<BuildingFx>,
     rng: u32,
+    /// Scratch emitter list for [`Fx::update`], reused across buildings and frames.
+    scratch: Vec<(Emit, Vec2)>,
     /// Seconds of animation so far (stands still while paused).
     pub t: f32,
-}
-
-/// What one building does this frame, for [`Fx::update`].
-pub struct Source<'a> {
-    /// 0 idle, 1 working; eased.
-    pub target: f32,
-    /// Emitters as world px offsets from the node.
-    pub emitters: &'a [(Emit, Vec2)],
 }
 
 impl Fx {
@@ -126,16 +120,25 @@ impl Fx {
         (x >> 8) as f32 / (1u32 << 24) as f32
     }
 
-    /// Advances every building's effects by `dt` seconds (0 while paused). `source(b)` describes
-    /// building `b`; buildings that are gone or not finished give `None`.
-    pub fn update<'a>(&mut self, n: usize, dt: f32, mut source: impl FnMut(usize) -> Option<Source<'a>>) {
+    /// Advances every building's effects by `dt` seconds (0 while paused). For each building `b`,
+    /// `source(b, emitters)` fills `emitters` with its emitters as world px offsets from the node
+    /// and gives its target (0 idle, 1 working; eased); buildings that are gone or not finished
+    /// give `None`. `emitters` is cleared before each call and reused across buildings and frames.
+    pub fn update(&mut self, n: usize, dt: f32, mut source: impl FnMut(usize, &mut Vec<(Emit, Vec2)>) -> Option<f32>) {
         self.buildings.resize_with(n, BuildingFx::default);
         self.t += dt;
         let t = self.t;
-        let (sway, waves, pace) = (crate::tune::get("smoke.sway"), crate::tune::get("smoke.waves"), crate::tune::get("smoke.pace"));
+        let (sway, waves, pace, density) = (
+            crate::tune::get("smoke.sway"),
+            crate::tune::get("smoke.waves"),
+            crate::tune::get("smoke.pace"),
+            crate::tune::get("smoke.density"),
+        );
+        let mut emitters = std::mem::take(&mut self.scratch);
         for b in 0..n {
-            let src = source(b);
-            let target = src.as_ref().map_or(0.0, |s| s.target);
+            emitters.clear();
+            let src = source(b, &mut emitters);
+            let target = src.unwrap_or(0.0);
             let mut fx = std::mem::take(&mut self.buildings[b]);
             // Work starts showing within a second or two and dies down a little slower.
             let rate = if target > fx.activity { 0.8 } else { 0.45 };
@@ -165,10 +168,10 @@ impl Fx {
                 p.pos += p.vel * dt;
             }
             fx.parts.retain(|p| p.age < p.life);
-            if let Some(src) = src {
-                fx.owed.resize(src.emitters.len(), 0.0);
-                for (i, &(kind, at)) in src.emitters.iter().enumerate() {
-                    let rate = self.rate(kind, b, t) * fx.activity;
+            if src.is_some() {
+                fx.owed.resize(emitters.len(), 0.0);
+                for (i, &(kind, at)) in emitters.iter().enumerate() {
+                    let rate = self.rate(kind, b, t, density) * fx.activity;
                     fx.owed[i] += rate * dt;
                     while fx.owed[i] >= 1.0 {
                         fx.owed[i] -= 1.0;
@@ -181,16 +184,17 @@ impl Fx {
             }
             self.buildings[b] = fx;
         }
+        self.scratch = emitters;
     }
 
     /// Particles per second from one emitter of `kind` at full activity. Forges and saws work in
     /// strokes: bursts with pauses between.
-    fn rate(&self, kind: Emit, b: usize, t: f32) -> f32 {
+    fn rate(&self, kind: Emit, b: usize, t: f32, density: f32) -> f32 {
         let beat = |hz: f32, duty: f32| if (t * hz + b as f32 * 0.37).fract() < duty { 1.0 } else { 0.0 };
         match kind {
-            Emit::Smoke => 2.6 * crate::tune::get("smoke.density"),
-            Emit::Soot => 4.5 * crate::tune::get("smoke.density"),
-            Emit::Steam => 3.5 * crate::tune::get("smoke.density"),
+            Emit::Smoke => 2.6 * density,
+            Emit::Soot => 4.5 * density,
+            Emit::Steam => 3.5 * density,
             Emit::Sparks => 60.0 * beat(1.4, 0.2),
             Emit::Dust => 22.0 * beat(0.6, 0.6),
             Emit::Glow => 0.0,
@@ -229,14 +233,14 @@ impl Fx {
     /// Draws building `b`'s glows and particles: `node` is its node on screen, `z` world-to-screen,
     /// `brush` the soft vapour dot the plumes are drawn with.
     /// Call right after drawing the building, so whatever stands in front covers them.
-    pub fn draw(&self, b: usize, node: Vec2, z: f32, emitters: &[(Emit, Vec2)], brush: &Texture2D) {
+    pub fn draw(&self, b: usize, node: Vec2, z: f32, emitters: impl Iterator<Item = (Emit, Vec2)>, brush: &Texture2D) {
         let Some(fx) = self.buildings.get(b) else { return };
         if fx.activity <= 0.01 && fx.parts.is_empty() {
             return;
         }
         // Snapped to whole screen pixels, so particles sit on the same grid as the sprites.
         let snap = |p: Vec2| (node + p * z).round();
-        for &(_, at) in emitters.iter().filter(|(k, _)| *k == Emit::Glow) {
+        for (_, at) in emitters.filter(|(k, _)| *k == Emit::Glow) {
             let a = self.glow(b, at);
             let flicker = a / fx.activity.max(1e-6);
             let c = snap(at);

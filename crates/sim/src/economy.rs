@@ -209,19 +209,6 @@ pub enum Task {
     Farm,
 }
 
-impl Task {
-    pub fn product(self) -> Option<Ware> {
-        match self {
-            Task::CutTree => Some(Ware::Log),
-            Task::PlantTree => None,
-            Task::Quarry => Some(Ware::Stone),
-            Task::Fish => Some(Ware::Fish),
-            Task::Hunt => Some(Ware::Meat),
-            Task::Farm => Some(Ware::Grain),
-        }
-    }
-}
-
 /// One input slot: any of `wares`, up to `cap` of them in stock together.
 #[derive(Clone, Copy, Debug)]
 pub struct Input {
