@@ -683,9 +683,9 @@ vapour stays above the capstone undersides with both strands legible on the map
 
 ## Planned
 
-Dig art and settler reactions, the portal arch's model and the build tasks that give the player items are tracked as
-issues: digs [#17](https://github.com/RNGesus/roadfolk/issues/17), rewards [#44](https://github.com/RNGesus/roadfolk/issues/44),
-portals [#18](https://github.com/RNGesus/roadfolk/issues/18), build tasks and items [#20](https://github.com/RNGesus/roadfolk/issues/20). See the first-person plan [#43](https://github.com/RNGesus/roadfolk/issues/43).
+The remaining work covers dig art, settler reactions and tasks that give the player items. See
+digs [#17](https://github.com/RNGesus/roadfolk/issues/17), rewards [#44](https://github.com/RNGesus/roadfolk/issues/44),
+and build tasks and items [#20](https://github.com/RNGesus/roadfolk/issues/20). See the first-person plan [#43](https://github.com/RNGesus/roadfolk/issues/43).
 
 ## As built
 
@@ -758,8 +758,9 @@ Escape or Close shuts it.
 has one as soon as any ruin has one. Only the player travels; carriers, goods and donkeys keep to the roads.
 The walk graph and `tools/walk-to.mjs` stay walking-only.
 
-- **Arches.** Each portal is drawn as a freestanding stone arch (`walk::portals`, a stand-in until the modelled
-  portal, [#52](https://github.com/RNGesus/roadfolk/issues/52)). Each arch stands on a tile the sim keeps for it
+- **Arches.** The headquarters and ruins share a freestanding stone arch
+  ([model](../crates/game/src/live3d/ruins/portal.rs), [placement](../crates/game/src/walk/portals.rs)).
+  The sim reserves each arch tile
   from the start. Nothing can be built, flagged or planted there, and settlers off the roads go round it, but a
   road may run under the arch, so an arch is never in the way of a road and never moves. Like the ruins, these
   tiles are derived from the generated landscape and never saved. In an older save that has already built,
@@ -771,7 +772,7 @@ The walk graph and `tools/walk-to.mjs` stay walking-only.
     of it where that tile is free, on the side away from its flag and never next to the flag.
   - Each arch faces away from its castle or ruin.
   - A trip lands on the tile the opening faces, or else beside the arch, or last behind it, on the first one
-    that is clear and can be walked to in a straight line. The map marks each arch with a blue dot.
+    that is clear and can be walked to in a straight line.
 - **Travelling.** On foot, within two steps of an arch and looking at it, the prompt reads "E  Travel" with the
   portal's name. E opens the travel menu, which lists every other open portal by name. Click one to go, or
   press Esc or right-click to cancel. A portal with no landing is listed as blocked and can't be picked. The
@@ -804,11 +805,28 @@ units make 7 piles.
 |---|---|
 | ![The found notice in the walk](concepts/digs/found-notice.png) | ![The dig site panel, during the first dig and after it](concepts/digs/site-panel.png) |
 
-| Stand-in arch at a ruin | Travel menu |
-|---|---|
-| ![A stand-in arch beside the Beacon of Arlimor](concepts/portals/ruin-arch.png) | ![The travel menu in front of the headquarters' arch](concepts/portals/travel-menu.png) |
+#### Portal arch
 
-One trip from the headquarters to a ruin: [MP4](concepts/portals/trip.mp4).
+The [painting](concepts/portals/arch-front.png) sets the nine wedge stones, two gold collars and turquoise
+inlay. The [turnaround](concepts/portals/arch-turnaround.png) combines the elevations, plan and rear studies.
+Where the generated views disagree, both faces get the front's light and jewel. The opening stays empty.
+The light is steady and the cooldown is shown by the prompt.
+
+The two feet adjust to the slope independently. The jambs leave at least 17 walk units clear below the
+spring of the arch, about one step. The crown stands about 22 units high, above a mature tree (about 15).
+The map uses the same geometry scaled like the ruins, in one three-quarter view so an east-west portal
+still shows its opening. While the sprite bakes, the map shows a small copy of the painting.
+
+For the [comparison](concepts/portals/arch-lineup.png) and [four sides](concepts/portals/arch-sides.png),
+run `cargo run --locked -p roadfolk -- --walk-lineup target/arch --ruins portal --size 900x900`.
+The painting study uses a shallower angle than the map. The oblique portrait uses the map camera.
+For the [map pair](concepts/portals/arch-map.png), run `--portal-test --seed 7 --zoom 2.8 --screenshot target/portal.png`.
+
+| Arch beside the Beacon of Arlimor | Travel menu |
+|---|---|
+| ![An open arch beside the Beacon of Arlimor](concepts/portals/ruin-arch.png) | ![The travel menu in front of the headquarters' arch](concepts/portals/travel-menu.png) |
+
+[Watch the trip from headquarters to a ruin (MP4)](concepts/portals/trip.mp4).
 
 ### Models and effects
 

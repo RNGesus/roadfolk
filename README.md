@@ -326,7 +326,8 @@ the ruin farthest from the headquarters, then on foot looks at the headquarters'
 with E, clicks the ruin and lands on its landing; it checks the trip back is refused during the 600-tick
 cooldown, runs the cooldown out and travels home. Each step asserts on the walker's `?agent` fields
 (`atPortal`, `facingPortal`, `portalMenu`, `travelTargets`, `portalCooldown`). Besides the dig stages it
-writes `portal-map.png`, `portal-home.png` (looking at the headquarters' arch), `portal-home-wide.png`,
+checks the gateway sprite has baked and writes `portal-map.png` at headquarters, `portal-ruin-map.png` at
+the ruin, `portal-home.png` (looking at the headquarters' arch), `portal-home-wide.png`,
 `portal-home-menu.png`, `portal-cooldown.png`, `portal-ruin.png`, `portal-ruin-wide.png`,
 `portal-ruin-menu.png` and `portal.png`.
 
