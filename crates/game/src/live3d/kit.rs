@@ -1372,23 +1372,37 @@ pub fn barrel(g: &mut Geo, rng: &mut Rng, at: Vec3, r: f32, h: f32, top: Mat) {
 /// end shows its boards.
 pub fn cask(g: &mut Geo, rng: &mut Rng, at: Vec3, axis: Vec3, r: f32, h: f32, top: Mat) {
     let axis = axis.normalize();
-    let bulge = |t: f32| r * (0.86 + 0.14 * (t * PI).sin());
-    let profile: Vec<(f32, f32)> = (0..=6).map(|i| (bulge(i as f32 / 6.0), h * i as f32 / 6.0)).collect();
-    // Separate staves, so the ink marks the joints between them.
-    let staves = 12;
-    for i in 0..staves {
-        let (a0, a1) = (i as f32 / staves as f32 * TAU, (i + 1) as f32 / staves as f32 * TAU);
-        lathe_arc(g, Mat::Plank, jitter(rng, 0.07), at, axis, &profile, 2, a0, a1);
+    let bulge = |t: f32| r * (0.85 + 0.15 * (t * PI).sin());
+    let profile = [0., 0.22, 0.5, 0.78, 1.].map(|t| (bulge(t), h * t));
+    // The walk has no ink pass. Give the twelve staves narrow dark joints that
+    // follow the bulge all the way from head to head, including between hoops.
+    let pitch = TAU / 12.;
+    for i in 0..12 {
+        let start = i as f32 * pitch;
+        let shade = jitter(rng, 0.085) * 0.79;
+        g.one_part(|g| {
+            lathe_arc(g, Mat::Bark, 0.93, at, axis, &profile, 1, start, start + 0.032);
+            lathe_arc(g, Mat::Plank, shade, at, axis, &profile, 2, start + 0.032, start + pitch);
+        });
     }
-    for t in [0.12, 0.88] {
+
+    // Broad forged bands with rolled edges and a narrow binding on each rim.
+    let band = (0.115 * h).min(0.31 * r);
+    for t in [0.17, 0.83] {
         let z = h * t;
-        let rr = bulge(t) + 0.04;
-        lathe(g, Mat::Iron, 1.0, at, axis, &[(rr, z - 0.1), (rr, z + 0.1)], 14);
+        let low = bulge(t - 0.5 * band / h);
+        let high = bulge(t + 0.5 * band / h);
+        lathe(g, Mat::Iron, 1.18, at + axis * z, axis, &[
+            (low - 0.03 * r, -0.5 * band), (low + 0.055 * r, -0.42 * band),
+            (high + 0.055 * r, 0.42 * band), (high - 0.03 * r, 0.5 * band),
+        ], 32);
     }
-    disc(g, top, 1.0, at + axis * (h - 0.12), axis, r * 0.84, 14);
-    lathe(g, Mat::Plank, 0.9, at, axis, &[(r * 0.84, h - 0.12), (r * 0.86, h)], 14);
-    if axis.z.abs() < 0.9 {
-        disc(g, Mat::Plank, 0.92, at + axis * 0.12, -axis, r * 0.84, 14);
+    for (end, inward, fill) in [(at + axis * h, -axis, top), (at, axis, Mat::Plank)] {
+        let inset = (r * 0.12).min(h * 0.08);
+        lathe(g, Mat::Iron, 1.02, end, inward, &[
+            (0.78 * r, inset), (0.78 * r, 0.), (0.89 * r, 0.), (0.91 * r, inset * 0.65), (0.84 * r, inset),
+        ], 32);
+        disc(g, fill, 1., end + inward * inset, -inward, r * 0.80, 32);
     }
 }
 
