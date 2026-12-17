@@ -13,7 +13,10 @@ use macroquad::miniquad::{BlendFactor, BlendState, BlendValue, Equation, Pipelin
 use macroquad::prelude::*;
 use sim::{Map, NodeId, Terrain};
 
-/// Rows of quads per mesh chunk; keeps each draw within macroquad's per-call index budget (5000).
+/// Macroquad's per-call index budget: it drops what a draw call adds past this.
+const DRAW_INDICES: u32 = 5000;
+/// Rows of quads per mesh chunk on the default map; wider maps take fewer, to keep each chunk's
+/// draw within [`DRAW_INDICES`].
 const CHUNK_ROWS: u32 = 12;
 
 pub const BACKGROUND: Color = Color::new(0.06, 0.12, 0.22, 1.0);
@@ -324,8 +327,10 @@ fn terrain_chunks(map: &Map, tw: f32) -> Vec<Chunk> {
 
     let mut chunks = Vec::new();
     let mut y0 = 0;
+    // Two triangles per quad, `w - 1` quads a row.
+    let rows = (DRAW_INDICES / ((map.w - 1) * 6)).clamp(1, CHUNK_ROWS);
     while y0 < map.h - 1 {
-        let y1 = (y0 + CHUNK_ROWS).min(map.h - 1);
+        let y1 = (y0 + rows).min(map.h - 1);
         let nodes: Vec<NodeId> = (y0..=y1).flat_map(|y| (0..map.w).map(move |x| (x, y))).map(|(x, y)| map.node(x, y)).collect();
         let local = |v: NodeId| {
             let (x, y) = map.xy(v);
@@ -341,4 +346,23 @@ fn terrain_chunks(map: &Map, tw: f32) -> Vec<Chunk> {
         y0 = y1;
     }
     chunks
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn terrain_chunks_draw_whole_on_every_map_size() {
+        for size in sim::World::MAP_SIZES {
+            let map = Map::generate(size, size, 7);
+            let chunks = terrain_chunks(&map, 10.0);
+            let triangles: usize = chunks.iter().map(|c| c.mesh.indices.len() / 3).sum();
+            assert_eq!(triangles, ((size - 1) * (size - 1) * 2) as usize, "size {size}: every triangle once");
+            for c in &chunks {
+                assert!(c.mesh.indices.len() <= DRAW_INDICES as usize, "size {size}: {} indices", c.mesh.indices.len());
+                assert!(c.mesh.vertices.len() <= u16::MAX as usize);
+            }
+        }
+    }
 }
