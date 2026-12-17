@@ -113,13 +113,17 @@ vec3 highland_light(vec3 stone, vec3 p, int kind, float edge, vec3 n, vec3 sun, 
     // The shrine's brownstone (13/14). Pale mineral deposits pick out
     // slanting beds across adjacent facets, as on the meadow stones.
     float beds = noise(cleft * vec3(0.21, 0.22, 0.62) + fold * 0.23);
-    float crust = smoothstep(0.48, 0.68, beds * 0.50 + scuff * 0.30 + grit * 0.20);
-    stone *= mix(vec3(0.97, 0.95, 0.95), vec3(1.07, 1.08, 1.10), crust);
-    float crack = (1.0 - smoothstep(0.0, 0.052, joint)) * weather;
-    float chip = (1.0 - smoothstep(0.0, 0.15, joint)) * smoothstep(0.58, 0.93, grain) * weather;
-    float wear = 0.88 + 0.047 * grain + 0.089 * fold + 0.13 * scuff + 0.046 * grit;
-    vec3 face = stone * (wear - 0.15 * crack - 0.08 * min(nearest, 0.65));
-    face += stone * vec3(0.17, 0.13, 0.10) * chip;
+    float crust = smoothstep(0.50, 0.65, beds * 0.50 + scuff * 0.30 + grit * 0.20);
+    stone *= mix(vec3(0.97, 0.94, 0.93), vec3(1.11, 1.10, 1.10), crust);
+    // Brownstone flakes along the bedding. Pale grains catch on one
+    // side of the break, with small pits in the softer beds below.
+    float split = smoothstep(0.47, 0.69, scuff * 0.36 + beds * 0.40 + grain * 0.24);
+    float crack = (1.0 - smoothstep(0.0, 0.064, joint)) * split;
+    float chip = (1.0 - smoothstep(0.0, 0.16, joint)) * smoothstep(0.58, 0.91, grain) * weather;
+    float pits = smoothstep(0.67, 0.81, grit) * (1.0 - crust);
+    float wear = 0.87 + 0.060 * grain + 0.072 * fold + 0.11 * scuff + 0.092 * grit;
+    vec3 face = stone * (wear - 0.23 * crack - 0.16 * pits - 0.08 * min(nearest, 0.65));
+    face += stone * vec3(0.24, 0.19, 0.13) * chip;
     float rim = kind == 14 ? 1.0 - smoothstep(0.03, 0.14 + 0.26 * fold, edge) : 0.0;
     return face * light + stone * vec3(0.28, 0.22, 0.17) * rim * (0.30 + key * 0.70) * (0.54 + 0.46 * grain);
 }

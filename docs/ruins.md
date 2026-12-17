@@ -500,9 +500,10 @@ the disc, left a gap in the arch and all but disappeared above the peak at play 
 - **Keep the curl continuous.** The ring uses overlapping soft dots with a darker fold and a paler edge.
   Keep the samples close together along the rising curve. Scatter them at the source, then draw them
   together and taper the radius. Reducing the sample count breaks a narrow tip into beads.
-- **Fit the source.** The ring’s clouds turn with the floating stones. Here pairs of dots leave a fixed
-  55° arc at the top of the seal. They step back into the opening, drift in an S and emerge above the
-  ridge. Leave sky on either side. The rim glow has its own 50 dots in the walk.
+- **Fit the source.** The ring’s clouds turn with the floating stones. On the shrine, groups of four
+  dots leave the upper 127° of the seal. Each group spreads into a soft billow and takes 29 seconds
+  to rise 35 units. The cloud drifts back through the opening, leaving sky on either side, and fades
+  above the ridge. The rim glow has its own 50 dots in the walk.
 - **Check both cameras.** Walk depth hides the curl behind the stone. The flat map fades it out between
   the lancet top and peak. Both views keep all 400 rising samples. The map halves their initial opacity,
   restores contrast as they rise over grass and uses 25 rim dots. Check the fully baked sprite at 2×.
@@ -523,7 +524,13 @@ and the overhead view to judge alignment. Check the diameter, arc endpoints and 
 
 The blind still comparison favoured the revised curl, scoring effects 2→3 and distance readability
 and overall polish 3→4 out of 5. That review preceded the final centring, darker curl and new ivy.
-Check the [front in motion](concepts/ruins-shrine-vapour.mp4) for the break behind the ridge.
+
+In the [next pass](concepts/ruins/woodland-shrine-pass-lineup.png), the front arch has bevelled
+wedge stones and the right shoulder steps out in ledges. The brownstone has patches of pale grain
+and small pits. Three dark splits taper into the seal, each with a lighter edge. Check the
+[walk view](concepts/ruins/woodland-shrine-pass-walk.png) for the main splits and the
+[close view](concepts/ruins/woodland-shrine-pass-close.png) for the branches. Watch the
+[cloud in motion](concepts/ruins/woodland-shrine-pass-rim.mp4) where it passes behind the ridge.
 
 ## Meadow: the stone ring
 
@@ -826,7 +833,7 @@ tufts). Ink is drawn round the stone only.
     disc higher than in the painting, with the lintel reaching up under it.
   - The back repeats the disc and groove. Only the front has the four ticks.
   - The flanking rocks are blockier than the painting and the rear courses more regular. The ivy leaves have sharper tips than the painted ones.
-  - The violet tip is taller and softer than the painted curl. The disc’s fine fractures fade at distance.
+  - The violet cloud is wider and softer than the painted curl. The disc’s smaller branches fade before the main splits.
 - **Stone ring:**
   - Six uprights and two fallen stones. The extra upright from the initial brief was dropped to match the front.
   - The capstones float over the pairs 1–2 and 3–4.
