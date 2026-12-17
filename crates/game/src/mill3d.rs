@@ -59,7 +59,7 @@ void main() {
     vec3 n = normalize(nrm.xyz);
     float sun = max(dot(n, Sun.xyz), 0.0) * Sun.w * (1.0 - 0.75 * shade);
     float up = 0.5 + 0.5 * n.z;
-    vec3 fill = mix(vec3(0.61, 0.55, 0.53), vec3(0.72, 0.72, 0.78), up);
+    vec3 fill = mix(vec3(0.65, 0.57, 0.53), vec3(0.75, 0.73, 0.77), up);
     vec3 light = min(fill + vec3(0.72, 0.64, 0.50) * sun, vec3(1.15));
     float contact = mix(0.82, 1.0, smoothstep(0.0, 1.4, local.z));
     int kind = int(nrm.w + 0.5);
@@ -224,9 +224,11 @@ impl Mill {
 
     pub fn approach(node: Vec2, zoom: f32, flag: Vec2) -> [Vec2; 3] {
         let tread = mill::FRONT_TREAD;
-        let step = Self::ground_point(node, zoom, tread.x, tread.y);
-        let outward = Self::ground_point(node, zoom, tread.x + 1.7, tread.y);
-        [step, outward.lerp(flag, 0.23), flag]
+        // The path overlaps the bottom step, then leaves square to the door before
+        // turning along the apron toward the flag.
+        let step = Self::ground_point(node, zoom, tread.x - 0.25, tread.y);
+        let outward = Self::ground_point(node, zoom, tread.x + 3.2, tread.y);
+        [step, outward, flag]
     }
 
     // Local footprint in projected world units, drawn under the road and its shadows.
@@ -251,9 +253,9 @@ impl Mill {
             indices: Vec::new(),
             texture: None,
         };
-        let mut polygon = |points: &[Vec2], color: Color| {
+        let mut polygon = |points: &[(Vec2, Color)]| {
             let start = mesh.vertices.len() as u16;
-            for p in points {
+            for &(p, color) in points {
                 let q = Self::ground_point(Vec2::ZERO, 1., p.x, p.y);
                 mesh.vertices.push(Vertex::new(q.x, q.y, 0., 0., 0., color));
             }
@@ -263,23 +265,35 @@ impl Mill {
             }
         };
         let edge = edge.map(|(x, y)| vec2(x, y));
-        polygon(&edge.map(|p| p * 1.05), Color::from_rgba(125, 103, 68, 195));
-        polygon(&edge, Color::from_rgba(185, 155, 108, 255));
-        // Broad, irregular footing stones bedded into the soil closest to the wall.
+        let earth = Color::from_rgba(166, 139, 94, 255);
+        let fringe = Color::new(earth.r, earth.g, earth.b, 0.0);
+        polygon(&edge.map(|p| (p, earth)));
+        // Let packed soil thin into the meadow between the edge stones.
         let stone = [
-            (195, 170, 135),
-            (179, 151, 116),
-            (200, 179, 145),
-            (187, 161, 126),
+            (180, 155, 120),
+            (169, 144, 110),
+            (190, 166, 130),
+            (176, 150, 114),
         ];
         for (i, (a, b)) in edge.iter().zip(edge.iter().cycle().skip(1)).enumerate() {
-            let (r, g, bcol) = stone[i % stone.len()];
-            let left = a.lerp(*b, 0.02);
-            let right = a.lerp(*b, 0.97);
-            polygon(
-                &[left * 0.95, right * 0.94, right * 0.72, left * 0.73],
-                Color::from_rgba(r, g, bcol, 255),
-            );
+            polygon(&[
+                (*a, earth),
+                (*b, earth),
+                (*b * 1.16, fringe),
+                (*a * 1.16, fringe),
+            ]);
+            for (j, (lo, hi)) in [(0.04, 0.44), (0.50, 0.93)].into_iter().enumerate() {
+                let (r, g, bcol) = stone[(i * 3 + j) % stone.len()];
+                let color = Color::from_rgba(r, g, bcol, 255);
+                let left = a.lerp(*b, lo);
+                let right = a.lerp(*b, hi);
+                polygon(&[
+                    (left * 0.98, color),
+                    (right * 0.96, color),
+                    (right * 0.80, color),
+                    (left * 0.83, color),
+                ]);
+            }
         }
         mesh
     }
