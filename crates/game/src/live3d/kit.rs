@@ -577,10 +577,38 @@ fn solid(len: f32, z0: f32, z1: f32, holes: &[Hole]) -> Vec<((f32, f32), (f32, f
 
 /// A plastered wall band with holes.
 pub fn plaster(g: &mut Geo, rng: &mut Rng, f: &Frame, len: f32, z: (f32, f32), holes: &[Hole]) {
+    plaster_with_light_samples(g, rng, f, len, z, holes, f32::INFINITY);
+}
+
+/// Divide the exposed plaster face so vertex lighting can sample the open wall
+/// between the shadows at its edges. The interior and window jambs stay solid.
+pub fn plaster_with_light_samples(g: &mut Geo, rng: &mut Rng, f: &Frame, len: f32, z: (f32, f32), holes: &[Hole], spacing: f32) {
     let shade = jitter(rng, 0.015);
     g.one_part(|g| {
-        for (u, zz) in solid(len, z.0, z.1, holes) {
-            f.boxed(g, Mat::Plaster, shade, u, zz, (-WALL, 0.0), 0.0);
+        for ((u0, u1), (z0, z1)) in solid(len, z.0, z.1, holes) {
+            let width = u1 - u0;
+            let height = z1 - z0;
+            let cols = (width / spacing).ceil().max(1.0) as usize;
+            let rows = (height / spacing).ceil().max(1.0) as usize;
+            if cols == 1 && rows == 1 {
+                f.boxed(g, Mat::Plaster, shade, (u0, u1), (z0, z1), (-WALL, 0.0), 0.0);
+                continue;
+            }
+            cuboid_where(
+                g, Mat::Plaster, shade, f.at(u0, z0, -WALL),
+                [f.u * width, Vec3::Z * height, f.n * WALL], 0.0,
+                |n| n.dot(f.n) < 0.99,
+            );
+            for col in 0..cols {
+                for row in 0..rows {
+                    let left = u0 + width * col as f32 / cols as f32;
+                    let right = u0 + width * (col + 1) as f32 / cols as f32;
+                    let bottom = z0 + height * row as f32 / rows as f32;
+                    let top = z0 + height * (row + 1) as f32 / rows as f32;
+                    let uv = [vec2(left, bottom), vec2(right, bottom), vec2(right, top), vec2(left, top)];
+                    g.face(Mat::Plaster, shade, f.n, &uv.map(|p| f.at(p.x, p.y, 0.0)), &uv);
+                }
+            }
         }
     });
 }

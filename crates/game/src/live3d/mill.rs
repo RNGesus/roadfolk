@@ -95,7 +95,7 @@ pub fn model() -> Model {
     for (i, (f, hole)) in timber.iter().zip(timber_holes).enumerate() {
         let holes = [hole];
         f.boxed(&mut g, Mat::Oak, kit::jitter(&mut rng, 0.05), (-0.3, tlen + 0.3), (STONE_TOP + 0.4, BELT_TOP), (-WALL, 0.42), kit::BEVEL);
-        kit::plaster(&mut g, &mut rng, f, tlen, (BELT_TOP, EAVE), &holes);
+        kit::plaster_with_light_samples(&mut g, &mut rng, f, tlen, (BELT_TOP, EAVE), &holes, 1.0);
         kit::half_timber(&mut g, &mut rng, f, tlen, (BELT_TOP, EAVE), &holes);
         let (w, h) = (hole.u.1 - hole.u.0, hole.z.1 - hole.z.0);
         if i == 0 {
