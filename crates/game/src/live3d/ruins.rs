@@ -1928,17 +1928,12 @@ fn tower_course(g: &mut Geo, o: Vec2, (lo, hi, foot, head): (f32, f32, f32, f32)
             }
             return;
         }
-        // Use the vein's uninked basalt inside the joint too. Seen from
-        // below, the ink shell on the flat ledge breaks into dots.
-        let lid = b.map(|p| p + Vec3::Z * 0.22);
         for i in 0..8 {
             let k = (i + 1) % 8;
-            let n = (b[k] - b[i]).cross(Vec3::Z).normalize();
-            let start = g.vertices.len();
-            face_to(g, stone, 0.38, n, &[b[i], b[k], lid[k], lid[i]]);
-            face_to(g, stone, 0.86, Vec3::Z, &[lid[i], lid[k], o.extend(lid[i].z)]);
-            for v in &mut g.vertices[start..] { v.normal.w = super::Grain::VeinBank as u8 as f32; }
             face_to(g, stone, 1.06, -Vec3::Z, &[a[i], a[k], o.extend(foot)]);
+            // Keep the plinth cap closed and inked so the corner hull stays sealed,
+            // and tone down its top shade so the ledge doesn't flash pale in fog.
+            face_to(g, stone, 0.86, Vec3::Z, &[b[i], b[k], o.extend(head)]);
         }
     });
 }
@@ -2272,7 +2267,7 @@ fn watchtower(ground: &dyn Fn(Vec2) -> f32) -> RuinModel {
         tower_vein(&mut g, o, s, fracture, notch);
         if SEAM_GLOW {
             let from = SEAM_ROOT + 1.45;
-            let to = (fracture - 0.8).min(notch - 1.0);
+            let to = (fracture - 0.8).min(notch - 1.5);
             let count = ((to - from) / 1.65).round() as usize;
             for i in 0..count {
                 let z = from + (to - from) * (i as f32 + 0.5) / count as f32;
