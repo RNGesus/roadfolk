@@ -455,6 +455,12 @@ impl BuildingKind {
         matches!(self.spec().job, Job::Warehouse)
     }
 
+    /// A finished building of this kind waits for its worker to walk in from a warehouse (#39).
+    /// Storehouses, the Works Office and dig sites are staffed the moment they are finished.
+    pub fn worker_walks_in(self) -> bool {
+        !matches!(self.spec().job, Job::Warehouse | Job::WorksOffice | Job::Dig)
+    }
+
     /// Input slots: what the building asks carriers for while it runs.
     pub fn inputs(self) -> &'static [Input] {
         const MINE_FOOD: &[Input] = &[input(FOOD, 2)];

@@ -183,12 +183,12 @@ warehouse, field worker, workshop or mine).
 - **Farms.** The farmer harvests a ripe field if there is one, otherwise sows a free grass spot within 4 steps
   (not next to a building or flag); fields ripen in 50 s and each grain takes two trips. Output grows with
   free spots up to about 5 (≈4 grain/min) and is limited by the farmer's walking after that.
-- **Workers and tools.** A finished building's worker walks in from the nearest connected warehouse along
-  the roads, and work starts when they arrive. Most trades need a tool: their worker leaves from the nearest
-  warehouse that has one and takes it along. With no tool in any connected warehouse the building waits, so
-  the smelter → toolmaker chain matters once the 16 starting tools run out. Carriers never bring tools to
-  workers; a dig site gets its worker after its first dig and keeps them for the later ones
-  ([clip: a quarry worker leaves the headquarters](docs/concepts/workers/walk-in.mp4)).
+- **Workers and tools.** A finished trade building's worker walks in from the nearest connected warehouse
+  along the roads, and work starts when they arrive. Most trades need a tool: their worker leaves from the
+  nearest warehouse that has one and takes it along. With no tool in any connected warehouse the building
+  waits, so the smelter → toolmaker chain matters once the 16 starting tools run out. Carriers never bring
+  tools to workers. Storehouses, the Works Office and dig sites need no one to walk in: they are staffed
+  the moment they are finished ([clip: a quarry worker leaves the headquarters](docs/concepts/workers/walk-in.mp4)).
 - **Mines** eat one food (fish, meat or bread) per cycle and dig the deposit within two nodes until it runs out.
 - **Warehouses.** The headquarters and storehouses hand out wares nearest-first and take in whatever no one
   needs. Producers pause once the warehouses together hold their product's stock target, 16 unless you change it.

@@ -97,12 +97,7 @@ fn the_tool_comes_from_the_nearest_warehouse_that_has_one() {
     let mut world = World::new(5);
     let hq = world.hq;
     let store = place(&mut world, BuildingKind::Storehouse);
-    // A storehouse's worker comes from another warehouse: the headquarters.
     run_until(&mut world, 6_000, |w| w.buildings[store as usize].is_active());
-    run_until(&mut world, 200, |w| w.recruit_for(store).is_some());
-    let r = world.recruit_for(store).unwrap();
-    assert_eq!(r.walker.pos, world.buildings[hq as usize].node, "it leaves from the headquarters' door");
-    run_until(&mut world, 2_000, |w| w.buildings[store as usize].staffed);
 
     for (kind, both) in [(BuildingKind::Woodcutter, false), (BuildingKind::Quarry, true)] {
         let b = place(&mut world, kind);
@@ -218,7 +213,7 @@ fn a_worker_saved_on_the_way_walks_on_after_loading() {
     bad.recruits.push(extra);
     assert_eq!(World::from_bytes(&bad.to_bytes()).err(), Some(save::LoadError::Corrupt("recruit")));
     // So are two workers for one building, one for a building that doesn't exist, and a step
-    // past its end.
+    // past its end; and one for a storehouse, which nobody walks in to.
     let damaged = |change: &dyn Fn(&mut World)| {
         let mut bad = World::from_bytes(&bytes).unwrap();
         change(&mut bad);
@@ -228,6 +223,34 @@ fn a_worker_saved_on_the_way_walks_on_after_loading() {
     assert_eq!(damaged(&|w| w.recruits.push(w.recruits[0].clone())), corrupt);
     assert_eq!(damaged(&|w| w.recruits[0].building = w.buildings.len() as u32), corrupt);
     assert_eq!(damaged(&|w| w.recruits[0].walker.step = STEP_TICKS), corrupt);
+    assert_eq!(
+        damaged(&|w| {
+            let store = place(w, BuildingKind::Storehouse);
+            assert!(!w.buildings[store as usize].staffed);
+            let mut extra = w.recruits[0].clone();
+            extra.building = store;
+            w.recruits.push(extra);
+        }),
+        corrupt
+    );
+}
+
+#[test]
+fn storehouses_the_works_office_and_dig_sites_are_staffed_when_finished() {
+    let mut world = World::new(5);
+    let store = place(&mut world, BuildingKind::Storehouse);
+    let office = place(&mut world, BuildingKind::WorksOffice);
+    for b in [store, office] {
+        run_until(&mut world, 12_000, |w| w.buildings[b as usize].is_active());
+        assert!(world.buildings[b as usize].staffed, "{} is staffed the moment it is finished", world.buildings[b as usize].spec().name);
+        assert!(!world.needs_recruit(b) && world.recruit_for(b).is_none());
+    }
+    // A storehouse sends workers as soon as it is finished.
+    world.buildings[world.hq as usize].stock[Ware::Tools] = 0;
+    world.buildings[store as usize].stock[Ware::Tools] = 1;
+    let cutter = place(&mut world, BuildingKind::Woodcutter);
+    run_until(&mut world, 6_000, |w| w.recruit_for(cutter).is_some());
+    assert_eq!(world.recruit_for(cutter).unwrap().walker.pos, world.buildings[store as usize].node);
 }
 
 /// A woodcutter at the far end of a seven-step road out of the headquarters flag.

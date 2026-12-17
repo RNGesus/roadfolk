@@ -7,8 +7,8 @@
 //!   queue up, and freed slots go to them in arrival order before anyone else can fill them.
 //! * Every good knows its destination building and picks its next road with Dijkstra over the flag graph.
 //! * Buildings request inputs; a dispatcher matches requests with free goods or warehouse stock.
-//! * A finished building's worker walks in from the nearest connected warehouse along the roads,
-//!   taking the trade's tool from that warehouse's stock if it needs one; miners eat food.
+//! * A finished trade building's worker walks in from the nearest connected warehouse along the
+//!   roads, taking the trade's tool from that warehouse's stock if it needs one; miners eat food.
 //!
 //! What each building kind needs and makes lives in the `economy` table.
 
@@ -334,7 +334,7 @@ pub struct Worker {
     pub prey: Option<u32>,
 }
 
-/// A finished building's worker walking in from a warehouse along the roads (#39). The building
+/// A finished trade building's worker walking in from a warehouse along the roads (#39). The building
 /// is staffed when they arrive; a field worker then starts from inside it.
 #[derive(Clone, Debug)]
 pub struct Recruit {
@@ -733,11 +733,13 @@ impl World {
         self.recruits.iter().find(|r| r.building == b)
     }
 
-    /// A finished building still waits for its worker, and nobody is on the way. A tool trade with a
-    /// tool in stock or on the road (from a save made before #39) is staffed by that tool instead.
+    /// A finished trade building still waits for its worker, and nobody is on the way. A tool trade
+    /// with a tool in stock or on the road (from a save made before #39) is staffed by that tool
+    /// instead.
     pub fn needs_recruit(&self, b: u32) -> bool {
         let bl = &self.buildings[b as usize];
         bl.is_active()
+            && bl.kind.worker_walks_in()
             && !bl.staffed
             && !(bl.spec().tool && bl.stock[Ware::Tools] + bl.incoming[Ware::Tools] > 0)
             && self.recruit_for(b).is_none()
@@ -1184,10 +1186,13 @@ impl World {
                 if delivered == self.buildings[b].cost() {
                     let progress = progress + 1;
                     if progress >= self.buildings[b].build_ticks() {
-                        // Its worker walks in (see `send_recruits`). A dig site keeps the worker
-                        // it got after its first dig.
+                        // A trade's worker walks in (see `send_recruits`); a storehouse, the Works
+                        // Office and a dig site (each tier) are staffed now.
                         self.buildings[b].state = BuildState::Active;
                         self.buildings[b].completed_at = self.tick;
+                        if !kind.worker_walks_in() {
+                            self.staff(b);
+                        }
                     } else {
                         self.buildings[b].state = BuildState::Construction { delivered, progress };
                     }

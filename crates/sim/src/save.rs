@@ -16,7 +16,7 @@
 //!    on load, so a found ruin or dig site whose ruin is no longer there is dropped.
 //! 3. Remaining portal cooldown in ticks. Portal locations still come from digs. Written as 0 when
 //!    there is none but a later section follows.
-//! 4. Workers walking in to finished buildings ([`World::recruits`]), each as its building and
+//! 4. Workers walking in to finished trade buildings ([`World::recruits`]), each as its building and
 //!    walker. A save without it has none; tools already on the road to, or in the stock of, an
 //!    unstaffed building still staff it on arrival, as they did before.
 //!
@@ -595,10 +595,10 @@ fn validate(w: &World) -> Result<(), LoadError> {
             return bad("worker");
         }
     }
-    // At most one recruit per building, and only for a building still waiting for its worker.
+    // At most one recruit per building, and only for a trade building still waiting for its worker.
     let mut called = vec![false; w.buildings.len()];
     for k in &w.recruits {
-        let open = w.buildings.get(k.building as usize).is_some_and(|b| !b.staffed);
+        let open = w.buildings.get(k.building as usize).is_some_and(|b| !b.staffed && b.kind.worker_walks_in());
         let step = k.walker.step < STEP_TICKS;
         if !open || !step || !walker(&k.walker) || std::mem::replace(&mut called[k.building as usize], true) {
             return bad("recruit");
