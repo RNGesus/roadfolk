@@ -217,6 +217,17 @@ fn a_worker_saved_on_the_way_walks_on_after_loading() {
     extra.building = bad.hq;
     bad.recruits.push(extra);
     assert_eq!(World::from_bytes(&bad.to_bytes()).err(), Some(save::LoadError::Corrupt("recruit")));
+    // So are two workers for one building, one for a building that doesn't exist, and a step
+    // past its end.
+    let damaged = |change: &dyn Fn(&mut World)| {
+        let mut bad = World::from_bytes(&bytes).unwrap();
+        change(&mut bad);
+        World::from_bytes(&bad.to_bytes()).err()
+    };
+    let corrupt = Some(save::LoadError::Corrupt("recruit"));
+    assert_eq!(damaged(&|w| w.recruits.push(w.recruits[0].clone())), corrupt);
+    assert_eq!(damaged(&|w| w.recruits[0].building = w.buildings.len() as u32), corrupt);
+    assert_eq!(damaged(&|w| w.recruits[0].walker.step = STEP_TICKS), corrupt);
 }
 
 /// A woodcutter at the far end of a seven-step road out of the headquarters flag.

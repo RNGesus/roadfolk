@@ -270,7 +270,7 @@ impl Walker {
     /// Ticks until the walker stands at the end of its path.
     pub fn ticks_left(&self) -> u32 {
         match self.next {
-            Some(_) => (self.path.len() as u32 + 1) * STEP_TICKS - self.step,
+            Some(_) => (self.path.len() as u32 + 1).saturating_mul(STEP_TICKS).saturating_sub(self.step),
             None => 0,
         }
     }
@@ -1268,8 +1268,8 @@ impl World {
     }
 
     /// Re-plan every recruit's walk along the roads after the road network changed, from where
-    /// they will stand once their current step is done. One stepping out of a warehouse or in at
-    /// a door keeps going.
+    /// they will stand once their current step is done. One stepping in at its building's door
+    /// keeps going.
     fn reroute_recruits(&mut self) {
         for i in 0..self.recruits.len() {
             let r = &self.recruits[i];

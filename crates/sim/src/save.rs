@@ -599,7 +599,8 @@ fn validate(w: &World) -> Result<(), LoadError> {
     let mut called = vec![false; w.buildings.len()];
     for k in &w.recruits {
         let open = w.buildings.get(k.building as usize).is_some_and(|b| !b.staffed);
-        if !open || !walker(&k.walker) || std::mem::replace(&mut called[k.building as usize], true) {
+        let step = k.walker.step < STEP_TICKS;
+        if !open || !step || !walker(&k.walker) || std::mem::replace(&mut called[k.building as usize], true) {
             return bad("recruit");
         }
     }
