@@ -1050,16 +1050,13 @@ fn capstone(g: &mut Geo, rng: &mut Rng, (len, depth, thick): (f32, f32, f32), sm
         // Over the large one's taller support the lower band of its front is bevelled back and
         // up, so from behind, looking up past that post's crown, a sliver of sky shows over it.
         let tuck = if small { 0.0 } else { [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.2, 0.62, 0.72][s] };
-        let seam = thick * (0.12 + 0.055 * h);
-        let w = if small { 0.32 } else { 0.21 };
-        // The small one's groove is cut in a little all along, so it reads as one channel.
-        let cut = if small { 0.95 } else { 1.0 };
+        let band = thick * (0.12 + 0.055 * h);
         sections.push([
             point(0.52, front * 0.82 * step * (1.0 - 0.4 * tuck), sole + (rise + drop_front + 0.26 * tuck) * thick),
-            point(0.34, front * 0.99 * cut * (1.0 - 0.28 * tuck), seam - w + 0.18 * tuck * thick), point(0.34, front * cut * (1.0 - 0.28 * tuck), seam + w + 0.18 * tuck * thick),
+            point(0.34, front * (1.0 - 0.28 * tuck), band + 0.18 * tuck * thick),
             point(0.49, front * 0.94, high * shoulder), point(0.86, front * lip, high * (0.66 + 0.37 * shoulder)),
             point(1.0, depth * rng.range(-0.04, 0.15), high), point(0.82, back * (1.22 - lip), high * (1.0 - 0.34 * shoulder)),
-            point(-0.31, back, high * (0.69 - 0.36 * shoulder)), point(-0.5, back * 0.96 * cut, seam + w), point(-0.5, back * 0.95 * cut, seam - w),
+            point(-0.31, back, high * (0.69 - 0.36 * shoulder)), point(-0.5, back * 0.96, band),
             point(-0.47, back * 0.83, sole + thick * (0.014 + drop_back))
         ]);
     }
@@ -1070,16 +1067,15 @@ fn capstone(g: &mut Geo, rng: &mut Rng, (len, depth, thick): (f32, f32, f32), sm
                 let q = [ss[0][j], ss[1][j], ss[1][k], ss[0][k]];
                 let n = (q[2] - q[0]).cross(q[3] - q[1]).normalize_or_zero();
                 let (mat, shade) = match j {
-                    1 | 8 => (Mat::RuneCrimson, if small && j == 1 { 0.96 } else if j == 1 { 0.55 } else { 0.38 }),
-                    10 => (Mat::Megalith, 0.73 * [0.94, 1.08, 0.9, 1.04, 0.96, 1.1, 0.92, 1.02][i]),
-                    0 | 9 => (Mat::Megalith, 0.73),
-                    2 | 7 => (Mat::Megalith, 0.77),
-                    3 | 6 => (Mat::Megalith, 0.88),
+                    8 => (Mat::Megalith, 0.73 * [0.94, 1.08, 0.9, 1.04, 0.96, 1.1, 0.92, 1.02][i]),
+                    0 | 7 => (Mat::Megalith, 0.73),
+                    1 | 6 => (Mat::Megalith, 0.77),
+                    2 | 5 => (Mat::Megalith, 0.88),
                     _ => (Mat::Megalith, 1.055),
                 };
                 let shade = shade * jitter(rng, 0.034);
-                let broken = j == 10 || !small && j == 0 && i % 2 == 1;
-                if broken || matches!((i, j), (1 | 3 | 6, 3 | 6) | (2 | 4 | 7, 4) | (4 | 5, 2)) {
+                let broken = j == 8 || !small && j == 0 && i % 2 == 1;
+                if broken || matches!((i, j), (1 | 3 | 6, 2 | 5) | (2 | 4 | 7, 3) | (4 | 5, 1)) {
                     // A chip crosses the shoulder at an angle and leaves two planes.
                     for t in [[q[0], q[1], q[3]], [q[1], q[2], q[3]]] {
                         let cut = (t[1] - t[0]).cross(t[2] - t[0]).normalize_or_zero();
@@ -1091,11 +1087,11 @@ fn capstone(g: &mut Geo, rng: &mut Rng, (len, depth, thick): (f32, f32, f32), sm
         for (row, sign) in [(&sections[0], -1.0), (sections.last().unwrap(), 1.0)] {
             // The small one's ends are each a snapped face, nearly flat, standing a little proud
             // only towards the top.
-            let cheek = if small { row.iter().copied().sum::<Vec3>() / row.len() as f32 + vec3(sign * 0.35, 0.0, thick * 0.12) } else { row[3].lerp(row[7], 0.57) };
+            let cheek = if small { row.iter().copied().sum::<Vec3>() / row.len() as f32 + vec3(sign * 0.35, 0.0, thick * 0.12) } else { row[2].lerp(row[6], 0.57) };
             for j in 0..row.len() {
                 let t = [row[j], row[(j + 1) % row.len()], cheek];
                 let n = (t[1] - t[0]).cross(t[2] - t[0]).normalize_or_zero();
-                face_to(g, Mat::Megalith, if j == 10 { 0.74 } else { 0.91 }, n * (sign * n.x).signum(), &t);
+                face_to(g, Mat::Megalith, if j == 8 { 0.74 } else { 0.91 }, n * (sign * n.x).signum(), &t);
             }
         }
     });
@@ -2717,8 +2713,8 @@ fn ring_lawn(g: &mut Geo) {
 /// Meadow: six craggy pale uprights in a wide ring on a lawn, taller than the trees, their
 /// broad faces turned inwards and yellow lichen on them, two more fallen at the front where a
 /// trodden path comes in to a low flat stone in the middle. Two capstones float over the back
-/// uprights, each over the pair it once lay on, in soft crimson haze with a fine seam
-/// along each side facing the path. A hedge of leaf-cube bushes runs round the back. The middle is open.
+/// uprights, each over the pair it once lay on, in soft crimson haze (no glowing seams on the
+/// slabs; the vapour carries the accent). A hedge of leaf-cube bushes runs round the back. The middle is open.
 fn stone_ring(ground: &dyn Fn(Vec2) -> f32) -> RuinModel {
     let mut g = Geo::default();
     let mut rng = Rng::new(0x5_7013);
@@ -6390,6 +6386,15 @@ mod tests {
             }
         }
         assert!(path && uphill && downhill);
+    }
+
+    #[test]
+    fn stone_ring_capstones_have_no_emissive_seams() {
+        let ring = model(RuinKind::StoneRing, 0);
+        assert_eq!(ring.floating.len(), 2);
+        for piece in &ring.floating {
+            assert!(piece.geo.vertices.iter().all(|v| v.normal.w as i32 != crate::live3d::Grain::Rune as i32));
+        }
     }
 
     #[test]

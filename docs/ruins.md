@@ -668,15 +668,15 @@ Yellow-tipped grass grows along the feet of the fallen stones and across the pat
   above the small one. The curls move out of step and fade from rose-crimson to pale grey-rose.
   In the walk each cloud turns and bobs with its capstone while the wind stays fixed.
   On the map the cloud and the baked stone bob together without turning.
-- Both capstones have narrow glowing seams, stronger on the small one's front. The vapour remains the larger accent.
+- **Decision (2026-12-17):** no red/emissive seams on either floating capstone; the vapour alone carries the stone ring's accent.
 - The capstones bob ±0.6 units over 8–10 s and turn slowly.
 
 In the [next pass](concepts/ruins/meadow-stone-ring-pass-lineup.png), the fallen entrance stones are
 chiseled cleanly (removing the left slab's protruding bevel fin and reshaping the right stump into a
 flat-topped block with a lower shelf), entrance grass roots on rising ground without moving the stone,
 the foreground shrubs use smaller leaf cubes, stray upright cracks are removed, the small capstone's
-waist is widened, both capstone seams hold up at map zoom with the large one dimmer, and the dusty
-burgundy vapour stays above the capstone undersides with both strands legible on the map
+waist is widened, the red seams on both floating slabs are removed altogether, and the dusty burgundy
+vapour stays above the capstone undersides with both strands legible on the map
 ([sides](concepts/ruins/meadow-stone-ring-pass-sides.png), [close-up](concepts/ruins/meadow-stone-ring-pass-close.png),
 [gameplay views](concepts/ruins/meadow-stone-ring-pass-gameplay.png), and
 [six-second walk clip](concepts/ruins/meadow-stone-ring-pass-walk.mp4)).
@@ -866,8 +866,9 @@ tufts). Ink is drawn round the stone only.
 - **Stone ring:**
   - Six uprights and two fallen stones. The extra upright from the initial brief was dropped to match the front.
   - The capstones float over the pairs 1–2 and 3–4.
-  - Vapour wraps and rises off both capstones. Both stones have thin emissive seams, including a fainter seam
-    on the large one that the front painting does not show. The cloud now fades smoothly around the shoulders.
+  - Vapour wraps and rises off both capstones. By user decision (2026-12-17), neither floating slab has a red
+    emissive seam (differing from the small slab's seam in the front painting); the vapour alone carries the
+    accent. The cloud fades smoothly around the upper shoulders.
   - The lichen is flat and four-lobed. The painted vapour has finer internal wisps than the model.
     The hedge still shows individual leaf cubes at eye level.
 
