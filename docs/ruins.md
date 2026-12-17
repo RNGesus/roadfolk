@@ -671,6 +671,16 @@ Yellow-tipped grass grows along the feet of the fallen stones and across the pat
 - Both capstones have narrow glowing seams, stronger on the small one's front. The vapour remains the larger accent.
 - The capstones bob ±0.6 units over 8–10 s and turn slowly.
 
+In the [next pass](concepts/ruins/meadow-stone-ring-pass-lineup.png), the fallen entrance stones are
+chiseled cleanly (removing the left slab's protruding bevel fin and reshaping the right stump into a
+flat-topped block with a lower shelf), entrance grass roots on rising ground without moving the stone,
+the foreground shrubs use smaller leaf cubes, stray upright cracks are removed, the small capstone's
+waist is widened, both capstone seams hold up at map zoom with the large one dimmer, and the dusty
+burgundy vapour stays above the capstone undersides with both strands legible on the map
+([sides](concepts/ruins/meadow-stone-ring-pass-sides.png), [close-up](concepts/ruins/meadow-stone-ring-pass-close.png),
+[gameplay views](concepts/ruins/meadow-stone-ring-pass-gameplay.png), and
+[six-second walk clip](concepts/ruins/meadow-stone-ring-pass-walk.mp4)).
+
 ## Planned
 
 Dig art and settler reactions, the portal arch's model and the build tasks that give the player items are tracked as
