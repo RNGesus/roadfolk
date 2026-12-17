@@ -677,6 +677,12 @@ fn enlarge_hq(model: &mut Model) {
     for v in &mut model.geo.vertices {
         v.position *= HQ_SCALE;
     }
+    if let Some(station) = &mut model.geo.station {
+        // The station anchors the feet. Move the eyes with the window while
+        // keeping the resident's height and outward direction unchanged.
+        let eyes = Vec3::Z * crate::walk::EYE;
+        station.at = (station.at + eyes) * HQ_SCALE - eyes;
+    }
     for wall in &mut model.geo.walls {
         wall.o *= HQ_SCALE;
         wall.us = (wall.us.0 * HQ_SCALE, wall.us.1 * HQ_SCALE);
@@ -1289,6 +1295,17 @@ mod tests {
         // Only the walk draws this one; the map paints its mill (`mill3d`).
         all.push((sim::BuildingKind::Mill, mill::model()));
         all
+    }
+
+    #[test]
+    fn enlarged_hq_moves_the_resident_with_the_window() {
+        let mut tower = headquarters::model();
+        let before = tower.geo.station.expect("tower-house window");
+        enlarge_hq(&mut tower);
+        let after = tower.geo.station.unwrap();
+        let eyes = Vec3::Z * crate::walk::EYE;
+        assert!((after.at + eyes).abs_diff_eq((before.at + eyes) * HQ_SCALE, 1e-5));
+        assert_eq!(after.outward, before.outward);
     }
 
     #[test]
