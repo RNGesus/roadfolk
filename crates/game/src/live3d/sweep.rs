@@ -12,21 +12,74 @@ pub fn bevel(half: Vec2, cut: f32) -> [Vec2; 8] {
     ]
 }
 
+/// One bevelled cross-section along a transported sweep: centre on the path,
+/// axial roll in radians, half-extents `(along across, along tangent × across)`
+/// and corner chamfer cut.
+#[derive(Clone, Copy)]
+pub struct Section {
+    pub centre: Vec3,
+    pub roll: f32,
+    pub half: Vec2,
+    pub cut: f32,
+}
+
 /// Each sample gives the centre and absolute roll in radians. Transport the unrolled
 /// frame by the shortest turn between tangents, starting with local X along `across`
 /// projected onto the first section. Use a strictly convex CCW profile. Sample bends
 /// and roll finely enough that adjacent sections don't fold through one another.
+#[allow(dead_code)]
 pub fn twisted_sweep(g: &mut Geo, mat: Mat, shade: f32, profile: &[Vec2], across: Vec3, path: &[(Vec3, f32)]) {
     assert!(profile.len() >= 3 && path.len() >= 2);
-    let directions: Vec<_> = path.windows(2).map(|w| (w[1].0 - w[0].0).try_normalize().expect("distinct centres")).collect();
-    let mut tangent = directions[0];
-    let mut x = tangent.cross(across).cross(tangent).try_normalize().expect("across parallel to path");
+    let centres: Vec<_> = path.iter().map(|&(c, _)| c).collect();
+    let (directions, frames) = transport(&centres, across);
     let mut rings = Vec::with_capacity(path.len());
     let mut distance = 0.0;
-    for (i, &(centre, roll)) in path.iter().enumerate() {
+    for (i, (&(centre, roll), &(tangent, x))) in path.iter().zip(&frames).enumerate() {
         assert!(roll.is_finite());
         if i > 0 {
             distance += centre.distance(path[i - 1].0);
+        }
+        let u = Quat::from_axis_angle(tangent, roll) * x;
+        let v = tangent.cross(u);
+        let ring: Vec<_> = profile.iter().map(|p| centre + p.x * u + p.y * v).collect();
+        rings.push((ring, distance));
+    }
+    emit_sweep(g, mat, shade, &directions, &frames, &rings, profile, profile, false);
+}
+
+/// Sweep a varying chamfered rectangle along an open path using parallel transport
+/// and smooth interior strip normals (keeping crisp joint bevels at both end segments).
+pub fn twisted_bevel_sweep(g: &mut Geo, mat: Mat, shade: f32, across: Vec3, sections: &[Section]) {
+    assert!(sections.len() >= 2);
+    let centres: Vec<_> = sections.iter().map(|s| s.centre).collect();
+    let (directions, frames) = transport(&centres, across);
+    let mut rings = Vec::with_capacity(sections.len());
+    let mut distance = 0.0;
+    let mut first_uv = [Vec2::ZERO; 8];
+    let mut last_uv = [Vec2::ZERO; 8];
+    for (i, (&sec, &(tangent, x))) in sections.iter().zip(&frames).enumerate() {
+        assert!(sec.roll.is_finite());
+        if i > 0 {
+            distance += sec.centre.distance(sections[i - 1].centre);
+        }
+        let prof = bevel(sec.half, sec.cut);
+        if i == 0 { first_uv = prof; }
+        if i + 1 == sections.len() { last_uv = prof; }
+        let u = Quat::from_axis_angle(tangent, sec.roll) * x;
+        let v = tangent.cross(u);
+        let ring: Vec<_> = prof.iter().map(|p| sec.centre + p.x * u + p.y * v).collect();
+        rings.push((ring, distance));
+    }
+    emit_sweep(g, mat, shade, &directions, &frames, &rings, &first_uv, &last_uv, sections.len() >= 4);
+}
+
+fn transport(centres: &[Vec3], across: Vec3) -> (Vec<Vec3>, Vec<(Vec3, Vec3)>) {
+    let directions: Vec<_> = centres.windows(2).map(|w| (w[1] - w[0]).try_normalize().expect("distinct centres")).collect();
+    let mut tangent = directions[0];
+    let mut x = tangent.cross(across).cross(tangent).try_normalize().expect("across parallel to path");
+    let mut frames = Vec::with_capacity(centres.len());
+    for i in 0..centres.len() {
+        if i > 0 {
             let next = match directions.get(i) {
                 Some(&d) => (directions[i - 1] + d).try_normalize().expect("path doubles back"),
                 None => directions[i - 1],
@@ -36,28 +89,59 @@ pub fn twisted_sweep(g: &mut Geo, mat: Mat, shade: f32, profile: &[Vec2], across
             x = next.cross(transported).cross(next).normalize();
             tangent = next;
         }
-        let u = Quat::from_axis_angle(tangent, roll) * x;
-        let v = tangent.cross(u);
-        let ring: Vec<_> = profile.iter().map(|p| centre + p.x * u + p.y * v).collect();
-        rings.push((ring, distance));
+        frames.push((tangent, x));
     }
+    (directions, frames)
+}
 
+#[allow(clippy::too_many_arguments)]
+fn emit_sweep(
+    g: &mut Geo,
+    mat: Mat,
+    shade: f32,
+    directions: &[Vec3],
+    frames: &[(Vec3, Vec3)],
+    rings: &[(Vec<Vec3>, f32)],
+    start_uv: &[Vec2],
+    end_uv: &[Vec2],
+    smooth_interior: bool,
+) {
     g.next_part();
     let (first, last) = (&rings[0].0, &rings[rings.len() - 1].0);
     let start: Vec<_> = first.iter().rev().copied().collect();
-    let uv: Vec<_> = profile.iter().rev().copied().collect();
+    let uv: Vec<_> = start_uv.iter().rev().copied().collect();
     g.face(mat, shade, -directions[0], &start, &uv);
-    g.face(mat, shade, tangent, last, profile);
+    g.face(mat, shade, frames[frames.len() - 1].0, last, end_uv);
     // A twisted quad isn't planar. Use the two incident edges at each corner
     // for the normal so the diagonal doesn't draw a crease across the face.
+    // When `smooth_interior` is set, blend corner normals across interior rings
+    // (1..segs-1) while keeping crisp seams at the start/end bevel collars.
+    let segs = rings.len() - 1;
+    let n = first.len();
     let mut s = 0.0;
-    for i in 0..profile.len() {
-        let j = (i + 1) % profile.len();
-        let t = s + profile[i].distance(profile[j]);
-        for ((a, d), (b, e)) in rings.iter().zip(rings.iter().skip(1)) {
+    for i in 0..n {
+        let j = (i + 1) % n;
+        let t = s + start_uv[i].distance(start_uv[j]);
+        let mut quads: Vec<([Vec3; 4], [Vec2; 4], [Vec3; 4])> = Vec::with_capacity(segs);
+        for seg in 0..segs {
+            let ((a, d), (b, e)) = (&rings[seg], &rings[seg + 1]);
             let p = [a[i], a[j], b[j], b[i]];
             let uv = [vec2(*d, s), vec2(*d, t), vec2(*e, t), vec2(*e, s)];
-            let normals = [0, 1, 2, 3].map(|k| (p[(k + 1) % 4] - p[k]).cross(p[(k + 3) % 4] - p[k]));
+            let normals = [0, 1, 2, 3].map(|k| (p[(k + 1) % 4] - p[k]).cross(p[(k + 3) % 4] - p[k]).normalize_or_zero());
+            quads.push((p, uv, normals));
+        }
+        for seg in 0..segs {
+            let (p, uv, mut normals) = quads[seg];
+            if smooth_interior && seg >= 1 && seg + 1 < segs {
+                if seg > 1 {
+                    normals[0] = (normals[0] + quads[seg - 1].2[3]).normalize_or_zero();
+                    normals[1] = (normals[1] + quads[seg - 1].2[2]).normalize_or_zero();
+                }
+                if seg + 2 < segs {
+                    normals[2] = (normals[2] + quads[seg + 1].2[1]).normalize_or_zero();
+                    normals[3] = (normals[3] + quads[seg + 1].2[0]).normalize_or_zero();
+                }
+            }
             g.smooth(mat, shade, &normals, &p, &uv);
         }
         s = t;
@@ -116,6 +200,34 @@ mod tests {
             assert!(v.position.is_finite() && v.uv.is_finite() && v.normal.truncate().is_normalized());
             assert_eq!(v.color[3], g.vertices[0].color[3]);
         }
+        let mut edges = std::collections::HashMap::new();
+        for tri in g.indices.as_chunks::<3>().0 {
+            let [a, b, c] = [0, 1, 2].map(|i| g.vertices[tri[i] as usize]);
+            assert!((b.position - a.position).cross(c.position - a.position).dot(a.normal.truncate()) > 0.0);
+            let key = |v: Vertex| v.position.to_array().map(f32::to_bits);
+            for edge in [(a, b), (b, c), (c, a)] {
+                assert!(edges.insert((key(edge.0), key(edge.1)), ()).is_none());
+            }
+        }
+        assert!(edges.keys().all(|&(a, b)| edges.contains_key(&(b, a))));
+    }
+
+    #[test]
+    fn bevelled_twisted_sweep_is_closed_and_smooth_inside() {
+        let mut g = Geo::default();
+        let sections: Vec<_> = (0..=8).map(|i| {
+            let t = i as f32 / 8.0;
+            let inset = if i == 0 || i == 8 { 0.25 } else { 0.0 };
+            let half = vec2(2.6 - 0.2 * t - inset, 2.4 - inset);
+            Section {
+                centre: vec3(8.0 * (t * FRAC_PI_2).sin(), 0.0, 8.0 * (1.0 - (t * FRAC_PI_2).cos())),
+                roll: -FRAC_PI_2 * t * t * (3.0 - 2.0 * t),
+                half,
+                cut: 0.35 * half.min_element(),
+            }
+        }).collect();
+        twisted_bevel_sweep(&mut g, Mat::Sandstone, 1.0, Vec3::Y, &sections);
+        assert_eq!(g.indices.len() / 3, 8 * 8 * 2 + 2 * 6);
         let mut edges = std::collections::HashMap::new();
         for tri in g.indices.as_chunks::<3>().0 {
             let [a, b, c] = [0, 1, 2].map(|i| g.vertices[tri[i] as usize]);
