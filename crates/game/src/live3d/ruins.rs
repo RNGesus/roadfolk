@@ -234,7 +234,9 @@ impl Mist {
             let from = if crystal {
                 gather * angle.cos() * join
             } else {
-                (hash01(i as u32 * 0x9E37 + 11) * 2.0 - 1.0) * gather * spread
+                // Gather the scattered shoulder mist into continuous strands
+                // before the first bend, so the narrow curl stays legible.
+                (hash01(i as u32 * 0x9E37 + 11) * 2.0 - 1.0) * gather * spread * (1.0 - 2.5 * u).max(0.0)
             };
             // The crystal plume has to clear the broken end early, then
             // rise above it. The capstones bend away later in their climb.
@@ -264,8 +266,9 @@ impl Mist {
             let r = base * (skirt * spread + width * billow * (1.0 - 0.76 * u));
             let fade = (u * 11.0).min(1.0) * (1.0 - u.powi(3)).powf(0.7);
             let light = if !core { 1.0 } else if crystal { shade } else { shade * (0.60 + 0.4 * u) };
-            let c = tint.lerp(VAPOUR, pale.0 + (pale.1 - pale.0) * u) * light;
-            let opacity = alpha * fade * (1.0 + 0.40 * fold) * if cap { 1.16 } else if core { 0.80 } else { 0.96 };
+            let col_tint = if cap { tint.lerp(VAPOUR * 0.52, 0.28) } else { tint };
+            let c = col_tint.lerp(VAPOUR, pale.0 + (pale.1 - pale.0) * u) * light;
+            let opacity = alpha * fade * (1.0 + 0.40 * fold) * if cap { 1.24 } else if core { 0.80 } else { 0.96 };
             Puff { at, across, toward, r, color: Color::new(c.x, c.y, c.z, opacity / every as f32) }
         });
         // The wrap: dots on a shell `surround` out from what it wraps (an ellipsoid round its
@@ -273,7 +276,7 @@ impl Mist {
         // out on its own clock, so it sits in a cloud.
         let wrap = knob(tune, "wrap").max(0.0) as usize / every;
         let (gap, swirl, wrap_alpha, wrap_size) = (knob(tune, "surround") * s, knob(tune, "swirl"), knob(tune, "wrap-alpha"), knob(tune, "wrap-size") * s);
-        let (wrap_size, wrap_alpha) = if cap { (wrap_size * 2.70, wrap_alpha * 0.20) } else { (wrap_size, wrap_alpha) };
+        let (wrap_size, wrap_alpha) = if cap { (wrap_size * 2.05, wrap_alpha * 0.11) } else { (wrap_size, wrap_alpha) };
         let shell = self.shell + Vec3::splat(gap);
         let centre = self.at - Vec3::Z * self.shell.z;
         let side = self.along.cross(Vec3::Z).normalize_or_zero();
@@ -284,7 +287,8 @@ impl Mist {
             let h = |salt: u32| hash01(i as u32 * 0x2C1B + salt);
             let u = (t / (life * 0.6) + h(1)).fract();
             let a = h(2) * TAU + t * swirl * (0.7 + 0.6 * h(3));
-            let z = h(4) * 2.0 - 1.0;
+            // Keep capstone shoulder mist above the underside so no pink collar glows beneath the stone.
+            let z = if cap { h(4) * 1.0 - 0.02 } else { h(4) * 2.0 - 1.0 };
             let ring = (1.0 - z * z).sqrt();
             let out = 1.0 + h(5) * if cap { 0.13 } else { 0.3 };
             let r = wrap_size * (0.8 + 0.5 * h(8));
@@ -303,11 +307,12 @@ impl Mist {
             } else {
                 (centre + (self.along * shell.x * a.cos() + side * shell.y * a.sin()) * ring * out + Vec3::Z * (shell.z * z * out + gap * u), 1.0)
             };
-            // Let the cloud pool on the shoulders, leaving air below the stone.
-            let taper = if cap { (0.78 + 1.2 * z).clamp(0.09, 1.8) } else { taper };
+            // Let the cloud pool on the upper shoulders, leaving clean air below the stone.
+            let taper = if cap { ((z + 0.02) / 1.02).clamp(0.0, 1.0).powf(0.8) * 1.35 } else { taper };
             let fade = (u * PI).sin() * taper;
             let dark = if h(6) < 0.4 { shade } else { 1.0 };
-            let c = accent.lerp(VAPOUR, pale.0 + (pale.1 - pale.0) * 0.3 * h(7)) * dark;
+            let wrap_tint = if cap { accent.lerp(VAPOUR * 0.56, 0.42) } else { accent };
+            let c = wrap_tint.lerp(VAPOUR, pale.0 + (pale.1 - pale.0) * 0.3 * h(7)) * dark;
             // Round a rim, drawn towards the eye by more than its radius, so no dot dips behind
             // the stone and is cut off, whichever way it is seen from.
             let toward = if rim { 0.6 * r + shell.y * 0.4 * (z + 1.0) } else { 0.0 };
@@ -959,17 +964,6 @@ fn menhir(g: &mut Geo, rng: &mut Rng, mat: Mat, shade: f32, (half, top): (Vec2, 
             .max_by(|p, q| (p * side).total_cmp(&(q * side)))
     };
     let on = |g: &Geo, p: Vec2| face_x(g, p.x, p.y).map(|x| vec3(x + side * 0.055, p.x, p.y));
-    // A few fine splits follow the same planes as the lichen. Vary their course from stone to stone.
-    if height > 20.0 && !(90.0..=220.0).contains(&cut) {
-        let dir = if cut > 150.0 { -1.0 } else { 1.0 };
-        let crown = height - 2.3;
-        let size = (cut * 0.06).cos() * 0.3 + 0.91;
-        let points: Vec<_> = [(0.8, 0.0), (0.65, 1.5), (-0.46, 2.25), (-0.93, 4.65), (-1.38, 5.3), (-1.58, 6.35)]
-            .iter().filter_map(|&(y, h)| on(g, vec2(lean.y + (y * size + hy * 0.24) * dir, crown - h * size))).collect();
-        let start = g.vertices.len();
-        crack(g, &points, Vec3::X * side, 0.085);
-        for v in &mut g.vertices[start..] { v.color[..3].copy_from_slice(&[144, 121, 97]); }
-    }
     for &(f, along) in lichen {
         let c = vec2(along * hy * taper(f) + centre(f).y, z0 + (height - z0) * f);
         let spread = Vec2::from_angle(rng.range(-0.49, 0.49));
@@ -1020,11 +1014,11 @@ fn capstone(g: &mut Geo, rng: &mut Rng, (len, depth, thick): (f32, f32, f32), sm
     } else {
         [(0.0, 0.0), (-0.07, 0.02), (-0.13, 0.0), (-0.15, -0.07), (-0.08, -0.13), (0.0, -0.15), (0.02, -0.09), (-0.05, -0.02), (0.0, 0.0)]
     };
-    // The small one: a clear dip between two unequal shoulders, the left long and low, the
-    // right short and higher.
-    let saddle = [(-0.52, 0.35, 0.24, 0.55), (-0.44, 0.43, 0.36, 0.78), (-0.30, 0.50, 0.45, 1.00),
-        (-0.21, 0.47, 0.48, 0.94), (-0.045, 0.39, 0.40, 0.59), (0.12, 0.44, 0.45, 0.97),
-        (0.33, 0.46, 0.48, 1.09), (0.415, 0.43, 0.38, 1.12), (0.54, 0.26, 0.31, 0.58)];
+    // The small one: a clear angular dip between two unequal shoulders, keeping a straighter
+    // front-to-back slab depth across the saddle so it reads as broken stone rather than a waist.
+    let saddle = [(-0.52, 0.40, 0.33, 0.56), (-0.44, 0.45, 0.38, 0.78), (-0.30, 0.49, 0.45, 1.02),
+        (-0.21, 0.48, 0.47, 0.94), (-0.045, 0.45, 0.44, 0.65), (0.12, 0.46, 0.46, 0.97),
+        (0.33, 0.47, 0.47, 1.11), (0.415, 0.44, 0.41, 1.13), (0.54, 0.36, 0.36, 0.58)];
     // The bevel deepens where flakes have broken off, so the shoulder
     // crosses the face obliquely rather than following the skyline.
     let shoulder = if small {
@@ -1041,7 +1035,7 @@ fn capstone(g: &mut Geo, rng: &mut Rng, (len, depth, thick): (f32, f32, f32), sm
         let back = far * depth;
         let high = h * thick * 0.86;
         let shoulder = shoulder[s];
-        let lip = rng.range(0.48, 0.71);
+        let lip = rng.range(0.35, 0.54);
         let point = |dx: f32, y: f32, z: f32| {
             // Its ends broke across it at a slant, the small one's each its own way.
             let end = if f32::abs(u) < 0.49 { 0.0 } else if !small { u.signum() * (z * 0.16 - y * 0.18) }
@@ -1052,12 +1046,12 @@ fn capstone(g: &mut Geo, rng: &mut Rng, (len, depth, thick): (f32, f32, f32), sm
         // shallow wedge under the ridge.
         let sole = if small { 0.0 } else { thick * (0.15 * (f32::abs(u) / 0.52).powf(1.6) - 0.03) };
         let (step, rise) = if small { (1.0, 0.0) } else { under[s] };
-        let (drop_front, drop_back) = if small { keel[s] } else { (keel[s].0 * 0.6, keel[s].1 * 0.6) };
+        let (drop_front, drop_back) = if small { (keel[s].0 * 0.45, keel[s].1 * 0.45) } else { (keel[s].0 * 0.6, keel[s].1 * 0.6) };
         // Over the large one's taller support the lower band of its front is bevelled back and
         // up, so from behind, looking up past that post's crown, a sliver of sky shows over it.
         let tuck = if small { 0.0 } else { [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.2, 0.62, 0.72][s] };
         let seam = thick * (0.12 + 0.055 * h);
-        let w = if small { 0.15 } else { 0.055 };
+        let w = if small { 0.32 } else { 0.21 };
         // The small one's groove is cut in a little all along, so it reads as one channel.
         let cut = if small { 0.95 } else { 1.0 };
         sections.push([
@@ -1076,7 +1070,7 @@ fn capstone(g: &mut Geo, rng: &mut Rng, (len, depth, thick): (f32, f32, f32), sm
                 let q = [ss[0][j], ss[1][j], ss[1][k], ss[0][k]];
                 let n = (q[2] - q[0]).cross(q[3] - q[1]).normalize_or_zero();
                 let (mat, shade) = match j {
-                    1 | 8 => (Mat::RuneCrimson, if small && j == 1 { 0.72 } else { 0.28 }),
+                    1 | 8 => (Mat::RuneCrimson, if small && j == 1 { 0.96 } else if j == 1 { 0.55 } else { 0.38 }),
                     10 => (Mat::Megalith, 0.73 * [0.94, 1.08, 0.9, 1.04, 0.96, 1.1, 0.92, 1.02][i]),
                     0 | 9 => (Mat::Megalith, 0.73),
                     2 | 7 => (Mat::Megalith, 0.77),
@@ -2867,6 +2861,11 @@ fn stone_ring(ground: &dyn Fn(Vec2) -> f32) -> RuinModel {
         (269.0, 40.6, 6.1, 0.88), (314.0, 37.7, 4.8, 0.72), (340.0, 42.5, 3.55, 0.65)] {
         if size > 4.5 {
             ring_mound(&mut g, &mut bush_rng, ring_spot(angle, r).extend(-0.42), size * 0.9, tall);
+        } else if angle < 85.0 {
+            // Keep foreground entrance shrubs built from smaller cubes so they read as foliage clumps up close.
+            let from = g.vertices.len();
+            clump_bush(&mut g, &mut bush_rng, ring_spot(angle, r).extend(-0.15), size * 0.86, 0.78, MEADOW, 0.58);
+            matte(&mut g, from);
         } else {
             let from = g.vertices.len();
             clump_bush(&mut g, &mut bush_rng, ring_spot(angle, r).extend(-0.42), size, tall, MEADOW, 1.09);
@@ -2952,7 +2951,7 @@ fn stone_ring(ground: &dyn Fn(Vec2) -> f32) -> RuinModel {
         let lean = vec3(-1.0, 1.0, 0.0).normalize();
         mist.push(Mist {
             at, follow: Some(k), along: turn * Vec3::X, lean, sink: (Vec3::ZERO, 0.0),
-            tune: "stone-ring.vapour", scale: [1.0, 0.86][k], pace: [1.0, 1.14][k],
+            tune: "stone-ring.vapour", scale: [1.0, 0.97][k], pace: [1.0, 1.14][k],
             shell: vec3(len, depth, thick) * 0.5, source: MistSource::Capstone,
         });
     }
