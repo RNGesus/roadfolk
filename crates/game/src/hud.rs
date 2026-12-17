@@ -959,7 +959,9 @@ impl Game {
                     s += "\nNot connected to a storehouse!";
                 } else {
                     for d in &diags {
-                        if matches!(d.issue, SupplyIssue::StockUnavailable | SupplyIssue::DelayedOnRoad { .. }) {
+                        if d.ware == Ware::Tools && d.issue == SupplyIssue::StockUnavailable {
+                            s += "\nNo tool in any storehouse";
+                        } else if matches!(d.issue, SupplyIssue::StockUnavailable | SupplyIssue::DelayedOnRoad { .. }) {
                             s += "\n";
                             s += &self.format_supply_issue(d.issue, Some(d.label()));
                         }
@@ -1002,6 +1004,7 @@ impl Game {
                     "On the road".into()
                 }
             }
+            SupplyIssue::WorkerOnTheRoad { eta_ticks } => format!("Worker on the road (~{}s away)", (eta_ticks / tps).max(1)),
         }
     }
 
@@ -1010,7 +1013,10 @@ impl Game {
         let wd = &self.world;
         let b = &wd.buildings[bi];
         if !b.staffed {
-            return "Waiting for a worker with tools".into();
+            return match wd.recruit_for(bi as u32) {
+                Some(r) => format!("Worker on the road (~{}s away)", (r.walker.ticks_left() / TICKS_PER_SECOND).max(1)),
+                None => "Waiting for a worker".into(),
+            };
         }
         let paused = wd.saturated(b.kind);
         match b.spec().job {
@@ -1118,7 +1124,7 @@ fn kind_info(k: BuildingKind) -> Vec<String> {
         out.push("Donkeys help carriers on busy roads".into());
     }
     if spec.tool {
-        out.push("The worker needs a tool".into());
+        out.push("The worker brings a tool from a storehouse".into());
     }
     out
 }

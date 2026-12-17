@@ -11,6 +11,9 @@ use macroquad::prelude::*;
 use sim::{BuildingKind, Map, NodeId, Object, Regions, RuinKind, Walker, WorkerState, World, GRAIN_RIPE, STEP_TICKS};
 use std::collections::HashMap;
 
+/// Figure ids of recruits (their building plus this), apart from workers and carriers.
+const RECRUIT_ID: u32 = 20_000;
+
 const HAZE: Color = Color::new(0.80, 0.86, 0.83, 1.);
 const ANIMAL_SCALE: f32 = 0.34 * pixfolk::MODEL_H / crate::figures::PX_PER_WORLD;
 const SPRITE_SCALE: f32 = STEP / crate::TW;
@@ -1376,6 +1379,12 @@ impl Scene {
                 continue;
             }
             figure(&w.walker, pixfolk::Trade::of(w.kind), i as u32, worker_shirt(w.kind), w.carrying, false);
+        }
+        // Workers walking in to a finished building, with the trade's tool if it needs one.
+        for r in &world.recruits {
+            let kind = world.buildings[r.building as usize].kind;
+            let tool = kind.spec().tool.then_some(sim::Ware::Tools);
+            figure(&r.walker, pixfolk::Trade::of(kind), RECRUIT_ID + r.building, worker_shirt(kind), tool, false);
         }
         for (&id, a) in &world.animals {
             let (p, yaw, _, phase) = pose(&a.walker, id);

@@ -123,6 +123,8 @@ enum Sprite {
     Building(u32),
     Carrier(u32),
     Worker(u32),
+    /// A worker walking in to a finished building, by index in `world.recruits`.
+    Recruit(u32),
     /// A landmark ruin, by its index in `world.ruins`.
     Ruin(u32),
 }
@@ -1314,6 +1316,12 @@ impl Game {
                 }
             }
         }
+        for (i, r) in self.world.recruits.iter().enumerate() {
+            let p = self.walker_pos(&r.walker);
+            if on_screen(p, 20.0 * z) {
+                sprites.push((p.y + 0.2, Sprite::Recruit(i as u32)));
+            }
+        }
         sprites.sort_by(|a, b| a.0.total_cmp(&b.0));
 
         // Soft shadows: silhouettes into their own layer, so overlapping shadows merge.
@@ -1334,7 +1342,7 @@ impl Game {
             // Young fields and animals still have stand-ins while their sprites bake.
             match *s {
                 // Trees and rocks are drawn by `illustrated_nature`, workers by `draw_pixel_folk`.
-                Sprite::Tree(..) | Sprite::Rock(..) | Sprite::Worker(_) => {}
+                Sprite::Tree(..) | Sprite::Rock(..) | Sprite::Worker(_) | Sprite::Recruit(_) => {}
                 Sprite::Field(n, age) => draw_field(self.sp(n), z, age, n, t),
                 Sprite::Animal(id) => {
                     let a = &self.world.animals[&id];
@@ -1472,7 +1480,7 @@ impl Game {
                 draw_ellipse(body.x, body.y, 6.0 * z, 2.8 * z, 20.0, WHITE);
                 thick_line(p, up(p, 12.0 * z), 2.0 * z);
             }
-            Sprite::Worker(_) => {}
+            Sprite::Worker(_) | Sprite::Recruit(_) => {}
             Sprite::Ruin(i) => {
                 let r = &self.world.ruins.all()[i as usize];
                 let p = self.sp(r.node);
@@ -1767,6 +1775,17 @@ impl Game {
                         figure(self.art.settler(trade, i, dir, w.walker.is_moving(), phase, w.carrying.is_some()), p, worker_shirt(w.kind), w.carrying.map(|c| (c, trade)));
                     }
                 }
+            }
+            // A worker walking in, with the trade's tool on their head if it needs one.
+            Sprite::Recruit(i) => {
+                let r = &self.world.recruits[i as usize];
+                let kind = self.world.buildings[r.building as usize].kind;
+                let id = 20_000 + r.building;
+                let (dir, phase) = self.walk_pose(&r.walker, id);
+                let p = self.walker_pos(&r.walker);
+                let trade = pixfolk::Trade::of(kind);
+                let tool = kind.spec().tool.then_some((Ware::Tools, trade));
+                figure(self.art.settler(trade, id, dir, r.walker.is_moving(), phase, tool.is_some()), p, worker_shirt(kind), tool);
             }
             Sprite::Animal(id) => {
                 let Some(px) = folk else { return false };
