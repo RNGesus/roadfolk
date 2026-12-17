@@ -190,6 +190,16 @@ squared ledges and floating ground were most visible. The blind reviewer preferr
 to the original for the recessed cuts, grounded foot and clean map. It scored 3/5 for shipping polish,
 below the required 4. The later grey trial lost to the original and was dropped.
 
+In the [next pass](concepts/ruins/highland-watchtower-lineup.png), the mineral bed breaks into fifteen
+short, oblique crystal flakes with a darker rim and brighter centre, and wider, softer halos spill cyan
+light onto both banks of each cut while stopping short of the top notch. The tallest rear crags step back
+in two planes toward the back corner so the perched bush reads cleanly, and the plinth’s closed top cap
+takes a softer shade so the ledge blends better in fog without opening the corner ink hull. Check the
+[walk view](concepts/ruins/highland-watchtower-walk.png), the
+[vein close-ups](concepts/ruins/highland-watchtower-veins.png), the
+[plinth and rear crags](concepts/ruins/highland-watchtower-base.png), and the
+[seven-second walk clip](concepts/ruins/highland-watchtower-walk.mp4).
+
 **Review on seed 7.** Use `--seed 7 --size 1440x1280 --walk-lineup target/tower-review --ruins watchtower`
 for the full island. In the walk, start with `--demo --seed 7 --walk --look-at 56,44` and add a view below.
 Use `--demo --seed 7 --look-at 56,44 --zoom 2.8` for the baked sprite.
@@ -817,8 +827,8 @@ tufts). Ink is drawn round the stone only.
   - The crown is one floating slab plus a small chip, as in the painting.
   - The broken top is a handful of flat-planed chunks; the painting's edge is more ragged and its blocks more finely jointed.
   - The seams' glow onto the stone is a row of faint halos, softer than the painting's.
-  - The seam leans out slightly past the lookout. In the walk the clear core looks glassier than the painted mineral.
-  - The rear shoulders are squarer than the painted rocks. At distance the walk’s haze washes out more of the basalt.
+  - The seam leans out slightly past the lookout. Its mineral core is broken into short oblique flakes, softer than the painting's crispest crystal chips.
+  - The rear shoulders are chamfered back toward the corner, though still slightly simpler than the painted rocks. At distance the walk’s haze washes out more of the basalt.
 - **Harbour light:**
   - The model turns its quay side (model +x) to the nearest water, so in play it faces the lake, not the overhead camera.
   - The seven stones include the broken stub. In profile the joint below the cap can look like a dark slit.
