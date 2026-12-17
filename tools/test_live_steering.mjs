@@ -80,6 +80,8 @@ test("--screen uses the sampled terrain positions, view scale and CSS viewport, 
   publish("walk", 0, 0, 1, {
     walkGrid: [[2, 0], [16, 0]], buildTargets: { Farm: { x: 80, y: 112 } },
     keepAll: ["Bread"], keepAllTargets: { Bread: { x: 25.8, y: 30 }, Fish: { x: 635, y: 15 } },
+    stockTargets: { Bread: null, Fish: 16 }, stockDownTargets: { Fish: { x: 20, y: 40 } },
+    stockUpTargets: { Fish: { x: 40, y: 40 }, Meat: { x: 700, y: 15 } },
   });
   assert.deepEqual(await gameState({ session, path: "buildTargets.Farm" }, run), { x: 90, y: 132 });
   assert.equal(Object.hasOwn(run(session), "walkGrid"), false);
@@ -88,6 +90,9 @@ test("--screen uses the sampled terrain positions, view scale and CSS viewport, 
   assert.deepEqual(await gameState({ session, path: "keepAllTargets" }, run), { Bread: { x: 36, y: 50 } });
   assert.deepEqual(await gameState({ session, path: "keepAllTargets.Bread" }, run), { x: 36, y: 50 });
   assert.deepEqual(await gameState({ session, path: "keepAll" }, run), ["Bread"]);
+  assert.deepEqual(await gameState({ session, path: "stockTargets" }, run), { Bread: null, Fish: 16 });
+  assert.deepEqual(await gameState({ session, path: "stockDownTargets" }, run), { Fish: { x: 30, y: 60 } });
+  assert.deepEqual(await gameState({ session, path: "stockUpTargets" }, run), { Fish: { x: 50, y: 60 } });
   assert.deepEqual(await point("0,1"), { x: 26, y: 38 });
   assert.equal(await point("0,0"), null); // clipped by the walk camera
   assert.equal(await point("1,1"), null); // outside the CSS viewport

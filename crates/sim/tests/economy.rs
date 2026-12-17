@@ -135,6 +135,95 @@ fn building_materials_cannot_be_toggled() {
     }
 }
 
+/// A Bakery next to the headquarters with flour and water to spare and 16 Bread in store.
+fn supplied_bakery(seed: u64) -> (World, usize) {
+    let mut world = World::new(seed);
+    let bakery = place_near_hq(&mut world, BuildingKind::Bakery) as usize;
+    let stock = &mut world.buildings[world.hq as usize].stock;
+    stock[Ware::Bread] = 16;
+    stock[Ware::Flour] = 40;
+    stock[Ware::Water] = 40;
+    run(&mut world, 3_000);
+    assert!(world.buildings[bakery].staffed && world.buildings[bakery].inputs_ready());
+    (world, bakery)
+}
+
+#[test]
+fn a_numeric_stock_target_pauses_and_resumes_producers() {
+    let (mut world, bakery) = supplied_bakery(7);
+    assert!(world.saturated(BuildingKind::Bakery), "16 Bread meets the default target");
+    assert_eq!(world.produced[Ware::Bread], 0);
+
+    // A higher target lets the Bakery bake until the warehouses hold that many.
+    world.apply(Command::SetStockTarget { ware: Ware::Bread, target: 20 }).unwrap();
+    assert_eq!(world.stock_target[Ware::Bread], 20);
+    assert!(!world.keeps_all(Ware::Bread));
+    run(&mut world, 3_000);
+    let stored = world.stored()[Ware::Bread];
+    assert!((20..=20 + OUTPUT_CAP as u32).contains(&stored), "stopped near the target, {stored} in store");
+    assert!(world.saturated(BuildingKind::Bakery));
+    let made = world.produced[Ware::Bread];
+    assert!(made >= 4, "baked up to the target ({made})");
+    run(&mut world, 600);
+    assert_eq!(world.produced[Ware::Bread], made, "paused at the target");
+    assert!(world.buildings[bakery].inputs_ready(), "paused with inputs ready");
+
+    // Raising it resumes baking; zero stops it however little is in store.
+    world.apply(Command::SetStockTarget { ware: Ware::Bread, target: 30 }).unwrap();
+    run(&mut world, 1_500);
+    assert!(world.produced[Ware::Bread] > made, "resumed after raising the target");
+    world.apply(Command::SetStockTarget { ware: Ware::Bread, target: 0 }).unwrap();
+    world.buildings[world.hq as usize].stock[Ware::Bread] = 0;
+    run(&mut world, 300); // Let the cycle in progress finish and the bread reach store.
+    let made = world.produced[Ware::Bread];
+    world.buildings[world.hq as usize].stock[Ware::Bread] = 0;
+    run(&mut world, 1_500);
+    assert_eq!(world.produced[Ware::Bread], made, "a target of 0 keeps the Bakery paused");
+    assert!(world.saturated(BuildingKind::Bakery));
+}
+
+#[test]
+fn stock_targets_are_checked_and_replace_keep_all() {
+    let mut world = World::new(7);
+    for ware in [Ware::Log, Ware::Plank, Ware::Stone] {
+        assert!(world.apply(Command::SetStockTarget { ware, target: 5 }).is_err());
+        assert!(world.keeps_all(ware));
+    }
+    assert!(world.apply(Command::SetStockTarget { ware: Ware::Fish, target: MAX_STOCK_TARGET + 1 }).is_err());
+    assert_eq!(world.stock_target[Ware::Fish], STOCK_TARGET, "a refused target changes nothing");
+    world.apply(Command::SetStockTarget { ware: Ware::Fish, target: MAX_STOCK_TARGET }).unwrap();
+    assert_eq!(world.stock_target[Ware::Fish], MAX_STOCK_TARGET);
+
+    // A number turns Keep all off; Keep all on and off again goes back to the default.
+    world.apply(Command::KeepAll { ware: Ware::Meat, on: true }).unwrap();
+    world.apply(Command::SetStockTarget { ware: Ware::Meat, target: 3 }).unwrap();
+    assert!(!world.keeps_all(Ware::Meat));
+    assert_eq!(world.stock_target[Ware::Meat], 3);
+    world.apply(Command::KeepAll { ware: Ware::Meat, on: true }).unwrap();
+    world.apply(Command::KeepAll { ware: Ware::Meat, on: false }).unwrap();
+    assert_eq!(world.stock_target[Ware::Meat], STOCK_TARGET);
+}
+
+#[test]
+fn stock_target_commands_replay_deterministically() {
+    let play = |targets: &[(Ware, u32)]| {
+        let mut world = World::new(42);
+        scenario::build_demo_economy(&mut world);
+        run(&mut world, 3_000);
+        for &(ware, target) in targets {
+            world.apply(Command::SetStockTarget { ware, target }).unwrap();
+        }
+        run(&mut world, 6_000);
+        world
+    };
+    let targets = [(Ware::Fish, 2), (Ware::Water, 40), (Ware::Coal, 0), (Ware::Tools, 25)];
+    let (a, b) = (play(&targets), play(&targets));
+    assert_eq!(a.to_bytes(), b.to_bytes(), "the same commands give the same world");
+    let plain = play(&[]);
+    assert_ne!(a.checksum(), plain.checksum(), "the targets changed what was made");
+    assert_ne!(a.produced, plain.produced);
+}
+
 #[test]
 fn workers_need_tools() {
     let mut world = World::new(5);
