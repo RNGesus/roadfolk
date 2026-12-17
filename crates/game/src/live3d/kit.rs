@@ -1379,10 +1379,10 @@ pub fn cask(g: &mut Geo, rng: &mut Rng, at: Vec3, axis: Vec3, r: f32, h: f32, to
     let pitch = TAU / 12.;
     for i in 0..12 {
         let start = i as f32 * pitch;
-        let shade = jitter(rng, 0.13) * 0.88;
+        let shade = jitter(rng, 0.085) * 0.79;
         g.one_part(|g| {
-            lathe_arc(g, Mat::DarkWood, 0.9, at, axis, &profile, 1, start, start + 0.042);
-            lathe_arc(g, Mat::Plank, shade, at, axis, &profile, 2, start + 0.042, start + pitch);
+            lathe_arc(g, Mat::Bark, 0.93, at, axis, &profile, 1, start, start + 0.032);
+            lathe_arc(g, Mat::Plank, shade, at, axis, &profile, 2, start + 0.032, start + pitch);
         });
     }
 
@@ -1395,14 +1395,14 @@ pub fn cask(g: &mut Geo, rng: &mut Rng, at: Vec3, axis: Vec3, r: f32, h: f32, to
         lathe(g, Mat::Iron, 1.18, at + axis * z, axis, &[
             (low - 0.03 * r, -0.5 * band), (low + 0.055 * r, -0.42 * band),
             (high + 0.055 * r, 0.42 * band), (high - 0.03 * r, 0.5 * band),
-        ], 24);
+        ], 32);
     }
     for (end, inward, fill) in [(at + axis * h, -axis, top), (at, axis, Mat::Plank)] {
         let inset = (r * 0.12).min(h * 0.08);
         lathe(g, Mat::Iron, 1.02, end, inward, &[
             (0.78 * r, inset), (0.78 * r, 0.), (0.89 * r, 0.), (0.91 * r, inset * 0.65), (0.84 * r, inset),
-        ], 24);
-        disc(g, fill, 1., end + inward * inset, -inward, r * 0.80, 24);
+        ], 32);
+        disc(g, fill, 1., end + inward * inset, -inward, r * 0.80, 32);
     }
 }
 

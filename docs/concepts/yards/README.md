@@ -40,7 +40,7 @@ The blind review compares the yard props and the worn ground beneath them. The o
 
 The [Hunter gameplay view](batch-2/hunter-gameplay.png) shows the flag approach. The [close-up](batch-2/hunter-close.png) shows the cuts on the rack and workbench. All new props are static. Dig sites stay unchanged.
 
-The [detail sheet](batch-2/yard-details.png) puts the paintover beside matching views before and after the changes to the saw, cuts, wheat and barrels. Both game columns use the same lighting and cameras. The barrel model also supplies the Well’s pails and the [Brewery’s horizontal casks](batch-2/brewery-casks.png). The Brewery comparison shows the previous model on the left.
+The [detail sheet](batch-2/yard-details.png) puts the paintover beside matching views before and after the changes to the saw, cuts, wheat and barrels. Both game columns use the same lighting and cameras. The middle column shows the models from `b9880df`. The Well and Forester now share a tapered pail with a curved iron handle. The [Brewery comparison](batch-2/brewery-casks.png) shows how the shared barrel finish looks on horizontal casks, with the previous model on the left.
 
 ## Placement adjustments
 
