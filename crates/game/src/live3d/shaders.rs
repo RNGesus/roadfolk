@@ -362,7 +362,7 @@ float sky_seen(vec3 n) {
     float total = 0.0;
     for (int i = 0; i < 24; ++i) {
         float c = dot(n, AoDir[i]);
-        if (c <= 0.02) continue;
+        if (c <= 0.0) continue;
         mat4 view = mat4(AoColumns[i * 4], AoColumns[i * 4 + 1], AoColumns[i * 4 + 2], AoColumns[i * 4 + 3]);
         vec4 s = view * vec4(pos + n * 0.12, 1.0);
         vec3 q = s.xyz / s.w * 0.5 + 0.5;
@@ -378,7 +378,9 @@ float sky_seen(vec3 n) {
         sum += c * v * 0.25;
         total += c;
     }
-    return total > 0.0 ? sum / total : 1.0;
+    float under = max(-n.z, 0.0);
+    float bounce = 0.75 * under * under;
+    return (total + bounce) > 0.0 ? (sum + bounce) / (total + bounce) : 1.0;
 }
 "#,
     finish!(),

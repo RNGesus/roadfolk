@@ -3267,80 +3267,38 @@ fn harbour_block_cut(g: &mut Geo, mat: Mat, shade: f32, rings: &[(Vec2, Vec2, f3
 /// One stone of the harbour light's planar vertical ring, from `a0` to `a1` degrees (0 along
 /// -x, the painting's right, turning up over the top), lofted through `n` sections. At each
 /// angle `shape` gives the inner and outer edge points in the ring's vertical plane (`y = back`)
-/// and the stone's half depth `d`. Its section's corners are cut by `bevel` of its smaller half,
-/// so its faces break into a front, a rim and broad bevels between. Its faces are left whole, so
-/// its ends share every corner with its sides and its ink runs even round them.
-fn harbour_stone(g: &mut Geo, terminal: bool, shade: f32, (a0, a1): (f32, f32), shape: impl Fn(f32) -> (Vec3, Vec3, f32), bevel: f32, n: usize) {
-    let mat = Mat::Sandstone;
-    let section = |a: f32, inset: f32| -> ([Vec3; 8], Vec3) {
-        let (p_in, p_out, d) = shape(a);
-        let u = (p_out - p_in).normalize_or_zero();
-        let v = Vec3::Y;
-        let mid = (p_in + p_out) * 0.5;
-        let (hw, hd) = (p_in.distance(p_out) * 0.5 - inset, d - inset);
-        // The free end wears back further at the upper corners. Round
-        // the exposed shoulder into the full section over the next two cuts.
-        let wear = if terminal { (1.0 - (a - a0) / 12.0).max(0.0) } else { 0.0 };
-        let k = (bevel + wear * 0.16) * hw.min(hd);
-        let corners = [(-hw + k, -hd), (hw - k, -hd), (hw, -hd + k), (hw, hd - k), (hw - k, hd), (-hw + k, hd), (-hw, hd - k), (-hw, -hd + k)];
-        // One nick on each end face breaks the otherwise straight bevel.
-        let nick = (a as usize / 7) % corners.len();
-        let edge = std::array::from_fn(|i| {
-            let (p, q) = corners[i];
-            let chip = if i == nick { inset * 0.6 } else { 0.0 };
-            // Shear the end across its thickness, keeping the centre on the
-            // pier plane. The wider, oblique top bevel catches the sky in profile.
-            let rake = Vec3::Y.cross(u) * wear * (0.12 * q - 0.055 * p);
-            mid + u * (p - chip * p.signum()) + v * (q - chip * q.signum()) + rake
-        });
-        (edge, mid)
+/// One bevelled stone of the harbour light's broken crown, swept along the straight upright
+/// ellipse with an axial roll `roll(a)` around the tangent. Every station fills the exact
+/// straight-ellipse `(hd, hw)` envelope so side and front silhouettes stay flush at every
+/// roll angle and masonry joint.
+#[allow(clippy::too_many_arguments)]
+fn harbour_stone(
+    g: &mut Geo,
+    terminal: bool,
+    shade: f32,
+    (a0, a1): (f32, f32),
+    shape: impl Fn(f32) -> (Vec3, Vec3, f32),
+    roll: impl Fn(f32) -> f32,
+    bevel: f32,
+    n: usize,
+) {
+    let sample = |a: f32, inset: f32| -> super::sweep::Section {
+        let (p_in, p_out, hd) = shape(a);
+        let centre = (p_in + p_out) * 0.5;
+        let hw = p_in.distance(p_out) * 0.5;
+        let half = vec2(hd - inset, hw - inset);
+        let cut = (bevel * half.min_element()).clamp(0.05, half.min_element() - 0.05);
+        super::sweep::Section { centre, roll: roll(a), half, cut }
     };
-    // A narrow bevel catches the light on either side of each radial joint.
-    let mut secs = Vec::with_capacity(n + 3);
-    let run = if terminal { 4.7 } else { 1.65 };
-    secs.push(section(a0, if terminal { 0.61 } else { 0.32 }));
+    let mut sections = Vec::with_capacity(n + 3);
+    let run = if terminal { 4.2 } else { 1.0 };
+    sections.push(sample(a0, if terminal { 0.48 } else { 0.06 }));
     for i in 0..=n {
-        secs.push(section(a0 + run + (a1 - a0 - run - 1.65) * i as f32 / n as f32, 0.0));
+        let a = a0 + run + (a1 - a0 - run - 1.0) * i as f32 / n as f32;
+        sections.push(sample(a, 0.0));
     }
-    secs.push(section(a1, 0.28));
-    g.one_part(|g| {
-        // Light each curved face continuously between the joint bevels.
-        // Adjacent strips share their corner normals along the arc, never
-        // across the eight edges of the section or onto an end cut.
-        for i in 0..8 {
-            let k = (i + 1) % 8;
-            let normal = |j: usize| {
-                let ((a, ma), (b, mb)) = (secs[j], secs[j + 1]);
-                let cross = (b[k] - a[i]).cross(b[i] - a[k]).normalize_or_zero();
-                let out = (a[i] + a[k] + b[i] + b[k]) * 0.25 - (ma + mb) * 0.5;
-                if cross.dot(out) < 0.0 { -cross } else { cross }
-            };
-            for j in 0..n + 2 {
-                let (a, b) = (secs[j].0, secs[j + 1].0);
-                let face = normal(j);
-                let lo = if j > 1 && j <= n { normal(j - 1) + face } else { face };
-                let hi = if j > 0 && j < n { normal(j + 1) + face } else { face };
-                let mut q = [a[i], a[k], b[k], b[i]];
-                let mut normals = [lo, lo, hi, hi];
-                if (q[1] - q[0]).cross(q[3] - q[0]).dot(face) < 0.0 {
-                    q.reverse();
-                    normals.reverse();
-                }
-                let e = if face.z.abs() > 0.9 { Vec3::X } else { Vec3::Z.cross(face).normalize() };
-                let f = face.cross(e);
-                g.smooth(mat, shade, &normals, &q, &q.map(|p| vec2(p.dot(e), p.dot(f))));
-            }
-        }
-        for (end, other) in [(0, 1), (n + 2, n + 1)] {
-            let (p, m) = secs[end];
-            let out = (m - secs[other].1).normalize_or_zero();
-            let nrm = (p[2] - p[0]).cross(p[4] - p[0]).normalize_or_zero();
-            let nrm = if nrm.dot(out) < 0.0 { -nrm } else { nrm };
-            for j in [0usize, 2, 4] {
-                face_to(g, mat, shade, nrm, &[p[0], p[j + 1], p[j + 2], p[j + 3]]);
-            }
-        }
-    });
+    sections.push(sample(a1, 0.06));
+    super::sweep::twisted_envelope_sweep(g, Mat::Sandstone, shade, Vec3::Y, &sections);
 }
 
 /// The harbour light's bushes, dark to light: deep olive to a soft sunlit olive, as painted.
@@ -3784,8 +3742,8 @@ fn harbour_light(painted: bool, ground: &dyn Fn(Vec2) -> f32, lake: &dyn Fn(Vec2
     harbour_tint(&mut g, from, HARBOUR_WARM);
     harbour_wear(&mut g, start);
     // Two ellipses in one vertical plane. The higher centre of the opening
-    // leaves a broad foot and slimmer crown. The broken side frames the far arm
-    // in profile, with all the blocks centred on the same plane.
+    // leaves a broad foot and slimmer crown. Both arms sit square on the
+    // shoulders and twist smoothly around the straight-ellipse tangent.
     let ring_c = vec3(seat, back, 41.1);
     let shape = |a: f32| {
         let (s, c) = a.to_radians().sin_cos();
@@ -3793,58 +3751,87 @@ fn harbour_light(painted: bool, ground: &dyn Fn(Vec2) -> f32, lake: &dyn Fn(Vec2
         let outer = ring_c + vec3(-12.45 * c, 0.0, 11.95 * s);
         (inner, outer, 2.95 - 0.38 * s.max(0.0).powi(2))
     };
+    let crown_roll = |a: f32| {
+        if a <= 260.0 {
+            // Smooth continuous +90° twist up the long arm, settling squarely at
+            // +90° by 104° so the top-left block sits square and the downward inner
+            // underside tilts away from the front camera instead of forming a dark channel.
+            let t = ((248.0 - a) / 144.0).clamp(0.0, 1.0);
+            std::f32::consts::FRAC_PI_2 * t * t * (3.0 - 2.0 * t)
+        } else {
+            // Follow the same continuous 180° helix through the broken right arm
+            // (0° at the shoulder to -60° at the fracture, heading into -90° ≡ +90°).
+            let t = ((a - 293.0) / 87.4).clamp(0.0, 1.0);
+            -60.0_f32.to_radians() * t * t * (3.0 - 2.0 * t)
+        }
+    };
     let from = g.vertices.len();
     // Its two arms come down onto the shoulders, their ends on the bridge's top corners, so the
     // opening's inner arc runs down unbroken to the bridge's top.
     for (k, (a0, a1)) in [(73.0, 109.0), (109.0, 153.0), (153.0, 203.0), (203.0, 250.5), (289.5, 332.0), (332.0, 370.0)].into_iter().enumerate() {
-        let shade = [1.035, 0.96, 1.01, 0.94, 1.02, 0.96][k];
-        let gap = 0.21;
-        // Subtle per-stone outer width and bevel variation while keeping the inner ellipse
-        // continuous. The end block narrows slightly in profile.
-        let wide = [0.14, 0.0, -0.13, 0.04, -0.12, 0.1][k];
-        let proud = [-0.05, -0.04, 0.11, -0.07, 0.02, 0.04][k];
-        let own = |a: f32| {
-            let (p_in, p_out, d) = shape(a);
-            let out_dir = (p_out - p_in).normalize_or_zero();
-            (p_in, p_out + out_dir * wide, d + proud)
-        };
-        let bevel = [0.42, 0.34, 0.39, 0.33, 0.36, 0.32][k];
-        harbour_stone(&mut g, k == 0, shade, (a0 + gap, a1 - gap), own, bevel, 7);
+        let shade = [1.035, 1.00, 1.01, 0.94, 1.02, 0.96][k];
+        let gap = 0.10;
+        harbour_stone(&mut g, k == 0, shade, (a0 + gap, a1 - gap), shape, crown_roll, 0.36, 14);
     }
-    // Three uneven ledges left by the fracture. Sink their roots into
-    // the short arm and leave the outer front corner broken away.
+    // Two crisp non-overlapping stepped masonry blocks left by the fracture.
+    // Sink their roots cleanly into the short arm and map them through the exact
+    // rolled envelope so the break reads as solid matte stonework from every angle.
     let end = 380.4;
     g.one_part(|g| {
-        harbour_stone(g, false, 1.0, (370.21, end), shape, 0.34, 3);
-        let (p_in, p_out, _) = shape(end);
+        harbour_stone(g, false, 0.98, (370.10, end), shape, crown_roll, 0.36, 5);
+        let (p_in, p_out, hd) = shape(end);
         let u = (p_out - p_in).normalize_or_zero();
         let along = Vec3::Y.cross(u).normalize_or_zero();
-        let cut = Quat::from_mat3(&Mat3::from_cols(-u, Vec3::Y, along));
+        let r = crown_roll(end);
+        let (sr, cr) = r.sin_cos();
+        let f = 0.36_f32;
+        let ext = (cr.abs() + (1.0 - f) * sr.abs()).max((1.0 - f) * cr.abs() + sr.abs());
+        let hw = p_in.distance(p_out) * 0.5;
         let tip = (p_in + p_out) * 0.5;
         let chips = g.vertices.len();
-        for (x, y, w, d, z, tilt) in [
-            (1.04, -0.52, 1.31, 2.12, 1.42, vec2(-0.26, 0.19)),
-            (-1.0, -1.05, 1.36, 1.59, 0.86, vec2(0.28, 0.23)),
-            (-0.23, 1.40, 2.02, 1.27, 0.88, vec2(0.29, -0.20)),
+        // Clean non-overlapping two-step break in normalised [-1, 1]² section coords:
+        // broad tall inner step (+x = crystal side) and lower outer shelf (-x = outer),
+        // with crisp architectural chamfers (0.08) and matte tops angled away from glare.
+        for (cx, cy, hx, hy, z, tilt, s) in [
+            (0.40, 0.0, 0.46, 0.72, 1.24, vec2(-0.05, -0.03), 0.93),
+            (-0.44, -0.04, 0.44, 0.70, 0.56, vec2(0.06, -0.04), 0.91),
         ] {
-            let c = vec2(x, y);
-            let half = vec2(w, d);
-            harbour_block(g, stone, 1.03, &[
-                (c, half - 0.14, -0.54, Vec2::ZERO, 0.4),
-                (c, half, z - 0.36, tilt, 0.26),
-                (c, half - 0.19, z, tilt, 0.31),
+            let c = vec2(cx, cy);
+            let half = vec2(hx, hy);
+            harbour_block(g, stone, s, &[
+                (c, half * 0.96, -0.55, Vec2::ZERO, 0.08),
+                (c, half, z - 0.16, tilt, 0.08),
+                (c, half * 0.92, z, tilt, 0.10),
             ], 1.6);
         }
-        pose(g, chips, cut, tip);
+        // Map chip vertices through the exact same rolled envelope as `twisted_envelope_sweep`
+        // (q_x = p.y along +Y, q_y = -p.x along +u so +p.x is inner crystal side) so the
+        // stepped fracture sits 100% flush inside the twisted stone faces.
+        for v in &mut g.vertices[chips..] {
+            let p = v.position;
+            let rot = vec2(p.y * cr + p.x * sr, p.y * sr - p.x * cr) / ext;
+            let ny = rot.x * (hd - 0.06);
+            let nu = rot.y * (hw - 0.06);
+            v.position = tip + Vec3::Y * ny + u * nu + along * p.z;
+            let n = v.normal.truncate();
+            let nrn = vec2(n.y * cr + n.x * sr, n.y * sr - n.x * cr);
+            let world_n = (Vec3::Y * (nrn.x / hd) + u * (nrn.y / hw) + along * n.z).normalize_or_zero();
+            v.normal = world_n.extend(v.normal.w);
+        }
     });
-    // Lift the flanks and the inner faces shaded by the ring and its feet.
+    // Lift the flanks and the inner faces shaded by the ring and its feet so
+    // the upper inner rim stays warm without distorting downward normals into
+    // grazing sky-occlusion rays.
     let sun = Quat::from_rotation_z(-HARBOUR_TURN) * super::SUN;
     for v in &mut g.vertices[from..] {
         let to_c = (ring_c - v.position) * vec3(1.0, 0.0, 1.0);
-        let inward = v.normal.truncate().dot(to_c.normalize_or_zero()).max(0.0);
+        let n = v.normal.truncate();
+        let inward = n.dot(to_c.normalize_or_zero()).max(0.0);
         let low = ((ring_c.z - v.position.z) / 7.0).clamp(0.0, 1.0);
-        let lit = v.normal.truncate().dot(sun);
-        let k = 1.0 + 0.24 * inward * low + 0.09 * v.normal.x.abs() - 0.09 * ((lit - 0.55) / 0.25).clamp(0.0, 1.0);
+        let lit = n.dot(sun);
+        let front = 0.45 + 0.55 * n.y.max(0.0);
+        let upper_bounce = (1.0 - low) * inward * front * (0.14 + 0.16 * (-lit).max(0.0));
+        let k = 1.0 + 0.24 * inward * low + upper_bounce + 0.09 * n.x.abs() - 0.09 * ((lit - 0.55) / 0.25).clamp(0.0, 1.0);
         for c in &mut v.color[..3] {
             *c = (*c as f32 * k).round().min(255.0) as u8;
         }
