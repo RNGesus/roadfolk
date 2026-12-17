@@ -304,7 +304,7 @@ Run each command once and read its JSON before the next. Keep the game paused fr
 
 **Sampler (buildings mode).** Start it before step 1 with `node tools/sample.mjs --session "$name" --out target/steer/bread.csv &` (defaults: `--kind Bakery --count 2 --ware Bread --interval 1000`) and stop it with `kill`. It appends one CSV row per real second: tick, mode, paused, speed, then tile, status, reason and inputs of each connected building of that kind, then the produced count. `node tools/sample.mjs --report target/steer/bread.csv [--need 6000]` prints the longest `strict` stretch (every building `working` in walk samples, game unpaused) and the longest `unpaused` one (no building `paused`; `idle` between two cycles counts as running), each with `from`, `to`, `span`, the produced `rise` and `pass`, plus sample counts by mode. Report both.
 
-Seed 7 worked example (`podPlan` at tick 0, one layout tried, streaks 6000 from all three starts):
+Seed 7 worked example (`podPlan` at tick 0, one layout tried, streaks 6000 from all six starts):
 
 | | hub (trunk) | Bakery | Mill (flag) | Well | Farms |
 | --- | --- | --- | --- | --- | --- |
