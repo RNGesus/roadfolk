@@ -192,7 +192,9 @@ warehouse, field worker, workshop or mine).
   turn on **Keep all** to remove the limit across the settlement, and off again to go back to 16. Logs, planks and
   stones are always unlimited.
 - **Donkeys.** Roads remember how much has been waiting at their flags; past a threshold a donkey from the
-  donkey breeder (via a warehouse) joins the carrier as a second porter.
+  donkey breeder (via a warehouse) joins the carrier as a second porter. It walks from the nearest warehouse
+  that has one along the roads to the middle of its road (`World::route_to_road`); if the road is split on
+  the way, it re-plans its walk to the half where the road began.
 - **Works Office.** Its board lists stalled sites and consumers as **route disconnected**, **stock unavailable**,
   **delayed on the road** (naming the bottleneck flag) or **on the road** (with an ETA). Click an issue to pin it;
   on the map the view also jumps there. The figures come from `crates/sim/src/metrics.rs`, an observer that never changes

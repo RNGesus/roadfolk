@@ -2,7 +2,7 @@
 //!
 //! Core rules (classic "road economy"):
 //! * Roads connect flags. Each road has one carrier shuttling goods between its two flags; a busy road
-//!   also gets a donkey from a warehouse, if one is in stock.
+//!   also gets a donkey from a warehouse, if one is in stock, which walks there along the roads.
 //! * A flag holds at most `FLAG_CAPACITY` goods, so traffic jams are real. Carriers that find a flag full
 //!   queue up, and freed slots go to them in arrival order before anyone else can fill them.
 //! * Every good knows its destination building and picks its next road with Dijkstra over the flag graph.
@@ -272,7 +272,8 @@ impl Walker {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CarrierJob {
-    /// Walking cross-country from a warehouse to the road (donkeys).
+    /// Walking along the roads from a warehouse to its road (donkeys). A donkey loaded from a save
+    /// made before #54 may still be on a cross-country path; it finishes that path first.
     Joining,
     Idle,
     ToMiddle,
@@ -603,6 +604,102 @@ impl World {
         (dist, via)
     }
 
+    /// The shortest walk along the roads from `from` to flag `to`, by road length: the nodes after
+    /// `from` up to and including the flag's node. `from` is a flag or a node on a road; `None` if it
+    /// is neither, or `to` can't be reached over roads. Settlers and donkeys only travel this way;
+    /// field workers leave the roads for their own work.
+    pub fn road_route(&self, from: NodeId, to: u32) -> Option<Vec<NodeId>> {
+        // Ways onto the flag graph: (flag, nodes walked from `from` to reach it).
+        let starts: Vec<(u32, Vec<NodeId>)> = match self.flag_at(from) {
+            Some(f) => vec![(f, Vec::new())],
+            None => {
+                let r = self.map.road[from as usize]?;
+                let road = &self.roads[r as usize];
+                let i = road.path.iter().position(|&x| x == from)?;
+                vec![(road.ends[0], road.path[..i].iter().rev().copied().collect()), (road.ends[1], road.path[i + 1..].to_vec())]
+            }
+        };
+        let n = self.flags.len();
+        let mut dist = vec![UNREACHABLE; n];
+        // How each flag was reached: the road walked to get there, or the index into `starts`.
+        let mut came: Vec<Result<u32, usize>> = vec![Err(0); n];
+        let mut heap = BinaryHeap::new();
+        for (si, (f, nodes)) in starts.iter().enumerate() {
+            let d = nodes.len() as u32;
+            if d < dist[*f as usize] {
+                dist[*f as usize] = d;
+                came[*f as usize] = Err(si);
+                heap.push(Reverse((d, *f)));
+            }
+        }
+        while let Some(Reverse((d, f))) = heap.pop() {
+            if f == to {
+                break;
+            }
+            if d > dist[f as usize] {
+                continue;
+            }
+            for &r in &self.flags[f as usize].roads {
+                let road = &self.roads[r as usize];
+                let other = if road.ends[0] == f { road.ends[1] } else { road.ends[0] };
+                let nd = d + road.path.len() as u32 - 1;
+                if nd < dist[other as usize] {
+                    dist[other as usize] = nd;
+                    came[other as usize] = Ok(r);
+                    heap.push(Reverse((nd, other)));
+                }
+            }
+        }
+        if dist[to as usize] == UNREACHABLE {
+            return None;
+        }
+        let mut legs = Vec::new();
+        let mut at = to;
+        let start = loop {
+            match came[at as usize] {
+                Ok(r) => {
+                    let road = &self.roads[r as usize];
+                    let prev = if road.ends[1] == at { road.ends[0] } else { road.ends[1] };
+                    legs.push((r, prev));
+                    at = prev;
+                }
+                Err(si) => break si,
+            }
+        };
+        let mut route = starts[start].1.clone();
+        for &(r, f) in legs.iter().rev() {
+            let path = &self.roads[r as usize].path;
+            if self.roads[r as usize].ends[0] == f {
+                route.extend_from_slice(&path[1..]);
+            } else {
+                route.extend(path[..path.len() - 1].iter().rev());
+            }
+        }
+        Some(route)
+    }
+
+    /// The walk along the roads from `from` to the middle of road `r` (see [`World::road_route`]).
+    pub fn route_to_road(&self, from: NodeId, r: u32) -> Option<Vec<NodeId>> {
+        let path = &self.roads[r as usize].path;
+        let mid = path.len() / 2;
+        if let Some(i) = path.iter().position(|&x| x == from) {
+            return Some(if i <= mid { path[i + 1..=mid].to_vec() } else { path[mid..i].iter().rev().copied().collect() });
+        }
+        let ends = self.roads[r as usize].ends;
+        let via0 = self.road_route(from, ends[0]).map(|mut p| {
+            p.extend_from_slice(&path[1..=mid]);
+            p
+        });
+        let via1 = self.road_route(from, ends[1]).map(|mut p| {
+            p.extend(path[mid..path.len() - 1].iter().rev());
+            p
+        });
+        match (via0, via1) {
+            (Some(a), Some(b)) => Some(if b.len() < a.len() { b } else { a }),
+            (a, b) => a.or(b),
+        }
+    }
+
     pub fn connected_to_hq(&self, flag: u32) -> bool {
         self.flag_dijkstra(self.hq_flag()).0[flag as usize] != UNREACHABLE
     }
@@ -910,8 +1007,9 @@ impl World {
 
         for cid in crew {
             let ci = cid as usize;
-            // A donkey still on its way keeps walking and finds its road on arrival.
-            let (road, idx) = if self.carriers[ci].job == CarrierJob::Joining {
+            // A donkey still on its way joins the first half; it re-plans its walk below.
+            let joining = self.carriers[ci].job == CarrierJob::Joining;
+            let (road, idx) = if joining {
                 (r, 0)
             } else {
                 self.release_carrier(ci, f);
@@ -930,6 +1028,9 @@ impl World {
             } else {
                 rd.carrier = cid;
             }
+            if joining {
+                self.rejoin(ci);
+            }
         }
         for road in [r, r2] {
             if self.roads[road as usize].carrier == u32::MAX {
@@ -944,6 +1045,20 @@ impl World {
             self.reroute_flag(fl);
         }
         f
+    }
+
+    /// Re-plan a joining donkey's walk along the roads to the middle of its road, from where it
+    /// will stand once its current step is done. A donkey off the roads (one loaded from a save
+    /// made before #54, on its old cross-country path) keeps its path.
+    fn rejoin(&mut self, ci: usize) {
+        let c = &self.carriers[ci];
+        let Some(path) = self.route_to_road(c.walker.stop_node(), c.road) else { return };
+        let w = &mut self.carriers[ci].walker;
+        if w.is_moving() {
+            w.path = path.into();
+        } else {
+            w.set_path(path);
+        }
     }
 
     /// Cancel whatever a carrier was doing; a carried good is dropped at flag `f`.
@@ -1382,7 +1497,13 @@ impl World {
                         self.carrier_look_for_work(ci);
                     }
                     None => {
-                        let p = self.walk_path(pos, path[len / 2]);
+                        // Off its road: it was split on the way, or a donkey from a save made before
+                        // #54 finished its cross-country path somewhere else. Only such a donkey can
+                        // stand off the roads, and only it walks cross-country again.
+                        let p = match self.route_to_road(pos, rid) {
+                            Some(p) => p,
+                            None => self.walk_path(pos, path[len / 2]),
+                        };
                         self.carriers[ci].walker.set_path(p);
                     }
                 }
@@ -1645,10 +1766,10 @@ impl World {
                 .min_by_key(|(&w, dist)| (dist[end], w))
                 .map(|(&w, _)| w);
             if let Some(w) = source {
-                self.buildings[w].stock[Ware::Donkey] -= 1;
+                // Along the roads from the warehouse's flag to the middle of the road.
                 let start = self.flags[self.buildings[w].flag as usize].node;
-                let mid = self.roads[r].path[self.roads[r].path.len() / 2];
-                let path = self.walk_path(start, mid);
+                let Some(path) = self.route_to_road(start, r as u32) else { continue };
+                self.buildings[w].stock[Ware::Donkey] -= 1;
                 let mut c = Carrier::new(r as u32, start, 0, true);
                 c.job = CarrierJob::Joining;
                 c.walker.set_path(path);
