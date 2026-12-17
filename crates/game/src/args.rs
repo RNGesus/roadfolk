@@ -12,6 +12,7 @@ Game:
   --demo [NAME]          Start with a built demo (economy, disconnected, long-road,
                          bottleneck, shortage; default: economy)
   --seed TEXT            Start on a map seeded by a number or word
+  --map-size N           Start on an N×N map: 64, 96 or 128 (default: 64)
   --continue             Load the most recent save
   --menu PAGE            Open main, demos, new, load, save (in a game), or options
   --walk                 Start in first person
@@ -57,6 +58,8 @@ pub enum LookAt {
 pub struct Args {
     pub help: bool,
     pub seed: Option<String>,
+    /// `--map-size`: the side of a new game's map, one of [`World::MAP_SIZES`].
+    pub map_size: Option<u32>,
     pub demo: Option<Scenario>,
     pub resume: bool,
     pub menu: Option<String>,
@@ -98,6 +101,7 @@ impl Args {
         let mut args = Self {
             help: false,
             seed: None,
+            map_size: None,
             demo: None,
             resume: false,
             menu: None,
@@ -151,12 +155,13 @@ impl Args {
             errors.push("--menu save requires a game (e.g. --demo, --seed or --continue)".into());
             args.menu = None;
         }
+        if args.resume && args.map_size.take().is_some() {
+            errors.push("--map-size starts a new game; --continue keeps the save's map".into());
+        }
         if let Some(LookAt::Node(x, y)) = args.look_at {
-            if !args.resume && x.max(y) >= World::DEFAULT_MAP_SIZE {
-                errors.push(format!(
-                    "--look-at: X,Y must be on the {0}x{0} map",
-                    World::DEFAULT_MAP_SIZE
-                ));
+            let size = args.map_size.unwrap_or(World::DEFAULT_MAP_SIZE);
+            if !args.resume && x.max(y) >= size {
+                errors.push(format!("--look-at: X,Y must be on the {size}x{size} map"));
                 args.look_at = None;
             }
         }
@@ -182,6 +187,10 @@ impl Args {
         match flag {
             "-h" | "--help" => self.help = true,
             "--seed" => self.seed = Some(value()?),
+            "--map-size" => {
+                let size = value()?.trim().parse().ok().filter(|n| World::MAP_SIZES.contains(n));
+                self.map_size = Some(size.ok_or_else(|| bad("one of: 64, 96, 128"))?);
+            }
             "--walk" => self.walk = true,
             "--look-at" => {
                 self.look_at = Some(match value()?.as_str() {
@@ -361,6 +370,11 @@ mod tests {
         assert!(args.ruins && args.lineup);
         assert_eq!(args.ruin_names, ["watchtower", "ring"]);
         assert_eq!(args.circle, Some((180.0, Some(8.0))));
+        assert_eq!(args.map_size, None);
+
+        let (args, errors) = parse("--map-size 128 --look-at 100,127");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((args.map_size, args.look_at), (Some(128), Some(LookAt::Node(100, 127))));
 
         let (args, errors) = parse("--demo bottleneck --walk --menu demos");
         assert!(errors.is_empty(), "{errors:?}");
@@ -389,6 +403,9 @@ mod tests {
             ("--kinds", "Mill,Wrong"),
             ("--look-at", "bad"),
             ("--look-at", "64,0"),
+            ("--map-size", "100"),
+            ("--map-size", "big"),
+            ("--map-size", ""),
             ("--seed", ""),
             ("--screenshot", ""),
             ("--walk-lineup", ""),
@@ -399,6 +416,16 @@ mod tests {
             assert!(args.stock);
             assert!(args.kinds.is_empty());
         }
+    }
+
+    #[test]
+    fn map_size_is_for_new_games_and_bounds_look_at() {
+        let (args, errors) = parse("--map-size 96 --look-at 96,0 --stock");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].contains("--look-at") && args.look_at.is_none() && args.stock);
+        let (args, errors) = parse("--continue --map-size 96");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].contains("--map-size") && args.map_size.is_none() && args.resume);
     }
 
     #[test]

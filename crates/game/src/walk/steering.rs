@@ -713,6 +713,25 @@ mod tests {
         assert_eq!(cut_off, water_locked);
     }
 
+    /// On the larger maps (#21) the walk graph reaches the same ruins the land does: all but those
+    /// `ruins_are_reachable_over_land_on_every_size` in the sim's tests finds cut off by water.
+    #[test]
+    fn the_walk_graph_reaches_every_ruin_not_cut_off_by_water_on_larger_maps() {
+        for (size, water_locked) in [(96, &[][..]), (128, &[(10, 4), (11, 4), (20, 0), (21, 0)][..])] {
+            let mut cut_off = Vec::new();
+            for seed in 1..=60 {
+                let world = World::with_size(seed, size);
+                let map = &world.map;
+                let start = world.flags[world.hq_flag() as usize].node;
+                let order = stands(&world, start, &grid(&world, start, point(map, start).truncate()));
+                for (i, ruin) in world.ruins.all().iter().enumerate() {
+                    if !order.iter().any(|&n| by_ruin(map, ruin, n)) { cut_off.push((seed, i)); }
+                }
+            }
+            assert_eq!(cut_off, water_locked, "size {size}");
+        }
+    }
+
     /// Where the walk itself can get from `from`: a flood over a lattice of `h`-unit cells, moving
     /// along x or y as [`Walk::slide`] does. Each node with a reachable spot on it is marked.
     fn walkable_nodes(world: &World, from: Vec2, h: f32) -> Vec<bool> {

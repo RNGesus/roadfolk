@@ -408,9 +408,19 @@ pub struct World {
 impl World {
     /// Side length in nodes of a newly generated world.
     pub const DEFAULT_MAP_SIZE: u32 = 64;
+    /// The side lengths a new game offers (#21). Every size has the same start (flat core, ore
+    /// mountain, lake), six regions and five ruins.
+    pub const MAP_SIZES: [u32; 3] = [64, 96, 128];
 
+    /// A new world on the default map size.
     pub fn new(seed: u64) -> World {
-        let map = Map::generate(Self::DEFAULT_MAP_SIZE, Self::DEFAULT_MAP_SIZE, seed);
+        Self::with_size(seed, Self::DEFAULT_MAP_SIZE)
+    }
+
+    /// A new world on a `size` × `size` map: the same seed and size always give the same world.
+    /// The game offers [`World::MAP_SIZES`]; a loaded world keeps the size in its save.
+    pub fn with_size(seed: u64, size: u32) -> World {
+        let map = Map::generate(size, size, seed);
         let n = map.len();
         let pristine = map.object.clone();
         let mut world = World {

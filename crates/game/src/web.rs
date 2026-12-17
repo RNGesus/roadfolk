@@ -223,5 +223,8 @@ mod tests {
         assert_eq!(query_args("demo&seed=7&zoom=2.8"), ["--demo", "--seed", "7", "--zoom", "2.8"]);
         assert_eq!(query_args(""), Vec::<String>::new());
         assert_eq!(query_args("kinds=Mill%2CWell&x=a+b"), ["--kinds", "Mill,Well", "--x", "a b"]);
+        let (args, errors) = crate::args::Args::parse(query_args("seed=7&map-size=128"));
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(args.map_size, Some(128));
     }
 }

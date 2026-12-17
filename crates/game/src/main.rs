@@ -217,7 +217,7 @@ fn window_conf(size: (i32, i32)) -> Conf {
 fn run_headless(args: &Args) {
     let seed = saves::seed_from_text(args.seed.as_deref().unwrap_or("42"));
     let sc = args.demo.unwrap_or(scenario::Scenario::Economy);
-    let mut world = World::new(seed);
+    let mut world = World::with_size(seed, args.map_size.unwrap_or(World::DEFAULT_MAP_SIZE));
     let built = scenario::build_scenario(&mut world, sc);
     println!("seed {seed}: {} with {} buildings, {} roads", sc.title(), built.len(), world.roads.len());
     if let Err(e) = sim::report::run(&mut world, args.minutes, &mut std::io::stdout().lock()) {
@@ -421,13 +421,24 @@ async fn play(args: Args) {
     let options = if screenshot { saves::Options::default() } else { saves::Options::load() };
     let start = if args.resume {
         menu::Start::Continue
-    } else if args.walk || args.demo.is_some() || args.seed.is_some() || (screenshot && args.menu.is_none()) || args.warmup > 0 {
-        menu::Start::New { seed_text: args.seed.clone().unwrap_or_default(), demo: args.demo }
+    } else if args.walk
+        || args.demo.is_some()
+        || args.seed.is_some()
+        || (args.map_size.is_some() && args.menu.is_none())
+        || (screenshot && args.menu.is_none())
+        || args.warmup > 0
+    {
+        let size = args.map_size.unwrap_or(World::DEFAULT_MAP_SIZE);
+        menu::Start::New { seed_text: args.seed.clone().unwrap_or_default(), demo: args.demo, size }
     } else {
         menu::Start::Menu
     };
     let scale = detect_scale(args.ui_scale, options.scale);
     let mut app = menu::App::new(start, scale, options, !screenshot);
+    if let Some(size) = args.map_size {
+        // `--menu new --map-size 96` opens the new-game page on that size.
+        app.map_size = size;
+    }
     let game = &mut app.game;
     if let Some(z) = args.zoom {
         game.view.zoom = z.clamp(0.5, 3.5);

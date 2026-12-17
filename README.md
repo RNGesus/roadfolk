@@ -10,6 +10,7 @@ and 24 data-driven building kinds covering the wood/stone, food, mining and meta
 cargo run --release -p roadfolk               # start menu: continue, new game, load, options
 cargo run --release -p roadfolk -- --demo     # skip the menu: a prepared game with an auto-built economy
 cargo run --release -p roadfolk -- --seed 7   # skip the menu: a new game on map 7 (any text works: --seed meadow)
+cargo run --release -p roadfolk -- --seed 7 --map-size 128   # the same, on a 128×128 map (64, 96 or 128; default 64)
 cargo run --release -p roadfolk -- --continue # skip the menu: load the most recent save
 cargo run --release -p roadfolk -- --ui-scale 2   # override display scale (or ROADFOLK_UI_SCALE=2)
 cargo run --release -p roadfolk -- --headless [--seed 7] [--minutes 60]   # no window: demo economy report
@@ -156,7 +157,11 @@ The start menu (and `Esc` or the **Menu** button in game, which pauses) has **Co
 save), **New game**, **Load game**, **Save game** (in game) and **Options**.
 
 - **New game** picks **Standard map** (seed 42) or **Random map**, which rolls a fresh seed each time,
-  with a live preview of the map it makes (water, forest, mountains, snow, and what is near the start).
+  and the **map size**: 64 × 64 (the default), 96 × 96 or 128 × 128 nodes, `--map-size N` or `?map-size=N` in
+  the browser. A live preview shows the map the seed and size make (water, forest, mountains, snow, and what
+  is near the start). The same seed makes a different map on each size. Every size has the same start
+  (below), six regions and five ruins; on larger maps the regions and ruins spread out. A loaded game keeps
+  its save's size; the save lists show it.
   Type any number or word to change the seed (words are hashed, so `meadow` is always the same map).
   **Copy** or `Ctrl+C` puts it on the clipboard, `Ctrl+V` pastes one, and **New seed** rolls another.
 - **Saves**: eight slots plus an autosave (every 2 minutes by default, set in Options, and when you load
@@ -206,7 +211,8 @@ warehouse, field worker, workshop or mine).
   `World::checksum` or saves: a delivery is congested above 4× its free-flow walking time and stalled above 7×;
   a good waiting at a flag is busy after 10 s and stalled after 25 s. `--demo disconnected|long-road|bottleneck|shortage`
   builds each case on purpose (`crates/sim/tests/transport_demos.rs`).
-- **Map.** Each start has a flat core, a mountain with all four ores at distance 12 and a lake at distance 10.
+- **Map.** Each start has a flat core, a mountain with all four ores at distance 12 and a lake at distance 10,
+  whatever the map size.
 
 ## Layout
 ```
@@ -355,5 +361,6 @@ The threshold is the maximum allowed percentage of changed pixels (default: 0).
 
 ## Not in the POC yet
 Ideas and planned features are [GitHub issues](https://github.com/RNGesus/roadfolk/issues), not documents in the repo.
-The first-person plan is tracked in [#43](https://github.com/RNGesus/roadfolk/issues/43). Proposals that aren't agreed yet
-carry the `idea` label.
+The first-person plan is tracked in [#43](https://github.com/RNGesus/roadfolk/issues/43). Features split their gameplay,
+art, and follow-up tracks into GitHub sub-issues under the parent feature issue so neither blocks the other. Proposals
+that aren't agreed yet carry the `idea` label.
