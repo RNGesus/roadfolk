@@ -174,7 +174,7 @@ impl Cluster {
             Cluster::HunterGameRack => (Wear::Earth, 4.30, 0.82),
             Cluster::HunterDressingTable => (Wear::Earth, 3.60, 0.74),
             Cluster::HunterPacking => (Wear::Earth, 3.15, 0.68),
-            Cluster::WellTrough => (Wear::StoneDust, 4.20, 0.75),
+            Cluster::WellTrough => (Wear::Earth, 4.20, 0.78),
             Cluster::WellPails => (Wear::Earth, 3.60, 0.78),
             Cluster::WellBarrels => (Wear::Earth, 3.40, 0.71),
             Cluster::FarmSheaves => (Wear::Earth, 4.20, 0.80),
@@ -760,14 +760,21 @@ fn sawmill_planks() -> Geo {
     let mut rng = Rng::new(0x005A_0001);
     // Short spacers between lifts let air through the seasoning timber.
     for i in 0..3 {
-        let z = i as f32 * 1.18;
+        let z = i as f32 * 1.02;
         for x in [-2.18, 2.18] {
             kit::block(&mut g, Mat::Oak, 0.9, vec3(x - 0.22, -1.74, if i == 0 { FOOT } else { z - 0.04 }),
-                vec3(x + 0.22, 1.74, z + 0.34), 0.06);
+                vec3(x + 0.22, 1.74, z + 0.18), 0.06);
         }
-        kit::plank_stack(&mut g, &mut rng, vec3(0., 0., z + 0.34), Vec3::X, 6.6 - i as f32 * 0.22, 3, 2);
+        // The freshly sawn faces are lighter than the bark and weathered skids.
+        for j in 0..2 {
+            for y in [-1.06, 0., 1.06] {
+                let half = 3.28 - i as f32 * 0.14 + rng.range(-0.09, 0.09);
+                let base = z + 0.18 + j as f32 * 0.42;
+                kit::block(&mut g, Mat::Plank, rng.range(1.22, 1.43), vec3(-half, y - 0.5, base), vec3(half, y + 0.5, base + 0.42), 0.08);
+            }
+        }
     }
-    tuft_ring(&mut g, &mut rng, &[vec2(-2.55, -1.7), vec2(2.1, 1.82)]);
+    tuft_ring(&mut g, &mut rng, &[vec2(-2.0, -1.58), vec2(1.86, 1.62)]);
     g
 }
 
@@ -796,11 +803,11 @@ fn sawmill_logs() -> Geo {
 fn sawmill_blade_stand() -> Geo {
     let mut g = Geo::default();
     // A spare blade pinned to a braced upright, above the damp ground.
-    kit::block(&mut g, Mat::Oak, 1., vec3(-0.32, 0.1, FOOT), vec3(0.32, 0.7, 5.1), 0.08);
+    kit::block(&mut g, Mat::Oak, 1., vec3(-0.32, 0.1, FOOT), vec3(0.32, 0.7, 3.32), 0.08);
     for x in [-1.65, 1.65] {
-        kit::strut(&mut g, Mat::Oak, vec3(x, 1.22, -0.2), vec3(0., 0.4, 3.8), Vec3::Y, 0.38);
+        kit::strut(&mut g, Mat::Oak, vec3(x, 1.22, -0.2), vec3(0., 0.4, 2.92), Vec3::Y, 0.38);
     }
-    kit::saw_blade(&mut g, vec3(0., 0., 2.65), Vec3::Y, 1.8, 18);
+    kit::saw_blade(&mut g, vec3(0., 0., 2.65), Vec3::Y, 1.36, 16);
     kit::rod(&mut g, Mat::Iron, Mat::Iron, 1., vec3(0., -0.38, 2.65), vec3(0., 0.82, 2.65), 0.32, 8);
     g
 }
@@ -811,8 +818,9 @@ fn hunter_game_rack() -> Geo {
     let mut g = Geo::default();
     let mut rng = Rng::new(0x00B0_7001);
     for x in [-2.42, 2.42] {
+        kit::block(&mut g, Mat::Oak, 0.92, vec3(x - 0.21, -1.32, 0.25), vec3(x + 0.21, 1.32, 0.70), 0.06);
         for y in [-1.2, 1.2] {
-            kit::strut(&mut g, Mat::Oak, vec3(x, y, -0.22), vec3(x, -y * 0.13, 5.85), Vec3::X, 0.38);
+            kit::strut(&mut g, Mat::Oak, vec3(x, y, -0.22), vec3(x, -y * 0.13, 5.85), Vec3::X, 0.49);
         }
     }
     kit::log(&mut g, &mut rng, vec3(-2.95, 0., 5.3), vec3(2.95, 0., 5.3), 0.24);
@@ -828,6 +836,14 @@ fn hunter_game_rack() -> Geo {
         kit::lathe(&mut g, Mat::Meat, shade, top, -Vec3::Z, &[
             (0., 0.5), (0.25, 0.56), (0.46, 1.14), (0.61, 1.84), (0.54, 2.26), (0.38, 2.48), (0., 2.55),
         ], 9);
+        // A round cut across the haunch, with a pale rim and the marrow showing.
+        for side in [-1., 1.] {
+            let axis = Vec3::Y * side;
+            let face = top - Vec3::Z * 1.87 + axis * 0.41;
+            kit::lathe(&mut g, Mat::Bone, 0.93, face, axis, &[(0.46, 0.), (0.48, 0.17), (0.41, 0.23)], 10);
+            kit::disc(&mut g, Mat::Meat, shade * 1.18, face + axis * 0.23, axis, 0.41, 10);
+            kit::disc(&mut g, Mat::Bone, 1., face + axis * 0.24 + Vec3::X * 0.06, axis, 0.13, 7);
+        }
     }
     tuft_ring(&mut g, &mut rng, &[vec2(-2.4, -1.15), vec2(2.45, 1.22)]);
     g
@@ -836,13 +852,19 @@ fn hunter_game_rack() -> Geo {
 fn hunter_dressing_table() -> Geo {
     let mut g = Geo::default();
     let mut rng = Rng::new(0x00B0_7002);
-    kit::bench(&mut g, &mut rng, vec3(0., 0., -0.2), Vec3::X, 4.64, 2.12, 2.6);
-    kit::rod(&mut g, Mat::Endgrain, Mat::Endgrain, 1., vec3(-0.74, 0., 2.4), vec3(-0.74, 0., 2.66), 1.02, 11);
-    for x in [-1.13, -0.38] {
-        kit::block(&mut g, Mat::Meat, 1., vec3(x - 0.34, -0.59, 2.66), vec3(x + 0.34, 0.62, 3.08), 0.16);
-        kit::ball(&mut g, Mat::Bone, 1., vec3(x, -0.14, 3.07), 0.14, 0.42);
+    kit::bench(&mut g, &mut rng, vec3(0., 0., -0.2), Vec3::X, 4.92, 2.12, 2.08);
+    for y in [-0.86, 0.86] {
+        kit::block(&mut g, Mat::Oak, 0.9, vec3(-2.12, y - 0.16, 1.06), vec3(2.12, y + 0.16, 1.51), 0.05);
     }
-    creel_basket(&mut g, &mut rng, vec3(1.23, 0., 2.4), 0.87, 0.95);
+    kit::rod(&mut g, Mat::Endgrain, Mat::Endgrain, 1., vec3(-0.74, 0., 1.88), vec3(-0.74, 0., 2.14), 1.02, 11);
+    for x in [-1.13, -0.38] {
+        kit::block(&mut g, Mat::Meat, 1., vec3(x - 0.34, -0.59, 2.14), vec3(x + 0.34, 0.62, 2.56), 0.16);
+        kit::ball(&mut g, Mat::Bone, 1., vec3(x, -0.14, 2.55), 0.14, 0.42);
+    }
+    creel_basket(&mut g, &mut rng, vec3(1.23, 0., 1.88), 0.87, 0.95);
+    for (x, y, z) in [(0.96, -0.22, 2.75), (1.52, -0.1, 2.78), (1.23, 0.29, 2.89)] {
+        kit::ball(&mut g, Mat::Meat, 1., vec3(x, y, z), 0.35, 0.88);
+    }
     tuft_ring(&mut g, &mut rng, &[vec2(-1.52, 0.95), vec2(1.42, -1.12)]);
     g
 }
@@ -860,8 +882,8 @@ fn hunter_packing() -> Geo {
 // ------------------------------------------------------------------ Well
 
 fn pail(g: &mut Geo, rng: &mut Rng, at: Vec3) {
-    kit::barrel(g, rng, at, 0.83, 1.36, Mat::Water);
-    let handle = [(-0.78, 1.12), (-0.75, 1.86), (-0.38, 2.2), (0.38, 2.2), (0.75, 1.86), (0.78, 1.12)];
+    kit::barrel(g, rng, at, 0.69, 1.17, Mat::Water);
+    let handle = [(-0.64, 0.96), (-0.62, 1.51), (-0.31, 1.91), (0.31, 1.91), (0.62, 1.51), (0.64, 0.96)];
     for w in handle.windows(2) {
         let p = |(x, z)| at + vec3(x, 0., z);
         kit::rod(g, Mat::Iron, Mat::Iron, 1., p(w[0]), p(w[1]), 0.085, 6);
@@ -872,17 +894,35 @@ fn well_trough() -> Geo {
     let mut g = Geo::default();
     let mut rng = Rng::new(0x000E_1101);
     for x in [-1.94, 1.94] {
-        kit::block(&mut g, Mat::Rock, 1., vec3(x - 0.48, -1.52, FOOT), vec3(x + 0.48, 1.52, 0.57), 0.15);
+        kit::block(&mut g, Mat::Rock, 1.1, vec3(x - 0.57, -1.52, FOOT), vec3(x + 0.57, 1.52, 0.72), 0.15);
     }
-    kit::trough(&mut g, &mut rng, vec3(0., 0., 0.56), Vec3::X, 5.9, 2.62, 1.36, Mat::Water);
-    // Fill to just below the rim so the water shows at eye level.
-    kit::block(&mut g, Mat::Water, 1.32, vec3(-2.72, -1.08, 1.70), vec3(2.72, 1.08, 1.88), 0.);
-    for x in [-2.16, 2.16] {
-        for y in [-1.31, 1.31] {
-            kit::block(&mut g, Mat::Iron, 1., vec3(x - 0.13, y - 0.06, 0.56), vec3(x + 0.13, y + 0.06, 1.92), 0.03);
+    // A broad water surface between two courses of boards, just below the rim.
+    for z in [0.72, 1.32] {
+        for y in [-1.19, 1.19] {
+            kit::block(&mut g, Mat::Plank, kit::jitter(&mut rng, 0.09), vec3(-2.95, y - 0.12, z), vec3(2.95, y + 0.12, z + 0.60), 0.05);
+        }
+        for x in [-2.83, 2.83] {
+            kit::block(&mut g, Mat::Oak, 1., vec3(x - 0.12, -1.07, z), vec3(x + 0.12, 1.07, z + 0.60), 0.05);
         }
     }
-    tuft_ring(&mut g, &mut rng, &[vec2(-2.16, -1.55), vec2(1.65, 1.6)]);
+    kit::block(&mut g, Mat::Oak, 0.88, vec3(-2.72, -1.08, 0.72), vec3(2.72, 1.08, 0.94), 0.04);
+    // Light is sampled at vertices. Keep samples in the sun, away from the shaded corners.
+    g.next_part();
+    for x in [-2.72, -2.35, 2.35, 2.72].windows(2) {
+        for y in [-1.08, -0.8, 0.8, 1.08].windows(2) {
+            let uv = [vec2(x[0], y[0]), vec2(x[1], y[0]), vec2(x[1], y[1]), vec2(x[0], y[1])];
+            g.face(Mat::Water, 1.65, Vec3::Z, &uv.map(|p| p.extend(1.90)), &uv);
+        }
+    }
+    for x in [-2.16, 2.16] {
+        for y in [-1.31, 1.31] {
+            kit::block(&mut g, Mat::Iron, 1., vec3(x - 0.13, y - 0.06, 0.72), vec3(x + 0.13, y + 0.06, 1.92), 0.03);
+            for z in [0.96, 1.66] {
+                kit::ball(&mut g, Mat::Steel, 1., vec3(x, y * 1.04, z), 0.09, 1.);
+            }
+        }
+    }
+    tuft_ring(&mut g, &mut rng, &[vec2(-1.41, -1.36), vec2(1.38, 1.36)]);
     g
 }
 
@@ -936,19 +976,27 @@ fn farm_bales() -> Geo {
     let mut rng = Rng::new(0x00FA_4002);
     for (x, z) in [(-1.46, -0.16), (1.46, -0.16), (0.28, 1.44)] {
         kit::hay_bale(&mut g, &mut rng, vec3(x, 0., z), Vec3::X, vec3(2.86, 2.25, 1.6));
+        // Uneven straw ends protrude from either side of the bindings.
+        for side in [-1., 1.] {
+            for i in 0..5 {
+                let centre = vec3(x + side * 1.36, 0., z + 0.27 + i as f32 * 0.26);
+                let half = vec3(rng.range(0.1, 0.18), rng.range(0.75, 1.), 0.15);
+                kit::block(&mut g, Mat::Hay, kit::jitter(&mut rng, 0.16), centre - half, centre + half, 0.09);
+            }
+        }
     }
-    tuft_ring(&mut g, &mut rng, &[vec2(-2.2, 1.2), vec2(1.86, -1.12)]);
+    tuft_ring(&mut g, &mut rng, &[vec2(-1.72, 1.14), vec2(1.63, -1.12)]);
     g
 }
 
 fn farm_grain() -> Geo {
     let mut g = Geo::default();
     let mut rng = Rng::new(0x00FA_4003);
-    kit::sack(&mut g, &mut rng, vec3(-1.34, 0.18, -0.1), 0.96, 2.62);
-    kit::sack(&mut g, &mut rng, vec3(0.44, 0.96, -0.1), 0.86, 2.31);
-    let at = vec3(0.95, -0.93, -0.1);
-    creel_basket(&mut g, &mut rng, at, 1.06, 1.4);
-    kit::ball(&mut g, Mat::Wheat, 1., at + Vec3::Z * 1.22, 0.81, 0.49);
+    kit::sack(&mut g, &mut rng, vec3(-1.76, 0.14, -0.1), 0.84, 2.62);
+    kit::sack(&mut g, &mut rng, vec3(-0.10, 0.2, -0.1), 0.8, 2.31);
+    let at = vec3(1.59, -0.18, -0.1);
+    creel_basket(&mut g, &mut rng, at, 0.91, 1.4);
+    kit::ball(&mut g, Mat::Wheat, 1., at + Vec3::Z * 1.22, 0.7, 0.62);
     tuft_ring(&mut g, &mut rng, &[vec2(-1.32, -0.86)]);
     g
 }
