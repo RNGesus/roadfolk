@@ -321,6 +321,11 @@ pub fn dig_smoke(game: &mut Game, screenshot: Option<&str>, travel: bool) {
     assert_eq!(game.world.portals().len(), 2);
     if travel {
         game.site_open = None;
+        if screenshot.is_some() {
+            assert!(game.art.portal().is_some(), "portal sprite missing from the map bake");
+            game.view.cam = game.node_pos[ruin as usize];
+            capture_map(game, screenshot, "ruin-map");
+        }
         game.view.cam = game.node_pos[hq as usize];
         capture_map(game, screenshot, "map");
         game.run(Action::Walk);

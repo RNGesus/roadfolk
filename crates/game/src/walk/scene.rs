@@ -508,6 +508,8 @@ pub struct Scene {
     /// Each site's meshes, including grass fitted to the hillside. The variant
     /// counts sites of this kind even when the accent colours cycle.
     ruins: HashMap<(RuinKind, u8), ruins::Meshes>,
+    // Each gateway follows its own slope. The lineup uses level ground (None).
+    portals: HashMap<Option<NodeId>, (MeshBuffer, MeshBuffer, Shade)>,
     /// Trade yard prop clusters placed dynamically around finished buildings.
     yards: yards::Yards,
     yard_meshes: HashMap<live3d::yards::Cluster, BuildingMesh>,
@@ -533,6 +535,7 @@ impl Scene {
             shade: shade::material(),
             nature: Models::default(),
             ruins: HashMap::new(),
+            portals: HashMap::new(),
             yards: yards::Yards::default(),
             yard_meshes: HashMap::new(),
             puff: puff_texture(false),
@@ -779,7 +782,8 @@ impl Scene {
         for g in super::portals::gates(&game.world) {
             let at = point(&game.world.map, g.arch);
             if visible(at) {
-                portal_marker(at, g.facing(&game.world.map));
+                let yaw = g.facing(&game.world.map).to_angle() - std::f32::consts::FRAC_PI_2;
+                self.draw_portal(&view, at, yaw, Some((&game.world.map, g.arch)));
             }
         }
         self.draw_folk(&view, game, right.extend(0.), forward, &visible);
@@ -1079,6 +1083,57 @@ impl Scene {
         }
         self.draw_ink(view, &inked);
         self.material.set_uniform("Occluded", 0f32);
+    }
+
+    /// Fit each pair of feet to its terrain once. Turn the geometry into the
+    /// house frame so its traced sunlight and projected shadow agree.
+    fn draw_portal(&mut self, view: &View, at: Vec3, yaw: f32, land: Option<(&Map, NodeId)>) {
+        let frame = if land.is_some() { MODEL_YAW } else { 0. };
+        let (body, ink, shade) = self.portals.entry(land.map(|(_, n)| n)).or_insert_with(|| {
+            let mut geo = live3d::ruins::portal::model(|p| {
+                let world = at.truncate() + Vec2::from_angle(yaw).rotate(p);
+                land.and_then(|(map, _)| surface(map, world)).map_or(0., |(_, z)| z - at.z)
+            });
+            let turn = Quat::from_rotation_z(yaw - frame);
+            for v in &mut geo.vertices {
+                v.position = turn * v.position;
+                v.normal = (turn * v.normal.truncate()).extend(v.normal.w);
+            }
+            let ink = occlusion::hull(&geo, 1., 0.42, ruins::inked);
+            occlusion::bake(&mut geo, &[live3d::SUN]);
+            (MeshBuffer::from_geo(&geo), MeshBuffer::from_geo(&ink), Shade::new(&geo))
+        });
+        if land.is_some() {
+            shade.draw(&self.shade, view.light, at, frame, 0., land);
+            gl_use_material(&self.material);
+        }
+        let instance = Instance { lighting: Lighting::Scenery, ..Instance::at(ruins::transform(at, frame)) };
+        self.gpu.draw(view, [&*body], instance);
+        self.gpu.pass(view, true, |pass| pass.draw([&*ink], instance));
+    }
+
+    /// Orthographic study of the gateway, separate from the landmark behind it.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn portal_portrait(&mut self, angle: f32, elevation: f32) {
+        let target = Vec3::Z * 10.;
+        let (a, e) = (angle.to_radians(), elevation.to_radians());
+        let cam = Camera3D {
+            position: target + vec3(a.cos() * e.cos(), a.sin() * e.cos(), e.sin()) * 75.,
+            target,
+            up: Vec3::Z,
+            fovy: 31.,
+            projection: Projection::Orthographics,
+            ..Default::default()
+        };
+        let mut view = self.begin_view(&cam, live3d::SUN);
+        view.haze = 0.;
+        let ground = Color::from_rgba(171, 183, 166, 255);
+        clear_background(ground);
+        self.material.set_uniform("Haze", 0f32);
+        face([vec3(-45., -45., 0.), vec3(45., -45., 0.), vec3(45., 45., 0.), vec3(-45., 45., 0.)], ground);
+        self.draw_portal(&view, Vec3::ZERO, 0., None);
+        gl_use_default_material();
+        set_default_camera();
     }
 
     /// The ruins in view, traced and inked as the stone heaps are, their floating pieces turning
@@ -1677,45 +1732,6 @@ fn lit_face(points: [Vec3; 4], color: Color, cloth: bool) {
         v.normal = normal.extend(grain);
         v
     }));
-}
-
-/// Stand-in portal arch until its model (#52): two posts and a lintel across `facing`, with a
-/// glowing panel in the opening.
-fn portal_marker(at: Vec3, facing: Vec2) {
-    let stone = Color::from_rgba(108, 99, 91, 255);
-    let trim = Color::from_rgba(168, 150, 124, 255);
-    let across = facing.perp();
-    // `x` across the opening, `y` through it, `z` up.
-    let local = |x: f32, y: f32, z: f32| at + (across * x + facing * y).extend(z);
-    for side in [-1., 1.] {
-        turned_solid(local(side * 3.6, 0., 3.), vec3(1.6, 2., 10.), across, stone);
-        turned_solid(local(side * 3.6, 0., 0.4), vec3(2.2, 2.6, 2.), across, trim);
-        turned_solid(local(side * 3.6, 0., 7.4), vec3(2., 2.4, 0.8), across, trim);
-    }
-    turned_solid(local(0., 0., 8.5), vec3(9.8, 2.5, 1.4), across, stone);
-    for y in [-1.28, 1.28] {
-        face([local(0., y, 9.1), local(0.7, y, 8.5), local(0., y, 7.9), local(-0.7, y, 8.5)], SKYBLUE);
-    }
-    for (width, height, c) in [(2.8, 7.8, SKYBLUE), (2.5, 7.5, DARKBLUE)] {
-        for y in [-1., 1.] {
-            let y = y * (3. - width);
-            face([local(-width, y, -2.), local(width, y, -2.), local(width, y, height), local(-width, y, height)], c);
-        }
-    }
-}
-
-/// [`solid`] turned about the vertical, so that its `x` side runs along `x` (a unit vector).
-fn turned_solid(center: Vec3, size: Vec3, x: Vec2, color: Color) {
-    let axes = [x.extend(0.), x.perp().extend(0.), Vec3::Z];
-    let h = size * 0.5;
-    for (a, b, c) in [(0, 1, 2), (1, 2, 0), (2, 0, 1)] {
-        for sign in [1f32, -1.] {
-            let mid = center + axes[a] * h[a] * sign;
-            let (u, v) = (axes[b] * h[b], axes[c] * h[c]);
-            let (u, v) = if sign > 0. { (u, v) } else { (v, u) };
-            lit_face([mid - u - v, mid + u - v, mid + u + v, mid - u + v], color, false);
-        }
-    }
 }
 
 /// A road flag at `p`: its pole, and its blue cloth waving as the map's does (`seed` sets it

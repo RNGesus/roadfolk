@@ -11,6 +11,8 @@
 //! The floating pieces are separate geometry with a pivot, so the walk turns and bobs them
 //! with a transform; the glow halos and the vapour are the walk's billboards in the accent
 //! colour.
+pub mod portal;
+
 use super::kit::{self, jitter};
 use super::nature;
 use super::{Geo, Mat};
