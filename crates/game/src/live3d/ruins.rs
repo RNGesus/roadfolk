@@ -4724,7 +4724,7 @@ fn shrine(ground: &dyn Fn(Vec2) -> f32) -> RuinModel {
         let facets = [
             // Right of the door and the lancet: two broad planes, up to the arch's shoulder.
             // (Kept off the lancet's moulded frame.)
-            ([(-3.0, 23.4), (0.6, 24.0), (-1.2, 26.4), (-3.0, 27.2)], vec3(-0.18, 0.0, 0.14), 0.08),
+            ([(-3.0, 23.4), (0.6, 24.0), (-1.2, 26.4), (-3.0, 27.2)], vec3(-0.18, 0.0, 0.14), 0.0),
             ([(-3.0, 27.2), (-1.2, 26.4), (-3.2, 32.4), (-3.6, 33.6)], vec3(0.12, 0.0, -0.1), 0.0),
             // Left of the door, up to its shoulder.
             ([(12.1, 19.9), (12.1, 23.0), (11.2, 22.6), (11.5, 20.6)], vec3(0.3, 0.0, 0.15), 0.18),
@@ -5288,7 +5288,7 @@ fn shrine(ground: &dyn Fn(Vec2) -> f32) -> RuinModel {
         vec3(-6.6, 4.4, 15.6), vec3(-6.9, 5.9, 14.6), vec3(-7.1, 6.2, 12.6), vec3(-7.0, 6.3, 10.4), vec3(-7.5, 6.9, 8.7),
         vec3(-7.9, 8.2, 8.7), vec3(-8.2, 8.9, 7.4), vec3(-8.0, 9.0, 5.0), vec3(-8.3, 9.3, 2.4), vec3(-8.0, 10.2, 0.3), vec3(-7.6, 10.9, -0.5),
     ];
-    let radii: Vec<f32> = (0..creeper.len()).map(|i| 0.42 - 0.012 * i as f32 + if i == 4 || i == 8 { 0.08 } else { 0.0 }).collect();
+    let radii: Vec<f32> = (0..creeper.len()).map(|i| 0.59 - 0.014 * i as f32 + if i == 4 || i == 8 { 0.13 } else { 0.0 }).collect();
     tube_by(&mut g, Mat::Driftwood, 0.88, &creeper, &radii, 0.7, 6);
     // Over the back of the right arm's low blocks, as the back painting shows.
     let low_vine = [vec3(-11.2, -15.0, -0.3), vec3(-10.4, -14.4, 4.5), vec3(-9.4, -14.0, 9.5), vec3(-8.4, -13.6, 14.5), vec3(-7.6, -13.2, 19.0)];
@@ -5318,7 +5318,7 @@ fn shrine(ground: &dyn Fn(Vec2) -> f32) -> RuinModel {
     let mut root_ends = Vec::new();
     for (foot, fan, reach, thick) in [
         (vine[0] + Vec3::Z * 0.9, &[150.0_f32, 112.0, 72.0, 176.0, 136.0, 94.0, 196.0][..], (4.6, 6.6), 1.5),
-        (tree_foot, &[56.0, 198.0, 30.0, 124.0, 158.0, 88.0, 10.0, 178.0][..], (8.0, 11.0), 1.85),
+        (tree_foot, &[56.0, 198.0, 30.0, 124.0, 158.0, 88.0, 10.0, 178.0][..], (8.0, 11.0), 2.12),
     ] {
         for deg in fan.iter().copied() {
             let len = root_rng.range(reach.0, reach.1);
