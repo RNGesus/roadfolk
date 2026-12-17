@@ -3291,13 +3291,13 @@ fn harbour_stone(
         super::sweep::Section { centre, roll: roll(a), half, cut }
     };
     let mut sections = Vec::with_capacity(n + 3);
-    let run = if terminal { 1.7 } else { 0.85 };
-    sections.push(sample(a0, if terminal { 0.24 } else { 0.09 }));
+    let run = if terminal { 4.2 } else { 1.0 };
+    sections.push(sample(a0, if terminal { 0.48 } else { 0.06 }));
     for i in 0..=n {
-        let a = a0 + run + (a1 - a0 - run - 0.85) * i as f32 / n as f32;
+        let a = a0 + run + (a1 - a0 - run - 1.0) * i as f32 / n as f32;
         sections.push(sample(a, 0.0));
     }
-    sections.push(sample(a1, 0.09));
+    sections.push(sample(a1, 0.06));
     super::sweep::twisted_envelope_sweep(g, Mat::Sandstone, shade, Vec3::Y, &sections);
 }
 
@@ -3753,16 +3753,16 @@ fn harbour_light(painted: bool, ground: &dyn Fn(Vec2) -> f32, lake: &dyn Fn(Vec2
     };
     let crown_roll = |a: f32| {
         if a <= 260.0 {
-            // Smooth continuous -90° twist all the way up the long arm,
-            // easing gently into the top-left terminal block.
-            let t = ((248.0 - a) / 152.0).clamp(0.0, 1.0);
-            -std::f32::consts::FRAC_PI_2 * t * t * (3.0 - 2.0 * t)
+            // Smooth continuous +90° twist up the long arm, settling squarely at
+            // +90° by 104° so the top-left block sits square and the downward inner
+            // underside tilts away from the front camera instead of forming a dark channel.
+            let t = ((248.0 - a) / 144.0).clamp(0.0, 1.0);
+            std::f32::consts::FRAC_PI_2 * t * t * (3.0 - 2.0 * t)
         } else {
-            // Follow the same continuous helix through the broken right arm at a
-            // matching twist rate (0° at the shoulder to +60° at the fracture),
-            // completing the 180° loop across the missing gap into -90° (≡ +90°).
+            // Follow the same continuous 180° helix through the broken right arm
+            // (0° at the shoulder to -60° at the fracture, heading into -90° ≡ +90°).
             let t = ((a - 293.0) / 87.4).clamp(0.0, 1.0);
-            60.0_f32.to_radians() * t * t * (3.0 - 2.0 * t)
+            -60.0_f32.to_radians() * t * t * (3.0 - 2.0 * t)
         }
     };
     let from = g.vertices.len();
@@ -3810,8 +3810,8 @@ fn harbour_light(painted: bool, ground: &dyn Fn(Vec2) -> f32, lake: &dyn Fn(Vec2
         for v in &mut g.vertices[chips..] {
             let p = v.position;
             let rot = vec2(p.y * cr + p.x * sr, p.y * sr - p.x * cr) / ext;
-            let ny = rot.x * (hd - 0.09);
-            let nu = rot.y * (hw - 0.09);
+            let ny = rot.x * (hd - 0.06);
+            let nu = rot.y * (hw - 0.06);
             v.position = tip + Vec3::Y * ny + u * nu + along * p.z;
             let n = v.normal.truncate();
             let nrn = vec2(n.y * cr + n.x * sr, n.y * sr - n.x * cr);
@@ -3819,20 +3819,14 @@ fn harbour_light(painted: bool, ground: &dyn Fn(Vec2) -> f32, lake: &dyn Fn(Vec2
             v.normal = world_n.extend(v.normal.w);
         }
     });
-    // Lift the flanks and the inner faces shaded by the ring and its feet,
-    // and soften the upper inner-rim lighting normal toward the glowing crystal
-    // so rotated underside faces at 10–11 o'clock stay warm instead of crushing dark.
+    // Lift the flanks and the inner faces shaded by the ring and its feet so
+    // the upper inner rim stays warm without distorting downward normals into
+    // grazing sky-occlusion rays.
     let sun = Quat::from_rotation_z(-HARBOUR_TURN) * super::SUN;
     for v in &mut g.vertices[from..] {
         let to_c = (ring_c - v.position) * vec3(1.0, 0.0, 1.0);
-        let mut n = v.normal.truncate();
+        let n = v.normal.truncate();
         let inward = n.dot(to_c.normalize_or_zero()).max(0.0);
-        let upper = ((v.position.z - ring_c.z) / 5.0).clamp(0.0, 1.0);
-        if upper > 0.0 && inward > 0.35 && n.z < 0.0 {
-            let w = upper * ((inward - 0.35) / 0.65) * (-n.z);
-            n = (n + Vec3::Z * (0.35 * w)).normalize_or_zero();
-            v.normal = n.extend(v.normal.w);
-        }
         let low = ((ring_c.z - v.position.z) / 7.0).clamp(0.0, 1.0);
         let lit = n.dot(sun);
         let front = 0.45 + 0.55 * n.y.max(0.0);
