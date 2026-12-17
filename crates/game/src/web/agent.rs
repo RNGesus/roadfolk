@@ -85,8 +85,8 @@ pub(super) fn snapshot(app: &App, full_roads: bool, focus: Option<&Focus>, pod_p
         Tool::Build(kind) => format!("{kind:?}"),
     };
     let mut json = format!(
-        r#"{{"mode":"{mode}","panel":"{panel}","seed":"{}","tick":{},"paused":{},"speed":{},"tool":"{tool}","hover":{},"pin":{},"#,
-        world.seed, world.tick, game.paused, game.speed, tile(game.hover), tile(game.pinned_node),
+        r#"{{"mode":"{mode}","panel":"{panel}","seed":"{}","mapSize":{},"tick":{},"paused":{},"speed":{},"tool":"{tool}","hover":{},"pin":{},"#,
+        world.seed, world.map.w, world.tick, game.paused, game.speed, tile(game.hover), tile(game.pinned_node),
     );
     let legal = match (menu, game.hover) {
         (Some(_), _) => Err("menu"),

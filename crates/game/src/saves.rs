@@ -49,6 +49,8 @@ pub struct Meta {
     pub seed: u64,
     /// The seed as the player typed it (a number or a word), if it was a random map.
     pub seed_text: String,
+    /// The map's width and height in nodes (saves from before map sizes were all the default).
+    pub size: (u32, u32),
     pub tick: u64,
     pub buildings: usize,
     pub cam: (f32, f32),
@@ -60,11 +62,13 @@ impl Meta {
     fn to_text(&self) -> String {
         let clean = |s: &str| s.replace(['\n', '\r', '\0'], " ");
         format!(
-            "name={}\nsaved={}\nseed={}\nseed_text={}\ntick={}\nbuildings={}\ncam={},{}\nzoom={}\nspeed={}\n",
+            "name={}\nsaved={}\nseed={}\nseed_text={}\nsize={}x{}\ntick={}\nbuildings={}\ncam={},{}\nzoom={}\nspeed={}\n",
             clean(&self.name),
             self.saved,
             self.seed,
             clean(&self.seed_text),
+            self.size.0,
+            self.size.1,
             self.tick,
             self.buildings,
             self.cam.0,
@@ -80,6 +84,7 @@ impl Meta {
             saved: 0.0,
             seed: 0,
             seed_text: String::new(),
+            size: (World::DEFAULT_MAP_SIZE, World::DEFAULT_MAP_SIZE),
             tick: 0,
             buildings: 0,
             cam: (0.0, 0.0),
@@ -93,6 +98,11 @@ impl Meta {
                 "saved" => m.saved = v.parse().unwrap_or(0.0),
                 "seed" => m.seed = v.parse().unwrap_or(0),
                 "seed_text" => m.seed_text = v.to_owned(),
+                "size" => {
+                    if let Some(size) = v.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))) {
+                        m.size = size;
+                    }
+                }
                 "tick" => m.tick = v.parse().unwrap_or(0),
                 "buildings" => m.buildings = v.parse().unwrap_or(0),
                 "cam" => {
@@ -309,7 +319,7 @@ mod tests {
 
     #[test]
     fn a_save_reads_back() {
-        let mut world = World::new(5);
+        let mut world = World::with_size(5, 96);
         sim::scenario::build_demo_economy(&mut world);
         for _ in 0..500 {
             world.tick();
@@ -319,6 +329,7 @@ mod tests {
             saved: 1_700_000_000.5,
             seed: 5,
             seed_text: "five".into(),
+            size: (96, 96),
             tick: world.tick,
             buildings: world.buildings.len(),
             cam: (12.5, -3.0),
@@ -328,6 +339,9 @@ mod tests {
         let (back, loaded) = decode(&encode(&meta, &world)).unwrap();
         assert_eq!(back, Meta { name: "My town".into(), ..meta });
         assert_eq!(loaded.checksum(), world.checksum());
+        assert_eq!((loaded.map.w, loaded.map.h), (96, 96));
+        // Saves from before map sizes say nothing about it: they are all on the default map.
+        assert_eq!(Meta::parse("name=Old town\nseed=5\n").size, (64, 64));
         assert!(decode(b"RFSAVE1\nname=x").is_err());
         assert!(decode(b"something else").is_err());
     }

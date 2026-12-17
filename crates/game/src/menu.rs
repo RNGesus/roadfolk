@@ -15,8 +15,8 @@ pub enum Start {
     /// The start menu, over a demo economy at work.
     Menu,
     /// Straight into a new game: an empty `seed_text` is the standard map; `demo` builds the
-    /// requested scripted demo scenario on it.
-    New { seed_text: String, demo: Option<Scenario> },
+    /// requested scripted demo scenario on it. `size` is the map's side (`World::MAP_SIZES`).
+    New { seed_text: String, demo: Option<Scenario>, size: u32 },
     /// Straight into the most recent save (the start menu if there is none).
     Continue,
 }
@@ -43,6 +43,8 @@ struct Session {
 
 pub struct App {
     pub game: Game,
+    /// The map size the new-game page starts on: the last new game's, else the default.
+    pub map_size: u32,
     session: Option<Session>,
     /// The menu page on screen; `None` while playing.
     page: Option<Page>,
@@ -70,8 +72,10 @@ enum Page {
 struct NewGame {
     random: bool,
     seed: Field,
-    /// The map shown and the seed it was made from.
-    preview: Option<(u64, Preview)>,
+    /// The map's side, one of `World::MAP_SIZES`.
+    size: u32,
+    /// The map shown and the seed and size it was made from.
+    preview: Option<((u64, u32), Preview)>,
     /// When the seed was last copied (the Copy button says so for a moment).
     copied: f64,
 }
@@ -95,7 +99,7 @@ enum Go {
     Stay,
     Page(Box<Page>),
     Resume,
-    NewGame(String),
+    NewGame(String, u32),
     Demo(Scenario),
     Load(Slot),
     Save(Slot, String),
@@ -116,10 +120,11 @@ impl App {
             world.tick();
         }
         let game = Game::new(world, scale);
-        let mut app = App { game, session: None, page: None, options, saving, since_save: 0.0, note: None, last_tap: -1.0 };
+        let map_size = World::DEFAULT_MAP_SIZE;
+        let mut app = App { game, map_size, session: None, page: None, options, saving, since_save: 0.0, note: None, last_tap: -1.0 };
         match start {
             Start::Menu => app.open_main(),
-            Start::New { seed_text, demo } => app.start_new(seed_text, demo),
+            Start::New { seed_text, demo, size } => app.start_new(seed_text, demo, size),
             Start::Continue => {
                 if let Err(e) = saves::latest().ok_or_else(|| "no saved game yet".to_owned()).and_then(|s| app.load(s.slot)) {
                     eprintln!("can't continue: {e}");
@@ -134,7 +139,7 @@ impl App {
     pub fn show(&mut self, name: &str) -> Result<(), &'static str> {
         self.page = Some(match name {
             "demos" => Page::Demos,
-            "new" => Page::New(NewGame::new()),
+            "new" => Page::New(NewGame::new(self.map_size)),
             "load" => Page::Load(Slots::new(false)),
             "save" if self.session.is_some() => Page::Save(Slots::new(true)),
             "options" => Page::Options,
@@ -192,9 +197,10 @@ impl App {
             Go::Stay => {}
             Go::Page(p) => self.page = Some(*p),
             Go::Resume => self.page = None,
-            Go::NewGame(seed_text) => self.start_new(seed_text, None),
+            Go::NewGame(seed_text, size) => self.start_new(seed_text, None, size),
             Go::Demo(sc) => {
-                self.start_new("7".into(), Some(sc));
+                // The demos are laid out for and described on the default map.
+                self.start_new("7".into(), Some(sc), World::DEFAULT_MAP_SIZE);
                 for _ in 0..3000 {
                     self.game.step_sim();
                 }
@@ -255,11 +261,14 @@ impl App {
         Page::Main(if self.session.is_none() { saves::latest() } else { None })
     }
 
-    fn start_new(&mut self, seed_text: String, demo: Option<Scenario>) {
+    fn start_new(&mut self, seed_text: String, demo: Option<Scenario>, size: u32) {
         self.autosave(false);
         let seed_text = seed_text.trim().to_owned();
         let seed = if seed_text.is_empty() { STANDARD_SEED } else { saves::seed_from_text(&seed_text) };
-        let mut world = World::new(seed);
+        let mut world = World::with_size(seed, size);
+        if demo.is_none() {
+            self.map_size = size;
+        }
         if let Some(sc) = demo {
             scenario::build_scenario(&mut world, sc);
         }
@@ -312,6 +321,7 @@ impl App {
             saved: store::now(),
             seed: g.world.seed,
             seed_text: self.session.as_ref().map(|s| s.seed_text.clone()).unwrap_or_default(),
+            size: (g.world.map.w, g.world.map.h),
             tick: g.world.tick,
             buildings: g.world.buildings.len(),
             cam: (g.view.cam.x, g.view.cam.y),
@@ -405,14 +415,14 @@ impl App {
                 ("Demos", true, || Go::Page(Box::new(Page::Demos))),
                 ("Save game", true, || Go::Page(Box::new(Page::Save(Slots::new(true))))),
                 ("Load game", true, || Go::Page(Box::new(Page::Load(Slots::new(false))))),
-                ("New game", true, || Go::Page(Box::new(Page::New(NewGame::new())))),
+                ("New game", true, || Go::Stay),
                 ("Options", true, || Go::Page(Box::new(Page::Options))),
             ]
         } else {
             vec![
                 ("Continue", latest.is_some(), || Go::Stay),
                 ("Demos", true, || Go::Page(Box::new(Page::Demos))),
-                ("New game", true, || Go::Page(Box::new(Page::New(NewGame::new())))),
+                ("New game", true, || Go::Stay),
                 ("Load game", true, || Go::Page(Box::new(Page::Load(Slots::new(false))))),
                 ("Options", true, || Go::Page(Box::new(Page::Options))),
             ]
@@ -446,6 +456,8 @@ impl App {
                         Some(info) => Go::Load(info.slot),
                         None => Go::Stay,
                     }
+                } else if label == "New game" {
+                    Go::Page(Box::new(Page::New(NewGame::new(self.map_size))))
                 } else {
                     action()
                 };
@@ -538,6 +550,18 @@ impl App {
         }
         y += 14.0 * s;
 
+        // Map size: the same seed makes a different map on each size.
+        draw_text_px("Map size", x, y + 4.0 * s, 16.0 * s, TEXT);
+        y += 12.0 * s;
+        let third = (lw - 20.0 * s) / 3.0;
+        for (i, size) in World::MAP_SIZES.into_iter().enumerate() {
+            let r = Rect::new(x + i as f32 * (third + 10.0 * s), y, third, 38.0 * s);
+            if ui.button(r, &format!("{size} × {size}"), true, ng.size == size) {
+                ng.size = size;
+            }
+        }
+        y += 60.0 * s;
+
         if ng.random {
             // Ctrl+C copies the seed; typing and Ctrl+V edit it.
             let ctrl = is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
@@ -571,18 +595,18 @@ impl App {
         } else {
             Some(saves::seed_from_text(&ng.seed.text))
         };
-        if let Some(seed) = seed.filter(|&sd| ng.preview.as_ref().is_none_or(|(old, _)| *old != sd)) {
-            ng.preview = Some((seed, Preview::of(&World::new(seed))));
+        if let Some(key) = seed.map(|sd| (sd, ng.size)).filter(|&key| ng.preview.as_ref().is_none_or(|(old, _)| *old != key)) {
+            ng.preview = Some((key, Preview::of(&World::with_size(key.0, key.1))));
         }
         let px = x + lw + pad;
         let area = Rect::new(px, p.y + pad, p.right() - pad - px, p.h - 2.0 * pad - 30.0 * s);
-        if let Some((sd, preview)) = &ng.preview {
+        if let Some(((sd, size), preview)) = &ng.preview {
             let fitted = preview.fit(area);
             preview.draw(area, clock::now() as f32);
             let caption = match seed {
-                Some(_) if ng.random && ng.seed.text.trim().parse::<u64>().is_ok() => format!("Seed {sd}"),
-                Some(_) if ng.random => format!("Seed \"{}\"  (map number {sd})", ng.seed.text.trim()),
-                Some(_) => "Standard map".to_owned(),
+                Some(_) if ng.random && ng.seed.text.trim().parse::<u64>().is_ok() => format!("Seed {sd}  ·  {size} × {size}"),
+                Some(_) if ng.random => format!("Seed \"{}\"  (map number {sd})  ·  {size} × {size}", ng.seed.text.trim()),
+                Some(_) => format!("Standard map  ·  {size} × {size}"),
                 None => "Type a seed to see its map".to_owned(),
             };
             let (caption, fs) = fit_text(&caption, area.w, 16.0 * s);
@@ -598,7 +622,7 @@ impl App {
             return Go::Page(Box::new(self.main()));
         }
         if can_start && (start || is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::KpEnter)) {
-            return Go::NewGame(if ng.random { ng.seed.text.clone() } else { String::new() });
+            return Go::NewGame(if ng.random { ng.seed.text.clone() } else { String::new() }, ng.size);
         }
         Go::Stay
     }
@@ -646,8 +670,10 @@ impl App {
                     let detail = match &info.problem {
                         Some(problem) => problem.clone(),
                         None => format!(
-                            "Seed {}  ·  {} played  ·  {} buildings  ·  {}",
+                            "Seed {}  ·  {} × {}  ·  {} played  ·  {} buildings  ·  {}",
                             m.seed_label(),
+                            m.size.0,
+                            m.size.1,
                             saves::game_time(m.tick),
                             m.buildings,
                             saves::ago(m.saved, now)
@@ -820,8 +846,8 @@ impl App {
 }
 
 impl NewGame {
-    fn new() -> NewGame {
-        NewGame { random: true, seed: Field::new(saves::random_seed().to_string(), SEED_MAX), preview: None, copied: -10.0 }
+    fn new(size: u32) -> NewGame {
+        NewGame { random: true, seed: Field::new(saves::random_seed().to_string(), SEED_MAX), size, preview: None, copied: -10.0 }
     }
 }
 
