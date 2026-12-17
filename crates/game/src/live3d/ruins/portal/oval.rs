@@ -84,7 +84,7 @@ fn split(g: &mut Geo, p: Vec3, inward: Vec2, length: f32) {
 /// Each cut around the perimeter shares a foot, broken shoulder and upper
 /// edge with the next cut. Keep the top flat all the way to the chipped lip.
 fn flagstone(g: &mut Geo, rng: &mut Rng, centre: Vec2, half: Vec2, top: f32, tone: f32) {
-    let stone = vec3(132., 127., 118.) * tone;
+    let stone = vec3(136., 128., 115.) * tone;
     let corner = half.max_element() < 1.;
     let mut rim = Vec::new();
     for i in 0..4 {
@@ -97,16 +97,16 @@ fn flagstone(g: &mut Geo, rng: &mut Rng, centre: Vec2, half: Vec2, top: f32, ton
         let exposed = centre.dot(out) > 2.;
         let cuts = if long { 10 } else { 4 };
         let nick = if long { [4, 5, 6, 4][i] } else { 1 + (rng.f() * 3.) as usize };
-        let left = rng.range(0.075, 0.12) - end;
-        let right = end - rng.range(0.075, 0.12);
+        let left = rng.range(0.065, 0.09) - end;
+        let right = end - rng.range(0.065, 0.09);
         for j in 0..=cuts {
             let t = j as f32 / cuts as f32;
             let chip = if exposed && j == nick { rng.range(0.11, 0.18) } else { 0. };
             let edge = centre + out * (half.dot(out.abs()) - 0.006) + along * (left + (right - left) * t);
             let foot = edge.extend(-0.02);
-            let bevel = rng.range(0.05, 0.095) * if corner { 1.65 } else { 1. };
+            let bevel = rng.range(0.05, 0.08) * if corner { 1.35 } else { 1. };
             let shoulder = (edge - out * (chip * 0.54)).extend(top - bevel - chip * 0.7);
-            let lip = (edge - out * (rng.range(0.05, 0.09) + chip) - along * ((t - 0.5) * 0.12)).extend(top);
+            let lip = (edge - out * (rng.range(0.045, 0.065) + chip) - along * ((t - 0.5) * 0.09)).extend(top);
             rim.push([foot, shoulder, lip]);
             if chip > 0. && long && i != 2 {
                 split(g, lip, -out, rng.range(0.62, 1.08));
@@ -162,15 +162,15 @@ fn plinth(g: &mut Geo, active: bool) {
     // The small plate lives entirely in the stone's contact shadow. Paint
     // the reflected light from the socket out to the warm stone at the brass.
     g.one_part(|g| {
-        let inner = if active { vec3(18., 159., 139.) } else { vec3(90., 79., 72.) };
-        let brass = if active { vec3(89., 127., 106.) } else { vec3(124., 107., 92.) };
+        let inner = if active { vec3(18., 170., 149.) } else { vec3(90., 79., 72.) };
+        let brass = if active { vec3(89., 143., 127.) } else { vec3(124., 107., 92.) };
         for i in 0..4 {
             let (a, b) = (CORNERS[i], CORNERS[(i + 1) % 4]);
             // After the turn into a diamond, the two corners where x and y
             // differ sit under the feet of the oval and catch extra light.
-            let spill = |p: Vec2| if active { -p.x * p.y } else { 0. };
-            let rim = |p: Vec2| ((p * 1.78).extend(0.56), brass * (1. + p.x * 0.06 + spill(p) * 0.09));
-            let socket = |p: Vec2| ((p * 0.92).extend(0.54), inner * (1. + spill(p) * 0.19));
+            let spill = |p: Vec2| if active && p.x != p.y { 0.12 } else { 0. };
+            let rim = |p: Vec2| ((p * 1.78).extend(0.56), brass * (1. + p.x * 0.06 + spill(p) * 0.5));
+            let socket = |p: Vec2| ((p * 0.92).extend(0.54), inner * (1. + spill(p)));
             facet(g, Mat::RuneCyan, [rim(a), rim(b), socket(b), socket(a)]);
         }
     });
@@ -179,7 +179,7 @@ fn plinth(g: &mut Geo, active: bool) {
     // dip at the occasional dent without opening a seam at either mitre.
     const LIP: f32 = 0.71;
     for (mat, profile, colour, cuts) in [
-        (Mat::Gold, [(2.13, 0.51), (2.05, LIP), (1.84, LIP), (1.78, 0.56)], vec3(192., 155., 89.), 9),
+        (Mat::Gold, [(2.13, 0.51), (2.05, LIP), (1.84, LIP), (1.78, 0.56)], vec3(202., 159., 83.), 9),
         (Mat::Iron, [(0.92, 0.54), (0.89, 0.57), (0.84, 0.57), (0.75, 0.52)], vec3(112., 105., 90.), 1),
     ] {
         g.one_part(|g| {
@@ -202,7 +202,14 @@ fn plinth(g: &mut Geo, active: bool) {
                 for j in 0..cuts {
                     let (l, r) = (section(j), section(j + 1));
                     for k in 0..3 {
-                        facet(g, mat, [l[k], r[k], r[k + 1], l[k + 1]]);
+                        let face = [l[k], r[k], r[k + 1], l[k + 1]];
+                        if active && mat == Mat::Gold && k == 2 {
+                            // Catch the pool of light on the inward bevel.
+                            // The strip is visible from across the jewel at eye level.
+                            facet(g, Mat::RuneCyan, face.map(|(p, rgb)| (p, rgb.lerp(vec3(16., 172., 154.), 0.78))));
+                        } else {
+                            facet(g, mat, face);
+                        }
                     }
                 }
             }
