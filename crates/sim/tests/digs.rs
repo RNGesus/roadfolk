@@ -175,6 +175,9 @@ fn tiers_unlock_with_ruins_found_and_take_exactly_their_bill() {
     assert_eq!(spent(&before, &world), DigTier::of(1).cost());
     let hq = world.buildings[world.hq as usize].node;
     assert_eq!(world.portals(), vec![Portal::Headquarters(hq), Portal::Ruin(ruins[0])]);
+    // The site's worker walks in after its first dig (#39) and stays for the later ones.
+    assert!(!world.buildings[site as usize].staffed);
+    run_until(&mut world, 2_000, |w| w.buildings[site as usize].staffed);
 
     // Tier 2 waits for a second ruin, at this ruin and at a newly found one alike.
     assert_eq!(world.apply(Command::PostDig { site }), Err("Find more ruins to unlock the next dig"));
@@ -187,6 +190,8 @@ fn tiers_unlock_with_ruins_found_and_take_exactly_their_bill() {
     assert_eq!(world.portals().len(), 2, "the portal stays open while tier 2 is dug");
     run_until(&mut world, 30_000, active(site));
     assert_eq!(spent(&before, &world), DigTier::of(2).cost());
+    run(&mut world, 8);
+    assert!(world.buildings[site as usize].staffed && world.recruits.is_empty(), "no new worker for a later dig");
 
     // Tier 3 needs a third ruin. The headquarters gets the bread for it but has no iron or coins:
     // the site gets the rest of its bill and then waits without spending more.

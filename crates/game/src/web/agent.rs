@@ -20,10 +20,12 @@ fn points(json: &mut String, name: &str, points: impl Iterator<Item = (Ware, Vec
     json.push('}');
 }
 
-fn activity(world: &World, b: &Building) -> (&'static str, Option<&'static str>) {
+fn activity(world: &World, bi: u32, b: &Building) -> (&'static str, Option<&'static str>) {
     match b.spec().job {
         Job::Warehouse | Job::WorksOffice | Job::Dig => ("active", None),
-        _ if !b.staffed => ("paused", Some("tools")),
+        _ if !b.staffed && world.recruit_for(bi).is_some() => ("paused", Some("worker on the road")),
+        _ if !b.staffed && b.spec().tool => ("paused", Some("tools")),
+        _ if !b.staffed => ("paused", Some("worker")),
         Job::Field { .. } if b.worker.is_some_and(|id| world.workers[id as usize].state != WorkerState::Inside) => ("working", None),
         _ if b.work_timer > 0 => ("working", None),
         _ if b.exhausted => ("paused", Some("exhausted")),
@@ -306,7 +308,10 @@ pub(super) fn snapshot(app: &App, full_roads: bool, focus: Option<&Focus>, pod_p
                     json.push_str("},");
                 }
                 if !b.output.is_empty() { write!(json, r#""output":{},"#, b.output.len()).unwrap(); }
-                activity(world, b)
+                if let Some(r) = world.recruit_for(i as u32) {
+                    write!(json, r#""recruitAt":{},"#, tile(Some(r.walker.pos))).unwrap();
+                }
+                activity(world, i as u32, b)
             }
         };
         if let Some(reason) = reason { write!(json, r#""reason":"{reason}","#).unwrap(); }

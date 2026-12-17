@@ -7,7 +7,8 @@
 //!   queue up, and freed slots go to them in arrival order before anyone else can fill them.
 //! * Every good knows its destination building and picks its next road with Dijkstra over the flag graph.
 //! * Buildings request inputs; a dispatcher matches requests with free goods or warehouse stock.
-//! * A new building's worker needs tools (if the trade uses any) before starting; miners eat food.
+//! * A finished building's worker walks in from the nearest connected warehouse along the roads,
+//!   taking the trade's tool from that warehouse's stock if it needs one; miners eat food.
 //!
 //! What each building kind needs and makes lives in the `economy` table.
 
@@ -59,7 +60,7 @@ pub struct Building {
     pub incoming: Stock,
     /// Finished goods waiting to be put on the flag.
     pub output: Vec<Ware>,
-    /// The worker has arrived (with tools, if the trade needs them).
+    /// The worker has arrived (with a tool, if the trade needs one).
     pub staffed: bool,
     /// The field worker, for buildings whose worker goes outside.
     pub worker: Option<u32>,
@@ -144,9 +145,6 @@ impl Building {
             BuildState::Active => {
                 if self.kind.is_warehouse() {
                     return 0;
-                }
-                if w == Ware::Tools && !self.staffed && self.spec().tool {
-                    return 1u32.saturating_sub(self.stock[w] + self.incoming[w]);
                 }
                 match self.kind.inputs().iter().find(|i| i.wares.contains(&w)) {
                     Some(slot) => {
@@ -268,6 +266,23 @@ impl Walker {
     pub fn stop_node(&self) -> NodeId {
         self.next.unwrap_or(self.pos)
     }
+
+    /// Ticks until the walker stands at the end of its path.
+    pub fn ticks_left(&self) -> u32 {
+        match self.next {
+            Some(_) => (self.path.len() as u32 + 1) * STEP_TICKS - self.step,
+            None => 0,
+        }
+    }
+
+    /// Replace the rest of the path, finishing the current step first.
+    fn reroute(&mut self, path: Vec<NodeId>) {
+        if self.is_moving() {
+            self.path = path.into();
+        } else {
+            self.set_path(path);
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -319,6 +334,15 @@ pub struct Worker {
     pub prey: Option<u32>,
 }
 
+/// A finished building's worker walking in from a warehouse along the roads (#39). The building
+/// is staffed when they arrive; a field worker then starts from inside it.
+#[derive(Clone, Debug)]
+pub struct Recruit {
+    pub building: u32,
+    /// From the warehouse's door to its flag, along the roads, then in at the building's door.
+    pub walker: Walker,
+}
+
 /// Wild game. Wanders around until a hunter picks it, then stands still.
 #[derive(Clone, Debug)]
 pub struct Animal {
@@ -358,6 +382,8 @@ pub struct World {
     pub buildings: Vec<Building>,
     pub carriers: Vec<Carrier>,
     pub workers: Vec<Worker>,
+    /// Workers walking in to finished buildings, in the order they set out.
+    pub recruits: Vec<Recruit>,
     /// BTreeMap (not HashMap) so iteration order is deterministic.
     pub goods: BTreeMap<u32, Good>,
     pub animals: BTreeMap<u32, Animal>,
@@ -397,6 +423,7 @@ impl World {
             buildings: Vec::new(),
             carriers: Vec::new(),
             workers: Vec::new(),
+            recruits: Vec::new(),
             goods: BTreeMap::new(),
             animals: BTreeMap::new(),
             reserved: vec![false; n],
@@ -676,6 +703,44 @@ impl World {
             }
         }
         Some(route)
+    }
+
+    /// Steps along the roads from flag `from` to every flag (`UNREACHABLE` where there is no way).
+    pub fn road_steps(&self, from: u32) -> Vec<u32> {
+        let mut dist = vec![UNREACHABLE; self.flags.len()];
+        let mut heap = BinaryHeap::new();
+        dist[from as usize] = 0;
+        heap.push(Reverse((0u32, from)));
+        while let Some(Reverse((d, f))) = heap.pop() {
+            if d > dist[f as usize] {
+                continue;
+            }
+            for &r in &self.flags[f as usize].roads {
+                let road = &self.roads[r as usize];
+                let other = if road.ends[0] == f { road.ends[1] } else { road.ends[0] };
+                let nd = d + road.path.len() as u32 - 1;
+                if nd < dist[other as usize] {
+                    dist[other as usize] = nd;
+                    heap.push(Reverse((nd, other)));
+                }
+            }
+        }
+        dist
+    }
+
+    /// The worker walking in to building `b`, if one is on the way.
+    pub fn recruit_for(&self, b: u32) -> Option<&Recruit> {
+        self.recruits.iter().find(|r| r.building == b)
+    }
+
+    /// A finished building still waits for its worker, and nobody is on the way. A tool trade with a
+    /// tool in stock or on the road (from a save made before #39) is staffed by that tool instead.
+    pub fn needs_recruit(&self, b: u32) -> bool {
+        let bl = &self.buildings[b as usize];
+        bl.is_active()
+            && !bl.staffed
+            && !(bl.spec().tool && bl.stock[Ware::Tools] + bl.incoming[Ware::Tools] > 0)
+            && self.recruit_for(b).is_none()
     }
 
     /// The walk along the roads from `from` to the middle of road `r` (see [`World::road_route`]).
@@ -1044,6 +1109,7 @@ impl World {
         for fl in [a, b, f] {
             self.reroute_flag(fl);
         }
+        self.reroute_recruits();
         f
     }
 
@@ -1053,12 +1119,7 @@ impl World {
     fn rejoin(&mut self, ci: usize) {
         let c = &self.carriers[ci];
         let Some(path) = self.route_to_road(c.walker.stop_node(), c.road) else { return };
-        let w = &mut self.carriers[ci].walker;
-        if w.is_moving() {
-            w.path = path.into();
-        } else {
-            w.set_path(path);
-        }
+        self.carriers[ci].walker.reroute(path);
     }
 
     /// Cancel whatever a carrier was doing; a carried good is dropped at flag `f`.
@@ -1096,6 +1157,7 @@ impl World {
         for w in 0..self.workers.len() {
             self.update_worker(w);
         }
+        self.update_recruits();
         for c in 0..self.carriers.len() {
             self.update_carrier(c);
         }
@@ -1122,11 +1184,10 @@ impl World {
                 if delivered == self.buildings[b].cost() {
                     let progress = progress + 1;
                     if progress >= self.buildings[b].build_ticks() {
+                        // Its worker walks in (see `send_recruits`). A dig site keeps the worker
+                        // it got after its first dig.
                         self.buildings[b].state = BuildState::Active;
                         self.buildings[b].completed_at = self.tick;
-                        if !kind.spec().tool {
-                            self.staff(b);
-                        }
                     } else {
                         self.buildings[b].state = BuildState::Construction { delivered, progress };
                     }
@@ -1139,7 +1200,8 @@ impl World {
                     self.spawn_good(ware, fid, None);
                 }
                 if !self.buildings[b].staffed {
-                    if self.buildings[b].stock[Ware::Tools] > 0 {
+                    // A tool delivered the way saves from before #39 did it staffs the building.
+                    if self.buildings[b].stock[Ware::Tools] > 0 && kind.spec().tool {
                         self.buildings[b].stock[Ware::Tools] -= 1;
                         self.staff(b);
                     }
@@ -1151,6 +1213,70 @@ impl World {
                     Job::Warehouse | Job::WorksOffice | Job::Field { .. } | Job::Dig => {}
                 }
             }
+        }
+    }
+
+    /// Recruits walk on; one who reaches their building's door moves in.
+    fn update_recruits(&mut self) {
+        let mut i = 0;
+        while i < self.recruits.len() {
+            if self.recruits[i].walker.tick() {
+                let b = self.recruits.remove(i).building as usize;
+                if !self.buildings[b].staffed {
+                    self.staff(b);
+                }
+            } else {
+                i += 1;
+            }
+        }
+    }
+
+    /// Send a worker to each finished building that waits for one: from the nearest warehouse
+    /// (by steps along the roads) that is connected to it and, for a tool trade, has a tool, which
+    /// they take along. Without such a warehouse the building waits.
+    fn send_recruits(&mut self) {
+        for b in 0..self.buildings.len() as u32 {
+            if !self.needs_recruit(b) {
+                continue;
+            }
+            let tool = self.buildings[b as usize].spec().tool;
+            let stocked = |w: &Building| w.is_active() && w.kind.is_warehouse() && (!tool || w.stock[Ware::Tools] > 0);
+            if !self.buildings.iter().enumerate().any(|(w, bl)| w as u32 != b && stocked(bl)) {
+                continue;
+            }
+            let flag = self.buildings[b as usize].flag;
+            let dist = self.road_steps(flag);
+            let source = (0..self.buildings.len())
+                .filter(|&w| w as u32 != b && stocked(&self.buildings[w]))
+                .map(|w| (dist[self.buildings[w].flag as usize], w))
+                .filter(|&(d, _)| d != UNREACHABLE)
+                .min();
+            let Some((_, w)) = source else { continue };
+            let wf = self.buildings[w].flag;
+            let start = self.flags[wf as usize].node;
+            let Some(route) = self.road_route(start, flag) else { continue };
+            if tool {
+                self.buildings[w].stock[Ware::Tools] -= 1;
+            }
+            let mut walker = Walker::new(self.buildings[w].node);
+            let mut path = vec![start];
+            path.extend(route);
+            path.push(self.buildings[b as usize].node);
+            walker.set_path(path);
+            self.recruits.push(Recruit { building: b, walker });
+        }
+    }
+
+    /// Re-plan every recruit's walk along the roads after the road network changed, from where
+    /// they will stand once their current step is done. One stepping out of a warehouse or in at
+    /// a door keeps going.
+    fn reroute_recruits(&mut self) {
+        for i in 0..self.recruits.len() {
+            let r = &self.recruits[i];
+            let b = &self.buildings[r.building as usize];
+            let Some(mut path) = self.road_route(r.walker.stop_node(), b.flag) else { continue };
+            path.push(b.node);
+            self.recruits[i].walker.reroute(path);
         }
     }
 
@@ -1744,6 +1870,8 @@ impl World {
             }
         }
 
+        self.send_recruits();
+
         // Busy roads get a donkey from the nearest warehouse that has one.
         for r in 0..self.roads.len() {
             let road = &self.roads[r];
@@ -1822,6 +1950,15 @@ impl World {
         for w in &self.workers {
             h.add(w.walker.pos as u64);
             h.add(w.timer as u64);
+        }
+        // Only while someone walks in, so worlds without recruits hash as before they existed.
+        if !self.recruits.is_empty() {
+            h.add(self.recruits.len() as u64);
+            for r in &self.recruits {
+                h.add(r.building as u64);
+                h.add(r.walker.pos as u64);
+                h.add(r.walker.step as u64);
+            }
         }
         for (id, a) in &self.animals {
             h.add(*id as u64);

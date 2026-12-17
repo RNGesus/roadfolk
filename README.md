@@ -183,8 +183,11 @@ warehouse, field worker, workshop or mine).
 - **Farms.** The farmer harvests a ripe field if there is one, otherwise sows a free grass spot within 4 steps
   (not next to a building or flag); fields ripen in 50 s and each grain takes two trips. Output grows with
   free spots up to about 5 (≈4 grain/min) and is limited by the farmer's walking after that.
-- **Tools.** Most trades need a tool: a finished building stays empty until a carrier brings one, so the
-  smelter → toolmaker chain matters once the 16 starting tools run out.
+- **Workers and tools.** A finished building's worker walks in from the nearest connected warehouse along
+  the roads, and work starts when they arrive. Most trades need a tool: their worker leaves from the nearest
+  warehouse that has one and takes it along. With no tool in any connected warehouse the building waits, so
+  the smelter → toolmaker chain matters once the 16 starting tools run out. Carriers never bring tools to
+  workers; a dig site gets its worker after its first dig and keeps them for the later ones.
 - **Mines** eat one food (fish, meat or bread) per cycle and dig the deposit within two nodes until it runs out.
 - **Warehouses.** The headquarters and storehouses hand out wares nearest-first and take in whatever no one
   needs. Producers pause once the warehouses together hold their product's stock target, 16 unless you change it.
@@ -196,7 +199,8 @@ warehouse, field worker, workshop or mine).
   that has one along the roads to the middle of its road (`World::route_to_road`); if the road is split on
   the way, it re-plans its walk to the half where the road began.
 - **Works Office.** Its board lists stalled sites and consumers as **route disconnected**, **stock unavailable**,
-  **delayed on the road** (naming the bottleneck flag) or **on the road** (with an ETA). Click an issue to pin it;
+  **delayed on the road** (naming the bottleneck flag) or **on the road** (with an ETA). A tool trade's
+  worker shows as **no tool in any storehouse** or **worker on the road** (with an ETA). Click an issue to pin it;
   on the map the view also jumps there. The figures come from `crates/sim/src/metrics.rs`, an observer that never changes
   `World::checksum` or saves: a delivery is congested above 4× its free-flow walking time and stalled above 7×;
   a good waiting at a flag is busy after 10 s and stalled after 25 s. `--demo disconnected|long-road|bottleneck|shortage`

@@ -14,7 +14,11 @@
 //! 1. Carriers queued at full flags ([`Flag::waiting`]).
 //! 2. Ruins found ([`World::found`]) and dig sites ([`Building::dig`]). Ruins themselves are derived
 //!    on load, so a found ruin or dig site whose ruin is no longer there is dropped.
-//! 3. Remaining portal cooldown in ticks. Portal locations still come from digs.
+//! 3. Remaining portal cooldown in ticks. Portal locations still come from digs. Written as 0 when
+//!    there is none but a later section follows.
+//! 4. Workers walking in to finished buildings ([`World::recruits`]), each as its building and
+//!    walker. A save without it has none; tools already on the road to, or in the stock of, an
+//!    unstaffed building still staff it on arrival, as they did before.
 //!
 //! Each format change (a new section, or a new [`FORMAT`]) commits one small fixture saved by that
 //! version to `tests/fixtures/`. `tests/save_fixtures.rs` loads every fixture there on every build
@@ -210,12 +214,15 @@ fn write_world(w: &mut Writer, world: &World) {
     w.stock(&world.stored);
     w.u32(world.next_good);
     w.u32(world.next_animal);
-    // Optional section 1: queues at full flags, as (flag, carriers in arrival order).
+    // Optional sections, up to the last one that holds something.
     let queues: Vec<(u32, &Vec<u32>)> =
         world.flags.iter().enumerate().filter(|(_, f)| !f.waiting.is_empty()).map(|(i, f)| (i as u32, &f.waiting)).collect();
     let digs: Vec<(u32, Dig)> =
         world.buildings.iter().enumerate().filter_map(|(i, b)| b.dig.map(|d| (i as u32, d))).collect();
-    let digging = !world.found.is_empty() || !digs.is_empty() || world.portal_cooldown > 0;
+    let recruiting = !world.recruits.is_empty();
+    let cooling = world.portal_cooldown > 0 || recruiting;
+    let digging = !world.found.is_empty() || !digs.is_empty() || cooling;
+    // Optional section 1: queues at full flags, as (flag, carriers in arrival order).
     if !queues.is_empty() || digging {
         w.list(&queues, |w, (f, q)| {
             w.u32(*f);
@@ -233,8 +240,16 @@ fn write_world(w: &mut Writer, world: &World) {
             w.u8(d.tier);
         });
     }
-    if world.portal_cooldown > 0 {
+    // Optional section 3: the portal cooldown.
+    if cooling {
         w.u32(world.portal_cooldown);
+    }
+    // Optional section 4: workers walking in, as (building, walker).
+    if recruiting {
+        w.list(&world.recruits, |w, k| {
+            w.u32(k.building);
+            write_walker(w, &k.walker);
+        });
     }
 }
 
@@ -345,6 +360,7 @@ fn read_world(r: &mut Reader) -> Result<World, LoadError> {
         buildings,
         carriers,
         workers,
+        recruits: Vec::new(),
         goods,
         animals,
         reserved,
@@ -389,11 +405,19 @@ fn read_world(r: &mut Reader) -> Result<World, LoadError> {
             building.dig = Some(Dig { ruin, tier });
         }
     }
-    // Optional section 3: a trip still cooling down.
+    // Optional section 3: a trip still cooling down (0 only when a later section follows).
     if r.pos < r.data.len() {
         world.portal_cooldown = r.u32()?;
-        if !(1..=PORTAL_COOLDOWN).contains(&world.portal_cooldown) {
+        let last = r.pos == r.data.len();
+        if world.portal_cooldown > PORTAL_COOLDOWN || (last && world.portal_cooldown == 0) {
             return Err(LoadError::Corrupt("portal cooldown"));
+        }
+    }
+    // Optional section 4 (absent from saves made before #39): workers walking in.
+    if r.pos < r.data.len() {
+        world.recruits = r.list(|r| Ok(Recruit { building: r.u32()?, walker: read_walker(r)? }))?;
+        if world.recruits.is_empty() {
+            return Err(LoadError::Corrupt("recruits"));
         }
     }
     Ok(world)
@@ -569,6 +593,14 @@ fn validate(w: &World) -> Result<(), LoadError> {
     for k in &w.workers {
         if k.building >= buildings || !walker(&k.walker) || k.target.is_some_and(|x| !node(x)) {
             return bad("worker");
+        }
+    }
+    // At most one recruit per building, and only for a building still waiting for its worker.
+    let mut called = vec![false; w.buildings.len()];
+    for k in &w.recruits {
+        let open = w.buildings.get(k.building as usize).is_some_and(|b| !b.staffed);
+        if !open || !walker(&k.walker) || std::mem::replace(&mut called[k.building as usize], true) {
+            return bad("recruit");
         }
     }
     for g in w.goods.values() {

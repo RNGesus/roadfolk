@@ -82,6 +82,10 @@ pub enum SupplyIssue {
         eta_ticks: u64,
         elapsed_ticks: u64,
     },
+    /// The building's worker is walking in from a warehouse with its tool (#39).
+    WorkerOnTheRoad {
+        eta_ticks: u64,
+    },
 }
 
 /// Works Office diagnostic row for one unmet ware (or food group) at a building or site.
@@ -654,25 +658,8 @@ impl TransportMetrics {
                 }
             }
             BuildState::Active => {
-                if !b.staffed && b.spec().tool {
-                    let w = Ware::Tools;
-                    let here = b.stock[w];
-                    if here == 0 {
-                        out.push(self.diagnose_ware(
-                            world,
-                            bi,
-                            &[w],
-                            w,
-                            false,
-                            here,
-                            b.incoming[w],
-                            b.demand(w),
-                            1,
-                            &dist,
-                            &reachable_warehouses,
-                            ff_steps.as_deref(),
-                        ));
-                    }
+                if !b.staffed && b.spec().tool && b.stock[Ware::Tools] == 0 {
+                    out.extend(self.diagnose_tool(world, bi, &dist, &reachable_warehouses, ff_steps.as_deref()));
                 }
                 for slot in b.kind.inputs() {
                     let have: u32 = slot.wares.iter().map(|&w| b.stock[w]).sum();
@@ -710,6 +697,45 @@ impl TransportMetrics {
             }
         }
         out
+    }
+
+    /// An unstaffed tool trade's worker: on the road with its tool, or waiting because no
+    /// connected warehouse has one. A tool on the road from a save made before #39 is diagnosed
+    /// like any other ware.
+    fn diagnose_tool(
+        &self,
+        world: &World,
+        bi: usize,
+        dist: &[u32],
+        reachable_warehouses: &[usize],
+        ff_steps: Option<&[u32]>,
+    ) -> Option<WareSupplyDiagnosis> {
+        let b = &world.buildings[bi];
+        let w = Ware::Tools;
+        let waiting_ticks = self.demand_since.get(&(bi as u32, w)).map_or(0, |&since| world.tick.saturating_sub(since));
+        let line = |incoming, missing, issue| WareSupplyDiagnosis {
+            ware: w,
+            is_food_group: false,
+            here: 0,
+            incoming,
+            missing,
+            need: 1,
+            waiting_ticks,
+            issue,
+        };
+        if let Some(r) = world.recruit_for(bi as u32) {
+            return Some(line(1, 0, SupplyIssue::WorkerOnTheRoad { eta_ticks: r.walker.ticks_left() as u64 }));
+        }
+        if b.incoming[w] > 0 {
+            let (incoming, need) = (b.incoming[w], 1);
+            return Some(self.diagnose_ware(world, bi, &[w], w, false, 0, incoming, 0, need, dist, reachable_warehouses, ff_steps));
+        }
+        if reachable_warehouses.is_empty() {
+            return Some(line(0, 1, SupplyIssue::RouteDisconnected));
+        }
+        // A worker leaves at the next dispatch once a connected warehouse has a tool.
+        let stocked = reachable_warehouses.iter().any(|&wh| world.buildings[wh].stock[w] > 0);
+        (!stocked).then(|| line(0, 1, SupplyIssue::StockUnavailable))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -954,7 +980,7 @@ impl TransportMetrics {
                             },
                         });
                     }
-                    SupplyIssue::RouteDisconnected | SupplyIssue::OnTheRoad { .. } => {}
+                    SupplyIssue::RouteDisconnected | SupplyIssue::OnTheRoad { .. } | SupplyIssue::WorkerOnTheRoad { .. } => {}
                 }
             }
             if has_starved {
