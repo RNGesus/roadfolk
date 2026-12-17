@@ -4550,7 +4550,7 @@ const SHRINE_BLOCKS: [(Vec2, Vec2, f32, f32, Vec2, f32, f32); 8] = [
     (vec2(-5.6, 10.6), vec2(2.8, 2.4), -0.2, 6.8, vec2(0.25, 0.2), 0.2, 0.94),
     (vec2(-3.9, 14.0), vec2(1.5, 1.3), 0.5, 3.2, vec2(0.2, 0.1), 0.25, 0.95),
     (vec2(18.9, 1.0), vec2(5.2, 4.6), -0.05, 17.5, vec2(-0.34, 0.08), 0.16, 1.0),
-    (vec2(15.4, -0.4), vec2(2.4, 3.6), 0.3, 29.0, vec2(-0.5, 0.12), 0.14, 1.02),
+    (vec2(15.4, -0.4), vec2(3.35, 3.6), 0.3, 29.0, vec2(-0.5, 0.12), 0.14, 1.02),
     (vec2(25.0, 4.6), vec2(3.2, 2.8), 0.3, 5.4, vec2(-0.3, 0.12), 0.2, 0.95),
     (vec2(-17.8, -2.0), vec2(2.8, 3.0), 0.4, 5.5, vec2(0.3, 0.0), 0.22, 0.93),
 ];
@@ -4671,24 +4671,33 @@ fn shrine(ground: &dyn Fn(Vec2) -> f32) -> RuinModel {
                 let tone = tone * (0.92 + 0.16 * hash01(i as u32 * 0x9E3 + 5));
                 fine_quad(g, stone, tone, nrm, q, |p| vec2(p.x + p.z, p.y), CELL);
             }
-            // A moulded frame round it on both faces, standing a little proud: a rounded rib
-            // rising from the face just outside the reveal and falling back into it, so the
-            // opening reads as a recessed gothic arch, not a hole cut through.
-            let frame = |p: Vec2| mid + (p - mid) * (half + vec2(REVEAL + 0.7, (REVEAL + 0.35) * lo(p))) / half;
-            let crest = |p: Vec2| wide(p).lerp(frame(p), 0.45);
+            // The front arch is built up in wedge stones. Each stands out
+            // a little differently, with a worn arris and a cut back to the
+            // bed at each end. Keep the sill low where it meets the seal.
             for back in [false, true] {
+                let raised = !back && a.y.min(b.y) >= 26.5;
+                let width = |p: Vec2| if !back && p.y > 26.5 { 1.35 } else { 0.7 };
+                let frame = |p: Vec2| mid + (p - mid) * (half + vec2(REVEAL + width(p), (REVEAL + width(p) * 0.5) * lo(p))) / half;
                 let at = |p: Vec2, proud: f32| if back { vec3(p.x, -depth(p.y) - proud, p.y) } else { vec3(p.x, proud, p.y) };
                 let face_n = if back { -Vec3::Y } else { Vec3::Y };
-                for (q, tone) in [
-                    ([at(frame(a), 0.02), at(frame(b), 0.02), at(crest(b), 0.32), at(crest(a), 0.32)], 1.0),
-                    ([at(crest(a), 0.32), at(crest(b), 0.32), at(eb, 0.0), at(ea, 0.0)], 0.94),
-                ] {
-                    let mut nrm = (q[1] - q[0]).cross(q[3] - q[0]).normalize_or_zero();
-                    if nrm.dot(face_n) < 0.0 {
-                        nrm = -nrm;
+                let lift = if raised { 0.63 + 0.38 * hash01(i as u32 + 17) } else { 0.32 };
+                let profile = |t: f32, h: f32| {
+                    let outer = frame(a).lerp(frame(b), t);
+                    let inner = ea.lerp(eb, t);
+                    [at(outer, 0.02), at(inner.lerp(outer, 0.76), h * 0.83), at(inner.lerp(outer, 0.28), h), at(inner, 0.0)]
+                };
+                let cut = if raised { 0.19 / a.distance(b) } else { 0.0 };
+                let bed = |p: Vec2| if !back && p.y > 26.5 { 0.10 } else { 0.32 };
+                let sections = [profile(0.0, bed(a)), profile(cut, lift), profile(1.0 - cut, lift), profile(1.0, bed(b))];
+                for (j, pair) in sections.windows(2).enumerate() {
+                    if !raised && j != 1 { continue; }
+                    for (k, tone) in [0.94, 1.07, 0.95].into_iter().enumerate() {
+                        let [u, v] = [pair[0], pair[1]];
+                        let q = [u[k], v[k], v[k + 1], u[k + 1]];
+                        let mut nrm = (q[2] - q[0]).cross(q[3] - q[1]).normalize_or_zero();
+                        if nrm.dot(face_n) < 0.0 { nrm = -nrm; }
+                        face_to(g, stone, if j == 1 { tone } else { 0.84 }, nrm, &q);
                     }
-                    let q = if (q[1] - q[0]).cross(q[3] - q[0]).dot(nrm) < 0.0 { [q[3], q[2], q[1], q[0]] } else { q };
-                    face_to(g, stone, tone, nrm, &q);
                 }
             }
         }
@@ -4957,31 +4966,28 @@ fn shrine(ground: &dyn Fn(Vec2) -> f32) -> RuinModel {
                     face_to(g, Mat::RuneViolet, 1.0, n, &[o0, o1, m1, m0]);
                     face_to(g, Mat::RuneViolet, 1.0, n, &[m0, m1, i1, i0]);
                 }
-                // Crisp hairline cracks slanting across the disc's face, and chips knocked out of
-                // its rim.
-                for line in [
-                    &[(122.0_f32, 5.8), (130.0, 4.4), (126.0, 3.2), (142.0, 2.1)][..],
-                    &[(204.0, 5.6), (214.0, 3.9), (236.0, 2.8), (252.0, 1.5)][..],
-                    &[(24.0, 5.7), (12.0, 4.2), (20.0, 3.0)][..],
-                ] {
-                    let pts: Vec<Vec3> = line.iter().map(|&(deg, d)| at(deg.to_radians(), (d * r / 6.1, lift + 0.03))).collect();
-                    for p in pts.windows(2) {
-                        let side = n.cross((p[1] - p[0]).normalize_or_zero()) * 0.035;
-                        face_to(g, stone, 0.66, n, &[p[0] - side, p[1] - side, p[1] + side, p[0] + side]);
+                // A dark split with a narrow, sunlit broken lip. Carry each bank
+                // through the turns and pinch it off as it runs into sound stone.
+                let mut split = |line: &[(f32, f32)], width: f32| {
+                    let pts: Vec<_> = line.iter().map(|&(deg, d)| at(deg.to_radians(), (d, lift + 0.035))).collect();
+                    let bank = |i: usize| {
+                        let tangent = pts[(i + 1).min(pts.len() - 1)] - pts[i.saturating_sub(1)];
+                        let t = i as f32 / (pts.len() - 1) as f32;
+                        let edge = n.cross(tangent.normalize()) * width * (1.0 - t * t);
+                        [pts[i] - edge * 0.5, pts[i] + edge * 0.5, pts[i] + edge]
+                    };
+                    for i in 1..pts.len() {
+                        let ([a, b, c], [d, e, f]) = (bank(i - 1), bank(i));
+                        let count = if i + 1 == pts.len() { 3 } else { 4 };
+                        face_to(g, stone, 0.43, n, &[a, b, e, d][..count]);
+                        face_to(g, stone, 1.07, n, &[b, c, f, e][..count]);
                     }
-                }
-                // Finer fractures besides: short branches off the cracks and a few hairlines of
-                // their own, fainter.
-                for line in [
-                    &[(130.0_f32, 4.4), (140.0, 4.9), (146.0, 5.4)][..],
-                    &[(214.0, 3.9), (222.0, 4.7)][..],
-                ] {
-                    let pts: Vec<Vec3> = line.iter().map(|&(deg, d)| at(deg.to_radians(), (d * r / 6.1, lift + 0.035))).collect();
-                    for p in pts.windows(2) {
-                        let side = n.cross((p[1] - p[0]).normalize_or_zero()) * 0.022;
-                        face_to(g, stone, 0.75, n, &[p[0] - side, p[1] - side, p[1] + side, p[0] + side]);
-                    }
-                }
+                };
+                split(&[(122.0, 6.7), (130.0, 5.0), (126.0, 3.6), (142.0, 2.4)], 0.17);
+                split(&[(204.0, 6.7), (214.0, 4.4), (236.0, 3.2), (252.0, 1.7)], 0.16);
+                split(&[(24.0, 6.7), (12.0, 4.75), (20.0, 3.4)], 0.14);
+                split(&[(130.0, 5.0), (140.0, 5.5), (146.0, 6.1)], 0.10);
+                split(&[(214.0, 4.4), (222.0, 5.3)], 0.10);
                 for (deg, size) in [(62.0_f32, 0.5), (160.0, 0.6), (238.0, 0.45), (335.0, 0.55)] {
                     let a = deg.to_radians();
                     shrine_chip(g, stone, at(a, (r - 0.45, lift)), n, -rad(a), size);
@@ -5013,18 +5019,16 @@ fn shrine(ground: &dyn Fn(Vec2) -> f32) -> RuinModel {
     // lowest, off the middle; the peak bare.
     for (k, &(x0, x1, z0, (t0, t1), tip_y, (more, fore, turn), taper)) in [
         // Each sunk well into the one below, so they read as one broken mass with broad contact
-        // faces, not blocks stacked on; set back behind the gable's face, so they break out
-        // only past its edge and the lancet's frame runs on clean in front of them. Behind,
-        // each stands out past the back face by its own amount, so from the side the shoulder
-        // comes down in staggered ledges, not one plane.
+        // faces. The broken shoulder steps out from the narrow ridge on both faces,
+        // exposing shelves above the lower, thicker buttress as in the side view.
         // Its inner end stopped short of the lancet and standing up past the gable's edge in a
         // blunt step (its top's line kept), so neither pokes into the opening nor runs out
         // past the edge in a thin wedge.
         // Its foot sunk into the crag below, so no lip of it hangs past that one's sloping top.
-        (-2.6, -5.4, 33.0, (41.15, 37.6), -0.15, (0.2, -0.8, -0.12), 0.24),
+        (-2.2, -5.6, 33.0, (42.5, 39.1), -0.09, (0.2, 0.45, -0.08), 0.18),
         // Halfway down, a crag standing well out to the right, its top falling steeply away,
         // so the gable spreads into the painting's broad A.
-        (-1.8, -7.2, 27.6, (37.8, 32.4), 0.1, (-0.1, -0.65, 0.16), 0.2),
+        (-2.4, -7.8, 27.6, (38.3, 35.6), -0.14, (0.6, 0.75, 0.10), 0.16),
         // The tall block by the door, in four stones, each set in or out of the one under it
         // and turned a little, so its sides step and angle where they meet; the lower ones
         // further forward and deeper, so the door panel sits back between the buttresses and
@@ -5033,9 +5037,9 @@ fn shrine(ground: &dyn Fn(Vec2) -> f32) -> RuinModel {
         // front, so each step stands on the one below, none overhanging a gap; their tops tipped
         // only a little front or back, so the breaks stay blunt.
         (-3.4, -12.0, -2.0, (12.6, 10.8), 0.08, (3.2, 2.4, 0.1), 0.08),
-        (-4.3, -11.4, 10.0, (20.2, 17.4), -0.1, (2.0, 1.8, -0.12), 0.14),
-        (-3.3, -10.4, 16.6, (27.6, 23.4), 0.1, (1.0, 1.2, 0.14), 0.16),
-        (-4.2, -9.0, 22.8, (34.4, 27.2), -0.14, (0.8, 0.3, -0.14), 0.24),
+        (-3.35, -11.4, 10.0, (21.5, 17.4), -0.1, (2.0, 2.2, -0.07), 0.11),
+        (-3.7, -10.5, 17.8, (27.7, 23.4), -0.12, (1.2, 1.2, 0.08), 0.14),
+        (-2.55, -9.7, 22.8, (33.0, 29.5), 0.14, (0.9, 1.1, -0.12), 0.2),
         // Behind them, low on the right side, two broken blocks in place of one broad face:
         // the front one taller and further out, the back one lower, set in and turned.
         (-7.0, -12.8, -2.0, (23.0, 19.6), 0.3, (-5.0, 0.6, 0.12), 0.12),
