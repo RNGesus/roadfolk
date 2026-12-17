@@ -39,7 +39,7 @@ struct Corner {
 /// before tracing so smooth faces share rays across batch boundaries while sharp
 /// 90° edges and hidden joint end-caps never pull a visible face's ray origin into
 /// an adjacent block.
-pub(super) struct Trace {
+pub(crate) struct Trace {
     grid: Grid,
     sky: Vec<Vec3>,
     suns: Vec<Vec3>,

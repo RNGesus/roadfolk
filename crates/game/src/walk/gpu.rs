@@ -1,49 +1,13 @@
 //! Immutable walk geometry. Macroquad still batches roads, flags and billboards; each raw
 //! pass flushes that work first and loads the same color/depth buffers without clearing them.
-use crate::{live3d::Geo, sunlight::Light};
+use crate::sunlight::Light;
+pub(super) use crate::mesh_buffer::MeshBuffer;
 use macroquad::miniquad::{
-    self as mq, BufferLayout, BufferSource, BufferType, BufferUsage, Comparison, CullFace,
+    self as mq, BufferLayout, Comparison, CullFace,
     PassAction, PipelineParams, RenderingBackend, ShaderMeta, TextureId, UniformBlockLayout,
     UniformsSource, VertexAttribute, VertexFormat,
 };
 use macroquad::prelude::*;
-
-pub(super) struct MeshBuffer {
-    vertices: mq::BufferId,
-    indices: mq::BufferId,
-    count: i32,
-    texture: Option<TextureId>,
-    _texture_owner: Option<Texture2D>,
-}
-
-impl MeshBuffer {
-    pub fn from_mesh(mesh: Mesh) -> Self {
-        Self::upload(&mesh.vertices, &mesh.indices, mesh.texture)
-    }
-
-    pub fn from_geo(geo: &Geo) -> Self {
-        // WebGL 2 and desktop GL support u32 elements: keep the original triangle order and
-        // avoid remapping and splitting models into macroquad's small batcher-sized chunks.
-        Self::upload(&geo.vertices, &geo.indices, None)
-    }
-
-    fn upload<I>(vertices: &[Vertex], indices: &[I], texture: Option<Texture2D>) -> Self {
-        let count = i32::try_from(indices.len()).expect("walk mesh index count fits GLsizei");
-        let raw_texture = texture.as_ref().map(Texture2D::raw_miniquad_id);
-        let ctx = unsafe { get_internal_gl() }.quad_context;
-        let vertices = ctx.new_buffer(BufferType::VertexBuffer, BufferUsage::Immutable, BufferSource::slice(vertices));
-        let indices = ctx.new_buffer(BufferType::IndexBuffer, BufferUsage::Immutable, BufferSource::slice(indices));
-        Self { vertices, indices, count, texture: raw_texture, _texture_owner: texture }
-    }
-}
-
-impl Drop for MeshBuffer {
-    fn drop(&mut self) {
-        let ctx = unsafe { get_internal_gl() }.quad_context;
-        ctx.delete_buffer(self.vertices);
-        ctx.delete_buffer(self.indices);
-    }
-}
 
 pub(super) const OPEN_CUT: f32 = 10_000.;
 
@@ -218,8 +182,7 @@ impl Pass<'_> {
         };
         self.ctx.apply_uniforms(UniformsSource::table(&uniforms));
         for mesh in meshes {
-            self.ctx.apply_bindings_from_slice(&[mesh.vertices], mesh.indices, &[mesh.texture.unwrap_or(self.white)]);
-            self.ctx.draw(0, mesh.count, 1);
+            mesh.draw(self.ctx, Some(self.white));
         }
     }
 }

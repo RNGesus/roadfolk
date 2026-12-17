@@ -14,6 +14,8 @@ const STONE_TOP: f32 = 10.2;
 const BELT_TOP: f32 = 11.05;
 const TIMBER: f32 = 5.7;
 const EAVE: f32 = 18.8;
+/// Wall radii and heights for the map light falling through the recessed windows.
+pub(crate) const WALL_ENVELOPE: Vec4 = Vec4::new(STONE, TIMBER, BELT_TOP, EAVE);
 /// How far the hood over the front door reaches out from the wall.
 const PORCH: f32 = 0.8;
 /// Where the sails turn (their axle along +x), far enough out to clear the eaves.

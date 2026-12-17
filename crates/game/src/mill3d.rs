@@ -1,5 +1,8 @@
 //! Live mill in the illustrated settlement. A depth attachment resolves its own
 //! geometry; the resulting image occupies one slot in the map's sprite order.
+mod geometry;
+
+use geometry::MillGeometry;
 use macroquad::prelude::*;
 
 use crate::live3d::{mill, shadow_matrix, UNIT, VIEW};
@@ -7,81 +10,8 @@ use crate::live3d::{mill, shadow_matrix, UNIT, VIEW};
 const FRAME: f32 = 42.0;
 const CENTRE_Z: f32 = 11.0;
 
-// Project toward the sun onto the turning rotor. Evaluating in tower space keeps
-// the soft sail shadow attached to the masonry and projecting eaves at every zoom.
-const TOWER_VERTEX: &str = r#"#version 100
-attribute vec3 position;
-attribute vec2 texcoord;
-attribute vec4 color0;
-attribute vec4 normal;
-uniform mat4 Model;
-uniform mat4 Projection;
-varying highp vec3 local;
-varying highp vec2 uv;
-varying lowp vec3 albedo;
-varying highp vec4 nrm;
-void main() {
-    local = position;
-    uv = texcoord;
-    albedo = color0.rgb / 255.0;
-    nrm = normal;
-    gl_Position = Projection * Model * vec4(position, 1.0);
-}"#;
-
-const TOWER_FRAGMENT: &str = concat!(
-    r#"#version 100
-precision highp float;
-varying highp vec3 local;
-varying highp vec2 uv;
-varying lowp vec3 albedo;
-varying highp vec4 nrm;
-uniform vec3 Hub;
-uniform vec2 Turn;
-uniform vec4 Sun;
-uniform float Age;
-"#,
-    crate::live3d::paint_noise!(),
-    crate::live3d::finish!(),
-    r#"
-void main() {
-    // Trace from the wall toward the sun and into the rotating sail plane.
-    float gap = Hub.x + 0.45 - local.x;
-    vec2 hit = local.yz - Hub.yz + gap * Sun.yz / max(Sun.x, 0.05);
-    vec2 arm = vec2(dot(hit, Turn), dot(hit, vec2(-Turn.y, Turn.x)));
-    float cloth = 0.0;
-    for (int i = 0; i < 4; ++i) {
-        vec2 d = abs(arm - vec2(7.175, 1.7)) - vec2(4.175, 1.45);
-        cloth = max(cloth, 1.0 - smoothstep(-0.18, 0.36, max(d.x, d.y)));
-        arm = vec2(arm.y, -arm.x);
-    }
-    float shade = cloth * step(0.0, gap) * smoothstep(0.0, 0.15, Sun.x);
-
-    vec3 n = normalize(nrm.xyz);
-    float sun = max(dot(n, Sun.xyz), 0.0) * Sun.w * (1.0 - 0.75 * shade);
-    float up = 0.5 + 0.5 * n.z;
-    vec3 fill = mix(vec3(0.65, 0.57, 0.53), vec3(0.75, 0.73, 0.77), up);
-    vec3 light = min(fill + vec3(0.72, 0.64, 0.50) * sun, vec3(1.15));
-    float contact = mix(0.82, 1.0, smoothstep(0.0, 1.4, local.z));
-    int kind = int(nrm.w + 0.5);
-    float grain = 1.0;
-    if (kind == 1) {
-        grain = (0.90 + 0.14 * noise(vec3(uv.x * 0.7, uv.y * 9.0, 0.0))) * grime(local);
-    } else if (kind == 2) {
-        grain = (0.92 + 0.10 * noise(local * 2.2)) * grime(local);
-    } else if (kind == 3 || kind == 4) {
-        grain = finish(kind, local);
-    }
-    float damp = 1.0 - smoothstep(0.0, 5.0, local.z + 0.6 * sin(local.x * 2.0 + local.y));
-    vec3 age = mix(vec3(1.0), vec3(0.62, 0.75, 0.51), Age * (0.2 + 0.8 * damp));
-    gl_FragColor = vec4(albedo * grain * light * contact * age, 1.0);
-}"#
-);
-
 pub struct Mill {
-    tower: Vec<Mesh>,
-    rotor: Mesh,
-    cloth: Mesh,
-    tower_material: Material,
+    geometry: MillGeometry,
     camera: Camera3D,
     apron: Mesh,
 }
@@ -100,37 +30,8 @@ impl Mill {
 
             ..Default::default()
         };
-        let tower_material = load_material(
-            ShaderSource::Glsl {
-                vertex: TOWER_VERTEX,
-                fragment: TOWER_FRAGMENT,
-            },
-            MaterialParams {
-                uniforms: vec![
-                    UniformDesc::new("Hub", UniformType::Float3),
-                    UniformDesc::new("Turn", UniformType::Float2),
-                    UniformDesc::new("Sun", UniformType::Float4),
-                    UniformDesc::new("Age", UniformType::Float1),
-                ],
-                pipeline_params: PipelineParams {
-                    depth_test: Comparison::LessOrEqual,
-                    depth_write: true,
-                    ..Default::default()
-                },
-                ..Default::default()
-            },
-        )
-        .expect("mill paint shader");
-        let mut tower = mill::model().geo.meshes();
-        // The kit stores part IDs in alpha. The map's ground shadow needs an opaque silhouette.
-        for vertex in tower.iter_mut().flat_map(|mesh| &mut mesh.vertices) {
-            vertex.color[3] = 255;
-        }
         Self {
-            tower,
-            tower_material,
-            rotor: mill::rotor(),
-            cloth: mill::sailcloth(),
+            geometry: MillGeometry::new(),
             camera,
             apron: Self::apron_mesh(),
         }
@@ -166,32 +67,18 @@ impl Mill {
         self.camera.render_target = Some(rt);
     }
 
-    /// The sails at `angle` round the shared bearing.
-    fn draw_rotor(&self, angle: f32) {
-        let transform = mill::rotor_transform(angle);
-        unsafe { get_internal_gl().quad_gl.push_model_matrix(transform) };
-        draw_mesh(&self.rotor);
-        draw_mesh(&self.cloth);
-        unsafe { get_internal_gl().quad_gl.pop_model_matrix() };
-    }
-
-    pub fn draw(&self, node: Vec2, zoom: f32, angle: f32, light: crate::sunlight::Light, age: f32) {
+    pub fn draw(
+        &self,
+        node: Vec2,
+        zoom: f32,
+        angle: f32,
+        light: crate::sunlight::Light,
+        condition: Vec4,
+    ) {
         push_camera_state();
         // This camera switch flushes the last mill composite before its target is reused.
         set_camera(&self.camera);
-        clear_background(BLANK);
-        self.tower_material.set_uniform("Hub", mill::HUB);
-        self.tower_material
-            .set_uniform("Sun", light.sun.extend(light.phase.y));
-        self.tower_material.set_uniform("Age", age);
-        self.tower_material
-            .set_uniform("Turn", vec2(angle.cos(), angle.sin()));
-        gl_use_material(&self.tower_material);
-        for mesh in &self.tower {
-            draw_mesh(mesh);
-        }
-        gl_use_default_material();
-        self.draw_rotor(angle);
+        self.geometry.draw(angle, light, condition);
         pop_camera_state();
         let size = Vec2::splat(FRAME * UNIT * zoom);
         let pos = node - size * 0.5 - vec2(0., CENTRE_Z * 0.8660254 * UNIT * zoom);
@@ -311,11 +198,6 @@ impl Mill {
 
     pub fn shadow(&self, node: Vec2, zoom: f32, angle: f32, offset: Vec2) {
         let matrix = shadow_matrix(node, zoom, offset);
-        unsafe { get_internal_gl().quad_gl.push_model_matrix(matrix) };
-        for mesh in &self.tower {
-            draw_mesh(mesh);
-        }
-        self.draw_rotor(angle);
-        unsafe { get_internal_gl().quad_gl.pop_model_matrix() };
+        self.geometry.shadow(matrix, angle);
     }
 }

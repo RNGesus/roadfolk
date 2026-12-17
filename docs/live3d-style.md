@@ -3,9 +3,9 @@
 All 25 finished building kinds, including headquarters and the Works Office, have live 3D models;
 `DigSite` currently reuses the well stand-in (`crates/game/src/live3d/mod.rs`, `crates/game/src/art.rs`).
 The overhead map bakes 24 of them (`crates/game/src/live3d/`) into sprites in stages, with each
-painting standing in until its sprite is ready. The overhead mill draws its tower and rotor in 3D
-in `mill3d.rs`; the first-person walk uses the kit-built tower in `live3d/mill.rs` with that same
-rotor. These are the shared rules that make the models read as one set.
+painting standing in until its sprite is ready. The mill draws the kit-built tower and rotor in
+`live3d/mill.rs` in both views. The map renders them in a depth-tested pass in `mill3d.rs`.
+These are the shared rules that make the models read as one set.
 
 ## 1. One rig (`live3d/mod.rs`): never per model
 
@@ -206,10 +206,9 @@ that failed and a checklist are in [painting-to-model.md](painting-to-model.md).
   eye sees, and where the sun is on their far side it shines through them, deep in their own
   colour, most when the eye looks towards the sun. All of it is in the walk's shader only;
   the map's look stays as it is.
-- **The walk's mill is its own model.** The map keeps the painted tower (`mill3d`), which has
-  only its two front faces. The walk draws `live3d::mill`, built from the kit after the
-  painting, and turns `mill3d`'s rotor on its bearing at `mill::HUB`. It is not in `models()`,
-  so the map bakes no sprite from it.
+- **The mill draws live in both views.** Both cameras draw the kit tower and turn the rotor
+  on its bearing at `mill::HUB`. The two views sample the tower's sky and sun exposure when
+  they prepare the mesh. The mill skips the map sprite bake so the sails can turn continuously.
 - **Keep doors in view.** A porch post or prop in front of a door hides it from the camera.
   Check the door shows between the posts (the forester's porch sits off-centre of its door
   for this).
@@ -284,7 +283,7 @@ pigs), slaughterhouse, brewery (open arch with casks, a cask rack, hops), donkey
 (paddock with live donkeys), the four mines (`mine.rs`: one block hill, timber portal, cart on
 rails and headframe, coloured by deposit), iron smelter (arched furnace mouth with a flickering
 fire, coal shed, tall stack), armory, mint (a big fly press striking before the portico, a
-gold coin sign) and headquarters; the mill has its own model in `mill3d.rs`.
+gold coin sign) and headquarters. The shared windmill model lives in `live3d/mill.rs`.
 
 The headquarters has two models. The optional tower house (`headquarters.rs`, `--hq tower` or `?hq=tower`) has a Z-plan with a
 square battlemented keep with round towers on two diagonally opposite corners, so they stand
