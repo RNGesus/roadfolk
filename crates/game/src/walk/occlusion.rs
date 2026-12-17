@@ -8,10 +8,13 @@ use crate::live3d::{self, Geo};
 use macroquad::prelude::*;
 use std::collections::HashMap;
 
-/// Grid cells along the model's longest side.
+/// Minimum grid cells along the model's longest side, target voxel width for large ruins,
+/// and upper cell cap so large landmarks keep the same seam precision as buildings.
 const CELLS: f32 = 64.0;
-/// How many cells a ray looks along: what shades a corner is near it, and the long rays across
-/// the empty sky round a model would cost the most.
+const TARGET_CELL: f32 = 0.35;
+const MAX_CELLS: f32 = 192.0;
+/// How many base cells a ray looks along: what shades a corner is near it, and the long rays
+/// across the empty sky round a model would cost the most.
 const REACH: f32 = 28.0;
 
 /// Writes into every vertex's alpha how much of the sky it sees (255: all of it), and how
@@ -32,14 +35,16 @@ struct Corner {
     visibility: Option<(u32, u32)>,
 }
 
-/// One pose in progress. Group vertices at a shared corner before tracing so
-/// every face there casts rays from the same point, even across batch boundaries.
+/// One pose in progress. Group vertices sharing both position and face orientation
+/// before tracing so smooth faces share rays across batch boundaries while sharp
+/// 90° edges and hidden joint end-caps never pull a visible face's ray origin into
+/// an adjacent block.
 pub(super) struct Trace {
     grid: Grid,
     sky: Vec<Vec3>,
     suns: Vec<Vec3>,
     building: bool,
-    corners: HashMap<IVec3, Corner>,
+    corners: HashMap<(IVec3, IVec3), Corner>,
     triangles: usize,
     grouped: usize,
     lit: usize,
@@ -73,7 +78,10 @@ impl Trace {
             self.triangles = end;
             return false;
         }
-        let key = |v: &Vertex| (v.position * 64.0).round().as_ivec3();
+        let key = |v: &Vertex| {
+            let n = v.normal.truncate().normalize_or(Vec3::Z);
+            ((v.position * 64.0).round().as_ivec3(), (n * 2.0).round().as_ivec3())
+        };
         if self.grouped < geo.vertices.len() {
             let end = (self.grouped + 2048).min(geo.vertices.len());
             for v in &geo.vertices[self.grouped..end] {
@@ -88,21 +96,30 @@ impl Trace {
             let n = v.normal.truncate().normalize_or(Vec3::Z);
             let corner = self.corners.get_mut(&key(v)).expect("grouped corner");
             let (sky_open, sun_open) = *corner.visibility.get_or_insert_with(|| {
-                let from = corner.position + corner.normal.normalize_or(Vec3::Z) * self.grid.cell * 1.8;
+                let dir = corner.normal.normalize_or(Vec3::Z);
+                // Clear the face's own rasterized voxel layer (`|nx| + |ny| + |nz|` cells
+                // along `dir`) with a small margin without overshooting across narrow joints.
+                let clearance = dir.abs().dot(Vec3::ONE) + 0.25;
+                let from = corner.position + dir * (self.grid.cell * clearance);
                 let mask = |dirs: &[Vec3]| dirs.iter().enumerate().filter(|(_, &d)| self.grid.open(from, d)).fold(0u32, |m, (i, _)| m | 1 << i);
                 (mask(&self.sky), mask(&self.suns))
             });
             let (mut seen, mut total) = (0.0, 0.0);
             for (i, &d) in self.sky.iter().enumerate() {
                 let c = n.dot(d);
-                if c > 0.02 {
+                if c > 0.0 {
                     total += c;
                     if sky_open & 1 << i != 0 {
                         seen += c;
                     }
                 }
             }
-            let seen = if total > 0.0 { seen / total } else { 1.0 };
+            // Downward-facing undersides see few or no upper-hemisphere sky rays; blend
+            // smoothly toward ground bounce (1.0) instead of snapping from 1.0 to 0.0 when
+            // a single grazing ray hits an overhang or opposing arch stone.
+            let under = (-n.z).max(0.0);
+            let bounce = 0.75 * under * under;
+            let seen = if total + bounce > 0.0 { (seen + bounce) / (total + bounce) } else { 1.0 };
             v.color[3] = (seen * 255.0).round() as u8;
             if self.building {
                 // 17 direct visibility bits above the five material bits.
@@ -179,12 +196,13 @@ pub fn clear(geo: &mut Geo) {
     }
 }
 
-/// The cells a model's faces pass through.
+/// The cells a model's faces pass through, stored as a compact bitset.
 struct Grid {
     lo: Vec3,
     cell: f32,
+    reach: f32,
     size: [usize; 3],
-    solid: Vec<bool>,
+    solid: Vec<u64>,
 }
 
 impl Grid {
@@ -192,14 +210,28 @@ impl Grid {
         let (lo, hi) = geo.vertices.iter().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(lo, hi), v| {
             (lo.min(v.position), hi.max(v.position))
         });
-        let cell = (hi - lo).max_element() / CELLS;
-        if cell.is_nan() || cell <= 1e-4 {
+        let extent = (hi - lo).max_element();
+        if extent.is_nan() || extent <= 1e-4 {
             return None;
         }
+        let cells = (extent / TARGET_CELL).ceil().clamp(CELLS, MAX_CELLS);
+        let cell = extent / cells;
+        let reach = REACH * (cells / CELLS);
         let lo = lo - Vec3::splat(cell * 2.0);
         let span = ((hi - lo) / cell).ceil() + 3.0;
         let size = [span.x as usize, span.y as usize, span.z as usize];
-        Some(Grid { lo, cell, size, solid: vec![false; size[0] * size[1] * size[2]] })
+        let bits = size[0] * size[1] * size[2];
+        Some(Grid { lo, cell, reach, size, solid: vec![0u64; bits.div_ceil(64)] })
+    }
+
+    #[inline]
+    fn set(&mut self, k: usize) {
+        self.solid[k >> 6] |= 1u64 << (k & 63);
+    }
+
+    #[inline]
+    fn get(&self, k: usize) -> bool {
+        (self.solid[k >> 6] >> (k & 63)) & 1 != 0
     }
 
     fn fill(&mut self, vertices: &[Vertex], triangles: &[[u32; 3]]) {
@@ -212,7 +244,7 @@ impl Grid {
                 for j in 0..=steps - i {
                     let p = a + (b - a) * (i as f32 / steps as f32) + (c - a) * (j as f32 / steps as f32);
                     if let Some(k) = self.index(p) {
-                        self.solid[k] = true;
+                        self.set(k);
                     }
                 }
             }
@@ -228,7 +260,7 @@ impl Grid {
         (x < self.size[0] && y < self.size[1] && z < self.size[2]).then(|| (z * self.size[1] + y) * self.size[0] + x)
     }
 
-    /// Whether the ray from `p` along `d` leaves the grid, or goes [`REACH`] cells, without
+    /// Whether the ray from `p` along `d` leaves the grid, or goes `self.reach` cells, without
     /// meeting a face: cell by cell (Amanatides and Woo), every cell it passes through.
     fn open(&self, p: Vec3, d: Vec3) -> bool {
         let q = (p - self.lo) / self.cell;
@@ -253,11 +285,11 @@ impl Grid {
             if (0..3).any(|i| at[i] < 0 || at[i] >= size[i]) {
                 return true;
             }
-            if self.solid[((at[2] * size[1] + at[1]) * size[0] + at[0]) as usize] {
+            if self.get(((at[2] * size[1] + at[1]) * size[0] + at[0]) as usize) {
                 return false;
             }
             let i = if next[0] < next[1] { if next[0] < next[2] { 0 } else { 2 } } else if next[1] < next[2] { 1 } else { 2 };
-            if next[i] > REACH {
+            if next[i] > self.reach {
                 return true;
             }
             at[i] += step[i];
@@ -304,5 +336,64 @@ mod tests {
         let first = ink.indices.chunks(3).next().unwrap();
         let same = geo.indices.chunks(3).find(|t| (0..3).all(|k| geo.vertices[t[k] as usize].position == ink.vertices[first[k] as usize].position)).unwrap();
         assert!(tri(&ink, first).dot(tri(&geo, same)) > 0.0);
+    }
+
+    /// Sharp masonry joints must not let a hidden joint end-cap pull a visible face's
+    /// ray origin into the neighbouring stone, and curved arch undersides must not snap
+    /// dark across a single grazing sky ray.
+    #[test]
+    fn harbour_crown_joints_and_underside_stay_smoothly_lit() {
+        let mut geo = live3d::ruins::model(sim::RuinKind::HarbourLight, 0).geo;
+        bake(&mut geo, &suns_round(8));
+        // Visible inner underside of the upper crown arch (`z > 48.0`, pointing down
+        // into the open ring, excluding hidden vertical/tilted joint end-caps).
+        let underside: Vec<u8> = geo
+            .vertices
+            .iter()
+            .filter(|v| v.position.z > 48.0 && v.normal.z < -0.75)
+            .map(|v| v.color[3])
+            .collect();
+        assert!(!underside.is_empty());
+        let min_seen = *underside.iter().min().unwrap();
+        assert!(min_seen >= 140, "arch underside snapped dark at a joint or grazing ray: min seen = {min_seen}");
+    }
+
+    /// Two adjacent blocks separated by a narrow masonry gap must keep their visible
+    /// outward faces bright right up to the seam, while the hidden joint faces stay shaded.
+    #[test]
+    fn masonry_joint_end_caps_do_not_contaminate_visible_faces() {
+        let mut geo = Geo::default();
+        let add_box = |g: &mut Geo, x0: f32, x1: f32| {
+            let (y0, y1, z0, z1) = (-2.0, 2.0, 0.0, 4.0);
+            let faces = [
+                (Vec3::X, [vec3(x1, y0, z0), vec3(x1, y1, z0), vec3(x1, y1, z1), vec3(x1, y0, z1)]),
+                (-Vec3::X, [vec3(x0, y1, z0), vec3(x0, y0, z0), vec3(x0, y0, z1), vec3(x0, y1, z1)]),
+                (Vec3::Y, [vec3(x1, y1, z0), vec3(x0, y1, z0), vec3(x0, y1, z1), vec3(x1, y1, z1)]),
+                (-Vec3::Y, [vec3(x0, y0, z0), vec3(x1, y0, z0), vec3(x1, y0, z1), vec3(x0, y0, z1)]),
+                (Vec3::Z, [vec3(x0, y0, z1), vec3(x1, y0, z1), vec3(x1, y1, z1), vec3(x0, y1, z1)]),
+                (-Vec3::Z, [vec3(x0, y1, z0), vec3(x1, y1, z0), vec3(x1, y0, z0), vec3(x0, y0, z0)]),
+            ];
+            for (n, q) in faces {
+                g.face(live3d::Mat::Sandstone, 1.0, n, &q, &[Vec2::ZERO; 4]);
+            }
+        };
+        add_box(&mut geo, -4.0, -0.05);
+        add_box(&mut geo, 0.05, 4.0);
+        bake(&mut geo, &[live3d::SUN]);
+        let visible_front_at_seam: Vec<u8> = geo
+            .vertices
+            .iter()
+            .filter(|v| v.position.x.abs() < 0.1 && v.normal.y > 0.9)
+            .map(|v| v.color[3])
+            .collect();
+        let hidden_joint_cap: Vec<u8> = geo
+            .vertices
+            .iter()
+            .filter(|v| v.position.x.abs() < 0.1 && v.normal.x.abs() > 0.9)
+            .map(|v| v.color[3])
+            .collect();
+        assert!(!visible_front_at_seam.is_empty() && !hidden_joint_cap.is_empty());
+        assert!(visible_front_at_seam.iter().all(|&s| s >= 220), "visible face darkened at seam: {visible_front_at_seam:?}");
+        assert!(hidden_joint_cap.iter().all(|&s| s < 120), "hidden joint cap should remain occluded: {hidden_joint_cap:?}");
     }
 }
