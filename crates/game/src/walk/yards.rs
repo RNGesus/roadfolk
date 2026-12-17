@@ -558,6 +558,14 @@ mod tests {
                 let fp = point(&world.map, f.node).truncate();
                 assert!(p.pos.truncate().distance(fp) >= 3.3 + r - 1e-3, "{:?} encroached on flag", p.cluster);
             }
+            for b in &world.buildings {
+                let centre = point(&world.map, b.node).truncate();
+                let flag = point(&world.map, world.flags[b.flag as usize].node).truncate();
+                let local = Vec2::from_angle(-MODEL_YAW).rotate(p.pos.truncate() - centre);
+                let half = live3d::footprint_half(b.kind.size());
+                assert!(local.abs().max_element() >= half + r + 0.30 - 1e-3, "{:?} encroached on {:?}", p.cluster, b.kind);
+                assert!(seg_dist(p.pos.truncate(), centre, flag) >= r + 2.40 - 1e-3, "{:?} encroached on flag path", p.cluster);
+            }
             for road in &world.roads {
                 let hw = if road.donkey.is_some() { 2.55 } else { 2.05 };
                 for ab in road.path.windows(2) {
