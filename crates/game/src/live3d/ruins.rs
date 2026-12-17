@@ -3291,13 +3291,13 @@ fn harbour_stone(
         super::sweep::Section { centre, roll: roll(a), half, cut }
     };
     let mut sections = Vec::with_capacity(n + 3);
-    let run = if terminal { 1.8 } else { 1.1 };
-    sections.push(sample(a0, if terminal { 0.26 } else { 0.14 }));
+    let run = if terminal { 1.7 } else { 0.85 };
+    sections.push(sample(a0, if terminal { 0.24 } else { 0.09 }));
     for i in 0..=n {
-        let a = a0 + run + (a1 - a0 - run - 1.1) * i as f32 / n as f32;
+        let a = a0 + run + (a1 - a0 - run - 0.85) * i as f32 / n as f32;
         sections.push(sample(a, 0.0));
     }
-    sections.push(sample(a1, 0.14));
+    sections.push(sample(a1, 0.09));
     super::sweep::twisted_envelope_sweep(g, Mat::Sandstone, shade, Vec3::Y, &sections);
 }
 
@@ -3753,9 +3753,9 @@ fn harbour_light(painted: bool, ground: &dyn Fn(Vec2) -> f32, lake: &dyn Fn(Vec2
     };
     let crown_roll = |a: f32| {
         if a <= 260.0 {
-            // Smooth quarter-turn up the long arm, settling squarely at -90°
-            // by the 109° joint so the top block and joint sit flush.
-            let t = ((246.0 - a) / 137.0).clamp(0.0, 1.0);
+            // Smooth continuous -90° twist all the way up the long arm,
+            // easing gently into the top-left terminal block.
+            let t = ((248.0 - a) / 152.0).clamp(0.0, 1.0);
             -std::f32::consts::FRAC_PI_2 * t * t * (3.0 - 2.0 * t)
         } else {
             // Follow the same continuous helix through the broken right arm at a
@@ -3769,16 +3769,16 @@ fn harbour_light(painted: bool, ground: &dyn Fn(Vec2) -> f32, lake: &dyn Fn(Vec2
     // Its two arms come down onto the shoulders, their ends on the bridge's top corners, so the
     // opening's inner arc runs down unbroken to the bridge's top.
     for (k, (a0, a1)) in [(73.0, 109.0), (109.0, 153.0), (153.0, 203.0), (203.0, 250.5), (289.5, 332.0), (332.0, 370.0)].into_iter().enumerate() {
-        let shade = [1.035, 0.96, 1.01, 0.94, 1.02, 0.96][k];
-        let gap = 0.14;
-        harbour_stone(&mut g, k == 0, shade, (a0 + gap, a1 - gap), shape, crown_roll, 0.36, 12);
+        let shade = [1.035, 1.00, 1.01, 0.94, 1.02, 0.96][k];
+        let gap = 0.10;
+        harbour_stone(&mut g, k == 0, shade, (a0 + gap, a1 - gap), shape, crown_roll, 0.36, 14);
     }
     // Three uneven ledges left by the fracture. Sink their roots into
     // the short arm and align their steps with its twisted cross-section
     // so the break reads as solid chipped masonry from both front and side.
     let end = 380.4;
     g.one_part(|g| {
-        harbour_stone(g, false, 1.0, (370.14, end), shape, crown_roll, 0.36, 4);
+        harbour_stone(g, false, 0.98, (370.10, end), shape, crown_roll, 0.36, 5);
         let (p_in, p_out, hd) = shape(end);
         let u = (p_out - p_in).normalize_or_zero();
         let along = Vec3::Y.cross(u).normalize_or_zero();
@@ -3790,18 +3790,19 @@ fn harbour_light(painted: bool, ground: &dyn Fn(Vec2) -> f32, lake: &dyn Fn(Vec2
         let tip = (p_in + p_out) * 0.5;
         let chips = g.vertices.len();
         // Sturdy stepped blocks in normalised twisted-section coordinates [-1, 1]²:
-        // broad inner tooth, full-width mid step, and lower chipped outer shoulder.
+        // broad inner tooth, full-width mid step, and lower chipped outer shoulder,
+        // angled away from harsh direct glare so no bright sliver catches in RIGHT.
         for (cx, cy, hx, hy, z, tilt) in [
-            (0.26, -0.14, 0.54, 0.62, 1.24, vec2(-0.14, 0.10)),
-            (-0.18, 0.26, 0.58, 0.54, 0.84, vec2(0.16, -0.12)),
-            (-0.34, -0.32, 0.50, 0.48, 0.58, vec2(0.18, 0.14)),
+            (0.24, -0.14, 0.56, 0.64, 1.16, vec2(-0.08, -0.04)),
+            (-0.18, 0.24, 0.58, 0.56, 0.80, vec2(0.10, -0.08)),
+            (-0.34, -0.30, 0.52, 0.50, 0.54, vec2(0.12, 0.08)),
         ] {
             let c = vec2(cx, cy);
             let half = vec2(hx, hy);
-            harbour_block(g, stone, 1.02, &[
-                (c, half * 0.90, -0.58, Vec2::ZERO, 0.26),
-                (c, half, z - 0.30, tilt, 0.22),
-                (c, half * 0.84, z, tilt, 0.26),
+            harbour_block(g, stone, 0.95, &[
+                (c, half * 0.92, -0.58, Vec2::ZERO, 0.28),
+                (c, half, z - 0.32, tilt, 0.24),
+                (c, half * 0.84, z, tilt, 0.28),
             ], 1.6);
         }
         // Map chip vertices through the exact same rolled envelope as `twisted_envelope_sweep`
@@ -3810,8 +3811,8 @@ fn harbour_light(painted: bool, ground: &dyn Fn(Vec2) -> f32, lake: &dyn Fn(Vec2
         for v in &mut g.vertices[chips..] {
             let p = v.position;
             let rot = vec2(p.y * cr + p.x * sr, p.y * sr - p.x * cr) / ext;
-            let ny = rot.x * (hd - 0.14);
-            let nu = rot.y * (hw - 0.14);
+            let ny = rot.x * (hd - 0.09);
+            let nu = rot.y * (hw - 0.09);
             v.position = tip + Vec3::Y * ny + u * nu + along * p.z;
             let n = v.normal.truncate();
             let nrn = vec2(n.y * cr + n.x * sr, n.y * sr - n.x * cr);
@@ -3820,15 +3821,16 @@ fn harbour_light(painted: bool, ground: &dyn Fn(Vec2) -> f32, lake: &dyn Fn(Vec2
         }
     });
     // Lift the flanks and the inner faces shaded by the ring and its feet,
-    // including subtle crystal bounce on the upper inner bevel so rotated
-    // stone faces facing the gem never crush into a dark crease.
+    // including front-weighted crystal bounce on the upper inner bevel so
+    // rotated stone faces facing the gem stay warm without washing out BACK.
     let sun = Quat::from_rotation_z(-HARBOUR_TURN) * super::SUN;
     for v in &mut g.vertices[from..] {
         let to_c = (ring_c - v.position) * vec3(1.0, 0.0, 1.0);
         let inward = v.normal.truncate().dot(to_c.normalize_or_zero()).max(0.0);
         let low = ((ring_c.z - v.position.z) / 7.0).clamp(0.0, 1.0);
         let lit = v.normal.truncate().dot(sun);
-        let upper_bounce = (1.0 - low) * inward * (0.12 + 0.10 * (-lit).max(0.0));
+        let front = 0.45 + 0.55 * v.normal.y.max(0.0);
+        let upper_bounce = (1.0 - low) * inward * front * (0.14 + 0.16 * (-lit).max(0.0));
         let k = 1.0 + 0.24 * inward * low + upper_bounce + 0.09 * v.normal.x.abs() - 0.09 * ((lit - 0.55) / 0.25).clamp(0.0, 1.0);
         for c in &mut v.color[..3] {
             *c = (*c as f32 * k).round().min(255.0) as u8;
