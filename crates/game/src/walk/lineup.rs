@@ -117,7 +117,7 @@ pub fn ruin_lineup(game: &Game, names: &[String], dir: &str) {
     if names.iter().any(|name| name == "portal") {
         use live3d::ruins::portal::PortalArt::*;
         for (prefix, art) in [("portal", Arch), ("oval", Oval), ("dormant", Dormant)] {
-            let study = if art == Arch { ("painting", 66., 16.) } else { ("painting", 88., 26.) };
+            let study = if art == Arch { ("painting", 66., 16.) } else { ("painting", 90., 29.) };
             for (name, angle, elevation) in [
                 study, ("front", 90., 8.), ("right", 0., 8.),
                 ("back", 270., 8.), ("left", 180., 8.), ("oblique", 45., 30.),

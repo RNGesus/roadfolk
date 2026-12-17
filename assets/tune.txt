@@ -119,3 +119,7 @@ smoke.size = 1.15                    # 0.5..2  puff radius, times its kind's
 smoke.sway = 2.2                     # 0..8  how far the wave running up a plume swings it (map px)
 smoke.waves = 0.9                    # 0..3  bends of that wave over the plume's height
 smoke.pace = 1.3                     # 0..4  how fast the wave climbs
+
+# Steady light at a ruin after the first dig.
+portal.rim-glow = 0.35       # 0..1.5  light around the open oval per unit of arc
+portal.crystal-glow = 0.30   # 0..0.6  light the gem spills onto the paving

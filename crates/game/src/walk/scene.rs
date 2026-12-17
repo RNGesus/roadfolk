@@ -780,24 +780,28 @@ impl Scene {
         self.draw_yards(&view, &game.world.map, &visible, &mut budget);
         self.draw_scenery(&view, &game.world.map, &visible);
         self.draw_ruins(&view, game, &visible);
+        let mut dots = Vec::new();
         for (g, kind) in super::portals::markers(&game.world) {
             let at = g.at;
             if visible(at) {
                 let yaw = g.facing(&game.world.map).to_angle() - std::f32::consts::FRAC_PI_2;
                 self.draw_portal(&view, kind, at, yaw, Some((&game.world.map, g.arch)));
+                if kind == PortalArt::Oval {
+                    ruins::portal_glow(ruins::transform(at, yaw), cam, &mut dots);
+                }
             }
         }
         self.draw_folk(&view, game, right.extend(0.), forward, &visible);
         self.draw_placement(&view, game, &mut budget);
         gl_use_default_material();
-        self.draw_fx(game, cam, right.extend(0.), &visible);
+        self.draw_fx(game, cam, right.extend(0.), &visible, dots);
         set_default_camera();
     }
 
     /// Smoke, steam, sparks and fire glow over working buildings, from the same particles as the
     /// map view: they rise and drift right (east) on screen there, so here they rise and drift
     /// east, whichever way the walker looks.
-    fn draw_fx(&self, game: &Game, cam: &Camera3D, right: Vec3, visible: &impl Fn(Vec3) -> bool) {
+    fn draw_fx(&self, game: &Game, cam: &Camera3D, right: Vec3, visible: &impl Fn(Vec3) -> bool, mut dots: Vec<ruins::Dot>) {
         use crate::fx::Look;
         use live3d::Emit;
         let map = &game.world.map;
@@ -806,8 +810,6 @@ impl Scene {
         // bake's 30° view.
         let (across, up) = (1. / live3d::UNIT, 1. / (live3d::UNIT * 0.866));
         let toward = (cam.position - cam.target).normalize();
-        // Back to front, so the translucent puffs blend over one another.
-        let mut dots: Vec<ruins::Dot> = Vec::new();
         for (i, b) in game.world.buildings.iter().enumerate() {
             let emitters = game.art.walk_emitters(b.kind);
             if emitters.is_empty() || !b.is_active() || !visible(point(map, b.node)) {
@@ -851,6 +853,7 @@ impl Scene {
     }
 
     fn draw_dots(&self, mut dots: Vec<ruins::Dot>, toward: Vec3, right: Vec3) {
+        // Back to front, so translucent puffs blend over one another.
         dots.sort_by(|a, b| b.0.total_cmp(&a.0));
         for (_, p, r, color, brush) in dots {
             // Haze faces the eye squarely, so the big overlapping dots never cut into each other.
@@ -1121,7 +1124,11 @@ impl Scene {
     /// Orthographic study of the gateway, separate from the landmark behind it.
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn portal_portrait(&mut self, kind: PortalArt, angle: f32, elevation: f32) {
-        let (height, fovy) = if kind == PortalArt::Arch { (10., 31.) } else { (4.7, 14.) };
+        let (height, fovy) = match kind {
+            PortalArt::Arch => (10., 31.),
+            _ if elevation < 15. => (5.25, 14.),
+            _ => (4.55, 13.85),
+        };
         let target = Vec3::Z * height;
         let (a, e) = (angle.to_radians(), elevation.to_radians());
         let cam = Camera3D {
@@ -1129,6 +1136,10 @@ impl Scene {
             target,
             up: Vec3::Z,
             fovy,
+            // The orthographic depth range defaults to 10,000. Keep enough
+            // precision to resolve the inlay and where the stone meets the ground.
+            z_near: 1.,
+            z_far: 160.,
             projection: Projection::Orthographics,
             ..Default::default()
         };
@@ -1140,6 +1151,12 @@ impl Scene {
         face([vec3(-45., -45., 0.), vec3(45., -45., 0.), vec3(45., 45., 0.), vec3(-45., 45., 0.)], ground);
         self.draw_portal(&view, kind, Vec3::ZERO, 0., None);
         gl_use_default_material();
+        if kind == PortalArt::Oval {
+            let toward = (cam.position - cam.target).normalize();
+            let mut dots = Vec::new();
+            ruins::portal_glow(Mat4::IDENTITY, &cam, &mut dots);
+            self.draw_dots(dots, toward, cam.up.cross(toward).normalize());
+        }
         set_default_camera();
     }
 

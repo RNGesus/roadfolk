@@ -809,7 +809,9 @@ units make 7 piles.
 
 The [ruin study](concepts/portals/oval-front.png) shows the dark and lit crystal. The
 [model](../crates/game/src/live3d/ruins/portal/oval.rs) has a raised faceted jewel on nine paving
-stones with a brass inlay. The hollow oval leaves the ruin visible through it.
+stones with a brass inlay. The hollow oval leaves the ruin visible through it. The walk traces its
+soft fringe along the same curve as the solid rim. In [the live tuning file](../assets/tune.txt),
+`portal.rim-glow` controls the fringe and `portal.crystal-glow` controls the light around the socket.
 See the [comparison](concepts/portals/oval-lineup.png) and [four sides](concepts/portals/oval-sides.png).
 
 At headquarters the [painting](concepts/portals/arch-front.png) sets the nine wedge stones, two gold collars and turquoise
@@ -824,8 +826,8 @@ turns towards the map camera and uses a wider stroke so its rim survives at map 
 of each painting appears while the sprite bakes.
 
 For the headquarters [comparison](concepts/portals/arch-lineup.png) and [four sides](concepts/portals/arch-sides.png),
-run `cargo run --locked -p roadfolk -- --walk-lineup target/arch --ruins portal --size 900x900`.
-The painting study uses a shallower angle than the map. The oblique portrait uses the map camera.
+run `cargo run --locked -p roadfolk -- --walk-lineup target/arch --ruins portal --size 1440x1440`.
+The painting studies use the angle of each reference. The oblique portraits use the map camera.
 For the [map pair](concepts/portals/arch-map.png), run `--portal-test --seed 7 --zoom 2.8 --screenshot target/portal.png`.
 
 | Before the first dig | After the first dig |

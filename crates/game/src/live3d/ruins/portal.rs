@@ -188,7 +188,7 @@ pub fn for_map(kind: PortalArt) -> Model {
         _ => {
             let mut g = oval::base(kind == PortalArt::Oval, |_| 0.);
             if kind == PortalArt::Oval {
-                oval::loop_of_light(&mut g, 2.);
+                oval::loop_of_light(&mut g, 2.4);
             }
             let turn = Quat::from_rotation_z(-PI / 5.);
             for v in &mut g.vertices {
