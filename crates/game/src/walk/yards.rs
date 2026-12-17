@@ -257,12 +257,62 @@ fn trade_slots(kind: BuildingKind) -> &'static [Slot] {
         },
     ];
 
+    // Spread the work to either side of the entrance. Leave a second
+    // choice behind the house when fields or a road fill the verge.
+    const LEFT: &[Candidate] = &[
+        cand(1., 0.24, 3.8), cand(1., -0.16, 2.2), cand(1., -0.65, 2.4),
+        cand(0.35, -1., 2.0), cand(-0.45, -1., 1.8), cand(-1., 0.45, 1.6),
+    ];
+    const RIGHT: &[Candidate] = &[
+        cand(-0.24, 1., 3.2), cand(-0.55, 1., 2.5), cand(-1., 0.8, 2.0),
+        cand(-1., 0.16, 1.8), cand(-1., -0.55, 1.6), cand(1., -0.5, 1.5),
+    ];
+    const SIDE: &[Candidate] = &[
+        cand(1., -0.55, 1.5), cand(-1., 0.75, 1.8), cand(-1., 0.12, 1.5),
+        cand(0.5, -1., 1.5), cand(-0.5, -1., 1.5), cand(1., 0.55, 1.6),
+    ];
+
+    static FORESTER: &[Slot] = &[
+        Slot { cluster: ForesterNursery, yaw: FACE_SOUTH + 0.42, candidates: LEFT },
+        Slot { cluster: ForesterPottingBench, yaw: FACE_SOUTH - 0.42, candidates: RIGHT },
+        Slot { cluster: ForesterWaterButt, yaw: FACE_SOUTH + 0.20, candidates: SIDE },
+    ];
+
+    static SAWMILL: &[Slot] = &[
+        Slot { cluster: SawmillPlanks, yaw: FACE_SOUTH - 0.28, candidates: LEFT },
+        Slot { cluster: SawmillLogs, yaw: FACE_SOUTH + 0.60, candidates: RIGHT },
+        Slot { cluster: SawmillBladeStand, yaw: FACE_SOUTH + 0.25, candidates: SIDE },
+    ];
+
+    static HUNTER: &[Slot] = &[
+        Slot { cluster: HunterGameRack, yaw: FACE_SOUTH + 1.28, candidates: LEFT },
+        Slot { cluster: HunterDressingTable, yaw: FACE_SOUTH + 1.82, candidates: RIGHT },
+        Slot { cluster: HunterPacking, yaw: FACE_SOUTH + 0.37, candidates: SIDE },
+    ];
+
+    static WELL: &[Slot] = &[
+        Slot { cluster: WellTrough, yaw: FACE_SOUTH + 0.40, candidates: LEFT },
+        Slot { cluster: WellPails, yaw: FACE_SOUTH - 0.23, candidates: RIGHT },
+        Slot { cluster: WellBarrels, yaw: FACE_SOUTH - 0.52, candidates: SIDE },
+    ];
+
+    static FARM: &[Slot] = &[
+        Slot { cluster: FarmSheaves, yaw: FACE_SOUTH - 0.34, candidates: LEFT },
+        Slot { cluster: FarmBales, yaw: FACE_SOUTH + 0.42, candidates: RIGHT },
+        Slot { cluster: FarmGrain, yaw: FACE_SOUTH - 0.23, candidates: SIDE },
+    ];
+
     match kind {
         BuildingKind::Woodcutter => WOODCUTTER,
         BuildingKind::Fisher => FISHER,
         BuildingKind::Bakery => BAKERY,
         BuildingKind::Toolmaker => TOOLMAKER,
         BuildingKind::Quarry => QUARRY,
+        BuildingKind::Forester => FORESTER,
+        BuildingKind::Sawmill => SAWMILL,
+        BuildingKind::Hunter => HUNTER,
+        BuildingKind::Well => WELL,
+        BuildingKind::Farm => FARM,
         _ => &[],
     }
 }
@@ -490,12 +540,12 @@ mod tests {
     }
 
     #[test]
-    fn pilot_trades_place_yards_in_demo_without_touching_roads_flags_or_water() {
+    fn trades_place_yards_in_demo_without_touching_roads_flags_or_water() {
         let world = demo();
         let before = world.checksum();
         let placements = compute_placements(&world);
         assert_eq!(world.checksum(), before, "yard placement must never alter sim state");
-        assert!(!placements.is_empty(), "pilot trades in demo should place yard clusters");
+        assert!(!placements.is_empty(), "trades in demo should place yard clusters");
 
         assert_eq!(placements, compute_placements(&world));
         for (i, p) in placements.iter().enumerate() {
