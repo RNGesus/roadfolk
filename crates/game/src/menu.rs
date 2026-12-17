@@ -1,6 +1,7 @@
-//! The menus around the game and the loop that runs them: the start menu (continue, new game, load,
-//! options) over a demo economy at work, the game menu (Esc), the new-game page with its seed and
-//! map preview, the save and load slots, and the options. Also autosaves.
+//! The menus around the game and the loop that runs them: the start menu (continue, demos, new
+//! game, load, options) over a demo economy at work, the game menu (Esc), the demos page, the
+//! new-game page with its seed and map preview, the save and load slots, and the options. Also
+//! autosaves.
 
 use macroquad::prelude::*;
 use sim::{scenario::{self, Scenario}, World};

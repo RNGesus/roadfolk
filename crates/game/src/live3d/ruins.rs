@@ -44,14 +44,28 @@ pub struct Halo {
     pub tune: &'static str,
 }
 
+/// Reads the knob `<prefix>.<name>` without allocating for the usual short keys.
+fn knob(prefix: &str, name: &str) -> f32 {
+    let total = prefix.len() + 1 + name.len();
+    if total <= 64 {
+        let mut buf = [0u8; 64];
+        buf[..prefix.len()].copy_from_slice(prefix.as_bytes());
+        buf[prefix.len()] = b'.';
+        buf[prefix.len() + 1..total].copy_from_slice(name.as_bytes());
+        let key = std::str::from_utf8(&buf[..total]).expect("knob key is UTF-8");
+        crate::tune::get(key)
+    } else {
+        crate::tune::get(&format!("{prefix}.{name}"))
+    }
+}
+
 impl Halo {
     /// Its strength and reach as drawn now, after its knobs.
     pub fn tuned(&self) -> (f32, f32) {
         if self.tune.is_empty() {
             return (self.strength, self.r);
         }
-        let knob = |name: &str| crate::tune::get(&format!("{}.{name}", self.tune));
-        (self.strength * knob("glow"), self.r * knob("reach"))
+        (self.strength * knob(self.tune, "glow"), self.r * knob(self.tune, "reach"))
     }
 }
 
@@ -137,18 +151,18 @@ impl Mist {
     /// Thin only the surrounding cloud on the map. Keep every sample of the
     /// rising curls in both views, reducing their opacity instead.
     pub fn puffs(&self, t: f32, every: usize, accent: Vec3) -> impl Iterator<Item = Puff> + '_ {
-        let knob = |name: &str| crate::tune::get(&format!("{}.{name}", self.tune));
+        let tune = self.tune;
         let rim = self.source == MistSource::Rim;
         let cap = self.source == MistSource::Capstone;
         // Stagger the two capstones' curls as well as their rise times.
         let phase = if cap { 2.1 * self.follow.unwrap_or(0) as f32 } else { 0.0 };
         let s = self.scale;
-        let (alpha, rise, linger, life) = (knob("alpha"), knob("rise") * s, knob("linger"), knob("life").max(0.1) * self.pace);
-        let (gather, size, sway, spin) = (knob("gather") * s, (knob("size-low") * s, knob("size-high") * s), knob("sway") * s, knob("spin") * s);
-        let (lean, curl, pale, shade) = (self.lean * knob("lean") * s, knob("curl"), (knob("pale-low"), knob("pale-high")), knob("shade"));
+        let (alpha, rise, linger, life) = (knob(tune, "alpha"), knob(tune, "rise") * s, knob(tune, "linger"), knob(tune, "life").max(0.1) * self.pace);
+        let (gather, size, sway, spin) = (knob(tune, "gather") * s, (knob(tune, "size-low") * s, knob(tune, "size-high") * s), knob(tune, "sway") * s, knob(tune, "spin") * s);
+        let (lean, curl, pale, shade) = (self.lean * knob(tune, "lean") * s, knob(tune, "curl"), (knob(tune, "pale-low"), knob(tune, "pale-high")), knob(tune, "shade"));
         let every = every.max(1);
-        let n = knob("count").max(0.0) as usize;
-        let strands = (knob("strands").round() as usize).max(1);
+        let n = knob(tune, "count").max(0.0) as usize;
+        let strands = (knob(tune, "strands").round() as usize).max(1);
         // Round a rim (the shrine's door), the column rises from all along the rim's arc, not
         // from a point: each dot sets out a little outside its own place on the edge (so the
         // edge stays crisp) and climbs slowly, hugging the rim until it is over its top, then
@@ -156,16 +170,16 @@ impl Mist {
         // top, so the cloud tapers into the opening. In the opening it thins to `eye-alpha`
         // (the sky shows through) until it is `eye` over the rim's top, then tapers
         // and fades above the ridge.
-        let rim_arc = if rim { (knob("arc").to_radians(), knob("arc-turn").to_radians(), knob("draw")) } else { (0.0, 0.0, 0.0) };
-        let eye = if rim { (knob("eye") * s, knob("eye-alpha")) } else { (0.0, 1.0) };
+        let rim_arc = if rim { (knob(tune, "arc").to_radians(), knob(tune, "arc-turn").to_radians(), knob(tune, "draw")) } else { (0.0, 0.0, 0.0) };
+        let eye = if rim { (knob(tune, "eye") * s, knob(tune, "eye-alpha")) } else { (0.0, 1.0) };
         // And it drifts from side to side in a slow S as it climbs: `wave` either way, one
         // bend every `wave-length` up, the bends creeping up over time.
-        let wave = if rim { (knob("wave") * s, knob("wave-length").max(1.0) * s) } else { (0.0, 1.0) };
+        let wave = if rim { (knob(tune, "wave") * s, knob(tune, "wave-length").max(1.0) * s) } else { (0.0, 1.0) };
         // A group leaves the same point on the seam. Its samples fan out
         // around the bend, forming a coloured fold with a paler, curling edge.
-        let (clump, billow, curl_by) = if rim { ((knob("clump").round() as usize).max(1), knob("billow") * s, knob("puff-curl")) } else { (1, 0.0, 0.0) };
+        let (clump, billow, curl_by) = if rim { ((knob(tune, "clump").round() as usize).max(1), knob(tune, "billow") * s, knob(tune, "puff-curl")) } else { (1, 0.0, 0.0) };
         let crystal = self.source == MistSource::Crystal;
-        let flow = if crystal { knob("flow") } else { 0.0 };
+        let flow = if crystal { knob(tune, "flow") } else { 0.0 };
         // Carry the ember or ice colour into the lit edge of the curl.
         let tint = if crystal { vec3(accent.x.sqrt(), accent.y.sqrt(), accent.z.sqrt()) } else { accent };
         let column = (0..n).map(move |i| {
@@ -254,8 +268,8 @@ impl Mist {
         // The wrap: dots on a shell `surround` out from what it wraps (an ellipsoid round its
         // half-size), circling it slowly and drifting up into the column, each fading in and
         // out on its own clock, so it sits in a cloud.
-        let wrap = knob("wrap").max(0.0) as usize / every;
-        let (gap, swirl, wrap_alpha, wrap_size) = (knob("surround") * s, knob("swirl"), knob("wrap-alpha"), knob("wrap-size") * s);
+        let wrap = knob(tune, "wrap").max(0.0) as usize / every;
+        let (gap, swirl, wrap_alpha, wrap_size) = (knob(tune, "surround") * s, knob(tune, "swirl"), knob(tune, "wrap-alpha"), knob(tune, "wrap-size") * s);
         let (wrap_size, wrap_alpha) = if cap { (wrap_size * 2.95, wrap_alpha * 0.27) } else { (wrap_size, wrap_alpha) };
         let shell = self.shell + Vec3::splat(gap);
         let centre = self.at - Vec3::Z * self.shell.z;
@@ -340,9 +354,10 @@ fn shrine_trail_x(y: f32) -> f32 {
 /// (middle, half width) every 2 units from well out in front, up to the door, through it and a
 /// little way into the yard, wandering a touch, widest before the door and thinning out at
 /// both ends. The model's own floor wears the same track (see [`shrine`]).
-pub fn shrine_track() -> Vec<(Vec2, f32)> {
-    (0..=31)
-        .map(|i| {
+pub fn shrine_track() -> &'static [(Vec2, f32); 32] {
+    static TRACK: std::sync::OnceLock<[(Vec2, f32); 32]> = std::sync::OnceLock::new();
+    TRACK.get_or_init(|| {
+        std::array::from_fn(|i| {
             let y = 44.0 - i as f32 * 2.0;
             let x = shrine_trail_x(y);
             let half = 2.0 + 1.2 * ((y - 2.0) / 22.0).clamp(0.0, 1.0);
@@ -351,12 +366,10 @@ pub fn shrine_track() -> Vec<(Vec2, f32)> {
             let ends = front * front * (3.0 - 2.0 * front) * back;
             (shrine_point(vec2(x, y)), half * (0.3 + 0.7 * ends))
         })
-        .collect()
+    })
 }
 
-/// What a walker can't pass at a ruin of `kind`: circles (centre, radius) on the ground, in
-/// model space. The stone ring's middle stays open.
-pub fn colliders(kind: RuinKind) -> Vec<(Vec2, f32)> {
+fn build_colliders(kind: RuinKind) -> Vec<(Vec2, f32)> {
     match kind {
         RuinKind::Watchtower => vec![(Vec2::ZERO, 14.0), (vec2(12.0, -12.0), 5.0), (vec2(-12.0, 12.0), 5.0), (vec2(6.0, -15.0), 4.0), (vec2(-15.0, 6.0), 3.6), (vec2(-2.0, 16.0), 3.6), (vec2(14.0, -4.0), 3.2), (vec2(-13.0, -4.0), 3.6), (vec2(-9.0, -13.0), 3.6), (vec2(0.0, -16.0), 3.2)],
         RuinKind::StoneRing => RING
@@ -386,6 +399,20 @@ pub fn colliders(kind: RuinKind) -> Vec<(Vec2, f32)> {
             out.into_iter().map(|(c, r)| (shrine_point(c), r)).collect()
         }
     }
+}
+
+/// What a walker can't pass at a ruin of `kind`: circles (centre, radius) on the ground, in
+/// model space. The stone ring's middle stays open.
+pub fn colliders(kind: RuinKind) -> &'static [(Vec2, f32)] {
+    static COLLIDERS: std::sync::OnceLock<[Vec<(Vec2, f32)>; 4]> = std::sync::OnceLock::new();
+    let all = COLLIDERS.get_or_init(|| RuinKind::ALL.map(build_colliders));
+    let index = match kind {
+        RuinKind::Watchtower => 0,
+        RuinKind::HarbourLight => 1,
+        RuinKind::Shrine => 2,
+        RuinKind::StoneRing => 3,
+    };
+    &all[index]
 }
 
 /// Where on the stone ring a stone `angle` degrees round (0° along +x, 90° along +y; the
@@ -6226,7 +6253,7 @@ mod tests {
         let rim = &shrine.mist[0];
         assert!(offset(rim.at.truncate()) < 1e-4);
         assert!(offset((rim.at + rim.sink.0).truncate()) < 1e-4);
-        for (p, _) in shrine_track() {
+        for &(p, _) in shrine_track() {
             if p.dot(across.perp()) <= 0.0 {
                 assert!(offset(p) < 1e-4);
             }
@@ -6403,7 +6430,7 @@ mod tests {
         let colliders = colliders(RuinKind::Shrine);
         for i in 0..=200 {
             let p = shrine_point(from.lerp(to, i as f32 / 200.0));
-            for &(c, r) in &colliders {
+            for &(c, r) in colliders {
                 assert!(p.distance(c) >= r + BODY * 0.5, "blocked at step {i} of 200 by the collider at {c:?}");
             }
         }

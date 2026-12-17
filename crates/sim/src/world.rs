@@ -552,16 +552,21 @@ impl World {
         if !free(n) || m.terrain[n as usize] != ground {
             return false;
         }
-        let mut nodes = vec![n];
+        let mut nodes = [n; 5];
+        let mut node_count = 1;
         if size == Size::Large {
-            for x in self.footprint(size, n) {
-                if !free(x) || m.terrain[x as usize] != Terrain::Grass || (m.height[x as usize] - h).abs() > 1 {
-                    return false;
+            for d in [W, E, NW, NE] {
+                if let Some(x) = m.neighbor(n, d) {
+                    if !free(x) || m.terrain[x as usize] != Terrain::Grass || (m.height[x as usize] - h).abs() > 1 {
+                        return false;
+                    }
+                    nodes[node_count] = x;
+                    node_count += 1;
                 }
-                nodes.push(x);
             }
         }
-        for &x in &nodes {
+        let nodes = &nodes[..node_count];
+        for &x in nodes {
             for nb in m.neighbors(x) {
                 let j = nb as usize;
                 if nodes.contains(&nb) {
@@ -1584,9 +1589,10 @@ impl World {
         if self.tick.is_multiple_of(600) && self.animals.len() < MAX_ANIMALS {
             self.spawn_animal();
         }
-        let ids: Vec<u32> = self.animals.keys().copied().collect();
-        for id in ids {
-            let a = self.animals.get_mut(&id).unwrap();
+        let map = &self.map;
+        let ruins = &self.ruins;
+        let rng = &mut self.rng;
+        for a in self.animals.values_mut() {
             if !a.walker.tick() || a.hunted {
                 continue;
             }
@@ -1596,23 +1602,22 @@ impl World {
             }
             // Amble a few steps in a random direction over open ground.
             let mut at = a.walker.pos;
-            let dir = self.rng.range(6) as usize;
-            let steps = 1 + self.rng.range(3);
+            let dir = rng.range(6) as usize;
+            let steps = 1 + rng.range(3);
             let mut path = Vec::new();
             for _ in 0..steps {
-                let Some(nb) = self.map.neighbor(at, dir) else { break };
-                let open = self.map.is_interior(nb)
-                    && self.map.terrain[nb as usize] == Terrain::Grass
-                    && matches!(self.map.object[nb as usize], Object::None | Object::Tree { .. } | Object::Field { .. })
-                    && self.ruins.can_step(&self.map, at, nb);
+                let Some(nb) = map.neighbor(at, dir) else { break };
+                let open = map.is_interior(nb)
+                    && map.terrain[nb as usize] == Terrain::Grass
+                    && matches!(map.object[nb as usize], Object::None | Object::Tree { .. } | Object::Field { .. })
+                    && ruins.can_step(map, at, nb);
                 if !open {
                     break;
                 }
                 path.push(nb);
                 at = nb;
             }
-            let timer = 30 + self.rng.range(150);
-            let a = self.animals.get_mut(&id).unwrap();
+            let timer = 30 + rng.range(150);
             a.walker.set_path(path);
             a.timer = timer;
         }
@@ -1852,13 +1857,10 @@ impl World {
         }
 
         // Warehouses hand out stock to whoever asks, nearest warehouse first.
-        let dists: Vec<Vec<u32>> = warehouses
-            .iter()
-            .map(|&w| {
-                let wf = self.buildings[w].flag;
-                cache.entry(wf).or_insert_with(|| self.flag_dijkstra(wf)).0.clone()
-            })
-            .collect();
+        for &w in &warehouses {
+            let wf = self.buildings[w].flag;
+            cache.entry(wf).or_insert_with(|| self.flag_dijkstra(wf));
+        }
         for bi in 0..self.buildings.len() {
             if self.is_warehouse(bi) {
                 continue;
@@ -1868,14 +1870,16 @@ impl World {
                 while self.buildings[bi].demand(ware) > 0 {
                     let source = warehouses
                         .iter()
-                        .zip(&dists)
-                        .filter(|(&w, dist)| {
-                            dist[bf] != UNREACHABLE
+                        .filter_map(|&w| {
+                            let wf = self.buildings[w].flag;
+                            let d = cache[&wf].0[bf];
+                            (d != UNREACHABLE
                                 && self.buildings[w].stock[ware] > 0
-                                && self.flags[self.buildings[w].flag as usize].has_room()
+                                && self.flags[wf as usize].has_room())
+                                .then_some((d, w))
                         })
-                        .min_by_key(|(&w, dist)| (dist[bf], w))
-                        .map(|(&w, _)| w);
+                        .min()
+                        .map(|(_, w)| w);
                     let Some(w) = source else { break };
                     self.buildings[w].stock[ware] -= 1;
                     self.buildings[bi].incoming[ware] += 1;
@@ -1904,10 +1908,13 @@ impl World {
             let end = self.roads[r].ends[0] as usize;
             let source = warehouses
                 .iter()
-                .zip(&dists)
-                .filter(|(&w, dist)| dist[end] != UNREACHABLE && self.buildings[w].stock[Ware::Donkey] > 0)
-                .min_by_key(|(&w, dist)| (dist[end], w))
-                .map(|(&w, _)| w);
+                .filter_map(|&w| {
+                    let wf = self.buildings[w].flag;
+                    let d = cache[&wf].0[end];
+                    (d != UNREACHABLE && self.buildings[w].stock[Ware::Donkey] > 0).then_some((d, w))
+                })
+                .min()
+                .map(|(_, w)| w);
             if let Some(w) = source {
                 // Along the roads from the warehouse's flag to the middle of the road.
                 let start = self.flags[self.buildings[w].flag as usize].node;

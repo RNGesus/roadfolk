@@ -96,9 +96,10 @@ pub(super) fn place(map: &Map, ruin: &Ruin) -> (Vec3, f32) {
         let wet: Vec2 = ruin
             .footprint
             .iter()
-            .chain(map.neighbors(ruin.node).flat_map(|m| map.neighbors(m)).collect::<Vec<_>>().iter())
-            .filter(|&&n| map.terrain[n as usize] == Terrain::Water)
-            .map(|&n| (point(map, n) - c).truncate().normalize_or_zero())
+            .copied()
+            .chain(map.neighbors(ruin.node).flat_map(|m| map.neighbors(m)))
+            .filter(|&n| map.terrain[n as usize] == Terrain::Water)
+            .map(|n| (point(map, n) - c).truncate().normalize_or_zero())
             .sum();
         wet.to_angle()
     } else {
@@ -138,7 +139,7 @@ pub(super) fn floating(frame: Mat4, m: &Motion, t: f32) -> Mat4 {
 pub(super) fn colliders(map: &Map, ruin: &Ruin) -> impl Iterator<Item = (Vec2, f32)> {
     let (base, yaw) = place(map, ruin);
     let turn = Vec2::from_angle(yaw);
-    live3d::ruins::colliders(ruin.kind).into_iter().map(move |(c, r)| (base.truncate() + turn.rotate(c), r))
+    live3d::ruins::colliders(ruin.kind).iter().copied().map(move |(c, r)| (base.truncate() + turn.rotate(c), r))
 }
 
 /// The name of `kind`'s concept paintings (`docs/concepts/ruins/NAME-front.png`).
@@ -255,7 +256,7 @@ mod tests {
         for v in &model.geo.vertices {
             assert_reserved(v.position);
         }
-        for (c, half) in live3d::ruins::shrine_track() {
+        for &(c, half) in live3d::ruins::shrine_track() {
             for d in [Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y] {
                 assert_reserved((c + d * half * 1.45).extend(0.0));
             }

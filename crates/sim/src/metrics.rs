@@ -20,8 +20,6 @@ pub const FLAG_DWELL_STALLED_TICKS: u64 = 25 * TICKS_PER_SECOND as u64;
 /// Ratio of actual transit time to pure free-flow walking time (`steps * STEP_TICKS`) above which
 /// a route is congested. Balanced multi-building economies average ~2–4x due to midpoint fetches.
 pub const DELAY_RATIO_CONGESTED: f32 = 4.0;
-/// Ratio of actual transit time to pure free-flow walking time above which a route is stalled.
-pub const DELAY_RATIO_STALLED: f32 = 7.0;
 /// Maximum recent completed samples retained for percentile summaries.
 const SAMPLE_WINDOW: usize = 8192;
 
@@ -46,16 +44,6 @@ impl FlowState {
         if dwell_ticks >= FLAG_DWELL_STALLED_TICKS || (full_and_blocked && dwell_ticks >= FLAG_DWELL_BUSY_TICKS / 2) {
             FlowState::Stalled
         } else if dwell_ticks >= FLAG_DWELL_BUSY_TICKS || full_and_blocked {
-            FlowState::Busy
-        } else {
-            FlowState::Flowing
-        }
-    }
-
-    pub fn from_delay_ratio(ratio: f32) -> Self {
-        if ratio >= DELAY_RATIO_STALLED {
-            FlowState::Stalled
-        } else if ratio >= DELAY_RATIO_CONGESTED {
             FlowState::Busy
         } else {
             FlowState::Flowing
@@ -303,8 +291,11 @@ impl TransportMetrics {
                 }
             }
         }
+        let mut free_flow_cache = BTreeMap::new();
         for (&gid, g) in &world.goods {
-            let ideal = g.dest.map_or(0, |dest| ideal_ticks_for_good(world, gid, g.flag, dest));
+            let ideal = g
+                .dest
+                .map_or(0, |dest| ideal_ticks_for_good(world, gid, g.flag, dest, &mut free_flow_cache));
             m.goods.insert(
                 gid,
                 GoodTrace {
@@ -353,7 +344,12 @@ impl TransportMetrics {
         let now = world.tick;
 
         // 1. Complete goods that disappeared since the previous tick (delivered).
-        let gone: Vec<u32> = self.goods.keys().copied().filter(|gid| !world.goods.contains_key(gid)).collect();
+        let mut gone = Vec::new();
+        for &gid in self.goods.keys() {
+            if !world.goods.contains_key(&gid) {
+                gone.push(gid);
+            }
+        }
         for gid in gone {
             let Some(trace) = self.goods.remove(&gid) else { continue };
             if let Some(f) = trace.current_flag {
@@ -387,6 +383,7 @@ impl TransportMetrics {
         }
 
         // 2. Update active goods: dispatches/redirects, flag arrivals/departures, live maxima.
+        let mut free_flow_cache = BTreeMap::new();
         for (&gid, g) in &world.goods {
             if let Some(trace) = self.goods.get_mut(&gid) {
                 if trace.dest != g.dest {
@@ -395,7 +392,8 @@ impl TransportMetrics {
                         // Restart transit clock & free-flow baseline for the new destination so
                         // warehouse-to-consumer redirects don't mix legs.
                         trace.dispatched_at = Some(now);
-                        trace.ideal_transit_ticks = ideal_ticks_for_good(world, gid, g.flag, dest);
+                        trace.ideal_transit_ticks =
+                            ideal_ticks_for_good(world, gid, g.flag, dest, &mut free_flow_cache);
                     } else {
                         trace.dispatched_at = None;
                         trace.ideal_transit_ticks = 0;
@@ -443,7 +441,9 @@ impl TransportMetrics {
                     self.max_transit_ticks = self.max_transit_ticks.max(now.saturating_sub(start));
                 }
             } else {
-                let ideal = g.dest.map_or(0, |dest| ideal_ticks_for_good(world, gid, g.flag, dest));
+                let ideal = g
+                    .dest
+                    .map_or(0, |dest| ideal_ticks_for_good(world, gid, g.flag, dest, &mut free_flow_cache));
                 self.goods.insert(
                     gid,
                     GoodTrace {
@@ -1156,24 +1156,31 @@ fn free_flow_map(world: &World, src: u32) -> Vec<u32> {
     dist
 }
 
-/// Shortest free-flow road step count between two flags (ignoring flag congestion penalties).
-pub fn free_flow_steps(world: &World, src: u32, dst: u32) -> Option<u32> {
+/// Free-flow walking ticks between `src` and `dst`, caching `free_flow_map` per source flag.
+fn ideal_ticks_cached(world: &World, src: u32, dst: u32, cache: &mut BTreeMap<u32, Vec<u32>>) -> u64 {
     if src == dst {
-        return Some(0);
+        return 0;
     }
-    let d = free_flow_map(world, src)[dst as usize];
-    (d != UNREACHABLE).then_some(d)
-}
-
-fn ideal_ticks(world: &World, src: u32, dst: u32) -> u64 {
-    free_flow_steps(world, src, dst).unwrap_or(0) as u64 * STEP_TICKS as u64
+    let dist = cache.entry(src).or_insert_with(|| free_flow_map(world, src));
+    let d = dist[dst as usize];
+    if d == UNREACHABLE {
+        0
+    } else {
+        d as u64 * STEP_TICKS as u64
+    }
 }
 
 /// Free-flow walking ticks from a good's current position (flag or carrier in transit) to `dest`.
-fn ideal_ticks_for_good(world: &World, gid: u32, flag: Option<u32>, dest: u32) -> u64 {
+fn ideal_ticks_for_good(
+    world: &World,
+    gid: u32,
+    flag: Option<u32>,
+    dest: u32,
+    cache: &mut BTreeMap<u32, Vec<u32>>,
+) -> u64 {
     let dst_flag = world.buildings[dest as usize].flag;
     if let Some(f) = flag {
-        return ideal_ticks(world, f, dst_flag);
+        return ideal_ticks_cached(world, f, dst_flag, cache);
     }
     if let Some(c) = world.carriers.iter().find(|c| c.carrying == Some(gid)) {
         if let CarrierJob::Deliver { end } = c.job {
@@ -1183,7 +1190,7 @@ fn ideal_ticks_for_good(world: &World, gid: u32, flag: Option<u32>, dest: u32) -
             } else {
                 0
             };
-            return rem_on_road + ideal_ticks(world, next_flag, dst_flag);
+            return rem_on_road + ideal_ticks_cached(world, next_flag, dst_flag, cache);
         }
     }
     0

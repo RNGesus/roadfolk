@@ -789,21 +789,26 @@ impl Game {
         // Smoke, sparks and the rest follow work like the sails, in real time (x16 would turn
         // smoke into a jet), standing still while paused. First person draws the live models, so
         // their emitters (where they are is the walk's business; only the kinds and order matter).
-        let emitters: Vec<Vec<(live3d::Emit, Vec2)>> = match &self.walk {
-            Some(_) => self.world.buildings.iter().map(|b| self.art.walk_emitters(b.kind).iter().map(|&(k, _)| (k, Vec2::ZERO)).collect()).collect(),
-            None => self.world.buildings.iter().map(|b| self.art.get(b.kind).emitters().collect()).collect(),
-        };
         let world = &self.world;
-        self.fx.update(world.buildings.len(), real_dt, |b| {
+        let walk = self.walk.is_some();
+        self.fx.update(world.buildings.len(), real_dt, |b, emitters| {
             let bl = &world.buildings[b];
-            if !matches!(bl.state, BuildState::Active) || emitters[b].is_empty() {
+            if !matches!(bl.state, BuildState::Active) {
+                return None;
+            }
+            if walk {
+                emitters.extend(art.walk_emitters(bl.kind).iter().map(|&(k, _)| (k, Vec2::ZERO)));
+            } else {
+                emitters.extend(art.get(bl.kind).emitters());
+            }
+            if emitters.is_empty() {
                 return None;
             }
             // The headquarters' hearth is always lit; trades smoke while they work.
             let target = if bl.kind == BuildingKind::Headquarters || bl.work_timer > 0 { 1.0 } else { 0.0 };
-            Some(fx::Source { target, emitters: &emitters[b] })
+            Some(target)
         });
-        if self.walk.is_some() { return; }
+        if walk { return; }
 
         let view = &self.view;
         self.gfx.update(&self.node_pos, |p| view.to_screen(p));
@@ -1643,8 +1648,7 @@ impl Game {
                     None => sprite.draw(at, WHITE),
                 }
                 self.draw_herd(b, z, None);
-                let emitters: Vec<_> = sprite.emitters().collect();
-                self.fx.draw(b, self.sp(bl.node), z, &emitters, &self.art.vapour);
+                self.fx.draw(b, self.sp(bl.node), z, sprite.emitters(), &self.art.vapour);
             }
             BuildState::Construction { delivered, .. } => {
                 // A faint ghost of the finished building, the work done so far (the building

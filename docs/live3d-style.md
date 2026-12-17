@@ -1,10 +1,11 @@
 # Live 3D buildings: the design system
 
-All 25 building kinds, including headquarters and the Works Office, have live 3D models. The overhead map bakes
-24 of them (`crates/game/src/live3d/`) into sprites in stages, with each painting standing in
-until its sprite is ready. The overhead mill draws its tower and rotor in 3D in `mill3d.rs`;
-the first-person walk uses the kit-built tower in `live3d/mill.rs` with that same rotor. These
-are the shared rules that make the models read as one set.
+All 25 finished building kinds, including headquarters and the Works Office, have live 3D models;
+`DigSite` currently reuses the well stand-in (`crates/game/src/live3d/mod.rs`, `crates/game/src/art.rs`).
+The overhead map bakes 24 of them (`crates/game/src/live3d/`) into sprites in stages, with each
+painting standing in until its sprite is ready. The overhead mill draws its tower and rotor in 3D
+in `mill3d.rs`; the first-person walk uses the kit-built tower in `live3d/mill.rs` with that same
+rotor. These are the shared rules that make the models read as one set.
 
 ## 1. One rig (`live3d/mod.rs`): never per model
 
@@ -12,8 +13,9 @@ are the shared rules that make the models read as one set.
   `UNIT` = 2.45 world px per model unit.
 - **Sun**: `SUN` = (0.50, 0.15, 0.85), high and from the viewer's left. Both fronts the player
   sees are lit, the left one more. Self-shadows come from a 1536² shadow map (3×3 PCF). The
-  ground shadow is the mesh flattened along `SUN_SHADOW`, drawn in the game's shadow pass like
-  every other sprite's.
+  ground shadow is baked as 17 sun-direction projections plus a contact mask (`sunlight::Shade`),
+  drawn into the game's shadow layer through `Baked::shadow`; flat sprites shear their
+  silhouettes by `light.shadow()` in the same pass.
 - **Sky occlusion**: 24 cosine-weighted sky directions (`AO_DIRS`), each a depth map, packed
   into one atlas (`AO_COLS` × 640 px tiles). The lit shader averages what each surface point
   sees of the sky, so corners, eaves, the gaps between stones and the inside of an oven go
@@ -362,13 +364,13 @@ of the painted tree's. Nature models set `Model::silhouette_shadow`, so the bake
 ground shadow for them.
 
 Choosing a variant: `pick(node)` hashes the node so a tree or stone heap keeps its appearance.
-Nature bakes after the buildings, a step at a time like them (20 models, about 0.3–1 s of
+Nature bakes after the buildings, a step at a time like them (38 models, about 0.3–1 s of
 baking each on the browser's one thread). `Baker::resize` gives each group its own render
 room, so the small models don't pay for a building-sized target.
 
 Review: `?lineup&nature&zoom=6` (native: `--lineup --nature`) shows each painting beside its models: the trees and young trees, the heaps at
 every size, and the field stages on their soil. The controls are the same as for the building lineup.
 Tests in `nature.rs` check that every model is finite, stays above ground and within its node,
-and is under 16k vertices. They also check that the trees match the paintings' width, that the
+and is under 20k vertices. They also check that the trees match the paintings' width, that the
 young trees match `YOUNG_SIZE` and don't jump in height when they swap to the grown model, and
 that a heap only shrinks as it is quarried, keeping the boulders it has left.
