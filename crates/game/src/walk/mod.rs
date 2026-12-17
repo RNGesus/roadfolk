@@ -119,7 +119,13 @@ impl Walk {
         // entering the walk directly on the shrine.
         let shrine = world.ruins.at(focus).filter(|r| r.node == focus && r.kind == sim::RuinKind::Shrine);
         let (preferred, look_at, pitch) = if focus == hq {
-            (home + (gate - home) * 2.3, home, 0.23)
+            // The new flag is two steps out. Keep it close enough to work
+            // from spawn while framing the taller spires above it.
+            if world.hq_size() == sim::Size::Castle {
+                (home + (gate - home) * 2.0, home, 0.29)
+            } else {
+                (home + (gate - home) * 2.3, home, 0.23)
+            }
         } else if let Some(ruin) = shrine {
             let (base, yaw) = ruins::place(map, ruin);
             let gate = base.truncate() + Vec2::from_angle(yaw).rotate(crate::live3d::ruins::shrine_gate());
@@ -209,7 +215,7 @@ impl Walk {
         }
         for b in &world.buildings {
             let base = point(map, b.node).truncate();
-            let half = crate::live3d::footprint_half(b.kind.size()) + WALL_REACH + BODY;
+            let half = crate::live3d::footprint_half(b.size_on(map)) + WALL_REACH + BODY;
             if base.distance_squared(p) < 2. * half * half {
                 let local = Vec2::from_angle(-scene::MODEL_YAW).rotate(p - base);
                 depth = depth.max(half - local.x.abs().max(local.y.abs()));
@@ -229,7 +235,7 @@ impl Walk {
             distance(point(map, r.node).truncate()) <= ruins::reach(r.kind) + STEP
                 && ruins::colliders(map, r).any(|(c, radius)| distance(c) < radius + BODY * 0.5)
         }) || world.buildings.iter().any(|b| {
-            let half = crate::live3d::footprint_half(b.kind.size()) + WALL_REACH + BODY;
+            let half = crate::live3d::footprint_half(b.size_on(map)) + WALL_REACH + BODY;
             distance(point(map, b.node).truncate()) < std::f32::consts::SQRT_2 * half
         })
     }
@@ -387,7 +393,7 @@ impl Walk {
             .buildings
             .iter()
             .filter_map(|b| {
-                let half = crate::live3d::footprint_half(b.kind.size()) + WALL_REACH;
+                let half = crate::live3d::footprint_half(b.size_on(map)) + WALL_REACH;
                 let near = point(map, b.node).truncate().distance(origin.truncate()) < reach + 2. * half;
                 near.then(|| (scene::base(map, b), half, scene::drawn_height(self.scene.building_height(b.kind), b), b.node))
             })
@@ -508,6 +514,27 @@ impl Walk {
 mod tests {
     use super::*;
     use sim::BuildingKind;
+
+    #[test]
+    fn castle_blocks_the_inner_ring_and_leaves_the_roads_clear() {
+        let world = World::new(7);
+        let map = &world.map;
+        let hq = world.buildings[world.hq as usize].node;
+        let at = |n| point(map, n).truncate();
+        for n in map.neighbors(hq) {
+            assert!(Walk::obstruction(&world, at(n)) > 0.);
+        }
+        // Check the whole segment between each pair of neighbouring road
+        // tiles, including the diagonals past the castle's corners.
+        for n in world.nodes_within(hq, 2).into_iter().filter(|&n| map.dist(hq, n) == 2) {
+            for next in map.neighbors(n).filter(|&m| map.dist(hq, m) == 2) {
+                for step in 0..=16 {
+                    let p = at(n).lerp(at(next), step as f32 / 16.);
+                    assert!(Walk::obstruction(&world, p) <= 0., "blocked at {p}");
+                }
+            }
+        }
+    }
 
     /// Standing on the next node east, but within the walls a sawmill on this one would have:
     /// the preview must not offer it, or the walker would end up inside.

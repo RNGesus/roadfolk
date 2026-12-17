@@ -574,6 +574,7 @@ async fn frames(mut app: menu::App, args: Args, screenshot: bool, mut observe: i
 
 impl Game {
     fn new(world: World, scale: f32) -> Game {
+        let hq_size = world.hq_size();
         let gfx = Gfx::new(&world.map, TW);
         let metrics = TransportMetrics::new(&world);
         let mut game = Game {
@@ -592,7 +593,7 @@ impl Game {
             msg: None,
             node_pos: Vec::new(),
             gfx,
-            art: Art::load(),
+            art: Art::load(hq_size),
             hover: None,
             drag: None,
             palette_open: false,
@@ -618,6 +619,9 @@ impl Game {
         self.walk_scene = self.walk_scene.take().filter(|scene| scene.fits(&world));
         self.regions = world.regions();
         self.metrics = TransportMetrics::new(&world);
+        if self.world.hq_size() != world.hq_size() {
+            self.art.reload_buildings(world.hq_size());
+        }
         self.world = world;
         self.gfx.set_map(&self.world.map, TW);
         self.fresh_start();
@@ -1274,9 +1278,8 @@ impl Game {
         let mut sprites: Vec<(f32, Sprite)> = Vec::new();
         for n in 0..map.len() as NodeId {
             let p = self.sp(n);
-            // A building's sprite reaches far above its node (the spired castle's top is about
-            // 80 world pixels up), so keep it while its node is that far below the screen.
-            let tall = matches!(map.object[n as usize], Object::Building(_)) && on_screen(p - vec2(0.0, 60.0 * z), 70.0 * z);
+            // Keep the castle's spires visible when its base is below the screen.
+            let tall = matches!(map.object[n as usize], Object::Building(_)) && on_screen(p - vec2(0.0, 80.0 * z), 90.0 * z);
             if !on_screen(p, 50.0 * z) && !tall {
                 continue;
             }
@@ -2031,7 +2034,7 @@ fn draw_size_icon(p: Vec2, z: f32, size: Size, c: Color) {
     let k = match size {
         Size::Small => 0.8,
         Size::Medium => 1.05,
-        Size::Large => 1.35,
+        Size::Large | Size::Castle => 1.35,
         Size::Mine => 1.0,
     };
     let z = z * k;

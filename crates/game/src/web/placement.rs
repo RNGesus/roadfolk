@@ -9,7 +9,7 @@ pub(super) fn legal(world: &World, tool: Tool, start: Option<NodeId>, n: NodeId)
         Tool::Build(kind) => crate::digs::can_place(world, kind, n).then_some(()).ok_or(match kind.size() {
             _ if kind == BuildingKind::DigSite && world.can_place(kind, n) => "needs found ruin within 2",
             Size::Mine => "needs mountain spot",
-            Size::Large => "needs large site",
+            Size::Large | Size::Castle => "needs large site",
             Size::Medium => "needs medium site",
             Size::Small => "can't build here",
         }),

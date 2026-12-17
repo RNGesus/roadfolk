@@ -97,6 +97,18 @@ pub enum Portal {
 }
 
 impl Building {
+    /// Old saves have the HQ flag on the first southeast tile. Keep the smaller
+    /// model and collision box there without moving any roads or changing saves.
+    pub fn size_on(&self, map: &Map) -> Size {
+        if self.kind == BuildingKind::Headquarters
+            && map.neighbor(self.node, SE).is_some_and(|n| map.object[n as usize] == Object::Flag(self.flag))
+        {
+            Size::Large
+        } else {
+            self.kind.size()
+        }
+    }
+
     pub fn is_active(&self) -> bool {
         self.state == BuildState::Active
     }
@@ -482,6 +494,10 @@ impl World {
         }
     }
 
+    pub fn hq_size(&self) -> Size {
+        self.buildings[self.hq as usize].size_on(&self.map)
+    }
+
     pub fn hq_flag(&self) -> u32 {
         self.buildings[self.hq as usize].flag
     }
@@ -516,12 +532,22 @@ impl World {
             && m.neighbors(n).all(|nb| !matches!(m.object[nb as usize], Object::Flag(_)))
     }
 
-    /// Extra nodes a building of `size` at `n` covers (large buildings spread to the sides and back).
-    pub fn footprint(&self, size: Size, n: NodeId) -> Vec<NodeId> {
+    fn covered_directions(size: Size) -> &'static [usize] {
         match size {
-            Size::Large => [W, E, NW, NE].iter().filter_map(|&d| self.map.neighbor(n, d)).collect(),
-            _ => Vec::new(),
+            Size::Castle => &[W, E, NW, NE, SW, SE],
+            Size::Large => &[W, E, NW, NE],
+            _ => &[],
         }
+    }
+
+    /// Extra nodes covered in addition to the building's centre.
+    pub fn footprint(&self, size: Size, n: NodeId) -> Vec<NodeId> {
+        Self::covered_directions(size).iter().filter_map(|&d| self.map.neighbor(n, d)).collect()
+    }
+
+    fn entrance(&self, size: Size, n: NodeId) -> Option<NodeId> {
+        let front = self.map.neighbor(n, SE)?;
+        if size == Size::Castle { self.map.neighbor(front, SE) } else { Some(front) }
     }
 
     /// The largest size class that fits at `n` (for placement hints), if any.
@@ -552,18 +578,15 @@ impl World {
         if !free(n) || m.terrain[n as usize] != ground {
             return false;
         }
-        let mut nodes = [n; 5];
+        let mut nodes = [n; 7];
         let mut node_count = 1;
-        if size == Size::Large {
-            for d in [W, E, NW, NE] {
-                if let Some(x) = m.neighbor(n, d) {
-                    if !free(x) || m.terrain[x as usize] != Terrain::Grass || (m.height[x as usize] - h).abs() > 1 {
-                        return false;
-                    }
-                    nodes[node_count] = x;
-                    node_count += 1;
-                }
+        for &d in Self::covered_directions(size) {
+            let Some(x) = m.neighbor(n, d) else { return false };
+            if !free(x) || m.terrain[x as usize] != Terrain::Grass || (m.height[x as usize] - h).abs() > 1 {
+                return false;
             }
+            nodes[node_count] = x;
+            node_count += 1;
         }
         let nodes = &nodes[..node_count];
         for &x in nodes {
@@ -589,7 +612,7 @@ impl World {
                 }
             }
         }
-        let f = m.neighbor(n, SE).unwrap();
+        let Some(f) = self.entrance(size, n) else { return false };
         match m.object[f as usize] {
             Object::Flag(fid) => self.flags[fid as usize].building.is_none(),
             _ => self.flag_spot_ok(f, true),
@@ -993,7 +1016,7 @@ impl World {
                 if !self.can_place(kind, n) {
                     return Err(match kind.size() {
                         Size::Mine => "Mines go on a free mountain spot",
-                        Size::Large => "Not enough room for a large building here",
+                        Size::Large | Size::Castle => "Not enough room for a large building here",
                         Size::Medium => "Not enough room for a medium building here",
                         Size::Small => "Can't build here",
                     });
@@ -1013,7 +1036,7 @@ impl World {
     }
 
     fn place_building(&mut self, kind: BuildingKind, n: NodeId) -> u32 {
-        let f = self.map.neighbor(n, SE).unwrap();
+        let f = self.entrance(kind.size(), n).unwrap();
         let fid = match self.flag_at(f) {
             Some(id) => id,
             None => match self.map.road[f as usize] {
@@ -1278,7 +1301,8 @@ impl World {
             if tool {
                 self.buildings[w].stock[Ware::Tools] -= 1;
             }
-            let mut walker = Walker::new(self.buildings[w].node);
+            // Even at the larger castle, the door is one step back from the flag.
+            let mut walker = Walker::new(self.map.neighbor(start, NW).expect("warehouse door"));
             let mut path = vec![start];
             path.extend(route);
             path.push(self.buildings[b as usize].node);

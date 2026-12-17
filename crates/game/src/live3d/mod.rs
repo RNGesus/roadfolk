@@ -515,26 +515,31 @@ impl Geo {
 }
 
 /// Every building drawn from a live model, in the order they were made.
-pub fn models() -> Vec<(sim::BuildingKind, Model)> {
+pub fn models(hq_size: sim::Size) -> Vec<(sim::BuildingKind, Model)> {
     use sim::BuildingKind::*;
     [
         Bakery, Forester, Woodcutter, Sawmill, Toolmaker, Storehouse, Quarry, Fisher, Hunter, Well,
         Farm, PigFarm, Slaughterhouse, Brewery, DonkeyBreeder, CoalMine, IronMine, GoldMine,
         GraniteMine, IronSmelter, Armory, Mint, Headquarters, WorksOffice,
-    ].into_iter().filter_map(|k| model(k).map(|m| (k, m))).collect()
+    ].into_iter().filter_map(|k| model(k, hq_size).map(|m| (k, m))).collect()
 }
 
 /// The mill has its own textured mesh in `mill3d`. Each but the mines comes with grass tucked
 /// round its foot ([`kit::foot_greenery`]).
-pub fn model(kind: sim::BuildingKind) -> Option<Model> {
+pub fn model(kind: sim::BuildingKind, hq_size: sim::Size) -> Option<Model> {
     let mut m = bare_model(kind)?;
     let seed = 0x6EA5 ^ (kind as u64).wrapping_mul(0x9E37);
-    let half = footprint_half(kind.size());
+    let size = if kind == sim::BuildingKind::Headquarters { hq_size } else { kind.size() };
+    let half = footprint_half(size);
+    if size == sim::Size::Castle {
+        enlarge_hq(&mut m);
+    }
     // Mines stand on bare mountain rock: no grass there.
     if kind.size() == sim::Size::Mine {
         return Some(m);
     }
-    let spots = kit::foot_greenery(&m.geo, seed, half);
+    let scale = if size == sim::Size::Castle { HQ_SCALE } else { 1.0 };
+    let spots = kit::foot_greenery(&m.geo, seed, half, scale);
     for g in std::iter::once(&mut m.geo).chain(m.poses.iter_mut()) {
         kit::plant_greenery(g, &spots, seed, half);
     }
@@ -664,16 +669,38 @@ impl Geo {
     }
 }
 
+pub const HQ_SCALE: f32 = 1.8;
+
+/// Both HQ variants are static apart from chimney smoke. Scale them before
+/// planting the grass so its blades keep the same size as elsewhere.
+fn enlarge_hq(model: &mut Model) {
+    for v in &mut model.geo.vertices {
+        v.position *= HQ_SCALE;
+    }
+    if let Some(station) = &mut model.geo.station {
+        // The station anchors the feet. Move the eyes with the window while
+        // keeping the resident's height and outward direction unchanged.
+        let eyes = Vec3::Z * crate::walk::EYE;
+        station.at = (station.at + eyes) * HQ_SCALE - eyes;
+    }
+    for wall in &mut model.geo.walls {
+        wall.o *= HQ_SCALE;
+        wall.us = (wall.us.0 * HQ_SCALE, wall.us.1 * HQ_SCALE);
+        wall.zs = (wall.zs.0 * HQ_SCALE, wall.zs.1 * HQ_SCALE);
+    }
+    for (_, at) in &mut model.emitters {
+        *at *= HQ_SCALE;
+    }
+    #[cfg(test)]
+    {
+        model.geo.roof_max_z *= HQ_SCALE;
+    }
+}
+
 /// Half the side of a building's square footprint in model units: the diamond on screen is as
 /// wide as the painted sprites of that size (`art::world_width`).
 pub fn footprint_half(size: sim::Size) -> f32 {
-    let width = match size {
-        sim::Size::Small => 46.0,
-        sim::Size::Medium => 54.0,
-        sim::Size::Large => 76.0,
-        sim::Size::Mine => 56.0,
-    };
-    width / UNIT / (2.0 * std::f32::consts::SQRT_2)
+    crate::art::world_width(size) / UNIT / (2.0 * std::f32::consts::SQRT_2)
 }
 
 /// A baked model: the sprite the game draws, its frames while working (if part of it turns),
@@ -1261,11 +1288,39 @@ mod tests {
 
     /// Every model the game can bake, including the optional tower house.
     fn all_models() -> Vec<(sim::BuildingKind, Model)> {
-        let mut all = models();
-        all.push((sim::BuildingKind::Headquarters, headquarters::model()));
+        let mut all = models(sim::Size::Castle);
+        let mut tower = headquarters::model();
+        enlarge_hq(&mut tower);
+        all.push((sim::BuildingKind::Headquarters, tower));
         // Only the walk draws this one; the map paints its mill (`mill3d`).
         all.push((sim::BuildingKind::Mill, mill::model()));
         all
+    }
+
+    #[test]
+    fn enlarged_hq_moves_the_resident_with_the_window() {
+        let mut tower = headquarters::model();
+        let before = tower.geo.station.expect("tower-house window");
+        enlarge_hq(&mut tower);
+        let after = tower.geo.station.unwrap();
+        let eyes = Vec3::Z * crate::walk::EYE;
+        assert!((after.at + eyes).abs_diff_eq((before.at + eyes) * HQ_SCALE, 1e-5));
+        assert_eq!(after.outward, before.outward);
+    }
+
+    #[test]
+    fn old_headquarters_stays_inside_its_original_site() {
+        let saved = include_bytes!("../../../sim/tests/fixtures/walk-in-072a6c2.rfworld");
+        let world = sim::World::from_bytes(saved).unwrap();
+        assert_eq!(world.hq_size(), sim::Size::Large);
+        let hq = sim::BuildingKind::Headquarters;
+        let old = model(hq, world.hq_size()).unwrap();
+        let new = model(hq, hq.size()).unwrap();
+        let half = footprint_half(sim::Size::Large);
+        let (lo, hi) = old.geo.bounds();
+        assert!(lo.abs().max(hi).truncate().max_element() < half + 0.9);
+        assert!(hi.z < half * 3.2);
+        assert!((new.geo.bounds().1.z - hi.z * HQ_SCALE).abs() < 0.01);
     }
 
     /// The size rules every live model keeps (docs/live3d-style.md, "Footprint and height").

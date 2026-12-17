@@ -366,11 +366,12 @@ pub struct Art {
 }
 
 /// Footprint widths in world pixels (node spacing is 32).
-fn world_width(size: Size) -> f32 {
+pub(crate) fn world_width(size: Size) -> f32 {
     match size {
         Size::Small => 46.0,
         Size::Medium => 54.0,
         Size::Large => 76.0,
+        Size::Castle => 76.0 * crate::live3d::HQ_SCALE,
         Size::Mine => 56.0,
     }
 }
@@ -511,9 +512,10 @@ impl IllustratedArt {
         Some(crate::live3d::animals::pose_of(frame).map_or(&baked.sprite, |p| baked.pose(p)))
     }
 
-    fn load() -> Self {
+    fn load(hq_size: Size) -> Self {
         let buildings = BuildingKind::ALL.into_iter().map(|kind| {
             let width = match kind {
+                BuildingKind::Headquarters => world_width(hq_size),
                 BuildingKind::Mill => 42.0,
                 BuildingKind::Well => 30.0,
                 _ => world_width(kind.size()),
@@ -530,7 +532,7 @@ impl IllustratedArt {
         let lineup = crate::live3d::NATURE_LINEUP.get().copied();
         let (buildings_baked, nature) = (lineup != Some(true), lineup != Some(false));
         let herds = buildings_baked && only.is_none_or(|o| o.iter().any(|k| matches!(k, BuildingKind::PigFarm | BuildingKind::DonkeyBreeder)));
-        let models = crate::live3d::models();
+        let models = crate::live3d::models(hq_size);
         let walk_emitters = models.iter().filter(|(_, m)| !m.emitters.is_empty()).map(|(k, m)| (*k, m.emitters.clone())).collect();
         let mut todo: Vec<_> = models
             .into_iter()
@@ -623,14 +625,19 @@ fn building_png(kind: BuildingKind) -> &'static [u8] {
 impl Art {
     /// Loads the illustrations and pixel settlers and queues the remaining art to bake (see
     /// [`Art::prepare_frame`]). Set `live3d::ONLY_KINDS` and `NATURE_LINEUP` before.
-    pub fn load() -> Art {
+    pub fn load(hq_size: Size) -> Art {
         Art {
-            illustrated: IllustratedArt::load(),
+            illustrated: IllustratedArt::load(hq_size),
             settlers: crate::pixfolk::Settlers::bake(),
             vapour: crate::live3d::ruins::vapour_texture(),
             pixel_folk: None,
             pixel_bake: Some(crate::pixfolk::PixelBake::new()),
         }
+    }
+
+    /// Switching between an old save and a new settlement changes the HQ bake.
+    pub fn reload_buildings(&mut self, hq_size: Size) {
+        self.illustrated = IllustratedArt::load(hq_size);
     }
 
     /// The lineups need walking/standing settlers for scale, but not the rest of the pixel bake.

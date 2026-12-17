@@ -40,7 +40,7 @@ fn tools(world: &World, b: u32) -> u32 {
 fn assert_recruits_keep_to_the_roads(world: &World) {
     for r in &world.recruits {
         let home = world.buildings[r.building as usize].node;
-        let door = |n: NodeId| world.buildings.iter().any(|b| b.node == n && b.kind.is_warehouse());
+        let door = |n: NodeId| world.buildings.iter().any(|b| b.kind.is_warehouse() && world.map.neighbor(n, SE) == Some(world.flags[b.flag as usize].node));
         let w = &r.walker;
         assert!(on_roads(world, w.pos) || door(w.pos) || w.pos == home, "tick {}: a recruit stands off the roads at {}", world.tick, w.pos);
         let ahead: Vec<NodeId> = w.next.iter().chain(&w.path).copied().collect();
@@ -72,6 +72,9 @@ fn a_finished_building_is_staffed_when_its_worker_walks_in() {
             } else if bl.is_active() {
                 assert!(bl.staffed || left[k].is_none(), "the building is staffed when its worker arrives");
                 if bl.staffed && arrived[k].is_none() {
+                    if let Some(worker) = bl.worker {
+                        assert_eq!(world.workers[worker as usize].walker.pos, bl.node);
+                    }
                     arrived[k] = Some(world.tick);
                 }
             } else {
@@ -87,8 +90,7 @@ fn a_finished_building_is_staffed_when_its_worker_walks_in() {
         assert_eq!(arrived - left, walk as u64, "the walk takes its steps, no more");
     }
     assert_eq!(tools(&world, hq), start - 1, "the woodcutter took one tool, the well none");
-    let worker = world.buildings[cutter as usize].worker.expect("the woodcutter got a body");
-    assert_eq!(world.workers[worker as usize].walker.pos, world.buildings[cutter as usize].node);
+    assert!(world.buildings[cutter as usize].worker.is_some(), "the woodcutter got a body");
     assert!(world.recruits.is_empty());
 }
 
@@ -113,7 +115,7 @@ fn the_tool_comes_from_the_nearest_warehouse_that_has_one() {
         assert_eq!(tools(&world, from), 0, "{}: the tool comes from the nearest warehouse that has one", kind.name());
         assert_eq!(tools(&world, near) + tools(&world, far), both as u32, "{}: one tool taken", kind.name());
         let start = world.recruit_for(b).unwrap().walker.pos;
-        assert_eq!(start, world.buildings[from as usize].node, "{}: the worker leaves from that warehouse", kind.name());
+        assert_eq!(world.map.neighbor(start, SE), Some(world.flags[world.buildings[from as usize].flag as usize].node), "{}: the worker leaves from that warehouse", kind.name());
         run_until(&mut world, 2_000, |w| w.buildings[b as usize].staffed);
     }
 }

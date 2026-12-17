@@ -27,14 +27,7 @@ const BUILDINGS: &[(BuildingKind, u32, u32)] = &[
 const ROADS: &[(u32, u32)] = &[(0, 8), (8, 1), (1, 2), (1, 14), (2, 3), (3, 15), (15, 12), (12, 10), (3, 4), (4, 11), (8, 6), (6, 7)];
 
 fn flag_node(world: &World, i: u32) -> NodeId {
-    let n = match i {
-        0 => world.buildings[world.hq as usize].node,
-        _ => {
-            let (_, col, row) = BUILDINGS[i as usize - 1];
-            world.map.node(col, row)
-        }
-    };
-    world.map.neighbor(n, SE).unwrap()
+    world.flags[world.buildings[i as usize].flag as usize].node
 }
 
 /// The jammed settlement, built with player commands, with Keep all on for the bread chain.

@@ -385,9 +385,9 @@ impl BuildingBake {
 }
 
 impl BuildingMesh {
-    fn new(kind: BuildingKind, preview: bool) -> Self {
+    fn new(kind: BuildingKind, preview: bool, hq_size: sim::Size) -> Self {
         // The mill on the map is a painted tower with no back.
-        let model = if kind == BuildingKind::Mill { live3d::mill::model() } else { live3d::model(kind).expect("live building") };
+        let model = if kind == BuildingKind::Mill { live3d::mill::model() } else { live3d::model(kind, hq_size).expect("live building") };
         Self::from_model(model, preview)
     }
 
@@ -497,6 +497,7 @@ fn fields_across() -> Vec2 {
 pub struct Scene {
     /// The map and regional geography the terrain was built for.
     made_for: (u32, u32, u64),
+    hq_size: sim::Size,
     looks: Vec<Look>,
     terrain: Vec<MeshBuffer>,
     buildings: HashMap<BuildingKind, BuildingMesh>,
@@ -528,6 +529,7 @@ impl Scene {
         let terrain = meshes(map, &looks).into_iter().map(MeshBuffer::from_mesh).collect();
         Self {
             made_for: Self::key(world),
+            hq_size: world.hq_size(),
             looks,
             terrain,
             buildings: HashMap::new(),
@@ -561,12 +563,12 @@ impl Scene {
 
     /// Whether this scene's ground and regions match the world.
     pub(crate) fn fits(&self, world: &World) -> bool {
-        self.made_for == Self::key(world)
+        self.hq_size == world.hq_size() && self.made_for == Self::key(world)
     }
 
     /// `kind`'s meshes, made the first time they are wanted.
     fn building(&mut self, kind: BuildingKind, budget: &mut Option<f64>) -> &BuildingMesh {
-        let mesh = self.buildings.entry(kind).or_insert_with(|| BuildingMesh::new(kind, budget.is_some()));
+        let mesh = self.buildings.entry(kind).or_insert_with(|| BuildingMesh::new(kind, budget.is_some(), self.hq_size));
         mesh.advance(budget);
         mesh
     }
@@ -963,7 +965,7 @@ impl Scene {
                 0.10,
                 Color::from_rgba(179, 151, 107, 255),
             );
-            let radius = live3d::footprint_half(b.kind.size());
+            let radius = live3d::footprint_half(b.size_on(map));
             let active = b.is_active();
             // On a slope the building stands level on its highest ground, on a stone footing
             // down to the lowest, its top a yard of beaten earth.
@@ -1414,7 +1416,7 @@ impl Scene {
                 if !visible(base) {
                     continue;
                 }
-                let half = live3d::footprint_half(b.kind.size());
+                let half = live3d::footprint_half(b.size_on(map));
                 let turn = Vec2::from_angle(MODEL_YAW);
                 let piles = crate::bill_piles(&b.cost(), delivered);
                 // Piled, the columns spread a little and the back row sits between the front
@@ -1680,7 +1682,7 @@ pub(super) fn drawn_height(full: f32, b: &sim::Building) -> f32 {
 
 /// Where `b`'s model stands: its node, raised to the highest ground under its footprint.
 pub(super) fn base(map: &Map, b: &sim::Building) -> Vec3 {
-    footing(map, b.node, live3d::footprint_half(b.kind.size()), MODEL_YAW)
+    footing(map, b.node, live3d::footprint_half(b.size_on(map)), MODEL_YAW)
 }
 
 fn field_bed(map: &Map, center: Vec3, half: f32) -> Vec3 {
@@ -1974,7 +1976,7 @@ mod tests {
 
     #[test]
     fn walk_lighting_yields_and_finishes_every_pose() {
-        let mut bake = BuildingBake::new(live3d::model(BuildingKind::Well).unwrap());
+        let mut bake = BuildingBake::new(live3d::model(BuildingKind::Well, sim::Size::Castle).unwrap());
         assert!(!bake.trace_step());
         assert_eq!(bake.pose, 0);
         let mut steps = 1;

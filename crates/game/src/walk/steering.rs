@@ -589,9 +589,8 @@ mod tests {
         assert_eq!(edges[hq as usize], 0);
         let order = stands(&world, start, &edges);
         assert!(order.contains(&map.node(31, 30)));
-        // Seed 7 live trial: Bakery [31,29] is targetable from [31,32] but the direct
-        // approach from spawn clips the HQ's south corner.
-        let stand = map.node(31, 32);
+        // The west stand is reachable, but a straight approach crosses the castle.
+        let stand = map.node(30, 32);
         assert!(order.contains(&stand));
         assert!(Walk::obstruction(&world, pos.lerp(point(map, stand).truncate(), 0.5)) > 0.);
         assert!(order.iter().all(|&n| Walk::obstruction(&world, point(map, n).truncate()) <= 0.));
@@ -784,19 +783,17 @@ mod tests {
         }
     }
 
-    /// Seed 7 trial: `place.mjs Well --near 34,30` stalled at 33,32, pressed against the HQ
-    /// (32,32): the old graph sampled the edge to 32,31 only at ¼, ½ and ¾, but its first
-    /// steps clip the HQ's corner, where sliding goes nowhere. Every spot of 33,32 the walker
-    /// can stand on must now steer out to the stands it used, by the graph and sliding alone.
+    /// Reproduce the sliding trap at the enlarged HQ's east corner. Sampling
+    /// only at ¼, ½ and ¾ misses the first steps that clip the wall.
     #[test]
     fn walk_graph_only_plans_moves_sliding_allows_beside_the_hq() {
         let world = World::new(7);
         let map = &world.map;
-        let from = map.node(33, 32);
-        let stuck = Vec2::new(592.5, -499.58063);
+        let from = map.node(34, 32);
+        let stuck = Vec2::new(604.9, -499.58063);
         assert_eq!(surface(map, stuck).unwrap().0, from);
         assert!(Walk::obstruction(&world, stuck) <= 0.);
-        let corner = point(map, map.node(32, 31)).truncate();
+        let corner = point(map, map.node(33, 31)).truncate();
         assert!([0.25, 0.5, 0.75].iter().all(|&t| Walk::obstruction(&world, stuck.lerp(corner, t)) <= 0.));
         assert!(Walk::obstruction(&world, stuck.lerp(corner, 0.05)) > 0.5);
         assert_eq!(Walk::slide(&world, stuck, (corner - stuck).normalize() * 0.5), stuck);
@@ -808,7 +805,7 @@ mod tests {
             for j in -8..=8 {
                 let pos = centre + Vec2::new(i as f32, j as f32) * 1.1;
                 if surface(map, pos).unwrap().0 != from || Walk::obstruction(&world, pos) > 0. { continue; }
-                for target in [map.node(33, 30), map.node(32, 31), map.node(34, 28)] {
+                for target in [map.node(33, 30), map.node(33, 31), map.node(34, 28)] {
                     for error in [-0.08, 0.08] {
                         tried += 1;
                         if let Err(why) = steer(&world, pos, target, error) {
@@ -828,10 +825,11 @@ mod tests {
         let mut world = World::new(7);
         let gate = world.flags[world.hq_flag() as usize].node;
         let end = world.nodes_within(gate, 6).into_iter()
-            .find(|&n| world.map.dist(gate, n) == 6 && world.can_place_flag(n) && world.find_road_path(gate, n).is_some())
+            .find(|&n| world.map.dist(gate, n) == 6 && world.can_place_flag(n)
+                && world.find_road_path(gate, n).is_some_and(|p| p.contains(&world.ruins.hq_arch().unwrap())))
             .unwrap();
         world.apply(sim::Command::PlaceFlag(end)).unwrap();
-        world.apply(sim::Command::BuildRoad { from: end, to: gate }).unwrap();
+        world.apply(sim::Command::BuildRoad { from: gate, to: end }).unwrap();
         let map = &world.map;
         let start = map.node(33, 34);
         let pos = point(map, start).truncate();
