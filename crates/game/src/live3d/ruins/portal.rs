@@ -6,13 +6,14 @@ use macroquad::prelude::*;
 use std::f32::consts::PI;
 
 const SPRING: f32 = 7.4;
+const OCHRE: Vec3 = vec3(1.24, 1.14, 1.16);
 
 /// Cut the stones like the harbour masonry. The shrine's flecked brownstone,
-/// tinted honey here, keeps some reflected light in the deep joints.
+/// tinted ochre here, keeps some reflected light in the deep joints.
 fn stone(g: &mut Geo, shade: f32, rings: &[(Vec2, Vec2, f32, Vec2, f32)]) {
     let first = g.vertices.len();
     harbour_block(g, Mat::Brownstone, shade, rings, 0.8);
-    harbour_tint(g, first, vec3(1.58, 1.55, 1.18));
+    harbour_tint(g, first, OCHRE);
 }
 
 /// Build each wedge upright, wider at its head, then swing it into place.
@@ -20,14 +21,14 @@ fn arch(g: &mut Geo, rng: &mut Rng) {
     for i in 0..9 {
         let key = i == 4;
         let (lo, hi, depth, cut, shade) = if key {
-            (8.55, 14.72, 2.26, 0.32, 1.08)
+            (8.55, 15.18, 2.26, 0.28, 1.08)
         } else {
-            (9.42, rng.range(13.10, 13.62), rng.range(1.96, 2.10), rng.range(0.19, 0.32), rng.range(0.91, 1.05))
+            (9.42, rng.range(13.10, 13.62), rng.range(1.96, 2.10), rng.range(0.16, 0.27), rng.range(0.91, 1.05))
         };
         let rake = vec2(rng.range(-0.06, 0.06), rng.range(-0.05, 0.05));
         let ring = |r: f32, inset: f32, tilt| {
             let width = r * (PI / 18.).tan() + if key { (r - 11.) * 0.08 } else { 0. };
-            (Vec2::ZERO, vec2(width, depth) - inset, r, tilt, 0.21 + inset * 0.4)
+            (Vec2::ZERO, vec2(width, depth) - inset, r, tilt, 0.17 + inset * 0.32)
         };
         let first = g.vertices.len();
         stone(g, shade, &[
@@ -39,7 +40,7 @@ fn arch(g: &mut Geo, rng: &mut Rng) {
         for v in &mut g.vertices[first..] {
             // Bow the exposed crown. Leave the key's lower edge straight.
             let p = v.position;
-            let bow = if key { 0.08 * (p.z - lo) / (hi - lo) } else { 0.5 / p.z };
+            let bow = if key { 0.035 * (p.z - lo) / (hi - lo) } else { 0.5 / p.z };
             v.position = Vec3::Z * SPRING + rotate * (p - Vec3::Z * (bow * p.x * p.x));
             let n = v.normal.truncate();
             let bent = n + Vec3::X * (2. * bow * p.x * n.z);
@@ -48,8 +49,8 @@ fn arch(g: &mut Geo, rng: &mut Rng) {
     }
 }
 
-/// A dark bronze lining between the stones. A thread of turquoise sits
-/// along each lip, recessed from the stone faces and clear of their joints.
+/// A thread of turquoise along each lip of a stone lining. Slope the
+/// return back into the arch so it clears the chamfers on the stone faces.
 fn inlay(g: &mut Geo, feet: [f32; 2]) {
     let mut path = vec![(Vec2::X, feet[0])];
     for i in 0..=36 {
@@ -67,14 +68,18 @@ fn inlay(g: &mut Geo, feet: [f32; 2]) {
             for side in [-1., 1.] {
                 let front = Vec3::Y * side;
                 for (mat, tone, n, r0, y0, r1, y1) in [
-                    (Mat::OldCopper, 0.86, inward, 8.76, 0., 8.76, 1.48),
+                    (Mat::Brownstone, 0.89, inward, 8.76, 0., 8.76, 1.48),
                     (Mat::RuneCyan, 0.87, (inward + front).normalize(), 8.76, 1.48, 9.10, 1.70),
-                    (Mat::OldCopper, 0.84, front, 9.10, 1.70, 9.96, 1.70),
+                    (Mat::Brownstone, 0.9, (front + inward * 0.6).normalize(), 9.10, 1.70, 9.96, 1.18),
                 ] {
+                    let first = g.vertices.len();
                     face_to(g, mat, tone, n, &[
                         at(0, r0, side * y0), at(0, r1, side * y1),
                         at(1, r1, side * y1), at(1, r0, side * y0),
                     ]);
+                    if matches!(mat, Mat::Brownstone) {
+                        harbour_tint(g, first, OCHRE);
+                    }
                 }
             }
         }
@@ -89,23 +94,23 @@ pub fn model(ground: impl Fn(Vec2) -> f32) -> Geo {
         let x = 11.45 * side;
         let c = vec2(x, 0.);
         let foot = ground(c).clamp(-2., 1.65);
-        feet[i] = foot + 1.1;
+        feet[i] = foot + 1.35;
         // Splay the base into the slope and vary the bottom course to meet it.
         let ring = |r, z| (c, Vec2::splat(r), z, Vec2::ZERO, 0.18);
         stone(&mut g, 0.99, &[
-            ring(2.85, foot - 3.), ring(2.85, foot + 0.28),
-            ring(2.43, foot + 1.39), ring(2.22, foot + 1.53),
+            ring(2.85, foot - 3.), ring(2.85, foot + 0.46),
+            ring(2.43, foot + 1.84), ring(2.22, foot + 1.99),
         ]);
-        let joint = 3.38 + foot * 0.58;
+        let joint = 3.65 + foot * 0.58;
         let tilt = vec2(side * 0.06, -0.035);
         for (lo, hi, w, bevel, tone, bottom, top) in [
-            (foot + 1.51, joint, 2.10, 0.17, 0.96, Vec2::ZERO, tilt),
-            (joint, 5.38, 2.08, 0.21, 1.01, tilt, Vec2::ZERO),
-            (6.18, SPRING, 2.45, 0.19, 1.08, Vec2::ZERO, Vec2::ZERO),
+            (foot + 1.97, joint, 2.10, 0.15, 0.96, Vec2::ZERO, tilt),
+            (joint, 5.38, 2.08, 0.17, 1.01, tilt, Vec2::ZERO),
+            (6.18, SPRING, 2.45, 0.16, 1.08, Vec2::ZERO, Vec2::ZERO),
         ] {
             let course = |r: f32, z, slope| {
                 let shift = (w - 2.12_f32).max(0.) * side;
-                (c + Vec2::X * shift, Vec2::splat(r), z, slope, 0.19)
+                (c + Vec2::X * shift, Vec2::splat(r), z, slope, 0.16)
             };
             stone(&mut g, tone, &[
                 course(w - bevel, lo, bottom), course(w, lo + bevel, bottom),
@@ -116,10 +121,15 @@ pub fn model(ground: impl Fn(Vec2) -> f32) -> Geo {
             ring(2.09, 5.38), ring(2.21, 5.50), ring(2.21, 6.06), ring(2.09, 6.18),
         ], 0.86);
         for y in [-1., 1.] {
-            for p in [vec2(x + side, y * 2.88), vec2(x + side * 2.85, y)] {
+            for (dx, dy, h) in [(0.45, 2.87, 2.05), (1.62, 2.85, 2.45), (2.78, 1.45, 2.35)] {
+                let p = vec2(x + side * dx, y * dy);
                 let first = g.vertices.len();
-                kit::tuft(&mut g, &mut rng, p.extend(ground(p) - 0.04), 2.35, 15.);
-                harbour_tint(&mut g, first, vec3(1.45, 1.25, 0.8));
+                kit::tuft(&mut g, &mut rng, p.extend(ground(p) - 0.04), h, 15.);
+                // Stand the grass up along the plinth within the shallow footprint.
+                for v in &mut g.vertices[first..] {
+                    v.position.y = p.y + (v.position.y - p.y) * 0.7;
+                }
+                harbour_tint(&mut g, first, vec3(1.05, 1.35, 1.15));
             }
         }
     }
@@ -170,7 +180,7 @@ mod tests {
         for slope in [-0.16, 0., 0.16] {
             let g = model(|p| slope * p.x);
             let (lo, hi) = g.bounds();
-            assert!(lo.x >= -15. && hi.x <= 15. && lo.y >= -5. && hi.y <= 5.);
+            assert!(lo.x >= -15. && hi.x <= 15. && lo.y >= -5. && hi.y <= 5., "portal bounds on slope {slope}: {lo:?} to {hi:?}");
             assert!(lo.z < -1. && hi.z > 20.);
             for v in &g.vertices {
                 assert!(v.position.is_finite() && v.normal.is_finite());
