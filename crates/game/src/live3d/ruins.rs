@@ -3769,8 +3769,11 @@ fn harbour_light(painted: bool, ground: &dyn Fn(Vec2) -> f32, lake: &dyn Fn(Vec2
             let t = ((246.0 - a) / 137.0).clamp(0.0, 1.0);
             -std::f32::consts::FRAC_PI_2 * t * t * (3.0 - 2.0 * t)
         } else {
-            // Keep the short broken arm level so its stepped fracture stays crisp.
-            0.0
+            // Follow the same continuous helix through the broken right arm at a
+            // matching twist rate (0° at the shoulder to +60° at the fracture),
+            // completing the 180° loop across the missing gap into -90° (≡ +90°).
+            let t = ((a - 293.0) / 87.4).clamp(0.0, 1.0);
+            60.0_f32.to_radians() * t * t * (3.0 - 2.0 * t)
         }
     };
     let from = g.vertices.len();
@@ -3786,19 +3789,29 @@ fn harbour_light(painted: bool, ground: &dyn Fn(Vec2) -> f32, lake: &dyn Fn(Vec2
     let end = 380.4;
     g.one_part(|g| {
         harbour_stone(g, false, 1.0, (370.14, end), shape, crown_roll, 0.36, 4);
-        let (p_in, p_out, _) = shape(end);
+        let (p_in, p_out, hd) = shape(end);
         let u = (p_out - p_in).normalize_or_zero();
         let along = Vec3::Y.cross(u).normalize_or_zero();
-        let cut = Quat::from_mat3(&Mat3::from_cols(-u, Vec3::Y, along));
+        let r = crown_roll(end);
+        let cut = Quat::from_axis_angle(along, r) * Quat::from_mat3(&Mat3::from_cols(-u, Vec3::Y, along));
         let tip = (p_in + p_out) * 0.5;
+        let hw = p_in.distance(p_out) * 0.5;
+        let swap = r.sin().powi(2);
+        let (hx0, hy0) = (hd + (hw - hd) * swap, hw + (hd - hw) * swap);
+        let c0 = 0.36 * hx0.min(hy0);
+        let (sr, cr) = (r.sin().abs(), r.cos().abs());
+        let y_ext = (hx0 * cr + (hy0 - c0) * sr).max((hx0 - c0) * cr + hy0 * sr);
+        let r_ext = (hy0 * cr + (hx0 - c0) * sr).max((hy0 - c0) * cr + hx0 * sr);
+        let scale = (hd / y_ext).min(hw / r_ext);
+        let fit = vec2((hy0 * scale) / hw, (hx0 * scale) / hd);
         let chips = g.vertices.len();
         for (x, y, w, d, z, tilt) in [
             (1.04, -0.52, 1.31, 2.12, 1.42, vec2(-0.26, 0.19)),
             (-1.0, -1.05, 1.36, 1.59, 0.86, vec2(0.28, 0.23)),
             (-0.23, 1.40, 2.02, 1.27, 0.88, vec2(0.29, -0.20)),
         ] {
-            let c = vec2(x, y);
-            let half = vec2(w, d);
+            let c = vec2(x, y) * fit;
+            let half = vec2(w, d) * fit;
             harbour_block(g, stone, 1.03, &[
                 (c, half - 0.14, -0.54, Vec2::ZERO, 0.4),
                 (c, half, z - 0.36, tilt, 0.26),
