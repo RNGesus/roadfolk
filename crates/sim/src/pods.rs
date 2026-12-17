@@ -287,8 +287,9 @@ pub fn bakery_running(b: &Building) -> bool {
 /// The headless trial a layout must pass before [`Planner`] offers it: from each of these tick
 /// offsets after planning (the scout pauses a little after the plan appears), build it with Keep
 /// all on Bread and run until both Bakeries have run [`TRIAL_STREAK`] ticks without a pause,
-/// within [`TRIAL_LIMIT`] ticks.
-pub const TRIAL_STARTS: [u32; 3] = [0, 400, 800];
+/// within [`TRIAL_LIMIT`] ticks. Six starts, not three: a layout can pass 0, 400 and 800 and
+/// still stall from a start in between (seed 36's first 2+5 layout once workers walk in, #57).
+pub const TRIAL_STARTS: [u32; 6] = [0, 100, 300, 400, 600, 800];
 pub const TRIAL_LIMIT: u32 = 20_000;
 pub const TRIAL_STREAK: u32 = 6_000;
 
