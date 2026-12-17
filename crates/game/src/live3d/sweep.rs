@@ -49,6 +49,7 @@ pub fn twisted_sweep(g: &mut Geo, mat: Mat, shade: f32, profile: &[Vec2], across
 
 /// Sweep a varying chamfered rectangle along an open path using parallel transport
 /// and smooth interior strip normals (keeping crisp joint bevels at both end segments).
+#[allow(dead_code)]
 pub fn twisted_bevel_sweep(g: &mut Geo, mat: Mat, shade: f32, across: Vec3, sections: &[Section]) {
     assert!(sections.len() >= 2);
     let centres: Vec<_> = sections.iter().map(|s| s.centre).collect();
@@ -68,6 +69,39 @@ pub fn twisted_bevel_sweep(g: &mut Geo, mat: Mat, shade: f32, across: Vec3, sect
         let u = Quat::from_axis_angle(tangent, sec.roll) * x;
         let v = tangent.cross(u);
         let ring: Vec<_> = prof.iter().map(|p| sec.centre + p.x * u + p.y * v).collect();
+        rings.push((ring, distance));
+    }
+    emit_sweep(g, mat, shade, &directions, &frames, &rings, &first_uv, &last_uv, sections.len() >= 4);
+}
+
+/// Sweep a rolled chamfered section scaled into the exact unrolled `(half.x, half.y)`
+/// bounding envelope at every station, so side and front silhouettes stay flush at
+/// every roll angle and masonry joint.
+pub fn twisted_envelope_sweep(g: &mut Geo, mat: Mat, shade: f32, across: Vec3, sections: &[Section]) {
+    assert!(sections.len() >= 2);
+    let centres: Vec<_> = sections.iter().map(|s| s.centre).collect();
+    let (directions, frames) = transport(&centres, across);
+    let mut rings = Vec::with_capacity(sections.len());
+    let mut distance = 0.0;
+    let mut first_uv = [Vec2::ZERO; 8];
+    let mut last_uv = [Vec2::ZERO; 8];
+    for (i, (&sec, &(tangent, x))) in sections.iter().zip(&frames).enumerate() {
+        assert!(sec.roll.is_finite() && sec.half.is_finite() && sec.half.min_element() > 0.0);
+        if i > 0 {
+            distance += sec.centre.distance(sections[i - 1].centre);
+        }
+        let f = (sec.cut / sec.half.min_element()).clamp(0.05, 0.48);
+        let unit = bevel(Vec2::ONE, f);
+        let (sr, cr) = sec.roll.sin_cos();
+        let ext = (cr.abs() + (1.0 - f) * sr.abs()).max((1.0 - f) * cr.abs() + sr.abs());
+        let prof = unit.map(|p| {
+            let rot = vec2(p.x * cr - p.y * sr, p.x * sr + p.y * cr) / ext;
+            vec2(rot.x * sec.half.x, rot.y * sec.half.y)
+        });
+        if i == 0 { first_uv = prof; }
+        if i + 1 == sections.len() { last_uv = prof; }
+        let y = tangent.cross(x);
+        let ring: Vec<_> = prof.iter().map(|p| sec.centre + p.x * x + p.y * y).collect();
         rings.push((ring, distance));
     }
     emit_sweep(g, mat, shade, &directions, &frames, &rings, &first_uv, &last_uv, sections.len() >= 4);
@@ -238,6 +272,30 @@ mod tests {
             }
         }
         assert!(edges.keys().all(|&(a, b)| edges.contains_key(&(b, a))));
+    }
+
+    #[test]
+    fn envelope_twisted_sweep_holds_exact_bounds_at_every_roll() {
+        let mut g = Geo::default();
+        let half = vec2(2.8, 1.9);
+        let sections: Vec<_> = (0..=8).map(|i| {
+            let t = i as f32 / 8.0;
+            Section {
+                centre: vec3(0.0, 0.0, 12.0 * t),
+                roll: -FRAC_PI_2 * t,
+                half,
+                cut: 0.36 * half.min_element(),
+            }
+        }).collect();
+        twisted_envelope_sweep(&mut g, Mat::Sandstone, 1.0, Vec3::Y, &sections);
+        for v in &g.vertices {
+            assert!(v.position.y.abs() <= half.x + 1e-4);
+            assert!(v.position.x.abs() <= half.y + 1e-4);
+        }
+        // Mid-roll station (t = 0.5, z = 6) reaches both exact envelopes without pinching.
+        let mid: Vec<_> = g.vertices.iter().filter(|v| (v.position.z - 6.0).abs() < 1e-4).collect();
+        assert!((mid.iter().map(|v| v.position.y.abs()).fold(0.0f32, f32::max) - half.x).abs() < 1e-4);
+        assert!((mid.iter().map(|v| v.position.x.abs()).fold(0.0f32, f32::max) - half.y).abs() < 1e-4);
     }
 
     fn sample(chamfer: bool, twist: bool) -> Geo {
