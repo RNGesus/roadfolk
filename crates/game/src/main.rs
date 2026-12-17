@@ -127,7 +127,7 @@ enum Sprite {
     Recruit(u32),
     /// A landmark ruin, by its index in `world.ruins`.
     Ruin(u32),
-    Portal(NodeId),
+    Portal(Vec2, live3d::ruins::portal::PortalArt),
 }
 
 struct Game {
@@ -1299,10 +1299,16 @@ impl Game {
                 sprites.push((p.y, Sprite::Ruin(i as u32)));
             }
         }
-        for gate in walk::portals::gates(&self.world) {
-            let p = self.sp(gate.arch);
+        for (gate, kind) in walk::portals::markers(&self.world) {
+            let p = gate.screen(self);
             if on_screen(p, 50. * z) {
-                sprites.push((p.y, Sprite::Portal(gate.arch)));
+                // A ruin bakes its entire apron into one sprite. Draw its inlay
+                // on top of that stone even on the far half of the apron.
+                let depth = match gate.portal {
+                    sim::Portal::Ruin(node) => p.y.max(self.sp(node).y),
+                    sim::Portal::Headquarters(_) => p.y,
+                };
+                sprites.push((depth, Sprite::Portal(p, kind)));
             }
         }
         for (i, c) in self.world.carriers.iter().enumerate() {
@@ -1361,9 +1367,9 @@ impl Game {
                     draw_deer(self.walker_pos(&a.walker), z, self.facing(&a.walker, id), a.walker.is_moving(), id, t);
                 }
                 Sprite::Flag(f) => self.draw_flag(f, z),
-                Sprite::Portal(node) => {
-                    let arch = self.art.portal_sprite();
-                    arch.draw(arch.place(self.sp(node), z), WHITE);
+                Sprite::Portal(p, kind) => {
+                    let sprite = self.art.portal_sprite(kind);
+                    sprite.draw(sprite.place(p, z), WHITE);
                 }
                 Sprite::Ruin(i) => {
                     let r = &self.world.ruins.all()[i as usize];
@@ -1492,9 +1498,9 @@ impl Game {
                 thick_line(p, up(p, 12.0 * z), 2.0 * z);
             }
             Sprite::Worker(_) | Sprite::Recruit(_) => {}
-            Sprite::Portal(node) => {
-                if let Some(arch) = self.art.portal() {
-                    arch.shadow(self.sp(node), z, &self.gfx.cast);
+            Sprite::Portal(p, kind) => {
+                if let Some(portal) = self.art.portal(kind) {
+                    portal.shadow(p, z, &self.gfx.cast);
                 }
             }
             Sprite::Ruin(i) => {

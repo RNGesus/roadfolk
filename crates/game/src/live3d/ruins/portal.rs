@@ -1,9 +1,27 @@
-//! The shared gateway at a ruin or headquarters. Local x spans the road, y runs through it.
+//! The headquarters arch and the smaller ruin portals. Local x spans the road, y runs through it.
 //! Both faces carry the same jewel. The opening itself is empty, even during cooldown.
 use super::{face_to, harbour_block, harbour_tint, kit, prism_bevel, Geo, Mat, Rng, MAP_SCALE};
 use crate::live3d::Model;
 use macroquad::prelude::*;
 use std::f32::consts::PI;
+
+pub mod oval;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum PortalArt {
+    Arch,
+    Dormant,
+    Oval,
+}
+
+impl PortalArt {
+    pub fn geometry(self, ground: impl Fn(Vec2) -> f32) -> Geo {
+        match self {
+            Self::Arch => model(ground),
+            Self::Dormant | Self::Oval => oval::model(self == Self::Oval, ground),
+        }
+    }
+}
 
 const SPRING: f32 = 7.4;
 const OCHRE: Vec3 = vec3(1.24, 1.14, 1.16);
@@ -162,13 +180,29 @@ pub fn model(ground: impl Fn(Vec2) -> f32) -> Geo {
 }
 
 /// One map symbol in the house camera, so even an east-west gateway shows its opening.
-pub fn for_map() -> Model {
-    let mut geo = model(|_| 0.);
+pub fn for_map(kind: PortalArt) -> Model {
+    // The thin thread would be less than one pixel at map zoom. Give it
+    // a broader stroke and turn the seal towards the house camera.
+    let mut geo = match kind {
+        PortalArt::Arch => model(|_| 0.),
+        _ => {
+            let mut g = oval::base(kind == PortalArt::Oval, |_| 0.);
+            if kind == PortalArt::Oval {
+                oval::loop_of_light(&mut g, 2.);
+            }
+            let turn = Quat::from_rotation_z(-PI / 5.);
+            for v in &mut g.vertices {
+                v.position = turn * v.position;
+                v.normal = (turn * v.normal.truncate()).extend(v.normal.w);
+            }
+            g
+        }
+    };
     for v in &mut geo.vertices {
         v.position *= MAP_SCALE;
         v.position.z = v.position.z.max(-0.2);
     }
-    Model { geo, ..Default::default() }
+    Model { geo, fine: kind != PortalArt::Arch, ..Default::default() }
 }
 
 #[cfg(test)]
@@ -195,9 +229,22 @@ mod tests {
     }
 
     #[test]
+    fn map_lights_the_same_crystal_and_adds_an_oval() {
+        let dormant = for_map(PortalArt::Dormant);
+        let lit = for_map(PortalArt::Oval);
+        assert!(dormant.fine && lit.fine);
+        let slab = &dormant.geo.vertices;
+        assert!(lit.geo.vertices.len() > slab.len());
+        assert!(slab.iter().zip(&lit.geo.vertices).all(|(a, b)| a.position == b.position));
+        assert!(slab.iter().zip(&lit.geo.vertices).any(|(a, b)| a.color != b.color));
+        assert!(dormant.geo.bounds().1.z < 3. * MAP_SCALE);
+        assert!(lit.geo.bounds().1.z > 9. * MAP_SCALE);
+    }
+
+    #[test]
     fn map_keeps_the_arch_and_trims_the_buried_stone() {
         let walk = model(|_| 0.);
-        let map = for_map().geo;
+        let map = for_map(PortalArt::Arch).geo;
         assert_eq!(map.indices, walk.indices);
         for (m, w) in map.vertices.iter().zip(&walk.vertices) {
             let p = w.position * MAP_SCALE;

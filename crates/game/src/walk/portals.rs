@@ -1,20 +1,22 @@
 //! The sim owns unlocks and the shared timer. Approaching, aiming and landing are walk actions.
 use super::{ground::point, regions, Walk, STEP};
-use crate::{clock, hud, Game};
+use crate::{clock, hud, live3d::ruins::portal::PortalArt, Game};
 use macroquad::prelude::*;
 use sim::{Command, NodeId, Object, Portal, World, TICKS_PER_SECOND};
 
 #[derive(Clone, Copy)]
 pub(crate) struct Gate {
     pub portal: Portal,
+    /// Reserved approach tile and the actual centre of the model on the terrain.
     pub arch: NodeId,
-    /// The neighbouring tile the arch's opening faces. It is where a trip lands when clear.
+    pub at: Vec3,
+    /// Neighbour of the approach which a trip lands on when clear.
     pub front: NodeId,
     pub landing: Option<NodeId>,
 }
 
 impl Gate {
-    /// The horizontal direction the opening faces, from the arch towards `front`.
+    /// The horizontal direction the opening faces, from the approach towards `front`.
     pub fn facing(&self, map: &sim::Map) -> Vec2 {
         (point(map, self.front) - point(map, self.arch)).truncate().normalize_or_zero()
     }
@@ -31,12 +33,45 @@ fn open(world: &World, a: NodeId, b: NodeId) -> bool {
     (1..=8).all(|i| Walk::obstruction(world, a.lerp(b, i as f32 / 8.)) <= 0.)
 }
 
-/// The arch never moves and is never in the way of a road: it stands on the tile the sim keeps
-/// clear for it ([`sim::Ruins::hq_arch`], [`sim::Ruin::arch`]), which a road may pass under, and
-/// faces away from the castle or the ruin. A trip lands on the tile in front, or else beside the
-/// arch, front corners first, and only then behind it, on the castle's or ruin's side, whichever
-/// is clear first; `landing` is `None` when none is.
-pub(crate) fn gate(world: &World, portal: Portal) -> Option<Gate> {
+/// Keep the reserved tile as the approach and bring the model in towards the
+/// landmark. Less than a step of inset keeps every neighbouring landing in
+/// return range. Leave room for the arch feet or the corners of the seal.
+fn anchor(world: &World, portal: Portal, arch: NodeId, out: Vec2) -> Vec3 {
+    let map = &world.map;
+    let base = point(map, arch);
+    let dir = out.normalize();
+    let inset = match portal {
+        Portal::Headquarters(_) => (out.length() - 23.).max(0.),
+        Portal::Ruin(n) => {
+            // First contact with any of the ruin's stones along the approach.
+            let mut limit = STEP - 0.5;
+            for (p, r) in super::ruins::colliders(map, world.ruins.at(n).unwrap()) {
+                let delta = base.truncate() - p;
+                let half_sq = (r + 5.5).powi(2) - delta.perp_dot(dir).powi(2);
+                if half_sq > 0. && delta.dot(dir) > 0. {
+                    limit = limit.min(delta.dot(dir) - half_sq.sqrt());
+                }
+            }
+            // The fallen stones leave a buildable row between the ring's
+            // footprint and its approach. Stay on the reserved tile when
+            // something occupies the part of that row under the seal.
+            let spot = base.truncate() - dir * limit;
+            if map.neighbors(arch).any(|n| map.object[n as usize] != Object::None
+                && point(map, n).truncate().distance(spot) < 13.) {
+                limit = limit.min(4.);
+            }
+            limit.max(0.)
+        }
+    };
+    let p = base.truncate() - dir * inset;
+    match super::ground::surface(map, p) {
+        Some((_, z)) if super::ground::water(map, p).is_none() => p.extend(z),
+        _ => base,
+    }
+}
+
+/// Both states occupy the same spot. Only an open gate needs a landing.
+fn placement(world: &World, portal: Portal) -> Option<(Gate, usize)> {
     let map = &world.map;
     let (arch, center) = match portal {
         Portal::Headquarters(hq) => (world.ruins.hq_arch()?, hq),
@@ -46,10 +81,38 @@ pub(crate) fn gate(world: &World, portal: Portal) -> Option<Gate> {
     let along = |d| map.neighbor(arch, d).map(|f| (point(map, f) - point(map, arch)).truncate().dot(out));
     let dir = (0..6).filter_map(|d| Some((d, along(d)?))).max_by(|a, b| a.1.total_cmp(&b.1))?.0;
     let front = map.neighbor(arch, dir)?;
-    let landing = [0, 1, 5, 2, 4, 3].into_iter()
+    Some((Gate { portal, arch, at: anchor(world, portal, arch, out), front, landing: None }, dir))
+}
+
+/// Prefer the front neighbour of the reserved tile, then its sides and rear.
+pub(crate) fn gate(world: &World, portal: Portal) -> Option<Gate> {
+    let (mut g, dir) = placement(world, portal)?;
+    let map = &world.map;
+    let arch = g.arch;
+    g.landing = [0, 1, 5, 2, 4, 3].into_iter()
         .filter_map(|turn| map.neighbor(arch, (dir + turn) % 6))
         .find(|&n| clear(world, n) && open(world, arch, n));
-    Some(Gate { portal, arch, front, landing })
+    Some(g)
+}
+
+/// Dormant seals belong to the ruin scenery, never to the travel menu.
+pub(crate) fn markers(world: &World) -> impl Iterator<Item = (Gate, PortalArt)> + '_ {
+    let open = world.portals();
+    let home = open.iter().find(|p| matches!(p, Portal::Headquarters(_)))
+        .and_then(|&p| placement(world, p)).map(|(g, _)| (g, PortalArt::Arch));
+    home.into_iter().chain(world.ruins.all().iter().filter_map(move |r| {
+        let p = Portal::Ruin(r.node);
+        let kind = if open.contains(&p) { PortalArt::Oval } else { PortalArt::Dormant };
+        Some((placement(world, p)?.0, kind))
+    }))
+}
+
+impl Gate {
+    /// Use the same triangle and barycentric weights as the walk terrain.
+    pub fn screen(&self, game: &Game) -> Vec2 {
+        super::ground::face(&game.world.map, self.at.truncate())
+            .map_or_else(|| game.sp(self.arch), |tri| tri.into_iter().map(|(n, w)| game.sp(n) * w).sum())
+    }
 }
 
 pub(crate) fn gates(world: &World) -> impl Iterator<Item = Gate> + '_ {
@@ -64,9 +127,9 @@ fn name(world: &World, portal: Portal) -> &str {
 }
 
 impl Walk {
-    /// Proximity and aim are separate. On arrival the player is near the arch but facing out.
+    /// Proximity and aim are separate. On arrival the player is near the portal but facing out.
     fn nearby(&self, world: &World) -> Option<Gate> {
-        let distance = |g: &Gate| self.pos.distance(point(&world.map, g.arch).truncate());
+        let distance = |g: &Gate| self.pos.distance(g.at.truncate());
         gates(world).filter(|g| distance(g) <= 2. * STEP)
             .min_by(|a, b| distance(a).total_cmp(&distance(b)))
     }
@@ -74,7 +137,7 @@ impl Walk {
     fn aiming(&self, world: &World, g: Gate) -> bool {
         let cam = self.camera(&world.map);
         let dir = (cam.target - cam.position).normalize();
-        let delta = point(&world.map, g.arch) + Vec3::Z * 4. - cam.position;
+        let delta = g.at + Vec3::Z * 4. - cam.position;
         let along = delta.dot(dir);
         along > 0. && (delta - dir * along).length() <= 4.5
             && self.hit_within(world, cam.position, dir, along - 1.).is_none()
@@ -109,7 +172,7 @@ impl Walk {
         let n = dest.landing.ok_or("No clear landing")?;
         world.apply(Command::Travel { from, to })?;
         self.pos = point(&world.map, n).truncate();
-        self.yaw = (self.pos - point(&world.map, dest.arch).truncate()).to_angle();
+        self.yaw = (self.pos - dest.at.truncate()).to_angle();
         self.pitch = 0.;
         self.region_notice = regions::Notice::new(regions.at(n));
         self.found_notice = None;
@@ -234,9 +297,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn arches_stand_on_kept_ground_with_a_landing() {
+    fn portals_keep_the_approach_and_landing_in_reach() {
         let (mut arches, mut fronts) = (0, 0);
-        for seed in 1..=60 {
+        for seed in (1..=60).chain([71, 116, 946]) {
             let world = World::new(seed);
             let hq = Portal::Headquarters(world.buildings[world.hq as usize].node);
             let flag = world.flags[world.hq_flag() as usize].node;
@@ -246,12 +309,22 @@ mod tests {
                 assert!(clear(&world, n), "{p:?} on seed {seed}");
                 fronts += usize::from(n == g.front);
                 arches += 1;
-                // Nobody can build, flag or plant on the arch's tile, and its uprights stand free.
+                // Nobody can build, flag or plant on the reserved approach.
                 assert!(world.ruins.blocks(g.arch) && world.ruins.at(g.arch).is_none(), "{p:?} on seed {seed}");
                 assert!(!world.can_place_flag(g.arch) && world.max_size_at(g.arch).is_none());
                 let base = point(&world.map, g.arch).truncate();
+                let at = g.at.truncate();
+                assert!(at.distance(point(&world.map, n).truncate()) <= 2. * STEP);
+                assert!(at.distance(base) < STEP);
+                assert!(Walk::obstruction(&world, at) <= 0., "{p:?} on seed {seed}: blocked centre");
+                let (Portal::Ruin(node) | Portal::Headquarters(node)) = p;
+                let centre = point(&world.map, node).truncate();
+                assert!(centre.distance(at) < centre.distance(base), "{p:?} on seed {seed}");
                 for side in [1., -1.] {
-                    assert!(Walk::obstruction(&world, base + g.facing(&world.map).perp() * 4. * side) <= 0., "{p:?} on seed {seed}");
+                    let across = g.facing(&world.map).perp() * side;
+                    assert!(Walk::obstruction(&world, base + across * 4.) <= 0., "{p:?} on seed {seed}");
+                    let foot = if p == hq { 11.45 } else { 4. };
+                    assert!(Walk::obstruction(&world, at + across * foot) <= 0., "{p:?} on seed {seed}: blocked foot");
                 }
                 match p {
                     Portal::Headquarters(_) => assert!(world.map.dist(g.arch, flag) >= 2),

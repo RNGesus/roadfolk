@@ -255,6 +255,12 @@ pub fn dig_smoke(game: &mut Game, screenshot: Option<&str>, travel: bool) {
     assert_eq!(walk.found_notice(), Some(ruin));
     game.hover = None;
     capture(game, screenshot, "found");
+    if travel {
+        let (gate, art) = portals::markers(&game.world).find(|(g, _)| g.portal == sim::Portal::Ruin(ruin)).unwrap();
+        assert_eq!(art, crate::live3d::ruins::portal::PortalArt::Dormant);
+        assert!(portals::gates(&game.world).next().is_none());
+        close_portal(game, screenshot, gate, "dormant");
+    }
 
     // Stake the dig from the map, with the build palette and a click, as the player does.
     game.run(Action::Walk);
@@ -322,7 +328,11 @@ pub fn dig_smoke(game: &mut Game, screenshot: Option<&str>, travel: bool) {
     if travel {
         game.site_open = None;
         if screenshot.is_some() {
-            assert!(game.art.portal().is_some(), "portal sprite missing from the map bake");
+            use crate::live3d::ruins::portal::PortalArt::*;
+            for kind in [Arch, Dormant, Oval] {
+                assert!(game.art.portal(kind).is_some(), "{kind:?} sprite missing from the map bake");
+            }
+            assert!(portals::markers(&game.world).any(|(g, k)| g.portal == sim::Portal::Ruin(ruin) && k == Oval));
             game.view.cam = game.node_pos[ruin as usize];
             capture_map(game, screenshot, "ruin-map");
         }
@@ -447,7 +457,11 @@ fn dig_target(world: &World, gate: NodeId, distant: bool) -> Option<(NodeId, Nod
 
 /// Turns the walker to look at `z` above node `n`.
 fn aim_at(walk: &mut Walk, map: &Map, n: NodeId, z: f32) {
-    let d = point(map, n) + Vec3::Z * z - walk.camera(map).position;
+    aim_point(walk, map, point(map, n) + Vec3::Z * z);
+}
+
+fn aim_point(walk: &mut Walk, map: &Map, target: Vec3) {
+    let d = target - walk.camera(map).position;
     walk.yaw = d.y.atan2(d.x);
     walk.pitch = d.z.atan2(d.truncate().length());
 }
@@ -474,11 +488,11 @@ fn portal_trip(game: &mut Game, screenshot: Option<&str>) {
     for (i, stage) in [(0, "home"), (1, "ruin")] {
         let walk = game.walk.as_mut().unwrap();
         let world = &game.world;
-        aim_at(walk, &world.map, gates[i].arch, 4.);
+        aim_point(walk, &world.map, gates[i].at + Vec3::Z * 4.);
         walk.yaw += std::f32::consts::PI;
         walk.open_travel(world);
         assert!(walk.travel_from.is_none(), "facing away");
-        aim_at(walk, &world.map, gates[i].arch, 4.);
+        aim_point(walk, &world.map, gates[i].at + Vec3::Z * 4.);
         if i == 1 {
             walk.open_travel(world);
             assert!(walk.travel_from.is_none(), "return during cooldown");
@@ -491,6 +505,7 @@ fn portal_trip(game: &mut Game, screenshot: Option<&str>) {
         }
         capture(game, screenshot, stage);
         wide(game, screenshot, gates[i], stage);
+        close_portal(game, screenshot, gates[i], &format!("{stage}-close"));
         assert!(game.travel_input(true, false, None));
         assert!(game.travel_input(false, true, None));
         assert_eq!(game.world.portal_cooldown, 0);
@@ -514,7 +529,22 @@ fn portal_trip(game: &mut Game, screenshot: Option<&str>) {
     println!("portal-test passed: HQ to ruin ({distance} steps) and back, 600-tick cooldown");
 }
 
-/// For the docs: `portal-{stage}-wide.png`, the arch with its ruin or headquarters behind it, seen
+fn close_portal(game: &mut Game, screenshot: Option<&str>, gate: portals::Gate, stage: &str) {
+    if screenshot.is_none() {
+        return;
+    }
+    let map = &game.world.map;
+    let walk = game.walk.as_mut().unwrap();
+    let pose = (walk.pos, walk.yaw, walk.pitch);
+    let home = matches!(gate.portal, sim::Portal::Headquarters(_));
+    walk.pos = gate.at.truncate() + gate.facing(map) * if home { 24. } else { 18. };
+    aim_point(walk, map, gate.at + Vec3::Z * if home { 9. } else { 3.2 });
+    capture(game, screenshot, stage);
+    let walk = game.walk.as_mut().unwrap();
+    (walk.pos, walk.yaw, walk.pitch) = pose;
+}
+
+/// For the docs: `portal-{stage}-wide.png`, the portal with its ruin or headquarters behind it, seen
 /// from a few steps out on the arch's outer side or obliquely, from the first spot with nothing in
 /// the way and no tree or rock beside it. Puts the walker back where it was.
 fn wide(game: &mut Game, screenshot: Option<&str>, gate: portals::Gate, stage: &str) {
@@ -524,19 +554,24 @@ fn wide(game: &mut Game, screenshot: Option<&str>, gate: portals::Gate, stage: &
     let world = &game.world;
     let map = &world.map;
     let (sim::Portal::Headquarters(center) | sim::Portal::Ruin(center)) = gate.portal;
-    let (arch, center) = (point(map, gate.arch).truncate(), point(map, center).truncate());
+    let (arch, center) = (gate.at.truncate(), point(map, center).truncate());
     let facing = gate.facing(map);
     let out = if facing.dot(arch - center) < 0. { -facing } else { facing };
     let walk = game.walk.as_mut().unwrap();
     let pose = (walk.pos, walk.yaw, walk.pitch);
     let open = |walk: &Walk| {
         let n = walk.node(map);
-        let to = point(map, gate.arch) + Vec3::Z * 4. - walk.camera(map).position;
+        let to = gate.at + Vec3::Z * 4. - walk.camera(map).position;
         Walk::obstruction(world, walk.pos) <= 0.
             && map.neighbors(n).chain([n]).all(|o| !matches!(map.object[o as usize], Object::Tree { .. } | Object::Rock { .. }))
             && walk.hit_within(world, walk.camera(map).position, to.normalize(), to.length() - 6.).is_none()
     };
-    let spots = [0f32, 25., -25., 50., -50., 75., -75.].into_iter()
+    let turns = if matches!(gate.portal, sim::Portal::Headquarters(_)) {
+        [50f32, -50., 25., -25., 0., 75., -75.]
+    } else {
+        [0., 25., -25., 50., -50., 75., -75.]
+    };
+    let spots = turns.into_iter()
         .flat_map(|turn| [3., 4., 2.5].map(|steps| arch + Vec2::from_angle(turn.to_radians()).rotate(out) * steps * STEP));
     let look = |walk: &mut Walk, p: Vec2| {
         walk.pos = p;

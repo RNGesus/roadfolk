@@ -115,12 +115,16 @@ pub fn ruin_lineup(game: &Game, names: &[String], dir: &str) {
     use sim::RuinKind;
     let mut scene = Scene::new(&game.world, &game.regions);
     if names.iter().any(|name| name == "portal") {
-        for (name, angle, elevation) in [
-            ("painting", 66., 16.), ("front", 90., 8.), ("right", 0., 8.),
-            ("back", 270., 8.), ("left", 180., 8.), ("oblique", 45., 30.),
-        ] {
-            scene.portal_portrait(angle, elevation);
-            capture_grove(&format!("{dir}/portal-{name}.png"));
+        use live3d::ruins::portal::PortalArt::*;
+        for (prefix, art) in [("portal", Arch), ("oval", Oval), ("dormant", Dormant)] {
+            let study = if art == Arch { ("painting", 66., 16.) } else { ("painting", 88., 26.) };
+            for (name, angle, elevation) in [
+                study, ("front", 90., 8.), ("right", 0., 8.),
+                ("back", 270., 8.), ("left", 180., 8.), ("oblique", 45., 30.),
+            ] {
+                scene.portal_portrait(art, angle, elevation);
+                capture_grove(&format!("{dir}/{prefix}-{name}.png"));
+            }
         }
     }
     let t = 2.0;
