@@ -40,6 +40,8 @@ The blind review compares the yard props and the worn ground beneath them. The o
 
 The [Hunter gameplay view](batch-2/hunter-gameplay.png) shows the flag approach. The [close-up](batch-2/hunter-close.png) shows the cuts on the rack and workbench. All new props are static. Dig sites stay unchanged.
 
+The [detail sheet](batch-2/yard-details.png) puts the paintover beside matching views before and after the changes to the saw, cuts, wheat and barrels. Both game columns use the same lighting and cameras. The barrel model also supplies the Well’s pails and the [Brewery’s horizontal casks](batch-2/brewery-casks.png). The Brewery comparison shows the previous model on the left.
+
 ## Placement adjustments
 
 The current captures show the Fisher oars leaning against the mooring post, the Toolmaker bench and timber turned apart, and the Quarry work areas spread out along the approach. The Woodcutter and Bakery layouts are unchanged.
