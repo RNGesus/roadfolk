@@ -1,5 +1,26 @@
 //! The one light model every live building is baked with.
 
+/// Value noise for the model-space material grain.
+macro_rules! paint_noise {
+    () => {
+        r#"
+float hash(vec3 p) {
+    p = fract(p * 0.3183099 + 0.1);
+    p *= 17.0;
+    return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+}
+float noise(vec3 x) {
+    vec3 i = floor(x);
+    vec3 f = fract(x);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(mix(hash(i), hash(i + vec3(1,0,0)), f.x), mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y),
+               mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x), mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y), f.z);
+}
+"#
+    };
+}
+pub(crate) use paint_noise;
+
 /// Weathered roof tiles and limewash. Use the same model-space stains in both
 /// cameras, so a change of viewpoint never slides the grain over the surface.
 macro_rules! finish {
@@ -327,18 +348,9 @@ uniform vec4 Lamp;
 uniform float DebugParts;
 varying highp float part;
 
-float hash(vec3 p) {
-    p = fract(p * 0.3183099 + 0.1);
-    p *= 17.0;
-    return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
-}
-float noise(vec3 x) {
-    vec3 i = floor(x);
-    vec3 f = fract(x);
-    f = f * f * (3.0 - 2.0 * f);
-    return mix(mix(mix(hash(i), hash(i + vec3(1,0,0)), f.x), mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y),
-               mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x), mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y), f.z);
-}
+"#,
+    paint_noise!(),
+    r#"
 
 float lit(vec3 n) {
     vec4 s = SunMatrix * vec4(pos + n * 0.08, 1.0);

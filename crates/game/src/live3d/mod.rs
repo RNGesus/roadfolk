@@ -15,7 +15,7 @@
 use macroquad::prelude::*;
 use macroquad::texture::RenderPass;
 
-pub(crate) use shaders::{finish, highland_light, leaf_frame, leaf_light, ring_light};
+pub(crate) use shaders::{finish, highland_light, leaf_frame, leaf_light, paint_noise, ring_light};
 pub mod bakery;
 pub mod toolmaker;
 pub mod sawmill;
@@ -524,7 +524,7 @@ pub fn models(hq_size: sim::Size) -> Vec<(sim::BuildingKind, Model)> {
     ].into_iter().filter_map(|k| model(k, hq_size).map(|m| (k, m))).collect()
 }
 
-/// The mill has its own textured mesh in `mill3d`. Each but the mines comes with grass tucked
+/// The mill is drawn live in both views and skips the map bake. Each but the mines comes with grass tucked
 /// round its foot ([`kit::foot_greenery`]).
 pub fn model(kind: sim::BuildingKind, hq_size: sim::Size) -> Option<Model> {
     let mut m = bare_model(kind)?;
@@ -1292,7 +1292,7 @@ mod tests {
         let mut tower = headquarters::model();
         enlarge_hq(&mut tower);
         all.push((sim::BuildingKind::Headquarters, tower));
-        // Only the walk draws this one; the map paints its mill (`mill3d`).
+        // The shared mill skips the map sprite bake.
         all.push((sim::BuildingKind::Mill, mill::model()));
         all
     }
