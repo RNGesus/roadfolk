@@ -595,10 +595,11 @@ fn validate(w: &World) -> Result<(), LoadError> {
             return bad("worker");
         }
     }
-    // At most one recruit per building, and only for a trade building still waiting for its worker.
+    // At most one recruit per building, and only for a finished trade building still waiting for
+    // its worker.
     let mut called = vec![false; w.buildings.len()];
     for k in &w.recruits {
-        let open = w.buildings.get(k.building as usize).is_some_and(|b| !b.staffed && b.kind.worker_walks_in());
+        let open = w.buildings.get(k.building as usize).is_some_and(|b| b.is_active() && !b.staffed && b.kind.worker_walks_in());
         let step = k.walker.step < STEP_TICKS;
         if !open || !step || !walker(&k.walker) || std::mem::replace(&mut called[k.building as usize], true) {
             return bad("recruit");

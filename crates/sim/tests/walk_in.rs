@@ -213,7 +213,8 @@ fn a_worker_saved_on_the_way_walks_on_after_loading() {
     bad.recruits.push(extra);
     assert_eq!(World::from_bytes(&bad.to_bytes()).err(), Some(save::LoadError::Corrupt("recruit")));
     // So are two workers for one building, one for a building that doesn't exist, and a step
-    // past its end; and one for a storehouse, which nobody walks in to.
+    // past its end; one for a finished storehouse, which nobody walks in to; and one for a trade
+    // building still under construction.
     let damaged = |change: &dyn Fn(&mut World)| {
         let mut bad = World::from_bytes(&bytes).unwrap();
         change(&mut bad);
@@ -226,9 +227,20 @@ fn a_worker_saved_on_the_way_walks_on_after_loading() {
     assert_eq!(
         damaged(&|w| {
             let store = place(w, BuildingKind::Storehouse);
+            w.buildings[store as usize].state = BuildState::Active;
             assert!(!w.buildings[store as usize].staffed);
             let mut extra = w.recruits[0].clone();
             extra.building = store;
+            w.recruits.push(extra);
+        }),
+        corrupt
+    );
+    assert_eq!(
+        damaged(&|w| {
+            let well = place(w, BuildingKind::Well);
+            assert!(!w.buildings[well as usize].is_active());
+            let mut extra = w.recruits[0].clone();
+            extra.building = well;
             w.recruits.push(extra);
         }),
         corrupt
