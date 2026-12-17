@@ -356,5 +356,6 @@ The threshold is the maximum allowed percentage of changed pixels (default: 0).
 
 ## Not in the POC yet
 Ideas and planned features are [GitHub issues](https://github.com/RNGesus/roadfolk/issues), not documents in the repo.
-The first-person plan is tracked in [#43](https://github.com/RNGesus/roadfolk/issues/43). Proposals that aren't agreed yet
-carry the `idea` label.
+The first-person plan is tracked in [#43](https://github.com/RNGesus/roadfolk/issues/43). Features split their gameplay,
+art, and follow-up tracks into GitHub sub-issues under the parent feature issue so neither blocks the other. Proposals
+that aren't agreed yet carry the `idea` label.

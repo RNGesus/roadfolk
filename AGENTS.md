@@ -32,9 +32,14 @@ Drive the running game only when a script can't reach the state you need: an unr
 - **Use a scout.** Steering is `flash_scout` work in its own Pi thread (`opencode-go/deepseek-v4.1-flash`, thinking max). Report the steps, the state at each checkpoint, and up to 3 screenshot paths. Use plain assertions on the state for exact checks. Use Jev only for vague yes/no questions.
 - **Script it once it's reproduced.** Turn the steps into a launch flag or a `tools/test-walk.sh` case so later checks don't need live play.
 
-## Art PRs
+## Features and art
 
-- **Screenshots in the PR.** Commit painting-vs-model lineup, gameplay and close-up shots under `docs/concepts/` and embed them in the PR body.
+Always split gameplay features from art so neither blocks the other, and track the split with GitHub sub-issues.
+
+- **Parent issue with sub-issues.** Keep the feature itself as the parent GitHub issue, and file separate sub-issues for its independent tracks: gameplay/sim work (`enhancement`), each art pass (`art`), and follow-up polish or rewards that can land on their own. Link them with `gh issue create --parent <N>` or `gh issue edit <P> --add-sub-issue <N>` (and `--add-blocked-by` only when there is a real ordering dependency). Close each sub-issue when its PR merges; close the parent once all sub-issues are done.
+- **Ship features with stand-in visuals.** Feature PRs (`feat/...`) define the contract (sim state, save format, footprints or kept tiles, placement, tests) using simple stand-in geometry or markers, and merge to `main` without waiting on art review.
+- **Art lands in its own thread and PR.** Each `art` sub-issue runs in its own thread and branch (`art/...`) and replaces the stand-in inside the feature's contract. Art PRs only touch art (models, sprites, shaders, effects, `assets/tune.txt`, concept shots) — never gameplay rules, sim state, or save format.
+- **Screenshots in art PRs.** Commit painting-vs-model lineup, gameplay and close-up shots under `docs/concepts/` and embed them in the PR body.
 - **Motion as MP4.** For anything that moves, record a short cropped MP4 in the running game. Make a GIF only on request.
 
 ## Tool-call habits
