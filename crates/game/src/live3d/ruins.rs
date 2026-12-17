@@ -3111,16 +3111,17 @@ fn harbour_wear(g: &mut Geo, from: usize) {
 /// band runs round them; and the faces turned from it given each stone's own warm sandstone,
 /// from a deeper orange to a paler cream, so its shaded side never goes one flat brown. Over
 /// that, every facet turned up to the light worn its own way, some a little darker or greyer
-/// and some warmer, so a bevel lofted round a curve never runs on as one bright stripe.
-fn harbour_finish(g: &mut Geo, from: usize) {
+/// and some warmer. The crown already varies by stone: keep its curved
+/// faces free of random changes where the loft is subdivided.
+fn harbour_finish(vertices: &mut [Vertex]) {
     let sun = super::SUN.normalize();
     // Each facet a run of corners sharing its normal and stone.
-    let mut i = from;
-    while i < g.vertices.len() {
-        let (n, part) = (g.vertices[i].normal, g.vertices[i].color[3]);
+    let mut i = 0;
+    while i < vertices.len() {
+        let (n, part) = (vertices[i].normal, vertices[i].color[3]);
         let along = n.truncate().normalize_or_zero();
         let apart = |m: Vec4| m.truncate().normalize_or_zero().dot(along) < 0.999 || m.w != n.w;
-        let end = (i + 1..g.vertices.len()).find(|&j| apart(g.vertices[j].normal) || g.vertices[j].color[3] != part).unwrap_or(g.vertices.len());
+        let end = (i + 1..vertices.len()).find(|&j| apart(vertices[j].normal) || vertices[j].color[3] != part).unwrap_or(vertices.len());
         if n.w as i32 == super::Grain::Stone as i32 {
             let lit = n.truncate().normalize_or_zero().dot(sun);
             let up = ((lit - 0.55) / 0.25).clamp(0.0, 1.0);
@@ -3129,7 +3130,7 @@ fn harbour_finish(g: &mut Geo, from: usize) {
             let key = (part as u32).wrapping_mul(0x9E37).wrapping_add((q.x.round() as i32 as u32).wrapping_mul(0x2F6B)).wrapping_add((q.y.round() as i32 as u32).wrapping_mul(0x6A09)).wrapping_add((q.z.round() as i32 as u32).wrapping_mul(0x1F35));
             let (h, h2) = (hash01(key.wrapping_mul(0x2F6B).wrapping_add(13)), hash01(key.wrapping_mul(0x6A09).wrapping_add(29)));
             let k = vec3(1.0 + 0.05 * (h2 - 0.5), 1.0, 1.0 - 0.08 * (h2 - 0.5)) * (0.97 - 0.09 * h);
-            for v in &mut g.vertices[i..end] {
+            for v in &mut vertices[i..end] {
                 for c in 0..3 {
                     v.color[c] = (v.color[c] as f32 * (1.0 + (k[c] - 1.0) * up)).round().clamp(0.0, 255.0) as u8;
                 }
@@ -3137,7 +3138,13 @@ fn harbour_finish(g: &mut Geo, from: usize) {
         }
         i = end;
     }
-    for v in g.vertices[from..].iter_mut().filter(|v| v.normal.w as i32 == super::Grain::Stone as i32) {
+    harbour_tone(vertices);
+}
+
+/// Tone down glare and warm the shade by stone, including on the curved crown.
+fn harbour_tone(vertices: &mut [Vertex]) {
+    let sun = super::SUN.normalize();
+    for v in vertices.iter_mut().filter(|v| v.normal.w as i32 == super::Grain::Stone as i32) {
         let lit = v.normal.truncate().normalize_or_zero().dot(sun);
         let part = v.color[3] as u32;
         let (h, h2) = (hash01(part.wrapping_mul(0x9E37) + 11), hash01(part.wrapping_mul(0x85EB) + 3));
@@ -3298,22 +3305,32 @@ fn harbour_stone(g: &mut Geo, terminal: bool, shade: f32, (a0, a1): (f32, f32), 
         secs.push(section(a0 + run + (a1 - a0 - run - 1.65) * i as f32 / n as f32, 0.0));
     }
     secs.push(section(a1, 0.28));
-    let quad = |g: &mut Geo, n: Vec3, q: [Vec3; 4]| {
-        let q = if (q[1] - q[0]).cross(q[3] - q[0]).dot(n) < 0.0 { [q[3], q[2], q[1], q[0]] } else { q };
-        let e = if n.z.abs() > 0.9 { Vec3::X } else { Vec3::Z.cross(n).normalize() };
-        let f = n.cross(e);
-        g.face(mat, shade, n, &q, &q.map(|p| vec2(p.dot(e), p.dot(f))));
-    };
     g.one_part(|g| {
-        for w in secs.windows(2) {
-            let ((a, ma), (b, mb)) = (w[0], w[1]);
-            let m = (ma + mb) * 0.5;
-            for i in 0..8 {
-                let k = (i + 1) % 8;
-                let q = [a[i], a[k], b[k], b[i]];
-                let nrm = (q[2] - q[0]).cross(q[3] - q[1]).normalize_or_zero();
-                let mid = (q[0] + q[1] + q[2] + q[3]) * 0.25;
-                quad(g, if nrm.dot(mid - m) < 0.0 { -nrm } else { nrm }, q);
+        // Light each curved face continuously between the joint bevels.
+        // Adjacent strips share their corner normals along the arc, never
+        // across the eight edges of the section or onto an end cut.
+        for i in 0..8 {
+            let k = (i + 1) % 8;
+            let normal = |j: usize| {
+                let ((a, ma), (b, mb)) = (secs[j], secs[j + 1]);
+                let cross = (b[k] - a[i]).cross(b[i] - a[k]).normalize_or_zero();
+                let out = (a[i] + a[k] + b[i] + b[k]) * 0.25 - (ma + mb) * 0.5;
+                if cross.dot(out) < 0.0 { -cross } else { cross }
+            };
+            for j in 0..n + 2 {
+                let (a, b) = (secs[j].0, secs[j + 1].0);
+                let face = normal(j);
+                let lo = if j > 1 && j <= n { normal(j - 1) + face } else { face };
+                let hi = if j > 0 && j < n { normal(j + 1) + face } else { face };
+                let mut q = [a[i], a[k], b[k], b[i]];
+                let mut normals = [lo, lo, hi, hi];
+                if (q[1] - q[0]).cross(q[3] - q[0]).dot(face) < 0.0 {
+                    q.reverse();
+                    normals.reverse();
+                }
+                let e = if face.z.abs() > 0.9 { Vec3::X } else { Vec3::Z.cross(face).normalize() };
+                let f = face.cross(e);
+                g.smooth(mat, shade, &normals, &q, &q.map(|p| vec2(p.dot(e), p.dot(f))));
             }
         }
         for (end, other) in [(0, 1), (n + 2, n + 1)] {
@@ -3473,11 +3490,15 @@ fn harbour_ground(g: &mut Geo, ground: &dyn Fn(Vec2) -> f32) {
         let a = TAU * (i % SPOKES) as f32 / SPOKES as f32;
         let t = j as f32 / steps as f32;
         let edge = 26.4 + 1.1 * (8.0 * a + 0.4).sin().abs() + 0.3 * (3.0 * a).cos();
-        let p = Vec2::from_angle(a) * (0.5 + (edge - 0.5) * t);
-        let p = vec2(p.x.min(QUAY_X + 2.4), p.y);
-        let p = if p.x > QUAY_BACK - 4.0 { vec2(p.x, p.y.max(QUAY_Y - 2.4)) } else { p };
-        // Tuck the last row under the turf, away from the straight quay edges.
-        let lip = if j == steps && p.x < QUAY_X && p.y > QUAY_Y { -0.12 } else { 0.09 };
+        // Round the bank into the end of the short quay. Clip the rim
+        // before filling the spokes so no strip folds over the one below.
+        let dir = Vec2::from_angle(a);
+        let rim = dir * edge;
+        let land = ((QUAY_BACK - rim.x) / 4.4).clamp(0.0, 1.0);
+        let y = rim.y.max(QUAY_Y - 2.4 - 4.6 * land * land * (3.0 - 2.0 * land));
+        let p = (dir * 0.5).lerp(vec2(rim.x.min(QUAY_X + 2.4), y), t);
+        // Tuck the last row under the turf, including behind the short arm.
+        let lip = if j == steps && p.x < QUAY_X && (p.y > QUAY_Y || p.x < QUAY_BACK) { -0.12 } else { 0.09 };
         p.extend(ground(p) + lip)
     };
     // Share each terrain sample between adjacent cells.
@@ -3819,11 +3840,13 @@ fn harbour_light(painted: bool, ground: &dyn Fn(Vec2) -> f32, lake: &dyn Fn(Vec2
         pose(g, chips, cut, tip);
     });
     // Lift the flanks and the inner faces shaded by the ring and its feet.
+    let sun = Quat::from_rotation_z(-HARBOUR_TURN) * super::SUN;
     for v in &mut g.vertices[from..] {
         let to_c = (ring_c - v.position) * vec3(1.0, 0.0, 1.0);
         let inward = v.normal.truncate().dot(to_c.normalize_or_zero()).max(0.0);
         let low = ((ring_c.z - v.position.z) / 7.0).clamp(0.0, 1.0);
-        let k = 1.0 + 0.24 * inward * low + 0.09 * v.normal.x.abs();
+        let lit = v.normal.truncate().dot(sun);
+        let k = 1.0 + 0.24 * inward * low + 0.09 * v.normal.x.abs() - 0.09 * ((lit - 0.55) / 0.25).clamp(0.0, 1.0);
         for c in &mut v.color[..3] {
             *c = (*c as f32 * k).round().min(255.0) as u8;
         }
@@ -3835,9 +3858,17 @@ fn harbour_light(painted: bool, ground: &dyn Fn(Vec2) -> f32, lake: &dyn Fn(Vec2
     for v in &mut g.vertices[start..pool] {
         let (p, n) = (v.position, v.normal.truncate());
         let inward = -n.x * p.x.signum();
-        if p.x.abs() < 2.7 && inward > 0.0 {
-            let (_, _, half_depth) = shaft(p.z);
-            let edge = ((p.y - back).abs() / half_depth).min(1.0);
+        if p.x.abs() >= 2.7 { continue; }
+        let (_, _, half_depth) = shaft(p.z);
+        let edge = ((p.y - back).abs() / half_depth).min(1.0);
+        // Leave the inner stone proud deep in the cleft. Both mouths
+        // keep their width, with a narrower sightline through the middle.
+        if p.z < HARBOUR_BAND {
+            let crown = (1.0 - edge * edge) * (1.0 - p.x.abs() / 2.7);
+            let room = (p.x.abs() - 0.30).max(0.0);
+            v.position.x -= p.x.signum() * (0.66 * crown).min(room);
+        }
+        if inward > 0.0 {
             let bounce = vec3(0.61, 0.62, 0.66).lerp(vec3(1.08, 1.02, 0.97), edge * edge);
             let k = Vec3::ONE.lerp(bounce, inward);
             for c in 0..3 {
@@ -3847,7 +3878,8 @@ fn harbour_light(painted: bool, ground: &dyn Fn(Vec2) -> f32, lake: &dyn Fn(Vec2
     }
     let turn = Quat::from_rotation_z(HARBOUR_TURN);
     pose(&mut g, start, turn, turn * Vec3::X * HARBOUR_LEFT);
-    harbour_finish(&mut g, start);
+    harbour_finish(&mut g.vertices[start..from]);
+    harbour_tone(&mut g.vertices[from..]);
 
     // The quay: one wall in an L, its long arm along the water at the front left (x = QUAY_X)
     // and its short arm back along the water at the left (y = QUAY_Y), wrapping the left
@@ -3974,7 +4006,7 @@ fn harbour_light(painted: bool, ground: &dyn Fn(Vec2) -> f32, lake: &dyn Fn(Vec2
             v.color[c] = (v.color[c] as f32 * (1.0 + (to[c] - 1.0) * f)).round().clamp(0.0, 255.0) as u8;
         }
     }
-    harbour_finish(&mut g, quay_from);
+    harbour_finish(&mut g.vertices[quay_from..]);
     // A close broken crest follows each projecting block. The second row
     // bows out into the outer ripples of the posts.
     let mut lap = Rng::new(0x4a85);
@@ -4088,7 +4120,7 @@ fn harbour_light(painted: bool, ground: &dyn Fn(Vec2) -> f32, lake: &dyn Fn(Vec2
         pose(&mut g, at, Quat::from_rotation_z(turn), rooted(vec2(x, y)) - Vec3::Z * sink);
     }
     harbour_tint(&mut g, from, HARBOUR_WARM);
-    harbour_finish(&mut g, from);
+    harbour_finish(&mut g.vertices[from..]);
     harbour_moss(&mut g, from, HARBOUR_WARM_RGB, (-0.6, 0.7), 0.5, 2.0);
     // Pebbles: tiny blocks sitting on the sand, a little darker than it and plain, so no ink
     // of their own: only the boulders are inked.
@@ -6124,8 +6156,8 @@ mod tests {
         let depth = Vec2::from_angle(HARBOUR_TURN).perp();
         let crystal = m.floating[0].pivot;
         assert!((crystal.truncate().dot(depth) + HARBOUR_BACK).abs() < 1e-5);
-        // The carved faces and broken end stay close to the
-        // nominal half-depth of 2.95 on both sides of the plane.
+        // The planar ring and broken end stay close to the nominal
+        // half-depth of 2.95 on both sides of the pier plane.
         for v in m.geo.vertices.iter().filter(|v| v.position.z > 36.0) {
             assert!((v.position.truncate().dot(depth) + HARBOUR_BACK).abs() < 3.4);
         }
@@ -6142,10 +6174,11 @@ mod tests {
             for v in &m.geo.vertices {
                 let p = v.position.truncate();
                 let x = (p.dot(along) - HARBOUR_LEFT) * side;
-                if !(10.0..22.0).contains(&v.position.z) || !(0.6..1.2).contains(&x)
+                if !(10.0..22.0).contains(&v.position.z) || x.abs() >= 1.2
                     || v.normal.truncate().truncate().dot(along) * side > -0.98 {
                     continue;
                 }
+                assert!(x > 0.25, "open sightline between the piers");
                 let depth = (p.dot(along.perp()) + HARBOUR_BACK).abs();
                 if depth < 1.0 {
                     inside.push(v.color[0]);

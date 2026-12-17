@@ -365,11 +365,20 @@ and places the stroke 0.12 above the surface. The map and lineup use a flat wate
 Reflected light lifts the walk’s shadows near the sand and water, fading out by z 7.
 
 **Check in play.** With `--demo --seed 7`, compare `--walk --look-at 26,11 --circle -45,3.2 --look-up 33`
-against `--look-at 26,11 --zoom 2`. Watch the [seven-second walk clip](concepts/ruins-harbour-vapour.mp4)
+against `--look-at 26,11 --zoom 2`. Watch the [seven-second walk clip](concepts/ruins/harbour-light-walk.mp4)
 for breaks as the two strands cross. Check the lake silhouette with `--walk --look-at 26,17 --look-up 12`
 and the ice-blue repeat with `--walk --look-at 55,5 --look-up 28`. For the landward bank use
 `--walk --look-at 26,11 --circle -5,2.6 --look-up 6`. Turn to `--circle -35,3.2 --look-up 12` at
 the same node to check light inside the cleft. The close view is also in the tuning page.
+
+In the [next pass](concepts/ruins/harbour-light-lineup.png), the curved crown blocks share smooth
+normals along each arc and skip per-facet noise so the ring stays free of horizontal striping while
+keeping the straight planar ellipse over the piers ([sides](concepts/ruins/harbour-light-sides.png)).
+The inner pier stone sits prouder deep inside the cleft to seal oblique sky slivers while leaving a
+clean head-on gap, and the landward sand bank rounds smoothly into the short quay without a protruding
+corner shard. Check the [gameplay views](concepts/ruins/harbour-light-gameplay.png), the
+[amber and ice-blue close-ups](concepts/ruins/harbour-light-close.png), and the
+[seven-second walk clip](concepts/ruins/harbour-light-walk.mp4).
 
 ## Woodland: the shrine
 
