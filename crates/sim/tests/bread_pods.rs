@@ -18,8 +18,8 @@ use sim::pods::{self, PodPlan};
 use sim::*;
 
 /// Seeds the recipe must pass on, and the search that finds each one's layout. Seed 7 is the
-/// docs' worked example; 46 (3+4 Farms) and 36 (2+5) need the later searches.
-const SEEDS: [(u64, usize); 4] = [(7, 0), (20, 0), (46, 1), (36, 2)];
+/// docs' worked example; 32 (3+4 Farms) and 60 (2+5) need the later searches.
+const SEEDS: [(u64, usize); 4] = [(7, 0), (20, 0), (32, 1), (60, 2)];
 /// Ticks the world runs after planning before the first command: the live game plans on its
 /// first `?agent` frames and runs a little before a scout pauses it. The planner's own trials
 /// start at `pods::TRIAL_STARTS` (0, 100, 300, 400, 600, 800); these are the other hundreds in

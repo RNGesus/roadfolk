@@ -62,11 +62,11 @@ fn regions_partition_the_map_into_connected_places_with_geographic_anchors() {
 #[test]
 fn geography_survives_tree_changes_and_save_load_without_changing_simulation() {
     let mut world = World::new(7);
-    // These are the sim checksum and v1 save body hash at 3a4eeba, before regions.
+    // These are the sim checksum and v1 save body hash with the seven-node headquarters.
     let bytes = world.to_bytes();
-    assert_eq!(world.checksum(), 2_597_937_924_957_694_465);
+    assert_eq!(world.checksum(), 12_656_410_553_934_198_433);
     assert_eq!(World::format_of(&bytes), Some(1));
-    assert_eq!(&bytes[11..19], &0xb3e7_2179_e020_1792_u64.to_le_bytes());
+    assert_eq!(&bytes[11..19], &0x1c66_1e5f_35d8_2f5e_u64.to_le_bytes());
     let regions = world.regions();
     assert_eq!(world.to_bytes(), bytes);
     for o in &mut world.map.object {

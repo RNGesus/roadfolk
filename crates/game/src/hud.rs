@@ -713,7 +713,7 @@ impl Game {
                 let where_ = match k.size() {
                     Size::Mine if self.walk.is_some() => "on a mountain",
                     Size::Mine => "on a mountain; the dots show what lies underneath",
-                    Size::Large => "where there is room for a large building",
+                    Size::Large | Size::Castle => "where there is room for a large building",
                     Size::Medium => "where there is room for a medium building",
                     Size::Small => "on a free spot",
                 };
@@ -1070,7 +1070,7 @@ fn kind_info(k: BuildingKind) -> Vec<String> {
     let size = match spec.size {
         Size::Small => "small",
         Size::Medium => "medium",
-        Size::Large => "large",
+        Size::Large | Size::Castle => "large",
         Size::Mine => "mine",
     };
     let mut out = vec![format!("{} ({size})", spec.name), format!("Build: {}", cost_text(k))];

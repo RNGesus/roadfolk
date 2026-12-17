@@ -287,7 +287,7 @@ fn compute_placements(world: &World) -> Vec<Placement> {
 
     let flag_pos: Vec<Vec2> = world.flags.iter().map(|f| point(map, f.node).truncate()).collect();
     let building_boxes: Vec<(Vec2, f32, bool)> =
-        world.buildings.iter().map(|b| (point(map, b.node).truncate(), live3d::footprint_half(b.kind.size()), b.is_active())).collect();
+        world.buildings.iter().map(|b| (point(map, b.node).truncate(), live3d::footprint_half(b.size_on(map)), b.is_active())).collect();
 
     let mut placements: Vec<Placement> = Vec::new();
     let obstacles = Obstacles { segments, flags: flag_pos, buildings: building_boxes };
@@ -309,7 +309,7 @@ fn compute_placements(world: &World) -> Vec<Placement> {
             {
                 continue;
             }
-            let half = live3d::footprint_half(b.kind.size());
+            let half = live3d::footprint_half(b.size_on(map));
             let r = slot.cluster.radius();
             let seed = b.node.wrapping_mul(0x9E37_79B1) ^ (si as u32).wrapping_mul(0x9E37_79B9);
 

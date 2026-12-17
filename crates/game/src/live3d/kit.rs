@@ -234,7 +234,7 @@ pub fn wallow(g: &mut Geo, rng: &mut Rng, centre: Vec3, r: f32) {
 /// ground in front of a doorway (see [`Geo::walls`]) and the edge of the footprint (`half`) stay
 /// clear. Returns where to plant (each spot with the way out from what it grows against), for
 /// [`plant_greenery`].
-pub fn foot_greenery(g: &Geo, seed: u64, half: f32) -> Vec<(Vec2, Vec2)> {
+pub fn foot_greenery(g: &Geo, seed: u64, half: f32, scale: f32) -> Vec<(Vec2, Vec2)> {
     const CELL: f32 = 0.4;
     let n = ((half + 1.0) * 2.0 / CELL).ceil() as usize;
     let cell_of = |p: Vec2| -> Option<(usize, usize)> {
@@ -283,7 +283,7 @@ pub fn foot_greenery(g: &Geo, seed: u64, half: f32) -> Vec<(Vec2, Vec2)> {
         }
     }
     // The ground in front of each doorway, and a little inside it.
-    let doors: Vec<(Vec2, Vec2, Vec2)> = g.walls.iter().filter(|w| w.hole && w.zs.0 < 0.8).map(|w| {
+    let doors: Vec<(Vec2, Vec2, Vec2)> = g.walls.iter().filter(|w| w.hole && w.zs.0 < 0.8 * scale).map(|w| {
         let out = w.u.cross(Vec3::Z).truncate().normalize_or_zero();
         (w.o.truncate() + w.u.truncate() * w.us.0, w.o.truncate() + w.u.truncate() * w.us.1, out)
     }).collect();

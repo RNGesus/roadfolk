@@ -171,6 +171,8 @@ pub enum Size {
     Small,
     Medium,
     Large,
+    /// Headquarters occupies the central node and all six neighbours.
+    Castle,
     Mine,
 }
 
@@ -337,7 +339,7 @@ impl BuildingKind {
         const fn mine(deposit: Deposit, output: Ware, ticks: u32) -> Job {
             Job::Mine { deposit, output, ticks }
         }
-        const HQ: Spec = s("Headquarters", Large, Storage, 0, 0, Job::Warehouse, false);
+        const HQ: Spec = s("Headquarters", Castle, Storage, 0, 0, Job::Warehouse, false);
         const STOREHOUSE: Spec = s("Storehouse", Medium, Storage, 3, 3, Job::Warehouse, false);
         const WORKS_OFFICE: Spec = s("Works office", Small, Storage, 2, 1, Job::WorksOffice, false);
         // The materials of the first tier; a site's real bill is `Building::cost`.
@@ -510,7 +512,7 @@ impl BuildingKind {
         match self.size() {
             Size::Small => 120,
             Size::Medium => 180,
-            Size::Large => 260,
+            Size::Large | Size::Castle => 260,
             Size::Mine => 160,
         }
     }

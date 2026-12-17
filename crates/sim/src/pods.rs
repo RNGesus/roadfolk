@@ -315,11 +315,7 @@ pub struct Search {
 /// The searches [`Planner`] works through, in order, until a layout passes every trial. The first
 /// is the original picker; the later ones run only on maps where it finds nothing that passes,
 /// so a map it covers keeps its plan. They move one Farm, then two, from the first pod's Mill to
-/// the second's: on seeds 1–60 that covers six more maps (32, 42 and 46 with 3 + 4; 16, 36 and
-/// 50 with 2 + 5). Seeds 12 and 22 have no sites for any split. On seed 1 no layout passed in any
-/// split, even with hubs up to 10 steps out, trunks up to 8, sides 60° apart, 600 pairs and 30
-/// trials; seed 48 stopped passing once workers walk to their buildings. The `bread_pods` report
-/// prints the current picks.
+/// the second's. Run the ignored `bread_pods` report for current seed coverage.
 pub const SEARCHES: [Search; 3] = [
     Search { radius: 6, trunk: 4, side: 0., farms: FARMS, pairs: 60, trials: 6 },
     Search { radius: 6, trunk: 4, side: 0., farms: [3, 4], pairs: 60, trials: 6 },
