@@ -40,7 +40,7 @@ struct Tower {
     flag: Option<f32>,
 }
 
-pub fn model() -> Model {
+pub fn model(large: bool) -> Model {
     let mut g = Geo::default();
     let mut rng = Rng::new(0xCA57);
     let slit = |u: f32, z: f32| Hole { u: (u, u + 0.5), z: (z, z + 1.9) };
@@ -54,10 +54,10 @@ pub fn model() -> Model {
 
     // The hall: tall plain walls, arched windows in the gable end to the right, a steep red
     // roof with stone gables.
-    hall(&mut g, &mut rng);
+    hall(&mut g, &mut rng, large);
 
     // The gatehouse before the hall, the gate in its front under the owner's shield.
-    gatehouse(&mut g, &mut rng);
+    gatehouse(&mut g, &mut rng, large);
 
     // The towers, no two alike.
     let face = FRAC_PI_4;
@@ -133,9 +133,27 @@ fn block(g: &mut Geo, rng: &mut Rng, lo: Vec2, hi: Vec2, top: f32, holes: [Vec<H
     kit::block(g, STONE, 0.88, vec3(lo.x + 0.1, lo.y + 0.1, top - 0.2), vec3(hi.x - 0.1, hi.y - 0.1, top), 0.0);
 }
 
+/// Lay twice as many tiles in each direction on the enlarged castle. Build
+/// around the eave so the ridge and stone gables still meet at the same pitch.
+fn tiled_roof(g: &mut Geo, rng: &mut Rng, roof: &Gable, large: bool) {
+    if !large {
+        return roof.build(g, rng);
+    }
+    let first = g.vertices.len();
+    let pivot = roof.centre.extend(roof.eave);
+    Gable {
+        half_span: roof.half_span * 2.0,
+        half_len: roof.half_len * 2.0,
+        ..*roof
+    }.build(g, rng);
+    for v in &mut g.vertices[first..] {
+        v.position = pivot + (v.position - pivot) * 0.5;
+    }
+}
+
 /// The hall: tall walls, arched windows in its gable end to the right, a steep red gable roof
 /// (ridge along y) with stepped stone gables.
-fn hall(g: &mut Geo, rng: &mut Rng) {
+fn hall(g: &mut Geo, rng: &mut Rng, large: bool) {
     let (lo, hi) = HALL;
     let (deep, wide) = (hi.x - lo.x, hi.y - lo.y);
     let front = Frame::new(vec3(hi.x, lo.y, 0.0), Vec3::Y, Vec3::X);
@@ -182,7 +200,7 @@ fn hall(g: &mut Geo, rng: &mut Rng) {
         eave: HALL_EAVE,
         tile: Mat::Tile,
     };
-    roof.build(g, rng);
+    tiled_roof(g, rng, &roof, large);
     for (end, y) in [(1.0f32, hi.y), (-1.0, lo.y)] {
         let base = vec3(roof.centre.x, y, roof.eave);
         kit::stepped_gable(g, STONE, base, Vec3::X, Vec3::Y * end, roof.half_span, roof.rise(), 0.6);
@@ -195,7 +213,7 @@ fn hall(g: &mut Geo, rng: &mut Rng) {
 
 /// The gatehouse before the hall: walls round three sides, the gate in its front under the
 /// shield, and a red gable over it with a stepped stone front.
-fn gatehouse(g: &mut Geo, rng: &mut Rng) {
+fn gatehouse(g: &mut Geo, rng: &mut Rng, large: bool) {
     let (lo, hi) = GATE;
     let (gd, gw) = (hi.x - lo.x, hi.y - lo.y);
     let gf = Frame::new(vec3(hi.x, lo.y, 0.0), Vec3::Y, Vec3::X);
@@ -224,7 +242,7 @@ fn gatehouse(g: &mut Geo, rng: &mut Rng) {
         eave: GATE_EAVE,
         tile: Mat::Tile,
     };
-    roof.build(g, rng);
+    tiled_roof(g, rng, &roof, large);
     let base = vec3(roof.centre.x + roof.half_len, roof.centre.y, roof.eave);
     kit::stepped_gable(g, STONE, base, Vec3::Y, Vec3::X, roof.half_span, roof.rise(), 0.6);
 }

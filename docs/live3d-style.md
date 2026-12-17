@@ -286,6 +286,11 @@ rails and headframe, coloured by deposit), iron smelter (arched furnace mouth wi
 fire, coal shed, tall stack), armory, mint (a big fly press striking before the portico, a
 gold coin sign) and headquarters; the mill has its own model in `mill3d.rs`.
 
+New settlements reserve the centre and all six neighbours for headquarters. Its flag
+stands two steps southeast. Both models render at 1.8× scale, with finer tiles on the
+castle hall and gatehouse. Older saves keep their adjacent flag, original model scale
+and walking clearance.
+
 The headquarters has two models. The optional tower house (`headquarters.rs`, `--hq tower` or `?hq=tower`) has a Z-plan with a
 square battlemented keep with round towers on two diagonally opposite corners, so they stand
 at screen-left and screen-right as in the painting, but on a plan a real castle would have;
