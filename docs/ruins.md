@@ -809,8 +809,10 @@ units make 7 piles.
 
 The [ruin study](concepts/portals/oval-front.png) shows the dark and lit crystal. The
 [model](../crates/game/src/live3d/ruins/portal/oval.rs) has a raised faceted jewel on nine paving
-stones with a brass inlay. The hollow oval leaves the ruin visible through it. The walk traces its
-soft fringe along the same curve as the solid rim. In [the live tuning file](../assets/tune.txt),
+stones with a brass inlay. Warm bevels pick out the four corner stones at eye level. When the
+portal opens, the whole socket glows, brightest where the oval meets the crystal. The hollow
+oval leaves the ruin visible through it. The walk traces its soft fringe along the same curve
+as the solid rim. In [the live tuning file](../assets/tune.txt),
 `portal.rim-glow` controls the fringe and `portal.crystal-glow` controls the light around the socket.
 See the [comparison](concepts/portals/oval-lineup.png) and [four sides](concepts/portals/oval-sides.png).
 
