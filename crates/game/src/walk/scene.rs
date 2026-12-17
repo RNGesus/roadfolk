@@ -6,7 +6,7 @@ use super::ruins::Brush;
 use super::{occlusion, ruins, shade, yards};
 use crate::live3d::ruins::portal::PortalArt;
 use crate::sunlight::{Light, Shade, ShadeBake};
-use crate::{clock, hash01, live3d, mill3d, pixfolk, worker_shirt, Game, Tool};
+use crate::{clock, hash01, live3d, pixfolk, worker_shirt, Game, Tool};
 use macroquad::miniquad::CullFace;
 use macroquad::prelude::*;
 use sim::{BuildingKind, Map, NodeId, Object, Regions, RuinKind, Walker, WorkerState, World, GRAIN_RIPE, STEP_TICKS};
@@ -135,19 +135,8 @@ varying highp vec4 nrm;
 varying highp vec3 tanU;
 varying highp vec3 tanV;
 varying highp float distanceToEye;
-float hash(vec3 p) {
-    p = fract(p * 0.3183099 + 0.1);
-    p *= 17.0;
-    return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
-}
-float noise(vec3 x) {
-    vec3 i = floor(x);
-    vec3 f = fract(x);
-    f = f * f * (3.0 - 2.0 * f);
-    return mix(mix(mix(hash(i), hash(i + vec3(1,0,0)), f.x), mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y),
-               mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x), mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y), f.z);
-}
 "#,
+    crate::live3d::paint_noise!(),
     crate::live3d::finish!(),
     crate::live3d::leaf_light!(),
     crate::live3d::highland_light!(),
@@ -386,7 +375,7 @@ impl BuildingBake {
 
 impl BuildingMesh {
     fn new(kind: BuildingKind, preview: bool, hq_size: sim::Size) -> Self {
-        // The mill on the map is a painted tower with no back.
+        // The map draws the mill live too, so it is absent from the sprite bake.
         let model = if kind == BuildingKind::Mill { live3d::mill::model() } else { live3d::model(kind, hq_size).expect("live building") };
         Self::from_model(model, preview)
     }
@@ -722,12 +711,11 @@ impl Scene {
         gl_use_default_material();
     }
 
-    /// The painted mill's sails and cloth, turning in the model frame of the walk's mill.
+    /// The shared mill rotor, turning about its bearing in model space.
     fn sails(&mut self, view: &View, mut instance: Instance, angle: f32) {
-        let meshes = self.mill.get_or_insert_with(|| [mill3d::rotor(), mill3d::sailcloth()].map(MeshBuffer::from_mesh));
-        let shift = Mat4::from_translation(live3d::mill::HUB - mill3d::HUB);
-        let turn = Mat4::from_translation(mill3d::HUB) * Mat4::from_rotation_x(angle);
-        instance.model = (instance.model * shift) * turn;
+        use live3d::mill;
+        let meshes = self.mill.get_or_insert_with(|| [mill::rotor(), mill::sailcloth()].map(MeshBuffer::from_mesh));
+        instance.model *= mill::rotor_transform(angle);
         instance.aloft = true;
         instance.lighting = Lighting::Open;
         self.gpu.draw(view, meshes.iter(), instance);

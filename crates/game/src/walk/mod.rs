@@ -4,6 +4,7 @@ mod ground;
 #[cfg(not(target_arch = "wasm32"))]
 mod lineup;
 mod occlusion;
+pub(crate) use occlusion::Trace as BuildingLightTrace;
 pub(crate) mod portals;
 mod gpu;
 mod models;

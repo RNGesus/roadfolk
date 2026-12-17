@@ -6,6 +6,7 @@ mod art;
 mod clock;
 mod fx;
 mod gfx;
+mod mesh_buffer;
 mod mill3d;
 mod herds;
 mod hud;
@@ -1656,7 +1657,7 @@ impl Game {
     fn draw_building(&self, b: usize, z: f32) {
         let bl = &self.world.buildings[b];
         if let Some((mill, angle)) = self.live_mill(b) {
-            mill.draw(self.sp(bl.node), z, angle, sunlight::Light::at(self.world.tick), sunlight::condition(&self.world, bl).x);
+            mill.draw(self.sp(bl.node), z, angle, sunlight::Light::at(self.world.tick), sunlight::condition(&self.world, bl));
             return;
         }
         let sprite = self.art.get(bl.kind);

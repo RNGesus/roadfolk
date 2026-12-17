@@ -148,9 +148,9 @@ What held up:
   storehouse's to the yard. Not every building needs one; the pig farm has only windows.
 - **The same window band all round.** `kit::back_wall` sizes and spaces the windows from the
   band the front uses, so the back matches the front's rhythm.
-- **A walk-only model where the painting can't be extended.** The map's mill is a painted
-  tower with only two front faces. The walk draws its own mill from the kit, after the same
-  painting, and keeps the map's rotor.
+- **Keep the model shared when both views draw it live.** The mill uses the same kit-built
+  tower, bearing, and rotor on the map and in the walk. Its painted illustration guided
+  the model and serves as a stand-in during construction.
 - **Slopes get a footing, not stilts.** A building stands on the highest ground under its
   footprint, and the walk lays dry-stone courses from there down to the terrain. A plain flat
   skirt read as a concrete slab.

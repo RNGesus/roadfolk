@@ -1,12 +1,9 @@
-//! The mill as the walk sees it, from the kit, so it has a back: the map keeps its painted
-//! tower (`mill3d`), which shows only the two front faces. This follows that painting: a
-//! square stone storey with the door up a flight of steps under a little tiled porch, a
-//! half-timbered upper storey on a belt course, a steep hipped roof of pantiles with a chimney
-//! at its point, and a bearing on the front-left wall for the sails' axle (the walk turns
-//! `mill3d`'s rotor on it, at [`HUB`]). Windows look out of every side and a plain door at the
-//! back lets the sacks out to the yard.
-//!
-//! Not in [`super::models`]: the map bakes no sprite from it.
+//! The shared windmill: a square stone storey with steps under a tiled porch, a
+//! half-timbered upper storey, and a hipped pantile roof. On the front wall the
+//! modeled bearing carries the turning sails; the rear door opens onto the yard.
+mod rotor;
+
+pub(crate) use rotor::{rotor, sailcloth};
 use super::kit::{self, Frame, Hole, DOOR_H, DOOR_W, WALL};
 use super::{Geo, Mat, Model, Rng};
 use macroquad::prelude::*;
@@ -17,11 +14,24 @@ const STONE_TOP: f32 = 10.2;
 const BELT_TOP: f32 = 11.05;
 const TIMBER: f32 = 5.7;
 const EAVE: f32 = 18.8;
+/// Wall radii and heights for the map light falling through the recessed windows.
+pub(crate) const WALL_ENVELOPE: Vec4 = Vec4::new(STONE, TIMBER, BELT_TOP, EAVE);
 /// How far the hood over the front door reaches out from the wall.
 const PORCH: f32 = 0.8;
-/// Where the sails turn (their axle along +x): half a unit further out than on the painted
-/// tower, to clear this roof's overhang.
+/// Where the sails turn (their axle along +x), far enough out to clear the eaves.
 pub const HUB: Vec3 = Vec3::new(7.4, 0.0, 17.0);
+const FRONT_DOOR_U: f32 = 2.9;
+const FRONT_STEP_COUNT: usize = 3;
+const FRONT_STEP_RUN: f32 = 0.66;
+/// Center of the bottom tread, where the map path reaches the mill.
+pub const FRONT_TREAD: Vec2 = Vec2::new(
+    STONE + FRONT_STEP_COUNT as f32 * FRONT_STEP_RUN,
+    FRONT_DOOR_U + DOOR_W * 0.5 - STONE,
+);
+
+pub fn rotor_transform(angle: f32) -> Mat4 {
+    Mat4::from_translation(HUB) * Mat4::from_rotation_x(angle)
+}
 
 pub fn model() -> Model {
     let mut g = Geo::default();
@@ -39,7 +49,7 @@ pub fn model() -> Model {
 
     // The stone storey. Front (+x): the door up three steps, a small window beside it. The
     // others: a small window high up, and at the rear (-y) a door at the ground.
-    let (door_u, door_z) = (2.9, 1.5);
+    let (door_u, door_z) = (FRONT_DOOR_U, 1.5);
     let door = Hole { u: (door_u, door_u + DOOR_W), z: (door_z, door_z + DOOR_H) };
     let small = |u0: f32| Hole { u: (u0, u0 + 1.7), z: (5.6, 7.9) };
     let rear_door = Hole { u: (mid - DOOR_W * 0.5, mid + DOOR_W * 0.5), z: (0.45, 0.45 + DOOR_H) };
@@ -67,7 +77,10 @@ pub fn model() -> Model {
         f.boxed(&mut g, Mat::Limestone, 0.95, (-0.35, len + 0.35), (STONE_TOP, STONE_TOP + 0.4), (-WALL, 0.35), kit::BEVEL);
     }
     kit::door(&mut g, &mut rng, &stone[0], door_u, door_z, DOOR_W, DOOR_H);
-    kit::steps(&mut g, &mut rng, &stone[0], door_u - 0.5, door_u + DOOR_W + 0.5, 3, door_z / 3.0, 0.66);
+    kit::steps(
+        &mut g, &mut rng, &stone[0], door_u - 0.5, door_u + DOOR_W + 0.5,
+        FRONT_STEP_COUNT, door_z / FRONT_STEP_COUNT as f32, FRONT_STEP_RUN,
+    );
     // The hood over the door, as in the painting: shallow, as the sails sweep just in front of
     // it (`nothing_stands_where_the_sails_turn`).
     let porch = stone[0].at(door_u + DOOR_W * 0.5, door_z + DOOR_H + 1.5, 0.0);
@@ -84,7 +97,7 @@ pub fn model() -> Model {
     for (i, (f, hole)) in timber.iter().zip(timber_holes).enumerate() {
         let holes = [hole];
         f.boxed(&mut g, Mat::Oak, kit::jitter(&mut rng, 0.05), (-0.3, tlen + 0.3), (STONE_TOP + 0.4, BELT_TOP), (-WALL, 0.42), kit::BEVEL);
-        kit::plaster(&mut g, &mut rng, f, tlen, (BELT_TOP, EAVE), &holes);
+        kit::plaster_with_light_samples(&mut g, &mut rng, f, tlen, (BELT_TOP, EAVE), &holes, 1.0);
         kit::half_timber(&mut g, &mut rng, f, tlen, (BELT_TOP, EAVE), &holes);
         let (w, h) = (hole.u.1 - hole.u.0, hole.z.1 - hole.z.0);
         if i == 0 {

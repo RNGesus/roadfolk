@@ -263,7 +263,7 @@ crates/game   macroquad renderer + input; turns clicks into sim::Command
   preview.rs    map preview for seeds and saves: terrain contours, roads, buildings, HQ
   digs.rs       dig-site placement, costs and `?agent` ruin/portal state
   store.rs      files natively, localStorage in the browser; clipboard, clock
-assets/buildings  illustrated stand-ins and references, map mill textures, and offline art inputs
+assets/buildings  illustrated stand-ins and references, windmill sailcloth, and offline art inputs
 tools/sprites     optional offline FLUX generation and variant picker
 ```
 The renderer only reads `World` and sends `Command`s, so the sim can be driven headless
@@ -279,7 +279,7 @@ The renderer only reads `World` and sends `Command`s, so the sim can be driven h
 - **Modelled illustrations:** buildings, trees, stone heaps and grain fields are made in
   `crates/game/src/live3d/` and baked into map sprites after startup. Paintings in
   `assets/buildings/sprites/illustrated/` serve as menu art, stand-ins and visual references.
-  The overhead mill renders in 3D each frame with its own textures (`mill3d.rs`).
+  The mill uses the same live tower, bearing, and sails on the map and in the walk (`live3d/mill.rs`).
 
 `--lineup` (`?lineup`) shows each building model beside its painting; `--lineup --nature` shows
 the trees, stone heaps and fields. `--walk-lineup DIR` shows the walk models from four sides.
@@ -293,8 +293,8 @@ See [docs/art-notes.md](docs/art-notes.md),
 `tools/sprites/` made the old painted set, which is no longer shipped. The offline generator,
 manifest, reference image, picker and variant metadata are kept for possible future art work;
 rembg is an optional matte tool for that pipeline. Picker exports to `assets/buildings/sprites/`
-are not read by the game. The illustrated paintings in `sprites/illustrated/` and the map mill
-textures in `mill3d/` are separate runtime assets.
+are not read by the game. The illustrated paintings in `sprites/illustrated/` and the windmill sailcloth in
+`mill3d/` are separate runtime assets.
 
 ## Testing
 
