@@ -26,7 +26,19 @@ The [Fisher gameplay shot](fisher-gameplay.png) uses the command above. For the 
 
 The blind review compares the yard props and the worn ground beneath them. The original [Woodcutter capture](woodcutter-walk.png) already shows horizontal streaks across the left cottage. The final review excludes that existing rendering issue.
 
-The other 20 trades are pending approval of the pilot. Dig sites stay unchanged.
+## Second batch
+
+[Issue 61](https://github.com/RNGesus/roadfolk/issues/61) adds another five yards. The [lineup](batch-2/yard-lineup.png) pairs the paintover on the left with the game on the right. The [capture notes](batch-2/prompts.md) give both camera angles per trade.
+
+| Trade | Work areas |
+| --- | --- |
+| Forester | Nursery bed, potting bench and water barrel |
+| Sawmill | Seasoning planks, logs on skids and a spare saw blade |
+| Hunter | Game rack, dressing table and packing supplies |
+| Well | Water trough, pail bench and barrels |
+| Farm | Bound sheaves, straw bales and grain set out for collection |
+
+The [Hunter gameplay view](batch-2/hunter-gameplay.png) shows the flag approach. The [close-up](batch-2/hunter-close.png) shows the cuts on the rack and workbench. All new props are static. Dig sites stay unchanged.
 
 ## Placement adjustments
 
