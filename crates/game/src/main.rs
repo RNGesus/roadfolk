@@ -2165,7 +2165,7 @@ fn draw_landmark(art: &art::RuinArt, vapour: &Texture2D, p: Vec2, z: f32, t: f32
                 MistSource::Capstone => {
                     // Spread the sparse wrap over the baked stone. Recover opacity
                     // above the crown so the curl stands out against grass and trees.
-                    (r * (1.2 - 0.15 * above), 0.8 + 0.8 * above)
+                    (r * (1.2 - 0.25 * above), 0.7 + 2.3 * above)
                 }
                 MistSource::Rim => {
                     // The curl crosses the dark opening and then the grass behind it.
