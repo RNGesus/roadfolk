@@ -527,7 +527,7 @@ pub fn models(hq_size: sim::Size) -> Vec<(sim::BuildingKind, Model)> {
 /// The mill has its own textured mesh in `mill3d`. Each but the mines comes with grass tucked
 /// round its foot ([`kit::foot_greenery`]).
 pub fn model(kind: sim::BuildingKind, hq_size: sim::Size) -> Option<Model> {
-    let mut m = bare_model(kind)?;
+    let mut m = bare_model(kind, hq_size)?;
     let seed = 0x6EA5 ^ (kind as u64).wrapping_mul(0x9E37);
     let size = if kind == sim::BuildingKind::Headquarters { hq_size } else { kind.size() };
     let half = footprint_half(size);
@@ -546,7 +546,7 @@ pub fn model(kind: sim::BuildingKind, hq_size: sim::Size) -> Option<Model> {
     Some(m)
 }
 
-fn bare_model(kind: sim::BuildingKind) -> Option<Model> {
+fn bare_model(kind: sim::BuildingKind, hq_size: sim::Size) -> Option<Model> {
     use sim::BuildingKind::*;
     Some(match kind {
         Bakery => bakery::model(),
@@ -571,7 +571,7 @@ fn bare_model(kind: sim::BuildingKind) -> Option<Model> {
         IronSmelter => smelter::model(),
         Armory => armory::model(),
         Mint => mint::model(),
-        Headquarters => if HQ_CASTLE.load(std::sync::atomic::Ordering::Relaxed) { castle::model() } else { headquarters::model() },
+        Headquarters => if HQ_CASTLE.load(std::sync::atomic::Ordering::Relaxed) { castle::model(hq_size == sim::Size::Castle) } else { headquarters::model() },
         WorksOffice => works_office::model(),
         // A stand-in until the dig stages are modelled (#17 step 3).
         DigSite => well::model(),
