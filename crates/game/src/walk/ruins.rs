@@ -37,7 +37,7 @@ pub(super) struct Meshes {
 }
 
 /// The ruins' stone is inked round its blocks as the stone heaps are; leaves and glow are not.
-fn inked(v: &Vertex) -> bool {
+pub(super) fn inked(v: &Vertex) -> bool {
     matches!(v.normal.w as i32, 2 | 3 | 13 | 14 | 18 | 20 | 21 | 22)
 }
 
@@ -167,6 +167,33 @@ pub(super) enum Brush {
 
 /// Depth, position, radius, colour and texture.
 pub(super) type Dot = (f32, Vec3, f32, Color, Brush);
+
+/// A soft fringe on the light itself, then a wider pool over the stone.
+/// Weight by projected arc length so the short ends don't flare up in profile.
+pub(super) fn portal_glow(frame: Mat4, cam: &Camera3D, dots: &mut Vec<Dot>) {
+    use live3d::ruins::portal::oval;
+    let eye = cam.position;
+    let toward = (eye - cam.target).normalize();
+    let strength = crate::tune::get("portal.rim-glow");
+    let spill = crate::tune::get("portal.crystal-glow");
+    let mut add = |p: Vec3, radius, alpha| {
+        let c = Color::new(0.13, 1., 0.85, alpha);
+        // Each quad writes depth across its transparent border. Sort the
+        // parallel planes along the view axis so one never clips the next.
+        dots.push(((eye - p).dot(toward), p, radius, c, Brush::Vapour));
+    };
+    let mut prev = frame.transform_point3(oval::rim(0.));
+    for i in 1..=128 {
+        let p = frame.transform_point3(oval::rim(i as f32 * std::f32::consts::TAU / 128.));
+        let span = (p - prev).cross(toward).length();
+        let lower = (1. - (p.z - frame.w_axis.z) / 4.).max(0.);
+        add(p + toward * 0.08, 0.56 + lower * 0.3, span * strength);
+        prev = p;
+    }
+    let jewel = frame.transform_point3(Vec3::Z * 1.65);
+    add(jewel + toward * 1.1, 2.75, spill);
+    add(jewel + toward * 1.2, 1.35, spill * 0.7);
+}
 
 /// Turn the long source with its stone, keeping the wind fixed. The crystal
 /// spins beneath a plume that stays aimed through the break.

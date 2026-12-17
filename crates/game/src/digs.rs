@@ -36,7 +36,7 @@ pub fn ruin_json(world: &World, ruin: NodeId) -> String {
     json
 }
 
-/// Keep the original landmark tile and include the actual arch and safe landing separately.
+/// Keep the original landmark tile and include the reserved approach and safe landing separately.
 pub fn portals_json(world: &World) -> String {
     let list: Vec<_> = world.portals().into_iter().map(|p| {
         let (kind, n) = match p {

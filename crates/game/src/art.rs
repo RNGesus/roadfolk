@@ -13,7 +13,7 @@
 use macroquad::miniquad::{FilterMode, MipmapFilterMode, TextureParams};
 use macroquad::prelude::*;
 use sim::{BuildingKind, Size};
-use crate::live3d::{Emit, Pen};
+use crate::live3d::{ruins::portal::PortalArt, Emit, Pen};
 
 #[derive(Clone)]
 pub struct Sprite {
@@ -389,6 +389,8 @@ pub struct IllustratedArt {
     /// The landmark ruins the map has asked for (see [`Art::want_ruins`]), by kind and variant,
     /// each filling in as its stone and pieces bake.
     ruins: Vec<(RuinKey, RuinArt)>,
+    portals: [Option<crate::live3d::Baked>; 3],
+    portal_paintings: [Sprite; 3],
     /// Whether the map's art bakes at all (not for a walk-only test).
     map_baking: bool,
     /// The models still to bake (see [`IllustratedArt::advance`]): baking all of them takes a
@@ -430,6 +432,7 @@ enum Group {
     Animal,
     /// A ruin's stone (`None`) or one of its floating pieces.
     Ruin(RuinKey, Option<usize>),
+    Portal(PortalArt),
 }
 
 /// Which map art a ruin needs: its kind, its variant (accent), and how far it is turned from
@@ -439,7 +442,7 @@ pub type RuinKey = (sim::RuinKind, u8, i8);
 impl Group {
     fn room(self) -> usize {
         match self {
-            Group::Building(_) => 0,
+            Group::Building(_) | Group::Portal(_) => 0,
             Group::Nature => 1,
             Group::Animal => 2,
             Group::Ruin(..) => 3,
@@ -472,6 +475,7 @@ impl IllustratedArt {
             if let Some(baked) = pending.baker.step(job) {
                 match *group {
                     Group::Building(kind) => self.live.push((kind, baked)),
+                    Group::Portal(kind) => self.portals[kind as usize] = Some(baked),
                     Group::Nature => self.nature.push(baked),
                     Group::Animal => self.herd.push(baked),
                     Group::Ruin(key, piece) => {
@@ -541,6 +545,10 @@ impl IllustratedArt {
             if let Some(hq) = todo.iter().position(|(group, _)| *group == Group::Building(BuildingKind::Headquarters)) {
                 todo[..=hq].rotate_right(1);
             }
+            // A loaded game may already have the gateway beside headquarters.
+            for kind in [PortalArt::Dormant, PortalArt::Oval, PortalArt::Arch] {
+                todo.insert(1.min(todo.len()), (Group::Portal(kind), crate::live3d::ruins::portal::for_map(kind)));
+            }
         }
         let room = |g: usize| crate::live3d::Baker::room(todo.iter().filter(|(k, _)| k.room() == g).map(|(_, m)| m));
         let rooms = [room(0), room(1), room(2), (1, 1)];
@@ -557,6 +565,12 @@ impl IllustratedArt {
             herd: Vec::new(),
             nature: Vec::new(),
             ruins: Vec::new(),
+            portals: [None, None, None],
+            portal_paintings: [
+                Sprite::new(illustrated_png!("portal"), 43.),
+                Sprite::new(illustrated_png!("dormant"), 17.),
+                Sprite::new(illustrated_png!("oval"), 17.),
+            ],
             map_baking: true,
             pending: Some(pending),
             mill: crate::mill3d::Mill::new(),
@@ -628,6 +642,14 @@ impl Art {
     pub fn skip_map_baking(&mut self) {
         self.illustrated.pending = None;
         self.illustrated.map_baking = false;
+    }
+
+    pub fn portal_sprite(&self, kind: PortalArt) -> &Sprite {
+        self.portal(kind).map_or(&self.illustrated.portal_paintings[kind as usize], |art| &art.sprite)
+    }
+
+    pub fn portal(&self, kind: PortalArt) -> Option<&crate::live3d::Baked> {
+        self.illustrated.portals[kind as usize].as_ref()
     }
 
     /// Which map art `ruin` on `map` needs.

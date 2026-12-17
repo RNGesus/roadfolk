@@ -127,6 +127,7 @@ enum Sprite {
     Recruit(u32),
     /// A landmark ruin, by its index in `world.ruins`.
     Ruin(u32),
+    Portal(Vec2, live3d::ruins::portal::PortalArt),
 }
 
 struct Game {
@@ -463,7 +464,7 @@ async fn play(args: Args) {
     if args.lineup {
         game.art.skip_folk_baking();
     }
-    if args.walk_test {
+    if args.walk_test && !args.portal_test {
         // Keep the settlers, but use mesh buildings and the palette's illustrated icons.
         game.art.skip_map_baking();
     }
@@ -1298,6 +1299,18 @@ impl Game {
                 sprites.push((p.y, Sprite::Ruin(i as u32)));
             }
         }
+        for (gate, kind) in walk::portals::markers(&self.world) {
+            let p = gate.screen(self);
+            if on_screen(p, 50. * z) {
+                // A ruin bakes its entire apron into one sprite. Draw its inlay
+                // on top of that stone even on the far half of the apron.
+                let depth = match gate.portal {
+                    sim::Portal::Ruin(node) => p.y.max(self.sp(node).y),
+                    sim::Portal::Headquarters(_) => p.y,
+                };
+                sprites.push((depth, Sprite::Portal(p, kind)));
+            }
+        }
         for (i, c) in self.world.carriers.iter().enumerate() {
             let p = self.walker_pos(&c.walker);
             if on_screen(p, 20.0 * z) {
@@ -1354,6 +1367,10 @@ impl Game {
                     draw_deer(self.walker_pos(&a.walker), z, self.facing(&a.walker, id), a.walker.is_moving(), id, t);
                 }
                 Sprite::Flag(f) => self.draw_flag(f, z),
+                Sprite::Portal(p, kind) => {
+                    let sprite = self.art.portal_sprite(kind);
+                    sprite.draw(sprite.place(p, z), WHITE);
+                }
                 Sprite::Ruin(i) => {
                     let r = &self.world.ruins.all()[i as usize];
                     match self.art.ruin(&self.world.map, r) {
@@ -1386,11 +1403,6 @@ impl Game {
         }
 
         // Labels and markers sit on top of the graded image, like the HUD.
-        for g in walk::portals::gates(&self.world) {
-            let p = self.sp(g.arch);
-            draw_circle(p.x, p.y, 6. * z, DARKBLUE);
-            draw_circle_lines(p.x, p.y, 6. * z, 2. * z, SKYBLUE);
-        }
         if self.show_regions {
             self.draw_region_labels();
         }
@@ -1486,6 +1498,11 @@ impl Game {
                 thick_line(p, up(p, 12.0 * z), 2.0 * z);
             }
             Sprite::Worker(_) | Sprite::Recruit(_) => {}
+            Sprite::Portal(p, kind) => {
+                if let Some(portal) = self.art.portal(kind) {
+                    portal.shadow(p, z, &self.gfx.cast);
+                }
+            }
             Sprite::Ruin(i) => {
                 let r = &self.world.ruins.all()[i as usize];
                 let p = self.sp(r.node);
