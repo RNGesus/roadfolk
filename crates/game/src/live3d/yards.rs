@@ -802,17 +802,88 @@ fn sawmill_logs() -> Geo {
 
 fn sawmill_blade_stand() -> Geo {
     let mut g = Geo::default();
-    // A spare blade pinned to a braced upright, above the damp ground.
-    kit::block(&mut g, Mat::Oak, 1., vec3(-0.32, 0.1, FOOT), vec3(0.32, 0.7, 3.32), 0.08);
-    for x in [-1.65, 1.65] {
-        kit::strut(&mut g, Mat::Oak, vec3(x, 1.22, -0.2), vec3(0., 0.4, 2.92), Vec3::Y, 0.38);
-    }
-    kit::saw_blade(&mut g, vec3(0., 0., 2.65), Vec3::Y, 1.36, 16);
-    kit::rod(&mut g, Mat::Iron, Mat::Iron, 1., vec3(0., -0.38, 2.65), vec3(0., 0.82, 2.65), 0.32, 8);
+    let mut rng = Rng::new(0x005A_0003);
+    // The spare hangs behind a post by its bore. The working saw has its own drive hub.
+    let centre = vec3(0., 0., 2.92);
+    kit::block(&mut g, Mat::Oak, 1.12, vec3(-0.31, -0.62, FOOT), vec3(0.31, -0.09, 3.32), 0.065);
+    kit::block(&mut g, Mat::Endgrain, 0.80, vec3(-0.30, -0.61, 3.29), vec3(0.30, -0.10, 3.37), 0.03);
+    let pin = centre - Vec3::Y * 0.92;
+    kit::rod(&mut g, Mat::Iron, Mat::Iron, 1., pin, centre + Vec3::Y * 0.28, 0.12, 8);
+    kit::rod(&mut g, Mat::Iron, Mat::Steel, 1., pin + Vec3::Y * 0.06, pin + Vec3::Y * 0.31, 0.22, 8);
+    kit::ball(&mut g, Mat::Steel, 1.28, pin, 0.135, 0.95);
+
+    // Short hooked teeth with a bright ground edge around both sides of the plate.
+    g.one_part(|g| {
+        let pitch = TAU / 16.;
+        let tooth = [(0., 1.17), (0.25, 1.31), (0.64, 1.39), (0.81, 1.38), (0.70, 1.22), (0.84, 1.16), (1., 1.17)];
+        for i in 0..16 {
+            let at = |(t, r): (f32, f32)| {
+                let a = (i as f32 + t) * pitch;
+                vec3(a.cos(), 0., a.sin()) * r
+            };
+            for edge in tooth.windows(2) {
+                let (a, b) = (at(edge[0]), at(edge[1]));
+                let out = (b - a).cross(-Vec3::Y).normalize();
+                let side = Vec3::Y * 0.045;
+                g.face(Mat::Steel, 0.8, out, &[centre + a + side, centre + b + side, centre + b - side, centre + a - side], &[Vec2::ZERO; 4]);
+                for n in [-Vec3::Y, Vec3::Y] {
+                    let (p, q) = if n.y < 0. { (a, b) } else { (b, a) };
+                    let c = centre + n * 0.095;
+                    let light = 1.20 + 0.09 * (2. * i as f32 * pitch).sin();
+                    g.face(Mat::Steel, light, n, &[c, c + p * 0.94, c + q * 0.94], &[Vec2::ZERO; 3]);
+                    let bevel = [c + p * 0.94, centre + p + n * 0.045, centre + q + n * 0.045, c + q * 0.94];
+                    g.face(Mat::Steel, 1.38, (n + out * 0.68).normalize(), &bevel, &[Vec2::ZERO; 4]);
+                }
+            }
+        }
+    });
+    tuft_ring(&mut g, &mut rng, &[vec2(-0.42, -0.38), vec2(0.32, -0.52)]);
     g
 }
 
 // ------------------------------------------------------------------ Hunter
+
+/// A shank cut lengthwise. The rind runs round the full pear-shaped cut on both faces.
+fn haunch(g: &mut Geo, top: Vec3, lean: f32, shade: f32) {
+    let turn = Quat::from_rotation_z(lean);
+    let at = |x, y, z| top + turn * vec3(x, y, z);
+    kit::rod(g, Mat::Bone, Mat::Bone, 1., top, at(0., 0., -0.61), 0.115, 7);
+    for x in [-0.105, 0.105] {
+        kit::ball(g, Mat::Bone, 1., at(x, 0., -0.07), 0.135, 1.1);
+    }
+    kit::lathe(g, Mat::Bark, 0.84, top, -Vec3::Z, &[(0.145, 0.15), (0.17, 0.23), (0.145, 0.29)], 8);
+    let outline = [
+        (-0.17, 1.13), (-0.29, 0.99), (-0.39, 0.63), (-0.64, 0.06), (-0.68, -0.25),
+        (-0.59, -0.51), (-0.38, -0.68), (-0.05, -0.73), (0.29, -0.68), (0.53, -0.52),
+        (0.63, -0.28), (0.62, 0.04), (0.41, 0.48), (0.26, 0.95), (0.18, 1.13),
+    ];
+    let c = at(0., 0., -1.54);
+    for sign in [-1., 1.] {
+        let n = turn * Vec3::Y * sign;
+        let face = c + n * 0.32;
+        let point = |i: usize| {
+            let (x, z) = outline[i % outline.len()];
+            turn * vec3(x, 0., z)
+        };
+        for i in 0..outline.len() {
+            let (p, q) = if sign < 0. { (point(i), point(i + 1)) } else { (point(i + 1), point(i)) };
+            let out = (q - p).cross(n).normalize();
+            let flank = [c + p, c + q, face + q * 0.91, face + p * 0.91];
+            g.face(Mat::Meat, shade * 0.76, (out + 0.22 * n).normalize(), &flank, &[Vec2::ZERO; 4]);
+            let rim = [face + p * 0.78, face + p * 0.91, face + q * 0.91, face + q * 0.78];
+            g.face(Mat::Bone, 1., n, &rim, &[Vec2::ZERO; 4]);
+            g.face(Mat::Meat, shade, n, &[face, face + p * 0.78, face + q * 0.78], &[Vec2::ZERO; 3]);
+        }
+        // Tapered seams of fat separating the muscles, with no central ring.
+        for (x, z, dx, dz, w) in [(-0.33, -0.38, 0.27, 0.52, 0.060), (-0.08, 0.10, 0.05, 0.46, 0.044),
+            (-0.10, 0.12, 0.34, -0.34, 0.066), (0.25, -0.18, 0.07, -0.28, 0.04)] {
+            let a = face + n * 0.012 + turn * vec3(x, 0., z);
+            let d = turn * vec3(dx, 0., dz);
+            let side = d.cross(n).normalize() * w;
+            g.face(Mat::Pig, 1.12, n, &[a, a + d * 0.46 + side, a + d, a + d * 0.52 - side], &[Vec2::ZERO; 4]);
+        }
+    }
+}
 
 fn hunter_game_rack() -> Geo {
     let mut g = Geo::default();
@@ -820,30 +891,17 @@ fn hunter_game_rack() -> Geo {
     for x in [-2.42, 2.42] {
         kit::block(&mut g, Mat::Oak, 0.92, vec3(x - 0.21, -1.32, 0.25), vec3(x + 0.21, 1.32, 0.70), 0.06);
         for y in [-1.2, 1.2] {
-            kit::strut(&mut g, Mat::Oak, vec3(x, y, -0.22), vec3(x, -y * 0.13, 5.85), Vec3::X, 0.49);
+            kit::strut(&mut g, Mat::Oak, vec3(x, y, -0.22), vec3(x, -y * 0.15, 5.85), Vec3::X, 0.53);
         }
     }
-    kit::log(&mut g, &mut rng, vec3(-2.95, 0., 5.3), vec3(2.95, 0., 5.3), 0.24);
-    // Three haunches hung by the shank, with a cord loop over the rail.
-    for (x, z, shade) in [(-1.48, 4.65, 0.91), (0., 4.26, 1.06), (1.48, 4.8, 0.98)] {
+    kit::log(&mut g, &mut rng, vec3(-2.95, 0., 5.3), vec3(2.95, 0., 5.3), 0.26);
+    for (x, z, lean, shade) in [(-1.5, 4.25, -0.13, 0.97), (0., 4.09, 0.07, 0.87), (1.5, 4.31, 0.20, 1.04)] {
         let top = vec3(x, 0., z);
-        for y in [-0.24, 0.24] {
-            kit::rope(&mut g, Mat::Sack, vec3(x, y, 5.36), top, 0.08);
+        for y in [-0.27, 0.27] {
+            kit::rope(&mut g, Mat::Wicker, vec3(x, y, 5.36), top - Vec3::Z * 0.23, 0.075);
         }
-        kit::rope(&mut g, Mat::Sack, vec3(x, -0.24, 5.36), vec3(x, 0.24, 5.36), 0.1);
-        kit::ball(&mut g, Mat::Bone, 1., top, 0.23, 0.86);
-        kit::rod(&mut g, Mat::Bone, Mat::Bone, 1., top, top - Vec3::Z * 0.94, 0.17, 7);
-        kit::lathe(&mut g, Mat::Meat, shade, top, -Vec3::Z, &[
-            (0., 0.5), (0.25, 0.56), (0.46, 1.14), (0.61, 1.84), (0.54, 2.26), (0.38, 2.48), (0., 2.55),
-        ], 9);
-        // A round cut across the haunch, with a pale rim and the marrow showing.
-        for side in [-1., 1.] {
-            let axis = Vec3::Y * side;
-            let face = top - Vec3::Z * 1.87 + axis * 0.41;
-            kit::lathe(&mut g, Mat::Bone, 0.93, face, axis, &[(0.46, 0.), (0.48, 0.17), (0.41, 0.23)], 10);
-            kit::disc(&mut g, Mat::Meat, shade * 1.18, face + axis * 0.23, axis, 0.41, 10);
-            kit::disc(&mut g, Mat::Bone, 1., face + axis * 0.24 + Vec3::X * 0.06, axis, 0.13, 7);
-        }
+        kit::lathe(&mut g, Mat::Wicker, 0.94, vec3(x, 0., 5.3), Vec3::X, &[(0.28, -0.10), (0.35, 0.), (0.28, 0.10)], 10);
+        haunch(&mut g, top, lean, shade);
     }
     tuft_ring(&mut g, &mut rng, &[vec2(-2.4, -1.15), vec2(2.45, 1.22)]);
     g
@@ -948,26 +1006,51 @@ fn well_barrels() -> Geo {
 
 // ------------------------------------------------------------------ Farm
 
+/// A fan of bound stalks. The alternating ridges and valleys carry through the tie.
+fn sheaf(g: &mut Geo, rng: &mut Rng, at: Vec3, h: f32) {
+    let turn = rng.range(0., TAU);
+    let folds = 12;
+    let profile = [(0.8, 0.), (0.76, 0.1), (0.43, 0.45), (0.43, 0.53), (0.70, 0.75)];
+    for i in 0..folds {
+        let shade = kit::jitter(rng, 0.12);
+        for half in 0..2 {
+            let ray = |j| kit::round(turn + TAU * j as f32 / (2 * folds) as f32) * if j % 2 == 0 { 0.83 } else { 1. };
+            let (a, b) = (ray(2 * i + half), ray(2 * i + half + 1));
+            for pair in profile.windows(2) {
+                let p = |d: Vec3, (r, z): (f32, f32)| at + d * r + Vec3::Z * (z * h);
+                let face = [p(a, pair[0]), p(b, pair[0]), p(b, pair[1]), p(a, pair[1])];
+                let normal = (face[1] - face[0]).cross(face[3] - face[0]).normalize();
+                g.face(Mat::Hay, shade, normal, &face, &[Vec2::ZERO; 4]);
+            }
+        }
+    }
+    let waist = at + Vec3::Z * (0.49 * h);
+    for dz in [-0.12, 0.12] {
+        kit::lathe(g, Mat::Wicker, 1.12, waist + Vec3::Z * dz, Vec3::Z,
+            &[(0.39, -0.13), (0.51, -0.10), (0.55, 0.), (0.51, 0.10), (0.39, 0.13)], 12);
+    }
+    // Offset two rings of ears. Each head tapers in steps to a pointed tip.
+    for i in 0..13 {
+        let inner = i >= 9;
+        let dir = kit::round(turn + TAU * i as f32 / if inner { 4. } else { 9. });
+        let axis = (Vec3::Z + dir * if inner { 0.10 } else { 0.31 }).normalize();
+        let base = at + dir * if inner { 0.12 } else { 0.52 } + Vec3::Z * (h * if inner { 0.70 } else { 0.64 });
+        let len = h * rng.range(0.27, 0.37);
+        let shade = kit::jitter(rng, 0.11);
+        kit::lathe(g, Mat::Hay, shade, base, axis, &[
+            (0.07, 0.), (0.21, len * 0.31), (0.145, len * 0.36),
+            (0.20, len * 0.56), (0.115, len * 0.61), (0.15, len * 0.74), (0., len),
+        ], 5);
+    }
+}
+
 fn farm_sheaves() -> Geo {
     let mut g = Geo::default();
     let mut rng = Rng::new(0x00FA_4001);
-    // Fan the ears out from a tight waist. Leave the ties visible from all sides.
-    for (x, y, h) in [(-2.46, 0.22, 3.85), (-0.82, -0.12, 4.35), (0.82, 0.2, 4.18), (2.46, -0.12, 3.65)] {
-        let at = vec3(x, y, -0.15);
-        kit::lathe(&mut g, Mat::Hay, kit::jitter(&mut rng, 0.09), at, Vec3::Z, &[
-            (0., 0.), (0.82, 0.), (0.68, h * 0.38), (0.48, h * 0.56), (0.78, h * 0.78), (0., h * 0.88),
-        ], 9);
-        kit::lathe(&mut g, Mat::Bark, 1., at, Vec3::Z, &[(0.59, h * 0.5), (0.55, h * 0.56), (0.6, h * 0.61)], 9);
-        for i in 0..7 {
-            let a = TAU * i as f32 / 7.;
-            let out = vec3(a.cos(), a.sin(), 0.);
-            let foot = at + Vec3::Z * (h * 0.65) + out * 0.31;
-            let ear = rng.range(0.28, 0.38) * h;
-            kit::lathe(&mut g, Mat::Wheat, kit::jitter(&mut rng, 0.09), foot, (Vec3::Z + out * 0.21).normalize(),
-                &[(0.16, 0.), (0.34, ear * 0.44), (0.26, ear * 0.79), (0., ear)], 6);
-        }
+    for (x, y, h) in [(-2.46, 0.22, 4.25), (-0.82, -0.12, 4.55), (0.82, 0.2, 4.43), (2.46, -0.12, 4.15)] {
+        sheaf(&mut g, &mut rng, vec3(x, y, -0.15), h);
     }
-    tuft_ring(&mut g, &mut rng, &[vec2(-1.52, -0.86), vec2(2.42, -0.55)]);
+    tuft_ring(&mut g, &mut rng, &[vec2(-1.52, -0.86), vec2(2.1, -0.55)]);
     g
 }
 
