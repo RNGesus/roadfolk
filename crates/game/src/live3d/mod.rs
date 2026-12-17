@@ -42,6 +42,8 @@ pub mod mill;
 pub mod animals;
 pub mod nature;
 pub mod ruins;
+#[allow(dead_code)] // Trial geometry, with no production caller yet.
+pub mod sweep;
 pub mod yards;
 pub mod kit;
 pub mod lineup;
