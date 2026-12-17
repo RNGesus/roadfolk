@@ -295,13 +295,13 @@ fn trade_slots(kind: BuildingKind) -> &'static [Slot] {
         Slot { cluster: SawmillLogs, yaw: FACE_SOUTH + 0.60, candidates: RIGHT },
         Slot {
             cluster: SawmillBladeStand,
-            yaw: FACE_SOUTH + 2.67,
+            yaw: FACE_SOUTH + 2.47,
             candidates: &[cand(-1., -0.75, 4.0), cand(-1., -0.46, 3.2), cand(-0.5, -1., 1.5), cand(1., -0.5, 1.5)],
         },
     ];
 
     static HUNTER: &[Slot] = &[
-        Slot { cluster: HunterGameRack, yaw: FACE_SOUTH + 0.74, candidates: LEFT },
+        Slot { cluster: HunterGameRack, yaw: FACE_SOUTH + 0.85, candidates: LEFT },
         Slot { cluster: HunterDressingTable, yaw: FACE_SOUTH + 1.26, candidates: RIGHT },
         Slot { cluster: HunterPacking, yaw: FACE_SOUTH + 0.37, candidates: SIDE },
     ];
