@@ -1,6 +1,6 @@
 # Pixel settler fidelity
 
-Status: **implemented** in PR #12 (`8eaef90`) on `main` (Steps 1–4 shipped; Step 5 eye-level walk bake remains optional).
+PR #12 (`8eaef90`) introduced the map sprites. The first-person walk uses a separate projection for outdoor walkers (issue [#29](https://github.com/RNGesus/roadfolk/issues/29)).
 
 ## Before and after
 
@@ -64,7 +64,7 @@ Each settler selects an `Outfit` from its `Trade` (and for carriers, `id % 3 == 
 Only `BuildingKind::Quarry` maps to `Trade::Quarry`; other non-field trades fall back to `Trade::Carrier` and use carrier outfits / bare-headed carrier counter staff.
 
 - **Variants at zero extra ray-march cost:** `render_person_variants()` ray-marches each pose once into a `TexelGrid` and shades **`VARIANTS = 3`** palette variants (skin tone, hair colour, trade-specific accent/cap colour, and beard toggle) sharing one neutral-grey `Mat::Shirt` tint layer.
-- Both overhead map (`main.rs`) and first-person walk (`walk/scene.rs`) select sprites via `Art::settler(trade, id, ...)` and `PixelFolk::worker(pose, id, ...)`.
+- The map and walk share the outfit, variant, facing and walk phase. The map uses `Art::settler` and the walk looks up the corresponding atlas cells with `pixfolk::walk_cells`. Both use `PixelFolk::worker` for field work.
 
 ### 4. Hue-shifted shading, rim light and inner seams
 
@@ -81,9 +81,28 @@ Only `BuildingKind::Quarry` maps to `Trade::Quarry`; other non-field trades fall
 - The game uses each outfit once its walking and carrying frames are complete.
 - Native `pixel_sheet` measurement for PR #12, excluding the new counter poses — **544 ray-marches in ~1.42 s** (40 startup carrier slots in ~110 ms, 504 background jobs in ~1.31 s).
 
-## Remaining / optional work
+## Eye-level walkers
 
-A dedicated sprite bake for the eye-level walk camera is tracked in [#29](https://github.com/RNGesus/roadfolk/issues/29).
+The [close-ups](concepts/settlers/eye-level-near.png), [walk views](concepts/settlers/eye-level-walk.png)
+and [three-second clip](concepts/settlers/eye-level-motion.mp4) compare the 8° walk bake (A) with the
+29.5° map bake (B). The lower angle shows less of each hat and keeps the soles visible. Both views
+use the same 4 × 4 rays per texel, face pass and palette variants. The near-horizontal bake measures
+depth along the view to separate overlapping limbs. Residents, field-work poses, animals and wares
+keep their existing art.
+
+The walk loads [one texture](../assets/walk-settlers.png) when it builds the scene. The 320 poses
+are baked offline so they add no jobs to the 12 ms pixel queue. Each outfit has 40 columns (empty or
+loaded, four facings, four strides and standing) and four rows (three bodies and a shared shirt mask).
+Each padded 32 × 48 cell anchors the feet at (16, 38). Returning to the same walk reuses the texture.
+
+After changing the figures, shading or outfit order, regenerate the atlas from the repository root.
+The last step losslessly compresses the PNG with Pillow. The workspace tests compare a sample of
+each outfit against a fresh bake.
+
+```sh
+WALK_ATLAS=/tmp/walk-settlers.png cargo test --locked -p roadfolk bake_walk_atlas -- --ignored
+python3 -I -c 'from PIL import Image; Image.open("/tmp/walk-settlers.png").save("assets/walk-settlers.png", optimize=True)'
+```
 
 ## Verification commands
 
