@@ -1,12 +1,31 @@
 #!/usr/bin/env bash
-# Exercise the rendered walk/build flow, then the dig flow, on a private display.
+# Run all three gameplay scenarios. --full adds screenshot-only art and PNGs.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-output_dir=${1:-target/walk-test}
-mkdir -p "$output_dir"
-cargo run --locked -p roadfolk -- --walk-test --seed 7 \
-    --screenshot "$output_dir/settlement.png"
-cargo run --locked -p roadfolk -- --dig-test --seed 7 \
-    --screenshot "$output_dir/dig.png"
-cargo run --locked -p roadfolk -- --portal-test --seed 7 \
-    --screenshot "$output_dir/portal.png"
+usage() {
+    echo "usage: $0 [--fast | --full [OUTPUT_DIR] | OUTPUT_DIR]" >&2
+    exit 2
+}
+
+case ${1:-} in
+    ''|--fast) output_dir= ;;
+    --full) shift; output_dir=${1:-target/walk-test} ;;
+    -*) usage ;;
+    *) output_dir=$1 ;; # Existing capture scripts pass just a directory.
+esac
+(( $# <= 1 )) || usage
+if [[ -n $output_dir ]]; then
+    mkdir -p -- "$output_dir"
+fi
+
+scenario() {
+    local capture=()
+    if [[ -n $output_dir ]]; then
+        capture=(--screenshot "$output_dir/$2.png")
+    fi
+    cargo run --locked -p roadfolk -- "$1" --seed 7 "${capture[@]}"
+}
+
+scenario --walk-test settlement
+scenario --dig-test dig
+scenario --portal-test portal

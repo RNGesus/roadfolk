@@ -437,21 +437,19 @@ pub fn dig_smoke(game: &mut Game, screenshot: Option<&str>, travel: bool) {
     assert_eq!(game.world.portals().len(), 2);
     if travel {
         game.site_open = None;
-        if screenshot.is_some() {
-            use crate::live3d::ruins::portal::PortalArt::*;
-            for kind in [Arch, Dormant, Oval] {
-                assert!(
-                    game.art.portal(kind).is_some(),
-                    "{kind:?} sprite missing from the map bake"
-                );
-            }
+        use crate::live3d::ruins::portal::PortalArt::*;
+        for kind in [Arch, Dormant, Oval] {
             assert!(
-                portals::markers(&game.world)
-                    .any(|(g, k)| g.portal == sim::Portal::Ruin(ruin) && k == Oval)
+                game.art.portal(kind).is_some(),
+                "{kind:?} sprite missing from the map bake"
             );
-            game.view.cam = game.node_pos[ruin as usize];
-            capture(game, screenshot, "ruin-map");
         }
+        assert!(
+            portals::markers(&game.world)
+                .any(|(g, k)| g.portal == sim::Portal::Ruin(ruin) && k == Oval)
+        );
+        game.view.cam = game.node_pos[ruin as usize];
+        capture(game, screenshot, "ruin-map");
         game.view.cam = game.node_pos[hq as usize];
         capture(game, screenshot, "map");
         game.run(Action::Walk);

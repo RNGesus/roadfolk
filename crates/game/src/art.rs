@@ -825,6 +825,17 @@ impl Art {
         self.illustrated.map_baking = false;
     }
 
+    /// Before the first frame of a screenshot-free portal test, keep the three
+    /// real portal sprites but don't queue buildings, nature or map ruins.
+    pub fn bake_only_portals(&mut self) {
+        self.illustrated.map_baking = false;
+        if let Some(pending) = &mut self.illustrated.pending {
+            pending
+                .todo
+                .retain(|(group, _)| matches!(group, Group::Portal(_)));
+        }
+    }
+
     pub fn portal_sprite(&self, kind: PortalArt) -> &Sprite {
         self.portal(kind)
             .map_or(&self.illustrated.portal_paintings[kind as usize], |art| {

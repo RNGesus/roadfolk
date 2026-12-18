@@ -517,10 +517,13 @@ async fn play(args: Args) {
         }
         return;
     }
-    if args.lineup {
+    let fast_test = args.walk_test && args.screenshot.is_none();
+    if args.lineup || fast_test {
         game.art.skip_folk_baking();
     }
-    if args.walk_test && !args.portal_test {
+    if fast_test && args.portal_test {
+        game.art.bake_only_portals();
+    } else if args.walk_test && !args.portal_test {
         // Keep the settlers, but use mesh buildings and the palette's illustrated icons.
         game.art.skip_map_baking();
     }
@@ -631,9 +634,9 @@ async fn frames(
             } else {
                 walk::smoke(&mut app.game, args.screenshot.as_deref());
             }
-        }
-        if args.walk_test && frame == 10 && args.screenshot.is_none() {
-            return;
+            if args.screenshot.is_none() {
+                return;
+            }
         }
         if let Some(path) = &args.screenshot
             && frame == screenshot_frame

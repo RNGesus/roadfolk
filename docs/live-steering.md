@@ -1,6 +1,6 @@
 # Live steering
 
-Use this when a bug still needs a repro, the order or duration of inputs matters, or the behavior only appears in a browser or on a GPU. For a known seed, settled sequence or visual comparison, prefer a launch flag, `./tools/test-walk.sh` or the [screenshot tools](../README.md#beforeafter-screenshots). The browser runs on real time, not the capture clock.
+Use this when a bug still needs a repro, the order or duration of inputs matters, or the behavior only appears in a browser or on a GPU. For a known seed, settled sequence or visual comparison, prefer a launch flag, `./tools/test-walk.sh` (add `--full` for screenshots) or the [screenshot tools](../README.md#beforeafter-screenshots). The browser runs on real time, not the capture clock.
 
 **Prefer first person for new trials.** Use `&walk` to start on foot. The overhead map remains available with `F` or by omitting `walk`.
 
