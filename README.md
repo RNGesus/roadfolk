@@ -309,7 +309,8 @@ are not read by the game. The illustrated paintings in `sprites/illustrated/` an
 ```sh
 cargo fmt --all -- --check
 cargo test -q --locked --workspace
-./tools/test-walk.sh                 # Linux with Xvfb, xauth and Mesa
+./tools/test-walk.sh                 # fast gameplay checks (Linux with Xvfb, xauth and Mesa)
+./tools/test-walk.sh --full          # same scenarios with the full visual captures
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo clippy --locked --workspace --lib --bins --target wasm32-unknown-unknown -- -D warnings
 python3 -I tools/web-dev.py --once
@@ -317,8 +318,17 @@ python3 -I -m unittest discover -s tools -p 'test_*.py'
 node --test tools/test_*.mjs
 ```
 
-GitHub Actions runs these checks on pull requests and pushes to `main`. It also runs
-[`cargo audit`](https://rustsec.org/) on those events and weekly, so advisories appear even
+On pull requests and pushes to `main`, GitHub Actions runs lint, Rust tests, fast gameplay,
+WebAssembly, tool tests and the security audit in parallel. Markdown-only changes and changes
+limited to documentation images or videos skip CI. A new push to a PR cancels its previous
+run. CI caches Rust dependencies and omits debug symbols, not debug assertions.
+
+The default walk test runs walk, dig and portal travel, including baking and checking all
+three portal sprites. It skips the rest of the map bake and screenshot-only scenes.
+For the full set of 29 PNGs, use `--full`. The nightly run (06:27 UTC) and **Actions → CI → Run workflow**
+also run the full suite and keep the `gameplay-screenshots` artifact for seven days.
+
+CI runs [`cargo audit`](https://rustsec.org/) on code changes and weekly, so advisories appear even
 when the lockfile hasn't changed. Vulnerabilities fail the job; informational warnings stay
 visible. Dependabot proposes weekly Cargo and GitHub Actions updates. Review changes to
 the vendored miniquad patch separately, especially headless Wayland capture.
@@ -327,10 +337,10 @@ For repeatable [performance comparisons](docs/performance.md), use a fixed map, 
 
 The walk test uses a fixed seed and disables saves. It checks movement, map orientation, first-person
 picking, placing a well, connecting it to headquarters and completing construction. It exits nonzero
-on failure and writes placement, route, construction, wildlife and settlement PNGs to `target/walk-test/`.
+on failure. In full mode it writes placement, route, construction, wildlife and settlement PNGs to `target/walk-test/`.
 Last it opens the stock from the headquarters on foot and sets stock targets with the panel's buttons, on foot
 (`settlement-stock.png`) and on the map (`settlement-stock-map.png`).
-Pass an output directory as the first argument to write the PNGs elsewhere.
+To save the PNGs elsewhere, use `./tools/test-walk.sh --full DIR` or the shorthand `./tools/test-walk.sh DIR`.
 
 The script then runs the dig test (`--dig-test`, see [docs/ruins.md](docs/ruins.md#digs)). The map view
 finds no ruin; on foot, a ruin seen from afar is found only when looked at. Then it stakes a dig site

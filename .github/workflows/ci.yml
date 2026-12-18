@@ -1,50 +1,114 @@
 name: CI
 on:
   pull_request:
+    paths-ignore: &docs
+      - '**/*.md'
+      - 'docs/**/*.png'
+      - 'docs/**/*.mp4'
   push:
     branches: [main]
+    paths-ignore: *docs
   workflow_dispatch:
   schedule:
-    - cron: "27 6 * * 1"
+    - cron: '27 6 * * 1' # Monday: full captures and the weekly audit
+    - cron: '27 6 * * 0,2-6' # Other nights: full captures only
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Omit debug symbols on runners, keeping debug assertions and overflow checks.
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+
 jobs:
-  checks:
+  rust:
     if: github.event_name != 'schedule'
+    name: ${{ matrix.check }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [lint, tests, wasm]
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - &rust
+        name: Use current stable Rust
+        run: rustup toolchain install stable --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown --no-self-update
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.check }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - if: matrix.check == 'lint'
+        run: cargo fmt --all -- --check
+      - if: matrix.check == 'lint'
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - if: matrix.check == 'tests'
+        run: cargo test -q --locked --workspace
+      - if: matrix.check == 'wasm'
+        run: cargo clippy --locked --workspace --lib --bins --target wasm32-unknown-unknown -- -D warnings
+      - if: matrix.check == 'wasm'
+        run: python3 -I tools/web-dev.py --once
+
+  gameplay:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - *checkout
+      - *rust
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-          package-manager-cache: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install native test dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends xvfb xauth libgl1-mesa-dri libglx-mesa0 libx11-6 libxi6
-      - name: Use current stable Rust
-        run: rustup toolchain install stable --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown --no-self-update
-      - run: cargo fmt --all -- --check
-      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      - run: cargo test -q --locked --workspace
-      - run: ./tools/test-walk.sh
-      - run: cargo clippy --locked --workspace --lib --bins --target wasm32-unknown-unknown -- -D warnings
-      - run: python3 -I tools/web-dev.py --once
+      - name: Test gameplay without screenshots
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        run: ./tools/test-walk.sh
+      - name: Run full gameplay captures
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: |
+          ./tools/test-walk.sh --full
+          shots=(target/walk-test/*.png)
+          test "${#shots[@]}" -eq 29
+      - name: Save gameplay screenshots
+        if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gameplay-screenshots
+          path: target/walk-test/*.png
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  tools:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
       - run: python3 -I -m unittest discover -s tools -p 'test_*.py'
       - run: node --test tools/test_*.mjs
 
   audit:
+    if: github.event_name != 'schedule' || github.event.schedule == '27 6 * * 1'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-audit
