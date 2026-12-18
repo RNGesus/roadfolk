@@ -320,8 +320,15 @@ node --test tools/test_*.mjs
 
 On pull requests and pushes to `main`, GitHub Actions runs lint, Rust tests, fast gameplay,
 WebAssembly, tool tests and the security audit in parallel. Markdown-only changes and changes
-limited to documentation images or videos skip CI. A new push to a PR cancels its previous
-run. CI caches Rust dependencies and omits debug symbols, not debug assertions.
+limited to documentation images or videos skip CI. Changes confined to JS, HTML or Python
+tools (except the web builder) run tool tests and the audit without compiling Rust.
+A new push to a PR cancels its previous run.
+
+CI caches Cargo dependencies and workspace crates. `sccache` reuses compiled libraries,
+including the vendored miniquad, across jobs. The linked gameplay binary and packaged web
+build have separate exact-match keys based on the toolchain and input trees (including
+embedded assets). Even on a hit, CI runs the gameplay assertions and verifies the web files
+and gzip round trip. Debug symbols are disabled only in CI; debug assertions stay enabled.
 
 The default walk test runs walk, dig and portal travel, including baking and checking all
 three portal sprites. It skips the rest of the map bake and screenshot-only scenes.

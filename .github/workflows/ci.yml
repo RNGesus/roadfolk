@@ -26,11 +26,42 @@ env:
   CARGO_PROFILE_TEST_DEBUG: '0'
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tools_only: ${{ steps.diff.outputs.tools_only }}
+    steps:
+      - id: diff
+        name: Check whether only scripts or web UI changed
+        if: github.event_name == 'pull_request' || (github.event_name == 'push' && !github.event.forced)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        shell: bash
+        run: |
+          # Compare returns at most 300 files. On truncation, errors or unknown paths,
+          # run everything. Check both sides of renames, including moved Rust files.
+          if gh api "repos/$GITHUB_REPOSITORY/compare/$BASE...$HEAD" | jq -e '
+            (.files | length) as $n | $n > 0 and $n < 300 and
+            all(.files[] | .filename, (.previous_filename // empty);
+              . != "tools/web-dev.py" and
+              test("^(tools/.*\\.(mjs|py)|web/.*\\.(html|js)|docs/.*\\.(png|mp4)|.*\\.md)$"))
+          '; then
+            echo 'tools_only=true' >> "$GITHUB_OUTPUT"
+          fi
+
   rust:
-    if: github.event_name != 'schedule'
+    needs: changes
+    if: github.event_name != 'schedule' && needs.changes.outputs.tools_only != 'true'
     name: ${{ matrix.check }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env: &compiler
+      RUSTC_WRAPPER: sccache
+      SCCACHE_GHA_ENABLED: 'on'
+      SCCACHE_GHA_RW_MODE: ${{ github.ref == 'refs/heads/main' && 'READ_WRITE' || 'READ_ONLY' }}
     strategy:
       fail-fast: false
       matrix:
@@ -43,9 +74,14 @@ jobs:
       - &rust
         name: Use current stable Rust
         run: rustup toolchain install stable --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown --no-self-update
+      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: v0.21.0
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          prefix-key: v1-rust
           key: ${{ matrix.check }}
+          cache-workspace-crates: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - if: matrix.check == 'lint'
         run: cargo fmt --all -- --check
@@ -56,28 +92,67 @@ jobs:
       - if: matrix.check == 'wasm'
         run: cargo clippy --locked --workspace --lib --bins --target wasm32-unknown-unknown -- -D warnings
       - if: matrix.check == 'wasm'
+        id: web-key
+        run: bash .github/ci-build-key.sh wasm >> "$GITHUB_OUTPUT"
+      - if: matrix.check == 'wasm'
+        id: web-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/web
+          key: web-${{ steps.web-key.outputs.hash }}
+      - if: matrix.check == 'wasm' && steps.web-cache.outputs.cache-hit != 'true'
         run: python3 -I tools/web-dev.py --once
+      - if: matrix.check == 'wasm'
+        name: Verify packaged web build
+        shell: bash
+        run: |
+          gzip -cd target/web/roadfolk.wasm.gz | cmp - target/web/roadfolk.wasm
+          for file in web/* assets/icon.svg vendor/miniquad/js/gl.js; do
+            cmp "$file" "target/web/${file##*/}"
+          done
 
   gameplay:
+    needs: changes
+    if: needs.changes.outputs.tools_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env: *compiler
     steps:
       - *checkout
       - *rust
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - id: game-key
+        run: bash .github/ci-build-key.sh gameplay >> "$GITHUB_OUTPUT"
+      - id: game-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
+          # Keep the linked executable outside target/ so Cargo cache pruning can't remove it.
+          path: ${{ runner.temp }}/roadfolk
+          key: game-${{ steps.game-key.outputs.hash }}
+      - if: steps.game-cache.outputs.cache-hit != 'true'
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: v0.21.0
+      - if: steps.game-cache.outputs.cache-hit != 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: v1-rust
+          cache-workspace-crates: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - if: steps.game-cache.outputs.cache-hit != 'true'
+        run: |
+          cargo build --locked -p roadfolk
+          cp target/debug/roadfolk "$RUNNER_TEMP/roadfolk"
       - name: Install native test dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends xvfb xauth libgl1-mesa-dri libglx-mesa0 libx11-6 libxi6
       - name: Test gameplay without screenshots
         if: github.event_name == 'pull_request' || github.event_name == 'push'
-        run: ./tools/test-walk.sh
+        run: ROADFOLK_BIN="$RUNNER_TEMP/roadfolk" ./tools/test-walk.sh
       - name: Run full gameplay captures
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: |
-          ./tools/test-walk.sh --full
+          ROADFOLK_BIN="$RUNNER_TEMP/roadfolk" ./tools/test-walk.sh --full
           shots=(target/walk-test/*.png)
           test "${#shots[@]}" -eq 29
       - name: Save gameplay screenshots

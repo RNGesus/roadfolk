@@ -23,7 +23,11 @@ scenario() {
     if [[ -n $output_dir ]]; then
         capture=(--screenshot "$output_dir/$2.png")
     fi
-    cargo run --locked -p roadfolk -- "$1" --seed 7 "${capture[@]}"
+    if [[ -n ${ROADFOLK_BIN:-} ]]; then
+        "$ROADFOLK_BIN" "$1" --seed 7 "${capture[@]}"
+    else
+        cargo run --locked -p roadfolk -- "$1" --seed 7 "${capture[@]}"
+    fi
 }
 
 scenario --walk-test settlement
