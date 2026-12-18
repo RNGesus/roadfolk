@@ -1111,13 +1111,13 @@ impl Game {
                 self.site_open = None;
             }
             Action::Palette => {
-                self.palette_open = !self.palette_open;
+                self.palette_open.toggle();
                 if self.palette_open {
                     self.office_open = None;
                 }
             }
             Action::Stock => {
-                self.stock_open = !self.stock_open;
+                self.stock_open.toggle();
                 if self.stock_open {
                     self.office_open = None;
                     self.site_open = None;
@@ -1139,7 +1139,7 @@ impl Game {
             }
             Action::Regions => {
                 if self.walk.is_none() {
-                    self.show_regions = !self.show_regions;
+                    self.show_regions.toggle();
                 }
             }
             Action::Walk => {
@@ -2197,8 +2197,8 @@ fn node_world(map: &Map, n: NodeId) -> Vec2 {
 // ------------------------------------------------------------------ sprites
 
 fn draw_polyline(pts: &[Vec2], width: f32, c: Color) {
-    for w in pts.windows(2) {
-        draw_line(w[0].x, w[0].y, w[1].x, w[1].y, width, c);
+    for [a, b] in pts.array_windows() {
+        draw_line(a.x, a.y, b.x, b.y, width, c);
     }
     for p in pts {
         draw_circle(p.x, p.y, width / 2.0, c);

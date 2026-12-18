@@ -6,7 +6,8 @@ A small Settlers-like proof of concept: flags, roads, one carrier per road (plus
 goods routed over the flag graph to the nearest consumer or warehouse, construction sites requesting materials,
 and 26 data-driven building kinds (24 placeable, plus headquarters and dig sites) covering the wood/stone, food, mining and metal chains.
 
-All three workspace crates use Rust 2024. With rustup, `rust-toolchain.toml` selects stable Rust
+All three workspace crates use Rust 2024. The game requires Rust 1.100 or newer.
+With rustup, `rust-toolchain.toml` selects stable Rust
 and installs rustfmt, Clippy and the WebAssembly target. Run `rustup update stable` to get the latest release.
 
 ```

@@ -97,9 +97,9 @@ fn rounded(pts: &[Vec2], passes: usize, cut: f32) -> Vec<Vec2> {
             break;
         }
         let mut out = vec![v[0]];
-        for w in v.windows(2) {
-            out.push(w[0].lerp(w[1], cut));
-            out.push(w[0].lerp(w[1], 1.0 - cut));
+        for &[a, b] in v.array_windows() {
+            out.push(a.lerp(b, cut));
+            out.push(a.lerp(b, 1.0 - cut));
         }
         // Drop the cuts at the two ends, so the road still starts and ends on its flags.
         out.remove(1);
@@ -118,8 +118,7 @@ impl Strip {
         let step = 1.5 * z;
         let mut pts = vec![line[0]];
         let mut carry = 0.0;
-        for w in line.windows(2) {
-            let (a, b) = (w[0], w[1]);
+        for &[a, b] in line.array_windows() {
             let len = a.distance(b);
             let mut d = step - carry;
             while d < len {

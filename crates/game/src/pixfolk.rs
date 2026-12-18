@@ -1800,31 +1800,13 @@ impl PixelFolk {
             .by_ref()
             .take(OUTFIT_SLOTS * (1 + Trade::WORKER_TRADES.len()))
             .collect();
-        let workers = Pose::ALL
-            .iter()
-            .map(|_| {
-                (0..FACINGS)
-                    .map(|_| take_person(&mut it, POSE_FRAMES))
-                    .collect()
-            })
-            .collect();
-        let deer = (0..2)
-            .map(|_| {
-                (0..FACINGS)
-                    .map(|_| take_sprite(&mut it, GRAZE + 1))
-                    .collect()
-            })
-            .collect();
-        let donkey = (0..FACINGS)
-            .map(|_| take_sprite(&mut it, WALK_FRAMES))
-            .collect();
-        let herd = (0..4)
-            .map(|_| {
-                (0..FACINGS)
-                    .map(|_| take_sprite(&mut it, WALK_FRAMES))
-                    .collect()
-            })
-            .collect();
+        let workers = Vec::from_fn(Pose::ALL.len(), |_| {
+            Vec::from_fn(FACINGS, |_| take_person(&mut it, POSE_FRAMES))
+        });
+        let mut animal = |frames| Vec::from_fn(FACINGS, |_| take_sprite(&mut it, frames));
+        let deer = Vec::from_fn(2, |_| animal(GRAZE + 1));
+        let donkey = animal(WALK_FRAMES);
+        let herd = Vec::from_fn(4, |_| animal(WALK_FRAMES));
         let wares = take_sprite(&mut it, WARES.len());
         debug_assert!(it.next().is_none(), "every uploaded item was consumed");
         PixelFolk {

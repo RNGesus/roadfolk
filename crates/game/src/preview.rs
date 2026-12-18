@@ -145,8 +145,8 @@ impl Preview {
 
         let road = Color::from_rgba(214, 188, 140, 255);
         for path in &self.roads {
-            for w in path.windows(2) {
-                let (a, b) = (at(w[0]), at(w[1]));
+            for &[start, end] in path.array_windows() {
+                let (a, b) = (at(start), at(end));
                 draw_line(a.x, a.y, b.x, b.y, (k * 0.35).max(1.0), road);
             }
         }
