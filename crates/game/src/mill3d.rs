@@ -5,7 +5,7 @@ mod geometry;
 use geometry::MillGeometry;
 use macroquad::prelude::*;
 
-use crate::live3d::{mill, shadow_matrix, UNIT, VIEW};
+use crate::live3d::{UNIT, VIEW, mill, shadow_matrix};
 
 const FRAME: f32 = 42.0;
 const CENTRE_Z: f32 = 11.0;

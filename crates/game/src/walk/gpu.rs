@@ -1,11 +1,10 @@
 //! Immutable walk geometry. Macroquad still batches roads, flags and billboards; each raw
 //! pass flushes that work first and loads the same color/depth buffers without clearing them.
-use crate::sunlight::Light;
 pub(super) use crate::mesh_buffer::MeshBuffer;
+use crate::sunlight::Light;
 use macroquad::miniquad::{
-    self as mq, BufferLayout, Comparison, CullFace,
-    PassAction, PipelineParams, RenderingBackend, ShaderMeta, TextureId, UniformBlockLayout,
-    UniformsSource, VertexAttribute, VertexFormat,
+    self as mq, BufferLayout, Comparison, CullFace, PassAction, PipelineParams, RenderingBackend,
+    ShaderMeta, TextureId, UniformBlockLayout, UniformsSource, VertexAttribute, VertexFormat,
 };
 use macroquad::prelude::*;
 
@@ -25,7 +24,12 @@ pub(super) const INSTANCE_UNIFORMS: [(&str, UniformType); 10] = [
 ];
 
 pub(super) fn pipeline_params(cull_face: CullFace) -> PipelineParams {
-    PipelineParams { depth_test: Comparison::LessOrEqual, depth_write: true, cull_face, ..Default::default() }
+    PipelineParams {
+        depth_test: Comparison::LessOrEqual,
+        depth_write: true,
+        cull_face,
+        ..Default::default()
+    }
 }
 
 pub(super) struct View {
@@ -45,7 +49,15 @@ impl View {
         let gl = unsafe { get_internal_gl() }.quad_gl;
         let pass = gl.get_active_render_pass();
         let projection = gl.get_projection_matrix();
-        Self { projection, pass, viewport: cam.viewport, sun, eye: cam.position, haze: 1., light: Light::at(0) }
+        Self {
+            projection,
+            pass,
+            viewport: cam.viewport,
+            sun,
+            eye: cam.position,
+            haze: 1.,
+            light: Light::at(0),
+        }
     }
 }
 
@@ -71,7 +83,15 @@ pub(super) struct Instance {
 
 impl Instance {
     pub fn at(model: Mat4) -> Self {
-        Self { model, cut: OPEN_CUT, lamp: Vec4::ZERO, ghost: Vec4::ZERO, lighting: Lighting::Open, condition: Vec4::ZERO, aloft: false }
+        Self {
+            model,
+            cut: OPEN_CUT,
+            lamp: Vec4::ZERO,
+            ghost: Vec4::ZERO,
+            lighting: Lighting::Open,
+            condition: Vec4::ZERO,
+            aloft: false,
+        }
     }
 }
 
@@ -102,15 +122,23 @@ pub(super) struct Renderer {
 impl Renderer {
     pub fn new(vertex: &str, fragment: &str) -> Self {
         let ctx = unsafe { get_internal_gl() }.quad_context;
-        let uniforms = [("Projection", UniformType::Mat4), ("Model", UniformType::Mat4)]
-            .into_iter()
-            .chain(INSTANCE_UNIFORMS)
-            .map(|(name, ty)| UniformDesc::new(name, ty))
-            .collect();
-        let shader = ctx.new_shader(
-            ShaderSource::Glsl { vertex, fragment },
-            ShaderMeta { uniforms: UniformBlockLayout { uniforms }, images: vec!["Texture".into()] },
-        ).expect("walk mesh shader");
+        let uniforms = [
+            ("Projection", UniformType::Mat4),
+            ("Model", UniformType::Mat4),
+        ]
+        .into_iter()
+        .chain(INSTANCE_UNIFORMS)
+        .map(|(name, ty)| UniformDesc::new(name, ty))
+        .collect();
+        let shader = ctx
+            .new_shader(
+                ShaderSource::Glsl { vertex, fragment },
+                ShaderMeta {
+                    uniforms: UniformBlockLayout { uniforms },
+                    images: vec!["Texture".into()],
+                },
+            )
+            .expect("walk mesh shader");
         let layout = [BufferLayout::default()];
         let attributes = [
             VertexAttribute::new("position", VertexFormat::Float3),
@@ -118,14 +146,34 @@ impl Renderer {
             VertexAttribute::new("color0", VertexFormat::Byte4),
             VertexAttribute::new("normal", VertexFormat::Float4),
         ];
-        let opaque = ctx.new_pipeline(&layout, &attributes, shader, pipeline_params(CullFace::Nothing));
+        let opaque = ctx.new_pipeline(
+            &layout,
+            &attributes,
+            shader,
+            pipeline_params(CullFace::Nothing),
+        );
         // Only the far side of the ink shell should show around a trunk or stone.
-        let ink = ctx.new_pipeline(&layout, &attributes, shader, pipeline_params(CullFace::Front));
+        let ink = ctx.new_pipeline(
+            &layout,
+            &attributes,
+            shader,
+            pipeline_params(CullFace::Front),
+        );
         let white = ctx.new_texture_from_rgba8(1, 1, &[255; 4]);
-        Self { shader, opaque, ink, white }
+        Self {
+            shader,
+            opaque,
+            ink,
+            white,
+        }
     }
 
-    pub fn draw<'a>(&self, view: &View, meshes: impl IntoIterator<Item = &'a MeshBuffer>, instance: Instance) {
+    pub fn draw<'a>(
+        &self,
+        view: &View,
+        meshes: impl IntoIterator<Item = &'a MeshBuffer>,
+        instance: Instance,
+    ) {
         let mut meshes = meshes.into_iter().peekable();
         if meshes.peek().is_some() {
             self.pass(view, false, |pass| pass.draw(meshes, instance));
@@ -141,7 +189,11 @@ impl Renderer {
         if let Some((x, y, w, h)) = view.viewport {
             ctx.apply_viewport(x, y, w, h);
         }
-        draw(&mut Pass { ctx, view, white: self.white });
+        draw(&mut Pass {
+            ctx,
+            view,
+            white: self.white,
+        });
         // Miniquad restores the default framebuffer and clears binding caches at pass end.
         // The next macroquad draw re-applies its own pipeline, viewport and scissor.
         ctx.end_render_pass();
@@ -165,7 +217,11 @@ pub(super) struct Pass<'a> {
 }
 
 impl Pass<'_> {
-    pub fn draw<'a>(&mut self, meshes: impl IntoIterator<Item = &'a MeshBuffer>, instance: Instance) {
+    pub fn draw<'a>(
+        &mut self,
+        meshes: impl IntoIterator<Item = &'a MeshBuffer>,
+        instance: Instance,
+    ) {
         let uniforms = Uniforms {
             projection: self.view.projection.to_cols_array(),
             model: instance.model.to_cols_array(),

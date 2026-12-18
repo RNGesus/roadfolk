@@ -8,7 +8,15 @@ use sim::{Map, NodeId};
 impl Shade {
     /// The portrait has a level lawn. In play, follow the actual terrain triangles
     /// outside the raised yard. Sample the sun mask further uphill on a falling slope.
-    pub fn draw(&self, material: &Material, light: Light, base: Vec3, yaw: f32, yard: f32, land: Option<(&Map, NodeId)>) {
+    pub fn draw(
+        &self,
+        material: &Material,
+        light: Light,
+        base: Vec3,
+        yaw: f32,
+        yard: f32,
+        land: Option<(&Map, NodeId)>,
+    ) {
         gl_use_material(material);
         material.set_uniform("Day", light.phase);
         let inverse = Vec2::from_angle(-yaw);
@@ -33,7 +41,12 @@ impl Shade {
         let corners = [vec2(-1., -1.), vec2(1., -1.), vec2(1., 1.), vec2(-1., 1.)];
         let lift = if land.is_some() { 0.13 } else { 0. };
         draw(
-            &corners.map(|q| vertex(base + Vec2::from_angle(yaw).rotate(q * yard).extend(lift), false)),
+            &corners.map(|q| {
+                vertex(
+                    base + Vec2::from_angle(yaw).rotate(q * yard).extend(lift),
+                    false,
+                )
+            }),
             &[0, 1, 2, 0, 2, 3],
         );
         if let Some((map, node)) = land {
@@ -101,7 +114,10 @@ void main() {
         ..Default::default()
     };
     load_material(
-        ShaderSource::Glsl { vertex, fragment: &fragment },
+        ShaderSource::Glsl {
+            vertex,
+            fragment: &fragment,
+        },
         MaterialParams {
             uniforms: vec![UniformDesc::new("Day", UniformType::Float4)],
             pipeline_params,

@@ -30,40 +30,69 @@ fn disconnected_demo_reports_route_disconnected_until_linked() {
     for seed in [1, 7, 42, 99] {
         let mut world = World::new(seed);
         let built = scenario::build_scenario(&mut world, Scenario::Disconnected);
-        assert!(built.len() >= 5, "seed {seed}: expected starter village + disconnected site");
+        assert!(
+            built.len() >= 5,
+            "seed {seed}: expected starter village + disconnected site"
+        );
 
         let disconnected: Vec<u32> = built
             .iter()
             .copied()
             .filter(|&b| !world.connected_to_hq(world.buildings[b as usize].flag))
             .collect();
-        assert_eq!(disconnected.len(), 1, "seed {seed}: exactly one disconnected site");
+        assert_eq!(
+            disconnected.len(),
+            1,
+            "seed {seed}: exactly one disconnected site"
+        );
         let stalled = disconnected[0] as usize;
 
         let mut metrics = TransportMetrics::new(&world);
         run_observed(&mut world, &mut metrics, TICKS_PER_SECOND * 180);
 
         let diags = metrics.diagnose_building(&world, stalled);
-        assert!(!diags.is_empty(), "seed {seed}: disconnected site should report missing wares");
         assert!(
-            diags.iter().all(|d| d.issue == SupplyIssue::RouteDisconnected),
+            !diags.is_empty(),
+            "seed {seed}: disconnected site should report missing wares"
+        );
+        assert!(
+            diags
+                .iter()
+                .all(|d| d.issue == SupplyIssue::RouteDisconnected),
             "seed {seed}: disconnected site should classify every missing ware as RouteDisconnected: {diags:?}"
         );
-        assert_eq!(metrics.summary(&world).disconnected_sites, 1, "seed {seed}: summary counts 1 disconnected site");
+        assert_eq!(
+            metrics.summary(&world).disconnected_sites,
+            1,
+            "seed {seed}: summary counts 1 disconnected site"
+        );
 
         // All connected starter sites should finish normally.
         for &id in &built {
             if id as usize != stalled {
-                assert!(world.buildings[id as usize].is_active(), "seed {seed}: connected site {id} finished");
+                assert!(
+                    world.buildings[id as usize].is_active(),
+                    "seed {seed}: connected site {id} finished"
+                );
             }
         }
 
         // Laying the single missing road unblocks the site and lets it finish.
         let flag = world.buildings[stalled].flag;
-        assert!(scenario::connect_flag(&mut world, flag), "seed {seed}: disconnected site is reachable");
+        assert!(
+            scenario::connect_flag(&mut world, flag),
+            "seed {seed}: disconnected site is reachable"
+        );
         run_observed(&mut world, &mut metrics, TICKS_PER_SECOND * 180);
-        assert!(world.buildings[stalled].is_active(), "seed {seed}: site finishes once connected");
-        assert_eq!(metrics.summary(&world).disconnected_sites, 0, "seed {seed}: no disconnected sites remain");
+        assert!(
+            world.buildings[stalled].is_active(),
+            "seed {seed}: site finishes once connected"
+        );
+        assert_eq!(
+            metrics.summary(&world).disconnected_sites,
+            0,
+            "seed {seed}: no disconnected sites remain"
+        );
     }
 }
 
@@ -72,7 +101,11 @@ fn long_road_demo_drives_high_transit_and_improves_when_split() {
     for seed in [1, 7, 42, 99] {
         let mut world = World::new(seed);
         let built = scenario::build_scenario(&mut world, Scenario::LongRoad);
-        assert!(built.len() >= 5, "seed {seed}: expected distant cluster of >= 5 buildings, got {}", built.len());
+        assert!(
+            built.len() >= 5,
+            "seed {seed}: expected distant cluster of >= 5 buildings, got {}",
+            built.len()
+        );
 
         let hq_flag = world.hq_flag();
         assert_eq!(
@@ -82,10 +115,16 @@ fn long_road_demo_drives_high_transit_and_improves_when_split() {
         );
         let spine_id = world.flags[hq_flag as usize].roads[0];
         let spine_steps = world.roads[spine_id as usize].path.len() - 1;
-        assert!(spine_steps >= 10, "seed {seed}: spine should be >= 10 steps, got {spine_steps}");
+        assert!(
+            spine_steps >= 10,
+            "seed {seed}: spine should be >= 10 steps, got {spine_steps}"
+        );
 
         for &b in &built {
-            assert!(world.connected_to_hq(world.buildings[b as usize].flag), "seed {seed}: site {b} connected");
+            assert!(
+                world.connected_to_hq(world.buildings[b as usize].flag),
+                "seed {seed}: site {b} connected"
+            );
         }
 
         // Compare against an identical world where we split the long spine into 3-4 step segments first.
@@ -100,9 +139,14 @@ fn long_road_demo_drives_high_transit_and_improves_when_split() {
                 let idx = base + delta;
                 idx > 1
                     && (idx as usize) + 2 < spine_path.len()
-                    && split_world.apply(Command::PlaceFlag(spine_path[idx as usize])).is_ok()
+                    && split_world
+                        .apply(Command::PlaceFlag(spine_path[idx as usize]))
+                        .is_ok()
             });
-            assert!(placed, "seed {seed}: split {k}/{segments} along long spine must succeed");
+            assert!(
+                placed,
+                "seed {seed}: split {k}/{segments} along long spine must succeed"
+            );
             placed_splits += 1;
         }
         assert_eq!(
@@ -150,7 +194,11 @@ fn bottleneck_demo_saturates_flag_and_diagnoses_delayed_sites() {
     for seed in [1, 7, 42, 99] {
         let mut world = World::new(seed);
         let built = scenario::build_scenario(&mut world, Scenario::Bottleneck);
-        assert!(built.len() >= 10, "seed {seed}: expected >= 10 bottleneck buildings, got {}", built.len());
+        assert!(
+            built.len() >= 10,
+            "seed {seed}: expected >= 10 bottleneck buildings, got {}",
+            built.len()
+        );
 
         let hq_flag = world.hq_flag();
         assert_eq!(
@@ -159,7 +207,10 @@ fn bottleneck_demo_saturates_flag_and_diagnoses_delayed_sites() {
             "seed {seed}: all HQ traffic must funnel through one spine road"
         );
         for &b in &built {
-            assert!(world.connected_to_hq(world.buildings[b as usize].flag), "seed {seed}: site {b} connected");
+            assert!(
+                world.connected_to_hq(world.buildings[b as usize].flag),
+                "seed {seed}: site {b} connected"
+            );
         }
 
         let mut metrics = TransportMetrics::new(&world);
@@ -187,8 +238,14 @@ fn bottleneck_demo_saturates_flag_and_diagnoses_delayed_sites() {
             "seed {seed}: bottleneck should cause >= 25s flag dwell, got {:.1}s",
             s.max_flag_dwell_secs
         );
-        assert!(s.blocked_carrier_secs > 0.0, "seed {seed}: full funnel flag should block carriers");
-        assert!(saw_delayed_diag, "seed {seed}: Works Office diagnostics should detect at least one delayed site");
+        assert!(
+            s.blocked_carrier_secs > 0.0,
+            "seed {seed}: full funnel flag should block carriers"
+        );
+        assert!(
+            saw_delayed_diag,
+            "seed {seed}: Works Office diagnostics should detect at least one delayed site"
+        );
     }
 }
 
@@ -197,16 +254,27 @@ fn shortage_demo_reports_stock_unavailable_on_connected_sites() {
     for seed in [1, 7, 42, 99] {
         let mut world = World::new(seed);
         let built = scenario::build_scenario(&mut world, Scenario::Shortage);
-        assert!(built.len() >= 14, "seed {seed}: expected >= 14 buildings, got {}", built.len());
+        assert!(
+            built.len() >= 14,
+            "seed {seed}: expected >= 14 buildings, got {}",
+            built.len()
+        );
 
         for &b in &built {
-            assert!(world.connected_to_hq(world.buildings[b as usize].flag), "seed {seed}: site {b} connected");
+            assert!(
+                world.connected_to_hq(world.buildings[b as usize].flag),
+                "seed {seed}: site {b} connected"
+            );
         }
 
         let mut metrics = TransportMetrics::new(&world);
         run_observed(&mut world, &mut metrics, TICKS_PER_SECOND * 240);
 
-        assert_eq!(world.stored()[Ware::Stone], 0, "seed {seed}: HQ stone stock should be exhausted");
+        assert_eq!(
+            world.stored()[Ware::Stone],
+            0,
+            "seed {seed}: HQ stone stock should be exhausted"
+        );
         let starved_sites: Vec<u32> = built
             .iter()
             .copied()
@@ -226,7 +294,10 @@ fn shortage_demo_reports_stock_unavailable_on_connected_sites() {
         let unfinished_storehouses: Vec<u32> = built
             .iter()
             .copied()
-            .filter(|&b| world.buildings[b as usize].kind == BuildingKind::Storehouse && !world.buildings[b as usize].is_active())
+            .filter(|&b| {
+                world.buildings[b as usize].kind == BuildingKind::Storehouse
+                    && !world.buildings[b as usize].is_active()
+            })
             .collect();
         let issues = metrics.settlement_issues(&world);
         for sh in unfinished_storehouses {
@@ -239,7 +310,11 @@ fn shortage_demo_reports_stock_unavailable_on_connected_sites() {
                 "seed {seed}: under-construction Storehouse {sh} must appear in settlement_issues"
             );
         }
-        assert_eq!(metrics.summary(&world).disconnected_sites, 0, "seed {seed}: no sites are disconnected");
+        assert_eq!(
+            metrics.summary(&world).disconnected_sites,
+            0,
+            "seed {seed}: no sites are disconnected"
+        );
     }
 }
 
@@ -259,9 +334,14 @@ fn long_road_spine_is_splittable_across_many_seeds() {
                 let idx = base + delta;
                 idx > 1
                     && (idx as usize) + 2 < spine_path.len()
-                    && world.apply(Command::PlaceFlag(spine_path[idx as usize])).is_ok()
+                    && world
+                        .apply(Command::PlaceFlag(spine_path[idx as usize]))
+                        .is_ok()
             });
-            assert!(placed, "seed {seed}: failed to place split {k}/{segments} along spine of {spine_steps} steps");
+            assert!(
+                placed,
+                "seed {seed}: failed to place split {k}/{segments} along spine of {spine_steps} steps"
+            );
         }
     }
 }
@@ -271,13 +351,18 @@ fn under_construction_storehouse_diagnosed_then_cleared_when_active() {
     let mut world = World::new(7);
     let hq = world.buildings[world.hq as usize].node;
     let spot = (0..world.map.len() as NodeId)
-        .filter(|&n| (4..=10).contains(&world.map.dist(n, hq)) && world.can_place(BuildingKind::Storehouse, n))
+        .filter(|&n| {
+            (4..=10).contains(&world.map.dist(n, hq))
+                && world.can_place(BuildingKind::Storehouse, n)
+        })
         .find(|&n| {
             let f = world.map.neighbor(n, SE).unwrap();
             world.flag_at(f).is_none() && world.map.road[f as usize].is_none()
         })
         .expect("free spot for an unconnected Storehouse");
-    world.apply(Command::PlaceBuilding(BuildingKind::Storehouse, spot)).unwrap();
+    world
+        .apply(Command::PlaceBuilding(BuildingKind::Storehouse, spot))
+        .unwrap();
     let sh = (world.buildings.len() - 1) as u32;
 
     let mut metrics = TransportMetrics::new(&world);
@@ -285,11 +370,17 @@ fn under_construction_storehouse_diagnosed_then_cleared_when_active() {
 
     let diags = metrics.diagnose_building(&world, sh as usize);
     assert!(
-        diags.iter().all(|d| d.issue == SupplyIssue::RouteDisconnected) && !diags.is_empty(),
+        diags
+            .iter()
+            .all(|d| d.issue == SupplyIssue::RouteDisconnected)
+            && !diags.is_empty(),
         "disconnected Storehouse site must report RouteDisconnected: {diags:?}"
     );
     assert!(
-        metrics.settlement_issues(&world).iter().any(|i| matches!(i.kind, IssueKind::DisconnectedSite { building } if building == sh)),
+        metrics
+            .settlement_issues(&world)
+            .iter()
+            .any(|i| matches!(i.kind, IssueKind::DisconnectedSite { building } if building == sh)),
         "disconnected Storehouse site must appear in settlement_issues"
     );
 
@@ -311,7 +402,10 @@ fn road_split_resets_peak_load_step_length() {
 
     let mut metrics = TransportMetrics::new(&world);
     run_observed(&mut world, &mut metrics, TICKS_PER_SECOND * 180);
-    let before = metrics.summary(&world).worst_road.expect("spine has load before split");
+    let before = metrics
+        .summary(&world)
+        .worst_road
+        .expect("spine has load before split");
     assert_eq!(before.0, spine_id);
     assert_eq!(before.2, orig_steps);
     let peak_before = before.1;
@@ -427,19 +521,26 @@ fn works_office_builds_round_trips_and_surfaces_settlement_issues() {
 
     let mut metrics = TransportMetrics::new(&world);
     run_observed(&mut world, &mut metrics, TICKS_PER_SECOND * 120);
-    assert!(world.buildings[office as usize].is_active(), "Works office finishes building");
+    assert!(
+        world.buildings[office as usize].is_active(),
+        "Works office finishes building"
+    );
 
     // Save/load round-trip preserves the Works office and checksum.
     let bytes = world.to_bytes();
     let loaded = World::from_bytes(&bytes).expect("world with WorksOffice loads");
     assert_eq!(loaded.checksum(), world.checksum());
-    assert_eq!(loaded.buildings[office as usize].kind, BuildingKind::WorksOffice);
+    assert_eq!(
+        loaded.buildings[office as usize].kind,
+        BuildingKind::WorksOffice
+    );
 
     // Settlement issue overview surfaces the disconnected Bakery and targets its flag.
     let issues = metrics.settlement_issues(&world);
     assert!(
-        issues.iter().any(|i| matches!(i.kind, IssueKind::DisconnectedSite { .. })),
+        issues
+            .iter()
+            .any(|i| matches!(i.kind, IssueKind::DisconnectedSite { .. })),
         "Works office issue overview should include the disconnected site: {issues:?}"
     );
 }
-

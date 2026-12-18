@@ -10,11 +10,27 @@ fn region_names_are_deterministic_and_unique() {
         let mut roots = HashSet::new();
         let mut names = HashSet::new();
         for r in regions.all() {
-            assert!(!r.root.trim().is_empty() && roots.insert(&r.root), "seed {seed}: {:?}", r.root);
-            assert!(r.name.contains(&r.root) && names.insert(&r.name), "seed {seed}: {:?}", r.name);
+            assert!(
+                !r.root.trim().is_empty() && roots.insert(&r.root),
+                "seed {seed}: {:?}",
+                r.root
+            );
+            assert!(
+                r.name.contains(&r.root) && names.insert(&r.name),
+                "seed {seed}: {:?}",
+                r.name
+            );
         }
         if [1, 7, 19, 31].contains(&seed) {
-            println!("Seed {seed}: {}", regions.all().iter().map(|r| r.name.as_str()).collect::<Vec<_>>().join(", "));
+            println!(
+                "Seed {seed}: {}",
+                regions
+                    .all()
+                    .iter()
+                    .map(|r| r.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
         }
     }
 }
@@ -30,7 +46,12 @@ fn regions_partition_the_map_into_connected_places_with_geographic_anchors() {
         assert!((5..=7).contains(&regions.all().len()), "seed {seed}");
         let hq = world.buildings[world.hq as usize].node;
         assert_eq!(regions.get(regions.at(hq)).kind, Seat);
-        assert_eq!(regions.get(regions.at(world.flags[world.hq_flag() as usize].node)).kind, Seat);
+        assert_eq!(
+            regions
+                .get(regions.at(world.flags[world.hq_flag() as usize].node))
+                .kind,
+            Seat
+        );
         let nodes = 0..map.len() as NodeId;
         let mut visited = HashSet::new();
         for r in regions.all() {
@@ -39,7 +60,10 @@ fn regions_partition_the_map_into_connected_places_with_geographic_anchors() {
                 Seat => assert_eq!(r.anchor, hq),
                 Lakeshore => {
                     assert_eq!(map.terrain[r.anchor as usize], Terrain::Grass);
-                    assert!(map.neighbors(r.anchor).any(|n| map.terrain[n as usize] == Terrain::Water));
+                    assert!(
+                        map.neighbors(r.anchor)
+                            .any(|n| map.terrain[n as usize] == Terrain::Water)
+                    );
                 }
                 Highland => assert_eq!(map.terrain[r.anchor as usize], Terrain::Mountain),
                 Woodland | Meadow => assert_eq!(map.terrain[r.anchor as usize], Terrain::Grass),
@@ -47,14 +71,20 @@ fn regions_partition_the_map_into_connected_places_with_geographic_anchors() {
             let mut queue = VecDeque::from([r.anchor]);
             visited.insert(r.anchor);
             while let Some(n) = queue.pop_front() {
-                queue.extend(map.neighbors(n).filter(|&m| regions.at(m) == r.id && visited.insert(m)));
+                queue.extend(
+                    map.neighbors(n)
+                        .filter(|&m| regions.at(m) == r.id && visited.insert(m)),
+                );
             }
             let area = nodes.clone().filter(|&n| regions.at(n) == r.id).count();
             assert!(area >= 20, "seed {seed}: {} only has {area} nodes", r.name);
         }
         assert_eq!(visited.len(), map.len(), "seed {seed}: region disconnected");
         for kind in [Lakeshore, Highland, Woodland, Meadow] {
-            assert!(regions.all().iter().any(|r| r.kind == kind), "seed {seed}: no {kind:?}");
+            assert!(
+                regions.all().iter().any(|r| r.kind == kind),
+                "seed {seed}: no {kind:?}"
+            );
         }
     }
 }
@@ -75,5 +105,8 @@ fn geography_survives_tree_changes_and_save_load_without_changing_simulation() {
         }
     }
     assert_eq!(world.regions(), regions);
-    assert_eq!(World::from_bytes(&world.to_bytes()).unwrap().regions(), regions);
+    assert_eq!(
+        World::from_bytes(&world.to_bytes()).unwrap().regions(),
+        regions
+    );
 }

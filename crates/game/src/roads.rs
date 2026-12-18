@@ -128,7 +128,10 @@ impl Strip {
             }
             carry = len - (d - step);
         }
-        if pts.last().is_none_or(|p| p.distance(*line.last().unwrap()) > step * 0.3) {
+        if pts
+            .last()
+            .is_none_or(|p| p.distance(*line.last().unwrap()) > step * 0.3)
+        {
             pts.push(*line.last().unwrap());
         }
         let n = pts.len();
@@ -151,12 +154,19 @@ impl Strip {
                 base * z * (1.0 + 0.16 * (noise(seed, s / 7.0) - 0.5) * 2.0 * ends)
             })
             .collect();
-        Strip { pts, nrm, half, kind, seed }
+        Strip {
+            pts,
+            nrm,
+            half,
+            kind,
+            seed,
+        }
     }
 
     /// A band along the road from `off + lo·half` to `off + hi·half` across it (plus `pad` px).
     fn band(&self, lo: f32, hi: f32, pad: f32, c: Color) {
-        let edge = |i: usize, k: f32| self.pts[i] + self.nrm[i] * (k * self.half[i] + k.signum() * pad);
+        let edge =
+            |i: usize, k: f32| self.pts[i] + self.nrm[i] * (k * self.half[i] + k.signum() * pad);
         for i in 0..self.pts.len().saturating_sub(1) {
             let (a0, a1, b0, b1) = (edge(i, lo), edge(i, hi), edge(i + 1, lo), edge(i + 1, hi));
             draw_triangle(a0, a1, b1, c);
@@ -199,7 +209,16 @@ pub fn draw(roads: &[Strip], flags: &[Vec2], z: f32) {
         disc(f, 4.3 * z, pal.edge);
     }
     for r in roads {
-        r.band(-1.0, 1.0, 0.0, if r.kind == Kind::Busy { pal.gravel } else { pal.dirt });
+        r.band(
+            -1.0,
+            1.0,
+            0.0,
+            if r.kind == Kind::Busy {
+                pal.gravel
+            } else {
+                pal.dirt
+            },
+        );
     }
     for &f in flags {
         disc(f, 3.8 * z, pal.dirt);
@@ -209,7 +228,11 @@ pub fn draw(roads: &[Strip], flags: &[Vec2], z: f32) {
         match r.kind {
             Kind::Path => r.band(-0.35, 0.35, 0.0, pal.worn),
             Kind::Road | Kind::Busy => {
-                let worn = if r.kind == Kind::Busy { pal.gravel_worn } else { pal.worn };
+                let worn = if r.kind == Kind::Busy {
+                    pal.gravel_worn
+                } else {
+                    pal.worn
+                };
                 r.band(-0.3, 0.3, 0.0, worn);
                 for (k, salt) in [(-0.5, 0x1234), (0.5, 0x8765)] {
                     r.rut(k, (0.45 * z).max(1.0), pal.rut, salt);
@@ -238,7 +261,11 @@ fn details(r: &Strip, z: f32, pal: &Palette) {
             let across = (h01(r.seed ^ 0xa11, i + 5000) - 0.5) * 1.2 * half;
             let q = p + n * across;
             let dark = h01(r.seed ^ 0xa11, i + 9000) < 0.6;
-            let c = if dark { Color::new(0.0, 0.0, 0.0, 0.07) } else { Color::new(1.0, 1.0, 0.9, 0.08) };
+            let c = if dark {
+                Color::new(0.0, 0.0, 0.0, 0.07)
+            } else {
+                Color::new(1.0, 1.0, 0.9, 0.08)
+            };
             let rad = (0.9 + 1.1 * h01(r.seed ^ 0xa11, i + 13000)) * z;
             draw_ellipse(q.x, q.y, rad * 1.6, rad, 0.0, c);
         }
@@ -251,14 +278,22 @@ fn details(r: &Strip, z: f32, pal: &Palette) {
             draw_rectangle(q.x, q.y, s, s * 0.7, pal.stone_light);
         }
         if h01(r.seed ^ 0x51ed, i) < tufts {
-            let side = if h01(r.seed ^ 0x51ed, i + 7777) < 0.5 { -1.0 } else { 1.0 };
+            let side = if h01(r.seed ^ 0x51ed, i + 7777) < 0.5 {
+                -1.0
+            } else {
+                1.0
+            };
             let base = (p + n * side * (half + 0.4 * z)).round();
             let blades = 2 + (h01(r.seed, i + 999) * 2.0) as i32;
             for b in 0..blades {
                 let x = base.x + (b as f32 - blades as f32 / 2.0) * 0.55 * px;
                 let h = (1.1 + 0.9 * h01(r.seed, i * 5 + b as u32)) * z;
                 let lean = (h01(r.seed, i * 7 + b as u32) - 0.5) * 0.8 * z;
-                let c = if b % 2 == 0 { pal.tuft_dark } else { pal.tuft_light };
+                let c = if b % 2 == 0 {
+                    pal.tuft_dark
+                } else {
+                    pal.tuft_light
+                };
                 draw_line(x, base.y, x + lean, base.y - h, (0.45 * z).max(1.0), c);
             }
         }

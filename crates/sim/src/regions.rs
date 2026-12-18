@@ -74,8 +74,12 @@ impl Landscape {
         match (kind, self.terrain) {
             (RegionKind::Lakeshore, Terrain::Grass) if self.water > 0 => Some(self.water * 20),
             (RegionKind::Highland, Terrain::Mountain) => Some(self.rock * 12),
-            (RegionKind::Woodland, Terrain::Grass) if self.woods >= Self::WOODLAND_THRESHOLD => Some((self.woods * 100.) as u32),
-            (RegionKind::Meadow, Terrain::Grass) if self.water == 0 && self.woods < Self::WOODLAND_THRESHOLD => {
+            (RegionKind::Woodland, Terrain::Grass) if self.woods >= Self::WOODLAND_THRESHOLD => {
+                Some((self.woods * 100.) as u32)
+            }
+            (RegionKind::Meadow, Terrain::Grass)
+                if self.water == 0 && self.woods < Self::WOODLAND_THRESHOLD =>
+            {
                 Some(((1. - self.woods) * 100.) as u32)
             }
             _ => None,
@@ -112,7 +116,12 @@ fn derive(map: &Map, seed: u64, hq: NodeId) -> Regions {
     let (_, forest) = landscape_noise(&mut Rng::new(seed), map.w, map.h);
     let land: Vec<_> = (0..map.len() as NodeId)
         .map(|n| {
-            let mut here = Landscape { terrain: map.terrain[n as usize], water: 0, rock: 0, woods: 0. };
+            let mut here = Landscape {
+                terrain: map.terrain[n as usize],
+                water: 0,
+                rock: 0,
+                woods: 0.,
+            };
             let mut count = 0;
             for m in std::iter::once(n).chain(map.neighbors(n)) {
                 here.water += u32::from(map.terrain[m as usize] == Terrain::Water);
@@ -124,12 +133,19 @@ fn derive(map: &Map, seed: u64, hq: NodeId) -> Regions {
             here
         })
         .collect();
-    let candidates: Vec<_> =
-        (0..map.len() as NodeId).filter(|&n| map.is_interior(n) && land[n as usize].terrain != Terrain::Water).collect();
+    let candidates: Vec<_> = (0..map.len() as NodeId)
+        .filter(|&n| map.is_interior(n) && land[n as usize].terrain != Terrain::Water)
+        .collect();
 
     let spacing = (map.w.min(map.h) / 6).clamp(2, 12);
     let mut sites = vec![(hq, Seat)];
-    let clearance = |n, sites: &[(NodeId, RegionKind)]| sites.iter().map(|&(a, _)| map.dist(n, a)).min().unwrap_or(0);
+    let clearance = |n, sites: &[(NodeId, RegionKind)]| {
+        sites
+            .iter()
+            .map(|&(a, _)| map.dist(n, a))
+            .min()
+            .unwrap_or(0)
+    };
     // Give each significant landscape a seat on dry ground, preferring recognizable local
     // terrain and then proximity to home. Well-spaced sites leave room for several steps inside.
     for kind in [Lakeshore, Highland, Woodland, Meadow] {
@@ -137,7 +153,11 @@ fn derive(map: &Map, seed: u64, hq: NodeId) -> Regions {
             .iter()
             .copied()
             .filter(|&n| clearance(n, &sites) >= spacing)
-            .filter_map(|n| land[n as usize].score(kind).map(|fit| (fit, Reverse(map.dist(n, hq)), n)))
+            .filter_map(|n| {
+                land[n as usize]
+                    .score(kind)
+                    .map(|fit| (fit, Reverse(map.dist(n, hq)), n))
+            })
             .max()
         {
             sites.push((n, kind));
@@ -176,7 +196,10 @@ fn derive(map: &Map, seed: u64, hq: NodeId) -> Regions {
         }
         by_node[n as usize] = id;
         let kind = places[id.0 as usize].kind;
-        for m in map.neighbors(n).filter(|&m| by_node[m as usize] == unclaimed) {
+        for m in map
+            .neighbors(n)
+            .filter(|&m| by_node[m as usize] == unclaimed)
+        {
             frontier.push(Reverse((cost + land[m as usize].cost(kind), id, m)));
         }
     }
@@ -184,9 +207,13 @@ fn derive(map: &Map, seed: u64, hq: NodeId) -> Regions {
 }
 
 fn name_places(seed: u64, sites: &[(NodeId, RegionKind)]) -> Vec<Region> {
-    const FIRST: &[&str] = &["Ar", "Bel", "Dor", "El", "Fen", "Har", "Mel", "Os", "Ran", "Tor", "Vel", "Wen"];
+    const FIRST: &[&str] = &[
+        "Ar", "Bel", "Dor", "El", "Fen", "Har", "Mel", "Os", "Ran", "Tor", "Vel", "Wen",
+    ];
     const MIDDLE: &[&str] = &["da", "do", "li", "ma", "ri", "ro", "ta", "tri"];
-    const LAST: &[&str] = &["ra", "den", "ja", "ka", "la", "mere", "mor", "na", "ren", "va"];
+    const LAST: &[&str] = &[
+        "ra", "den", "ja", "ka", "la", "mere", "mor", "na", "ren", "va",
+    ];
 
     let mut places: Vec<Region> = Vec::with_capacity(sites.len());
     for (i, &(anchor, kind)) in sites.iter().enumerate() {
@@ -204,7 +231,11 @@ fn name_places(seed: u64, sites: &[(NodeId, RegionKind)]) -> Vec<Region> {
         let pattern = rng.range(4);
         let root = loop {
             let first = pick(&mut rng, FIRST);
-            let middle = if rng.chance(55) { pick(&mut rng, MIDDLE) } else { "" };
+            let middle = if rng.chance(55) {
+                pick(&mut rng, MIDDLE)
+            } else {
+                ""
+            };
             let last = pick(&mut rng, LAST);
             let root = format!("{first}{middle}{last}");
             if !places.iter().any(|r| r.root == root) {
@@ -217,7 +248,13 @@ fn name_places(seed: u64, sites: &[(NodeId, RegionKind)]) -> Vec<Region> {
             2 => format!("{root}'s {word}"),
             _ => format!("The {root} {word}"),
         };
-        places.push(Region { id, kind, anchor, root, name });
+        places.push(Region {
+            id,
+            kind,
+            anchor,
+            root,
+            name,
+        });
     }
     places
 }

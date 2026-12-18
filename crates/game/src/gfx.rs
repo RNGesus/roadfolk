@@ -8,8 +8,13 @@
 //!   screen        <- scene + bloom, colour graded, vignetted
 //! The HUD is drawn on top of the screen afterwards so it stays crisp and ungraded.
 
-use crate::{shaders, sunlight::{self, Light}};
-use macroquad::miniquad::{BlendFactor, BlendState, BlendValue, Equation, PipelineParams, UniformType};
+use crate::{
+    shaders,
+    sunlight::{self, Light},
+};
+use macroquad::miniquad::{
+    BlendFactor, BlendState, BlendValue, Equation, PipelineParams, UniformType,
+};
 use macroquad::prelude::*;
 use sim::{Map, NodeId, Terrain};
 
@@ -46,18 +51,33 @@ pub struct Gfx {
     targets: Option<Targets>,
 }
 
-fn material(fragment: &str, uniforms: &[(&str, UniformType)], textures: &[&str], blend: bool) -> Material {
+fn material(
+    fragment: &str,
+    uniforms: &[(&str, UniformType)],
+    textures: &[&str],
+    blend: bool,
+) -> Material {
     let pipeline_params = PipelineParams {
         color_blend: blend.then(|| {
-            BlendState::new(Equation::Add, BlendFactor::Value(BlendValue::SourceAlpha), BlendFactor::OneMinusValue(BlendValue::SourceAlpha))
+            BlendState::new(
+                Equation::Add,
+                BlendFactor::Value(BlendValue::SourceAlpha),
+                BlendFactor::OneMinusValue(BlendValue::SourceAlpha),
+            )
         }),
         ..Default::default()
     };
     load_material(
-        ShaderSource::Glsl { vertex: shaders::PASS_VERTEX, fragment },
+        ShaderSource::Glsl {
+            vertex: shaders::PASS_VERTEX,
+            fragment,
+        },
         MaterialParams {
             pipeline_params,
-            uniforms: uniforms.iter().map(|(n, t)| UniformDesc::new(n, *t)).collect(),
+            uniforms: uniforms
+                .iter()
+                .map(|(n, t)| UniformDesc::new(n, *t))
+                .collect(),
             textures: textures.iter().map(|t| t.to_string()).collect(),
         },
     )
@@ -77,7 +97,10 @@ fn target_camera(rt: &RenderTarget) -> Camera2D {
 }
 
 fn full_screen(tex: &Texture2D) {
-    let params = DrawTextureParams { dest_size: Some(vec2(screen_width(), screen_height())), ..Default::default() };
+    let params = DrawTextureParams {
+        dest_size: Some(vec2(screen_width(), screen_height())),
+        ..Default::default()
+    };
     draw_texture_ex(tex, 0.0, 0.0, WHITE, params);
 }
 
@@ -117,7 +140,10 @@ impl Gfx {
             }
         }
         let dpi = screen_dpi_scale();
-        let size = ((screen_width() * dpi).max(1.0) as u32, (screen_height() * dpi).max(1.0) as u32);
+        let size = (
+            (screen_width() * dpi).max(1.0) as u32,
+            (screen_height() * dpi).max(1.0) as u32,
+        );
         if self.targets.as_ref().is_none_or(|t| t.size != size) {
             let small = |div: u32| {
                 let rt = render_target((size.0 / div).max(1), (size.1 / div).max(1));
@@ -126,12 +152,20 @@ impl Gfx {
             };
             let scene = render_target_msaa(size.0, size.1);
             scene.texture.set_filter(FilterMode::Linear);
-            self.targets = Some(Targets { size, scene, shadow: small(2), bloom_a: small(4), bloom_b: small(4) });
+            self.targets = Some(Targets {
+                size,
+                scene,
+                shadow: small(2),
+                bloom_a: small(4),
+                bloom_b: small(4),
+            });
         }
     }
 
     fn targets(&self) -> &Targets {
-        self.targets.as_ref().expect("Gfx::update must run before drawing")
+        self.targets
+            .as_ref()
+            .expect("Gfx::update must run before drawing")
     }
 
     /// Start the frame: render into the scene target.
@@ -142,7 +176,8 @@ impl Gfx {
 
     pub fn draw_terrain(&self, time: f32, zoom: f32, light: Light) {
         let s = light.shadow();
-        self.terrain.set_uniform("Light", vec3(-s.x, -s.y * 2., 1.).normalize());
+        self.terrain
+            .set_uniform("Light", vec3(-s.x, -s.y * 2., 1.).normalize());
         gl_use_material(&self.terrain);
         self.terrain.set_uniform("Time", time);
         self.terrain.set_uniform("Zoom", zoom);
@@ -166,20 +201,36 @@ impl Gfx {
         set_camera(&target_camera(&t.scene));
         let tex = &t.shadow.texture;
         gl_use_material(&self.shadow);
-        self.shadow.set_uniform("Texel", vec2(1.0 / tex.width(), 1.0 / tex.height()));
-        self.shadow.set_uniform("Tint", vec4(0.04, 0.07, 0.18, 0.15 + 0.27 * light.phase.y));
+        self.shadow
+            .set_uniform("Texel", vec2(1.0 / tex.width(), 1.0 / tex.height()));
+        self.shadow
+            .set_uniform("Tint", vec4(0.04, 0.07, 0.18, 0.15 + 0.27 * light.phase.y));
         full_screen(tex);
         gl_use_default_material();
     }
 
     /// Overlay the current light and age on the matching pose, without
     /// rebaking every combination of stock, lighting and age.
-    pub fn building(&self, sprite: &crate::art::Sprite, at: crate::art::Placement, condition: Vec4) {
+    pub fn building(
+        &self,
+        sprite: &crate::art::Sprite,
+        at: crate::art::Placement,
+        condition: Vec4,
+    ) {
         sprite.draw(at, WHITE);
         if let Some(surface) = &sprite.surface {
             gl_use_material(&self.surface);
             self.surface.set_uniform("Condition", condition);
-            draw_texture_ex(surface, at.pos.x, at.pos.y, WHITE, DrawTextureParams { dest_size: Some(at.size), ..Default::default() });
+            draw_texture_ex(
+                surface,
+                at.pos.x,
+                at.pos.y,
+                WHITE,
+                DrawTextureParams {
+                    dest_size: Some(at.size),
+                    ..Default::default()
+                },
+            );
             gl_use_default_material();
         }
     }
@@ -192,7 +243,8 @@ impl Gfx {
 
         set_camera(&target_camera(&t.bloom_a));
         gl_use_material(&self.bright);
-        self.bright.set_uniform("Texel", vec2(1.0 / scene.width(), 1.0 / scene.height()));
+        self.bright
+            .set_uniform("Texel", vec2(1.0 / scene.width(), 1.0 / scene.height()));
         full_screen(scene);
 
         let (bw, bh) = (t.bloom_a.texture.width(), t.bloom_a.texture.height());
@@ -208,8 +260,10 @@ impl Gfx {
 
         set_default_camera();
         gl_use_material(&self.composite);
-        self.composite.set_texture("Bloom", t.bloom_a.texture.clone());
-        self.composite.set_uniform("Aspect", vec2(screen_width() / screen_height(), 1.0));
+        self.composite
+            .set_texture("Bloom", t.bloom_a.texture.clone());
+        self.composite
+            .set_uniform("Aspect", vec2(screen_width() / screen_height(), 1.0));
         full_screen(scene);
         gl_use_default_material();
     }
@@ -220,7 +274,10 @@ fn terrain_chunks(map: &Map, tw: f32) -> Vec<Chunk> {
     let n = map.len();
     let ground = |n: NodeId| {
         let (x, y) = map.xy(n);
-        vec2(x as f32 * tw + if y % 2 == 1 { tw * 0.5 } else { 0.0 }, y as f32 * tw * 0.866)
+        vec2(
+            x as f32 * tw + if y % 2 == 1 { tw * 0.5 } else { 0.0 },
+            y as f32 * tw * 0.866,
+        )
     };
     let p3 = |n: NodeId| ground(n).extend(map.height[n as usize] as f32 * 7.0);
     let is_water = |n: NodeId| map.terrain[n as usize] == Terrain::Water;
@@ -229,8 +286,17 @@ fn terrain_chunks(map: &Map, tw: f32) -> Vec<Chunk> {
     let mut tris = Vec::new();
     for y in 0..map.h - 1 {
         for x in 0..map.w - 1 {
-            let (a, b, c, d) = (map.node(x, y), map.node(x + 1, y), map.node(x, y + 1), map.node(x + 1, y + 1));
-            let pair = if y % 2 == 0 { [[a, b, c], [b, d, c]] } else { [[a, d, c], [a, b, d]] };
+            let (a, b, c, d) = (
+                map.node(x, y),
+                map.node(x + 1, y),
+                map.node(x, y + 1),
+                map.node(x + 1, y + 1),
+            );
+            let pair = if y % 2 == 0 {
+                [[a, b, c], [b, d, c]]
+            } else {
+                [[a, d, c], [a, b, d]]
+            };
             tris.extend(pair);
         }
     }
@@ -296,16 +362,31 @@ fn terrain_chunks(map: &Map, tw: f32) -> Vec<Chunk> {
             let water = is_water(v);
             let sand = !water && map.neighbors(v).any(is_water);
             let mountain = map.terrain[i] == Terrain::Mountain;
-            let snow = if mountain { ((map.height[i] as f32 - 17.0) / 5.0).clamp(0.0, 1.0) } else { 0.0 };
-            vec4(sand as u8 as f32, mountain as u8 as f32, snow, water as u8 as f32)
+            let snow = if mountain {
+                ((map.height[i] as f32 - 17.0) / 5.0).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            vec4(
+                sand as u8 as f32,
+                mountain as u8 as f32,
+                snow,
+                water as u8 as f32,
+            )
         })
         .collect();
     for _ in 0..2 {
         fields = (0..n as NodeId)
             .map(|v| {
-                let (sum, cnt) = map.neighbors(v).fold((Vec4::ZERO, 0.0), |(s, c), m| (s + fields[m as usize], c + 1.0));
+                let (sum, cnt) = map.neighbors(v).fold((Vec4::ZERO, 0.0), |(s, c), m| {
+                    (s + fields[m as usize], c + 1.0)
+                });
                 let own = fields[v as usize];
-                if cnt > 0.0 { own * 0.5 + sum / cnt * 0.5 } else { own }
+                if cnt > 0.0 {
+                    own * 0.5 + sum / cnt * 0.5
+                } else {
+                    own
+                }
             })
             .collect();
     }
@@ -321,7 +402,12 @@ fn terrain_chunks(map: &Map, tw: f32) -> Vec<Chunk> {
             color: [byte(f.x), byte(f.y), byte(f.z), byte(d)],
             // The normal points up, so the shader rebuilds its z; that slot carries the height
             // above the water (capped: far from water it no longer matters).
-            normal: normals[i].try_normalize().unwrap_or(Vec3::Z).truncate().extend(above[i].min(64.0)).extend(f.w),
+            normal: normals[i]
+                .try_normalize()
+                .unwrap_or(Vec3::Z)
+                .truncate()
+                .extend(above[i].min(64.0))
+                .extend(f.w),
         }
     };
 
@@ -331,18 +417,33 @@ fn terrain_chunks(map: &Map, tw: f32) -> Vec<Chunk> {
     let rows = (DRAW_INDICES / ((map.w - 1) * 6)).clamp(1, CHUNK_ROWS);
     while y0 < map.h - 1 {
         let y1 = (y0 + rows).min(map.h - 1);
-        let nodes: Vec<NodeId> = (y0..=y1).flat_map(|y| (0..map.w).map(move |x| (x, y))).map(|(x, y)| map.node(x, y)).collect();
+        let nodes: Vec<NodeId> = (y0..=y1)
+            .flat_map(|y| (0..map.w).map(move |x| (x, y)))
+            .map(|(x, y)| map.node(x, y))
+            .collect();
         let local = |v: NodeId| {
             let (x, y) = map.xy(v);
             ((y - y0) * map.w + x) as u16
         };
         let indices = tris
             .iter()
-            .filter(|t| t.iter().map(|&v| map.xy(v).1).min().is_some_and(|y| y >= y0 && y < y1))
+            .filter(|t| {
+                t.iter()
+                    .map(|&v| map.xy(v).1)
+                    .min()
+                    .is_some_and(|y| y >= y0 && y < y1)
+            })
             .flat_map(|t| t.map(local))
             .collect();
         let vertices = nodes.iter().map(|&v| vertex(v)).collect();
-        chunks.push(Chunk { nodes, mesh: Mesh { vertices, indices, texture: None } });
+        chunks.push(Chunk {
+            nodes,
+            mesh: Mesh {
+                vertices,
+                indices,
+                texture: None,
+            },
+        });
         y0 = y1;
     }
     chunks
@@ -358,9 +459,17 @@ mod tests {
             let map = Map::generate(size, size, 7);
             let chunks = terrain_chunks(&map, 10.0);
             let triangles: usize = chunks.iter().map(|c| c.mesh.indices.len() / 3).sum();
-            assert_eq!(triangles, ((size - 1) * (size - 1) * 2) as usize, "size {size}: every triangle once");
+            assert_eq!(
+                triangles,
+                ((size - 1) * (size - 1) * 2) as usize,
+                "size {size}: every triangle once"
+            );
             for c in &chunks {
-                assert!(c.mesh.indices.len() <= DRAW_INDICES as usize, "size {size}: {} indices", c.mesh.indices.len());
+                assert!(
+                    c.mesh.indices.len() <= DRAW_INDICES as usize,
+                    "size {size}: {} indices",
+                    c.mesh.indices.len()
+                );
                 assert!(c.mesh.vertices.len() <= u16::MAX as usize);
             }
         }

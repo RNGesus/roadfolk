@@ -53,7 +53,9 @@ fn hops(world: &World, from: u32) -> Vec<u32> {
 
 /// A road from the flag at `from` to `to`, split by a flag wherever one fits: 1-tile segments.
 fn split_road(world: &mut World, from: NodeId, to: NodeId) -> bool {
-    let Some(path) = world.find_road_path(from, to) else { return false };
+    let Some(path) = world.find_road_path(from, to) else {
+        return false;
+    };
     if world.apply(Command::BuildRoad { from, to }).is_err() {
         return false;
     }
@@ -75,7 +77,11 @@ fn connect(world: &mut World, f: u32) {
         .iter()
         .enumerate()
         .filter(|(i, _)| dist[*i] != u32::MAX)
-        .filter_map(|(_, fl)| world.find_road_path(fl.node, target).map(|p| (p.len(), fl.node)))
+        .filter_map(|(_, fl)| {
+            world
+                .find_road_path(fl.node, target)
+                .map(|p| (p.len(), fl.node))
+        })
         .min();
     if let Some((_, from)) = from {
         split_road(world, from, target);
@@ -93,14 +99,20 @@ fn add_loops(world: &mut World, rng: &mut Rng, count: usize, radius: u32) {
         }
         let dist = hops(world, world.hq_flag());
         let near: Vec<u32> = (0..world.flags.len() as u32)
-            .filter(|&f| dist[f as usize] != u32::MAX && world.map.dist(world.flags[f as usize].node, hq) <= radius)
+            .filter(|&f| {
+                dist[f as usize] != u32::MAX
+                    && world.map.dist(world.flags[f as usize].node, hq) <= radius
+            })
             .collect();
         let a = near[rng.range(near.len() as u32) as usize];
         let (an, from_a) = (world.flags[a as usize].node, hops(world, a));
         let ends: Vec<u32> = near
             .iter()
             .copied()
-            .filter(|&b| (2..=5).contains(&world.map.dist(an, world.flags[b as usize].node)) && from_a[b as usize] >= 4)
+            .filter(|&b| {
+                (2..=5).contains(&world.map.dist(an, world.flags[b as usize].node))
+                    && from_a[b as usize] >= 4
+            })
             .collect();
         if ends.is_empty() {
             continue;
@@ -124,7 +136,9 @@ fn trial_network(variant: u64) -> World {
     let mut world = World::new(7);
     let mut rng = Rng::new(variant.wrapping_mul(0x9E37_79B9).wrapping_add(17));
     for &(kind, col, row) in TRIAL {
-        world.apply(Command::PlaceBuilding(kind, world.map.node(col, row))).unwrap();
+        world
+            .apply(Command::PlaceBuilding(kind, world.map.node(col, row)))
+            .unwrap();
     }
     let mut order: Vec<usize> = (1..world.buildings.len()).collect();
     for i in (1..order.len()).rev() {
@@ -146,7 +160,9 @@ fn random_network(seed: u64) -> World {
     let mut world = World::new(seed);
     let mut rng = Rng::new(seed.wrapping_mul(0x9E37_79B9) ^ 0xD15C0);
     let hq = world.buildings[world.hq as usize].node;
-    for kind in [Well, Farm, Mill, Well, Farm, Bakery, Well, Farm, Mill, Farm, Bakery, Well, Farm, Mill] {
+    for kind in [
+        Well, Farm, Mill, Well, Farm, Bakery, Well, Farm, Mill, Farm, Bakery, Well, Farm, Mill,
+    ] {
         let mut sites: Vec<NodeId> = (0..world.map.len() as NodeId)
             .filter(|&n| (3..=8).contains(&world.map.dist(n, hq)) && world.can_place(kind, n))
             .collect();
@@ -215,7 +231,11 @@ impl Watch {
 
     /// Full flags unchanged for `FROZEN` ticks, if a consumer has lacked a stocked input as long.
     fn gridlock(&self, world: &World) -> Vec<(u32, u32)> {
-        let starving = self.starved.iter().flatten().any(|s| s.is_some_and(|t| world.tick - t >= FROZEN));
+        let starving = self
+            .starved
+            .iter()
+            .flatten()
+            .any(|s| s.is_some_and(|t| world.tick - t >= FROZEN));
         let frozen = (0..world.flags.len()).filter(|&f| {
             world.flags[f].goods.len() >= FLAG_CAPACITY && world.tick - self.changed[f] >= FROZEN
         });
@@ -264,8 +284,14 @@ fn trial_networks_flooded_by_keep_all_never_freeze() {
     for variant in [5, 7, 11] {
         let world = trial_network(variant);
         let (gridlock, longest) = watch_for_gridlock(world, 40_000);
-        assert!(gridlock.is_none(), "variant {variant}: gridlock {gridlock:?}");
-        assert!(longest < FROZEN, "variant {variant}: a full flag stood unchanged for {longest} ticks");
+        assert!(
+            gridlock.is_none(),
+            "variant {variant}: gridlock {gridlock:?}"
+        );
+        assert!(
+            longest < FROZEN,
+            "variant {variant}: a full flag stood unchanged for {longest} ticks"
+        );
     }
 }
 
@@ -275,7 +301,10 @@ fn random_looped_networks_never_freeze() {
         let world = random_network(seed);
         let (gridlock, longest) = watch_for_gridlock(world, 40_000);
         assert!(gridlock.is_none(), "seed {seed}: gridlock {gridlock:?}");
-        assert!(longest < FROZEN, "seed {seed}: a full flag stood unchanged for {longest} ticks");
+        assert!(
+            longest < FROZEN,
+            "seed {seed}: a full flag stood unchanged for {longest} ticks"
+        );
     }
 }
 
@@ -287,23 +316,32 @@ fn bakery_starvation_report() {
     const TICKS: u64 = 120_000;
     let mut gridlocked = 0;
     type Build = fn(u64) -> World;
-    let builders: [(&str, Build); 2] = [("trial variant", trial_network), ("random seed", random_network)];
-    let runs: Vec<_> = builders.iter().flat_map(|&(name, build)| (0..12).map(move |n| (name, build, n))).collect();
+    let builders: [(&str, Build); 2] = [
+        ("trial variant", trial_network),
+        ("random seed", random_network),
+    ];
+    let runs: Vec<_> = builders
+        .iter()
+        .flat_map(|&(name, build)| (0..12).map(move |n| (name, build, n)))
+        .collect();
     let total = runs.len();
     for (name, build, n) in runs {
         let name = format!("{name} {n}");
         let (gridlock, longest) = watch_for_gridlock(build(n), TICKS);
         gridlocked += gridlock.is_some() as usize;
         let (paused, samples, bread) = bakery_pauses(build(n), TICKS);
-        println!("{name}: gridlock {gridlock:?}, longest full flag unchanged {longest} ticks, Bakeries waiting for inputs {paused:?} of {samples} samples, {bread} bread");
+        println!(
+            "{name}: gridlock {gridlock:?}, longest full flag unchanged {longest} ticks, Bakeries waiting for inputs {paused:?} of {samples} samples, {bread} bread"
+        );
     }
     println!("gridlocked: {gridlocked} of {total}");
 }
 
 /// Samples every 250 ticks: how often each Bakery stood idle for lack of inputs.
 fn bakery_pauses(mut world: World, ticks: u64) -> (Vec<u32>, u32, u32) {
-    let bakeries: Vec<usize> =
-        (0..world.buildings.len()).filter(|&b| world.buildings[b].kind == BuildingKind::Bakery).collect();
+    let bakeries: Vec<usize> = (0..world.buildings.len())
+        .filter(|&b| world.buildings[b].kind == BuildingKind::Bakery)
+        .collect();
     let mut paused = vec![0; bakeries.len()];
     let mut samples = 0;
     for _ in 0..ticks {

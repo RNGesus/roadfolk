@@ -141,7 +141,10 @@ impl Stock {
 
     /// Wares with a non-zero count, in `Ware::ALL` order.
     pub fn items(&self) -> impl Iterator<Item = (Ware, u32)> + '_ {
-        Ware::ALL.into_iter().map(|w| (w, self[w])).filter(|&(_, n)| n > 0)
+        Ware::ALL
+            .into_iter()
+            .map(|w| (w, self[w]))
+            .filter(|&(_, n)| n > 0)
     }
 
     pub fn add(&mut self, other: &Stock) {
@@ -186,7 +189,13 @@ pub enum Category {
 }
 
 impl Category {
-    pub const ALL: [Category; 5] = [Category::Materials, Category::Food, Category::Mining, Category::Metal, Category::Storage];
+    pub const ALL: [Category; 5] = [
+        Category::Materials,
+        Category::Food,
+        Category::Mining,
+        Category::Metal,
+        Category::Storage,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -229,11 +238,24 @@ pub enum Job {
     /// District logistics office: no production; visiting it opens the settlement issue overview.
     WorksOffice,
     /// The worker walks out within `radius` nodes, spends `work` ticks at the spot, rests `rest` ticks.
-    Field { task: Task, radius: u32, work: u32, rest: u32 },
+    Field {
+        task: Task,
+        radius: u32,
+        work: u32,
+        rest: u32,
+    },
     /// One of every input slot becomes the next of `outputs` (cycling) after `ticks`.
-    Produce { inputs: &'static [Input], outputs: &'static [Ware], ticks: u32 },
+    Produce {
+        inputs: &'static [Input],
+        outputs: &'static [Ware],
+        ticks: u32,
+    },
     /// Digs `deposit` within `MINE_RADIUS` of the mine; every load eats one `FOOD`.
-    Mine { deposit: Deposit, output: Ware, ticks: u32 },
+    Mine {
+        deposit: Deposit,
+        output: Ware,
+        ticks: u32,
+    },
     /// A dig site at a ruin: all its work is construction, one tier at a time (see [`DigTier`]).
     /// Nothing happens while it stands finished.
     Dig,
@@ -319,48 +341,179 @@ impl BuildingKind {
     /// Everything the player can build from the build menu (all but the headquarters and dig
     /// sites, which are staked at ruins).
     pub fn placeable() -> impl Iterator<Item = BuildingKind> {
-        BuildingKind::ALL.into_iter().filter(|&k| !matches!(k, BuildingKind::Headquarters | BuildingKind::DigSite))
+        BuildingKind::ALL
+            .into_iter()
+            .filter(|&k| !matches!(k, BuildingKind::Headquarters | BuildingKind::DigSite))
     }
 
     pub fn spec(self) -> &'static Spec {
-        use Size::*;
         use BuildingKind::*;
         use Category::*;
+        use Size::*;
         use Ware::*;
-        const fn s(name: &'static str, size: Size, category: Category, planks: u32, stones: u32, job: Job, tool: bool) -> Spec {
-            Spec { name, size, category, planks, stones, job, tool }
+        const fn s(
+            name: &'static str,
+            size: Size,
+            category: Category,
+            planks: u32,
+            stones: u32,
+            job: Job,
+            tool: bool,
+        ) -> Spec {
+            Spec {
+                name,
+                size,
+                category,
+                planks,
+                stones,
+                job,
+                tool,
+            }
         }
         const fn field(task: Task, radius: u32, work: u32, rest: u32) -> Job {
-            Job::Field { task, radius, work, rest }
+            Job::Field {
+                task,
+                radius,
+                work,
+                rest,
+            }
         }
         const fn produce(inputs: &'static [Input], outputs: &'static [Ware], ticks: u32) -> Job {
-            Job::Produce { inputs, outputs, ticks }
+            Job::Produce {
+                inputs,
+                outputs,
+                ticks,
+            }
         }
         const fn mine(deposit: Deposit, output: Ware, ticks: u32) -> Job {
-            Job::Mine { deposit, output, ticks }
+            Job::Mine {
+                deposit,
+                output,
+                ticks,
+            }
         }
         const HQ: Spec = s("Headquarters", Castle, Storage, 0, 0, Job::Warehouse, false);
         const STOREHOUSE: Spec = s("Storehouse", Medium, Storage, 3, 3, Job::Warehouse, false);
-        const WORKS_OFFICE: Spec = s("Works office", Small, Storage, 2, 1, Job::WorksOffice, false);
+        const WORKS_OFFICE: Spec = s(
+            "Works office",
+            Small,
+            Storage,
+            2,
+            1,
+            Job::WorksOffice,
+            false,
+        );
         // The materials of the first tier; a site's real bill is `Building::cost`.
         const DIG_SITE: Spec = s("Dig site", Small, Storage, 4, 2, Job::Dig, false);
-        const WOODCUTTER: Spec = s("Woodcutter", Small, Materials, 2, 0, field(Task::CutTree, 7, 50, 30), true);
-        const FORESTER: Spec = s("Forester", Small, Materials, 2, 0, field(Task::PlantTree, 5, 40, 50), true);
-        const QUARRY: Spec = s("Quarry", Small, Materials, 2, 0, field(Task::Quarry, 7, 70, 30), true);
-        const SAWMILL: Spec = s("Sawmill", Medium, Materials, 2, 2, produce(&[input(&[Log], 4)], &[Plank], 80), true);
-        const FISHER: Spec = s("Fisher", Small, Food, 2, 0, field(Task::Fish, 7, 90, 40), true);
-        const HUNTER: Spec = s("Hunter", Small, Food, 2, 0, field(Task::Hunt, 10, 40, 60), true);
+        const WOODCUTTER: Spec = s(
+            "Woodcutter",
+            Small,
+            Materials,
+            2,
+            0,
+            field(Task::CutTree, 7, 50, 30),
+            true,
+        );
+        const FORESTER: Spec = s(
+            "Forester",
+            Small,
+            Materials,
+            2,
+            0,
+            field(Task::PlantTree, 5, 40, 50),
+            true,
+        );
+        const QUARRY: Spec = s(
+            "Quarry",
+            Small,
+            Materials,
+            2,
+            0,
+            field(Task::Quarry, 7, 70, 30),
+            true,
+        );
+        const SAWMILL: Spec = s(
+            "Sawmill",
+            Medium,
+            Materials,
+            2,
+            2,
+            produce(&[input(&[Log], 4)], &[Plank], 80),
+            true,
+        );
+        const FISHER: Spec = s(
+            "Fisher",
+            Small,
+            Food,
+            2,
+            0,
+            field(Task::Fish, 7, 90, 40),
+            true,
+        );
+        const HUNTER: Spec = s(
+            "Hunter",
+            Small,
+            Food,
+            2,
+            0,
+            field(Task::Hunt, 10, 40, 60),
+            true,
+        );
         const WELL: Spec = s("Well", Small, Food, 2, 0, produce(&[], &[Water], 70), false);
-        const FARM: Spec = s("Farm", Large, Food, 3, 3, field(Task::Farm, 4, 60, 40), true);
-        const MILL: Spec = s("Mill", Medium, Food, 2, 2, produce(&[input(&[Grain], 4)], &[Flour], 90), false);
-        const BAKERY: Spec =
-            s("Bakery", Medium, Food, 2, 2, produce(&[input(&[Flour], 4), input(&[Water], 4)], &[Bread], 100), true);
-        const PIG_FARM: Spec =
-            s("Pig farm", Medium, Food, 3, 2, produce(&[input(&[Grain], 4), input(&[Water], 4)], &[Pig], 200), false);
-        const SLAUGHTERHOUSE: Spec =
-            s("Slaughterhouse", Medium, Food, 2, 2, produce(&[input(&[Pig], 4)], &[Meat], 80), true);
-        const BREWERY: Spec =
-            s("Brewery", Medium, Food, 2, 2, produce(&[input(&[Grain], 4), input(&[Water], 4)], &[Beer], 100), false);
+        const FARM: Spec = s(
+            "Farm",
+            Large,
+            Food,
+            3,
+            3,
+            field(Task::Farm, 4, 60, 40),
+            true,
+        );
+        const MILL: Spec = s(
+            "Mill",
+            Medium,
+            Food,
+            2,
+            2,
+            produce(&[input(&[Grain], 4)], &[Flour], 90),
+            false,
+        );
+        const BAKERY: Spec = s(
+            "Bakery",
+            Medium,
+            Food,
+            2,
+            2,
+            produce(&[input(&[Flour], 4), input(&[Water], 4)], &[Bread], 100),
+            true,
+        );
+        const PIG_FARM: Spec = s(
+            "Pig farm",
+            Medium,
+            Food,
+            3,
+            2,
+            produce(&[input(&[Grain], 4), input(&[Water], 4)], &[Pig], 200),
+            false,
+        );
+        const SLAUGHTERHOUSE: Spec = s(
+            "Slaughterhouse",
+            Medium,
+            Food,
+            2,
+            2,
+            produce(&[input(&[Pig], 4)], &[Meat], 80),
+            true,
+        );
+        const BREWERY: Spec = s(
+            "Brewery",
+            Medium,
+            Food,
+            2,
+            2,
+            produce(&[input(&[Grain], 4), input(&[Water], 4)], &[Beer], 100),
+            false,
+        );
         const DONKEY_BREEDER: Spec = s(
             "Donkey breeder",
             Medium,
@@ -370,10 +523,42 @@ impl BuildingKind {
             produce(&[input(&[Grain], 4), input(&[Water], 4)], &[Donkey], 300),
             false,
         );
-        const COAL_MINE: Spec = s("Coal mine", Mine, Mining, 4, 0, mine(Deposit::Coal, Coal, 120), true);
-        const IRON_MINE: Spec = s("Iron mine", Mine, Mining, 4, 0, mine(Deposit::Iron, IronOre, 120), true);
-        const GOLD_MINE: Spec = s("Gold mine", Mine, Mining, 4, 0, mine(Deposit::Gold, Gold, 140), true);
-        const GRANITE_MINE: Spec = s("Granite mine", Mine, Mining, 4, 0, mine(Deposit::Granite, Stone, 100), true);
+        const COAL_MINE: Spec = s(
+            "Coal mine",
+            Mine,
+            Mining,
+            4,
+            0,
+            mine(Deposit::Coal, Coal, 120),
+            true,
+        );
+        const IRON_MINE: Spec = s(
+            "Iron mine",
+            Mine,
+            Mining,
+            4,
+            0,
+            mine(Deposit::Iron, IronOre, 120),
+            true,
+        );
+        const GOLD_MINE: Spec = s(
+            "Gold mine",
+            Mine,
+            Mining,
+            4,
+            0,
+            mine(Deposit::Gold, Gold, 140),
+            true,
+        );
+        const GRANITE_MINE: Spec = s(
+            "Granite mine",
+            Mine,
+            Mining,
+            4,
+            0,
+            mine(Deposit::Granite, Stone, 100),
+            true,
+        );
         const IRON_SMELTER: Spec = s(
             "Iron smelter",
             Medium,
@@ -384,19 +569,37 @@ impl BuildingKind {
             true,
         );
         // The toolmaker brings their own hammer, or a lost tool supply could never be rebuilt.
-        const TOOLMAKER: Spec =
-            s("Toolmaker", Medium, Metal, 2, 2, produce(&[input(&[Iron], 4), input(&[Plank], 4)], &[Tools], 140), false);
+        const TOOLMAKER: Spec = s(
+            "Toolmaker",
+            Medium,
+            Metal,
+            2,
+            2,
+            produce(&[input(&[Iron], 4), input(&[Plank], 4)], &[Tools], 140),
+            false,
+        );
         const ARMORY: Spec = s(
             "Armory",
             Medium,
             Metal,
             2,
             2,
-            produce(&[input(&[Iron], 4), input(&[Coal], 4)], &[Sword, Shield], 140),
+            produce(
+                &[input(&[Iron], 4), input(&[Coal], 4)],
+                &[Sword, Shield],
+                140,
+            ),
             true,
         );
-        const MINT: Spec =
-            s("Mint", Medium, Metal, 2, 2, produce(&[input(&[Gold], 4), input(&[Coal], 4)], &[Coin], 140), true);
+        const MINT: Spec = s(
+            "Mint",
+            Medium,
+            Metal,
+            2,
+            2,
+            produce(&[input(&[Gold], 4), input(&[Coal], 4)], &[Coin], 140),
+            true,
+        );
         match self {
             Headquarters => &HQ,
             Storehouse => &STOREHOUSE,
@@ -447,7 +650,10 @@ impl BuildingKind {
     /// A finished building of this kind waits for its worker to walk in from a warehouse (#39).
     /// Storehouses, the Works Office and dig sites are staffed the moment they are finished.
     pub fn worker_walks_in(self) -> bool {
-        !matches!(self.spec().job, Job::Warehouse | Job::WorksOffice | Job::Dig)
+        !matches!(
+            self.spec().job,
+            Job::Warehouse | Job::WorksOffice | Job::Dig
+        )
     }
 
     /// Input slots: what the building asks carriers for while it runs.
@@ -497,10 +703,19 @@ impl BuildingKind {
         match self.spec().job {
             Job::Warehouse | Job::WorksOffice | Job::Dig => None,
             Job::Produce { ticks, .. } | Job::Mine { ticks, .. } => Some(ticks),
-            Job::Field { task, radius, work, rest } => {
+            Job::Field {
+                task,
+                radius,
+                work,
+                rest,
+            } => {
                 // Targets lie about two thirds of the radius away on average; fields are spread
                 // over the whole radius, and each grain takes two trips (sow, then harvest).
-                let steps = if task == Task::Farm { radius } else { (2 * radius).div_ceil(3) };
+                let steps = if task == Task::Farm {
+                    radius
+                } else {
+                    (2 * radius).div_ceil(3)
+                };
                 let trip = 2 * steps * crate::world::STEP_TICKS + work + rest;
                 Some(if task == Task::Farm { 2 * trip } else { trip })
             }
@@ -537,12 +752,23 @@ impl DigTier {
         },
         DigTier {
             name: "Buried gallery",
-            bill: &[(Ware::Plank, 6), (Ware::Stone, 4), (Ware::Tools, 2), (Ware::Bread, 2)],
+            bill: &[
+                (Ware::Plank, 6),
+                (Ware::Stone, 4),
+                (Ware::Tools, 2),
+                (Ware::Bread, 2),
+            ],
             ticks: 60 * TICKS_PER_SECOND,
         },
         DigTier {
             name: "Deep vault",
-            bill: &[(Ware::Plank, 8), (Ware::Stone, 8), (Ware::Iron, 4), (Ware::Bread, 4), (Ware::Coin, 2)],
+            bill: &[
+                (Ware::Plank, 8),
+                (Ware::Stone, 8),
+                (Ware::Iron, 4),
+                (Ware::Bread, 4),
+                (Ware::Coin, 2),
+            ],
             ticks: 90 * TICKS_PER_SECOND,
         },
     ];

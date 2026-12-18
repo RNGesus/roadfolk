@@ -74,18 +74,26 @@ impl Trace {
         let triangles = geo.indices.as_chunks::<3>().0;
         if self.triangles < triangles.len() {
             let end = (self.triangles + 512).min(triangles.len());
-            self.grid.fill(&geo.vertices, &triangles[self.triangles..end]);
+            self.grid
+                .fill(&geo.vertices, &triangles[self.triangles..end]);
             self.triangles = end;
             return false;
         }
         let key = |v: &Vertex| {
             let n = v.normal.truncate().normalize_or(Vec3::Z);
-            ((v.position * 64.0).round().as_ivec3(), (n * 2.0).round().as_ivec3())
+            (
+                (v.position * 64.0).round().as_ivec3(),
+                (n * 2.0).round().as_ivec3(),
+            )
         };
         if self.grouped < geo.vertices.len() {
             let end = (self.grouped + 2048).min(geo.vertices.len());
             for v in &geo.vertices[self.grouped..end] {
-                let c = self.corners.entry(key(v)).or_insert(Corner { position: v.position, normal: Vec3::ZERO, visibility: None });
+                let c = self.corners.entry(key(v)).or_insert(Corner {
+                    position: v.position,
+                    normal: Vec3::ZERO,
+                    visibility: None,
+                });
                 c.normal += v.normal.truncate().normalize_or_zero();
             }
             self.grouped = end;
@@ -101,7 +109,12 @@ impl Trace {
                 // along `dir`) with a small margin without overshooting across narrow joints.
                 let clearance = dir.abs().dot(Vec3::ONE) + 0.25;
                 let from = corner.position + dir * (self.grid.cell * clearance);
-                let mask = |dirs: &[Vec3]| dirs.iter().enumerate().filter(|(_, &d)| self.grid.open(from, d)).fold(0u32, |m, (i, _)| m | 1 << i);
+                let mask = |dirs: &[Vec3]| {
+                    dirs.iter()
+                        .enumerate()
+                        .filter(|(_, &d)| self.grid.open(from, d))
+                        .fold(0u32, |m, (i, _)| m | 1 << i)
+                };
                 (mask(&self.sky), mask(&self.suns))
             });
             let (mut seen, mut total) = (0.0, 0.0);
@@ -119,7 +132,11 @@ impl Trace {
             // a single grazing ray hits an overhang or opposing arch stone.
             let under = (-n.z).max(0.0);
             let bounce = 0.75 * under * under;
-            let seen = if total + bounce > 0.0 { (seen + bounce) / (total + bounce) } else { 1.0 };
+            let seen = if total + bounce > 0.0 {
+                (seen + bounce) / (total + bounce)
+            } else {
+                1.0
+            };
             v.color[3] = (seen * 255.0).round() as u8;
             if self.building {
                 // 17 direct visibility bits above the five material bits.
@@ -128,8 +145,14 @@ impl Trace {
                 v.color[3] = 100 + (seen * 155.) as u8;
                 continue;
             }
-            let facing = self.suns.iter().enumerate().filter(|(_, s)| n.dot(**s) > 0.0);
-            let (lit, facing) = facing.fold((0, 0), |(lit, all), (i, _)| (lit + (sun_open >> i & 1), all + 1));
+            let facing = self
+                .suns
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| n.dot(**s) > 0.0);
+            let (lit, facing) = facing.fold((0, 0), |(lit, all), (i, _)| {
+                (lit + (sun_open >> i & 1), all + 1)
+            });
             if facing > 0 {
                 v.normal.w -= SHADE * (1.0 - lit as f32 / facing as f32);
             }
@@ -143,7 +166,11 @@ impl Trace {
 pub fn suns_round(n: usize) -> Vec<Vec3> {
     let sun = live3d::SUN.normalize();
     let across = sun.truncate().length();
-    (0..n).map(|i| (Vec2::from_angle(i as f32 / n as f32 * std::f32::consts::TAU) * across).extend(sun.z)).collect()
+    (0..n)
+        .map(|i| {
+            (Vec2::from_angle(i as f32 / n as f32 * std::f32::consts::TAU) * across).extend(sun.z)
+        })
+        .collect()
 }
 
 /// How far under its grain a vertex's normal w goes in full sun shadow (see [`bake`]).
@@ -179,7 +206,12 @@ pub fn hull(geo: &Geo, least: f32, width: f32, keep: impl Fn(&Vertex) -> bool) -
         let base = out.vertices.len() as u32;
         for v in corners {
             let n = smooth[&key(v)].normalize_or_zero();
-            out.vertices.push(Vertex { position: v.position, uv: vec2(width, 0.0), color: [52, 30, 20, 255], normal: n.extend(INK) });
+            out.vertices.push(Vertex {
+                position: v.position,
+                uv: vec2(width, 0.0),
+                color: [52, 30, 20, 255],
+                normal: n.extend(INK),
+            });
         }
         out.indices.extend([base, base + 1, base + 2]);
     }
@@ -207,9 +239,10 @@ struct Grid {
 
 impl Grid {
     fn new(geo: &Geo) -> Option<Grid> {
-        let (lo, hi) = geo.vertices.iter().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(lo, hi), v| {
-            (lo.min(v.position), hi.max(v.position))
-        });
+        let (lo, hi) = geo.vertices.iter().fold(
+            (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
+            |(lo, hi), v| (lo.min(v.position), hi.max(v.position)),
+        );
         let extent = (hi - lo).max_element();
         if extent.is_nan() || extent <= 1e-4 {
             return None;
@@ -221,7 +254,13 @@ impl Grid {
         let span = ((hi - lo) / cell).ceil() + 3.0;
         let size = [span.x as usize, span.y as usize, span.z as usize];
         let bits = size[0] * size[1] * size[2];
-        Some(Grid { lo, cell, reach, size, solid: vec![0u64; bits.div_ceil(64)] })
+        Some(Grid {
+            lo,
+            cell,
+            reach,
+            size,
+            solid: vec![0u64; bits.div_ceil(64)],
+        })
     }
 
     #[inline]
@@ -242,7 +281,9 @@ impl Grid {
             let steps = (longest / (self.cell * 0.5)).ceil().max(1.0) as usize;
             for i in 0..=steps {
                 for j in 0..=steps - i {
-                    let p = a + (b - a) * (i as f32 / steps as f32) + (c - a) * (j as f32 / steps as f32);
+                    let p = a
+                        + (b - a) * (i as f32 / steps as f32)
+                        + (c - a) * (j as f32 / steps as f32);
                     if let Some(k) = self.index(p) {
                         self.set(k);
                     }
@@ -257,7 +298,8 @@ impl Grid {
             return None;
         }
         let [x, y, z] = [q.x as usize, q.y as usize, q.z as usize];
-        (x < self.size[0] && y < self.size[1] && z < self.size[2]).then(|| (z * self.size[1] + y) * self.size[0] + x)
+        (x < self.size[0] && y < self.size[1] && z < self.size[2])
+            .then(|| (z * self.size[1] + y) * self.size[0] + x)
     }
 
     /// Whether the ray from `p` along `d` leaves the grid, or goes `self.reach` cells, without
@@ -288,7 +330,13 @@ impl Grid {
             if self.get(((at[2] * size[1] + at[1]) * size[0] + at[0]) as usize) {
                 return false;
             }
-            let i = if next[0] < next[1] { if next[0] < next[2] { 0 } else { 2 } } else if next[1] < next[2] { 1 } else { 2 };
+            let i = if next[0] < next[1] {
+                if next[0] < next[2] { 0 } else { 2 }
+            } else if next[1] < next[2] {
+                1
+            } else {
+                2
+            };
             if next[i] > self.reach {
                 return true;
             }
@@ -309,16 +357,45 @@ mod tests {
         let mut geo = live3d::nature::walk_tree(false, 0, false).geo;
         // The trunk's top ring, under the crown (wood grain, before the bake marks it).
         let top_of_trunk: Vec<usize> = (0..geo.vertices.len())
-            .filter(|&i| geo.vertices[i].normal.w == 1.0 && geo.vertices[i].position.z > 5.0 && geo.vertices[i].position.truncate().length() < 1.5)
+            .filter(|&i| {
+                geo.vertices[i].normal.w == 1.0
+                    && geo.vertices[i].position.z > 5.0
+                    && geo.vertices[i].position.truncate().length() < 1.5
+            })
             .collect();
         assert!(!top_of_trunk.is_empty());
         bake(&mut geo, &suns_round(8));
-        let top = geo.vertices.iter().max_by(|a, b| a.position.z.total_cmp(&b.position.z)).unwrap();
-        let mean = top_of_trunk.iter().map(|&i| geo.vertices[i].color[3] as f32).sum::<f32>() / top_of_trunk.len() as f32;
-        assert!(top.color[3] > 200, "the crown's top sees the sky: {}", top.color[3]);
-        assert!(mean < top.color[3] as f32 * 0.7, "the trunk is shaded: {mean} vs {}", top.color[3]);
-        assert!(top.normal.w.fract() == 0.0, "the sun reaches the crown's top: {}", top.normal.w);
-        assert!(top_of_trunk.iter().all(|&i| geo.vertices[i].normal.w < 1.0 - SHADE * 0.5), "the sun doesn't reach under the crown");
+        let top = geo
+            .vertices
+            .iter()
+            .max_by(|a, b| a.position.z.total_cmp(&b.position.z))
+            .unwrap();
+        let mean = top_of_trunk
+            .iter()
+            .map(|&i| geo.vertices[i].color[3] as f32)
+            .sum::<f32>()
+            / top_of_trunk.len() as f32;
+        assert!(
+            top.color[3] > 200,
+            "the crown's top sees the sky: {}",
+            top.color[3]
+        );
+        assert!(
+            mean < top.color[3] as f32 * 0.7,
+            "the trunk is shaded: {mean} vs {}",
+            top.color[3]
+        );
+        assert!(
+            top.normal.w.fract() == 0.0,
+            "the sun reaches the crown's top: {}",
+            top.normal.w
+        );
+        assert!(
+            top_of_trunk
+                .iter()
+                .all(|&i| geo.vertices[i].normal.w < 1.0 - SHADE * 0.5),
+            "the sun doesn't reach under the crown"
+        );
     }
 
     /// Every crag of a heap is inked, the chips at its foot are not, and the ink keeps the
@@ -328,13 +405,25 @@ mod tests {
         let geo = live3d::nature::stone_heap(0, live3d::nature::STONE_SIZES - 1).geo;
         let ink = hull(&geo, 1.0, 1.0, |_| true);
         assert!(!ink.indices.is_empty() && ink.indices.len() < geo.indices.len());
-        assert!(ink.vertices.iter().all(|v| v.normal.w == INK && v.normal.truncate().length() > 0.5));
+        assert!(
+            ink.vertices
+                .iter()
+                .all(|v| v.normal.w == INK && v.normal.truncate().length() > 0.5)
+        );
         let tri = |g: &Geo, t: &[u32]| {
             let [a, b, c] = [0, 1, 2].map(|k| g.vertices[t[k] as usize].position);
             (b - a).cross(c - a)
         };
         let first = ink.indices.chunks(3).next().unwrap();
-        let same = geo.indices.chunks(3).find(|t| (0..3).all(|k| geo.vertices[t[k] as usize].position == ink.vertices[first[k] as usize].position)).unwrap();
+        let same = geo
+            .indices
+            .chunks(3)
+            .find(|t| {
+                (0..3).all(|k| {
+                    geo.vertices[t[k] as usize].position == ink.vertices[first[k] as usize].position
+                })
+            })
+            .unwrap();
         assert!(tri(&ink, first).dot(tri(&geo, same)) > 0.0);
     }
 
@@ -355,7 +444,10 @@ mod tests {
             .collect();
         assert!(!underside.is_empty());
         let min_seen = *underside.iter().min().unwrap();
-        assert!(min_seen >= 140, "arch underside snapped dark at a joint or grazing ray: min seen = {min_seen}");
+        assert!(
+            min_seen >= 140,
+            "arch underside snapped dark at a joint or grazing ray: min seen = {min_seen}"
+        );
     }
 
     /// Two adjacent blocks separated by a narrow masonry gap must keep their visible
@@ -366,12 +458,60 @@ mod tests {
         let add_box = |g: &mut Geo, x0: f32, x1: f32| {
             let (y0, y1, z0, z1) = (-2.0, 2.0, 0.0, 4.0);
             let faces = [
-                (Vec3::X, [vec3(x1, y0, z0), vec3(x1, y1, z0), vec3(x1, y1, z1), vec3(x1, y0, z1)]),
-                (-Vec3::X, [vec3(x0, y1, z0), vec3(x0, y0, z0), vec3(x0, y0, z1), vec3(x0, y1, z1)]),
-                (Vec3::Y, [vec3(x1, y1, z0), vec3(x0, y1, z0), vec3(x0, y1, z1), vec3(x1, y1, z1)]),
-                (-Vec3::Y, [vec3(x0, y0, z0), vec3(x1, y0, z0), vec3(x1, y0, z1), vec3(x0, y0, z1)]),
-                (Vec3::Z, [vec3(x0, y0, z1), vec3(x1, y0, z1), vec3(x1, y1, z1), vec3(x0, y1, z1)]),
-                (-Vec3::Z, [vec3(x0, y1, z0), vec3(x1, y1, z0), vec3(x1, y0, z0), vec3(x0, y0, z0)]),
+                (
+                    Vec3::X,
+                    [
+                        vec3(x1, y0, z0),
+                        vec3(x1, y1, z0),
+                        vec3(x1, y1, z1),
+                        vec3(x1, y0, z1),
+                    ],
+                ),
+                (
+                    -Vec3::X,
+                    [
+                        vec3(x0, y1, z0),
+                        vec3(x0, y0, z0),
+                        vec3(x0, y0, z1),
+                        vec3(x0, y1, z1),
+                    ],
+                ),
+                (
+                    Vec3::Y,
+                    [
+                        vec3(x1, y1, z0),
+                        vec3(x0, y1, z0),
+                        vec3(x0, y1, z1),
+                        vec3(x1, y1, z1),
+                    ],
+                ),
+                (
+                    -Vec3::Y,
+                    [
+                        vec3(x0, y0, z0),
+                        vec3(x1, y0, z0),
+                        vec3(x1, y0, z1),
+                        vec3(x0, y0, z1),
+                    ],
+                ),
+                (
+                    Vec3::Z,
+                    [
+                        vec3(x0, y0, z1),
+                        vec3(x1, y0, z1),
+                        vec3(x1, y1, z1),
+                        vec3(x0, y1, z1),
+                    ],
+                ),
+                (
+                    -Vec3::Z,
+                    [
+                        vec3(x0, y1, z0),
+                        vec3(x1, y1, z0),
+                        vec3(x1, y0, z0),
+                        vec3(x0, y0, z0),
+                    ],
+                ),
             ];
             for (n, q) in faces {
                 g.face(live3d::Mat::Sandstone, 1.0, n, &q, &[Vec2::ZERO; 4]);
@@ -393,7 +533,13 @@ mod tests {
             .map(|v| v.color[3])
             .collect();
         assert!(!visible_front_at_seam.is_empty() && !hidden_joint_cap.is_empty());
-        assert!(visible_front_at_seam.iter().all(|&s| s >= 220), "visible face darkened at seam: {visible_front_at_seam:?}");
-        assert!(hidden_joint_cap.iter().all(|&s| s < 120), "hidden joint cap should remain occluded: {hidden_joint_cap:?}");
+        assert!(
+            visible_front_at_seam.iter().all(|&s| s >= 220),
+            "visible face darkened at seam: {visible_front_at_seam:?}"
+        );
+        assert!(
+            hidden_joint_cap.iter().all(|&s| s < 120),
+            "hidden joint cap should remain occluded: {hidden_joint_cap:?}"
+        );
     }
 }

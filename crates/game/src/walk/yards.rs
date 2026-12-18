@@ -48,7 +48,10 @@ impl Placement {
             vertex.position = turn * vertex.position;
             vertex.normal = (turn * vertex.normal.truncate()).extend(vertex.normal.w);
         }
-        live3d::Model { geo, ..Default::default() }
+        live3d::Model {
+            geo,
+            ..Default::default()
+        }
     }
 }
 
@@ -75,7 +78,15 @@ impl Yards {
                 continue;
             }
             let (wear, radius, strength) = p.cluster.wear();
-            wear_patch(map, looks, p.pos.truncate(), radius * 1.35, strength, wear, p.seed);
+            wear_patch(
+                map,
+                looks,
+                p.pos.truncate(),
+                radius * 1.35,
+                strength,
+                wear,
+                p.seed,
+            );
         }
     }
 }
@@ -111,7 +122,10 @@ fn layout_signature(world: &World) -> u64 {
 const FACE_SOUTH: f32 = 3.0 * FRAC_PI_4;
 
 const fn cand(x: f32, y: f32, pad: f32) -> Candidate {
-    Candidate { dir: vec2(x, y), pad }
+    Candidate {
+        dir: vec2(x, y),
+        pad,
+    }
 }
 
 /// Trade yard layout definitions (ordered by priority; each cluster tries its preferred
@@ -135,12 +149,24 @@ fn trade_slots(kind: BuildingKind) -> &'static [Slot] {
         Slot {
             cluster: WoodcutterSawhorse,
             yaw: FACE_SOUTH - 0.28,
-            candidates: &[cand(1.0, 0.27, 1.45), cand(0.95, -0.78, 1.35), cand(-0.75, -1.0, 1.35), cand(-1.0, -0.25, 1.40), cand(1.0, -0.15, 1.45)],
+            candidates: &[
+                cand(1.0, 0.27, 1.45),
+                cand(0.95, -0.78, 1.35),
+                cand(-0.75, -1.0, 1.35),
+                cand(-1.0, -0.25, 1.40),
+                cand(1.0, -0.15, 1.45),
+            ],
         },
         Slot {
             cluster: WoodcutterStumps,
             yaw: FACE_SOUTH + 0.25,
-            candidates: &[cand(-1.0, -0.45, 1.10), cand(-0.25, -1.0, 1.15), cand(0.45, -1.0, 1.15), cand(-1.0, 0.35, 1.15), cand(1.0, 0.08, 0.75)],
+            candidates: &[
+                cand(-1.0, -0.45, 1.10),
+                cand(-0.25, -1.0, 1.15),
+                cand(0.45, -1.0, 1.15),
+                cand(-1.0, 0.35, 1.15),
+                cand(1.0, 0.08, 0.75),
+            ],
         },
     ];
 
@@ -173,7 +199,13 @@ fn trade_slots(kind: BuildingKind) -> &'static [Slot] {
         Slot {
             cluster: FisherOarsAndReeds,
             yaw: FACE_SOUTH - 0.58,
-            candidates: &[cand(-0.64, 1.0, 3.5), cand(-1.0, 0.88, 2.2), cand(-0.68, 1.0, 1.9), cand(-1.0, 0.18, 1.6), cand(0.65, -1.0, 1.4)],
+            candidates: &[
+                cand(-0.64, 1.0, 3.5),
+                cand(-1.0, 0.88, 2.2),
+                cand(-0.68, 1.0, 1.9),
+                cand(-1.0, 0.18, 1.6),
+                cand(0.65, -1.0, 1.4),
+            ],
         },
     ];
 
@@ -206,7 +238,12 @@ fn trade_slots(kind: BuildingKind) -> &'static [Slot] {
         Slot {
             cluster: BakerySupplyBarrels,
             yaw: FACE_SOUTH - 0.14,
-            candidates: &[cand(1.0, -0.95, 0.50), cand(0.60, -1.0, 0.65), cand(1.0, -0.45, 0.75), cand(-0.75, -1.0, 0.90)],
+            candidates: &[
+                cand(1.0, -0.95, 0.50),
+                cand(0.60, -1.0, 0.65),
+                cand(1.0, -0.45, 0.75),
+                cand(-0.75, -1.0, 0.90),
+            ],
         },
     ];
 
@@ -215,7 +252,13 @@ fn trade_slots(kind: BuildingKind) -> &'static [Slot] {
         Slot {
             cluster: ToolmakerCoalAndIron,
             yaw: 2.26,
-            candidates: &[cand(-0.187, -1.0, 0.41), cand(0.18, -1.0, 0.65), cand(-0.22, -1.0, 0.75), cand(0.65, -1.0, 0.75), cand(-1.0, -0.45, 0.90)],
+            candidates: &[
+                cand(-0.187, -1.0, 0.41),
+                cand(0.18, -1.0, 0.65),
+                cand(-0.22, -1.0, 0.75),
+                cand(0.65, -1.0, 0.75),
+                cand(-1.0, -0.45, 0.90),
+            ],
         },
         Slot {
             cluster: ToolmakerTimberAndWheel,
@@ -229,14 +272,28 @@ fn trade_slots(kind: BuildingKind) -> &'static [Slot] {
                 cand(-1.0, 0.55, 0.95),
             ],
         },
-        Slot { cluster: ToolmakerQuenchRack, yaw: FACE_SOUTH, candidates: &[cand(-1.0, -0.18, 1.0), cand(-1.0, 0.62, 1.0), cand(-0.45, -1.0, 1.0)] },
+        Slot {
+            cluster: ToolmakerQuenchRack,
+            yaw: FACE_SOUTH,
+            candidates: &[
+                cand(-1.0, -0.18, 1.0),
+                cand(-1.0, 0.62, 1.0),
+                cand(-0.45, -1.0, 1.0),
+            ],
+        },
     ];
 
     static QUARRY: &[Slot] = &[
         Slot {
             cluster: QuarryDressedBlocks,
             yaw: FACE_SOUTH + 0.08,
-            candidates: &[cand(1.0, 0.46, 6.75), cand(1.0, -0.95, 2.8), cand(0.65, -1.0, 2.4), cand(-0.55, -1.0, 2.0), cand(1.0, -0.18, 2.0)],
+            candidates: &[
+                cand(1.0, 0.46, 6.75),
+                cand(1.0, -0.95, 2.8),
+                cand(0.65, -1.0, 2.4),
+                cand(-0.55, -1.0, 2.0),
+                cand(1.0, -0.18, 2.0),
+            ],
         },
         Slot {
             cluster: QuarryMasonTrestle,
@@ -253,36 +310,68 @@ fn trade_slots(kind: BuildingKind) -> &'static [Slot] {
         Slot {
             cluster: QuarryStoneSled,
             yaw: FACE_SOUTH + 0.86,
-            candidates: &[cand(1.0, 0.24, 14.55), cand(1.0, -0.12, 8.2), cand(0.75, -1.0, 5.4), cand(-0.55, -1.0, 2.4), cand(-1.0, 0.20, 2.0)],
+            candidates: &[
+                cand(1.0, 0.24, 14.55),
+                cand(1.0, -0.12, 8.2),
+                cand(0.75, -1.0, 5.4),
+                cand(-0.55, -1.0, 2.4),
+                cand(-1.0, 0.20, 2.0),
+            ],
         },
     ];
 
     // Spread the work to either side of the entrance. Leave a second
     // choice behind the house when fields or a road fill the verge.
     const LEFT: &[Candidate] = &[
-        cand(1., 0.24, 3.8), cand(1., -0.16, 2.2), cand(1., -0.65, 2.4),
-        cand(0.35, -1., 2.0), cand(-0.45, -1., 1.8), cand(-1., 0.45, 1.6),
+        cand(1., 0.24, 3.8),
+        cand(1., -0.16, 2.2),
+        cand(1., -0.65, 2.4),
+        cand(0.35, -1., 2.0),
+        cand(-0.45, -1., 1.8),
+        cand(-1., 0.45, 1.6),
     ];
     const RIGHT: &[Candidate] = &[
-        cand(-0.24, 1., 3.2), cand(-0.55, 1., 2.5), cand(-1., 0.8, 2.0),
-        cand(-1., 0.16, 1.8), cand(-1., -0.55, 1.6), cand(1., -0.5, 1.5),
+        cand(-0.24, 1., 3.2),
+        cand(-0.55, 1., 2.5),
+        cand(-1., 0.8, 2.0),
+        cand(-1., 0.16, 1.8),
+        cand(-1., -0.55, 1.6),
+        cand(1., -0.5, 1.5),
     ];
     const SIDE: &[Candidate] = &[
-        cand(1., -0.55, 1.5), cand(-1., 0.75, 1.8), cand(-1., 0.12, 1.5),
-        cand(0.5, -1., 1.5), cand(-0.5, -1., 1.5), cand(1., 0.55, 1.6),
+        cand(1., -0.55, 1.5),
+        cand(-1., 0.75, 1.8),
+        cand(-1., 0.12, 1.5),
+        cand(0.5, -1., 1.5),
+        cand(-0.5, -1., 1.5),
+        cand(1., 0.55, 1.6),
     ];
 
     static FORESTER: &[Slot] = &[
         Slot {
             cluster: ForesterNursery,
             yaw: FACE_SOUTH - 0.18,
-            candidates: &[cand(1., 0.05, 5.2), cand(1., 0.24, 3.8), cand(1., -0.65, 2.4), cand(-1., 0.45, 1.6)],
+            candidates: &[
+                cand(1., 0.05, 5.2),
+                cand(1., 0.24, 3.8),
+                cand(1., -0.65, 2.4),
+                cand(-1., 0.45, 1.6),
+            ],
         },
-        Slot { cluster: ForesterPottingBench, yaw: FACE_SOUTH - 0.42, candidates: RIGHT },
+        Slot {
+            cluster: ForesterPottingBench,
+            yaw: FACE_SOUTH - 0.42,
+            candidates: RIGHT,
+        },
         Slot {
             cluster: ForesterWaterButt,
             yaw: FACE_SOUTH + 0.20,
-            candidates: &[cand(1., -0.34, 8.5), cand(1., -0.55, 4.), cand(1., -0.55, 1.5), cand(-1., 0.12, 1.5)],
+            candidates: &[
+                cand(1., -0.34, 8.5),
+                cand(1., -0.55, 4.),
+                cand(1., -0.55, 1.5),
+                cand(-1., 0.12, 1.5),
+            ],
         },
     ];
 
@@ -290,43 +379,96 @@ fn trade_slots(kind: BuildingKind) -> &'static [Slot] {
         Slot {
             cluster: SawmillPlanks,
             yaw: FACE_SOUTH - 0.08,
-            candidates: &[cand(0.35, -1., 5.2), cand(0.35, -1., 2.0), cand(1., 0.24, 3.8), cand(-1., 0.45, 1.6)],
+            candidates: &[
+                cand(0.35, -1., 5.2),
+                cand(0.35, -1., 2.0),
+                cand(1., 0.24, 3.8),
+                cand(-1., 0.45, 1.6),
+            ],
         },
-        Slot { cluster: SawmillLogs, yaw: FACE_SOUTH + 0.60, candidates: RIGHT },
+        Slot {
+            cluster: SawmillLogs,
+            yaw: FACE_SOUTH + 0.60,
+            candidates: RIGHT,
+        },
         Slot {
             cluster: SawmillBladeStand,
             yaw: FACE_SOUTH + 2.47,
-            candidates: &[cand(-1., -0.75, 4.0), cand(-1., -0.46, 3.2), cand(-0.5, -1., 1.5), cand(1., -0.5, 1.5)],
+            candidates: &[
+                cand(-1., -0.75, 4.0),
+                cand(-1., -0.46, 3.2),
+                cand(-0.5, -1., 1.5),
+                cand(1., -0.5, 1.5),
+            ],
         },
     ];
 
     static HUNTER: &[Slot] = &[
-        Slot { cluster: HunterGameRack, yaw: FACE_SOUTH + 0.85, candidates: LEFT },
-        Slot { cluster: HunterDressingTable, yaw: FACE_SOUTH + 1.26, candidates: RIGHT },
-        Slot { cluster: HunterPacking, yaw: FACE_SOUTH + 0.37, candidates: SIDE },
+        Slot {
+            cluster: HunterGameRack,
+            yaw: FACE_SOUTH + 0.85,
+            candidates: LEFT,
+        },
+        Slot {
+            cluster: HunterDressingTable,
+            yaw: FACE_SOUTH + 1.26,
+            candidates: RIGHT,
+        },
+        Slot {
+            cluster: HunterPacking,
+            yaw: FACE_SOUTH + 0.37,
+            candidates: SIDE,
+        },
     ];
 
     static WELL: &[Slot] = &[
-        Slot { cluster: WellTrough, yaw: FACE_SOUTH - 0.93, candidates: LEFT },
+        Slot {
+            cluster: WellTrough,
+            yaw: FACE_SOUTH - 0.93,
+            candidates: LEFT,
+        },
         Slot {
             cluster: WellPails,
             yaw: FACE_SOUTH - 1.05,
-            candidates: &[cand(1., -0.6, 2.8), cand(1., -0.5, 1.5), cand(-0.24, 1., 3.2), cand(-1., 0.8, 2.0)],
+            candidates: &[
+                cand(1., -0.6, 2.8),
+                cand(1., -0.5, 1.5),
+                cand(-0.24, 1., 3.2),
+                cand(-1., 0.8, 2.0),
+            ],
         },
-        Slot { cluster: WellBarrels, yaw: FACE_SOUTH - 0.52, candidates: SIDE },
+        Slot {
+            cluster: WellBarrels,
+            yaw: FACE_SOUTH - 0.52,
+            candidates: SIDE,
+        },
     ];
 
     static FARM: &[Slot] = &[
         Slot {
             cluster: FarmSheaves,
             yaw: FACE_SOUTH + 0.34,
-            candidates: &[cand(1., 0.06, 7.8), cand(1., 0.24, 3.8), cand(1., -0.16, 2.2), cand(-1., 0.45, 1.6)],
+            candidates: &[
+                cand(1., 0.06, 7.8),
+                cand(1., 0.24, 3.8),
+                cand(1., -0.16, 2.2),
+                cand(-1., 0.45, 1.6),
+            ],
         },
-        Slot { cluster: FarmBales, yaw: FACE_SOUTH + 0.42, candidates: RIGHT },
+        Slot {
+            cluster: FarmBales,
+            yaw: FACE_SOUTH + 0.42,
+            candidates: RIGHT,
+        },
         Slot {
             cluster: FarmGrain,
             yaw: FACE_SOUTH - 0.14,
-            candidates: &[cand(1., 0.82, 6.0), cand(1., -0.38, 6.0), cand(1., -0.55, 1.5), cand(-1., 0.75, 1.8)],
+            candidates: &[
+                cand(1., 0.82, 6.0),
+                cand(1., -0.38, 6.0),
+                cand(1., -0.55, 1.5),
+                cand(-1., 0.75, 1.8),
+            ],
         },
     ];
 
@@ -354,7 +496,11 @@ fn compute_placements(world: &World) -> Vec<Placement> {
     for r in &world.roads {
         let half_w = if r.donkey.is_some() { 2.55 } else { 2.05 };
         for ab in r.path.windows(2) {
-            segments.push((point(map, ab[0]).truncate(), point(map, ab[1]).truncate(), half_w));
+            segments.push((
+                point(map, ab[0]).truncate(),
+                point(map, ab[1]).truncate(),
+                half_w,
+            ));
         }
     }
     for b in &world.buildings {
@@ -363,27 +509,54 @@ fn compute_placements(world: &World) -> Vec<Placement> {
         segments.push((bp, fp, 1.85));
     }
 
-    let flag_pos: Vec<Vec2> = world.flags.iter().map(|f| point(map, f.node).truncate()).collect();
-    let building_boxes: Vec<(Vec2, f32, bool)> =
-        world.buildings.iter().map(|b| (point(map, b.node).truncate(), live3d::footprint_half(b.size_on(map)), b.is_active())).collect();
+    let flag_pos: Vec<Vec2> = world
+        .flags
+        .iter()
+        .map(|f| point(map, f.node).truncate())
+        .collect();
+    let building_boxes: Vec<(Vec2, f32, bool)> = world
+        .buildings
+        .iter()
+        .map(|b| {
+            (
+                point(map, b.node).truncate(),
+                live3d::footprint_half(b.size_on(map)),
+                b.is_active(),
+            )
+        })
+        .collect();
 
     let mut placements: Vec<Placement> = Vec::new();
-    let obstacles = Obstacles { segments, flags: flag_pos, buildings: building_boxes };
+    let obstacles = Obstacles {
+        segments,
+        flags: flag_pos,
+        buildings: building_boxes,
+    };
 
     // Place primary landmark clusters across all buildings before secondary/tertiary clusters,
     // so every trade gets its signature yard feature before a neighbour's accent props claim the gap.
-    let max_slots = world.buildings.iter().map(|b| trade_slots(b.kind).len()).max().unwrap_or(0);
+    let max_slots = world
+        .buildings
+        .iter()
+        .map(|b| trade_slots(b.kind).len())
+        .max()
+        .unwrap_or(0);
     for si in 0..max_slots {
         for (bi, b) in world.buildings.iter().enumerate() {
             if !b.is_active() {
                 continue;
             }
-            let Some(slot) = trade_slots(b.kind).get(si) else { continue };
+            let Some(slot) = trade_slots(b.kind).get(si) else {
+                continue;
+            };
             let centre = point(map, b.node).truncate();
             // Neighbouring cutters can share a sawhorse. Leave the other
             // cottage its own chopping block and log stack.
             if slot.cluster == Cluster::WoodcutterSawhorse
-                && placements.iter().any(|p| p.cluster == slot.cluster && p.pos.truncate().distance(centre) < super::ground::STEP * 1.75)
+                && placements.iter().any(|p| {
+                    p.cluster == slot.cluster
+                        && p.pos.truncate().distance(centre) < super::ground::STEP * 1.75
+                })
             {
                 continue;
             }
@@ -396,11 +569,19 @@ fn compute_placements(world: &World) -> Vec<Placement> {
                 let edge = half / dir.x.abs().max(dir.y.abs());
                 let local = dir * (edge + cand.pad + r);
                 let pos2 = centre + turn.rotate(local);
-                let Some((node, z)) = ground_clear(map, pos2, r) else { continue };
+                let Some((node, z)) = ground_clear(map, pos2, r) else {
+                    continue;
+                };
                 if !obstacles.clear(world, bi, pos2, r, &placements) {
                     continue;
                 }
-                placements.push(Placement { cluster: slot.cluster, pos: pos2.extend(z), yaw: slot.yaw, node, seed });
+                placements.push(Placement {
+                    cluster: slot.cluster,
+                    pos: pos2.extend(z),
+                    yaw: slot.yaw,
+                    node,
+                    seed,
+                });
                 break;
             }
         }
@@ -486,7 +667,8 @@ impl Obstacles {
             let x1 = (cx + 2).min(map.w - 1);
             let y0 = cy.saturating_sub(2);
             let y1 = (cy + 2).min(map.h - 1);
-            let field_r = live3d::nature::FIELD_HALF * NATURE_SCALE * std::f32::consts::SQRT_2 + 0.9;
+            let field_r =
+                live3d::nature::FIELD_HALF * NATURE_SCALE * std::f32::consts::SQRT_2 + 0.9;
             for y in y0..=y1 {
                 for x in x0..=x1 {
                     let n = map.node(x, y);
@@ -503,7 +685,9 @@ impl Obstacles {
             }
         }
 
-        placed.iter().all(|other| p.distance(other.pos.truncate()) >= r + other.cluster.radius() + 0.45)
+        placed
+            .iter()
+            .all(|other| p.distance(other.pos.truncate()) >= r + other.cluster.radius() + 0.45)
     }
 }
 
@@ -519,7 +703,15 @@ fn seg_dist(p: Vec2, a: Vec2, b: Vec2) -> f32 {
 
 /// Soft, ragged terrain-conforming ground wear patch fading smoothly into the local regional grass
 /// (same blending technique as `scene::apron`, so there is never a hard polygon edge).
-fn wear_patch(map: &Map, looks: &[Look], centre: Vec2, radius: f32, wear: f32, style: Wear, seed: u32) {
+fn wear_patch(
+    map: &Map,
+    looks: &[Look],
+    centre: Vec2,
+    radius: f32,
+    wear: f32,
+    style: Wear,
+    seed: u32,
+) {
     const SEGMENTS: usize = 20;
     let earth = style.rgb();
     let phase = hash01(seed) * std::f32::consts::TAU;
@@ -530,7 +722,15 @@ fn wear_patch(map: &Map, looks: &[Look], centre: Vec2, radius: f32, wear: f32, s
         let a = j as f32 / SEGMENTS as f32 * std::f32::consts::TAU;
         let p = centre + Vec2::from_angle(a) * (radius * f * if f > 0.1 { rag(a) } else { 1.0 });
         let (grass, normal) = color_at(map, looks, p).unwrap_or((earth, Vec3::ZERO));
-        let k = (w * wear * (0.92 + 0.16 * hash01(seed.wrapping_mul(31).wrapping_add(j as u32 * 5 + (f * 10.0) as u32)))).min(1.0);
+        let k = (w
+            * wear
+            * (0.92
+                + 0.16
+                    * hash01(
+                        seed.wrapping_mul(31)
+                            .wrapping_add(j as u32 * 5 + (f * 10.0) as u32),
+                    )))
+        .min(1.0);
         let c = grass.lerp(earth, k);
         let z = surface(map, p).map_or(0.0, |(_, z)| z) + 0.08;
         let mut v = Vertex::new2(p.extend(z), Vec2::ZERO, Color::new(c.x, c.y, c.z, 1.0));
@@ -542,8 +742,13 @@ fn wear_patch(map: &Map, looks: &[Look], centre: Vec2, radius: f32, wear: f32, s
     };
 
     // Share the centre and ring vertices. Reuse the first pair at the seam.
-    let vertices: [Vertex; 1 + SEGMENTS * 2] =
-        std::array::from_fn(|i| if i == 0 { vertex(0, (0., 1.)) } else { vertex((i - 1) / 2, rings[(i - 1) % 2]) });
+    let vertices: [Vertex; 1 + SEGMENTS * 2] = std::array::from_fn(|i| {
+        if i == 0 {
+            vertex(0, (0., 1.))
+        } else {
+            vertex((i - 1) / 2, rings[(i - 1) % 2])
+        }
+    });
     let indices: [u16; 9 * SEGMENTS] = std::array::from_fn(|i| {
         let a = 1 + 2 * (i / 9) as u16;
         let b = 1 + 2 * ((i / 9 + 1) % SEGMENTS) as u16;
@@ -572,38 +777,75 @@ mod tests {
         let world = demo();
         let before = world.checksum();
         let placements = compute_placements(&world);
-        assert_eq!(world.checksum(), before, "yard placement must never alter sim state");
-        assert!(!placements.is_empty(), "trades in demo should place yard clusters");
+        assert_eq!(
+            world.checksum(),
+            before,
+            "yard placement must never alter sim state"
+        );
+        assert!(
+            !placements.is_empty(),
+            "trades in demo should place yard clusters"
+        );
 
         assert_eq!(placements, compute_placements(&world));
         for (i, p) in placements.iter().enumerate() {
             let r = p.cluster.radius();
             for other in &placements[..i] {
-                assert!(p.pos.truncate().distance(other.pos.truncate()) >= r + other.cluster.radius());
+                assert!(
+                    p.pos.truncate().distance(other.pos.truncate()) >= r + other.cluster.radius()
+                );
             }
-            assert!(water(&world.map, p.pos.truncate()).is_none(), "{:?} placed on water", p.cluster);
+            assert!(
+                water(&world.map, p.pos.truncate()).is_none(),
+                "{:?} placed on water",
+                p.cluster
+            );
             for f in &world.flags {
                 let fp = point(&world.map, f.node).truncate();
-                assert!(p.pos.truncate().distance(fp) >= 3.3 + r - 1e-3, "{:?} encroached on flag", p.cluster);
+                assert!(
+                    p.pos.truncate().distance(fp) >= 3.3 + r - 1e-3,
+                    "{:?} encroached on flag",
+                    p.cluster
+                );
             }
             for b in &world.buildings {
                 let centre = point(&world.map, b.node).truncate();
                 let flag = point(&world.map, world.flags[b.flag as usize].node).truncate();
                 let local = Vec2::from_angle(-MODEL_YAW).rotate(p.pos.truncate() - centre);
                 let half = live3d::footprint_half(b.kind.size());
-                assert!(local.abs().max_element() >= half + r + 0.30 - 1e-3, "{:?} encroached on {:?}", p.cluster, b.kind);
-                assert!(seg_dist(p.pos.truncate(), centre, flag) >= r + 2.40 - 1e-3, "{:?} encroached on flag path", p.cluster);
+                assert!(
+                    local.abs().max_element() >= half + r + 0.30 - 1e-3,
+                    "{:?} encroached on {:?}",
+                    p.cluster,
+                    b.kind
+                );
+                assert!(
+                    seg_dist(p.pos.truncate(), centre, flag) >= r + 2.40 - 1e-3,
+                    "{:?} encroached on flag path",
+                    p.cluster
+                );
             }
             for road in &world.roads {
                 let hw = if road.donkey.is_some() { 2.55 } else { 2.05 };
                 for ab in road.path.windows(2) {
-                    let d = seg_dist(p.pos.truncate(), point(&world.map, ab[0]).truncate(), point(&world.map, ab[1]).truncate());
-                    assert!(d >= hw + r + 0.55 - 1e-3, "{:?} encroached on road: {d}", p.cluster);
+                    let d = seg_dist(
+                        p.pos.truncate(),
+                        point(&world.map, ab[0]).truncate(),
+                        point(&world.map, ab[1]).truncate(),
+                    );
+                    assert!(
+                        d >= hw + r + 0.55 - 1e-3,
+                        "{:?} encroached on road: {d}",
+                        p.cluster
+                    );
                 }
             }
         }
         for cluster in Cluster::ALL {
-            assert!(placements.iter().any(|p| p.cluster == cluster), "missing {cluster:?}");
+            assert!(
+                placements.iter().any(|p| p.cluster == cluster),
+                "missing {cluster:?}"
+            );
         }
     }
 
@@ -634,7 +876,11 @@ mod tests {
         let mut world = World::new(7);
         sim::scenario::build_demo_economy(&mut world);
         let placements = compute_placements(&world);
-        assert!(placements.is_empty(), "construction sites must not receive yard props, got {}", placements.len());
+        assert!(
+            placements.is_empty(),
+            "construction sites must not receive yard props, got {}",
+            placements.len()
+        );
     }
 
     #[test]
@@ -650,7 +896,12 @@ mod tests {
                     world.map.object[i] = Object::None;
                 }
             }
-            world.apply(sim::Command::PlaceBuilding(BuildingKind::Quarry, world.map.node(10, 10))).unwrap();
+            world
+                .apply(sim::Command::PlaceBuilding(
+                    BuildingKind::Quarry,
+                    world.map.node(10, 10),
+                ))
+                .unwrap();
             world.buildings.last_mut().unwrap().state = sim::BuildState::Active;
             if !site {
                 // A tree on the near side forces the stones to the west.
@@ -660,10 +911,21 @@ mod tests {
             let mut yards = Yards::default();
             yards.sync(&world);
             let kind = BuildingKind::Bakery;
-            let (node, cluster) =
-                if site { (world.map.node(10, 12), Cluster::QuarryMasonTrestle) } else { (world.map.node(9, 10), Cluster::QuarryDressedBlocks) };
-            let prop = *yards.placements.iter().find(|p| p.cluster == cluster).unwrap();
-            let cmd = if site { sim::Command::PlaceBuilding(kind, node) } else { sim::Command::PlaceFlag(node) };
+            let (node, cluster) = if site {
+                (world.map.node(10, 12), Cluster::QuarryMasonTrestle)
+            } else {
+                (world.map.node(9, 10), Cluster::QuarryDressedBlocks)
+            };
+            let prop = *yards
+                .placements
+                .iter()
+                .find(|p| p.cluster == cluster)
+                .unwrap();
+            let cmd = if site {
+                sim::Command::PlaceBuilding(kind, node)
+            } else {
+                sim::Command::PlaceFlag(node)
+            };
             world.apply(cmd).unwrap();
             yards.sync(&world);
             assert!(!yards.placements.contains(&prop));
@@ -672,7 +934,10 @@ mod tests {
                 let delta = q.pos.truncate() - at;
                 if site {
                     let local = Vec2::from_angle(-MODEL_YAW).rotate(delta);
-                    assert!(local.abs().max_element() >= live3d::footprint_half(kind.size()) + 3.2 + q.cluster.radius());
+                    assert!(
+                        local.abs().max_element()
+                            >= live3d::footprint_half(kind.size()) + 3.2 + q.cluster.radius()
+                    );
                 } else {
                     assert!(delta.length() >= 3.3 + q.cluster.radius());
                 }
@@ -693,7 +958,10 @@ mod tests {
             .iter()
             .find(|p| {
                 world.map.object[p.node as usize] == Object::None
-                    && p.pos.truncate().distance(point(&world.map, p.node).truncate()) < p.cluster.radius() + 2.6
+                    && p.pos
+                        .truncate()
+                        .distance(point(&world.map, p.node).truncate())
+                        < p.cluster.radius() + 2.6
             })
             .unwrap();
         world.map.object[p.node as usize] = Object::Tree { age: 0 };

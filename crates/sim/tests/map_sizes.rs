@@ -16,7 +16,10 @@ fn run(world: &mut World, ticks: u32) {
 fn the_default_size_makes_the_world_new_has_always_made() {
     assert!(World::MAP_SIZES.contains(&World::DEFAULT_MAP_SIZE));
     for seed in [3, 7, 42] {
-        assert_eq!(World::with_size(seed, World::DEFAULT_MAP_SIZE).to_bytes(), World::new(seed).to_bytes());
+        assert_eq!(
+            World::with_size(seed, World::DEFAULT_MAP_SIZE).to_bytes(),
+            World::new(seed).to_bytes()
+        );
     }
 }
 
@@ -33,7 +36,11 @@ fn the_same_seed_and_size_give_the_same_world() {
                 scenario::build_demo_economy(w);
                 run(w, 2_000);
             }
-            assert_eq!(a.checksum(), b.checksum(), "size {size} seed {seed}: plays on alike");
+            assert_eq!(
+                a.checksum(),
+                b.checksum(),
+                "size {size} seed {seed}: plays on alike"
+            );
         }
     }
 }
@@ -48,12 +55,23 @@ fn every_size_has_six_regions_and_five_ruins_of_four_kinds() {
             let (map, regions) = (&world.map, world.regions());
             let at = format!("size {size} seed {seed}");
             assert_eq!(regions.all().len(), 6, "{at}");
-            assert_eq!(regions.get(regions.at(world.buildings[world.hq as usize].node)).kind, Seat, "{at}");
+            assert_eq!(
+                regions
+                    .get(regions.at(world.buildings[world.hq as usize].node))
+                    .kind,
+                Seat,
+                "{at}"
+            );
             for kind in [Lakeshore, Highland, Woodland, Meadow] {
-                assert!(regions.all().iter().any(|r| r.kind == kind), "{at}: no {kind:?}");
+                assert!(
+                    regions.all().iter().any(|r| r.kind == kind),
+                    "{at}: no {kind:?}"
+                );
             }
             for r in regions.all() {
-                let area = (0..map.len() as NodeId).filter(|&n| regions.at(n) == r.id).count();
+                let area = (0..map.len() as NodeId)
+                    .filter(|&n| regions.at(n) == r.id)
+                    .count();
                 assert!(area >= 20, "{at}: {} only has {area} nodes", r.name);
             }
             let ruins = world.ruins.all();
@@ -63,9 +81,20 @@ fn every_size_has_six_regions_and_five_ruins_of_four_kinds() {
             }
             for (i, ruin) in ruins.iter().enumerate() {
                 let region = regions.get(ruin.region);
-                assert_eq!(Some(ruin.kind), RuinKind::of(region.kind), "{at}: {}", ruin.name);
-                assert!(ruins[..i].iter().all(|r| r.region != ruin.region), "{at}: one ruin per region");
-                assert!(ruin.footprint.iter().all(|&n| map.is_interior(n) && world.ruins.at(n).map(|r| r.node) == Some(ruin.node)));
+                assert_eq!(
+                    Some(ruin.kind),
+                    RuinKind::of(region.kind),
+                    "{at}: {}",
+                    ruin.name
+                );
+                assert!(
+                    ruins[..i].iter().all(|r| r.region != ruin.region),
+                    "{at}: one ruin per region"
+                );
+                assert!(
+                    ruin.footprint.iter().all(|&n| map.is_interior(n)
+                        && world.ruins.at(n).map(|r| r.node) == Some(ruin.node))
+                );
             }
             assert!(world.ruins.hq_arch().is_some(), "{at}");
         }
@@ -80,7 +109,9 @@ fn ruins_on_larger_maps_keep_a_tile_for_their_portal_arch() {
         for seed in 1..=24 {
             let world = World::with_size(seed, size);
             for ruin in world.ruins.all() {
-                let arch = ruin.arch.unwrap_or_else(|| panic!("size {size} seed {seed}: no arch tile at {}", ruin.name));
+                let arch = ruin.arch.unwrap_or_else(|| {
+                    panic!("size {size} seed {seed}: no arch tile at {}", ruin.name)
+                });
                 assert_eq!(world.map.dist(arch, ruin.node), ruin.kind.arch_ring());
                 assert!(!world.can_place_flag(arch) && world.max_size_at(arch).is_none());
             }
@@ -96,18 +127,38 @@ fn every_size_has_the_same_start() {
             let map = &world.map;
             let at = format!("size {size} seed {seed}");
             let centre = map.node(size / 2, size / 2);
-            assert!(map.dist(world.buildings[world.hq as usize].node, centre) <= 2, "{at}: the headquarters stands in the middle");
+            assert!(
+                map.dist(world.buildings[world.hq as usize].node, centre) <= 2,
+                "{at}: the headquarters stands in the middle"
+            );
             let near = |r: u32| (0..map.len() as NodeId).filter(move |&n| map.dist(n, centre) <= r);
             // The flat core.
             for n in near(5) {
                 let i = n as usize;
-                assert_eq!((map.terrain[i], map.height[i]), (Terrain::Grass, map.height[centre as usize]), "{at}: {:?}", map.xy(n));
+                assert_eq!(
+                    (map.terrain[i], map.height[i]),
+                    (Terrain::Grass, map.height[centre as usize]),
+                    "{at}: {:?}",
+                    map.xy(n)
+                );
             }
             // The start mountain (12 steps out, all four deposits within 3 of its top) and the lake (10 out).
-            for kind in [Deposit::Coal, Deposit::Iron, Deposit::Gold, Deposit::Granite] {
-                assert!(near(15).any(|n| map.terrain[n as usize] == Terrain::Mountain && map.resource[n as usize].kind == kind), "{at}: no {kind:?}");
+            for kind in [
+                Deposit::Coal,
+                Deposit::Iron,
+                Deposit::Gold,
+                Deposit::Granite,
+            ] {
+                assert!(
+                    near(15).any(|n| map.terrain[n as usize] == Terrain::Mountain
+                        && map.resource[n as usize].kind == kind),
+                    "{at}: no {kind:?}"
+                );
             }
-            assert!(near(13).any(|n| map.resource[n as usize].kind == Deposit::Fish), "{at}: no fishing lake");
+            assert!(
+                near(13).any(|n| map.resource[n as usize].kind == Deposit::Fish),
+                "{at}: no fishing lake"
+            );
         }
     }
 }
@@ -118,7 +169,20 @@ fn every_size_has_the_same_start() {
 #[test]
 fn ruins_are_reachable_over_land_on_every_size() {
     let expected: [(u32, &[(u64, usize)]); 3] = [
-        (64, &[(30, 4), (31, 0), (31, 4), (40, 0), (41, 0), (46, 0), (46, 3), (47, 0), (47, 3)]),
+        (
+            64,
+            &[
+                (30, 4),
+                (31, 0),
+                (31, 4),
+                (40, 0),
+                (41, 0),
+                (46, 0),
+                (46, 3),
+                (47, 0),
+                (47, 3),
+            ],
+        ),
         (96, &[]),
         (128, &[(10, 4), (11, 4), (20, 0), (21, 0)]),
     ];
@@ -141,7 +205,11 @@ fn ruins_are_reachable_over_land_on_every_size() {
                 }
             }
             for (i, ruin) in world.ruins.all().iter().enumerate() {
-                if !world.nodes_within(ruin.node, ruin.kind.radius() + 1).iter().any(|&n| seen[n as usize]) {
+                if !world
+                    .nodes_within(ruin.node, ruin.kind.radius() + 1)
+                    .iter()
+                    .any(|&n| seen[n as usize])
+                {
                     cut_off.push((seed, i));
                 }
             }
@@ -158,12 +226,21 @@ fn stake(world: &mut World, ruin: NodeId) -> Option<u32> {
     for n in world.nodes_within(ruin, r.kind.radius() + DIG_REACH) {
         let mut trial = world.clone();
         trial.apply(Command::DiscoverRuin(ruin)).unwrap();
-        if trial.apply(Command::PlaceBuilding(BuildingKind::DigSite, n)).is_err() {
+        if trial
+            .apply(Command::PlaceBuilding(BuildingKind::DigSite, n))
+            .is_err()
+        {
             continue;
         }
         let site = trial.buildings.len() as u32 - 1;
         let flag = trial.flags[trial.buildings[site as usize].flag as usize].node;
-        if trial.apply(Command::BuildRoad { from: hq_flag, to: flag }).is_err() {
+        if trial
+            .apply(Command::BuildRoad {
+                from: hq_flag,
+                to: flag,
+            })
+            .is_err()
+        {
             continue;
         }
         let path = trial.roads.last().unwrap().path.clone();
@@ -187,13 +264,23 @@ fn a_dig_on_the_largest_map_saves_mid_dig_and_opens_its_portal() {
     let mut ruins: Vec<NodeId> = world.ruins.all().iter().map(|r| r.node).collect();
     ruins.sort_by_key(|&n| (world.map.dist(n, hq), n));
     // The nearest ruin one road reaches.
-    let (ruin, site) = ruins.into_iter().find_map(|n| Some((n, stake(&mut world, n)?))).expect("a ruin one road reaches");
-    assert_eq!(world.map.dist(ruin, hq), 36, "a long road, relayed by flags");
+    let (ruin, site) = ruins
+        .into_iter()
+        .find_map(|n| Some((n, stake(&mut world, n)?)))
+        .expect("a ruin one road reaches");
+    assert_eq!(
+        world.map.dist(ruin, hq),
+        36,
+        "a long road, relayed by flags"
+    );
     run(&mut world, 300);
     let bytes = world.to_bytes();
     let mut loaded = World::from_bytes(&bytes).unwrap();
     assert_eq!((loaded.map.w, loaded.map.h), (128, 128));
-    assert_eq!((loaded.checksum(), &loaded.ruins, &loaded.found), (world.checksum(), &world.ruins, &world.found));
+    assert_eq!(
+        (loaded.checksum(), &loaded.ruins, &loaded.found),
+        (world.checksum(), &world.ruins, &world.found)
+    );
     assert_eq!(loaded.regions(), world.regions());
     for w in [&mut world, &mut loaded] {
         for _ in 0..20_000 {
@@ -204,7 +291,11 @@ fn a_dig_on_the_largest_map_saves_mid_dig_and_opens_its_portal() {
         }
         assert_eq!(w.portals(), [Portal::Headquarters(hq), Portal::Ruin(ruin)]);
     }
-    assert_eq!(loaded.checksum(), world.checksum(), "the loaded game played on as the saved one");
+    assert_eq!(
+        loaded.checksum(),
+        world.checksum(),
+        "the loaded game played on as the saved one"
+    );
 }
 
 /// The bread-pod planner (`docs/live-steering.md`) on a larger map: the plan fits, and building it
@@ -216,19 +307,41 @@ fn the_bread_pod_planner_fits_on_larger_maps() {
         let plan = pods::plan(&world).expect("a plan");
         assert!(plan.fits, "size {size}: {:?}", plan.reason);
         let mut world = world;
-        world.apply(Command::KeepAll { ware: Ware::Bread, on: true }).unwrap();
-        let built = pods::build(&mut world, [plan.pods[0].hub, plan.pods[1].hub], Some(&plan.pods)).unwrap();
+        world
+            .apply(Command::KeepAll {
+                ware: Ware::Bread,
+                on: true,
+            })
+            .unwrap();
+        let built = pods::build(
+            &mut world,
+            [plan.pods[0].hub, plan.pods[1].hub],
+            Some(&plan.pods),
+        )
+        .unwrap();
         assert_eq!(built, plan.pods, "size {size}");
-        let bakeries: Vec<_> = (0..world.buildings.len()).filter(|&i| world.buildings[i].kind == BuildingKind::Bakery).collect();
+        let bakeries: Vec<_> = (0..world.buildings.len())
+            .filter(|&i| world.buildings[i].kind == BuildingKind::Bakery)
+            .collect();
         let (mut streak, mut best) = (0, 0);
         for _ in 0..pods::TRIAL_LIMIT {
             world.tick();
-            streak = if bakeries.iter().all(|&i| pods::bakery_running(&world.buildings[i])) { streak + 1 } else { 0 };
+            streak = if bakeries
+                .iter()
+                .all(|&i| pods::bakery_running(&world.buildings[i]))
+            {
+                streak + 1
+            } else {
+                0
+            };
             best = best.max(streak);
             if best >= pods::TRIAL_STREAK {
                 break;
             }
         }
-        assert!(best >= pods::TRIAL_STREAK, "size {size}: both Bakeries ran at most {best} ticks without a pause");
+        assert!(
+            best >= pods::TRIAL_STREAK,
+            "size {size}: both Bakeries ran at most {best} ticks without a pause"
+        );
     }
 }

@@ -8,7 +8,9 @@ use sim::*;
 
 /// The HQ's centre tile and its six neighbours.
 fn hq_footprint(world: &World, hq_node: NodeId) -> BTreeSet<NodeId> {
-    std::iter::once(hq_node).chain(world.map.neighbors(hq_node)).collect()
+    std::iter::once(hq_node)
+        .chain(world.map.neighbors(hq_node))
+        .collect()
 }
 
 fn offset(map: &Map, mut n: NodeId, dir: usize, steps: usize) -> NodeId {
@@ -21,11 +23,19 @@ fn offset(map: &Map, mut n: NodeId, dir: usize, steps: usize) -> NodeId {
 fn assert_new_hq_layout(world: &World, label: &str) {
     let hq = world.hq;
     let hq_node = world.buildings[hq as usize].node;
-    assert_eq!(world.buildings[hq as usize].kind, BuildingKind::Headquarters, "{label}");
+    assert_eq!(
+        world.buildings[hq as usize].kind,
+        BuildingKind::Headquarters,
+        "{label}"
+    );
 
     assert_eq!(world.hq_size(), Size::Castle, "{label}");
     let expected = hq_footprint(world, hq_node);
-    assert_eq!(expected.len(), 7, "{label}: the HQ centre has six neighbours");
+    assert_eq!(
+        expected.len(),
+        7,
+        "{label}: the HQ centre has six neighbours"
+    );
     for &n in &expected {
         assert_eq!(
             world.map.object[n as usize],
@@ -37,21 +47,33 @@ fn assert_new_hq_layout(world: &World, label: &str) {
     let covered: BTreeSet<NodeId> = (0..world.map.len() as NodeId)
         .filter(|&n| world.map.object[n as usize] == Object::Building(hq))
         .collect();
-    assert_eq!(covered, expected, "{label}: the HQ occupies exactly its centre and six neighbours");
+    assert_eq!(
+        covered, expected,
+        "{label}: the HQ occupies exactly its centre and six neighbours"
+    );
 
     let hq_flag = world.hq_flag();
     let flag_node = world.flags[hq_flag as usize].node;
     let expected_flag = offset(&world.map, hq_node, SE, 2);
     assert_eq!(
-        flag_node, expected_flag,
+        flag_node,
+        expected_flag,
         "{label}: the HQ flag sits two SE steps from the HQ at {:?}",
         world.map.xy(hq_node)
     );
-    assert_eq!(world.map.object[expected_flag as usize], Object::Flag(hq_flag), "{label}");
+    assert_eq!(
+        world.map.object[expected_flag as usize],
+        Object::Flag(hq_flag),
+        "{label}"
+    );
     assert_eq!(world.flag_at(expected_flag), Some(hq_flag), "{label}");
     assert_eq!(world.buildings[hq as usize].flag, hq_flag, "{label}");
     assert_eq!(world.flags[hq_flag as usize].building, Some(hq), "{label}");
-    assert_eq!(world.flag_at(world.map.neighbor(hq_node, SE).unwrap()), None, "{label}: no flag on the old adjacent tile");
+    assert_eq!(
+        world.flag_at(world.map.neighbor(hq_node, SE).unwrap()),
+        None,
+        "{label}: no flag on the old adjacent tile"
+    );
 }
 
 #[test]
@@ -69,10 +91,15 @@ fn the_new_hq_layout_survives_a_save_round_trip() {
         let label = format!("seed {seed}");
         assert_new_hq_layout(&world, &label);
         let bytes = world.to_bytes();
-        let loaded = World::from_bytes(&bytes).unwrap_or_else(|e| panic!("{label}: new world does not load: {e}"));
+        let loaded = World::from_bytes(&bytes)
+            .unwrap_or_else(|e| panic!("{label}: new world does not load: {e}"));
         assert_eq!(loaded.checksum(), world.checksum(), "{label}");
         assert_new_hq_layout(&loaded, &format!("{label} after save round trip"));
-        assert_eq!(loaded.to_bytes(), bytes, "{label}: saving the loaded world gives the same bytes");
+        assert_eq!(
+            loaded.to_bytes(),
+            bytes,
+            "{label}: saving the loaded world gives the same bytes"
+        );
     }
 }
 
@@ -85,13 +112,26 @@ fn nothing_can_be_placed_on_the_hq_footprint() {
         for &n in &footprint {
             let at = format!("seed {seed} node {:?}", world.map.xy(n));
             assert!(!world.can_place_flag(n), "{at}: a flag cannot go on the HQ");
-            assert_eq!(world.max_size_at(n), None, "{at}: no building fits on the HQ");
+            assert_eq!(
+                world.max_size_at(n),
+                None,
+                "{at}: no building fits on the HQ"
+            );
             for &kind in &BuildingKind::ALL {
-                assert!(!world.can_place(kind, n), "{at}: {} cannot be placed on the HQ", kind.name());
+                assert!(
+                    !world.can_place(kind, n),
+                    "{at}: {} cannot be placed on the HQ",
+                    kind.name()
+                );
             }
-            assert!(world.apply(Command::PlaceFlag(n)).is_err(), "{at}: PlaceFlag refused");
             assert!(
-                world.apply(Command::PlaceBuilding(BuildingKind::Woodcutter, n)).is_err(),
+                world.apply(Command::PlaceFlag(n)).is_err(),
+                "{at}: PlaceFlag refused"
+            );
+            assert!(
+                world
+                    .apply(Command::PlaceBuilding(BuildingKind::Woodcutter, n))
+                    .is_err(),
                 "{at}: PlaceBuilding refused"
             );
         }
@@ -113,7 +153,12 @@ fn roads_go_around_the_whole_hq_footprint() {
                 world.map.xy(n)
             );
             assert!(
-                world.apply(Command::BuildRoad { from: hq_flag_node, to: n }).is_err(),
+                world
+                    .apply(Command::BuildRoad {
+                        from: hq_flag_node,
+                        to: n
+                    })
+                    .is_err(),
                 "seed {seed}: no road command to covered tile {:?}",
                 world.map.xy(n)
             );
@@ -121,8 +166,16 @@ fn roads_go_around_the_whole_hq_footprint() {
 
         let west = offset(&world.map, hq_node, W, 3);
         let east = offset(&world.map, hq_node, E, 3);
-        assert!(world.can_place_flag(west), "seed {seed}: west flag spot {:?} is free", world.map.xy(west));
-        assert!(world.can_place_flag(east), "seed {seed}: east flag spot {:?} is free", world.map.xy(east));
+        assert!(
+            world.can_place_flag(west),
+            "seed {seed}: west flag spot {:?} is free",
+            world.map.xy(west)
+        );
+        assert!(
+            world.can_place_flag(east),
+            "seed {seed}: east flag spot {:?} is free",
+            world.map.xy(east)
+        );
         world.apply(Command::PlaceFlag(west)).unwrap();
         world.apply(Command::PlaceFlag(east)).unwrap();
 
@@ -134,11 +187,20 @@ fn roads_go_around_the_whole_hq_footprint() {
             "seed {seed}: road path crosses the HQ footprint: {path:?}"
         );
 
-        world.apply(Command::BuildRoad { from: west, to: east }).unwrap();
+        world
+            .apply(Command::BuildRoad {
+                from: west,
+                to: east,
+            })
+            .unwrap();
         let road = world.roads.last().expect("the new road");
         // The preview excludes the starting flag. The built road includes both endpoints.
         assert_eq!(road.path[0], west);
-        assert_eq!(road.path[1..], path, "seed {seed}: the built road follows the previewed path");
+        assert_eq!(
+            road.path[1..],
+            path,
+            "seed {seed}: the built road follows the previewed path"
+        );
         assert!(
             road.path.iter().all(|n| !footprint.contains(n)),
             "seed {seed}: built road crosses the HQ footprint: {:?}",
@@ -151,7 +213,12 @@ fn roads_go_around_the_whole_hq_footprint() {
                 "seed {seed}: HQ stays intact at {:?}",
                 world.map.xy(n)
             );
-            assert_eq!(world.map.road[n as usize], None, "seed {seed}: no road tile on {:?}", world.map.xy(n));
+            assert_eq!(
+                world.map.road[n as usize],
+                None,
+                "seed {seed}: no road tile on {:?}",
+                world.map.xy(n)
+            );
         }
     }
 }
@@ -161,11 +228,25 @@ fn assert_old_hq_layout(world: &World, label: &str) {
     let hq_node = world.buildings[hq as usize].node;
     let hq_flag = world.hq_flag();
     let flag_node = world.flags[hq_flag as usize].node;
-    assert_eq!(world.buildings[hq as usize].kind, BuildingKind::Headquarters, "{label}");
-    assert_eq!(world.map.object[hq_node as usize], Object::Building(hq), "{label}: HQ centre tile");
+    assert_eq!(
+        world.buildings[hq as usize].kind,
+        BuildingKind::Headquarters,
+        "{label}"
+    );
+    assert_eq!(
+        world.map.object[hq_node as usize],
+        Object::Building(hq),
+        "{label}: HQ centre tile"
+    );
     assert_eq!(world.hq_size(), Size::Large, "{label}");
-    let adjacent = world.map.neighbor(hq_node, SE).expect("the HQ has an SE neighbour");
-    assert_eq!(flag_node, adjacent, "{label}: the old HQ flag stays on the adjacent SE tile");
+    let adjacent = world
+        .map
+        .neighbor(hq_node, SE)
+        .expect("the HQ has an SE neighbour");
+    assert_eq!(
+        flag_node, adjacent,
+        "{label}: the old HQ flag stays on the adjacent SE tile"
+    );
     assert_eq!(
         world.map.object[adjacent as usize],
         Object::Flag(hq_flag),
@@ -177,13 +258,22 @@ fn assert_old_hq_layout(world: &World, label: &str) {
 #[test]
 fn old_rfworld_fixtures_keep_the_adjacent_hq_flag() {
     // Only saves from before the expansion have the adjacent flag.
-    for name in ["jammed-flags-f240d52", "tool-on-road-0c35669", "walk-in-072a6c2"] {
+    for name in [
+        "jammed-flags-f240d52",
+        "tool-on-road-0c35669",
+        "walk-in-072a6c2",
+    ] {
         let bytes = std::fs::read(format!("tests/fixtures/{name}.rfworld")).unwrap();
         let world = World::from_bytes(&bytes).unwrap_or_else(|e| panic!("can't load {name}: {e}"));
         assert_old_hq_layout(&world, name);
 
-        let reloaded = World::from_bytes(&world.to_bytes()).unwrap_or_else(|e| panic!("{name} does not reload: {e}"));
+        let reloaded = World::from_bytes(&world.to_bytes())
+            .unwrap_or_else(|e| panic!("{name} does not reload: {e}"));
         assert_old_hq_layout(&reloaded, &format!("{name} after save round trip"));
-        assert_eq!(reloaded.checksum(), world.checksum(), "{name}: save round trip preserves state");
+        assert_eq!(
+            reloaded.checksum(),
+            world.checksum(),
+            "{name}: save round trip preserves state"
+        );
     }
 }

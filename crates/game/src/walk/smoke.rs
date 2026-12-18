@@ -7,7 +7,10 @@ pub fn smoke(game: &mut Game, screenshot: Option<&str>) {
     use sim::BuildingKind;
     let kind = BuildingKind::Well;
     let center = vec2(screen_width(), screen_height()) * 0.5;
-    let walk = game.walk.as_mut().expect("walk-test starts in first person");
+    let walk = game
+        .walk
+        .as_mut()
+        .expect("walk-test starts in first person");
     let initial = walk.pos;
     walk.move_by(&game.world, walk.right() * 1.0);
     assert!(initial.distance(walk.pos) > 0.9, "walk-test could not move");
@@ -39,11 +42,24 @@ pub fn smoke(game: &mut Game, screenshot: Option<&str>) {
     walk.pitch += 0.08;
     let drawn = walk.screen_positions(map)[site as usize];
     assert!(drawn.is_finite(), "site in view");
-    assert!(drawn.distance(center) > 60., "the off-centre pick is not off centre");
-    assert_eq!(walk.pick(&game.world, drawn), Some(site), "off-centre picking");
+    assert!(
+        drawn.distance(center) > 60.,
+        "the off-centre pick is not off centre"
+    );
+    assert_eq!(
+        walk.pick(&game.world, drawn),
+        Some(site),
+        "off-centre picking"
+    );
     (walk.yaw, walk.pitch) = (yaw, pitch);
     game.run(Action::Palette);
-    let tile = game.palette().tiles.into_iter().find(|(_, k)| *k == kind).unwrap().0;
+    let tile = game
+        .palette()
+        .tiles
+        .into_iter()
+        .find(|(_, k)| *k == kind)
+        .unwrap()
+        .0;
     game.left_click(tile.center());
     assert!(game.tool == Tool::Build(kind));
     game.hover = game.hover_at(center);
@@ -59,7 +75,10 @@ pub fn smoke(game: &mut Game, screenshot: Option<&str>) {
     assert_eq!(game.hover, Some(gate), "HQ flag picking");
     capture(game, screenshot, "route");
     game.left_click(center);
-    assert!(game.world.connected_to_hq(flag), "walk-test road did not connect");
+    assert!(
+        game.world.connected_to_hq(flag),
+        "walk-test road did not connect"
+    );
     let mut half_built = false;
     for _ in 0..8000 {
         let b = game.world.buildings.last().unwrap();
@@ -91,14 +110,25 @@ pub fn smoke(game: &mut Game, screenshot: Option<&str>) {
     if screenshot.is_some() {
         let map = &game.world.map;
         let saved = (walk.pos, walk.yaw, walk.pitch);
-        let deer = game.world.animals.values().next().expect("wildlife on test map");
+        let deer = game
+            .world
+            .animals
+            .values()
+            .next()
+            .expect("wildlife on test map");
         let start = point(map, deer.walker.pos);
         let target = deer.walker.next.map_or(start, |n| {
-            start.lerp(point(map, n), deer.walker.step as f32 / sim::STEP_TICKS as f32)
+            start.lerp(
+                point(map, n),
+                deer.walker.step as f32 / sim::STEP_TICKS as f32,
+            )
         });
         let spot = map
             .neighbors(deer.walker.pos)
-            .find(|&n| Walk::obstruction(&game.world, point(map, n).truncate()) <= 0. && map.object[n as usize] == Object::None)
+            .find(|&n| {
+                Walk::obstruction(&game.world, point(map, n).truncate()) <= 0.
+                    && map.object[n as usize] == Object::None
+            })
             .expect("clear viewing spot beside test deer");
         walk.pos = point(map, spot).truncate();
         let towards = target + Vec3::Z * 2.2 - walk.camera(map).position;
@@ -110,20 +140,24 @@ pub fn smoke(game: &mut Game, screenshot: Option<&str>) {
         (walk.pos, walk.yaw, walk.pitch) = saved;
     }
     stock_targets(game, screenshot);
-    println!("walk-test passed: walked, picked Well at node {site}, connected to HQ at node {gate}, completed construction, set stock targets");
+    println!(
+        "walk-test passed: walked, picked Well at node {site}, connected to HQ at node {gate}, completed construction, set stock targets"
+    );
 }
 
 /// Open the stock from the headquarters on foot and set targets with its - and + buttons, then
 /// once more on the map (`walk-stock.png`, `walk-stock-map.png`).
 fn stock_targets(game: &mut Game, screenshot: Option<&str>) {
     use crate::Action;
-    use sim::{Ware, MAX_STOCK_TARGET, STOCK_TARGET};
+    use sim::{MAX_STOCK_TARGET, STOCK_TARGET, Ware};
     let center = vec2(screen_width(), screen_height()) * 0.5;
     let hq = game.world.buildings[game.world.hq as usize].node;
     let walk = game.walk.as_mut().unwrap();
     let map = &game.world.map;
     let stand = (0..map.len() as NodeId)
-        .filter(|&n| map.dist(n, hq) == 3 && Walk::obstruction(&game.world, point(map, n).truncate()) <= 0.)
+        .filter(|&n| {
+            map.dist(n, hq) == 3 && Walk::obstruction(&game.world, point(map, n).truncate()) <= 0.
+        })
         .find(|&n| {
             walk.pos = point(map, n).truncate();
             aim_at(walk, map, hq, 2.);
@@ -137,24 +171,39 @@ fn stock_targets(game: &mut Game, screenshot: Option<&str>) {
     assert!(game.stock_open, "the headquarters opened the stock on foot");
 
     let row = |game: &Game, ware: Ware| game.stock_rows().find(|r| r.ware == ware).unwrap();
-    let click = |game: &mut Game, at: Vec2, times: usize| (0..times).for_each(|_| game.left_click(at));
+    let click =
+        |game: &mut Game, at: Vec2, times: usize| (0..times).for_each(|_| game.left_click(at));
     let target = |game: &Game, ware: Ware| game.world.stock_target[ware];
     let fish = row(game, Ware::Fish);
     click(game, fish.more.center(), 3);
-    assert_eq!(target(game, Ware::Fish), STOCK_TARGET + 3, "+ raises the target by one");
+    assert_eq!(
+        target(game, Ware::Fish),
+        STOCK_TARGET + 3,
+        "+ raises the target by one"
+    );
     let water = row(game, Ware::Water);
     click(game, water.less.center(), STOCK_TARGET as usize + 2);
     assert_eq!(target(game, Ware::Water), 0, "- stops at 0");
-    assert!(game.stock_step(Ware::Water, false, false).is_none(), "- is off at 0");
+    assert!(
+        game.stock_step(Ware::Water, false, false).is_none(),
+        "- is off at 0"
+    );
     // Keep all switches the number off; a number set later switches Keep all off again.
     let meat = row(game, Ware::Meat);
     game.left_click(meat.keep.center());
     assert!(game.world.keeps_all(Ware::Meat));
     click(game, meat.more.center(), 1);
-    assert!(game.world.keeps_all(Ware::Meat), "+ does nothing while Keep all is on");
+    assert!(
+        game.world.keeps_all(Ware::Meat),
+        "+ does nothing while Keep all is on"
+    );
     let coal = row(game, Ware::Coal);
     click(game, coal.more.center(), 120);
-    assert_eq!(target(game, Ware::Coal), MAX_STOCK_TARGET, "+ stops at the maximum");
+    assert_eq!(
+        target(game, Ware::Coal),
+        MAX_STOCK_TARGET,
+        "+ stops at the maximum"
+    );
     // Building materials have no target to set.
     let planks = row(game, Ware::Plank);
     click(game, planks.less.center(), 1);
@@ -168,7 +217,11 @@ fn stock_targets(game: &mut Game, screenshot: Option<&str>) {
     game.view.cam = game.node_pos[hq as usize];
     let fish = row(game, Ware::Fish);
     click(game, fish.less.center(), 1);
-    assert_eq!(target(game, Ware::Fish), STOCK_TARGET + 2, "- lowers the target on the map");
+    assert_eq!(
+        target(game, Ware::Fish),
+        STOCK_TARGET + 2,
+        "- lowers the target on the map"
+    );
     game.hover = None;
     capture_map(game, screenshot, "stock-map");
 }
@@ -188,14 +241,19 @@ fn layout_matches_the_map(game: &mut Game) {
     assert!(at(map.node(x, y + 5)).is_nan(), "behind the camera");
     assert!(at(map.node(x + 10, y)).is_nan(), "outside the view");
     let (home, east, west) = (at(hq), at(map.node(x + 2, y)), at(map.node(x - 2, y)));
-    assert!(east.x > home.x && home.x > west.x, "east is drawn left of west: the walk is mirrored");
+    assert!(
+        east.x > home.x && home.x > west.x,
+        "east is drawn left of west: the walk is mirrored"
+    );
     let (near, far) = (at(map.node(x, y + 2)), at(map.node(x, y - 2)));
     assert!(far.y < home.y && home.y < near.y, "north is not ahead");
     (walk.pos, walk.yaw, walk.pitch) = saved;
 }
 
 fn capture(game: &mut Game, screenshot: Option<&str>, stage: &str) {
-    let Some(path) = screenshot.map(std::path::Path::new) else { return };
+    let Some(path) = screenshot.map(std::path::Path::new) else {
+        return;
+    };
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("walk");
     let image = path.with_file_name(format!("{stem}-{stage}.png"));
     game.draw(true);
@@ -208,12 +266,15 @@ fn capture(game: &mut Game, screenshot: Option<&str>, stage: &str) {
 /// (`crate::digs::state_json`) and post the next tier from the site panel once a second ruin is
 /// found by walking up to it.
 pub fn dig_smoke(game: &mut Game, screenshot: Option<&str>, travel: bool) {
-    use crate::{digs, Action, Tool};
+    use crate::{Action, Tool, digs};
     use sim::{BuildingKind, Command};
     let kind = BuildingKind::DigSite;
     let center = vec2(screen_width(), screen_height()) * 0.5;
     let gate = game.world.flags[game.world.hq_flag() as usize].node;
-    assert!(game.world.found.is_empty() && !digs::site_wanted(&game.world), "a new world has found nothing");
+    assert!(
+        game.world.found.is_empty() && !digs::site_wanted(&game.world),
+        "a new world has found nothing"
+    );
     // Overhead play finds nothing, wherever the map looks.
     game.run(Action::Walk);
     for r in game.world.ruins.all().to_vec() {
@@ -224,13 +285,23 @@ pub fn dig_smoke(game: &mut Game, screenshot: Option<&str>, travel: bool) {
     game.run(Action::Walk);
 
     // For travel, take the most distant reachable ruin instead of the closest one.
-    let (ruin, site) = dig_target(&game.world, gate, travel).expect("a ruin with a dig site that can reach the headquarters");
-    let walk = game.walk.as_mut().expect("walk-test starts in first person");
+    let (ruin, site) = dig_target(&game.world, gate, travel)
+        .expect("a ruin with a dig site that can reach the headquarters");
+    let walk = game
+        .walk
+        .as_mut()
+        .expect("walk-test starts in first person");
     let map = &game.world.map;
     // A spot out of the near rule's reach that sees the ruin when facing it and doesn't facing away.
     let stand = (0..map.len() as NodeId)
         .filter(|&n| (6..=10).contains(&map.dist(n, ruin)))
-        .filter(|&n| game.world.ruins.all().iter().all(|r| r.footprint.iter().all(|&f| map.dist(n, f) > FIND_NEAR)))
+        .filter(|&n| {
+            game.world
+                .ruins
+                .all()
+                .iter()
+                .all(|r| r.footprint.iter().all(|&f| map.dist(n, f) > FIND_NEAR))
+        })
         .filter(|&n| Walk::obstruction(&game.world, point(map, n).truncate()) <= 0.)
         .find(|&n| {
             walk.pos = point(map, n).truncate();
@@ -249,14 +320,19 @@ pub fn dig_smoke(game: &mut Game, screenshot: Option<&str>, travel: bool) {
     let walk = game.walk.as_mut().unwrap();
     aim_at(walk, &game.world.map, ruin, 6.);
     game.discover_ruins();
-    assert!(game.world.found.contains(&ruin), "looking at the ruin did not find it");
+    assert!(
+        game.world.found.contains(&ruin),
+        "looking at the ruin did not find it"
+    );
     let walk = game.walk.as_mut().unwrap();
     walk.found_notice.as_mut().expect("a found notice").elapsed = 1.;
     assert_eq!(walk.found_notice(), Some(ruin));
     game.hover = None;
     capture(game, screenshot, "found");
     if travel {
-        let (gate, art) = portals::markers(&game.world).find(|(g, _)| g.portal == sim::Portal::Ruin(ruin)).unwrap();
+        let (gate, art) = portals::markers(&game.world)
+            .find(|(g, _)| g.portal == sim::Portal::Ruin(ruin))
+            .unwrap();
         assert_eq!(art, crate::live3d::ruins::portal::PortalArt::Dormant);
         assert!(portals::gates(&game.world).next().is_none());
         close_portal(game, screenshot, gate, "dormant");
@@ -266,7 +342,13 @@ pub fn dig_smoke(game: &mut Game, screenshot: Option<&str>, travel: bool) {
     game.run(Action::Walk);
     assert!(game.walk.is_none());
     game.run(Action::Palette);
-    let tile = game.palette().tiles.into_iter().find(|(_, k)| *k == kind).expect("Dig site in the palette").0;
+    let tile = game
+        .palette()
+        .tiles
+        .into_iter()
+        .find(|(_, k)| *k == kind)
+        .expect("Dig site in the palette")
+        .0;
     game.left_click(tile.center());
     assert!(game.tool == Tool::Build(kind));
     game.view.cam = game.node_pos[site as usize];
@@ -275,16 +357,25 @@ pub fn dig_smoke(game: &mut Game, screenshot: Option<&str>, travel: bool) {
     game.left_click(center);
     let id = game.world.dig_site(ruin).expect("the dig site was placed");
     let b = &game.world.buildings[id as usize];
-    assert_eq!((b.kind, b.node, b.dig.map(|d| d.tier)), (kind, site, Some(1)));
+    assert_eq!(
+        (b.kind, b.node, b.dig.map(|d| d.tier)),
+        (kind, site, Some(1))
+    );
     assert!(!digs::site_wanted(&game.world), "one site per ruin");
-    assert!(game.palette().tiles.iter().all(|(_, k)| *k != kind), "the palette still offers a dig site");
+    assert!(
+        game.palette().tiles.iter().all(|(_, k)| *k != kind),
+        "the palette still offers a dig site"
+    );
     let flag = b.flag;
     assert_eq!(game.road_start, Some(game.world.flags[flag as usize].node));
     game.view.cam = game.node_pos[gate as usize];
     game.hover = game.hover_at(center);
     assert_eq!(game.hover, Some(gate), "HQ flag picking");
     game.left_click(center);
-    assert!(game.world.connected_to_hq(flag), "dig-test road did not connect");
+    assert!(
+        game.world.connected_to_hq(flag),
+        "dig-test road did not connect"
+    );
 
     // The site panel shows the bill while carriers bring it.
     game.run(Action::Tool(Tool::Inspect));
@@ -292,13 +383,19 @@ pub fn dig_smoke(game: &mut Game, screenshot: Option<&str>, travel: bool) {
     game.view.cam = game.node_pos[site as usize];
     game.hover = game.hover_at(center);
     game.left_click(center);
-    assert_eq!(game.site_open, Some(id), "clicking the dig site opens its panel");
+    assert_eq!(
+        game.site_open,
+        Some(id),
+        "clicking the dig site opens its panel"
+    );
     let mut shown = false;
     for _ in 0..40_000 {
         if game.world.buildings[id as usize].is_active() {
             break;
         }
-        if !shown && matches!(game.world.buildings[id as usize].state, sim::BuildState::Construction { delivered, .. } if delivered.total() >= 4) {
+        if !shown
+            && matches!(game.world.buildings[id as usize].state, sim::BuildState::Construction { delivered, .. } if delivered.total() >= 4)
+        {
             shown = true;
             let panel = game.site_panel().expect("site panel");
             assert!(panel.post.is_none());
@@ -307,8 +404,14 @@ pub fn dig_smoke(game: &mut Game, screenshot: Option<&str>, travel: bool) {
         }
         game.step_sim();
     }
-    assert!(game.world.buildings[id as usize].is_active(), "dig-test tier 1 did not finish");
-    assert!(game.site_panel().expect("site panel").post.is_none(), "tier 2 needs a second ruin");
+    assert!(
+        game.world.buildings[id as usize].is_active(),
+        "dig-test tier 1 did not finish"
+    );
+    assert!(
+        game.site_panel().expect("site panel").post.is_none(),
+        "tier 2 needs a second ruin"
+    );
 
     // What `?agent` reports: the ruin found, its first dig done, a portal there and at home.
     let state = digs::state_json(&game.world);
@@ -318,11 +421,18 @@ pub fn dig_smoke(game: &mut Game, screenshot: Option<&str>, travel: bool) {
         format!("[{x},{y}]")
     };
     let hq = game.world.buildings[game.world.hq as usize].node;
-    let entry = format!(r#"{{"tile":{},"found":true,"dig":{{"site":{},"tier":1,"done":true}}}}"#, at(ruin), at(site));
+    let entry = format!(
+        r#"{{"tile":{},"found":true,"dig":{{"site":{},"tier":1,"done":true}}}}"#,
+        at(ruin),
+        at(site)
+    );
     assert!(state.contains(&entry), "{state}");
     assert_eq!(state.matches(r#""found":true"#).count(), 1, "{state}");
     for (kind, n) in [("Headquarters", hq), ("Ruin", ruin)] {
-        assert!(state.contains(&format!(r#"{{"kind":"{kind}","tile":{},"arch":"#, at(n))), "{state}");
+        assert!(
+            state.contains(&format!(r#"{{"kind":"{kind}","tile":{},"arch":"#, at(n))),
+            "{state}"
+        );
     }
     assert_eq!(game.world.portals().len(), 2);
     if travel {
@@ -330,9 +440,15 @@ pub fn dig_smoke(game: &mut Game, screenshot: Option<&str>, travel: bool) {
         if screenshot.is_some() {
             use crate::live3d::ruins::portal::PortalArt::*;
             for kind in [Arch, Dormant, Oval] {
-                assert!(game.art.portal(kind).is_some(), "{kind:?} sprite missing from the map bake");
+                assert!(
+                    game.art.portal(kind).is_some(),
+                    "{kind:?} sprite missing from the map bake"
+                );
             }
-            assert!(portals::markers(&game.world).any(|(g, k)| g.portal == sim::Portal::Ruin(ruin) && k == Oval));
+            assert!(
+                portals::markers(&game.world)
+                    .any(|(g, k)| g.portal == sim::Portal::Ruin(ruin) && k == Oval)
+            );
             game.view.cam = game.node_pos[ruin as usize];
             capture_map(game, screenshot, "ruin-map");
         }
@@ -365,15 +481,28 @@ pub fn dig_smoke(game: &mut Game, screenshot: Option<&str>, travel: bool) {
     aim_at(walk, map, other, 0.);
     walk.yaw += std::f32::consts::PI;
     game.discover_ruins();
-    assert!(game.world.found.contains(&other), "walking up to a ruin did not find it");
+    assert!(
+        game.world.found.contains(&other),
+        "walking up to a ruin did not find it"
+    );
     game.run(Action::Walk);
-    let post = game.site_panel().and_then(|p| p.post).expect("a button to post the next dig");
+    let post = game
+        .site_panel()
+        .and_then(|p| p.post)
+        .expect("a button to post the next dig");
     game.hover = None;
     capture_map(game, screenshot, "post");
     game.left_click(post.center());
     let b = &game.world.buildings[id as usize];
-    assert_eq!((b.dig.map(|d| d.tier), b.is_active()), (Some(2), false), "the next dig was not posted");
-    assert!(game.world.apply(Command::PostDig { site: id }).is_err(), "posted twice");
+    assert_eq!(
+        (b.dig.map(|d| d.tier), b.is_active()),
+        (Some(2), false),
+        "the next dig was not posted"
+    );
+    assert!(
+        game.world.apply(Command::PostDig { site: id }).is_err(),
+        "posted twice"
+    );
     assert_eq!(game.world.portals().len(), 2, "the portals stay open");
     // Opening the stock from the headquarters closes the dig panel: both sit top right.
     let hq = game.world.buildings[game.world.hq as usize].node;
@@ -381,11 +510,17 @@ pub fn dig_smoke(game: &mut Game, screenshot: Option<&str>, travel: bool) {
     game.hover = game.hover_at(center);
     assert_eq!(game.hover, Some(hq), "HQ picking");
     game.left_click(center);
-    assert!(game.stock_open && game.site_open.is_none(), "the stock opened under the dig panel");
+    assert!(
+        game.stock_open && game.site_open.is_none(),
+        "the stock opened under the dig panel"
+    );
     if screenshot.is_some() {
         bill_frames(game, id, screenshot);
     }
-    println!("dig-test passed: found ruin {} on foot, staked a dig at node {site}, finished tier 1 (2 portals), posted tier 2", at(ruin));
+    println!(
+        "dig-test passed: found ruin {} on foot, staked a dig at node {site}, finished tier 1 (2 portals), posted tier 2",
+        at(ruin)
+    );
 }
 
 /// Screenshots only (`dig-bills-map.png`, `dig-bills-walk.png`, `dig-bills-walk-small.png`): the
@@ -399,16 +534,29 @@ fn bill_frames(game: &mut Game, id: u32, screenshot: Option<&str>) {
     let site = game.world.buildings[id as usize].node;
     let b = &mut game.world.buildings[id as usize];
     b.dig.as_mut().expect("a dig site").tier = 3;
-    let delivered = Stock::of(&[(Ware::Plank, 5), (Ware::Stone, 8), (Ware::Iron, 1), (Ware::Coin, 2)]);
-    b.state = BuildState::Construction { delivered, progress: 0 };
+    let delivered = Stock::of(&[
+        (Ware::Plank, 5),
+        (Ware::Stone, 8),
+        (Ware::Iron, 1),
+        (Ware::Coin, 2),
+    ]);
+    b.state = BuildState::Construction {
+        delivered,
+        progress: 0,
+    };
     let map = &game.world.map;
     let small = (0..map.len() as NodeId)
         .filter(|&n| (4..=6).contains(&map.dist(n, site)))
         .find(|&n| game.world.can_place(BuildingKind::Bakery, n))
         .expect("room for a Bakery near the dig site");
-    game.world.apply(sim::Command::PlaceBuilding(BuildingKind::Bakery, small)).expect("Bakery placed");
+    game.world
+        .apply(sim::Command::PlaceBuilding(BuildingKind::Bakery, small))
+        .expect("Bakery placed");
     let b = game.world.buildings.last_mut().unwrap();
-    b.state = BuildState::Construction { delivered: Stock::of(&[(Ware::Plank, 1), (Ware::Stone, 2)]), progress: 0 };
+    b.state = BuildState::Construction {
+        delivered: Stock::of(&[(Ware::Plank, 1), (Ware::Stone, 2)]),
+        progress: 0,
+    };
     game.view.cam = (game.node_pos[site as usize] + game.node_pos[small as usize]) * 0.5;
     game.view.zoom = 2.8;
     capture_map(game, screenshot, "bills-map");
@@ -416,7 +564,12 @@ fn bill_frames(game: &mut Game, id: u32, screenshot: Option<&str>) {
     // Look at each bill from in front of the site and to the side, a step and a half off.
     for (stage, target) in [("bills-walk", site), ("bills-walk-small", small)] {
         let map = &game.world.map;
-        let b = game.world.buildings.iter().find(|b| b.node == target).unwrap();
+        let b = game
+            .world
+            .buildings
+            .iter()
+            .find(|b| b.node == target)
+            .unwrap();
         let half = crate::live3d::footprint_half(b.kind.size());
         let turn = Vec2::from_angle(super::scene::MODEL_YAW);
         let base = super::scene::base(map, b);
@@ -446,12 +599,19 @@ fn dig_target(world: &World, gate: NodeId, distant: bool) -> Option<(NodeId, Nod
                 .filter_map(|n| {
                     let flag = map.neighbor(n, sim::SE)?;
                     let mut site = copy.clone();
-                    site.apply(sim::Command::PlaceBuilding(sim::BuildingKind::DigSite, n)).ok()?;
+                    site.apply(sim::Command::PlaceBuilding(sim::BuildingKind::DigSite, n))
+                        .ok()?;
                     Some((site.find_road_path(flag, gate)?.len(), r.node, n))
                 })
                 .min()
         })
-        .min_by_key(|&(steps, ruin, _)| if distant { u32::MAX - map.dist(ruin, gate) } else { steps as u32 })
+        .min_by_key(|&(steps, ruin, _)| {
+            if distant {
+                u32::MAX - map.dist(ruin, gate)
+            } else {
+                steps as u32
+            }
+        })
         .map(|(_, ruin, site)| (ruin, site))
 }
 
@@ -510,18 +670,32 @@ fn portal_trip(game: &mut Game, screenshot: Option<&str>) {
         assert!(game.travel_input(false, true, None));
         assert_eq!(game.world.portal_cooldown, 0);
         assert!(game.travel_input(true, false, None));
-        assert_eq!(game.walk.as_ref().unwrap().portal_json(&game.world),
-            format!(r#""atPortal":{i},"facingPortal":{i},"portalMenu":true"#));
+        assert_eq!(
+            game.walk.as_ref().unwrap().portal_json(&game.world),
+            format!(r#""atPortal":{i},"facingPortal":{i},"portalMenu":true"#)
+        );
         capture(game, screenshot, &format!("{stage}-menu"));
         let dest = gates[1 - i];
         let click = portals::first_destination(game, gates[i].portal);
-        assert_eq!(game.travel_targets_json().unwrap(),
-            format!(r#""travelTargets":[{{"portal":{},"x":{},"y":{}}}]"#, 1 - i, click.x, click.y));
+        assert_eq!(
+            game.travel_targets_json().unwrap(),
+            format!(
+                r#""travelTargets":[{{"portal":{},"x":{},"y":{}}}]"#,
+                1 - i,
+                click.x,
+                click.y
+            )
+        );
         assert!(game.travel_input(false, false, Some(click)));
         let walk = game.walk.as_ref().unwrap();
         assert_eq!(walk.node(&game.world.map), dest.landing.unwrap());
-        assert_eq!(walk.portal_json(&game.world),
-            format!(r#""atPortal":{},"facingPortal":null,"portalMenu":false"#, 1 - i));
+        assert_eq!(
+            walk.portal_json(&game.world),
+            format!(
+                r#""atPortal":{},"facingPortal":null,"portalMenu":false"#,
+                1 - i
+            )
+        );
         assert_eq!(game.world.portal_cooldown, sim::PORTAL_COOLDOWN);
         assert!(crate::digs::state_json(&game.world).contains(r#""portalCooldown":600"#));
     }
@@ -556,23 +730,41 @@ fn wide(game: &mut Game, screenshot: Option<&str>, gate: portals::Gate, stage: &
     let (sim::Portal::Headquarters(center) | sim::Portal::Ruin(center)) = gate.portal;
     let (arch, center) = (gate.at.truncate(), point(map, center).truncate());
     let facing = gate.facing(map);
-    let out = if facing.dot(arch - center) < 0. { -facing } else { facing };
+    let out = if facing.dot(arch - center) < 0. {
+        -facing
+    } else {
+        facing
+    };
     let walk = game.walk.as_mut().unwrap();
     let pose = (walk.pos, walk.yaw, walk.pitch);
     let open = |walk: &Walk| {
         let n = walk.node(map);
         let to = gate.at + Vec3::Z * 4. - walk.camera(map).position;
         Walk::obstruction(world, walk.pos) <= 0.
-            && map.neighbors(n).chain([n]).all(|o| !matches!(map.object[o as usize], Object::Tree { .. } | Object::Rock { .. }))
-            && walk.hit_within(world, walk.camera(map).position, to.normalize(), to.length() - 6.).is_none()
+            && map.neighbors(n).chain([n]).all(|o| {
+                !matches!(
+                    map.object[o as usize],
+                    Object::Tree { .. } | Object::Rock { .. }
+                )
+            })
+            && walk
+                .hit_within(
+                    world,
+                    walk.camera(map).position,
+                    to.normalize(),
+                    to.length() - 6.,
+                )
+                .is_none()
     };
     let turns = if matches!(gate.portal, sim::Portal::Headquarters(_)) {
         [50f32, -50., 25., -25., 0., 75., -75.]
     } else {
         [0., 25., -25., 50., -50., 75., -75.]
     };
-    let spots = turns.into_iter()
-        .flat_map(|turn| [3., 4., 2.5].map(|steps| arch + Vec2::from_angle(turn.to_radians()).rotate(out) * steps * STEP));
+    let spots = turns.into_iter().flat_map(|turn| {
+        [3., 4., 2.5]
+            .map(|steps| arch + Vec2::from_angle(turn.to_radians()).rotate(out) * steps * STEP)
+    });
     let look = |walk: &mut Walk, p: Vec2| {
         walk.pos = p;
         let d = arch.lerp(center, 0.35) - p;
@@ -580,7 +772,10 @@ fn wide(game: &mut Game, screenshot: Option<&str>, gate: portals::Gate, stage: &
         walk.pitch = 0.15;
     };
     let first = spots.clone().next().unwrap();
-    if !spots.into_iter().any(|p| { look(walk, p); open(walk) }) {
+    if !spots.into_iter().any(|p| {
+        look(walk, p);
+        open(walk)
+    }) {
         look(walk, first);
     }
     capture(game, screenshot, &format!("{stage}-wide"));

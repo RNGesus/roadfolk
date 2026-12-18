@@ -14,8 +14,15 @@ pub enum Animal {
 
 #[derive(Clone, Copy, Hash, PartialEq, Eq)]
 pub enum Kind {
-    Tree { pine: bool, variant: usize, young: bool },
-    Stones { shape: usize, size: usize },
+    Tree {
+        pine: bool,
+        variant: usize,
+        young: bool,
+    },
+    Stones {
+        shape: usize,
+        size: usize,
+    },
     Soil,
     Grain(usize),
     Animal(Animal, usize),
@@ -49,7 +56,11 @@ impl Models {
             // Stones are inked round every crag and chip, trees round their trunks and roots
             // (their leaf cubes are inked on their faces).
             let (mut geo, suns, ink) = match kind {
-                Kind::Tree { pine, variant, young } => {
+                Kind::Tree {
+                    pine,
+                    variant,
+                    young,
+                } => {
                     let geo = live3d::nature::walk_tree(pine, variant, young).geo;
                     let ink = occlusion::hull(&geo, 0.0, 1.0, |v| v.normal.w == 1.0);
                     (geo, Some(occlusion::suns_round(8)), Some(ink))
@@ -74,7 +85,10 @@ impl Models {
                 }
             }
             let upload = |g: &live3d::Geo| (!g.indices.is_empty()).then(|| MeshBuffer::from_geo(g));
-            Model { mesh: upload(&geo), ink: ink.as_ref().and_then(upload) }
+            Model {
+                mesh: upload(&geo),
+                ink: ink.as_ref().and_then(upload),
+            }
         })
     }
 }
@@ -97,7 +111,9 @@ fn animal_mesh(species: Animal, frame: usize) -> live3d::Geo {
         for y in 0..model.d {
             for x in 0..model.w {
                 let value = model.get(x, y, z);
-                let Some((mat, _)) = vox::Mat::of(value) else { continue };
+                let Some((mat, _)) = vox::Mat::of(value) else {
+                    continue;
+                };
                 let shade = value - mat.idx(0);
                 let [r, g, b] = pixfolk::walk_albedo((mat, Some(shade)));
                 let center = origin + (vec3(x as f32, y as f32, z as f32) + 0.5) * cell;
@@ -115,11 +131,19 @@ fn animal_mesh(species: Animal, frame: usize) -> live3d::Geo {
                         let middle = center + n * cell * 0.5;
                         let base = geo.vertices.len() as u32;
                         for corner in [-u - v, u - v, u + v, -u + v] {
-                            let mut vertex = Vertex::new2(middle + corner * cell * 0.5, Vec2::ZERO, Color::from_rgba(r, g, b, 255));
+                            let mut vertex = Vertex::new2(
+                                middle + corner * cell * 0.5,
+                                Vec2::ZERO,
+                                Color::from_rgba(r, g, b, 255),
+                            );
                             vertex.normal = n.extend(0.);
                             geo.vertices.push(vertex);
                         }
-                        let indices = if sign > 0 { [0, 1, 2, 0, 2, 3] } else { [0, 2, 1, 0, 3, 2] };
+                        let indices = if sign > 0 {
+                            [0, 1, 2, 0, 2, 3]
+                        } else {
+                            [0, 2, 1, 0, 3, 2]
+                        };
                         geo.indices.extend(indices.map(|i| base + i));
                     }
                 }

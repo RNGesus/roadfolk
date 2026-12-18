@@ -20,7 +20,10 @@ const SLOT_MAGIC: &[u8] = b"RFSAVE1\n";
 pub fn world_from_bytes(bytes: &[u8]) -> Result<World, String> {
     let world = match bytes.strip_prefix(SLOT_MAGIC) {
         Some(rest) => {
-            let end = rest.iter().position(|&b| b == 0).ok_or("save slot without a world")?;
+            let end = rest
+                .iter()
+                .position(|&b| b == 0)
+                .ok_or("save slot without a world")?;
             &rest[end + 1..]
         }
         None => bytes,
@@ -31,7 +34,8 @@ pub fn world_from_bytes(bytes: &[u8]) -> Result<World, String> {
 /// The world saved at `path`; panics with the path and the reason if it can't be loaded.
 pub fn load_world(path: impl AsRef<Path>) -> World {
     let path = path.as_ref();
-    let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("can't read {}: {e}", path.display()));
+    let bytes =
+        std::fs::read(path).unwrap_or_else(|e| panic!("can't read {}: {e}", path.display()));
     world_from_bytes(&bytes).unwrap_or_else(|e| panic!("can't load {}: {e}", path.display()))
 }
 
@@ -73,9 +77,18 @@ pub fn flags_report(world: &World) -> String {
                 None => goods.push((key, 1)),
             }
         }
-        let goods: Vec<String> = goods.into_iter().map(|(k, n)| if n > 1 { format!("{k} ×{n}") } else { k }).collect();
-        let building = f.building.map_or(String::new(), |b| format!(" of {} #{b}", world.buildings[b as usize].kind.name()));
-        let hq = if world.connected_to_hq(i as u32) { "" } else { " DISCONNECTED" };
+        let goods: Vec<String> = goods
+            .into_iter()
+            .map(|(k, n)| if n > 1 { format!("{k} ×{n}") } else { k })
+            .collect();
+        let building = f.building.map_or(String::new(), |b| {
+            format!(" of {} #{b}", world.buildings[b as usize].kind.name())
+        });
+        let hq = if world.connected_to_hq(i as u32) {
+            ""
+        } else {
+            " DISCONNECTED"
+        };
         writeln!(
             out,
             "flag {i} {}{building}{hq}: {}/{FLAG_CAPACITY} goods [{}], waiting carriers {:?}, roads {:?}",
@@ -95,11 +108,19 @@ pub fn flags_report(world: &World) -> String {
 pub fn consumers_report(world: &World) -> String {
     let mut out = String::new();
     for (i, b) in world.buildings.iter().enumerate() {
-        let wares: Vec<Ware> = b.kind.inputs().iter().flat_map(|slot| slot.wares.iter().copied()).collect();
+        let wares: Vec<Ware> = b
+            .kind
+            .inputs()
+            .iter()
+            .flat_map(|slot| slot.wares.iter().copied())
+            .collect();
         if !b.is_active() || wares.is_empty() {
             continue;
         }
-        let inputs: Vec<String> = wares.iter().map(|&w| format!("{} {} (+{} coming)", w.name(), b.stock[w], b.incoming[w])).collect();
+        let inputs: Vec<String> = wares
+            .iter()
+            .map(|&w| format!("{} {} (+{} coming)", w.name(), b.stock[w], b.incoming[w]))
+            .collect();
         writeln!(
             out,
             "{} #{i} {}: {}; output {}, cycles {}, staffed {}, connected {}",
@@ -118,5 +139,10 @@ pub fn consumers_report(world: &World) -> String {
 
 /// [`summary`], [`flags_report`] and [`consumers_report`] under one heading.
 pub fn report(world: &World, heading: &str) -> String {
-    format!("== {heading}: {}\n-- flags\n{}-- consumers\n{}", summary(world), flags_report(world), consumers_report(world))
+    format!(
+        "== {heading}: {}\n-- flags\n{}-- consumers\n{}",
+        summary(world),
+        flags_report(world),
+        consumers_report(world)
+    )
 }

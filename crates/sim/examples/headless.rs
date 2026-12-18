@@ -17,6 +17,11 @@ fn main() {
     };
     let mut world = World::new(seed);
     let built = scenario::build_scenario(&mut world, sc);
-    println!("seed {seed}: {} with {} buildings, {} roads", sc.title(), built.len(), world.roads.len());
+    println!(
+        "seed {seed}: {} with {} buildings, {} roads",
+        sc.title(),
+        built.len(),
+        world.roads.len()
+    );
     report::run(&mut world, minutes, &mut std::io::stdout().lock()).unwrap();
 }

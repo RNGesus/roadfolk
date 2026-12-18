@@ -51,7 +51,10 @@ impl fmt::Display for LoadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             LoadError::NotASave => write!(f, "not a Roadfolk save"),
-            LoadError::Version(v) => write!(f, "saved by another version of the game (format {v}, this one reads {FORMAT})"),
+            LoadError::Version(v) => write!(
+                f,
+                "saved by another version of the game (format {v}, this one reads {FORMAT})"
+            ),
             LoadError::Corrupt(what) => write!(f, "the save is damaged ({what})"),
         }
     }
@@ -74,7 +77,8 @@ impl World {
 
     /// The format version of a world save, without decoding it (`None` if it is not one).
     pub fn format_of(bytes: &[u8]) -> Option<u32> {
-        (bytes.len() >= 11 && &bytes[..MAGIC.len()] == MAGIC).then(|| u32::from_le_bytes(bytes[7..11].try_into().expect("4 bytes")))
+        (bytes.len() >= 11 && &bytes[..MAGIC.len()] == MAGIC)
+            .then(|| u32::from_le_bytes(bytes[7..11].try_into().expect("4 bytes")))
     }
 
     /// A world saved with [`World::to_bytes`].
@@ -137,7 +141,10 @@ fn write_world(w: &mut Writer, world: &World) {
         w.u32(b.node);
         w.u32(b.flag);
         match b.state {
-            BuildState::Construction { delivered, progress } => {
+            BuildState::Construction {
+                delivered,
+                progress,
+            } => {
                 w.u8(0);
                 w.stock(&delivered);
                 w.u32(progress);
@@ -206,7 +213,9 @@ fn write_world(w: &mut Writer, world: &World) {
         w.u32(a.timer);
     }
     // Reserved nodes are few: store their indices.
-    let reserved: Vec<u32> = (0..world.reserved.len() as u32).filter(|&i| world.reserved[i as usize]).collect();
+    let reserved: Vec<u32> = (0..world.reserved.len() as u32)
+        .filter(|&i| world.reserved[i as usize])
+        .collect();
     w.list(&reserved, |w, &n| w.u32(n));
     w.u32(world.hq);
     w.stock(&world.produced);
@@ -215,10 +224,19 @@ fn write_world(w: &mut Writer, world: &World) {
     w.u32(world.next_good);
     w.u32(world.next_animal);
     // Optional sections, up to the last one that holds something.
-    let queues: Vec<(u32, &Vec<u32>)> =
-        world.flags.iter().enumerate().filter(|(_, f)| !f.waiting.is_empty()).map(|(i, f)| (i as u32, &f.waiting)).collect();
-    let digs: Vec<(u32, Dig)> =
-        world.buildings.iter().enumerate().filter_map(|(i, b)| b.dig.map(|d| (i as u32, d))).collect();
+    let queues: Vec<(u32, &Vec<u32>)> = world
+        .flags
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| !f.waiting.is_empty())
+        .map(|(i, f)| (i as u32, &f.waiting))
+        .collect();
+    let digs: Vec<(u32, Dig)> = world
+        .buildings
+        .iter()
+        .enumerate()
+        .filter_map(|(i, b)| b.dig.map(|d| (i as u32, d)))
+        .collect();
     let recruiting = !world.recruits.is_empty();
     let cooling = world.portal_cooldown > 0 || recruiting;
     let digging = !world.found.is_empty() || !digs.is_empty() || cooling;
@@ -281,7 +299,10 @@ fn read_world(r: &mut Reader) -> Result<World, LoadError> {
         let node = r.u32()?;
         let flag = r.u32()?;
         let state = match r.u8()? {
-            0 => BuildState::Construction { delivered: r.stock()?, progress: r.u32()? },
+            0 => BuildState::Construction {
+                delivered: r.stock()?,
+                progress: r.u32()?,
+            },
             1 => BuildState::Active,
             _ => return Err(LoadError::Corrupt("building state")),
         };
@@ -311,11 +332,21 @@ fn read_world(r: &mut Reader) -> Result<World, LoadError> {
             0 => CarrierJob::Joining,
             1 => CarrierJob::Idle,
             2 => CarrierJob::ToMiddle,
-            3 => CarrierJob::Fetch { end: r.end()?, good: r.u32()? },
+            3 => CarrierJob::Fetch {
+                end: r.end()?,
+                good: r.u32()?,
+            },
             4 => CarrierJob::Deliver { end: r.end()? },
             _ => return Err(LoadError::Corrupt("carrier job")),
         };
-        Ok(Carrier { road, walker, idx, job, carrying: r.opt()?, donkey: r.bool()? })
+        Ok(Carrier {
+            road,
+            walker,
+            idx,
+            job,
+            carrying: r.opt()?,
+            donkey: r.bool()?,
+        })
     })?;
     let workers = r.list(|r| {
         Ok(Worker {
@@ -338,17 +369,32 @@ fn read_world(r: &mut Reader) -> Result<World, LoadError> {
     let mut goods = BTreeMap::new();
     for _ in 0..r.len()? {
         let id = r.u32()?;
-        let good = Good { ware: r.ware()?, flag: r.opt()?, dest: r.opt()?, next_road: r.opt()?, reserved: r.bool()? };
+        let good = Good {
+            ware: r.ware()?,
+            flag: r.opt()?,
+            dest: r.opt()?,
+            next_road: r.opt()?,
+            reserved: r.bool()?,
+        };
         goods.insert(id, good);
     }
     let mut animals = BTreeMap::new();
     for _ in 0..r.len()? {
         let id = r.u32()?;
-        animals.insert(id, Animal { walker: read_walker(r)?, hunted: r.bool()?, timer: r.u32()? });
+        animals.insert(
+            id,
+            Animal {
+                walker: read_walker(r)?,
+                hunted: r.bool()?,
+                timer: r.u32()?,
+            },
+        );
     }
     let mut reserved = vec![false; map.len()];
     for n in r.list(|r| r.u32())? {
-        *reserved.get_mut(n as usize).ok_or(LoadError::Corrupt("reserved node"))? = true;
+        *reserved
+            .get_mut(n as usize)
+            .ok_or(LoadError::Corrupt("reserved node"))? = true;
     }
     let mut world = World {
         seed,
@@ -377,7 +423,10 @@ fn read_world(r: &mut Reader) -> Result<World, LoadError> {
     // Optional section 1 (absent from saves made before flag queues): carriers queued at full flags.
     if r.pos < r.data.len() {
         for (f, queue) in r.list(|r| Ok((r.u32()?, r.list(|r| r.u32())?)))? {
-            let flag = world.flags.get_mut(f as usize).ok_or(LoadError::Corrupt("flag queue"))?;
+            let flag = world
+                .flags
+                .get_mut(f as usize)
+                .ok_or(LoadError::Corrupt("flag queue"))?;
             if queue.is_empty() || !flag.waiting.is_empty() {
                 return Err(LoadError::Corrupt("flag queue"));
             }
@@ -392,8 +441,14 @@ fn read_world(r: &mut Reader) -> Result<World, LoadError> {
             }
         }
         for (b, ruin, tier) in r.list(|r| Ok((r.u32()?, r.u32()?, r.u8()?)))? {
-            let taken = world.buildings.iter().any(|x| x.dig.is_some_and(|d| d.ruin == ruin));
-            let building = world.buildings.get_mut(b as usize).ok_or(LoadError::Corrupt("dig site"))?;
+            let taken = world
+                .buildings
+                .iter()
+                .any(|x| x.dig.is_some_and(|d| d.ruin == ruin));
+            let building = world
+                .buildings
+                .get_mut(b as usize)
+                .ok_or(LoadError::Corrupt("dig site"))?;
             if building.kind != BuildingKind::DigSite
                 || building.dig.is_some()
                 || taken
@@ -415,7 +470,12 @@ fn read_world(r: &mut Reader) -> Result<World, LoadError> {
     }
     // Optional section 4 (absent from saves made before #39): workers walking in.
     if r.pos < r.data.len() {
-        world.recruits = r.list(|r| Ok(Recruit { building: r.u32()?, walker: read_walker(r)? }))?;
+        world.recruits = r.list(|r| {
+            Ok(Recruit {
+                building: r.u32()?,
+                walker: read_walker(r)?,
+            })
+        })?;
         if world.recruits.is_empty() {
             return Err(LoadError::Corrupt("recruits"));
         }
@@ -483,7 +543,8 @@ fn read_map(r: &mut Reader) -> Result<Map, LoadError> {
         resource: Vec::with_capacity(n),
     };
     for _ in 0..n {
-        m.height.push(i32::try_from(r.i64()?).map_err(|_| LoadError::Corrupt("height"))?);
+        m.height
+            .push(i32::try_from(r.i64()?).map_err(|_| LoadError::Corrupt("height"))?);
         m.terrain.push(match r.u8()? {
             0 => Terrain::Water,
             1 => Terrain::Grass,
@@ -500,8 +561,13 @@ fn read_map(r: &mut Reader) -> Result<Map, LoadError> {
             _ => return Err(LoadError::Corrupt("map object")),
         });
         m.road.push(r.opt()?);
-        let kind = *DEPOSITS.get(r.u8()? as usize).ok_or(LoadError::Corrupt("deposit"))?;
-        m.resource.push(Resource { kind, amount: r.u8()? });
+        let kind = *DEPOSITS
+            .get(r.u8()? as usize)
+            .ok_or(LoadError::Corrupt("deposit"))?;
+        m.resource.push(Resource {
+            kind,
+            amount: r.u8()?,
+        });
     }
     Ok(m)
 }
@@ -529,10 +595,16 @@ fn read_walker(r: &mut Reader) -> Result<Walker, LoadError> {
 fn validate(w: &World) -> Result<(), LoadError> {
     let bad = |what| Err(LoadError::Corrupt(what));
     let n = w.map.len() as u32;
-    let (flags, roads, buildings, carriers, workers) =
-        (w.flags.len() as u32, w.roads.len() as u32, w.buildings.len() as u32, w.carriers.len() as u32, w.workers.len() as u32);
+    let (flags, roads, buildings, carriers, workers) = (
+        w.flags.len() as u32,
+        w.roads.len() as u32,
+        w.buildings.len() as u32,
+        w.carriers.len() as u32,
+        w.workers.len() as u32,
+    );
     let node = |x: u32| x < n;
-    let walker = |k: &Walker| node(k.pos) && k.next.is_none_or(node) && k.path.iter().all(|&x| node(x));
+    let walker =
+        |k: &Walker| node(k.pos) && k.next.is_none_or(node) && k.path.iter().all(|&x| node(x));
     for i in 0..n as usize {
         let ok = match w.map.object[i] {
             Object::Flag(f) => f < flags,
@@ -549,11 +621,16 @@ fn validate(w: &World) -> Result<(), LoadError> {
             // A queued carrier stands with a good at the end of its road that is this flag.
             let here = |k: &Carrier| match k.job {
                 CarrierJob::Deliver { end } => {
-                    k.carrying.is_some() && w.roads.get(k.road as usize).is_some_and(|r| r.ends[end] == fi as u32)
+                    k.carrying.is_some()
+                        && w.roads
+                            .get(k.road as usize)
+                            .is_some_and(|r| r.ends[end] == fi as u32)
                 }
                 _ => false,
             };
-            if !w.carriers.get(c as usize).is_some_and(here) || std::mem::replace(&mut queued[c as usize], true) {
+            if !w.carriers.get(c as usize).is_some_and(here)
+                || std::mem::replace(&mut queued[c as usize], true)
+            {
                 return bad("flag queue");
             }
         }
@@ -586,7 +663,12 @@ fn validate(w: &World) -> Result<(), LoadError> {
             CarrierJob::Fetch { good, .. } => w.goods.contains_key(&good),
             _ => true,
         };
-        if c.road >= roads || c.idx >= len || !walker(&c.walker) || !job_ok || c.carrying.is_some_and(|g| !w.goods.contains_key(&g)) {
+        if c.road >= roads
+            || c.idx >= len
+            || !walker(&c.walker)
+            || !job_ok
+            || c.carrying.is_some_and(|g| !w.goods.contains_key(&g))
+        {
             return bad("carrier");
         }
     }
@@ -598,14 +680,24 @@ fn validate(w: &World) -> Result<(), LoadError> {
     // At most one recruit per building, and only for a trade building still waiting for its worker.
     let mut called = vec![false; w.buildings.len()];
     for k in &w.recruits {
-        let open = w.buildings.get(k.building as usize).is_some_and(|b| !b.staffed && b.kind.worker_walks_in());
+        let open = w
+            .buildings
+            .get(k.building as usize)
+            .is_some_and(|b| !b.staffed && b.kind.worker_walks_in());
         let step = k.walker.step < STEP_TICKS;
-        if !open || !step || !walker(&k.walker) || std::mem::replace(&mut called[k.building as usize], true) {
+        if !open
+            || !step
+            || !walker(&k.walker)
+            || std::mem::replace(&mut called[k.building as usize], true)
+        {
             return bad("recruit");
         }
     }
     for g in w.goods.values() {
-        if g.flag.is_some_and(|f| f >= flags) || g.dest.is_some_and(|b| b >= buildings) || g.next_road.is_some_and(|r| r >= roads) {
+        if g.flag.is_some_and(|f| f >= flags)
+            || g.dest.is_some_and(|b| b >= buildings)
+            || g.next_road.is_some_and(|r| r >= roads)
+        {
             return bad("good");
         }
     }
@@ -622,18 +714,34 @@ fn validate(w: &World) -> Result<(), LoadError> {
 
 /// Deposits in the order saves store them. Like `Ware::ALL` and `BuildingKind::ALL`, only append
 /// (the `enum_tables_only_grow_at_the_end` test pins the order).
-pub const DEPOSITS: [Deposit; 6] = [Deposit::None, Deposit::Fish, Deposit::Coal, Deposit::Iron, Deposit::Gold, Deposit::Granite];
+pub const DEPOSITS: [Deposit; 6] = [
+    Deposit::None,
+    Deposit::Fish,
+    Deposit::Coal,
+    Deposit::Iron,
+    Deposit::Gold,
+    Deposit::Granite,
+];
 
 fn deposit_index(d: Deposit) -> u8 {
-    DEPOSITS.iter().position(|&x| x == d).expect("every deposit is listed") as u8
+    DEPOSITS
+        .iter()
+        .position(|&x| x == d)
+        .expect("every deposit is listed") as u8
 }
 
 fn kind_index(k: BuildingKind) -> u32 {
-    BuildingKind::ALL.iter().position(|&x| x == k).expect("every kind is listed") as u32
+    BuildingKind::ALL
+        .iter()
+        .position(|&x| x == k)
+        .expect("every kind is listed") as u32
 }
 
 fn ware_at(i: u32) -> Result<Ware, LoadError> {
-    Ware::ALL.get(i as usize).copied().ok_or(LoadError::Corrupt("ware"))
+    Ware::ALL
+        .get(i as usize)
+        .copied()
+        .ok_or(LoadError::Corrupt("ware"))
 }
 
 // ------------------------------------------------------------- primitives
@@ -696,7 +804,10 @@ struct Reader<'a> {
 
 impl Reader<'_> {
     fn u8(&mut self) -> Result<u8, LoadError> {
-        let b = *self.data.get(self.pos).ok_or(LoadError::Corrupt("cut short"))?;
+        let b = *self
+            .data
+            .get(self.pos)
+            .ok_or(LoadError::Corrupt("cut short"))?;
         self.pos += 1;
         Ok(b)
     }
@@ -733,7 +844,9 @@ impl Reader<'_> {
     fn opt(&mut self) -> Result<Option<u32>, LoadError> {
         match self.u64()? {
             0 => Ok(None),
-            v => u32::try_from(v - 1).map(Some).map_err(|_| LoadError::Corrupt("number out of range")),
+            v => u32::try_from(v - 1)
+                .map(Some)
+                .map_err(|_| LoadError::Corrupt("number out of range")),
         }
     }
 
@@ -746,7 +859,10 @@ impl Reader<'_> {
         Ok(n as usize)
     }
 
-    fn list<T>(&mut self, mut each: impl FnMut(&mut Self) -> Result<T, LoadError>) -> Result<Vec<T>, LoadError> {
+    fn list<T>(
+        &mut self,
+        mut each: impl FnMut(&mut Self) -> Result<T, LoadError>,
+    ) -> Result<Vec<T>, LoadError> {
         let n = self.len()?;
         let mut out = Vec::with_capacity(n);
         for _ in 0..n {
@@ -768,7 +884,10 @@ impl Reader<'_> {
     }
 
     fn kind(&mut self) -> Result<BuildingKind, LoadError> {
-        BuildingKind::ALL.get(self.u32()? as usize).copied().ok_or(LoadError::Corrupt("building kind"))
+        BuildingKind::ALL
+            .get(self.u32()? as usize)
+            .copied()
+            .ok_or(LoadError::Corrupt("building kind"))
     }
 
     /// A road end: 0 or 1.

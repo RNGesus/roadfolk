@@ -76,5 +76,10 @@ pub fn run(world: &mut World, minutes: u32, out: &mut impl Write) -> io::Result<
         "bottlenecks: worst flag {worst_flag} | worst road {worst_road} | sites: {} disconnected, {} stock-starved, {} delayed",
         s.disconnected_sites, s.stock_starved_sites, s.delayed_sites
     )?;
-    writeln!(out, "simulated {ticks} ticks in {el:.3}s ({:.0} ticks/s), checksum {:016x}", ticks / el, world.checksum())
+    writeln!(
+        out,
+        "simulated {ticks} ticks in {el:.3}s ({:.0} ticks/s), checksum {:016x}",
+        ticks / el,
+        world.checksum()
+    )
 }

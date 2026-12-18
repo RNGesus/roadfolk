@@ -46,17 +46,32 @@ fn counts(world: &World) -> String {
 #[test]
 fn every_fixture_loads_and_plays_on_to_its_checksum() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-    let text = std::fs::read_to_string(dir.join(CHECKSUMS)).unwrap_or_else(|e| panic!("can't read {CHECKSUMS}: {e}"));
+    let text = std::fs::read_to_string(dir.join(CHECKSUMS))
+        .unwrap_or_else(|e| panic!("can't read {CHECKSUMS}: {e}"));
     let mut lines: Vec<(&str, &str)> = Vec::new();
-    for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
-        let (name, rest) = line.split_once(' ').unwrap_or_else(|| panic!("{CHECKSUMS}: no values after the name: {line}"));
-        assert!(lines.iter().all(|(n, _)| *n != name), "{CHECKSUMS}: {name} is listed twice");
+    for line in text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+    {
+        let (name, rest) = line
+            .split_once(' ')
+            .unwrap_or_else(|| panic!("{CHECKSUMS}: no values after the name: {line}"));
+        assert!(
+            lines.iter().all(|(n, _)| *n != name),
+            "{CHECKSUMS}: {name} is listed twice"
+        );
         lines.push((name, rest.trim()));
     }
 
     let mut names: Vec<String> = std::fs::read_dir(&dir)
         .unwrap()
-        .map(|e| e.unwrap().file_name().into_string().expect("fixture names are UTF-8"))
+        .map(|e| {
+            e.unwrap()
+                .file_name()
+                .into_string()
+                .expect("fixture names are UTF-8")
+        })
         .filter(|n| n != CHECKSUMS)
         .collect();
     names.sort();
@@ -67,15 +82,23 @@ fn every_fixture_loads_and_plays_on_to_its_checksum() {
         );
     }
     for (name, _) in &lines {
-        assert!(names.iter().any(|n| n == name), "{CHECKSUMS} lists {name}, which isn't in tests/fixtures/");
+        assert!(
+            names.iter().any(|n| n == name),
+            "{CHECKSUMS} lists {name}, which isn't in tests/fixtures/"
+        );
     }
 
     let mut problems = Vec::new();
     for name in &names {
         let mut world = load_world(dir.join(name));
         // Saving and loading again keeps the state, whatever format the fixture was saved in.
-        let again = World::from_bytes(&world.to_bytes()).unwrap_or_else(|e| panic!("{name} loads but doesn't reload: {e}"));
-        assert_eq!(again.checksum(), world.checksum(), "{name}: saving and loading again changes the world");
+        let again = World::from_bytes(&world.to_bytes())
+            .unwrap_or_else(|e| panic!("{name} loads but doesn't reload: {e}"));
+        assert_eq!(
+            again.checksum(),
+            world.checksum(),
+            "{name}: saving and loading again changes the world"
+        );
 
         let loaded = counts(&world);
         for _ in 0..TICKS {
@@ -83,7 +106,9 @@ fn every_fixture_loads_and_plays_on_to_its_checksum() {
         }
         let actual = format!("{loaded} after={TICKS} checksum={:016x}", world.checksum());
         match lines.iter().find(|(n, _)| n == name) {
-            None => problems.push(format!("{name} has no line in {CHECKSUMS}; add:\n{name} {actual}")),
+            None => problems.push(format!(
+                "{name} has no line in {CHECKSUMS}; add:\n{name} {actual}"
+            )),
             Some((_, expected)) if *expected != actual => {
                 let why = if !expected.starts_with(&format!("{loaded} ")) {
                     "loads differently (the save format is read differently)"

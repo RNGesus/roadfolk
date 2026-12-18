@@ -10,10 +10,10 @@
 //! hub (see [`Sails`]), using the same geometry as `tools/sprites/sails.py` in the optional offline
 //! FLUX tools (see "Offline FLUX tools" in the README). On the map the mill is drawn by `mill3d`.
 
+use crate::live3d::{Emit, Pen, ruins::portal::PortalArt};
 use macroquad::miniquad::{FilterMode, MipmapFilterMode, TextureParams};
 use macroquad::prelude::*;
 use sim::{BuildingKind, Size};
-use crate::live3d::{ruins::portal::PortalArt, Emit, Pen};
 
 #[derive(Clone)]
 pub struct Sprite {
@@ -47,7 +47,11 @@ pub struct Sprite {
 /// texel.
 pub fn pixel_texel(z: f32, density: f32, dpi: f32) -> f32 {
     let device = z / density * dpi;
-    if device >= 1.0 { device.round() / dpi } else { device / dpi }
+    if device >= 1.0 {
+        device.round() / dpi
+    } else {
+        device / dpi
+    }
 }
 
 /// Where pixel art with its node `anchor` texels from its corner goes for `node`, at `texel`
@@ -67,7 +71,11 @@ pub fn mip_texture(width: u32, height: u32, rgba: &[u8], crisp: bool) -> Texture
             width,
             height,
             min_filter: FilterMode::Linear,
-            mag_filter: if crisp { FilterMode::Nearest } else { FilterMode::Linear },
+            mag_filter: if crisp {
+                FilterMode::Nearest
+            } else {
+                FilterMode::Linear
+            },
             mipmap_filter: MipmapFilterMode::Linear,
             allocate_mipmaps: true,
             ..Default::default()
@@ -88,38 +96,95 @@ pub struct Placement {
 
 impl Sprite {
     fn new(png: &[u8], world_w: f32) -> Sprite {
-        let img = Image::from_file_with_format(png, Some(ImageFormat::Png)).expect("building sprite is a valid PNG");
+        let img = Image::from_file_with_format(png, Some(ImageFormat::Png))
+            .expect("building sprite is a valid PNG");
         let tex = mip_texture(img.width as u32, img.height as u32, &img.bytes, false);
-        Sprite { tex, surface: None, world_w, hub: None, anchor: None, emitters: Vec::new(), ground_map: None, pens: Vec::new(), pixel: None }
+        Sprite {
+            tex,
+            surface: None,
+            world_w,
+            hub: None,
+            anchor: None,
+            emitters: Vec::new(),
+            ground_map: None,
+            pens: Vec::new(),
+            pixel: None,
+        }
     }
 
     /// A baked model sprite (`rgba` of `width` × `height`, `px_per_world` pixels per world unit),
     /// its ground point at `anchor` pixels.
-    pub fn from_rgba(width: usize, height: usize, rgba: &[u8], anchor: (f32, f32), px_per_world: f32) -> Sprite {
-        Sprite::with_texture(mip_texture(width as u32, height as u32, rgba, true), anchor, px_per_world)
+    pub fn from_rgba(
+        width: usize,
+        height: usize,
+        rgba: &[u8],
+        anchor: (f32, f32),
+        px_per_world: f32,
+    ) -> Sprite {
+        Sprite::with_texture(
+            mip_texture(width as u32, height as u32, rgba, true),
+            anchor,
+            px_per_world,
+        )
     }
 
     fn with_texture(tex: Texture2D, anchor: (f32, f32), px_per_world: f32) -> Sprite {
         let (w, h) = (tex.width(), tex.height());
-        Sprite { tex, surface: None, world_w: w / px_per_world, hub: None, anchor: Some(vec2(anchor.0 / w, anchor.1 / h)), emitters: Vec::new(), ground_map: None, pens: Vec::new(), pixel: None }
+        Sprite {
+            tex,
+            surface: None,
+            world_w: w / px_per_world,
+            hub: None,
+            anchor: Some(vec2(anchor.0 / w, anchor.1 / h)),
+            emitters: Vec::new(),
+            ground_map: None,
+            pens: Vec::new(),
+            pixel: None,
+        }
     }
 
     /// Pixel art (`rgba` of `width` × `height`, `texels_per_world` texels per world pixel), its
     /// node at `anchor` texels: magnified with hard edges, and [`Sprite::place`] keeps every
     /// texel a whole number of screen pixels on the pixel grid.
-    pub fn pixel(width: usize, height: usize, rgba: &[u8], anchor: (f32, f32), texels_per_world: f32) -> Sprite {
-        Sprite { pixel: Some(texels_per_world), ..Sprite::from_rgba(width, height, rgba, anchor, texels_per_world) }
+    pub fn pixel(
+        width: usize,
+        height: usize,
+        rgba: &[u8],
+        anchor: (f32, f32),
+        texels_per_world: f32,
+    ) -> Sprite {
+        Sprite {
+            pixel: Some(texels_per_world),
+            ..Sprite::from_rgba(width, height, rgba, anchor, texels_per_world)
+        }
     }
 
     /// A model baked by `live3d` (`rgba` of `width` × `height`, `px_per_world` pixels per world
     /// pixel), its node at `anchor` pixels. Smoothly filtered, unlike voxel bakes.
-    pub fn from_baked(width: usize, height: usize, rgba: &[u8], anchor: (f32, f32), px_per_world: f32) -> Sprite {
-        Sprite::with_texture(mip_texture(width as u32, height as u32, rgba, false), anchor, px_per_world)
+    pub fn from_baked(
+        width: usize,
+        height: usize,
+        rgba: &[u8],
+        anchor: (f32, f32),
+        px_per_world: f32,
+    ) -> Sprite {
+        Sprite::with_texture(
+            mip_texture(width as u32, height as u32, rgba, false),
+            anchor,
+            px_per_world,
+        )
     }
 
     /// The sprite with emitters at these pixel positions (`px` of a `size` image).
-    pub fn with_emitters(mut self, size: (f32, f32), px: impl IntoIterator<Item = (Emit, (f32, f32))>) -> Sprite {
-        self.emitters = px.into_iter().map(|(k, (x, y))| (k, vec2(x / size.0, y / size.1))).collect();
+    pub fn with_emitters(
+        mut self,
+        size: (f32, f32),
+        px: impl IntoIterator<Item = (Emit, (f32, f32))>,
+    ) -> Sprite {
+        self.emitters = px
+            .into_iter()
+            .map(|(k, (x, y))| (k, vec2(x / size.0, y / size.1)))
+            .collect();
         self
     }
 
@@ -160,7 +225,9 @@ impl Sprite {
     /// The emitters as offsets from the building's node, in world pixels.
     pub fn emitters(&self) -> impl Iterator<Item = (Emit, Vec2)> + '_ {
         let at = self.place(Vec2::ZERO, 1.0);
-        self.emitters.iter().map(move |&(k, f)| (k, at.pos + f * at.size))
+        self.emitters
+            .iter()
+            .map(move |&(k, f)| (k, at.pos + f * at.size))
     }
 
     /// Upright, camera-facing sprite in model space. The depth-tested walk material
@@ -170,20 +237,43 @@ impl Sprite {
         let height = width * self.tex.height() / self.tex.width();
         let anchor = self.anchor.unwrap_or(vec2(0.5, 0.94));
         let top_left = at - right * width * anchor.x + Vec3::Z * height * anchor.y;
-        draw_affine_parallelogram(top_left, -Vec3::Z * height, right * width, Some(&self.tex), tint);
+        draw_affine_parallelogram(
+            top_left,
+            -Vec3::Z * height,
+            right * width,
+            Some(&self.tex),
+            tint,
+        );
     }
 
     /// The whole sprite fitted into `r` (keeping its aspect ratio, bottom-aligned), for menus.
     pub fn draw_icon(&self, r: Rect, tint: Color) {
         // A mill's sails reach well past its tower: leave room for them.
         // (They rise ~17% above the tower and reach ~36% of its width left of it.)
-        let (room, shift) = if self.hub.is_some() { (0.85, 0.18) } else { (1.0, 0.0) };
+        let (room, shift) = if self.hub.is_some() {
+            (0.85, 0.18)
+        } else {
+            (1.0, 0.0)
+        };
         let k = (r.w / self.tex.width()).min(r.h / self.tex.height()) * room;
         let size = vec2(self.tex.width(), self.tex.height()) * k;
-        let pos = vec2(r.x + (r.w - size.x) / 2.0 + shift * size.x, r.y + r.h - size.y);
-        let params = DrawTextureParams { dest_size: Some(size), ..Default::default() };
+        let pos = vec2(
+            r.x + (r.w - size.x) / 2.0 + shift * size.x,
+            r.y + r.h - size.y,
+        );
+        let params = DrawTextureParams {
+            dest_size: Some(size),
+            ..Default::default()
+        };
         draw_texture_ex(&self.tex, pos.x, pos.y, tint, params);
-        if let Some(sails) = self.sails(Placement { pos, size, ground: r.y + r.h }, 0.5) {
+        if let Some(sails) = self.sails(
+            Placement {
+                pos,
+                size,
+                ground: r.y + r.h,
+            },
+            0.5,
+        ) {
             sails.draw();
         }
     }
@@ -193,15 +283,26 @@ impl Sprite {
         if let Some(density) = self.pixel {
             return self.place_pixel(node, z, density);
         }
-        let size = vec2(self.world_w * z, self.world_w * z * self.tex.height() / self.tex.width());
+        let size = vec2(
+            self.world_w * z,
+            self.world_w * z * self.tex.height() / self.tex.width(),
+        );
         if let Some(a) = self.anchor {
-            return Placement { pos: node - a * size, size, ground: node.y };
+            return Placement {
+                pos: node - a * size,
+                size,
+                ground: node.y,
+            };
         }
         // An isometric footprint as wide as the sprite is a diamond half as high; its centre is a
         // quarter of the width above the sprite's bottom corner.
         let ground = node.y + 2.0 * z;
         let bottom = ground + size.x * 0.25;
-        Placement { pos: vec2(node.x - size.x / 2.0, bottom - size.y), size, ground }
+        Placement {
+            pos: vec2(node.x - size.x / 2.0, bottom - size.y),
+            size,
+            ground,
+        }
     }
 
     /// [`Sprite::place`] for pixel art of `density` texels per world pixel: each texel drawn
@@ -217,11 +318,18 @@ impl Sprite {
         let texel = pixel_texel(z, density, dpi);
         let texels = vec2(self.tex.width(), self.tex.height());
         let a = self.anchor.unwrap_or(vec2(0.5, 1.0)) * texels;
-        Placement { pos: pixel_corner(node, a, texel, dpi), size: texels * texel, ground: node.y }
+        Placement {
+            pos: pixel_corner(node, a, texel, dpi),
+            size: texels * texel,
+            ground: node.y,
+        }
     }
 
     pub fn draw(&self, at: Placement, tint: Color) {
-        let params = DrawTextureParams { dest_size: Some(at.size), ..Default::default() };
+        let params = DrawTextureParams {
+            dest_size: Some(at.size),
+            ..Default::default()
+        };
         draw_texture_ex(&self.tex, at.pos.x, at.pos.y, tint, params);
     }
 
@@ -234,7 +342,13 @@ impl Sprite {
             source: Some(Rect::new(0.0, th * (1.0 - f), tw, th * f)),
             ..Default::default()
         };
-        draw_texture_ex(&self.tex, at.pos.x, at.pos.y + at.size.y * (1.0 - f), WHITE, params);
+        draw_texture_ex(
+            &self.tex,
+            at.pos.x,
+            at.pos.y + at.size.y * (1.0 - f),
+            WHITE,
+            params,
+        );
     }
 
     /// Shadow silhouette for the shadow layer: the part above the ground line is sheared away from the
@@ -255,7 +369,14 @@ impl Sprite {
             Vertex::new(p.x, p.y, 0.0, u, v(y), WHITE)
         };
         let mesh = Mesh {
-            vertices: vec![vert(x0, top, 0.0), vert(x1, top, 1.0), vert(x0, foot, 0.0), vert(x1, foot, 1.0), vert(x0, bottom, 0.0), vert(x1, bottom, 1.0)],
+            vertices: vec![
+                vert(x0, top, 0.0),
+                vert(x1, top, 1.0),
+                vert(x0, foot, 0.0),
+                vert(x1, foot, 1.0),
+                vert(x0, bottom, 0.0),
+                vert(x1, bottom, 1.0),
+            ],
             indices: vec![0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4],
             texture: Some(self.tex.clone()),
         };
@@ -343,14 +464,17 @@ impl Sails {
             draw_line(a.x, a.y, b.x, b.y, lw, OUTLINE);
         }
     }
-
 }
 
 impl Sprite {
     /// Sails for a mill sprite placed at `at`, turned to `angle`.
     pub fn sails(&self, at: Placement, angle: f32) -> Option<Sails> {
         let (hub, radius) = self.hub?;
-        Some(Sails { hub: at.pos + hub * at.size, radius: at.size.y * radius, angle })
+        Some(Sails {
+            hub: at.pos + hub * at.size,
+            radius: at.size.y * radius,
+            angle,
+        })
     }
 }
 
@@ -407,7 +531,12 @@ pub struct IllustratedArt {
 
 macro_rules! illustrated_png {
     ($file:literal) => {
-        include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/buildings/sprites/illustrated/", $file, ".png"))
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../assets/buildings/sprites/illustrated/",
+            $file,
+            ".png"
+        ))
     };
 }
 
@@ -463,12 +592,16 @@ impl IllustratedArt {
     /// Bakes the next live models for about `budget` seconds, a step at a time (at least one
     /// step), or all of them with `None`.
     fn advance(&mut self, budget: Option<f64>) {
-        let Some(pending) = &mut self.pending else { return };
+        let Some(pending) = &mut self.pending else {
+            return;
+        };
         // This is a work budget, not animation time. Captures pass None.
         let deadline = budget.map(|seconds| get_time() + seconds);
         loop {
             if pending.job.is_none() {
-                let Some((group, model)) = pending.todo.pop() else { break };
+                let Some((group, model)) = pending.todo.pop() else {
+                    break;
+                };
                 pending.baker.resize(pending.rooms[group.room()]);
                 pending.job = Some((group, pending.baker.start(model)));
             }
@@ -505,7 +638,14 @@ impl IllustratedArt {
     }
 
     /// A pig or `donkey` in a live pen (`young`: a piglet or foal), heading `dir` on screen.
-    pub fn pen_animal(&self, donkey: bool, young: bool, dir: Vec2, moving: bool, phase: f32) -> Option<&Sprite> {
+    pub fn pen_animal(
+        &self,
+        donkey: bool,
+        young: bool,
+        dir: Vec2,
+        moving: bool,
+        phase: f32,
+    ) -> Option<&Sprite> {
         let i = (donkey as usize * 2 + young as usize) * 4 + crate::figures::facing(dir);
         let baked = self.herd.get(i)?;
         let frame = crate::figures::walk_frame(moving, phase);
@@ -513,49 +653,83 @@ impl IllustratedArt {
     }
 
     fn load(hq_size: Size) -> Self {
-        let buildings = BuildingKind::ALL.into_iter().map(|kind| {
-            let width = match kind {
-                BuildingKind::Headquarters => world_width(hq_size),
-                BuildingKind::Mill => 42.0,
-                BuildingKind::Well => 30.0,
-                _ => world_width(kind.size()),
-            };
-            let mut s = Sprite::new(building_png(kind), width);
-            if kind == BuildingKind::Mill {
-                s.hub = Some((vec2(0.13, 0.44), 0.54));
-            }
-            (kind, s)
-        }).collect();
+        let buildings = BuildingKind::ALL
+            .into_iter()
+            .map(|kind| {
+                let width = match kind {
+                    BuildingKind::Headquarters => world_width(hq_size),
+                    BuildingKind::Mill => 42.0,
+                    BuildingKind::Well => 30.0,
+                    _ => world_width(kind.size()),
+                };
+                let mut s = Sprite::new(building_png(kind), width);
+                if kind == BuildingKind::Mill {
+                    s.hub = Some((vec2(0.13, 0.44), 0.54));
+                }
+                (kind, s)
+            })
+            .collect();
         let only = crate::live3d::ONLY_KINDS.get().filter(|k| !k.is_empty());
         // The buildings lineup bakes no nature and the nature lineup only nature; a filtered
         // lineup shows the pen animals only with the pig farm or donkey breeder.
         let lineup = crate::live3d::NATURE_LINEUP.get().copied();
         let (buildings_baked, nature) = (lineup != Some(true), lineup != Some(false));
-        let herds = buildings_baked && only.is_none_or(|o| o.iter().any(|k| matches!(k, BuildingKind::PigFarm | BuildingKind::DonkeyBreeder)));
+        let herds = buildings_baked
+            && only.is_none_or(|o| {
+                o.iter()
+                    .any(|k| matches!(k, BuildingKind::PigFarm | BuildingKind::DonkeyBreeder))
+            });
         let models = crate::live3d::models(hq_size);
-        let walk_emitters = models.iter().filter(|(_, m)| !m.emitters.is_empty()).map(|(k, m)| (*k, m.emitters.clone())).collect();
+        let walk_emitters = models
+            .iter()
+            .filter(|(_, m)| !m.emitters.is_empty())
+            .map(|(k, m)| (*k, m.emitters.clone()))
+            .collect();
         let mut todo: Vec<_> = models
             .into_iter()
             .filter(|(k, _)| buildings_baked && only.is_none_or(|o| o.contains(k)))
             .map(|(k, m)| (Group::Building(k), m))
-            .chain(crate::live3d::nature::models().into_iter().filter(|_| nature).map(|m| (Group::Nature, m)))
-            .chain(crate::live3d::animals::models().into_iter().filter(|_| herds).map(|m| (Group::Animal, m)))
+            .chain(
+                crate::live3d::nature::models()
+                    .into_iter()
+                    .filter(|_| nature)
+                    .map(|m| (Group::Nature, m)),
+            )
+            .chain(
+                crate::live3d::animals::models()
+                    .into_iter()
+                    .filter(|_| herds)
+                    .map(|m| (Group::Animal, m)),
+            )
             .collect();
         // The player's initial view opens at HQ. Bake it first there, while
         // keeping the established model order on the comparison sheets.
         if lineup.is_none() {
-            if let Some(hq) = todo.iter().position(|(group, _)| *group == Group::Building(BuildingKind::Headquarters)) {
+            if let Some(hq) = todo
+                .iter()
+                .position(|(group, _)| *group == Group::Building(BuildingKind::Headquarters))
+            {
                 todo[..=hq].rotate_right(1);
             }
             // A loaded game may already have the gateway beside headquarters.
             for kind in [PortalArt::Dormant, PortalArt::Oval, PortalArt::Arch] {
-                todo.insert(1.min(todo.len()), (Group::Portal(kind), crate::live3d::ruins::portal::for_map(kind)));
+                todo.insert(
+                    1.min(todo.len()),
+                    (
+                        Group::Portal(kind),
+                        crate::live3d::ruins::portal::for_map(kind),
+                    ),
+                );
             }
         }
-        let room = |g: usize| crate::live3d::Baker::room(todo.iter().filter(|(k, _)| k.room() == g).map(|(_, m)| m));
+        let room = |g: usize| {
+            crate::live3d::Baker::room(todo.iter().filter(|(k, _)| k.room() == g).map(|(_, m)| m))
+        };
         let rooms = [room(0), room(1), room(2), (1, 1)];
         let pending = Pending {
-            baker: crate::live3d::Baker::new(todo.iter().filter(|(k, _)| k.room() == 0).map(|(_, m)| m)),
+            baker: crate::live3d::Baker::new(
+                todo.iter().filter(|(k, _)| k.room() == 0).map(|(_, m)| m),
+            ),
             rooms,
             todo: todo.into_iter().rev().collect(),
             job: None,
@@ -652,7 +826,10 @@ impl Art {
     }
 
     pub fn portal_sprite(&self, kind: PortalArt) -> &Sprite {
-        self.portal(kind).map_or(&self.illustrated.portal_paintings[kind as usize], |art| &art.sprite)
+        self.portal(kind)
+            .map_or(&self.illustrated.portal_paintings[kind as usize], |art| {
+                &art.sprite
+            })
     }
 
     pub fn portal(&self, kind: PortalArt) -> Option<&crate::live3d::Baked> {
@@ -679,10 +856,23 @@ impl Art {
             }
             let turn = key.2 as f32 / 16.0 * std::f32::consts::TAU;
             let (body, pieces, effects) = crate::live3d::ruins::for_map(r.kind, r.variant, turn);
-            art.ruins.push((key, RuinArt { body: None, pieces: pieces.iter().map(|_| None).collect(), effects }));
-            let jobs: Vec<(Group, crate::live3d::Model)> = std::iter::once((Group::Ruin(key, None), body))
-                .chain(pieces.into_iter().enumerate().map(|(i, m)| (Group::Ruin(key, Some(i)), m)))
-                .collect();
+            art.ruins.push((
+                key,
+                RuinArt {
+                    body: None,
+                    pieces: pieces.iter().map(|_| None).collect(),
+                    effects,
+                },
+            ));
+            let jobs: Vec<(Group, crate::live3d::Model)> =
+                std::iter::once((Group::Ruin(key, None), body))
+                    .chain(
+                        pieces
+                            .into_iter()
+                            .enumerate()
+                            .map(|(i, m)| (Group::Ruin(key, Some(i)), m)),
+                    )
+                    .collect();
             let room = crate::live3d::Baker::room(jobs.iter().map(|(_, m)| m));
             let pending = art.pending.get_or_insert_with(|| Pending {
                 baker: crate::live3d::Baker::new(jobs.iter().map(|(_, m)| m)),
@@ -690,9 +880,16 @@ impl Art {
                 todo: Vec::new(),
                 job: None,
             });
-            pending.rooms[3] = (pending.rooms[3].0.max(room.0), pending.rooms[3].1.max(room.1));
+            pending.rooms[3] = (
+                pending.rooms[3].0.max(room.0),
+                pending.rooms[3].1.max(room.1),
+            );
             // Popped from the back: after the buildings still waiting, before the rest.
-            let at = pending.todo.iter().position(|(g, _)| matches!(g, Group::Building(_))).unwrap_or(pending.todo.len());
+            let at = pending
+                .todo
+                .iter()
+                .position(|(g, _)| matches!(g, Group::Building(_)))
+                .unwrap_or(pending.todo.len());
             for job in jobs {
                 pending.todo.insert(at, job);
             }
@@ -702,7 +899,11 @@ impl Art {
     /// The map art of `ruin` on `map`, if asked for (see [`Art::want_ruins`]).
     pub fn ruin(&self, map: &sim::Map, ruin: &sim::Ruin) -> Option<&RuinArt> {
         let key = Art::ruin_key(map, ruin);
-        self.illustrated.ruins.iter().find(|(k, _)| *k == key).map(|(_, a)| a)
+        self.illustrated
+            .ruins
+            .iter()
+            .find(|(k, _)| *k == key)
+            .map(|(_, a)| a)
     }
 
     /// Renders pixel folk for about `budget` seconds (or all of them with `None`).
@@ -722,7 +923,15 @@ impl Art {
 
     /// A walking or standing settler of `trade` with appearance variant from `id`, falling back to
     /// the startup carrier sprites until this outfit is ready.
-    pub fn settler(&self, trade: crate::pixfolk::Trade, id: u32, dir: Vec2, moving: bool, phase: f32, carrying: bool) -> (&Sprite, &Sprite) {
+    pub fn settler(
+        &self,
+        trade: crate::pixfolk::Trade,
+        id: u32,
+        dir: Vec2,
+        moving: bool,
+        phase: f32,
+        carrying: bool,
+    ) -> (&Sprite, &Sprite) {
         self.pixel_folk
             .as_ref()
             .map(|px| px.walkers())
@@ -733,7 +942,11 @@ impl Art {
 
     /// Smoke can keep running off screen without constructing walk meshes.
     pub fn walk_emitters(&self, kind: BuildingKind) -> &[(Emit, Vec3)] {
-        self.illustrated.walk_emitters.iter().find(|(k, _)| *k == kind).map_or(&[], |(_, e)| e)
+        self.illustrated
+            .walk_emitters
+            .iter()
+            .find(|(k, _)| *k == kind)
+            .map_or(&[], |(_, e)| e)
     }
 
     pub fn illustrated(&self) -> &IllustratedArt {
@@ -764,10 +977,22 @@ impl Art {
         }
     }
 
-    pub fn footpath(&self, kind: BuildingKind, from: Vec2, flag: Vec2, z: f32, seed: u32) -> crate::roads::Strip {
+    pub fn footpath(
+        &self,
+        kind: BuildingKind,
+        from: Vec2,
+        flag: Vec2,
+        z: f32,
+        seed: u32,
+    ) -> crate::roads::Strip {
         use crate::roads::{Kind, Strip};
         if self.mill(kind).is_some() {
-            Strip::new(&crate::mill3d::Mill::approach(from, z, flag), z, Kind::Path, seed)
+            Strip::new(
+                &crate::mill3d::Mill::approach(from, z, flag),
+                z,
+                Kind::Path,
+                seed,
+            )
         } else {
             Strip::new(&[from, flag], z, Kind::Path, seed)
         }
@@ -783,10 +1008,19 @@ impl Art {
 
     /// A pig or `donkey` for a pen (`young`: a piglet or foal) heading `dir` on screen: pixel
     /// art, or the live model until that is rendered.
-    pub fn pen_animal(&self, donkey: bool, young: bool, dir: Vec2, moving: bool, phase: f32) -> Option<&Sprite> {
+    pub fn pen_animal(
+        &self,
+        donkey: bool,
+        young: bool,
+        dir: Vec2,
+        moving: bool,
+        phase: f32,
+    ) -> Option<&Sprite> {
         match self.pixel_folk() {
             Some(px) => Some(px.pen_animal(donkey, young, dir, moving, phase)),
-            None => self.illustrated.pen_animal(donkey, young, dir, moving, phase),
+            None => self
+                .illustrated
+                .pen_animal(donkey, young, dir, moving, phase),
         }
     }
 
@@ -797,12 +1031,22 @@ impl Art {
 
     /// The illustration of `kind`, even where a live model replaces it.
     pub fn painting(&self, kind: BuildingKind) -> &Sprite {
-        &self.illustrated.buildings.iter().find(|(k, _)| *k == kind).expect("every kind has an illustration").1
+        &self
+            .illustrated
+            .buildings
+            .iter()
+            .find(|(k, _)| *k == kind)
+            .expect("every kind has an illustration")
+            .1
     }
 
     /// The `live3d` model of `kind`, once it is baked.
     pub fn live(&self, kind: BuildingKind) -> Option<&crate::live3d::Baked> {
-        self.illustrated.live.iter().find(|(k, _)| *k == kind).map(|(_, b)| b)
+        self.illustrated
+            .live
+            .iter()
+            .find(|(k, _)| *k == kind)
+            .map(|(_, b)| b)
     }
 }
 
@@ -823,15 +1067,32 @@ mod tests {
                 let device = texel * dpi;
                 let exact = z / density * dpi;
                 if exact >= 1.0 {
-                    assert!((device - device.round()).abs() < 1e-4, "zoom {z} at {dpi}x: {device} device pixels a texel");
-                    assert!((device - exact).abs() <= 0.5 + 1e-4, "zoom {z} at {dpi}x: {device} for {exact}");
+                    assert!(
+                        (device - device.round()).abs() < 1e-4,
+                        "zoom {z} at {dpi}x: {device} device pixels a texel"
+                    );
+                    assert!(
+                        (device - exact).abs() <= 0.5 + 1e-4,
+                        "zoom {z} at {dpi}x: {device} for {exact}"
+                    );
                 } else {
                     assert!((device - exact).abs() < 1e-5);
                 }
-                for (node, anchor) in [(vec2(100.37, 52.81), vec2(10.0, 22.0)), (vec2(-7.5, 3.25), vec2(5.0, 9.0))] {
+                for (node, anchor) in [
+                    (vec2(100.37, 52.81), vec2(10.0, 22.0)),
+                    (vec2(-7.5, 3.25), vec2(5.0, 9.0)),
+                ] {
                     let corner = pixel_corner(node, anchor, texel, dpi);
-                    assert!(((corner * dpi) - (corner * dpi).round()).abs().max_element() < 1e-3, "corner {corner} off the grid");
-                    assert!((corner + anchor * texel - node).abs().max_element() <= 0.5 / dpi + 1e-3);
+                    assert!(
+                        ((corner * dpi) - (corner * dpi).round())
+                            .abs()
+                            .max_element()
+                            < 1e-3,
+                        "corner {corner} off the grid"
+                    );
+                    assert!(
+                        (corner + anchor * texel - node).abs().max_element() <= 0.5 / dpi + 1e-3
+                    );
                 }
             }
         }

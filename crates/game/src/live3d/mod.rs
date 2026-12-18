@@ -16,37 +16,37 @@ use macroquad::prelude::*;
 use macroquad::texture::RenderPass;
 
 pub(crate) use shaders::{finish, highland_light, leaf_frame, leaf_light, paint_noise, ring_light};
-pub mod bakery;
-pub mod toolmaker;
-pub mod sawmill;
-pub mod woodcutter;
-pub mod forester;
-pub mod storehouse;
-pub mod quarry;
-pub mod fisher;
-pub mod hunter;
-pub mod well;
-pub mod farm;
-pub mod pigfarm;
-pub mod slaughterhouse;
-pub mod brewery;
-pub mod donkeys;
-pub mod mine;
-pub mod smelter;
-pub mod armory;
-pub mod mint;
-pub mod headquarters;
-pub mod castle;
-pub mod works_office;
-pub mod mill;
 pub mod animals;
-pub mod nature;
-pub mod ruins;
-pub mod sweep;
-pub mod yards;
+pub mod armory;
+pub mod bakery;
+pub mod brewery;
+pub mod castle;
+pub mod donkeys;
+pub mod farm;
+pub mod fisher;
+pub mod forester;
+pub mod headquarters;
+pub mod hunter;
 pub mod kit;
 pub mod lineup;
+pub mod mill;
+pub mod mine;
+pub mod mint;
+pub mod nature;
+pub mod pigfarm;
+pub mod quarry;
+pub mod ruins;
+pub mod sawmill;
 mod shaders;
+pub mod slaughterhouse;
+pub mod smelter;
+pub mod storehouse;
+pub mod sweep;
+pub mod toolmaker;
+pub mod well;
+pub mod woodcutter;
+pub mod works_office;
+pub mod yards;
 
 /// World pixels per model unit, shared with the live mill.
 pub const UNIT: f32 = 2.45;
@@ -330,7 +330,8 @@ impl Mat {
         use Mat::*;
         match self {
             Tile | TileRidge | Slate | Moss | Ochre => Grain::Tile,
-            Limestone | Ashlar | Mortar | Clay | Soil | Rock | RustRock | CoalRock | Coal | Ore | Mud | Granite | Sandstone | OldCopper => Grain::Stone,
+            Limestone | Ashlar | Mortar | Clay | Soil | Rock | RustRock | CoalRock | Coal | Ore
+            | Mud | Granite | Sandstone | OldCopper => Grain::Stone,
             Megalith => Grain::Megalith,
             MossyMegalith => Grain::MossyMegalith,
             RingMeadow => Grain::RingMeadow,
@@ -347,7 +348,10 @@ impl Mat {
             Ember | Flame | Blaze | HotBread | Lamp => Grain::Glow,
             Endgrain => Grain::Rings,
             Gold | Copper => Grain::Metal,
-            Iron | Steel | Bread | Void | Water | Leaf | Foliage | Shoot | Wheat | Pine | Pig | Donkey | DonkeyPale | Meat | Bone | Fish | Skin | Hair | Breeches | Deer => Grain::Plain,
+            Iron | Steel | Bread | Void | Water | Leaf | Foliage | Shoot | Wheat | Pine | Pig
+            | Donkey | DonkeyPale | Meat | Bone | Fish | Skin | Hair | Breeches | Deer => {
+                Grain::Plain
+            }
         }
     }
 }
@@ -418,8 +422,22 @@ impl Geo {
     /// Builds everything `f` adds as one part: no ink lines between its pieces (a plaster wall
     /// split round its openings, the steps of a gable triangle).
     /// Logs a rectangle on wall `f` (see [`Geo::walls`]).
-    pub fn mark(&mut self, f: &kit::Frame, us: (f32, f32), zs: (f32, f32), hole: bool, what: &'static str) {
-        self.walls.push(WallMark { o: f.o, u: f.u, us, zs, hole, what });
+    pub fn mark(
+        &mut self,
+        f: &kit::Frame,
+        us: (f32, f32),
+        zs: (f32, f32),
+        hole: bool,
+        what: &'static str,
+    ) {
+        self.walls.push(WallMark {
+            o: f.o,
+            u: f.u,
+            us,
+            zs,
+            hole,
+            what,
+        });
     }
 
     pub fn one_part(&mut self, f: impl FnOnce(&mut Geo)) {
@@ -455,7 +473,9 @@ impl Geo {
 
     /// A polygon with a normal per corner (curved surfaces: barrels, the oven dome).
     pub fn smooth(&mut self, mat: Mat, shade: f32, normals: &[Vec3], points: &[Vec3], uv: &[Vec2]) {
-        let [r, g, b] = mat.rgb().map(|c| (c as f32 * shade).clamp(0.0, 255.0) as u8);
+        let [r, g, b] = mat
+            .rgb()
+            .map(|c| (c as f32 * shade).clamp(0.0, 255.0) as u8);
         let base = self.vertices.len() as u32;
         for ((p, t), n) in points.iter().zip(uv).zip(normals) {
             #[cfg(test)]
@@ -477,9 +497,10 @@ impl Geo {
     /// Lowest and highest corner of everything so far.
     #[cfg(test)]
     pub fn bounds(&self) -> (Vec3, Vec3) {
-        self.vertices.iter().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(lo, hi), v| {
-            (lo.min(v.position), hi.max(v.position))
-        })
+        self.vertices.iter().fold(
+            (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
+            |(lo, hi), v| (lo.min(v.position), hi.max(v.position)),
+        )
     }
 
     /// Highest z reached by the building's main mass (walls and roof, excluding [`Geo::roof_top`]).
@@ -495,10 +516,21 @@ impl Geo {
         const MAX_INDICES: usize = 4_998;
         let mut out = Vec::new();
         let mut map = std::collections::HashMap::new();
-        let mut mesh = Mesh { vertices: Vec::new(), indices: Vec::new(), texture: None };
+        let mut mesh = Mesh {
+            vertices: Vec::new(),
+            indices: Vec::new(),
+            texture: None,
+        };
         for tri in self.indices.chunks(3) {
             if mesh.vertices.len() + 3 > MAX_VERTICES || mesh.indices.len() + 3 > MAX_INDICES {
-                out.push(std::mem::replace(&mut mesh, Mesh { vertices: Vec::new(), indices: Vec::new(), texture: None }));
+                out.push(std::mem::replace(
+                    &mut mesh,
+                    Mesh {
+                        vertices: Vec::new(),
+                        indices: Vec::new(),
+                        texture: None,
+                    },
+                ));
                 map.clear();
             }
             for &i in tri {
@@ -518,10 +550,34 @@ impl Geo {
 pub fn models(hq_size: sim::Size) -> Vec<(sim::BuildingKind, Model)> {
     use sim::BuildingKind::*;
     [
-        Bakery, Forester, Woodcutter, Sawmill, Toolmaker, Storehouse, Quarry, Fisher, Hunter, Well,
-        Farm, PigFarm, Slaughterhouse, Brewery, DonkeyBreeder, CoalMine, IronMine, GoldMine,
-        GraniteMine, IronSmelter, Armory, Mint, Headquarters, WorksOffice,
-    ].into_iter().filter_map(|k| model(k, hq_size).map(|m| (k, m))).collect()
+        Bakery,
+        Forester,
+        Woodcutter,
+        Sawmill,
+        Toolmaker,
+        Storehouse,
+        Quarry,
+        Fisher,
+        Hunter,
+        Well,
+        Farm,
+        PigFarm,
+        Slaughterhouse,
+        Brewery,
+        DonkeyBreeder,
+        CoalMine,
+        IronMine,
+        GoldMine,
+        GraniteMine,
+        IronSmelter,
+        Armory,
+        Mint,
+        Headquarters,
+        WorksOffice,
+    ]
+    .into_iter()
+    .filter_map(|k| model(k, hq_size).map(|m| (k, m)))
+    .collect()
 }
 
 /// The mill is drawn live in both views and skips the map bake. Each but the mines comes with grass tucked
@@ -529,7 +585,11 @@ pub fn models(hq_size: sim::Size) -> Vec<(sim::BuildingKind, Model)> {
 pub fn model(kind: sim::BuildingKind, hq_size: sim::Size) -> Option<Model> {
     let mut m = bare_model(kind, hq_size)?;
     let seed = 0x6EA5 ^ (kind as u64).wrapping_mul(0x9E37);
-    let size = if kind == sim::BuildingKind::Headquarters { hq_size } else { kind.size() };
+    let size = if kind == sim::BuildingKind::Headquarters {
+        hq_size
+    } else {
+        kind.size()
+    };
     let half = footprint_half(size);
     if size == sim::Size::Castle {
         enlarge_hq(&mut m);
@@ -538,7 +598,11 @@ pub fn model(kind: sim::BuildingKind, hq_size: sim::Size) -> Option<Model> {
     if kind.size() == sim::Size::Mine {
         return Some(m);
     }
-    let scale = if size == sim::Size::Castle { HQ_SCALE } else { 1.0 };
+    let scale = if size == sim::Size::Castle {
+        HQ_SCALE
+    } else {
+        1.0
+    };
     let spots = kit::foot_greenery(&m.geo, seed, half, scale);
     for g in std::iter::once(&mut m.geo).chain(m.poses.iter_mut()) {
         kit::plant_greenery(g, &spots, seed, half);
@@ -571,7 +635,13 @@ fn bare_model(kind: sim::BuildingKind, hq_size: sim::Size) -> Option<Model> {
         IronSmelter => smelter::model(),
         Armory => armory::model(),
         Mint => mint::model(),
-        Headquarters => if HQ_CASTLE.load(std::sync::atomic::Ordering::Relaxed) { castle::model(hq_size == sim::Size::Castle) } else { headquarters::model() },
+        Headquarters => {
+            if HQ_CASTLE.load(std::sync::atomic::Ordering::Relaxed) {
+                castle::model(hq_size == sim::Size::Castle)
+            } else {
+                headquarters::model()
+            }
+        }
         WorksOffice => works_office::model(),
         // A stand-in until the dig stages are modelled (#17 step 3).
         DigSite => well::model(),
@@ -743,7 +813,11 @@ impl Baked {
 pub fn top(geo: &Geo) -> f32 {
     let view = Mat4::look_at_rh(VIEW.normalize() * 100.0, Vec3::ZERO, Vec3::Z);
     let node = view.transform_point3(Vec3::ZERO).y;
-    geo.vertices.iter().map(|v| view.transform_point3(v.position).y - node).fold(0.0, f32::max) * UNIT
+    geo.vertices
+        .iter()
+        .map(|v| view.transform_point3(v.position).y - node)
+        .fold(0.0, f32::max)
+        * UNIT
 }
 
 /// The model flattened onto the ground along the sun offset, at `node` and `zoom`.
@@ -788,7 +862,11 @@ impl Camera for View {
 /// with `margin` units around it. Returns the matrix and the view's width, height and depth in
 /// units.
 fn fit(geo: &Geo, towards: Vec3, margin: f32) -> (Mat4, Vec3) {
-    let up = if towards.z.abs() > 0.99 { Vec3::Y } else { Vec3::Z };
+    let up = if towards.z.abs() > 0.99 {
+        Vec3::Y
+    } else {
+        Vec3::Z
+    };
     let view = Mat4::look_at_rh(towards.normalize() * 100.0, Vec3::ZERO, up);
     let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
     for v in &geo.vertices {
@@ -830,16 +908,35 @@ pub(crate) fn sky_directions() -> Vec<Vec3> {
 /// samples, which is harmless here: the depth codes are linear in their bytes, and an averaged
 /// part id at an edge only marks the edge.
 fn target(w: usize, h: usize) -> RenderTarget {
-    let rt = render_target_ex(w as u32, h as u32, RenderTargetParams { depth: true, sample_count: 4 });
+    let rt = render_target_ex(
+        w as u32,
+        h as u32,
+        RenderTargetParams {
+            depth: true,
+            sample_count: 4,
+        },
+    );
     rt.texture.set_filter(FilterMode::Nearest);
     rt
 }
 
 /// Draws `meshes` with `material` through `matrix` into the bottom-left `size` pixels of `rt`,
 /// after clearing it to `clear`.
-fn render(rt: &RenderTarget, size: (usize, usize), matrix: Mat4, clear: Color, material: &Material, meshes: &[Mesh]) {
+fn render(
+    rt: &RenderTarget,
+    size: (usize, usize),
+    matrix: Mat4,
+    clear: Color,
+    material: &Material,
+    meshes: &[Mesh],
+) {
     let viewport = Some((0, 0, size.0 as i32, size.1 as i32));
-    set_camera(&View { matrix, pass: rt.render_pass.clone(), depth: true, viewport });
+    set_camera(&View {
+        matrix,
+        pass: rt.render_pass.clone(),
+        depth: true,
+        viewport,
+    });
     clear_background(clear);
     gl_use_material(material);
     for mesh in meshes {
@@ -853,16 +950,33 @@ fn read(rt: &RenderTarget, w: usize, h: usize) -> Vec<u8> {
     unsafe { get_internal_gl().flush() };
     let all = rt.texture.get_texture_data();
     let stride = all.width as usize * 4;
-    (0..h).flat_map(|y| &all.bytes[y * stride..y * stride + w * 4]).copied().collect()
+    (0..h)
+        .flat_map(|y| &all.bytes[y * stride..y * stride + w * 4])
+        .copied()
+        .collect()
 }
 
 /// Depth along `views[range]` into `atlas`, one [`AO_TILE`] square each, [`AO_COLS`] wide
 /// (depth packed into red and green), clearing the atlas first when the range starts at 0. Each
 /// view renders into `scratch` and is copied across.
-fn depth_atlas(atlas: &RenderTarget, scratch: &RenderTarget, meshes: &[Mesh], views: &[Mat4], range: std::ops::Range<usize>, depth: &Material) {
+fn depth_atlas(
+    atlas: &RenderTarget,
+    scratch: &RenderTarget,
+    meshes: &[Mesh],
+    views: &[Mat4],
+    range: std::ops::Range<usize>,
+    depth: &Material,
+) {
     let (w, h) = (atlas.texture.width(), atlas.texture.height());
     let flat = Mat4::orthographic_rh_gl(0.0, w, 0.0, h, -1.0, 1.0);
-    let onto_atlas = || set_camera(&View { matrix: flat, pass: atlas.render_pass.clone(), depth: false, viewport: None });
+    let onto_atlas = || {
+        set_camera(&View {
+            matrix: flat,
+            pass: atlas.render_pass.clone(),
+            depth: false,
+            viewport: None,
+        })
+    };
     onto_atlas();
     if range.start == 0 {
         clear_background(WHITE);
@@ -872,7 +986,16 @@ fn depth_atlas(atlas: &RenderTarget, scratch: &RenderTarget, meshes: &[Mesh], vi
         render(scratch, (AO_TILE, AO_TILE), views[i], WHITE, depth, meshes);
         onto_atlas();
         let (x, y) = ((i % AO_COLS) as f32 * tile, (i / AO_COLS) as f32 * tile);
-        draw_texture_ex(&scratch.texture, x, y, WHITE, DrawTextureParams { dest_size: Some(vec2(tile, tile)), ..Default::default() });
+        draw_texture_ex(
+            &scratch.texture,
+            x,
+            y,
+            WHITE,
+            DrawTextureParams {
+                dest_size: Some(vec2(tile, tile)),
+                ..Default::default()
+            },
+        );
     }
     // Draw the last copy before the scratch tile is used again.
     onto_atlas();
@@ -881,7 +1004,10 @@ fn depth_atlas(atlas: &RenderTarget, scratch: &RenderTarget, meshes: &[Mesh], vi
 /// The size of the final image of a model seen through a view of `extent` units.
 fn image_size(extent: Vec3) -> (usize, usize) {
     let px = UNIT * BAKE;
-    ((extent.x * px).ceil() as usize, (extent.y * px).ceil() as usize)
+    (
+        (extent.x * px).ceil() as usize,
+        (extent.y * px).ceil() as usize,
+    )
 }
 
 /// The shared bake rig: targets and shaders made once, so baking many models holds no more GPU
@@ -908,13 +1034,31 @@ const SHADOW_SIZE: usize = 1536;
 impl Baker {
     /// A rig whose pose targets fit the largest of `models`.
     pub fn new<'a>(models: impl IntoIterator<Item = &'a Model>) -> Self {
-        let pipeline = PipelineParams { depth_test: Comparison::LessOrEqual, depth_write: true, ..Default::default() };
+        let pipeline = PipelineParams {
+            depth_test: Comparison::LessOrEqual,
+            depth_write: true,
+            ..Default::default()
+        };
         let shader = |vertex, fragment, uniforms, textures| {
-            let params = MaterialParams { pipeline_params: pipeline, uniforms, textures };
+            let params = MaterialParams {
+                pipeline_params: pipeline,
+                uniforms,
+                textures,
+            };
             load_material(ShaderSource::Glsl { vertex, fragment }, params).expect("live3d shader")
         };
-        let depth = shader(shaders::DEPTH_VERTEX, shaders::DEPTH_FRAGMENT, vec![], vec![]);
-        let parts = shader(shaders::PARTS_VERTEX, shaders::PARTS_FRAGMENT, vec![], vec![]);
+        let depth = shader(
+            shaders::DEPTH_VERTEX,
+            shaders::DEPTH_FRAGMENT,
+            vec![],
+            vec![],
+        );
+        let parts = shader(
+            shaders::PARTS_VERTEX,
+            shaders::PARTS_FRAGMENT,
+            vec![],
+            vec![],
+        );
         let lit = shader(
             shaders::LIT_VERTEX,
             shaders::LIT_FRAGMENT,
@@ -932,7 +1076,14 @@ impl Baker {
         );
         let shadow_rt = target(SHADOW_SIZE, SHADOW_SIZE);
         let ao_rows = AO_DIRS.div_ceil(AO_COLS);
-        let ao_rt = render_target_ex((AO_COLS * AO_TILE) as u32, (ao_rows * AO_TILE) as u32, RenderTargetParams { depth: false, sample_count: 1 });
+        let ao_rt = render_target_ex(
+            (AO_COLS * AO_TILE) as u32,
+            (ao_rows * AO_TILE) as u32,
+            RenderTargetParams {
+                depth: false,
+                sample_count: 1,
+            },
+        );
         ao_rt.texture.set_filter(FilterMode::Nearest);
         let scratch = target(AO_TILE, AO_TILE);
         let sky = sky_directions();
@@ -942,17 +1093,38 @@ impl Baker {
         lit.set_uniform("AoGrid", vec2(AO_COLS as f32, ao_rows as f32));
         lit.set_texture("ShadowMap", shadow_rt.texture.clone());
         lit.set_texture("AoMap", ao_rt.texture.clone());
-        lit.set_uniform("DebugParts", if DEBUG_PARTS.load(std::sync::atomic::Ordering::Relaxed) { 1.0f32 } else { 0.0 });
+        lit.set_uniform(
+            "DebugParts",
+            if DEBUG_PARTS.load(std::sync::atomic::Ordering::Relaxed) {
+                1.0f32
+            } else {
+                0.0
+            },
+        );
 
         let room = Baker::room(models);
         let rt = target(room.0 * SUPERSAMPLE, room.1 * SUPERSAMPLE);
         let parts_rt = target(room.0 * SUPERSAMPLE, room.1 * SUPERSAMPLE);
-        Baker { depth, parts, lit, shadow_rt, ao_rt, scratch, sky, rt, parts_rt, room }
+        Baker {
+            depth,
+            parts,
+            lit,
+            shadow_rt,
+            ao_rt,
+            scratch,
+            sky,
+            rt,
+            parts_rt,
+            room,
+        }
     }
 
     /// The image size (before supersampling) that fits the largest of `models`.
     pub fn room<'a>(models: impl IntoIterator<Item = &'a Model>) -> (usize, usize) {
-        models.into_iter().map(|m| image_size(fit(&m.geo, VIEW, 1.5).1)).fold((1, 1), |(a, b), (w, h)| (a.max(w), b.max(h)))
+        models
+            .into_iter()
+            .map(|m| image_size(fit(&m.geo, VIEW, 1.5).1))
+            .fold((1, 1), |(a, b), (w, h)| (a.max(w), b.max(h)))
     }
 
     /// Fits the pose targets to `room` (from [`Baker::room`]), keeping the rest of the rig: one
@@ -972,9 +1144,21 @@ impl Baker {
     pub fn start(&self, model: Model) -> BakeJob {
         let (matrix, extent) = fit(&model.geo, VIEW, 1.5);
         let (w, h) = image_size(extent);
-        assert!(w <= self.room.0 && h <= self.room.1, "a model larger than its bake rig was made for");
+        assert!(
+            w <= self.room.0 && h <= self.room.1,
+            "a model larger than its bake rig was made for"
+        );
         let meshes = model.geo.meshes();
-        BakeJob { model, meshes, matrix, extent, ao_views: Vec::new(), step: 0, sprite: None, frames: Vec::new() }
+        BakeJob {
+            model,
+            meshes,
+            matrix,
+            extent,
+            ao_views: Vec::new(),
+            step: 0,
+            sprite: None,
+            frames: Vec::new(),
+        }
     }
 
     /// Does the next step of `job`, short enough to share a frame with the game: the depth
@@ -993,18 +1177,43 @@ impl Baker {
             // Depth seen from the sun, and the views from every sky direction (for occlusion).
             let (sun_matrix, _) = fit(&job.model.geo, SUN, 1.0);
             push_camera_state();
-            render(&self.shadow_rt, (SHADOW_SIZE, SHADOW_SIZE), sun_matrix, WHITE, &self.depth, &job.meshes);
+            render(
+                &self.shadow_rt,
+                (SHADOW_SIZE, SHADOW_SIZE),
+                sun_matrix,
+                WHITE,
+                &self.depth,
+                &job.meshes,
+            );
             pop_camera_state();
-            job.ao_views = self.sky.iter().map(|&d| fit(&job.model.geo, d, 1.0).0).collect();
+            job.ao_views = self
+                .sky
+                .iter()
+                .map(|&d| fit(&job.model.geo, d, 1.0).0)
+                .collect();
             self.lit.set_uniform("SunMatrix", sun_matrix);
             // As columns: on the web miniquad uploads only the first matrix of a mat4 array.
-            let columns: Vec<Vec4> = job.ao_views.iter().flat_map(|m| [m.x_axis, m.y_axis, m.z_axis, m.w_axis]).collect();
+            let columns: Vec<Vec4> = job
+                .ao_views
+                .iter()
+                .flat_map(|m| [m.x_axis, m.y_axis, m.z_axis, m.w_axis])
+                .collect();
             self.lit.set_uniform_array("AoColumns", &columns);
-            self.lit.set_uniform("Lamp", job.model.lamp.map_or(Vec4::ZERO, |(p, k)| p.extend(k)));
+            self.lit.set_uniform(
+                "Lamp",
+                job.model.lamp.map_or(Vec4::ZERO, |(p, k)| p.extend(k)),
+            );
         } else if s <= ao_steps {
             let from = (s - 1) * AO_STEP;
             push_camera_state();
-            depth_atlas(&self.ao_rt, &self.scratch, &job.meshes, &job.ao_views, from..(from + AO_STEP).min(AO_DIRS), &self.depth);
+            depth_atlas(
+                &self.ao_rt,
+                &self.scratch,
+                &job.meshes,
+                &job.ao_views,
+                from..(from + AO_STEP).min(AO_DIRS),
+                &self.depth,
+            );
             pop_camera_state();
         } else if s == ao_steps + 1 {
             job.sprite = Some(self.shoot(job, &job.meshes));
@@ -1013,17 +1222,31 @@ impl Baker {
             // hardly changes either).
             let f = s - ao_steps - 2;
             let meshes = match &job.model.spin {
-                Some(spin) => job.model.geo.turned(spin, spin.cycle * f as f32 / SPIN_FRAMES as f32).meshes(),
+                Some(spin) => job
+                    .model
+                    .geo
+                    .turned(spin, spin.cycle * f as f32 / SPIN_FRAMES as f32)
+                    .meshes(),
                 None => job.model.poses[f].meshes(),
             };
             let frame = self.shoot(job, &meshes);
             job.frames.push(frame);
         } else {
-            let shadow = (!job.model.silhouette_shadow).then(|| crate::sunlight::Shade::new(&job.model.geo));
+            let shadow =
+                (!job.model.silhouette_shadow).then(|| crate::sunlight::Shade::new(&job.model.geo));
             let cycle = job.model.spin.as_ref().map_or(1.0, |spin| spin.cycle);
-            let sprite = job.sprite.take().expect("the plain pose is baked before the shadow");
+            let sprite = job
+                .sprite
+                .take()
+                .expect("the plain pose is baked before the shadow");
             let top = top(&job.model.geo);
-            return Some(Baked { sprite, top, frames: std::mem::take(&mut job.frames), cycle, shadow });
+            return Some(Baked {
+                sprite,
+                top,
+                frames: std::mem::take(&mut job.frames),
+                cycle,
+                shadow,
+            });
         }
         None
     }
@@ -1065,7 +1288,9 @@ impl Baker {
             hi: p.hi.map(|c| c / u),
             gate: p.gate.map(|g| g.map(|c| c / u)),
         });
-        let mut sprite = crate::art::Sprite::from_baked(w, h, &rgba, anchor, BAKE).with_emitters(size, emitters).with_ground(size, ground, pens.collect());
+        let mut sprite = crate::art::Sprite::from_baked(w, h, &rgba, anchor, BAKE)
+            .with_emitters(size, emitters)
+            .with_ground(size, ground, pens.collect());
         if !model.silhouette_shadow {
             // Recover only opaque material samples from the parts pass. Keep
             // the colour sprite unchanged for menus, placement and lineups.
@@ -1077,7 +1302,11 @@ impl Baker {
                 if let Some(value) = code.checked_sub(200) {
                     let grain = value / 5;
                     dst[0] = (value % 5) * 63;
-                    dst[1] = match grain { 2 | 3 => 255, 1 | 4 => 110, _ => 0 };
+                    dst[1] = match grain {
+                        2 | 3 => 255,
+                        1 | 4 => 110,
+                        _ => 0,
+                    };
                     dst[2] = if grain == 9 { 255 } else { 0 };
                     dst[3] = if grain == 6 { 0 } else { 255 };
                 }
@@ -1111,7 +1340,11 @@ const INK: [f32; 3] = [52.0, 30.0, 20.0];
 fn ink(image: &mut [u8], ids: &[u8], w: usize, h: usize, depth_range: f32, strength: f32) {
     let at = |x: usize, y: usize| {
         let i = (y * w + x) * 4;
-        (ids[i], (ids[i + 1] as f32 + ids[i + 2] as f32 / 255.0) / 255.0 * depth_range, ids[i + 3])
+        (
+            ids[i],
+            (ids[i + 1] as f32 + ids[i + 2] as f32 / 255.0) / 255.0 * depth_range,
+            ids[i + 3],
+        )
     };
     // Gaps under this many units count as touching.
     const TOUCH: f32 = 0.35;
@@ -1127,7 +1360,8 @@ fn ink(image: &mut [u8], ids: &[u8], w: usize, h: usize, depth_range: f32, stren
             for dy in -2i32..=2 {
                 for dx in -2i32..=2 {
                     let (nx, ny) = (x as i32 + dx, y as i32 + dy);
-                    if nx < 0 || ny < 0 || nx >= w as i32 || ny >= h as i32 || (dx == 0 && dy == 0) {
+                    if nx < 0 || ny < 0 || nx >= w as i32 || ny >= h as i32 || (dx == 0 && dy == 0)
+                    {
                         continue;
                     }
                     let (nid, nd, na) = at(nx as usize, ny as usize);
@@ -1181,7 +1415,11 @@ fn downsample(src: &[u8], sw: usize, sh: usize, k: usize) -> Vec<u8> {
             let a = acc[3] / n;
             let o = (y * w + x) * 4;
             for c in 0..3 {
-                out[o + c] = if a == 0 { 0 } else { (acc[c] * 255 / acc[3].max(1)).min(255) as u8 };
+                out[o + c] = if a == 0 {
+                    0
+                } else {
+                    (acc[c] * 255 / acc[3].max(1)).min(255) as u8
+                };
             }
             out[o + 3] = a as u8;
         }
@@ -1240,7 +1478,11 @@ fn leaf_mask(ids: &[u8], sw: usize, sh: usize, k: usize) -> Vec<bool> {
 /// pixels `leafy` marks).
 fn outline(rgba: &mut [u8], w: usize, h: usize, k: f32, leafy: &[bool]) {
     let alpha = |x: isize, y: isize| -> u8 {
-        if x < 0 || y < 0 || x >= w as isize || y >= h as isize { 0 } else { rgba[(y as usize * w + x as usize) * 4 + 3] }
+        if x < 0 || y < 0 || x >= w as isize || y >= h as isize {
+            0
+        } else {
+            rgba[(y as usize * w + x as usize) * 4 + 3]
+        }
     };
     let mut edge = Vec::new();
     for y in 0..h as isize {
@@ -1248,7 +1490,10 @@ fn outline(rgba: &mut [u8], w: usize, h: usize, k: f32, leafy: &[bool]) {
             if alpha(x, y) < 40 {
                 continue;
             }
-            let open = [(-1, 0), (1, 0), (0, -1), (0, 1)].iter().filter(|(dx, dy)| alpha(x + dx, y + dy) < 110).count();
+            let open = [(-1, 0), (1, 0), (0, -1), (0, 1)]
+                .iter()
+                .filter(|(dx, dy)| alpha(x + dx, y + dy) < 110)
+                .count();
             if open > 0 {
                 edge.push((y as usize * w + x as usize) * 4);
             }
@@ -1348,19 +1593,27 @@ mod tests {
             };
             let roof_z = m.geo.roof_max_z();
             if roof_z >= half * roof_cap {
-                faults.push(format!("{kind:?} roof is too tall: {roof_z} > {}", half * roof_cap));
+                faults.push(format!(
+                    "{kind:?} roof is too tall: {roof_z} > {}",
+                    half * roof_cap
+                ));
             }
             let total_cap = match kind {
                 sim::BuildingKind::Mill => 3.7,
                 _ => 3.2,
             };
             if hi.z >= half * total_cap {
-                faults.push(format!("{kind:?} is too tall overall: {} > {}", hi.z, half * total_cap));
+                faults.push(format!(
+                    "{kind:?} is too tall overall: {} > {}",
+                    hi.z,
+                    half * total_cap
+                ));
             }
             // Walls, props and everything people walk round stay on the footprint; only eaves
             // and gables may reach a little past it. Reports the worst vertex of each model.
             let worst = m.geo.vertices.iter().map(|v| v.position).max_by(|a, b| {
-                let over = |p: Vec3| p.x.abs().max(p.y.abs()) - if p.z < kit::DOOR_H { 0.3 } else { 0.9 };
+                let over =
+                    |p: Vec3| p.x.abs().max(p.y.abs()) - if p.z < kit::DOOR_H { 0.3 } else { 0.9 };
                 over(*a).total_cmp(&over(*b))
             });
             if let Some(p) = worst {
@@ -1386,9 +1639,15 @@ mod tests {
                 for d in marks.iter().filter(|w| !w.hole) {
                     let same_wall = d.o.distance(h.o) < 0.01 && d.u.dot(h.u) > 0.999;
                     let e = 0.03;
-                    let into = d.us.0 < h.us.1 - e && d.us.1 > h.us.0 + e && d.zs.0 < h.zs.1 - e && d.zs.1 > h.zs.0 + e;
+                    let into = d.us.0 < h.us.1 - e
+                        && d.us.1 > h.us.0 + e
+                        && d.zs.0 < h.zs.1 - e
+                        && d.zs.1 > h.zs.0 + e;
                     if same_wall && into {
-                        bad.push(format!("{kind:?}: {} {:?}x{:?} into the opening {:?}x{:?}", d.what, d.us, d.zs, h.us, h.zs));
+                        bad.push(format!(
+                            "{kind:?}: {} {:?}x{:?} into the opening {:?}x{:?}",
+                            d.what, d.us, d.zs, h.us, h.zs
+                        ));
                     }
                 }
             }
@@ -1404,20 +1663,42 @@ mod tests {
         for (kind, m) in all_models() {
             let donkey = kind == sim::BuildingKind::DonkeyBreeder;
             for (i, p) in m.pens.iter().enumerate() {
-                let pen = Pen { lo: p.lo.map(|c| c / u), hi: p.hi.map(|c| c / u), gate: None };
+                let pen = Pen {
+                    lo: p.lo.map(|c| c / u),
+                    hi: p.hi.map(|c| c / u),
+                    gate: None,
+                };
                 let room = crate::herds::walk_room(&pen, donkey);
-                assert!(room >= 1.0, "{kind:?} pen {i}: a grown animal can walk only {room} herd units");
+                assert!(
+                    room >= 1.0,
+                    "{kind:?} pen {i}: a grown animal can walk only {room} herd units"
+                );
             }
         }
     }
 
     #[test]
     fn every_vertex_is_finite() {
-        let all = all_models().into_iter().map(|(k, m)| (format!("{k:?}"), m)).chain(animals::models().into_iter().enumerate().map(|(i, m)| (format!("animal {i}"), m)));
+        let all = all_models()
+            .into_iter()
+            .map(|(k, m)| (format!("{k:?}"), m))
+            .chain(
+                animals::models()
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, m)| (format!("animal {i}"), m)),
+            );
         for (name, m) in all {
             for (pose, g) in std::iter::once(&m.geo).chain(&m.poses).enumerate() {
-                let bad = g.vertices.iter().filter(|v| !v.position.is_finite() || !v.normal.is_finite()).count();
-                assert_eq!(bad, 0, "{name} (pose {pose}) has {bad} vertices that are not finite");
+                let bad = g
+                    .vertices
+                    .iter()
+                    .filter(|v| !v.position.is_finite() || !v.normal.is_finite())
+                    .count();
+                assert_eq!(
+                    bad, 0,
+                    "{name} (pose {pose}) has {bad} vertices that are not finite"
+                );
             }
         }
     }
@@ -1427,7 +1708,10 @@ mod tests {
         for (kind, m) in all_models() {
             let (lo, hi) = m.geo.bounds();
             for (e, p) in &m.emitters {
-                assert!(p.cmpge(lo - 0.6).all() && p.cmple(hi + 0.6).all(), "{kind:?}: {e:?} at {p} is off the model");
+                assert!(
+                    p.cmpge(lo - 0.6).all() && p.cmple(hi + 0.6).all(),
+                    "{kind:?}: {e:?} at {p} is off the model"
+                );
             }
         }
     }

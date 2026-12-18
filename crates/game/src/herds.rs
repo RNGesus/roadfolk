@@ -9,8 +9,8 @@
 //! and disappears there. Purely for looks: nothing is saved or reaches the sim. Animals move in the
 //! building model's ground coordinates (see `Sprite::ground_point`), in real time.
 
-use macroquad::prelude::*;
 use crate::live3d::Pen;
+use macroquad::prelude::*;
 
 /// Walking animals at most per building on their way to the flag (the rest vanish at once, so a
 /// fast game doesn't pile them up).
@@ -104,9 +104,19 @@ pub fn walk_room(p: &Pen, donkey: bool) -> f32 {
 /// The pen's long axis (0 = x, 1 = y), and the range of centres along it and across it for an
 /// animal of half length `hl` and half width `hw`.
 fn ranges(p: &Pen, hl: f32, hw: f32) -> (usize, (f32, f32), (f32, f32)) {
-    let a = if p.hi[0] - p.lo[0] >= p.hi[1] - p.lo[1] { 0 } else { 1 };
+    let a = if p.hi[0] - p.lo[0] >= p.hi[1] - p.lo[1] {
+        0
+    } else {
+        1
+    };
     let c = 1 - a;
-    let span = |lo: f32, hi: f32, h: f32| if hi - lo > 2.0 * h { (lo + h, hi - h) } else { ((lo + hi) / 2.0, (lo + hi) / 2.0) };
+    let span = |lo: f32, hi: f32, h: f32| {
+        if hi - lo > 2.0 * h {
+            (lo + h, hi - h)
+        } else {
+            ((lo + hi) / 2.0, (lo + hi) / 2.0)
+        }
+    };
     (a, span(p.lo[a], p.hi[a], hl), span(p.lo[c], p.hi[c], hw))
 }
 
@@ -138,7 +148,17 @@ impl Herds {
         pos[a] = along.0 + (along.1 - along.0) * r1;
         pos[1 - a] = across.0 + (across.1 - across.0) * r2;
         let heading = axis(a) * if r3 < 0.5 { 1.0 } else { -1.0 };
-        Animal { role, pen, pos, heading, goal: pos, path: Vec::new(), rest: 0.5 + 3.0 * r4, phase: r1, young }
+        Animal {
+            role,
+            pen,
+            pos,
+            heading,
+            goal: pos,
+            path: Vec::new(),
+            rest: 0.5 + 3.0 * r4,
+            phase: r1,
+            young,
+        }
     }
 
     /// The pen young and waiting animals live in: the one with the gate to the flag.
@@ -148,14 +168,23 @@ impl Herds {
 
     /// Advances every herd by `dt` seconds (0 while paused). `source(b)` describes building `b`;
     /// buildings without a herd (or not drawn modelled) give `None`.
-    pub fn update<'a>(&mut self, n: usize, dt: f32, mut source: impl FnMut(usize) -> Option<Source<'a>>) {
+    pub fn update<'a>(
+        &mut self,
+        n: usize,
+        dt: f32,
+        mut source: impl FnMut(usize) -> Option<Source<'a>>,
+    ) {
         self.herds.resize_with(n, Herd::default);
         for b in 0..n {
             let mut herd = std::mem::take(&mut self.herds[b]);
             match source(b) {
                 Some(src) if !src.pens.is_empty() => {
                     if herd.donkey != Some(src.donkey) || herd.pens != src.pens {
-                        herd = Herd { donkey: Some(src.donkey), pens: src.pens.to_vec(), animals: Vec::new() };
+                        herd = Herd {
+                            donkey: Some(src.donkey),
+                            pens: src.pens.to_vec(),
+                            animals: Vec::new(),
+                        };
                     }
                     self.reconcile(&mut herd, &src);
                     self.walk(&mut herd, &src, dt);
@@ -174,7 +203,10 @@ impl Herds {
         let pair = if src.staffed { 2 } else { 0 };
         let count = |a: &[Animal], r: Role| a.iter().filter(|x| x.role == r).count();
         while count(animals, Role::Pair) > pair {
-            let i = animals.iter().position(|x| x.role == Role::Pair).expect("counted");
+            let i = animals
+                .iter()
+                .position(|x| x.role == Role::Pair)
+                .expect("counted");
             animals.remove(i);
         }
         while count(animals, Role::Pair) < pair {
@@ -206,7 +238,10 @@ impl Herds {
             animals.push(a);
         }
         while count(animals, Role::Waiting) > src.waiting {
-            let i = animals.iter().position(|x| x.role == Role::Waiting).expect("counted");
+            let i = animals
+                .iter()
+                .position(|x| x.role == Role::Waiting)
+                .expect("counted");
             let a = &mut animals[i];
             let pen = &src.pens[a.pen];
             let (hl, hw, _) = body(src.donkey, false);
@@ -223,15 +258,25 @@ impl Herds {
                 // Out of the gap, away from the pen, before heading for the flag.
                 let lo: Vec2 = pen.lo.into();
                 let hi: Vec2 = pen.hi.into();
-                let sides = [(gate.x - lo.x).abs(), (gate.x - hi.x).abs(), (gate.y - lo.y).abs(), (gate.y - hi.y).abs()];
-                let side = (0..4).min_by(|&i, &j| sides[i].total_cmp(&sides[j])).expect("four sides");
+                let sides = [
+                    (gate.x - lo.x).abs(),
+                    (gate.x - hi.x).abs(),
+                    (gate.y - lo.y).abs(),
+                    (gate.y - hi.y).abs(),
+                ];
+                let side = (0..4)
+                    .min_by(|&i, &j| sides[i].total_cmp(&sides[j]))
+                    .expect("four sides");
                 let out = [-Vec2::X, Vec2::X, -Vec2::Y, Vec2::Y][side];
                 a.path.extend([lined_up, inside, gate, gate + out * 1.5]);
             }
             a.path.push(src.flag);
         }
         while count(animals, Role::Leaving) > MAX_LEAVING {
-            let i = animals.iter().position(|x| x.role == Role::Leaving).expect("counted");
+            let i = animals
+                .iter()
+                .position(|x| x.role == Role::Leaving)
+                .expect("counted");
             animals.remove(i);
         }
     }
@@ -241,7 +286,9 @@ impl Herds {
         for a in &mut animals {
             let (hl, hw, speed) = body(src.donkey, a.young);
             if a.role == Role::Leaving {
-                let Some(&next) = a.path.first() else { continue };
+                let Some(&next) = a.path.first() else {
+                    continue;
+                };
                 let to = next - a.pos;
                 let step = speed * 1.3 * dt;
                 if to.length() <= step {
@@ -294,8 +341,12 @@ impl Herds {
 
     /// Building `b`'s animals, back to front.
     pub fn views(&self, b: usize) -> Vec<View> {
-        let Some(herd) = self.herds.get(b) else { return Vec::new() };
-        let Some(donkey) = herd.donkey else { return Vec::new() };
+        let Some(herd) = self.herds.get(b) else {
+            return Vec::new();
+        };
+        let Some(donkey) = herd.donkey else {
+            return Vec::new();
+        };
         let mut v: Vec<View> = herd
             .animals
             .iter()
@@ -321,13 +372,37 @@ mod tests {
     fn pens() -> Vec<Pen> {
         let m = |p: [f32; 2]| [p[0] + 2.0, p[1] + 2.0];
         vec![
-            Pen { lo: m([2.0, 11.0]), hi: m([13.0, 16.0]), gate: Some(m([10.0, 16.5])) },
-            Pen { lo: m([12.0, 2.0]), hi: m([16.0, 10.0]), gate: None },
+            Pen {
+                lo: m([2.0, 11.0]),
+                hi: m([13.0, 16.0]),
+                gate: Some(m([10.0, 16.5])),
+            },
+            Pen {
+                lo: m([12.0, 2.0]),
+                hi: m([16.0, 10.0]),
+                gate: None,
+            },
         ]
     }
 
-    fn step(h: &mut Herds, pens: &[Pen], staffed: bool, progress: Option<f32>, waiting: usize, dt: f32) {
-        h.update(1, dt, |_| Some(Source { donkey: true, pens, flag: vec2(30.0, 19.0), staffed, progress, waiting }));
+    fn step(
+        h: &mut Herds,
+        pens: &[Pen],
+        staffed: bool,
+        progress: Option<f32>,
+        waiting: usize,
+        dt: f32,
+    ) {
+        h.update(1, dt, |_| {
+            Some(Source {
+                donkey: true,
+                pens,
+                flag: vec2(30.0, 19.0),
+                staffed,
+                progress,
+                waiting,
+            })
+        });
     }
 
     fn roles(h: &Herds) -> Vec<Role> {
@@ -344,7 +419,13 @@ mod tests {
         assert_eq!(roles(&h), [Role::Pair, Role::Pair]);
         // A foal while the cycle runs, grown in its last part.
         step(&mut h, &pens, true, Some(0.1), 0, 0.1);
-        let young = |h: &Herds| h.herds[0].animals.iter().find(|a| a.role == Role::Young).map(|a| a.young);
+        let young = |h: &Herds| {
+            h.herds[0]
+                .animals
+                .iter()
+                .find(|a| a.role == Role::Young)
+                .map(|a| a.young)
+        };
         assert_eq!(young(&h), Some(true));
         step(&mut h, &pens, true, Some(0.8), 0, 0.1);
         assert_eq!(young(&h), Some(false));
@@ -354,9 +435,17 @@ mod tests {
         // Handed to the flag: it walks out through the gate and is gone at the flag.
         step(&mut h, &pens, true, None, 0, 0.1);
         assert_eq!(roles(&h), [Role::Pair, Role::Pair, Role::Leaving]);
-        let leaving = h.herds[0].animals.iter().find(|a| a.role == Role::Leaving).expect("leaving");
+        let leaving = h.herds[0]
+            .animals
+            .iter()
+            .find(|a| a.role == Role::Leaving)
+            .expect("leaving");
         assert_eq!(*leaving.path.last().expect("a path"), vec2(30.0, 19.0));
-        assert!(leaving.path.contains(&vec2(12.0, 18.5)), "not through the gate: {:?}", leaving.path);
+        assert!(
+            leaving.path.contains(&vec2(12.0, 18.5)),
+            "not through the gate: {:?}",
+            leaving.path
+        );
         for _ in 0..400 {
             step(&mut h, &pens, true, None, 0, 0.1);
         }
@@ -371,12 +460,19 @@ mod tests {
             step(&mut h, &pens, true, Some((i % 100) as f32 / 100.0), 2, 0.05);
             for a in &h.herds[0].animals {
                 let p = &pens[a.pen];
-                let inside = a.pos.x >= p.lo[0] && a.pos.x <= p.hi[0] && a.pos.y >= p.lo[1] && a.pos.y <= p.hi[1];
+                let inside = a.pos.x >= p.lo[0]
+                    && a.pos.x <= p.hi[0]
+                    && a.pos.y >= p.lo[1]
+                    && a.pos.y <= p.hi[1];
                 assert!(inside, "{:?} out of its pen at {}", a.role, a.pos);
             }
         }
         step(&mut h, &pens, false, None, 0, 0.1);
-        assert!(roles(&h).iter().all(|r| *r == Role::Leaving), "{:?}", roles(&h));
+        assert!(
+            roles(&h).iter().all(|r| *r == Role::Leaving),
+            "{:?}",
+            roles(&h)
+        );
     }
 
     /// The breeding pair in the live donkey breeder's own pens walks about, the pen behind
@@ -387,7 +483,11 @@ mod tests {
         let pens: Vec<Pen> = crate::live3d::donkeys::model()
             .pens
             .iter()
-            .map(|p| Pen { lo: p.lo.map(|c| c / u), hi: p.hi.map(|c| c / u), gate: p.gate.map(|g| g.map(|c| c / u)) })
+            .map(|p| Pen {
+                lo: p.lo.map(|c| c / u),
+                hi: p.hi.map(|c| c / u),
+                gate: p.gate.map(|g| g.map(|c| c / u)),
+            })
             .collect();
         let mut h = Herds::default();
         step(&mut h, &pens, true, None, 0, 0.1);
@@ -400,7 +500,11 @@ mod tests {
             }
         }
         for (a, m) in h.herds[0].animals.iter().zip(&moved) {
-            assert!(*m > 0.5, "the donkey in pen {} moved only {m} in 120 s", a.pen);
+            assert!(
+                *m > 0.5,
+                "the donkey in pen {} moved only {m} in 120 s",
+                a.pen
+            );
         }
     }
 
@@ -409,16 +513,27 @@ mod tests {
         let mut h = Herds::default();
         step(&mut h, &pens(), true, None, 1, 0.1);
         // A different layout, with pens elsewhere and the gate on the other side.
-        let moved: Vec<Pen> = pens().iter().rev().map(|p| Pen {
-            lo: [p.lo[0] - 9.0, p.lo[1] - 9.0],
-            hi: [p.hi[0] - 9.0, p.hi[1] - 9.0],
-            gate: if p.gate.is_some() { None } else { Some([p.hi[0] - 11.0, p.hi[1] - 8.5]) },
-        }).collect();
+        let moved: Vec<Pen> = pens()
+            .iter()
+            .rev()
+            .map(|p| Pen {
+                lo: [p.lo[0] - 9.0, p.lo[1] - 9.0],
+                hi: [p.hi[0] - 9.0, p.hi[1] - 9.0],
+                gate: if p.gate.is_some() {
+                    None
+                } else {
+                    Some([p.hi[0] - 11.0, p.hi[1] - 8.5])
+                },
+            })
+            .collect();
         step(&mut h, &moved, true, None, 1, 0.1);
         assert_eq!(roles(&h), [Role::Pair, Role::Pair, Role::Waiting]);
         for a in &h.herds[0].animals {
             let p = &moved[a.pen];
-            let inside = a.pos.x >= p.lo[0] && a.pos.x <= p.hi[0] && a.pos.y >= p.lo[1] && a.pos.y <= p.hi[1];
+            let inside = a.pos.x >= p.lo[0]
+                && a.pos.x <= p.hi[0]
+                && a.pos.y >= p.lo[1]
+                && a.pos.y <= p.hi[1];
             assert!(inside, "{:?} outside the new pens at {}", a.role, a.pos);
         }
     }

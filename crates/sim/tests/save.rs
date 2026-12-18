@@ -1,4 +1,4 @@
-use sim::save::{LoadError, DEPOSITS, FORMAT};
+use sim::save::{DEPOSITS, FORMAT, LoadError};
 use sim::*;
 
 fn run(world: &mut World, ticks: u32) {
@@ -21,7 +21,11 @@ fn a_loaded_world_continues_exactly_like_the_saved_one() {
         let mut original = busy(seed);
         let bytes = original.to_bytes();
         let mut loaded = World::from_bytes(&bytes).expect("loads");
-        assert_eq!(loaded.to_bytes(), bytes, "seed {seed}: loading and saving again gives the same bytes");
+        assert_eq!(
+            loaded.to_bytes(),
+            bytes,
+            "seed {seed}: loading and saving again gives the same bytes"
+        );
         assert_eq!(loaded.checksum(), original.checksum());
         assert_eq!(loaded.seed, seed);
 
@@ -31,7 +35,11 @@ fn a_loaded_world_continues_exactly_like_the_saved_one() {
         }
         run(&mut original, 3_000);
         run(&mut loaded, 3_000);
-        assert_eq!(loaded.to_bytes(), original.to_bytes(), "seed {seed}: same state 3000 ticks later");
+        assert_eq!(
+            loaded.to_bytes(),
+            original.to_bytes(),
+            "seed {seed}: same state 3000 ticks later"
+        );
     }
 }
 
@@ -48,31 +56,74 @@ fn a_fresh_world_round_trips() {
 fn keep_all_round_trips_in_the_existing_stock_targets() {
     let mut world = World::new(7);
     let original = world.to_bytes();
-    world.apply(Command::KeepAll { ware: Ware::Bread, on: true }).unwrap();
+    world
+        .apply(Command::KeepAll {
+            ware: Ware::Bread,
+            on: true,
+        })
+        .unwrap();
     let mut loaded = World::from_bytes(&world.to_bytes()).unwrap();
     for ware in Ware::ALL {
-        assert_eq!(loaded.keeps_all(ware), matches!(ware, Ware::Log | Ware::Plank | Ware::Stone | Ware::Bread));
+        assert_eq!(
+            loaded.keeps_all(ware),
+            matches!(ware, Ware::Log | Ware::Plank | Ware::Stone | Ware::Bread)
+        );
     }
-    loaded.apply(Command::KeepAll { ware: Ware::Bread, on: false }).unwrap();
+    loaded
+        .apply(Command::KeepAll {
+            ware: Ware::Bread,
+            on: false,
+        })
+        .unwrap();
     assert_eq!(loaded.to_bytes(), original);
 }
 
 #[test]
 fn numeric_stock_targets_round_trip() {
     let mut world = busy(42);
-    world.apply(Command::SetStockTarget { ware: Ware::Bread, target: 5 }).unwrap();
-    world.apply(Command::SetStockTarget { ware: Ware::Fish, target: 0 }).unwrap();
-    world.apply(Command::SetStockTarget { ware: Ware::Tools, target: MAX_STOCK_TARGET }).unwrap();
-    world.apply(Command::KeepAll { ware: Ware::Meat, on: true }).unwrap();
+    world
+        .apply(Command::SetStockTarget {
+            ware: Ware::Bread,
+            target: 5,
+        })
+        .unwrap();
+    world
+        .apply(Command::SetStockTarget {
+            ware: Ware::Fish,
+            target: 0,
+        })
+        .unwrap();
+    world
+        .apply(Command::SetStockTarget {
+            ware: Ware::Tools,
+            target: MAX_STOCK_TARGET,
+        })
+        .unwrap();
+    world
+        .apply(Command::KeepAll {
+            ware: Ware::Meat,
+            on: true,
+        })
+        .unwrap();
     let bytes = world.to_bytes();
     let mut loaded = World::from_bytes(&bytes).expect("loads");
     assert_eq!(loaded.to_bytes(), bytes);
     assert_eq!(loaded.stock_target, world.stock_target);
-    assert_eq!((loaded.stock_target[Ware::Bread], loaded.stock_target[Ware::Fish]), (5, 0));
+    assert_eq!(
+        (
+            loaded.stock_target[Ware::Bread],
+            loaded.stock_target[Ware::Fish]
+        ),
+        (5, 0)
+    );
     assert!(loaded.keeps_all(Ware::Meat));
     run(&mut world, 2_000);
     run(&mut loaded, 2_000);
-    assert_eq!(loaded.to_bytes(), world.to_bytes(), "the loaded world keeps to the same targets");
+    assert_eq!(
+        loaded.to_bytes(),
+        world.to_bytes(),
+        "the loaded world keeps to the same targets"
+    );
 }
 
 #[test]
@@ -83,12 +134,18 @@ fn damaged_or_foreign_data_is_refused() {
 
     let mut other = bytes.clone();
     other[7..11].copy_from_slice(&(FORMAT + 1).to_le_bytes());
-    assert_eq!(World::from_bytes(&other).err(), Some(LoadError::Version(FORMAT + 1)));
+    assert_eq!(
+        World::from_bytes(&other).err(),
+        Some(LoadError::Version(FORMAT + 1))
+    );
 
     let mut flipped = bytes.clone();
     let mid = bytes.len() / 2;
     flipped[mid] ^= 0x10;
-    assert!(matches!(World::from_bytes(&flipped), Err(LoadError::Corrupt(_))));
+    assert!(matches!(
+        World::from_bytes(&flipped),
+        Err(LoadError::Corrupt(_))
+    ));
 
     for cut in [20, bytes.len() / 3, bytes.len() - 1] {
         assert!(World::from_bytes(&bytes[..cut]).is_err(), "cut at {cut}");
@@ -109,7 +166,9 @@ fn standing_at_full_flags(world: &World) -> usize {
     let waiting = |c: &&Carrier| match c.job {
         CarrierJob::Deliver { end } => {
             let f = world.roads[c.road as usize].ends[end] as usize;
-            !c.walker.is_moving() && c.carrying.is_some() && world.flags[f].goods.len() >= FLAG_CAPACITY
+            !c.walker.is_moving()
+                && c.carrying.is_some()
+                && world.flags[f].goods.len() >= FLAG_CAPACITY
         }
         _ => false,
     };
@@ -130,14 +189,27 @@ fn a_save_from_before_flag_queues_loads_and_its_waiting_carriers_queue_up() {
     let mut world = World::from_bytes(BEFORE_QUEUES).expect("an old save loads");
     assert_eq!(world.tick, 12_000);
     assert_eq!(standing_at_full_flags(&world), 4);
-    assert!(world.flags.iter().all(|f| f.waiting.is_empty()), "old saves have no queues");
+    assert!(
+        world.flags.iter().all(|f| f.waiting.is_empty()),
+        "old saves have no queues"
+    );
     // Its stock targets are the old two settings: the default, or Keep all (the bread chain and
     // building materials).
     for ware in Ware::ALL {
-        let kept = ware.always_kept() || matches!(ware, Ware::Grain | Ware::Flour | Ware::Water | Ware::Bread);
-        assert_eq!(world.stock_target[ware], if kept { u32::MAX } else { STOCK_TARGET }, "{}", ware.name());
+        let kept = ware.always_kept()
+            || matches!(ware, Ware::Grain | Ware::Flour | Ware::Water | Ware::Bread);
+        assert_eq!(
+            world.stock_target[ware],
+            if kept { u32::MAX } else { STOCK_TARGET },
+            "{}",
+            ware.name()
+        );
     }
-    assert_eq!(world.to_bytes(), BEFORE_QUEUES, "with no queues, a world saves exactly as before");
+    assert_eq!(
+        world.to_bytes(),
+        BEFORE_QUEUES,
+        "with no queues, a world saves exactly as before"
+    );
 
     // On their next update the waiting carriers join the queues of their flags.
     world.tick();
@@ -163,22 +235,44 @@ fn flag_queues_round_trip() {
     }
     run(&mut original, 3_000);
     run(&mut loaded, 3_000);
-    assert_eq!(loaded.to_bytes(), original.to_bytes(), "same state 3000 ticks later");
+    assert_eq!(
+        loaded.to_bytes(),
+        original.to_bytes(),
+        "same state 3000 ticks later"
+    );
 }
 
 #[test]
 fn a_queue_naming_a_carrier_that_is_not_waiting_there_is_refused() {
     let mut world = queued();
-    let f = world.flags.iter().position(|f| !f.waiting.is_empty()).unwrap();
-    let idle = world.carriers.iter().position(|c| c.carrying.is_none()).unwrap() as u32;
+    let f = world
+        .flags
+        .iter()
+        .position(|f| !f.waiting.is_empty())
+        .unwrap();
+    let idle = world
+        .carriers
+        .iter()
+        .position(|c| c.carrying.is_none())
+        .unwrap() as u32;
     world.flags[f].waiting.push(idle);
-    assert_eq!(World::from_bytes(&world.to_bytes()).err(), Some(LoadError::Corrupt("flag queue")));
+    assert_eq!(
+        World::from_bytes(&world.to_bytes()).err(),
+        Some(LoadError::Corrupt("flag queue"))
+    );
 
     let mut world = queued();
-    let f = world.flags.iter().position(|f| !f.waiting.is_empty()).unwrap();
+    let f = world
+        .flags
+        .iter()
+        .position(|f| !f.waiting.is_empty())
+        .unwrap();
     let again = world.flags[f].waiting[0];
     world.flags[f].waiting.push(again);
-    assert_eq!(World::from_bytes(&world.to_bytes()).err(), Some(LoadError::Corrupt("flag queue")));
+    assert_eq!(
+        World::from_bytes(&world.to_bytes()).err(),
+        Some(LoadError::Corrupt("flag queue"))
+    );
 }
 
 /// Saves store wares, building kinds and deposits by their position in these lists, as they were in
@@ -186,13 +280,35 @@ fn a_queue_naming_a_carrier_that_is_not_waiting_there_is_refused() {
 #[test]
 fn enum_tables_only_grow_at_the_end() {
     const WARES: [&str; 20] = [
-        "Log", "Plank", "Stone", "Tools", "Grain", "Flour", "Water", "Bread", "Fish", "Meat", "Pig", "Beer", "Coal",
-        "IronOre", "Iron", "Gold", "Coin", "Sword", "Shield", "Donkey",
+        "Log", "Plank", "Stone", "Tools", "Grain", "Flour", "Water", "Bread", "Fish", "Meat",
+        "Pig", "Beer", "Coal", "IronOre", "Iron", "Gold", "Coin", "Sword", "Shield", "Donkey",
     ];
     const KINDS: [&str; 25] = [
-        "Headquarters", "Storehouse", "Woodcutter", "Forester", "Quarry", "Sawmill", "Fisher", "Hunter", "Well", "Farm",
-        "Mill", "Bakery", "PigFarm", "Slaughterhouse", "Brewery", "DonkeyBreeder", "CoalMine", "IronMine", "GoldMine",
-        "GraniteMine", "IronSmelter", "Toolmaker", "Armory", "Mint", "WorksOffice",
+        "Headquarters",
+        "Storehouse",
+        "Woodcutter",
+        "Forester",
+        "Quarry",
+        "Sawmill",
+        "Fisher",
+        "Hunter",
+        "Well",
+        "Farm",
+        "Mill",
+        "Bakery",
+        "PigFarm",
+        "Slaughterhouse",
+        "Brewery",
+        "DonkeyBreeder",
+        "CoalMine",
+        "IronMine",
+        "GoldMine",
+        "GraniteMine",
+        "IronSmelter",
+        "Toolmaker",
+        "Armory",
+        "Mint",
+        "WorksOffice",
     ];
     const DEPOSIT_NAMES: [&str; 6] = ["None", "Fish", "Coal", "Iron", "Gold", "Granite"];
     fn check(table: &str, pinned: &[&str], now: Vec<String>) {
@@ -202,7 +318,19 @@ fn enum_tables_only_grow_at_the_end() {
              format 1: {pinned:?}\nnow:      {now:?}"
         );
     }
-    check("Ware::ALL", &WARES, Ware::ALL.iter().map(|w| format!("{w:?}")).collect());
-    check("BuildingKind::ALL", &KINDS, BuildingKind::ALL.iter().map(|k| format!("{k:?}")).collect());
-    check("DEPOSITS", &DEPOSIT_NAMES, DEPOSITS.iter().map(|d| format!("{d:?}")).collect());
+    check(
+        "Ware::ALL",
+        &WARES,
+        Ware::ALL.iter().map(|w| format!("{w:?}")).collect(),
+    );
+    check(
+        "BuildingKind::ALL",
+        &KINDS,
+        BuildingKind::ALL.iter().map(|k| format!("{k:?}")).collect(),
+    );
+    check(
+        "DEPOSITS",
+        &DEPOSIT_NAMES,
+        DEPOSITS.iter().map(|d| format!("{d:?}")).collect(),
+    );
 }

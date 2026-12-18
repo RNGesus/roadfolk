@@ -3,25 +3,53 @@
 //! A scene is an ordered list of shapes that paint their material over what came before,
 //! or carve away parts of earlier shapes.
 
-use crate::{hash, Mat, Model};
+use crate::{Mat, Model, hash};
 
 pub type V3 = [f32; 3];
 
 #[derive(Clone, Debug)]
 pub enum Sdf {
     /// A box from `lo` to `hi`, its edges rounded by `r`.
-    Cube { lo: V3, hi: V3, r: f32 },
+    Cube {
+        lo: V3,
+        hi: V3,
+        r: f32,
+    },
     /// A cylinder along `axis` (0 = x, 1 = y, 2 = z) through `c` (the other two coordinates, in
     /// order), from `lo` to `hi` along the axis.
-    Cyl { axis: usize, c: (f32, f32), r: f32, lo: f32, hi: f32 },
+    Cyl {
+        axis: usize,
+        c: (f32, f32),
+        r: f32,
+        lo: f32,
+        hi: f32,
+    },
     /// An upright frustum: radius `r0` at `z0` to `r1` at `z1` (a cone if `r1` is 0).
-    Frustum { c: (f32, f32), z0: f32, z1: f32, r0: f32, r1: f32 },
-    Ellipsoid { c: V3, r: V3 },
+    Frustum {
+        c: (f32, f32),
+        z0: f32,
+        z1: f32,
+        r0: f32,
+        r1: f32,
+    },
+    Ellipsoid {
+        c: V3,
+        r: V3,
+    },
     /// A round rod of radius `r` from `a` to `b` (braces, handles, poles, limbs).
-    Capsule { a: V3, b: V3, r: f32 },
+    Capsule {
+        a: V3,
+        b: V3,
+        r: f32,
+    },
     /// A box of half-size `half` about `c` along the unit axes `ax` (tilted plates: awnings,
     /// brackets, rafters), edges rounded by `r`.
-    Obox { c: V3, ax: [V3; 3], half: V3, r: f32 },
+    Obox {
+        c: V3,
+        ax: [V3; 3],
+        half: V3,
+        r: f32,
+    },
 }
 
 fn dir_turned(v: V3) -> V3 {
@@ -33,7 +61,11 @@ fn dot(a: V3, b: V3) -> f32 {
 }
 
 fn cross(a: V3, b: V3) -> V3 {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
 }
 
 fn len2(a: f32, b: f32) -> f32 {
@@ -50,9 +82,12 @@ impl Sdf {
     pub fn d(&self, p: V3) -> f32 {
         match *self {
             Sdf::Cube { lo, hi, r } => {
-                let q: [f32; 3] = [0, 1, 2].map(|i| (p[i] - (lo[i] + hi[i]) / 2.0).abs() - ((hi[i] - lo[i]) / 2.0 - r));
+                let q: [f32; 3] = [0, 1, 2]
+                    .map(|i| (p[i] - (lo[i] + hi[i]) / 2.0).abs() - ((hi[i] - lo[i]) / 2.0 - r));
                 let out = [q[0].max(0.0), q[1].max(0.0), q[2].max(0.0)];
-                (out[0] * out[0] + out[1] * out[1] + out[2] * out[2]).sqrt() + q[0].max(q[1]).max(q[2]).min(0.0) - r
+                (out[0] * out[0] + out[1] * out[1] + out[2] * out[2]).sqrt()
+                    + q[0].max(q[1]).max(q[2]).min(0.0)
+                    - r
             }
             Sdf::Cyl { axis, c, r, lo, hi } => {
                 let (o1, o2) = match axis {
@@ -68,22 +103,31 @@ impl Sdf {
                 let h = z1 - z0;
                 let t = ((p[2] - z0) / h).clamp(0.0, 1.0);
                 let radial = len2(p[0] - c.0, p[1] - c.1) - (r0 + (r1 - r0) * t);
-                (radial * h / len2(h, r0 - r1)).max(z0 - p[2]).max(p[2] - z1)
+                (radial * h / len2(h, r0 - r1))
+                    .max(z0 - p[2])
+                    .max(p[2] - z1)
             }
             Sdf::Ellipsoid { c, r } => {
                 let k = [0, 1, 2].map(|i| (p[i] - c[i]) / r[i]);
                 ((k[0] * k[0] + k[1] * k[1] + k[2] * k[2]).sqrt() - 1.0) * r[0].min(r[1]).min(r[2])
             }
             Sdf::Capsule { a, b, r } => {
-                let (pa, ba) = ([0, 1, 2].map(|i| p[i] - a[i]), [0, 1, 2].map(|i| b[i] - a[i]));
+                let (pa, ba) = (
+                    [0, 1, 2].map(|i| p[i] - a[i]),
+                    [0, 1, 2].map(|i| b[i] - a[i]),
+                );
                 let h = (dot(pa, ba) / dot(ba, ba).max(1e-6)).clamp(0.0, 1.0);
                 let q = [0, 1, 2].map(|i| pa[i] - ba[i] * h);
                 dot(q, q).sqrt() - r
             }
             Sdf::Obox { c, ax, half, r } => {
-                let q: [f32; 3] = [0, 1, 2].map(|i| dot([p[0] - c[0], p[1] - c[1], p[2] - c[2]], ax[i]).abs() - (half[i] - r));
+                let q: [f32; 3] = [0, 1, 2].map(|i| {
+                    dot([p[0] - c[0], p[1] - c[1], p[2] - c[2]], ax[i]).abs() - (half[i] - r)
+                });
                 let out = [q[0].max(0.0), q[1].max(0.0), q[2].max(0.0)];
-                (out[0] * out[0] + out[1] * out[1] + out[2] * out[2]).sqrt() + q[0].max(q[1]).max(q[2]).min(0.0) - r
+                (out[0] * out[0] + out[1] * out[1] + out[2] * out[2]).sqrt()
+                    + q[0].max(q[1]).max(q[2]).min(0.0)
+                    - r
             }
         }
     }
@@ -108,11 +152,20 @@ impl Sdf {
                 let r = r0.max(r1);
                 ([c.0 - r, c.1 - r, z0], [c.0 + r, c.1 + r, z1])
             }
-            Sdf::Ellipsoid { c, r } => ([c[0] - r[0], c[1] - r[1], c[2] - r[2]], [c[0] + r[0], c[1] + r[1], c[2] + r[2]]),
-            Sdf::Capsule { a, b, r } => ([0, 1, 2].map(|i| a[i].min(b[i]) - r), [0, 1, 2].map(|i| a[i].max(b[i]) + r)),
+            Sdf::Ellipsoid { c, r } => (
+                [c[0] - r[0], c[1] - r[1], c[2] - r[2]],
+                [c[0] + r[0], c[1] + r[1], c[2] + r[2]],
+            ),
+            Sdf::Capsule { a, b, r } => (
+                [0, 1, 2].map(|i| a[i].min(b[i]) - r),
+                [0, 1, 2].map(|i| a[i].max(b[i]) + r),
+            ),
             Sdf::Obox { c, ax, half, .. } => {
                 let e = [0, 1, 2].map(|k| (0..3).map(|i| ax[i][k].abs() * half[i]).sum::<f32>());
-                ([0, 1, 2].map(|k| c[k] - e[k]), [0, 1, 2].map(|k| c[k] + e[k]))
+                (
+                    [0, 1, 2].map(|k| c[k] - e[k]),
+                    [0, 1, 2].map(|k| c[k] + e[k]),
+                )
             }
         }
     }
@@ -121,24 +174,76 @@ impl Sdf {
     fn turned(&self, d: f32) -> Sdf {
         let t = |p: (f32, f32)| turn_xy(d, p);
         match *self {
-            Sdf::Cube { lo, hi, r } => Sdf::Cube { lo: [d - hi[1], lo[0], lo[2]], hi: [d - lo[1], hi[0], hi[2]], r },
-            Sdf::Cyl { axis: 2, c, r, lo, hi } => Sdf::Cyl { axis: 2, c: t(c), r, lo, hi },
+            Sdf::Cube { lo, hi, r } => Sdf::Cube {
+                lo: [d - hi[1], lo[0], lo[2]],
+                hi: [d - lo[1], hi[0], hi[2]],
+                r,
+            },
+            Sdf::Cyl {
+                axis: 2,
+                c,
+                r,
+                lo,
+                hi,
+            } => Sdf::Cyl {
+                axis: 2,
+                c: t(c),
+                r,
+                lo,
+                hi,
+            },
             // Along x becomes along y and the other way round.
-            Sdf::Cyl { axis: 0, c, r, lo, hi } => Sdf::Cyl { axis: 1, c: (d - c.0, c.1), r, lo, hi },
-            Sdf::Cyl { c, r, lo, hi, .. } => Sdf::Cyl { axis: 0, c, r, lo: d - hi, hi: d - lo },
-            Sdf::Frustum { c, z0, z1, r0, r1 } => Sdf::Frustum { c: t(c), z0, z1, r0, r1 },
+            Sdf::Cyl {
+                axis: 0,
+                c,
+                r,
+                lo,
+                hi,
+            } => Sdf::Cyl {
+                axis: 1,
+                c: (d - c.0, c.1),
+                r,
+                lo,
+                hi,
+            },
+            Sdf::Cyl { c, r, lo, hi, .. } => Sdf::Cyl {
+                axis: 0,
+                c,
+                r,
+                lo: d - hi,
+                hi: d - lo,
+            },
+            Sdf::Frustum { c, z0, z1, r0, r1 } => Sdf::Frustum {
+                c: t(c),
+                z0,
+                z1,
+                r0,
+                r1,
+            },
             Sdf::Ellipsoid { c, r } => {
                 let (x, y) = t((c[0], c[1]));
-                Sdf::Ellipsoid { c: [x, y, c[2]], r: [r[1], r[0], r[2]] }
+                Sdf::Ellipsoid {
+                    c: [x, y, c[2]],
+                    r: [r[1], r[0], r[2]],
+                }
             }
             Sdf::Capsule { a, b, r } => {
                 let (ax, ay) = t((a[0], a[1]));
                 let (bx, by) = t((b[0], b[1]));
-                Sdf::Capsule { a: [ax, ay, a[2]], b: [bx, by, b[2]], r }
+                Sdf::Capsule {
+                    a: [ax, ay, a[2]],
+                    b: [bx, by, b[2]],
+                    r,
+                }
             }
             Sdf::Obox { c, ax, half, r } => {
                 let (x, y) = t((c[0], c[1]));
-                Sdf::Obox { c: [x, y, c[2]], ax: ax.map(dir_turned), half, r }
+                Sdf::Obox {
+                    c: [x, y, c[2]],
+                    ax: ax.map(dir_turned),
+                    half,
+                    r,
+                }
             }
         }
     }
@@ -167,11 +272,20 @@ pub struct Scene {
 
 impl Scene {
     pub fn new(w: i32, d: i32, h: i32) -> Scene {
-        Scene { w, d, h, prims: Vec::new() }
+        Scene {
+            w,
+            d,
+            h,
+            prims: Vec::new(),
+        }
     }
 
     fn add(&mut self, mat: Mat, sdf: Sdf) -> &mut Scene {
-        self.prims.push(Prim { sdf, mat: Some(mat), tone: None });
+        self.prims.push(Prim {
+            sdf,
+            mat: Some(mat),
+            tone: None,
+        });
         self
     }
 
@@ -180,11 +294,23 @@ impl Scene {
     pub(crate) fn obox(&mut self, mat: Mat, c: V3, u: V3, half: V3, r: f32) -> &mut Scene {
         let ul = dot(u, u).sqrt().max(1e-6);
         let u = u.map(|v| v / ul);
-        let side = if u[0].abs() < 1e-4 && u[1].abs() < 1e-4 { [0.0, 1.0, 0.0] } else { cross([0.0, 0.0, 1.0], u) };
+        let side = if u[0].abs() < 1e-4 && u[1].abs() < 1e-4 {
+            [0.0, 1.0, 0.0]
+        } else {
+            cross([0.0, 0.0, 1.0], u)
+        };
         let sl = dot(side, side).sqrt();
         let v = side.map(|k| k / sl);
         let w = cross(u, v);
-        self.add(mat, Sdf::Obox { c, ax: [u, v, w], half, r })
+        self.add(
+            mat,
+            Sdf::Obox {
+                c,
+                ax: [u, v, w],
+                half,
+                r,
+            },
+        )
     }
 
     /// A flat bar from `a` to `b`, `w` wide (level across) and `t` thick.
@@ -218,16 +344,42 @@ impl Scene {
 
     /// Removes an upright cylinder of what came before, for hollow containers.
     pub(crate) fn carve_cyl(&mut self, c: (f32, f32), r: f32, z0: f32, z1: f32) -> &mut Scene {
-        self.prims.push(Prim { sdf: Sdf::Cyl { axis: 2, c, r, lo: z0, hi: z1 }, mat: None, tone: None });
+        self.prims.push(Prim {
+            sdf: Sdf::Cyl {
+                axis: 2,
+                c,
+                r,
+                lo: z0,
+                hi: z1,
+            },
+            mat: None,
+            tone: None,
+        });
         self
     }
 
     /// A cylinder along `axis`; `c` are the other two coordinates, `lo..hi` the extent along it.
-    pub(crate) fn cyl(&mut self, mat: Mat, axis: usize, c: (f32, f32), r: f32, lo: f32, hi: f32) -> &mut Scene {
+    pub(crate) fn cyl(
+        &mut self,
+        mat: Mat,
+        axis: usize,
+        c: (f32, f32),
+        r: f32,
+        lo: f32,
+        hi: f32,
+    ) -> &mut Scene {
         self.add(mat, Sdf::Cyl { axis, c, r, lo, hi })
     }
 
-    pub(crate) fn frustum(&mut self, mat: Mat, c: (f32, f32), z0: f32, z1: f32, r0: f32, r1: f32) -> &mut Scene {
+    pub(crate) fn frustum(
+        &mut self,
+        mat: Mat,
+        c: (f32, f32),
+        z0: f32,
+        z1: f32,
+        r0: f32,
+        r1: f32,
+    ) -> &mut Scene {
         self.add(mat, Sdf::Frustum { c, z0, z1, r0, r1 })
     }
 
@@ -266,7 +418,12 @@ impl<'a> Field<'a> {
         let mut cells = vec![Vec::new(); w * d * h];
         for (i, p) in sc.prims.iter().enumerate() {
             let (lo, hi) = p.sdf.aabb();
-            let range = |a: f32, b: f32, n: usize| ((a - PAD).floor().max(0.0) as usize, ((b + PAD).ceil().max(0.0) as usize).min(n));
+            let range = |a: f32, b: f32, n: usize| {
+                (
+                    (a - PAD).floor().max(0.0) as usize,
+                    ((b + PAD).ceil().max(0.0) as usize).min(n),
+                )
+            };
             let (x0, x1) = range(lo[0], hi[0], w);
             let (y0, y1) = range(lo[1], hi[1], d);
             let (z0, z1) = range(lo[2], hi[2], h);
@@ -283,7 +440,13 @@ impl<'a> Field<'a> {
 
     fn list(&self, p: V3) -> Option<&[u16]> {
         let (x, y, z) = (p[0].floor(), p[1].floor(), p[2].floor());
-        if x < 0.0 || y < 0.0 || z < 0.0 || x >= self.sc.w as f32 || y >= self.sc.d as f32 || z >= self.sc.h as f32 {
+        if x < 0.0
+            || y < 0.0
+            || z < 0.0
+            || x >= self.sc.w as f32
+            || y >= self.sc.d as f32
+            || z >= self.sc.h as f32
+        {
             return None;
         }
         let (w, d) = (self.sc.w as usize, self.sc.d as usize);
@@ -302,7 +465,11 @@ impl<'a> Field<'a> {
         for &i in list {
             let prim = &self.sc.prims[i as usize];
             let s = prim.sdf.d(p);
-            d = if prim.mat.is_some() { d.min(s) } else { d.max(-s) };
+            d = if prim.mat.is_some() {
+                d.min(s)
+            } else {
+                d.max(-s)
+            };
         }
         d
     }
@@ -340,9 +507,16 @@ pub fn voxelize(sc: &Scene, s: i32) -> Model {
     for z in 0..m.h {
         for y in 0..m.d {
             for x in 0..m.w {
-                let c = [(x as f32 + 0.5) / k, (y as f32 + 0.5) / k, (z as f32 + 0.5) / k];
+                let c = [
+                    (x as f32 + 0.5) / k,
+                    (y as f32 + 0.5) / k,
+                    (z as f32 + 0.5) / k,
+                ];
                 if let Some((mat, tone)) = f.mat_at(c) {
-                    let shade = tone.map_or_else(|| hash(x, y, z, mat.seed()) as usize % mat.ramp().len(), usize::from);
+                    let shade = tone.map_or_else(
+                        || hash(x, y, z, mat.seed()) as usize % mat.ramp().len(),
+                        usize::from,
+                    );
                     m.set(x, y, z, mat.idx(shade));
                 }
             }
@@ -365,13 +539,22 @@ mod tests {
         let t = s.turned(1).turned(3);
         let f = Field::new(&s);
         let g = Field::new(&t);
-        for p in [[1.0, 2.0, 0.5], [3.3, 1.7, 1.6], [0.5, 4.0, 2.2], [2.5, 2.0, 2.1], [4.6, 1.1, 2.0]] {
+        for p in [
+            [1.0, 2.0, 0.5],
+            [3.3, 1.7, 1.6],
+            [0.5, 4.0, 2.2],
+            [2.5, 2.0, 2.1],
+            [4.6, 1.1, 2.0],
+        ] {
             assert!((f.dist(p) - g.dist(p)).abs() < 1e-4);
         }
         let q = s.turned(1);
         assert_eq!((q.w, q.d), (s.d, s.w));
         // A point inside the box, turned: (x, y) -> (d - y, x).
         let fq = Field::new(&q);
-        assert_eq!(fq.mat_at([s.d as f32 - 2.75, 2.0, 0.5]), Some((Mat::Stone, None)));
+        assert_eq!(
+            fq.mat_at([s.d as f32 - 2.75, 2.0, 0.5]),
+            Some((Mat::Stone, None))
+        );
     }
 }

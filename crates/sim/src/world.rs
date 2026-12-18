@@ -101,7 +101,9 @@ impl Building {
     /// model and collision box there without moving any roads or changing saves.
     pub fn size_on(&self, map: &Map) -> Size {
         if self.kind == BuildingKind::Headquarters
-            && map.neighbor(self.node, SE).is_some_and(|n| map.object[n as usize] == Object::Flag(self.flag))
+            && map
+                .neighbor(self.node, SE)
+                .is_some_and(|n| map.object[n as usize] == Object::Flag(self.flag))
         {
             Size::Large
         } else {
@@ -145,7 +147,9 @@ impl Building {
     /// Fraction of the construction work done (1.0 once active).
     pub fn build_fraction(&self) -> f32 {
         match self.state {
-            BuildState::Construction { progress, .. } => progress as f32 / self.build_ticks() as f32,
+            BuildState::Construction { progress, .. } => {
+                progress as f32 / self.build_ticks() as f32
+            }
             BuildState::Active => 1.0,
         }
     }
@@ -153,14 +157,20 @@ impl Building {
     /// Outstanding request for `w` that nobody is delivering yet.
     pub fn demand(&self, w: Ware) -> u32 {
         match &self.state {
-            BuildState::Construction { delivered, .. } => self.cost()[w].saturating_sub(delivered[w] + self.incoming[w]),
+            BuildState::Construction { delivered, .. } => {
+                self.cost()[w].saturating_sub(delivered[w] + self.incoming[w])
+            }
             BuildState::Active => {
                 if self.kind.is_warehouse() {
                     return 0;
                 }
                 match self.kind.inputs().iter().find(|i| i.wares.contains(&w)) {
                     Some(slot) => {
-                        let have: u32 = slot.wares.iter().map(|&x| self.stock[x] + self.incoming[x]).sum();
+                        let have: u32 = slot
+                            .wares
+                            .iter()
+                            .map(|&x| self.stock[x] + self.incoming[x])
+                            .sum();
                         slot.cap.saturating_sub(have)
                     }
                     None => 0,
@@ -171,7 +181,10 @@ impl Building {
 
     /// One of each input slot is in stock.
     pub fn inputs_ready(&self) -> bool {
-        self.kind.inputs().iter().all(|slot| slot.wares.iter().any(|&w| self.stock[w] > 0))
+        self.kind
+            .inputs()
+            .iter()
+            .all(|slot| slot.wares.iter().any(|&w| self.stock[w] > 0))
     }
 
     fn consume_inputs(&mut self) {
@@ -203,7 +216,11 @@ impl Flag {
 
     /// Carrier `ci` may put its good down: there is a free slot that no carrier queued before it is owed.
     pub fn has_room_for(&self, ci: u32) -> bool {
-        let ahead = self.waiting.iter().position(|&c| c == ci).unwrap_or(self.waiting.len());
+        let ahead = self
+            .waiting
+            .iter()
+            .position(|&c| c == ci)
+            .unwrap_or(self.waiting.len());
         self.goods.len() + ahead < FLAG_CAPACITY
     }
 }
@@ -242,7 +259,12 @@ pub struct Walker {
 
 impl Walker {
     pub fn new(pos: NodeId) -> Self {
-        Walker { pos, next: None, step: 0, path: VecDeque::new() }
+        Walker {
+            pos,
+            next: None,
+            step: 0,
+            path: VecDeque::new(),
+        }
     }
 
     fn set_path(&mut self, path: Vec<NodeId>) {
@@ -282,7 +304,9 @@ impl Walker {
     /// Ticks until the walker stands at the end of its path.
     pub fn ticks_left(&self) -> u32 {
         match self.next {
-            Some(_) => (self.path.len() as u32 + 1).saturating_mul(STEP_TICKS).saturating_sub(self.step),
+            Some(_) => (self.path.len() as u32 + 1)
+                .saturating_mul(STEP_TICKS)
+                .saturating_sub(self.step),
             None => 0,
         }
     }
@@ -304,8 +328,13 @@ pub enum CarrierJob {
     Joining,
     Idle,
     ToMiddle,
-    Fetch { end: usize, good: u32 },
-    Deliver { end: usize },
+    Fetch {
+        end: usize,
+        good: u32,
+    },
+    Deliver {
+        end: usize,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -321,7 +350,14 @@ pub struct Carrier {
 
 impl Carrier {
     fn new(road: u32, pos: NodeId, idx: usize, donkey: bool) -> Carrier {
-        Carrier { road, walker: Walker::new(pos), idx, job: CarrierJob::Idle, carrying: None, donkey }
+        Carrier {
+            road,
+            walker: Walker::new(pos),
+            idx,
+            job: CarrierJob::Idle,
+            carrying: None,
+            donkey,
+        }
     }
 }
 
@@ -367,18 +403,32 @@ pub struct Animal {
 #[derive(Clone, Debug)]
 pub enum Command {
     PlaceFlag(NodeId),
-    BuildRoad { from: NodeId, to: NodeId },
+    BuildRoad {
+        from: NodeId,
+        to: NodeId,
+    },
     PlaceBuilding(BuildingKind, NodeId),
-    KeepAll { ware: Ware, on: bool },
+    KeepAll {
+        ware: Ware,
+        on: bool,
+    },
     /// The player saw the ruin covering this node (any node of its footprint). Idempotent.
     DiscoverRuin(NodeId),
     /// Post the next dig tier at a dig site (a building id) whose current tier is finished.
-    PostDig { site: u32 },
+    PostDig {
+        site: u32,
+    },
     /// The game checks the walker's aim and landing before requesting a trip.
-    Travel { from: Portal, to: Portal },
+    Travel {
+        from: Portal,
+        to: Portal,
+    },
     /// Producers of `ware` pause once the warehouses together hold `target` (0 to
     /// [`MAX_STOCK_TARGET`]). Turns **Keep all** off for that ware.
-    SetStockTarget { ware: Ware, target: u32 },
+    SetStockTarget {
+        ware: Ware,
+        target: u32,
+    },
 }
 
 /// `Clone` lets planners (`pods::plan`) try layouts on a copy.
@@ -454,7 +504,13 @@ impl World {
             found: BTreeSet::new(),
             portal_cooldown: 0,
             produced: Stock::ZERO,
-            stock_target: Stock(Ware::ALL.map(|w| if w.always_kept() { u32::MAX } else { STOCK_TARGET })),
+            stock_target: Stock(Ware::ALL.map(|w| {
+                if w.always_kept() {
+                    u32::MAX
+                } else {
+                    STOCK_TARGET
+                }
+            })),
             stored: Stock::ZERO,
             next_good: 0,
             next_animal: 0,
@@ -509,7 +565,11 @@ impl World {
     /// Wares stored in all warehouses together.
     pub fn stored(&self) -> Stock {
         let mut s = Stock::ZERO;
-        for b in self.buildings.iter().filter(|b| b.is_active() && b.kind.is_warehouse()) {
+        for b in self
+            .buildings
+            .iter()
+            .filter(|b| b.is_active() && b.kind.is_warehouse())
+        {
             s.add(&b.stock);
         }
         s
@@ -529,7 +589,8 @@ impl World {
             && (allow_road || m.road[i].is_none())
             && !self.reserved[i]
             && !self.ruins.blocks(n)
-            && m.neighbors(n).all(|nb| !matches!(m.object[nb as usize], Object::Flag(_)))
+            && m.neighbors(n)
+                .all(|nb| !matches!(m.object[nb as usize], Object::Flag(_)))
     }
 
     fn covered_directions(size: Size) -> &'static [usize] {
@@ -542,12 +603,19 @@ impl World {
 
     /// Extra nodes covered in addition to the building's centre.
     pub fn footprint(&self, size: Size, n: NodeId) -> Vec<NodeId> {
-        Self::covered_directions(size).iter().filter_map(|&d| self.map.neighbor(n, d)).collect()
+        Self::covered_directions(size)
+            .iter()
+            .filter_map(|&d| self.map.neighbor(n, d))
+            .collect()
     }
 
     fn entrance(&self, size: Size, n: NodeId) -> Option<NodeId> {
         let front = self.map.neighbor(n, SE)?;
-        if size == Size::Castle { self.map.neighbor(front, SE) } else { Some(front) }
+        if size == Size::Castle {
+            self.map.neighbor(front, SE)
+        } else {
+            Some(front)
+        }
     }
 
     /// The largest size class that fits at `n` (for placement hints), if any.
@@ -555,7 +623,9 @@ impl World {
         if self.map.terrain[n as usize] == Terrain::Mountain {
             return self.size_fits(Size::Mine, n).then_some(Size::Mine);
         }
-        [Size::Large, Size::Medium, Size::Small].into_iter().find(|&s| self.size_fits(s, n))
+        [Size::Large, Size::Medium, Size::Small]
+            .into_iter()
+            .find(|&s| self.size_fits(s, n))
     }
 
     pub fn can_place(&self, kind: BuildingKind, n: NodeId) -> bool {
@@ -572,7 +642,11 @@ impl World {
                 && !self.reserved[i]
                 && !self.ruins.blocks(x)
         };
-        let ground = if size == Size::Mine { Terrain::Mountain } else { Terrain::Grass };
+        let ground = if size == Size::Mine {
+            Terrain::Mountain
+        } else {
+            Terrain::Grass
+        };
         let slope = if size == Size::Mine { 4 } else { 2 };
         let h = m.height[n as usize];
         if !free(n) || m.terrain[n as usize] != ground {
@@ -581,8 +655,13 @@ impl World {
         let mut nodes = [n; 7];
         let mut node_count = 1;
         for &d in Self::covered_directions(size) {
-            let Some(x) = m.neighbor(n, d) else { return false };
-            if !free(x) || m.terrain[x as usize] != Terrain::Grass || (m.height[x as usize] - h).abs() > 1 {
+            let Some(x) = m.neighbor(n, d) else {
+                return false;
+            };
+            if !free(x)
+                || m.terrain[x as usize] != Terrain::Grass
+                || (m.height[x as usize] - h).abs() > 1
+            {
                 return false;
             }
             nodes[node_count] = x;
@@ -607,12 +686,17 @@ impl World {
         if size == Size::Medium {
             for d in [W, E, NW, NE] {
                 let nb = m.neighbor(n, d).unwrap();
-                if matches!(m.object[nb as usize], Object::Tree { .. } | Object::Rock { .. }) {
+                if matches!(
+                    m.object[nb as usize],
+                    Object::Tree { .. } | Object::Rock { .. }
+                ) {
                     return false;
                 }
             }
         }
-        let Some(f) = self.entrance(size, n) else { return false };
+        let Some(f) = self.entrance(size, n) else {
+            return false;
+        };
         match m.object[f as usize] {
             Object::Flag(fid) => self.flags[fid as usize].building.is_none(),
             _ => self.flag_spot_ok(f, true),
@@ -655,9 +739,14 @@ impl World {
             }
             for &r in &self.flags[f as usize].roads {
                 let road = &self.roads[r as usize];
-                let other = if road.ends[0] == f { road.ends[1] } else { road.ends[0] };
+                let other = if road.ends[0] == f {
+                    road.ends[1]
+                } else {
+                    road.ends[0]
+                };
                 // Length plus a congestion penalty, so goods avoid jammed flags.
-                let w = (road.path.len() as u32 - 1) * 2 + self.flags[other as usize].goods.len() as u32;
+                let w = (road.path.len() as u32 - 1) * 2
+                    + self.flags[other as usize].goods.len() as u32;
                 let nd = d + w;
                 if nd < dist[other as usize] {
                     dist[other as usize] = nd;
@@ -681,7 +770,10 @@ impl World {
                 let r = self.map.road[from as usize]?;
                 let road = &self.roads[r as usize];
                 let i = road.path.iter().position(|&x| x == from)?;
-                vec![(road.ends[0], road.path[..i].iter().rev().copied().collect()), (road.ends[1], road.path[i + 1..].to_vec())]
+                vec![
+                    (road.ends[0], road.path[..i].iter().rev().copied().collect()),
+                    (road.ends[1], road.path[i + 1..].to_vec()),
+                ]
             }
         };
         let n = self.flags.len();
@@ -706,7 +798,11 @@ impl World {
             }
             for &r in &self.flags[f as usize].roads {
                 let road = &self.roads[r as usize];
-                let other = if road.ends[0] == f { road.ends[1] } else { road.ends[0] };
+                let other = if road.ends[0] == f {
+                    road.ends[1]
+                } else {
+                    road.ends[0]
+                };
                 let nd = d + road.path.len() as u32 - 1;
                 if nd < dist[other as usize] {
                     dist[other as usize] = nd;
@@ -724,7 +820,11 @@ impl World {
             match came[at as usize] {
                 Ok(r) => {
                     let road = &self.roads[r as usize];
-                    let prev = if road.ends[1] == at { road.ends[0] } else { road.ends[1] };
+                    let prev = if road.ends[1] == at {
+                        road.ends[0]
+                    } else {
+                        road.ends[1]
+                    };
                     legs.push((r, prev));
                     at = prev;
                 }
@@ -755,7 +855,11 @@ impl World {
             }
             for &r in &self.flags[f as usize].roads {
                 let road = &self.roads[r as usize];
-                let other = if road.ends[0] == f { road.ends[1] } else { road.ends[0] };
+                let other = if road.ends[0] == f {
+                    road.ends[1]
+                } else {
+                    road.ends[0]
+                };
                 let nd = d + road.path.len() as u32 - 1;
                 if nd < dist[other as usize] {
                     dist[other as usize] = nd;
@@ -788,7 +892,11 @@ impl World {
         let path = &self.roads[r as usize].path;
         let mid = path.len() / 2;
         if let Some(i) = path.iter().position(|&x| x == from) {
-            return Some(if i <= mid { path[i + 1..=mid].to_vec() } else { path[mid..i].iter().rev().copied().collect() });
+            return Some(if i <= mid {
+                path[i + 1..=mid].to_vec()
+            } else {
+                path[mid..i].iter().rev().copied().collect()
+            });
         }
         let ends = self.roads[r as usize].ends;
         let via0 = self.road_route(from, ends[0]).map(|mut p| {
@@ -861,7 +969,10 @@ impl World {
 
     /// The dig site at the ruin centred on `ruin`, if one is staked.
     pub fn dig_site(&self, ruin: NodeId) -> Option<u32> {
-        self.buildings.iter().position(|b| b.dig.is_some_and(|d| d.ruin == ruin)).map(|b| b as u32)
+        self.buildings
+            .iter()
+            .position(|b| b.dig.is_some_and(|d| d.ruin == ruin))
+            .map(|b| b as u32)
     }
 
     /// The found ruin without a dig site whose footprint is nearest `n`, if one is within
@@ -872,7 +983,16 @@ impl World {
             .all()
             .iter()
             .filter(|r| self.found.contains(&r.node) && self.dig_site(r.node).is_none())
-            .map(|r| (r.footprint.iter().map(|&f| m.dist(n, f)).min().unwrap_or(u32::MAX), r.node))
+            .map(|r| {
+                (
+                    r.footprint
+                        .iter()
+                        .map(|&f| m.dist(n, f))
+                        .min()
+                        .unwrap_or(u32::MAX),
+                    r.node,
+                )
+            })
             .filter(|&(d, _)| d <= DIG_REACH)
             .min_by_key(|&(d, _)| d)
             .map(|(_, ruin)| ruin)
@@ -890,7 +1010,9 @@ impl World {
         if self.found.len() < tier as usize {
             return Err("Find more ruins to unlock the next dig");
         }
-        let done = self.dig_site(ruin).map_or(0, |s| self.buildings[s as usize].digs_done());
+        let done = self
+            .dig_site(ruin)
+            .map_or(0, |s| self.buildings[s as usize].digs_done());
         if done + 1 != tier {
             return Err("The dig before this one isn't finished");
         }
@@ -904,13 +1026,18 @@ impl World {
             .ruins
             .all()
             .iter()
-            .filter(|r| self.dig_site(r.node).is_some_and(|s| self.buildings[s as usize].digs_done() >= 1))
+            .filter(|r| {
+                self.dig_site(r.node)
+                    .is_some_and(|s| self.buildings[s as usize].digs_done() >= 1)
+            })
             .map(|r| Portal::Ruin(r.node))
             .collect();
         if ruins.is_empty() {
             return ruins;
         }
-        std::iter::once(Portal::Headquarters(self.buildings[self.hq as usize].node)).chain(ruins).collect()
+        std::iter::once(Portal::Headquarters(self.buildings[self.hq as usize].node))
+            .chain(ruins)
+            .collect()
     }
 
     /// Units of `kind` a mine at `n` could still dig.
@@ -991,15 +1118,24 @@ impl World {
                 Ok(())
             }
             Command::PostDig { site } => {
-                let b = self.buildings.get(site as usize).ok_or("No such building")?;
+                let b = self
+                    .buildings
+                    .get(site as usize)
+                    .ok_or("No such building")?;
                 let dig = b.dig.ok_or("Not a dig site")?;
                 if !b.is_active() {
                     return Err("The current dig isn't finished yet");
                 }
                 self.can_post_dig(dig.ruin, dig.tier + 1)?;
                 let b = &mut self.buildings[site as usize];
-                b.dig = Some(Dig { tier: dig.tier + 1, ..dig });
-                b.state = BuildState::Construction { delivered: Stock::ZERO, progress: 0 };
+                b.dig = Some(Dig {
+                    tier: dig.tier + 1,
+                    ..dig
+                });
+                b.state = BuildState::Construction {
+                    delivered: Stock::ZERO,
+                    progress: 0,
+                };
                 Ok(())
             }
             Command::PlaceBuilding(kind, n) => {
@@ -1007,7 +1143,9 @@ impl World {
                     return Err("Only one headquarters");
                 }
                 let ruin = if kind == BuildingKind::DigSite {
-                    let ruin = self.dig_ruin_near(n).ok_or("A dig site goes beside a found ruin that has none")?;
+                    let ruin = self
+                        .dig_ruin_near(n)
+                        .ok_or("A dig site goes beside a found ruin that has none")?;
                     self.can_post_dig(ruin, 1)?;
                     Some(ruin)
                 } else {
@@ -1030,7 +1168,13 @@ impl World {
 
     fn place_flag(&mut self, n: NodeId) -> u32 {
         let id = self.flags.len() as u32;
-        self.flags.push(Flag { node: n, goods: Vec::new(), roads: Vec::new(), building: None, waiting: Vec::new() });
+        self.flags.push(Flag {
+            node: n,
+            goods: Vec::new(),
+            roads: Vec::new(),
+            building: None,
+            waiting: Vec::new(),
+        });
         self.map.object[n as usize] = Object::Flag(id);
         id
     }
@@ -1054,7 +1198,10 @@ impl World {
             kind,
             node: n,
             flag: fid,
-            state: BuildState::Construction { delivered: Stock::ZERO, progress: 0 },
+            state: BuildState::Construction {
+                delivered: Stock::ZERO,
+                progress: 0,
+            },
             completed_at: 0,
             stock: Stock::ZERO,
             incoming: Stock::ZERO,
@@ -1079,7 +1226,13 @@ impl World {
         let mid = path.len() / 2;
         let cid = self.carriers.len() as u32;
         self.carriers.push(Carrier::new(rid, path[mid], mid, false));
-        self.roads.push(Road { path, ends: [fa, fb], carrier: cid, donkey: None, load: 0 });
+        self.roads.push(Road {
+            path,
+            ends: [fa, fb],
+            carrier: cid,
+            donkey: None,
+            load: 0,
+        });
         rid
     }
 
@@ -1090,7 +1243,9 @@ impl World {
         let old = self.roads[ri].path.clone();
         let k = old.iter().position(|&x| x == n).expect("node not on road");
         let [a, b] = self.roads[ri].ends;
-        let crew: Vec<u32> = std::iter::once(self.roads[ri].carrier).chain(self.roads[ri].donkey).collect();
+        let crew: Vec<u32> = std::iter::once(self.roads[ri].carrier)
+            .chain(self.roads[ri].donkey)
+            .collect();
         self.map.road[n as usize] = None;
         let f = self.place_flag(n);
         let r2 = self.roads.len() as u32;
@@ -1108,7 +1263,13 @@ impl World {
         rd.carrier = u32::MAX;
         rd.donkey = None;
         rd.load = load;
-        self.roads.push(Road { path: old[k..].to_vec(), ends: [f, b], carrier: u32::MAX, donkey: None, load });
+        self.roads.push(Road {
+            path: old[k..].to_vec(),
+            ends: [f, b],
+            carrier: u32::MAX,
+            donkey: None,
+            load,
+        });
 
         for cid in crew {
             let ci = cid as usize;
@@ -1158,7 +1319,9 @@ impl World {
     /// made before #54, on its old cross-country path) keeps its path.
     fn rejoin(&mut self, ci: usize) {
         let c = &self.carriers[ci];
-        let Some(path) = self.route_to_road(c.walker.stop_node(), c.road) else { return };
+        let Some(path) = self.route_to_road(c.walker.stop_node(), c.road) else {
+            return;
+        };
         self.carriers[ci].walker.reroute(path);
     }
 
@@ -1220,7 +1383,10 @@ impl World {
     fn update_building(&mut self, b: usize) {
         let kind = self.buildings[b].kind;
         match self.buildings[b].state {
-            BuildState::Construction { delivered, progress } => {
+            BuildState::Construction {
+                delivered,
+                progress,
+            } => {
                 if delivered == self.buildings[b].cost() {
                     let progress = progress + 1;
                     if progress >= self.buildings[b].build_ticks() {
@@ -1232,7 +1398,10 @@ impl World {
                             self.staff(b);
                         }
                     } else {
-                        self.buildings[b].state = BuildState::Construction { delivered, progress };
+                        self.buildings[b].state = BuildState::Construction {
+                            delivered,
+                            progress,
+                        };
                     }
                 }
             }
@@ -1252,7 +1421,11 @@ impl World {
                 }
                 match kind.spec().job {
                     Job::Produce { outputs, ticks, .. } => self.produce(b, outputs, ticks, None),
-                    Job::Mine { deposit, output, ticks } => self.produce(b, &[output], ticks, Some(deposit)),
+                    Job::Mine {
+                        deposit,
+                        output,
+                        ticks,
+                    } => self.produce(b, &[output], ticks, Some(deposit)),
                     Job::Warehouse | Job::WorksOffice | Job::Field { .. } | Job::Dig => {}
                 }
             }
@@ -1283,8 +1456,15 @@ impl World {
                 continue;
             }
             let tool = self.buildings[b as usize].spec().tool;
-            let stocked = |w: &Building| w.is_active() && w.kind.is_warehouse() && (!tool || w.stock[Ware::Tools] > 0);
-            if !self.buildings.iter().enumerate().any(|(w, bl)| w as u32 != b && stocked(bl)) {
+            let stocked = |w: &Building| {
+                w.is_active() && w.kind.is_warehouse() && (!tool || w.stock[Ware::Tools] > 0)
+            };
+            if !self
+                .buildings
+                .iter()
+                .enumerate()
+                .any(|(w, bl)| w as u32 != b && stocked(bl))
+            {
                 continue;
             }
             let flag = self.buildings[b as usize].flag;
@@ -1297,7 +1477,9 @@ impl World {
             let Some((_, w)) = source else { continue };
             let wf = self.buildings[w].flag;
             let start = self.flags[wf as usize].node;
-            let Some(route) = self.road_route(start, flag) else { continue };
+            let Some(route) = self.road_route(start, flag) else {
+                continue;
+            };
             if tool {
                 self.buildings[w].stock[Ware::Tools] -= 1;
             }
@@ -1307,7 +1489,10 @@ impl World {
             path.extend(route);
             path.push(self.buildings[b as usize].node);
             walker.set_path(path);
-            self.recruits.push(Recruit { building: b, walker });
+            self.recruits.push(Recruit {
+                building: b,
+                walker,
+            });
         }
     }
 
@@ -1318,7 +1503,9 @@ impl World {
         for i in 0..self.recruits.len() {
             let r = &self.recruits[i];
             let b = &self.buildings[r.building as usize];
-            let Some(mut path) = self.road_route(r.walker.stop_node(), b.flag) else { continue };
+            let Some(mut path) = self.road_route(r.walker.stop_node(), b.flag) else {
+                continue;
+            };
             path.push(b.node);
             self.recruits[i].walker.reroute(path);
         }
@@ -1394,7 +1581,15 @@ impl World {
         let b = self.workers[wi].building as usize;
         let kind = self.workers[wi].kind;
         let home = self.buildings[b].node;
-        let Job::Field { task, radius, work, rest } = kind.spec().job else { return };
+        let Job::Field {
+            task,
+            radius,
+            work,
+            rest,
+        } = kind.spec().job
+        else {
+            return;
+        };
         match self.workers[wi].state {
             WorkerState::Inside => {
                 if self.workers[wi].timer > 0 {
@@ -1404,8 +1599,11 @@ impl World {
                 if self.buildings[b].output.len() >= OUTPUT_CAP || self.saturated(kind) {
                     return;
                 }
-                let found =
-                    if task == Task::Hunt { self.find_prey(wi, home, radius) } else { self.find_target(task, home, radius) };
+                let found = if task == Task::Hunt {
+                    self.find_prey(wi, home, radius)
+                } else {
+                    self.find_target(task, home, radius)
+                };
                 match found {
                     Some((target, path)) => {
                         self.reserved[target as usize] = true;
@@ -1462,7 +1660,11 @@ impl World {
             }),
             Task::Quarry => match self.map.object[ti] {
                 Object::Rock { amount } => {
-                    self.map.object[ti] = if amount <= 1 { Object::None } else { Object::Rock { amount: amount - 1 } };
+                    self.map.object[ti] = if amount <= 1 {
+                        Object::None
+                    } else {
+                        Object::Rock { amount: amount - 1 }
+                    };
                     Some(Ware::Stone)
                 }
                 _ => None,
@@ -1503,7 +1705,12 @@ impl World {
         }
     }
 
-    fn find_target(&mut self, task: Task, home: NodeId, radius: u32) -> Option<(NodeId, Vec<NodeId>)> {
+    fn find_target(
+        &mut self,
+        task: Task,
+        home: NodeId,
+        radius: u32,
+    ) -> Option<(NodeId, Vec<NodeId>)> {
         let (parent, candidates) = {
             let m = &self.map;
             let reserved = &self.reserved;
@@ -1514,7 +1721,11 @@ impl World {
                     && !ruins.blocks(n)
             };
             let (parent, order) = self.bfs(home, radius, walkable, None);
-            let order: Vec<NodeId> = order.into_iter().skip(1).filter(|&n| !reserved[n as usize]).collect();
+            let order: Vec<NodeId> = order
+                .into_iter()
+                .skip(1)
+                .filter(|&n| !reserved[n as usize])
+                .collect();
             // Free grass away from buildings and flags, for planting.
             let plantable = |n: NodeId| {
                 let i = n as usize;
@@ -1523,13 +1734,22 @@ impl World {
                     && m.object[i] == Object::None
                     && m.road[i].is_none()
                     && !ruins.blocks(n)
-                    && m.neighbors(n).all(|nb| !matches!(m.object[nb as usize], Object::Building(_) | Object::Flag(_)))
+                    && m.neighbors(n).all(|nb| {
+                        !matches!(m.object[nb as usize], Object::Building(_) | Object::Flag(_))
+                    })
             };
             let first = |ok: &dyn Fn(usize) -> bool| -> Vec<NodeId> {
-                order.iter().copied().find(|&n| ok(n as usize)).into_iter().collect()
+                order
+                    .iter()
+                    .copied()
+                    .find(|&n| ok(n as usize))
+                    .into_iter()
+                    .collect()
             };
             let candidates: Vec<NodeId> = match task {
-                Task::CutTree => first(&|i| matches!(m.object[i], Object::Tree { age } if age >= TREE_MATURE)),
+                Task::CutTree => {
+                    first(&|i| matches!(m.object[i], Object::Tree { age } if age >= TREE_MATURE))
+                }
                 Task::Quarry => first(&|i| matches!(m.object[i], Object::Rock { .. })),
                 Task::Fish => first(&|i| {
                     m.neighbors(i as NodeId).any(|nb| {
@@ -1539,7 +1759,9 @@ impl World {
                 }),
                 Task::PlantTree => order.iter().copied().filter(|&n| plantable(n)).collect(),
                 Task::Farm => {
-                    let ripe = first(&|i| matches!(m.object[i], Object::Field { age } if age >= GRAIN_RIPE));
+                    let ripe = first(
+                        &|i| matches!(m.object[i], Object::Field { age } if age >= GRAIN_RIPE),
+                    );
                     if ripe.is_empty() {
                         order.iter().copied().filter(|&n| plantable(n)).collect()
                     } else {
@@ -1563,7 +1785,13 @@ impl World {
             .animals
             .iter()
             .filter(|(_, a)| !a.hunted && !self.reserved[a.walker.stop_node() as usize])
-            .map(|(&id, a)| (self.map.dist(home, a.walker.stop_node()), id, a.walker.stop_node()))
+            .map(|(&id, a)| {
+                (
+                    self.map.dist(home, a.walker.stop_node()),
+                    id,
+                    a.walker.stop_node(),
+                )
+            })
             .filter(|&(d, _, _)| d <= radius)
             .min()
             .map(|(_, id, spot)| (id, spot))?;
@@ -1603,7 +1831,14 @@ impl World {
                 let id = self.next_animal;
                 self.next_animal += 1;
                 let timer = self.rng.range(100);
-                self.animals.insert(id, Animal { walker: Walker::new(n), hunted: false, timer });
+                self.animals.insert(
+                    id,
+                    Animal {
+                        walker: Walker::new(n),
+                        hunted: false,
+                        timer,
+                    },
+                );
                 return;
             }
         }
@@ -1630,10 +1865,15 @@ impl World {
             let steps = 1 + rng.range(3);
             let mut path = Vec::new();
             for _ in 0..steps {
-                let Some(nb) = map.neighbor(at, dir) else { break };
+                let Some(nb) = map.neighbor(at, dir) else {
+                    break;
+                };
                 let open = map.is_interior(nb)
                     && map.terrain[nb as usize] == Terrain::Grass
-                    && matches!(map.object[nb as usize], Object::None | Object::Tree { .. } | Object::Field { .. })
+                    && matches!(
+                        map.object[nb as usize],
+                        Object::None | Object::Tree { .. } | Object::Field { .. }
+                    )
                     && ruins.can_step(map, at, nb);
                 if !open {
                     break;
@@ -1703,7 +1943,9 @@ impl World {
                     self.carriers[ci].job = CarrierJob::Idle;
                     return;
                 };
-                let dest_flag = self.goods[&gid].dest.map(|d| self.buildings[d as usize].flag);
+                let dest_flag = self.goods[&gid]
+                    .dest
+                    .map(|d| self.buildings[d as usize].flag);
                 if dest_flag == Some(f) {
                     self.flags[f as usize].waiting.retain(|&c| c != ci as u32);
                     self.carriers[ci].carrying = None;
@@ -1778,7 +2020,16 @@ impl World {
     fn spawn_good(&mut self, ware: Ware, flag: u32, dest: Option<u32>) -> u32 {
         let id = self.next_good;
         self.next_good += 1;
-        self.goods.insert(id, Good { ware, flag: None, dest, next_road: None, reserved: false });
+        self.goods.insert(
+            id,
+            Good {
+                ware,
+                flag: None,
+                dest,
+                next_road: None,
+                reserved: false,
+            },
+        );
         self.put_good_on_flag(id, flag);
         id
     }
@@ -1831,10 +2082,16 @@ impl World {
     /// and refresh routes.
     fn dispatch(&mut self) {
         let mut cache: BTreeMap<u32, (Vec<u32>, Vec<Option<u32>>)> = BTreeMap::new();
-        let warehouses: Vec<usize> = (0..self.buildings.len()).filter(|&b| self.is_warehouse(b)).collect();
+        let warehouses: Vec<usize> = (0..self.buildings.len())
+            .filter(|&b| self.is_warehouse(b))
+            .collect();
 
-        let free: Vec<u32> =
-            self.goods.iter().filter(|(_, g)| g.flag.is_some() && !g.reserved).map(|(&id, _)| id).collect();
+        let free: Vec<u32> = self
+            .goods
+            .iter()
+            .filter(|(_, g)| g.flag.is_some() && !g.reserved)
+            .map(|(&id, _)| id)
+            .collect();
         for gid in free {
             let (ware, f, mut dest) = {
                 let g = &self.goods[&gid];
@@ -1900,7 +2157,7 @@ impl World {
                             (d != UNREACHABLE
                                 && self.buildings[w].stock[ware] > 0
                                 && self.flags[wf as usize].has_room())
-                                .then_some((d, w))
+                            .then_some((d, w))
                         })
                         .min()
                         .map(|(_, w)| w);
@@ -1935,14 +2192,17 @@ impl World {
                 .filter_map(|&w| {
                     let wf = self.buildings[w].flag;
                     let d = cache[&wf].0[end];
-                    (d != UNREACHABLE && self.buildings[w].stock[Ware::Donkey] > 0).then_some((d, w))
+                    (d != UNREACHABLE && self.buildings[w].stock[Ware::Donkey] > 0)
+                        .then_some((d, w))
                 })
                 .min()
                 .map(|(_, w)| w);
             if let Some(w) = source {
                 // Along the roads from the warehouse's flag to the middle of the road.
                 let start = self.flags[self.buildings[w].flag as usize].node;
-                let Some(path) = self.route_to_road(start, r as u32) else { continue };
+                let Some(path) = self.route_to_road(start, r as u32) else {
+                    continue;
+                };
                 self.buildings[w].stock[Ware::Donkey] -= 1;
                 let mut c = Carrier::new(r as u32, start, 0, true);
                 c.job = CarrierJob::Joining;
@@ -1983,7 +2243,12 @@ impl World {
             h.add(r.load as u64);
         }
         // Only non-empty queues, so worlds without waiting carriers hash as before queues existed.
-        for (fi, f) in self.flags.iter().enumerate().filter(|(_, f)| !f.waiting.is_empty()) {
+        for (fi, f) in self
+            .flags
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| !f.waiting.is_empty())
+        {
             h.add(fi as u64);
             for &c in &f.waiting {
                 h.add(c as u64);

@@ -9,8 +9,21 @@ use crate::*;
 pub const DEMO: [BuildingKind; 15] = {
     use BuildingKind::*;
     [
-        Woodcutter, Woodcutter, Forester, Quarry, Sawmill, Fisher, Hunter, Well, Farm, Mill, Bakery, CoalMine, IronMine,
-        IronSmelter, Toolmaker,
+        Woodcutter,
+        Woodcutter,
+        Forester,
+        Quarry,
+        Sawmill,
+        Fisher,
+        Hunter,
+        Well,
+        Farm,
+        Mill,
+        Bakery,
+        CoalMine,
+        IronMine,
+        IronSmelter,
+        Toolmaker,
     ]
 };
 
@@ -65,7 +78,9 @@ pub fn build_scenario(world: &mut World, scenario: Scenario) -> Vec<u32> {
 }
 
 pub fn build_demo_economy(world: &mut World) -> Vec<u32> {
-    DEMO.into_iter().filter_map(|kind| auto_place(world, kind)).collect()
+    DEMO.into_iter()
+        .filter_map(|kind| auto_place(world, kind))
+        .collect()
 }
 
 /// Starter village plus a Works office and one nearby construction site whose flag is intentionally
@@ -96,7 +111,16 @@ pub fn build_long_road_demo(world: &mut World) -> Vec<u32> {
     };
     let hub_node = world.flags[hub as usize].node;
     let spine = world.flags[world.hq_flag() as usize].roads[0];
-    let kinds = [WorksOffice, Woodcutter, Sawmill, Quarry, Well, Mill, Bakery, Woodcutter];
+    let kinds = [
+        WorksOffice,
+        Woodcutter,
+        Sawmill,
+        Quarry,
+        Well,
+        Mill,
+        Bakery,
+        Woodcutter,
+    ];
     let mut built = Vec::new();
     for kind in kinds {
         if let Some(b) = place_around_hub(world, kind, hub_node, 1..=7, 6, false, Some(spine)) {
@@ -115,7 +139,19 @@ pub fn build_bottleneck_demo(world: &mut World) -> Vec<u32> {
     };
     let funnel_node = world.flags[funnel as usize].node;
     let kinds = [
-        WorksOffice, Woodcutter, Woodcutter, Quarry, Quarry, Sawmill, Sawmill, Well, Well, Farm, Mill, Bakery, Brewery,
+        WorksOffice,
+        Woodcutter,
+        Woodcutter,
+        Quarry,
+        Quarry,
+        Sawmill,
+        Sawmill,
+        Well,
+        Well,
+        Farm,
+        Mill,
+        Bakery,
+        Brewery,
         PigFarm,
     ];
     let mut built = Vec::new();
@@ -150,7 +186,10 @@ pub fn build_shortage_demo(world: &mut World) -> Vec<u32> {
         PigFarm,
         PigFarm,
     ];
-    kinds.into_iter().filter_map(|kind| auto_place_in_range(world, kind, 3..=14)).collect()
+    kinds
+        .into_iter()
+        .filter_map(|kind| auto_place_in_range(world, kind, 3..=14))
+        .collect()
 }
 
 /// Pick a good spot for `kind` near the headquarters, place it and connect it by road.
@@ -159,7 +198,11 @@ pub fn auto_place(world: &mut World, kind: BuildingKind) -> Option<u32> {
     auto_place_in_range(world, kind, 3..=if far { 15 } else { 11 })
 }
 
-fn auto_place_in_range(world: &mut World, kind: BuildingKind, range: std::ops::RangeInclusive<i64>) -> Option<u32> {
+fn auto_place_in_range(
+    world: &mut World,
+    kind: BuildingKind,
+    range: std::ops::RangeInclusive<i64>,
+) -> Option<u32> {
     if kind == BuildingKind::Headquarters {
         return None;
     }
@@ -177,7 +220,9 @@ fn auto_place_in_range(world: &mut World, kind: BuildingKind, range: std::ops::R
     }
     candidates.sort_by_key(|&(s, n)| (Reverse(s), n));
     for (_, n) in candidates.into_iter().take(25) {
-        if !site_reachable(world, kind.size(), n) || world.apply(Command::PlaceBuilding(kind, n)).is_err() {
+        if !site_reachable(world, kind.size(), n)
+            || world.apply(Command::PlaceBuilding(kind, n)).is_err()
+        {
             continue;
         }
         let b = world.buildings.len() as u32 - 1;
@@ -193,15 +238,21 @@ fn score_site(world: &World, kind: BuildingKind, n: NodeId, d: i64) -> Option<i6
     let m = &world.map;
     let deposit = |dep: Deposit| world.deposit_left(n, dep) as i64;
     let score = match kind {
-        BuildingKind::Woodcutter => count_near(m, n, 5, |i| matches!(m.object[i], Object::Tree { .. })) * 10 - d * 4,
-        BuildingKind::Quarry => count_near(m, n, 5, |i| matches!(m.object[i], Object::Rock { .. })) * 12 - d * 4,
+        BuildingKind::Woodcutter => {
+            count_near(m, n, 5, |i| matches!(m.object[i], Object::Tree { .. })) * 10 - d * 4
+        }
+        BuildingKind::Quarry => {
+            count_near(m, n, 5, |i| matches!(m.object[i], Object::Rock { .. })) * 12 - d * 4
+        }
         BuildingKind::Forester => {
             let cutters = world
                 .buildings
                 .iter()
                 .filter(|b| b.kind == BuildingKind::Woodcutter && m.dist(b.node, n) <= 5)
                 .count() as i64;
-            let free = count_near(m, n, 4, |i| m.terrain[i] == Terrain::Grass && m.object[i] == Object::None);
+            let free = count_near(m, n, 4, |i| {
+                m.terrain[i] == Terrain::Grass && m.object[i] == Object::None
+            });
             cutters * 40 + free - d * 3
         }
         BuildingKind::Fisher => {
@@ -212,7 +263,10 @@ fn score_site(world: &World, kind: BuildingKind, n: NodeId, d: i64) -> Option<i6
             fish * 6 - d * 3
         }
         BuildingKind::Farm => {
-            count_near(m, n, 3, |i| m.terrain[i] == Terrain::Grass && m.object[i] == Object::None) * 3 - d * 4
+            count_near(m, n, 3, |i| {
+                m.terrain[i] == Terrain::Grass && m.object[i] == Object::None
+            }) * 3
+                - d * 4
         }
         BuildingKind::Hunter => -d * 2,
         _ => match kind.spec().job {
@@ -239,7 +293,9 @@ fn place_disconnected_site(world: &mut World, kind: BuildingKind) -> Option<u32>
         if !(3..=11).contains(&d) || !world.can_place(kind, n) {
             continue;
         }
-        let Some(flag_node) = world.map.neighbor(n, SE) else { continue };
+        let Some(flag_node) = world.map.neighbor(n, SE) else {
+            continue;
+        };
         // Must create a brand-new, unconnected flag rather than snapping onto an existing road or flag.
         if world.flag_at(flag_node).is_some() || world.map.road[flag_node as usize].is_some() {
             continue;
@@ -249,7 +305,11 @@ fn place_disconnected_site(world: &mut World, kind: BuildingKind) -> Option<u32>
             .iter()
             .enumerate()
             .filter(|(i, _)| dist[*i] != UNREACHABLE)
-            .filter_map(|(_, f)| world.find_road_path(f.node, flag_node).map(|p| p.len() as i64))
+            .filter_map(|(_, f)| {
+                world
+                    .find_road_path(f.node, flag_node)
+                    .map(|p| p.len() as i64)
+            })
             .min();
         let Some(link_len) = min_link else { continue };
         // Prefer a short, obvious missing link (2..=5 steps from an existing road flag).
@@ -281,23 +341,41 @@ fn build_spine_hub(world: &mut World, min_steps: usize, max_steps: usize) -> Opt
         if approx < min_steps / 2 || approx > max_steps || !world.can_place_flag(n) {
             continue;
         }
-        let Some(path) = world.find_road_path(hq_flag_node, n) else { continue };
+        let Some(path) = world.find_road_path(hq_flag_node, n) else {
+            continue;
+        };
         let steps = path.len();
         if !(min_steps..=max_steps).contains(&steps) {
             continue;
         }
-        let medium_sites = count_near(&world.map, n, 6, |i| world.can_place(BuildingKind::Bakery, i as NodeId));
-        let small_sites = count_near(&world.map, n, 6, |i| world.can_place(BuildingKind::Woodcutter, i as NodeId));
-        let trees = count_near(&world.map, n, 7, |i| matches!(world.map.object[i], Object::Tree { .. })).min(12);
-        let rocks = count_near(&world.map, n, 7, |i| matches!(world.map.object[i], Object::Rock { .. })).min(8);
+        let medium_sites = count_near(&world.map, n, 6, |i| {
+            world.can_place(BuildingKind::Bakery, i as NodeId)
+        });
+        let small_sites = count_near(&world.map, n, 6, |i| {
+            world.can_place(BuildingKind::Woodcutter, i as NodeId)
+        });
+        let trees = count_near(&world.map, n, 7, |i| {
+            matches!(world.map.object[i], Object::Tree { .. })
+        })
+        .min(12);
+        let rocks = count_near(&world.map, n, 7, |i| {
+            matches!(world.map.object[i], Object::Rock { .. })
+        })
+        .min(8);
         let target = (min_steps + max_steps) as i64 / 2;
-        let score = medium_sites * 6 + small_sites * 2 + trees * 3 + rocks * 4 - (steps as i64 - target).abs() * 10;
+        let score = medium_sites * 6 + small_sites * 2 + trees * 3 + rocks * 4
+            - (steps as i64 - target).abs() * 10;
         if best.is_none_or(|(bs, bn)| (score, Reverse(n)) > (bs, Reverse(bn))) {
             best = Some((score, n));
         }
     }
     let (_, hub_node) = best?;
-    world.apply(Command::BuildRoad { from: hq_flag_node, to: hub_node }).ok()?;
+    world
+        .apply(Command::BuildRoad {
+            from: hq_flag_node,
+            to: hub_node,
+        })
+        .ok()?;
     world.flag_at(hub_node)
 }
 
@@ -327,21 +405,28 @@ fn place_around_hub(
         if !hub_range.contains(&dh) || d_hq < min_hq_dist || !world.can_place(kind, n) {
             continue;
         }
-        let Some(flag_node) = world.map.neighbor(n, SE) else { continue };
+        let Some(flag_node) = world.map.neighbor(n, SE) else {
+            continue;
+        };
         // Never split the spine road, reuse HQ's flag, or crowd splittable spine nodes with an
         // adjacent flag (which would prevent the player from splitting the long spine later).
         if world.map.road[flag_node as usize].is_some()
             || world.flag_at(flag_node) == Some(hq_flag)
-            || reserved_spine.iter().any(|&s| world.map.dist(flag_node, s) <= 1)
+            || reserved_spine
+                .iter()
+                .any(|&s| world.map.dist(flag_node, s) <= 1)
         {
             continue;
         }
-        let Some(score) = score_site(world, kind, n, dh) else { continue };
+        let Some(score) = score_site(world, kind, n, dh) else {
+            continue;
+        };
         candidates.push((score, n));
     }
     candidates.sort_by_key(|&(s, n)| (Reverse(s), n));
     for (_, n) in candidates.into_iter().take(25) {
-        if !site_reachable_excluding_hq(world, kind.size(), n) || world.apply(Command::PlaceBuilding(kind, n)).is_err()
+        if !site_reachable_excluding_hq(world, kind.size(), n)
+            || world.apply(Command::PlaceBuilding(kind, n)).is_err()
         {
             continue;
         }
@@ -383,13 +468,20 @@ fn connect_flag_excluding_hq(
             .iter()
             .enumerate()
             .filter(|&(i, _)| i as u32 != hq_flag && dist[i] != UNREACHABLE)
-            .filter_map(|(_, f)| world.find_road_path(f.node, target).map(|p| (p.len(), f.node)))
+            .filter_map(|(_, f)| {
+                world
+                    .find_road_path(f.node, target)
+                    .map(|p| (p.len(), f.node))
+            })
             .min()
             .map(|(_, node)| node)
     });
     let Some(from) = from else { return false };
     let path = world.find_road_path(from, target).unwrap();
-    if world.apply(Command::BuildRoad { from, to: target }).is_err() {
+    if world
+        .apply(Command::BuildRoad { from, to: target })
+        .is_err()
+    {
         return false;
     }
     let steps = path.len();
@@ -415,19 +507,29 @@ fn connect_flag_excluding_hq(
 
 fn site_reachable_excluding_hq(world: &mut World, size: Size, n: NodeId) -> bool {
     let hq_flag = world.hq_flag();
-    let Some(flag_node) = world.map.neighbor(n, SE) else { return false };
-    if world.flag_at(flag_node).is_some_and(|f| f != hq_flag && world.connected_to_hq(f)) {
+    let Some(flag_node) = world.map.neighbor(n, SE) else {
+        return false;
+    };
+    if world
+        .flag_at(flag_node)
+        .is_some_and(|f| f != hq_flag && world.connected_to_hq(f))
+    {
         return true;
     }
     let mut covered = world.footprint(size, n);
     covered.push(n);
-    let saved: Vec<Object> = covered.iter().map(|&x| world.map.object[x as usize]).collect();
+    let saved: Vec<Object> = covered
+        .iter()
+        .map(|&x| world.map.object[x as usize])
+        .collect();
     for &x in &covered {
         world.map.object[x as usize] = Object::Building(u32::MAX);
     }
     let (dist, _) = world.flag_dijkstra(hq_flag);
     let ok = world.flags.iter().enumerate().any(|(i, f)| {
-        i as u32 != hq_flag && dist[i] != UNREACHABLE && world.find_road_path(f.node, flag_node).is_some()
+        i as u32 != hq_flag
+            && dist[i] != UNREACHABLE
+            && world.find_road_path(f.node, flag_node).is_some()
     });
     for (&x, o) in covered.iter().zip(saved) {
         world.map.object[x as usize] = o;
@@ -448,11 +550,18 @@ pub fn connect_flag(world: &mut World, flag: u32) -> bool {
         .iter()
         .enumerate()
         .filter(|(i, _)| dist[*i] != UNREACHABLE)
-        .filter_map(|(_, f)| world.find_road_path(f.node, target).map(|p| (p.len(), f.node)))
+        .filter_map(|(_, f)| {
+            world
+                .find_road_path(f.node, target)
+                .map(|p| (p.len(), f.node))
+        })
         .min();
     let Some((_, from)) = best else { return false };
     let path = world.find_road_path(from, target).unwrap();
-    if world.apply(Command::BuildRoad { from, to: target }).is_err() {
+    if world
+        .apply(Command::BuildRoad { from, to: target })
+        .is_err()
+    {
         return false;
     }
     // Flags split the road into segments of at most DEMO_SEGMENT steps, spread evenly along it (a
@@ -462,7 +571,9 @@ pub fn connect_flag(world: &mut World, flag: u32) -> bool {
     let segments = steps.div_ceil(DEMO_SEGMENT);
     for k in 1..segments {
         let i = k * steps / segments - 1;
-        let _ = [i, i - 1, i + 1].into_iter().any(|j| world.apply(Command::PlaceFlag(path[j])).is_ok());
+        let _ = [i, i - 1, i + 1]
+            .into_iter()
+            .any(|j| world.apply(Command::PlaceFlag(path[j])).is_ok());
     }
     true
 }
@@ -472,23 +583,30 @@ pub const DEMO_SEGMENT: usize = 4;
 
 /// Could a road reach the flag of a building placed at `n`? (Forests and water block roads.)
 fn site_reachable(world: &mut World, size: Size, n: NodeId) -> bool {
-    let Some(flag_node) = world.map.neighbor(n, SE) else { return false };
-    if world.flag_at(flag_node).is_some_and(|f| world.connected_to_hq(f)) {
+    let Some(flag_node) = world.map.neighbor(n, SE) else {
+        return false;
+    };
+    if world
+        .flag_at(flag_node)
+        .is_some_and(|f| world.connected_to_hq(f))
+    {
         return true;
     }
     // Pretend the building is already there so the road can't route through its spot.
     let mut covered = world.footprint(size, n);
     covered.push(n);
-    let saved: Vec<Object> = covered.iter().map(|&x| world.map.object[x as usize]).collect();
+    let saved: Vec<Object> = covered
+        .iter()
+        .map(|&x| world.map.object[x as usize])
+        .collect();
     for &x in &covered {
         world.map.object[x as usize] = Object::Building(u32::MAX);
     }
     let (dist, _) = world.flag_dijkstra(world.hq_flag());
-    let ok = world
-        .flags
-        .iter()
-        .enumerate()
-        .any(|(i, f)| dist[i] != UNREACHABLE && world.find_road_path(f.node, flag_node).is_some());
+    let ok =
+        world.flags.iter().enumerate().any(|(i, f)| {
+            dist[i] != UNREACHABLE && world.find_road_path(f.node, flag_node).is_some()
+        });
     for (&x, o) in covered.iter().zip(saved) {
         world.map.object[x as usize] = o;
     }

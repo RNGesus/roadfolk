@@ -42,7 +42,15 @@ pub fn cuboid(g: &mut Geo, mat: Mat, shade: f32, o: Vec3, a: Vec3, b: Vec3, c: V
     cuboid_where(g, mat, shade, o, [a, b, c], bevel, |_| true);
 }
 
-fn cuboid_where(g: &mut Geo, mat: Mat, shade: f32, o: Vec3, [a, b, c]: [Vec3; 3], bevel: f32, keep: impl Fn(Vec3) -> bool) {
+fn cuboid_where(
+    g: &mut Geo,
+    mat: Mat,
+    shade: f32,
+    o: Vec3,
+    [a, b, c]: [Vec3; 3],
+    bevel: f32,
+    keep: impl Fn(Vec3) -> bool,
+) {
     g.next_part();
     let axes = [a, b, c];
     let len = axes.map(|v| v.length());
@@ -87,7 +95,16 @@ fn cuboid_where(g: &mut Geo, mat: Mat, shade: f32, o: Vec3, [a, b, c]: [Vec3; 3]
                 s[j] = sj;
                 on(k, s)
             };
-            put(g, unit[k] * sk, &[corner(-1., -1.), corner(1., -1.), corner(1., 1.), corner(-1., 1.)]);
+            put(
+                g,
+                unit[k] * sk,
+                &[
+                    corner(-1., -1.),
+                    corner(1., -1.),
+                    corner(1., 1.),
+                    corner(-1., 1.),
+                ],
+            );
         }
     }
     if e <= 1e-4 {
@@ -106,7 +123,11 @@ fn cuboid_where(g: &mut Geo, mat: Mat, shade: f32, o: Vec3, [a, b, c]: [Vec3; 3]
                     s
                 };
                 let n = (unit[i] * si + unit[j] * sj).normalize();
-                put(g, n, &[on(i, s(-1.)), on(i, s(1.)), on(j, s(1.)), on(j, s(-1.))]);
+                put(
+                    g,
+                    n,
+                    &[on(i, s(-1.)), on(i, s(1.)), on(j, s(1.)), on(j, s(-1.))],
+                );
             }
         }
     }
@@ -124,20 +145,51 @@ fn cuboid_where(g: &mut Geo, mat: Mat, shade: f32, o: Vec3, [a, b, c]: [Vec3; 3]
 /// An axis-aligned box between two corners.
 pub fn block(g: &mut Geo, mat: Mat, shade: f32, lo: Vec3, hi: Vec3, bevel: f32) {
     let d = hi - lo;
-    cuboid(g, mat, shade, lo, Vec3::X * d.x, Vec3::Y * d.y, Vec3::Z * d.z, bevel);
+    cuboid(
+        g,
+        mat,
+        shade,
+        lo,
+        Vec3::X * d.x,
+        Vec3::Y * d.y,
+        Vec3::Z * d.z,
+        bevel,
+    );
 }
 
 /// A surface of revolution around `axis` (unit) through `base`: `profile` is (radius, height)
 /// pairs from bottom to top, smooth-shaded. `ring` picks the swept angle, from `ref_dir`.
-pub fn lathe(g: &mut Geo, mat: Mat, shade: f32, base: Vec3, axis: Vec3, profile: &[(f32, f32)], segments: usize) {
+pub fn lathe(
+    g: &mut Geo,
+    mat: Mat,
+    shade: f32,
+    base: Vec3,
+    axis: Vec3,
+    profile: &[(f32, f32)],
+    segments: usize,
+) {
     lathe_arc(g, mat, shade, base, axis, profile, segments, 0.0, TAU);
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn lathe_arc(g: &mut Geo, mat: Mat, shade: f32, base: Vec3, axis: Vec3, profile: &[(f32, f32)], segments: usize, from: f32, to: f32) {
+pub fn lathe_arc(
+    g: &mut Geo,
+    mat: Mat,
+    shade: f32,
+    base: Vec3,
+    axis: Vec3,
+    profile: &[(f32, f32)],
+    segments: usize,
+    from: f32,
+    to: f32,
+) {
     g.next_part();
     let axis = axis.normalize();
-    let e1 = if axis.z.abs() > 0.9 { Vec3::X } else { Vec3::Z.cross(axis).normalize() };
+    let e1 = if axis.z.abs() > 0.9 {
+        Vec3::X
+    } else {
+        Vec3::Z.cross(axis).normalize()
+    };
     let e1 = (e1 - axis * e1.dot(axis)).normalize();
     let e2 = axis.cross(e1);
     let dir = |t: f32| e1 * t.cos() + e2 * t.sin();
@@ -149,14 +201,32 @@ pub fn lathe_arc(g: &mut Geo, mat: Mat, shade: f32, base: Vec3, axis: Vec3, prof
         (d * dh - axis * dr).normalize_or_zero()
     };
     for s in 0..segments {
-        let (t0, t1) = (from + (to - from) * s as f32 / segments as f32, from + (to - from) * (s + 1) as f32 / segments as f32);
+        let (t0, t1) = (
+            from + (to - from) * s as f32 / segments as f32,
+            from + (to - from) * (s + 1) as f32 / segments as f32,
+        );
         let (d0, d1) = (dir(t0), dir(t1));
         for i in 0..m - 1 {
             let (ra, ha) = profile[i];
             let (rb, hb) = profile[i + 1];
-            let p = [base + axis * ha + d0 * ra, base + axis * ha + d1 * ra, base + axis * hb + d1 * rb, base + axis * hb + d0 * rb];
-            let n = [normal_at(i, d0), normal_at(i, d1), normal_at(i + 1, d1), normal_at(i + 1, d0)];
-            let uv = [vec2(t0 * ra.max(0.3), ha), vec2(t1 * ra.max(0.3), ha), vec2(t1 * rb.max(0.3), hb), vec2(t0 * rb.max(0.3), hb)];
+            let p = [
+                base + axis * ha + d0 * ra,
+                base + axis * ha + d1 * ra,
+                base + axis * hb + d1 * rb,
+                base + axis * hb + d0 * rb,
+            ];
+            let n = [
+                normal_at(i, d0),
+                normal_at(i, d1),
+                normal_at(i + 1, d1),
+                normal_at(i + 1, d0),
+            ];
+            let uv = [
+                vec2(t0 * ra.max(0.3), ha),
+                vec2(t1 * ra.max(0.3), ha),
+                vec2(t1 * rb.max(0.3), hb),
+                vec2(t0 * rb.max(0.3), hb),
+            ];
             g.smooth(mat, shade, &n, &p, &uv);
         }
     }
@@ -166,15 +236,28 @@ pub fn lathe_arc(g: &mut Geo, mat: Mat, shade: f32, base: Vec3, axis: Vec3, prof
 pub fn disc(g: &mut Geo, mat: Mat, shade: f32, centre: Vec3, n: Vec3, r: f32, segments: usize) {
     g.next_part();
     let n = n.normalize();
-    let e1 = if n.z.abs() > 0.9 { Vec3::X } else { Vec3::Z.cross(n).normalize() };
+    let e1 = if n.z.abs() > 0.9 {
+        Vec3::X
+    } else {
+        Vec3::Z.cross(n).normalize()
+    };
     let e2 = n.cross(e1);
     for s in 0..segments {
-        let (a, b) = (s as f32 / segments as f32 * TAU, (s + 1) as f32 / segments as f32 * TAU);
-        let p = [centre, centre + (e1 * a.cos() + e2 * a.sin()) * r, centre + (e1 * b.cos() + e2 * b.sin()) * r];
+        let (a, b) = (
+            s as f32 / segments as f32 * TAU,
+            (s + 1) as f32 / segments as f32 * TAU,
+        );
+        let p = [
+            centre,
+            centre + (e1 * a.cos() + e2 * a.sin()) * r,
+            centre + (e1 * b.cos() + e2 * b.sin()) * r,
+        ];
         // End grain is drawn round the log's own heart: its coordinates run from the centre (0)
         // to the rim (1). Other materials keep world-scaled grain.
         let uv: Vec<Vec2> = if mat == Mat::Endgrain {
-            p.iter().map(|q| vec2((*q - centre).dot(e1), (*q - centre).dot(e2)) / r).collect()
+            p.iter()
+                .map(|q| vec2((*q - centre).dot(e1), (*q - centre).dot(e2)) / r)
+                .collect()
         } else {
             p.iter().map(|q| vec2(q.dot(e1), q.dot(e2))).collect()
         };
@@ -198,8 +281,14 @@ pub fn wallow(g: &mut Geo, rng: &mut Rng, centre: Vec3, r: f32) {
             Vec2::from_angle(turn).rotate(vec2(a.cos() * stretch, a.sin())) * r * k
         })
         .collect();
-    let ring = |f: f32| -> Vec<Vec3> { edge.iter().map(|&p| centre + (p * f).extend(0.0)).collect() };
-    let bands = [(ring(0.0), 0.78), (ring(0.5), 0.84), (ring(1.0), 0.95), (ring(1.45), 1.0)];
+    let ring =
+        |f: f32| -> Vec<Vec3> { edge.iter().map(|&p| centre + (p * f).extend(0.0)).collect() };
+    let bands = [
+        (ring(0.0), 0.78),
+        (ring(0.5), 0.84),
+        (ring(1.0), 0.95),
+        (ring(1.45), 1.0),
+    ];
     let mud = Mat::Mud.rgb();
     g.one_part(|g| {
         for w in bands.windows(2) {
@@ -239,9 +328,11 @@ pub fn foot_greenery(g: &Geo, seed: u64, half: f32, scale: f32) -> Vec<(Vec2, Ve
     let n = ((half + 1.0) * 2.0 / CELL).ceil() as usize;
     let cell_of = |p: Vec2| -> Option<(usize, usize)> {
         let q = (p + Vec2::splat(half + 1.0)) / CELL;
-        (q.x >= 0.0 && q.y >= 0.0 && (q.x as usize) < n && (q.y as usize) < n).then_some((q.x as usize, q.y as usize))
+        (q.x >= 0.0 && q.y >= 0.0 && (q.x as usize) < n && (q.y as usize) < n)
+            .then_some((q.x as usize, q.y as usize))
     };
-    let centre_of = |i: usize, j: usize| vec2(i as f32 + 0.5, j as f32 + 0.5) * CELL - Vec2::splat(half + 1.0);
+    let centre_of =
+        |i: usize, j: usize| vec2(i as f32 + 0.5, j as f32 + 0.5) * CELL - Vec2::splat(half + 1.0);
     // Covered: anything low over the ground. Standing: an upright face of a hard material that
     // comes down to the ground.
     let mut covered = vec![false; n * n];
@@ -258,11 +349,15 @@ pub fn foot_greenery(g: &Geo, seed: u64, half: f32, scale: f32) -> Vec<(Vec2, Ve
         }
         let grain = v[0].normal.w as i32;
         let hi = p[0].z.max(p[1].z).max(p[2].z);
-        let upright = v[0].normal.z.abs() < 0.4 && (1..=4).contains(&grain) && lo < 0.35 && hi > 0.45;
+        let upright =
+            v[0].normal.z.abs() < 0.4 && (1..=4).contains(&grain) && lo < 0.35 && hi > 0.45;
         // Lying flat on the ground (a floor, a path, a pen's mud): grass keeps off it, but it
         // doesn't shut the ground beyond it in.
         let flat = p[0].z.max(p[1].z).max(p[2].z) < 0.3 && v[0].normal.z > 0.9;
-        let reach = (p[1] - p[0]).length().max((p[2] - p[0]).length()).max((p[2] - p[1]).length());
+        let reach = (p[1] - p[0])
+            .length()
+            .max((p[2] - p[0]).length())
+            .max((p[2] - p[1]).length());
         let steps = ((reach / (CELL * 0.5)).ceil() as usize).clamp(1, 120);
         for a in 0..=steps {
             for b in 0..=steps - a {
@@ -283,29 +378,50 @@ pub fn foot_greenery(g: &Geo, seed: u64, half: f32, scale: f32) -> Vec<(Vec2, Ve
         }
     }
     // The ground in front of each doorway, and a little inside it.
-    let doors: Vec<(Vec2, Vec2, Vec2)> = g.walls.iter().filter(|w| w.hole && w.zs.0 < 0.8 * scale).map(|w| {
-        let out = w.u.cross(Vec3::Z).truncate().normalize_or_zero();
-        (w.o.truncate() + w.u.truncate() * w.us.0, w.o.truncate() + w.u.truncate() * w.us.1, out)
-    }).collect();
-    let by_door = |p: Vec2| doors.iter().any(|&(a, b, out)| {
-        let along = (b - a).normalize_or_zero();
-        let t = (p - a).dot(along);
-        let d = (p - a).dot(out);
-        t > -1.0 && t < (b - a).length() + 1.0 && d > -0.8 && d < 2.6
-    });
+    let doors: Vec<(Vec2, Vec2, Vec2)> = g
+        .walls
+        .iter()
+        .filter(|w| w.hole && w.zs.0 < 0.8 * scale)
+        .map(|w| {
+            let out = w.u.cross(Vec3::Z).truncate().normalize_or_zero();
+            (
+                w.o.truncate() + w.u.truncate() * w.us.0,
+                w.o.truncate() + w.u.truncate() * w.us.1,
+                out,
+            )
+        })
+        .collect();
+    let by_door = |p: Vec2| {
+        doors.iter().any(|&(a, b, out)| {
+            let along = (b - a).normalize_or_zero();
+            let t = (p - a).dot(along);
+            let d = (p - a).dot(out);
+            t > -1.0 && t < (b - a).length() + 1.0 && d > -0.8 && d < 2.6
+        })
+    };
     // Only the ground outside: cells reached from the edge without crossing anything standing
     // (so never the ground of a room or a yard shut in by walls).
     let mut outside = vec![false; n * n];
-    let mut queue: Vec<(usize, usize)> = (0..n).flat_map(|k| [(k, 0), (k, n - 1), (0, k), (n - 1, k)]).collect();
+    let mut queue: Vec<(usize, usize)> = (0..n)
+        .flat_map(|k| [(k, 0), (k, n - 1), (0, k), (n - 1, k)])
+        .collect();
     while let Some((i, j)) = queue.pop() {
         if outside[i * n + j] || blocked[i * n + j] {
             continue;
         }
         outside[i * n + j] = true;
-        if i > 0 { queue.push((i - 1, j)); }
-        if j > 0 { queue.push((i, j - 1)); }
-        if i + 1 < n { queue.push((i + 1, j)); }
-        if j + 1 < n { queue.push((i, j + 1)); }
+        if i > 0 {
+            queue.push((i - 1, j));
+        }
+        if j > 0 {
+            queue.push((i, j - 1));
+        }
+        if i + 1 < n {
+            queue.push((i + 1, j));
+        }
+        if j + 1 < n {
+            queue.push((i, j + 1));
+        }
     }
     let mut rng = Rng::new(seed);
     let mut spots: Vec<(Vec2, Vec2, bool)> = Vec::new();
@@ -361,7 +477,13 @@ pub fn plant_greenery(g: &mut Geo, spots: &[(Vec2, Vec2)], seed: u64, half: f32)
             // Now and then a bigger clump, as the paintings' corners have.
             let h = rng.range(0.9, 1.25);
             tuft(g, &mut rng, (at + away * 0.3).extend(0.0), h, bound);
-            tuft(g, &mut rng, (at + away * 0.5 + vec2(-away.y, away.x) * 0.5).extend(0.0), h * 0.7, bound);
+            tuft(
+                g,
+                &mut rng,
+                (at + away * 0.5 + vec2(-away.y, away.x) * 0.5).extend(0.0),
+                h * 0.7,
+                bound,
+            );
             continue;
         }
         let h = rng.range(0.7, 1.05);
@@ -399,10 +521,17 @@ pub fn tuft(g: &mut Geo, rng: &mut Rng, at: Vec3, h: f32, bound: f32) {
             let mut len = h * rng.range(0.7, 1.15);
             let dir = (d * lean).extend(1.0).normalize();
             let side = d.perp().extend(0.0) * 0.19;
-            let base = (at + (d * 0.08).extend(0.0)).clamp(Vec3::new(-bound, -bound, f32::MIN), Vec3::new(bound, bound, f32::MAX));
+            let base = (at + (d * 0.08).extend(0.0)).clamp(
+                Vec3::new(-bound, -bound, f32::MIN),
+                Vec3::new(bound, bound, f32::MAX),
+            );
             // Bowed out a little past half way, so the blade arches. Each corner is `base` plus
             // `len` times one of these.
-            let reach = [dir * 0.45 + (d * 0.08).extend(0.0) - side, dir + (d * 0.22).extend(-droop), dir * 0.45 + (d * 0.08).extend(0.0) + side];
+            let reach = [
+                dir * 0.45 + (d * 0.08).extend(0.0) - side,
+                dir + (d * 0.22).extend(-droop),
+                dir * 0.45 + (d * 0.08).extend(0.0) + side,
+            ];
             for w in reach {
                 for (b, w) in [(base.x, w.x), (base.y, w.y)] {
                     if w.abs() > 1e-4 {
@@ -413,14 +542,25 @@ pub fn tuft(g: &mut Geo, rng: &mut Rng, at: Vec3, h: f32, bound: f32) {
             if len < h * 0.25 {
                 continue;
             }
-            let ps = [base, base + reach[0] * len, base + reach[1] * len, base + reach[2] * len];
+            let ps = [
+                base,
+                base + reach[0] * len,
+                base + reach[1] * len,
+                base + reach[2] * len,
+            ];
             let mut n = (side * len).cross(ps[2] - base).normalize_or_zero();
             if n.z < 0.0 {
                 n = -n;
             }
             // Lighter than a bush's leaves, so a tuft reads as the meadow's grass growing up the wall.
             let shade = tone * jitter(rng, 0.1) * if i % 2 == 0 { 0.96 } else { 1.1 };
-            g.face(Mat::Leaf, shade, n, &ps, &ps.map(|q| vec2(q.x + q.z, q.y - q.z)));
+            g.face(
+                Mat::Leaf,
+                shade,
+                n,
+                &ps,
+                &ps.map(|q| vec2(q.x + q.z, q.y - q.z)),
+            );
         }
     });
 }
@@ -437,22 +577,62 @@ pub fn flower(g: &mut Geo, rng: &mut Rng, at: Vec3) {
         let stalk = [at - side, at + side, head + side * 0.6, head - side * 0.6];
         let n = side.cross(head - at).normalize_or_zero();
         g.face(Mat::Leaf, 0.8, n, &stalk, &stalk.map(|q| q.truncate()));
-        let star: Vec<Vec3> = (0..10).map(|k| {
-            let a = turn + k as f32 / 10.0 * TAU;
-            head + Vec2::from_angle(a).extend(0.0) * if k % 2 == 0 { 0.36 } else { 0.14 } + Vec3::Z * 0.02
-        }).collect();
-        let fan: Vec<Vec3> = std::iter::once(head + Vec3::Z * 0.03).chain(star.iter().copied()).chain([star[0]]).collect();
-        g.face(Mat::Plaster, 1.12, Vec3::Z, &fan, &fan.iter().map(|q| q.truncate()).collect::<Vec<_>>());
-        let eye: Vec<Vec3> = (0..5).map(|k| head + Vec2::from_angle(turn + k as f32 / 5.0 * TAU).extend(0.0) * 0.11 + Vec3::Z * 0.06).collect();
-        g.face(Mat::Ochre, 1.0, Vec3::Z, &eye, &eye.iter().map(|q| q.truncate()).collect::<Vec<_>>());
+        let star: Vec<Vec3> = (0..10)
+            .map(|k| {
+                let a = turn + k as f32 / 10.0 * TAU;
+                head + Vec2::from_angle(a).extend(0.0) * if k % 2 == 0 { 0.36 } else { 0.14 }
+                    + Vec3::Z * 0.02
+            })
+            .collect();
+        let fan: Vec<Vec3> = std::iter::once(head + Vec3::Z * 0.03)
+            .chain(star.iter().copied())
+            .chain([star[0]])
+            .collect();
+        g.face(
+            Mat::Plaster,
+            1.12,
+            Vec3::Z,
+            &fan,
+            &fan.iter().map(|q| q.truncate()).collect::<Vec<_>>(),
+        );
+        let eye: Vec<Vec3> = (0..5)
+            .map(|k| {
+                head + Vec2::from_angle(turn + k as f32 / 5.0 * TAU).extend(0.0) * 0.11
+                    + Vec3::Z * 0.06
+            })
+            .collect();
+        g.face(
+            Mat::Ochre,
+            1.0,
+            Vec3::Z,
+            &eye,
+            &eye.iter().map(|q| q.truncate()).collect::<Vec<_>>(),
+        );
     });
 }
 
 /// A log or post: a cylinder from `a` to `b` with `side` bark and `ends` on its caps.
 #[allow(clippy::too_many_arguments)]
-pub fn rod(g: &mut Geo, side: Mat, ends: Mat, shade: f32, a: Vec3, b: Vec3, r: f32, segments: usize) {
+pub fn rod(
+    g: &mut Geo,
+    side: Mat,
+    ends: Mat,
+    shade: f32,
+    a: Vec3,
+    b: Vec3,
+    r: f32,
+    segments: usize,
+) {
     let axis = b - a;
-    lathe(g, side, shade, a, axis, &[(r, 0.0), (r, axis.length())], segments);
+    lathe(
+        g,
+        side,
+        shade,
+        a,
+        axis,
+        &[(r, 0.0), (r, axis.length())],
+        segments,
+    );
     disc(g, ends, shade, a, -axis, r, segments);
     disc(g, ends, shade, b, axis, r, segments);
 }
@@ -466,12 +646,28 @@ pub fn rod(g: &mut Geo, side: Mat, ends: Mat, shade: f32, a: Vec3, b: Vec3, r: f
 /// and all laid after the roof, stay as they were.
 fn mottle(g: &mut Geo, first: usize, tile: Mat, o: Vec3) {
     let (dark, mid, sunny, bare): ([f32; 3], [f32; 3], [f32; 3], [f32; 3]) = match tile {
-        Mat::Moss => ([78.0, 102.0, 38.0], [116.0, 136.0, 48.0], [170.0, 176.0, 70.0], [126.0, 112.0, 68.0]),
-        Mat::Ochre => ([196.0, 120.0, 46.0], [214.0, 156.0, 62.0], [234.0, 198.0, 112.0], [176.0, 128.0, 74.0]),
+        Mat::Moss => (
+            [78.0, 102.0, 38.0],
+            [116.0, 136.0, 48.0],
+            [170.0, 176.0, 70.0],
+            [126.0, 112.0, 68.0],
+        ),
+        Mat::Ochre => (
+            [196.0, 120.0, 46.0],
+            [214.0, 156.0, 62.0],
+            [234.0, 198.0, 112.0],
+            [176.0, 128.0, 74.0],
+        ),
         _ => return,
     };
-    let hash = |p: Vec3, k: f32| ((p.x * 12.9898 + p.y * 78.233 + p.z * 37.719 + k).sin() * 43758.547).fract().abs();
-    let drift = 0.5 + 0.5 * ((o.x * 0.33 + o.y * 0.21 + 1.3).sin() * (o.y * 0.37 - o.x * 0.13 + o.z * 0.4).cos());
+    let hash = |p: Vec3, k: f32| {
+        ((p.x * 12.9898 + p.y * 78.233 + p.z * 37.719 + k).sin() * 43758.547)
+            .fract()
+            .abs()
+    };
+    let drift = 0.5
+        + 0.5
+            * ((o.x * 0.33 + o.y * 0.21 + 1.3).sin() * (o.y * 0.37 - o.x * 0.13 + o.z * 0.4).cos());
     let t = (drift * 0.65 + hash(o, 0.0) * 0.35).clamp(0.0, 1.0);
     let (to, k) = if hash(o, 5.0) < if tile == Mat::Moss { 0.12 } else { 0.0 } {
         (bare, 0.55)
@@ -518,7 +714,11 @@ pub struct Frame {
 
 impl Frame {
     pub fn new(o: Vec3, u: Vec3, n: Vec3) -> Frame {
-        Frame { o, u: u.normalize(), n: n.normalize() }
+        Frame {
+            o,
+            u: u.normalize(),
+            n: n.normalize(),
+        }
     }
     /// The point `u` along, `z` up and `d` out of the wall.
     pub fn at(&self, u: f32, z: f32, d: f32) -> Vec3 {
@@ -526,8 +726,26 @@ impl Frame {
     }
     /// A box spanning `u0..u1`, `z0..z1` and `d0..d1` (negative depth is inside the wall).
     #[allow(clippy::too_many_arguments)]
-    pub fn boxed(&self, g: &mut Geo, mat: Mat, shade: f32, u: (f32, f32), z: (f32, f32), d: (f32, f32), bevel: f32) {
-        cuboid(g, mat, shade, self.at(u.0, z.0, d.0), self.u * (u.1 - u.0), Vec3::Z * (z.1 - z.0), self.n * (d.1 - d.0), bevel);
+    pub fn boxed(
+        &self,
+        g: &mut Geo,
+        mat: Mat,
+        shade: f32,
+        u: (f32, f32),
+        z: (f32, f32),
+        d: (f32, f32),
+        bevel: f32,
+    ) {
+        cuboid(
+            g,
+            mat,
+            shade,
+            self.at(u.0, z.0, d.0),
+            self.u * (u.1 - u.0),
+            Vec3::Z * (z.1 - z.0),
+            self.n * (d.1 - d.0),
+            bevel,
+        );
     }
 }
 
@@ -582,7 +800,15 @@ pub fn plaster(g: &mut Geo, rng: &mut Rng, f: &Frame, len: f32, z: (f32, f32), h
 
 /// Divide the exposed plaster face so vertex lighting can sample the open wall
 /// between the shadows at its edges. The interior and window jambs stay solid.
-pub fn plaster_with_light_samples(g: &mut Geo, rng: &mut Rng, f: &Frame, len: f32, z: (f32, f32), holes: &[Hole], spacing: f32) {
+pub fn plaster_with_light_samples(
+    g: &mut Geo,
+    rng: &mut Rng,
+    f: &Frame,
+    len: f32,
+    z: (f32, f32),
+    holes: &[Hole],
+    spacing: f32,
+) {
     let shade = jitter(rng, 0.015);
     g.one_part(|g| {
         for ((u0, u1), (z0, z1)) in solid(len, z.0, z.1, holes) {
@@ -591,12 +817,24 @@ pub fn plaster_with_light_samples(g: &mut Geo, rng: &mut Rng, f: &Frame, len: f3
             let cols = (width / spacing).ceil().max(1.0) as usize;
             let rows = (height / spacing).ceil().max(1.0) as usize;
             if cols == 1 && rows == 1 {
-                f.boxed(g, Mat::Plaster, shade, (u0, u1), (z0, z1), (-WALL, 0.0), 0.0);
+                f.boxed(
+                    g,
+                    Mat::Plaster,
+                    shade,
+                    (u0, u1),
+                    (z0, z1),
+                    (-WALL, 0.0),
+                    0.0,
+                );
                 continue;
             }
             cuboid_where(
-                g, Mat::Plaster, shade, f.at(u0, z0, -WALL),
-                [f.u * width, Vec3::Z * height, f.n * WALL], 0.0,
+                g,
+                Mat::Plaster,
+                shade,
+                f.at(u0, z0, -WALL),
+                [f.u * width, Vec3::Z * height, f.n * WALL],
+                0.0,
                 |n| n.dot(f.n) < 0.99,
             );
             for col in 0..cols {
@@ -605,8 +843,19 @@ pub fn plaster_with_light_samples(g: &mut Geo, rng: &mut Rng, f: &Frame, len: f3
                     let right = u0 + width * (col + 1) as f32 / cols as f32;
                     let bottom = z0 + height * row as f32 / rows as f32;
                     let top = z0 + height * (row + 1) as f32 / rows as f32;
-                    let uv = [vec2(left, bottom), vec2(right, bottom), vec2(right, top), vec2(left, top)];
-                    g.face(Mat::Plaster, shade, f.n, &uv.map(|p| f.at(p.x, p.y, 0.0)), &uv);
+                    let uv = [
+                        vec2(left, bottom),
+                        vec2(right, bottom),
+                        vec2(right, top),
+                        vec2(left, top),
+                    ];
+                    g.face(
+                        Mat::Plaster,
+                        shade,
+                        f.n,
+                        &uv.map(|p| f.at(p.x, p.y, 0.0)),
+                        &uv,
+                    );
                 }
             }
         }
@@ -615,7 +864,15 @@ pub fn plaster_with_light_samples(g: &mut Geo, rng: &mut Rng, f: &Frame, len: f3
 
 /// A wall band of coursed stone blocks over a mortar core, with holes. Blocks stand a little
 /// proud of the core and vary in length and shade.
-pub fn masonry(g: &mut Geo, rng: &mut Rng, f: &Frame, len: f32, z: (f32, f32), holes: &[Hole], mat: Mat) {
+pub fn masonry(
+    g: &mut Geo,
+    rng: &mut Rng,
+    f: &Frame,
+    len: f32,
+    z: (f32, f32),
+    holes: &[Hole],
+    mat: Mat,
+) {
     for h in holes {
         g.mark(f, h.u, h.z, true, "opening");
     }
@@ -636,7 +893,11 @@ pub fn masonry(g: &mut Geo, rng: &mut Rng, f: &Frame, len: f32, z: (f32, f32), h
             }
             let mut u = u0;
             // Stagger alternate courses.
-            let mut first = if c % 2 == 0 { rng.range(0.6, 1.0) } else { rng.range(1.1, 1.5) };
+            let mut first = if c % 2 == 0 {
+                rng.range(0.6, 1.0)
+            } else {
+                rng.range(1.1, 1.5)
+            };
             while u < u1 - 0.05 {
                 let mut l = first.min(u1 - u);
                 first = rng.range(1.0, 1.7);
@@ -646,7 +907,10 @@ pub fn masonry(g: &mut Geo, rng: &mut Rng, f: &Frame, len: f32, z: (f32, f32), h
                 let proud = rng.range(0.02, 0.09);
                 // The band's own height: a course cut by the sill or head of an opening stops
                 // at it.
-                let (us, zs) = ((u + 0.04, u + l - 0.04), (b0.max(c0 + 0.04), b1.min(c1 - 0.04)));
+                let (us, zs) = (
+                    (u + 0.04, u + l - 0.04),
+                    (b0.max(c0 + 0.04), b1.min(c1 - 0.04)),
+                );
                 f.boxed(g, mat, jitter(rng, 0.06), us, zs, (-0.1, proud), BEVEL);
                 g.mark(f, us, zs, false, "course");
                 u += l;
@@ -657,7 +921,15 @@ pub fn masonry(g: &mut Geo, rng: &mut Rng, f: &Frame, len: f32, z: (f32, f32), h
 
 /// Dressed corner stones up both ends of a wall face from `z.0` to `z.1`, alternately long and
 /// short so they interlock with the next wall's (whose start meets this wall's end).
-pub fn quoins(g: &mut Geo, rng: &mut Rng, f: &Frame, len: f32, z: (f32, f32), holes: &[Hole], mat: Mat) {
+pub fn quoins(
+    g: &mut Geo,
+    rng: &mut Rng,
+    f: &Frame,
+    len: f32,
+    z: (f32, f32),
+    holes: &[Hole],
+    mat: Mat,
+) {
     let courses = ((z.1 - z.0) / (COURSE * 1.15)).round().max(1.0) as usize;
     let ch = (z.1 - z.0) / courses as f32;
     for c in 0..courses {
@@ -666,14 +938,35 @@ pub fn quoins(g: &mut Geo, rng: &mut Rng, f: &Frame, len: f32, z: (f32, f32), ho
         let (a, b) = (if long { 1.7 } else { 1.0 }, if long { 1.0 } else { 1.7 });
         // A stone stops short of an opening beside the corner, or is left out if none fits.
         let beside = holes.iter().filter(|h| h.z.0 < c1 && h.z.1 > c0);
-        let a = beside.clone().filter(|h| h.u.0 < a + 0.04).fold(a, |a, h| a.min(h.u.0 - 0.04));
-        let b0 = beside.filter(|h| h.u.1 > len - b - 0.04).fold(len - b, |b0, h| b0.max(h.u.1 + 0.04));
+        let a = beside
+            .clone()
+            .filter(|h| h.u.0 < a + 0.04)
+            .fold(a, |a, h| a.min(h.u.0 - 0.04));
+        let b0 = beside
+            .filter(|h| h.u.1 > len - b - 0.04)
+            .fold(len - b, |b0, h| b0.max(h.u.1 + 0.04));
         if a > 0.2 {
-            f.boxed(g, mat, jitter(rng, 0.06), (-0.16, a), (c0, c1), (-0.2, 0.16), BEVEL);
+            f.boxed(
+                g,
+                mat,
+                jitter(rng, 0.06),
+                (-0.16, a),
+                (c0, c1),
+                (-0.2, 0.16),
+                BEVEL,
+            );
             g.mark(f, (-0.16, a), (c0, c1), false, "quoin");
         }
         if len - b0 > 0.2 {
-            f.boxed(g, mat, jitter(rng, 0.06), (b0, len + 0.12), (c0, c1), (-0.2, 0.14), BEVEL);
+            f.boxed(
+                g,
+                mat,
+                jitter(rng, 0.06),
+                (b0, len + 0.12),
+                (c0, c1),
+                (-0.2, 0.14),
+                BEVEL,
+            );
             g.mark(f, (b0, len + 0.12), (c0, c1), false, "quoin");
         }
     }
@@ -688,7 +981,11 @@ pub fn half_timber(g: &mut Geo, rng: &mut Rng, f: &Frame, len: f32, z: (f32, f32
     // The sill beam and the wall plate run the wall's length, broken where an opening rises
     // through them.
     for (b0, b1, what) in [(z.0, lo, "sill beam"), (hi, z.1, "wall plate")] {
-        let mut cuts: Vec<(f32, f32)> = holes.iter().filter(|h| h.z.0 < b1 && h.z.1 > b0).map(|h| h.u).collect();
+        let mut cuts: Vec<(f32, f32)> = holes
+            .iter()
+            .filter(|h| h.z.0 < b1 && h.z.1 > b0)
+            .map(|h| h.u)
+            .collect();
         cuts.sort_by(|p, q| p.0.total_cmp(&q.0));
         let mut u = 0.0;
         for (c0, c1) in cuts.into_iter().chain([(len, len)]) {
@@ -699,7 +996,11 @@ pub fn half_timber(g: &mut Geo, rng: &mut Rng, f: &Frame, len: f32, z: (f32, f32
             u = u.max(c1);
         }
     }
-    let clear = |u: f32| holes.iter().all(|h| h.z.1 < lo || u + BEAM < h.u.0 - 0.45 || u > h.u.1 + 0.45);
+    let clear = |u: f32| {
+        holes
+            .iter()
+            .all(|h| h.z.1 < lo || u + BEAM < h.u.0 - 0.45 || u > h.u.1 + 0.45)
+    };
     let mut posts = vec![0.0, len - BEAM];
     let n = (len / PANEL).round().max(1.0) as usize;
     for k in 1..n {
@@ -710,7 +1011,15 @@ pub fn half_timber(g: &mut Geo, rng: &mut Rng, f: &Frame, len: f32, z: (f32, f32
     }
     posts.sort_by(f32::total_cmp);
     for &u in &posts {
-        f.boxed(g, Mat::Oak, jitter(rng, 0.05), (u, u + BEAM), (lo, hi), d, BEVEL);
+        f.boxed(
+            g,
+            Mat::Oak,
+            jitter(rng, 0.05),
+            (u, u + BEAM),
+            (lo, hi),
+            d,
+            BEVEL,
+        );
         g.mark(f, (u, u + BEAM), (lo, hi), false, "post");
     }
     for h in holes {
@@ -722,8 +1031,19 @@ pub fn half_timber(g: &mut Geo, rng: &mut Rng, f: &Frame, len: f32, z: (f32, f32
         if b - a < 1.0 || open {
             continue;
         }
-        let (from, to) = if i % 2 == 0 { (a + 0.15, b - 0.15) } else { (b - 0.15, a + 0.15) };
-        strut(g, Mat::Oak, f.at(from, lo, 0.16), f.at(to, hi, 0.16), f.n, 0.36);
+        let (from, to) = if i % 2 == 0 {
+            (a + 0.15, b - 0.15)
+        } else {
+            (b - 0.15, a + 0.15)
+        };
+        strut(
+            g,
+            Mat::Oak,
+            f.at(from, lo, 0.16),
+            f.at(to, hi, 0.16),
+            f.n,
+            0.36,
+        );
     }
 }
 
@@ -773,17 +1093,46 @@ impl Gable {
         }
         // A ridge board under the rolls, so no light shows between them and the tiles' tops when
         // the roof is seen from below, as in first person.
-        cuboid(g, Mat::DarkWood, 0.8, top - s * 0.6 - r * len, r * len * 2.0, s * 1.2, Vec3::Z * (TILE_T + 0.2), 0.0);
+        cuboid(
+            g,
+            Mat::DarkWood,
+            0.8,
+            top - s * 0.6 - r * len,
+            r * len * 2.0,
+            s * 1.2,
+            Vec3::Z * (TILE_T + 0.2),
+            0.0,
+        );
         let caps = (len * 2.0 / TILE_W).ceil() as usize;
         for k in 0..caps {
             let a0 = -len + k as f32 * TILE_W;
             let a1 = (a0 + TILE_W).min(len);
             let base = top + r * a0 + Vec3::Z * (TILE_T + 0.15);
             if self.tile != Mat::Moss {
-                let cap = if self.tile == Mat::Tile { Mat::TileRidge } else { self.tile };
+                let cap = if self.tile == Mat::Tile {
+                    Mat::TileRidge
+                } else {
+                    self.tile
+                };
                 // Each roll a little wider at one end, so it laps over the next and its round end shows.
                 let first = g.vertices.len();
-                lathe_arc(g, cap, jitter(rng, 0.06), base, r, &[(0.0, 0.0), (0.78, 0.02), (0.7, a1 - a0 - 0.1), (0.66, a1 - a0 + 0.08), (0.0, a1 - a0 + 0.08)], 10, 0.0, PI);
+                lathe_arc(
+                    g,
+                    cap,
+                    jitter(rng, 0.06),
+                    base,
+                    r,
+                    &[
+                        (0.0, 0.0),
+                        (0.78, 0.02),
+                        (0.7, a1 - a0 - 0.1),
+                        (0.66, a1 - a0 + 0.08),
+                        (0.0, a1 - a0 + 0.08),
+                    ],
+                    10,
+                    0.0,
+                    PI,
+                );
                 // The same shine as the tiles, as a stripe along the side of the roll the sun faces.
                 let sun = super::SUN.normalize();
                 for v in &mut g.vertices[first..] {
@@ -795,7 +1144,16 @@ impl Gable {
             } else {
                 let w = 0.95;
                 let first = g.vertices.len();
-                cuboid(g, self.tile, jitter(rng, 0.07) * 1.05, base - s * w - Vec3::Z * 0.55 + r * 0.04, s * w * 2.0, r * (a1 - a0 - 0.08), Vec3::Z * (TILE_T + 0.35), BEVEL);
+                cuboid(
+                    g,
+                    self.tile,
+                    jitter(rng, 0.07) * 1.05,
+                    base - s * w - Vec3::Z * 0.55 + r * 0.04,
+                    s * w * 2.0,
+                    r * (a1 - a0 - 0.08),
+                    Vec3::Z * (TILE_T + 0.35),
+                    BEVEL,
+                );
                 mottle(g, first, self.tile, base);
             }
         }
@@ -816,13 +1174,40 @@ impl Gable {
                 let z0 = rise * i as f32 / steps as f32;
                 let z1 = rise * (i + 1) as f32 / steps as f32;
                 let w = hs * (1.0 - (i as f32 + 0.5) / steps as f32);
-                cuboid(g, Mat::Plaster, jitter(rng, 0.01), base - s * w + Vec3::Z * z0 - r * WALL, s * w * 2.0, Vec3::Z * (z1 - z0), r * WALL, 0.0);
+                cuboid(
+                    g,
+                    Mat::Plaster,
+                    jitter(rng, 0.01),
+                    base - s * w + Vec3::Z * z0 - r * WALL,
+                    s * w * 2.0,
+                    Vec3::Z * (z1 - z0),
+                    r * WALL,
+                    0.0,
+                );
             }
         });
         // Tie beam, king post and two braces, standing a little proud of the plaster.
         let out = r * 0.12;
-        cuboid(g, Mat::Oak, 0.95, base - s * (hs + 0.1) - Vec3::Z * 0.1 + out - r * 0.3, s * (hs + 0.1) * 2.0, Vec3::Z * BEAM, r * 0.3, BEVEL);
-        cuboid(g, Mat::Oak, 0.95, base - s * BEAM * 0.5 + Vec3::Z * BEAM + out - r * 0.3, s * BEAM, Vec3::Z * (rise - BEAM), r * 0.3, BEVEL);
+        cuboid(
+            g,
+            Mat::Oak,
+            0.95,
+            base - s * (hs + 0.1) - Vec3::Z * 0.1 + out - r * 0.3,
+            s * (hs + 0.1) * 2.0,
+            Vec3::Z * BEAM,
+            r * 0.3,
+            BEVEL,
+        );
+        cuboid(
+            g,
+            Mat::Oak,
+            0.95,
+            base - s * BEAM * 0.5 + Vec3::Z * BEAM + out - r * 0.3,
+            s * BEAM,
+            Vec3::Z * (rise - BEAM),
+            r * 0.3,
+            BEVEL,
+        );
         for side in [-1.0f32, 1.0] {
             let foot = base + s * side * hs * 0.62 + Vec3::Z * BEAM;
             let head = base + s * side * BEAM * 0.5 + Vec3::Z * (rise * 0.62);
@@ -836,7 +1221,16 @@ impl Gable {
 /// [`pantile`]s in columns from verge to verge (the same tile throughout), barge boards down
 /// both verges and a fascia under the eave.
 #[allow(clippy::too_many_arguments)]
-pub fn slope(g: &mut Geo, rng: &mut Rng, tile: Mat, top: Vec3, r: Vec3, len: f32, down: Vec3, slope_len: f32) {
+pub fn slope(
+    g: &mut Geo,
+    rng: &mut Rng,
+    tile: Mat,
+    top: Vec3,
+    r: Vec3,
+    len: f32,
+    down: Vec3,
+    slope_len: f32,
+) {
     let r = r.normalize();
     let mut up = r.cross(down).normalize();
     if up.z < 0.0 {
@@ -848,7 +1242,16 @@ pub fn slope(g: &mut Geo, rng: &mut Rng, tile: Mat, top: Vec3, r: Vec3, len: f32
         return;
     }
     // Underlay: dark boards the tiles lie on.
-    cuboid(g, Mat::DarkWood, 0.8, top - r * len - up * 0.12, r * len * 2.0, down * slope_len, up * 0.12, 0.0);
+    cuboid(
+        g,
+        Mat::DarkWood,
+        0.8,
+        top - r * len - up * 0.12,
+        r * len * 2.0,
+        down * slope_len,
+        up * 0.12,
+        0.0,
+    );
     // Courses from the ridge down; each overlaps the one below, its front edge lifted over it.
     let rows = (slope_len / TILE_STEP).ceil() as usize;
     let count = ((len * 2.0) / TILE_W).round().max(1.0) as usize;
@@ -859,7 +1262,9 @@ pub fn slope(g: &mut Geo, rng: &mut Rng, tile: Mat, top: Vec3, r: Vec3, len: f32
         // Let neighbouring courses slip a little. Both tiles sharing a joint
         // use the same offset, so the narrow gap stays constant at the verges.
         let seam = |k: usize| {
-            let offset = if k == 0 || k == count { 0. } else {
+            let offset = if k == 0 || k == count {
+                0.
+            } else {
                 let t = (k as f32 * 2.73 + row as f32 * 3.81 + len).sin();
                 tw * (0.052 * t + if row.is_multiple_of(2) { -0.07 } else { 0.07 })
             };
@@ -876,7 +1281,18 @@ pub fn slope(g: &mut Geo, rng: &mut Rng, tile: Mat, top: Vec3, r: Vec3, len: f32
             let o = top + down * start + r * (a0 + 0.04) + up * 0.02;
             let shade = jitter(rng, 0.12) * if row == rows - 1 { 0.92 } else { 1.0 };
             let first = g.vertices.len();
-            pantile(g, tile, shade, o, r, along, thick, (seam(k + 1) - a0 - 0.12, l), TILE_T, TILE_ARCH);
+            pantile(
+                g,
+                tile,
+                shade,
+                o,
+                r,
+                along,
+                thick,
+                (seam(k + 1) - a0 - 0.12, l),
+                TILE_T,
+                TILE_ARCH,
+            );
             // Darker only where the tile tucks under the course above, so every course reads and
             // the exposed top stays flat and matte, as painted.
             tuck(g, first, o, along, l);
@@ -886,20 +1302,56 @@ pub fn slope(g: &mut Geo, rng: &mut Rng, tile: Mat, top: Vec3, r: Vec3, len: f32
     // Barge boards along both verges.
     for end in [-1.0f32, 1.0] {
         let o = top + r * (end * len) - r * if end > 0.0 { 0.3 } else { 0.0 } - up * 0.3;
-        cuboid(g, Mat::Oak, 0.95, o, r * 0.3, down * slope_len, up * 0.8, 0.08);
+        cuboid(
+            g,
+            Mat::Oak,
+            0.95,
+            o,
+            r * 0.3,
+            down * slope_len,
+            up * 0.8,
+            0.08,
+        );
     }
     // Fascia under the eave.
     let eave_pt = top + down * slope_len;
-    cuboid(g, Mat::Oak, 0.85, eave_pt - r * len - Vec3::Z * 0.5, r * len * 2.0, out * 0.14, Vec3::Z * 0.5, 0.03);
+    cuboid(
+        g,
+        Mat::Oak,
+        0.85,
+        eave_pt - r * len - Vec3::Z * 0.5,
+        r * len * 2.0,
+        out * 0.14,
+        Vec3::Z * 0.5,
+        0.03,
+    );
 }
 
 /// Thatch on one roof slope (see [`slope`]): thick courses of straw laid in bundles of uneven
 /// width, each course lapping the one below with a rounded, ragged front, on a dark straw bed.
 /// The eave course is the thickest and hangs out past the rest, as thatch is cut.
 #[allow(clippy::too_many_arguments)]
-fn thatch(g: &mut Geo, rng: &mut Rng, top: Vec3, r: Vec3, len: f32, down: Vec3, up: Vec3, slope_len: f32) {
+fn thatch(
+    g: &mut Geo,
+    rng: &mut Rng,
+    top: Vec3,
+    r: Vec3,
+    len: f32,
+    down: Vec3,
+    up: Vec3,
+    slope_len: f32,
+) {
     let len = len + 0.25;
-    cuboid(g, Mat::Thatch, 0.62, top - r * len - up * 0.2, r * len * 2.0, down * slope_len, up * 0.3, 0.0);
+    cuboid(
+        g,
+        Mat::Thatch,
+        0.62,
+        top - r * len - up * 0.2,
+        r * len * 2.0,
+        down * slope_len,
+        up * 0.3,
+        0.0,
+    );
     let step = TILE_STEP * 0.8;
     let rows = (slope_len / step).ceil() as usize;
     for row in 0..rows {
@@ -921,7 +1373,16 @@ fn thatch(g: &mut Geo, rng: &mut Rng, top: Vec3, r: Vec3, len: f32, down: Vec3, 
             let o = top + down * start + r * a0 - up * 0.05;
             let reach = l + rng.range(-0.18, 0.12);
             let first = g.vertices.len();
-            cuboid(g, Mat::Thatch, jitter(rng, 0.1), o, r * (a - a0 + 0.05), along * reach, thick * t, 0.34);
+            cuboid(
+                g,
+                Mat::Thatch,
+                jitter(rng, 0.1),
+                o,
+                r * (a - a0 + 0.05),
+                along * reach,
+                thick * t,
+                0.34,
+            );
             tuck(g, first, o, along, reach);
         }
     }
@@ -931,7 +1392,22 @@ fn thatch(g: &mut Geo, rng: &mut Rng, top: Vec3, r: Vec3, len: f32, down: Vec3, 
 /// down with crossed hazel spars.
 fn thatch_ridge(g: &mut Geo, rng: &mut Rng, top: Vec3, r: Vec3, len: f32) {
     let base = top + Vec3::Z * 0.45 - r * (len + 0.3);
-    lathe_arc(g, Mat::Thatch, jitter(rng, 0.04) * 1.04, base, r, &[(0.0, 0.0), (1.05, 0.0), (1.05, (len + 0.3) * 2.0), (0.0, (len + 0.3) * 2.0)], 12, 0.0, PI);
+    lathe_arc(
+        g,
+        Mat::Thatch,
+        jitter(rng, 0.04) * 1.04,
+        base,
+        r,
+        &[
+            (0.0, 0.0),
+            (1.05, 0.0),
+            (1.05, (len + 0.3) * 2.0),
+            (0.0, (len + 0.3) * 2.0),
+        ],
+        12,
+        0.0,
+        PI,
+    );
     let s = Vec3::Z.cross(r).normalize();
     let n = ((len * 2.0) / 1.3).round() as usize;
     for k in 0..=n {
@@ -940,7 +1416,16 @@ fn thatch_ridge(g: &mut Geo, rng: &mut Rng, top: Vec3, r: Vec3, len: f32) {
             let p = top + r * a + Vec3::Z * 0.45;
             let lo = p + s * side * 0.95 - Vec3::Z * 0.2;
             let hi = p + s * side * 0.55 + Vec3::Z * 0.82;
-            rod(g, Mat::DarkWood, Mat::DarkWood, 1.0, lo - r * 0.35, hi + r * 0.35, 0.06, 4);
+            rod(
+                g,
+                Mat::DarkWood,
+                Mat::DarkWood,
+                1.0,
+                lo - r * 0.35,
+                hi + r * 0.35,
+                0.06,
+                4,
+            );
         }
     }
 }
@@ -949,13 +1434,32 @@ fn thatch_ridge(g: &mut Geo, rng: &mut Rng, top: Vec3, r: Vec3, len: f32) {
 /// way), sloping `out` (horizontal) at `pitch` until it reaches `reach` out from the wall, with
 /// a header beam against the wall under its top. Returns the height of its eave.
 #[allow(clippy::too_many_arguments)]
-pub fn lean_to(g: &mut Geo, rng: &mut Rng, tile: Mat, top: Vec3, r: Vec3, len: f32, out: Vec3, pitch: f32, reach: f32) -> f32 {
+pub fn lean_to(
+    g: &mut Geo,
+    rng: &mut Rng,
+    tile: Mat,
+    top: Vec3,
+    r: Vec3,
+    len: f32,
+    out: Vec3,
+    pitch: f32,
+    reach: f32,
+) -> f32 {
     let out = vec3(out.x, out.y, 0.0).normalize();
     let down = (out * pitch.cos() - Vec3::Z * pitch.sin()).normalize();
     let slope_len = reach / pitch.cos();
     slope(g, rng, tile, top, r, len, down, slope_len);
     let r = r.normalize();
-    cuboid(g, Mat::Oak, 0.9, top - r * len - Vec3::Z * 0.75 - out * 0.1, r * len * 2.0, out * 0.5, Vec3::Z * 0.55, BEVEL);
+    cuboid(
+        g,
+        Mat::Oak,
+        0.9,
+        top - r * len - Vec3::Z * 0.75 - out * 0.1,
+        r * len * 2.0,
+        out * 0.5,
+        Vec3::Z * 0.55,
+        BEVEL,
+    );
     top.z - reach * pitch.tan()
 }
 
@@ -963,12 +1467,34 @@ pub fn lean_to(g: &mut Geo, rng: &mut Rng, tile: Mat, top: Vec3, r: Vec3, len: f
 /// from `centre` (walls plus overhang) at height `eave` to a point, each course of tiles
 /// narrowing with the slope, over a dark underlay, with rolls down the four hips and a fascia
 /// round the eave. Returns the apex.
-pub fn hip_roof(g: &mut Geo, rng: &mut Rng, tile: Mat, centre: Vec2, half: f32, eave: f32, pitch: f32) -> Vec3 {
+pub fn hip_roof(
+    g: &mut Geo,
+    rng: &mut Rng,
+    tile: Mat,
+    centre: Vec2,
+    half: f32,
+    eave: f32,
+    pitch: f32,
+) -> Vec3 {
     let rise = half * pitch.tan();
     let apex = centre.extend(eave + rise);
     let slope_len = half / pitch.cos();
     // Underlay: a dark pyramid just under the tiles.
-    lathe_arc(g, Mat::DarkWood, 0.8, centre.extend(eave - 0.1), Vec3::Z, &[(0.0, 0.0), (half * std::f32::consts::SQRT_2, 0.0), (0.0, rise)], 4, PI * 0.25, PI * 2.25);
+    lathe_arc(
+        g,
+        Mat::DarkWood,
+        0.8,
+        centre.extend(eave - 0.1),
+        Vec3::Z,
+        &[
+            (0.0, 0.0),
+            (half * std::f32::consts::SQRT_2, 0.0),
+            (0.0, rise),
+        ],
+        4,
+        PI * 0.25,
+        PI * 2.25,
+    );
     for side in 0..4 {
         let out = round(side as f32 * FRAC_PI_2);
         let r = Vec3::Z.cross(out);
@@ -997,23 +1523,63 @@ pub fn hip_roof(g: &mut Geo, rng: &mut Rng, tile: Mat, centre: Vec2, half: f32, 
                 let o = apex + down * start + r * (a0 + 0.04) + up * 0.02;
                 let shade = jitter(rng, 0.12) * if row == rows - 1 { 0.92 } else { 1.0 };
                 let first = g.vertices.len();
-                pantile(g, tile, shade, o, r, along, thick, (tw - 0.12, l), TILE_T, TILE_ARCH);
+                pantile(
+                    g,
+                    tile,
+                    shade,
+                    o,
+                    r,
+                    along,
+                    thick,
+                    (tw - 0.12, l),
+                    TILE_T,
+                    TILE_ARCH,
+                );
                 tuck(g, first, o, along, l);
                 mottle(g, first, tile, o);
             }
         }
         // Fascia under the eave.
         let eave_mid = apex + down * slope_len;
-        cuboid(g, Mat::Oak, 0.85, eave_mid - r * half - Vec3::Z * 0.5, r * half * 2.0, out * 0.14, Vec3::Z * 0.5, 0.03);
+        cuboid(
+            g,
+            Mat::Oak,
+            0.85,
+            eave_mid - r * half - Vec3::Z * 0.5,
+            r * half * 2.0,
+            out * 0.14,
+            Vec3::Z * 0.5,
+            0.03,
+        );
         // A roll of ridge tiles down the hip to the next side's corner.
         let corner = eave_mid + r * half;
         let hip = corner - apex;
         let n = (hip.length() / TILE_W).ceil() as usize;
-        let cap = if tile == Mat::Tile { Mat::TileRidge } else { tile };
+        let cap = if tile == Mat::Tile {
+            Mat::TileRidge
+        } else {
+            tile
+        };
         for k in 0..n {
             let base = apex + hip * (k as f32 / n as f32) + Vec3::Z * (TILE_T + 0.1);
             let seg = hip.length() / n as f32;
-            lathe_arc(g, cap, jitter(rng, 0.06), base, hip.normalize(), &[(0.0, 0.0), (0.7, 0.02), (0.62, seg - 0.1), (0.58, seg + 0.08), (0.0, seg + 0.08)], 10, 0.0, TAU);
+            lathe_arc(
+                g,
+                cap,
+                jitter(rng, 0.06),
+                base,
+                hip.normalize(),
+                &[
+                    (0.0, 0.0),
+                    (0.7, 0.02),
+                    (0.62, seg - 0.1),
+                    (0.58, seg + 0.08),
+                    (0.0, seg + 0.08),
+                ],
+                10,
+                0.0,
+                TAU,
+            );
         }
     }
     apex
@@ -1024,12 +1590,29 @@ pub fn hip_roof(g: &mut Geo, rng: &mut Rng, tile: Mat, centre: Vec2, half: f32, 
 /// its sides and front edge rounded by a small bevel, its front a straight face that stands
 /// proud of the course below.
 #[allow(clippy::too_many_arguments)]
-pub fn pantile(g: &mut Geo, mat: Mat, shade: f32, o: Vec3, across: Vec3, along: Vec3, up: Vec3, size: (f32, f32), t: f32, arch: f32) {
+pub fn pantile(
+    g: &mut Geo,
+    mat: Mat,
+    shade: f32,
+    o: Vec3,
+    across: Vec3,
+    along: Vec3,
+    up: Vec3,
+    size: (f32, f32),
+    t: f32,
+    arch: f32,
+) {
     g.next_part();
     let first = g.vertices.len();
     let (w, l) = size;
     let b = (t * 0.28).min(w * 0.2);
-    let edge = |e: [f32; 3]| [0.0, b * 0.08, b * 0.3, b * 0.65, b].iter().map(|k| e[0] + e[1] * k).chain([e[2]]).collect::<Vec<f32>>();
+    let edge = |e: [f32; 3]| {
+        [0.0, b * 0.08, b * 0.3, b * 0.65, b]
+            .iter()
+            .map(|k| e[0] + e[1] * k)
+            .chain([e[2]])
+            .collect::<Vec<f32>>()
+    };
     // Samples across: bevel, middle, bevel; down the slope: the back, then the front bevel.
     let mut xs = edge([0.0, 1.0, w * 0.5]);
     let mut right = edge([w, -1.0, w * 0.5]);
@@ -1064,22 +1647,76 @@ pub fn pantile(g: &mut Geo, mat: Mat, shade: f32, o: Vec3, across: Vec3, along: 
             g.smooth(
                 mat,
                 shade,
-                &[normal(x0, y0), normal(x1, y0), normal(x1, y1), normal(x0, y1)],
-                &[at(x0, y0, h(x0, y0)), at(x1, y0, h(x1, y0)), at(x1, y1, h(x1, y1)), at(x0, y1, h(x0, y1))],
+                &[
+                    normal(x0, y0),
+                    normal(x1, y0),
+                    normal(x1, y1),
+                    normal(x0, y1),
+                ],
+                &[
+                    at(x0, y0, h(x0, y0)),
+                    at(x1, y0, h(x1, y0)),
+                    at(x1, y1, h(x1, y1)),
+                    at(x0, y1, h(x0, y1)),
+                ],
                 &[vec2(x0, y0), vec2(x1, y0), vec2(x1, y1), vec2(x0, y1)],
             );
         }
         for (x, side) in [(0.0, -across), (w, across)] {
-            g.face(mat, shade, side, &[at(x, y0, 0.0), at(x, y1, 0.0), at(x, y1, h(x, y1)), at(x, y0, h(x, y0))], &[vec2(y0, 0.0), vec2(y1, 0.0), vec2(y1, t), vec2(y0, t)]);
+            g.face(
+                mat,
+                shade,
+                side,
+                &[
+                    at(x, y0, 0.0),
+                    at(x, y1, 0.0),
+                    at(x, y1, h(x, y1)),
+                    at(x, y0, h(x, y0)),
+                ],
+                &[vec2(y0, 0.0), vec2(y1, 0.0), vec2(y1, t), vec2(y0, t)],
+            );
         }
     }
     for i in 0..xs.len() - 1 {
         let (x0, x1) = (xs[i], xs[i + 1]);
         // The thick front edge, and the hidden back.
-        g.face(mat, shade, along, &[at(x0, l, 0.0), at(x0, l, h(x0, l)), at(x1, l, h(x1, l)), at(x1, l, 0.0)], &[vec2(x0, 0.0), vec2(x0, t), vec2(x1, t), vec2(x1, 0.0)]);
-        g.face(mat, shade, -along, &[at(x0, 0.0, 0.0), at(x1, 0.0, 0.0), at(x1, 0.0, h(x1, 0.0)), at(x0, 0.0, h(x0, 0.0))], &[vec2(x0, 0.0); 4]);
+        g.face(
+            mat,
+            shade,
+            along,
+            &[
+                at(x0, l, 0.0),
+                at(x0, l, h(x0, l)),
+                at(x1, l, h(x1, l)),
+                at(x1, l, 0.0),
+            ],
+            &[vec2(x0, 0.0), vec2(x0, t), vec2(x1, t), vec2(x1, 0.0)],
+        );
+        g.face(
+            mat,
+            shade,
+            -along,
+            &[
+                at(x0, 0.0, 0.0),
+                at(x1, 0.0, 0.0),
+                at(x1, 0.0, h(x1, 0.0)),
+                at(x0, 0.0, h(x0, 0.0)),
+            ],
+            &[vec2(x0, 0.0); 4],
+        );
     }
-    g.face(mat, shade, -up, &[at(0.0, 0.0, 0.0), at(0.0, l, 0.0), at(w, l, 0.0), at(w, 0.0, 0.0)], &[vec2(0.0, 0.0); 4]);
+    g.face(
+        mat,
+        shade,
+        -up,
+        &[
+            at(0.0, 0.0, 0.0),
+            at(0.0, l, 0.0),
+            at(w, l, 0.0),
+            at(w, 0.0, 0.0),
+        ],
+        &[vec2(0.0, 0.0); 4],
+    );
     // Moss and ochre are matte: a cream shine over them reads as glazed plastic.
     let shine = match mat {
         Mat::Moss => 0.18,
@@ -1091,7 +1728,15 @@ pub fn pantile(g: &mut Geo, mat: Mat, shade: f32, o: Vec3, across: Vec3, along: 
 
 /// The painted tile's shine: a thin pale band along the crest of each rounded edge (the front and
 /// both sides), brightest on the edges turned to the sun, over an otherwise matte top.
-fn edge_shine(g: &mut Geo, first: usize, o: Vec3, axes: (Vec3, Vec3, Vec3), size: (f32, f32, f32), b: f32, strength: f32) {
+fn edge_shine(
+    g: &mut Geo,
+    first: usize,
+    o: Vec3,
+    axes: (Vec3, Vec3, Vec3),
+    size: (f32, f32, f32),
+    b: f32,
+    strength: f32,
+) {
     const SHINE: [f32; 3] = [255.0, 228.0, 184.0];
     let (across, along, up) = axes;
     let (w, l, t) = size;
@@ -1121,7 +1766,16 @@ fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
 pub fn strut(g: &mut Geo, mat: Mat, a: Vec3, b: Vec3, face: Vec3, w: f32) {
     let d = b - a;
     let side = d.cross(face).normalize() * w;
-    cuboid(g, mat, 0.95, a - side * 0.5 - face * 0.3, d, side, face * 0.3, BEVEL * 0.6);
+    cuboid(
+        g,
+        mat,
+        0.95,
+        a - side * 0.5 - face * 0.3,
+        d,
+        side,
+        face * 0.3,
+        BEVEL * 0.6,
+    );
 }
 
 // ------------------------------------------------------------------ openings
@@ -1133,19 +1787,46 @@ pub fn door(g: &mut Geo, rng: &mut Rng, f: &Frame, u0: f32, z0: f32, w: f32, h: 
     let pw = w / planks as f32;
     for i in 0..planks {
         let a = u0 + i as f32 * pw;
-        f.boxed(g, Mat::Plank, jitter(rng, 0.07), (a + 0.03, a + pw - 0.03), (z0, z0 + h), (-0.42, -0.3), 0.03);
+        f.boxed(
+            g,
+            Mat::Plank,
+            jitter(rng, 0.07),
+            (a + 0.03, a + pw - 0.03),
+            (z0, z0 + h),
+            (-0.42, -0.3),
+            0.03,
+        );
     }
     for zz in [z0 + 0.7, z0 + h - 0.9] {
-        f.boxed(g, Mat::Iron, 1.0, (u0 + 0.15, u0 + w - 0.4), (zz, zz + 0.16), (-0.3, -0.26), 0.0);
+        f.boxed(
+            g,
+            Mat::Iron,
+            1.0,
+            (u0 + 0.15, u0 + w - 0.4),
+            (zz, zz + 0.16),
+            (-0.3, -0.26),
+            0.0,
+        );
     }
-    f.boxed(g, Mat::Iron, 1.0, (u0 + w - 0.5, u0 + w - 0.36), (z0 + h * 0.48, z0 + h * 0.48 + 0.3), (-0.3, -0.2), 0.0);
+    f.boxed(
+        g,
+        Mat::Iron,
+        1.0,
+        (u0 + w - 0.5, u0 + w - 0.36),
+        (z0 + h * 0.48, z0 + h * 0.48 + 0.3),
+        (-0.3, -0.2),
+        0.0,
+    );
     frame(g, f, u0, z0, w, h, true);
 }
 
 /// The hole an [`arched_door`] at `u0`, `z0`, `w` wide and `h` to its crown needs in the wall
 /// (the door, its oak jambs and its arch ring).
 pub fn arched_hole(u0: f32, z0: f32, w: f32, h: f32) -> Hole {
-    Hole { u: (u0 - ARCH_RING, u0 + w + ARCH_RING), z: (z0, z0 + h + ARCH_RING) }
+    Hole {
+        u: (u0 - ARCH_RING, u0 + w + ARCH_RING),
+        z: (z0, z0 + h + ARCH_RING),
+    }
 }
 
 const ARCH_RING: f32 = 0.55;
@@ -1158,42 +1839,103 @@ pub fn arched_door(g: &mut Geo, rng: &mut Rng, f: &Frame, u0: f32, z0: f32, w: f
     let uc = u0 + r;
     let spring = z0 + h - r;
     let crown = |u: f32| spring + (r * r - (u - uc) * (u - uc)).max(0.0).sqrt();
-    f.boxed(g, Mat::Void, 1.0, (u0, u0 + w), (z0, spring + r), (-0.5, -0.46), 0.0);
+    f.boxed(
+        g,
+        Mat::Void,
+        1.0,
+        (u0, u0 + w),
+        (z0, spring + r),
+        (-0.5, -0.46),
+        0.0,
+    );
     let planks = 4;
     let pw = w / planks as f32;
     for i in 0..planks {
         let a = u0 + i as f32 * pw;
         let top = crown(a + pw * 0.5) - 0.04;
-        f.boxed(g, Mat::Plank, jitter(rng, 0.08), (a + 0.03, a + pw - 0.03), (z0, top), (-0.42, -0.28), 0.04);
+        f.boxed(
+            g,
+            Mat::Plank,
+            jitter(rng, 0.08),
+            (a + 0.03, a + pw - 0.03),
+            (z0, top),
+            (-0.42, -0.28),
+            0.04,
+        );
     }
     for zz in [z0 + 0.8, spring - 0.2] {
-        f.boxed(g, Mat::Iron, 1.0, (u0 + 0.12, u0 + w - 0.12), (zz, zz + 0.18), (-0.28, -0.22), 0.03);
+        f.boxed(
+            g,
+            Mat::Iron,
+            1.0,
+            (u0 + 0.12, u0 + w - 0.12),
+            (zz, zz + 0.18),
+            (-0.28, -0.22),
+            0.03,
+        );
     }
-    lathe(g, Mat::Iron, 1.0, f.at(u0 + w - 0.55, z0 + h * 0.45, -0.22), f.n, &[(0.22, 0.0), (0.22, 0.08), (0.14, 0.08), (0.14, 0.0)], 10);
+    lathe(
+        g,
+        Mat::Iron,
+        1.0,
+        f.at(u0 + w - 0.55, z0 + h * 0.45, -0.22),
+        f.n,
+        &[(0.22, 0.0), (0.22, 0.08), (0.14, 0.08), (0.14, 0.0)],
+        10,
+    );
     arch_ring(g, rng, f, u0, z0, w, h, Mat::Oak);
 }
 
 /// Jambs, voussoirs of `mat` and stone over the shoulders round an arched opening (see
 /// [`arched_hole`]).
 #[allow(clippy::too_many_arguments)]
-pub fn arch_ring(g: &mut Geo, rng: &mut Rng, f: &Frame, u0: f32, z0: f32, w: f32, h: f32, mat: Mat) {
+pub fn arch_ring(
+    g: &mut Geo,
+    rng: &mut Rng,
+    f: &Frame,
+    u0: f32,
+    z0: f32,
+    w: f32,
+    h: f32,
+    mat: Mat,
+) {
     let r = w * 0.5;
     let uc = u0 + r;
     let spring = z0 + h - r;
     let ring = ARCH_RING;
     // Jambs up to the springing line, then the voussoirs.
     for (a, b) in [(u0 - ring, u0), (u0 + w, u0 + w + ring)] {
-        f.boxed(g, mat, jitter(rng, 0.05), (a, b), (z0, spring), (-WALL, 0.16), BEVEL);
+        f.boxed(
+            g,
+            mat,
+            jitter(rng, 0.05),
+            (a, b),
+            (z0, spring),
+            (-WALL, 0.16),
+            BEVEL,
+        );
     }
     let pieces = 7;
     for i in 0..pieces {
-        let (a0, a1) = (i as f32 / pieces as f32 * PI, (i + 1) as f32 / pieces as f32 * PI);
+        let (a0, a1) = (
+            i as f32 / pieces as f32 * PI,
+            (i + 1) as f32 / pieces as f32 * PI,
+        );
         let mid = (a0 + a1) * 0.5;
         let radial = f.u * mid.cos() + Vec3::Z * mid.sin();
         let tangent = -f.u * mid.sin() + Vec3::Z * mid.cos();
         let len = (a1 - a0) * (r + ring * 0.5) - 0.06;
         let o = f.at(uc, spring, -WALL) + radial * r - tangent * (len * 0.5);
-        cuboid(g, mat, jitter(rng, 0.06), o, tangent * len, radial * ring, f.n * (WALL + 0.16), BEVEL);
+        cuboid(
+            g,
+            mat,
+            jitter(rng, 0.06),
+            o,
+            tangent * len,
+            radial * ring,
+            f.n * (WALL + 0.16),
+            BEVEL,
+        );
     }
     // Stone over the shoulders, between the arch and the square hole.
     let outer = r + ring;
@@ -1202,10 +1944,19 @@ pub fn arch_ring(g: &mut Geo, rng: &mut Rng, f: &Frame, u0: f32, z0: f32, w: f32
         let c = f.at(corner, spring + outer, 0.02);
         let steps = 6;
         for k in 0..steps {
-            let (t0, t1) = (from + (to - from) * k as f32 / steps as f32, from + (to - from) * (k + 1) as f32 / steps as f32);
+            let (t0, t1) = (
+                from + (to - from) * k as f32 / steps as f32,
+                from + (to - from) * (k + 1) as f32 / steps as f32,
+            );
             let p0 = f.at(uc + outer * t0.cos(), spring + outer * t0.sin(), 0.02);
             let p1 = f.at(uc + outer * t1.cos(), spring + outer * t1.sin(), 0.02);
-            g.face(Mat::Limestone, 0.97, f.n, &[c, p0, p1], &[vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(0.0, 1.0)]);
+            g.face(
+                Mat::Limestone,
+                0.97,
+                f.n,
+                &[c, p0, p1],
+                &[vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(0.0, 1.0)],
+            );
         }
     }
 }
@@ -1219,16 +1970,40 @@ pub fn awning(g: &mut Geo, rng: &mut Rng, f: &Frame, u: (f32, f32), z: f32, dept
     if thick.z < 0.0 {
         thick = -thick;
     }
-    f.boxed(g, Mat::Oak, 0.95, (u.0 - 0.1, u.1 + 0.1), (z - 0.45, z), (0.0, 0.3), BEVEL);
+    f.boxed(
+        g,
+        Mat::Oak,
+        0.95,
+        (u.0 - 0.1, u.1 + 0.1),
+        (z - 0.45, z),
+        (0.0, 0.3),
+        BEVEL,
+    );
     let n = ((u.1 - u.0) / 0.6).round().max(1.0) as usize;
     let pw = (u.1 - u.0) / n as f32;
     for i in 0..n {
         let a = u.0 + i as f32 * pw;
         let out = rng.range(-0.08, 0.08);
-        cuboid(g, Mat::Plank, jitter(rng, 0.08), f.at(a + 0.025, z, 0.15), f.u * (pw - 0.05), dir * (len + out), thick * 0.16, 0.05);
+        cuboid(
+            g,
+            Mat::Plank,
+            jitter(rng, 0.08),
+            f.at(a + 0.025, z, 0.15),
+            f.u * (pw - 0.05),
+            dir * (len + out),
+            thick * 0.16,
+            0.05,
+        );
     }
     for uu in [u.0 + 0.25, u.1 - 0.45] {
-        strut(g, Mat::Oak, f.at(uu + 0.1, z - 1.6, 0.25), f.at(uu + 0.1, z - drop * 0.75, depth * 0.75), f.u, 0.22);
+        strut(
+            g,
+            Mat::Oak,
+            f.at(uu + 0.1, z - 1.6, 0.25),
+            f.at(uu + 0.1, z - drop * 0.75, depth * 0.75),
+            f.u,
+            0.22,
+        );
     }
 }
 
@@ -1236,9 +2011,33 @@ pub fn awning(g: &mut Geo, rng: &mut Rng, f: &Frame, u: (f32, f32), z: f32, dept
 pub fn frame(g: &mut Geo, f: &Frame, u0: f32, z0: f32, w: f32, h: f32, to_ground: bool) {
     let t = 0.32;
     let zb = if to_ground { z0 } else { z0 - t };
-    f.boxed(g, Mat::Oak, 0.95, (u0 - t, u0), (zb, z0 + h), (-0.45, 0.12), BEVEL);
-    f.boxed(g, Mat::Oak, 0.95, (u0 + w, u0 + w + t), (zb, z0 + h), (-0.45, 0.12), BEVEL);
-    f.boxed(g, Mat::Oak, 1.0, (u0 - t - 0.15, u0 + w + t + 0.15), (z0 + h, z0 + h + 0.42), (-0.45, 0.18), BEVEL);
+    f.boxed(
+        g,
+        Mat::Oak,
+        0.95,
+        (u0 - t, u0),
+        (zb, z0 + h),
+        (-0.45, 0.12),
+        BEVEL,
+    );
+    f.boxed(
+        g,
+        Mat::Oak,
+        0.95,
+        (u0 + w, u0 + w + t),
+        (zb, z0 + h),
+        (-0.45, 0.12),
+        BEVEL,
+    );
+    f.boxed(
+        g,
+        Mat::Oak,
+        1.0,
+        (u0 - t - 0.15, u0 + w + t + 0.15),
+        (z0 + h, z0 + h + 0.42),
+        (-0.45, 0.18),
+        BEVEL,
+    );
 }
 
 /// A resident's feet and the direction they look out of the building.
@@ -1254,21 +2053,65 @@ pub fn room(g: &mut Geo, f: &Frame, u: f32, z: f32, w: f32, h: f32) {
     let (end, top) = (u + w, z + h);
     f.boxed(g, Mat::Interior, 1., (u, end), (z, top), (-1.84, -1.76), 0.);
     for side in [u, end] {
-        f.boxed(g, Mat::Interior, 0.68, (side - 0.04, side + 0.04), (z, top), (-1.84, -0.36), 0.);
+        f.boxed(
+            g,
+            Mat::Interior,
+            0.68,
+            (side - 0.04, side + 0.04),
+            (z, top),
+            (-1.84, -0.36),
+            0.,
+        );
     }
     for level in [z, top] {
-        f.boxed(g, Mat::Interior, 0.55, (u, end), (level - 0.06, level + 0.06), (-1.84, -0.33), 0.);
+        f.boxed(
+            g,
+            Mat::Interior,
+            0.55,
+            (u, end),
+            (level - 0.06, level + 0.06),
+            (-1.84, -0.33),
+            0.,
+        );
     }
-    if w < 1.35 || h < 1.3 { return; }
+    if w < 1.35 || h < 1.3 {
+        return;
+    }
     let level = z + h * 0.32;
-    f.boxed(g, Mat::Plank, 1.2, (u, end), (level - 0.11, level), (-1.77, -1.27), 0.025);
+    f.boxed(
+        g,
+        Mat::Plank,
+        1.2,
+        (u, end),
+        (level - 0.11, level),
+        (-1.77, -1.27),
+        0.025,
+    );
     for (i, mat) in [Mat::Red, Mat::Sack, Mat::Banner].into_iter().enumerate() {
         let start = end - 0.19 * (i + 1) as f32;
-        f.boxed(g, mat, 1.3, (start, start + 0.16), (level, level + [0.50, 0.42, 0.55][i]), (-1.69, -1.33), 0.015);
+        f.boxed(
+            g,
+            mat,
+            1.3,
+            (start, start + 0.16),
+            (level, level + [0.50, 0.42, 0.55][i]),
+            (-1.69, -1.33),
+            0.015,
+        );
     }
-    lathe(g, Mat::Copper, 1.2, f.at(u + 0.31, level, -1.51), Vec3::Z, &[(0.14, 0.), (0.22, 0.18), (0.10, 0.36), (0.13, 0.41)], 8);
+    lathe(
+        g,
+        Mat::Copper,
+        1.2,
+        f.at(u + 0.31, level, -1.51),
+        Vec3::Z,
+        &[(0.14, 0.), (0.22, 0.18), (0.10, 0.36), (0.13, 0.41)],
+        8,
+    );
     // Prefer a street-facing window. Put the face to one side of the mullion.
-    if g.station.is_none_or(|s| f.n.dot(super::VIEW) > s.outward.dot(super::VIEW)) {
+    if g.station
+        .is_none_or(|s| f.n.dot(super::VIEW) > s.outward.dot(super::VIEW))
+    {
         let at = f.at(u + 0.63 * w, (top - 4.92).max(0.06), -0.48);
         g.station = Some(Station { at, outward: f.n });
     }
@@ -1284,30 +2127,90 @@ pub fn window(g: &mut Geo, rng: &mut Rng, f: &Frame, u0: f32, z0: f32, w: f32, h
 pub fn casement(g: &mut Geo, f: &Frame, u0: f32, z0: f32, w: f32, h: f32) {
     room(g, f, u0, z0, w, h);
     let m = 0.16;
-    f.boxed(g, Mat::Oak, 0.9, (u0 + w * 0.5 - m * 0.5, u0 + w * 0.5 + m * 0.5), (z0, z0 + h), (-0.4, -0.2), 0.0);
-    f.boxed(g, Mat::Oak, 0.9, (u0, u0 + w), (z0 + h * 0.55 - m * 0.5, z0 + h * 0.55 + m * 0.5), (-0.4, -0.2), 0.0);
+    f.boxed(
+        g,
+        Mat::Oak,
+        0.9,
+        (u0 + w * 0.5 - m * 0.5, u0 + w * 0.5 + m * 0.5),
+        (z0, z0 + h),
+        (-0.4, -0.2),
+        0.0,
+    );
+    f.boxed(
+        g,
+        Mat::Oak,
+        0.9,
+        (u0, u0 + w),
+        (z0 + h * 0.55 - m * 0.5, z0 + h * 0.55 + m * 0.5),
+        (-0.4, -0.2),
+        0.0,
+    );
     frame(g, f, u0, z0, w, h, false);
-    f.boxed(g, Mat::Limestone, 1.0, (u0 - 0.45, u0 + w + 0.45), (z0 - 0.5, z0 - 0.2), (-0.3, 0.35), BEVEL);
+    f.boxed(
+        g,
+        Mat::Limestone,
+        1.0,
+        (u0 - 0.45, u0 + w + 0.45),
+        (z0 - 0.5, z0 - 0.2),
+        (-0.3, 0.35),
+        BEVEL,
+    );
 }
 
 /// Two plank shutters swung open against the wall either side of an opening.
 pub fn shutters(g: &mut Geo, rng: &mut Rng, f: &Frame, u0: f32, z0: f32, w: f32, h: f32) {
     let sw = w * 0.5;
-    for (a, b) in [(u0 - 0.32 - sw, u0 - 0.36), (u0 + w + 0.36, u0 + w + 0.32 + sw)] {
+    for (a, b) in [
+        (u0 - 0.32 - sw, u0 - 0.36),
+        (u0 + w + 0.36, u0 + w + 0.32 + sw),
+    ] {
         let boards = 3;
         let bw = (b - a) / boards as f32;
         for i in 0..boards {
             let x = a + i as f32 * bw;
-            f.boxed(g, Mat::Plank, jitter(rng, 0.06), (x + 0.02, x + bw - 0.02), (z0 + 0.05, z0 + h - 0.05), (0.1, 0.24), 0.03);
+            f.boxed(
+                g,
+                Mat::Plank,
+                jitter(rng, 0.06),
+                (x + 0.02, x + bw - 0.02),
+                (z0 + 0.05, z0 + h - 0.05),
+                (0.1, 0.24),
+                0.03,
+            );
         }
-        f.boxed(g, Mat::Plank, 0.85, (a, b), (z0 + h * 0.2, z0 + h * 0.2 + 0.18), (0.24, 0.32), 0.0);
-        f.boxed(g, Mat::Plank, 0.85, (a, b), (z0 + h * 0.75, z0 + h * 0.75 + 0.18), (0.24, 0.32), 0.0);
+        f.boxed(
+            g,
+            Mat::Plank,
+            0.85,
+            (a, b),
+            (z0 + h * 0.2, z0 + h * 0.2 + 0.18),
+            (0.24, 0.32),
+            0.0,
+        );
+        f.boxed(
+            g,
+            Mat::Plank,
+            0.85,
+            (a, b),
+            (z0 + h * 0.75, z0 + h * 0.75 + 0.18),
+            (0.24, 0.32),
+            0.0,
+        );
     }
 }
 
 /// Stone steps up to a door threshold at `rise * n`, in front of `u0..u1`.
 #[allow(clippy::too_many_arguments)]
-pub fn steps(g: &mut Geo, rng: &mut Rng, f: &Frame, u0: f32, u1: f32, n: usize, rise: f32, run: f32) {
+pub fn steps(
+    g: &mut Geo,
+    rng: &mut Rng,
+    f: &Frame,
+    u0: f32,
+    u1: f32,
+    n: usize,
+    rise: f32,
+    run: f32,
+) {
     // Each tread is laid from a few big dressed blocks, well rounded, so the flight reads as
     // heavy stone at gameplay zoom.
     for i in 0..n {
@@ -1323,7 +2226,15 @@ pub fn steps(g: &mut Geo, rng: &mut Rng, f: &Frame, u0: f32, u1: f32, n: usize, 
             }
             let lift = rng.range(-0.03, 0.03);
             let out = rng.range(-0.05, 0.05);
-            f.boxed(g, Mat::Limestone, 1.06 * jitter(rng, 0.07), (u + 0.04, u + l - 0.04), (z0 + 0.02, z1 + lift), (-0.1, depth + out), BEVEL * 2.4);
+            f.boxed(
+                g,
+                Mat::Limestone,
+                1.06 * jitter(rng, 0.07),
+                (u + 0.04, u + l - 0.04),
+                (z0 + 0.02, z1 + lift),
+                (-0.1, depth + out),
+                BEVEL * 2.4,
+            );
             u += l;
         }
     }
@@ -1343,10 +2254,16 @@ pub fn back_wall(len: f32, z: (f32, f32), door: Option<f32>) -> Vec<Hole> {
     let mut holes: Vec<Hole> = (0..n)
         .map(|i| len * (i as f32 + 0.5) / n as f32)
         .filter(|c| door.is_none() || (c - mid).abs() >= DOOR_W * 0.5 + w + 1.0)
-        .map(|c| Hole { u: (c - w * 0.5, c + w * 0.5), z })
+        .map(|c| Hole {
+            u: (c - w * 0.5, c + w * 0.5),
+            z,
+        })
         .collect();
     if let Some(floor) = door {
-        holes.push(Hole { u: (mid - DOOR_W * 0.5, mid + DOOR_W * 0.5), z: (floor, floor + DOOR_H) });
+        holes.push(Hole {
+            u: (mid - DOOR_W * 0.5, mid + DOOR_W * 0.5),
+            z: (floor, floor + DOOR_H),
+        });
     }
     holes
 }
@@ -1360,7 +2277,15 @@ pub fn dress(g: &mut Geo, rng: &mut Rng, f: &Frame, holes: &[Hole], shutters: bo
         if tall >= DOOR_H - 0.01 {
             door(g, rng, f, h.u.0, h.z.0, w, tall);
             if h.z.0 > 0.05 {
-                f.boxed(g, Mat::Limestone, jitter(rng, 0.05), (h.u.0 - 0.3, h.u.1 + 0.3), (0.0, h.z.0), (-0.5, 0.28), BEVEL);
+                f.boxed(
+                    g,
+                    Mat::Limestone,
+                    jitter(rng, 0.05),
+                    (h.u.0 - 0.3, h.u.1 + 0.3),
+                    (0.0, h.z.0),
+                    (-0.5, 0.28),
+                    BEVEL,
+                );
             }
         } else if shutters {
             window(g, rng, f, h.u.0, h.z.0, w, tall);
@@ -1379,11 +2304,32 @@ pub fn chimney(g: &mut Geo, rng: &mut Rng, at: Vec2, z0: f32, z1: f32, w: f32, m
         let ch = (z1 - z0) / courses as f32;
         for c in 0..courses {
             let z = z0 + c as f32 * ch;
-            block(g, mat, jitter(rng, 0.06), vec3(at.x - h, at.y - h, z + 0.02), vec3(at.x + h, at.y + h, z + ch - 0.02), BEVEL);
+            block(
+                g,
+                mat,
+                jitter(rng, 0.06),
+                vec3(at.x - h, at.y - h, z + 0.02),
+                vec3(at.x + h, at.y + h, z + ch - 0.02),
+                BEVEL,
+            );
         }
         let cap = h + 0.18;
-        block(g, mat, 0.95, vec3(at.x - cap, at.y - cap, z1), vec3(at.x + cap, at.y + cap, z1 + 0.35), BEVEL);
-        block(g, Mat::Void, 1.0, vec3(at.x - h + 0.18, at.y - h + 0.18, z1 + 0.2), vec3(at.x + h - 0.18, at.y + h - 0.18, z1 + 0.37), 0.0);
+        block(
+            g,
+            mat,
+            0.95,
+            vec3(at.x - cap, at.y - cap, z1),
+            vec3(at.x + cap, at.y + cap, z1 + 0.35),
+            BEVEL,
+        );
+        block(
+            g,
+            Mat::Void,
+            1.0,
+            vec3(at.x - h + 0.18, at.y - h + 0.18, z1 + 0.2),
+            vec3(at.x + h - 0.18, at.y + h - 0.18, z1 + 0.37),
+            0.0,
+        );
         vec3(at.x, at.y, z1 + 0.4)
     })
 }
@@ -1409,8 +2355,28 @@ pub fn cask(g: &mut Geo, rng: &mut Rng, at: Vec3, axis: Vec3, r: f32, h: f32, to
         let start = i as f32 * pitch;
         let shade = jitter(rng, 0.085) * 0.79;
         g.one_part(|g| {
-            lathe_arc(g, Mat::Bark, 0.93, at, axis, &profile, 1, start, start + 0.032);
-            lathe_arc(g, Mat::Plank, shade, at, axis, &profile, 2, start + 0.032, start + pitch);
+            lathe_arc(
+                g,
+                Mat::Bark,
+                0.93,
+                at,
+                axis,
+                &profile,
+                1,
+                start,
+                start + 0.032,
+            );
+            lathe_arc(
+                g,
+                Mat::Plank,
+                shade,
+                at,
+                axis,
+                &profile,
+                2,
+                start + 0.032,
+                start + pitch,
+            );
         });
     }
 
@@ -1420,16 +2386,38 @@ pub fn cask(g: &mut Geo, rng: &mut Rng, at: Vec3, axis: Vec3, r: f32, h: f32, to
         let z = h * t;
         let low = bulge(t - 0.5 * band / h);
         let high = bulge(t + 0.5 * band / h);
-        lathe(g, Mat::Iron, 1.18, at + axis * z, axis, &[
-            (low - 0.03 * r, -0.5 * band), (low + 0.055 * r, -0.42 * band),
-            (high + 0.055 * r, 0.42 * band), (high - 0.03 * r, 0.5 * band),
-        ], 32);
+        lathe(
+            g,
+            Mat::Iron,
+            1.18,
+            at + axis * z,
+            axis,
+            &[
+                (low - 0.03 * r, -0.5 * band),
+                (low + 0.055 * r, -0.42 * band),
+                (high + 0.055 * r, 0.42 * band),
+                (high - 0.03 * r, 0.5 * band),
+            ],
+            32,
+        );
     }
     for (end, inward, fill) in [(at + axis * h, -axis, top), (at, axis, Mat::Plank)] {
         let inset = (r * 0.12).min(h * 0.08);
-        lathe(g, Mat::Iron, 1.02, end, inward, &[
-            (0.78 * r, inset), (0.78 * r, 0.), (0.89 * r, 0.), (0.91 * r, inset * 0.65), (0.84 * r, inset),
-        ], 32);
+        lathe(
+            g,
+            Mat::Iron,
+            1.02,
+            end,
+            inward,
+            &[
+                (0.78 * r, inset),
+                (0.78 * r, 0.),
+                (0.89 * r, 0.),
+                (0.91 * r, inset * 0.65),
+                (0.84 * r, inset),
+            ],
+            32,
+        );
         disc(g, fill, 1., end + inward * inset, -inward, r * 0.80, 32);
     }
 }
@@ -1465,21 +2453,48 @@ pub fn sack(g: &mut Geo, rng: &mut Rng, at: Vec3, r: f32, h: f32) {
         // Slumped: the top sags to one side.
         let sag = (d.z / h).powi(2) * 0.18 * r;
         // The leaning base settles flat on the ground.
-        v.position = at + vec3(d.x * s + sag * phase.cos(), d.y * s + sag * phase.sin(), d.z.max(0.0));
+        v.position = at
+            + vec3(
+                d.x * s + sag * phase.cos(),
+                d.y * s + sag * phase.sin(),
+                d.z.max(0.0),
+            );
     }
-    let neck = at + lean.normalize() * h * 0.79 + vec3(phase.cos(), phase.sin(), 0.0) * (0.79f32.powi(2) * 0.18 * r);
-    lathe(g, Mat::Bark, 1.0, neck, lean, &[(r * 0.34, 0.0), (r * 0.34, h * 0.06)], 12);
+    let neck = at
+        + lean.normalize() * h * 0.79
+        + vec3(phase.cos(), phase.sin(), 0.0) * (0.79f32.powi(2) * 0.18 * r);
+    lathe(
+        g,
+        Mat::Bark,
+        1.0,
+        neck,
+        lean,
+        &[(r * 0.34, 0.0), (r * 0.34, h * 0.06)],
+        12,
+    );
 }
 
 /// A loaf lying along `dir` (horizontal).
 pub fn loaf(g: &mut Geo, rng: &mut Rng, mat: Mat, at: Vec3, dir: Vec3, len: f32, r: f32) {
-    let profile: Vec<(f32, f32)> = (0..=6).map(|i| {
-        let t = i as f32 / 6.0;
-        (r * (t * PI).sin().max(0.0).powf(0.6), len * t)
-    }).collect();
+    let profile: Vec<(f32, f32)> = (0..=6)
+        .map(|i| {
+            let t = i as f32 / 6.0;
+            (r * (t * PI).sin().max(0.0).powf(0.6), len * t)
+        })
+        .collect();
     let start = at - dir.normalize() * len * 0.5 + Vec3::Z * r * 0.75;
     // Squash: build it round, then flatten its underside by sinking it.
-    lathe_arc(g, mat, jitter(rng, 0.06), start, dir, &profile, 10, 0.0, TAU);
+    lathe_arc(
+        g,
+        mat,
+        jitter(rng, 0.06),
+        start,
+        dir,
+        &profile,
+        10,
+        0.0,
+        TAU,
+    );
 }
 
 /// A shallow wicker basket at `at` heaped with loaves.
@@ -1490,10 +2505,44 @@ pub fn bread_basket(g: &mut Geo, rng: &mut Rng, at: Vec3, r: f32) {
     for b in 0..bands {
         let (t0, t1) = (b as f32 / bands as f32, (b + 1) as f32 / bands as f32);
         let rad = |t: f32| r * (0.8 + 0.18 * t);
-        lathe(g, Mat::Wicker, if b % 2 == 0 { 1.0 } else { 0.88 }, at, Vec3::Z, &[(rad(t0) + 0.04, h * t0), (rad((t0 + t1) * 0.5) + 0.07, h * (t0 + t1) * 0.5), (rad(t1) + 0.04, h * t1)], 18);
+        lathe(
+            g,
+            Mat::Wicker,
+            if b % 2 == 0 { 1.0 } else { 0.88 },
+            at,
+            Vec3::Z,
+            &[
+                (rad(t0) + 0.04, h * t0),
+                (rad((t0 + t1) * 0.5) + 0.07, h * (t0 + t1) * 0.5),
+                (rad(t1) + 0.04, h * t1),
+            ],
+            18,
+        );
     }
-    lathe(g, Mat::Wicker, 1.05, at, Vec3::Z, &[(r * 0.86, h - 0.05), (r * 1.06, h - 0.1), (r * 1.1, h + 0.05), (r * 0.98, h + 0.14), (r * 0.86, h + 0.05)], 18);
-    disc(g, Mat::Wicker, 0.6, at + Vec3::Z * (h * 0.7), Vec3::Z, r * 0.9, 18);
+    lathe(
+        g,
+        Mat::Wicker,
+        1.05,
+        at,
+        Vec3::Z,
+        &[
+            (r * 0.86, h - 0.05),
+            (r * 1.06, h - 0.1),
+            (r * 1.1, h + 0.05),
+            (r * 0.98, h + 0.14),
+            (r * 0.86, h + 0.05),
+        ],
+        18,
+    );
+    disc(
+        g,
+        Mat::Wicker,
+        0.6,
+        at + Vec3::Z * (h * 0.7),
+        Vec3::Z,
+        r * 0.9,
+        18,
+    );
     // Heaped loaves: a ring of them leaning out, two more on top.
     let ring = 6;
     for i in 0..ring {
@@ -1502,13 +2551,39 @@ pub fn bread_basket(g: &mut Geo, rng: &mut Rng, at: Vec3, r: f32) {
         let dir = vec3(-a.sin(), a.cos(), rng.range(-0.1, 0.1)).normalize();
         loaf(g, rng, Mat::Bread, p, dir, r * 0.85, r * 0.28);
     }
-    loaf(g, rng, Mat::Bread, at + vec3(0.1, -0.15, 0.0) * r + Vec3::Z * (h * 1.15), vec3(1.0, 0.4, 0.0).normalize(), r * 0.9, r * 0.3);
-    loaf(g, rng, Mat::Bread, at + vec3(-0.15, 0.25, 0.0) * r + Vec3::Z * (h * 1.1), vec3(-0.3, 1.0, 0.0).normalize(), r * 0.85, r * 0.28);
+    loaf(
+        g,
+        rng,
+        Mat::Bread,
+        at + vec3(0.1, -0.15, 0.0) * r + Vec3::Z * (h * 1.15),
+        vec3(1.0, 0.4, 0.0).normalize(),
+        r * 0.9,
+        r * 0.3,
+    );
+    loaf(
+        g,
+        rng,
+        Mat::Bread,
+        at + vec3(-0.15, 0.25, 0.0) * r + Vec3::Z * (h * 1.1),
+        vec3(-0.3, 1.0, 0.0).normalize(),
+        r * 0.85,
+        r * 0.28,
+    );
 }
 
 /// Logs stacked lengthwise along `dir` (horizontal), `rows` high, `per_row` in the bottom row.
 #[allow(clippy::too_many_arguments)]
-pub fn woodpile(g: &mut Geo, rng: &mut Rng, at: Vec3, dir: Vec3, across: Vec3, len: f32, r: f32, per_row: usize, rows: usize) {
+pub fn woodpile(
+    g: &mut Geo,
+    rng: &mut Rng,
+    at: Vec3,
+    dir: Vec3,
+    across: Vec3,
+    len: f32,
+    r: f32,
+    per_row: usize,
+    rows: usize,
+) {
     for row in 0..rows {
         let n = per_row - row;
         for i in 0..n {
@@ -1516,7 +2591,16 @@ pub fn woodpile(g: &mut Geo, rng: &mut Rng, at: Vec3, dir: Vec3, across: Vec3, l
             let z = r + row as f32 * r * 1.72;
             let p = at + across * off + Vec3::Z * z + dir * rng.range(-0.15, 0.15);
             let rr = r * rng.range(0.88, 1.0);
-            rod(g, Mat::Bark, Mat::Endgrain, jitter(rng, 0.06), p - dir * len * 0.5, p + dir * len * 0.5, rr, 14);
+            rod(
+                g,
+                Mat::Bark,
+                Mat::Endgrain,
+                jitter(rng, 0.06),
+                p - dir * len * 0.5,
+                p + dir * len * 0.5,
+                rr,
+                14,
+            );
         }
     }
 }
@@ -1526,7 +2610,15 @@ pub fn woodpile(g: &mut Geo, rng: &mut Rng, at: Vec3, dir: Vec3, across: Vec3, l
 /// A wall band of upright boards nailed over a dark core, with holes: the plank walls of the
 /// woodland trades. Boards are about a unit wide on one grid along the wall, so they line up
 /// across an opening.
-pub fn boards(g: &mut Geo, rng: &mut Rng, f: &Frame, len: f32, z: (f32, f32), holes: &[Hole], mat: Mat) {
+pub fn boards(
+    g: &mut Geo,
+    rng: &mut Rng,
+    f: &Frame,
+    len: f32,
+    z: (f32, f32),
+    holes: &[Hole],
+    mat: Mat,
+) {
     g.one_part(|g| {
         for (u, zz) in solid(len, z.0, z.1, holes) {
             f.boxed(g, Mat::DarkWood, 0.7, u, zz, (-WALL, -0.12), 0.0);
@@ -1542,7 +2634,15 @@ pub fn boards(g: &mut Geo, rng: &mut Rng, f: &Frame, len: f32, z: (f32, f32), ho
             if b - a < 0.12 {
                 continue;
             }
-            f.boxed(g, mat, shades[i], (a + 0.04, b - 0.04), zz, (-0.14, proud[i]), 0.07);
+            f.boxed(
+                g,
+                mat,
+                shades[i],
+                (a + 0.04, b - 0.04),
+                zz,
+                (-0.14, proud[i]),
+                0.07,
+            );
         }
     }
 }
@@ -1550,8 +2650,22 @@ pub fn boards(g: &mut Geo, rng: &mut Rng, f: &Frame, len: f32, z: (f32, f32), ho
 /// A square oak post standing on a dressed stone pad, from the ground to `h`.
 pub fn post(g: &mut Geo, rng: &mut Rng, at: Vec3, h: f32, w: f32) {
     let p = w * 0.75 + 0.2;
-    block(g, Mat::Limestone, jitter(rng, 0.06), at - vec3(p, p, 0.0), at + vec3(p, p, 0.55), BEVEL * 1.5);
-    block(g, Mat::Oak, jitter(rng, 0.05), at + vec3(-w * 0.5, -w * 0.5, 0.55), at + vec3(w * 0.5, w * 0.5, h), BEVEL);
+    block(
+        g,
+        Mat::Limestone,
+        jitter(rng, 0.06),
+        at - vec3(p, p, 0.0),
+        at + vec3(p, p, 0.55),
+        BEVEL * 1.5,
+    );
+    block(
+        g,
+        Mat::Oak,
+        jitter(rng, 0.05),
+        at + vec3(-w * 0.5, -w * 0.5, 0.55),
+        at + vec3(w * 0.5, w * 0.5, h),
+        BEVEL,
+    );
 }
 
 /// A log from `a` to `b`: bark round, fresh end grain at both ends.
@@ -1573,7 +2687,10 @@ pub fn leaf_in(g: &mut Geo, mat: Mat, shade: f32, base: Vec3, dir: Vec3, len: f3
     let up = s.cross(d).normalize();
     let tip = base + d * len;
     let mid = base + d * len * 0.45 + up * w * 0.18;
-    let (l, r) = (base + d * len * 0.42 + s * w * 0.5, base + d * len * 0.42 - s * w * 0.5);
+    let (l, r) = (
+        base + d * len * 0.42 + s * w * 0.5,
+        base + d * len * 0.42 - s * w * 0.5,
+    );
     let under = base + d * len * 0.45 - up * w * 0.05;
     let mut tri = |p: [Vec3; 3], toward: Vec3, k: f32| {
         let mut n = (p[1] - p[0]).cross(p[2] - p[0]).normalize_or_zero();
@@ -1610,21 +2727,44 @@ pub fn sapling(g: &mut Geo, rng: &mut Rng, at: Vec3, h: f32) {
         for side in [-1.0f32, 1.0] {
             let out = vec3(a.cos(), a.sin(), 0.0) * side;
             let shade = jitter(rng, 0.08);
-            leaf(g, shade, z, out + Vec3::Z * (0.55 + 0.25 * t), len, len * 0.84);
+            leaf(
+                g,
+                shade,
+                z,
+                out + Vec3::Z * (0.55 + 0.25 * t),
+                len,
+                len * 0.84,
+            );
         }
         a += PI * 0.5 + rng.range(-0.35, 0.35);
     }
     for i in 0..3 {
         let b = a + i as f32 / 3.0 * TAU;
         let shade = jitter(rng, 0.08);
-        leaf(g, shade, top, vec3(b.cos(), b.sin(), 0.0) * 0.45 + Vec3::Z, h * 0.24, h * 0.17);
+        leaf(
+            g,
+            shade,
+            top,
+            vec3(b.cos(), b.sin(), 0.0) * 0.45 + Vec3::Z,
+            h * 0.24,
+            h * 0.17,
+        );
     }
 }
 
 /// A pine `h` tall at `at`: a short trunk and tiers of drooping boughs narrowing to a spire,
 /// each tier's rim cut into points.
 pub fn pine(g: &mut Geo, rng: &mut Rng, at: Vec3, h: f32, r: f32) {
-    rod(g, Mat::Bark, Mat::Bark, 1.0, at, at + Vec3::Z * h * 0.3, r * 0.14, 6);
+    rod(
+        g,
+        Mat::Bark,
+        Mat::Bark,
+        1.0,
+        at,
+        at + Vec3::Z * h * 0.3,
+        r * 0.14,
+        6,
+    );
     let tiers = 5;
     for i in 0..tiers {
         let t = i as f32 / tiers as f32;
@@ -1666,21 +2806,54 @@ pub fn planter(g: &mut Geo, rng: &mut Rng, at: Vec3, w: f32, h: f32, tree: f32) 
         for (o, a, b) in [
             (vec3(-hw, -hw, 0.0), Vec3::X * w, Vec3::Y * t),
             (vec3(-hw, hw - t, 0.0), Vec3::X * w, Vec3::Y * t),
-            (vec3(-hw, -hw + t, 0.0), Vec3::X * t, Vec3::Y * (w - 2.0 * t)),
-            (vec3(hw - t, -hw + t, 0.0), Vec3::X * t, Vec3::Y * (w - 2.0 * t)),
+            (
+                vec3(-hw, -hw + t, 0.0),
+                Vec3::X * t,
+                Vec3::Y * (w - 2.0 * t),
+            ),
+            (
+                vec3(hw - t, -hw + t, 0.0),
+                Vec3::X * t,
+                Vec3::Y * (w - 2.0 * t),
+            ),
         ] {
             let shade = jitter(rng, 0.08);
-            cuboid(g, Mat::Plank, shade, at + o + Vec3::Z * (z0 + 0.02), a, b, Vec3::Z * (z1 - z0 - 0.04), 0.07);
+            cuboid(
+                g,
+                Mat::Plank,
+                shade,
+                at + o + Vec3::Z * (z0 + 0.02),
+                a,
+                b,
+                Vec3::Z * (z1 - z0 - 0.04),
+                0.07,
+            );
         }
     }
-    block(g, Mat::Soil, 1.0, at - vec3(hw - t, hw - t, 0.0), at + vec3(hw - t, hw - t, h - 0.15), 0.0);
+    block(
+        g,
+        Mat::Soil,
+        1.0,
+        at - vec3(hw - t, hw - t, 0.0),
+        at + vec3(hw - t, hw - t, h - 0.15),
+        0.0,
+    );
     sapling(g, rng, at + Vec3::Z * (h - 0.15), tree);
 }
 
 /// A chopping block (a short round of trunk) at `at`, `r` across and `h` high, with an axe
 /// left bitten into the middle of its top, the handle reaching out towards `lean` (horizontal).
 pub fn chopping_block(g: &mut Geo, rng: &mut Rng, at: Vec3, r: f32, h: f32, lean: Vec3) {
-    rod(g, Mat::Bark, Mat::Endgrain, jitter(rng, 0.05), at, at + Vec3::Z * h, r, 12);
+    rod(
+        g,
+        Mat::Bark,
+        Mat::Endgrain,
+        jitter(rng, 0.05),
+        at,
+        at + Vec3::Z * h,
+        r,
+        12,
+    );
     let lean = vec3(lean.x, lean.y, 0.0).normalize();
     axe(g, at + Vec3::Z * h - lean * r * 0.15, lean, 0.6);
 }
@@ -1697,7 +2870,12 @@ pub fn axe(g: &mut Geo, bite: Vec3, lean: Vec3, rise: f32) {
     // is buried 0.5 deep so only its upper part shows above the wood.
     let (eye, edge) = (bite - down * 0.75, bite + down * 0.5);
     let corners = |c: Vec3, along: f32, thick: f32| {
-        [c - handle * along - side * thick, c + handle * along - side * thick, c + handle * along + side * thick, c - handle * along + side * thick]
+        [
+            c - handle * along - side * thick,
+            c + handle * along - side * thick,
+            c + handle * along + side * thick,
+            c - handle * along + side * thick,
+        ]
     };
     let back = corners(eye, 0.34, 0.19);
     let front = corners(edge, 0.6, 0.04);
@@ -1722,7 +2900,16 @@ pub fn axe(g: &mut Geo, bite: Vec3, lean: Vec3, rise: f32) {
         quad([back[i], back[j], front[j], front[i]]);
     }
     // The handle through the eye, a short stub showing behind it, the long end reaching out.
-    rod(g, Mat::Plank, Mat::Plank, 0.95, eye - handle * 0.45, eye + handle * 2.7, 0.15, 8);
+    rod(
+        g,
+        Mat::Plank,
+        Mat::Plank,
+        0.95,
+        eye - handle * 0.45,
+        eye + handle * 2.7,
+        0.15,
+        8,
+    );
 }
 
 /// A circular saw blade of radius `r` round `c`, turning about `axis`: a thin steel disc with
@@ -1730,7 +2917,11 @@ pub fn axe(g: &mut Geo, bite: Vec3, lean: Vec3, rise: f32) {
 pub fn saw_blade(g: &mut Geo, c: Vec3, axis: Vec3, r: f32, teeth: usize) -> std::ops::Range<usize> {
     let first = g.vertices.len();
     let n = axis.normalize();
-    let e1 = if n.z.abs() > 0.9 { Vec3::X } else { Vec3::Z.cross(n).normalize() };
+    let e1 = if n.z.abs() > 0.9 {
+        Vec3::X
+    } else {
+        Vec3::Z.cross(n).normalize()
+    };
     let e2 = n.cross(e1);
     let t = 0.1;
     let at = |a: f32, rr: f32, side: f32| c + (e1 * a.cos() + e2 * a.sin()) * rr + n * (t * side);
@@ -1748,22 +2939,59 @@ pub fn saw_blade(g: &mut Geo, c: Vec3, axis: Vec3, r: f32, teeth: usize) -> std:
             for i in 0..m {
                 let (a0, r0) = rim[i];
                 let (a1, r1) = rim[(i + 1) % m];
-                let pts = if side > 0.0 { [c + n * t, at(a0, r0, side), at(a1, r1, side)] } else { [c - n * t, at(a1, r1, side), at(a0, r0, side)] };
-                g.face(Mat::Steel, 1.0, n * side, &pts, &[vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(0.0, 1.0)]);
+                let pts = if side > 0.0 {
+                    [c + n * t, at(a0, r0, side), at(a1, r1, side)]
+                } else {
+                    [c - n * t, at(a1, r1, side), at(a0, r0, side)]
+                };
+                g.face(
+                    Mat::Steel,
+                    1.0,
+                    n * side,
+                    &pts,
+                    &[vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(0.0, 1.0)],
+                );
             }
         }
         for i in 0..m {
             let (a0, r0) = rim[i];
             let (a1, r1) = rim[(i + 1) % m];
-            let p = [at(a0, r0, -1.0), at(a1, r1, -1.0), at(a1, r1, 1.0), at(a0, r0, 1.0)];
+            let p = [
+                at(a0, r0, -1.0),
+                at(a1, r1, -1.0),
+                at(a1, r1, 1.0),
+                at(a0, r0, 1.0),
+            ];
             let out = (p[1] - p[0]).cross(n).normalize_or_zero();
             g.face(Mat::Steel, 0.85, out, &p, &[vec2(0.0, 0.0); 4]);
         }
     });
     // A darker ring halfway out (closed on both faces) and the round hub. Both repeat every tooth (their segments divide
     // the tooth pitch), so a spin that loops after one tooth never shows a jump.
-    lathe(g, Mat::Iron, 0.95, c - n * (t + 0.02), n, &[(r * 0.66, 0.0), (r * 0.66, 2.0 * t + 0.04), (r * 0.52, 2.0 * t + 0.04), (r * 0.52, 0.0), (r * 0.66, 0.0)], teeth * 2);
-    lathe(g, Mat::Iron, 1.0, c - n * 0.35, n, &[(0.0, 0.0), (0.5, 0.0), (0.5, 0.7), (0.0, 0.7)], teeth);
+    lathe(
+        g,
+        Mat::Iron,
+        0.95,
+        c - n * (t + 0.02),
+        n,
+        &[
+            (r * 0.66, 0.0),
+            (r * 0.66, 2.0 * t + 0.04),
+            (r * 0.52, 2.0 * t + 0.04),
+            (r * 0.52, 0.0),
+            (r * 0.66, 0.0),
+        ],
+        teeth * 2,
+    );
+    lathe(
+        g,
+        Mat::Iron,
+        1.0,
+        c - n * 0.35,
+        n,
+        &[(0.0, 0.0), (0.5, 0.0), (0.5, 0.7), (0.0, 0.7)],
+        teeth,
+    );
     first..g.vertices.len()
 }
 
@@ -1773,7 +3001,16 @@ pub fn bench(g: &mut Geo, rng: &mut Rng, at: Vec3, dir: Vec3, len: f32, w: f32, 
     let d = vec3(dir.x, dir.y, 0.0).normalize();
     let s = Vec3::Z.cross(d);
     let top = 0.42;
-    cuboid(g, Mat::Oak, jitter(rng, 0.05), at - d * len * 0.5 - s * w * 0.5 + Vec3::Z * (h - top), d * len, s * w, Vec3::Z * top, BEVEL);
+    cuboid(
+        g,
+        Mat::Oak,
+        jitter(rng, 0.05),
+        at - d * len * 0.5 - s * w * 0.5 + Vec3::Z * (h - top),
+        d * len,
+        s * w,
+        Vec3::Z * top,
+        BEVEL,
+    );
     for (a, b) in [(-1.0f32, -1.0f32), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)] {
         let head = at + d * a * (len * 0.5 - 0.6) + s * b * (w * 0.5 - 0.35) + Vec3::Z * (h - top);
         let foot = vec3(head.x, head.y, at.z) + d * a * 0.25 + s * b * 0.3;
@@ -1783,7 +3020,15 @@ pub fn bench(g: &mut Geo, rng: &mut Rng, at: Vec3, dir: Vec3, len: f32, w: f32, 
 
 /// Sawn planks stacked `rows` high at `at`, each about `len` long along `dir`, `per_row` side
 /// by side.
-pub fn plank_stack(g: &mut Geo, rng: &mut Rng, at: Vec3, dir: Vec3, len: f32, per_row: usize, rows: usize) {
+pub fn plank_stack(
+    g: &mut Geo,
+    rng: &mut Rng,
+    at: Vec3,
+    dir: Vec3,
+    len: f32,
+    per_row: usize,
+    rows: usize,
+) {
     let d = vec3(dir.x, dir.y, 0.0).normalize();
     let s = Vec3::Z.cross(d);
     let (pw, pt) = (1.0, 0.42);
@@ -1793,9 +3038,21 @@ pub fn plank_stack(g: &mut Geo, rng: &mut Rng, at: Vec3, dir: Vec3, len: f32, pe
         for i in 0..n {
             let off = (i as f32 - (n as f32 - 1.0) * 0.5) * (pw + 0.06);
             let l = len - row as f32 * 0.2 + rng.range(-0.15, 0.15);
-            let o = at - d * (l * 0.5) + d * rng.range(-0.12, 0.12) + s * (off - pw * 0.5) + Vec3::Z * (row as f32 * pt);
+            let o = at - d * (l * 0.5)
+                + d * rng.range(-0.12, 0.12)
+                + s * (off - pw * 0.5)
+                + Vec3::Z * (row as f32 * pt);
             let shade = jitter(rng, 0.1) * 1.05;
-            cuboid(g, Mat::Plank, shade, o, d * l, s * pw, Vec3::Z * (pt - 0.02), 0.08);
+            cuboid(
+                g,
+                Mat::Plank,
+                shade,
+                o,
+                d * l,
+                s * pw,
+                Vec3::Z * (pt - 0.02),
+                0.08,
+            );
         }
     }
 }
@@ -1805,14 +3062,64 @@ pub fn anvil(g: &mut Geo, rng: &mut Rng, at: Vec3, dir: Vec3) {
     let d = vec3(dir.x, dir.y, 0.0).normalize();
     let s = Vec3::Z.cross(d);
     let stump = 1.6;
-    rod(g, Mat::Bark, Mat::Endgrain, jitter(rng, 0.05), at, at + Vec3::Z * stump, 1.3, 12);
+    rod(
+        g,
+        Mat::Bark,
+        Mat::Endgrain,
+        jitter(rng, 0.05),
+        at,
+        at + Vec3::Z * stump,
+        1.3,
+        12,
+    );
     let z = at + Vec3::Z * stump;
     // Foot, waist, face, then the horn tapering out in front: big enough to read at a glance.
     let k = 1.35;
-    cuboid(g, Mat::Iron, 0.95, z - (d * 0.8 + s * 0.6) * k, d * 1.6 * k, s * 1.2 * k, Vec3::Z * 0.32 * k, 0.07);
-    cuboid(g, Mat::Iron, 0.95, z - (d * 0.45 + s * 0.32) * k + Vec3::Z * 0.32 * k, d * 0.9 * k, s * 0.64 * k, Vec3::Z * 0.45 * k, 0.05);
-    cuboid(g, Mat::Iron, 1.1, z - (d * 1.0 + s * 0.48) * k + Vec3::Z * 0.77 * k, d * 2.0 * k, s * 0.96 * k, Vec3::Z * 0.48 * k, 0.08);
-    lathe(g, Mat::Iron, 1.1, z + (d * 1.0 + Vec3::Z * 1.01) * k, d, &[(0.0, 0.0), (0.3 * k, 0.0), (0.2 * k, 0.55 * k), (0.06 * k, 0.95 * k), (0.0, k)], 10);
+    cuboid(
+        g,
+        Mat::Iron,
+        0.95,
+        z - (d * 0.8 + s * 0.6) * k,
+        d * 1.6 * k,
+        s * 1.2 * k,
+        Vec3::Z * 0.32 * k,
+        0.07,
+    );
+    cuboid(
+        g,
+        Mat::Iron,
+        0.95,
+        z - (d * 0.45 + s * 0.32) * k + Vec3::Z * 0.32 * k,
+        d * 0.9 * k,
+        s * 0.64 * k,
+        Vec3::Z * 0.45 * k,
+        0.05,
+    );
+    cuboid(
+        g,
+        Mat::Iron,
+        1.1,
+        z - (d * 1.0 + s * 0.48) * k + Vec3::Z * 0.77 * k,
+        d * 2.0 * k,
+        s * 0.96 * k,
+        Vec3::Z * 0.48 * k,
+        0.08,
+    );
+    lathe(
+        g,
+        Mat::Iron,
+        1.1,
+        z + (d * 1.0 + Vec3::Z * 1.01) * k,
+        d,
+        &[
+            (0.0, 0.0),
+            (0.3 * k, 0.0),
+            (0.2 * k, 0.55 * k),
+            (0.06 * k, 0.95 * k),
+            (0.0, k),
+        ],
+        10,
+    );
 }
 
 /// A grindstone at `at`: a stone wheel `r` across on an iron axle along `axis` (horizontal), in
@@ -1823,34 +3130,125 @@ pub fn grindstone(g: &mut Geo, rng: &mut Rng, at: Vec3, axis: Vec3, r: f32) {
     let hub = at + Vec3::Z * (r + 0.75);
     let w = 0.6;
     // Trough under the wheel, with water in it.
-    cuboid(g, Mat::Plank, jitter(rng, 0.06), at - s * (r * 0.8) - a * 0.65, s * (r * 1.6), a * 1.3, Vec3::Z * 0.6, 0.06);
-    cuboid(g, Mat::Water, 1.0, at - s * (r * 0.8 - 0.15) - a * 0.5 + Vec3::Z * 0.45, s * (r * 1.6 - 0.3), a * 1.0, Vec3::Z * 0.17, 0.0);
+    cuboid(
+        g,
+        Mat::Plank,
+        jitter(rng, 0.06),
+        at - s * (r * 0.8) - a * 0.65,
+        s * (r * 1.6),
+        a * 1.3,
+        Vec3::Z * 0.6,
+        0.06,
+    );
+    cuboid(
+        g,
+        Mat::Water,
+        1.0,
+        at - s * (r * 0.8 - 0.15) - a * 0.5 + Vec3::Z * 0.45,
+        s * (r * 1.6 - 0.3),
+        a * 1.0,
+        Vec3::Z * 0.17,
+        0.0,
+    );
     // The wheel: a thick stone disc with a rounded rim.
     let shade = jitter(rng, 0.05) * 0.92;
-    lathe(g, Mat::Limestone, shade, hub - a * (w * 0.5), a, &[(0.0, 0.0), (r - 0.1, 0.0), (r, 0.1), (r, w - 0.1), (r - 0.1, w), (0.0, w)], 22);
+    lathe(
+        g,
+        Mat::Limestone,
+        shade,
+        hub - a * (w * 0.5),
+        a,
+        &[
+            (0.0, 0.0),
+            (r - 0.1, 0.0),
+            (r, 0.1),
+            (r, w - 0.1),
+            (r - 0.1, w),
+            (0.0, w),
+        ],
+        22,
+    );
     // Frame: an A-trestle either side, the axle and a crank.
     for side in [-1.0f32, 1.0] {
         let foot = at + a * side * (w * 0.5 + 0.45) + Vec3::Z * 0.18;
         for t in [-1.0f32, 1.0] {
-            strut(g, Mat::Oak, foot + s * t * (r * 0.85), hub + a * side * (w * 0.5 + 0.45) - Vec3::Z * 0.1, a * side, 0.34);
+            strut(
+                g,
+                Mat::Oak,
+                foot + s * t * (r * 0.85),
+                hub + a * side * (w * 0.5 + 0.45) - Vec3::Z * 0.1,
+                a * side,
+                0.34,
+            );
         }
     }
-    rod(g, Mat::Iron, Mat::Iron, 1.0, hub - a * (w * 0.5 + 0.8), hub + a * (w * 0.5 + 1.1), 0.13, 6);
+    rod(
+        g,
+        Mat::Iron,
+        Mat::Iron,
+        1.0,
+        hub - a * (w * 0.5 + 0.8),
+        hub + a * (w * 0.5 + 1.1),
+        0.13,
+        6,
+    );
     let crank = hub + a * (w * 0.5 + 1.0);
-    cuboid(g, Mat::Iron, 1.0, crank - s * 0.07 - a * 0.07, Vec3::Z * 0.85, s * 0.14, a * 0.14, 0.0);
-    rod(g, Mat::DarkWood, Mat::DarkWood, 1.0, crank + Vec3::Z * 0.8, crank + Vec3::Z * 0.8 + a * 0.65, 0.11, 6);
+    cuboid(
+        g,
+        Mat::Iron,
+        1.0,
+        crank - s * 0.07 - a * 0.07,
+        Vec3::Z * 0.85,
+        s * 0.14,
+        a * 0.14,
+        0.0,
+    );
+    rod(
+        g,
+        Mat::DarkWood,
+        Mat::DarkWood,
+        1.0,
+        crank + Vec3::Z * 0.8,
+        crank + Vec3::Z * 0.8 + a * 0.65,
+        0.11,
+        6,
+    );
 }
 
 /// A workbench against a wall: a thick plank top along `u` of `f`, `depth` out from the wall
 /// and `h` high, on oak legs with a shelf.
 pub fn workbench(g: &mut Geo, rng: &mut Rng, f: &Frame, u: (f32, f32), depth: f32, h: f32) {
-    f.boxed(g, Mat::Oak, jitter(rng, 0.05), u, (h - 0.45, h), (0.0, depth), BEVEL);
+    f.boxed(
+        g,
+        Mat::Oak,
+        jitter(rng, 0.05),
+        u,
+        (h - 0.45, h),
+        (0.0, depth),
+        BEVEL,
+    );
     for uu in [u.0 + 0.1, u.1 - 0.52] {
         for d in [0.15, depth - 0.55] {
-            f.boxed(g, Mat::Oak, 0.9, (uu, uu + 0.42), (0.0, h - 0.45), (d, d + 0.4), 0.05);
+            f.boxed(
+                g,
+                Mat::Oak,
+                0.9,
+                (uu, uu + 0.42),
+                (0.0, h - 0.45),
+                (d, d + 0.4),
+                0.05,
+            );
         }
     }
-    f.boxed(g, Mat::Plank, 0.85, (u.0 + 0.1, u.1 - 0.1), (0.7, 0.98), (0.15, depth - 0.15), 0.05);
+    f.boxed(
+        g,
+        Mat::Plank,
+        0.85,
+        (u.0 + 0.1, u.1 - 0.1),
+        (0.7, 0.98),
+        (0.15, depth - 0.15),
+        0.05,
+    );
 }
 
 /// A hammer, its handle from `a` along `dir` (`len` long), its head across `side`.
@@ -1860,7 +3258,16 @@ pub fn hammer(g: &mut Geo, a: Vec3, dir: Vec3, side: Vec3, len: f32) {
     let t = d.cross(s).normalize();
     rod(g, Mat::Plank, Mat::Plank, 0.95, a, a + d * len, 0.11, 6);
     let head = a + d * (len - 0.1);
-    cuboid(g, Mat::Steel, 0.8, head - s * 0.5 - d * 0.22 - t * 0.22, s * 1.0, d * 0.46, t * 0.44, 0.06);
+    cuboid(
+        g,
+        Mat::Steel,
+        0.8,
+        head - s * 0.5 - d * 0.22 - t * 0.22,
+        s * 1.0,
+        d * 0.46,
+        t * 0.44,
+        0.06,
+    );
 }
 
 /// Tools hanging from a peg rail on a wall: hammers, a hand saw and tongs, along `u` of `f`,
@@ -1879,9 +3286,23 @@ pub fn hanging_tools(g: &mut Geo, rng: &mut Rng, f: &Frame, u: (f32, f32), z: f3
             1 => {
                 // A hand saw: a steel blade tapering down from its wooden grip.
                 let top = peg - Vec3::Z * 0.1;
-                cuboid(g, Mat::Plank, 0.95, top - f.u * 0.3 - Vec3::Z * 0.55 - f.n * 0.1, f.u * 0.6, Vec3::Z * 0.55, f.n * 0.2, 0.05);
+                cuboid(
+                    g,
+                    Mat::Plank,
+                    0.95,
+                    top - f.u * 0.3 - Vec3::Z * 0.55 - f.n * 0.1,
+                    f.u * 0.6,
+                    Vec3::Z * 0.55,
+                    f.n * 0.2,
+                    0.05,
+                );
                 g.next_part();
-                let b = [top - f.u * 0.24 - Vec3::Z * 0.55, top + f.u * 0.24 - Vec3::Z * 0.55, top + f.u * 0.14 - Vec3::Z * 2.4, top - f.u * 0.24 - Vec3::Z * 2.4];
+                let b = [
+                    top - f.u * 0.24 - Vec3::Z * 0.55,
+                    top + f.u * 0.24 - Vec3::Z * 0.55,
+                    top + f.u * 0.14 - Vec3::Z * 2.4,
+                    top - f.u * 0.24 - Vec3::Z * 2.4,
+                ];
                 for (side, off) in [(1.0f32, 0.04f32), (-1.0, -0.02)] {
                     let p: Vec<Vec3> = b.iter().map(|p| *p + f.n * off).collect();
                     g.face(Mat::Steel, 1.0, f.n * side, &p, &[vec2(0.0, 0.0); 4]);
@@ -1890,8 +3311,26 @@ pub fn hanging_tools(g: &mut Geo, rng: &mut Rng, f: &Frame, u: (f32, f32), z: f3
             _ => {
                 // Tongs: two iron arms crossed at the rivet.
                 let a = peg - Vec3::Z * 0.1;
-                rod(g, Mat::Iron, Mat::Iron, 1.0, a + f.u * 0.22, a - f.u * 0.28 - Vec3::Z * 2.1, 0.08, 5);
-                rod(g, Mat::Iron, Mat::Iron, 1.0, a - f.u * 0.22, a + f.u * 0.28 - Vec3::Z * 2.1, 0.08, 5);
+                rod(
+                    g,
+                    Mat::Iron,
+                    Mat::Iron,
+                    1.0,
+                    a + f.u * 0.22,
+                    a - f.u * 0.28 - Vec3::Z * 2.1,
+                    0.08,
+                    5,
+                );
+                rod(
+                    g,
+                    Mat::Iron,
+                    Mat::Iron,
+                    1.0,
+                    a - f.u * 0.22,
+                    a + f.u * 0.28 - Vec3::Z * 2.1,
+                    0.08,
+                    5,
+                );
             }
         }
     }
@@ -1904,14 +3343,51 @@ pub fn lantern(g: &mut Geo, at: Vec3, out: Vec3) -> Vec3 {
     let hang = at + o * 0.9;
     rod(g, Mat::Iron, Mat::Iron, 1.0, at, hang, 0.07, 5);
     let c = hang - Vec3::Z * 1.0;
-    block(g, Mat::Lamp, 1.0, c - vec3(0.32, 0.32, 0.42), c + vec3(0.32, 0.32, 0.42), 0.0);
-    block(g, Mat::Iron, 1.0, c + vec3(-0.42, -0.42, 0.42), c + vec3(0.42, 0.42, 0.62), 0.05);
-    block(g, Mat::Iron, 1.0, c + vec3(-0.38, -0.38, -0.58), c + vec3(0.38, 0.38, -0.42), 0.04);
+    block(
+        g,
+        Mat::Lamp,
+        1.0,
+        c - vec3(0.32, 0.32, 0.42),
+        c + vec3(0.32, 0.32, 0.42),
+        0.0,
+    );
+    block(
+        g,
+        Mat::Iron,
+        1.0,
+        c + vec3(-0.42, -0.42, 0.42),
+        c + vec3(0.42, 0.42, 0.62),
+        0.05,
+    );
+    block(
+        g,
+        Mat::Iron,
+        1.0,
+        c + vec3(-0.38, -0.38, -0.58),
+        c + vec3(0.38, 0.38, -0.42),
+        0.04,
+    );
     for (x, y) in [(-1.0f32, -1.0f32), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)] {
         let p = c + vec3(x, y, 0.0) * 0.35;
-        block(g, Mat::Iron, 1.0, p - vec3(0.05, 0.05, 0.44), p + vec3(0.05, 0.05, 0.44), 0.0);
+        block(
+            g,
+            Mat::Iron,
+            1.0,
+            p - vec3(0.05, 0.05, 0.44),
+            p + vec3(0.05, 0.05, 0.44),
+            0.0,
+        );
     }
-    rod(g, Mat::Iron, Mat::Iron, 1.0, c + Vec3::Z * 0.62, hang, 0.05, 4);
+    rod(
+        g,
+        Mat::Iron,
+        Mat::Iron,
+        1.0,
+        c + Vec3::Z * 0.62,
+        hang,
+        0.05,
+        4,
+    );
     c
 }
 
@@ -1920,14 +3396,56 @@ pub fn lantern(g: &mut Geo, at: Vec3, out: Vec3) -> Vec3 {
 /// Leave [`arched_hole`] open in the wall; what is stored inside goes between the wall and
 /// `deep`.
 #[allow(clippy::too_many_arguments)]
-pub fn arched_opening(g: &mut Geo, rng: &mut Rng, f: &Frame, u0: f32, z0: f32, w: f32, h: f32, deep: f32, mat: Mat) {
+pub fn arched_opening(
+    g: &mut Geo,
+    rng: &mut Rng,
+    f: &Frame,
+    u0: f32,
+    z0: f32,
+    w: f32,
+    h: f32,
+    deep: f32,
+    mat: Mat,
+) {
     let top = z0 + h;
-    f.boxed(g, Mat::Void, 1.0, (u0, u0 + w), (z0, top), (-deep - 0.1, -deep), 0.0);
+    f.boxed(
+        g,
+        Mat::Void,
+        1.0,
+        (u0, u0 + w),
+        (z0, top),
+        (-deep - 0.1, -deep),
+        0.0,
+    );
     for (a, b) in [(u0 - 0.1, u0), (u0 + w, u0 + w + 0.1)] {
-        f.boxed(g, Mat::DarkWood, 0.6, (a, b), (z0, top), (-deep, -WALL), 0.0);
+        f.boxed(
+            g,
+            Mat::DarkWood,
+            0.6,
+            (a, b),
+            (z0, top),
+            (-deep, -WALL),
+            0.0,
+        );
     }
-    f.boxed(g, Mat::DarkWood, 0.55, (u0, u0 + w), (top - 0.1, top), (-deep, -WALL), 0.0);
-    f.boxed(g, Mat::Plank, 0.7, (u0, u0 + w), (z0 - 0.1, z0), (-deep, 0.0), 0.0);
+    f.boxed(
+        g,
+        Mat::DarkWood,
+        0.55,
+        (u0, u0 + w),
+        (top - 0.1, top),
+        (-deep, -WALL),
+        0.0,
+    );
+    f.boxed(
+        g,
+        Mat::Plank,
+        0.7,
+        (u0, u0 + w),
+        (z0 - 0.1, z0),
+        (-deep, 0.0),
+        0.0,
+    );
     arch_ring(g, rng, f, u0, z0, w, h, mat);
 }
 
@@ -1943,7 +3461,16 @@ pub fn stone(g: &mut Geo, rng: &mut Rng, mat: Mat, at: Vec3, size: Vec3, turn: f
     // Lifted by as much as the tip lowers its corners, so it stays on the ground.
     let o = at - a * size.x * 0.5 - b * size.y * 0.5 + Vec3::Z * (size.x.max(size.y) * 0.05);
     let bevel = size.min_element() * 0.2;
-    cuboid(g, mat, jitter(rng, 0.08), o, a * size.x, b * size.y, tip * size.z, bevel);
+    cuboid(
+        g,
+        mat,
+        jitter(rng, 0.08),
+        o,
+        a * size.x,
+        b * size.y,
+        tip * size.z,
+        bevel,
+    );
 }
 
 /// One big block of an [`outcrop`]: its bottom centre, size, turn about the vertical and tip
@@ -1977,13 +3504,26 @@ impl Boulder {
     pub fn face(&self, dir: Vec3, h: f32, s: f32) -> (Vec3, Vec3) {
         let (a, b, up) = self.axes();
         let (n, half, across, w) = if a.dot(dir).abs() >= b.dot(dir).abs() {
-            (a * a.dot(dir).signum(), self.size.x * 0.5, b, self.size.y * 0.5)
+            (
+                a * a.dot(dir).signum(),
+                self.size.x * 0.5,
+                b,
+                self.size.y * 0.5,
+            )
         } else {
-            (b * b.dot(dir).signum(), self.size.y * 0.5, a, self.size.x * 0.5)
+            (
+                b * b.dot(dir).signum(),
+                self.size.y * 0.5,
+                a,
+                self.size.x * 0.5,
+            )
         };
         // Drawn in as the sides lean, and clear of the cut-back corners.
         let k = 1.0 - BOULDER_TAPER * h;
-        (self.at + n * (half * k) + across * (s * 0.85 * w * k) + up * (self.size.z * h), n)
+        (
+            self.at + n * (half * k) + across * (s * 0.85 * w * k) + up * (self.size.z * h),
+            n,
+        )
     }
 
     /// Lays it in `mat` as broken rock, not a squared block: its corners cut back unevenly, each
@@ -1994,7 +3534,12 @@ impl Boulder {
         // One draw from the model's stream, as the squared block took, so what a model lays
         // after its rock (seams, moss) stays where it was.
         let tone = jitter(rng, 0.11);
-        let mut rng = Rng::new((tone.to_bits() as u64) ^ ((self.at.x.to_bits() as u64) << 21) ^ ((self.at.y.to_bits() as u64) << 7) ^ self.at.z.to_bits() as u64);
+        let mut rng = Rng::new(
+            (tone.to_bits() as u64)
+                ^ ((self.at.x.to_bits() as u64) << 21)
+                ^ ((self.at.y.to_bits() as u64) << 7)
+                ^ self.at.z.to_bits() as u64,
+        );
         let rng = &mut rng;
         let (a, b, up) = self.axes();
         let world = |p: Vec2, z: f32| self.at + a * p.x + b * p.y + up * z;
@@ -2006,27 +3551,54 @@ impl Boulder {
         let mut cut = || small * rng.range(0.08, 0.2);
         let (c0, c1, c2, c3) = (cut(), cut(), cut(), cut());
         let foot = [
-            vec2(-hx + c0, -hy), vec2(hx - c1, -hy), vec2(hx, -hy + c1), vec2(hx, hy - c2),
-            vec2(hx - c2, hy), vec2(-hx + c3, hy), vec2(-hx, hy - c3), vec2(-hx, -hy + c0),
+            vec2(-hx + c0, -hy),
+            vec2(hx - c1, -hy),
+            vec2(hx, -hy + c1),
+            vec2(hx, hy - c2),
+            vec2(hx - c2, hy),
+            vec2(-hx + c3, hy),
+            vec2(-hx, hy - c3),
+            vec2(-hx, -hy + c0),
         ];
         let n = foot.len();
         let slope = vec2(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0)) * (h * 0.05 / hx.max(hy));
         let top = |p: Vec2| h * 0.97 + slope.dot(p);
         let ring = |rng: &mut Rng, f: f32| -> Vec<Vec2> {
-            foot.iter().map(|&p| p * (1.0 - BOULDER_TAPER * f) + vec2(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0)) * rough).collect()
+            foot.iter()
+                .map(|&p| {
+                    p * (1.0 - BOULDER_TAPER * f)
+                        + vec2(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0)) * rough
+                })
+                .collect()
         };
         let mid_f = rng.range(0.4, 0.6);
         let r0: Vec<Vec3> = foot.iter().map(|&p| world(p * 0.97, 0.0)).collect();
-        let r1: Vec<Vec3> = ring(rng, mid_f).into_iter().map(|p| world(p, top(p) * mid_f + rng.range(-0.5, 0.5) * rough)).collect();
+        let r1: Vec<Vec3> = ring(rng, mid_f)
+            .into_iter()
+            .map(|p| world(p, top(p) * mid_f + rng.range(-0.5, 0.5) * rough))
+            .collect();
         let r2: Vec<Vec2> = ring(rng, 1.0);
         // The worn rim, deeper at one corner.
         let rim = small * 0.07;
         let chip = rng.range(0.0, n as f32) as usize;
-        let depth: Vec<f32> = (0..n).map(|i| rim * if i == chip { rng.range(1.6, 2.2) } else { rng.range(0.6, 1.1) }).collect();
-        let outer: Vec<Vec3> = (0..n).map(|i| world(r2[i], top(r2[i]) - depth[i] * 0.9)).collect();
-        let inner2: Vec<Vec2> = (0..n).map(|i| r2[i] - r2[i].normalize_or_zero() * depth[i]).collect();
+        let depth: Vec<f32> = (0..n)
+            .map(|i| {
+                rim * if i == chip {
+                    rng.range(1.6, 2.2)
+                } else {
+                    rng.range(0.6, 1.1)
+                }
+            })
+            .collect();
+        let outer: Vec<Vec3> = (0..n)
+            .map(|i| world(r2[i], top(r2[i]) - depth[i] * 0.9))
+            .collect();
+        let inner2: Vec<Vec2> = (0..n)
+            .map(|i| r2[i] - r2[i].normalize_or_zero() * depth[i])
+            .collect();
         let inner: Vec<Vec3> = inner2.iter().map(|&p| world(p, top(p))).collect();
-        let peak = inner2.iter().copied().sum::<Vec2>() / n as f32 + vec2(rng.range(-0.2, 0.2) * hx, rng.range(-0.2, 0.2) * hy);
+        let peak = inner2.iter().copied().sum::<Vec2>() / n as f32
+            + vec2(rng.range(-0.2, 0.2) * hx, rng.range(-0.2, 0.2) * hy);
         let apex = world(peak, top(peak) + rough * rng.range(0.4, 1.2));
         let mid = self.at + up * (h * 0.45);
         let mut faces: Vec<([Vec3; 3], f32)> = Vec::new();
@@ -2039,7 +3611,10 @@ impl Boulder {
             }
         }
         for i in 0..n {
-            faces.push(([inner[i], inner[(i + 1) % n], apex], tone * 1.06 * jitter(rng, 0.03)));
+            faces.push((
+                [inner[i], inner[(i + 1) % n], apex],
+                tone * 1.06 * jitter(rng, 0.03),
+            ));
         }
         g.one_part(|g| {
             for (t, shade) in &faces {
@@ -2068,22 +3643,38 @@ const BOULDER_TAPER: f32 = 0.1;
 /// some short), each course and each row in it set over by its own amount so the joints don't
 /// line up, standing wherever `height` (at a block's middle) is above the course. Returns the blocks, not yet built, so a model can pick their material and
 /// dress the open ones (moss, seams of ore); [`Boulder::build`] lays them.
-pub fn outcrop(rng: &mut Rng, lo: Vec2, hi: Vec2, cell: f32, course: f32, height: impl Fn(Vec2) -> f32) -> Vec<Boulder> {
+pub fn outcrop(
+    rng: &mut Rng,
+    lo: Vec2,
+    hi: Vec2,
+    cell: f32,
+    course: f32,
+    height: impl Fn(Vec2) -> f32,
+) -> Vec<Boulder> {
     let mut out: Vec<Boulder> = Vec::new();
-    let top = (0..64).map(|i| height(lo + (hi - lo) * vec2((i % 8) as f32 / 7.0, (i / 8) as f32 / 7.0))).fold(0.0, f32::max) + course;
+    let top = (0..64)
+        .map(|i| height(lo + (hi - lo) * vec2((i % 8) as f32 / 7.0, (i / 8) as f32 / 7.0)))
+        .fold(0.0, f32::max)
+        + course;
     let mut z = 0.0;
     let mut layer = 0;
     while z < top {
         // Each course is set over the one under it by its own amount, and each row of a course
         // slides along by its own amount too, so the joints don't line up into a grid.
         let shift = vec2(rng.range(0.25, 0.75), rng.range(0.2, 0.6)) * cell * (layer % 2) as f32;
-        let (nx, ny) = (((hi.x - lo.x) / cell).ceil() as i32 + 1, ((hi.y - lo.y) / cell).ceil() as i32 + 1);
+        let (nx, ny) = (
+            ((hi.x - lo.x) / cell).ceil() as i32 + 1,
+            ((hi.y - lo.y) / cell).ceil() as i32 + 1,
+        );
         let h = course * rng.range(0.88, 1.1);
         let mut any = false;
         for j in 0..ny {
             let slide = rng.range(-0.35, 0.35) * cell;
             for i in 0..nx {
-                let mut c = vec2(lo.x + cell * 0.5 + i as f32 * cell - shift.x + slide, lo.y + cell * 0.5 + j as f32 * cell - shift.y);
+                let mut c = vec2(
+                    lo.x + cell * 0.5 + i as f32 * cell - shift.x + slide,
+                    lo.y + cell * 0.5 + j as f32 * cell - shift.y,
+                );
                 c += vec2(rng.range(-0.22, 0.22), rng.range(-0.22, 0.22)) * cell;
                 // Inside the ground it may cover, a block's own width in from the edge.
                 let k = if layer == 0 { 1.0 } else { 0.92 };
@@ -2093,7 +3684,10 @@ pub fn outcrop(rng: &mut Rng, lo: Vec2, hi: Vec2, cell: f32, course: f32, height
                     p if p < 0.3 => rng.range(0.7, 0.82),
                     _ => 1.0,
                 };
-                let (sx, sy) = (cell * k * rng.range(0.86, 1.22) * long, cell * k * rng.range(0.8, 1.14));
+                let (sx, sy) = (
+                    cell * k * rng.range(0.86, 1.22) * long,
+                    cell * k * rng.range(0.8, 1.14),
+                );
                 let turn = rng.range(-0.22, 0.22);
                 let m = sx.max(sy) * 0.5 * (turn.cos() + turn.abs().sin());
                 c = c.clamp(lo + Vec2::splat(m), hi - Vec2::splat(m));
@@ -2103,10 +3697,24 @@ pub fn outcrop(rng: &mut Rng, lo: Vec2, hi: Vec2, cell: f32, course: f32, height
                 any = true;
                 let bh = h * rng.range(0.85, 1.25);
                 // The bottom course sits square on the ground; those over it rock a little.
-                let tip = if layer == 0 { Vec2::ZERO } else { vec2(rng.range(-0.07, 0.07), rng.range(-0.07, 0.07)) };
+                let tip = if layer == 0 {
+                    Vec2::ZERO
+                } else {
+                    vec2(rng.range(-0.07, 0.07), rng.range(-0.07, 0.07))
+                };
                 // Set a little into the course below, so no ground shows between them.
-                let sink = if layer == 0 { 0.0 } else { rng.range(0.05, 0.3) };
-                out.push(Boulder { at: c.extend(z - sink), size: vec3(sx, sy, bh), turn, tip, open: true });
+                let sink = if layer == 0 {
+                    0.0
+                } else {
+                    rng.range(0.05, 0.3)
+                };
+                out.push(Boulder {
+                    at: c.extend(z - sink),
+                    size: vec3(sx, sy, bh),
+                    turn,
+                    tip,
+                    open: true,
+                });
             }
         }
         if !any {
@@ -2119,18 +3727,32 @@ pub fn outcrop(rng: &mut Rng, lo: Vec2, hi: Vec2, cell: f32, course: f32, height
     let all = out.clone();
     for b in &mut out {
         let t = b.top();
-        b.open = !all.iter().any(|o| o.at.z > b.at.z + 0.3 && (o.at.z - t.z).abs() < 0.8 && (o.at.truncate() - t.truncate()).length() < cell * 0.6);
+        b.open = !all.iter().any(|o| {
+            o.at.z > b.at.z + 0.3
+                && (o.at.z - t.z).abs() < 0.8
+                && (o.at.truncate() - t.truncate()).length() < cell * 0.6
+        });
     }
     out
 }
 
 /// A ball of `mat` round `c`, `r` across (squashed to `squash` of that in height).
 pub fn ball(g: &mut Geo, mat: Mat, shade: f32, c: Vec3, r: f32, squash: f32) {
-    let profile: Vec<(f32, f32)> = (0..=6).map(|i| {
-        let a = -FRAC_PI_2 + PI * i as f32 / 6.0;
-        (r * a.cos(), r * squash * (1.0 + a.sin()))
-    }).collect();
-    lathe(g, mat, shade, c - Vec3::Z * (r * squash), Vec3::Z, &profile, 10);
+    let profile: Vec<(f32, f32)> = (0..=6)
+        .map(|i| {
+            let a = -FRAC_PI_2 + PI * i as f32 / 6.0;
+            (r * a.cos(), r * squash * (1.0 + a.sin()))
+        })
+        .collect();
+    lathe(
+        g,
+        mat,
+        shade,
+        c - Vec3::Z * (r * squash),
+        Vec3::Z,
+        &profile,
+        10,
+    );
 }
 
 /// A rounded bush of leafy clumps round `at` (on the ground or a ledge), about `r` across, as
@@ -2139,11 +3761,22 @@ pub fn bush(g: &mut Geo, rng: &mut Rng, at: Vec3, r: f32) {
     let n = 11;
     for i in 0..n {
         let a = i as f32 * 2.399 + rng.range(-0.3, 0.3);
-        let (d, z) = if i == 0 { (0.0, r * 0.45) } else { (r * rng.range(0.35, 0.62), r * rng.range(0.15, 0.6)) };
+        let (d, z) = if i == 0 {
+            (0.0, r * 0.45)
+        } else {
+            (r * rng.range(0.35, 0.62), r * rng.range(0.15, 0.6))
+        };
         let k = if i == 0 { 0.45 } else { rng.range(0.26, 0.34) };
         // Resting on what it grows from, not sunk through it.
         let c = at + vec3(a.cos() * d, a.sin() * d, z.max(r * k * 0.85));
-        ball(g, Mat::Leaf, jitter(rng, 0.1) * (0.7 + 0.03 * i as f32), c, r * k, 0.85);
+        ball(
+            g,
+            Mat::Leaf,
+            jitter(rng, 0.1) * (0.7 + 0.03 * i as f32),
+            c,
+            r * k,
+            0.85,
+        );
     }
 }
 
@@ -2152,17 +3785,31 @@ pub fn bush(g: &mut Geo, rng: &mut Rng, at: Vec3, r: f32) {
 /// low pads rather than [`bush`]'s ball of clumps, which on bare rock read as round heads.
 pub fn moss(g: &mut Geo, rng: &mut Rng, at: Vec3, out: Vec3, r: f32) {
     let out = vec3(out.x, out.y, 0.0).normalize_or_zero();
-    let along = if out == Vec3::ZERO { Vec3::X } else { vec3(-out.y, out.x, 0.0) };
+    let along = if out == Vec3::ZERO {
+        Vec3::X
+    } else {
+        vec3(-out.y, out.x, 0.0)
+    };
     let across = if out == Vec3::ZERO { Vec3::Y } else { out };
     let tone = rng.range(0.62, 0.78);
     // On open ground a rounder patch, resting on the ground rather than sunk into it.
-    let (reach, ground) = if out == Vec3::ZERO { (0.75, true) } else { (1.5, false) };
+    let (reach, ground) = if out == Vec3::ZERO {
+        (0.75, true)
+    } else {
+        (1.5, false)
+    };
     for i in 0..7 {
         let u = (i as f32 / 6.0 - 0.5) * reach + rng.range(-0.15, 0.15);
         let v = rng.range(-0.35, 0.25);
         let k = rng.range(0.42, 0.56) * (1.0 - 0.35 * u.abs());
         let squash = rng.range(0.4, 0.5);
-        let c = at + (along * u + across * v) * r + if ground { Vec3::Z * r * k * squash } else { Vec3::ZERO };
+        let c = at
+            + (along * u + across * v) * r
+            + if ground {
+                Vec3::Z * r * k * squash
+            } else {
+                Vec3::ZERO
+            };
         ball(g, Mat::Leaf, tone * jitter(rng, 0.08), c, r * k, squash);
     }
     // A few pads hanging over the edge, a little down its face.
@@ -2170,7 +3817,14 @@ pub fn moss(g: &mut Geo, rng: &mut Rng, at: Vec3, out: Vec3, r: f32) {
         for _ in 0..rng.range(1.0, 3.99) as i32 {
             let u = rng.range(-0.5, 0.5);
             let c = at + along * u * r + out * r * 0.56 - Vec3::Z * r * rng.range(0.25, 0.45);
-            ball(g, Mat::Leaf, tone * 0.9 * jitter(rng, 0.08), c, r * rng.range(0.26, 0.34), 0.6);
+            ball(
+                g,
+                Mat::Leaf,
+                tone * 0.9 * jitter(rng, 0.08),
+                c,
+                r * rng.range(0.26, 0.34),
+                0.6,
+            );
         }
     }
 }
@@ -2185,7 +3839,14 @@ pub fn shrub(g: &mut Geo, rng: &mut Rng, at: Vec3, r: f32) {
         let dir = vec3(a.cos(), a.sin(), up);
         let base = at + vec3(a.cos(), a.sin(), 0.0) * r * 0.15 + Vec3::Z * (0.25 + r * 0.25 * t);
         let len = r * (1.0 - 0.35 * t);
-        leaf(g, jitter(rng, 0.1) * (0.85 + 0.2 * t), base, dir, len, len * 0.62);
+        leaf(
+            g,
+            jitter(rng, 0.1) * (0.85 + 0.2 * t),
+            base,
+            dir,
+            len,
+            len * 0.62,
+        );
     }
 }
 
@@ -2201,11 +3862,29 @@ pub fn fence(g: &mut Geo, rng: &mut Rng, a: Vec3, b: Vec3, h: f32) {
     for i in 0..=n {
         let p = a + d * (i as f32 / n as f32);
         let ph = h + rng.range(-0.1, 0.12);
-        cuboid(g, Mat::Oak, jitter(rng, 0.07), p - (u + s) * pw * 0.5, u * pw, s * pw, Vec3::Z * ph, 0.08);
+        cuboid(
+            g,
+            Mat::Oak,
+            jitter(rng, 0.07),
+            p - (u + s) * pw * 0.5,
+            u * pw,
+            s * pw,
+            Vec3::Z * ph,
+            0.08,
+        );
     }
     for z in [h * 0.38, h * 0.78] {
         let k = rng.range(-0.04, 0.04);
-        cuboid(g, Mat::Plank, jitter(rng, 0.06), a + s * (pw * 0.5) + Vec3::Z * (z + k) - u * 0.15, u * (len + 0.3), s * 0.16, Vec3::Z * 0.36, 0.05);
+        cuboid(
+            g,
+            Mat::Plank,
+            jitter(rng, 0.06),
+            a + s * (pw * 0.5) + Vec3::Z * (z + k) - u * 0.15,
+            u * (len + 0.3),
+            s * 0.16,
+            Vec3::Z * 0.36,
+            0.05,
+        );
     }
 }
 
@@ -2215,7 +3894,16 @@ pub fn crate_box(g: &mut Geo, rng: &mut Rng, at: Vec3, dir: Vec3, w: f32) {
     let a = vec3(dir.x, dir.y, 0.0).normalize();
     let b = Vec3::Z.cross(a);
     let o = at - (a + b) * (w * 0.5);
-    cuboid(g, Mat::Plank, jitter(rng, 0.07), o + (a + b) * 0.08, a * (w - 0.16), b * (w - 0.16), Vec3::Z * (w - 0.04), 0.04);
+    cuboid(
+        g,
+        Mat::Plank,
+        jitter(rng, 0.07),
+        o + (a + b) * 0.08,
+        a * (w - 0.16),
+        b * (w - 0.16),
+        Vec3::Z * (w - 0.04),
+        0.04,
+    );
     let t = 0.3;
     let shade = jitter(rng, 0.05) * 0.92;
     // Corner posts and rims top and bottom.
@@ -2224,8 +3912,22 @@ pub fn crate_box(g: &mut Geo, rng: &mut Rng, at: Vec3, dir: Vec3, w: f32) {
         cuboid(g, Mat::Oak, shade, c, a * t, b * t, Vec3::Z * w, 0.05);
     }
     for z in [0.0, w - t] {
-        for (start, along, side) in [(o, a, b), (o + b * (w - t), a, b), (o, b, a), (o + a * (w - t), b, a)] {
-            cuboid(g, Mat::Oak, shade, start + Vec3::Z * z + along * t, along * (w - 2.0 * t), side * t, Vec3::Z * t, 0.05);
+        for (start, along, side) in [
+            (o, a, b),
+            (o + b * (w - t), a, b),
+            (o, b, a),
+            (o + a * (w - t), b, a),
+        ] {
+            cuboid(
+                g,
+                Mat::Oak,
+                shade,
+                start + Vec3::Z * z + along * t,
+                along * (w - 2.0 * t),
+                side * t,
+                Vec3::Z * t,
+                0.05,
+            );
         }
     }
     // A brace across each side, standing proud of the boards.
@@ -2242,25 +3944,75 @@ pub fn hay_bale(g: &mut Geo, rng: &mut Rng, at: Vec3, dir: Vec3, size: Vec3) {
     let a = vec3(dir.x, dir.y, 0.0).normalize();
     let b = Vec3::Z.cross(a);
     let o = at - a * size.x * 0.5 - b * size.y * 0.5;
-    cuboid(g, Mat::Hay, jitter(rng, 0.06), o, a * size.x, b * size.y, Vec3::Z * size.z, 0.22);
+    cuboid(
+        g,
+        Mat::Hay,
+        jitter(rng, 0.06),
+        o,
+        a * size.x,
+        b * size.y,
+        Vec3::Z * size.z,
+        0.22,
+    );
     for t in [0.28, 0.72] {
         let c = o + a * (size.x * t - 0.08) - b * 0.04;
-        cuboid(g, Mat::Bark, 1.0, c - Vec3::Z * 0.03, a * 0.16, b * (size.y + 0.08), Vec3::Z * (size.z + 0.06), 0.0);
+        cuboid(
+            g,
+            Mat::Bark,
+            1.0,
+            c - Vec3::Z * 0.03,
+            a * 0.16,
+            b * (size.y + 0.08),
+            Vec3::Z * (size.z + 0.06),
+            0.0,
+        );
     }
 }
 
 /// A plank trough `len` along `dir` and `w` across at `at` (bottom centre), `h` high, holding
 /// `fill` (water, grain, feed).
 #[allow(clippy::too_many_arguments)]
-pub fn trough(g: &mut Geo, rng: &mut Rng, at: Vec3, dir: Vec3, len: f32, w: f32, h: f32, fill: Mat) {
+pub fn trough(
+    g: &mut Geo,
+    rng: &mut Rng,
+    at: Vec3,
+    dir: Vec3,
+    len: f32,
+    w: f32,
+    h: f32,
+    fill: Mat,
+) {
     let a = vec3(dir.x, dir.y, 0.0).normalize();
     let b = Vec3::Z.cross(a);
     let o = at - a * len * 0.5 - b * w * 0.5;
     let t = 0.24;
-    for (start, along, side, l) in [(o, a, b, len), (o + b * (w - t), a, b, len), (o + b * t, b, a, w - 2.0 * t), (o + b * t + a * (len - t), b, a, w - 2.0 * t)] {
-        cuboid(g, Mat::Plank, jitter(rng, 0.07), start, along * l, side * t, Vec3::Z * h, 0.05);
+    for (start, along, side, l) in [
+        (o, a, b, len),
+        (o + b * (w - t), a, b, len),
+        (o + b * t, b, a, w - 2.0 * t),
+        (o + b * t + a * (len - t), b, a, w - 2.0 * t),
+    ] {
+        cuboid(
+            g,
+            Mat::Plank,
+            jitter(rng, 0.07),
+            start,
+            along * l,
+            side * t,
+            Vec3::Z * h,
+            0.05,
+        );
     }
-    cuboid(g, fill, 1.0, o + (a + b) * t, a * (len - 2.0 * t), b * (w - 2.0 * t), Vec3::Z * (h - 0.2), 0.0);
+    cuboid(
+        g,
+        fill,
+        1.0,
+        o + (a + b) * t,
+        a * (len - 2.0 * t),
+        b * (w - 2.0 * t),
+        Vec3::Z * (h - 0.2),
+        0.0,
+    );
 }
 
 /// A shop sign hanging from an iron bracket at `at` on a wall, reaching `out` (horizontal): a
@@ -2272,7 +4024,14 @@ pub fn sign(g: &mut Geo, rng: &mut Rng, at: Vec3, out: Vec3, w: f32, h: f32) -> 
     let o = vec3(out.x, out.y, 0.0).normalize();
     let reach = w + 0.9;
     rod(g, Mat::Iron, Mat::Iron, 1.0, at, at + o * reach, 0.1, 6);
-    strut(g, Mat::Iron, at - Vec3::Z * 1.2, at + o * (reach * 0.55), Vec3::Z.cross(o), 0.12);
+    strut(
+        g,
+        Mat::Iron,
+        at - Vec3::Z * 1.2,
+        at + o * (reach * 0.55),
+        Vec3::Z.cross(o),
+        0.12,
+    );
     let mut n = Vec3::Z.cross(o);
     if n.dot(super::VIEW) < 0.0 {
         n = -n;
@@ -2282,15 +4041,41 @@ pub fn sign(g: &mut Geo, rng: &mut Rng, at: Vec3, out: Vec3, w: f32, h: f32) -> 
         rod(g, Mat::Iron, Mat::Iron, 1.0, p, p - Vec3::Z * 0.5, 0.05, 4);
     }
     let top = at - Vec3::Z * 0.5;
-    cuboid(g, Mat::Plank, jitter(rng, 0.05), top - Vec3::Z * h - n * 0.12 + o * 0.55, o * w, n * 0.24, Vec3::Z * h, 0.08);
+    cuboid(
+        g,
+        Mat::Plank,
+        jitter(rng, 0.05),
+        top - Vec3::Z * h - n * 0.12 + o * 0.55,
+        o * w,
+        n * 0.24,
+        Vec3::Z * h,
+        0.08,
+    );
     // A darker frame round the face.
     let f = 0.18;
     for side in [0.1, -0.16] {
-        for (u, z, du, dz) in [(0.0, 0.0, w, f), (0.0, h - f, w, f), (0.0, 0.0, f, h), (w - f, 0.0, f, h)] {
-            cuboid(g, Mat::DarkWood, 1.0, top - Vec3::Z * h + o * (0.55 + u) + Vec3::Z * z + n * side, o * du, n * 0.06, Vec3::Z * dz, 0.0);
+        for (u, z, du, dz) in [
+            (0.0, 0.0, w, f),
+            (0.0, h - f, w, f),
+            (0.0, 0.0, f, h),
+            (w - f, 0.0, f, h),
+        ] {
+            cuboid(
+                g,
+                Mat::DarkWood,
+                1.0,
+                top - Vec3::Z * h + o * (0.55 + u) + Vec3::Z * z + n * side,
+                o * du,
+                n * 0.06,
+                Vec3::Z * dz,
+                0.0,
+            );
         }
     }
-    (top + o * (0.55 + w * 0.5) - Vec3::Z * (h * 0.5) + n * 0.16, n)
+    (
+        top + o * (0.55 + w * 0.5) - Vec3::Z * (h * 0.5) + n * 0.16,
+        n,
+    )
 }
 
 /// The middle and normal of the back face of a [`sign`] whose front face is `(face, n)`.
@@ -2304,15 +4089,68 @@ pub fn wheel(g: &mut Geo, rng: &mut Rng, c: Vec3, axis: Vec3, r: f32, w: f32, sp
     let n = axis.normalize();
     let rim = 0.3_f32.min(r * 0.25);
     let shade = jitter(rng, 0.05);
-    lathe(g, Mat::Oak, shade, c - n * (w * 0.5), n, &[(r - rim, 0.0), (r, 0.0), (r, w), (r - rim, w), (r - rim, 0.0)], 24);
-    lathe(g, Mat::Iron, 1.0, c - n * (w * 0.5 + 0.02), n, &[(r - 0.02, 0.0), (r + 0.06, 0.0), (r + 0.06, w + 0.04), (r - 0.02, w + 0.04)], 24);
-    lathe(g, Mat::DarkWood, 1.0, c - n * (w * 0.5 + 0.15), n, &[(0.0, 0.0), (r * 0.18 + 0.1, 0.0), (r * 0.18 + 0.1, w + 0.3), (0.0, w + 0.3)], 10);
-    let e1 = if n.z.abs() > 0.9 { Vec3::X } else { Vec3::Z.cross(n).normalize() };
+    lathe(
+        g,
+        Mat::Oak,
+        shade,
+        c - n * (w * 0.5),
+        n,
+        &[
+            (r - rim, 0.0),
+            (r, 0.0),
+            (r, w),
+            (r - rim, w),
+            (r - rim, 0.0),
+        ],
+        24,
+    );
+    lathe(
+        g,
+        Mat::Iron,
+        1.0,
+        c - n * (w * 0.5 + 0.02),
+        n,
+        &[
+            (r - 0.02, 0.0),
+            (r + 0.06, 0.0),
+            (r + 0.06, w + 0.04),
+            (r - 0.02, w + 0.04),
+        ],
+        24,
+    );
+    lathe(
+        g,
+        Mat::DarkWood,
+        1.0,
+        c - n * (w * 0.5 + 0.15),
+        n,
+        &[
+            (0.0, 0.0),
+            (r * 0.18 + 0.1, 0.0),
+            (r * 0.18 + 0.1, w + 0.3),
+            (0.0, w + 0.3),
+        ],
+        10,
+    );
+    let e1 = if n.z.abs() > 0.9 {
+        Vec3::X
+    } else {
+        Vec3::Z.cross(n).normalize()
+    };
     let e2 = n.cross(e1);
     for k in 0..spokes {
         let a = k as f32 / spokes as f32 * TAU + 0.3;
         let d = e1 * a.cos() + e2 * a.sin();
-        rod(g, Mat::Oak, Mat::Oak, shade, c + d * (r * 0.15), c + d * (r - rim + 0.05), (w * 0.22).min(0.14), 5);
+        rod(
+            g,
+            Mat::Oak,
+            Mat::Oak,
+            shade,
+            c + d * (r * 0.15),
+            c + d * (r - rim + 0.05),
+            (w * 0.22).min(0.14),
+            5,
+        );
     }
 }
 
@@ -2341,8 +4179,26 @@ pub struct Slot {
 /// curved-looking stone blocks over a mortar core, staggered course to course, left open at the
 /// `slots` (fill them with [`round_window`]). Only the half turned to the camera gets blocks;
 /// the back keeps its core.
-pub fn round_wall(g: &mut Geo, rng: &mut Rng, c: Vec3, r: f32, z: (f32, f32), slots: &[Slot], mat: Mat) {
-    g.one_part(|g| lathe(g, Mat::Mortar, 1.0, c + Vec3::Z * z.0, Vec3::Z, &[(r - CORE_IN, 0.0), (r - CORE_IN, z.1 - z.0)], 28));
+pub fn round_wall(
+    g: &mut Geo,
+    rng: &mut Rng,
+    c: Vec3,
+    r: f32,
+    z: (f32, f32),
+    slots: &[Slot],
+    mat: Mat,
+) {
+    g.one_part(|g| {
+        lathe(
+            g,
+            Mat::Mortar,
+            1.0,
+            c + Vec3::Z * z.0,
+            Vec3::Z,
+            &[(r - CORE_IN, 0.0), (r - CORE_IN, z.1 - z.0)],
+            28,
+        )
+    });
     let courses = ((z.1 - z.0) / COURSE).round().max(1.0) as usize;
     let ch = (z.1 - z.0) / courses as f32;
     // The camera looks along -(1, 1): the half from -3/4 pi .. 5/4 pi round (1, 1) shows. That
@@ -2353,7 +4209,12 @@ pub fn round_wall(g: &mut Geo, rng: &mut Rng, c: Vec3, r: f32, z: (f32, f32), sl
     let mut back = Rng::new((c.x * 97.0 + c.y * 13.0 + z.0 * 7.0).to_bits() as u64 ^ 0x70E7);
     for k in 0..courses {
         let (c0, c1) = (z.0 + k as f32 * ch + 0.04, z.0 + (k + 1) as f32 * ch - 0.04);
-        let start = face - PI * 0.62 + if k % 2 == 0 { 0.0 } else { rng.range(0.18, 0.3) };
+        let start = face - PI * 0.62
+            + if k % 2 == 0 {
+                0.0
+            } else {
+                rng.range(0.18, 0.3)
+            };
         let end = face + PI * 0.62;
         let mut a = start;
         let mut reached = start;
@@ -2379,7 +4240,16 @@ pub fn round_wall(g: &mut Geo, rng: &mut Rng, c: Vec3, r: f32, z: (f32, f32), sl
 
 /// One block of a [`round_wall`] course from angle `a.0` to `a.1`, unless a slot is there.
 #[allow(clippy::too_many_arguments)]
-fn round_block(g: &mut Geo, rng: &mut Rng, c: Vec3, r: f32, (a0, a1): (f32, f32), (c0, c1): (f32, f32), slots: &[Slot], mat: Mat) {
+fn round_block(
+    g: &mut Geo,
+    rng: &mut Rng,
+    c: Vec3,
+    r: f32,
+    (a0, a1): (f32, f32),
+    (c0, c1): (f32, f32),
+    slots: &[Slot],
+    mat: Mat,
+) {
     let mid = (a0 + a1) * 0.5;
     let half = (a1 - a0) * 0.5 * r + 0.06;
     let hit = slots.iter().any(|s| {
@@ -2395,7 +4265,16 @@ fn round_block(g: &mut Geo, rng: &mut Rng, c: Vec3, r: f32, (a0, a1): (f32, f32)
     let sag = r - (p0 + p1).length() * 0.5;
     let proud = rng.range(0.02, 0.09);
     let o = c + p0 + n * (sag - 0.12) + Vec3::Z * c0;
-    cuboid(g, mat, jitter(rng, 0.06), o + (p1 - p0).normalize() * 0.04, (p1 - p0) * (1.0 - 0.08 / (p1 - p0).length()), Vec3::Z * (c1 - c0), n * (0.12 + proud), BEVEL);
+    cuboid(
+        g,
+        mat,
+        jitter(rng, 0.06),
+        o + (p1 - p0).normalize() * 0.04,
+        (p1 - p0) * (1.0 - 0.08 / (p1 - p0).length()),
+        Vec3::Z * (c1 - c0),
+        n * (0.12 + proud),
+        BEVEL,
+    );
 }
 
 /// How far a [`round_wall`]'s mortar core stands inside its radius (on the flats between its
@@ -2405,7 +4284,10 @@ const CORE_IN: f32 = 0.08;
 /// How far the dark of a [`round_window`] stands inside the wall's radius: in front of the
 /// mortar core, or the core shows between the jambs.
 const SLIT_IN: f32 = 0.06;
-const _: () = assert!(SLIT_IN < CORE_IN, "a tower's slits must stand in front of its mortar core");
+const _: () = assert!(
+    SLIT_IN < CORE_IN,
+    "a tower's slits must stand in front of its mortar core"
+);
 
 /// Fills a [`Slot`] of a [`round_wall`] round `c`, radius `r`: dark glass or a dark slit set
 /// back in the wall, dressed jambs and a lintel (or a round head when `arched`), and a sill.
@@ -2414,54 +4296,163 @@ pub fn round_window(g: &mut Geo, rng: &mut Rng, c: Vec3, r: f32, s: Slot, mat: M
     let t = vec3(-n.y, n.x, 0.0);
     let at = |u: f32, zz: f32, d: f32| c + n * (r + d) + t * u + Vec3::Z * zz;
     let (w, (z0, z1)) = (s.w, s.z);
-    cuboid(g, Mat::Interior, 1.0, at(-w * 0.5, z0, -SLIT_IN), t * w, Vec3::Z * (z1 - z0), n * 0.04, 0.0);
+    cuboid(
+        g,
+        Mat::Interior,
+        1.0,
+        at(-w * 0.5, z0, -SLIT_IN),
+        t * w,
+        Vec3::Z * (z1 - z0),
+        n * 0.04,
+        0.0,
+    );
     for side in [-1.0f32, 1.0] {
         let u0 = if side < 0.0 { -w * 0.5 - 0.42 } else { w * 0.5 };
-        cuboid(g, mat, jitter(rng, 0.05), at(u0, z0, -0.25), t * 0.42, Vec3::Z * (z1 - z0), n * 0.4, BEVEL);
+        cuboid(
+            g,
+            mat,
+            jitter(rng, 0.05),
+            at(u0, z0, -0.25),
+            t * 0.42,
+            Vec3::Z * (z1 - z0),
+            n * 0.4,
+            BEVEL,
+        );
     }
     if arched {
         let rr = w * 0.5 + 0.42;
         let pieces = 5;
         for i in 0..pieces {
-            let (b0, b1) = (i as f32 / pieces as f32 * PI, (i + 1) as f32 / pieces as f32 * PI);
+            let (b0, b1) = (
+                i as f32 / pieces as f32 * PI,
+                (i + 1) as f32 / pieces as f32 * PI,
+            );
             let m = (b0 + b1) * 0.5;
             let radial = t * m.cos() + Vec3::Z * m.sin();
             let tangent = -t * m.sin() + Vec3::Z * m.cos();
             let len = (b1 - b0) * (rr - 0.21) - 0.05;
             let o = at(0.0, z1, -0.25) + radial * (w * 0.5) - tangent * (len * 0.5);
-            cuboid(g, mat, jitter(rng, 0.05), o, tangent * len, radial * 0.42, n * 0.4, BEVEL);
+            cuboid(
+                g,
+                mat,
+                jitter(rng, 0.05),
+                o,
+                tangent * len,
+                radial * 0.42,
+                n * 0.4,
+                BEVEL,
+            );
         }
-        cuboid(g, Mat::Interior, 1.0, at(-w * 0.5, z1, -SLIT_IN), t * w, Vec3::Z * (w * 0.45), n * 0.04, 0.0);
+        cuboid(
+            g,
+            Mat::Interior,
+            1.0,
+            at(-w * 0.5, z1, -SLIT_IN),
+            t * w,
+            Vec3::Z * (w * 0.45),
+            n * 0.04,
+            0.0,
+        );
     } else {
-        cuboid(g, mat, jitter(rng, 0.05), at(-w * 0.5 - 0.5, z1, -0.25), t * (w + 1.0), Vec3::Z * 0.45, n * 0.42, BEVEL);
+        cuboid(
+            g,
+            mat,
+            jitter(rng, 0.05),
+            at(-w * 0.5 - 0.5, z1, -0.25),
+            t * (w + 1.0),
+            Vec3::Z * 0.45,
+            n * 0.42,
+            BEVEL,
+        );
     }
-    cuboid(g, mat, 1.05, at(-w * 0.5 - 0.5, z0 - 0.32, -0.25), t * (w + 1.0), Vec3::Z * 0.32, n * 0.55, BEVEL);
+    cuboid(
+        g,
+        mat,
+        1.05,
+        at(-w * 0.5 - 0.5, z0 - 0.32, -0.25),
+        t * (w + 1.0),
+        Vec3::Z * 0.32,
+        n * 0.55,
+        BEVEL,
+    );
 }
 
 /// A ring of stone corbels round a tower of radius `r` at `c` (its foot), under a course that
 /// steps out `out` from `z` to `z + h`: where a tower's roof or its battlements are carried
 /// out over the wall.
 #[allow(clippy::too_many_arguments)]
-pub fn corbel_ring(g: &mut Geo, rng: &mut Rng, c: Vec3, r: f32, z: f32, out: f32, h: f32, mat: Mat) {
+pub fn corbel_ring(
+    g: &mut Geo,
+    rng: &mut Rng,
+    c: Vec3,
+    r: f32,
+    z: f32,
+    out: f32,
+    h: f32,
+    mat: Mat,
+) {
     let n = (TAU * r / 1.1).round().max(6.0) as usize;
     for k in 0..n {
         let a = (k as f32 + 0.5) / n as f32 * TAU;
         let d = round(a);
         let t = vec3(-d.y, d.x, 0.0);
-        cuboid(g, mat, jitter(rng, 0.06), c + d * (r - 0.2) - t * 0.25 + Vec3::Z * (z - 0.75), t * 0.5, Vec3::Z * 0.75, d * (out + 0.2), BEVEL);
+        cuboid(
+            g,
+            mat,
+            jitter(rng, 0.06),
+            c + d * (r - 0.2) - t * 0.25 + Vec3::Z * (z - 0.75),
+            t * 0.5,
+            Vec3::Z * 0.75,
+            d * (out + 0.2),
+            BEVEL,
+        );
     }
-    g.one_part(|g| lathe(g, mat, 1.0, c + Vec3::Z * z, Vec3::Z, &[(r - 0.2, 0.0), (r + out, 0.0), (r + out, h), (r - 0.2, h)], 28));
-    lathe(g, mat, 0.97, c + Vec3::Z * (z + h), Vec3::Z, &[(r + out + 0.05, 0.0), (r + out + 0.05, 0.12), (0.0, 0.12)], 28);
+    g.one_part(|g| {
+        lathe(
+            g,
+            mat,
+            1.0,
+            c + Vec3::Z * z,
+            Vec3::Z,
+            &[(r - 0.2, 0.0), (r + out, 0.0), (r + out, h), (r - 0.2, h)],
+            28,
+        )
+    });
+    lathe(
+        g,
+        mat,
+        0.97,
+        c + Vec3::Z * (z + h),
+        Vec3::Z,
+        &[(r + out + 0.05, 0.0), (r + out + 0.05, 0.12), (0.0, 0.12)],
+        28,
+    );
 }
 
 /// A conical roof of chunky tiles over a round tower: its eave a ring of radius `r` round `c`,
 /// its point `h` above. Courses run round the cone, fewer tiles to a course towards the point,
 /// each tile tucked under the course above, on dark boards, with a ridge-tile cap and an iron
 /// finial on the point. Returns the point.
-pub fn cone_roof(g: &mut Geo, rng: &mut Rng, tile: Mat, c: Vec3, r: f32, h: f32, scale: f32) -> Vec3 {
+pub fn cone_roof(
+    g: &mut Geo,
+    rng: &mut Rng,
+    tile: Mat,
+    c: Vec3,
+    r: f32,
+    h: f32,
+    scale: f32,
+) -> Vec3 {
     let apex = c + Vec3::Z * h;
     let slant = (r * r + h * h).sqrt();
-    lathe(g, Mat::DarkWood, 0.8, c - Vec3::Z * 0.1, Vec3::Z, &[(r - 0.05, 0.0), (0.0, h - 0.1)], 24);
+    lathe(
+        g,
+        Mat::DarkWood,
+        0.8,
+        c - Vec3::Z * 0.1,
+        Vec3::Z,
+        &[(r - 0.05, 0.0), (0.0, h - 0.1)],
+        24,
+    );
     let step = TILE_STEP * scale;
     let rows = (slant / step).ceil() as usize;
     for row in 0..rows {
@@ -2491,15 +4482,44 @@ pub fn cone_roof(g: &mut Geo, rng: &mut Rng, tile: Mat, c: Vec3, r: f32, h: f32,
             let o = apex + down * (s1 - l) - across * (tw * 0.5) + up * 0.02;
             let shade = jitter(rng, 0.12) * if row == 0 { 0.92 } else { 1.0 };
             let first = g.vertices.len();
-            pantile(g, tile, shade, o, across, along, thick, (tw - 0.1 * scale, l), TILE_T * scale, TILE_ARCH);
+            pantile(
+                g,
+                tile,
+                shade,
+                o,
+                across,
+                along,
+                thick,
+                (tw - 0.1 * scale, l),
+                TILE_T * scale,
+                TILE_ARCH,
+            );
             tuck(g, first, o, along, l);
             mottle(g, first, tile, o);
         }
     }
     // A cap of ridge tile over the point, and an iron finial.
-    let cap = if tile == Mat::Tile { Mat::TileRidge } else { tile };
+    let cap = if tile == Mat::Tile {
+        Mat::TileRidge
+    } else {
+        tile
+    };
     let cr = r * 0.2;
-    lathe(g, cap, 0.95, apex - Vec3::Z * (h * 0.2 + 0.1), Vec3::Z, &[(0.0, -0.05), (cr + 0.35, 0.0), (cr * 0.4 + 0.25, h * 0.2 + 0.3), (0.18, h * 0.2 + 0.6), (0.0, h * 0.2 + 0.7)], 12);
+    lathe(
+        g,
+        cap,
+        0.95,
+        apex - Vec3::Z * (h * 0.2 + 0.1),
+        Vec3::Z,
+        &[
+            (0.0, -0.05),
+            (cr + 0.35, 0.0),
+            (cr * 0.4 + 0.25, h * 0.2 + 0.3),
+            (0.18, h * 0.2 + 0.6),
+            (0.0, h * 0.2 + 0.7),
+        ],
+        12,
+    );
     apex + Vec3::Z * 0.6
 }
 
@@ -2507,7 +4527,17 @@ pub fn cone_roof(g: &mut Geo, rng: &mut Rng, tile: Mat, c: Vec3, r: f32, h: f32,
 /// row of corbels, with merlons along its top and a coping on each. A corbel that would meet
 /// one of `keep` (openings and whatever hangs round them, as wall rectangles) is left out.
 #[allow(clippy::too_many_arguments)]
-pub fn battlements(g: &mut Geo, rng: &mut Rng, f: &Frame, len: f32, z: f32, out: f32, h: f32, keep: &[Hole], mat: Mat) {
+pub fn battlements(
+    g: &mut Geo,
+    rng: &mut Rng,
+    f: &Frame,
+    len: f32,
+    z: f32,
+    out: f32,
+    h: f32,
+    keep: &[Hole],
+    mat: Mat,
+) {
     // Corbels under the parapet.
     let n = (len / 1.25).round().max(1.0) as usize;
     let step = len / n as f32;
@@ -2515,7 +4545,9 @@ pub fn battlements(g: &mut Geo, rng: &mut Rng, f: &Frame, len: f32, z: f32, out:
         for k in 0..n {
             let u = (k as f32 + 0.5) * step;
             let (us, zs) = ((u - 0.28, u + 0.28), (z - 0.8, z));
-            if keep.iter().any(|h| h.u.0 < us.1 + 0.05 && h.u.1 > us.0 - 0.05 && h.z.0 < zs.1 && h.z.1 > zs.0 - 0.05) {
+            if keep.iter().any(|h| {
+                h.u.0 < us.1 + 0.05 && h.u.1 > us.0 - 0.05 && h.z.0 < zs.1 && h.z.1 > zs.0 - 0.05
+            }) {
                 continue;
             }
             f.boxed(g, mat, jitter(rng, 0.06), us, zs, (-0.2, out), BEVEL);
@@ -2532,7 +4564,15 @@ pub fn battlements(g: &mut Geo, rng: &mut Rng, f: &Frame, len: f32, z: f32, out:
         while u < end - 0.05 {
             let l = rng.range(1.3, 1.9).min(end - u);
             let u0 = u.max(-out);
-            f.boxed(g, mat, jitter(rng, 0.06), (u0 + 0.03, u + l - 0.03), (c0, c1), (-WALL - 0.1, out + rng.range(0.0, 0.06)), BEVEL);
+            f.boxed(
+                g,
+                mat,
+                jitter(rng, 0.06),
+                (u0 + 0.03, u + l - 0.03),
+                (c0, c1),
+                (-WALL - 0.1, out + rng.range(0.0, 0.06)),
+                BEVEL,
+            );
             u += l;
         }
     }
@@ -2543,8 +4583,24 @@ pub fn battlements(g: &mut Geo, rng: &mut Rng, f: &Frame, len: f32, z: f32, out:
         let mid = -out + k as f32 * gap;
         let w = if k == 0 || k == m { 1.3 } else { 1.15 };
         let (u0, u1) = ((mid - w * 0.5).max(-out), (mid + w * 0.5).min(len + out));
-        f.boxed(g, mat, jitter(rng, 0.07), (u0 + 0.03, u1 - 0.03), (z + h, z + h + 1.05), (-WALL - 0.05, out - 0.02), BEVEL);
-        f.boxed(g, mat, 0.95, (u0 - 0.04, u1 + 0.04), (z + h + 1.05, z + h + 1.3), (-WALL - 0.1, out + 0.06), BEVEL);
+        f.boxed(
+            g,
+            mat,
+            jitter(rng, 0.07),
+            (u0 + 0.03, u1 - 0.03),
+            (z + h, z + h + 1.05),
+            (-WALL - 0.05, out - 0.02),
+            BEVEL,
+        );
+        f.boxed(
+            g,
+            mat,
+            0.95,
+            (u0 - 0.04, u1 + 0.04),
+            (z + h + 1.05, z + h + 1.3),
+            (-WALL - 0.1, out + 0.06),
+            BEVEL,
+        );
     }
 }
 
@@ -2552,14 +4608,32 @@ pub fn battlements(g: &mut Geo, rng: &mut Rng, f: &Frame, len: f32, z: f32, out:
 /// under a roof of half span `hs` and `rise`, its foot centred on `base`, across `s`, `depth`
 /// deep behind it along `-r`. One part, so no ink runs between the steps.
 #[allow(clippy::too_many_arguments)]
-pub fn stepped_gable(g: &mut Geo, mat: Mat, base: Vec3, s: Vec3, r: Vec3, hs: f32, rise: f32, depth: f32) {
+pub fn stepped_gable(
+    g: &mut Geo,
+    mat: Mat,
+    base: Vec3,
+    s: Vec3,
+    r: Vec3,
+    hs: f32,
+    rise: f32,
+    depth: f32,
+) {
     let steps = 8;
     g.one_part(|g| {
         for i in 0..steps {
             let z0 = rise * i as f32 / steps as f32;
             let z1 = rise * (i + 1) as f32 / steps as f32;
             let w = hs * (1.0 - (i as f32 + 0.5) / steps as f32);
-            cuboid(g, mat, 0.97, base - s * w - r * depth + Vec3::Z * z0, s * w * 2.0, r * depth, Vec3::Z * (z1 - z0), 0.0);
+            cuboid(
+                g,
+                mat,
+                0.97,
+                base - s * w - r * depth + Vec3::Z * z0,
+                s * w * 2.0,
+                r * depth,
+                Vec3::Z * (z1 - z0),
+                0.0,
+            );
         }
     });
 }
@@ -2574,7 +4648,21 @@ pub fn banner(g: &mut Geo, at: Vec3, h: f32, dir: Vec3, w: f32, fh: f32) {
 pub fn banner_mat(g: &mut Geo, mat: Mat, at: Vec3, h: f32, dir: Vec3, w: f32, fh: f32) {
     g.roof_top(|g| {
         rod(g, Mat::Oak, Mat::Oak, 1.0, at, at + Vec3::Z * h, 0.16, 6);
-        lathe(g, Mat::Gold, 1.0, at + Vec3::Z * h, Vec3::Z, &[(0.0, 0.0), (0.24, 0.05), (0.28, 0.2), (0.2, 0.36), (0.0, 0.42)], 8);
+        lathe(
+            g,
+            Mat::Gold,
+            1.0,
+            at + Vec3::Z * h,
+            Vec3::Z,
+            &[
+                (0.0, 0.0),
+                (0.24, 0.05),
+                (0.28, 0.2),
+                (0.2, 0.36),
+                (0.0, 0.42),
+            ],
+            8,
+        );
         let d = vec3(dir.x, dir.y, 0.0).normalize();
         let side = Vec3::Z.cross(d);
         let top = at + Vec3::Z * (h - 0.15);
@@ -2590,15 +4678,43 @@ pub fn banner_mat(g: &mut Geo, mat: Mat, at: Vec3, h: f32, dir: Vec3, w: f32, fh
                 let nn = (a1 - a0).cross(Vec3::Z).normalize();
                 if k + 1 < n {
                     for s in [1.0f32, -1.0] {
-                        g.face(mat, 1.0, nn * s, &[a0 + nn * 0.05 * s, a1 + nn * 0.05 * s, a1 - Vec3::Z * h1 + nn * 0.05 * s, a0 - Vec3::Z * h0 + nn * 0.05 * s], &[vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(1.0, 1.0), vec2(0.0, 1.0)]);
+                        g.face(
+                            mat,
+                            1.0,
+                            nn * s,
+                            &[
+                                a0 + nn * 0.05 * s,
+                                a1 + nn * 0.05 * s,
+                                a1 - Vec3::Z * h1 + nn * 0.05 * s,
+                                a0 - Vec3::Z * h0 + nn * 0.05 * s,
+                            ],
+                            &[
+                                vec2(0.0, 0.0),
+                                vec2(1.0, 0.0),
+                                vec2(1.0, 1.0),
+                                vec2(0.0, 1.0),
+                            ],
+                        );
                     }
                 } else {
                     for s in [1.0f32, -1.0] {
                         let o = nn * 0.05 * s;
                         let m0 = a0 - Vec3::Z * (h0 * 0.5);
                         let m1 = (a0 + a1) * 0.5 - Vec3::Z * (h0 * 0.5);
-                        g.face(mat, 1.0, nn * s, &[a0 + o, a1 + o, m1 + o, m0 + o], &[vec2(0.0, 0.0); 4]);
-                        g.face(mat, 1.0, nn * s, &[m0 + o, m1 + o, a1 - Vec3::Z * h1 + o, a0 - Vec3::Z * h0 + o], &[vec2(0.0, 0.0); 4]);
+                        g.face(
+                            mat,
+                            1.0,
+                            nn * s,
+                            &[a0 + o, a1 + o, m1 + o, m0 + o],
+                            &[vec2(0.0, 0.0); 4],
+                        );
+                        g.face(
+                            mat,
+                            1.0,
+                            nn * s,
+                            &[m0 + o, m1 + o, a1 - Vec3::Z * h1 + o, a0 - Vec3::Z * h0 + o],
+                            &[vec2(0.0, 0.0); 4],
+                        );
                     }
                 }
             }
@@ -2613,7 +4729,14 @@ pub fn verge(g: &mut Geo, rng: &mut Rng, at: Vec2, size: f32) {
         let angle = i as f32 * 2.4 + rng.range(-0.3, 0.3);
         let d = Vec2::from_angle(angle);
         let r = size * rng.range(0.35, 0.7);
-        stone(g, rng, Mat::Rock, (at + d * size * 0.55).extend(0.), vec3(1., 0.72, 0.46) * r, angle);
+        stone(
+            g,
+            rng,
+            Mat::Rock,
+            (at + d * size * 0.55).extend(0.),
+            vec3(1., 0.72, 0.46) * r,
+            angle,
+        );
     }
     for i in 0..12 {
         let a = i as f32 * 2.4 + rng.range(-0.18, 0.18);
@@ -2633,6 +4756,13 @@ pub fn chips(g: &mut Geo, rng: &mut Rng, at: Vec2, along: Vec2) {
         let p = at + along * rng.range(-1., 1.) + d * rng.range(0.1, 0.45);
         let size = rng.range(0.3, 0.68);
         let mat = if i % 3 == 0 { Mat::Bark } else { Mat::Plank };
-        stone(g, rng, mat, p.extend(0.04), vec3(size, size * 0.44, 0.16), d.y.atan2(d.x));
+        stone(
+            g,
+            rng,
+            mat,
+            p.extend(0.04),
+            vec3(size, size * 0.44, 0.16),
+            d.y.atan2(d.x),
+        );
     }
 }

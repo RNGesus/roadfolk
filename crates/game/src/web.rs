@@ -35,7 +35,11 @@ fn decode(s: &str) -> String {
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
     while i < b.len() {
-        match (b[i], b.get(i + 1).copied().and_then(hex), b.get(i + 2).copied().and_then(hex)) {
+        match (
+            b[i],
+            b.get(i + 1).copied().and_then(hex),
+            b.get(i + 2).copied().and_then(hex),
+        ) {
             (b'+', ..) => out.push(b' '),
             (b'%', Some(hi), Some(lo)) => {
                 out.push(hi * 16 + lo);
@@ -85,7 +89,11 @@ pub fn observer() -> impl FnMut(&crate::menu::App) {
         let asked = browser::requests();
         let game = &app.game;
         if app.panel().is_none() && pods.as_ref().is_none_or(|p| p.0 != game.world.seed) {
-            pods = Some((game.world.seed, game.world.tick, sim::pods::Planner::new(&game.world)));
+            pods = Some((
+                game.world.seed,
+                game.world.tick,
+                sim::pods::Planner::new(&game.world),
+            ));
         }
         if let Some((_, _, planner)) = &mut pods {
             planner.step(PLAN_BUDGET);
@@ -93,19 +101,37 @@ pub fn observer() -> impl FnMut(&crate::menu::App) {
         if asked & browser::SAVE != 0 {
             let world = &game.world;
             // Numbers only (see `agent`); the seed as a string, since a u64 doesn't fit a JS number.
-            let meta = format!(r#"{{"tick":{},"seed":"{}","buildings":{},"roads":{},"flags":{}}}"#,
-                world.tick, world.seed, world.buildings.len(), world.roads.len(), world.flags.len());
+            let meta = format!(
+                r#"{{"tick":{},"seed":"{}","buildings":{},"roads":{},"flags":{}}}"#,
+                world.tick,
+                world.seed,
+                world.buildings.len(),
+                world.roads.len(),
+                world.flags.len()
+            );
             browser::saved(&meta, &world.to_bytes());
         }
         let full = asked & browser::FULL_STATE != 0;
         if full || now >= next {
             let walk = game.walk.as_ref().map(|w| w.agent_positions(&game.world));
-            let focus = browser::focus().and_then(|n| crate::walk::steering::Focus::parse(&game.world.map, &n));
-            let plan = pods.as_ref().map(|(_, tick, planner)| agent::pod_plan(&game.world, *tick, planner));
-            if marks.as_ref().is_none_or(|m| m.key != landmarks::Landmarks::key(&game.world)) {
+            let focus = browser::focus()
+                .and_then(|n| crate::walk::steering::Focus::parse(&game.world.map, &n));
+            let plan = pods
+                .as_ref()
+                .map(|(_, tick, planner)| agent::pod_plan(&game.world, *tick, planner));
+            if marks
+                .as_ref()
+                .is_none_or(|m| m.key != landmarks::Landmarks::key(&game.world))
+            {
                 marks = Some(landmarks::Landmarks::new(&game.world, &game.regions));
             }
-            let snapshot = agent::snapshot(app, full, focus.as_ref(), plan.as_deref(), marks.as_ref().unwrap());
+            let snapshot = agent::snapshot(
+                app,
+                full,
+                focus.as_ref(),
+                plan.as_deref(),
+                marks.as_ref().unwrap(),
+            );
             browser::publish(&snapshot, game, walk.as_deref());
             next = now + 0.25;
         }
@@ -131,8 +157,16 @@ mod browser {
         /// Copies that text into the game's memory at `ptr`.
         fn roadfolk_tune_take(ptr: *mut u8);
         fn roadfolk_agent_enabled() -> u32;
-        fn roadfolk_snapshot(ptr: *const u8, len: usize, positions: *const f32, cols: u32, rows: u32,
-            origin_x: f32, origin_y: f32, scale: f32);
+        fn roadfolk_snapshot(
+            ptr: *const u8,
+            len: usize,
+            positions: *const f32,
+            cols: u32,
+            rows: u32,
+            origin_x: f32,
+            origin_y: f32,
+            scale: f32,
+        );
         /// The page's pending requests as [`SAVE`] | [`FULL_STATE`] bits; reading clears them.
         fn roadfolk_agent_requests() -> u32;
         /// Answers a save request: JSON about the world, then its [`sim::World::to_bytes`] bytes.
@@ -148,7 +182,9 @@ mod browser {
     pub fn focus() -> Option<Vec<i32>> {
         let mut buf = vec![0i32; FOCUS_CAP];
         // SAFETY: roadfolk.js writes at most `cap` aligned i32s into the buffer.
-        let len = usize::try_from(unsafe { roadfolk_agent_focus(buf.as_mut_ptr(), FOCUS_CAP as u32) }).ok()?;
+        let len =
+            usize::try_from(unsafe { roadfolk_agent_focus(buf.as_mut_ptr(), FOCUS_CAP as u32) })
+                .ok()?;
         buf.truncate(len.min(FOCUS_CAP));
         Some(buf)
     }
@@ -184,14 +220,26 @@ mod browser {
         let map = &game.world.map;
         let (positions, origin, scale) = match walk {
             Some(screen) => (screen, Vec2::ZERO, 1.),
-            None => (&game.node_pos[..], game.view.to_screen(Vec2::ZERO), game.view.z()),
+            None => (
+                &game.node_pos[..],
+                game.view.to_screen(Vec2::ZERO),
+                game.view.z(),
+            ),
         };
         // SAFETY: roadfolk.js copies both slices synchronously. Vec2 is a repr(C) pair of
         // floats; both views supply one entry per map node.
         assert_eq!(positions.len(), map.len());
         unsafe {
-            roadfolk_snapshot(snapshot.as_ptr(), snapshot.len(), positions.as_ptr().cast(),
-                map.w, map.h, origin.x, origin.y, scale);
+            roadfolk_snapshot(
+                snapshot.as_ptr(),
+                snapshot.len(),
+                positions.as_ptr().cast(),
+                map.w,
+                map.h,
+                origin.x,
+                origin.y,
+                scale,
+            );
         }
     }
 
@@ -220,9 +268,15 @@ mod tests {
 
     #[test]
     fn query_becomes_arguments() {
-        assert_eq!(query_args("demo&seed=7&zoom=2.8"), ["--demo", "--seed", "7", "--zoom", "2.8"]);
+        assert_eq!(
+            query_args("demo&seed=7&zoom=2.8"),
+            ["--demo", "--seed", "7", "--zoom", "2.8"]
+        );
         assert_eq!(query_args(""), Vec::<String>::new());
-        assert_eq!(query_args("kinds=Mill%2CWell&x=a+b"), ["--kinds", "Mill,Well", "--x", "a b"]);
+        assert_eq!(
+            query_args("kinds=Mill%2CWell&x=a+b"),
+            ["--kinds", "Mill,Well", "--x", "a b"]
+        );
         let (args, errors) = crate::args::Args::parse(query_args("seed=7&map-size=128"));
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(args.map_size, Some(128));

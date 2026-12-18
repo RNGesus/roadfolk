@@ -74,8 +74,12 @@ pub fn watch(path: &str) {
 pub fn poll() {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let Ok(mut w) = source::WATCHED.lock() else { return };
-        let Some((path, seen)) = w.as_mut() else { return };
+        let Ok(mut w) = source::WATCHED.lock() else {
+            return;
+        };
+        let Some((path, seen)) = w.as_mut() else {
+            return;
+        };
         let modified = std::fs::metadata(&*path).and_then(|m| m.modified()).ok();
         if modified.is_some() && modified != *seen {
             *seen = modified;
@@ -97,18 +101,38 @@ mod tests {
 
     #[test]
     fn reads_values_and_skips_comments() {
-        let knobs = parse("# a comment\nring.alpha = 0.25   # 0..1  opacity\n\nbad line\nring.rise=28\nnan = NaN\n");
-        assert_eq!(knobs, [("ring.alpha".to_owned(), 0.25), ("ring.rise".to_owned(), 28.0)]);
+        let knobs = parse(
+            "# a comment\nring.alpha = 0.25   # 0..1  opacity\n\nbad line\nring.rise=28\nnan = NaN\n",
+        );
+        assert_eq!(
+            knobs,
+            [
+                ("ring.alpha".to_owned(), 0.25),
+                ("ring.rise".to_owned(), 28.0)
+            ]
+        );
     }
 
     #[test]
     fn the_built_in_file_has_a_range_for_every_knob() {
-        for line in BUILT_IN.lines().filter(|l| l.contains('=') && !l.trim_start().starts_with('#') && !l.starts_with('@')) {
-            let (knob, note) = line.split_once('#').unwrap_or_else(|| panic!("no `# min..max` on {line:?}"));
-            let (min, max) = note.split_whitespace().next().and_then(|r| r.split_once("..")).unwrap_or_else(|| panic!("no `min..max` on {line:?}"));
+        for line in BUILT_IN
+            .lines()
+            .filter(|l| l.contains('=') && !l.trim_start().starts_with('#') && !l.starts_with('@'))
+        {
+            let (knob, note) = line
+                .split_once('#')
+                .unwrap_or_else(|| panic!("no `# min..max` on {line:?}"));
+            let (min, max) = note
+                .split_whitespace()
+                .next()
+                .and_then(|r| r.split_once(".."))
+                .unwrap_or_else(|| panic!("no `min..max` on {line:?}"));
             let (min, max): (f32, f32) = (min.parse().unwrap(), max.parse().unwrap());
             let value: f32 = knob.split_once('=').unwrap().1.trim().parse().unwrap();
-            assert!(min < max && (min..=max).contains(&value), "{line:?} out of its range");
+            assert!(
+                min < max && (min..=max).contains(&value),
+                "{line:?} out of its range"
+            );
         }
     }
 }

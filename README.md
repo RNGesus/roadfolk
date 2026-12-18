@@ -299,6 +299,7 @@ are not read by the game. The illustrated paintings in `sprites/illustrated/` an
 ## Testing
 
 ```sh
+cargo fmt --all -- --check
 cargo test -q --locked --workspace
 ./tools/test-walk.sh                 # Linux with Xvfb, xauth and Mesa
 cargo clippy --workspace --all-targets -- -D warnings

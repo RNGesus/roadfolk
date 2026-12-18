@@ -1,7 +1,7 @@
 //! Worker poses and their tools, sampled by the game's pixel settler renderer.
 
-use crate::shape::{Scene, V3};
 use crate::Mat::*;
+use crate::shape::{Scene, V3};
 
 /// What a worker does out of doors, each shown in [`POSE_FRAMES`] frames by [`worker`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -23,7 +23,15 @@ pub enum Pose {
 }
 
 impl Pose {
-    pub const ALL: [Pose; 7] = [Pose::Chop, Pose::Pick, Pose::Dig, Pose::Fish, Pose::Reap, Pose::Sow, Pose::Shoot];
+    pub const ALL: [Pose; 7] = [
+        Pose::Chop,
+        Pose::Pick,
+        Pose::Dig,
+        Pose::Fish,
+        Pose::Reap,
+        Pose::Sow,
+        Pose::Shoot,
+    ];
 }
 
 /// Frames of each [`Pose`].
@@ -38,7 +46,13 @@ pub fn worker(pose: Pose, frame: usize) -> (Scene, [V3; 2], f32) {
     let mut s = Scene::new(10, 10, 11);
     let o = |p: V3| [p[0] + WORKER_OFFSET, p[1] + WORKER_OFFSET, p[2]];
     let f = frame % POSE_FRAMES;
-    let lerp = |a: V3, b: V3, k: f32| [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+    let lerp = |a: V3, b: V3, k: f32| {
+        [
+            a[0] + (b[0] - a[0]) * k,
+            a[1] + (b[1] - a[1]) * k,
+            a[2] + (b[2] - a[2]) * k,
+        ]
+    };
     let dir = |a: V3, b: V3| {
         let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
         let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(1e-6);
@@ -48,30 +62,79 @@ pub fn worker(pose: Pose, frame: usize) -> (Scene, [V3; 2], f32) {
     let (hands, stride): ([V3; 2], f32) = match pose {
         Pose::Chop | Pose::Pick => {
             // The hands on the haft, the haft's direction (in x–z), from raised to the strike.
-            let (h, u) = [([1.7, 2.0, 7.3], [-0.6, 0.0, 0.8]), ([3.0, 2.0, 6.2], [0.5, 0.0, 0.87]), ([3.3, 2.0, 3.7], [0.82, 0.0, -0.57])][f];
+            let (h, u) = [
+                ([1.7, 2.0, 7.3], [-0.6, 0.0, 0.8]),
+                ([3.0, 2.0, 6.2], [0.5, 0.0, 0.87]),
+                ([3.3, 2.0, 3.7], [0.82, 0.0, -0.57]),
+            ][f];
             let head = [h[0] + u[0] * 2.4, h[1], h[2] + u[2] * 2.4];
-            s.rod(Beam, o([h[0] - u[0] * 0.4, h[1], h[2] - u[2] * 0.4]), o(head), 0.22).tone(2);
+            s.rod(
+                Beam,
+                o([h[0] - u[0] * 0.4, h[1], h[2] - u[2] * 0.4]),
+                o(head),
+                0.22,
+            )
+            .tone(2);
             // The cutting edge leads the swing: perpendicular to the haft, ahead of it.
             let e = [u[2], 0.0, -u[0]];
             if pose == Pose::Chop {
-                s.obox(Iron, o([head[0] + e[0] * 0.3, head[1], head[2] + e[2] * 0.3]), u, [0.42, 0.13, 0.66], 0.0).tone(2);
+                s.obox(
+                    Iron,
+                    o([head[0] + e[0] * 0.3, head[1], head[2] + e[2] * 0.3]),
+                    u,
+                    [0.42, 0.13, 0.66],
+                    0.0,
+                )
+                .tone(2);
             } else {
                 for k in [1.0, -1.0] {
-                    let tip = [head[0] + e[0] * 1.15 * k - u[0] * 0.3, head[1], head[2] + e[2] * 1.15 * k - u[2] * 0.3];
+                    let tip = [
+                        head[0] + e[0] * 1.15 * k - u[0] * 0.3,
+                        head[1],
+                        head[2] + e[2] * 1.15 * k - u[2] * 0.3,
+                    ];
                     s.rod(Iron, o(head), o(tip), 0.19).tone(1);
                 }
             }
-            ([[h[0], 1.85, h[2]], [h[0] - u[0] * 0.5, 2.15, h[2] - u[2] * 0.5]], 0.5)
+            (
+                [
+                    [h[0], 1.85, h[2]],
+                    [h[0] - u[0] * 0.5, 2.15, h[2] - u[2] * 0.5],
+                ],
+                0.5,
+            )
         }
         Pose::Dig => {
             // The blade in the ground, levering, lifting a clod.
-            let (top, blade) = [([3.3, 2.1, 5.4], [4.0, 2.0, 0.7]), ([2.8, 2.1, 5.0], [4.4, 2.0, 0.9]), ([3.1, 2.0, 4.0], [5.3, 2.0, 2.4])][f];
+            let (top, blade) = [
+                ([3.3, 2.1, 5.4], [4.0, 2.0, 0.7]),
+                ([2.8, 2.1, 5.0], [4.4, 2.0, 0.9]),
+                ([3.1, 2.0, 4.0], [5.3, 2.0, 2.4]),
+            ][f];
             let u = dir(top, blade);
             s.rod(Beam, o(top), o(blade), 0.2).tone(2);
-            s.rod(Beam, o(lerp(top, blade, -0.08)), o([top[0], top[1] + 0.001, top[2] + 0.05]), 0.28).tone(1);
-            s.obox(Iron, o([blade[0] + u[0] * 0.45, blade[1], blade[2] + u[2] * 0.45]), u, [0.62, 0.52, 0.1], 0.0).tone(2);
+            s.rod(
+                Beam,
+                o(lerp(top, blade, -0.08)),
+                o([top[0], top[1] + 0.001, top[2] + 0.05]),
+                0.28,
+            )
+            .tone(1);
+            s.obox(
+                Iron,
+                o([blade[0] + u[0] * 0.45, blade[1], blade[2] + u[2] * 0.45]),
+                u,
+                [0.62, 0.52, 0.1],
+                0.0,
+            )
+            .tone(2);
             if f > 0 {
-                s.ellipsoid(Dirt, o([blade[0] + u[0] * 0.5, blade[1], blade[2] + u[2] * 0.5 + 0.3]), [0.4, 0.38, 0.28]).tone(0);
+                s.ellipsoid(
+                    Dirt,
+                    o([blade[0] + u[0] * 0.5, blade[1], blade[2] + u[2] * 0.5 + 0.3]),
+                    [0.4, 0.38, 0.28],
+                )
+                .tone(0);
             }
             ([lerp(top, blade, 0.05), lerp(top, blade, 0.4)], 0.4)
         }
@@ -79,7 +142,8 @@ pub fn worker(pose: Pose, frame: usize) -> (Scene, [V3; 2], f32) {
             let butt = [2.3, 2.1, 3.3];
             let tip = [[6.2, 2.2, 7.4], [6.3, 2.2, 6.9], [6.1, 2.2, 7.7]][f];
             s.rod(Beam, o(butt), o(tip), 0.15).tone(1);
-            s.rod(Plaster, o(tip), o([tip[0] + 0.4, 2.2, 0.05]), 0.1).tone(2);
+            s.rod(Plaster, o(tip), o([tip[0] + 0.4, 2.2, 0.05]), 0.1)
+                .tone(2);
             ([lerp(butt, tip, 0.12), lerp(butt, tip, 0.3)], 0.25)
         }
         Pose::Reap => {
@@ -92,7 +156,13 @@ pub fn worker(pose: Pose, frame: usize) -> (Scene, [V3; 2], f32) {
             };
             let (top, foot) = ([1.6, 1.4, 5.0], [3.9, 2.4, 0.7]);
             s.rod(Beam, o(turn(top)), o(turn(foot)), 0.19).tone(2);
-            s.rod(Beam, o(turn(lerp(top, foot, 0.45))), o(turn([2.9, 2.6, 3.3])), 0.15).tone(1);
+            s.rod(
+                Beam,
+                o(turn(lerp(top, foot, 0.45))),
+                o(turn([2.9, 2.6, 3.3])),
+                0.15,
+            )
+            .tone(1);
             // The blade runs off to the left of the snath, along the ground, curving back.
             let tip = turn([3.4, 4.6, 0.45]);
             let mid = turn([3.9, 3.6, 0.55]);
@@ -102,13 +172,20 @@ pub fn worker(pose: Pose, frame: usize) -> (Scene, [V3; 2], f32) {
         }
         Pose::Sow => {
             // The seed bag on the right hip; the left hand casts in an arc.
-            s.ellipsoid(Canvas, o([2.3, 0.55, 3.0]), [0.6, 0.45, 0.7]).tone(1);
-            s.rod(Bark, o([2.3, 0.7, 3.6]), o([2.0, 3.0, 5.0]), 0.06).tone(0);
+            s.ellipsoid(Canvas, o([2.3, 0.55, 3.0]), [0.6, 0.45, 0.7])
+                .tone(1);
+            s.rod(Bark, o([2.3, 0.7, 3.6]), o([2.0, 3.0, 5.0]), 0.06)
+                .tone(0);
             let hand = [[1.2, 3.6, 3.1], [3.0, 3.7, 3.9], [3.6, 4.2, 5.0]][f];
             if f == 2 {
                 for k in 0..7 {
-                    let (dx, dy, dz) = ((k % 3) as f32 * 0.55, (k / 3) as f32 * 0.5, -(k % 4) as f32 * 0.45);
-                    s.ellipsoid(Grain, o([4.2 + dx, 4.0 + dy, 4.6 + dz]), [0.17, 0.17, 0.17]).tone(2);
+                    let (dx, dy, dz) = (
+                        (k % 3) as f32 * 0.55,
+                        (k / 3) as f32 * 0.5,
+                        -(k % 4) as f32 * 0.45,
+                    );
+                    s.ellipsoid(Grain, o([4.2 + dx, 4.0 + dy, 4.6 + dz]), [0.17, 0.17, 0.17])
+                        .tone(2);
                 }
             }
             ([[2.3, 0.9, 3.4], hand], if f == 1 { 0.6 } else { -0.3 })
@@ -126,7 +203,8 @@ pub fn worker(pose: Pose, frame: usize) -> (Scene, [V3; 2], f32) {
             s.rod(Plaster, o(draw), o(lower), 0.06).tone(2);
             if f < 2 {
                 s.rod(Beam, o(draw), o([4.9, 2.7, 5.0]), 0.09).tone(2);
-                s.ellipsoid(Iron, o([5.0, 2.7, 5.0]), [0.26, 0.13, 0.13]).tone(2);
+                s.ellipsoid(Iron, o([5.0, 2.7, 5.0]), [0.26, 0.13, 0.13])
+                    .tone(2);
             }
             let back = if f == 2 { [1.9, 2.3, 5.3] } else { draw };
             ([back, grip], 0.45)
@@ -157,15 +235,27 @@ mod tests {
                 }
                 for (i, [x, y, z]) in hands.into_iter().enumerate() {
                     let hand = [x + WORKER_OFFSET, y + WORKER_OFFSET, z];
-                    assert!(fits(hand, hand) && z >= -margin, "{pose:?} {f} hand {i} leaves the box: {hand:?}");
-                    let distance = sc.prims.iter().map(|p| p.sdf.d(hand)).fold(f32::INFINITY, f32::min);
+                    assert!(
+                        fits(hand, hand) && z >= -margin,
+                        "{pose:?} {f} hand {i} leaves the box: {hand:?}"
+                    );
+                    let distance = sc
+                        .prims
+                        .iter()
+                        .map(|p| p.sdf.d(hand))
+                        .fold(f32::INFINITY, f32::min);
                     // The free sowing hand reaches about 2.053 units from the nearest prim.
-                    assert!(distance <= 2.1, "{pose:?} {f} hand {i} is {distance} units from the tool");
+                    assert!(
+                        distance <= 2.1,
+                        "{pose:?} {f} hand {i} is {distance} units from the tool"
+                    );
                 }
                 // Keep the stance within the pixel settler's normal walk stride, in either direction.
-                assert!((-1.0..=1.0).contains(&stride), "{pose:?} {f} has invalid stride {stride}");
+                assert!(
+                    (-1.0..=1.0).contains(&stride),
+                    "{pose:?} {f} has invalid stride {stride}"
+                );
             }
         }
     }
-
 }

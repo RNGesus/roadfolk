@@ -15,7 +15,10 @@
 //! read it (`--pod N`) and `crates/sim/tests/bread_pods.rs` all follow one layout. Nothing here
 //! runs during play: the game calls [`plan`] only for `?agent` pages.
 
-use crate::{Building, BuildingKind, Command, Map, NodeId, Object, Size, Stock, Terrain, Ware, World, OUTPUT_CAP, SE};
+use crate::{
+    Building, BuildingKind, Command, Map, NodeId, OUTPUT_CAP, Object, SE, Size, Stock, Terrain,
+    Ware, World,
+};
 
 /// Farms keep this many steps from other Farms where they can (`--spread 4`).
 pub const SPREAD: u32 = 4;
@@ -33,7 +36,10 @@ const OPEN_SITES: usize = 32;
 pub fn passable(world: &World, n: NodeId) -> bool {
     let m = &world.map;
     let i = n as usize;
-    m.terrain[i] != Terrain::Water && m.object[i] == Object::None && m.road[i].is_none() && !world.ruins.blocks_road(n)
+    m.terrain[i] != Terrain::Water
+        && m.object[i] == Object::None
+        && m.road[i].is_none()
+        && !world.ruins.blocks_road(n)
 }
 
 /// The road a new flag at `from` would need to the nearest of `targets` (flag nodes), as steps
@@ -41,18 +47,32 @@ pub fn passable(world: &World, n: NodeId) -> bool {
 /// building) in the way. With `kind`, `from` is that building's site: its southeast flag may
 /// already sit on a target (no road, 0 steps) or split a road between two targets (0 steps);
 /// on any other flag or road it joins something else, so there is no link. (Snapshot `roadLen`.)
-pub fn link(world: &World, kind: Option<BuildingKind>, from: NodeId, targets: &[NodeId]) -> Option<(u32, NodeId)> {
+pub fn link(
+    world: &World,
+    kind: Option<BuildingKind>,
+    from: NodeId,
+    targets: &[NodeId],
+) -> Option<(u32, NodeId)> {
     let map = &world.map;
     let mut seen = vec![false; map.len()];
     let start = match kind {
         Some(kind) => {
             let gate = map.neighbor(from, SE)?;
-            if targets.contains(&gate) { return Some((0, gate)); }
-            if let Some(r) = map.road[gate as usize] {
-                let ends = world.roads[r as usize].ends.map(|f| world.flags[f as usize].node);
-                return ends.iter().all(|e| targets.contains(e)).then_some((0, gate));
+            if targets.contains(&gate) {
+                return Some((0, gate));
             }
-            if world.flag_at(gate).is_some() { return None; }
+            if let Some(r) = map.road[gate as usize] {
+                let ends = world.roads[r as usize]
+                    .ends
+                    .map(|f| world.flags[f as usize].node);
+                return ends
+                    .iter()
+                    .all(|e| targets.contains(e))
+                    .then_some((0, gate));
+            }
+            if world.flag_at(gate).is_some() {
+                return None;
+            }
             for n in world.footprint(kind.size(), from).into_iter().chain([from]) {
                 seen[n as usize] = true;
             }
@@ -65,10 +85,16 @@ pub fn link(world: &World, kind: Option<BuildingKind>, from: NodeId, targets: &[
     while let Some((n, depth)) = queue.pop_front() {
         for next in map.neighbors(n) {
             let i = next as usize;
-            if seen[i] { continue; }
+            if seen[i] {
+                continue;
+            }
             seen[i] = true;
-            if targets.contains(&next) && world.flag_at(next).is_some() { return Some((depth + 1, next)); }
-            if depth + 1 < 40 && passable(world, next) { queue.push_back((next, depth + 1)); }
+            if targets.contains(&next) && world.flag_at(next).is_some() {
+                return Some((depth + 1, next));
+            }
+            if depth + 1 < 40 && passable(world, next) {
+                queue.push_back((next, depth + 1));
+            }
         }
     }
     None
@@ -82,18 +108,35 @@ pub fn farm_room(world: &World, site: NodeId) -> usize {
     let mut covered = world.footprint(Size::Large, site);
     covered.push(site);
     let gate = map.neighbor(site, SE);
-    world.nodes_within(site, 4).into_iter().filter(|&n| {
-        let i = n as usize;
-        map.dist(n, site) >= 2 && !covered.contains(&n) && Some(n) != gate && map.terrain[i] == Terrain::Grass
-            && passable(world, n)
-            && map.neighbors(n).all(|m| !covered.contains(&m) && Some(m) != gate
-                && !matches!(map.object[m as usize], Object::Building(_) | Object::Flag(_)))
-    }).count()
+    world
+        .nodes_within(site, 4)
+        .into_iter()
+        .filter(|&n| {
+            let i = n as usize;
+            map.dist(n, site) >= 2
+                && !covered.contains(&n)
+                && Some(n) != gate
+                && map.terrain[i] == Terrain::Grass
+                && passable(world, n)
+                && map.neighbors(n).all(|m| {
+                    !covered.contains(&m)
+                        && Some(m) != gate
+                        && !matches!(
+                            map.object[m as usize],
+                            Object::Building(_) | Object::Flag(_)
+                        )
+                })
+        })
+        .count()
 }
 
 /// Neighbours open to a road: a hub flag needs one per spur and one for its trunk. (Snapshot `free`.)
 pub fn free_neighbours(world: &World, n: NodeId) -> usize {
-    world.map.neighbors(n).filter(|&m| passable(world, m)).count()
+    world
+        .map
+        .neighbors(n)
+        .filter(|&m| passable(world, m))
+        .count()
 }
 
 /// The tools' distance: walk-ground coordinates (odd rows half a step east) to a thousandth of a
@@ -123,8 +166,12 @@ pub fn split_points(len: usize, legal: impl Fn(usize) -> bool) -> Vec<usize> {
         let mut best: Vec<Option<(usize, usize)>> = vec![None; len + 1];
         best[0] = Some((0, 0));
         for i in 2..=len {
-            if i < len && !legal(i) { continue; }
-            best[i] = (2..=longest.min(i)).filter_map(|s| best[i - s].map(|(n, _)| (n + 1, i - s))).max();
+            if i < len && !legal(i) {
+                continue;
+            }
+            best[i] = (2..=longest.min(i))
+                .filter_map(|s| best[i - s].map(|(n, _)| (n + 1, i - s)))
+                .max();
         }
         if let Some((_, mut at)) = best[len] {
             let mut points = Vec::new();
@@ -148,7 +195,9 @@ pub fn split_road(world: &mut World, from: NodeId, to: NodeId) -> Result<usize, 
     let points = split_points(path.len(), |i| world.can_place_flag(path[i - 1]));
     let mut placed: Vec<usize> = Vec::new();
     for i in points {
-        if placed.last().is_some_and(|&p| i - p < 2) { continue; }
+        if placed.last().is_some_and(|&p| i - p < 2) {
+            continue;
+        }
         world.apply(Command::PlaceFlag(path[i - 1]))?;
         placed.push(i);
     }
@@ -159,34 +208,60 @@ pub fn split_road(world: &mut World, from: NodeId, to: NodeId) -> Result<usize, 
 /// tools/steer.mjs finds it. Bakery flags are left out, so a Bakery stays a leaf.
 pub fn branch(world: &World, flag: NodeId) -> Vec<NodeId> {
     let (_, via) = world.flag_dijkstra(world.hq_flag());
-    let bakeries: Vec<_> = world.buildings.iter().filter(|b| b.kind == BuildingKind::Bakery).map(|b| b.flag).collect();
-    (0..world.flags.len() as u32).filter(|f| !bakeries.contains(f)).filter(|&f| {
-        let mut at = f;
-        loop {
-            if world.flags[at as usize].node == flag { return true; }
-            let Some(r) = via[at as usize] else { return false };
-            let [a, b] = world.roads[r as usize].ends;
-            at = if a == at { b } else { a };
-        }
-    }).map(|f| world.flags[f as usize].node).collect()
+    let bakeries: Vec<_> = world
+        .buildings
+        .iter()
+        .filter(|b| b.kind == BuildingKind::Bakery)
+        .map(|b| b.flag)
+        .collect();
+    (0..world.flags.len() as u32)
+        .filter(|f| !bakeries.contains(f))
+        .filter(|&f| {
+            let mut at = f;
+            loop {
+                if world.flags[at as usize].node == flag {
+                    return true;
+                }
+                let Some(r) = via[at as usize] else {
+                    return false;
+                };
+                let [a, b] = world.roads[r as usize].ends;
+                at = if a == at { b } else { a };
+            }
+        })
+        .map(|f| world.flags[f as usize].node)
+        .collect()
 }
 
 /// `place-flag.mjs --new --near NEAR --connect-to TO --split`: of the open tiles nearest `near`
 /// with a road to the flag at `to`, one with four free neighbours (a trunk and three spurs) if
 /// any; `prefer` first when it qualifies (`--pod`). Places the flag and its split trunk; returns
 /// the flag and the trunk's steps.
-pub fn place_hub(world: &mut World, near: NodeId, to: NodeId, prefer: Option<NodeId>) -> Result<(NodeId, usize), &'static str> {
-    let open: Vec<_> = world.nodes_within(near, 12).into_iter()
-        .filter(|&n| world.can_place_flag(n) && world.map.road[n as usize].is_none()).collect();
-    let mut open: Vec<_> = nearest(&world.map, open, near).into_iter().take(OPEN_SITES)
-        .filter(|&n| link(world, None, n, &[to]).is_some()).collect();
+pub fn place_hub(
+    world: &mut World,
+    near: NodeId,
+    to: NodeId,
+    prefer: Option<NodeId>,
+) -> Result<(NodeId, usize), &'static str> {
+    let open: Vec<_> = world
+        .nodes_within(near, 12)
+        .into_iter()
+        .filter(|&n| world.can_place_flag(n) && world.map.road[n as usize].is_none())
+        .collect();
+    let mut open: Vec<_> = nearest(&world.map, open, near)
+        .into_iter()
+        .take(OPEN_SITES)
+        .filter(|&n| link(world, None, n, &[to]).is_some())
+        .collect();
     let n = match prefer.filter(|p| open.contains(p)) {
         Some(p) => p,
         None => {
             if open.iter().any(|&n| free_neighbours(world, n) >= 4) {
                 open.retain(|&n| free_neighbours(world, n) >= 4);
             }
-            *open.first().ok_or("no open hub site with a road to the HQ flag")?
+            *open
+                .first()
+                .ok_or("no open hub site with a road to the HQ flag")?
         }
     };
     world.apply(Command::PlaceFlag(n))?;
@@ -198,19 +273,45 @@ pub fn place_hub(world: &mut World, near: NodeId, to: NodeId, prefer: Option<Nod
 /// shortest road to the flag at `to` (Farms: room for fields, then short even roads), joining
 /// `to`'s [`branch`] when no site reaches `to` itself; `prefer` first when it is listed with a
 /// road (`--pod`). Places it and its split road; returns the site and its flag.
-pub fn place_building(world: &mut World, kind: BuildingKind, to: NodeId, prefer: Option<NodeId>) -> Result<(NodeId, NodeId), &'static str> {
+pub fn place_building(
+    world: &mut World,
+    kind: BuildingKind,
+    to: NodeId,
+    prefer: Option<NodeId>,
+) -> Result<(NodeId, NodeId), &'static str> {
     let map = &world.map;
-    let spread = if kind == BuildingKind::Farm { SPREAD } else { 0 };
-    let same: Vec<_> = world.buildings.iter().filter(|b| b.kind == kind).map(|b| b.node).collect();
-    let legal: Vec<_> = world.nodes_within(to, 12).into_iter()
-        .filter(|&n| world.can_place(kind, n) && map.neighbor(n, SE) != Some(to)).collect();
-    let listed: Vec<_> = nearest(map, legal, to).into_iter().take(BUILD_SITES).collect();
+    let spread = if kind == BuildingKind::Farm {
+        SPREAD
+    } else {
+        0
+    };
+    let same: Vec<_> = world
+        .buildings
+        .iter()
+        .filter(|b| b.kind == kind)
+        .map(|b| b.node)
+        .collect();
+    let legal: Vec<_> = world
+        .nodes_within(to, 12)
+        .into_iter()
+        .filter(|&n| world.can_place(kind, n) && map.neighbor(n, SE) != Some(to))
+        .collect();
+    let listed: Vec<_> = nearest(map, legal, to)
+        .into_iter()
+        .take(BUILD_SITES)
+        .collect();
     let pick = |targets: &[NodeId]| -> Option<(NodeId, NodeId)> {
-        let mut linked: Vec<_> = listed.iter().filter_map(|&n| link(world, Some(kind), n, targets).map(|(l, t)| (n, l, t))).collect();
+        let mut linked: Vec<_> = listed
+            .iter()
+            .filter_map(|&n| link(world, Some(kind), n, targets).map(|(l, t)| (n, l, t)))
+            .collect();
         if let Some(&(n, _, t)) = linked.iter().find(|&&(n, ..)| Some(n) == prefer) {
             return Some((n, t));
         }
-        if linked.iter().any(|&(n, ..)| same.iter().all(|&b| map.dist(n, b) >= spread)) {
+        if linked
+            .iter()
+            .any(|&(n, ..)| same.iter().all(|&b| map.dist(n, b) >= spread))
+        {
             linked.retain(|&(n, ..)| same.iter().all(|&b| map.dist(n, b) >= spread));
         }
         let d = |n| ground_key(map, n, to);
@@ -218,9 +319,15 @@ pub fn place_building(world: &mut World, kind: BuildingKind, to: NodeId, prefer:
             let room: Vec<_> = linked.iter().map(|&(n, ..)| farm_room(world, n)).collect();
             let roomy = room.iter().any(|&r| r >= ROOM);
             // A 3-step segment carries less than a 2-step one: odd roads cost a little.
-            let score = |l: u32, r: usize| l as i32 * 2 + if l % 2 == 1 { 6 } else { 0 } - r.min(24) as i32 * 3;
-            let mut scored: Vec<_> = linked.iter().zip(room).filter(|&(_, r)| !roomy || r >= ROOM)
-                .map(|(&(n, l, t), r)| ((score(l, r), d(n)), n, t)).collect();
+            let score = |l: u32, r: usize| {
+                l as i32 * 2 + if l % 2 == 1 { 6 } else { 0 } - r.min(24) as i32 * 3
+            };
+            let mut scored: Vec<_> = linked
+                .iter()
+                .zip(room)
+                .filter(|&(_, r)| !roomy || r >= ROOM)
+                .map(|(&(n, l, t), r)| ((score(l, r), d(n)), n, t))
+                .collect();
             scored.sort();
             scored.first().map(|&(_, n, t)| (n, t))
         } else {
@@ -228,10 +335,14 @@ pub fn place_building(world: &mut World, kind: BuildingKind, to: NodeId, prefer:
             linked.first().map(|&(n, _, t)| (n, t))
         }
     };
-    let (n, target) = pick(&[to]).or_else(|| pick(&branch(world, to))).ok_or("no site with a road to the flag")?;
+    let (n, target) = pick(&[to])
+        .or_else(|| pick(&branch(world, to)))
+        .ok_or("no site with a road to the flag")?;
     let gate = map.neighbor(n, SE).unwrap();
     world.apply(Command::PlaceBuilding(kind, n))?;
-    if gate != target { split_road(world, gate, target)?; }
+    if gate != target {
+        split_road(world, gate, target)?;
+    }
     Ok((n, gate))
 }
 
@@ -251,12 +362,21 @@ pub struct Pod {
 /// then each pod's Farms round its Mill, as the tools place them: as many as `plan` has, or
 /// [`FARMS`] without one. With `plan`, each step prefers the planned tile, as `--pod N` does.
 /// Stops at the first step that finds no site.
-pub fn build(world: &mut World, hubs: [NodeId; 2], plan: Option<&[Pod; 2]>) -> Result<[Pod; 2], &'static str> {
+pub fn build(
+    world: &mut World,
+    hubs: [NodeId; 2],
+    plan: Option<&[Pod; 2]>,
+) -> Result<[Pod; 2], &'static str> {
     let farms = plan.map_or(FARMS, |p| [p[0].farms.len(), p[1].farms.len()]);
     build_with(world, hubs, farms, plan)
 }
 
-fn build_with(world: &mut World, hubs: [NodeId; 2], farms: [usize; 2], plan: Option<&[Pod; 2]>) -> Result<[Pod; 2], &'static str> {
+fn build_with(
+    world: &mut World,
+    hubs: [NodeId; 2],
+    farms: [usize; 2],
+    plan: Option<&[Pod; 2]>,
+) -> Result<[Pod; 2], &'static str> {
     use BuildingKind::*;
     let hq = world.flags[world.hq_flag() as usize].node;
     let mut pods = Vec::new();
@@ -266,13 +386,21 @@ fn build_with(world: &mut World, hubs: [NodeId; 2], farms: [usize; 2], plan: Opt
         let (bakery, _) = place_building(world, Bakery, hub, planned.map(|p| p.bakery))?;
         let (mill, _) = place_building(world, Mill, hub, planned.map(|p| p.mill))?;
         let (well, _) = place_building(world, Well, hub, planned.map(|p| p.well))?;
-        pods.push(Pod { hub, trunk, bakery, mill, well, farms: Vec::new() });
+        pods.push(Pod {
+            hub,
+            trunk,
+            bakery,
+            mill,
+            well,
+            farms: Vec::new(),
+        });
     }
     for (i, pod) in pods.iter_mut().enumerate() {
         let mill_flag = world.map.neighbor(pod.mill, SE).unwrap();
         for f in 0..farms[i] {
             let prefer = plan.and_then(|p| p[i].farms.get(f).copied());
-            pod.farms.push(place_building(world, Farm, mill_flag, prefer)?.0);
+            pod.farms
+                .push(place_building(world, Farm, mill_flag, prefer)?.0);
         }
     }
     Ok(pods.try_into().unwrap())
@@ -281,7 +409,9 @@ fn build_with(world: &mut World, hubs: [NodeId; 2], farms: [usize; 2], plan: Opt
 /// A Bakery that isn't paused as the `?agent` snapshot reports it (Keep all on Bread leaves no
 /// stock target): staffed and baking, or with room for bread and both inputs on hand.
 pub fn bakery_running(b: &Building) -> bool {
-    b.is_active() && b.staffed && (b.work_timer > 0 || (b.output.len() < OUTPUT_CAP && b.inputs_ready()))
+    b.is_active()
+        && b.staffed
+        && (b.work_timer > 0 || (b.output.len() < OUTPUT_CAP && b.inputs_ready()))
 }
 
 /// The headless trial a layout must pass before [`Planner`] offers it: from each of these tick
@@ -317,9 +447,30 @@ pub struct Search {
 /// so a map it covers keeps its plan. They move one Farm, then two, from the first pod's Mill to
 /// the second's. Run the ignored `bread_pods` report for current seed coverage.
 pub const SEARCHES: [Search; 3] = [
-    Search { radius: 6, trunk: 4, side: 0., farms: FARMS, pairs: 60, trials: 6 },
-    Search { radius: 6, trunk: 4, side: 0., farms: [3, 4], pairs: 60, trials: 6 },
-    Search { radius: 6, trunk: 4, side: 0., farms: [2, 5], pairs: 60, trials: 6 },
+    Search {
+        radius: 6,
+        trunk: 4,
+        side: 0.,
+        farms: FARMS,
+        pairs: 60,
+        trials: 6,
+    },
+    Search {
+        radius: 6,
+        trunk: 4,
+        side: 0.,
+        farms: [3, 4],
+        pairs: 60,
+        trials: 6,
+    },
+    Search {
+        radius: 6,
+        trunk: 4,
+        side: 0.,
+        farms: [2, 5],
+        pairs: 60,
+        trials: 6,
+    },
 ];
 
 /// What [`Planner`] chose, with what the layout costs and whether it fits.
@@ -359,33 +510,56 @@ fn direction(map: &Map, a: NodeId, b: NodeId) -> (f64, f64) {
 fn apart(map: &Map, hq: NodeId, a: NodeId, b: NodeId, side: f64) -> bool {
     let (da, db) = (direction(map, hq, a), direction(map, hq, b));
     let dot = da.0 * db.0 + da.1 * db.1;
-    dot <= 0. || (side > 0. && dot * dot <= side * side * (da.0 * da.0 + da.1 * da.1) * (db.0 * db.0 + db.1 * db.1))
+    dot <= 0.
+        || (side > 0.
+            && dot * dot <= side * side * (da.0 * da.0 + da.1 * da.1) * (db.0 * db.0 + db.1 * db.1))
 }
 
 /// Field room of the built Farms, each capped at 24: the headless study's best single sign of a
 /// layout that keeps grain coming (higher is better).
 fn room(world: &World, pods: &[Pod]) -> i64 {
-    pods.iter().flat_map(|p| &p.farms).map(|&f| farm_room(world, f).min(24) as i64).sum()
+    pods.iter()
+        .flat_map(|p| &p.farms)
+        .map(|&f| farm_room(world, f).min(24) as i64)
+        .sum()
 }
 
 /// Road steps (flag-graph cost) goods travel: Farms to the Mill flag; Mill, Well and Bakery to
 /// the hub. Breaks ties between layouts with equal room (lower is better).
 fn haul(world: &World, pods: &[Pod]) -> i64 {
-    let flag = |site: NodeId| world.flag_at(world.map.neighbor(site, SE).unwrap()).unwrap();
-    let steps = |from: NodeId, to: u32| i64::from(world.flag_dijkstra(to).0[flag(from) as usize].min(99));
-    pods.iter().map(|p| {
-        let (hub, mill) = (world.flag_at(p.hub).unwrap(), flag(p.mill));
-        p.farms.iter().map(|&f| steps(f, mill)).sum::<i64>() + steps(p.mill, hub) + steps(p.well, hub) + steps(p.bakery, hub)
-    }).sum()
+    let flag = |site: NodeId| {
+        world
+            .flag_at(world.map.neighbor(site, SE).unwrap())
+            .unwrap()
+    };
+    let steps =
+        |from: NodeId, to: u32| i64::from(world.flag_dijkstra(to).0[flag(from) as usize].min(99));
+    pods.iter()
+        .map(|p| {
+            let (hub, mill) = (world.flag_at(p.hub).unwrap(), flag(p.mill));
+            p.farms.iter().map(|&f| steps(f, mill)).sum::<i64>()
+                + steps(p.mill, hub)
+                + steps(p.well, hub)
+                + steps(p.bakery, hub)
+        })
+        .sum()
 }
 
 /// Hub tiles worth trying: open ground with four free neighbours and a road of 2 to
 /// `search.trunk` steps to the HQ flag, within `search.radius`, nearest the HQ flag first.
 fn hub_candidates(world: &World, hq: NodeId, search: &Search) -> Vec<NodeId> {
-    let open: Vec<_> = world.nodes_within(hq, search.radius).into_iter().filter(|&n| {
-        world.can_place_flag(n) && world.map.road[n as usize].is_none() && free_neighbours(world, n) >= 4
-            && world.find_road_path(hq, n).is_some_and(|p| (2..=search.trunk).contains(&p.len()))
-    }).collect();
+    let open: Vec<_> = world
+        .nodes_within(hq, search.radius)
+        .into_iter()
+        .filter(|&n| {
+            world.can_place_flag(n)
+                && world.map.road[n as usize].is_none()
+                && free_neighbours(world, n) >= 4
+                && world
+                    .find_road_path(hq, n)
+                    .is_some_and(|p| (2..=search.trunk).contains(&p.len()))
+        })
+        .collect();
     nearest(&world.map, open, hq)
 }
 
@@ -394,14 +568,20 @@ fn hub_candidates(world: &World, hq: NodeId, search: &Search) -> Vec<NodeId> {
 fn single(world: &World, hq: NodeId, hub: NodeId, search: &Search) -> Option<i64> {
     let mut w = world.clone();
     let (h, trunk) = place_hub(&mut w, hub, hq, Some(hub)).ok()?;
-    if h != hub || !(2..=search.trunk).contains(&trunk) { return None; }
+    if h != hub || !(2..=search.trunk).contains(&trunk) {
+        return None;
+    }
     let mut farms = Vec::new();
     place_building(&mut w, BuildingKind::Bakery, h, None).ok()?;
     let mill = place_building(&mut w, BuildingKind::Mill, h, None).ok()?.0;
     place_building(&mut w, BuildingKind::Well, h, None).ok()?;
     let mill_flag = w.map.neighbor(mill, SE).unwrap();
     for _ in 0..search.farms[0].max(search.farms[1]) {
-        farms.push(place_building(&mut w, BuildingKind::Farm, mill_flag, None).ok()?.0);
+        farms.push(
+            place_building(&mut w, BuildingKind::Farm, mill_flag, None)
+                .ok()?
+                .0,
+        );
     }
     Some(farms.iter().map(|&f| farm_room(&w, f).min(24) as i64).sum())
 }
@@ -411,7 +591,12 @@ fn single(world: &World, hq: NodeId, hub: NodeId, search: &Search) -> Option<i64
 fn pair(world: &World, a: NodeId, b: NodeId, search: &Search) -> Option<(i64, i64, [Pod; 2])> {
     let mut w = world.clone();
     let pods = build_with(&mut w, [a, b], search.farms, None).ok()?;
-    if pods[0].hub != a || pods[1].hub != b || !pods.iter().all(|p| (2..=search.trunk).contains(&p.trunk)) { return None; }
+    if pods[0].hub != a
+        || pods[1].hub != b
+        || !pods.iter().all(|p| (2..=search.trunk).contains(&p.trunk))
+    {
+        return None;
+    }
     Some((room(&w, &pods), haul(&w, &pods), pods))
 }
 
@@ -431,8 +616,14 @@ struct Trial {
 /// [`pair`]. Trials: the layouts by [`room`] (more first), then [`haul`], then the hubs' order,
 /// trialled in turn, skipping any an earlier search trialled.
 enum Stage {
-    Hubs { hubs: Vec<NodeId>, scored: Vec<(i64, usize, NodeId)> },
-    Pairs { pairs: Vec<(usize, usize, NodeId, NodeId)>, built: Vec<(i64, i64, usize, usize, [Pod; 2])> },
+    Hubs {
+        hubs: Vec<NodeId>,
+        scored: Vec<(i64, usize, NodeId)>,
+    },
+    Pairs {
+        pairs: Vec<(usize, usize, NodeId, NodeId)>,
+        built: Vec<(i64, i64, usize, usize, [Pod; 2])>,
+    },
     Trials,
 }
 
@@ -477,9 +668,25 @@ impl Planner {
     /// A planner that works through `searches` instead of [`SEARCHES`].
     pub fn with(world: &World, searches: &[Search]) -> Planner {
         let hq = world.flags[world.hq_flag() as usize].node;
-        let stage = Stage::Hubs { hubs: hub_candidates(world, hq, &searches[0]), scored: Vec::new() };
-        Planner { world: world.clone(), hq, searches: searches.to_vec(), search: 0, stage, count: 0, ranked: Vec::new(),
-            next: 0, streaks: Vec::new(), trialled: Vec::new(), first: None, trial: None, done: None }
+        let stage = Stage::Hubs {
+            hubs: hub_candidates(world, hq, &searches[0]),
+            scored: Vec::new(),
+        };
+        Planner {
+            world: world.clone(),
+            hq,
+            searches: searches.to_vec(),
+            search: 0,
+            stage,
+            count: 0,
+            ranked: Vec::new(),
+            next: 0,
+            streaks: Vec::new(),
+            trialled: Vec::new(),
+            first: None,
+            trial: None,
+            done: None,
+        }
     }
 
     /// The plan, once there is one.
@@ -513,7 +720,9 @@ impl Planner {
             match &mut self.stage {
                 Stage::Hubs { hubs, scored } => {
                     if let Some(&hub) = hubs.get(self.count) {
-                        if let Some(room) = single(&self.world, self.hq, hub, &search) { scored.push((-room, self.count, hub)); }
+                        if let Some(room) = single(&self.world, self.hq, hub, &search) {
+                            scored.push((-room, self.count, hub));
+                        }
                         self.count += 1;
                         budget = budget.saturating_sub(BUILD_TICKS);
                         continue;
@@ -521,17 +730,28 @@ impl Planner {
                     let mut pairs = Vec::new();
                     for &(ra, i, a) in scored.iter() {
                         for &(rb, j, b) in scored.iter() {
-                            if a != b && apart(&self.world.map, self.hq, a, b, search.side) { pairs.push((ra + rb, i, j, a, b)); }
+                            if a != b && apart(&self.world.map, self.hq, a, b, search.side) {
+                                pairs.push((ra + rb, i, j, a, b));
+                            }
                         }
                     }
                     pairs.sort();
-                    let pairs = pairs.into_iter().take(search.pairs).map(|(_, i, j, a, b)| (i, j, a, b)).collect();
-                    self.stage = Stage::Pairs { pairs, built: Vec::new() };
+                    let pairs = pairs
+                        .into_iter()
+                        .take(search.pairs)
+                        .map(|(_, i, j, a, b)| (i, j, a, b))
+                        .collect();
+                    self.stage = Stage::Pairs {
+                        pairs,
+                        built: Vec::new(),
+                    };
                     self.count = 0;
                 }
                 Stage::Pairs { pairs, built } => {
                     if let Some(&(i, j, a, b)) = pairs.get(self.count) {
-                        if let Some((room, haul, pods)) = pair(&self.world, a, b, &search) { built.push((-room, haul, i, j, pods)); }
+                        if let Some((room, haul, pods)) = pair(&self.world, a, b, &search) {
+                            built.push((-room, haul, i, j, pods));
+                        }
                         self.count += 1;
                         budget = budget.saturating_sub(BUILD_TICKS);
                         continue;
@@ -553,7 +773,10 @@ impl Planner {
     fn next_search(&mut self) {
         self.search += 1;
         if let Some(&search) = self.searches.get(self.search) {
-            self.stage = Stage::Hubs { hubs: hub_candidates(&self.world, self.hq, &search), scored: Vec::new() };
+            self.stage = Stage::Hubs {
+                hubs: hub_candidates(&self.world, self.hq, &search),
+                scored: Vec::new(),
+            };
             self.count = 0;
             self.ranked.clear();
             return;
@@ -570,17 +793,26 @@ impl Planner {
 
     /// Run trials for up to `ticks` ticks; returns the ticks left.
     fn trials(&mut self, mut ticks: u32) -> u32 {
-        while self.trial.is_none() && self.next < self.ranked.len().min(self.searches[self.search].trials)
-            && self.trialled.contains(&self.ranked[self.next]) {
+        while self.trial.is_none()
+            && self.next < self.ranked.len().min(self.searches[self.search].trials)
+            && self.trialled.contains(&self.ranked[self.next])
+        {
             self.next += 1;
         }
-        if self.trial.is_none() && self.next >= self.ranked.len().min(self.searches[self.search].trials) {
+        if self.trial.is_none()
+            && self.next >= self.ranked.len().min(self.searches[self.search].trials)
+        {
             self.next_search();
             return ticks;
         }
         let pods = &self.ranked[self.next];
         let trial = self.trial.get_or_insert_with(|| Trial {
-            world: self.world.clone(), warmup: TRIAL_STARTS[self.streaks.len()], bakeries: Vec::new(), ticks: 0, streak: 0, best: 0,
+            world: self.world.clone(),
+            warmup: TRIAL_STARTS[self.streaks.len()],
+            bakeries: Vec::new(),
+            ticks: 0,
+            streak: 0,
+            best: 0,
         });
         let mut result = None;
         while ticks > 0 && result.is_none() {
@@ -590,19 +822,31 @@ impl Planner {
             } else if trial.bakeries.is_empty() {
                 // The scout's steps: Keep all on Bread, then the planned pods (`--pod`).
                 let w = &mut trial.world;
-                w.apply(Command::KeepAll { ware: Ware::Bread, on: true }).unwrap();
+                w.apply(Command::KeepAll {
+                    ware: Ware::Bread,
+                    on: true,
+                })
+                .unwrap();
                 if build(w, [pods[0].hub, pods[1].hub], Some(pods)).as_ref() != Ok(pods) {
                     result = Some(0);
                     continue;
                 }
-                trial.bakeries = (0..w.buildings.len()).filter(|&i| w.buildings[i].kind == BuildingKind::Bakery).collect();
+                trial.bakeries = (0..w.buildings.len())
+                    .filter(|&i| w.buildings[i].kind == BuildingKind::Bakery)
+                    .collect();
             } else {
                 trial.world.tick();
                 trial.ticks += 1;
                 let b = &trial.world.buildings;
-                trial.streak = if trial.bakeries.iter().all(|&i| bakery_running(&b[i])) { trial.streak + 1 } else { 0 };
+                trial.streak = if trial.bakeries.iter().all(|&i| bakery_running(&b[i])) {
+                    trial.streak + 1
+                } else {
+                    0
+                };
                 trial.best = trial.best.max(trial.streak);
-                if trial.best >= TRIAL_STREAK || trial.ticks >= TRIAL_LIMIT { result = Some(trial.best); }
+                if trial.best >= TRIAL_STREAK || trial.ticks >= TRIAL_LIMIT {
+                    result = Some(trial.best);
+                }
             }
             ticks -= 1;
         }
@@ -613,7 +857,9 @@ impl Planner {
             let pods = self.ranked[self.next].clone();
             let streaks = std::mem::take(&mut self.streaks);
             self.trialled.push(pods.clone());
-            if self.first.is_none() { self.first = Some((pods.clone(), streaks.clone(), self.search)); }
+            if self.first.is_none() {
+                self.first = Some((pods.clone(), streaks.clone(), self.search));
+            }
             if best >= TRIAL_STREAK {
                 self.done = Some(Ok(self.finish(pods, streaks, None)));
             }
@@ -625,19 +871,36 @@ impl Planner {
     fn finish(&self, pods: [Pod; 2], streaks: Vec<u32>, reason: Option<&'static str>) -> PodPlan {
         let mut cost = Stock::ZERO;
         for pod in &pods {
-            let kinds = [BuildingKind::Bakery, BuildingKind::Mill, BuildingKind::Well].into_iter()
+            let kinds = [BuildingKind::Bakery, BuildingKind::Mill, BuildingKind::Well]
+                .into_iter()
                 .chain(pod.farms.iter().map(|_| BuildingKind::Farm));
             for kind in kinds {
                 cost.add(&kind.cost());
-                if kind.spec().tool { cost[Ware::Tools] += 1; }
+                if kind.spec().tool {
+                    cost[Ware::Tools] += 1;
+                }
             }
         }
         let stored = self.world.stored();
         let mut stock = Stock::ZERO;
-        for ware in [Ware::Plank, Ware::Stone, Ware::Tools] { stock[ware] = stored[ware]; }
-        let short = [Ware::Plank, Ware::Stone, Ware::Tools].into_iter().any(|w| cost[w] > stock[w]);
+        for ware in [Ware::Plank, Ware::Stone, Ware::Tools] {
+            stock[ware] = stored[ware];
+        }
+        let short = [Ware::Plank, Ware::Stone, Ware::Tools]
+            .into_iter()
+            .any(|w| cost[w] > stock[w]);
         let reason = reason.or(short.then_some(NO_STOCK));
-        PodPlan { hq_flag: self.hq, pods, cost, stock, streaks, tried: self.trialled.len(), search: self.search, fits: reason.is_none(), reason }
+        PodPlan {
+            hq_flag: self.hq,
+            pods,
+            cost,
+            stock,
+            streaks,
+            tried: self.trialled.len(),
+            search: self.search,
+            fits: reason.is_none(),
+            reason,
+        }
     }
 }
 
@@ -650,6 +913,8 @@ pub fn plan(world: &World) -> Result<PodPlan, &'static str> {
 pub fn plan_with(world: &World, searches: &[Search]) -> Result<PodPlan, &'static str> {
     let mut planner = Planner::with(world, searches);
     loop {
-        if let Some(done) = planner.step(u32::MAX) { return done.clone(); }
+        if let Some(done) = planner.step(u32::MAX) {
+            return done.clone();
+        }
     }
 }

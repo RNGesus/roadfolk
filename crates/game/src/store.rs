@@ -61,7 +61,11 @@ mod imp {
     use std::path::PathBuf;
 
     fn dir() -> PathBuf {
-        let env = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+        let env = |k: &str| {
+            std::env::var_os(k)
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+        };
         if let Some(d) = env("ROADFOLK_SAVE_DIR") {
             return d;
         }
@@ -70,7 +74,9 @@ mod imp {
         } else if cfg!(target_os = "macos") {
             env("HOME").map(|h| h.join("Library/Application Support/Roadfolk"))
         } else {
-            env("XDG_DATA_HOME").or_else(|| env("HOME").map(|h| h.join(".local/share"))).map(|d| d.join("roadfolk"))
+            env("XDG_DATA_HOME")
+                .or_else(|| env("HOME").map(|h| h.join(".local/share")))
+                .map(|d| d.join("roadfolk"))
         };
         base.unwrap_or_else(|| PathBuf::from("roadfolk-data"))
     }
@@ -81,7 +87,8 @@ mod imp {
 
     pub fn write(key: &str, data: &[u8]) -> Result<(), String> {
         let dir = dir();
-        std::fs::create_dir_all(&dir).map_err(|e| format!("can't create {}: {e}", dir.display()))?;
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| format!("can't create {}: {e}", dir.display()))?;
         // Write next to the old file and swap, so a crash never leaves half a save.
         let path = dir.join(key);
         let tmp = dir.join(format!("{key}.tmp"));
@@ -108,7 +115,12 @@ mod imp {
         /// Copies the value found by the last `roadfolk_store_read` to `ptr`.
         fn roadfolk_store_take(ptr: *mut u8);
         /// Returns 1 if stored, 0 if the browser refused (full, or storage disabled).
-        fn roadfolk_store_write(key: *const u8, key_len: u32, data: *const u8, data_len: u32) -> u32;
+        fn roadfolk_store_write(
+            key: *const u8,
+            key_len: u32,
+            data: *const u8,
+            data_len: u32,
+        ) -> u32;
         fn roadfolk_store_remove(key: *const u8, key_len: u32);
         fn roadfolk_copy_text(text: *const u8, len: u32);
         /// Length of the oldest paste not yet taken, 0 if none.
@@ -129,7 +141,14 @@ mod imp {
 
     pub fn write(key: &str, data: &[u8]) -> Result<(), String> {
         // SAFETY: plain imports from roadfolk.js reading the given ranges.
-        match unsafe { roadfolk_store_write(key.as_ptr(), key.len() as u32, data.as_ptr(), data.len() as u32) } {
+        match unsafe {
+            roadfolk_store_write(
+                key.as_ptr(),
+                key.len() as u32,
+                data.as_ptr(),
+                data.len() as u32,
+            )
+        } {
             1 => Ok(()),
             _ => Err("the browser refused to store it (storage full or disabled)".into()),
         }

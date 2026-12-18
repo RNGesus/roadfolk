@@ -5,7 +5,7 @@
 //!
 //! What it shows follows what it does (catches fish): fish drying on a rack at the end of the
 //! landing, a net hung out on the wall, the boat with its oars, and barrels for the catch.
-use super::kit::{self, Frame, Gable, Hole, DOOR_H, DOOR_W, WALL};
+use super::kit::{self, DOOR_H, DOOR_W, Frame, Gable, Hole, WALL};
 use super::{Geo, Mat, Model, Rng};
 use macroquad::prelude::*;
 use std::f32::consts::PI;
@@ -30,23 +30,67 @@ pub fn model() -> Model {
     let rear = Frame::new(vec3(X0, Y0, 0.0), Vec3::X, -Vec3::Y);
 
     let (door_u, door_z) = (4.2, DECK);
-    let door = Hole { u: (door_u - 0.32, door_u + DOOR_W + 0.32), z: (0.0, door_z + DOOR_H + 0.42) };
-    let window = Hole { u: (1.0, 2.9), z: (3.0, 4.8) };
-    let side_window = Hole { u: (3.6, 5.2), z: (3.2, 4.7) };
+    let door = Hole {
+        u: (door_u - 0.32, door_u + DOOR_W + 0.32),
+        z: (0.0, door_z + DOOR_H + 0.42),
+    };
+    let window = Hole {
+        u: (1.0, 2.9),
+        z: (3.0, 4.8),
+    };
+    let side_window = Hole {
+        u: (3.6, 5.2),
+        z: (3.2, 4.7),
+    };
     let footing = 1.6;
     // The back two walls, which the map never shows: the walk goes round.
     let back_holes = kit::back_wall(wide, (3.0, 4.8), None);
     let rear_holes = kit::back_wall(deep, (3.0, 4.8), Some(0.3));
-    for (f, len, holes) in [(&front, wide, vec![window, door]), (&side, deep, vec![side_window]), (&back, wide, back_holes.clone()), (&rear, deep, rear_holes.clone())] {
-        kit::masonry(&mut g, &mut rng, f, len, (0.0, footing), &holes, Mat::Limestone);
+    for (f, len, holes) in [
+        (&front, wide, vec![window, door]),
+        (&side, deep, vec![side_window]),
+        (&back, wide, back_holes.clone()),
+        (&rear, deep, rear_holes.clone()),
+    ] {
+        kit::masonry(
+            &mut g,
+            &mut rng,
+            f,
+            len,
+            (0.0, footing),
+            &holes,
+            Mat::Limestone,
+        );
         kit::plaster(&mut g, &mut rng, f, len, (footing, EAVE - 0.5), &holes);
         kit::half_timber(&mut g, &mut rng, f, len, (footing, EAVE - 0.5), &holes);
-        f.boxed(&mut g, Mat::Oak, kit::jitter(&mut rng, 0.04), (-0.05, len + 0.05), (EAVE - 0.55, EAVE), (-WALL, 0.14), kit::BEVEL);
+        f.boxed(
+            &mut g,
+            Mat::Oak,
+            kit::jitter(&mut rng, 0.04),
+            (-0.05, len + 0.05),
+            (EAVE - 0.55, EAVE),
+            (-WALL, 0.14),
+            kit::BEVEL,
+        );
     }
     kit::dress(&mut g, &mut rng, &back, &back_holes, false);
     kit::dress(&mut g, &mut rng, &rear, &rear_holes, false);
-    kit::casement(&mut g, &front, window.u.0, window.z.0, window.u.1 - window.u.0, window.z.1 - window.z.0);
-    kit::casement(&mut g, &side, side_window.u.0, side_window.z.0, side_window.u.1 - side_window.u.0, side_window.z.1 - side_window.z.0);
+    kit::casement(
+        &mut g,
+        &front,
+        window.u.0,
+        window.z.0,
+        window.u.1 - window.u.0,
+        window.z.1 - window.z.0,
+    );
+    kit::casement(
+        &mut g,
+        &side,
+        side_window.u.0,
+        side_window.z.0,
+        side_window.u.1 - side_window.u.0,
+        side_window.z.1 - side_window.z.0,
+    );
     kit::door(&mut g, &mut rng, &front, door_u, door_z, DOOR_W, DOOR_H);
 
     let roof = Gable {
@@ -64,27 +108,98 @@ pub fn model() -> Model {
     // The landing: planks across joists on stout posts, running out from the gable, with a
     // step down at its side.
     let (dy0, dy1) = (Y0 - 0.2, Y1 + 0.4);
-    for (x, y) in [(X1 + 0.4, dy0 + 0.4), (DX - 0.4, dy0 + 0.4), (DX - 0.4, dy1 - 0.4), (X1 + 0.4, dy1 - 0.4), (DX - 0.4, (dy0 + dy1) * 0.5)] {
-        kit::rod(&mut g, Mat::Oak, Mat::Endgrain, kit::jitter(&mut rng, 0.05), vec3(x, y, 0.0), vec3(x, y, DECK + 0.7), 0.38, 8);
+    for (x, y) in [
+        (X1 + 0.4, dy0 + 0.4),
+        (DX - 0.4, dy0 + 0.4),
+        (DX - 0.4, dy1 - 0.4),
+        (X1 + 0.4, dy1 - 0.4),
+        (DX - 0.4, (dy0 + dy1) * 0.5),
+    ] {
+        kit::rod(
+            &mut g,
+            Mat::Oak,
+            Mat::Endgrain,
+            kit::jitter(&mut rng, 0.05),
+            vec3(x, y, 0.0),
+            vec3(x, y, DECK + 0.7),
+            0.38,
+            8,
+        );
     }
     let boards = ((DX - X1) / 0.95).round() as usize;
     let bw = (DX - X1) / boards as f32;
     for i in 0..boards {
         let x = X1 + i as f32 * bw;
         let shade = kit::jitter(&mut rng, 0.09);
-        kit::block(&mut g, Mat::Plank, shade, vec3(x + 0.04, dy0, DECK - 0.3), vec3(x + bw - 0.04, dy1, DECK), 0.06);
+        kit::block(
+            &mut g,
+            Mat::Plank,
+            shade,
+            vec3(x + 0.04, dy0, DECK - 0.3),
+            vec3(x + bw - 0.04, dy1, DECK),
+            0.06,
+        );
     }
-    kit::block(&mut g, Mat::Oak, 0.9, vec3(X1, dy0 - 0.1, DECK - 0.7), vec3(DX, dy0 + 0.3, DECK - 0.3), 0.05);
-    kit::block(&mut g, Mat::Oak, 0.9, vec3(X1, dy1 - 0.3, DECK - 0.7), vec3(DX, dy1 + 0.1, DECK - 0.3), 0.05);
+    kit::block(
+        &mut g,
+        Mat::Oak,
+        0.9,
+        vec3(X1, dy0 - 0.1, DECK - 0.7),
+        vec3(DX, dy0 + 0.3, DECK - 0.3),
+        0.05,
+    );
+    kit::block(
+        &mut g,
+        Mat::Oak,
+        0.9,
+        vec3(X1, dy1 - 0.3, DECK - 0.7),
+        vec3(DX, dy1 + 0.1, DECK - 0.3),
+        0.05,
+    );
 
     // Barrels for the catch on the landing, and the drying rack at its end with the fish.
-    kit::barrel(&mut g, &mut rng, vec3(X1 + 1.6, Y0 + 1.3, DECK), 0.85, 1.9, Mat::Plank);
-    kit::barrel(&mut g, &mut rng, vec3(X1 + 2.7, dy1 - 1.0, DECK), 0.8, 1.7, Mat::Water);
+    kit::barrel(
+        &mut g,
+        &mut rng,
+        vec3(X1 + 1.6, Y0 + 1.3, DECK),
+        0.85,
+        1.9,
+        Mat::Plank,
+    );
+    kit::barrel(
+        &mut g,
+        &mut rng,
+        vec3(X1 + 2.7, dy1 - 1.0, DECK),
+        0.8,
+        1.7,
+        Mat::Water,
+    );
     let rack = vec3(DX - 0.5, dy0 + 0.6, DECK);
-    kit::block(&mut g, Mat::Oak, 1.0, rack - vec3(0.25, 0.25, 0.0), rack + vec3(0.25, 0.25, 4.6), kit::BEVEL);
+    kit::block(
+        &mut g,
+        Mat::Oak,
+        1.0,
+        rack - vec3(0.25, 0.25, 0.0),
+        rack + vec3(0.25, 0.25, 4.6),
+        kit::BEVEL,
+    );
     let arm = rack + vec3(0.0, 0.0, 4.2);
-    kit::block(&mut g, Mat::Oak, 0.95, arm - vec3(0.25, 0.0, 0.0), arm + vec3(0.25, 2.6, 0.45), kit::BEVEL);
-    kit::strut(&mut g, Mat::Oak, rack + vec3(0.0, 0.2, 3.0), arm + vec3(0.0, 1.1, 0.0), Vec3::X, 0.3);
+    kit::block(
+        &mut g,
+        Mat::Oak,
+        0.95,
+        arm - vec3(0.25, 0.0, 0.0),
+        arm + vec3(0.25, 2.6, 0.45),
+        kit::BEVEL,
+    );
+    kit::strut(
+        &mut g,
+        Mat::Oak,
+        rack + vec3(0.0, 0.2, 3.0),
+        arm + vec3(0.0, 1.1, 0.0),
+        Vec3::X,
+        0.3,
+    );
     for k in 0..3 {
         let p = arm + vec3(0.0, 0.8 + k as f32 * 0.72, 0.0);
         kit::rope(&mut g, Mat::Sack, p, p - Vec3::Z * 0.45, 0.04);
@@ -100,18 +215,36 @@ pub fn model() -> Model {
     let boat_at = vec3(-1.6, 4.4, 0.0);
     for x in [-2.0, 2.1] {
         let t = boat_at + Vec3::X * x;
-        kit::log(&mut g, &mut rng, t + vec3(0.0, -1.25, 0.26), t + vec3(0.1, 1.25, 0.26), 0.26);
+        kit::log(
+            &mut g,
+            &mut rng,
+            t + vec3(0.0, -1.25, 0.26),
+            t + vec3(0.1, 1.25, 0.26),
+            0.26,
+        );
     }
     boat(&mut g, &mut rng, boat_at + Vec3::Z * 0.58, 8.2, 2.5);
 
     kit::shrub(&mut g, &mut rng, vec3(X0 + 0.6, Y1 + 1.2, 0.0), 1.5);
 
-    Model { geo: g, emitters: vec![], spin: None, lamp: None, ..Default::default() }
+    Model {
+        geo: g,
+        emitters: vec![],
+        spin: None,
+        lamp: None,
+        ..Default::default()
+    }
 }
 
 /// A fish hanging head down from `at`, `len` long, its flat side to the camera.
 fn fish(g: &mut Geo, at: Vec3, len: f32) {
-    let profile = [(0.0, 0.0), (0.22, 0.15), (0.32, len * 0.4), (0.18, len * 0.78), (0.05, len * 0.86)];
+    let profile = [
+        (0.0, 0.0),
+        (0.22, 0.15),
+        (0.32, len * 0.4),
+        (0.18, len * 0.78),
+        (0.05, len * 0.86),
+    ];
     let first = g.vertices.len();
     kit::lathe(g, Mat::Fish, 1.0, at - Vec3::Z * len, Vec3::Z, &profile, 10);
     // Flatten across the body (the fish's sides face ±x, towards the camera's left).
@@ -121,7 +254,11 @@ fn fish(g: &mut Geo, at: Vec3, len: f32) {
     // The tail fin at the top, where it hangs from.
     g.next_part();
     let top = at - Vec3::Z * (len * 0.14);
-    let pts = [top, top + vec3(0.0, -0.32, 0.22), top + vec3(0.0, 0.32, 0.22)];
+    let pts = [
+        top,
+        top + vec3(0.0, -0.32, 0.22),
+        top + vec3(0.0, 0.32, 0.22),
+    ];
     for n in [Vec3::X, -Vec3::X] {
         g.face(Mat::Fish, 0.85, n, &pts, &[vec2(0.0, 0.0); 3]);
     }
@@ -136,7 +273,11 @@ fn net(g: &mut Geo, f: &Frame, u: (f32, f32), z: f32, drop: f32) {
         let t = j as f32 / rows as f32;
         // The bottom hangs in a curve; the middle bellies out from the wall.
         let depth = drop * t * (0.75 + 0.25 * (s * PI).sin());
-        f.at(u.0 + (u.1 - u.0) * (s + (0.5 - s) * t * 0.3), z - depth, 0.2 + 0.35 * (s * PI).sin() * t)
+        f.at(
+            u.0 + (u.1 - u.0) * (s + (0.5 - s) * t * 0.3),
+            z - depth,
+            0.2 + 0.35 * (s * PI).sin() * t,
+        )
     };
     for j in 0..=rows {
         for i in 0..cols {
@@ -149,7 +290,15 @@ fn net(g: &mut Geo, f: &Frame, u: (f32, f32), z: f32, drop: f32) {
         }
     }
     // The cork line along the top, on its pegs.
-    f.boxed(g, Mat::Oak, 0.9, (u.0 - 0.2, u.1 + 0.2), (z - 0.05, z + 0.3), (0.0, 0.25), 0.05);
+    f.boxed(
+        g,
+        Mat::Oak,
+        0.9,
+        (u.0 - 0.2, u.1 + 0.2),
+        (z - 0.05, z + 0.3),
+        (0.0, 0.25),
+        0.05,
+    );
 }
 
 /// A rowing boat at `at` (the middle of its keel), `len` long along x and `beam` wide: plank
@@ -174,7 +323,12 @@ fn boat(g: &mut Geo, rng: &mut Rng, at: Vec3, len: f32, beam: f32) {
             g.next_part();
             for i in 0..stations {
                 let (t0, t1) = (i as f32 / stations as f32, (i + 1) as f32 / stations as f32);
-                let p = [point(t0, k0, side), point(t1, k0, side), point(t1, k1, side), point(t0, k1, side)];
+                let p = [
+                    point(t0, k0, side),
+                    point(t1, k0, side),
+                    point(t1, k1, side),
+                    point(t0, k1, side),
+                ];
                 let mut n = (p[1] - p[0]).cross(p[3] - p[0]).normalize_or_zero();
                 if n.y * side < 0.0 {
                     n = -n;
@@ -193,20 +347,45 @@ fn boat(g: &mut Geo, rng: &mut Rng, at: Vec3, len: f32, beam: f32) {
     for side in [-1.0f32, 1.0] {
         for i in 0..stations {
             let (t0, t1) = (i as f32 / stations as f32, (i + 1) as f32 / stations as f32);
-            kit::rod(g, Mat::Red, Mat::Red, 0.95, point(t0, 1.0, side), point(t1, 1.0, side), 0.16, 5);
+            kit::rod(
+                g,
+                Mat::Red,
+                Mat::Red,
+                0.95,
+                point(t0, 1.0, side),
+                point(t1, 1.0, side),
+                0.16,
+                5,
+            );
         }
     }
     // Thwarts, and the oars laid across them.
     for t in [0.36, 0.64] {
         let w = width(t) * 0.92;
         let z = at.z + sheer(t) - 0.4;
-        kit::block(g, Mat::Oak, 0.95, vec3(at.x - len * 0.5 + len * t - 0.3, at.y - w, z), vec3(at.x - len * 0.5 + len * t + 0.3, at.y + w, z + 0.2), 0.04);
+        kit::block(
+            g,
+            Mat::Oak,
+            0.95,
+            vec3(at.x - len * 0.5 + len * t - 0.3, at.y - w, z),
+            vec3(at.x - len * 0.5 + len * t + 0.3, at.y + w, z + 0.2),
+            0.04,
+        );
     }
     for s in [-0.35f32, 0.35] {
         let a = at + vec3(-len * 0.32, s, depth + 0.2);
         let b = at + vec3(len * 0.36, s * 1.4, depth + 0.35);
         kit::rod(g, Mat::Plank, Mat::Plank, 1.0, a, b, 0.1, 5);
         let blade = b - (b - a).normalize() * 0.2;
-        kit::cuboid(g, Mat::Plank, 1.0, blade, (b - a).normalize() * 1.3, Vec3::Y * 0.55, Vec3::Z * 0.08, 0.03);
+        kit::cuboid(
+            g,
+            Mat::Plank,
+            1.0,
+            blade,
+            (b - a).normalize() * 1.3,
+            Vec3::Y * 0.55,
+            Vec3::Z * 0.08,
+            0.03,
+        );
     }
 }

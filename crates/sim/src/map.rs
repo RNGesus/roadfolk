@@ -15,10 +15,16 @@ pub enum Terrain {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Object {
     None,
-    Tree { age: u32 },
-    Rock { amount: u8 },
+    Tree {
+        age: u32,
+    },
+    Rock {
+        amount: u8,
+    },
     /// A grain field, ripe at `GRAIN_RIPE`.
-    Field { age: u32 },
+    Field {
+        age: u32,
+    },
     Flag(u32),
     Building(u32),
 }
@@ -46,7 +52,10 @@ pub struct Resource {
 }
 
 impl Resource {
-    pub const NONE: Resource = Resource { kind: Deposit::None, amount: 0 };
+    pub const NONE: Resource = Resource {
+        kind: Deposit::None,
+        amount: 0,
+    };
 }
 
 // Direction indices.
@@ -147,10 +156,17 @@ impl Map {
         };
         let center = map.node(w / 2, h / 2);
         // Every start gets a mountain with all four deposits and a fishing lake within reach.
-        let ring = |map: &Map, r: u32| (0..n as NodeId).filter(|&i| map.dist(i, center) == r).collect::<Vec<_>>();
+        let ring = |map: &Map, r: u32| {
+            (0..n as NodeId)
+                .filter(|&i| map.dist(i, center) == r)
+                .collect::<Vec<_>>()
+        };
         let hills = ring(&map, 12);
         let hill = hills[rng.range(hills.len() as u32) as usize];
-        let shores: Vec<NodeId> = ring(&map, 10).into_iter().filter(|&i| map.dist(i, hill) >= 16).collect();
+        let shores: Vec<NodeId> = ring(&map, 10)
+            .into_iter()
+            .filter(|&i| map.dist(i, hill) >= 16)
+            .collect();
         let lake = shores[rng.range(shores.len() as u32) as usize];
 
         for i in 0..n {
@@ -171,14 +187,20 @@ impl Map {
             let (terrain, height) = if e < 0.30 {
                 (Terrain::Water, 2)
             } else if e > 0.72 {
-                (Terrain::Mountain, ((e - 0.30) * 30.0 + (e - 0.72) * 30.0) as i32 + 2)
+                (
+                    Terrain::Mountain,
+                    ((e - 0.30) * 30.0 + (e - 0.72) * 30.0) as i32 + 2,
+                )
             } else {
                 (Terrain::Grass, ((e - 0.30) * 30.0) as i32 + 2)
             };
             map.terrain[i] = terrain;
             map.height[i] = height;
             map.resource[i] = match terrain {
-                Terrain::Water => Resource { kind: Deposit::Fish, amount: 4 + rng.range(5) as u8 },
+                Terrain::Water => Resource {
+                    kind: Deposit::Fish,
+                    amount: 4 + rng.range(5) as u8,
+                },
                 Terrain::Mountain => {
                     let (a, b) = (ore_a[i], ore_b[i]);
                     let kind = if dh <= 3.0 {
@@ -191,13 +213,20 @@ impl Map {
                             (false, false) => Deposit::Gold,
                         }
                     } else if a > 0.55 {
-                        if b > 0.5 { Deposit::Coal } else { Deposit::Iron }
+                        if b > 0.5 {
+                            Deposit::Coal
+                        } else {
+                            Deposit::Iron
+                        }
                     } else if b > 0.7 {
                         Deposit::Gold
                     } else {
                         Deposit::Granite
                     };
-                    Resource { kind, amount: 6 + rng.range(6) as u8 }
+                    Resource {
+                        kind,
+                        amount: 6 + rng.range(6) as u8,
+                    }
                 }
                 Terrain::Grass => Resource::NONE,
             };
@@ -208,19 +237,33 @@ impl Map {
             map.object[i] = match terrain {
                 Terrain::Grass => {
                     let f = forest[i];
-                    let p = if f > 0.6 { 55 } else if f > 0.5 { 14 } else { 2 };
+                    let p = if f > 0.6 {
+                        55
+                    } else if f > 0.5 {
+                        14
+                    } else {
+                        2
+                    };
                     // Keep the land around the headquarters open enough to build on.
                     let p = if d < 7.0 { p.min(14) } else { p };
                     if rng.chance(p) {
-                        let age = if rng.chance(85) { TREE_MATURE } else { rng.range(TREE_MATURE) };
+                        let age = if rng.chance(85) {
+                            TREE_MATURE
+                        } else {
+                            rng.range(TREE_MATURE)
+                        };
                         Object::Tree { age }
                     } else if e > 0.64 && rng.chance(8) {
-                        Object::Rock { amount: 3 + rng.range(3) as u8 }
+                        Object::Rock {
+                            amount: 3 + rng.range(3) as u8,
+                        }
                     } else {
                         Object::None
                     }
                 }
-                Terrain::Mountain if dh > 3.0 && rng.chance(25) => Object::Rock { amount: 4 + rng.range(4) as u8 },
+                Terrain::Mountain if dh > 3.0 && rng.chance(25) => Object::Rock {
+                    amount: 4 + rng.range(4) as u8,
+                },
                 _ => Object::None,
             };
         }
@@ -251,7 +294,9 @@ fn clump(map: &mut Map, rng: &mut Rng, center: NodeId, rock: bool) {
             }
             if rock {
                 if rng.chance(45) {
-                    map.object[i] = Object::Rock { amount: 4 + rng.range(3) as u8 };
+                    map.object[i] = Object::Rock {
+                        amount: 4 + rng.range(3) as u8,
+                    };
                 }
             } else if rng.chance(65) {
                 map.object[i] = Object::Tree { age: TREE_MATURE };
@@ -275,7 +320,9 @@ fn noise_field(rng: &mut Rng, w: u32, h: u32, octaves: &[(u32, f32)]) -> Vec<f32
     for &(scale, amp) in octaves {
         let gw = w / scale + 3;
         let gh = h / scale + 3;
-        let grid: Vec<f32> = (0..gw * gh).map(|_| rng.range(10_000) as f32 / 10_000.0).collect();
+        let grid: Vec<f32> = (0..gw * gh)
+            .map(|_| rng.range(10_000) as f32 / 10_000.0)
+            .collect();
         let g = |gx: u32, gy: u32| grid[(gy.min(gh - 1) * gw + gx.min(gw - 1)) as usize];
         for y in 0..h {
             for x in 0..w {
@@ -289,7 +336,9 @@ fn noise_field(rng: &mut Rng, w: u32, h: u32, octaves: &[(u32, f32)]) -> Vec<f32
             }
         }
     }
-    let (lo, hi) = out.iter().fold((f32::MAX, f32::MIN), |(lo, hi), &v| (lo.min(v), hi.max(v)));
+    let (lo, hi) = out
+        .iter()
+        .fold((f32::MAX, f32::MIN), |(lo, hi), &v| (lo.min(v), hi.max(v)));
     for v in &mut out {
         *v = (*v - lo) / (hi - lo).max(1e-6);
     }

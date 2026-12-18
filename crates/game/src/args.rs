@@ -2,7 +2,7 @@
 
 use std::{iter::Peekable, num::NonZeroU32};
 
-use sim::{scenario::Scenario, BuildingKind, World};
+use sim::{BuildingKind, World, scenario::Scenario};
 
 pub const HELP: &str = "Roadfolk — road-economy POC
 Usage: roadfolk [OPTIONS]
@@ -150,7 +150,11 @@ impl Args {
             args.seed.get_or_insert_with(|| "7".into());
         }
         if args.menu.as_deref() == Some("save")
-            && !(args.resume || args.walk || args.demo.is_some() || args.seed.is_some() || args.warmup > 0)
+            && !(args.resume
+                || args.walk
+                || args.demo.is_some()
+                || args.seed.is_some()
+                || args.warmup > 0)
         {
             errors.push("--menu save requires a game (e.g. --demo, --seed or --continue)".into());
             args.menu = None;
@@ -188,7 +192,11 @@ impl Args {
             "-h" | "--help" => self.help = true,
             "--seed" => self.seed = Some(value()?),
             "--map-size" => {
-                let size = value()?.trim().parse().ok().filter(|n| World::MAP_SIZES.contains(n));
+                let size = value()?
+                    .trim()
+                    .parse()
+                    .ok()
+                    .filter(|n| World::MAP_SIZES.contains(n));
                 self.map_size = Some(size.ok_or_else(|| bad("one of: 64, 96, 128"))?);
             }
             "--walk" => self.walk = true,
@@ -217,7 +225,10 @@ impl Args {
             "--continue" => self.resume = true,
             "--menu" => {
                 let page = value()?;
-                if !matches!(page.as_str(), "main" | "demos" | "new" | "load" | "save" | "options") {
+                if !matches!(
+                    page.as_str(),
+                    "main" | "demos" | "new" | "load" | "save" | "options"
+                ) {
                     return Err(bad("one of: main, demos, new, load, save, options"));
                 }
                 self.menu = Some(page);
@@ -246,22 +257,56 @@ impl Args {
             "--ruins" => {
                 self.ruins = true;
                 if let Some(names) = it.next_if(|v| !v.starts_with("--") && v != "-h") {
-                    self.ruin_names.extend(names.split(',').map(|n| n.trim().to_lowercase()).filter(|n| !n.is_empty()));
+                    self.ruin_names.extend(
+                        names
+                            .split(',')
+                            .map(|n| n.trim().to_lowercase())
+                            .filter(|n| !n.is_empty()),
+                    );
                 }
             }
             "--debug-parts" => self.debug_parts = true,
             // In the browser the page does the watching (`?tune`), so the value is only native's.
-            "--tune" => self.tune = Some(it.next_if(|v| !v.starts_with("--") && v != "-h").unwrap_or_else(|| "assets/tune.txt".into())),
-            "--look-up" => self.look_up = Some(value()?.trim().parse::<f32>().ok().filter(|v| v.is_finite() && v.abs() <= 80.0).ok_or_else(|| bad("degrees from -80 to 80"))?),
+            "--tune" => {
+                self.tune = Some(
+                    it.next_if(|v| !v.starts_with("--") && v != "-h")
+                        .unwrap_or_else(|| "assets/tune.txt".into()),
+                )
+            }
+            "--look-up" => {
+                self.look_up = Some(
+                    value()?
+                        .trim()
+                        .parse::<f32>()
+                        .ok()
+                        .filter(|v| v.is_finite() && v.abs() <= 80.0)
+                        .ok_or_else(|| bad("degrees from -80 to 80"))?,
+                )
+            }
             "--circle" => {
                 let v = value()?;
-                let (deg, steps) = v.split_once(',').map_or((v.as_str(), None), |(d, s)| (d, Some(s)));
-                let deg = deg.trim().parse::<f32>().ok().filter(|v| v.is_finite() && v.abs() <= 360.0);
-                let steps = steps.map(|s| s.trim().parse::<f32>().ok().filter(|v| (0.5..=30.0).contains(v)));
+                let (deg, steps) = v
+                    .split_once(',')
+                    .map_or((v.as_str(), None), |(d, s)| (d, Some(s)));
+                let deg = deg
+                    .trim()
+                    .parse::<f32>()
+                    .ok()
+                    .filter(|v| v.is_finite() && v.abs() <= 360.0);
+                let steps = steps.map(|s| {
+                    s.trim()
+                        .parse::<f32>()
+                        .ok()
+                        .filter(|v| (0.5..=30.0).contains(v))
+                });
                 match (deg, steps) {
                     (Some(deg), None) => self.circle = Some((deg, None)),
                     (Some(deg), Some(Some(steps))) => self.circle = Some((deg, Some(steps))),
-                    _ => return Err(bad("degrees from -360 to 360, then optionally ,steps from 0.5 to 30")),
+                    _ => {
+                        return Err(bad(
+                            "degrees from -360 to 360, then optionally ,steps from 0.5 to 30",
+                        ));
+                    }
                 }
             }
             "--stock" => self.stock = true,
@@ -360,7 +405,9 @@ mod tests {
 
     #[test]
     fn accepts_help_and_valid_options() {
-        let (args, errors) = parse("--help --seed meadow --demo --menu save --look-at 63,0 --size 1600x1000 --hq tower --kinds mill,Well --zoom 6 --ruins Watchtower,ring --lineup --circle 180,8");
+        let (args, errors) = parse(
+            "--help --seed meadow --demo --menu save --look-at 63,0 --size 1600x1000 --hq tower --kinds mill,Well --zoom 6 --ruins Watchtower,ring --lineup --circle 180,8",
+        );
         assert!(errors.is_empty(), "{errors:?}");
         assert!(args.help && args.demo == Some(Scenario::Economy) && !args.hq_castle);
         assert_eq!(args.look_at, Some(LookAt::Node(63, 0)));
@@ -374,7 +421,10 @@ mod tests {
 
         let (args, errors) = parse("--map-size 128 --look-at 100,127");
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!((args.map_size, args.look_at), (Some(128), Some(LookAt::Node(100, 127))));
+        assert_eq!(
+            (args.map_size, args.look_at),
+            (Some(128), Some(LookAt::Node(100, 127)))
+        );
 
         let (args, errors) = parse("--demo bottleneck --walk --menu demos");
         assert!(errors.is_empty(), "{errors:?}");

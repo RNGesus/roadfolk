@@ -11,15 +11,23 @@ pub fn condition(world: &sim::World, b: &sim::Building) -> Vec4 {
     if !b.is_active() {
         return Vec4::ZERO;
     }
-    let inside = b.staffed && b.worker.is_none_or(|i| world.workers[i as usize].state == sim::WorkerState::Inside);
+    let inside = b.staffed
+        && b.worker
+            .is_none_or(|i| world.workers[i as usize].state == sim::WorkerState::Inside);
     appearance(world.tick, b.completed_at, b.node, inside, b.work_timer > 0)
 }
 
 pub fn appearance(tick: u64, built: u64, node: u32, inside: bool, busy: bool) -> Vec4 {
-    let age = (tick.saturating_sub(built) as f32 / (DAY * 3) as f32).min(1.).sqrt();
+    let age = (tick.saturating_sub(built) as f32 / (DAY * 3) as f32)
+        .min(1.)
+        .sqrt();
     let seed = crate::hash01(node) * 32.;
     let phase = (tick % 120) as f32 * std::f32::consts::TAU / 120. + seed;
-    let motion = if busy { (phase * 3.).sin() } else { phase.sin() * 0.24 };
+    let motion = if busy {
+        (phase * 3.).sin()
+    } else {
+        phase.sin() * 0.24
+    };
     vec4(age, seed, if inside { 1. } else { 0. }, motion)
 }
 
@@ -57,7 +65,9 @@ impl Light {
     }
 
     pub fn world_sun(self, yaw: f32) -> Vec3 {
-        Vec2::from_angle(yaw).rotate(self.sun.truncate()).extend(self.sun.z)
+        Vec2::from_angle(yaw)
+            .rotate(self.sun.truncate())
+            .extend(self.sun.z)
     }
 
     /// The isometric projection of the ground offset per unit of screen height.
@@ -68,7 +78,9 @@ impl Light {
 
     pub fn sky(self, noon: Color, sunset: Color, night: Color) -> Color {
         let rgb = |c: Color| vec3(c.r, c.g, c.b);
-        let c = rgb(noon).lerp(rgb(sunset), self.phase.z).lerp(rgb(night), self.phase.w);
+        let c = rgb(noon)
+            .lerp(rgb(sunset), self.phase.z)
+            .lerp(rgb(night), self.phase.w);
         Color::new(c.x, c.y, c.z, 1.)
     }
 }
@@ -106,7 +118,11 @@ impl ShadeBake {
             .iter()
             .flat_map(|v| {
                 let p = v.position;
-                [p.truncate(), project(p, suns[0]), project(p, suns[SAMPLES - 1])]
+                [
+                    p.truncate(),
+                    project(p, suns[0]),
+                    project(p, suns[SAMPLES - 1]),
+                ]
             })
             .map(|q| q.abs().max_element())
             .fold(0., f32::max)
@@ -130,14 +146,21 @@ impl ShadeBake {
         for tri in &triangles[self.triangle..end] {
             let p = tri.map(|k| geo.vertices[k as usize].position);
             if !contact || p.iter().all(|v| v.z <= 1.25) {
-                fill(&mut self.plane, p.map(|v| (project(v, sun) + self.half) * scale));
+                fill(
+                    &mut self.plane,
+                    p.map(|v| (project(v, sun) + self.half) * scale),
+                );
             }
         }
         self.triangle = end;
         if end < triangles.len() {
             return false;
         }
-        let softness = if contact { 0.38 } else { 0.24 + 0.30 * (1. - sun.z) };
+        let softness = if contact {
+            0.38
+        } else {
+            0.24 + 0.30 * (1. - sun.z)
+        };
         blur(&mut self.plane, (scale * softness).round() as usize);
         for (j, value) in self.plane.iter().enumerate() {
             let index = j / SIDE * WIDTH + i / 4 * SIDE + j % SIDE;
@@ -153,7 +176,10 @@ impl ShadeBake {
         debug_assert_eq!(self.layer, SAMPLES + 1);
         let texture = Texture2D::from_rgba8(WIDTH as u16, SIDE as u16, &self.pixels);
         texture.set_filter(FilterMode::Linear);
-        Shade { texture, half: self.half }
+        Shade {
+            texture,
+            half: self.half,
+        }
     }
 }
 
@@ -246,14 +272,23 @@ mod tests {
         for _ in 0..4000 {
             world.tick();
         }
-        let b = world.buildings.iter().find(|b| b.worker.is_some()).unwrap().clone();
+        let b = world
+            .buildings
+            .iter()
+            .find(|b| b.worker.is_some())
+            .unwrap()
+            .clone();
         let worker = b.worker.unwrap() as usize;
         world.workers[worker].state = sim::WorkerState::Inside;
         assert_eq!(condition(&world, &b).z, 1.);
         let mut unstaffed = b.clone();
         unstaffed.staffed = false;
         assert_eq!(condition(&world, &unstaffed).z, 0.);
-        for state in [sim::WorkerState::GoingOut, sim::WorkerState::Working, sim::WorkerState::Returning] {
+        for state in [
+            sim::WorkerState::GoingOut,
+            sim::WorkerState::Working,
+            sim::WorkerState::Returning,
+        ] {
             world.workers[worker].state = state;
             assert_eq!(condition(&world, &b).z, 0.);
         }
@@ -285,10 +320,24 @@ mod tests {
     }
     #[test]
     fn low_stones_touch_ground_and_a_high_canopy_casts_only_down_sun() {
-        use crate::live3d::{kit, Geo, Mat};
+        use crate::live3d::{Geo, Mat, kit};
         let mut geo = Geo::default();
-        kit::block(&mut geo, Mat::Rock, 1., vec3(-1., -1., 0.), vec3(1., 1., 0.6), 0.);
-        kit::block(&mut geo, Mat::Tile, 1., vec3(-1., -1., 8.), vec3(1., 1., 8.3), 0.);
+        kit::block(
+            &mut geo,
+            Mat::Rock,
+            1.,
+            vec3(-1., -1., 0.),
+            vec3(1., 1., 0.6),
+            0.,
+        );
+        kit::block(
+            &mut geo,
+            Mat::Tile,
+            1.,
+            vec3(-1., -1., 8.),
+            vec3(1., 1., 8.3),
+            0.,
+        );
         let mut bake = ShadeBake::new(&geo);
         for _ in 0..SAMPLES {
             assert!(!bake.step(&geo));

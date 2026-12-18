@@ -7,9 +7,11 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap, VecDeque};
 
-use crate::economy::{Ware, FOOD};
+use crate::economy::{FOOD, Ware};
 use crate::map::NodeId;
-use crate::world::{BuildState, CarrierJob, World, FLAG_CAPACITY, STEP_TICKS, TICKS_PER_SECOND, UNREACHABLE};
+use crate::world::{
+    BuildState, CarrierJob, FLAG_CAPACITY, STEP_TICKS, TICKS_PER_SECOND, UNREACHABLE, World,
+};
 
 /// Flag dwell above which a waiting good is considered busy/queued (10 s of sim time; calibrated
 /// just above the seed-7 balanced economy's 9.6 s p95).
@@ -41,7 +43,9 @@ impl FlowState {
     }
 
     pub fn from_flag_dwell(dwell_ticks: u64, full_and_blocked: bool) -> Self {
-        if dwell_ticks >= FLAG_DWELL_STALLED_TICKS || (full_and_blocked && dwell_ticks >= FLAG_DWELL_BUSY_TICKS / 2) {
+        if dwell_ticks >= FLAG_DWELL_STALLED_TICKS
+            || (full_and_blocked && dwell_ticks >= FLAG_DWELL_BUSY_TICKS / 2)
+        {
             FlowState::Stalled
         } else if dwell_ticks >= FLAG_DWELL_BUSY_TICKS || full_and_blocked {
             FlowState::Busy
@@ -66,14 +70,9 @@ pub enum SupplyIssue {
         carrier_blocked: bool,
     },
     /// Supplies are moving normally along the road network.
-    OnTheRoad {
-        eta_ticks: u64,
-        elapsed_ticks: u64,
-    },
+    OnTheRoad { eta_ticks: u64, elapsed_ticks: u64 },
     /// The building's worker is walking in from a warehouse with its tool (#39).
-    WorkerOnTheRoad {
-        eta_ticks: u64,
-    },
+    WorkerOnTheRoad { eta_ticks: u64 },
 }
 
 /// Works Office diagnostic row for one unmet ware (or food group) at a building or site.
@@ -97,7 +96,10 @@ impl WareSupplyDiagnosis {
     pub fn label(&self) -> &'static str {
         if self.is_food_group
             && (self.incoming == 0
-                || !matches!(self.issue, SupplyIssue::DelayedOnRoad { .. } | SupplyIssue::OnTheRoad { .. }))
+                || !matches!(
+                    self.issue,
+                    SupplyIssue::DelayedOnRoad { .. } | SupplyIssue::OnTheRoad { .. }
+                ))
         {
             slot_ware_label(FOOD, self.ware)
         } else {
@@ -293,9 +295,9 @@ impl TransportMetrics {
         }
         let mut free_flow_cache = BTreeMap::new();
         for (&gid, g) in &world.goods {
-            let ideal = g
-                .dest
-                .map_or(0, |dest| ideal_ticks_for_good(world, gid, g.flag, dest, &mut free_flow_cache));
+            let ideal = g.dest.map_or(0, |dest| {
+                ideal_ticks_for_good(world, gid, g.flag, dest, &mut free_flow_cache)
+            });
             m.goods.insert(
                 gid,
                 GoodTrace {
@@ -316,11 +318,13 @@ impl TransportMetrics {
 
     fn sync_sizes(&mut self, world: &World) {
         if self.flags.len() < world.flags.len() {
-            self.flags.resize_with(world.flags.len(), FlagStats::default);
+            self.flags
+                .resize_with(world.flags.len(), FlagStats::default);
         }
         if self.roads.len() < world.roads.len() {
             let start = self.roads.len();
-            self.roads.resize_with(world.roads.len(), RoadStats::default);
+            self.roads
+                .resize_with(world.roads.len(), RoadStats::default);
             for (ri, r) in world.roads.iter().enumerate().skip(start) {
                 let steps = r.path.len().saturating_sub(1);
                 self.roads[ri].last_ends = r.ends;
@@ -351,7 +355,9 @@ impl TransportMetrics {
             }
         }
         for gid in gone {
-            let Some(trace) = self.goods.remove(&gid) else { continue };
+            let Some(trace) = self.goods.remove(&gid) else {
+                continue;
+            };
             if let Some(f) = trace.current_flag {
                 let dwell = now.saturating_sub(trace.flag_since);
                 self.record_dwell(f, dwell);
@@ -441,9 +447,9 @@ impl TransportMetrics {
                     self.max_transit_ticks = self.max_transit_ticks.max(now.saturating_sub(start));
                 }
             } else {
-                let ideal = g
-                    .dest
-                    .map_or(0, |dest| ideal_ticks_for_good(world, gid, g.flag, dest, &mut free_flow_cache));
+                let ideal = g.dest.map_or(0, |dest| {
+                    ideal_ticks_for_good(world, gid, g.flag, dest, &mut free_flow_cache)
+                });
                 self.goods.insert(
                     gid,
                     GoodTrace {
@@ -597,9 +603,9 @@ impl TransportMetrics {
             .unwrap_or(0);
         let stats = self.flags.get(fi);
         let blocked = stats.map_or(0, |s| s.current_blocked_carriers);
-        let avg = stats
-            .filter(|s| s.completed_waits > 0)
-            .map_or(0.0, |s| s.total_wait_ticks as f32 / s.completed_waits as f32);
+        let avg = stats.filter(|s| s.completed_waits > 0).map_or(0.0, |s| {
+            s.total_wait_ticks as f32 / s.completed_waits as f32
+        });
         let full_and_blocked = f.goods.len() >= FLAG_CAPACITY && blocked > 0;
         FlagSnapshot {
             occupancy: f.goods.len(),
@@ -626,7 +632,9 @@ impl TransportMetrics {
             .buildings
             .iter()
             .enumerate()
-            .filter(|(_, bl)| bl.is_active() && bl.kind.is_warehouse() && dist[bl.flag as usize] != UNREACHABLE)
+            .filter(|(_, bl)| {
+                bl.is_active() && bl.kind.is_warehouse() && dist[bl.flag as usize] != UNREACHABLE
+            })
             .map(|(i, _)| i)
             .collect();
         let ff_steps = (!reachable_warehouses.is_empty()).then(|| free_flow_map(world, b.flag));
@@ -659,7 +667,13 @@ impl TransportMetrics {
             }
             BuildState::Active => {
                 if !b.staffed && b.spec().tool && b.stock[Ware::Tools] == 0 {
-                    out.extend(self.diagnose_tool(world, bi, &dist, &reachable_warehouses, ff_steps.as_deref()));
+                    out.extend(self.diagnose_tool(
+                        world,
+                        bi,
+                        &dist,
+                        &reachable_warehouses,
+                        ff_steps.as_deref(),
+                    ));
                 }
                 for slot in b.kind.inputs() {
                     let have: u32 = slot.wares.iter().map(|&w| b.stock[w]).sum();
@@ -712,7 +726,10 @@ impl TransportMetrics {
     ) -> Option<WareSupplyDiagnosis> {
         let b = &world.buildings[bi];
         let w = Ware::Tools;
-        let waiting_ticks = self.demand_since.get(&(bi as u32, w)).map_or(0, |&since| world.tick.saturating_sub(since));
+        let waiting_ticks = self
+            .demand_since
+            .get(&(bi as u32, w))
+            .map_or(0, |&since| world.tick.saturating_sub(since));
         let line = |incoming, missing, issue| WareSupplyDiagnosis {
             ware: w,
             is_food_group: false,
@@ -724,17 +741,38 @@ impl TransportMetrics {
             issue,
         };
         if let Some(r) = world.recruit_for(bi as u32) {
-            return Some(line(1, 0, SupplyIssue::WorkerOnTheRoad { eta_ticks: r.walker.ticks_left() as u64 }));
+            return Some(line(
+                1,
+                0,
+                SupplyIssue::WorkerOnTheRoad {
+                    eta_ticks: r.walker.ticks_left() as u64,
+                },
+            ));
         }
         if b.incoming[w] > 0 {
             let (incoming, need) = (b.incoming[w], 1);
-            return Some(self.diagnose_ware(world, bi, &[w], w, false, 0, incoming, 0, need, dist, reachable_warehouses, ff_steps));
+            return Some(self.diagnose_ware(
+                world,
+                bi,
+                &[w],
+                w,
+                false,
+                0,
+                incoming,
+                0,
+                need,
+                dist,
+                reachable_warehouses,
+                ff_steps,
+            ));
         }
         if reachable_warehouses.is_empty() {
             return Some(line(0, 1, SupplyIssue::RouteDisconnected));
         }
         // A worker leaves at the next dispatch once a connected warehouse has a tool.
-        let stocked = reachable_warehouses.iter().any(|&wh| world.buildings[wh].stock[w] > 0);
+        let stocked = reachable_warehouses
+            .iter()
+            .any(|&wh| world.buildings[wh].stock[w] > 0);
         (!stocked).then(|| line(0, 1, SupplyIssue::StockUnavailable))
     }
 
@@ -789,13 +827,18 @@ impl TransportMetrics {
                 continue;
             }
             let trace = self.goods.get(&gid);
-            let elapsed = trace.and_then(|t| t.dispatched_at).map_or(0, |s| now.saturating_sub(s));
+            let elapsed = trace
+                .and_then(|t| t.dispatched_at)
+                .map_or(0, |s| now.saturating_sub(s));
 
             // Check if currently sitting on a flag.
             if let Some(f) = g.flag {
                 let dwell = trace.map_or(0, |t| now.saturating_sub(t.flag_since));
                 let full = world.flags[f as usize].goods.len() >= FLAG_CAPACITY;
-                let blocked = self.flags.get(f as usize).is_some_and(|fs| fs.current_blocked_carriers > 0);
+                let blocked = self
+                    .flags
+                    .get(f as usize)
+                    .is_some_and(|fs| fs.current_blocked_carriers > 0);
                 let state = FlowState::from_flag_dwell(dwell, full && blocked);
                 if state != FlowState::Flowing {
                     let better = worst_delay.is_none_or(|(_, _, d, _, _)| dwell > d);
@@ -814,8 +857,10 @@ impl TransportMetrics {
                         let target_flag = world.roads[c.road as usize].ends[end];
                         if !c.walker.is_moving() {
                             let dwell = trace.map_or(0, |t| t.current_blocked_ticks);
-                            let full = world.flags[target_flag as usize].goods.len() >= FLAG_CAPACITY;
-                            let better = worst_delay.is_none_or(|(_, _, d, _, cb)| !cb || dwell > d);
+                            let full =
+                                world.flags[target_flag as usize].goods.len() >= FLAG_CAPACITY;
+                            let better =
+                                worst_delay.is_none_or(|(_, _, d, _, cb)| !cb || dwell > d);
                             if better {
                                 worst_delay = Some((g.ware, target_flag, dwell, full, true));
                             }
@@ -840,7 +885,12 @@ impl TransportMetrics {
                 missing,
                 need,
                 waiting_ticks,
-                issue: SupplyIssue::DelayedOnRoad { flag, dwell_ticks, flag_full, carrier_blocked },
+                issue: SupplyIssue::DelayedOnRoad {
+                    flag,
+                    dwell_ticks,
+                    flag_full,
+                    carrier_blocked,
+                },
             };
         }
 
@@ -903,7 +953,10 @@ impl TransportMetrics {
             missing,
             need,
             waiting_ticks,
-            issue: SupplyIssue::OnTheRoad { eta_ticks, elapsed_ticks },
+            issue: SupplyIssue::OnTheRoad {
+                eta_ticks,
+                elapsed_ticks,
+            },
         }
     }
 
@@ -924,12 +977,17 @@ impl TransportMetrics {
             if diags.is_empty() {
                 continue;
             }
-            if diags.iter().any(|d| matches!(d.issue, SupplyIssue::RouteDisconnected)) {
+            if diags
+                .iter()
+                .any(|d| matches!(d.issue, SupplyIssue::RouteDisconnected))
+            {
                 disconnected_sites += 1;
                 issues.push(SettlementIssue {
                     severity: IssueSeverity::High,
                     target_node: world.flags[b.flag as usize].node,
-                    kind: IssueKind::DisconnectedSite { building: bi as u32 },
+                    kind: IssueKind::DisconnectedSite {
+                        building: bi as u32,
+                    },
                 });
                 continue;
             }
@@ -937,7 +995,12 @@ impl TransportMetrics {
             let mut has_delayed = false;
             for d in diags {
                 match d.issue {
-                    SupplyIssue::DelayedOnRoad { flag, dwell_ticks, flag_full, carrier_blocked } => {
+                    SupplyIssue::DelayedOnRoad {
+                        flag,
+                        dwell_ticks,
+                        flag_full,
+                        carrier_blocked,
+                    } => {
                         has_delayed = true;
                         let severity = if carrier_blocked
                             || dwell_ticks >= FLAG_DWELL_STALLED_TICKS
@@ -980,7 +1043,9 @@ impl TransportMetrics {
                             },
                         });
                     }
-                    SupplyIssue::RouteDisconnected | SupplyIssue::OnTheRoad { .. } | SupplyIssue::WorkerOnTheRoad { .. } => {}
+                    SupplyIssue::RouteDisconnected
+                    | SupplyIssue::OnTheRoad { .. }
+                    | SupplyIssue::WorkerOnTheRoad { .. } => {}
                 }
             }
             if has_starved {
@@ -1022,14 +1087,21 @@ impl TransportMetrics {
             };
             let tie = match i.kind {
                 IssueKind::DelayedDelivery { dwell_ticks, .. } => Reverse(dwell_ticks),
-                IssueKind::CongestedFlag { oldest_dwell_ticks, .. } => Reverse(oldest_dwell_ticks),
+                IssueKind::CongestedFlag {
+                    oldest_dwell_ticks, ..
+                } => Reverse(oldest_dwell_ticks),
                 IssueKind::StockShortage { waiting_ticks, .. } => Reverse(waiting_ticks),
                 IssueKind::DisconnectedSite { building } => Reverse(building as u64),
             };
             (i.severity, group, tie, i.target_node)
         });
 
-        let summary = self.build_summary(world, disconnected_sites, stock_starved_sites, delayed_sites);
+        let summary = self.build_summary(
+            world,
+            disconnected_sites,
+            stock_starved_sites,
+            delayed_sites,
+        );
         (summary, issues)
     }
 
@@ -1090,7 +1162,10 @@ impl TransportMetrics {
         let mut worst_road: Option<(u32, u32, usize)> = None;
         for (ri, rs) in self.roads.iter().enumerate() {
             let live_load = world.roads.get(ri).map_or(0, |r| r.load);
-            let live_steps = world.roads.get(ri).map_or(0, |r| r.path.len().saturating_sub(1));
+            let live_steps = world
+                .roads
+                .get(ri)
+                .map_or(0, |r| r.path.len().saturating_sub(1));
             let (load, steps) = if live_load > rs.max_load {
                 (live_load, live_steps)
             } else {
@@ -1144,7 +1219,11 @@ fn free_flow_map(world: &World, src: u32) -> Vec<u32> {
         }
         for &r in &world.flags[f as usize].roads {
             let road = &world.roads[r as usize];
-            let other = if road.ends[0] == f { road.ends[1] } else { road.ends[0] };
+            let other = if road.ends[0] == f {
+                road.ends[1]
+            } else {
+                road.ends[0]
+            };
             let steps = road.path.len().saturating_sub(1) as u32;
             let nd = d.saturating_add(steps);
             if nd < dist[other as usize] {
@@ -1157,11 +1236,18 @@ fn free_flow_map(world: &World, src: u32) -> Vec<u32> {
 }
 
 /// Free-flow walking ticks between `src` and `dst`, caching `free_flow_map` per source flag.
-fn ideal_ticks_cached(world: &World, src: u32, dst: u32, cache: &mut BTreeMap<u32, Vec<u32>>) -> u64 {
+fn ideal_ticks_cached(
+    world: &World,
+    src: u32,
+    dst: u32,
+    cache: &mut BTreeMap<u32, Vec<u32>>,
+) -> u64 {
     if src == dst {
         return 0;
     }
-    let dist = cache.entry(src).or_insert_with(|| free_flow_map(world, src));
+    let dist = cache
+        .entry(src)
+        .or_insert_with(|| free_flow_map(world, src));
     let d = dist[dst as usize];
     if d == UNREACHABLE {
         0
@@ -1222,7 +1308,10 @@ fn percentiles_two(buf: &VecDeque<u64>, p1: f32, p2: f32) -> (u64, u64) {
     let last = (sorted.len() - 1) as f32;
     let i1 = (last * p1).round() as usize;
     let i2 = (last * p2).round() as usize;
-    (sorted[i1.min(sorted.len() - 1)], sorted[i2.min(sorted.len() - 1)])
+    (
+        sorted[i1.min(sorted.len() - 1)],
+        sorted[i2.min(sorted.len() - 1)],
+    )
 }
 
 /// Format a ware label for Works Office displays (collapsing the food array to `"Food"`).

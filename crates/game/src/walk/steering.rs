@@ -1,7 +1,7 @@
 //! Read-only walk queries for ?agent. Use the same collision volumes and rays as input.
-use super::{point, Walk, STEP};
 #[cfg(target_arch = "wasm32")]
 use super::EYE;
+use super::{STEP, Walk, point};
 use macroquad::prelude::{Vec2, Vec3};
 use sim::{BuildingKind, NodeId, World};
 
@@ -18,20 +18,35 @@ use sim::{BuildingKind, NodeId, World};
 // into it for good (seed 7: from 33,32 beside the HQ towards 32,31).
 fn grid(world: &World, start: NodeId, pos: Vec2) -> Vec<u16> {
     let map = &world.map;
-    let at = |n| if n == start { pos } else { point(map, n).truncate() };
+    let at = |n| {
+        if n == start {
+            pos
+        } else {
+            point(map, n).truncate()
+        }
+    };
     let clear = |p| Walk::obstruction(world, p) <= 0.;
     let line = |a: Vec2, b: Vec2| {
-        let samples = if Walk::walls_near(world, a, b) { (a.distance(b) / 0.5).ceil() as usize }
-            else { 4 * (a.distance(b) / STEP).round().max(1.) as usize };
+        let samples = if Walk::walls_near(world, a, b) {
+            (a.distance(b) / 0.5).ceil() as usize
+        } else {
+            4 * (a.distance(b) / STEP).round().max(1.) as usize
+        };
         (1..samples).all(|i| clear(a.lerp(b, i as f32 / samples as f32)))
     };
-    let open: Vec<_> = (0..map.len() as NodeId).map(|n| n == start || clear(at(n))).collect();
+    let open: Vec<_> = (0..map.len() as NodeId)
+        .map(|n| n == start || clear(at(n)))
+        .collect();
     let mut edges = vec![0; map.len()];
     for n in 0..map.len() as NodeId {
-        if !open[n as usize] { continue; }
+        if !open[n as usize] {
+            continue;
+        }
         for d in [0, 1, 2, 6, 7, 8] {
             let Some(m) = across(map, n, d) else { continue };
-            if !open[m as usize] { continue; }
+            if !open[m as usize] {
+                continue;
+            }
             // A diagonal from the walker's spot is long enough for walk-to's heading tolerance
             // to matter: it must work when turned that far off either way.
             let turns: &[f32] = if d < 6 { &[0.] } else { &[0., -0.08, 0.08] };
@@ -69,9 +84,13 @@ fn leaves(world: &World, mut pos: Vec2, to: NodeId, turn: f32) -> bool {
     let frames = (pos.distance(goal) / step.length().max(1e-3)).ceil() as usize;
     for _ in 0..frames {
         let next = Walk::slide(world, pos, step);
-        if next == pos { return false; }
+        if next == pos {
+            return false;
+        }
         pos = next;
-        if super::surface(map, pos).is_some_and(|(n, _)| n == to) { return true; }
+        if super::surface(map, pos).is_some_and(|(n, _)| n == to) {
+            return true;
+        }
     }
     false
 }
@@ -97,10 +116,14 @@ fn routes(map: &sim::Map, start: NodeId, edges: &[u16]) -> (Vec<NodeId>, Vec<u32
     cost[start as usize] = 0;
     parent[start as usize] = start;
     while let Some(Reverse((c, _, n))) = queue.pop() {
-        if c > cost[n as usize] { continue; }
+        if c > cost[n as usize] {
+            continue;
+        }
         order.push(n);
         for d in 0..12 {
-            if edges[n as usize] & (1 << d) == 0 { continue; }
+            if edges[n as usize] & (1 << d) == 0 {
+                continue;
+            }
             let m = across(map, n, d).unwrap();
             let total = c + LENGTH[d / 6];
             if total < cost[m as usize] {
@@ -126,26 +149,51 @@ const RUIN_STANDS: usize = 16;
 /// towards the ruin's centre from wherever the walker is on the stand (as `walk-to.mjs --face`
 /// turns), so the pitch must work from the stand's centre and from 4 units off it each way. None
 /// when no reachable stand sees it.
-fn ruin_views(world: &World, order: &[NodeId], ray: impl Fn(Vec3, Vec3) -> Option<NodeId>) -> Vec<Option<(NodeId, f32)>> {
+fn ruin_views(
+    world: &World,
+    order: &[NodeId],
+    ray: impl Fn(Vec3, Vec3) -> Option<NodeId>,
+) -> Vec<Option<(NodeId, f32)>> {
     let map = &world.map;
-    world.ruins.all().iter().map(|ruin| {
-        let near = |n: NodeId| (ruin.kind.radius() + 1..=ruin.kind.radius() + 2).contains(&map.dist(n, ruin.node));
-        let centre = point(map, ruin.node);
-        order.iter().copied().filter(|&n| near(n)).take(RUIN_STANDS).find_map(|n| {
-            let eyes: Vec<Vec3> = [Vec2::ZERO, Vec2::X, Vec2::Y, -Vec2::X, -Vec2::Y].into_iter()
-                .filter_map(|d| super::surface(map, point(map, n).truncate() + d * 4.).filter(|&(m, _)| m == n || d == Vec2::ZERO)
-                    .map(|(_, z)| (point(map, n).truncate() + d * 4.).extend(z + super::EYE)))
-                .collect();
-            RUIN_AIMS.iter().find_map(|&up| {
-                let pitch = (centre + Vec3::Z * up - eyes[0]).normalize().z.asin();
-                eyes.iter().all(|&eye| {
-                    let flat = (centre.truncate() - eye.truncate()).normalize_or_zero();
-                    let hit = ray(eye, (flat * pitch.cos()).extend(pitch.sin()));
-                    hit.and_then(|h| world.ruins.at(h)).is_some_and(|r| r.node == ruin.node)
-                }).then_some((n, pitch))
-            })
+    world
+        .ruins
+        .all()
+        .iter()
+        .map(|ruin| {
+            let near = |n: NodeId| {
+                (ruin.kind.radius() + 1..=ruin.kind.radius() + 2).contains(&map.dist(n, ruin.node))
+            };
+            let centre = point(map, ruin.node);
+            order
+                .iter()
+                .copied()
+                .filter(|&n| near(n))
+                .take(RUIN_STANDS)
+                .find_map(|n| {
+                    let eyes: Vec<Vec3> = [Vec2::ZERO, Vec2::X, Vec2::Y, -Vec2::X, -Vec2::Y]
+                        .into_iter()
+                        .filter_map(|d| {
+                            super::surface(map, point(map, n).truncate() + d * 4.)
+                                .filter(|&(m, _)| m == n || d == Vec2::ZERO)
+                                .map(|(_, z)| {
+                                    (point(map, n).truncate() + d * 4.).extend(z + super::EYE)
+                                })
+                        })
+                        .collect();
+                    RUIN_AIMS.iter().find_map(|&up| {
+                        let pitch = (centre + Vec3::Z * up - eyes[0]).normalize().z.asin();
+                        eyes.iter()
+                            .all(|&eye| {
+                                let flat = (centre.truncate() - eye.truncate()).normalize_or_zero();
+                                let hit = ray(eye, (flat * pitch.cos()).extend(pitch.sin()));
+                                hit.and_then(|h| world.ruins.at(h))
+                                    .is_some_and(|r| r.node == ruin.node)
+                            })
+                            .then_some((n, pitch))
+                    })
+                })
         })
-    }).collect()
+        .collect()
 }
 
 /// For each region (in `regions.all()` order): the first node in walking `order` that lies well
@@ -153,10 +201,21 @@ fn ruin_views(world: &World, order: &[NodeId], ray: impl Fn(Vec3, Vec3) -> Optio
 /// when the walker can't reach such a node.
 fn region_entries(world: &World, regions: &sim::Regions, order: &[NodeId]) -> Vec<Option<NodeId>> {
     let mut entries = vec![None; regions.all().len()];
-    let index = |n: NodeId| regions.all().iter().position(|r| r.id == regions.at(n)).unwrap();
+    let index = |n: NodeId| {
+        regions
+            .all()
+            .iter()
+            .position(|r| r.id == regions.at(n))
+            .unwrap()
+    };
     for &n in order {
         let i = index(n);
-        if entries[i].is_none() && world.map.neighbors(n).all(|m| regions.at(m) == regions.at(n)) {
+        if entries[i].is_none()
+            && world
+                .map
+                .neighbors(n)
+                .all(|m| regions.at(m) == regions.at(n))
+        {
             entries[i] = Some(n);
         }
     }
@@ -166,29 +225,48 @@ fn region_entries(world: &World, regions: &sim::Regions, order: &[NodeId]) -> Ve
 /// Would the southeast gate connect after construction? Mirror World::find_road_path's
 /// 40-edge search, but start at a not-yet-existing flag, block the future footprint,
 /// and accept any targetable HQ-linked flag. Never apply a command to the live world.
-fn connectable(world: &World, dist: &[u32], kind: BuildingKind, site: NodeId, mut targetable: impl FnMut(NodeId) -> bool) -> bool {
+fn connectable(
+    world: &World,
+    dist: &[u32],
+    kind: BuildingKind,
+    site: NodeId,
+    mut targetable: impl FnMut(NodeId) -> bool,
+) -> bool {
     let map = &world.map;
     let gate = map.neighbor(site, sim::SE).unwrap();
     let linked = |id: u32| dist[id as usize] != sim::UNREACHABLE;
     // Placement can reuse a flag or split a road; neither needs a click if already linked.
     if world.flag_at(gate).is_some_and(linked)
-        || map.road[gate as usize].is_some_and(|r| linked(world.roads[r as usize].ends[0])) {
+        || map.road[gate as usize].is_some_and(|r| linked(world.roads[r as usize].ends[0]))
+    {
         return true;
     }
     let mut seen = vec![false; map.len()];
-    for n in world.footprint(kind.size(), site).into_iter().chain([site, gate]) {
+    for n in world
+        .footprint(kind.size(), site)
+        .into_iter()
+        .chain([site, gate])
+    {
         seen[n as usize] = true;
     }
     let mut queue = std::collections::VecDeque::from([(gate, 0)]);
     while let Some((n, depth)) = queue.pop_front() {
         for next in map.neighbors(n) {
             let i = next as usize;
-            if seen[i] { continue; }
+            if seen[i] {
+                continue;
+            }
             seen[i] = true;
             if let Some(id) = world.flag_at(next) {
-                if linked(id) && targetable(next) { return true; }
-            } else if depth + 1 < 40 && map.terrain[i] != sim::Terrain::Water && map.object[i] == sim::Object::None
-                && map.road[i].is_none() && !world.ruins.blocks_road(next) {
+                if linked(id) && targetable(next) {
+                    return true;
+                }
+            } else if depth + 1 < 40
+                && map.terrain[i] != sim::Terrain::Water
+                && map.object[i] == sim::Object::None
+                && map.road[i].is_none()
+                && !world.ruins.blocks_road(next)
+            {
                 queue.push_back((next, depth + 1));
             }
         }
@@ -203,10 +281,17 @@ fn aims(map: &sim::Map, target: NodeId, eye: Vec2) -> Vec<Vec3> {
     let centre = point(map, target);
     let toward = (eye - centre.truncate()).normalize_or(Vec2::X);
     let ring = |i: i32| {
-        let p = centre.truncate() + toward.rotate(Vec2::from_angle(i as f32 * std::f32::consts::FRAC_PI_3)) * 4.5;
-        super::surface(map, p).filter(|&(n, _)| n == target).map(|(_, z)| p.extend(z))
+        let p = centre.truncate()
+            + toward.rotate(Vec2::from_angle(i as f32 * std::f32::consts::FRAC_PI_3)) * 4.5;
+        super::surface(map, p)
+            .filter(|&(n, _)| n == target)
+            .map(|(_, z)| p.extend(z))
     };
-    ring(0).into_iter().chain([centre]).chain([1, -1, 2, -2, 3].into_iter().filter_map(ring)).collect()
+    ring(0)
+        .into_iter()
+        .chain([centre])
+        .chain([1, -1, 2, -2, 3].into_iter().filter_map(ring))
+        .collect()
 }
 
 /// Nodes within 12 steps of `start`, nearest `pos` first.
@@ -220,10 +305,14 @@ fn nearby(world: &World, start: NodeId, pos: Vec2) -> Vec<NodeId> {
 /// Legal flag spots on existing roads within 12 steps, nearest `pos` first, with the nodes of
 /// the flags at the road's ends.
 fn road_splits(world: &World, start: NodeId, pos: Vec2) -> Vec<(NodeId, [NodeId; 2])> {
-    nearby(world, start, pos).into_iter().filter(|&n| world.can_place_flag(n)).filter_map(|n| {
-        let road = &world.roads[world.map.road[n as usize]? as usize];
-        Some((n, road.ends.map(|f| world.flags[f as usize].node)))
-    }).collect()
+    nearby(world, start, pos)
+        .into_iter()
+        .filter(|&n| world.can_place_flag(n))
+        .filter_map(|n| {
+            let road = &world.roads[world.map.road[n as usize]? as usize];
+            Some((n, road.ends.map(|f| world.flags[f as usize].node)))
+        })
+        .collect()
 }
 
 /// What a stand must be able to pick: bare ground (a building site or a road tile), the same
@@ -238,10 +327,23 @@ enum Aim {
 
 /// Up to `limit` legal building sites within 12 steps of `start`, nearest `pos` first, that the
 /// walker at `walker` isn't standing in, each with its stand.
-fn sites(world: &World, kind: BuildingKind, start: NodeId, pos: Vec2, walker: Vec2, limit: usize,
-    stand: impl Fn(NodeId) -> Option<NodeId>) -> Vec<(NodeId, NodeId)> {
-    nearby(world, start, pos).into_iter().filter(|&n| crate::digs::can_place(world, kind, n) && Walk::build_clear(world, kind, n, walker))
-        .filter_map(|n| stand(n).map(|s| (n, s))).take(limit).collect()
+fn sites(
+    world: &World,
+    kind: BuildingKind,
+    start: NodeId,
+    pos: Vec2,
+    walker: Vec2,
+    limit: usize,
+    stand: impl Fn(NodeId) -> Option<NodeId>,
+) -> Vec<(NodeId, NodeId)> {
+    nearby(world, start, pos)
+        .into_iter()
+        .filter(|&n| {
+            crate::digs::can_place(world, kind, n) && Walk::build_clear(world, kind, n, walker)
+        })
+        .filter_map(|n| stand(n).map(|s| (n, s)))
+        .take(limit)
+        .collect()
 }
 
 /// Each region's entry node and each ruin's viewpoint with its pitch, from [`Walk::landmark_views`].
@@ -265,9 +367,17 @@ impl Focus {
     /// From the page's numbers: near column and row, then target columns and rows. Ignores
     /// anything off the map.
     pub(crate) fn parse(map: &sim::Map, numbers: &[i32]) -> Option<Focus> {
-        let tile = |c: i32, r: i32| (c >= 0 && r >= 0 && (c as u32) < map.w && (r as u32) < map.h).then(|| map.node(c as u32, r as u32));
+        let tile = |c: i32, r: i32| {
+            (c >= 0 && r >= 0 && (c as u32) < map.w && (r as u32) < map.h)
+                .then(|| map.node(c as u32, r as u32))
+        };
         let near = tile(*numbers.first()?, *numbers.get(1)?)?;
-        let to = numbers[2..].as_chunks::<2>().0.iter().filter_map(|&[c, r]| tile(c, r)).collect();
+        let to = numbers[2..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .filter_map(|&[c, r]| tile(c, r))
+            .collect();
         Some(Focus { near, to })
     }
 }
@@ -279,7 +389,10 @@ pub(crate) use sim::pods::{farm_room, free_neighbours, link};
 /// Open ground (no road) where a new flag may stand, within 12 steps of `start`, nearest `pos`.
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 fn open_flags(world: &World, start: NodeId, pos: Vec2) -> Vec<NodeId> {
-    nearby(world, start, pos).into_iter().filter(|&n| world.can_place_flag(n) && world.map.road[n as usize].is_none()).collect()
+    nearby(world, start, pos)
+        .into_iter()
+        .filter(|&n| world.can_place_flag(n) && world.map.road[n as usize].is_none())
+        .collect()
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -293,10 +406,16 @@ impl Walk {
         let mut positions = self.screen_positions(map);
         let project = self.projector(map);
         for n in world.nodes_within(self.node(map), 6) {
-            if !positions[n as usize].is_finite() { continue; }
-            let hit = aims(map, n, self.pos).into_iter().map(|p| project(p).round())
+            if !positions[n as usize].is_finite() {
+                continue;
+            }
+            let hit = aims(map, n, self.pos)
+                .into_iter()
+                .map(|p| project(p).round())
                 .find(|&pixel| pixel.is_finite() && self.pick(world, pixel) == Some(n));
-            if let Some(pixel) = hit { positions[n as usize] = pixel; }
+            if let Some(pixel) = hit {
+                positions[n as usize] = pixel;
+            }
         }
         positions
     }
@@ -308,15 +427,29 @@ impl Walk {
     /// On the walk graph `edges`: each region's nearest reachable node well inside it (see
     /// [`region_entries`]), and each ruin's nearest reachable viewpoint with the pitch to look
     /// at it from there (see [`ruin_views`]), using the picker's own ray.
-    pub(crate) fn landmark_views(&self, world: &World, regions: &sim::Regions, edges: &[u16]) -> LandmarkViews {
+    pub(crate) fn landmark_views(
+        &self,
+        world: &World,
+        regions: &sim::Regions,
+        edges: &[u16],
+    ) -> LandmarkViews {
         let order = stands(world, self.node(&world.map), edges);
-        (region_entries(world, regions, &order), ruin_views(world, &order, |eye, dir| self.hit(world, eye, dir)))
+        (
+            region_entries(world, regions, &order),
+            ruin_views(world, &order, |eye, dir| self.hit(world, eye, dir)),
+        )
     }
 
     /// Check rays to the tile's [`aims`] from a hypothetical eye, not the current camera's
     /// frustum. Leave some margin for drift, clipping and HUD at the edge of reach. A building
     /// `kind` also needs the eye clear of its walls.
-    fn stand(&self, world: &World, mut order: impl Iterator<Item = NodeId>, target: NodeId, aim: Aim) -> Option<NodeId> {
+    fn stand(
+        &self,
+        world: &World,
+        mut order: impl Iterator<Item = NodeId>,
+        target: NodeId,
+        aim: Aim,
+    ) -> Option<NodeId> {
         let map = &world.map;
         let start = self.node(map);
         let end = point(map, target);
@@ -341,13 +474,28 @@ impl Walk {
     // The building can close a passage or hide the destination flag. Reuse the walk
     // graph, removing edges near the new walls. Conservatively bound the rotated box
     // by its circumcircle, both for the player and for rays to the destination.
-    fn can_link(&self, world: &World, edges: &[u16], dist: &[u32], kind: BuildingKind, site: NodeId, from: NodeId) -> bool {
+    fn can_link(
+        &self,
+        world: &World,
+        edges: &[u16],
+        dist: &[u32],
+        kind: BuildingKind,
+        site: NodeId,
+        from: NodeId,
+    ) -> bool {
         let map = &world.map;
         let start = self.node(map);
-        let at = |n| if n == start { self.pos } else { point(map, n).truncate() };
+        let at = |n| {
+            if n == start {
+                self.pos
+            } else {
+                point(map, n).truncate()
+            }
+        };
         let center = point(map, site).truncate();
         let gate = point(map, map.neighbor(site, sim::SE).unwrap()).truncate();
-        let radius = (crate::live3d::footprint_half(kind.size()) + super::WALL_REACH) * std::f32::consts::SQRT_2;
+        let radius = (crate::live3d::footprint_half(kind.size()) + super::WALL_REACH)
+            * std::f32::consts::SQRT_2;
         let distance = |a: Vec2, b: Vec2, p: Vec2| {
             let line = b - a;
             let t = ((p - a).dot(line) / line.length_squared().max(0.001)).clamp(0., 1.);
@@ -360,7 +508,9 @@ impl Walk {
                 // A diagonal reaches two steps: from 4 out it can still pass the walls.
                 for n in world.nodes_within(site, 4) {
                     for d in [0, 1, 2, 6, 7, 8] {
-                        if after[n as usize] & (1 << d) == 0 { continue; }
+                        if after[n as usize] & (1 << d) == 0 {
+                            continue;
+                        }
                         let m = across(map, n, d).unwrap();
                         if distance(at(n), at(m), center) < radius + super::BODY {
                             after[n as usize] &= !(1 << d);
@@ -371,9 +521,15 @@ impl Walk {
                 stands(world, from, &after)
             });
             let end = point(map, flag).truncate();
-            self.stand(world, reachable.iter().copied().filter(|&n| {
-                distance(at(n), end, center) >= radius && distance(at(n), end, gate) >= 1.6
-            }), flag, Aim::Flag).is_some()
+            self.stand(
+                world,
+                reachable.iter().copied().filter(|&n| {
+                    distance(at(n), end, center) >= radius && distance(at(n), end, gate) >= 1.6
+                }),
+                flag,
+                Aim::Flag,
+            )
+            .is_some()
         })
     }
 
@@ -385,66 +541,124 @@ impl Walk {
         }
     }
 
-    pub(crate) fn build_sites(&self, world: &World, edges: &[u16], dist: &[u32], kind: BuildingKind, focus: Option<&Focus>) -> Vec<(NodeId, NodeId)> {
+    pub(crate) fn build_sites(
+        &self,
+        world: &World,
+        edges: &[u16],
+        dist: &[u32],
+        kind: BuildingKind,
+        focus: Option<&Focus>,
+    ) -> Vec<(NodeId, NodeId)> {
         let order = stands(world, self.node(&world.map), edges);
         let (start, pos, limit) = self.origin(world, focus);
         sites(world, kind, start, pos, self.pos, limit, |n| {
             let from = self.stand(world, order.iter().copied(), n, Aim::Building(kind))?;
-            self.can_link(world, edges, dist, kind, n, from).then_some(from)
+            self.can_link(world, edges, dist, kind, n, from)
+                .then_some(from)
         })
     }
 
     /// Linked flags a road from `start` can reach, each with a stand that sees it: the nearest
     /// 16 by steps from `start`. `wanted` (the focus targets) are checked first; each comes back
     /// with its stand or, in the second list, with why it can't be the road's end.
-    pub(crate) fn road_targets(&self, world: &World, edges: &[u16], start: NodeId, dist: &[u32], wanted: &[NodeId])
-        -> RoadTargets {
+    pub(crate) fn road_targets(
+        &self,
+        world: &World,
+        edges: &[u16],
+        start: NodeId,
+        dist: &[u32],
+        wanted: &[NodeId],
+    ) -> RoadTargets {
         let order = stands(world, self.node(&world.map), edges);
-        let linked = |n| world.flag_at(n).is_some_and(|f| dist[f as usize] != sim::UNREACHABLE);
+        let linked = |n| {
+            world
+                .flag_at(n)
+                .is_some_and(|f| dist[f as usize] != sim::UNREACHABLE)
+        };
         let mut missing = Vec::new();
         let mut first = Vec::new();
         for &n in wanted {
-            let why = if world.flag_at(n).is_none() { Some("no flag") }
-                else if !linked(n) { Some("not linked") }
-                else if n == start { Some("road start") }
-                else if world.find_road_path(start, n).is_none() { Some("no road path") }
-                else { None };
-            match why.map(Err).unwrap_or_else(|| self.stand(world, order.iter().copied(), n, Aim::Flag).ok_or("no viewpoint")) {
+            let why = if world.flag_at(n).is_none() {
+                Some("no flag")
+            } else if !linked(n) {
+                Some("not linked")
+            } else if n == start {
+                Some("road start")
+            } else if world.find_road_path(start, n).is_none() {
+                Some("no road path")
+            } else {
+                None
+            };
+            match why.map(Err).unwrap_or_else(|| {
+                self.stand(world, order.iter().copied(), n, Aim::Flag)
+                    .ok_or("no viewpoint")
+            }) {
                 Ok(s) => first.push((n, s)),
                 Err(why) => missing.push((n, why)),
             }
         }
-        let mut flags: Vec<_> = world.flags.iter().map(|f| f.node).filter(|&n| linked(n) && !wanted.contains(&n)).collect();
+        let mut flags: Vec<_> = world
+            .flags
+            .iter()
+            .map(|f| f.node)
+            .filter(|&n| linked(n) && !wanted.contains(&n))
+            .collect();
         flags.sort_by_key(|&n| world.map.dist(start, n));
-        let near = flags.into_iter().filter(|&n| world.find_road_path(start, n).is_some())
-            .filter_map(|n| self.stand(world, order.iter().copied(), n, Aim::Flag).map(|s| (n, s))).take(16);
+        let near = flags
+            .into_iter()
+            .filter(|&n| world.find_road_path(start, n).is_some())
+            .filter_map(|n| {
+                self.stand(world, order.iter().copied(), n, Aim::Flag)
+                    .map(|s| (n, s))
+            })
+            .take(16);
         (first.into_iter().chain(near).collect(), missing)
     }
 
     /// Road tiles a new flag would split, nearest first like [`Walk::build_sites`], each with a
     /// reachable stand from which the ground pick hits it, and the flags its road joins.
-    pub(crate) fn flag_sites(&self, world: &World, edges: &[u16], focus: Option<&Focus>) -> Vec<(NodeId, NodeId, [NodeId; 2])> {
+    pub(crate) fn flag_sites(
+        &self,
+        world: &World,
+        edges: &[u16],
+        focus: Option<&Focus>,
+    ) -> Vec<(NodeId, NodeId, [NodeId; 2])> {
         let order = stands(world, self.node(&world.map), edges);
         let (start, pos, limit) = self.origin(world, focus);
-        road_splits(world, start, pos).into_iter()
-            .filter_map(|(n, ends)| self.stand(world, order.iter().copied(), n, Aim::Ground).map(|s| (n, s, ends)))
-            .take(limit).collect()
+        road_splits(world, start, pos)
+            .into_iter()
+            .filter_map(|(n, ends)| {
+                self.stand(world, order.iter().copied(), n, Aim::Ground)
+                    .map(|s| (n, s, ends))
+            })
+            .take(limit)
+            .collect()
     }
 
     /// Open ground near the focus where a new (standalone) flag may go, nearest first, each
     /// with a stand from which the ground pick hits it. Up to 32.
-    pub(crate) fn open_flag_sites(&self, world: &World, edges: &[u16], focus: &Focus) -> Vec<(NodeId, NodeId)> {
+    pub(crate) fn open_flag_sites(
+        &self,
+        world: &World,
+        edges: &[u16],
+        focus: &Focus,
+    ) -> Vec<(NodeId, NodeId)> {
         let order = stands(world, self.node(&world.map), edges);
-        open_flags(world, focus.near, point(&world.map, focus.near).truncate()).into_iter()
-            .filter_map(|n| self.stand(world, order.iter().copied(), n, Aim::Ground).map(|s| (n, s)))
-            .take(32).collect()
+        open_flags(world, focus.near, point(&world.map, focus.near).truncate())
+            .into_iter()
+            .filter_map(|n| {
+                self.stand(world, order.iter().copied(), n, Aim::Ground)
+                    .map(|s| (n, s))
+            })
+            .take(32)
+            .collect()
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::{EYE, STEP, surface};
     use super::*;
-    use super::super::{surface, EYE, STEP};
 
     #[test]
     fn sites_need_a_targetable_link_after_the_footprint_blocks_the_road() {
@@ -468,15 +682,23 @@ mod tests {
         assert!(world.can_place(kind, site));
         assert!(world.find_road_path(hq, gate).is_some());
         assert!(!connectable(&world, &dist, kind, site, |_| true));
-        world.apply(sim::Command::PlaceBuilding(kind, site)).unwrap();
+        world
+            .apply(sim::Command::PlaceBuilding(kind, site))
+            .unwrap();
         assert!(world.find_road_path(gate, hq).is_none());
     }
 
     /// Walk::hit without objects: march along the ray until it is under the ground.
     fn ground_hit(map: &sim::Map, eye: Vec3, aim: Vec3) -> Option<NodeId> {
         let dir = (aim - eye).normalize();
-        (0..).map(|i| eye + dir * (0.25 + 0.35 * i as f32)).take_while(|p| p.distance(eye) <= 6. * STEP)
-            .find_map(|p| surface(map, p.truncate()).filter(|&(_, z)| p.z <= z).map(|(n, _)| n))
+        (0..)
+            .map(|i| eye + dir * (0.25 + 0.35 * i as f32))
+            .take_while(|p| p.distance(eye) <= 6. * STEP)
+            .find_map(|p| {
+                surface(map, p.truncate())
+                    .filter(|&(_, z)| p.z <= z)
+                    .map(|(n, _)| n)
+            })
     }
 
     #[test]
@@ -490,7 +712,10 @@ mod tests {
         assert!(map.height[target as usize] > map.height[map.node(27, 28) as usize]);
         let at = point(map, map.node(29, 31)).truncate() - Vec2::Y * 6.;
         let eye = at.extend(surface(map, at).unwrap().1 + EYE);
-        assert_eq!(ground_hit(map, eye, point(map, target)), Some(map.node(27, 28)));
+        assert_eq!(
+            ground_hit(map, eye, point(map, target)),
+            Some(map.node(27, 28))
+        );
         let first = aims(map, target, at)[0];
         assert_eq!(ground_hit(map, eye, first), Some(target));
         // Over all grass tiles near the HQ and their stands, the near side misses far less.
@@ -502,16 +727,26 @@ mod tests {
                 let at = point(map, stand).truncate();
                 let eye = at.extend(point(map, stand).z + EYE);
                 let steps = (end - eye).truncate().length() / STEP;
-                if map.terrain[target as usize] != sim::Terrain::Grass || !(0.9..=2.8).contains(&steps) { continue; }
+                if map.terrain[target as usize] != sim::Terrain::Grass
+                    || !(0.9..=2.8).contains(&steps)
+                {
+                    continue;
+                }
                 let aims = points(at);
-                assert!(aims.iter().all(|p| surface(map, p.truncate()).unwrap().0 == target));
+                assert!(
+                    aims.iter()
+                        .all(|p| surface(map, p.truncate()).unwrap().0 == target)
+                );
                 assert!(aims[0].truncate().distance(at) < end.truncate().distance(at));
                 rays += 1;
                 centre += (ground_hit(map, eye, end) != Some(target)) as u32;
                 near += (ground_hit(map, eye, aims[0]) != Some(target)) as u32;
             }
         }
-        assert!(rays > 1000 && near * 2 < centre, "{rays} rays: centre misses {centre}, near side {near}");
+        assert!(
+            rays > 1000 && near * 2 < centre,
+            "{rays} rays: centre misses {centre}, near side {near}"
+        );
     }
 
     /// Walk::hit with only the ground and the ruins' colliders (no buildings or trees).
@@ -523,11 +758,16 @@ mod tests {
             let (n, z) = surface(map, p.truncate())?;
             for r in world.ruins.all() {
                 let top = point(map, r.node).z + 30.;
-                if super::super::ruins::colliders(map, r).any(|(c, radius)| p.truncate().distance(c) < radius && p.z < top) {
+                if super::super::ruins::colliders(map, r)
+                    .any(|(c, radius)| p.truncate().distance(c) < radius && p.z < top)
+                {
                     return Some(r.node);
                 }
             }
-            if p.z <= super::super::ground::water(map, p.truncate()).map_or(z, |level| level.max(z)) { return Some(n); }
+            if p.z <= super::super::ground::water(map, p.truncate()).map_or(z, |level| level.max(z))
+            {
+                return Some(n);
+            }
             distance += 0.35;
         }
         None
@@ -556,25 +796,44 @@ mod tests {
         assert!(map.dist(entries[0].unwrap(), start) <= 2);
         assert!(map.dist(entries[5].unwrap(), start) > 20);
         assert_eq!(views.len(), world.ruins.all().len());
-        let kinds: std::collections::HashSet<_> = world.ruins.all().iter().map(|r| r.kind).collect();
+        let kinds: std::collections::HashSet<_> =
+            world.ruins.all().iter().map(|r| r.kind).collect();
         assert_eq!(kinds.len(), 4);
         for (ruin, view) in world.ruins.all().iter().zip(&views) {
             let (stand, pitch) = view.unwrap_or_else(|| panic!("no view of {}", ruin.name));
             let steps = map.dist(stand, ruin.node);
-            assert!(steps > ruin.kind.radius() && steps <= ruin.kind.radius() + 2, "{}: {steps}", ruin.name);
+            assert!(
+                steps > ruin.kind.radius() && steps <= ruin.kind.radius() + 2,
+                "{}: {steps}",
+                ruin.name
+            );
             assert!(world.ruins.at(stand).is_none() && order.contains(&stand));
             let centre = point(map, ruin.node).truncate();
             let (mut seen, mut spots) = (0, 0);
-            for offset in [Vec2::ZERO, Vec2::X * 4., Vec2::Y * 4., -Vec2::X * 4., -Vec2::Y * 4.] {
+            for offset in [
+                Vec2::ZERO,
+                Vec2::X * 4.,
+                Vec2::Y * 4.,
+                -Vec2::X * 4.,
+                -Vec2::Y * 4.,
+            ] {
                 let at = point(map, stand).truncate() + offset;
-                if surface(map, at).is_none_or(|(n, _)| n != stand) { continue; }
+                if surface(map, at).is_none_or(|(n, _)| n != stand) {
+                    continue;
+                }
                 spots += 1;
                 let eye = at.extend(surface(map, at).unwrap().1 + EYE);
                 let flat = (centre - at).normalize();
                 let dir = (flat * pitch.cos()).extend(pitch.sin());
-                seen += ruin_sight(&world, eye, dir).and_then(|n| world.ruins.at(n)).is_some_and(|r| r.node == ruin.node) as u32;
+                seen += ruin_sight(&world, eye, dir)
+                    .and_then(|n| world.ruins.at(n))
+                    .is_some_and(|r| r.node == ruin.node) as u32;
             }
-            assert!(spots >= 3 && seen == spots, "{}: seen from {seen} of {spots} spots", ruin.name);
+            assert!(
+                spots >= 3 && seen == spots,
+                "{}: seen from {seen} of {spots} spots",
+                ruin.name
+            );
         }
     }
 
@@ -593,17 +852,31 @@ mod tests {
         let stand = map.node(30, 32);
         assert!(order.contains(&stand));
         assert!(Walk::obstruction(&world, pos.lerp(point(map, stand).truncate(), 0.5)) > 0.);
-        assert!(order.iter().all(|&n| Walk::obstruction(&world, point(map, n).truncate()) <= 0.));
+        assert!(
+            order
+                .iter()
+                .all(|&n| Walk::obstruction(&world, point(map, n).truncate()) <= 0.)
+        );
         let kind = BuildingKind::Farm;
-        let found = sites(&world, kind, start, pos, pos, 32, |n| order.iter().copied().find(|&s| {
-            map.dist(n, s) == 2 && Walk::build_clear(&world, kind, n, point(map, s).truncate())
-        }));
+        let found = sites(&world, kind, start, pos, pos, 32, |n| {
+            order.iter().copied().find(|&s| {
+                map.dist(n, s) == 2 && Walk::build_clear(&world, kind, n, point(map, s).truncate())
+            })
+        });
         let delta = |n| point(map, n).truncate() - pos;
         assert!(found.len() <= 32);
         assert!(found.iter().any(|&(n, _)| delta(n).dot(delta(hq)) < 0.));
         assert!(found.iter().any(|&(n, _)| delta(n).dot(delta(hq)) > 0.));
-        assert!(found.windows(2).all(|p| delta(p[0].0).length() <= delta(p[1].0).length()));
-        assert!(found.iter().all(|&(n, _)| world.can_place(kind, n) && map.dist(start, n) <= 12));
+        assert!(
+            found
+                .windows(2)
+                .all(|p| delta(p[0].0).length() <= delta(p[1].0).length())
+        );
+        assert!(
+            found
+                .iter()
+                .all(|&(n, _)| world.can_place(kind, n) && map.dist(start, n) <= 12)
+        );
     }
 
     /// tools/walk-to.mjs in miniature: replan on the walk graph after every press, aim at
@@ -615,11 +888,17 @@ mod tests {
         let (mut clock, mut best, mut progress) = (0f32, f32::INFINITY, 0f32);
         while clock < 120. {
             let here = surface(map, pos).unwrap().0;
-            if here == target { return Ok(pos); }
+            if here == target {
+                return Ok(pos);
+            }
             let (_, parent) = routes(map, here, &grid(world, here, pos));
-            if parent[target as usize] == u32::MAX { return Err(format!("no path from {:?}", map.xy(here))); }
+            if parent[target as usize] == u32::MAX {
+                return Err(format!("no path from {:?}", map.xy(here)));
+            }
             let mut path = vec![target];
-            while parent[*path.last().unwrap() as usize] != here { path.push(parent[*path.last().unwrap() as usize]); }
+            while parent[*path.last().unwrap() as usize] != here {
+                path.push(parent[*path.last().unwrap() as usize]);
+            }
             path.reverse();
             let start = point(map, here).truncate();
             // The first edge, a step or a diagonal, then on while the route runs straight on.
@@ -627,13 +906,26 @@ mod tests {
             let first = point(map, path[0]).truncate() - start;
             for &n in &path {
                 let p = point(map, n).truncate();
-                if p.distance(start + first * (steps + 1) as f32) > 0.01 { break; }
+                if p.distance(start + first * (steps + 1) as f32) > 0.01 {
+                    break;
+                }
                 waypoint = p;
                 steps += 1;
             }
             // Route length still to go: a diagonal is √3 steps long.
-            let rest: f32 = path[steps.max(1) - 1..].windows(2).map(|w| point(map, w[0]).truncate().distance(point(map, w[1]).truncate())).sum();
-            let error = if steps == 0 { rest + point(map, path[0]).truncate().distance(start) } else { rest } + pos.distance(waypoint);
+            let rest: f32 = path[steps.max(1) - 1..]
+                .windows(2)
+                .map(|w| {
+                    point(map, w[0])
+                        .truncate()
+                        .distance(point(map, w[1]).truncate())
+                })
+                .sum();
+            let error = if steps == 0 {
+                rest + point(map, path[0]).truncate().distance(start)
+            } else {
+                rest
+            } + pos.distance(waypoint);
             if error < best - 0.02 {
                 (best, progress) = (error, clock);
             } else if clock - progress >= 4. {
@@ -664,7 +956,10 @@ mod tests {
         let world = World::new(33);
         let map = &world.map;
         let shrine = &world.ruins.all()[2];
-        assert_eq!((shrine.kind, map.xy(shrine.node)), (sim::RuinKind::Shrine, (7, 9)));
+        assert_eq!(
+            (shrine.kind, map.xy(shrine.node)),
+            (sim::RuinKind::Shrine, (7, 9))
+        );
         let start = world.flags[world.hq_flag() as usize].node;
         let pos = point(map, start).truncate();
         let edges = grid(&world, start, pos);
@@ -673,11 +968,20 @@ mod tests {
         // shrine, as the trial's walkGrid showed, with open ground a step off its footprint.
         let old: Vec<u16> = edges.iter().map(|e| e & 0x3f).collect();
         let cut_off = stands(&world, start, &old);
-        assert_eq!(cut_off.iter().map(|&n| map.dist(n, shrine.node)).min(), Some(10));
-        assert!((0..map.len() as NodeId).any(|n| by_ruin(map, shrine, n) && Walk::obstruction(&world, point(map, n).truncate()) <= 0.));
+        assert_eq!(
+            cut_off.iter().map(|&n| map.dist(n, shrine.node)).min(),
+            Some(10)
+        );
+        assert!((0..map.len() as NodeId).any(|n| by_ruin(map, shrine, n)
+            && Walk::obstruction(&world, point(map, n).truncate()) <= 0.));
         // The way in: from 13,18 between the trees on 12,18 and 12,17 to 11,17, then between
         // those on 11,16 and 12,16 to 11,15, by the clearing.
-        let tree = |c, r| matches!(map.object[map.node(c, r) as usize], sim::Object::Tree { .. });
+        let tree = |c, r| {
+            matches!(
+                map.object[map.node(c, r) as usize],
+                sim::Object::Tree { .. }
+            )
+        };
         assert!(tree(12, 18) && tree(12, 17) && tree(11, 16) && tree(12, 16));
         for (a, b) in [((13, 18), (11, 17)), ((11, 17), (11, 15))] {
             let (a, b) = (map.node(a.0, a.1), map.node(b.0, b.1));
@@ -689,7 +993,8 @@ mod tests {
         let views = ruin_views(&world, &order, |eye, dir| ruin_sight(&world, eye, dir));
         let (stand, _) = views[2].expect("a view of the shrine");
         assert!(by_ruin(map, shrine, stand));
-        let at = steer(&world, pos, stand, 0.03).unwrap_or_else(|why| panic!("towards {:?}: {why}", map.xy(stand)));
+        let at = steer(&world, pos, stand, 0.03)
+            .unwrap_or_else(|why| panic!("towards {:?}: {why}", map.xy(stand)));
         assert_eq!(surface(map, at).unwrap().0, stand);
     }
 
@@ -698,15 +1003,31 @@ mod tests {
     /// (`walk_graph_matches_the_walk_at_every_ruin`). Those are for world generation to fix.
     #[test]
     fn the_walk_graph_reaches_every_ruin_not_cut_off_by_water() {
-        let water_locked = [(30, 4), (31, 0), (31, 4), (40, 0), (41, 0), (46, 0), (46, 3), (47, 0), (47, 3)];
+        let water_locked = [
+            (30, 4),
+            (31, 0),
+            (31, 4),
+            (40, 0),
+            (41, 0),
+            (46, 0),
+            (46, 3),
+            (47, 0),
+            (47, 3),
+        ];
         let mut cut_off = Vec::new();
         for seed in 1..=60 {
             let world = World::new(seed);
             let map = &world.map;
             let start = world.flags[world.hq_flag() as usize].node;
-            let order = stands(&world, start, &grid(&world, start, point(map, start).truncate()));
+            let order = stands(
+                &world,
+                start,
+                &grid(&world, start, point(map, start).truncate()),
+            );
             for (i, ruin) in world.ruins.all().iter().enumerate() {
-                if !order.iter().any(|&n| by_ruin(map, ruin, n)) { cut_off.push((seed, i)); }
+                if !order.iter().any(|&n| by_ruin(map, ruin, n)) {
+                    cut_off.push((seed, i));
+                }
             }
         }
         assert_eq!(cut_off, water_locked);
@@ -716,15 +1037,24 @@ mod tests {
     /// `ruins_are_reachable_over_land_on_every_size` in the sim's tests finds cut off by water.
     #[test]
     fn the_walk_graph_reaches_every_ruin_not_cut_off_by_water_on_larger_maps() {
-        for (size, water_locked) in [(96, &[][..]), (128, &[(10, 4), (11, 4), (20, 0), (21, 0)][..])] {
+        for (size, water_locked) in [
+            (96, &[][..]),
+            (128, &[(10, 4), (11, 4), (20, 0), (21, 0)][..]),
+        ] {
             let mut cut_off = Vec::new();
             for seed in 1..=60 {
                 let world = World::with_size(seed, size);
                 let map = &world.map;
                 let start = world.flags[world.hq_flag() as usize].node;
-                let order = stands(&world, start, &grid(&world, start, point(map, start).truncate()));
+                let order = stands(
+                    &world,
+                    start,
+                    &grid(&world, start, point(map, start).truncate()),
+                );
                 for (i, ruin) in world.ruins.all().iter().enumerate() {
-                    if !order.iter().any(|&n| by_ruin(map, ruin, n)) { cut_off.push((seed, i)); }
+                    if !order.iter().any(|&n| by_ruin(map, ruin, n)) {
+                        cut_off.push((seed, i));
+                    }
                 }
             }
             assert_eq!(cut_off, water_locked, "size {size}");
@@ -735,11 +1065,16 @@ mod tests {
     /// along x or y as [`Walk::slide`] does. Each node with a reachable spot on it is marked.
     fn walkable_nodes(world: &World, from: Vec2, h: f32) -> Vec<bool> {
         let map = &world.map;
-        let (w, rows) = (((map.w + 1) as f32 * STEP / h) as i32, ((map.h + 1) as f32 * STEP / h) as i32);
+        let (w, rows) = (
+            ((map.w + 1) as f32 * STEP / h) as i32,
+            ((map.h + 1) as f32 * STEP / h) as i32,
+        );
         let cell = |x: i32, y: i32| (y * w + x) as usize;
         let spot = |x: i32, y: i32| Vec2::new(x as f32 * h, -y as f32 * h);
-        let free: Vec<bool> = (0..rows).flat_map(|y| (0..w).map(move |x| (x, y)))
-            .map(|(x, y)| Walk::obstruction(world, spot(x, y)) <= 0.).collect();
+        let free: Vec<bool> = (0..rows)
+            .flat_map(|y| (0..w).map(move |x| (x, y)))
+            .map(|(x, y)| Walk::obstruction(world, spot(x, y)) <= 0.)
+            .collect();
         let first = ((from.x / h).round() as i32, (-from.y / h).round() as i32);
         let mut seen = vec![false; free.len()];
         seen[cell(first.0, first.1)] = true;
@@ -773,11 +1108,13 @@ mod tests {
             let views = ruin_views(&world, &order, |eye, dir| ruin_sight(&world, eye, dir));
             for (ruin, view) in world.ruins.all().iter().zip(&views) {
                 let planned = order.iter().any(|&n| by_ruin(map, ruin, n));
-                let walked = (0..map.len() as NodeId).any(|n| by_ruin(map, ruin, n) && walkable[n as usize]);
+                let walked =
+                    (0..map.len() as NodeId).any(|n| by_ruin(map, ruin, n) && walkable[n as usize]);
                 assert_eq!(planned, walked, "seed {seed}: {}", ruin.name);
                 assert_eq!(planned, view.is_some(), "seed {seed}: {}", ruin.name);
                 if let Some((stand, _)) = view {
-                    steer(&world, pos, *stand, 0.03).unwrap_or_else(|why| panic!("seed {seed}: {}: {why}", ruin.name));
+                    steer(&world, pos, *stand, 0.03)
+                        .unwrap_or_else(|why| panic!("seed {seed}: {}: {why}", ruin.name));
                 }
             }
         }
@@ -794,9 +1131,16 @@ mod tests {
         assert_eq!(surface(map, stuck).unwrap().0, from);
         assert!(Walk::obstruction(&world, stuck) <= 0.);
         let corner = point(map, map.node(33, 31)).truncate();
-        assert!([0.25, 0.5, 0.75].iter().all(|&t| Walk::obstruction(&world, stuck.lerp(corner, t)) <= 0.));
+        assert!(
+            [0.25, 0.5, 0.75]
+                .iter()
+                .all(|&t| Walk::obstruction(&world, stuck.lerp(corner, t)) <= 0.)
+        );
         assert!(Walk::obstruction(&world, stuck.lerp(corner, 0.05)) > 0.5);
-        assert_eq!(Walk::slide(&world, stuck, (corner - stuck).normalize() * 0.5), stuck);
+        assert_eq!(
+            Walk::slide(&world, stuck, (corner - stuck).normalize() * 0.5),
+            stuck
+        );
         assert_eq!(grid(&world, from, stuck)[from as usize] & (1 << sim::NW), 0);
 
         let centre = point(map, from).truncate();
@@ -804,7 +1148,9 @@ mod tests {
         for i in -8..=8 {
             for j in -8..=8 {
                 let pos = centre + Vec2::new(i as f32, j as f32) * 1.1;
-                if surface(map, pos).unwrap().0 != from || Walk::obstruction(&world, pos) > 0. { continue; }
+                if surface(map, pos).unwrap().0 != from || Walk::obstruction(&world, pos) > 0. {
+                    continue;
+                }
                 for target in [map.node(33, 30), map.node(33, 31), map.node(34, 28)] {
                     for error in [-0.08, 0.08] {
                         tried += 1;
@@ -824,12 +1170,24 @@ mod tests {
     fn flag_sites_split_existing_roads() {
         let mut world = World::new(7);
         let gate = world.flags[world.hq_flag() as usize].node;
-        let end = world.nodes_within(gate, 6).into_iter()
-            .find(|&n| world.map.dist(gate, n) == 6 && world.can_place_flag(n)
-                && world.find_road_path(gate, n).is_some_and(|p| p.contains(&world.ruins.hq_arch().unwrap())))
+        let end = world
+            .nodes_within(gate, 6)
+            .into_iter()
+            .find(|&n| {
+                world.map.dist(gate, n) == 6
+                    && world.can_place_flag(n)
+                    && world
+                        .find_road_path(gate, n)
+                        .is_some_and(|p| p.contains(&world.ruins.hq_arch().unwrap()))
+            })
             .unwrap();
         world.apply(sim::Command::PlaceFlag(end)).unwrap();
-        world.apply(sim::Command::BuildRoad { from: gate, to: end }).unwrap();
+        world
+            .apply(sim::Command::BuildRoad {
+                from: gate,
+                to: end,
+            })
+            .unwrap();
         let map = &world.map;
         let start = map.node(33, 34);
         let pos = point(map, start).truncate();
@@ -838,26 +1196,38 @@ mod tests {
         // the headquarters' arch tile, which it passes under but no flag can take.
         let path = &world.roads.last().unwrap().path;
         assert!(path.contains(&world.ruins.hq_arch().unwrap()));
-        let mut expected: Vec<_> = path[2..path.len() - 2].iter().copied().filter(|&n| world.can_place_flag(n)).collect();
+        let mut expected: Vec<_> = path[2..path.len() - 2]
+            .iter()
+            .copied()
+            .filter(|&n| world.can_place_flag(n))
+            .collect();
         expected.sort();
         let mut found: Vec<_> = splits.iter().map(|&(n, _)| n).collect();
         found.sort();
         assert_eq!(found, expected);
         let distance = |n| point(map, n).truncate().distance(pos);
-        assert!(splits.windows(2).all(|p| distance(p[0].0) <= distance(p[1].0)));
+        assert!(
+            splits
+                .windows(2)
+                .all(|p| distance(p[0].0) <= distance(p[1].0))
+        );
         for &(n, ends) in &splits {
             assert!(map.road[n as usize].is_some() && world.can_place_flag(n));
             assert!(ends.contains(&gate) && ends.contains(&end));
             let stand = world.nodes_within(n, 3).into_iter().find(|&s| {
                 let eye = point(map, s) + Vec3::Z * EYE;
                 let steps = (point(map, n) - eye).truncate().length() / STEP;
-                (0.9..=2.8).contains(&steps) && ground_hit(map, eye, aims(map, n, eye.truncate())[0]) == Some(n)
+                (0.9..=2.8).contains(&steps)
+                    && ground_hit(map, eye, aims(map, n, eye.truncate())[0]) == Some(n)
             });
             assert!(stand.is_some(), "no ground stand for {:?}", map.xy(n));
         }
         let (flags, roads) = (world.flags.len(), world.roads.len());
         world.apply(sim::Command::PlaceFlag(splits[0].0)).unwrap();
-        assert_eq!((world.flags.len(), world.roads.len()), (flags + 1, roads + 1));
+        assert_eq!(
+            (world.flags.len(), world.roads.len()),
+            (flags + 1, roads + 1)
+        );
         assert!(road_splits(&world, start, pos).len() < splits.len());
     }
 
@@ -888,16 +1258,26 @@ mod tests {
         let (hub_len, _) = link(&world, None, hub, &[hq]).unwrap();
         world.apply(sim::Command::PlaceFlag(hub)).unwrap();
         assert_eq!(world.find_road_path(hub, hq).unwrap().len() as u32, hub_len);
-        world.apply(sim::Command::PlaceBuilding(BuildingKind::Bakery, site)).unwrap();
+        world
+            .apply(sim::Command::PlaceBuilding(BuildingKind::Bakery, site))
+            .unwrap();
         assert_eq!(world.find_road_path(gate, hq).unwrap().len() as u32, len);
         // A building whose flag would be the target's flag joins it with no road.
-        world.apply(sim::Command::BuildRoad { from: hub, to: hq }).unwrap();
+        world
+            .apply(sim::Command::BuildRoad { from: hub, to: hq })
+            .unwrap();
         let below = world.map.neighbor(hub, sim::NW).unwrap();
-        assert_eq!(link(&world, Some(BuildingKind::Well), below, &[hub]), Some((0, hub)));
+        assert_eq!(
+            link(&world, Some(BuildingKind::Well), below, &[hub]),
+            Some((0, hub))
+        );
         // On a road between two targets: a split, no road; with only one of them: no link.
         let mid = world.roads.last().unwrap().path[1];
         let above = world.map.neighbor(mid, sim::NW).unwrap();
-        assert_eq!(link(&world, Some(BuildingKind::Well), above, &[hub, hq]), Some((0, mid)));
+        assert_eq!(
+            link(&world, Some(BuildingKind::Well), above, &[hub, hq]),
+            Some((0, mid))
+        );
         assert_eq!(link(&world, Some(BuildingKind::Well), above, &[hub]), None);
     }
 
@@ -910,11 +1290,18 @@ mod tests {
         assert!(room >= 12, "open grass west of the HQ: {room}");
         let free = free_neighbours(&world, hub);
         assert!(free >= 4, "hub tile: {free}");
-        world.apply(sim::Command::PlaceBuilding(BuildingKind::Well, well)).unwrap();
+        world
+            .apply(sim::Command::PlaceBuilding(BuildingKind::Well, well))
+            .unwrap();
         world.apply(sim::Command::PlaceFlag(hub)).unwrap();
         assert!(farm_room(&world, farm) < room);
         let gate = world.map.neighbor(well, sim::SE).unwrap();
-        world.apply(sim::Command::BuildRoad { from: gate, to: hub }).unwrap();
+        world
+            .apply(sim::Command::BuildRoad {
+                from: gate,
+                to: hub,
+            })
+            .unwrap();
         assert!(free_neighbours(&world, hub) < free);
     }
 }

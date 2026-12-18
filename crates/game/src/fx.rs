@@ -13,9 +13,9 @@
 //! Every puff of a chimney sways on the same wave running up the plume, so the column bends as one.
 //! How dense, opaque, wide and wavy it is are the `smoke.*` knobs in `assets/tune.txt`.
 
+use crate::live3d::Emit;
 use macroquad::prelude::*;
 use std::f32::consts::TAU;
-use crate::live3d::Emit;
 
 /// Most particles one building keeps alive.
 const MAX_PARTS: usize = 360;
@@ -51,7 +51,11 @@ pub enum Look {
     /// A square spark.
     Spark { size: f32, color: Color },
     /// A round puff, and the lighter cap on its upper left.
-    Puff { radius: f32, body: Color, cap: Color },
+    Puff {
+        radius: f32,
+        body: Color,
+        cap: Color,
+    },
 }
 
 impl Particle {
@@ -60,7 +64,10 @@ impl Particle {
         match self.kind {
             Emit::Sparks => {
                 let hot = 1.0 - k;
-                Some(Look::Spark { size: self.size.0, color: Color::new(1.0, 0.45 + 0.5 * hot, 0.12 + 0.4 * hot * hot, 1.0 - k * k) })
+                Some(Look::Spark {
+                    size: self.size.0,
+                    color: Color::new(1.0, 0.45 + 0.5 * hot, 0.12 + 0.4 * hot * hot, 1.0 - k * k),
+                })
             }
             Emit::Glow => None,
             _ => {
@@ -71,10 +78,22 @@ impl Particle {
                     Emit::Steam => (vec3(0.86, 0.88, 0.9), vec3(0.98, 0.99, 1.0), 0.55),
                     Emit::Dust => (vec3(0.94, 0.86, 0.66), vec3(1.0, 0.97, 0.86), 0.9),
                     // Wood smoke greys and lightens as it rises.
-                    _ => (vec3(0.5, 0.49, 0.48).lerp(vec3(0.7, 0.69, 0.67), k), vec3(0.8, 0.79, 0.76), 0.6),
+                    _ => (
+                        vec3(0.5, 0.49, 0.48).lerp(vec3(0.7, 0.69, 0.67), k),
+                        vec3(0.8, 0.79, 0.76),
+                        0.6,
+                    ),
                 };
-                let alpha = if plume(self.kind) { alpha * crate::tune::get("smoke.alpha") } else { alpha };
-                let widen = if plume(self.kind) { crate::tune::get("smoke.size") } else { 1.0 };
+                let alpha = if plume(self.kind) {
+                    alpha * crate::tune::get("smoke.alpha")
+                } else {
+                    alpha
+                };
+                let widen = if plume(self.kind) {
+                    crate::tune::get("smoke.size")
+                } else {
+                    1.0
+                };
                 let shade = 0.94 + 0.12 * self.seed;
                 let col = |v: Vec3, a: f32| Color::new(v.x * shade, v.y * shade, v.z * shade, a);
                 Some(Look::Puff {
@@ -124,7 +143,12 @@ impl Fx {
     /// `source(b, emitters)` fills `emitters` with its emitters as world px offsets from the node
     /// and gives its target (0 idle, 1 working; eased); buildings that are gone or not finished
     /// give `None`. `emitters` is cleared before each call and reused across buildings and frames.
-    pub fn update(&mut self, n: usize, dt: f32, mut source: impl FnMut(usize, &mut Vec<(Emit, Vec2)>) -> Option<f32>) {
+    pub fn update(
+        &mut self,
+        n: usize,
+        dt: f32,
+        mut source: impl FnMut(usize, &mut Vec<(Emit, Vec2)>) -> Option<f32>,
+    ) {
         self.buildings.resize_with(n, BuildingFx::default);
         self.t += dt;
         let t = self.t;
@@ -190,7 +214,13 @@ impl Fx {
     /// Particles per second from one emitter of `kind` at full activity. Forges and saws work in
     /// strokes: bursts with pauses between.
     fn rate(&self, kind: Emit, b: usize, t: f32, density: f32) -> f32 {
-        let beat = |hz: f32, duty: f32| if (t * hz + b as f32 * 0.37).fract() < duty { 1.0 } else { 0.0 };
+        let beat = |hz: f32, duty: f32| {
+            if (t * hz + b as f32 * 0.37).fract() < duty {
+                1.0
+            } else {
+                0.0
+            }
+        };
         match kind {
             Emit::Smoke => 2.6 * density,
             Emit::Soot => 4.5 * density,
@@ -205,17 +235,53 @@ impl Fx {
         let (r1, r2, r3, seed) = (self.rand(), self.rand(), self.rand(), self.rand());
         let jitter = vec2(r1 - 0.5, r2 - 0.5);
         let (pos, vel, life, size) = match kind {
-            Emit::Smoke => (at + jitter * 0.8, vec2(jitter.x * 1.5, -7.0 - r3 * 2.0), 3.6 + r3 * 1.4, (0.9, 3.6 + r3 * 1.2)),
-            Emit::Soot => (at + jitter * 2.0, vec2(jitter.x * 2.5, -9.0 - r3 * 3.0), 4.2 + r3 * 1.5, (1.4, 5.2 + r3 * 1.6)),
-            Emit::Steam => (at + jitter * 0.6, vec2(jitter.x * 2.0, -9.0 - r3 * 2.0), 1.6 + r3 * 0.6, (0.8, 3.2)),
+            Emit::Smoke => (
+                at + jitter * 0.8,
+                vec2(jitter.x * 1.5, -7.0 - r3 * 2.0),
+                3.6 + r3 * 1.4,
+                (0.9, 3.6 + r3 * 1.2),
+            ),
+            Emit::Soot => (
+                at + jitter * 2.0,
+                vec2(jitter.x * 2.5, -9.0 - r3 * 3.0),
+                4.2 + r3 * 1.5,
+                (1.4, 5.2 + r3 * 1.6),
+            ),
+            Emit::Steam => (
+                at + jitter * 0.6,
+                vec2(jitter.x * 2.0, -9.0 - r3 * 2.0),
+                1.6 + r3 * 0.6,
+                (0.8, 3.2),
+            ),
             Emit::Sparks => {
                 let a = -std::f32::consts::FRAC_PI_2 + (r1 - 0.5) * 2.4;
-                (at, vec2(a.cos(), a.sin()) * (14.0 + r3 * 22.0), 0.45 + r2 * 0.5, (0.75, 0.5))
+                (
+                    at,
+                    vec2(a.cos(), a.sin()) * (14.0 + r3 * 22.0),
+                    0.45 + r2 * 0.5,
+                    (0.75, 0.5),
+                )
             }
-            Emit::Dust => (at + jitter * 0.6, vec2(-6.0 - r1 * 12.0, -6.0 - r3 * 8.0), 0.7 + r2 * 0.6, (0.55, 1.2)),
+            Emit::Dust => (
+                at + jitter * 0.6,
+                vec2(-6.0 - r1 * 12.0, -6.0 - r3 * 8.0),
+                0.7 + r2 * 0.6,
+                (0.55, 1.2),
+            ),
             Emit::Glow => (at, Vec2::ZERO, 0.0, (0.0, 0.0)),
         };
-        Particle { kind, from, origin: at, pos, vel, age: 0.0, life, size, seed, curl: 0.0 }
+        Particle {
+            kind,
+            from,
+            origin: at,
+            pos,
+            vel,
+            age: 0.0,
+            life,
+            size,
+            seed,
+            curl: 0.0,
+        }
     }
 
     /// How lit building `b`'s glows are now, flickering (0 when out); `at` tells glows apart.
@@ -227,14 +293,27 @@ impl Fx {
     /// Building `b`'s particles as they look now, for drawing them in another view: where each
     /// is from its emitter (world px, y down) and the emitter's place in the list.
     pub fn particles(&self, b: usize) -> impl Iterator<Item = (usize, Vec2, Look)> + '_ {
-        self.buildings.get(b).into_iter().flat_map(|fx| fx.parts.iter()).filter_map(|p| Some((p.from, p.pos + vec2(p.curl, 0.0) - p.origin, p.look()?)))
+        self.buildings
+            .get(b)
+            .into_iter()
+            .flat_map(|fx| fx.parts.iter())
+            .filter_map(|p| Some((p.from, p.pos + vec2(p.curl, 0.0) - p.origin, p.look()?)))
     }
 
     /// Draws building `b`'s glows and particles: `node` is its node on screen, `z` world-to-screen,
     /// `brush` the soft vapour dot the plumes are drawn with.
     /// Call right after drawing the building, so whatever stands in front covers them.
-    pub fn draw(&self, b: usize, node: Vec2, z: f32, emitters: impl Iterator<Item = (Emit, Vec2)>, brush: &Texture2D) {
-        let Some(fx) = self.buildings.get(b) else { return };
+    pub fn draw(
+        &self,
+        b: usize,
+        node: Vec2,
+        z: f32,
+        emitters: impl Iterator<Item = (Emit, Vec2)>,
+        brush: &Texture2D,
+    ) {
+        let Some(fx) = self.buildings.get(b) else {
+            return;
+        };
         if fx.activity <= 0.01 && fx.parts.is_empty() {
             return;
         }
@@ -244,11 +323,24 @@ impl Fx {
             let a = self.glow(b, at);
             let flicker = a / fx.activity.max(1e-6);
             let c = snap(at);
-            draw_circle(c.x, c.y, 3.0 * z * flicker, Color::new(1.0, 0.5, 0.12, 0.25 * a));
-            draw_circle(c.x, c.y, 1.5 * z * flicker, Color::new(1.0, 0.8, 0.4, 0.55 * a));
+            draw_circle(
+                c.x,
+                c.y,
+                3.0 * z * flicker,
+                Color::new(1.0, 0.5, 0.12, 0.25 * a),
+            );
+            draw_circle(
+                c.x,
+                c.y,
+                1.5 * z * flicker,
+                Color::new(1.0, 0.8, 0.4, 0.55 * a),
+            );
         }
         let soft = |c: Vec2, r: f32, color: Color| {
-            let params = DrawTextureParams { dest_size: Some(Vec2::splat(2.0 * r)), ..Default::default() };
+            let params = DrawTextureParams {
+                dest_size: Some(Vec2::splat(2.0 * r)),
+                ..Default::default()
+            };
             draw_texture_ex(brush, c.x - r, c.y - r, color, params);
         };
         for p in &fx.parts {

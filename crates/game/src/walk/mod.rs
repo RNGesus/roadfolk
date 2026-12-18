@@ -5,25 +5,25 @@ mod ground;
 mod lineup;
 mod occlusion;
 pub(crate) use occlusion::Trace as BuildingLightTrace;
-pub(crate) mod portals;
 mod gpu;
 mod models;
+pub(crate) mod portals;
 mod regions;
 mod ruins;
 mod scene;
 mod shade;
 mod smoke;
-mod yards;
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) mod steering;
+mod yards;
 use crate::Game;
-use ground::{point, surface, STEP};
-use macroquad::prelude::*;
-use sim::{Map, NodeId, Object, Regions, Terrain, World};
-pub use smoke::{dig_smoke, smoke};
+use ground::{STEP, point, surface};
 #[cfg(not(target_arch = "wasm32"))]
 pub use lineup::{lineup, nature_lineup, ruin_lineup};
+use macroquad::prelude::*;
 pub(crate) use ruins::map_turn;
+use sim::{Map, NodeId, Object, Regions, Terrain, World};
+pub use smoke::{dig_smoke, smoke};
 
 /// The live pens of a pig farm or donkey breeder in herd units, and its flag in them, as
 /// `herds` wants them (the map view takes both from the baked sprite).
@@ -32,9 +32,17 @@ pub(super) fn herd_ground(donkey: bool) -> (&'static [crate::live3d::Pen], Vec2)
     static PENS: OnceLock<[Vec<crate::live3d::Pen>; 2]> = OnceLock::new();
     let u = crate::live3d::animals::HERD_UNIT;
     let pens = PENS.get_or_init(|| {
-        [&crate::live3d::pigfarm::PENS[..], &crate::live3d::donkeys::PENS[..]].map(|pens| {
+        [
+            &crate::live3d::pigfarm::PENS[..],
+            &crate::live3d::donkeys::PENS[..],
+        ]
+        .map(|pens| {
             pens.iter()
-                .map(|p| crate::live3d::Pen { lo: p.lo.map(|c| c / u), hi: p.hi.map(|c| c / u), gate: p.gate.map(|g| g.map(|c| c / u)) })
+                .map(|p| crate::live3d::Pen {
+                    lo: p.lo.map(|c| c / u),
+                    hi: p.hi.map(|c| c / u),
+                    gate: p.gate.map(|g| g.map(|c| c / u)),
+                })
                 .collect()
         })
     });
@@ -54,7 +62,11 @@ fn rock_extent(amount: u8) -> (f32, f32) {
             .map(|size| {
                 (0..nature::STONE_SHAPES).fold((f32::MAX, 0f32), |(radius, height), shape| {
                     let geo = nature::stone_heap(shape, size).geo;
-                    let boulders = geo.vertices.iter().filter(|v| v.position.z > 1.).map(|v| v.position.truncate().length());
+                    let boulders = geo
+                        .vertices
+                        .iter()
+                        .filter(|v| v.position.z > 1.)
+                        .map(|v| v.position.truncate().length());
                     let top = geo.vertices.iter().map(|v| v.position.z).fold(0., f32::max);
                     (radius.min(boulders.fold(0., f32::max)), height.max(top))
                 })
@@ -114,11 +126,17 @@ impl Walk {
             .node_pos
             .iter()
             .enumerate()
-            .min_by(|(_, a), (_, b)| a.distance_squared(game.view.cam).total_cmp(&b.distance_squared(game.view.cam)))
+            .min_by(|(_, a), (_, b)| {
+                a.distance_squared(game.view.cam)
+                    .total_cmp(&b.distance_squared(game.view.cam))
+            })
             .map_or(hq, |(n, _)| n as NodeId);
         // Stand square to the passage on the courtyard diameter when
         // entering the walk directly on the shrine.
-        let shrine = world.ruins.at(focus).filter(|r| r.node == focus && r.kind == sim::RuinKind::Shrine);
+        let shrine = world
+            .ruins
+            .at(focus)
+            .filter(|r| r.node == focus && r.kind == sim::RuinKind::Shrine);
         let (preferred, look_at, pitch) = if focus == hq {
             // The new flag is two steps out. Keep it close enough to work
             // from spawn while framing the taller spires above it.
@@ -129,13 +147,18 @@ impl Walk {
             }
         } else if let Some(ruin) = shrine {
             let (base, yaw) = ruins::place(map, ruin);
-            let gate = base.truncate() + Vec2::from_angle(yaw).rotate(crate::live3d::ruins::shrine_gate());
+            let gate =
+                base.truncate() + Vec2::from_angle(yaw).rotate(crate::live3d::ruins::shrine_gate());
             (gate - Vec2::Y * 3.8 * STEP, gate, 16f32.to_radians())
         } else {
             let at = point(map, focus).truncate();
             (at - Vec2::Y * 2.2 * STEP, at, -0.04)
         };
-        let roads: std::collections::HashSet<NodeId> = world.roads.iter().flat_map(|r| r.path.iter().copied()).collect();
+        let roads: std::collections::HashSet<NodeId> = world
+            .roads
+            .iter()
+            .flat_map(|r| r.path.iter().copied())
+            .collect();
         let spawn = (0..map.len() as NodeId)
             .filter(|&n| {
                 matches!(map.object[n as usize], Object::None | Object::Field { .. })
@@ -143,17 +166,28 @@ impl Walk {
             })
             .min_by(|&a, &b| {
                 // Off the roads if it can, so carriers don't walk through the camera.
-                let cost = |n| point(map, n).truncate().distance(preferred) + if roads.contains(&n) { STEP } else { 0. };
+                let cost = |n| {
+                    point(map, n).truncate().distance(preferred)
+                        + if roads.contains(&n) { STEP } else { 0. }
+                };
                 cost(a).total_cmp(&cost(b))
             })
             .unwrap_or(world.flags[world.hq_flag() as usize].node);
         // Snapping to a hex moves the camera off axis. Keep the usual
         // fallback if the exact approach is occupied or crosses a road.
         let (spawn, pos) = match surface(map, preferred) {
-            Some((n, _)) if shrine.is_some() && !roads.contains(&n) && Self::obstruction(world, preferred) <= 0. => (n, preferred),
+            Some((n, _))
+                if shrine.is_some()
+                    && !roads.contains(&n)
+                    && Self::obstruction(world, preferred) <= 0. =>
+            {
+                (n, preferred)
+            }
             _ => (spawn, point(map, spawn).truncate()),
         };
-        let scene = scene.filter(|s| s.fits(world)).unwrap_or_else(|| Scene::new(world, &game.regions));
+        let scene = scene
+            .filter(|s| s.fits(world))
+            .unwrap_or_else(|| Scene::new(world, &game.regions));
         let region_notice = regions::Notice::new(game.regions.at(spawn));
         Self {
             pos,
@@ -176,7 +210,12 @@ impl Walk {
     pub fn circle(&mut self, world: &World, angle: f32, steps: Option<f32>) -> bool {
         let arm = Vec2::from_angle(angle).rotate(self.pos - self.focus);
         let arm = steps.map_or(arm, |s| arm.normalize_or_zero() * s * STEP);
-        let Some(p) = (0..12).map(|i| self.focus + arm * (1. + i as f32 * 0.25)).find(|&p| Self::obstruction(world, p) <= 0.) else { return false };
+        let Some(p) = (0..12)
+            .map(|i| self.focus + arm * (1. + i as f32 * 0.25))
+            .find(|&p| Self::obstruction(world, p) <= 0.)
+        else {
+            return false;
+        };
         self.pos = p;
         self.yaw = (self.focus - p).to_angle();
         true
@@ -196,8 +235,13 @@ impl Walk {
     /// a large number in water and off the map; 0 or less where it is free.
     fn obstruction(world: &World, p: Vec2) -> f32 {
         let map = &world.map;
-        let Some((n, _)) = surface(map, p) else { return 1e6 };
-        if !map.is_interior(n) || map.terrain[n as usize] == Terrain::Water || ground::water(map, p).is_some() {
+        let Some((n, _)) = surface(map, p) else {
+            return 1e6;
+        };
+        if !map.is_interior(n)
+            || map.terrain[n as usize] == Terrain::Water
+            || ground::water(map, p).is_some()
+        {
             return 1e6;
         }
         let center = point(map, n).truncate();
@@ -231,7 +275,11 @@ impl Walk {
     fn walls_near(world: &World, a: Vec2, b: Vec2) -> bool {
         let map = &world.map;
         let line = b - a;
-        let distance = |p: Vec2| p.distance(a + line * ((p - a).dot(line) / line.length_squared().max(1e-6)).clamp(0., 1.));
+        let distance = |p: Vec2| {
+            p.distance(
+                a + line * ((p - a).dot(line) / line.length_squared().max(1e-6)).clamp(0., 1.),
+            )
+        };
         world.ruins.all().iter().any(|r| {
             distance(point(map, r.node).truncate()) <= ruins::reach(r.kind) + STEP
                 && ruins::colliders(map, r).any(|(c, radius)| distance(c) < radius + BODY * 0.5)
@@ -295,7 +343,9 @@ impl Walk {
     /// Non-finite pairs mark clipped points in the private buffer shared with the page.
     pub(super) fn screen_positions(&self, map: &Map) -> Vec<Vec2> {
         let project = self.projector(map);
-        (0..map.len() as NodeId).map(|n| project(point(map, n))).collect()
+        (0..map.len() as NodeId)
+            .map(|n| project(point(map, n)))
+            .collect()
     }
 
     /// Screen pixels of a world point through the renderer's camera; NaN when clipped.
@@ -332,14 +382,23 @@ impl Walk {
         pos
     }
 
-    pub fn input(&mut self, world: &World, regions: &Regions, mouse: Vec2, dt: f32, over_ui: bool) -> bool {
+    pub fn input(
+        &mut self,
+        world: &World,
+        regions: &Regions,
+        mouse: Vec2,
+        dt: f32,
+        over_ui: bool,
+    ) -> bool {
         let axis = |plus, minus| is_key_down(plus) as i32 as f32 - is_key_down(minus) as i32 as f32;
         let dt = dt.min(0.08);
         self.yaw -= axis(KeyCode::Right, KeyCode::Left) * dt * 1.7;
         self.pitch += axis(KeyCode::Up, KeyCode::Down) * dt * 1.4;
         if is_mouse_button_pressed(MouseButton::Right) && !over_ui {
             self.drag = Some((mouse, mouse, false));
-        } else if !is_mouse_button_down(MouseButton::Right) && !is_mouse_button_released(MouseButton::Right) {
+        } else if !is_mouse_button_down(MouseButton::Right)
+            && !is_mouse_button_released(MouseButton::Right)
+        {
             // Released while the walk wasn't listening (in the menu, say): no looking about
             // with a free cursor.
             self.drag = None;
@@ -354,7 +413,8 @@ impl Walk {
             *prev = mouse;
         }
         self.pitch = self.pitch.clamp(-1.4, 1.3);
-        let dir = self.forward() * axis(KeyCode::W, KeyCode::S) + self.right() * axis(KeyCode::D, KeyCode::A);
+        let dir = self.forward() * axis(KeyCode::W, KeyCode::S)
+            + self.right() * axis(KeyCode::D, KeyCode::A);
         let speed = if is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift) {
             29.
         } else {
@@ -367,15 +427,22 @@ impl Walk {
         if let Some(found) = &mut self.found_notice {
             found.elapsed += dt;
         }
-        is_mouse_button_released(MouseButton::Right) && self.drag.take().is_some_and(|(_, _, moved)| !moved)
+        is_mouse_button_released(MouseButton::Right)
+            && self.drag.take().is_some_and(|(_, _, moved)| !moved)
     }
 
     pub fn pick(&self, world: &World, mouse: Vec2) -> Option<NodeId> {
         let cam = self.camera(&world.map);
         let f = (cam.target - cam.position).normalize();
         let r = self.right().extend(0.);
-        let ndc = vec2(2. * mouse.x / screen_width() - 1., 1. - 2. * mouse.y / screen_height());
-        let dir = (f + (r * ndc.x * screen_width() / screen_height() + r.cross(f) * ndc.y) * (cam.fovy * 0.5).tan()).normalize();
+        let ndc = vec2(
+            2. * mouse.x / screen_width() - 1.,
+            1. - 2. * mouse.y / screen_height(),
+        );
+        let dir = (f
+            + (r * ndc.x * screen_width() / screen_height() + r.cross(f) * ndc.y)
+                * (cam.fovy * 0.5).tan())
+        .normalize();
         self.hit(world, cam.position, dir)
     }
 
@@ -395,8 +462,16 @@ impl Walk {
             .iter()
             .filter_map(|b| {
                 let half = crate::live3d::footprint_half(b.size_on(map)) + WALL_REACH;
-                let near = point(map, b.node).truncate().distance(origin.truncate()) < reach + 2. * half;
-                near.then(|| (scene::base(map, b), half, scene::drawn_height(self.scene.building_height(b.kind), b), b.node))
+                let near =
+                    point(map, b.node).truncate().distance(origin.truncate()) < reach + 2. * half;
+                near.then(|| {
+                    (
+                        scene::base(map, b),
+                        half,
+                        scene::drawn_height(self.scene.building_height(b.kind), b),
+                        b.node,
+                    )
+                })
             })
             .collect();
         // Ruins within reach, as their colliders up to a good height.
@@ -404,7 +479,10 @@ impl Walk {
             .ruins
             .all()
             .iter()
-            .filter(|r| point(map, r.node).truncate().distance(origin.truncate()) < reach + ruins::reach(r.kind))
+            .filter(|r| {
+                point(map, r.node).truncate().distance(origin.truncate())
+                    < reach + ruins::reach(r.kind)
+            })
             .flat_map(|r| {
                 let z = point(map, r.node).z + 30.;
                 ruins::colliders(map, r).map(move |(c, radius)| (c, radius, z, r.node))
@@ -414,7 +492,10 @@ impl Walk {
         while distance <= reach {
             let p = origin + dir * distance;
             let (n, z) = surface(map, p.truncate())?;
-            if let Some(&(.., node)) = stones.iter().find(|&&(c, r, top, _)| p.truncate().distance(c) < r && p.z < top) {
+            if let Some(&(.., node)) = stones
+                .iter()
+                .find(|&&(c, r, top, _)| p.truncate().distance(c) < r && p.z < top)
+            {
                 return Some(node);
             }
             for &(base, half, height, node) in &boxes {
@@ -450,21 +531,36 @@ impl Walk {
     pub fn sighted_ruin(&self, world: &World) -> Option<NodeId> {
         let map = &world.map;
         let here = self.node(map);
-        let mut unfound = world.ruins.all().iter().filter(|r| !world.found.contains(&r.node)).peekable();
+        let mut unfound = world
+            .ruins
+            .all()
+            .iter()
+            .filter(|r| !world.found.contains(&r.node))
+            .peekable();
         unfound.peek()?;
         let mut in_sight = false;
         for r in unfound {
             if r.footprint.iter().any(|&f| map.dist(here, f) <= FIND_NEAR) {
                 return Some(r.node);
             }
-            in_sight |= point(map, r.node).truncate().distance(self.pos) < FIND_SIGHT * STEP + ruins::reach(r.kind);
+            in_sight |= point(map, r.node).truncate().distance(self.pos)
+                < FIND_SIGHT * STEP + ruins::reach(r.kind);
         }
         if !in_sight {
             return None;
         }
         let cam = self.camera(map);
-        let n = self.hit_within(world, cam.position, (cam.target - cam.position).normalize(), FIND_SIGHT * STEP)?;
-        world.ruins.at(n).map(|r| r.node).filter(|r| !world.found.contains(r))
+        let n = self.hit_within(
+            world,
+            cam.position,
+            (cam.target - cam.position).normalize(),
+            FIND_SIGHT * STEP,
+        )?;
+        world
+            .ruins
+            .at(n)
+            .map(|r| r.node)
+            .filter(|r| !world.found.contains(r))
     }
 
     /// Show that the ruin centred on `ruin` was just found.
@@ -503,11 +599,21 @@ impl Walk {
 
     /// Whether `kind` can go up on `n` without the walker at `pos` standing in it: neither on
     /// its footprint's nodes nor inside the walls it will be kept out of once it stands.
-    pub(super) fn build_clear(world: &World, kind: sim::BuildingKind, n: NodeId, pos: Vec2) -> bool {
-        let Some((here, _)) = surface(&world.map, pos) else { return false };
+    pub(super) fn build_clear(
+        world: &World,
+        kind: sim::BuildingKind,
+        n: NodeId,
+        pos: Vec2,
+    ) -> bool {
+        let Some((here, _)) = surface(&world.map, pos) else {
+            return false;
+        };
         let half = crate::live3d::footprint_half(kind.size()) + WALL_REACH + BODY;
-        let local = Vec2::from_angle(-scene::MODEL_YAW).rotate(pos - point(&world.map, n).truncate());
-        here != n && !world.footprint(kind.size(), n).contains(&here) && local.x.abs().max(local.y.abs()) >= half
+        let local =
+            Vec2::from_angle(-scene::MODEL_YAW).rotate(pos - point(&world.map, n).truncate());
+        here != n
+            && !world.footprint(kind.size(), n).contains(&here)
+            && local.x.abs().max(local.y.abs()) >= half
     }
 }
 
@@ -527,7 +633,11 @@ mod tests {
         }
         // Check the whole segment between each pair of neighbouring road
         // tiles, including the diagonals past the castle's corners.
-        for n in world.nodes_within(hq, 2).into_iter().filter(|&n| map.dist(hq, n) == 2) {
+        for n in world
+            .nodes_within(hq, 2)
+            .into_iter()
+            .filter(|&n| map.dist(hq, n) == 2)
+        {
             for next in map.neighbors(n).filter(|&m| map.dist(hq, m) == 2) {
                 for step in 0..=16 {
                     let p = at(n).lerp(at(next), step as f32 / 16.);
@@ -543,16 +653,34 @@ mod tests {
     fn no_building_goes_up_round_the_walker() {
         let world = World::new(7);
         let map = &world.map;
-        let site = (0..map.len() as NodeId).find(|&n| world.can_place(BuildingKind::Sawmill, n)).expect("a site");
+        let site = (0..map.len() as NodeId)
+            .find(|&n| world.can_place(BuildingKind::Sawmill, n))
+            .expect("a site");
         let at = point(map, site).truncate();
         let inside = at + vec2(10., 0.);
-        assert_ne!(surface(map, inside).unwrap().0, site, "the walker stands on the neighbour's node");
-        assert!(Walk::obstruction(&{
-            let mut w = World::new(7);
-            w.apply(sim::Command::PlaceBuilding(BuildingKind::Sawmill, site)).unwrap();
-            w
-        }, inside) > 0., "the sawmill's walls reach the walker");
-        assert!(!Walk::build_clear(&world, BuildingKind::Sawmill, site, inside));
+        assert_ne!(
+            surface(map, inside).unwrap().0,
+            site,
+            "the walker stands on the neighbour's node"
+        );
+        assert!(
+            Walk::obstruction(
+                &{
+                    let mut w = World::new(7);
+                    w.apply(sim::Command::PlaceBuilding(BuildingKind::Sawmill, site))
+                        .unwrap();
+                    w
+                },
+                inside
+            ) > 0.,
+            "the sawmill's walls reach the walker"
+        );
+        assert!(!Walk::build_clear(
+            &world,
+            BuildingKind::Sawmill,
+            site,
+            inside
+        ));
         let away = [vec2(3., 0.), vec2(-3., 0.), vec2(0., 3.), vec2(0., -3.)]
             .map(|d| at + d * STEP)
             .into_iter()
@@ -569,7 +697,11 @@ mod tests {
         let wet = |n: NodeId| map.terrain[n as usize] == Terrain::Water;
         let (land, sea) = (0..map.len() as NodeId)
             .filter(|&n| !wet(n) && map.is_interior(n))
-            .find_map(|n| map.neighbors(n).find(|&m| wet(m) && map.height[m as usize] == map.height[n as usize]).map(|m| (n, m)))
+            .find_map(|n| {
+                map.neighbors(n)
+                    .find(|&m| wet(m) && map.height[m as usize] == map.height[n as usize])
+                    .map(|m| (n, m))
+            })
             .expect("a level shore");
         let (a, b) = (point(map, land), point(map, sea));
         let mut last_dry = 0.;
@@ -580,7 +712,11 @@ mod tests {
             if !drowned {
                 last_dry = t;
             }
-            assert_eq!(Walk::obstruction(&world, p) >= 1e5, drowned || surface(map, p).unwrap().0 == sea, "at {t}");
+            assert_eq!(
+                Walk::obstruction(&world, p) >= 1e5,
+                drowned || surface(map, p).unwrap().0 == sea,
+                "at {t}"
+            );
         }
         // The bank meets the water about a fifth of the way out, well before the midpoint where
         // the nearest node turns to water.

@@ -51,15 +51,21 @@ pub(crate) fn parallel<T: Send>(jobs: Vec<Box<dyn FnOnce() -> T + Send + '_>>) -
     if jobs.is_empty() {
         return Vec::new();
     }
-    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(jobs.len());
+    let threads = std::thread::available_parallelism()
+        .map_or(4, |n| n.get())
+        .min(jobs.len());
     let queue = std::sync::Mutex::new(jobs.into_iter().enumerate().collect::<Vec<_>>());
     let done = std::sync::Mutex::new(Vec::new());
     std::thread::scope(|s| {
         for _ in 0..threads {
-            s.spawn(|| loop {
-                let Some((i, job)) = queue.lock().unwrap().pop() else { break };
-                let r = job();
-                done.lock().unwrap().push((i, r));
+            s.spawn(|| {
+                loop {
+                    let Some((i, job)) = queue.lock().unwrap().pop() else {
+                        break;
+                    };
+                    let r = job();
+                    done.lock().unwrap().push((i, r));
+                }
             });
         }
     });

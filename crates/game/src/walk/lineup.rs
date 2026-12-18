@@ -16,7 +16,11 @@ const VIEWS: [(f32, &str); 4] = [
 ];
 
 pub fn lineup(game: &Game, kinds: &[BuildingKind], dir: &str) {
-    let kinds = if kinds.is_empty() { &BuildingKind::ALL[..] } else { kinds };
+    let kinds = if kinds.is_empty() {
+        &BuildingKind::ALL[..]
+    } else {
+        kinds
+    };
     let mut scene = Scene::new(&game.world, &game.regions);
     // Preserve the reference montage lighting. Macroquad restored the last queued draw's
     // uniforms on camera switches, so the mill's sails left contact darkening off for later
@@ -28,11 +32,22 @@ pub fn lineup(game: &Game, kinds: &[BuildingKind], dir: &str) {
         for (i, (azimuth, label)) in VIEWS.into_iter().enumerate() {
             let (col, row) = (i % 2, i / 2);
             // GL viewports count rows from the bottom.
-            let viewport = ((col as f32 * w) as i32, ((1 - row) as f32 * h) as i32, w as i32, h as i32);
+            let viewport = (
+                (col as f32 * w) as i32,
+                ((1 - row) as f32 * h) as i32,
+                w as i32,
+                h as i32,
+            );
             scene.portrait(kind, azimuth.to_radians(), viewport, aloft, game);
             aloft |= kind == BuildingKind::Mill;
             set_default_camera();
-            draw_text(label, col as f32 * w + 12., row as f32 * h + 26., 24., BLACK);
+            draw_text(
+                label,
+                col as f32 * w + 12.,
+                row as f32 * h + 26.,
+                24.,
+                BLACK,
+            );
         }
         set_default_camera();
         draw_line(w, 0., w, screen_height(), 2., WHITE);
@@ -51,7 +66,10 @@ pub fn nature_lineup(game: &Game, dir: &str) {
     let mut scene = Scene::new(&game.world, &game.regions);
     // An oak and a pine close up, full size (before any text is drawn).
     clear_background(Color::from_rgba(204, 219, 212, 255));
-    scene.grove(super::scene::Grove::Close, (0, 0, screen_width() as i32, screen_height() as i32));
+    scene.grove(
+        super::scene::Grove::Close,
+        (0, 0, screen_width() as i32, screen_height() as i32),
+    );
     set_default_camera();
     capture_grove(&format!("{dir}/trees.png"));
     clear_background(Color::from_rgba(204, 219, 212, 255));
@@ -64,10 +82,21 @@ pub fn nature_lineup(game: &Game, dir: &str) {
     ];
     for (i, (view, label)) in views.into_iter().enumerate() {
         let (col, row) = (i % 2, i / 2);
-        let viewport = ((col as f32 * w) as i32, ((1 - row) as f32 * h) as i32, w as i32, h as i32);
+        let viewport = (
+            (col as f32 * w) as i32,
+            ((1 - row) as f32 * h) as i32,
+            w as i32,
+            h as i32,
+        );
         scene.grove(view, viewport);
         set_default_camera();
-        draw_text(label, col as f32 * w + 12., row as f32 * h + 26., 24., BLACK);
+        draw_text(
+            label,
+            col as f32 * w + 12.,
+            row as f32 * h + 26.,
+            24.,
+            BLACK,
+        );
     }
     set_default_camera();
     draw_line(w, 0., w, screen_height(), 2., WHITE);
@@ -76,17 +105,52 @@ pub fn nature_lineup(game: &Game, dir: &str) {
     // The fields and a road flag with the sun behind the eye and shining through them.
     clear_background(Color::from_rgba(204, 219, 212, 255));
     let views = [
-        (super::scene::Grove::Fields { against: false, close: false }, "fields, sun behind"),
-        (super::scene::Grove::Fields { against: true, close: false }, "fields, against the sun"),
-        (super::scene::Grove::Fields { against: false, close: true }, "close, sun behind"),
-        (super::scene::Grove::Fields { against: true, close: true }, "close, against the sun"),
+        (
+            super::scene::Grove::Fields {
+                against: false,
+                close: false,
+            },
+            "fields, sun behind",
+        ),
+        (
+            super::scene::Grove::Fields {
+                against: true,
+                close: false,
+            },
+            "fields, against the sun",
+        ),
+        (
+            super::scene::Grove::Fields {
+                against: false,
+                close: true,
+            },
+            "close, sun behind",
+        ),
+        (
+            super::scene::Grove::Fields {
+                against: true,
+                close: true,
+            },
+            "close, against the sun",
+        ),
     ];
     for (i, (view, label)) in views.into_iter().enumerate() {
         let (col, row) = (i % 2, i / 2);
-        let viewport = ((col as f32 * w) as i32, ((1 - row) as f32 * h) as i32, w as i32, h as i32);
+        let viewport = (
+            (col as f32 * w) as i32,
+            ((1 - row) as f32 * h) as i32,
+            w as i32,
+            h as i32,
+        );
         scene.grove(view, viewport);
         set_default_camera();
-        draw_text(label, col as f32 * w + 12., row as f32 * h + 26., 24., BLACK);
+        draw_text(
+            label,
+            col as f32 * w + 12.,
+            row as f32 * h + 26.,
+            24.,
+            BLACK,
+        );
     }
     set_default_camera();
     draw_line(w, 0., w, screen_height(), 2., WHITE);
@@ -117,10 +181,18 @@ pub fn ruin_lineup(game: &Game, names: &[String], dir: &str) {
     if names.iter().any(|name| name == "portal") {
         use live3d::ruins::portal::PortalArt::*;
         for (prefix, art) in [("portal", Arch), ("oval", Oval), ("dormant", Dormant)] {
-            let study = if art == Arch { ("painting", 66., 16.) } else { ("painting", 90., 29.) };
+            let study = if art == Arch {
+                ("painting", 66., 16.)
+            } else {
+                ("painting", 90., 29.)
+            };
             for (name, angle, elevation) in [
-                study, ("front", 90., 8.), ("right", 0., 8.),
-                ("back", 270., 8.), ("left", 180., 8.), ("oblique", 45., 30.),
+                study,
+                ("front", 90., 8.),
+                ("right", 0., 8.),
+                ("back", 270., 8.),
+                ("left", 180., 8.),
+                ("oblique", 45., 30.),
             ] {
                 scene.portal_portrait(art, angle, elevation);
                 capture_grove(&format!("{dir}/{prefix}-{name}.png"));
@@ -133,9 +205,13 @@ pub fn ruin_lineup(game: &Game, names: &[String], dir: &str) {
         if !names.is_empty() && !names.iter().any(|n| slug.contains(n.as_str())) {
             continue;
         }
-        let path = format!("{}/../../docs/concepts/ruins/{slug}-front.png", env!("CARGO_MANIFEST_DIR"));
+        let path = format!(
+            "{}/../../docs/concepts/ruins/{slug}-front.png",
+            env!("CARGO_MANIFEST_DIR")
+        );
         let painting = match std::fs::read(&path) {
-            Ok(bytes) => Image::from_file_with_format(&bytes, Some(ImageFormat::Png)).expect("a PNG painting"),
+            Ok(bytes) => Image::from_file_with_format(&bytes, Some(ImageFormat::Png))
+                .expect("a PNG painting"),
             Err(e) => {
                 eprintln!("{path}: {e}");
                 continue;
@@ -156,14 +232,37 @@ pub fn ruin_lineup(game: &Game, names: &[String], dir: &str) {
         let anchor = vec2((x0 + x1) as f32 * 0.5, y0 as f32);
         // The stone ring's widest row is its front stones' and hedge's, well below the ring's
         // middle: its node is the plinth's middle, 62% of the way down.
-        let anchor = if kind == RuinKind::StoneRing { vec2(anchor.x, ph as f32 * 0.62) } else { anchor };
+        let anchor = if kind == RuinKind::StoneRing {
+            vec2(anchor.x, ph as f32 * 0.62)
+        } else {
+            anchor
+        };
         // The shrine's is the top of its wall ring's right end; its node is the grass island's
         // middle, 77% of the way down (docs/ruins.md).
-        let anchor = if kind == RuinKind::Shrine { vec2(anchor.x, ph as f32 * 0.768) } else { anchor };
+        let anchor = if kind == RuinKind::Shrine {
+            vec2(anchor.x, ph as f32 * 0.768)
+        } else {
+            anchor
+        };
 
         // The model's outline at the painting's size.
-        let rt = render_target_ex(pw as u32, ph as u32, RenderTargetParams { depth: true, sample_count: 4 });
-        scene.ruin_ortho(kind, ppu, anchor, (0, 0, pw as i32, ph as i32), Some(rt.clone()), true, t);
+        let rt = render_target_ex(
+            pw as u32,
+            ph as u32,
+            RenderTargetParams {
+                depth: true,
+                sample_count: 4,
+            },
+        );
+        scene.ruin_ortho(
+            kind,
+            ppu,
+            anchor,
+            (0, 0, pw as i32, ph as i32),
+            Some(rt.clone()),
+            true,
+            t,
+        );
         unsafe { get_internal_gl() }.flush();
         let model = rt.texture.get_texture_data();
         let modelled = |x: usize, y: usize| model.bytes[((ph - 1 - y) * pw + x) * 4 + 3] > 128;
@@ -196,13 +295,16 @@ pub fn ruin_lineup(game: &Game, names: &[String], dir: &str) {
         let iou = both as f32 / (both + only_p + only_m).max(1) as f32;
         let covered = both as f32 / (both + only_p).max(1) as f32;
         let outside = only_m as f32 / (both + only_m).max(1) as f32;
-        let score = format!("IoU {iou:.3}   painting covered {covered:.3}   model outside {outside:.3}   ({ppu:.2} px per unit)");
+        let score = format!(
+            "IoU {iou:.3}   painting covered {covered:.3}   model outside {outside:.3}   ({ppu:.2} px per unit)"
+        );
         println!("{slug}: {score}");
         // `export_png` writes rows bottom-up, as screen captures come.
         let mut flipped = overlay.clone();
         let row = pw * 4;
         for y in 0..ph {
-            flipped.bytes[y * row..(y + 1) * row].copy_from_slice(&overlay.bytes[(ph - 1 - y) * row..(ph - y) * row]);
+            flipped.bytes[y * row..(y + 1) * row]
+                .copy_from_slice(&overlay.bytes[(ph - 1 - y) * row..(ph - y) * row]);
         }
         flipped.export_png(&format!("{dir}/ruin-{slug}-overlay-full.png"));
 
@@ -215,10 +317,25 @@ pub fn ruin_lineup(game: &Game, names: &[String], dir: &str) {
         let fitted_anchor = corner + anchor * k;
         let paint = Texture2D::from_image(&painting);
         let laid = Texture2D::from_image(&overlay);
-        for (i, (left, label)) in [(&paint, "painting"), (&laid, "outlines: red painting only, blue model only")].into_iter().enumerate() {
+        for (i, (left, label)) in [
+            (&paint, "painting"),
+            (&laid, "outlines: red painting only, blue model only"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
             set_default_camera();
             clear_background(Color::from_rgba(204, 219, 212, 255));
-            draw_texture_ex(left, corner.x, corner.y, WHITE, DrawTextureParams { dest_size: Some(size), ..Default::default() });
+            draw_texture_ex(
+                left,
+                corner.x,
+                corner.y,
+                WHITE,
+                DrawTextureParams {
+                    dest_size: Some(size),
+                    ..Default::default()
+                },
+            );
             scene.ruin_ortho(kind, ppu * k, fitted_anchor, fitted, None, false, t);
             set_default_camera();
             draw_line(w, 0., w, h, 2., WHITE);
@@ -228,17 +345,38 @@ pub fn ruin_lineup(game: &Game, names: &[String], dir: &str) {
             if i == 1 {
                 draw_text(&score, 12., h - 44., 22., BLACK);
             }
-            capture_grove(&format!("{dir}/ruin-{slug}{}.png", if i == 0 { "" } else { "-overlay" }));
+            capture_grove(&format!(
+                "{dir}/ruin-{slug}{}.png",
+                if i == 0 { "" } else { "-overlay" }
+            ));
         }
 
         clear_background(Color::from_rgba(204, 219, 212, 255));
         let (w, h) = (screen_width() * 0.5, screen_height() * 0.5);
         for (i, (azimuth, label)) in VIEWS.into_iter().enumerate() {
             let (col, row) = (i % 2, i / 2);
-            let viewport = ((col as f32 * w) as i32, ((1 - row) as f32 * h) as i32, w as i32, h as i32);
-            scene.ruin_portrait(kind, azimuth.to_radians(), 8f32.to_radians(), 40., viewport, t + i as f32 * 1.5);
+            let viewport = (
+                (col as f32 * w) as i32,
+                ((1 - row) as f32 * h) as i32,
+                w as i32,
+                h as i32,
+            );
+            scene.ruin_portrait(
+                kind,
+                azimuth.to_radians(),
+                8f32.to_radians(),
+                40.,
+                viewport,
+                t + i as f32 * 1.5,
+            );
             set_default_camera();
-            draw_text(label, col as f32 * w + 12., row as f32 * h + 26., 24., BLACK);
+            draw_text(
+                label,
+                col as f32 * w + 12.,
+                row as f32 * h + 26.,
+                24.,
+                BLACK,
+            );
         }
         set_default_camera();
         draw_line(w, 0., w, screen_height(), 2., WHITE);
@@ -249,7 +387,14 @@ pub fn ruin_lineup(game: &Game, names: &[String], dir: &str) {
         // From overhead, its front (the painting's side) at the bottom: the plan.
         clear_background(Color::from_rgba(204, 219, 212, 255));
         let viewport = (0, 0, screen_width() as i32, screen_height() as i32);
-        scene.ruin_portrait(kind, 45f32.to_radians(), 88f32.to_radians(), 40., viewport, t);
+        scene.ruin_portrait(
+            kind,
+            45f32.to_radians(),
+            88f32.to_radians(),
+            40.,
+            viewport,
+            t,
+        );
         set_default_camera();
         draw_text("from above, front at the bottom", 12., 26., 24., BLACK);
         draw_text(format!("{kind:?}"), 12., screen_height() - 14., 30., BLACK);

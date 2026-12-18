@@ -4,14 +4,16 @@
 mod args;
 mod art;
 mod clock;
+mod digs;
+mod figures;
 mod fx;
 mod gfx;
-mod mesh_buffer;
-mod mill3d;
 mod herds;
 mod hud;
 mod live3d;
 mod menu;
+mod mesh_buffer;
+mod mill3d;
 mod pixfolk;
 mod preview;
 mod roads;
@@ -20,10 +22,8 @@ mod shaders;
 mod store;
 mod sunlight;
 mod tune;
-mod figures;
-mod web;
 mod walk;
-mod digs;
+mod web;
 
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -32,11 +32,12 @@ use args::{Args, LookAt};
 use art::Art;
 use gfx::Gfx;
 use macroquad::prelude::*;
-use vox::models::Pose;
 use sim::{
-    scenario, BuildState, BuildingKind, Command, Deposit, Job, Map, NodeId, Object, Regions, RuinKind, Size, Terrain,
-    TransportMetrics, Walker, Ware, WorkerState, World, GRAIN_RIPE, STEP_TICKS, TICKS_PER_SECOND, TREE_MATURE,
+    BuildState, BuildingKind, Command, Deposit, GRAIN_RIPE, Job, Map, NodeId, Object, Regions,
+    RuinKind, STEP_TICKS, Size, TICKS_PER_SECOND, TREE_MATURE, Terrain, TransportMetrics, Walker,
+    Ware, WorkerState, World, scenario,
 };
+use vox::models::Pose;
 
 const TW: f32 = 32.0; // horizontal node spacing (world px)
 const TH: f32 = 20.0; // row spacing (squashed for a 2.5D look)
@@ -61,7 +62,10 @@ enum Action {
     Stock,
     KeepAll(Ware),
     /// Lower or raise a ware's stock target (by 10 with Shift held).
-    StockTarget { ware: Ware, up: bool },
+    StockTarget {
+        ware: Ware,
+        up: bool,
+    },
     Demo,
     Walk,
     /// Toggle names on the overhead map.
@@ -105,7 +109,10 @@ impl View {
         self.zoom * self.scale
     }
     fn center(&self) -> Vec2 {
-        vec2(screen_width() / 2.0, (screen_height() + (TOP_BAR - BOTTOM_BAR) * self.ui) / 2.0)
+        vec2(
+            screen_width() / 2.0,
+            (screen_height() + (TOP_BAR - BOTTOM_BAR) * self.ui) / 2.0,
+        )
     }
     fn to_screen(&self, w: Vec2) -> Vec2 {
         (w - self.cam) * self.z() + self.center()
@@ -161,7 +168,8 @@ struct Game {
     office_page: usize,
     /// Tick-cached `(tick, summary, issues)` so `over_hud`/`hud_hit`/`draw_ui` don't recompute
     /// Dijkstras or sort sample buffers multiple times per frame.
-    office_cache: std::cell::RefCell<Option<(u64, sim::TransportSummary, Vec<sim::SettlementIssue>)>>,
+    office_cache:
+        std::cell::RefCell<Option<(u64, sim::TransportSummary, Vec<sim::SettlementIssue>)>>,
     /// Site or bottleneck flag pinned from the Works office.
     pinned_node: Option<NodeId>,
     /// Timestamp of the last handled touch start, used to ignore delayed synthesized mouse clicks.
@@ -195,7 +203,11 @@ fn window_conf(size: (i32, i32)) -> Conf {
         window_height: size.1,
         // GLES can't read pixels back from a multisampled window (the GPU off-screen run's
         // screenshots); the scene has its own multisampled target either way.
-        sample_count: if std::env::var_os(GPU_OFFSCREEN).is_some() { 1 } else { 4 },
+        sample_count: if std::env::var_os(GPU_OFFSCREEN).is_some() {
+            1
+        } else {
+            4
+        },
         // The scene renders into a multisampled target, which the browser only offers on WebGL 2.
         platform: macroquad::miniquad::conf::Platform {
             webgl_version: macroquad::miniquad::conf::WebGLVersion::WebGL2,
@@ -221,7 +233,12 @@ fn run_headless(args: &Args) {
     let sc = args.demo.unwrap_or(scenario::Scenario::Economy);
     let mut world = World::with_size(seed, args.map_size.unwrap_or(World::DEFAULT_MAP_SIZE));
     let built = scenario::build_scenario(&mut world, sc);
-    println!("seed {seed}: {} with {} buildings, {} roads", sc.title(), built.len(), world.roads.len());
+    println!(
+        "seed {seed}: {} with {} buildings, {} roads",
+        sc.title(),
+        built.len(),
+        world.roads.len()
+    );
     if let Err(e) = sim::report::run(&mut world, args.minutes, &mut std::io::stdout().lock()) {
         eprintln!("{e}");
     }
@@ -287,11 +304,15 @@ fn prepare_output_dirs(args: &Args) -> Result<(), String> {
     use std::{fs, path::Path};
 
     let create = |flag: &str, dir: &Path| {
-        fs::create_dir_all(dir).map_err(|e| format!("{flag}: cannot create directory {}: {e}", dir.display()))
+        fs::create_dir_all(dir)
+            .map_err(|e| format!("{flag}: cannot create directory {}: {e}", dir.display()))
     };
     if let Some(path) = args.screenshot.as_deref().map(Path::new) {
         if path.file_name().is_none() || path.is_dir() {
-            return Err(format!("--screenshot: expected a file path, got {}", path.display()));
+            return Err(format!(
+                "--screenshot: expected a file path, got {}",
+                path.display()
+            ));
         }
         if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
             create("--screenshot", dir)?;
@@ -324,7 +345,8 @@ fn main() {
         eprintln!("{e}");
         std::process::exit(1);
     }
-    if (args.screenshot.is_some() || args.walk_test || args.walk_lineup.is_some()) && !args.visible {
+    if (args.screenshot.is_some() || args.walk_test || args.walk_lineup.is_some()) && !args.visible
+    {
         if let Some(code) = rerun_offscreen(args.size) {
             std::process::exit(code);
         }
@@ -345,7 +367,10 @@ fn rerun_on_gpu(exe: &std::path::Path, size: (i32, i32)) -> Option<i32> {
     use std::os::unix::fs::DirBuilderExt;
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
-    let gpu = std::fs::read_dir("/dev/dri").ok()?.flatten().any(|e| e.file_name().to_string_lossy().starts_with("renderD"));
+    let gpu = std::fs::read_dir("/dev/dri")
+        .ok()?
+        .flatten()
+        .any(|e| e.file_name().to_string_lossy().starts_with("renderD"));
     if !gpu {
         return None;
     }
@@ -354,7 +379,12 @@ fn rerun_on_gpu(exe: &std::path::Path, size: (i32, i32)) -> Option<i32> {
     std::fs::DirBuilder::new().mode(0o700).create(&dir).ok()?;
     let log = std::fs::File::create(dir.join("weston.log")).ok();
     let weston = Command::new("weston")
-        .args(["--backend=headless", "--renderer=gl", "--socket=wl", "--idle-time=0"])
+        .args([
+            "--backend=headless",
+            "--renderer=gl",
+            "--socket=wl",
+            "--idle-time=0",
+        ])
         .arg(format!("--width={}", size.0))
         .arg(format!("--height={}", size.1))
         .env("XDG_RUNTIME_DIR", &dir)
@@ -368,7 +398,9 @@ fn rerun_on_gpu(exe: &std::path::Path, size: (i32, i32)) -> Option<i32> {
             if dir.join("wl").exists() {
                 break true;
             }
-            if start.elapsed() > Duration::from_secs(5) || weston.try_wait().ok().flatten().is_some() {
+            if start.elapsed() > Duration::from_secs(5)
+                || weston.try_wait().ok().flatten().is_some()
+            {
                 break false;
             }
             std::thread::sleep(Duration::from_millis(20));
@@ -400,15 +432,28 @@ fn rerun_on_gpu(exe: &std::path::Path, size: (i32, i32)) -> Option<i32> {
 /// Under XWayland with zero-scaling (e.g. Hyprland) the window gets raw pixels and no DPI info,
 /// so fall back to the toolkit scale variables the desktop sets for GTK/Qt apps.
 fn detect_scale(cli: Option<f32>, saved: Option<f32>) -> f32 {
-    let env = |k: &str| std::env::var(k).ok().and_then(|v| v.trim().parse::<f32>().ok());
-    let s = cli.or_else(|| env("ROADFOLK_UI_SCALE")).or(saved).unwrap_or_else(|| {
-        if screen_dpi_scale() > 1.0 {
-            1.0 // macroquad already works in logical pixels
-        } else {
-            env("GDK_SCALE").or_else(|| env("QT_SCALE_FACTOR")).unwrap_or(1.0)
-        }
-    });
-    if s.is_finite() && s > 0.0 { s.clamp(MIN_SCALE, MAX_SCALE) } else { 1.0 }
+    let env = |k: &str| {
+        std::env::var(k)
+            .ok()
+            .and_then(|v| v.trim().parse::<f32>().ok())
+    };
+    let s = cli
+        .or_else(|| env("ROADFOLK_UI_SCALE"))
+        .or(saved)
+        .unwrap_or_else(|| {
+            if screen_dpi_scale() > 1.0 {
+                1.0 // macroquad already works in logical pixels
+            } else {
+                env("GDK_SCALE")
+                    .or_else(|| env("QT_SCALE_FACTOR"))
+                    .unwrap_or(1.0)
+            }
+        });
+    if s.is_finite() && s > 0.0 {
+        s.clamp(MIN_SCALE, MAX_SCALE)
+    } else {
+        1.0
+    }
 }
 
 async fn play(args: Args) {
@@ -420,7 +465,11 @@ async fn play(args: Args) {
     if screenshot {
         clock::set_capture_frame(0);
     }
-    let options = if screenshot { saves::Options::default() } else { saves::Options::load() };
+    let options = if screenshot {
+        saves::Options::default()
+    } else {
+        saves::Options::load()
+    };
     let start = if args.resume {
         menu::Start::Continue
     } else if args.walk
@@ -431,7 +480,11 @@ async fn play(args: Args) {
         || args.warmup > 0
     {
         let size = args.map_size.unwrap_or(World::DEFAULT_MAP_SIZE);
-        menu::Start::New { seed_text: args.seed.clone().unwrap_or_default(), demo: args.demo, size }
+        menu::Start::New {
+            seed_text: args.seed.clone().unwrap_or_default(),
+            demo: args.demo,
+            size,
+        }
     } else {
         menu::Start::Menu
     };
@@ -474,14 +527,22 @@ async fn play(args: Args) {
             Some(n) => game.view.cam = game.node_pos[n as usize],
             None => args::report_errors(&[match spec {
                 LookAt::Forest => "--look-at: no woods with stones found".into(),
-                LookAt::Node(x, y) => format!("--look-at: {x},{y} is outside the {}x{} map", game.world.map.w, game.world.map.h),
+                LookAt::Node(x, y) => format!(
+                    "--look-at: {x},{y} is outside the {}x{} map",
+                    game.world.map.w, game.world.map.h
+                ),
             }]),
         }
     }
-    if args.walk { game.run(Action::Walk); }
+    if args.walk {
+        game.run(Action::Walk);
+    }
     if let (Some((deg, steps)), Some(walk)) = (args.circle, game.walk.as_mut()) {
         if !walk.circle(&game.world, deg.to_radians(), steps) {
-            args::report_errors(&["--circle: no room to stand there (off the map or in water); try fewer steps".into()]);
+            args::report_errors(&[
+                "--circle: no room to stand there (off the map or in water); try fewer steps"
+                    .into(),
+            ]);
         }
     }
     if let (Some(deg), Some(walk)) = (args.look_up, game.walk.as_mut()) {
@@ -511,7 +572,12 @@ async fn play(args: Args) {
 }
 
 // Specialize the ordinary loop with a no-op: no clock checks or JS calls for steering by default.
-async fn frames(mut app: menu::App, args: Args, screenshot: bool, mut observe: impl FnMut(&menu::App)) {
+async fn frames(
+    mut app: menu::App,
+    args: Args,
+    screenshot: bool,
+    mut observe: impl FnMut(&menu::App),
+) {
     const WALK_TEST_FRAME: u32 = 3;
     let mut screenshot_frame = args.screenshot_frame;
     if args.walk_test {
@@ -521,7 +587,10 @@ async fn frames(mut app: menu::App, args: Args, screenshot: bool, mut observe: i
         screenshot_frame = screenshot_frame.max(WALK_TEST_FRAME + 1);
     }
     // Native only: the browser paces frames itself, and `Instant` panics on the web.
-    let frame_budget = args.max_fps.filter(|_| !cfg!(target_arch = "wasm32")).map(|fps| Duration::from_secs_f64(1.0 / f64::from(fps.get())));
+    let frame_budget = args
+        .max_fps
+        .filter(|_| !cfg!(target_arch = "wasm32"))
+        .map(|fps| Duration::from_secs_f64(1.0 / f64::from(fps.get())));
     let mut frame = 0;
     let mut lineup_scroll = 0.0;
     loop {
@@ -537,9 +606,18 @@ async fn frames(mut app: menu::App, args: Args, screenshot: bool, mut observe: i
             if args.nature {
                 app.game.art.prepare_frame(args.zoom.unwrap_or(2.0));
                 set_default_camera();
-                live3d::lineup::draw_nature(&app.game.art, args.zoom.unwrap_or(2.0), &mut lineup_scroll);
+                live3d::lineup::draw_nature(
+                    &app.game.art,
+                    args.zoom.unwrap_or(2.0),
+                    &mut lineup_scroll,
+                );
             } else {
-                live3d::lineup::draw(&app.game.art, args.zoom.unwrap_or(2.0), &args.kinds, &mut lineup_scroll);
+                live3d::lineup::draw(
+                    &app.game.art,
+                    args.zoom.unwrap_or(2.0),
+                    &args.kinds,
+                    &mut lineup_scroll,
+                );
             }
         } else if !app.frame() {
             break;
@@ -579,7 +657,12 @@ impl Game {
         let gfx = Gfx::new(&world.map, TW);
         let metrics = TransportMetrics::new(&world);
         let mut game = Game {
-            view: View { cam: Vec2::ZERO, zoom: 1.6, scale, ui: scale },
+            view: View {
+                cam: Vec2::ZERO,
+                zoom: 1.6,
+                scale,
+                ui: scale,
+            },
             regions: world.regions(),
             show_regions: false,
             world,
@@ -646,7 +729,9 @@ impl Game {
 
     fn fresh_start(&mut self) {
         let map = &self.world.map;
-        self.node_pos = (0..map.len() as NodeId).map(|n| node_world(map, n)).collect();
+        self.node_pos = (0..map.len() as NodeId)
+            .map(|n| node_world(map, n))
+            .collect();
         self.walk = None;
         self.view.cam = self.hq_pos();
         self.view.zoom = 1.6;
@@ -695,7 +780,10 @@ impl Game {
     fn walker_pos(&self, w: &sim::Walker) -> Vec2 {
         let a = self.node_pos[w.pos as usize];
         let p = match w.next {
-            Some(b) => a.lerp(self.node_pos[b as usize], ((w.step as f32 + self.alpha()) / STEP_TICKS as f32).min(1.0)),
+            Some(b) => a.lerp(
+                self.node_pos[b as usize],
+                ((w.step as f32 + self.alpha()) / STEP_TICKS as f32).min(1.0),
+            ),
             None => a,
         };
         self.view.to_screen(p)
@@ -717,11 +805,14 @@ impl Game {
         if mode == Mode::Attract {
             // A slow drift around the headquarters, like a visitor looking around.
             let t = clock::now() as f32;
-            self.view.cam = self.hq_pos() + vec2((t * 0.045).sin() * 260.0, (t * 0.031).sin() * 110.0 - 30.0);
+            self.view.cam =
+                self.hq_pos() + vec2((t * 0.045).sin() * 260.0, (t * 0.031).sin() * 110.0 - 30.0);
             self.view.zoom = 1.45;
         }
         if mode == Mode::Frozen {
-            if self.walk.is_some() { return; }
+            if self.walk.is_some() {
+                return;
+            }
             let view = &self.view;
             self.gfx.update(&self.node_pos, |p| view.to_screen(p));
             return;
@@ -745,7 +836,11 @@ impl Game {
         // Mill sails spin up while the miller works and coast to a stop when idle. So does the
         // sawmill's blade, in real time: at x16 its few frames would strobe.
         let real_dt = if self.paused { 0.0 } else { frame_dt.min(0.1) };
-        let dt = if self.paused { 0.0 } else { dt as f32 * self.speed as f32 };
+        let dt = if self.paused {
+            0.0
+        } else {
+            dt as f32 * self.speed as f32
+        };
         self.sails.resize(self.world.buildings.len(), (0.9, 0.0));
         for (b, (angle, speed)) in self.world.buildings.iter().zip(&mut self.sails) {
             let (full, dt, ease) = match b.kind {
@@ -758,7 +853,11 @@ impl Game {
                 _ => continue,
             };
             // The furnace is never let go out; the rest turn only while they work.
-            let target = if b.work_timer > 0 || b.kind == BuildingKind::IronSmelter { full } else { 0.0 };
+            let target = if b.work_timer > 0 || b.kind == BuildingKind::IronSmelter {
+                full
+            } else {
+                0.0
+            };
             *speed += (target - *speed) * (dt * ease).min(1.0);
             *angle += *speed * dt;
         }
@@ -777,19 +876,29 @@ impl Game {
             if !matches!(bl.state, BuildState::Active) {
                 return None;
             }
-            let (pens,flag) = if self.walk.is_some() {
+            let (pens, flag) = if self.walk.is_some() {
                 walk::herd_ground(donkey)
             } else {
                 let sprite = art.get(bl.kind);
-                if sprite.pens().is_empty() { return None; }
-                let offset = node_pos[world.flags[bl.flag as usize].node as usize] - node_pos[bl.node as usize];
+                if sprite.pens().is_empty() {
+                    return None;
+                }
+                let offset = node_pos[world.flags[bl.flag as usize].node as usize]
+                    - node_pos[bl.node as usize];
                 (sprite.pens(), sprite.ground_coords(offset)?)
             };
             let progress = (bl.work_timer > 0).then(|| match bl.spec().job {
                 Job::Produce { ticks, .. } => 1.0 - bl.work_timer as f32 / ticks.max(1) as f32,
                 _ => 0.5,
             });
-            Some(herds::Source { donkey, pens, flag, staffed: bl.staffed, progress, waiting: bl.output.len() })
+            Some(herds::Source {
+                donkey,
+                pens,
+                flag,
+                staffed: bl.staffed,
+                progress,
+                waiting: bl.output.len(),
+            })
         });
 
         // Smoke, sparks and the rest follow work like the sails, in real time (x16 would turn
@@ -797,24 +906,35 @@ impl Game {
         // their emitters (where they are is the walk's business; only the kinds and order matter).
         let world = &self.world;
         let walk = self.walk.is_some();
-        self.fx.update(world.buildings.len(), real_dt, |b, emitters| {
-            let bl = &world.buildings[b];
-            if !matches!(bl.state, BuildState::Active) {
-                return None;
-            }
-            if walk {
-                emitters.extend(art.walk_emitters(bl.kind).iter().map(|&(k, _)| (k, Vec2::ZERO)));
-            } else {
-                emitters.extend(art.get(bl.kind).emitters());
-            }
-            if emitters.is_empty() {
-                return None;
-            }
-            // The headquarters' hearth is always lit; trades smoke while they work.
-            let target = if bl.kind == BuildingKind::Headquarters || bl.work_timer > 0 { 1.0 } else { 0.0 };
-            Some(target)
-        });
-        if walk { return; }
+        self.fx
+            .update(world.buildings.len(), real_dt, |b, emitters| {
+                let bl = &world.buildings[b];
+                if !matches!(bl.state, BuildState::Active) {
+                    return None;
+                }
+                if walk {
+                    emitters.extend(
+                        art.walk_emitters(bl.kind)
+                            .iter()
+                            .map(|&(k, _)| (k, Vec2::ZERO)),
+                    );
+                } else {
+                    emitters.extend(art.get(bl.kind).emitters());
+                }
+                if emitters.is_empty() {
+                    return None;
+                }
+                // The headquarters' hearth is always lit; trades smoke while they work.
+                let target = if bl.kind == BuildingKind::Headquarters || bl.work_timer > 0 {
+                    1.0
+                } else {
+                    0.0
+                };
+                Some(target)
+            });
+        if walk {
+            return;
+        }
 
         let view = &self.view;
         self.gfx.update(&self.node_pos, |p| view.to_screen(p));
@@ -839,12 +959,17 @@ impl Game {
             }
             self.view.scale = self.view.scale.clamp(MIN_SCALE, MAX_SCALE);
             if self.view.scale != old {
-                self.say(format!("Display scale {:.0}%  (Ctrl +/- to change, Ctrl 0 to reset)", self.view.scale * 100.0));
+                self.say(format!(
+                    "Display scale {:.0}%  (Ctrl +/- to change, Ctrl 0 to reset)",
+                    self.view.scale * 100.0
+                ));
             }
         }
         self.view.ui = self.fit_ui_scale(self.view.scale);
         let s = self.view.ui;
-        if self.portal_input(mouse) { return; }
+        if self.portal_input(mouse) {
+            return;
+        }
         let over_ui = self.over_hud(mouse);
 
         // Mouse wheel scrolls Works Office issue pages when hovering over the open panel.
@@ -942,7 +1067,10 @@ impl Game {
 
         // Mouse (and single-finger tap on touch screens, debounced against synthesized mouse clicks)
         let now = clock::now();
-        if let Some(t) = touches().into_iter().find(|t| t.phase == TouchPhase::Started) {
+        if let Some(t) = touches()
+            .into_iter()
+            .find(|t| t.phase == TouchPhase::Started)
+        {
             self.last_tap = now;
             self.hover = self.hover_at(t.position);
             self.left_click(t.position);
@@ -1005,7 +1133,8 @@ impl Game {
             Action::StockTarget { ware, up } => {
                 let big = is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift);
                 if let Some(target) = self.stock_step(ware, up, big) {
-                    if let Err(reason) = self.world.apply(Command::SetStockTarget { ware, target }) {
+                    if let Err(reason) = self.world.apply(Command::SetStockTarget { ware, target })
+                    {
                         self.say(reason);
                     }
                 }
@@ -1031,7 +1160,10 @@ impl Game {
             }
             Action::Demo => {
                 let built = scenario::build_demo_economy(&mut self.world);
-                self.say(format!("Demo: placed and connected {} buildings. Watch the carriers work!", built.len()));
+                self.say(format!(
+                    "Demo: placed and connected {} buildings. Watch the carriers work!",
+                    built.len()
+                ));
             }
             Action::Menu => self.menu_requested = true,
             Action::Pause => self.paused = !self.paused,
@@ -1059,7 +1191,9 @@ impl Game {
                     self.view.cam = self.node_pos[node as usize];
                     self.say(format!("Pinned ({x},{y}) — centered on the map."));
                 } else {
-                    self.say(format!("Pinned ({x},{y}) — follow the bearing banner above."));
+                    self.say(format!(
+                        "Pinned ({x},{y}) — follow the bearing banner above."
+                    ));
                 }
             }
             Action::ClearPin => self.pinned_node = None,
@@ -1140,7 +1274,12 @@ impl Game {
                     }
                 }
             },
-            Tool::Build(kind) if self.walk.as_ref().is_some_and(|w| !w.build_clear_here(&self.world, kind, n)) => {
+            Tool::Build(kind)
+                if self
+                    .walk
+                    .as_ref()
+                    .is_some_and(|w| !w.build_clear_here(&self.world, kind, n)) =>
+            {
                 self.say("Step clear of the building footprint first.");
             }
             Tool::Build(kind) => match self.world.apply(Command::PlaceBuilding(kind, n)) {
@@ -1168,7 +1307,10 @@ impl Game {
                 walk.draw_region_notice(&self.world, &self.regions, self.view.ui);
             }
             self.walk = Some(walk);
-            if hud { self.draw_ui(); self.draw_travel(); }
+            if hud {
+                self.draw_ui();
+                self.draw_travel();
+            }
             return;
         }
         let z = self.view.z();
@@ -1189,7 +1331,10 @@ impl Game {
             Tool::Build(kind) => {
                 let wanted = match kind.spec().job {
                     Job::Mine { deposit, .. } => Some(deposit),
-                    Job::Field { task: sim::Task::Fish, .. } => Some(Deposit::Fish),
+                    Job::Field {
+                        task: sim::Task::Fish,
+                        ..
+                    } => Some(Deposit::Fish),
                     _ => None,
                 };
                 for n in 0..map.len() as NodeId {
@@ -1198,10 +1343,18 @@ impl Game {
                         continue;
                     }
                     let r = map.resource[n as usize];
-                    if wanted.is_some() && r.kind != Deposit::None && map.object[n as usize] == Object::None {
+                    if wanted.is_some()
+                        && r.kind != Deposit::None
+                        && map.object[n as usize] == Object::None
+                    {
                         let a = if Some(r.kind) == wanted { 0.95 } else { 0.35 };
                         let c = deposit_color(r.kind);
-                        draw_circle(p.x, p.y, (1.0 + r.amount as f32 * 0.22) * z, Color::new(c.r, c.g, c.b, a));
+                        draw_circle(
+                            p.x,
+                            p.y,
+                            (1.0 + r.amount as f32 * 0.22) * z,
+                            Color::new(c.r, c.g, c.b, a),
+                        );
                     }
                     if digs::can_place(&self.world, kind, n) {
                         draw_size_icon(p, z, kind.size(), Color::new(1.0, 1.0, 1.0, 0.65));
@@ -1245,7 +1398,10 @@ impl Game {
             let (a, f) = (b.node, self.world.flags[b.flag as usize].node);
             let pts = [self.sp(a), self.sp(f)];
             if on_screen(pts[0], 60.0 * z) || on_screen(pts[1], 60.0 * z) {
-                strips.push(self.art.footpath(b.kind, pts[0], pts[1], z, a.wrapping_mul(7919) ^ f));
+                strips.push(
+                    self.art
+                        .footpath(b.kind, pts[0], pts[1], z, a.wrapping_mul(7919) ^ f),
+                );
             }
         }
         for r in &self.world.roads {
@@ -1253,11 +1409,26 @@ impl Game {
             if !pts.iter().any(|&p| on_screen(p, 60.0 * z)) {
                 continue;
             }
-            let kind = if r.donkey.is_some() { roads::Kind::Busy } else { roads::Kind::Road };
+            let kind = if r.donkey.is_some() {
+                roads::Kind::Busy
+            } else {
+                roads::Kind::Road
+            };
             let (a, b) = (r.path[0], *r.path.last().unwrap());
-            strips.push(roads::Strip::new(&pts, z, kind, a.wrapping_mul(7919) ^ b.wrapping_mul(31)));
+            strips.push(roads::Strip::new(
+                &pts,
+                z,
+                kind,
+                a.wrapping_mul(7919) ^ b.wrapping_mul(31),
+            ));
         }
-        let flag_spots: Vec<Vec2> = self.world.flags.iter().map(|f| self.sp(f.node)).filter(|&p| on_screen(p, 20.0 * z)).collect();
+        let flag_spots: Vec<Vec2> = self
+            .world
+            .flags
+            .iter()
+            .map(|f| self.sp(f.node))
+            .filter(|&p| on_screen(p, 20.0 * z))
+            .collect();
         roads::draw(&strips, &flag_spots, z);
 
         // Road preview
@@ -1280,7 +1451,8 @@ impl Game {
         for n in 0..map.len() as NodeId {
             let p = self.sp(n);
             // Keep the castle's spires visible when its base is below the screen.
-            let tall = matches!(map.object[n as usize], Object::Building(_)) && on_screen(p - vec2(0.0, 80.0 * z), 90.0 * z);
+            let tall = matches!(map.object[n as usize], Object::Building(_))
+                && on_screen(p - vec2(0.0, 80.0 * z), 90.0 * z);
             if !on_screen(p, 50.0 * z) && !tall {
                 continue;
             }
@@ -1331,7 +1503,10 @@ impl Game {
             if w.state != WorkerState::Inside {
                 // Pixel workers at work stand beside their spot.
                 let posed = self.art.pixel_folk().is_some();
-                let stand = posed.then(|| self.work_pose(i as u32, z)).flatten().map(|(_, at, _)| at);
+                let stand = posed
+                    .then(|| self.work_pose(i as u32, z))
+                    .flatten()
+                    .map(|(_, at, _)| at);
                 let p = stand.unwrap_or_else(|| self.walker_pos(&w.walker));
                 if on_screen(p, 20.0 * z) {
                     sprites.push((p.y + 0.2, Sprite::Worker(i as u32)));
@@ -1368,7 +1543,14 @@ impl Game {
                 Sprite::Field(n, age) => draw_field(self.sp(n), z, age, n, t),
                 Sprite::Animal(id) => {
                     let a = &self.world.animals[&id];
-                    draw_deer(self.walker_pos(&a.walker), z, self.facing(&a.walker, id), a.walker.is_moving(), id, t);
+                    draw_deer(
+                        self.walker_pos(&a.walker),
+                        z,
+                        self.facing(&a.walker, id),
+                        a.walker.is_moving(),
+                        id,
+                        t,
+                    );
                 }
                 Sprite::Flag(f) => self.draw_flag(f, z),
                 Sprite::Portal(p, kind) => {
@@ -1378,7 +1560,9 @@ impl Game {
                 Sprite::Ruin(i) => {
                     let r = &self.world.ruins.all()[i as usize];
                     match self.art.ruin(&self.world.map, r) {
-                        Some(art) if art.body.is_some() => draw_landmark(art, &self.art.vapour, self.sp(r.node), z, t),
+                        Some(art) if art.body.is_some() => {
+                            draw_landmark(art, &self.art.vapour, self.sp(r.node), z, t)
+                        }
                         _ => draw_ruin(r.kind, self.sp(r.node), z, t),
                     }
                 }
@@ -1387,7 +1571,14 @@ impl Game {
                 Sprite::Carrier(i) => {
                     let c = &self.world.carriers[i as usize];
                     let ware = c.carrying.map(|g| self.world.goods[&g].ware);
-                    draw_donkey(self.walker_pos(&c.walker), z, self.facing(&c.walker, i), ware, c.walker.is_moving(), t);
+                    draw_donkey(
+                        self.walker_pos(&c.walker),
+                        z,
+                        self.facing(&c.walker, i),
+                        ware,
+                        c.walker.is_moving(),
+                        t,
+                    );
                 }
             }
         }
@@ -1421,15 +1612,28 @@ impl Game {
         if let Some(pin) = self.pinned_node {
             let p = self.sp(pin);
             let pulse = 1.0 + 0.25 * (clock::now() as f32 * 4.5).sin();
-            draw_circle_lines(p.x, p.y, 9.5 * z * pulse, 2.4 * ds, Color::new(1.0, 0.72, 0.22, 0.95));
-            draw_circle_lines(p.x, p.y, 15.0 * z * pulse, 1.4 * ds, Color::new(1.0, 0.72, 0.22, 0.55));
+            draw_circle_lines(
+                p.x,
+                p.y,
+                9.5 * z * pulse,
+                2.4 * ds,
+                Color::new(1.0, 0.72, 0.22, 0.95),
+            );
+            draw_circle_lines(
+                p.x,
+                p.y,
+                15.0 * z * pulse,
+                1.4 * ds,
+                Color::new(1.0, 0.72, 0.22, 0.55),
+            );
         }
 
         self.draw_ui();
     }
 
     fn is_pine(&self, n: NodeId) -> bool {
-        self.world.map.terrain[n as usize] == Terrain::Mountain || hash01(n.wrapping_mul(7) + 3) < 0.3
+        self.world.map.terrain[n as usize] == Terrain::Mountain
+            || hash01(n.wrapping_mul(7) + 3) < 0.3
     }
 
     /// Silhouette of a sprite's shadow, cast away from the sun onto the ground.
@@ -1451,9 +1655,19 @@ impl Game {
                 let flag = &self.world.flags[f as usize];
                 let p = self.sp(flag.node);
                 thick_line(p, up(p, 15.0 * z), 1.5 * z);
-                draw_triangle(up(p, 15.0 * z), up(p, 9.0 * z), up(p, 12.5 * z) + vec2(8.0 * z, 0.0), WHITE);
+                draw_triangle(
+                    up(p, 15.0 * z),
+                    up(p, 9.0 * z),
+                    up(p, 12.5 * z) + vec2(8.0 * z, 0.0),
+                    WHITE,
+                );
                 for (i, q) in flag_ware_slots(flag.goods.len(), p, z, None) {
-                    self.draw_ground_ware_shadow(q, z, self.world.goods[&flag.goods[i]].ware, offset);
+                    self.draw_ground_ware_shadow(
+                        q,
+                        z,
+                        self.world.goods[&flag.goods[i]].ware,
+                        offset,
+                    );
                 }
             }
             Sprite::Building(b) => {
@@ -1473,7 +1687,12 @@ impl Game {
                 self.draw_herd(b as usize, z, Some(offset));
                 if let BuildState::Construction { delivered, .. } = &bl.state {
                     // One shadow per pile, under its lowest unit.
-                    for s in checklist_slots(vec2(at.pos.x + at.size.x * 0.85, at.ground), z, &bl.cost(), delivered) {
+                    for s in checklist_slots(
+                        vec2(at.pos.x + at.size.x * 0.85, at.ground),
+                        z,
+                        &bl.cost(),
+                        delivered,
+                    ) {
                         if s.present && s.level == 0 {
                             self.draw_ground_ware_shadow(s.at, z, s.ware, offset);
                         }
@@ -1510,7 +1729,11 @@ impl Game {
             Sprite::Ruin(i) => {
                 let r = &self.world.ruins.all()[i as usize];
                 let p = self.sp(r.node);
-                if let Some(body) = self.art.ruin(&self.world.map, r).and_then(|a| a.body.as_ref()) {
+                if let Some(body) = self
+                    .art
+                    .ruin(&self.world.map, r)
+                    .and_then(|a| a.body.as_ref())
+                {
                     body.shadow(p, z, &self.gfx.cast);
                     return;
                 }
@@ -1555,9 +1778,20 @@ impl Game {
             }
         };
         wares(true);
-        draw_line(p.x, p.y, p.x, p.y - 15.0 * z, 1.5 * z, Color::from_rgba(60, 45, 30, 255));
+        draw_line(
+            p.x,
+            p.y,
+            p.x,
+            p.y - 15.0 * z,
+            1.5 * z,
+            Color::from_rgba(60, 45, 30, 255),
+        );
         let wave = (clock::now() as f32 * 4.0 + f as f32).sin() * 1.2 * z;
-        let (a, b, c) = (vec2(p.x, p.y - 15.0 * z), vec2(p.x, p.y - 9.0 * z), vec2(p.x + 8.0 * z, p.y - 12.5 * z + wave));
+        let (a, b, c) = (
+            vec2(p.x, p.y - 15.0 * z),
+            vec2(p.x, p.y - 9.0 * z),
+            vec2(p.x + 8.0 * z, p.y - 12.5 * z + wave),
+        );
         draw_triangle(a, b, c, FLAG_BLUE);
         // Lit upper half of the cloth
         draw_triangle(a, (a + b) * 0.5, c, Color::from_rgba(70, 125, 230, 255));
@@ -1573,11 +1807,17 @@ impl Game {
             return None;
         }
         let target = w.target?;
-        let Job::Field { task, .. } = w.kind.spec().job else { return None };
+        let Job::Field { task, .. } = w.kind.spec().job else {
+            return None;
+        };
         let map = &self.world.map;
         let tp = self.sp(target);
         // Left or right of the spot, facing it.
-        let side = if hash01(i.wrapping_mul(31).wrapping_add(target)) < 0.5 { -1.0 } else { 1.0 };
+        let side = if hash01(i.wrapping_mul(31).wrapping_add(target)) < 0.5 {
+            -1.0
+        } else {
+            1.0
+        };
         let beside = |p: Vec2, d: f32| (p + vec2(side * d, 1.5) * z, vec2(-side, 0.0));
         let ((at, dir), pose) = match task {
             sim::Task::CutTree => (beside(tp, 7.0), Pose::Chop),
@@ -1591,12 +1831,18 @@ impl Game {
                 let water = map
                     .neighbors(target)
                     .find(|&nb| map.resource[nb as usize].kind == Deposit::Fish)
-                    .or_else(|| map.neighbors(target).find(|&nb| map.terrain[nb as usize] == Terrain::Water))?;
+                    .or_else(|| {
+                        map.neighbors(target)
+                            .find(|&nb| map.terrain[nb as usize] == Terrain::Water)
+                    })?;
                 let wp = self.sp(water);
                 ((tp.lerp(wp, 0.3), wp - tp), Pose::Fish)
             }
             sim::Task::Hunt => {
-                let prey = w.prey.and_then(|id| self.world.animals.get(&id)).map_or(tp, |a| self.walker_pos(&a.walker));
+                let prey = w
+                    .prey
+                    .and_then(|id| self.world.animals.get(&id))
+                    .map_or(tp, |a| self.walker_pos(&a.walker));
                 (beside(prey, 14.0), Pose::Shoot)
             }
         };
@@ -1624,8 +1870,18 @@ impl Game {
         let sprite = self.art.get(bl.kind);
         let node = self.sp(bl.node);
         for v in self.herds.views(b) {
-            let (Some(at), Some(ahead)) = (sprite.ground_point(v.pos), sprite.ground_point(v.pos + v.heading)) else { continue };
-            let Some(s) = self.art.pen_animal(v.donkey, v.young, ahead - at, v.moving, v.phase) else { continue };
+            let (Some(at), Some(ahead)) = (
+                sprite.ground_point(v.pos),
+                sprite.ground_point(v.pos + v.heading),
+            ) else {
+                continue;
+            };
+            let Some(s) = self
+                .art
+                .pen_animal(v.donkey, v.young, ahead - at, v.moving, v.phase)
+            else {
+                continue;
+            };
             let place = s.place(node + at * z, z);
             if let Some(offset) = shadow {
                 s.draw_shadow(place, 1.0, offset);
@@ -1651,13 +1907,22 @@ impl Game {
         if !bl.is_active() {
             return None;
         }
-        Some((self.art.mill(bl.kind)?, self.sails.get(b).map_or(0.9, |s| s.0)))
+        Some((
+            self.art.mill(bl.kind)?,
+            self.sails.get(b).map_or(0.9, |s| s.0),
+        ))
     }
 
     fn draw_building(&self, b: usize, z: f32) {
         let bl = &self.world.buildings[b];
         if let Some((mill, angle)) = self.live_mill(b) {
-            mill.draw(self.sp(bl.node), z, angle, sunlight::Light::at(self.world.tick), sunlight::condition(&self.world, bl));
+            mill.draw(
+                self.sp(bl.node),
+                z,
+                angle,
+                sunlight::Light::at(self.world.tick),
+                sunlight::condition(&self.world, bl),
+            );
             return;
         }
         let sprite = self.art.get(bl.kind);
@@ -1665,18 +1930,29 @@ impl Game {
         match bl.state {
             BuildState::Active => {
                 match self.art.live(bl.kind) {
-                    Some(live) => self.gfx.building(live.frame(self.building_phase(b)), at, sunlight::condition(&self.world, bl)),
+                    Some(live) => self.gfx.building(
+                        live.frame(self.building_phase(b)),
+                        at,
+                        sunlight::condition(&self.world, bl),
+                    ),
                     None => sprite.draw(at, WHITE),
                 }
                 self.draw_herd(b, z, None);
-                self.fx.draw(b, self.sp(bl.node), z, sprite.emitters(), &self.art.vapour);
+                self.fx
+                    .draw(b, self.sp(bl.node), z, sprite.emitters(), &self.art.vapour);
             }
             BuildState::Construction { delivered, .. } => {
                 // A faint ghost of the finished building, the work done so far (the building
                 // rising out of the ground), and the material checklist beside the site.
                 sprite.draw(at, Color::new(1.0, 1.0, 1.0, 0.16));
                 sprite.draw_rising(at, bl.build_fraction());
-                draw_checklist(vec2(at.pos.x + at.size.x * 0.85, at.ground), z, &bl.cost(), &delivered, &|q, w| self.draw_ground_ware(q, z, w));
+                draw_checklist(
+                    vec2(at.pos.x + at.size.x * 0.85, at.ground),
+                    z,
+                    &bl.cost(),
+                    &delivered,
+                    &|q, w| self.draw_ground_ware(q, z, w),
+                );
             }
         }
     }
@@ -1687,14 +1963,21 @@ impl Game {
             Some(n) => self.node_pos[n as usize] - self.node_pos[w.pos as usize],
             None => vec2(self.facing(w, id), 0.0),
         };
-        let phase = figures::walk_phase(w.path.len(), (w.step as f32 + self.alpha()) / STEP_TICKS as f32);
+        let phase = figures::walk_phase(
+            w.path.len(),
+            (w.step as f32 + self.alpha()) / STEP_TICKS as f32,
+        );
         (dir, phase)
     }
 
     /// A tree, stone heap or grain field: its sprite and where it goes, the live model's once that
     /// is baked. Until then the painting stands in, or for a field that isn't ripe, nothing (it is
     /// drawn by `draw_field`).
-    fn illustrated_nature(&self, object: &Sprite, z: f32) -> Option<(&art::Sprite, art::Placement)> {
+    fn illustrated_nature(
+        &self,
+        object: &Sprite,
+        z: f32,
+    ) -> Option<(&art::Sprite, art::Placement)> {
         use live3d::nature;
         let art = self.art.illustrated();
         let pick = |n: NodeId| (n.wrapping_mul(2654435761) >> 7) as usize;
@@ -1703,19 +1986,31 @@ impl Game {
                 let pine = self.is_pine(n);
                 let growth = age.min(TREE_MATURE) as f32 / TREE_MATURE as f32;
                 // Grows as the painting does; a young model is drawn as tall as its grown tree.
-                let model = nature::tree_model(pine, pick(n), growth, |i| art.nature(i).map(|b| b.top));
+                let model =
+                    nature::tree_model(pine, pick(n), growth, |i| art.nature(i).map(|b| b.top));
                 let live = model.and_then(|(i, _)| art.nature(i));
                 let scale = tree_scale(z, age, n) * model.map_or(1.0, |(_, k)| k);
-                (live, Some(if pine { &art.pine } else { &art.oak }), n, scale)
+                (
+                    live,
+                    Some(if pine { &art.pine } else { &art.oak }),
+                    n,
+                    scale,
+                )
             }
             Sprite::Rock(n, amount) => {
                 // Heaps are cut down as they are quarried, so they keep their scale.
                 let live = art.nature(nature::stones(pick(n) >> 3, nature::stone_size(amount)));
-                let scale = if live.is_some() { z } else { rock_scale(z, amount) };
+                let scale = if live.is_some() {
+                    z
+                } else {
+                    rock_scale(z, amount)
+                };
                 (live, Some(&art.stones), n, scale)
             }
             Sprite::Field(n, age) => {
-                let live = art.nature(nature::field(nature::field_stage(age as f32 / GRAIN_RIPE as f32)));
+                let live = art.nature(nature::field(nature::field_stage(
+                    age as f32 / GRAIN_RIPE as f32,
+                )));
                 (live, (age >= GRAIN_RIPE).then_some(&art.wheat), n, z)
             }
             _ => return None,
@@ -1730,10 +2025,17 @@ impl Game {
 
     /// The baked soil under a live grain field of `age`, and where it goes (flat on the ground,
     /// drawn with the mill's yard under roads).
-    fn illustrated_soil(&self, n: NodeId, age: u32, z: f32) -> Option<(&art::Sprite, art::Placement)> {
+    fn illustrated_soil(
+        &self,
+        n: NodeId,
+        age: u32,
+        z: f32,
+    ) -> Option<(&art::Sprite, art::Placement)> {
         use live3d::nature;
         let art = self.art.illustrated();
-        art.nature(nature::field(nature::field_stage(age as f32 / GRAIN_RIPE as f32)))?;
+        art.nature(nature::field(nature::field_stage(
+            age as f32 / GRAIN_RIPE as f32,
+        )))?;
         let soil = &art.nature(nature::SOIL)?.sprite;
         Some((soil, soil.place(self.sp(n), z)))
     }
@@ -1763,7 +2065,10 @@ impl Game {
             }
         };
         // A figure, its shirt tinted, and a ware on its head.
-        let figure = |(body, cloth): (&art::Sprite, &art::Sprite), p: Vec2, shirt: Color, ware: Option<(Ware, pixfolk::Trade)>| {
+        let figure = |(body, cloth): (&art::Sprite, &art::Sprite),
+                      p: Vec2,
+                      shirt: Color,
+                      ware: Option<(Ware, pixfolk::Trade)>| {
             draw(body, body.place(p, z), WHITE);
             if shadow.is_none() {
                 cloth.draw(cloth.place(p, z), shirt_tint(shirt));
@@ -1786,18 +2091,47 @@ impl Game {
                         load(w, p, pixfolk::LOAD_TOP);
                     }
                 } else {
-                    figure(self.art.settler(pixfolk::Trade::Carrier, i, dir, c.walker.is_moving(), phase, ware.is_some()), p, pixfolk::CARRIER_SHIRT, ware.map(|w| (w, pixfolk::Trade::Carrier)));
+                    figure(
+                        self.art.settler(
+                            pixfolk::Trade::Carrier,
+                            i,
+                            dir,
+                            c.walker.is_moving(),
+                            phase,
+                            ware.is_some(),
+                        ),
+                        p,
+                        pixfolk::CARRIER_SHIRT,
+                        ware.map(|w| (w, pixfolk::Trade::Carrier)),
+                    );
                 }
             }
             Sprite::Worker(i) => {
                 let w = &self.world.workers[i as usize];
                 match folk.and_then(|px| self.work_pose(i, z).map(|pose| (px, pose))) {
-                    Some((px, (pose, at, dir))) => figure(px.worker(pose, i, dir, self.work_frame(pose, i, t)), at, worker_shirt(w.kind), None),
+                    Some((px, (pose, at, dir))) => figure(
+                        px.worker(pose, i, dir, self.work_frame(pose, i, t)),
+                        at,
+                        worker_shirt(w.kind),
+                        None,
+                    ),
                     None => {
                         let (dir, phase) = self.walk_pose(&w.walker, i + 10_000);
                         let p = self.walker_pos(&w.walker);
                         let trade = pixfolk::Trade::of(w.kind);
-                        figure(self.art.settler(trade, i, dir, w.walker.is_moving(), phase, w.carrying.is_some()), p, worker_shirt(w.kind), w.carrying.map(|c| (c, trade)));
+                        figure(
+                            self.art.settler(
+                                trade,
+                                i,
+                                dir,
+                                w.walker.is_moving(),
+                                phase,
+                                w.carrying.is_some(),
+                            ),
+                            p,
+                            worker_shirt(w.kind),
+                            w.carrying.map(|c| (c, trade)),
+                        );
                     }
                 }
             }
@@ -1810,14 +2144,26 @@ impl Game {
                 let p = self.walker_pos(&r.walker);
                 let trade = pixfolk::Trade::of(kind);
                 let tool = kind.spec().tool.then_some((Ware::Tools, trade));
-                figure(self.art.settler(trade, id, dir, r.walker.is_moving(), phase, tool.is_some()), p, worker_shirt(kind), tool);
+                figure(
+                    self.art
+                        .settler(trade, id, dir, r.walker.is_moving(), phase, tool.is_some()),
+                    p,
+                    worker_shirt(kind),
+                    tool,
+                );
             }
             Sprite::Animal(id) => {
                 let Some(px) = folk else { return false };
                 let a = &self.world.animals[&id];
                 let (dir, phase) = self.walk_pose(&a.walker, id);
                 let grazing = (t * 0.5 + id as f32 * 1.7).sin() > 0.3;
-                let d = px.deer(dir, a.walker.is_moving(), phase, id.is_multiple_of(3), grazing);
+                let d = px.deer(
+                    dir,
+                    a.walker.is_moving(),
+                    phase,
+                    id.is_multiple_of(3),
+                    grazing,
+                );
                 draw(d, d.place(self.walker_pos(&a.walker), z), WHITE);
             }
             _ => return false,
@@ -1827,7 +2173,9 @@ impl Game {
 
     /// +1 facing right, -1 facing left; standing walkers keep a fixed per-id direction.
     fn facing(&self, w: &Walker, id: u32) -> f32 {
-        let dx = w.next.map_or(0.0, |n| self.node_pos[n as usize].x - self.node_pos[w.pos as usize].x);
+        let dx = w.next.map_or(0.0, |n| {
+            self.node_pos[n as usize].x - self.node_pos[w.pos as usize].x
+        });
         if dx > 0.1 {
             1.0
         } else if dx < -0.1 || (dx.abs() <= 0.1 && hash01(id + 5) < 0.5) {
@@ -1883,7 +2231,11 @@ fn look_target(map: &Map, spec: &LookAt) -> Option<NodeId> {
         }
         (rocks > 0).then_some(trees + 3 * rocks.min(3))
     };
-    (0..map.len() as NodeId).filter(|&n| map.object[n as usize] == Object::None).filter_map(|n| score(n).map(|s| (n, s))).max_by_key(|&(_, s)| s).map(|(n, _)| n)
+    (0..map.len() as NodeId)
+        .filter(|&n| map.object[n as usize] == Object::None)
+        .filter_map(|n| score(n).map(|s| (n, s)))
+        .max_by_key(|&(_, s)| s)
+        .map(|(n, _)| n)
 }
 
 fn tree_scale(z: f32, age: u32, n: NodeId) -> f32 {
@@ -1896,8 +2248,16 @@ fn rock_scale(z: f32, amount: u8) -> f32 {
 }
 
 /// Places round a flag pole where waiting wares lie, in world pixels.
-const FLAG_SLOTS: [(f32, f32); 8] =
-    [(-6.0, 1.0), (6.0, 1.0), (-4.0, 5.0), (4.0, 5.0), (-9.0, -3.0), (9.0, -3.0), (0.0, 7.0), (0.0, -4.0)];
+const FLAG_SLOTS: [(f32, f32); 8] = [
+    (-6.0, 1.0),
+    (6.0, 1.0),
+    (-4.0, 5.0),
+    (4.0, 5.0),
+    (-9.0, -3.0),
+    (9.0, -3.0),
+    (0.0, 7.0),
+    (0.0, -4.0),
+];
 
 /// Positions of `count` wares waiting at a flag on `p`, sorted back-to-front. `behind`: `Some(true)`
 /// for wares behind the pole, `Some(false)` for those in front, `None` for all.
@@ -1905,7 +2265,9 @@ fn flag_ware_slots(count: usize, p: Vec2, z: f32, behind: Option<bool>) -> Vec<(
     let mut slots: Vec<(usize, f32, Vec2)> = (0..count)
         .filter_map(|i| {
             let (dx, dy) = FLAG_SLOTS[i % FLAG_SLOTS.len()];
-            behind.is_none_or(|b| (dy < 0.0) == b).then(|| (i, dy, vec2(p.x + dx * z, p.y + dy * z)))
+            behind
+                .is_none_or(|b| (dy < 0.0) == b)
+                .then(|| (i, dy, vec2(p.x + dx * z, p.y + dy * z)))
         })
         .collect();
     slots.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
@@ -1940,7 +2302,13 @@ pub(crate) fn bill_piles(cost: &sim::Stock, delivered: &sim::Stock) -> Vec<BillP
         while left > 0 {
             let units = left.min(cap);
             let i = piles.len() as u32;
-            piles.push(BillPile { col: i / 2, row: i % 2, ware, units, have: have.min(units) });
+            piles.push(BillPile {
+                col: i / 2,
+                row: i % 2,
+                ware,
+                units,
+                have: have.min(units),
+            });
             left -= units;
             have -= have.min(units);
         }
@@ -1964,17 +2332,30 @@ const CHECKLIST_LAYER: f32 = 2.5;
 
 /// Units of a construction site's material checklist (its bill, `cost`) beside `at`, in draw
 /// order: back row before front row, each pile from the ground up.
-fn checklist_slots(at: Vec2, z: f32, cost: &sim::Stock, delivered: &sim::Stock) -> Vec<ChecklistSlot> {
+fn checklist_slots(
+    at: Vec2,
+    z: f32,
+    cost: &sim::Stock,
+    delivered: &sim::Stock,
+) -> Vec<ChecklistSlot> {
     let piles = bill_piles(cost, delivered);
     // Piled, the back row stands back by a pile's height, so the front piles don't hide it.
     let tallest = piles.iter().map(|p| p.units).max().unwrap_or(1);
     let row_step = 6.0 + (tallest - 1) as f32 * CHECKLIST_LAYER;
     let mut slots = Vec::new();
     for p in piles {
-        let foot = vec2(at.x + p.col as f32 * 6.0 * z, at.y - p.row as f32 * row_step * z);
+        let foot = vec2(
+            at.x + p.col as f32 * 6.0 * z,
+            at.y - p.row as f32 * row_step * z,
+        );
         for level in 0..p.units {
             let at = foot - vec2(0.0, level as f32 * CHECKLIST_LAYER * z);
-            slots.push(ChecklistSlot { at, ware: p.ware, level, present: level < p.have });
+            slots.push(ChecklistSlot {
+                at,
+                ware: p.ware,
+                level,
+                present: level < p.have,
+            });
         }
     }
     let foot = |s: &ChecklistSlot| s.at.y + s.level as f32 * CHECKLIST_LAYER * z;
@@ -1984,7 +2365,13 @@ fn checklist_slots(at: Vec2, z: f32, cost: &sim::Stock, delivered: &sim::Stock) 
 
 /// Material checklist next to a construction site: delivered wares, empty slots for the missing
 /// ones. In a pile, the missing units are a column of thin boxes above the ones that have come.
-fn draw_checklist(at: Vec2, z: f32, cost: &sim::Stock, delivered: &sim::Stock, ware_at: &dyn Fn(Vec2, Ware)) {
+fn draw_checklist(
+    at: Vec2,
+    z: f32,
+    cost: &sim::Stock,
+    delivered: &sim::Stock,
+    ware_at: &dyn Fn(Vec2, Ware),
+) {
     let line = Color::new(1.0, 1.0, 1.0, 0.5);
     for s in checklist_slots(at, z, cost, delivered) {
         if s.present {
@@ -1992,7 +2379,14 @@ fn draw_checklist(at: Vec2, z: f32, cost: &sim::Stock, delivered: &sim::Stock, w
         } else {
             // A full box on the ground, a thin one for each layer above it.
             let h = if s.level == 0 { 5.0 } else { CHECKLIST_LAYER } * z;
-            draw_rectangle_lines(s.at.x - 2.5 * z, s.at.y - 2.5 * z, 5.0 * z, h, 0.6 * z, line);
+            draw_rectangle_lines(
+                s.at.x - 2.5 * z,
+                s.at.y - 2.5 * z,
+                5.0 * z,
+                h,
+                0.6 * z,
+                line,
+            );
         }
     }
 }
@@ -2008,7 +2402,10 @@ const FLAG_BLUE: Color = Color::new(40.0 / 255.0, 90.0 / 255.0, 200.0 / 255.0, 1
 
 /// Index of `w` in [`Ware::ALL`] (and in `vox::props::WARES`).
 fn ware_index(w: Ware) -> usize {
-    Ware::ALL.iter().position(|&x| x == w).expect("every ware is in Ware::ALL")
+    Ware::ALL
+        .iter()
+        .position(|&x| x == w)
+        .expect("every ware is in Ware::ALL")
 }
 
 fn worker_shirt(kind: BuildingKind) -> Color {
@@ -2043,11 +2440,21 @@ fn draw_size_icon(p: Vec2, z: f32, size: Size, c: Color) {
         // Crossed pick and shovel
         draw_line(p.x - 3.5 * z, p.y, p.x + 3.0 * z, p.y - 7.0 * z, 1.1 * z, c);
         draw_line(p.x + 3.5 * z, p.y, p.x - 3.0 * z, p.y - 7.0 * z, 1.1 * z, c);
-        draw_triangle(vec2(p.x - 5.0 * z, p.y - 5.0 * z), vec2(p.x - 1.0 * z, p.y - 8.0 * z), vec2(p.x - 2.0 * z, p.y - 6.0 * z), c);
+        draw_triangle(
+            vec2(p.x - 5.0 * z, p.y - 5.0 * z),
+            vec2(p.x - 1.0 * z, p.y - 8.0 * z),
+            vec2(p.x - 2.0 * z, p.y - 6.0 * z),
+            c,
+        );
         return;
     }
     draw_rectangle(p.x - 3.0 * z, p.y - 4.0 * z, 6.0 * z, 4.0 * z, c);
-    draw_triangle(vec2(p.x - 4.0 * z, p.y - 4.0 * z), vec2(p.x + 4.0 * z, p.y - 4.0 * z), vec2(p.x, p.y - 8.0 * z), c);
+    draw_triangle(
+        vec2(p.x - 4.0 * z, p.y - 4.0 * z),
+        vec2(p.x + 4.0 * z, p.y - 4.0 * z),
+        vec2(p.x, p.y - 8.0 * z),
+        c,
+    );
     if size == Size::Large {
         draw_rectangle(p.x + 3.5 * z, p.y - 3.0 * z, 3.0 * z, 3.0 * z, c);
     }
@@ -2073,8 +2480,18 @@ fn field_height(age: u32) -> f32 {
 fn draw_field(p: Vec2, z: f32, age: u32, n: NodeId, t: f32) {
     let soil = Color::from_rgba(122, 92, 58, 255);
     let (hw, hh) = (11.0 * z, 5.5 * z);
-    draw_triangle(vec2(p.x - hw, p.y), vec2(p.x, p.y - hh), vec2(p.x + hw, p.y), soil);
-    draw_triangle(vec2(p.x - hw, p.y), vec2(p.x, p.y + hh), vec2(p.x + hw, p.y), shade(soil, 0.9));
+    draw_triangle(
+        vec2(p.x - hw, p.y),
+        vec2(p.x, p.y - hh),
+        vec2(p.x + hw, p.y),
+        soil,
+    );
+    draw_triangle(
+        vec2(p.x - hw, p.y),
+        vec2(p.x, p.y + hh),
+        vec2(p.x + hw, p.y),
+        shade(soil, 0.9),
+    );
     let f = age.min(GRAIN_RIPE) as f32 / GRAIN_RIPE as f32;
     let young = vec3(0.42, 0.66, 0.28);
     let ripe = vec3(0.88, 0.72, 0.30);
@@ -2108,18 +2525,33 @@ fn draw_deer(p: Vec2, z: f32, dir: f32, moving: bool, id: u32, t: f32) {
     let coat = Color::from_rgba(150, 98, 58, 255);
     let dark = Color::from_rgba(96, 62, 38, 255);
     let belly = Color::from_rgba(214, 186, 150, 255);
-    let gait = if moving { (t * 12.0 + id as f32).sin() * 1.4 * z } else { 0.0 };
+    let gait = if moving {
+        (t * 12.0 + id as f32).sin() * 1.4 * z
+    } else {
+        0.0
+    };
     let graze = !moving && (t * 0.5 + id as f32 * 1.7).sin() > 0.3;
     let x = |dx: f32| p.x + dx * dir * z;
     let body_y = p.y - 6.0 * z;
     for (lx, swing) in [(-3.2, gait), (-2.0, -gait), (2.6, -gait), (3.6, gait)] {
-        draw_line(x(lx), body_y + 1.0 * z, x(lx) + swing * dir, p.y, 0.9 * z, dark);
+        draw_line(
+            x(lx),
+            body_y + 1.0 * z,
+            x(lx) + swing * dir,
+            p.y,
+            0.9 * z,
+            dark,
+        );
     }
     draw_ellipse(x(0.0), body_y, 5.0 * z, 2.4 * z, 0.0, coat);
     draw_ellipse(x(0.0), body_y + 1.0 * z, 3.8 * z, 1.0 * z, 0.0, belly);
     draw_circle(x(-4.6), body_y - 0.8 * z, 1.0 * z, belly); // white rump
     let neck = vec2(x(3.8), body_y - 0.8 * z);
-    let head = if graze { vec2(x(6.0), p.y - 1.6 * z) } else { vec2(x(5.4), body_y - 5.2 * z) };
+    let head = if graze {
+        vec2(x(6.0), p.y - 1.6 * z)
+    } else {
+        vec2(x(5.4), body_y - 5.2 * z)
+    };
     draw_line(neck.x, neck.y, head.x, head.y, 1.8 * z, coat);
     draw_ellipse(head.x + 0.8 * dir * z, head.y, 1.7 * z, 1.1 * z, 0.0, coat);
     draw_circle(head.x - 0.6 * dir * z, head.y - 1.3 * z, 0.6 * z, dark); // ear
@@ -2127,7 +2559,14 @@ fn draw_deer(p: Vec2, z: f32, dir: f32, moving: bool, id: u32, t: f32) {
         // Antlers
         let a = vec2(head.x - 0.2 * dir * z, head.y - 1.2 * z);
         draw_line(a.x, a.y, a.x - 0.6 * dir * z, a.y - 3.0 * z, 0.5 * z, dark);
-        draw_line(a.x - 0.4 * dir * z, a.y - 1.8 * z, a.x + 0.8 * dir * z, a.y - 2.8 * z, 0.5 * z, dark);
+        draw_line(
+            a.x - 0.4 * dir * z,
+            a.y - 1.8 * z,
+            a.x + 0.8 * dir * z,
+            a.y - 2.8 * z,
+            0.5 * z,
+            dark,
+        );
     }
 }
 
@@ -2141,11 +2580,19 @@ fn draw_landmark(art: &art::RuinArt, vapour: &Texture2D, p: Vec2, z: f32, t: f32
     let fx = &art.effects;
     let k = live3d::UNIT * z;
     // A model point on screen, as the bake's view sees it.
-    let screen = |q: Vec3| p + vec2((q.y - q.x) * FRAC_1_SQRT_2, (q.x + q.y) * 0.5 * FRAC_1_SQRT_2 - q.z * 0.866) * k;
+    let screen = |q: Vec3| {
+        p + vec2(
+            (q.y - q.x) * FRAC_1_SQRT_2,
+            (q.x + q.y) * 0.5 * FRAC_1_SQRT_2 - q.z * 0.866,
+        ) * k
+    };
     let rgba = |c: Vec3, a: f32| Color::new(c.x, c.y, c.z, a);
     body.sprite.draw(body.sprite.place(p, z), WHITE);
     let soft_dot = |c: Vec2, r: f32, color: Color| {
-        let params = DrawTextureParams { dest_size: Some(Vec2::splat(2.0 * r)), ..Default::default() };
+        let params = DrawTextureParams {
+            dest_size: Some(Vec2::splat(2.0 * r)),
+            ..Default::default()
+        };
         draw_texture_ex(vapour, c.x - r, c.y - r, color, params);
     };
     // Put the harbour glow behind the crystal so its facets remain visible.
@@ -2154,12 +2601,22 @@ fn draw_landmark(art: &art::RuinArt, vapour: &Texture2D, p: Vec2, z: f32, t: f32
         let (_, (height, period), phase) = fx.pieces[i];
         -height * (TAU * (t / period + phase)).sin() * 0.866 * k
     };
-    let crystal = fx.mist.iter().find(|m| m.source == MistSource::Crystal).and_then(|m| m.follow);
-    let (behind, front) = fx.halos.split_at(if crystal.is_some() { fx.halos.len() } else { 0 });
+    let crystal = fx
+        .mist
+        .iter()
+        .find(|m| m.source == MistSource::Crystal)
+        .and_then(|m| m.follow);
+    let (behind, front) = fx
+        .halos
+        .split_at(if crystal.is_some() { fx.halos.len() } else { 0 });
     for h in behind {
         let (strength, r) = h.tuned();
         let pulse = 0.78 + 0.22 * (t * 0.8).sin();
-        soft_dot(screen(h.at) + Vec2::Y * crystal.map_or(0.0, lift), r * k, rgba(fx.accent, (pulse * strength).min(1.0)));
+        soft_dot(
+            screen(h.at) + Vec2::Y * crystal.map_or(0.0, lift),
+            r * k,
+            rgba(fx.accent, (pulse * strength).min(1.0)),
+        );
     }
     for (i, piece) in art.pieces.iter().enumerate() {
         let Some(piece) = piece else { continue };
@@ -2172,7 +2629,12 @@ fn draw_landmark(art: &art::RuinArt, vapour: &Texture2D, p: Vec2, z: f32, t: f32
         let (strength, r) = h.tuned();
         for (size, alpha, white) in [(1.0, 0.14, 0.0), (0.82, 0.26, 0.0), (0.65, 0.45, 0.05)] {
             let col = fx.accent.lerp(Vec3::ONE, white);
-            draw_circle(c.x, c.y, r * size * (0.94 + 0.06 * a) * k, rgba(col, (alpha * a * strength).min(0.9)));
+            draw_circle(
+                c.x,
+                c.y,
+                r * size * (0.94 + 0.06 * a) * k,
+                rgba(col, (alpha * a * strength).min(0.9)),
+            );
         }
     }
     for mist in &fx.mist {
@@ -2190,11 +2652,17 @@ fn draw_landmark(art: &art::RuinArt, vapour: &Texture2D, p: Vec2, z: f32, t: f32
                 }
                 MistSource::Rim => {
                     // The curl crosses the dark opening and then the grass behind it.
-                    (r * 1.12, (1.0 + 1.65 * above) * mist.arch_visibility(puff.at))
+                    (
+                        r * 1.12,
+                        (1.0 + 1.65 * above) * mist.arch_visibility(puff.at),
+                    )
                 }
                 MistSource::Crystal => (r * 1.1, 0.9 + 1.35 * above),
             };
-            let color = Color { a: (puff.color.a * opacity).min(1.0), ..puff.color };
+            let color = Color {
+                a: (puff.color.a * opacity).min(1.0),
+                ..puff.color
+            };
             soft_dot(c, r, color);
         }
     }
@@ -2214,11 +2682,22 @@ fn draw_ruin(kind: RuinKind, p: Vec2, z: f32, t: f32) {
     // A tapering block from `foot` up `h`, `w0` wide at its foot and `w1` at its top.
     let block = |foot: Vec2, w0: f32, w1: f32, h: f32, fill: Color| {
         let top = foot - vec2(0.0, h * z);
-        quad(foot - vec2(w0 * 0.5 * z, 0.0), foot + vec2(w0 * 0.5 * z, 0.0), top + vec2(w1 * 0.5 * z, 0.0), top - vec2(w1 * 0.5 * z, 0.0), fill);
+        quad(
+            foot - vec2(w0 * 0.5 * z, 0.0),
+            foot + vec2(w0 * 0.5 * z, 0.0),
+            top + vec2(w1 * 0.5 * z, 0.0),
+            top - vec2(w1 * 0.5 * z, 0.0),
+            fill,
+        );
     };
     let glow = |c: Vec2, r: f32, rgb: (u8, u8, u8)| {
         for (k, a) in [(1.0, 0.18), (0.6, 0.3), (0.3, 0.8)] {
-            draw_circle(c.x, c.y, r * k * z, Color::from_rgba(rgb.0, rgb.1, rgb.2, (a * 255.0) as u8));
+            draw_circle(
+                c.x,
+                c.y,
+                r * k * z,
+                Color::from_rgba(rgb.0, rgb.1, rgb.2, (a * 255.0) as u8),
+            );
         }
     };
     let bob = |period: f32| (t / period * std::f32::consts::TAU).sin() * 1.2 * z;
@@ -2226,18 +2705,43 @@ fn draw_ruin(kind: RuinKind, p: Vec2, z: f32, t: f32) {
         RuinKind::Watchtower => {
             let stone = Color::from_rgba(150, 128, 112, 255);
             block(p + vec2(0.0, 2.0 * z), 22.0, 19.0, 26.0, stone);
-            block(p - vec2(0.0, 24.0 * z), 19.0, 20.0, 30.0, Color::from_rgba(160, 138, 120, 255));
-            draw_line(p.x, p.y - 20.0 * z, p.x, p.y - 48.0 * z, 1.6 * z, Color::from_rgba(92, 238, 226, 255));
+            block(
+                p - vec2(0.0, 24.0 * z),
+                19.0,
+                20.0,
+                30.0,
+                Color::from_rgba(160, 138, 120, 255),
+            );
+            draw_line(
+                p.x,
+                p.y - 20.0 * z,
+                p.x,
+                p.y - 48.0 * z,
+                1.6 * z,
+                Color::from_rgba(92, 238, 226, 255),
+            );
             draw_rectangle(p.x - 8.0 * z, p.y - 47.0 * z, 5.0 * z, 2.0 * z, ink);
             draw_rectangle(p.x + 3.0 * z, p.y - 47.0 * z, 5.0 * z, 2.0 * z, ink);
             let slab = p - vec2(-3.0 * z, 64.0 * z) + vec2(0.0, bob(7.0));
-            quad(slab + vec2(-9.0, -2.0) * z, slab + vec2(8.0, -4.0) * z, slab + vec2(9.0, 1.0) * z, slab + vec2(-7.0, 3.0) * z, stone);
+            quad(
+                slab + vec2(-9.0, -2.0) * z,
+                slab + vec2(8.0, -4.0) * z,
+                slab + vec2(9.0, 1.0) * z,
+                slab + vec2(-7.0, 3.0) * z,
+                stone,
+            );
         }
         RuinKind::HarbourLight => {
             let stone = Color::from_rgba(214, 184, 148, 255);
             for side in [-1.0, 1.0] {
                 block(p + vec2(side * 6.0 * z, 2.0 * z), 11.0, 7.0, 30.0, stone);
-                draw_rectangle(p.x + side * 6.0 * z - 3.6 * z, p.y - 26.0 * z, 7.2 * z, 2.5 * z, Color::from_rgba(200, 104, 60, 255));
+                draw_rectangle(
+                    p.x + side * 6.0 * z - 3.6 * z,
+                    p.y - 26.0 * z,
+                    7.2 * z,
+                    2.5 * z,
+                    Color::from_rgba(200, 104, 60, 255),
+                );
             }
             let c = p - vec2(0.0, 42.0 * z);
             draw_poly_lines(c.x, c.y, 16, 11.0 * z, 0.0, 6.0 * z, stone);
@@ -2246,30 +2750,70 @@ fn draw_ruin(kind: RuinKind, p: Vec2, z: f32, t: f32) {
         RuinKind::Shrine => {
             let stone = Color::from_rgba(138, 122, 110, 255);
             let (l, r) = (p + vec2(-9.0, 0.0) * z, p + vec2(9.0, 0.0) * z);
-            draw_triangle(l - vec2(0.0, 16.0 * z), r - vec2(0.0, 16.0 * z), p - vec2(0.0, 40.0 * z), stone);
-            quad(l, r, r - vec2(0.0, 16.0 * z), l - vec2(0.0, 16.0 * z), stone);
-            draw_triangle(p + vec2(-2.0, -18.0) * z, p + vec2(2.0, -18.0) * z, p + vec2(0.0, -32.0) * z, Color::from_rgba(204, 219, 212, 255));
+            draw_triangle(
+                l - vec2(0.0, 16.0 * z),
+                r - vec2(0.0, 16.0 * z),
+                p - vec2(0.0, 40.0 * z),
+                stone,
+            );
+            quad(
+                l,
+                r,
+                r - vec2(0.0, 16.0 * z),
+                l - vec2(0.0, 16.0 * z),
+                stone,
+            );
+            draw_triangle(
+                p + vec2(-2.0, -18.0) * z,
+                p + vec2(2.0, -18.0) * z,
+                p + vec2(0.0, -32.0) * z,
+                Color::from_rgba(204, 219, 212, 255),
+            );
             draw_circle_lines(p.x, p.y - 9.0 * z, 6.0 * z, 1.0 * z, ink);
-            glow(p - vec2(0.0, 18.0 * z) + vec2(0.0, -bob(6.0).abs()), 4.0, (184, 120, 255));
+            glow(
+                p - vec2(0.0, 18.0 * z) + vec2(0.0, -bob(6.0).abs()),
+                4.0,
+                (184, 120, 255),
+            );
             for (dx, dy) in [(-11.0, -6.0), (-10.0, -14.0), (11.0, -4.0)] {
-                draw_circle(p.x + dx * z, p.y + dy * z, 3.0 * z, Color::from_rgba(170, 180, 60, 255));
+                draw_circle(
+                    p.x + dx * z,
+                    p.y + dy * z,
+                    3.0 * z,
+                    Color::from_rgba(170, 180, 60, 255),
+                );
             }
         }
         RuinKind::StoneRing => {
             let stone = Color::from_rgba(176, 160, 138, 255);
             // The back stones first, so the front ones stand over them.
-            let mut spots: Vec<Vec2> = (0..7).map(|i| {
-                let a = (i as f32 / 7.0 + 0.04) * std::f32::consts::TAU;
-                p + vec2(a.cos() * 40.0, a.sin() * 22.0) * z
-            }).collect();
+            let mut spots: Vec<Vec2> = (0..7)
+                .map(|i| {
+                    let a = (i as f32 / 7.0 + 0.04) * std::f32::consts::TAU;
+                    p + vec2(a.cos() * 40.0, a.sin() * 22.0) * z
+                })
+                .collect();
             spots.sort_by(|a, b| a.y.total_cmp(&b.y));
             for (i, &s) in spots.iter().enumerate() {
                 block(s, 9.0, 7.0, 18.0 + (i % 3) as f32 * 3.0, stone);
             }
             for (k, dx) in [-16.0f32, 18.0].into_iter().enumerate() {
                 let c = p + vec2(dx, -54.0) * z + vec2(0.0, bob(8.0 + k as f32 * 1.7));
-                draw_ellipse(c.x, c.y + 2.0 * z, 14.0 * z, 5.0 * z, 0.0, Color::from_rgba(232, 58, 70, 50));
-                quad(c + vec2(-11.0, -3.0) * z, c + vec2(11.0, -4.0) * z, c + vec2(12.0, 2.0) * z, c + vec2(-10.0, 3.0) * z, stone);
+                draw_ellipse(
+                    c.x,
+                    c.y + 2.0 * z,
+                    14.0 * z,
+                    5.0 * z,
+                    0.0,
+                    Color::from_rgba(232, 58, 70, 50),
+                );
+                quad(
+                    c + vec2(-11.0, -3.0) * z,
+                    c + vec2(11.0, -4.0) * z,
+                    c + vec2(12.0, 2.0) * z,
+                    c + vec2(-10.0, 3.0) * z,
+                    stone,
+                );
             }
         }
     }
@@ -2280,25 +2824,60 @@ fn draw_donkey(p: Vec2, z: f32, dir: f32, carrying: Option<Ware>, moving: bool, 
     let coat = Color::from_rgba(132, 124, 118, 255);
     let dark = Color::from_rgba(70, 64, 60, 255);
     let muzzle = Color::from_rgba(214, 206, 196, 255);
-    let gait = if moving { (t * 12.0).sin() * 1.3 * z } else { 0.0 };
-    let bob = if moving { (t * 24.0).sin().abs() * 0.6 * z } else { 0.0 };
+    let gait = if moving {
+        (t * 12.0).sin() * 1.3 * z
+    } else {
+        0.0
+    };
+    let bob = if moving {
+        (t * 24.0).sin().abs() * 0.6 * z
+    } else {
+        0.0
+    };
     let x = |dx: f32| p.x + dx * dir * z;
     let body_y = p.y - 6.0 * z - bob;
     for (lx, swing) in [(-3.4, gait), (-2.2, -gait), (2.4, -gait), (3.4, gait)] {
-        draw_line(x(lx), body_y + 1.0 * z, x(lx) + swing * dir, p.y, 1.1 * z, dark);
+        draw_line(
+            x(lx),
+            body_y + 1.0 * z,
+            x(lx) + swing * dir,
+            p.y,
+            1.1 * z,
+            dark,
+        );
     }
     draw_ellipse(x(0.0), body_y, 5.2 * z, 2.7 * z, 0.0, coat);
-    draw_line(x(-5.0), body_y - 0.5 * z, x(-6.0), body_y + 2.5 * z, 0.7 * z, dark); // tail
+    draw_line(
+        x(-5.0),
+        body_y - 0.5 * z,
+        x(-6.0),
+        body_y + 2.5 * z,
+        0.7 * z,
+        dark,
+    ); // tail
     let head = vec2(x(5.8), body_y - 3.6 * z);
     draw_line(x(3.6), body_y - 0.8 * z, head.x, head.y, 2.2 * z, coat);
-    draw_ellipse(head.x + 0.8 * dir * z, head.y + 0.3 * z, 2.0 * z, 1.3 * z, 0.0, coat);
+    draw_ellipse(
+        head.x + 0.8 * dir * z,
+        head.y + 0.3 * z,
+        2.0 * z,
+        1.3 * z,
+        0.0,
+        coat,
+    );
     draw_circle(head.x + 2.2 * dir * z, head.y + 0.6 * z, 0.9 * z, muzzle);
     for k in [0.0, 0.9] {
         let e = vec2(head.x - (0.6 + k) * dir * z, head.y - 1.0 * z);
         draw_line(e.x, e.y, e.x - 0.8 * dir * z, e.y - 3.2 * z, 0.8 * z, coat);
     }
     // Pack saddle
-    draw_rectangle(x(-1.8).min(x(1.8)), body_y - 3.0 * z, 3.6 * z, 1.4 * z, Color::from_rgba(120, 50, 40, 255));
+    draw_rectangle(
+        x(-1.8).min(x(1.8)),
+        body_y - 3.0 * z,
+        3.6 * z,
+        1.4 * z,
+        Color::from_rgba(120, 50, 40, 255),
+    );
     if let Some(w) = carrying {
         draw_ware(vec2(x(0.0), body_y - 5.2 * z), z, w);
     }
@@ -2324,39 +2903,97 @@ pub(crate) fn draw_ware(p: Vec2, z: f32, w: Ware) {
     };
     let sack = |c: Color| {
         blob(c, 2.4, 2.6);
-        draw_line(p.x - 1.0 * z, p.y - 2.3 * z, p.x + 1.0 * z, p.y - 2.3 * z, 0.7 * z, ink);
+        draw_line(
+            p.x - 1.0 * z,
+            p.y - 2.3 * z,
+            p.x + 1.0 * z,
+            p.y - 2.3 * z,
+            0.7 * z,
+            ink,
+        );
     };
     match w {
         Ware::Log => {
-            draw_rectangle(p.x - 3.0 * z, p.y - 1.6 * z, 6.0 * z, 3.2 * z, rgb(130, 80, 40));
+            draw_rectangle(
+                p.x - 3.0 * z,
+                p.y - 1.6 * z,
+                6.0 * z,
+                3.2 * z,
+                rgb(130, 80, 40),
+            );
             draw_rectangle_lines(p.x - 3.0 * z, p.y - 1.6 * z, 6.0 * z, 3.2 * z, 0.7 * z, ink);
             draw_circle(p.x + 3.0 * z, p.y, 1.6 * z, rgb(210, 170, 110));
         }
         Ware::Plank => {
             sq(rgb(232, 196, 120));
-            draw_line(p.x - 2.5 * z, p.y, p.x + 2.5 * z, p.y, 0.5 * z, rgb(170, 130, 70));
+            draw_line(
+                p.x - 2.5 * z,
+                p.y,
+                p.x + 2.5 * z,
+                p.y,
+                0.5 * z,
+                rgb(170, 130, 70),
+            );
         }
         Ware::Stone => blob(rgb(165, 165, 172), 2.7, 2.2),
         Ware::Tools => {
             sq(rgb(96, 104, 116));
-            draw_line(p.x, p.y + 2.0 * z, p.x, p.y - 1.5 * z, 0.9 * z, rgb(200, 160, 100));
-            draw_line(p.x - 1.8 * z, p.y - 1.6 * z, p.x + 1.8 * z, p.y - 1.6 * z, 1.3 * z, rgb(200, 205, 215));
+            draw_line(
+                p.x,
+                p.y + 2.0 * z,
+                p.x,
+                p.y - 1.5 * z,
+                0.9 * z,
+                rgb(200, 160, 100),
+            );
+            draw_line(
+                p.x - 1.8 * z,
+                p.y - 1.6 * z,
+                p.x + 1.8 * z,
+                p.y - 1.6 * z,
+                1.3 * z,
+                rgb(200, 205, 215),
+            );
         }
         Ware::Grain => sack(rgb(222, 188, 92)),
         Ware::Flour => sack(rgb(244, 240, 228)),
         Ware::Water => {
-            draw_rectangle(p.x - 2.2 * z, p.y - 2.2 * z, 4.4 * z, 4.6 * z, rgb(120, 84, 52));
-            draw_rectangle(p.x - 1.6 * z, p.y - 2.2 * z, 3.2 * z, 1.4 * z, rgb(90, 160, 220));
+            draw_rectangle(
+                p.x - 2.2 * z,
+                p.y - 2.2 * z,
+                4.4 * z,
+                4.6 * z,
+                rgb(120, 84, 52),
+            );
+            draw_rectangle(
+                p.x - 1.6 * z,
+                p.y - 2.2 * z,
+                3.2 * z,
+                1.4 * z,
+                rgb(90, 160, 220),
+            );
             draw_rectangle_lines(p.x - 2.2 * z, p.y - 2.2 * z, 4.4 * z, 4.6 * z, 0.7 * z, ink);
         }
         Ware::Bread => blob(rgb(196, 130, 64), 2.9, 1.9),
         Ware::Fish => {
             blob(rgb(140, 170, 190), 2.4, 1.3);
-            draw_triangle(vec2(p.x + 2.0 * z, p.y), vec2(p.x + 3.6 * z, p.y - 1.4 * z), vec2(p.x + 3.6 * z, p.y + 1.4 * z), rgb(110, 140, 160));
+            draw_triangle(
+                vec2(p.x + 2.0 * z, p.y),
+                vec2(p.x + 3.6 * z, p.y - 1.4 * z),
+                vec2(p.x + 3.6 * z, p.y + 1.4 * z),
+                rgb(110, 140, 160),
+            );
         }
         Ware::Meat => {
             blob(rgb(190, 70, 64), 2.6, 2.0);
-            draw_line(p.x + 1.5 * z, p.y - 1.0 * z, p.x + 3.2 * z, p.y - 2.4 * z, 0.9 * z, rgb(240, 232, 220));
+            draw_line(
+                p.x + 1.5 * z,
+                p.y - 1.0 * z,
+                p.x + 3.2 * z,
+                p.y - 2.4 * z,
+                0.9 * z,
+                rgb(240, 232, 220),
+            );
         }
         Ware::Pig => {
             blob(rgb(238, 170, 170), 3.0, 2.2);
@@ -2365,15 +3002,32 @@ pub(crate) fn draw_ware(p: Vec2, z: f32, w: Ware) {
         Ware::Beer => {
             sq(rgb(170, 110, 50));
             for dy in [-1.2, 1.2] {
-                draw_line(p.x - 2.5 * z, p.y + dy * z, p.x + 2.5 * z, p.y + dy * z, 0.6 * z, ink);
+                draw_line(
+                    p.x - 2.5 * z,
+                    p.y + dy * z,
+                    p.x + 2.5 * z,
+                    p.y + dy * z,
+                    0.6 * z,
+                    ink,
+                );
             }
         }
         Ware::Coal => lumps(rgb(40, 40, 44)),
         Ware::IronOre => lumps(rgb(170, 90, 60)),
         Ware::Iron => {
             let c = rgb(150, 156, 166);
-            draw_triangle(vec2(p.x - 3.0 * z, p.y + 1.5 * z), vec2(p.x + 3.0 * z, p.y + 1.5 * z), vec2(p.x + 2.0 * z, p.y - 1.5 * z), c);
-            draw_triangle(vec2(p.x - 3.0 * z, p.y + 1.5 * z), vec2(p.x + 2.0 * z, p.y - 1.5 * z), vec2(p.x - 2.0 * z, p.y - 1.5 * z), c);
+            draw_triangle(
+                vec2(p.x - 3.0 * z, p.y + 1.5 * z),
+                vec2(p.x + 3.0 * z, p.y + 1.5 * z),
+                vec2(p.x + 2.0 * z, p.y - 1.5 * z),
+                c,
+            );
+            draw_triangle(
+                vec2(p.x - 3.0 * z, p.y + 1.5 * z),
+                vec2(p.x + 2.0 * z, p.y - 1.5 * z),
+                vec2(p.x - 2.0 * z, p.y - 1.5 * z),
+                c,
+            );
             draw_rectangle_lines(p.x - 3.0 * z, p.y - 1.5 * z, 6.0 * z, 3.0 * z, 0.6 * z, ink);
         }
         Ware::Gold => lumps(rgb(240, 200, 60)),
@@ -2382,22 +3036,55 @@ pub(crate) fn draw_ware(p: Vec2, z: f32, w: Ware) {
             draw_circle(p.x, p.y, 1.2 * z, rgb(220, 175, 40));
         }
         Ware::Sword => {
-            draw_line(p.x - 2.5 * z, p.y + 2.5 * z, p.x + 2.8 * z, p.y - 2.8 * z, 1.1 * z, rgb(210, 214, 222));
-            draw_line(p.x - 2.4 * z, p.y + 0.4 * z, p.x - 0.4 * z, p.y + 2.4 * z, 0.9 * z, rgb(150, 110, 60));
+            draw_line(
+                p.x - 2.5 * z,
+                p.y + 2.5 * z,
+                p.x + 2.8 * z,
+                p.y - 2.8 * z,
+                1.1 * z,
+                rgb(210, 214, 222),
+            );
+            draw_line(
+                p.x - 2.4 * z,
+                p.y + 0.4 * z,
+                p.x - 0.4 * z,
+                p.y + 2.4 * z,
+                0.9 * z,
+                rgb(150, 110, 60),
+            );
         }
         Ware::Shield => {
             blob(rgb(170, 50, 45), 2.4, 2.8);
-            draw_line(p.x, p.y - 2.6 * z, p.x, p.y + 2.6 * z, 0.7 * z, rgb(230, 200, 90));
+            draw_line(
+                p.x,
+                p.y - 2.6 * z,
+                p.x,
+                p.y + 2.6 * z,
+                0.7 * z,
+                rgb(230, 200, 90),
+            );
         }
         Ware::Donkey => {
             blob(rgb(132, 124, 118), 2.6, 2.0);
-            draw_line(p.x + 1.6 * z, p.y - 1.4 * z, p.x + 2.4 * z, p.y - 3.4 * z, 0.8 * z, rgb(132, 124, 118));
+            draw_line(
+                p.x + 1.6 * z,
+                p.y - 1.4 * z,
+                p.x + 2.4 * z,
+                p.y - 3.4 * z,
+                0.8 * z,
+                rgb(132, 124, 118),
+            );
         }
     }
 }
 
 fn shade(c: Color, k: f32) -> Color {
-    Color::new((c.r * k).min(1.0), (c.g * k).min(1.0), (c.b * k).min(1.0), c.a)
+    Color::new(
+        (c.r * k).min(1.0),
+        (c.g * k).min(1.0),
+        (c.b * k).min(1.0),
+        c.a,
+    )
 }
 
 fn hash01(n: u32) -> f32 {
@@ -2423,11 +3110,17 @@ mod tests {
         assert_eq!(behind.len(), 3);
         assert_eq!(front.len(), 5);
         assert_eq!(all.len(), 8);
-        assert_eq!(behind[0].0, 7, "slot 7 (dy = -4) should draw before slots 4 and 5 (dy = -3)");
+        assert_eq!(
+            behind[0].0, 7,
+            "slot 7 (dy = -4) should draw before slots 4 and 5 (dy = -3)"
+        );
         assert!(behind.iter().all(|&(_, q)| q.y < p.y));
         assert!(front.iter().all(|&(_, q)| q.y >= p.y));
         for list in [&behind, &front, &all] {
-            assert!(list.windows(2).all(|w| w[0].1.y <= w[1].1.y), "slots not sorted back-to-front");
+            assert!(
+                list.windows(2).all(|w| w[0].1.y <= w[1].1.y),
+                "slots not sorted back-to-front"
+            );
         }
         let mut seen: Vec<usize> = behind.iter().chain(&front).map(|&(i, _)| i).collect();
         seen.sort();
@@ -2438,14 +3131,37 @@ mod tests {
     fn checklist_slots_draw_back_row_before_front_row() {
         let mut delivered = sim::Stock::default();
         delivered[Ware::Plank] = 1;
-        let slots = checklist_slots(vec2(50.0, 80.0), 2.0, &BuildingKind::Bakery.cost(), &delivered);
-        let total: u32 = Ware::ALL.iter().map(|&w| BuildingKind::Bakery.cost()[w]).sum();
+        let slots = checklist_slots(
+            vec2(50.0, 80.0),
+            2.0,
+            &BuildingKind::Bakery.cost(),
+            &delivered,
+        );
+        let total: u32 = Ware::ALL
+            .iter()
+            .map(|&w| BuildingKind::Bakery.cost()[w])
+            .sum();
         assert_eq!(slots.len(), total as usize);
         // A small bill lies loose: one slot per unit, nothing piled.
         assert!(slots.iter().all(|s| s.level == 0));
-        assert!(slots.windows(2).all(|w| w[0].at.y <= w[1].at.y), "back row must precede front row");
-        assert_eq!(slots.iter().filter(|s| s.ware == Ware::Plank && s.present).count(), 1);
-        assert_eq!(slots.iter().filter(|s| s.ware != Ware::Plank && s.present).count(), 0);
+        assert!(
+            slots.windows(2).all(|w| w[0].at.y <= w[1].at.y),
+            "back row must precede front row"
+        );
+        assert_eq!(
+            slots
+                .iter()
+                .filter(|s| s.ware == Ware::Plank && s.present)
+                .count(),
+            1
+        );
+        assert_eq!(
+            slots
+                .iter()
+                .filter(|s| s.ware != Ware::Plank && s.present)
+                .count(),
+            0
+        );
     }
 
     #[test]
@@ -2458,28 +3174,60 @@ mod tests {
         delivered[Ware::Iron] = 4;
         delivered[Ware::Coin] = 9; // more than the bill: shows no more than the bill
         let piles = bill_piles(&cost, &delivered);
-        assert_eq!(piles.len(), 7, "8 planks, 8 stone, 4 iron, 4 bread, 2 coins: 2 + 2 + 1 + 1 + 1 piles");
-        assert!(piles.iter().all(|p| p.col < 4 && p.row < 2 && p.units <= PILE_UNITS && p.have <= p.units));
+        assert_eq!(
+            piles.len(),
+            7,
+            "8 planks, 8 stone, 4 iron, 4 bread, 2 coins: 2 + 2 + 1 + 1 + 1 piles"
+        );
+        assert!(
+            piles
+                .iter()
+                .all(|p| p.col < 4 && p.row < 2 && p.units <= PILE_UNITS && p.have <= p.units)
+        );
         for ware in Ware::ALL {
             let of = || piles.iter().filter(move |p| p.ware == ware);
-            assert_eq!(of().map(|p| p.units).sum::<u32>(), cost[ware], "{ware:?} units");
-            assert_eq!(of().map(|p| p.have).sum::<u32>(), delivered[ware].min(cost[ware]), "{ware:?} delivered");
+            assert_eq!(
+                of().map(|p| p.units).sum::<u32>(),
+                cost[ware],
+                "{ware:?} units"
+            );
+            assert_eq!(
+                of().map(|p| p.have).sum::<u32>(),
+                delivered[ware].min(cost[ware]),
+                "{ware:?} delivered"
+            );
         }
         // Piles fill in order: the first plank pile is full, the second holds the fifth plank.
-        let planks: Vec<_> = piles.iter().filter(|p| p.ware == Ware::Plank).map(|p| p.have).collect();
+        let planks: Vec<_> = piles
+            .iter()
+            .filter(|p| p.ware == Ware::Plank)
+            .map(|p| p.have)
+            .collect();
         assert_eq!(planks, [4, 1]);
         // The map draws each unit once, delivered or missing, back row first, piles bottom up.
         let slots = checklist_slots(vec2(50.0, 80.0), 2.0, &cost, &delivered);
         assert_eq!(slots.len(), 26);
         assert_eq!(slots.iter().filter(|s| s.present).count(), 5 + 4 + 2);
         let foot = |s: &ChecklistSlot| s.at.y + s.level as f32 * CHECKLIST_LAYER * 2.0;
-        assert!(slots.windows(2).all(|w| foot(&w[0]) <= foot(&w[1])), "back row must precede front row");
+        assert!(
+            slots.windows(2).all(|w| foot(&w[0]) <= foot(&w[1])),
+            "back row must precede front row"
+        );
         // Each pile's delivered units are its lowest.
         for p in &piles {
-            let at = vec2(50.0 + p.col as f32 * 12.0, 80.0 - p.row as f32 * (6.0 + 3.0 * CHECKLIST_LAYER) * 2.0);
-            let mine: Vec<_> = slots.iter().filter(|s| s.at.x == at.x && foot(s) == at.y).collect();
+            let at = vec2(
+                50.0 + p.col as f32 * 12.0,
+                80.0 - p.row as f32 * (6.0 + 3.0 * CHECKLIST_LAYER) * 2.0,
+            );
+            let mine: Vec<_> = slots
+                .iter()
+                .filter(|s| s.at.x == at.x && foot(s) == at.y)
+                .collect();
             assert_eq!(mine.len() as u32, p.units);
-            assert!(mine.iter().all(|s| s.ware == p.ware && s.present == (s.level < p.have)));
+            assert!(
+                mine.iter()
+                    .all(|s| s.ware == p.ware && s.present == (s.level < p.have))
+            );
         }
     }
 
@@ -2487,10 +3235,19 @@ mod tests {
     fn bills_up_to_the_loose_limit_stay_one_slot_per_unit() {
         for kind in BuildingKind::ALL {
             let cost = kind.cost();
-            assert!(bill_piles(&cost, &sim::Stock::default()).iter().all(|p| p.units == 1), "{kind:?}");
+            assert!(
+                bill_piles(&cost, &sim::Stock::default())
+                    .iter()
+                    .all(|p| p.units == 1),
+                "{kind:?}"
+            );
         }
         let tier1 = sim::DigTier::of(1).cost();
-        assert!(bill_piles(&tier1, &sim::Stock::default()).iter().all(|p| p.units == 1));
+        assert!(
+            bill_piles(&tier1, &sim::Stock::default())
+                .iter()
+                .all(|p| p.units == 1)
+        );
         let tier2 = sim::DigTier::of(2).cost();
         assert!(bill_piles(&tier2, &sim::Stock::default()).len() <= 8);
     }

@@ -1,5 +1,5 @@
 //! The walk's regional palette, tree mix, place-name notice and found-ruin notice.
-use crate::hud::{draw_text_px, text_width, DIM, PANEL, TEXT};
+use crate::hud::{DIM, PANEL, TEXT, draw_text_px, text_width};
 use macroquad::prelude::*;
 use sim::{Map, NodeId, RegionId, RegionKind, Regions, World};
 
@@ -33,7 +33,13 @@ pub(super) fn looks(map: &Map, regions: &Regions) -> Vec<Look> {
             })
             .collect();
     }
-    field.into_iter().map(|v| Look { grass: v.truncate(), fir_share: v.w }).collect()
+    field
+        .into_iter()
+        .map(|v| Look {
+            grass: v.truncate(),
+            fir_share: v.w,
+        })
+        .collect()
 }
 
 pub(super) struct Notice {
@@ -43,7 +49,10 @@ pub(super) struct Notice {
 
 impl Notice {
     pub fn new(current: RegionId) -> Self {
-        Self { current, elapsed: 0. }
+        Self {
+            current,
+            elapsed: 0.,
+        }
     }
 
     pub fn update(&mut self, regions: &Regions, face: [(NodeId, f32); 3], dt: f32) {
@@ -53,7 +62,11 @@ impl Notice {
             if id == self.current {
                 continue;
             }
-            let share: f32 = votes.iter().filter(|(other, _)| *other == id).map(|(_, weight)| weight).sum();
+            let share: f32 = votes
+                .iter()
+                .filter(|(other, _)| *other == id)
+                .map(|(_, weight)| weight)
+                .sum();
             // Commit well inside the new region, not at the nominal border (50%). On
             // turning back the same threshold applies; hovering at the border can't retrigger.
             if share >= 0.72 {
@@ -74,7 +87,13 @@ impl Notice {
     }
 
     pub fn draw(&self, regions: &Regions, ui: f32) {
-        banner(&regions.get(self.current).name, None, self.alpha(), (crate::TOP_BAR + 18.) * ui, ui);
+        banner(
+            &regions.get(self.current).name,
+            None,
+            self.alpha(),
+            (crate::TOP_BAR + 18.) * ui,
+            ui,
+        );
     }
 }
 
@@ -89,15 +108,39 @@ pub(super) fn banner(text: &str, under: Option<&str>, alpha: f32, y: f32, ui: f3
         return;
     }
     let (size, small) = (30. * ui, 16. * ui);
-    let w = under.map_or(0., |u| text_width(u, small)).max(text_width(text, size));
+    let w = under
+        .map_or(0., |u| text_width(u, small))
+        .max(text_width(text, size));
     let h = if under.is_some() { 64. * ui } else { 41. * ui };
     let x = (screen_width() - w) * 0.5;
-    let fade = |c: Color| Color { a: c.a * alpha, ..c };
+    let fade = |c: Color| Color {
+        a: c.a * alpha,
+        ..c
+    };
     draw_rectangle(x - 20. * ui, y, w + 40. * ui, h, fade(PANEL));
-    draw_line(x - 20. * ui, y + h, x + w + 20. * ui, y + h, ui, fade(crate::hud::BUTTON_EDGE));
-    draw_text_px(text, (screen_width() - text_width(text, size)) * 0.5, y + 28. * ui, size, fade(TEXT));
+    draw_line(
+        x - 20. * ui,
+        y + h,
+        x + w + 20. * ui,
+        y + h,
+        ui,
+        fade(crate::hud::BUTTON_EDGE),
+    );
+    draw_text_px(
+        text,
+        (screen_width() - text_width(text, size)) * 0.5,
+        y + 28. * ui,
+        size,
+        fade(TEXT),
+    );
     if let Some(u) = under {
-        draw_text_px(u, (screen_width() - text_width(u, small)) * 0.5, y + 52. * ui, small, fade(DIM));
+        draw_text_px(
+            u,
+            (screen_width() - text_width(u, small)) * 0.5,
+            y + 52. * ui,
+            small,
+            fade(DIM),
+        );
     }
 }
 
@@ -121,10 +164,18 @@ impl Found {
     }
 
     pub fn draw(&self, world: &World, ui: f32) {
-        let Some(ruin) = world.ruins.at(self.ruin) else { return };
+        let Some(ruin) = world.ruins.at(self.ruin) else {
+            return;
+        };
         let text = format!("Found {}", ruin.name);
         let under = "Stake a dig site beside it: B, then Dig site";
-        banner(&text, Some(under), fade(self.elapsed, Self::SHOWN), (crate::TOP_BAR + 66.) * ui, ui);
+        banner(
+            &text,
+            Some(under),
+            fade(self.elapsed, Self::SHOWN),
+            (crate::TOP_BAR + 66.) * ui,
+            ui,
+        );
     }
 }
 
@@ -146,12 +197,18 @@ mod tests {
         assert!(core(RegionKind::Woodland).fir_share > core(RegionKind::Meadow).fir_share);
         let delta = home.grass.distance(shore.grass);
         assert!(delta > 10.);
-        let at_border = (0..map.len() as NodeId).filter(|&n| kind(n) == RegionKind::Seat).any(|n| {
-            map.neighbors(n).filter(|&m| kind(m) == RegionKind::Lakeshore).any(|m| {
-                let (a, b) = (&looks[n as usize], &looks[m as usize]);
-                a.grass.distance(b.grass) < delta * 0.7 && a.fir_share < home.fir_share && b.fir_share > shore.fir_share
-            })
-        });
+        let at_border = (0..map.len() as NodeId)
+            .filter(|&n| kind(n) == RegionKind::Seat)
+            .any(|n| {
+                map.neighbors(n)
+                    .filter(|&m| kind(m) == RegionKind::Lakeshore)
+                    .any(|m| {
+                        let (a, b) = (&looks[n as usize], &looks[m as usize]);
+                        a.grass.distance(b.grass) < delta * 0.7
+                            && a.fir_share < home.fir_share
+                            && b.fir_share > shore.fir_share
+                    })
+            });
         assert!(at_border, "shore and seat should taper into one another");
     }
 
@@ -160,7 +217,11 @@ mod tests {
         let world = sim::World::new(7);
         let regions = world.regions();
         let [a, b, c] = std::array::from_fn(|i| regions.all()[i].anchor);
-        let b2 = world.map.neighbors(b).find(|&n| regions.at(n) == regions.at(b)).unwrap();
+        let b2 = world
+            .map
+            .neighbors(b)
+            .find(|&n| regions.at(n) == regions.at(b))
+            .unwrap();
         let mut notice = Notice::new(regions.at(a));
         notice.update(&regions, [(a, 0.51), (b, 0.49), (c, 0.)], 0.5);
         assert_eq!(notice.alpha(), 1.);

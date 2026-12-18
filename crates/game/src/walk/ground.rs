@@ -22,7 +22,9 @@ pub fn point(map: &Map, n: NodeId) -> Vec3 {
 /// air; the walk lays a stone footing down to the ground round it ([`rim`]).
 pub fn footing(map: &Map, n: NodeId, half: f32, yaw: f32) -> Vec3 {
     let center = point(map, n);
-    let top = rim(map, center.truncate(), half, yaw).iter().fold(center.z, |z, p| z.max(p.z));
+    let top = rim(map, center.truncate(), half, yaw)
+        .iter()
+        .fold(center.z, |z, p| z.max(p.z));
     center.truncate().extend(top)
 }
 
@@ -34,7 +36,10 @@ pub fn rim(map: &Map, center: Vec2, half: f32, yaw: f32) -> [Vec3; 4 * RIM_PER_S
     let turn = Vec2::from_angle(yaw);
     let corners = [vec2(-1., -1.), vec2(1., -1.), vec2(1., 1.), vec2(-1., 1.)];
     std::array::from_fn(|i| {
-        let (side, t) = (i / RIM_PER_SIDE, (i % RIM_PER_SIDE) as f32 / RIM_PER_SIDE as f32);
+        let (side, t) = (
+            i / RIM_PER_SIDE,
+            (i % RIM_PER_SIDE) as f32 / RIM_PER_SIDE as f32,
+        );
         let p = center + turn.rotate(corners[side].lerp(corners[(side + 1) % 4], t) * half);
         p.extend(surface(map, p).map_or(0., |(_, z)| z))
     })
@@ -52,7 +57,10 @@ pub fn surface(map: &Map, p: Vec2) -> Option<(NodeId, f32)> {
     let tri = face(map, p)?;
     // Equilateral faces: the nearest corner has the largest barycentric weight.
     let nearest = tri.iter().max_by(|a, b| a.1.total_cmp(&b.1))?.0;
-    Some((nearest, tri.iter().map(|&(n, w)| ground(map, n).z * w).sum()))
+    Some((
+        nearest,
+        tri.iter().map(|&(n, w)| ground(map, n).z * w).sum(),
+    ))
 }
 
 /// The level of the water over `p`, if it lies under water: walking, picking and drawing
@@ -70,12 +78,20 @@ fn wet(map: &Map, n: NodeId) -> bool {
 
 /// A node as the ground is drawn: water nodes sunk to their bed.
 fn ground(map: &Map, n: NodeId) -> Vec3 {
-    point(map, n) - if wet(map, n) { Vec3::Z * BED } else { Vec3::ZERO }
+    point(map, n)
+        - if wet(map, n) {
+            Vec3::Z * BED
+        } else {
+            Vec3::ZERO
+        }
 }
 
 /// The water's level over a face that touches water: at the surface of its lowest water node.
 fn level(map: &Map, t: [NodeId; 3]) -> Option<f32> {
-    t.iter().filter(|&&n| wet(map, n)).map(|&n| point(map, n).z - SURFACE).reduce(f32::min)
+    t.iter()
+        .filter(|&&n| wet(map, n))
+        .map(|&n| point(map, n).z - SURFACE)
+        .reduce(f32::min)
 }
 
 /// The face under `p` and each corner's barycentric weight.
@@ -113,7 +129,11 @@ const SURFACE: f32 = 0.25;
 
 fn triangles(map: &Map, x: u32, y: u32) -> [[NodeId; 3]; 2] {
     let [a, b, c, d] = corners(map, x, y);
-    if y.is_multiple_of(2) { [[a, b, c], [b, d, c]] } else { [[a, d, c], [a, b, d]] }
+    if y.is_multiple_of(2) {
+        [[a, b, c], [b, d, c]]
+    } else {
+        [[a, d, c], [a, b, d]]
+    }
 }
 
 /// Terrain receivers for a building shadow, including triangles across a row boundary.
@@ -155,7 +175,12 @@ pub(super) fn meshes(map: &Map, looks: &[Look]) -> Vec<Mesh> {
                 if let Some(level) = level(map, t) {
                     for n in t {
                         let ripple = 0.95 + crate::hash01(n.wrapping_mul(31)) * 0.08;
-                        water.push(&mut out, point(map, n).truncate().extend(level), crate::shade(Color::from_rgba(77, 148, 161, 255), ripple), Vec3::ZERO);
+                        water.push(
+                            &mut out,
+                            point(map, n).truncate().extend(level),
+                            crate::shade(Color::from_rgba(77, 148, 161, 255), ripple),
+                            Vec3::ZERO,
+                        );
                     }
                 }
             }
@@ -174,11 +199,16 @@ fn tint(map: &Map, looks: &[Look], n: NodeId) -> Color {
     let rgb = match map.terrain[i] {
         // Keep the wet bed, sandy bank and rock readable under the regional tint.
         Terrain::Water => vec3(146., 146., 104.),
-        Terrain::Grass if map.neighbors(n).any(|m| wet(map, m)) => vec3(177., 177., 117.) + tint * 0.35,
+        Terrain::Grass if map.neighbors(n).any(|m| wet(map, m)) => {
+            vec3(177., 177., 117.) + tint * 0.35
+        }
         Terrain::Grass => grass,
         Terrain::Mountain => vec3(151., 146., 129.) + tint * 0.35,
     } / 255.;
-    crate::shade(Color::new(rgb.x, rgb.y, rgb.z, 1.), 0.94 + crate::hash01(n) * 0.11)
+    crate::shade(
+        Color::new(rgb.x, rgb.y, rgb.z, 1.),
+        0.94 + crate::hash01(n) * 0.11,
+    )
 }
 
 /// The ground's colour at `p` as drawn (blended between its face's corners) and that face's
@@ -201,7 +231,11 @@ struct Meshes(Option<Mesh>);
 
 impl Meshes {
     fn push(&mut self, out: &mut Vec<Mesh>, at: Vec3, color: Color, normal: Vec3) {
-        let mesh = self.0.get_or_insert_with(|| Mesh { vertices: vec![], indices: vec![], texture: None });
+        let mesh = self.0.get_or_insert_with(|| Mesh {
+            vertices: vec![],
+            indices: vec![],
+            texture: None,
+        });
         mesh.indices.push(mesh.vertices.len() as u16);
         let mut v = Vertex::new2(at, Vec2::ZERO, color);
         v.normal = normal.extend(-1.); // Ground grain in the scene material.
@@ -253,6 +287,11 @@ mod tests {
         assert!(point(&map, south).y < point(&map, here).y);
         let facing = Vec3::Y;
         // macroquad's look_at_rh: the screen's right is forward × up.
-        assert!(facing.cross(Vec3::Z).dot(point(&map, east) - point(&map, here)) > 0.);
+        assert!(
+            facing
+                .cross(Vec3::Z)
+                .dot(point(&map, east) - point(&map, here))
+                > 0.
+        );
     }
 }

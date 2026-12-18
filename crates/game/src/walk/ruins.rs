@@ -3,9 +3,12 @@
 //! alone. Halos and vapour are billboards in the ruin's accent colour, worked out from the
 //! clock each frame (nothing to keep or upload).
 use super::gpu::MeshBuffer;
-use super::ground::{point, STEP};
+use super::ground::{STEP, point};
 use super::occlusion;
-use crate::live3d::{self, ruins::{Halo, Mist, MistSource}};
+use crate::live3d::{
+    self,
+    ruins::{Halo, Mist, MistSource},
+};
 use macroquad::prelude::*;
 use sim::{Map, Ruin, RuinKind, Terrain};
 
@@ -14,7 +17,8 @@ use sim::{Map, Ruin, RuinKind, Terrain};
 pub(super) const QUAY_EDGE: f32 = live3d::ruins::QUAY_X + 2.5;
 /// Where the water along the quay's short arm starts, out along -y, and how far back it runs.
 #[cfg(not(target_arch = "wasm32"))]
-pub(super) const QUAY_SIDE: (f32, f32) = (live3d::ruins::QUAY_Y - 2.5, live3d::ruins::QUAY_BACK - 4.0);
+pub(super) const QUAY_SIDE: (f32, f32) =
+    (live3d::ruins::QUAY_Y - 2.5, live3d::ruins::QUAY_BACK - 4.0);
 
 #[derive(Clone, Copy)]
 pub(super) struct Motion {
@@ -43,14 +47,28 @@ pub(super) fn inked(v: &Vertex) -> bool {
 
 impl Meshes {
     /// The meshes of the `variant`th ruin of `kind` on the map (see `sim::Ruin::variant`).
-    pub fn new(kind: RuinKind, variant: u8, ground: &dyn Fn(Vec2) -> f32, lake: &dyn Fn(Vec2) -> Option<f32>) -> Self {
+    pub fn new(
+        kind: RuinKind,
+        variant: u8,
+        ground: &dyn Fn(Vec2) -> f32,
+        lake: &dyn Fn(Vec2) -> Option<f32>,
+    ) -> Self {
         let m = live3d::ruins::model_on_ground(kind, variant, ground, lake);
         // Turned as the buildings are, the body is traced from the one sun, so its shadows fall
         // as the buildings' do; the harbour light turns to face its water, and the floating
         // pieces turn as they hover, so they are traced from the sun all round.
-        let suns = if kind == RuinKind::HarbourLight { occlusion::suns_round(8) } else { vec![live3d::SUN] };
+        let suns = if kind == RuinKind::HarbourLight {
+            occlusion::suns_round(8)
+        } else {
+            vec![live3d::SUN]
+        };
         // A finer line leaves the chipped lips visible on the ruins.
-        let stroke = match kind { RuinKind::Watchtower => 0.48, RuinKind::StoneRing => 0.62, RuinKind::HarbourLight => 0.34, RuinKind::Shrine => 0.63 };
+        let stroke = match kind {
+            RuinKind::Watchtower => 0.48,
+            RuinKind::StoneRing => 0.62,
+            RuinKind::HarbourLight => 0.34,
+            RuinKind::Shrine => 0.63,
+        };
         let mut geo = m.geo;
         let ink = occlusion::hull(&geo, 1.0, stroke, inked);
         occlusion::bake(&mut geo, &suns);
@@ -70,7 +88,12 @@ impl Meshes {
                 let mut geo = f.geo;
                 let ink = occlusion::hull(&geo, 1.0, stroke, inked);
                 occlusion::bake(&mut geo, &occlusion::suns_round(8));
-                let motion = Motion { pivot: f.pivot, bob: f.bob, turn: f.turn, phase: f.phase };
+                let motion = Motion {
+                    pivot: f.pivot,
+                    bob: f.bob,
+                    turn: f.turn,
+                    phase: f.phase,
+                };
                 (MeshBuffer::from_geo(&geo), upload(&ink), motion)
             })
             .collect();
@@ -132,14 +155,20 @@ pub(super) fn transform(base: Vec3, yaw: f32) -> Mat4 {
 /// A floating piece's transform at `t` seconds, within its ruin's `frame`.
 pub(super) fn floating(frame: Mat4, m: &Motion, t: f32) -> Mat4 {
     let rise = m.bob.0 * (std::f32::consts::TAU * (t / m.bob.1 + m.phase)).sin();
-    frame * Mat4::from_translation(m.pivot + Vec3::Z * rise) * Mat4::from_rotation_z(m.turn * t) * Mat4::from_translation(-m.pivot)
+    frame
+        * Mat4::from_translation(m.pivot + Vec3::Z * rise)
+        * Mat4::from_rotation_z(m.turn * t)
+        * Mat4::from_translation(-m.pivot)
 }
 
 /// What a walker can't pass at a ruin: circles on the ground in world space.
 pub(super) fn colliders(map: &Map, ruin: &Ruin) -> impl Iterator<Item = (Vec2, f32)> {
     let (base, yaw) = place(map, ruin);
     let turn = Vec2::from_angle(yaw);
-    live3d::ruins::colliders(ruin.kind).iter().copied().map(move |(c, r)| (base.truncate() + turn.rotate(c), r))
+    live3d::ruins::colliders(ruin.kind)
+        .iter()
+        .copied()
+        .map(move |(c, r)| (base.truncate() + turn.rotate(c), r))
 }
 
 /// The name of `kind`'s concept paintings (`docs/concepts/ruins/NAME-front.png`).
@@ -207,11 +236,24 @@ fn turn_source(mist: &mut Mist, angle: f32) {
 /// `right` across the view). In the walk (`walk`), a halo grows a little stronger from afar
 /// so it still reads over the trees.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn dots(m: &Meshes, frame: Mat4, t: f32, eye: Vec3, toward: Vec3, right: Vec3, walk: bool, out: &mut Vec<Dot>) {
+pub(super) fn dots(
+    m: &Meshes,
+    frame: Mat4,
+    t: f32,
+    eye: Vec3,
+    toward: Vec3,
+    right: Vec3,
+    walk: bool,
+    out: &mut Vec<Dot>,
+) {
     let accent = m.accent;
     // The harbour halo follows the same bob as the foot of the plume.
-    let crystal = m.mist.iter().find(|mist| mist.source == MistSource::Crystal)
-        .and_then(|mist| mist.follow).and_then(|i| m.floating.get(i));
+    let crystal = m
+        .mist
+        .iter()
+        .find(|mist| mist.source == MistSource::Crystal)
+        .and_then(|mist| mist.follow)
+        .and_then(|i| m.floating.get(i));
     let source = crystal.map_or(frame, |(_, _, motion)| floating(frame, motion, t));
     for (i, h) in m.halos.iter().enumerate() {
         // Breathing slowly, each a little out of step.
@@ -221,23 +263,43 @@ pub(super) fn dots(m: &Meshes, frame: Mat4, t: f32, eye: Vec3, toward: Vec3, rig
         // In profile the near arm leaves only a sliver of crystal visible.
         // Bring up its halo as the walker reaches the opposite bank.
         let start = if crystal.is_some() { 4.0 } else { 6.0 };
-        let far = if walk { ((d / STEP - start) / 4.0).clamp(0.0, 1.0) } else { 0.0 };
+        let far = if walk {
+            ((d / STEP - start) / 4.0).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         let (strength, r) = h.tuned();
         let k = strength * (1.0 + 0.5 * far);
         // Soft dots stacked smaller and brighter towards the middle, so the glow is strongest
         // at its heart and fades out with no edge, `r` its outer reach. No faint outer layer:
         // thin amber over a blue sky blends to grey, a pale fringe.
-        for (j, (size, alpha, white)) in [(1.0, 0.14, 0.0), (0.82, 0.26, 0.0), (0.65, 0.45, 0.05)].into_iter().enumerate() {
+        for (j, (size, alpha, white)) in [(1.0, 0.14, 0.0), (0.82, 0.26, 0.0), (0.65, 0.45, 0.05)]
+            .into_iter()
+            .enumerate()
+        {
             let c = accent.lerp(Vec3::ONE, white);
             let size = r * size * (0.94 + 0.06 * a) * (1.0 + 0.3 * far);
-            out.push((d - 0.01 * j as f32, p + toward * 0.03 * j as f32, size, Color::new(c.x, c.y, c.z, (alpha * a * k).min(0.9)), Brush::Haze));
+            out.push((
+                d - 0.01 * j as f32,
+                p + toward * 0.03 * j as f32,
+                size,
+                Color::new(c.x, c.y, c.z, (alpha * a * k).min(0.9)),
+                Brush::Haze,
+            ));
         }
     }
     for mut mist in m.mist.iter().copied() {
         let source = match mist.follow.and_then(|k| m.floating.get(k)) {
             Some((_, _, motion)) => {
                 turn_source(&mut mist, motion.turn * t);
-                floating(frame, &Motion { turn: 0.0, ..*motion }, t)
+                floating(
+                    frame,
+                    &Motion {
+                        turn: 0.0,
+                        ..*motion
+                    },
+                    t,
+                )
             }
             None => frame,
         };
@@ -261,7 +323,11 @@ mod tests {
                 assert_eq!(mist.follow, Some(i));
                 let (along, wind) = (mist.along, mist.lean);
                 turn_source(&mut mist, std::f32::consts::FRAC_PI_2);
-                let expected = if kind == RuinKind::StoneRing { Vec3::Z.cross(along) } else { along };
+                let expected = if kind == RuinKind::StoneRing {
+                    Vec3::Z.cross(along)
+                } else {
+                    along
+                };
                 assert!(mist.along.distance(expected) < 1e-5);
                 assert_eq!(mist.lean, wind);
             }
@@ -271,14 +337,22 @@ mod tests {
     #[test]
     fn the_shrine_and_its_track_fit_inside_the_reserved_ground() {
         let world = sim::World::new(7);
-        let shrine = world.ruins.all().iter().find(|r| r.kind == RuinKind::Shrine).unwrap();
+        let shrine = world
+            .ruins
+            .all()
+            .iter()
+            .find(|r| r.kind == RuinKind::Shrine)
+            .unwrap();
         let (base, yaw) = place(&world.map, shrine);
         let frame = transform(base, yaw);
         let model = live3d::ruins::model(shrine.kind, shrine.variant);
         let assert_reserved = |p: Vec3| {
             let at = frame.transform_point3(p).truncate();
             let (node, _) = super::super::ground::surface(&world.map, at).unwrap();
-            assert!(shrine.footprint.contains(&node), "the shrine reaches unreserved ground at {p:?}");
+            assert!(
+                shrine.footprint.contains(&node),
+                "the shrine reaches unreserved ground at {p:?}"
+            );
         };
         for v in &model.geo.vertices {
             assert_reserved(v.position);

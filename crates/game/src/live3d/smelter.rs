@@ -40,18 +40,57 @@ fn build(frame: usize) -> Model {
     let gable = Frame::new(vec3(X1, Y1, 0.0), -Vec3::X, Vec3::Y);
     let back = Frame::new(vec3(X0, Y1, 0.0), -Vec3::Y, -Vec3::X);
     let rear = Frame::new(vec3(X0, Y0, 0.0), Vec3::X, -Vec3::Y);
-    let gwin = Hole { u: (1.6, 3.2), z: (2.8, 4.6) };
+    let gwin = Hole {
+        u: (1.6, 3.2),
+        z: (2.8, 4.6),
+    };
     // The back two walls, which the map never shows: the walk goes round.
     let back_holes = kit::back_wall(wide, (2.8, 4.6), None);
     let rear_holes = kit::back_wall(deep, (2.8, 4.6), None);
-    for (f, len, holes) in [(&long, wide, vec![]), (&gable, deep, vec![gwin]), (&back, wide, back_holes.clone()), (&rear, deep, rear_holes.clone())] {
-        kit::masonry(&mut g, &mut rng, f, len, (0.0, EAVE - 0.5), &holes, Mat::Limestone);
-        kit::quoins(&mut g, &mut rng, f, len, (0.0, EAVE - 0.55), &holes, Mat::Limestone);
-        f.boxed(&mut g, Mat::Oak, kit::jitter(&mut rng, 0.04), (-0.05, len + 0.05), (EAVE - 0.55, EAVE), (-WALL, 0.14), kit::BEVEL);
+    for (f, len, holes) in [
+        (&long, wide, vec![]),
+        (&gable, deep, vec![gwin]),
+        (&back, wide, back_holes.clone()),
+        (&rear, deep, rear_holes.clone()),
+    ] {
+        kit::masonry(
+            &mut g,
+            &mut rng,
+            f,
+            len,
+            (0.0, EAVE - 0.5),
+            &holes,
+            Mat::Limestone,
+        );
+        kit::quoins(
+            &mut g,
+            &mut rng,
+            f,
+            len,
+            (0.0, EAVE - 0.55),
+            &holes,
+            Mat::Limestone,
+        );
+        f.boxed(
+            &mut g,
+            Mat::Oak,
+            kit::jitter(&mut rng, 0.04),
+            (-0.05, len + 0.05),
+            (EAVE - 0.55, EAVE),
+            (-WALL, 0.14),
+            kit::BEVEL,
+        );
     }
     kit::dress(&mut g, &mut rng, &back, &back_holes, false);
     kit::dress(&mut g, &mut rng, &rear, &rear_holes, false);
-    kit::casement(&mut g, &gable, gwin.u.0, gwin.z.0, gwin.u.1 - gwin.u.0, gwin.z.1 - gwin.z.0);
+    kit::casement(
+        &mut g,
+        &gable,
+        gwin.u.0,
+        gwin.z.0,
+        gwin.u.1 - gwin.u.0,
+        gwin.z.1 - gwin.z.0,
+    );
     let roof = Gable {
         centre: vec2((X0 + X1) * 0.5, (Y0 + Y1) * 0.5),
         ridge: Vec3::Y,
@@ -68,8 +107,14 @@ fn build(frame: usize) -> Model {
     // mouth in front.
     let faces = [
         (Frame::new(vec3(FX1, FY0, 0.0), Vec3::Y, Vec3::X), FY1 - FY0),
-        (Frame::new(vec3(FX1, FY1, 0.0), -Vec3::X, Vec3::Y), FX1 - FX0),
-        (Frame::new(vec3(FX0, FY0, 0.0), Vec3::X, -Vec3::Y), FX1 - FX0),
+        (
+            Frame::new(vec3(FX1, FY1, 0.0), -Vec3::X, Vec3::Y),
+            FX1 - FX0,
+        ),
+        (
+            Frame::new(vec3(FX0, FY0, 0.0), Vec3::X, -Vec3::Y),
+            FX1 - FX0,
+        ),
     ];
     let (mu, mz, mw, mh) = (0.9, 1.2, 3.8, 4.0);
     let mouth = kit::arched_hole(mu, mz, mw, mh);
@@ -80,30 +125,82 @@ fn build(frame: usize) -> Model {
     }
     // The top: a cornice, then two courses stepping in to the foot of the stack, as the painted
     // furnace's shoulders draw in to its chimney.
-    kit::block(&mut g, Mat::Limestone, 0.95, vec3(FX0 - 0.2, FY0 - 0.25, FH), vec3(FX1 + 0.25, FY1 + 0.25, FH + 0.55), kit::BEVEL);
+    kit::block(
+        &mut g,
+        Mat::Limestone,
+        0.95,
+        vec3(FX0 - 0.2, FY0 - 0.25, FH),
+        vec3(FX1 + 0.25, FY1 + 0.25, FH + 0.55),
+        kit::BEVEL,
+    );
     for (k, inset) in [(0usize, 0.55f32), (1, 1.15)] {
         let z0 = FH + 0.55 + k as f32 * 0.75;
         let (fx0, fx1, fy0, fy1) = (FX0 + inset, FX1 - inset, FY0 + inset, FY1 - inset);
         let ring = [
             (Frame::new(vec3(fx1, fy0, z0), Vec3::Y, Vec3::X), fy1 - fy0),
             (Frame::new(vec3(fx1, fy1, z0), -Vec3::X, Vec3::Y), fx1 - fx0),
-            (Frame::new(vec3(fx0, fy1, z0), -Vec3::Y, -Vec3::X), fy1 - fy0),
+            (
+                Frame::new(vec3(fx0, fy1, z0), -Vec3::Y, -Vec3::X),
+                fy1 - fy0,
+            ),
             (Frame::new(vec3(fx0, fy0, z0), Vec3::X, -Vec3::Y), fx1 - fx0),
         ];
         for (f, len) in &ring {
             kit::masonry(&mut g, &mut rng, f, *len, (0.0, 0.75), &[], Mat::Limestone);
         }
-        kit::block(&mut g, Mat::Mortar, 0.6, vec3(fx0, fy0, z0), vec3(fx1, fy1, z0 + 0.72), 0.0);
+        kit::block(
+            &mut g,
+            Mat::Mortar,
+            0.6,
+            vec3(fx0, fy0, z0),
+            vec3(fx1, fy1, z0 + 0.72),
+            0.0,
+        );
     }
     // The mouth, raised on steps, the fire roaring in it: embers heaped on the hearth and the
     // back of the firebox glowing.
     let mouth_f = &faces[0].0;
-    kit::arched_opening(&mut g, &mut rng, mouth_f, mu, mz, mw, mh, 2.2, Mat::Limestone);
+    kit::arched_opening(
+        &mut g,
+        &mut rng,
+        mouth_f,
+        mu,
+        mz,
+        mw,
+        mh,
+        2.2,
+        Mat::Limestone,
+    );
     // The firebox is lined with firebrick that the fire lights from inside (the lamp), a glowing
     // seam of embers along the back.
-    mouth_f.boxed(&mut g, Mat::Ore, 0.8, (mu, mu + mw), (mz, mz + mh), (-2.15, -2.05), 0.0);
-    mouth_f.boxed(&mut g, Mat::Ember, 0.6, (mu + 0.5, mu + mw - 0.5), (mz, mz + 1.0), (-2.05, -1.95), 0.0);
-    kit::steps(&mut g, &mut rng, mouth_f, mu - 0.7, mu + mw + 0.7, 3, mz / 3.0, 0.7);
+    mouth_f.boxed(
+        &mut g,
+        Mat::Ore,
+        0.8,
+        (mu, mu + mw),
+        (mz, mz + mh),
+        (-2.15, -2.05),
+        0.0,
+    );
+    mouth_f.boxed(
+        &mut g,
+        Mat::Ember,
+        0.6,
+        (mu + 0.5, mu + mw - 0.5),
+        (mz, mz + 1.0),
+        (-2.05, -1.95),
+        0.0,
+    );
+    kit::steps(
+        &mut g,
+        &mut rng,
+        mouth_f,
+        mu - 0.7,
+        mu + mw + 0.7,
+        3,
+        mz / 3.0,
+        0.7,
+    );
     let fire_at = mouth_f.at(mu + mw * 0.5, mz, -1.45);
     fire(&mut g, &mut rng, mouth_f, fire_at, frame);
     // Pokers and tongs leant by the mouth.
@@ -111,7 +208,16 @@ fn build(frame: usize) -> Model {
         let foot = mouth_f.at(u, 0.05, 1.1);
         let top = mouth_f.at(u - lean, 3.6, 0.2);
         kit::rod(&mut g, Mat::Iron, Mat::Iron, 1.0, foot, top, 0.09, 5);
-        kit::rod(&mut g, Mat::Iron, Mat::Iron, 1.0, foot, foot + (top - foot).normalize() * 0.6 + mouth_f.u * 0.3, 0.08, 4);
+        kit::rod(
+            &mut g,
+            Mat::Iron,
+            Mat::Iron,
+            1.0,
+            foot,
+            foot + (top - foot).normalize() * 0.6 + mouth_f.u * 0.3,
+            0.08,
+            4,
+        );
     }
 
     // The stack, rising from the stepped top in two stages, each capped like a chimney.
@@ -124,26 +230,75 @@ fn build(frame: usize) -> Model {
     let (sx0, sx1, sy0, sy1) = (X1, 5.0, Y0, -1.2);
     let bin_h = 1.4;
     for (o, a, b) in [
-        (vec3(sx0, sy0, 0.0), Vec3::X * (sx1 - sx0 - 0.8), Vec3::Y * 0.3),
-        (vec3(sx0, sy1 - 0.3, 0.0), Vec3::X * (sx1 - sx0 - 0.8), Vec3::Y * 0.3),
+        (
+            vec3(sx0, sy0, 0.0),
+            Vec3::X * (sx1 - sx0 - 0.8),
+            Vec3::Y * 0.3,
+        ),
+        (
+            vec3(sx0, sy1 - 0.3, 0.0),
+            Vec3::X * (sx1 - sx0 - 0.8),
+            Vec3::Y * 0.3,
+        ),
     ] {
         let n = (a.length() / 0.95).round().max(1.0) as usize;
         for i in 0..n {
             let along = a / n as f32;
             let shade = kit::jitter(&mut rng, 0.09);
-            kit::cuboid(&mut g, Mat::Plank, shade, o + along * i as f32 + along.normalize() * 0.03, along - along.normalize() * 0.06, b, Vec3::Z * bin_h, 0.05);
+            kit::cuboid(
+                &mut g,
+                Mat::Plank,
+                shade,
+                o + along * i as f32 + along.normalize() * 0.03,
+                along - along.normalize() * 0.06,
+                b,
+                Vec3::Z * bin_h,
+                0.05,
+            );
         }
     }
     // The roof stands high enough over the open front that the heap shows under it.
     let (rz, pitch, reach) = (EAVE - 0.6, 0.2, sx1 - sx0);
-    let eave = kit::lean_to(&mut g, &mut rng, Mat::Tile, vec3(sx0, (sy0 + sy1) * 0.5, rz), Vec3::Y, (sy1 - sy0) * 0.5 + 0.3, Vec3::X, pitch, reach);
+    let eave = kit::lean_to(
+        &mut g,
+        &mut rng,
+        Mat::Tile,
+        vec3(sx0, (sy0 + sy1) * 0.5, rz),
+        Vec3::Y,
+        (sy1 - sy0) * 0.5 + 0.3,
+        Vec3::X,
+        pitch,
+        reach,
+    );
     let x = sx1 - 0.6;
     for y in [sy0 + 0.4, sy1 - 0.4] {
-        kit::block(&mut g, Mat::Oak, kit::jitter(&mut rng, 0.05), vec3(x - 0.3, y - 0.3, 0.0), vec3(x + 0.3, y + 0.3, eave - 0.3), kit::BEVEL);
+        kit::block(
+            &mut g,
+            Mat::Oak,
+            kit::jitter(&mut rng, 0.05),
+            vec3(x - 0.3, y - 0.3, 0.0),
+            vec3(x + 0.3, y + 0.3, eave - 0.3),
+            kit::BEVEL,
+        );
     }
-    kit::block(&mut g, Mat::Oak, 0.95, vec3(sx1 - 1.0, sy0, eave - 0.8), vec3(sx1 - 0.2, sy1, eave - 0.25), kit::BEVEL);
+    kit::block(
+        &mut g,
+        Mat::Oak,
+        0.95,
+        vec3(sx1 - 1.0, sy0, eave - 0.8),
+        vec3(sx1 - 0.2, sy1, eave - 0.25),
+        kit::BEVEL,
+    );
     let heap = vec3((sx0 + sx1) * 0.5 + 0.3, (sy0 + sy1) * 0.5, 0.0);
-    kit::lathe(&mut g, Mat::Coal, 1.0, heap, Vec3::Z, &[(2.5, 0.0), (2.2, 1.0), (1.4, 2.2), (0.4, 3.0), (0.0, 3.1)], 14);
+    kit::lathe(
+        &mut g,
+        Mat::Coal,
+        1.0,
+        heap,
+        Vec3::Z,
+        &[(2.5, 0.0), (2.2, 1.0), (1.4, 2.2), (0.4, 3.0), (0.0, 3.1)],
+        14,
+    );
     for k in 0..9 {
         let a = k as f32 * 2.4;
         let r = 0.6 + 1.6 * ((k % 3) as f32 / 2.0);
@@ -152,20 +307,48 @@ fn build(frame: usize) -> Model {
     }
     // A few lumps spilled out of the open front.
     for k in 0..5 {
-        let p = vec3(sx1 - 0.3 + (k % 2) as f32 * 0.5, sy0 + 1.2 + k as f32 * 0.7, 0.2);
-        kit::stone(&mut g, &mut rng, Mat::Coal, p, Vec3::splat(0.5), k as f32 * 1.3);
+        let p = vec3(
+            sx1 - 0.3 + (k % 2) as f32 * 0.5,
+            sy0 + 1.2 + k as f32 * 0.7,
+            0.2,
+        );
+        kit::stone(
+            &mut g,
+            &mut rng,
+            Mat::Coal,
+            p,
+            Vec3::splat(0.5),
+            k as f32 * 1.3,
+        );
     }
 
     // Ore piled by the shed, iron bars stacked beside barrels at the right.
     for k in 0..7 {
         let a = k as f32 * 2.2;
-        let p = vec3(6.3 + a.cos() * 0.75, -1.9 + a.sin() * 0.85, if k == 6 { 0.5 } else { 0.0 });
+        let p = vec3(
+            6.3 + a.cos() * 0.75,
+            -1.9 + a.sin() * 0.85,
+            if k == 6 { 0.5 } else { 0.0 },
+        );
         kit::stone(&mut g, &mut rng, Mat::Ore, p, vec3(0.75, 0.65, 0.55), a);
     }
     for row in 0..3 {
         for k in 0..(4 - row) {
-            let o = vec3(4.4 + k as f32 * 0.55 + row as f32 * 0.27, 2.4, row as f32 * 0.32);
-            kit::cuboid(&mut g, Mat::Iron, kit::jitter(&mut rng, 0.08) * 1.25, o, Vec3::X * 0.45, Vec3::Y * 1.8, Vec3::Z * 0.3, 0.06);
+            let o = vec3(
+                4.4 + k as f32 * 0.55 + row as f32 * 0.27,
+                2.4,
+                row as f32 * 0.32,
+            );
+            kit::cuboid(
+                &mut g,
+                Mat::Iron,
+                kit::jitter(&mut rng, 0.08) * 1.25,
+                o,
+                Vec3::X * 0.45,
+                Vec3::Y * 1.8,
+                Vec3::Z * 0.3,
+                0.06,
+            );
         }
     }
     kit::barrel(&mut g, &mut rng, vec3(5.4, 6.1, 0.0), 1.0, 2.2, Mat::Plank);
@@ -174,7 +357,12 @@ fn build(frame: usize) -> Model {
 
     Model {
         geo: g,
-        emitters: vec![(Emit::Soot, top), (Emit::Sparks, top), (Emit::Glow, top - Vec3::Z * 0.2), (Emit::Glow, fire_at + Vec3::Z * 0.6)],
+        emitters: vec![
+            (Emit::Soot, top),
+            (Emit::Sparks, top),
+            (Emit::Glow, top - Vec3::Z * 0.2),
+            (Emit::Glow, fire_at + Vec3::Z * 0.6),
+        ],
         lamp: Some((mouth_f.at(mu + mw * 0.5, mz + 1.4, -1.3), 1.3)),
         ..Default::default()
     }
@@ -184,28 +372,64 @@ fn build(frame: usize) -> Model {
 /// through, and tongues of flame, each red-orange outside, orange within and yellow-white at
 /// its heart, leaning a little towards the mouth. `frame` (0..[`FIRE_FRAMES`]) sets how they lick.
 fn fire(g: &mut Geo, rng: &mut Rng, f: &Frame, hearth: Vec3, frame: usize) {
-    kit::lathe(g, Mat::Ember, 0.7, hearth, Vec3::Z, &[(1.35, 0.0), (1.2, 0.2), (0.7, 0.38), (0.0, 0.45)], 14);
+    kit::lathe(
+        g,
+        Mat::Ember,
+        0.7,
+        hearth,
+        Vec3::Z,
+        &[(1.35, 0.0), (1.2, 0.2), (0.7, 0.38), (0.0, 0.45)],
+        14,
+    );
     for k in 0..12 {
         let a = k as f32 * 2.4;
         let r = 0.4 + 1.2 * ((k % 4) as f32 / 3.0);
-        let p = hearth + f.u * (a.cos() * r) + f.n * (a.sin() * r * 0.6) + Vec3::Z * (0.4 - r * 0.2);
+        let p =
+            hearth + f.u * (a.cos() * r) + f.n * (a.sin() * r * 0.6) + Vec3::Z * (0.4 - r * 0.2);
         let mat = if k % 4 == 0 { Mat::Coal } else { Mat::Ember };
         kit::stone(g, rng, mat, p, Vec3::splat(0.42), a);
     }
     g.one_part(|g| {
         // A white-hot heart low in the fire, the brightest thing on the map.
         let heart = [(1.15, 0.0), (1.25, 0.35), (0.9, 0.85), (0.0, 1.2)];
-        kit::lathe(g, Mat::Blaze, 1.0, hearth + f.n * 0.3 + Vec3::Z * 0.25, Vec3::Z, &heart, 12);
-        for (i, (du, h)) in [(-1.3f32, 1.9f32), (-0.65, 2.8), (0.0, 3.5), (0.65, 2.7), (1.3, 2.0)].into_iter().enumerate() {
+        kit::lathe(
+            g,
+            Mat::Blaze,
+            1.0,
+            hearth + f.n * 0.3 + Vec3::Z * 0.25,
+            Vec3::Z,
+            &heart,
+            12,
+        );
+        for (i, (du, h)) in [
+            (-1.3f32, 1.9f32),
+            (-0.65, 2.8),
+            (0.0, 3.5),
+            (0.65, 2.7),
+            (1.3, 2.0),
+        ]
+        .into_iter()
+        .enumerate()
+        {
             // Each tongue rises and falls and sways a little from frame to frame.
             let w = ((i * 7 + frame * 3) % 5) as f32 / 4.0;
             let h = h * (0.82 + 0.36 * w);
             let sway = (((i + frame) % 3) as f32 - 1.0) * 0.16;
             let axis = (Vec3::Z + f.u * sway + f.n * 0.1).normalize();
             let base = hearth + f.u * du + Vec3::Z * 0.3;
-            for (mat, shade, k, out) in [(Mat::Flame, 1.0, 1.0, 0.0), (Mat::Ember, 0.85, 0.74, 0.24), (Mat::Blaze, 1.0, 0.5, 0.42)] {
+            for (mat, shade, k, out) in [
+                (Mat::Flame, 1.0, 1.0, 0.0),
+                (Mat::Ember, 0.85, 0.74, 0.24),
+                (Mat::Blaze, 1.0, 0.5, 0.42),
+            ] {
                 let (r, h) = (0.72 * k, h * (0.55 + 0.45 * k));
-                let profile = [(r * 0.85, 0.0), (r, h * 0.25), (r * 0.8, h * 0.5), (r * 0.42, h * 0.76), (0.0, h)];
+                let profile = [
+                    (r * 0.85, 0.0),
+                    (r, h * 0.25),
+                    (r * 0.8, h * 0.5),
+                    (r * 0.42, h * 0.76),
+                    (0.0, h),
+                ];
                 kit::lathe(g, mat, shade, base + f.n * out, axis, &profile, 10);
             }
         }

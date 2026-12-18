@@ -21,7 +21,12 @@ pub enum RuinKind {
 }
 
 impl RuinKind {
-    pub const ALL: [RuinKind; 4] = [RuinKind::Watchtower, RuinKind::HarbourLight, RuinKind::Shrine, RuinKind::StoneRing];
+    pub const ALL: [RuinKind; 4] = [
+        RuinKind::Watchtower,
+        RuinKind::HarbourLight,
+        RuinKind::Shrine,
+        RuinKind::StoneRing,
+    ];
 
     /// The ruin a region of this kind gets, if any (the seat has the headquarters).
     pub fn of(region: RegionKind) -> Option<RuinKind> {
@@ -103,7 +108,11 @@ impl Ruins {
 
     /// The ruin covering `n`, if any.
     pub fn at(&self, n: NodeId) -> Option<&Ruin> {
-        self.by_node.get(n as usize).copied().flatten().map(|i| &self.list[i as usize])
+        self.by_node
+            .get(n as usize)
+            .copied()
+            .flatten()
+            .map(|i| &self.list[i as usize])
     }
 
     /// Nothing may be built, flagged or planted here, and settlers off the roads go round: a
@@ -133,7 +142,9 @@ impl Ruins {
     pub fn can_step(&self, map: &Map, from: NodeId, to: NodeId) -> bool {
         match (self.at(to), self.at(from)) {
             (None, _) => true,
-            (Some(r), Some(here)) if r.node == here.node => map.dist(to, r.node) > map.dist(from, r.node),
+            (Some(r), Some(here)) if r.node == here.node => {
+                map.dist(to, r.node) > map.dist(from, r.node)
+            }
             _ => false,
         }
     }
@@ -148,7 +159,11 @@ impl Ruins {
     pub(crate) fn of_loaded(world: &World) -> Ruins {
         let map = &world.map;
         let fresh = Map::generate(map.w, map.h, world.seed);
-        let pristine = if fresh.terrain == map.terrain && fresh.height == map.height { fresh.object } else { map.object.clone() };
+        let pristine = if fresh.terrain == map.terrain && fresh.height == map.height {
+            fresh.object
+        } else {
+            map.object.clone()
+        };
         Self::derive(world, &pristine)
     }
 
@@ -161,10 +176,26 @@ impl Ruins {
         // older save put on one ruin never moves another.
         let mut taken: Vec<(NodeId, RuinKind)> = Vec::new();
         for region in regions.all() {
-            let Some(kind) = RuinKind::of(region.kind) else { continue };
-            let site = Site { map, pristine, regions: &regions, hq, seed: world.seed, region: region.id, kind };
-            let Some(node) = site.best(&taken) else { continue };
-            let variant = taken.iter().filter(|&&(_, k)| k == kind).count().min(u8::MAX as usize) as u8;
+            let Some(kind) = RuinKind::of(region.kind) else {
+                continue;
+            };
+            let site = Site {
+                map,
+                pristine,
+                regions: &regions,
+                hq,
+                seed: world.seed,
+                region: region.id,
+                kind,
+            };
+            let Some(node) = site.best(&taken) else {
+                continue;
+            };
+            let variant = taken
+                .iter()
+                .filter(|&&(_, k)| k == kind)
+                .count()
+                .min(u8::MAX as usize) as u8;
             taken.push((node, kind));
             let footprint = disc(map, node, kind.radius());
             // An older save may have put something here before ruins existed.
@@ -173,7 +204,15 @@ impl Ruins {
                 map.object[i] == Object::None && map.road[i].is_none() && !world.reserved[i]
             });
             if clear {
-                list.push(Ruin { kind, region: region.id, node, footprint, name: kind.title(&region.root), variant, arch: None });
+                list.push(Ruin {
+                    kind,
+                    region: region.id,
+                    node,
+                    footprint,
+                    name: kind.title(&region.root),
+                    variant,
+                    arch: None,
+                });
             }
         }
         let mut by_node = vec![None; map.len()];
@@ -193,7 +232,12 @@ impl Ruins {
                 arches[n as usize] = true;
             }
         }
-        Ruins { list, by_node, hq_arch, arches }
+        Ruins {
+            list,
+            by_node,
+            hq_arch,
+            arches,
+        }
     }
 }
 
@@ -216,7 +260,13 @@ fn hq_arch(world: &World, pristine: &[Object], by_node: &[Option<u8>]) -> Option
                 && by_node[i].is_none()
         })
         .collect();
-    spots.sort_by_key(|&n| (map.xy(n).1.abs_diff(hy), std::cmp::Reverse(map.dist(n, flag)), n));
+    spots.sort_by_key(|&n| {
+        (
+            map.xy(n).1.abs_diff(hy),
+            std::cmp::Reverse(map.dist(n, flag)),
+            n,
+        )
+    });
     spots.into_iter().find(|&n| {
         let i = n as usize;
         map.object[i] == Object::None && !world.reserved[i]
@@ -245,7 +295,9 @@ fn ruin_arch(
             map.dist(n, ruin.node) == ring
                 && map.is_interior(n)
                 && map.terrain[i] != Terrain::Water
-                && map.neighbors(n).all(|o| map.terrain[o as usize] != Terrain::Water)
+                && map
+                    .neighbors(n)
+                    .all(|o| map.terrain[o as usize] != Terrain::Water)
                 && pristine[i] == Object::None
                 && by_node[i].is_none()
                 && !arches[i]
@@ -292,13 +344,33 @@ struct Site<'a> {
 impl Site<'_> {
     /// Rules from strict to lenient: the first that leaves any spot wins.
     const PASSES: [Rules; 3] = [
-        Rules { from_hq: 10, spacing: 10, spread: 2, in_region: true },
-        Rules { from_hq: 9, spacing: 8, spread: 3, in_region: true },
-        Rules { from_hq: 8, spacing: 6, spread: 4, in_region: false },
+        Rules {
+            from_hq: 10,
+            spacing: 10,
+            spread: 2,
+            in_region: true,
+        },
+        Rules {
+            from_hq: 9,
+            spacing: 8,
+            spread: 3,
+            in_region: true,
+        },
+        Rules {
+            from_hq: 8,
+            spacing: 6,
+            spread: 4,
+            in_region: false,
+        },
     ];
 
     // Across the shrine's wider yard the outer ground can vary more than the slab's footing.
-    const SHRINE_FALLBACK: Rules = Rules { from_hq: 8, spacing: 6, spread: 8, in_region: false };
+    const SHRINE_FALLBACK: Rules = Rules {
+        from_hq: 8,
+        spacing: 6,
+        spread: 8,
+        in_region: false,
+    };
 
     fn best(&self, taken: &[(NodeId, RuinKind)]) -> Option<NodeId> {
         let fallback = (self.kind == RuinKind::Shrine).then_some(&Self::SHRINE_FALLBACK);
@@ -318,7 +390,9 @@ impl Site<'_> {
             return false;
         }
         if map.dist(n, self.hq) < rules.from_hq
-            || taken.iter().any(|&(t, kind)| map.dist(n, t) < rules.spacing.max(r + kind.radius() + 1))
+            || taken
+                .iter()
+                .any(|&(t, kind)| map.dist(n, t) < rules.spacing.max(r + kind.radius() + 1))
         {
             return false;
         }
@@ -331,12 +405,23 @@ impl Site<'_> {
         }
         let feet = disc(map, n, r);
         let dry = |m: &NodeId| map.terrain[*m as usize] != Terrain::Water;
-        if feet.iter().filter(|m| dry(m)).any(|&m| self.pristine[m as usize] != Object::None) {
+        if feet
+            .iter()
+            .filter(|m| dry(m))
+            .any(|&m| self.pristine[m as usize] != Object::None)
+        {
             return false;
         }
-        let heights = feet.iter().filter(|m| dry(m)).map(|&m| map.height[m as usize]);
+        let heights = feet
+            .iter()
+            .filter(|m| dry(m))
+            .map(|&m| map.height[m as usize]);
         let (lo, hi) = heights.fold((i32::MAX, i32::MIN), |(lo, hi), h| (lo.min(h), hi.max(h)));
-        let spread = if terrain == Terrain::Mountain { rules.spread + 2 } else { rules.spread };
+        let spread = if terrain == Terrain::Mountain {
+            rules.spread + 2
+        } else {
+            rules.spread
+        };
         if hi - lo > spread as i32 {
             return false;
         }
@@ -351,12 +436,17 @@ impl Site<'_> {
                 return false;
             }
         }
-        let wet = map.neighbors(n).filter(|&m| map.terrain[m as usize] == Terrain::Water).count();
+        let wet = map
+            .neighbors(n)
+            .filter(|&m| map.terrain[m as usize] == Terrain::Water)
+            .count();
         match self.kind {
             // Half in the water: open water on one side, a firm bank on the other.
             RuinKind::HarbourLight => terrain == Terrain::Grass && (2..=4).contains(&wet),
             RuinKind::Watchtower => terrain != Terrain::Water && wet == 0 && feet.iter().all(dry),
-            RuinKind::Shrine | RuinKind::StoneRing => terrain == Terrain::Grass && feet.iter().all(dry),
+            RuinKind::Shrine | RuinKind::StoneRing => {
+                terrain == Terrain::Grass && feet.iter().all(dry)
+            }
         }
     }
 
@@ -367,7 +457,9 @@ impl Site<'_> {
         let mut score = map.height[n as usize] as i64 * 4;
         for &m in &feet {
             let i = m as usize;
-            let flat = map.neighbors(m).all(|o| (map.height[o as usize] - map.height[i]).abs() <= 1);
+            let flat = map
+                .neighbors(m)
+                .all(|o| (map.height[o as usize] - map.height[i]).abs() <= 1);
             if map.terrain[i] == Terrain::Grass && flat {
                 score -= 5;
             }
@@ -380,7 +472,10 @@ impl Site<'_> {
         // Out where the settlers will find it, not on the doorstep.
         score += map.dist(n, self.hq).min(22) as i64;
         if self.kind == RuinKind::HarbourLight {
-            let wet = map.neighbors(n).filter(|&m| map.terrain[m as usize] == Terrain::Water).count();
+            let wet = map
+                .neighbors(n)
+                .filter(|&m| map.terrain[m as usize] == Terrain::Water)
+                .count();
             score += 6 * wet.min(3) as i64;
         }
         // A seeded tiebreak, so equal spots don't always resolve towards one corner.

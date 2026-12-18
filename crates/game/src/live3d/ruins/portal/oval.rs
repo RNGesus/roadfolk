@@ -10,7 +10,9 @@ const CORNERS: [Vec2; 4] = [vec2(1., 1.), vec2(-1., 1.), vec2(-1., -1.), vec2(1.
 /// the next one. Rune colours get another ~20% of brightness in the shader.
 fn facet<const N: usize>(g: &mut Geo, mat: Mat, corners: [(Vec3, Vec3); N]) {
     let points = corners.map(|(p, _)| p);
-    let n = (points[1] - points[0]).cross(points[N - 1] - points[0]).normalize();
+    let n = (points[1] - points[0])
+        .cross(points[N - 1] - points[0])
+        .normalize();
     let first = g.vertices.len();
     g.face(mat, 1., n, &points, &[Vec2::ZERO; N]);
     for (v, (_, rgb)) in g.vertices[first..].iter_mut().zip(corners) {
@@ -25,9 +27,19 @@ fn crystal(g: &mut Geo, active: bool) {
     let table = CORNERS.map(|p| (p * 0.40).extend(1.83));
     let girdle = CORNERS.map(|p| (p * 1.02).extend(1.12));
     let (dark, teal, mint, glint) = if active {
-        (vec3(3., 40., 48.), vec3(5., 121., 117.), vec3(23., 212., 189.), vec3(179., 247., 229.))
+        (
+            vec3(3., 40., 48.),
+            vec3(5., 121., 117.),
+            vec3(23., 212., 189.),
+            vec3(179., 247., 229.),
+        )
     } else {
-        (vec3(25., 59., 66.), vec3(56., 139., 142.), vec3(98., 195., 186.), vec3(191., 250., 234.))
+        (
+            vec3(25., 59., 66.),
+            vec3(56., 139., 142.),
+            vec3(98., 195., 186.),
+            vec3(191., 250., 234.),
+        )
     };
     g.one_part(|g| {
         for (i, tone) in [0.78, 1.05, 0.68, 0.94].into_iter().enumerate() {
@@ -41,9 +53,26 @@ fn crystal(g: &mut Geo, active: bool) {
                 // With only sky lighting these faces go black in the socket.
                 let base = dark * 0.66;
                 let top = teal * (0.55 * tone);
-                facet(g, Mat::RuneCyan, [(foot(u), base), (foot(v), base), (low(v), top)]);
-                facet(g, Mat::RuneCyan, [(foot(u), dark), (low(v), top * 0.7), (low(u), top * 1.2)]);
-                facet(g, gem, [(low(u), teal * tone), (low(v), teal * tone), (v, mint * tone), (u, mint * tone)]);
+                facet(
+                    g,
+                    Mat::RuneCyan,
+                    [(foot(u), base), (foot(v), base), (low(v), top)],
+                );
+                facet(
+                    g,
+                    Mat::RuneCyan,
+                    [(foot(u), dark), (low(v), top * 0.7), (low(u), top * 1.2)],
+                );
+                facet(
+                    g,
+                    gem,
+                    [
+                        (low(u), teal * tone),
+                        (low(v), teal * tone),
+                        (v, mint * tone),
+                        (u, mint * tone),
+                    ],
+                );
             }
             let shoulder = |v: Vec3| (v.truncate() * 1.12).extend(1.79);
             let (l, r) = (shoulder(table[i]), shoulder(table[j]));
@@ -56,8 +85,21 @@ fn crystal(g: &mut Geo, active: bool) {
             facet(g, gem, [(l, dark * tone), (mid, teal * tone), (star, dark)]);
             facet(g, gem, [(star, teal * tone), (mid, dark), (r, teal * 0.64)]);
             facet(g, gem, [(l, teal), (star, mint * tone), (r, teal * tone)]);
-            facet(g, gem, [(mid, dark * tone), (b, teal * tone), (r, mint * tone)]);
-            facet(g, gem, [(l, flash), (r, mint * tone), (table[j], flash), (table[i], flash)]);
+            facet(
+                g,
+                gem,
+                [(mid, dark * tone), (b, teal * tone), (r, mint * tone)],
+            );
+            facet(
+                g,
+                gem,
+                [
+                    (l, flash),
+                    (r, mint * tone),
+                    (table[j], flash),
+                    (table[i], flash),
+                ],
+            );
         }
         let top = if active { mint } else { teal.lerp(mint, 0.29) };
         facet(g, gem, table.map(|v| (v, top * (0.9 + v.x * 0.5))));
@@ -96,17 +138,27 @@ fn flagstone(g: &mut Geo, rng: &mut Rng, centre: Vec2, half: Vec2, top: f32, ton
         let long = end > 2.;
         let exposed = centre.dot(out) > 2.;
         let cuts = if long { 10 } else { 4 };
-        let nick = if long { [4, 5, 6, 4][i] } else { 1 + (rng.f() * 3.) as usize };
+        let nick = if long {
+            [4, 5, 6, 4][i]
+        } else {
+            1 + (rng.f() * 3.) as usize
+        };
         let left = rng.range(0.065, 0.09) - end;
         let right = end - rng.range(0.065, 0.09);
         for j in 0..=cuts {
             let t = j as f32 / cuts as f32;
-            let chip = if exposed && j == nick { rng.range(0.11, 0.18) } else { 0. };
-            let edge = centre + out * (half.dot(out.abs()) - 0.006) + along * (left + (right - left) * t);
+            let chip = if exposed && j == nick {
+                rng.range(0.11, 0.18)
+            } else {
+                0.
+            };
+            let edge =
+                centre + out * (half.dot(out.abs()) - 0.006) + along * (left + (right - left) * t);
             let foot = edge.extend(-0.02);
             let bevel = rng.range(0.05, 0.08) * if corner { 1.35 } else { 1. };
             let shoulder = (edge - out * (chip * 0.54)).extend(top - bevel - chip * 0.7);
-            let lip = (edge - out * (rng.range(0.045, 0.065) + chip) - along * ((t - 0.5) * 0.09)).extend(top);
+            let lip = (edge - out * (rng.range(0.045, 0.065) + chip) - along * ((t - 0.5) * 0.09))
+                .extend(top);
             rim.push([foot, shoulder, lip]);
             if chip > 0. && long && i != 2 {
                 split(g, lip, -out, rng.range(0.62, 1.08));
@@ -121,22 +173,43 @@ fn flagstone(g: &mut Geo, rng: &mut Rng, centre: Vec2, half: Vec2, top: f32, ton
         // exposed corners still catch a line of light at eye level.
         let side = stone * vec3(1.06, 1.03, 0.98) * rng.range(0.87, 0.96);
         let shoulder = side * if corner { 1.16 } else { 1. };
-        facet(g, Mat::Brownstone, [(a, side * 0.63), (d, side * 0.63), (e, shoulder), (b, shoulder)]);
+        facet(
+            g,
+            Mat::Brownstone,
+            [
+                (a, side * 0.63),
+                (d, side * 0.63),
+                (e, shoulder),
+                (b, shoulder),
+            ],
+        );
         // Warmer planes face the sun on the left. Fresh breaks catch it
         // in a thin pale line which fades back into the weathered surface.
         let sun = ((c.x - c.y) * 0.18 + 0.38).clamp(0., 1.);
         let warm = stone * vec3(1.29, 1.19, 0.98);
         let edge = stone.lerp(warm, sun) * rng.range(1.04, 1.13);
-        facet(g, Mat::Brownstone, [(b, shoulder), (e, shoulder), (f, edge), (c, edge)]);
+        facet(
+            g,
+            Mat::Brownstone,
+            [(b, shoulder), (e, shoulder), (f, edge), (c, edge)],
+        );
         let first = g.vertices.len();
         // Leave the cap darker within its bevel so it keeps its shape
         // when seen through the crystal's halo.
         let cap = stone * if corner { 0.80 } else { 1. };
         let face = stone.lerp(warm, 0.48 * sun) * if corner { 0.91 } else { 1. };
-        facet(g, Mat::Brownstone, [(centre.extend(top), cap), (c, face), (f, face)]);
+        facet(
+            g,
+            Mat::Brownstone,
+            [(centre.extend(top), cap), (c, face), (f, face)],
+        );
         tower_rim(g, first, c, f);
         let bottom = stone * 0.6;
-        facet(g, Mat::Brownstone, [(centre.extend(a.z), bottom), (d, bottom), (a, bottom)]);
+        facet(
+            g,
+            Mat::Brownstone,
+            [(centre.extend(a.z), bottom), (d, bottom), (a, bottom)],
+        );
     }
 }
 
@@ -145,7 +218,14 @@ const COURSE_TOP: f32 = 0.08;
 fn plinth(g: &mut Geo, active: bool) {
     // A continuous lower course shows through the joints and under the
     // chipped edges. The corner blocks stand proud of the long flags.
-    super::kit::block(g, Mat::Brownstone, 0.73, vec3(-3.79, -3.79, -0.84), vec3(3.79, 3.79, COURSE_TOP), 0.);
+    super::kit::block(
+        g,
+        Mat::Brownstone,
+        0.73,
+        vec3(-3.79, -3.79, -0.84),
+        vec3(3.79, 3.79, COURSE_TOP),
+        0.,
+    );
     let mut rng = Rng::new(52);
     let courses = [(-2.98, 0.88), (0., 2.10), (2.98, 0.88)];
     for (i, (x, w)) in courses.into_iter().enumerate() {
@@ -162,14 +242,27 @@ fn plinth(g: &mut Geo, active: bool) {
     // The small plate lives entirely in the stone's contact shadow. Paint
     // the reflected light from the socket out to the warm stone at the brass.
     g.one_part(|g| {
-        let inner = if active { vec3(18., 170., 149.) } else { vec3(90., 79., 72.) };
-        let brass = if active { vec3(89., 143., 127.) } else { vec3(124., 107., 92.) };
+        let inner = if active {
+            vec3(18., 170., 149.)
+        } else {
+            vec3(90., 79., 72.)
+        };
+        let brass = if active {
+            vec3(89., 143., 127.)
+        } else {
+            vec3(124., 107., 92.)
+        };
         for i in 0..4 {
             let (a, b) = (CORNERS[i], CORNERS[(i + 1) % 4]);
             // After the turn into a diamond, the two corners where x and y
             // differ sit under the feet of the oval and catch extra light.
             let spill = |p: Vec2| if active && p.x != p.y { 0.12 } else { 0. };
-            let rim = |p: Vec2| ((p * 1.78).extend(0.56), brass * (1. + p.x * 0.06 + spill(p) * 0.5));
+            let rim = |p: Vec2| {
+                (
+                    (p * 1.78).extend(0.56),
+                    brass * (1. + p.x * 0.06 + spill(p) * 0.5),
+                )
+            };
             let socket = |p: Vec2| ((p * 0.92).extend(0.54), inner * (1. + spill(p)));
             facet(g, Mat::RuneCyan, [rim(a), rim(b), socket(b), socket(a)]);
         }
@@ -179,8 +272,18 @@ fn plinth(g: &mut Geo, active: bool) {
     // dip at the occasional dent without opening a seam at either mitre.
     const LIP: f32 = 0.71;
     for (mat, profile, colour, cuts) in [
-        (Mat::Gold, [(2.13, 0.51), (2.05, LIP), (1.84, LIP), (1.78, 0.56)], vec3(202., 159., 83.), 9),
-        (Mat::Iron, [(0.92, 0.54), (0.89, 0.57), (0.84, 0.57), (0.75, 0.52)], vec3(112., 105., 90.), 1),
+        (
+            Mat::Gold,
+            [(2.13, 0.51), (2.05, LIP), (1.84, LIP), (1.78, 0.56)],
+            vec3(202., 159., 83.),
+            9,
+        ),
+        (
+            Mat::Iron,
+            [(0.92, 0.54), (0.89, 0.57), (0.84, 0.57), (0.75, 0.52)],
+            vec3(112., 105., 90.),
+            1,
+        ),
     ] {
         g.one_part(|g| {
             for i in 0..4 {
@@ -206,7 +309,11 @@ fn plinth(g: &mut Geo, active: bool) {
                         if active && mat == Mat::Gold && k == 2 {
                             // Catch the pool of light on the inward bevel.
                             // The strip is visible from across the jewel at eye level.
-                            facet(g, Mat::RuneCyan, face.map(|(p, rgb)| (p, rgb.lerp(vec3(16., 172., 154.), 0.78))));
+                            facet(
+                                g,
+                                Mat::RuneCyan,
+                                face.map(|(p, rgb)| (p, rgb.lerp(vec3(16., 172., 154.), 0.78))),
+                            );
                         } else {
                             facet(g, mat, face);
                         }
@@ -285,7 +392,9 @@ pub(super) fn base(active: bool, ground: impl Fn(Vec2) -> f32) -> Geo {
     let normals = fit.inverse().transpose();
     for v in &mut g.vertices {
         v.position = fit * v.position;
-        v.normal = (normals * v.normal.truncate()).normalize().extend(v.normal.w);
+        v.normal = (normals * v.normal.truncate())
+            .normalize()
+            .extend(v.normal.w);
     }
     g
 }
@@ -319,8 +428,14 @@ mod tests {
     fn corners_and_crystal_rise_above_the_flags() {
         let mut g = Geo::default();
         plinth(&mut g, false);
-        let height = |p: Vec2| g.vertices.iter().map(|v| v.position)
-            .filter(|v| v.truncate().distance(p) < 0.5).map(|v| v.z).fold(0., f32::max);
+        let height = |p: Vec2| {
+            g.vertices
+                .iter()
+                .map(|v| v.position)
+                .filter(|v| v.truncate().distance(p) < 0.5)
+                .map(|v| v.z)
+                .fold(0., f32::max)
+        };
         let paving = height(vec2(3., 0.));
         assert!(paving > height(Vec2::ZERO));
         for corner in CORNERS {
@@ -352,8 +467,12 @@ mod tests {
                 }
                 for tri in g.indices.as_chunks::<3>().0 {
                     let p = tri.map(|i| g.vertices[i as usize].position);
-                    assert!(p.iter().all(|v| v.z <= 2.35) || p.iter().all(|v| v.z >= 7.7)
-                        || p.iter().all(|v| v.x >= 1.7) || p.iter().all(|v| v.x <= -1.7));
+                    assert!(
+                        p.iter().all(|v| v.z <= 2.35)
+                            || p.iter().all(|v| v.z >= 7.7)
+                            || p.iter().all(|v| v.x >= 1.7)
+                            || p.iter().all(|v| v.x <= -1.7)
+                    );
                 }
             }
         }

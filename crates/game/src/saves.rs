@@ -92,21 +92,29 @@ impl Meta {
             speed: 1,
         };
         for line in text.lines() {
-            let Some((k, v)) = line.split_once('=') else { continue };
+            let Some((k, v)) = line.split_once('=') else {
+                continue;
+            };
             match k {
                 "name" => m.name = v.to_owned(),
                 "saved" => m.saved = v.parse().unwrap_or(0.0),
                 "seed" => m.seed = v.parse().unwrap_or(0),
                 "seed_text" => m.seed_text = v.to_owned(),
                 "size" => {
-                    if let Some(size) = v.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))) {
+                    if let Some(size) = v
+                        .split_once('x')
+                        .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
+                    {
                         m.size = size;
                     }
                 }
                 "tick" => m.tick = v.parse().unwrap_or(0),
                 "buildings" => m.buildings = v.parse().unwrap_or(0),
                 "cam" => {
-                    if let Some((x, y)) = v.split_once(',').and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?))) {
+                    if let Some((x, y)) = v
+                        .split_once(',')
+                        .and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)))
+                    {
                         m.cam = (x, y);
                     }
                 }
@@ -120,7 +128,11 @@ impl Meta {
 
     /// The seed as shown to the player.
     pub fn seed_label(&self) -> String {
-        if self.seed_text.is_empty() { self.seed.to_string() } else { self.seed_text.clone() }
+        if self.seed_text.is_empty() {
+            self.seed.to_string()
+        } else {
+            self.seed_text.clone()
+        }
     }
 }
 
@@ -129,7 +141,12 @@ pub fn encode(meta: &Meta, world: &World) -> Vec<u8> {
     out.extend_from_slice(meta.to_text().as_bytes());
     // Buildings are append-only. A cosmetic date per slot keeps the simulation
     // body byte-compatible, including with readers that predate weathering.
-    let dates = world.buildings.iter().map(|b| b.completed_at.to_string()).collect::<Vec<_>>().join(",");
+    let dates = world
+        .buildings
+        .iter()
+        .map(|b| b.completed_at.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
     out.extend_from_slice(format!("completed={dates}\n").as_bytes());
     out.push(0);
     out.extend_from_slice(&world.to_bytes());
@@ -147,7 +164,10 @@ fn split(bytes: &[u8]) -> Option<(&str, &[u8])> {
 pub fn decode(bytes: &[u8]) -> Result<(Meta, World), String> {
     let (meta, world) = split(bytes).ok_or("not a Roadfolk save")?;
     let mut world = World::from_bytes(world).map_err(|e| e.to_string())?;
-    if let Some(dates) = meta.lines().find_map(|line| line.strip_prefix("completed=")) {
+    if let Some(dates) = meta
+        .lines()
+        .find_map(|line| line.strip_prefix("completed="))
+    {
         for (b, date) in world.buildings.iter_mut().zip(dates.split(',')) {
             if let Some(t) = date.parse::<u64>().ok().filter(|&t| t <= world.tick) {
                 b.completed_at = t;
@@ -178,16 +198,30 @@ pub fn list() -> Vec<SlotInfo> {
 }
 
 pub fn info(slot: Slot) -> SlotInfo {
-    let Some(bytes) = store::read(&slot.key()) else { return SlotInfo { slot, meta: None, problem: None } };
+    let Some(bytes) = store::read(&slot.key()) else {
+        return SlotInfo {
+            slot,
+            meta: None,
+            problem: None,
+        };
+    };
     match split(&bytes) {
-        None => SlotInfo { slot, meta: Some(Meta::parse("name=(unreadable)")), problem: Some("not a Roadfolk save".into()) },
+        None => SlotInfo {
+            slot,
+            meta: Some(Meta::parse("name=(unreadable)")),
+            problem: Some("not a Roadfolk save".into()),
+        },
         Some((meta, world)) => {
             let problem = match World::format_of(world) {
                 Some(sim::save::FORMAT) => None,
                 Some(v) => Some(sim::save::LoadError::Version(v).to_string()),
                 None => Some("the save is damaged".into()),
             };
-            SlotInfo { slot, meta: Some(Meta::parse(meta)), problem }
+            SlotInfo {
+                slot,
+                meta: Some(Meta::parse(meta)),
+                problem,
+            }
         }
     }
 }
@@ -197,7 +231,13 @@ pub fn latest() -> Option<SlotInfo> {
     list()
         .into_iter()
         .filter(SlotInfo::loadable)
-        .max_by(|a, b| a.meta.as_ref().map(|m| m.saved).unwrap_or(0.0).total_cmp(&b.meta.as_ref().map(|m| m.saved).unwrap_or(0.0)))
+        .max_by(|a, b| {
+            a.meta
+                .as_ref()
+                .map(|m| m.saved)
+                .unwrap_or(0.0)
+                .total_cmp(&b.meta.as_ref().map(|m| m.saved).unwrap_or(0.0))
+        })
 }
 
 pub fn save(slot: Slot, meta: &Meta, world: &World) -> Result<(), String> {
@@ -226,7 +266,10 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Options {
-        Options { scale: None, autosave: 2 }
+        Options {
+            scale: None,
+            autosave: 2,
+        }
     }
 }
 
@@ -236,7 +279,10 @@ pub const AUTOSAVE_CHOICES: [u32; 5] = [0, 1, 2, 5, 10];
 
 impl Options {
     pub fn load() -> Options {
-        store::read(OPTIONS_KEY).and_then(|b| String::from_utf8(b).ok()).map(|t| Options::parse(&t)).unwrap_or_default()
+        store::read(OPTIONS_KEY)
+            .and_then(|b| String::from_utf8(b).ok())
+            .map(|t| Options::parse(&t))
+            .unwrap_or_default()
     }
 
     pub fn save(&self) {
@@ -248,9 +294,17 @@ impl Options {
     fn parse(text: &str) -> Options {
         let mut o = Options::default();
         for line in text.lines() {
-            let Some((k, v)) = line.split_once('=') else { continue };
+            let Some((k, v)) = line.split_once('=') else {
+                continue;
+            };
             match k.trim() {
-                "scale" => o.scale = v.trim().parse().ok().filter(|s: &f32| s.is_finite() && *s > 0.0),
+                "scale" => {
+                    o.scale = v
+                        .trim()
+                        .parse()
+                        .ok()
+                        .filter(|s: &f32| s.is_finite() && *s > 0.0)
+                }
                 "autosave" => o.autosave = v.trim().parse().unwrap_or(o.autosave),
                 _ => {} // Ignore unknown keys, including legacy art and theme preferences.
             }
@@ -310,7 +364,11 @@ pub fn ago(saved: f64, now: f64) -> String {
 pub fn game_time(tick: u64) -> String {
     let secs = tick / sim::TICKS_PER_SECOND as u64;
     let (h, m, s) = (secs / 3600, secs / 60 % 60, secs % 60);
-    if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m:02}:{s:02}") }
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m:02}:{s:02}")
+    }
 }
 
 #[cfg(test)]
@@ -337,7 +395,13 @@ mod tests {
             speed: 4,
         };
         let (back, loaded) = decode(&encode(&meta, &world)).unwrap();
-        assert_eq!(back, Meta { name: "My town".into(), ..meta });
+        assert_eq!(
+            back,
+            Meta {
+                name: "My town".into(),
+                ..meta
+            }
+        );
         assert_eq!(loaded.checksum(), world.checksum());
         assert_eq!((loaded.map.w, loaded.map.h), (96, 96));
         // Saves from before map sizes say nothing about it: they are all on the default map.
@@ -350,9 +414,21 @@ mod tests {
     fn visual_dates_round_trip_without_changing_the_simulation_save() {
         let mut world = World::new(7);
         sim::scenario::build_demo_economy(&mut world);
-        for _ in 0..4000 { world.tick(); }
-        assert!(world.buildings.iter().any(|b| b.is_active() && b.completed_at > 0 && b.completed_at < world.tick));
-        let dates = |w: &World| w.buildings.iter().map(|b| b.completed_at).collect::<Vec<_>>();
+        for _ in 0..4000 {
+            world.tick();
+        }
+        assert!(
+            world
+                .buildings
+                .iter()
+                .any(|b| b.is_active() && b.completed_at > 0 && b.completed_at < world.tick)
+        );
+        let dates = |w: &World| {
+            w.buildings
+                .iter()
+                .map(|b| b.completed_at)
+                .collect::<Vec<_>>()
+        };
         let bytes = encode(&Meta::parse(""), &world);
         assert_eq!(split(&bytes).unwrap().1, world.to_bytes());
         assert_eq!(dates(&decode(&bytes).unwrap().1), dates(&world));
@@ -362,15 +438,27 @@ mod tests {
         legacy.extend(world.to_bytes());
         let loaded = decode(&legacy).unwrap().1;
         assert_eq!(loaded.checksum(), world.checksum());
-        assert!(loaded.buildings.iter().filter(|b| b.is_active()).all(|b| b.completed_at == world.tick));
+        assert!(
+            loaded
+                .buildings
+                .iter()
+                .filter(|b| b.is_active())
+                .all(|b| b.completed_at == world.tick)
+        );
     }
 
     #[test]
     fn options_read_back() {
-        let o = Options { scale: Some(1.25), autosave: 5 };
+        let o = Options {
+            scale: Some(1.25),
+            autosave: 5,
+        };
         assert_eq!(Options::parse(&o.text()), o);
         // Options saved when there were art styles and themes still read.
-        assert_eq!(Options::parse("art=fine\ntheme=asian\nscale=1.25\nautosave=5\n"), o);
+        assert_eq!(
+            Options::parse("art=fine\ntheme=asian\nscale=1.25\nautosave=5\n"),
+            o
+        );
         assert_eq!(Options::parse("scale=auto\nnonsense"), Options::default());
     }
 

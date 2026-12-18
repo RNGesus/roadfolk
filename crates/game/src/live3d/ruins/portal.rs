@@ -1,6 +1,6 @@
 //! The headquarters arch and the smaller ruin portals. Local x spans the road, y runs through it.
 //! Both faces carry the same jewel. The opening itself is empty, even during cooldown.
-use super::{face_to, harbour_block, harbour_tint, kit, prism_bevel, Geo, Mat, Rng, MAP_SCALE};
+use super::{Geo, MAP_SCALE, Mat, Rng, face_to, harbour_block, harbour_tint, kit, prism_bevel};
 use crate::live3d::Model;
 use macroquad::prelude::*;
 use std::f32::consts::PI;
@@ -41,24 +41,46 @@ fn arch(g: &mut Geo, rng: &mut Rng) {
         let (lo, hi, depth, cut, shade) = if key {
             (8.55, 15.18, 2.26, 0.28, 1.08)
         } else {
-            (9.42, rng.range(13.10, 13.62), rng.range(1.96, 2.10), rng.range(0.16, 0.27), rng.range(0.91, 1.05))
+            (
+                9.42,
+                rng.range(13.10, 13.62),
+                rng.range(1.96, 2.10),
+                rng.range(0.16, 0.27),
+                rng.range(0.91, 1.05),
+            )
         };
         let rake = vec2(rng.range(-0.06, 0.06), rng.range(-0.05, 0.05));
         let ring = |r: f32, inset: f32, tilt| {
             let width = r * (PI / 18.).tan() + if key { (r - 11.) * 0.08 } else { 0. };
-            (Vec2::ZERO, vec2(width, depth) - inset, r, tilt, 0.17 + inset * 0.32)
+            (
+                Vec2::ZERO,
+                vec2(width, depth) - inset,
+                r,
+                tilt,
+                0.17 + inset * 0.32,
+            )
         };
         let first = g.vertices.len();
-        stone(g, shade, &[
-            ring(lo, cut, Vec2::ZERO), ring(lo + cut, 0., Vec2::ZERO),
-            ring(hi - cut, 0., rake), ring(hi, cut, rake),
-        ]);
+        stone(
+            g,
+            shade,
+            &[
+                ring(lo, cut, Vec2::ZERO),
+                ring(lo + cut, 0., Vec2::ZERO),
+                ring(hi - cut, 0., rake),
+                ring(hi, cut, rake),
+            ],
+        );
         let angle = PI * (i as f32 + 0.5) / 9.;
         let rotate = Quat::from_rotation_y(PI * 0.5 - angle);
         for v in &mut g.vertices[first..] {
             // Bow the exposed crown. Leave the key's lower edge straight.
             let p = v.position;
-            let bow = if key { 0.035 * (p.z - lo) / (hi - lo) } else { 0.5 / p.z };
+            let bow = if key {
+                0.035 * (p.z - lo) / (hi - lo)
+            } else {
+                0.5 / p.z
+            };
             v.position = Vec3::Z * SPRING + rotate * (p - Vec3::Z * (bow * p.x * p.x));
             let n = v.normal.truncate();
             let bent = n + Vec3::X * (2. * bow * p.x * n.z);
@@ -87,14 +109,38 @@ fn inlay(g: &mut Geo, feet: [f32; 2]) {
                 let front = Vec3::Y * side;
                 for (mat, tone, n, r0, y0, r1, y1) in [
                     (Mat::Brownstone, 0.89, inward, 8.76, 0., 8.76, 1.48),
-                    (Mat::RuneCyan, 0.87, (inward + front).normalize(), 8.76, 1.48, 9.10, 1.70),
-                    (Mat::Brownstone, 0.9, (front + inward * 0.6).normalize(), 9.10, 1.70, 9.96, 1.18),
+                    (
+                        Mat::RuneCyan,
+                        0.87,
+                        (inward + front).normalize(),
+                        8.76,
+                        1.48,
+                        9.10,
+                        1.70,
+                    ),
+                    (
+                        Mat::Brownstone,
+                        0.9,
+                        (front + inward * 0.6).normalize(),
+                        9.10,
+                        1.70,
+                        9.96,
+                        1.18,
+                    ),
                 ] {
                     let first = g.vertices.len();
-                    face_to(g, mat, tone, n, &[
-                        at(0, r0, side * y0), at(0, r1, side * y1),
-                        at(1, r1, side * y1), at(1, r0, side * y0),
-                    ]);
+                    face_to(
+                        g,
+                        mat,
+                        tone,
+                        n,
+                        &[
+                            at(0, r0, side * y0),
+                            at(0, r1, side * y1),
+                            at(1, r1, side * y1),
+                            at(1, r0, side * y0),
+                        ],
+                    );
                     if matches!(mat, Mat::Brownstone) {
                         harbour_tint(g, first, OCHRE);
                     }
@@ -115,10 +161,16 @@ pub fn model(ground: impl Fn(Vec2) -> f32) -> Geo {
         feet[i] = foot + 1.35;
         // Splay the base into the slope and vary the bottom course to meet it.
         let ring = |r, z| (c, Vec2::splat(r), z, Vec2::ZERO, 0.18);
-        stone(&mut g, 0.99, &[
-            ring(2.85, foot - 3.), ring(2.85, foot + 0.46),
-            ring(2.43, foot + 1.84), ring(2.22, foot + 1.99),
-        ]);
+        stone(
+            &mut g,
+            0.99,
+            &[
+                ring(2.85, foot - 3.),
+                ring(2.85, foot + 0.46),
+                ring(2.43, foot + 1.84),
+                ring(2.22, foot + 1.99),
+            ],
+        );
         let joint = 3.65 + foot * 0.58;
         let tilt = vec2(side * 0.06, -0.035);
         for (lo, hi, w, bevel, tone, bottom, top) in [
@@ -130,14 +182,29 @@ pub fn model(ground: impl Fn(Vec2) -> f32) -> Geo {
                 let shift = (w - 2.12_f32).max(0.) * side;
                 (c + Vec2::X * shift, Vec2::splat(r), z, slope, 0.16)
             };
-            stone(&mut g, tone, &[
-                course(w - bevel, lo, bottom), course(w, lo + bevel, bottom),
-                course(w, hi - bevel, top), course(w - bevel, hi, top),
-            ]);
+            stone(
+                &mut g,
+                tone,
+                &[
+                    course(w - bevel, lo, bottom),
+                    course(w, lo + bevel, bottom),
+                    course(w, hi - bevel, top),
+                    course(w - bevel, hi, top),
+                ],
+            );
         }
-        harbour_block(&mut g, Mat::Gold, 0.99, &[
-            ring(2.09, 5.38), ring(2.21, 5.50), ring(2.21, 6.06), ring(2.09, 6.18),
-        ], 0.86);
+        harbour_block(
+            &mut g,
+            Mat::Gold,
+            0.99,
+            &[
+                ring(2.09, 5.38),
+                ring(2.21, 5.50),
+                ring(2.21, 6.06),
+                ring(2.09, 6.18),
+            ],
+            0.86,
+        );
         for y in [-1., 1.] {
             for (dx, dy, h) in [(0.45, 2.87, 2.05), (1.62, 2.85, 2.45), (2.78, 1.45, 2.35)] {
                 let p = vec2(x + side * dx, y * dy);
@@ -202,7 +269,11 @@ pub fn for_map(kind: PortalArt) -> Model {
         v.position *= MAP_SCALE;
         v.position.z = v.position.z.max(-0.2);
     }
-    Model { geo, fine: kind != PortalArt::Arch, ..Default::default() }
+    Model {
+        geo,
+        fine: kind != PortalArt::Arch,
+        ..Default::default()
+    }
 }
 
 #[cfg(test)]
@@ -214,7 +285,10 @@ mod tests {
         for slope in [-0.16, 0., 0.16] {
             let g = model(|p| slope * p.x);
             let (lo, hi) = g.bounds();
-            assert!(lo.x >= -15. && hi.x <= 15. && lo.y >= -5. && hi.y <= 5., "portal bounds on slope {slope}: {lo:?} to {hi:?}");
+            assert!(
+                lo.x >= -15. && hi.x <= 15. && lo.y >= -5. && hi.y <= 5.,
+                "portal bounds on slope {slope}: {lo:?} to {hi:?}"
+            );
             assert!(lo.z < -1. && hi.z > 20.);
             for v in &g.vertices {
                 assert!(v.position.is_finite() && v.normal.is_finite());
@@ -223,7 +297,11 @@ mod tests {
             // have all its vertices on the jambs and still block the passage.
             for tri in g.indices.as_chunks::<3>().0 {
                 let p = tri.map(|i| g.vertices[i as usize].position);
-                assert!(p.iter().all(|v| v.z >= 7.) || p.iter().all(|v| v.x >= 8.5) || p.iter().all(|v| v.x <= -8.5));
+                assert!(
+                    p.iter().all(|v| v.z >= 7.)
+                        || p.iter().all(|v| v.x >= 8.5)
+                        || p.iter().all(|v| v.x <= -8.5)
+                );
             }
         }
     }
@@ -235,8 +313,16 @@ mod tests {
         assert!(dormant.fine && lit.fine);
         let slab = &dormant.geo.vertices;
         assert!(lit.geo.vertices.len() > slab.len());
-        assert!(slab.iter().zip(&lit.geo.vertices).all(|(a, b)| a.position == b.position));
-        assert!(slab.iter().zip(&lit.geo.vertices).any(|(a, b)| a.color != b.color));
+        assert!(
+            slab.iter()
+                .zip(&lit.geo.vertices)
+                .all(|(a, b)| a.position == b.position)
+        );
+        assert!(
+            slab.iter()
+                .zip(&lit.geo.vertices)
+                .any(|(a, b)| a.color != b.color)
+        );
         assert!(dormant.geo.bounds().1.z < 3. * MAP_SCALE);
         assert!(lit.geo.bounds().1.z > 9. * MAP_SCALE);
     }
