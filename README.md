@@ -34,6 +34,11 @@ python3 -I tools/web-dev.py                   # serves on every interface, print
 python3 -I tools/web-dev.py --host 127.0.0.1 --port 8081   # this machine only, another port
 python3 -I tools/web-dev.py --once            # build target/web once (static files, serve anywhere)
 ```
+The build writes both `roadfolk.wasm` and a precompressed `roadfolk.wasm.gz`. The development
+server negotiates gzip automatically. On a static host, enable precompressed delivery for
+`/roadfolk.wasm` with `Content-Type: application/wasm`, `Content-Encoding: gzip` and
+`Vary: Accept-Encoding` for the compressed response. Keep the raw file for other clients.
+
 Like `vite --host`, it lists the network addresses, including the Tailscale name, so on the same tailnet
 you can open e.g. `http://t3code:8080/?demo`. Pass game options in the URL query, as in
 `?demo&seed=7&zoom=2.8`; native-only options like file capture don't apply. Bad query options warn in the
@@ -305,8 +310,20 @@ are not read by the game. The illustrated paintings in `sprites/illustrated/` an
 cargo fmt --all -- --check
 cargo test -q --locked --workspace
 ./tools/test-walk.sh                 # Linux with Xvfb, xauth and Mesa
-cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo clippy --locked --workspace --lib --bins --target wasm32-unknown-unknown -- -D warnings
+python3 -I tools/web-dev.py --once
+python3 -I -m unittest discover -s tools -p 'test_*.py'
+node --test tools/test_*.mjs
 ```
+
+GitHub Actions runs these checks on pull requests and pushes to `main`. It also runs
+[`cargo audit`](https://rustsec.org/) on those events and weekly, so advisories appear even
+when the lockfile hasn't changed. Vulnerabilities fail the job; informational warnings stay
+visible. Dependabot proposes weekly Cargo and GitHub Actions updates. Review changes to
+the vendored miniquad patch separately, especially headless Wayland capture.
+
+For repeatable [performance comparisons](docs/performance.md), use a fixed map, seed and tick count.
 
 The walk test uses a fixed seed and disables saves. It checks movement, map orientation, first-person
 picking, placing a well, connecting it to headquarters and completing construction. It exits nonzero
