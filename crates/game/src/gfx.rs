@@ -39,7 +39,40 @@ struct Targets {
     bloom_b: RenderTarget,
 }
 
+/// Static map coordinates change only on map replacement or a change of view.
+/// Objects (and their heights) can change on any tick, so cache positions, not sprites.
+#[derive(Default)]
+pub struct Projection {
+    view: Option<(Vec2, Vec2, f32, Vec2)>,
+    pub screen: Vec<Vec2>,
+    pub visible: Vec<NodeId>,
+}
+
+impl Projection {
+    fn update(&mut self, nodes: &[Vec2], cam: Vec2, center: Vec2, z: f32, size: Vec2) -> bool {
+        let view = (cam, center, z, size);
+        if self.view == Some(view) {
+            return false;
+        }
+        self.view = Some(view);
+        self.screen.clear();
+        self.visible.clear();
+        // Conservative bounds for all node passes, including a castle whose base is
+        // below the viewport. Each pass still applies its own exact visibility test.
+        let margin = 170.0 * z;
+        for (i, &node) in nodes.iter().enumerate() {
+            let p = (node - cam) * z + center;
+            self.screen.push(p);
+            if p.x > -margin && p.x < size.x + margin && p.y > -margin && p.y < size.y + margin {
+                self.visible.push(i as NodeId);
+            }
+        }
+        true
+    }
+}
+
 pub struct Gfx {
+    pub projection: Projection,
     chunks: Vec<Chunk>,
     terrain: Material,
     shadow: Material,
@@ -108,6 +141,7 @@ impl Gfx {
     /// `tw` is the horizontal node spacing in world pixels.
     pub fn new(map: &Map, tw: f32) -> Gfx {
         Gfx {
+            projection: Projection::default(),
             chunks: terrain_chunks(map, tw),
             terrain: material(
                 &shaders::terrain_fragment(),
@@ -130,13 +164,19 @@ impl Gfx {
     /// Show another map (a new or loaded game), keeping the shaders and render targets.
     pub fn set_map(&mut self, map: &Map, tw: f32) {
         self.chunks = terrain_chunks(map, tw);
+        self.projection.view = None;
     }
 
-    /// Re-project the terrain vertices for the current camera. Call once per frame before drawing.
-    pub fn update(&mut self, node_pos: &[Vec2], to_screen: impl Fn(Vec2) -> Vec2) {
-        for c in &mut self.chunks {
-            for (v, &n) in c.mesh.vertices.iter_mut().zip(&c.nodes) {
-                v.position = to_screen(node_pos[n as usize]).extend(0.0);
+    pub fn update(&mut self, node_pos: &[Vec2], view: &crate::View) {
+        let screen = vec2(screen_width(), screen_height());
+        if self
+            .projection
+            .update(node_pos, view.cam, view.center(), view.z(), screen)
+        {
+            for c in &mut self.chunks {
+                for (v, &n) in c.mesh.vertices.iter_mut().zip(&c.nodes) {
+                    v.position = self.projection.screen[n as usize].extend(0.0);
+                }
             }
         }
         let dpi = screen_dpi_scale();
@@ -452,6 +492,24 @@ fn terrain_chunks(map: &Map, tw: f32) -> Vec<Chunk> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn projection_reuses_stationary_views_and_keeps_tall_sprites_in_order() {
+        let mut projection = Projection::default();
+        let nodes = [vec2(0., 0.), vec2(600., 0.), vec2(0., 169.)];
+        let origin = Vec2::ZERO;
+        let size = vec2(100., 100.);
+        let center = size * 0.5;
+        assert!(projection.update(&nodes, origin, center, 1., size));
+        assert_eq!(projection.visible, [0, 2]);
+        assert!(!projection.update(&nodes, origin, center, 1., size));
+        assert!(projection.update(&nodes, origin, center, 2., size));
+        assert_eq!(projection.screen[2], vec2(50., 388.));
+        assert!(projection.update(&nodes, origin, origin, 2., size));
+        assert!(projection.update(&nodes, nodes[1], origin, 2., size));
+        assert_eq!(projection.visible, [1]);
+        assert!(projection.update(&nodes, nodes[1], origin, 2., size * 2.));
+    }
 
     #[test]
     fn terrain_chunks_draw_whole_on_every_map_size() {

@@ -10,7 +10,7 @@
 use macroquad::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
+enum Kind {
     /// From a building's door to its flag.
     Path,
     Road,
@@ -19,7 +19,9 @@ pub enum Kind {
 }
 
 /// One road resampled into short steps, ready to draw (screen px).
-pub struct Strip {
+struct Strip {
+    nodes: Box<[Vec2]>,
+    zoom: f32,
     pts: Vec<Vec2>,
     nrm: Vec<Vec2>,
     half: Vec<f32>,
@@ -112,7 +114,7 @@ fn rounded(pts: &[Vec2], passes: usize, cut: f32) -> Vec<Vec2> {
 
 impl Strip {
     /// A road through `nodes` (screen px), `z` screen px per world px. `seed` keeps its details put.
-    pub fn new(nodes: &[Vec2], z: f32, kind: Kind, seed: u32) -> Strip {
+    fn new(nodes: &[Vec2], z: f32, kind: Kind, seed: u32) -> Strip {
         let line = rounded(nodes, 2, 0.22);
         // Resample every ~1.5 world px.
         let step = 1.5 * z;
@@ -154,6 +156,8 @@ impl Strip {
             })
             .collect();
         Strip {
+            nodes: nodes.into(),
+            zoom: z,
             pts,
             nrm,
             half,
@@ -189,9 +193,87 @@ impl Strip {
     }
 }
 
+/// Keep only the last frame's visible strips, in draw order. Comparing every input
+/// also handles road splits, changed bends and donkey upgrades with a stationary camera.
+#[derive(Default)]
+pub struct Layer {
+    strips: Vec<Strip>,
+    path: Vec<Vec2>,
+    flags: Vec<Vec2>,
+}
+
+impl Layer {
+    pub fn prepare(
+        &mut self,
+        world: &sim::World,
+        screen: &[Vec2],
+        z: f32,
+        on_screen: impl Fn(Vec2, f32) -> bool,
+    ) {
+        let at = |n: sim::NodeId| screen[n as usize];
+        let mut count = 0;
+        let mut add = |nodes: &[Vec2], kind, seed| {
+            if let Some(strip) = self.strips.get_mut(count) {
+                if strip.zoom != z
+                    || strip.kind != kind
+                    || strip.seed != seed
+                    || strip.nodes.as_ref() != nodes
+                {
+                    *strip = Strip::new(nodes, z, kind, seed);
+                }
+            } else {
+                self.strips.push(Strip::new(nodes, z, kind, seed));
+            }
+            count += 1;
+        };
+        for b in &world.buildings {
+            let (a, f) = (b.node, world.flags[b.flag as usize].node);
+            let (from, flag) = (at(a), at(f));
+            if on_screen(from, 60. * z) || on_screen(flag, 60. * z) {
+                let seed = a.wrapping_mul(7919) ^ f;
+                if b.kind == sim::BuildingKind::Mill {
+                    add(
+                        &crate::mill3d::Mill::approach(from, z, flag),
+                        Kind::Path,
+                        seed,
+                    );
+                } else {
+                    add(&[from, flag], Kind::Path, seed);
+                }
+            }
+        }
+        for r in &world.roads {
+            self.path.clear();
+            self.path.extend(r.path.iter().copied().map(at));
+            if self.path.iter().any(|&p| on_screen(p, 60. * z)) {
+                let kind = if r.donkey.is_some() {
+                    Kind::Busy
+                } else {
+                    Kind::Road
+                };
+                let (a, b) = (r.path[0], *r.path.last().unwrap());
+                add(&self.path, kind, a.wrapping_mul(7919) ^ b.wrapping_mul(31));
+            }
+        }
+        self.strips.truncate(count);
+        self.flags.clear();
+        self.flags.extend(
+            world
+                .flags
+                .iter()
+                .map(|f| at(f.node))
+                .filter(|&p| on_screen(p, 20. * z)),
+        );
+    }
+
+    pub fn draw(&self, z: f32) {
+        draw(&self.strips, &self.flags, z);
+    }
+}
+
 /// Draws all `roads` and a trodden patch round each flag in `flags` (screen px), layer by layer
 /// so roads meeting at a flag merge instead of overlapping.
-pub fn draw(roads: &[Strip], flags: &[Vec2], z: f32) {
+fn draw(roads: &[Strip], flags: &[Vec2], z: f32) {
     let pal = palette();
     let disc = |p: Vec2, r: f32, c: Color| draw_poly(p.x, p.y, 20, r, 0.0, c);
     // Worn grass, then the crumbling edge, then the earth.
@@ -296,5 +378,38 @@ fn details(r: &Strip, z: f32, pal: &Palette) {
                 draw_line(x, base.y, x + lean, base.y - h, (0.45 * z).max(1.0), c);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn visible_strips_reuse_geometry_but_follow_bends_zoom_and_donkeys() {
+        let mut world = sim::World::new(7);
+        sim::scenario::build_demo_economy(&mut world);
+        let mut screen = Vec::from_fn(world.map.len(), |i| crate::node_world(&world.map, i as u32));
+        let shown = |_: Vec2, _: f32| true;
+        let mut layer = Layer::default();
+        let road = world.roads.iter().position(|r| r.path.len() > 2).unwrap();
+        let slot = world.buildings.len() + road;
+        layer.prepare(&world, &screen, 1., shown);
+        let original = layer.strips[slot].pts.clone();
+        let allocation = layer.strips[slot].pts.as_ptr();
+        layer.prepare(&world, &screen, 1., shown);
+        assert_eq!(layer.strips[slot].pts.as_ptr(), allocation);
+
+        let middle = world.roads[road].path[1];
+        screen[middle as usize].y += 8.;
+        layer.prepare(&world, &screen, 1., shown);
+        assert_ne!(layer.strips[slot].pts, original);
+        world.roads[road].donkey = Some(0);
+        layer.prepare(&world, &screen, 1., shown);
+        assert_eq!(layer.strips[slot].half[0], 3.3);
+        layer.prepare(&world, &screen, 2., shown);
+        assert_eq!(layer.strips[slot].half[0], 6.6);
+        layer.prepare(&world, &screen, 2., |_, _| false);
+        assert!(layer.strips.is_empty() && layer.flags.is_empty());
     }
 }

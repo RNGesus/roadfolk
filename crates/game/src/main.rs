@@ -155,6 +155,8 @@ struct Game {
     msg: Option<(String, f64)>,
     node_pos: Vec<Vec2>,
     gfx: Gfx,
+    roads: roads::Layer,
+    sprites: Vec<(f32, Sprite)>,
     art: Art,
     hover: Option<NodeId>,
     drag: Option<(Vec2, Vec2, bool)>,
@@ -676,6 +678,8 @@ impl Game {
             msg: None,
             node_pos: Vec::new(),
             gfx,
+            roads: roads::Layer::default(),
+            sprites: Vec::new(),
             art: Art::load(hq_size),
             hover: None,
             drag: None,
@@ -809,11 +813,6 @@ impl Game {
             self.view.zoom = 1.45;
         }
         if mode == Mode::Frozen {
-            if self.walk.is_some() {
-                return;
-            }
-            let view = &self.view;
-            self.gfx.update(&self.node_pos, |p| view.to_screen(p));
             return;
         }
 
@@ -931,12 +930,6 @@ impl Game {
                 };
                 Some(target)
             });
-        if walk {
-            return;
-        }
-
-        let view = &self.view;
-        self.gfx.update(&self.node_pos, |p| view.to_screen(p));
     }
 
     /// Camera, keys and mouse.
@@ -1318,6 +1311,8 @@ impl Game {
         let on_screen = |p: Vec2, m: f32| p.x > -m && p.x < sw + m && p.y > -m && p.y < sh + m;
         let map = &self.world.map;
 
+        self.gfx.update(&self.node_pos, &self.view);
+        let projection = &self.gfx.projection;
         self.art.want_ruins(&self.world);
         self.art.prepare_frame(z);
         self.gfx.begin_scene();
@@ -1335,8 +1330,8 @@ impl Game {
                     } => Some(Deposit::Fish),
                     _ => None,
                 };
-                for n in 0..map.len() as NodeId {
-                    let p = self.sp(n);
+                for &n in &projection.visible {
+                    let p = projection.screen[n as usize];
                     if !on_screen(p, 10.0 * z) {
                         continue;
                     }
@@ -1360,8 +1355,8 @@ impl Game {
                 }
             }
             Tool::Flag => {
-                for n in 0..map.len() as NodeId {
-                    let p = self.sp(n);
+                for &n in &projection.visible {
+                    let p = projection.screen[n as usize];
                     if on_screen(p, 10.0 * z) && self.world.can_place_flag(n) {
                         draw_circle(p.x, p.y, 2.2 * z, Color::new(1.0, 0.9, 0.3, 0.7));
                     }
@@ -1378,9 +1373,9 @@ impl Game {
             }
         }
         // The soil of grain fields, likewise.
-        for n in 0..map.len() as NodeId {
+        for &n in &projection.visible {
             if let Object::Field { age } = map.object[n as usize] {
-                if !on_screen(self.sp(n), 30.0 * z) {
+                if !on_screen(projection.screen[n as usize], 30.0 * z) {
                     continue;
                 }
                 if let Some((soil, at)) = self.illustrated_soil(n, age, z) {
@@ -1389,45 +1384,10 @@ impl Game {
             }
         }
 
-        // Roads of packed earth (see `roads`): footpaths from the buildings first, so the roads
-        // run over their ends; busy roads (with a donkey) gravelled.
-        let mut strips = Vec::new();
-        for b in &self.world.buildings {
-            let (a, f) = (b.node, self.world.flags[b.flag as usize].node);
-            let pts = [self.sp(a), self.sp(f)];
-            if on_screen(pts[0], 60.0 * z) || on_screen(pts[1], 60.0 * z) {
-                strips.push(
-                    self.art
-                        .footpath(b.kind, pts[0], pts[1], z, a.wrapping_mul(7919) ^ f),
-                );
-            }
-        }
-        for r in &self.world.roads {
-            let pts: Vec<Vec2> = r.path.iter().map(|&n| self.sp(n)).collect();
-            if !pts.iter().any(|&p| on_screen(p, 60.0 * z)) {
-                continue;
-            }
-            let kind = if r.donkey.is_some() {
-                roads::Kind::Busy
-            } else {
-                roads::Kind::Road
-            };
-            let (a, b) = (r.path[0], *r.path.last().unwrap());
-            strips.push(roads::Strip::new(
-                &pts,
-                z,
-                kind,
-                a.wrapping_mul(7919) ^ b.wrapping_mul(31),
-            ));
-        }
-        let flag_spots: Vec<Vec2> = self
-            .world
-            .flags
-            .iter()
-            .map(|f| self.sp(f.node))
-            .filter(|&p| on_screen(p, 20.0 * z))
-            .collect();
-        roads::draw(&strips, &flag_spots, z);
+        // Roads of packed earth, including the footpaths from buildings to flags.
+        self.roads
+            .prepare(&self.world, &projection.screen, z, on_screen);
+        self.roads.draw(z);
 
         // Road preview
         if let (Tool::Road, Some(start), Some(h)) = (self.tool, self.road_start, self.hover) {
@@ -1445,9 +1405,10 @@ impl Game {
         }
 
         // Sprites sorted by depth
-        let mut sprites: Vec<(f32, Sprite)> = Vec::new();
-        for n in 0..map.len() as NodeId {
-            let p = self.sp(n);
+        let mut sprites = std::mem::take(&mut self.sprites);
+        sprites.clear();
+        for &n in &projection.visible {
+            let p = projection.screen[n as usize];
             // Keep the castle's spires visible when its base is below the screen.
             let tall = matches!(map.object[n as usize], Object::Building(_))
                 && on_screen(p - vec2(0.0, 80.0 * z), 90.0 * z);
@@ -1580,6 +1541,8 @@ impl Game {
                 }
             }
         }
+
+        self.sprites = sprites;
 
         // Where the chosen building would go
         if let (Tool::Build(kind), Some(h)) = (self.tool, self.hover)

@@ -977,27 +977,6 @@ impl Art {
         }
     }
 
-    pub fn footpath(
-        &self,
-        kind: BuildingKind,
-        from: Vec2,
-        flag: Vec2,
-        z: f32,
-        seed: u32,
-    ) -> crate::roads::Strip {
-        use crate::roads::{Kind, Strip};
-        if self.mill(kind).is_some() {
-            Strip::new(
-                &crate::mill3d::Mill::approach(from, z, flag),
-                z,
-                Kind::Path,
-                seed,
-            )
-        } else {
-            Strip::new(&[from, flag], z, Kind::Path, seed)
-        }
-    }
-
     /// The sprite of a building of `kind`: its live model once baked, its illustration until then.
     pub fn get(&self, kind: BuildingKind) -> &Sprite {
         match self.live(kind) {

@@ -223,7 +223,7 @@ fn stock_targets(game: &mut Game, screenshot: Option<&str>) {
         "- lowers the target on the map"
     );
     game.hover = None;
-    capture_map(game, screenshot, "stock-map");
+    capture(game, screenshot, "stock-map");
 }
 
 /// Facing north from south of the headquarters, what lies east of it on the map is drawn to
@@ -400,7 +400,7 @@ pub fn dig_smoke(game: &mut Game, screenshot: Option<&str>, travel: bool) {
             let panel = game.site_panel().expect("site panel");
             assert!(panel.post.is_none());
             game.hover = None;
-            capture_map(game, screenshot, "site");
+            capture(game, screenshot, "site");
         }
         game.step_sim();
     }
@@ -450,10 +450,10 @@ pub fn dig_smoke(game: &mut Game, screenshot: Option<&str>, travel: bool) {
                     .any(|(g, k)| g.portal == sim::Portal::Ruin(ruin) && k == Oval)
             );
             game.view.cam = game.node_pos[ruin as usize];
-            capture_map(game, screenshot, "ruin-map");
+            capture(game, screenshot, "ruin-map");
         }
         game.view.cam = game.node_pos[hq as usize];
-        capture_map(game, screenshot, "map");
+        capture(game, screenshot, "map");
         game.run(Action::Walk);
         portal_trip(game, screenshot);
         return;
@@ -491,7 +491,7 @@ pub fn dig_smoke(game: &mut Game, screenshot: Option<&str>, travel: bool) {
         .and_then(|p| p.post)
         .expect("a button to post the next dig");
     game.hover = None;
-    capture_map(game, screenshot, "post");
+    capture(game, screenshot, "post");
     game.left_click(post.center());
     let b = &game.world.buildings[id as usize];
     assert_eq!(
@@ -559,7 +559,7 @@ fn bill_frames(game: &mut Game, id: u32, screenshot: Option<&str>) {
     };
     game.view.cam = (game.node_pos[site as usize] + game.node_pos[small as usize]) * 0.5;
     game.view.zoom = 2.8;
-    capture_map(game, screenshot, "bills-map");
+    capture(game, screenshot, "bills-map");
     game.run(crate::Action::Walk);
     // Look at each bill from in front of the site and to the side, a step and a half off.
     for (stage, target) in [("bills-walk", site), ("bills-walk-small", small)] {
@@ -624,17 +624,6 @@ fn aim_point(walk: &mut Walk, map: &Map, target: Vec3) {
     let d = target - walk.camera(map).position;
     walk.yaw = d.y.atan2(d.x);
     walk.pitch = d.z.atan2(d.truncate().length());
-}
-
-/// [`capture`] on the map, whose renderer places the frame's sprites first (`Game::update` does
-/// that in play).
-fn capture_map(game: &mut Game, screenshot: Option<&str>, stage: &str) {
-    if screenshot.is_none() {
-        return;
-    }
-    let view = &game.view;
-    game.gfx.update(&game.node_pos, |p| view.to_screen(p));
-    capture(game, screenshot, stage);
 }
 
 /// Check the same proximity, aim, menu and cooldown state exposed to the web agent.
