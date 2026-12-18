@@ -41,7 +41,12 @@ fn anchor(world: &World, portal: Portal, arch: NodeId, out: Vec2) -> Vec3 {
     let base = point(map, arch);
     let dir = out.normalize();
     let inset = match portal {
-        Portal::Headquarters(_) => (out.length() - 23.).max(0.),
+        Portal::Headquarters(_) => {
+            // Clear the enlarged castle's corners (29.6 units with the walker's
+            // guard), but keep the arch in its original spot on older sites.
+            let distance = if world.hq_size() == sim::Size::Castle { 31. } else { 23. };
+            (out.length() - distance).max(0.)
+        }
         Portal::Ruin(n) => {
             // First contact with any of the ruin's stones along the approach.
             let mut limit = STEP - 0.5;
@@ -295,6 +300,16 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_headquarters_keeps_its_arch_position() {
+        let saved = include_bytes!("../../../sim/tests/fixtures/walk-in-072a6c2.rfworld");
+        let world = World::from_bytes(saved).unwrap();
+        let hq = world.buildings[world.hq as usize].node;
+        let g = gate(&world, Portal::Headquarters(hq)).unwrap();
+        let distance = g.at.truncate().distance(point(&world.map, hq).truncate());
+        assert!((distance - 23.).abs() < 0.001, "arch distance: {distance}");
+    }
 
     #[test]
     fn portals_keep_the_approach_and_landing_in_reach() {

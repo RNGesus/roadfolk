@@ -770,7 +770,8 @@ The walk graph and `tools/walk-to.mjs` stay walking-only.
     room for its corners against the landmark. If a tree, rock or building occupies that spot, the
     seal stays closer to its approach. Both states use the same slope.
   - The headquarters' approach (`Ruins::hq_arch`) is two steps out, preferably west or east, away
-    from the flag. The arch stands 23 walk units from the centre of headquarters.
+    from the flag. The arch stands 31 walk units from the centre of the enlarged headquarters,
+    or 23 units on older saves with the smaller footprint.
   - Each opening faces outward. A trip lands on the first clear neighbour of the approach that can be
     reached in a straight line, trying the front first, then the sides and finally the rear.
 - **Travelling.** On foot, within two steps of an open portal and looking at it, the prompt reads "E  Travel" with the
