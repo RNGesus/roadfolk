@@ -65,7 +65,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: [lint, tests, wasm]
+        check: [lint, tests-game, tests-libraries, wasm]
     steps:
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -74,10 +74,26 @@ jobs:
       - &rust
         name: Use current stable Rust
         run: rustup toolchain install stable --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown --no-self-update
-      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+      - if: startsWith(matrix.check, 'tests-')
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-nextest@0.9.154
+      - if: startsWith(matrix.check, 'tests-')
+        id: test-key
+        run: bash .github/ci-build-key.sh tests >> "$GITHUB_OUTPUT"
+      - if: startsWith(matrix.check, 'tests-')
+        id: test-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/tests.tar.zst
+          key: ${{ matrix.check }}-${{ steps.test-key.outputs.hash }}
+      # Only a restored test archive can skip compiler setup. Both Clippy jobs always build.
+      - if: steps.test-cache.outputs.cache-hit != 'true'
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
         with:
           version: v0.21.0
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - if: steps.test-cache.outputs.cache-hit != 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           prefix-key: v1-rust
           key: ${{ matrix.check }}
@@ -87,8 +103,25 @@ jobs:
         run: cargo fmt --all -- --check
       - if: matrix.check == 'lint'
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      - if: matrix.check == 'tests'
-        run: cargo test -q --locked --workspace
+      # Nextest runs unit and integration tests, not rustdoc examples.
+      - if: matrix.check == 'lint'
+        run: cargo test --locked --workspace --doc
+      - if: startsWith(matrix.check, 'tests-') && steps.test-cache.outputs.cache-hit != 'true'
+        name: Compile test executables
+        run: |
+          if [[ '${{ matrix.check }}' == tests-game ]]; then
+            packages=(-p roadfolk)
+          else
+            packages=(--workspace --exclude roadfolk)
+          fi
+          cargo nextest archive --locked "${packages[@]}" --archive-file "$RUNNER_TEMP/tests.tar.zst"
+      - if: startsWith(matrix.check, 'tests-')
+        name: Run test executables
+        env:
+          RUSTC_WRAPPER: ''
+        run: |
+          cargo nextest run --archive-file "$RUNNER_TEMP/tests.tar.zst" \
+            --workspace-remap "$GITHUB_WORKSPACE" --no-fail-fast
       - if: matrix.check == 'wasm'
         run: cargo clippy --locked --workspace --lib --bins --target wasm32-unknown-unknown -- -D warnings
       - if: matrix.check == 'wasm'

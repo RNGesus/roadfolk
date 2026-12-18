@@ -324,6 +324,11 @@ limited to documentation images or videos skip CI. Changes confined to JS, HTML 
 tools (except the web builder) run tool tests and the audit without compiling Rust.
 A new push to a PR cancels its previous run.
 
+CI runs the game tests and the rest of the Rust workspace in parallel. Each job caches
+a [nextest](https://nexte.st/) archive of its compiled tests, never their results. Both jobs
+run the tests even on cache hits. The lint job also runs Cargo doctests, which nextest
+doesn't cover. Locally, `cargo test -q --locked --workspace` still runs the entire suite.
+
 CI caches Cargo dependencies and workspace crates. `sccache` reuses compiled libraries,
 including the vendored miniquad, across jobs. The linked gameplay binary and packaged web
 build have separate exact-match keys based on the toolchain and input trees (including
