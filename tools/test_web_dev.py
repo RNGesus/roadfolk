@@ -1,16 +1,20 @@
 """Run with python3 -I tools/test_web_dev.py (no WASM build required)."""
 
+import gzip
 import http.client
 import json
 from pathlib import Path
 import runpy
+import subprocess
 import tempfile
 import threading
 import unittest
 from unittest.mock import patch
 
 web_dev = runpy.run_path(str(Path(__file__).with_name("web-dev.py")))
+Builds = web_dev["Builds"]
 DevServer = web_dev["DevServer"]
+write_gzip = web_dev["write_gzip"]
 
 
 class TuneWriteTest(unittest.TestCase):
@@ -78,6 +82,156 @@ class TuneWriteTest(unittest.TestCase):
 
         self.assertEqual(write(None), 403)
         self.assertEqual(write(self.server.tune_key), 200)
+
+
+class WasmDeliveryTest(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+        self.raw = b"\x00asm\x01\x00\x00\x00" + bytes(range(256)) * 4
+        wasm = self.root / "roadfolk.wasm"
+        wasm.write_bytes(self.raw)
+        write_gzip(wasm, self.root / "roadfolk.wasm.gz")
+        self.compressed = (self.root / "roadfolk.wasm.gz").read_bytes()
+        self.tune = self.root / "tune.txt"
+        self.tune.write_text("test.size = 1\n")
+        files = patch.dict(DevServer.__init__.__globals__, OUT=self.root, TUNE=self.tune,
+                           VARIANTS=self.root / "variants", NOTES=self.root / "notes.md")
+        self.addCleanup(files.stop)
+        files.start()
+        self.server = DevServer(("127.0.0.1", 0))
+        self.addCleanup(self.server.server_close)
+        thread = threading.Thread(target=self.server.serve_forever)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(self.server.shutdown)
+
+    def request(self, method, path, accept=None):
+        headers = {} if accept is None else {"Accept-Encoding": accept}
+        conn = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=5)
+        try:
+            conn.request(method, path, headers=headers)
+            response = conn.getresponse()
+            return response.status, {k.lower(): v for k, v in response.getheaders()}, response.read()
+        finally:
+            conn.close()
+
+    def test_gzip_response_round_trips_for_get_and_head_with_query(self):
+        for method in ("GET", "HEAD"):
+            for accept in ("gzip", "br, gzip;q=0.5", "GZIP"):
+                with self.subTest(method=method, accept=accept):
+                    status, headers, body = self.request(method, "/roadfolk.wasm?v=123", accept)
+                    self.assertEqual(status, 200)
+                    self.assertEqual(headers.get("content-type"), "application/wasm")
+                    self.assertEqual(headers.get("content-encoding"), "gzip")
+                    self.assertEqual(headers.get("content-length"), str(len(self.compressed)))
+                    self.assertEqual(headers.get("vary"), "Accept-Encoding")
+                    if method == "GET":
+                        self.assertEqual(body, self.compressed)
+                        self.assertEqual(gzip.decompress(body), self.raw)
+                    else:
+                        self.assertEqual(body, b"")
+
+    def test_raw_fallback_for_other_clients_and_q_zero(self):
+        for accept in (None, "", "identity", "br", "gzip;q=0", "gzip; q=0.0", "br, gzip;q=0"):
+            with self.subTest(accept=accept):
+                status, headers, body = self.request("GET", "/roadfolk.wasm?v=9", accept)
+                self.assertEqual(status, 200)
+                self.assertEqual(headers.get("content-type"), "application/wasm")
+                self.assertNotIn("content-encoding", headers)
+                self.assertEqual(headers.get("content-length"), str(len(self.raw)))
+                self.assertEqual(headers.get("vary"), "Accept-Encoding")
+                self.assertEqual(body, self.raw)
+        status, headers, body = self.request("HEAD", "/roadfolk.wasm", "gzip;q=0")
+        self.assertEqual(status, 200)
+        self.assertNotIn("content-encoding", headers)
+        self.assertEqual(headers.get("content-length"), str(len(self.raw)))
+        self.assertEqual(body, b"")
+
+    def test_missing_gzip_sidecar_falls_back_to_raw(self):
+        (self.root / "roadfolk.wasm.gz").unlink()
+        for method in ("GET", "HEAD"):
+            with self.subTest(method=method):
+                status, headers, body = self.request(method, "/roadfolk.wasm", "gzip")
+                self.assertEqual(status, 200)
+                self.assertEqual(headers.get("content-type"), "application/wasm")
+                self.assertNotIn("content-encoding", headers)
+                self.assertEqual(headers.get("content-length"), str(len(self.raw)))
+                self.assertEqual(headers.get("vary"), "Accept-Encoding")
+                self.assertEqual(body, self.raw if method == "GET" else b"")
+
+    def test_tuning_route_is_not_rewritten(self):
+        status, headers, body = self.request("GET", "/tune.txt?x=1", "gzip")
+        self.assertEqual(status, 200)
+        self.assertEqual(body, b"test.size = 1\n")
+        self.assertEqual(headers.get("content-type"), "text/plain; charset=utf-8")
+        self.assertNotIn("content-encoding", headers)
+        self.assertNotIn("vary", headers)
+
+
+class WasmBuildTest(unittest.TestCase):
+    def test_gzip_is_deterministic_and_round_trips(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            source = root / "roadfolk.wasm"
+            raw = b"\x00asm" + bytes(range(256)) * 20
+            source.write_bytes(raw)
+            first, second = root / "first.gz", root / "second.gz"
+            write_gzip(source, first)
+            write_gzip(source, second)
+            self.assertEqual(first.read_bytes(), second.read_bytes())
+            self.assertEqual(gzip.decompress(first.read_bytes()), raw)
+            self.assertEqual(first.read_bytes()[4:8], b"\x00\x00\x00\x00")
+
+    def test_build_publishes_gzip_and_preserves_last_good_on_failure(self):
+        with tempfile.TemporaryDirectory() as name:
+            tmp = Path(name)
+            repo = tmp / "repo"
+            (repo / "web").mkdir(parents=True)
+            (repo / "web" / "index.html").write_text("new page")
+            (repo / "assets").mkdir()
+            (repo / "assets" / "icon.svg").write_text("<svg/>")
+            gl = tmp / "gl.js"
+            gl.write_text("// gl")
+            artifact = tmp / "roadfolk.wasm"
+            new_raw = b"\x00asm new build" * 50
+            artifact.write_bytes(new_raw)
+            out = tmp / "out"
+            out.mkdir()
+            old_raw, old_gz = b"old wasm", b"old gzip"
+            (out / "roadfolk.wasm").write_bytes(old_raw)
+            (out / "roadfolk.wasm.gz").write_bytes(old_gz)
+            builds = object.__new__(Builds)
+            builds.gl_js = gl
+            builds.wasm = artifact
+            builds.state = {"id": "old", "ok": True, "building": False, "error": None}
+            globals_ = Builds.build.__globals__
+            with patch.dict(globals_, OUT=out, ROOT=repo):
+                with patch("subprocess.run") as run:
+                    run.return_value = subprocess.CompletedProcess([], 1, "", "error: nope")
+                    self.assertFalse(builds.build())
+                self.assertEqual((out / "roadfolk.wasm").read_bytes(), old_raw)
+                self.assertEqual((out / "roadfolk.wasm.gz").read_bytes(), old_gz)
+                self.assertFalse(builds.state["ok"])
+
+                def fail_gzip(source, destination):
+                    raise OSError("disk full")
+
+                with patch.dict(globals_, write_gzip=fail_gzip):
+                    with patch("subprocess.run") as run:
+                        run.return_value = subprocess.CompletedProcess([], 0, "", "")
+                        self.assertFalse(builds.build())
+                self.assertEqual((out / "roadfolk.wasm").read_bytes(), old_raw)
+                self.assertEqual((out / "roadfolk.wasm.gz").read_bytes(), old_gz)
+                self.assertFalse(builds.state["ok"])
+
+                with patch("subprocess.run") as run:
+                    run.return_value = subprocess.CompletedProcess([], 0, "", "")
+                    self.assertTrue(builds.build())
+                self.assertEqual((out / "roadfolk.wasm").read_bytes(), new_raw)
+                self.assertEqual(gzip.decompress((out / "roadfolk.wasm.gz").read_bytes()), new_raw)
+                self.assertFalse(list(out.glob("*.tmp")))
 
 
 if __name__ == "__main__":

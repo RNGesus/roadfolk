@@ -22,6 +22,7 @@ sent from the page in target/tune-notes.md.
 
 import argparse
 import functools
+import gzip
 import http.server
 import json
 import os
@@ -94,6 +95,13 @@ def snapshot():
     return seen
 
 
+def write_gzip(source, destination):
+    """Write a deterministic gzip sidecar (no filename or timestamp)."""
+    with open(source, "rb") as src, open(destination, "wb") as dst:
+        with gzip.GzipFile(filename="", mode="wb", fileobj=dst, compresslevel=6, mtime=0) as gz:
+            shutil.copyfileobj(src, gz)
+
+
 class Builds:
     """Builds into OUT and keeps build.json up to date for the pages."""
 
@@ -123,14 +131,33 @@ class Builds:
             log(f"build failed after {took:.1f}s: {first}")
             self.write_state(building=False, ok=False, error=error)
             return False
-        for src in (ROOT / "web").iterdir():
-            if src.is_file():
-                shutil.copyfile(src, OUT / src.name)
-        shutil.copyfile(self.gl_js, OUT / "gl.js")
-        shutil.copyfile(ROOT / "assets" / "icon.svg", OUT / "icon.svg")
-        tmp = OUT / "roadfolk.wasm.tmp"
-        shutil.copyfile(self.wasm, tmp)
-        tmp.replace(OUT / "roadfolk.wasm")
+        wasm_tmp = OUT / "roadfolk.wasm.tmp"
+        gz_tmp = OUT / "roadfolk.wasm.gz.tmp"
+        try:
+            # Stage both artifacts before replacing either, so a failed build keeps the last good pair.
+            shutil.copyfile(self.wasm, wasm_tmp)
+            write_gzip(wasm_tmp, gz_tmp)
+            for src in (ROOT / "web").iterdir():
+                if src.is_file():
+                    shutil.copyfile(src, OUT / src.name)
+            shutil.copyfile(self.gl_js, OUT / "gl.js")
+            shutil.copyfile(ROOT / "assets" / "icon.svg", OUT / "icon.svg")
+            # Never serve stale gzip with a newer raw module, even if the second
+            # rename fails. Requests during the switch can use the raw module.
+            (OUT / "roadfolk.wasm.gz").unlink(missing_ok=True)
+            wasm_tmp.replace(OUT / "roadfolk.wasm")
+            gz_tmp.replace(OUT / "roadfolk.wasm.gz")
+        except OSError as exc:
+            for tmp in (wasm_tmp, gz_tmp):
+                try:
+                    tmp.unlink()
+                except OSError:
+                    pass
+            error = f"could not publish web build: {exc}"
+            log(f"build failed after {took:.1f}s: {error}")
+            self.write_state(building=False, ok=False, error=error)
+            return False
+        took = time.time() - t0
         build_id = f"{int(time.time() * 1000)}"
         size = (OUT / "roadfolk.wasm").stat().st_size / 1e6
         log(f"built in {took:.1f}s ({size:.1f} MB); open pages reload")
@@ -194,13 +221,52 @@ def committed_tune():
     return run.stdout if run.returncode == 0 else STARTING_TUNE
 
 
+def accepts_gzip(header):
+    """Serve the sidecar only for explicit gzip support, never gzip;q=0."""
+    for item in header.lower().split(","):
+        coding, sep, params = item.partition(";")
+        if coding.strip() != "gzip":
+            continue
+        if not sep:
+            return True
+        match = re.fullmatch(r"q\s*=\s*(\d+(?:\.\d*)?)", params.strip())
+        if match and 0 < float(match[1]) <= 1:
+            return True
+    return False
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
     extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map,
                       ".wasm": "application/wasm", ".js": "text/javascript", ".json": "application/json"}
 
     def end_headers(self):
         self.send_header("Cache-Control", "no-store")
+        if self.path.split("?", 1)[0] == "/roadfolk.wasm":
+            self.send_header("Vary", "Accept-Encoding")
         super().end_headers()
+
+    def send_head(self):
+        # Shared by GET and HEAD. Leave raw files and all other routes to the
+        # standard handler, including when a rebuild is swapping the sidecar.
+        if self.path.split("?", 1)[0] != "/roadfolk.wasm":
+            return super().send_head()
+        encodings = ",".join(self.headers.get_all("Accept-Encoding", []))
+        if not accepts_gzip(encodings):
+            return super().send_head()
+        try:
+            body = (Path(self.directory) / "roadfolk.wasm.gz").open("rb")
+        except FileNotFoundError:
+            return super().send_head()
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/wasm")
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Content-Length", str(os.fstat(body.fileno()).st_size))
+            self.end_headers()
+            return body
+        except Exception:
+            body.close()
+            raise
 
     def reply(self, code, body, kind="text/plain; charset=utf-8"):
         data = body.encode() if isinstance(body, str) else body
