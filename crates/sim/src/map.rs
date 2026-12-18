@@ -66,13 +66,93 @@ pub const W: usize = 3;
 pub const NW: usize = 4;
 pub const NE: usize = 5;
 
+/// The map's object grid. Young plants are normally sparse. Remember their indices
+/// between ticks, but invalidate on *any* external write, including direct tile edits.
+/// This index is derived, never serialized or included in the world checksum.
+#[derive(Clone)]
+pub struct MapObjects {
+    cells: Vec<Object>,
+    growing: Option<Vec<usize>>,
+}
+
+impl From<Vec<Object>> for MapObjects {
+    fn from(cells: Vec<Object>) -> Self {
+        Self {
+            cells,
+            growing: None,
+        }
+    }
+}
+
+impl std::ops::Deref for MapObjects {
+    type Target = Vec<Object>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.cells
+    }
+}
+
+impl std::ops::DerefMut for MapObjects {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.growing = None;
+        &mut self.cells
+    }
+}
+
+impl<'a> IntoIterator for &'a MapObjects {
+    type Item = &'a Object;
+    type IntoIter = std::slice::Iter<'a, Object>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a mut MapObjects {
+    type Item = &'a mut Object;
+    type IntoIter = std::slice::IterMut<'a, Object>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter_mut()
+    }
+}
+
+impl MapObjects {
+    pub(crate) fn grow(&mut self) {
+        // Advance exactly one tick, returning whether another tick is needed.
+        fn advance(object: &mut Object) -> bool {
+            let (age, limit) = match object {
+                Object::Tree { age } => (age, TREE_MATURE),
+                Object::Field { age } => (age, GRAIN_RIPE),
+                _ => return false,
+            };
+            if *age < limit {
+                *age += 1;
+            }
+            *age < limit
+        }
+
+        if let Some(active) = &mut self.growing {
+            active.retain(|&i| advance(&mut self.cells[i]));
+        } else {
+            self.growing = Some(
+                self.cells
+                    .iter_mut()
+                    .enumerate()
+                    .filter_map(|(i, object)| advance(object).then_some(i))
+                    .collect(),
+            );
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Map {
     pub w: u32,
     pub h: u32,
     pub height: Vec<i32>,
     pub terrain: Vec<Terrain>,
-    pub object: Vec<Object>,
+    pub object: MapObjects,
     /// Road id occupying the node (interior road nodes only; flags are not marked).
     pub road: Vec<Option<u32>>,
     pub resource: Vec<Resource>,
@@ -150,7 +230,7 @@ impl Map {
             h,
             height: vec![0; n],
             terrain: vec![Terrain::Grass; n],
-            object: vec![Object::None; n],
+            object: vec![Object::None; n].into(),
             road: vec![None; n],
             resource: vec![Resource::NONE; n],
         };

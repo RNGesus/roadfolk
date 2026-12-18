@@ -1353,7 +1353,7 @@ impl World {
         self.tick += 1;
         self.portal_cooldown = self.portal_cooldown.saturating_sub(1);
         self.stored = self.stored();
-        self.grow();
+        self.map.object.grow();
         for b in 0..self.buildings.len() {
             self.update_building(b);
         }
@@ -1367,16 +1367,6 @@ impl World {
         self.update_animals();
         if self.tick.is_multiple_of(4) {
             self.dispatch();
-        }
-    }
-
-    fn grow(&mut self) {
-        for o in &mut self.map.object {
-            match o {
-                Object::Tree { age } if *age < TREE_MATURE => *age += 1,
-                Object::Field { age } if *age < GRAIN_RIPE => *age += 1,
-                _ => {}
-            }
         }
     }
 

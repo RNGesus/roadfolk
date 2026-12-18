@@ -538,7 +538,7 @@ fn read_map(r: &mut Reader) -> Result<Map, LoadError> {
         h,
         height: Vec::with_capacity(n),
         terrain: Vec::with_capacity(n),
-        object: Vec::with_capacity(n),
+        object: Vec::with_capacity(n).into(),
         road: Vec::with_capacity(n),
         resource: Vec::with_capacity(n),
     };

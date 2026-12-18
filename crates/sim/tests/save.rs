@@ -44,6 +44,54 @@ fn a_loaded_world_continues_exactly_like_the_saved_one() {
 }
 
 #[test]
+fn growth_tracks_tile_edits_and_resumes_at_the_same_age_after_loading() {
+    let mut world = World::new(7);
+    world.tick(); // No young plants yet.
+    let mut trees = world
+        .map
+        .object
+        .iter()
+        .enumerate()
+        .filter_map(|(i, o)| matches!(o, Object::Tree { .. }).then_some(i));
+    let (a, b) = (trees.next().unwrap(), trees.next().unwrap());
+    world.map.object[a] = Object::Tree {
+        age: TREE_MATURE - 3,
+    };
+    world.map.object[b] = Object::Field {
+        age: GRAIN_RIPE - 2,
+    };
+    world.tick();
+    assert_eq!(
+        world.map.object[a],
+        Object::Tree {
+            age: TREE_MATURE - 2
+        }
+    );
+    assert_eq!(
+        world.map.object[b],
+        Object::Field {
+            age: GRAIN_RIPE - 1
+        }
+    );
+
+    let mut loaded = World::from_bytes(&world.to_bytes()).unwrap();
+    for _ in 0..3 {
+        world.tick();
+        loaded.tick();
+        assert_eq!(world.to_bytes(), loaded.to_bytes());
+    }
+    assert_eq!(loaded.map.object[a], Object::Tree { age: TREE_MATURE });
+    assert_eq!(loaded.map.object[b], Object::Field { age: GRAIN_RIPE });
+
+    loaded.map.object[a] = Object::Field { age: 0 };
+    loaded.tick();
+    assert_eq!(loaded.map.object[a], Object::Field { age: 1 });
+    loaded.map.object[a] = Object::None;
+    loaded.tick();
+    assert_eq!(loaded.map.object[a], Object::None);
+}
+
+#[test]
 fn a_fresh_world_round_trips() {
     let world = World::new(7);
     let loaded = World::from_bytes(&world.to_bytes()).unwrap();
