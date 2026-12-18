@@ -318,11 +318,12 @@ python3 -I -m unittest discover -s tools -p 'test_*.py'
 node --test tools/test_*.mjs
 ```
 
-On pull requests and pushes to `main`, GitHub Actions runs lint, Rust tests, fast gameplay,
-WebAssembly, tool tests and the security audit in parallel. Markdown-only changes and changes
-limited to documentation images or videos skip CI. Changes confined to JS, HTML or Python
-tools (except the web builder) run tool tests and the audit without compiling Rust.
-A new push to a PR cancels its previous run.
+Pull requests and pushes to `main` start two independent GitHub Actions workflows:
+**CI** (lint, Rust tests, fast gameplay and WebAssembly) and **Tools and audit** (Python,
+Node and RustSec). Neither waits for a separate changed-files job. Markdown and documentation
+media skip both. Changes confined to web JS/HTML or Python and JS tools (except the web
+builder) run only **Tools and audit**. A new push to a PR cancels its previous runs.
+Both workflows omit reference art in `docs/concepts/` from checkout, not game assets.
 
 CI runs the game tests and the rest of the Rust workspace in parallel. Each job caches
 a [nextest](https://nexte.st/) archive of its compiled tests, never their results. Both jobs
