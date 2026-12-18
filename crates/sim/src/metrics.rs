@@ -286,11 +286,12 @@ impl TransportMetrics {
             m.roads[ri].max_load_steps = steps;
         }
         for c in &world.carriers {
-            if let CarrierJob::Deliver { end } = c.job {
-                if !c.walker.is_moving() && c.carrying.is_some() {
-                    let target_flag = world.roads[c.road as usize].ends[end] as usize;
-                    m.flags[target_flag].current_blocked_carriers += 1;
-                }
+            if let CarrierJob::Deliver { end } = c.job
+                && !c.walker.is_moving()
+                && c.carrying.is_some()
+            {
+                let target_flag = world.roads[c.road as usize].ends[end] as usize;
+                m.flags[target_flag].current_blocked_carriers += 1;
             }
         }
         let mut free_flow_cache = BTreeMap::new();
@@ -504,18 +505,18 @@ impl TransportMetrics {
                     let target_flag = world.roads[c.road as usize].ends[end] as usize;
                     self.flags[target_flag].current_blocked_carriers += 1;
                     self.flags[target_flag].blocked_ticks += 1;
-                    if let Some(gid) = c.carrying {
-                        if let Some(trace) = self.goods.get_mut(&gid) {
-                            trace.current_blocked_ticks += 1;
-                        }
+                    if let Some(gid) = c.carrying
+                        && let Some(trace) = self.goods.get_mut(&gid)
+                    {
+                        trace.current_blocked_ticks += 1;
                     }
                 }
                 CarrierJob::Deliver { .. } | CarrierJob::Fetch { .. } => {
                     rs.carrying_ticks += 1;
-                    if let Some(gid) = c.carrying {
-                        if let Some(trace) = self.goods.get_mut(&gid) {
-                            trace.current_blocked_ticks = 0;
-                        }
+                    if let Some(gid) = c.carrying
+                        && let Some(trace) = self.goods.get_mut(&gid)
+                    {
+                        trace.current_blocked_ticks = 0;
                     }
                 }
                 CarrierJob::Idle | CarrierJob::ToMiddle | CarrierJob::Joining => {
@@ -852,24 +853,22 @@ impl TransportMetrics {
                 }
             } else {
                 // Carried by a carrier — check if that carrier is blocked at a full flag.
-                if let Some(c) = world.carriers.iter().find(|c| c.carrying == Some(gid)) {
-                    if let CarrierJob::Deliver { end } = c.job {
-                        let target_flag = world.roads[c.road as usize].ends[end];
-                        if !c.walker.is_moving() {
-                            let dwell = trace.map_or(0, |t| t.current_blocked_ticks);
-                            let full =
-                                world.flags[target_flag as usize].goods.len() >= FLAG_CAPACITY;
-                            let better =
-                                worst_delay.is_none_or(|(_, _, d, _, cb)| !cb || dwell > d);
-                            if better {
-                                worst_delay = Some((g.ware, target_flag, dwell, full, true));
-                            }
-                        } else {
-                            let rem_on_road = (c.walker.path.len() as u64 + 1) * STEP_TICKS as u64;
-                            let eta = rem_on_road + rem_from(target_flag);
-                            if best_eta.is_none_or(|(_, e, _)| eta < e) {
-                                best_eta = Some((g.ware, eta, elapsed));
-                            }
+                if let Some(c) = world.carriers.iter().find(|c| c.carrying == Some(gid))
+                    && let CarrierJob::Deliver { end } = c.job
+                {
+                    let target_flag = world.roads[c.road as usize].ends[end];
+                    if !c.walker.is_moving() {
+                        let dwell = trace.map_or(0, |t| t.current_blocked_ticks);
+                        let full = world.flags[target_flag as usize].goods.len() >= FLAG_CAPACITY;
+                        let better = worst_delay.is_none_or(|(_, _, d, _, cb)| !cb || dwell > d);
+                        if better {
+                            worst_delay = Some((g.ware, target_flag, dwell, full, true));
+                        }
+                    } else {
+                        let rem_on_road = (c.walker.path.len() as u64 + 1) * STEP_TICKS as u64;
+                        let eta = rem_on_road + rem_from(target_flag);
+                        if best_eta.is_none_or(|(_, e, _)| eta < e) {
+                            best_eta = Some((g.ware, eta, elapsed));
                         }
                     }
                 }
@@ -1268,16 +1267,16 @@ fn ideal_ticks_for_good(
     if let Some(f) = flag {
         return ideal_ticks_cached(world, f, dst_flag, cache);
     }
-    if let Some(c) = world.carriers.iter().find(|c| c.carrying == Some(gid)) {
-        if let CarrierJob::Deliver { end } = c.job {
-            let next_flag = world.roads[c.road as usize].ends[end];
-            let rem_on_road = if c.walker.is_moving() {
-                (c.walker.path.len() as u64 + 1) * STEP_TICKS as u64
-            } else {
-                0
-            };
-            return rem_on_road + ideal_ticks_cached(world, next_flag, dst_flag, cache);
-        }
+    if let Some(c) = world.carriers.iter().find(|c| c.carrying == Some(gid))
+        && let CarrierJob::Deliver { end } = c.job
+    {
+        let next_flag = world.roads[c.road as usize].ends[end];
+        let rem_on_road = if c.walker.is_moving() {
+            (c.walker.path.len() as u64 + 1) * STEP_TICKS as u64
+        } else {
+            0
+        };
+        return rem_on_road + ideal_ticks_cached(world, next_flag, dst_flag, cache);
     }
     0
 }

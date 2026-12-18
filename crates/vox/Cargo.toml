@@ -1,7 +1,7 @@
 [package]
 name = "vox"
 version = "0.1.0"
-edition = "2021"
+edition.workspace = true
 
 # Signed distance fields and posed models for pixel sprites and walk animals. No dependencies.
 [dependencies]

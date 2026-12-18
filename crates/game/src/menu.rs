@@ -608,10 +608,11 @@ impl App {
                 DIM,
             );
         }
-        if !in_game && is_key_pressed(KeyCode::Enter) {
-            if let Some(info) = latest {
-                return Go::Load(info.slot);
-            }
+        if !in_game
+            && is_key_pressed(KeyCode::Enter)
+            && let Some(info) = latest
+        {
+            return Go::Load(info.slot);
         }
         go
     }
@@ -966,10 +967,8 @@ impl App {
             sl.selected = i;
             sl.confirm_delete = false;
             sl.error = None;
-            if saving {
-                if let Some(m) = &sl.list[i].meta {
-                    sl.name.text = m.name.clone();
-                }
+            if saving && let Some(m) = &sl.list[i].meta {
+                sl.name.text = m.name.clone();
             }
         }
         let info = sl.list[sl.selected].clone();

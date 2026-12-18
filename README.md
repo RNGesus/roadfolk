@@ -6,6 +6,9 @@ A small Settlers-like proof of concept: flags, roads, one carrier per road (plus
 goods routed over the flag graph to the nearest consumer or warehouse, construction sites requesting materials,
 and 26 data-driven building kinds (24 placeable, plus headquarters and dig sites) covering the wood/stone, food, mining and metal chains.
 
+All three workspace crates use Rust 2024. With rustup, `rust-toolchain.toml` selects stable Rust
+and installs rustfmt, Clippy and the WebAssembly target. Run `rustup update stable` to get the latest release.
+
 ```
 cargo run --release -p roadfolk               # start menu: continue, demos, new game, load, options
 cargo run --release -p roadfolk -- --demo     # skip the menu: a prepared game with an auto-built economy
@@ -26,7 +29,6 @@ The game also builds for the browser (WebAssembly, WebGL 2), where it renders on
 art change. Open pages reload after a successful build; a failed build shows the compiler error while
 the last good build keeps running.
 ```
-rustup target add wasm32-unknown-unknown      # once
 python3 -I tools/web-dev.py                   # serves on every interface, prints Local and Network URLs
 python3 -I tools/web-dev.py --host 127.0.0.1 --port 8081   # this machine only, another port
 python3 -I tools/web-dev.py --once            # build target/web once (static files, serve anywhere)

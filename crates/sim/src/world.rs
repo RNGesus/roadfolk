@@ -1330,10 +1330,10 @@ impl World {
         for fl in &mut self.flags {
             fl.waiting.retain(|&c| c != ci as u32);
         }
-        if let CarrierJob::Fetch { good, .. } = self.carriers[ci].job {
-            if let Some(g) = self.goods.get_mut(&good) {
-                g.reserved = false;
-            }
+        if let CarrierJob::Fetch { good, .. } = self.carriers[ci].job
+            && let Some(g) = self.goods.get_mut(&good)
+        {
+            g.reserved = false;
         }
         if let Some(gid) = self.carriers[ci].carrying.take() {
             self.flags[f as usize].goods.push(gid);

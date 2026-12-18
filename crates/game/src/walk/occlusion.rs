@@ -112,7 +112,7 @@ impl Trace {
                 let mask = |dirs: &[Vec3]| {
                     dirs.iter()
                         .enumerate()
-                        .filter(|(_, &d)| self.grid.open(from, d))
+                        .filter(|&(_, &d)| self.grid.open(from, d))
                         .fold(0u32, |m, (i, _)| m | 1 << i)
                 };
                 (mask(&self.sky), mask(&self.suns))

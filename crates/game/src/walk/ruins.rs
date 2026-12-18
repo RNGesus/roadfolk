@@ -162,7 +162,7 @@ pub(super) fn floating(frame: Mat4, m: &Motion, t: f32) -> Mat4 {
 }
 
 /// What a walker can't pass at a ruin: circles on the ground in world space.
-pub(super) fn colliders(map: &Map, ruin: &Ruin) -> impl Iterator<Item = (Vec2, f32)> {
+pub(super) fn colliders(map: &Map, ruin: &Ruin) -> impl Iterator<Item = (Vec2, f32)> + use<> {
     let (base, yaw) = place(map, ruin);
     let turn = Vec2::from_angle(yaw);
     live3d::ruins::colliders(ruin.kind)

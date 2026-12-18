@@ -109,7 +109,7 @@ mod imp {
 mod imp {
     // Imports from the page (`importObject.env` in roadfolk.js).
     #[link(wasm_import_module = "env")]
-    extern "C" {
+    unsafe extern "C" {
         /// Looks `key` up in localStorage; returns its length in bytes, or -1 if missing.
         fn roadfolk_store_read(key: *const u8, key_len: u32) -> i32;
         /// Copies the value found by the last `roadfolk_store_read` to `ptr`.

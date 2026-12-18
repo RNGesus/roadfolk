@@ -349,7 +349,7 @@ impl Walk {
     }
 
     /// Screen pixels of a world point through the renderer's camera; NaN when clipped.
-    pub(super) fn projector(&self, map: &Map) -> impl Fn(Vec3) -> Vec2 {
+    pub(super) fn projector(&self, map: &Map) -> impl Fn(Vec3) -> Vec2 + use<> {
         let matrix = self.camera(map).matrix();
         let size = vec2(screen_width(), screen_height());
         move |p| {

@@ -192,7 +192,7 @@ impl Game {
     }
 
     /// Row origins and controls, shared by drawing, input and the browser observer.
-    pub(crate) fn stock_rows(&self) -> impl Iterator<Item = StockRow> {
+    pub(crate) fn stock_rows(&self) -> impl Iterator<Item = StockRow> + use<> {
         let s = self.view.ui;
         let r = self.stock_rect();
         Ware::ALL.into_iter().enumerate().map(move |(i, ware)| {
@@ -903,14 +903,14 @@ impl Game {
         }
 
         // Inspector
-        if self.office_open.is_none() {
-            if let Some(info) = self.hover.and_then(|h| self.describe(h)) {
-                let left = palette
-                    .as_ref()
-                    .map_or(10.0 * s, |p| p.rect.right() + 10.0 * s);
-                let lines: Vec<&str> = info.lines().collect();
-                panel_text(&lines, vec2(left, sh - bottom - 10.0 * s), s, true);
-            }
+        if self.office_open.is_none()
+            && let Some(info) = self.hover.and_then(|h| self.describe(h))
+        {
+            let left = palette
+                .as_ref()
+                .map_or(10.0 * s, |p| p.rect.right() + 10.0 * s);
+            let lines: Vec<&str> = info.lines().collect();
+            panel_text(&lines, vec2(left, sh - bottom - 10.0 * s), s, true);
         }
     }
 

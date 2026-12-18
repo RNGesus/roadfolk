@@ -362,10 +362,9 @@ impl Game {
                 let menu = Menu::new(&self.world, from, self.view.ui);
                 if let Some(&(_, to, _)) =
                     menu.rows.iter().find(|(r, _, ok)| *ok && r.contains(mouse))
+                    && let Err(reason) = walk.travel(&mut self.world, &self.regions, to)
                 {
-                    if let Err(reason) = walk.travel(&mut self.world, &self.regions, to) {
-                        self.say(reason);
-                    }
+                    self.say(reason);
                 }
             }
             return true;

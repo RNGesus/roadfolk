@@ -270,10 +270,10 @@ fn rerun_offscreen(size: (i32, i32)) -> Option<i32> {
     }
     let exe = std::env::current_exe().ok()?;
     #[cfg(target_os = "linux")]
-    if std::env::var_os("ROADFOLK_NO_GPU").is_none() {
-        if let Some(code) = rerun_on_gpu(&exe, size) {
-            return Some(code);
-        }
+    if std::env::var_os("ROADFOLK_NO_GPU").is_none()
+        && let Some(code) = rerun_on_gpu(&exe, size)
+    {
+        return Some(code);
     }
     let status = std::process::Command::new("xvfb-run")
         .arg("-a")
@@ -345,11 +345,11 @@ fn main() {
         eprintln!("{e}");
         std::process::exit(1);
     }
-    if (args.screenshot.is_some() || args.walk_test || args.walk_lineup.is_some()) && !args.visible
+    if (args.screenshot.is_some() || args.walk_test || args.walk_lineup.is_some())
+        && !args.visible
+        && let Some(code) = rerun_offscreen(args.size)
     {
-        if let Some(code) = rerun_offscreen(args.size) {
-            std::process::exit(code);
-        }
+        std::process::exit(code);
     }
     live3d::HQ_CASTLE.store(args.hq_castle, Ordering::Relaxed);
     live3d::DEBUG_PARTS.store(args.debug_parts, Ordering::Relaxed);
@@ -537,13 +537,12 @@ async fn play(args: Args) {
     if args.walk {
         game.run(Action::Walk);
     }
-    if let (Some((deg, steps)), Some(walk)) = (args.circle, game.walk.as_mut()) {
-        if !walk.circle(&game.world, deg.to_radians(), steps) {
-            args::report_errors(&[
-                "--circle: no room to stand there (off the map or in water); try fewer steps"
-                    .into(),
-            ]);
-        }
+    if let (Some((deg, steps)), Some(walk)) = (args.circle, game.walk.as_mut())
+        && !walk.circle(&game.world, deg.to_radians(), steps)
+    {
+        args::report_errors(&[
+            "--circle: no room to stand there (off the map or in water); try fewer steps".into(),
+        ]);
     }
     if let (Some(deg), Some(walk)) = (args.look_up, game.walk.as_mut()) {
         walk.look_up(deg.to_radians());
@@ -556,10 +555,10 @@ async fn play(args: Args) {
         }
         game.art.finish_baking();
     }
-    if let Some(page) = &args.menu {
-        if let Err(e) = app.show(page) {
-            args::report_errors(&[e.into()]);
-        }
+    if let Some(page) = &args.menu
+        && let Err(e) = app.show(page)
+    {
+        args::report_errors(&[e.into()]);
     }
     let game = &mut app.game;
     game.palette_open = args.palette;
@@ -634,11 +633,11 @@ async fn frames(
         if args.walk_test && frame == 10 && args.screenshot.is_none() {
             return;
         }
-        if let Some(path) = &args.screenshot {
-            if frame == screenshot_frame {
-                save_screen(path);
-                return;
-            }
+        if let Some(path) = &args.screenshot
+            && frame == screenshot_frame
+        {
+            save_screen(path);
+            return;
         }
         if let Some((budget, start)) = frame_budget.zip(frame_start) {
             std::thread::sleep(budget.saturating_sub(start.elapsed()));
@@ -715,10 +714,10 @@ impl Game {
     /// play finds nothing.
     pub(crate) fn discover_ruins(&mut self) {
         let Some(walk) = &mut self.walk else { return };
-        if let Some(ruin) = walk.sighted_ruin(&self.world) {
-            if self.world.apply(Command::DiscoverRuin(ruin)).is_ok() {
-                walk.show_found(ruin);
-            }
+        if let Some(ruin) = walk.sighted_ruin(&self.world)
+            && self.world.apply(Command::DiscoverRuin(ruin)).is_ok()
+        {
+            walk.show_found(ruin);
         }
     }
 
@@ -1095,10 +1094,10 @@ impl Game {
     fn left_click(&mut self, mouse: Vec2) {
         if let Some(a) = self.hud_hit(mouse) {
             self.run(a);
-        } else if !self.over_hud(mouse) {
-            if let Some(n) = self.hover {
-                self.click(n);
-            }
+        } else if !self.over_hud(mouse)
+            && let Some(n) = self.hover
+        {
+            self.click(n);
         }
     }
 
@@ -1132,11 +1131,10 @@ impl Game {
             }
             Action::StockTarget { ware, up } => {
                 let big = is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift);
-                if let Some(target) = self.stock_step(ware, up, big) {
-                    if let Err(reason) = self.world.apply(Command::SetStockTarget { ware, target })
-                    {
-                        self.say(reason);
-                    }
+                if let Some(target) = self.stock_step(ware, up, big)
+                    && let Err(reason) = self.world.apply(Command::SetStockTarget { ware, target })
+                {
+                    self.say(reason);
                 }
             }
             Action::Regions => {
@@ -1584,12 +1582,12 @@ impl Game {
         }
 
         // Where the chosen building would go
-        if let (Tool::Build(kind), Some(h)) = (self.tool, self.hover) {
-            if digs::can_place(&self.world, kind, h) {
-                let sprite = self.art.get(kind);
-                let at = sprite.place(self.sp(h), z);
-                sprite.draw(at, Color::new(1.0, 1.0, 1.0, 0.6));
-            }
+        if let (Tool::Build(kind), Some(h)) = (self.tool, self.hover)
+            && digs::can_place(&self.world, kind, h)
+        {
+            let sprite = self.art.get(kind);
+            let at = sprite.place(self.sp(h), z);
+            sprite.draw(at, Color::new(1.0, 1.0, 1.0, 0.6));
         }
 
         self.gfx.finish(light);

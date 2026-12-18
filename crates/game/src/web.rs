@@ -147,7 +147,7 @@ const PLAN_BUDGET: u32 = 600;
 mod browser {
     // Imports from the page (`importObject.env` in roadfolk.js).
     #[link(wasm_import_module = "env")]
-    extern "C" {
+    unsafe extern "C" {
         /// Length in bytes of the page's URL query (provided by `web/roadfolk.js`).
         fn roadfolk_query_len() -> u32;
         /// Copies the query into the game's memory at `ptr`.
@@ -195,7 +195,8 @@ mod browser {
     pub const FULL_STATE: u32 = 2;
 
     /// Lets the page check that its glue matches this build (miniquad's plugin convention).
-    #[no_mangle]
+    // SAFETY: This is the sole export using the roadfolk plugin's version symbol.
+    #[unsafe(no_mangle)]
     pub extern "C" fn roadfolk_crate_version() -> u32 {
         7
     }

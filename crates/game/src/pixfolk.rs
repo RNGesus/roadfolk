@@ -750,155 +750,151 @@ fn shade_grid(
             }
         }
     }
-    if let Some(facing) = face {
-        if let Some(head_part) = grid.head_part {
-            let hx = anchor.0 as i32;
-            let hy = (anchor.1 - HEAD_Z * hh).round() as i32;
-            let is_head_skin = |x: i32, y: i32| {
-                get(x, y).is_some_and(|t| t.paint.0 == Mat::Skin && t.part == head_part)
-            };
-            let is_skin_interior = |x: i32, y: i32| {
-                is_head_skin(x, y) && n4.iter().all(|&(dx, dy)| get(x + dx, y + dy).is_some())
-            };
-            let mut put = |x: i32, y: i32, c: [u8; 3]| {
-                if x >= 0 && y >= 0 && x < width as i32 && y < height as i32 {
-                    let i = (y as usize * width + x as usize) * 4;
-                    rgba[i..i + 3].copy_from_slice(&c);
-                }
-            };
-            let brow_c = shade_with((Mat::Skin, None), 0, palette);
-            let cheek_shade = shade_with((Mat::Skin, None), 1, palette);
-            let skin_hi = shade_with((Mat::Skin, None), BANDS.len() - 1, palette);
-            let hair_mid = shade_with((Mat::Hair, None), MID_BAND, palette);
-            let hair_shade = shade_with((Mat::Hair, None), 0, palette);
-            let has_beard = palette.is_some_and(|p| p.beard);
-            match facing {
-                0 | 1 => {
-                    // Front three-quarter views: facing 0 looks right (+dx from hx), facing 1 mirrors left (-dx from hx - 1).
-                    let fx = |dx: i32| if facing == 0 { hx + dx } else { hx - 1 - dx };
-                    let eye_y = hy;
-                    // Soft cast shadow on head skin directly under any hat brim, hood, or hairline.
-                    for y in (eye_y - 3)..=(eye_y - 1) {
-                        for dx in -3..=5 {
-                            let x = fx(dx);
-                            if is_head_skin(x, y)
-                                && get(x, y - 1).is_some_and(|o| {
-                                    matches!(
-                                        o.paint.0,
-                                        Mat::Banner
-                                            | Mat::Hair
-                                            | Mat::Grain
-                                            | Mat::Coat
-                                            | Mat::Bark
-                                    )
-                                })
-                            {
-                                put(x, y, cheek_shade);
-                            }
+    if let Some(facing) = face
+        && let Some(head_part) = grid.head_part
+    {
+        let hx = anchor.0 as i32;
+        let hy = (anchor.1 - HEAD_Z * hh).round() as i32;
+        let is_head_skin = |x: i32, y: i32| {
+            get(x, y).is_some_and(|t| t.paint.0 == Mat::Skin && t.part == head_part)
+        };
+        let is_skin_interior = |x: i32, y: i32| {
+            is_head_skin(x, y) && n4.iter().all(|&(dx, dy)| get(x + dx, y + dy).is_some())
+        };
+        let mut put = |x: i32, y: i32, c: [u8; 3]| {
+            if x >= 0 && y >= 0 && x < width as i32 && y < height as i32 {
+                let i = (y as usize * width + x as usize) * 4;
+                rgba[i..i + 3].copy_from_slice(&c);
+            }
+        };
+        let brow_c = shade_with((Mat::Skin, None), 0, palette);
+        let cheek_shade = shade_with((Mat::Skin, None), 1, palette);
+        let skin_hi = shade_with((Mat::Skin, None), BANDS.len() - 1, palette);
+        let hair_mid = shade_with((Mat::Hair, None), MID_BAND, palette);
+        let hair_shade = shade_with((Mat::Hair, None), 0, palette);
+        let has_beard = palette.is_some_and(|p| p.beard);
+        match facing {
+            0 | 1 => {
+                // Front three-quarter views: facing 0 looks right (+dx from hx), facing 1 mirrors left (-dx from hx - 1).
+                let fx = |dx: i32| if facing == 0 { hx + dx } else { hx - 1 - dx };
+                let eye_y = hy;
+                // Soft cast shadow on head skin directly under any hat brim, hood, or hairline.
+                for y in (eye_y - 3)..=(eye_y - 1) {
+                    for dx in -3..=5 {
+                        let x = fx(dx);
+                        if is_head_skin(x, y)
+                            && get(x, y - 1).is_some_and(|o| {
+                                matches!(
+                                    o.paint.0,
+                                    Mat::Banner | Mat::Hair | Mat::Grain | Mat::Coat | Mat::Bark
+                                )
+                            })
+                        {
+                            put(x, y, cheek_shade);
                         }
                     }
-                    // Brow row directly above the eyes: darker over each eye, softer shadow across the bridge.
-                    for dx in -1..=4 {
+                }
+                // Brow row directly above the eyes: darker over each eye, softer shadow across the bridge.
+                for dx in -1..=4 {
+                    let x = fx(dx);
+                    if is_head_skin(x, eye_y - 1) {
+                        let c = if dx == 0 || dx == 3 {
+                            brow_c
+                        } else {
+                            cheek_shade
+                        };
+                        put(x, eye_y - 1, c);
+                    }
+                }
+                // Bright skin bridge and cheeks around the eyes so both eyes read cleanly at 1×.
+                for dy in 0..=1 {
+                    for dx in [-1, 1, 2, 4] {
                         let x = fx(dx);
-                        if is_head_skin(x, eye_y - 1) {
-                            let c = if dx == 0 || dx == 3 {
-                                brow_c
+                        if is_head_skin(x, eye_y + dy) {
+                            put(x, eye_y + dy, skin_hi);
+                        }
+                    }
+                }
+                // Subtle warm jaw/chin shade, or a trimmed jaw-and-chin beard separated from the
+                // eyes by a skin-shadow row (`eye_y + 2`, `dx = 0..=3`) so eyes never merge with the beard.
+                for dx in -1..=3 {
+                    let x = fx(dx);
+                    if has_beard {
+                        if is_head_skin(x, eye_y + 2) {
+                            put(
+                                x,
+                                eye_y + 2,
+                                if dx == -1 { hair_shade } else { cheek_shade },
+                            );
+                        }
+                        if is_head_skin(x, eye_y + 3) {
+                            put(
+                                x,
+                                eye_y + 3,
+                                if dx == 1 || dx == 2 {
+                                    hair_mid
+                                } else {
+                                    hair_shade
+                                },
+                            );
+                        }
+                    } else {
+                        if is_head_skin(x, eye_y + 2) {
+                            let c = if dx == 1 || dx == 2 {
+                                skin_hi
                             } else {
                                 cheek_shade
                             };
-                            put(x, eye_y - 1, c);
+                            put(x, eye_y + 2, c);
+                        }
+                        if is_head_skin(x, eye_y + 3) {
+                            put(x, eye_y + 3, cheek_shade);
                         }
                     }
-                    // Bright skin bridge and cheeks around the eyes so both eyes read cleanly at 1×.
+                }
+                // Two eyes: 1 texel wide × 2 tall, placed inside the skin silhouette with a 2-texel skin bridge.
+                for &edx in &[0, 3] {
+                    let x = fx(edx);
                     for dy in 0..=1 {
-                        for dx in [-1, 1, 2, 4] {
-                            let x = fx(dx);
-                            if is_head_skin(x, eye_y + dy) {
-                                put(x, eye_y + dy, skin_hi);
-                            }
-                        }
-                    }
-                    // Subtle warm jaw/chin shade, or a trimmed jaw-and-chin beard separated from the
-                    // eyes by a skin-shadow row (`eye_y + 2`, `dx = 0..=3`) so eyes never merge with the beard.
-                    for dx in -1..=3 {
-                        let x = fx(dx);
-                        if has_beard {
-                            if is_head_skin(x, eye_y + 2) {
-                                put(
-                                    x,
-                                    eye_y + 2,
-                                    if dx == -1 { hair_shade } else { cheek_shade },
-                                );
-                            }
-                            if is_head_skin(x, eye_y + 3) {
-                                put(
-                                    x,
-                                    eye_y + 3,
-                                    if dx == 1 || dx == 2 {
-                                        hair_mid
-                                    } else {
-                                        hair_shade
-                                    },
-                                );
-                            }
-                        } else {
-                            if is_head_skin(x, eye_y + 2) {
-                                let c = if dx == 1 || dx == 2 {
-                                    skin_hi
-                                } else {
-                                    cheek_shade
-                                };
-                                put(x, eye_y + 2, c);
-                            }
-                            if is_head_skin(x, eye_y + 3) {
-                                put(x, eye_y + 3, cheek_shade);
-                            }
-                        }
-                    }
-                    // Two eyes: 1 texel wide × 2 tall, placed inside the skin silhouette with a 2-texel skin bridge.
-                    for &edx in &[0, 3] {
-                        let x = fx(edx);
-                        for dy in 0..=1 {
-                            if is_skin_interior(x, eye_y + dy) {
-                                put(x, eye_y + dy, INK);
-                            }
+                        if is_skin_interior(x, eye_y + dy) {
+                            put(x, eye_y + dy, INK);
                         }
                     }
                 }
-                2 | 3 => {
-                    // Rear three-quarter views: facing 2 looks upper-left (cheek on left), facing 3 mirrors right.
-                    let fx = |dx: i32| if facing == 2 { hx - 1 - dx } else { hx + dx };
-                    // Soft temple/brow shade at the top of the visible cheek crescent and warm lower cheek.
-                    for dx in 3..=6 {
-                        let x = fx(dx);
-                        if is_head_skin(x, hy - 2) {
-                            put(x, hy - 2, brow_c);
-                        }
-                        if is_head_skin(x, hy - 1) {
-                            put(x, hy - 1, cheek_shade);
-                        }
-                        if is_head_skin(x, hy + 2) {
-                            put(x, hy + 2, if has_beard { hair_shade } else { cheek_shade });
-                        }
-                    }
-                    // Crisp hairline/nape contrast where back hair meets skin.
-                    for y in (hy - 2)..=(hy + 4) {
-                        for x in (hx - 6)..=(hx + 6) {
-                            if is_head_skin(x, y)
-                                && get(x, y - 1).is_some_and(|o| o.paint.0 == Mat::Hair)
-                            {
-                                put(x, y, brow_c);
-                            }
-                            if get(x, y).is_some_and(|t| t.paint.0 == Mat::Hair)
-                                && get(x, y + 1).is_some_and(|o| o.paint.0 == Mat::Skin)
-                            {
-                                put(x, y, hair_shade);
-                            }
-                        }
-                    }
-                }
-                _ => {}
             }
+            2 | 3 => {
+                // Rear three-quarter views: facing 2 looks upper-left (cheek on left), facing 3 mirrors right.
+                let fx = |dx: i32| if facing == 2 { hx - 1 - dx } else { hx + dx };
+                // Soft temple/brow shade at the top of the visible cheek crescent and warm lower cheek.
+                for dx in 3..=6 {
+                    let x = fx(dx);
+                    if is_head_skin(x, hy - 2) {
+                        put(x, hy - 2, brow_c);
+                    }
+                    if is_head_skin(x, hy - 1) {
+                        put(x, hy - 1, cheek_shade);
+                    }
+                    if is_head_skin(x, hy + 2) {
+                        put(x, hy + 2, if has_beard { hair_shade } else { cheek_shade });
+                    }
+                }
+                // Crisp hairline/nape contrast where back hair meets skin.
+                for y in (hy - 2)..=(hy + 4) {
+                    for x in (hx - 6)..=(hx + 6) {
+                        if is_head_skin(x, y)
+                            && get(x, y - 1).is_some_and(|o| o.paint.0 == Mat::Hair)
+                        {
+                            put(x, y, brow_c);
+                        }
+                        if get(x, y).is_some_and(|t| t.paint.0 == Mat::Hair)
+                            && get(x, y + 1).is_some_and(|o| o.paint.0 == Mat::Skin)
+                        {
+                            put(x, y, hair_shade);
+                        }
+                    }
+                }
+            }
+            _ => {}
         }
     }
     Image {
@@ -2227,10 +2223,10 @@ mod tests {
                         if im.rgba[s + 3] == 0 {
                             continue;
                         }
-                        if let Some(t) = &im.tint {
-                            if t[s + 3] > 0 {
-                                c = [0, 1, 2].map(|i| (t[s + i] as u32 * shirt[i] / 224).min(255));
-                            }
+                        if let Some(t) = &im.tint
+                            && t[s + 3] > 0
+                        {
+                            c = [0, 1, 2].map(|i| (t[s + i] as u32 * shirt[i] / 224).min(255));
                         }
                         for dy in 0..zoom {
                             for dx in 0..zoom {

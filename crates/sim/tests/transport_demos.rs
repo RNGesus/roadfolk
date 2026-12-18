@@ -416,14 +416,14 @@ fn road_split_resets_peak_load_step_length() {
     let new_steps = world.roads[spine_id as usize].path.len() - 1;
     assert!(new_steps < orig_steps);
     run_observed(&mut world, &mut metrics, 1);
-    if let Some((rid, load, steps)) = metrics.summary(&world).worst_road {
-        if rid == spine_id {
-            assert_eq!(steps, new_steps);
-            assert!(
-                load <= world.roads[spine_id as usize].load.max(1) || load < peak_before,
-                "split road should not retain stale pre-split peak {peak_before} with new step count {new_steps}"
-            );
-        }
+    if let Some((rid, load, steps)) = metrics.summary(&world).worst_road
+        && rid == spine_id
+    {
+        assert_eq!(steps, new_steps);
+        assert!(
+            load <= world.roads[spine_id as usize].load.max(1) || load < peak_before,
+            "split road should not retain stale pre-split peak {peak_before} with new step count {new_steps}"
+        );
     }
 }
 

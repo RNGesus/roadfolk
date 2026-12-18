@@ -908,11 +908,11 @@ impl Art {
 
     /// Renders pixel folk for about `budget` seconds (or all of them with `None`).
     fn advance_pixel_folk(&mut self, budget: Option<f64>) {
-        if let Some(bake) = &mut self.pixel_bake {
-            if let Some(folk) = bake.advance(budget) {
-                self.pixel_folk = Some(folk);
-                self.pixel_bake = None;
-            }
+        if let Some(bake) = &mut self.pixel_bake
+            && let Some(folk) = bake.advance(budget)
+        {
+            self.pixel_folk = Some(folk);
+            self.pixel_bake = None;
         }
     }
 
