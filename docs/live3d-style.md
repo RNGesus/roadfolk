@@ -90,12 +90,11 @@ Parts:
   `leaf`, `cask` (a barrel on any axis, e.g. lying in a rack), `pine` (tiers of pointed cones),
   `bush` (a low clump of leaf balls, for shrubs at the foot of rock and walls), `leaf_in`
   (a pointed leaf in any `Mat`, used for the oak, fir and wheat blades).
-- Towers: `round_wall` (coursed round wall with `Slot` openings, laid all the way round:
-  the back arc on its own random stream, so the front stays as the map bakes it), `round_window`,
-  `corbel_ring`, `cone_roof` (pantile courses round a steep cone; returns its point),
-  `battlements` (skips corbels over the `Hole`s it is given, so merlons never cut a window),
-  `banner` (pole, knob and a waving double-sided swallowtail flag), `stepped_gable` (a stone
-  gable in one part, so no ink seams run through it).
+- Use `corbel_ring` and `cone_roof` for the overhanging stone course and steep
+  tiled roof on a tower. The cone returns its tip for a `banner` with a pole, knob and
+  double-sided swallowtail. Use `stepped_gable` for a continuous stone gable.
+  The castle has its own wall, arch, drum and battlement builders in
+  [ashlar.rs](../crates/game/src/live3d/castle/ashlar.rs).
 - Thatch: a `Gable` or `slope` with `tile: Mat::Thatch` lays bundled straw courses with a thick
   eave and a rolled ridge held by hazel spars instead of tiles.
 - Rock: `outcrop` lays a hill of big bevelled `Boulder` blocks in staggered courses under a
@@ -298,6 +297,14 @@ walls, rising from a roof, or corbelled out in mid-air. A small gatehouse faces 
 between two short turrets. On the enlarged castle a resident looks out from the open
 lower hall window. Its arch is too narrow on the smaller site in older saves.
 The tests cover both site sizes.
+
+The [masonry study](concepts/headquarters/one-castle/README.md) shows the street,
+tower and map views. A course turns the corner with the wall, alternating the direction
+of the end block. Keep a window on a bed joint so it cuts only the rows it crosses.
+Round towers use deep wedge-shaped blocks, with half blocks where a slit interrupts
+the pattern. Match the jambs to the chord between their ends. Use a narrow recessed
+joint around each stone. A dark inner cylinder showing through missing blocks used
+to make the towers look like thin plates.
 
 During startup, `castle.png` is a reduced bake with transparent padding to place the
 castle on the same diamond as the live model. The illustrated `headquarters.png`

@@ -1,32 +1,63 @@
-# One headquarters
+# The spired headquarters
 
 The spired castle is the only headquarters model. The two-tower illustration remains
-on the left of the [reference lineup](lineup.png). During normal play the map shows
-a [small render of the castle while it loads](loading.png).
+in the [reference lineup](lineup.png). The [opening map](loading.png) now shows a
+small render of the spired castle while the full map art loads. Older saves keep
+the smaller site and the flag beside it.
 
-The [finished map](gameplay.png) and [street view](walk.png) use seed 7 and 9,600 warmup
-ticks. To show the loading images side by side, a local capture build held the map bake
-using `game.art.skip_map_baking()`. The final column uses the ordinary bake. The loading
-sprite comes from the full-size castle's colour pass after ink and outline. Its 569×832
-image has the node at (269.21, 724.91). Padding it to 684×906 with 73 pixels on the left,
-then reducing it to 342×453, places it on the same ground point at zoom 2.8.
+## Masonry at street level
 
-The [resident](window.png) stands behind the sill of the lower hall window. A full
-mullion crossed the face from the street, so this window is open. The [three-second
-clip](window.mp4) shows the idle motion. The older, smaller sites keep their narrow
-windows and adjacent flags.
+The [close views](masonry.png) show the same tower windows and lower wall before
+and after the rebuild. The camera, light and depth buffer are the same in both columns.
+The [reverse views](outer-orbit.png) show how the courses turn the far corners.
 
-## Reproduce the finished views
+- The round towers use wedge-shaped stones that run 0.56 units back from the face.
+  Each ring alternates the vertical joints by half a stone. At a slit, the last stones
+  meet the jambs on both sides. The previous wall dropped whole blocks there.
+- Straight walls now use the same beds for corner blocks and the rest of the course.
+  Each opening breaks only the courses it crosses. A stone returns 0.8 units around
+  the corner before joint clearance. The next course turns the other way.
+- The [resident](window.png) stands behind the sill of the open lower hall window.
+  The next window is narrower to fit the adjoining wing. A [three-second clip](window.mp4)
+  shows the resident and the road below. The smaller site keeps its narrow lights.
+
+The [joint check](pointing.png) marks the exposed mortar in magenta. In a local
+diagnostic build, the previous mortar material and both new bedding surfaces share
+this marker. Window interiors have a different colour. In the two marked crops, the
+number of pixel centres surrounded by a solid 7 × 7 square of marker fell from 323 and
+158 to zero in both. The same check found zero across 32 views around the building.
+The narrow joints are still visible. The test measures broad patches in these cameras.
+
+## Map and loading image
+
+Compare the [map views](map.png), [gameplay](gameplay.png) and [walk](walk.png).
+The loading comparison holds the map queue for the first two columns. The third uses
+the ordinary bake. The loading sprite is the large castle’s colour pass after its ink
+and outline. At bake scale 5 the image is 570 × 833 and the map node is at
+(270.16, 725.01). Pad to 684 × 906 with 72 pixels on the left. Reduce to 342 × 453
+with transparency intact. This places the preview on the same map node as the bake.
+
+## Reproduce the cameras
+
+The street shots use seed 7 and 9,600 warmup ticks. The two detail shots use frame 10.
+The wide walk frame comes after the region name fades.
 
 ```sh
 cargo build --locked --release -p roadfolk
-target/release/roadfolk --lineup --kinds Headquarters --size 2260x1520 --zoom 5 \
+bin=target/release/roadfolk
+"$bin" --seed 7 --lineup --kinds Headquarters --size 2260x1520 --zoom 5 \
     --screenshot target/hq-lineup.png
-target/release/roadfolk --demo --seed 7 --warmup 9600 --size 1600x1000 --zoom 2.8 \
+"$bin" --demo --seed 7 --ui-scale 1 --warmup 9600 --size 1600x1000 --zoom 2.8 \
     --screenshot target/hq-map.png
-target/release/roadfolk --demo --seed 7 --warmup 9600 --size 1600x1000 --walk \
+"$bin" --demo --seed 7 --ui-scale 1 --warmup 9600 --size 1600x1000 --walk \
+    --look-at 32,32 --circle -29,4.6 --look-up 6 --screenshot target/towers.png
+"$bin" --demo --seed 7 --ui-scale 1 --warmup 9600 --size 1600x1000 --walk \
+    --look-at 32,32 --circle 20,3.8 --look-up 12 --screenshot target/hall.png
+"$bin" --demo --seed 7 --ui-scale 1 --warmup 9600 --size 1600x1000 --walk \
     --look-at 32,32 --circle 20,3.8 --look-up 12 --screenshot-frame 288 \
     --screenshot target/hq-walk.png
 ```
 
-The window comparison uses the same street camera on frame 10. The crop is enlarged 2×.
+The [turntable](https://github.com/RNGesus/roadfolk/pull/92) used 32 frames
+at 1056 × 936 for the rear views. The [capture depth change](https://github.com/RNGesus/roadfolk/pull/94)
+gave both sides of the comparison a 24-bit buffer on this machine.
