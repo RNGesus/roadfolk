@@ -25,7 +25,6 @@ Game:
   --stock                Open the stock panel
   --ui-scale SCALE       Set the initial display scale
   --zoom ZOOM            Set the initial zoom (also used by lineups)
-  --hq castle|tower      Choose the headquarters model (default: castle)
 
 Art review:
   --lineup               Show live models beside their illustrations
@@ -88,7 +87,6 @@ pub struct Args {
     pub max_fps: Option<NonZeroU32>,
     pub visible: bool,
     pub kinds: Vec<BuildingKind>,
-    pub hq_castle: bool,
     pub debug_parts: bool,
     pub tune: Option<String>,
     pub look_up: Option<f32>,
@@ -128,7 +126,6 @@ impl Args {
             max_fps: None,
             visible: false,
             kinds: Vec::new(),
-            hq_castle: true,
             debug_parts: false,
             tune: None,
             look_up: None,
@@ -246,13 +243,6 @@ impl Args {
             }
             "--palette" => self.palette = true,
             "--lineup" => self.lineup = true,
-            "--hq" => {
-                self.hq_castle = match value()?.as_str() {
-                    "castle" => true,
-                    "tower" => false,
-                    _ => return Err(bad("castle or tower")),
-                }
-            }
             "--nature" => self.nature = true,
             "--ruins" => {
                 self.ruins = true;
@@ -406,10 +396,10 @@ mod tests {
     #[test]
     fn accepts_help_and_valid_options() {
         let (args, errors) = parse(
-            "--help --seed meadow --demo --menu save --look-at 63,0 --size 1600x1000 --hq tower --kinds mill,Well --zoom 6 --ruins Watchtower,ring --lineup --circle 180,8",
+            "--help --seed meadow --demo --menu save --look-at 63,0 --size 1600x1000 --kinds mill,Well --zoom 6 --ruins Watchtower,ring --lineup --circle 180,8",
         );
         assert!(errors.is_empty(), "{errors:?}");
-        assert!(args.help && args.demo == Some(Scenario::Economy) && !args.hq_castle);
+        assert!(args.help && args.demo == Some(Scenario::Economy));
         assert_eq!(args.look_at, Some(LookAt::Node(63, 0)));
         assert_eq!(args.size, (1600, 1000));
         assert_eq!(args.kinds, [BuildingKind::Mill, BuildingKind::Well]);
@@ -449,7 +439,6 @@ mod tests {
             ("--menu", "foo"),
             ("--menu", "save"),
             ("--demo", "unknown"),
-            ("--hq", "large"),
             ("--kinds", "Mill,Wrong"),
             ("--look-at", "bad"),
             ("--look-at", "64,0"),

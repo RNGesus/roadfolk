@@ -286,20 +286,22 @@ fire, coal shed, tall stack), armory, mint (a big fly press striking before the 
 gold coin sign) and headquarters. The shared windmill model lives in `live3d/mill.rs`.
 
 New settlements reserve the centre and all six neighbours for headquarters. Its flag
-stands two steps southeast. Both models render at 1.8× scale, with finer tiles on the
-castle hall and gatehouse. Older saves keep their adjacent flag, original model scale
+stands two steps southeast. The castle renders at 1.8× scale, with finer tiles on
+the hall and gatehouse. Older saves keep their adjacent flag, original model scale
 and walking clearance.
 
-The headquarters has two models. The optional tower house (`headquarters.rs`, `--hq tower` or `?hq=tower`) has a Z-plan with a
-square battlemented keep with round towers on two diagonally opposite corners, so they stand
-at screen-left and screen-right as in the painting, but on a plan a real castle would have;
-the gate is in the keep wall facing the viewer and a half-timbered hall sits inside the
-parapet. The default (`castle.rs`) is a tall pale ashlar castle in
+The headquarters (`castle.rs`) is a tall pale ashlar castle in
 the manner of the early settlement games, made to look as if it grew over time rather than
 being planned. A hall under a steep red gable has battlemented blocks of different heights
 crowded round it, and round towers that each differ in radius, height and spire: engaged in
 walls, rising from a roof, or corbelled out in mid-air. A small gatehouse faces the viewer
-between two short turrets. Nothing is mirrored. The tests cover both models.
+between two short turrets. On the enlarged castle a resident looks out from the open
+lower hall window. Its arch is too narrow on the smaller site in older saves.
+The tests cover both site sizes.
+
+During startup, `castle.png` is a reduced bake with transparent padding to place the
+castle on the same diamond as the live model. The illustrated `headquarters.png`
+stays in the comparison lineup as a record of the original concept.
 
 `?lineup&kinds=…` bakes only those kinds (`live3d::ONLY_KINDS`), and the pen animals only
 with the pig farm or donkey breeder, so a close-up loads fast. The buildings lineup bakes no

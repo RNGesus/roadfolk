@@ -1,5 +1,4 @@
-//! The headquarters as a spired castle (the default; `hq=tower` draws the tower house instead):
-//! the bright fairy-tale stronghold of the early settlement games, built in this game's own way.
+//! The headquarters is a spired castle inspired by the early settlement games.
 //! The walls are pale dressed stone, and slender round turrets carry tall red cones.
 //!
 //! It is meant to look as if it grew over centuries rather than being drawn on a grid. A tall
@@ -14,7 +13,6 @@
 //!
 //! The gate faces the viewer in a small gatehouse under its own gable, flanked by two short
 //! turrets with little cones.
-use super::headquarters::{gate, shield};
 use super::kit::{self, Frame, Gable, Hole, Slot, WALL};
 use super::{Emit, Geo, Mat, Model, Rng};
 use macroquad::prelude::*;
@@ -371,17 +369,20 @@ fn hall(g: &mut Geo, rng: &mut Rng, large: bool) {
             kit::BEVEL,
         );
     }
-    for (f, holes) in [
-        (&side, &side_w[..]),
-        (&back, &back_w[..]),
-        (&rear, &rear_w[..]),
+    for (f, holes, street) in [
+        (&side, &side_w[..], true),
+        (&back, &back_w[..], false),
+        (&rear, &rear_w[..], false),
     ] {
-        for h in holes {
-            arched_window(g, rng, f, h.u.0 + 0.55, h.z.0, ww, wh);
+        for (i, h) in holes.iter().enumerate() {
+            // The street-facing lower window is wide enough for a resident
+            // once the hall is enlarged. Leave that one open across the face.
+            let occupied = large && street && i == 0;
+            arched_window(g, rng, f, h.u.0 + 0.55, h.z.0, vec2(ww, wh), occupied);
         }
     }
-    arched_window(g, rng, &front, 0.3, 5.6, 0.7, 1.4);
-    arched_window(g, rng, &front, 2.6, 9.2, 0.9, 1.3);
+    arched_window(g, rng, &front, 0.3, 5.6, vec2(0.7, 1.4), false);
+    arched_window(g, rng, &front, 2.6, 9.2, vec2(0.9, 1.3), false);
     let roof = Gable {
         centre: (lo + hi) * 0.5,
         ridge: Vec3::Y,
@@ -546,20 +547,37 @@ fn turret(g: &mut Geo, rng: &mut Rng, t: &Tower, slots: &[Slot]) {
     }
 }
 
-/// A tall round-headed window: dark glass, a mullion, a stone arch and sill.
-fn arched_window(g: &mut Geo, rng: &mut Rng, f: &Frame, u0: f32, z0: f32, w: f32, h: f32) {
+/// A tall window under a stone arch, open where the resident stands.
+fn arched_window(
+    g: &mut Geo,
+    rng: &mut Rng,
+    f: &Frame,
+    u0: f32,
+    z0: f32,
+    size: Vec2,
+    occupied: bool,
+) {
+    let (w, h) = (size.x, size.y);
     let r = w * 0.5;
     let spring = z0 + h - r;
     kit::room(g, f, u0, z0, w, h);
-    f.boxed(
-        g,
-        Mat::DarkWood,
-        1.0,
-        (u0 + r - 0.07, u0 + r + 0.07),
-        (z0, spring + r - 0.05),
-        (-0.42, -0.34),
-        0.0,
-    );
+    if occupied {
+        // enlarge_hq scales the eye position and keeps the person their usual size.
+        g.station = Some(kit::Station {
+            at: f.at(u0 + r, z0 + h * 0.5 - crate::walk::EYE, -0.5),
+            outward: f.n,
+        });
+    } else {
+        f.boxed(
+            g,
+            Mat::DarkWood,
+            1.0,
+            (u0 + r - 0.07, u0 + r + 0.07),
+            (z0, spring + r - 0.05),
+            (-0.42, -0.34),
+            0.0,
+        );
+    }
     kit::arch_ring(g, rng, f, u0, z0, w, h, STONE);
     f.boxed(
         g,
@@ -569,5 +587,139 @@ fn arched_window(g: &mut Geo, rng: &mut Rng, f: &Frame, u0: f32, z0: f32, w: f32
         (z0 - 0.35, z0),
         (-0.1, 0.35),
         kit::BEVEL,
+    );
+}
+
+/// The gate: two leaves of oak planks under a round head, studded and strapped with iron, in a
+/// ring of dressed voussoirs. Leave [`kit::arched_hole`] open in the wall.
+fn gate(g: &mut Geo, rng: &mut Rng, f: &Frame, u0: f32, z0: f32, w: f32, h: f32) {
+    let r = w * 0.5;
+    let uc = u0 + r;
+    let spring = z0 + h - r;
+    let crown = |u: f32| spring + (r * r - (u - uc) * (u - uc)).max(0.0).sqrt();
+    f.boxed(
+        g,
+        Mat::Void,
+        1.0,
+        (u0, u0 + w),
+        (z0, spring + r),
+        (-0.5, -0.46),
+        0.0,
+    );
+    let planks = 6;
+    let pw = w / planks as f32;
+    for i in 0..planks {
+        let a = u0 + i as f32 * pw;
+        let top = crown(a + pw * 0.5) - 0.04;
+        let gap = if i == planks / 2 - 1 { 0.07 } else { 0.03 };
+        f.boxed(
+            g,
+            Mat::Plank,
+            kit::jitter(rng, 0.08) * 0.92,
+            (a + 0.03, a + pw - gap),
+            (z0, top),
+            (-0.42, -0.28),
+            0.04,
+        );
+    }
+    for zz in [z0 + 0.8, z0 + 2.4, spring - 0.1] {
+        for (a, b) in [(u0 + 0.12, uc - 0.08), (uc + 0.08, u0 + w - 0.12)] {
+            f.boxed(
+                g,
+                Mat::Iron,
+                1.0,
+                (a, b),
+                (zz, zz + 0.2),
+                (-0.28, -0.2),
+                0.03,
+            );
+            let n = 3;
+            for k in 0..n {
+                let u = a + 0.25 + (b - a - 0.5) * k as f32 / (n - 1) as f32;
+                f.boxed(
+                    g,
+                    Mat::Iron,
+                    1.1,
+                    (u - 0.09, u + 0.09),
+                    (zz + 0.01, zz + 0.19),
+                    (-0.2, -0.13),
+                    0.03,
+                );
+            }
+        }
+    }
+    for u in [uc - 0.45, uc + 0.45] {
+        kit::lathe(
+            g,
+            Mat::Iron,
+            1.0,
+            f.at(u, z0 + h * 0.42, -0.22),
+            f.n,
+            &[(0.2, 0.0), (0.2, 0.08), (0.13, 0.08), (0.13, 0.0)],
+            10,
+        );
+    }
+    kit::arch_ring(g, rng, f, u0, z0, w, h, Mat::Limestone);
+}
+
+/// A heater shield on the wall at `at` (its middle), facing `n`: the owner's blue with a gold
+/// band across it, on a thick stone tablet.
+fn shield(g: &mut Geo, at: Vec3, n: Vec3) {
+    let t = Vec3::Z.cross(n).normalize();
+    let (w, h) = (1.3, 1.5);
+    let outline = |inset: f32| -> Vec<Vec3> {
+        let (w, h) = (w - inset, h - inset);
+        let mut ps = vec![
+            at + t * (-w * 0.5) + Vec3::Z * (h * 0.5),
+            at + t * (w * 0.5) + Vec3::Z * (h * 0.5),
+        ];
+        let steps = 6;
+        for k in 0..=steps {
+            let a = k as f32 / steps as f32 * PI * 0.5;
+            ps.push(at + t * (w * 0.5 * a.cos()) + Vec3::Z * (h * 0.5 - h * a.sin()));
+        }
+        for k in 1..steps {
+            let a = PI * 0.5 - k as f32 / steps as f32 * PI * 0.5;
+            ps.push(at + t * (-w * 0.5 * a.cos()) + Vec3::Z * (h * 0.5 - h * a.sin()));
+        }
+        ps
+    };
+    // Each layer a slab: its face, and its edge round to the layer behind.
+    for (inset, d0, d1, mat) in [
+        (0.0, 0.0, 0.18, Mat::Limestone),
+        (0.22, 0.18, 0.28, Mat::Banner),
+    ] {
+        g.next_part();
+        let ps = outline(inset);
+        let c = at + n * d1;
+        for i in 0..ps.len() {
+            let (a, b) = (ps[i], ps[(i + 1) % ps.len()]);
+            g.face(
+                mat,
+                1.0,
+                n,
+                &[c, b + n * d1, a + n * d1],
+                &[vec2(0.0, 0.0); 3],
+            );
+            let out = (b - a).cross(n).normalize_or_zero();
+            let out = if out.dot(a - at) < 0.0 { -out } else { out };
+            g.face(
+                mat,
+                0.92,
+                out,
+                &[a + n * d0, b + n * d0, b + n * d1, a + n * d1],
+                &[vec2(0.0, 0.0); 4],
+            );
+        }
+    }
+    kit::cuboid(
+        g,
+        Mat::Gold,
+        1.0,
+        at + n * 0.27 - t * 0.5 + Vec3::Z * 0.05,
+        t * 1.0,
+        Vec3::Z * 0.28,
+        n * 0.06,
+        0.02,
     );
 }
