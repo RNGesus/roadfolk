@@ -74,6 +74,9 @@ miniquad_add_plugin({
   version: 7,
   register_plugin(importObject) {
     const env = importObject.env;
+    // Miniquad declares glDepthMask in Rust but omits its WebGL binding.
+    // The walk masks depth writes while blending shadows under the walkers.
+    env.glDepthMask ??= enabled => gl.depthMask(enabled !== 0);
     const params = new URLSearchParams(location.search);
     const agent = params.has("agent");
     params.delete("agent");

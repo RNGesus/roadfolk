@@ -1,5 +1,6 @@
 //! Ground-level view of the live simulation. The ordinary toolbar and Game::click
 //! handle all edits. Only movement, picking and rendering depend on the camera.
+mod contact;
 mod ground;
 #[cfg(not(target_arch = "wasm32"))]
 mod lineup;
