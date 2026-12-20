@@ -17,7 +17,7 @@
 //! - a texel just behind a nearer part (an arm over the body, a leg past the other, the cap
 //!   over the hair) takes a dark shade of its own material, which draws the parts apart;
 //! - a one-texel outline runs round the silhouette (`INK`, softened to [`skin_ink`] where it
-//!   borders only skin), and a 2D texel-space face pass paints readable eyes, brows and beards;
+//!   borders only skin), and a 2D texel-space face pass paints readable eyes, brows and moustaches;
 //! - the shirt comes again on its own layer in neutral greys, tinted per trade when drawn.
 //!
 //! Capped carriers and counter staff ([`Settlers`]) bake before the first frame. The
@@ -110,6 +110,9 @@ const EDGE_STEP: f32 = 0.3;
 /// behind (so a hand or an arm in front of the body keeps its texels).
 const FRONT_RAYS: usize = 5;
 
+/// Distinguish a sleeve from the shirt underneath even at a shallow elbow angle.
+const SLEEVE: u8 = 1;
+
 /// The outline, `live3d::Mat::Void`'s warm near-black.
 const INK: [u8; 3] = [40, 26, 20];
 
@@ -139,7 +142,7 @@ pub const LOAD_TOP: f32 = nature::DONKEY_LOAD_Z * MODEL_H / PX_PER_WORLD - 0.4;
 pub const CARRIER_SHIRT: macroquad::prelude::Color =
     macroquad::prelude::Color::new(78.0 / 255.0, 104.0 / 255.0, 160.0 / 255.0, 1.0);
 
-/// Number of appearance variants (skin, hair, accent/cap, beard) baked per trade.
+/// Number of appearance variants (skin, hair, accent/cap, face) baked per trade.
 pub const VARIANTS: usize = 3;
 
 /// Settler trade outfits rendered from distinct headgear and over-garment silhouettes.
@@ -237,7 +240,7 @@ struct Palette {
     skin: [u8; 3],
     hair: [u8; 3],
     accent: [u8; 3],
-    beard: bool,
+    moustache: bool,
 }
 
 fn palette_for(trade: Trade, variant: usize) -> Palette {
@@ -253,15 +256,12 @@ fn palette_for(trade: Trade, variant: usize) -> Palette {
         Trade::Fisher => [[56, 108, 132], [204, 160, 56], [68, 92, 116]][v],
         Trade::Quarry => [LMat::Red.rgb(), [214, 152, 48], LMat::Water.rgb()][v],
     };
-    let beard = match trade {
-        Trade::Woodcutter => v != 2,
-        _ => v == 1,
-    };
+    let moustache = v == 1 || (trade == Trade::Woodcutter && v == 0);
     Palette {
         skin,
         hair,
         accent,
-        beard,
+        moustache,
     }
 }
 
@@ -351,7 +351,12 @@ pub(crate) fn shade(paint: Paint, band: usize) -> [u8; 3] {
 fn shade_with(paint: Paint, band: usize, palette: Option<Palette>) -> [u8; 3] {
     let (mat, tone) = paint;
     let (_, k_band, shift, sat, mix) = BANDS[band.min(BANDS.len() - 1)];
-    let k = k_band * tone_factor(mat, tone);
+    // The sleeve marker is only for the seam. Keep the same neutral shirt mask.
+    let k = if paint == (Mat::Shirt, Some(SLEEVE)) {
+        k_band
+    } else {
+        k_band * tone_factor(mat, tone)
+    };
     let c = match (mat, palette) {
         (Mat::Skin, Some(p)) => p.skin,
         (Mat::Hair, Some(p)) => p.hair,
@@ -440,7 +445,7 @@ struct Texel {
     light: f32,
     depth: f32,
     part: usize,
-    /// Whether the winning surface actually received direct sun (not self-shadowed).
+    /// Direct sun for the rim pass. Skin has no rim and skips the shadow ray.
     sunlit: bool,
 }
 
@@ -462,7 +467,7 @@ fn ray_march(sc: &Scene, scale: f32) -> TexelGrid {
 // Keep the footprint centre, vertical scale and face grid fixed. The walk sees only a
 // quarter as much of the tops (8° instead of 29.5°). Only the offline atlas uses this view.
 fn march_view<const WALK: bool>(sc: &Scene, scale: f32) -> TexelGrid {
-    let f = Field::new(sc);
+    let f = Field::for_sprites(sc);
     let a = A * DENSITY / PX_PER_WORLD / scale;
     let hh = MODEL_H * DENSITY / PX_PER_WORLD / scale;
     let size = [sc.w as f32, sc.d as f32, sc.h as f32];
@@ -563,9 +568,13 @@ fn march_view<const WALK: bool>(sc: &Scene, scale: f32) -> TexelGrid {
     };
 
     let mut texels: Vec<Option<Texel>> = Vec::with_capacity(width * height);
+    // Reuse the two small ray buffers across the whole pose.
+    let mut hits = Vec::with_capacity(SS * SS);
+    let mut groups: Vec<(Paint, usize, f32)> = Vec::with_capacity(SS * SS);
     for py in 0..height {
         for px in 0..width {
-            let mut hits: Vec<(Paint, f32, f32, usize, bool)> = Vec::new();
+            hits.clear();
+            groups.clear();
             for j in 0..SS {
                 for i in 0..SS {
                     let o = origin(
@@ -583,20 +592,16 @@ fn march_view<const WALK: bool>(sc: &Scene, scale: f32) -> TexelGrid {
                     };
                     let lifted = at(p, n, 0.03);
                     let facing_sun = n[0] * sun[0] + n[1] * sun[1] + n[2] * sun[2] > 0.0;
-                    let direct_sun = facing_sun && march(lifted, sun).is_none();
-                    // (Faces take no shadow: under a cap it would brown them over.)
+                    // Skin takes neither cast shadow nor rim light, so skip
+                    // its shadow ray. The face pass shades beneath the brim.
+                    let direct_sun =
+                        paint.0 != Mat::Skin && facing_sun && march(lifted, sun).is_none();
                     let lit = if paint.0 == Mat::Skin || direct_sun {
                         1.0
                     } else {
                         0.75
                     };
-                    // The part: the last shape covering the point just inside the surface.
                     let inside = at(p, n, -0.05);
-                    let part = sc
-                        .prims
-                        .iter()
-                        .rposition(|q| q.mat.is_some() && q.sdf.d(inside) <= 0.0)
-                        .unwrap_or(usize::MAX);
                     // Near horizontal, depth measured down from the box lid loses the
                     // separation between overlapping limbs. Measure along the view instead.
                     let depth = if WALK {
@@ -608,14 +613,13 @@ fn march_view<const WALK: bool>(sc: &Scene, scale: f32) -> TexelGrid {
                         paint,
                         look::face_light(n) * lit,
                         depth / scale,
-                        part,
+                        inside,
                         direct_sun,
                     ));
                 }
             }
             // The nearest material that [`FRONT_RAYS`] rays hit (a thin one fewer), else the one
             // most rays hit.
-            let mut groups: Vec<(Paint, usize, f32)> = Vec::new();
             for h in &hits {
                 match groups.iter_mut().find(|g| g.0 == h.0) {
                     Some(g) => {
@@ -637,13 +641,19 @@ fn march_view<const WALK: bool>(sc: &Scene, scale: f32) -> TexelGrid {
                 .copied();
             let texel = best.and_then(|(paint, count, depth)| {
                 (hits.len() >= SS * SS * 7 / 16 || (thin(paint.0) && count >= 3)).then(|| {
-                    let matching: Vec<_> = hits.iter().filter(|o| o.0 == paint).collect();
-                    let light = matching.iter().map(|o| o.1).sum::<f32>() / matching.len() as f32;
-                    let sunlit = matching.iter().filter(|o| o.4).count() * 2 >= matching.len();
+                    let matching = hits.iter().filter(|o| o.0 == paint);
+                    let light = matching.clone().map(|o| o.1).sum::<f32>() / count as f32;
+                    let sunlit = matching.clone().filter(|o| o.4).count() * 2 >= count;
+                    // Only the nearest winning ray needs the part lookup.
+                    // The last solid covering its inner sample owns the texel.
                     let part = matching
-                        .iter()
                         .min_by(|x, y| x.2.total_cmp(&y.2))
-                        .map_or(usize::MAX, |o| o.3);
+                        .and_then(|hit| {
+                            sc.prims
+                                .iter()
+                                .rposition(|q| q.mat.is_some() && q.sdf.d(hit.3) <= 0.0)
+                        })
+                        .unwrap_or(usize::MAX);
                     Texel {
                         paint,
                         light,
@@ -706,6 +716,8 @@ fn shade_grid(
                                 );
                             o.depth + STEP < t.depth
                                 || (o.part != t.part && o.depth + EDGE_STEP < t.depth && !face)
+                                || (t.paint == (Mat::Shirt, None)
+                                    && o.paint == (Mat::Shirt, Some(SLEEVE)))
                         })
                     });
                     // One-texel rim light on sun-facing top edges (`SUN` is upper-left), requiring
@@ -769,24 +781,29 @@ fn shade_grid(
         };
         let brow_c = shade_with((Mat::Skin, None), 0, palette);
         let cheek_shade = shade_with((Mat::Skin, None), 1, palette);
-        let skin_hi = shade_with((Mat::Skin, None), BANDS.len() - 1, palette);
+        let skin_mid = shade_with((Mat::Skin, None), MID_BAND, palette);
         let hair_mid = shade_with((Mat::Hair, None), MID_BAND, palette);
         let hair_shade = shade_with((Mat::Hair, None), 0, palette);
-        let has_beard = palette.is_some_and(|p| p.beard);
+        let moustache = palette.is_some_and(|p| p.moustache);
         match facing {
             0 | 1 => {
                 // Front three-quarter views: facing 0 looks right (+dx from hx), facing 1 mirrors left (-dx from hx - 1).
                 let fx = |dx: i32| if facing == 0 { hx + dx } else { hx - 1 - dx };
                 let eye_y = hy;
                 // Soft cast shadow on head skin directly under any hat brim, hood, or hairline.
-                for y in (eye_y - 3)..=(eye_y - 1) {
-                    for dx in -3..=5 {
+                for y in (eye_y - 5)..=(eye_y - 1) {
+                    for dx in -5..=5 {
                         let x = fx(dx);
                         if is_head_skin(x, y)
                             && get(x, y - 1).is_some_and(|o| {
                                 matches!(
                                     o.paint.0,
-                                    Mat::Banner | Mat::Hair | Mat::Grain | Mat::Coat | Mat::Bark
+                                    Mat::Banner
+                                        | Mat::Hair
+                                        | Mat::Grain
+                                        | Mat::Coat
+                                        | Mat::Bark
+                                        | Mat::Beam
                                 )
                             })
                         {
@@ -806,50 +823,26 @@ fn shade_grid(
                         put(x, eye_y - 1, c);
                     }
                 }
-                // Bright skin bridge and cheeks around the eyes so both eyes read cleanly at 1×.
-                for dy in 0..=1 {
-                    for dx in [-1, 1, 2, 4] {
+                // Keep the eye sockets and cheek on one warm plane. The
+                // sun band here would cut a yellow stripe through the face.
+                // Taper the lower cheek into the collar, leaving a row of
+                // unbroken skin under both eyes, even above a moustache.
+                for dy in 0..=5 {
+                    for dx in -4..=5 {
                         let x = fx(dx);
-                        if is_head_skin(x, eye_y + dy) {
-                            put(x, eye_y + dy, skin_hi);
+                        if !is_head_skin(x, eye_y + dy) {
+                            continue;
                         }
-                    }
-                }
-                // Subtle warm jaw/chin shade, or a trimmed jaw-and-chin beard separated from the
-                // eyes by a skin-shadow row (`eye_y + 2`, `dx = 0..=3`) so eyes never merge with the beard.
-                for dx in -1..=3 {
-                    let x = fx(dx);
-                    if has_beard {
-                        if is_head_skin(x, eye_y + 2) {
-                            put(
-                                x,
-                                eye_y + 2,
-                                if dx == -1 { hair_shade } else { cheek_shade },
-                            );
-                        }
-                        if is_head_skin(x, eye_y + 3) {
-                            put(
-                                x,
-                                eye_y + 3,
-                                if dx == 1 || dx == 2 {
-                                    hair_mid
-                                } else {
-                                    hair_shade
-                                },
-                            );
-                        }
-                    } else {
-                        if is_head_skin(x, eye_y + 2) {
-                            let c = if dx == 1 || dx == 2 {
-                                skin_hi
-                            } else {
-                                cheek_shade
-                            };
-                            put(x, eye_y + 2, c);
-                        }
-                        if is_head_skin(x, eye_y + 3) {
-                            put(x, eye_y + 3, cheek_shade);
-                        }
+                        let tone = match (dy, dx) {
+                            // Keep the original moustache and its two brown tones.
+                            (2, -1) | (3, -1 | 0 | 3) if moustache => hair_shade,
+                            (2, 0..=3) if moustache => cheek_shade,
+                            (3, 1..=2) if moustache => hair_mid,
+                            (3, -1..=2) => skin_mid,
+                            (3.., _) | (2, 4..) | (_, 5) => cheek_shade,
+                            _ => skin_mid,
+                        };
+                        put(x, eye_y + dy, tone);
                     }
                 }
                 // Two eyes: 1 texel wide × 2 tall, placed inside the skin silhouette with a 2-texel skin bridge.
@@ -875,7 +868,7 @@ fn shade_grid(
                         put(x, hy - 1, cheek_shade);
                     }
                     if is_head_skin(x, hy + 2) {
-                        put(x, hy + 2, if has_beard { hair_shade } else { cheek_shade });
+                        put(x, hy + 2, cheek_shade);
                     }
                 }
                 // Crisp hairline/nape contrast where back hair meets skin.
@@ -1032,10 +1025,10 @@ pub struct PixelFolk {
     wares: Vec<Sprite>,
 }
 
-/// The top of the folk's caps, in model units.
+/// Height of the cap under a load, in model units.
 const CAP_TOP: f32 = 7.85;
 
-/// Vertical centre of a settler's head, in model units (anchor for the 2D face pass).
+/// Eye line in model units, shared by every pose and both projections.
 const HEAD_Z: f32 = 6.12;
 
 /// The folk are modelled at 1:1 (`FOLK = 1.0`), so a walking figure stands about 36 texels tall
@@ -1063,52 +1056,52 @@ fn figure(
         ]
     };
     // Legs and boots.
-    for (k, (y, st)) in [(1.3, -stride), (2.7, stride)].into_iter().enumerate() {
+    for (k, (y, st)) in [(1.40, -stride), (2.60, stride)].into_iter().enumerate() {
         let up = if lifted == Some(k) { 0.7 } else { 0.0 };
         let foot = [2.0 + st + up * 0.3, y, 0.5 + up];
-        s.rod(Mat::Trousers, o([2.0, y, 2.4]), o(foot), 0.5);
+        s.rod(Mat::Trousers, o([2.0, y, 2.4]), o(foot), 0.43);
         s.ellipsoid(
             Mat::Boots,
-            o([foot[0] + 0.25, y, foot[2] - 0.12]),
-            [0.72, 0.5, 0.42],
+            o([foot[0] + 0.29, y, foot[2] - 0.11]),
+            [0.69, 0.47, 0.44],
         );
     }
     // Base tunic: skirt hem below the belt, torso, pale linen collar, leather belt + gold buckle.
     s.rounded(
         Mat::Shirt,
-        o([1.06, 1.02, 1.92]),
-        o([2.94, 2.98, 2.52]),
-        0.34,
+        o([1.10, 1.06, 1.72]),
+        o([2.90, 2.94, 2.45]),
+        0.20,
     );
     s.rounded(
         Mat::Shirt,
-        o([1.15, 1.10, 2.45]),
-        o([2.85, 2.90, 4.92]),
+        o([1.16, 1.12, 2.33]),
+        o([2.84, 2.88, 4.92]),
         0.42,
     );
-    s.ellipsoid(Mat::Plaster, o([2.15, 2.0, 4.96]), [0.96, 1.12, 0.28]);
+    s.ellipsoid(Mat::Plaster, o([2.12, 2.0, 4.80]), [0.93, 1.06, 0.25]);
     // Over-garments layered on top of the tunic.
     match outfit {
         Outfit::CarrierCap | Outfit::CarrierBare => {
-            // Diagonal satchel strap across chest & back + hip satchel pouch on the left hip.
-            s.rod(
-                Mat::Bark,
-                o([2.55, 1.12, 4.78]),
-                o([2.58, 2.86, 2.58]),
-                0.20,
-            );
-            s.rod(
-                Mat::Bark,
-                o([1.42, 1.12, 4.78]),
-                o([1.42, 2.86, 2.58]),
-                0.20,
-            );
+            // Bring the strap clear of the tunic on both sides. The pouch
+            // hangs behind the swinging hand, with a flap and brass stud.
+            for x in [2.87, 1.13] {
+                s.rod(Mat::Plank, o([x, 1.27, 4.58]), o([x, 2.84, 2.79]), 0.15)
+                    .tone(3);
+            }
             s.rounded(
                 Mat::Beam,
-                o([1.50, 2.74, 1.88]),
-                o([2.52, 3.52, 2.86]),
-                0.22,
+                o([1.27, 2.77, 1.79]),
+                o([2.39, 3.54, 2.82]),
+                0.21,
             );
+            s.rounded(
+                Mat::Plank,
+                o([1.24, 2.75, 2.38]),
+                o([2.40, 3.60, 2.89]),
+                0.16,
+            );
+            s.ellipsoid(Mat::Gold, o([1.77, 3.59, 2.32]), [0.18, 0.12, 0.18]);
         }
         Outfit::Farm => {
             // Dark open vest over the shirt, leaving the front shirt & pale collar visible.
@@ -1141,14 +1134,14 @@ fn figure(
         }
         Outfit::Forester => {
             // Short draped woodland cloak flaring behind the shoulders + gold throat clasp.
-            s.ellipsoid(Mat::Banner, o([1.68, 2.0, 4.72]), [1.18, 1.56, 0.50]);
+            s.ellipsoid(Mat::Banner, o([1.78, 2.0, 4.58]), [1.28, 1.74, 0.55]);
             s.rounded(
                 Mat::Banner,
                 o([0.52, 0.82, 2.48]),
                 o([1.80, 3.18, 4.78]),
                 0.42,
             );
-            s.ellipsoid(Mat::Gold, o([2.96, 2.0, 4.82]), [0.22, 0.28, 0.22]);
+            s.ellipsoid(Mat::Gold, o([3.06, 2.0, 4.45]), [0.25, 0.32, 0.24]);
         }
         Outfit::Hunter => {
             // Back quiver with pale arrow fletching angled outward behind the left shoulder
@@ -1157,19 +1150,19 @@ fn figure(
             s.rod(
                 Mat::Bark,
                 o([0.92, 1.35, 3.10]),
-                o([0.58, 2.28, 5.95]),
+                o([0.55, 2.70, 5.80]),
                 0.42,
             );
             s.rod(
                 Mat::Plaster,
-                o([0.58, 2.28, 5.95]),
-                o([0.31, 2.77, 7.24]),
-                0.30,
+                o([0.55, 2.70, 5.80]),
+                o([0.33, 3.30, 7.36]),
+                0.27,
             );
             s.rod(
                 Mat::Bark,
-                o([2.62, 1.15, 4.78]),
-                o([2.62, 2.85, 2.65]),
+                o([2.90, 1.15, 4.78]),
+                o([2.90, 2.85, 2.65]),
                 0.20,
             );
         }
@@ -1207,63 +1200,83 @@ fn figure(
     // Leather belt + brass buckle (drawn cleanly at the waist over tunic/jerkin/apron).
     s.rounded(
         Mat::Boots,
-        o([1.04, 1.00, 2.38]),
-        o([2.98, 3.00, 2.80]),
+        o([1.08, 1.04, 2.36]),
+        o([2.99, 2.96, 2.66]),
         0.16,
     )
     .tone(1);
+    let buckle_x = 2.94;
     s.rounded(
         Mat::Gold,
-        o([2.76, 1.72, 2.38]),
-        o([3.12, 2.28, 2.82]),
+        o([buckle_x, 1.74, 2.25]),
+        o([buckle_x + 0.20, 2.26, 2.72]),
         0.08,
     );
     // Arms: rolled sleeves showing bare forearms on Farm/Woodcutter/Quarry, cuffed sleeves on the rest.
     let rolled = matches!(outfit, Outfit::Farm | Outfit::Woodcutter | Outfit::Quarry);
-    for (y, hand) in [(0.85, hands[0]), (3.15, hands[1])] {
-        let sh = [2.0, y, 4.55];
-        if rolled {
-            let mid = lerp(sh, hand, 0.48);
-            s.rod(Mat::Shirt, o(sh), o(mid), 0.50);
-            s.ellipsoid(Mat::Plaster, o(mid), [0.46, 0.46, 0.46]);
-            s.rod(Mat::Skin, o(mid), o(hand), 0.34);
+    for (side, hand) in [(-1., hands[0]), (1., hands[1])] {
+        let shoulder = [2.0, 2.0 + side * 1.09, 4.62];
+        // The elbow bends out from the torso. A high grip on an axe
+        // reaches in front of the cheek, a load rests beside the temple.
+        let elbow = if hand[2] > 5.8 && hand[0] > 3.0 {
+            [3.24, 2.0 + side * 1.18, 5.28]
+        } else if hand[2] > 6.8 {
+            [2.64, 2.0 + side * 1.55, 5.58]
         } else {
-            let wrist = lerp(sh, hand, 0.72);
-            s.rod(Mat::Shirt, o(sh), o(wrist), 0.48);
-            s.ellipsoid(Mat::Plaster, o(wrist), [0.45, 0.45, 0.45]);
+            let mid = lerp(shoulder, hand, 0.5);
+            [mid[0] - 0.10, 2.0 + side * 1.26, mid[2] - 0.22]
+        };
+        s.rod(Mat::Shirt, o(shoulder), o(elbow), 0.53).tone(SLEEVE);
+        let cuff = lerp(elbow, hand, if rolled { 0.16 } else { 0.46 });
+        if rolled {
+            s.rod(Mat::Skin, o(elbow), o(hand), 0.35);
+        } else {
+            s.rod(Mat::Shirt, o(elbow), o(cuff), 0.44).tone(SLEEVE);
         }
-        s.ellipsoid(Mat::Skin, o(hand), [0.46, 0.46, 0.46]);
+        s.ellipsoid(Mat::Plaster, o(cuff), [0.50, 0.48, 0.44]);
+        s.ellipsoid(Mat::Skin, o(hand), [0.44, 0.42, 0.49]);
     }
-    // Head skin and base hair.
-    s.ellipsoid(Mat::Skin, o([2.08, 2.0, HEAD_Z]), [1.22, 1.36, 1.32]);
-    s.ellipsoid(Mat::Hair, o([1.62, 2.0, 6.29]), [1.18, 1.38, 1.16]);
+    // Keep the eye line and top of the head fixed. Extend the lower
+    // face one texel into the collar so the jaw can round into a chin.
+    s.ellipsoid(Mat::Skin, o([2.16, 2.0, HEAD_Z - 0.15]), [1.20, 1.30, 1.47]);
+    s.ellipsoid(Mat::Hair, o([1.68, 2.0, 6.25]), [1.15, 1.31, 1.19]);
     // Per-outfit headgear (crowns sit near CAP_TOP so carried wares align, brims stay above brow/eyes).
     match outfit {
         Outfit::CarrierCap => {
-            s.ellipsoid(
+            // A tapered felt crown, leather band and a thin projecting brim.
+            // One brass pin on the satchel side keeps the turn legible.
+            const BRIM: f32 = 7.06;
+            const CROWN: f32 = CAP_TOP + 0.15;
+            s.frustum(
                 Mat::Banner,
-                o([1.92, 2.0, CAP_TOP - 0.50]),
-                [1.28, 1.32, 0.50],
+                (1.81 + off, 2.0 + off),
+                BRIM,
+                CROWN,
+                1.20,
+                0.85,
             );
-            s.ellipsoid(Mat::Banner, o([2.95, 2.0, 7.25]), [0.60, 0.85, 0.16]);
+            s.ellipsoid(Mat::Beam, o([1.81, 2.0, BRIM + 0.25]), [1.30, 1.31, 0.22]);
+            s.ellipsoid(Mat::Gold, o([2.12, 3.22, BRIM + 0.25]), [0.20, 0.15, 0.18]);
+            s.ellipsoid(Mat::Banner, o([1.93, 2.0, BRIM]), [1.60, 1.51, 0.14]);
         }
         Outfit::CarrierBare => {
             // Bare-headed tousled hair: fuller crown and top tuft, leaving brow & eyes clear.
-            s.ellipsoid(Mat::Hair, o([1.72, 2.0, 6.96]), [1.22, 1.40, 0.72]);
-            s.ellipsoid(Mat::Hair, o([2.02, 2.0, 7.46]), [0.95, 1.06, 0.34]);
+            s.ellipsoid(Mat::Hair, o([1.75, 2.0, 7.10]), [1.21, 1.34, 0.64]);
+            s.ellipsoid(Mat::Hair, o([2.18, 1.82, 7.51]), [0.86, 0.95, 0.37]);
+            s.ellipsoid(Mat::Hair, o([2.71, 2.33, 7.37]), [0.56, 0.55, 0.32]);
         }
         Outfit::Farm => {
             // Wide-brimmed golden straw hat with a coloured hatband, sitting high enough to clear the brow.
             s.ellipsoid(Mat::Grain, o([1.88, 2.0, 7.48]), [1.86, 1.92, 0.20]);
-            s.ellipsoid(Mat::Banner, o([1.90, 2.0, 7.66]), [1.24, 1.26, 0.18]);
-            s.ellipsoid(Mat::Grain, o([1.90, 2.0, 7.88]), [1.12, 1.14, 0.40]);
+            s.ellipsoid(Mat::Banner, o([1.90, 2.0, 7.72]), [1.35, 1.36, 0.24]);
+            s.ellipsoid(Mat::Grain, o([1.90, 2.0, 7.99]), [1.13, 1.14, 0.34]);
         }
         Outfit::Woodcutter => {
             // Tall domed knit cap with thick folded fur cuff, top bobble, and full sculpted beard.
             s.ellipsoid(Mat::Coat, o([1.95, 2.0, 7.22]), [1.54, 1.56, 0.34]);
             s.ellipsoid(Mat::Banner, o([1.90, 2.0, 7.68]), [1.18, 1.20, 0.58]);
             s.ellipsoid(Mat::Coat, o([1.84, 2.0, 8.26]), [0.42, 0.42, 0.34]);
-            s.ellipsoid(Mat::Hair, o([2.62, 2.0, 5.24]), [0.74, 0.90, 0.52]);
+            s.ellipsoid(Mat::Hair, o([2.76, 2.0, 4.86]), [0.85, 1.01, 0.67]);
         }
         Outfit::Forester => {
             // Swept-back pointed woodland cap with a pale feather plume.
@@ -1283,7 +1296,7 @@ fn figure(
         }
         Outfit::Hunter => {
             // Deep pointed ranger hood enclosing the back/sides and trailing behind.
-            s.ellipsoid(Mat::Banner, o([1.46, 2.0, 6.45]), [1.32, 1.50, 1.32]);
+            s.ellipsoid(Mat::Banner, o([1.44, 2.0, 6.36]), [1.34, 1.62, 1.42]);
             s.ellipsoid(Mat::Banner, o([1.88, 2.0, 7.36]), [1.36, 1.40, 0.54]);
             s.rod(
                 Mat::Banner,
@@ -1294,19 +1307,14 @@ fn figure(
         }
         Outfit::Fisher => {
             // Broad oilskin sou'wester hat with swept-down rear rain flap.
-            s.ellipsoid(Mat::Banner, o([1.92, 2.0, 7.52]), [1.24, 1.26, 0.48]);
-            s.ellipsoid(Mat::Banner, o([2.42, 2.0, 7.44]), [0.95, 1.56, 0.18]);
-            s.rounded(
-                Mat::Banner,
-                o([0.45, 0.72, 5.75]),
-                o([1.55, 3.28, 7.30]),
-                0.28,
-            );
+            s.ellipsoid(Mat::Banner, o([1.92, 2.0, 7.53]), [1.28, 1.32, 0.49]);
+            s.ellipsoid(Mat::Banner, o([2.44, 2.0, 7.36]), [1.22, 1.61, 0.22]);
+            s.ellipsoid(Mat::Banner, o([1.22, 2.0, 6.56]), [1.12, 1.50, 1.06]);
         }
         Outfit::Quarry => {
             // Tied forehead bandana with bare hair crown and fluttering back tails visible from every side.
             s.ellipsoid(Mat::Hair, o([1.86, 2.0, 7.36]), [1.14, 1.24, 0.46]);
-            s.ellipsoid(Mat::Banner, o([1.96, 2.0, 7.24]), [1.34, 1.44, 0.24]);
+            s.ellipsoid(Mat::Banner, o([1.92, 2.0, 7.17]), [1.42, 1.52, 0.27]);
             s.rod(
                 Mat::Banner,
                 o([0.75, 2.0, 7.12]),
@@ -1344,16 +1352,16 @@ fn walker_outfit(frame: usize, carrying: bool, outfit: Outfit) -> Scene {
             [None, Some(0), None, Some(1)][frame % 4],
         )
     };
-    let swing = |y: f32, k: f32| [2.0 + k * 1.3, y, 3.1];
+    let swing = |y: f32, k: f32| [2.08 + k * 0.96, y, 2.88 + k.abs() * 0.30];
     let right = if carrying {
-        [2.25, 0.55, 7.0]
+        [2.51, 0.46, 6.96]
     } else {
-        swing(0.75, stride)
+        swing(0.8, stride)
     };
     figure(
         &mut s,
         0.0,
-        [right, swing(3.25, -stride)],
+        [right, swing(3.20, -stride)],
         stride,
         lifted,
         outfit,
@@ -1527,11 +1535,47 @@ fn outfit_range(trade: Trade, id: u32) -> Option<std::ops::Range<usize>> {
     Some(block * OUTFIT_SLOTS..(block + 1) * OUTFIT_SLOTS)
 }
 
-/// Walk atlas columns are poses. Each outfit has three body rows and a shirt mask.
-/// Pad each cell to keep neighbouring silhouettes apart in the mip chain.
-pub const WALK_CELL: (usize, usize) = (32, 48);
-pub const WALK_ANCHOR: (usize, usize) = (16, 38);
+/// The first 40 columns hold walkers. The 12 wider columns beside them
+/// accommodate long tools. Both use the map's texel size, the 8° camera
+/// and three palette rows plus a shared shirt mask per outfit or action.
 pub const WALK_ATLAS: &[u8] = include_bytes!("../../../assets/walk-settlers.png");
+pub const CELL_HEIGHT: usize = 48;
+const WALK_WIDTH: usize = 32;
+const WORK_WIDTH: usize = 48;
+const WORK_LEFT: usize = OUTFIT_SLOTS * WALK_WIDTH;
+
+#[derive(Clone, Copy, Debug)]
+pub struct WalkCells {
+    pub left: usize,
+    pub width: usize,
+    pub anchor: (usize, usize),
+    pub body: usize,
+    pub shirt: usize,
+}
+
+impl WalkCells {
+    fn walker(outfit: usize, slot: usize, id: u32) -> Self {
+        let row = outfit * (VARIANTS + 1);
+        Self {
+            left: slot * WALK_WIDTH,
+            width: WALK_WIDTH,
+            anchor: (16, 38),
+            body: row + id as usize % VARIANTS,
+            shirt: row + VARIANTS,
+        }
+    }
+
+    fn worker(pose: usize, slot: usize, id: u32) -> Self {
+        let row = pose * (VARIANTS + 1);
+        Self {
+            left: WORK_LEFT + slot * WORK_WIDTH,
+            width: WORK_WIDTH,
+            anchor: (24, 42),
+            body: row + id as usize % VARIANTS,
+            shirt: row + VARIANTS,
+        }
+    }
+}
 
 pub fn walk_cells(
     trade: Trade,
@@ -1540,12 +1584,26 @@ pub fn walk_cells(
     moving: bool,
     phase: f32,
     carrying: bool,
-) -> (usize, usize, usize) {
+) -> WalkCells {
     // Put the capped carrier first, then use exactly the map's outfit order.
     let outfit = outfit_range(trade, id).map_or(0, |r| 1 + r.start / OUTFIT_SLOTS);
-    let row = outfit * (VARIANTS + 1);
     let col = person_slot(carrying, facing(dir), person_frame(moving, phase));
-    (col, row + id as usize % VARIANTS, row + VARIANTS)
+    WalkCells::walker(outfit, col, id)
+}
+
+fn pose_index(pose: Pose) -> usize {
+    Pose::ALL
+        .iter()
+        .position(|&q| q == pose)
+        .expect("every pose is in Pose::ALL")
+}
+
+pub fn work_cells(pose: Pose, id: u32, dir: Vec2, frame: usize) -> WalkCells {
+    WalkCells::worker(
+        pose_index(pose),
+        facing(dir) * POSE_FRAMES + frame % POSE_FRAMES,
+        id,
+    )
 }
 
 pub struct Walkers<'a>(&'a [Uploaded]);
@@ -1825,11 +1883,7 @@ impl PixelFolk {
 
     /// A worker at work in frame `frame` of `pose`, facing `dir`, for settler `id`.
     pub fn worker(&self, pose: Pose, id: u32, dir: Vec2, frame: usize) -> (&Sprite, &Sprite) {
-        let p = Pose::ALL
-            .iter()
-            .position(|&q| q == pose)
-            .expect("every pose is in Pose::ALL");
-        self.workers[p][facing(dir)][frame % POSE_FRAMES].get(id)
+        self.workers[pose_index(pose)][facing(dir)][frame % POSE_FRAMES].get(id)
     }
 
     /// A deer heading along `dir`; standing deer may be grazing.
@@ -1880,7 +1934,17 @@ mod tests {
         };
         let f = (slot / PERSON_FRAMES % FACINGS) as u32;
         let sc = walker_outfit(slot % PERSON_FRAMES, slot >= OUTFIT_SLOTS / 2, clothes).turned(f);
-        let mut grid = march_view::<true>(&sc, FOLK);
+        eye_level(&sc, f, trade)
+    }
+
+    fn work_pose(pose: Pose, slot: usize) -> PersonImages {
+        let f = (slot / POSE_FRAMES) as u32;
+        let sc = worker(pose, slot % POSE_FRAMES).turned(f);
+        eye_level(&sc, f, Trade::of_pose(pose))
+    }
+
+    fn eye_level(sc: &Scene, f: u32, trade: Trade) -> PersonImages {
+        let mut grid = march_view::<true>(sc, FOLK);
         // From below the sou'wester the top of the forehead catches a bright strip.
         // Keep the skin under the brim in the same shade as the brow.
         if trade == Trade::Fisher && f < 2 {
@@ -1895,8 +1959,29 @@ mod tests {
     }
 
     const OUTFITS: usize = 2 + Trade::WORKER_TRADES.len();
-    const WIDTH: usize = WALK_CELL.0 * OUTFIT_SLOTS;
-    const HEIGHT: usize = WALK_CELL.1 * (VARIANTS + 1) * OUTFITS;
+    const WIDTH: usize = WORK_LEFT + WORK_WIDTH * FACINGS * POSE_FRAMES;
+    const HEIGHT: usize = CELL_HEIGHT * (VARIANTS + 1) * OUTFITS;
+
+    // Trim transparent margins from the larger tool scenes and keep the
+    // footprint anchored for the entire swing.
+    fn fitted(im: &PersonImages, layer: &[u8], cells: WalkCells) -> Vec<u8> {
+        let mut bytes = vec![0; cells.width * CELL_HEIGHT * 4];
+        for (i, rgba) in layer.as_chunks::<4>().0.iter().enumerate() {
+            if rgba[3] == 0 {
+                continue;
+            }
+            let x = (cells.anchor.0 + i % im.width) as i32 - im.anchor.0 as i32;
+            let y = (cells.anchor.1 + i / im.width) as i32 - im.anchor.1 as i32;
+            assert!(
+                (2..cells.width as i32 - 2).contains(&x)
+                    && (2..CELL_HEIGHT as i32 - 2).contains(&y),
+                "missing padding at ({x}, {y}) in {cells:?}"
+            );
+            let dst = (y as usize * cells.width + x as usize) * 4;
+            bytes[dst..dst + 4].copy_from_slice(rgba);
+        }
+        bytes
+    }
 
     // Regenerate the checked-in texture with WALK_ATLAS=/path/to/walk-settlers.png.
     #[test]
@@ -1905,28 +1990,38 @@ mod tests {
         let Ok(path) = std::env::var("WALK_ATLAS") else {
             return;
         };
-        let mut pixels = vec![0; WIDTH * HEIGHT * 4];
+        type CellJob = Box<dyn FnOnce() -> (WalkCells, PersonImages) + Send>;
+        let mut jobs: Vec<CellJob> = Vec::new();
         for outfit in 0..OUTFITS {
             for col in 0..OUTFIT_SLOTS {
-                let im = walk_pose(outfit, col);
-                let x = col * WALK_CELL.0 + WALK_ANCHOR.0 - im.anchor.0 as usize;
-                for (layer, rgba) in im.bodies.iter().chain([&im.shirt]).enumerate() {
-                    let row = outfit * (VARIANTS + 1) + layer;
-                    let top = row * WALK_CELL.1 + WALK_ANCHOR.1 - im.anchor.1 as usize;
-                    assert!(
-                        x + im.width <= (col + 1) * WALK_CELL.0
-                            && top + im.height <= (row + 1) * WALK_CELL.1
-                    );
-                    for (dy, line) in rgba.chunks_exact(im.width * 4).enumerate() {
-                        // export_png flips the rows.
-                        let dst = ((HEIGHT - 1 - top - dy) * WIDTH + x) * 4;
-                        pixels[dst..dst + line.len()].copy_from_slice(line);
-                    }
+                jobs.push(Box::new(move || {
+                    (WalkCells::walker(outfit, col, 0), walk_pose(outfit, col))
+                }));
+            }
+        }
+        for (i, pose) in Pose::ALL.into_iter().enumerate() {
+            for col in 0..FACINGS * POSE_FRAMES {
+                jobs.push(Box::new(move || {
+                    (WalkCells::worker(i, col, 0), work_pose(pose, col))
+                }));
+            }
+        }
+        let mut bytes = vec![0; WIDTH * HEIGHT * 4];
+        for (cells, im) in crate::figures::parallel(jobs) {
+            for (layer, rgba) in im.bodies.iter().chain([&im.shirt]).enumerate() {
+                let top = (cells.body + layer) * CELL_HEIGHT;
+                for (dy, line) in fitted(&im, rgba, cells)
+                    .chunks_exact(cells.width * 4)
+                    .enumerate()
+                {
+                    // export_png flips the rows.
+                    let dst = ((HEIGHT - 1 - top - dy) * WIDTH + cells.left) * 4;
+                    bytes[dst..dst + line.len()].copy_from_slice(line);
                 }
             }
         }
         macroquad::texture::Image {
-            bytes: pixels,
+            bytes,
             width: WIDTH as u16,
             height: HEIGHT as u16,
         }
@@ -1940,6 +2035,29 @@ mod tests {
             (atlas.width as usize, atlas.height as usize),
             (WIDTH, HEIGHT)
         );
+        assert!(atlas.width <= 2048 && atlas.height <= 2048);
+        let compare = |cells: WalkCells, id: u32, im: PersonImages| {
+            for (row, layer) in [
+                (cells.body, &im.bodies[id as usize % VARIANTS]),
+                (cells.shirt, &im.shirt),
+            ] {
+                let expected = fitted(&im, layer, cells);
+                for (dy, line) in expected.chunks_exact(cells.width * 4).enumerate() {
+                    let start = ((row * CELL_HEIGHT + dy) * WIDTH + cells.left) * 4;
+                    assert_eq!(
+                        &atlas.bytes[start..start + line.len()],
+                        line,
+                        "stale walk atlas at {cells:?}, row {row}"
+                    );
+                }
+            }
+        };
+        let dirs = [
+            Vec2::ONE,
+            Vec2::new(-1., 1.),
+            -Vec2::ONE,
+            Vec2::new(1., -1.),
+        ];
         for (i, trade) in [Trade::Carrier, Trade::Carrier]
             .into_iter()
             .chain(Trade::WORKER_TRADES)
@@ -1947,28 +2065,115 @@ mod tests {
         {
             let id = (i % VARIANTS) as u32;
             let f = i % FACINGS;
-            let dir = [
-                Vec2::ONE,
-                Vec2::new(-1., 1.),
-                -Vec2::ONE,
-                Vec2::new(1., -1.),
-            ][f];
             let moving = i % 2 == 0;
             let carrying = i % 3 == 0;
-            let (col, body, shirt) = walk_cells(trade, id, dir, moving, 0.5, carrying);
+            let cells = walk_cells(trade, id, dirs[f], moving, 0.5, carrying);
             let slot = person_slot(carrying, f, if moving { 2 } else { STAND });
-            assert_eq!(col, slot);
-            let im = walk_pose(i, slot);
-            for (row, layer) in [(body, &im.bodies[id as usize]), (shirt, &im.shirt)] {
-                let x = col * WALK_CELL.0 + WALK_ANCHOR.0 - im.anchor.0 as usize;
-                let y = row * WALK_CELL.1 + WALK_ANCHOR.1 - im.anchor.1 as usize;
-                for (dy, line) in layer.chunks_exact(im.width * 4).enumerate() {
-                    let start = ((y + dy) * WIDTH + x) * 4;
-                    assert_eq!(
-                        &atlas.bytes[start..start + line.len()],
-                        line,
-                        "stale walk atlas for {trade:?}, row {row}"
-                    );
+            assert_eq!(cells.left, slot * WALK_WIDTH);
+            compare(cells, id, walk_pose(i, slot));
+        }
+        for (i, pose) in Pose::ALL.into_iter().enumerate() {
+            let f = i % FACINGS;
+            let frame = i % POSE_FRAMES;
+            let cells = work_cells(pose, i as u32, dirs[f], frame);
+            compare(cells, i as u32, work_pose(pose, f * POSE_FRAMES + frame));
+        }
+    }
+
+    #[test]
+    fn walk_atlas_keeps_blocky_faces_above_the_same_foot_anchor() {
+        let atlas = macroquad::texture::Image::from_file_with_format(WALK_ATLAS, None).unwrap();
+        assert!(
+            atlas
+                .bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| p[3] == 0 || p[3] == 255)
+        );
+        // Inspect every front-facing frame. A brim, arm or load must not
+        // cost an eye or bring the sun-yellow block back between the eyes.
+        for (i, trade) in [Trade::Carrier, Trade::Carrier]
+            .into_iter()
+            .chain(Trade::WORKER_TRADES)
+            .enumerate()
+        {
+            for id in 0..VARIANTS as u32 {
+                let pal = palette_for(trade, id as usize);
+                let skin = shade_with((Mat::Skin, None), MID_BAND, Some(pal));
+                for slot in 0..OUTFIT_SLOTS {
+                    let f = slot / PERSON_FRAMES % FACINGS;
+                    if f >= 2 {
+                        continue;
+                    }
+                    let cells = WalkCells::walker(i, slot, id);
+                    assert_eq!((cells.width, cells.anchor), (32, (16, 38)));
+                    let x = cells.left + cells.anchor.0;
+                    // The original two-texel eyes sit 22 texels above the foot.
+                    let eye_y = cells.body * CELL_HEIGHT + cells.anchor.1 - 22;
+                    let pixel = |dx: usize, dy: usize| {
+                        let col = if f == 0 { x + dx } else { x - dx - 1 };
+                        let start = ((eye_y + dy) * WIDTH + col) * 4;
+                        &atlas.bytes[start..start + 3]
+                    };
+                    for dy in 0..=1 {
+                        for (dx, expected) in [INK, skin, skin, INK].into_iter().enumerate() {
+                            assert_eq!(pixel(dx, dy), expected, "{cells:?}, x={dx}, y={dy}");
+                        }
+                    }
+                    let expected = if pal.moustache {
+                        shade_with((Mat::Skin, None), 1, Some(pal))
+                    } else {
+                        skin
+                    };
+                    for dx in 0..=3 {
+                        assert_eq!(pixel(dx, 2), expected, "{cells:?} uneven under-eye shading");
+                    }
+                    if trade == Trade::Carrier && id == 1 {
+                        let mid = shade_with((Mat::Hair, None), MID_BAND, Some(pal));
+                        let dark = shade_with((Mat::Hair, None), 0, Some(pal));
+                        for (dx, hair) in [dark, mid, mid, dark].into_iter().enumerate() {
+                            assert_eq!(pixel(dx, 3), hair, "{cells:?} moustache");
+                        }
+                        for dx in 0..=2 {
+                            assert_eq!(pixel(dx, 4), expected, "{cells:?} bare chin");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn straps_and_grips_are_visible_in_both_projections() {
+        let views = |sc: &Scene| [ray_march(sc, FOLK), march_view::<true>(sc, FOLK)];
+        for f in 0..FACINGS as u32 {
+            for grid in views(&walker(STAND, false).turned(f)) {
+                let strap = grid
+                    .texels
+                    .iter()
+                    .flatten()
+                    .filter(|t| t.paint == (Mat::Plank, Some(3)))
+                    .count();
+                assert!(strap >= 3, "satchel strap buried in the shirt, facing {f}");
+            }
+        }
+        let check_grip = |sc: Scene| {
+            for grid in views(&sc) {
+                let raised = |t: &&Texel| {
+                    t.paint.0 == Mat::Skin
+                        && matches!(sc.prims.get(t.part).map(|p| &p.sdf),
+                            Some(Sdf::Ellipsoid { c, r }) if r[0] < 0.5 && c[2] > 5.5)
+                };
+                let hand = grid.texels.iter().flatten().filter(raised).count();
+                assert!(hand >= 2, "raised grip hidden by the head ({hand} texels)");
+            }
+        };
+        check_grip(walker(STAND, true).turned(1));
+        for pose in [Pose::Chop, Pose::Pick] {
+            for frame in [0, 1] {
+                for f in [0, 1] {
+                    check_grip(worker(pose, frame).turned(f));
                 }
             }
         }
@@ -2359,7 +2564,7 @@ mod tests {
         ];
         for (outfit, trade, variant) in outfits {
             let pal = palette_for(trade, variant);
-            let skin_hi = shade_with((Mat::Skin, None), BANDS.len() - 1, Some(pal));
+            let skin_mid = shade_with((Mat::Skin, None), MID_BAND, Some(pal));
             let brow_c = shade_with((Mat::Skin, None), 0, Some(pal));
             for carrying in [false, true] {
                 for f in 0..2u32 {
@@ -2405,23 +2610,41 @@ mod tests {
                                 "{outfit:?} missing brow contrast at dx={edx} f={f} frame={frame}"
                             );
                         }
-                        // Skin bridge between eyes and skin margin outside the far eye.
-                        for dx in [1, 2, 4] {
+                        // No isolated yellow stripe down the nose. Keep both
+                        // eye sockets and the far margin the same skin midtone.
+                        for dy in [0, 1] {
+                            for dx in [1, 2, 4] {
+                                assert_eq!(
+                                    &px(fx(dx), eye_y + dy)[..3],
+                                    &skin_mid,
+                                    "{outfit:?} missing skin at dx={dx} f={f} frame={frame}"
+                                );
+                            }
+                        }
+                        let under_eye = if pal.moustache {
+                            shade_with((Mat::Skin, None), 1, Some(pal))
+                        } else {
+                            skin_mid
+                        };
+                        for dx in 0..=3 {
                             assert_eq!(
-                                &px(fx(dx), eye_y)[..3],
-                                &skin_hi,
-                                "{outfit:?} missing skin at dx={dx} f={f} frame={frame}"
+                                &px(fx(dx), eye_y + 2)[..3],
+                                &under_eye,
+                                "{outfit:?} uneven under-eye shading at dx={dx} f={f} frame={frame}"
                             );
                         }
-                        // On bearded variants, a skin-shadow texel separates each eye from the beard below.
-                        if pal.beard {
-                            let cheek_shade = shade_with((Mat::Skin, None), 1, Some(pal));
-                            for edx in [0, 3] {
-                                assert_eq!(
-                                    &px(fx(edx), eye_y + 2)[..3],
-                                    &cheek_shade,
-                                    "{outfit:?} beard touches eye at dx={edx} f={f} frame={frame}"
-                                );
+                        if outfit == Outfit::CarrierBare {
+                            let hair = shade_with((Mat::Hair, None), MID_BAND, Some(pal));
+                            let tip = shade_with((Mat::Hair, None), 0, Some(pal));
+                            for dx in 0..=2 {
+                                assert_eq!(&px(fx(dx), eye_y + 4)[..3], &under_eye, "bare chin");
+                            }
+                            if !carrying {
+                                assert_eq!(&px(fx(-1), eye_y + 2)[..3], &tip, "near corner");
+                                for (i, c) in [tip, tip, hair, hair, tip].iter().enumerate() {
+                                    let x = fx(i as i32 - 1);
+                                    assert_eq!(&px(x, eye_y + 3)[..3], c, "moustache bar");
+                                }
                             }
                         }
                     }

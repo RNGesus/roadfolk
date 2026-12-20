@@ -1919,18 +1919,18 @@ impl Scene {
             }
             // At work in the field, as on the map: beside the tree, stone, field or water,
             // facing it, swinging the tool.
-            if let (Some(px), Some((pose, at, toward))) = (folk, work_spot(game, i)) {
+            if folk.is_some()
+                && let Some((pose, at, toward)) = work_spot(game, i)
+            {
                 if visible(at) && at.truncate().distance(view.eye.truncate()) >= NEAREST {
                     let dir = vec2(toward.dot(right.truncate()), -toward.dot(forward) * 0.6);
-                    let (body, cloth) =
-                        px.worker(pose, i as u32, dir, game.work_frame(pose, i as u32, t));
-                    body.billboard(at, right, FOLK_SCALE, WHITE);
-                    cloth.billboard(
-                        at,
-                        right,
-                        FOLK_SCALE,
-                        crate::shirt_tint(worker_shirt(w.kind)),
+                    let cells = pixfolk::work_cells(
+                        pose,
+                        i as u32,
+                        dir,
+                        game.work_frame(pose, i as u32, t),
                     );
+                    draw_settler(&self.settlers, cells, at, right, worker_shirt(w.kind));
                 }
                 continue;
             }
@@ -2330,31 +2330,21 @@ fn settler_texture() -> Texture2D {
 }
 
 /// The same upright quad as Sprite::billboard, with both layers in one texture.
-fn draw_settler(
-    tex: &Texture2D,
-    (col, body, cloth): (usize, usize, usize),
-    at: Vec3,
-    right: Vec3,
-    shirt: Color,
-) {
-    let (w, h) = pixfolk::WALK_CELL;
-    let (x, y) = pixfolk::WALK_ANCHOR;
+fn draw_settler(tex: &Texture2D, cells: pixfolk::WalkCells, at: Vec3, right: Vec3, shirt: Color) {
+    let (w, h) = (cells.width, pixfolk::CELL_HEIGHT);
+    let (x, y) = cells.anchor;
     let pixel = FOLK_SCALE / pixfolk::DENSITY;
     let top = at + (Vec3::Z * y as f32 - right * x as f32) * pixel;
     let across = right * (w as f32 * pixel);
     let down = -Vec3::Z * (h as f32 * pixel);
-    let cell = vec2(w as f32 / tex.width(), h as f32 / tex.height());
+    let uv = vec2(w as f32 / tex.width(), h as f32 / tex.height());
     let gl = unsafe { get_internal_gl() }.quad_gl;
     gl.texture(Some(tex));
     gl.draw_mode(DrawMode::Triangles);
-    for (row, tint) in [(body, WHITE), (cloth, crate::shirt_tint(shirt))] {
-        let corner = |u, v| {
-            Vertex::new2(
-                top + down * v + across * u,
-                cell * vec2(col as f32 + u, row as f32 + v),
-                tint,
-            )
-        };
+    for (row, tint) in [(cells.body, WHITE), (cells.shirt, crate::shirt_tint(shirt))] {
+        let origin = vec2(cells.left as f32 / tex.width(), row as f32 * uv.y);
+        let corner =
+            |u, v| Vertex::new2(top + down * v + across * u, origin + uv * vec2(u, v), tint);
         let vertices = [
             corner(0., 0.),
             corner(0., 1.),
