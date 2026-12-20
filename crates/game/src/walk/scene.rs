@@ -829,16 +829,34 @@ impl Scene {
             } else {
                 Animal::Donkey { young }
             };
-            let mesh = self
-                .nature
-                .mesh(Kind::Animal(animal, crate::figures::walk_frame(false, 0.)));
-            self.gpu.draw(
+            self.still_animal(
                 &view,
-                mesh,
-                Instance::at(model_at(at, yaw, live3d::animals::HERD_UNIT)),
+                animal,
+                crate::figures::walk_frame(false, 0.),
+                at,
+                yaw,
+                live3d::animals::HERD_UNIT,
             );
         }
         gl_use_default_material();
+    }
+
+    /// Draw a stationary animal in a native portrait at the supplied model scale.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn still_animal(
+        &mut self,
+        view: &View,
+        animal: Animal,
+        pose: usize,
+        at: Vec3,
+        yaw: f32,
+        scale: f32,
+    ) {
+        self.gpu.draw(
+            view,
+            self.nature.mesh(Kind::Animal(animal, pose)),
+            Instance::at(model_at(at, yaw, scale)),
+        );
     }
 
     /// The trees and stone heaps in a grove on a lawn, seen as `view` says, in the walk's light,

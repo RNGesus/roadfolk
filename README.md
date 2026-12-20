@@ -46,6 +46,10 @@ browser console without stopping the game. In T3 Code, import **Play in browser 
 `?demo` (and `?seed=…`) skip the start menu; a plain URL opens it. Saves and options live in the browser's
 local storage, per site address. Models bake in stages, with illustrations standing in as they bake.
 
+For repeatable [browser timings](docs/browser-performance.md), run `python3 -I tools/web-dev.py --once`
+then `python3 -I tools/bench-web.py`. The benchmark uses a private Chromium session on the GPU and
+reports WASM transfer, time to the first game frame, and frame pacing on the map and on foot.
+
 ### Playing on a headless Debian host
 
 The native game needs a graphical session and OpenGL. On a host without a desktop, the remote launcher
