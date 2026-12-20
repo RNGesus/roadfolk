@@ -512,6 +512,16 @@ async fn play(args: Args) {
             walk::nature_lineup(game, dir);
         } else {
             game.art.skip_map_baking();
+            // Counter residents are ready at startup. Only field trades need the
+            // background outfit bake. An empty filter includes every trade.
+            if !args.kinds.is_empty()
+                && args
+                    .kinds
+                    .iter()
+                    .all(|&kind| pixfolk::Trade::of(kind) == pixfolk::Trade::Carrier)
+            {
+                game.art.skip_folk_baking();
+            }
             game.art.finish_baking();
             walk::lineup(game, &args.kinds, dir, args.turntable);
         }
