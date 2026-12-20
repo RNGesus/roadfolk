@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet, BinaryHeap, VecDeque};
 use crate::economy::*;
 use crate::map::*;
 use crate::rng::Rng;
-use crate::ruins::Ruins;
+use crate::ruins::{Ruin, RuinKind, Ruins};
 
 pub const TICKS_PER_SECOND: u32 = 20;
 /// Ticks to walk from one node to the next.
@@ -37,8 +37,7 @@ const MAX_ANIMALS: usize = 20;
 pub const STOCK_TARGET: u32 = 16;
 /// The highest number the player can set as a stock target; **Keep all** lifts the limit instead.
 pub const MAX_STOCK_TARGET: u32 = 99;
-/// A dig site goes within this many steps of its ruin's footprint.
-pub const DIG_REACH: u32 = 2;
+const ROAD_LIMIT: u32 = 40;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BuildState {
@@ -50,6 +49,7 @@ pub enum BuildState {
 pub struct Building {
     pub kind: BuildingKind,
     pub node: NodeId,
+    /// Delivery destination. All three dig tiers use the same flag at the ruin.
     pub flag: u32,
     pub state: BuildState,
     /// Tick when construction finished. Only meaningful for active buildings.
@@ -577,18 +577,16 @@ impl World {
 
     /// A flag may go here (possibly splitting a road).
     pub fn can_place_flag(&self, n: NodeId) -> bool {
-        self.flag_spot_ok(n, true)
+        !self.ruins.blocks(n) && self.flag_clear(n)
     }
 
-    fn flag_spot_ok(&self, n: NodeId, allow_road: bool) -> bool {
+    fn flag_clear(&self, n: NodeId) -> bool {
         let m = &self.map;
         let i = n as usize;
         m.is_interior(n)
             && m.terrain[i] != Terrain::Water
             && m.object[i] == Object::None
-            && (allow_road || m.road[i].is_none())
             && !self.reserved[i]
-            && !self.ruins.blocks(n)
             && m.neighbors(n)
                 .all(|nb| !matches!(m.object[nb as usize], Object::Flag(_)))
     }
@@ -629,6 +627,9 @@ impl World {
     }
 
     pub fn can_place(&self, kind: BuildingKind, n: NodeId) -> bool {
+        if kind == BuildingKind::DigSite {
+            return self.dig_ruin_near(n).is_some();
+        }
         self.size_fits(kind.size(), n)
     }
 
@@ -699,7 +700,7 @@ impl World {
         };
         match m.object[f as usize] {
             Object::Flag(fid) => self.flags[fid as usize].building.is_none(),
-            _ => self.flag_spot_ok(f, true),
+            _ => self.can_place_flag(f),
         }
     }
 
@@ -708,20 +709,20 @@ impl World {
         if from == to || self.flag_at(from).is_none() {
             return None;
         }
-        if self.flag_at(to).is_none() && !self.flag_spot_ok(to, true) {
+        if self.flag_at(to).is_none() && !self.can_place_flag(to) {
             return None;
         }
-        let m = &self.map;
-        let passable = |n: NodeId| {
-            let i = n as usize;
-            n == to
-                || (m.terrain[i] != Terrain::Water
-                    && m.object[i] == Object::None
-                    && m.road[i].is_none()
-                    && !self.ruins.blocks_road(n))
-        };
-        let (parent, _) = self.bfs(from, 40, passable, Some(to));
+        let passable = |n| n == to || self.road_open(n);
+        let (parent, _, _) = self.bfs([from], ROAD_LIMIT, passable, Some(to));
         path_from(&parent, from, to)
+    }
+
+    pub(crate) fn road_open(&self, n: NodeId) -> bool {
+        let i = n as usize;
+        self.map.terrain[i] != Terrain::Water
+            && self.map.object[i] == Object::None
+            && self.map.road[i].is_none()
+            && !self.ruins.blocks_road(n)
     }
 
     /// Dijkstra over the flag graph. Returns (distance, road used to arrive) per flag.
@@ -917,19 +918,22 @@ impl World {
         self.flag_dijkstra(self.hq_flag()).0[flag as usize] != UNREACHABLE
     }
 
-    /// Breadth-first search over nodes. Returns parent links and visit order.
+    /// Breadth-first search over nodes. Returns parent links, visit order and distances.
     fn bfs(
         &self,
-        start: NodeId,
+        starts: impl IntoIterator<Item = NodeId>,
         max_depth: u32,
         passable: impl Fn(NodeId) -> bool,
         stop_at: Option<NodeId>,
-    ) -> (Vec<u32>, Vec<NodeId>) {
+    ) -> (Vec<u32>, Vec<NodeId>, Vec<u32>) {
         let n = self.map.len();
         let mut parent = vec![NO_PARENT; n];
-        let mut depth = vec![0u32; n];
-        let mut order = vec![start];
-        parent[start as usize] = start;
+        let mut depth = vec![UNREACHABLE; n];
+        let mut order: Vec<_> = starts.into_iter().collect();
+        for &start in &order {
+            parent[start as usize] = start;
+            depth[start as usize] = 0;
+        }
         let mut head = 0;
         while head < order.len() {
             let cur = order[head];
@@ -948,7 +952,7 @@ impl World {
                 }
             }
         }
-        (parent, order)
+        (parent, order, depth)
     }
 
     /// Nodes within `r` steps of `n`, in node order.
@@ -975,27 +979,127 @@ impl World {
             .map(|b| b as u32)
     }
 
-    /// The found ruin without a dig site whose footprint is nearest `n`, if one is within
-    /// `DIG_REACH` steps (ties go to the earlier ruin).
-    pub fn dig_ruin_near(&self, n: NodeId) -> Option<NodeId> {
+    /// One site per discovered landmark. The ring and shrine have room inside.
+    /// At the tower and beacon prefer a level spot along the front edge.
+    pub fn dig_spot(&self, ruin: NodeId) -> Option<NodeId> {
+        let r = self.ruins.at(ruin)?;
+        if r.node != ruin || !self.found.contains(&ruin) || self.dig_site(ruin).is_some() {
+            return None;
+        }
         let m = &self.map;
-        self.ruins
-            .all()
-            .iter()
-            .filter(|r| self.found.contains(&r.node) && self.dig_site(r.node).is_none())
-            .map(|r| {
-                (
-                    r.footprint
-                        .iter()
-                        .map(|&f| m.dist(n, f))
-                        .min()
-                        .unwrap_or(u32::MAX),
-                    r.node,
-                )
+        let free = |n: NodeId| {
+            let i = n as usize;
+            m.is_interior(n)
+                && m.terrain[i] != Terrain::Water
+                && m.object[i] == Object::None
+                && m.road[i].is_none()
+                && !self.reserved[i]
+                && m.neighbors(n)
+                    .all(|x| !matches!(m.object[x as usize], Object::Building(_)))
+        };
+        // A tight shoreline may leave just one usable flag position.
+        let fits = |&n: &NodeId| free(n) && self.ruin_gates(r, n).next().is_some();
+        match r.kind {
+            RuinKind::StoneRing => m.neighbor(ruin, SW).filter(fits),
+            RuinKind::Shrine => m.neighbor(m.neighbor(ruin, E)?, SE).filter(fits),
+            RuinKind::Watchtower | RuinKind::HarbourLight => self
+                .nodes_within(ruin, 2)
+                .into_iter()
+                .filter(|&n| !self.ruins.blocks(n))
+                .filter(fits)
+                .min_by_key(|&n| {
+                    let slope = m
+                        .neighbors(n)
+                        .map(|p| m.height[n as usize].abs_diff(m.height[p as usize]))
+                        .max();
+                    (m.xy(n).1 <= m.xy(ruin).1, slope)
+                }),
+        }
+    }
+
+    /// The shrine entrance and the free tiles touching the landmark. Keep an
+    /// approach for a new road, excluding the future excavation and portal tiles
+    /// as flag positions. Roads can still run through a portal.
+    fn ruin_gates(&self, r: &Ruin, site: NodeId) -> impl Iterator<Item = NodeId> + '_ {
+        let m = &self.map;
+        let centre = r.node;
+        let entry = r.shrine_entry(m);
+        let touches = move |p| self.ruins.at(p).is_some_and(|other| other.node == centre);
+        self.nodes_within(centre, r.kind.radius() + 1)
+            .into_iter()
+            .filter(move |&n| {
+                if Some(n) == entry {
+                    return self.flag_clear(n) && m.neighbors(n).any(|p| self.road_open(p));
+                }
+                if n == site || self.ruins.blocks(n) {
+                    return false;
+                }
+                if !m.neighbors(n).any(touches) {
+                    return false;
+                }
+                if let Some(f) = self.flag_at(n) {
+                    return self.flags[f as usize].building.is_none();
+                }
+                self.can_place_flag(n)
+                    && (m.road[n as usize].is_some()
+                        || m.neighbors(n).any(|p| p != site && self.road_open(p)))
             })
-            .filter(|&(d, _)| d <= DIG_REACH)
-            .min_by_key(|&(d, _)| d)
-            .map(|(_, ruin)| ruin)
+    }
+
+    /// Preview and construction share the same delivery point. Prefer a connected
+    /// flag or road, then the shrine entrance, then a short approach from the network.
+    pub fn building_gate(&self, kind: BuildingKind, site: NodeId) -> Option<NodeId> {
+        if kind != BuildingKind::DigSite {
+            return self.entrance(kind.size(), site);
+        }
+        let centre = self.dig_ruin_near(site)?;
+        let r = self.ruins.at(centre)?;
+        let m = &self.map;
+        let (dist, _) = self.flag_dijkstra(self.hq_flag());
+        let linked = |f: u32| dist[f as usize] != UNREACHABLE;
+        let starts = self
+            .flags
+            .iter()
+            .zip(dist.iter())
+            .filter(|(_, d)| **d != UNREACHABLE)
+            .map(|(f, _)| f.node);
+        // Search once from every connected flag with the future site already blocked.
+        let open = |n| n != site && self.road_open(n);
+        let (_, _, steps) = self.bfs(starts, u32::MAX, open, None);
+        let (cx, cy) = m.xy(centre);
+        self.ruin_gates(r, site).min_by_key(|&n| {
+            let (x, y) = m.xy(n);
+            let flag = self.flag_at(n);
+            let road = m.road[n as usize];
+            let connected = flag.is_some_and(linked)
+                || road.is_some_and(|id| linked(self.roads[id as usize].ends[0]));
+            // The final step may end on a flag or a road.
+            let distance = m
+                .neighbors(n)
+                .map(|p| steps[p as usize])
+                .min()
+                .unwrap()
+                .saturating_add(1);
+            let approach = (y < cy, y == cy, (2 * x + y % 2).abs_diff(2 * cx + cy % 2));
+            (
+                !connected,
+                distance == UNREACHABLE,
+                Some(n) != r.shrine_entry(m),
+                distance > ROAD_LIMIT,
+                flag.is_none(),
+                road.is_none(),
+                approach,
+                m.dist(n, site),
+            )
+        })
+    }
+
+    /// Only the attached spot of a discovered ruin accepts a dig.
+    pub fn dig_ruin_near(&self, n: NodeId) -> Option<NodeId> {
+        self.found
+            .iter()
+            .copied()
+            .find(|&r| self.map.dist(r, n) <= 2 && self.dig_spot(r) == Some(n))
     }
 
     /// Whether dig tier `tier` may be posted at the ruin centred on `ruin`: enough ruins found and
@@ -1072,7 +1176,7 @@ impl World {
                 Ok(())
             }
             Command::PlaceFlag(n) => {
-                if !self.flag_spot_ok(n, true) {
+                if !self.can_place_flag(n) {
                     return Err("Can't place a flag here (too close to another flag?)");
                 }
                 match self.map.road[n as usize] {
@@ -1145,20 +1249,19 @@ impl World {
                 let ruin = if kind == BuildingKind::DigSite {
                     let ruin = self
                         .dig_ruin_near(n)
-                        .ok_or("A dig site goes beside a found ruin that has none")?;
+                        .ok_or("Choose a found ruin without a dig")?;
                     self.can_post_dig(ruin, 1)?;
                     Some(ruin)
-                } else {
+                } else if self.can_place(kind, n) {
                     None
-                };
-                if !self.can_place(kind, n) {
+                } else {
                     return Err(match kind.size() {
                         Size::Mine => "Mines go on a free mountain spot",
                         Size::Large | Size::Castle => "Not enough room for a large building here",
                         Size::Medium => "Not enough room for a medium building here",
                         Size::Small => "Can't build here",
                     });
-                }
+                };
                 let b = self.place_building(kind, n);
                 self.buildings[b as usize].dig = ruin.map(|ruin| Dig { ruin, tier: 1 });
                 Ok(())
@@ -1180,7 +1283,7 @@ impl World {
     }
 
     fn place_building(&mut self, kind: BuildingKind, n: NodeId) -> u32 {
-        let f = self.entrance(kind.size(), n).unwrap();
+        let f = self.building_gate(kind, n).unwrap();
         let fid = match self.flag_at(f) {
             Some(id) => id,
             None => match self.map.road[f as usize] {
@@ -1710,7 +1813,7 @@ impl World {
                     && !matches!(m.object[n as usize], Object::Building(_))
                     && !ruins.blocks(n)
             };
-            let (parent, order) = self.bfs(home, radius, walkable, None);
+            let (parent, order, _) = self.bfs([home], radius, walkable, None);
             let order: Vec<NodeId> = order
                 .into_iter()
                 .skip(1)
@@ -1801,7 +1904,7 @@ impl World {
                     && !matches!(m.object[n as usize], Object::Building(_))
                     && !self.ruins.blocks(n))
         };
-        let (parent, _) = self.bfs(from, 64, walkable, Some(to));
+        let (parent, _, _) = self.bfs([from], 64, walkable, Some(to));
         path_from(&parent, from, to).unwrap_or_else(|| vec![to])
     }
 
@@ -1816,7 +1919,7 @@ impl World {
                 && self.map.terrain[i] == Terrain::Grass
                 && matches!(self.map.object[i], Object::None | Object::Tree { .. })
                 && self.map.dist(n, hq) >= 8
-                && !self.ruins.blocks(n)
+                && !self.ruins.animal_blocked(n)
             {
                 let id = self.next_animal;
                 self.next_animal += 1;
