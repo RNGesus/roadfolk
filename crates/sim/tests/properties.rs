@@ -74,7 +74,7 @@ enum Step {
         dx: i32,
         dy: i32,
     },
-    /// Any kind but the headquarters and dig sites (`BuildingKind::ALL` index), at a node.
+    /// Any kind from the build menu (index into `BuildingKind::placeable`), at a node.
     PlaceBuilding {
         kind: usize,
         dx: i32,
@@ -103,8 +103,8 @@ enum Step {
         dx: i32,
         dy: i32,
     },
-    /// What the walk does at a ruin (index modulo the ruin count): find it, stake a dig site beside
-    /// it and connect the site.
+    /// What the walk does at a ruin (index modulo the ruin count): find it, stake its dig site and
+    /// connect the site.
     Dig {
         ruin: usize,
     },
@@ -132,13 +132,10 @@ enum Action {
     Nothing,
 }
 
-/// Kinds a `PlaceBuilding` step may name. The headquarters is refused and dig sites need a ruin,
-/// which `Step::Dig` covers.
+/// Kinds a `PlaceBuilding` step may name: the build menu's. Dig sites go at ruins, which
+/// `Step::Dig` covers.
 fn placeable() -> Vec<BuildingKind> {
-    BuildingKind::ALL
-        .into_iter()
-        .filter(|&k| !matches!(k, BuildingKind::Headquarters | BuildingKind::DigSite))
-        .collect()
+    BuildingKind::placeable().collect()
 }
 
 fn offset() -> impl Strategy<Value = (i32, i32)> {
@@ -310,13 +307,8 @@ fn run(world: &mut World, action: Action) -> Option<Result<(), &'static str>> {
         }
         Action::Dig(ruin) => {
             let _ = world.apply(Command::DiscoverRuin(ruin));
-            // The first node a dig site fits on beside the ruin.
-            let spot = world
-                .nodes_within(ruin, 6)
-                .into_iter()
-                .filter(|&n| world.dig_ruin_near(n) == Some(ruin))
-                .find(|&n| world.can_place(BuildingKind::DigSite, n));
-            if let Some(n) = spot
+            // The ruin's one excavation spot (#102), as the walk's build button offers it.
+            if let Some(n) = world.dig_spot(ruin)
                 && world
                     .apply(Command::PlaceBuilding(BuildingKind::DigSite, n))
                     .is_ok()
@@ -461,6 +453,14 @@ fn buildings_agree(world: &World) -> Result<(), TestCaseError> {
             "building {bi}'s flag doesn't name it"
         );
     }
+    for (fi, f) in world.flags.iter().enumerate() {
+        if let Some(b) = f.building {
+            check!(
+                world.buildings[b as usize].flag == fi as u32,
+                "flag {fi} names building {b}, whose flag is elsewhere"
+            );
+        }
+    }
     for (n, o) in world.map.object.iter().enumerate() {
         if let Object::Building(b) = o {
             check!(
@@ -515,7 +515,8 @@ proptest! {
     /// **Source:** the game greys out what the checks refuse (map palette, walk build button),
     /// and lockstep multiplayer needs refused commands to be harmless on every peer.
     ///
-    /// **Limits:** as above; dig sites and the headquarters are left to the dig and setup tests.
+    /// **Limits:** as above; dig sites (staked by `Step::Dig`) and the headquarters are left to the
+    /// dig and setup tests.
     #[test]
     fn commands_do_what_their_checks_promise(game in game(4..=32)) {
         let mut world = game.world();
@@ -527,9 +528,7 @@ proptest! {
             };
             let expected = match cmd {
                 Command::PlaceFlag(n) => Some(world.can_place_flag(n)),
-                Command::PlaceBuilding(kind, n) if kind != BuildingKind::DigSite => {
-                    Some(world.can_place(kind, n))
-                }
+                Command::PlaceBuilding(kind, n) => Some(world.can_place(kind, n)),
                 Command::BuildRoad { from, to } => Some(world.find_road_path(from, to).is_some()),
                 _ => None,
             };
