@@ -1,7 +1,7 @@
 //! `--walk-lineup DIR [--kinds …]`: each live building as the walk draws it, from four sides,
 //! one PNG per kind. The map shows only the front two walls; walking round a building shows
 //! the rest, so this is where its back and sides are checked.
-use super::scene::Scene;
+use super::scene::{Portrait, Scene};
 use crate::Game;
 use macroquad::prelude::*;
 use sim::BuildingKind;
@@ -15,7 +15,7 @@ const VIEWS: [(f32, &str); 4] = [
     (315., "left side (+x) and rear"),
 ];
 
-pub fn lineup(game: &Game, kinds: &[BuildingKind], dir: &str) {
+pub fn lineup(game: &Game, kinds: &[BuildingKind], dir: &str, turntable: Option<u32>) {
     let kinds = if kinds.is_empty() {
         &BuildingKind::ALL[..]
     } else {
@@ -27,6 +27,24 @@ pub fn lineup(game: &Game, kinds: &[BuildingKind], dir: &str) {
     // portraits. Keep that legacy look here without carrying the uniform into the live walk.
     let mut aloft = false;
     for &kind in kinds {
+        let name = format!("{kind:?}").to_lowercase();
+        if let Some(count) = turntable {
+            let viewport = (0, 0, screen_width() as i32, screen_height() as i32);
+            for frame in 0..count {
+                clear_background(Color::from_rgba(204, 219, 212, 255));
+                let angle = VIEWS[0].0 + 360. * frame as f32 / count as f32;
+                scene.portrait(
+                    kind,
+                    angle.to_radians(),
+                    viewport,
+                    Portrait::Turntable,
+                    game,
+                );
+                set_default_camera();
+                capture_view(&format!("{dir}/{name}-{count:03}-{frame:03}.png"));
+            }
+            continue;
+        }
         clear_background(Color::from_rgba(204, 219, 212, 255));
         let (w, h) = (screen_width() * 0.5, screen_height() * 0.5);
         for (i, (azimuth, label)) in VIEWS.into_iter().enumerate() {
@@ -38,7 +56,13 @@ pub fn lineup(game: &Game, kinds: &[BuildingKind], dir: &str) {
                 w as i32,
                 h as i32,
             );
-            scene.portrait(kind, azimuth.to_radians(), viewport, aloft, game);
+            scene.portrait(
+                kind,
+                azimuth.to_radians(),
+                viewport,
+                Portrait::Lineup { aloft },
+                game,
+            );
             aloft |= kind == BuildingKind::Mill;
             set_default_camera();
             draw_text(
@@ -53,7 +77,7 @@ pub fn lineup(game: &Game, kinds: &[BuildingKind], dir: &str) {
         draw_line(w, 0., w, screen_height(), 2., WHITE);
         draw_line(0., h, screen_width(), h, 2., WHITE);
         draw_text(format!("{kind:?}"), 12., screen_height() - 14., 30., BLACK);
-        let path = format!("{dir}/{}.png", format!("{kind:?}").to_lowercase());
+        let path = format!("{dir}/{name}.png");
         crate::save_screen(&path);
         println!("{path}");
     }
@@ -71,7 +95,7 @@ pub fn nature_lineup(game: &Game, dir: &str) {
         (0, 0, screen_width() as i32, screen_height() as i32),
     );
     set_default_camera();
-    capture_grove(&format!("{dir}/trees.png"));
+    capture_view(&format!("{dir}/trees.png"));
     clear_background(Color::from_rgba(204, 219, 212, 255));
     let (w, h) = (screen_width() * 0.5, screen_height() * 0.5);
     let views = [
@@ -101,7 +125,7 @@ pub fn nature_lineup(game: &Game, dir: &str) {
     set_default_camera();
     draw_line(w, 0., w, screen_height(), 2., WHITE);
     draw_line(0., h, screen_width(), h, 2., WHITE);
-    capture_grove(&format!("{dir}/nature.png"));
+    capture_view(&format!("{dir}/nature.png"));
     // The fields and a road flag with the sun behind the eye and shining through them.
     clear_background(Color::from_rgba(204, 219, 212, 255));
     let views = [
@@ -155,10 +179,10 @@ pub fn nature_lineup(game: &Game, dir: &str) {
     set_default_camera();
     draw_line(w, 0., w, screen_height(), 2., WHITE);
     draw_line(0., h, screen_width(), h, 2., WHITE);
-    capture_grove(&format!("{dir}/fields.png"));
+    capture_view(&format!("{dir}/fields.png"));
 }
 
-fn capture_grove(path: &str) {
+fn capture_view(path: &str) {
     crate::save_screen(path);
     // Macroquad's readback binds the screen copy directly. Reset miniquad's cached texture
     // bindings before the next panel, or untextured models can pick up the screen copy's tint.
@@ -195,7 +219,7 @@ pub fn ruin_lineup(game: &Game, names: &[String], dir: &str) {
                 ("oblique", 45., 30.),
             ] {
                 scene.portal_portrait(art, angle, elevation);
-                capture_grove(&format!("{dir}/{prefix}-{name}.png"));
+                capture_view(&format!("{dir}/{prefix}-{name}.png"));
             }
         }
     }
@@ -345,7 +369,7 @@ pub fn ruin_lineup(game: &Game, names: &[String], dir: &str) {
             if i == 1 {
                 draw_text(&score, 12., h - 44., 22., BLACK);
             }
-            capture_grove(&format!(
+            capture_view(&format!(
                 "{dir}/ruin-{slug}{}.png",
                 if i == 0 { "" } else { "-overlay" }
             ));
@@ -382,7 +406,7 @@ pub fn ruin_lineup(game: &Game, names: &[String], dir: &str) {
         draw_line(w, 0., w, screen_height(), 2., WHITE);
         draw_line(0., h, screen_width(), h, 2., WHITE);
         draw_text(format!("{kind:?}"), 12., screen_height() - 14., 30., BLACK);
-        capture_grove(&format!("{dir}/ruin-{slug}-sides.png"));
+        capture_view(&format!("{dir}/ruin-{slug}-sides.png"));
 
         // From overhead, its front (the painting's side) at the bottom: the plan.
         clear_background(Color::from_rgba(204, 219, 212, 255));
@@ -398,6 +422,6 @@ pub fn ruin_lineup(game: &Game, names: &[String], dir: &str) {
         set_default_camera();
         draw_text("from above, front at the bottom", 12., 26., 24., BLACK);
         draw_text(format!("{kind:?}"), 12., screen_height() - 14., 30., BLACK);
-        capture_grove(&format!("{dir}/ruin-{slug}-top.png"));
+        capture_view(&format!("{dir}/ruin-{slug}-top.png"));
     }
 }

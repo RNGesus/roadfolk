@@ -513,7 +513,7 @@ async fn play(args: Args) {
         } else {
             game.art.skip_map_baking();
             game.art.finish_baking();
-            walk::lineup(game, &args.kinds, dir);
+            walk::lineup(game, &args.kinds, dir, args.turntable);
         }
         return;
     }

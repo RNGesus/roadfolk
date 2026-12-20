@@ -291,6 +291,8 @@ The renderer only reads `World` and sends `Command`s, so the sim can be driven h
 
 `--lineup` (`?lineup`) shows each building model beside its painting; `--lineup --nature` shows
 the trees, stone heaps and fields. `--walk-lineup DIR` shows the walk models from four sides.
+For [linked turntables](docs/art-review.md#compare-two-models-through-a-full-turn), add
+`--kinds IronMine --turntable 24` and use `tools/turntable.py` to compare two versions offline.
 See [docs/art-notes.md](docs/art-notes.md),
 [docs/live3d-style.md](docs/live3d-style.md),
 [docs/painting-to-model.md](docs/painting-to-model.md) and

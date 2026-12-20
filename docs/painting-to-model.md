@@ -9,6 +9,10 @@ the rules that held up, the strategies that failed, and how to check a model. Th
 independent review and tuning that every new model and effect goes through are in
 [art-review.md](art-review.md).
 
+Start with the decisions in this guide, [the art notes](art-notes.md) and the subject's brief.
+Use paintings for inspiration. A correction that made the model work in play takes precedence
+over a detail in the original illustration. Judge the result at game zoom and from the ground.
+
 The style rules every model follows are in [live3d-style.md](live3d-style.md); its section 5
 ("Judgement") covers the props a building shows, fidelity, noise, gameplay zoom, chunky tiles,
 filling the footprint, open bays, doors, foliage and colour. That is not repeated here.
@@ -162,6 +166,9 @@ highlight the pixels that changed. For a close-up of one baked model, capture th
 `python3 -I tools/pngdiff.py BASE NEW --out DIFF.png`. Check every side with native
 `--walk-lineup DIR [--kinds …]`: one PNG per kind, four views round it. The command creates
 the output directory if it is missing.
+For problems that hide between those views, [rotate the two versions together](art-review.md#compare-two-models-through-a-full-turn).
+Look along rails and across props leaning on rocks. Check that the wheels touch the rails
+and that each timber can be followed from the ground to its support.
 
 ## Detecting glitches
 

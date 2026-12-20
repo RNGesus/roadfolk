@@ -45,6 +45,8 @@ Native:
   --portal-test          Finish a distant dig, then travel from HQ to its portal and back
   --dig-test             Run the dig test (find a ruin on foot, stake a dig, finish its first tier) and exit
   --walk-lineup DIR      Write four views of each building (or --nature, --ruins) and exit
+  --turntable N          With --walk-lineup DIR --kinds KIND,..., write N views per building
+                         around a full turn instead (4 to 120)
   --ruins [NAME,...]     With --walk-lineup: each ruin beside its painting, and from four sides;
                          names (e.g. watchtower) keep only the ruins whose slug contains one
   --visible              Use a normal window instead of Xvfb for captures";
@@ -69,6 +71,8 @@ pub struct Args {
     pub dig_test: bool,
     pub portal_test: bool,
     pub walk_lineup: Option<String>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub turntable: Option<u32>,
     pub look_at: Option<LookAt>,
     pub warmup: u64,
     pub screenshot: Option<String>,
@@ -110,6 +114,8 @@ impl Args {
             dig_test: false,
             portal_test: false,
             walk_lineup: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            turntable: None,
             look_at: None,
             warmup: 0,
             screenshot: None,
@@ -140,6 +146,18 @@ impl Args {
             if let Err(e) = args.apply(&flag, &mut it) {
                 errors.push(e);
             }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if args.turntable.is_some()
+            && (args.walk_lineup.is_none()
+                || args.kinds.is_empty()
+                || args.nature
+                || args.ruins
+                || args.lineup
+                || args.headless
+                || args.screenshot.is_some())
+        {
+            errors.push("--turntable requires --walk-lineup DIR --kinds KIND,... without other capture modes".into());
         }
         if args.walk_test {
             if args.headless || args.lineup || args.walk_lineup.is_some() {
@@ -338,6 +356,16 @@ impl Args {
                 self.walk = true;
             }
             #[cfg(not(target_arch = "wasm32"))]
+            "--turntable" => {
+                self.turntable = Some(
+                    value()?
+                        .parse()
+                        .ok()
+                        .filter(|v| (4..=120).contains(v))
+                        .ok_or_else(|| bad("a frame count from 4 to 120"))?,
+                );
+            }
+            #[cfg(not(target_arch = "wasm32"))]
             "--walk-test" => {
                 self.walk_test = true;
                 self.walk = true;
@@ -476,6 +504,33 @@ mod tests {
         let (args, errors) = parse("--continue --map-size 96");
         assert_eq!(errors.len(), 1, "{errors:?}");
         assert!(errors[0].contains("--map-size") && args.map_size.is_none() && args.resume);
+    }
+
+    #[test]
+    fn turntable_is_a_bounded_building_capture() {
+        let flags = "--walk-lineup frames --kinds Well,Mill";
+        for n in [4, 24, 120] {
+            let (args, errors) = parse(&format!("--turntable {n} {flags}"));
+            assert!(errors.is_empty(), "{errors:?}");
+            assert_eq!(args.turntable, Some(n));
+        }
+        for suffix in [
+            "3",
+            "121",
+            "NaN",
+            "4 --nature",
+            "5 --ruins",
+            "6 --lineup",
+            "8 --headless",
+            "8 --screenshot foo.png",
+        ] {
+            let (_, errors) = parse(&format!("{flags} --turntable {suffix}"));
+            assert_eq!(errors.len(), 1);
+            assert!(errors[0].contains("--turntable"));
+        }
+        for missing in ["--walk-lineup dir", "--kinds Well", ""] {
+            assert_eq!(parse(&format!("--turntable 8 {missing}")).1.len(), 1);
+        }
     }
 
     #[test]

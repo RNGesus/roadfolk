@@ -494,6 +494,59 @@ impl BuildingMesh {
     }
 }
 
+/// A lineup frames the actual mesh. A turntable holds the camera fixed across
+/// revisions, so replacing a roof or adding a finial doesn't move the ground.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) enum Portrait {
+    Lineup { aloft: bool },
+    Turntable,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Portrait {
+    fn camera(
+        &self,
+        kind: BuildingKind,
+        height: f32,
+        azimuth: f32,
+        viewport: (i32, i32, i32, i32),
+    ) -> Camera3D {
+        let half = live3d::footprint_half(kind.size());
+        let fovy = 45f32.to_radians();
+        let aspect = viewport.2 as f32 / viewport.3 as f32;
+        let (dist, focus, rise) = match self {
+            Portrait::Lineup { .. } => (
+                (half * std::f32::consts::SQRT_2 * 2.4).max(height * 0.62 / (fovy * 0.5).tan()),
+                height * 0.42,
+                0.27,
+            ),
+            Portrait::Turntable => {
+                // Leave room for the tall castle and the mill's rotor, and for
+                // the diagonal across the footprint in narrow captures.
+                let (distance, centre) = match kind {
+                    BuildingKind::Mill => (5.65_f32, 1.6),
+                    BuildingKind::Headquarters | BuildingKind::WorksOffice => (5.25, 1.3),
+                    _ => (4.5, 0.96),
+                };
+                (half * distance.max(4.7 / aspect), half * centre, 0.20)
+            }
+        };
+        let target = vec3(0., 0., focus);
+        Camera3D {
+            position: target + vec3(azimuth.cos(), azimuth.sin(), rise) * dist,
+            target,
+            up: Vec3::Z,
+            fovy,
+            aspect: Some(aspect),
+            // Keep enough depth precision for the oven lining, shutters and roof trim.
+            z_near: dist * 0.1,
+            z_far: dist * 3.,
+            viewport: Some(viewport),
+            ..Default::default()
+        }
+    }
+}
+
 /// What `Scene::grove` looks at.
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Copy)]
@@ -626,32 +679,18 @@ impl Scene {
         kind: BuildingKind,
         azimuth: f32,
         viewport: (i32, i32, i32, i32),
-        aloft: bool,
+        portrait: Portrait,
         game: &Game,
     ) {
         let tick = game.world.tick;
         let height = self.building(kind, &mut None).height;
-        let half = live3d::footprint_half(kind.size());
-        let fovy = 45f32.to_radians();
-        let dist = (half * std::f32::consts::SQRT_2 * 2.4).max(height * 0.62 / (fovy * 0.5).tan());
-        let target = vec3(0., 0., height * 0.42);
-        let cam = Camera3D {
-            position: target + vec3(azimuth.cos(), azimuth.sin(), 0.27) * dist,
-            target,
-            up: Vec3::Z,
-            fovy,
-            aspect: Some(viewport.2 as f32 / viewport.3 as f32),
-            // Keep enough depth precision for the oven lining, shutters and roof trim.
-            z_near: dist * 0.1,
-            z_far: dist * 3.,
-            viewport: Some(viewport),
-            ..Default::default()
-        };
+        let cam = portrait.camera(kind, height, azimuth, viewport);
+        let aloft = matches!(portrait, Portrait::Lineup { aloft: true });
         let light = Light::at(tick);
         let mut view = self.begin_view(&cam, light.sun);
         self.material.set_uniform("Day", light.phase);
         view.light = light;
-        let r = half * 1.6;
+        let r = live3d::footprint_half(kind.size()) * 1.6;
         let lawn = light.sky(
             Color::from_rgba(118, 148, 72, 255),
             Color::from_rgba(133, 119, 54, 255),
@@ -2663,6 +2702,50 @@ fn outline(map: &Map, n: NodeId, color: Color) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn turntable_keeps_the_building_in_frame_through_a_full_turn() {
+        // A maximum-height test alone misses the feet of pens and the near
+        // corners of houses, which are well in front of the camera's target.
+        for kind in BuildingKind::ALL {
+            let model = if kind == BuildingKind::Mill {
+                live3d::mill::model()
+            } else {
+                live3d::model(kind, sim::Size::Castle).unwrap()
+            };
+            let mut vertices: Vec<_> = model.geo.vertices.iter().map(|v| v.position).collect();
+            if kind == BuildingKind::Mill {
+                let transform = live3d::mill::rotor_transform(0.4);
+                vertices.extend(
+                    live3d::mill::rotor()
+                        .vertices
+                        .iter()
+                        .map(|v| transform.transform_point3(v.position)),
+                );
+            }
+            for width in [360, 600] {
+                let mut extent = Vec2::ZERO;
+                for step in 0..16 {
+                    let yaw = std::f32::consts::TAU * step as f32 / 16.;
+                    let cam = Portrait::Turntable.camera(kind, 0., yaw, (0, 0, width, 600));
+                    let vp = Mat4::perspective_rh_gl(
+                        cam.fovy,
+                        cam.aspect.unwrap(),
+                        cam.z_near,
+                        cam.z_far,
+                    ) * Mat4::look_at_rh(cam.position, cam.target, cam.up);
+                    for &v in &vertices {
+                        extent = extent.max(vp.project_point3(v).truncate().abs());
+                    }
+                }
+                assert!(
+                    extent.max_element() < 0.96,
+                    "{kind:?} at width {width}: {extent:?}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn walk_lighting_yields_and_finishes_every_pose() {
