@@ -383,28 +383,53 @@ fn enum_tables_only_grow_at_the_end() {
     );
 }
 
+/// A new world on a `size` map, cut down to its top-left `w` × `h` nodes. It keeps only the
+/// headquarters and its flag (no animals), so every node it refers to is renumbered for the new width.
+fn cropped(size: u32, w: u32, h: u32) -> World {
+    let mut world = World::with_size(0, size);
+    world.animals.clear();
+    assert_eq!((world.flags.len(), world.buildings.len()), (1, 1));
+    assert!(world.roads.is_empty() && world.carriers.is_empty() && world.workers.is_empty());
+    let old = world.map.w;
+    let kept: Vec<usize> = (0..world.map.len())
+        .filter(|&i| (i as u32 % old) < w && (i as u32 / old) < h)
+        .collect();
+    let renumber = |n: NodeId| {
+        let (x, y) = (n % old, n / old);
+        assert!(x < w && y < h, "node {n} is cut off");
+        y * w + x
+    };
+    world.flags[0].node = renumber(world.flags[0].node);
+    world.buildings[0].node = renumber(world.buildings[0].node);
+    let map = &mut world.map;
+    fn pick<T: Copy>(v: &[T], kept: &[usize]) -> Vec<T> {
+        kept.iter().map(|&i| v[i]).collect()
+    }
+    map.height = pick(&map.height, &kept);
+    map.terrain = pick(&map.terrain, &kept);
+    map.road = pick(&map.road, &kept);
+    map.resource = pick(&map.resource, &kept);
+    map.object = pick(&map.object, &kept).into();
+    (map.w, map.h) = (w, h);
+    world.reserved = pick(&world.reserved, &kept);
+    world
+}
+
 /// Loading regenerates the map from the seed to place the ruins, and the generator needs room for
-/// the start (a hill 12 nodes from the centre). A save with a smaller map is refused instead of
-/// crashing the game. The game only makes `World::MAP_SIZES`, so no real save is that small.
+/// the start (a hill 12 nodes from the centre): on a small map it can panic. A save whose map is
+/// less than 25 nodes wide or high is refused instead. The game only makes `World::MAP_SIZES`, so
+/// no real save is that small.
 #[test]
 fn a_map_too_small_to_regenerate_is_refused() {
-    // A world on a 20×20 map, its bottom five rows cut off: everything it holds is still on the map.
-    let mut world = World::with_size(0, 20);
-    let n = 20 * 15;
-    world.animals.clear();
-    let map = &mut world.map;
-    map.h = 15;
-    map.height.truncate(n);
-    map.terrain.truncate(n);
-    map.road.truncate(n);
-    map.resource.truncate(n);
-    map.object = map.object[..n].to_vec().into();
-    world.reserved.truncate(n);
-    assert!(world.flags.iter().all(|f| (f.node as usize) < n));
-    assert!(world.buildings.iter().all(|b| (b.node as usize) < n));
-
+    let small = |world: World| World::from_bytes(&world.to_bytes()).err();
+    let refused = Some(LoadError::Corrupt("map size"));
+    // Before the limit, this one crashed while loading: `Map::generate(20, 15, _)` overflows.
+    assert_eq!(small(cropped(20, 20, 15)), refused);
+    assert_eq!(small(cropped(25, 25, 24)), refused, "one row short");
+    assert_eq!(small(cropped(25, 24, 25)), refused, "one column short");
     assert_eq!(
-        World::from_bytes(&world.to_bytes()).err(),
-        Some(LoadError::Corrupt("map size"))
+        small(cropped(25, 25, 25)),
+        None,
+        "the smallest map that loads"
     );
 }
