@@ -785,8 +785,8 @@ fn shade_grid(
         let hair_mid = shade_with((Mat::Hair, None), MID_BAND, palette);
         let hair_shade = shade_with((Mat::Hair, None), 0, palette);
         let moustache = palette.is_some_and(|p| p.moustache);
-        // Two small palette steps separate the upper lip from the cheek.
-        let moustache_top = cheek_shade.map(|v| v.saturating_sub(8));
+        // Keep the upper edge warm and lighter than the hair beneath it.
+        let moustache_top = [0, 1, 2].map(|i| cheek_shade[i].saturating_sub([48, 36, 28][i]));
         match facing {
             0 | 1 => {
                 // Front three-quarter views: facing 0 looks right (+dx from hx), facing 1 mirrors left (-dx from hx - 1).
@@ -2082,6 +2082,15 @@ mod tests {
         }
     }
 
+    // Both projections use the same upper lip colours and leave bare faces alone.
+    fn upper_lip(trade: Trade, variant: usize, skin: [u8; 3]) -> [u8; 3] {
+        match (trade, variant) {
+            (_, 1) => [108, 68, 44],
+            (Trade::Woodcutter, 0) => [128, 88, 56],
+            _ => skin,
+        }
+    }
+
     #[test]
     fn walk_atlas_keeps_blocky_faces_above_the_same_foot_anchor() {
         let atlas = macroquad::texture::Image::from_file_with_format(WALK_ATLAS, None).unwrap();
@@ -2124,11 +2133,7 @@ mod tests {
                         }
                     }
                     let cheek = shade_with((Mat::Skin, None), 1, Some(pal));
-                    let expected = if pal.moustache {
-                        cheek.map(|v| v - 8)
-                    } else {
-                        skin
-                    };
+                    let expected = upper_lip(trade, id as usize, skin);
                     for dx in 0..=3 {
                         assert_eq!(pixel(dx, 2), expected, "{cells:?} uneven under-eye shading");
                     }
@@ -2625,11 +2630,7 @@ mod tests {
                             }
                         }
                         let cheek = shade_with((Mat::Skin, None), 1, Some(pal));
-                        let under_eye = if pal.moustache {
-                            cheek.map(|v| v - 8)
-                        } else {
-                            skin_mid
-                        };
+                        let under_eye = upper_lip(trade, variant, skin_mid);
                         for dx in 0..=3 {
                             assert_eq!(
                                 &px(fx(dx), eye_y + 2)[..3],
