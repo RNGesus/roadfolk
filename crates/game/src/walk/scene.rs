@@ -795,7 +795,7 @@ impl Scene {
                     .draw(&camera_view, self.nature.mesh(Kind::Grain(stage)), instance);
             }
             self.material.set_uniform("Occluded", 1f32);
-            road_flag((FIELDS_AT + across * 0.7).extend(0.), 0.);
+            live3d::pennant::walk((FIELDS_AT + across * 0.7).extend(0.), 0.);
             gl_use_default_material();
             return;
         }
@@ -1394,7 +1394,7 @@ impl Scene {
                     self.gpu
                         .draw(view, self.nature.mesh(Kind::Grain(stage)), instance);
                 }
-                Object::Flag(id) => road_flag(p, id as f32),
+                Object::Flag(id) => live3d::pennant::walk(p, id as f32),
                 _ => {}
             }
         }
@@ -2377,27 +2377,6 @@ fn face(points: [Vec3; 4], color: Color) {
     }));
 }
 
-/// A quad lit by the sun on its front (counter-clockwise seen from there), or on both sides when
-/// it is thin cloth.
-fn lit_face(points: [Vec3; 4], color: Color, cloth: bool) {
-    let normal = (points[1] - points[0])
-        .cross(points[3] - points[0])
-        .normalize_or_zero();
-    // Cloth is lit on the side seen, and glows where the sun is behind it (`WALK_THIN`).
-    let grain = if cloth { live3d::nature::WALK_THIN } else { 0. };
-    quad(points.map(|p| {
-        let mut v = Vertex::new2(p, Vec2::ZERO, color);
-        v.normal = normal.extend(grain);
-        v
-    }));
-}
-
-/// A road flag at `p`: its pole, and its blue cloth waving as the map's does (`seed` sets it
-/// apart from its neighbours').
-fn road_flag(p: Vec3, seed: f32) {
-    live3d::pennant::walk(p, seed);
-}
-
 /// A box lit by the sun on each face (`draw_cube` gives its faces no normals, so they would
 /// all be one flat colour).
 fn solid(center: Vec3, size: Vec3, color: Color) {
@@ -2410,16 +2389,17 @@ fn solid(center: Vec3, size: Vec3, color: Color) {
         for n in [n, -n] {
             let (u, v) = if n.max_element() > 0. { (u, v) } else { (v, u) };
             let c = center + n * h;
-            lit_face(
-                [
-                    c - u * h - v * h,
-                    c + u * h - v * h,
-                    c + u * h + v * h,
-                    c - u * h + v * h,
-                ],
-                color,
-                false,
-            );
+            let corners = [
+                c - u * h - v * h,
+                c + u * h - v * h,
+                c + u * h + v * h,
+                c - u * h + v * h,
+            ];
+            quad(corners.map(|p| {
+                let mut vertex = Vertex::new2(p, Vec2::ZERO, color);
+                vertex.normal = n.extend(0.);
+                vertex
+            }));
         }
     }
 }
