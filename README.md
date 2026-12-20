@@ -83,10 +83,10 @@ are created at startup. Screenshots render on a virtual display through `xvfb-ru
 (Debian: `apt install xvfb xauth`, Arch: `pacman -S xorg-server-xvfb`), so no window
 appears and nothing grabs the mouse; without Xvfb, or with `--visible`, a normal window opens briefly.
 Where a GPU and a headless Wayland compositor are available, captures run there first (much faster).
-That path gets only a 16-bit depth buffer (miniquad's EGL setup asks for no more), so in walk
-captures, stone set close together far from the eye can show fine diagonal hatching, as on the
-castle's lower wall. Play (X11, 24-bit depth) doesn't show it. Set `ROADFOLK_NO_GPU=1` to capture
-through Xvfb instead and confirm.
+Headless Wayland prefers a 24-bit depth buffer to keep nearby surfaces distinct at a distance.
+The [vendored miniquad patch](vendor/miniquad/ROADFOLK.md) keeps the 16-bit fallback for
+drivers without a suitable 24-bit configuration. On those drivers you may still see fine
+diagonal hatching in the castle walls. `ROADFOLK_NO_GPU=1` selects Xvfb for comparison.
 
 ### Walking and building in first person
 
