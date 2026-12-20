@@ -785,6 +785,8 @@ fn shade_grid(
         let hair_mid = shade_with((Mat::Hair, None), MID_BAND, palette);
         let hair_shade = shade_with((Mat::Hair, None), 0, palette);
         let moustache = palette.is_some_and(|p| p.moustache);
+        // Two small palette steps separate the upper lip from the cheek.
+        let moustache_top = cheek_shade.map(|v| v.saturating_sub(8));
         match facing {
             0 | 1 => {
                 // Front three-quarter views: facing 0 looks right (+dx from hx), facing 1 mirrors left (-dx from hx - 1).
@@ -836,7 +838,7 @@ fn shade_grid(
                         let tone = match (dy, dx) {
                             // Keep the original moustache and its two brown tones.
                             (2, -1) | (3, -1 | 0 | 3) if moustache => hair_shade,
-                            (2, 0..=3) if moustache => cheek_shade,
+                            (2, 0..=3) if moustache => moustache_top,
                             (3, 1..=2) if moustache => hair_mid,
                             (3, -1..=2) => skin_mid,
                             (3.., _) | (2, 4..) | (_, 5) => cheek_shade,
@@ -2121,8 +2123,9 @@ mod tests {
                             assert_eq!(pixel(dx, dy), expected, "{cells:?}, x={dx}, y={dy}");
                         }
                     }
+                    let cheek = shade_with((Mat::Skin, None), 1, Some(pal));
                     let expected = if pal.moustache {
-                        shade_with((Mat::Skin, None), 1, Some(pal))
+                        cheek.map(|v| v - 8)
                     } else {
                         skin
                     };
@@ -2136,7 +2139,7 @@ mod tests {
                             assert_eq!(pixel(dx, 3), hair, "{cells:?} moustache");
                         }
                         for dx in 0..=2 {
-                            assert_eq!(pixel(dx, 4), expected, "{cells:?} bare chin");
+                            assert_eq!(pixel(dx, 4), cheek, "{cells:?} bare chin");
                         }
                     }
                 }
@@ -2621,8 +2624,9 @@ mod tests {
                                 );
                             }
                         }
+                        let cheek = shade_with((Mat::Skin, None), 1, Some(pal));
                         let under_eye = if pal.moustache {
-                            shade_with((Mat::Skin, None), 1, Some(pal))
+                            cheek.map(|v| v - 8)
                         } else {
                             skin_mid
                         };
@@ -2637,7 +2641,7 @@ mod tests {
                             let hair = shade_with((Mat::Hair, None), MID_BAND, Some(pal));
                             let tip = shade_with((Mat::Hair, None), 0, Some(pal));
                             for dx in 0..=2 {
-                                assert_eq!(&px(fx(dx), eye_y + 4)[..3], &under_eye, "bare chin");
+                                assert_eq!(&px(fx(dx), eye_y + 4)[..3], &cheek, "bare chin");
                             }
                             if !carrying {
                                 assert_eq!(&px(fx(-1), eye_y + 2)[..3], &tip, "near corner");
