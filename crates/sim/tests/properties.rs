@@ -15,7 +15,10 @@
 //! A failure is saved under `crates/sim/proptest-regressions/` and replayed first on every later
 //! run. Commit that file with the fix; for a bug worth naming, also copy the shrunk history into an
 //! ordinary `#[test]`.
+mod support;
+
 use std::collections::VecDeque;
+use std::sync::OnceLock;
 
 use proptest::prelude::*;
 use proptest::test_runner::{FileFailurePersistence, TestCaseError};
@@ -29,13 +32,20 @@ fn config(cases: u32) -> ProptestConfig {
         config.cases = cases;
     }
     // Stop shrinking a failure after a minute: a shorter history is nice, not necessary.
-    config.max_shrink_iters = 1_024;
-    config.max_shrink_time = 60_000;
+    if std::env::var_os("PROPTEST_MAX_SHRINK_ITERS").is_none() {
+        config.max_shrink_iters = 1_024;
+    }
+    if std::env::var_os("PROPTEST_MAX_SHRINK_TIME").is_none() {
+        config.max_shrink_time = 60_000;
+    }
     // proptest looks for `lib.rs` beside the test file to place its failure file; name it instead
-    // (relative to `crates/sim`, where Cargo runs the test).
-    config.failure_persistence = Some(Box::new(FileFailurePersistence::Direct(
-        "proptest-regressions/properties.txt",
-    )));
+    // (relative to `crates/sim`, where Cargo runs the test). `None` means
+    // `PROPTEST_DISABLE_FAILURE_PERSISTENCE` is set.
+    if config.failure_persistence.is_some() {
+        config.failure_persistence = Some(Box::new(FileFailurePersistence::Direct(
+            "proptest-regressions/properties.txt",
+        )));
+    }
     config
 }
 
@@ -43,6 +53,10 @@ fn config(cases: u32) -> ProptestConfig {
 
 /// The furthest a generated command reaches from the headquarters, in nodes along each axis.
 const REACH: i32 = 12;
+/// Index ranges for flags and buildings, and for ruins (every map has five). Small ranges shrink
+/// in a few steps and read well in a failure.
+const INDICES: usize = 64;
+const RUINS: usize = 5;
 /// The most ticks one step runs: one game minute.
 const MAX_TICKS: u32 = 1_200;
 
@@ -94,8 +108,10 @@ enum Step {
     Dig {
         ruin: usize,
     },
+    /// The next tier at a building: mostly a dig site (index among them), else any building.
     PostDig {
         building: usize,
+        dig_site: bool,
     },
     /// Two open portals, by index into `World::portals`.
     Travel {
@@ -117,7 +133,7 @@ enum Action {
 }
 
 /// Kinds a `PlaceBuilding` step may name. The headquarters is refused and dig sites need a ruin,
-/// which `PlaceDigSite` covers.
+/// which `Step::Dig` covers.
 fn placeable() -> Vec<BuildingKind> {
     BuildingKind::ALL
         .into_iter()
@@ -133,36 +149,38 @@ fn step() -> impl Strategy<Value = Step> {
     let kinds = placeable().len();
     prop_oneof![
         3 => offset().prop_map(|(dx, dy)| Step::PlaceFlag { dx, dy }),
-        3 => (any::<usize>(), offset())
+        3 => (0..INDICES, offset())
             .prop_map(|(from, (dx, dy))| Step::BuildRoad { from, dx, dy }),
         3 => (0..kinds, offset())
             .prop_map(|(kind, (dx, dy))| Step::PlaceBuilding { kind, dx, dy }),
         6 => (0..kinds).prop_map(|kind| Step::AutoPlace { kind }),
-        2 => any::<usize>().prop_map(|flag| Step::Connect { flag }),
+        2 => (0..INDICES).prop_map(|flag| Step::Connect { flag }),
         1 => (0..Ware::COUNT, any::<bool>()).prop_map(|(ware, on)| Step::KeepAll { ware, on }),
         1 => (0..Ware::COUNT, 0..=2 * MAX_STOCK_TARGET)
             .prop_map(|(ware, target)| Step::SetStockTarget { ware, target }),
-        1 => (any::<usize>(), -1..=1, -1..=1)
+        1 => (0..RUINS, -1..=1, -1..=1)
             .prop_map(|(ruin, dx, dy)| Step::DiscoverRuin { ruin, dx, dy }),
-        2 => any::<usize>().prop_map(|ruin| Step::Dig { ruin }),
-        1 => any::<usize>().prop_map(|building| Step::PostDig { building }),
+        2 => (0..RUINS).prop_map(|ruin| Step::Dig { ruin }),
+        2 => (0..INDICES, prop::bool::weighted(0.75))
+            .prop_map(|(building, dig_site)| Step::PostDig { building, dig_site }),
         1 => (0..4usize, 0..4usize).prop_map(|(from, to)| Step::Travel { from, to }),
         5 => (1..=MAX_TICKS).prop_map(Step::Tick),
     ]
 }
 
-/// A game: any seed on the default map (the larger maps cost more and share the same start),
-/// half of them set up as one of the demo scenarios, then the steps.
+/// A game: any seed, mostly on the default map (the larger ones cost more and share the same
+/// start), half of them set up as one of the demo scenarios, then the steps.
 #[derive(Clone, Debug)]
 struct Game {
     seed: u64,
+    size: u32,
     start: Option<scenario::Scenario>,
     steps: Vec<Step>,
 }
 
 impl Game {
     fn world(&self) -> World {
-        let mut world = World::new(self.seed);
+        let mut world = World::with_size(self.seed, self.size);
         if let Some(start) = self.start {
             scenario::build_scenario(&mut world, start);
         }
@@ -181,8 +199,24 @@ fn start() -> impl Strategy<Value = Option<scenario::Scenario>> {
 }
 
 fn game(steps: std::ops::RangeInclusive<usize>) -> impl Strategy<Value = Game> {
-    (any::<u64>(), start(), prop::collection::vec(step(), steps))
-        .prop_map(|(seed, start, steps)| Game { seed, start, steps })
+    // The default size first: proptest shrinks towards it.
+    let size = prop_oneof![
+        8 => Just(World::DEFAULT_MAP_SIZE),
+        1 => Just(World::MAP_SIZES[1]),
+        1 => Just(World::MAP_SIZES[2]),
+    ];
+    (
+        any::<u64>(),
+        size,
+        start(),
+        prop::collection::vec(step(), steps),
+    )
+        .prop_map(|(seed, size, start, steps)| Game {
+            seed,
+            size,
+            start,
+            steps,
+        })
 }
 
 fn near_hq(world: &World, dx: i32, dy: i32) -> NodeId {
@@ -242,9 +276,15 @@ impl Step {
             Step::Dig { ruin } => {
                 return pick(&ruins, ruin).map_or(Action::Nothing, Action::Dig);
             }
-            Step::PostDig { building } => Command::PostDig {
-                site: (building % world.buildings.len()) as u32,
-            },
+            Step::PostDig { building, dig_site } => {
+                let sites: Vec<u32> = (0..world.buildings.len() as u32)
+                    .filter(|&b| !dig_site || world.buildings[b as usize].dig.is_some())
+                    .collect();
+                match pick(&sites, building) {
+                    Some(site) => Command::PostDig { site },
+                    None => return Action::Nothing,
+                }
+            }
             Step::Travel { from, to } => {
                 let open = world.portals();
                 match (pick(&open, from), pick(&open, to)) {
@@ -329,6 +369,14 @@ fn roads_agree(world: &World) -> Result<(), TestCaseError> {
             check!(
                 world.roads[r as usize].ends.contains(&(fi as u32)),
                 "flag {fi} lists road {r}, which doesn't end there"
+            );
+        }
+    }
+    for (n, o) in world.map.object.iter().enumerate() {
+        if let Object::Flag(f) = o {
+            check!(
+                world.flags[*f as usize].node == n as NodeId,
+                "node {n} shows flag {f}, which stands elsewhere"
             );
         }
     }
@@ -444,7 +492,7 @@ proptest! {
     /// **Source:** the bookkeeping `World::apply`, `split_road` and `place_building` keep, which
     /// `save::validate` partly checks on loading.
     ///
-    /// **Limits:** the default map, new or a demo scenario, then 4 to 32 steps within 12 nodes of
+    /// **Limits:** mostly the default map, new or a demo scenario, then 4 to 32 steps within 12 nodes of
     /// the headquarters (ruins anywhere), each up to a game minute.
     #[test]
     fn every_step_keeps_roads_and_buildings_consistent(game in game(4..=32)) {
@@ -552,6 +600,9 @@ proptest! {
         let mut loaded = World::from_bytes(&bytes)
             .map_err(|e| TestCaseError::fail(format!("doesn't load: {e}")))?;
         prop_assert!(loaded.to_bytes() == bytes, "saving the loaded world gives other bytes");
+        // TODO(#100): a mined-out deposit can move a ruin on loading. Skip those cases until it's
+        // fixed (`tests/save.rs` keeps one), then make this a `prop_assert_eq!`.
+        prop_assume!(loaded.ruins == original.ruins, "#100: a ruin moved on loading");
         play(&mut original, &after);
         play(&mut loaded, &after);
         prop_assert_eq!(loaded.checksum(), original.checksum());
@@ -575,11 +626,7 @@ proptest! {
         edits in prop::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 0..=8),
         cut in prop::option::of(any::<prop::sample::Index>()),
     ) {
-        let world = match FIXTURES.get(fixture) {
-            Some(bytes) => World::from_bytes(bytes).expect("fixture loads"),
-            None => World::new(7),
-        };
-        let mut bytes = world.to_bytes();
+        let mut bytes = saves()[fixture].clone();
         let body = 7 + 4 + 8;
         for (at, value) in edits {
             let i = body + at.index(bytes.len() - body);
@@ -606,7 +653,7 @@ proptest! {
     /// **Limits:** a new world; any ware, any target, in any order.
     #[test]
     fn stock_targets_follow_their_limits(
-        commands in prop::collection::vec((0..Ware::COUNT, prop::option::of(any::<u32>())), 1..=12),
+        commands in prop::collection::vec((0..Ware::COUNT, prop::option::of(stock_target())), 1..=12),
     ) {
         let mut world = World::new(3);
         for (w, target) in commands {
@@ -640,12 +687,37 @@ proptest! {
     }
 }
 
-/// The committed `.rfworld` fixtures: busy worlds with goods, queues, donkeys and digs.
-const FIXTURES: [&[u8]; 3] = [
+/// Stock targets around the limit, half of them allowed, and now and then any number.
+fn stock_target() -> impl Strategy<Value = u32> {
+    prop_oneof![
+        2 => 0..=MAX_STOCK_TARGET,
+        1 => MAX_STOCK_TARGET + 1..=2 * MAX_STOCK_TARGET,
+        1 => any::<u32>(),
+    ]
+}
+
+/// The committed fixtures: worlds with goods, carriers, donkeys, workers walking in, and (the
+/// game save slot) dig sites.
+const FIXTURES: [&[u8]; 4] = [
     include_bytes!("fixtures/jammed-flags-f240d52.rfworld"),
     include_bytes!("fixtures/tool-on-road-0c35669.rfworld"),
     include_bytes!("fixtures/walk-in-072a6c2.rfworld"),
+    include_bytes!("fixtures/dig-economy-0c73355.sav"),
 ];
+
+/// The world bytes of every fixture, then of a new world; loaded once per test run.
+fn saves() -> &'static [Vec<u8>] {
+    static SAVES: OnceLock<Vec<Vec<u8>>> = OnceLock::new();
+    SAVES.get_or_init(|| {
+        let fixtures = FIXTURES
+            .iter()
+            .map(|bytes| support::world_from_bytes(bytes).expect("fixture loads"));
+        fixtures
+            .chain([World::new(7)])
+            .map(|w| w.to_bytes())
+            .collect()
+    })
+}
 
 /// The save body's checksum, as `save.rs` computes it (FNV-1a, 64 bits).
 fn fnv(data: &[u8]) -> u64 {

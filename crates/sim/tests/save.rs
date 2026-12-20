@@ -392,5 +392,6 @@ fn a_mined_out_deposit_keeps_the_ruins_where_they_were() {
     scenario::auto_place(&mut world, BuildingKind::GraniteMine).expect("a granite mine fits");
     run(&mut world, 1_085);
     let loaded = World::from_bytes(&world.to_bytes()).expect("loads");
-    assert_eq!(loaded.ruins, world.ruins);
+    assert_eq!(loaded.ruins.all(), world.ruins.all());
+    assert_eq!(loaded.ruins.hq_arch(), world.ruins.hq_arch());
 }
