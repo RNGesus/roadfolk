@@ -1,6 +1,8 @@
 """Portable turntable comparisons. No display or GPU needed."""
 
 from pathlib import Path
+import base64
+import json
 import sys
 import tempfile
 import unittest
@@ -47,6 +49,20 @@ class TurntableTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "missing or mixed"):
             turntable.pack("IronMine", [first], self.out)
         self.assertFalse(self.out.exists())
+
+    def test_blind_order_keeps_each_parts_view_with_its_model(self):
+        normal = [self.capture("left"), self.capture("right")]
+        parts = [self.capture("a"), self.capture("b")]
+        with self.assertRaisesRegex(ValueError, "one --parts directory"):
+            turntable.pack("IronMine", normal, self.out, parts=parts[:1])
+        with patch("turntable.secrets.randbelow", return_value=1), patch("builtins.print"):
+            turntable.pack("IronMine", normal, self.out, blind=True, parts=parts)
+        payload = self.out.read_text(encoding="utf-8").split("const capture = ", 1)[1]
+        data, _ = json.JSONDecoder().raw_decode(payload)
+        for key, sources in [("images", normal), ("parts", parts)]:
+            for urls, directory in zip(data[key], reversed(sources), strict=True):
+                first = (directory / "ironmine-004-000.png").read_bytes()
+                self.assertEqual(base64.b64decode(urls[0].split(",")[1]), first)
 
     def test_no_html_or_glob_injection_from_kind(self):
         with self.assertRaises(ValueError):

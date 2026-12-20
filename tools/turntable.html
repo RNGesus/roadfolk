@@ -15,7 +15,7 @@
   header, footer { padding-block: 18px; }
   header { justify-content: space-between; flex-wrap: wrap }
   h1 { font-size: clamp(18px, 2.4vw, 26px); margin: 0; letter-spacing: -.025em }
-  .controls { gap: 7px; }
+  .controls { gap: 7px; flex-wrap: wrap }
   button { font: inherit; background: #30261c; color: var(--ink); border: 1px solid var(--line);
     padding: 6px 12px; min-height: 38px; min-width: 38px; border-radius: 5px; cursor: pointer; }
   button:hover, [aria-pressed=true] { border-color: var(--amber); color: var(--amber) }
@@ -43,6 +43,7 @@
 <header>
   <h1>Roadfolk turntable</h1>
   <div class="controls">
+    <button id="parts" aria-pressed="false" title="Colour each model part separately" hidden>Parts</button>
     <button id="pan" aria-pressed="false" title="Drag to pan instead of rotating">Pan</button>
     <button id="minus" aria-label="Zoom out">−</button>
     <output id="zoom">100%</output>
@@ -72,7 +73,9 @@ const title = capture.kind.replace(/([a-z])([A-Z])/g, "$1 $2");
 document.querySelector("h1").textContent = title;
 document.title = title + " · Roadfolk turntable";
 slider.max = count - 1;
-let index = 0, scale = 1, x = 0, y = 0, dragging;
+let index = 0, scale = 1, x = 0, y = 0, dragging, request = 0;
+const parts = byId("parts");
+parts.hidden = !capture.parts;
 const panes = capture.images.map((images, i) => {
   const panel = document.createElement("figure");
   const label = document.createElement("figcaption");
@@ -125,14 +128,16 @@ function zoom(to, cx = 0, cy = 0) {
   y = cy + (y - cy) * scale / before;
   position();
 }
-async function show(frame) {
+async function show(frame, refresh = false) {
   const next = ((frame % count) + count) % count;
-  if (next === index && panes[0].querySelector("img")) return;
+  if (!refresh && next === index && panes[0].querySelector("img")) return;
+  const pending = ++request;
   index = next;
   slider.value = next;
   // Decode the pair together, keeping the previous pair visible during a fast spin.
   const degrees = Math.round(3600 * next / count) / 10 + "°";
-  const pair = capture.images.map(images => {
+  const views = parts.ariaPressed === "true" ? capture.parts : capture.images;
+  const pair = views.map(images => {
     const img = new Image();
     img.src = images[next];
     img.alt = title + " at " + degrees + " from front";
@@ -140,7 +145,7 @@ async function show(frame) {
   });
   try {
     await Promise.all(pair.map(img => img.decode()));
-    if (next !== index) return;
+    if (pending !== request) return;
     panes.forEach((pane, i) => {
       pane.querySelector("img")?.remove();
       pane.prepend(pair[i]);
@@ -150,7 +155,7 @@ async function show(frame) {
     byId("error").hidden = true;
     position();
   } catch {
-    if (next !== index) return;
+    if (pending !== request) return;
     byId("error").textContent = "Could not read the frames at " + degrees + ". Rebuild this capture.";
     byId("error").hidden = false;
   }
@@ -160,6 +165,10 @@ byId("back").onclick = () => show(index - 1);
 byId("next").onclick = () => show(index + 1);
 byId("plus").onclick = () => zoom(scale * 1.25);
 byId("minus").onclick = () => zoom(scale / 1.25);
+parts.onclick = () => {
+  parts.ariaPressed = String(parts.ariaPressed !== "true");
+  show(index, true);
+};
 byId("pan").onclick = event => {
   const active = event.target.ariaPressed !== "true";
   event.target.ariaPressed = String(active);
@@ -167,8 +176,9 @@ byId("pan").onclick = event => {
 };
 byId("reset").onclick = () => {
   if (byId("pan").ariaPressed === "true") byId("pan").click();
+  parts.ariaPressed = "false";
   zoom(1);
-  show(0);
+  show(0, true);
 };
 window.onresize = position;
 window.onkeydown = event => {

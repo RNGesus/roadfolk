@@ -397,13 +397,16 @@ impl BuildingBake {
 
 impl BuildingMesh {
     fn new(kind: BuildingKind, preview: bool, hq_size: sim::Size) -> Self {
+        Self::from_model(Self::model(kind, hq_size), preview)
+    }
+
+    fn model(kind: BuildingKind, hq_size: sim::Size) -> live3d::Model {
         // The map draws the mill live too, so it is absent from the sprite bake.
-        let model = if kind == BuildingKind::Mill {
+        if kind == BuildingKind::Mill {
             live3d::mill::model()
         } else {
             live3d::model(kind, hq_size).expect("live building")
-        };
-        Self::from_model(model, preview)
+        }
     }
 
     fn from_model(model: live3d::Model, preview: bool) -> Self {
@@ -504,6 +507,23 @@ pub(super) enum Portrait {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Portrait {
+    /// Match the map's debug hues before the walk light bake reuses vertex
+    /// alpha for sky exposure. Keep every pose, including changing inventory.
+    fn colour_parts(model: &mut live3d::Model) {
+        model.lamp = None;
+        for geo in std::iter::once(&mut model.geo).chain(&mut model.poses) {
+            for v in &mut geo.vertices {
+                let hue = (f32::from(v.color[3]) * 0.618_033_9).fract() * 6.;
+                let rgb = [0., 4., 2.].map(|shift| {
+                    let channel = (((hue + shift) % 6. - 3.).abs() - 1.).clamp(0., 1.);
+                    (255. * (0.07 + 0.8 * channel)).round() as u8
+                });
+                v.color[..3].copy_from_slice(&rgb);
+                v.normal.w = 0.;
+            }
+        }
+    }
+
     fn camera(
         &self,
         kind: BuildingKind,
@@ -668,6 +688,15 @@ impl Scene {
     /// How tall `kind`'s model stands, once its meshes are made (a tall guess before).
     pub(super) fn building_height(&self, kind: BuildingKind) -> f32 {
         self.buildings.get(&kind).map_or(12., |b| b.height)
+    }
+
+    /// Only for the native comparison tool, never a playable scene.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn prepare_parts(&mut self, kind: BuildingKind) {
+        let mut model = BuildingMesh::model(kind, self.hq_size);
+        Portrait::colour_parts(&mut model);
+        self.buildings
+            .insert(kind, BuildingMesh::from_model(model, false));
     }
 
     /// `kind` finished and at work, on a patch of lawn, seen from `azimuth` (radians round the
@@ -2705,15 +2734,30 @@ mod tests {
 
     #[test]
     #[cfg(not(target_arch = "wasm32"))]
+    fn turntable_parts_keep_their_colour_across_poses() {
+        let mut model = BuildingMesh::model(BuildingKind::Well, sim::Size::Castle);
+        assert!(!model.poses.is_empty());
+        Portrait::colour_parts(&mut model);
+        let mut by_part = HashMap::new();
+        for geo in std::iter::once(&model.geo).chain(&model.poses) {
+            for v in &geo.vertices {
+                let [r, g, b, part] = v.color;
+                let colour = by_part.entry(part).or_insert([r, g, b]);
+                assert_eq!(*colour, [r, g, b]);
+                assert_eq!(v.normal.w, 0.);
+            }
+        }
+        let first = by_part.values().next().unwrap();
+        assert!(by_part.values().any(|c| c != first));
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
     fn turntable_keeps_the_building_in_frame_through_a_full_turn() {
         // A maximum-height test alone misses the feet of pens and the near
         // corners of houses, which are well in front of the camera's target.
         for kind in BuildingKind::ALL {
-            let model = if kind == BuildingKind::Mill {
-                live3d::mill::model()
-            } else {
-                live3d::model(kind, sim::Size::Castle).unwrap()
-            };
+            let model = BuildingMesh::model(kind, sim::Size::Castle);
             let mut vertices: Vec<_> = model.geo.vertices.iter().map(|v| v.position).collect();
             if kind == BuildingKind::Mill {
                 let transform = live3d::mill::rotor_transform(0.4);

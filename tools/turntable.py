@@ -27,18 +27,23 @@ def frames(directory, kind):
     return files
 
 
-def pack(kind, directories, out, blind=False):
+def pack(kind, directories, out, blind=False, parts=None):
     if not re.fullmatch("[a-zA-Z]+", kind):
         raise ValueError("use a building kind such as IronMine")
     if out.suffix.lower() != ".html":
         raise ValueError("the viewer needs an .html extension")
     if len(directories) not in (1, 2) or (blind and len(directories) != 2):
         raise ValueError("choose one or two captures, or two for --blind")
-    groups = [frames(d, kind) for d in directories]
-    if len(groups) == 2 and len(groups[0]) != len(groups[1]):
-        raise ValueError("choose captures with the same frame count")
+    if parts is not None and len(parts) != len(directories):
+        raise ValueError("supply one --parts directory per capture, in the same order")
+    order = list(directories)
     if blind and secrets.randbelow(2):
-        groups.reverse()
+        order.reverse()
+        if parts:
+            parts = parts[::-1]
+    groups = [frames(d, kind) for d in order + (parts or [])]
+    if len({len(group) for group in groups}) != 1:
+        raise ValueError("choose captures with the same frame count")
     template = (TOOLS / "turntable.html").read_text(encoding="utf-8")
     size = None
     sets = []
@@ -63,7 +68,10 @@ def pack(kind, directories, out, blind=False):
             size = dimensions
             images.append("data:image/png;base64," + base64.b64encode(data).decode("ascii"))
         sets.append(images)
-    payload = json.dumps(dict(kind=kind, images=sets, blind=blind), separators=(",", ":"))
+    model = dict(kind=kind, images=sets[:len(order)], blind=blind)
+    if parts:
+        model["parts"] = sets[len(order):]
+    payload = json.dumps(model, separators=(",", ":"))
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(template.replace("/*CAPTURES*/null", payload), encoding="utf-8")
     if blind:
@@ -76,12 +84,13 @@ def main():
     parser.add_argument("kind", help="e.g. IronMine")
     parser.add_argument("first", type=Path, help="first --walk-lineup DIR --turntable N capture")
     parser.add_argument("second", type=Path, nargs="?", help="optional second capture to compare")
+    parser.add_argument("--parts", nargs="+", type=Path, help="matching --debug-parts directories")
     parser.add_argument("--out", type=Path, required=True, help="standalone HTML file")
     parser.add_argument("--blind", action="store_true", help="shuffle A and B and print the key here only")
     args = parser.parse_args()
     directories = [args.first] if args.second is None else [args.first, args.second]
     try:
-        pack(args.kind, directories, args.out, args.blind)
+        pack(args.kind, directories, args.out, args.blind, args.parts)
     except (OSError, ValueError) as error:
         parser.error(str(error))
 

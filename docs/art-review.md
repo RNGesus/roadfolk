@@ -92,6 +92,18 @@ detail to zoom, and Shift-drag or choose **Pan** to move it into view. The arrow
 one frame, plus and minus zoom, and Home resets the view. On a narrow screen the views stack.
 The file includes its PNGs and works offline. Keep generated files under `target/`.
 
+To see where a part goes behind another, repeat each capture with `--debug-parts`
+into a separate directory. Pass these directories in the same order as the lit views.
+The **Parts** button keeps the angle, pan and zoom while switching both views.
+
+```sh
+python3 -I tools/turntable.py IronMine target/ore-v1 target/ore-v2 \
+    --parts target/parts-v1 target/parts-v2 --out target/iron.html
+```
+
+Colours follow the kit's part IDs, which repeat after 255 and can change between
+versions. Separate meshes such as sails, animals and residents keep their usual colours.
+
 The front is 0°. At 24 frames each step covers 15°. The native capture accepts 4–120 frames.
 Use a multiple of eight to include head-on views of each wall. Pass one directory for a
 single model, or two with `--blind` for a random A/B order. The key prints only in the terminal.

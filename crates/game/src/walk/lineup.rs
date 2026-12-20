@@ -29,6 +29,9 @@ pub fn lineup(game: &Game, kinds: &[BuildingKind], dir: &str, turntable: Option<
     for &kind in kinds {
         let name = format!("{kind:?}").to_lowercase();
         if let Some(count) = turntable {
+            if crate::live3d::DEBUG_PARTS.load(std::sync::atomic::Ordering::Relaxed) {
+                scene.prepare_parts(kind);
+            }
             let viewport = (0, 0, screen_width() as i32, screen_height() as i32);
             for frame in 0..count {
                 clear_background(Color::from_rgba(204, 219, 212, 255));
