@@ -227,6 +227,9 @@ impl Layer {
             count += 1;
         };
         for b in &world.buildings {
+            if b.dig.is_some() {
+                continue;
+            }
             let (a, f) = (b.node, world.flags[b.flag as usize].node);
             let (from, flag) = (at(a), at(f));
             if on_screen(from, 60. * z) || on_screen(flag, 60. * z) {
@@ -384,6 +387,25 @@ fn details(r: &Strip, z: f32, pal: &Palette) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_attached_dig_has_no_separate_footpath() {
+        use sim::{BuildingKind, Command, World};
+
+        let mut world = World::new(7);
+        let ruin = world.map.node(36, 55);
+        world.apply(Command::DiscoverRuin(ruin)).unwrap();
+        let site = world.dig_spot(ruin).unwrap();
+        let screen = Vec::from_fn(world.map.len(), |i| crate::node_world(&world.map, i as u32));
+        let mut layer = Layer::default();
+        layer.prepare(&world, &screen, 1., |_, _| true);
+        let paths = layer.strips.len();
+        world
+            .apply(Command::PlaceBuilding(BuildingKind::DigSite, site))
+            .unwrap();
+        layer.prepare(&world, &screen, 1., |_, _| true);
+        assert_eq!(layer.strips.len(), paths);
+    }
 
     #[test]
     fn visible_strips_reuse_geometry_but_follow_bends_zoom_and_donkeys() {

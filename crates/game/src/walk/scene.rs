@@ -1210,14 +1210,16 @@ impl Scene {
             if !visible(ground) {
                 continue;
             }
-            strip(
-                map,
-                b.node,
-                world.flags[b.flag as usize].node,
-                0.83,
-                0.10,
-                Color::from_rgba(179, 151, 107, 255),
-            );
+            if b.dig.is_none() {
+                strip(
+                    map,
+                    b.node,
+                    world.flags[b.flag as usize].node,
+                    0.83,
+                    0.10,
+                    Color::from_rgba(179, 151, 107, 255),
+                );
+            }
             let radius = live3d::footprint_half(b.size_on(map));
             let active = b.is_active();
             // On a slope the building stands level on its highest ground, on a stone footing
@@ -2058,7 +2060,7 @@ impl Scene {
                 }
                 let valid = match game.tool {
                     Tool::Build(k) => {
-                        crate::digs::can_place(world, k, n)
+                        world.can_place(k, n)
                             && super::Walk::build_clear(world, k, n, view.eye.truncate())
                     }
                     _ => world.can_place_flag(n),
@@ -2086,7 +2088,7 @@ impl Scene {
             let red = Color::from_rgba(240, 94, 77, 255);
             let valid = match game.tool {
                 Tool::Build(k) => {
-                    crate::digs::can_place(world, k, n)
+                    world.can_place(k, n)
                         && super::Walk::build_clear(world, k, n, view.eye.truncate())
                 }
                 Tool::Flag => world.can_place_flag(n),
@@ -2114,8 +2116,12 @@ impl Scene {
                     for f in world.footprint(k.size(), n) {
                         outline(map, f, color);
                     }
-                    if let Some(f) = map.neighbor(n, sim::map::SE) {
-                        strip(map, n, f, 0.35, 0.26, color);
+                    if let Some(f) = world.building_gate(k, n) {
+                        if k == BuildingKind::DigSite {
+                            outline(map, f, color);
+                        } else {
+                            strip(map, n, f, 0.35, 0.26, color);
+                        }
                     }
                     // The building itself, see-through and tinted, standing where it would.
                     let p = footing(map, n, live3d::footprint_half(k.size()), MODEL_YAW);

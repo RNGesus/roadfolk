@@ -51,51 +51,18 @@ fn connect_site(world: &mut World, site: u32) {
     }
 }
 
-/// Stakes a dig site beside the found ruin `ruin` where a road from the headquarters reaches its
-/// flag, builds that road (flagged every few steps, so carriers relay) and returns the site.
-/// `connect: false` leaves the site off the roads.
 fn stake(world: &mut World, ruin: NodeId, connect: bool) -> u32 {
-    let r = world
-        .ruins
-        .all()
-        .iter()
-        .find(|r| r.node == ruin)
-        .unwrap()
-        .clone();
-    let footprint = r.footprint;
-    for n in world.nodes_within(ruin, r.kind.radius() + DIG_REACH) {
-        if footprint
-            .iter()
-            .map(|&f| world.map.dist(n, f))
-            .min()
-            .unwrap()
-            > DIG_REACH
-        {
-            continue;
-        }
-        let mut trial = world.clone();
-        if trial
-            .apply(Command::PlaceBuilding(BuildingKind::DigSite, n))
-            .is_err()
-        {
-            continue;
-        }
-        let site = trial.buildings.len() as u32 - 1;
-        let road = Command::BuildRoad {
-            from: trial.flags[trial.hq_flag() as usize].node,
-            to: flag_node(&trial, site),
-        };
-        if trial.apply(road.clone()).is_ok() {
-            world
-                .apply(Command::PlaceBuilding(BuildingKind::DigSite, n))
-                .unwrap();
-            if connect {
-                connect_site(world, site);
-            }
-            return site;
-        }
+    let spot = world.dig_spot(ruin).expect("an attached dig site");
+    let gate = world.building_gate(BuildingKind::DigSite, spot).unwrap();
+    world
+        .apply(Command::PlaceBuilding(BuildingKind::DigSite, spot))
+        .unwrap();
+    let site = world.dig_site(ruin).unwrap();
+    assert_eq!(flag_node(world, site), gate);
+    if connect {
+        connect_site(world, site);
     }
-    panic!("no dig site with a road to the headquarters beside the ruin at {ruin}");
+    site
 }
 
 /// Every unit of `w` in the world that is not used up: in warehouses, on the move, or delivered
@@ -157,19 +124,13 @@ fn dig_sites_go_beside_found_ruins_one_each() {
     let [a, b, ..] = ruin_nodes(&world)[..] else {
         panic!()
     };
-    let beside = |world: &World, ruin: NodeId| {
-        world.nodes_within(ruin, 4).into_iter().find(|&n| {
-            let mut w = world.clone();
-            w.found.insert(ruin);
-            w.apply(Command::PlaceBuilding(BuildingKind::DigSite, n))
-                .is_ok()
-        })
-    };
-    let spot = beside(&world, a).expect("room for a dig site");
+    let mut preview = world.clone();
+    preview.apply(Command::DiscoverRuin(a)).unwrap();
+    let spot = preview.dig_spot(a).unwrap();
     let refused = world.apply(Command::PlaceBuilding(BuildingKind::DigSite, spot));
     assert_eq!(
         refused,
-        Err("A dig site goes beside a found ruin that has none"),
+        Err("Choose a found ruin without a dig"),
         "not before the ruin is found"
     );
     assert!(
@@ -179,7 +140,7 @@ fn dig_sites_go_beside_found_ruins_one_each() {
 
     world.apply(Command::DiscoverRuin(a)).unwrap();
     let far = (0..world.map.len() as NodeId)
-        .find(|&n| world.can_place(BuildingKind::DigSite, n) && world.dig_ruin_near(n).is_none())
+        .find(|&n| world.can_place(BuildingKind::Well, n) && world.map.dist(a, n) > 5)
         .unwrap();
     assert!(
         world
@@ -197,11 +158,8 @@ fn dig_sites_go_beside_found_ruins_one_each() {
     );
     assert_eq!(world.dig_site(a), Some(site));
     assert_eq!(world.buildings[site as usize].cost(), DigTier::of(1).cost());
-    let second = world
-        .nodes_within(a, 4)
-        .into_iter()
-        .find(|&n| world.can_place(BuildingKind::DigSite, n))
-        .unwrap();
+    assert_eq!(world.dig_spot(a), None);
+    let second = world.map.neighbor(spot, E).unwrap();
     assert!(
         world
             .apply(Command::PlaceBuilding(BuildingKind::DigSite, second))
@@ -211,7 +169,7 @@ fn dig_sites_go_beside_found_ruins_one_each() {
 
     // Another found ruin takes its own site.
     world.apply(Command::DiscoverRuin(b)).unwrap();
-    let other = beside(&world, b).unwrap();
+    let other = world.dig_spot(b).unwrap();
     world
         .apply(Command::PlaceBuilding(BuildingKind::DigSite, other))
         .unwrap();
@@ -243,6 +201,11 @@ fn tiers_unlock_with_ruins_found_and_take_exactly_their_bill() {
     );
     let before = unspent_all(&world);
     let site = stake(&mut world, ruins[0], true);
+    let network = (
+        flag_node(&world, site),
+        world.flags.len(),
+        world.roads.len(),
+    );
     assert!(world.portals().is_empty());
     run_until(&mut world, 20_000, active(site));
     assert_eq!(spent(&before, &world), DigTier::of(1).cost());
@@ -333,6 +296,14 @@ fn tiers_unlock_with_ruins_found_and_take_exactly_their_bill() {
     assert_eq!(world.stored()[Ware::Coin], 1);
     assert_eq!(world.buildings[site as usize].digs_done(), 3);
     assert_eq!(
+        (
+            flag_node(&world, site),
+            world.flags.len(),
+            world.roads.len()
+        ),
+        network
+    );
+    assert_eq!(
         world.apply(Command::PostDig { site }),
         Err("Every dig at this ruin is done")
     );
@@ -362,6 +333,145 @@ fn a_site_off_the_roads_waits_without_spending() {
     run_until(&mut world, 20_000, active(site));
     run(&mut world, 2_000);
     assert_eq!(spent(&before, &world), DigTier::of(1).cost());
+}
+
+#[test]
+fn shrine_deliveries_end_at_the_entrance() {
+    let mut world = World::new(7);
+    let ruin = world
+        .ruins
+        .all()
+        .iter()
+        .find(|r| r.kind == RuinKind::Shrine)
+        .unwrap()
+        .node;
+    let (x, y) = world.map.xy(ruin);
+    let entry = world.map.node(x, y + 2);
+    assert!(!world.can_place_flag(entry));
+    assert!(world.can_place_flag(world.map.node(x, y + 3)));
+    world.apply(Command::DiscoverRuin(ruin)).unwrap();
+    let site = stake(&mut world, ruin, false);
+    assert_eq!(flag_node(&world, site), entry);
+    connect_site(&mut world, site);
+    let loaded = reload(&world);
+    assert_eq!(loaded.ruins.at(entry).unwrap().node, ruin);
+    assert_eq!(flag_node(&loaded, site), entry);
+    assert!(loaded.connected_to_hq(loaded.buildings[site as usize].flag));
+}
+
+#[test]
+fn an_existing_delivery_flag_and_road_are_shared() {
+    let mut world = World::new(SEED);
+    let ruin = ruin_nodes(&world)[0];
+    world.apply(Command::DiscoverRuin(ruin)).unwrap();
+    // The entrance itself is reserved until the dig starts. Connect its approach.
+    let shrine = world.ruins.at(ruin).unwrap();
+    let entry = shrine.shrine_entry(&world.map).unwrap();
+    let gate = world.map.neighbor(entry, SE).unwrap();
+    let hq = flag_node(&world, world.hq);
+    world
+        .apply(Command::BuildRoad { from: hq, to: gate })
+        .unwrap();
+    let flag = world.flag_at(gate).unwrap();
+    let id = stake(&mut world, ruin, false);
+    assert_eq!(world.buildings[id as usize].flag, flag);
+    assert_eq!(world.flags[flag as usize].building, Some(id));
+    assert_eq!((world.flags.len(), world.roads.len()), (2, 1));
+    run_until(&mut world, 40_000, active(id));
+}
+
+#[test]
+fn a_passing_road_supplies_the_ruin_without_a_spur() {
+    let mut world = World::new(7);
+    let ruin = world.map.node(36, 55);
+    world.apply(Command::DiscoverRuin(ruin)).unwrap();
+    let from = flag_node(&world, world.hq);
+    let to = world.map.node(31, 54);
+    world.apply(Command::BuildRoad { from, to }).unwrap();
+    let road = world.roads[0].path.clone();
+    let site = stake(&mut world, ruin, false);
+    let gate = flag_node(&world, site);
+    assert!(road.contains(&gate));
+    assert_ne!(gate, to);
+    assert_eq!(world.roads.len(), 2);
+    let tiles: usize = world.roads.iter().map(|r| r.path.len()).sum();
+    assert_eq!(tiles, road.len() + 1);
+    assert!(world.connected_to_hq(world.buildings[site as usize].flag));
+    assert_eq!(reload(&world).ruins, world.ruins);
+}
+
+#[test]
+fn a_crowded_shoreline_needs_room_for_both_the_site_and_the_flag() {
+    for (size, seed, x, y) in [
+        (96, 12, 68, 69),
+        (96, 13, 65, 67),
+        (96, 34, 61, 73),
+        (96, 35, 61, 73),
+        (128, 0, 57, 123),
+    ] {
+        let mut world = World::with_size(seed, size);
+        let ruin = world.map.node(x, y);
+        world.apply(Command::DiscoverRuin(ruin)).unwrap();
+        assert_eq!(world.dig_spot(ruin), None);
+        // Simulate woodcutters opening the shoreline. Water and the arch stay off limits.
+        for n in world.nodes_within(ruin, 3) {
+            let object = &mut world.map.object[n as usize];
+            if matches!(object, Object::Tree { .. }) {
+                *object = Object::None;
+            }
+        }
+        let site = stake(&mut world, ruin, false);
+        let arch = world.ruins.at(ruin).unwrap().arch;
+        assert_ne!(Some(world.buildings[site as usize].node), arch);
+        assert_ne!(Some(flag_node(&world, site)), arch);
+        assert_eq!(reload(&world).ruins, world.ruins);
+    }
+}
+
+#[test]
+fn the_predicted_road_reaches_each_ruin_without_crossing_the_dig() {
+    let initial = World::new(7);
+    for ruin in ruin_nodes(&initial) {
+        let mut world = initial.clone();
+        world.apply(Command::DiscoverRuin(ruin)).unwrap();
+        let hq = flag_node(&world, world.hq);
+        let spot = world.dig_spot(ruin).unwrap();
+        let predicted = pods::link(&world, Some(BuildingKind::DigSite), spot, &[hq]).unwrap();
+        let id = stake(&mut world, ruin, false);
+        let gate = flag_node(&world, id);
+        world
+            .apply(Command::BuildRoad { from: gate, to: hq })
+            .unwrap();
+        let path = &world.roads[0].path;
+        assert_eq!(predicted, (path.len() as u32 - 1, hq));
+        for &n in path {
+            assert_ne!(n, spot);
+            assert!(n == gate || !world.ruins.blocks_road(n));
+        }
+    }
+}
+
+#[test]
+fn attached_digs_keep_their_ruins_and_portal_arches_on_reload() {
+    for seed in 0..=20 {
+        let mut world = World::new(seed);
+        let original = world.ruins.clone();
+        for ruin in ruin_nodes(&world) {
+            world.apply(Command::DiscoverRuin(ruin)).unwrap();
+            let id = stake(&mut world, ruin, false);
+            let site = world.buildings[id as usize].node;
+            let landmark = world.ruins.at(ruin).unwrap();
+            let inside = matches!(landmark.kind, RuinKind::Shrine | RuinKind::StoneRing);
+            assert_eq!(landmark.footprint.contains(&site), inside);
+            assert_ne!(world.map.terrain[site as usize], Terrain::Water);
+            assert_ne!(site, ruin);
+            assert_ne!(Some(site), landmark.arch);
+            assert_ne!(Some(flag_node(&world, id)), landmark.arch);
+        }
+        let loaded = reload(&world);
+        assert_eq!(loaded.ruins, original);
+        assert_eq!(loaded.flags.len(), loaded.ruins.all().len() + 1);
+    }
 }
 
 /// A dig in a working settlement, by the same commands at the same ticks.

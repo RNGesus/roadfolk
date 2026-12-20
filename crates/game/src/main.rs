@@ -523,8 +523,8 @@ async fn play(args: Args) {
     }
     if fast_test && args.portal_test {
         game.art.bake_only_portals();
-    } else if args.walk_test && !args.portal_test {
-        // Keep the settlers, but use mesh buildings and the palette's illustrated icons.
+    } else if args.walk_test && (fast_test || !args.dig_test) {
+        // Dig captures need the map landmark to show where the delivery road ends.
         game.art.skip_map_baking();
     }
     if let Some(spec) = &args.look_at {
@@ -1079,12 +1079,30 @@ impl Game {
 
     fn hover_at(&self, mouse: Vec2) -> Option<NodeId> {
         if self.over_hud(mouse) {
-            None
-        } else if let Some(walk) = &self.walk {
-            walk.pick(&self.world, mouse)
-        } else {
-            self.pick(mouse)
+            return None;
         }
+        let n = if let Some(walk) = &self.walk {
+            walk.pick(&self.world, mouse)?
+        } else {
+            self.pick(mouse)?
+        };
+        // A flag in the shrine yard stays selectable, including as a road endpoint.
+        if self.world.flag_at(n).is_none()
+            && let Some(r) = self.world.ruins.at(n)
+        {
+            match self.tool {
+                Tool::Build(BuildingKind::DigSite) => {
+                    return self.world.dig_spot(r.node).or(Some(n));
+                }
+                Tool::Inspect => {
+                    if let Some(id) = self.world.dig_site(r.node) {
+                        return Some(self.world.buildings[id as usize].node);
+                    }
+                }
+                _ => {}
+            }
+        }
+        Some(n)
     }
 
     fn left_click(&mut self, mouse: Vec2) {
@@ -1283,7 +1301,14 @@ impl Game {
                     if !self.world.connected_to_hq(b.flag) {
                         self.tool = Tool::Road;
                         self.road_start = Some(self.world.flags[b.flag as usize].node);
-                        self.say("Now draw a road from the new flag to your network.");
+                        self.say(if kind == BuildingKind::DigSite {
+                            "Connect the ruin's flag to your road network to supply the dig."
+                        } else {
+                            "Now draw a road from the new flag to your network."
+                        });
+                    } else if kind == BuildingKind::DigSite {
+                        self.tool = Tool::Inspect;
+                        self.site_open = Some(self.world.buildings.len() as u32 - 1);
                     }
                 }
                 Err(e) => self.say(e),
@@ -1352,7 +1377,7 @@ impl Game {
                             Color::new(c.r, c.g, c.b, a),
                         );
                     }
-                    if digs::can_place(&self.world, kind, n) {
+                    if self.world.can_place(kind, n) {
                         draw_size_icon(p, z, kind.size(), Color::new(1.0, 1.0, 1.0, 0.65));
                     }
                 }
@@ -1549,7 +1574,7 @@ impl Game {
 
         // Where the chosen building would go
         if let (Tool::Build(kind), Some(h)) = (self.tool, self.hover)
-            && digs::can_place(&self.world, kind, h)
+            && self.world.can_place(kind, h)
         {
             let sprite = self.art.get(kind);
             let at = sprite.place(self.sp(h), z);
@@ -1569,7 +1594,11 @@ impl Game {
             let p = self.sp(h);
             draw_circle_lines(p.x, p.y, 5.0 * z, 1.5 * ds, Color::new(1.0, 1.0, 1.0, 0.8));
         }
-        if let Some(s) = self.road_start {
+        let preview = match (self.tool, self.hover) {
+            (Tool::Build(k @ BuildingKind::DigSite), Some(n)) => self.world.building_gate(k, n),
+            _ => None,
+        };
+        if let Some(s) = self.road_start.or(preview) {
             let p = self.sp(s);
             draw_circle_lines(p.x, p.y, 7.0 * z, 2.0 * ds, Color::new(1.0, 1.0, 0.4, 0.9));
         }

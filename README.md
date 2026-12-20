@@ -360,9 +360,10 @@ Last it opens the stock from the headquarters on foot and sets stock targets wit
 To save the PNGs elsewhere, use `./tools/test-walk.sh --full DIR` or the shorthand `./tools/test-walk.sh DIR`.
 
 The script then runs the dig test (`--dig-test`, see [docs/ruins.md](docs/ruins.md#digs)). The map view
-finds no ruin; on foot, a ruin seen from afar is found only when looked at. Then it stakes a dig site
-from the map's build palette, connects it to headquarters and runs until tier 1 is finished. It asserts
-on the digs part of the `?agent` state: the ruin is found, its tier 1 is done and there are 2 portals.
+leaves ruins undiscovered. On foot, looking at a distant ruin reveals it. Both views pick the same
+dig site when aiming at the ruin. The test selects the ruin from the map, connects its delivery flag
+to headquarters and checks that the next tier uses the same flag. It checks the `?agent` state for
+the discovery, the finished first tier and both portals.
 Walking up to a second ruin finds it, and the site panel's button posts tier 2. It writes `dig-found.png`,
 `dig-site.png` (the panel during the dig), `dig-post.png` (the panel with the Post button) and `dig.png`.
 Last, for screenshots only, it sets the site to the third dig's bill, part delivered, beside an ordinary
