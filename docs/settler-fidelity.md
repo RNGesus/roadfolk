@@ -29,7 +29,7 @@ At `a8d683b`, settlers baked in `crates/game/src/pixfolk.rs` (`DENSITY = 1.4`, `
 3. **One outfit for every trade.** Only the shirt tint (`worker_shirt()`) varied; carriers and all workers shared the same cap, shirt, belt, trousers and boots.
 4. **Flat brightness bands.** Three unshifted brightness bands and near-black outlines everywhere flattened silhouettes and swallowed facial features.
 
-## What shipped
+## How the figures are built
 
 The figure, palettes and sprite bakes live in `crates/game/src/pixfolk.rs`.
 `crates/vox/src/models.rs` sets the hands and tools for field work. The
@@ -49,8 +49,9 @@ same poses read at the two camera heights.
   warm skin tone. Keep the two pixels between the eyes and the row immediately
   below them even. A lone dark pixel there makes the face look tired.
   Preserve the carrier's original bar-shaped moustache, including the two lower
-  tones and the bare chin below it. Check the raised hand with a load as well
-  as the unobstructed face.
+  tones and the bare chin below it. The upper edge subtracts (48, 36, 28) from
+  the cheek shadow, which gives the bare-headed carrier a warm brown
+  (`#6c442c`). Check both the unobstructed face and the raised hand under a load.
 - **Rear three-quarter views (`facing 2 | 3`):** subtle temple/cheek shading on the visible crescent and crisp hairline/nape contrast.
 - **Softened skin outline:** outer silhouette pixels bordering only `Mat::Skin` use `skin_ink()` (warm dark brown derived from the settler's skin tone) instead of `INK`, so the silhouette encloses the face without competing with the far eye.
 
@@ -85,7 +86,7 @@ Only `BuildingKind::Quarry` maps to `Trade::Quarry`; other non-field trades fall
 
 - `ray_march()` computes a padded conservative AABB of positive primitives so empty rays reject immediately.
 - **Startup (`Settlers::bake()`):** bakes 40 capped carrier slots and 12 counter poses (3 variants each) before the first frame.
-- **Background (`PixelBake` / `BakeQueue`):** incrementally ray-marches and uploads the remaining 504 jobs (bare-headed carriers, 6 worker trades, 7 work poses, deer, donkeys, pen animals and wares) within a shared per-frame time budget. Interactive native batches cap at 4 cores (`batch_size(true) <= 4`) and WASM at 1, and the deadline is checked after each GPU upload so finishing never stalls a frame.
+- **Background (`PixelBake` / `BakeQueue`):** incrementally ray-marches and uploads the remaining 504 jobs (bare-headed carriers, 6 worker trades, 7 work poses, deer, donkeys, pen animals and wares) within a shared per-frame time budget. Interactive native batches cap at 4 cores (`batch_size(true) <= 4`) and WASM at 1, and the deadline is checked after each GPU upload. One batch can still take the frame over budget.
 - The map uses each outfit once its walking and carrying frames are complete.
 - The sprite distance index skips faraway solids that cannot affect a short ray.
   Scenes with cuts keep the full search radius. A pose reuses its sample buffers
