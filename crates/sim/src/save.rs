@@ -528,6 +528,10 @@ fn write_map(w: &mut Writer, m: &Map) {
 /// the centre: smaller maps can make it panic. New games are at least 64 a side.
 const MIN_MAP_SIDE: u32 = 25;
 
+/// The largest height, up or down, a save may hold. New maps run from 2 to about 31. Within this
+/// bound, the height differences and sums the game compares can't overflow.
+pub const MAX_HEIGHT: i32 = 4096;
+
 fn read_map(r: &mut Reader) -> Result<Map, LoadError> {
     let (w, h) = (r.u32()?, r.u32()?);
     if w < MIN_MAP_SIDE || h < MIN_MAP_SIDE || w > 4096 || h > 4096 {
@@ -548,8 +552,11 @@ fn read_map(r: &mut Reader) -> Result<Map, LoadError> {
         resource: Vec::with_capacity(n),
     };
     for _ in 0..n {
-        m.height
-            .push(i32::try_from(r.i64()?).map_err(|_| LoadError::Corrupt("height"))?);
+        let height = r.i64()?;
+        if !(-MAX_HEIGHT as i64..=MAX_HEIGHT as i64).contains(&height) {
+            return Err(LoadError::Corrupt("height"));
+        }
+        m.height.push(height as i32);
         m.terrain.push(match r.u8()? {
             0 => Terrain::Water,
             1 => Terrain::Grass,

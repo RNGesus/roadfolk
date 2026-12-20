@@ -1,4 +1,4 @@
-use sim::save::{DEPOSITS, FORMAT, LoadError};
+use sim::save::{DEPOSITS, FORMAT, LoadError, MAX_HEIGHT};
 use sim::*;
 
 fn run(world: &mut World, ticks: u32) {
@@ -431,5 +431,31 @@ fn a_map_too_small_to_regenerate_is_refused() {
         small(cropped(25, 25, 25)),
         None,
         "the smallest map that loads"
+    );
+}
+
+/// Heights in a save are checked against a generous bound (new maps run from 2 to about 31), so
+/// a damaged save can't overflow the height differences that placement and ruin sites compare.
+#[test]
+fn heights_beyond_the_bound_are_refused() {
+    let load = |height: &dyn Fn(usize) -> i32| {
+        let mut world = World::new(7);
+        for (i, h) in world.map.height.iter_mut().enumerate() {
+            *h = height(i);
+        }
+        World::from_bytes(&world.to_bytes()).err()
+    };
+    let refused = Some(LoadError::Corrupt("height"));
+    // Before the bound, this one crashed while loading: `hi - lo` overflows in the ruin search.
+    assert_eq!(
+        load(&|i| if i % 2 == 0 { i32::MAX } else { i32::MIN }),
+        refused
+    );
+    assert_eq!(load(&|i| if i == 0 { MAX_HEIGHT + 1 } else { 4 }), refused);
+    assert_eq!(load(&|i| if i == 0 { -MAX_HEIGHT - 1 } else { 4 }), refused);
+    // At the bound itself the world loads.
+    assert_eq!(
+        load(&|i| if i % 2 == 0 { MAX_HEIGHT } else { -MAX_HEIGHT }),
+        None
     );
 }
