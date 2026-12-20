@@ -82,6 +82,10 @@ building themes can be found in [the project history](https://github.com/RNGesus
     - the map sprites bake after the buildings, so a slow GPU shows the drawn stand-ins for a while (about two minutes in software GL).
   - **Check them with:** `--walk-lineup DIR --ruins` (painting beside model, plus four sides and a plan from overhead), and
     `--walk --look-at X,Y` at a ruin's node (`--look-up DEGREES` tilts the first view, `--circle DEG[,STEPS]` walks it round the ruin, 180 from behind), and `--look-at X,Y --zoom 2 --screenshot FILE` for the map sprites.
+- **Feet in the walk.** Keep [contact shadows](concepts/settlers/ground-contact/README.md)
+  short. A person stands over a soft patch, and an animal casts a longer one aligned with
+  its body. The ground, road tread and pen floor each set the height. Check both midday
+  and night when adjusting `contact.alpha` or `contact.size`.
 - **Work is visible.** Mills turn, sawmill blades spin, and the smelter fire and mint press have
   animated poses. `fx.rs` adds smoke, steam, sparks and dust at the model's emitter points.
   Chimney smoke is a continuous plume of soft vapour-brush puffs that curl and sway, not a row
