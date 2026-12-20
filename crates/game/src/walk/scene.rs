@@ -1917,7 +1917,7 @@ impl Scene {
                 continue;
             }
             // Work poses are already in the walk atlas. Draw them at the job site
-            // even while the map is still baking its settlers and wares.
+            // even while the map is still baking its settlers.
             if let Some((pose, at, toward)) = work_spot(game, i) {
                 if visible(at) && at.truncate().distance(view.eye.truncate()) >= NEAREST {
                     let dir = vec2(toward.dot(right.truncate()), -toward.dot(forward) * 0.6);

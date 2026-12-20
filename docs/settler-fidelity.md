@@ -84,15 +84,15 @@ Only `BuildingKind::Quarry` maps to `Trade::Quarry`; other non-field trades fall
 ### 5. Bake performance and pacing
 
 - `ray_march()` computes a padded conservative AABB of positive primitives so empty rays reject immediately.
+- The sprite distance index skips faraway solids that cannot affect a short ray.
+  Scenes with cuts keep the full search radius. A pose reuses its sample buffers
+  and only the nearest sample of the winning material needs a part lookup.
 - **Startup (`Settlers::bake()`):** bakes 40 capped carrier slots and 12 counter poses (3 variants each) before the first frame.
 - **Background** work uses `PixelBake` and `BakeQueue`. The bare-headed carrier,
   six worker outfits, seven actions and map animals share the per-frame queue.
   Native batches use up to four cores and WebAssembly uses one. The queue checks
   the deadline after each GPU upload. One batch can still take the frame over budget.
 - The map uses each outfit once its walking and carrying frames are complete.
-- The sprite distance index skips faraway solids that cannot affect a short ray.
-  Scenes with cuts keep the full search radius. A pose reuses its sample buffers
-  and only the nearest sample of the winning material needs a part lookup.
 - Native `pixel_sheet` measurement for PR #12, excluding the new counter poses — **544 ray-marches in ~1.42 s** (40 startup carrier slots in ~110 ms, 504 background jobs in ~1.31 s).
 
 ## Eye-level walkers
