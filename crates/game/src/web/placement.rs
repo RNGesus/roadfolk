@@ -11,12 +11,11 @@ pub(super) fn legal(
     n: NodeId,
 ) -> Result<(), &'static str> {
     match tool {
-        Tool::Build(kind) => crate::digs::can_place(world, kind, n)
+        Tool::Build(kind) => world
+            .can_place(kind, n)
             .then_some(())
             .ok_or(match kind.size() {
-                _ if kind == BuildingKind::DigSite && world.can_place(kind, n) => {
-                    "needs found ruin within 2"
-                }
+                _ if kind == BuildingKind::DigSite => "select a found ruin without a dig",
                 Size::Mine => "needs mountain spot",
                 Size::Large | Size::Castle => "needs large site",
                 Size::Medium => "needs medium site",
@@ -53,7 +52,7 @@ pub(super) fn sites(
     nearby.sort_by(|&a, &b| distance(a).total_cmp(&distance(b)));
     nearby
         .into_iter()
-        .filter(|&n| crate::digs::can_place(world, kind, n) && visible(n))
+        .filter(|&n| world.can_place(kind, n) && visible(n))
         .take(8)
         .collect()
 }

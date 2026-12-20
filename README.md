@@ -83,10 +83,10 @@ are created at startup. Screenshots render on a virtual display through `xvfb-ru
 (Debian: `apt install xvfb xauth`, Arch: `pacman -S xorg-server-xvfb`), so no window
 appears and nothing grabs the mouse; without Xvfb, or with `--visible`, a normal window opens briefly.
 Where a GPU and a headless Wayland compositor are available, captures run there first (much faster).
-That path gets only a 16-bit depth buffer (miniquad's EGL setup asks for no more), so in walk
-captures, stone set close together far from the eye can show fine diagonal hatching, as on the
-castle's lower wall. Play (X11, 24-bit depth) doesn't show it. Set `ROADFOLK_NO_GPU=1` to capture
-through Xvfb instead and confirm.
+Headless Wayland prefers a 24-bit depth buffer to keep nearby surfaces distinct at a distance.
+The [vendored miniquad patch](vendor/miniquad/ROADFOLK.md) keeps the 16-bit fallback for
+drivers without a suitable 24-bit configuration. On those drivers you may still see fine
+diagonal hatching in the castle walls. `ROADFOLK_NO_GPU=1` selects Xvfb for comparison.
 
 ### Walking and building in first person
 
@@ -98,9 +98,12 @@ Use **1** for a standalone flag, **2** to start a road at a flag, and **F Map** 
 
 [Watch the settlement walk and Woodcutter construction demo (32-second MP4)](docs/concepts/first-person-settlement-walk.mp4).
 
-The map pairs modelled illustrations with pixel settlers and animals; the walk shows the same settlement at ground level. The 3D headquarters is the irregular-spired castle. Select the tower house with `--hq tower` or `?hq=tower`. In first person, oaks, firs,
-stone heaps, grain fields and pixel-style animals have geometry you can walk around. Grain grows through five stages, from green shoots in furrowed soil to golden ears. Trees grow, quarrying lowers
-the outcrops, and staffed pig farms and donkey breeders populate their pens.
+The map pairs modelled buildings with pixel settlers and animals. The walk brings you
+down to the streets of the same settlement. Look up at the spires of the
+[headquarters](docs/concepts/headquarters/one-castle/README.md), walk through a grove of
+oaks and firs, or visit a working pig farm or donkey breeder. Grain grows through five
+stages, from green shoots in furrowed soil to golden ears. Trees grow, quarrying lowers
+the outcrops and the herds fill their pens.
 
 A day lasts eight simulation minutes, starting at noon. The clock stops when paused and
 speeds up with the game. The HUD timer still shows elapsed minutes and seconds.
@@ -295,6 +298,9 @@ The renderer only reads `World` and sends `Command`s, so the sim can be driven h
 
 `--lineup` (`?lineup`) shows each building model beside its painting; `--lineup --nature` shows
 the trees, stone heaps and fields. `--walk-lineup DIR` shows the walk models from four sides.
+For [linked turntables](docs/art-review.md#compare-two-models-through-a-full-turn), add
+`--turntable 24` with `--kinds IronMine` or `--animals`. Compare two versions offline with
+`tools/turntable.py`.
 See [docs/art-notes.md](docs/art-notes.md),
 [docs/live3d-style.md](docs/live3d-style.md),
 [docs/painting-to-model.md](docs/painting-to-model.md) and
@@ -360,9 +366,10 @@ Last it opens the stock from the headquarters on foot and sets stock targets wit
 To save the PNGs elsewhere, use `./tools/test-walk.sh --full DIR` or the shorthand `./tools/test-walk.sh DIR`.
 
 The script then runs the dig test (`--dig-test`, see [docs/ruins.md](docs/ruins.md#digs)). The map view
-finds no ruin; on foot, a ruin seen from afar is found only when looked at. Then it stakes a dig site
-from the map's build palette, connects it to headquarters and runs until tier 1 is finished. It asserts
-on the digs part of the `?agent` state: the ruin is found, its tier 1 is done and there are 2 portals.
+leaves ruins undiscovered. On foot, looking at a distant ruin reveals it. Both views pick the same
+dig site when aiming at the ruin. The test selects the ruin from the map, connects its delivery flag
+to headquarters and checks that the next tier uses the same flag. It checks the `?agent` state for
+the discovery, the finished first tier and both portals.
 Walking up to a second ruin finds it, and the site panel's button posts tier 2. It writes `dig-found.png`,
 `dig-site.png` (the panel during the dig), `dig-post.png` (the panel with the Post button) and `dig.png`.
 Last, for screenshots only, it sets the site to the third dig's bill, part delivered, beside an ordinary

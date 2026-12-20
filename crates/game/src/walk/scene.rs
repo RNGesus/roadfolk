@@ -401,13 +401,16 @@ impl BuildingBake {
 
 impl BuildingMesh {
     fn new(kind: BuildingKind, preview: bool, hq_size: sim::Size) -> Self {
+        Self::from_model(Self::model(kind, hq_size), preview)
+    }
+
+    fn model(kind: BuildingKind, hq_size: sim::Size) -> live3d::Model {
         // The map draws the mill live too, so it is absent from the sprite bake.
-        let model = if kind == BuildingKind::Mill {
+        if kind == BuildingKind::Mill {
             live3d::mill::model()
         } else {
             live3d::model(kind, hq_size).expect("live building")
-        };
-        Self::from_model(model, preview)
+        }
     }
 
     fn from_model(model: live3d::Model, preview: bool) -> Self {
@@ -495,6 +498,88 @@ impl BuildingMesh {
         let n = self.frames.len();
         let f = (angle.rem_euclid(self.cycle) / self.cycle * n as f32) as usize;
         &self.frames[f.min(n - 1)]
+    }
+}
+
+/// A lineup frames the actual mesh. A turntable holds the camera fixed across
+/// revisions, so replacing a roof or adding a finial doesn't move the ground.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) enum Portrait {
+    Lineup { aloft: bool },
+    Turntable,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Portrait {
+    const FOVY: f32 = 45f32.to_radians();
+
+    /// Match the map's debug hues before the walk light bake reuses vertex
+    /// alpha for sky exposure. Keep every pose, including changing inventory.
+    fn colour_parts(model: &mut live3d::Model) {
+        model.lamp = None;
+        for geo in std::iter::once(&mut model.geo).chain(&mut model.poses) {
+            for v in &mut geo.vertices {
+                let hue = (f32::from(v.color[3]) * 0.618_033_9).fract() * 6.;
+                let rgb = [0., 4., 2.].map(|shift| {
+                    let channel = (((hue + shift) % 6. - 3.).abs() - 1.).clamp(0., 1.);
+                    (255. * (0.07 + 0.8 * channel)).round() as u8
+                });
+                v.color[..3].copy_from_slice(&rgb);
+                v.normal.w = 0.;
+            }
+        }
+    }
+
+    fn camera(
+        &self,
+        kind: BuildingKind,
+        height: f32,
+        azimuth: f32,
+        viewport: (i32, i32, i32, i32),
+    ) -> Camera3D {
+        let half = live3d::footprint_half(kind.size());
+        let aspect = viewport.2 as f32 / viewport.3 as f32;
+        let (dist, focus, rise) = match self {
+            Portrait::Lineup { .. } => (
+                (half * std::f32::consts::SQRT_2 * 2.4)
+                    .max(height * 0.62 / (Self::FOVY * 0.5).tan()),
+                height * 0.42,
+                0.27,
+            ),
+            Portrait::Turntable => {
+                // Leave room for the tall castle and the mill's rotor, and for
+                // the diagonal across the footprint in narrow captures.
+                let (distance, centre) = match kind {
+                    BuildingKind::Mill => (5.65_f32, 1.6),
+                    BuildingKind::Headquarters | BuildingKind::WorksOffice => (5.25, 1.3),
+                    _ => (4.5, 0.96),
+                };
+                (half * distance.max(4.7 / aspect), half * centre, 0.20)
+            }
+        };
+        Self::orbit(azimuth, viewport, dist, focus, rise)
+    }
+
+    fn orbit(
+        azimuth: f32,
+        viewport: (i32, i32, i32, i32),
+        dist: f32,
+        focus: f32,
+        rise: f32,
+    ) -> Camera3D {
+        let target = vec3(0., 0., focus);
+        Camera3D {
+            position: target + vec3(azimuth.cos(), azimuth.sin(), rise) * dist,
+            target,
+            up: Vec3::Z,
+            fovy: Self::FOVY,
+            aspect: Some(viewport.2 as f32 / viewport.3 as f32),
+            // Keep enough depth precision for the oven lining, shutters and roof trim.
+            z_near: dist * 0.1,
+            z_far: dist * 3.,
+            viewport: Some(viewport),
+            ..Default::default()
+        }
     }
 }
 
@@ -623,41 +708,21 @@ impl Scene {
         self.buildings.get(&kind).map_or(12., |b| b.height)
     }
 
-    /// `kind` finished and at work, on a patch of lawn, seen from `azimuth` (radians round the
-    /// model from its +x wall; π/4 is the map's view) a little above the ground, in the walk's
-    /// light, drawn into `viewport` (GL pixels, rows from the bottom). For `--walk-lineup`.
+    /// Only for the native comparison tool, never a playable scene.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn portrait(
-        &mut self,
-        kind: BuildingKind,
-        azimuth: f32,
-        viewport: (i32, i32, i32, i32),
-        aloft: bool,
-        game: &Game,
-    ) {
-        let tick = game.world.tick;
-        let height = self.building(kind, &mut None).height;
-        let half = live3d::footprint_half(kind.size());
-        let fovy = 45f32.to_radians();
-        let dist = (half * std::f32::consts::SQRT_2 * 2.4).max(height * 0.62 / (fovy * 0.5).tan());
-        let target = vec3(0., 0., height * 0.42);
-        let cam = Camera3D {
-            position: target + vec3(azimuth.cos(), azimuth.sin(), 0.27) * dist,
-            target,
-            up: Vec3::Z,
-            fovy,
-            aspect: Some(viewport.2 as f32 / viewport.3 as f32),
-            // Keep enough depth precision for the oven lining, shutters and roof trim.
-            z_near: dist * 0.1,
-            z_far: dist * 3.,
-            viewport: Some(viewport),
-            ..Default::default()
-        };
+    pub(super) fn prepare_parts(&mut self, kind: BuildingKind) {
+        let mut model = BuildingMesh::model(kind, self.hq_size);
+        Portrait::colour_parts(&mut model);
+        self.buildings
+            .insert(kind, BuildingMesh::from_model(model, false));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn portrait_lawn(&self, cam: &Camera3D, tick: u64, r: f32) -> View {
         let light = Light::at(tick);
-        let mut view = self.begin_view(&cam, light.sun);
+        let mut view = self.begin_view(cam, light.sun);
         self.material.set_uniform("Day", light.phase);
         view.light = light;
-        let r = half * 1.6;
         let lawn = light.sky(
             Color::from_rgba(118, 148, 72, 255),
             Color::from_rgba(133, 119, 54, 255),
@@ -672,6 +737,60 @@ impl Scene {
             ],
             lawn,
         );
+        view
+    }
+
+    /// Keep young and adult animals at the same scale, even when comparing different meshes.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn animal_portrait(
+        &mut self,
+        species: Animal,
+        pose: usize,
+        angle: f32,
+        tick: u64,
+        sculpt: bool,
+    ) {
+        let (distance, focus) = match species {
+            Animal::Deer { .. } => (17.3_f32, 4.7),
+            Animal::PackDonkey | Animal::Donkey { .. } => (11.8, 3.2),
+            Animal::Pig { .. } => (8.5, 1.6),
+        };
+        let viewport = (0, 0, screen_width() as i32, screen_height() as i32);
+        let dist = distance.max(11. * screen_height() / screen_width());
+        let cam = Portrait::orbit(angle, viewport, dist, focus, 0.12);
+        let view = self.portrait_lawn(&cam, tick, 5.);
+        if sculpt {
+            self.gpu.draw(
+                &view,
+                self.nature.mesh(Kind::Animal(species, pose)),
+                Instance::at(Mat4::IDENTITY),
+            );
+        } else {
+            // Use the pen's draw path so the artist sees the animal that the player sees.
+            self.still_animal(&view, species, pose, Vec3::ZERO, 0., 1.);
+        }
+        gl_use_default_material();
+    }
+
+    /// `kind` finished and at work, on a patch of lawn, seen from `azimuth` (radians round the
+    /// model from its +x wall; π/4 is the map's view) a little above the ground, in the walk's
+    /// light, drawn into `viewport` (GL pixels, rows from the bottom). For `--walk-lineup`.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn portrait(
+        &mut self,
+        kind: BuildingKind,
+        azimuth: f32,
+        viewport: (i32, i32, i32, i32),
+        portrait: Portrait,
+        game: &Game,
+    ) {
+        let tick = game.world.tick;
+        let height = self.building(kind, &mut None).height;
+        let cam = portrait.camera(kind, height, azimuth, viewport);
+        let aloft = matches!(portrait, Portrait::Lineup { aloft: true });
+        let r = live3d::footprint_half(kind.size()) * 1.6;
+        let view = self.portrait_lawn(&cam, tick, r);
+        let light = view.light;
         let angle = live3d::lineup::display_phase(kind, 0.4);
         let model = &self.buildings[&kind];
         model.shade.as_ref().expect("portrait fully baked").draw(
@@ -728,16 +847,34 @@ impl Scene {
             } else {
                 Animal::Donkey { young }
             };
-            let mesh = self
-                .nature
-                .mesh(Kind::Animal(animal, crate::figures::walk_frame(false, 0.)));
-            self.gpu.draw(
+            self.still_animal(
                 &view,
-                mesh,
-                Instance::at(model_at(at, yaw, live3d::animals::HERD_UNIT)),
+                animal,
+                crate::figures::walk_frame(false, 0.),
+                at,
+                yaw,
+                live3d::animals::HERD_UNIT,
             );
         }
         gl_use_default_material();
+    }
+
+    /// Draw a stationary animal in a native portrait at the supplied model scale.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn still_animal(
+        &mut self,
+        view: &View,
+        animal: Animal,
+        pose: usize,
+        at: Vec3,
+        yaw: f32,
+        scale: f32,
+    ) {
+        self.gpu.draw(
+            view,
+            self.nature.mesh(Kind::Animal(animal, pose)),
+            Instance::at(model_at(at, yaw, scale)),
+        );
     }
 
     /// The trees and stone heaps in a grove on a lawn, seen as `view` says, in the walk's light,
@@ -801,7 +938,7 @@ impl Scene {
                     .draw(&camera_view, self.nature.mesh(Kind::Grain(stage)), instance);
             }
             self.material.set_uniform("Occluded", 1f32);
-            road_flag((FIELDS_AT + across * 0.7).extend(0.), 0.);
+            live3d::pennant::walk((FIELDS_AT + across * 0.7).extend(0.), 0.);
             gl_use_default_material();
             return;
         }
@@ -1228,14 +1365,16 @@ impl Scene {
             if !visible(ground) {
                 continue;
             }
-            strip(
-                map,
-                b.node,
-                world.flags[b.flag as usize].node,
-                0.83,
-                0.10,
-                Color::from_rgba(179, 151, 107, 255),
-            );
+            if b.dig.is_none() {
+                strip(
+                    map,
+                    b.node,
+                    world.flags[b.flag as usize].node,
+                    0.83,
+                    0.10,
+                    Color::from_rgba(179, 151, 107, 255),
+                );
+            }
             let radius = live3d::footprint_half(b.size_on(map));
             let active = b.is_active();
             // On a slope the building stands level on its highest ground, on a stone footing
@@ -1412,7 +1551,7 @@ impl Scene {
                     self.gpu
                         .draw(view, self.nature.mesh(Kind::Grain(stage)), instance);
                 }
-                Object::Flag(id) => road_flag(p, id as f32),
+                Object::Flag(id) => live3d::pennant::walk(p, id as f32),
                 _ => {}
             }
         }
@@ -1944,26 +2083,22 @@ impl Scene {
             if w.state == WorkerState::Inside {
                 continue;
             }
-            // At work in the field, as on the map: beside the tree, stone, field or water,
-            // facing it, swinging the tool.
-            if let (Some(px), Some((pose, at, toward))) =
-                (game.art.pixel_folk(), work_spot(game, i))
-            {
+            // Work poses are already in the walk atlas. Draw them at the job site
+            // even while the map is still baking its settlers.
+            if let Some((pose, at, toward)) = work_spot(game, i) {
                 if visible(at) && at.truncate().distance(view.eye.truncate()) >= NEAREST {
                     if let Some(shade) = contacts {
                         shade.boots(at);
                         continue;
                     }
                     let dir = vec2(toward.dot(right.truncate()), -toward.dot(forward) * 0.6);
-                    let (body, cloth) =
-                        px.worker(pose, i as u32, dir, game.work_frame(pose, i as u32, t));
-                    body.billboard(at, right, FOLK_SCALE, WHITE);
-                    cloth.billboard(
-                        at,
-                        right,
-                        FOLK_SCALE,
-                        crate::shirt_tint(worker_shirt(w.kind)),
+                    let cells = pixfolk::work_cells(
+                        pose,
+                        i as u32,
+                        dir,
+                        game.work_frame(pose, i as u32, t),
                     );
+                    draw_settler(&self.settlers, cells, at, right, worker_shirt(w.kind));
                 }
                 continue;
             }
@@ -2110,7 +2245,7 @@ impl Scene {
                 }
                 let valid = match game.tool {
                     Tool::Build(k) => {
-                        crate::digs::can_place(world, k, n)
+                        world.can_place(k, n)
                             && super::Walk::build_clear(world, k, n, view.eye.truncate())
                     }
                     _ => world.can_place_flag(n),
@@ -2138,7 +2273,7 @@ impl Scene {
             let red = Color::from_rgba(240, 94, 77, 255);
             let valid = match game.tool {
                 Tool::Build(k) => {
-                    crate::digs::can_place(world, k, n)
+                    world.can_place(k, n)
                         && super::Walk::build_clear(world, k, n, view.eye.truncate())
                 }
                 Tool::Flag => world.can_place_flag(n),
@@ -2166,8 +2301,12 @@ impl Scene {
                     for f in world.footprint(k.size(), n) {
                         outline(map, f, color);
                     }
-                    if let Some(f) = map.neighbor(n, sim::map::SE) {
-                        strip(map, n, f, 0.35, 0.26, color);
+                    if let Some(f) = world.building_gate(k, n) {
+                        if k == BuildingKind::DigSite {
+                            outline(map, f, color);
+                        } else {
+                            strip(map, n, f, 0.35, 0.26, color);
+                        }
                     }
                     // The building itself, see-through and tinted, standing where it would.
                     let p = footing(map, n, live3d::footprint_half(k.size()), MODEL_YAW);
@@ -2382,31 +2521,21 @@ fn settler_texture() -> Texture2D {
 }
 
 /// The same upright quad as Sprite::billboard, with both layers in one texture.
-fn draw_settler(
-    tex: &Texture2D,
-    (col, body, cloth): (usize, usize, usize),
-    at: Vec3,
-    right: Vec3,
-    shirt: Color,
-) {
-    let (w, h) = pixfolk::WALK_CELL;
-    let (x, y) = pixfolk::WALK_ANCHOR;
+fn draw_settler(tex: &Texture2D, cells: pixfolk::WalkCells, at: Vec3, right: Vec3, shirt: Color) {
+    let (w, h) = (cells.width, pixfolk::CELL_HEIGHT);
+    let (x, y) = cells.anchor;
     let pixel = FOLK_SCALE / pixfolk::DENSITY;
     let top = at + (Vec3::Z * y as f32 - right * x as f32) * pixel;
     let across = right * (w as f32 * pixel);
     let down = -Vec3::Z * (h as f32 * pixel);
-    let cell = vec2(w as f32 / tex.width(), h as f32 / tex.height());
+    let uv = vec2(w as f32 / tex.width(), h as f32 / tex.height());
     let gl = unsafe { get_internal_gl() }.quad_gl;
     gl.texture(Some(tex));
     gl.draw_mode(DrawMode::Triangles);
-    for (row, tint) in [(body, WHITE), (cloth, crate::shirt_tint(shirt))] {
-        let corner = |u, v| {
-            Vertex::new2(
-                top + down * v + across * u,
-                cell * vec2(col as f32 + u, row as f32 + v),
-                tint,
-            )
-        };
+    for (row, tint) in [(cells.body, WHITE), (cells.shirt, crate::shirt_tint(shirt))] {
+        let origin = vec2(cells.left as f32 / tex.width(), row as f32 * uv.y);
+        let corner =
+            |u, v| Vertex::new2(top + down * v + across * u, origin + uv * vec2(u, v), tint);
         let vertices = [
             corner(0., 0.),
             corner(0., 1.),
@@ -2429,51 +2558,6 @@ fn face(points: [Vec3; 4], color: Color) {
     }));
 }
 
-/// A quad lit by the sun on its front (counter-clockwise seen from there), or on both sides when
-/// it is thin cloth.
-fn lit_face(points: [Vec3; 4], color: Color, cloth: bool) {
-    let normal = (points[1] - points[0])
-        .cross(points[3] - points[0])
-        .normalize_or_zero();
-    // Cloth is lit on the side seen, and glows where the sun is behind it (`WALK_THIN`).
-    let grain = if cloth { live3d::nature::WALK_THIN } else { 0. };
-    quad(points.map(|p| {
-        let mut v = Vertex::new2(p, Vec2::ZERO, color);
-        v.normal = normal.extend(grain);
-        v
-    }));
-}
-
-/// A road flag at `p`: its pole, and its blue cloth waving as the map's does (`seed` sets it
-/// apart from its neighbours').
-fn road_flag(p: Vec3, seed: f32) {
-    solid(
-        p + Vec3::Z * 2.15,
-        vec3(0.25, 0.25, 4.3),
-        Color::from_rgba(96, 70, 44, 255),
-    );
-    let t = clock::now() as f32 * 4. + seed;
-    let sway = |k: f32| vec3(0., (t - k).sin() * 0.22 * k, 0.);
-    let blue = Color::from_rgba(52, 100, 193, 255);
-    let cloth = [
-        [
-            vec3(0., 0., 4.25),
-            vec3(0.9, 0.34, 4.16) + sway(1.),
-            vec3(0.9, 0.34, 3.13) + sway(1.),
-            vec3(0., 0., 2.98),
-        ],
-        [
-            vec3(0.9, 0.34, 4.16) + sway(1.),
-            vec3(2.1, 0.06, 4.02) + sway(2.),
-            vec3(1.95, 0.10, 3.38) + sway(2.),
-            vec3(0.9, 0.34, 3.13) + sway(1.),
-        ],
-    ];
-    for half in cloth {
-        lit_face(half.map(|v| p + v), blue, true);
-    }
-}
-
 /// A box lit by the sun on each face (`draw_cube` gives its faces no normals, so they would
 /// all be one flat colour).
 fn solid(center: Vec3, size: Vec3, color: Color) {
@@ -2486,16 +2570,17 @@ fn solid(center: Vec3, size: Vec3, color: Color) {
         for n in [n, -n] {
             let (u, v) = if n.max_element() > 0. { (u, v) } else { (v, u) };
             let c = center + n * h;
-            lit_face(
-                [
-                    c - u * h - v * h,
-                    c + u * h - v * h,
-                    c + u * h + v * h,
-                    c - u * h + v * h,
-                ],
-                color,
-                false,
-            );
+            let corners = [
+                c - u * h - v * h,
+                c + u * h - v * h,
+                c + u * h + v * h,
+                c - u * h + v * h,
+            ];
+            quad(corners.map(|p| {
+                let mut vertex = Vertex::new2(p, Vec2::ZERO, color);
+                vertex.normal = n.extend(0.);
+                vertex
+            }));
         }
     }
 }
@@ -2715,6 +2800,65 @@ fn outline(map: &Map, n: NodeId, color: Color) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn turntable_parts_keep_their_colour_across_poses() {
+        let mut model = BuildingMesh::model(BuildingKind::Well, sim::Size::Castle);
+        assert!(!model.poses.is_empty());
+        Portrait::colour_parts(&mut model);
+        let mut by_part = HashMap::new();
+        for geo in std::iter::once(&model.geo).chain(&model.poses) {
+            for v in &geo.vertices {
+                let [r, g, b, part] = v.color;
+                let colour = by_part.entry(part).or_insert([r, g, b]);
+                assert_eq!(*colour, [r, g, b]);
+                assert_eq!(v.normal.w, 0.);
+            }
+        }
+        let first = by_part.values().next().unwrap();
+        assert!(by_part.values().any(|c| c != first));
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn turntable_keeps_the_building_in_frame_through_a_full_turn() {
+        // A maximum-height test alone misses the feet of pens and the near
+        // corners of houses, which are well in front of the camera's target.
+        for kind in BuildingKind::ALL {
+            let model = BuildingMesh::model(kind, sim::Size::Castle);
+            let mut vertices: Vec<_> = model.geo.vertices.iter().map(|v| v.position).collect();
+            if kind == BuildingKind::Mill {
+                let transform = live3d::mill::rotor_transform(0.4);
+                vertices.extend(
+                    live3d::mill::rotor()
+                        .vertices
+                        .iter()
+                        .map(|v| transform.transform_point3(v.position)),
+                );
+            }
+            for width in [360, 600] {
+                let mut extent = Vec2::ZERO;
+                for step in 0..16 {
+                    let yaw = std::f32::consts::TAU * step as f32 / 16.;
+                    let cam = Portrait::Turntable.camera(kind, 0., yaw, (0, 0, width, 600));
+                    let vp = Mat4::perspective_rh_gl(
+                        cam.fovy,
+                        cam.aspect.unwrap(),
+                        cam.z_near,
+                        cam.z_far,
+                    ) * Mat4::look_at_rh(cam.position, cam.target, cam.up);
+                    for &v in &vertices {
+                        extent = extent.max(vp.project_point3(v).truncate().abs());
+                    }
+                }
+                assert!(
+                    extent.max_element() < 0.96,
+                    "{kind:?} at width {width}: {extent:?}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn walk_lighting_yields_and_finishes_every_pose() {

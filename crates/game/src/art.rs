@@ -653,6 +653,7 @@ impl IllustratedArt {
     }
 
     fn load(hq_size: Size) -> Self {
+        let lineup = crate::live3d::NATURE_LINEUP.get().copied();
         let buildings = BuildingKind::ALL
             .into_iter()
             .map(|kind| {
@@ -662,7 +663,14 @@ impl IllustratedArt {
                     BuildingKind::Well => 30.0,
                     _ => world_width(kind.size()),
                 };
-                let mut s = Sprite::new(building_png(kind), width);
+                // Keep the original painting in the comparison lineup. While the
+                // map bakes, show a small render of the same castle about to replace it.
+                let png = if kind == BuildingKind::Headquarters && lineup != Some(false) {
+                    illustrated_png!("castle")
+                } else {
+                    building_png(kind)
+                };
+                let mut s = Sprite::new(png, width);
                 if kind == BuildingKind::Mill {
                     s.hub = Some((vec2(0.13, 0.44), 0.54));
                 }
@@ -672,7 +680,6 @@ impl IllustratedArt {
         let only = crate::live3d::ONLY_KINDS.get().filter(|k| !k.is_empty());
         // The buildings lineup bakes no nature and the nature lineup only nature; a filtered
         // lineup shows the pen animals only with the pig farm or donkey breeder.
-        let lineup = crate::live3d::NATURE_LINEUP.get().copied();
         let (buildings_baked, nature) = (lineup != Some(true), lineup != Some(false));
         let herds = buildings_baked
             && only.is_none_or(|o| {

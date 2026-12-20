@@ -1,5 +1,4 @@
-//! The headquarters as a spired castle (the default; `hq=tower` draws the tower house instead):
-//! the bright fairy-tale stronghold of the early settlement games, built in this game's own way.
+//! The headquarters is a spired castle inspired by the early settlement games.
 //! The walls are pale dressed stone, and slender round turrets carry tall red cones.
 //!
 //! It is meant to look as if it grew over centuries rather than being drawn on a grid. A tall
@@ -14,11 +13,13 @@
 //!
 //! The gate faces the viewer in a small gatehouse under its own gable, flanked by two short
 //! turrets with little cones.
-use super::headquarters::{gate, shield};
-use super::kit::{self, Frame, Gable, Hole, Slot, WALL};
+mod ashlar;
+
+use super::kit::{self, Frame, Gable, Hole, WALL};
 use super::{Emit, Geo, Mat, Model, Rng};
+use ashlar::End::Join;
 use macroquad::prelude::*;
-use std::f32::consts::{FRAC_PI_4, PI};
+use std::f32::consts::PI;
 
 const STONE: Mat = Mat::Ashlar;
 /// The hall in the middle, and its eave.
@@ -27,6 +28,7 @@ const HALL_EAVE: f32 = 11.6;
 /// The gatehouse before the hall's front, and its eave.
 const GATE: (Vec2, Vec2) = (vec2(2.6, -2.6), vec2(6.8, 1.6));
 const GATE_EAVE: f32 = 7.0;
+const BARTIZAN: Vec3 = vec3(-1.7, 7.1, 0.0);
 
 /// A round tower: where it stands, its radius, its wall, its cone, how far the cone's eave
 /// reaches past the wall and the tiles' scale, and a banner pole (if any).
@@ -38,26 +40,142 @@ struct Tower {
     over: f32,
     scale: f32,
     flag: Option<f32>,
+    // Sill course and bearing in degrees from +x. Face out of the wing where
+    // the foot of a tower is engaged in it.
+    windows: &'static [(usize, i32)],
 }
+
+// The towers, no two alike.
+const TOWERS: &[Tower] = &[
+    // The tallest and slimmest, behind the hall.
+    Tower {
+        c: vec3(-6.6, -2.0, 0.0),
+        r: 1.25,
+        z: (0.0, 24.0),
+        cone: 7.0,
+        over: 0.45,
+        scale: 0.42,
+        flag: Some(1.1),
+        windows: &[
+            (3, 18),
+            (5, 245),
+            (7, 70),
+            (9, 195),
+            (11, 105),
+            (13, 230),
+            (15, 18),
+            (17, 245),
+            (19, 70),
+            (21, 195),
+            (23, 40),
+        ],
+    },
+    // A stout one at the left corner.
+    Tower {
+        c: vec3(4.4, -8.0, 0.0),
+        r: 1.6,
+        z: (0.0, 19.0),
+        cone: 5.8,
+        over: 0.45,
+        scale: 0.45,
+        flag: Some(1.3),
+        windows: &[
+            (3, 55),
+            (5, -70),
+            (8, 40),
+            (11, 230),
+            (13, 18),
+            (15, 245),
+            (18, 70),
+        ],
+    },
+    // A shorter one at the right.
+    Tower {
+        c: vec3(-7.6, 6.9, 0.0),
+        r: 1.45,
+        z: (0.0, 15.6),
+        cone: 5.0,
+        over: 0.5,
+        scale: 0.45,
+        flag: Some(1.3),
+        windows: &[(3, 40), (5, 180), (7, 30), (9, 195), (11, 70), (13, 230)],
+    },
+    // A slim one engaged in the hall's back corner, rising well over its roof.
+    Tower {
+        c: vec3(HALL.0.x, HALL.1.y, 0.0),
+        r: 1.05,
+        z: (0.0, 20.6),
+        cone: 5.0,
+        over: 0.4,
+        scale: 0.4,
+        flag: None,
+        windows: &[
+            (3, 220),
+            (8, 230),
+            (14, 120),
+            (16, 230),
+            (18, 18),
+            (20, 245),
+        ],
+    },
+    // A small turret rising from the back tower's roof.
+    Tower {
+        c: vec3(-6.0, -6.0, 0.0),
+        r: 0.8,
+        z: (17.0, 20.2),
+        cone: 3.6,
+        over: 0.35,
+        scale: 0.36,
+        flag: None,
+        windows: &[],
+    },
+    // The gate's two short turrets.
+    Tower {
+        c: vec3(GATE.1.x + 0.2, GATE.0.y - 0.45, 0.0),
+        r: 0.8,
+        z: (0.0, 8.6),
+        cone: 3.0,
+        over: 0.35,
+        scale: 0.36,
+        flag: None,
+        windows: &[(3, 40), (5, 220)],
+    },
+    Tower {
+        c: vec3(GATE.1.x + 0.2, GATE.1.y + 0.45, 0.0),
+        r: 0.8,
+        z: (0.0, 8.0),
+        cone: 2.8,
+        over: 0.35,
+        scale: 0.36,
+        flag: None,
+        windows: &[(3, 20), (5, 140)],
+    },
+    // The bartizan on the right wing.
+    Tower {
+        c: BARTIZAN,
+        r: 0.75,
+        z: (8.2, 13.2),
+        cone: 3.2,
+        over: 0.35,
+        scale: 0.36,
+        flag: None,
+        windows: &[(2, 45)],
+    },
+];
 
 pub fn model(large: bool) -> Model {
     let mut g = Geo::default();
     let mut rng = Rng::new(0xCA57);
-    let slit = |u: f32, z: f32| Hole {
-        u: (u, u + 0.5),
-        z: (z, z + 1.9),
-    };
 
-    // The blocks round the hall, each its own height: a low wing to the left, a middling one to
-    // the right, and a tall square tower at the back. Holes run front, side, back, rear.
+    // Arrow loops by course, on the four faces (+x, +y, -x, -y). Keep
+    // them on the exposed stretches between the engaged towers and corners.
     block(
         &mut g,
         &mut rng,
         vec2(-2.4, -9.2),
         vec2(4.0, -3.6),
         7.6,
-        [vec![slit(2.4, 3.4)], vec![], vec![], vec![slit(2.6, 3.4)]],
-        false,
+        [&[(3.6, 4)], &[], &[], &[(2.6, 4)]],
     );
     block(
         &mut g,
@@ -65,13 +183,7 @@ pub fn model(large: bool) -> Model {
         vec2(-8.4, 2.6),
         vec2(-2.2, 6.6),
         9.6,
-        [
-            vec![slit(1.6, 4.6)],
-            vec![slit(2.0, 3.6), slit(5.0, 6.2)],
-            vec![slit(1.7, 4.2)],
-            vec![],
-        ],
-        false,
+        [&[(1.6, 5)], &[(2.0, 4)], &[(1.85, 5)], &[]],
     );
     block(
         &mut g,
@@ -80,12 +192,11 @@ pub fn model(large: bool) -> Model {
         vec2(-4.6, -4.6),
         17.0,
         [
-            vec![slit(1.9, 9.0), slit(1.9, 13.4)],
-            vec![slit(1.9, 5.0), slit(1.9, 11.0)],
-            vec![slit(1.9, 7.0), slit(1.9, 12.4)],
-            vec![slit(1.9, 4.0), slit(1.9, 10.0)],
+            &[(1.9, 10), (1.9, 15)],
+            &[(1.9, 6), (1.9, 12)],
+            &[(1.9, 8), (1.9, 14)],
+            &[(1.9, 4), (1.9, 11)],
         ],
-        true,
     );
     let smoke = kit::chimney(&mut g, &mut rng, vec2(-6.8, 3.8), 9.4, 12.4, 1.3, STONE);
 
@@ -96,112 +207,16 @@ pub fn model(large: bool) -> Model {
     // The gatehouse before the hall, the gate in its front under the owner's shield.
     gatehouse(&mut g, &mut rng, large);
 
-    // The towers, no two alike.
-    let face = FRAC_PI_4;
-    let towers = [
-        // The tallest and slimmest, behind the hall.
-        Tower {
-            c: vec3(-6.6, -2.0, 0.0),
-            r: 1.25,
-            z: (0.0, 24.0),
-            cone: 7.0,
-            over: 0.45,
-            scale: 0.42,
-            flag: Some(1.1),
-        },
-        // A stout one at the left corner.
-        Tower {
-            c: vec3(4.4, -8.0, 0.0),
-            r: 1.6,
-            z: (0.0, 19.0),
-            cone: 5.8,
-            over: 0.45,
-            scale: 0.45,
-            flag: Some(1.3),
-        },
-        // A shorter one at the right.
-        Tower {
-            c: vec3(-7.6, 6.9, 0.0),
-            r: 1.45,
-            z: (0.0, 15.6),
-            cone: 5.0,
-            over: 0.5,
-            scale: 0.45,
-            flag: Some(1.3),
-        },
-        // A slim one engaged in the hall's back corner, rising well over its roof.
-        Tower {
-            c: vec3(HALL.0.x, HALL.1.y, 0.0),
-            r: 1.05,
-            z: (0.0, 20.6),
-            cone: 5.0,
-            over: 0.4,
-            scale: 0.4,
-            flag: None,
-        },
-        // A small turret rising from the back tower's roof.
-        Tower {
-            c: vec3(-6.0, -6.0, 0.0),
-            r: 0.8,
-            z: (17.0, 20.2),
-            cone: 3.6,
-            over: 0.35,
-            scale: 0.36,
-            flag: None,
-        },
-        // The gate's two short turrets.
-        Tower {
-            c: vec3(GATE.1.x + 0.2, GATE.0.y - 0.45, 0.0),
-            r: 0.8,
-            z: (0.0, 8.6),
-            cone: 3.0,
-            over: 0.35,
-            scale: 0.36,
-            flag: None,
-        },
-        Tower {
-            c: vec3(GATE.1.x + 0.2, GATE.1.y + 0.45, 0.0),
-            r: 0.8,
-            z: (0.0, 8.0),
-            cone: 2.8,
-            over: 0.35,
-            scale: 0.36,
-            flag: None,
-        },
-    ];
-    for (i, t) in towers.iter().enumerate() {
-        // Slits up the faces that show, a few per tower and staggered round it.
-        let lo = t.z.0 + 2.6;
-        let mut slots = Vec::new();
-        let mut z = lo;
-        let mut k = 0;
-        while z + 1.6 < t.z.1 - 1.0 {
-            slots.push(Slot {
-                a: face + [-0.5, 0.45, -0.1][(i + k) % 3],
-                w: 0.45,
-                z: (z, z + 1.6),
-            });
-            // And round the back, which the walk sees, between the front ones.
-            if z + 3.4 < t.z.1 - 1.0 {
-                slots.push(Slot {
-                    a: face + PI + [0.4, -0.55, 0.1][(i + k) % 3],
-                    w: 0.45,
-                    z: (z + 1.8, z + 3.4),
-                });
-            }
-            z += 3.6 + (i % 2) as f32 * 0.8;
-            k += 1;
-        }
-        turret(&mut g, &mut rng, t, &slots);
+    for t in TOWERS {
+        turret(&mut g, &mut rng, t);
     }
     // A bartizan corbelled out high on the right wing's front corner: it starts in mid-air on a
     // stepped stone cone.
-    let bz = vec3(-1.7, 7.1, 0.0);
     kit::lathe(
         &mut g,
         STONE,
         0.95,
-        bz + Vec3::Z * 7.0,
+        BARTIZAN + Vec3::Z * 7.0,
         Vec3::Z,
         &[
             (0.0, 0.0),
@@ -213,26 +228,6 @@ pub fn model(large: bool) -> Model {
         ],
         16,
     );
-    let b = Tower {
-        c: bz,
-        r: 0.75,
-        z: (8.2, 13.2),
-        cone: 3.2,
-        over: 0.35,
-        scale: 0.36,
-        flag: None,
-    };
-    turret(
-        &mut g,
-        &mut rng,
-        &b,
-        &[Slot {
-            a: face,
-            w: 0.4,
-            z: (9.8, 11.2),
-        }],
-    );
-
     kit::bush(&mut g, &mut rng, vec3(7.4, 3.4, 0.0), 1.0);
     kit::bush(&mut g, &mut rng, vec3(5.8, -4.8, 0.0), 0.9);
     kit::bush(&mut g, &mut rng, vec3(-0.6, 7.4, 0.0), 0.8);
@@ -244,18 +239,10 @@ pub fn model(large: bool) -> Model {
     }
 }
 
-/// A battlemented stone block from `lo` to `hi`, `top` high: coursed walls with `holes` in its
-/// front (+x), side (+y), back and rear faces, a flat roof inside the parapet, and quoins when
-/// `quoined` (the tall tower).
-fn block(
-    g: &mut Geo,
-    rng: &mut Rng,
-    lo: Vec2,
-    hi: Vec2,
-    top: f32,
-    holes: [Vec<Hole>; 4],
-    quoined: bool,
-) {
+/// A wing or square tower under a battlemented flat roof.
+fn block(g: &mut Geo, rng: &mut Rng, lo: Vec2, hi: Vec2, top: f32, slits: [&[(f32, usize)]; 4]) {
+    let count = (top / kit::COURSE).round() as usize;
+    let levels: Vec<_> = (0..=count).map(|k| top * k as f32 / count as f32).collect();
     let (deep, wide) = (hi.x - lo.x, hi.y - lo.y);
     let faces = [
         (Frame::new(vec3(hi.x, lo.y, 0.0), Vec3::Y, Vec3::X), wide),
@@ -263,30 +250,18 @@ fn block(
         (Frame::new(vec3(lo.x, hi.y, 0.0), -Vec3::Y, -Vec3::X), wide),
         (Frame::new(vec3(lo.x, lo.y, 0.0), Vec3::X, -Vec3::Y), deep),
     ];
-    for ((f, len), holes) in faces.iter().zip(&holes) {
-        kit::masonry(g, rng, f, *len, (0.0, top), holes, STONE);
-        if quoined {
-            kit::quoins(g, rng, f, *len, (0.0, top), holes, STONE);
-        }
-        let keep: Vec<Hole> = holes
+    for ((f, len), slots) in faces.iter().zip(slits) {
+        let holes: Vec<_> = slots
             .iter()
-            .map(|h| Hole {
-                u: (h.u.0 - 0.4, h.u.1 + 0.4),
-                z: (h.z.0, h.z.1 + 0.4),
+            .map(|&(u, row)| Hole {
+                u: (u - 0.2, u + 0.7),
+                z: (levels[row], levels[row + 2]),
             })
             .collect();
-        kit::battlements(g, rng, f, *len, top, 0.35, 0.8, &keep, STONE);
+        ashlar::wall(g, rng, f, ashlar::ends(f, *len), &levels, &holes);
+        ashlar::battlements(g, rng, f, *len, top, &holes);
         for h in holes {
-            f.boxed(g, Mat::Interior, 1.0, h.u, h.z, (-0.45, -0.35), 0.0);
-            f.boxed(
-                g,
-                STONE,
-                1.0,
-                (h.u.0 - 0.3, h.u.1 + 0.3),
-                (h.z.1, h.z.1 + 0.4),
-                (-0.2, 0.18),
-                kit::BEVEL,
-            );
+            ashlar::loop_window(g, f, h);
         }
     }
     kit::block(
@@ -327,61 +302,72 @@ fn hall(g: &mut Geo, rng: &mut Rng, large: bool) {
     let side = Frame::new(vec3(hi.x, hi.y, 0.0), -Vec3::X, Vec3::Y);
     let back = Frame::new(vec3(lo.x, hi.y, 0.0), -Vec3::Y, -Vec3::X);
     let rear = Frame::new(vec3(lo.x, lo.y, 0.0), Vec3::X, -Vec3::Y);
-    // Windows: two tall ones in the gable end, a small one high in the front over the gatehouse.
-    let (ww, wh) = (1.1, 2.3);
-    let side_w = [
-        kit::arched_hole(1.9, 4.6, ww, wh),
-        kit::arched_hole(4.2, 4.6, ww, wh),
-        kit::arched_hole(1.9, 8.4, ww, wh),
-        kit::arched_hole(4.2, 8.4, ww, wh),
+    // Place the beds at the sills and crowns. The first light keeps its
+    // original clear opening (1.1 by 2.3). The second fits against the wing.
+    let beds = [
+        0., 0.92, 1.84, 2.76, 3.68, 4.6, 5.52, 6.44, 7.35, 8.4, 9.32, 10.24, 11.15,
     ];
+    let tall = |u| [Hole { u, z: (4.6, 7.35) }, Hole { u, z: (8.4, 11.15) }];
+    let [lower, upper] = tall((1.45, 3.45));
+    let [near_wing, above] = tall((3.45, 4.76));
+    let side_w = [lower, near_wing, upper, above];
     let front_w = [
-        kit::arched_hole(0.3, 5.6, 0.7, 1.4),
-        kit::arched_hole(2.6, 9.2, 0.9, 1.3),
+        Hole {
+            u: (0.0, 1.0),
+            z: (4.6, 6.44),
+        },
+        Hole {
+            u: (2.20, 3.90),
+            z: (9.32, 11.15),
+        },
     ];
-    // Round the back, which the map never shows, the same tall windows on both floors.
-    let tall = |len: f32| -> Vec<Hole> {
-        kit::back_wall(len, (4.6, 4.6 + wh), None)
-            .iter()
-            .flat_map(|h| {
-                let u = (h.u.0 + h.u.1 - ww) * 0.5;
-                [
-                    kit::arched_hole(u, 4.6, ww, wh),
-                    kit::arched_hole(u, 8.4, ww, wh),
-                ]
-            })
-            .collect()
-    };
-    let (back_w, rear_w) = (tall(wide), tall(deep));
+    let back_w = tall((wide * 0.5 - 1., wide * 0.5 + 1.));
+    let rear_w = tall((deep * 0.5 - 1., deep * 0.5 + 1.));
     for (f, len, holes) in [
-        (&front, wide, front_w.to_vec()),
-        (&side, deep, side_w.to_vec()),
-        (&back, wide, back_w.clone()),
-        (&rear, deep, rear_w.clone()),
+        (&front, wide, &front_w[..]),
+        (&side, deep, &side_w[..]),
+        (&back, wide, &back_w[..]),
+        (&rear, deep, &rear_w[..]),
     ] {
-        kit::masonry(g, rng, f, len, (0.0, HALL_EAVE - 0.5), &holes, STONE);
-        kit::quoins(g, rng, f, len, (0.0, HALL_EAVE - 0.5), &holes, STONE);
+        let ends = ashlar::ends(f, len);
+        // The low wing meets the hall at this corner. Only the courses
+        // above its roof turn the corner into the rear wall.
+        let mut lower_ends = ends;
+        if f.n == Vec3::X {
+            lower_ends[0] = Join(0.);
+        } else if f.n == -Vec3::Y {
+            lower_ends[1] = Join(deep - WALL);
+        }
+        ashlar::wall(
+            g,
+            rng,
+            f,
+            lower_ends,
+            &beds[..=8],
+            &holes[..holes.len() / 2],
+        );
+        ashlar::wall(g, rng, f, ends, &beds[8..], &holes[holes.len() / 2..]);
         f.boxed(
             g,
             STONE,
             1.04,
             (-0.15, len + 0.15),
-            (HALL_EAVE - 0.55, HALL_EAVE),
+            (11.15, HALL_EAVE),
             (-WALL, 0.3),
             kit::BEVEL,
         );
     }
-    for (f, holes) in [
-        (&side, &side_w[..]),
-        (&back, &back_w[..]),
-        (&rear, &rear_w[..]),
-    ] {
-        for h in holes {
-            arched_window(g, rng, f, h.u.0 + 0.55, h.z.0, ww, wh);
+    for (i, &h) in side_w.iter().enumerate() {
+        let width = if i % 2 == 0 { 1.1 } else { 0.67 };
+        arched_window(g, rng, &side, h, width, large && i == 0);
+    }
+    for (f, windows) in [(&back, back_w), (&rear, rear_w)] {
+        for h in windows {
+            arched_window(g, rng, f, h, 1.1, false);
         }
     }
-    arched_window(g, rng, &front, 0.3, 5.6, 0.7, 1.4);
-    arched_window(g, rng, &front, 2.6, 9.2, 0.9, 1.3);
+    arched_window(g, rng, &front, front_w[0], 0.48, false);
+    arched_window(g, rng, &front, front_w[1], 0.9, false);
     let roof = Gable {
         centre: (lo + hi) * 0.5,
         ridge: Vec3::Y,
@@ -437,35 +423,32 @@ fn gatehouse(g: &mut Geo, rng: &mut Rng, large: bool) {
     let (gate_u, gate_z, gate_w, gate_h) = (0.75, 0.7, 2.7, 4.6);
     let gh = kit::arched_hole(gate_u, gate_z, gate_w, gate_h);
     let gwin = Hole {
-        u: (1.4, 2.1),
-        z: (4.4, 5.8),
+        u: (1.2, 2.3),
+        z: (3.96, 5.8),
     };
-    for (f, len, holes) in [
-        (&gf, gw, vec![gh]),
-        (&gs, gd, vec![gwin]),
-        (&gr, gd, vec![gwin]),
-    ] {
-        kit::masonry(g, rng, f, len, (0.0, GATE_EAVE - 0.5), &holes, STONE);
-        kit::quoins(g, rng, f, len, (0.0, GATE_EAVE - 0.5), &holes, STONE);
+    // A single gate arch spans between the turrets. Its shoulders finish
+    // under the shield. The flanks return straight into the hall.
+    ashlar::wall(
+        g,
+        rng,
+        &gf,
+        ashlar::ends(&gf, gw),
+        &[0., gate_z, gh.z.1, 6.5],
+        &[gh],
+    );
+    let beds = [0., 0.99, 1.98, 2.97, 3.96, 4.88, 5.8, 6.5];
+    for f in [&gs, &gr] {
+        ashlar::wall(g, rng, f, ashlar::ends(f, gd), &beds, &[gwin]);
+        ashlar::loop_window(g, f, gwin);
+    }
+    for (f, len) in [(&gf, gw), (&gs, gd), (&gr, gd)] {
         f.boxed(
             g,
             STONE,
             1.04,
             (-0.15, len + 0.15),
-            (GATE_EAVE - 0.55, GATE_EAVE),
+            (GATE_EAVE - 0.5, GATE_EAVE),
             (-WALL, 0.3),
-            kit::BEVEL,
-        );
-    }
-    for f in [&gs, &gr] {
-        f.boxed(g, Mat::Interior, 1.0, gwin.u, gwin.z, (-0.45, -0.35), 0.0);
-        f.boxed(
-            g,
-            STONE,
-            1.0,
-            (gwin.u.0 - 0.3, gwin.u.1 + 0.3),
-            (gwin.z.1, gwin.z.1 + 0.4),
-            (-0.2, 0.18),
             kit::BEVEL,
         );
     }
@@ -507,13 +490,9 @@ fn gatehouse(g: &mut Geo, rng: &mut Rng, large: bool) {
     );
 }
 
-/// A round tower: coursed pale stone with slit windows in `slots`, a corbelled course, a red
-/// cone and maybe a banner.
-fn turret(g: &mut Geo, rng: &mut Rng, t: &Tower, slots: &[Slot]) {
-    kit::round_wall(g, rng, t.c, t.r, t.z, slots, STONE);
-    for &s in slots {
-        kit::round_window(g, rng, t.c, t.r, s, STONE, true);
-    }
+/// A coursed drum with arched slits, a corbelled course, a red cone and maybe a banner.
+fn turret(g: &mut Geo, rng: &mut Rng, t: &Tower) {
+    ashlar::drum(g, rng, t);
     let c = vec3(t.c.x, t.c.y, 0.0);
     kit::corbel_ring(
         g,
@@ -546,28 +525,187 @@ fn turret(g: &mut Geo, rng: &mut Rng, t: &Tower, slots: &[Slot]) {
     }
 }
 
-/// A tall round-headed window: dark glass, a mullion, a stone arch and sill.
-fn arched_window(g: &mut Geo, rng: &mut Rng, f: &Frame, u0: f32, z0: f32, w: f32, h: f32) {
+/// A tall window under a stone arch, open where the resident stands.
+fn arched_window(g: &mut Geo, rng: &mut Rng, f: &Frame, opening: Hole, w: f32, occupied: bool) {
+    let (a, b) = opening.u;
+    let (u0, z0) = (a + ((b - a) - w) * 0.5, opening.z.0);
     let r = w * 0.5;
-    let spring = z0 + h - r;
+    let spring = opening.z.1 - (b - a) * 0.5;
+    let h = spring + r - z0;
     kit::room(g, f, u0, z0, w, h);
-    f.boxed(
-        g,
-        Mat::DarkWood,
-        1.0,
-        (u0 + r - 0.07, u0 + r + 0.07),
-        (z0, spring + r - 0.05),
-        (-0.42, -0.34),
-        0.0,
-    );
-    kit::arch_ring(g, rng, f, u0, z0, w, h, STONE);
+    if occupied {
+        // enlarge_hq scales the eye position and keeps the person their usual size.
+        g.station = Some(kit::Station {
+            at: f.at(u0 + r, z0 + h * 0.5 - crate::walk::EYE, -0.5),
+            outward: f.n,
+        });
+    } else {
+        f.boxed(
+            g,
+            Mat::DarkWood,
+            1.0,
+            (u0 + r - 0.07, u0 + r + 0.07),
+            (z0, spring + r - 0.05),
+            (-0.42, -0.34),
+            0.0,
+        );
+    }
+    ashlar::arch(g, rng, f, opening, w, STONE);
     f.boxed(
         g,
         STONE,
         1.05,
-        (u0 - 0.6, u0 + w + 0.6),
+        opening.u,
         (z0 - 0.35, z0),
-        (-0.1, 0.35),
+        (-0.5, 0.35),
         kit::BEVEL,
     );
+}
+
+/// The gate: two leaves of oak planks under a round head, studded and strapped with iron, in a
+/// ring of dressed voussoirs. Leave [`kit::arched_hole`] open in the wall.
+fn gate(g: &mut Geo, rng: &mut Rng, f: &Frame, u0: f32, z0: f32, w: f32, h: f32) {
+    let r = w * 0.5;
+    let uc = u0 + r;
+    let spring = z0 + h - r;
+    let crown = |u: f32| spring + (r * r - (u - uc) * (u - uc)).max(0.0).sqrt();
+    f.boxed(
+        g,
+        Mat::Void,
+        1.0,
+        (u0, u0 + w),
+        (z0, spring + r),
+        (-0.5, -0.46),
+        0.0,
+    );
+    let planks = 6;
+    let pw = w / planks as f32;
+    for i in 0..planks {
+        let a = u0 + i as f32 * pw;
+        let top = crown(a + pw * 0.5) - 0.04;
+        let gap = if i == planks / 2 - 1 { 0.07 } else { 0.03 };
+        f.boxed(
+            g,
+            Mat::Plank,
+            kit::jitter(rng, 0.08) * 0.92,
+            (a + 0.03, a + pw - gap),
+            (z0, top),
+            (-0.42, -0.28),
+            0.04,
+        );
+    }
+    for zz in [z0 + 0.8, z0 + 2.4, spring - 0.1] {
+        for (a, b) in [(u0 + 0.12, uc - 0.08), (uc + 0.08, u0 + w - 0.12)] {
+            f.boxed(
+                g,
+                Mat::Iron,
+                1.0,
+                (a, b),
+                (zz, zz + 0.2),
+                (-0.28, -0.2),
+                0.03,
+            );
+            let n = 3;
+            for k in 0..n {
+                let u = a + 0.25 + (b - a - 0.5) * k as f32 / (n - 1) as f32;
+                f.boxed(
+                    g,
+                    Mat::Iron,
+                    1.1,
+                    (u - 0.09, u + 0.09),
+                    (zz + 0.01, zz + 0.19),
+                    (-0.2, -0.13),
+                    0.03,
+                );
+            }
+        }
+    }
+    for u in [uc - 0.45, uc + 0.45] {
+        kit::lathe(
+            g,
+            Mat::Iron,
+            1.0,
+            f.at(u, z0 + h * 0.42, -0.22),
+            f.n,
+            &[(0.2, 0.0), (0.2, 0.08), (0.13, 0.08), (0.13, 0.0)],
+            10,
+        );
+    }
+    ashlar::arch(g, rng, f, kit::arched_hole(u0, z0, w, h), w, Mat::Limestone);
+}
+
+/// A heater shield on the wall at `at` (its middle), facing `n`: the owner's blue with a gold
+/// band across it, on a thick stone tablet.
+fn shield(g: &mut Geo, at: Vec3, n: Vec3) {
+    let t = Vec3::Z.cross(n).normalize();
+    let (w, h) = (1.3, 1.5);
+    let outline = |inset: f32| -> Vec<Vec3> {
+        let (w, h) = (w - inset, h - inset);
+        let mut ps = vec![
+            at + t * (-w * 0.5) + Vec3::Z * (h * 0.5),
+            at + t * (w * 0.5) + Vec3::Z * (h * 0.5),
+        ];
+        let steps = 6;
+        for k in 0..=steps {
+            let a = k as f32 / steps as f32 * PI * 0.5;
+            ps.push(at + t * (w * 0.5 * a.cos()) + Vec3::Z * (h * 0.5 - h * a.sin()));
+        }
+        for k in 1..steps {
+            let a = PI * 0.5 - k as f32 / steps as f32 * PI * 0.5;
+            ps.push(at + t * (-w * 0.5 * a.cos()) + Vec3::Z * (h * 0.5 - h * a.sin()));
+        }
+        ps
+    };
+    // Each layer a slab: its face, and its edge round to the layer behind.
+    for (inset, d0, d1, mat) in [
+        (0.0, 0.0, 0.18, Mat::Limestone),
+        (0.22, 0.18, 0.28, Mat::Banner),
+    ] {
+        g.next_part();
+        let ps = outline(inset);
+        let c = at + n * d1;
+        for i in 0..ps.len() {
+            let (a, b) = (ps[i], ps[(i + 1) % ps.len()]);
+            g.face(
+                mat,
+                1.0,
+                n,
+                &[c, b + n * d1, a + n * d1],
+                &[vec2(0.0, 0.0); 3],
+            );
+            let out = (b - a).cross(n).normalize_or_zero();
+            let out = if out.dot(a - at) < 0.0 { -out } else { out };
+            g.face(
+                mat,
+                0.92,
+                out,
+                &[a + n * d0, b + n * d0, b + n * d1, a + n * d1],
+                &[vec2(0.0, 0.0); 4],
+            );
+        }
+    }
+    kit::cuboid(
+        g,
+        Mat::Gold,
+        1.0,
+        at + n * 0.27 - t * 0.5 + Vec3::Z * 0.05,
+        t * 1.0,
+        Vec3::Z * 0.28,
+        n * 0.06,
+        0.02,
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_enlarged_lower_arch_has_a_resident() {
+        assert!(model(false).geo.station.is_none());
+        let station = model(true).geo.station.expect("open lower hall window");
+        let eyes = station.at + Vec3::Z * crate::walk::EYE;
+        assert!(eyes.abs_diff_eq(vec3(0.15, 2.1, 5.75), 1e-5));
+        assert_eq!(station.outward, Vec3::Y);
+    }
 }

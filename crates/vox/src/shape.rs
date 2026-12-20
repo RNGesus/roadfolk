@@ -371,7 +371,8 @@ impl Scene {
         self.add(mat, Sdf::Cyl { axis, c, r, lo, hi })
     }
 
-    pub(crate) fn frustum(
+    /// An upright taper from radius `r0` at the base to `r1` at the top.
+    pub fn frustum(
         &mut self,
         mat: Mat,
         c: (f32, f32),
@@ -401,8 +402,8 @@ impl Scene {
     }
 }
 
-/// How far around a cell the index looks for shapes: a cell's list holds every shape within this
-/// distance, so with none listed the surface is at least `PAD` minus the cell's half-diagonal away.
+/// Default search margin around a cell. Empty cells return the margin
+/// less the cell's half-diagonal as their safe distance.
 const PAD: f32 = 1.5;
 const FREE: f32 = PAD - 0.87;
 
@@ -414,14 +415,31 @@ pub struct Field<'a> {
 
 impl<'a> Field<'a> {
     pub fn new(sc: &'a Scene) -> Field<'a> {
+        Self::index(sc, false)
+    }
+
+    /// A tighter index for the many short rays through a small sprite.
+    /// A carve can raise the distance above FREE, so keep its full neighbourhood.
+    pub fn for_sprites(sc: &'a Scene) -> Field<'a> {
+        Self::index(sc, sc.prims.iter().all(|p| p.mat.is_some()))
+    }
+
+    fn index(sc: &'a Scene, solid: bool) -> Field<'a> {
         let (w, d, h) = (sc.w as usize, sc.d as usize, sc.h as usize);
         let mut cells = vec![Vec::new(); w * d * h];
         for (i, p) in sc.prims.iter().enumerate() {
             let (lo, hi) = p.sdf.aabb();
+            // In a union, dist starts at FREE and only decreases. A limb
+            // or garment farther away than that cannot affect the result.
+            // Keep the wider padding for approximate distance functions.
+            let pad = match p.sdf {
+                Sdf::Cube { .. } | Sdf::Capsule { .. } | Sdf::Cyl { .. } if solid => FREE + 0.01,
+                _ => PAD,
+            };
             let range = |a: f32, b: f32, n: usize| {
                 (
-                    (a - PAD).floor().max(0.0) as usize,
-                    ((b + PAD).ceil().max(0.0) as usize).min(n),
+                    (a - pad).floor().max(0.0) as usize,
+                    ((b + pad).ceil().max(0.0) as usize).min(n),
                 )
             };
             let (x0, x1) = range(lo[0], hi[0], w);
@@ -528,6 +546,28 @@ pub fn voxelize(sc: &Scene, s: i32) -> Model {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sprite_index_skips_distant_solids_without_changing_samples() {
+        let mut s = Scene::new(6, 6, 6);
+        s.rounded(Mat::Shirt, [1.2, 1.1, 1.0], [3.4, 3.2, 3.7], 0.3);
+        s.rod(Mat::Skin, [2.4, 3.0, 3.5], [3.9, 3.8, 2.4], 0.4);
+        s.cyl(Mat::Bark, 2, (4.0, 3.9), 0.2, 0.0, 5.0);
+        s.ellipsoid(Mat::Skin, [2.4, 2.2, 4.1], [1.1, 1.2, 1.4]);
+        let full = Field::new(&s);
+        let sprite = Field::for_sprites(&s);
+        let entries = |f: &Field| f.cells.iter().map(Vec::len).sum::<usize>();
+        assert!(entries(&sprite) < entries(&full));
+        const N: usize = 6 * 4;
+        for i in 0..N.pow(3) {
+            let p = [i % N, i / N % N, i / (N * N)].map(|v| v as f32 * 0.25);
+            assert_eq!(sprite.dist(p), full.dist(p));
+            assert_eq!(sprite.mat_at(p), full.mat_at(p));
+            assert_eq!(sprite.normal(p), full.normal(p));
+        }
+        s.carve_cyl((2.0, 2.0), 1.0, 0.0, 3.0);
+        assert_eq!(Field::for_sprites(&s).cells, Field::new(&s).cells);
+    }
 
     #[test]
     fn turning_four_times_is_identity() {
