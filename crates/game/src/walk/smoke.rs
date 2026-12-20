@@ -400,9 +400,17 @@ pub fn dig_smoke(game: &mut Game, screenshot: Option<&str>, travel: bool) {
     game.run(Action::Tool(Tool::Inspect));
     game.msg = None;
     game.view.cam = game.node_pos[preview as usize];
-    assert_eq!(game.hover_at(center), Some(preview), "flag stays selectable");
+    assert_eq!(
+        game.hover_at(center),
+        Some(preview),
+        "flag stays selectable"
+    );
     game.view.cam = game.node_pos[ruin as usize];
-    assert_eq!(game.hover_at(center), Some(site), "inspect through the ruin");
+    assert_eq!(
+        game.hover_at(center),
+        Some(site),
+        "inspect through the ruin"
+    );
     game.view.cam = game.node_pos[site as usize];
     game.hover = game.hover_at(center);
     game.left_click(center);

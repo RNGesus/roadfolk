@@ -201,7 +201,11 @@ fn tiers_unlock_with_ruins_found_and_take_exactly_their_bill() {
     );
     let before = unspent_all(&world);
     let site = stake(&mut world, ruins[0], true);
-    let network = (flag_node(&world, site), world.flags.len(), world.roads.len());
+    let network = (
+        flag_node(&world, site),
+        world.flags.len(),
+        world.roads.len(),
+    );
     assert!(world.portals().is_empty());
     run_until(&mut world, 20_000, active(site));
     assert_eq!(spent(&before, &world), DigTier::of(1).cost());
@@ -292,7 +296,11 @@ fn tiers_unlock_with_ruins_found_and_take_exactly_their_bill() {
     assert_eq!(world.stored()[Ware::Coin], 1);
     assert_eq!(world.buildings[site as usize].digs_done(), 3);
     assert_eq!(
-        (flag_node(&world, site), world.flags.len(), world.roads.len()),
+        (
+            flag_node(&world, site),
+            world.flags.len(),
+            world.roads.len()
+        ),
         network
     );
     assert_eq!(
