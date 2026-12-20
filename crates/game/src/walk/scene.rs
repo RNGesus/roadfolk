@@ -736,7 +736,14 @@ impl Scene {
 
     /// Keep young and adult animals at the same scale, even when comparing different meshes.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn animal_portrait(&mut self, species: Animal, pose: usize, angle: f32, tick: u64) {
+    pub(super) fn animal_portrait(
+        &mut self,
+        species: Animal,
+        pose: usize,
+        angle: f32,
+        tick: u64,
+        sculpt: bool,
+    ) {
         let (distance, focus) = match species {
             Animal::Deer { .. } => (17.3_f32, 4.7),
             Animal::PackDonkey | Animal::Donkey { .. } => (11.8, 3.2),
@@ -746,11 +753,16 @@ impl Scene {
         let dist = distance.max(11. * screen_height() / screen_width());
         let cam = Portrait::orbit(angle, viewport, dist, focus, 0.12);
         let view = self.portrait_lawn(&cam, tick, 5.);
-        self.gpu.draw(
-            &view,
-            self.nature.mesh(Kind::Animal(species, pose)),
-            Instance::at(Mat4::IDENTITY),
-        );
+        if sculpt {
+            self.gpu.draw(
+                &view,
+                self.nature.mesh(Kind::Animal(species, pose)),
+                Instance::at(Mat4::IDENTITY),
+            );
+        } else {
+            // Use the pen's draw path so the artist sees the animal that the player sees.
+            self.still_animal(&view, species, pose, Vec3::ZERO, 0., 1.);
+        }
         gl_use_default_material();
     }
 

@@ -117,6 +117,16 @@ Choose `Stag`, `Doe`, `GrazingStag`, `GrazingDoe`, `PackDonkey`, `Donkey`, `Foal
 `Pig` or `Piglet`. Adults and young of one species share a camera. Parts mode applies
 only to buildings. Check moving animals with a separate clip from the walk.
 
+The default uses the same pose renderer as the pens. To compare the 3D source
+against the drawing seen at eye level, repeat the capture with `--sculpts` in
+a second directory. Animals drawn as meshes give the same picture in both modes.
+
+```sh
+cargo run --release --locked -p roadfolk -- --walk-lineup target/sculpts \
+    --animals --sculpts --turntable 24 --size 960x800 --seed 7
+python3 -I tools/turntable.py PackDonkey target/sculpts target/herds --out target/pack.html
+```
+
 The front is 0°. At 24 frames each step covers 15°. The native capture accepts 4–120 frames.
 Use a multiple of eight to include head-on views of each wall. Pass one directory for a
 single model, or two with `--blind` for a random A/B order. The key prints only in the terminal.

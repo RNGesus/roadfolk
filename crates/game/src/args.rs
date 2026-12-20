@@ -48,6 +48,7 @@ Native:
   --turntable N          With --walk-lineup DIR, capture a full turn in 4 to 120 steps
                          Choose --kinds KIND,... for buildings or --animals for walk animals
   --animals              Capture the herds, pack donkey and deer in isolation with --turntable
+  --sculpts              With --animals, show the 3D source even for sprite-based animals
   --ruins [NAME,...]     With --walk-lineup: each ruin beside its painting, and from four sides;
                          names (e.g. watchtower) keep only the ruins whose slug contains one
   --visible              Use a normal window instead of Xvfb for captures";
@@ -76,6 +77,8 @@ pub struct Args {
     pub turntable: Option<u32>,
     #[cfg(not(target_arch = "wasm32"))]
     pub animals: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub sculpts: bool,
     pub look_at: Option<LookAt>,
     pub warmup: u64,
     pub screenshot: Option<String>,
@@ -121,6 +124,8 @@ impl Args {
             turntable: None,
             #[cfg(not(target_arch = "wasm32"))]
             animals: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            sculpts: false,
             look_at: None,
             warmup: 0,
             screenshot: None,
@@ -153,7 +158,10 @@ impl Args {
             }
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if args.animals && (args.turntable.is_none() || args.debug_parts || !args.kinds.is_empty())
+        if args.sculpts && !args.animals {
+            errors.push("--sculpts requires --animals".into());
+        } else if args.animals
+            && (args.turntable.is_none() || args.debug_parts || !args.kinds.is_empty())
         {
             errors.push("--animals needs --turntable without --kinds or --debug-parts".into());
         } else if args.turntable.is_some()
@@ -366,6 +374,8 @@ impl Args {
             #[cfg(not(target_arch = "wasm32"))]
             "--animals" => self.animals = true,
             #[cfg(not(target_arch = "wasm32"))]
+            "--sculpts" => self.sculpts = true,
+            #[cfg(not(target_arch = "wasm32"))]
             "--turntable" => {
                 self.turntable = Some(
                     value()?
@@ -543,7 +553,16 @@ mod tests {
         }
         let animals = "--walk-lineup dir --animals --turntable 8";
         let (args, errors) = parse(animals);
-        assert!(args.animals && errors.is_empty());
+        assert!(args.animals && !args.sculpts && errors.is_empty());
+        let (source, errors) = parse(&format!("{animals} --sculpts"));
+        assert!(source.animals && source.sculpts && errors.is_empty());
+        for command in [
+            "--sculpts",
+            "--sculpts --turntable 8 --walk-lineup dir --kinds Well",
+        ] {
+            let (_, errors) = parse(command);
+            assert_eq!(errors, ["--sculpts requires --animals"]);
+        }
         for conflict in ["--kinds Well", "--ruins", "--debug-parts", "--nature"] {
             assert_eq!(parse(&format!("{animals} {conflict}")).1.len(), 1);
         }

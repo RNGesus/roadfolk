@@ -511,7 +511,7 @@ async fn play(args: Args) {
         } else if args.nature {
             walk::nature_lineup(game, dir);
         } else if let Some(count) = args.turntable.filter(|_| args.animals) {
-            walk::animal_turntables(game, dir, count);
+            walk::animal_turntables(game, dir, count, args.sculpts);
         } else {
             game.art.skip_map_baking();
             // Counter residents are ready at startup. Only field trades need the

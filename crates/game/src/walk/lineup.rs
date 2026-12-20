@@ -27,7 +27,7 @@ fn turntable(dir: &str, name: &str, count: u32, mut draw: impl FnMut(f32)) {
 }
 
 /// The same poses the walk uses, without fences, tall grass or a pack load in the way.
-pub fn animal_turntables(game: &Game, dir: &str, count: u32) {
+pub fn animal_turntables(game: &Game, dir: &str, count: u32, sculpts: bool) {
     let mut scene = Scene::new(&game.world, &game.regions);
     let stand = crate::figures::walk_frame(false, 0.);
     let stag = Animal::Deer { stag: true };
@@ -44,7 +44,7 @@ pub fn animal_turntables(game: &Game, dir: &str, count: u32) {
         ("piglet", Animal::Pig { young: true }, stand),
     ] {
         turntable(dir, name, count, |angle| {
-            scene.animal_portrait(animal, pose, angle, game.world.tick);
+            scene.animal_portrait(animal, pose, angle, game.world.tick, sculpts);
         });
     }
 }
