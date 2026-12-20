@@ -1770,23 +1770,7 @@ impl Game {
             }
         };
         wares(true);
-        draw_line(
-            p.x,
-            p.y,
-            p.x,
-            p.y - 15.0 * z,
-            1.5 * z,
-            Color::from_rgba(60, 45, 30, 255),
-        );
-        let wave = (clock::now() as f32 * 4.0 + f as f32).sin() * 1.2 * z;
-        let (a, b, c) = (
-            vec2(p.x, p.y - 15.0 * z),
-            vec2(p.x, p.y - 9.0 * z),
-            vec2(p.x + 8.0 * z, p.y - 12.5 * z + wave),
-        );
-        draw_triangle(a, b, c, FLAG_BLUE);
-        // Lit upper half of the cloth
-        draw_triangle(a, (a + b) * 0.5, c, Color::from_rgba(70, 125, 230, 255));
+        live3d::pennant::map(p, z, f as f32);
         wares(false);
     }
 
@@ -2253,17 +2237,23 @@ const FLAG_SLOTS: [(f32, f32); 8] = [
 
 /// Positions of `count` wares waiting at a flag on `p`, sorted back-to-front. `behind`: `Some(true)`
 /// for wares behind the pole, `Some(false)` for those in front, `None` for all.
-fn flag_ware_slots(count: usize, p: Vec2, z: f32, behind: Option<bool>) -> Vec<(usize, Vec2)> {
-    let mut slots: Vec<(usize, f32, Vec2)> = (0..count)
-        .filter_map(|i| {
-            let (dx, dy) = FLAG_SLOTS[i % FLAG_SLOTS.len()];
-            behind
-                .is_none_or(|b| (dy < 0.0) == b)
-                .then(|| (i, dy, vec2(p.x + dx * z, p.y + dy * z)))
+fn flag_ware_slots(
+    count: usize,
+    p: Vec2,
+    z: f32,
+    behind: Option<bool>,
+) -> impl Iterator<Item = (usize, Vec2)> {
+    // Visit the five rows by depth. Within each one keep goods in their original
+    // order, including any that wrap round the eight slots.
+    [-4., -3., 1., 5., 7.]
+        .into_iter()
+        .filter(move |&dy| behind.is_none_or(|b| (dy < 0.) == b))
+        .flat_map(move |row| {
+            (0..count).filter_map(move |i| {
+                let (dx, dy) = FLAG_SLOTS[i % FLAG_SLOTS.len()];
+                (dy == row).then(|| (i, p + vec2(dx, dy) * z))
+            })
         })
-        .collect();
-    slots.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
-    slots.into_iter().map(|(i, _, q)| (i, q)).collect()
 }
 
 /// Bills up to this many units lie loose, one slot per unit; bigger ones (a deep dig's) are piled.
@@ -3095,28 +3085,27 @@ mod tests {
     fn flag_ware_slots_sort_back_to_front_and_split_by_pole() {
         let p = vec2(100.0, 200.0);
         let z = 2.5;
-        let behind = flag_ware_slots(8, p, z, Some(true));
-        let front = flag_ware_slots(8, p, z, Some(false));
-        let all = flag_ware_slots(8, p, z, None);
-
-        assert_eq!(behind.len(), 3);
-        assert_eq!(front.len(), 5);
-        assert_eq!(all.len(), 8);
-        assert_eq!(
-            behind[0].0, 7,
-            "slot 7 (dy = -4) should draw before slots 4 and 5 (dy = -3)"
-        );
-        assert!(behind.iter().all(|&(_, q)| q.y < p.y));
-        assert!(front.iter().all(|&(_, q)| q.y >= p.y));
-        for list in [&behind, &front, &all] {
-            assert!(
-                list.windows(2).all(|w| w[0].1.y <= w[1].1.y),
-                "slots not sorted back-to-front"
-            );
+        for count in 0..=2 * sim::FLAG_CAPACITY {
+            let mut expected: Vec<_> = FLAG_SLOTS
+                .iter()
+                .cycle()
+                .take(count)
+                .enumerate()
+                .map(|(i, &(x, y))| (i, vec2(p.x + x * z, p.y + y * z)))
+                .collect();
+            expected.sort_by(|a, b| a.1.y.total_cmp(&b.1.y));
+            let (behind, front) = expected.split_at(expected.partition_point(|(_, q)| q.y < p.y));
+            for (split, slots) in [
+                (None, &expected[..]),
+                (Some(true), behind),
+                (Some(false), front),
+            ] {
+                assert!(
+                    flag_ware_slots(count, p, z, split).eq(slots.iter().copied()),
+                    "expected {slots:?} at {count} wares, behind={split:?}"
+                );
+            }
         }
-        let mut seen: Vec<usize> = behind.iter().chain(&front).map(|&(i, _)| i).collect();
-        seen.sort();
-        assert_eq!(seen, (0..8).collect::<Vec<_>>());
     }
 
     #[test]
