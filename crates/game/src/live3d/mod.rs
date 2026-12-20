@@ -33,6 +33,7 @@ pub mod mill;
 pub mod mine;
 pub mod mint;
 pub mod nature;
+pub mod pennant;
 pub mod pigfarm;
 pub mod quarry;
 pub mod ruins;

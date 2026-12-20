@@ -2395,31 +2395,7 @@ fn lit_face(points: [Vec3; 4], color: Color, cloth: bool) {
 /// A road flag at `p`: its pole, and its blue cloth waving as the map's does (`seed` sets it
 /// apart from its neighbours').
 fn road_flag(p: Vec3, seed: f32) {
-    solid(
-        p + Vec3::Z * 2.15,
-        vec3(0.25, 0.25, 4.3),
-        Color::from_rgba(96, 70, 44, 255),
-    );
-    let t = clock::now() as f32 * 4. + seed;
-    let sway = |k: f32| vec3(0., (t - k).sin() * 0.22 * k, 0.);
-    let blue = Color::from_rgba(52, 100, 193, 255);
-    let cloth = [
-        [
-            vec3(0., 0., 4.25),
-            vec3(0.9, 0.34, 4.16) + sway(1.),
-            vec3(0.9, 0.34, 3.13) + sway(1.),
-            vec3(0., 0., 2.98),
-        ],
-        [
-            vec3(0.9, 0.34, 4.16) + sway(1.),
-            vec3(2.1, 0.06, 4.02) + sway(2.),
-            vec3(1.95, 0.10, 3.38) + sway(2.),
-            vec3(0.9, 0.34, 3.13) + sway(1.),
-        ],
-    ];
-    for half in cloth {
-        lit_face(half.map(|v| p + v), blue, true);
-    }
+    live3d::pennant::walk(p, seed);
 }
 
 /// A box lit by the sun on each face (`draw_cube` gives its faces no normals, so they would
