@@ -1,7 +1,7 @@
 # Ruins
 
 Every region except the headquarters region (`RegionKind::Seat`) has one landmark ruin. A ruin was built by
-someone before the settlers. It is fixed scenery: you can't build on its ground and you can't remove it. It
+someone before the settlers. It stays in place throughout all three digs. It
 stands above the tree line, so in first person you can steer by it from neighbouring regions. It takes its
 region's root as its name ("the Tower of Randoja"). Once the player has found it on foot, the settlers can dig
 beside it, and once its first dig is done it holds a portal (see [Digs](#digs)).
@@ -695,8 +695,11 @@ and build tasks and items [#20](https://github.com/RNGesus/roadfolk/issues/20). 
 landscape, the seed and the headquarters, and are never saved:
 - The save format and the checksum don't change. Old saves gain their ruins on load.
 - A ruin is left out if an older save has occupied its footprint or a worker has reserved a site there.
-- The footprint is one step round the centre node, two for the stone ring, and three for the shrine and its yard.
-- Nothing can be built, flagged, paved or planted there, and nothing can remove a ruin.
+- The footprint reaches one step from the centre for the tower and beacon, two for the stone ring.
+  The shrine reserves two steps plus five tiles for the rear wall and shoulder, 24 tiles in all.
+  The original three-step disc still governs world generation, portal placement and wildlife.
+- Only the attached excavation and the shrine's entrance flag may occupy the grounds.
+  Ordinary building, planting and road routes stay outside.
 - Settlers walk round it.
 
 **Choosing the spot.** The site is the best-scoring spot in the region:
@@ -731,11 +734,18 @@ The game then sends `Command::DiscoverRuin`, which the sim saves (save section 2
 notice reads "Found the Tower of Randoja" for five seconds, with the hint to stake a dig. The map view never finds
 a ruin.
 
-**Staking a dig.** While some found ruin has no dig site, the build palette (B) lists **Dig site** under
-Storage. It goes on a free small-building spot within 2 steps (`sim::DIG_REACH`) of the footprint of a found
-ruin without a site. It costs the first dig's bill. The placement marks, the help line and the palette tooltip
-follow these rules, both on the map and in the walk. Placing it posts the first dig. Like any building, its flag
-must then be connected by road.
+**Staking a dig.** Press **B**, choose **Dig site** under Storage and select a discovered ruin.
+In either view the preview snaps to the excavation and marks the delivery flag. The stone ring and
+shrine have room inside their grounds. The tower and beacon use a dry spot along the edge,
+preferring level ground towards the front. The tool appears when a found ruin has space for both
+the excavation and a delivery flag. A wooded shoreline may need clearing first.
+
+**Deliveries.** The first dig claims a free flag, splits a passing road or places a flag at the ruin.
+The shrine favours the entrance two rows in front of its centre unless an existing connection or a
+blocked approach calls for another spot. The other ruins use the edge of their grounds.
+When a connection is needed, draw a road from the highlighted flag to the network. A long route may
+need relay flags. The excavation has no separate flag or path. The same delivery point serves all
+three digs. Existing saves keep their original sites, flags and roads.
 
 **The digs.** The bills are the same on every ruin and seed.
 
@@ -748,7 +758,7 @@ must then be connected by road.
 Dig `t` can be posted at a site once `t` ruins are found and dig `t - 1` is finished there. Several sites can dig
 at once.
 
-**Site panel.** Click a dig site with the inspect tool. The panel shows the ruin's name, which dig it is on and
+**Site panel.** Inspect the ruin or its dig. The panel shows the ruin's name, which dig it is on and
 how far it is dug. While the bill comes in, it lists each ware as delivered, incoming or missing. Once a dig is
 finished, the panel names the next dig and its bill, with a button that posts it. If the next dig is locked, it
 says why ("Find more ruins to unlock the next dig"). After the third dig it says "All three digs are done".
@@ -765,7 +775,7 @@ The walk graph and `tools/walk-to.mjs` stay walking-only.
 - **Approach tiles.** The sim keeps one tile clear per portal from the start. Nothing can be built, flagged
   or planted there. Roads can cross it. The landscape determines the tiles. When loading an older save
   with an occupied tile, the next clear candidate is used.
-  - A ruin's approach (`Ruin::arch`) is one step outside its footprint, or two at the stone ring to
+  - A ruin's approach (`Ruin::arch`) is one step beyond its siting radius, or two at the stone ring to
     clear its fallen stones. The seal sits up to 17.5 walk units inward along that approach, allowing
     room for its corners against the landmark. If a tree, rock or building occupies that spot, the
     seal stays closer to its approach. Both states use the same slope.

@@ -5,23 +5,9 @@
 use sim::{BuildingKind, DigTier, NodeId, Portal, Stock, World};
 use std::fmt::Write;
 
-/// Whether `kind` may go up at `n`, as `Command::PlaceBuilding` decides it: a dig site also needs a
-/// found ruin without a site within `sim::DIG_REACH` steps, whose first dig is unlocked.
-pub fn can_place(world: &World, kind: BuildingKind, n: NodeId) -> bool {
-    world.can_place(kind, n)
-        && (kind != BuildingKind::DigSite
-            || world
-                .dig_ruin_near(n)
-                .is_some_and(|r| world.can_post_dig(r, 1).is_ok()))
-}
-
-/// Some found ruin still has no dig site, so the build palette offers one.
+/// Offer the dig tool when a discovered ruin has a free site and delivery point.
 pub fn site_wanted(world: &World) -> bool {
-    world
-        .ruins
-        .all()
-        .iter()
-        .any(|r| world.found.contains(&r.node) && world.dig_site(r.node).is_none())
+    world.found.iter().any(|&r| world.dig_spot(r).is_some())
 }
 
 /// What placing `kind` costs: a dig site posts the first tier's bill.
@@ -113,13 +99,6 @@ mod tests {
     use super::*;
     use sim::{Command, Ware};
 
-    /// A spot where a dig site may go beside `ruin`, by the sim's own rules.
-    fn dig_spot(world: &World, ruin: NodeId) -> Option<NodeId> {
-        (0..world.map.len() as NodeId).find(|&n| {
-            world.dig_ruin_near(n) == Some(ruin) && world.can_place(BuildingKind::DigSite, n)
-        })
-    }
-
     #[test]
     fn dig_spots_follow_the_place_command() {
         let mut world = World::new(7);
@@ -127,14 +106,14 @@ mod tests {
         assert!(!site_wanted(&world));
         let spots = |world: &World| {
             (0..world.map.len() as NodeId)
-                .filter(|&n| can_place(world, BuildingKind::DigSite, n))
+                .filter(|&n| world.can_place(BuildingKind::DigSite, n))
                 .collect::<Vec<_>>()
         };
         assert!(spots(&world).is_empty(), "no dig before a ruin is found");
         world.apply(Command::DiscoverRuin(ruin)).unwrap();
         assert!(site_wanted(&world));
         let open = spots(&world);
-        assert!(!open.is_empty());
+        assert_eq!(open.len(), 1);
         for &n in &open {
             assert!(
                 world
@@ -144,20 +123,13 @@ mod tests {
                 "node {n}"
             );
         }
-        let n = dig_spot(&world, ruin).unwrap();
+        let n = world.dig_spot(ruin).unwrap();
         assert!(open.contains(&n));
         world
             .apply(Command::PlaceBuilding(BuildingKind::DigSite, n))
             .unwrap();
         assert!(!site_wanted(&world));
         assert!(spots(&world).is_empty(), "one site per ruin");
-        let well = (0..world.map.len() as NodeId)
-            .find(|&o| world.can_place(BuildingKind::Well, o))
-            .unwrap();
-        assert!(
-            can_place(&world, BuildingKind::Well, well),
-            "other buildings place as before"
-        );
     }
 
     #[test]
@@ -176,7 +148,7 @@ mod tests {
         assert_eq!(ruin_json(&world, ruin), r#""found":false"#);
         assert_eq!(portals_json(&world), r#""portalCooldown":0,"portals":[]"#);
         world.apply(Command::DiscoverRuin(ruin)).unwrap();
-        let n = dig_spot(&world, ruin).unwrap();
+        let n = world.dig_spot(ruin).unwrap();
         world
             .apply(Command::PlaceBuilding(BuildingKind::DigSite, n))
             .unwrap();

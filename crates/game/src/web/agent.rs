@@ -290,12 +290,12 @@ pub(super) fn snapshot(
                 if i > 0 {
                     json.push(',');
                 }
-                if focus.is_none() {
+                if focus.is_none() && kind != sim::BuildingKind::DigSite {
                     json.push_str(&target(n, stand));
                     continue;
                 }
-                // With a focus: the site's flag, the road to a focus target and a Farm's field room.
-                let gate = world.map.neighbor(n, sim::SE);
+                // A dig can have its flag on any side, even without a focus.
+                let gate = world.building_gate(kind, n);
                 let room = if kind == sim::BuildingKind::Farm {
                     format!(r#","room":{}"#, farm_room(world, n))
                 } else {
@@ -530,6 +530,10 @@ pub(super) fn snapshot(
             tile(Some(b.node))
         )
         .unwrap();
+        if b.dig.is_some() {
+            let gate = world.flags[b.flag as usize].node;
+            write!(json, r#""gate":{},"#, tile(Some(gate))).unwrap();
+        }
         let linked = dist[b.flag as usize] != UNREACHABLE;
         if !linked {
             json.push_str(r#""connected":false,"#);
