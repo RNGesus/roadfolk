@@ -5,6 +5,7 @@ import http.client
 import json
 from pathlib import Path
 import runpy
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -15,6 +16,18 @@ web_dev = runpy.run_path(str(Path(__file__).with_name("web-dev.py")))
 Builds = web_dev["Builds"]
 DevServer = web_dev["DevServer"]
 write_gzip = web_dev["write_gzip"]
+
+
+def start_dev_server(register_cleanup, tune_origin=None):
+    server = DevServer(("127.0.0.1", 0), tune_origin)
+    server.daemon_threads = False  # server_close waits for handlers before we unpatch the files.
+    register_cleanup(server.server_close)
+    # shutdown() otherwise waits up to half a second on an idle server.
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.005})
+    thread.start()
+    register_cleanup(thread.join)
+    register_cleanup(server.shutdown)
+    return server
 
 
 class TuneWriteTest(unittest.TestCase):
@@ -31,12 +44,8 @@ class TuneWriteTest(unittest.TestCase):
         self.addCleanup(files.stop)
         files.start()
         self.proxy_origin = "https://preview.example"
-        self.server = DevServer(("127.0.0.1", 0), self.proxy_origin)
-        self.addCleanup(self.server.server_close)
-        thread = threading.Thread(target=self.server.serve_forever)
-        thread.start()
-        self.addCleanup(thread.join)
-        self.addCleanup(self.server.shutdown)
+        # A fresh server gives each write test its own private key.
+        self.server = start_dev_server(self.addCleanup, self.proxy_origin)
         self.origin = f"http://127.0.0.1:{self.server.server_port}"
 
     def request(self, method, path, body=None, *, key=None, origin=None):
@@ -85,27 +94,28 @@ class TuneWriteTest(unittest.TestCase):
 
 
 class WasmDeliveryTest(unittest.TestCase):
-    def setUp(self):
+    @classmethod
+    def setUpClass(cls):
         scratch = tempfile.TemporaryDirectory()
-        self.addCleanup(scratch.cleanup)
-        self.root = Path(scratch.name)
-        self.raw = b"\x00asm\x01\x00\x00\x00" + bytes(range(256)) * 4
+        cls.addClassCleanup(scratch.cleanup)
+        cls.root = Path(scratch.name) / "delivery"
+        cls.tune = cls.root / "tune.txt"
+        cls.raw = b"\x00asm\x01\x00\x00\x00" + bytes(range(256)) * 4
+        files = patch.dict(DevServer.__init__.__globals__, OUT=cls.root, TUNE=cls.tune,
+                           VARIANTS=cls.root / "variants", NOTES=cls.root / "notes.md")
+        cls.addClassCleanup(files.stop)
+        files.start()
+        cls.server = start_dev_server(cls.addClassCleanup)
+
+    def setUp(self):
+        # DevServer captures the directory at startup. Recreate its contents for each case.
+        self.root.mkdir()
+        self.addCleanup(shutil.rmtree, self.root)
         wasm = self.root / "roadfolk.wasm"
         wasm.write_bytes(self.raw)
         write_gzip(wasm, self.root / "roadfolk.wasm.gz")
         self.compressed = (self.root / "roadfolk.wasm.gz").read_bytes()
-        self.tune = self.root / "tune.txt"
         self.tune.write_text("test.size = 1\n")
-        files = patch.dict(DevServer.__init__.__globals__, OUT=self.root, TUNE=self.tune,
-                           VARIANTS=self.root / "variants", NOTES=self.root / "notes.md")
-        self.addCleanup(files.stop)
-        files.start()
-        self.server = DevServer(("127.0.0.1", 0))
-        self.addCleanup(self.server.server_close)
-        thread = threading.Thread(target=self.server.serve_forever)
-        thread.start()
-        self.addCleanup(thread.join)
-        self.addCleanup(self.server.shutdown)
 
     def request(self, method, path, accept=None):
         headers = {} if accept is None else {"Accept-Encoding": accept}
