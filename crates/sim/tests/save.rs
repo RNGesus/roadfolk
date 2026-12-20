@@ -382,3 +382,15 @@ fn enum_tables_only_grow_at_the_end() {
         DEPOSITS.iter().map(|d| format!("{d:?}")).collect(),
     );
 }
+
+/// Found by `a_loaded_world_plays_on_like_the_saved_one` in `tests/properties.rs`: the granite
+/// mine uses up the deposit at (19, 32), and the loaded world places the Watchtower a row north.
+#[test]
+#[ignore = "#100: a mined-out deposit moves a ruin when the save is loaded"]
+fn a_mined_out_deposit_keeps_the_ruins_where_they_were() {
+    let mut world = World::new(12_074_216_824_954_520_014);
+    scenario::auto_place(&mut world, BuildingKind::GraniteMine).expect("a granite mine fits");
+    run(&mut world, 1_085);
+    let loaded = World::from_bytes(&world.to_bytes()).expect("loads");
+    assert_eq!(loaded.ruins, world.ruins);
+}
