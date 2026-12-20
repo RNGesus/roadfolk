@@ -2,9 +2,8 @@
 //!
 //! Like regions, ruins are derived from the permanent landscape, the seed and the headquarters,
 //! never stored: old saves gain them on load and the save format stays the same. A ruin is fixed
-//! scenery. Nobody builds, flags, paves or plants on its footprint, walkers go round it, and
-//! there is no way to remove it. Later steps turn ruins into dig sites and portals, so keep a
-//! ruin a plain record that can grow fields.
+//! scenery. The attached dig and the shrine’s delivery flag can occupy the footprint. Walkers go round it, and
+//! there is no way to remove it.
 use crate::regions::{RegionId, RegionKind, Regions};
 use crate::{Deposit, Map, NodeId, Object, Terrain, World};
 
@@ -34,7 +33,7 @@ impl RuinKind {
         }
     }
 
-    /// Steps from the centre node to the edge of the footprint.
+    /// Maximum reach. Siting keeps this radius so saved landmarks stay put.
     pub fn radius(self) -> u32 {
         match self {
             // The shrine includes the whole yard, with a rear wall over 45 walk units
@@ -62,12 +61,20 @@ pub struct Ruin {
     pub region: RegionId,
     /// The centre of the footprint, where the model stands.
     pub node: NodeId,
-    /// Every node within `kind.radius()` of `node`, centre first.
+    /// The ground the landmark occupies, centre first.
     pub footprint: Vec<NodeId>,
     pub name: String,
     /// How many ruins of the same kind the map has before this one (0 for the first). Each
     /// repeat of a kind gets its own accent colour, so no two landmarks look alike.
     pub variant: u8,
+}
+
+impl Ruin {
+    /// The shrine's long rear wall needs three rows. Its front lawn ends
+    /// sooner, leaving room for the delivery flag just outside the arch.
+    pub fn shrine_entry(&self, map: &Map) -> Option<NodeId> {
+        (self.kind == RuinKind::Shrine).then(|| self.node + 2 * map.w)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -87,19 +94,20 @@ impl Ruins {
         self.by_node.get(n as usize).copied().flatten().map(|i| &self.list[i as usize])
     }
 
-    /// Nothing may be built, flagged, paved or planted here, and walkers go round.
+    /// Reserved against ordinary building, flag, road and planting commands.
     pub fn blocks(&self, n: NodeId) -> bool {
         self.by_node.get(n as usize).is_some_and(Option::is_some)
     }
 
-    /// Whether a walker may step from `from` to `to`: never into a ruin, except outwards
-    /// from inside one (an animal that was grazing there before the ruin was known walks out).
+    /// Animals have always avoided the full siting disc. Keep that distance
+    /// independent of building clearance: their walks consume the economy's RNG.
+    pub(crate) fn wildlife_area(&self, map: &Map, n: NodeId) -> Option<&Ruin> {
+        self.list.iter().find(|r| map.dist(n, r.node) <= r.kind.radius())
+    }
+
+    /// Animals already grazing by a ruin when it is generated may walk out.
     pub fn can_step(&self, map: &Map, from: NodeId, to: NodeId) -> bool {
-        match (self.at(to), self.at(from)) {
-            (None, _) => true,
-            (Some(r), Some(here)) if r.node == here.node => map.dist(to, r.node) > map.dist(from, r.node),
-            _ => false,
-        }
+        self.wildlife_area(map, to).is_none_or(|r| map.dist(to, r.node) > map.dist(from, r.node))
     }
 
     /// The ruins of a newly generated world, from its untouched objects (before the headquarters).
@@ -130,14 +138,34 @@ impl Ruins {
             let Some(node) = site.best(&taken) else { continue };
             let variant = taken.iter().filter(|&&(_, k)| k == kind).count().min(u8::MAX as usize) as u8;
             taken.push((node, kind));
-            let footprint = disc(map, node, kind.radius());
-            // An older save may have put something here before ruins existed.
-            let clear = footprint.iter().all(|&n| {
+            // Keep the generator's siting disc unchanged. In play only the
+            // shrine's back wall and its turf need the outer ring.
+            let mut footprint = disc(map, node, kind.radius());
+            if kind == RuinKind::Shrine {
+                // Four tiles behind the courtyard and one at its left shoulder.
+                let (cx, cy) = map.xy(node);
+                footprint.retain(|&n| {
+                    let (x, y) = map.xy(n);
+                    map.dist(node, n) <= 2 || y + 3 == cy || (y + 2 == cy && x < cx)
+                });
+            }
+            let ruin = Ruin { kind, region: region.id, node, footprint, name: kind.title(&region.root), variant };
+            // Only the attached dig and its own entrance flag may occupy
+            // the yard. Other occupants from older saves exclude the ruin.
+            let dig = world.dig_site(node);
+            let clear = ruin.footprint.iter().all(|&n| {
                 let i = n as usize;
-                map.object[i] == Object::None && map.road[i].is_none() && !world.reserved[i]
+                if world.reserved[i] || map.road[i].is_some() { return false; }
+                match map.object[i] {
+                    Object::None => true,
+                    Object::Building(b) => Some(b) == dig,
+                    Object::Flag(f) => Some(n) == ruin.shrine_entry(map)
+                        && dig.is_some_and(|b| world.buildings[b as usize].flag == f),
+                    _ => false,
+                }
             });
             if clear {
-                list.push(Ruin { kind, region: region.id, node, footprint, name: kind.title(&region.root), variant });
+                list.push(ruin);
             }
         }
         let mut by_node = vec![None; map.len()];

@@ -26,6 +26,7 @@ pub mod quarry;
 pub mod fisher;
 pub mod hunter;
 pub mod well;
+mod dig;
 pub mod farm;
 pub mod pigfarm;
 pub mod slaughterhouse;
@@ -518,18 +519,18 @@ pub fn models() -> Vec<(sim::BuildingKind, Model)> {
     [
         Bakery, Forester, Woodcutter, Sawmill, Toolmaker, Storehouse, Quarry, Fisher, Hunter, Well,
         Farm, PigFarm, Slaughterhouse, Brewery, DonkeyBreeder, CoalMine, IronMine, GoldMine,
-        GraniteMine, IronSmelter, Armory, Mint, Headquarters, WorksOffice,
+        GraniteMine, IronSmelter, Armory, Mint, Headquarters, WorksOffice, DigSite,
     ].into_iter().filter_map(|k| model(k).map(|m| (k, m))).collect()
 }
 
-/// The mill has its own textured mesh in `mill3d`. Each but the mines comes with grass tucked
+/// The mill has its own textured mesh in `mill3d`. Each but the mines and digs comes with grass tucked
 /// round its foot ([`kit::foot_greenery`]).
 pub fn model(kind: sim::BuildingKind) -> Option<Model> {
     let mut m = bare_model(kind)?;
     let seed = 0x6EA5 ^ (kind as u64).wrapping_mul(0x9E37);
     let half = footprint_half(kind.size());
-    // Mines stand on bare mountain rock: no grass there.
-    if kind.size() == sim::Size::Mine {
+    // Bare mountain rock and freshly cut earth stay clear of grass.
+    if kind.size() == sim::Size::Mine || kind == sim::BuildingKind::DigSite {
         return Some(m);
     }
     let spots = kit::foot_greenery(&m.geo, seed, half);
@@ -566,8 +567,7 @@ fn bare_model(kind: sim::BuildingKind) -> Option<Model> {
         Mint => mint::model(),
         Headquarters => if HQ_CASTLE.load(std::sync::atomic::Ordering::Relaxed) { castle::model() } else { headquarters::model() },
         WorksOffice => works_office::model(),
-        // A stand-in until the dig stages are modelled (#17 step 3).
-        DigSite => well::model(),
+        DigSite => dig::model(),
         Mill => return None,
     })
 }

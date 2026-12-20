@@ -448,12 +448,14 @@ async fn play(args: Args) {
     if args.lineup {
         game.art.skip_folk_baking();
     }
-    if args.walk_test {
+    if args.walk_test && !args.dig_test {
         // Keep the settlers, but use mesh buildings and the palette's illustrated icons.
         game.art.skip_map_baking();
     }
     if let Some(spec) = &args.look_at {
         match look_target(&game.world.map, spec) {
+            // The dig test must discover its target on foot, starting from HQ.
+            Some(_) if args.dig_test => {}
             Some(n) => game.view.cam = game.node_pos[n as usize],
             None => args::report_errors(&[match spec {
                 LookAt::Forest => "--look-at: no woods with stones found".into(),
@@ -531,7 +533,8 @@ async fn frames(mut app: menu::App, args: Args, screenshot: bool, mut observe: i
         frame += 1;
         if args.walk_test && frame == WALK_TEST_FRAME {
             if args.dig_test {
-                walk::dig_smoke(&mut app.game, args.screenshot.as_deref());
+                let target = args.look_at.as_ref().and_then(|spec| look_target(&app.game.world.map, spec));
+                walk::dig_smoke(&mut app.game, args.screenshot.as_deref(), target);
             } else {
                 walk::smoke(&mut app.game, args.screenshot.as_deref());
             }
@@ -929,12 +932,26 @@ impl Game {
 
     fn hover_at(&self, mouse: Vec2) -> Option<NodeId> {
         if self.over_hud(mouse) {
-            None
-        } else if let Some(walk) = &self.walk {
-            walk.pick(&self.world, mouse)
-        } else {
-            self.pick(mouse)
+            return None;
         }
+        let n = if let Some(walk) = &self.walk {
+            walk.pick(&self.world, mouse)?
+        } else {
+            self.pick(mouse)?
+        };
+        // Keep a delivery flag in the shrine yard selectable in its own right.
+        if self.world.flag_at(n).is_some() { return Some(n); }
+        // Both views snap a click anywhere on the ruin to its excavation.
+        if let Some(r) = self.world.ruins.at(n) {
+            match self.tool {
+                Tool::Build(BuildingKind::DigSite) => return self.world.dig_spot(r.node).or(Some(n)),
+                Tool::Inspect => if let Some(id) = self.world.dig_site(r.node) {
+                    return Some(self.world.buildings[id as usize].node);
+                },
+                _ => {}
+            }
+        }
+        Some(n)
     }
 
     fn left_click(&mut self, mouse: Vec2) {
@@ -1115,7 +1132,14 @@ impl Game {
                     if !self.world.connected_to_hq(b.flag) {
                         self.tool = Tool::Road;
                         self.road_start = Some(self.world.flags[b.flag as usize].node);
-                        self.say("Now draw a road from the new flag to your network.");
+                        self.say(if kind == BuildingKind::DigSite {
+                            "Connect the ruin's flag to your road network to supply the dig."
+                        } else {
+                            "Now draw a road from the new flag to your network."
+                        });
+                    } else if kind == BuildingKind::DigSite {
+                        self.tool = Tool::Inspect;
+                        self.site_open = Some(self.world.buildings.len() as u32 - 1);
                     }
                 }
                 Err(e) => self.say(e),
@@ -1168,7 +1192,7 @@ impl Game {
                         let c = deposit_color(r.kind);
                         draw_circle(p.x, p.y, (1.0 + r.amount as f32 * 0.22) * z, Color::new(c.r, c.g, c.b, a));
                     }
-                    if digs::can_place(&self.world, kind, n) {
+                    if self.world.can_place(kind, n) {
                         draw_size_icon(p, z, kind.size(), Color::new(1.0, 1.0, 1.0, 0.65));
                     }
                 }
@@ -1207,6 +1231,7 @@ impl Game {
         // run over their ends; busy roads (with a donkey) gravelled.
         let mut strips = Vec::new();
         for b in &self.world.buildings {
+            if b.kind == BuildingKind::DigSite { continue; }
             let (a, f) = (b.node, self.world.flags[b.flag as usize].node);
             let pts = [self.sp(a), self.sp(f)];
             if on_screen(pts[0], 60.0 * z) || on_screen(pts[1], 60.0 * z) {
@@ -1338,8 +1363,11 @@ impl Game {
 
         // Where the chosen building would go
         if let (Tool::Build(kind), Some(h)) = (self.tool, self.hover) {
-            if digs::can_place(&self.world, kind, h) {
-                let sprite = self.art.get(kind);
+            if self.world.can_place(kind, h) {
+                let sprite = match self.art.live(kind) {
+                    Some(live) if kind == BuildingKind::DigSite => live.pose(0),
+                    _ => self.art.get(kind),
+                };
                 let at = sprite.place(self.sp(h), z);
                 sprite.draw(at, Color::new(1.0, 1.0, 1.0, 0.6));
             }
@@ -1358,7 +1386,11 @@ impl Game {
             let p = self.sp(h);
             draw_circle_lines(p.x, p.y, 5.0 * z, 1.5 * ds, Color::new(1.0, 1.0, 1.0, 0.8));
         }
-        if let Some(s) = self.road_start {
+        let preview = match (self.tool, self.hover) {
+            (Tool::Build(k @ BuildingKind::DigSite), Some(n)) => self.world.building_gate(k, n),
+            _ => None,
+        };
+        if let Some(s) = self.road_start.or(preview) {
             let p = self.sp(s);
             draw_circle_lines(p.x, p.y, 7.0 * z, 2.0 * ds, Color::new(1.0, 1.0, 0.4, 0.9));
         }
@@ -1413,7 +1445,12 @@ impl Game {
                 }
                 let sprite = self.art.get(bl.kind);
                 let at = sprite.place(self.sp(bl.node), z);
-                sprite.draw_shadow(at, bl.build_fraction(), offset);
+                if bl.kind == BuildingKind::DigSite {
+                    let frame = self.art.live(bl.kind).map_or(sprite, |live| live.frame(self.building_phase(b as usize)));
+                    frame.draw_shadow(at, 1., offset);
+                } else {
+                    sprite.draw_shadow(at, bl.build_fraction(), offset);
+                }
                 self.draw_herd(b as usize, z, Some(offset));
                 if let BuildState::Construction { delivered, .. } = &bl.state {
                     for (q, ware, present) in checklist_slots(vec2(at.pos.x + at.size.x * 0.85, at.ground), z, &bl.cost(), delivered) {
@@ -1579,6 +1616,7 @@ impl Game {
         let b = &self.world.buildings[index];
         match b.kind {
             BuildingKind::Well => live3d::well::phase(b.work_timer),
+            BuildingKind::DigSite => digs::phase(b),
             BuildingKind::Bakery => live3d::bakery::phase(b.stock[Ware::Flour]),
             _ => self.sails.get(index).map_or(0., |s| s.0),
         }
@@ -1600,21 +1638,24 @@ impl Game {
         }
         let sprite = self.art.get(bl.kind);
         let at = sprite.place(self.sp(bl.node), z);
+        // A dig changes the soil itself. A clipped ghost would hide the pegs
+        // at the start and reveal the finished pavement ahead of the crew.
+        if bl.is_active() || bl.kind == BuildingKind::DigSite {
+            match self.art.live(bl.kind) {
+                Some(live) => self.gfx.building(live.frame(self.building_phase(b)), at, sunlight::condition(&self.world, bl)),
+                None => sprite.draw(at, WHITE),
+            }
+        } else {
+            sprite.draw(at, Color::new(1.0, 1.0, 1.0, 0.16));
+            sprite.draw_rising(at, bl.build_fraction());
+        }
         match bl.state {
             BuildState::Active => {
-                match self.art.live(bl.kind) {
-                    Some(live) => self.gfx.building(live.frame(self.building_phase(b)), at, sunlight::condition(&self.world, bl)),
-                    None => sprite.draw(at, WHITE),
-                }
                 self.draw_herd(b, z, None);
                 let emitters: Vec<_> = sprite.emitters().collect();
                 self.fx.draw(b, self.sp(bl.node), z, &emitters, &self.art.vapour);
             }
             BuildState::Construction { delivered, .. } => {
-                // A faint ghost of the finished building, the work done so far (the building
-                // rising out of the ground), and the material checklist beside the site.
-                sprite.draw(at, Color::new(1.0, 1.0, 1.0, 0.16));
-                sprite.draw_rising(at, bl.build_fraction());
                 draw_checklist(vec2(at.pos.x + at.size.x * 0.85, at.ground), z, &bl.cost(), &delivered, &|q, w| self.draw_ground_ware(q, z, w));
             }
         }

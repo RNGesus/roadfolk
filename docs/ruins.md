@@ -1,7 +1,7 @@
 # Ruins
 
 Every region except the headquarters region (`RegionKind::Seat`) has one landmark ruin. A ruin was built by
-someone before the settlers. It is fixed scenery: you can't build on its ground and you can't remove it. It
+someone before the settlers. It is permanent scenery. Only its own excavation can occupy its grounds. It
 stands above the tree line, so in first person you can steer by it from neighbouring regions. It takes its
 region's root as its name ("the Tower of Randoja"). Once the player has found it on foot, the settlers can dig
 beside it, and once its first dig is done it holds a portal (see [Digs](#digs)).
@@ -659,8 +659,10 @@ portals [#18](https://github.com/RNGesus/roadfolk/issues/18), build tasks and it
 landscape, the seed and the headquarters, and are never saved:
 - The save format and the checksum don't change. Old saves gain their ruins on load.
 - A ruin is left out if an older save has occupied its footprint or a worker has reserved a site there.
-- The footprint is one step round the centre node, two for the stone ring, and three for the shrine and its yard.
-- Nothing can be built, flagged, paved or planted there, and nothing can remove a ruin.
+- The footprint is one step round the centre node and two for the stone ring. The shrine reserves two steps
+  plus five tiles behind it for the courtyard wall. Its 24 tiles follow the model and its worn entrance path.
+- Only the attached excavation and the shrine’s own delivery flag may occupy the footprint. Roads, planting and
+  ordinary buildings stay outside.
 - Settlers walk round it.
 
 **Choosing the spot.** The site is the best-scoring spot in the region:
@@ -680,9 +682,8 @@ building leaves its ruin out. So what an old save put on one ruin never moves an
 
 ### Digs
 
-Each ruin can have one **dig site**, which runs three digs in order. A dig is a building project: the site posts
-a bill, carriers bring it and the crew digs for a while once it is all there. Work goes on while the player is
-elsewhere. Stalling costs nothing extra.
+Each ruin can have one **dig site**. Carriers bring supplies for all three digs to the same flag at the ruin.
+The crew waits for the full bill before starting work. A disconnected dig spends nothing.
 
 **Finding a ruin.** Only on foot. In the walk a ruin counts as found the first time the player:
 - comes within **3 steps** of its footprint (`walk::FIND_NEAR`, node distance from the tile underfoot), facing
@@ -695,11 +696,16 @@ The game then sends `Command::DiscoverRuin`, which the sim saves (save section 2
 notice reads "Found the Tower of Randoja" for five seconds, with the hint to stake a dig. The map view never finds
 a ruin.
 
-**Staking a dig.** While some found ruin has no dig site, the build palette (B) lists **Dig site** under
-Storage. It goes on a free small-building spot within 2 steps (`sim::DIG_REACH`) of the footprint of a found
-ruin without a site. It costs the first dig's bill. The placement marks, the help line and the palette tooltip
-follow these rules, both on the map and in the walk. Placing it posts the first dig. Like any building, its flag
-must then be connected by road.
+**Staking a dig.** Choose **Dig site** under Storage in the build palette (B), then click a found ruin.
+The preview snaps to one position at the landmark. The stone ring has room inside the circle, the shrine has
+a forecourt and the tower and beacon favour the most level dry patch at the front of their footprint.
+Both cameras mark the delivery point. A shrine puts its flag at the end of the entrance path, two rows in
+front of the arch, unless it can share an existing connection or needs another approach. The other ruins
+use the first ring outside their grounds. Staking the first dig claims a free
+flag, splits a passing road or sets one flag there. The excavation has no separate flag or path.
+If a connection is needed, the road tool starts at the ruin's flag. Draw the road to the network.
+Long routes can use intermediate flags. The game keeps the same flag and roads for later digs.
+Existing saves keep their original positions and connections.
 
 **The digs.** The bills are the same on every ruin and seed.
 
@@ -712,7 +718,7 @@ must then be connected by road.
 Dig `t` can be posted at a site once `t` ruins are found and dig `t - 1` is finished there. Several sites can dig
 at once.
 
-**Site panel.** Click a dig site with the inspect tool. The panel shows the ruin's name, which dig it is on and
+**Site panel.** Click the ruin or its dig with the inspect tool. The panel shows the ruin's name, which dig it is on and
 how far it is dug. While the bill comes in, it lists each ware as delivered, incoming or missing. Once a dig is
 finished, the panel names the next dig and its bill, with a button that posts it. If the next dig is locked, it
 says why ("Find more ruins to unlock the next dig"). After the third dig it says "All three digs are done".
@@ -722,8 +728,9 @@ Escape or Close shuts it.
 headquarters has one as soon as any ruin has one. The `?agent` state lists them; the player can't travel
 through them yet.
 
-**Looks.** The site is drawn as a well on the map and in the walk. The bill's wares lie beside it as they arrive,
-like at any building site.
+**Looks.** [The buried sun](concepts/digs/README.md) shows the same excavation in both cameras. The crew marks
+the ground with pegs and string, brings timber and exposes part of the buried pavement. On completion a plaque
+replaces the ladder. A later tier keeps the previous opening and uncovers more of the same floor.
 
 **Checks.** `./tools/test-walk.sh` also runs `--dig-test` (see [README](../README.md#testing)).
 

@@ -341,13 +341,15 @@ fn shrine_trail_x(y: f32) -> f32 {
 /// little way into the yard, wandering a touch, widest before the door and thinning out at
 /// both ends. The model's own floor wears the same track (see [`shrine`]).
 pub fn shrine_track() -> Vec<(Vec2, f32)> {
-    (0..=31)
+    // Fade out by the flag two rows in front, where the delivery road ends.
+    const END: f32 = 34.0;
+    (0..=26)
         .map(|i| {
-            let y = 44.0 - i as f32 * 2.0;
+            let y = END - i as f32 * 2.0;
             let x = shrine_trail_x(y);
             let half = 2.0 + 1.2 * ((y - 2.0) / 22.0).clamp(0.0, 1.0);
             // The front end frays out over a long stretch into the grass, not a blunt stop.
-            let (front, back) = (((44.0 - y) / 18.0).clamp(0.0, 1.0), ((y + 18.0) / 6.0).clamp(0.0, 1.0));
+            let (front, back) = (((END - y) / 12.0).clamp(0.0, 1.0), ((y + 18.0) / 6.0).clamp(0.0, 1.0));
             let ends = front * front * (3.0 - 2.0 * front) * back;
             (shrine_point(vec2(x, y)), half * (0.3 + 0.7 * ends))
         })
@@ -5395,7 +5397,7 @@ fn shrine(ground: &dyn Fn(Vec2) -> f32) -> RuinModel {
 
     // The warm olive grass over the whole island, the yard inside the wall ring and out in
     // front, with orange flowers scattered over it and tufts along its edge. Keep the
-    // feathered fringe inside the shrine's three-step reservation too.
+    // feathered fringe inside the shrine's footprint too.
     let (floor, floor_idx) = (g.vertices.len(), g.indices.len());
     yard(&mut g, Mat::Hay, vec2(SHRINE_AXIS, -6.0), &[(SHRINE_COURT, SHRINE_RADIUS + 2.0), (SHRINE_ORIGIN, 25.0)], 0.05, 3.0, (YARD, YARD_EDGE));
     // Under the slab the grass lit softly, as by the light bounced in off the yard and the

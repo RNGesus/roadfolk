@@ -3,7 +3,7 @@
 use macroquad::prelude::*;
 use sim::{
     metrics::slot_ware_label, BuildState, BuildingKind, Category, Deposit, DigTier, IssueKind, IssueSeverity, Job,
-    NodeId, Object, RegionKind, Size, SupplyIssue, Task, Terrain, Ware, WorkerState, DIG_REACH, FLAG_CAPACITY, FOOD,
+    NodeId, Object, RegionKind, Size, SupplyIssue, Task, Terrain, Ware, WorkerState, FLAG_CAPACITY, FOOD,
     GRAIN_RIPE, MINE_RADIUS, TICKS_PER_SECOND, TREE_MATURE,
 };
 
@@ -671,7 +671,7 @@ impl Game {
                 "Click a flag (connects) or free spot (new flag, keep drawing). Esc/right-click: stop".into()
             }
             (Tool::Build(BuildingKind::DigSite), _) => format!(
-                "Stake a Dig site within {DIG_REACH} steps of a found ruin (costs {}). Esc: cancel, B: pick another",
+                "Select a found ruin to start a dig (costs {}). Esc to cancel",
                 cost_text(BuildingKind::DigSite)
             ),
             (Tool::Build(k), _) => {
@@ -775,7 +775,9 @@ impl Game {
         let f = &self.world.flags[flag as usize];
         let (x, y) = self.world.map.xy(f.node);
         if let Some(bi) = f.building {
-            format!("{} flag ({x},{y})", self.world.buildings[bi as usize].spec().name)
+            let b = &self.world.buildings[bi as usize];
+            let name = b.dig.map_or(b.spec().name, |d| self.ruin_name(d.ruin));
+            format!("{name} flag ({x},{y})")
         } else {
             let region = self.regions.get(self.regions.at(f.node));
             format!("{} flag ({x},{y})", region.name)
@@ -787,8 +789,12 @@ impl Game {
         let f = &wd.flags[fid as usize];
         let snap = self.metrics.flag_snapshot(wd, fid);
         let tps = TICKS_PER_SECOND as f32;
+        let title = match f.building.and_then(|id| wd.buildings[id as usize].dig) {
+            Some(dig) => format!("{} delivery flag", self.ruin_name(dig.ruin)),
+            None => "Flag".into(),
+        };
         let mut s = format!(
-            "Flag\nGoods waiting: {}/{}{}\nRoads: {}",
+            "{title}\nGoods waiting: {}/{}{}\nRoads: {}",
             snap.occupancy,
             FLAG_CAPACITY,
             if snap.occupancy >= FLAG_CAPACITY { " (full)" } else { "" },
@@ -1056,7 +1062,7 @@ fn kind_info(k: BuildingKind) -> Vec<String> {
         Job::Warehouse if k == BuildingKind::Storehouse => out.push("Stores wares closer to where they are needed".into()),
         Job::WorksOffice => out.push("Visit to view settlement supply issues and road bottlenecks".into()),
         Job::Dig => {
-            out.push(format!("Goes within {DIG_REACH} steps of a ruin you found on foot"));
+            out.push("Connect the ruin's flag by road to supply all three digs.".into());
             out.push(format!("Digs the {} first; click it for the next dig", DigTier::of(1).name.to_lowercase()));
         }
         _ => {}

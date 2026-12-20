@@ -29,7 +29,7 @@ fn every_region_but_the_seat_gets_its_own_ruin() {
                 assert!(world.map.terrain[n as usize] == Terrain::Water || world.map.object[n as usize] == Object::None);
             }
             assert_eq!(ruin.footprint.len(), match ruin.kind {
-                RuinKind::Shrine => 37,
+                RuinKind::Shrine => 24,
                 RuinKind::StoneRing => 19,
                 _ => 7,
             });

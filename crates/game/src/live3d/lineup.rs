@@ -14,6 +14,7 @@ pub(crate) fn display_phase(kind: sim::BuildingKind, angle: f32) -> f32 {
     match kind {
         sim::BuildingKind::Bakery => super::bakery::phase(4),
         sim::BuildingKind::Well => super::well::phase(0),
+        sim::BuildingKind::DigSite => crate::digs::pose_phase(3, 3),
         _ => angle,
     }
 }
@@ -22,6 +23,22 @@ pub(crate) fn display_phase(kind: sim::BuildingKind, angle: f32) -> f32 {
 /// and keeping `scroll` within the sheet.
 pub fn draw(art: &Art, zoom: f32, only: &[sim::BuildingKind], scroll: &mut f32) {
     clear_background(Color::from_rgba(112, 136, 64, 255));
+    if only == [sim::BuildingKind::DigSite] {
+        let Some(dig) = art.live(only[0]) else { return };
+        let w = screen_width() / crate::digs::STAGES as f32;
+        let h = screen_height() / sim::DigTier::ALL.len() as f32;
+        for (stage, name) in ["Posted", "Shoring", "Find", "Signed"].into_iter().enumerate() {
+            for row in 0..sim::DigTier::ALL.len() {
+                let x = w * (stage as f32 + 0.5);
+                let y = h * row as f32;
+                let frame = dig.frame(crate::digs::pose_phase(row as u8 + 1, stage));
+                frame.draw(frame.place(vec2(x, y + h * 0.66), zoom), WHITE);
+                let text = format!("{}   {name}", row + 1);
+                draw_text(&text, x - measure_text(&text, None, 21, 1.).width * 0.5, y + 20., 21., WHITE);
+            }
+        }
+        return;
+    }
     scrolled(scroll, |shown| sheet(art, zoom, only, shown));
 }
 

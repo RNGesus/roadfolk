@@ -21,6 +21,11 @@
 @view Map: harbour light = demo&seed=7&look-at=26,11&zoom=2
 @view Village smoke = demo&seed=7&walk&circle=60,2
 @view Map: village smoke = demo&seed=7&zoom=4
+@view Dig sites = lineup&kinds=DigSite&zoom=5
+
+# Depth is baked into the mesh. Reload after changing it. The reveal time updates in play.
+dig.depth = 0.74   # 0.28..0.82  Distance from soil to the buried floor
+dig.reveal = 0.75   # 0.50..0.95  Fraction of the work before the find appears
 
 # Vapour (`live3d::ruins::Mist`): soft dots that gather at a ruin's accent and swirl up into the
 # sky. Lengths are walk units (a settler is 4.5 tall, a node 18 across).

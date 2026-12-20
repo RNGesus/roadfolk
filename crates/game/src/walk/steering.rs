@@ -163,12 +163,12 @@ fn region_entries(world: &World, regions: &sim::Regions, order: &[NodeId]) -> Ve
     entries
 }
 
-/// Would the southeast gate connect after construction? Mirror World::find_road_path's
+/// Would the delivery flag connect after construction? Mirror World::find_road_path's
 /// 40-edge search, but start at a not-yet-existing flag, block the future footprint,
 /// and accept any targetable HQ-linked flag. Never apply a command to the live world.
 fn connectable(world: &World, dist: &[u32], kind: BuildingKind, site: NodeId, mut targetable: impl FnMut(NodeId) -> bool) -> bool {
     let map = &world.map;
-    let gate = map.neighbor(site, sim::SE).unwrap();
+    let Some(gate) = world.building_gate(kind, site) else { return false };
     let linked = |id: u32| dist[id as usize] != sim::UNREACHABLE;
     // Placement can reuse a flag or split a road; neither needs a click if already linked.
     if world.flag_at(gate).is_some_and(linked)
@@ -187,8 +187,7 @@ fn connectable(world: &World, dist: &[u32], kind: BuildingKind, site: NodeId, mu
             seen[i] = true;
             if let Some(id) = world.flag_at(next) {
                 if linked(id) && targetable(next) { return true; }
-            } else if depth + 1 < 40 && map.terrain[i] != sim::Terrain::Water && map.object[i] == sim::Object::None
-                && map.road[i].is_none() && !world.ruins.blocks(next) {
+            } else if depth + 1 < 40 && sim::pods::passable(world, next) {
                 queue.push_back((next, depth + 1));
             }
         }
@@ -240,7 +239,7 @@ enum Aim {
 /// walker at `walker` isn't standing in, each with its stand.
 fn sites(world: &World, kind: BuildingKind, start: NodeId, pos: Vec2, walker: Vec2, limit: usize,
     stand: impl Fn(NodeId) -> Option<NodeId>) -> Vec<(NodeId, NodeId)> {
-    nearby(world, start, pos).into_iter().filter(|&n| crate::digs::can_place(world, kind, n) && Walk::build_clear(world, kind, n, walker))
+    nearby(world, start, pos).into_iter().filter(|&n| world.can_place(kind, n) && Walk::build_clear(world, kind, n, walker))
         .filter_map(|n| stand(n).map(|s| (n, s))).take(limit).collect()
 }
 
@@ -346,7 +345,8 @@ impl Walk {
         let start = self.node(map);
         let at = |n| if n == start { self.pos } else { point(map, n).truncate() };
         let center = point(map, site).truncate();
-        let gate = point(map, map.neighbor(site, sim::SE).unwrap()).truncate();
+        let Some(gate) = world.building_gate(kind, site) else { return false };
+        let gate = point(map, gate).truncate();
         let radius = (crate::live3d::footprint_half(kind.size()) + super::WALL_REACH) * std::f32::consts::SQRT_2;
         let distance = |a: Vec2, b: Vec2, p: Vec2| {
             let line = b - a;

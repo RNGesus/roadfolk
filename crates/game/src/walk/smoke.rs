@@ -137,22 +137,26 @@ fn capture(game: &mut Game, screenshot: Option<&str>, stage: &str) {
     let Some(path) = screenshot.map(std::path::Path::new) else { return };
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("walk");
     let image = path.with_file_name(format!("{stem}-{stage}.png"));
-    game.draw(true);
+    game.draw(!matches!(stage, "walk-gate" | "walk-site"));
     crate::save_screen(image.to_str().unwrap());
 }
 
 /// Native automation for digs (#17), with `--dig-test`: find a ruin on foot by looking at it,
-/// stake a dig beside it from the map with the build palette, connect it to the headquarters,
+/// attach a dig from the map and connect the ruin’s delivery flag to HQ,
 /// let the economy finish its first tier, then check the `?agent` state's digs and portals
 /// (`crate::digs::state_json`) and post the next tier from the site panel once a second ruin is
 /// found by walking up to it.
-pub fn dig_smoke(game: &mut Game, screenshot: Option<&str>) {
+pub fn dig_smoke(game: &mut Game, screenshot: Option<&str>, target: Option<NodeId>) {
     use crate::{digs, Action, Tool};
     use sim::{BuildingKind, Command};
     let kind = BuildingKind::DigSite;
     let center = vec2(screen_width(), screen_height()) * 0.5;
-    let gate = game.world.flags[game.world.hq_flag() as usize].node;
     assert!(game.world.found.is_empty() && !digs::site_wanted(&game.world), "a new world has found nothing");
+    // --look-at can select the landmark to exercise. Default to the shrine
+    // so the shot covers a dig inside a reserved yard.
+    let ruin = game.world.ruins.all().iter()
+        .min_by_key(|r| (Some(r.node) != target, r.kind != sim::RuinKind::Shrine))
+        .unwrap().node;
     // Overhead play finds nothing, wherever the map looks.
     game.run(Action::Walk);
     for r in game.world.ruins.all().to_vec() {
@@ -162,8 +166,6 @@ pub fn dig_smoke(game: &mut Game, screenshot: Option<&str>) {
     assert!(game.world.found.is_empty(), "the map view found a ruin");
     game.run(Action::Walk);
 
-    // The ruin to dig: the one whose nearest dig site has the shortest road to the headquarters.
-    let (ruin, site) = dig_target(&game.world, gate).expect("a ruin with a dig site that can reach the headquarters");
     let walk = game.walk.as_mut().expect("walk-test starts in first person");
     let map = &game.world.map;
     // A spot out of the near rule's reach that sees the ruin when facing it and doesn't facing away.
@@ -202,9 +204,11 @@ pub fn dig_smoke(game: &mut Game, screenshot: Option<&str>) {
     let tile = game.palette().tiles.into_iter().find(|(_, k)| *k == kind).expect("Dig site in the palette").0;
     game.left_click(tile.center());
     assert!(game.tool == Tool::Build(kind));
-    game.view.cam = game.node_pos[site as usize];
+    let site = game.world.dig_spot(ruin).expect("a place to dig");
+    let network = (game.world.flags.len(), game.world.roads.len());
+    game.view.cam = game.node_pos[ruin as usize];
     game.hover = game.hover_at(center);
-    assert_eq!(game.hover, Some(site), "dig site picking");
+    assert_eq!(game.hover, Some(site), "the ruin selects its dig spot");
     game.left_click(center);
     let id = game.world.dig_site(ruin).expect("the dig site was placed");
     let b = &game.world.buildings[id as usize];
@@ -212,21 +216,34 @@ pub fn dig_smoke(game: &mut Game, screenshot: Option<&str>) {
     assert!(!digs::site_wanted(&game.world), "one site per ruin");
     assert!(game.palette().tiles.iter().all(|(_, k)| *k != kind), "the palette still offers a dig site");
     let flag = b.flag;
-    assert_eq!(game.road_start, Some(game.world.flags[flag as usize].node));
-    game.view.cam = game.node_pos[gate as usize];
+    let delivery = game.world.flags[flag as usize].node;
+    assert_eq!((game.world.flags.len(), game.world.roads.len()), (network.0 + 1, network.1));
+    assert_eq!(game.road_start, Some(delivery));
+    let landmark = game.world.ruins.at(ruin).unwrap();
+    if let Some(entry) = landmark.shrine_entry(&game.world.map) {
+        assert_eq!(delivery, entry);
+    } else {
+        assert!(!game.world.ruins.blocks(delivery));
+    }
+    let hq = game.world.flags[game.world.hq_flag() as usize].node;
+    game.view.cam = game.node_pos[hq as usize];
     game.hover = game.hover_at(center);
-    assert_eq!(game.hover, Some(gate), "HQ flag picking");
+    assert_eq!(game.hover, Some(hq));
     game.left_click(center);
-    assert!(game.world.connected_to_hq(flag), "dig-test road did not connect");
-
-    // The site panel shows the bill while carriers bring it.
+    assert!(game.world.connected_to_hq(flag), "the ruin's flag did not connect");
+    assert_eq!(game.world.roads.len(), network.1 + 1);
     game.run(Action::Tool(Tool::Inspect));
-    game.msg = None;
-    game.view.cam = game.node_pos[site as usize];
+    game.view.cam = game.node_pos[delivery as usize];
+    assert_eq!(game.hover_at(center), Some(delivery), "the flag remains selectable");
+    game.view.cam = game.node_pos[ruin as usize];
     game.hover = game.hover_at(center);
     game.left_click(center);
-    assert_eq!(game.site_open, Some(id), "clicking the dig site opens its panel");
+    assert_eq!(game.site_open, Some(id), "clicking the ruin opens its dig");
+    game.msg = None;
+    game.hover = None;
+    capture_map(game, screenshot, "pegs");
     let mut shown = false;
+    let mut found = false;
     for _ in 0..40_000 {
         if game.world.buildings[id as usize].is_active() {
             break;
@@ -238,10 +255,23 @@ pub fn dig_smoke(game: &mut Game, screenshot: Option<&str>) {
             game.hover = None;
             capture_map(game, screenshot, "site");
         }
+        if !found && game.building_phase(id as usize) == digs::pose_phase(1, 2) {
+            found = true;
+            capture_map(game, screenshot, "find");
+        }
         game.step_sim();
     }
     assert!(game.world.buildings[id as usize].is_active(), "dig-test tier 1 did not finish");
     assert!(game.site_panel().expect("site panel").post.is_none(), "tier 2 needs a second ruin");
+
+    assert!(shown && found, "missed a dig stage");
+    // Long routes can finish after dark. Compare the signed landmarks at noon.
+    if screenshot.is_some() {
+        while !game.world.tick.is_multiple_of(crate::sunlight::DAY) {
+            game.step_sim();
+        }
+    }
+    capture_map(game, screenshot, "signed");
 
     // What `?agent` reports: the ruin found, its first dig done, a portal there and at home.
     let state = digs::state_json(&game.world);
@@ -259,6 +289,28 @@ pub fn dig_smoke(game: &mut Game, screenshot: Option<&str>) {
 
     // Walking up to a second ruin finds it, which unlocks the next dig here.
     game.run(Action::Walk);
+    let walk = game.walk.as_mut().unwrap();
+    let map = &game.world.map;
+    if screenshot.is_some() {
+        // The open side faces south. Keep the walker clear of the site and neighbouring props.
+        let centre = point(map, site).truncate();
+        if let Some(pos) = [0., -5., 5., -9., 9.].into_iter().map(|x| centre + vec2(x, -15.))
+            .find(|&p| Walk::obstruction(&game.world, p) <= 0.) {
+            walk.pos = pos;
+            aim_at(walk, map, site, 2.5);
+            capture(game, screenshot, "walk-site");
+        }
+    }
+    if screenshot.is_some() && game.world.ruins.at(ruin).unwrap().kind == sim::RuinKind::Shrine {
+        let map = &game.world.map;
+        let pos = point(map, delivery).truncate() + vec2(12., -38.);
+        if Walk::obstruction(&game.world, pos) <= 0. {
+            let walk = game.walk.as_mut().unwrap();
+            walk.pos = pos;
+            aim_at(walk, map, ruin, 12.);
+            capture(game, screenshot, "walk-gate");
+        }
+    }
     let walk = game.walk.as_mut().unwrap();
     let map = &game.world.map;
     let (other, near) = game
@@ -281,11 +333,14 @@ pub fn dig_smoke(game: &mut Game, screenshot: Option<&str>) {
     game.discover_ruins();
     assert!(game.world.found.contains(&other), "walking up to a ruin did not find it");
     game.run(Action::Walk);
+    game.view.cam = game.node_pos[ruin as usize];
     let post = game.site_panel().and_then(|p| p.post).expect("a button to post the next dig");
     game.hover = None;
     capture_map(game, screenshot, "post");
     game.left_click(post.center());
     let b = &game.world.buildings[id as usize];
+    assert_eq!(b.flag, flag);
+    assert_eq!((game.world.flags.len(), game.world.roads.len()), (network.0 + 1, network.1 + 1));
     assert_eq!((b.dig.map(|d| d.tier), b.is_active()), (Some(2), false), "the next dig was not posted");
     assert!(game.world.apply(Command::PostDig { site: id }).is_err(), "posted twice");
     assert_eq!(game.world.portals().len(), 2, "the portals stay open");
@@ -297,31 +352,6 @@ pub fn dig_smoke(game: &mut Game, screenshot: Option<&str>) {
     game.left_click(center);
     assert!(game.stock_open && game.site_open.is_none(), "the stock opened under the dig panel");
     println!("dig-test passed: found ruin {} on foot, staked a dig at node {site}, finished tier 1 (2 portals), posted tier 2", at(ruin));
-}
-
-/// The ruin, and the dig site beside it, whose site flag has the shortest road to `gate` (found
-/// on a copy of the world).
-fn dig_target(world: &World, gate: NodeId) -> Option<(NodeId, NodeId)> {
-    let map = &world.map;
-    world
-        .ruins
-        .all()
-        .iter()
-        .filter_map(|r| {
-            let mut copy = world.clone();
-            copy.apply(sim::Command::DiscoverRuin(r.node)).ok()?;
-            (0..map.len() as NodeId)
-                .filter(|&n| crate::digs::can_place(&copy, sim::BuildingKind::DigSite, n))
-                .filter_map(|n| {
-                    let flag = map.neighbor(n, sim::SE)?;
-                    let mut site = copy.clone();
-                    site.apply(sim::Command::PlaceBuilding(sim::BuildingKind::DigSite, n)).ok()?;
-                    Some((site.find_road_path(flag, gate)?.len(), r.node, n))
-                })
-                .min()
-        })
-        .min()
-        .map(|(_, ruin, site)| (ruin, site))
 }
 
 /// Turns the walker to look at `z` above node `n`.

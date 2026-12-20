@@ -902,16 +902,12 @@ impl Scene {
             if !visible(ground) {
                 continue;
             }
-            strip(
-                map,
-                b.node,
-                world.flags[b.flag as usize].node,
-                0.83,
-                0.10,
-                Color::from_rgba(179, 151, 107, 255),
-            );
+            if b.kind != BuildingKind::DigSite {
+                strip(map, b.node, world.flags[b.flag as usize].node, 0.83, 0.10, Color::from_rgba(179, 151, 107, 255));
+            }
             let radius = live3d::footprint_half(b.kind.size());
             let active = b.is_active();
+            let show_full_pose = active || b.kind == BuildingKind::DigSite;
             // On a slope the building stands level on its highest ground, on a stone footing
             // down to the lowest, its top a yard of beaten earth.
             let p = base(map, b);
@@ -921,7 +917,11 @@ impl Scene {
                 // building site's bare.
                 apron(map, &self.looks, ground.truncate(), radius, if active { 0.65 } else { 0.9 }, i as u32);
             } else {
-                skirt(map, ground, radius, p.z, Color::from_rgba(166, 150, 122, 255), true);
+                // Continue the earth bank down the slope. A masonry foundation
+                // would make the buried pavement look newly built.
+                let stone = b.kind != BuildingKind::DigSite;
+                let [r, g, b] = if stone { [166, 150, 122] } else { live3d::Mat::Soil.rgb() };
+                skirt(map, ground, radius, p.z, Color::from_rgba(r, g, b, 255), stone);
                 let turn = Vec2::from_angle(MODEL_YAW);
                 let corners = [vec2(-1., -1.), vec2(1., -1.), vec2(1., 1.), vec2(-1., 1.)];
                 face(corners.map(|c| (ground.truncate() + turn.rotate(c * radius)).extend(p.z + 0.06)), Color::from_rgba(145, 134, 94, 255));
@@ -933,7 +933,7 @@ impl Scene {
             let mut instance = Instance::at(transform);
             instance.lighting = model.lighting();
             instance.condition = crate::sunlight::condition(world, b);
-            if active {
+            if show_full_pose {
                 if let Some(shade) = &model.shade {
                     shade.draw(&self.shade, view.light, p, MODEL_YAW, radius, Some((map, b.node)));
                     gl_use_material(&self.material);
@@ -948,13 +948,13 @@ impl Scene {
                 let at = p + Vec2::from_angle(MODEL_YAW).rotate(at.truncate()).extend(at.z);
                 instance.lamp = at.extend(strength * intensity * (1. + 1.4 * view.light.phase.w));
             }
-            self.gpu.draw(view, [model.at(if active { angle } else { 0. })], instance);
+            self.gpu.draw(view, [model.at(if show_full_pose { angle } else { 0. })], instance);
             model.resident(game, b.kind, b.worker.unwrap_or(b.node), instance, view);
             if active && b.kind == BuildingKind::Mill {
                 // The sails go up last, with the mill done.
                 self.sails(view, Instance::at(transform), angle);
             }
-            if !active {
+            if !show_full_pose {
                 unsafe { get_internal_gl().quad_gl.push_model_matrix(transform) };
                 // Scaffolding a little above the work done, so the walls rise inside it.
                 let wood = Color::from_rgba(150, 100, 57, 255);
@@ -1399,7 +1399,7 @@ impl Scene {
                     patch(map, p.truncate() + vec2(1.4, 1.4), 0.6 + r.amount as f32 * 0.14, 0.2, c);
                 }
                 let valid = match game.tool {
-                    Tool::Build(k) => crate::digs::can_place(world, k, n) && super::Walk::build_clear(world, k, n, view.eye.truncate()),
+                    Tool::Build(k) => world.can_place(k, n) && super::Walk::build_clear(world, k, n, view.eye.truncate()),
                     _ => world.can_place_flag(n),
                 };
                 if valid {
@@ -1419,7 +1419,7 @@ impl Scene {
         if let Some(n) = game.hover {
             let red = Color::from_rgba(240, 94, 77, 255);
             let valid = match game.tool {
-                Tool::Build(k) => crate::digs::can_place(world, k, n) && super::Walk::build_clear(world, k, n, view.eye.truncate()),
+                Tool::Build(k) => world.can_place(k, n) && super::Walk::build_clear(world, k, n, view.eye.truncate()),
                 Tool::Flag => world.can_place_flag(n),
                 Tool::Road => match game.road_start {
                     None => world.flag_at(n).is_some(),
@@ -1445,8 +1445,12 @@ impl Scene {
                     for f in world.footprint(k.size(), n) {
                         outline(map, f, color);
                     }
-                    if let Some(f) = map.neighbor(n, sim::map::SE) {
-                        strip(map, n, f, 0.35, 0.26, color);
+                    if let Some(f) = world.building_gate(k, n) {
+                        if k == BuildingKind::DigSite {
+                            outline(map, f, color);
+                        } else {
+                            strip(map, n, f, 0.35, 0.26, color);
+                        }
                     }
                     // The building itself, see-through and tinted, standing where it would.
                     let p = footing(map, n, live3d::footprint_half(k.size()), MODEL_YAW);
@@ -1535,7 +1539,7 @@ pub(super) fn sunk(map: &Map, p: Vec3, r: f32) -> Vec3 {
 /// How tall `b` is drawn when its finished model is `full` tall: under construction, its
 /// scaffolding, a little above the work done. Picking uses the same, so clicks pass over a site.
 pub(super) fn drawn_height(full: f32, b: &sim::Building) -> f32 {
-    if b.is_active() {
+    if b.is_active() || b.kind == BuildingKind::DigSite {
         full
     } else {
         (full * b.build_fraction() + 1.2).max(2.4)

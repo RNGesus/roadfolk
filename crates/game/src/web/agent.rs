@@ -147,12 +147,12 @@ pub(super) fn snapshot(app: &App, full_roads: bool, focus: Option<&Focus>, pod_p
         if let Some(w) = walk {
             for (i, (n, stand)) in w.build_sites(world, &grid, &dist, kind, focus).into_iter().enumerate() {
                 if i > 0 { json.push(','); }
-                if focus.is_none() {
+                if focus.is_none() && kind != sim::BuildingKind::DigSite {
                     json.push_str(&target(n, stand));
                     continue;
                 }
-                // With a focus: the site's flag, the road to a focus target and a Farm's field room.
-                let gate = world.map.neighbor(n, sim::SE);
+                // A ruin's flag can be on any side, so include it even without a focus.
+                let gate = world.building_gate(kind, n);
                 let room = if kind == sim::BuildingKind::Farm { format!(r#","room":{}"#, farm_room(world, n)) } else { String::new() };
                 write!(json, r#"{{"tile":{},"stand":{},"gate":{}{}{room}}}"#, tile(Some(n)), tile(Some(stand)), tile(gate),
                     linked(Some(kind), n)).unwrap();
@@ -261,6 +261,9 @@ pub(super) fn snapshot(app: &App, full_roads: bool, focus: Option<&Focus>, pod_p
     for (i, b) in world.buildings.iter().enumerate() {
         if i > 0 { json.push(','); }
         write!(json, r#"{{"kind":"{:?}","tile":{},"#, b.kind, tile(Some(b.node))).unwrap();
+        if b.dig.is_some() {
+            write!(json, r#""gate":{},"#, tile(Some(world.flags[b.flag as usize].node))).unwrap();
+        }
         let linked = dist[b.flag as usize] != UNREACHABLE;
         if !linked { json.push_str(r#""connected":false,"#); }
         let (status, reason) = match b.state {

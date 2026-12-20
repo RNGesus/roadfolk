@@ -285,10 +285,13 @@ Pass an output directory as the first argument to write the PNGs elsewhere.
 
 The script then runs the dig test (`--dig-test`, see [docs/ruins.md](docs/ruins.md#digs)). The map view
 finds no ruin; on foot, a ruin seen from afar is found only when looked at. Then it stakes a dig site
-from the map's build palette, connects it to headquarters and runs until tier 1 is finished. It asserts
+by selecting the ruin with the map's Dig site tool, connects the ruin's flag to HQ and waits for tier 1.
+It checks that the same flag serves the next tier. It asserts
 on the digs part of the `?agent` state: the ruin is found, its tier 1 is done and there are 2 portals.
 Walking up to a second ruin finds it, and the site panel's button posts tier 2. It writes `dig-found.png`,
-`dig-site.png` (the panel during the dig), `dig-post.png` (the panel with the Post button) and `dig.png`.
+`dig-pegs.png`, `dig-site.png`, `dig-find.png`, `dig-signed.png`, a `dig-walk-site.png` close-up where there is
+room to stand, `dig-walk-gate.png` for the shrine entrance when clear, `dig-post.png` (the panel with the Post button) and `dig.png`. Add `--look-at 18,5` on seed 7
+to try the stone ring instead of the shrine.
 
 A world exported from a live `?agent` trial (`tools/export-save.mjs`) replays headlessly with
 `ROADFOLK_SAVE=target/steer/final.rfworld cargo test -p sim --test replay -- --ignored --nocapture`;

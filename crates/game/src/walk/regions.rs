@@ -123,7 +123,7 @@ impl Found {
     pub fn draw(&self, world: &World, ui: f32) {
         let Some(ruin) = world.ruins.at(self.ruin) else { return };
         let text = format!("Found {}", ruin.name);
-        let under = "Stake a dig site beside it: B, then Dig site";
+        let under = "Press B, choose Dig site and select the ruin";
         banner(&text, Some(under), fade(self.elapsed, Self::SHOWN), (crate::TOP_BAR + 66.) * ui, ui);
     }
 }

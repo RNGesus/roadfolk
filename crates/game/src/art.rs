@@ -601,8 +601,7 @@ fn building_png(kind: BuildingKind) -> &'static [u8] {
         Armory => sprite!("armory"),
         Mint => sprite!("mint"),
         WorksOffice => sprite!("storehouse"),
-        // A stand-in until the dig stages are modelled (#17 step 3).
-        DigSite => sprite!("well"),
+        DigSite => sprite!("dig_site"),
     }
 }
 
