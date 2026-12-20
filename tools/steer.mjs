@@ -120,7 +120,7 @@ export function nearer(near) {
   return (a, b) => ground(a) - ground(b) || a[1] - b[1] || a[0] - b[0];
 }
 
-/** Every building's flag is its southeast neighbour. */
+/** Default southeast flag. Dig sites report their ruin’s gate explicitly. */
 export const gateOf = ([col, row]) => [col + (row % 2), row + 1];
 
 /**

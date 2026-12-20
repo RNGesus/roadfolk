@@ -168,7 +168,11 @@ impl Found {
             return;
         };
         let text = format!("Found {}", ruin.name);
-        let under = "Stake a dig site beside it: B, then Dig site";
+        let under = if world.dig_spot(self.ruin).is_some() {
+            "Press B, choose Dig site and select the ruin"
+        } else {
+            "Clear room beside the ruin for a dig and its delivery flag"
+        };
         banner(
             &text,
             Some(under),

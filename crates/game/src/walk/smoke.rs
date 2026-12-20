@@ -338,6 +338,23 @@ pub fn dig_smoke(game: &mut Game, screenshot: Option<&str>, travel: bool) {
         close_portal(game, screenshot, gate, "dormant");
     }
 
+    // A pick on the visible stones in the walk and a map click select the same site.
+    game.run(Action::Tool(Tool::Build(kind)));
+    let map = &game.world.map;
+    let walk = game.walk.as_mut().unwrap();
+    let visible = game.world.nodes_within(ruin, 5).into_iter().any(|n| {
+        let pos = point(map, n).truncate();
+        if map.dist(n, ruin) < 3 || Walk::obstruction(&game.world, pos) > 0. {
+            return false;
+        }
+        walk.pos = pos;
+        aim_at(walk, map, ruin, 6.);
+        walk.pick(&game.world, center) == Some(ruin)
+    });
+    assert!(visible, "a view of the ruin within picking distance");
+    assert_eq!(game.hover_at(center), Some(site), "stake on foot");
+    game.run(Action::Tool(Tool::Inspect));
+
     // Stake the dig from the map, with the build palette and a click, as the player does.
     game.run(Action::Walk);
     assert!(game.walk.is_none());
@@ -351,9 +368,10 @@ pub fn dig_smoke(game: &mut Game, screenshot: Option<&str>, travel: bool) {
         .0;
     game.left_click(tile.center());
     assert!(game.tool == Tool::Build(kind));
-    game.view.cam = game.node_pos[site as usize];
+    game.view.cam = game.node_pos[ruin as usize];
     game.hover = game.hover_at(center);
-    assert_eq!(game.hover, Some(site), "dig site picking");
+    assert_eq!(game.hover, Some(site), "the dig snaps to the ruin");
+    let preview = game.world.building_gate(kind, site).unwrap();
     game.left_click(center);
     let id = game.world.dig_site(ruin).expect("the dig site was placed");
     let b = &game.world.buildings[id as usize];
@@ -367,7 +385,8 @@ pub fn dig_smoke(game: &mut Game, screenshot: Option<&str>, travel: bool) {
         "the palette still offers a dig site"
     );
     let flag = b.flag;
-    assert_eq!(game.road_start, Some(game.world.flags[flag as usize].node));
+    assert_eq!(game.road_start, Some(preview));
+    assert_eq!(game.world.flags[flag as usize].node, preview);
     game.view.cam = game.node_pos[gate as usize];
     game.hover = game.hover_at(center);
     assert_eq!(game.hover, Some(gate), "HQ flag picking");
@@ -380,6 +399,18 @@ pub fn dig_smoke(game: &mut Game, screenshot: Option<&str>, travel: bool) {
     // The site panel shows the bill while carriers bring it.
     game.run(Action::Tool(Tool::Inspect));
     game.msg = None;
+    game.view.cam = game.node_pos[preview as usize];
+    assert_eq!(
+        game.hover_at(center),
+        Some(preview),
+        "flag stays selectable"
+    );
+    game.view.cam = game.node_pos[ruin as usize];
+    assert_eq!(
+        game.hover_at(center),
+        Some(site),
+        "inspect through the ruin"
+    );
     game.view.cam = game.node_pos[site as usize];
     game.hover = game.hover_at(center);
     game.left_click(center);
@@ -491,6 +522,7 @@ pub fn dig_smoke(game: &mut Game, screenshot: Option<&str>, travel: bool) {
     game.hover = None;
     capture(game, screenshot, "post");
     game.left_click(post.center());
+    assert_eq!(game.world.buildings[id as usize].flag, flag);
     let b = &game.world.buildings[id as usize];
     assert_eq!(
         (b.dig.map(|d| d.tier), b.is_active()),
@@ -592,16 +624,11 @@ fn dig_target(world: &World, gate: NodeId, distant: bool) -> Option<(NodeId, Nod
         .filter_map(|r| {
             let mut copy = world.clone();
             copy.apply(sim::Command::DiscoverRuin(r.node)).ok()?;
-            (0..map.len() as NodeId)
-                .filter(|&n| crate::digs::can_place(&copy, sim::BuildingKind::DigSite, n))
-                .filter_map(|n| {
-                    let flag = map.neighbor(n, sim::SE)?;
-                    let mut site = copy.clone();
-                    site.apply(sim::Command::PlaceBuilding(sim::BuildingKind::DigSite, n))
-                        .ok()?;
-                    Some((site.find_road_path(flag, gate)?.len(), r.node, n))
-                })
-                .min()
+            let n = copy.dig_spot(r.node)?;
+            copy.apply(sim::Command::PlaceBuilding(sim::BuildingKind::DigSite, n))
+                .ok()?;
+            let flag = copy.flags[copy.buildings.last()?.flag as usize].node;
+            Some((copy.find_road_path(flag, gate)?.len(), r.node, n))
         })
         .min_by_key(|&(steps, ruin, _)| {
             if distant {

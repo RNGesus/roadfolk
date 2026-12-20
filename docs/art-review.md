@@ -70,6 +70,69 @@ FFMPEG=/path/to/ffmpeg python3 -I tools/variants.py --view "demo&seed=7&walk&loo
 - The user answers with a name, or "that one, but less of X". The winning values go into `assets/tune.txt`
   and are committed; variant files stay out of the repo.
 
+### Compare two models through a full turn
+
+The native turntable uses the walk's meshes and lighting. It prepares each model once
+and moves the camera round it with the scene held still. Framing depends on the subject
+and the viewport, so a change to the roof height leaves the ground in the same place.
+
+Capture a baseline before changing the model. Use a fresh directory for each round.
+
+```sh
+cargo run --release --locked -p roadfolk -- --walk-lineup target/ore-v1 \
+    --kinds IronMine,CoalMine --turntable 24 --size 960x800 --seed 7
+# Edit the model, then capture with the same options.
+cargo run --release --locked -p roadfolk -- --walk-lineup target/ore-v2 \
+    --kinds IronMine,CoalMine --turntable 24 --size 960x800 --seed 7
+python3 -I tools/turntable.py IronMine target/ore-v1 target/ore-v2 --out target/iron.html
+```
+
+Open `target/iron.html` directly. Both views move together. Drag to turn, scroll over a
+detail to zoom, and Shift-drag or choose **Pan** to move it into view. The arrow keys step
+one frame, plus and minus zoom, and Home resets the view. On a narrow screen the views stack.
+The file includes its PNGs and works offline. Keep generated files under `target/`.
+
+To see where a part goes behind another, repeat each capture with `--debug-parts`
+into a separate directory. Pass these directories in the same order as the lit views.
+The **Parts** button keeps the angle, pan and zoom while switching both views.
+
+```sh
+python3 -I tools/turntable.py IronMine target/ore-v1 target/ore-v2 \
+    --parts target/parts-v1 target/parts-v2 --out target/iron.html
+```
+
+Colours follow the kit's part IDs, which repeat after 255 and can change between
+versions. Separate meshes such as sails, animals and residents keep their usual colours.
+
+For an unobstructed look at the animals, replace `--kinds …` with `--animals`.
+This captures the walk's standing and grazing poses without a pen, trees or a carried load.
+
+```sh
+cargo run --release --locked -p roadfolk -- --walk-lineup target/herds \
+    --animals --turntable 24 --size 960x800 --seed 7
+python3 -I tools/turntable.py PackDonkey target/herds --out target/donkey.html
+```
+
+Choose `Stag`, `Doe`, `GrazingStag`, `GrazingDoe`, `PackDonkey`, `Donkey`, `Foal`,
+`Pig` or `Piglet`. Adults and young of one species share a camera. Parts mode applies
+only to buildings. Check moving animals with a separate clip from the walk.
+
+The default uses the same pose renderer as the pens. To compare the 3D source
+against the drawing seen at eye level, repeat the capture with `--sculpts` in
+a second directory. Animals drawn as meshes give the same picture in both modes.
+
+```sh
+cargo run --release --locked -p roadfolk -- --walk-lineup target/sculpts \
+    --animals --sculpts --turntable 24 --size 960x800 --seed 7
+python3 -I tools/turntable.py PackDonkey target/sculpts target/herds --out target/pack.html
+```
+
+The front is 0°. At 24 frames each step covers 15°. The native capture accepts 4–120 frames.
+Use a multiple of eight to include head-on views of each wall. Pass one directory for a
+single model, or two with `--blind` for a random A/B order. The key prints only in the terminal.
+Keep the seed, size, number of frames and `--warmup` ticks the same for comparisons.
+The regular four-view lineup, map at zoom 2.8 and moving gameplay clips still matter.
+
 ## 4. Tune live
 
 Numbers that are a matter of taste (opacity, size, rise, colour mix, sway) live in `assets/tune.txt`, not in

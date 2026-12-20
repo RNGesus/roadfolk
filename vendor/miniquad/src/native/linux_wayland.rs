@@ -1132,11 +1132,12 @@ where
         }
 
         let mut libegl = egl::LibEgl::try_load().ok()?;
-        let (context, config, egl_display) = egl::create_egl_context(
+        let (context, config, egl_display) = egl::create_egl_context_with_depth(
             &mut libegl,
             wdisplay as *mut _,
             conf.platform.framebuffer_alpha,
             conf.sample_count,
+            if display.seat.is_null() { 24 } else { 16 },
         )
         .unwrap();
 

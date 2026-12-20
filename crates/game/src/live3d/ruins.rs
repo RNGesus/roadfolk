@@ -521,16 +521,18 @@ fn shrine_trail_x(y: f32) -> f32 {
 /// (middle, half width) every 2 units from well out in front, up to the door, through it and a
 /// little way into the yard, wandering a touch, widest before the door and thinning out at
 /// both ends. The model's own floor wears the same track (see [`shrine`]).
-pub fn shrine_track() -> &'static [(Vec2, f32); 32] {
-    static TRACK: std::sync::OnceLock<[(Vec2, f32); 32]> = std::sync::OnceLock::new();
+pub fn shrine_track() -> &'static [(Vec2, f32); 27] {
+    // End the approach at the delivery flag two rows in front of the shrine.
+    const END: f32 = 34.0;
+    static TRACK: std::sync::OnceLock<[(Vec2, f32); 27]> = std::sync::OnceLock::new();
     TRACK.get_or_init(|| {
         std::array::from_fn(|i| {
-            let y = 44.0 - i as f32 * 2.0;
+            let y = END - i as f32 * 2.0;
             let x = shrine_trail_x(y);
             let half = 2.0 + 1.2 * ((y - 2.0) / 22.0).clamp(0.0, 1.0);
             // The front end frays out over a long stretch into the grass, not a blunt stop.
             let (front, back) = (
-                ((44.0 - y) / 18.0).clamp(0.0, 1.0),
+                ((END - y) / 12.0).clamp(0.0, 1.0),
                 ((y + 18.0) / 6.0).clamp(0.0, 1.0),
             );
             let ends = front * front * (3.0 - 2.0 * front) * back;
@@ -9219,7 +9221,7 @@ fn shrine(ground: &dyn Fn(Vec2) -> f32) -> RuinModel {
 
     // The warm olive grass over the whole island, the yard inside the wall ring and out in
     // front, with orange flowers scattered over it and tufts along its edge. Keep the
-    // feathered fringe inside the shrine's three-step reservation too.
+    // feathered fringe inside the shrine's footprint too.
     let (floor, floor_idx) = (g.vertices.len(), g.indices.len());
     yard(
         &mut g,

@@ -346,13 +346,15 @@ mod tests {
         let (base, yaw) = place(&world.map, shrine);
         let frame = transform(base, yaw);
         let model = live3d::ruins::model(shrine.kind, shrine.variant);
-        let assert_reserved = |p: Vec3| {
+        let mut occupied = std::collections::BTreeSet::new();
+        let mut assert_reserved = |p: Vec3| {
             let at = frame.transform_point3(p).truncate();
             let (node, _) = super::super::ground::surface(&world.map, at).unwrap();
             assert!(
                 shrine.footprint.contains(&node),
                 "the shrine reaches unreserved ground at {p:?}"
             );
+            occupied.insert(node);
         };
         for v in &model.geo.vertices {
             assert_reserved(v.position);
@@ -362,5 +364,6 @@ mod tests {
                 assert_reserved((c + d * half * 1.45).extend(0.0));
             }
         }
+        assert_eq!(occupied.len(), shrine.footprint.len());
     }
 }

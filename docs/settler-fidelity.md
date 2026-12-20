@@ -29,9 +29,12 @@ At `a8d683b`, settlers baked in `crates/game/src/pixfolk.rs` (`DENSITY = 1.4`, `
 3. **One outfit for every trade.** Only the shirt tint (`worker_shirt()`) varied; carriers and all workers shared the same cap, shirt, belt, trousers and boots.
 4. **Flat brightness bands.** Three unshifted brightness bands and near-black outlines everywhere flattened silhouettes and swallowed facial features.
 
-## What shipped
+## How the figures are built
 
-All implementation lives in `crates/game/src/pixfolk.rs`, wired into `art.rs`, `main.rs`, `figures.rs`, `live3d/lineup.rs` and `walk/scene.rs`.
+The figure, palettes and sprite bakes live in `crates/game/src/pixfolk.rs`.
+`crates/vox/src/models.rs` sets the hands and tools for field work. The
+[matched captures](concepts/settlers/field-and-road/README.md) show how the
+same poses read at the two camera heights.
 
 ### 1. Resolution and texel snapping
 
@@ -42,7 +45,13 @@ All implementation lives in `crates/game/src/pixfolk.rs`, wired into `art.rs`, `
 ### 2. 2D face pass and softened skin outline
 
 - `shade_grid()` runs a 2D texel-space face pass anchored at `(anchor.0, anchor.1 - HEAD_Z * hh)`, restricted to texels belonging to `grid.head_part` (`Mat::Skin`) so raised hands and tools in work poses are never overwritten.
-- **Front three-quarter views (`facing 0 | 1`):** two 1 × 2 `INK` eyes strictly inside the skin silhouette with a 2-texel skin bridge, a darker brow row directly above, soft cast shadow under hat brims/hoods/hairlines, bright cheek/bridge highlights, and either a warm chin shade or a trimmed jaw-and-chin beard separated from the eyes by a skin-shadow row (`eye_y + 2`).
+- In front three-quarter views, the two 1 × 2 ink eyes sit on a continuous
+  warm skin tone. Keep the two pixels between the eyes and the row immediately
+  below them even. A lone dark pixel there makes the face look tired.
+  Preserve the carrier's original bar-shaped moustache, including the two lower
+  tones and the bare chin below it. The upper edge subtracts (48, 36, 28) from
+  the cheek shadow, which gives the bare-headed carrier a warm brown
+  (`#6c442c`). Check both the unobstructed face and the raised hand under a load.
 - **Rear three-quarter views (`facing 2 | 3`):** subtle temple/cheek shading on the visible crescent and crisp hairline/nape contrast.
 - **Softened skin outline:** outer silhouette pixels bordering only `Mat::Skin` use `skin_ink()` (warm dark brown derived from the settler's skin tone) instead of `INK`, so the silhouette encloses the face without competing with the far eye.
 
@@ -52,7 +61,7 @@ Each settler selects an `Outfit` from its `Trade` (and for carriers, `id % 3 == 
 
 | Trade | Headgear | Over the shirt | Sleeves |
 | --- | --- | --- | --- |
-| **Carrier (cap)** | Peaked cloth cap | Diagonal satchel strap + hip satchel | Cuffed |
+| **Carrier (cap)** | Tapered felt cap with a brim, leather band and brass pin | Diagonal satchel strap + hip satchel | Cuffed |
 | **Carrier (bare)** | Tousled bare hair (`id % 3 == 1`) | Diagonal satchel strap + hip satchel | Cuffed |
 | **Farm** | Wide-brimmed straw hat with band | Dark open vest | Rolled |
 | **Woodcutter** | Domed knit cap with fur cuff & bobble + sculpted beard | Sleeveless leather jerkin with shoulder pads | Rolled |
@@ -63,22 +72,27 @@ Each settler selects an `Outfit` from its `Trade` (and for carriers, `id % 3 == 
 
 Only `BuildingKind::Quarry` maps to `Trade::Quarry`; other non-field trades fall back to `Trade::Carrier` and use carrier outfits / bare-headed carrier counter staff.
 
-- **Variants at zero extra ray-march cost:** `render_person_variants()` ray-marches each pose once into a `TexelGrid` and shades **`VARIANTS = 3`** palette variants (skin tone, hair colour, trade-specific accent/cap colour, and beard toggle) sharing one neutral-grey `Mat::Shirt` tint layer.
-- The map and walk share the outfit, variant, facing and walk phase. The map uses `Art::settler` and the walk looks up the corresponding atlas cells with `pixfolk::walk_cells`. Both use `PixelFolk::worker` for field work.
+- **Variants at zero extra ray-march cost:** `render_person_variants()` ray-marches each pose once into a `TexelGrid` and shades **`VARIANTS = 3`** palette variants (skin tone, hair colour, trade-specific accent/cap colour, and moustache) sharing one neutral-grey `Mat::Shirt` tint layer.
+- The map and walk share the outfit, variant, facing and walk phase. The map uses `Art::settler` and the walk looks up the corresponding atlas cells with `pixfolk::walk_cells`. For field work the map uses `PixelFolk::worker` and the walk uses `pixfolk::work_cells`.
 
 ### 4. Hue-shifted shading, rim light and inner seams
 
 - **Four hue-shifted `BANDS`:** shadows shift cooler and more saturated toward `COOL_SHADOW`; highlights shift warmer toward `WARM_SUN`; midtone stays faithful to `live3d::Mat`, all 6-bit quantized (`quant6`). Neutral `Mat::Shirt` skips additive tint mixes so draw-time shirt tinting stays clean.
 - **Rim light:** upper-left (`SUN`) outer top/left edges that received direct sun (`t.sunlit`) get a 1-texel warm `rim_shade` (never darker than the band it replaces; omitted on `Mat::Skin`).
 - **Inner seams:** part-overlap lines use `inner_line_shade()` (`0.72×` the garment's own deep shadow band) rather than near-black `INK`.
-- **3D walk animals:** `walk_albedo()` preserves the original neutral `0.84` multiplier for GPU-lit animal meshes in `walk/models.rs`.
 
 ### 5. Bake performance and pacing
 
 - `ray_march()` computes a padded conservative AABB of positive primitives so empty rays reject immediately.
+- The sprite distance index skips faraway solids that cannot affect a short ray.
+  Scenes with cuts keep the full search radius. A pose reuses its sample buffers
+  and only the nearest sample of the winning material needs a part lookup.
 - **Startup (`Settlers::bake()`):** bakes 40 capped carrier slots and 12 counter poses (3 variants each) before the first frame.
-- **Background (`PixelBake` / `BakeQueue`):** incrementally ray-marches and uploads the remaining 504 jobs (bare-headed carriers, 6 worker trades, 7 work poses, deer, donkeys, pen animals and wares) within a shared per-frame time budget. Interactive native batches cap at 4 cores (`batch_size(true) <= 4`) and WASM at 1, and the deadline is checked after each GPU upload so finishing never stalls a frame.
-- The game uses each outfit once its walking and carrying frames are complete.
+- **Background** work uses `PixelBake` and `BakeQueue`. The bare-headed carrier,
+  six worker outfits, seven actions and map animals share the per-frame queue.
+  Native batches use up to four cores and WebAssembly uses one. The queue checks
+  the deadline after each GPU upload. One batch can still take the frame over budget.
+- The map uses each outfit once its walking and carrying frames are complete.
 - Native `pixel_sheet` measurement for PR #12, excluding the new counter poses — **544 ray-marches in ~1.42 s** (40 startup carrier slots in ~110 ms, 504 background jobs in ~1.31 s).
 
 ## Eye-level walkers
@@ -87,13 +101,23 @@ The [close-ups](concepts/settlers/eye-level-near.png), [walk views](concepts/set
 and [three-second clip](concepts/settlers/eye-level-motion.mp4) compare the 8° walk bake (A) with the
 29.5° map bake (B). The lower angle shows less of each hat and keeps the soles visible. Both views
 use the same 4 × 4 rays per texel, face pass and palette variants. The near-horizontal bake measures
-depth along the view to separate overlapping limbs. Residents, field-work poses, animals and wares
-keep their existing art.
+depth along the view to separate overlapping limbs. The original comparison
+covered outdoor walkers. The walk now also uses the lower camera for field work.
 
-The walk loads [one texture](../assets/walk-settlers.png) when it builds the scene. The 320 poses
-are baked offline so they add no jobs to the 12 ms pixel queue. Each outfit has 40 columns (empty or
-loaded, four facings, four strides and standing) and four rows (three bodies and a shared shirt mask).
-Each padded 32 × 48 cell anchors the feet at (16, 38). Returning to the same walk reuses the texture.
+The walk loads [one texture](../assets/walk-settlers.png) when it builds the
+scene. It holds 404 poses in 1856 × 1536 pixels. Each pose has three body variants
+and a shared shirt mask. The map and walk use the same facing, trade and worker ID.
+
+| Group | Layout | Cell | Foot anchor |
+| --- | --- | --- | --- |
+| Walking and carrying | 8 outfits × 40 poses on the left | 32 × 48 | (16, 38) |
+| Field work | 7 actions × 12 poses starting at x = 1280 | 48 × 48 | (24, 42) |
+
+Each walking group includes four directions, four strides and standing, with and
+without a load. Each action includes three frames in each direction. The wider
+cells leave space for the axe, pick, scythe, fishing rod and bow. All 84 field
+poses are baked offline. A woodcutter can swing an axe on the first frame of the
+walk even if the map has yet to finish its own bake.
 
 After changing the figures, shading or outfit order, regenerate the atlas from the repository root.
 The last step losslessly compresses the PNG with Pillow. The workspace tests compare a sample of
@@ -107,7 +131,7 @@ python3 -I -c 'from PIL import Image; Image.open("/tmp/walk-settlers.png").save(
 ## Verification commands
 
 ```sh
-# Full test suite (includes face eyes/brow/beard separation, distinct trade silhouettes,
+# Full test suite (includes eye, brow and moustache separation, distinct trade silhouettes,
 # worker tool occlusion, hue-shifted ramps/rim/soft skin outline, and BakeQueue pacing)
 cargo test -q --locked --workspace
 
