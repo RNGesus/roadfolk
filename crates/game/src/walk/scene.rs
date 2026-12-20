@@ -1783,7 +1783,6 @@ impl Scene {
     ) {
         let world = &game.world;
         let map = &world.map;
-        let folk = game.art.pixel_folk();
         let pose = |w: &Walker, id: u32| {
             let a = point(map, w.pos);
             let b = w.next.map_or(a, |n| point(map, n));
@@ -1824,7 +1823,7 @@ impl Scene {
                     pixfolk::walk_cells(trade, id, dir, w.is_moving(), phase, load.is_some());
                 draw_settler(&self.settlers, cells, p, right, shirt);
             }
-            if let (Some(px), Some(ware)) = (folk, load) {
+            if let (Some(px), Some(ware)) = (game.art.pixel_folk(), load) {
                 let h = if donkey {
                     vox::nature::DONKEY_LOAD_Z * ANIMAL_SCALE
                 } else {
@@ -1842,7 +1841,7 @@ impl Scene {
             }
         };
         // Wares waiting at the flags, in the map's places round the pole (`Game::draw_flag`).
-        if let Some(px) = folk {
+        if let Some(px) = game.art.pixel_folk() {
             const SLOTS: [(f32, f32); 8] = [
                 (-6.0, 1.0),
                 (6.0, 1.0),
@@ -1919,7 +1918,9 @@ impl Scene {
             }
             // At work in the field, as on the map: beside the tree, stone, field or water,
             // facing it, swinging the tool.
-            if let (Some(px), Some((pose, at, toward))) = (folk, work_spot(game, i)) {
+            if let (Some(px), Some((pose, at, toward))) =
+                (game.art.pixel_folk(), work_spot(game, i))
+            {
                 if visible(at) && at.truncate().distance(view.eye.truncate()) >= NEAREST {
                     let dir = vec2(toward.dot(right.truncate()), -toward.dot(forward) * 0.6);
                     let (body, cloth) =
