@@ -25,7 +25,6 @@ pub mod donkeys;
 pub mod farm;
 pub mod fisher;
 pub mod forester;
-pub mod headquarters;
 pub mod hunter;
 pub mod kit;
 pub mod lineup;
@@ -395,9 +394,6 @@ pub struct WallMark {
     pub what: &'static str,
 }
 
-/// The irregular-spired castle is the default. `--hq tower` selects the Z-plan tower house.
-pub static HQ_CASTLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
-
 /// The only kinds to bake (`--lineup --kinds ...`), so a close look at one model doesn't wait for
 /// all of them. Empty or unset: every model.
 pub static ONLY_KINDS: std::sync::OnceLock<Vec<sim::BuildingKind>> = std::sync::OnceLock::new();
@@ -635,13 +631,7 @@ fn bare_model(kind: sim::BuildingKind, hq_size: sim::Size) -> Option<Model> {
         IronSmelter => smelter::model(),
         Armory => armory::model(),
         Mint => mint::model(),
-        Headquarters => {
-            if HQ_CASTLE.load(std::sync::atomic::Ordering::Relaxed) {
-                castle::model(hq_size == sim::Size::Castle)
-            } else {
-                headquarters::model()
-            }
-        }
+        Headquarters => castle::model(hq_size == sim::Size::Castle),
         WorksOffice => works_office::model(),
         // A stand-in until the dig stages are modelled (#17 step 3).
         DigSite => well::model(),
@@ -741,7 +731,7 @@ impl Geo {
 
 pub const HQ_SCALE: f32 = 1.8;
 
-/// Both HQ variants are static apart from chimney smoke. Scale them before
+/// The castle is static apart from chimney smoke. Scale it before
 /// planting the grass so its blades keep the same size as elsewhere.
 fn enlarge_hq(model: &mut Model) {
     for v in &mut model.geo.vertices {
@@ -1531,12 +1521,9 @@ impl Rng {
 mod tests {
     use super::*;
 
-    /// Every model the game can bake, including the optional tower house.
+    /// Every building model, including the mill drawn live on the map.
     fn all_models() -> Vec<(sim::BuildingKind, Model)> {
         let mut all = models(sim::Size::Castle);
-        let mut tower = headquarters::model();
-        enlarge_hq(&mut tower);
-        all.push((sim::BuildingKind::Headquarters, tower));
         // The shared mill skips the map sprite bake.
         all.push((sim::BuildingKind::Mill, mill::model()));
         all
@@ -1544,17 +1531,16 @@ mod tests {
 
     #[test]
     fn enlarged_hq_moves_the_resident_with_the_window() {
-        let mut tower = headquarters::model();
-        let before = tower.geo.station.expect("tower-house window");
-        enlarge_hq(&mut tower);
-        let after = tower.geo.station.unwrap();
+        let before = castle::model(true).geo.station.expect("castle window");
+        let castle = model(sim::BuildingKind::Headquarters, sim::Size::Castle).unwrap();
+        let after = castle.geo.station.expect("enlarged castle window");
         let eyes = Vec3::Z * crate::walk::EYE;
         assert!((after.at + eyes).abs_diff_eq((before.at + eyes) * HQ_SCALE, 1e-5));
         assert_eq!(after.outward, before.outward);
     }
 
     #[test]
-    fn old_headquarters_stays_inside_its_original_site() {
+    fn castle_fits_the_smaller_headquarters_site_in_old_saves() {
         let saved = include_bytes!("../../../sim/tests/fixtures/walk-in-072a6c2.rfworld");
         let world = sim::World::from_bytes(saved).unwrap();
         assert_eq!(world.hq_size(), sim::Size::Large);

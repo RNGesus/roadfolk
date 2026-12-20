@@ -4,8 +4,9 @@ The map pairs **pixel settlers** with **modelled illustrations**; **first-person
 shows the same settlement at ground level. The map bakes 3D models into sprites and uses the
 paintings in `assets/buildings/sprites/illustrated/` until the bake finishes. The overhead mill
 renders its tower and moving sails in 3D; the walk builds a full tower around the same rotor.
-The headquarters defaults to the spired ashlar castle; `--hq tower` (browser: `?hq=tower`)
-chooses the Z-plan tower house instead. The old voxel, smooth, fine and FLUX-painted styles and
+The headquarters is the spired ashlar castle. A small render of the castle stands in as the
+map loads. The original painting remains in the comparison lineup.
+The old voxel, smooth, fine and FLUX-painted styles and
 building themes can be found in [the project history](https://github.com/RNGesus/roadfolk/blob/5a9073f/docs/art-notes.md).
 
 ## Style direction

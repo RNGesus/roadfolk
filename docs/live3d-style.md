@@ -90,12 +90,11 @@ Parts:
   `leaf`, `cask` (a barrel on any axis, e.g. lying in a rack), `pine` (tiers of pointed cones),
   `bush` (a low clump of leaf balls, for shrubs at the foot of rock and walls), `leaf_in`
   (a pointed leaf in any `Mat`, used for the oak, fir and wheat blades).
-- Towers: `round_wall` (coursed round wall with `Slot` openings, laid all the way round:
-  the back arc on its own random stream, so the front stays as the map bakes it), `round_window`,
-  `corbel_ring`, `cone_roof` (pantile courses round a steep cone; returns its point),
-  `battlements` (skips corbels over the `Hole`s it is given, so merlons never cut a window),
-  `banner` (pole, knob and a waving double-sided swallowtail flag), `stepped_gable` (a stone
-  gable in one part, so no ink seams run through it).
+- Use `corbel_ring` and `cone_roof` for the overhanging stone course and steep
+  tiled roof on a tower. The cone returns its tip for a `banner` with a pole, knob and
+  double-sided swallowtail. Use `stepped_gable` for a continuous stone gable.
+  The castle has its own wall, arch, drum and battlement builders in
+  [ashlar.rs](../crates/game/src/live3d/castle/ashlar.rs).
 - Thatch: a `Gable` or `slope` with `tile: Mat::Thatch` lays bundled straw courses with a thick
   eave and a rolled ridge held by hazel spars instead of tiles.
 - Rock: `outcrop` lays a hill of big bevelled `Boulder` blocks in staggered courses under a
@@ -286,20 +285,30 @@ fire, coal shed, tall stack), armory, mint (a big fly press striking before the 
 gold coin sign) and headquarters. The shared windmill model lives in `live3d/mill.rs`.
 
 New settlements reserve the centre and all six neighbours for headquarters. Its flag
-stands two steps southeast. Both models render at 1.8× scale, with finer tiles on the
-castle hall and gatehouse. Older saves keep their adjacent flag, original model scale
+stands two steps southeast. The castle renders at 1.8× scale, with finer tiles on
+the hall and gatehouse. Older saves keep their adjacent flag, original model scale
 and walking clearance.
 
-The headquarters has two models. The optional tower house (`headquarters.rs`, `--hq tower` or `?hq=tower`) has a Z-plan with a
-square battlemented keep with round towers on two diagonally opposite corners, so they stand
-at screen-left and screen-right as in the painting, but on a plan a real castle would have;
-the gate is in the keep wall facing the viewer and a half-timbered hall sits inside the
-parapet. The default (`castle.rs`) is a tall pale ashlar castle in
+The headquarters (`castle.rs`) is a tall pale ashlar castle in
 the manner of the early settlement games, made to look as if it grew over time rather than
 being planned. A hall under a steep red gable has battlemented blocks of different heights
 crowded round it, and round towers that each differ in radius, height and spire: engaged in
 walls, rising from a roof, or corbelled out in mid-air. A small gatehouse faces the viewer
-between two short turrets. Nothing is mirrored. The tests cover both models.
+between two short turrets. On the enlarged castle a resident looks out from the open
+lower hall window. Its arch is too narrow on the smaller site in older saves.
+The tests cover both site sizes.
+
+The [masonry study](concepts/headquarters/one-castle/README.md) shows the street,
+tower and map views. A course turns the corner with the wall, alternating the direction
+of the end block. Keep a window on a bed joint so it cuts only the rows it crosses.
+Round towers use deep wedge-shaped blocks, with half blocks where a slit interrupts
+the pattern. Match the jambs to the chord between their ends. Use a narrow recessed
+joint around each stone. A dark inner cylinder showing through missing blocks used
+to make the towers look like thin plates.
+
+During startup, `castle.png` is a reduced bake with transparent padding to place the
+castle on the same diamond as the live model. The illustrated `headquarters.png`
+stays in the comparison lineup as a record of the original concept.
 
 `?lineup&kinds=…` bakes only those kinds (`live3d::ONLY_KINDS`), and the pen animals only
 with the pig farm or donkey breeder, so a close-up loads fast. The buildings lineup bakes no

@@ -353,7 +353,6 @@ fn main() {
     {
         std::process::exit(code);
     }
-    live3d::HQ_CASTLE.store(args.hq_castle, Ordering::Relaxed);
     live3d::DEBUG_PARTS.store(args.debug_parts, Ordering::Relaxed);
     if args.lineup {
         let _ = live3d::ONLY_KINDS.set(args.kinds.clone());

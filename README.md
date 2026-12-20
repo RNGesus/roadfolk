@@ -98,9 +98,12 @@ Use **1** for a standalone flag, **2** to start a road at a flag, and **F Map** 
 
 [Watch the settlement walk and Woodcutter construction demo (32-second MP4)](docs/concepts/first-person-settlement-walk.mp4).
 
-The map pairs modelled illustrations with pixel settlers and animals; the walk shows the same settlement at ground level. The 3D headquarters is the irregular-spired castle. Select the tower house with `--hq tower` or `?hq=tower`. In first person, oaks, firs,
-stone heaps, grain fields and pixel-style animals have geometry you can walk around. Grain grows through five stages, from green shoots in furrowed soil to golden ears. Trees grow, quarrying lowers
-the outcrops, and staffed pig farms and donkey breeders populate their pens.
+The map pairs modelled buildings with pixel settlers and animals. The walk brings you
+down to the streets of the same settlement. Look up at the spires of the
+[headquarters](docs/concepts/headquarters/one-castle/README.md), walk through a grove of
+oaks and firs, or visit a working pig farm or donkey breeder. Grain grows through five
+stages, from green shoots in furrowed soil to golden ears. Trees grow, quarrying lowers
+the outcrops and the herds fill their pens.
 
 A day lasts eight simulation minutes, starting at noon. The clock stops when paused and
 speeds up with the game. The HUD timer still shows elapsed minutes and seconds.
