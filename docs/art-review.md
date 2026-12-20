@@ -72,9 +72,9 @@ FFMPEG=/path/to/ffmpeg python3 -I tools/variants.py --view "demo&seed=7&walk&loo
 
 ### Compare two models through a full turn
 
-The native turntable uses the walk's meshes and lighting. It bakes each building once
-and moves the camera round it with the scene held still. Framing depends on the building
-kind and the viewport, so a change to the roof height leaves the ground in the same place.
+The native turntable uses the walk's meshes and lighting. It prepares each model once
+and moves the camera round it with the scene held still. Framing depends on the subject
+and the viewport, so a change to the roof height leaves the ground in the same place.
 
 Capture a baseline before changing the model. Use a fresh directory for each round.
 
@@ -103,6 +103,19 @@ python3 -I tools/turntable.py IronMine target/ore-v1 target/ore-v2 \
 
 Colours follow the kit's part IDs, which repeat after 255 and can change between
 versions. Separate meshes such as sails, animals and residents keep their usual colours.
+
+For an unobstructed look at the animals, replace `--kinds …` with `--animals`.
+This captures the walk's standing and grazing poses without a pen, trees or a carried load.
+
+```sh
+cargo run --release --locked -p roadfolk -- --walk-lineup target/herds \
+    --animals --turntable 24 --size 960x800 --seed 7
+python3 -I tools/turntable.py PackDonkey target/herds --out target/donkey.html
+```
+
+Choose `Stag`, `Doe`, `GrazingStag`, `GrazingDoe`, `PackDonkey`, `Donkey`, `Foal`,
+`Pig` or `Piglet`. Adults and young of one species share a camera. Parts mode applies
+only to buildings. Check moving animals with a separate clip from the walk.
 
 The front is 0°. At 24 frames each step covers 15°. The native capture accepts 4–120 frames.
 Use a multiple of eight to include head-on views of each wall. Pass one directory for a

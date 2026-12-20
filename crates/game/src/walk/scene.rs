@@ -507,6 +507,8 @@ pub(super) enum Portrait {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Portrait {
+    const FOVY: f32 = 45f32.to_radians();
+
     /// Match the map's debug hues before the walk light bake reuses vertex
     /// alpha for sky exposure. Keep every pose, including changing inventory.
     fn colour_parts(model: &mut live3d::Model) {
@@ -532,11 +534,11 @@ impl Portrait {
         viewport: (i32, i32, i32, i32),
     ) -> Camera3D {
         let half = live3d::footprint_half(kind.size());
-        let fovy = 45f32.to_radians();
         let aspect = viewport.2 as f32 / viewport.3 as f32;
         let (dist, focus, rise) = match self {
             Portrait::Lineup { .. } => (
-                (half * std::f32::consts::SQRT_2 * 2.4).max(height * 0.62 / (fovy * 0.5).tan()),
+                (half * std::f32::consts::SQRT_2 * 2.4)
+                    .max(height * 0.62 / (Self::FOVY * 0.5).tan()),
                 height * 0.42,
                 0.27,
             ),
@@ -551,13 +553,23 @@ impl Portrait {
                 (half * distance.max(4.7 / aspect), half * centre, 0.20)
             }
         };
+        Self::orbit(azimuth, viewport, dist, focus, rise)
+    }
+
+    fn orbit(
+        azimuth: f32,
+        viewport: (i32, i32, i32, i32),
+        dist: f32,
+        focus: f32,
+        rise: f32,
+    ) -> Camera3D {
         let target = vec3(0., 0., focus);
         Camera3D {
             position: target + vec3(azimuth.cos(), azimuth.sin(), rise) * dist,
             target,
             up: Vec3::Z,
-            fovy,
-            aspect: Some(aspect),
+            fovy: Self::FOVY,
+            aspect: Some(viewport.2 as f32 / viewport.3 as f32),
             // Keep enough depth precision for the oven lining, shutters and roof trim.
             z_near: dist * 0.1,
             z_far: dist * 3.,
@@ -699,6 +711,49 @@ impl Scene {
             .insert(kind, BuildingMesh::from_model(model, false));
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn portrait_lawn(&self, cam: &Camera3D, tick: u64, r: f32) -> View {
+        let light = Light::at(tick);
+        let mut view = self.begin_view(cam, light.sun);
+        self.material.set_uniform("Day", light.phase);
+        view.light = light;
+        let lawn = light.sky(
+            Color::from_rgba(118, 148, 72, 255),
+            Color::from_rgba(133, 119, 54, 255),
+            Color::from_rgba(61, 93, 66, 255),
+        );
+        face(
+            [
+                vec3(-r, -r, -0.02),
+                vec3(r, -r, -0.02),
+                vec3(r, r, -0.02),
+                vec3(-r, r, -0.02),
+            ],
+            lawn,
+        );
+        view
+    }
+
+    /// Keep young and adult animals at the same scale, even when comparing different meshes.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn animal_portrait(&mut self, species: Animal, pose: usize, angle: f32, tick: u64) {
+        let (distance, focus) = match species {
+            Animal::Deer { .. } => (17.3_f32, 4.7),
+            Animal::PackDonkey | Animal::Donkey { .. } => (11.8, 3.2),
+            Animal::Pig { .. } => (8.5, 1.6),
+        };
+        let viewport = (0, 0, screen_width() as i32, screen_height() as i32);
+        let dist = distance.max(11. * screen_height() / screen_width());
+        let cam = Portrait::orbit(angle, viewport, dist, focus, 0.12);
+        let view = self.portrait_lawn(&cam, tick, 5.);
+        self.gpu.draw(
+            &view,
+            self.nature.mesh(Kind::Animal(species, pose)),
+            Instance::at(Mat4::IDENTITY),
+        );
+        gl_use_default_material();
+    }
+
     /// `kind` finished and at work, on a patch of lawn, seen from `azimuth` (radians round the
     /// model from its +x wall; π/4 is the map's view) a little above the ground, in the walk's
     /// light, drawn into `viewport` (GL pixels, rows from the bottom). For `--walk-lineup`.
@@ -715,25 +770,9 @@ impl Scene {
         let height = self.building(kind, &mut None).height;
         let cam = portrait.camera(kind, height, azimuth, viewport);
         let aloft = matches!(portrait, Portrait::Lineup { aloft: true });
-        let light = Light::at(tick);
-        let mut view = self.begin_view(&cam, light.sun);
-        self.material.set_uniform("Day", light.phase);
-        view.light = light;
         let r = live3d::footprint_half(kind.size()) * 1.6;
-        let lawn = light.sky(
-            Color::from_rgba(118, 148, 72, 255),
-            Color::from_rgba(133, 119, 54, 255),
-            Color::from_rgba(61, 93, 66, 255),
-        );
-        face(
-            [
-                vec3(-r, -r, -0.02),
-                vec3(r, -r, -0.02),
-                vec3(r, r, -0.02),
-                vec3(-r, r, -0.02),
-            ],
-            lawn,
-        );
+        let view = self.portrait_lawn(&cam, tick, r);
+        let light = view.light;
         let angle = live3d::lineup::display_phase(kind, 0.4);
         let model = &self.buildings[&kind];
         model.shade.as_ref().expect("portrait fully baked").draw(

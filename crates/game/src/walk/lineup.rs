@@ -1,6 +1,7 @@
 //! `--walk-lineup DIR [--kinds …]`: each live building as the walk draws it, from four sides,
 //! one PNG per kind. The map shows only the front two walls; walking round a building shows
 //! the rest, so this is where its back and sides are checked.
+use super::models::Animal;
 use super::scene::{Portrait, Scene};
 use crate::Game;
 use macroquad::prelude::*;
@@ -15,7 +16,40 @@ const VIEWS: [(f32, &str); 4] = [
     (315., "left side (+x) and rear"),
 ];
 
-pub fn lineup(game: &Game, kinds: &[BuildingKind], dir: &str, turntable: Option<u32>) {
+/// Keep angle zero, rotation direction and frame naming identical for every subject.
+fn turntable(dir: &str, name: &str, count: u32, mut draw: impl FnMut(f32)) {
+    for frame in 0..count {
+        clear_background(Color::from_rgba(204, 219, 212, 255));
+        draw((VIEWS[0].0 + 360. * frame as f32 / count as f32).to_radians());
+        set_default_camera();
+        capture_view(&format!("{dir}/{name}-{count:03}-{frame:03}.png"));
+    }
+}
+
+/// The same poses the walk uses, without fences, tall grass or a pack load in the way.
+pub fn animal_turntables(game: &Game, dir: &str, count: u32) {
+    let mut scene = Scene::new(&game.world, &game.regions);
+    let stand = crate::figures::walk_frame(false, 0.);
+    let stag = Animal::Deer { stag: true };
+    let doe = Animal::Deer { stag: false };
+    for (name, animal, pose) in [
+        ("stag", stag, stand),
+        ("doe", doe, stand),
+        ("grazingstag", stag, vox::nature::GRAZE),
+        ("grazingdoe", doe, vox::nature::GRAZE),
+        ("packdonkey", Animal::PackDonkey, stand),
+        ("donkey", Animal::Donkey { young: false }, stand),
+        ("foal", Animal::Donkey { young: true }, stand),
+        ("pig", Animal::Pig { young: false }, stand),
+        ("piglet", Animal::Pig { young: true }, stand),
+    ] {
+        turntable(dir, name, count, |angle| {
+            scene.animal_portrait(animal, pose, angle, game.world.tick);
+        });
+    }
+}
+
+pub fn lineup(game: &Game, kinds: &[BuildingKind], dir: &str, frames: Option<u32>) {
     let kinds = if kinds.is_empty() {
         &BuildingKind::ALL[..]
     } else {
@@ -28,24 +62,14 @@ pub fn lineup(game: &Game, kinds: &[BuildingKind], dir: &str, turntable: Option<
     let mut aloft = false;
     for &kind in kinds {
         let name = format!("{kind:?}").to_lowercase();
-        if let Some(count) = turntable {
+        if let Some(count) = frames {
             if crate::live3d::DEBUG_PARTS.load(std::sync::atomic::Ordering::Relaxed) {
                 scene.prepare_parts(kind);
             }
             let viewport = (0, 0, screen_width() as i32, screen_height() as i32);
-            for frame in 0..count {
-                clear_background(Color::from_rgba(204, 219, 212, 255));
-                let angle = VIEWS[0].0 + 360. * frame as f32 / count as f32;
-                scene.portrait(
-                    kind,
-                    angle.to_radians(),
-                    viewport,
-                    Portrait::Turntable,
-                    game,
-                );
-                set_default_camera();
-                capture_view(&format!("{dir}/{name}-{count:03}-{frame:03}.png"));
-            }
+            turntable(dir, &name, count, |angle| {
+                scene.portrait(kind, angle, viewport, Portrait::Turntable, game);
+            });
             continue;
         }
         clear_background(Color::from_rgba(204, 219, 212, 255));

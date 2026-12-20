@@ -45,8 +45,9 @@ Native:
   --portal-test          Finish a distant dig, then travel from HQ to its portal and back
   --dig-test             Run the dig test (find a ruin on foot, stake a dig, finish its first tier) and exit
   --walk-lineup DIR      Write four views of each building (or --nature, --ruins) and exit
-  --turntable N          With --walk-lineup DIR --kinds KIND,..., write N views per building
-                         around a full turn instead (4 to 120)
+  --turntable N          With --walk-lineup DIR, capture a full turn in 4 to 120 steps
+                         Choose --kinds KIND,... for buildings or --animals for walk animals
+  --animals              Capture the herds, pack donkey and deer in isolation with --turntable
   --ruins [NAME,...]     With --walk-lineup: each ruin beside its painting, and from four sides;
                          names (e.g. watchtower) keep only the ruins whose slug contains one
   --visible              Use a normal window instead of Xvfb for captures";
@@ -73,6 +74,8 @@ pub struct Args {
     pub walk_lineup: Option<String>,
     #[cfg(not(target_arch = "wasm32"))]
     pub turntable: Option<u32>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub animals: bool,
     pub look_at: Option<LookAt>,
     pub warmup: u64,
     pub screenshot: Option<String>,
@@ -116,6 +119,8 @@ impl Args {
             walk_lineup: None,
             #[cfg(not(target_arch = "wasm32"))]
             turntable: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            animals: false,
             look_at: None,
             warmup: 0,
             screenshot: None,
@@ -148,16 +153,19 @@ impl Args {
             }
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if args.turntable.is_some()
+        if args.animals && (args.turntable.is_none() || args.debug_parts || !args.kinds.is_empty())
+        {
+            errors.push("--animals needs --turntable without --kinds or --debug-parts".into());
+        } else if args.turntable.is_some()
             && (args.walk_lineup.is_none()
-                || args.kinds.is_empty()
+                || (!args.animals && args.kinds.is_empty())
                 || args.nature
                 || args.ruins
                 || args.lineup
                 || args.headless
                 || args.screenshot.is_some())
         {
-            errors.push("--turntable requires --walk-lineup DIR --kinds KIND,... without other capture modes".into());
+            errors.push("--turntable requires --walk-lineup DIR with --kinds or --animals and no other capture modes".into());
         }
         if args.walk_test {
             if args.headless || args.lineup || args.walk_lineup.is_some() {
@@ -356,6 +364,8 @@ impl Args {
                 self.walk = true;
             }
             #[cfg(not(target_arch = "wasm32"))]
+            "--animals" => self.animals = true,
+            #[cfg(not(target_arch = "wasm32"))]
             "--turntable" => {
                 self.turntable = Some(
                     value()?
@@ -507,7 +517,7 @@ mod tests {
     }
 
     #[test]
-    fn turntable_is_a_bounded_building_capture() {
+    fn turntable_is_a_bounded_model_capture() {
         let flags = "--walk-lineup frames --kinds Well,Mill";
         for n in [4, 24, 120] {
             let (args, errors) = parse(&format!("--turntable {n} {flags}"));
@@ -531,6 +541,13 @@ mod tests {
         for missing in ["--walk-lineup dir", "--kinds Well", ""] {
             assert_eq!(parse(&format!("--turntable 8 {missing}")).1.len(), 1);
         }
+        let animals = "--walk-lineup dir --animals --turntable 8";
+        let (args, errors) = parse(animals);
+        assert!(args.animals && errors.is_empty());
+        for conflict in ["--kinds Well", "--ruins", "--debug-parts", "--nature"] {
+            assert_eq!(parse(&format!("{animals} {conflict}")).1.len(), 1);
+        }
+        assert_eq!(parse("--walk-lineup dir --animals").1.len(), 1);
     }
 
     #[test]

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pack one or two native building turntables into a portable, offline viewer."""
+"""Pack one or two native model turntables into a portable, offline viewer."""
 
 import argparse
 import base64
@@ -29,7 +29,7 @@ def frames(directory, kind):
 
 def pack(kind, directories, out, blind=False, parts=None):
     if not re.fullmatch("[a-zA-Z]+", kind):
-        raise ValueError("use a building kind such as IronMine")
+        raise ValueError("use a model name such as IronMine or PackDonkey")
     if out.suffix.lower() != ".html":
         raise ValueError("the viewer needs an .html extension")
     if len(directories) not in (1, 2) or (blind and len(directories) != 2):
@@ -81,7 +81,7 @@ def pack(kind, directories, out, blind=False, parts=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("kind", help="e.g. IronMine")
+    parser.add_argument("kind", help="model name, e.g. IronMine or PackDonkey")
     parser.add_argument("first", type=Path, help="first --walk-lineup DIR --turntable N capture")
     parser.add_argument("second", type=Path, nargs="?", help="optional second capture to compare")
     parser.add_argument("--parts", nargs="+", type=Path, help="matching --debug-parts directories")
