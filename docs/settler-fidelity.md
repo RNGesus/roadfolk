@@ -80,13 +80,15 @@ Only `BuildingKind::Quarry` maps to `Trade::Quarry`; other non-field trades fall
 - **Four hue-shifted `BANDS`:** shadows shift cooler and more saturated toward `COOL_SHADOW`; highlights shift warmer toward `WARM_SUN`; midtone stays faithful to `live3d::Mat`, all 6-bit quantized (`quant6`). Neutral `Mat::Shirt` skips additive tint mixes so draw-time shirt tinting stays clean.
 - **Rim light:** upper-left (`SUN`) outer top/left edges that received direct sun (`t.sunlit`) get a 1-texel warm `rim_shade` (never darker than the band it replaces; omitted on `Mat::Skin`).
 - **Inner seams:** part-overlap lines use `inner_line_shade()` (`0.72×` the garment's own deep shadow band) rather than near-black `INK`.
-- **3D walk animals:** `walk_albedo()` preserves the original neutral `0.84` multiplier for GPU-lit animal meshes in `walk/models.rs`.
 
 ### 5. Bake performance and pacing
 
 - `ray_march()` computes a padded conservative AABB of positive primitives so empty rays reject immediately.
 - **Startup (`Settlers::bake()`):** bakes 40 capped carrier slots and 12 counter poses (3 variants each) before the first frame.
-- **Background (`PixelBake` / `BakeQueue`):** incrementally ray-marches and uploads the remaining 504 jobs (bare-headed carriers, 6 worker trades, 7 work poses, deer, donkeys, pen animals and wares) within a shared per-frame time budget. Interactive native batches cap at 4 cores (`batch_size(true) <= 4`) and WASM at 1, and the deadline is checked after each GPU upload. One batch can still take the frame over budget.
+- **Background** work uses `PixelBake` and `BakeQueue`. The bare-headed carrier,
+  six worker outfits, seven actions and map animals share the per-frame queue.
+  Native batches use up to four cores and WebAssembly uses one. The queue checks
+  the deadline after each GPU upload. One batch can still take the frame over budget.
 - The map uses each outfit once its walking and carrying frames are complete.
 - The sprite distance index skips faraway solids that cannot affect a short ray.
   Scenes with cuts keep the full search radius. A pose reuses its sample buffers
