@@ -1917,11 +1917,9 @@ impl Scene {
             if w.state == WorkerState::Inside {
                 continue;
             }
-            // At work in the field, as on the map: beside the tree, stone, field or water,
-            // facing it, swinging the tool.
-            if folk.is_some()
-                && let Some((pose, at, toward)) = work_spot(game, i)
-            {
+            // Work poses are already in the walk atlas. Draw them at the job site
+            // even while the map is still baking its settlers and wares.
+            if let Some((pose, at, toward)) = work_spot(game, i) {
                 if visible(at) && at.truncate().distance(view.eye.truncate()) >= NEAREST {
                     let dir = vec2(toward.dot(right.truncate()), -toward.dot(forward) * 0.6);
                     let cells = pixfolk::work_cells(
