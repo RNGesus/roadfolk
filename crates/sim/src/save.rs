@@ -523,9 +523,14 @@ fn write_map(w: &mut Writer, m: &Map) {
     }
 }
 
+/// The smallest map side a save may have. Loading regenerates the map from the seed to place the
+/// ruins (`Ruins::of_loaded`), and `Map::generate` needs room for the start's hill 12 nodes from
+/// the centre: smaller maps can make it panic. New games are at least 64 a side.
+const MIN_MAP_SIDE: u32 = 25;
+
 fn read_map(r: &mut Reader) -> Result<Map, LoadError> {
     let (w, h) = (r.u32()?, r.u32()?);
-    if w < 3 || h < 3 || w > 4096 || h > 4096 {
+    if w < MIN_MAP_SIDE || h < MIN_MAP_SIDE || w > 4096 || h > 4096 {
         return Err(LoadError::Corrupt("map size"));
     }
     let n = (w * h) as usize;

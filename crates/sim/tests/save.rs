@@ -382,3 +382,29 @@ fn enum_tables_only_grow_at_the_end() {
         DEPOSITS.iter().map(|d| format!("{d:?}")).collect(),
     );
 }
+
+/// Loading regenerates the map from the seed to place the ruins, and the generator needs room for
+/// the start (a hill 12 nodes from the centre). A save with a smaller map is refused instead of
+/// crashing the game. The game only makes `World::MAP_SIZES`, so no real save is that small.
+#[test]
+fn a_map_too_small_to_regenerate_is_refused() {
+    // A world on a 20×20 map, its bottom five rows cut off: everything it holds is still on the map.
+    let mut world = World::with_size(0, 20);
+    let n = 20 * 15;
+    world.animals.clear();
+    let map = &mut world.map;
+    map.h = 15;
+    map.height.truncate(n);
+    map.terrain.truncate(n);
+    map.road.truncate(n);
+    map.resource.truncate(n);
+    map.object = map.object[..n].to_vec().into();
+    world.reserved.truncate(n);
+    assert!(world.flags.iter().all(|f| (f.node as usize) < n));
+    assert!(world.buildings.iter().all(|b| (b.node as usize) < n));
+
+    assert_eq!(
+        World::from_bytes(&world.to_bytes()).err(),
+        Some(LoadError::Corrupt("map size"))
+    );
+}
