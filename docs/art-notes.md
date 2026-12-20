@@ -4,8 +4,9 @@ The map pairs **pixel settlers** with **modelled illustrations**; **first-person
 shows the same settlement at ground level. The map bakes 3D models into sprites and uses the
 paintings in `assets/buildings/sprites/illustrated/` until the bake finishes. The overhead mill
 renders its tower and moving sails in 3D; the walk builds a full tower around the same rotor.
-The headquarters defaults to the spired ashlar castle; `--hq tower` (browser: `?hq=tower`)
-chooses the Z-plan tower house instead. The old voxel, smooth, fine and FLUX-painted styles and
+The headquarters is the spired ashlar castle. A small render of the castle stands in as the
+map loads. The original painting remains in the comparison lineup.
+The old voxel, smooth, fine and FLUX-painted styles and
 building themes can be found in [the project history](https://github.com/RNGesus/roadfolk/blob/5a9073f/docs/art-notes.md).
 
 ## Style direction
@@ -48,9 +49,10 @@ building themes can be found in [the project history](https://github.com/RNGesus
     with its herds. The fisher's boat is hauled up on two log rollers instead of trestles;
   - the woodcutter's slit was the log bay's board wall ending flush with the end walls' plaster.
     The storehouse's lone crate moved from in front of the steps to the stack's far end;
-  - the castle's diagonal hatching appears only in GPU off-screen captures, which have 16-bit
-    depth (see the README's screenshot notes). A faint line at eye height across its lower wall
-    is in Xvfb captures too and is still unexplained.
+  - fine hatching on the castle came from 16-bit depth in headless GPU captures. The capture
+    path now prefers 24-bit depth when the driver supports it. Check the [capture notes](../vendor/miniquad/ROADFOLK.md)
+    before changing the stones. The faint line at eye height also appeared in Xvfb and remains
+    a separate observation.
 - **Pixel settlers and animals.** `pixfolk.rs` renders small shape models into sprites designed
   for the pixel scale: big hands and boots, clear walking poses and silhouettes, and a few flat
   shades with ink. Tool hafts and fishing lines use a lower coverage threshold so they stay

@@ -221,40 +221,30 @@ fn ruins_are_reachable_over_land_on_every_size() {
 /// Finds the ruin at `ruin` and stakes a dig site beside it where one road from the headquarters
 /// reaches its flag, and builds that road with a flag every few steps. `None` if no road can.
 fn stake(world: &mut World, ruin: NodeId) -> Option<u32> {
-    let r = world.ruins.at(ruin).unwrap().clone();
-    let hq_flag = world.flags[world.hq_flag() as usize].node;
-    for n in world.nodes_within(ruin, r.kind.radius() + DIG_REACH) {
-        let mut trial = world.clone();
-        trial.apply(Command::DiscoverRuin(ruin)).unwrap();
-        if trial
-            .apply(Command::PlaceBuilding(BuildingKind::DigSite, n))
-            .is_err()
-        {
-            continue;
+    let mut trial = world.clone();
+    trial.apply(Command::DiscoverRuin(ruin)).unwrap();
+    let n = trial.dig_spot(ruin)?;
+    trial
+        .apply(Command::PlaceBuilding(BuildingKind::DigSite, n))
+        .unwrap();
+    let site = trial.dig_site(ruin).unwrap();
+    let flag = trial.flags[trial.buildings[site as usize].flag as usize].node;
+    trial
+        .apply(Command::BuildRoad {
+            from: trial.flags[trial.hq_flag() as usize].node,
+            to: flag,
+        })
+        .ok()?;
+    let path = trial.roads.last().unwrap().path.clone();
+    let mut last = 0;
+    for (i, &p) in path.iter().enumerate().take(path.len() - 2) {
+        if i >= last + 3 && trial.can_place_flag(p) {
+            trial.apply(Command::PlaceFlag(p)).unwrap();
+            last = i;
         }
-        let site = trial.buildings.len() as u32 - 1;
-        let flag = trial.flags[trial.buildings[site as usize].flag as usize].node;
-        if trial
-            .apply(Command::BuildRoad {
-                from: hq_flag,
-                to: flag,
-            })
-            .is_err()
-        {
-            continue;
-        }
-        let path = trial.roads.last().unwrap().path.clone();
-        let mut last = 0;
-        for (i, &p) in path.iter().enumerate().take(path.len() - 2) {
-            if i >= last + 3 && trial.can_place_flag(p) {
-                trial.apply(Command::PlaceFlag(p)).unwrap();
-                last = i;
-            }
-        }
-        *world = trial;
-        return Some(site);
     }
-    None
+    *world = trial;
+    Some(site)
 }
 
 #[test]
@@ -263,9 +253,10 @@ fn a_dig_on_the_largest_map_saves_mid_dig_and_opens_its_portal() {
     let hq = world.buildings[world.hq as usize].node;
     let mut ruins: Vec<NodeId> = world.ruins.all().iter().map(|r| r.node).collect();
     ruins.sort_by_key(|&n| (world.map.dist(n, hq), n));
-    // The nearest ruin one road reaches.
+    // The new tower spot is closer. Keep this a long relay test by trying distant ruins first.
     let (ruin, site) = ruins
         .into_iter()
+        .rev()
         .find_map(|n| Some((n, stake(&mut world, n)?)))
         .expect("a ruin one road reaches");
     assert_eq!(

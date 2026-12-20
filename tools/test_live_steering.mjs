@@ -247,6 +247,18 @@ test("place uses --near, stands and legal hovers, then verifies a new or shared 
   }
 });
 
+test("place connects a dig at the ruin's flag even when it is on the other side", async () => {
+  const runner = fakePlace();
+  const gate = [8, 12];
+  const [, palette, selection, hover, built, road, done] = runner.observations;
+  palette.buildTargets = { DigSite: { x: 10, y: 20 } };
+  selection.tool = hover.tool = built.buildings[0].kind = done.buildings[0].kind = "DigSite";
+  built.buildings[0].gate = built.roads.start = road.roads.start = gate;
+  const result = await place({ session, kind: "DigSite", near: [9, 13], connect: true }, runner);
+  assert.equal(result.connected, true);
+  assert.deepEqual(result.flag, gate);
+});
+
 test("place reports partial success and cancels road selection on failures", async () => {
   const options = { session, kind: "Farm", near: [9, 13], connect: true };
   const runner = fakePlace({ fail: true });

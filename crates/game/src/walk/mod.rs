@@ -19,7 +19,7 @@ mod yards;
 use crate::Game;
 use ground::{STEP, point, surface};
 #[cfg(not(target_arch = "wasm32"))]
-pub use lineup::{lineup, nature_lineup, ruin_lineup};
+pub use lineup::{animal_turntables, lineup, nature_lineup, ruin_lineup};
 use macroquad::prelude::*;
 pub(crate) use ruins::map_turn;
 use sim::{Map, NodeId, Object, Regions, Terrain, World};

@@ -225,7 +225,7 @@ export async function place(options, runner = browser(options.session, options.s
     await runner.input([move(ctx.state.buildTargets[kind]), ...click], ctx.budget());
     await wait(`${kind} selection`, ready);
     const site = await build(await chooseSite());
-    const gate = gateOf(result.site);
+    const gate = building(ctx.state).gate ?? site.gate ?? gateOf(result.site);
     result.flag = gate;
     if (pod) result.planned = same(result.site, prefer);
     if (near) result.distanceToNear = hexDistance(result.site, near);

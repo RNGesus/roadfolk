@@ -173,6 +173,17 @@ pub unsafe fn create_egl_context(
     alpha: bool,
     sample_count: i32,
 ) -> Result<(EGLContext, EGLConfig, EGLDisplay), EglError> {
+    create_egl_context_with_depth(egl, display, alpha, sample_count, 16)
+}
+
+// Roadfolk: prefer extra precision for captures without requiring it of the driver.
+pub(super) unsafe fn create_egl_context_with_depth(
+    egl: &mut LibEgl,
+    display: *mut std::ffi::c_void,
+    alpha: bool,
+    sample_count: i32,
+    preferred_depth: i32,
+) -> Result<(EGLContext, EGLConfig, EGLDisplay), EglError> {
     let display = (egl.eglGetDisplay)(display as _);
     if display.is_null() {
         // == EGL_NO_DISPLAY
@@ -210,8 +221,7 @@ pub unsafe fn create_egl_context(
     assert!(cfg_count <= 32);
 
     // find config with 8-bit rgb buffer if available, ndk sample does not trust egl spec
-    let mut config: EGLConfig = null_mut();
-    let mut exact_cfg_found = false;
+    let mut config = None;
     for c in &mut available_cfgs[0..cfg_count] {
         let mut r: i32 = 0;
         let mut g: i32 = 0;
@@ -227,16 +237,18 @@ pub unsafe fn create_egl_context(
             && g == 8
             && b == 8
             && (alpha_size == 0 || a == alpha_size as _)
-            && d == 16
         {
-            exact_cfg_found = true;
-            config = *c;
-            break;
+            if d == preferred_depth {
+                config = Some(*c);
+                break;
+            }
+            if d == 16 {
+                // Remember the first stock match, including its sample count.
+                config.get_or_insert(*c);
+            }
         }
     }
-    if !exact_cfg_found {
-        config = available_cfgs[0];
-    }
+    let config = config.unwrap_or(available_cfgs[0]);
     let ctx_attributes = [EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE];
     let context = (egl.eglCreateContext)(
         display,

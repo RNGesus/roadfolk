@@ -34,17 +34,12 @@ const OPEN_SITES: usize = 32;
 
 /// Is `n` open to a new road (as `World::find_road_path` searches)?
 pub fn passable(world: &World, n: NodeId) -> bool {
-    let m = &world.map;
-    let i = n as usize;
-    m.terrain[i] != Terrain::Water
-        && m.object[i] == Object::None
-        && m.road[i].is_none()
-        && !world.ruins.blocks_road(n)
+    world.road_open(n)
 }
 
 /// The road a new flag at `from` would need to the nearest of `targets` (flag nodes), as steps
 /// and the target, searching like `World::find_road_path` (40 steps) with `blocked` (a future
-/// building) in the way. With `kind`, `from` is that building's site: its southeast flag may
+/// building) in the way. With `kind`, `from` is that building's site: its delivery flag may
 /// already sit on a target (no road, 0 steps) or split a road between two targets (0 steps);
 /// on any other flag or road it joins something else, so there is no link. (Snapshot `roadLen`.)
 pub fn link(
@@ -57,7 +52,7 @@ pub fn link(
     let mut seen = vec![false; map.len()];
     let start = match kind {
         Some(kind) => {
-            let gate = map.neighbor(from, SE)?;
+            let gate = world.building_gate(kind, from)?;
             if targets.contains(&gate) {
                 return Some((0, gate));
             }
