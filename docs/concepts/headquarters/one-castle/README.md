@@ -5,6 +5,11 @@ in the [reference lineup](lineup.png). The [opening map](loading.png) now shows 
 small render of the spired castle while the full map art loads. Older saves keep
 the smaller site and the flag beside it.
 
+The [small-site comparison](small-site.png) shows an older settlement from above and
+from its road. The `dig-economy-0c73355.sav` regression fixture starts at tick 7100
+with the headquarters at (32, 32) and its flag at (32, 33). The two views use a
+copy of that save after 2500 warmup ticks. The gateway still opens onto the path.
+
 ## Masonry at street level
 
 The [close views](masonry.png) show the same tower windows and lower wall before
@@ -61,3 +66,20 @@ bin=target/release/roadfolk
 The [turntable](https://github.com/RNGesus/roadfolk/pull/92) used 32 frames
 at 1056 × 936 for the rear views. The [capture depth change](https://github.com/RNGesus/roadfolk/pull/94)
 gave both sides of the comparison a 24-bit buffer on this machine.
+
+## Repeat the older site
+
+Use an isolated save folder to keep your usual autosave out of the comparison.
+
+```sh
+saved=$(mktemp -d)
+fixture=crates/sim/tests/fixtures/dig-economy-0c73355.sav
+cp "$fixture" "$saved/autosave.sav"
+old_site_view() {
+    ROADFOLK_SAVE_DIR="$saved" target/release/roadfolk --continue --ui-scale 1 \
+        --look-at 32,32 --size 1600x1000 --warmup 2500 "$@"
+}
+old_site_view --zoom 3.5 --screenshot "$saved/settlement.png"
+old_site_view --walk --circle 14,2.1 --look-up 12 --screenshot "$saved/walk.png"
+cmp "$fixture" "$saved/autosave.sav"
+```
