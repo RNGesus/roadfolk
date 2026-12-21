@@ -3,7 +3,7 @@ use super::ground::{STEP, footing, meshes, point, surface};
 use super::models::{Animal, Kind, Models};
 use super::regions::{self, Look};
 use super::ruins::Brush;
-use super::{occlusion, ruins, shade, yards};
+use super::{contact, occlusion, ruins, shade, yards};
 use crate::live3d::ruins::portal::PortalArt;
 use crate::sunlight::{Light, Shade, ShadeBake};
 use crate::{Game, Tool, clock, hash01, live3d, pixfolk, worker_shirt};
@@ -19,7 +19,7 @@ use std::collections::HashMap;
 const RECRUIT_ID: u32 = 20_000;
 
 const HAZE: Color = Color::new(0.80, 0.86, 0.83, 1.);
-const ANIMAL_SCALE: f32 = 0.34 * pixfolk::MODEL_H / crate::figures::PX_PER_WORLD;
+pub(super) const ANIMAL_SCALE: f32 = 0.34 * pixfolk::MODEL_H / crate::figures::PX_PER_WORLD;
 const SPRITE_SCALE: f32 = STEP / crate::TW;
 /// Trees, stones and fields: model units to walk units, as big against the ground as on the map.
 pub(super) const NATURE_SCALE: f32 = SPRITE_SCALE * live3d::UNIT;
@@ -31,6 +31,10 @@ const PILE_LAYER: f32 = 0.55;
 /// Settlers closer than this to the eye are not drawn: one passing through the camera would
 /// fill the screen.
 const NEAREST: f32 = 3.5;
+/// Shared by the road strips, the rounds at bends and the contact under a walker.
+pub(super) const ROAD_HALF: f32 = 1.28;
+pub(super) const BUSY_SCALE: f32 = 1.27;
+pub(super) const ROAD_TOP: f32 = 0.12;
 /// Turns a live model into the ground frame. In the bake the model's +x front points to the
 /// lower left of the screen and +y to the lower right, with the camera looking north: on the
 /// ground that puts +x to the southwest and +y to the southeast, so the face the map shows
@@ -624,6 +628,7 @@ pub struct Scene {
     /// The same shader for dynamic geometry still batched through macroquad.
     material: Material,
     shade: Material,
+    contact: Material,
     settlers: Texture2D,
     nature: Models,
     /// Each site's meshes, including grass fitted to the hillside. The variant
@@ -658,6 +663,7 @@ impl Scene {
             gpu: Renderer::new(VERTEX, FRAGMENT),
             material: walk_material(),
             shade: shade::material(),
+            contact: contact::material(),
             settlers: settler_texture(),
             nature: Models::default(),
             ruins: HashMap::new(),
@@ -1077,7 +1083,19 @@ impl Scene {
                 }
             }
         }
-        self.draw_folk(&view, game, right.extend(0.), forward, &visible);
+        // Lay the contacts under every figure, including other walkers crossing it.
+        // Both passes take exactly the same branches for field work, culling and pens.
+        let contacts = contact::Batch::begin(&self.contact, &view, &game.world);
+        self.draw_folk(
+            &view,
+            game,
+            right.extend(0.),
+            forward,
+            &visible,
+            Some(&contacts),
+        );
+        contacts.finish(&self.material);
+        self.draw_folk(&view, game, right.extend(0.), forward, &visible, None);
         self.draw_placement(&view, game, &mut budget);
         gl_use_default_material();
         self.draw_fx(game, cam, right.extend(0.), &visible, dots);
@@ -1207,7 +1225,7 @@ impl Scene {
                 (
                     Color::from_rgba(140, 131, 112, 255),
                     Color::from_rgba(176, 166, 142, 255),
-                    1.27,
+                    BUSY_SCALE,
                 )
             } else {
                 (
@@ -1229,7 +1247,7 @@ impl Scene {
                     edge,
                 );
                 strip(map, ab[0], ab[1], 1.65 * scale, 0.09, edge);
-                strip(map, ab[0], ab[1], 1.28 * scale, 0.12, dirt);
+                strip(map, ab[0], ab[1], ROAD_HALF * scale, ROAD_TOP, dirt);
             }
             // Round every node, so a bend has no notch of grass on its outside.
             for &n in &r.path {
@@ -1243,7 +1261,7 @@ impl Scene {
                         edge,
                     );
                     patch(map, p.truncate(), 1.65 * scale, 0.09, edge);
-                    patch(map, p.truncate(), 1.28 * scale, 0.12, dirt);
+                    patch(map, p.truncate(), ROAD_HALF * scale, ROAD_TOP, dirt);
                 }
             }
         }
@@ -1919,6 +1937,7 @@ impl Scene {
         right: Vec3,
         forward: Vec2,
         visible: &impl Fn(Vec3) -> bool,
+        contacts: Option<&contact::Batch<'_>>,
     ) {
         let world = &game.world;
         let map = &world.map;
@@ -1946,6 +1965,10 @@ impl Scene {
                           donkey| {
             let (p, yaw, dir, phase) = pose(w, id);
             if !visible(p) || p.truncate().distance(view.eye.truncate()) < NEAREST {
+                return;
+            }
+            if let Some(shade) = contacts {
+                shade.walker(w, p, yaw, donkey);
                 return;
             }
             let scale = FOLK_SCALE;
@@ -1979,6 +2002,11 @@ impl Scene {
                     .billboard(at + Vec3::Z * h, right, scale, WHITE);
             }
         };
+        // Only the colour pass draws loose wares and construction markers.
+        let (flags, sites) = match contacts {
+            Some(_) => (&[][..], &[][..]),
+            None => (&world.flags[..], &world.buildings[..]),
+        };
         // Wares waiting at the flags, in the map's places round the pole (`Game::draw_flag`).
         if let Some(px) = game.art.pixel_folk() {
             const SLOTS: [(f32, f32); 8] = [
@@ -1991,7 +2019,7 @@ impl Scene {
                 (0.0, 7.0),
                 (0.0, -4.0),
             ];
-            for flag in &world.flags {
+            for flag in flags {
                 let base = point(map, flag.node);
                 if flag.goods.is_empty() || !visible(base) {
                     continue;
@@ -2006,7 +2034,7 @@ impl Scene {
             // At a building site, its materials laid out in two rows beside it, as the map's
             // checklist (`crate::bill_piles`): what has come, and a bare patch under each slot or
             // pile still short. A big bill's piles rise as their units come.
-            for b in &world.buildings {
+            for b in sites {
                 let sim::BuildState::Construction { delivered, .. } = &b.state else {
                     continue;
                 };
@@ -2059,6 +2087,10 @@ impl Scene {
             // even while the map is still baking its settlers.
             if let Some((pose, at, toward)) = work_spot(game, i) {
                 if visible(at) && at.truncate().distance(view.eye.truncate()) >= NEAREST {
+                    if let Some(shade) = contacts {
+                        shade.boots(at);
+                        continue;
+                    }
                     let dir = vec2(toward.dot(right.truncate()), -toward.dot(forward) * 0.6);
                     let cells = pixfolk::work_cells(
                         pose,
@@ -2095,6 +2127,10 @@ impl Scene {
         for (&id, a) in &world.animals {
             let (p, yaw, _, phase) = pose(&a.walker, id);
             if visible(p) {
+                if let Some(shade) = contacts {
+                    shade.walker(&a.walker, p, yaw, true);
+                    continue;
+                }
                 let frame = if !a.walker.is_moving()
                     && (world.tick / 60 + u64::from(id)).is_multiple_of(3)
                 {
@@ -2124,6 +2160,21 @@ impl Scene {
                 continue;
             }
             let base = base(map, b);
+            let pen_point = |pos: Vec2| base.truncate() + turn.rotate(pos * unit);
+            if let Some(shade) = contacts {
+                // Top of the pig wallows or the breeder's packed earth.
+                let floor = base.z
+                    + if b.kind == BuildingKind::PigFarm {
+                        0.09
+                    } else {
+                        0.06
+                    };
+                for (pos, heading, young) in game.herds.footprints(i) {
+                    let scale = unit * if young { 0.6 } else { 1. };
+                    shade.pen(pen_point(pos), turn.rotate(heading), scale, floor);
+                }
+                continue;
+            }
             for a in game.herds.views(i) {
                 let animal = if a.donkey {
                     Animal::Donkey { young: a.young }
@@ -2132,7 +2183,7 @@ impl Scene {
                 };
                 // Herds walk in herd units; the pens' floor is the model's ground, unless the hill
                 // under it rises higher.
-                let at = base.truncate() + turn.rotate(a.pos * unit);
+                let at = pen_point(a.pos);
                 let ground = surface(map, at).map_or(base.z, |(_, z)| z.max(base.z));
                 let frame = crate::figures::walk_frame(a.moving, a.phase);
                 let kind = Kind::Animal(animal, frame);

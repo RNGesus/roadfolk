@@ -22,6 +22,10 @@
 @view Village smoke = demo&seed=7&walk&circle=60,2
 @view Map: village smoke = demo&seed=7&zoom=4
 
+# Contact under outdoor walkers and livestock in first person.
+contact.alpha = 0.31                 # 0..0.6  strongest shade in daylight
+contact.size = 1                     # 0.5..1.5  reach relative to boots and hooves
+
 # Vapour (`live3d::ruins::Mist`): soft dots that gather at a ruin's accent and swirl up into the
 # sky. Lengths are walk units (a settler is 4.5 tall, a node 18 across).
 

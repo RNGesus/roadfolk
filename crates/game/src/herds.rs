@@ -339,6 +339,17 @@ impl Herds {
         herd.animals = animals;
     }
 
+    /// The walk's contact pass only needs the feet, heading and size. Their
+    /// shadows multiply in any order, so skip the sprite list and its sort.
+    pub fn footprints(&self, b: usize) -> impl Iterator<Item = (Vec2, Vec2, bool)> {
+        self.herds
+            .get(b)
+            .into_iter()
+            .filter(|herd| herd.donkey.is_some())
+            .flat_map(|herd| &herd.animals)
+            .map(|a| (a.pos, a.heading, a.young))
+    }
+
     /// Building `b`'s animals, back to front.
     pub fn views(&self, b: usize) -> Vec<View> {
         let Some(herd) = self.herds.get(b) else {
@@ -409,6 +420,25 @@ mod tests {
         let mut r: Vec<Role> = h.herds[0].animals.iter().map(|a| a.role).collect();
         r.sort_by_key(|r| *r as u8);
         r
+    }
+
+    #[test]
+    fn contact_anchors_follow_the_same_animals_as_the_sprites() {
+        let mut h = Herds::default();
+        assert_eq!(h.footprints(0).count(), 0);
+        let pens = pens();
+        for progress in [Some(0.1), Some(0.8), None] {
+            step(&mut h, &pens, true, progress, 0, 0.1);
+            let mut footprints: Vec<_> = h.footprints(0).collect();
+            for a in h.views(0) {
+                let i = footprints
+                    .iter()
+                    .position(|&p| p == (a.pos, a.heading, a.young))
+                    .unwrap();
+                footprints.swap_remove(i);
+            }
+            assert!(footprints.is_empty());
+        }
     }
 
     #[test]
