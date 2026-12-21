@@ -545,3 +545,115 @@ fn heights_beyond_any_i32_are_refused() {
         );
     }
 }
+
+/// A hunter's hut within reach of `arch`, built and staffed through ordinary play with its flag
+/// and road off `keep_clear`, and an animal steered onto `arch` until the hunter goes out for it.
+/// Animals may amble onto an arch tile themselves ([`Ruins::can_step`] only keeps them out of a
+/// ruin's siting disc); the steering just saves waiting for one to. Returns the world a few steps
+/// into the hunt.
+fn hunting_on(mut world: World, arch: NodeId, keep_clear: &[NodeId]) -> World {
+    let from = world
+        .map
+        .neighbors(arch)
+        .find(|&n| world.map.terrain[n as usize] == Terrain::Grass)
+        .expect("grass beside the arch");
+    assert!(world.ruins.can_step(&world.map, from, arch));
+    let mut sites: Vec<NodeId> = (0..world.map.len() as NodeId)
+        .filter(|&n| (3..=6).contains(&world.map.dist(n, arch)))
+        .filter(|&n| world.can_place(BuildingKind::Hunter, n))
+        .collect();
+    sites.sort_by_key(|&n| (world.map.dist(n, arch), n));
+    let hut = sites
+        .into_iter()
+        .find_map(|n| {
+            let mut w = world.clone();
+            w.apply(Command::PlaceBuilding(BuildingKind::Hunter, n))
+                .ok()?;
+            let b = w.buildings.len() as u32 - 1;
+            let flag = w.buildings[b as usize].flag;
+            let clear = |w: &World| {
+                keep_clear.iter().all(|&n| {
+                    w.map.object[n as usize] == Object::None && w.map.road[n as usize].is_none()
+                })
+            };
+            (scenario::connect_flag(&mut w, flag) && clear(&w)).then(|| {
+                world = w;
+                b
+            })
+        })
+        .expect("a connected hunter's hut near the arch");
+    let prey = *world.animals.keys().next().expect("an animal");
+    for _ in 0..40_000 {
+        world.tick();
+        let Some(wi) = world.buildings[hut as usize].worker else {
+            continue;
+        };
+        let worker = &world.workers[wi as usize];
+        if worker.target == Some(arch) && worker.prey == Some(prey) {
+            // A few steps out, well before the hunt ends.
+            run(&mut world, 2 * STEP_TICKS);
+            let worker = &world.workers[wi as usize];
+            assert_eq!(worker.target, Some(arch));
+            assert!(matches!(
+                worker.state,
+                WorkerState::GoingOut | WorkerState::Working
+            ));
+            assert!(world.reserved[arch as usize]);
+            return world;
+        }
+        if worker.state == WorkerState::Inside {
+            let a = world.animals.get_mut(&prey).expect("the prey lives");
+            a.walker = Walker::new(arch);
+        }
+    }
+    panic!("the hunter never went out for the animal on the arch");
+}
+
+/// #113: the hunter reserves the prey's tile for the whole hunt, and loading used to count any
+/// reserved tile as built on, moving the headquarters' arch to its next candidate.
+#[test]
+fn a_hunt_on_the_headquarters_arch_keeps_the_arch_on_load() {
+    let world = World::new(7);
+    let arch = world.ruins.hq_arch().expect("seed 7 has an arch");
+    let world = hunting_on(world, arch, &[arch]);
+    let loaded = World::from_bytes(&world.to_bytes()).expect("loads");
+    assert_eq!(loaded.ruins.hq_arch(), Some(arch));
+    assert_eq!(loaded.ruins, world.ruins);
+}
+
+/// #113, at a ruin: a hunt on its arch tile used to move that ruin's arch on load.
+#[test]
+fn a_hunt_on_a_ruins_arch_keeps_the_arch_on_load() {
+    let world = World::new(7);
+    let arch = world
+        .ruins
+        .all()
+        .iter()
+        .filter_map(|r| r.arch)
+        .min_by_key(|&n| world.map.dist(n, world.buildings[world.hq as usize].node))
+        .expect("seed 7 has a ruin with an arch");
+    let world = hunting_on(world, arch, &[arch]);
+    let loaded = World::from_bytes(&world.to_bytes()).expect("loads");
+    assert_eq!(loaded.ruins.all(), world.ruins.all());
+    assert_eq!(loaded.ruins, world.ruins);
+}
+
+/// #113, in a save from before the ruins: animals graze where a ruin will appear, and a hunt
+/// under way on its footprint used to leave the whole ruin out on load.
+#[test]
+fn a_hunt_inside_a_future_ruin_keeps_the_ruin_on_load() {
+    let mut world = World::new(7);
+    let ruin = world
+        .ruins
+        .all()
+        .iter()
+        .find(|r| r.kind == RuinKind::StoneRing)
+        .expect("seed 7 has a stone ring")
+        .clone();
+    world.ruins = Ruins::default();
+    let world = hunting_on(world, ruin.node, &ruin.footprint);
+    let loaded = World::from_bytes(&world.to_bytes()).expect("loads");
+    let found = loaded.ruins.at(ruin.node).expect("the ruin is there");
+    assert_eq!(found.node, ruin.node);
+    assert_eq!(found.footprint, ruin.footprint);
+}
