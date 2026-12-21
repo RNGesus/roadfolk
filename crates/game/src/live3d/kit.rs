@@ -3473,6 +3473,24 @@ pub fn stone(g: &mut Geo, rng: &mut Rng, mat: Mat, at: Vec3, size: Vec3, turn: f
     );
 }
 
+/// Dressed stone for a quarry or a granite mine. Unlike a field stone, both
+/// bearing faces are flat so a second course can sit directly on the first.
+pub fn cut_stone(g: &mut Geo, rng: &mut Rng, at: Vec3, size: Vec3) {
+    let dir = round(rng.range(-0.06, 0.06));
+    let a = dir * size.x;
+    let b = Vec3::Z.cross(dir) * size.y;
+    cuboid(
+        g,
+        Mat::Rock,
+        jitter(rng, 0.08),
+        at - (a + b) * 0.5,
+        a,
+        b,
+        Vec3::Z * size.z,
+        size.min_element() * 0.12,
+    );
+}
+
 /// One big block of an [`outcrop`]: its bottom centre, size, turn about the vertical and tip
 /// off it, and whether its top is open to the sky (nothing laid on it).
 #[derive(Clone, Copy)]
@@ -3499,40 +3517,24 @@ impl Boulder {
         self.at + up * self.size.z
     }
 
-    /// A point on the face it turns most towards `dir` (horizontal), `h` (0..1) of the way up
-    /// and `s` (-1..1) across it, with that face's normal.
-    pub fn face(&self, dir: Vec3, h: f32, s: f32) -> (Vec3, Vec3) {
-        let (a, b, up) = self.axes();
-        let (n, half, across, w) = if a.dot(dir).abs() >= b.dot(dir).abs() {
-            (
-                a * a.dot(dir).signum(),
-                self.size.x * 0.5,
-                b,
-                self.size.y * 0.5,
-            )
-        } else {
-            (
-                b * b.dot(dir).signum(),
-                self.size.y * 0.5,
-                a,
-                self.size.x * 0.5,
-            )
-        };
-        // Drawn in as the sides lean, and clear of the cut-back corners.
-        let k = 1.0 - BOULDER_TAPER * h;
-        (
-            self.at + n * (half * k) + across * (s * 0.85 * w * k) + up * (self.size.z * h),
-            n,
-        )
-    }
-
     /// Lays it in `mat` as broken rock, not a squared block: its corners cut back unevenly, each
     /// side broken into flat facets by a ring half way up, leaning in a little, the top tipped
     /// and rising to a blunt point, its edge worn back in a band between the sides' tone and the
     /// lighter top's, as the ruins' outcrops (`ruins::outcrop_rim`). One part.
     pub fn build(&self, g: &mut Geo, rng: &mut Rng, mat: Mat) {
-        // One draw from the model's stream, as the squared block took, so what a model lays
-        // after its rock (seams, moss) stays where it was.
+        self.build_ledge(g, rng, mat, None, None);
+    }
+
+    /// Cut the side facing `dir` and both adjacent chamfers to fit the mineral.
+    pub fn build_ledge(
+        &self,
+        g: &mut Geo,
+        rng: &mut Rng,
+        mat: Mat,
+        vein: Option<(Vec3, Mat)>,
+        moss: Option<Vec3>,
+    ) {
+        // One draw per rock, independent of how many facets or veins it has.
         let tone = jitter(rng, 0.11);
         let mut rng = Rng::new(
             (tone.to_bits() as u64)
@@ -3542,12 +3544,20 @@ impl Boulder {
         );
         let rng = &mut rng;
         let (a, b, up) = self.axes();
-        let world = |p: Vec2, z: f32| self.at + a * p.x + b * p.y + up * z;
         let (hx, hy, h) = (self.size.x * 0.5, self.size.y * 0.5, self.size.z);
+        let world = |p: Vec2, z: f32| {
+            let mut q = self.at + a * p.x + b * p.y;
+            // Ease the tilt out towards the foot of a ground-level slab. Even a low
+            // slumped offcut sits flat without driving its waist through the soil.
+            if self.at.z == 0.0 {
+                q.z *= (z / h).min(1.0);
+            }
+            q + up * z
+        };
         let small = hx.min(hy) * 2.0;
         let rough = small * 0.045;
         // The foot: a rectangle, each corner cut back by its own amount (a chamfer of 8 to 20 %
-        // of the narrow side, so [`Boulder::face`]'s points stay on a side).
+        // of the narrow side).
         let mut cut = || small * rng.range(0.08, 0.2);
         let (c0, c1, c2, c3) = (cut(), cut(), cut(), cut());
         let foot = [
@@ -3572,7 +3582,7 @@ impl Boulder {
                 .collect()
         };
         let mid_f = rng.range(0.4, 0.6);
-        let r0: Vec<Vec3> = foot.iter().map(|&p| world(p * 0.97, 0.0)).collect();
+        let r0 = foot.map(|p| world(p * 0.97, 0.0));
         let r1: Vec<Vec3> = ring(rng, mid_f)
             .into_iter()
             .map(|p| world(p, top(p) * mid_f + rng.range(-0.5, 0.5) * rough))
@@ -3601,139 +3611,401 @@ impl Boulder {
             + vec2(rng.range(-0.2, 0.2) * hx, rng.range(-0.2, 0.2) * hy);
         let apex = world(peak, top(peak) + rough * rng.range(0.4, 1.2));
         let mid = self.at + up * (h * 0.45);
-        let mut faces: Vec<([Vec3; 3], f32)> = Vec::new();
-        for (lo, hi, shade) in [(&r0, &r1, 1.0), (&r1, &outer, 1.0), (&outer, &inner, 1.03)] {
+        let side = |dir: Vec3| {
+            if a.dot(dir).abs() > b.dot(dir).abs() {
+                if a.dot(dir) > 0.0 { 2 } else { 6 }
+            } else if b.dot(dir) > 0.0 {
+                4
+            } else {
+                0
+            }
+        };
+        let seam = vein.map(|(dir, ore)| (side(dir), ore));
+        let mut faces = Vec::new();
+        for (lo, hi, rim) in [
+            (&r0[..], &r1, false),
+            (&r1, &outer, false),
+            (&outer, &inner, true),
+        ] {
             for i in 0..n {
+                if !rim && seam.is_some_and(|(j, _)| (i + n + 1 - j) % n < 3) {
+                    continue;
+                }
                 let k = (i + 1) % n;
                 for t in [[lo[i], lo[k], hi[k]], [lo[i], hi[k], hi[i]]] {
-                    faces.push((t, tone * shade * jitter(rng, 0.06)));
+                    let shade = if rim { 1.03 } else { 1.0 };
+                    faces.push((t, mat, tone * shade * jitter(rng, 0.06)));
                 }
+            }
+        }
+        if let Some((j, ore)) = seam {
+            let rings = [&r0[..], &r1, &outer];
+            if ore == Mat::Coal {
+                mineral_vein(&mut faces, rng, rings, j, (mat, tone), ore);
+            } else {
+                mineral_pockets(&mut faces, rng, rings, j, (mat, tone), ore);
             }
         }
         for i in 0..n {
             faces.push((
                 [inner[i], inner[(i + 1) % n], apex],
+                mat,
                 tone * 1.06 * jitter(rng, 0.03),
             ));
         }
+        // Slumped ledges can show their underside in the walk.
+        if self.at.z > 0.0 {
+            for i in 1..n - 1 {
+                faces.push(([r0[0], r0[i + 1], r0[i]], mat, tone * 0.83));
+            }
+        }
         g.one_part(|g| {
-            for (t, shade) in &faces {
+            for &(t, material, shade) in &faces {
                 let mut nrm = (t[1] - t[0]).cross(t[2] - t[0]).normalize_or_zero();
                 let centre = (t[0] + t[1] + t[2]) / 3.0;
                 let t = if nrm.dot(centre - mid) < 0.0 {
                     nrm = -nrm;
                     [t[0], t[2], t[1]]
                 } else {
-                    *t
+                    t
                 };
                 let u = if a.dot(nrm).abs() > 0.9 { b } else { a };
                 let v = nrm.cross(u).normalize_or_zero();
                 let uv = t.map(|p| vec2(p.dot(u), p.dot(v)));
-                g.face(mat, *shade, nrm, &t, &uv);
+                g.face(material, shade, nrm, &t, &uv);
             }
         });
+        if self.open
+            && let Some(dir) = moss
+        {
+            let i = side(dir);
+            ledge_moss(g, rng, [inner[i], inner[i + 1], apex]);
+        }
+    }
+}
+
+/// Cut through a side and its two chamfers, with broken stone between the pockets.
+fn mineral_pockets(
+    faces: &mut Vec<([Vec3; 3], Mat, f32)>,
+    rng: &mut Rng,
+    [foot, waist, rim]: [&[Vec3]; 3],
+    edge: usize,
+    (rock, tone): (Mat, f32),
+    ore: Mat,
+) {
+    let gold = ore == Mat::Gold;
+    let n = foot.len();
+    let span = [(edge + n - 1) % n, edge, edge + 1, (edge + 2) % n];
+    let mut bottom = span.map(|i| foot[i]);
+    let mut top = span.map(|i| rim[i]);
+    let mut ends = [waist[span[0]], waist[span[3]]];
+    let normal = (bottom[2] - bottom[1])
+        .cross(top[1] - bottom[1])
+        .normalize();
+    if rng.f() < 0.5 {
+        bottom.reverse();
+        top.reverse();
+        ends.reverse();
+    }
+    let invert = rng.f() < 0.5;
+    if invert {
+        std::mem::swap(&mut bottom, &mut top);
+    }
+
+    // Each section runs from lip to lip. The two middle vertices form the
+    // exposed facets. Rust sits below the surface, gold breaks the surface
+    // a little higher up, clear of the shelf in front.
+    let (width, centre, relief, slope) = if gold {
+        (
+            1.16,
+            if invert { 0.42 } else { 0.58 },
+            0.43,
+            rng.range(-0.16, 0.11),
+        )
+    } else {
+        let width = if rock == Mat::RustRock { 1.09 } else { 0.92 };
+        (width, 0.5, -0.02, rng.range(-0.33, 0.22))
+    };
+    let mut section = |xs: [f32; 4], ys: [f32; 4], depths: [f32; 2]| -> [Vec3; 4] {
+        std::array::from_fn(|i| {
+            let mut u = xs[i];
+            if u > 0.0 && u < 1.0 {
+                u += rng.range(-0.022, 0.022);
+            }
+            let h = centre + (ys[i] - 0.5) * width + (u - 0.5) * slope + rng.range(-0.019, 0.019);
+            let z = [0.0, depths[0], depths[1], 0.0][i];
+            bottom[1].lerp(bottom[2], u).lerp(top[1].lerp(top[2], u), h) + normal * z
+        })
+    };
+    // Across and up as fractions of the panel, relief in model units.
+    let cuts = [
+        section([0.; 4], [0.26, 0.38, 0.51, 0.61], [0.; 2]),
+        section(
+            [0.23, 0.18, 0.20, 0.19],
+            [0.24, 0.33, 0.56, 0.65],
+            [relief - 0.13, relief - 0.14],
+        ),
+        section(
+            [0.42, 0.35, 0.44, 0.39],
+            [0.20, 0.34, 0.52, 0.66],
+            [relief * 0.68, relief],
+        ),
+        section(
+            [0.60, 0.58, 0.61, 0.57],
+            [0.28, 0.42, 0.60, 0.78],
+            [-0.17, -0.17],
+        ),
+        section(
+            [0.79, 0.75, 0.81, 0.79],
+            [0.39, 0.49, 0.65, 0.73],
+            [-0.10, relief * 0.44],
+        ),
+        section([1.; 4], [0.39, 0.50, 0.63, 0.74], [0.; 2]),
+    ];
+
+    // Keep every original perimeter edge whole. The lowest and highest
+    // corners of the cut meet the full bottom and top edges respectively.
+    let [l, r] = ends;
+    for (row, [a, b, c, d]) in [(0, bottom), (3, top)] {
+        let [p, q, s, t, u, v] = cuts.map(|col| col[row]);
+        let (point, corner) = if row == 0 { (s, c) } else { (t, b) };
+        for tri in [
+            [a, b, l],
+            [l, b, p],
+            [p, b, q],
+            [q, b, s],
+            [point, b, c],
+            [s, corner, t],
+            [t, c, u],
+            [u, c, v],
+            [v, c, r],
+            [r, c, d],
+        ] {
+            faces.push((tri, rock, tone * jitter(rng, 0.025)));
+        }
+    }
+
+    // Cut the banks in the host stone. Give the small chip one darker
+    // broken face of its own so it stays visible beside the larger pocket.
+    let host = (rock, tone);
+    let bank = (rock, tone * 0.93);
+    let chip = if gold {
+        (Mat::Sandstone, tone * 0.82)
+    } else {
+        (Mat::RustRock, tone * 0.88)
+    };
+    let dark = (ore, 0.80);
+    let mid = (ore, 1.00);
+    let light = (ore, 1.12);
+    let glint = (ore, 1.26);
+    let broad = rng.f() < 0.5;
+    let mut face = |t, (mat, v)| {
+        faces.push((t, mat, v * jitter(rng, 0.046)));
+    };
+    for (end, col) in [(l, cuts[0]), (r, cuts[5])] {
+        for (pair, shade) in col.windows(2).zip([host, bank, host]) {
+            face([end, pair[0], pair[1]], shade);
+        }
+    }
+
+    // One pair of facets per interval up each section. Vary where the
+    // stone interrupts the lode, keeping just one small face in full light.
+    let edge = if gold { light } else { bank };
+    let flank = if gold { mid } else { bank };
+    let veins = if broad {
+        [
+            [[host, bank], [flank, edge], [host, bank]],
+            [[bank, edge], [mid, light], [glint, bank]],
+            [[bank, dark], [mid, dark], [bank, bank]],
+            [[bank, host], [bank, flank], [bank, edge]],
+            [[host, host], [light, chip], [bank, host]],
+        ]
+    } else {
+        [
+            [[bank, host], [flank, edge], [host, host]],
+            [[bank, mid], [light, glint], [mid, bank]],
+            [[host, bank], [dark, mid], [light, edge]],
+            [[host, bank], [bank, flank], [bank, host]],
+            [[bank, host], [chip, light], [edge, bank]],
+        ]
+    };
+    for (pair, shades) in cuts.windows(2).zip(veins) {
+        let (a, b) = (pair[0], pair[1]);
+        for (i, [u, v]) in shades.into_iter().enumerate() {
+            if a[i].distance_squared(b[i + 1]) < b[i].distance_squared(a[i + 1]) {
+                face([a[i], b[i], b[i + 1]], u);
+                face([a[i], b[i + 1], a[i + 1]], v);
+            } else {
+                face([a[i], b[i], a[i + 1]], u);
+                face([b[i], b[i + 1], a[i + 1]], v);
+            }
+        }
+    }
+}
+
+/// Split three contiguous rock panels around one tapering seam. The end points
+/// are the original waist vertices, so the adjacent faces still meet exactly.
+fn mineral_vein(
+    faces: &mut Vec<([Vec3; 3], Mat, f32)>,
+    rng: &mut Rng,
+    [foot, waist, rim]: [&[Vec3]; 3],
+    edge: usize,
+    (rock, tone): (Mat, f32),
+    ore: Mat,
+) {
+    let n = foot.len();
+    let dip = rng.range(0.25, 0.59) * if rng.f() < 0.5 { -1.0 } else { 1.0 };
+    let offset = rng.range(-0.25, 0.25);
+    let branch = rng.range(2.0, 6.0) as usize;
+    let width = rng.range(0.31, 0.62);
+    let mut last: Option<[Vec3; 5]> = None;
+    for k in 0..=8 {
+        let i = (edge
+            + match k {
+                0 => n - 1,
+                7 => 1,
+                8 => 2,
+                _ => 0,
+            })
+            % n;
+        let j = (i + 1) % n;
+        let t = if (2..7).contains(&k) {
+            (k as f32 - 1.0 + rng.range(-0.38, 0.38)) / 6.0
+        } else {
+            0.0
+        };
+        let sample = |ring: &[Vec3]| ring[i].lerp(ring[j], t);
+        let (base, mid, lip) = (sample(foot), sample(waist), sample(rim));
+        let next = if k == 0 || k == 8 {
+            [base, mid, mid, mid, lip]
+        } else {
+            let at = |u: f32| base.lerp(lip, 0.5 + 0.44 * u.clamp(-0.95, 0.95));
+            let s = if k == 7 { 1.0 } else { t };
+            let u = (dip * (2.0 * s - 1.0) + offset + rng.range(-0.12, 0.12)).clamp(-0.56, 0.56);
+            let w = width * rng.range(0.43, 1.32) / base.distance(lip);
+            let spur = if k == branch { 0.39 } else { 0.0 };
+            // A narrow fork and a chipped ridge catching the light. The banks and
+            // surrounding rock share vertices, with no underlying face to shine through.
+            let normal = (foot[j] - foot[i]).cross(lip - base).normalize_or_zero();
+            let ridge = at(u) + normal * rng.range(0.02, 0.13);
+            [base, at(u - w - spur), ridge, at(u + w), lip]
+        };
+        if let Some(prev) = last {
+            for (p, (mat, shade)) in [(rock, tone), (ore, 0.76), (ore, 1.02), (rock, tone)]
+                .into_iter()
+                .enumerate()
+            {
+                let [a, b, c, d] = [prev[p], next[p], next[p + 1], prev[p + 1]];
+                let variation = if mat == rock { 0.025 } else { 0.12 };
+                if b != c {
+                    faces.push(([a, b, c], mat, shade * jitter(rng, variation)));
+                }
+                if a != d {
+                    faces.push(([a, c, d], mat, shade * jitter(rng, variation)));
+                }
+            }
+        }
+        last = Some(next);
+    }
+}
+
+/// Low clumps following a broken lip. Each is planted on the actual top triangle,
+/// so a strongly tilted slab can't leave a patch hanging in space beside it.
+fn ledge_moss(g: &mut Geo, rng: &mut Rng, [a, b, peak]: [Vec3; 3]) {
+    let up = (b - a).cross(peak - a).normalize_or_zero();
+    let width = a.distance(b).clamp(1.4, 2.6);
+    let tone = rng.range(0.62, 0.75);
+    for (t, inset, scale) in [
+        (0.13, 0.25, 0.21),
+        (0.39, 0.05, 0.30),
+        (0.62, 0.33, 0.28),
+        (0.83, 0.08, 0.18),
+    ] {
+        let at = a.lerp(b, t).lerp(peak, inset);
+        let r = width * scale * jitter(rng, 0.16);
+        lathe(
+            g,
+            Mat::Leaf,
+            tone * jitter(rng, 0.12),
+            at,
+            up,
+            &[
+                (0.0, -r * 0.28),
+                (r, -r * 0.02),
+                (r * 0.83, r * 0.25),
+                (0.0, r * 0.4),
+            ],
+            6,
+        );
     }
 }
 
 /// How much a [`Boulder`]'s sides lean in, of its width, from its foot to its top.
 const BOULDER_TAPER: f32 = 0.1;
 
-/// An outcrop of big squared blocks over the ground from `lo` to `hi`, as the painted quarry and
-/// mines heap their rock: courses about `course` high of blocks about `cell` across (some long,
-/// some short), each course and each row in it set over by its own amount so the joints don't
-/// line up, standing wherever `height` (at a block's middle) is above the course. Returns the blocks, not yet built, so a model can pick their material and
-/// dress the open ones (moss, seams of ore); [`Boulder::build`] lays them.
-pub fn outcrop(
-    rng: &mut Rng,
-    lo: Vec2,
-    hi: Vec2,
-    cell: f32,
-    course: f32,
-    height: impl Fn(Vec2) -> f32,
-) -> Vec<Boulder> {
-    let mut out: Vec<Boulder> = Vec::new();
-    let top = (0..64)
-        .map(|i| height(lo + (hi - lo) * vec2((i % 8) as f32 / 7.0, (i / 8) as f32 / 7.0)))
-        .fold(0.0, f32::max)
-        + course;
-    let mut z = 0.0;
-    let mut layer = 0;
-    while z < top {
-        // Each course is set over the one under it by its own amount, and each row of a course
-        // slides along by its own amount too, so the joints don't line up into a grid.
-        let shift = vec2(rng.range(0.25, 0.75), rng.range(0.2, 0.6)) * cell * (layer % 2) as f32;
-        let (nx, ny) = (
-            ((hi.x - lo.x) / cell).ceil() as i32 + 1,
-            ((hi.y - lo.y) / cell).ceil() as i32 + 1,
-        );
-        let h = course * rng.range(0.88, 1.1);
-        let mut any = false;
-        for j in 0..ny {
-            let slide = rng.range(-0.35, 0.35) * cell;
-            for i in 0..nx {
-                let mut c = vec2(
-                    lo.x + cell * 0.5 + i as f32 * cell - shift.x + slide,
-                    lo.y + cell * 0.5 + j as f32 * cell - shift.y,
-                );
-                c += vec2(rng.range(-0.22, 0.22), rng.range(-0.22, 0.22)) * cell;
-                // Inside the ground it may cover, a block's own width in from the edge.
-                let k = if layer == 0 { 1.0 } else { 0.92 };
-                // Mostly squarish, now and then a long block or a short one.
-                let long = match rng.range(0.0, 1.0) {
-                    p if p < 0.14 => rng.range(1.35, 1.6),
-                    p if p < 0.3 => rng.range(0.7, 0.82),
-                    _ => 1.0,
-                };
-                let (sx, sy) = (
-                    cell * k * rng.range(0.86, 1.22) * long,
-                    cell * k * rng.range(0.8, 1.14),
-                );
-                let turn = rng.range(-0.22, 0.22);
-                let m = sx.max(sy) * 0.5 * (turn.cos() + turn.abs().sin());
-                c = c.clamp(lo + Vec2::splat(m), hi - Vec2::splat(m));
-                if height(c) < z + h * 0.55 {
-                    continue;
-                }
-                any = true;
-                let bh = h * rng.range(0.85, 1.25);
-                // The bottom course sits square on the ground; those over it rock a little.
-                let tip = if layer == 0 {
-                    Vec2::ZERO
-                } else {
-                    vec2(rng.range(-0.07, 0.07), rng.range(-0.07, 0.07))
-                };
-                // Set a little into the course below, so no ground shows between them.
-                let sink = if layer == 0 {
-                    0.0
-                } else {
-                    rng.range(0.05, 0.3)
-                };
-                out.push(Boulder {
-                    at: c.extend(z - sink),
-                    size: vec3(sx, sy, bh),
-                    turn,
-                    tip,
-                    open: true,
-                });
-            }
+/// A horizontal bed spans x, y and z. The last field gives one dressing per stone
+/// along the longer horizontal axis, in increasing coordinate order. Each site
+/// specifies its own cuts for the work and which faces carry mineral or moss.
+type Bed<'a, T> = ([f32; 2], [f32; 2], [f32; 2], &'a [T]);
+
+/// Split each bed into interlocking blocks. Break joints independently on every
+/// course, keeping the big steps and the ends of the ledges where the artist put them.
+pub fn outcrop<T: Copy>(rng: &mut Rng, beds: &[Bed<'_, T>]) -> Vec<(Boulder, T)> {
+    const LAP: f32 = 0.26;
+    let mut blocks = Vec::with_capacity(beds.iter().map(|(.., stones)| stones.len()).sum());
+    for &([x0, x1], [y0, y1], [z0, z1], stones) in beds {
+        let span = vec2(x1 - x0, y1 - y0);
+        let along = usize::from(span.y > span.x);
+        let across = 1 - along;
+        let width = span[along] / stones.len() as f32;
+        let mut start = 0.0;
+        for (i, &dressing) in stones.iter().enumerate() {
+            let last = i + 1 == stones.len();
+            let end = if last {
+                span[along]
+            } else {
+                (i as f32 + 1.0 + rng.range(-0.31, 0.31)) * width
+            };
+            // Sink neighbours into each other where their corners are chipped away.
+            let mut lo = vec2(x0, y0);
+            let mut hi = vec2(x1, y1);
+            hi[along] = lo[along] + end + if last { 0.0 } else { LAP };
+            lo[along] += start;
+            start = end - LAP;
+            lo[across] += rng.range(-0.32, 0.55);
+            hi[across] += rng.range(-0.55, 0.32);
+            let (bottom, tilt) = if z0 == 0.0 {
+                (0.0, 0.3)
+            } else {
+                (z0 + rng.range(-0.27, 0.21), 1.0)
+            };
+            let b = Boulder {
+                at: ((lo + hi) * 0.5).extend(bottom),
+                size: (hi - lo).extend(z1 + rng.range(-0.34, 0.37) - bottom),
+                turn: rng.range(-0.21, 0.21),
+                tip: vec2(rng.range(-0.08, 0.08), rng.range(-0.08, 0.08)) * tilt,
+                open: true,
+            };
+            blocks.push((b, dressing));
         }
-        if !any {
-            break;
-        }
-        z += h;
-        layer += 1;
     }
-    // A block is open when none of the course above stands over its middle.
-    let all = out.clone();
-    for b in &mut out {
+    // Test the top against higher courses. Ignore the small height offsets
+    // between neighbours so they don't hide each other's moss.
+    for i in 0..blocks.len() {
+        let b = blocks[i].0;
         let t = b.top();
-        b.open = !all.iter().any(|o| {
-            o.at.z > b.at.z + 0.3
-                && (o.at.z - t.z).abs() < 0.8
-                && (o.at.truncate() - t.truncate()).length() < cell * 0.6
+        blocks[i].0.open = !blocks.iter().any(|(o, _)| {
+            if o.at.z <= b.at.z + 0.3 {
+                return false;
+            }
+            let (x, y, up) = o.axes();
+            let d = t - o.at;
+            d.z < up.z * o.size.z
+                && d.dot(x).abs() < 0.5 * o.size.x
+                && d.dot(y).abs() < 0.5 * o.size.y
         });
     }
-    out
+    blocks
 }
 
 /// A ball of `mat` round `c`, `r` across (squashed to `squash` of that in height).
@@ -4473,4 +4745,16 @@ pub fn chips(g: &mut Geo, rng: &mut Rng, at: Vec2, along: Vec2) {
             d.y.atan2(d.x),
         );
     }
+}
+
+/// Require a separating axis from the box for each triangle. A vertex-only test
+/// misses a face spanning an opening or passing through the middle of a timber.
+#[cfg(test)]
+pub(super) fn clears(g: &Geo, lo: Vec3, hi: Vec3) -> bool {
+    g.indices.as_chunks::<3>().0.iter().all(|tri| {
+        (0..3).any(|axis| {
+            let coord = |&i: &u32| g.vertices[i as usize].position[axis];
+            tri.iter().all(|i| coord(i) < lo[axis]) || tri.iter().all(|i| coord(i) > hi[axis])
+        })
+    })
 }
