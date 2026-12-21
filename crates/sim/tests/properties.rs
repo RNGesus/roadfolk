@@ -598,10 +598,9 @@ proptest! {
         let bytes = original.to_bytes();
         let mut loaded = World::from_bytes(&bytes)
             .map_err(|e| TestCaseError::fail(format!("doesn't load: {e}")))?;
-        // TODO(#100): a mined-out deposit can move a ruin on loading. Skip those cases until it's
-        // fixed (`tests/save.rs` keeps one), then make this a `prop_assert_eq!`. Skip them before
-        // comparing bytes: loading forgets a found ruin that moved, which changes the save.
-        prop_assume!(loaded.ruins == original.ruins, "#100: a ruin moved on loading");
+        // Before the bytes: loading forgets a found ruin that moved, which would change the save
+        // (#100, a mined-out deposit; `tests/save.rs` keeps that case).
+        prop_assert_eq!(&loaded.ruins, &original.ruins, "a ruin moved on loading");
         prop_assert!(loaded.to_bytes() == bytes, "saving the loaded world gives other bytes");
         play(&mut original, &after);
         play(&mut loaded, &after);
