@@ -191,7 +191,7 @@ pub fn model() -> Model {
     let sign = kit::sign(
         &mut g,
         &mut rng,
-        vec3(X1 + 0.1, Y0 + 0.4, 7.0),
+        vec3(X1 + 0.1, Y0 + 0.4, 6.3),
         Vec3::X,
         2.2,
         1.9,
@@ -199,7 +199,7 @@ pub fn model() -> Model {
     for (face, n) in [sign, kit::sign_back(sign)] {
         tankard(&mut g, face + n * 0.05, n, 0.55);
     }
-    hops(&mut g, &mut rng, vec3(X1 + 0.3, Y0 + 1.1, 0.0), 6.6);
+    hops(&mut g, &mut rng, vec3(X1 + 0.3, Y0 + 1.1, 0.0), 5.7);
     kit::bush(&mut g, &mut rng, vec3(X0 + 0.6, Y1 + 1.2, 0.0), 1.5);
 
     Model {
@@ -299,11 +299,13 @@ fn kettle(g: &mut Geo, rng: &mut Rng) -> (Vec3, Vec3) {
         base + Vec3::Z * 4.35,
         base + vec3(-0.25, -0.75, 5.1),
         base + vec3(-0.75, -1.8, 5.1),
+        // Level where it meets the wall, square to its collar.
+        vec3(c.x - 0.9, Y1 + 1.1, base.z + 3.65),
         vec3(c.x - 0.9, Y1 - 0.1, base.z + 3.65),
     ];
     let path: Vec<(Vec3, f32)> = (0..=14)
         .map(|i| {
-            // De Casteljau through the five.
+            // De Casteljau, over all six.
             let t = i as f32 / 14.0;
             let mut p = bend;
             for n in (1..p.len()).rev() {

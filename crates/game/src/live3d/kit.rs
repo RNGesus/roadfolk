@@ -1228,9 +1228,10 @@ impl Gable {
             g,
             Mat::Oak,
             0.95,
-            base - s * BEAM * 0.5 + Vec3::Z * BEAM + out - r * 0.3,
+            // Down into the tie beam, whose top is a little under BEAM.
+            base - s * BEAM * 0.5 + Vec3::Z * (BEAM - 0.25) + out - r * 0.3,
             s * BEAM,
-            Vec3::Z * (rise - BEAM),
+            Vec3::Z * (rise - BEAM + 0.25),
             r * 0.3,
             BEVEL,
         );
