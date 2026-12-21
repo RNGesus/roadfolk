@@ -8,6 +8,7 @@
 use super::kit::{self, Frame, Gable, Hole, WALL};
 use super::{Emit, Geo, Mat, Model, Rng};
 use macroquad::prelude::*;
+use std::f32::consts::TAU;
 
 // The hall, in model units around the node: the ridge runs along y.
 const X0: f32 = -7.2;
@@ -293,12 +294,29 @@ fn build(frame: usize) -> Model {
     kit::lathe(
         &mut g,
         Mat::Coal,
-        1.0,
+        0.8,
         heap,
         Vec3::Z,
-        &[(2.5, 0.0), (2.2, 1.0), (1.4, 2.2), (0.4, 3.0), (0.0, 3.1)],
-        14,
+        &[(2.3, 0.0), (2.0, 0.9), (1.2, 2.0), (0.3, 2.7), (0.0, 2.8)],
+        12,
     );
+    // Big broken lumps all over it, so it is a heap of coal and not a dome. Their stream is
+    // their own: the rest of the yard stays where it was.
+    let mut lumps = Rng::new(0x5E17);
+    let n = 34;
+    for i in 0..n {
+        let t = (i as f32 + 0.5) / n as f32;
+        let a = i as f32 * 2.399_963;
+        let r = 2.05 * (1.0 - t * t).sqrt();
+        let size = vec3(
+            lumps.range(0.6, 0.95),
+            lumps.range(0.55, 0.85),
+            lumps.range(0.5, 0.75),
+        );
+        let p = heap + vec3(a.cos() * r, a.sin() * r, 2.6 * t);
+        let turn = lumps.range(0.0, TAU);
+        kit::stone(&mut g, &mut lumps, Mat::Coal, p, size, turn);
+    }
     for k in 0..9 {
         let a = k as f32 * 2.4;
         let r = 0.6 + 1.6 * ((k % 3) as f32 / 2.0);

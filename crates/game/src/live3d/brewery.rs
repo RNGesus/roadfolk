@@ -9,6 +9,7 @@
 use super::kit::{self, DOOR_H, DOOR_W, Frame, Gable, Hole, PLINTH, WALL};
 use super::{Emit, Geo, Mat, Model, Rng};
 use macroquad::prelude::*;
+use std::f32::consts::TAU;
 
 // The brewhouse, in model units around the node: the ridge runs along y, the gable faces +y.
 const X0: f32 = -7.0;
@@ -253,6 +254,8 @@ fn kettle(g: &mut Geo, rng: &mut Rng) -> (Vec3, Vec3) {
     );
     let base = c.extend(h + 0.3);
     let r = s * 0.88;
+    let first = g.vertices.len();
+    // The pot and its onion dome, one beaten skin, over a rolled seam.
     kit::lathe(
         g,
         Mat::Copper,
@@ -260,58 +263,114 @@ fn kettle(g: &mut Geo, rng: &mut Rng) -> (Vec3, Vec3) {
         base,
         Vec3::Z,
         &[
-            (r * 0.7, 0.0),
-            (r * 0.95, 0.5),
-            (r, 1.2),
-            (r * 0.92, 2.0),
-            (r * 0.8, 2.3),
-            (r * 0.84, 2.45),
+            (r * 0.8, 0.0),
+            (r * 0.95, 0.35),
+            (r, 0.8),
+            (r * 0.99, 1.2),
+            (r * 0.96, 1.6),
+            (r * 0.89, 2.05),
             (r * 0.78, 2.5),
+            (r * 0.62, 2.95),
+            (r * 0.42, 3.3),
+            (r * 0.25, 3.55),
+            (0.3, 3.85),
         ],
-        28,
+        40,
     );
+    let (seam, proud) = (1.2, r * 0.99);
     kit::lathe(
         g,
         Mat::Copper,
-        0.85,
-        base + Vec3::Z * 2.45,
+        0.82,
+        base + Vec3::Z * seam,
         Vec3::Z,
         &[
-            (r * 0.78, 0.0),
-            (r * 0.7, 0.5),
-            (r * 0.45, 1.0),
-            (0.3, 1.25),
-            (0.3, 1.5),
-            (0.0, 1.55),
+            (proud - 0.02, -0.16),
+            (proud + 0.09, -0.1),
+            (proud + 0.12, 0.0),
+            (proud + 0.09, 0.1),
+            (proud - 0.02, 0.16),
         ],
-        24,
+        40,
     );
-    for t in [0.9, 1.85] {
+    // The swan neck: up from the dome, over and down into the brewhouse wall, bending smoothly.
+    let bend = [
+        base + Vec3::Z * 3.6,
+        base + Vec3::Z * 4.35,
+        base + vec3(-0.25, -0.75, 5.1),
+        base + vec3(-0.75, -1.8, 5.1),
+        vec3(c.x - 0.9, Y1 - 0.1, base.z + 4.4),
+    ];
+    let path: Vec<(Vec3, f32)> = (0..=14)
+        .map(|i| {
+            // De Casteljau through the five.
+            let t = i as f32 / 14.0;
+            let mut p = bend;
+            for n in (1..p.len()).rev() {
+                for k in 0..n {
+                    p[k] = p[k].lerp(p[k + 1], t);
+                }
+            }
+            (p[0], 0.0)
+        })
+        .collect();
+    let round: Vec<Vec2> = (0..12)
+        .map(|i| Vec2::from_angle(i as f32 / 12.0 * TAU) * 0.29)
+        .collect();
+    super::sweep::twisted_sweep(g, Mat::Copper, 0.95, &round, Vec3::X, &path);
+    // Collars where it leaves the dome and where it enters the wall.
+    let wall = vec3(c.x - 0.9, Y1, base.z + 4.4);
+    for (at, axis, wide) in [
+        (base + Vec3::Z * 3.72, Vec3::Z, 0.46),
+        (wall - Vec3::Y * 0.02, Vec3::Y, 0.52),
+    ] {
         kit::lathe(
             g,
-            Mat::Iron,
-            1.0,
-            base,
-            Vec3::Z,
-            &[
-                (r * if t < 1.0 { 0.99 } else { 0.95 } + 0.05, t - 0.1),
-                (r * if t < 1.0 { 1.0 } else { 0.95 } + 0.06, t + 0.1),
-            ],
-            28,
+            Mat::Copper,
+            0.82,
+            at,
+            axis,
+            &[(0.0, 0.0), (wide, 0.0), (wide, 0.14), (0.3, 0.24)],
+            16,
         );
     }
-    // The swan neck: up from the lid, over and down into the brewhouse wall.
-    let pts = [
-        base + Vec3::Z * 3.8,
-        base + vec3(-0.25, -0.35, 4.6),
-        base + vec3(-0.7, -1.2, 5.0),
-        base + vec3(-0.9, -2.2, 4.9),
-        vec3(c.x - 0.9, Y1 - 0.1, base.z + 4.5),
-    ];
-    for w in pts.windows(2) {
-        kit::rod(g, Mat::Copper, Mat::Copper, 0.95, w[0], w[1], 0.26, 8);
+    burnish(g, first);
+    // Rivets round the seam.
+    for i in 0..16 {
+        let out = kit::round(i as f32 / 16.0 * TAU);
+        let at = base + Vec3::Z * seam + out * (proud + 0.11);
+        kit::ball(g, Mat::Gold, 0.95, at, 0.075, 1.0);
     }
     (fire + Vec3::Z * 0.3, base + Vec3::Z * 4.1)
+}
+
+/// Polishes the copper laid from vertex `first` on. The renderer gives metal one small glint, and
+/// plain copper under it reads as fired clay; real polish mirrors its surroundings. So each
+/// point takes the tone of what it would mirror: a broad pale sweep towards the sun, a thin one
+/// of sky on the far side, bright sky on top and the dark yard underneath.
+fn burnish(g: &mut Geo, first: usize) {
+    let smooth = |a: f32, b: f32, x: f32| {
+        let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    let sun = vec3(0.86, 0.16, 0.48).normalize();
+    let sky = vec3(-0.05, 0.94, 0.34).normalize();
+    for v in &mut g.vertices[first..] {
+        let n = v.normal.truncate();
+        let under = 1.0 - smooth(-0.55, 0.12, n.z);
+        let edge = 1.0 - smooth(0.0, 0.5, n.dot(super::VIEW));
+        let shine = smooth(0.84, 0.97, n.dot(sun)) + 0.4 * smooth(0.93, 0.99, n.dot(sky));
+        let warm = 0.3 * smooth(0.45, 0.95, n.z);
+        let k = (1.08 - 0.42 * under) * (1.0 - 0.22 * edge);
+        for (c, (gold, light)) in [(250.0, 255.0), (176.0, 238.0), (84.0, 188.0)]
+            .into_iter()
+            .enumerate()
+        {
+            let base = v.color[c] as f32 * k;
+            let base = base + (gold - base) * warm;
+            v.color[c] = (base + (light - base) * shine.min(1.0) * 0.85).clamp(0.0, 255.0) as u8;
+        }
+    }
 }
 
 /// Casks of beer on their sides in a timber rack at `at` (its back corner, against the wall), ends
@@ -395,15 +454,23 @@ fn hops(g: &mut Geo, rng: &mut Rng, at: Vec3, h: f32) {
         let t = i as f32 / n as f32;
         let p = at + vec3(0.25 * (t * 9.0).sin(), 0.25 * (t * 7.0).cos(), h * t);
         kit::rod(g, Mat::Bark, Mat::Bark, 1.0, prev, p, 0.08, 4);
-        let r = 0.55 + 0.25 * rng.range(0.0, 1.0);
-        kit::ball(
-            g,
-            Mat::Leaf,
-            kit::jitter(rng, 0.1) * 0.85,
-            p + vec3(0.2, if i % 2 == 0 { 0.35 } else { -0.35 }, 0.0),
-            r,
-            0.8,
-        );
+        // Broad leaves fanned out from the stem, away from the wall and drooping a little.
+        let size = 0.95 + 0.3 * rng.range(0.0, 1.0);
+        let tone = kit::jitter(rng, 0.1);
+        for k in 0..5 {
+            let turn = (k as f32 - 2.0) * 0.62 + if i % 2 == 0 { 0.3 } else { -0.3 };
+            let out = vec3(turn.cos(), turn.sin(), 0.0);
+            let dip = if k % 2 == 0 { -0.45 } else { 0.35 };
+            kit::broad_leaf(
+                g,
+                tone * (0.72 + 0.1 * k as f32 + 0.12 * t),
+                p + Vec3::Z * (0.16 * (k % 3) as f32),
+                out + Vec3::Z * dip,
+                out + Vec3::Z * 0.7,
+                size,
+                size * 0.85,
+            );
+        }
         if i % 2 == 1 {
             let cone = p + vec3(0.6, 0.0, -0.4);
             kit::lathe(

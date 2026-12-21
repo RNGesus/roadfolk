@@ -139,36 +139,58 @@ pub fn model() -> Model {
     // The smokehouse against the long wall, its fire mouth to the front.
     let (fire, puff) = smokehouse(&mut g, &mut rng, vec3(0.4, Y1 + 3.3, 0.0));
 
-    // The butcher's sign on the gable corner, a cleaver painted on it.
+    // The butcher's sign off the long wall by the corner, as painted, where it leaves the hams
+    // in view: a cleaver on its board.
     let sign = kit::sign(
         &mut g,
         &mut rng,
-        vec3(X1 + 0.1, Y1 - 0.6, 6.3),
-        Vec3::X,
+        vec3(X1 - 0.5, Y1 + 0.1, 6.6),
+        Vec3::Y,
         2.6,
         1.7,
     );
     for (face, n) in [sign, kit::sign_back(sign)] {
         let along = Vec3::Z.cross(n).normalize();
-        kit::cuboid(
+        // A deep blade with a bellied edge and a nicked top corner, its handle to the right.
+        let blade = [
+            (-0.95, -0.28),
+            (-0.6, -0.5),
+            (-0.1, -0.56),
+            (0.2, -0.46),
+            (0.2, 0.36),
+            (-0.72, 0.42),
+            (-0.95, 0.2),
+        ];
+        let at = face - n * 0.02;
+        kit::plate(&mut g, Mat::Steel, 1.0, at, (along, Vec3::Z), &blade, 0.1);
+        // The ground edge, brighter than the flat.
+        let edge = [
+            (-0.95, -0.28),
+            (-0.6, -0.5),
+            (-0.1, -0.56),
+            (0.2, -0.46),
+            (0.2, -0.28),
+            (-0.1, -0.36),
+            (-0.6, -0.3),
+        ];
+        kit::plate(
             &mut g,
             Mat::Steel,
-            1.0,
-            face - along * 0.9 - Vec3::Z * 0.1,
-            along * 1.3,
-            Vec3::Z * 0.75,
-            n * 0.06,
-            0.04,
+            1.35,
+            at - Vec3::Z * 0.4,
+            (along, Vec3::Z),
+            &edge.map(|(a, b)| (a, b + 0.4)),
+            0.12,
         );
         kit::cuboid(
             &mut g,
-            Mat::DarkWood,
+            Mat::Endgrain,
             1.0,
-            face + along * 0.4 + Vec3::Z * 0.1,
-            along * 0.8,
-            Vec3::Z * 0.26,
-            n * 0.06,
-            0.03,
+            face + along * 0.2 + Vec3::Z * 0.04,
+            along * 0.78,
+            Vec3::Z * 0.27,
+            n * 0.14,
+            0.04,
         );
     }
 
@@ -310,19 +332,48 @@ fn smokehouse(g: &mut Geo, rng: &mut Rng, at: Vec3) -> (Vec3, Vec3) {
             ((r - 0.15) * s.cos(), base + 2.6 * s.sin())
         })
         .collect();
-    // The fire mouth faces +x: leave the dome open there.
-    let gap = 0.5;
-    kit::lathe_arc(
-        g,
-        Mat::Limestone,
-        0.95,
-        at,
-        Vec3::Z,
-        &dome,
-        24,
-        gap,
-        TAU - gap,
-    );
+    // The fire mouth faces +x: leave the dome open there, up to the crown of its arch.
+    let gap = 0.45;
+    kit::lathe_arc(g, Mat::Mortar, 0.95, at, Vec3::Z, &dome, 24, gap, TAU - gap);
+    let over: Vec<(f32, f32)> = (0..=6)
+        .map(|i| {
+            let s = 0.46 + i as f32 / 6.0 * (PI * 0.5 - 0.46);
+            ((r - 0.15) * s.cos(), base + 2.6 * s.sin())
+        })
+        .collect();
+    kit::lathe_arc(g, Mat::Mortar, 0.95, at, Vec3::Z, &over, 6, -gap, gap);
+    // Rough stones laid over it in closing rings, each ring's joints over the last one's
+    // stones; none across the mouth. A stream of their own keeps the rest of the house as it was.
+    let mut stones = Rng::new(0x51A7);
+    let rings = [(0.0f32, 0.36f32, 11), (0.36, 0.72, 10), (0.72, 1.06, 8)];
+    for (k, (s0, s1, n)) in rings.into_iter().enumerate() {
+        let s = (s0 + s1) * 0.5;
+        let around = (r - 0.15) * s.cos();
+        for i in 0..n {
+            let a = (i as f32 + 0.5 * (k % 2) as f32) / n as f32 * TAU;
+            let across = (a + PI).rem_euclid(TAU) - PI;
+            if s0 < 0.6 && across.abs() < 0.78 {
+                continue;
+            }
+            let flat = vec3(a.cos(), a.sin(), 0.0);
+            let tangent = vec3(-a.sin(), a.cos(), 0.0);
+            let up = (-flat * (r - 0.15) * s.sin() + Vec3::Z * 2.6 * s.cos()).normalize();
+            let out = tangent.cross(up);
+            let wide = TAU * around / n as f32 - 0.06;
+            let tall = (s1 - s0) * 2.48 - 0.05;
+            let c = at + flat * around + Vec3::Z * (base + 2.6 * s.sin());
+            kit::cuboid(
+                g,
+                Mat::Limestone,
+                kit::jitter(&mut stones, 0.08),
+                c - tangent * (wide * 0.5) - up * (tall * 0.5) - out * 0.3,
+                tangent * wide,
+                up * tall,
+                out * stones.range(0.42, 0.5),
+                kit::BEVEL,
+            );
+        }
+    }
     let m = Vec3::X;
     kit::lathe_arc(
         g,

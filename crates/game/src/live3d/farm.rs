@@ -564,32 +564,11 @@ fn clump(g: &mut Geo, rng: &mut Rng, at: Vec3, h: f32) {
     });
 }
 
-/// A stook: sheaves of wheat stood together to dry, bound round the waist, ears up.
+/// A stook: a great sheaf of wheat stood up to dry, bound round the waist, ears up.
 fn stook(g: &mut Geo, rng: &mut Rng, at: Vec3) {
-    for k in 0..4 {
-        let a = k as f32 * TAU / 4.0 + rng.range(-0.2, 0.2);
-        let out = vec3(a.cos(), a.sin(), 0.0);
-        let foot = at + out * 0.55 + Vec3::Z * 0.15;
-        let axis = (Vec3::Z - out * 0.2).normalize();
-        let shade = kit::jitter(rng, 0.06);
-        kit::lathe(
-            g,
-            Mat::Hay,
-            shade * 0.9,
-            foot,
-            axis,
-            &[
-                (0.0, 0.0),
-                (0.62, 0.0),
-                (0.5, 1.2),
-                (0.36, 1.6),
-                (0.48, 2.0),
-                (0.7, 2.7),
-                (0.45, 3.2),
-                (0.0, 3.35),
-            ],
-            8,
-        );
-        kit::lathe(g, Mat::Bark, 1.0, foot, axis, &[(0.4, 1.5), (0.4, 1.68)], 8);
+    // The cart and bales beside it were laid when a stook took eight draws.
+    for _ in 0..8 {
+        rng.f();
     }
+    kit::sheaf(g, &mut kit::own_stream(at), at + Vec3::Z * 0.04, 3.5);
 }

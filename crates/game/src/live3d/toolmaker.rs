@@ -124,7 +124,8 @@ pub fn model() -> Model {
     // beam under the gable.
     let w = 1.25;
     for (y, b) in [(Y0 + 0.65, 1.0f32), (Y1 - 0.65, -1.0)] {
-        kit::post(&mut g, &mut rng, vec3(X1 - 0.65, y, 0.0), EAVE - 0.7, w);
+        // A hair proud of the walls' ends, so the two don't flicker.
+        kit::post(&mut g, &mut rng, vec3(X1 - 0.61, y, 0.0), EAVE - 0.7, w);
         let c = vec3(X1 - 0.65, y, EAVE - 0.75);
         kit::block(
             &mut g,

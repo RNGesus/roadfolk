@@ -2126,100 +2126,6 @@ fn well_barrels() -> Geo {
 
 // ------------------------------------------------------------------ Farm
 
-/// A fan of bound stalks. The alternating ridges and valleys carry through the tie.
-fn sheaf(g: &mut Geo, rng: &mut Rng, at: Vec3, h: f32) {
-    let turn = rng.range(0., TAU);
-    let folds = 12;
-    let profile = [
-        (0.88, 0.),
-        (0.84, 0.1),
-        (0.49, 0.45),
-        (0.49, 0.53),
-        (0.76, 0.75),
-    ];
-    for i in 0..folds {
-        let shade = kit::jitter(rng, 0.065) * 1.22;
-        for half in 0..2 {
-            let ray = |j| {
-                kit::round(turn + TAU * j as f32 / (2 * folds) as f32)
-                    * if j % 2 == 0 { 0.95 } else { 1. }
-            };
-            let (a, b) = (ray(2 * i + half), ray(2 * i + half + 1));
-            for pair in profile.windows(2) {
-                let p = |d: Vec3, (r, z): (f32, f32)| at + d * r + Vec3::Z * (z * h);
-                let face = [p(a, pair[0]), p(b, pair[0]), p(b, pair[1]), p(a, pair[1])];
-                let normal = (face[1] - face[0]).cross(face[3] - face[0]).normalize();
-                g.face(Mat::Hay, shade, normal, &face, &[Vec2::ZERO; 4]);
-            }
-        }
-    }
-    let waist = at + Vec3::Z * (0.49 * h);
-    for dz in [-0.12, 0.12] {
-        kit::lathe(
-            g,
-            Mat::Wicker,
-            1.32,
-            waist + Vec3::Z * dz,
-            Vec3::Z,
-            &[
-                (0.45, -0.13),
-                (0.56, -0.10),
-                (0.61, 0.),
-                (0.56, 0.10),
-                (0.45, 0.13),
-            ],
-            12,
-        );
-    }
-    // Two staggered rings of ears. Pairs of kernels splay to either side of the stem.
-    for i in 0..12 {
-        let inner = i >= 8;
-        let dir = kit::round(turn + TAU * i as f32 / if inner { 4. } else { 8. });
-        let axis = (Vec3::Z + dir * if inner { 0.10 } else { 0.245 }).normalize();
-        let base = at
-            + dir * if inner { 0.12 } else { 0.48 }
-            + Vec3::Z * (h * if inner { 0.70 } else { 0.63 });
-        let len = h * rng.range(0.29, 0.35);
-        let shade = kit::jitter(rng, 0.055);
-        kit::lathe(
-            g,
-            Mat::Hay,
-            shade * 0.92,
-            base,
-            axis,
-            &[
-                (0.14, 0.),
-                (0.21, len * 0.44),
-                (0.14, len * 0.83),
-                (0., len),
-            ],
-            5,
-        );
-        let across = axis.cross(dir).normalize();
-        for j in 0..6 {
-            let side = if j % 2 == 0 { across } else { -across };
-            let foot = base + axis * (len * (0.14 + 0.10 * j as f32)) + dir * 0.105;
-            let peak = foot + axis * 0.34 + side * 0.24;
-            let mid = foot.lerp(peak, 0.5);
-            let edge = (peak - foot).cross(dir).normalize() * 0.123;
-            let face = [foot, mid + edge, peak, mid - edge];
-            let crest = mid + dir * 0.11;
-            for k in 0..4 {
-                let (a, b) = (face[k], face[(k + 1) % 4]);
-                let normal =
-                    ((b - a).cross(crest - a).normalize() + dir * 1.6 + Vec3::Z * 0.45).normalize();
-                g.face(
-                    Mat::Hay,
-                    shade * 1.2,
-                    normal,
-                    &[a, b, crest],
-                    &[Vec2::ZERO; 3],
-                );
-            }
-        }
-    }
-}
-
 fn farm_sheaves() -> Geo {
     let mut g = Geo::default();
     let mut rng = Rng::new(0x00FA_4001);
@@ -2229,7 +2135,7 @@ fn farm_sheaves() -> Geo {
         (0.78, 0.2, 4.43),
         (2.34, -0.12, 4.15),
     ] {
-        sheaf(&mut g, &mut rng, vec3(x, y, -0.15), h);
+        kit::sheaf(&mut g, &mut rng, vec3(x, y, -0.15), h);
     }
     tuft_ring(&mut g, &mut rng, &[vec2(-1.52, -0.86), vec2(2.1, -0.55)]);
     g
@@ -2246,21 +2152,6 @@ fn farm_bales() -> Geo {
             Vec3::X,
             vec3(2.86, 2.25, 1.6),
         );
-        // Uneven straw ends protrude from either side of the bindings.
-        for side in [-1., 1.] {
-            for i in 0..5 {
-                let centre = vec3(x + side * 1.36, 0., z + 0.27 + i as f32 * 0.26);
-                let half = vec3(rng.range(0.1, 0.18), rng.range(0.75, 1.), 0.15);
-                kit::block(
-                    &mut g,
-                    Mat::Hay,
-                    kit::jitter(&mut rng, 0.16),
-                    centre - half,
-                    centre + half,
-                    0.09,
-                );
-            }
-        }
     }
     tuft_ring(&mut g, &mut rng, &[vec2(-1.72, 1.14), vec2(1.63, -1.12)]);
     g

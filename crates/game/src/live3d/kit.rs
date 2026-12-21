@@ -232,6 +232,32 @@ pub fn lathe_arc(
     }
 }
 
+/// A flat board cut to `outline` (corners as (along `u`, along `v`) from `at`, counter-clockwise
+/// seen from its front, every one in sight of `at`), `thick` towards `u` × `v`.
+pub fn plate(
+    g: &mut Geo,
+    mat: Mat,
+    shade: f32,
+    at: Vec3,
+    (u, v): (Vec3, Vec3),
+    outline: &[(f32, f32)],
+    thick: f32,
+) {
+    let n = u.cross(v);
+    let uv = |p: Vec3| vec2((p - at).dot(v), (p - at).dot(u));
+    let c = at + n * thick;
+    g.one_part(|g| {
+        for (i, &(a, b)) in outline.iter().enumerate() {
+            let (a1, b1) = outline[(i + 1) % outline.len()];
+            let (p, q) = (c + u * a + v * b, c + u * a1 + v * b1);
+            g.face(mat, shade, n, &[c, p, q], &[uv(c), uv(p), uv(q)]);
+            let side = [p - n * thick, q - n * thick, q, p];
+            let away = (q - p).cross(n).normalize_or_zero();
+            g.face(mat, shade, away, &side, &side.map(uv));
+        }
+    });
+}
+
 /// A flat disc facing `n`.
 pub fn disc(g: &mut Geo, mat: Mat, shade: f32, centre: Vec3, n: Vec3, r: f32, segments: usize) {
     g.next_part();
@@ -1241,13 +1267,15 @@ pub fn slope(
         thatch(g, rng, top, r, len, down, up, slope_len);
         return;
     }
-    // Underlay: dark boards the tiles lie on.
+    // Underlay: dark boards the tiles lie on, ending inside the barge boards. Flush with their
+    // outer faces, the two flickered as a dotted line down every verge.
+    let bed = len - 0.1;
     cuboid(
         g,
         Mat::DarkWood,
         0.8,
-        top - r * len - up * 0.12,
-        r * len * 2.0,
+        top - r * bed - up * 0.12,
+        r * bed * 2.0,
         down * slope_len,
         up * 0.12,
         0.0,
@@ -1793,31 +1821,87 @@ pub fn door(g: &mut Geo, rng: &mut Rng, f: &Frame, u0: f32, z0: f32, w: f32, h: 
             jitter(rng, 0.07),
             (a + 0.03, a + pw - 0.03),
             (z0, z0 + h),
-            (-0.42, -0.3),
-            0.03,
+            // Every other board stands a little proud, so each has an edge to catch the light.
+            (-0.42, if i % 2 == 0 { -0.27 } else { -0.22 }),
+            0.05,
         );
     }
-    for zz in [z0 + 0.7, z0 + h - 0.9] {
+    for zz in [z0 + 0.6, z0 + h - 1.1] {
+        strap(g, f, (u0 + 0.1, u0 + w - 0.4), zz, -0.22);
+    }
+    ring_pull(g, f, u0 + w - 0.42, z0 + h * 0.48, -0.22);
+    frame(g, f, u0, z0, w, h, true);
+}
+
+/// A forged strap hinge across a door's boards from the jamb at `u.0` to its point at `u.1`,
+/// foot at `z`, lying on the boards at depth `d`: a tapering bar with three nail heads.
+fn strap(g: &mut Geo, f: &Frame, u: (f32, f32), z: f32, d: f32) {
+    let (len, high, thick) = (u.1 - u.0, 0.34, 0.08);
+    let mid = z + high * 0.5;
+    // Its outline from the jamb round the point: broad at the pin, narrowing to a spear tip.
+    let shape = [
+        (0.0, -0.5),
+        (0.8, -0.28),
+        (0.84, -0.5),
+        (1.0, 0.0),
+        (0.84, 0.5),
+        (0.8, 0.28),
+        (0.0, 0.5),
+    ]
+    .map(|(a, b)| (u.0 + len * a, mid + high * b));
+    g.one_part(|g| {
+        let bar = [shape[0], shape[1], shape[5], shape[6]];
+        let tip = [shape[2], shape[3], shape[4]];
+        for face in [&bar[..], &tip[..]] {
+            let p: Vec<Vec3> = face.iter().map(|&(a, b)| f.at(a, b, d + thick)).collect();
+            g.face(Mat::Iron, 1.25, f.n, &p, &vec![Vec2::ZERO; p.len()]);
+        }
+        for i in 0..shape.len() {
+            let ((a0, b0), (a1, b1)) = (shape[i], shape[(i + 1) % shape.len()]);
+            let n = (f.u * (b1 - b0) - Vec3::Z * (a1 - a0)).normalize();
+            let p = [
+                f.at(a0, b0, d - 0.04),
+                f.at(a1, b1, d - 0.04),
+                f.at(a1, b1, d + thick),
+                f.at(a0, b0, d + thick),
+            ];
+            g.face(Mat::Iron, 1.0, n, &p, &[Vec2::ZERO; 4]);
+        }
+    });
+    for t in [0.1, 0.38, 0.66] {
+        let a = u.0 + len * t;
         f.boxed(
             g,
             Mat::Iron,
-            1.0,
-            (u0 + 0.15, u0 + w - 0.4),
-            (zz, zz + 0.16),
-            (-0.3, -0.26),
+            1.7,
+            (a - 0.055, a + 0.055),
+            (mid - 0.055, mid + 0.055),
+            (d + thick, d + thick + 0.05),
             0.0,
         );
     }
+}
+
+/// An iron ring hanging from its plate at `u`, `z` on a door whose boards face out at depth `d`.
+fn ring_pull(g: &mut Geo, f: &Frame, u: f32, z: f32, d: f32) {
     f.boxed(
         g,
         Mat::Iron,
         1.0,
-        (u0 + w - 0.5, u0 + w - 0.36),
-        (z0 + h * 0.48, z0 + h * 0.48 + 0.3),
-        (-0.3, -0.2),
+        (u - 0.1, u + 0.1),
+        (z, z + 0.4),
+        (d - 0.05, d + 0.05),
         0.0,
     );
-    frame(g, f, u0, z0, w, h, true);
+    lathe(
+        g,
+        Mat::Iron,
+        1.5,
+        f.at(u, z + 0.02, d + 0.05),
+        f.n,
+        &[(0.2, 0.0), (0.2, 0.08), (0.11, 0.08), (0.11, 0.0)],
+        10,
+    );
 }
 
 /// The hole an [`arched_door`] at `u0`, `z0`, `w` wide and `h` to its crown needs in the wall
@@ -1863,26 +1947,10 @@ pub fn arched_door(g: &mut Geo, rng: &mut Rng, f: &Frame, u0: f32, z0: f32, w: f
             0.04,
         );
     }
-    for zz in [z0 + 0.8, spring - 0.2] {
-        f.boxed(
-            g,
-            Mat::Iron,
-            1.0,
-            (u0 + 0.12, u0 + w - 0.12),
-            (zz, zz + 0.18),
-            (-0.28, -0.22),
-            0.03,
-        );
+    for zz in [z0 + 0.7, spring - 0.3] {
+        strap(g, f, (u0 + 0.1, u0 + w - 0.4), zz, -0.28);
     }
-    lathe(
-        g,
-        Mat::Iron,
-        1.0,
-        f.at(u0 + w - 0.55, z0 + h * 0.45, -0.22),
-        f.n,
-        &[(0.22, 0.0), (0.22, 0.08), (0.14, 0.08), (0.14, 0.0)],
-        10,
-    );
+    ring_pull(g, f, u0 + w - 0.45, z0 + h * 0.42, -0.28);
     arch_ring(g, rng, f, u0, z0, w, h, Mat::Oak);
 }
 
@@ -2010,12 +2078,15 @@ pub fn awning(g: &mut Geo, rng: &mut Rng, f: &Frame, u: (f32, f32), z: f32, dept
 /// An oak frame round an opening: two posts and a lintel, standing proud of the wall.
 pub fn frame(g: &mut Geo, f: &Frame, u0: f32, z0: f32, w: f32, h: f32, to_ground: bool) {
     let t = 0.32;
+    // The wall is cut to the opening: the frame stands a hair inside it, or its inner faces and
+    // the wall's cut edges lie in one plane and flicker.
+    let lap = 0.03;
     let zb = if to_ground { z0 } else { z0 - t };
     f.boxed(
         g,
         Mat::Oak,
         0.95,
-        (u0 - t, u0),
+        (u0 - t, u0 + lap),
         (zb, z0 + h),
         (-0.45, 0.12),
         BEVEL,
@@ -2024,7 +2095,7 @@ pub fn frame(g: &mut Geo, f: &Frame, u0: f32, z0: f32, w: f32, h: f32, to_ground
         g,
         Mat::Oak,
         0.95,
-        (u0 + w, u0 + w + t),
+        (u0 + w - lap, u0 + w + t),
         (zb, z0 + h),
         (-0.45, 0.12),
         BEVEL,
@@ -2034,7 +2105,7 @@ pub fn frame(g: &mut Geo, f: &Frame, u0: f32, z0: f32, w: f32, h: f32, to_ground
         Mat::Oak,
         1.0,
         (u0 - t - 0.15, u0 + w + t + 0.15),
-        (z0 + h, z0 + h + 0.42),
+        (z0 + h - lap, z0 + h + 0.42),
         (-0.45, 0.18),
         BEVEL,
     );
@@ -2108,7 +2179,12 @@ pub fn room(g: &mut Geo, f: &Frame, u: f32, z: f32, w: f32, h: f32) {
         &[(0.14, 0.), (0.22, 0.18), (0.10, 0.36), (0.13, 0.41)],
         8,
     );
-    // Prefer a street-facing window. Put the face to one side of the mullion.
+    stand_at(g, f, u, top, w);
+}
+
+/// Stand the resident at a window `w` wide from `u` whose top is at `top`: a street-facing
+/// window before any other, the face to one side of the mullion.
+fn stand_at(g: &mut Geo, f: &Frame, u: f32, top: f32, w: f32) {
     if g.station
         .is_none_or(|s| f.n.dot(super::VIEW) > s.outward.dot(super::VIEW))
     {
@@ -2126,6 +2202,21 @@ pub fn window(g: &mut Geo, rng: &mut Rng, f: &Frame, u0: f32, z0: f32, w: f32, h
 /// A recessed room with an oak frame and a stone sill (no shutters).
 pub fn casement(g: &mut Geo, f: &Frame, u0: f32, z0: f32, w: f32, h: f32) {
     room(g, f, u0, z0, w, h);
+    sash(g, f, u0, z0, w, h);
+}
+
+/// A window in the wall of an open shed, whose inside is in view: no [`room`] behind it, which
+/// would stand in the shed as a box. The frame shows from within as well.
+pub fn shed_window(g: &mut Geo, rng: &mut Rng, f: &Frame, hole: &Hole) {
+    let (u0, z0) = (hole.u.0, hole.z.0);
+    let (w, h) = (hole.u.1 - u0, hole.z.1 - z0);
+    stand_at(g, f, u0, hole.z.1, w);
+    sash(g, f, u0, z0, w, h);
+    shutters(g, rng, f, u0, z0, w, h);
+}
+
+/// The mullion cross, oak frame and stone sill of a window.
+fn sash(g: &mut Geo, f: &Frame, u0: f32, z0: f32, w: f32, h: f32) {
     let m = 0.16;
     f.boxed(
         g,
@@ -2295,39 +2386,111 @@ pub fn dress(g: &mut Geo, rng: &mut Rng, f: &Frame, holes: &[Hole], shutters: bo
     }
 }
 
-/// A square stone chimney from `z0` to `z1` around `at`, `w` wide, with a capping course.
+/// A random stream of its own for one part, seeded by where it stands: a part can gain detail
+/// without shifting what the model draws after it.
+pub(super) fn own_stream(at: Vec3) -> Rng {
+    let mix = |v: f32| (v * 64.0).round() as i64 as u64;
+    Rng::new(
+        mix(at.x)
+            .wrapping_mul(0x9E37_79B1)
+            .wrapping_add(mix(at.y).wrapping_mul(0x85EB_CA77))
+            .wrapping_add(mix(at.z).wrapping_mul(0xC2B2_AE3D))
+            .wrapping_add(17),
+    )
+}
+
+/// One course of dressed blocks round a square shaft, `half` from the middle to its faces and
+/// `deep` thick: each side's row runs over one corner, over the other when `turned`, so courses
+/// laid in turn bond. Faces towards the shaft are left out.
+#[allow(clippy::too_many_arguments)]
+fn shaft_course(
+    g: &mut Geo,
+    rng: &mut Rng,
+    mat: Mat,
+    tone: f32,
+    at: Vec2,
+    (half, deep): (f32, f32),
+    (z0, z1): (f32, f32),
+    turned: bool,
+) {
+    let row = half * 2.0 - deep;
+    for n in [Vec3::X, Vec3::Y, -Vec3::X, -Vec3::Y] {
+        let u = Vec3::Z.cross(n);
+        let corner = at.extend(0.0) + n * (half - deep) - u * half;
+        let start = if turned { deep } else { 0.0 };
+        // One long block to a side, whose neighbour's end closes the course; a wide shaft
+        // takes two.
+        let split = if row > 1.9 {
+            row * if turned { 0.42 } else { 0.58 }
+        } else {
+            row
+        };
+        for (a, b) in [(0.0, split), (split, row)] {
+            if b - a < 0.05 {
+                continue;
+            }
+            let proud = rng.range(-0.02, 0.05);
+            cuboid_where(
+                g,
+                mat,
+                tone * jitter(rng, 0.07),
+                corner + u * (start + a + 0.015) + Vec3::Z * z0,
+                [u * (b - a - 0.03), n * (deep + proud), Vec3::Z * (z1 - z0)],
+                BEVEL * 0.6,
+                |face| face.dot(n) > -0.5,
+            );
+        }
+    }
+}
+
+/// A square stone chimney from `z0` to `z1` around `at`, `w` wide: bonded courses of small
+/// blocks round a mortar core, under an overhanging rim of blocks with a sooty hollow in it.
 /// Returns the middle of its mouth (where smoke comes out).
 pub fn chimney(g: &mut Geo, rng: &mut Rng, at: Vec2, z0: f32, z1: f32, w: f32, mat: Mat) -> Vec3 {
     g.roof_top(|g| {
         let h = w * 0.5;
+        let own = &mut own_stream(at.extend(z0));
+        let (core, dark) = if mat == Mat::Limestone {
+            (Mat::Mortar, 1.25)
+        } else {
+            (mat, 0.68)
+        };
+        block(
+            g,
+            core,
+            dark,
+            vec3(at.x - h + 0.06, at.y - h + 0.06, z0),
+            vec3(at.x + h - 0.06, at.y + h - 0.06, z1),
+            0.0,
+        );
         let courses = ((z1 - z0) / (COURSE * 0.9)).round().max(1.0) as usize;
         let ch = (z1 - z0) / courses as f32;
         for c in 0..courses {
             let z = z0 + c as f32 * ch;
-            block(
-                g,
-                mat,
-                jitter(rng, 0.06),
-                vec3(at.x - h, at.y - h, z + 0.02),
-                vec3(at.x + h, at.y + h, z + ch - 0.02),
-                BEVEL,
-            );
+            let tone = jitter(rng, 0.06);
+            let size = (h, w * 0.3);
+            let rows = (z + 0.012, z + ch - 0.012);
+            shaft_course(g, own, mat, tone, at, size, rows, c % 2 == 1);
         }
-        let cap = h + 0.18;
-        block(
+        let mouth = h - 0.3;
+        let cap = h + 0.2;
+        let rim = (z1 - 0.1, z1 + 0.37);
+        shaft_course(
             g,
+            own,
             mat,
-            0.95,
-            vec3(at.x - cap, at.y - cap, z1),
-            vec3(at.x + cap, at.y + cap, z1 + 0.35),
-            BEVEL,
+            1.02,
+            at,
+            (cap, cap - mouth),
+            rim,
+            courses % 2 == 1,
         );
         block(
             g,
             Mat::Void,
             1.0,
-            vec3(at.x - h + 0.18, at.y - h + 0.18, z1 + 0.2),
-            vec3(at.x + h - 0.18, at.y + h - 0.18, z1 + 0.37),
+            vec3(at.x - mouth - 0.1, at.y - mouth - 0.1, z1 - 0.05),
+            vec3(at.x + mouth + 0.1, at.y + mouth + 0.1, z1 + 0.05),
             0.0,
         );
         vec3(at.x, at.y, z1 + 0.4)
@@ -2713,7 +2876,7 @@ pub fn leaf_in(g: &mut Geo, mat: Mat, shade: f32, base: Vec3, dir: Vec3, len: f3
     tri([under, tip, l], -up, 0.7);
 }
 
-/// A young tree `h` tall: a straight stem with broad pointed leaves in turned pairs up its upper
+/// A young tree `h` tall: a straight stem with plump leaves in turned pairs up its upper
 /// half and a tuft at the tip, as a nursery sapling grows.
 pub fn sapling(g: &mut Geo, rng: &mut Rng, at: Vec3, h: f32) {
     let top = at + vec3(rng.range(-0.08, 0.08), rng.range(-0.08, 0.08), h * 0.86);
@@ -2727,13 +2890,17 @@ pub fn sapling(g: &mut Geo, rng: &mut Rng, at: Vec3, h: f32) {
         for side in [-1.0f32, 1.0] {
             let out = vec3(a.cos(), a.sin(), 0.0) * side;
             let shade = jitter(rng, 0.08);
-            leaf(
+            let rise = 0.55 + 0.25 * t;
+            // Held up to the light, the face turned to the sky.
+            let face = Vec3::Z - out * rise * 0.6;
+            broad_leaf(
                 g,
-                shade,
+                shade * 1.12,
                 z,
-                out + Vec3::Z * (0.55 + 0.25 * t),
+                out + Vec3::Z * rise,
+                face,
                 len,
-                len * 0.84,
+                len * 0.8,
             );
         }
         a += PI * 0.5 + rng.range(-0.35, 0.35);
@@ -2741,19 +2908,22 @@ pub fn sapling(g: &mut Geo, rng: &mut Rng, at: Vec3, h: f32) {
     for i in 0..3 {
         let b = a + i as f32 / 3.0 * TAU;
         let shade = jitter(rng, 0.08);
-        leaf(
+        let out = vec3(b.cos(), b.sin(), 0.0);
+        broad_leaf(
             g,
-            shade,
+            shade * 1.12,
             top,
-            vec3(b.cos(), b.sin(), 0.0) * 0.45 + Vec3::Z,
+            out * 0.45 + Vec3::Z,
+            Vec3::Z * 0.45 - out,
             h * 0.24,
-            h * 0.17,
+            h * 0.2,
         );
     }
 }
 
-/// A pine `h` tall at `at`: a short trunk and tiers of drooping boughs narrowing to a spire,
-/// each tier's rim cut into points.
+/// A pine `h` tall at `at`, its lowest boughs reaching `r`: a short trunk under five tiers of
+/// thick drooping boughs, as hunter.png paints it. Each bough swells to a rounded tip that hangs
+/// clear of its neighbours, over a shaded underside.
 pub fn pine(g: &mut Geo, rng: &mut Rng, at: Vec3, h: f32, r: f32) {
     rod(
         g,
@@ -2762,37 +2932,100 @@ pub fn pine(g: &mut Geo, rng: &mut Rng, at: Vec3, h: f32, r: f32) {
         1.0,
         at,
         at + Vec3::Z * h * 0.3,
-        r * 0.14,
-        6,
+        r * 0.16,
+        7,
     );
+    // The boughs draw from a stream of their own, so the model's takes what it always did.
+    let own = &mut own_stream(at);
     let tiers = 5;
     for i in 0..tiers {
-        let t = i as f32 / tiers as f32;
-        let z0 = h * (0.14 + 0.66 * t);
-        let rr = r * (1.0 - 0.72 * t);
-        let tall = h * 0.3 * (1.0 - 0.35 * t);
-        let shade = jitter(rng, 0.05) * (0.86 + 0.16 * t);
+        let t = i as f32 / (tiers - 1) as f32;
+        let shade = jitter(rng, 0.05) * (0.84 + 0.2 * t);
         let turn = rng.range(0.0, TAU);
-        let n = 9;
-        g.next_part();
-        g.one_part(|g| {
-            // A ring of drooping points round the tier's rim, and the cone over them.
-            let tip = at + Vec3::Z * (z0 + tall);
-            for k in 0..n {
-                let a0 = turn + k as f32 / n as f32 * TAU;
-                let a1 = turn + (k + 1) as f32 / n as f32 * TAU;
-                let am = (a0 + a1) * 0.5;
-                let p0 = at + vec3(a0.cos() * rr * 0.82, a0.sin() * rr * 0.82, z0 + tall * 0.12);
-                let p1 = at + vec3(a1.cos() * rr * 0.82, a1.sin() * rr * 0.82, z0 + tall * 0.12);
-                let pm = at + vec3(am.cos() * rr, am.sin() * rr, z0 - tall * 0.08);
-                for (q0, q1) in [(p0, pm), (pm, p1)] {
-                    let nrm = (q1 - q0).cross(tip - q0).normalize_or_zero();
-                    let nrm = if nrm.z < 0.0 { -nrm } else { nrm };
-                    let uv = [vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(0.5, 1.0)];
-                    g.face(Mat::Pine, shade, nrm, &[q0, q1, tip], &uv);
-                }
+        let n = [9, 8, 7, 6, 5][i];
+        let reach = r * (1.0 - 0.66 * t);
+        let foot = at + Vec3::Z * h * (0.12 + 0.6 * t);
+        let tall = h * (0.3 - 0.02 * t);
+        for k in 0..n {
+            let a = turn + (k as f32 + own.range(-0.1, 0.1)) / n as f32 * TAU;
+            let far = reach * own.range(0.9, 1.0);
+            let hang = tall * own.range(-0.03, 0.05);
+            bough(
+                g,
+                jitter(own, 0.06) * shade,
+                foot + Vec3::Z * hang,
+                a,
+                PI / n as f32,
+                far,
+                tall,
+            );
+        }
+    }
+}
+
+/// One bough of a [`pine`]'s tier: a thick lobe from the trunk `tall` above `foot` down to its
+/// rounded tip `reach` out at angle `a`, `half` (radians) to either side of its spine.
+fn bough(g: &mut Geo, shade: f32, foot: Vec3, a: f32, half: f32, reach: f32, tall: f32) {
+    // Along it: how far out, how high, how wide against its share of the ring, and its tone.
+    const RUN: [(f32, f32, f32, f32); 5] = [
+        (0.03, 1.0, 1.0, 0.62),
+        (0.34, 0.56, 1.06, 0.78),
+        (0.66, 0.24, 1.0, 0.94),
+        (0.9, 0.07, 0.74, 1.12),
+        (1.0, 0.0, 0.3, 1.2),
+    ];
+    let spot = |i: usize, side: f32| {
+        let (out, up, wide, _) = RUN[i];
+        let turn = a + side * half * wide;
+        // The spine stands above the bough's edges, more towards the tip.
+        let crest = if side == 0.0 { reach * 0.1 * out } else { 0.0 };
+        foot + vec3(turn.cos(), turn.sin(), 0.0) * reach * out + Vec3::Z * (tall * up + crest)
+    };
+    let drop = Vec3::Z * reach * 0.14;
+    let outward = vec3(a.cos(), a.sin(), 0.35);
+    g.next_part();
+    let mut put = |tone: f32, p: &[Vec3], toward: Vec3| {
+        let n = (p[1] - p[0]).cross(p[2] - p[0]).normalize_or_zero();
+        let mut p = p.to_vec();
+        let n = if n.dot(toward) < 0.0 {
+            p.reverse();
+            -n
+        } else {
+            n
+        };
+        g.face(Mat::Pine, shade * tone, n, &p, &vec![Vec2::ZERO; p.len()]);
+    };
+    for i in 0..RUN.len() - 1 {
+        let tone = (RUN[i].3 + RUN[i + 1].3) * 0.5;
+        for side in [-1.0f32, 1.0] {
+            let lit = tone * if side > 0.0 { 1.04 } else { 0.96 };
+            put(
+                lit,
+                &[
+                    spot(i, 0.0),
+                    spot(i, side),
+                    spot(i + 1, side),
+                    spot(i + 1, 0.0),
+                ],
+                outward,
+            );
+            // The bough's thickness below its edge.
+            if i > 0 {
+                let turn = a + side * PI * 0.5;
+                let (p, q) = (spot(i, side), spot(i + 1, side));
+                let away = vec3(turn.cos(), turn.sin(), 0.0) + outward * 0.3;
+                put(tone * 0.7, &[p, q, q - drop, p - drop], away);
             }
-        });
+        }
+    }
+    let tip = RUN.len() - 1;
+    let (l, m, e) = (spot(tip, -1.0), spot(tip, 0.0), spot(tip, 1.0));
+    put(1.0, &[l, m, e, e - drop, l - drop], outward);
+    let mut under = vec![foot + Vec3::Z * tall * 0.12];
+    under.extend((1..=tip).map(|i| spot(i, -1.0) - drop));
+    under.extend((1..=tip).rev().map(|i| spot(i, 1.0) - drop));
+    for k in 1..under.len() - 1 {
+        put(0.42, &[under[0], under[k], under[k + 1]], -Vec3::Z);
     }
 }
 
@@ -3165,6 +3398,39 @@ pub fn grindstone(g: &mut Geo, rng: &mut Rng, at: Vec3, axis: Vec3, r: f32) {
             (r, w - 0.1),
             (r - 0.1, w),
             (0.0, w),
+        ],
+        22,
+    );
+    // Either face: a shallow ring cut round the bed, and the iron washer on the axle.
+    for side in [-1.0f32, 1.0] {
+        let face = hub + a * side * (w * 0.5);
+        for (mat, tone, r0, r1, proud) in [
+            (Mat::Limestone, shade * 0.74, r * 0.72, r * 0.78, 0.015),
+            (Mat::Iron, 1.25, 0.0, r * 0.2, 0.09),
+        ] {
+            lathe(
+                g,
+                mat,
+                tone,
+                face,
+                a * side,
+                &[(r1 + 0.02, 0.0), (r1, proud), (r0, proud), (r0, 0.0)],
+                20,
+            );
+        }
+    }
+    // The rim is worn darker and wet where the blades are held.
+    lathe(
+        g,
+        Mat::Limestone,
+        shade * 0.8,
+        hub - a * (w * 0.24),
+        a,
+        &[
+            (r - 0.01, 0.0),
+            (r + 0.012, 0.03),
+            (r + 0.012, w * 0.48 - 0.03),
+            (r - 0.01, w * 0.48),
         ],
         22,
     );
@@ -4027,28 +4293,97 @@ pub fn ball(g: &mut Geo, mat: Mat, shade: f32, c: Vec3, r: f32, squash: f32) {
     );
 }
 
-/// A rounded bush of leafy clumps round `at` (on the ground or a ledge), about `r` across, as
-/// the paintings tuck green into the seams of rock and round the foot of walls.
+/// A broad rounded leaf from `base` along `dir`, its face to `out`, creased along its midrib:
+/// the leaf of a [`bush`] or a vine, blunter than [`leaf`].
+pub fn broad_leaf(g: &mut Geo, shade: f32, base: Vec3, dir: Vec3, out: Vec3, len: f32, w: f32) {
+    let d = dir.normalize();
+    let s = d.cross(out).normalize_or_zero();
+    let up = s.cross(d);
+    let rib = |t: f32, lift: f32| base + d * len * t + up * w * lift;
+    let side = |t: f32, k: f32| base + d * len * t + s * w * k;
+    g.one_part(|g| {
+        for k in [-1.0f32, 1.0] {
+            // The half turned to the sun is a little paler than its fold.
+            let tone = shade * if k > 0.0 { 1.05 } else { 0.92 };
+            for p in [
+                &[rib(0.0, 0.0), side(0.32, 0.46 * k), rib(0.36, 0.2)][..],
+                &[
+                    rib(0.36, 0.2),
+                    side(0.32, 0.46 * k),
+                    side(0.7, 0.4 * k),
+                    rib(0.72, 0.16),
+                ][..],
+                &[rib(0.72, 0.16), side(0.7, 0.4 * k), rib(1.0, 0.0)][..],
+            ] {
+                let n = (p[1] - p[0]).cross(p[2] - p[0]).normalize_or_zero();
+                let mut p = p.to_vec();
+                let n = if n.dot(up) < 0.0 {
+                    p.reverse();
+                    -n
+                } else {
+                    n
+                };
+                g.face(Mat::Leaf, tone, n, &p, &vec![Vec2::ZERO; p.len()]);
+            }
+        }
+        let mut under = vec![
+            rib(0.0, 0.0),
+            side(0.32, 0.46),
+            side(0.7, 0.4),
+            rib(1.0, 0.0),
+            side(0.7, -0.4),
+            side(0.32, -0.46),
+        ];
+        let n = (under[1] - under[0]).cross(under[2] - under[0]);
+        if n.dot(up) > 0.0 {
+            under.reverse();
+        }
+        g.face(Mat::Leaf, shade * 0.6, -up, &under, &[Vec2::ZERO; 6]);
+    });
+}
+
+/// A rounded bush at `at` (on the ground or a ledge), about `r` across: broad leaves shingled
+/// over a dark heart, deep green at the foot and sunny on top, as the paintings tuck green
+/// into the seams of rock and round the foot of walls.
 pub fn bush(g: &mut Geo, rng: &mut Rng, at: Vec3, r: f32) {
-    let n = 11;
+    // As many draws as the clumps it once had, so what a model lays after it stays put.
+    for _ in 0..52 {
+        rng.f();
+    }
+    let rng = &mut own_stream(at);
+    let high = r * 0.92;
+    ball(g, Mat::Leaf, 0.48, at + Vec3::Z * r * 0.44, r * 0.68, 0.62);
+    let n = 40;
+    let turn = rng.range(0.0, TAU);
+    let first = g.vertices.len();
     for i in 0..n {
-        let a = i as f32 * 2.399 + rng.range(-0.3, 0.3);
-        let (d, z) = if i == 0 {
-            (0.0, r * 0.45)
-        } else {
-            (r * rng.range(0.35, 0.62), r * rng.range(0.15, 0.6))
-        };
-        let k = if i == 0 { 0.45 } else { rng.range(0.26, 0.34) };
-        // Resting on what it grows from, not sunk through it.
-        let c = at + vec3(a.cos() * d, a.sin() * d, z.max(r * k * 0.85));
-        ball(
+        // From the foot up, so each row laps the one below.
+        let t = (i as f32 + 0.5) / n as f32;
+        let a = turn + i as f32 * 2.399_963 + rng.range(-0.15, 0.15);
+        let flat = vec3(a.cos(), a.sin(), 0.0);
+        let ring = (1.0 - t * t).sqrt();
+        let out = (flat * ring + Vec3::Z * (t + 0.12)).normalize();
+        // Lying down the dome with the tip lifted off it.
+        let down = (flat * (t + 0.12) - Vec3::Z * ring).normalize();
+        let dir = down * rng.range(0.6, 0.85) + out * rng.range(0.35, 0.6);
+        let len = r * rng.range(0.44, 0.54);
+        let base = at + flat * ring * r * 0.5 + Vec3::Z * (high * (0.24 + 0.58 * t));
+        let tip = base.z + dir.normalize().z * len;
+        // A leaf at the foot rests its tip on the ground.
+        let base = base + Vec3::Z * (at.z + 0.04 - tip).max(0.0);
+        broad_leaf(
             g,
-            Mat::Leaf,
-            jitter(rng, 0.1) * (0.7 + 0.03 * i as f32),
-            c,
-            r * k,
-            0.85,
+            jitter(rng, 0.09) * (0.62 + 0.42 * t),
+            base,
+            dir,
+            out,
+            len,
+            len * 0.95,
         );
+    }
+    // Leaves at the foot lie on the ground, never through it.
+    for v in &mut g.vertices[first..] {
+        v.position.z = v.position.z.max(at.z + 0.02);
     }
 }
 
@@ -4238,6 +4573,158 @@ pub fn hay_bale(g: &mut Geo, rng: &mut Rng, at: Vec3, dir: Vec3, size: Vec3) {
             Vec3::Z * (size.z + 0.06),
             0.0,
         );
+    }
+    // Uneven wads of straw standing out of either end, past the bindings.
+    let own = &mut own_stream(at);
+    let wads = 4;
+    for side in [-1.0f32, 1.0] {
+        for i in 0..wads {
+            let wide = size.y * own.range(0.66, 0.88);
+            let slip = (size.y - wide) * own.range(-0.4, 0.4);
+            let out = own.range(0.07, 0.15);
+            let high = size.z * 0.82 / wads as f32;
+            let end = at + a * side * (size.x * 0.5 - 0.1) + b * (slip - wide * 0.5);
+            cuboid_where(
+                g,
+                Mat::Hay,
+                jitter(own, 0.15),
+                end + Vec3::Z * (size.z * 0.09 + high * i as f32 + 0.02),
+                [a * side * (0.1 + out), b * wide, Vec3::Z * (high - 0.04)],
+                0.09,
+                |n| n.dot(a * side) > -0.5,
+            );
+        }
+    }
+}
+
+/// A sheaf of wheat `h` tall standing at `at`: a fan of bound stalks, ears up. The alternating ridges and valleys carry through the tie.
+pub fn sheaf(g: &mut Geo, rng: &mut Rng, at: Vec3, h: f32) {
+    let turn = rng.range(0., TAU);
+    let folds = 12;
+    let profile = [
+        (0.88, 0.),
+        (0.84, 0.1),
+        (0.49, 0.45),
+        (0.49, 0.53),
+        (0.76, 0.75),
+    ];
+    for i in 0..folds {
+        let shade = jitter(rng, 0.065) * 1.22;
+        for half in 0..2 {
+            let ray = |j| {
+                round(turn + TAU * j as f32 / (2 * folds) as f32)
+                    * if j % 2 == 0 { 0.95 } else { 1. }
+            };
+            let (a, b) = (ray(2 * i + half), ray(2 * i + half + 1));
+            for pair in profile.windows(2) {
+                let p = |d: Vec3, (r, z): (f32, f32)| at + d * r + Vec3::Z * (z * h);
+                let face = [p(a, pair[0]), p(b, pair[0]), p(b, pair[1]), p(a, pair[1])];
+                let normal = (face[1] - face[0]).cross(face[3] - face[0]).normalize();
+                g.face(Mat::Hay, shade, normal, &face, &[Vec2::ZERO; 4]);
+            }
+        }
+    }
+    let waist = at + Vec3::Z * (0.49 * h);
+    for dz in [-0.12, 0.12] {
+        lathe(
+            g,
+            Mat::Wicker,
+            1.32,
+            waist + Vec3::Z * dz,
+            Vec3::Z,
+            &[
+                (0.45, -0.13),
+                (0.56, -0.10),
+                (0.61, 0.),
+                (0.56, 0.10),
+                (0.45, 0.13),
+            ],
+            12,
+        );
+    }
+    // Two staggered rings of ears. Pairs of kernels splay to either side of the stem.
+    for i in 0..12 {
+        let inner = i >= 8;
+        let dir = round(turn + TAU * i as f32 / if inner { 4. } else { 8. });
+        let axis = (Vec3::Z + dir * if inner { 0.10 } else { 0.245 }).normalize();
+        let base = at
+            + dir * if inner { 0.12 } else { 0.48 }
+            + Vec3::Z * (h * if inner { 0.70 } else { 0.63 });
+        let len = h * rng.range(0.29, 0.35);
+        let shade = jitter(rng, 0.055);
+        lathe(
+            g,
+            Mat::Hay,
+            shade * 0.92,
+            base,
+            axis,
+            &[
+                (0.14, 0.),
+                (0.21, len * 0.44),
+                (0.14, len * 0.83),
+                (0., len),
+            ],
+            5,
+        );
+        let across = axis.cross(dir).normalize();
+        for j in 0..6 {
+            let side = if j % 2 == 0 { across } else { -across };
+            let foot = base + axis * (len * (0.14 + 0.10 * j as f32)) + dir * 0.105;
+            let peak = foot + axis * 0.34 + side * 0.24;
+            let mid = foot.lerp(peak, 0.5);
+            let edge = (peak - foot).cross(dir).normalize() * 0.123;
+            let face = [foot, mid + edge, peak, mid - edge];
+            let crest = mid + dir * 0.11;
+            for k in 0..4 {
+                let (a, b) = (face[k], face[(k + 1) % 4]);
+                let normal =
+                    ((b - a).cross(crest - a).normalize() + dir * 1.6 + Vec3::Z * 0.45).normalize();
+                g.face(
+                    Mat::Hay,
+                    shade * 1.2,
+                    normal,
+                    &[a, b, crest],
+                    &[Vec2::ZERO; 3],
+                );
+            }
+        }
+    }
+}
+
+/// A loose heap of straw at `at`, `r` across and `h` high: stiff wads shingled down a mound,
+/// ends sticking out at the foot. `tone` brightens one that lies in a shed's shade.
+pub fn straw_heap(g: &mut Geo, at: Vec3, r: f32, h: f32, tone: f32) {
+    let rng = &mut own_stream(at);
+    lathe(
+        g,
+        Mat::Hay,
+        0.62 * tone,
+        at,
+        Vec3::Z,
+        &[
+            (r * 0.82, 0.0),
+            (r * 0.66, h * 0.4),
+            (r * 0.3, h * 0.78),
+            (0.0, h * 0.86),
+        ],
+        10,
+    );
+    let n = 54;
+    let turn = rng.range(0.0, TAU);
+    for i in 0..n {
+        // From the foot up, each row lapping the last.
+        let t = (i as f32 + 0.5) / n as f32;
+        let a = turn + i as f32 * 2.399_963 + rng.range(-0.2, 0.2);
+        let flat = vec3(a.cos(), a.sin(), 0.0);
+        let far = 1.0 - t;
+        let base = at + flat * r * far * 0.5 + Vec3::Z * h * (0.4 + 0.58 * t);
+        let tip = at
+            + flat * r * (0.44 + 0.56 * far) * rng.range(0.86, 1.0)
+            + vec3(-a.sin(), a.cos(), 0.0) * r * rng.range(-0.16, 0.16)
+            + Vec3::Z * (h * (0.03 + 0.85 * t.powf(1.25)) + 0.06);
+        let len = tip.distance(base);
+        let shade = jitter(rng, 0.1) * (0.84 + 0.2 * t) * tone;
+        leaf_in(g, Mat::Hay, shade, base, tip - base, len, r * 0.21);
     }
 }
 
