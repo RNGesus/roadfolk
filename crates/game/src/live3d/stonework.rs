@@ -418,7 +418,11 @@ pub fn arch(
         for k in 0..jambs {
             let level = |k: usize| z0 + (spring - z0) * k as f32 / jambs as f32;
             let (lo, hi) = (level(k), level(k + 1));
-            let face = [(a, lo), (b, lo), (b, hi), (a, hi)];
+            let mut face = [(a, lo), (b, lo), (b, hi), (a, hi)];
+            if timber {
+                // The grain runs along the first side.
+                face.rotate_left(1);
+            }
             lay(g, mat, 0.07, face.map(|(u, z)| at(u, z, ARCH_PROUD)));
         }
     }
