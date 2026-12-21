@@ -246,16 +246,17 @@ class WasmBuildTest(unittest.TestCase):
 
 
 class WatchedFilesTest(unittest.TestCase):
-    def test_watched_includes_embedded_assets_and_miniquad_js_but_not_tune(self):
+    def test_watched_includes_embedded_assets_and_miniquad_but_not_tune(self):
         root = web_dev["ROOT"]
         watched = web_dev["WATCHED"]
+        seen = web_dev["snapshot"]()
         for rel in ("assets/walk-settlers.png", "assets/walk-animals.png", "assets/wares.png",
-                    "vendor/miniquad/js/gl.js"):
-            path = root / rel
+                    "vendor/miniquad/js/gl.js", "vendor/miniquad/src/lib.rs",
+                    "vendor/miniquad/build.rs", "vendor/miniquad/Cargo.toml"):
             with self.subTest(path=rel):
-                self.assertIn(path, watched)
-                self.assertTrue(path.is_file())
-        self.assertNotIn(root / "assets" / "tune.txt", watched)
+                self.assertIn(root / rel, seen)
+        self.assertIn(root / "vendor" / "miniquad", watched)
+        self.assertNotIn(root / "assets" / "tune.txt", seen)
 
     def test_snapshot_detects_edits_to_a_watched_file_and_ignores_tune(self):
         with tempfile.TemporaryDirectory() as name:
