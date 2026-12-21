@@ -10,7 +10,7 @@ use super::super::ashlar::{self, Cut, PROUD, Ring};
 use super::super::ashlar::{DEPTH, JOINT, RETURN};
 
 pub(super) fn arch(g: &mut Geo, rng: &mut Rng, f: &Frame, h: Hole, w: f32, mat: Mat) {
-    ashlar::arch(g, rng, f, h, w, mat, Cut::Dressed);
+    ashlar::arch(g, rng, f, h, w, mat, ashlar::Arch::Wall(Cut::Dressed));
 }
 
 pub(super) fn wall(

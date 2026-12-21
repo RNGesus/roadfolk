@@ -162,33 +162,94 @@ impl Trace {
             return false;
         }
         if self.building {
-            for &row in &geo.light_rows {
-                level_light(&mut geo.vertices, row);
+            for course in &geo.light_courses {
+                light_course(&mut geo.vertices, course);
+            }
+            // Recesses retain the darker mortar colour. Casting rays from
+            // deep in the joint would add a second, nearly black shadow.
+            for &(start, [a, b]) in &geo.light_bevels {
+                for (dst, src) in (start..).zip([a, b, b, a, a, b, b, a]) {
+                    let light = geo.vertices[src];
+                    let v = &mut geo.vertices[dst];
+                    v.color[3] = light.color[3];
+                    v.normal.w = light.normal.w;
+                    v.uv = light.uv;
+                }
             }
         }
         true
     }
 }
 
-/// Share the light along a short row of a single stone. The two rows
-/// still shade independently under a ledge or above a clump of grass.
-/// Direct sunlight is a visibility mask, so vote on each direction
-/// separately. A tie favours the open sky.
-fn level_light(vertices: &mut [Vertex], row: [usize; 8]) {
-    let sky = row.map(|i| vertices[i].color[3] as u32).iter().sum::<u32>();
-    let masks = row.map(|i| vertices[i].normal.w as u32 >> 5);
-    let mut visible = 0;
-    for bit in 0..crate::sunlight::SAMPLES {
-        let votes = masks.iter().filter(|&&m| m & (1 << bit) != 0).count();
-        if votes * 2 >= row.len() {
-            visible |= 1 << bit;
+/// Blur along each bed, across joints but never across the mouth of an
+/// oven. Both copies of an edge receive the same light. Stone colour,
+/// bevels and the shadows at the top and bottom stay independent.
+fn light_course(vertices: &mut [Vertex], course: &live3d::LightCourse) {
+    let count = course.faces.len();
+    let radius = (count as isize / 8).clamp(3, 6);
+    let mut samples = Vec::with_capacity(count);
+    for row in [0, 2] {
+        let edge = |i: usize, end: bool| course.faces[i] + row + usize::from((row == 2) != end);
+        samples.clear();
+        for i in 0..count {
+            samples.push([false, true].map(|end| {
+                let v = &vertices[edge(i, end)];
+                (v.color[3] as u32, v.normal.w as u32 >> 5)
+            }));
+        }
+        let edges = count + usize::from(!course.closed);
+        for i in 0..edges {
+            let mut sky = 0;
+            let mut weight = 0;
+            let mut sun = [0u32; crate::sunlight::SAMPLES];
+            // Use a similar angular width on the well, the dome and the collar.
+            for offset in -radius..radius {
+                let j = i as isize + offset;
+                if !course.closed && !(0..count as isize).contains(&j) {
+                    continue;
+                }
+                let w = (radius - offset.max(-offset - 1)) as u32;
+                for (ambient, mask) in samples[j.rem_euclid(count as isize) as usize] {
+                    sky += w * ambient;
+                    weight += w;
+                    for (bit, value) in sun.iter_mut().enumerate() {
+                        *value += w * ((mask >> bit) & 1);
+                    }
+                }
+            }
+            let planes = sun_planes(sun, weight);
+            let mut write = |idx| {
+                let v: &mut Vertex = &mut vertices[idx];
+                v.color[3] = ((sky + weight / 2) / weight) as u8;
+                v.normal.w = ((1 << 22) | (planes[0] << 5) | (v.normal.w as u32 & 31)) as f32;
+                v.uv = vec2(planes[1] as f32, planes[2] as f32);
+            };
+            if i < count {
+                write(edge(i, false));
+            }
+            if i > 0 || course.closed {
+                write(edge((i + count - 1) % count, true));
+            }
         }
     }
-    for i in row {
-        let v = &mut vertices[i];
-        v.color[3] = ((sky + 4) / 8) as u8;
-        v.normal.w = ((visible << 5) | (v.normal.w as u32 & 31)) as f32;
+}
+
+/// Three bits per sun direction, least significant plane first. Stone
+/// has world-space grain, leaving both UV channels free for the upper
+/// planes. Bit 22 above the grain and 17 low bits marks this layout for
+/// the walk vertex shader. All fields fit exactly in a float.
+fn sun_planes(sun: [u32; crate::sunlight::SAMPLES], weight: u32) -> [u32; 3] {
+    const {
+        assert!(crate::sunlight::SAMPLES == 17);
     }
+    let mut planes = [0; 3];
+    for (bit, value) in sun.into_iter().enumerate() {
+        let level = (value * 7 + weight / 2) / weight;
+        for (k, plane) in planes.iter_mut().enumerate() {
+            *plane |= ((level >> k) & 1) << bit;
+        }
+    }
+    planes
 }
 
 /// The sun at its height from `n` ways round, for models drawn turned any way.
@@ -380,31 +441,64 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ring_stones_share_light_across_each_face_without_losing_their_grain() {
+    fn stone_sun_visibility_decodes_at_both_ends_of_the_day() {
+        for level in 0..=7 {
+            let mut sun = [0; crate::sunlight::SAMPLES];
+            sun[0] = level;
+            sun[16] = 7 - level;
+            let [lo, mid, hi] = sun_planes(sun, 7);
+            let normal_w = ((1 << 22) | (lo << 5) | 2) as f32;
+            let decode = |index: i32| {
+                let bit = |mask: f32| (mask / 2f32.powi(index)).floor() % 2.;
+                bit((normal_w / 32.).floor()) + 2. * bit(mid as f32) + 4. * bit(hi as f32)
+            };
+            assert_eq!(decode(0), level as f32);
+            assert_eq!(decode(8), 0.);
+            assert_eq!(decode(16), (7 - level) as f32);
+        }
+    }
+
+    #[test]
+    fn ring_shadows_cross_joints_without_changing_the_stone() {
         for mut geo in [
             live3d::well::model().geo,
             live3d::slaughterhouse::model().geo,
         ] {
-            assert!(!geo.light_rows.is_empty());
-            let grain = geo
-                .vertices
-                .iter()
-                .map(|v| v.normal.w as u32)
-                .collect::<Vec<_>>();
-            // No row can share light across a mortar joint.
-            for row in &geo.light_rows {
-                let part = geo.vertices[row[0]].color[3];
-                assert!(row.iter().all(|&i| geo.vertices[i].color[3] == part));
-            }
+            assert!(!geo.light_courses.is_empty());
+            let before = geo.vertices.clone();
             let mut trace = Trace::building(&geo);
             while !trace.step(&mut geo) {}
-            for row in &geo.light_rows {
-                let light = |i: usize| {
-                    let v = &geo.vertices[i];
-                    assert_eq!(v.normal.w as u32 & 31, grain[i]);
-                    (v.color[3], v.normal.w as u32 >> 5)
-                };
-                assert!(row.iter().all(|&i| light(i) == light(row[0])));
+            let mut partial = false;
+            for course in &geo.light_courses {
+                let count = course.faces.len();
+                for i in 0..count {
+                    let next = (i + 1) % count;
+                    if next == 0 && !course.closed {
+                        continue;
+                    }
+                    let start = course.faces[i];
+                    let end = course.faces[next];
+                    for (a, b) in [(1, 0), (2, 3)] {
+                        let left = &geo.vertices[start + a];
+                        let right = &geo.vertices[end + b];
+                        assert_eq!(left.color[3], right.color[3]);
+                        assert_eq!(left.normal.w, right.normal.w);
+                        assert_eq!(left.uv, right.uv);
+                        assert_eq!(&left.color[..3], &before[start + a].color[..3]);
+                        assert_eq!(left.normal.w as u32 & 31, before[start + a].normal.w as u32);
+                        partial |= left.uv.x != left.uv.y;
+                    }
+                }
+            }
+            assert!(partial, "only binary shadows on the entire model");
+            assert!(!geo.light_bevels.is_empty());
+            for (start, [a, b]) in geo.light_bevels {
+                for (dst, src) in (start..).zip([a, b, b, a, a, b, b, a]) {
+                    let v = &geo.vertices[dst];
+                    assert_eq!(v.normal.w, geo.vertices[src].normal.w);
+                    assert_eq!(v.uv, geo.vertices[src].uv);
+                    assert_eq!(&v.color[..3], &before[dst].color[..3]);
+                }
             }
         }
     }

@@ -1,6 +1,6 @@
 //! Fitted masonry shared by the castle and the village buildings.
 use super::kit::{self, Frame, Hole};
-use super::{Geo, Mat, Rng};
+use super::{Geo, LightCourse, Mat, Rng};
 use macroquad::prelude::*;
 use std::f32::consts::{PI, TAU};
 
@@ -102,6 +102,12 @@ fn stone(
                 faces[2 + i / 2] = g.vertices.len();
             }
             quad(g, mat, shade, [back[i], back[j], bed[j], bed[i]]);
+            // Only curved village stones span several facets. Light
+            // their pointing and bevel from the two adjacent face corners.
+            if matches!(cut, Cut::Rough(_)) && edge.contains(&false) {
+                g.light_bevels
+                    .push((g.vertices.len(), [first + i, first + j]));
+            }
             quad(g, mat, 0.69, [bed[i], bed[j], rim[j], rim[i]]);
             quad(g, mat, shade, [rim[i], rim[j], front[j], front[i]]);
         }
@@ -109,11 +115,21 @@ fn stone(
     faces
 }
 
-/// A fitted arch, occupying the entire opening including its two shoulders. The
-/// jambs and tapered voussoirs meet on radial cuts all the way through the reveal.
-pub(super) fn arch(g: &mut Geo, rng: &mut Rng, f: &Frame, h: Hole, w: f32, mat: Mat, cut: Cut) {
+/// A doorway fits a rectangular opening. A projecting arch has exposed
+/// outer curves and no square shoulders, as on the smokehouse.
+pub(super) enum Arch {
+    Wall(Cut),
+    Projecting(f32),
+}
+
+pub(super) fn arch(g: &mut Geo, rng: &mut Rng, f: &Frame, h: Hole, w: f32, mat: Mat, arch: Arch) {
+    let projecting = matches!(arch, Arch::Projecting(_));
+    let cut = match arch {
+        Arch::Wall(cut) => cut,
+        Arch::Projecting(depth) => Cut::Rough(depth),
+    };
     let village = matches!(cut, Cut::Rough(_));
-    let pieces = if w > 2.0 {
+    let pieces = if projecting || w > 2.0 {
         9
     } else if village || w > 0.8 {
         7
@@ -124,8 +140,10 @@ pub(super) fn arch(g: &mut Geo, rng: &mut Rng, f: &Frame, h: Hole, w: f32, mat: 
     let outer = (h.u.1 - h.u.0) * 0.5;
     let r = w * 0.5;
     let spring = h.z.1 - outer;
-    let at = |u, z| f.at(mid + u, z, 0.17);
-    let rows = if village {
+    let at = |u, z| f.at(mid + u, z, if projecting { 0.32 } else { 0.17 });
+    let rows = if projecting {
+        2
+    } else if village {
         ((spring - h.z.0) / kit::COURSE).round().max(1.) as usize
     } else {
         1
@@ -155,7 +173,7 @@ pub(super) fn arch(g: &mut Geo, rng: &mut Rng, f: &Frame, h: Hole, w: f32, mat: 
         let (mut u, mut z) = (a.cos() * radius, a.sin() * radius);
         // Dress the outer ends against the jamb line and the upper stones
         // against the header bed. This leaves one cut shoulder either side.
-        if village && radius == outer {
+        if village && !projecting && radius == outer {
             let end = i.min(pieces - i);
             if end == 1 {
                 u = u.signum() * outer;
@@ -177,6 +195,10 @@ pub(super) fn arch(g: &mut Geo, rng: &mut Rng, f: &Frame, h: Hole, w: f32, mat: 
             cut,
             [true; 4],
         );
+    }
+
+    if projecting {
+        return;
     }
 
     if let Cut::Rough(depth) = cut {
@@ -370,6 +392,7 @@ impl Ring {
         units: std::ops::Range<i32>,
         [lo, hi]: [(f32, f32); 2],
         coping: bool,
+        course: &mut Vec<[usize; 4]>,
     ) {
         let segments = units.len() * 2;
         let radial = |i: usize| {
@@ -415,18 +438,25 @@ impl Ring {
                 }
             }
         }
-        // Keep the traced light continuous around the arc as well as over
-        // the flat top of the coping. A half block repeats its two segments.
-        for (k, _) in faces[0].iter().enumerate() {
-            for row in [0, 2] {
-                g.light_rows.push(std::array::from_fn(|i| {
-                    faces[(i / 2) % segments][k] + row + i % 2
-                }));
+        course.extend_from_slice(&faces[..segments]);
+    }
+
+    fn finish_course(g: &mut Geo, faces: &[[usize; 4]], closed: bool) {
+        for (side, _) in faces[0].iter().enumerate() {
+            let mut strip: Vec<_> = faces.iter().map(|quad| quad[side]).collect();
+            // The upper bed winds in the opposite direction.
+            if side == 3 {
+                strip.reverse();
             }
+            g.light_courses.push(LightCourse {
+                closed,
+                faces: strip,
+            });
         }
     }
 
     pub(super) fn coping(&self, g: &mut Geo, rng: &mut Rng, z: f32, outer: f32, inner: f32) {
+        let mut course = Vec::new();
         for i in (0..self.facets).step_by(2) {
             g.next_part();
             self.curved_block(
@@ -435,8 +465,10 @@ impl Ring {
                 i..i + 2,
                 [(outer, z), (inner, z)],
                 true,
+                &mut course,
             );
         }
+        Self::finish_course(g, &course, true);
     }
 
     /// The two beds give (radius, height). Leave the indicated range of
@@ -451,6 +483,7 @@ impl Ring {
     ) {
         let parity = (row % 2) as i32;
         let gap = opening.unwrap_or(parity..parity);
+        let mut course = Vec::new();
         let mut start = gap.end;
         let stop = gap.start + self.facets;
         let at = |n: Vec3, (r, z)| self.centre + n * r + Vec3::Z * z;
@@ -459,7 +492,7 @@ impl Ring {
             let shade = kit::jitter(rng, if self.mat == Mat::Ashlar { 0.05 } else { 0.105 });
             g.next_part();
             if matches!(self.cut, Cut::Rough(_)) {
-                self.curved_block(g, shade, start..end, [lo, hi], false);
+                self.curved_block(g, shade, start..end, [lo, hi], false, &mut course);
             } else {
                 for unit in start..end {
                     let a = kit::round(self.angle(unit));
@@ -477,6 +510,9 @@ impl Ring {
             }
             start = end;
         }
+        if !course.is_empty() {
+            Self::finish_course(g, &course, gap.is_empty());
+        }
     }
 }
 
@@ -487,17 +523,12 @@ mod tests {
     #[test]
     fn curved_stone_faces_meet_smoothly_and_stay_outward_facing() {
         for geo in [well::model().geo, slaughterhouse::model().geo] {
-            assert!(!geo.light_rows.is_empty());
-            for rows in geo.light_rows.as_chunks::<2>().0 {
-                let mut last = None;
-                for pair in rows[0].as_chunks::<2>().0 {
-                    let i = pair[0];
-                    // Half blocks repeat their two segments in the lighting rows.
-                    if last.is_some() && i == rows[0][0] {
-                        break;
-                    }
+            assert!(!geo.light_courses.is_empty());
+            for course in &geo.light_courses {
+                for (j, &i) in course.faces.iter().enumerate() {
                     let face = &geo.vertices[i..i + 4];
-                    if let Some(prev) = last {
+                    if j > 0 && geo.vertices[course.faces[j - 1]].color[3] == face[0].color[3] {
+                        let prev = course.faces[j - 1];
                         let previous = &geo.vertices[prev..prev + 4];
                         let mut shared = 0;
                         for v in face {
@@ -522,7 +553,6 @@ mod tests {
                             face[0].position
                         );
                     }
-                    last = Some(i);
                 }
             }
         }

@@ -3760,7 +3760,7 @@ pub fn arched_opening(
         arched_hole(u0, z0, w, h),
         w,
         mat,
-        super::ashlar::Cut::Rough(WALL + 0.17),
+        super::ashlar::Arch::Wall(super::ashlar::Cut::Rough(WALL + 0.17)),
     );
 }
 

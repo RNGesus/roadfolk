@@ -312,17 +312,33 @@ fn smokehouse(g: &mut Geo, rng: &mut Rng, at: Vec3) -> (Vec3, Vec3) {
         mat: Mat::Limestone,
         cut: ashlar::Cut::Rough(ashlar::DEPTH),
     };
-    for (row, pair) in beds.windows(2).enumerate() {
-        dome.course(g, rng, row, [pair[0], pair[1]], (row < 3).then_some(-2..2));
-    }
-    // The four missing facets span 60 degrees. The chord between the
-    // jambs is one radius wide. Seat the arch back into the cut ends.
-    let m = Vec3::X;
-    let front = Frame::new(at + m * r, Vec3::Y, m);
+    let front = Frame::new(at + Vec3::X * r, Vec3::Y, Vec3::X);
+    let spring = 1.35;
+    let outer = 1.32;
     let opening = kit::Hole {
-        u: (-r * 0.5, r * 0.5),
-        z: (0., beds[3].1),
+        u: (-outer, outer),
+        z: (0., spring + outer),
     };
+    for (row, pair) in beds.windows(2).enumerate() {
+        let first = g.vertices.len();
+        dome.course(g, rng, row, [pair[0], pair[1]], (row < 2).then_some(-2..2));
+        if row == 2 {
+            // Cut the bed over the mouth to a curve within the arch's
+            // thickness. Keep its top level and its outer face on the dome.
+            let [(r0, z0), (r1, z1)] = [pair[0], pair[1]];
+            for v in &mut g.vertices[first..] {
+                let p = v.position - at;
+                if p.x <= 0. {
+                    continue;
+                }
+                let radial = p.truncate().normalize();
+                let y = r0 * radial.y;
+                let cut = spring + (1.10_f32.powi(2) - y * y).max(0.).sqrt();
+                let lift = (cut - z0).max(0.) * (z1 - p.z) / (z1 - z0);
+                v.position += (radial * ((r1 - r0) / (z1 - z0))).extend(1.) * lift;
+            }
+        }
+    }
     ashlar::arch(
         g,
         rng,
@@ -330,7 +346,7 @@ fn smokehouse(g: &mut Geo, rng: &mut Rng, at: Vec3) -> (Vec3, Vec3) {
         opening,
         1.72,
         Mat::Limestone,
-        ashlar::Cut::Rough(0.8),
+        ashlar::Arch::Projecting(0.95),
     );
     front.boxed(g, Mat::Void, 1., opening.u, opening.z, (-1.52, -1.5), 0.);
     for u in [(-1., -0.86), (0.86, 1.)] {
@@ -386,23 +402,70 @@ fn smokehouse(g: &mut Geo, rng: &mut Rng, at: Vec3) -> (Vec3, Vec3) {
             8,
         );
     }
+    // Seat a shallow collar of six capstones in the sloping crown.
+    // The flue starts inside the collar and keeps its open throat.
     let top = at + Vec3::Z * 4.3;
-    kit::lathe(
-        g,
-        Mat::Limestone,
-        0.95,
-        top,
-        Vec3::Z,
-        &[
-            (0.75, 0.0),
-            (0.6, 0.8),
-            (0.72, 0.85),
-            (0.72, 1.05),
-            (0.45, 1.05),
-            (0.45, 0.6),
-        ],
-        12,
-    );
-    kit::disc(g, Mat::Void, 1.0, top + Vec3::Z * 0.7, Vec3::Z, 0.45, 12);
+    let collar = ashlar::Ring {
+        facets: 12,
+        cut: ashlar::Cut::Rough(0.32),
+        ..dome
+    };
+    collar.coping(g, &mut kit::own_stream(top), 4.46, 1.06, 0.54);
+    let profile = [
+        (0.75, 0.0),
+        (0.71, 0.19),
+        (0.6, 0.8),
+        (0.72, 0.85),
+        (0.72, 1.05),
+        (0.45, 1.05),
+        (0.45, 0.6),
+    ];
+    let first = g.vertices.len();
+    kit::lathe(g, Mat::Limestone, 0.95, top, Vec3::Z, &profile, 24);
+    // The lathe emits a vertical strip of quads per angular segment.
+    // Follow each profile edge around the flue for continuous shadows.
+    let stride = 4 * (profile.len() - 1);
+    for edge in 0..profile.len() - 1 {
+        g.light_courses.push(super::LightCourse {
+            closed: true,
+            faces: (first + 4 * edge..g.vertices.len())
+                .step_by(stride)
+                .collect(),
+        });
+    }
+    kit::disc(g, Mat::Void, 1.0, top + Vec3::Z * 0.7, Vec3::Z, 0.45, 24);
     (fire + Vec3::Z * 0.3, top + Vec3::Z * 1.1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn smokehouse_arch_has_an_open_throat_and_no_square_shoulders() {
+        let mut g = Geo::default();
+        smokehouse(&mut g, &mut Rng::new(1), Vec3::ZERO);
+        // Clear up through the spring and into the crown, above the logs.
+        for (width, height) in [(0.8, 1.32), (0.36, 1.98)] {
+            assert!(kit::clears(
+                &g,
+                vec3(1.55, -width, 0.85),
+                vec3(2.85, width, height)
+            ));
+        }
+        // Outside the dome, the keystone stands proud and the corners
+        // above the jambs are empty.
+        assert!(!kit::clears(
+            &g,
+            vec3(2.55, -0.1, 2.4),
+            vec3(2.85, 0.1, 2.72)
+        ));
+        for y in [-1.22, 1.22] {
+            assert!(kit::clears(
+                &g,
+                vec3(2.51, y - 0.06, 2.28),
+                vec3(2.85, y + 0.06, 2.6)
+            ));
+        }
+    }
 }

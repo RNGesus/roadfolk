@@ -51,9 +51,18 @@ fn build(depth: f32) -> Model {
         mat: Mat::Rock,
         cut: ashlar::Cut::Rough(R - inner),
     };
+    let first = g.vertices.len();
     for row in 0..4 {
         let beds = [row, row + 1].map(|k| (R, k as f32 * ch));
         wall.course(&mut g, &mut rng, row, beds, None);
+    }
+    // The projecting lip hides a narrow band of sky even where the
+    // shadow grid is too coarse to resolve the overhang.
+    for v in &mut g.vertices[first..] {
+        let t = ((v.position.z - 3. * ch) / ch).clamp(0., 1.);
+        for channel in &mut v.color[..3] {
+            *channel = (*channel as f32 * (1. - 0.16 * t)).round() as u8;
+        }
     }
     // Turn the dressed face upwards for the coping. Its bevel follows
     // both lips of the shaft and the radial joints between capstones.
