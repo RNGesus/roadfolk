@@ -265,6 +265,27 @@ float castShade(vec2 p) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cliffs_keep_portal_shadows_local() {
+        use crate::live3d::ruins::portal::PortalArt;
+
+        // Alternate rows at the save limits. Halfway between rows the anchor
+        // is at zero and the whole footprint lies on one linear slope.
+        let mut map = sim::World::new(7).map;
+        for (row, heights) in map.height.chunks_mut(map.w as usize).enumerate() {
+            heights.fill(if row % 2 == 0 { 4096 } else { -4096 });
+        }
+        let rise = (map.height[0] - map.height[map.w as usize]) as f32 * 1.3;
+        let row_spacing = 18. * 0.8660254;
+        for kind in [PortalArt::Arch, PortalArt::Oval, PortalArt::Dormant] {
+            let geo = kind.geometry(|p| p.y * rise / row_spacing);
+            let half = ShadeBake::new(&geo).half;
+            // Allow five 18-unit steps for the footprint and low-sun projection.
+            assert!(half < 90., "{kind:?} shadow half-width {half}");
+        }
+    }
+
     #[test]
     fn only_a_staffed_building_with_its_worker_home_is_occupied() {
         let mut world = sim::World::new(7);
