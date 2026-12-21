@@ -306,7 +306,11 @@ fn smokehouse(g: &mut Geo, rng: &mut Rng, at: Vec3) -> (Vec3, Vec3) {
     ];
     // The rings are cut to the middle of the arch stones, which stand over their ends.
     let behind = half + ring * 0.5;
+    // The ring that starts above the opening needs no cut: it closes over the crown.
     let gap = |z: f32| {
+        if z >= spring + half {
+            return 0.0;
+        }
         let over = (z - spring).max(0.0);
         (behind * behind - over * over).max(0.0).sqrt()
     };

@@ -2285,8 +2285,9 @@ pub fn chimney(g: &mut Geo, rng: &mut Rng, at: Vec2, z0: f32, z1: f32, w: f32, m
             stonework::core(g, mat, shaft, row);
             stonework::course(g, own, mat, tone, shaft, row, w * 0.38, turned);
         }
-        let mouth = h - 0.3;
+        // Thick slabs, so the one that turns the corner shows a broad end there.
         let cap = h + 0.2;
+        let mouth = cap * 0.4;
         let (rim, turned) = ((at - cap, at + cap), courses % 2 == 1);
         stonework::course(g, own, mat, 1.02, rim, (z1, z1 + 0.45), cap - mouth, turned);
         block(

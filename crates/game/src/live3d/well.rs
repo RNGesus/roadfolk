@@ -60,9 +60,11 @@ fn build(depth: f32) -> Model {
         WALL_H,
         |_| 0.0,
     );
-    let across = (R - thick - 0.1, R + 0.13);
+    // Any wider and it shades the course below in blotches on foot: the light there is sampled
+    // at the corners of the stones.
+    let across = (R - thick - 0.1, R + 0.07);
     let pale = (Mat::Rock, 1.13);
-    stonework::coping(&mut g, &mut rng, pale, c, across, (foot, WALL_H), 13);
+    stonework::coping(&mut g, &mut rng, pale, c, across, (foot, WALL_H), 14);
     // The water, down the dark shaft.
     let inner = R - thick;
     kit::disc(

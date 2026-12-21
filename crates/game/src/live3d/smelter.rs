@@ -104,7 +104,8 @@ fn build(frame: usize) -> Model {
             FX1 - FX0,
         ),
     ];
-    let (mu, mz, mw, mh) = (1.2, 1.2, 3.8, 4.0);
+    // The arch ends on a bed, so the course over it runs right across the front.
+    let (mu, mz, mw, mh) = (1.2, 1.2, 3.8, 3.9);
     let mouth = kit::arched_hole(mu, mz, mw, mh);
     let mut walls = [0, 1, 2].map(|i| (&faces[i].0, faces[i].1, vec![]));
     walls[0].2.push(mouth);
