@@ -5,10 +5,10 @@
 //! What it shows follows what it does (turns pigs into meat): hams hanging in the opening, a
 //! fire smoking more in the smokehouse, a block with a cleaver and a cut of meat out front, and
 //! a barrel of brine.
+use super::ashlar::{self, End::Corner};
 use super::kit::{self, Frame, Gable, WALL};
 use super::{Emit, Geo, Mat, Model, Rng};
 use macroquad::prelude::*;
-use std::f32::consts::{PI, TAU};
 
 // The house, in model units around the node: the ridge runs along x, the gable faces +x.
 const X0: f32 = -6.8;
@@ -38,21 +38,12 @@ pub fn model() -> Model {
         (&back, wide, back_holes.clone()),
         (&rear, deep, rear_holes.clone()),
     ] {
-        kit::masonry(
+        ashlar::wall(
             &mut g,
             &mut rng,
             f,
-            len,
-            (0.0, STONE),
-            &holes,
-            Mat::Limestone,
-        );
-        kit::quoins(
-            &mut g,
-            &mut rng,
-            f,
-            len,
-            (0.0, STONE),
+            [Corner(0.), Corner(len)],
+            &[0., arch_z, 1.8, 2.8, STONE],
             &holes,
             Mat::Limestone,
         );
@@ -304,105 +295,83 @@ fn ham(g: &mut Geo, rng: &mut Rng, at: Vec3, len: f32) {
 /// mouth (for its smoke).
 fn smokehouse(g: &mut Geo, rng: &mut Rng, at: Vec3) -> (Vec3, Vec3) {
     let r = 2.5;
-    let base = 1.8;
-    let n = 10;
-    for k in 0..2 {
-        for i in 0..n {
-            let a = (i as f32 + 0.5 * k as f32) / n as f32 * TAU;
-            let radial = vec3(a.cos(), a.sin(), 0.0);
-            let tangent = vec3(-a.sin(), a.cos(), 0.0);
-            let len = TAU * (r - 0.3) / n as f32 - 0.08;
-            let o = at + radial * (r - 0.7) - tangent * (len * 0.5)
-                + Vec3::Z * (k as f32 * base * 0.5 + 0.02);
-            kit::cuboid(
-                g,
-                Mat::Limestone,
-                kit::jitter(rng, 0.07),
-                o,
-                tangent * len,
-                radial * 0.75,
-                Vec3::Z * (base * 0.5 - 0.05),
-                kit::BEVEL,
-            );
-        }
+    // Each bed ends on the same polygon as the start of the next. The
+    // top course runs under the lip of the flue.
+    let beds = [
+        (r, 0.),
+        (r, 0.86),
+        (r, 1.72),
+        (2.38, 2.6),
+        (2.04, 3.36),
+        (1.48, 3.97),
+        (0.68, 4.35),
+    ];
+    let dome = ashlar::Ring {
+        centre: at,
+        facets: 24,
+        mat: Mat::Limestone,
+        cut: ashlar::Cut::Rough(ashlar::DEPTH),
+    };
+    for (row, pair) in beds.windows(2).enumerate() {
+        dome.course(g, rng, row, [pair[0], pair[1]], (row < 3).then_some(-2..2));
     }
-    let dome: Vec<(f32, f32)> = (0..=8)
-        .map(|i| {
-            let s = i as f32 / 8.0 * PI * 0.5;
-            ((r - 0.15) * s.cos(), base + 2.6 * s.sin())
-        })
-        .collect();
-    // The fire mouth faces +x: leave the dome open there, up to the crown of its arch.
-    let gap = 0.45;
-    kit::lathe_arc(g, Mat::Mortar, 0.95, at, Vec3::Z, &dome, 24, gap, TAU - gap);
-    let over: Vec<(f32, f32)> = (0..=6)
-        .map(|i| {
-            let s = 0.46 + i as f32 / 6.0 * (PI * 0.5 - 0.46);
-            ((r - 0.15) * s.cos(), base + 2.6 * s.sin())
-        })
-        .collect();
-    kit::lathe_arc(g, Mat::Mortar, 0.95, at, Vec3::Z, &over, 6, -gap, gap);
-    // Rough stones laid over it in closing rings, each ring's joints over the last one's
-    // stones; none across the mouth. A stream of their own keeps the rest of the house as it was.
-    let mut stones = Rng::new(0x51A7);
-    let rings = [(0.0f32, 0.36f32, 11), (0.36, 0.72, 10), (0.72, 1.06, 8)];
-    for (k, (s0, s1, n)) in rings.into_iter().enumerate() {
-        let s = (s0 + s1) * 0.5;
-        let around = (r - 0.15) * s.cos();
-        for i in 0..n {
-            let a = (i as f32 + 0.5 * (k % 2) as f32) / n as f32 * TAU;
-            let across = (a + PI).rem_euclid(TAU) - PI;
-            if s0 < 0.6 && across.abs() < 0.78 {
-                continue;
-            }
-            let flat = vec3(a.cos(), a.sin(), 0.0);
-            let tangent = vec3(-a.sin(), a.cos(), 0.0);
-            let up = (-flat * (r - 0.15) * s.sin() + Vec3::Z * 2.6 * s.cos()).normalize();
-            let out = tangent.cross(up);
-            let wide = TAU * around / n as f32 - 0.06;
-            let tall = (s1 - s0) * 2.48 - 0.05;
-            let c = at + flat * around + Vec3::Z * (base + 2.6 * s.sin());
-            kit::cuboid(
-                g,
-                Mat::Limestone,
-                kit::jitter(&mut stones, 0.08),
-                c - tangent * (wide * 0.5) - up * (tall * 0.5) - out * 0.3,
-                tangent * wide,
-                up * tall,
-                out * stones.range(0.42, 0.5),
-                kit::BEVEL,
-            );
-        }
-    }
+    // The four missing facets span 60 degrees. The chord between the
+    // jambs is one radius wide. Seat the arch back into the cut ends.
     let m = Vec3::X;
-    kit::lathe_arc(
+    let front = Frame::new(at + m * r, Vec3::Y, m);
+    let opening = kit::Hole {
+        u: (-r * 0.5, r * 0.5),
+        z: (0., beds[3].1),
+    };
+    ashlar::arch(
+        g,
+        rng,
+        &front,
+        opening,
+        1.72,
+        Mat::Limestone,
+        ashlar::Cut::Rough(0.8),
+    );
+    front.boxed(g, Mat::Void, 1., opening.u, opening.z, (-1.52, -1.5), 0.);
+    for u in [(-1., -0.86), (0.86, 1.)] {
+        front.boxed(g, Mat::Void, 1., u, opening.z, (-1.5, -0.63), 0.);
+    }
+    front.boxed(
         g,
         Mat::Void,
-        1.0,
-        at,
-        Vec3::Z,
-        &[(r - 0.5, 0.0), (r - 0.5, base + 1.2), (0.0, base + 2.0)],
-        16,
-        -gap,
-        gap,
+        1.,
+        (-0.86, 0.86),
+        (2.21, 2.3),
+        (-1.5, -0.63),
+        0.,
     );
-    kit::block(
+    // A dark hearth keeps the coals behind a dressed stone threshold.
+    front.boxed(
         g,
-        Mat::Void,
-        1.0,
-        at + vec3(r - 1.2, -1.0, 0.1),
-        at + vec3(r - 0.4, 1.0, base + 0.9),
-        0.0,
+        Mat::Rock,
+        0.66,
+        (-0.86, 0.86),
+        (0., 0.24),
+        (-1.5, -0.22),
+        0.04,
     );
-    // Glowing embers and logs in the mouth.
-    let fire = at + m * (r - 0.8) + Vec3::Z * 0.4;
+    front.boxed(
+        g,
+        Mat::Limestone,
+        0.92,
+        (-0.86, 0.86),
+        (0., 0.32),
+        (-0.24, 0.23),
+        0.05,
+    );
+    let fire = front.at(0., 0.53, -0.9);
     kit::lathe(
         g,
         Mat::Ember,
         1.0,
         fire - Vec3::Z * 0.3,
         Vec3::Z,
-        &[(0.9, 0.0), (0.5, 0.4), (0.0, 0.55)],
+        &[(0.66, 0.0), (0.45, 0.28), (0.0, 0.41)],
         10,
     );
     for s in [-0.4f32, 0.4] {
@@ -411,48 +380,13 @@ fn smokehouse(g: &mut Geo, rng: &mut Rng, at: Vec3) -> (Vec3, Vec3) {
             Mat::Bark,
             Mat::Endgrain,
             0.7,
-            fire + vec3(-0.5, s, 0.1),
-            fire + vec3(0.5, -s * 0.5, 0.25),
+            fire + vec3(-0.5, s, -0.06),
+            fire + vec3(0.5, -s * 0.5, 0.02),
             0.2,
             8,
         );
     }
-    // A stone arch over the mouth.
-    let pieces = 7;
-    let (ar, ring) = (1.05, 0.55);
-    let c = at + m * (r - 0.45) + Vec3::Z * base;
-    for i in 0..pieces {
-        let (a0, a1) = (
-            i as f32 / pieces as f32 * PI,
-            (i + 1) as f32 / pieces as f32 * PI,
-        );
-        let mid = (a0 + a1) * 0.5;
-        let radial = Vec3::Y * mid.cos() + Vec3::Z * mid.sin();
-        let tangent = -Vec3::Y * mid.sin() + Vec3::Z * mid.cos();
-        let len = (a1 - a0) * (ar + ring * 0.5) - 0.06;
-        kit::cuboid(
-            g,
-            Mat::Limestone,
-            kit::jitter(rng, 0.06),
-            c - m * 0.3 + radial * ar - tangent * (len * 0.5),
-            m * 0.8,
-            tangent * len,
-            radial * ring,
-            0.08,
-        );
-    }
-    for s in [-1.0f32, 1.0] {
-        let y = s * (ar + ring * 0.5);
-        kit::block(
-            g,
-            Mat::Limestone,
-            1.0,
-            c + vec3(-0.3, y - ring * 0.5, -base + 0.1),
-            c + vec3(0.5, y + ring * 0.5, 0.0),
-            kit::BEVEL,
-        );
-    }
-    let top = at + Vec3::Z * (base + 2.5);
+    let top = at + Vec3::Z * 4.3;
     kit::lathe(
         g,
         Mat::Limestone,

@@ -5,6 +5,10 @@
 //! What it shows follows what it does (smelts iron ore with coal): coal heaped in the shed, ore
 //! piled by the furnace mouth, the fire roaring in it, and finished iron bars stacked by the
 //! barrels.
+use super::ashlar::{
+    self,
+    End::{Corner, Join},
+};
 use super::kit::{self, Frame, Gable, Hole, WALL};
 use super::{Emit, Geo, Mat, Model, Rng};
 use macroquad::prelude::*;
@@ -54,21 +58,12 @@ fn build(frame: usize) -> Model {
         (&back, wide, back_holes.clone()),
         (&rear, deep, rear_holes.clone()),
     ] {
-        kit::masonry(
+        ashlar::wall(
             &mut g,
             &mut rng,
             f,
-            len,
-            (0.0, EAVE - 0.5),
-            &holes,
-            Mat::Limestone,
-        );
-        kit::quoins(
-            &mut g,
-            &mut rng,
-            f,
-            len,
-            (0.0, EAVE - 0.55),
+            [Corner(0.), Corner(len)],
+            &[0., 0.94, 1.87, 2.8, 3.7, 4.6, 5.35, EAVE - 0.5],
             &holes,
             Mat::Limestone,
         );
@@ -119,10 +114,22 @@ fn build(frame: usize) -> Model {
     ];
     let (mu, mz, mw, mh) = (0.9, 1.2, 3.8, 4.0);
     let mouth = kit::arched_hole(mu, mz, mw, mh);
+    // The piers beside the fire are narrower than a header. Run them
+    // through to the sides and start the flank walls behind their returns.
+    let inset = ashlar::RETURN - ashlar::PROUD;
+    let beds = [0., mz, 2.1, 3., 3.9, 4.8, mouth.z.1, FH];
     for (i, (f, len)) in faces.iter().enumerate() {
-        let holes = if i == 0 { vec![mouth] } else { vec![] };
-        kit::masonry(&mut g, &mut rng, f, *len, (0.0, FH), &holes, Mat::Limestone);
-        kit::quoins(&mut g, &mut rng, f, *len, (0.0, FH), &holes, Mat::Limestone);
+        let ends = match i {
+            0 => [Join(-ashlar::PROUD), Join(*len + ashlar::PROUD)],
+            1 => [Join(inset), Join(*len)],
+            _ => [Join(0.), Join(*len - inset)],
+        };
+        let holes = if i == 0 {
+            std::slice::from_ref(&mouth)
+        } else {
+            &[]
+        };
+        ashlar::wall(&mut g, &mut rng, f, ends, &beds, holes, Mat::Limestone);
     }
     // The top: a cornice, then two courses stepping in to the foot of the stack, as the painted
     // furnace's shoulders draw in to its chimney.
@@ -137,26 +144,23 @@ fn build(frame: usize) -> Model {
     for (k, inset) in [(0usize, 0.55f32), (1, 1.15)] {
         let z0 = FH + 0.55 + k as f32 * 0.75;
         let (fx0, fx1, fy0, fy1) = (FX0 + inset, FX1 - inset, FY0 + inset, FY1 - inset);
-        let ring = [
-            (Frame::new(vec3(fx1, fy0, z0), Vec3::Y, Vec3::X), fy1 - fy0),
-            (Frame::new(vec3(fx1, fy1, z0), -Vec3::X, Vec3::Y), fx1 - fx0),
-            (
-                Frame::new(vec3(fx0, fy1, z0), -Vec3::Y, -Vec3::X),
-                fy1 - fy0,
-            ),
-            (Frame::new(vec3(fx0, fy0, z0), Vec3::X, -Vec3::Y), fx1 - fx0),
-        ];
-        for (f, len) in &ring {
-            kit::masonry(&mut g, &mut rng, f, *len, (0.0, 0.75), &[], Mat::Limestone);
+        // A solid bed of slabs leaves a stone ledge around the next step.
+        let (nx, ny) = if k == 0 { (3, 3) } else { (2, 2) };
+        let dx = (fx1 - fx0) / nx as f32;
+        let dy = (fy1 - fy0) / ny as f32;
+        for x in 0..nx {
+            for y in 0..ny {
+                let lo = vec3(fx0 + x as f32 * dx, fy0 + y as f32 * dy, z0);
+                kit::block(
+                    &mut g,
+                    Mat::Limestone,
+                    kit::jitter(&mut rng, 0.055),
+                    lo,
+                    lo + vec3(dx - 0.02, dy - 0.02, 0.75),
+                    0.05,
+                );
+            }
         }
-        kit::block(
-            &mut g,
-            Mat::Mortar,
-            0.6,
-            vec3(fx0, fy0, z0),
-            vec3(fx1, fy1, z0 + 0.72),
-            0.0,
-        );
     }
     // The mouth, raised on steps, the fire roaring in it: embers heaped on the hearth and the
     // back of the firebox glowing.

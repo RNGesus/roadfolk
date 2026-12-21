@@ -18,6 +18,7 @@ use macroquad::texture::RenderPass;
 pub(crate) use shaders::{finish, highland_light, leaf_frame, leaf_light, paint_noise, ring_light};
 pub mod animals;
 pub mod armory;
+mod ashlar;
 pub mod bakery;
 pub mod brewery;
 pub mod castle;

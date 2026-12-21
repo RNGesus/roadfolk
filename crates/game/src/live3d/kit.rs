@@ -39,7 +39,7 @@ pub const BEVEL: f32 = 0.16;
 /// A box from `o` along three perpendicular edges `a`, `b`, `c`, its edges chamfered by `bevel`.
 #[allow(clippy::too_many_arguments)]
 pub fn cuboid(g: &mut Geo, mat: Mat, shade: f32, o: Vec3, a: Vec3, b: Vec3, c: Vec3, bevel: f32) {
-    cuboid_where(g, mat, shade, o, [a, b, c], bevel, |_| true);
+    cuboid_where(g, mat, shade, o, [a, b, c], [bevel; 8], |_| true);
 }
 
 fn cuboid_where(
@@ -48,7 +48,7 @@ fn cuboid_where(
     shade: f32,
     o: Vec3,
     [a, b, c]: [Vec3; 3],
-    bevel: f32,
+    bevel: [f32; 8],
     keep: impl Fn(Vec3) -> bool,
 ) {
     g.next_part();
@@ -60,7 +60,8 @@ fn cuboid_where(
     let unit = [a / len[0], b / len[1], c / len[2]];
     let half = len.map(|l| l * 0.5);
     let centre = o + (a + b + c) * 0.5;
-    let e = bevel.min(half[0].min(half[1]).min(half[2]) * 0.45).max(0.0);
+    let limit = half[0].min(half[1]).min(half[2]) * 0.45;
+    let bevel = bevel.map(|b| b.clamp(0., limit));
     let long = (0..3).max_by(|&i, &j| len[i].total_cmp(&len[j])).unwrap();
     let uv_of = |n: Vec3, ps: &[Vec3]| -> Vec<Vec2> {
         let mut u = unit[long];
@@ -72,6 +73,8 @@ fn cuboid_where(
     };
     // The point of corner `s` (signs per axis) that lies on the face of axis `k`.
     let on = |k: usize, s: [f32; 3]| -> Vec3 {
+        let [x, y, z] = s.map(|v| usize::from(v > 0.));
+        let e = bevel[x + 2 * y + 4 * z];
         let mut p = centre;
         for i in 0..3 {
             let reach = if i == k { half[i] } else { half[i] - e };
@@ -107,7 +110,7 @@ fn cuboid_where(
             );
         }
     }
-    if e <= 1e-4 {
+    if bevel.iter().all(|&b| b <= 1e-4) {
         return;
     }
     // Chamfers along the 12 edges, and a small triangle at each of the 8 corners.
@@ -750,6 +753,27 @@ impl Frame {
     pub fn at(&self, u: f32, z: f32, d: f32) -> Vec3 {
         self.o + self.u * u + Vec3::Z * z + self.n * d
     }
+    /// Hand-cut corners wear unevenly. Keep the beds and returns square
+    /// so adjacent blocks still fit. Use a local stream to leave props alone.
+    pub fn limestone(&self, g: &mut Geo, shade: f32, u: (f32, f32), z: (f32, f32), d: (f32, f32)) {
+        let o = self.at(u.0, z.0, d.0);
+        let mut cut = own_stream(o);
+        let bevel = std::array::from_fn(|_| 0.038 + 0.057 * cut.f().powi(2));
+        cuboid_where(
+            g,
+            Mat::Limestone,
+            shade * jitter(&mut cut, 0.065),
+            o,
+            [
+                self.u * (u.1 - u.0),
+                Vec3::Z * (z.1 - z.0),
+                self.n * (d.1 - d.0),
+            ],
+            bevel,
+            |_| true,
+        );
+    }
+
     /// A box spanning `u0..u1`, `z0..z1` and `d0..d1` (negative depth is inside the wall).
     #[allow(clippy::too_many_arguments)]
     pub fn boxed(
@@ -860,7 +884,7 @@ pub fn plaster_with_light_samples(
                 shade,
                 f.at(u0, z0, -WALL),
                 [f.u * width, Vec3::Z * height, f.n * WALL],
-                0.0,
+                [0.; 8],
                 |n| n.dot(f.n) < 0.99,
             );
             for col in 0..cols {
@@ -1100,12 +1124,39 @@ impl Gable {
     }
 
     pub fn build(&self, g: &mut Geo, rng: &mut Rng) {
+        self.build_with_overhang(g, rng, OVERHANG);
+    }
+
+    /// Smaller tiles on a short roof, keeping the same ridge, pitch and eaves.
+    pub fn build_fine(&self, g: &mut Geo, rng: &mut Rng, scale: f32) {
+        let first = g.vertices.len();
+        let pivot = self.centre.extend(self.eave);
+        #[cfg(test)]
+        let prior = g.roof_max_z;
+        Gable {
+            half_span: self.half_span / scale,
+            half_len: self.half_len / scale,
+            ..*self
+        }
+        .build_with_overhang(g, rng, OVERHANG / scale);
+        for v in &mut g.vertices[first..] {
+            v.position = pivot + (v.position - pivot) * scale;
+        }
+        #[cfg(test)]
+        {
+            g.roof_max_z = g.vertices[first..]
+                .iter()
+                .fold(prior, |z, v| z.max(v.position.z));
+        }
+    }
+
+    fn build_with_overhang(&self, g: &mut Geo, rng: &mut Rng, overhang: f32) {
         let r = self.ridge.normalize();
         let s = self.across();
         let c = self.centre.extend(0.0);
         let top = c + Vec3::Z * self.ridge_z();
-        let len = self.half_len + OVERHANG * 0.7;
-        let reach = self.half_span + OVERHANG;
+        let len = self.half_len + overhang * 0.7;
+        let reach = self.half_span + overhang;
         let slope_len = reach / PITCH.cos();
         for side in [-1.0f32, 1.0] {
             let down = (s * side * PITCH.cos() - Vec3::Z * PITCH.sin()).normalize();
@@ -2400,9 +2451,8 @@ pub(super) fn own_stream(at: Vec3) -> Rng {
     )
 }
 
-/// One course of dressed blocks round a square shaft, `half` from the middle to its faces and
-/// `deep` thick: each side's row runs over one corner, over the other when `turned`, so courses
-/// laid in turn bond. Faces towards the shaft are left out.
+/// The long pair of runs owns both corners. The short pair fits between
+/// their returns. Turn the bond a quarter turn on the next bed.
 #[allow(clippy::too_many_arguments)]
 fn shaft_course(
     g: &mut Geo,
@@ -2414,32 +2464,22 @@ fn shaft_course(
     (z0, z1): (f32, f32),
     turned: bool,
 ) {
-    let row = half * 2.0 - deep;
     for n in [Vec3::X, Vec3::Y, -Vec3::X, -Vec3::Y] {
         let u = Vec3::Z.cross(n);
-        let corner = at.extend(0.0) + n * (half - deep) - u * half;
-        let start = if turned { deep } else { 0.0 };
-        // One long block to a side, whose neighbour's end closes the course; a wide shaft
-        // takes two.
-        let split = if row > 1.9 {
-            row * if turned { 0.42 } else { 0.58 }
-        } else {
-            row
-        };
-        for (a, b) in [(0.0, split), (split, row)] {
-            if b - a < 0.05 {
-                continue;
+        let full = (n.x != 0.) == turned;
+        let reach = if full { half } else { half - deep };
+        let count = (2. * reach / 1.25).round().max(1.) as usize;
+        let pitch = 2. * reach / count as f32;
+        let f = Frame::new(at.extend(0.) + n * half, u, n);
+        for i in 0..count {
+            let a = -reach + pitch * i as f32;
+            let shade = tone * jitter(rng, 0.06);
+            let u = (a + 0.012, a + pitch - 0.012);
+            if mat == Mat::Limestone {
+                f.limestone(g, shade, u, (z0, z1), (-deep, 0.));
+            } else {
+                f.boxed(g, mat, shade, u, (z0, z1), (-deep, 0.), 0.045);
             }
-            let proud = rng.range(-0.02, 0.05);
-            cuboid_where(
-                g,
-                mat,
-                tone * jitter(rng, 0.07),
-                corner + u * (start + a + 0.015) + Vec3::Z * z0,
-                [u * (b - a - 0.03), n * (deep + proud), Vec3::Z * (z1 - z0)],
-                BEVEL * 0.6,
-                |face| face.dot(n) > -0.5,
-            );
         }
     }
 }
@@ -2475,7 +2515,7 @@ pub fn chimney(g: &mut Geo, rng: &mut Rng, at: Vec2, z0: f32, z1: f32, w: f32, m
         }
         let mouth = h - 0.3;
         let cap = h + 0.2;
-        let rim = (z1 - 0.1, z1 + 0.37);
+        let rim = (z1, z1 + 0.37);
         shaft_course(
             g,
             own,
@@ -3713,7 +3753,15 @@ pub fn arched_opening(
         (-deep, 0.0),
         0.0,
     );
-    arch_ring(g, rng, f, u0, z0, w, h, mat);
+    super::ashlar::arch(
+        g,
+        rng,
+        f,
+        arched_hole(u0, z0, w, h),
+        w,
+        mat,
+        super::ashlar::Cut::Rough(WALL + 0.17),
+    );
 }
 
 // ------------------------------------------------------------------ yard, farm and mine
@@ -4591,7 +4639,7 @@ pub fn hay_bale(g: &mut Geo, rng: &mut Rng, at: Vec3, dir: Vec3, size: Vec3) {
                 jitter(own, 0.15),
                 end + Vec3::Z * (size.z * 0.09 + high * i as f32 + 0.02),
                 [a * side * (0.1 + out), b * wide, Vec3::Z * (high - 0.04)],
-                0.09,
+                [0.09; 8],
                 |n| n.dot(a * side) > -0.5,
             );
         }
@@ -5245,4 +5293,65 @@ pub(super) fn clears(g: &Geo, lo: Vec3, hi: Vec3) -> bool {
             tri.iter().all(|i| coord(i) < lo[axis]) || tri.iter().all(|i| coord(i) > hi[axis])
         })
     })
+}
+
+#[cfg(test)]
+mod masonry_tests {
+    use super::*;
+    use crate::live3d::ashlar::{Cut, Ring};
+
+    /// Each edge belongs to two triangles of the same stone, even where
+    /// adjacent stones touch or where a block turns across two facets.
+    fn assert_closed_blocks(g: &Geo) {
+        let mut edges = std::collections::HashMap::new();
+        for tri in g.indices.as_chunks::<3>().0 {
+            let part = g.vertices[tri[0] as usize].color[3];
+            let points = tri.map(|i| g.vertices[i as usize].position.to_array().map(f32::to_bits));
+            for i in 0..3 {
+                let mut pair = [points[i], points[(i + 1) % 3]];
+                pair.sort_unstable();
+                *edges.entry((part, pair)).or_insert(0) += 1;
+            }
+        }
+        assert!(!edges.is_empty());
+        for ((part, _), n) in edges {
+            assert_eq!(n, 2, "open or overlapping faces on block {part}");
+        }
+    }
+
+    #[test]
+    fn chimney_and_radial_blocks_have_complete_sides() {
+        let mut rng = Rng::new(1);
+        for row in 0..2 {
+            let mut shaft = Geo::default();
+            shaft_course(
+                &mut shaft,
+                &mut rng,
+                Mat::Limestone,
+                1.,
+                Vec2::ZERO,
+                (1.05, 0.63),
+                (0., 0.8),
+                row == 1,
+            );
+            assert_closed_blocks(&shaft);
+
+            let mut dome = Geo::default();
+            let ring = Ring {
+                centre: Vec3::ZERO,
+                facets: 24,
+                mat: Mat::Limestone,
+                cut: Cut::Rough(0.56),
+            };
+            ring.course(
+                &mut dome,
+                &mut rng,
+                row,
+                [(2.5, 1.72), (2.38, 2.6)],
+                Some(-2..2),
+            );
+            assert_closed_blocks(&dome);
+            assert!(clears(&dome, vec3(1., -0.85, 1.8), vec3(2.6, 0.85, 2.5)));
+        }
+    }
 }
