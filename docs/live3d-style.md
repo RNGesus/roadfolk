@@ -82,13 +82,16 @@ Parts:
 - Roofs: `Gable` (`build` + `gable_end`; lays a ridge board, so no gap shows along the
   ridge from below), `slope` (one tiled plane), `lean_to` (a porch or side roof off a wall,
   with its header beam; returns its eave height), `hip_roof` (four tiled slopes to a point;
-  returns the apex, for a chimney), `pantile`, `chimney`.
+  returns the apex, for a chimney), `pantile`, `chimney` (bonded courses of small blocks under a
+  rim of blocks round a sooty hollow).
 - Props: `barrel` (separate staves), `sack`, `loaf`, `bread_basket`, `woodpile` (logs
   lengthwise), `log`, `plank_stack`, `bench`, `saw_blade`, `chopping_block` + `axe`, `anvil`
   (on a stump), `grindstone`, `workbench`, `hammer`, `hanging_tools` (a rack of hammers, saws
   and tongs), `lantern` (returns the flame for a `Glow` emitter), `planter` + `sapling` +
-  `leaf`, `cask` (a barrel on any axis, e.g. lying in a rack), `pine` (tiers of pointed cones),
-  `bush` (a low clump of leaf balls, for shrubs at the foot of rock and walls), `leaf_in`
+  `leaf`, `cask` (a barrel on any axis, e.g. lying in a rack), `pine` (tiers of thick drooping boughs),
+  `bush` (broad leaves shingled over a dark heart, for shrubs at the foot of rock and walls),
+  `broad_leaf` (its blunt leaf, also for vines and saplings), `sheaf` (bound wheat, ears up),
+  `straw_heap`, `hay_bale` (ragged at both ends), `plate` (a board cut to an outline), `leaf_in`
   (a pointed leaf in any `Mat`, used for the oak, fir and wheat blades).
 - Use `corbel_ring` and `cone_roof` for the overhanging stone course and steep
   tiled roof on a tower. The cone returns its tip for a `banner` with a pole, knob and
@@ -110,6 +113,9 @@ Parts:
 
 A model is composed from these. A part that two buildings would want goes into the kit, not
 into the building.
+
+A shared part that gains detail must not move what a model lays after it. Draw the new detail
+from `kit::own_stream(at)` and take as many numbers from the model's `Rng` as the part did before.
 
 ## 4. Footprint and height: checked by tests
 
@@ -229,7 +235,7 @@ that failed and a checklist are in [painting-to-model.md](painting-to-model.md).
   face a point is with the turn of the face's axes, which `leaf_frame` unpacks. The cubes sit in a random arrangement, never a voxel grid; each
   species has three such crowns, picked per node. The
   buildings' saplings and planters use broad pointed leaves (`leaf`), as their paintings do;
-  the low `bush` at the foot of rock and walls is round shrub clumps.
+  the low `bush` at the foot of rock and walls is a round dome of overlapping leaves, not balls.
 - **Say the product with colour.** Buildings that share a shape (the four mines) tell apart by
   colour at gameplay zoom: dark coal-seamed rock and a coal heap, rust-red rock and ore, gold
   crystals, cut granite blocks. The cart and heap by the mouth carry the product too.

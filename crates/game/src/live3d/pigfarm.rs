@@ -14,7 +14,8 @@ const X0: f32 = -7.0;
 const X1: f32 = -0.3;
 const Y0: f32 = -7.5;
 const Y1: f32 = 1.4;
-const EAVE: f32 = 7.8;
+/// Low, as the painting's squat sty: just over the keeper's head.
+const EAVE: f32 = 6.6;
 /// The pens: in front of the sty (the back pen) and in front of the hay (the front pen, whose
 /// gate opens towards the flag).
 const PX0: f32 = 0.4;
@@ -72,11 +73,15 @@ pub fn model() -> Model {
             kit::BEVEL,
         );
     }
-    kit::dress(&mut g, &mut rng, &back, &back_holes, true);
-    kit::dress(&mut g, &mut rng, &rear, &rear_holes, true);
+    for (f, holes) in [(&back, &back_holes), (&rear, &rear_holes)] {
+        for hole in holes {
+            kit::shed_window(&mut g, &mut rng, f, hole);
+        }
+    }
     // The open front: corner posts and an eave beam.
+    // A hair proud of the walls' ends, so the two don't flicker.
     for y in [Y0 + 0.45, Y1 - 0.45] {
-        kit::post(&mut g, &mut rng, vec3(X1 - 0.45, y, 0.0), EAVE - 0.5, 0.9);
+        kit::post(&mut g, &mut rng, vec3(X1 - 0.41, y, 0.0), EAVE - 0.5, 0.9);
     }
     kit::block(
         &mut g,
@@ -101,20 +106,14 @@ pub fn model() -> Model {
     kit::block(
         &mut g,
         Mat::Hay,
-        0.85,
+        1.25,
         vec3(X0 + WALL, Y0 + WALL, 0.0),
         vec3(X1, Y1 - WALL, 0.25),
         0.0,
     );
-    kit::lathe(
-        &mut g,
-        Mat::Hay,
-        0.95,
-        vec3(X0 + 2.0, (Y0 + Y1) * 0.5 - 1.0, 0.2),
-        Vec3::Z,
-        &[(2.8, 0.0), (2.1, 1.0), (0.8, 1.7), (0.0, 1.8)],
-        12,
-    );
+    // Clear of the walls (a wider heap came out through the plinth) and forward, where the map's
+    // camera sees it under the low eave.
+    kit::straw_heap(&mut g, vec3(X1 - 2.6, Y0 + 3.2, 0.2), 2.2, 1.9, 1.7);
 
     // The pens: mud inside a post-and-rail fence, split by a fence across the middle, a gap in
     // the front fence for the pigs to leave by.

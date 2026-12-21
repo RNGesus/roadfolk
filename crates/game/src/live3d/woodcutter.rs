@@ -91,7 +91,8 @@ pub fn model() -> Model {
 
     // The bay's open side: stout corner posts on stone pads and an eave beam across them.
     for y in [Y0 + 0.5, Y1 - 0.5] {
-        kit::post(&mut g, &mut rng, vec3(X1 - 0.5, y, 0.0), EAVE - 0.5, 1.0);
+        // A hair proud of the walls' ends, so the two don't flicker.
+        kit::post(&mut g, &mut rng, vec3(X1 - 0.46, y, 0.0), EAVE - 0.5, 1.0);
     }
     kit::cuboid(
         &mut g,

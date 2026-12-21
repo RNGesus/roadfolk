@@ -161,15 +161,7 @@ pub fn model() -> Model {
             vec3(2.3, 1.5, 1.5),
         );
     }
-    kit::lathe(
-        &mut g,
-        Mat::Hay,
-        0.95,
-        vec3(-3.0, 4.4, 0.0),
-        Vec3::Z,
-        &[(1.6, 0.0), (1.2, 0.7), (0.5, 1.1), (0.0, 1.2)],
-        12,
-    );
+    kit::straw_heap(&mut g, vec3(-3.0, 4.4, 0.0), 1.6, 1.3, 1.1);
     kit::sack(&mut g, &mut rng, vec3(X1 + 0.9, Y0 + 0.9, 0.0), 0.9, 1.8);
 
     // The paddock: packed earth inside a post-and-rail fence, a fence splitting off the back

@@ -6,7 +6,7 @@
 //! door, a pelt stretched to dry on a frame, the bow and a quiver of arrows leaning by the door,
 //! the pine wood it hunts in behind, and a lantern for coming home after dark.
 use super::kit::{self, DOOR_H, DOOR_W, Frame, Gable, Hole, WALL};
-use super::{Emit, Geo, Mat, Model, Rng};
+use super::{Emit, Geo, Mat, Model, Rng, sweep};
 use macroquad::prelude::*;
 use std::f32::consts::PI;
 
@@ -161,33 +161,11 @@ pub fn model() -> Model {
         front.at(wide * 0.5 + 0.3, EAVE + 1.4, 1.05),
         kit::BEVEL,
     );
-    kit::lathe(
-        &mut g,
-        Mat::Oak,
-        1.0,
-        plaque,
-        Vec3::X,
-        &[
-            (0.0, 0.0),
-            (1.25, 0.0),
-            (1.25, 0.28),
-            (1.0, 0.42),
-            (0.0, 0.42),
-        ],
-        16,
-    );
-    let skull = plaque + Vec3::X * 0.4;
-    kit::lathe(
-        &mut g,
-        Mat::Bone,
-        1.0,
-        skull - Vec3::Z * 0.2,
-        Vec3::X,
-        &[(0.0, 0.0), (0.55, 0.05), (0.42, 0.65), (0.0, 0.8)],
-        10,
-    );
+    shield(&mut g, plaque);
+    let skull = plaque + vec3(0.36, 0.0, 0.42);
+    stag_skull(&mut g, skull);
     for s in [-1.0f32, 1.0] {
-        antler(&mut g, skull + vec3(0.4, s * 0.35, 0.35), s, 2.2);
+        antler(&mut g, skull + vec3(0.2, s * 0.22, 0.42), s, 2.1);
     }
 
     // A pelt stretched to dry on a frame of poles against the long wall, the bow and a quiver of
@@ -195,12 +173,13 @@ pub fn model() -> Model {
     pelt(&mut g, &mut rng, &side, 1.0, 5.0);
     bow(
         &mut g,
-        vec3(X1 + 0.35, Y0 + 0.5, 0.12),
-        vec3(X1 + 0.75, Y0 + 1.4, 5.0),
+        // Leaning on the corner post, clear of the window's sill.
+        vec3(X1 + 0.85, Y0 + 0.25, 0.12),
+        vec3(X1 + 0.42, Y0 + 0.3, 5.0),
     );
     quiver(&mut g, &mut rng, vec3(X1 + 0.8, Y1 - 0.5, 0.12));
     let flame = kit::lantern(&mut g, front.at(-0.2, 5.6, 0.2), Vec3::X);
-    kit::pine(&mut g, &mut rng, vec3(X0 + 1.4, Y1 + 1.85, 0.0), 12.8, 1.85);
+    kit::pine(&mut g, &mut rng, vec3(X0 + 1.0, Y1 + 2.05, 0.0), 12.4, 1.7);
 
     kit::stone(
         &mut g,
@@ -234,49 +213,130 @@ impl WithGlow for Model {
     }
 }
 
-/// One antler rising from `base` on the `side` (±1 along y) of the skull, `k` times the size of
-/// a red deer's on the plaque: a curved beam sweeping out and up, with four tines.
-fn antler(g: &mut Geo, base: Vec3, side: f32, k: f32) {
-    let pts: Vec<Vec3> = (0..=7)
-        .map(|i| {
-            let t = i as f32 / 7.0;
-            base + vec3(
-                0.25 * t,
-                side * (0.3 + 1.2 * t - 0.2 * t * t),
-                0.15 + 1.6 * t - 0.25 * t * t,
-            ) * k
-        })
-        .collect();
-    for (i, w) in pts.windows(2).enumerate() {
-        kit::rod(
+/// The oak shield the trophy hangs on, its face to +x: square shoulders curving in to a point,
+/// a paler board inside a dark raised rim.
+fn shield(g: &mut Geo, at: Vec3) {
+    let outline = [
+        (0.0, -1.75),
+        (0.62, -1.2),
+        (1.08, -0.45),
+        (1.22, 0.35),
+        (1.12, 1.05),
+        (0.5, 0.92),
+        (0.0, 1.12),
+        (-0.5, 0.92),
+        (-1.12, 1.05),
+        (-1.22, 0.35),
+        (-1.08, -0.45),
+        (-0.62, -1.2),
+    ];
+    for (mat, shade, k, depth) in [(Mat::Oak, 0.8, 1.0, 0.26), (Mat::Plank, 1.05, 0.8, 0.34)] {
+        let rim = outline.map(|(y, z)| (y * k, z * k));
+        kit::plate(g, mat, shade, at, (Vec3::Y, Vec3::Z), &rim, depth);
+    }
+}
+
+/// A stag's bare skull on the shield, facing +x: a broad brow narrowing down a long nose, with
+/// dark eye sockets and nostrils.
+fn stag_skull(g: &mut Geo, at: Vec3) {
+    const SKULL: f32 = 0.8;
+    // Brow to muzzle, down and a little out.
+    let sections: Vec<sweep::Section> = [
+        (0.0, 0.75, 0.3, 0.22),
+        (0.16, 0.5, 0.52, 0.36),
+        (0.24, 0.1, 0.56, 0.4),
+        (0.34, -0.4, 0.36, 0.33),
+        (0.42, -0.95, 0.25, 0.26),
+        (0.44, -1.3, 0.27, 0.22),
+        (0.4, -1.45, 0.17, 0.12),
+    ]
+    .into_iter()
+    .map(|(x, z, wide, deep)| sweep::Section {
+        centre: at + vec3(x, 0.0, z) * SKULL,
+        half: vec2(wide, deep) * SKULL,
+        cut: 0.45 * f32::min(wide, deep) * SKULL,
+        roll: 0.0,
+    })
+    .collect();
+    sweep::twisted_bevel_sweep(g, Mat::Bone, 1.0, Vec3::Y, &sections);
+    for s in [-1.0f32, 1.0] {
+        kit::ball(
             g,
-            Mat::Bone,
-            Mat::Bone,
+            Mat::Void,
             1.0,
-            w[0],
-            w[1],
-            (0.15 - 0.012 * i as f32) * k,
-            6,
+            at + vec3(0.44, s * 0.4, 0.0) * SKULL,
+            0.17 * SKULL,
+            1.1,
+        );
+        kit::ball(
+            g,
+            Mat::Void,
+            1.0,
+            at + vec3(0.6, s * 0.11, -1.22) * SKULL,
+            0.08 * SKULL,
+            1.4,
         );
     }
-    for (i, len) in [(1usize, 0.7f32), (2, 0.85), (4, 0.9), (5, 0.75), (7, 0.6)] {
-        let p = pts[i];
-        let dir = if i == 7 {
-            vec3(0.1, side * 0.4, 1.0)
-        } else if i == 1 {
-            vec3(1.0, side * 0.2, 0.5)
-        } else {
-            vec3(0.25, side * -0.25, 1.0)
-        };
-        kit::lathe(
-            g,
-            Mat::Bone,
-            1.0,
-            p,
-            dir.normalize(),
-            &[(0.1 * k, 0.0), (0.0, len * k)],
-            5,
-        );
+}
+
+/// A tapering horn along `path` (points and half-thickness), one smooth bent piece.
+fn horn(g: &mut Geo, path: &[(Vec3, f32)]) {
+    let sections: Vec<sweep::Section> = path
+        .iter()
+        .map(|&(centre, r)| sweep::Section {
+            centre,
+            half: Vec2::splat(r),
+            cut: r * 0.55,
+            roll: 0.0,
+        })
+        .collect();
+    sweep::twisted_bevel_sweep(g, Mat::Bone, 1.0, Vec3::X, &sections);
+}
+
+/// One antler rising from `base` on the `side` (±1 along y) of the skull, `k` times the size of
+/// a red deer's on the plaque: a beam sweeping out, up and back in, with a brow tine forward,
+/// two standing up off it and a fork at the tip.
+fn antler(g: &mut Geo, base: Vec3, side: f32, k: f32) {
+    let beam = |t: f32| {
+        base + vec3(
+            0.75 * t,
+            side * (0.12 + 2.3 * t - 0.95 * t * t),
+            0.95 * t + 0.5 * t * t,
+        ) * k
+    };
+    let thick = |t: f32| (0.155 - 0.11 * t) * k;
+    let path: Vec<(Vec3, f32)> = (0..=8)
+        .map(|i| i as f32 / 8.0)
+        .map(|t| (beam(t), thick(t)))
+        .collect();
+    horn(g, &path);
+    // The burr where it leaves the bone.
+    kit::ball(
+        g,
+        Mat::Bone,
+        0.88,
+        base + vec3(0., side * 0.3, 0.02),
+        0.34,
+        0.6,
+    );
+    // They rise off the beam, not along it, so each shows against the roof from the map.
+    for (t, len, out, lift) in [
+        (0.1f32, 0.6f32, vec3(1.0, 0.1, 0.2), 0.5f32),
+        (0.36, 0.75, vec3(0.15, -0.12, 1.0), 0.1),
+        (0.6, 0.7, vec3(0.1, -0.05, 1.0), 0.1),
+        (0.8, 0.5, vec3(0.05, 0.75, 0.5), 0.3),
+    ] {
+        let from = beam(t);
+        let dir = vec3(out.x, out.y * side, out.z).normalize();
+        let r = thick(t) * 0.82;
+        let tine: Vec<(Vec3, f32)> = [0.0f32, 0.35, 0.7, 1.0]
+            .into_iter()
+            .map(|q| {
+                let p = from + (dir * len * q + Vec3::Z * lift * len * q * q) * k;
+                (p, r * (1.0 - 0.8 * q))
+            })
+            .collect();
+        horn(g, &tine);
     }
 }
 
@@ -339,34 +399,95 @@ fn pelt(g: &mut Geo, rng: &mut Rng, f: &Frame, u: f32, h: f32) {
         let n = d.cross(f.u).normalize();
         if n.dot(f.n) < 0.0 { -n } else { n }
     };
-    g.next_part();
-    let c = at(0.5, 0.5);
+    // The hide has a body: it bellies off the frame in the middle, and its edge shows as the
+    // pale cut skin. Cream at the belly's edge, darker towards the spine.
     let shade = kit::jitter(rng, 0.03);
+    let belly = |s: f32, t: f32| {
+        let d = vec2((s - 0.5) * 2.0, (t - 0.5) * 2.0).length().min(1.0);
+        at(s, t) + normal * (0.12 + 0.3 * (1.0 - d * d))
+    };
+    let c = (0.5f32, 0.5f32);
     g.one_part(|g| {
         for k in 0..outline.len() {
-            let (s0, t0) = outline[k];
-            let (s1, t1) = outline[(k + 1) % outline.len()];
-            let q = [c, at(s1, t1), at(s0, t0)];
-            let q = if (q[1] - q[0]).cross(q[2] - q[0]).dot(normal) < 0.0 {
-                [c, at(s0, t0), at(s1, t1)]
+            let (p, q) = (outline[k], outline[(k + 1) % outline.len()]);
+            let inner = |v: (f32, f32), w: f32| (c.0 + (v.0 - c.0) * w, c.1 + (v.1 - c.1) * w);
+            for (near, far, mat) in [
+                (0.0f32, 0.4f32, Mat::Sack),
+                (0.4, 0.8, Mat::Sack),
+                (0.8, 1.0, Mat::Bone),
+            ] {
+                let ring = [inner(p, near), inner(p, far), inner(q, far), inner(q, near)];
+                let mut points: Vec<Vec3> = ring.iter().map(|&(s, t)| belly(s, t)).collect();
+                if near == 0.0 {
+                    points.pop();
+                }
+                let n = (points[1] - points[0])
+                    .cross(points[2] - points[0])
+                    .normalize_or_zero();
+                let n = if n.dot(normal) < 0.0 {
+                    points.reverse();
+                    -n
+                } else {
+                    n
+                };
+                let uv: Vec<Vec2> = points.iter().map(|v| vec2(v.dot(f.u), v.z)).collect();
+                // Lit as one soft skin, only half following its facets.
+                let soft = vec![(n + normal * 2.0).normalize(); points.len()];
+                g.smooth(mat, shade, &soft, &points, &uv);
+            }
+            // The cut edge, and the skin's back for anyone looking along the wall.
+            let (front, rear) = (
+                [belly(p.0, p.1), belly(q.0, q.1)],
+                [at(p.0, p.1), at(q.0, q.1)],
+            );
+            let mid = at(c.0, c.1);
+            let mut edge = [rear[0], rear[1], front[1], front[0]];
+            let n = (edge[1] - edge[0])
+                .cross(edge[3] - edge[0])
+                .normalize_or_zero();
+            let n = if n.dot((rear[0] + rear[1]) * 0.5 - mid) < 0.0 {
+                edge.reverse();
+                -n
             } else {
-                q
+                n
             };
-            let uv: Vec<Vec2> = q.iter().map(|v| vec2(v.dot(f.u), v.z)).collect();
-            g.face(Mat::Bone, shade, normal, &q, &uv);
+            g.face(Mat::Bone, shade, n, &edge, &[Vec2::ZERO; 4]);
+            g.face(
+                Mat::Bone,
+                shade * 0.8,
+                -normal,
+                &[mid, rear[1], rear[0]],
+                &[Vec2::ZERO; 3],
+            );
         }
     });
-    // The darker spine down its middle.
-    kit::cuboid(
-        g,
-        Mat::Sack,
-        0.9,
-        at(0.47, 0.15) + normal * 0.02,
-        at(0.47, 0.9) - at(0.47, 0.15),
-        f.u * 0.2,
-        normal * 0.04,
-        0.0,
-    );
+    // The darker spine down its middle, tapering at both ends.
+    let spine = [
+        (0.14, 0.02),
+        (0.34, 0.05),
+        (0.5, 0.06),
+        (0.7, 0.05),
+        (0.9, 0.02),
+    ];
+    g.one_part(|g| {
+        for pair in spine.windows(2) {
+            let ((t0, w0), (t1, w1)) = (pair[0], pair[1]);
+            let p = [
+                (0.5 - w0, t0),
+                (0.5 + w0, t0),
+                (0.5 + w1, t1),
+                (0.5 - w1, t1),
+            ]
+            .map(|(s, t)| belly(s, t) + normal * 0.03);
+            g.face(
+                Mat::Bread,
+                1.0,
+                normal,
+                &p,
+                &p.map(|v| vec2(v.dot(f.u), v.z)),
+            );
+        }
+    });
     // Lacing from the legs to the poles.
     for (s, t, uu, tt) in [
         (0.95, 0.92, 1.0, 0.95),

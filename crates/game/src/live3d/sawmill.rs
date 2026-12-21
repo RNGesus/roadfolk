@@ -61,7 +61,8 @@ pub fn model() -> Model {
     // The open gable: two stout posts on stone pads, braced into the tie beam under the gable.
     let w = 1.0;
     for (y, b) in [(Y0 + 0.5, 1.0f32), (Y1 - 0.5, -1.0)] {
-        kit::post(&mut g, &mut rng, vec3(X1 - 0.5, y, 0.0), EAVE, w);
+        // A hair proud of the walls' ends, so the two don't flicker.
+        kit::post(&mut g, &mut rng, vec3(X1 - 0.46, y, 0.0), EAVE, w);
         let foot = vec3(X1 - 0.2, y + b * w * 0.5, EAVE - 2.4);
         kit::strut(
             &mut g,
