@@ -16,6 +16,9 @@ pub enum PortalArt {
 
 impl PortalArt {
     pub fn geometry(self, ground: impl Fn(Vec2) -> f32) -> Geo {
+        // Keep tufts and paving from stretching the shadow across a cliff.
+        // Generated heights span (31 - 2) * 1.3 plus 1.3 for the water bed.
+        let ground = |p| ground(p).clamp(-40., 40.);
         match self {
             Self::Arch => model(ground),
             Self::Dormant | Self::Oval => oval::model(self == Self::Oval, ground),
@@ -150,7 +153,7 @@ fn inlay(g: &mut Geo, feet: [f32; 2]) {
     });
 }
 
-pub fn model(ground: impl Fn(Vec2) -> f32) -> Geo {
+fn model(ground: impl Fn(Vec2) -> f32) -> Geo {
     let mut g = Geo::default();
     let mut rng = Rng::new(52);
     let mut feet = [0.; 2];

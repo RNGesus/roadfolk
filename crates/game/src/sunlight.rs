@@ -110,6 +110,12 @@ pub struct ShadeBake {
 }
 
 impl ShadeBake {
+    /// How far the shadow can reach from the model's origin.
+    #[cfg(test)]
+    pub(crate) fn half(&self) -> f32 {
+        self.half
+    }
+
     pub fn new(geo: &crate::live3d::Geo) -> Self {
         let suns = directions();
         // Projection is affine in hour, so the two ends bound the whole path.
@@ -265,6 +271,7 @@ float castShade(vec2 p) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn only_a_staffed_building_with_its_worker_home_is_occupied() {
         let mut world = sim::World::new(7);
