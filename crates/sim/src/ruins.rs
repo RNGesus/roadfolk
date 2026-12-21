@@ -3,6 +3,7 @@
 //! Like regions, ruins are derived from the permanent landscape, the seed and the headquarters,
 //! never stored: old saves gain them on load and the save format stays the same. A ruin is fixed
 //! scenery. Only the ruin's own excavation and shrine delivery flag may occupy its footprint.
+use crate::economy::{Job, Task};
 use crate::regions::{RegionId, RegionKind, Regions};
 use crate::{Deposit, Map, NodeId, Object, Resource, Terrain, World};
 
@@ -184,6 +185,7 @@ impl Ruins {
         let map = &world.map;
         let hq = world.buildings[world.hq as usize].node;
         let regions = world.regions();
+        let planting = planting_sites(world);
         let mut list: Vec<Ruin> = Vec::new();
         // Every site chosen so far, kept even when its ruin is left out below, so that what an
         // older save put on one ruin never moves another.
@@ -229,12 +231,13 @@ impl Ruins {
                 variant,
                 arch: None,
             };
-            // Earlier saves can have unrelated occupants here. Only this ruin's own
-            // excavation and its entrance flag belong inside the yard.
+            // Earlier saves can have unrelated occupants here, or a forester or farmer on the way
+            // to plant. Only this ruin's own excavation and its entrance flag belong inside the
+            // yard. A hunt in the yard leaves nothing behind, so it doesn't count (#113).
             let dig = world.dig_site(node);
             let clear = ruin.footprint.iter().all(|&n| {
                 let i = n as usize;
-                if world.reserved[i] || map.road[i].is_some() {
+                if planting[i] || map.road[i].is_some() {
                     return false;
                 }
                 match map.object[i] {
@@ -262,12 +265,12 @@ impl Ruins {
             }
         }
         let mut arches = vec![false; map.len()];
-        let hq_arch = hq_arch(world, pristine, &siting);
+        let hq_arch = hq_arch(world, pristine, &siting, &planting);
         if let Some(n) = hq_arch {
             arches[n as usize] = true;
         }
         for r in &mut list {
-            r.arch = ruin_arch(world, pristine, &siting, &arches, r, hq);
+            r.arch = ruin_arch(world, pristine, &siting, &arches, &planting, r, hq);
             if let Some(n) = r.arch {
                 arches[n as usize] = true;
             }
@@ -282,9 +285,38 @@ impl Ruins {
     }
 }
 
+/// Per node, whether a worker is out to leave something there: a forester's sapling or a farmer's
+/// field. Only these work sites keep a ruin or an arch off a tile in a loaded save. Other workers
+/// reserve their target too, but take from it or leave it as it was: a hunter reserves the tile
+/// its prey waits on for the whole hunt, and animals may wait on an arch (#113).
+fn planting_sites(world: &World) -> Vec<bool> {
+    let mut sites = vec![false; world.map.len()];
+    for w in &world.workers {
+        let Job::Field {
+            task: Task::PlantTree | Task::Farm,
+            ..
+        } = w.kind.spec().job
+        else {
+            continue;
+        };
+        if let Some(t) = w.target
+            && world.reserved.get(t as usize) == Some(&true)
+        {
+            sites[t as usize] = true;
+        }
+    }
+    sites
+}
+
 /// See [`Ruins::hq_arch`]. Candidates come from the landscape and the headquarters alone, in a
-/// fixed order; only an older save's buildings, flags, plantings or work sites can rule one out.
-fn hq_arch(world: &World, pristine: &[Object], by_node: &[Option<u8>]) -> Option<NodeId> {
+/// fixed order; only an older save's buildings, flags, plantings or planting sites can rule one
+/// out.
+fn hq_arch(
+    world: &World,
+    pristine: &[Object],
+    by_node: &[Option<u8>],
+    planting: &[bool],
+) -> Option<NodeId> {
     let map = &world.map;
     let hq = world.buildings[world.hq as usize].node;
     let flag = world.flags[world.hq_flag() as usize].node;
@@ -310,7 +342,7 @@ fn hq_arch(world: &World, pristine: &[Object], by_node: &[Option<u8>]) -> Option
     });
     spots.into_iter().find(|&n| {
         let i = n as usize;
-        map.object[i] == Object::None && !world.reserved[i]
+        map.object[i] == Object::None && !planting[i]
     })
 }
 
@@ -324,6 +356,7 @@ fn ruin_arch(
     pristine: &[Object],
     by_node: &[Option<u8>],
     arches: &[bool],
+    planting: &[bool],
     ruin: &Ruin,
     hq: NodeId,
 ) -> Option<NodeId> {
@@ -353,7 +386,7 @@ fn ruin_arch(
     spots.sort_by_key(|&n| (!open(n), map.dist(n, hq), n));
     spots.into_iter().find(|&n| {
         let i = n as usize;
-        map.object[i] == Object::None && !world.reserved[i]
+        map.object[i] == Object::None && !planting[i]
     })
 }
 
