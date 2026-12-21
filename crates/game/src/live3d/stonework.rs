@@ -583,7 +583,23 @@ pub fn rings(
                     (axis - p).normalize()
                 });
                 let edge = [true, k + 1 == facets, true, k == 0];
+                let first = g.vertices.len();
                 stone(g, &HOUSE, mat, shade, face, inward, depth, edge);
+                // Light the facets of a stone as one round face. Flat, they meet in a crease.
+                let middle = (face[0] + face[1] + face[2] + face[3]) * 0.25 - at;
+                for (i, v) in g.vertices[first..].iter_mut().enumerate() {
+                    let out = (v.position - at).truncate();
+                    let n = if i < 4 {
+                        // The face comes first. Cut to an opening it is not quite flat, so take
+                        // the slope of the ring.
+                        let slope = vec2(bed[1].1 - bed[0].1, bed[0].0 - bed[1].0);
+                        (out.normalize() * slope.x).extend(slope.y).normalize()
+                    } else {
+                        let turn = middle.truncate().angle_between(out);
+                        Quat::from_rotation_z(turn) * v.normal.truncate()
+                    };
+                    v.normal = n.extend(v.normal.w);
+                }
             }
         }
     }
@@ -700,6 +716,28 @@ mod tests {
         for v in &g.vertices {
             let from = half - v.position.truncate().abs();
             assert!(from.x + from.y > cut, "pointing shows at {}", v.position);
+        }
+    }
+
+    /// Where two facets of a ring's stone meet, they are lit alike, so no crease shows.
+    #[test]
+    fn a_stone_in_a_ring_has_one_round_face() {
+        let beds = [(2.0, 0.0), (2.0, 1.0), (1.6, 1.8)];
+        let mut g = Geo::default();
+        let (mut rng, mat) = (Rng::new(1), (Mat::Limestone, 1.0));
+        let (at, counts) = (vec3(3.0, -2.0, 0.0), [9, 9]);
+        rings(&mut g, &mut rng, mat, at, &beds, &counts, 0.5, 1.0, |_| 0.0);
+        // Each of a stone's two facets has a front, a back and three quads to each outer edge.
+        let quads = g.vertices.as_chunks::<4>().0;
+        assert_eq!(quads.len(), 2 * 9 * 2 * 11);
+        let fronts: Vec<_> = quads.iter().step_by(11).collect();
+        for pair in fronts.as_chunks::<2>().0 {
+            for (i, j) in [(1, 0), (2, 3)] {
+                let (a, b) = (pair[0][i], pair[1][j]);
+                assert!(a.position.distance(b.position) < 1e-4);
+                let apart = a.normal.truncate().distance(b.normal.truncate());
+                assert!(apart < 1e-3, "a crease at {}: {apart}", a.position);
+            }
         }
     }
 
