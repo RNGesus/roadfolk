@@ -459,3 +459,56 @@ fn heights_beyond_the_bound_are_refused() {
         None
     );
 }
+
+/// A height no `i32` can hold, written straight into the save the way the writer encodes
+/// integers (zigzag, then 7 bits a byte), is refused too: even `i64::MIN`, whose absolute value
+/// doesn't exist.
+#[test]
+fn heights_beyond_any_i32_are_refused() {
+    fn varint(mut v: u64) -> Vec<u8> {
+        let mut out = Vec::new();
+        loop {
+            let byte = (v & 0x7f) as u8;
+            v >>= 7;
+            if v == 0 {
+                out.push(byte);
+                return out;
+            }
+            out.push(byte | 0x80);
+        }
+    }
+    let zigzag = |v: i64| ((v << 1) ^ (v >> 63)) as u64;
+    let world = World::new(7);
+    let bytes = world.to_bytes();
+    // The header (magic, format, checksum), then seed, tick and RNG state, the map size, and the
+    // first node's height.
+    let at = 7
+        + 4
+        + 8
+        + [world.seed, world.tick, world.rng.state()]
+            .iter()
+            .chain(&[world.map.w as u64, world.map.h as u64])
+            .map(|&v| varint(v).len())
+            .sum::<usize>();
+    let first = varint(zigzag(world.map.height[0] as i64));
+    assert_eq!(
+        bytes[at..at + first.len()],
+        first[..],
+        "the first height is here"
+    );
+    for height in [i64::MIN, i64::MAX, i32::MIN as i64 - 1, i32::MAX as i64 + 1] {
+        let mut save = bytes[..at].to_vec();
+        save.extend(varint(zigzag(height)));
+        save.extend(&bytes[at + first.len()..]);
+        let mut hash = 0xcbf2_9ce4_8422_2325u64;
+        for &b in &save[19..] {
+            hash = (hash ^ b as u64).wrapping_mul(0x0100_0000_01b3);
+        }
+        save[11..19].copy_from_slice(&hash.to_le_bytes());
+        assert_eq!(
+            World::from_bytes(&save).err(),
+            Some(LoadError::Corrupt("height")),
+            "height {height}"
+        );
+    }
+}
