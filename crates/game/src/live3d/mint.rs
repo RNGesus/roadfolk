@@ -47,7 +47,7 @@ fn build(frame: usize) -> Model {
 
     let door_u = (wide - DOOR_W) * 0.5;
     let door = kit::arched_hole(door_u, 0.6, DOOR_W, DOOR_H);
-    let (win_u, win_z, win_w, win_h) = (2.4, 1.8, 3.0, 4.6);
+    let (win_u, win_z, win_w, win_h) = (2.4, 1.8, 3.0, 4.67);
     let tall = kit::arched_hole(win_u, win_z, win_w, win_h);
     let small = Hole {
         u: (6.2, 7.4),

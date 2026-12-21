@@ -22,8 +22,8 @@ const FX1: f32 = 3.4;
 const FY0: f32 = -0.9;
 const FY1: f32 = 5.3;
 const FH: f32 = 6.6;
-/// The size of the roof tiles against the usual ones: the headquarters', small enough for these
-/// short slopes to show their courses.
+/// The size of the roof tiles against the usual ones: about those of the headquarters' turrets,
+/// small enough for these short slopes to show their courses.
 const TILES: f32 = 0.72;
 
 /// How many poses the fire licks through, shown in turn as the furnace burns.
@@ -122,7 +122,8 @@ fn build(frame: usize) -> Model {
     .enumerate()
     {
         let tone = kit::jitter(&mut rng, 0.03);
-        stonework::core(&mut g, Mat::Limestone, plan(out), (z0, z1 - 0.1));
+        // The pointing reaches down into the course below, or light shows through the bed.
+        stonework::core(&mut g, Mat::Limestone, plan(out), (z0 - 0.1, z1 - 0.1));
         let (at, turned) = (plan(out), k % 2 == 1);
         stonework::course(
             &mut g,

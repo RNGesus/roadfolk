@@ -464,7 +464,7 @@ impl Geo {
     pub fn finer<R>(&mut self, pivot: Vec3, scale: f32, f: impl FnOnce(&mut Geo) -> R) -> R {
         let first = self.vertices.len();
         #[cfg(test)]
-        let roof = self.roof_max_z;
+        let roof = std::mem::replace(&mut self.roof_max_z, f32::MIN);
         let out = f(self);
         for v in &mut self.vertices[first..] {
             v.position = pivot + (v.position - pivot) * scale;

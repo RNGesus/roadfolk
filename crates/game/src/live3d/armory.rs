@@ -44,7 +44,9 @@ pub fn model() -> Model {
     ];
     kit::masonry(&mut g, &mut rng, &walls, (0.0, STONE), Mat::Limestone);
     for (f, len, holes) in walls {
-        kit::plaster(&mut g, &mut rng, f, len, (STONE, EAVE - 0.5), &holes);
+        // Lit in between its shaded corners too, or it breaks off darker than over the arch.
+        let band = (STONE, EAVE - 0.5);
+        kit::plaster_with_light_samples(&mut g, &mut rng, f, len, band, &holes, 0.6);
         kit::half_timber(&mut g, &mut rng, f, len, (STONE, EAVE - 0.5), &holes);
         f.boxed(
             &mut g,

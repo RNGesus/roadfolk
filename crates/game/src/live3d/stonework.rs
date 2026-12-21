@@ -146,28 +146,30 @@ pub(super) fn stone(
             Vec2::ZERO
         }
     });
-    let ring = |depth: f32, inset: f32| -> [Vec3; 4] {
+    // From a corner towards the next, never so far on a small stone that its edges cross.
+    let along = |i: usize, to: usize, by: f32| {
+        let side = face[to] - face[i];
+        side.normalize() * by.min(side.length() * 0.45)
+    };
+    let ring = |depth: f32, inset: f32, wear: [Vec2; 4]| -> [Vec3; 4] {
         std::array::from_fn(|i| {
             let prev = (i + 3) % 4;
             let next = (i + 1) % 4;
             let mut p = face[i] + inward[i] * depth;
             if edge[prev] {
-                p += (face[next] - face[i]).normalize() * inset;
+                p += along(i, next, inset + wear[i].x);
             }
             if edge[i] {
-                p += (face[prev] - face[i]).normalize() * inset;
+                p += along(i, prev, inset + wear[i].y);
             }
             p
         })
     };
-    let back = ring(depth, 0.0);
-    let bed = ring(chamfer, 0.0);
-    let rim = ring(chamfer, joint);
-    let mut front = ring(0.0, joint + chamfer);
-    for (i, w) in wear.into_iter().enumerate() {
-        front[i] += (face[(i + 1) % 4] - face[i]).normalize() * w.x;
-        front[i] += (face[(i + 3) % 4] - face[i]).normalize() * w.y;
-    }
+    let even = [Vec2::ZERO; 4];
+    let back = ring(depth, 0.0, even);
+    let bed = ring(chamfer, 0.0, even);
+    let rim = ring(chamfer, joint, even);
+    let front = ring(0.0, joint + chamfer, wear);
     quad(g, mat, shade, front);
     quad(g, mat, shade, [back[3], back[2], back[1], back[0]]);
     for (i, &end) in edge.iter().enumerate() {
@@ -216,10 +218,18 @@ fn clear((_, len, holes): &Wall, at_end: bool, z: (f32, f32)) -> f32 {
 }
 
 /// How much of a wall the neighbour's header takes up at its start (or its end): a
-/// [`RETURN`], or the whole pier where an opening leaves less than a stone beside it.
+/// [`RETURN`], the whole pier where an opening leaves less than a stone beside it, or half of a
+/// short wall.
 fn header(wall: &Wall, at_end: bool, z: (f32, f32)) -> f32 {
     let room = clear(wall, at_end, z);
-    if room < RETURN + LEAST { room } else { RETURN }
+    if room == wall.1 && room < 2.0 * RETURN + LEAST {
+        // Too short for a stone between the headers of both its ends: they share it.
+        room * 0.5
+    } else if room < RETURN + LEAST {
+        room
+    } else {
+        RETURN
+    }
 }
 
 /// Coursed stone in the band `z` of `walls`, laid as one job. Where one wall ends at the start
@@ -252,6 +262,7 @@ pub fn masonry(g: &mut Geo, rng: &mut Rng, walls: &[Wall], z: (f32, f32), mat: M
         });
         for (row, zz) in beds.windows(2).enumerate() {
             let zz = (zz[0], zz[1]);
+            // Walls run along x or y, so of two that meet one owns the corner.
             let owner = (row % 2 == 0) == (f.u.x.abs() > 0.5);
             // Lay `u` as whole stones, bonded over `full`, its end stones as deep as given.
             let mut run = |u: (f32, f32), full: (f32, f32), z: (f32, f32), ends: (f32, f32)| {
@@ -272,13 +283,21 @@ pub fn masonry(g: &mut Geo, rng: &mut Rng, walls: &[Wall], z: (f32, f32), mat: M
                 cuts.push(u.1);
                 let last = cuts.len() - 2;
                 for (k, w) in cuts.windows(2).enumerate() {
-                    let deep = if k == 0 { ends.0 } else { WALL };
-                    let deep = deep.max(if k == last { ends.1 } else { WALL });
+                    let left = if k == 0 { ends.0 } else { WALL };
+                    let right = if k == last { ends.1 } else { WALL };
+                    // A header stops at an opening close to the corner on the other wall.
+                    let deep = if left.min(right) < WALL {
+                        left.min(right)
+                    } else {
+                        left.max(right)
+                    };
                     let j = HOUSE.joint;
+                    // The joint of a thin strip over an opening leaves most of it.
+                    let bed = j.min((z.1 - z.0) * 0.15);
                     // A slab that turns the corner is whole: no joint there.
                     let left = if w[0] < 0.0 { w[0] } else { w[0] + j };
                     let right = if w[1] > *len { w[1] } else { w[1] - j };
-                    let (us, zs) = ((left, right), (z.0 + j, z.1 - j));
+                    let (us, zs) = ((left, right), (z.0 + bed, z.1 - bed));
                     let shade = kit::jitter(rng, 0.07);
                     let deep = deep - j;
                     let edges = [
@@ -305,7 +324,7 @@ pub fn masonry(g: &mut Geo, rng: &mut Rng, walls: &[Wall], z: (f32, f32), mat: M
                 (from, deep, bond) = (h.u.1, WALL, h.u.1);
                 // What the opening leaves of its own courses, under its sill and over its head.
                 for part in [(zz.0, h.z.0), (h.z.1, zz.1)] {
-                    if part.1 - part.0 > 0.12 {
+                    if part.1 - part.0 > 0.03 {
                         run(h.u, h.u, part, (WALL, WALL));
                     }
                 }
@@ -381,10 +400,14 @@ pub fn arch(
     let (mid, spring, top) = (u0 + r, z0 + h - r, z0 + h + ring);
     let timber = matches!(mat, Mat::Oak);
     let at = |u: f32, z: f32, d: f32| f.at(mid + u, z, d);
+    let cut = Cut {
+        rough: if timber { 0.0 } else { HOUSE.rough },
+        ..HOUSE
+    };
     let mut lay = |g: &mut Geo, mat, tone, face: [Vec3; 4]| {
         g.next_part();
         let shade = kit::jitter(rng, tone);
-        stone(g, &HOUSE, mat, shade, face, [-f.n; 4], depth, [true; 4]);
+        stone(g, &cut, mat, shade, face, [-f.n; 4], depth, [true; 4]);
     };
     let jambs = if timber {
         1
@@ -428,7 +451,7 @@ pub fn arch(
         let beds = beds((0.0, stone_top));
         levels.extend(
             beds.iter()
-                .filter(|&&z| z > spring + 0.2 && z < coursed - 0.2),
+                .filter(|&&z| z > spring + 0.3 && z < coursed - 0.3),
         );
         levels.push(coursed);
         for z in levels.windows(2) {
@@ -438,13 +461,33 @@ pub fn arch(
         }
     }
     let plaster = levels[levels.len() - 1];
-    if plaster < top - 0.01 {
+    if plaster < top - 0.1 {
+        // It carries on the plaster beside it: the same part, so that the map draws no ink
+        // between them, in the same tone.
         g.next_part();
+        let first = g.vertices.len();
+        let corner = at(-outer, top, 0.0);
+        let away = |v: &Vertex| v.position.distance_squared(corner);
+        let beside = g
+            .vertices
+            .iter()
+            .filter(|v| {
+                v.normal.w == Mat::Plaster.grain() as u8 as f32
+                    && v.normal.truncate().dot(f.n) > 0.99
+                    && (v.position - f.o).dot(f.n).abs() < 1e-3
+            })
+            .min_by(|a, b| away(a).total_cmp(&away(b)));
+        let colour = beside.map(|v| v.color);
         let steps = 5;
         let level = |k: usize| plaster + (top - plaster) * k as f32 / steps as f32;
         for k in 0..steps {
             for face in shoulders(level(k), level(k + 1), 0.0) {
                 quad(g, Mat::Plaster, 1.0, face);
+            }
+        }
+        if let Some(colour) = colour {
+            for v in &mut g.vertices[first..] {
+                v.color = colour;
             }
         }
     }
@@ -675,6 +718,113 @@ mod tests {
                 (u - rest).abs() < 0.001,
                 "course {row} stops at {u}, not {rest}"
             );
+        }
+    }
+
+    /// Vertices of stones of the wall `f` in front of its pointing.
+    fn laid<'a>(g: &'a Geo, f: &'a Frame) -> impl Iterator<Item = Vec3> + 'a {
+        let own = move |v: &&Vertex| (v.position - f.o).dot(f.n) > PROUD - 0.01;
+        let along = move |v: &Vertex| v.position - f.o;
+        g.vertices
+            .iter()
+            .filter(own)
+            .map(along)
+            .map(|p| vec3(p.dot(f.u), p.dot(f.n), p.z))
+    }
+
+    /// An opening closer to the corner than the wall is thick: the slab of the other wall that
+    /// turns the corner stops at it, though only its own wall lists it.
+    #[test]
+    fn a_header_stays_out_of_an_opening_by_the_corner() {
+        let [front, side] = corner();
+        let door = Hole {
+            u: (0.3, 2.0),
+            z: (0.0, 1.8),
+        };
+        let walls = [(&front, 6.0, vec![]), (&side, 7.0, vec![door])];
+        let mut g = Geo::default();
+        masonry(&mut g, &mut Rng::new(3), &walls, (0.0, 4.5), Mat::Limestone);
+        for p in laid(&g, &side) {
+            let inside = p.x > door.u.0 + 0.001 && p.x < door.u.1 - 0.001 && p.z < door.z.1 - 0.001;
+            assert!(!inside, "a stone in the door at {p}");
+        }
+    }
+
+    /// The headers at the two ends of a short wall share it.
+    #[test]
+    fn the_headers_of_a_short_wall_do_not_overlap() {
+        for len in [1.0, 1.4, 1.8] {
+            let front = Frame::new(Vec3::ZERO, Vec3::Y, Vec3::X);
+            let side = Frame::new(front.at(5.0, 0.0, 0.0), -Vec3::X, Vec3::Y);
+            let back = Frame::new(side.at(len, 0.0, 0.0), -Vec3::Y, -Vec3::X);
+            let walls = [
+                (&front, 5.0, vec![]),
+                (&side, len, vec![]),
+                (&back, 5.0, vec![]),
+            ];
+            let mut g = Geo::default();
+            masonry(&mut g, &mut Rng::new(3), &walls, (0.0, 1.8), Mat::Limestone);
+            // Each stone covers a stretch of the short wall. In each course they add up to it.
+            let mut parts = std::collections::BTreeMap::new();
+            for v in &g.vertices {
+                let p = v.position - side.o;
+                if p.dot(side.n) > PROUD - 0.001 {
+                    let e = parts.entry((v.color[3], (p.z / 0.9) as i32));
+                    let (lo, hi) = e.or_insert((f32::MAX, f32::MIN));
+                    (*lo, *hi) = (lo.min(p.dot(side.u)), hi.max(p.dot(side.u)));
+                }
+            }
+            for row in 0..2 {
+                let mut spans: Vec<_> = parts
+                    .iter()
+                    .filter(|((_, r), _)| *r == row)
+                    .map(|(_, s)| *s)
+                    .collect();
+                spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+                assert!(!spans.is_empty());
+                for w in spans.windows(2) {
+                    assert!(
+                        w[0].1 < w[1].0,
+                        "stones overlap on a wall of {len}: {spans:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Whatever an opening leaves of a course over its head or under its sill is stone. Only
+    /// the pointing shows where it is left out.
+    #[test]
+    fn a_thin_strip_over_an_opening_is_laid() {
+        let [front, _] = corner();
+        let window = Hole {
+            u: (2.0, 4.0),
+            z: (0.85, 1.73),
+        };
+        let mut g = Geo::default();
+        let walls = [(&front, 6.0, vec![window])];
+        masonry(&mut g, &mut Rng::new(3), &walls, (0.0, 2.7), Mat::Limestone);
+        for (z0, z1) in [(1.73, 1.8), (0.0, 0.85)] {
+            let over = |p: &Vec3| p.x > 2.0 && p.x < 4.0 && p.z > z0 && p.z < z1;
+            assert!(
+                laid(&g, &front).any(|p| over(&p)),
+                "nothing laid in {z0}..{z1}"
+            );
+        }
+    }
+
+    /// However small it is cut, a stone keeps its face to the front.
+    #[test]
+    fn small_stones_do_not_turn_inside_out() {
+        for k in 0..200 {
+            let (w, h) = (0.12 + 0.004 * k as f32, 0.1 + 0.0013 * k as f32);
+            let at = Vec3::splat(k as f32 * 0.37);
+            let face = [Vec3::ZERO, Vec3::X * w, vec3(w, 0.0, h), Vec3::Z * h].map(|p| at + p);
+            let mut g = Geo::default();
+            let (mat, inward) = (Mat::Limestone, [Vec3::Y; 4]);
+            stone(&mut g, &HOUSE, mat, 1.0, face, inward, 0.5, [true; 4]);
+            let n = g.vertices[0].normal.truncate();
+            assert!(n.dot(-Vec3::Y) > 0.99, "{w} by {h} faces {n}");
         }
     }
 

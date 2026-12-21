@@ -94,7 +94,7 @@ Parts:
   returns the apex, for a chimney), `pantile`, `chimney` (bonded courses of whole
   blocks under a rim of blocks round a sooty hollow). A small roof takes `Gable::build_finer`:
   the same planes and reach in smaller tiles, so its short slopes show enough courses (0.72 on the
-  smelter and slaughterhouse, close to the headquarters' tile; 0.6 on the well).
+  smelter and slaughterhouse, about the tile of the headquarters' turrets; 0.6 on the well).
 - Props: `barrel` (separate staves), `sack`, `loaf`, `bread_basket`, `woodpile` (logs
   lengthwise), `log`, `plank_stack`, `bench`, `saw_blade`, `chopping_block` + `axe`, `anvil`
   (on a stump), `grindstone`, `workbench`, `hammer`, `hanging_tools` (a rack of hammers, saws

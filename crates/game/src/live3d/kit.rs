@@ -2289,7 +2289,16 @@ pub fn chimney(g: &mut Geo, rng: &mut Rng, at: Vec2, z0: f32, z1: f32, w: f32, m
         let cap = h + 0.2;
         let mouth = cap * 0.4;
         let (rim, turned) = ((at - cap, at + cap), courses % 2 == 1);
-        stonework::course(g, own, mat, 1.02, rim, (z1, z1 + 0.45), cap - mouth, turned);
+        stonework::course(
+            g,
+            own,
+            mat,
+            1.02,
+            rim,
+            (z1 - 0.04, z1 + 0.41),
+            cap - mouth,
+            turned,
+        );
         block(
             g,
             Mat::Void,
