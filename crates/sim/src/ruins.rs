@@ -4,7 +4,7 @@
 //! never stored: old saves gain them on load and the save format stays the same. A ruin is fixed
 //! scenery. Only the ruin's own excavation and shrine delivery flag may occupy its footprint.
 use crate::regions::{RegionId, RegionKind, Regions};
-use crate::{Deposit, Map, NodeId, Object, Terrain, World};
+use crate::{Deposit, Map, NodeId, Object, Resource, Terrain, World};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RuinKind {
@@ -158,25 +158,29 @@ impl Ruins {
         map.dist(to, centre) > map.dist(from, centre)
     }
 
-    /// The ruins of a newly generated world, from its untouched objects (before the headquarters).
+    /// The ruins of a newly generated world, from its untouched objects (before the headquarters)
+    /// and deposits.
     pub(crate) fn of_new(world: &World, pristine: &[Object]) -> Ruins {
-        Self::derive(world, pristine)
+        Self::derive(world, pristine, &world.map.resource)
     }
 
-    /// The ruins of a loaded world. The untouched objects come from regenerating its map; a ruin
+    /// The ruins of a loaded world. The untouched objects and deposits come from regenerating its
+    /// map, so neither what was built nor what was mined before saving moves a ruin (#100). A ruin
     /// whose footprint an older save has occupied or reserved for work is left out.
     pub(crate) fn of_loaded(world: &World) -> Ruins {
         let map = &world.map;
         let fresh = Map::generate(map.w, map.h, world.seed);
-        let pristine = if fresh.terrain == map.terrain && fresh.height == map.height {
-            fresh.object
-        } else {
-            map.object.clone()
-        };
-        Self::derive(world, &pristine)
+        let (pristine, deposits): (&[Object], &[Resource]) =
+            if fresh.terrain == map.terrain && fresh.height == map.height {
+                (&fresh.object, &fresh.resource)
+            } else {
+                (&map.object, &map.resource)
+            };
+        Self::derive(world, pristine, deposits)
     }
 
-    fn derive(world: &World, pristine: &[Object]) -> Ruins {
+    /// `pristine` and `deposits` are the objects and resources the map was generated with.
+    fn derive(world: &World, pristine: &[Object], deposits: &[Resource]) -> Ruins {
         let map = &world.map;
         let hq = world.buildings[world.hq as usize].node;
         let regions = world.regions();
@@ -191,6 +195,7 @@ impl Ruins {
             let site = Site {
                 map,
                 pristine,
+                deposits,
                 regions: &regions,
                 hq,
                 seed: world.seed,
@@ -370,6 +375,8 @@ fn disc(map: &Map, n: NodeId, r: u32) -> Vec<NodeId> {
 struct Site<'a> {
     map: &'a Map,
     pristine: &'a [Object],
+    /// Untouched deposits, so a mine that has used one up doesn't move the ruin (#100).
+    deposits: &'a [Resource],
     regions: &'a Regions,
     hq: NodeId,
     seed: u64,
@@ -499,7 +506,7 @@ impl Site<'_> {
             if map.terrain[i] == Terrain::Grass && flat {
                 score -= 5;
             }
-            score -= match map.resource[i].kind {
+            score -= match self.deposits[i].kind {
                 Deposit::Coal | Deposit::Iron | Deposit::Gold => 30,
                 Deposit::Granite => 4,
                 _ => 0,
