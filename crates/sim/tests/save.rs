@@ -383,6 +383,19 @@ fn enum_tables_only_grow_at_the_end() {
     );
 }
 
+/// Found by `a_loaded_world_plays_on_like_the_saved_one` in `tests/properties.rs`: the granite
+/// mine uses up the deposit at (19, 32), and the loaded world places the Watchtower a row north.
+#[test]
+#[ignore = "#100: a mined-out deposit moves a ruin when the save is loaded"]
+fn a_mined_out_deposit_keeps_the_ruins_where_they_were() {
+    let mut world = World::new(12_074_216_824_954_520_014);
+    scenario::auto_place(&mut world, BuildingKind::GraniteMine).expect("a granite mine fits");
+    run(&mut world, 1_085);
+    let loaded = World::from_bytes(&world.to_bytes()).expect("loads");
+    assert_eq!(loaded.ruins.all(), world.ruins.all());
+    assert_eq!(loaded.ruins.hq_arch(), world.ruins.hq_arch());
+}
+
 /// A new world on a `size` map, cut down to its top-left `w` × `h` nodes. It keeps only the
 /// headquarters and its flag (no animals), so every node it refers to is renumbered for the new width.
 fn cropped(size: u32, w: u32, h: u32) -> World {

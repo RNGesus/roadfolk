@@ -356,6 +356,21 @@ when the lockfile hasn't changed. Vulnerabilities fail the job; informational wa
 visible. Dependabot proposes weekly Cargo and GitHub Actions updates. Review changes to
 the vendored miniquad patch separately, especially headless Wayland capture.
 
+`crates/sim/tests/properties.rs` holds property-based tests ([proptest](https://proptest-rs.github.io/proptest/)).
+They generate seeds and player histories, then check rules that must always hold: roads and buildings stay
+consistent, refused commands change nothing, the same history gives the same world, a loaded save plays on
+like the original, and damaged saves never panic. The normal test run does a short campaign. Run a longer
+one, or replay a shared campaign, with environment variables:
+
+```sh
+PROPTEST_CASES=1000 cargo test -p sim --test properties
+PROPTEST_RNG_SEED=314159 cargo test -p sim --test properties
+```
+
+A failure prints the shrunk history and saves it to `crates/sim/proptest-regressions/properties.txt`, which
+later runs replay first. Commit that file with the fix. If the bug deserves a name, also turn the history into
+an ordinary test.
+
 For repeatable [performance comparisons](docs/performance.md), use a fixed map, seed and tick count.
 
 The walk test uses a fixed seed and disables saves. It checks movement, map orientation, first-person
