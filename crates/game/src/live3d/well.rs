@@ -5,7 +5,7 @@
 //! windlass with its crank, and the bucket hanging over the shaft. It fills its footprint, as
 //! the painted well does: the old modelled well looked small beside it.
 use super::kit::{self, Gable};
-use super::{Geo, Mat, Model, Rng};
+use super::{Geo, Mat, Model, Rng, stonework};
 use macroquad::prelude::*;
 use std::f32::consts::TAU;
 
@@ -15,6 +15,9 @@ const R: f32 = 2.9;
 const WALL_H: f32 = 3.5;
 /// Height of the roof's eave beams.
 const EAVE: f32 = 9.05;
+/// The size of the roof tiles against the usual ones, so that the little roof shows four courses
+/// a side, as painted. The usual tile left it two.
+const TILES: f32 = 0.6;
 
 /// Five bucket heights, played down and back up once per batch of water.
 const STEPS: usize = 4;
@@ -40,82 +43,35 @@ fn build(depth: f32) -> Model {
     let mut rng = Rng::new(0x3E11);
     let c = C.extend(0.0);
 
-    // The wall: four courses of big blocks round the shaft, staggered, then a coping of flat
-    // stones a little wider.
-    let (n, courses, thick) = (10, 4, 0.9);
-    let ch = (WALL_H - 0.35) / courses as f32;
-    for k in 0..courses {
-        for i in 0..n {
-            let a = (i as f32 + if k % 2 == 0 { 0.0 } else { 0.5 }) / n as f32 * TAU;
-            let radial = vec3(a.cos(), a.sin(), 0.0);
-            let tangent = vec3(-a.sin(), a.cos(), 0.0);
-            let len = TAU * (R - thick * 0.5) / n as f32 - 0.1;
-            let o =
-                c + radial * (R - thick) - tangent * (len * 0.5) + Vec3::Z * (k as f32 * ch + 0.02);
-            kit::cuboid(
-                &mut g,
-                Mat::Rock,
-                kit::jitter(&mut rng, 0.07) * 1.06,
-                o,
-                tangent * len,
-                radial * thick,
-                Vec3::Z * (ch - 0.06),
-                kit::BEVEL,
-            );
-        }
-    }
-    let m = 9;
-    for i in 0..m {
-        let a = (i as f32 + 0.25) / m as f32 * TAU;
-        let radial = vec3(a.cos(), a.sin(), 0.0);
-        let tangent = vec3(-a.sin(), a.cos(), 0.0);
-        let len = TAU * (R - 0.5) / m as f32 - 0.08;
-        let o = c + radial * (R - thick - 0.12) - tangent * (len * 0.5) + Vec3::Z * (WALL_H - 0.37);
-        kit::cuboid(
-            &mut g,
-            Mat::Rock,
-            kit::jitter(&mut rng, 0.05) * 1.12,
-            o,
-            tangent * len,
-            radial * (thick + 0.3),
-            Vec3::Z * 0.4,
-            kit::BEVEL,
-        );
-    }
-    // The shaft: dark stone going down to the water.
-    // Keep the lining just inside the flat block faces. Run its profile downwards
-    // so the normals face into the shaft and receive light from the opening.
-    let inner = R - thick - 0.05;
-    // The recessed bed of mortar closes the joints between the rectangular blocks.
-    kit::lathe(
+    // The wall: three courses of big blocks fitted round the shaft, staggered, then a coping of
+    // tapered slabs a little wider. Each runs right through to the shaft and lines it.
+    let thick = 0.9;
+    let foot = WALL_H - 0.5;
+    let beds = [0.0, 1.0, 2.0, 3.0].map(|k| (R, foot * k / 3.0));
+    let grey = (Mat::Rock, 1.06);
+    stonework::rings(
         &mut g,
-        Mat::Mortar,
-        0.77,
+        &mut rng,
+        grey,
         c,
-        Vec3::Z,
-        &[
-            (R - 0.32, 0.03),
-            (R - 0.32, WALL_H - 0.24),
-            (inner, WALL_H - 0.24),
-        ],
-        32,
+        &beds,
+        &[11; 3],
+        thick,
+        WALL_H,
+        |_| 0.0,
     );
-    kit::lathe(
-        &mut g,
-        Mat::Mortar,
-        0.55,
-        c,
-        Vec3::Z,
-        &[(inner, WALL_H - 0.24), (inner, 0.5)],
-        32,
-    );
+    let across = (R - thick - 0.1, R + 0.13);
+    let pale = (Mat::Rock, 1.13);
+    stonework::coping(&mut g, &mut rng, pale, c, across, (foot, WALL_H), 13);
+    // The water, down the dark shaft.
+    let inner = R - thick;
     kit::disc(
         &mut g,
         Mat::Water,
         0.9,
         c + Vec3::Z * (WALL_H - 1.4),
         Vec3::Z,
-        inner + 0.05,
+        inner,
         22,
     );
 
@@ -165,7 +121,7 @@ fn build(depth: f32) -> Model {
         eave: EAVE + 0.4,
         tile: Mat::Tile,
     };
-    roof.build(&mut g, &mut rng);
+    roof.build_finer(&mut g, &mut rng, TILES);
     // An open truss at each end: a king post and two rafters showing under the tiles.
     let ridge = roof.ridge_z();
     for y in [-py, py] {

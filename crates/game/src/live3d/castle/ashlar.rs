@@ -1,5 +1,5 @@
-//! Cut stone for the castle. A block runs back into the wall. Only its exposed face
-//! gets a chamfer and a narrow, recessed bed of pale pointing around the edge.
+//! Cut stone for the castle, fitted as [`stonework`] describes.
+use super::super::stonework::{self, Cut, quad};
 use super::{Frame, Geo, Hole, Mat, Rng, STONE, Tower, kit};
 use macroquad::prelude::*;
 use std::f32::consts::{PI, TAU};
@@ -11,51 +11,16 @@ const DEPTH: f32 = 0.56;
 const PROUD: f32 = 0.09;
 const RETURN: f32 = 0.80;
 
-fn quad(g: &mut Geo, mat: Mat, shade: f32, p: [Vec3; 4]) {
-    let u = (p[1] - p[0]).normalize();
-    let n = u.cross(p[3] - p[0]).normalize();
-    let v = n.cross(u);
-    g.smooth(
-        mat,
-        shade,
-        &[n; 4],
-        &p,
-        &p.map(|q| vec2(q.dot(u), q.dot(v))),
-    );
-}
+const CUT: Cut = Cut {
+    joint: JOINT,
+    chamfer: CHAMFER,
+    pointing: 0.69,
+    rough: 0.0,
+};
 
-/// A stone with a quadrilateral face. Each corner has its own direction into the wall
-/// so the ends of the stones in a drum are radial. A false edge is an internal facet
-/// of the same block, with neither a joint nor an end face.
+/// One of the castle's stones (see [`stonework::stone`]).
 fn stone(g: &mut Geo, mat: Mat, shade: f32, face: [Vec3; 4], inward: [Vec3; 4], edge: [bool; 4]) {
-    let ring = |depth: f32, inset: f32| -> [Vec3; 4] {
-        std::array::from_fn(|i| {
-            let prev = (i + 3) % 4;
-            let next = (i + 1) % 4;
-            let mut p = face[i] + inward[i] * depth;
-            if edge[prev] {
-                p += (face[next] - face[i]).normalize() * inset;
-            }
-            if edge[i] {
-                p += (face[prev] - face[i]).normalize() * inset;
-            }
-            p
-        })
-    };
-    let back = ring(DEPTH, 0.0);
-    let bed = ring(CHAMFER, 0.0);
-    let rim = ring(CHAMFER, JOINT);
-    let front = ring(0.0, JOINT + CHAMFER);
-    quad(g, mat, shade, front);
-    quad(g, mat, shade, [back[3], back[2], back[1], back[0]]);
-    for (i, &end) in edge.iter().enumerate() {
-        if end {
-            let j = (i + 1) % 4;
-            quad(g, mat, shade, [back[i], back[j], bed[j], bed[i]]);
-            quad(g, STONE, 0.69, [bed[i], bed[j], rim[j], rim[i]]);
-            quad(g, mat, shade, [rim[i], rim[j], front[j], front[i]]);
-        }
-    }
+    stonework::stone(g, &CUT, mat, shade, face, inward, DEPTH, edge);
 }
 
 /// A fitted arch, occupying the entire opening including its two shoulders. The

@@ -1,7 +1,8 @@
 //! The shared parts every live building is assembled from. Sizes are in model units
 //! (1 unit = [`super::UNIT`] world pixels); the standard ones are the constants below, so doors,
 //! courses and tiles keep the same size from building to building.
-use super::{Geo, Mat, Rng};
+pub use super::stonework::{masonry, quoins};
+use super::{Geo, Mat, Rng, stonework};
 use macroquad::prelude::*;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
@@ -783,7 +784,7 @@ pub struct Hole {
 }
 
 /// The parts of the band `z0..z1` of a wall `len` long that no hole covers, as (u, z) rectangles.
-fn solid(len: f32, z0: f32, z1: f32, holes: &[Hole]) -> Vec<((f32, f32), (f32, f32))> {
+pub(super) fn solid(len: f32, z0: f32, z1: f32, holes: &[Hole]) -> Vec<((f32, f32), (f32, f32))> {
     let mut cuts = vec![0.0, len];
     for h in holes {
         cuts.extend([h.u.0.clamp(0.0, len), h.u.1.clamp(0.0, len)]);
@@ -886,116 +887,6 @@ pub fn plaster_with_light_samples(
             }
         }
     });
-}
-
-/// A wall band of coursed stone blocks over a mortar core, with holes. Blocks stand a little
-/// proud of the core and vary in length and shade.
-pub fn masonry(
-    g: &mut Geo,
-    rng: &mut Rng,
-    f: &Frame,
-    len: f32,
-    z: (f32, f32),
-    holes: &[Hole],
-    mat: Mat,
-) {
-    for h in holes {
-        g.mark(f, h.u, h.z, true, "opening");
-    }
-    g.one_part(|g| {
-        for (u, zz) in solid(len, z.0, z.1, holes) {
-            f.boxed(g, Mat::Mortar, 1.0, u, zz, (-WALL, -0.06), 0.0);
-        }
-    });
-    let courses = ((z.1 - z.0) / COURSE).round().max(1.0) as usize;
-    let ch = (z.1 - z.0) / courses as f32;
-    for c in 0..courses {
-        let (c0, c1) = (z.0 + c as f32 * ch, z.0 + (c + 1) as f32 * ch);
-        let band = solid(len, c0 + 0.01, c1 - 0.01, holes);
-        for ((u0, u1), (b0, b1)) in band {
-            // Whole courses only: skip slivers left above or below a hole.
-            if b1 - b0 < ch * 0.5 {
-                continue;
-            }
-            let mut u = u0;
-            // Stagger alternate courses.
-            let mut first = if c % 2 == 0 {
-                rng.range(0.6, 1.0)
-            } else {
-                rng.range(1.1, 1.5)
-            };
-            while u < u1 - 0.05 {
-                let mut l = first.min(u1 - u);
-                first = rng.range(1.0, 1.7);
-                if u1 - (u + l) < 0.5 {
-                    l = u1 - u;
-                }
-                let proud = rng.range(0.02, 0.09);
-                // The band's own height: a course cut by the sill or head of an opening stops
-                // at it.
-                let (us, zs) = (
-                    (u + 0.04, u + l - 0.04),
-                    (b0.max(c0 + 0.04), b1.min(c1 - 0.04)),
-                );
-                f.boxed(g, mat, jitter(rng, 0.06), us, zs, (-0.1, proud), BEVEL);
-                g.mark(f, us, zs, false, "course");
-                u += l;
-            }
-        }
-    }
-}
-
-/// Dressed corner stones up both ends of a wall face from `z.0` to `z.1`, alternately long and
-/// short so they interlock with the next wall's (whose start meets this wall's end).
-pub fn quoins(
-    g: &mut Geo,
-    rng: &mut Rng,
-    f: &Frame,
-    len: f32,
-    z: (f32, f32),
-    holes: &[Hole],
-    mat: Mat,
-) {
-    let courses = ((z.1 - z.0) / (COURSE * 1.15)).round().max(1.0) as usize;
-    let ch = (z.1 - z.0) / courses as f32;
-    for c in 0..courses {
-        let (c0, c1) = (z.0 + c as f32 * ch + 0.04, z.0 + (c + 1) as f32 * ch - 0.04);
-        let long = c % 2 == 0;
-        let (a, b) = (if long { 1.7 } else { 1.0 }, if long { 1.0 } else { 1.7 });
-        // A stone stops short of an opening beside the corner, or is left out if none fits.
-        let beside = holes.iter().filter(|h| h.z.0 < c1 && h.z.1 > c0);
-        let a = beside
-            .clone()
-            .filter(|h| h.u.0 < a + 0.04)
-            .fold(a, |a, h| a.min(h.u.0 - 0.04));
-        let b0 = beside
-            .filter(|h| h.u.1 > len - b - 0.04)
-            .fold(len - b, |b0, h| b0.max(h.u.1 + 0.04));
-        if a > 0.2 {
-            f.boxed(
-                g,
-                mat,
-                jitter(rng, 0.06),
-                (-0.16, a),
-                (c0, c1),
-                (-0.2, 0.16),
-                BEVEL,
-            );
-            g.mark(f, (-0.16, a), (c0, c1), false, "quoin");
-        }
-        if len - b0 > 0.2 {
-            f.boxed(
-                g,
-                mat,
-                jitter(rng, 0.06),
-                (b0, len + 0.12),
-                (c0, c1),
-                (-0.2, 0.14),
-                BEVEL,
-            );
-            g.mark(f, (b0, len + 0.12), (c0, c1), false, "quoin");
-        }
-    }
 }
 
 /// Oak half-timbering over a plastered storey `z.0..z.1`: a sill beam and a wall plate, corner
@@ -1183,6 +1074,20 @@ impl Gable {
                 mottle(g, first, self.tile, base);
             }
         }
+    }
+
+    /// [`Gable::build`] with every tile, roll and board `scale` as big, on the same planes and
+    /// reaching as far. A small roof needs the smaller tile to show enough courses.
+    pub fn build_finer(&self, g: &mut Geo, rng: &mut Rng, scale: f32) {
+        let grown = |half: f32, over: f32| (half + over) / scale - over;
+        let half_span = grown(self.half_span, OVERHANG);
+        let fine = Gable {
+            half_span,
+            half_len: grown(self.half_len, OVERHANG * 0.7),
+            eave: self.eave + self.rise() / scale - half_span * PITCH.tan(),
+            ..*self
+        };
+        g.finer(self.centre.extend(self.eave), scale, |g| fine.build(g, rng));
     }
 
     /// Fills the triangle under the roof at one gable end (`end` = ±1 along the ridge) with
@@ -1917,9 +1822,19 @@ pub fn arched_hole(u0: f32, z0: f32, w: f32, h: f32) -> Hole {
 const ARCH_RING: f32 = 0.55;
 
 /// A round-headed plank door: planks cut to the arch, iron straps and a ring pull, oak jambs
-/// and an arch of oak voussoirs standing a little proud, the stone filled in above the
-/// shoulders. Leave [`arched_hole`] open in the wall.
-pub fn arched_door(g: &mut Geo, rng: &mut Rng, f: &Frame, u0: f32, z0: f32, w: f32, h: f32) {
+/// and an arch of oak voussoirs standing a little proud, the wall filled in above the
+/// shoulders (`stone`: see [`arch_ring`]). Leave [`arched_hole`] open in the wall.
+#[allow(clippy::too_many_arguments)]
+pub fn arched_door(
+    g: &mut Geo,
+    rng: &mut Rng,
+    f: &Frame,
+    u0: f32,
+    z0: f32,
+    w: f32,
+    h: f32,
+    stone: f32,
+) {
     let r = w * 0.5;
     let uc = u0 + r;
     let spring = z0 + h - r;
@@ -1952,11 +1867,11 @@ pub fn arched_door(g: &mut Geo, rng: &mut Rng, f: &Frame, u0: f32, z0: f32, w: f
         strap(g, f, (u0 + 0.1, u0 + w - 0.4), zz, -0.28);
     }
     ring_pull(g, f, u0 + w - 0.45, z0 + h * 0.42, -0.28);
-    arch_ring(g, rng, f, u0, z0, w, h, Mat::Oak);
+    arch_ring(g, rng, f, u0, z0, w, h, Mat::Oak, stone);
 }
 
-/// Jambs, voussoirs of `mat` and stone over the shoulders round an arched opening (see
-/// [`arched_hole`]).
+/// Jambs and voussoirs of `mat` round an arched opening (see [`arched_hole`]), and the wall
+/// over their shoulders: stone up to `stone`, the top of the wall's [`masonry`], then plaster.
 #[allow(clippy::too_many_arguments)]
 pub fn arch_ring(
     g: &mut Geo,
@@ -1967,67 +1882,19 @@ pub fn arch_ring(
     w: f32,
     h: f32,
     mat: Mat,
+    stone: f32,
 ) {
-    let r = w * 0.5;
-    let uc = u0 + r;
-    let spring = z0 + h - r;
-    let ring = ARCH_RING;
-    // Jambs up to the springing line, then the voussoirs.
-    for (a, b) in [(u0 - ring, u0), (u0 + w, u0 + w + ring)] {
-        f.boxed(
-            g,
-            mat,
-            jitter(rng, 0.05),
-            (a, b),
-            (z0, spring),
-            (-WALL, 0.16),
-            BEVEL,
-        );
-    }
-    let pieces = 7;
-    for i in 0..pieces {
-        let (a0, a1) = (
-            i as f32 / pieces as f32 * PI,
-            (i + 1) as f32 / pieces as f32 * PI,
-        );
-        let mid = (a0 + a1) * 0.5;
-        let radial = f.u * mid.cos() + Vec3::Z * mid.sin();
-        let tangent = -f.u * mid.sin() + Vec3::Z * mid.cos();
-        let len = (a1 - a0) * (r + ring * 0.5) - 0.06;
-        let o = f.at(uc, spring, -WALL) + radial * r - tangent * (len * 0.5);
-        cuboid(
-            g,
-            mat,
-            jitter(rng, 0.06),
-            o,
-            tangent * len,
-            radial * ring,
-            f.n * (WALL + 0.16),
-            BEVEL,
-        );
-    }
-    // Stone over the shoulders, between the arch and the square hole.
-    let outer = r + ring;
-    for (corner, from, to) in [(u0 - ring, FRAC_PI_2, PI), (u0 + w + ring, 0.0, FRAC_PI_2)] {
-        g.next_part();
-        let c = f.at(corner, spring + outer, 0.02);
-        let steps = 6;
-        for k in 0..steps {
-            let (t0, t1) = (
-                from + (to - from) * k as f32 / steps as f32,
-                from + (to - from) * (k + 1) as f32 / steps as f32,
-            );
-            let p0 = f.at(uc + outer * t0.cos(), spring + outer * t0.sin(), 0.02);
-            let p1 = f.at(uc + outer * t1.cos(), spring + outer * t1.sin(), 0.02);
-            g.face(
-                Mat::Limestone,
-                0.97,
-                f.n,
-                &[c, p0, p1],
-                &[vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(0.0, 1.0)],
-            );
-        }
-    }
+    let depth = WALL + 0.18;
+    stonework::arch(
+        g,
+        rng,
+        f,
+        (u0, z0, w, h),
+        ARCH_RING,
+        mat,
+        depth,
+        Some(stone),
+    );
 }
 
 /// A plank pent roof on the wall from `u0` to `u1`, hung at `z` and reaching `depth` out while
@@ -2400,92 +2267,28 @@ pub(super) fn own_stream(at: Vec3) -> Rng {
     )
 }
 
-/// One course of dressed blocks round a square shaft, `half` from the middle to its faces and
-/// `deep` thick: each side's row runs over one corner, over the other when `turned`, so courses
-/// laid in turn bond. Faces towards the shaft are left out.
-#[allow(clippy::too_many_arguments)]
-fn shaft_course(
-    g: &mut Geo,
-    rng: &mut Rng,
-    mat: Mat,
-    tone: f32,
-    at: Vec2,
-    (half, deep): (f32, f32),
-    (z0, z1): (f32, f32),
-    turned: bool,
-) {
-    let row = half * 2.0 - deep;
-    for n in [Vec3::X, Vec3::Y, -Vec3::X, -Vec3::Y] {
-        let u = Vec3::Z.cross(n);
-        let corner = at.extend(0.0) + n * (half - deep) - u * half;
-        let start = if turned { deep } else { 0.0 };
-        // One long block to a side, whose neighbour's end closes the course; a wide shaft
-        // takes two.
-        let split = if row > 1.9 {
-            row * if turned { 0.42 } else { 0.58 }
-        } else {
-            row
-        };
-        for (a, b) in [(0.0, split), (split, row)] {
-            if b - a < 0.05 {
-                continue;
-            }
-            let proud = rng.range(-0.02, 0.05);
-            cuboid_where(
-                g,
-                mat,
-                tone * jitter(rng, 0.07),
-                corner + u * (start + a + 0.015) + Vec3::Z * z0,
-                [u * (b - a - 0.03), n * (deep + proud), Vec3::Z * (z1 - z0)],
-                BEVEL * 0.6,
-                |face| face.dot(n) > -0.5,
-            );
-        }
-    }
-}
-
-/// A square stone chimney from `z0` to `z1` around `at`, `w` wide: bonded courses of small
-/// blocks round a mortar core, under an overhanging rim of blocks with a sooty hollow in it.
+/// A square stone chimney from `z0` to `z1` around `at`, `w` wide: bonded courses of whole
+/// blocks under an overhanging rim of blocks with a sooty hollow in it.
 /// Returns the middle of its mouth (where smoke comes out).
 pub fn chimney(g: &mut Geo, rng: &mut Rng, at: Vec2, z0: f32, z1: f32, w: f32, mat: Mat) -> Vec3 {
     g.roof_top(|g| {
         let h = w * 0.5;
         let own = &mut own_stream(at.extend(z0));
-        let (core, dark) = if mat == Mat::Limestone {
-            (Mat::Mortar, 1.25)
-        } else {
-            (mat, 0.68)
-        };
-        block(
-            g,
-            core,
-            dark,
-            vec3(at.x - h + 0.06, at.y - h + 0.06, z0),
-            vec3(at.x + h - 0.06, at.y + h - 0.06, z1),
-            0.0,
-        );
+        let shaft = (at - h, at + h);
         let courses = ((z1 - z0) / (COURSE * 0.9)).round().max(1.0) as usize;
         let ch = (z1 - z0) / courses as f32;
         for c in 0..courses {
             let z = z0 + c as f32 * ch;
-            let tone = jitter(rng, 0.06);
-            let size = (h, w * 0.3);
-            let rows = (z + 0.012, z + ch - 0.012);
-            shaft_course(g, own, mat, tone, at, size, rows, c % 2 == 1);
+            let tone = jitter(rng, 0.03);
+            // As thick as they are high, so a block that turns the corner shows a whole end.
+            let (row, turned) = ((z, z + ch), c % 2 == 1);
+            stonework::core(g, mat, shaft, row);
+            stonework::course(g, own, mat, tone, shaft, row, w * 0.38, turned);
         }
         let mouth = h - 0.3;
         let cap = h + 0.2;
-        let rim = (z1 - 0.1, z1 + 0.37);
-        shaft_course(
-            g,
-            own,
-            mat,
-            1.02,
-            at,
-            (cap, cap - mouth),
-            rim,
-            courses % 2 == 1,
-        );
+        let (rim, turned) = ((at - cap, at + cap), courses % 2 == 1);
+        stonework::course(g, own, mat, 1.02, rim, (z1, z1 + 0.45), cap - mouth, turned);
         block(
             g,
             Mat::Void,
@@ -3661,7 +3464,7 @@ pub fn lantern(g: &mut Geo, at: Vec3, out: Vec3) -> Vec3 {
 /// An open arched doorway (no door) at `u0`, `z0`, `w` wide and `h` to its crown, with jambs
 /// and voussoirs of `mat`, into a dark recess `deep` into the building with a plank floor.
 /// Leave [`arched_hole`] open in the wall; what is stored inside goes between the wall and
-/// `deep`.
+/// `deep`. `stone`: see [`arch_ring`].
 #[allow(clippy::too_many_arguments)]
 pub fn arched_opening(
     g: &mut Geo,
@@ -3673,6 +3476,7 @@ pub fn arched_opening(
     h: f32,
     deep: f32,
     mat: Mat,
+    stone: f32,
 ) {
     let top = z0 + h;
     f.boxed(
@@ -3713,7 +3517,7 @@ pub fn arched_opening(
         (-deep, 0.0),
         0.0,
     );
-    arch_ring(g, rng, f, u0, z0, w, h, mat);
+    arch_ring(g, rng, f, u0, z0, w, h, mat, stone);
 }
 
 // ------------------------------------------------------------------ yard, farm and mine

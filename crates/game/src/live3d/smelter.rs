@@ -6,7 +6,7 @@
 //! piled by the furnace mouth, the fire roaring in it, and finished iron bars stacked by the
 //! barrels.
 use super::kit::{self, Frame, Gable, Hole, WALL};
-use super::{Emit, Geo, Mat, Model, Rng};
+use super::{Emit, Geo, Mat, Model, Rng, stonework};
 use macroquad::prelude::*;
 use std::f32::consts::TAU;
 
@@ -19,9 +19,12 @@ const EAVE: f32 = 6.6;
 // The furnace in front of the hall.
 const FX0: f32 = -1.8;
 const FX1: f32 = 3.4;
-const FY0: f32 = -0.6;
-const FY1: f32 = 5.0;
+const FY0: f32 = -0.9;
+const FY1: f32 = 5.3;
 const FH: f32 = 6.6;
+/// The size of the roof tiles against the usual ones: the headquarters', small enough for these
+/// short slopes to show their courses.
+const TILES: f32 = 0.72;
 
 /// How many poses the fire licks through, shown in turn as the furnace burns.
 pub const FIRE_FRAMES: usize = 4;
@@ -48,30 +51,14 @@ fn build(frame: usize) -> Model {
     // The back two walls, which the map never shows: the walk goes round.
     let back_holes = kit::back_wall(wide, (2.8, 4.6), None);
     let rear_holes = kit::back_wall(deep, (2.8, 4.6), None);
-    for (f, len, holes) in [
+    let walls = [
         (&long, wide, vec![]),
         (&gable, deep, vec![gwin]),
         (&back, wide, back_holes.clone()),
         (&rear, deep, rear_holes.clone()),
-    ] {
-        kit::masonry(
-            &mut g,
-            &mut rng,
-            f,
-            len,
-            (0.0, EAVE - 0.5),
-            &holes,
-            Mat::Limestone,
-        );
-        kit::quoins(
-            &mut g,
-            &mut rng,
-            f,
-            len,
-            (0.0, EAVE - 0.55),
-            &holes,
-            Mat::Limestone,
-        );
+    ];
+    kit::masonry(&mut g, &mut rng, &walls, (0.0, EAVE - 0.5), Mat::Limestone);
+    for (f, len, _) in walls {
         f.boxed(
             &mut g,
             Mat::Oak,
@@ -100,7 +87,7 @@ fn build(frame: usize) -> Model {
         eave: EAVE,
         tile: Mat::Tile,
     };
-    roof.build(&mut g, &mut rng);
+    roof.build_finer(&mut g, &mut rng, TILES);
     roof.gable_end(&mut g, &mut rng, 1.0);
     roof.gable_end(&mut g, &mut rng, -1.0);
 
@@ -117,45 +104,34 @@ fn build(frame: usize) -> Model {
             FX1 - FX0,
         ),
     ];
-    let (mu, mz, mw, mh) = (0.9, 1.2, 3.8, 4.0);
+    let (mu, mz, mw, mh) = (1.2, 1.2, 3.8, 4.0);
     let mouth = kit::arched_hole(mu, mz, mw, mh);
-    for (i, (f, len)) in faces.iter().enumerate() {
-        let holes = if i == 0 { vec![mouth] } else { vec![] };
-        kit::masonry(&mut g, &mut rng, f, *len, (0.0, FH), &holes, Mat::Limestone);
-        kit::quoins(&mut g, &mut rng, f, *len, (0.0, FH), &holes, Mat::Limestone);
-    }
-    // The top: a cornice, then two courses stepping in to the foot of the stack, as the painted
-    // furnace's shoulders draw in to its chimney.
-    kit::block(
-        &mut g,
-        Mat::Limestone,
-        0.95,
-        vec3(FX0 - 0.2, FY0 - 0.25, FH),
-        vec3(FX1 + 0.25, FY1 + 0.25, FH + 0.55),
-        kit::BEVEL,
-    );
-    for (k, inset) in [(0usize, 0.55f32), (1, 1.15)] {
-        let z0 = FH + 0.55 + k as f32 * 0.75;
-        let (fx0, fx1, fy0, fy1) = (FX0 + inset, FX1 - inset, FY0 + inset, FY1 - inset);
-        let ring = [
-            (Frame::new(vec3(fx1, fy0, z0), Vec3::Y, Vec3::X), fy1 - fy0),
-            (Frame::new(vec3(fx1, fy1, z0), -Vec3::X, Vec3::Y), fx1 - fx0),
-            (
-                Frame::new(vec3(fx0, fy1, z0), -Vec3::Y, -Vec3::X),
-                fy1 - fy0,
-            ),
-            (Frame::new(vec3(fx0, fy0, z0), Vec3::X, -Vec3::Y), fx1 - fx0),
-        ];
-        for (f, len) in &ring {
-            kit::masonry(&mut g, &mut rng, f, *len, (0.0, 0.75), &[], Mat::Limestone);
-        }
-        kit::block(
+    let mut walls = [0, 1, 2].map(|i| (&faces[i].0, faces[i].1, vec![]));
+    walls[0].2.push(mouth);
+    kit::masonry(&mut g, &mut rng, &walls, (0.0, FH), Mat::Limestone);
+    // The top: a cornice of slabs, then two courses stepping in to the foot of the stack, as the
+    // painted furnace's shoulders draw in to its chimney.
+    let plan = |out: f32| (vec2(FX0 - out, FY0 - out), vec2(FX1 + out, FY1 + out));
+    for (k, (out, z0, z1)) in [
+        (0.25, FH, FH + 0.6),
+        (-0.5, FH + 0.6, FH + 1.4),
+        (-1.1, FH + 1.4, FH + 2.2),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let tone = kit::jitter(&mut rng, 0.03);
+        stonework::core(&mut g, Mat::Limestone, plan(out), (z0, z1 - 0.1));
+        let (at, turned) = (plan(out), k % 2 == 1);
+        stonework::course(
             &mut g,
-            Mat::Mortar,
-            0.6,
-            vec3(fx0, fy0, z0),
-            vec3(fx1, fy1, z0 + 0.72),
-            0.0,
+            &mut rng,
+            Mat::Limestone,
+            tone,
+            at,
+            (z0, z1),
+            1.0,
+            turned,
         );
     }
     // The mouth, raised on steps, the fire roaring in it: embers heaped on the hearth and the
@@ -171,6 +147,7 @@ fn build(frame: usize) -> Model {
         mh,
         2.2,
         Mat::Limestone,
+        FH,
     );
     // The firebox is lined with firebrick that the fire lights from inside (the lamp), a glowing
     // seam of embers along the back.
@@ -223,8 +200,8 @@ fn build(frame: usize) -> Model {
 
     // The stack, rising from the stepped top in two stages, each capped like a chimney.
     let c = vec2((FX0 + FX1) * 0.5, (FY0 + FY1) * 0.5);
-    kit::chimney(&mut g, &mut rng, c, FH + 1.9, 11.2, 3.0, Mat::Limestone);
-    let top = kit::chimney(&mut g, &mut rng, c, 11.5, 15.4, 2.3, Mat::Limestone);
+    kit::chimney(&mut g, &mut rng, c, FH + 2.2, 11.4, 2.9, Mat::Limestone);
+    let stack = kit::chimney(&mut g, &mut rng, c, 11.8, 15.4, 2.3, Mat::Limestone);
 
     // The coal shed, built against the hall's long wall beside the furnace: two plank side
     // walls under a tiled lean-to hung from the wall, its front on posts, coal heaped inside.
@@ -260,17 +237,23 @@ fn build(frame: usize) -> Model {
     }
     // The roof stands high enough over the open front that the heap shows under it.
     let (rz, pitch, reach) = (EAVE - 0.6, 0.2, sx1 - sx0);
-    let eave = kit::lean_to(
-        &mut g,
-        &mut rng,
-        Mat::Tile,
-        vec3(sx0, (sy0 + sy1) * 0.5, rz),
-        Vec3::Y,
-        (sy1 - sy0) * 0.5 + 0.3,
-        Vec3::X,
-        pitch,
-        reach,
-    );
+    let top = vec3(sx0, (sy0 + sy1) * 0.5, rz);
+    let half = (sy1 - sy0) * 0.5 + 0.3;
+    g.finer(top, TILES, |g| {
+        let (half, reach) = (half / TILES, reach / TILES);
+        kit::lean_to(
+            g,
+            &mut rng,
+            Mat::Tile,
+            top,
+            Vec3::Y,
+            half,
+            Vec3::X,
+            pitch,
+            reach,
+        );
+    });
+    let eave = rz - reach * pitch.tan();
     let x = sx1 - 0.6;
     for y in [sy0 + 0.4, sy1 - 0.4] {
         kit::block(
@@ -376,9 +359,9 @@ fn build(frame: usize) -> Model {
     Model {
         geo: g,
         emitters: vec![
-            (Emit::Soot, top),
-            (Emit::Sparks, top),
-            (Emit::Glow, top - Vec3::Z * 0.2),
+            (Emit::Soot, stack),
+            (Emit::Sparks, stack),
+            (Emit::Glow, stack - Vec3::Z * 0.2),
             (Emit::Glow, fire_at + Vec3::Z * 0.6),
         ],
         lamp: Some((mouth_f.at(mu + mw * 0.5, mz + 1.4, -1.3), 1.3)),

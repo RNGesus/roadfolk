@@ -56,30 +56,14 @@ fn build(frame: usize) -> Model {
     // The back two walls, which the map never shows: the walk goes round.
     let back_holes = kit::back_wall(wide, (3.4, 5.4), None);
     let rear_holes = kit::back_wall(deep, (3.4, 5.4), Some(0.6));
-    for (f, len, holes) in [
+    let walls = [
         (&front, wide, vec![door]),
         (&side, deep, vec![tall, small]),
         (&back, wide, back_holes.clone()),
         (&rear, deep, rear_holes.clone()),
-    ] {
-        kit::masonry(
-            &mut g,
-            &mut rng,
-            f,
-            len,
-            (0.0, EAVE - 0.5),
-            &holes,
-            Mat::Limestone,
-        );
-        kit::quoins(
-            &mut g,
-            &mut rng,
-            f,
-            len,
-            (0.0, EAVE - 0.55),
-            &holes,
-            Mat::Limestone,
-        );
+    ];
+    kit::masonry(&mut g, &mut rng, &walls, (0.0, EAVE - 0.5), Mat::Limestone);
+    for (f, len, _) in walls {
         // A dressed cornice instead of an oak plate.
         f.boxed(
             &mut g,
@@ -93,7 +77,16 @@ fn build(frame: usize) -> Model {
     }
     kit::dress(&mut g, &mut rng, &back, &back_holes, false);
     kit::dress(&mut g, &mut rng, &rear, &rear_holes, false);
-    kit::arched_door(&mut g, &mut rng, &front, door_u, 0.6, DOOR_W, DOOR_H);
+    kit::arched_door(
+        &mut g,
+        &mut rng,
+        &front,
+        door_u,
+        0.6,
+        DOOR_W,
+        DOOR_H,
+        EAVE - 0.5,
+    );
     lattice_window(&mut g, &mut rng, &side, win_u, win_z, win_w, win_h);
     kit::casement(
         &mut g,
@@ -345,7 +338,7 @@ fn lattice_window(g: &mut Geo, rng: &mut Rng, f: &Frame, u0: f32, z0: f32, w: f3
             0.0,
         );
     }
-    kit::arch_ring(g, rng, f, u0, z0, w, h, Mat::Limestone);
+    kit::arch_ring(g, rng, f, u0, z0, w, h, Mat::Limestone, EAVE - 0.5);
     f.boxed(
         g,
         Mat::Limestone,

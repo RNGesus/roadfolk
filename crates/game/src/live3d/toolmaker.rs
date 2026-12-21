@@ -32,20 +32,13 @@ pub fn model() -> Model {
     // The back two walls, which the map never shows: the walk goes round.
     let back_holes = kit::back_wall(wide, (3.2, 5.0), None);
     let rear_holes = kit::back_wall(deep, (3.2, 5.0), Some(0.3));
-    for (f, len, holes) in [
+    let walls = [
         (&side, deep, vec![]),
         (&back, wide, back_holes.clone()),
         (&rear, deep, rear_holes.clone()),
-    ] {
-        kit::masonry(
-            &mut g,
-            &mut rng,
-            f,
-            len,
-            (0.0, footing),
-            &holes,
-            Mat::Limestone,
-        );
+    ];
+    kit::masonry(&mut g, &mut rng, &walls, (0.0, footing), Mat::Limestone);
+    for (f, len, holes) in walls {
         kit::plaster(&mut g, &mut rng, f, len, (footing, EAVE - 0.5), &holes);
         // The long wall is plain plaster between its corner posts, as painted, so the finished
         // tools hung on it read.
@@ -93,10 +86,8 @@ pub fn model() -> Model {
     kit::masonry(
         &mut g,
         &mut rng,
-        &partition,
-        inside,
+        &[(&partition, inside, vec![])],
         (0.0, footing),
-        &[],
         Mat::Limestone,
     );
     kit::plaster(&mut g, &mut rng, &partition, inside, (footing, EAVE), &[]);

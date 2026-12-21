@@ -75,6 +75,15 @@ Parts:
   `Hole`s and `arched_hole`s for doors and windows; `door`, `arched_door`, `window`
   (= `casement` + `shutters`), `casement`, `frame`, `awning`, `steps`, `post` (an oak post on
   a stone pad), `strut` (braces).
+- Stone ([stonework.rs](../crates/game/src/live3d/stonework.rs)): blocks are whole and fitted, as
+  on the headquarters. `masonry` and `quoins` take all the walls of a house at once, so that one
+  slab turns each corner, the walls taking turns to own it. `arch` tapers its stones and cuts the
+  courses over its shoulders to fit; `course` and `core` lay a shaft or a cornice; `rings` a drum
+  or a dome; `coping` tapered slabs round a well.
+  - Keep every face in its plane and every joint tight. Blocks standing proud by different
+    amounts over dark gaps read as plates stuck on a wall.
+  - Wear only the edges (`Cut::rough`), and only a little. The castle's stone (`Ashlar`) stays true.
+  - Pointing lies behind the worn edges, or it shows through a corner as a dark seam.
 - Backs: `back_wall` lays out the windows (and an optional door) of a wall the map never
   sees, and `dress` frames them: a door with a sill stone, windows with or without shutters.
   Pass the same holes to the wall builder and to `dress`. `sign_back` gives a hanging sign's
@@ -82,8 +91,10 @@ Parts:
 - Roofs: `Gable` (`build` + `gable_end`; lays a ridge board, so no gap shows along the
   ridge from below), `slope` (one tiled plane), `lean_to` (a porch or side roof off a wall,
   with its header beam; returns its eave height), `hip_roof` (four tiled slopes to a point;
-  returns the apex, for a chimney), `pantile`, `chimney` (bonded courses of small blocks under a
-  rim of blocks round a sooty hollow).
+  returns the apex, for a chimney), `pantile`, `chimney` (bonded courses of whole
+  blocks under a rim of blocks round a sooty hollow). A small roof takes `Gable::build_finer`:
+  the same planes and reach in smaller tiles, so its short slopes show enough courses (0.72 on the
+  smelter and slaughterhouse, close to the headquarters' tile; 0.6 on the well).
 - Props: `barrel` (separate staves), `sack`, `loaf`, `bread_basket`, `woodpile` (logs
   lengthwise), `log`, `plank_stack`, `bench`, `saw_blade`, `chopping_block` + `axe`, `anvil`
   (on a stump), `grindstone`, `workbench`, `hammer`, `hanging_tools` (a rack of hammers, saws

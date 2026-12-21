@@ -280,17 +280,12 @@ fn tiled_roof(g: &mut Geo, rng: &mut Rng, roof: &Gable, large: bool) {
     if !large {
         return roof.build(g, rng);
     }
-    let first = g.vertices.len();
-    let pivot = roof.centre.extend(roof.eave);
-    Gable {
+    let fine = Gable {
         half_span: roof.half_span * 2.0,
         half_len: roof.half_len * 2.0,
         ..*roof
-    }
-    .build(g, rng);
-    for v in &mut g.vertices[first..] {
-        v.position = pivot + (v.position - pivot) * 0.5;
-    }
+    };
+    g.finer(roof.centre.extend(roof.eave), 0.5, |g| fine.build(g, rng));
 }
 
 /// The hall: tall walls, arched windows in its gable end to the right, a steep red gable roof

@@ -42,21 +42,14 @@ pub fn model() -> Model {
     // The back two walls, which the map never shows: the walk goes round.
     let back_holes = kit::back_wall(wide, (3.0, 5.0), None);
     let rear_holes = kit::back_wall(deep, (3.0, 5.0), Some(0.3));
-    for (f, len, holes) in [
+    let walls = [
         (&front, wide, vec![door]),
         (&side, deep, vec![window]),
         (&back, wide, back_holes.clone()),
         (&rear, deep, rear_holes.clone()),
-    ] {
-        kit::masonry(
-            &mut g,
-            &mut rng,
-            f,
-            len,
-            (0.0, plinth),
-            &holes,
-            Mat::Limestone,
-        );
+    ];
+    kit::masonry(&mut g, &mut rng, &walls, (0.0, plinth), Mat::Limestone);
+    for (f, len, holes) in walls {
         kit::plaster(&mut g, &mut rng, f, len, (plinth, EAVE_LOW - 0.5), &holes);
         kit::half_timber(&mut g, &mut rng, f, len, (plinth, EAVE_LOW - 0.5), &holes);
         f.boxed(

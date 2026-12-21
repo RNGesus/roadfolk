@@ -6,9 +6,8 @@
 //! fire smoking more in the smokehouse, a block with a cleaver and a cut of meat out front, and
 //! a barrel of brine.
 use super::kit::{self, Frame, Gable, WALL};
-use super::{Emit, Geo, Mat, Model, Rng};
+use super::{Emit, Geo, Mat, Model, Rng, stonework};
 use macroquad::prelude::*;
-use std::f32::consts::{PI, TAU};
 
 // The house, in model units around the node: the ridge runs along x, the gable faces +x.
 const X0: f32 = -6.8;
@@ -17,6 +16,9 @@ const Y0: f32 = -7.2;
 const Y1: f32 = 1.4;
 const EAVE: f32 = 7.0;
 const STONE: f32 = 3.8;
+/// The size of the roof tiles against the usual ones: the headquarters', small enough for these
+/// short slopes to show their courses.
+const TILES: f32 = 0.72;
 
 pub fn model() -> Model {
     let mut g = Geo::default();
@@ -32,30 +34,14 @@ pub fn model() -> Model {
     // The back two walls, which the map never shows: the walk goes round.
     let back_holes = kit::back_wall(wide, (4.2, 6.0), None);
     let rear_holes = kit::back_wall(deep, (4.2, 6.0), Some(0.3));
-    for (f, len, holes) in [
+    let walls = [
         (&front, wide, vec![arch]),
         (&side, deep, vec![]),
         (&back, wide, back_holes.clone()),
         (&rear, deep, rear_holes.clone()),
-    ] {
-        kit::masonry(
-            &mut g,
-            &mut rng,
-            f,
-            len,
-            (0.0, STONE),
-            &holes,
-            Mat::Limestone,
-        );
-        kit::quoins(
-            &mut g,
-            &mut rng,
-            f,
-            len,
-            (0.0, STONE),
-            &holes,
-            Mat::Limestone,
-        );
+    ];
+    kit::masonry(&mut g, &mut rng, &walls, (0.0, STONE), Mat::Limestone);
+    for (f, len, holes) in walls {
         kit::plaster(&mut g, &mut rng, f, len, (STONE, EAVE - 0.5), &holes);
         kit::half_timber(&mut g, &mut rng, f, len, (STONE, EAVE - 0.5), &holes);
         f.boxed(
@@ -80,6 +66,7 @@ pub fn model() -> Model {
         arch_h,
         2.6,
         Mat::Limestone,
+        STONE,
     );
     kit::steps(
         &mut g,
@@ -122,7 +109,7 @@ pub fn model() -> Model {
         eave: EAVE,
         tile: Mat::Tile,
     };
-    roof.build(&mut g, &mut rng);
+    roof.build_finer(&mut g, &mut rng, TILES);
     roof.gable_end(&mut g, &mut rng, 1.0);
     roof.gable_end(&mut g, &mut rng, -1.0);
     let ridge = roof.ridge_z();
@@ -299,160 +286,85 @@ fn ham(g: &mut Geo, rng: &mut Rng, at: Vec3, len: f32) {
     );
 }
 
-/// A domed stone smokehouse at `at`: a ring of blocks, a dome of rough stone, an arched fire
-/// mouth to the front glowing, a flue on top. Returns the fire (for the glow) and the flue's
-/// mouth (for its smoke).
+/// A domed stone smokehouse at `at`: fitted rings of whole stones closing in from the ground to
+/// a flue, an arched fire mouth of cut stone standing out to the front. Returns the fire (for
+/// the glow) and the flue's mouth (for its smoke).
 fn smokehouse(g: &mut Geo, rng: &mut Rng, at: Vec3) -> (Vec3, Vec3) {
-    let r = 2.5;
-    let base = 1.8;
-    let n = 10;
-    for k in 0..2 {
-        for i in 0..n {
-            let a = (i as f32 + 0.5 * k as f32) / n as f32 * TAU;
-            let radial = vec3(a.cos(), a.sin(), 0.0);
-            let tangent = vec3(-a.sin(), a.cos(), 0.0);
-            let len = TAU * (r - 0.3) / n as f32 - 0.08;
-            let o = at + radial * (r - 0.7) - tangent * (len * 0.5)
-                + Vec3::Z * (k as f32 * base * 0.5 + 0.02);
-            kit::cuboid(
-                g,
-                Mat::Limestone,
-                kit::jitter(rng, 0.07),
-                o,
-                tangent * len,
-                radial * 0.75,
-                Vec3::Z * (base * 0.5 - 0.05),
-                kit::BEVEL,
-            );
-        }
-    }
-    let dome: Vec<(f32, f32)> = (0..=8)
-        .map(|i| {
-            let s = i as f32 / 8.0 * PI * 0.5;
-            ((r - 0.15) * s.cos(), base + 2.6 * s.sin())
-        })
-        .collect();
-    // The fire mouth faces +x: leave the dome open there, up to the crown of its arch.
-    let gap = 0.45;
-    kit::lathe_arc(g, Mat::Mortar, 0.95, at, Vec3::Z, &dome, 24, gap, TAU - gap);
-    let over: Vec<(f32, f32)> = (0..=6)
-        .map(|i| {
-            let s = 0.46 + i as f32 / 6.0 * (PI * 0.5 - 0.46);
-            ((r - 0.15) * s.cos(), base + 2.6 * s.sin())
-        })
-        .collect();
-    kit::lathe_arc(g, Mat::Mortar, 0.95, at, Vec3::Z, &over, 6, -gap, gap);
-    // Rough stones laid over it in closing rings, each ring's joints over the last one's
-    // stones; none across the mouth. A stream of their own keeps the rest of the house as it was.
-    let mut stones = Rng::new(0x51A7);
-    let rings = [(0.0f32, 0.36f32, 11), (0.36, 0.72, 10), (0.72, 1.06, 8)];
-    for (k, (s0, s1, n)) in rings.into_iter().enumerate() {
-        let s = (s0 + s1) * 0.5;
-        let around = (r - 0.15) * s.cos();
-        for i in 0..n {
-            let a = (i as f32 + 0.5 * (k % 2) as f32) / n as f32 * TAU;
-            let across = (a + PI).rem_euclid(TAU) - PI;
-            if s0 < 0.6 && across.abs() < 0.78 {
-                continue;
-            }
-            let flat = vec3(a.cos(), a.sin(), 0.0);
-            let tangent = vec3(-a.sin(), a.cos(), 0.0);
-            let up = (-flat * (r - 0.15) * s.sin() + Vec3::Z * 2.6 * s.cos()).normalize();
-            let out = tangent.cross(up);
-            let wide = TAU * around / n as f32 - 0.06;
-            let tall = (s1 - s0) * 2.48 - 0.05;
-            let c = at + flat * around + Vec3::Z * (base + 2.6 * s.sin());
-            kit::cuboid(
-                g,
-                Mat::Limestone,
-                kit::jitter(&mut stones, 0.08),
-                c - tangent * (wide * 0.5) - up * (tall * 0.5) - out * 0.3,
-                tangent * wide,
-                up * tall,
-                out * stones.range(0.42, 0.5),
-                kit::BEVEL,
-            );
-        }
-    }
-    let m = Vec3::X;
-    kit::lathe_arc(
+    let (r, base, rise) = (2.45, 1.7, 2.75);
+    // The mouth: half its width, its springing line, the breadth of its stones and how far out
+    // its face stands.
+    let (half, spring, ring, face) = (1.0, 1.35, 0.6, r + 0.2);
+    let dome = |s: f32| (r * s.cos(), base + rise * s.sin());
+    let beds = [
+        (r, 0.0),
+        (r, base * 0.5),
+        dome(0.0),
+        dome(0.33),
+        dome(0.66),
+        dome(0.97),
+        dome(1.24),
+    ];
+    // The rings are cut to the middle of the arch stones, which stand over their ends.
+    let behind = half + ring * 0.5;
+    let gap = |z: f32| {
+        let over = (z - spring).max(0.0);
+        (behind * behind - over * over).max(0.0).sqrt()
+    };
+    let counts = [11, 11, 11, 10, 9, 7];
+    let stone = (Mat::Limestone, 1.0);
+    stonework::rings(g, rng, stone, at, &beds, &counts, 0.6, base, gap);
+
+    // The arch stands before a second one that runs back into the dome, which closes round it.
+    let f = Frame::new(at + Vec3::X * face, Vec3::Y, Vec3::X);
+    let mouth = (-half, 0.0, 2.0 * half, spring + half);
+    stonework::arch(g, rng, &f, mouth, ring, Mat::Limestone, 0.6, None);
+    let behind = Frame::new(f.at(0.0, 0.0, -0.6), f.u, f.n);
+    stonework::arch(
         g,
-        Mat::Void,
+        rng,
+        &behind,
+        mouth,
+        ring - 0.12,
+        Mat::Limestone,
         1.0,
-        at,
-        Vec3::Z,
-        &[(r - 0.5, 0.0), (r - 0.5, base + 1.2), (0.0, base + 2.0)],
-        16,
-        -gap,
-        gap,
+        None,
     );
-    kit::block(
+    // Dark inside, and a hearth stone across the foot of the mouth.
+    let inside = [(r - 0.62, 0.0), (r - 0.62, base), (0.0, base + 1.6)];
+    kit::lathe(g, Mat::Void, 1.0, at, Vec3::Z, &inside, 16);
+    let sill = (-half + 0.03, half - 0.03);
+    f.boxed(
         g,
-        Mat::Void,
-        1.0,
-        at + vec3(r - 1.2, -1.0, 0.1),
-        at + vec3(r - 0.4, 1.0, base + 0.9),
-        0.0,
+        Mat::Limestone,
+        0.86,
+        sill,
+        (0.0, 0.34),
+        (-1.3, 0.12),
+        kit::BEVEL,
     );
+
     // Glowing embers and logs in the mouth.
-    let fire = at + m * (r - 0.8) + Vec3::Z * 0.4;
-    kit::lathe(
-        g,
-        Mat::Ember,
-        1.0,
-        fire - Vec3::Z * 0.3,
-        Vec3::Z,
-        &[(0.9, 0.0), (0.5, 0.4), (0.0, 0.55)],
-        10,
-    );
+    let fire = f.at(0.0, 0.34, -0.55);
+    let embers = [(0.75, 0.0), (0.45, 0.32), (0.0, 0.45)];
+    kit::lathe(g, Mat::Ember, 1.0, fire, Vec3::Z, &embers, 10);
     for s in [-0.4f32, 0.4] {
+        let (a, b) = (vec3(-0.4, s, 0.34), vec3(0.45, -s * 0.5, 0.4));
         kit::rod(
             g,
             Mat::Bark,
             Mat::Endgrain,
             0.7,
-            fire + vec3(-0.5, s, 0.1),
-            fire + vec3(0.5, -s * 0.5, 0.25),
-            0.2,
+            fire + a,
+            fire + b,
+            0.18,
             8,
         );
     }
-    // A stone arch over the mouth.
-    let pieces = 7;
-    let (ar, ring) = (1.05, 0.55);
-    let c = at + m * (r - 0.45) + Vec3::Z * base;
-    for i in 0..pieces {
-        let (a0, a1) = (
-            i as f32 / pieces as f32 * PI,
-            (i + 1) as f32 / pieces as f32 * PI,
-        );
-        let mid = (a0 + a1) * 0.5;
-        let radial = Vec3::Y * mid.cos() + Vec3::Z * mid.sin();
-        let tangent = -Vec3::Y * mid.sin() + Vec3::Z * mid.cos();
-        let len = (a1 - a0) * (ar + ring * 0.5) - 0.06;
-        kit::cuboid(
-            g,
-            Mat::Limestone,
-            kit::jitter(rng, 0.06),
-            c - m * 0.3 + radial * ar - tangent * (len * 0.5),
-            m * 0.8,
-            tangent * len,
-            radial * ring,
-            0.08,
-        );
-    }
-    for s in [-1.0f32, 1.0] {
-        let y = s * (ar + ring * 0.5);
-        kit::block(
-            g,
-            Mat::Limestone,
-            1.0,
-            c + vec3(-0.3, y - ring * 0.5, -base + 0.1),
-            c + vec3(0.5, y + ring * 0.5, 0.0),
-            kit::BEVEL,
-        );
-    }
-    let top = at + Vec3::Z * (base + 2.5);
+
+    // The flue: a stone collar on the last ring, and its pot.
+    let top = at + Vec3::Z * dome(1.2).1;
+    let collar = [(0.98, -0.1), (0.98, 0.3)];
+    stonework::rings(g, rng, stone, top, &collar, &[7], 0.5, 9.0, |_| 0.0);
     kit::lathe(
         g,
         Mat::Limestone,
@@ -460,15 +372,15 @@ fn smokehouse(g: &mut Geo, rng: &mut Rng, at: Vec3) -> (Vec3, Vec3) {
         top,
         Vec3::Z,
         &[
-            (0.75, 0.0),
-            (0.6, 0.8),
-            (0.72, 0.85),
-            (0.72, 1.05),
-            (0.45, 1.05),
-            (0.45, 0.6),
+            (0.7, 0.2),
+            (0.56, 0.95),
+            (0.7, 1.0),
+            (0.7, 1.22),
+            (0.44, 1.22),
+            (0.44, 0.7),
         ],
         12,
     );
-    kit::disc(g, Mat::Void, 1.0, top + Vec3::Z * 0.7, Vec3::Z, 0.45, 12);
-    (fire + Vec3::Z * 0.3, top + Vec3::Z * 1.1)
+    kit::disc(g, Mat::Void, 1.0, top + Vec3::Z * 0.85, Vec3::Z, 0.45, 12);
+    (fire + Vec3::Z * 0.2, top + Vec3::Z * 1.25)
 }

@@ -213,13 +213,14 @@ Look at it next to the normal lineup at zoom 6. A clean parts view doesn't mean 
 | Toolmaker | Lacked the painting's detail | Shallow lit bay, low tool rack, flagged floor |
 | Woodcutter | Rings off-centre, axe lost against the sill | Rings centred per log, axe angled across the edges |
 | Hunter | Not recognizable | Big antlers on the gable, pelt frame, bow, pine. Tines that ran along the beam hid behind it on the map; standing up off it, they read |
-| Slaughterhouse | Hams hidden; dark gash in the smokehouse | The sign hangs off the long wall, not across the arch; the dome closes over its mouth and is laid in stone |
+| Slaughterhouse | Hams hidden; dark gash in the smokehouse | The sign hangs off the long wall, not across the arch; the dome closes over its mouth and is laid in fitted rings of whole stones |
 | Quarry | Stones looked odd | `outcrop` block hill |
 | Mines | Unlike the paintings; coal mine unclear | Block hill, big portal and carts, colour per deposit |
 | Pig farm, donkey breeder | Too small for the animals | Pens fill the plot, wide gates |
 | Brewery | Didn't say brewery; roof too small, clay-coloured still | Cask rack, tankard sign, hops. A full-depth roof (its depth had been taken from the cellar's) and burnished copper |
-| Well | Not well-like | Neat courses, small roof, bucket; kept the original angle |
+| Well | Not well-like; then loose stones and a roof of two courses | Fitted rings under a coping of tapered slabs, small roof in smaller tiles, bucket; kept the original angle |
 | Smelter | Unfinished; fire boring; then fire too far out; coal shed detached | Old furnace kept, layered flickering fire inside the mouth, shed as a lean-to (pending) |
+| All stone walls and chimneys | "Looks like loosely attached stone plates"; dark seams down the corners | The headquarters' fitted stone, shared (`stonework.rs`): whole slabs that turn the corner, tight joints, edges only a little worn ("not that rough", "just not as perfect as the castle") |
 | Armory, mint | Unused space; armour a blob | Larger houses, props at the edges, a modelled suit of armour |
 | Headquarters | Towers placed oddly, "too far from reality" | A spired ashlar castle. The two-tower alternative was retired after the all-around comparison. The castle was first a tidy square with four equal turrets; it read better made irregular and tall (its own height limit, 3.2 × the half footprint) |
 | Mint | The press was tiny and hidden in the portico | A big bronze fly press out in front of the portico with a swinging ball arm (animated), the coin sign beside it, not behind it |

@@ -40,6 +40,7 @@ pub mod sawmill;
 mod shaders;
 pub mod slaughterhouse;
 pub mod smelter;
+mod stonework;
 pub mod storehouse;
 pub mod sweep;
 pub mod toolmaker;
@@ -76,8 +77,6 @@ pub enum Mat {
     Moss,
     /// Warm cream limestone blocks.
     Limestone,
-    /// The mortar and the wall core between blocks.
-    Mortar,
     /// The back wall of a room visible through a window.
     Interior,
     /// Lime plaster.
@@ -257,7 +256,6 @@ impl Mat {
             Slate => [84, 92, 110],
             Moss => [132, 152, 50],
             Limestone => [232, 194, 150],
-            Mortar => [150, 114, 86],
             Plaster => [250, 216, 172],
             Oak => [148, 88, 42],
             Plank => [192, 122, 60],
@@ -330,8 +328,8 @@ impl Mat {
         use Mat::*;
         match self {
             Tile | TileRidge | Slate | Moss | Ochre => Grain::Tile,
-            Limestone | Ashlar | Mortar | Clay | Soil | Rock | RustRock | CoalRock | Coal | Ore
-            | Mud | Granite | Sandstone | OldCopper => Grain::Stone,
+            Limestone | Ashlar | Clay | Soil | Rock | RustRock | CoalRock | Coal | Ore | Mud
+            | Granite | Sandstone | OldCopper => Grain::Stone,
             Megalith => Grain::Megalith,
             MossyMegalith => Grain::MossyMegalith,
             RingMeadow => Grain::RingMeadow,
@@ -459,6 +457,23 @@ impl Geo {
         {
             f(self)
         }
+    }
+
+    /// Everything `f` adds, drawn `scale` as big round `pivot`. Parts of a fixed size come out
+    /// smaller, so `f` lays more of them over a plan enlarged to make up for it.
+    pub fn finer<R>(&mut self, pivot: Vec3, scale: f32, f: impl FnOnce(&mut Geo) -> R) -> R {
+        let first = self.vertices.len();
+        #[cfg(test)]
+        let roof = self.roof_max_z;
+        let out = f(self);
+        for v in &mut self.vertices[first..] {
+            v.position = pivot + (v.position - pivot) * scale;
+        }
+        #[cfg(test)]
+        {
+            self.roof_max_z = roof.max(pivot.z + (self.roof_max_z - pivot.z) * scale);
+        }
+        out
     }
 
     /// A flat polygon (3 or 4 corners, counter-clockwise seen from outside) with a given normal.
