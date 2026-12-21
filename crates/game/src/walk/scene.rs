@@ -2808,8 +2808,9 @@ fn outline(map: &Map, n: NodeId, color: Color) {
     }
 }
 
-/// A portal's mesh on its terrain, turned into the house frame (`MODEL_YAW`) when it stands on a
-/// map. Without a map it is flat and unturned, as in the travel menu.
+/// A portal's mesh on its terrain, turned by `yaw` into the house frame (`MODEL_YAW`) when it
+/// stands on a map. Without a map it stands on flat ground and turns by `yaw` alone, as in
+/// `portal_portrait`.
 fn portal_geometry(kind: PortalArt, at: Vec3, yaw: f32, map: Option<&Map>) -> live3d::Geo {
     let frame = if map.is_some() { MODEL_YAW } else { 0. };
     let mut geo = kind.geometry(|p| {
