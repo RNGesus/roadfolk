@@ -383,17 +383,37 @@ fn enum_tables_only_grow_at_the_end() {
     );
 }
 
-/// Found by `a_loaded_world_plays_on_like_the_saved_one` in `tests/properties.rs`: the granite
-/// mine uses up the deposit at (19, 32), and the loaded world places the Watchtower a row north.
+/// Found by `a_loaded_world_plays_on_like_the_saved_one` in `tests/properties.rs` (#100): the
+/// granite mine uses up the deposit at (19, 32). Ruins used to score sites on the deposits left at
+/// saving, so the loaded world placed the Watchtower a row north.
 #[test]
-#[ignore = "#100: a mined-out deposit moves a ruin when the save is loaded"]
 fn a_mined_out_deposit_keeps_the_ruins_where_they_were() {
     let mut world = World::new(12_074_216_824_954_520_014);
+    let granite = world.map.node(19, 32) as usize;
+    assert_eq!(world.map.resource[granite].kind, Deposit::Granite);
     scenario::auto_place(&mut world, BuildingKind::GraniteMine).expect("a granite mine fits");
     run(&mut world, 1_085);
+    assert_eq!(world.map.resource[granite], Resource::NONE, "mined out");
     let loaded = World::from_bytes(&world.to_bytes()).expect("loads");
     assert_eq!(loaded.ruins.all(), world.ruins.all());
     assert_eq!(loaded.ruins.hq_arch(), world.ruins.hq_arch());
+}
+
+/// Mines only use deposits up, so ruins are sited on the deposits the map was generated with
+/// (#100). With every ore, coal and granite deposit gone, each world still loads with the ruins
+/// and arches it started with.
+#[test]
+fn ruins_stay_put_when_every_deposit_is_mined_out() {
+    for seed in 0..12 {
+        let mut world = World::new(seed);
+        for r in world.map.resource.iter_mut() {
+            if r.kind != Deposit::Fish {
+                *r = Resource::NONE;
+            }
+        }
+        let loaded = World::from_bytes(&world.to_bytes()).expect("loads");
+        assert_eq!(loaded.ruins, world.ruins, "seed {seed}");
+    }
 }
 
 /// A new world on a `size` map, cut down to its top-left `w` × `h` nodes. It keeps only the
