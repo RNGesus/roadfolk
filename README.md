@@ -244,7 +244,7 @@ crates/sim    pure simulation, zero dependencies, deterministic (fixed 20 Hz tic
   regions.rs    named geography derived from landscape and seed
   rng.rs        tiny deterministic PRNG (xorshift64*)
   ruins.rs      landmark ruins derived from landscape, seed and headquarters
-crates/vox    dependency-free shapes shared by the pixel atlas and the walk's animal meshes
+crates/vox    dependency-free shapes and palettes for pixel settlers, animals and wares
   shape.rs      signed distance fields and voxel sampling
   models.rs     tools, grips and stances for workers' work poses
   nature.rs     walking poses for pigs and donkeys
@@ -288,9 +288,11 @@ The renderer only reads `World` and sends `Command`s, so the sim can be driven h
 
 - **Pixel settlers** keep their faces and trade outfits in both views. Capped carriers are ready
   before the first frame. Each trade outfit and the bare-headed carrier appear as soon as their
-  walking and carrying frames are ready. Work poses, animals and wares bake in the background.
-- **First-person walk:** explore and build in the same settlement at ground level. The walk uses
-  live models, pixel sprites for people, and all-sided meshes for animals.
+  walking and carrying frames are ready. The map bakes work poses and animals as you play.
+  Wares on carriers, donkeys and flags are ready from the first frame.
+- **First-person walk:** explore and build in the same settlement at ground level. Pixel settlers
+  and [animals](docs/concepts/animals/road-and-pens/README.md) move among live building models.
+  Walk around a donkey to see all 24 views of the animal and its pack.
 - **Modelled illustrations:** buildings, trees, stone heaps and grain fields are made in
   `crates/game/src/live3d/` and baked into map sprites after startup. Paintings in
   `assets/buildings/sprites/illustrated/` serve as menu art, stand-ins and visual references.

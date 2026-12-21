@@ -1,15 +1,27 @@
-//! Reuse each nature mesh across instances, including each animal's walk poses.
+//! Nature meshes, the animal sculpts and their eye-level sprites.
 use super::{gpu::MeshBuffer, occlusion};
-use crate::{live3d, pixfolk};
-use macroquad::prelude::*;
+use crate::live3d;
+use animals::animal_mesh;
 use std::collections::HashMap;
 
-#[derive(Clone, Copy, Hash, PartialEq, Eq)]
+mod animals;
+pub(super) mod sprites;
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub enum Animal {
     Deer { stag: bool },
     PackDonkey,
     Donkey { young: bool },
     Pig { young: bool },
+}
+
+impl Animal {
+    fn size(self) -> f32 {
+        match self {
+            Self::Pig { young: true } | Self::Donkey { young: true } => 0.6,
+            _ => 1.,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Hash, PartialEq, Eq)]
@@ -25,7 +37,20 @@ pub enum Kind {
     },
     Soil,
     Grain(usize),
+    // The standalone model inspector uses the source sculpt. Ordinary walk
+    // and pen views draw the offline sprites without uploading these meshes.
+    #[cfg_attr(not(test), allow(dead_code))]
     Animal(Animal, usize),
+}
+
+impl Kind {
+    // Both passing frames use the planted pose, including when standing still.
+    fn cache_key(self) -> Self {
+        match self {
+            Self::Animal(species, 3) => Self::Animal(species, 1),
+            _ => self,
+        }
+    }
 }
 
 struct Model {
@@ -39,12 +64,12 @@ pub struct Models(HashMap<Kind, Model>);
 
 impl Models {
     pub fn mesh(&mut self, kind: Kind) -> Option<&MeshBuffer> {
-        self.get(kind).mesh.as_ref()
+        self.get(kind.cache_key()).mesh.as_ref()
     }
 
     /// Only requested after the corresponding model has been drawn (and cached).
     pub fn ink(&self, kind: Kind) -> Option<&MeshBuffer> {
-        self.0[&kind].ink.as_ref()
+        self.0[&kind.cache_key()].ink.as_ref()
     }
 
     fn get(&mut self, kind: Kind) -> &Model {
@@ -93,86 +118,166 @@ impl Models {
     }
 }
 
-// Sample the same posed bodies as the pixel atlas. Only the faces on their
-// surface reach the mesh, with chunky cells and the atlas's material palette.
-fn animal_mesh(species: Animal, frame: usize) -> live3d::Geo {
-    let scene = match species {
-        Animal::Deer { stag } => pixfolk::deer_all_round(frame, stag),
-        Animal::PackDonkey => vox::nature::pack_donkey(frame),
-        Animal::Donkey { young } => vox::nature::donkey(frame, young),
-        Animal::Pig { young } => vox::nature::pig(frame, young),
-    };
-    const DENSITY: i32 = 3;
-    let model = vox::shape::voxelize(&scene, DENSITY);
-    let cell = 1. / DENSITY as f32;
-    let origin = vec3(scene.w as f32 * -0.5, scene.d as f32 * -0.5, 0.);
-    let mut geo = live3d::Geo::default();
-    for z in 0..model.h {
-        for y in 0..model.d {
-            for x in 0..model.w {
-                let value = model.get(x, y, z);
-                let Some((mat, _)) = vox::Mat::of(value) else {
-                    continue;
-                };
-                let shade = value - mat.idx(0);
-                let [r, g, b] = pixfolk::walk_albedo((mat, Some(shade)));
-                let center = origin + (vec3(x as f32, y as f32, z as f32) + 0.5) * cell;
-                for (normal, u, v) in [
-                    (IVec3::X, Vec3::Y, Vec3::Z),
-                    (IVec3::Y, Vec3::Z, Vec3::X),
-                    (IVec3::Z, Vec3::X, Vec3::Y),
-                ] {
-                    for sign in [-1, 1] {
-                        let offset = normal * sign;
-                        if model.solid(x + offset.x, y + offset.y, z + offset.z) {
-                            continue;
-                        }
-                        let n = offset.as_vec3();
-                        let middle = center + n * cell * 0.5;
-                        let base = geo.vertices.len() as u32;
-                        for corner in [-u - v, u - v, u + v, -u + v] {
-                            let mut vertex = Vertex::new2(
-                                middle + corner * cell * 0.5,
-                                Vec2::ZERO,
-                                Color::from_rgba(r, g, b, 255),
-                            );
-                            vertex.normal = n.extend(0.);
-                            geo.vertices.push(vertex);
-                        }
-                        let indices = if sign > 0 {
-                            [0, 1, 2, 0, 2, 3]
-                        } else {
-                            [0, 2, 1, 0, 3, 2]
-                        };
-                        geo.indices.extend(indices.map(|i| base + i));
-                    }
-                }
-            }
-        }
-    }
-    geo
-}
+#[cfg(test)]
+const ANIMALS: [Animal; 7] = [
+    Animal::Deer { stag: true },
+    Animal::Deer { stag: false },
+    Animal::PackDonkey,
+    Animal::Donkey { young: false },
+    Animal::Donkey { young: true },
+    Animal::Pig { young: false },
+    Animal::Pig { young: true },
+];
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use macroquad::prelude::*;
+    use std::{collections::HashSet, mem::size_of_val};
+    use vox::nature::{DONKEY_LOAD_Z, GRAZE, WALK_FRAMES};
+
     #[test]
-    fn pixel_animals_have_solid_all_sided_walk_poses() {
-        for species in [
-            Animal::Deer { stag: true },
-            Animal::PackDonkey,
-            Animal::Pig { young: true },
-            Animal::Donkey { young: false },
-        ] {
-            let a = animal_mesh(species, 0);
-            let b = animal_mesh(species, 2);
-            assert_ne!(
-                a.vertices.iter().map(|v| v.position).collect::<Vec<_>>(),
-                b.vertices.iter().map(|v| v.position).collect::<Vec<_>>()
-            );
-            for n in [Vec3::X, Vec3::Y, Vec3::Z, -Vec3::X, -Vec3::Y, -Vec3::Z] {
-                assert!(a.vertices.iter().any(|v| v.normal.truncate() == n));
+    fn all_walk_animals_are_solid_grounded_and_fit_the_mesh_cache() {
+        let mut keys = HashSet::new();
+        let (mut vertices, mut triangles, mut bytes) = (0, 0, 0);
+        for animal in ANIMALS {
+            let count = WALK_FRAMES + usize::from(matches!(animal, Animal::Deer { .. }));
+            for frame in 0..count {
+                let mesh = animal_mesh(animal, frame);
+                assert!(mesh.vertices.iter().all(|v| v.position.is_finite()
+                    && v.position.z >= 0.
+                    && v.normal.is_finite()
+                    && v.normal.truncate().is_normalized()));
+                let (lo, hi) = mesh.bounds();
+                assert_eq!(lo.z, 0.);
+                assert!(lo.x >= -3.4 && hi.x <= 4.9 && lo.y >= -1.9 && hi.y <= 1.9 && hi.z < 10.);
+                for n in [Vec3::X, Vec3::Y, Vec3::Z, -Vec3::X, -Vec3::Y, -Vec3::Z] {
+                    assert!(
+                        mesh.vertices
+                            .iter()
+                            .any(|v| v.normal.truncate().dot(n) > 0.88)
+                    );
+                }
+                let (faces, rest) = mesh.indices.as_chunks::<3>();
+                assert!(rest.is_empty());
+                for face in faces {
+                    let [a, b, c] = face.map(|i| mesh.vertices[i as usize].position);
+                    assert!((b - a).cross(c - a).length_squared() > 1e-12);
+                }
+                if keys.insert(Kind::Animal(animal, frame).cache_key()) {
+                    vertices += mesh.vertices.len();
+                    triangles += mesh.indices.len() / 3;
+                    bytes += size_of_val(mesh.vertices.as_slice())
+                        + size_of_val(mesh.indices.as_slice());
+                }
             }
+        }
+        eprintln!(
+            "{} walk poses, {vertices} vertices, {triangles} triangles, {bytes} bytes",
+            keys.len()
+        );
+        // Previously 30 separately uploaded poses took 3,595,360 bytes.
+        assert_eq!(keys.len(), 23);
+        assert!(bytes < 2 * 1024 * 1024);
+    }
+
+    #[test]
+    fn hooves_keep_the_diagonal_stride_and_idle_is_the_passing_pose() {
+        let idle = crate::figures::walk_frame(false, 0.);
+        for animal in ANIMALS {
+            let reach = match animal {
+                Animal::Pig { young: true } => 0.27,
+                Animal::Pig { young: false } => 0.45,
+                Animal::Deer { .. } => 0.9,
+                Animal::Donkey { young: true } => 0.48,
+                _ => 0.8,
+            };
+            let rest = animal_mesh(animal, idle);
+            let span = |g: &live3d::Geo, s: f32| {
+                g.vertices
+                    .iter()
+                    .map(|v| v.position)
+                    .filter(|p| p.z == 0. && p.y * s > 0.)
+                    .fold(vec2(f32::INFINITY, f32::NEG_INFINITY), |r, p| {
+                        vec2(r.x.min(p.x), r.y.max(p.x))
+                    })
+            };
+            for (frame, phase) in [1., 0., -1., 0.].into_iter().enumerate() {
+                let pose = animal_mesh(animal, frame);
+                if phase == 0. {
+                    assert!(
+                        pose.vertices
+                            .iter()
+                            .map(|v| v.position)
+                            .eq(rest.vertices.iter().map(|v| v.position))
+                    );
+                }
+                for s in [-1., 1.] {
+                    let feet = span(&rest, s);
+                    assert!(feet.x < 0. && feet.y > 0.);
+                    let shift = span(&pose, s) - feet;
+                    assert!(shift.abs_diff_eq(vec2(-1., 1.) * s * reach * phase, 1e-5));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_young_are_scaled_from_the_hooves() {
+        for frame in 0..WALK_FRAMES {
+            for pair in [
+                [false, true].map(|young| Animal::Pig { young }),
+                [false, true].map(|young| Animal::Donkey { young }),
+            ] {
+                let [adult, young] = pair.map(|a| animal_mesh(a, frame));
+                assert_eq!(adult.indices, young.indices);
+                assert!(
+                    adult
+                        .vertices
+                        .iter()
+                        .zip(&young.vertices)
+                        .all(|(a, b)| b.position == a.position * 0.6)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_pack_has_a_level_platform_centered_under_the_ware() {
+        for frame in 0..WALK_FRAMES {
+            let pack = animal_mesh(Animal::PackDonkey, frame);
+            for x in [-1., 1.] {
+                for y in [-1., 1.] {
+                    assert!(pack.vertices.iter().any(|v| v.normal.truncate() == Vec3::Z
+                        && v.position.z == DONKEY_LOAD_Z
+                        && v.position.x * x > 0.8
+                        && v.position.y * y > 0.7));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn grazing_lowers_the_nose_to_the_grass_but_keeps_the_hooves_planted() {
+        for stag in [false, true] {
+            let deer = Animal::Deer { stag };
+            let up = animal_mesh(deer, 1);
+            let down = animal_mesh(deer, GRAZE);
+            let feet = |g: &live3d::Geo| {
+                g.vertices
+                    .iter()
+                    .map(|v| v.position)
+                    .filter(|p| p.z == 0.)
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(feet(&up), feet(&down));
+            assert!(up.bounds().1.z > if stag { 9. } else { 8. });
+            assert!(down.bounds().1.z < 5.4);
+            assert!(
+                down.vertices
+                    .iter()
+                    .any(|v| v.position.x > 3.1 && v.position.z < 0.20)
+            );
         }
     }
 }

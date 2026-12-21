@@ -21,10 +21,12 @@
 //! - the shirt comes again on its own layer in neutral greys, tinted per trade when drawn.
 //!
 //! Capped carriers and counter staff ([`Settlers`]) bake before the first frame. The
-//! bare-headed carrier variant, trade walkers, work poses, animals and wares ray-march and upload
+//! bare-headed carrier variant, trade walkers, work poses and map animals ray-march and upload
 //! incrementally within a frame budget ([`PixelBake`]). Sprites from here are [`Sprite::pixel`]s:
 //! `Sprite::place` scales them all by the same whole number of device pixels per texel
 //! ([`crate::art::pixel_texel`]) and snaps them to the pixel grid.
+
+pub mod wares;
 
 use crate::art::Sprite;
 use crate::figures::{FACINGS, PX_PER_WORLD, facing, walk_frame};
@@ -32,7 +34,6 @@ use crate::live3d::Mat as LMat;
 use macroquad::prelude::Vec2;
 use vox::models::{self, POSE_FRAMES, Pose};
 use vox::nature::{self, GRAZE, WALK_FRAMES};
-use vox::props::{self, WARE_DETAIL, WARES};
 #[cfg(test)]
 use vox::shape::Sdf;
 use vox::shape::{Field, Paint, Scene, V3};
@@ -264,9 +265,6 @@ fn palette_for(trade: Trade, variant: usize) -> Palette {
         moustache,
     }
 }
-
-/// Wares are drawn larger than true to scale: carriers bear loads nearly as wide as themselves.
-const WARE_ENLARGE: f32 = 2.0;
 
 /// One model rendered: the figure, the texels of its tinted material on their own, and where the
 /// centre of its footprint lands (whole texels, so the figure sits on the pixel grid).
@@ -1023,8 +1021,6 @@ pub struct PixelFolk {
     donkey: Vec<Vec<Sprite>>,
     /// `[donkey * 2 + young][facing][frame]`: pigs and donkeys in their pens.
     herd: Vec<Vec<Vec<Sprite>>>,
-    /// The wares, by [`WARES`] index.
-    wares: Vec<Sprite>,
 }
 
 /// Height of the cap under a load, in model units.
@@ -1394,12 +1390,6 @@ pub(crate) fn deer(frame: usize, stag: bool, facing: u32) -> Scene {
     deer_with_head(frame, stag, 1.5 * towards_camera(facing))
 }
 
-/// The deer for the first-person walk, seen from every side: grazing, its head goes straight
-/// down in front instead of turning towards one camera.
-pub(crate) fn deer_all_round(frame: usize, stag: bool) -> Scene {
-    deer_with_head(frame, stag, 0.0)
-}
-
 /// A deer whose grazing head is turned `aside` along its y: a sprite turns it out from behind
 /// the rump towards the camera.
 fn deer_with_head(frame: usize, stag: bool, aside: f32) -> Scene {
@@ -1630,7 +1620,7 @@ impl<'a> Walkers<'a> {
     }
 }
 
-/// The remaining poses, trade outfits, animals and wares, in the order [`PixelFolk::from_uploaded`]
+/// The remaining poses, trade outfits and animals, in the order [`PixelFolk::from_uploaded`]
 /// takes them.
 fn jobs() -> Vec<Job> {
     let mut jobs: Vec<Job> = Vec::new();
@@ -1709,11 +1699,6 @@ fn jobs() -> Vec<Job> {
                 }
             }
         }
-    }
-    for i in 0..WARES.len() {
-        jobs.push(Box::new(move || {
-            Baked::Single(render(&props::ware(i), WARE_DETAIL / WARE_ENLARGE, None))
-        }));
     }
     jobs
 }
@@ -1867,7 +1852,6 @@ impl PixelFolk {
         let deer = Vec::from_fn(2, |_| animal(GRAZE + 1));
         let donkey = animal(WALK_FRAMES);
         let herd = Vec::from_fn(4, |_| animal(WALK_FRAMES));
-        let wares = take_sprite(&mut it, WARES.len());
         debug_assert!(it.next().is_none(), "every uploaded item was consumed");
         PixelFolk {
             walking,
@@ -1875,7 +1859,6 @@ impl PixelFolk {
             deer,
             donkey,
             herd,
-            wares,
         }
     }
 
@@ -1913,11 +1896,6 @@ impl PixelFolk {
         phase: f32,
     ) -> &Sprite {
         &self.herd[donkey as usize * 2 + young as usize][facing(dir)][walk_frame(moving, phase)]
-    }
-
-    /// Ware `i` (by [`WARES`] index).
-    pub fn ware(&self, i: usize) -> &Sprite {
-        &self.wares[i]
     }
 }
 
@@ -2386,7 +2364,7 @@ mod tests {
         for _ in 0..5 {
             rows.push((take_single(&mut it, FACINGS * WALK_FRAMES), [255, 255, 255]));
         }
-        rows.push((take_single(&mut it, WARES.len()), [255, 255, 255]));
+        rows.push((wares::images(), [255, 255, 255]));
 
         let gap = 2;
         let width = rows

@@ -1753,23 +1753,15 @@ impl Game {
         }
     }
 
-    /// A ware lying on the ground at `p`: its pixel sprite once baked, simple icon until then.
+    /// A ware lying on the ground at `p`.
     fn draw_ground_ware(&self, p: Vec2, z: f32, w: Ware) {
-        match self.art.pixel_folk() {
-            Some(px) => {
-                let sprite = px.ware(ware_index(w));
-                sprite.draw(sprite.place(p, z), WHITE);
-            }
-            None => draw_ware(p, z, w),
-        }
+        let sprite = &self.art.ware(w).sprite;
+        sprite.draw(sprite.place(p, z), WHITE);
     }
 
-    /// Shadow of a pixel ware lying on the ground at `p`.
     fn draw_ground_ware_shadow(&self, p: Vec2, z: f32, w: Ware, offset: Vec2) {
-        if let Some(px) = self.art.pixel_folk() {
-            let sprite = px.ware(ware_index(w));
-            sprite.draw_shadow(sprite.place(p, z), 1.0, offset);
-        }
+        let sprite = &self.art.ware(w).sprite;
+        sprite.draw_shadow(sprite.place(p, z), 1.0, offset);
     }
 
     fn draw_flag(&self, f: u32, z: f32) {
@@ -2043,14 +2035,10 @@ impl Game {
         // the folk are really drawn at, and its shadow cast from `p`'s ground.
         let load = |w: Ware, p: Vec2, top: f32| {
             let anchor = p - vec2(0.0, top) * pixfolk::zoom(z);
-            if let Some(px) = folk {
-                let load = px.ware(ware_index(w));
-                let mut at = load.place(anchor, z);
-                at.ground = p.y;
-                draw(load, at, WHITE);
-            } else if shadow.is_none() {
-                draw_ware(anchor, z, w);
-            }
+            let load = &self.art.ware(w).sprite;
+            let mut at = load.place(anchor, z);
+            at.ground = p.y;
+            draw(load, at, WHITE);
         };
         // A figure, its shirt tinted, and a ware on its head.
         let figure = |(body, cloth): (&art::Sprite, &art::Sprite),

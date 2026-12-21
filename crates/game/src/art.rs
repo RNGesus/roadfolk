@@ -484,6 +484,7 @@ impl Sprite {
 pub struct Art {
     illustrated: IllustratedArt,
     pub settlers: crate::pixfolk::Settlers,
+    wares: std::cell::OnceCell<[crate::pixfolk::wares::WareArt; sim::Ware::COUNT]>,
     pub vapour: Texture2D,
     pixel_folk: Option<crate::pixfolk::PixelFolk>,
     pixel_bake: Option<crate::pixfolk::PixelBake>,
@@ -810,6 +811,7 @@ impl Art {
         Art {
             illustrated: IllustratedArt::load(hq_size),
             settlers: crate::pixfolk::Settlers::bake(),
+            wares: std::cell::OnceCell::new(),
             vapour: crate::live3d::ruins::vapour_texture(),
             pixel_folk: None,
             pixel_bake: Some(crate::pixfolk::PixelBake::new()),
@@ -934,7 +936,12 @@ impl Art {
         }
     }
 
-    /// Work poses, pixel animals and wares, once their sprites are rendered.
+    /// Both cameras share the same small set of loads from the first frame.
+    pub fn ware(&self, w: sim::Ware) -> &crate::pixfolk::wares::WareArt {
+        &self.wares.get_or_init(crate::pixfolk::wares::WareArt::load)[crate::ware_index(w)]
+    }
+
+    /// Work poses and pixel animals, once their sprites are rendered.
     pub fn pixel_folk(&self) -> Option<&crate::pixfolk::PixelFolk> {
         self.pixel_folk.as_ref()
     }
