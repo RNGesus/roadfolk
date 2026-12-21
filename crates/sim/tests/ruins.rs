@@ -241,6 +241,64 @@ fn an_older_save_keeps_a_foresters_reserved_work_site() {
     );
 }
 
+/// A farmer on the way to sow the tile an arch would take keeps the arch off it (#113): only
+/// planting work rules out an arch, and a field sown on an arch would move it on the next load.
+#[test]
+fn an_older_save_keeps_a_farmers_sowing_site_off_the_arch() {
+    let mut world = World::new(7);
+    let target = world.ruins.hq_arch().unwrap();
+    let home = (0..world.map.len() as NodeId)
+        .find(|&n| {
+            (3..=4).contains(&world.map.dist(n, target)) && world.can_place(BuildingKind::Farm, n)
+        })
+        .unwrap();
+    world
+        .apply(Command::PlaceBuilding(BuildingKind::Farm, home))
+        .unwrap();
+    let building = (world.buildings.len() - 1) as u32;
+
+    // Save just before the farmer arrives at the empty tile, from before arches existed.
+    world.ruins = Ruins::default();
+    world.reserved[target as usize] = true;
+    let from = world
+        .map
+        .neighbors(target)
+        .find(|&n| world.map.dist(n, home) < world.map.dist(target, home))
+        .unwrap();
+    let mut walker = Walker::new(from);
+    walker.next = Some(target);
+    walker.step = STEP_TICKS - 1;
+    world.buildings[building as usize].worker = Some(world.workers.len() as u32);
+    world.workers.push(Worker {
+        building,
+        kind: BuildingKind::Farm,
+        walker,
+        state: WorkerState::GoingOut,
+        timer: 0,
+        target: Some(target),
+        carrying: None,
+        prey: None,
+    });
+
+    let mut loaded = World::from_bytes(&world.to_bytes()).unwrap();
+    let arch = loaded.ruins.hq_arch();
+    assert!(arch.is_some_and(|a| a != target), "{arch:?}");
+    for _ in 0..200 {
+        if matches!(loaded.map.object[target as usize], Object::Field { .. }) {
+            break;
+        }
+        loaded.tick();
+    }
+    assert!(matches!(
+        loaded.map.object[target as usize],
+        Object::Field { .. }
+    ));
+    assert_eq!(
+        loaded.ruins,
+        World::from_bytes(&loaded.to_bytes()).unwrap().ruins
+    );
+}
+
 /// The ruin sites of a fresh world at `seed`, leaving out the one at `node`.
 fn world_new_without(seed: u64, node: NodeId) -> Vec<NodeId> {
     World::new(seed)

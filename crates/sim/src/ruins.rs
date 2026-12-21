@@ -167,7 +167,7 @@ impl Ruins {
 
     /// The ruins of a loaded world. The untouched objects and deposits come from regenerating its
     /// map, so neither what was built nor what was mined before saving moves a ruin (#100). A ruin
-    /// whose footprint an older save has occupied or reserved for work is left out.
+    /// whose footprint an older save has occupied or reserved for planting is left out.
     pub(crate) fn of_loaded(world: &World) -> Ruins {
         let map = &world.map;
         let fresh = Map::generate(map.w, map.h, world.seed);

@@ -546,23 +546,23 @@ fn heights_beyond_any_i32_are_refused() {
     }
 }
 
-/// A hunter's hut within reach of `arch`, built and staffed through ordinary play with its flag
-/// and road off `keep_clear`, and an animal steered onto `arch` until the hunter goes out for it.
-/// Animals may amble onto an arch tile themselves ([`Ruins::can_step`] only keeps them out of a
-/// ruin's siting disc); the steering just saves waiting for one to. Returns the world a few steps
-/// into the hunt.
-fn hunting_on(mut world: World, arch: NodeId, keep_clear: &[NodeId]) -> World {
+/// A hunter's hut within reach of `spot` (an arch, or a tile inside a future ruin), built and
+/// staffed through ordinary play with its flag and road off `keep_clear`, and an animal steered
+/// onto `spot` until the hunter goes out for it. Animals may amble onto an arch tile themselves
+/// ([`Ruins::can_step`] only keeps them out of a ruin's siting disc); the steering just saves
+/// waiting for one to. Returns the world a few steps into the hunt.
+fn hunting_on(mut world: World, spot: NodeId, keep_clear: &[NodeId]) -> World {
     let from = world
         .map
-        .neighbors(arch)
+        .neighbors(spot)
         .find(|&n| world.map.terrain[n as usize] == Terrain::Grass)
-        .expect("grass beside the arch");
-    assert!(world.ruins.can_step(&world.map, from, arch));
+        .expect("grass beside the spot");
+    assert!(world.ruins.can_step(&world.map, from, spot));
     let mut sites: Vec<NodeId> = (0..world.map.len() as NodeId)
-        .filter(|&n| (3..=6).contains(&world.map.dist(n, arch)))
+        .filter(|&n| (3..=6).contains(&world.map.dist(n, spot)))
         .filter(|&n| world.can_place(BuildingKind::Hunter, n))
         .collect();
-    sites.sort_by_key(|&n| (world.map.dist(n, arch), n));
+    sites.sort_by_key(|&n| (world.map.dist(n, spot), n));
     let hut = sites
         .into_iter()
         .find_map(|n| {
@@ -581,7 +581,7 @@ fn hunting_on(mut world: World, arch: NodeId, keep_clear: &[NodeId]) -> World {
                 b
             })
         })
-        .expect("a connected hunter's hut near the arch");
+        .expect("a connected hunter's hut near the spot");
     let prey = *world.animals.keys().next().expect("an animal");
     for _ in 0..40_000 {
         world.tick();
@@ -589,24 +589,24 @@ fn hunting_on(mut world: World, arch: NodeId, keep_clear: &[NodeId]) -> World {
             continue;
         };
         let worker = &world.workers[wi as usize];
-        if worker.target == Some(arch) && worker.prey == Some(prey) {
+        if worker.target == Some(spot) && worker.prey == Some(prey) {
             // A few steps out, well before the hunt ends.
             run(&mut world, 2 * STEP_TICKS);
             let worker = &world.workers[wi as usize];
-            assert_eq!(worker.target, Some(arch));
+            assert_eq!(worker.target, Some(spot));
             assert!(matches!(
                 worker.state,
                 WorkerState::GoingOut | WorkerState::Working
             ));
-            assert!(world.reserved[arch as usize]);
+            assert!(world.reserved[spot as usize]);
             return world;
         }
         if worker.state == WorkerState::Inside {
             let a = world.animals.get_mut(&prey).expect("the prey lives");
-            a.walker = Walker::new(arch);
+            a.walker = Walker::new(spot);
         }
     }
-    panic!("the hunter never went out for the animal on the arch");
+    panic!("the hunter never went out for the animal on the spot");
 }
 
 /// #113: the hunter reserves the prey's tile for the whole hunt, and loading used to count any
