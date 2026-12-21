@@ -67,12 +67,48 @@ pub const NW: usize = 4;
 pub const NE: usize = 5;
 
 /// The map's object grid. Young plants are normally sparse. Remember their indices
-/// between ticks, but invalidate on *any* external write, including direct tile edits.
-/// This index is derived, never serialized or included in the world checksum.
-#[derive(Clone)]
+/// between ticks, and track a derived layout revision for tree/field/rock occupancy
+/// changes, invalidating on *any* external write including direct tile edits.
+/// Both indices are derived, never serialized or included in the world checksum.
 pub struct MapObjects {
     cells: Vec<Object>,
     growing: Option<Vec<usize>>,
+    layout_revision: u64,
+}
+
+fn next_layout_revision() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+#[inline]
+fn is_growing(object: Object) -> bool {
+    match object {
+        Object::Tree { age } => age < TREE_MATURE,
+        Object::Field { age } => age < GRAIN_RIPE,
+        _ => false,
+    }
+}
+
+#[inline]
+fn layout_extent(object: Object) -> Option<u16> {
+    match object {
+        Object::Tree { .. } => Some(256),
+        Object::Field { .. } => Some(257),
+        Object::Rock { amount } => Some(u16::from(amount)),
+        _ => None,
+    }
+}
+
+impl Clone for MapObjects {
+    fn clone(&self) -> Self {
+        Self {
+            cells: self.cells.clone(),
+            growing: self.growing.clone(),
+            layout_revision: next_layout_revision(),
+        }
+    }
 }
 
 impl From<Vec<Object>> for MapObjects {
@@ -80,6 +116,7 @@ impl From<Vec<Object>> for MapObjects {
         Self {
             cells,
             growing: None,
+            layout_revision: next_layout_revision(),
         }
     }
 }
@@ -95,6 +132,7 @@ impl std::ops::Deref for MapObjects {
 impl std::ops::DerefMut for MapObjects {
     fn deref_mut(&mut self) -> &mut Self::Target {
         self.growing = None;
+        self.layout_revision = next_layout_revision();
         &mut self.cells
     }
 }
@@ -118,6 +156,36 @@ impl<'a> IntoIterator for &'a mut MapObjects {
 }
 
 impl MapObjects {
+    /// Write one cell while keeping the derived growing-plant index and layout revision up to date.
+    pub fn set(&mut self, index: usize, object: Object) {
+        let old = self.cells[index];
+        if old == object {
+            return;
+        }
+        self.cells[index] = object;
+        if layout_extent(old) != layout_extent(object) {
+            self.layout_revision = next_layout_revision();
+        }
+        if let Some(active) = &mut self.growing {
+            let was = is_growing(old);
+            let now = is_growing(object);
+            if !was && now {
+                active.push(index);
+            } else if was
+                && !now
+                && let Some(pos) = active.iter().position(|&i| i == index)
+            {
+                active.swap_remove(pos);
+            }
+        }
+    }
+
+    /// Derived revision incremented when tree/field/rock occupancy or rock amount changes
+    /// (unchanged by growth age ticks). Never serialized or included in the world checksum.
+    pub fn layout_revision(&self) -> u64 {
+        self.layout_revision
+    }
+
     pub(crate) fn grow(&mut self) {
         // Advance exactly one tick, returning whether another tick is needed.
         fn advance(object: &mut Object) -> bool {
@@ -431,4 +499,76 @@ fn smooth(t: f32) -> f32 {
 
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn map_objects_set_tracks_growing_and_layout_revision() {
+        let mut objects = MapObjects::from(vec![
+            Object::None,
+            Object::Tree {
+                age: TREE_MATURE - 2,
+            },
+            Object::Rock { amount: 2 },
+        ]);
+        let rev0 = objects.layout_revision();
+
+        // First grow populates the growing index without bumping layout_revision.
+        objects.grow();
+        assert_eq!(objects.layout_revision(), rev0);
+        assert_eq!(
+            objects[1],
+            Object::Tree {
+                age: TREE_MATURE - 1
+            }
+        );
+        assert!(objects.growing.is_some());
+
+        // Planting a young field updates both the growing index and layout_revision incrementally.
+        objects.set(
+            0,
+            Object::Field {
+                age: GRAIN_RIPE - 1,
+            },
+        );
+        let rev1 = objects.layout_revision();
+        assert_ne!(rev1, rev0);
+        assert!(objects.growing.is_some());
+
+        // Maturing both cells drains the growing list without touching layout_revision.
+        objects.grow();
+        assert_eq!(objects.layout_revision(), rev1);
+        assert_eq!(objects[0], Object::Field { age: GRAIN_RIPE });
+        assert_eq!(objects[1], Object::Tree { age: TREE_MATURE });
+        assert_eq!(objects.growing.as_deref(), Some(&[][..]));
+
+        // Quarrying rock changes rock amount and bumps layout_revision; no-op set does not.
+        objects.set(2, Object::Rock { amount: 1 });
+        let rev2 = objects.layout_revision();
+        assert_ne!(rev2, rev1);
+        objects.set(2, Object::Rock { amount: 1 });
+        assert_eq!(objects.layout_revision(), rev2);
+
+        // Replacing a mature tree with a young tree keeps the same layout extent (Tree) while
+        // re-registering it in the growing index, and cutting removes it cleanly.
+        objects.set(1, Object::Tree { age: 0 });
+        assert_eq!(objects.layout_revision(), rev2);
+        assert_eq!(objects.growing.as_deref(), Some(&[1][..]));
+        objects.set(1, Object::None);
+        let rev3 = objects.layout_revision();
+        assert_ne!(rev3, rev2);
+        assert_eq!(objects.growing.as_deref(), Some(&[][..]));
+
+        // Clones get distinct revisions so caches cannot collide across world instances.
+        let cloned = objects.clone();
+        assert_ne!(cloned.layout_revision(), rev3);
+
+        // DerefMut falls back to invalidating the growing index and bumping layout_revision.
+        objects[0] = Object::None;
+        assert!(objects.growing.is_none());
+        assert_ne!(objects.layout_revision(), rev3);
+    }
 }

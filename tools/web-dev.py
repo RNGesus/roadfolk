@@ -40,6 +40,8 @@ OUT = ROOT / "target" / "web"
 TARGET = "wasm32-unknown-unknown"
 WATCHED = [ROOT / "crates", ROOT / "web", ROOT / "assets" / "buildings" / "sprites" / "illustrated",
            ROOT / "assets" / "buildings" / "mill3d", ROOT / "assets" / "icon.svg",
+           ROOT / "assets" / "walk-settlers.png", ROOT / "assets" / "walk-animals.png",
+           ROOT / "assets" / "wares.png", ROOT / "vendor" / "miniquad",
            ROOT / "Cargo.toml", ROOT / "Cargo.lock"]
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 TUNE = ROOT / "assets" / "tune.txt"

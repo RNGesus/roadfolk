@@ -5,8 +5,6 @@ import { branchFlags, browser, click, controller, gateOf, hexDistance, key, move
 import { drawRoad, splitRoad } from "./place-flag.mjs";
 import { interruptSignal, parseTile } from "./walk-to.mjs";
 
-export { browser, click, move, resume, same };
-
 const USAGE = "Usage: node tools/place.mjs --session NAME KIND [--near COL,ROW] [--connect | --connect-to COL,ROW] [--spread N] [--split] [--no-pause]\n" +
   "       node tools/place.mjs --session NAME KIND --pod N [--split] [--no-pause]";
 

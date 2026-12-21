@@ -191,12 +191,13 @@ save), **Demos**, **New game**, **Load game**, **Save game** (in game) and **Opt
 ## Economy
 Every building kind is one row in the table in `crates/sim/src/economy.rs` (size, category, cost, and a job:
 warehouse, works office, field worker, workshop, mine or dig).
-- **Sizes.** Small and medium buildings take one node (medium needs its neighbours free of trees and rocks),
-  large ones (farm, pig farm, donkey breeder) also cover the W, E, NW and NE nodes, mines need mountain.
-  While placing, legal sites show the selected building's size.
+- **Sizes.** Small and medium buildings take one node (medium needs its neighbours free of trees and rocks;
+  pig farm and donkey breeder are medium), large ones (farm) also cover the W, E, NW and NE nodes, mines
+  need mountain. While placing, legal sites show the selected building's size.
 - **Chains.** Wood → sawmill; quarry; fisher, hunter (chases deer), farm (sows and reaps fields) → mill →
-  bakery (+ water from a well); pig farm → slaughterhouse; brewery; coal, iron, gold and granite mines →
-  iron smelter → toolmaker, armory (swords and shields), mint.
+  bakery (+ water from a well); pig farm → slaughterhouse; brewery; iron ore + coal → iron smelter → iron
+  → toolmaker (with planks) and armory (with coal, for swords and shields); gold + coal → mint;
+  granite mine → stone.
 - **Build menu tooltips** show the build cost, what one cycle uses and makes, and the time per ware relative
   to a sawmill plank (1x), rounded to 0.5x / 1x / 1.5x / 2x / 3x / 4x… (`BuildingKind::cycle_ticks`; field
   workers include their walk and rest).
@@ -219,13 +220,16 @@ warehouse, works office, field worker, workshop, mine or dig).
   donkey breeder (via a warehouse) joins the carrier as a second porter. It walks from the nearest warehouse
   that has one along the roads to the middle of its road (`World::route_to_road`); if the road is split on
   the way, it re-plans its walk to the half where the road began.
-- **Works Office.** Its board lists stalled sites and consumers as **route disconnected**, **stock unavailable**,
-  **delayed on the road** (naming the bottleneck flag) or **on the road** (with an ETA). A tool trade's
-  worker shows as **no tool in any storehouse** or **worker on the road** (with an ETA). Click an issue to pin it;
-  on the map the view also jumps there. The figures come from `crates/sim/src/metrics.rs`, an observer that never changes
-  `World::checksum` or saves: a delivery is congested above 4× its free-flow walking time;
-  a good waiting at a flag is busy after 10 s and stalled after 25 s. `--demo disconnected|long-road|bottleneck|shortage`
-  builds each case on purpose (`crates/sim/tests/transport_demos.rs`).
+- **Works Office.** Its board lists four issue labels: **DISCONNECTED** (no road to a storehouse), **DELAYED**
+  (a requested ware waiting at a bottleneck flag, which it names), **BOTTLENECK** (a busy or stalled flag, or
+  one with blocked carriers) and **NO STOCK** (no reachable storehouse has the ware). The building inspector
+  shows a delivery still **on the road** (with an ETA; `+N on the way` on a working building) and an unstaffed
+  tool trade as **no tool in any storehouse** or **worker on the road** (with an ETA); these are inspector
+  messages, not board labels. Click an issue to pin it; on the map the view also jumps there. The figures come
+  from `crates/sim/src/metrics.rs`, an observer that never changes `World::checksum` or saves: a delivery is
+  congested above 4× its free-flow walking time; a good waiting at a flag is busy after 10 s and stalled after
+  25 s. `--demo disconnected|long-road|bottleneck|shortage` builds each case on purpose
+  (`crates/sim/tests/transport_demos.rs`).
 - **Map.** Each start has a flat core, a mountain with all four ores at distance 12 and a lake at distance 10,
   whatever the map size.
 
@@ -377,7 +381,9 @@ For repeatable [performance comparisons](docs/performance.md), use a fixed map, 
 
 The walk test uses a fixed seed and disables saves. It checks movement, map orientation, first-person
 picking, placing a well, connecting it to headquarters and completing construction. It exits nonzero
-on failure. In full mode it writes placement, route, construction, wildlife and settlement PNGs to `target/walk-test/`.
+on failure. In full mode it writes seven PNGs to `target/walk-test/`: `settlement-placement.png`,
+`settlement-route.png`, `settlement-construction.png`, `settlement-wildlife.png`, `settlement-stock.png`,
+`settlement-stock-map.png` and `settlement.png`.
 Last it opens the stock from the headquarters on foot and sets stock targets with the panel's buttons, on foot
 (`settlement-stock.png`) and on the map (`settlement-stock-map.png`).
 To save the PNGs elsewhere, use `./tools/test-walk.sh --full DIR` or the shorthand `./tools/test-walk.sh DIR`.
@@ -398,11 +404,12 @@ the ruin farthest from the headquarters, then on foot looks at the headquarters'
 with E, clicks the ruin and lands on its landing; it checks the trip back is refused during the 600-tick
 cooldown, runs the cooldown out and travels home. Each step asserts on the walker's `?agent` fields
 (`atPortal`, `facingPortal`, `portalMenu`, `travelTargets`, `portalCooldown`). Besides the dig stages it
-checks the dormant crystal, lit oval and headquarters arch have baked. It captures the crystal before
-the first dig in `portal-dormant.png`, then writes `portal-map.png` at headquarters, `portal-ruin-map.png` at
-the ruin, `portal-home.png` (looking at the headquarters' arch), `portal-home-wide.png`,
-`portal-home-menu.png`, `portal-cooldown.png`, `portal-ruin.png`, `portal-ruin-wide.png`,
-`portal-ruin-menu.png`, `portal-home-close.png`, `portal-ruin-close.png` and `portal.png`.
+checks the dormant crystal, lit oval and headquarters arch have baked. It captures the ruin notice in
+`portal-found.png`, the dormant crystal before the first dig in `portal-dormant.png` and the site panel
+during the dig in `portal-site.png`, then writes `portal-ruin-map.png` at the ruin, `portal-map.png` at
+headquarters, `portal-home.png` (looking at the headquarters' arch), `portal-home-wide.png`,
+`portal-home-close.png`, `portal-home-menu.png`, `portal-cooldown.png`, `portal-ruin.png`,
+`portal-ruin-wide.png`, `portal-ruin-close.png`, `portal-ruin-menu.png` and `portal.png`.
 
 A world exported from a live `?agent` trial (`tools/export-save.mjs`) replays headlessly with
 `ROADFOLK_SAVE=target/steer/final.rfworld cargo test -p sim --test replay -- --ignored --nocapture`;
@@ -421,11 +428,13 @@ once (reusing Cargo's cache) and renders the 1600×1000 reference set with seed 
 - `demo.png`: settlement after 12,000 simulation ticks, zoom 2.8.
 - `buildings.png` and `nature.png`: overhead lineups at zoom 1.5 and 2.8 respectively.
 - `walk-lineup/`: four views each of the Mill, Bakery and Well.
-- `walk-test/`: the five walk-test frames listed above.
+- `walk-test/`: the walk-test frames listed above; `tools/shots.py` checks and prints the five core
+  frames (`settlement-placement.png`, `settlement-route.png`, `settlement-construction.png`,
+  `settlement-wildlife.png` and `settlement.png`).
 
 Compare on the same machine and Mesa version. Captures use software rendering and a fixed 60 Hz
 frame clock; interactive play (including the browser) still uses real time. Capture needs a new or
-empty directory and prints one line per PNG.
+empty directory and prints one line per checked PNG.
 
 With these tools in the baseline commit and your changes not yet committed:
 

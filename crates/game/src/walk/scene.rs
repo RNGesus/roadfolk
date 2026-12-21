@@ -660,6 +660,10 @@ pub struct Scene {
     puff: Texture2D,
     haze: Texture2D,
     vapour: Texture2D,
+    /// Reused scratch buffers, so per-frame dots and ink batches keep their capacity.
+    dots: Vec<ruins::Dot>,
+    scenery_inks: Vec<(Kind, Instance)>,
+    ruin_inks: Vec<((RuinKind, u8), Option<usize>, Instance)>,
 }
 
 impl Scene {
@@ -691,6 +695,9 @@ impl Scene {
             puff: puff_texture(false),
             haze: puff_texture(true),
             vapour: live3d::ruins::vapour_texture(),
+            dots: Vec::new(),
+            scenery_inks: Vec::new(),
+            ruin_inks: Vec::new(),
         }
     }
 
@@ -1088,7 +1095,8 @@ impl Scene {
         self.draw_yards(&view, &game.world.map, &visible, &mut budget);
         self.draw_scenery(&view, &game.world.map, &visible);
         self.draw_ruins(&view, game, &visible);
-        let mut dots = Vec::new();
+        let mut dots = std::mem::take(&mut self.dots);
+        dots.clear();
         for (g, kind) in super::portals::markers(&game.world) {
             let at = g.at;
             if visible(at) {
@@ -1114,7 +1122,9 @@ impl Scene {
         self.draw_folk(&view, game, right.extend(0.), forward, &visible, None);
         self.draw_placement(&view, game, &mut budget);
         gl_use_default_material();
-        self.draw_fx(game, cam, right.extend(0.), &visible, dots);
+        self.draw_fx(game, cam, right.extend(0.), &visible, &mut dots);
+        dots.clear();
+        self.dots = dots;
         set_default_camera();
     }
 
@@ -1127,7 +1137,7 @@ impl Scene {
         cam: &Camera3D,
         right: Vec3,
         visible: &impl Fn(Vec3) -> bool,
-        mut dots: Vec<ruins::Dot>,
+        dots: &mut Vec<ruins::Dot>,
     ) {
         use crate::fx::Look;
         use live3d::Emit;
@@ -1206,16 +1216,16 @@ impl Scene {
                 toward,
                 right,
                 true,
-                &mut dots,
+                dots,
             );
         }
         self.draw_dots(dots, toward, right);
     }
 
-    fn draw_dots(&self, mut dots: Vec<ruins::Dot>, toward: Vec3, right: Vec3) {
+    fn draw_dots(&self, dots: &mut [ruins::Dot], toward: Vec3, right: Vec3) {
         // Back to front, so translucent puffs blend over one another.
         dots.sort_by(|a, b| b.0.total_cmp(&a.0));
-        for (_, p, r, color, brush) in dots {
+        for &(_, p, r, color, brush) in dots.iter() {
             // Haze faces the eye squarely, so the big overlapping dots never cut into each other.
             let (texture, up) = match brush {
                 Brush::Puff => (&self.puff, Vec3::Z),
@@ -1498,7 +1508,8 @@ impl Scene {
         unsafe { get_internal_gl() }.flush();
         self.material.set_uniform("Occluded", 1f32);
         // What gets inked, once the rest is drawn (another material).
-        let mut inked = Vec::new();
+        let mut inked = std::mem::take(&mut self.scenery_inks);
+        inked.clear();
         for n in 0..map.len() as NodeId {
             let p = point(map, n);
             if !visible(p) {
@@ -1573,6 +1584,7 @@ impl Scene {
         }
         self.draw_ink(view, &inked);
         self.material.set_uniform("Occluded", 0f32);
+        self.scenery_inks = inked;
     }
 
     /// Fit each pair of feet to its terrain once. Turn the geometry into the
@@ -1656,7 +1668,7 @@ impl Scene {
             let toward = (cam.position - cam.target).normalize();
             let mut dots = Vec::new();
             ruins::portal_glow(Mat4::IDENTITY, &cam, &mut dots);
-            self.draw_dots(dots, toward, cam.up.cross(toward).normalize());
+            self.draw_dots(&mut dots, toward, cam.up.cross(toward).normalize());
         }
         set_default_camera();
     }
@@ -1666,7 +1678,8 @@ impl Scene {
     fn draw_ruins(&mut self, view: &View, game: &Game, visible: &impl Fn(Vec3) -> bool) {
         let map = &game.world.map;
         let t = game.fx.t;
-        let mut inks: Vec<((RuinKind, u8), Option<usize>, Instance)> = Vec::new();
+        let mut inks = std::mem::take(&mut self.ruin_inks);
+        inks.clear();
         for ruin in game.world.ruins.all() {
             if !ruin_in_view(map, ruin, visible) {
                 continue;
@@ -1704,6 +1717,7 @@ impl Scene {
             }
         }
         if inks.is_empty() {
+            self.ruin_inks = inks;
             return;
         }
         let meshes = &self.ruins;
@@ -1718,6 +1732,7 @@ impl Scene {
             }
         });
         self.material.set_uniform("Occluded", 0f32);
+        self.ruin_inks = inks;
     }
 
     /// `kind`'s ruin as the walk draws it, on a lawn, seen from `azimuth` round it (π/4 is the
@@ -1844,7 +1859,7 @@ impl Scene {
             cam.position
         };
         ruins::dots(m, Mat4::IDENTITY, t, eye, toward, right, false, &mut dots);
-        self.draw_dots(dots, toward, right);
+        self.draw_dots(&mut dots, toward, right);
     }
 
     /// `kind` as its painting shows it: orthographic, 45° round and 30° up, `ppu` pixels per

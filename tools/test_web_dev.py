@@ -3,6 +3,7 @@
 import gzip
 import http.client
 import json
+import os
 from pathlib import Path
 import runpy
 import shutil
@@ -242,6 +243,39 @@ class WasmBuildTest(unittest.TestCase):
                 self.assertEqual((out / "roadfolk.wasm").read_bytes(), new_raw)
                 self.assertEqual(gzip.decompress((out / "roadfolk.wasm.gz").read_bytes()), new_raw)
                 self.assertFalse(list(out.glob("*.tmp")))
+
+
+class WatchedFilesTest(unittest.TestCase):
+    def test_watched_includes_embedded_assets_and_miniquad_but_not_tune(self):
+        root = web_dev["ROOT"]
+        watched = web_dev["WATCHED"]
+        seen = web_dev["snapshot"]()
+        for rel in ("assets/walk-settlers.png", "assets/walk-animals.png", "assets/wares.png",
+                    "vendor/miniquad/js/gl.js", "vendor/miniquad/src/lib.rs",
+                    "vendor/miniquad/build.rs", "vendor/miniquad/Cargo.toml"):
+            with self.subTest(path=rel):
+                self.assertIn(root / rel, seen)
+        self.assertIn(root / "vendor" / "miniquad", watched)
+        self.assertNotIn(root / "assets" / "tune.txt", seen)
+
+    def test_snapshot_detects_edits_to_a_watched_file_and_ignores_tune(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            art = root / "walk-settlers.png"
+            tune = root / "tune.txt"
+            art.write_bytes(b"one")
+            tune.write_bytes(b"tune")
+            with patch.dict(web_dev["snapshot"].__globals__, WATCHED=[art]):
+                before = web_dev["snapshot"]()
+                self.assertEqual(set(before), {art})
+                tune.write_bytes(b"edited")
+                self.assertEqual(web_dev["snapshot"](), before)
+                stat = art.stat()
+                newer = stat.st_mtime_ns + 1_000_000
+                os.utime(art, ns=(stat.st_atime_ns, newer))
+                after = web_dev["snapshot"]()
+                self.assertEqual(after[art], newer)
+                self.assertNotEqual(after, before)
 
 
 if __name__ == "__main__":

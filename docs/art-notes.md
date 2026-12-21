@@ -19,8 +19,8 @@ building themes can be found in [the project history](https://github.com/RNGesus
 - **Ground contact.** The roads are packed earth with rounded corners, ruts and a worn verge.
   Busy roads with a donkey are wider grey gravel. In the walk, sloped sites get stone footings
   down to the terrain; walls, roofs and signs need to read from every side.
-  - **Grass at every foot.** As in the paintings, each model (but the mines, on bare mountain
-    rock) gets grass tufts and the odd flower along the outside of its walls and crags, and
+  - **Grass at every foot.** As in the paintings, each baked model (except the mines, on bare mountain
+    rock, and the live-drawn mill) gets grass tufts and the odd flower along the outside of its walls and crags, and
     now and then by a prop (`kit::foot_greenery`, planted into every pose). Doorways, floors,
     paths and the ground inside walls stay clear. Each blade is one flat kite: the walk traces
     light at every corner, and leafier tufts delayed the weathering pass by seconds. Blades are

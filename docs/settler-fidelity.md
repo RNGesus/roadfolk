@@ -104,9 +104,10 @@ use the same 4 × 4 rays per texel, face pass and palette variants. The near-hor
 depth along the view to separate overlapping limbs. The original comparison
 covered outdoor walkers. The walk now also uses the lower camera for field work.
 
-The walk loads [one texture](../assets/walk-settlers.png) when it builds the
-scene. It holds 404 poses in 1856 × 1536 pixels. Each pose has three body variants
-and a shared shirt mask. The map and walk use the same facing, trade and worker ID.
+When the walk builds the scene it loads the [settler atlas](../assets/walk-settlers.png)
+(404 poses in 1856 × 1536 pixels, each with three body variants and a shared shirt mask)
+alongside the [animal atlas](../assets/walk-animals.png); the ware icon strip loads lazily on
+first use. The map and walk use the same facing, trade and worker ID.
 
 | Group | Layout | Cell | Foot anchor |
 | --- | --- | --- | --- |

@@ -1353,7 +1353,7 @@ impl Game {
                     None => format!("Delayed: waiting {secs}s at {}{tag}", self.flag_label(flag)),
                 }
             }
-            SupplyIssue::OnTheRoad { eta_ticks, .. } => {
+            SupplyIssue::OnTheRoad { eta_ticks } => {
                 if eta_ticks > 0 {
                     format!("On the road (~{}s away)", (eta_ticks / tps).max(1))
                 } else {

@@ -39,7 +39,6 @@ pub enum Kind {
     Grain(usize),
     // The standalone model inspector uses the source sculpt. Ordinary walk
     // and pen views draw the offline sprites without uploading these meshes.
-    #[cfg_attr(not(test), allow(dead_code))]
     Animal(Animal, usize),
 }
 

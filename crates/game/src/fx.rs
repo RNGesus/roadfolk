@@ -59,7 +59,7 @@ pub enum Look {
 }
 
 impl Particle {
-    fn look(&self) -> Option<Look> {
+    fn look(&self, smoke_alpha: f32, smoke_size: f32) -> Option<Look> {
         let k = (self.age / self.life).clamp(0.0, 1.0);
         match self.kind {
             Emit::Sparks => {
@@ -85,15 +85,11 @@ impl Particle {
                     ),
                 };
                 let alpha = if plume(self.kind) {
-                    alpha * crate::tune::get("smoke.alpha")
+                    alpha * smoke_alpha
                 } else {
                     alpha
                 };
-                let widen = if plume(self.kind) {
-                    crate::tune::get("smoke.size")
-                } else {
-                    1.0
-                };
+                let widen = if plume(self.kind) { smoke_size } else { 1.0 };
                 let shade = 0.94 + 0.12 * self.seed;
                 let col = |v: Vec3, a: f32| Color::new(v.x * shade, v.y * shade, v.z * shade, a);
                 Some(Look::Puff {
@@ -293,11 +289,19 @@ impl Fx {
     /// Building `b`'s particles as they look now, for drawing them in another view: where each
     /// is from its emitter (world px, y down) and the emitter's place in the list.
     pub fn particles(&self, b: usize) -> impl Iterator<Item = (usize, Vec2, Look)> + '_ {
+        let smoke_alpha = crate::tune::get("smoke.alpha");
+        let smoke_size = crate::tune::get("smoke.size");
         self.buildings
             .get(b)
             .into_iter()
             .flat_map(|fx| fx.parts.iter())
-            .filter_map(|p| Some((p.from, p.pos + vec2(p.curl, 0.0) - p.origin, p.look()?)))
+            .filter_map(move |p| {
+                Some((
+                    p.from,
+                    p.pos + vec2(p.curl, 0.0) - p.origin,
+                    p.look(smoke_alpha, smoke_size)?,
+                ))
+            })
     }
 
     /// Draws building `b`'s glows and particles: `node` is its node on screen, `z` world-to-screen,
@@ -343,8 +347,10 @@ impl Fx {
             };
             draw_texture_ex(brush, c.x - r, c.y - r, color, params);
         };
+        let smoke_alpha = crate::tune::get("smoke.alpha");
+        let smoke_size = crate::tune::get("smoke.size");
         for p in &fx.parts {
-            match p.look() {
+            match p.look(smoke_alpha, smoke_size) {
                 Some(Look::Spark { size, color }) => {
                     let c = snap(p.pos);
                     let s = (size * z).max(1.0);

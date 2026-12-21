@@ -95,7 +95,7 @@ const steps = (a, b) => {
   return (Math.abs(q0 - q1) + Math.abs(r0 - r1) + Math.abs(q0 - q1 + r0 - r1)) / 2;
 };
 /** A ruin counts as reached with the player within its radius + 2 steps of its centre. */
-export const REACH_STEPS = 2;
+const REACH_STEPS = 2;
 
 /** One tracker row; `near_ruin` is the first ruin reached from the player's tile. */
 export function trackRow(state, ms) {

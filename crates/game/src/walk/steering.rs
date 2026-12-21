@@ -342,7 +342,6 @@ fn sites(
 }
 
 /// Each region's entry node and each ruin's viewpoint with its pitch, from [`Walk::landmark_views`].
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub(crate) type LandmarkViews = (Vec<Option<NodeId>>, Vec<Option<(NodeId, f32)>>);
 
 /// Road ends with their stands, and wanted ends that can't be used with the reason.
@@ -351,13 +350,11 @@ pub(crate) type RoadTargets = (Vec<(NodeId, NodeId)>, Vec<(NodeId, &'static str)
 
 /// A point of interest set by the page (`window.roadfolk.focus`, `?agent` only): list sites
 /// near `near` instead of near the player, and measure the roads they would need to `to`.
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub(crate) struct Focus {
     pub near: NodeId,
     pub to: Vec<NodeId>,
 }
 
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 impl Focus {
     /// From the page's numbers: near column and row, then target columns and rows. Ignores
     /// anything off the map.
@@ -378,7 +375,6 @@ impl Focus {
 }
 
 // The snapshot's `roadLen`, `room` and `free`: shared with the headless recipe in `sim::pods`.
-#[cfg_attr(not(target_arch = "wasm32"), allow(unused_imports))]
 pub(crate) use sim::pods::{farm_room, free_neighbours, link};
 
 /// Open ground (no road) where a new flag may stand, within 12 steps of `start`, nearest `pos`.
