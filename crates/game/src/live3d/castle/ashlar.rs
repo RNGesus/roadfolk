@@ -15,6 +15,7 @@ const CUT: Cut = Cut {
     joint: JOINT,
     chamfer: CHAMFER,
     pointing: 0.69,
+    bed: Some(STONE),
     rough: 0.0,
 };
 

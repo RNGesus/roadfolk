@@ -11,8 +11,9 @@ use std::f32::consts::{PI, TAU};
 pub(super) struct Cut {
     pub joint: f32,
     pub chamfer: f32,
-    /// The pointing's shade of the stone.
+    /// The pointing's shade of the stone, or of one stone throughout.
     pub pointing: f32,
+    pub bed: Option<Mat>,
     /// How far wear takes the edges back, unevenly from corner to corner. The castle's are true.
     pub rough: f32,
 }
@@ -22,6 +23,7 @@ const HOUSE: Cut = Cut {
     joint: 0.02,
     chamfer: 0.06,
     pointing: 0.72,
+    bed: None,
     rough: 0.042,
 };
 /// How deep the pointing lies behind the faces of a wall's or a shaft's stones: behind their
@@ -172,7 +174,8 @@ pub(super) fn stone(
         if end {
             let j = (i + 1) % 4;
             quad(g, mat, shade, [back[i], back[j], bed[j], bed[i]]);
-            quad(g, mat, cut.pointing, [bed[i], bed[j], rim[j], rim[i]]);
+            let pointing = cut.bed.unwrap_or(mat);
+            quad(g, pointing, cut.pointing, [bed[i], bed[j], rim[j], rim[i]]);
             quad(g, mat, shade, [rim[i], rim[j], front[j], front[i]]);
         }
     }
