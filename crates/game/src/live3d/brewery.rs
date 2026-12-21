@@ -98,7 +98,7 @@ pub fn model() -> Model {
         gwin.z.1 - gwin.z.0,
     );
     // The door stands open on the cellar: casks racked on their sides inside.
-    let deep = 3.2;
+    let cellar = 3.2;
     kit::arched_opening(
         &mut g,
         &mut rng,
@@ -107,11 +107,11 @@ pub fn model() -> Model {
         door_z,
         DOOR_W,
         DOOR_H,
-        deep,
+        cellar,
         Mat::Limestone,
     );
     for (u, z) in [(0.62, 0.0), (1.98, 0.0), (1.3, 1.22)] {
-        let at = long.at(door_u + u, door_z + 0.66 + z, -deep + 0.1);
+        let at = long.at(door_u + u, door_z + 0.66 + z, -cellar + 0.1);
         kit::cask(&mut g, &mut rng, at, Vec3::X, 0.66, 1.9, Mat::Endgrain);
     }
     kit::steps(
@@ -166,7 +166,7 @@ pub fn model() -> Model {
     kit::barrel(
         &mut g,
         &mut rng,
-        vec3(HEARTH.x + 4.4, HEARTH.y + 1.6, 0.0),
+        vec3(HEARTH.x + 5.5, HEARTH.y + 1.3, 0.0),
         1.0,
         2.2,
         Mat::Plank,
@@ -174,7 +174,7 @@ pub fn model() -> Model {
     kit::barrel(
         &mut g,
         &mut rng,
-        vec3(HEARTH.x + 2.4, HEARTH.y + 2.2, 0.0),
+        vec3(HEARTH.x + 3.6, HEARTH.y + 2.2, 0.0),
         1.0,
         2.2,
         Mat::Plank,
@@ -299,7 +299,7 @@ fn kettle(g: &mut Geo, rng: &mut Rng) -> (Vec3, Vec3) {
         base + Vec3::Z * 4.35,
         base + vec3(-0.25, -0.75, 5.1),
         base + vec3(-0.75, -1.8, 5.1),
-        vec3(c.x - 0.9, Y1 - 0.1, base.z + 4.4),
+        vec3(c.x - 0.9, Y1 - 0.1, base.z + 3.65),
     ];
     let path: Vec<(Vec3, f32)> = (0..=14)
         .map(|i| {
@@ -319,7 +319,7 @@ fn kettle(g: &mut Geo, rng: &mut Rng) -> (Vec3, Vec3) {
         .collect();
     super::sweep::twisted_sweep(g, Mat::Copper, 0.95, &round, Vec3::X, &path);
     // Collars where it leaves the dome and where it enters the wall.
-    let wall = vec3(c.x - 0.9, Y1, base.z + 4.4);
+    let wall = vec3(c.x - 0.9, Y1, base.z + 3.65);
     for (at, axis, wide) in [
         (base + Vec3::Z * 3.72, Vec3::Z, 0.46),
         (wall - Vec3::Y * 0.02, Vec3::Y, 0.52),
@@ -362,13 +362,13 @@ fn burnish(g: &mut Geo, first: usize) {
         let shine = smooth(0.84, 0.97, n.dot(sun)) + 0.4 * smooth(0.93, 0.99, n.dot(sky));
         let warm = 0.3 * smooth(0.45, 0.95, n.z);
         let k = (1.08 - 0.42 * under) * (1.0 - 0.22 * edge);
-        for (c, (gold, light)) in [(250.0, 255.0), (176.0, 238.0), (84.0, 188.0)]
+        for (c, (gold, light)) in [(250.0, 255.0), (176.0, 206.0), (84.0, 122.0)]
             .into_iter()
             .enumerate()
         {
             let base = v.color[c] as f32 * k;
             let base = base + (gold - base) * warm;
-            v.color[c] = (base + (light - base) * shine.min(1.0) * 0.85).clamp(0.0, 255.0) as u8;
+            v.color[c] = (base + (light - base) * shine.min(1.0) * 0.7).clamp(0.0, 255.0) as u8;
         }
     }
 }

@@ -217,7 +217,7 @@ Look at it next to the normal lineup at zoom 6. A clean parts view doesn't mean 
 | Quarry | Stones looked odd | `outcrop` block hill |
 | Mines | Unlike the paintings; coal mine unclear | Block hill, big portal and carts, colour per deposit |
 | Pig farm, donkey breeder | Too small for the animals | Pens fill the plot, wide gates |
-| Brewery | Didn't say brewery | Cask rack, tankard sign, hops |
+| Brewery | Didn't say brewery; roof too small, clay-coloured still | Cask rack, tankard sign, hops. A full-depth roof (its depth had been taken from the cellar's) and burnished copper |
 | Well | Not well-like | Neat courses, small roof, bucket; kept the original angle |
 | Smelter | Unfinished; fire boring; then fire too far out; coal shed detached | Old furnace kept, layered flickering fire inside the mouth, shed as a lean-to (pending) |
 | Armory, mint | Unused space; armour a blob | Larger houses, props at the edges, a modelled suit of armour |
