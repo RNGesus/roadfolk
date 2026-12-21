@@ -105,15 +105,7 @@ fn layout_signature(world: &World) -> u64 {
     for f in &world.flags {
         f.node.hash(&mut h);
     }
-    for (i, object) in world.map.object.iter().enumerate() {
-        let extent = match object {
-            Object::Tree { .. } => 256u16,
-            Object::Field { .. } => 257,
-            Object::Rock { amount } => u16::from(*amount),
-            _ => continue,
-        };
-        (i, extent).hash(&mut h);
-    }
+    world.map.object.layout_revision().hash(&mut h);
     h.finish()
 }
 

@@ -734,7 +734,7 @@ The game then sends `Command::DiscoverRuin`, which the sim saves (save section 2
 notice reads "Found the Tower of Randoja" for five seconds, with the hint to stake a dig. The map view never finds
 a ruin.
 
-**Staking a dig.** Press **B**, choose **Dig site** under Storage and select a discovered ruin.
+**Staking a dig.** Press **B**, choose **Dig site** under Logistics and select a discovered ruin.
 In either view the preview snaps to the excavation and marks the delivery flag. The stone ring and
 shrine have room inside their grounds. The tower and beacon use a dry spot along the edge,
 preferring level ground towards the front. The tool appears when a found ruin has space for both
@@ -833,7 +833,8 @@ Where the generated views disagree, both faces get the front's light and jewel. 
 The light is steady and the cooldown is shown by the prompt.
 
 The two feet adjust to the slope independently. The jambs leave at least 17 walk units clear below the
-spring of the arch, about one step. The crown stands about 22 units high, above a mature tree (about 15).
+spring of the arch, about one step. The crown stands about 22 units high, matching the top of a mature
+tree (17–23).
 The map bakes all three models at the ruins' scale. The arch uses a three-quarter view. The oval
 turns towards the map camera and uses a wider stroke so its rim survives at map size. A small copy
 of each painting appears while the sprite bakes.

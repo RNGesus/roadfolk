@@ -285,7 +285,8 @@ pigs), slaughterhouse, brewery (open arch with casks, a cask rack, hops), donkey
 (paddock with live donkeys), the four mines (`mine.rs`: one block hill, timber portal, cart on
 rails and headframe, coloured by deposit), iron smelter (arched furnace mouth with a flickering
 fire, coal shed, tall stack), armory, mint (a big fly press striking before the portico, a
-gold coin sign) and headquarters. The shared windmill model lives in `live3d/mill.rs`.
+gold coin sign), headquarters and the Works Office (`storehouse.png` stand-in painting). The shared
+windmill model lives in `live3d/mill.rs`.
 
 New settlements reserve the centre and all six neighbours for headquarters. Its flag
 stands two steps southeast. The castle renders at 1.8× scale, with finer tiles on

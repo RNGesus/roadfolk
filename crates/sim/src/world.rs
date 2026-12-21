@@ -267,8 +267,9 @@ impl Walker {
         }
     }
 
-    fn set_path(&mut self, path: Vec<NodeId>) {
-        self.path = path.into();
+    fn set_path(&mut self, path: impl IntoIterator<Item = NodeId>) {
+        self.path.clear();
+        self.path.extend(path);
         self.next = self.path.pop_front();
         self.step = 0;
     }
@@ -312,9 +313,10 @@ impl Walker {
     }
 
     /// Replace the rest of the path, finishing the current step first.
-    fn reroute(&mut self, path: Vec<NodeId>) {
+    fn reroute(&mut self, path: impl IntoIterator<Item = NodeId>) {
         if self.is_moving() {
-            self.path = path.into();
+            self.path.clear();
+            self.path.extend(path);
         } else {
             self.set_path(path);
         }
@@ -713,7 +715,7 @@ impl World {
             return None;
         }
         let passable = |n| n == to || self.road_open(n);
-        let (parent, _, _) = self.bfs([from], ROAD_LIMIT, passable, Some(to));
+        let (parent, _) = self.bfs_parent_order([from], ROAD_LIMIT, passable, Some(to));
         path_from(&parent, from, to)
     }
 
@@ -918,6 +920,47 @@ impl World {
         self.flag_dijkstra(self.hq_flag()).0[flag as usize] != UNREACHABLE
     }
 
+    /// Breadth-first search over nodes without allocating a per-node depth array.
+    /// Returns parent links and visit order.
+    fn bfs_parent_order(
+        &self,
+        starts: impl IntoIterator<Item = NodeId>,
+        max_depth: u32,
+        passable: impl Fn(NodeId) -> bool,
+        stop_at: Option<NodeId>,
+    ) -> (Vec<u32>, Vec<NodeId>) {
+        let n = self.map.len();
+        let mut parent = vec![NO_PARENT; n];
+        let mut order: Vec<_> = starts.into_iter().collect();
+        for &start in &order {
+            parent[start as usize] = start;
+        }
+        let mut head = 0;
+        let mut cur_depth = 0u32;
+        let mut layer_end = order.len();
+        while head < order.len() {
+            if head == layer_end {
+                cur_depth += 1;
+                layer_end = order.len();
+            }
+            let cur = order[head];
+            head += 1;
+            if Some(cur) == stop_at {
+                break;
+            }
+            if cur_depth >= max_depth {
+                continue;
+            }
+            for nb in self.map.neighbors(cur) {
+                if parent[nb as usize] == NO_PARENT && passable(nb) {
+                    parent[nb as usize] = cur;
+                    order.push(nb);
+                }
+            }
+        }
+        (parent, order)
+    }
+
     /// Breadth-first search over nodes. Returns parent links, visit order and distances.
     fn bfs(
         &self,
@@ -955,20 +998,22 @@ impl World {
         (parent, order, depth)
     }
 
-    /// Nodes within `r` steps of `n`, in node order.
-    pub fn nodes_within(&self, n: NodeId, r: u32) -> Vec<NodeId> {
+    fn nodes_within_iter(&self, n: NodeId, r: u32) -> impl Iterator<Item = NodeId> + '_ {
         let m = &self.map;
         let (x, y) = m.xy(n);
-        let mut out = Vec::new();
-        for yy in y.saturating_sub(r)..(y + r + 1).min(m.h) {
-            for xx in x.saturating_sub(r + 1)..(x + r + 2).min(m.w) {
+        let x0 = x.saturating_sub(r + 1);
+        let x1 = (x + r + 2).min(m.w);
+        (y.saturating_sub(r)..(y + r + 1).min(m.h)).flat_map(move |yy| {
+            (x0..x1).filter_map(move |xx| {
                 let o = m.node(xx, yy);
-                if m.dist(o, n) <= r {
-                    out.push(o);
-                }
-            }
-        }
-        out
+                (m.dist(o, n) <= r).then_some(o)
+            })
+        })
+    }
+
+    /// Nodes within `r` steps of `n`, in node order.
+    pub fn nodes_within(&self, n: NodeId, r: u32) -> Vec<NodeId> {
+        self.nodes_within_iter(n, r).collect()
     }
 
     /// The dig site at the ruin centred on `ruin`, if one is staked.
@@ -1146,8 +1191,7 @@ impl World {
 
     /// Units of `kind` a mine at `n` could still dig.
     pub fn deposit_left(&self, n: NodeId, kind: Deposit) -> u32 {
-        self.nodes_within(n, MINE_RADIUS)
-            .into_iter()
+        self.nodes_within_iter(n, MINE_RADIUS)
             .map(|x| self.map.resource[x as usize])
             .filter(|r| r.kind == kind)
             .map(|r| r.amount as u32)
@@ -1278,7 +1322,7 @@ impl World {
             building: None,
             waiting: Vec::new(),
         });
-        self.map.object[n as usize] = Object::Flag(id);
+        self.map.object.set(n as usize, Object::Flag(id));
         id
     }
 
@@ -1293,9 +1337,9 @@ impl World {
         };
         let id = self.buildings.len() as u32;
         self.flags[fid as usize].building = Some(id);
-        self.map.object[n as usize] = Object::Building(id);
+        self.map.object.set(n as usize, Object::Building(id));
         for x in self.footprint(kind.size(), n) {
-            self.map.object[x as usize] = Object::Building(id);
+            self.map.object.set(x as usize, Object::Building(id));
         }
         self.buildings.push(Building {
             kind,
@@ -1650,7 +1694,7 @@ impl World {
         }
         if let Some(kind) = dig {
             let node = bl.node;
-            let spot = self.nodes_within(node, MINE_RADIUS).into_iter().find(|&x| {
+            let spot = self.nodes_within_iter(node, MINE_RADIUS).find(|&x| {
                 let r = self.map.resource[x as usize];
                 r.kind == kind && r.amount > 0
             });
@@ -1748,33 +1792,36 @@ impl World {
         let ti = t as usize;
         match task {
             Task::CutTree => matches!(self.map.object[ti], Object::Tree { .. }).then(|| {
-                self.map.object[ti] = Object::None;
+                self.map.object.set(ti, Object::None);
                 Ware::Log
             }),
             Task::Quarry => match self.map.object[ti] {
                 Object::Rock { amount } => {
-                    self.map.object[ti] = if amount <= 1 {
-                        Object::None
-                    } else {
-                        Object::Rock { amount: amount - 1 }
-                    };
+                    self.map.object.set(
+                        ti,
+                        if amount <= 1 {
+                            Object::None
+                        } else {
+                            Object::Rock { amount: amount - 1 }
+                        },
+                    );
                     Some(Ware::Stone)
                 }
                 _ => None,
             },
             Task::PlantTree => {
                 if self.map.object[ti] == Object::None && self.map.road[ti].is_none() {
-                    self.map.object[ti] = Object::Tree { age: 0 };
+                    self.map.object.set(ti, Object::Tree { age: 0 });
                 }
                 None
             }
             Task::Farm => match self.map.object[ti] {
                 Object::Field { age } if age >= GRAIN_RIPE => {
-                    self.map.object[ti] = Object::None;
+                    self.map.object.set(ti, Object::None);
                     Some(Ware::Grain)
                 }
                 Object::None if self.map.road[ti].is_none() => {
-                    self.map.object[ti] = Object::Field { age: 0 };
+                    self.map.object.set(ti, Object::Field { age: 0 });
                     None
                 }
                 _ => None,
@@ -1813,16 +1860,13 @@ impl World {
                     && !matches!(m.object[n as usize], Object::Building(_))
                     && !ruins.blocks(n)
             };
-            let (parent, order, _) = self.bfs([home], radius, walkable, None);
-            let order: Vec<NodeId> = order
-                .into_iter()
-                .skip(1)
-                .filter(|&n| !reserved[n as usize])
-                .collect();
+            let (parent, order) = self.bfs_parent_order([home], radius, walkable, None);
+            let unreserved = order.get(1..).unwrap_or(&[]);
             // Free grass away from buildings and flags, for planting.
             let plantable = |n: NodeId| {
                 let i = n as usize;
-                m.dist(n, home) >= 2
+                !reserved[i]
+                    && m.dist(n, home) >= 2
                     && m.terrain[i] == Terrain::Grass
                     && m.object[i] == Object::None
                     && m.road[i].is_none()
@@ -1832,10 +1876,10 @@ impl World {
                     })
             };
             let first = |ok: &dyn Fn(usize) -> bool| -> Vec<NodeId> {
-                order
+                unreserved
                     .iter()
                     .copied()
-                    .find(|&n| ok(n as usize))
+                    .find(|&n| !reserved[n as usize] && ok(n as usize))
                     .into_iter()
                     .collect()
             };
@@ -1850,13 +1894,21 @@ impl World {
                         r.kind == Deposit::Fish && r.amount > 0
                     })
                 }),
-                Task::PlantTree => order.iter().copied().filter(|&n| plantable(n)).collect(),
+                Task::PlantTree => unreserved
+                    .iter()
+                    .copied()
+                    .filter(|&n| plantable(n))
+                    .collect(),
                 Task::Farm => {
                     let ripe = first(
                         &|i| matches!(m.object[i], Object::Field { age } if age >= GRAIN_RIPE),
                     );
                     if ripe.is_empty() {
-                        order.iter().copied().filter(|&n| plantable(n)).collect()
+                        unreserved
+                            .iter()
+                            .copied()
+                            .filter(|&n| plantable(n))
+                            .collect()
                     } else {
                         ripe
                     }
@@ -1904,7 +1956,7 @@ impl World {
                     && !matches!(m.object[n as usize], Object::Building(_))
                     && !self.ruins.blocks(n))
         };
-        let (parent, _, _) = self.bfs([from], 64, walkable, Some(to));
+        let (parent, _) = self.bfs_parent_order([from], 64, walkable, Some(to));
         path_from(&parent, from, to).unwrap_or_else(|| vec![to])
     }
 
@@ -2098,14 +2150,17 @@ impl World {
 
     fn carrier_walk_to(&mut self, ci: usize, target: usize) {
         let c = &self.carriers[ci];
-        let path = &self.roads[c.road as usize].path;
+        let road = c.road as usize;
         let from = c.idx;
-        let nodes: Vec<NodeId> = if target > from {
-            path[from + 1..=target].to_vec()
+        if target > from {
+            let slice = &self.roads[road].path[from + 1..=target];
+            self.carriers[ci].walker.set_path(slice.iter().copied());
         } else {
-            path[target..from].iter().rev().copied().collect()
-        };
-        self.carriers[ci].walker.set_path(nodes);
+            let slice = &self.roads[road].path[target..from];
+            self.carriers[ci]
+                .walker
+                .set_path(slice.iter().rev().copied());
+        }
     }
 
     // ------------------------------------------------------------------ goods

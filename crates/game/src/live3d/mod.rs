@@ -72,7 +72,7 @@ pub enum Mat {
     TileRidge,
     /// Grey-blue slate (smithies, the toolmaker).
     Slate,
-    /// Moss-grown tiles (woodland trades: woodcutter, forester).
+    /// Moss-grown tiles (woodcutter, fisher, pig farm, donkey breeder).
     Moss,
     /// Warm cream limestone blocks.
     Limestone,
@@ -577,8 +577,8 @@ pub fn models(hq_size: sim::Size) -> Vec<(sim::BuildingKind, Model)> {
     .collect()
 }
 
-/// The mill is drawn live in both views and skips the map bake. Each but the mines comes with grass tucked
-/// round its foot ([`kit::foot_greenery`]).
+/// The mill is drawn live in both views and skips the map bake (and `foot_greenery`). Each baked
+/// model except the mines comes with grass tucked round its foot ([`kit::foot_greenery`]).
 pub fn model(kind: sim::BuildingKind, hq_size: sim::Size) -> Option<Model> {
     let mut m = bare_model(kind, hq_size)?;
     let seed = 0x6EA5 ^ (kind as u64).wrapping_mul(0x9E37);

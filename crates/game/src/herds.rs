@@ -52,6 +52,8 @@ struct Herd {
     /// the layout, and the herd starts afresh in the new pens.
     pens: Vec<Pen>,
     animals: Vec<Animal>,
+    /// The animals as [`View`]s, back to front; refreshed by [`Herds::update`].
+    views: Vec<View>,
 }
 
 #[derive(Default)]
@@ -184,12 +186,17 @@ impl Herds {
                             donkey: Some(src.donkey),
                             pens: src.pens.to_vec(),
                             animals: Vec::new(),
+                            views: Vec::new(),
                         };
                     }
                     self.reconcile(&mut herd, &src);
                     self.walk(&mut herd, &src, dt);
+                    herd.refresh_views();
                 }
-                _ => herd = Herd::default(),
+                _ => {
+                    herd.views.clear();
+                    herd = Herd::default();
+                }
             }
             self.herds[b] = herd;
         }
@@ -351,27 +358,35 @@ impl Herds {
     }
 
     /// Building `b`'s animals, back to front.
-    pub fn views(&self, b: usize) -> Vec<View> {
+    pub fn views(&self, b: usize) -> &[View] {
         let Some(herd) = self.herds.get(b) else {
-            return Vec::new();
+            return &[];
         };
-        let Some(donkey) = herd.donkey else {
-            return Vec::new();
+        if herd.donkey.is_none() {
+            return &[];
+        }
+        &herd.views
+    }
+}
+
+impl Herd {
+    /// Rebuilds the cached views in place, reusing their heap capacity.
+    fn refresh_views(&mut self) {
+        let Some(donkey) = self.donkey else {
+            self.views.clear();
+            return;
         };
-        let mut v: Vec<View> = herd
-            .animals
-            .iter()
-            .map(|a| View {
-                pos: a.pos,
-                heading: a.heading,
-                moving: a.rest <= 0.0 && (a.role == Role::Leaving || a.pos != a.goal),
-                phase: a.phase,
-                young: a.young,
-                donkey,
-            })
-            .collect();
-        v.sort_by(|a, b| (a.pos.x + a.pos.y).total_cmp(&(b.pos.x + b.pos.y)));
-        v
+        let Herd { animals, views, .. } = self;
+        views.clear();
+        views.extend(animals.iter().map(|a| View {
+            pos: a.pos,
+            heading: a.heading,
+            moving: a.rest <= 0.0 && (a.role == Role::Leaving || a.pos != a.goal),
+            phase: a.phase,
+            young: a.young,
+            donkey,
+        }));
+        views.sort_by(|a, b| (a.pos.x + a.pos.y).total_cmp(&(b.pos.x + b.pos.y)));
     }
 }
 
@@ -420,6 +435,26 @@ mod tests {
         let mut r: Vec<Role> = h.herds[0].animals.iter().map(|a| a.role).collect();
         r.sort_by_key(|r| *r as u8);
         r
+    }
+
+    #[test]
+    fn views_are_empty_before_the_first_update_and_sorted_back_to_front() {
+        let pens = pens();
+        let mut h = Herds::default();
+        assert!(h.views(0).is_empty());
+        step(&mut h, &pens, true, None, 2, 0.1);
+        let views = h.views(0);
+        assert_eq!(views.len(), h.herds[0].animals.len());
+        assert!(views.len() >= 2);
+        for pair in views.windows(2) {
+            assert!(
+                (pair[0].pos.x + pair[0].pos.y).total_cmp(&(pair[1].pos.x + pair[1].pos.y))
+                    != std::cmp::Ordering::Greater
+            );
+        }
+        assert!(h.views(1).is_empty());
+        h.clear();
+        assert!(h.views(0).is_empty());
     }
 
     #[test]

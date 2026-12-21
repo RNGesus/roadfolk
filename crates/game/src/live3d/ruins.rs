@@ -4,8 +4,8 @@
 //! one cool accent each (a glowing seam, a glowing crystal, vapour rising into the sky).
 //!
 //! Model space as for the buildings: +x is the front left on the map, +y the front right, z up,
-//! the ruin's centre node at the origin. Units are the walk's (a settler is about 4.5 tall,
-//! a grown tree about 15). The ground under a ruin is never quite level, so every model
+//! the ruin's centre node at the origin. Units are the walk's (a settler is about 6 units tall,
+//! a grown tree about 17–23). The ground under a ruin is never quite level, so every model
 //! reaches well below z = 0 and is sunk to the lowest ground under it.
 //!
 //! The floating pieces are separate geometry with a pivot, so the walk turns and bobs them
@@ -5437,7 +5437,6 @@ const HARBOUR_BUSH: (Vec3, Vec3) = (vec3(78.0, 74.0, 30.0), vec3(140.0, 132.0, 5
 /// under it reads, bedded into the course below; its top corners knocked off by `chip` more.
 /// One that reaches down past the water is cut round at the quay's wet line, so the line runs
 /// crisp along the wall.
-#[allow(clippy::too_many_arguments)]
 fn harbour_pillow(
     g: &mut Geo,
     mat: Mat,

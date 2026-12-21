@@ -194,7 +194,7 @@ export async function splitRoad(ctx, a, b) {
 }
 
 /** Drop a started road (2) and any tool (Escape, only while one is shown: else it opens the menu). */
-export async function dropTools(runner) {
+async function dropTools(runner) {
   const now = await runner.read(1000);
   const commands = [["mouse", "up", "left"]];
   if (now.roads?.start) commands.push(["press", "2"], ["wait", "330"]);

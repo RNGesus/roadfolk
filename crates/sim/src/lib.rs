@@ -16,9 +16,8 @@ pub mod world;
 pub use economy::*;
 pub use map::*;
 pub use metrics::{
-    FlagSnapshot, FlowState, IssueKind, IssueSeverity, SettlementIssue, SupplyIssue,
-    TransportMetrics, TransportSummary, WareSupplyDiagnosis,
+    IssueKind, IssueSeverity, SettlementIssue, SupplyIssue, TransportMetrics, TransportSummary,
 };
-pub use regions::{Region, RegionId, RegionKind, Regions};
+pub use regions::{RegionId, RegionKind, Regions};
 pub use ruins::{Ruin, RuinKind, Ruins};
 pub use world::*;
