@@ -1,4 +1,4 @@
-use sim::save::{DEPOSITS, FORMAT, LoadError};
+use sim::save::{DEPOSITS, FORMAT, LoadError, MAX_HEIGHT};
 use sim::*;
 
 fn run(world: &mut World, ticks: u32) {
@@ -381,4 +381,134 @@ fn enum_tables_only_grow_at_the_end() {
         &DEPOSIT_NAMES,
         DEPOSITS.iter().map(|d| format!("{d:?}")).collect(),
     );
+}
+
+/// A new world on a `size` map, cut down to its top-left `w` × `h` nodes. It keeps only the
+/// headquarters and its flag (no animals), so every node it refers to is renumbered for the new width.
+fn cropped(size: u32, w: u32, h: u32) -> World {
+    let mut world = World::with_size(0, size);
+    world.animals.clear();
+    assert_eq!((world.flags.len(), world.buildings.len()), (1, 1));
+    assert!(world.roads.is_empty() && world.carriers.is_empty() && world.workers.is_empty());
+    let old = world.map.w;
+    let kept: Vec<usize> = (0..world.map.len())
+        .filter(|&i| (i as u32 % old) < w && (i as u32 / old) < h)
+        .collect();
+    let renumber = |n: NodeId| {
+        let (x, y) = (n % old, n / old);
+        assert!(x < w && y < h, "node {n} is cut off");
+        y * w + x
+    };
+    world.flags[0].node = renumber(world.flags[0].node);
+    world.buildings[0].node = renumber(world.buildings[0].node);
+    let map = &mut world.map;
+    fn pick<T: Copy>(v: &[T], kept: &[usize]) -> Vec<T> {
+        kept.iter().map(|&i| v[i]).collect()
+    }
+    map.height = pick(&map.height, &kept);
+    map.terrain = pick(&map.terrain, &kept);
+    map.road = pick(&map.road, &kept);
+    map.resource = pick(&map.resource, &kept);
+    map.object = pick(&map.object, &kept).into();
+    (map.w, map.h) = (w, h);
+    world.reserved = pick(&world.reserved, &kept);
+    world
+}
+
+/// Loading regenerates the map from the seed to place the ruins, and the generator needs room for
+/// the start (a hill 12 nodes from the centre): on a small map it can panic. A save whose map is
+/// less than 25 nodes wide or high is refused instead. The game only makes `World::MAP_SIZES`, so
+/// no real save is that small.
+#[test]
+fn a_map_too_small_to_regenerate_is_refused() {
+    let small = |world: World| World::from_bytes(&world.to_bytes()).err();
+    let refused = Some(LoadError::Corrupt("map size"));
+    // Before the limit, this one crashed while loading: `Map::generate(20, 15, _)` overflows.
+    assert_eq!(small(cropped(20, 20, 15)), refused);
+    assert_eq!(small(cropped(25, 25, 24)), refused, "one row short");
+    assert_eq!(small(cropped(25, 24, 25)), refused, "one column short");
+    assert_eq!(
+        small(cropped(25, 25, 25)),
+        None,
+        "the smallest map that loads"
+    );
+}
+
+/// Heights in a save are checked against a generous bound (new maps run from 2 to about 31), so
+/// a damaged save can't overflow the height differences that placement and ruin sites compare.
+#[test]
+fn heights_beyond_the_bound_are_refused() {
+    let load = |height: &dyn Fn(usize) -> i32| {
+        let mut world = World::new(7);
+        for (i, h) in world.map.height.iter_mut().enumerate() {
+            *h = height(i);
+        }
+        World::from_bytes(&world.to_bytes()).err()
+    };
+    let refused = Some(LoadError::Corrupt("height"));
+    // Before the bound, this one crashed while loading: `hi - lo` overflows in the ruin search.
+    assert_eq!(
+        load(&|i| if i % 2 == 0 { i32::MAX } else { i32::MIN }),
+        refused
+    );
+    assert_eq!(load(&|i| if i == 0 { MAX_HEIGHT + 1 } else { 4 }), refused);
+    assert_eq!(load(&|i| if i == 0 { -MAX_HEIGHT - 1 } else { 4 }), refused);
+    // At the bound itself the world loads.
+    assert_eq!(
+        load(&|i| if i % 2 == 0 { MAX_HEIGHT } else { -MAX_HEIGHT }),
+        None
+    );
+}
+
+/// A height no `i32` can hold, written straight into the save the way the writer encodes
+/// integers (zigzag, then 7 bits a byte), is refused too: even `i64::MIN`, whose absolute value
+/// doesn't exist.
+#[test]
+fn heights_beyond_any_i32_are_refused() {
+    fn varint(mut v: u64) -> Vec<u8> {
+        let mut out = Vec::new();
+        loop {
+            let byte = (v & 0x7f) as u8;
+            v >>= 7;
+            if v == 0 {
+                out.push(byte);
+                return out;
+            }
+            out.push(byte | 0x80);
+        }
+    }
+    let zigzag = |v: i64| ((v << 1) ^ (v >> 63)) as u64;
+    let world = World::new(7);
+    let bytes = world.to_bytes();
+    // The header (magic, format, checksum), then seed, tick and RNG state, the map size, and the
+    // first node's height.
+    let at = 7
+        + 4
+        + 8
+        + [world.seed, world.tick, world.rng.state()]
+            .iter()
+            .chain(&[world.map.w as u64, world.map.h as u64])
+            .map(|&v| varint(v).len())
+            .sum::<usize>();
+    let first = varint(zigzag(world.map.height[0] as i64));
+    assert_eq!(
+        bytes[at..at + first.len()],
+        first[..],
+        "the first height is here"
+    );
+    for height in [i64::MIN, i64::MAX, i32::MIN as i64 - 1, i32::MAX as i64 + 1] {
+        let mut save = bytes[..at].to_vec();
+        save.extend(varint(zigzag(height)));
+        save.extend(&bytes[at + first.len()..]);
+        let mut hash = 0xcbf2_9ce4_8422_2325u64;
+        for &b in &save[19..] {
+            hash = (hash ^ b as u64).wrapping_mul(0x0100_0000_01b3);
+        }
+        save[11..19].copy_from_slice(&hash.to_le_bytes());
+        assert_eq!(
+            World::from_bytes(&save).err(),
+            Some(LoadError::Corrupt("height")),
+            "height {height}"
+        );
+    }
 }
