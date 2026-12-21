@@ -37,7 +37,7 @@ fn quad(g: &mut Geo, mat: Mat, shade: f32, p: [Vec3; 4]) {
 /// A stone with a quadrilateral face. Each corner has its own direction into the wall
 /// so the ends of the stones in a drum are radial. A false edge is an internal facet
 /// of the same block, with neither a joint nor an end face.
-pub(super) fn stone(
+fn stone(
     g: &mut Geo,
     mat: Mat,
     shade: f32,
@@ -45,7 +45,7 @@ pub(super) fn stone(
     inward: [Vec3; 4],
     cut: Cut,
     edge: [bool; 4],
-) {
+) -> [usize; 4] {
     let ring = |depth: f32, inset: f32| -> [Vec3; 4] {
         std::array::from_fn(|i| {
             let prev = (i + 3) % 4;
@@ -77,31 +77,36 @@ pub(super) fn stone(
             let prev = (i + 3) % 4;
             if edge[prev] && edge[i] {
                 let mut cut = kit::own_stream(face[i]);
-                let wear = cut.range(0., 0.065);
+                // The outer corners of the last course taper to a narrow
+                // strip at the flue. Leave room for the face beyond the bevel.
+                let width = face[i]
+                    .distance(face[(i + 1) % 4])
+                    .min(face[i].distance(face[prev]));
+                let room = (0.75 * width - JOINT - CHAMFER).max(0.);
+                let wear = cut.range(0., 0.065).min(room);
                 front[i] += (face[(i + 1) % 4] - face[i]).normalize() * wear
                     + (face[prev] - face[i]).normalize() * wear;
             }
         }
     }
+    // A ring needs the front, back and both bed faces for smooth shading.
+    // The returned indices are only used by ring blocks with both beds.
+    let first = g.vertices.len();
+    let mut faces = [first, first + 4, 0, 0];
     quad(g, mat, shade, front);
     quad(g, mat, shade, [back[3], back[2], back[1], back[0]]);
     for (i, &end) in edge.iter().enumerate() {
         if end {
             let j = (i + 1) % 4;
+            if i == 0 || i == 2 {
+                faces[2 + i / 2] = g.vertices.len();
+            }
             quad(g, mat, shade, [back[i], back[j], bed[j], bed[i]]);
             quad(g, mat, 0.69, [bed[i], bed[j], rim[j], rim[i]]);
             quad(g, mat, shade, [rim[i], rim[j], front[j], front[i]]);
         }
     }
-}
-
-/// Keep the front and back separate. Each face spans two adjacent
-/// quads, wound in opposite directions on the inside of the ring.
-pub(super) fn level_faces(g: &mut Geo, left: usize, right: usize) {
-    for k in [0, 2, 4, 6] {
-        g.light_rows
-            .push([left + k, left + k + 1, right + k, right + k + 1]);
-    }
+    faces
 }
 
 /// A fitted arch, occupying the entire opening including its two shoulders. The
@@ -342,8 +347,8 @@ pub(super) fn wall(
     }
 }
 
-/// A ring of fitted stones. Two facets per block let us stagger the joints
-/// by half a stone without changing the polygon shared by adjacent beds.
+/// A ring of fitted stones. Each unit spans half a block, so we can
+/// stagger joints without changing the polygon shared by adjacent beds.
 pub(super) struct Ring {
     pub centre: Vec3,
     pub facets: i32,
@@ -354,6 +359,84 @@ pub(super) struct Ring {
 impl Ring {
     pub fn angle(&self, unit: i32) -> f32 {
         TAU * unit.rem_euclid(self.facets) as f32 / self.facets as f32
+    }
+
+    /// Cut a village block on an arc. Two segments per half-stone keep the
+    /// joints staggered and the rings in contact, even at a cut jamb.
+    fn curved_block(
+        &self,
+        g: &mut Geo,
+        shade: f32,
+        units: std::ops::Range<i32>,
+        [lo, hi]: [(f32, f32); 2],
+        coping: bool,
+    ) {
+        let segments = units.len() * 2;
+        let radial = |i: usize| {
+            let k = units.start * 2 + i as i32;
+            kit::round(TAU * k.rem_euclid(2 * self.facets) as f32 / (2 * self.facets) as f32)
+        };
+        let at = |n: Vec3, (r, z)| self.centre + n * r + Vec3::Z * z;
+        let mut faces = [[0; 4]; 4];
+        for (i, face) in faces[..segments].iter_mut().enumerate() {
+            let (a, b) = (radial(i), radial(i + 1));
+            let inward = if coping {
+                [-Vec3::Z; 4]
+            } else {
+                [-a, -b, -b, -a]
+            };
+            *face = stone(
+                g,
+                self.mat,
+                shade,
+                [at(a, lo), at(b, lo), at(b, hi), at(a, hi)],
+                inward,
+                self.cut,
+                [true, i + 1 == segments, true, i == 0],
+            );
+        }
+
+        // Every point on the curved surface has the radial normal at that
+        // angle, tilted by the slope of the course. The two sides of each
+        // internal edge agree exactly. Leave the end cuts and bevels sharp.
+        let (outer, inner) = if coping { (2, 3) } else { (0, 1) };
+        let slope = if coping {
+            Vec2::X
+        } else {
+            vec2(hi.1 - lo.1, lo.0 - hi.0).normalize()
+        };
+        for face in &faces[..segments] {
+            for (k, sign) in [(outer, 1.), (inner, -1.)] {
+                let first = face[k];
+                for v in &mut g.vertices[first..first + 4] {
+                    let radial = (v.position - self.centre).truncate().normalize();
+                    let n = (radial * slope.x).extend(slope.y) * sign;
+                    v.normal = n.extend(v.normal.w);
+                }
+            }
+        }
+        // Keep the traced light continuous around the arc as well as over
+        // the flat top of the coping. A half block repeats its two segments.
+        for (k, _) in faces[0].iter().enumerate() {
+            for row in [0, 2] {
+                g.light_rows.push(std::array::from_fn(|i| {
+                    faces[(i / 2) % segments][k] + row + i % 2
+                }));
+            }
+        }
+    }
+
+    pub(super) fn coping(&self, g: &mut Geo, rng: &mut Rng, z: f32, outer: f32, inner: f32) {
+        for i in (0..self.facets).step_by(2) {
+            g.next_part();
+            self.curved_block(
+                g,
+                kit::jitter(rng, 0.05) * 1.12,
+                i..i + 2,
+                [(outer, z), (inner, z)],
+                true,
+            );
+        }
     }
 
     /// The two beds give (radius, height). Leave the indicated range of
@@ -375,25 +458,73 @@ impl Ring {
             let end = (start + 2 - (start - parity).rem_euclid(2)).min(stop);
             let shade = kit::jitter(rng, if self.mat == Mat::Ashlar { 0.05 } else { 0.105 });
             g.next_part();
-            let left = g.vertices.len();
-            for unit in start..end {
-                let first = g.vertices.len();
-                let a = kit::round(self.angle(unit));
-                let b = kit::round(self.angle(unit + 1));
-                stone(
-                    g,
-                    self.mat,
-                    shade,
-                    [at(a, lo), at(b, lo), at(b, hi), at(a, hi)],
-                    [-a, -b, -b, -a],
-                    self.cut,
-                    [true, unit + 1 == end, true, unit == start],
-                );
-                if matches!(self.cut, Cut::Rough(_)) && unit > start {
-                    level_faces(g, left, first);
+            if matches!(self.cut, Cut::Rough(_)) {
+                self.curved_block(g, shade, start..end, [lo, hi], false);
+            } else {
+                for unit in start..end {
+                    let a = kit::round(self.angle(unit));
+                    let b = kit::round(self.angle(unit + 1));
+                    stone(
+                        g,
+                        self.mat,
+                        shade,
+                        [at(a, lo), at(b, lo), at(b, hi), at(a, hi)],
+                        [-a, -b, -b, -a],
+                        self.cut,
+                        [true, unit + 1 == end, true, unit == start],
+                    );
                 }
             }
             start = end;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::live3d::{slaughterhouse, well};
+
+    #[test]
+    fn curved_stone_faces_meet_smoothly_and_stay_outward_facing() {
+        for geo in [well::model().geo, slaughterhouse::model().geo] {
+            assert!(!geo.light_rows.is_empty());
+            for rows in geo.light_rows.as_chunks::<2>().0 {
+                let mut last = None;
+                for pair in rows[0].as_chunks::<2>().0 {
+                    let i = pair[0];
+                    // Half blocks repeat their two segments in the lighting rows.
+                    if last.is_some() && i == rows[0][0] {
+                        break;
+                    }
+                    let face = &geo.vertices[i..i + 4];
+                    if let Some(prev) = last {
+                        let previous = &geo.vertices[prev..prev + 4];
+                        let mut shared = 0;
+                        for v in face {
+                            if let Some(other) = previous.iter().find(|u| u.position == v.position)
+                            {
+                                assert!(
+                                    v.normal.abs_diff_eq(other.normal, 1e-5),
+                                    "crease at {:?}",
+                                    v.position
+                                );
+                                shared += 1;
+                            }
+                        }
+                        assert_eq!(shared, 2);
+                    }
+                    for j in [1, 2] {
+                        let a = face[j].position - face[0].position;
+                        let b = face[j + 1].position - face[0].position;
+                        assert!(
+                            a.cross(b).dot(face[0].normal.truncate()) > 0.,
+                            "fold at {:?}",
+                            face[0].position
+                        );
+                    }
+                    last = Some(i);
+                }
+            }
         }
     }
 }

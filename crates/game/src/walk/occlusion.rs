@@ -174,13 +174,19 @@ impl Trace {
 /// still shade independently under a ledge or above a clump of grass.
 /// Direct sunlight is a visibility mask, so vote on each direction
 /// separately. A tie favours the open sky.
-fn level_light(vertices: &mut [Vertex], row: [usize; 4]) {
+fn level_light(vertices: &mut [Vertex], row: [usize; 8]) {
     let sky = row.map(|i| vertices[i].color[3] as u32).iter().sum::<u32>();
-    let [a, b, c, d] = row.map(|i| vertices[i].normal.w as u32 >> 5);
-    let visible = (a & b) | (c & d) | ((a | b) & (c | d));
+    let masks = row.map(|i| vertices[i].normal.w as u32 >> 5);
+    let mut visible = 0;
+    for bit in 0..crate::sunlight::SAMPLES {
+        let votes = masks.iter().filter(|&&m| m & (1 << bit) != 0).count();
+        if votes * 2 >= row.len() {
+            visible |= 1 << bit;
+        }
+    }
     for i in row {
         let v = &mut vertices[i];
-        v.color[3] = ((sky + 2) / 4) as u8;
+        v.color[3] = ((sky + 4) / 8) as u8;
         v.normal.w = ((visible << 5) | (v.normal.w as u32 & 31)) as f32;
     }
 }

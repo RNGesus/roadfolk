@@ -364,7 +364,7 @@ pub struct Geo {
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u32>,
     /// Rows of vertices sharing walk lighting across a stone face.
-    pub(crate) light_rows: Vec<[usize; 4]>,
+    pub(crate) light_rows: Vec<[usize; 8]>,
     /// The part the next faces belong to. Ink lines are drawn where parts meet (a stone and the
     /// next, a tile and the row below), never across one part; stored in the vertex alpha.
     part: u32,

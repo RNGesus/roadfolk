@@ -57,35 +57,11 @@ fn build(depth: f32) -> Model {
     }
     // Turn the dressed face upwards for the coping. Its bevel follows
     // both lips of the shaft and the radial joints between capstones.
-    for i in 0..wall.facets / 2 {
-        let shade = kit::jitter(&mut rng, 0.05) * 1.12;
-        g.next_part();
-        let top = c + Vec3::Z * WALL_H;
-        let left = g.vertices.len();
-        for j in 0..2 {
-            let first = g.vertices.len();
-            let angle = |k| kit::round(wall.angle(k));
-            let a = angle(2 * i + j);
-            let b = angle(2 * i + j + 1);
-            ashlar::stone(
-                &mut g,
-                Mat::Rock,
-                shade,
-                [
-                    top + a * (R + 0.18),
-                    top + b * (R + 0.18),
-                    top + b * (inner - 0.12),
-                    top + a * (inner - 0.12),
-                ],
-                [-Vec3::Z; 4],
-                ashlar::Cut::Rough(0.35),
-                [true, j == 1, true, j == 0],
-            );
-            if j == 1 {
-                ashlar::level_faces(&mut g, left, first);
-            }
-        }
-    }
+    let rim = ashlar::Ring {
+        cut: ashlar::Cut::Rough(0.35),
+        ..wall
+    };
+    rim.coping(&mut g, &mut rng, WALL_H, R + 0.18, inner - 0.12);
     kit::disc(
         &mut g,
         Mat::Water,
