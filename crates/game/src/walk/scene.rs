@@ -1590,16 +1590,7 @@ impl Scene {
         // Cache the two possible slopes separately.
         let key = (at.truncate().to_array().map(f32::to_bits), kind);
         let (body, ink, shade) = self.portals.entry(key).or_insert_with(|| {
-            let mut geo = kind.geometry(|p| {
-                let world = at.truncate() + Vec2::from_angle(yaw).rotate(p);
-                land.and_then(|(map, _)| surface(map, world))
-                    .map_or(0., |(_, z)| z - at.z)
-            });
-            let turn = Quat::from_rotation_z(yaw - frame);
-            for v in &mut geo.vertices {
-                v.position = turn * v.position;
-                v.normal = (turn * v.normal.truncate()).extend(v.normal.w);
-            }
+            let mut geo = portal_geometry(kind, at, yaw, land.map(|(map, _)| map));
             let stroke = if kind == PortalArt::Arch { 0.42 } else { 0.15 };
             let ink = occlusion::hull(&geo, 1., stroke, ruins::inked);
             occlusion::bake(&mut geo, &[live3d::SUN]);
@@ -2817,9 +2808,57 @@ fn outline(map: &Map, n: NodeId, color: Color) {
     }
 }
 
+/// A portal's mesh on its terrain, turned into the house frame (`MODEL_YAW`) when it stands on a
+/// map. Without a map it is flat and unturned, as in the travel menu.
+fn portal_geometry(kind: PortalArt, at: Vec3, yaw: f32, map: Option<&Map>) -> live3d::Geo {
+    let frame = if map.is_some() { MODEL_YAW } else { 0. };
+    let mut geo = kind.geometry(|p| {
+        let world = at.truncate() + Vec2::from_angle(yaw).rotate(p);
+        map.and_then(|map| surface(map, world))
+            .map_or(0., |(_, z)| z - at.z)
+    });
+    let turn = Quat::from_rotation_z(yaw - frame);
+    for v in &mut geo.vertices {
+        v.position = turn * v.position;
+        v.normal = (turn * v.normal.truncate()).extend(v.normal.w);
+    }
+    geo
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #108: a save may hold cliffs up to `MAX_HEIGHT` beside an arch. Every portal must keep its
+    /// shadow near its own footprint, or `nearby_faces` hands every triangle on the map to it.
+    #[test]
+    fn cliffs_keep_portal_shadows_local() {
+        use sim::save::MAX_HEIGHT;
+        let cliffs: [fn(u32, u32) -> bool; 2] = [|_, y| y % 2 == 0, |x, y| (x + y) % 2 == 0];
+        for high in cliffs {
+            let mut world = sim::World::new(7);
+            let w = world.map.w;
+            for (i, h) in world.map.height.iter_mut().enumerate() {
+                let (x, y) = (i as u32 % w, i as u32 / w);
+                *h = if high(x, y) { MAX_HEIGHT } else { -MAX_HEIGHT };
+            }
+            let gates: Vec<_> = super::super::portals::markers(&world).collect();
+            assert!(gates.len() > 1, "the headquarters and at least one ruin");
+            for (g, _) in gates {
+                let yaw = g.facing(&world.map).to_angle() - std::f32::consts::FRAC_PI_2;
+                for kind in [PortalArt::Arch, PortalArt::Oval, PortalArt::Dormant] {
+                    let geo = portal_geometry(kind, g.at, yaw, Some(&world.map));
+                    let half = ShadeBake::new(&geo).half();
+                    // About five 18-unit steps: the footprint plus its low-sun projection.
+                    assert!(
+                        half < 90.,
+                        "{kind:?} at {}: shadow half-width {half}",
+                        g.arch
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     #[cfg(not(target_arch = "wasm32"))]

@@ -399,7 +399,7 @@ pub(super) fn base(active: bool, ground: impl Fn(Vec2) -> f32) -> Geo {
     g
 }
 
-pub fn model(active: bool, ground: impl Fn(Vec2) -> f32) -> Geo {
+pub(super) fn model(active: bool, ground: impl Fn(Vec2) -> f32) -> Geo {
     let mut g = base(active, ground);
     if active {
         loop_of_light(&mut g, 1.);

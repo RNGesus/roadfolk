@@ -153,7 +153,7 @@ fn inlay(g: &mut Geo, feet: [f32; 2]) {
     });
 }
 
-pub fn model(ground: impl Fn(Vec2) -> f32) -> Geo {
+fn model(ground: impl Fn(Vec2) -> f32) -> Geo {
     let mut g = Geo::default();
     let mut rng = Rng::new(52);
     let mut feet = [0.; 2];
