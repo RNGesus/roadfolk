@@ -7,9 +7,9 @@ shade falls. It fades with distance and softens at night.
 
 [In the field](gameplay.png) · [Roads and slopes](work.png) · [Farmer in motion](harvest.mp4)
 
-The [pack route](route.png), [meadow](animals.png), [pig farm](pen.png) and
-[road clip](road.mp4) use the [A1 animal art](https://github.com/RNGesus/roadfolk/issues/89)
-on both sides. The worker views use the same settlers as the main game. Each
+The [pack route](route.png) uses the [A1 animal art](https://github.com/RNGesus/roadfolk/issues/89).
+The [meadow and deliveries](animals.png), [pens seen through the gates](pen.png)
+and [road clip](road.mp4) use that same artwork on both sides. The worker views use the same settlers as the main game. Each
 clip shows three seconds from a fixed camera, with the original on the left
 and contact shadows on the right. The clip uses every second frame of the
 60 Hz native capture clock.
