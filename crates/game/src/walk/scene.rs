@@ -1,6 +1,6 @@
 use super::gpu::{self, Instance, Lighting, MeshBuffer, Renderer, View};
 use super::ground::{STEP, footing, meshes, point, surface};
-use super::models::{Animal, Kind, Models};
+use super::models::{Animal, Kind, Models, sprites};
 use super::regions::{self, Look};
 use super::ruins::Brush;
 use super::{contact, occlusion, ruins, shade, yards};
@@ -560,6 +560,22 @@ impl Portrait {
         Self::orbit(azimuth, viewport, dist, focus, rise)
     }
 
+    pub(super) fn animal_camera(
+        species: Animal,
+        angle: f32,
+        viewport: (i32, i32, i32, i32),
+    ) -> Camera3D {
+        // A grazing stag reaches farther sideways than the upright deer.
+        // Frame them together so the camera stays put when the head drops.
+        let (distance, focus, narrow) = match species {
+            Animal::Deer { .. } => (17.3_f32, 4.7, 12.5),
+            Animal::PackDonkey | Animal::Donkey { .. } => (11.8, 3.2, 11.),
+            Animal::Pig { .. } => (8.5, 1.6, 11.),
+        };
+        let dist = distance.max(narrow * viewport.3 as f32 / viewport.2 as f32);
+        Self::orbit(angle, viewport, dist, focus, 0.12)
+    }
+
     fn orbit(
         azimuth: f32,
         viewport: (i32, i32, i32, i32),
@@ -630,6 +646,7 @@ pub struct Scene {
     shade: Material,
     contact: Material,
     settlers: Texture2D,
+    animals: Texture2D,
     nature: Models,
     /// Each site's meshes, including grass fitted to the hillside. The variant
     /// counts sites of this kind even when the accent colours cycle.
@@ -665,6 +682,7 @@ impl Scene {
             shade: shade::material(),
             contact: contact::material(),
             settlers: settler_texture(),
+            animals: sprites::texture(),
             nature: Models::default(),
             ruins: HashMap::new(),
             portals: HashMap::new(),
@@ -750,14 +768,8 @@ impl Scene {
         tick: u64,
         sculpt: bool,
     ) {
-        let (distance, focus) = match species {
-            Animal::Deer { .. } => (17.3_f32, 4.7),
-            Animal::PackDonkey | Animal::Donkey { .. } => (11.8, 3.2),
-            Animal::Pig { .. } => (8.5, 1.6),
-        };
         let viewport = (0, 0, screen_width() as i32, screen_height() as i32);
-        let dist = distance.max(11. * screen_height() / screen_width());
-        let cam = Portrait::orbit(angle, viewport, dist, focus, 0.12);
+        let cam = Portrait::animal_camera(species, angle, viewport);
         let view = self.portrait_lawn(&cam, tick, 5.);
         if sculpt {
             self.gpu.draw(
@@ -870,11 +882,15 @@ impl Scene {
         yaw: f32,
         scale: f32,
     ) {
-        self.gpu.draw(
-            view,
-            self.nature.mesh(Kind::Animal(animal, pose)),
-            Instance::at(model_at(at, yaw, scale)),
-        );
+        // A portrait camera always looks at the model origin, even when the pen
+        // is off to one side. Keep the whole herd parallel to the image plane.
+        let right = view.eye.truncate().normalize().perp().extend(0.);
+        let frame = if pose == vox::nature::GRAZE {
+            pose
+        } else {
+            sprites::STAND
+        };
+        sprites::Facing::new(view.eye, at, yaw).draw(&self.animals, animal, frame, right, scale);
     }
 
     /// The trees and stone heaps in a grove on a lawn, seen as `view` says, in the walk's light,
@@ -1957,12 +1973,12 @@ impl Scene {
                 crate::figures::walk_phase(w.path.len(), t),
             )
         };
-        let mut figure = |w: &Walker,
-                          trade: pixfolk::Trade,
-                          id,
-                          shirt,
-                          load: Option<sim::Ware>,
-                          donkey| {
+        let figure = |w: &Walker,
+                      trade: pixfolk::Trade,
+                      id,
+                      shirt,
+                      load: Option<sim::Ware>,
+                      donkey: bool| {
             let (p, yaw, dir, phase) = pose(w, id);
             if !visible(p) || p.truncate().distance(view.eye.truncate()) < NEAREST {
                 return;
@@ -1972,33 +1988,34 @@ impl Scene {
                 return;
             }
             let scale = FOLK_SCALE;
-            if donkey {
-                let frame = crate::figures::walk_frame(w.is_moving(), phase);
-                let kind = Kind::Animal(Animal::PackDonkey, frame);
-                self.gpu.draw(
-                    view,
-                    self.nature.mesh(kind),
-                    Instance::at(model_at(p, yaw, ANIMAL_SCALE)),
+            let pack = donkey.then(|| sprites::Facing::new(view.eye, p, yaw));
+            if let Some(facing) = &pack {
+                facing.draw(
+                    &self.animals,
+                    Animal::PackDonkey,
+                    sprites::stride(w.is_moving(), phase),
+                    right,
+                    ANIMAL_SCALE,
                 );
             } else {
                 let cells =
                     pixfolk::walk_cells(trade, id, dir, w.is_moving(), phase, load.is_some());
                 draw_settler(&self.settlers, cells, p, right, shirt);
             }
-            if let (Some(px), Some(ware)) = (game.art.pixel_folk(), load) {
+            if let Some(ware) = load {
+                let cargo = game.art.ware(ware);
                 let h = if donkey {
-                    vox::nature::DONKEY_LOAD_Z * ANIMAL_SCALE
+                    vox::nature::DONKEY_LOAD_Z * ANIMAL_SCALE + cargo.pack_lift * scale
                 } else {
                     pixfolk::head_top(trade) * scale
                 };
                 // Keep the load just in front of the cap. Coplanar billboards can
                 // leave a hairline through the load on a 16-bit depth buffer.
-                let at = if donkey {
-                    p
-                } else {
-                    p - forward.extend(0.) * 0.04
-                };
-                px.ware(crate::ware_index(ware))
+                let at = pack.map_or(p - forward.extend(0.) * 0.04, |facing| {
+                    facing.rack(forward, ANIMAL_SCALE, ware)
+                });
+                cargo
+                    .sprite
                     .billboard(at + Vec3::Z * h, right, scale, WHITE);
             }
         };
@@ -2008,7 +2025,7 @@ impl Scene {
             None => (&world.flags[..], &world.buildings[..]),
         };
         // Wares waiting at the flags, in the map's places round the pole (`Game::draw_flag`).
-        if let Some(px) = game.art.pixel_folk() {
+        {
             const SLOTS: [(f32, f32); 8] = [
                 (-6.0, 1.0),
                 (6.0, 1.0),
@@ -2027,7 +2044,9 @@ impl Scene {
                 for (i, gid) in flag.goods.iter().enumerate() {
                     let (dx, dy) = SLOTS[i % SLOTS.len()];
                     let at = grounded(map, base.truncate() + vec2(dx, -dy) * SPRITE_SCALE, 0.);
-                    px.ware(crate::ware_index(world.goods[gid].ware))
+                    game.art
+                        .ware(world.goods[gid].ware)
+                        .sprite
                         .billboard(at, right, FOLK_SCALE, WHITE);
                 }
             }
@@ -2056,7 +2075,7 @@ impl Scene {
                     if pile.have < pile.units {
                         patch(map, foot, 0.55, 0.07, Color::from_rgba(196, 186, 150, 255));
                     }
-                    let ware = px.ware(crate::ware_index(pile.ware));
+                    let ware = &game.art.ware(pile.ware).sprite;
                     for level in 0..pile.have {
                         ware.billboard(
                             grounded(map, foot, level as f32 * PILE_LAYER),
@@ -2136,18 +2155,16 @@ impl Scene {
                 {
                     vox::nature::GRAZE
                 } else {
-                    crate::figures::walk_frame(a.walker.is_moving(), phase)
+                    sprites::stride(a.walker.is_moving(), phase)
                 };
-                let kind = Kind::Animal(
+                sprites::Facing::new(view.eye, p, yaw).draw(
+                    &self.animals,
                     Animal::Deer {
                         stag: id.is_multiple_of(3),
                     },
                     frame,
-                );
-                self.gpu.draw(
-                    view,
-                    self.nature.mesh(kind),
-                    Instance::at(model_at(p, yaw, ANIMAL_SCALE)),
+                    right,
+                    ANIMAL_SCALE,
                 );
             }
         }
@@ -2185,15 +2202,18 @@ impl Scene {
                 // under it rises higher.
                 let at = pen_point(a.pos);
                 let ground = surface(map, at).map_or(base.z, |(_, z)| z.max(base.z));
-                let frame = crate::figures::walk_frame(a.moving, a.phase);
-                let kind = Kind::Animal(animal, frame);
-                let model = model_at(
+                sprites::Facing::new(
+                    view.eye,
                     at.extend(ground + 0.05),
                     MODEL_YAW + a.heading.to_angle(),
+                )
+                .draw(
+                    &self.animals,
+                    animal,
+                    sprites::stride(a.moving, a.phase),
+                    right,
                     unit,
                 );
-                self.gpu
-                    .draw(view, self.nature.mesh(kind), Instance::at(model));
             }
         }
     }

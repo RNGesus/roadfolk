@@ -102,8 +102,10 @@ Parts:
   entry. `build_ledge` sets the coal vein or iron and gold pockets into the side of the
   block, including its chamfers. Low moss can grow along the exposed top.
 - Animals: `animals.rs` bakes pigs and donkeys (and their young) in four facings and four
-  walk frames for lineups and overhead stand-ins. `pixfolk.rs` supplies the final overhead sprites;
-  the walk draws 3D animals. `herds.rs` moves the animals in their pens.
+  walk frames for overhead stand-ins. `pixfolk.rs` supplies the final overhead sprites.
+  The walk and its farm lineup use [24-view sprites](concepts/animals/road-and-pens/README.md)
+  painted offline from the models in `walk/models/animals.rs`. `herds.rs` moves the animals
+  in their pens.
 - Primitives: `cuboid`, `block`, `lathe`, `lathe_arc`, `rod`, `disc`.
 
 A model is composed from these. A part that two buildings would want goes into the kit, not

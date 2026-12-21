@@ -63,10 +63,13 @@ building themes can be found in [the project history](https://github.com/RNGesus
   to filtered sprites. The game bakes capped carriers and the people behind counters at
   startup. Both views use a stable worker ID to select the same face and outfit. As soon as
   a trade has all its walking and carrying frames, it replaces the capped carrier stand-in.
-  Work poses and ware sprites finish baking during play. Simple drawings stand in for wares
-  on carriers, at flags and at construction sites, as well as for deer and pack
-  donkeys on the map until their sprites are ready. Young fields use a drawn patch until the model
-  bakes; only ripe grain has a painting.
+  The map bakes work poses and animals as you play. Drawings stand in for deer and pack
+  donkeys on the map until their sprites are ready. Young fields use a drawn patch until the
+  model bakes. Only ripe grain has a painting.
+- **Animals and loads in the walk.** The [eye-level animals](concepts/animals/road-and-pens/README.md)
+  turn in 15° steps. The offline painter keeps the muzzle, feet and eyes legible at that scale.
+  Both views use the same twenty ware sprites from the first frame. The lowest visible pixel
+  of each load determines where it rests on the donkey’s rack.
 - **Named geography in the walk.** Regional ground colours and oak/fir proportions are blended
   across the border, not painted as hard bands. For seed 7, compare the sandy oak shore with
   the darker, mixed woods and the cooler grass and stone in the fir-heavy highlands. The
