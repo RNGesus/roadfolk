@@ -97,9 +97,10 @@ Parts:
   [ashlar.rs](../crates/game/src/live3d/castle/ashlar.rs).
 - Thatch: a `Gable` or `slope` with `tile: Mat::Thatch` lays bundled straw courses with a thick
   eave and a rolled ridge held by hazel spars instead of tiles.
-- Rock: `outcrop` lays a hill of big bevelled `Boulder` blocks in staggered courses under a
-  height function, as the paintings' quarry and mine hills are built. Each block knows its
-  `top` and its open faces (`face`), so seams, moss and shrubs go only where they show.
+- For a rock face, give `outcrop` the limits of each horizontal bed and one entry per
+  stone along its longer axis. It staggers the joints and returns each `Boulder` with its
+  entry. `build_ledge` sets the coal vein or iron and gold pockets into the side of the
+  block, including its chamfers. Low moss can grow along the exposed top.
 - Animals: `animals.rs` bakes pigs and donkeys (and their young) in four facings and four
   walk frames for lineups and overhead stand-ins. `pixfolk.rs` supplies the final overhead sprites;
   the walk draws 3D animals. `herds.rs` moves the animals in their pens.

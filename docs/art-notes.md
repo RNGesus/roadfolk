@@ -39,10 +39,13 @@ building themes can be found in [the project history](https://github.com/RNGesus
   - the coal mine's pale blocks with a dotted seam read as faces: its rock is now all coal-dark,
     and seams run as a continuous wandering vein rather than a row of dots;
   - the cart's coal was laid in a spiral and read as a coil: it is now a scattered mound of lumps;
-  - the mines' and quarry's backs read as a grid of cubes: `kit::outcrop` now staggers each
-    course and each row by its own amount and mixes in long and short blocks. Still blocky from
-    the back; real breaks (cracks, slumped blocks, ledges) would help more. The ore seams still
-    show as neat rows of small beads (iron's orange most of all);
+  - the first mine and quarry backs formed a grid of cubes. Staggering the courses helped,
+    but a later trial with tall tilted slabs lost the chunky stone steps. Keep the
+    [blocky silhouette](concepts/mine-and-quarry/stone.png), vary the widths and chip the
+    exposed corners. A bright strip of iron looked stuck on, and clusters of gold looked
+    like flowers. Break the stone around [iron and gold](concepts/mine-and-quarry/mineral.png),
+    letting a few facets catch the light. Rest the three long props on their
+    [own rack](concepts/mine-and-quarry/timbers.png), clear of the rock on all four mines.
   - moss on rocks read as round "broccoli balls": `kit::moss` lays low pads along a block's edge,
     a few hanging over it. Bushes on open ground keep `kit::bush`;
   - the walk lineup now stands a few still pigs (or donkeys) in the pens, which the game fills
