@@ -694,7 +694,9 @@ and build tasks and items [#20](https://github.com/RNGesus/roadfolk/issues/20). 
 `sim::ruins` places one ruin per region outside the seat. Ruins are **derived** like the regions, from the
 landscape, the seed and the headquarters, and are never saved:
 - The save format and the checksum don't change. Old saves gain their ruins on load.
-- A ruin is left out if an older save has occupied its footprint or a worker has reserved a site there.
+- A ruin is left out if an older save has occupied its footprint or a forester or farmer is on the way to plant
+  there. A hunter after an animal on the footprint doesn't count: the hunt leaves nothing behind. The same rule
+  applies to arch tiles.
 - The footprint reaches one step from the centre for the tower and beacon, two for the stone ring.
   The shrine reserves two steps plus five tiles for the rear wall and shoulder, 24 tiles in all.
   The original three-step disc still governs world generation, portal placement and wildlife.
