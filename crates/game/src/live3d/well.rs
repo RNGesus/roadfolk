@@ -61,7 +61,9 @@ fn build(depth: f32) -> Model {
         let shade = kit::jitter(&mut rng, 0.05) * 1.12;
         g.next_part();
         let top = c + Vec3::Z * WALL_H;
+        let left = g.vertices.len();
         for j in 0..2 {
+            let first = g.vertices.len();
             let angle = |k| kit::round(wall.angle(k));
             let a = angle(2 * i + j);
             let b = angle(2 * i + j + 1);
@@ -79,6 +81,9 @@ fn build(depth: f32) -> Model {
                 ashlar::Cut::Rough(0.35),
                 [true, j == 1, true, j == 0],
             );
+            if j == 1 {
+                ashlar::level_faces(&mut g, left, first);
+            }
         }
     }
     kit::disc(

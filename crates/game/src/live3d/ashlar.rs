@@ -95,6 +95,15 @@ pub(super) fn stone(
     }
 }
 
+/// Keep the front and back separate. Each face spans two adjacent
+/// quads, wound in opposite directions on the inside of the ring.
+pub(super) fn level_faces(g: &mut Geo, left: usize, right: usize) {
+    for k in [0, 2, 4, 6] {
+        g.light_rows
+            .push([left + k, left + k + 1, right + k, right + k + 1]);
+    }
+}
+
 /// A fitted arch, occupying the entire opening including its two shoulders. The
 /// jambs and tapered voussoirs meet on radial cuts all the way through the reveal.
 pub(super) fn arch(g: &mut Geo, rng: &mut Rng, f: &Frame, h: Hole, w: f32, mat: Mat, cut: Cut) {
@@ -366,7 +375,9 @@ impl Ring {
             let end = (start + 2 - (start - parity).rem_euclid(2)).min(stop);
             let shade = kit::jitter(rng, if self.mat == Mat::Ashlar { 0.05 } else { 0.105 });
             g.next_part();
+            let left = g.vertices.len();
             for unit in start..end {
+                let first = g.vertices.len();
                 let a = kit::round(self.angle(unit));
                 let b = kit::round(self.angle(unit + 1));
                 stone(
@@ -378,6 +389,9 @@ impl Ring {
                     self.cut,
                     [true, unit + 1 == end, true, unit == start],
                 );
+                if matches!(self.cut, Cut::Rough(_)) && unit > start {
+                    level_faces(g, left, first);
+                }
             }
             start = end;
         }

@@ -158,7 +158,30 @@ impl Trace {
             }
         }
         self.lit = end;
-        end == geo.vertices.len()
+        if end != geo.vertices.len() {
+            return false;
+        }
+        if self.building {
+            for &row in &geo.light_rows {
+                level_light(&mut geo.vertices, row);
+            }
+        }
+        true
+    }
+}
+
+/// Share the light along a short row of a single stone. The two rows
+/// still shade independently under a ledge or above a clump of grass.
+/// Direct sunlight is a visibility mask, so vote on each direction
+/// separately. A tie favours the open sky.
+fn level_light(vertices: &mut [Vertex], row: [usize; 4]) {
+    let sky = row.map(|i| vertices[i].color[3] as u32).iter().sum::<u32>();
+    let [a, b, c, d] = row.map(|i| vertices[i].normal.w as u32 >> 5);
+    let visible = (a & b) | (c & d) | ((a | b) & (c | d));
+    for i in row {
+        let v = &mut vertices[i];
+        v.color[3] = ((sky + 2) / 4) as u8;
+        v.normal.w = ((visible << 5) | (v.normal.w as u32 & 31)) as f32;
     }
 }
 
@@ -349,6 +372,36 @@ impl Grid {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ring_stones_share_light_across_each_face_without_losing_their_grain() {
+        for mut geo in [
+            live3d::well::model().geo,
+            live3d::slaughterhouse::model().geo,
+        ] {
+            assert!(!geo.light_rows.is_empty());
+            let grain = geo
+                .vertices
+                .iter()
+                .map(|v| v.normal.w as u32)
+                .collect::<Vec<_>>();
+            // No row can share light across a mortar joint.
+            for row in &geo.light_rows {
+                let part = geo.vertices[row[0]].color[3];
+                assert!(row.iter().all(|&i| geo.vertices[i].color[3] == part));
+            }
+            let mut trace = Trace::building(&geo);
+            while !trace.step(&mut geo) {}
+            for row in &geo.light_rows {
+                let light = |i: usize| {
+                    let v = &geo.vertices[i];
+                    assert_eq!(v.normal.w as u32 & 31, grain[i]);
+                    (v.color[3], v.normal.w as u32 >> 5)
+                };
+                assert!(row.iter().all(|&i| light(i) == light(row[0])));
+            }
+        }
+    }
 
     /// Under a tree's crown its trunk sees less sky than the top of the crown does, and the sun,
     /// from wherever round about, reaches the top of the crown but not the top of the trunk.
