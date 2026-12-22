@@ -31,7 +31,8 @@ pub fn model() -> Model {
     let rear = Frame::new(vec3(X0, Y0, 0.0), Vec3::X, -Vec3::Y);
 
     let window = Hole {
-        u: (1.2, 3.2),
+        // Narrow enough for its shutters to hang clear of the corner and of the arch.
+        u: (1.3, 2.9),
         z: (3.0, 5.2),
     };
     let (door_u, door_z) = (4.8, 1.2);
@@ -43,31 +44,28 @@ pub fn model() -> Model {
     // The back two walls, which the map never shows: the walk goes round.
     let back_holes = kit::back_wall(wide, (3.0, 5.2), None);
     let rear_holes = kit::back_wall(deep, (3.0, 5.2), Some(0.3));
-    for (f, len, holes) in [
+    let walls = [
         (&long, wide, vec![window, door]),
         (&gable, deep, vec![gwin]),
         (&back, wide, back_holes.clone()),
         (&rear, deep, rear_holes.clone()),
-    ] {
-        kit::masonry(
-            &mut g,
-            &mut rng,
-            f,
-            len,
-            (0.0, PLINTH * 0.6),
-            &holes,
-            Mat::Limestone,
-        );
+    ];
+    kit::masonry(
+        &mut g,
+        &mut rng,
+        &walls,
+        (0.0, PLINTH * 0.6),
+        Mat::Limestone,
+    );
+    kit::quoins(
+        &mut g,
+        &mut rng,
+        &walls,
+        (PLINTH * 0.6, EAVE - 0.55),
+        Mat::Limestone,
+    );
+    for (f, len, holes) in walls {
         kit::plaster(&mut g, &mut rng, f, len, (PLINTH * 0.6, EAVE - 0.5), &holes);
-        kit::quoins(
-            &mut g,
-            &mut rng,
-            f,
-            len,
-            (PLINTH * 0.6, EAVE - 0.55),
-            &holes,
-            Mat::Limestone,
-        );
         f.boxed(
             &mut g,
             Mat::Oak,
@@ -109,6 +107,7 @@ pub fn model() -> Model {
         DOOR_H,
         cellar,
         Mat::Limestone,
+        PLINTH * 0.6,
     );
     for (u, z) in [(0.62, 0.0), (1.98, 0.0), (1.3, 1.22)] {
         let at = long.at(door_u + u, door_z + 0.66 + z, -cellar + 0.1);
@@ -226,13 +225,22 @@ fn kettle(g: &mut Geo, rng: &mut Rng) -> (Vec3, Vec3) {
         Frame::new(vec3(c.x - s, c.y - s, 0.0), Vec3::X, -Vec3::Y),
     ];
     let hole = kit::arched_hole(1.2, 0.2, 2.2, 1.9);
-    for (i, f) in faces.iter().enumerate() {
-        let holes = if i == 0 { vec![hole] } else { vec![] };
-        kit::masonry(g, rng, f, 2.0 * s, (0.0, h), &holes, Mat::Limestone);
-        kit::quoins(g, rng, f, 2.0 * s, (0.0, h), &holes, Mat::Limestone);
-    }
+    let mut walls = [0, 1, 2, 3].map(|i| (&faces[i], 2.0 * s, vec![]));
+    walls[0].2.push(hole);
+    kit::masonry(g, rng, &walls, (0.0, h), Mat::Limestone);
     // The fire hole: an arch of stone, a dark firebox and the fire in it.
-    kit::arched_opening(g, rng, &faces[0], 1.2, 0.2, 2.2, 1.9, 1.6, Mat::Limestone);
+    kit::arched_opening(
+        g,
+        rng,
+        &faces[0],
+        1.2,
+        0.2,
+        2.2,
+        1.9,
+        1.6,
+        Mat::Limestone,
+        h,
+    );
     let fire = faces[0].at(2.3, 0.5, -0.9);
     kit::lathe(
         g,

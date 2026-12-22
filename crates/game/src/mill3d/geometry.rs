@@ -8,7 +8,8 @@ use macroquad::prelude::*;
 
 // Project toward the sun onto the turning rotor. Evaluating in tower space keeps
 // the soft sail shadow attached to the masonry and projecting eaves at every zoom.
-const TOWER_VERTEX: &str = r#"#version 100
+pub(crate) const TOWER_VERTEX: &str = concat!(
+    r#"#version 100
 attribute vec3 position;
 attribute vec2 texcoord;
 attribute vec4 color0;
@@ -21,17 +22,19 @@ varying highp vec2 uv;
 varying lowp vec3 albedo;
 varying highp vec4 nrm;
 varying lowp vec2 exposure;
+"#,
+    crate::live3d::open_sun!(),
+    r#"
 void main() {
     local = position;
     uv = texcoord;
     albedo = color0.rgb / 255.0;
     // The light trace packs the material under the 17 directional sun visibility bits.
     nrm = vec4(normal.xyz, mod(normal.w, 32.0));
-    float bits = floor(normal.w / 32.0);
-    float pair = floor(bits / exp2(floor(Day.x)));
-    exposure = vec2(color0.a / 255.0, mix(mod(pair, 2.0), mod(floor(pair * 0.5), 2.0), fract(Day.x)));
+    exposure = vec2(color0.a / 255.0, open_sun(normal.w, Day.x, uv));
     gl_Position = Projection * Model * vec4(position, 1.0);
-}"#;
+}"#
+);
 
 const TOWER_FRAGMENT: &str = concat!(
     r#"#version 100

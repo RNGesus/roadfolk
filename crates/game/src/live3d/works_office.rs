@@ -35,21 +35,14 @@ pub fn model() -> Model {
     let back_r_holes = kit::back_wall(deep, (3.0, 5.0), None);
 
     let footing = 1.4;
-    for (f, len, holes) in [
+    let walls = [
         (&front_r, deep, vec![door]),
         (&front_l, long, vec![win_l]),
         (&back_l, long, back_l_holes.clone()),
         (&back_r, deep, back_r_holes.clone()),
-    ] {
-        kit::masonry(
-            &mut g,
-            &mut rng,
-            f,
-            len,
-            (0.0, footing),
-            &holes,
-            Mat::Limestone,
-        );
+    ];
+    kit::masonry(&mut g, &mut rng, &walls, (0.0, footing), Mat::Limestone);
+    for (f, len, holes) in walls {
         kit::plaster(&mut g, &mut rng, f, len, (footing, EAVE - 0.55), &holes);
         kit::half_timber(&mut g, &mut rng, f, len, (footing, EAVE - 0.55), &holes);
         f.boxed(

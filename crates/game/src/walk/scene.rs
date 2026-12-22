@@ -45,7 +45,7 @@ pub(super) const MODEL_YAW: f32 = -3. * std::f32::consts::FRAC_PI_4;
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) const SUN: Vec3 = vec3(-0.247_487_4, -0.459_619_4, 0.85);
 
-const VERTEX: &str = concat!(
+pub(super) const VERTEX: &str = concat!(
     r#"#version 100
 attribute vec3 position;
 attribute vec2 texcoord;
@@ -70,6 +70,7 @@ varying highp vec3 tanV;
 varying highp float distanceToEye;
 "#,
     crate::live3d::leaf_frame!(),
+    crate::live3d::open_sun!(),
     r#"
 void main() {
     uv = texcoord;
@@ -89,9 +90,7 @@ void main() {
     vec3 n = normal.xyz;
     nrm = vec4(length(n) > 0.1 ? normalize(mat3(Model) * n) : vec3(0.0), normal.w);
     if (Occluded > 1.5) {
-        float bits = floor(normal.w / 32.0);
-        float pair = floor(bits / exp2(floor(Day.x)));
-        float openSun = mix(mod(pair, 2.0), mod(floor(pair * 0.5), 2.0), fract(Day.x));
+        float openSun = open_sun(normal.w, Day.x, uv);
         nrm.w = mod(normal.w, 32.0) - 0.45 * 0.82 * (1.0 - openSun);
     }
     // A leaf box (`nature::leaf_box`): where on its face, and the ways that runs.

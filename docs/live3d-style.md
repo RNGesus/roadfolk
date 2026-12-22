@@ -75,6 +75,23 @@ Parts:
   `Hole`s and `arched_hole`s for doors and windows; `door`, `arched_door`, `window`
   (= `casement` + `shutters`), `casement`, `frame`, `awning`, `steps`, `post` (an oak post on
   a stone pad), `strut` (braces).
+- Stone ([stonework.rs](../crates/game/src/live3d/stonework.rs)): blocks are whole and fitted, as
+  on the headquarters. `masonry` and `quoins` take all the walls of a house at once, so that one
+  slab turns each corner, the walls taking turns to own it. `Arch` tapers its stones and cuts the
+  courses over its shoulders to fit; `course` and `core` lay a shaft or a cornice; `rings` a drum
+  or a dome; `coping` tapered slabs round a well or a hearth.
+  - Keep every face in its plane and every joint tight. Blocks standing proud by different
+    amounts over dark gaps read as plates stuck on a wall.
+  - Wear only the edges, and only a little: each corner of a block has its own bevel (`HEWN`), and
+    fieldstone and copings are cut rougher than house stone (`RUBBLE`, `COPING`). The castle's
+    stone (`Ashlar`) stays true.
+  - Joints are fine lines. Pointing lies just behind the bevels: deeper, the joints go dark;
+    nearer, it shows through a corner as a seam.
+  - An arch stays round, and stands well out of the wall (`Arch::proud`), so its edges catch the
+    light and it throws a shadow. Never square it off to fill the opening.
+  - The walk blends the light of this stone, and of finely sampled plaster, over the joints
+    (`occlusion::light_walls`, `light_course`). New builders register their faces in
+    `Geo::light_faces`, `light_blocks` or `light_courses`.
 - Backs: `back_wall` lays out the windows (and an optional door) of a wall the map never
   sees, and `dress` frames them: a door with a sill stone, windows with or without shutters.
   Pass the same holes to the wall builder and to `dress`. `sign_back` gives a hanging sign's
@@ -82,8 +99,10 @@ Parts:
 - Roofs: `Gable` (`build` + `gable_end`; lays a ridge board, so no gap shows along the
   ridge from below), `slope` (one tiled plane), `lean_to` (a porch or side roof off a wall,
   with its header beam; returns its eave height), `hip_roof` (four tiled slopes to a point;
-  returns the apex, for a chimney), `pantile`, `chimney` (bonded courses of small blocks under a
-  rim of blocks round a sooty hollow).
+  returns the apex, for a chimney), `pantile`, `chimney` (bonded courses of whole
+  blocks under a rim of blocks round a sooty hollow). A small roof takes `Gable::build_finer`:
+  the same planes and reach in smaller tiles, so its short slopes show enough courses (0.72 on the
+  smelter and slaughterhouse, about the tile of the headquarters' turrets; 0.6 on the well).
 - Props: `barrel` (separate staves), `sack`, `loaf`, `bread_basket`, `woodpile` (logs
   lengthwise), `log`, `plank_stack`, `bench`, `saw_blade`, `chopping_block` + `axe`, `anvil`
   (on a stump), `grindstone`, `workbench`, `hammer`, `hanging_tools` (a rack of hammers, saws
@@ -192,7 +211,8 @@ that failed and a checklist are in [painting-to-model.md](painting-to-model.md).
   from 17 sun directions. A separate contact mask grounds the building at night.
   Ground shadows use the base pose so moving parts leave a stable silhouette. The map
   keeps its baked self-shading and uses the parts pass to tint faces by direction,
-  material and age. Walk meshes store direct visibility for all 17 directions per vertex.
+  material and age. Walk meshes store direct visibility for all 17 directions per vertex:
+  yes or no, or in sevenths on fitted stone and plaster, which use no texture coordinates.
 - **Give a window a view inside.** Use `kit::room` for a recessed shelf and furnishings.
   The walk draws one resident per occupied building at `Geo::station`, facing the opening.
   Override the default position after dressing the walls if the trade has a counter or

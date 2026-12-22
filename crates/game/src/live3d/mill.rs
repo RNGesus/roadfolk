@@ -69,25 +69,9 @@ pub fn model() -> Model {
         vec![small(mid - 0.85)],
         vec![rear_door, small(mid + 2.2)],
     ];
+    let laid = [0, 1, 2, 3].map(|i| (&stone[i], len, stone_holes[i].clone()));
+    kit::masonry(&mut g, &mut rng, &laid, (0.0, STONE_TOP), Mat::Limestone);
     for (f, holes) in stone.iter().zip(&stone_holes) {
-        kit::masonry(
-            &mut g,
-            &mut rng,
-            f,
-            len,
-            (0.0, STONE_TOP),
-            holes,
-            Mat::Limestone,
-        );
-        kit::quoins(
-            &mut g,
-            &mut rng,
-            f,
-            len,
-            (0.0, STONE_TOP),
-            holes,
-            Mat::Limestone,
-        );
         // A plinth course standing proud at the foot, broken by a door at the ground.
         let mut from = -0.3;
         for h in holes.iter().filter(|h| h.z.0 < 1.0) {

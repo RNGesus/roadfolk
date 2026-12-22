@@ -3,6 +3,8 @@
 mod geometry;
 
 use geometry::MillGeometry;
+#[cfg(test)]
+pub(crate) use geometry::TOWER_VERTEX;
 use macroquad::prelude::*;
 
 use crate::live3d::{UNIT, VIEW, mill, shadow_matrix};

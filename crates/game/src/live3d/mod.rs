@@ -15,7 +15,9 @@
 use macroquad::prelude::*;
 use macroquad::texture::RenderPass;
 
-pub(crate) use shaders::{finish, highland_light, leaf_frame, leaf_light, paint_noise, ring_light};
+pub(crate) use shaders::{
+    finish, highland_light, leaf_frame, leaf_light, open_sun, paint_noise, ring_light,
+};
 pub mod animals;
 pub mod armory;
 pub mod bakery;
@@ -40,6 +42,7 @@ pub mod sawmill;
 mod shaders;
 pub mod slaughterhouse;
 pub mod smelter;
+mod stonework;
 pub mod storehouse;
 pub mod sweep;
 pub mod toolmaker;
@@ -76,8 +79,6 @@ pub enum Mat {
     Moss,
     /// Warm cream limestone blocks.
     Limestone,
-    /// The mortar and the wall core between blocks.
-    Mortar,
     /// The back wall of a room visible through a window.
     Interior,
     /// Lime plaster.
@@ -257,7 +258,6 @@ impl Mat {
             Slate => [84, 92, 110],
             Moss => [132, 152, 50],
             Limestone => [232, 194, 150],
-            Mortar => [150, 114, 86],
             Plaster => [250, 216, 172],
             Oak => [148, 88, 42],
             Plank => [192, 122, 60],
@@ -330,8 +330,8 @@ impl Mat {
         use Mat::*;
         match self {
             Tile | TileRidge | Slate | Moss | Ochre => Grain::Tile,
-            Limestone | Ashlar | Mortar | Clay | Soil | Rock | RustRock | CoalRock | Coal | Ore
-            | Mud | Granite | Sandstone | OldCopper => Grain::Stone,
+            Limestone | Ashlar | Clay | Soil | Rock | RustRock | CoalRock | Coal | Ore | Mud
+            | Granite | Sandstone | OldCopper => Grain::Stone,
             Megalith => Grain::Megalith,
             MossyMegalith => Grain::MossyMegalith,
             RingMeadow => Grain::RingMeadow,
@@ -356,12 +356,27 @@ impl Mat {
     }
 }
 
+/// First vertex of each quad along a strip of round stone, in winding order. The walk blends its
+/// light along the strip, and from the last quad to the first only where it is closed.
+#[derive(Clone)]
+pub(crate) struct LightCourse {
+    pub closed: bool,
+    pub faces: Vec<usize>,
+}
+
 /// Geometry in model space with its material per vertex. Pure data, so models can be checked in
 /// tests without a GPU.
 #[derive(Default)]
 pub struct Geo {
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u32>,
+    pub(crate) light_courses: Vec<LightCourse>,
+    /// First joint vertex and the two face corners lighting that joint and bevel.
+    pub(crate) light_bevels: Vec<(usize, [usize; 2])>,
+    /// First vertex of each flat quad that shares its light with those beside it in its plane,
+    /// and of each squared block, whose bevels take the light of its faces.
+    pub(crate) light_faces: Vec<usize>,
+    pub(crate) light_blocks: Vec<usize>,
     /// The part the next faces belong to. Ink lines are drawn where parts meet (a stone and the
     /// next, a tile and the row below), never across one part; stored in the vertex alpha.
     part: u32,
@@ -459,6 +474,23 @@ impl Geo {
         {
             f(self)
         }
+    }
+
+    /// Everything `f` adds, drawn `scale` as big round `pivot`. Parts of a fixed size come out
+    /// smaller, so `f` lays more of them over a plan enlarged to make up for it.
+    pub fn finer<R>(&mut self, pivot: Vec3, scale: f32, f: impl FnOnce(&mut Geo) -> R) -> R {
+        let first = self.vertices.len();
+        #[cfg(test)]
+        let roof = std::mem::replace(&mut self.roof_max_z, f32::MIN);
+        let out = f(self);
+        for v in &mut self.vertices[first..] {
+            v.position = pivot + (v.position - pivot) * scale;
+        }
+        #[cfg(test)]
+        {
+            self.roof_max_z = roof.max(pivot.z + (self.roof_max_z - pivot.z) * scale);
+        }
+        out
     }
 
     /// A flat polygon (3 or 4 corners, counter-clockwise seen from outside) with a given normal.
@@ -718,6 +750,10 @@ impl Geo {
         Geo {
             vertices,
             indices: self.indices.clone(),
+            light_courses: self.light_courses.clone(),
+            light_bevels: self.light_bevels.clone(),
+            light_faces: self.light_faces.clone(),
+            light_blocks: self.light_blocks.clone(),
             part: self.part,
             hold: 0,
             walls: self.walls.clone(),

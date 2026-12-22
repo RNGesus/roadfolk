@@ -102,13 +102,14 @@ fn barn(g: &mut Geo, rng: &mut Rng) -> (Vec3, f32) {
     // windows, unglazed and high, and a door to the fields.
     let back_holes = kit::back_wall(deep, (3.4, 4.9), Some(0.0));
     let rear_holes = kit::back_wall(wide, (3.4, 4.9), None);
-    for (f, len, holes) in [
+    let walls = [
         (&long, deep, vec![doors]),
         (&gable, wide, vec![]),
         (&back, deep, back_holes.clone()),
         (&rear, wide, rear_holes.clone()),
-    ] {
-        kit::masonry(g, rng, f, len, (0.0, plinth), &holes, Mat::Limestone);
+    ];
+    kit::masonry(g, rng, &walls, (0.0, plinth), Mat::Limestone);
+    for (f, len, holes) in walls {
         kit::boards(
             g,
             rng,
@@ -319,13 +320,14 @@ fn house(g: &mut Geo, rng: &mut Rng) {
     // The back two walls, which the map never shows: the walk goes round.
     let back_holes = kit::back_wall(wide, (3.0, 4.8), None);
     let rear_holes = kit::back_wall(deep, (3.0, 4.8), Some(0.3));
-    for (f, len, holes) in [
+    let walls = [
         (&long, wide, long_holes),
         (&gable, deep, vec![gable_window]),
         (&back, wide, back_holes.clone()),
         (&rear, deep, rear_holes.clone()),
-    ] {
-        kit::masonry(g, rng, f, len, (0.0, footing), &holes, Mat::Limestone);
+    ];
+    kit::masonry(g, rng, &walls, (0.0, footing), Mat::Limestone);
+    for (f, len, holes) in walls {
         kit::plaster(g, rng, f, len, (footing, HOUSE_EAVE - 0.5), &holes);
         kit::half_timber(g, rng, f, len, (footing, HOUSE_EAVE - 0.5), &holes);
         f.boxed(
