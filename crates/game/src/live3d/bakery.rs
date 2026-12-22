@@ -7,7 +7,7 @@
 //! basket of finished loaves in front of it. The door is shut; no bread lies about anywhere a
 //! baker would not put it.
 use super::kit::{self, DOOR_H, DOOR_W, EAVE, Frame, Gable, Hole, PLINTH, WALL};
-use super::{Emit, Geo, Mat, Model, Rng};
+use super::{Emit, Geo, Mat, Model, Rng, stonework};
 use macroquad::prelude::*;
 use std::f32::consts::{PI, TAU};
 
@@ -231,43 +231,16 @@ fn build(flour: usize) -> Model {
 /// loaves baking inside, and a clay flue on top. Returns the mouth (for the glow).
 fn oven(g: &mut Geo, rng: &mut Rng) -> Vec3 {
     let c = OVEN.extend(0.0);
-    // Base: two courses of big blocks round a ring, then the hearth slab.
-    let n = 13;
-    let courses = 3;
-    let ch = (HEARTH - 0.12) / courses as f32;
-    for k in 0..courses {
-        for i in 0..n {
-            let a = (i as f32 + if k % 2 == 0 { 0.0 } else { 0.5 }) / n as f32 * TAU;
-            let radial = vec3(a.cos(), a.sin(), 0.0);
-            let tangent = vec3(-a.sin(), a.cos(), 0.0);
-            let len = TAU * (OVEN_R + 0.1) / n as f32 - 0.08;
-            let o = c + radial * (OVEN_R - 0.6) - tangent * (len * 0.5)
-                + Vec3::Z * (k as f32 * ch + 0.02);
-            kit::cuboid(
-                g,
-                Mat::Limestone,
-                kit::jitter(rng, 0.07),
-                o,
-                tangent * len,
-                radial * 0.8,
-                Vec3::Z * (ch - 0.05),
-                kit::BEVEL,
-            );
-        }
-    }
-    kit::lathe(
-        g,
-        Mat::Limestone,
-        0.95,
-        c,
-        Vec3::Z,
-        &[
-            (OVEN_R + 0.1, HEARTH - 0.14),
-            (OVEN_R + 0.1, HEARTH),
-            (0.0, HEARTH),
-        ],
-        32,
-    );
+    // Base: courses of whole blocks round a ring, then the hearth: a rim of slabs and its floor.
+    let rim = HEARTH - 0.3;
+    let round = OVEN_R + 0.14;
+    let beds = [0.0, 1.0, 2.0, 3.0].map(|k| (round, rim * k / 3.0));
+    let stone = (Mat::Limestone, 1.0);
+    stonework::rings(g, rng, stone, c, &beds, &[14; 3], 0.8, HEARTH, |_| 0.0);
+    let across = (OVEN_R - 0.6, OVEN_R + 0.24);
+    stonework::coping(g, rng, stone, c, across, (rim, HEARTH), 15);
+    let floor = c + Vec3::Z * (HEARTH - 0.06);
+    kit::disc(g, Mat::Limestone, 0.95, floor, Vec3::Z, OVEN_R, 32);
 
     // The dome, a little taller than round, with a lip at its foot, and the mouth cut out of
     // its lower part (turned towards the front).
@@ -353,28 +326,15 @@ fn oven(g: &mut Geo, rng: &mut Rng) -> Vec3 {
 
     // Mouth: a stone arch round the opening, standing proud of the dome.
     let base = c + m * (r - 0.5) + Vec3::Z * foot;
-    let pieces = 9;
-    for i in 0..pieces {
-        let (a0, a1) = (
-            i as f32 / pieces as f32 * PI,
-            (i + 1) as f32 / pieces as f32 * PI,
-        );
-        let mid = (a0 + a1) * 0.5;
-        let radial = t * mid.cos() + Vec3::Z * mid.sin();
-        let tangent = -t * mid.sin() + Vec3::Z * mid.cos();
-        let len = (a1 - a0) * (arch_r + ring * 0.5) - 0.07;
-        let o = base - m * 0.4 + radial * arch_r - tangent * (len * 0.5);
-        kit::cuboid(
-            g,
-            Mat::Limestone,
-            kit::jitter(rng, 0.06),
-            o,
-            m * 1.05,
-            tangent * len,
-            radial * ring,
-            0.08,
-        );
-    }
+    let mouth = stonework::Arch {
+        opening: (-arch_r, 0.0, 2.0 * arch_r, arch_r),
+        ring,
+        mat: Mat::Limestone,
+        proud: 0.7,
+        depth: 1.15,
+        over: None,
+    };
+    mouth.lay(g, rng, &Frame::new(base, t, m));
     // A stone ledge under the mouth to draw the loaves out onto.
     let ledge = base + m * 0.55 - t * 1.6 - Vec3::Z * 0.4;
     kit::cuboid(

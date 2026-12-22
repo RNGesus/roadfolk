@@ -44,7 +44,7 @@ pub fn model() -> Model {
     for (f, len, holes) in walls {
         // Lit in between its shaded corners too, or it breaks off darker than over the arch.
         let band = (STONE, EAVE - 0.5);
-        kit::plaster_with_light_samples(&mut g, &mut rng, f, len, band, &holes, 0.6);
+        kit::plaster_with_light_samples(&mut g, &mut rng, f, len, band, &holes, kit::PLASTER_LIGHT);
         kit::half_timber(&mut g, &mut rng, f, len, (STONE, EAVE - 0.5), &holes);
         f.boxed(
             &mut g,
@@ -292,101 +292,153 @@ fn ham(g: &mut Geo, rng: &mut Rng, at: Vec3, len: f32) {
 /// a flue, an arched fire mouth of cut stone standing out to the front. Returns the fire (for
 /// the glow) and the flue's mouth (for its smoke).
 fn smokehouse(g: &mut Geo, rng: &mut Rng, at: Vec3) -> (Vec3, Vec3) {
-    let (r, base, rise) = (2.45, 1.7, 2.75);
-    // The mouth: half its width, its springing line, the breadth of its stones and how far out
-    // its face stands.
-    let (half, spring, ring, face) = (1.0, 1.35, 0.6, r + 0.2);
-    let dome = |s: f32| (r * s.cos(), base + rise * s.sin());
-    let beds = [
-        (r, 0.0),
-        (r, base * 0.5),
-        dome(0.0),
-        dome(0.33),
-        dome(0.66),
-        dome(0.97),
-        dome(1.24),
-    ];
-    // The rings are cut to the middle of the arch stones, which stand over their ends.
-    let behind = half + ring * 0.5;
-    // The ring that starts above the opening needs no cut: it closes over the crown.
+    let r = 2.5;
+    // The mouth: half its width, its springing line and the breadth of its stones.
+    let (half, spring, ring) = (0.86, 1.35, 0.46);
+    let outer = half + ring;
+    // The rings are cut back behind the arch stones, which stand over their ends. The one over
+    // the mouth closes behind the crown, clear of the throat all the way in.
+    let behind = half + ring * 0.75;
     let gap = |z: f32| {
-        if z >= spring + half {
-            return 0.0;
-        }
         let over = (z - spring).max(0.0);
         (behind * behind - over * over).max(0.0).sqrt()
     };
-    let counts = [11, 11, 11, 10, 9, 7];
+    // The last ring runs in under the lip of the flue.
+    let beds = [
+        (r, 0.0),
+        (r, 0.86),
+        (r, 1.72),
+        (2.38, 2.6),
+        (2.04, 3.36),
+        (1.48, 3.97),
+        (0.68, 4.35),
+    ];
+    let counts = [12, 12, 12, 11, 10, 8];
     let stone = (Mat::Limestone, 1.0);
-    stonework::rings(g, rng, stone, at, &beds, &counts, 0.6, base, gap);
-
-    // The arch stands before a second one that runs back into the dome, which closes round it.
-    let f = Frame::new(at + Vec3::X * face, Vec3::Y, Vec3::X);
-    let mouth = (-half, 0.0, 2.0 * half, spring + half);
-    stonework::arch(g, rng, &f, mouth, ring, Mat::Limestone, 0.6, None);
-    let behind = Frame::new(f.at(0.0, 0.0, -0.6), f.u, f.n);
-    stonework::arch(
+    stonework::rings(g, rng, stone, at, &beds, &counts, 0.56, 1.72, gap);
+    let front = Frame::new(at + Vec3::X * r, Vec3::Y, Vec3::X);
+    let mouth = stonework::Arch {
+        opening: (-half, 0.0, 2.0 * half, spring + half),
+        ring,
+        mat: Mat::Limestone,
+        proud: 0.36,
+        depth: 1.0,
+        over: None,
+    };
+    mouth.lay(g, rng, &front);
+    // Dark inside: a back wall, and a lining that closes the joints of the arch.
+    let crown = spring + half;
+    front.boxed(
         g,
-        rng,
-        &behind,
-        mouth,
-        ring - 0.12,
-        Mat::Limestone,
+        Mat::Void,
         1.0,
-        None,
+        (-outer, outer),
+        (0.0, crown + ring),
+        (-1.52, -1.5),
+        0.0,
     );
-    // Dark inside, and a hearth stone across the foot of the mouth.
-    let inside = [(r - 0.62, 0.0), (r - 0.62, base), (0.0, base + 1.6)];
-    kit::lathe(g, Mat::Void, 1.0, at, Vec3::Z, &inside, 16);
-    let sill = (-half + 0.03, half - 0.03);
-    f.boxed(
+    let within = (-1.5, -0.65);
+    for u in [(-half - 0.14, -half), (half, half + 0.14)] {
+        front.boxed(g, Mat::Void, 1.0, u, (0.0, crown + ring), within, 0.0);
+    }
+    let over = (crown, crown + 0.09);
+    front.boxed(g, Mat::Void, 1.0, (-half, half), over, within, 0.0);
+    // A dark hearth keeps the coals behind a dressed stone threshold.
+    let floor = (-half, half);
+    front.boxed(g, Mat::Rock, 0.66, floor, (0.0, 0.24), (-1.5, -0.22), 0.04);
+    front.boxed(
         g,
         Mat::Limestone,
-        0.86,
-        sill,
-        (0.0, 0.34),
-        (-1.3, 0.12),
-        kit::BEVEL,
+        0.92,
+        floor,
+        (0.0, 0.32),
+        (-0.24, 0.23),
+        0.05,
     );
-
-    // Glowing embers and logs in the mouth.
-    let fire = f.at(0.0, 0.34, -0.55);
-    let embers = [(0.75, 0.0), (0.45, 0.32), (0.0, 0.45)];
-    kit::lathe(g, Mat::Ember, 1.0, fire, Vec3::Z, &embers, 10);
+    let fire = front.at(0.0, 0.53, -0.9);
+    kit::lathe(
+        g,
+        Mat::Ember,
+        1.0,
+        fire - Vec3::Z * 0.3,
+        Vec3::Z,
+        &[(0.66, 0.0), (0.45, 0.28), (0.0, 0.41)],
+        10,
+    );
     for s in [-0.4f32, 0.4] {
-        let (a, b) = (vec3(-0.4, s, 0.34), vec3(0.45, -s * 0.5, 0.4));
         kit::rod(
             g,
             Mat::Bark,
             Mat::Endgrain,
             0.7,
-            fire + a,
-            fire + b,
-            0.18,
+            fire + vec3(-0.5, s, -0.06),
+            fire + vec3(0.5, -s * 0.5, 0.02),
+            0.2,
             8,
         );
     }
+    // The flue stands in a shallow collar of capstones, seated in the sloping crown.
+    let top = at + Vec3::Z * 4.3;
+    let (own, across) = (&mut kit::own_stream(top), (0.5, 1.06));
+    stonework::coping(g, own, stone, at, across, (4.14, 4.48), 7);
+    let profile = [
+        (0.75, 0.0),
+        (0.71, 0.19),
+        (0.6, 0.8),
+        (0.72, 0.85),
+        (0.72, 1.05),
+        (0.45, 1.05),
+        (0.45, 0.6),
+    ];
+    let first = g.vertices.len();
+    kit::lathe(g, Mat::Limestone, 0.95, top, Vec3::Z, &profile, 24);
+    // The lathe lays the quads of a segment from its foot to its top. Blend the light of each
+    // edge of the profile right round the flue, as on the rings.
+    let stride = 4 * (profile.len() - 1);
+    for edge in 0..profile.len() - 1 {
+        g.light_courses.push(super::LightCourse {
+            closed: true,
+            faces: (first + 4 * edge..g.vertices.len())
+                .step_by(stride)
+                .collect(),
+        });
+    }
+    kit::disc(g, Mat::Void, 1.0, top + Vec3::Z * 0.7, Vec3::Z, 0.45, 24);
+    (fire + Vec3::Z * 0.3, top + Vec3::Z * 1.1)
+}
 
-    // The flue: a stone collar on the last ring, and its pot.
-    let top = at + Vec3::Z * dome(1.2).1;
-    let collar = [(0.98, -0.1), (0.98, 0.3)];
-    stonework::rings(g, rng, stone, top, &collar, &[7], 0.5, 9.0, |_| 0.0);
-    kit::lathe(
-        g,
-        Mat::Limestone,
-        0.95,
-        top,
-        Vec3::Z,
-        &[
-            (0.7, 0.2),
-            (0.56, 0.95),
-            (0.7, 1.0),
-            (0.7, 1.22),
-            (0.44, 1.22),
-            (0.44, 0.7),
-        ],
-        12,
-    );
-    kit::disc(g, Mat::Void, 1.0, top + Vec3::Z * 0.85, Vec3::Z, 0.45, 12);
-    (fire + Vec3::Z * 0.2, top + Vec3::Z * 1.25)
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn smokehouse_arch_has_an_open_throat_and_no_square_shoulders() {
+        let mut g = Geo::default();
+        smokehouse(&mut g, &mut Rng::new(1), Vec3::ZERO);
+        // Nothing reaches into the round mouth over the logs, as deep as the arch goes.
+        for tri in g.indices.as_chunks::<3>().0 {
+            let [a, b, c] = tri.map(|i| g.vertices[i as usize].position);
+            for (i, j) in (0..=24).flat_map(|i| (0..=24 - i).map(move |j| (i, j))) {
+                let p = a + ((b - a) * i as f32 + (c - a) * j as f32) / 24.0;
+                let over = (p.z - 1.35).max(0.0);
+                let inside = vec2(p.y, over).length() < 0.86 - 0.03;
+                let mouth = p.x > 1.87 && p.x < 2.85 && p.z > 0.9;
+                assert!(!(mouth && inside), "something in the mouth at {p}");
+            }
+        }
+        // Outside the dome, the keystone stands proud and the corners
+        // above the jambs are empty.
+        assert!(!kit::clears(
+            &g,
+            vec3(2.55, -0.1, 2.4),
+            vec3(2.85, 0.1, 2.72)
+        ));
+        for y in [-1.22, 1.22] {
+            assert!(kit::clears(
+                &g,
+                vec3(2.51, y - 0.06, 2.28),
+                vec3(2.85, y + 0.06, 2.6)
+            ));
+        }
+    }
 }

@@ -90,8 +90,17 @@ void main() {
     nrm = vec4(length(n) > 0.1 ? normalize(mat3(Model) * n) : vec3(0.0), normal.w);
     if (Occluded > 1.5) {
         float bits = floor(normal.w / 32.0);
-        float pair = floor(bits / exp2(floor(Day.x)));
+        float stepBit = exp2(floor(Day.x));
+        float pair = floor(bits / stepBit);
         float openSun = mix(mod(pair, 2.0), mod(floor(pair * 0.5), 2.0), fract(Day.x));
+        // Bit 22 marks stone and plaster with fractional sun visibility. The
+        // upper two bit planes live in its unused texture coordinates.
+        if (normal.w >= 4194304.0) {
+            vec2 extra = floor(texcoord / stepBit);
+            vec2 soft = mix(mod(extra, 2.0), mod(floor(extra * 0.5), 2.0), fract(Day.x));
+            openSun = (openSun + dot(soft, vec2(2.0, 4.0))) / 7.0;
+            uv = vec2(0.0);
+        }
         nrm.w = mod(normal.w, 32.0) - 0.45 * 0.82 * (1.0 - openSun);
     }
     // A leaf box (`nature::leaf_box`): where on its face, and the ways that runs.

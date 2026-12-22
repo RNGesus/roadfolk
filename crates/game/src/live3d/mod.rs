@@ -354,12 +354,27 @@ impl Mat {
     }
 }
 
+/// First vertex of each quad along a strip of round stone, in winding order. The walk blends its
+/// light along the strip, and from the last quad to the first only where it is closed.
+#[derive(Clone)]
+pub(crate) struct LightCourse {
+    pub closed: bool,
+    pub faces: Vec<usize>,
+}
+
 /// Geometry in model space with its material per vertex. Pure data, so models can be checked in
 /// tests without a GPU.
 #[derive(Default)]
 pub struct Geo {
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u32>,
+    pub(crate) light_courses: Vec<LightCourse>,
+    /// First joint vertex and the two face corners lighting that joint and bevel.
+    pub(crate) light_bevels: Vec<(usize, [usize; 2])>,
+    /// First vertex of each flat quad that shares its light with those beside it in its plane,
+    /// and of each squared block, whose bevels take the light of its faces.
+    pub(crate) light_faces: Vec<usize>,
+    pub(crate) light_blocks: Vec<usize>,
     /// The part the next faces belong to. Ink lines are drawn where parts meet (a stone and the
     /// next, a tile and the row below), never across one part; stored in the vertex alpha.
     part: u32,
@@ -733,6 +748,10 @@ impl Geo {
         Geo {
             vertices,
             indices: self.indices.clone(),
+            light_courses: self.light_courses.clone(),
+            light_bevels: self.light_bevels.clone(),
+            light_faces: self.light_faces.clone(),
+            light_blocks: self.light_blocks.clone(),
             part: self.part,
             hold: 0,
             walls: self.walls.clone(),

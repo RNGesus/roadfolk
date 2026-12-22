@@ -122,14 +122,15 @@ fn build(frame: usize) -> Model {
     .enumerate()
     {
         let tone = kit::jitter(&mut rng, 0.03);
-        // The pointing reaches down into the course below, or light shows through the bed.
-        stonework::core(&mut g, Mat::Limestone, plan(out), (z0 - 0.1, z1 - 0.1));
+        // The pointing of the steps reaches down into the course below, or light shows through
+        // the bed. That of the cornice would hang out over the wall.
+        let foot = if k == 0 { z0 } else { z0 - 0.1 };
+        stonework::core(&mut g, Mat::Limestone, plan(out), (foot, z1 - 0.1));
         let (at, turned) = (plan(out), k % 2 == 1);
         stonework::course(
             &mut g,
             &mut rng,
-            Mat::Limestone,
-            tone,
+            (Mat::Limestone, tone, 1.7),
             at,
             (z0, z1),
             1.0,

@@ -40,16 +40,18 @@ pub const BEVEL: f32 = 0.16;
 /// A box from `o` along three perpendicular edges `a`, `b`, `c`, its edges chamfered by `bevel`.
 #[allow(clippy::too_many_arguments)]
 pub fn cuboid(g: &mut Geo, mat: Mat, shade: f32, o: Vec3, a: Vec3, b: Vec3, c: Vec3, bevel: f32) {
-    cuboid_where(g, mat, shade, o, [a, b, c], bevel, |_| true);
+    cuboid_where(g, mat, shade, o, [a, b, c], [bevel; 8], |_| true);
 }
 
-fn cuboid_where(
+/// A [`cuboid`] of the faces `keep` picks by their normals, each corner with a bevel of its own:
+/// the bits of its index say on which side of `a`, `b` and `c` it lies.
+pub(super) fn cuboid_where(
     g: &mut Geo,
     mat: Mat,
     shade: f32,
     o: Vec3,
     [a, b, c]: [Vec3; 3],
-    bevel: f32,
+    bevel: [f32; 8],
     keep: impl Fn(Vec3) -> bool,
 ) {
     g.next_part();
@@ -61,7 +63,8 @@ fn cuboid_where(
     let unit = [a / len[0], b / len[1], c / len[2]];
     let half = len.map(|l| l * 0.5);
     let centre = o + (a + b + c) * 0.5;
-    let e = bevel.min(half[0].min(half[1]).min(half[2]) * 0.45).max(0.0);
+    let limit = half[0].min(half[1]).min(half[2]) * 0.45;
+    let bevel = bevel.map(|b| b.clamp(0.0, limit));
     let long = (0..3).max_by(|&i, &j| len[i].total_cmp(&len[j])).unwrap();
     let uv_of = |n: Vec3, ps: &[Vec3]| -> Vec<Vec2> {
         let mut u = unit[long];
@@ -73,6 +76,8 @@ fn cuboid_where(
     };
     // The point of corner `s` (signs per axis) that lies on the face of axis `k`.
     let on = |k: usize, s: [f32; 3]| -> Vec3 {
+        let [x, y, z] = s.map(|v| usize::from(v > 0.0));
+        let e = bevel[x + 2 * y + 4 * z];
         let mut p = centre;
         for i in 0..3 {
             let reach = if i == k { half[i] } else { half[i] - e };
@@ -108,7 +113,7 @@ fn cuboid_where(
             );
         }
     }
-    if e <= 1e-4 {
+    if bevel.iter().all(|&b| b <= 1e-4) {
         return;
     }
     // Chamfers along the 12 edges, and a small triangle at each of the 8 corners.
@@ -825,6 +830,9 @@ pub fn plaster(g: &mut Geo, rng: &mut Rng, f: &Frame, len: f32, z: (f32, f32), h
     plaster_with_light_samples(g, rng, f, len, z, holes, f32::INFINITY);
 }
 
+/// The spacing of the light samples on plaster round an arch, close enough for its shadow.
+pub const PLASTER_LIGHT: f32 = 0.35;
+
 /// Divide the exposed plaster face so vertex lighting can sample the open wall
 /// between the shadows at its edges. The interior and window jambs stay solid.
 pub fn plaster_with_light_samples(
@@ -861,7 +869,7 @@ pub fn plaster_with_light_samples(
                 shade,
                 f.at(u0, z0, -WALL),
                 [f.u * width, Vec3::Z * height, f.n * WALL],
-                0.0,
+                [0.0; 8],
                 |n| n.dot(f.n) < 0.99,
             );
             for col in 0..cols {
@@ -876,6 +884,7 @@ pub fn plaster_with_light_samples(
                         vec2(right, top),
                         vec2(left, top),
                     ];
+                    g.light_faces.push(g.vertices.len());
                     g.face(
                         Mat::Plaster,
                         shade,
@@ -1884,17 +1893,18 @@ pub fn arch_ring(
     mat: Mat,
     stone: f32,
 ) {
-    let depth = WALL + 0.18;
-    stonework::arch(
-        g,
-        rng,
-        f,
-        (u0, z0, w, h),
-        ARCH_RING,
+    // Cut stone stands well out of the wall, so that its edges catch the light and it throws a
+    // shadow. Oak lies closer, or its straps and posts stand in front of it.
+    let proud = if mat == Mat::Oak { 0.18 } else { 0.32 };
+    let arch = stonework::Arch {
+        opening: (u0, z0, w, h),
+        ring: ARCH_RING,
         mat,
-        depth,
-        Some(stone),
-    );
+        proud,
+        depth: WALL + proud,
+        over: Some(stone),
+    };
+    arch.lay(g, rng, f);
 }
 
 /// A plank pent roof on the wall from `u0` to `u1`, hung at `z` and reaching `depth` out while
@@ -2283,7 +2293,8 @@ pub fn chimney(g: &mut Geo, rng: &mut Rng, at: Vec2, z0: f32, z1: f32, w: f32, m
             // As thick as they are high, so a block that turns the corner shows a whole end.
             let (row, turned) = ((z, z + ch), c % 2 == 1);
             stonework::core(g, mat, shaft, row);
-            stonework::course(g, own, mat, tone, shaft, row, w * 0.38, turned);
+            let deep = w * 0.36;
+            stonework::course(g, own, (mat, tone, 1.3), shaft, row, deep, turned);
         }
         // Thick slabs, so the one that turns the corner shows a broad end there.
         let cap = h + 0.2;
@@ -2292,8 +2303,7 @@ pub fn chimney(g: &mut Geo, rng: &mut Rng, at: Vec2, z0: f32, z1: f32, w: f32, m
         stonework::course(
             g,
             own,
-            mat,
-            1.02,
+            (mat, 1.02, 1.3),
             rim,
             (z1 - 0.04, z1 + 0.41),
             cap - mouth,
@@ -4405,7 +4415,7 @@ pub fn hay_bale(g: &mut Geo, rng: &mut Rng, at: Vec3, dir: Vec3, size: Vec3) {
                 jitter(own, 0.15),
                 end + Vec3::Z * (size.z * 0.09 + high * i as f32 + 0.02),
                 [a * side * (0.1 + out), b * wide, Vec3::Z * (high - 0.04)],
-                0.09,
+                [0.09; 8],
                 |n| n.dot(a * side) > -0.5,
             );
         }

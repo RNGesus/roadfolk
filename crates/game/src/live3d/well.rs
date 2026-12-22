@@ -43,28 +43,36 @@ fn build(depth: f32) -> Model {
     let mut rng = Rng::new(0x3E11);
     let c = C.extend(0.0);
 
-    // The wall: three courses of big blocks fitted round the shaft, staggered, then a coping of
+    // The wall: four courses of big blocks fitted round the shaft, staggered, then a coping of
     // tapered slabs a little wider. Each runs right through to the shaft and lines it.
     let thick = 0.9;
-    let foot = WALL_H - 0.5;
-    let beds = [0.0, 1.0, 2.0, 3.0].map(|k| (R, foot * k / 3.0));
+    let foot = WALL_H - 0.42;
+    let ch = foot / 4.0;
+    let beds = [0.0, 1.0, 2.0, 3.0, 4.0].map(|k| (R, ch * k));
     let grey = (Mat::Rock, 1.06);
+    let first = g.vertices.len();
     stonework::rings(
         &mut g,
         &mut rng,
         grey,
         c,
         &beds,
-        &[11; 3],
+        &[10; 4],
         thick,
         WALL_H,
         |_| 0.0,
     );
-    // Any wider and it shades the course below in blotches on foot: the light there is sampled
-    // at the corners of the stones.
-    let across = (R - thick - 0.1, R + 0.07);
+    // The lip hides a narrow band of sky from the course below it. The grid that the walk traces
+    // its shadows in is too coarse to tell.
+    for v in &mut g.vertices[first..] {
+        let t = ((v.position.z - 3.0 * ch) / ch).clamp(0.0, 1.0);
+        for channel in &mut v.color[..3] {
+            *channel = (*channel as f32 * (1.0 - 0.16 * t)).round() as u8;
+        }
+    }
+    let across = (R - thick - 0.12, R + 0.17);
     let pale = (Mat::Rock, 1.13);
-    stonework::coping(&mut g, &mut rng, pale, c, across, (foot, WALL_H), 14);
+    stonework::coping(&mut g, &mut rng, pale, c, across, (foot, WALL_H), 11);
     // The water, down the dark shaft.
     let inner = R - thick;
     kit::disc(
