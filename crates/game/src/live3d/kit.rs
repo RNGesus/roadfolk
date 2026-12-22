@@ -148,6 +148,22 @@ pub(super) fn cuboid_where(
     }
 }
 
+/// For each of the 72 vertices of a [`cuboid`]'s bevels, laid after the 24 of its faces, the face
+/// vertex at the same corner.
+pub(crate) fn bevel_corners() -> &'static [usize; 72] {
+    static CORNERS: std::sync::LazyLock<[usize; 72]> = std::sync::LazyLock::new(|| {
+        let mut g = Geo::default();
+        block(&mut g, Mat::Limestone, 1.0, Vec3::ZERO, Vec3::ONE, 0.1);
+        std::array::from_fn(|k| {
+            let at = g.vertices[24 + k].position;
+            let same = |v: &Vertex| v.position.distance_squared(at) < 1e-6;
+            let face = g.vertices[..24].iter().position(same);
+            face.expect("a bevel starts on a face")
+        })
+    });
+    &CORNERS
+}
+
 /// An axis-aligned box between two corners.
 pub fn block(g: &mut Geo, mat: Mat, shade: f32, lo: Vec3, hi: Vec3, bevel: f32) {
     let d = hi - lo;

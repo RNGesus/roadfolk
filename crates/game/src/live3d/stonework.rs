@@ -404,8 +404,12 @@ impl Arch {
             let first = g.vertices.len();
             let whole = [true; 4];
             stone(g, &cut, mat, shade, face, [-f.n; 4], depth, whole);
-            g.light_faces.push(first);
-            light_joints(g, first, whole);
+            // Blended light takes the place of the texture coordinates, which the grain of oak
+            // runs along.
+            if !timber {
+                g.light_faces.push(first);
+                light_joints(g, first, whole);
+            }
         };
         let jambs = if spring - z0 < 0.05 {
             0

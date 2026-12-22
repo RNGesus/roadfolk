@@ -50,7 +50,7 @@ fn build(frame: usize) -> Model {
     let (win_u, win_z, win_w, win_h) = (2.4, 1.8, 3.0, 4.67);
     let tall = kit::arched_hole(win_u, win_z, win_w, win_h);
     let small = Hole {
-        u: (6.2, 7.4),
+        u: (6.5, 7.7),
         z: (3.4, 5.0),
     };
     // The back two walls, which the map never shows: the walk goes round.

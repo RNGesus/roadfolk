@@ -326,6 +326,9 @@ fn smokehouse(g: &mut Geo, rng: &mut Rng, at: Vec3) -> (Vec3, Vec3) {
         over: None,
     };
     mouth.lay(g, rng, &front);
+    // Keeps the grass away from the fire.
+    let u = (-outer, outer);
+    g.mark(&front, u, (0.0, spring + outer), true, "opening");
     // Dark inside: a back wall, and a lining that closes the joints of the arch.
     let crown = spring + half;
     front.boxed(

@@ -31,7 +31,8 @@ pub fn model() -> Model {
     let rear = Frame::new(vec3(X0, Y0, 0.0), Vec3::X, -Vec3::Y);
 
     let window = Hole {
-        u: (1.2, 3.2),
+        // Narrow enough for its shutters to hang clear of the corner and of the arch.
+        u: (1.3, 2.9),
         z: (3.0, 5.2),
     };
     let (door_u, door_z) = (4.8, 1.2);

@@ -226,6 +226,28 @@ vec3 ring_meadow(vec3 turf, vec2 p, float shadow, float sky) {
 }
 pub(crate) use ring_light;
 
+/// Unpacks how much of the sun a building's vertex sees at `day` (0..16, the sun's place among
+/// the 17 traced), as `walk::occlusion` packs it over the material in the normal's w: a bit for
+/// each place. Fitted stone and plaster, marked by bit 22, have it in sevenths. Their two upper
+/// bits are in the texture coordinates, which `open_sun` clears.
+macro_rules! open_sun {
+    () => {
+        r#"
+float open_sun(float code, float day, inout vec2 tex) {
+    float place = exp2(floor(day));
+    float pair = floor(floor(code / 32.0) / place);
+    float low = mix(mod(pair, 2.0), mod(floor(pair * 0.5), 2.0), fract(day));
+    if (code < 4194304.0) return low;
+    vec2 pairs = floor(tex / place);
+    vec2 high = mix(mod(pairs, 2.0), mod(floor(pairs * 0.5), 2.0), fract(day));
+    tex = vec2(0.0);
+    return (low + dot(high, vec2(2.0, 4.0))) / 7.0;
+}
+"#
+    };
+}
+pub(crate) use open_sun;
+
 /// A leaf face's frame from its normal `n` and its `uv`, as `nature::leaf_box` packs them: `f`
 /// where on the face (0..1 each way), `tu` and `tv` the ways those run. The turn of `tu` round
 /// `n` is the bucket in `uv.x` above 0..1.

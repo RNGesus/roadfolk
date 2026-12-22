@@ -48,6 +48,7 @@ pub(crate) struct Trace {
     triangles: usize,
     grouped: usize,
     lit: usize,
+    walls: Option<WallLight>,
 }
 
 impl Trace {
@@ -65,6 +66,7 @@ impl Trace {
             triangles: 0,
             grouped: 0,
             lit: 0,
+            walls: None,
         })
     }
 
@@ -162,10 +164,16 @@ impl Trace {
             return false;
         }
         if self.building {
-            for course in &geo.light_courses {
-                light_course(&mut geo.vertices, course);
+            let Some(walls) = &mut self.walls else {
+                for course in &geo.light_courses {
+                    light_course(&mut geo.vertices, course);
+                }
+                self.walls = Some(WallLight::default());
+                return false;
+            };
+            if !walls.step(geo) {
+                return false;
             }
-            light_walls(geo);
             // Recesses retain the darker mortar colour. Casting rays from
             // deep in the joint would add a second, nearly black shadow.
             for &(start, [a, b]) in &geo.light_bevels {
@@ -197,6 +205,9 @@ struct Blend {
 
 impl Blend {
     fn add(&mut self, w: u32, (sky, sun): (u32, u32)) {
+        if w == 0 {
+            return;
+        }
         self.weight += w;
         self.sky += w * sky;
         for (bit, value) in self.sun.iter_mut().enumerate() {
@@ -222,61 +233,122 @@ fn traced(v: &Vertex) -> (u32, u32) {
 /// half a course up, so that the shade under a ledge stays there.
 const WALL_BLEND: Vec2 = vec2(1.1, 0.42);
 
-/// Blend the light of fitted blocks and plaster over the joints with what lies beside them in
+/// A place on a plane of stone or plaster, the light traced there and the vertices that lie there.
+struct Place {
+    at: Vec2,
+    light: (u32, u32),
+    vertices: Vec<usize>,
+}
+
+/// Blends the light of fitted blocks and plaster over the joints with what lies beside them in
 /// the same plane. The sun reaches a corner or it doesn't, so between two corners that differ a
-/// shadow would run over a stone as a dark wedge that stops at the joint.
-fn light_walls(geo: &mut Geo) {
-    let faces = geo.light_faces.iter().copied();
-    let blocks = geo.light_blocks.iter();
-    let quads = faces.chain(blocks.flat_map(|&b| (0..6).map(move |k| b + k * 4)));
-    // By plane, the places on it that have light, each with the vertices there.
-    type Places = HashMap<IVec2, (Vec2, (u32, u32), Vec<usize>)>;
-    let mut planes: HashMap<IVec4, Places> = HashMap::new();
-    for i in quads.flat_map(|q| q..q + 4) {
-        let v = &geo.vertices[i];
+/// shadow would run over a stone as a dark wedge that stops at the joint. A few at a time, as
+/// the walk bakes a building between frames.
+#[derive(Default)]
+struct WallLight {
+    grouped: usize,
+    /// By plane, the places on it that have light.
+    planes: HashMap<IVec4, HashMap<IVec2, Place>>,
+    /// The same, each plane sorted along the wall.
+    rows: Vec<Vec<Place>>,
+    /// The next plane, and the next place on it.
+    blended: (usize, usize),
+    bevelled: usize,
+}
+
+impl WallLight {
+    fn step(&mut self, geo: &mut Geo) -> bool {
+        // Single faces, then the six faces of each block.
+        let (faces, blocks) = (&geo.light_faces, &geo.light_blocks);
+        let quads = faces.len() + blocks.len() * 6;
+        if self.grouped < quads {
+            let end = (self.grouped + 768).min(quads);
+            for quad in self.grouped..end {
+                let first = match quad.checked_sub(faces.len()) {
+                    None => faces[quad],
+                    Some(k) => blocks[k / 6] + k % 6 * 4,
+                };
+                for (k, v) in geo.vertices[first..first + 4].iter().enumerate() {
+                    self.group(v, first + k);
+                }
+            }
+            self.grouped = end;
+            return false;
+        }
+        if !self.planes.is_empty() {
+            self.rows = std::mem::take(&mut self.planes)
+                .into_values()
+                .map(|places| {
+                    let mut row: Vec<_> = places.into_values().collect();
+                    row.sort_unstable_by(|a, b| a.at.x.total_cmp(&b.at.x));
+                    row
+                })
+                .collect();
+            return false;
+        }
+        let mut left = 512;
+        while left > 0 && self.blended.0 < self.rows.len() {
+            let (plane, k) = self.blended;
+            let row = &self.rows[plane];
+            let end = (k + left).min(row.len());
+            for place in &row[k..end] {
+                let blend = blend_at(row, place.at);
+                for &i in &place.vertices {
+                    blend.write(&mut geo.vertices[i]);
+                }
+            }
+            left -= end - k;
+            self.blended = if end == row.len() {
+                (plane + 1, 0)
+            } else {
+                (plane, end)
+            };
+        }
+        if left == 0 {
+            return false;
+        }
+        // A bevel takes the light of the faces it lies between.
+        let end = (self.bevelled + 256).min(geo.light_blocks.len());
+        for &block in &geo.light_blocks[self.bevelled..end] {
+            for (k, &face) in live3d::kit::bevel_corners().iter().enumerate() {
+                copy_light(&mut geo.vertices, block + face, block + 24 + k);
+            }
+        }
+        self.bevelled = end;
+        end == geo.light_blocks.len()
+    }
+
+    fn group(&mut self, v: &Vertex, i: usize) {
         let n = v.normal.truncate();
         let across = Vec3::Z.cross(n).normalize_or(Vec3::X);
         let at = vec2(v.position.dot(across), v.position.dot(n.cross(across)));
         let plane = (n * 64.0).extend(v.position.dot(n) * 64.0).round();
-        planes
+        self.planes
             .entry(plane.as_ivec4())
             .or_default()
             .entry((at * 64.0).round().as_ivec2())
-            .or_insert_with(|| (at, traced(v), Vec::new()))
-            .2
+            .or_insert_with(|| Place {
+                at,
+                light: traced(v),
+                vertices: Vec::new(),
+            })
+            .vertices
             .push(i);
     }
-    for places in planes.values() {
-        let mut row: Vec<_> = places.values().collect();
-        row.sort_by(|a, b| a.0.x.total_cmp(&b.0.x).then(a.0.y.total_cmp(&b.0.y)));
-        let mut from = 0;
-        for (at, _, vertices) in &row {
-            while row[from].0.x < at.x - WALL_BLEND.x {
-                from += 1;
-            }
-            let mut blend = Blend::default();
-            for (p, light, _) in &row[from..] {
-                if p.x > at.x + WALL_BLEND.x {
-                    break;
-                }
-                let far = ((*p - *at) / WALL_BLEND).length();
-                blend.add(((1.0 - far).max(0.0) * 64.0) as u32, *light);
-            }
-            for &i in vertices {
-                blend.write(&mut geo.vertices[i]);
-            }
+}
+
+/// The light at `at` on a plane from the places round it, the nearest counting most.
+fn blend_at(row: &[Place], at: Vec2) -> Blend {
+    let mut blend = Blend::default();
+    let from = row.partition_point(|p| p.at.x < at.x - WALL_BLEND.x);
+    for p in &row[from..] {
+        if p.at.x > at.x + WALL_BLEND.x {
+            break;
         }
+        let far = ((p.at - at) / WALL_BLEND).length();
+        blend.add(((1.0 - far).max(0.0) * 64.0) as u32, p.light);
     }
-    // Each corner of a bevel is a corner of one of the faces.
-    for &block in &geo.light_blocks {
-        let (faces, bevels) = (block..block + 24, block + 24..block + 96);
-        for i in bevels {
-            let p = geo.vertices[i].position;
-            let away = |k: &usize| geo.vertices[*k].position.distance_squared(p);
-            let beside = faces.clone().min_by(|a, b| away(a).total_cmp(&away(b)));
-            copy_light(&mut geo.vertices, beside.expect("a block has faces"), i);
-        }
-    }
+    blend
 }
 
 /// Blur along each bed, across joints but never across the mouth of an
@@ -583,7 +655,11 @@ mod tests {
     /// the colour of the stone alone.
     #[test]
     fn wall_shadows_cross_joints_without_changing_the_stone() {
-        for mut geo in [live3d::armory::model().geo, live3d::smelter::model().geo] {
+        for mut geo in [
+            live3d::armory::model().geo,
+            live3d::mint::model().geo,
+            live3d::smelter::model().geo,
+        ] {
             let before = geo.vertices.clone();
             let mut trace = Trace::building(&geo);
             while !trace.step(&mut geo) {}
@@ -602,10 +678,24 @@ mod tests {
             let mut soft = 0;
             for (v, old) in geo.vertices.iter().zip(&before) {
                 assert_eq!(&v.color[..3], &old.color[..3]);
-                assert_eq!(v.normal.w as u32 & 31, old.normal.w as u32 & 31);
+                let grain = old.normal.w as u32 & 31;
+                assert_eq!(v.normal.w as u32 & 31, grain);
+                // Only stone (2) and plaster (4) can do without their texture coordinates.
+                assert!(v.uv == old.uv || [2, 4].contains(&grain), "grain {grain}");
                 soft += usize::from(v.normal.w >= 4_194_304.0 && v.uv.x != v.uv.y);
             }
             assert!(soft > 100, "only hard shadows on the walls: {soft}");
+        }
+    }
+
+    /// Every shader that draws a traced building unpacks its light alike. The map's mill once
+    /// read the lowest of the three bits alone.
+    #[test]
+    fn every_shader_of_a_traced_building_unpacks_soft_light() {
+        let decoder = live3d::open_sun!();
+        assert!(decoder.contains(&format!("if (code < {}.0) return low;", 1 << 22)));
+        for shader in [super::super::scene::VERTEX, crate::mill3d::TOWER_VERTEX] {
+            assert!(shader.contains(decoder) && shader.contains("open_sun(normal.w, Day.x, uv)"));
         }
     }
 

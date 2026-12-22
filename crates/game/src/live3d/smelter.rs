@@ -184,10 +184,10 @@ fn build(frame: usize) -> Model {
     );
     let fire_at = mouth_f.at(mu + mw * 0.5, mz, -1.45);
     fire(&mut g, &mut rng, mouth_f, fire_at, frame);
-    // Pokers and tongs leant by the mouth.
+    // Pokers and tongs leant on the arch.
     for (u, lean) in [(mu + mw + 0.9, 0.5f32), (mu + mw + 1.4, 0.8)] {
         let foot = mouth_f.at(u, 0.05, 1.1);
-        let top = mouth_f.at(u - lean, 3.6, 0.2);
+        let top = mouth_f.at(u - lean, 3.6, 0.43);
         kit::rod(&mut g, Mat::Iron, Mat::Iron, 1.0, foot, top, 0.09, 5);
         kit::rod(
             &mut g,
