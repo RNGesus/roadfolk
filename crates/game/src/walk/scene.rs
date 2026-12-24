@@ -195,6 +195,8 @@ void main() {
             if (Occluded > 0.5 && Occluded < 1.5) g *= 1.12;
         } else if (k == 3 || k == 4) {
             g = finish(k, pos);
+        } else if (k == 25) {
+            g = loam(pos);
         } else if (k == 5) {
             g = 0.94 + 0.08 * noise(pos * 1.6) + 0.04 * noise(vec3(uv * 14.0, 1.0));
         } else if (k == 7) {
@@ -299,7 +301,7 @@ void main() {
             c = mix(c, vec3(0.204, 0.118, 0.078), ink * (1.0 - smoothstep(45.0, 140.0, distanceToEye)));
         }
     }
-    if (abs(kind - 6.0) > 0.5 && kind < 23.5 && emissive < 0.5) {
+    if (abs(kind - 6.0) > 0.5 && (kind < 23.5 || kind > 24.5) && emissive < 0.5) {
         c *= mix(vec3(1.0), vec3(1.12, 0.88, 0.68), Day.z);
         c *= mix(vec3(1.0), vec3(0.54, 0.68, 0.96), Day.w);
         if (Lamp.w > 0.0) {
@@ -313,7 +315,7 @@ void main() {
     // saturation and contrast. The haze stays as the sky is drawn.
     // Keep detail on pale masonry and roof bevels before the warm grade.
     // Leave fire, windows and lamps free to glow above the surface highlights.
-    bool surface = Occluded > 1.5 && abs(kind - 6.0) > 0.5 && kind < 23.5;
+    bool surface = Occluded > 1.5 && abs(kind - 6.0) > 0.5 && (kind < 23.5 || kind > 24.5);
     if (surface) {
         vec3 high = max(c - 0.68, vec3(0.0));
         c = min(c, vec3(0.68)) + high / (1.0 + 2.8 * high);
@@ -631,6 +633,9 @@ fn fields_across() -> Vec2 {
     vec2(-FIELDS_LOOK.y, FIELDS_LOOK.x) * live3d::nature::FIELD_HALF * NATURE_SCALE * 2.5
 }
 
+/// A ruin's kind and variant, and whether a dig stands beside it.
+type RuinKey = (RuinKind, u8, bool);
+
 pub struct Scene {
     /// The map and regional geography the terrain was built for.
     made_for: (u32, u32, u64),
@@ -649,7 +654,7 @@ pub struct Scene {
     nature: Models,
     /// Each site's meshes, including grass fitted to the hillside. The variant
     /// counts sites of this kind even when the accent colours cycle.
-    ruins: HashMap<(RuinKind, u8), ruins::Meshes>,
+    ruins: HashMap<RuinKey, ruins::Meshes>,
     // Each gateway follows its own slope. The lineup uses level ground at the origin.
     portals: HashMap<([u32; 2], PortalArt), (MeshBuffer, MeshBuffer, Shade)>,
     /// Trade yard prop clusters placed dynamically around finished buildings.
@@ -662,7 +667,7 @@ pub struct Scene {
     /// Reused scratch buffers, so per-frame dots and ink batches keep their capacity.
     dots: Vec<ruins::Dot>,
     scenery_inks: Vec<(Kind, Instance)>,
-    ruin_inks: Vec<((RuinKind, u8), Option<usize>, Instance)>,
+    ruin_inks: Vec<(RuinKey, Option<usize>, Instance)>,
 }
 
 impl Scene {
@@ -1200,7 +1205,8 @@ impl Scene {
             }
         }
         for ruin in game.world.ruins.all() {
-            let Some(m) = self.ruins.get(&(ruin.kind, ruin.variant)) else {
+            let dug = game.world.dig_site(ruin.node).is_some();
+            let Some(m) = self.ruins.get(&(ruin.kind, ruin.variant, dug)) else {
                 continue;
             };
             if !ruin_in_view(map, ruin, visible) {
@@ -1402,6 +1408,9 @@ impl Scene {
             }
             let radius = live3d::footprint_half(b.size_on(map));
             let active = b.is_active();
+            // A dig is never half built: each stage of the work has a pose of its own.
+            let dig = b.kind == BuildingKind::DigSite;
+            let whole = active || dig;
             // On a slope the building stands level on its highest ground, on a stone footing
             // down to the lowest, its top a yard of beaten earth.
             let p = base(map, b);
@@ -1420,7 +1429,7 @@ impl Scene {
                     if active { 0.65 } else { 0.9 },
                     i as u32,
                 );
-            } else {
+            } else if !dig {
                 skirt(
                     map,
                     ground,
@@ -1444,7 +1453,7 @@ impl Scene {
             let mut instance = Instance::at(transform);
             instance.lighting = model.lighting();
             instance.condition = crate::sunlight::condition(world, b);
-            if active {
+            if whole {
                 if let Some(shade) = &model.shade {
                     shade.draw(
                         &self.shade,
@@ -1455,6 +1464,11 @@ impl Scene {
                         Some((map, b.node)),
                     );
                     gl_use_material(&self.material);
+                    if sloped && dig {
+                        let bank = bank(map, &self.looks, ground.truncate(), radius, p.z, i as u32);
+                        shade.draw_bank(&self.shade, view.light, p, MODEL_YAW, &bank);
+                        gl_use_material(&self.material);
+                    }
                 }
             } else {
                 // The same mesh rises as materials arrive: clip in model space, not on the CPU.
@@ -1473,13 +1487,13 @@ impl Scene {
                 instance.lamp = at.extend(strength * intensity * (1. + 1.4 * view.light.phase.w));
             }
             self.gpu
-                .draw(view, [model.at(if active { angle } else { 0. })], instance);
+                .draw(view, [model.at(if whole { angle } else { 0. })], instance);
             model.resident(game, b.kind, b.worker.unwrap_or(b.node), instance, view);
             if active && b.kind == BuildingKind::Mill {
                 // The sails go up last, with the mill done.
                 self.sails(view, Instance::at(transform), angle);
             }
-            if !active {
+            if !whole {
                 unsafe { get_internal_gl().quad_gl.push_model_matrix(transform) };
                 // Scaffolding a little above the work done, so the walls rise inside it.
                 let wood = Color::from_rgba(150, 100, 57, 255);
@@ -1685,18 +1699,27 @@ impl Scene {
             }
             let (base, yaw) = ruins::place(map, ruin);
             let frame = ruins::transform(base, yaw);
-            let meshes = self
-                .ruins
-                .entry((ruin.kind, ruin.variant))
-                .or_insert_with(|| {
-                    let world = |p: Vec2| frame.transform_point3(p.extend(0.0)).truncate();
-                    ruins::Meshes::new(
-                        ruin.kind,
-                        ruin.variant,
-                        &|p| surface(map, world(p)).map_or(0.0, |(_, z)| z - base.z),
-                        &|p| super::ground::water(map, world(p)).map(|z| z - base.z),
-                    )
-                });
+            let dig = game.world.dig_site(ruin.node);
+            let key = (ruin.kind, ruin.variant, dig.is_some());
+            let meshes = self.ruins.entry(key).or_insert_with(|| {
+                let world = |p: Vec2| frame.transform_point3(p.extend(0.0)).truncate();
+                let site =
+                    dig.map(|id| point(map, game.world.buildings[id as usize].node).truncate());
+                let dug = |p: Vec2| {
+                    let half = live3d::footprint_half(sim::Size::Small) + 0.3;
+                    site.is_some_and(|c| {
+                        let local = Vec2::from_angle(-MODEL_YAW).rotate(world(p) - c);
+                        local.abs().max_element() < half
+                    })
+                };
+                ruins::Meshes::new(
+                    ruin.kind,
+                    ruin.variant,
+                    &|p| surface(map, world(p)).map_or(0.0, |(_, z)| z - base.z),
+                    &|p| super::ground::water(map, world(p)).map(|z| z - base.z),
+                    dig.is_some().then_some(&dug as &dyn Fn(Vec2) -> bool),
+                )
+            });
             unsafe { get_internal_gl() }.flush();
             self.material.set_uniform("Occluded", 1f32);
             let instance = Instance {
@@ -1704,7 +1727,7 @@ impl Scene {
                 ..Instance::at(frame)
             };
             self.gpu.draw(view, [&meshes.body], instance);
-            inks.push(((ruin.kind, ruin.variant), None, instance));
+            inks.push((key, None, instance));
             for (i, (mesh, _, motion)) in meshes.floating.iter().enumerate() {
                 let instance = Instance {
                     lighting: Lighting::Scenery,
@@ -1712,7 +1735,7 @@ impl Scene {
                     ..Instance::at(ruins::floating(frame, motion, t))
                 };
                 self.gpu.draw(view, [mesh], instance);
-                inks.push(((ruin.kind, ruin.variant), Some(i), instance));
+                inks.push((key, Some(i), instance));
             }
         }
         if inks.is_empty() {
@@ -1749,8 +1772,8 @@ impl Scene {
     ) {
         let m = self
             .ruins
-            .entry((kind, 0))
-            .or_insert_with(|| ruins::Meshes::new(kind, 0, &|_| 0.0, &|_| Some(0.0)));
+            .entry((kind, 0, false))
+            .or_insert_with(|| ruins::Meshes::new(kind, 0, &|_| 0.0, &|_| Some(0.0), None));
         let height = m.height;
         let fovy = fovy.to_radians();
         let reach = ruins::reach(kind);
@@ -1819,7 +1842,7 @@ impl Scene {
     fn draw_ruin(&mut self, kind: RuinKind, view: &View, cam: &Camera3D, t: f32, glow: bool) {
         unsafe { get_internal_gl() }.flush();
         self.material.set_uniform("Occluded", 1f32);
-        let m = &self.ruins[&(kind, 0)];
+        let m = &self.ruins[&(kind, 0, false)];
         let instance = Instance {
             lighting: Lighting::Scenery,
             ..Instance::at(Mat4::IDENTITY)
@@ -1879,8 +1902,8 @@ impl Scene {
         t: f32,
     ) {
         self.ruins
-            .entry((kind, 0))
-            .or_insert_with(|| ruins::Meshes::new(kind, 0, &|_| 0.0, &|_| Some(0.0)));
+            .entry((kind, 0, false))
+            .or_insert_with(|| ruins::Meshes::new(kind, 0, &|_| 0.0, &|_| Some(0.0), None));
         let (w, h) = (viewport.2 as f32, viewport.3 as f32);
         let toward = live3d::VIEW.normalize();
         let right = vec3(-1., 1., 0.).normalize();
@@ -2445,7 +2468,7 @@ pub(super) fn sunk(map: &Map, p: Vec3, r: f32) -> Vec3 {
 /// How tall `b` is drawn when its finished model is `full` tall: under construction, its
 /// scaffolding, a little above the work done. Picking uses the same, so clicks pass over a site.
 pub(super) fn drawn_height(full: f32, b: &sim::Building) -> f32 {
-    if b.is_active() {
+    if b.is_active() || b.kind == BuildingKind::DigSite {
         full
     } else {
         (full * b.build_fraction() + 1.2).max(2.4)
@@ -2495,6 +2518,87 @@ fn skirt(map: &Map, center: Vec3, half: f32, top: f32, color: Color, stone: bool
         }));
     }
     center.truncate().extend(top)
+}
+
+/// The earth under a dig: the land banked up to `top`, its turf grown over all but the soil along
+/// the rim, so the site lies in the ground and not on it. A stone footing would make the buried
+/// pavement look newly built. Returns its faces, for the shade that falls on them.
+fn bank(map: &Map, looks: &[Look], centre: Vec2, half: f32, top: f32, seed: u32) -> Vec<[Vec3; 3]> {
+    const SIDE: usize = 14;
+    const RINGS: usize = 3;
+    // The rim above is a model's and lit as one, a little darker and warmer.
+    let earth = Vec3::from_array(live3d::Mat::Subsoil.rgb().map(|c| c as f32 / 255.));
+    let earth = earth * vec3(0.92, 0.84, 0.78);
+    let turn = Vec2::from_angle(MODEL_YAW);
+    let corners = [vec2(-1., -1.), vec2(1., -1.), vec2(1., 1.), vec2(-1., 1.)];
+    let place = |j: usize, ring: usize| {
+        let (side, t) = ((j / SIDE) % 4, (j % SIDE) as f32 / SIDE as f32);
+        let edge = corners[side].lerp(corners[(side + 1) % 4], t);
+        // Straight out from the side it is on, fanning round a corner.
+        let out = (edge * edge.abs().powf(6.)).normalize();
+        let foot = centre + turn.rotate(edge * half);
+        let fall = (top - grounded(map, foot, 0.).z).max(0.);
+        let own = hash01(
+            seed.wrapping_mul(389)
+                .wrapping_add((j % (4 * SIDE)) as u32 * 31 + ring as u32),
+        );
+        // The bill's piles lie close along the +y side.
+        let most = if out.y > 0.7 { 0.65 } else { 3. };
+        let along = edge.dot(vec2(3.1, 2.3)) + seed as f32;
+        let spread = (0.8 + 1.3 * fall).min(most) * (0.92 + 0.16 * along.sin());
+        let k = ring as f32 / RINGS as f32;
+        let rag = if ring == 0 { 0. } else { (own - 0.5) * 0.4 * k };
+        // From a little way up the rim, so the two run on as one slope.
+        let local = edge * (half - 0.2) + out * (spread + 0.2) * (k + rag);
+        // Worn round at the corners, more towards the foot.
+        let local = live3d::dig::rounded(local, local.abs().max_element(), 0.6 + 0.8 * spread * k);
+        let p = centre + turn.rotate(local);
+        let land = grounded(map, p, 0.05).z;
+        let z = if ring == RINGS {
+            land
+        } else {
+            let lump = if ring == 0 { 0. } else { 0.16 * (own - 0.5) };
+            land.max((top + 0.34).lerp(land, k.powf(0.7)) + lump)
+        };
+        p.extend(z)
+    };
+    let mut faces = vec![];
+    for ring in 0..RINGS {
+        for j in 0..4 * SIDE {
+            let p = [
+                place(j, ring),
+                place(j + 1, ring),
+                place(j + 1, ring + 1),
+                place(j, ring + 1),
+            ];
+            let mut normal = (p[2] - p[0]).cross(p[3] - p[1]).normalize_or_zero();
+            if normal.z < 0. {
+                normal = -normal;
+            }
+            // The turf thins towards the soil, further down here than there.
+            let turf = |q: Vec3, ring: usize| {
+                let patch = (q.x * 0.9 + q.y * 0.5).sin() * (q.y * 1.1 - q.x * 0.4).cos();
+                match ring {
+                    0 => 0.25 + 0.2 * patch,
+                    1 => 0.88 + 0.12 * patch,
+                    _ => 1.,
+                }
+            };
+            let rings = [ring, ring, ring + 1, ring + 1];
+            quad(std::array::from_fn(|i| {
+                let mut v =
+                    ground_vertex(map, looks, p[i].truncate(), 0., earth, turf(p[i], rings[i]));
+                v.position = p[i];
+                // Less of the slope's own light towards the foot, where it runs into the meadow.
+                let land = v.normal.truncate();
+                let own = 0.4 * (1. - rings[i] as f32 / RINGS as f32);
+                v.normal = land.lerp(normal, own).normalize_or_zero().extend(-1.);
+                v
+            }));
+            faces.extend([[p[0], p[1], p[2]], [p[0], p[2], p[3]]]);
+        }
+    }
+    faces
 }
 
 /// The walk's material for the dynamic geometry, with the same lighting and depth as the meshes.

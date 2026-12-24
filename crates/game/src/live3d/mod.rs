@@ -23,6 +23,7 @@ pub mod armory;
 pub mod bakery;
 pub mod brewery;
 pub mod castle;
+pub(crate) mod dig;
 pub mod donkeys;
 pub mod farm;
 pub mod fisher;
@@ -97,6 +98,8 @@ pub enum Mat {
     Steel,
     /// Dark earth in a planter or a dug bed.
     Soil,
+    /// Red-brown earth freshly cut from below the turf (the digs beside the ruins).
+    Subsoil,
     /// A lantern's flame (lit on its own).
     Lamp,
     /// Flour sacks, canvas.
@@ -247,6 +250,8 @@ enum Grain {
     /// The leathery yellow-green leaves at the watchtower's foot.
     MatteLeaf = 23,
     Interior = 24,
+    /// Dug earth: spade-cut terraces and grit.
+    Loam = 25,
 }
 
 impl Mat {
@@ -266,6 +271,7 @@ impl Mat {
             Iron => [64, 62, 66],
             Steel => [178, 182, 190],
             Soil => [96, 64, 42],
+            Subsoil => [118, 70, 47],
             Lamp => [255, 208, 120],
             Sack => [222, 186, 134],
             Wicker => [204, 146, 64],
@@ -338,6 +344,7 @@ impl Mat {
             Basalt => Grain::HewnBasalt,
             Brownstone => Grain::Basalt,
             Gravel => Grain::Gravel,
+            Subsoil => Grain::Loam,
             // Flat marks on the stone: no grain, and so no ink of their own round them.
             Lichen => Grain::Plain,
             RuneCyan | RuneAmber | RuneViolet | RuneCrimson => Grain::Rune,
@@ -603,6 +610,7 @@ pub fn models(hq_size: sim::Size) -> Vec<(sim::BuildingKind, Model)> {
         Mint,
         Headquarters,
         WorksOffice,
+        DigSite,
     ]
     .into_iter()
     .filter_map(|k| model(k, hq_size).map(|m| (k, m)))
@@ -610,7 +618,7 @@ pub fn models(hq_size: sim::Size) -> Vec<(sim::BuildingKind, Model)> {
 }
 
 /// The mill is drawn live in both views and skips the map bake (and `foot_greenery`). Each baked
-/// model except the mines comes with grass tucked round its foot ([`kit::foot_greenery`]).
+/// model except the mines and digs comes with grass tucked round its foot ([`kit::foot_greenery`]).
 pub fn model(kind: sim::BuildingKind, hq_size: sim::Size) -> Option<Model> {
     let mut m = bare_model(kind, hq_size)?;
     let seed = 0x6EA5 ^ (kind as u64).wrapping_mul(0x9E37);
@@ -623,8 +631,8 @@ pub fn model(kind: sim::BuildingKind, hq_size: sim::Size) -> Option<Model> {
     if size == sim::Size::Castle {
         enlarge_hq(&mut m);
     }
-    // Mines stand on bare mountain rock: no grass there.
-    if kind.size() == sim::Size::Mine {
+    // No grass on bare mountain rock. A dig plants its own, clear of the freshly cut earth.
+    if kind.size() == sim::Size::Mine || kind == sim::BuildingKind::DigSite {
         return Some(m);
     }
     let scale = if size == sim::Size::Castle {
@@ -666,8 +674,7 @@ fn bare_model(kind: sim::BuildingKind, hq_size: sim::Size) -> Option<Model> {
         Mint => mint::model(),
         Headquarters => castle::model(hq_size == sim::Size::Castle),
         WorksOffice => works_office::model(),
-        // A stand-in until the dig stages are modelled (#17 step 3).
-        DigSite => well::model(),
+        DigSite => dig::model(),
         Mill => return None,
     })
 }

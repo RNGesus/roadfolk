@@ -5,6 +5,66 @@
 use sim::{BuildingKind, DigTier, NodeId, Portal, Stock, World};
 use std::fmt::Write;
 
+/// Poses per tier, in both views: pegs and string, timber and shoring, the find, the sign.
+pub const STAGES: usize = 4;
+
+/// Which pose of the dig model `b` shows, as [`pose_phase`] numbers them.
+pub fn phase(b: &sim::Building) -> f32 {
+    use sim::BuildState::*;
+    let tier = b.dig.map_or(1, |d| d.tier);
+    let stage = match b.state {
+        Construction { delivered, .. } if delivered.total() == 0 => 0,
+        Construction { .. } if b.build_fraction() >= crate::tune::get("dig.reveal") => 2,
+        Construction { .. } => 1,
+        Active => 3,
+    };
+    pose_phase(tier, stage)
+}
+
+/// The middle of a pose's share of 0..1, clear of rounding at its ends.
+pub fn pose_phase(tier: u8, stage: usize) -> f32 {
+    let pose = (tier as usize - 1) * STAGES + stage;
+    (pose as f32 + 0.5) / (DigTier::ALL.len() * STAGES) as f32
+}
+
+/// `--dig-stage`, for looking at the art: a dig beside every ruin that has room for one, on
+/// `tier` at `stage`, whatever has been found or delivered.
+pub fn show_stage(world: &mut World, tier: u8, stage: usize) {
+    use sim::{BuildState::*, Command};
+    let cost = DigTier::of(tier).cost();
+    let ruins: Vec<_> = world.ruins.all().iter().map(|r| r.node).collect();
+    for ruin in ruins {
+        // A ruin that is already found or dug keeps what it has.
+        let _ = world.apply(Command::DiscoverRuin(ruin));
+        if let Some(n) = world.dig_spot(ruin) {
+            let _ = world.apply(Command::PlaceBuilding(BuildingKind::DigSite, n));
+        }
+        let Some(id) = world.dig_site(ruin) else {
+            continue;
+        };
+        let b = &mut world.buildings[id as usize];
+        if let Some(dig) = &mut b.dig {
+            dig.tier = tier;
+        }
+        let half: Vec<_> = sim::Ware::ALL
+            .iter()
+            .map(|&w| (w, cost[w].div_ceil(2)))
+            .collect();
+        let (delivered, progress) = match stage {
+            0 => (Stock::ZERO, 0),
+            1 => (Stock::of(&half), 0),
+            _ => (cost, DigTier::of(tier).ticks * 9 / 10),
+        };
+        b.state = match stage {
+            3 => Active,
+            _ => Construction {
+                delivered,
+                progress,
+            },
+        };
+    }
+}
+
 /// Offer the dig tool when a discovered ruin has a free site and delivery point.
 pub fn site_wanted(world: &World) -> bool {
     world.found.iter().any(|&r| world.dig_spot(r).is_some())
@@ -130,6 +190,43 @@ mod tests {
             .unwrap();
         assert!(!site_wanted(&world));
         assert!(spots(&world).is_empty(), "one site per ruin");
+    }
+
+    #[test]
+    fn poses_follow_deliveries_work_and_completion_in_each_tier() {
+        use sim::BuildState::*;
+        let mut world = World::new(7);
+        let ruin = world.ruins.all()[0].node;
+        world.apply(Command::DiscoverRuin(ruin)).unwrap();
+        let n = world.dig_spot(ruin).unwrap();
+        world
+            .apply(Command::PlaceBuilding(BuildingKind::DigSite, n))
+            .unwrap();
+        let id = world.dig_site(ruin).unwrap();
+        let b = &mut world.buildings[id as usize];
+        let poses = crate::live3d::model(b.kind, sim::Size::Castle)
+            .unwrap()
+            .poses;
+        assert_eq!(poses.len(), DigTier::ALL.len() * STAGES);
+        for (i, tier) in DigTier::ALL.iter().enumerate() {
+            b.dig.as_mut().unwrap().tier = i as u8 + 1;
+            let one = Stock::of(&[(Ware::Plank, 1)]);
+            let work = |delivered, progress| Construction {
+                delivered,
+                progress,
+            };
+            for (state, stage) in [
+                (work(Stock::ZERO, 0), 0),
+                (work(one, 0), 1),
+                (work(tier.cost(), tier.ticks / 2), 1),
+                (work(tier.cost(), tier.ticks - 1), 2),
+                (Active, 3),
+            ] {
+                b.state = state;
+                let frame = (phase(b) * poses.len() as f32) as usize;
+                assert_eq!(frame, i * STAGES + stage);
+            }
+        }
     }
 
     #[test]

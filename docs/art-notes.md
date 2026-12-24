@@ -115,6 +115,8 @@ reviewer before you show anything, variant sheets to pick from (`tools/variants.
 - **Beside the painting:** `--lineup --kinds Bakery,Well --zoom 6` (browser:
   `?lineup&kinds=Bakery,Well&zoom=6`). Use `--lineup --nature` for trees, stone heaps and fields.
   Add `--debug-parts` to spot overlaps, floating pieces and gaps.
+- **Digs:** `--lineup --kinds DigSite --zoom 5` shows all twelve poses. `--dig-stage TIER,STAGE` puts that pose
+  beside every ruin in play, on the map or with `--walk`.
 - **From every side:** `--walk-lineup DIR --kinds Mill,Well` writes four views per building.
   Use `--walk-lineup DIR --nature` for trees, heaps, fields and flags, `--walk-lineup DIR --ruins`
   for the ruins beside their paintings; `--walk --look-at forest`
