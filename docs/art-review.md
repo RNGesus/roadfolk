@@ -163,6 +163,7 @@ Before the user sees a stage, a reviewer who didn't build it checks it:
 
 - **Different eyes:** a different model and provider from the modeller (Codex/GPT reviews Claude's work, and the
   other way round), started fresh each round. Don't reuse a reviewer that has already accepted the work.
+- **Medium effort:** run blind reviews at `medium`, whichever model reviews.
 - **Only pictures and the rubric:** the target (concept or paintover) and the render at the same camera, labelled A
   and B in a random order. Don't send the modeller's description of what it did or how close it is.
 - **Differences first:** the reviewer lists every difference it sees between A and B, then scores the rubric.
@@ -219,7 +220,7 @@ failed. These are the roles and habits behind that round. They apply to every mo
 | Role | Who | Does |
 |---|---|---|
 | Modeller | Codex GPT-6.2 Astra, xhigh | Art changes only: geometry, materials, shaders, effects |
-| Reviewer | Claude Opus, fresh each round | Blind A/B review per §5 |
+| Reviewer | Claude Opus, medium, fresh each round | Blind A/B review per §5 |
 | Coordinator | Claude (the main thread) | Baseline renders, review sheets, briefs, docs, tests, clippy, commits, pushes, tooling |
 
 The reviewer only has to be a different provider from the modeller (§5). With Codex modelling, an Opus review is
