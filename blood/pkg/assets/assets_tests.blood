@@ -1,0 +1,203 @@
+namespace assets
+
+/// An image of `w` by `h` with something drawn on it (paintings are rarely quite opaque) and something left clear.
+priv fn check_image(img: DecodedImage) {
+    assert img.width > 0 && img.height > 0
+    assert img.rgba.len() == img.width.to_u64() * img.height.to_u64() * 4
+    let solid: u64 = 0
+    let clear: u64 = 0
+    for i in 0..img.rgba.len() / 4 {
+        let a = img.rgba[i * 4 + 3]
+        if a >= 250 { solid += 1 }
+        if a == 0 { clear += 1 }
+    }
+    assert solid > 100 && clear > 100
+}
+
+test "all 33 illustrations and the three atlases load" {
+    provide { std.sys.Host } {
+        let art = load_assets(find_assets_root()?)?
+        assert art.pictures.len() == PICTURE_COUNT && PICTURE_COUNT == 33
+        for i in 0..art.pictures.len() {
+            check_image(art.pictures[i])
+            assert PICTURES[i].index() == i
+        }
+        for sheet in [Picture.Castle, .Mill] { assert art.pictures[sheet.index()].height > art.pictures[sheet.index()].width }
+        assert art.pictures[Picture.Bakery.index()].width == 252
+        check_image(art.settlers)
+        check_image(art.animals)
+        check_image(art.wares)
+        check_image(art.font)
+        // The folder holds nothing this table doesn't know.
+        let folder = std.sys.Fs.list("${find_assets_root()?}/buildings/sprites/illustrated")?
+        assert folder.len() == 33
+    }
+}
+
+test "missing and broken art is named" {
+    provide { std.sys.MemFs } {
+        assert (try find_assets_root()) is .Err(Error { path: "assets", .. })
+        std.sys.Fs.make_dir_all("art")?
+        std.sys.Fs.write("art/x.png", [1, 2, 3])?
+        let broken = try load_image("art/x.png")
+        assert broken is .Err(e) && e.message().starts_with("art/x.png: can't decode it")
+        assert (try load_image("art/y.png")) is .Err(Error { path: "art/y.png", why: "can't read it" })
+    }
+}
+
+test "every building has a sprite as wide as the Rust game's" {
+    for kind in sim.KINDS {
+        let s = building_sprite(kind, .Castle)
+        assert s.world_w >= 30.0 && s.world_w < 137.0 && s.anchor is .None
+        assert s.hub.is_some() == (kind == .Mill)
+    }
+    assert building_sprite(.Headquarters, .Castle).world_w == 76.0 * 1.8
+    assert building_sprite(.Headquarters, .Large).world_w == 76.0
+    assert building_sprite(.Toolmaker, .Castle).picture == .Metalworks
+    assert building_sprite(.WorksOffice, .Castle).picture == .Storehouse
+    assert building_sprite(.Mill, .Castle).world_w == 42.0 && building_sprite(.Well, .Castle).world_w == 30.0
+    assert building_sprite(.CoalMine, .Castle).world_w == 56.0
+}
+
+test "placement: a footprint sits on its node" {
+    let p = PINE.place(152, 256, 100.0, 200.0, 2.0)
+    assert p.w == 40.0 && p.x == 80.0 && p.ground == 204.0
+    assert (p.h - 40.0 * 256.0 / 152.0).abs() < 0.001 && (p.y + p.h - 214.0).abs() < 0.001
+    let anchored = Sprite { anchor: .Some((0.5, 0.75)), ..PINE }.place(100, 200, 10.0, 20.0, 1.0)
+    assert anchored == Placement { x: 0.0, y: -10.0, w: 20.0, h: 40.0, ground: 20.0 }
+    let half = anchored.rising(0.25)
+    assert half.0 == Placement { x: 0.0, y: 20.0, w: 20.0, h: 10.0, ground: 20.0 } && half.1 == 0.75
+    let hub = anchored.hub(Hub { x: 0.5, y: 0.25, radius: 0.5 })
+    assert hub == (10.0, 0.0, 20.0)
+}
+
+test "pixel art keeps whole texels on the device grid" {
+    for dpi in [1.0f32, 2.0, 3.0] {
+        for step in 20..=350 {
+            let z = step.to_f32() / 100.0
+            let device = pixel_texel(z, DENSITY, dpi) * dpi
+            let exact = z / DENSITY * dpi
+            if exact >= 1.0 {
+                assert (device - std.f32.round(device)).abs() < 0.0001 && (device - exact).abs() <= 0.5001
+            } else {
+                assert (device - exact).abs() < 0.00001
+            }
+            let c = ware(.Log).place(100.37, 52.81, z, dpi)
+            assert (c.x * dpi - std.f32.round(c.x * dpi)).abs() < 0.001 && (c.y * dpi - std.f32.round(c.y * dpi)).abs() < 0.001
+            assert (c.x + 13.0 * device / dpi - 100.37).abs() <= 0.5 / dpi + 0.001
+            assert c.ground == 52.81
+        }
+    }
+    assert pixel_texel(3.0, DENSITY, 1.0) == 2.0
+}
+
+/// A cell within its atlas, a whole number of texels from its corner.
+priv fn check_cell(c: Cell, sheet_w: u32, sheet_h: u32) {
+    for t in [c.u0, c.v0, c.u1, c.v1] { assert t >= 0.0 && t <= 1.0 }
+    assert ((c.u1 - c.u0).abs() * sheet_w.to_f32() - c.w).abs() < 0.01 && ((c.v1 - c.v0) * sheet_h.to_f32() - c.h).abs() < 0.01
+    assert c.anchor_x > 0.0 && c.anchor_x < c.w && c.anchor_y > 0.0 && c.anchor_y < c.h
+}
+
+/// Whether anything is drawn in a cell.
+priv fn cell_drawn(c: Cell, img: DecodedImage) -> bool {
+    let left = std.f32.round(std.f32.min(c.u0, c.u1) * img.width.to_f32()).to_u64()
+    let top = std.f32.round(c.v0 * img.height.to_f32()).to_u64()
+    for y in top..top + c.h.to_u64() {
+        for x in left..left + c.w.to_u64() {
+            if img.rgba[(y * img.width.to_u64() + x) * 4 + 3] > 0 { return true }
+        }
+    }
+    false
+}
+
+const TRADES: [Trade; 7] = [.Carrier, .Farm, .Woodcutter, .Forester, .Hunter, .Fisher, .Quarry]
+const POSES: [Pose; 7] = [.Chop, .Pick, .Dig, .Fish, .Reap, .Sow, .Shoot]
+const ANIMALS: [AnimalKind; 7] = [.PackDonkey, .Donkey, .Foal, .Pig, .Piglet, .Stag, .Doe]
+
+test "every cell lies in its atlas and holds a drawing" {
+    provide { std.sys.Host } {
+        let root = find_assets_root()?
+        let settlers = load_image("$root/$SETTLERS_FILE")?
+        let animals = load_image("$root/$ANIMALS_FILE")?
+        let wares = load_image("$root/$WARES_FILE")?
+        for facing in 0..FACINGS {
+            for id in 0..3u32 {
+                for trade in TRADES {
+                    for frame in 0..=STAND {
+                        for carrying in [false, true] {
+                            let f = walking_settler(trade, id, frame, facing, carrying)
+                            check_cell(f.body, SETTLERS_W, SETTLERS_H)
+                            check_cell(f.shirt, SETTLERS_W, SETTLERS_H)
+                            assert cell_drawn(f.body, settlers) && cell_drawn(f.shirt, settlers)
+                            assert settler_uv(trade, frame, facing, id, carrying) == f.body.uv()
+                        }
+                    }
+                }
+                for pose in POSES {
+                    for frame in 0..POSE_FRAMES {
+                        let f = working_settler(pose, id, frame, facing)
+                        check_cell(f.body, SETTLERS_W, SETTLERS_H)
+                        assert cell_drawn(f.body, settlers) && cell_drawn(f.shirt, settlers)
+                    }
+                }
+            }
+            for kind in ANIMALS {
+                for frame in 0..=GRAZE {
+                    let c = animal(kind, frame, facing)
+                    check_cell(c, ANIMALS_W, ANIMALS_H)
+                    assert cell_drawn(c, animals) && animal_uv(kind, frame, facing) == c.uv()
+                    assert (c.u0 > c.u1) == (facing == 1 || facing == 2)
+                }
+            }
+        }
+        for w in sim.WARES {
+            check_cell(ware(w), WARES_W, WARES_H)
+            assert cell_drawn(ware(w), wares) && ware_uv(w) == ware(w).uv()
+        }
+        // The last cells end where the sheets do.
+        assert working_settler(.Shoot, 0, 2, 3).body.u1 == 1.0
+        assert walking_settler(.Quarry, 0, 0, 0, false).shirt.v1 == 1.0
+        assert animal(.Doe, GRAZE, 0).u1 == 1.0 && ware(.Donkey).v1 == 1.0
+    }
+}
+
+test "outfits, poses and loads follow the trade" {
+    // Carrier 1 goes bare-headed in the second outfit, in its second variant.
+    assert walking_settler(.Carrier, 1, 0, 0, false).body.v0 == (4.0 + 1.0) * 48.0 / 1536.0
+    assert walking_settler(.Carrier, 2, 0, 0, false).body.v0 == 2.0 * 48.0 / 1536.0
+    assert walking_settler(.Farm, 0, STAND, 1, true).body.u0 == 29.0 * 32.0 / 1856.0
+    assert Pose.of(.Farm, true) == .Reap && Pose.of(.Farm, false) == .Sow && Pose.of(.Hunt, false) == .Shoot
+    assert Trade.of(.Mill) == .Carrier && Trade.of(.Fisher) == .Fisher
+    assert head_top(.Farm) > head_top(.Carrier) && head_top(.Carrier) > 13.0 && PACK_TOP > 9.0
+    assert worker_shirt(.Woodcutter) == (216, 68, 57) && carrier_shirt() == (89, 118, 182)
+    let carrier = walking_settler(.Carrier, 0, 0, 0, true).body
+    let on_head = place_load(.Log, head_top(.Carrier), carrier, 50.0, 80.0, 2.0, 1.0)
+    assert on_head.ground == 80.0 && on_head.y + on_head.h < 80.0 - 13.0
+}
+
+test "font: every printable character has ink inside its square" {
+    let font = build_font_atlas()
+    assert font.width == FONT_W && font.height == FONT_H
+    for ch in 33..=126u8 {
+        let uv = glyph_uv(ch)
+        for t in [uv.0, uv.1, uv.2, uv.3] { assert t > 0.0 && t < 1.0 }
+        let c = Cell { u0: uv.0, v0: uv.1, u1: uv.2, v1: uv.3, w: 8.0, h: 8.0, anchor_x: 1.0, anchor_y: 1.0, density: 1.0 }
+        assert cell_drawn(c, font)
+    }
+    assert glyph_uv(9) == glyph_uv('?') && glyph_uv(200) == glyph_uv('?') && glyph_uv('a') != glyph_uv('b')
+    let inked: u64 = 0
+    for i in 0..font.rgba.len() / 4 { if font.rgba[i * 4 + 3] == 255 { inked += 1 } }
+    assert inked > 64 && font.rgba[3] == 0 && font.rgba[0] == 255
+}
+
+test "text: the glyphs fill the measured box" {
+    assert measure_text("", 16.0) == (0.0, 16.0)
+    assert measure_text("Gold 12", 16.0) == (112.0, 16.0)
+    assert measure_text("ab\ncde\n", 8.0) == (24.0, 24.0)
+    assert measure_text("Zürich", 8.0) == (48.0, 8.0)
+    let out: Vec<Glyph> = []
+    layout_text("a é\nbc", 10.0, 20.0, 8.0, mut out)
+    assert out.len() == 4
+    assert out[0].x == 10.0 && out[0].y == 20.0 && out[1].x == 26.0 && out[1].u0 == glyph_uv('?').0
+    assert out[2].x == 10.0 && out[2].y == 28.0 && out[3].x == 18.0 && out[3].size == 8.0
+}

@@ -1,0 +1,80 @@
+/// The mill's sails: its illustration is a tower without them. From `Sails` in
+/// `crates/game/src/art.rs`.
+namespace scene
+
+priv const CANVAS: Rgba = Rgba { r: 236, g: 224, b: 196, a: 237 }
+priv const WOOD: Rgba = Rgba { r: 122, g: 84, b: 52 }
+priv const OUTLINE: Rgba = Rgba { r: 46, g: 32, b: 22 }
+
+/// How far a mill's sails have turned, and how fast they turn.
+@derive(Copy, Eq, Show)
+pub struct Spin {
+    /// Radians.
+    pub angle: f32 = 0.9
+    /// Radians per second.
+    pub speed: f32 = 0.0
+}
+
+/// Lets `dt` seconds of game time pass: the sails spin up while the miller works (`work_timer > 0`)
+/// and coast to a stop when they rest.
+pub fn Spin.turn(mut s: Spin, working: bool, dt: f32) {
+    // Clockwise as seen from the sails' side.
+    let full: f32 = if working { -1.4 } else { 0.0 }
+    s.speed += (full - s.speed) * std.f32.min(dt * 0.8, 1.0)
+    s.angle += s.speed * dt
+}
+
+/// The plane the sails turn in, facing the lower left.
+@derive(Copy)
+priv struct SailPlane {
+    hub: math.Vec2
+    radius: f32
+    sin: f32
+    cos: f32
+}
+
+/// The point `r` along the blade and `t` across it, both in radii.
+priv fn on_blade(p: SailPlane, r: f32, t: f32) -> math.Vec2 {
+    let a = r * p.cos - t * p.sin
+    let b = r * p.sin + t * p.cos
+    p.hub.add(math.Vec2 { x: a * 0.707, y: a * 0.354 - b * 0.866 }.scale(p.radius))
+}
+
+priv fn push_outline(mut m: Mesh, corners: [math.Vec2], width: f32) {
+    for k in 0..corners.len() { m.push_line(corners[k], corners[(k + 1) % corners.len()], width, OUTLINE) }
+}
+
+/// Adds four sails turned to `angle` round the hub. `Placement.hub` in `assets` gives the hub and
+/// radius of a placed mill.
+pub fn Mesh.push_sails(mut m: Mesh, hub_x: f32, hub_y: f32, radius: f32, angle: f32) {
+    let hub = math.Vec2 { x: hub_x, y: hub_y }
+    let line = std.f32.max(radius * 0.025, 1.0)
+    let stock: f32 = 0.035 // half the width of a blade's beam
+    for i in 0..4u32 {
+        let sc = std.f32.sin_cos(angle + i.to_f32() * std.f32.HALF_PI)
+        let p = SailPlane { hub, radius, sin: sc.0, cos: sc.1 }
+        let canvas = [on_blade(p, 0.22, stock), on_blade(p, 1.0, stock), on_blade(p, 1.0, 0.24), on_blade(p, 0.22, 0.24)]
+        m.push_quad(canvas[0], canvas[1], canvas[2], canvas[3], CANVAS)
+        for j in 0..=6u32 {
+            let r = 0.22 + 0.78 * j.to_f32() / 6.0
+            m.push_line(on_blade(p, r, stock), on_blade(p, r, 0.24), line * 0.8, WOOD)
+        }
+        for t in [0.08f32, 0.16] { m.push_line(on_blade(p, 0.22, t), on_blade(p, 1.0, t), line * 0.8, WOOD) }
+        push_outline(mut m, canvas, line)
+    }
+    for i in 0..4u32 {
+        let sc = std.f32.sin_cos(angle + i.to_f32() * std.f32.HALF_PI)
+        let p = SailPlane { hub, radius, sin: sc.0, cos: sc.1 }
+        let beam = [on_blade(p, 0.0, -stock), on_blade(p, 1.0, -stock), on_blade(p, 1.0, stock), on_blade(p, 0.0, stock)]
+        m.push_quad(beam[0], beam[1], beam[2], beam[3], WOOD)
+        push_outline(mut m, beam, line)
+    }
+    let flat = SailPlane { hub, radius, sin: 0.0, cos: 1.0 }
+    let rim: [math.Vec2; 16] = [math.Vec2.ZERO; 16]
+    for k in 0..16u32 {
+        let sc = std.f32.sin_cos(k.to_f32() / 16.0 * std.f32.TAU)
+        rim[k] = on_blade(flat, sc.1 * 0.08, sc.0 * 0.08)
+    }
+    for k in 0..16u64 { m.push_triangle(hub, rim[k], rim[(k + 1) % 16], WOOD) }
+    push_outline(mut m, rim, line)
+}

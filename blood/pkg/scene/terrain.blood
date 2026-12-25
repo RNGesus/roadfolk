@@ -1,0 +1,220 @@
+/// The ground as one smooth mesh, from `terrain_chunks` in `crates/game/src/gfx.rs`. What grows where
+/// is up to `TERRAIN_FRAG`; the mesh only carries slopes and materials.
+namespace scene
+
+pub struct TerrainMesh {
+    /// One per node, by node index, in world pixels.
+    pub vertices: Vec<SceneLitVertex>
+    /// Two triangles per square of four nodes, row by row from the top.
+    pub indices: Vec<u32>
+}
+
+/// Some rows of the terrain, small enough for `u16` indices.
+pub struct TerrainChunk {
+    pub vertices: Vec<SceneLitVertex>
+    pub indices: Vec<u16>
+}
+
+/// How much of each material a node has.
+@derive(Copy)
+priv struct Ground {
+    sand: f32
+    rock: f32
+    snow: f32
+    water: f32
+}
+
+/// A node's place on the unsquashed ground plane.
+priv fn plane(map: sim.Map, n: u32) -> math.Vec2 {
+    let p = map.xy(n)
+    let shift: f32 = if p.1 % 2 == 1 { TW * 0.5 } else { 0.0 }
+    math.Vec2 { x: p.0.to_f32() * TW + shift, y: p.1.to_f32() * TW * 0.866 }
+}
+
+priv fn is_water(map: sim.Map, n: u32) -> bool { map.terrain[n] == .Water }
+
+/// The same split as the walkers' lattice: every edge joins neighbours.
+priv fn terrain_indices(map: sim.Map) -> Vec<u32> {
+    let out: Vec<u32> = Vec.with_capacity(((map.w - 1) * (map.h - 1)).to_u64() * 6)
+    for y in 0..map.h - 1 {
+        for x in 0..map.w - 1 {
+            let a = map.node(x, y)
+            let b = a + 1
+            let c = a + map.w
+            let d = c + 1
+            let pair: [u32; 6] = if y % 2 == 0 { [a, b, c, b, d, c] } else { [a, d, c, a, b, d] }
+            for i in pair { out.push(i) }
+        }
+    }
+    out
+}
+
+/// Each node's normal: the sum of those of the triangles round it, larger ones counting for more.
+priv fn terrain_normals(map: sim.Map, indices: [u32]) -> Vec<math.Vec3> {
+    let points = [plane(map, n).extend(map.height[n].to_f32() * 7.0) for n in 0..map.len()]
+    let out: Vec<math.Vec3> = Vec.filled(points.len(), math.Vec3.ZERO)
+    for t in 0..indices.len() / 3 {
+        let a = indices[t * 3]
+        let b = indices[t * 3 + 1]
+        let c = indices[t * 3 + 2]
+        let f = points[b].sub(points[a]).cross(points[c].sub(points[a]))
+        if f.z < 0.0 { f = f.neg() }
+        out[a] = out[a].add(f)
+        out[b] = out[b].add(f)
+        out[c] = out[c].add(f)
+    }
+    for n in mut out { n = n.normalize_or_zero() }
+    out
+}
+
+/// Steps from the nearest land, 0 on land. Without any land, every node is as deep as it gets.
+priv fn water_depth(map: sim.Map) -> Vec<u32> {
+    let depth: Vec<u32> = Vec.filled(map.len().to_u64(), sim.UNREACHABLE)
+    let queue: Vec<u32> = Vec.with_capacity(depth.len())
+    for n in 0..map.len() {
+        if !is_water(map, n) {
+            depth[n] = 0
+            queue.push(n)
+        }
+    }
+    let at: u64 = 0
+    while at < queue.len() {
+        let n = queue[at]
+        at += 1
+        for m in map.neighbors(n).items() {
+            if depth[m] == sim.UNREACHABLE {
+                depth[m] = depth[n] + 1
+                queue.push(m)
+            }
+        }
+    }
+    depth
+}
+
+/// Height above the nearest water's level, at most 64. Water is flat, so the shader ends it and its
+/// beach where a bank rises.
+priv fn height_above_water(map: sim.Map) -> Vec<f32> {
+    let above: Vec<f32> = Vec.filled(map.len().to_u64(), 64.0)
+    let level: Vec<i32> = Vec.filled(above.len(), 0)
+    let seen: Vec<bool> = Vec.filled(above.len(), false)
+    let queue: Vec<u32> = Vec.with_capacity(above.len())
+    for n in 0..map.len() {
+        if is_water(map, n) {
+            above[n] = 0.0
+            level[n] = map.height[n]
+            seen[n] = true
+            queue.push(n)
+        }
+    }
+    let at: u64 = 0
+    while at < queue.len() {
+        let n = queue[at]
+        at += 1
+        for m in map.neighbors(n).items() {
+            if seen[m] { continue }
+            seen[m] = true
+            level[m] = level[n]
+            above[m] = std.num.clamp(map.height[m] - level[n], 0, 64).to_f32()
+            queue.push(m)
+        }
+    }
+    above
+}
+
+/// Material per node, averaged with the neighbours twice so that the borders the shader draws curve
+/// between nodes instead of zig-zagging along triangle edges.
+priv fn terrain_materials(map: sim.Map) -> Vec<Ground> {
+    let now: Vec<Ground> = Vec.with_capacity(map.len().to_u64())
+    for n in 0..map.len() {
+        let water = is_water(map, n)
+        let shore = for m in map.neighbors(n).items() { if is_water(map, m) { break true } } else { false }
+        let mountain = map.terrain[n] == .Mountain
+        now.push(
+            Ground {
+                sand: if !water && shore { 1.0 } else { 0.0 }
+                rock: if mountain { 1.0 } else { 0.0 }
+                snow: if mountain { std.f32.clamp((map.height[n].to_f32() - 17.0) / 5.0, 0.0, 1.0) } else { 0.0 }
+                water: if water { 1.0 } else { 0.0 }
+            },
+        )
+    }
+    for _ in 0..2 {
+        let next: Vec<Ground> = Vec.with_capacity(now.len())
+        for n in 0..map.len() {
+            let sum = Ground { sand: 0.0, rock: 0.0, snow: 0.0, water: 0.0 }
+            let around = map.neighbors(n)
+            for m in around.items() {
+                let g = now[m]
+                sum = Ground { sand: sum.sand + g.sand, rock: sum.rock + g.rock, snow: sum.snow + g.snow, water: sum.water + g.water }
+            }
+            let own = now[n]
+            let k = 0.5 / around.items().len().to_f32()
+            next.push(
+                Ground {
+                    sand: own.sand * 0.5 + sum.sand * k
+                    rock: own.rock * 0.5 + sum.rock * k
+                    snow: own.snow * 0.5 + sum.snow * k
+                    water: own.water * 0.5 + sum.water * k
+                },
+            )
+        }
+        now = next
+    }
+    now
+}
+
+priv fn unit_byte(x: f32) -> u8 { std.f32.round(std.f32.clamp(x, 0.0, 1.0) * 255.0).to_u8() }
+
+/// The whole terrain. `node_pos` is `node_positions(map)`. Terrain and heights never change during a
+/// game, so build it once per map.
+pub fn build_terrain(map: sim.Map, node_pos: [math.Vec2]) -> TerrainMesh requires map.w > 1 && map.h > 1 && node_pos.len() == map.len().to_u64() {
+    let indices = terrain_indices(map)
+    let normals = terrain_normals(map, indices)
+    let depth = water_depth(map)
+    let above = height_above_water(map)
+    let grounds = terrain_materials(map)
+    let vertices: Vec<SceneLitVertex> = Vec.with_capacity(node_pos.len())
+    for n in 0..map.len() {
+        let g = grounds[n]
+        let at = plane(map, n)
+        vertices.push(
+            SceneLitVertex {
+                x: node_pos[n].x
+                y: node_pos[n].y
+                u: at.x
+                v: at.y
+                r: unit_byte(g.sand)
+                g: unit_byte(g.rock)
+                b: unit_byte(g.snow)
+                a: unit_byte(std.num.min(depth[n], 5).to_f32() / 5.0)
+                nx: normals[n].x
+                ny: normals[n].y
+                // The normal points up, so the shader works its z out and this slot is free.
+                nz: above[n]
+                nw: g.water
+            },
+        )
+    }
+    TerrainMesh { vertices, indices }
+}
+
+/// The mesh of `map` cut into strips of `rows` rows of squares (the last may have fewer), for draws
+/// that only take `u16` indices.
+pub fn TerrainMesh.chunks(t: TerrainMesh, map: sim.Map, rows: u32) -> Vec<TerrainChunk> requires rows > 0 && (rows + 1) * map.w <= 65536 {
+    let out: Vec<TerrainChunk> = []
+    let per_row = (map.w - 1).to_u64() * 6
+    let y: u32 = 0
+    while y < map.h - 1 {
+        let end = std.num.min(y + rows, map.h - 1)
+        let first = y * map.w
+        let part = t.indices.view_of()[y.to_u64() * per_row..end.to_u64() * per_row]
+        out.push(
+            TerrainChunk {
+                vertices: t.vertices.view_of()[first..(end + 1) * map.w].to_vec()
+                indices: [(i - first).to_u16() for i in part]
+            },
+        )
+        y = end
+    }
+    out
+}

@@ -3,6 +3,7 @@ Package {
     name: "contracts"
     src: "."
     caps: []
+    test_caps: [.Fs]
     deps: [
         Dep { name: "sim" }
     ]

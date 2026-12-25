@@ -1,0 +1,144 @@
+/// Vertices, and flat shapes made of them, tessellated as macroquad does.
+namespace scene
+
+/// Field for field `platform.Vertex`.
+@repr(C) @derive(Copy, Eq, Show)
+pub struct SceneVertex {
+    pub x: f32
+    pub y: f32
+    pub z: f32 = 0.0
+    pub u: f32 = 0.0
+    pub v: f32 = 0.0
+    pub r: u8 = 255
+    pub g: u8 = 255
+    pub b: u8 = 255
+    pub a: u8 = 255
+}
+
+/// Field for field `platform.LitVertex`.
+@repr(C) @derive(Copy, Eq, Show)
+pub struct SceneLitVertex {
+    pub x: f32
+    pub y: f32
+    pub z: f32 = 0.0
+    pub u: f32 = 0.0
+    pub v: f32 = 0.0
+    pub r: u8 = 255
+    pub g: u8 = 255
+    pub b: u8 = 255
+    pub a: u8 = 255
+    pub nx: f32 = 0.0
+    pub ny: f32 = 0.0
+    pub nz: f32 = 0.0
+    /// The terrain shader's water mask.
+    pub nw: f32 = 0.0
+}
+
+@derive(Copy, Eq, Show)
+pub struct Rgba {
+    pub r: u8
+    pub g: u8
+    pub b: u8
+    pub a: u8 = 255
+}
+
+pub const WHITE: Rgba = Rgba { r: 255, g: 255, b: 255 }
+
+/// Triangles to draw with one texture. Shapes that take no texture coordinates have `u = v = 0`: draw
+/// them with a white texture.
+pub struct Mesh {
+    pub vertices: Vec<SceneVertex>
+    pub indices: Vec<u32>
+}
+
+pub fn Mesh.new() -> Mesh { Mesh { vertices: [], indices: [] } }
+
+/// Empties the mesh but keeps its memory.
+pub fn Mesh.clear(mut m: Mesh) {
+    m.vertices.clear()
+    m.indices.clear()
+}
+
+priv fn put(mut m: Mesh, p: math.Vec2, c: Rgba) { m.vertices.push(SceneVertex { x: p.x, y: p.y, r: c.r, g: c.g, b: c.b, a: c.a }) }
+
+/// Triangles between vertices, counted from vertex `base`.
+priv fn join(mut m: Mesh, base: u64, corners: [u32]) {
+    for i in corners { m.indices.push(base.to_u32() + i) }
+}
+
+pub fn Mesh.push_triangle(mut m: Mesh, a: math.Vec2, b: math.Vec2, c: math.Vec2, color: Rgba) {
+    let base = m.vertices.len()
+    put(mut m, a, color)
+    put(mut m, b, color)
+    put(mut m, c, color)
+    join(mut m, base, [0, 1, 2])
+}
+
+/// A quadrilateral, its corners in order round it.
+pub fn Mesh.push_quad(mut m: Mesh, a: math.Vec2, b: math.Vec2, c: math.Vec2, d: math.Vec2, color: Rgba) {
+    let base = m.vertices.len()
+    put(mut m, a, color)
+    put(mut m, b, color)
+    put(mut m, c, color)
+    put(mut m, d, color)
+    join(mut m, base, [0, 1, 2, 0, 2, 3])
+}
+
+pub fn Mesh.push_rect(mut m: Mesh, x: f32, y: f32, w: f32, h: f32, color: Rgba) {
+    m.push_quad(
+        math.Vec2 { x, y },
+        math.Vec2 { x: x + w, y },
+        math.Vec2 { x: x + w, y: y + h },
+        math.Vec2 { x, y: y + h },
+        color,
+    )
+}
+
+pub fn Mesh.push_line(mut m: Mesh, a: math.Vec2, b: math.Vec2, width: f32, color: Rgba) {
+    let d = b.sub(a)
+    let len = d.length()
+    if len <= 0.0 { return }
+    let side = math.Vec2 { x: -d.y, y: d.x }.scale(width * 0.5 / len)
+    m.push_quad(a.add(side), a.sub(side), b.sub(side), b.add(side), color)
+}
+
+/// A filled ellipse with 20 sides.
+pub fn Mesh.push_ellipse(mut m: Mesh, center: math.Vec2, radius_x: f32, radius_y: f32, color: Rgba) {
+    let base = m.vertices.len()
+    put(mut m, center, color)
+    for i in 0..20u32 {
+        let sc = std.f32.sin_cos(i.to_f32() / 20.0 * std.f32.TAU)
+        put(mut m, center.add(math.Vec2 { x: radius_x * sc.1, y: radius_y * sc.0 }), color)
+    }
+    for i in 0..20u32 { join(mut m, base, [0, i + 1, (i + 1) % 20 + 1]) }
+}
+
+/// A picture: `uv` is `(u0, v0, u1, v1)`, tinted by `color`.
+pub fn Mesh.push_sprite(mut m: Mesh, x: f32, y: f32, w: f32, h: f32, uv: (f32, f32, f32, f32), color: Rgba) {
+    let base = m.vertices.len()
+    let corner = SceneVertex { x, y, u: uv.0, v: uv.1, r: color.r, g: color.g, b: color.b, a: color.a }
+    m.vertices.push(corner)
+    m.vertices.push(SceneVertex { x: x + w, u: uv.2, ..corner })
+    m.vertices.push(SceneVertex { x: x + w, y: y + h, u: uv.2, v: uv.3, ..corner })
+    m.vertices.push(SceneVertex { y: y + h, v: uv.3, ..corner })
+    join(mut m, base, [0, 1, 2, 0, 2, 3])
+}
+
+/// The silhouette a picture casts, for the shadow layer: what is above the `ground` line is sheared
+/// away from the sun by `offset` (`Light.shadow()`) per pixel of height, what is in front of it stays.
+/// Of a building going up, only the lowest `fraction` stands yet.
+pub fn Mesh.push_shadow(mut m: Mesh, x: f32, y: f32, w: f32, h: f32, ground: f32, uv: (f32, f32, f32, f32), fraction: f32, offset: math.Vec2) {
+    if h <= 0.0 { return }
+    let base = m.vertices.len()
+    let bottom = y + h
+    let top = bottom - h * std.f32.clamp(fraction, 0.0, 1.0)
+    // The ground may lie below the picture (a load on a head): then all of it is lifted.
+    let line = std.f32.max(ground, top)
+    for row in [top, std.f32.min(line, bottom), bottom] {
+        let lift = offset.scale(std.f32.max(line - row, 0.0))
+        let v = uv.1 + (uv.3 - uv.1) * (row - y) / h
+        m.vertices.push(SceneVertex { x: x + lift.x, y: row + lift.y, u: uv.0, v })
+        m.vertices.push(SceneVertex { x: x + w + lift.x, y: row + lift.y, u: uv.2, v })
+    }
+    join(mut m, base, [0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4])
+}
