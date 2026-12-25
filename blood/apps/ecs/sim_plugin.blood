@@ -1,0 +1,64 @@
+/// The rules: `Game.sim` changes here and nowhere else.
+namespace ecs
+
+pub fn sim_plugin(mut app: bevy.App<Game>) {
+    app.world.fixed_time.timestep_secs = 1.0 / sim.TICKS_PER_SECOND.to_f64()
+    app.add_systems(.FixedUpdate, tick_sim)
+    app.add_systems(.Update, build_while_paused)
+}
+
+/// One fixed tick: first what the player asked for, then the world and its observer.
+priv fn tick_sim(mut world: bevy.EcsWorld, mut game: Game, mut _commands: bevy.Commands) {
+    run_commands(mut game, world.time.elapsed_secs)
+    game.step_sim()
+}
+
+/// `FixedUpdate` rests while the game is paused, but the player may still build.
+priv fn build_while_paused(mut world: bevy.EcsWorld, mut game: Game, mut _commands: bevy.Commands) {
+    if world.fixed_time.speed == 0.0 { run_commands(mut game, world.time.elapsed_secs) }
+}
+
+/// Carries out the events in order. They stay queued until this reads them, however many frames
+/// pass between two ticks.
+priv fn run_commands(mut game: Game, now: f64) {
+    if game.commands.is_empty() { return }
+    let pending = game.commands.read_all().to_vec()
+    game.commands.clear()
+    for command in pending { run_command(mut game, command, now) }
+}
+
+priv fn run_command(mut game: Game, command: SimCmd, now: f64) {
+    match command {
+        .Demo => {
+            let built = sim.scenario.build_demo_economy(mut game.sim)
+            game.say("Demo: placed and connected ${built.len()} buildings. Watch the carriers work!", now)
+        }
+        .Apply(c) => {
+            let had_flag = c is .BuildRoad { to, .. } && game.sim.flag_at(to) is .Some(_)
+            try { game.sim.apply(c)? } catch {
+                sim.Refused { why } => {
+                    game.say(why.clone(), now)
+                    return
+                }
+            }
+            follow_up(mut game, c, had_flag, now)
+        }
+    }
+}
+
+/// Leads the player on to the next step of what they are building.
+priv fn follow_up(mut game: Game, done: sim.Command, had_flag: bool, now: f64) {
+    match done {
+        // Ended on an existing flag: done. Ended on a new one: keep drawing from there.
+        .BuildRoad { to, .. } => { game.ui.road_start = if had_flag { .None } else { .Some(to) } }
+        .PlaceBuilding { .. } => {
+            let flag = game.sim.buildings[game.sim.buildings.len() - 1].flag
+            if !game.sim.connected_to_hq(flag) {
+                game.ui.tool = .Road
+                game.ui.road_start = .Some(game.sim.flags[flag].node)
+                game.say("Now draw a road from the new flag to your network.", now)
+            }
+        }
+        _ => {}
+    }
+}

@@ -1,0 +1,291 @@
+/// Everything the game hands to `bevy.Assets` once: two texture sheets, the materials, and small
+/// meshes that many entities share.
+namespace ecs
+
+/// Handles to the shared assets. Empty until `load_art`.
+pub struct Art {
+    /// The illustrations, smoothed, on one sheet so that they share draw calls.
+    pub pictures: Sheet = Sheet {}
+    /// Where each illustration lies, by `assets.Picture.index()`.
+    pub picture_rects: Vec<bevy.Rect> = []
+    /// Settlers, animals and wares, with hard pixels.
+    pub folk: Sheet = Sheet {}
+    pub sprite: bevy.MaterialHandle = bevy.MaterialHandle.DEFAULT
+    /// Draws silhouettes laid down by the sun; see `CAST_VERT`.
+    pub cast: bevy.MaterialHandle = bevy.MaterialHandle.DEFAULT
+    pub terrain: bevy.MaterialHandle = bevy.MaterialHandle.DEFAULT
+    pub shadow: bevy.MaterialHandle = bevy.MaterialHandle.SHADOW
+    pub composite: bevy.MaterialHandle = bevy.MaterialHandle.COMPOSITE
+    /// A flag at `FLAG_FRAMES` moments of one flutter.
+    pub flags: Vec<bevy.MeshHandle> = []
+    /// By `ruin_slot`.
+    pub ruins: Vec<bevy.MeshHandle> = []
+    /// Young grain, made when first seen, by `field_key`.
+    pub fields: Map<u32, bevy.MeshHandle> = Map.new()
+}
+
+@derive(Copy)
+pub struct Sheet {
+    pub texture: bevy.TextureHandle = bevy.TextureHandle.WHITE
+    pub w: f32 = 1.0
+    pub h: f32 = 1.0
+}
+
+/// Where the atlases lie on the folk sheet.
+priv const ANIMALS_TOP: u32 = assets.SETTLERS_H
+priv const WARES_LEFT: u32 = assets.SETTLERS_W + 4
+priv const FOLK_W: u32 = assets.SETTLERS_W + 4 + assets.WARES_W
+priv const FOLK_H: u32 = assets.SETTLERS_H + assets.ANIMALS_H
+
+priv const PICTURES_W: u32 = 2048
+/// Empty pixels between illustrations, or their smaller mipmaps would mix.
+priv const PICTURE_GAP: u32 = 16
+
+pub const FLAG_FRAMES: u32 = 32
+/// Young fields come in this many looks, heights, and moments of swaying.
+priv const FIELD_LOOKS: u32 = 4
+priv const FIELD_STAGES: u32 = 10
+priv const FIELD_FRAMES: u32 = 12
+
+/// `scene.SPRITE_VERT` for shadows: a vertex's `z` is its height above the ground, and `Shear` how far
+/// the sun throws a point per pixel of height. The mesh of what stands still then stays the same all
+/// day.
+priv const CAST_VERT: str = r"#version 100
+attribute vec3 position;
+attribute vec2 texcoord;
+attribute vec4 color0;
+varying highp vec2 uv;
+varying lowp vec4 color;
+uniform mat4 Model;
+uniform mat4 Projection;
+uniform vec2 Shear;
+void main() {
+    gl_Position = Projection * Model * vec4(position.xy + Shear * position.z, 0.0, 1.0);
+    uv = texcoord;
+    color = color0 / 255.0;
+}
+"
+
+priv fn load_art(mut a: bevy.Assets, move pictures: assets.Assets) -> Art {
+    let art = Art {}
+    load_materials(mut a, mut art)
+    load_pictures(mut a, mut art, pictures.pictures)
+    load_folk(mut a, mut art, pictures)
+    for frame in 0..FLAG_FRAMES {
+        let mesh = scene.Mesh.new()
+        // One flutter takes this pennant's `sin(3 t)` round once.
+        mesh.push_flag(math.Vec2.ZERO, 1.0, 0, frame.to_f32() / FLAG_FRAMES.to_f32() * std.f32.TAU / 3.0)
+        art.flags.push(add_scene_mesh(mut a, mesh))
+    }
+    for kind in sim.RUIN_KINDS { art.ruins.push(add_scene_mesh(mut a, ruin_mesh(kind))) }
+    art
+}
+
+priv fn load_materials(mut a: bevy.Assets, mut art: Art) {
+    let sprite = a.add_shader(scene.SPRITE_VERT, scene.SPRITE_FRAG)
+    art.sprite = a.add_material(bevy.MaterialAsset { shader: sprite })
+    let cast = a.add_shader(CAST_VERT, scene.SPRITE_FRAG)
+    art.cast = a.add_material(bevy.MaterialAsset { shader: cast, uniforms: [("Shear", .Vec2(0.0, 0.0))] })
+    let terrain = a.add_shader(scene.TERRAIN_VERT, scene.TERRAIN_FRAG)
+    art.terrain = a.add_material(bevy.MaterialAsset { shader: terrain, blend: .None })
+    let shadow = a.add_shader(scene.SHADOW_VERT, scene.SHADOW_FRAG)
+    art.shadow = a.add_material(bevy.MaterialAsset { shader: shadow })
+    let composite = a.add_shader(scene.COMPOSITE_VERT, scene.COMPOSITE_FRAG)
+    art.composite = a.add_material(bevy.MaterialAsset { shader: composite, blend: .None })
+}
+
+/// Roadfolk's passes in place of the renderer's own.
+priv fn pipeline(mut a: bevy.Assets, art: Art) -> bevy.RenderPipelineConfig {
+    let bright = a.add_shader(scene.COMPOSITE_VERT, scene.BLOOM_EXTRACT_FRAG)
+    let blur = a.add_shader(scene.COMPOSITE_VERT, scene.BLOOM_BLUR_FRAG)
+    .PostProcess(bevy.PostProcess {
+        samples: 4
+        shadow: .Some(bevy.ShadowPass { divisor: 2, material: art.shadow })
+        bloom: .Some(bevy.BloomPass {
+            divisor: 4
+            blur_passes: 2
+            blur_step: 1.5
+            bright: a.add_material(bevy.MaterialAsset { shader: bright, blend: .None })
+            blur: a.add_material(bevy.MaterialAsset { shader: blur, blend: .None })
+        })
+        composite: art.composite
+    })
+}
+
+// ----------------------------------------------------------------- sheets
+
+/// Copies a picture onto a sheet `sheet_w` pixels wide.
+priv fn blit(mut sheet: Vec<u8>, sheet_w: u32, img: assets.DecodedImage, left: u32, top: u32) {
+    let row = img.width.to_u64() * 4
+    for y in 0..img.height.to_u64() {
+        let at = ((top.to_u64() + y) * sheet_w.to_u64() + left.to_u64()) * 4
+        sheet.copy_from_slice(at, img.rgba, y * row, row)
+    }
+}
+
+/// Rows of illustrations, left to right.
+priv fn load_pictures(mut a: bevy.Assets, mut art: Art, pictures: [assets.DecodedImage]) {
+    let x = PICTURE_GAP
+    let y = PICTURE_GAP
+    let row_h: u32 = 0
+    for img in pictures {
+        if x + img.width + PICTURE_GAP > PICTURES_W {
+            x = PICTURE_GAP
+            y += row_h + PICTURE_GAP
+            row_h = 0
+        }
+        art.picture_rects.push(bevy.Rect.new(x.to_f32(), y.to_f32(), img.width.to_f32(), img.height.to_f32()))
+        x += img.width + PICTURE_GAP
+        row_h = std.num.max(row_h, img.height)
+    }
+    let height = y + row_h + PICTURE_GAP
+    let rgba: Vec<u8> = Vec.filled(PICTURES_W.to_u64() * height.to_u64() * 4, 0)
+    for i in 0..pictures.len() { blit(mut rgba, PICTURES_W, pictures[i], art.picture_rects[i].x.to_u32(), art.picture_rects[i].y.to_u32()) }
+    let texture = a.add_texture(PICTURES_W, height, rgba, platform.TextureOptions { filter: .Linear, mipmaps: true })
+    art.pictures = Sheet { texture, w: PICTURES_W.to_f32(), h: height.to_f32() }
+}
+
+priv fn load_folk(mut a: bevy.Assets, mut art: Art, pictures: assets.Assets) {
+    let rgba: Vec<u8> = Vec.filled(FOLK_W.to_u64() * FOLK_H.to_u64() * 4, 0)
+    blit(mut rgba, FOLK_W, pictures.settlers, 0, 0)
+    blit(mut rgba, FOLK_W, pictures.animals, 0, ANIMALS_TOP)
+    blit(mut rgba, FOLK_W, pictures.wares, WARES_LEFT, 0)
+    let texture = a.add_texture(FOLK_W, FOLK_H, rgba, platform.TextureOptions { filter: .Crisp })
+    art.folk = Sheet { texture, w: FOLK_W.to_f32(), h: FOLK_H.to_f32() }
+}
+
+/// Which atlas a cell is from.
+@derive(Copy, Eq)
+priv enum Atlas {
+    Settlers
+    Animals
+    Wares
+}
+
+/// The cell on the folk sheet in pixels, and whether it is mirrored.
+priv fn cell_rect(atlas: Atlas, c: assets.Cell) -> (bevy.Rect, bool) {
+    let (left, top, w, h) = match atlas {
+        .Settlers => (0u32, 0u32, assets.SETTLERS_W, assets.SETTLERS_H)
+        .Animals => (0u32, ANIMALS_TOP, assets.ANIMALS_W, assets.ANIMALS_H)
+        .Wares => (WARES_LEFT, 0u32, assets.WARES_W, assets.WARES_H)
+    }
+    let is_mirrored = c.u0 > c.u1
+    let u = std.f32.min(c.u0, c.u1)
+    (bevy.Rect.new(left.to_f32() + (u * w.to_f32()).round(), top.to_f32() + (c.v0 * h.to_f32()).round(), c.w, c.h), is_mirrored)
+}
+
+// ----------------------------------------------------------------- meshes
+
+priv fn to_vertex(v: scene.SceneVertex) -> platform.Vertex { platform.Vertex { x: v.x, y: v.y, z: v.z, u: v.u, v: v.v, r: v.r, g: v.g, b: v.b, a: v.a } }
+
+priv fn add_scene_mesh(mut a: bevy.Assets, m: scene.Mesh) -> bevy.MeshHandle { a.add_mesh([to_vertex(v) for v in m.vertices], .U32(m.indices.clone())) }
+
+priv fn set_scene_mesh(mut a: bevy.Assets, mesh: bevy.MeshHandle, m: scene.Mesh) { a.set_mesh(mesh, [to_vertex(v) for v in m.vertices], .U32(m.indices.clone())) }
+
+/// The frame of flag `id` at `time`, matching `scene.Mesh.push_flag`.
+priv fn flag_frame(id: u32, time: f32) -> u32 {
+    let turns = (time * 3.0 + id.to_f32()) / std.f32.TAU
+    (std.f32.fract(turns) * FLAG_FRAMES.to_f32()).to_u32() % FLAG_FRAMES
+}
+
+/// A young field's mesh. There are few enough different ones to keep them all.
+priv fn field_mesh(mut a: bevy.Assets, mut art: Art, node: u32, growth: f32, time: f32) -> bevy.MeshHandle {
+    let look = node % FIELD_LOOKS
+    let stage = std.num.min((growth * FIELD_STAGES.to_f32()).to_u32(), FIELD_STAGES - 1)
+    // The stalks sway with `sin(1.8 t)`; neighbours at different moments of it.
+    let turns = time * 1.8 / std.f32.TAU + scene.hash01(node)
+    let frame = (std.f32.fract(turns) * FIELD_FRAMES.to_f32()).to_u32() % FIELD_FRAMES
+    let key = (look * FIELD_STAGES + stage) * FIELD_FRAMES + frame
+    if art.fields.get_cloned(key) is .Some(mesh) { return mesh }
+    let m = scene.Mesh.new()
+    let moment = frame.to_f32() / FIELD_FRAMES.to_f32() * std.f32.TAU / 1.8
+    m.push_field(math.Vec2.ZERO, 1.0, (stage.to_f32() + 0.5) / FIELD_STAGES.to_f32(), look, moment)
+    let mesh = add_scene_mesh(mut a, m)
+    art.fields.insert(key, mesh)
+    mesh
+}
+
+priv fn ruin_slot(kind: sim.RuinKind) -> u64 {
+    match kind {
+        .Watchtower => 0
+        .HarbourLight => 1
+        .Shrine => 2
+        .StoneRing => 3
+    }
+}
+
+/// The ruins have no illustration: these are the Rust game's own stand-ins (`draw_ruin`), held still.
+priv fn ruin_mesh(kind: sim.RuinKind) -> scene.Mesh {
+    let m = scene.Mesh.new()
+    let at: fn(f32, f32) -> math.Vec2 = { x, y => math.Vec2 { x, y } }
+    match kind {
+        .Watchtower => {
+            push_block(mut m, at(0.0, 2.0), 22.0, 19.0, 26.0, rgb(150, 128, 112))
+            push_block(mut m, at(0.0, -24.0), 19.0, 20.0, 30.0, rgb(160, 138, 120))
+            m.push_line(at(0.0, -20.0), at(0.0, -48.0), 1.6, rgb(92, 238, 226))
+            m.push_rect(-8.0, -47.0, 5.0, 2.0, INK)
+            m.push_rect(3.0, -47.0, 5.0, 2.0, INK)
+            push_slab(mut m, [at(-6.0, -66.0), at(11.0, -68.0), at(12.0, -63.0), at(-4.0, -61.0)], rgb(150, 128, 112))
+        }
+        .HarbourLight => {
+            let stone = rgb(214, 184, 148)
+            for x in [-6.0f32, 6.0] {
+                push_block(mut m, at(x, 2.0), 11.0, 7.0, 30.0, stone)
+                m.push_rect(x - 3.6, -26.0, 7.2, 2.5, rgb(200, 104, 60))
+            }
+            for i in 0..16u32 {
+                let a = std.f32.sin_cos(i.to_f32() / 16.0 * std.f32.TAU)
+                let b = std.f32.sin_cos((i + 1).to_f32() / 16.0 * std.f32.TAU)
+                m.push_line(at(a.1 * 11.0, a.0 * 11.0 - 42.0), at(b.1 * 11.0, b.0 * 11.0 - 42.0), 6.0, stone)
+            }
+            push_glow(mut m, at(0.0, -42.0), 7.0, rgb(255, 150, 60))
+        }
+        .Shrine => {
+            let stone = rgb(138, 122, 110)
+            m.push_triangle(at(-9.0, -16.0), at(9.0, -16.0), at(0.0, -40.0), stone)
+            push_slab(mut m, [at(-9.0, 0.0), at(9.0, 0.0), at(9.0, -16.0), at(-9.0, -16.0)], stone)
+            m.push_triangle(at(-2.0, -18.0), at(2.0, -18.0), at(0.0, -32.0), rgb(204, 219, 212))
+            m.push_ellipse(at(0.0, -9.0), 6.5, 6.5, INK)
+            m.push_ellipse(at(0.0, -9.0), 5.5, 5.5, rgb(112, 98, 88))
+            push_glow(mut m, at(0.0, -18.0), 4.0, rgb(184, 120, 255))
+            for (x, y) in [(-11.0f32, -6.0f32), (-10.0, -14.0), (11.0, -4.0)] { m.push_ellipse(at(x, y), 3.0, 3.0, rgb(170, 180, 60)) }
+        }
+        .StoneRing => {
+            let stone = rgb(176, 160, 138)
+            let spots: Vec<math.Vec2> = []
+            for i in 0..7u32 {
+                let a = std.f32.sin_cos((i.to_f32() / 7.0 + 0.04) * std.f32.TAU)
+                spots.push(at(a.1 * 40.0, a.0 * 22.0))
+            }
+            // The back stones first, so the front ones stand over them.
+            spots.sort_by { a, b => if a.y < b.y { .Less } else if a.y > b.y { .Greater } else { .Equal } }
+            for i in 0..spots.len() { push_block(mut m, spots[i], 9.0, 7.0, 18.0 + (i % 3).to_f32() * 3.0, stone) }
+            for x in [-16.0f32, 18.0] {
+                m.push_ellipse(at(x, -52.0), 14.0, 5.0, scene.Rgba { r: 232, g: 58, b: 70, a: 50 })
+                push_slab(mut m, [at(x - 11.0, -57.0), at(x + 11.0, -58.0), at(x + 12.0, -52.0), at(x - 10.0, -51.0)], stone)
+            }
+        }
+    }
+    m
+}
+
+priv const INK: scene.Rgba = scene.Rgba { r: 52, g: 30, b: 20 }
+
+priv fn rgb(r: u8, g: u8, b: u8) -> scene.Rgba { scene.Rgba { r, g, b } }
+
+priv fn push_slab(mut m: scene.Mesh, c: [math.Vec2; 4], color: scene.Rgba) {
+    m.push_quad(c[0], c[1], c[2], c[3], color)
+    for i in 0..4u64 { m.push_line(c[i], c[(i + 1) % 4], 1.0, INK) }
+}
+
+/// A tapering block standing on `foot`.
+priv fn push_block(mut m: scene.Mesh, foot: math.Vec2, bottom_w: f32, top_w: f32, h: f32, color: scene.Rgba) {
+    let b = bottom_w * 0.5
+    let t = top_w * 0.5
+    let y = foot.y - h
+    push_slab(mut m, [math.Vec2 { x: foot.x - b, y: foot.y }, math.Vec2 { x: foot.x + b, y: foot.y }, math.Vec2 { x: foot.x + t, y }, math.Vec2 { x: foot.x - t, y }], color)
+}
+
+priv fn push_glow(mut m: scene.Mesh, center: math.Vec2, r: f32, color: scene.Rgba) {
+    for (k, a) in [(1.0f32, 46u8), (0.6, 77), (0.3, 204)] { m.push_ellipse(center, r * k, r * k, scene.Rgba { a, ..color }) }
+}

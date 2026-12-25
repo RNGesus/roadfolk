@@ -1,0 +1,259 @@
+/// Keys, mouse and camera. Systems here read `EcsWorld.input` and write the `Camera2d` component,
+/// `Game.ui` and the `SimCmd` events, never the simulation.
+namespace ecs
+
+/// Screen pixels per second.
+priv const PAN_SPEED: f32 = 650.0
+priv const ZOOM_STEP: f32 = 1.15
+/// Shorter than this, S is a tap.
+priv const TAP_SECS: f32 = 0.2
+
+pub fn input_camera_plugin(mut app: bevy.App<Game>) {
+    app.add_systems(.Startup, spawn_camera)
+    app.add_systems(.PreUpdate, read_keys)
+    app.add_systems(.PreUpdate, move_camera)
+    app.add_systems(.Update, use_mouse)
+}
+
+priv fn spawn_camera(mut _world: bevy.EcsWorld, mut game: Game, mut commands: bevy.Commands) {
+    game.camera = commands.spawn()
+    commands.insert_name(game.camera, "camera")
+    commands.insert_camera(game.camera, bevy.Camera2d {})
+}
+
+// ------------------------------------------------------------------- keys
+
+priv fn read_keys(mut world: bevy.EcsWorld, mut game: Game, mut _commands: bevy.Commands) {
+    let now = world.time.elapsed_secs
+    let keys: [(platform.Key, Action); 10] = [
+        (.Q, .Pick(.Inspect)),
+        (.F, .Pick(.Flag)),
+        (.T, .Pick(.Road)),
+        (.B, .Palette),
+        (.I, .Stock),
+        (.O, .Office),
+        (.R, .Regions),
+        (.Space, .Pause),
+        (.Digit1, .Speed(1)),
+        (.Digit2, .Speed(2)),
+    ]
+    for (key, action) in keys {
+        if world.input.just_pressed(key) { run_action(mut game, action, now) }
+    }
+    if world.input.just_pressed(.Digit3) { run_action(mut game, .Speed(MAX_SPEED), now) }
+    // S is both a pan key and the stock panel's.
+    if world.input.just_released(.S) && game.ui.s_held_secs < TAP_SECS { run_action(mut game, .Stock, now) }
+    game.ui.s_held_secs = if world.input.pressed(.S) { game.ui.s_held_secs + world.time.delta_secs } else { 0.0 }
+    if world.input.just_pressed(.Escape) { cancel(mut game) }
+    if world.input.just_pressed(.F5) { game.ui.file_request = .Some(.Save) }
+    if world.input.just_pressed(.F9) { game.ui.file_request = .Some(.Load) }
+    set_speed(mut world, game.ui)
+}
+
+priv fn set_speed(mut world: bevy.EcsWorld, ui: Ui) { world.fixed_time.speed = if ui.paused { 0.0 } else { ui.speed.to_f64() } }
+
+/// Leaves one thing: the topmost panel, then the road being drawn, then the tool, then the marks.
+priv fn cancel(mut game: Game) {
+    if game.ui.office_open {
+        game.ui.office_open = false
+    } else if game.ui.palette_open {
+        game.ui.palette_open = false
+    } else if game.ui.stock_open {
+        game.ui.stock_open = false
+    } else if game.ui.road_start.is_some() {
+        game.ui.road_start = .None
+    } else if game.ui.tool != .Inspect {
+        game.ui.tool = .Inspect
+    } else if game.ui.selected.is_some() {
+        game.ui.selected = .None
+    } else {
+        game.ui.pinned = .None
+    }
+}
+
+/// The stock target one step from `current`, within 0 and `sim.MAX_STOCK_TARGET`. `None` while all
+/// is kept, or at that end already.
+priv fn stepped_target(current: u32, up: bool, big: bool) -> Option<u32> {
+    if current > sim.MAX_STOCK_TARGET { return .None }
+    let step: u32 = if big { 10 } else { 1 }
+    let next = if up { std.num.min(current + step, sim.MAX_STOCK_TARGET) } else { current.saturating_sub(step) }
+    if next == current { .None } else { .Some(next) }
+}
+
+priv fn run_action(mut game: Game, action: Action, now: f64, big: bool = false) {
+    match action {
+        .Pick(tool) => {
+            game.ui.tool = tool
+            game.ui.road_start = .None
+            game.ui.palette_open = false
+            game.ui.office_open = false
+        }
+        .Palette => {
+            game.ui.palette_open = !game.ui.palette_open
+            if game.ui.palette_open { game.ui.office_open = false }
+        }
+        .Stock => {
+            game.ui.stock_open = !game.ui.stock_open
+            if game.ui.stock_open { game.ui.office_open = false }
+        }
+        .Office => {
+            game.ui.office_open = !game.ui.office_open
+            game.ui.office_page = 0
+            if game.ui.office_open {
+                game.ui.palette_open = false
+                game.ui.stock_open = false
+            }
+        }
+        .Regions => { game.ui.show_regions = !game.ui.show_regions }
+        .Demo => game.commands.send(.Demo)
+        .Pause => { game.ui.paused = !game.ui.paused }
+        .Speed(speed) => {
+            game.ui.speed = speed
+            game.ui.paused = false
+        }
+        .KeepAll(ware) => game.commands.send(.Apply(.KeepAll { ware, on: !game.sim.keeps_all(ware) }))
+        .StepTarget { ware, up } => if stepped_target(game.sim.stock_target.at(ware), up, big) is .Some(target) {
+            game.commands.send(.Apply(.SetStockTarget { ware, target }))
+        }
+        .PreviousPage => { game.ui.office_page = game.ui.office_page.saturating_sub(1) }
+        .NextPage => { game.ui.office_page += 1 }
+        .Pin(node) => {
+            game.ui.pinned = .Some(node)
+            game.ui.office_open = false
+            let at = game.node_pos[node]
+            game.look_at(CameraJump { x: at.x, y: at.y })
+            let xy = game.sim.map.xy(node)
+            game.say("Pinned (${xy.0}, ${xy.1}), centred on the map. Esc clears it.", now)
+        }
+    }
+}
+
+// ----------------------------------------------------------------- camera
+
+priv fn move_camera(mut world: bevy.EcsWorld, mut game: Game, mut _commands: bevy.Commands) {
+    world.render_config.ui_scale = fit_ui_scale(game.ui.scale, world.window.width)
+    let .Some(found) = world.cameras.get_view(game.camera) else { return }
+    let camera = found.to_owned()
+    // Centred between the HUD's bars.
+    camera.ui_offset_y = (scene.TOP_BAR - scene.BOTTOM_BAR) * world.render_config.ui_scale * 0.5
+    if game.ui.jump is .Some(jump) {
+        camera.target_x = jump.x
+        camera.target_y = jump.y
+        if jump.zoom is .Some(zoom) { camera.zoom = zoom * game.ui.scale }
+        game.ui.jump = .None
+        game.ui.drag = .None
+    }
+    pan(world, game, mut camera)
+    zoom(world, game, mut camera)
+    drag(world, mut game, mut camera)
+    // Some of the map always stays in sight.
+    let map_w = game.sim.map.w.to_f32() * scene.TW
+    let map_h = game.sim.map.h.to_f32() * scene.TH
+    camera.target_x = std.f32.clamp(camera.target_x, 0.0, map_w)
+    camera.target_y = std.f32.clamp(camera.target_y, -scene.TH, map_h)
+    let tick = world.change_tick
+    if camera != found.to_owned() { let _ = world.cameras.modify(game.camera, tick) { c => c = camera } }
+}
+
+priv fn pan(world: bevy.EcsWorld, game: Game, mut camera: bevy.Camera2d) {
+    let step = PAN_SPEED * game.ui.scale * world.time.delta_secs / camera.zoom
+    let input: view bevy.InputState = world.input
+    if input.pressed(.A) || input.pressed(.Left) { camera.target_x -= step }
+    if input.pressed(.D) || input.pressed(.Right) { camera.target_x += step }
+    if input.pressed(.W) || input.pressed(.Up) { camera.target_y -= step }
+    if input.pressed(.Down) || game.ui.s_held_secs >= TAP_SECS { camera.target_y += step }
+}
+
+/// By the wheel or `+` and `-`, keeping the point under the mouse where it is.
+priv fn zoom(world: bevy.EcsWorld, game: Game, mut camera: bevy.Camera2d) {
+    let notches = if game.hud.covers(world.input.mouse_pos, world.render_config.ui_scale) { 0.0f32 } else { world.input.mouse_wheel.1 }
+    if world.input.just_pressed(.Equal) || world.input.just_pressed(.KeypadAdd) { notches += 1.0 }
+    if world.input.just_pressed(.Minus) || world.input.just_pressed(.KeypadSubtract) { notches -= 1.0 }
+    if notches == 0.0 { return }
+    let (x, y) = world.input.mouse_pos
+    let before = camera.screen_to_world(world.window, x, y)
+    let scale = game.ui.scale
+    camera.zoom = std.f32.clamp(camera.zoom * std.f32.pow(ZOOM_STEP, notches), MIN_ZOOM * scale, MAX_ZOOM * scale)
+    let after = camera.screen_to_world(world.window, x, y)
+    camera.target_x += before.0 - after.0
+    camera.target_y += before.1 - after.1
+}
+
+/// Any button drags the map, except from the HUD. `use_mouse` ends the drag, or takes it as a click.
+priv fn drag(world: bevy.EcsWorld, mut game: Game, mut camera: bevy.Camera2d) {
+    let mouse = world.input.mouse_pos
+    if !game.hud.covers(mouse, world.render_config.ui_scale) {
+        let buttons: [platform.MouseButton; 3] = [.Left, .Right, .Middle]
+        for button in buttons {
+            if world.input.mouse_just_pressed(button) { game.ui.drag = .Some(Drag { button, from: mouse, camera: (camera.target_x, camera.target_y) }) }
+        }
+    }
+    let .Some(d) = game.ui.drag else { return }
+    let dx = mouse.0 - d.from.0
+    let dy = mouse.1 - d.from.1
+    if dx * dx + dy * dy > 25.0 * game.ui.scale * game.ui.scale { d.has_moved = true }
+    if d.has_moved {
+        camera.target_x = d.camera.0 - dx / camera.zoom
+        camera.target_y = d.camera.1 - dy / camera.zoom
+    }
+    game.ui.drag = .Some(d)
+}
+
+// ------------------------------------------------------------------ mouse
+
+/// Runs after the fixed ticks, so that the picked node is the one this frame shows.
+priv fn use_mouse(mut world: bevy.EcsWorld, mut game: Game, mut _commands: bevy.Commands) {
+    let mouse = world.input.mouse_pos
+    let ui_scale = world.render_config.ui_scale
+    let now = world.time.elapsed_secs
+    game.ui.hover = if game.hud.covers(mouse, ui_scale) { .None } else { node_under(world, game, mouse) }
+    if world.input.mouse_just_pressed(.Left) && game.hud.action_at(mouse, ui_scale) is .Some(action) {
+        let big = world.input.pressed(.LeftShift) || world.input.pressed(.RightShift)
+        run_action(mut game, action, now, big)
+        set_speed(mut world, game.ui)
+    }
+    if game.hud.covers_office(mouse, ui_scale) && world.input.mouse_wheel.1 != 0.0 {
+        run_action(mut game, if world.input.mouse_wheel.1 < 0.0 { .NextPage } else { .PreviousPage }, now)
+    }
+    let .Some(d) = game.ui.drag else { return }
+    if !world.input.mouse_just_released(d.button) { return }
+    game.ui.drag = .None
+    if d.has_moved { return }
+    match d.button {
+        .Left => if game.ui.hover is .Some(node) { click(mut game, node, now) }
+        .Right => {
+            if game.ui.road_start.is_some() { game.ui.road_start = .None } else { game.ui.tool = .Inspect }
+        }
+        .Middle => {}
+    }
+}
+
+priv fn node_under(world: bevy.EcsWorld, game: Game, mouse: (f32, f32)) -> Option<u32> {
+    let view = view_of(world, game)
+    let at = view.to_world(math.Vec2 { x: mouse.0, y: mouse.1 })
+    view.pick_node(at.x, at.y, game.sim.map, game.node_pos)
+}
+
+priv fn click(mut game: Game, node: u32, now: f64) {
+    match game.ui.tool {
+        .Inspect => {
+            game.ui.selected = if game.ui.selected == .Some(node) { .None } else { .Some(node) }
+            if game.sim.map.at(node) is .Building(id) {
+                let kind = game.sim.buildings[id].kind
+                if game.sim.buildings[id].is_active() {
+                    if kind.is_warehouse() && !game.ui.stock_open { run_action(mut game, .Stock, now) }
+                    if kind == .WorksOffice && !game.ui.office_open { run_action(mut game, .Office, now) }
+                }
+            }
+        }
+        .Flag => game.commands.send(.Apply(.PlaceFlag(node)))
+        .Build(kind) => game.commands.send(.Apply(.PlaceBuilding { kind, node }))
+        .Road => if game.ui.road_start is .Some(from) {
+            if from == node { game.ui.road_start = .None } else { game.commands.send(.Apply(.BuildRoad { from, to: node })) }
+        } else if game.sim.flag_at(node).is_some() {
+            game.ui.road_start = .Some(node)
+        } else {
+            game.say("Roads start at a flag: click one.", now)
+        }
+    }
+}

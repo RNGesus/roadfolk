@@ -1,0 +1,193 @@
+/// The game's own components, and the book that says which entity shows which thing.
+namespace ecs
+
+/// Stands for `sim.World.buildings[id]`.
+@derive(Copy, Eq, Show)
+pub struct BuildingLink { pub id: u32 }
+
+/// On a finished mill, next to its `BuildingLink`.
+@derive(Copy, Eq, Show)
+pub struct SailAnim {
+    pub spin: scene.Spin = scene.Spin {}
+    /// This mill's own mesh, turned to `drawn_angle`.
+    pub mesh: bevy.MeshHandle
+    priv drawn_angle: f32
+}
+
+/// A tree, rock or field on `node`.
+@derive(Copy, Eq, Show)
+pub struct NatureLink {
+    pub node: u32
+    pub kind: scene.SpriteKind
+}
+
+@derive(Copy, Eq, Show)
+pub struct FlagLink { pub id: u32 }
+
+/// Whoever walks on two legs, and donkeys. `id` counts in the world's `carriers` or `workers`; a
+/// recruit's is the building it is walking to.
+@derive(Copy, Eq, Show)
+pub struct SettlerLink {
+    pub kind: scene.SpriteKind
+    pub id: u32
+}
+
+/// An id of `sim.World.animals`.
+@derive(Copy, Eq, Show)
+pub struct AnimalLink { pub id: u32 }
+
+@derive(Copy, Eq, Show)
+pub struct RuinLink { pub index: u32 }
+
+/// Every entity that shows part of the simulation.
+@derive(Copy, Eq, Show)
+priv struct Tracked {
+    key: u64
+    /// `Links.frame` when it was last drawn.
+    seen: u64
+}
+
+/// The game's component tables.
+pub struct Links {
+    pub buildings: bevy.Table<BuildingLink> = bevy.Table.new()
+    pub sails: bevy.Table<SailAnim> = bevy.Table.new()
+    pub nature: bevy.Table<NatureLink> = bevy.Table.new()
+    pub flags: bevy.Table<FlagLink> = bevy.Table.new()
+    pub settlers: bevy.Table<SettlerLink> = bevy.Table.new()
+    pub animals: bevy.Table<AnimalLink> = bevy.Table.new()
+    pub ruins: bevy.Table<RuinLink> = bevy.Table.new()
+    priv tracked: bevy.Table<Tracked> = bevy.Table.new()
+    priv by_key: Map<u64, bevy.Entity> = Map.new()
+    priv frame: u64 = 0
+    /// The simulation was replaced, so no entity stands for anything any more.
+    priv is_stale: bool = false
+    /// This frame's things in sight, back to front.
+    priv items: Vec<scene.DrawItem> = []
+    priv shadows: Shadows = Shadows {}
+}
+
+/// Part 0 is the thing itself, with its link. The others are what it wears, carries or has on it.
+priv fn part_key(kind: scene.SpriteKind, id: u32, part: u64) -> u64 { kind.index() << 40 | part << 32 | id.to_u64() }
+
+/// The entity showing part `part` of a thing, if it was ever in sight and is still there.
+priv fn entity_of(links: Links, kind: scene.SpriteKind, id: u32, part: u64 = 0) -> Option<bevy.Entity> {
+    links.by_key.get_cloned(part_key(kind, id, part))
+}
+
+@derive(Copy, Eq)
+priv enum Look {
+    Picture(bevy.Sprite)
+    Shape(bevy.Mesh2d)
+}
+
+@derive(Copy)
+priv struct Shown {
+    entity: bevy.Entity
+    is_new: bool
+}
+
+/// Shows a thing: spawns its entity the first time, afterwards changes what differs.
+priv fn show(mut world: bevy.EcsWorld, mut links: Links, mut commands: bevy.Commands, key: u64, at: bevy.Transform2d, look: Look) -> Shown {
+    let tick = world.change_tick
+    let seen = links.frame
+    let .Some(entity) = links.by_key.get_cloned(key) else {
+        let entity = commands.spawn()
+        commands.insert_transform(entity, at)
+        commands.insert_visibility(entity, bevy.Visibility {})
+        match look {
+            .Picture(sprite) => commands.insert_sprite(entity, sprite)
+            .Shape(mesh) => commands.insert_mesh(entity, mesh)
+        }
+        links.tracked.insert(entity, Tracked { key, seen }, tick)
+        links.by_key.insert(key, entity)
+        return Shown { entity, is_new: true }
+    }
+    let _ = links.tracked.modify(entity, tick) { t => t.seen = seen }
+    if world.transforms.get_view(entity) is .Some(old) && old.to_owned() != at { let _ = world.insert_transform(entity, at) }
+    set_visible(mut world, entity, true)
+    match look {
+        .Picture(sprite) => {
+            let is_same = if world.sprites.get_view(entity) is .Some(old) { old.to_owned() == sprite } else { false }
+            if !is_same {
+                let _ = world.insert_sprite(entity, sprite)
+                let _ = world.meshes.remove(entity)
+            }
+        }
+        .Shape(mesh) => {
+            let is_same = if world.meshes.get_view(entity) is .Some(old) { old.to_owned() == mesh } else { false }
+            if !is_same {
+                let _ = world.insert_mesh(entity, mesh)
+                let _ = world.sprites.remove(entity)
+            }
+        }
+    }
+    Shown { entity, is_new: false }
+}
+
+priv fn set_visible(mut world: bevy.EcsWorld, entity: bevy.Entity, visible: bool) {
+    if world.is_visible(entity) != visible { let _ = world.insert_visibility(entity, bevy.Visibility { visible }) }
+}
+
+/// Whether the thing behind a key is still in the simulation, seen or not.
+priv fn still_exists(w: sim.World, key: u64) -> bool {
+    let id = (key & 0xffff_ffff).to_u32()
+    let kind = scene.SpriteKind.of(key >> 40)
+    match kind {
+        .Tree => w.map.at(id) is .Tree(_)
+        .Rock => w.map.at(id) is .Rock(_)
+        .Field => w.map.at(id) is .Field(_)
+        .Flag => id.to_u64() < w.flags.len()
+        .Building => id.to_u64() < w.buildings.len()
+        .Ruin => id.to_u64() < w.ruins.all().len()
+        .Carrier => id.to_u64() < w.carriers.len()
+        .Animal => w.animals.has(id)
+        .Worker => id.to_u64() < w.workers.len()
+        .Recruit => w.recruits.any { r => r.building == id }
+    }
+}
+
+/// What wasn't shown this frame: things out of sight are hidden, things gone and loose parts
+/// despawned.
+priv fn retire_unseen(mut world: bevy.EcsWorld, mut links: Links, mut commands: bevy.Commands, w: sim.World) {
+    let i = links.tracked.len()
+    while i > 0 {
+        i -= 1
+        let t: Tracked = links.tracked.value_at(i).to_owned()
+        if t.seen == links.frame { continue }
+        let entity = links.tracked.entity_at(i)
+        let is_part = (t.key >> 32) & 0xff != 0
+        if !is_part && still_exists(w, t.key) {
+            set_visible(mut world, entity, false)
+            continue
+        }
+        forget(mut world, mut links, mut commands, entity, t.key)
+    }
+}
+
+priv fn forget(mut world: bevy.EcsWorld, mut links: Links, mut commands: bevy.Commands, entity: bevy.Entity, key: u64) {
+    if links.sails.get_view(entity) is .Some(sail) { world.assets.destroy_mesh(sail.mesh) }
+    commands.despawn(entity)
+    let _ = links.tracked.remove(entity)
+    let _ = links.by_key.remove(key)
+}
+
+/// Starts over with no entities.
+priv fn forget_all(mut world: bevy.EcsWorld, mut links: Links, mut commands: bevy.Commands) {
+    while !links.tracked.is_empty() {
+        let last = links.tracked.len() - 1
+        let t: Tracked = links.tracked.value_at(last).to_owned()
+        forget(mut world, mut links, mut commands, links.tracked.entity_at(last), t.key)
+    }
+    links.shadows.still_hash = 0
+}
+
+/// Drops the components of what was despawned.
+priv fn prune_links(mut links: Links, entities: bevy.EntityAllocator) {
+    links.buildings.retain_alive(entities)
+    links.sails.retain_alive(entities)
+    links.nature.retain_alive(entities)
+    links.flags.retain_alive(entities)
+    links.settlers.retain_alive(entities)
+    links.animals.retain_alive(entities)
+    links.ruins.retain_alive(entities)
+}

@@ -1,0 +1,586 @@
+namespace ecs
+
+/// The demo economy on a map of `size`, in a 1280 by 800 view without a screen.
+priv fn demo_app(size: str) -> bevy.App<Game> needs { std.sys.Fs } fails { assets.Error } {
+    let argv: Vec<str> = ["--demo", "--seed", "7", "--map-size", size.clone()]
+    let app = new_app(contracts.parse_args(argv).args)?
+    app.world.window = bevy.WindowState { width: 1280, height: 800 }
+    app
+}
+
+/// Advances one tick's worth of time.
+priv fn tick_app(mut app: bevy.App<Game>) { app.advance(0.05) }
+
+priv fn node_on_screen(app: bevy.App<Game>, node: u32) -> (f32, f32) {
+    let at = app.resources.node_pos[node]
+    let p = view_of(app.world, app.resources).to_screen(at)
+    (p.x, p.y)
+}
+
+/// Presses and lets go of the left button, a frame each.
+priv fn click_at(mut app: bevy.App<Game>, at: (f32, f32)) {
+    app.push_event(.MouseMove { x: at.0, y: at.1 })
+    app.push_event(.MouseDown { button: .Left, x: at.0, y: at.1 })
+    app.advance(0.0)
+    app.push_event(.MouseUp { button: .Left, x: at.0, y: at.1 })
+    app.advance(0.0)
+}
+
+priv fn press_key(mut app: bevy.App<Game>, key: platform.Key) {
+    app.push_event(.KeyDown { key, repeat: false })
+    app.advance(0.0)
+    app.push_event(.KeyUp(key))
+    app.advance(0.0)
+}
+
+/// The free node nearest the headquarters that `fits`.
+priv fn free_node(game: Game, fits: (sim.World, u32) -> bool) -> u32 {
+    let hq = game.sim.buildings[game.sim.hq].node
+    let best = hq
+    let nearest = std.u32.MAX
+    for n in 0..game.sim.map.len() {
+        let d = game.sim.map.dist(n, hq)
+        if d < nearest && d > 2 && fits(game.sim, n) {
+            best = n
+            nearest = d
+        }
+    }
+    assert best != hq
+    best
+}
+
+// ------------------------------------------------------------- simulation
+
+test "headless: the report's checksum is the Rust game's" {
+    let argv: Vec<str> = ["--headless", "--seed", "7", "--map-size", "64", "--minutes", "60"]
+    let args = contracts.parse_args(argv).args
+    assert args.mode() == .Report
+    let text = ""
+    contracts.write_report(args, { => 0u64 }, { part => text.push(part) })
+    assert text.contains("checksum d9fccb9fa6af7c22")
+}
+
+test "app: 100 frames of a sixtieth after 12000 ticks end on tick 12033" {
+    let argv: Vec<str> = ["--demo", "--seed", "7", "--map-size", "128"]
+    // No art: the simulation runs through the schedule all the same.
+    let app = bevy.App.new(Game.new(contracts.start_world(contracts.parse_args(argv).args)))
+    app.add_plugin(game_plugins)
+    app.world.window = bevy.WindowState { width: 1280, height: 800 }
+    warm_up(mut app.resources, 12000)
+    for _ in 0..100 { app.advance(CAPTURE_DT) }
+    assert app.resources.sim.tick == 12033 && app.world.fixed_time.tick_count == 33
+    assert sim.hex16(app.resources.sim.checksum()) == "0096a7961617d991"
+}
+
+test "commands: an event reaches the simulation on the next fixed tick, not before" {
+    provide { std.sys.Host } {
+        let app = demo_app("64")?
+        tick_app(mut app)
+        let node = free_node(app.resources, { w, n => w.can_place_flag(n) })
+        let flags = app.resources.sim.flags.len()
+        app.resources.commands.send(.Apply(.PlaceFlag(node)))
+        // Frames too short for a tick leave it queued.
+        for _ in 0..4 { app.advance(0.01) }
+        assert app.resources.sim.flags.len() == flags && app.resources.commands.len() == 1
+        let tick = app.resources.sim.tick
+        app.advance(0.02)
+        assert app.resources.sim.tick == tick + 1
+        assert app.resources.sim.flags.len() == flags + 1 && app.resources.sim.flag_at(node) == .Some(flags.to_u32())
+        assert app.resources.commands.is_empty()
+        // Only once.
+        for _ in 0..3 { tick_app(mut app) }
+        assert app.resources.sim.flags.len() == flags + 1
+
+        // What the rules refuse is said instead.
+        app.resources.commands.send(.Apply(.PlaceFlag(node)))
+        tick_app(mut app)
+        assert app.resources.sim.flags.len() == flags + 1 && app.resources.ui.toast.contains("Can't place a flag")
+
+        // The player may build while the game is paused.
+        press_key(mut app, .Space)
+        let paused_at = app.resources.sim.tick
+        let other = free_node(app.resources, { w, n => w.can_place_flag(n) })
+        app.resources.commands.send(.Apply(.PlaceFlag(other)))
+        for _ in 0..3 { tick_app(mut app) }
+        assert app.resources.sim.tick == paused_at && app.resources.sim.flag_at(other).is_some()
+    }
+}
+
+// --------------------------------------------------------------- entities
+
+/// Every link's entity is alive, drawable, and shows something the simulation has.
+priv fn check_links(app: bevy.App<Game>) {
+    let world: view bevy.EcsWorld = app.world
+    let links: view Links = app.resources.links
+    let w: view sim.World = app.resources.sim
+    for i in 0..links.buildings.len() {
+        let e = links.buildings.entity_at(i)
+        assert world.is_alive(e) && world.sprites.contains(e) && world.transforms.contains(e)
+        assert links.buildings.value_at(i).id.to_u64() < w.buildings.len()
+    }
+    for i in 0..links.flags.len() {
+        let e = links.flags.entity_at(i)
+        let at = app.resources.node_pos[w.flags[links.flags.value_at(i).id].node]
+        assert world.is_alive(e) && world.meshes.contains(e)
+        if world.transforms.get_view(e) is .Some(t) { assert t.x == at.x && t.y == at.y }
+    }
+    for i in 0..links.settlers.len() {
+        let e = links.settlers.entity_at(i)
+        assert world.is_alive(e) && world.sprites.contains(e)
+    }
+    // No loose ends: a key per tracked entity, and nothing tracked is dead.
+    assert links.by_key.len() == links.tracked.len()
+    for i in 0..links.tracked.len() { assert world.is_alive(links.tracked.entity_at(i)) }
+}
+
+test "entities: buildings, flags, carriers and nature have one each, and follow the simulation" {
+    provide { std.sys.Host } {
+        let app = demo_app("64")?
+        // From far enough out, the whole settlement is in sight.
+        let home = app.resources.hq_pos()
+        app.resources.look_at(CameraJump { x: home.x, y: home.y, zoom: .Some(0.6) })
+        for _ in 0..3 { tick_app(mut app) }
+        check_links(app)
+        assert app.resources.links.buildings.len() == app.resources.sim.buildings.len()
+        assert app.resources.links.flags.len() == app.resources.sim.flags.len()
+        assert app.resources.links.nature.len() > 100 && app.resources.links.animals.len() > 0
+        let carriers: u64 = 0
+        for link in app.resources.links.settlers.values() {
+            if link.kind == .Carrier { carriers += 1 }
+        }
+        assert carriers == app.resources.sim.carriers.len() && carriers > 5
+
+        // A new flag gets an entity, and its road's new carrier too.
+        let node = free_node(app.resources, { w, n => w.map.road[n].is_some() && w.can_place_flag(n) })
+        let id = app.resources.sim.flags.len().to_u32()
+        assert entity_of(app.resources.links, .Flag, id) is .None
+        app.resources.commands.send(.Apply(.PlaceFlag(node)))
+        for _ in 0..2 { tick_app(mut app) }
+        let .Some(flag) = entity_of(app.resources.links, .Flag, id) else { fail std.NotFound {} }
+        assert app.world.is_alive(flag) && app.world.is_visible(flag)
+        assert app.resources.links.flags.get_view(flag) is .Some(link) && link.id == id
+        let last = app.resources.sim.carriers.len().to_u32() - 1
+        assert entity_of(app.resources.links, .Carrier, last).is_some()
+
+        // Carriers walk: some entity moves from one frame to the next.
+        warm_up(mut app.resources, 600)
+        tick_app(mut app)
+        let before: Vec<(bevy.Entity, f32)> = []
+        for i in 0..app.resources.links.settlers.len() {
+            let e = app.resources.links.settlers.entity_at(i)
+            if app.world.transforms.get_view(e) is .Some(t) { before.push((e, t.x + t.y)) }
+        }
+        tick_app(mut app)
+        let moved: u64 = 0
+        for (e, sum) in before {
+            if app.world.transforms.get_view(e) is .Some(t) && (t.x + t.y - sum).abs() > 0.5 { moved += 1 }
+        }
+        assert moved > 0
+        check_links(app)
+    }
+}
+
+test "entities: what is out of sight is hidden, what is gone is despawned" {
+    provide { std.sys.Host } {
+        let app = demo_app("64")?
+        for _ in 0..3 { tick_app(mut app) }
+        let hq = app.resources.sim.hq
+        let .Some(castle) = entity_of(app.resources.links, .Building, hq) else { fail std.NotFound {} }
+        let tree: Option<(bevy.Entity, u32)> = .None
+        for i in 0..app.resources.links.nature.len() {
+            let link: NatureLink = app.resources.links.nature.value_at(i).to_owned()
+            if link.kind == .Tree { tree = .Some((app.resources.links.nature.entity_at(i), link.node)) }
+        }
+        let .Some((trunk, node)) = tree else { fail std.NotFound {} }
+
+        // Fell it.
+        app.resources.sim.map.object.set(node, .None)
+        for _ in 0..2 { tick_app(mut app) }
+        assert !app.world.is_alive(trunk) && !app.resources.links.nature.contains(trunk)
+        assert entity_of(app.resources.links, .Tree, node) is .None
+        assert !app.world.sprites.contains(trunk)
+
+        // Look away and back: the same entity returns.
+        let home = app.resources.hq_pos()
+        app.resources.look_at(CameraJump { x: 0.0, y: 0.0, zoom: .Some(3.0) })
+        for _ in 0..2 { tick_app(mut app) }
+        assert app.world.is_alive(castle) && !app.world.is_visible(castle)
+        app.resources.look_at(CameraJump { x: home.x, y: home.y, zoom: .Some(1.6) })
+        for _ in 0..2 { tick_app(mut app) }
+        assert app.world.is_visible(castle) && entity_of(app.resources.links, .Building, hq) == .Some(castle)
+        check_links(app)
+    }
+}
+
+test "entities: a building site shows a ghost and rises, and a mill turns its sails" {
+    provide { std.sys.Host } {
+        let app = demo_app("64")?
+        for _ in 0..2 { tick_app(mut app) }
+        let site: Option<u32> = .None
+        let mill: Option<u32> = .None
+        for i in 0..app.resources.sim.buildings.len() {
+            let b: view sim.Building = app.resources.sim.buildings[i]
+            if !b.is_active() { site = .Some(i.to_u32()) }
+            if b.kind == .Mill { mill = .Some(i.to_u32()) }
+        }
+        let .Some(site_id) = site else { fail std.NotFound {} }
+        let .Some(mill_id) = mill else { fail std.NotFound {} }
+        let .Some(main) = entity_of(app.resources.links, .Building, site_id) else { fail std.NotFound {} }
+        let .Some(ghost) = entity_of(app.resources.links, .Building, site_id, 1) else { fail std.NotFound {} }
+        assert app.world.sprites.get_view(ghost) is .Some(g) && g.color.a < 0.2
+        assert app.world.sprites.get_view(main) is .Some(m) && m.color.a == 1.0
+        assert app.resources.links.sails.is_empty()
+
+        // Built and at work by now.
+        while app.resources.sim.buildings[mill_id].work_timer == 0 { app.resources.step_sim() }
+        for _ in 0..12 { tick_app(mut app) }
+        let .Some(tower) = entity_of(app.resources.links, .Building, mill_id) else { fail std.NotFound {} }
+        assert app.resources.links.sails.get_view(tower) is .Some(s) && s.spin.speed < -0.1 && s.spin.angle < 0.9
+        let .Some(sails) = entity_of(app.resources.links, .Building, mill_id, 1) else { fail std.NotFound {} }
+        assert app.world.meshes.contains(sails) && !app.world.sprites.contains(sails)
+    }
+}
+
+test "ground: roads are only built again when the network changes" {
+    provide { std.sys.Host } {
+        let app = demo_app("64")?
+        for _ in 0..20 { tick_app(mut app) }
+        assert app.resources.ground.road_builds == 1
+        assert app.world.lit_meshes.contains(app.resources.ground.terrain) && app.world.meshes.contains(app.resources.ground.roads)
+        let node = free_node(app.resources, { w, n => w.can_place_flag(n) })
+        app.resources.commands.send(.Apply(.PlaceFlag(node)))
+        for _ in 0..5 { tick_app(mut app) }
+        assert app.resources.ground.road_builds == 2
+    }
+}
+
+// ------------------------------------------------------------------ input
+
+test "input: the camera pans, drags and zooms about the mouse" {
+    provide { std.sys.Host } {
+        let app = demo_app("64")?
+        tick_app(mut app)
+        let start = view_of(app.world, app.resources)
+        assert start.zoom == 1.6 && start.cam_x == app.resources.hq_pos().x
+
+        app.push_event(.KeyDown { key: .D, repeat: false })
+        app.advance(0.1)
+        app.push_event(.KeyUp(.D))
+        app.advance(0.0)
+        let right = view_of(app.world, app.resources)
+        assert (right.cam_x - start.cam_x - 650.0 * 0.1 / 1.6).abs() < 0.01 && right.cam_y == start.cam_y
+
+        // The world point under the mouse stays there.
+        let mouse = math.Vec2 { x: 300.0, y: 500.0 }
+        app.push_event(.MouseMove { x: mouse.x, y: mouse.y })
+        app.push_event(.Wheel { x: 0.0, y: 2.0 })
+        app.advance(0.0)
+        let near = view_of(app.world, app.resources)
+        assert (near.zoom - 1.6 * 1.15 * 1.15).abs() < 0.001
+        assert right.to_world(mouse).distance(near.to_world(mouse)) < 0.01
+
+        app.push_event(.MouseDown { button: .Right, x: 300.0, y: 500.0 })
+        app.advance(0.0)
+        app.push_event(.MouseMove { x: 360.0, y: 470.0 })
+        app.advance(0.0)
+        app.push_event(.MouseUp { button: .Right, x: 360.0, y: 470.0 })
+        app.advance(0.0)
+        let dragged = view_of(app.world, app.resources)
+        assert (near.cam_x - dragged.cam_x - 60.0 / near.zoom).abs() < 0.01 && (dragged.cam_y - near.cam_y - 30.0 / near.zoom).abs() < 0.01
+        app.push_event(.MouseMove { x: 500.0, y: 470.0 })
+        app.advance(0.0)
+        assert view_of(app.world, app.resources).cam_x == dragged.cam_x
+    }
+}
+
+test "input: keys choose tools, open panels, and set the speed" {
+    provide { std.sys.Host } {
+        let app = demo_app("64")?
+        tick_app(mut app)
+        press_key(mut app, .F)
+        assert app.resources.ui.tool == .Flag
+        press_key(mut app, .Escape)
+        assert app.resources.ui.tool == .Inspect
+        press_key(mut app, .B)
+        press_key(mut app, .S)
+        assert app.resources.ui.palette_open && app.resources.ui.stock_open
+        press_key(mut app, .O)
+        assert app.resources.ui.office_open && !app.resources.ui.palette_open && !app.resources.ui.stock_open
+        press_key(mut app, .Escape)
+        press_key(mut app, .R)
+        assert !app.resources.ui.office_open && app.resources.ui.show_regions
+
+        // Holding S pans instead.
+        let before = view_of(app.world, app.resources).cam_y
+        app.push_event(.KeyDown { key: .S, repeat: false })
+        for _ in 0..6 { app.advance(0.05) }
+        app.push_event(.KeyUp(.S))
+        app.advance(0.0)
+        assert !app.resources.ui.stock_open && view_of(app.world, app.resources).cam_y > before + 20.0
+
+        press_key(mut app, .Digit3)
+        let tick = app.resources.sim.tick
+        app.advance(0.1)
+        assert app.resources.sim.tick == tick + 8
+        press_key(mut app, .Space)
+        app.advance(0.1)
+        assert app.resources.sim.tick == tick + 8 && app.world.fixed_time.speed == 0.0
+        press_key(mut app, .Digit1)
+        app.advance(0.1)
+        assert app.resources.sim.tick == tick + 10
+        press_key(mut app, .F5)
+        assert app.resources.ui.file_request == .Some(.Save)
+    }
+}
+
+test "input: a player builds a woodcutter from the palette and connects it" {
+    provide { std.sys.Host } {
+        let argv: Vec<str> = ["--seed", "7", "--map-size", "64"]
+        let app = new_app(contracts.parse_args(argv).args)?
+        app.world.window = bevy.WindowState { width: 1280, height: 800 }
+        tick_app(mut app)
+        press_key(mut app, .B)
+        let .Some(tile) = button_at(app.resources.hud, .Pick(.Build(.Woodcutter))) else { fail std.NotFound {} }
+        assert app.resources.hud.covers(tile, 1.0)
+        click_at(mut app, tile)
+        assert app.resources.ui.tool == .Build(.Woodcutter) && !app.resources.ui.palette_open && app.resources.sim.buildings.len() == 1
+
+        let hq = app.resources.sim.hq
+        let gate = app.resources.sim.flags[app.resources.sim.buildings[hq].flag].node
+        // Somewhere a road can reach.
+        let node = free_node(app.resources, { w, n =>
+            let door = w.building_gate(.Woodcutter, n) ?? n
+            w.can_place(.Woodcutter, n) && w.map.dist(n, gate) > 3 && w.find_road_path(gate, door).is_some()
+        })
+        click_at(mut app, node_on_screen(app, node))
+        // The ghost stands where the mouse is.
+        assert app.world.is_visible(app.resources.previews.ghost[0])
+        tick_app(mut app)
+        assert app.resources.sim.buildings.len() == 2 && app.resources.sim.buildings[1].node == node
+        let door = app.resources.sim.flags[app.resources.sim.buildings[1].flag].node
+        assert app.resources.ui.tool == .Road && app.resources.ui.road_start == .Some(door)
+
+        check_connected(app.resources.sim, false)
+        click_at(mut app, node_on_screen(app, gate))
+        assert app.world.is_visible(app.resources.previews.road[0])
+        tick_app(mut app)
+        check_connected(app.resources.sim, true)
+        assert app.resources.ui.road_start is .None && app.resources.sim.roads.len() == 1
+        // Its carrier is on the map.
+        tick_app(mut app)
+        assert entity_of(app.resources.links, .Carrier, 0).is_some() && entity_of(app.resources.links, .Building, 1).is_some()
+    }
+}
+
+priv fn check_connected(w: sim.World, connected: bool) { assert w.connected_to_hq(w.buildings[1].flag) == connected }
+
+// -------------------------------------------------------------------- hud
+
+test "hud: panels come and go as entities, and buttons change the stock targets" {
+    provide { std.sys.Host } {
+        let app = demo_app("64")?
+        tick_app(mut app)
+        let plain = app.world.ui_nodes.len()
+        assert plain == app.resources.hud.entities.len() && plain > 20
+        press_key(mut app, .S)
+        assert app.world.ui_nodes.len() > plain + 100
+        let .Some(more) = button_at(app.resources.hud, .StepTarget { ware: .Bread, up: true }) else { fail std.NotFound {} }
+        click_at(mut app, more)
+        tick_app(mut app)
+        assert app.resources.sim.stock_target.at(.Bread) == sim.STOCK_TARGET + 1
+        let .Some(keep) = button_at(app.resources.hud, .KeepAll(.Bread)) else { fail std.NotFound {} }
+        click_at(mut app, keep)
+        tick_app(mut app)
+        assert app.resources.sim.keeps_all(.Bread)
+        press_key(mut app, .S)
+        assert app.world.ui_nodes.len() == plain && app.resources.hud.entities.len() == plain
+        // A panel is no place to click the map.
+        assert app.resources.hud.covers((600.0, 10.0), 1.0) && !app.resources.hud.covers((600.0, 400.0), 1.0)
+        // The bar shrinks into a narrow window.
+        assert fit_ui_scale(1.0, 1280) == 1.0 && fit_ui_scale(1.0, 575) == 0.5 && fit_ui_scale(2.0, 1725) == 1.5
+    }
+}
+
+test "describe: nodes, sites and flags have something to say" {
+    let argv: Vec<str> = ["--demo", "--seed", "7"]
+    let game = Game.new(contracts.start_world(contracts.parse_args(argv).args))
+    warm_up(mut game, 3000)
+    let spoken: u64 = 0
+    for n in 0..game.sim.map.len() { if !describe(game, n).is_empty() { spoken += 1 } }
+    assert spoken > 1000
+    let hq = describe(game, game.sim.buildings[game.sim.hq].node)
+    assert hq[0] == "Headquarters" && hq[1].starts_with("Stores ")
+    for id in 0..game.sim.buildings.len() { assert !describe_building(game, id.to_u32()).is_empty() }
+    for issue in game.metrics.settlement_issues(game.sim) { assert issue_text(game, issue).0.len() > 5 }
+    for kind in sim.KINDS { if kind.placeable() { assert kind_info(kind).len() >= 3 } }
+    assert fit_text("Slaughterhouse", 200.0) == "Slaughterhouse" && fit_text("Slaughterhouse", 49.0) == "Slaugh…"
+}
+
+// ------------------------------------------------------------------ saves
+
+test "saves: a quicksave restores the world, the view and every entity" {
+    provide { std.sys.Host } {
+        let app = demo_app("64")?
+        warm_up(mut app.resources, 2000)
+        for _ in 0..2 { tick_app(mut app) }
+        app.resources.look_at(CameraJump { x: 900.0, y: 600.0, zoom: .Some(2.0) })
+        tick_app(mut app)
+        let checksum = app.resources.sim.checksum()
+        let bytes = quicksave(app.world, app.resources, 1.0)
+        let .Some(castle) = entity_of(app.resources.links, .Building, app.resources.sim.hq) else { fail std.NotFound {} }
+
+        for _ in 0..30 { tick_app(mut app) }
+        assert app.resources.sim.checksum() != checksum
+        // Damaged files change nothing.
+        let now = app.resources.sim.checksum()
+        assert (try load_quicksave(mut app.resources, bytes.view_of()[..200])) is .Err(_)
+        assert app.resources.sim.checksum() == now
+
+        load_quicksave(mut app.resources, bytes)?
+        assert app.resources.sim.checksum() == checksum
+        app.advance(0.0)
+        let view = view_of(app.world, app.resources)
+        assert view.cam_x == 900.0 && view.cam_y == 600.0 && view.zoom == 2.0
+        app.advance(0.0)
+        check_links(app)
+        assert !app.world.is_alive(castle) && app.resources.ground.road_builds == 2
+    }
+}
+
+// -------------------------------------------------------------------- gpu
+
+priv fn luma(rgba: [u8], at: u64) -> u32 { rgba[at].to_u32() + rgba[at + 1].to_u32() + rgba[at + 2].to_u32() }
+
+/// The mean colour of a rectangle, and how many different colours it has.
+priv fn survey_pixels(rgba: [u8], width: u32, r: bevy.Rect) -> ((u32, u32, u32), u64) {
+    let sum = (0u32, 0u32, 0u32)
+    let colors: Set<u32> = Set.new()
+    let count: u32 = 0
+    for y in r.y.to_u32()..(r.y + r.h).to_u32() {
+        for x in r.x.to_u32()..(r.x + r.w).to_u32() {
+            let at = (y * width + x).to_u64() * 4
+            sum = (sum.0 + rgba[at].to_u32(), sum.1 + rgba[at + 1].to_u32(), sum.2 + rgba[at + 2].to_u32())
+            let _ = colors.insert(rgba[at].to_u32() << 16 | rgba[at + 1].to_u32() << 8 | rgba[at + 2].to_u32())
+            count += 1
+        }
+    }
+    ((sum.0 / count, sum.1 / count, sum.2 / count), colors.len())
+}
+
+test "gpu: a frame shows the map, the castle, water and the HUD, and lands in a PNG" {
+    provide { platform.Gpu, std.sys.Host } {
+        let folder = std.r#test.TempDir.with_prefix("rf-ecs")?
+        defer std.r#test.TempDir.close_quiet(move folder)
+        let path = folder.join("map.png")?
+        let argv: Vec<str> = ["--demo", "--seed", "7", "--map-size", "64", "--size", "960x600", "--zoom", "1.1", "--screenshot", path.clone()]
+        let args = contracts.parse_args(argv).args
+        let app = capture_app(args)?
+        assert !app.gpu_info()?.is_software
+        // Noon again, so that the colours are the plain ones.
+        warm_up(mut app.resources, scene.DAY - 10)
+        for _ in 0..30 { app.update_once()? }
+        assert app.resources.sim.tick == scene.DAY
+        let direct = contracts.start_world(args)
+        for _ in 0..scene.DAY { direct.tick() }
+        assert app.resources.sim.checksum() == direct.checksum()
+
+        save_picture(mut app, args)?
+        let picture = image.decode(std.sys.Fs.read(path)?, image.Caps.default())?
+        assert picture.w == 960 && picture.h == 600
+        let rgba: [u8] = picture.pixels.view_of()
+        let dark: u64 = 0
+        for at in 0..960u64 * 600 {
+            assert rgba[at * 4 + 3] == 255
+            if luma(rgba, at * 4) < 24 { dark += 1 }
+        }
+        assert dark < 960 * 600 / 5
+
+        // Grass where grass is, water where water is.
+        let (grass, grass_colors) = survey_ground(app, rgba, .Grass)?
+        assert grass.1 > grass.2 + 40 && grass.1 > 90 && grass_colors > 20
+        let (water, _) = survey_ground(app, rgba, .Water)?
+        assert water.2 > water.0 + 40
+        // The castle's middle is neither, and full of detail.
+        let foot = node_on_screen(app, app.resources.sim.buildings[app.resources.sim.hq].node)
+        let (castle, castle_colors) = survey_pixels(rgba, 960, bevy.Rect.new(foot.0 - 30.0, foot.1 - 70.0, 60.0, 60.0))
+        assert castle_colors > 1000 && castle.0 > castle.1
+        // The top bar is dark with light letters on it, the right way up: its edge is empty.
+        let (bar, bar_colors) = survey_pixels(rgba, 960, bevy.Rect.new(0.0, 0.0, 960.0, 34.0))
+        assert bar.0 < 110 && bar_colors > 50
+
+        let drawn = app.stats()
+        assert drawn.draw_calls > 15 && drawn.triangles > 8000 && drawn.sprites > 100
+
+        // The passes are there: without the shadow layer the ground is lighter.
+        let sum: u64 = 0
+        for at in 0..960u64 * 600 { sum += luma(rgba, at * 4).to_u64() }
+        for e in app.resources.links.shadows.entities { let _ = app.world.insert_visibility(e, bevy.Visibility { visible: false }) }
+        app.world.time.fixed_dt_override = .Some(0.0)
+        app.update_once()?
+        let bare: Vec<u8> = []
+        let _ = app.read_framebuffer_rgba(mut bare)?
+        let bare_sum: u64 = 0
+        for at in 0..960u64 * 600 { bare_sum += luma(bare, at * 4).to_u64() }
+        assert bare_sum > sum + 960 * 600
+        app.close()
+    }
+}
+
+/// The pixels round one free node of a terrain, far from any other terrain and from the HUD.
+priv fn survey_ground(app: bevy.App<Game>, rgba: [u8], terrain: sim.Terrain) -> ((u32, u32, u32), u64) fails { std.NotFound } {
+    let map: view sim.Map = app.resources.sim.map
+    for n in 0..map.len() {
+        let p = node_on_screen(app, n)
+        if p.0 < 40.0 || p.0 > 920.0 || p.1 < 90.0 || p.1 > 540.0 { continue }
+        let around = sim.disc(map, n, 2)
+        if around.any({ m => map.terrain[m] != terrain || map.at(m) != .None || map.road[m].is_some() }) { continue }
+        return survey_pixels(rgba, 960, bevy.Rect.new(p.0 - 8.0, p.1 - 5.0, 16.0, 10.0))
+    }
+    fail std.NotFound {}
+}
+
+/// How many pixels the next frame draws differently from `rgba`, which it then replaces.
+priv fn redraw(mut app: bevy.App<Game>, mut rgba: Vec<u8>) -> u64 needs { platform.Gpu } fails { platform.Error } {
+    let before = std.mem.take(mut rgba)
+    app.update_once()?
+    let _ = app.read_framebuffer_rgba(mut rgba)?
+    let changed: u64 = 0
+    for at in 0..std.num.min(before.len(), rgba.len()) / 4 {
+        if before[at * 4] != rgba[at * 4] || before[at * 4 + 1] != rgba[at * 4 + 1] || before[at * 4 + 2] != rgba[at * 4 + 2] { changed += 1 }
+    }
+    changed
+}
+
+test "gpu: every tool, panel and marker draws" {
+    provide { platform.Gpu, std.sys.Host } {
+        let argv: Vec<str> = ["--demo", "--seed", "7", "--map-size", "64"]
+        let app = capture_app(contracts.parse_args(argv).args)?
+        warm_up(mut app.resources, 3000)
+        for _ in 0..2 { app.update_once()? }
+        // Time stands still, so whatever differs from here on was asked for.
+        app.world.time.fixed_dt_override = .Some(0.0)
+        let rgba: Vec<u8> = []
+        let _ = redraw(mut app, mut rgba)?
+        assert redraw(mut app, mut rgba)? == 0
+
+        app.resources.ui.show_regions = true
+        assert redraw(mut app, mut rgba)? > 5000
+        app.resources.ui.tool = .Build(.CoalMine)
+        assert redraw(mut app, mut rgba)? > 1000
+        app.resources.ui.tool = .Road
+        app.resources.ui.road_start = .Some(app.resources.sim.flags[0].node)
+        app.push_event(.MouseMove { x: 700.0, y: 600.0 })
+        assert redraw(mut app, mut rgba)? > 1000
+        app.resources.ui.pinned = .Some(app.resources.sim.flags[1].node)
+        assert redraw(mut app, mut rgba)? > 200
+        app.resources.ui.office_open = true
+        assert redraw(mut app, mut rgba)? > 50_000
+
+        // Loading replaces the map under the running renderer.
+        let bytes = quicksave(app.world, app.resources, 0.0)
+        load_quicksave(mut app.resources, bytes)?
+        for _ in 0..3 { app.update_once()? }
+        assert app.stats_draw_calls() > 15
+        app.close()
+    }
+}
