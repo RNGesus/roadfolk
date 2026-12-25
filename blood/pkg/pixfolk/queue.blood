@@ -1,0 +1,171 @@
+/// Stable CPU bake order. The first 52 jobs cover the startup settlers and counters.
+/// Frontends can run individual jobs independently or advance the queue in order.
+namespace pixfolk
+
+pub const OUTFIT_SLOTS: u64 = 2 * FACINGS * PERSON_FRAMES
+priv const COUNTERS: u64 = FACINGS * 3
+pub const STARTUP_JOBS: u64 = OUTFIT_SLOTS + COUNTERS
+priv const WORK_START: u64 = 8 * OUTFIT_SLOTS + COUNTERS
+priv const WORK_SLOTS: u64 = FACINGS * vox.POSE_FRAMES
+priv const ANIMAL_START: u64 = WORK_START + 7 * WORK_SLOTS
+priv const WARE_START: u64 = ANIMAL_START + FACINGS * (7 * vox.WALK_FRAMES + 2)
+pub const JOB_COUNT: u64 = WARE_START + sim.WARE_COUNT
+
+@derive(Copy, Eq, Show, std.arena.Ordinal)
+pub enum AnimalKind { Deer, Stag, PackDonkey, Pig, Piglet, Donkey, Foal }
+
+pub const ANIMALS: [AnimalKind; 7] = [.Deer, .Stag, .PackDonkey, .Pig, .Piglet, .Donkey, .Foal]
+
+pub fn AnimalKind.frames(kind: AnimalKind) -> u64 {
+    if kind is .Deer | .Stag { vox.GRAZE + 1 } else { vox.WALK_FRAMES }
+}
+
+pub fn AnimalKind.frame(kind: AnimalKind, motion: Motion, grazing: bool) -> u64 {
+    if motion is .Standing && grazing && (kind is .Deer | .Stag) { vox.GRAZE } else { motion.walk_frame() }
+}
+
+priv fn AnimalKind.scene(kind: AnimalKind, f: u64, frame: u64) -> vox.Scene {
+    match kind {
+        .Deer | .Stag => deer(frame, kind == .Stag, f)
+        .PackDonkey => vox.pack_donkey(frame)
+        .Pig | .Piglet => vox.pig(frame, kind == .Piglet)
+        .Donkey | .Foal => vox.donkey(frame, kind == .Foal)
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum BakeJob {
+    Walker { outfit: Outfit, carrying: bool, facing: u64, frame: u64 }
+    Counter { facing: u64, frame: u64 }
+    Worker { pose: vox.Pose, facing: u64, frame: u64 }
+    Animal { kind: AnimalKind, facing: u64, frame: u64 }
+    Ware { ware: sim.Ware }
+}
+
+priv fn outfit_start(outfit: Outfit) -> u64 {
+    if outfit == .CarrierCap { 0 } else { COUNTERS + outfit.index() * OUTFIT_SLOTS }
+}
+
+priv fn person_slot(carrying: bool, f: u64, frame: u64) -> u64 {
+    (if carrying { OUTFIT_SLOTS / 2 } else { 0 }) + (f % FACINGS) * PERSON_FRAMES + frame % PERSON_FRAMES
+}
+
+priv fn pose_index(pose: vox.Pose) -> u64 {
+    for i in 0..vox.POSES.len() {
+        if vox.POSES[i] == pose { return i }
+    }
+    assert false
+    0
+}
+
+pub fn BakeJob.slot(job: BakeJob) -> u64 {
+    match job {
+        .Walker { outfit, carrying, facing: f, frame } => outfit_start(outfit) + person_slot(carrying, f, frame)
+        .Counter { facing: f, frame } => OUTFIT_SLOTS + (f % FACINGS) * 3 + frame % 3
+        .Worker { pose, facing: f, frame } => WORK_START + pose_index(pose) * WORK_SLOTS + (f % FACINGS) * vox.POSE_FRAMES + frame % vox.POSE_FRAMES
+        .Animal { kind, facing: f, frame } => {
+            let start = kind.index() * vox.WALK_FRAMES + std.num.min(kind.index(), 2)
+            ANIMAL_START + start * FACINGS + (f % FACINGS) * kind.frames() + frame % kind.frames()
+        }
+        .Ware(w) => WARE_START + w.idx()
+    }
+}
+
+pub fn jobs() -> Vec<BakeJob> {
+    let list: Vec<BakeJob> = Vec.with_capacity(JOB_COUNT)
+    for outfit in OUTFITS {
+        for carrying in [false, true] {
+            for f in 0..FACINGS {
+                for frame in 0..PERSON_FRAMES { list.push(.Walker { outfit, carrying, facing: f, frame }) }
+            }
+        }
+        if outfit == .CarrierCap {
+            for f in 0..FACINGS {
+                for frame in 0..3 { list.push(.Counter { facing: f, frame }) }
+            }
+        }
+    }
+    for pose in vox.POSES {
+        for f in 0..FACINGS {
+            for frame in 0..vox.POSE_FRAMES { list.push(.Worker { pose, facing: f, frame }) }
+        }
+    }
+    for kind in ANIMALS {
+        for f in 0..FACINGS {
+            for frame in 0..kind.frames() { list.push(.Animal { kind, facing: f, frame }) }
+        }
+    }
+    for w in sim.WARES { list.push(.Ware(w)) }
+    list
+}
+
+pub fn ware(w: sim.Ware) -> PixelImage { render(vox.ware(w.idx()), vox.WARE_DETAIL / 2.0) }
+
+/// Height of the last row meeting the walk shader's alpha threshold above the anchor.
+pub fn PixelImage.pack_lift(im: PixelImage) -> f32 {
+    for j in 0..im.rgba.len() / 4 {
+        let i = im.rgba.len() / 4 - 1 - j
+        if im.rgba[4 * i + 3] >= 115 { return ((i / im.width.to_u64()).to_f32() - im.anchor_y) / im.density }
+    }
+    0.0
+}
+
+pub fn BakeJob.bake(job: BakeJob) -> Baked {
+    match job {
+        .Walker { outfit, carrying, facing: f, frame } => render_person(walker(frame, carrying, outfit).turned(f.to_u32()), f, outfit.trade(), false)
+        .Counter { facing: f, frame } => render_person(counter(frame.to_f32() - 1.0).turned(f.to_u32()), f, .Carrier, false)
+        .Worker { pose, facing: f, frame } => render_person(worker(pose, frame).turned(f.to_u32()), f, Trade.from_pose(pose), false)
+        .Animal { kind, facing: f, frame } => Baked { bodies: [render(kind.scene(f, frame).turned(f.to_u32()), 1.0)] }
+        .Ware(w) => Baked { bodies: [ware(w)] }
+    }
+}
+
+pub struct PixBakeQueue {
+    priv order: Vec<BakeJob>
+    priv done: Vec<Baked>
+}
+
+pub fn PixBakeQueue.new() -> PixBakeQueue { PixBakeQueue { order: jobs(), done: Vec.with_capacity(JOB_COUNT) } }
+
+pub fn PixBakeQueue.completed(q: PixBakeQueue) -> u64 { q.done.len() }
+
+pub fn PixBakeQueue.remaining(q: PixBakeQueue) -> u64 { q.order.len() - q.done.len() }
+
+/// A deterministic job budget. The frontend owns the clock and any GPU upload work.
+pub fn PixBakeQueue.advance(mut q: PixBakeQueue, budget: u64) -> bool {
+    for _ in 0..std.num.min(budget, q.remaining()) {
+        let job = q.order[q.done.len()]
+        q.done.push(job.bake())
+    }
+    q.remaining() == 0
+}
+
+pub fn PixBakeQueue.drain(mut q: PixBakeQueue) { let _ = q.advance(JOB_COUNT) }
+
+pub fn PixBakeQueue.get(q: PixBakeQueue, job: BakeJob) -> Option<view Baked> { q.done.get_view(job.slot()) }
+
+/// Wait for a complete outfit before switching from the capped carrier fallback.
+pub fn PixBakeQueue.person(q: PixBakeQueue, trade: Trade, id: u32, dir: [f32; 2], motion: Motion, carrying: bool) -> Option<view Baked> {
+    let outfit = Outfit.of(trade, id)
+    if q.completed() < outfit_start(outfit) + OUTFIT_SLOTS { outfit = .CarrierCap }
+    q.get(.Walker { outfit, carrying, facing: facing(dir), frame: motion.person_frame() })
+}
+
+pub fn PixBakeQueue.counter(q: PixBakeQueue, dir: [f32; 2], motion: f32) -> Option<view Baked> {
+    q.get(.Counter { facing: facing(dir), frame: (motion.clamp(-1.0, 1.0).round() + 1.0).to_u64() })
+}
+
+pub fn PixBakeQueue.worker(q: PixBakeQueue, pose: vox.Pose, dir: [f32; 2], frame: u64) -> Option<view Baked> {
+    q.get(.Worker { pose, facing: facing(dir), frame })
+}
+
+pub fn PixBakeQueue.animal(q: PixBakeQueue, kind: AnimalKind, dir: [f32; 2], motion: Motion, grazing: bool) -> Option<view Baked> {
+    q.get(.Animal { kind, facing: facing(dir), frame: kind.frame(motion, grazing) })
+}
+
+pub fn PixBakeQueue.ware(q: PixBakeQueue, w: sim.Ware) -> Option<view Baked> { q.get(.Ware(w)) }
+
+/// Frontends can upload the completed range since their last advance.
+pub fn PixBakeQueue.at(q: PixBakeQueue, slot: u64) -> Option<view Baked> { q.done.get_view(slot) }
+
+pub fn PixBakeQueue.job(q: PixBakeQueue, slot: u64) -> Option<BakeJob> { q.order.get_cloned(slot) }

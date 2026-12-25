@@ -1,0 +1,150 @@
+namespace shell
+
+test "options text round trips and accepts old files" {
+    let o = Options.parse("scale=1.25\nautosave=5\nzoom=2.5\ndefault_map_size=96\n")
+    assert o == Options { ui_scale: .Some(1.25), autosave: 5, zoom: 2.5, default_map_size: 96 }
+    assert Options.parse(o.text()) == o
+    let defaults = Options.parse("scale=NaN\nautosave=bad\nmap_size=1\nzoom=-2\n")
+    assert defaults.text() == "scale=auto\nautosave=2\n"
+    defaults.change(0, false)
+    assert defaults.scale(1.0) == 2.5
+    defaults.change(0, true)
+    assert defaults.scale(1.25) == 1.25
+    defaults.change(1, true)
+    assert defaults.autosave == 5
+}
+
+test "tune.txt skips directives and nonfinite numbers and merges edits" {
+    let t = Tune.parse("# header\n@view Stone ring = demo&seed=7&walk\ndig.depth = 0.74 # 0.28..0.82\ndig.reveal=0.75\nbad\nx=NaN\ny=inf\n")
+    assert t.len() == 2 && t.get("dig.depth") == 0.74
+    t.load("dig.depth=1\ndig.depth=-2.5e-1\n")
+    assert t.get("dig.depth") == -0.25 && t.get("dig.reveal") == 0.75
+    assert t.lookup("missing").is_none()
+}
+
+test "slot order, names, damaged saves and selection" {
+    let slots = SlotIndex.new()
+    assert slots.latest().is_none()
+    assert Slot.Auto.key() == "autosave.sav" && Slot.Manual(2).key() == "slot2.sav"
+    slots.set(SlotInfo.read(.Auto, b"bad"))
+    assert !slots.get(.Auto).loadable()
+    assert slots.get(.Auto).lines(0.0).0 == "Autosave  ·  (unreadable)"
+    slots.set(SlotInfo.read(.Manual(2), b"RFSAVE1\nname=Mill\nsaved=50\n\0RFWORLD\x01\0\0\0"))
+    assert slots.latest() == .Some(.Manual(2))
+    assert slots.save_target() == .Manual(1)
+    for i in 1..=SLOTS {
+        slots.set(SlotInfo { slot: .Manual(i), meta: .Some(contracts.SaveMeta { saved: (i % 4).to_f64() }) })
+    }
+    assert slots.latest() == .Some(.Manual(7))
+    assert slots.newest_first()[1] == .Manual(3)
+    assert slots.save_target() == .Manual(4)
+    slots.set(SlotInfo.read(.Manual(7), b"RFSAVE1\nname=Old\nsaved=100\n\0RFWORLD\x02\0\0\0"))
+    assert slots.latest() == .Some(.Manual(3))
+}
+
+test "navigate, start, save, load and delete" {
+    let m = Menu.new(Options { default_map_size: 96 })
+    assert m.mode() == .Attract && !m.show("save", 0.0)
+    assert m.apply(.Back, 0.0) is .Stay && m.page == .Some(.Main)
+    assert m.show("new", 1.0) && m.new_game.size == 96
+    assert m.new_game.seed.text.len() == 9
+    m.new_game.seed.text = ""
+    assert m.apply(.Enter, 1.0) is .Stay
+    m.new_game.seed.insert("  Land  ", .Seed, true)
+    assert m.apply(.CopySeed, 1.0) is .Copy(seed) && seed == "Land"
+    assert m.new_game.caption().contains("map number")
+    assert m.preview() is .Map { seed, .. } && seed == contracts.seed_from_text("land")
+    let .Start(l) = m.apply(.Enter, 1.0) else {
+        assert false
+        return
+    }
+    m.started(l)
+    assert m.mode() == .Play && m.show("save", 2.0) && m.mode() == .Frozen
+    assert m.selected == .Manual(1) && m.preview() is .Current
+    assert m.apply(.Enter, 2.0) is .Save { name, .. } && name == "Seed Land"
+    m.saved(.Manual(1), contracts.SaveMeta { name: "Town", saved: 1.0 })
+    assert !m.tick_autosave(121.0, true)
+    assert m.tick_autosave(120.0, false)
+    assert m.show("load", 3.0) && m.selected == .Manual(1)
+    assert m.apply(.Delete, 3.0) is .Stay && m.confirm_delete
+    let _ = m.apply(.Up, 3.1)
+    assert m.selected == .Auto && !m.confirm_delete
+    let _ = m.apply(.Select(.Manual(1)), 4.0)
+    let load = m.apply(.Select(.Manual(1)), 4.2)
+    assert load is .Load(.Manual(1)) && m.autosave_before(load)
+    assert !m.autosave_before(.Load(.Auto))
+    let _ = m.apply(.Delete, 5.0)
+    assert m.apply(.Delete, 6.0) is .Delete(.Manual(1))
+    m.deleted(.Manual(1))
+    assert m.slots.latest().is_none()
+    let _ = m.apply(.Back, 7.0)
+    assert m.page == .Some(.Main)
+    let _ = m.apply(.Back, 7.0)
+    assert m.mode() == .Play
+}
+
+test "demos, attract mode, camera and fields" {
+    let m = Menu.new(Options {})
+    assert m.show("demos", 0.0)
+    assert m.apply(.Demo(.Shortage), 0.0) is .Start(l) && l.seed == 7 && l.warmup == 3000
+    assert attract().warmup == 2400
+    assert attract_camera([4.0, 40.0], 0.0) == Camera { x: 4.0, y: 10.0, zoom: 1.45 }
+    let (cam, speed) = m.loaded(contracts.SaveMeta { zoom: 9.0, speed: 20 }, [2.0, 3.0])
+    assert cam.zoom == 3.5 && cam.y == 3.0 && speed == 16
+    let field = Field {}
+    field.insert(" é猫\n", .Seed, false)
+    field.backspace(.Press, 0.0)
+    assert field.text == "é"
+    field.backspace(.Hold, 0.5)
+    assert field.text.is_empty()
+    assert m.clicked(.Touch, 0.0) && !m.clicked(.Mouse, 0.2)
+}
+
+priv fn measure(text: str, size: f32) -> f32 { std.text.char_count(text).to_f32() * size * 0.5 }
+
+test "page geometry, hit testing and text fitting" {
+    let screen = Screen { width: 1280.0, height: 800.0, location: "/home/test/roadfolk" }
+    let m = Menu.new(Options {})
+    for p in [Page.Main, .Demos, .New, .Load, .Options, .Save] {
+        if p == .Save { m.started(Launch.new("", 64)) }
+        assert m.open(p, 0.0)
+        let .Some(l) = layout(m, screen, measure) else {
+            assert false
+            return
+        }
+        assert l.scale == 1.0 && !l.title.is_empty()
+        for b in l.buttons {
+            let r = b.rect
+            let hit = l.hit(r.x + r.w * 0.5, r.y + r.h * 0.5)
+            if b.enabled { assert hit == .Some(b.control) } else { assert hit.is_none() }
+        }
+        if p == .Main { assert l.panel.w == 360.0 && l.panel.h == 468.0 }
+        if p == .Options { assert l.values[1].1 == "Every 2 min" }
+    }
+    assert fit_text("landscape", 14.0, 10.0, measure).0 == "lan…"
+    assert wrap("a/b/cdef", 20.0, 10.0, measure)[0] == "a/b/"
+}
+
+test "world metadata and preview-only sessions" {
+    let m = Menu.new(Options {})
+    let launch = Launch.new("  ", sim.DEFAULT_MAP_SIZE)
+    m.started(launch)
+    let w = launch.world()
+    let camera = Camera { x: 2.5, y: 7.0, zoom: 2.0 }
+    let .Some(meta) = m.meta(w, "", 200.0, camera, 4) else {
+        assert false
+        return
+    }
+    let bytes = contracts.encode_save(meta, w)
+    let info = SlotInfo.read(.Auto, bytes)
+    assert info.loadable() && info.lines(201.0).0 == "Autosave  ·  Standard map"
+    assert meta.seed == 42 && meta.zoom == camera.zoom && meta.speed == 4
+    m.slots.set(move info)
+    m.preview_only()
+    assert !m.can_save() && !m.autosave_before(.Quit)
+    assert m.meta(w, "preview", 201.0, camera, 4).is_none()
+    assert m.show("save", 0.0) && m.apply(.Enter, 0.0) is .Stay && m.error.is_some()
+    let fresh = Menu.new(Options {})
+    fresh.slots.set(SlotInfo.read(.Auto, bytes))
+    assert fresh.apply(.Enter, 0.0) is .Load(.Auto)
+}

@@ -1,0 +1,118 @@
+/// Live model colours and the four hue-shifted light bands.
+namespace pixfolk
+
+priv const INK: [u8; 3] = [40, 26, 20]
+pub const MID_BAND: u64 = 2
+priv const BANDS: [(f32, [f32; 3], f32, f32); 4] = [
+    (0.58, [0.88, 0.91, 1.08], 1.18, -0.10),
+    (0.78, [0.94, 0.96, 1.04], 1.08, -0.05),
+    (0.94, [1.00, 1.00, 1.00], 1.00, 0.00),
+    (1.06, [1.06, 1.03, 0.88], 1.04, 0.08),
+]
+priv const COOL: [f32; 3] = [38.0, 44.0, 96.0]
+priv const WARM: [f32; 3] = [255.0, 232.0, 136.0]
+priv const RIM: [f32; 3] = [255.0, 248.0, 212.0]
+
+@derive(Copy)
+priv struct Palette {
+    skin: [u8; 3] = [250, 174, 112]
+    hair: [u8; 3] = [106, 60, 32]
+    accent: [u8; 3] = [196, 54, 44]
+    moustache: bool = false
+}
+
+priv fn palette(trade: Trade, variant: u64) -> Palette {
+    let v = variant % VARIANTS
+    let skins: [[u8; 3]; 3] = [[250, 174, 112], [218, 146, 94], [252, 194, 148]]
+    let hair: [[u8; 3]; 3] = [[106, 60, 32], [58, 38, 28], [194, 146, 66]]
+    let accents: [[u8; 3]; 3] = match trade {
+        .Carrier => [[196, 54, 44], [196, 54, 44], [214, 152, 48]]
+        .Farm => [[196, 54, 44], [64, 118, 140], [74, 128, 62]]
+        .Woodcutter => [[186, 58, 46], [156, 86, 44], [74, 96, 116]]
+        .Forester => [[58, 120, 64], [74, 134, 58], [46, 98, 66]]
+        .Hunter => [[98, 86, 52], [76, 88, 56], [116, 80, 48]]
+        .Fisher => [[56, 108, 132], [204, 160, 56], [68, 92, 116]]
+        .Quarry => [[196, 54, 44], [214, 152, 48], [64, 118, 140]]
+    }
+    Palette { skin: skins[v], hair: hair[v], accent: accents[v], moustache: v == 1 || (trade == .Woodcutter && v == 0) }
+}
+
+priv fn base(mat: vox.Mat, p: Palette) -> [u8; 3] {
+    match mat {
+        .Skin => p.skin
+        .Hair => p.hair
+        .Trousers => [168, 120, 80]
+        .Boots => [82, 50, 30]
+        .Shirt => [214, 214, 214]
+        .Plank | .Lacquer => [192, 122, 60]
+        .Beam => [148, 88, 42]
+        .Bark => [110, 68, 38]
+        .LogEnd => [226, 170, 104]
+        .Stone | .Rock => [180, 172, 158]
+        .Plaster | .Paper => [238, 222, 192]
+        .Thatch | .Grain => [234, 196, 92]
+        .Banner => p.accent
+        .Iron => [178, 182, 190]
+        .Dark => INK
+        .Gold => [250, 196, 52]
+        .Dirt => [96, 64, 42]
+        .Water => [64, 118, 140]
+        .Ore => [184, 98, 64]
+        .Pig => [240, 168, 156]
+        .Copper => [214, 120, 58]
+        .Canvas => [222, 186, 134]
+        .Coat => [176, 104, 56]
+        .Hide => [146, 126, 112]
+    }
+}
+
+priv fn lum(c: [f32; 3]) -> f32 { 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2] }
+
+priv fn tone_factor(paint: vox.Paint) -> f32 {
+    let .Some(t) = paint.tone else { return 1.0 }
+    let usual = lum(vox.ramp_at(paint.mat, (paint.mat.shades() - 1).to_f32() * 0.6))
+    (lum(vox.ramp_at(paint.mat, t.to_f32())) / usual.max(1.0)).clamp(0.55, 1.35)
+}
+
+priv fn quant(v: f32) -> u8 { v.clamp(0.0, 255.0).to_u8() & 252 }
+
+priv fn scaled(c: [u8; 3], k: f32) -> [u8; 3] {
+    [quant(c[0].to_f32() * k), quant(c[1].to_f32() * k), quant(c[2].to_f32() * k)]
+}
+
+pub fn walk_albedo(paint: vox.Paint) -> [u8; 3] { scaled(base(paint.mat, Palette {}), 0.84 * tone_factor(paint)) }
+
+priv fn band_of(light: f32) -> u64 {
+    if light < 0.58 { 0 } else if light < 0.74 { 1 } else if light < 0.89 { 2 } else { 3 }
+}
+
+priv fn shade(paint: vox.Paint, band: u64, p: Palette) -> [u8; 3] {
+    let (brightness, shift, sat, mix) = BANDS[band]
+    let sleeve = paint.mat == .Shirt && paint.tone == .Some(SLEEVE)
+    let k = if sleeve { brightness } else { brightness * tone_factor(paint) }
+    let c = base(paint.mat, p)
+    let l = 0.299 * c[0].to_f32() + 0.587 * c[1].to_f32() + 0.114 * c[2].to_f32()
+    for i in 0..3 {
+        let v = (l + (c[i].to_f32() - l) * sat) * k * shift[i]
+        // The shirt remains neutral for multiplicative tinting at draw time.
+        if paint.mat != .Shirt {
+            if mix < 0.0 { v = v * (1.0 + mix) + COOL[i] * -mix }
+            if mix > 0.0 { v = v * (1.0 - mix) + WARM[i] * mix }
+        }
+        c[i] = quant(v)
+    }
+    c
+}
+
+priv fn rim(paint: vox.Paint, replaced: [u8; 3], p: Palette) -> [u8; 3] {
+    let hi = shade(paint, 3, p)
+    let lift: [f32; 3] = [1.12, 1.10, 1.03]
+    let cap: [f32; 3] = [252.0, 248.0, 232.0]
+    for i in 0..3 {
+        let v = if paint.mat == .Shirt {
+            (hi[i].to_f32() * lift[i]).min(cap[i])
+        } else { hi[i].to_f32() * 0.76 + RIM[i] * 0.24 }
+        hi[i] = std.num.max(quant(v), std.num.max(hi[i], replaced[i]))
+    }
+    hi
+}
