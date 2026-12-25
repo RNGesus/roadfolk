@@ -495,6 +495,9 @@ async fn play(args: Args) {
         // `--menu new --map-size 96` opens the new-game page on that size.
         app.map_size = size;
     }
+    if args.dig_stage.is_some() {
+        app.preview_only();
+    }
     let game = &mut app.game;
     if let Some(z) = args.zoom {
         game.view.zoom = z.clamp(0.5, 3.5);
