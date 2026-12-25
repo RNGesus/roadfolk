@@ -23,5 +23,8 @@ Workspace {
         "apps/quad"
         "apps/ecs"
         "apps/native"
+        "apps/quadweb/page"
+        "apps/quadweb"
+        "apps/ecsweb"
     ]
 }
