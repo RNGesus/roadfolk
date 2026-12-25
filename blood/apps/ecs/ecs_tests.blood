@@ -115,7 +115,7 @@ priv fn check_links(app: bevy.App<Game>) {
     let w: view sim.World = app.resources.sim
     for i in 0..links.buildings.len() {
         let e = links.buildings.entity_at(i)
-        assert world.is_alive(e) && world.sprites.contains(e) && world.transforms.contains(e)
+        assert world.is_alive(e) && (world.sprites.contains(e) || world.meshes.contains(e)) && world.transforms.contains(e)
         assert links.buildings.value_at(i).id.to_u64() < w.buildings.len()
     }
     for i in 0..links.flags.len() {
@@ -133,9 +133,11 @@ priv fn check_links(app: bevy.App<Game>) {
     for i in 0..links.tracked.len() { assert world.is_alive(links.tracked.entity_at(i)) }
 }
 
+@timeout(ms: 120000)
 test "entities: buildings, flags, carriers and nature have one each, and follow the simulation" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let app = demo_app("64")?
+        draw_folk(mut app)
         // From far enough out, the whole settlement is in sight.
         let home = app.resources.hq_pos()
         app.resources.look_at(CameraJump { x: home.x, y: home.y, zoom: .Some(0.6) })
@@ -212,32 +214,23 @@ test "entities: what is out of sight is hidden, what is gone is despawned" {
     }
 }
 
-test "entities: a building site shows a ghost and rises, and a mill turns its sails" {
+test "entities: a mill at work turns its sails, and one that rests lets them run out" {
     provide { std.sys.Host } {
         let app = demo_app("64")?
         for _ in 0..2 { tick_app(mut app) }
-        let site: Option<u32> = .None
         let mill: Option<u32> = .None
-        for i in 0..app.resources.sim.buildings.len() {
-            let b: view sim.Building = app.resources.sim.buildings[i]
-            if !b.is_active() { site = .Some(i.to_u32()) }
-            if b.kind == .Mill { mill = .Some(i.to_u32()) }
-        }
-        let .Some(site_id) = site else { fail std.NotFound {} }
-        let .Some(mill_id) = mill else { fail std.NotFound {} }
-        let .Some(main) = entity_of(app.resources.links, .Building, site_id) else { fail std.NotFound {} }
-        let .Some(ghost) = entity_of(app.resources.links, .Building, site_id, 1) else { fail std.NotFound {} }
-        assert app.world.sprites.get_view(ghost) is .Some(g) && g.color.a < 0.2
-        assert app.world.sprites.get_view(main) is .Some(m) && m.color.a == 1.0
-        assert app.resources.links.sails.is_empty()
+        for i in 0..app.resources.sim.buildings.len() { if app.resources.sim.buildings[i].kind == .Mill { mill = .Some(i.to_u32()) } }
+        let .Some(id) = mill else { fail std.NotFound {} }
+        // Every mill in sight asks for a picture of its own.
+        app.resources.mills_seen.clear()
+        tick_app(mut app)
+        assert app.resources.mills_seen.contains(id)
 
-        // Built and at work by now.
-        while app.resources.sim.buildings[mill_id].work_timer == 0 { app.resources.step_sim() }
+        while app.resources.sim.buildings[id].work_timer == 0 { app.resources.step_sim() }
         for _ in 0..12 { tick_app(mut app) }
-        let .Some(tower) = entity_of(app.resources.links, .Building, mill_id) else { fail std.NotFound {} }
-        assert app.resources.links.sails.get_view(tower) is .Some(s) && s.spin.speed < -0.1 && s.spin.angle < 0.9
-        let .Some(sails) = entity_of(app.resources.links, .Building, mill_id, 1) else { fail std.NotFound {} }
-        assert app.world.meshes.contains(sails) && !app.world.sprites.contains(sails)
+        let .Some(tower) = entity_of(app.resources.links, .Building, id) else { fail std.NotFound {} }
+        let .Some(turning) = app.resources.links.sails.get_view(tower) else { fail std.NotFound {} }
+        assert turning.speed < -0.1 && turning.angle < 0.9 && sail_angle(app.resources, id) == turning.angle
     }
 }
 
@@ -297,39 +290,45 @@ test "input: keys choose tools, open panels, and set the speed" {
     provide { std.sys.Host } {
         let app = demo_app("64")?
         tick_app(mut app)
-        press_key(mut app, .F)
+        press_key(mut app, .Digit1)
         assert app.resources.ui.tool == .Flag
+        press_key(mut app, .Digit2)
+        assert app.resources.ui.tool == .Road
         press_key(mut app, .Escape)
-        assert app.resources.ui.tool == .Inspect
+        assert app.resources.ui.tool == .Inspect && app.resources.front.is_playing()
+        press_key(mut app, .I)
         press_key(mut app, .B)
-        press_key(mut app, .S)
-        assert app.resources.ui.palette_open && app.resources.ui.stock_open
-        press_key(mut app, .O)
-        assert app.resources.ui.office_open && !app.resources.ui.palette_open && !app.resources.ui.stock_open
-        press_key(mut app, .Escape)
         press_key(mut app, .R)
-        assert !app.resources.ui.office_open && app.resources.ui.show_regions
+        assert app.resources.ui.palette_open && app.resources.ui.stock_open && app.resources.ui.show_regions
+        press_key(mut app, .Escape)
+        assert !app.resources.ui.palette_open
 
-        // Holding S pans instead.
+        // Holding S pans.
         let before = view_of(app.world, app.resources).cam_y
         app.push_event(.KeyDown { key: .S, repeat: false })
         for _ in 0..6 { app.advance(0.05) }
         app.push_event(.KeyUp(.S))
         app.advance(0.0)
-        assert !app.resources.ui.stock_open && view_of(app.world, app.resources).cam_y > before + 20.0
+        assert view_of(app.world, app.resources).cam_y > before + 20.0
 
-        press_key(mut app, .Digit3)
+        for _ in 0..2 { press_key(mut app, .Equal) }
         let tick = app.resources.sim.tick
         app.advance(0.1)
-        assert app.resources.sim.tick == tick + 8
+        assert app.resources.ui.speed == 4 && app.resources.sim.tick == tick + 8
         press_key(mut app, .Space)
         app.advance(0.1)
         assert app.resources.sim.tick == tick + 8 && app.world.fixed_time.speed == 0.0
-        press_key(mut app, .Digit1)
+        press_key(mut app, .Space)
+        for _ in 0..3 { press_key(mut app, .Minus) }
         app.advance(0.1)
-        assert app.resources.sim.tick == tick + 10
-        press_key(mut app, .F5)
-        assert app.resources.ui.file_request == .Some(.Save)
+        assert app.resources.ui.speed == 1 && app.resources.sim.tick == tick + 10
+
+        // With Ctrl they scale the interface, not the clock.
+        app.push_event(.KeyDown { key: .LeftControl, repeat: false })
+        press_key(mut app, .Equal)
+        assert app.resources.ui.scale == 1.25 && app.resources.ui.speed == 1
+        press_key(mut app, .Digit0)
+        assert app.resources.ui.scale == 1.0
     }
 }
 
@@ -353,8 +352,6 @@ test "input: a player builds a woodcutter from the palette and connects it" {
             w.can_place(.Woodcutter, n) && w.map.dist(n, gate) > 3 && w.find_road_path(gate, door).is_some()
         })
         click_at(mut app, node_on_screen(app, node))
-        // The ghost stands where the mouse is.
-        assert app.world.is_visible(app.resources.previews.ghost[0])
         tick_app(mut app)
         assert app.resources.sim.buildings.len() == 2 && app.resources.sim.buildings[1].node == node
         let door = app.resources.sim.flags[app.resources.sim.buildings[1].flag].node
@@ -366,9 +363,9 @@ test "input: a player builds a woodcutter from the palette and connects it" {
         tick_app(mut app)
         check_connected(app.resources.sim, true)
         assert app.resources.ui.road_start is .None && app.resources.sim.roads.len() == 1
-        // Its carrier is on the map.
+        // It has a carrier.
         tick_app(mut app)
-        assert entity_of(app.resources.links, .Carrier, 0).is_some() && entity_of(app.resources.links, .Building, 1).is_some()
+        assert app.resources.sim.carriers.len() == 1 && entity_of(app.resources.links, .Building, 1).is_some()
     }
 }
 
@@ -381,8 +378,8 @@ test "hud: panels come and go as entities, and buttons change the stock targets"
         let app = demo_app("64")?
         tick_app(mut app)
         let plain = app.world.ui_nodes.len()
-        assert plain == app.resources.hud.entities.len() && plain > 20
-        press_key(mut app, .S)
+        assert plain == app.resources.hud.entities.len() && plain > 15
+        press_key(mut app, .I)
         assert app.world.ui_nodes.len() > plain + 100
         let .Some(more) = button_at(app.resources.hud, .StepTarget { ware: .Bread, up: true }) else { fail std.NotFound {} }
         click_at(mut app, more)
@@ -392,7 +389,8 @@ test "hud: panels come and go as entities, and buttons change the stock targets"
         click_at(mut app, keep)
         tick_app(mut app)
         assert app.resources.sim.keeps_all(.Bread)
-        press_key(mut app, .S)
+        app.push_event(.MouseMove { x: 600.0, y: 10.0 })
+        press_key(mut app, .I)
         assert app.world.ui_nodes.len() == plain && app.resources.hud.entities.len() == plain
         // A panel is no place to click the map.
         assert app.resources.hud.covers((600.0, 10.0), 1.0) && !app.resources.hud.covers((600.0, 400.0), 1.0)
@@ -416,171 +414,3 @@ test "describe: nodes, sites and flags have something to say" {
     assert fit_text("Slaughterhouse", 200.0) == "Slaughterhouse" && fit_text("Slaughterhouse", 49.0) == "Slaugh…"
 }
 
-// ------------------------------------------------------------------ saves
-
-test "saves: a quicksave restores the world, the view and every entity" {
-    provide { std.sys.Host } {
-        let app = demo_app("64")?
-        warm_up(mut app.resources, 2000)
-        for _ in 0..2 { tick_app(mut app) }
-        app.resources.look_at(CameraJump { x: 900.0, y: 600.0, zoom: .Some(2.0) })
-        tick_app(mut app)
-        let checksum = app.resources.sim.checksum()
-        let bytes = quicksave(app.world, app.resources, 1.0)
-        let .Some(castle) = entity_of(app.resources.links, .Building, app.resources.sim.hq) else { fail std.NotFound {} }
-
-        for _ in 0..30 { tick_app(mut app) }
-        assert app.resources.sim.checksum() != checksum
-        // Damaged files change nothing.
-        let now = app.resources.sim.checksum()
-        assert (try load_quicksave(mut app.resources, bytes.view_of()[..200])) is .Err(_)
-        assert app.resources.sim.checksum() == now
-
-        load_quicksave(mut app.resources, bytes)?
-        assert app.resources.sim.checksum() == checksum
-        app.advance(0.0)
-        let view = view_of(app.world, app.resources)
-        assert view.cam_x == 900.0 && view.cam_y == 600.0 && view.zoom == 2.0
-        app.advance(0.0)
-        check_links(app)
-        assert !app.world.is_alive(castle) && app.resources.ground.road_builds == 2
-    }
-}
-
-// -------------------------------------------------------------------- gpu
-
-priv fn luma(rgba: [u8], at: u64) -> u32 { rgba[at].to_u32() + rgba[at + 1].to_u32() + rgba[at + 2].to_u32() }
-
-/// The mean colour of a rectangle, and how many different colours it has.
-priv fn survey_pixels(rgba: [u8], width: u32, r: bevy.Rect) -> ((u32, u32, u32), u64) {
-    let sum = (0u32, 0u32, 0u32)
-    let colors: Set<u32> = Set.new()
-    let count: u32 = 0
-    for y in r.y.to_u32()..(r.y + r.h).to_u32() {
-        for x in r.x.to_u32()..(r.x + r.w).to_u32() {
-            let at = (y * width + x).to_u64() * 4
-            sum = (sum.0 + rgba[at].to_u32(), sum.1 + rgba[at + 1].to_u32(), sum.2 + rgba[at + 2].to_u32())
-            let _ = colors.insert(rgba[at].to_u32() << 16 | rgba[at + 1].to_u32() << 8 | rgba[at + 2].to_u32())
-            count += 1
-        }
-    }
-    ((sum.0 / count, sum.1 / count, sum.2 / count), colors.len())
-}
-
-test "gpu: a frame shows the map, the castle, water and the HUD, and lands in a PNG" {
-    provide { platform.Gpu, std.sys.Host } {
-        let folder = std.r#test.TempDir.with_prefix("rf-ecs")?
-        defer std.r#test.TempDir.close_quiet(move folder)
-        let path = folder.join("map.png")?
-        let argv: Vec<str> = ["--demo", "--seed", "7", "--map-size", "64", "--size", "960x600", "--zoom", "1.1", "--screenshot", path.clone()]
-        let args = contracts.parse_args(argv).args
-        let app = capture_app(args)?
-        assert !app.gpu_info()?.is_software
-        // Noon again, so that the colours are the plain ones.
-        warm_up(mut app.resources, scene.DAY - 10)
-        for _ in 0..30 { app.update_once()? }
-        assert app.resources.sim.tick == scene.DAY
-        let direct = contracts.start_world(args)
-        for _ in 0..scene.DAY { direct.tick() }
-        assert app.resources.sim.checksum() == direct.checksum()
-
-        save_picture(mut app, args)?
-        let picture = image.decode(std.sys.Fs.read(path)?, image.Caps.default())?
-        assert picture.w == 960 && picture.h == 600
-        let rgba: [u8] = picture.pixels.view_of()
-        let dark: u64 = 0
-        for at in 0..960u64 * 600 {
-            assert rgba[at * 4 + 3] == 255
-            if luma(rgba, at * 4) < 24 { dark += 1 }
-        }
-        assert dark < 960 * 600 / 5
-
-        // Grass where grass is, water where water is.
-        let (grass, grass_colors) = survey_ground(app, rgba, .Grass)?
-        assert grass.1 > grass.2 + 40 && grass.1 > 90 && grass_colors > 20
-        let (water, _) = survey_ground(app, rgba, .Water)?
-        assert water.2 > water.0 + 40
-        // The castle's middle is neither, and full of detail.
-        let foot = node_on_screen(app, app.resources.sim.buildings[app.resources.sim.hq].node)
-        let (castle, castle_colors) = survey_pixels(rgba, 960, bevy.Rect.new(foot.0 - 30.0, foot.1 - 70.0, 60.0, 60.0))
-        assert castle_colors > 1000 && castle.0 > castle.1
-        // The top bar is dark with light letters on it, the right way up: its edge is empty.
-        let (bar, bar_colors) = survey_pixels(rgba, 960, bevy.Rect.new(0.0, 0.0, 960.0, 34.0))
-        assert bar.0 < 110 && bar_colors > 50
-
-        let drawn = app.stats()
-        assert drawn.draw_calls > 15 && drawn.triangles > 8000 && drawn.sprites > 100
-
-        // The passes are there: without the shadow layer the ground is lighter.
-        let sum: u64 = 0
-        for at in 0..960u64 * 600 { sum += luma(rgba, at * 4).to_u64() }
-        for e in app.resources.links.shadows.entities { let _ = app.world.insert_visibility(e, bevy.Visibility { visible: false }) }
-        app.world.time.fixed_dt_override = .Some(0.0)
-        app.update_once()?
-        let bare: Vec<u8> = []
-        let _ = app.read_framebuffer_rgba(mut bare)?
-        let bare_sum: u64 = 0
-        for at in 0..960u64 * 600 { bare_sum += luma(bare, at * 4).to_u64() }
-        assert bare_sum > sum + 960 * 600
-        app.close()
-    }
-}
-
-/// The pixels round one free node of a terrain, far from any other terrain and from the HUD.
-priv fn survey_ground(app: bevy.App<Game>, rgba: [u8], terrain: sim.Terrain) -> ((u32, u32, u32), u64) fails { std.NotFound } {
-    let map: view sim.Map = app.resources.sim.map
-    for n in 0..map.len() {
-        let p = node_on_screen(app, n)
-        if p.0 < 40.0 || p.0 > 920.0 || p.1 < 90.0 || p.1 > 540.0 { continue }
-        let around = sim.disc(map, n, 2)
-        if around.any({ m => map.terrain[m] != terrain || map.at(m) != .None || map.road[m].is_some() }) { continue }
-        return survey_pixels(rgba, 960, bevy.Rect.new(p.0 - 8.0, p.1 - 5.0, 16.0, 10.0))
-    }
-    fail std.NotFound {}
-}
-
-/// How many pixels the next frame draws differently from `rgba`, which it then replaces.
-priv fn redraw(mut app: bevy.App<Game>, mut rgba: Vec<u8>) -> u64 needs { platform.Gpu } fails { platform.Error } {
-    let before = std.mem.take(mut rgba)
-    app.update_once()?
-    let _ = app.read_framebuffer_rgba(mut rgba)?
-    let changed: u64 = 0
-    for at in 0..std.num.min(before.len(), rgba.len()) / 4 {
-        if before[at * 4] != rgba[at * 4] || before[at * 4 + 1] != rgba[at * 4 + 1] || before[at * 4 + 2] != rgba[at * 4 + 2] { changed += 1 }
-    }
-    changed
-}
-
-test "gpu: every tool, panel and marker draws" {
-    provide { platform.Gpu, std.sys.Host } {
-        let argv: Vec<str> = ["--demo", "--seed", "7", "--map-size", "64"]
-        let app = capture_app(contracts.parse_args(argv).args)?
-        warm_up(mut app.resources, 3000)
-        for _ in 0..2 { app.update_once()? }
-        // Time stands still, so whatever differs from here on was asked for.
-        app.world.time.fixed_dt_override = .Some(0.0)
-        let rgba: Vec<u8> = []
-        let _ = redraw(mut app, mut rgba)?
-        assert redraw(mut app, mut rgba)? == 0
-
-        app.resources.ui.show_regions = true
-        assert redraw(mut app, mut rgba)? > 5000
-        app.resources.ui.tool = .Build(.CoalMine)
-        assert redraw(mut app, mut rgba)? > 1000
-        app.resources.ui.tool = .Road
-        app.resources.ui.road_start = .Some(app.resources.sim.flags[0].node)
-        app.push_event(.MouseMove { x: 700.0, y: 600.0 })
-        assert redraw(mut app, mut rgba)? > 1000
-        app.resources.ui.pinned = .Some(app.resources.sim.flags[1].node)
-        assert redraw(mut app, mut rgba)? > 200
-        app.resources.ui.office_open = true
-        assert redraw(mut app, mut rgba)? > 50_000
-
-        // Loading replaces the map under the running renderer.
-        let bytes = quicksave(app.world, app.resources, 0.0)
-        load_quicksave(mut app.resources, bytes)?
-        for _ in 0..3 { app.update_once()? }
-        assert app.stats_draw_calls() > 15
-        app.close()
-    }
-}

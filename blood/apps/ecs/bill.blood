@@ -1,0 +1,78 @@
+/// The materials of a building site, laid out beside it: `bill_piles` and `checklist_slots` of
+/// `crates/game/src/main.rs`.
+namespace ecs
+
+/// Bills up to this many units lie loose, one place per unit; bigger ones, a deep dig's, are piled.
+priv const LOOSE_BILL: u32 = 8
+/// The most units of one ware in one pile of a big bill.
+priv const PILE_UNITS: u32 = 4
+/// Height of one unit in a pile, in world pixels.
+priv const PILE_LAYER: f32 = 2.5
+
+/// One unit of the bill.
+@derive(Copy, Eq)
+priv struct BillSlot {
+    at: math.Vec2
+    ware: sim.Ware
+    /// How many units lie below it.
+    level: u32
+    /// On site already.
+    present: bool
+}
+
+/// The units from the back row to the front, each pile from the ground up, starting at `corner`.
+priv fn bill_slots(corner: math.Vec2, cost: sim.Stock, delivered: sim.Stock) -> Vec<BillSlot> {
+    let total: u32 = 0
+    for ware in sim.WARES { total += cost.at(ware) }
+    let cap = if total <= LOOSE_BILL { 1u32 } else { PILE_UNITS }
+    // Piled, the back row stands back by a pile's height, so the front piles don't hide it.
+    let tallest: u32 = 1
+    for ware in sim.WARES { tallest = std.num.max(tallest, std.num.min(cost.at(ware), cap)) }
+    let row_step = 6.0 + (tallest - 1).to_f32() * PILE_LAYER
+    let back: Vec<BillSlot> = []
+    let front: Vec<BillSlot> = []
+    let pile: u32 = 0
+    for ware in sim.WARES {
+        let left = cost.at(ware)
+        let have = std.num.min(delivered.at(ware), left)
+        while left > 0 {
+            let units = std.num.min(left, cap)
+            let row = pile % 2
+            let foot = corner.add(math.Vec2.new((pile / 2).to_f32() * 6.0, -(row.to_f32()) * row_step))
+            for level in 0..units {
+                let slot = BillSlot { at: math.Vec2.new(foot.x, foot.y - level.to_f32() * PILE_LAYER), ware, level, present: level < have }
+                if row == 1 { back.push(slot) } else { front.push(slot) }
+            }
+            left -= units
+            have = have.saturating_sub(units)
+            pile += 1
+        }
+    }
+    // Within a row, all the lowest units come before the ones above them.
+    let out: Vec<BillSlot> = []
+    for row in [back, front] {
+        for level in 0..cap {
+            for s in row { if s.level == level { out.push(s) } }
+        }
+    }
+    out
+}
+
+/// Where the bill of a building drawn at `at` starts. A dig fills its tile to the corner, so its piles
+/// stand clear of that, level with the fence.
+priv fn bill_corner(kind: sim.BuildingKind, node: math.Vec2, at: Spot) -> math.Vec2 {
+    if kind != .DigSite { return math.Vec2.new(at.x + at.w * 0.85, at.ground) }
+    let corner = live3d.footprint_half(kind.size()) * 1.4142135 * live3d.UNIT
+    node.add(math.Vec2.new(corner + 4.0, -2.0))
+}
+
+/// An empty place: a full box on the ground, a thin one for each layer above it.
+priv fn box_mesh(h: f32) -> scene.Mesh {
+    let m = scene.Mesh.new()
+    let line = scene.Rgba { a: 128, ..scene.WHITE }
+    m.push_rect(-2.5, -2.5, 5.0, 0.6, line)
+    m.push_rect(-2.5, h - 3.1, 5.0, 0.6, line)
+    m.push_rect(-2.5, -1.9, 0.6, h - 1.2, line)
+    m.push_rect(1.9, -1.9, 0.6, h - 1.2, line)
+    m
+}

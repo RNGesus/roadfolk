@@ -5,7 +5,6 @@ namespace ecs
 pub struct Previews {
     priv hover: Vec<bevy.Entity> = []
     priv start: Vec<bevy.Entity> = []
-    priv selected: Vec<bevy.Entity> = []
     priv pinned: Vec<bevy.Entity> = []
     /// The chosen building where the mouse is.
     priv ghost: Vec<bevy.Entity> = []
@@ -65,12 +64,10 @@ priv fn spawn_previews(mut world: bevy.EcsWorld, mut game: Game, mut commands: b
     let material = game.art.sprite
     let hover = ring_mesh(mut world.assets, 6.0, 0.9, scene.Rgba { r: 255, g: 255, b: 255, a: 210 })
     let start = ring_mesh(mut world.assets, 8.0, 1.2, scene.Rgba { r: 255, g: 255, b: 102, a: 230 })
-    let selected = ring_mesh(mut world.assets, 10.0, 1.1, scene.Rgba { r: 130, g: 210, b: 255, a: 230 })
     let pinned = ring_mesh(mut world.assets, 13.0, 1.5, scene.Rgba { r: 255, g: 184, b: 56, a: 242 })
     let layer = bevy.LAYER_OVERLAY
     game.previews.hover.push(spawn_marker(mut world, mut commands, hover, material, layer, 3.0))
     game.previews.start.push(spawn_marker(mut world, mut commands, start, material, layer, 2.0))
-    game.previews.selected.push(spawn_marker(mut world, mut commands, selected, material, layer, 1.0))
     game.previews.pinned.push(spawn_marker(mut world, mut commands, pinned, material, layer, 0.0))
     let hints = empty_mesh(mut world.assets)
     let road = empty_mesh(mut world.assets)
@@ -86,13 +83,15 @@ priv fn spawn_previews(mut world: bevy.EcsWorld, mut game: Game, mut commands: b
 }
 
 priv fn sync_previews(mut world: bevy.EcsWorld, mut game: Game, mut _commands: bevy.Commands) {
-    if game.art.picture_rects.is_empty() { return }
+    if game.walking.is_some() { return }
     place_ring(mut world, game, game.previews.hover[0], game.ui.hover, 1.0)
-    place_ring(mut world, game, game.previews.start[0], game.ui.road_start, 1.0)
-    place_ring(mut world, game, game.previews.selected[0], game.ui.selected, 1.0)
+    let start = game.ui.road_start
+    // Where a dig's road will have to lead.
+    if start.is_none() && game.ui.tool is .Build(kind) && kind == .DigSite && game.ui.hover is .Some(node) { start = game.sim.building_gate(kind, node) }
+    place_ring(mut world, game, game.previews.start[0], start, 1.0)
     let pulse = 1.0 + 0.2 * std.f32.sin(world.time.elapsed_secs.to_f32() * 4.5)
     place_ring(mut world, game, game.previews.pinned[0], game.ui.pinned, pulse)
-    show_ghost(mut world, game)
+    show_ghost(mut world, mut game)
     show_hints(mut world, mut game)
     show_road(mut world, mut game)
 }
@@ -109,17 +108,33 @@ priv fn place_ring(mut world: bevy.EcsWorld, game: Game, ring: bevy.Entity, node
     }
 }
 
-priv fn show_ghost(mut world: bevy.EcsWorld, game: Game) {
+/// The chosen building where the mouse is, if it may stand there.
+priv fn show_ghost(mut world: bevy.EcsWorld, mut game: Game) {
     let ghost = game.previews.ghost[0]
-    if game.ui.tool is .Build(kind) && game.ui.hover is .Some(node) && game.sim.can_place(kind, node) {
-        let sprite = assets.building_sprite(kind, .Castle)
-        let p = place_picture(game.art, sprite, game.node_pos[node])
-        let _ = world.insert_transform(ghost, at_corner(p, PREVIEW_DEPTH))
-        let _ = world.insert_sprite(ghost, picture_look(game.art, picture_rect(game.art, sprite.picture), p, 0.6))
-        set_visible(mut world, ghost, true)
+    set_visible(mut world, ghost, false)
+    let .Build(kind) = game.ui.tool else { return }
+    let .Some(node) = game.ui.hover else { return }
+    let .Some(site) = bake.footprint(game.sim, kind, node) else { return }
+    if !site.allowed { return }
+    let look = bevy.Sprite {}
+    let foot = game.node_pos[node]
+    let spot = Spot { x: 0.0, y: 0.0, w: 0.0, h: 0.0, ground: 0.0 }
+    if kind == .Mill {
+        game.mills_seen.push(MODEL_MILL)
+        let .Some(mill) = mill_picture(game, MODEL_MILL) else { return }
+        spot = moved(mill.spot, foot)
+        // Premultiplied, it fades in every channel.
+        look = bevy.Sprite { texture: mill.texture, color: bevy.Color { r: 0.6, g: 0.6, b: 0.6, a: 0.6 }, custom_size: .Some((spot.w, spot.h)), flip_y: true, anchor_x: 0.0, anchor_y: 0.0, material: game.art.live }
     } else {
-        set_visible(mut world, ghost, false)
+        let .Some(print) = game.art.prints.get_view(bake.building_key(kind, .Castle)) else { return }
+        spot = print.place(foot)
+        // A dig starts with its pegs and string.
+        let pose = if kind == .DigSite && print.poses.len() > 1 { print.poses[1] } else { print.poses[0] }
+        look = picture_look(game.art, pose.body, spot, 0.6)
     }
+    let _ = world.insert_transform(ghost, at_corner(spot, PREVIEW_DEPTH))
+    let _ = world.insert_sprite(ghost, look)
+    set_visible(mut world, ghost, true)
 }
 
 // ------------------------------------------------------------------- hints
@@ -162,6 +177,7 @@ priv fn push_spot(mut m: scene.Mesh, foot: math.Vec2, size: sim.Size) {
     }
     m.push_rect(foot.x - 3.0 * k, foot.y - 4.0 * k, 6.0 * k, 4.0 * k, color)
     m.push_triangle(at(foot, -4.0 * k, -4.0 * k), at(foot, 4.0 * k, -4.0 * k), at(foot, 0.0, -8.0 * k), color)
+    if size == .Large { m.push_rect(foot.x + 3.5 * k, foot.y - 3.0 * k, 3.0 * k, 3.0 * k, color) }
 }
 
 priv fn push_hints(mut m: scene.Mesh, game: Game, view: scene.View) {

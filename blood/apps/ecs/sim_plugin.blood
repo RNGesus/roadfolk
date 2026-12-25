@@ -33,6 +33,7 @@ priv fn run_command(mut game: Game, command: SimCmd, now: f64) {
             let built = sim.scenario.build_demo_economy(mut game.sim)
             game.say("Demo: placed and connected ${built.len()} buildings. Watch the carriers work!", now)
         }
+        .Discover(node) => { let _ = game.sim.try_apply(.DiscoverRuin(node)) }
         .Apply(c) => {
             let had_flag = c is .BuildRoad { to, .. } && game.sim.flag_at(to) is .Some(_)
             try { game.sim.apply(c)? } catch {
@@ -51,12 +52,16 @@ priv fn follow_up(mut game: Game, done: sim.Command, had_flag: bool, now: f64) {
     match done {
         // Ended on an existing flag: done. Ended on a new one: keep drawing from there.
         .BuildRoad { to, .. } => { game.ui.road_start = if had_flag { .None } else { .Some(to) } }
-        .PlaceBuilding { .. } => {
-            let flag = game.sim.buildings[game.sim.buildings.len() - 1].flag
+        .PlaceBuilding { kind, .. } => {
+            let id = game.sim.buildings.len() - 1
+            let flag = game.sim.buildings[id].flag
             if !game.sim.connected_to_hq(flag) {
                 game.ui.tool = .Road
                 game.ui.road_start = .Some(game.sim.flags[flag].node)
-                game.say("Now draw a road from the new flag to your network.", now)
+                game.say(if kind == .DigSite { "Connect the ruin's flag to your road network to supply the dig." } else { "Now draw a road from the new flag to your network." }, now)
+            } else if kind == .DigSite {
+                game.ui.tool = .Inspect
+                game.ui.site = .Some(id.to_u32())
             }
         }
         _ => {}

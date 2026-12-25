@@ -1,0 +1,46 @@
+/// Pigs and donkeys in the pens of their breeders. `herds` moves them about on the building's yard;
+/// each one in sight is a `Sprite` entity with a `HerdLink`.
+namespace ecs
+
+pub fn herds_plugin(mut app: bevy.App<Game>) { app.add_systems(.Update, graze) }
+
+priv fn graze(mut world: bevy.EcsWorld, mut game: Game, mut _commands: bevy.Commands) {
+    if game.walking.is_some() { return }
+    let flock = std.mem.replace(mut game.herds, herds.Herds.new())
+    let w: view sim.World = game.sim
+    flock.update(w.buildings.len(), map_seconds(world)) { b => herd_of(game, w.buildings[b]) }
+    game.herds = flock
+}
+
+/// What the animals of a building need to know: their pens, the way out to the flag, and how the
+/// breeding goes.
+priv fn herd_of(game: Game, b: sim.Building) -> Option<herds.Source> {
+    if !b.is_active() || !(b.kind is .PigFarm | .DonkeyBreeder) { return .None }
+    let .Some(bank) = game.studio.bank else { return .None }
+    let .Some(model) = bank.building(b.kind) else { return .None }
+    if model.pens.is_empty() { return .None }
+    let .Some(flag) = model.ground_coords(game.node_pos[game.sim.flags[b.flag].node].sub(game.node_pos[b.node])) else { return .None }
+    let progress: Option<f32> = .None
+    if b.work_timer > 0 { progress = .Some(if b.kind.job() is .Produce { ticks, .. } { 1.0 - b.work_timer.to_f32() / std.num.max(ticks, 1).to_f32() } else { 0.5 }) }
+    .Some(herds.Source { donkey: b.kind == .DonkeyBreeder, pens: model.pens.clone(), flag, staffed: b.staffed, progress, waiting: b.output.len() })
+}
+
+/// The animals of building `id`, standing on `node`, from depth `z` on.
+priv fn show_herd(mut world: bevy.EcsWorld, mut game: Game, mut commands: bevy.Commands, frame: Frame, id: u32, node: math.Vec2, z: f32) {
+    let spots: Vec<(math.Vec2, pixfolk.BakeJob)> = []
+    if game.studio.bank is .Some(bank) && bank.building(game.sim.buildings[id].kind) is .Some(model) {
+        for v in game.herds.views(id.to_u64()) {
+            let .Some(at) = model.ground_point(v.pos) else { continue }
+            let .Some(ahead) = model.ground_point(v.pos.add(v.heading)) else { continue }
+            let kind: pixfolk.AnimalKind = if v.donkey { if v.young { .Foal } else { .Donkey } } else if v.young { .Piglet } else { .Pig }
+            let motion: pixfolk.Motion = if v.moving { .Walking(v.phase) } else { .Standing }
+            let way = ahead.sub(at)
+            spots.push((node.add(at), .Animal { kind, facing: pixfolk.facing([way.x, way.y]), frame: kind.frame(motion, false) }))
+        }
+    }
+    for i in 0..std.num.min(spots.len(), PART_PARTICLES - PART_HERD) {
+        let (at, job) = spots[i]
+        let shown = show_figure(mut world, mut game, mut commands, frame, part_key(.Building, id, PART_HERD + i), job, 0, at, z + i.to_f32())
+        if shown is .Some(s) && s.is_new { game.links.herds.insert(s.entity, HerdLink { building: id, index: i.to_u32() }, world.change_tick) }
+    }
+}

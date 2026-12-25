@@ -1,0 +1,251 @@
+/// A small map of a world, seen from straight above, for the pages of new games and saves.
+namespace ecs
+
+priv struct Sketch {
+    land: bevy.TextureHandle
+    /// A ring and a pennant to mark the headquarters with.
+    banner: bevy.TextureHandle
+    /// The map's size, and where the headquarters is, in steps between nodes.
+    extent: math.Vec2
+    hq: math.Vec2
+    summary: str
+}
+
+/// Rows of nodes are this far apart, in steps.
+priv const ROW: f32 = 0.866
+priv const PX: f32 = 8.0
+
+/// What the land is like at a node or between nodes, each from 0 to 1.
+@derive(Copy)
+priv struct Land {
+    water: f32 = 0.0
+    /// 0 at the shore, 1 from four steps out.
+    depth: f32 = 0.0
+    mountain: f32 = 0.0
+    snow: f32 = 0.0
+    forest: f32 = 0.0
+    stone: f32 = 0.0
+    field: f32 = 0.0
+    /// Grass from low (0) to high (1).
+    upland: f32 = 0.0
+    /// Above 1 on slopes that face the sun.
+    light: f32 = 0.0
+}
+
+priv fn Land.add(mut a: Land, b: Land, k: f32) {
+    a.water += b.water * k
+    a.depth += b.depth * k
+    a.mountain += b.mountain * k
+    a.snow += b.snow * k
+    a.forest += b.forest * k
+    a.stone += b.stone * k
+    a.field += b.field * k
+    a.upland += b.upland * k
+    a.light += b.light * k
+}
+
+priv fn mix(a: math.Vec3, b: math.Vec3, k: f32) -> math.Vec3 { a.scale(1.0 - k).add(b.scale(k)) }
+
+/// 0 below `at`, 1 above it, with a soft edge.
+priv fn cut_at(v: f32, at: f32) -> f32 {
+    let t = std.f32.clamp((v - at + 0.06) / 0.12, 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Ground, then what grows on it, then water.
+priv fn Land.color(l: Land) -> math.Vec3 {
+    let grass = mix(math.Vec3.new(0.30, 0.52, 0.18), math.Vec3.new(0.45, 0.62, 0.24), l.upland)
+    let rock = mix(math.Vec3.new(0.50, 0.47, 0.43), math.Vec3.new(0.62, 0.58, 0.53), l.upland)
+    let c = mix(grass, rock, cut_at(l.mountain, 0.5))
+    c = mix(c, math.Vec3.new(0.93, 0.95, 0.99), cut_at(l.snow, 0.5))
+    c = mix(c, math.Vec3.new(0.84, 0.73, 0.36), cut_at(l.field, 0.45))
+    c = mix(c, math.Vec3.new(0.10, 0.29, 0.11), cut_at(l.forest, 0.45) * 0.85 + std.f32.min(l.forest, 0.45) * 0.3)
+    c = mix(c, math.Vec3.new(0.74, 0.72, 0.68), cut_at(l.stone, 0.4))
+    c = c.scale(std.f32.clamp(l.light, 0.72, 1.25))
+    c = mix(c, math.Vec3.new(0.80, 0.73, 0.52), cut_at(l.water, 0.3))
+    let water = mix(math.Vec3.new(0.24, 0.62, 0.66), math.Vec3.new(0.10, 0.27, 0.50), std.f32.pow(std.f32.max(l.depth, 0.0), 0.7))
+    mix(c, water, cut_at(l.water, 0.48))
+}
+
+/// Steps from each node to the nearest land.
+priv fn shore_steps(map: sim.Map) -> Vec<u32> {
+    let steps: Vec<u32> = Vec.filled(map.len().to_u64(), std.u32.MAX)
+    let queue: Vec<u32> = []
+    for n in 0..map.len() {
+        if map.terrain[n] != .Water {
+            steps[n] = 0
+            queue.push(n)
+        }
+    }
+    let i: u64 = 0
+    while i < queue.len() {
+        let n = queue[i]
+        i += 1
+        for m in map.neighbors(n).items() {
+            if steps[m] == std.u32.MAX {
+                steps[m] = steps[n] + 1
+                queue.push(m)
+            }
+        }
+    }
+    steps
+}
+
+/// The height one step to `side`, or its own at the edge of the map.
+priv fn height_beside(map: sim.Map, n: u32, side: u64) -> i32 { map.height[map.neighbor(n, side) ?? n] }
+
+priv fn land_of(map: sim.Map) -> Vec<Land> {
+    let steps = shore_steps(map)
+    let out: Vec<Land> = []
+    for n in 0..map.len() {
+        let h = map.height[n]
+        let is_mountain = map.terrain[n] == .Mountain
+        let lit = height_beside(map, n, sim.SE) - height_beside(map, n, sim.NW) + (height_beside(map, n, sim.E) - height_beside(map, n, sim.W)) / 2
+        let l = Land { light: 1.0 + 0.045 * lit.to_f32(), depth: std.num.min(steps[n], 4).to_f32() / 4.0 }
+        if map.terrain[n] == .Water { l.water = 1.0 }
+        if is_mountain {
+            l.mountain = 1.0
+            l.snow = std.f32.clamp((h - 17).to_f32() / 5.0 + 0.5, 0.0, 1.0)
+        }
+        l.upland = std.f32.clamp(if is_mountain { (h - 12).to_f32() / 8.0 } else { (h - 4).to_f32() / 10.0 }, 0.0, 1.0)
+        match map.at(n) {
+            .Tree { age } => { l.forest = 0.4 + 0.6 * std.num.min(age, sim.TREE_MATURE).to_f32() / sim.TREE_MATURE.to_f32() }
+            // Heaps on mountains look like the rock around them.
+            .Rock { .. } => if !is_mountain { l.stone = 1.0 }
+            .Field { .. } => { l.field = 1.0 }
+            _ => {}
+        }
+        out.push(l)
+    }
+    out
+}
+
+priv fn spot_of(map: sim.Map, n: u32) -> math.Vec2 {
+    let (x, y) = map.xy(n)
+    math.Vec2.new(x.to_f32() + (if y % 2 == 1 { 0.5 } else { 0.0 }), y.to_f32() * ROW)
+}
+
+priv struct Canvas {
+    w: u64
+    h: u64
+    rgba: Vec<u8>
+}
+
+/// A square with its middle at `at`, in steps.
+priv fn Canvas.dab(mut c: Canvas, at: math.Vec2, half: f32, color: (u8, u8, u8)) {
+    let x0 = std.f32.max((at.x - half) * PX, 0.0).round().to_u64()
+    let y0 = std.f32.max((at.y - half) * PX, 0.0).round().to_u64()
+    let x1 = std.num.min(std.f32.max((at.x + half) * PX, 0.0).round().to_u64(), c.w)
+    let y1 = std.num.min(std.f32.max((at.y + half) * PX, 0.0).round().to_u64(), c.h)
+    for y in y0..std.num.max(y0, y1) { for x in x0..std.num.max(x0, x1) { c.put(x, y, color) } }
+}
+
+priv fn Canvas.put(mut c: Canvas, x: u64, y: u64, color: (u8, u8, u8)) {
+    let i = (y * c.w + x) * 4
+    c.rgba[i] = color.0
+    c.rgba[i + 1] = color.1
+    c.rgba[i + 2] = color.2
+    c.rgba[i + 3] = 255
+}
+
+/// A soft blend of the nodes round every pixel, cut at the middle of each kind of land: curved
+/// coasts and edges of woods, and no hexagons.
+priv fn paint_land(map: sim.Map, extent: math.Vec2) -> Canvas {
+    let land = land_of(map)
+    let c = Canvas { w: (extent.x * PX).ceil().to_u64(), h: (extent.y * PX).ceil().to_u64(), rgba: [] }
+    c.rgba = Vec.filled(c.w * c.h * 4, 255)
+    let (mw, mh) = (map.w.to_i32(), map.h.to_i32())
+    for py in 0..c.h {
+        for px in 0..c.w {
+            let p = math.Vec2.new((px.to_f32() + 0.5) / PX, (py.to_f32() + 0.5) / PX)
+            let row = (p.y / ROW).to_i32()
+            let sum = Land {}
+            let total: f32 = 0.0
+            for y in std.num.max(row - 1, 0)..std.num.min(row + 3, mh) {
+                let shift: f32 = if y % 2 == 1 { 0.5 } else { 0.0 }
+                let col = (p.x - shift).floor().to_i32()
+                for x in std.num.max(col - 1, 0)..std.num.min(col + 3, mw) {
+                    let dx = x.to_f32() + shift - p.x
+                    let dy = y.to_f32() * ROW - p.y
+                    let k = std.f32.exp(-(dx * dx + dy * dy) / 0.36)
+                    sum.add(land[(y * mw + x).to_u32()], k)
+                    total += k
+                }
+            }
+            let blend = Land {}
+            blend.add(sum, 1.0 / std.f32.max(total, 0.000001))
+            let color = blend.color()
+            c.put(px, py, (byte_of(color.x), byte_of(color.y), byte_of(color.z)))
+        }
+    }
+    c
+}
+
+priv fn byte_of(v: f32) -> u8 { (std.f32.clamp(v, 0.0, 1.0) * 255.0).round().to_u8() }
+
+priv fn percent(count: u64, of: u64) -> u64 { (count * 100 + of / 2) / of }
+
+priv fn sketch_world(mut a: bevy.Assets, w: sim.World) -> Sketch {
+    let map: view sim.Map = w.map
+    let extent = math.Vec2.new(map.w.to_f32() - 0.5, (map.h - 1).to_f32() * ROW)
+    let c = paint_land(map, extent)
+    for r in w.roads {
+        for i in 1..r.path.len() {
+            let from = spot_of(map, r.path[i - 1])
+            let to = spot_of(map, r.path[i])
+            for k in 0..=8 { c.dab(from.scale(1.0 - k.to_f32() / 8.0).add(to.scale(k.to_f32() / 8.0)), 0.175, (214, 188, 140)) }
+        }
+    }
+    for b in w.buildings {
+        let at = spot_of(map, b.node)
+        c.dab(at, 0.5, (40, 28, 18))
+        c.dab(at, 0.375, if b.is_active() { (236, 222, 190) } else { (170, 150, 120) })
+    }
+    let hq = w.buildings[w.hq].node
+    let (water, forest, mountain, trees, stones): (u64, u64, u64, u64, u64) = (0, 0, 0, 0, 0)
+    for n in 0..map.len() {
+        if map.terrain[n] == .Water { water += 1 }
+        if map.terrain[n] == .Mountain { mountain += 1 }
+        let is_near = map.dist(n, hq) <= 10
+        if map.at(n) is .Tree { .. } {
+            forest += 1
+            if is_near { trees += 1 }
+        }
+        if is_near && map.at(n) is .Rock { .. } { stones += 1 }
+    }
+    let all = map.len().to_u64()
+    Sketch {
+        land: a.add_texture(c.w.to_u32(), c.h.to_u32(), c.rgba, platform.TextureOptions { filter: .Linear })
+        banner: a.add_texture(BANNER, BANNER, banner_pixels(), platform.TextureOptions { filter: .Linear })
+        extent
+        hq: spot_of(map, hq)
+        summary: "Water ${percent(water, all)}%  ·  forest ${percent(forest, all)}%  ·  mountains ${percent(mountain, all)}%  ·  near the start: $trees trees, $stones stone piles"
+    }
+}
+
+priv fn push_pixel(mut out: Vec<u8>, rgba: [u8; 4]) { for c in rgba { out.push(c) } }
+
+priv const BANNER: u32 = 128
+
+/// A ring with a pole in its middle and a red pennant on top.
+priv fn banner_pixels() -> Vec<u8> {
+    let out: Vec<u8> = []
+    for y in 0..BANNER {
+        for x in 0..BANNER {
+            let dx = x.to_f32() + 0.5 - 64.0
+            let dy = y.to_f32() + 0.5 - 64.0
+            let from_ring = (std.f32.sqrt(dx * dx + dy * dy) - 55.0).abs()
+            // The pennant narrows from the pole to its tip.
+            let fall = (dy + 34.0).abs()
+            if dx > 0.0 && dx < 26.0 && fall < 10.0 * (1.0 - dx / 26.0) {
+                push_pixel(mut out, [200u8, 60, 40, 255])
+            } else if dx.abs() < 2.5 && dy < 0.0 && dy > -46.0 {
+                push_pixel(mut out, [50u8, 36, 24, 255])
+            } else {
+                let alpha = std.f32.clamp(4.0 - from_ring, 0.0, 1.0) * 0.9
+                push_pixel(mut out, [255u8, 219, 102, byte_of(alpha)])
+            }
+        }
+    }
+    out
+}

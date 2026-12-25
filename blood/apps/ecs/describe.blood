@@ -48,16 +48,23 @@ priv fn place_of(game: Game, node: u32) -> str {
 priv fn flag_label(game: Game, flag: u32) -> str {
     let f: view sim.Flag = game.sim.flags[flag]
     let place = place_of(game, f.node)
-    if f.building is .Some(b) { return "${game.sim.buildings[b].kind.name()} flag $place" }
+    if f.building is .Some(b) {
+        let name = if game.sim.buildings[b].dig is .Some(dig) { ruin_name(game, dig.ruin) } else { game.sim.buildings[b].kind.name() }
+        return "$name flag $place"
+    }
     "${game.regions.place(game.regions.at(f.node)).name} flag $place"
 }
+
+priv fn ruin_name(game: Game, ruin: u32) -> str { if game.sim.ruins.at(ruin) is .Some(r) { r.name.clone() } else { "a ruin" } }
 
 priv fn describe_flag(game: Game, id: u32) -> Vec<str> {
     let snap = game.metrics.flag_snapshot(game.sim, id)
     let full = if snap.occupancy >= sim.FLAG_CAPACITY { " (full)" } else { "" }
-    let out: Vec<str> = ["Flag", "Goods waiting: ${snap.occupancy}/${sim.FLAG_CAPACITY}$full", "Roads: ${game.sim.flags[id].roads.len()}"]
+    let title = "Flag"
+    if game.sim.flags[id].building is .Some(b) && game.sim.buildings[b].dig is .Some(dig) { title = "${ruin_name(game, dig.ruin)} delivery flag" }
+    let out: Vec<str> = [title, "Goods waiting: ${snap.occupancy}/${sim.FLAG_CAPACITY}$full", "Roads: ${game.sim.flags[id].roads.len()}"]
     if snap.oldest_dwell_ticks > 0 { out.push("Oldest waiting: ${(snap.oldest_dwell_ticks + TPS - 1) / TPS}s (${snap.state.label()})") }
-    if snap.blocked_carriers > 0 { out.push("Delayed: ${snap.blocked_carriers} waiting to unload") }
+    if snap.blocked_carriers > 0 { out.push("Delayed: ${snap.blocked_carriers} carrier${if snap.blocked_carriers == 1 { "" } else { "s" }} waiting to unload") }
     if snap.avg_dwell_ticks > 0.0 {
         out.push("Avg wait: ${tenths(snap.avg_dwell_ticks / TPS.to_f32())}s (peak ${snap.max_dwell_ticks / TPS}s)")
     }
@@ -70,9 +77,9 @@ priv fn describe_building(game: Game, id: u32) -> Vec<str> {
     let needs = game.metrics.diagnose_building(w, id.to_u64())
     let is_cut_off = needs.any { d => d.issue is .RouteDisconnected }
     let out: Vec<str> = [b.kind.name()]
-    if b.dig is .Some(dig) { out.push("Dig ${dig.tier} of ${sim.DIG_TIER_COUNT}: ${sim.dig_tier_name(dig.tier)}") }
+    if b.dig is .Some(dig) { out = ["Dig site at ${ruin_name(game, dig.ruin)}", "Dig ${dig.tier} of ${sim.DIG_TIER_COUNT}: ${sim.dig_tier_name(dig.tier)}"] }
     if b.state is .Construction { delivered, .. } {
-        out.push("Under construction ${(b.build_fraction() * 100.0).to_u32()}%")
+        out.push("${if b.dig.is_some() { "Dug" } else { "Under construction" }} ${(b.build_fraction() * 100.0).to_u32()}%")
         let cost = b.cost()
         for ware in sim.WARES {
             if cost.at(ware) == 0 { continue }
@@ -82,8 +89,17 @@ priv fn describe_building(game: Game, id: u32) -> Vec<str> {
             }
             out.push(line)
         }
+    } else if b.dig is .Some(dig) {
+        out.push("Finished")
+        out.push(if dig.tier == sim.DIG_TIER_COUNT { "All three digs are done" } else if refusal(w, dig.ruin, dig.tier + 1) is .Some(why) { why.clone() } else {
+            "Next: ${sim.dig_tier_name(dig.tier + 1)} (${bill_text(sim.DigTier.of(dig.tier + 1).cost)})"
+        })
+    } else if b.kind == .WorksOffice {
+        out.push("Open — click to view issue overview")
+        let sum = game.metrics.summary(w)
+        out.push("Transit avg ${tenths(sum.avg_transit_secs)}s · Flag wait max ${whole(sum.max_flag_dwell_secs)}s")
     } else if b.kind.is_warehouse() {
-        out.push("Stores ${b.stock.total()} wares")
+        out.push("Stores ${b.stock.total()} wares — click to view stock")
         let line = ""
         let count: u32 = 0
         for ware in sim.WARES {
@@ -118,6 +134,12 @@ priv fn describe_building(game: Game, id: u32) -> Vec<str> {
     out
 }
 
+/// Why the next dig can't start yet.
+priv fn refusal(w: sim.World, ruin: u32, tier: u8) -> Option<str> {
+    try { w.check_dig(ruin, tier)? } catch { sim.Refused { why } => return .Some(why.clone()) }
+    .None
+}
+
 priv fn slot_name(wares: sim.Wares) -> str {
     let items = wares.items()
     sim.slot_ware_label(wares, items[0])
@@ -148,7 +170,7 @@ priv fn activity(w: sim.World, id: u32) -> str {
     }
     match job {
         .Warehouse | .Dig => ""
-        .WorksOffice => "Tracking supply issues: click to see them"
+        .WorksOffice => "Tracking settlement supply issues"
         .Produce { .. } | .Mine { .. } => {
             if b.work_timer > 0 { return "Working..." }
             if b.exhausted { return "Nothing left to dig here!" }
@@ -176,9 +198,10 @@ priv fn activity(w: sim.World, id: u32) -> str {
 
 // ----------------------------------------------------------------- palette
 
-priv fn cost_text(kind: sim.BuildingKind) -> str {
-    let cost = kind.cost()
-    let parts = ["${cost.at(ware)} ${std.text.lower(ware.name())}" for ware in sim.WARES if cost.at(ware) > 0]
+priv fn cost_text(kind: sim.BuildingKind) -> str { bill_text(digs.build_cost(kind)) }
+
+priv fn bill_text(bill: sim.Stock) -> str {
+    let parts = ["${bill.at(ware)} ${std.text.lower(ware.name())}" for ware in sim.WARES if bill.at(ware) > 0]
     if parts.is_empty() { "nothing" } else { std.text.join(parts, ", ") }
 }
 
@@ -209,7 +232,11 @@ priv fn kind_info(kind: sim.BuildingKind) -> Vec<str> {
         })
         .Mine { deposit, .. } => out.push("Digs ${std.text.lower(deposit_name(deposit))} within ${sim.MINE_RADIUS} steps")
         .Warehouse => out.push("Stores wares closer to where they are needed")
-        .WorksOffice => out.push("Watches supplies and road bottlenecks")
+        .WorksOffice => out.push("Visit to view settlement supply issues and road bottlenecks")
+        .Dig => {
+            out.push("Connect the ruin's flag by road to supply all three digs.")
+            out.push("Digs the ${std.text.lower(sim.dig_tier_name(1))} first; click it for the next dig")
+        }
         _ => {}
     }
     if kind == .DonkeyBreeder { out.push("Donkeys help carriers on busy roads") }
@@ -218,23 +245,28 @@ priv fn kind_info(kind: sim.BuildingKind) -> Vec<str> {
 }
 
 /// The bottom bar's hint for the tool in hand.
-priv fn help_text(ui: Ui) -> str {
+priv fn help_text(ui: Ui, on_foot: bool) -> str {
     match ui.tool {
-        .Inspect => "Click to inspect | WASD or drag: scroll | wheel, +/-: zoom | Space: pause | 1 2 3: speed | F5 save, F9 load"
-        .Flag => "Click to place a flag. On a road it splits it and adds a carrier. Esc or right-click: stop"
+        .Inspect => if on_foot {
+            "WASD walk | Shift run | Right-drag or arrows to look | B build | 1 flag | 2 road | F map"
+        } else {
+            "1 flag, 2 road, B build, I stock, R regions | WASD / right-drag scroll | wheel zoom | Space pause | +/- speed | Esc menu"
+        }
+        .Flag => "Click to place a flag. Flags on roads split them and add a carrier. Esc/right-click: cancel"
         .Road => if ui.road_start.is_some() {
-            "Click a flag to connect, or a free spot to go on from there. Esc or right-click: stop"
+            "Click a flag (connects) or free spot (new flag, keep drawing). Esc/right-click: stop"
         } else {
             "Click a flag to start a road"
         }
+        .Build(kind) if kind == .DigSite => "Select a found ruin to start a dig (costs ${cost_text(kind)}). Esc to cancel"
         .Build(kind) => {
             let spot = match kind.size() {
-                .Mine => "on a mountain; the dots show what lies underneath"
+                .Mine => if on_foot { "on a mountain" } else { "on a mountain; the dots show what lies underneath" }
                 .Large | .Castle => "where there is room for a large building"
                 .Medium => "where there is room for a medium building"
                 .Small => "on a free spot"
             }
-            "Place a ${kind.name()} $spot (costs ${cost_text(kind)}). Esc: stop, B: pick another"
+            "Place a ${kind.name()} $spot (costs ${cost_text(kind)}). Esc: cancel, B: pick another"
         }
     }
 }

@@ -1,0 +1,468 @@
+/// The 3D entities of the walk: `stage_walk` turns this frame's draws into components.
+namespace ecs
+
+/// Draws that share everything but their mesh, merged: the roads, the ground, flags and bare earth.
+priv struct Bucket {
+    layer: u8
+    texture: bevy.TextureHandle
+    lighting: f32
+    /// Made of meshes that change every frame.
+    is_loose: bool
+    entity: bevy.Entity
+    mesh: bevy.LitMeshHandle
+    /// Of the meshes in it, while they are lasting ones.
+    hash: u64 = 0
+    ids: Vec<(u64, [f32; 4])> = []
+}
+
+pub struct WalkStage {
+    /// The 3D world, kept while the player is on the map.
+    pub scene: Option<walk.WalkScene> = .None
+    /// The walk's atlases and the mill's linen, until they are uploaded.
+    pub atlases: Vec<assets.DecodedImage> = []
+    pub camera: bevy.Entity = bevy.Entity.PLACEHOLDER
+    pub links: bevy.Table<WalkLink> = bevy.Table.new()
+    pub actors: bevy.Table<ActorLink> = bevy.Table.new()
+    /// How many draws of the scene the last frame had, before merging.
+    pub drawn: u64 = 0
+    /// The scene is for another world, or there is none yet.
+    priv is_stale: bool = true
+    /// A task is lighting the scene for this map.
+    priv is_coming: bool = false
+    /// The player asked to walk and waits for it.
+    priv is_wanted: bool = false
+    /// The scene is new, so the meshes on the GPU aren't its own.
+    priv must_reload: bool = false
+    priv is_ready: bool = false
+    priv ground: bevy.MaterialHandle = bevy.MaterialHandle.DEFAULT
+    priv sky: bevy.MaterialHandle = bevy.MaterialHandle.DEFAULT
+    priv shade: bevy.MaterialHandle = bevy.MaterialHandle.DEFAULT
+    priv contact: bevy.MaterialHandle = bevy.MaterialHandle.DEFAULT
+    /// Settlers, animals, linen.
+    priv sheets: Vec<bevy.TextureHandle> = []
+    priv brushes: Vec<bevy.TextureHandle> = []
+    priv shades: Map<u64, bevy.TextureHandle> = Map.new()
+    /// Meshes for the scene's life, and for the layout's.
+    priv lasting: Map<u64, bevy.LitMeshHandle> = Map.new()
+    priv layout: Map<u64, bevy.LitMeshHandle> = Map.new()
+    priv revision: u64 = 0
+    /// Meshes for one frame, used again in the next.
+    priv loose: Vec<bevy.LitMeshHandle> = []
+    priv buckets: Vec<Bucket> = []
+    priv crowd: Vec<Bucket> = []
+    /// Entities, used again every frame.
+    priv solids: Vec<bevy.Entity> = []
+    priv puffs: Vec<bevy.Entity> = []
+    priv people: Vec<bevy.Entity> = []
+    priv people_shown: u64 = 0
+}
+
+/// `walk.scene_fragment` calls `loam` and `grime` of `bake`, but leaves their source out. This adds
+/// what is missing.
+priv fn walk_fragment() -> str {
+    let source = walk.scene_fragment()
+    let helpers = bake.PAINT_NOISE.clone()
+    if !source.contains(bake.LOAM) { helpers.push(bake.LOAM) }
+    if !source.contains(bake.GRIME) { helpers.push(bake.GRIME) }
+    source.replace(bake.PAINT_NOISE, helpers)
+}
+
+priv fn load_walk(mut a: bevy.Assets, mut stage: WalkStage) {
+    let ground = a.add_shader(walk.scene_vertex(), walk_fragment())
+    stage.ground = a.add_material(bevy.MaterialAsset { shader: ground, uniforms: [("Haze", .F32(1.0))], blend: .None })
+    // `bevy` keeps its off-screen picture top row first, so the bottom of clip space is the top.
+    let sky = a.add_shader(walk.SKY_VERTEX.replace("(1.0 - position.y)", "(1.0 + position.y)"), walk.SKY_FRAGMENT)
+    stage.sky = a.add_material(bevy.MaterialAsset { shader: sky, blend: .None })
+    let shade = a.add_shader(walk.SHADE_VERTEX, walk.shade_fragment())
+    stage.shade = a.add_material(bevy.MaterialAsset { shader: shade })
+    let contact = a.add_shader(walk.CONTACT_VERTEX, walk.CONTACT_FRAGMENT)
+    stage.contact = a.add_material(bevy.MaterialAsset { shader: contact, blend: .Contact })
+    let atlases = std.mem.take(mut stage.atlases)
+    for i in 0..atlases.len() {
+        let filter: platform.Filter = if i < 2 { .Crisp } else { .Linear }
+        stage.sheets.push(a.add_texture(atlases[i].width, atlases[i].height, atlases[i].rgba.clone(), platform.TextureOptions { filter, mipmaps: true, wrap: if i < 2 { .Clamp } else { .Repeat } }))
+    }
+    let brushes: [walk.Brush; 3] = [.Puff, .Haze, .Vapour]
+    for brush in brushes {
+        let pixels = walk.brush_pixels(brush)
+        let side: u32 = if brush == .Vapour { 64 } else { 32 }
+        stage.brushes.push(a.add_texture(side, side, pixels, platform.TextureOptions { filter: .Linear, wrap: .Clamp }))
+    }
+    stage.is_ready = true
+}
+
+priv fn brush_index(b: walk.Brush) -> u64 {
+    match b {
+        .Puff => 0
+        .Haze => 1
+        .Vapour => 2
+    }
+}
+
+priv fn lit_vertex(v: scene.SceneLitVertex) -> platform.LitVertex {
+    platform.LitVertex { x: v.x, y: v.y, z: v.z, u: v.u, v: v.v, r: v.r, g: v.g, b: v.b, a: v.a, nx: v.nx, ny: v.ny, nz: v.nz, nw: v.nw }
+}
+
+/// Throws away what belongs to another map.
+priv fn drop_scene_assets(mut a: bevy.Assets, mut stage: WalkStage) {
+    for mesh in stage.lasting.values() { a.destroy_lit_mesh(mesh) }
+    for texture in stage.shades.values() { a.destroy_texture(texture) }
+    stage.lasting.clear()
+    stage.shades.clear()
+    for b in mut stage.buckets { b.hash = 0 }
+}
+
+priv fn drop_layout(mut a: bevy.Assets, mut stage: WalkStage, revision: u64) {
+    for mesh in stage.layout.values() { a.destroy_lit_mesh(mesh) }
+    stage.layout.clear()
+    stage.revision = revision
+    for b in mut stage.buckets { b.hash = 0 }
+}
+
+// ----------------------------------------------------------------- system
+
+priv fn stage_walk(mut world: bevy.EcsWorld, mut game: Game, mut commands: bevy.Commands) {
+    let is_walking = game.walking.is_some()
+    if game.art.is_loaded { world.render_config.pipeline = if is_walking { game.art.walk_pipeline } else { game.art.map_pipeline } }
+    let .Some(walking) = game.walking else {
+        if game.stage.is_ready { leave_stage(mut world, mut game.stage) }
+        return
+    }
+    let stage = std.mem.replace(mut game.stage, WalkStage {})
+    let .Some(s) = std.mem.take(mut stage.scene) else {
+        game.stage = stage
+        return
+    }
+    if !stage.is_ready {
+        load_walk(mut world.assets, mut stage)
+        stage.camera = commands.spawn()
+        commands.insert_name(stage.camera, "eyes")
+    }
+    if std.mem.take(mut stage.must_reload) { drop_scene_assets(mut world.assets, mut stage) }
+    s.effects.smoke = game.clouds.smoke
+    s.advance(game.sim, map_seconds(world), world.time.delta_secs * world.fixed_time.speed.to_f32())
+    let input = walk.FrameInput {
+        size: math.Vec2.new(world.window.width.to_f32(), world.window.height.to_f32())
+        alpha: world.fixed_time.overstep_fraction
+        seconds: world.time.elapsed_secs.to_f32()
+        contact_alpha: game.tune.lookup("contact.alpha") ?? 0.31
+        contact_size: game.tune.lookup("contact.size") ?? 1.0
+        preview: walking.posed ?? walk_preview(game)
+    }
+    let f = s.frame(game.sim, walking.walk.pose, input)
+    if stage.revision != f.revision { drop_layout(mut world.assets, mut stage, f.revision) }
+    look_out(mut world, mut stage, mut commands, f)
+    place_draws(mut world, mut stage, mut commands, s, f, game.art)
+    stage.scene = .Some(s)
+    game.stage = stage
+}
+
+/// Closes the walker's eyes and hides everything they saw.
+priv fn leave_stage(mut world: bevy.EcsWorld, mut stage: WalkStage) {
+    if world.active_camera3d().is_none() { return }
+    let _ = world.cameras3d.modify(stage.camera, world.change_tick) { c => c.active = false }
+    for e in stage.solids { set_visible(mut world, e, false) }
+    for e in stage.puffs { set_visible(mut world, e, false) }
+    for b in stage.buckets { set_visible(mut world, b.entity, false) }
+    for b in stage.crowd { set_visible(mut world, b.entity, false) }
+    stage.people_shown = 0
+}
+
+/// The camera, and what the whole scene shares: the hour, the sun, and where the eye is.
+priv fn look_out(mut world: bevy.EcsWorld, mut stage: WalkStage, mut commands: bevy.Commands, f: walk.WalkFrame) {
+    let c = f.camera
+    let eyes = bevy.Camera3d { position: c.eye, target: c.eye.add(c.forward), up: c.up, fovy: walk.FOVY, near: walk.NEAR, far: walk.FAR }
+    if world.cameras3d.contains(stage.camera) { let _ = world.insert_camera3d(stage.camera, eyes) } else { commands.insert_camera3d(stage.camera, eyes) }
+    let v: view walk.View = f.viewpoint
+    let day = v.light.phase
+    for material in [stage.ground, stage.sky, stage.shade] { world.assets.set_uniform(material, "Day", .Vec4(day.x, day.y, day.z, day.w)) }
+    world.assets.set_uniform(stage.ground, "Sun", .Vec3(v.sun.x, v.sun.y, v.sun.z))
+    world.assets.set_uniform(stage.ground, "Eye", .Vec3(v.eye.x, v.eye.y, v.eye.z))
+    world.assets.set_uniform(stage.ground, "Haze", .F32(v.haze))
+    world.assets.set_uniform(stage.sky, "Horizon", .F32(f.horizon))
+    world.assets.set_uniform(stage.contact, "Strength", .F32(f.contact_strength))
+    world.assets.set_uniform(stage.contact, "Eye", .Vec2(v.eye.x, v.eye.y))
+}
+
+/// Passes draw in order; what a pass merges comes before what it draws one by one.
+priv fn layer_of(pass: walk.Pass, is_merged: bool) -> u8 { (pass.index() * 2 + (if is_merged { 0 } else { 1 })).to_u8() }
+
+priv fn place_draws(mut world: bevy.EcsWorld, mut stage: WalkStage, mut commands: bevy.Commands, s: walk.WalkScene, f: walk.WalkFrame, art: Art) {
+    for b in mut stage.buckets { b.ids.clear() }
+    stage.drawn = f.draws.len()
+    let solids: u64 = 0
+    let puffs: u64 = 0
+    let people: u64 = 0
+    let loose: u64 = 0
+    for i in 0..f.draws.len() {
+        let d: view walk.InstanceParams = f.draws[i]
+        let .Some((texture, uv)) = surface_texture(mut world.assets, mut stage, s, art, d.surface) else { continue }
+        if d.surface is .Particle(_) {
+            show_puff(mut world, mut stage, mut commands, puffs, s.mesh(f, d.mesh_id), texture, layer_of(d.pass, true))
+            puffs += 1
+            continue
+        }
+        if d.pass == .Actors && d.surface is .Sprite(_) {
+            show_actor(mut world, mut stage, mut commands, people, s.mesh(f, d.mesh_id), f.camera.right, texture, uv, layer_of(d.pass, true))
+            people += 1
+            continue
+        }
+        if is_plain(d) {
+            let k = bucket_of(mut world, mut stage.buckets, mut commands, stage.ground, layer_of(d.pass, true), texture, d.lighting.index().to_f32(), d.mesh_id >= walk.FRAME_BASE)
+            stage.buckets[k].ids.push((d.mesh_id, uv))
+            continue
+        }
+        let mesh = gpu_mesh(mut world.assets, mut stage, s, f, d.mesh_id, mut loose)
+        show_solid(mut world, mut stage, mut commands, solids, d, mesh, texture)
+        solids += 1
+    }
+    fill_buckets(mut world, mut stage, s, f)
+    for i in solids..stage.solids.len() { set_visible(mut world, stage.solids[i], false) }
+    for i in puffs..stage.puffs.len() { set_visible(mut world, stage.puffs[i], false) }
+    stage.people_shown = people
+}
+
+/// Whether a draw is in world space, opaque and like its neighbours, so that it can be merged.
+priv fn is_plain(d: walk.InstanceParams) -> bool {
+    d.surface is .White | .Resident { .. } | .Sprite(_) && d.blend == .None && d.depth_test && d.depth_write && !d.aloft && d.cull_face == .Nothing && d.cut == walk.OPEN_CUT && d.lamp == math.Vec4.ZERO && d.ghost == math.Vec4.ZERO && d.condition == math.Vec4.ZERO && d.model == scene.IDENTITY
+}
+
+/// The texture of a surface and the part of it to use: left, top, width and height from 0 to 1. None
+/// while it isn't baked.
+priv fn surface_texture(mut a: bevy.Assets, mut stage: WalkStage, s: walk.WalkScene, art: Art, surface: walk.Surface) -> Option<(bevy.TextureHandle, [f32; 4])> {
+    let whole = [0.0f32, 0.0, 1.0, 1.0]
+    match surface {
+        .White | .Sky | .Contact => .Some((bevy.TextureHandle.WHITE, whole))
+        .Linen => .Some((stage.sheets[2], whole))
+        .Particle(brush) => .Some((stage.brushes[brush_index(brush)], whole))
+        .Shadow(id) => {
+            if stage.shades.get_cloned(id) is .Some(t) { return .Some((t, whole)) }
+            let t = a.add_texture(sunlight.WIDTH.to_u32(), sunlight.SIDE.to_u32(), s.models.shades[id].pixels.clone(), platform.TextureOptions { filter: .Linear, wrap: .Clamp })
+            stage.shades.insert(id, t)
+            .Some((t, whole))
+        }
+        .Sprite(which) => match which {
+            .Settlers => .Some((stage.sheets[0], whole))
+            .Animals => .Some((stage.sheets[1], whole))
+            .Ware(w) => {
+                let job: pixfolk.BakeJob = .Ware(w)
+                let .Some(figure) = art.figures.get_view(job.slot()) else { return .None }
+                .Some(cut_uv(figure.bodies[0]))
+            }
+        }
+        .Resident { job, id, shirt } => {
+            let .Some(figure) = art.figures.get_view(job.slot()) else { return .None }
+            if !shirt { return .Some(cut_uv(figure.bodies[id.to_u64() % figure.bodies.len()])) }
+            let .Some(cloth) = figure.shirt else { return .None }
+            .Some(cut_uv(cloth))
+        }
+    }
+}
+
+priv fn cut_uv(c: Cut) -> (bevy.TextureHandle, [f32; 4]) {
+    let p = c.piece
+    (p.texture, [p.rect.x / p.sheet, p.rect.y / p.sheet, p.rect.w / p.sheet, p.rect.h / p.sheet])
+}
+
+/// The mesh on the GPU, uploaded the first time, or for this frame only.
+priv fn gpu_mesh(mut a: bevy.Assets, mut stage: WalkStage, s: walk.WalkScene, f: walk.WalkFrame, id: u64, mut loose: u64) -> bevy.LitMeshHandle {
+    if id < walk.LAYOUT_BASE && stage.lasting.get_cloned(id) is .Some(mesh) { return mesh }
+    if id >= walk.LAYOUT_BASE && id < walk.FRAME_BASE && stage.layout.get_cloned(id) is .Some(mesh) { return mesh }
+    let m = s.mesh(f, id)
+    let vertices = [lit_vertex(v) for v in m.vertices]
+    let indices = bevy.Indices.U32(m.indices.clone())
+    if id < walk.FRAME_BASE {
+        let mesh = a.add_lit_mesh(vertices, indices)
+        if id < walk.LAYOUT_BASE { stage.lasting.insert(id, mesh) } else { stage.layout.insert(id, mesh) }
+        return mesh
+    }
+    if loose == stage.loose.len() { stage.loose.push(a.add_lit_mesh(vertices, indices)) } else { a.set_lit_mesh(stage.loose[loose], vertices, indices) }
+    loose += 1
+    stage.loose[loose - 1]
+}
+
+// --------------------------------------------------------------- entities
+
+/// The `i`th entity of a pool, spawned the first time.
+priv fn pooled(mut world: bevy.EcsWorld, mut pool: Vec<bevy.Entity>, mut commands: bevy.Commands, i: u64) -> (bevy.Entity, bool) {
+    if i < pool.len() {
+        set_visible(mut world, pool[i], true)
+        return (pool[i], false)
+    }
+    let e = commands.spawn()
+    pool.push(e)
+    (e, true)
+}
+
+priv fn show_solid(mut world: bevy.EcsWorld, mut stage: WalkStage, mut commands: bevy.Commands, i: u64, d: walk.InstanceParams, mesh: bevy.LitMeshHandle, texture: bevy.TextureHandle) {
+    let material = match d.surface {
+        .Sky => stage.sky
+        .Shadow(_) => stage.shade
+        .Contact => stage.contact
+        _ => stage.ground
+    }
+    let look = bevy.LitMesh3d {
+        mesh
+        material
+        texture: .Some(texture)
+        layer: layer_of(d.pass, false)
+        cull: match d.cull_face {
+            .Nothing => .Nothing
+            .Front => .Front
+            .Back => .Back
+        }
+        depth_test: d.depth_test
+        depth_write: d.depth_write
+        blend: match d.blend {
+            .None => .None
+            .Alpha => .Alpha
+            .Contact => .Contact
+        }
+    }
+    if material == stage.ground { look.uniforms = instance_uniforms(d.lighting.index().to_f32(), d.cut, d.lamp, d.ghost, d.condition, d.aloft) }
+    let at = bevy.Transform3d { matrix: .Some(d.model) }
+    let link = WalkLink { pass: d.pass.index(), index: i }
+    let (e, is_new) = pooled(mut world, mut stage.solids, mut commands, i)
+    stage.links.insert(e, link, world.change_tick)
+    if is_new {
+        commands.insert_transform3d(e, at)
+        commands.insert_lit_mesh3d(e, look)
+    } else {
+        let _ = world.insert_transform3d(e, at)
+        let _ = world.insert_lit_mesh3d(e, look)
+    }
+}
+
+/// What one draw of the scene's shader has to itself. `look_out` sets the rest.
+priv fn instance_uniforms(lighting: f32, cut: f32, lamp: math.Vec4, ghost: math.Vec4, condition: math.Vec4, aloft: bool) -> Vec<(str, bevy.UniformVal)> {
+    let all: fn(math.Vec4) -> bevy.UniformVal = { v => .Vec4(v.x, v.y, v.z, v.w) }
+    [
+        ("Cut", .F32(cut)), ("Lamp", all(lamp)), ("Ghost", all(ghost)), ("Condition", all(condition))
+        ("Occluded", .F32(lighting)), ("Aloft", .F32(if aloft { 1.0 } else { 0.0 }))
+    ]
+}
+
+/// A puff of smoke, a spark or a glow: a square that faces the camera.
+priv fn show_puff(mut world: bevy.EcsWorld, mut stage: WalkStage, mut commands: bevy.Commands, i: u64, quad: walk.Mesh, texture: bevy.TextureHandle, layer: u8) {
+    let a = quad.vertices[0]
+    let c = quad.vertices[2]
+    let b = quad.vertices[1]
+    let high = math.Vec3.new(a.x - b.x, a.y - b.y, a.z - b.z).length()
+    let look = bevy.Billboard3d {
+        position: math.Vec3.new((a.x + c.x) * 0.5, (a.y + c.y) * 0.5, (a.z + c.z) * 0.5)
+        size: (high, high)
+        texture
+        color: bevy.Color.from_rgba8(a.r, a.g, a.b, a.a)
+        bottom_anchored: false
+        layer
+    }
+    let (e, is_new) = pooled(mut world, mut stage.puffs, mut commands, i)
+    if is_new { commands.insert_billboard3d(e, look) } else { let _ = world.insert_billboard3d(e, look) }
+}
+
+/// A person, animal or ware, from the upright square `walk` made for it.
+priv fn show_actor(mut world: bevy.EcsWorld, mut stage: WalkStage, mut commands: bevy.Commands, i: u64, quad: walk.Mesh, right: math.Vec3, texture: bevy.TextureHandle, uv: [f32; 4], layer: u8) {
+    // Top left, bottom left, bottom right, top right.
+    let a = quad.vertices[0]
+    let b = quad.vertices[1]
+    let c = quad.vertices[2]
+    let across = math.Vec3.new(c.x - b.x, c.y - b.y, c.z - b.z)
+    let (tw, th) = world.assets.texture_size(texture)
+    let (w, h) = (tw.to_f32(), th.to_f32())
+    let look = bevy.Billboard3d {
+        position: math.Vec3.new((b.x + c.x) * 0.5, (b.y + c.y) * 0.5, b.z)
+        size: (across.length(), a.z - b.z)
+        texture
+        rect: .Some(bevy.Rect.new((uv[0] + a.u * uv[2]) * w, (uv[1] + a.v * uv[3]) * h, (c.u - a.u) * uv[2] * w, (c.v - a.v) * uv[3] * h))
+        color: bevy.Color.from_rgba8(a.r, a.g, a.b, a.a)
+        flip_x: across.dot(right) < 0.0
+        layer
+    }
+    if i < stage.people.len() {
+        let _ = world.insert_billboard3d(stage.people[i], look)
+        return
+    }
+    let e = commands.spawn()
+    stage.people.push(e)
+    stage.actors.insert(e, ActorLink { index: i.to_u32() }, world.change_tick)
+    commands.insert_visibility(e, bevy.Visibility { visible: false })
+    commands.insert_billboard3d(e, look)
+}
+
+// ----------------------------------------------------------------- merged
+
+priv fn bucket_of(mut world: bevy.EcsWorld, mut buckets: Vec<Bucket>, mut commands: bevy.Commands, material: bevy.MaterialHandle, layer: u8, texture: bevy.TextureHandle, lighting: f32, is_loose: bool) -> u64 {
+    for i in 0..buckets.len() {
+        let b: view Bucket = buckets[i]
+        if b.layer == layer && b.texture == texture && b.lighting == lighting && b.is_loose == is_loose { return i }
+    }
+    let mesh = world.assets.add_lit_mesh([platform.LitVertex { x: 0.0, y: 0.0, z: 0.0, u: 0.0, v: 0.0 }], .U32([]))
+    let entity = commands.spawn()
+    commands.insert_transform3d(entity, bevy.Transform3d {})
+    commands.insert_visibility(entity, bevy.Visibility {})
+    commands.insert_lit_mesh3d(entity, bevy.LitMesh3d {
+        mesh, material, texture: .Some(texture), layer
+        uniforms: instance_uniforms(lighting, walk.OPEN_CUT, math.Vec4.ZERO, math.Vec4.ZERO, math.Vec4.ZERO, false)
+    })
+    buckets.push(Bucket { layer, texture, lighting, is_loose, entity, mesh })
+    buckets.len() - 1
+}
+
+priv fn fill_buckets(mut world: bevy.EcsWorld, mut stage: WalkStage, s: walk.WalkScene, f: walk.WalkFrame) {
+    for i in 0..stage.buckets.len() {
+        let is_used = !stage.buckets[i].ids.is_empty()
+        set_visible(mut world, stage.buckets[i].entity, is_used)
+        if !is_used { continue }
+        let hash: u64 = 1
+        for (id, _) in stage.buckets[i].ids { hash = sim.mix64(hash ^ id) }
+        if !stage.buckets[i].is_loose && hash == stage.buckets[i].hash { continue }
+        stage.buckets[i].hash = hash
+        let vertices: Vec<platform.LitVertex> = []
+        let indices: Vec<u32> = []
+        for (id, uv) in stage.buckets[i].ids {
+            let base = vertices.len().to_u32()
+            let m = s.mesh(f, id)
+            for v in m.vertices { vertices.push(platform.LitVertex { u: uv[0] + v.u * uv[2], v: uv[1] + v.v * uv[3], ..lit_vertex(v) }) }
+            for k in m.indices { indices.push(base + k) }
+        }
+        world.assets.set_lit_mesh(stage.buckets[i].mesh, vertices, .U32(indices))
+    }
+}
+
+/// Draws the actors' billboards upright in the scene's own light, one mesh for all that share a
+/// texture. Depth settles which is in front; a shirt lies on its body because it comes after.
+priv fn draw_actors(mut world: bevy.EcsWorld, mut game: Game, mut commands: bevy.Commands) {
+    if game.walking.is_none() { return }
+    let .Some((_, eyes)) = world.active_camera3d() else { return }
+    let right = eyes.target.sub(eyes.position).cross(math.Vec3.Z).normalize_or_zero()
+    let crowd = std.mem.take(mut game.stage.crowd)
+    let quads: Vec<Vec<platform.LitVertex>> = [Vec.new() for _ in crowd]
+    for i in 0..std.num.min(game.stage.people_shown, game.stage.people.len()) {
+        let .Some(found) = world.billboards3d.get_view(game.stage.people[i]) else { continue }
+        let b: bevy.Billboard3d = found.to_owned()
+        let k = bucket_of(mut world, mut crowd, mut commands, game.stage.ground, b.layer, b.texture, 0.0, true)
+        if k == quads.len() { quads.push([]) }
+        push_actor(mut quads[k], b, right, world.assets.texture_size(b.texture))
+    }
+    for k in 0..crowd.len() {
+        set_visible(mut world, crowd[k].entity, !quads[k].is_empty())
+        if quads[k].is_empty() { continue }
+        let indices: Vec<u32> = []
+        for q in 0..quads[k].len() / 4 { for j in [0u32, 1, 2, 0, 2, 3] { indices.push(q.to_u32() * 4 + j) } }
+        world.assets.set_lit_mesh(crowd[k].mesh, std.mem.take(mut quads[k]), .U32(indices))
+    }
+    game.stage.crowd = crowd
+}
+
+priv fn push_actor(mut out: Vec<platform.LitVertex>, b: bevy.Billboard3d, right: math.Vec3, sheet: (u32, u32)) {
+    let r = b.rect ?? bevy.Rect.new(0.0, 0.0, sheet.0.to_f32(), sheet.1.to_f32())
+    let (u0, v0) = (r.x / sheet.0.to_f32(), r.y / sheet.1.to_f32())
+    let (u1, v1) = ((r.x + r.w) / sheet.0.to_f32(), (r.y + r.h) / sheet.1.to_f32())
+    let (left, end) = if b.flip_x { (u1, u0) } else { (u0, u1) }
+    let half = right.scale(b.size.0 * 0.5)
+    let (red, green, blue, alpha) = b.color.to_u8()
+    for (side, z, u, v) in [(-1.0f32, b.size.1, left, v0), (-1.0, 0.0, left, v1), (1.0, 0.0, end, v1), (1.0, b.size.1, end, v0)] {
+        let p = b.position.add(half.scale(side))
+        out.push(platform.LitVertex { x: p.x, y: p.y, z: p.z + z, u, v, r: red, g: green, b: blue, a: alpha })
+    }
+}

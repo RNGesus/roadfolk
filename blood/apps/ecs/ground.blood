@@ -2,6 +2,9 @@
 /// the tools draw there. Also the time of day in every material that knows it.
 namespace ecs
 
+/// Soil and trodden yards lie on the terrain, under the roads.
+priv const YARD_DEPTH: f32 = 0.5
+
 pub struct Ground {
     pub terrain: bevy.Entity = bevy.Entity.PLACEHOLDER
     priv terrain_meshes: Vec<bevy.LitMeshHandle> = []
@@ -37,6 +40,7 @@ priv fn spawn_ground(mut world: bevy.EcsWorld, mut game: Game, mut commands: bev
 
 /// Builds the road mesh again when a road, flag or building changed the network, and only then.
 priv fn sync_ground(mut world: bevy.EcsWorld, mut game: Game, mut commands: bevy.Commands) {
+    if game.walking.is_some() { return }
     if game.ground.is_stale {
         game.ground.is_stale = false
         game.ground.roads_drawn = .None
@@ -58,8 +62,9 @@ priv fn sync_ground(mut world: bevy.EcsWorld, mut game: Game, mut commands: bevy
     }
 }
 
-/// The sun, the clouds and the waves: uniforms of the terrain, shadow and grading materials.
+/// The sun, the clouds and the waves: uniforms of every material that knows the time.
 priv fn sync_light(mut world: bevy.EcsWorld, mut game: Game, mut _commands: bevy.Commands) {
+    if game.walking.is_some() { return }
     let light = scene.Light.at(game.sim.tick)
     let toward = light.ground()
     let art: view Art = game.art
@@ -71,5 +76,5 @@ priv fn sync_light(mut world: bevy.EcsWorld, mut game: Game, mut _commands: bevy
     let tint = light.shadow_tint()
     world.assets.set_uniform(art.shadow, "Tint", .Vec4(tint.x, tint.y, tint.z, tint.w))
     let day = light.phase
-    world.assets.set_uniform(art.composite, "Day", .Vec4(day.x, day.y, day.z, day.w))
+    for material in [art.composite, art.surface, art.shade] { world.assets.set_uniform(material, "Day", .Vec4(day.x, day.y, day.z, day.w)) }
 }
