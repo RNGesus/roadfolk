@@ -1,0 +1,380 @@
+/// Read-only steering queries. All walkability and visibility tests go through the
+/// same obstacles, slide and pick ray used by Walk.input and Camera.pick.
+namespace walk
+
+priv const DIRECTIONS: [u64; 6] = [0, 1, 2, 6, 7, 8]
+
+priv fn segment_distance(a: math.Vec2, b: math.Vec2, p: math.Vec2, epsilon: f32 = 0.001) -> f32 {
+    let line = b.sub(a)
+    let t = (p.sub(a).dot(line) / line.dot(line).max(epsilon)).clamp(0.0, 1.0)
+    length(p.sub(a.add(line.scale(t))))
+}
+
+priv fn walls_near(o: Obstacles, a: math.Vec2, b: math.Vec2) -> bool {
+    for r in o.ruins {
+        if segment_distance(a, b, r.center.truncate(), 0.000001) > r.reach + STEP { continue }
+        for (c, radius) in r.circles {
+            if segment_distance(a, b, c, 0.000001) < radius + BODY * 0.5 { return true }
+        }
+    }
+    for box in o.buildings {
+        if segment_distance(a, b, box.origin.truncate(), 0.000001) < 1.41421356 * (box.half + BODY) { return true }
+    }
+    false
+}
+
+/// Bits 0..5 follow the six neighbours, 6..11 pass between two adjacent neighbours.
+pub fn across(map: sim.Map, n: u32, d: u64) -> Option<u32> {
+    if d < 6 { return map.neighbor(n, d) }
+    if d >= 12 { return .None }
+    let .Some(m) = map.neighbor(n, d - 6) else { return .None }
+    map.neighbor(m, (d - 5) % 6)
+}
+
+priv fn leaves(map: sim.Map, o: Obstacles, start: math.Vec2, to: u32, turn: f32) -> bool {
+    let pos = start
+    let delta = point(map, to).truncate().sub(pos)
+    let step = rotate(axis(turn), live3d.unit2(delta)).scale(29.0).scale(1.0 / 60.0)
+    let frames = (length(delta) / length(step).max(0.001)).ceil().to_u64()
+    for _ in 0..frames {
+        let next = o.slide(map, pos, step)
+        if next == pos { return false }
+        pos = next
+        if surface(map, pos) is .Some((n, _)) && n == to { return true }
+    }
+    false
+}
+
+priv fn straight(map: sim.Map, o: Obstacles, a: math.Vec2, b: math.Vec2) -> bool {
+    let dist = length(b.sub(a))
+    let samples = if walls_near(o, a, b) { (dist / 0.5).ceil().to_u64() } else { 4 * (dist / STEP).round().max(1.0).to_u64() }
+    for i in 1..samples {
+        if o.obstruction(map, a.lerp(b, i.to_f32() / samples.to_f32())) > 0.0 { return false }
+    }
+    true
+}
+
+pub fn WalkPose.walk_grid(p: WalkPose, map: sim.Map, o: Obstacles) -> Vec<u16> {
+    let start = p.node(map)
+    let open = [n == start || o.obstruction(map, point(map, n).truncate()) <= 0.0 for n in 0..map.len()]
+    let edges: Vec<u16> = Vec.filled(map.len().to_u64(), 0)
+    for n in 0..map.len() {
+        if !open[n] { continue }
+        for d in DIRECTIONS {
+            let .Some(m) = across(map, n, d) else { continue }
+            if !open[m] { continue }
+            if m == start || n == start {
+                let to = if m == start { n } else { m }
+                if !leaves(map, o, p.pos, to, 0.0) { continue }
+                if d >= 6 && (!leaves(map, o, p.pos, to, -0.08) || !leaves(map, o, p.pos, to, 0.08)) { continue }
+            } else if !straight(map, o, point(map, n).truncate(), point(map, m).truncate()) { continue }
+            edges[n] |= 1u16 << d.to_u16()
+            edges[m] |= 1u16 << (d + 3).to_u16()
+        }
+    }
+    edges
+}
+
+/// Dijkstra in thousandths of a step. Equal-cost paths retain insertion order.
+pub fn routes(map: sim.Map, start: u32, edges: [u16]) -> (Vec<u32>, Vec<u32>) {
+    let cost = Vec.filled(edges.len(), std.u32.MAX)
+    let parent = Vec.filled(edges.len(), std.u32.MAX)
+    let order: Vec<u32> = []
+    let queue: std.BinaryHeap<std.Reverse<(u32, u32, u32)>> = std.BinaryHeap.new()
+    queue.push(std.Reverse.new((0, 0, start)))
+    let pushed: u32 = 1
+    cost[start] = 0
+    parent[start] = start
+    while queue.pop() is .Some(top) {
+        let (c, _, n) = top.value
+        if c > cost[n] { continue }
+        order.push(n)
+        for d in 0..12 {
+            if (edges[n] & (1u16 << d.to_u16())) == 0 { continue }
+            let .Some(m) = across(map, n, d) else { continue }
+            let total = c + (if d < 6 { 1000 } else { 1732 })
+            if total < cost[m] {
+                cost[m] = total
+                parent[m] = n
+                queue.push(std.Reverse.new((total, pushed, m)))
+                pushed += 1
+            }
+        }
+    }
+    (order, parent)
+}
+
+pub fn region_entries(map: sim.Map, regions: sim.Regions, order: [u32]) -> Vec<Option<u32>> {
+    let entries: Vec<Option<u32>> = Vec.filled(regions.all().len(), .None)
+    for n in order {
+        let id = regions.at(n)
+        if entries[id].is_some() { continue }
+        let ns = map.neighbors(n)
+        if !ns.items().any({ m => regions.at(m) != id }) { entries[id] = .Some(n) }
+    }
+    entries
+}
+
+priv fn ruin_view(world: sim.World, o: Obstacles, order: [u32], ruin: sim.Ruin) -> Option<(u32, f32)> {
+    let map = world.map
+    let center = point(map, ruin.node)
+    let r = ruin.kind.radius()
+    let tried: u32 = 0
+    for n in order {
+        let dist = map.dist(n, ruin.node)
+        if dist <= r || dist > r + 2 { continue }
+        if tried == 16 { break }
+        tried += 1
+        let eyes: Vec<math.Vec3> = []
+        for d in [math.Vec2.ZERO, math.Vec2.X, math.Vec2.Y, math.Vec2.new(-1.0, 0.0), math.Vec2.new(0.0, -1.0)] {
+            let xy = point(map, n).truncate().add(d.scale(4.0))
+            if surface(map, xy) is .Some((m, z)) && (m == n || d == math.Vec2.ZERO) { eyes.push(xy.extend(z + EYE)) }
+        }
+        if eyes.is_empty() { continue }
+        for up in [8.0f32, 3.0, 0.5] {
+            let pitch = live3d.unit3(center.add(math.Vec3.Z.scale(up)).sub(eyes[0])).z.asin()
+            let works = for eye in eyes {
+                let flat = live3d.unit2(center.sub(eye).truncate())
+                let dir = flat.scale(pitch.cos()).extend(pitch.sin())
+                if o.hit(map, eye, dir) is .Some(h) && world.ruins.at(h) is .Some(hit) && hit.node == ruin.node { continue }
+                break false
+            } else { true }
+            if works { return .Some((n, pitch)) }
+        }
+    }
+    .None
+}
+
+pub fn WalkPose.landmark_views(p: WalkPose, world: sim.World, o: Obstacles, regions: sim.Regions, edges: [u16]) -> (Vec<Option<u32>>, Vec<Option<(u32, f32)>>) {
+    let (order, _) = routes(world.map, p.node(world.map), edges)
+    (region_entries(world.map, regions, order), [ruin_view(world, o, order, r) for r in world.ruins.all()])
+}
+
+/// At a crest the ray can skip the vertex. Try the near edge of the tile first.
+pub fn aims(map: sim.Map, target: u32, eye: math.Vec2) -> Vec<math.Vec3> {
+    let center = point(map, target)
+    let toward = live3d.unit2(eye.sub(center.truncate()))
+    if toward == math.Vec2.ZERO { toward = math.Vec2.X }
+    let out: Vec<math.Vec3> = []
+    for i in [0i32, 1, -1, 2, -2, 3] {
+        let xy = center.truncate().add(rotate(toward, axis(i.to_f32() * (std.f32.PI / 3.0))).scale(4.5))
+        if surface(map, xy) is .Some((n, z)) && n == target { out.push(xy.extend(z)) }
+        if i == 0 { out.push(center) }
+    }
+    out
+}
+
+pub fn Camera.agent_positions(cam: Camera, world: sim.World, o: Obstacles) -> Vec<Option<math.Vec2>> {
+    let map = world.map
+    let positions = cam.screen_positions(map)
+    let .Some((start, _)) = surface(map, cam.eye.truncate()) else { return positions }
+    for n in world.nodes_within(start, 6) {
+        if positions[n].is_none() { continue }
+        for aim in aims(map, n, cam.eye.truncate()) {
+            let .Some(at) = cam.project(aim) else { continue }
+            let pixel = math.Vec2.new(at.x.round(), at.y.round())
+            if cam.pick(map, o, pixel) == .Some(n) {
+                positions[n] = .Some(pixel)
+                break
+            }
+        }
+    }
+    positions
+}
+
+pub struct Focus {
+    pub near: u32
+    pub to: Vec<u32> = []
+}
+
+pub fn Focus.parse(map: sim.Map, numbers: [i32]) -> Option<Focus> {
+    if numbers.len() < 2 { return .None }
+    let f = Focus { near: 0 }
+    for i in 0..numbers.len() / 2 {
+        let (x, y) = (numbers[2 * i], numbers[2 * i + 1])
+        if x < 0 || y < 0 || x.to_u32() >= map.w || y.to_u32() >= map.h {
+            if i == 0 { return .None }
+            continue
+        }
+        let n = map.node(x.to_u32(), y.to_u32())
+        if i == 0 { f.near = n } else { f.to.push(n) }
+    }
+    .Some(f)
+}
+
+priv fn nearby(world: sim.World, start: u32, pos: math.Vec2) -> Vec<u32> {
+    let nodes = world.nodes_within(start, 12)
+    nodes.sort_by { a, b =>
+        let x = point(world.map, a).truncate().sub(pos)
+        let y = point(world.map, b).truncate().sub(pos)
+        if x.dot(x) < y.dot(y) { .Less } else if x.dot(x) > y.dot(y) { .Greater } else { Ord.cmp(a, b) }
+    }
+    nodes
+}
+
+@derive(Copy, Eq)
+pub enum Aim { Ground, Building(sim.BuildingKind), Flag }
+
+pub fn WalkPose.stand(p: WalkPose, world: sim.World, o: Obstacles, order: [u32], target: u32, aim: Aim) -> Option<u32> {
+    let map = world.map
+    let start = p.node(map)
+    let end = point(map, target)
+    for n in order {
+        let eye = point(map, n)
+        if n == start {
+            if o.obstruction(map, eye.truncate()) > 0.0 { continue }
+            eye = grounded(map, p.pos)
+        }
+        eye.z += EYE
+        let delta = end.sub(eye)
+        let steps = length(delta.truncate()) / STEP
+        let limit: f32 = if aim == .Flag { 4.5 } else { 2.8 }
+        if steps < 0.9 || steps > limit || delta.z.abs() >= steps * STEP * 0.4 { continue }
+        if aim is .Building(k) && !build_clear(world, k, target, eye.truncate()) { continue }
+        for at in aims(map, target, eye.truncate()) {
+            if o.hit(map, eye, live3d.unit3(at.sub(eye))) == .Some(target) { return .Some(n) }
+        }
+    }
+    .None
+}
+
+/// Mirror the 40-edge sim road search with the future footprint marked unavailable.
+pub fn connectable(world: sim.World, dist: [u32], kind: sim.BuildingKind, site: u32, targetable: u32 -> bool) -> bool {
+    let .Some(gate) = world.building_gate(kind, site) else { return false }
+    if world.flag_at(gate) is .Some(id) && dist[id] != sim.UNREACHABLE { return true }
+    if world.map.road[gate] is .Some(id) && dist[world.roads[id].ends[0]] != sim.UNREACHABLE { return true }
+    let seen: Vec<bool> = Vec.filled(world.map.len().to_u64(), false)
+    for n in world.footprint(kind.size(), site) { seen[n] = true }
+    seen[site] = true
+    seen[gate] = true
+    let queue: Vec<(u32, u32)> = [(gate, 0)]
+    let head: u64 = 0
+    while head < queue.len() {
+        let (n, depth) = queue[head]
+        head += 1
+        let ns = world.map.neighbors(n)
+        for next in ns.items() {
+            if seen[next] { continue }
+            seen[next] = true
+            if world.flag_at(next) is .Some(id) {
+                if dist[id] != sim.UNREACHABLE && targetable(next) { return true }
+            } else if depth + 1 < 40 && world.road_open(next) { queue.push((next, depth + 1)) }
+        }
+    }
+    false
+}
+
+priv fn at_node(map: sim.Map, start: u32, pos: math.Vec2, n: u32) -> math.Vec2 {
+    if n == start { pos } else { point(map, n).truncate() }
+}
+
+priv fn WalkPose.can_link(p: WalkPose, world: sim.World, o: Obstacles, edges: [u16], dist: [u32], kind: sim.BuildingKind, site: u32, from: u32) -> bool {
+    let map = world.map
+    let start = p.node(map)
+    let center = point(map, site).truncate()
+    let .Some(g) = world.building_gate(kind, site) else { return false }
+    let gate = point(map, g).truncate()
+    let radius = (live3d.footprint_half(kind.size()) + WALL_REACH) * 1.41421356
+    let order: Vec<u32> = []
+    connectable(world, dist, kind, site, { flag =>
+        if order.is_empty() {
+            let after = edges.to_vec()
+            for n in world.nodes_within(site, 4) {
+                for d in DIRECTIONS {
+                    if (after[n] & (1u16 << d.to_u16())) == 0 { continue }
+                    let .Some(m) = across(map, n, d) else { continue }
+                    if segment_distance(at_node(map, start, p.pos, n), at_node(map, start, p.pos, m), center) < radius + BODY {
+                        after[n] &= std.u16.MAX ^ (1u16 << d.to_u16())
+                        after[m] &= std.u16.MAX ^ (1u16 << (d + 3).to_u16())
+                    }
+                }
+            }
+            order = routes(map, from, after).0
+        }
+        let end = point(map, flag).truncate()
+        let visible: Vec<u32> = []
+        for n in order {
+            let a = at_node(map, start, p.pos, n)
+            if segment_distance(a, end, center) >= radius && segment_distance(a, end, gate) >= 1.6 { visible.push(n) }
+        }
+        p.stand(world, o, visible, flag, .Flag).is_some()
+    })
+}
+
+priv fn WalkPose.origin(p: WalkPose, map: sim.Map, focus: Option<Focus>) -> (u32, math.Vec2, u64) {
+    if focus is .Some(f) { (f.near, point(map, f.near).truncate(), 64) } else { (p.node(map), p.pos, 32) }
+}
+
+pub fn WalkPose.build_sites(p: WalkPose, world: sim.World, o: Obstacles, edges: [u16], dist: [u32], kind: sim.BuildingKind, focus: Option<Focus> = .None) -> Vec<(u32, u32)> {
+    let order = routes(world.map, p.node(world.map), edges).0
+    let (start, pos, limit) = p.origin(world.map, focus)
+    let sites: Vec<(u32, u32)> = []
+    for n in nearby(world, start, pos) {
+        if !world.can_place(kind, n) || !build_clear(world, kind, n, p.pos) { continue }
+        let .Some(from) = p.stand(world, o, order, n, .Building(kind)) else { continue }
+        if p.can_link(world, o, edges, dist, kind, n, from) { sites.push((n, from)) }
+        if sites.len() == limit { break }
+    }
+    sites
+}
+
+pub fn WalkPose.flag_sites(p: WalkPose, world: sim.World, o: Obstacles, edges: [u16], focus: Option<Focus> = .None) -> Vec<(u32, u32, [u32; 2])> {
+    let order = routes(world.map, p.node(world.map), edges).0
+    let (start, pos, limit) = p.origin(world.map, focus)
+    let sites: Vec<(u32, u32, [u32; 2])> = []
+    for n in nearby(world, start, pos) {
+        if !world.can_place_flag(n) { continue }
+        let .Some(id) = world.map.road[n] else { continue }
+        let ends = world.roads[id].ends
+        if p.stand(world, o, order, n, .Ground) is .Some(s) { sites.push((n, s, [world.flags[ends[0]].node, world.flags[ends[1]].node])) }
+        if sites.len() == limit { break }
+    }
+    sites
+}
+
+pub fn WalkPose.open_flag_sites(p: WalkPose, world: sim.World, o: Obstacles, edges: [u16], focus: Focus) -> Vec<(u32, u32)> {
+    let order = routes(world.map, p.node(world.map), edges).0
+    let sites: Vec<(u32, u32)> = []
+    for n in nearby(world, focus.near, point(world.map, focus.near).truncate()) {
+        if !world.can_place_flag(n) || world.map.road[n].is_some() { continue }
+        if p.stand(world, o, order, n, .Ground) is .Some(s) { sites.push((n, s)) }
+        if sites.len() == 32 { break }
+    }
+    sites
+}
+
+pub struct RoadTargets {
+    pub ends: Vec<(u32, u32)> = []
+    pub missing: Vec<(u32, str)> = []
+}
+
+pub fn WalkPose.road_targets(p: WalkPose, world: sim.World, o: Obstacles, edges: [u16], start: u32, dist: [u32], wanted: [u32]) -> RoadTargets {
+    let order = routes(world.map, p.node(world.map), edges).0
+    let out = RoadTargets {}
+    for n in wanted {
+        let why = if world.flag_at(n) is .Some(id) {
+            if dist[id] == sim.UNREACHABLE { "not linked" }
+            else if n == start { "road start" }
+            else if world.find_road_path(start, n).is_none() { "no road path" }
+            else if p.stand(world, o, order, n, .Flag) is .Some(s) {
+                out.ends.push((n, s))
+                continue
+            } else { "no viewpoint" }
+        } else { "no flag" }
+        out.missing.push((n, why))
+    }
+    let flags: Vec<(u32, u64)> = []
+    for i in 0..world.flags.len() {
+        let n = world.flags[i].node
+        if dist[i] != sim.UNREACHABLE && !wanted.any({ target => target == n }) { flags.push((world.map.dist(start, n), i)) }
+    }
+    flags.sort()
+    let limit = out.ends.len() + 16
+    for (_, i) in flags {
+        let n = world.flags[i].node
+        if world.find_road_path(start, n).is_none() { continue }
+        if p.stand(world, o, order, n, .Flag) is .Some(s) { out.ends.push((n, s)) }
+        if out.ends.len() == limit { break }
+    }
+    out
+}

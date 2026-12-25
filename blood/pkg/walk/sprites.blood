@@ -1,0 +1,345 @@
+/// Eye-level atlases. Only texture identities, vertices and draw order cross the GPU boundary.
+namespace walk
+
+pub const ANIMAL_WIDTH: u64 = 48
+pub const ANIMAL_HEIGHT: u64 = 56
+pub const ANIMAL_FEET: math.Vec2 = math.Vec2 { x: 20.0, y: 52.0 }
+pub const BEARINGS: u64 = 24
+pub const ANIMAL_ROWS: u64 = BEARINGS / 2 + 1
+pub const ANIMAL_COLS: u64 = 7 * (vox.WALK_FRAMES + 1) + 2
+pub const STAND: u64 = vox.GRAZE + 1
+pub const FOLK_SCALE: f32 = 0.34
+pub const SPRITE_SCALE: f32 = STEP / scene.TW
+pub const RECRUIT_ID: u32 = 20000
+pub const NEAREST: f32 = 3.5
+pub const PILE_LAYER: f32 = 0.55
+
+pub fn density(animal: pixfolk.AnimalKind) -> f32 {
+    let pixels: f32 = match animal { .Pig => 6.0, .Foal => 4.0, _ => 5.0 }
+    if animal is .Piglet | .Foal { pixels / 0.6 } else { pixels }
+}
+
+pub fn stride(moving: bool, phase: f32) -> u64 {
+    if !moving { return STAND }
+    let motion: pixfolk.Motion = .Walking(phase)
+    motion.walk_frame()
+}
+
+pub fn column(animal: pixfolk.AnimalKind, frame: u64) -> u64 {
+    let species: u64 = match animal {
+        .PackDonkey => 0
+        .Donkey => 1
+        .Foal => 2
+        .Pig => 3
+        .Piglet => 4
+        .Stag => 5
+        .Deer => 6
+    }
+    if frame == vox.GRAZE && species >= 5 { return ANIMAL_COLS - 2 + (species - 5) }
+    species * (vox.WALK_FRAMES + 1) + (if frame == STAND { vox.WALK_FRAMES } else { frame })
+}
+
+@derive(Copy)
+pub struct Facing {
+    pub at: math.Vec3
+    pub angle: f32
+    pub row: u64
+    pub mirror: bool
+}
+
+/// Facing is relative to the line of sight to the animal, independent of camera yaw.
+pub fn Facing.new(eye: math.Vec3, at: math.Vec3, yaw: f32) -> Facing {
+    let a = yaw - angle(eye.sub(at).truncate())
+    let turn = (a * (BEARINGS.to_f32() / std.f32.TAU)).round().to_i64()
+    let count = BEARINGS.to_i64()
+    let i = ((turn % count + count) % count).to_u64()
+    Facing { at, angle: a, row: std.num.min(i, BEARINGS - i), mirror: i > BEARINGS / 2 }
+}
+
+pub fn Facing.phase(f: Facing, frame: u64) -> u64 {
+    if f.mirror && frame < vox.WALK_FRAMES { (frame + vox.WALK_FRAMES / 2) % vox.WALK_FRAMES } else { frame }
+}
+
+/// Use the unrounded bearing so the load stays on the plank through a bearing change.
+pub fn Facing.rack(f: Facing, forward: math.Vec2, unit: f32, ware: sim.Ware) -> math.Vec3 {
+    let offset: f32 = if f.row <= BEARINGS / 4 { 0.04 } else { -0.04 }
+    let limit = 2.0 / density(.PackDonkey)
+    let left = if ware is .Log | .Sword { 0.0 } else { limit }
+    let rear = (0.75 * f.angle.sin()).clamp(-limit, left)
+    f.at.add(forward.scale(offset).add(perp(forward).scale(rear * unit)).extend(0.0))
+}
+
+@derive(Copy, Eq)
+pub enum Texture { Settlers, Animals, Ware(sim.Ware) }
+
+pub struct Billboard {
+    pub texture: Texture
+    /// Append to Mesh.quad in order, preserving the shirt overlay and load depth.
+    pub vertices: [scene.SceneLitVertex; 4]
+}
+
+priv fn billboard(texture: Texture, at: math.Vec3, right: math.Vec3, size: math.Vec2, anchor: math.Vec2,
+                  pixel: f32, uv: math.Vec2, span_uv: math.Vec2, tint: [u8; 3]) -> Billboard {
+    let corners = [math.Vec2.ZERO, math.Vec2.Y, math.Vec2.ONE, math.Vec2.X]
+    let vertices = [scene.SceneLitVertex { x: 0.0, y: 0.0 }; 4]
+    for i in 0..4 {
+        let q = corners[i]
+        let px = math.Vec2.new(q.x * size.x, q.y * size.y).sub(anchor).scale(pixel)
+        let p = at.add(right.scale(px.x)).sub(math.Vec3.Z.scale(px.y))
+        vertices[i] = scene.SceneLitVertex {
+            x: p.x, y: p.y, z: p.z, u: uv.x + q.x * span_uv.x, v: uv.y + q.y * span_uv.y
+            r: tint[0], g: tint[1], b: tint[2]
+        }
+    }
+    Billboard { texture, vertices }
+}
+
+pub fn Facing.draw(f: Facing, animal: pixfolk.AnimalKind, frame: u64, right: math.Vec3, unit: f32) -> Billboard {
+    let col = column(animal, f.phase(frame))
+    let origin = math.Vec2.new(col.to_f32() / ANIMAL_COLS.to_f32(), f.row.to_f32() / ANIMAL_ROWS.to_f32())
+    let uv = math.Vec2.new(1.0 / ANIMAL_COLS.to_f32(), 1.0 / ANIMAL_ROWS.to_f32())
+    let size = math.Vec2.new(ANIMAL_WIDTH.to_f32(), ANIMAL_HEIGHT.to_f32())
+    let across = if f.mirror { right.scale(-1.0) } else { right }
+    billboard(.Animals, f.at, across, size, ANIMAL_FEET, unit / density(animal), origin, uv, [255, 255, 255])
+}
+
+pub fn settler(cells: pixfolk.WalkCells, at: math.Vec3, right: math.Vec3, shirt: [u8; 3]) -> [Billboard; 2] {
+    let size = math.Vec2.new(cells.width.to_f32(), pixfolk.CELL_HEIGHT.to_f32())
+    let anchor = math.Vec2.new(cells.anchor.0.to_f32(), cells.anchor.1.to_f32())
+    let uv = math.Vec2.new(size.x / pixfolk.ATLAS_WIDTH.to_f32(), size.y / pixfolk.ATLAS_HEIGHT.to_f32())
+    let u = cells.left.to_f32() / pixfolk.ATLAS_WIDTH.to_f32()
+    let pixel = FOLK_SCALE / pixfolk.DENSITY
+    [
+        billboard(.Settlers, at, right, size, anchor, pixel, math.Vec2.new(u, cells.body.to_f32() * uv.y), uv, [255, 255, 255]),
+        billboard(.Settlers, at, right, size, anchor, pixel, math.Vec2.new(u, cells.shirt.to_f32() * uv.y), uv, pixfolk.shirt_tint(shirt))
+    ]
+}
+
+/// Cache this small record when a ware is baked. No need to retain CPU pixels.
+@derive(Copy)
+pub struct WareSprite {
+    pub size: math.Vec2
+    pub anchor: math.Vec2
+    pub density: f32
+    pub pack_lift: f32
+}
+
+pub fn WareSprite.new(im: pixfolk.PixelImage) -> WareSprite {
+    WareSprite {
+        size: math.Vec2.new(im.width.to_f32(), im.height.to_f32())
+        anchor: math.Vec2.new(im.anchor_x, im.anchor_y), density: im.density, pack_lift: im.pack_lift()
+    }
+}
+
+pub fn WareSprite.draw(s: WareSprite, ware: sim.Ware, at: math.Vec3, right: math.Vec3) -> Billboard {
+    billboard(.Ware(ware), at, right, s.size, s.anchor, FOLK_SCALE / s.density, math.Vec2.ZERO, math.Vec2.ONE, [255, 255, 255])
+}
+
+@derive(Copy)
+pub struct Actor {
+    pub at: math.Vec3
+    pub yaw: f32
+    pub direction: [f32; 2]
+    pub phase: f32
+}
+
+priv fn screen_dir(delta: math.Vec2, forward: math.Vec2) -> [f32; 2] {
+    [delta.dot(perp(forward).scale(-1.0)), -delta.dot(forward) * 0.6]
+}
+
+pub fn actor(map: sim.Map, w: sim.Walker, id: u32, forward: math.Vec2, alpha: f32) -> Actor {
+    let a = point(map, w.pos)
+    let b = point(map, w.stop_node())
+    let t = ((w.step.to_f32() + alpha) / sim.STEP_TICKS.to_f32()).min(1.0)
+    let delta = if w.is_moving() { b.sub(a).truncate() } else { axis(scene.hash01(id) * std.f32.TAU) }
+    Actor { at: a.lerp(b, t), yaw: angle(delta), direction: screen_dir(delta, forward), phase: pixfolk.walk_phase(w.ahead().len(), t) }
+}
+
+pub fn work_spot(world: sim.World, i: u64) -> Option<(vox.Pose, math.Vec3, math.Vec2)> {
+    let w = world.workers[i]
+    if w.state != .Working { return .None }
+    let .Some(target) = w.target else { return .None }
+    let .Field { task, .. } = w.kind.job() else { return .None }
+    let map = world.map
+    let tp = point(map, target).truncate()
+    if task == .Fish {
+        let ns = map.neighbors(target)
+        let water_node: Option<u32> = .None
+        for n in ns.items() {
+            if map.resource[n].kind == .Fish {
+                water_node = .Some(n)
+                break
+            }
+            if water_node.is_none() && map.terrain[n] == .Water { water_node = .Some(n) }
+        }
+        let .Some(n) = water_node else { return .None }
+        let wp = point(map, n).truncate()
+        return .Some((.Fish, grounded(map, tp.lerp(wp, 0.3)), wp.sub(tp)))
+    }
+    let side: f32 = if scene.hash01(i.to_u32().wrapping_mul(31).wrapping_add(target)) < 0.5 { -1.0 } else { 1.0 }
+    let ripe = if map.at(target) is .Field(age) { age >= sim.GRAIN_RIPE } else { false }
+    if task == .Hunt && w.prey is .Some(id) && world.animals.find(id) is .Some(k) {
+        let prey = world.animals.vals[k].walker
+        let t = (prey.step.to_f32() / sim.STEP_TICKS.to_f32()).min(1.0)
+        tp = point(map, prey.pos).lerp(point(map, prey.stop_node()), t).truncate()
+    }
+    let pose = pixfolk.field_pose(task, ripe)
+    let d: f32 = match pose { .Chop => 7.0, .Pick => 9.0, .Dig => 5.0, .Reap => 8.0, .Sow => 4.0, .Shoot => 14.0, .Fish => 0.0 }
+    let at = tp.add(math.Vec2.new(side * d, -1.5).scale(SPRITE_SCALE))
+    .Some((pose, grounded(map, at), math.Vec2.new(-side, 0.0)))
+}
+
+priv fn work_frame(pose: vox.Pose, id: u32, time: f32) -> u64 {
+    let k = (time * 4.0 + scene.hash01(id + 77) * 6.0).to_u64()
+    match pose {
+        .Chop | .Pick | .Dig => [0u64, 0, 1, 2, 2, 1][k % 6]
+        .Fish => [0u64, 0, 1, 1, 0, 2][k % 6]
+        .Reap => [0u64, 1, 2, 2, 1, 0][k % 6]
+        .Sow => [0u64, 1, 2, 2][k % 4]
+        .Shoot => [0u64, 1, 1, 1, 2, 2][k % 6]
+    }
+}
+
+pub struct Folk {
+    pub draws: Vec<Billboard> = []
+    pub contacts: Contacts
+    /// A patch of bare ground at each construction slot still short of materials.
+    pub gaps: Vec<math.Vec2> = []
+}
+
+@derive(Copy)
+pub struct FolkView {
+    pub eye: math.Vec3
+    pub forward: math.Vec2
+    pub alpha: f32
+    pub seconds: f32
+    pub contact_alpha: f32 = 0.31
+    pub contact_size: f32 = 1.0
+}
+
+priv fn FolkView.right(v: FolkView) -> math.Vec3 { perp(v.forward).scale(-1.0).extend(0.0) }
+
+priv fn Folk.figure(mut out: Folk, world: sim.World, v: FolkView, w: sim.Walker, id: u32, trade: pixfolk.Trade,
+                    shirt: [u8; 3], load: Option<sim.Ware>, donkey: bool, ware: sim.Ware -> WareSprite, visible: math.Vec3 -> bool) {
+    let a = actor(world.map, w, id, v.forward, v.alpha)
+    if !visible(a.at) || length(a.at.sub(v.eye).truncate()) < NEAREST { return }
+    out.contacts.walker(world, w, a.at, a.yaw, donkey)
+    let facing = Facing.new(v.eye, a.at, a.yaw)
+    if donkey {
+        out.draws.push(facing.draw(.PackDonkey, stride(w.is_moving(), a.phase), v.right(), ANIMAL_SCALE))
+    } else {
+        let motion: pixfolk.Motion = if w.is_moving() { .Walking(a.phase) } else { .Standing }
+        let cells = pixfolk.walk_cells(trade, id, a.direction, motion, load.is_some())
+        for quad in settler(cells, a.at, v.right(), shirt) { out.draws.push(quad.clone()) }
+    }
+    if load is .Some(kind) {
+        let cargo = ware(kind)
+        let h = if donkey { vox.DONKEY_LOAD_Z * ANIMAL_SCALE + cargo.pack_lift * FOLK_SCALE } else { pixfolk.head_top(trade) * FOLK_SCALE }
+        let at = if donkey { facing.rack(v.forward, ANIMAL_SCALE, kind) } else { a.at.sub(v.forward.extend(0.0).scale(0.04)) }
+        out.draws.push(cargo.draw(kind, at.add(math.Vec3.Z.scale(h)), v.right()))
+    }
+}
+
+priv fn Folk.piles(mut out: Folk, map: sim.Map, b: sim.Building, at: math.Vec3, delivered: sim.Stock, right: math.Vec3, ware: sim.Ware -> WareSprite) {
+    let half = live3d.footprint_half(b.size_on(map))
+    let cost = b.cost()
+    let cap: u32 = if cost.total() <= 8 { 1 } else { 4 }
+    let piled = cap > 1 && sim.WARES[..].any({ kind => cost.at(kind) > 1 })
+    let step: f32 = if piled { 2.2 } else { 1.7 }
+    let index: u32 = 0
+    for kind in sim.WARES {
+        let left = cost.at(kind)
+        let have = std.num.min(left, delivered.at(kind))
+        while left > 0 {
+            let count = std.num.min(cap, left)
+            let row = (index % 2).to_f32()
+            let col = (index / 2).to_f32() * step + row * (if piled { 1.1 } else { 0.0 })
+            let local = math.Vec2.new(half * 0.7 - col, half + 1.2 + row * 1.7)
+            let foot = at.truncate().add(rotate(axis(MODEL_YAW), local))
+            if have < count { out.gaps.push(foot) }
+            let placed = std.num.min(have, count)
+            for level in 0..placed {
+                out.draws.push(ware(kind).draw(kind, grounded(map, foot, level.to_f32() * PILE_LAYER), right))
+            }
+            index += 1
+            left -= count
+            have -= placed
+        }
+    }
+}
+
+pub fn folk(world: sim.World, herd: herds.Herds, v: FolkView, ware: sim.Ware -> WareSprite, visible: math.Vec3 -> bool) -> Folk {
+    let map = world.map
+    let out = Folk { contacts: Contacts.new(v.eye.truncate(), sunlight.Light.at(world.tick), v.contact_alpha, v.contact_size) }
+    let slots = [math.Vec2.ZERO; 8]
+    for spot in scene.FLAG_SPOTS { slots[spot.good] = math.Vec2.new(spot.dx, -spot.dy).scale(SPRITE_SCALE) }
+    for flag in world.flags {
+        let at = point(map, flag.node)
+        if flag.goods.is_empty() || !visible(at) { continue }
+        for i in 0..flag.goods.len() {
+            let kind = world.goods.vals[world.goods.pos(flag.goods[i])].ware
+            let pos = grounded(map, at.truncate().add(slots[i % 8]))
+            out.draws.push(ware(kind).draw(kind, pos, v.right()))
+        }
+    }
+    for b in world.buildings {
+        if b.state is .Construction { delivered, .. } {
+            let at = base(map, b)
+            if visible(at) { out.piles(map, b, at, delivered, v.right(), ware) }
+        }
+    }
+    for i in 0..world.carriers.len() {
+        let c = world.carriers[i]
+        let load: Option<sim.Ware> = if c.carrying is .Some(id) { .Some(world.goods.vals[world.goods.pos(id)].ware) } else { .None }
+        out.figure(world, v, c.walker, i.to_u32(), .Carrier, pixfolk.CARRIER_SHIRT, load, c.donkey, ware, visible)
+    }
+    for i in 0..world.workers.len() {
+        let w = world.workers[i]
+        if w.state == .Inside { continue }
+        let id = i.to_u32()
+        let shirt = pixfolk.worker_shirt(w.kind)
+        if work_spot(world, i) is .Some((pose, at, toward)) {
+            if !visible(at) || length(at.sub(v.eye).truncate()) < NEAREST { continue }
+            out.contacts.boots(map, at)
+            let cells = pixfolk.work_cells(pose, id, screen_dir(toward, v.forward), work_frame(pose, id, v.seconds))
+            for quad in settler(cells, at, v.right(), shirt) { out.draws.push(quad.clone()) }
+        } else {
+            out.figure(world, v, w.walker, id, pixfolk.Trade.of(w.kind), shirt, w.carrying, false, ware, visible)
+        }
+    }
+    for r in world.recruits {
+        let kind = world.buildings[r.building].kind
+        let load: Option<sim.Ware> = if kind.spec().tool { .Some(.Tools) } else { .None }
+        out.figure(world, v, r.walker, RECRUIT_ID + r.building, pixfolk.Trade.of(kind), pixfolk.worker_shirt(kind), load, false, ware, visible)
+    }
+    for i in 0..world.animals.len() {
+        let id = world.animals.ids[i]
+        let w = world.animals.vals[i].walker
+        let a = actor(map, w, id, v.forward, v.alpha)
+        if !visible(a.at) { continue }
+        out.contacts.walker(world, w, a.at, a.yaw, true)
+        let graze = !w.is_moving() && (world.tick / 60 + id.to_u64()) % 3 == 0
+        let frame = if graze { vox.GRAZE } else { stride(w.is_moving(), a.phase) }
+        let kind: pixfolk.AnimalKind = if id % 3 == 0 { .Stag } else { .Deer }
+        out.draws.push(Facing.new(v.eye, a.at, a.yaw).draw(kind, frame, v.right(), ANIMAL_SCALE))
+    }
+    for i in 0..world.buildings.len() {
+        let b = world.buildings[i]
+        if !(b.kind is .PigFarm | .DonkeyBreeder) || !visible(point(map, b.node)) { continue }
+        let origin = base(map, b)
+        let turn = axis(MODEL_YAW)
+        let floor = origin.z + (if b.kind == .PigFarm { 0.09 } else { 0.06 })
+        for (pos, heading, young) in herd.footprints(i) {
+            let at = origin.truncate().add(rotate(turn, pos.scale(bake.HERD_UNIT)))
+            out.contacts.pen(map, at, rotate(turn, heading), bake.HERD_UNIT * (if young { 0.6 } else { 1.0 }), floor)
+        }
+        for a in herd.views(i) {
+            let kind: pixfolk.AnimalKind = if a.donkey { if a.young { .Foal } else { .Donkey } } else if a.young { .Piglet } else { .Pig }
+            let at = origin.truncate().add(rotate(turn, a.pos.scale(bake.HERD_UNIT)))
+            let z = (surface(map, at) ?? (0, origin.z)).1.max(origin.z)
+            let facing = Facing.new(v.eye, at.extend(z + 0.05), MODEL_YAW + angle(a.heading))
+            out.draws.push(facing.draw(kind, stride(a.moving, a.phase), v.right(), bake.HERD_UNIT))
+        }
+    }
+    out
+}
