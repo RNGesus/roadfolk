@@ -21,6 +21,11 @@
 @view Map: harbour light = demo&seed=7&look-at=26,11&zoom=2
 @view Village smoke = demo&seed=7&walk&circle=60,2
 @view Map: village smoke = demo&seed=7&zoom=4
+@view Dig sites = lineup&kinds=DigSite&zoom=5
+
+# The dig site. The depth is baked into its mesh: reload after changing it.
+dig.depth = 0.74                     # 0.28..0.82  from the soil down to the buried floor
+dig.reveal = 0.75                    # 0.5..0.95  share of a dig's work before the find shows
 
 # Contact under outdoor walkers and livestock in first person.
 contact.alpha = 0.31                 # 0..0.6  strongest shade in daylight

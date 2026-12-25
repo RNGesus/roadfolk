@@ -1,8 +1,7 @@
 # Live 3D buildings: the design system
 
-All 25 finished building kinds, including headquarters and the Works Office, have live 3D models;
-`DigSite` currently reuses the well stand-in (`crates/game/src/live3d/mod.rs`, `crates/game/src/art.rs`).
-The overhead map bakes 24 of them (`crates/game/src/live3d/`) into sprites in stages, with each
+All 26 building kinds, including headquarters, the Works Office and the dig sites, have live 3D models.
+The overhead map bakes 25 of them (`crates/game/src/live3d/`) into sprites in stages, with each
 painting standing in until its sprite is ready. The mill draws the kit-built tower and rotor in
 `live3d/mill.rs` in both views. The map renders them in a depth-tested pass in `mill3d.rs`.
 These are the shared rules that make the models read as one set.
@@ -48,8 +47,8 @@ Endgrain, Leaf, Water, Rock, RustRock (iron mine), CoalRock (coal mine), Pine, P
 Thatch (the farm's straw roofs), Banner (flags and the shield's field), Ashlar (the castle's
 pale dressed stone), Foliage (oak), Trunk (the painted trees' warm orange-brown trunks), Shoot
 (young grain), Wheat, Granite (the cool grey rock of the stone heaps), …).
-Models don't pick their own colours. Variation comes from a per-piece `jitter`
-(±6–10 %) and from grain (`Grain`: wood, stone, tile, plaster, cloth, end-grain rings, glow),
+Models don't pick their own colours. Variation comes from a per-piece `jitter` (±6–10 %) and
+from grain (`Grain`: wood, stone, tile, plaster, cloth, end-grain rings, dug earth, glow),
 which the shader adds procedurally. A colour that is missing becomes a new `Mat` entry, with
 the painting it was sampled from noted beside it.
 

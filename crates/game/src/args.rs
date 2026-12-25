@@ -30,6 +30,8 @@ Art review:
   --lineup               Show live models beside their illustrations
   --nature               Show nature in the lineup instead of buildings
   --kinds KIND,...       Filter the lineup by building kind (e.g. Bakery,Well)
+  --dig-stage T,S        Put a dig beside every ruin, on tier T (1-3) at stage S
+                         (1 pegs, 2 shoring, 3 find, 4 signed)
   --debug-parts          Draw model parts in flat colours
   --tune [FILE]          Re-read the art knobs from FILE (default: assets/tune.txt) as it changes
 
@@ -98,6 +100,8 @@ pub struct Args {
     pub visible: bool,
     pub kinds: Vec<BuildingKind>,
     pub debug_parts: bool,
+    /// The tier (1..=3) and the stage (0..4) of `--dig-stage`.
+    pub dig_stage: Option<(u8, usize)>,
     pub tune: Option<String>,
     pub look_up: Option<f32>,
     pub circle: Option<(f32, Option<f32>)>,
@@ -143,6 +147,7 @@ impl Args {
             visible: false,
             kinds: Vec::new(),
             debug_parts: false,
+            dig_stage: None,
             tune: None,
             look_up: None,
             circle: None,
@@ -290,6 +295,16 @@ impl Args {
                 }
             }
             "--debug-parts" => self.debug_parts = true,
+            "--dig-stage" => {
+                self.dig_stage = Some(
+                    value()?
+                        .split_once(',')
+                        .and_then(|(t, s)| Some((t.trim().parse().ok()?, s.trim().parse().ok()?)))
+                        .filter(|(t, s)| (1..=3).contains(t) && (1..=4).contains(s))
+                        .map(|(t, s): (u8, usize)| (t, s - 1))
+                        .ok_or_else(|| bad("a tier from 1 to 3 and a stage from 1 to 4"))?,
+                );
+            }
             // In the browser the page does the watching (`?tune`), so the value is only native's.
             "--tune" => {
                 self.tune = Some(
@@ -464,6 +479,10 @@ mod tests {
             (Some(128), Some(LookAt::Node(100, 127)))
         );
 
+        let (args, errors) = parse("--dig-stage 3,1 --walk");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(args.dig_stage, Some((3, 0)));
+
         let (args, errors) = parse("--demo bottleneck --walk --menu demos");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(args.demo, Some(Scenario::Bottleneck));
@@ -487,6 +506,8 @@ mod tests {
             ("--menu", "foo"),
             ("--menu", "save"),
             ("--demo", "unknown"),
+            ("--dig-stage", "4,1"),
+            ("--dig-stage", "1,0"),
             ("--kinds", "Mill,Wrong"),
             ("--look-at", "bad"),
             ("--look-at", "64,0"),

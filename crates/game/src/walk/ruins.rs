@@ -46,14 +46,19 @@ pub(super) fn inked(v: &Vertex) -> bool {
 }
 
 impl Meshes {
-    /// The meshes of the `variant`th ruin of `kind` on the map (see `sim::Ruin::variant`).
+    /// The meshes of the `variant`th ruin of `kind` on the map (see `sim::Ruin::variant`), the
+    /// ground cleared where it is `dug`.
     pub fn new(
         kind: RuinKind,
         variant: u8,
         ground: &dyn Fn(Vec2) -> f32,
         lake: &dyn Fn(Vec2) -> Option<f32>,
+        dug: Option<&dyn Fn(Vec2) -> bool>,
     ) -> Self {
-        let m = live3d::ruins::model_on_ground(kind, variant, ground, lake);
+        let mut m = live3d::ruins::model_on_ground(kind, variant, ground, lake);
+        if let Some(dug) = dug {
+            clear_ground(&mut m.geo, dug);
+        }
         // Turned as the buildings are, the body is traced from the one sun, so its shadows fall
         // as the buildings' do; the harbour light turns to face its water, and the floating
         // pieces turn as they hover, so they are traced from the sun all round.
@@ -108,6 +113,57 @@ impl Meshes {
             height: m.height,
         }
     }
+}
+
+/// Takes away what a crew would before it digs: the plants, creepers and roots growing where it
+/// is `dug`, and the loose stones lying there. The landmark's own stones stay.
+pub(super) fn clear_ground(geo: &mut live3d::Geo, dug: &dyn Fn(Vec2) -> bool) {
+    /// No loose stone is wider.
+    const LOOSE: f32 = 5.;
+    let at = |i: u32| geo.vertices[i as usize].position;
+    // Wood, cloth and tile are only twigs and petals here (`live3d::Grain`).
+    let grows = |t: &[u32; 3]| {
+        let grain = geo.vertices[t[0] as usize].normal.w as i32;
+        matches!(grain, 1 | 3 | 5 | 9 | 17 | 23)
+    };
+    let faces = geo.indices.as_chunks::<3>().0;
+    // Which faces make up one stone: those that share corners, whatever part they are drawn in.
+    let mut stone: Vec<usize> = (0..faces.len()).collect();
+    fn first(stone: &mut [usize], mut i: usize) -> usize {
+        while stone[i] != i {
+            stone[i] = stone[stone[i]];
+            i = stone[i];
+        }
+        i
+    }
+    let mut corners = std::collections::HashMap::new();
+    for (f, t) in faces.iter().enumerate().filter(|(_, t)| !grows(t)) {
+        for &i in t {
+            let other = *corners.entry((at(i) * 64.).round().as_ivec3()).or_insert(f);
+            let (a, b) = (first(&mut stone, f), first(&mut stone, other));
+            stone[a.max(b)] = a.min(b);
+        }
+    }
+    let mut bounds = vec![(Vec3::MAX, Vec3::MIN); faces.len()];
+    for (f, t) in faces.iter().enumerate() {
+        let (lo, hi) = &mut bounds[first(&mut stone, f)];
+        for &i in t {
+            (*lo, *hi) = (lo.min(at(i)), hi.max(at(i)));
+        }
+    }
+    let mut kept = Vec::with_capacity(geo.indices.len());
+    for (f, t) in faces.iter().enumerate() {
+        let gone = if grows(t) {
+            t.iter().any(|&i| dug(at(i).truncate()))
+        } else {
+            let (lo, hi) = bounds[first(&mut stone, f)];
+            (hi - lo).max_element() < LOOSE && dug(((lo + hi) * 0.5).truncate())
+        };
+        if !gone {
+            kept.extend(t);
+        }
+    }
+    geo.indices = kept;
 }
 
 /// Where `ruin`'s model stands (on the lowest ground near its middle: the models reach well
@@ -365,5 +421,63 @@ mod tests {
             }
         }
         assert_eq!(occupied.len(), shrine.footprint.len());
+    }
+
+    /// Nothing of a ruin, its portal or the delivery flag stands in the dig beside it, whatever
+    /// the slope (docs/concepts/digs/README.md).
+    #[test]
+    fn digs_are_clear_of_the_landmark_the_portal_and_the_flag() {
+        let half = live3d::footprint_half(sim::Size::Small);
+        let yaw = super::super::scene::MODEL_YAW;
+        let mut checked = std::collections::BTreeSet::new();
+        for seed in [2, 4, 7, 12] {
+            let mut world = sim::World::new(seed);
+            crate::digs::show_stage(&mut world, 3, 3);
+            let map = &world.map;
+            for ruin in world.ruins.all() {
+                let Some(id) = world.dig_site(ruin.node) else {
+                    continue;
+                };
+                let b = &world.buildings[id as usize];
+                let c = point(map, b.node).truncate();
+                let foot = super::super::ground::footing(map, b.node, half, yaw).z;
+                // How far out of the middle of the site a spot lies, as its square goes.
+                let out = |p: Vec2| Vec2::from_angle(-yaw).rotate(p - c).abs().max_element();
+                let flag = point(map, world.flags[b.flag as usize].node);
+                assert!(out(flag.truncate()) > half + 2., "seed {seed}: the flag");
+                let gate = super::super::portals::gate(&world, sim::Portal::Ruin(ruin.node));
+                // The seal is about eight across.
+                let seal = gate.map_or(f32::MAX, |g| out(g.at.truncate()));
+                assert!(
+                    seal > half + 4.,
+                    "seed {seed}: the portal of {:?}",
+                    ruin.kind
+                );
+
+                let (base, turn) = place(map, ruin);
+                let frame = transform(base, turn);
+                let on_map = |p: Vec2| frame.transform_point3(p.extend(0.)).truncate();
+                let mut geo = live3d::ruins::model_on_ground(
+                    ruin.kind,
+                    ruin.variant,
+                    &|p| super::super::ground::surface(map, on_map(p)).map_or(0., |s| s.1 - base.z),
+                    &|p| super::super::ground::water(map, on_map(p)).map(|z| z - base.z),
+                )
+                .geo;
+                clear_ground(&mut geo, &|p| out(on_map(p)) < half + 0.3);
+                for &i in &geo.indices {
+                    let p = frame.transform_point3(geo.vertices[i as usize].position);
+                    // Above the soil, up to the caps of the posts.
+                    let stands = (0.95..7.).contains(&(p.z - foot));
+                    assert!(
+                        !stands || out(p.truncate()) > 5.75,
+                        "seed {seed}: {:?} stands in its dig at {p}",
+                        ruin.kind
+                    );
+                }
+                checked.insert(ruin.kind as u8);
+            }
+        }
+        assert_eq!(checked.len(), 4, "a dig at each kind of ruin");
     }
 }

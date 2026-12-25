@@ -35,6 +35,24 @@ float finish(int kind, vec3 p) {
     float stain = (1.0 - smoothstep(1.0, 3.8, p.z)) * (1.0 - wash);
     return 0.90 + 0.14 * wash + 0.069 * noise(p * 4.0) - 0.21 * stain;
 }
+// Dug earth: low terraces the spade left, running across the site, each pale and dry at its lip
+// and dark under it, fading out here and there; grit all over.
+float loam(vec3 p) {
+    vec2 q = vec2(p.y - p.x, p.x + p.y) * 0.7071;
+    float wander = 2.1 * noise(vec3(q * vec2(0.42, 0.5), 1.5)) + 0.5 * noise(vec3(q * 1.5, 5.5)) + 0.12 * noise(vec3(q * 5.0, 7.5));
+    float f = fract(q.y * 0.6 + wander);
+    float lip = smoothstep(0.45, 0.93, f) * (1.0 - smoothstep(0.95, 1.0, f));
+    float under = 1.0 - smoothstep(0.0, 0.26, f);
+    float strong = 0.3 + 0.7 * smoothstep(0.35, 0.62, noise(vec3(q * vec2(0.55, 0.8), 9.5)));
+    // Only on the ground itself, not down the broken edge round it.
+    strong *= smoothstep(0.74, 0.86, p.z);
+    // Crumbs, each with its shadow on the side away from the sun.
+    vec3 c = p * 4.6;
+    float crumb = smoothstep(0.60, 0.70, noise(c));
+    float dim = smoothstep(0.58, 0.70, noise(c - vec3(0.42, -0.20, -0.30))) * (1.0 - crumb);
+    float grit = 0.12 * (noise(p * 2.6) - 0.5) + 0.12 * (noise(p * 12.0) - 0.5);
+    return 0.98 + strong * (0.19 * lip - 0.32 * under) + 0.09 * crumb - 0.12 * dim + grit;
+}
 // Damp and splashed earth at the foot of stone and timber, as plaster has its stain: darkest at
 // the ground, gone by a little over a course up, its top edge ragged.
 float grime(vec3 p) {
@@ -308,7 +326,8 @@ void main() {
     id = color0.a / 255.0;
     // 200..249 are opaque to the ink pass. Save five face orientations
     // per material there for the map's relighting and patina layer.
-    float grain = normal.w == 24.0 ? 9.0 : clamp(normal.w, 0.0, 8.0);
+    // Dug earth takes rain and light as stone does.
+    float grain = normal.w == 24.0 ? 9.0 : normal.w == 25.0 ? 2.0 : clamp(normal.w, 0.0, 8.0);
     float side = clamp((normal.y - normal.x) * 2.0 + 2.0, 0.0, 4.0);
     surfaceCode = normal.w == 9.0 ? 128.0 : 200.0 + grain * 5.0 + side;
 }"#;
@@ -443,6 +462,8 @@ void main() {
         g = (0.92 + 0.10 * noise(pos * 2.2) + 0.05 * noise(pos * 7.0)) * grime(pos);
     } else if (kind == 3 || kind == 4) {
         g = finish(kind, pos);
+    } else if (kind == 25) {
+        g = loam(pos);
     } else if (kind == 5) {
         g = 0.94 + 0.08 * noise(pos * 1.6) + 0.04 * noise(vec3(uv * 14.0, 1.0));
     } else if (kind == 7) {

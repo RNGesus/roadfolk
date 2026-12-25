@@ -683,7 +683,7 @@ vapour stays above the capstone undersides with both strands legible on the map
 
 ## Planned
 
-The remaining work covers dig art, settler reactions and tasks that give the player items. See
+The remaining work covers settler reactions and tasks that give the player items. See
 digs [#17](https://github.com/RNGesus/roadfolk/issues/17), rewards [#44](https://github.com/RNGesus/roadfolk/issues/44),
 and build tasks and items [#20](https://github.com/RNGesus/roadfolk/issues/20). See the first-person plan [#43](https://github.com/RNGesus/roadfolk/issues/43).
 
@@ -801,16 +801,37 @@ The walk graph and `tools/walk-to.mjs` stay walking-only.
   only while it runs, so a save without a cooldown is byte for byte what it was before, and older saves load
   with no cooldown.
 
-**Looks.** The site is drawn as a well on the map and in the walk. The bill's wares lie beside it as they arrive,
-like at any building site. A bill of up to 8 units lies loose, one slot per unit, as an ordinary building's does.
-A bigger one (the second and third digs) is piled: up to 4 units of a ware to a pile, in two rows, the map and the
-walk laying out the same piles. A pile grows as its wares come. On the map, a column of empty boxes stands for
-the units still missing. In the walk, a bare patch lies under each pile that is still short. The third dig's 26
-units make 7 piles.
+**Looks.** Every ruin's dig uncovers the same thing: a stone pavement with a sun laid into it, buried under the
+turf. The first dig shows its left ray, the second its middle and the third all eight rays and a crack on the
+right. Only the cut in the earth moves. Three red-capped posts, one in the corner where the two fences meet and one
+at the far end of each, stay where they are from the first day.
+
+| Stage | What stands there |
+|---|---|
+| Staked, nothing delivered | posts and rope (the first dig), or the last dig's opening and shoring |
+| Supplies coming in, and most of the work | board shoring between the posts and a stack of timber |
+| The last quarter of the work (`dig.reveal` in [the tuning file](../assets/tune.txt)) | the find, dug partway, with a ladder |
+| Finished | the whole opening and a sun plaque on the right-hand post, for good |
+
+Both views show the same twelve poses ([dig.rs](../crates/game/src/live3d/dig.rs)). In the walk a dig on a slope
+sits in turf banked up to its rim instead of on a building's stone footing, and the plants and loose stones that grew there are
+gone. See [the pictures and measurements](concepts/digs/README.md).
+
+![The three finished digs, painting above and model below](concepts/digs/dig-lineup.png)
+
+To look at one in play, add `--dig-stage TIER,STAGE` (1–3, 1–4) to any launch: it puts a dig on that stage beside
+every ruin. For the shrine on seed 7: `--seed 7 --dig-stage 3,4 --look-at 38,56 --zoom 3`, with `--walk` for eye level.
+
+**Supplies.** The bill's wares lie beside the site as they arrive, like at any building site. A bill
+of up to 8 units lies loose, one slot per unit, as an ordinary building's does. A bigger one (the
+second and third digs) is piled: up to 4 units of a ware to a pile, in two rows, the map and the
+walk laying out the same piles. A pile grows as its wares come. On the map, a column of empty boxes
+stands for the units still missing. In the walk, a bare patch lies under each pile that is still
+short. The third dig's 26 units make 7 piles.
 
 | Third dig, map | Third dig, walk |
 |---|---|
-| ![The third dig's bill on the map, piled](concepts/digs/bill-tier3-map-after.png) | ![The third dig's bill in the walk, piled](concepts/digs/bill-tier3-walk-after.png) |
+| ![The third dig's bill on the map, piled](concepts/digs/dig-supplies-map.png) | ![The third dig's bill in the walk, piled](concepts/digs/dig-supplies-walk.png) |
 
 **Checks.** `./tools/test-walk.sh` also runs `--dig-test` and `--portal-test` (see [README](../README.md#testing)).
 

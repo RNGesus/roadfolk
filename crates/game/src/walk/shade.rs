@@ -19,28 +19,15 @@ impl Shade {
     ) {
         gl_use_material(material);
         material.set_uniform("Day", light.phase);
-        let inverse = Vec2::from_angle(-yaw);
+        // The sign separates the flat yard from the hillside. Both pieces
+        // meet at the same distance from the building in texture space.
+        let extent = yard / (2. * self.half);
         let vertex = |p: Vec3, outside: bool| {
-            let d = p - base;
-            let xy = inverse.rotate(d.truncate());
-            let uv = |q: Vec2| q / (2. * self.half) + 0.5;
-            let mut v = Vertex::new2(p, uv(xy), WHITE);
-            let cast = uv(sunlight::project(xy.extend(d.z), light.sun));
-            // The sign separates the flat yard from the hillside. Both pieces
-            // meet at the same distance from the building in texture space.
-            let extent = yard / (2. * self.half);
-            v.normal = vec4(cast.x, cast.y, if outside { extent } else { -extent }, 0.);
-            v
-        };
-        let draw = |vertices: &[Vertex], indices: &[u16]| unsafe {
-            let gl = get_internal_gl().quad_gl;
-            gl.texture(Some(&self.texture));
-            gl.draw_mode(DrawMode::Triangles);
-            gl.geometry(vertices, indices);
+            self.vertex(light, base, yaw, p, if outside { extent } else { -extent })
         };
         let corners = [vec2(-1., -1.), vec2(1., -1.), vec2(1., 1.), vec2(-1., 1.)];
         let lift = if land.is_some() { 0.13 } else { 0. };
-        draw(
+        self.triangles(
             &corners.map(|q| {
                 vertex(
                     base + Vec2::from_angle(yaw).rotate(q * yard).extend(lift),
@@ -51,8 +38,45 @@ impl Shade {
         );
         if let Some((map, node)) = land {
             ground::nearby_faces(map, node, self.half, |tri| {
-                draw(&tri.map(|p| vertex(p + Vec3::Z * lift, true)), &[0, 1, 2]);
+                self.triangles(&tri.map(|p| vertex(p + Vec3::Z * lift, true)), &[0, 1, 2]);
             });
+        }
+    }
+
+    /// The shade on earth banked up round a building, given as triangles. Shades aren't depth
+    /// tested: draw the land's first, then the bank over it, then this.
+    pub fn draw_bank(
+        &self,
+        material: &Material,
+        light: Light,
+        base: Vec3,
+        yaw: f32,
+        bank: &[[Vec3; 3]],
+    ) {
+        gl_use_material(material);
+        material.set_uniform("Day", light.phase);
+        for tri in bank {
+            let v = tri.map(|p| self.vertex(light, base, yaw, p, 0.));
+            self.triangles(&v, &[0, 1, 2]);
+        }
+    }
+
+    fn vertex(&self, light: Light, base: Vec3, yaw: f32, p: Vec3, extent: f32) -> Vertex {
+        let d = p - base;
+        let xy = Vec2::from_angle(-yaw).rotate(d.truncate());
+        let uv = |q: Vec2| q / (2. * self.half) + 0.5;
+        let mut v = Vertex::new2(p, uv(xy), WHITE);
+        let cast = uv(sunlight::project(xy.extend(d.z), light.sun));
+        v.normal = vec4(cast.x, cast.y, extent, 0.);
+        v
+    }
+
+    fn triangles(&self, vertices: &[Vertex], indices: &[u16]) {
+        unsafe {
+            let gl = get_internal_gl().quad_gl;
+            gl.texture(Some(&self.texture));
+            gl.draw_mode(DrawMode::Triangles);
+            gl.geometry(vertices, indices);
         }
     }
 }

@@ -502,6 +502,9 @@ async fn play(args: Args) {
     for _ in 0..args.warmup {
         game.step_sim();
     }
+    if let Some((tier, stage)) = args.dig_stage {
+        digs::show_stage(&mut game.world, tier, stage);
+    }
     // Walk portraits render their own meshes. Building residents wear their trade outfits.
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(dir) = &args.walk_lineup {
@@ -1587,7 +1590,11 @@ impl Game {
         if let (Tool::Build(kind), Some(h)) = (self.tool, self.hover)
             && self.world.can_place(kind, h)
         {
-            let sprite = self.art.get(kind);
+            // A dig starts with its pegs and string.
+            let sprite = match self.art.live(kind) {
+                Some(live) if kind == BuildingKind::DigSite => live.pose(0),
+                _ => self.art.get(kind),
+            };
             let at = sprite.place(self.sp(h), z);
             sprite.draw(at, Color::new(1.0, 1.0, 1.0, 0.6));
         }
@@ -1680,19 +1687,25 @@ impl Game {
                     mill.shadow(self.sp(bl.node), z, angle, offset);
                     return;
                 }
-                if let Some(live) = self.art.live(bl.kind).filter(|_| bl.is_active()) {
+                let dig = bl.kind == BuildingKind::DigSite;
+                let live = self.art.live(bl.kind);
+                if let Some(live) = live.filter(|_| dig || bl.is_active()) {
                     live.shadow(self.sp(bl.node), z, &self.gfx.cast);
-                    self.draw_herd(b as usize, z, Some(offset));
-                    return;
+                    if bl.is_active() {
+                        self.draw_herd(b as usize, z, Some(offset));
+                        return;
+                    }
                 }
                 let sprite = self.art.get(bl.kind);
                 let at = sprite.place(self.sp(bl.node), z);
-                sprite.draw_shadow(at, bl.build_fraction(), offset);
+                if !dig || live.is_none() {
+                    sprite.draw_shadow(at, bl.build_fraction(), offset);
+                }
                 self.draw_herd(b as usize, z, Some(offset));
                 if let BuildState::Construction { delivered, .. } = &bl.state {
                     // One shadow per pile, under its lowest unit.
                     for s in checklist_slots(
-                        vec2(at.pos.x + at.size.x * 0.85, at.ground),
+                        checklist_at(bl.kind, self.sp(bl.node), &at, z),
                         z,
                         &bl.cost(),
                         delivered,
@@ -1878,6 +1891,7 @@ impl Game {
         match b.kind {
             BuildingKind::Well => live3d::well::phase(b.work_timer),
             BuildingKind::Bakery => live3d::bakery::phase(b.stock[Ware::Flour]),
+            BuildingKind::DigSite => digs::phase(b),
             _ => self.sails.get(index).map_or(0., |s| s.0),
         }
     }
@@ -1907,16 +1921,20 @@ impl Game {
         }
         let sprite = self.art.get(bl.kind);
         let at = sprite.place(self.sp(bl.node), z);
+        // A dig is never half built: each stage of the work has a pose of its own.
+        let whole = bl.is_active() || bl.kind == BuildingKind::DigSite;
+        if whole {
+            match self.art.live(bl.kind) {
+                Some(live) => self.gfx.building(
+                    live.frame(self.building_phase(b)),
+                    at,
+                    sunlight::condition(&self.world, bl),
+                ),
+                None => sprite.draw(at, WHITE),
+            }
+        }
         match bl.state {
             BuildState::Active => {
-                match self.art.live(bl.kind) {
-                    Some(live) => self.gfx.building(
-                        live.frame(self.building_phase(b)),
-                        at,
-                        sunlight::condition(&self.world, bl),
-                    ),
-                    None => sprite.draw(at, WHITE),
-                }
                 self.draw_herd(b, z, None);
                 self.fx
                     .draw(b, self.sp(bl.node), z, sprite.emitters(), &self.art.vapour);
@@ -1924,10 +1942,12 @@ impl Game {
             BuildState::Construction { delivered, .. } => {
                 // A faint ghost of the finished building, the work done so far (the building
                 // rising out of the ground), and the material checklist beside the site.
-                sprite.draw(at, Color::new(1.0, 1.0, 1.0, 0.16));
-                sprite.draw_rising(at, bl.build_fraction());
+                if !whole {
+                    sprite.draw(at, Color::new(1.0, 1.0, 1.0, 0.16));
+                    sprite.draw_rising(at, bl.build_fraction());
+                }
                 draw_checklist(
-                    vec2(at.pos.x + at.size.x * 0.85, at.ground),
+                    checklist_at(bl.kind, self.sp(bl.node), &at, z),
                     z,
                     &bl.cost(),
                     &delivered,
@@ -2311,6 +2331,17 @@ struct ChecklistSlot {
 
 /// Height of one unit in a map checklist pile, per unit of zoom.
 const CHECKLIST_LAYER: f32 = 2.5;
+
+/// Where the checklist of a `kind` drawn `at` starts. A dig fills its tile to the corner, so its
+/// piles stand clear of that, level with the fence.
+fn checklist_at(kind: BuildingKind, node: Vec2, at: &art::Placement, z: f32) -> Vec2 {
+    let foot = vec2(at.pos.x + at.size.x * 0.85, at.ground);
+    if kind != BuildingKind::DigSite {
+        return foot;
+    }
+    let corner = live3d::footprint_half(kind.size()) * std::f32::consts::SQRT_2 * live3d::UNIT;
+    node + vec2(corner + 4.0, -2.0) * z
+}
 
 /// Units of a construction site's material checklist (its bill, `cost`) beside `at`, in draw
 /// order: back row before front row, each pile from the ground up.
