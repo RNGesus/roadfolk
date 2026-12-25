@@ -1,0 +1,8 @@
+/// Miniquad-in-Blood library placeholder (implemented in Wave 3).
+namespace miniquad
+
+pub const MINIQUAD_VERSION: u32 = 1
+
+test "miniquad placeholder" {
+    assert MINIQUAD_VERSION == 1
+}

@@ -1,0 +1,9 @@
+/// Roadfolk Native Blood entry placeholder.
+namespace native
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        std.sys.Stdio.write_out("roadfolk-native placeholder\n")?
+    }
+    0
+}

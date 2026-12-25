@@ -1,0 +1,10 @@
+/// Minimal Linux EGL 1.5 / OpenGL ES 3 / X11 platform & GPU FFI boundary.
+Package {
+    name: "platform"
+    src: "."
+    caps: []
+    test_caps: [.Fs, .Env, .Stdio]
+    deps: [
+        Dep { name: "image", source: .Blood }
+    ]
+}

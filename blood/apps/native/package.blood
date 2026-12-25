@@ -1,0 +1,17 @@
+/// Roadfolk idiomatic Native Blood variant (services, direct batching, zero-alloc frame loop).
+Package {
+    name: "native"
+    entry: "native.main"
+    src: "."
+    caps: [.Fs, .Env, .Stdio, .Clock]
+    deps: [
+        Dep { name: "sim" }
+        Dep { name: "vox" }
+        Dep { name: "assets", caps: [.Fs] }
+        Dep { name: "scene" }
+        Dep { name: "platform" }
+        Dep { name: "contracts" }
+        Dep { name: "math", source: .Blood }
+        Dep { name: "image", source: .Blood }
+    ]
+}

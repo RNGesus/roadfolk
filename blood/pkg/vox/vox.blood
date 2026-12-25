@@ -1,0 +1,8 @@
+/// Roadfolk SDF voxel package placeholder (ported in Wave 4).
+namespace vox
+
+pub const VOX_VERSION: u32 = 1
+
+test "vox placeholder" {
+    assert VOX_VERSION == 1
+}

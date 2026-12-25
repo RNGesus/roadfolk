@@ -1,0 +1,9 @@
+/// Roadfolk Bevy-in-Blood entry placeholder.
+namespace ecs
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        std.sys.Stdio.write_out("roadfolk-ecs placeholder\n")?
+    }
+    0
+}

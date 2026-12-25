@@ -1,0 +1,9 @@
+/// Shared CLI parsing, replay fixtures, and benchmark contract across all variants.
+Package {
+    name: "contracts"
+    src: "."
+    caps: []
+    deps: [
+        Dep { name: "sim" }
+    ]
+}

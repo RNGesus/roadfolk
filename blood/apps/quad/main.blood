@@ -1,0 +1,9 @@
+/// Roadfolk Macroquad-in-Blood entry placeholder.
+namespace quad
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        std.sys.Stdio.write_out("roadfolk-quad placeholder\n")?
+    }
+    0
+}

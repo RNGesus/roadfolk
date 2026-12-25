@@ -1,0 +1,11 @@
+/// Bevy-in-Blood: ECS, World, Schedules, Plugins, Events, Commands, and Render pipeline.
+Package {
+    name: "bevy"
+    src: "."
+    caps: []
+    deps: [
+        Dep { name: "platform" }
+        Dep { name: "math", source: .Blood }
+        Dep { name: "image", source: .Blood }
+    ]
+}

@@ -1,0 +1,9 @@
+/// Headless Roadfolk runner placeholder.
+namespace headless
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        std.sys.Stdio.write_out("roadfolk-headless placeholder\n")?
+    }
+    0
+}

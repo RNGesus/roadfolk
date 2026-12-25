@@ -1,4 +1,6 @@
 target/
+blood/.blood/
+blood/target/
 
 # Offline FLUX candidates and picker exports (tools/sprites)
 assets/buildings/gen/

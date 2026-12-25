@@ -1,0 +1,8 @@
+/// Roadfolk shared asset pipeline placeholder.
+namespace assets
+
+pub const ASSET_SCHEMA_VERSION: u32 = 1
+
+test "assets placeholder" {
+    assert ASSET_SCHEMA_VERSION == 1
+}

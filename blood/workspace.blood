@@ -1,0 +1,18 @@
+Workspace {
+    toolchain: "0.0.23"
+    members: [
+        "pkg/sim"
+        "pkg/vox"
+        "pkg/assets"
+        "pkg/scene"
+        "pkg/platform"
+        "pkg/contracts"
+        "pkg/miniquad"
+        "pkg/macroquad"
+        "pkg/bevy"
+        "apps/headless"
+        "apps/quad"
+        "apps/ecs"
+        "apps/native"
+    ]
+}

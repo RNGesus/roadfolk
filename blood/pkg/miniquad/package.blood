@@ -1,0 +1,10 @@
+/// Miniquad-in-Blood: low-level cross-platform graphics/window context abstraction.
+Package {
+    name: "miniquad"
+    src: "."
+    caps: []
+    deps: [
+        Dep { name: "platform" }
+        Dep { name: "math", source: .Blood }
+    ]
+}

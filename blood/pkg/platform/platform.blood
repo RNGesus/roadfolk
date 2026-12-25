@@ -1,0 +1,8 @@
+/// Linux EGL/GLES/X11 platform package placeholder (implemented in Wave 1).
+namespace platform
+
+pub const PLATFORM_ABI_VERSION: u32 = 1
+
+test "platform placeholder" {
+    assert PLATFORM_ABI_VERSION == 1
+}

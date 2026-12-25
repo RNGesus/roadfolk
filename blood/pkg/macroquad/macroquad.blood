@@ -1,0 +1,8 @@
+/// Macroquad-in-Blood library placeholder (implemented in Wave 3).
+namespace macroquad
+
+pub const MACROQUAD_VERSION: u32 = 1
+
+test "macroquad placeholder" {
+    assert MACROQUAD_VERSION == 1
+}

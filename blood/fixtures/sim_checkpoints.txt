@@ -1,0 +1,40 @@
+# Rust reference checkpoints generated from crates/sim
+SCENARIO name=economy seed=7 size=64 map_hash=a7443b6589fe7cd3 built=15 flags=20 roads=19 buildings=16 ruins=5
+  tick=0 checksum=6606ac380f95ca78 flags=20 roads=19 bld=16 car=19 wrk=0 rec=0 gds=0 ani=15 log=0 plk=0 stn=0 brd=0 tls=0 save_len=27800 save_hash=e160d985a235d1cc
+  tick=1 checksum=1cbca8dd79042d96 flags=20 roads=19 bld=16 car=19 wrk=0 rec=0 gds=0 ani=15 log=0 plk=0 stn=0 brd=0 tls=0 save_len=27804 save_hash=557e97b17c43436f
+  tick=4 checksum=d0cdeeeefa65f930 flags=20 roads=19 bld=16 car=19 wrk=0 rec=0 gds=8 ani=15 log=0 plk=0 stn=0 brd=0 tls=0 save_len=27860 save_hash=3f8629deda1abc23
+  tick=100 checksum=6470e857104cbb35 flags=20 roads=19 bld=16 car=19 wrk=0 rec=0 gds=10 ani=15 log=0 plk=0 stn=0 brd=0 tls=0 save_len=27894 save_hash=322c766617f39b06
+  tick=1200 checksum=dfbb8e1bf66e351f flags=20 roads=19 bld=16 car=19 wrk=6 rec=1 gds=16 ani=15 log=15 plk=2 stn=6 brd=0 tls=0 save_len=27758 save_hash=e632c7f33a55973f
+  tick=12000 checksum=479d807e3110a920 flags=20 roads=19 bld=16 car=19 wrk=7 rec=0 gds=7 ani=20 log=95 plk=93 stn=72 brd=32 tls=15 save_len=27698 save_hash=a48da020d7344524
+  tick=12033 checksum=76ad1eaebf71f5b6 flags=20 roads=19 bld=16 car=19 wrk=7 rec=0 gds=7 ani=20 log=95 plk=93 stn=72 brd=32 tls=15 save_len=27703 save_hash=6af8225fa93293d0
+  tick=72000 checksum=d9fccb9fa6af7c22 flags=20 roads=19 bld=16 car=19 wrk=7 rec=0 gds=1 ani=20 log=535 plk=534 stn=79 brd=52 tls=15 save_len=27617 save_hash=a40a152e749e89f1
+SCENARIO name=economy seed=7 size=96 map_hash=dc735e5a4726a0bc built=15 flags=23 roads=22 buildings=16 ruins=5
+  tick=0 checksum=67ded644b33fb113 flags=23 roads=22 bld=16 car=22 wrk=0 rec=0 gds=0 ani=15 log=0 plk=0 stn=0 brd=0 tls=0 save_len=60648 save_hash=b4585a34578bbf0b
+  tick=1 checksum=60e5459468c68b6f flags=23 roads=22 bld=16 car=22 wrk=0 rec=0 gds=0 ani=15 log=0 plk=0 stn=0 brd=0 tls=0 save_len=60655 save_hash=cc6ac95986c855d6
+  tick=4 checksum=fbfdcda8cf98badc flags=23 roads=22 bld=16 car=22 wrk=0 rec=0 gds=8 ani=15 log=0 plk=0 stn=0 brd=0 tls=0 save_len=60714 save_hash=2bbc737622c8158d
+  tick=100 checksum=9600d77837786a83 flags=23 roads=22 bld=16 car=22 wrk=0 rec=0 gds=9 ani=15 log=0 plk=0 stn=0 brd=0 tls=0 save_len=60744 save_hash=d3ed9448f5f1c2c9
+  tick=1200 checksum=0e29b0bc74a6d16f flags=23 roads=22 bld=16 car=22 wrk=6 rec=1 gds=25 ani=17 log=14 plk=2 stn=5 brd=0 tls=0 save_len=60828 save_hash=b4c9365d9100568e
+  tick=12000 checksum=e0483cd89fc3bc21 flags=23 roads=22 bld=16 car=22 wrk=7 rec=0 gds=69 ani=20 log=124 plk=42 stn=13 brd=16 tls=20 save_len=61065 save_hash=3f12f331f5e9662e
+  tick=12033 checksum=27612e37e89e5613 flags=23 roads=22 bld=16 car=22 wrk=7 rec=0 gds=69 ani=20 log=124 plk=42 stn=13 brd=16 tls=20 save_len=61054 save_hash=90f5624d9181b82e
+  tick=72000 checksum=b455a79e6150ba64 flags=23 roads=22 bld=16 car=22 wrk=7 rec=0 gds=2 ani=20 log=537 plk=535 stn=74 brd=16 tls=20 save_len=60419 save_hash=91d522e711912e83
+SCENARIO name=economy seed=7 size=128 map_hash=6196187a8b3f4b7b built=15 flags=25 roads=24 buildings=16 ruins=5
+  tick=0 checksum=35c8ca3694cc25db flags=25 roads=24 bld=16 car=24 wrk=0 rec=0 gds=0 ani=15 log=0 plk=0 stn=0 brd=0 tls=0 save_len=106290 save_hash=9c113ae9c47d6c15
+  tick=1 checksum=6880842ff63f01ff flags=25 roads=24 bld=16 car=24 wrk=0 rec=0 gds=0 ani=15 log=0 plk=0 stn=0 brd=0 tls=0 save_len=106300 save_hash=a72092db023ef770
+  tick=4 checksum=e00a6663cc729fd2 flags=25 roads=24 bld=16 car=24 wrk=0 rec=0 gds=8 ani=15 log=0 plk=0 stn=0 brd=0 tls=0 save_len=106359 save_hash=1fc31135e189f823
+  tick=100 checksum=fae43119ca08f069 flags=25 roads=24 bld=16 car=24 wrk=0 rec=0 gds=13 ani=15 log=0 plk=0 stn=0 brd=0 tls=0 save_len=106433 save_hash=1013bc64cc4711ac
+  tick=1200 checksum=f0be78d6712b76b8 flags=25 roads=24 bld=16 car=24 wrk=7 rec=0 gds=11 ani=15 log=15 plk=5 stn=8 brd=0 tls=0 save_len=106205 save_hash=00f2166d9bb1d3db
+  tick=12000 checksum=da85d8a6b0e9d668 flags=25 roads=24 bld=16 car=24 wrk=7 rec=0 gds=6 ani=20 log=138 plk=136 stn=65 brd=33 tls=13 save_len=106087 save_hash=ff625c9b2446e55b
+  tick=12033 checksum=0096a7961617d991 flags=25 roads=24 bld=16 car=24 wrk=7 rec=0 gds=7 ani=20 log=138 plk=136 stn=65 brd=34 tls=13 save_len=106088 save_hash=b6f605ea4d9c1dc0
+  tick=72000 checksum=06f085ac1348cb87 flags=25 roads=24 bld=16 car=24 wrk=7 rec=0 gds=1 ani=20 log=580 plk=578 stn=65 brd=48 tls=13 save_len=106019 save_hash=e45423f73a2d87f6
+SCENARIO name=disconnected seed=7 size=64 map_hash=a7443b6589fe7cd3 built=7 flags=10 roads=8 buildings=8 ruins=5
+  tick=0 checksum=940cea49f7e8e7f0 flags=10 roads=8 bld=8 car=8 wrk=0 rec=0 gds=0 ani=15 log=0 plk=0 stn=0 brd=0 tls=0 save_len=26876 save_hash=da8b0dcd433208cd
+  tick=1200 checksum=e39787b9576f9ea1 flags=10 roads=8 bld=8 car=8 wrk=2 rec=0 gds=3 ani=17 log=7 plk=6 stn=6 brd=0 tls=0 save_len=26830 save_hash=5c755d765ca4dd9a
+SCENARIO name=long-road seed=7 size=64 map_hash=a7443b6589fe7cd3 built=8 flags=11 roads=10 buildings=9 ruins=5
+  tick=0 checksum=7238f4229e38b042 flags=11 roads=10 bld=9 car=10 wrk=0 rec=0 gds=0 ani=15 log=0 plk=0 stn=0 brd=0 tls=0 save_len=27017 save_hash=f445780058aa9ca1
+  tick=1200 checksum=4fd9da7bedee56ad flags=11 roads=10 bld=9 car=10 wrk=1 rec=0 gds=11 ani=17 log=3 plk=0 stn=0 brd=0 tls=0 save_len=27105 save_hash=bb75ab381c206bfd
+SCENARIO name=bottleneck seed=7 size=64 map_hash=a7443b6589fe7cd3 built=14 flags=20 roads=19 buildings=15 ruins=5
+  tick=0 checksum=cd22b613b3dab248 flags=20 roads=19 bld=15 car=19 wrk=0 rec=0 gds=0 ani=15 log=0 plk=0 stn=0 brd=0 tls=0 save_len=27757 save_hash=40f60d0c08c9d3b3
+  tick=1200 checksum=1eef4a0ae165db34 flags=20 roads=19 bld=15 car=19 wrk=4 rec=1 gds=15 ani=17 log=9 plk=0 stn=4 brd=0 tls=0 save_len=27833 save_hash=f97e222f6ab47511
+SCENARIO name=shortage seed=7 size=64 map_hash=a7443b6589fe7cd3 built=17 flags=19 roads=18 buildings=18 ruins=5
+  tick=0 checksum=f1462d25523d6a29 flags=19 roads=18 bld=18 car=18 wrk=0 rec=0 gds=0 ani=15 log=0 plk=0 stn=0 brd=0 tls=0 save_len=27900 save_hash=d9b39766806b9e41
+  tick=1200 checksum=1f980049a0fc49c5 flags=19 roads=18 bld=18 car=18 wrk=0 rec=1 gds=14 ani=17 log=0 plk=0 stn=0 brd=0 tls=0 save_len=27840 save_hash=425e7501ca86eb7d

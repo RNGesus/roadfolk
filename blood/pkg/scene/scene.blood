@@ -1,0 +1,10 @@
+/// Roadfolk shared scene geometry & projection placeholder.
+namespace scene
+
+pub const TW: f32 = 32.0
+pub const TH: f32 = 20.0
+pub const HS: f32 = 3.0
+
+test "scene constants" {
+    assert TW == 32.0
+}

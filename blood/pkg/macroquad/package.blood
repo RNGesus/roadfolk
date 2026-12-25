@@ -1,0 +1,11 @@
+/// Macroquad-in-Blood: immediate-mode 2D/3D game library built on miniquad.
+Package {
+    name: "macroquad"
+    src: "."
+    caps: []
+    deps: [
+        Dep { name: "miniquad" }
+        Dep { name: "math", source: .Blood }
+        Dep { name: "image", source: .Blood }
+    ]
+}

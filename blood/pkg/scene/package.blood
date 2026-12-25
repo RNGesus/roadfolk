@@ -1,0 +1,10 @@
+/// Pure projection, terrain mesh generation, road geometry, and GLSL shaders.
+Package {
+    name: "scene"
+    src: "."
+    caps: []
+    deps: [
+        Dep { name: "math", source: .Blood }
+        Dep { name: "sim" }
+    ]
+}

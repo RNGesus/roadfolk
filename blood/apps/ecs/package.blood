@@ -1,0 +1,18 @@
+/// Roadfolk Bevy-in-Blood variant.
+Package {
+    name: "ecs"
+    entry: "ecs.main"
+    src: "."
+    caps: [.Fs, .Env, .Stdio, .Clock]
+    deps: [
+        Dep { name: "sim" }
+        Dep { name: "vox" }
+        Dep { name: "assets", caps: [.Fs] }
+        Dep { name: "scene" }
+        Dep { name: "platform" }
+        Dep { name: "contracts" }
+        Dep { name: "bevy" }
+        Dep { name: "math", source: .Blood }
+        Dep { name: "image", source: .Blood }
+    ]
+}

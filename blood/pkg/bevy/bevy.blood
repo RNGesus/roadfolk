@@ -1,0 +1,8 @@
+/// Bevy-in-Blood ECS/App/Renderer library placeholder (implemented in Wave 3).
+namespace bevy
+
+pub const BEVY_VERSION: u32 = 1
+
+test "bevy placeholder" {
+    assert BEVY_VERSION == 1
+}

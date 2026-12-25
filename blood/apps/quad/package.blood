@@ -1,0 +1,19 @@
+/// Roadfolk Macroquad-in-Blood variant.
+Package {
+    name: "quad"
+    entry: "quad.main"
+    src: "."
+    caps: [.Fs, .Env, .Stdio, .Clock]
+    deps: [
+        Dep { name: "sim" }
+        Dep { name: "vox" }
+        Dep { name: "assets", caps: [.Fs] }
+        Dep { name: "scene" }
+        Dep { name: "platform" }
+        Dep { name: "contracts" }
+        Dep { name: "miniquad" }
+        Dep { name: "macroquad" }
+        Dep { name: "math", source: .Blood }
+        Dep { name: "image", source: .Blood }
+    ]
+}
