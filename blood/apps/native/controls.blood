@@ -4,123 +4,151 @@ namespace native
 
 /// Pixels the mouse may wander, at HUD scale 1, before a click becomes a drag.
 priv const DRAG_START: f32 = 5.0
-/// Holding S for longer than this scrolls instead of opening the stock panel.
-priv const TAP_SECONDS: f32 = 0.2
 /// World pixels a second that keys scroll, at zoom 1.
 priv const SCROLL_SPEED: f32 = 650.0
 priv const ZOOM_STEP: f32 = 1.15
+pub const MIN_SCALE: f32 = 0.5
+pub const MAX_SCALE: f32 = 4.0
+/// Where the mouse is when there is none, so that nothing is highlighted.
+pub const OFF_SCREEN: math.Vec2 = math.Vec2 { x: -1.0, y: -1.0 }
 
 // Bits of `Game.held`.
-priv const GO_LEFT: u32 = 3
-priv const GO_RIGHT: u32 = 12
-priv const GO_UP: u32 = 48
-priv const GO_DOWN: u32 = 64
-priv const HOLD_S: u32 = 128
+priv const A: u32 = 1
+priv const LEFT: u32 = 2
+priv const D: u32 = 4
+priv const RIGHT: u32 = 8
+priv const W: u32 = 16
+priv const UP: u32 = 32
+priv const S: u32 = 64
+priv const DOWN: u32 = 128
 priv const SHIFT: u32 = 768
+pub const CONTROL: u32 = 3072
 
 priv fn held_bit(key: platform.Key) -> u32 {
     match key {
-        .A => 1
-        .Left => 2
-        .D => 4
-        .Right => 8
-        .W => 16
-        .Up => 32
-        .Down => GO_DOWN
-        .S => HOLD_S
+        .A => A
+        .Left => LEFT
+        .D => D
+        .Right => RIGHT
+        .W => W
+        .Up => UP
+        .S => S
+        .Down => DOWN
         .LeftShift => 256
         .RightShift => 512
+        .LeftControl => 1024
+        .RightControl => 2048
         _ => 0
     }
 }
 
-pub fn Game.handle(mut g: Game, event: platform.Event) needs { SaveStore, Clock } {
+/// Keeps track of what is held down and where the mouse is, whoever the event is for.
+pub fn Game.note(mut g: Game, event: platform.Event) {
     match event {
-        .KeyDown { key, repeat } => {
-            if repeat { return }
-            g.held |= held_bit(key)
-            if key == .S { g.s_held = 0.0 }
-            g.press(key)
-        }
-        .KeyUp(key) => {
-            let was = g.held
-            g.held &= ~held_bit(key)
-            if key == .S && was != g.held && g.s_held <= TAP_SECONDS { g.run(.Stock) }
-        }
-        .MouseMove { x, y } => g.point_at(x, y)
-        .MouseDown { button, x, y } => {
-            g.point_at(x, y)
-            g.button_down(button)
-        }
+        .KeyDown { key, .. } => { g.held |= held_bit(key) }
+        .KeyUp(key) => { g.held &= ~held_bit(key) }
+        .MouseMove { x, y } | .MouseDown { x, y, .. } => { g.mouse = math.Vec2 { x, y } }
         .MouseUp { button, x, y } => {
-            g.point_at(x, y)
-            g.button_up(button)
+            g.mouse = math.Vec2 { x, y }
+            if button == .Right && g.look.held { g.look = Look { released: true, ..g.look } }
+            if button == .Right { g.look.held = false }
         }
-        .Wheel { y, .. } => g.wheel(y)
-        .Resize { width, height } => {
-            g.view.screen_w = width.to_f32()
-            g.view.screen_h = height.to_f32()
-        }
-        .CloseRequested => { g.is_over = true }
-        .Char(_) | .Focus(_) => {}
-    }
-}
-
-/// Scrolls the map for `dt` seconds by the keys held.
-pub fn Game.glide(mut g: Game, dt: f32) {
-    let by = SCROLL_SPEED * dt / g.view.zoom
-    if g.held & HOLD_S != 0 { g.s_held += dt }
-    let down = g.held & GO_DOWN != 0 || (g.held & HOLD_S != 0 && g.s_held > TAP_SECONDS)
-    if g.held & GO_LEFT != 0 { g.view.cam_x -= by }
-    if g.held & GO_RIGHT != 0 { g.view.cam_x += by }
-    if g.held & GO_UP != 0 { g.view.cam_y -= by }
-    if down { g.view.cam_y += by }
-}
-
-priv fn Game.press(mut g: Game, key: platform.Key) needs { SaveStore, Clock } {
-    match key {
-        .F => g.run(.Tool(.Flag))
-        .T => g.run(.Tool(.Road))
-        .B => g.run(.Palette)
-        .I => g.run(.Stock)
-        .O => g.run(.Office)
-        .R => g.run(.Regions)
-        .Space => g.run(.Pause)
-        .Digit1 => g.run(.Speed(1))
-        .Digit2 => g.run(.Speed(2))
-        .Digit3 => g.run(.Speed(4))
-        .H => g.run(.Show(g.world.buildings[g.world.hq].node))
-        .Escape => g.escape()
-        .Equal | .KeypadAdd => g.zoom_at(g.mouse, ZOOM_STEP)
-        .Minus | .KeypadSubtract => g.zoom_at(g.mouse, 1.0 / ZOOM_STEP)
-        .F5 => g.save()
-        .F9 => g.load()
         _ => {}
     }
 }
 
+/// What the player did, after `note` has seen it.
+pub fn Game.handle(mut g: Game, event: platform.Event) {
+    if g.on_foot && g.travel(event) { return }
+    match event {
+        .KeyDown { key, repeat: false } => g.press(key)
+        .MouseMove { .. } => g.pull()
+        .MouseDown { button, .. } => g.button_down(button)
+        .MouseUp { button, .. } => {
+            g.pull()
+            g.button_up(button)
+        }
+        .Wheel { y, .. } => g.wheel(y)
+        _ => {}
+    }
+}
+
+/// Scrolls the map for `dt` seconds by the keys held, or moves the player.
+pub fn Game.glide(mut g: Game, dt: f32) {
+    if g.on_foot {
+        g.stroll(dt)
+        return
+    }
+    let by = SCROLL_SPEED * dt / g.view.zoom
+    if g.held & (A | LEFT) != 0 { g.view.cam_x -= by }
+    if g.held & (D | RIGHT) != 0 { g.view.cam_x += by }
+    if g.held & (W | UP) != 0 { g.view.cam_y -= by }
+    if g.held & (S | DOWN) != 0 { g.view.cam_y += by }
+}
+
+priv fn Game.press(mut g: Game, key: platform.Key) {
+    if g.held & CONTROL != 0 {
+        g.resize(key)
+        return
+    }
+    match key {
+        .Digit1 => g.run(.Tool(.Flag))
+        .Digit2 => g.run(.Tool(.Road))
+        .B => g.run(.Palette)
+        .I => g.run(.Stock)
+        .O => g.run(.Office)
+        .F => g.run(.Walk)
+        .R => g.run(.Regions)
+        .Space => g.run(.Pause)
+        .H => g.run(.Pin(g.world.buildings[g.world.hq].node))
+        .Escape => g.escape()
+        .Equal | .KeypadAdd => g.run(.Faster)
+        .Minus | .KeypadSubtract => g.run(.Slower)
+        _ => {}
+    }
+}
+
+/// Ctrl with +, - and 0 changes the size of the HUD and the map.
+priv fn Game.resize(mut g: Game, key: platform.Key) {
+    let old = g.view.scale
+    let quarters = (old * 4.0).round()
+    match key {
+        .Equal | .KeypadAdd => { g.view.scale = (quarters + 1.0) / 4.0 }
+        .Minus | .KeypadSubtract => { g.view.scale = (quarters - 1.0) / 4.0 }
+        .Digit0 | .Keypad0 => { g.view.scale = 1.0 }
+        _ => return
+    }
+    g.view.scale = std.f32.clamp(g.view.scale, MIN_SCALE, MAX_SCALE)
+    if g.view.scale != old { g.say("Display scale ${(g.view.scale * 100.0).round().to_u32()}%  (Ctrl +/- to change, Ctrl 0 to reset)") }
+}
+
+/// The wheel zooms the map. Over the HUD, and on foot, it turns the office's pages.
 priv fn Game.wheel(mut g: Game, notches: f32) {
     if notches == 0.0 { return }
-    if !is_over_hud(g, g.mouse) {
+    if !g.on_foot && !is_over_hud(g, g.mouse) {
         g.zoom_at(g.mouse, if notches > 0.0 { ZOOM_STEP } else { 1.0 / ZOOM_STEP })
     } else if g.office_open {
         g.run(.OfficePage { forward: notches < 0.0 })
     }
 }
 
-/// Moves the mouse, and the map with it once a drag has gone far enough.
-priv fn Game.point_at(mut g: Game, x: f32, y: f32) {
-    g.mouse = math.Vec2 { x, y }
+/// Moves the map with the mouse once a drag has gone far enough.
+priv fn Game.pull(mut g: Game) {
     let .Some(drag) = g.drag else { return }
-    if g.mouse.distance(drag.from) > DRAG_START * g.view.ui { drag.moved = true }
-    if drag.moved && !drag.road {
-        g.view.cam_x = drag.camera.x - (x - drag.from.x) / g.view.z()
-        g.view.cam_y = drag.camera.y - (y - drag.from.y) / g.view.z()
+    let way = g.mouse.sub(drag.from)
+    if way.length() > DRAG_START * g.view.ui { drag.moved = true }
+    if drag.moved && !drag.road && !g.on_foot {
+        g.view.cam_x = drag.camera.x - way.x / g.view.z()
+        g.view.cam_y = drag.camera.y - way.y / g.view.z()
     }
     g.drag = .Some(drag)
 }
 
 priv fn Game.button_down(mut g: Game, button: platform.MouseButton) {
+    if button == .Right && g.on_foot {
+        g.look = Look { pressed: true, held: true }
+        return
+    }
     if g.drag.is_some() || button == .Middle { return }
     let drag = Drag { button, from: g.mouse, camera: math.Vec2 { x: g.view.cam_x, y: g.view.cam_y } }
     if button == .Left {
@@ -143,8 +171,7 @@ priv fn Game.button_up(mut g: Game, button: platform.MouseButton) {
     g.drag = .None
     if button == .Right {
         // A click with it takes a step back.
-        if drag.moved { return }
-        if g.palette_open || g.stock_open || g.office_open { g.escape() } else { g.cancel() }
+        if !drag.moved { g.cancel() }
         return
     }
     if is_over_hud(g, g.mouse) { return }

@@ -1,0 +1,77 @@
+/// The first-person picture as few draw calls: `walk.WalkFrame` lists hundreds of meshes in the order
+/// they go in, and neighbours that look alike go together.
+namespace native
+
+/// Texture, blending and depth of a draw call.
+@derive(Copy, Eq)
+pub struct Look3d {
+    pub surface: walk.Surface
+    pub blend: walk.BlendMode
+    pub cull: walk.CullFace
+    pub depth_test: bool
+    pub depth_write: bool
+}
+
+/// The ground shader's uniforms that differ from mesh to mesh.
+@derive(Copy, Eq)
+pub struct Tone {
+    pub cut: f32 = walk.OPEN_CUT
+    pub lamp: math.Vec4 = math.Vec4.ZERO
+    pub ghost: math.Vec4 = math.Vec4.ZERO
+    pub lighting: walk.Lighting = .Open
+    pub condition: math.Vec4 = math.Vec4.ZERO
+    pub aloft: bool = false
+}
+
+/// Where the triangles are.
+@derive(Copy, Eq)
+pub enum Source {
+    /// A mesh that outlives the frame, by its id in the scene.
+    Kept(u64)
+    /// A range of `Frame.vertices` and of `Frame.indices`, whose indices count from the former's start.
+    Streamed { vertex: u64, vertices: u64, index: u64, indices: u64 }
+}
+
+pub struct Run {
+    pub look: Look3d
+    pub tone: Tone
+    pub model: [f32; 16]
+    pub source: Source
+}
+
+/// Whether two runs differ in nothing but their triangles.
+pub fn Run.matches(r: Run, o: Run) -> bool { r.look == o.look && r.tone == o.tone && r.model == o.model }
+
+priv fn run_of(d: walk.InstanceParams) -> Run {
+    Run {
+        look: Look3d { surface: d.surface, blend: d.blend, cull: d.cull_face, depth_test: d.depth_test, depth_write: d.depth_write }
+        tone: Tone { cut: d.cut, lamp: d.lamp, ghost: d.ghost, lighting: d.lighting, condition: d.condition, aloft: d.aloft }
+        model: d.model
+        source: .Kept(d.mesh_id)
+    }
+}
+
+/// Takes over a frame of the scene, with the meshes made for it alone gathered into `vertices`.
+pub fn Frame.add_walk(mut f: Frame, move w: walk.WalkFrame) {
+    for d in w.draws {
+        let run = run_of(d)
+        if d.mesh_id >= walk.FRAME_BASE { f.gather(move run, w.meshes[d.mesh_id - walk.FRAME_BASE]) } else { f.runs.push(move run) }
+    }
+    f.walk = .Some(move w)
+}
+
+priv fn Frame.gather(mut f: Frame, move run: Run, mesh: walk.Mesh) {
+    if mesh.indices.is_empty() { return }
+    let first = f.vertices.len()
+    let from = f.indices.len()
+    for v in mesh.vertices { f.vertices.push(lit(v)) }
+    let n = f.runs.len()
+    if n > 0 && f.runs[n - 1].source is .Streamed { vertex, vertices, index, indices } && f.runs[n - 1].matches(run) && vertices + mesh.vertices.len() <= REACH {
+        for i in mesh.indices { f.indices.push((vertices + i.to_u64()).to_u16()) }
+        f.runs[n - 1].source = .Streamed { vertex, vertices: vertices + mesh.vertices.len(), index, indices: indices + mesh.indices.len() }
+        return
+    }
+    for i in mesh.indices { f.indices.push(i.to_u16()) }
+    run.source = .Streamed { vertex: first, vertices: mesh.vertices.len(), index: from, indices: mesh.indices.len() }
+    f.runs.push(move run)
+}

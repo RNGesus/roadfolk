@@ -1,11 +1,11 @@
-/// What the game asks of the world outside: a clock, somewhere to keep a save, and something to show a
+/// What the game asks of the world outside: a clock, somewhere to keep saves, and something to show a
 /// frame on. `main` provides the real ones below; tests provide their own (`native_tests.blood`).
 namespace native
 
 pub service Clock {
     /// Nanoseconds on a clock that only runs forward.
     fn now_ns() -> u64
-    /// Seconds since 1970, to date saves with.
+    /// Seconds since 1970, to date saves with and to pick seeds by.
     fn unix_seconds() -> f64
 }
 
@@ -14,39 +14,53 @@ pub layer Clock.Live: Clock needs { platform.Gpu, std.sys.Clock } {
     fn unix_seconds() -> f64 { std.sys.Clock.wall().ns.to_f64() / 1_000_000_000.0 }
 }
 
-/// Why a save didn't get in or out, in words for the player.
+/// A save or the options couldn't be written or deleted.
 @derive(Eq, Show)
-pub struct StoreError { pub why: str }
+pub struct StoreError { pub key: str }
 
-/// Holds one quick save.
+/// Keeps saves and options by name.
 pub service SaveStore {
+    /// `None` if there is nothing by that name.
+    fn read(key: str) -> Option<Vec<u8>>
     /// Replaces what is kept, all or nothing.
-    fn put(bytes: [u8]) fails { StoreError }
-    fn fetch() -> Vec<u8> fails { StoreError }
+    fn write(key: str, bytes: [u8]) fails { StoreError }
+    fn delete(key: str) fails { StoreError }
+    /// Where that is, in words for the player.
+    fn place() -> str
+    /// Captures, benchmarks and scripts look but don't touch.
+    fn is_writable() -> bool
 }
 
-priv fn write_file(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
-    if (try std.path.parent(path)).ok() is .Some(folder) { std.sys.Fs.make_dir_all(folder)? }
-    std.sys.Fs.write_atomic(path, bytes)?
-}
-
-/// Keeps it in a file, whose folder it makes when there is something to save.
-pub layer SaveStore.Disk(move path: str): SaveStore needs { std.sys.Fs } {
-    fn put(bytes: [u8]) fails { StoreError } {
-        write_file(path, bytes) catch { std.sys.IoError { .. } => fail StoreError { why: "Can't write $path" } }
+/// Keeps them as files in one folder, made when there is something to save.
+pub layer SaveStore.Disk(move folder: str, writable: bool): SaveStore needs { std.sys.Fs } {
+    fn read(key: str) -> Option<Vec<u8>> {
+        try { .Some(std.sys.Fs.read(std.path.join(folder, key))?) } catch { std.sys.IoError { .. } => .None }
     }
-    fn fetch() -> Vec<u8> fails { StoreError } {
-        std.sys.Fs.read(path) catch { std.sys.IoError { .. } => fail StoreError { why: "Can't read $path" } }
+    fn write(key: str, bytes: [u8]) fails { StoreError } {
+        if !writable { fail StoreError { key: key.clone() } }
+        try {
+            std.sys.Fs.make_dir_all(folder)?
+            std.sys.Fs.write_atomic(std.path.join(folder, key), bytes)?
+        } catch { std.sys.IoError { .. } => fail StoreError { key: key.clone() } }
     }
+    fn delete(key: str) fails { StoreError } {
+        if !writable { fail StoreError { key: key.clone() } }
+        std.sys.Fs.remove(std.path.join(folder, key)) catch { std.sys.IoError { .. } => fail StoreError { key: key.clone() } }
+    }
+    fn place() -> str { folder.clone() }
+    fn is_writable() -> bool { writable }
 }
 
-/// Takes finished frames. The ground and the roads stay with it between frames, as they rarely change.
+/// Takes finished frames. The ground, the roads and the menu's map stay with it between frames, as
+/// they rarely change.
 pub service RenderSink {
     /// The picture's width and height in pixels.
     fn size() -> (u32, u32)
     /// Replaces the ground, in world pixels.
     fn set_terrain(vertices: [platform.LitVertex], indices: [u32]) fails { platform.Error }
     /// Replaces the roads, in world pixels.
-    fn set_roads(vertices: [platform.Vertex], indices: [u32]) fails { platform.Error }
+    fn set_roads(vertices: [platform.LitVertex], indices: [u32]) fails { platform.Error }
+    /// Replaces the land on the menu's small map: RGBA8, top row first.
+    fn set_chart(width: u32, height: u32, rgba: [u8]) fails { platform.Error }
     fn draw(frame: Frame) fails { platform.Error }
 }
