@@ -1,4 +1,7 @@
 /// Minimal Linux EGL 1.5 / OpenGL ES 3 / X11 platform & GPU FFI boundary.
+///
+/// `platform.c` owns windowing, the EGL context and GL calls only. Dependents list it as
+/// `Dep { name: "platform", allow_ffi: true }` and `provide { platform.Gpu }` in `main` or a test.
 Package {
     name: "platform"
     src: "."
@@ -7,4 +10,12 @@ Package {
     deps: [
         Dep { name: "image", source: .Blood }
     ]
+    ffi: Ffi {
+        symbols: ["rf_*"]
+        linux: Link {
+            c_sources: ["platform.c"]
+            c_flags: ["-std=c11", "-Wall", "-Wextra"]
+            libs: ["EGL", "GLESv2", "X11", "m"]
+        }
+    }
 }

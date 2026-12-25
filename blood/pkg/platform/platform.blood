@@ -1,8 +1,403 @@
-/// Linux EGL/GLES/X11 platform package placeholder (implemented in Wave 1).
+/// Windows, input and OpenGL ES 3 on Linux: the boundary every Roadfolk frontend draws through.
+///
+/// `Context` is both the open context and the proof that GL calls are valid. Everything it does
+/// `needs { platform.Gpu }`; only `main` and tests provide that.
 namespace platform
 
-pub const PLATFORM_ABI_VERSION: u32 = 1
+@derive(Copy, Eq, Show)
+pub enum ErrorKind {
+    /// No X11 or EGL display to connect to.
+    Display,
+    /// The display has no usable OpenGL ES 3 context.
+    Context,
+    /// Only a CPU renderer was available and the caller refused one.
+    Software,
+    /// A shader failed to compile or link; the message is the driver's log.
+    Shader,
+    /// A size, range or handle that can't be right.
+    Argument,
+    /// The driver reported a GL error.
+    Gl,
+}
 
-test "platform placeholder" {
-    assert PLATFORM_ABI_VERSION == 1
+@derive(Eq, Show)
+pub struct Error {
+    pub kind: ErrorKind,
+    pub message: str,
+}
+
+pub struct GpuInfo {
+    pub vendor: str,
+    pub renderer: str,
+    pub version: str,
+    pub is_software: bool,
+    pub max_samples: u32,
+}
+
+@derive(Copy, Eq, Show)
+pub struct Stats {
+    pub draw_calls: u64,
+    pub triangles: u64,
+}
+
+priv fn text_of(bytes: Vec<u8>, len: u64) -> str {
+    std.text.from_utf8_lossy(bytes.view_of()[..len])
+}
+
+priv fn last_error() -> Error needs { Gpu } {
+    let kind: ErrorKind = match Gpu.error_kind() {
+        1 => .Display,
+        2 => .Context,
+        3 => .Software,
+        4 => .Shader,
+        5 => .Argument,
+        _ => .Gl,
+    }
+    let buffer: Vec<u8> = Vec.filled(8192, 0)
+    let len = Gpu.error_text(mut buffer)
+    Error { kind, message: text_of(buffer, len) }
+}
+
+priv fn expect(ok: i32) needs { Gpu } fails { Error } {
+    if ok == 0 { fail last_error() }
+}
+
+priv fn expect_id(id: u32) -> u32 needs { Gpu } fails { Error } {
+    if id == 0 { fail last_error() }
+    id
+}
+
+priv fn flag(on: bool) -> u32 { if on { 1 } else { 0 } }
+
+/// The open window or headless framebuffer, and its GL context. One per thread, and it stays on
+/// that thread. End it with `close`; dropping it leaves the context open until the process exits.
+pub struct Context {
+    priv _pin: std.Pinned,
+}
+
+/// Opens an off-screen context on the GPU, with no X11. Refuses CPU renderers unless
+/// `allow_software`.
+pub fn Context.headless(width: u32, height: u32, allow_software: bool = false) -> Context needs { Gpu } fails { Error } {
+    expect(Gpu.init_headless(width, height, flag(allow_software)))?
+    Context { _pin: std.Pinned {} }
+}
+
+/// Opens a window on `$DISPLAY`. `samples` above 1 asks for a multisampled window.
+pub fn Context.window(title: str, width: u32, height: u32, samples: u32 = 1, allow_software: bool = false) -> Context needs { Gpu } fails { Error } {
+    expect(Gpu.init_window(title, width, height, samples, flag(allow_software)))?
+    Context { _pin: std.Pinned {} }
+}
+
+/// Closes the window and frees every GPU object made in this context.
+pub fn Context.close(move _ctx: Context) needs { Gpu } { Gpu.close() }
+
+priv fn info_text(which: u32) -> str needs { Gpu } {
+    let buffer: Vec<u8> = Vec.filled(512, 0)
+    let len = Gpu.info_text(which, mut buffer)
+    text_of(buffer, len)
+}
+
+pub fn Context.gpu_info(_ctx: Context) -> GpuInfo needs { Gpu } {
+    GpuInfo {
+        vendor: info_text(0),
+        renderer: info_text(1),
+        version: info_text(2),
+        is_software: Gpu.is_software() != 0,
+        max_samples: Gpu.max_samples(),
+    }
+}
+
+/// Fails with the first GL error since the last call. Waits for nothing, but costs a round trip
+/// to the driver: call it once a frame at most.
+pub fn Context.check(_ctx: Context) needs { Gpu } fails { Error } { expect(Gpu.check())? }
+
+/// The window's (or headless framebuffer's) size in pixels.
+pub fn Context.window_size(_ctx: Context) -> (u32, u32) needs { Gpu } { (Gpu.width(), Gpu.height()) }
+
+/// The desktop's scale: 1.0 at 96 dpi, and always when headless.
+pub fn Context.dpi_scale(_ctx: Context) -> f32 needs { Gpu } { Gpu.dpi_scale() }
+
+/// Shows the frame. A headless context only submits its commands.
+pub fn Context.swap_buffers(_ctx: Context) needs { Gpu } fails { Error } { expect(Gpu.swap_buffers())? }
+
+pub fn Context.set_vsync(_ctx: Context, on: bool) needs { Gpu } { Gpu.set_vsync(flag(on)) }
+
+/// Waits until the GPU has done everything submitted so far, for timing a frame.
+pub fn Context.finish(_ctx: Context) needs { Gpu } { Gpu.finish() }
+
+/// Nanoseconds on the monotonic clock. Needs no open context.
+pub fn now_ns() -> u64 needs { Gpu } { Gpu.now_ns() }
+
+/// Appends the input since the last call to `out`, oldest first.
+pub fn Context.poll_events(_ctx: Context, mut out: Vec<Event>) needs { Gpu } {
+    let raw: [RawEvent; 64] = [RawEvent { kind: 0, code: 0, x: 0.0, y: 0.0 }; 64]
+    loop {
+        let n = Gpu.poll_events(mut raw)
+        for i in 0..n {
+            if event_from_raw(raw[i]) is .Some(e) { out.push(e) }
+        }
+        if n < 64 { break }
+    }
+}
+
+// Shaders and uniforms
+
+/// Compiles and links GLSL ES 1.00 or 3.x source; source with no `#version` line is 1.00.
+pub fn Context.create_shader(_ctx: Context, vertex: str, fragment: str) -> Shader needs { Gpu } fails { Error } {
+    Shader { raw: expect_id(Gpu.shader_create(vertex, fragment))? }
+}
+
+/// Draws, and the uniform setters below, use this shader until the next call.
+pub fn Context.use_shader(_ctx: Context, shader: Shader) needs { Gpu } { Gpu.shader_use(shader.raw) }
+
+pub fn Context.destroy_shader(_ctx: Context, shader: Shader) needs { Gpu } { Gpu.shader_destroy(shader.raw) }
+
+/// Look uniforms up once and keep them: this asks the driver by name.
+pub fn Context.get_uniform_location(_ctx: Context, shader: Shader, name: str) -> Uniform needs { Gpu } {
+    Uniform { raw: Gpu.uniform_location(shader.raw, name) }
+}
+
+/// Also picks the texture unit a sampler reads.
+pub fn Context.set_uniform_i32(_ctx: Context, u: Uniform, value: i32) needs { Gpu } { Gpu.uniform_i32(u.raw, value) }
+
+pub fn Context.set_uniform_f32(_ctx: Context, u: Uniform, value: f32) needs { Gpu } {
+    let v: [f32; 1] = [value]
+    Gpu.uniform_floats(u.raw, 1, v)
+}
+
+pub fn Context.set_uniform_vec2(_ctx: Context, u: Uniform, x: f32, y: f32) needs { Gpu } {
+    let v: [f32; 2] = [x, y]
+    Gpu.uniform_floats(u.raw, 2, v)
+}
+
+pub fn Context.set_uniform_vec3(_ctx: Context, u: Uniform, x: f32, y: f32, z: f32) needs { Gpu } {
+    let v: [f32; 3] = [x, y, z]
+    Gpu.uniform_floats(u.raw, 3, v)
+}
+
+pub fn Context.set_uniform_vec4(_ctx: Context, u: Uniform, x: f32, y: f32, z: f32, w: f32) needs { Gpu } {
+    let v: [f32; 4] = [x, y, z, w]
+    Gpu.uniform_floats(u.raw, 4, v)
+}
+
+/// `m` is 16 floats, column by column.
+pub fn Context.set_uniform_mat4(_ctx: Context, u: Uniform, m: [f32]) needs { Gpu } requires m.len() == 16 {
+    Gpu.uniform_floats(u.raw, 16, m)
+}
+
+/// Fills a uniform array of floats (`components` 1) or vec2 to vec4 from packed values.
+pub fn Context.set_uniform_array(_ctx: Context, u: Uniform, components: u32, values: [f32]) needs { Gpu } requires components >= 1 && components <= 4 {
+    Gpu.uniform_floats(u.raw, components, values)
+}
+
+// Vertex and index buffers
+
+/// Describes interleaved `f32` vertices of `stride` bytes for `create_raw_vertex_buffer`. A
+/// context holds 29 of these for its lifetime.
+pub fn Context.create_vertex_layout(_ctx: Context, stride: u32, attributes: [VertexAttribute]) -> VertexLayout needs { Gpu } fails { Error } {
+    if stride % 4 != 0 { fail Error { kind: .Argument, message: "a layout's stride is a multiple of 4 bytes" } }
+    let raw = Gpu.layout_create(stride, attributes)
+    if raw < 0 { fail last_error() }
+    VertexLayout { raw: raw.to_u32() }
+}
+
+pub fn Context.create_vertex_buffer(_ctx: Context, vertices: [Vertex], usage: Usage) -> VertexBuffer needs { Gpu } fails { Error } {
+    VertexBuffer { raw: expect_id(Gpu.vertices_create(COLOR_LAYOUT, 24, vertices, usage))? }
+}
+
+pub fn Context.create_lit_vertex_buffer(_ctx: Context, vertices: [LitVertex], usage: Usage) -> VertexBuffer needs { Gpu } fails { Error } {
+    VertexBuffer { raw: expect_id(Gpu.lit_vertices_create(LIT_LAYOUT, 40, vertices, usage))? }
+}
+
+pub fn Context.create_float_vertex_buffer(_ctx: Context, vertices: [FloatVertex], usage: Usage) -> VertexBuffer needs { Gpu } fails { Error } {
+    VertexBuffer { raw: expect_id(Gpu.float_vertices_create(FLOAT_LAYOUT, 36, vertices, usage))? }
+}
+
+/// `data` holds whole vertices of a custom layout.
+pub fn Context.create_raw_vertex_buffer(_ctx: Context, layout: VertexLayout, data: [f32], usage: Usage) -> VertexBuffer needs { Gpu } fails { Error } {
+    VertexBuffer { raw: expect_id(Gpu.raw_vertices_create(layout.raw, 4, data, usage))? }
+}
+
+/// Overwrites vertices from `first` on. From 0 it can also grow the buffer, and it never waits for
+/// draws still reading the old vertices. The buffer must hold this vertex type.
+pub fn Context.update_vertex_buffer(_ctx: Context, buffer: VertexBuffer, vertices: [Vertex], first: u64 = 0) needs { Gpu } fails { Error } {
+    expect(Gpu.vertices_update(buffer.raw, 24, first, vertices))?
+}
+
+/// `update_vertex_buffer` for `LitVertex`.
+pub fn Context.update_lit_vertex_buffer(_ctx: Context, buffer: VertexBuffer, vertices: [LitVertex], first: u64 = 0) needs { Gpu } fails { Error } {
+    expect(Gpu.lit_vertices_update(buffer.raw, 40, first, vertices))?
+}
+
+/// `update_vertex_buffer` for `FloatVertex`.
+pub fn Context.update_float_vertex_buffer(_ctx: Context, buffer: VertexBuffer, vertices: [FloatVertex], first: u64 = 0) needs { Gpu } fails { Error } {
+    expect(Gpu.float_vertices_update(buffer.raw, 36, first, vertices))?
+}
+
+/// `update_vertex_buffer` for a custom layout; `first` counts floats.
+pub fn Context.update_raw_vertex_buffer(_ctx: Context, buffer: VertexBuffer, data: [f32], first: u64 = 0) needs { Gpu } fails { Error } {
+    expect(Gpu.raw_vertices_update(buffer.raw, 4, first, data))?
+}
+
+pub fn Context.destroy_vertex_buffer(_ctx: Context, buffer: VertexBuffer) needs { Gpu } { Gpu.vertices_destroy(buffer.raw) }
+
+pub fn Context.create_index_buffer(_ctx: Context, indices: [u16], usage: Usage) -> IndexBuffer needs { Gpu } fails { Error } {
+    IndexBuffer { raw: expect_id(Gpu.indices_create(indices, 0, usage))? }
+}
+
+pub fn Context.create_wide_index_buffer(_ctx: Context, indices: [u32], usage: Usage) -> IndexBuffer needs { Gpu } fails { Error } {
+    IndexBuffer { raw: expect_id(Gpu.wide_indices_create(indices, 1, usage))? }
+}
+
+/// Replaces every index. Fails if the buffer holds `u32` indices.
+pub fn Context.update_index_buffer(_ctx: Context, buffer: IndexBuffer, indices: [u16]) needs { Gpu } fails { Error } {
+    expect(Gpu.indices_update(buffer.raw, indices, 0))?
+}
+
+/// Replaces every index. Fails if the buffer holds `u16` indices.
+pub fn Context.update_wide_index_buffer(_ctx: Context, buffer: IndexBuffer, indices: [u32]) needs { Gpu } fails { Error } {
+    expect(Gpu.wide_indices_update(buffer.raw, indices, 1))?
+}
+
+pub fn Context.destroy_index_buffer(_ctx: Context, buffer: IndexBuffer) needs { Gpu } { Gpu.indices_destroy(buffer.raw) }
+
+// Drawing
+
+/// Draws `count` indices from `offset` on. Every index must be inside the vertex buffer: that part
+/// isn't checked.
+pub fn Context.draw_indexed(_ctx: Context, vertices: VertexBuffer, indices: IndexBuffer, offset: u32, count: u32, primitive: Primitive = .Triangles) needs { Gpu } fails { Error } {
+    expect(Gpu.draw_indexed(vertices.raw, indices.raw, offset, count, primitive))?
+}
+
+/// Uploads and draws in one call through a reused ring buffer; allocates nothing.
+pub fn Context.draw_mesh_immediate(_ctx: Context, vertices: [Vertex], indices: [u16], primitive: Primitive = .Triangles) needs { Gpu } fails { Error } {
+    expect(Gpu.draw_immediate(COLOR_LAYOUT, 24, vertices, indices, primitive))?
+}
+
+/// `draw_mesh_immediate` for `LitVertex`.
+pub fn Context.draw_lit_mesh_immediate(_ctx: Context, vertices: [LitVertex], indices: [u16], primitive: Primitive = .Triangles) needs { Gpu } fails { Error } {
+    expect(Gpu.draw_lit_immediate(LIT_LAYOUT, 40, vertices, indices, primitive))?
+}
+
+/// `draw_mesh_immediate` for `FloatVertex`.
+pub fn Context.draw_float_mesh_immediate(_ctx: Context, vertices: [FloatVertex], indices: [u16], primitive: Primitive = .Triangles) needs { Gpu } fails { Error } {
+    expect(Gpu.draw_float_immediate(FLOAT_LAYOUT, 36, vertices, indices, primitive))?
+}
+
+// Textures
+
+/// `rgba` is `width * height` RGBA8 pixels. GL puts the first row at texcoord y = 0.
+pub fn Context.create_texture(_ctx: Context, width: u32, height: u32, rgba: [u8], options: TextureOptions) -> Texture needs { Gpu } fails { Error } {
+    Texture { raw: expect_id(Gpu.texture_create(width, height, rgba, options.filter, flag(options.mipmaps), options.wrap))? }
+}
+
+/// Overwrites a rectangle. Pass `mipmaps` if the texture was created with them.
+pub fn Context.update_texture(_ctx: Context, texture: Texture, x: u32, y: u32, width: u32, height: u32, rgba: [u8], mipmaps: bool = false) needs { Gpu } fails { Error } {
+    expect(Gpu.texture_update(texture.raw, x, y, width, height, rgba, flag(mipmaps)))?
+}
+
+/// Units 0 to 7. Creating and updating textures never disturbs them.
+pub fn Context.bind_texture(_ctx: Context, unit: u32, texture: Texture) needs { Gpu } requires unit < 8 {
+    Gpu.texture_bind(unit, texture.raw)
+}
+
+pub fn Context.destroy_texture(_ctx: Context, texture: Texture) needs { Gpu } { Gpu.texture_destroy(texture.raw) }
+
+/// One opaque white pixel, for drawing plain colours with a textured shader. The context owns it.
+pub fn Context.white_texture(_ctx: Context) -> Texture needs { Gpu } { Texture { raw: Gpu.texture_white() } }
+
+// Render targets
+
+pub fn Context.create_render_target(_ctx: Context, width: u32, height: u32, options: TargetOptions) -> RenderTarget needs { Gpu } fails { Error } {
+    RenderTarget { raw: expect_id(Gpu.target_create(width, height, flag(options.depth), options.samples, flag(options.linear)))? }
+}
+
+/// The target's colour, owned by the target. Its first row is the bottom of the picture.
+/// `SCREEN` has none a shader can read.
+pub fn Context.target_texture(_ctx: Context, target: RenderTarget) -> Texture needs { Gpu } {
+    Texture { raw: Gpu.target_texture(target.raw) }
+}
+
+/// The samples per pixel the target really has.
+pub fn Context.target_samples(_ctx: Context, target: RenderTarget) -> u32 needs { Gpu } { Gpu.target_samples(target.raw) }
+
+/// Draws into `target` from now on, and sets the viewport to all of it. `SCREEN` is the screen.
+pub fn Context.bind_render_target(_ctx: Context, target: RenderTarget) needs { Gpu } fails { Error } {
+    expect(Gpu.target_bind(target.raw))?
+}
+
+pub fn Context.destroy_render_target(_ctx: Context, target: RenderTarget) needs { Gpu } { Gpu.target_destroy(target.raw) }
+
+/// Copies the bottom-left `width` x `height` pixels between targets, averaging samples. Pass the
+/// same target twice to bring a multisampled target's texture up to date.
+pub fn Context.resolve_msaa(_ctx: Context, from: RenderTarget, to: RenderTarget, width: u32, height: u32) needs { Gpu } fails { Error } {
+    expect(Gpu.target_resolve(from.raw, to.raw, width, height))?
+}
+
+/// Pixels from the target's bottom left, as GL counts them.
+pub fn Context.set_viewport(_ctx: Context, x: i32, y: i32, width: u32, height: u32) needs { Gpu } {
+    Gpu.set_viewport(x, y, width.to_i32(), height.to_i32())
+}
+
+/// Clips draws and clears to a rectangle, counted from the bottom left like the viewport.
+pub fn Context.set_scissor(_ctx: Context, x: i32, y: i32, width: u32, height: u32) needs { Gpu } {
+    Gpu.set_scissor(x, y, width.to_i32(), height.to_i32())
+}
+
+pub fn Context.clear_scissor(_ctx: Context) needs { Gpu } { Gpu.set_scissor(0, 0, -1, -1) }
+
+/// Fills the bound target. `clear_depth` also resets depth to the far plane, whatever the depth
+/// state.
+pub fn Context.clear(_ctx: Context, r: f32, g: f32, b: f32, a: f32, clear_depth: bool = true) needs { Gpu } {
+    Gpu.clear(r, g, b, a, flag(clear_depth))
+}
+
+/// Replaces `out` with the bound target's RGBA8 pixels, top row first and fully opaque, and
+/// returns their width and height. Reuses `out`'s storage. In a window, call it before
+/// `swap_buffers`.
+pub fn Context.read_framebuffer_rgba(_ctx: Context, mut out: Vec<u8>) -> (u32, u32) needs { Gpu } fails { Error } {
+    let width = Gpu.bound_width()
+    let height = Gpu.bound_height()
+    let ok: i32 = 0
+    out.clear()
+    let bytes = width.to_u64() * height.to_u64() * 4
+    let _ = out.write_zeroed_u8(bytes) { mut dst =>
+        ok = Gpu.read_pixels(mut dst)
+        bytes
+    }
+    expect(ok)?
+    (width, height)
+}
+
+// Pipeline state
+
+pub fn Context.set_blend_mode(_ctx: Context, mode: BlendMode) needs { Gpu } { Gpu.set_blend(mode) }
+
+/// `tests` keeps what is at least as near as before (`LEQUAL`). Both are off at first.
+pub fn Context.set_depth_state(_ctx: Context, tests: bool, writes: bool) needs { Gpu } { Gpu.set_depth(flag(tests), flag(writes)) }
+
+/// Which side of counter-clockwise triangles to skip.
+pub fn Context.set_cull_mode(_ctx: Context, mode: CullMode) needs { Gpu } { Gpu.set_cull(mode) }
+
+/// Draws and triangles since `stats_reset`. Strips count their triangles; lines and points don't.
+pub fn Context.stats(_ctx: Context) -> Stats needs { Gpu } {
+    Stats { draw_calls: Gpu.stats_draw_calls(), triangles: Gpu.stats_triangles() }
+}
+
+pub fn Context.stats_reset(_ctx: Context) needs { Gpu } { Gpu.stats_reset() }
+
+pub fn Context.stats_draw_calls(_ctx: Context) -> u64 needs { Gpu } { Gpu.stats_draw_calls() }
+
+pub fn Context.stats_triangles(_ctx: Context) -> u64 needs { Gpu } { Gpu.stats_triangles() }
+
+// Pictures
+
+/// Encodes top-first RGBA8 pixels, such as `read_framebuffer_rgba` returns.
+pub fn encode_png(width: u32, height: u32, rgba: [u8]) -> Vec<u8> fails { image.Error } {
+    if rgba.len() != width.to_u64() * height.to_u64() * 4 { fail image.Error.Malformed }
+    image.png_encode(image.Image { w: width, h: height, pixels: rgba.to_vec() })?
+}
+
+pub fn save_png(path: str, width: u32, height: u32, rgba: [u8]) needs { std.sys.Fs } fails { image.Error, std.sys.IoError } {
+    std.sys.Fs.write(path, encode_png(width, height, rgba)?)?
 }

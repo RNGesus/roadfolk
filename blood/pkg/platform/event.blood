@@ -1,0 +1,159 @@
+/// Window input, decoded from the flat events `platform.c` reports.
+namespace platform
+
+/// A key by its unshifted label, so `+` is `Equal`. Keys that are not listed send no `KeyDown`,
+/// only the `Char` they type.
+@derive(Copy, Eq, Hash, Show)
+pub enum Key {
+    A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z, Digit0,
+    Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9, Space, Minus,
+    Equal, Comma, Period, Slash, Escape, Enter, Tab, Backspace, Insert, Delete, Right, Left,
+    Down, Up, PageUp, PageDown, Home, End, F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11,
+    F12, Keypad0, Keypad1, Keypad2, Keypad3, Keypad4, Keypad5, Keypad6, Keypad7, Keypad8,
+    Keypad9, KeypadDecimal, KeypadDivide, KeypadMultiply, KeypadSubtract, KeypadAdd,
+    KeypadEnter, LeftShift, LeftControl, LeftAlt, RightShift, RightControl, RightAlt,
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum MouseButton { Left, Right, Middle }
+
+/// Positions are window pixels from the top left.
+@derive(Copy, Eq, Show)
+pub enum Event {
+    /// `repeat` is true for the presses a held key keeps sending.
+    KeyDown { key: Key, repeat: bool },
+    /// Also sent for every held key when the window loses focus.
+    KeyUp(Key),
+    /// A typed character's code point, including control characters such as backspace.
+    Char(u32),
+    MouseMove { x: f32, y: f32 },
+    MouseDown { button: MouseButton, x: f32, y: f32 },
+    MouseUp { button: MouseButton, x: f32, y: f32 },
+    /// Wheel notches: `y` is positive away from the user.
+    Wheel { x: f32, y: f32 },
+    Resize { width: u32, height: u32 },
+    Focus(bool),
+    CloseRequested,
+}
+
+/// The codes `key_code` in platform.c sends: ASCII for printable keys, the rest from 256 up.
+priv fn key_from_code(code: u32) -> Option<Key> {
+    match code {
+        65 => .Some(.A),
+        66 => .Some(.B),
+        67 => .Some(.C),
+        68 => .Some(.D),
+        69 => .Some(.E),
+        70 => .Some(.F),
+        71 => .Some(.G),
+        72 => .Some(.H),
+        73 => .Some(.I),
+        74 => .Some(.J),
+        75 => .Some(.K),
+        76 => .Some(.L),
+        77 => .Some(.M),
+        78 => .Some(.N),
+        79 => .Some(.O),
+        80 => .Some(.P),
+        81 => .Some(.Q),
+        82 => .Some(.R),
+        83 => .Some(.S),
+        84 => .Some(.T),
+        85 => .Some(.U),
+        86 => .Some(.V),
+        87 => .Some(.W),
+        88 => .Some(.X),
+        89 => .Some(.Y),
+        90 => .Some(.Z),
+        48 => .Some(.Digit0),
+        49 => .Some(.Digit1),
+        50 => .Some(.Digit2),
+        51 => .Some(.Digit3),
+        52 => .Some(.Digit4),
+        53 => .Some(.Digit5),
+        54 => .Some(.Digit6),
+        55 => .Some(.Digit7),
+        56 => .Some(.Digit8),
+        57 => .Some(.Digit9),
+        32 => .Some(.Space),
+        45 => .Some(.Minus),
+        61 => .Some(.Equal),
+        44 => .Some(.Comma),
+        46 => .Some(.Period),
+        47 => .Some(.Slash),
+        256 => .Some(.Escape),
+        257 => .Some(.Enter),
+        258 => .Some(.Tab),
+        259 => .Some(.Backspace),
+        260 => .Some(.Insert),
+        261 => .Some(.Delete),
+        262 => .Some(.Right),
+        263 => .Some(.Left),
+        264 => .Some(.Down),
+        265 => .Some(.Up),
+        266 => .Some(.PageUp),
+        267 => .Some(.PageDown),
+        268 => .Some(.Home),
+        269 => .Some(.End),
+        290 => .Some(.F1),
+        291 => .Some(.F2),
+        292 => .Some(.F3),
+        293 => .Some(.F4),
+        294 => .Some(.F5),
+        295 => .Some(.F6),
+        296 => .Some(.F7),
+        297 => .Some(.F8),
+        298 => .Some(.F9),
+        299 => .Some(.F10),
+        300 => .Some(.F11),
+        301 => .Some(.F12),
+        320 => .Some(.Keypad0),
+        321 => .Some(.Keypad1),
+        322 => .Some(.Keypad2),
+        323 => .Some(.Keypad3),
+        324 => .Some(.Keypad4),
+        325 => .Some(.Keypad5),
+        326 => .Some(.Keypad6),
+        327 => .Some(.Keypad7),
+        328 => .Some(.Keypad8),
+        329 => .Some(.Keypad9),
+        330 => .Some(.KeypadDecimal),
+        331 => .Some(.KeypadDivide),
+        332 => .Some(.KeypadMultiply),
+        333 => .Some(.KeypadSubtract),
+        334 => .Some(.KeypadAdd),
+        335 => .Some(.KeypadEnter),
+        340 => .Some(.LeftShift),
+        341 => .Some(.LeftControl),
+        342 => .Some(.LeftAlt),
+        344 => .Some(.RightShift),
+        345 => .Some(.RightControl),
+        346 => .Some(.RightAlt),
+        _ => .None,
+    }
+}
+
+priv fn button_from_code(code: u32) -> Option<MouseButton> {
+    match code {
+        0 => .Some(.Left),
+        1 => .Some(.Right),
+        2 => .Some(.Middle),
+        _ => .None,
+    }
+}
+
+priv fn event_from_raw(e: RawEvent) -> Option<Event> {
+    match e.kind {
+        1 => if key_from_code(e.code) is .Some(key) { .Some(.KeyDown { key, repeat: e.x > 0.0 }) } else { .None },
+        2 => if key_from_code(e.code) is .Some(key) { .Some(.KeyUp(key)) } else { .None },
+        3 => .Some(.Char(e.code)),
+        4 => .Some(.MouseMove { x: e.x, y: e.y }),
+        5 => if button_from_code(e.code) is .Some(button) { .Some(.MouseDown { button, x: e.x, y: e.y }) } else { .None },
+        6 => if button_from_code(e.code) is .Some(button) { .Some(.MouseUp { button, x: e.x, y: e.y }) } else { .None },
+        7 => .Some(.Wheel { x: e.x, y: e.y }),
+        8 => .Some(.Resize { width: e.x.to_u32(), height: e.y.to_u32() }),
+        9 => .Some(.Focus(e.code != 0)),
+        10 => .Some(.CloseRequested),
+        _ => .None,
+    }
+}

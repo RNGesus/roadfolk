@@ -1,0 +1,91 @@
+/// The C boundary. Callers use `Context`; this service only says who may.
+namespace platform
+
+@repr(C) @derive(Copy)
+priv struct RawEvent {
+    kind: u32,
+    code: u32,
+    x: f32,
+    y: f32,
+}
+
+/// Authority over the window system and GPU, from `platform.c`. Name it in `needs`, `provide` it
+/// in `main` or a test, and call `Context`'s methods.
+///
+/// Creators return 0 (or -1) and other fallible calls 0 on failure; `error_kind` and `error_text`
+/// then explain it.
+pub extern service Gpu {
+    priv fn error_kind() -> u32 = "rf_error_kind"
+    priv fn error_text(mut out: [u8]) -> u64 = "rf_error_text"
+    priv fn check() -> i32 = "rf_check"
+
+    priv fn init_headless(width: u32, height: u32, allow_software: u32) -> i32 = "rf_init_headless"
+    priv fn init_window(title: [u8], width: u32, height: u32, samples: u32, allow_software: u32) -> i32 = "rf_init_window"
+    priv fn close() = "rf_close"
+    priv fn info_text(which: u32, mut out: [u8]) -> u64 = "rf_info_text"
+    priv fn is_software() -> u32 = "rf_is_software"
+    priv fn max_samples() -> u32 = "rf_max_samples"
+    priv fn width() -> u32 = "rf_width"
+    priv fn height() -> u32 = "rf_height"
+    priv fn dpi_scale() -> f32 = "rf_dpi_scale"
+    priv fn now_ns() -> u64 = "rf_now_ns"
+    priv fn swap_buffers() -> i32 = "rf_swap_buffers"
+    priv fn set_vsync(on: u32) = "rf_set_vsync"
+    priv fn finish() = "rf_finish"
+    priv fn poll_events(mut out: [RawEvent]) -> u64 = "rf_poll_events"
+
+    priv fn shader_create(vertex: [u8], fragment: [u8]) -> u32 = "rf_shader_create"
+    priv fn shader_use(shader: u32) = "rf_shader_use"
+    priv fn shader_destroy(shader: u32) = "rf_shader_destroy"
+    priv fn uniform_location(shader: u32, name: [u8]) -> i32 = "rf_uniform_location"
+    priv fn uniform_i32(at: i32, value: i32) = "rf_uniform_i32"
+    priv fn uniform_floats(at: i32, components: u32, values: [f32]) = "rf_uniform_floats"
+
+    priv fn layout_create(stride: u32, attributes: [VertexAttribute]) -> i32 = "rf_layout_create"
+    priv fn layout_stride(layout: u32) -> u32 = "rf_layout_stride"
+    // The C side takes `const void *`, so each vertex type gets its own typed declaration.
+    priv fn vertices_create(layout: u32, stride: u32, data: [Vertex], usage: Usage) -> u32 = "rf_vertices_create"
+    priv fn lit_vertices_create(layout: u32, stride: u32, data: [LitVertex], usage: Usage) -> u32 = "rf_vertices_create"
+    priv fn float_vertices_create(layout: u32, stride: u32, data: [FloatVertex], usage: Usage) -> u32 = "rf_vertices_create"
+    priv fn raw_vertices_create(layout: u32, stride: u32, data: [f32], usage: Usage) -> u32 = "rf_vertices_create"
+    priv fn vertices_update(buffer: u32, stride: u32, first: u64, data: [Vertex]) -> i32 = "rf_vertices_update"
+    priv fn lit_vertices_update(buffer: u32, stride: u32, first: u64, data: [LitVertex]) -> i32 = "rf_vertices_update"
+    priv fn float_vertices_update(buffer: u32, stride: u32, first: u64, data: [FloatVertex]) -> i32 = "rf_vertices_update"
+    priv fn raw_vertices_update(buffer: u32, stride: u32, first: u64, data: [f32]) -> i32 = "rf_vertices_update"
+    priv fn vertices_destroy(buffer: u32) = "rf_vertices_destroy"
+    priv fn indices_create(data: [u16], wide: u32, usage: Usage) -> u32 = "rf_indices_create"
+    priv fn wide_indices_create(data: [u32], wide: u32, usage: Usage) -> u32 = "rf_indices_create"
+    priv fn indices_update(buffer: u32, data: [u16], wide: u32) -> i32 = "rf_indices_update"
+    priv fn wide_indices_update(buffer: u32, data: [u32], wide: u32) -> i32 = "rf_indices_update"
+    priv fn indices_destroy(buffer: u32) = "rf_indices_destroy"
+    priv fn draw_indexed(vertices: u32, indices: u32, offset: u32, count: u32, primitive: Primitive) -> i32 = "rf_draw_indexed"
+    priv fn draw_immediate(layout: u32, stride: u32, vertices: [Vertex], indices: [u16], primitive: Primitive) -> i32 = "rf_draw_immediate"
+    priv fn draw_lit_immediate(layout: u32, stride: u32, vertices: [LitVertex], indices: [u16], primitive: Primitive) -> i32 = "rf_draw_immediate"
+    priv fn draw_float_immediate(layout: u32, stride: u32, vertices: [FloatVertex], indices: [u16], primitive: Primitive) -> i32 = "rf_draw_immediate"
+
+    priv fn texture_create(width: u32, height: u32, rgba: [u8], filter: Filter, mipmaps: u32, wrap: Wrap) -> u32 = "rf_texture_create"
+    priv fn texture_update(texture: u32, x: u32, y: u32, width: u32, height: u32, rgba: [u8], mipmaps: u32) -> i32 = "rf_texture_update"
+    priv fn texture_bind(unit: u32, texture: u32) = "rf_texture_bind"
+    priv fn texture_destroy(texture: u32) = "rf_texture_destroy"
+    priv fn texture_white() -> u32 = "rf_texture_white"
+
+    priv fn target_create(width: u32, height: u32, depth: u32, samples: u32, linear: u32) -> u32 = "rf_target_create"
+    priv fn target_texture(target: u32) -> u32 = "rf_target_texture"
+    priv fn target_samples(target: u32) -> u32 = "rf_target_samples"
+    priv fn target_bind(target: u32) -> i32 = "rf_target_bind"
+    priv fn target_destroy(target: u32) = "rf_target_destroy"
+    priv fn target_resolve(from: u32, to: u32, width: u32, height: u32) -> i32 = "rf_target_resolve"
+    priv fn set_viewport(x: i32, y: i32, w: i32, h: i32) = "rf_set_viewport"
+    priv fn set_scissor(x: i32, y: i32, w: i32, h: i32) = "rf_set_scissor"
+    priv fn clear(r: f32, g: f32, b: f32, a: f32, depth: u32) = "rf_clear"
+    priv fn bound_width() -> u32 = "rf_bound_width"
+    priv fn bound_height() -> u32 = "rf_bound_height"
+    priv fn read_pixels(mut out: [u8]) -> i32 = "rf_read_pixels"
+
+    priv fn set_blend(mode: BlendMode) = "rf_set_blend"
+    priv fn set_depth(tests: u32, writes: u32) = "rf_set_depth"
+    priv fn set_cull(mode: CullMode) = "rf_set_cull"
+    priv fn stats_reset() = "rf_stats_reset"
+    priv fn stats_draw_calls() -> u64 = "rf_stats_draw_calls"
+    priv fn stats_triangles() -> u64 = "rf_stats_triangles"
+}

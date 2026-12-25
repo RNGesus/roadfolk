@@ -1,0 +1,547 @@
+/// Runs `platform` on the real GPU: these tests fail on a machine that only has a CPU renderer.
+namespace platform
+
+priv const VERTEX: str = r"
+attribute vec3 position;
+attribute vec2 texcoord;
+attribute vec4 color0;
+uniform mat4 Projection;
+varying highp vec2 uv;
+varying lowp vec4 color;
+void main() {
+    gl_Position = Projection * vec4(position, 1.0);
+    uv = texcoord;
+    color = color0 / 255.0;
+}"
+
+/// Same as `VERTEX`, for `FloatVertex` and other 0..1 colours.
+priv const FLOAT_VERTEX: str = r"
+attribute vec3 position;
+attribute vec2 texcoord;
+attribute vec4 color0;
+varying highp vec2 uv;
+varying lowp vec4 color;
+void main() {
+    gl_Position = vec4(position, 1.0);
+    uv = texcoord;
+    color = color0;
+}"
+
+priv const FRAGMENT: str = r"
+precision mediump float;
+varying highp vec2 uv;
+varying lowp vec4 color;
+uniform sampler2D Texture;
+void main() { gl_FragColor = texture2D(Texture, uv) * color; }"
+
+priv const IDENTITY: [f32; 16] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+priv const QUAD: [u16; 6] = [0, 1, 2, 0, 2, 3]
+
+priv fn sprite_shader(ctx: Context) -> Shader needs { Gpu } fails { Error } {
+    let shader = ctx.create_shader(VERTEX, FRAGMENT)?
+    ctx.use_shader(shader)
+    ctx.set_uniform_mat4(ctx.get_uniform_location(shader, "Projection"), IDENTITY)
+    ctx.set_uniform_i32(ctx.get_uniform_location(shader, "Texture"), 0)
+    ctx.bind_texture(0, ctx.white_texture())
+    shader
+}
+
+/// A rectangle in clip space at depth `z`, counter-clockwise.
+priv fn rect(x0: f32, y0: f32, x1: f32, y1: f32, z: f32, r: u8, g: u8, b: u8, a: u8) -> [Vertex; 4] {
+    [
+        Vertex { x: x0, y: y0, z, u: 0.0, v: 0.0, r, g, b, a },
+        Vertex { x: x1, y: y0, z, u: 1.0, v: 0.0, r, g, b, a },
+        Vertex { x: x1, y: y1, z, u: 1.0, v: 1.0, r, g, b, a },
+        Vertex { x: x0, y: y1, z, u: 0.0, v: 1.0, r, g, b, a },
+    ]
+}
+
+/// The pixel at column `x` of row `y` from the top, as 0xRRGGBBAA.
+priv fn pixel(rgba: [u8], width: u32, x: u32, y: u32) -> u32 {
+    let at = (y.to_u64() * width.to_u64() + x.to_u64()) * 4
+    (rgba[at].to_u32() << 24) | (rgba[at + 1].to_u32() << 16) | (rgba[at + 2].to_u32() << 8) | rgba[at + 3].to_u32()
+}
+
+/// The middle pixel of the bound target.
+priv fn middle(ctx: Context) -> u32 needs { Gpu } fails { Error } {
+    let rgba: Vec<u8> = []
+    let (width, height) = ctx.read_framebuffer_rgba(mut rgba)?
+    pixel(rgba, width, width / 2, height / 2)
+}
+
+test "a headless context runs on the GPU, not a CPU renderer" {
+    provide { Gpu, std.sys.Host } {
+        let ctx = Context.headless(64, 32)?
+        let info = ctx.gpu_info()
+        std.sys.Stdio.write_out("vendor:   ${info.vendor}\nrenderer: ${info.renderer}\nversion:  ${info.version}\nsamples:  ${info.max_samples}\n")?
+        assert !info.is_software
+        assert info.version.contains("OpenGL ES 3")
+        assert info.max_samples >= 4
+        assert ctx.window_size() == (64, 32)
+        assert ctx.dpi_scale() == 1.0
+        assert now_ns() > 0
+        ctx.swap_buffers()?
+        ctx.check()?
+        ctx.close()
+    }
+}
+
+test "a textured triangle reads back, encodes to PNG and lands on disk" {
+    provide { Gpu, std.sys.Host } {
+        let ctx = Context.headless(256, 256)?
+        let checker: [u8; 16] = [255, 255, 255, 255, 64, 64, 64, 255, 64, 64, 64, 255, 255, 255, 255, 255]
+        let texture = ctx.create_texture(2, 2, checker, TextureOptions { filter: .Nearest })?
+        let shader = sprite_shader(ctx)?
+        ctx.bind_texture(0, texture)
+        ctx.clear(0.0, 0.0, 0.0, 0.0)
+        ctx.stats_reset()
+        let triangle: [Vertex; 3] = [
+            Vertex { x: -0.9, y: -0.9, z: 0.0, u: 0.0, v: 0.0, r: 255, g: 64, b: 64 },
+            Vertex { x: 0.9, y: -0.9, z: 0.0, u: 1.0, v: 0.0, r: 64, g: 255, b: 64 },
+            Vertex { x: 0.0, y: 0.9, z: 0.0, u: 0.5, v: 1.0, r: 64, g: 64, b: 255 },
+        ]
+        ctx.draw_mesh_immediate(triangle, [0, 1, 2])?
+        assert ctx.stats() == Stats { draw_calls: 1, triangles: 1 }
+        ctx.check()?
+
+        let rgba: Vec<u8> = []
+        assert ctx.read_framebuffer_rgba(mut rgba)? == (256, 256)
+        assert rgba.len() == 256 * 256 * 4
+        let inside = pixel(rgba, 256, 128, 160)
+        assert inside >> 8 != 0
+        assert inside & 0xff == 255
+        // The triangle points up: its tip is near the top row and its base near the bottom one.
+        assert pixel(rgba, 256, 128, 20) >> 8 != 0
+        assert pixel(rgba, 256, 20, 20) == 0x0000_00ff
+        assert pixel(rgba, 256, 20, 240) >> 8 != 0
+
+        save_png("/tmp/platform-smoke.png", 256, 256, rgba)?
+        let png = std.sys.Fs.read("/tmp/platform-smoke.png")?
+        assert png.len() > 8
+        assert png.view_of()[0..8] == b"\x89PNG\r\n\x1a\n"
+        let back = image.decode(png, image.Caps.default())?
+        assert back.w == 256 && back.h == 256
+        assert back.pixels == rgba
+        ctx.destroy_shader(shader)
+        ctx.close()
+    }
+}
+
+// Roadfolk's GLSL, read from the Rust sources so this can't pass on a stale copy.
+
+/// The first `r#"..."#` after `marker`.
+priv fn raw_string(source: str, marker: str) -> str fails { std.NotFound } {
+    let start = source.find_from("r#\"", source.find(marker)?)? + 3
+    source[start..source.find_from("\"#", start)?].clone()
+}
+
+/// The text of a `concat!(...)` constant, with the `name!()` pieces defined in `macros` filled in.
+priv fn concat_string(source: str, marker: str, macros: str) -> str fails { std.NotFound } {
+    let out = ""
+    let at = source.find(marker)?
+    let end = source.find_from("\n);", at)?
+    while at < end {
+        let raw = source.find_from("r#\"", at) ?? end
+        let call = source.find_from("!()", at) ?? end
+        if raw >= end && call >= end { break }
+        if raw < call {
+            let close = source.find_from("\"#", raw + 3)? // `r#"#version` has a `"#` of its own
+            out.push(source[raw + 3..close])
+            at = close + 2
+        } else {
+            let start = call
+            while start > at && (source.byte(start - 1) == '_' || (source.byte(start - 1) >= 'a' && source.byte(start - 1) <= 'z')) { start -= 1 }
+            out.push(raw_string(macros, "macro_rules! ${source[start..call]} ")?)
+            at = call + 3
+        }
+    }
+    out
+}
+
+priv fn game_source(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    // Tests run from the workspace folder, `blood/`, or from the repo root.
+    let from_workspace = "../crates/game/src/$path"
+    std.sys.Fs.read_text(if std.sys.Fs.exists(from_workspace)? { from_workspace } else { "crates/game/src/$path" })?
+}
+
+test "every Roadfolk shader compiles and links on the GPU driver" {
+    provide { Gpu, std.sys.Host } {
+        let map = game_source("shaders.rs")?
+        let pass = raw_string(map, "PASS_VERTEX")?
+        let noise = raw_string(map, "const NOISE")?
+        let highp = "#version 100\nprecision highp float;\n"
+        let terrain = "$highp$noise${raw_string(map, "const TERRAIN_BODY")?}"
+        let sample = raw_string(game_source("sunlight.rs")?, "pub const SAMPLE")?
+        let live = game_source("live3d/shaders.rs")?
+        let scene = game_source("walk/scene.rs")?
+        let shade = game_source("walk/shade.rs")?
+        let contact = game_source("walk/contact.rs")?
+        let shade_body = shade[shade.find("sunlight::SAMPLE,\n")?..].clone()
+        let programs: Vec<(str, str, str)> = [
+            ("terrain and water", pass.clone(), terrain.clone()),
+            ("shadow", pass.clone(), raw_string(map, "SHADOW_FRAGMENT")?),
+            ("bloom bright pass", pass.clone(), raw_string(map, "BRIGHT_FRAGMENT")?),
+            ("bloom blur", pass.clone(), raw_string(map, "BLUR_FRAGMENT")?),
+            ("composite", pass.clone(), raw_string(map, "COMPOSITE_FRAGMENT")?),
+            ("surface", pass.clone(), "$highp$noise${raw_string(map, "pub fn surface_fragment")?}"),
+            ("cast shadow", pass.clone(), "${highp}varying highp vec2 uv;\n${sample}void main() { gl_FragColor = vec4(1., 1., 1., max(castShade(uv), 0.6 * layer(uv, 17.0))); }"),
+            ("bake depth", raw_string(live, "DEPTH_VERTEX")?, raw_string(live, "DEPTH_FRAGMENT")?),
+            ("bake parts", raw_string(live, "PARTS_VERTEX")?, raw_string(live, "PARTS_FRAGMENT")?),
+            ("bake lit", raw_string(live, "LIT_VERTEX")?, concat_string(live, "LIT_FRAGMENT", live)?),
+            ("walk", concat_string(scene, "const VERTEX", live)?, concat_string(scene, "const FRAGMENT", live)?),
+            ("walk shade", raw_string(shade, "let vertex")?, "$highp$sample${raw_string(shade_body, "SAMPLE")?}"),
+            ("walk contact", raw_string(contact, "let vertex")?, raw_string(contact, "let fragment")?),
+        ]
+        let ctx = Context.headless(16, 16)?
+        for (name, vertex, fragment) in programs {
+            let failure = try { let _ = ctx.create_shader(vertex, fragment)?; "" } catch { Error { message, .. } => message }
+            assert "$name: $failure" == "$name: "
+        }
+
+        // The terrain draws with the uniforms and lit vertices the renderer gives it.
+        let ground = ctx.create_shader(pass, terrain)?
+        ctx.use_shader(ground)
+        for name in ["Model", "Projection"] {
+            let u = ctx.get_uniform_location(ground, name)
+            assert u.exists()
+            ctx.set_uniform_mat4(u, IDENTITY)
+        }
+        ctx.set_uniform_f32(ctx.get_uniform_location(ground, "Zoom"), 1.0)
+        ctx.set_uniform_vec3(ctx.get_uniform_location(ground, "Light"), 0.0, 0.0, 1.0)
+        assert !ctx.get_uniform_location(ground, "NoSuchUniform").exists()
+        let land: [LitVertex; 3] = [
+            LitVertex { x: -1.0, y: -1.0, z: 0.0, u: 0.0, v: 0.0, r: 0, g: 0, b: 0, a: 0 },
+            LitVertex { x: 3.0, y: -1.0, z: 0.0, u: 64.0, v: 0.0, r: 0, g: 0, b: 0, a: 0 },
+            LitVertex { x: -1.0, y: 3.0, z: 0.0, u: 0.0, v: 64.0, r: 0, g: 0, b: 0, a: 0 },
+        ]
+        ctx.draw_lit_mesh_immediate(land, [0, 1, 2])?
+        // Grass: more green than blue.
+        let grass = middle(ctx)?
+        assert (grass >> 16) & 0xff > (grass >> 8) & 0xff
+        ctx.check()?
+        ctx.close()
+    }
+}
+
+test "a broken shader fails with the driver's log" {
+    provide { Gpu } {
+        let ctx = Context.headless(16, 16)?
+        let compiled = try ctx.create_shader(VERTEX, "void main() { gl_FragColor = nonsense; }")
+        assert compiled is .Err(Error { kind: .Shader, .. })
+        if compiled is .Err(e) {
+            assert e.message.starts_with("fragment shader: ")
+            assert e.message.contains("nonsense")
+        }
+        let linked = try ctx.create_shader("void main() { gl_Position = vec4(0.0); }", FRAGMENT)
+        if linked is .Err(e) { assert e.message.starts_with("link: ") } else { assert false }
+        ctx.close()
+    }
+}
+
+test "vertex buffers of every layout draw the same colour" {
+    provide { Gpu } {
+        let ctx = Context.headless(32, 32)?
+        let bytes = sprite_shader(ctx)?
+        let floats = ctx.create_shader(FLOAT_VERTEX, FRAGMENT)?
+        let indices = ctx.create_index_buffer(QUAD, .Static)?
+        let wide = ctx.create_wide_index_buffer([0, 1, 2, 0, 2, 3], .Static)?
+
+        let quad = ctx.create_vertex_buffer(rect(-1.0, -1.0, 1.0, 1.0, 0.0, 255, 0, 0, 255), .Dynamic)?
+        ctx.draw_indexed(quad, indices, 0, 6)?
+        assert middle(ctx)? == 0xff00_00ff
+
+        // Growing an updated buffer keeps its handle, and u32 indices read it too.
+        let two: Vec<Vertex> = []
+        for v in rect(-1.0, -1.0, 1.0, 1.0, 0.0, 9, 9, 9, 255) { two.push(v) }
+        for v in rect(-1.0, -1.0, 1.0, 1.0, 0.0, 0, 255, 0, 255) { two.push(v) }
+        ctx.update_vertex_buffer(quad, two)?
+        ctx.update_wide_index_buffer(wide, [0, 1, 2, 4, 5, 6, 4, 6, 7])?
+        ctx.draw_indexed(quad, wide, 3, 6)?
+        assert middle(ctx)? == 0x00ff_00ff
+        ctx.update_vertex_buffer(quad, rect(-1.0, -1.0, 1.0, 1.0, 0.0, 0, 0, 255, 255), 4)?
+        ctx.draw_indexed(quad, wide, 3, 6)?
+        assert middle(ctx)? == 0x0000_ffff
+
+        ctx.use_shader(floats)
+        let triangle: [FloatVertex; 3] = [
+            FloatVertex { x: -1.0, y: -1.0, z: 0.0, u: 0.0, v: 0.0, r: 1.0, g: 1.0, b: 0.0 },
+            FloatVertex { x: 3.0, y: -1.0, z: 0.0, u: 0.0, v: 0.0, r: 1.0, g: 1.0, b: 0.0 },
+            FloatVertex { x: -1.0, y: 3.0, z: 0.0, u: 0.0, v: 0.0, r: 1.0, g: 1.0, b: 0.0 },
+        ]
+        let float_buffer = ctx.create_float_vertex_buffer(triangle, .Static)?
+        ctx.draw_indexed(float_buffer, indices, 0, 3)?
+        assert middle(ctx)? == 0xffff_00ff
+
+        // Position and colour only: the shader reads zero texcoords.
+        let layout = ctx.create_vertex_layout(24, [
+            VertexAttribute { location: 0, components: 2, format: .F32, offset: 0 },
+            VertexAttribute { location: 2, components: 4, format: .F32, offset: 8 },
+        ])?
+        let raw = ctx.create_raw_vertex_buffer(layout, [
+            -1.0, -1.0, 1.0, 0.0, 1.0, 1.0,
+            3.0, -1.0, 1.0, 0.0, 1.0, 1.0,
+            -1.0, 3.0, 1.0, 0.0, 1.0, 1.0,
+        ], .Static)?
+        ctx.draw_indexed(raw, indices, 0, 3)?
+        assert middle(ctx)? == 0xff00_ffff
+
+        ctx.use_shader(bytes)
+        ctx.destroy_vertex_buffer(quad)
+        ctx.destroy_index_buffer(wide)
+        ctx.check()?
+        ctx.close()
+    }
+}
+
+test "bad sizes, ranges and dead handles fail instead of reaching GL" {
+    provide { Gpu } {
+        let ctx = Context.headless(16, 16)?
+        assert (try Context.headless(16, 16)) is .Err(Error { kind: .Argument, .. })
+        assert (try ctx.create_texture(2, 2, [0, 0, 0, 0], TextureOptions {})) is .Err(Error { kind: .Argument, .. })
+        assert (try ctx.create_vertex_layout(8, [VertexAttribute { location: 0, components: 3, format: .F32, offset: 0 }])) is .Err(Error { kind: .Argument, .. })
+        let quad = ctx.create_vertex_buffer(rect(-1.0, -1.0, 1.0, 1.0, 0.0, 255, 0, 0, 255), .Static)?
+        let indices = ctx.create_index_buffer(QUAD, .Static)?
+        assert (try ctx.draw_indexed(quad, indices, 0, 6)) is .Err(Error { message: "no shader is in use", .. })
+        let _ = sprite_shader(ctx)?
+        assert (try ctx.draw_indexed(quad, indices, 3, 6)) is .Err(Error { kind: .Argument, .. })
+        assert (try ctx.update_wide_index_buffer(indices, [0, 1, 2])) is .Err(Error { kind: .Argument, .. })
+        ctx.destroy_vertex_buffer(quad)
+        assert (try ctx.draw_indexed(quad, indices, 0, 6)) is .Err(Error { kind: .Argument, .. })
+        assert ctx.stats_draw_calls() == 0
+        ctx.check()?
+        ctx.close()
+
+        // Closing frees the thread for another context.
+        let next = Context.headless(8, 8)?
+        next.close()
+    }
+}
+
+test "render targets, MSAA resolve and the scissor keep their pixels apart" {
+    provide { Gpu } {
+        let ctx = Context.headless(32, 32)?
+        let _ = sprite_shader(ctx)?
+        ctx.clear(0.0, 0.0, 1.0, 1.0)
+        let smooth = ctx.create_render_target(16, 16, TargetOptions { depth: true, samples: 4 })?
+        assert ctx.target_samples(smooth) == 4
+        ctx.bind_render_target(smooth)?
+        ctx.clear(0.0, 0.0, 0.0, 1.0)
+        // A half-plane whose edge cuts through pixels, so only multisampling blends it.
+        let slope: [Vertex; 3] = [
+            Vertex { x: -1.0, y: -1.0, z: 0.0, u: 0.0, v: 0.0 },
+            Vertex { x: 1.0, y: -1.0, z: 0.0, u: 0.0, v: 0.0 },
+            Vertex { x: -1.0, y: 0.7, z: 0.0, u: 0.0, v: 0.0 },
+        ]
+        ctx.draw_mesh_immediate(slope, [0, 1, 2])?
+        // A scissor must not clip the resolve.
+        ctx.set_scissor(0, 0, 1, 1)
+        ctx.resolve_msaa(smooth, smooth, 16, 16)?
+        ctx.clear_scissor()
+        let rgba: Vec<u8> = []
+        assert ctx.read_framebuffer_rgba(mut rgba)? == (16, 16)
+        let blended: u64 = 0
+        for i in 0..256 {
+            let red = rgba[i * 4]
+            if red > 0 && red < 255 { blended += 1 }
+        }
+        assert blended > 4
+        assert pixel(rgba, 16, 0, 15) == 0xffff_ffff
+
+        // Sampling the target's texture onto the screen.
+        ctx.bind_render_target(SCREEN)?
+        assert middle(ctx)? == 0x0000_ffff
+        ctx.bind_texture(0, ctx.target_texture(smooth))
+        let patch = rect(-1.0, -1.0, 1.0, 1.0, 0.0, 255, 0, 0, 255)
+        ctx.draw_mesh_immediate(patch, QUAD)?
+        assert ctx.read_framebuffer_rgba(mut rgba)? == (32, 32)
+        assert pixel(rgba, 32, 0, 31) == 0xff00_00ff
+
+        // And straight from target to screen, bottom left corner only.
+        ctx.clear(0.0, 1.0, 0.0, 1.0)
+        ctx.resolve_msaa(smooth, SCREEN, 16, 16)?
+        assert ctx.read_framebuffer_rgba(mut rgba)? == (32, 32)
+        assert pixel(rgba, 32, 0, 31) == 0xffff_ffff
+        assert pixel(rgba, 32, 31, 0) == 0x00ff_00ff
+
+        ctx.set_scissor(0, 0, 8, 8)
+        ctx.clear(1.0, 0.0, 0.0, 1.0)
+        ctx.clear_scissor()
+        assert ctx.read_framebuffer_rgba(mut rgba)? == (32, 32)
+        assert pixel(rgba, 32, 7, 24) == 0xff00_00ff
+        assert pixel(rgba, 32, 31, 0) == 0x00ff_00ff
+
+        // Destroying the bound target falls back to the screen.
+        ctx.bind_render_target(smooth)?
+        ctx.destroy_render_target(smooth)
+        assert ctx.read_framebuffer_rgba(mut rgba)? == (32, 32)
+        assert (try ctx.bind_render_target(smooth)) is .Err(Error { kind: .Argument, .. })
+        ctx.check()?
+        ctx.close()
+    }
+}
+
+test "blend, depth and cull modes decide what lands" {
+    provide { Gpu } {
+        let ctx = Context.headless(8, 8)?
+        let _ = sprite_shader(ctx)?
+        let half_red = rect(-1.0, -1.0, 1.0, 1.0, 0.0, 255, 0, 0, 128)
+        let draw: [(BlendMode, u32); 4] = [(BlendMode.None, 0xff00_00ff), (BlendMode.Alpha, 0x8000_7fff), (BlendMode.Premultiplied, 0xff00_7fff), (BlendMode.Additive, 0x8000_ffff)]
+        for (mode, expected) in draw {
+            ctx.set_blend_mode(mode)
+            ctx.clear(0.0, 0.0, 1.0, 1.0)
+            ctx.draw_mesh_immediate(half_red, QUAD)?
+            assert middle(ctx)? == expected
+        }
+        ctx.set_blend_mode(.None)
+
+        ctx.set_depth_state(true, true)
+        ctx.clear(0.0, 0.0, 0.0, 1.0)
+        ctx.draw_mesh_immediate(rect(-1.0, -1.0, 1.0, 1.0, -0.5, 0, 255, 0, 255), QUAD)?
+        ctx.draw_mesh_immediate(rect(-1.0, -1.0, 1.0, 1.0, 0.5, 255, 0, 0, 255), QUAD)?
+        assert middle(ctx)? == 0x00ff_00ff
+        // Tested without writing: the nearer blue shows, but green's depth stays.
+        ctx.set_depth_state(true, false)
+        ctx.draw_mesh_immediate(rect(-1.0, -1.0, 1.0, 1.0, -0.9, 0, 0, 255, 255), QUAD)?
+        assert middle(ctx)? == 0x0000_ffff
+        ctx.draw_mesh_immediate(rect(-1.0, -1.0, 1.0, 1.0, -0.7, 0, 255, 0, 255), QUAD)?
+        assert middle(ctx)? == 0x00ff_00ff
+        // A clear resets depth even while writes are off.
+        ctx.clear(0.0, 0.0, 0.0, 1.0)
+        ctx.draw_mesh_immediate(rect(-1.0, -1.0, 1.0, 1.0, 0.9, 255, 0, 0, 255), QUAD)?
+        assert middle(ctx)? == 0xff00_00ff
+        ctx.set_depth_state(false, false)
+
+        let white = rect(-1.0, -1.0, 1.0, 1.0, 0.0, 255, 255, 255, 255)
+        let sides: [(CullMode, u32); 3] = [(CullMode.Back, 0xffff_ffff), (CullMode.Front, 0x0000_00ff), (CullMode.None, 0xffff_ffff)]
+        for (mode, expected) in sides {
+            ctx.set_cull_mode(mode)
+            ctx.clear(0.0, 0.0, 0.0, 1.0)
+            ctx.draw_mesh_immediate(white, QUAD)?
+            assert middle(ctx)? == expected
+        }
+        ctx.check()?
+        ctx.close()
+    }
+}
+
+test "texture updates, mipmaps and filters reach the sampler" {
+    provide { Gpu } {
+        let ctx = Context.headless(8, 8)?
+        let _ = sprite_shader(ctx)?
+        let quad = rect(-1.0, -1.0, 1.0, 1.0, 0.0, 255, 255, 255, 255)
+        // 64 columns alternating black and white, drawn 8 pixels wide.
+        let texels: u64 = 64 * 64
+        let stripes: Vec<u8> = []
+        for i in 0..texels {
+            let c: u8 = if i % 2 == 0 { 0 } else { 255 }
+            stripes.push(c)
+            stripes.push(c)
+            stripes.push(c)
+            stripes.push(255)
+        }
+        let texture = ctx.create_texture(64, 64, stripes, TextureOptions { filter: .Crisp, mipmaps: true })?
+        ctx.bind_texture(0, texture)
+        ctx.draw_mesh_immediate(quad, QUAD)?
+        let grey = middle(ctx)? >> 24
+        assert grey > 120 && grey < 136
+
+        let green: Vec<u8> = []
+        for _ in 0..texels { green.push_bytes([0, 255, 0, 255]) }
+        ctx.update_texture(texture, 0, 0, 64, 64, green, true)?
+        ctx.draw_mesh_immediate(quad, QUAD)?
+        assert middle(ctx)? == 0x00ff_00ff
+        assert (try ctx.update_texture(texture, 60, 0, 64, 64, green)) is .Err(Error { kind: .Gl, .. })
+        ctx.destroy_texture(texture)
+        ctx.check()?
+        ctx.close()
+    }
+}
+
+test "immediate draws survive wrapping and outgrowing the ring buffer" {
+    provide { Gpu } {
+        let ctx = Context.headless(8, 8)?
+        let _ = sprite_shader(ctx)?
+        // Each mesh hides 60k vertices of padding behind a full-screen quad: about 1.4 MB, so the
+        // 4 MB ring wraps every third draw.
+        let mesh: Vec<Vertex> = Vec.filled(60_000, Vertex { x: 9.0, y: 9.0, z: 0.0, u: 0.0, v: 0.0 })
+        ctx.stats_reset()
+        for i in 0..20 {
+            let shade = (i * 12 + 10).to_u8()
+            let quad = rect(-1.0, -1.0, 1.0, 1.0, 0.0, shade, 0, 0, 255)
+            for k in 0..4 { mesh[59_996 + k] = quad[k] }
+            ctx.draw_mesh_immediate(mesh, [59_996, 59_997, 59_998, 59_996, 59_998, 59_999])?
+            assert middle(ctx)? == (shade.to_u32() << 24) | 0xff
+        }
+        // More than the whole ring at once.
+        let huge: Vec<LitVertex> = Vec.filled(200_000, LitVertex { x: 9.0, y: 9.0, z: 0.0, u: 0.0, v: 0.0 })
+        huge[0] = LitVertex { x: -1.0, y: -1.0, z: 0.0, u: 0.0, v: 0.0, r: 0, g: 0 }
+        huge[1] = LitVertex { x: 3.0, y: -1.0, z: 0.0, u: 0.0, v: 0.0, r: 0, g: 0 }
+        huge[2] = LitVertex { x: -1.0, y: 3.0, z: 0.0, u: 0.0, v: 0.0, r: 0, g: 0 }
+        ctx.draw_lit_mesh_immediate(huge, [0, 1, 2])?
+        assert middle(ctx)? == 0x0000_ffff
+        assert ctx.stats() == Stats { draw_calls: 21, triangles: 41 }
+        ctx.check()?
+        ctx.close()
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn draw_frame(ctx: Context, u: Uniform, quad: [Vertex], mut events: Vec<Event>) needs { Gpu } fails { Error } {
+    events.clear()
+    ctx.poll_events(mut events)
+    ctx.clear(0.0, 0.0, 0.0, 1.0)
+    ctx.set_uniform_mat4(u, IDENTITY)
+    ctx.draw_mesh_immediate(quad, QUAD)?
+    ctx.swap_buffers()?
+}
+
+test "a frame allocates nothing" {
+    provide { Gpu } {
+        let ctx = Context.headless(8, 8)?
+        let shader = sprite_shader(ctx)?
+        let u = ctx.get_uniform_location(shader, "Projection")
+        let quad = rect(-1.0, -1.0, 1.0, 1.0, 0.0, 255, 255, 255, 255)
+        let events: Vec<Event> = Vec.with_capacity(64)
+        for _ in 0..3 { draw_frame(ctx, u, quad, mut events)? }
+        assert middle(ctx)? == 0xffff_ffff
+        ctx.close()
+    }
+}
+
+test "raw events decode, and unknown ones are dropped" {
+    assert event_from_raw(RawEvent { kind: 1, code: 65, x: 1.0, y: 0.0 }) == .Some(.KeyDown { key: .A, repeat: true })
+    assert event_from_raw(RawEvent { kind: 2, code: 61, x: 0.0, y: 0.0 }) == .Some(.KeyUp(.Equal))
+    assert event_from_raw(RawEvent { kind: 5, code: 2, x: 3.0, y: 4.0 }) == .Some(.MouseDown { button: .Middle, x: 3.0, y: 4.0 })
+    assert event_from_raw(RawEvent { kind: 7, code: 0, x: 0.0, y: -1.0 }) == .Some(.Wheel { x: 0.0, y: -1.0 })
+    assert event_from_raw(RawEvent { kind: 8, code: 0, x: 640.0, y: 480.0 }) == .Some(.Resize { width: 640, height: 480 })
+    assert event_from_raw(RawEvent { kind: 1, code: 999, x: 0.0, y: 0.0 }) == .None
+    assert event_from_raw(RawEvent { kind: 99, code: 0, x: 0.0, y: 0.0 }) == .None
+}
+
+test "a window opens, draws, reads back and closes" {
+    provide { Gpu, std.sys.Host } {
+        if std.sys.Env.var("DISPLAY") is .None {
+            assert (try Context.window("Roadfolk", 320, 200)) is .Err(Error { kind: .Display, .. })
+            std.sys.Stdio.write_out("no DISPLAY: only checked that a window is refused\n")?
+            return
+        }
+        // Xvfb and nested servers may only offer a CPU renderer.
+        let ctx = Context.window("Roadfolk platform test", 320, 200, 4, true)?
+        std.sys.Stdio.write_out("window renderer: ${ctx.gpu_info().renderer}\n")?
+        let _ = sprite_shader(ctx)?
+        let events: Vec<Event> = []
+        for _ in 0..3 {
+            ctx.poll_events(mut events)
+            ctx.bind_render_target(SCREEN)?
+            ctx.clear(0.0, 0.0, 1.0, 1.0)
+            ctx.draw_mesh_immediate(rect(-0.5, -0.5, 0.5, 0.5, 0.0, 255, 0, 0, 255), QUAD)?
+            assert middle(ctx)? == 0xff00_00ff
+            ctx.swap_buffers()?
+        }
+        let rgba: Vec<u8> = []
+        assert ctx.read_framebuffer_rgba(mut rgba)? == ctx.window_size()
+        ctx.set_vsync(false)
+        ctx.check()?
+        ctx.close()
+    }
+}
