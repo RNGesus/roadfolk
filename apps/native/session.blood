@@ -26,6 +26,7 @@ pub struct Session {
 /// the scene for a walk a model at a time, where the window's program would rather have it at once.
 pub fn Session.open(move args: contracts.Args, is_patient: bool = false) -> Session needs { platform.Gpu, std.sys.Fs, std.sys.Env, Clock, SaveStore } fails { platform.Error, assets.Error, std.sys.IoError, BadScene } {
     let stage = open_stage(platform.Context.window("Roadfolk (native Blood)", args.width, args.height, 1, args.allow_software)?)?
+    stage.debug_parts = args.debug_parts
     stage.ctx.set_vsync(true)
     let app = App.new(args, desktop_scale(stage.ctx), true)
     for _ in 0..args.warmup { app.game.step() }
@@ -43,6 +44,7 @@ pub fn Session.open(move args: contracts.Args, is_patient: bool = false) -> Sess
 /// frame from now on last a sixtieth of a second.
 pub fn Session.finish_loading(mut s: Session) needs { platform.Gpu, std.tasks.Tasks } fails { platform.Error } {
     s.fixed_dt = .Some(CAPTURE_STEP)
+    if s.stage.debug_parts { s.stage.prepare_parts(s.app.game)? }
     s.stage.studio.follow(s.stage.ctx, mut s.stage.presenter.art, s.app.game)?
     s.stage.studio.finish(mut s.stage.ctx, mut s.stage.presenter.art, s.app.game.world)?
 }
@@ -63,6 +65,7 @@ pub fn Session.frame(mut s: Session) -> bool needs { platform.Gpu, std.sys.Fs, s
         s.must_face = false
         s.app.face(s.args)?
     }
+    if s.stage.debug_parts { s.stage.prepare_parts(s.app.game)? }
     s.stage.studio.follow(s.stage.ctx, mut s.stage.presenter.art, s.app.game)?
     s.stage.studio.work(mut s.stage.ctx, mut s.stage.presenter.art, s.app.game.world, BAKE_BUDGET)?
     s.stage.play(mut s.app, dt, true)?

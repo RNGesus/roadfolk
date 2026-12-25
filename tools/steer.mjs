@@ -91,7 +91,7 @@ export function controller(runner, { limit, signal, timeout = "Call timed out" }
   return ctx;
 }
 
-// walk/ground.rs: odd rows are half a step east, rows grow south. sim::Map::dist in steps.
+// walk/ground.blood: odd rows are half a step east, rows grow south. sim.Map.dist in steps.
 export function hexDistance(a, b) {
   const axial = ([col, row]) => [col - (row - (row & 1)) / 2, row];
   const [aq, ar] = axial(a), [bq, br] = axial(b);
@@ -112,7 +112,7 @@ export function turnAbout(centre, from, sixths) {
 /**
  * Compare tiles `a` and `b` by ground distance from `near` (odd rows half a step east), to a
  * thousandth of a step, then row, then column: hex grids have many exact ties, and this breaks
- * them as `ground_key` in crates/sim/src/pods.rs does.
+ * them as `ground_key` in pkg/sim/pods.blood does.
  */
 export function nearer(near) {
   const ground = ([col, row]) => Math.round(Math.hypot(col + (row % 2) / 2 - near[0] - (near[1] % 2) / 2,
@@ -156,7 +156,7 @@ export function podStep(plan, pod, kind, buildings = []) {
  * Where to put flags on a road of `len` steps so its segments are 2–3 steps, when `legal(i)` says
  * whether the tile `i` steps from the start takes a flag. Shortest longest segment first, then
  * the most segments (more 2-step ones carry more). Returns step counts from the start, in order;
- * empty when the road needs no split. Same plan as `split_points` in crates/sim/src/pods.rs.
+ * empty when the road needs no split. Same plan as `split_points` in pkg/sim/pods.blood.
  */
 export function planSplits(len, legal) {
   for (let longest = 3; longest <= Math.max(len, 3); longest++) {

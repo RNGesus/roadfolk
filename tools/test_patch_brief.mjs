@@ -8,8 +8,8 @@ const entry = fileURLToPath(new URL("check-patch-brief.mjs", import.meta.url));
 const brief = {
   task: "Add a query parser test.",
   expectedBehavior: "A percent-encoded plus decodes to a literal plus; no production change.",
-  editableFiles: ["example/web.rs"],
-  acceptanceCommand: "cargo test -p example query_plus",
+  editableFiles: ["example/web.blood"],
+  acceptanceCommand: "blood test example -k query_plus",
 };
 
 function run(args, input) {
@@ -25,7 +25,7 @@ function run(args, input) {
 test("CLI accepts a JSON brief without credentials and rejects invalid scope", () => {
   assert.deepEqual(run([], JSON.stringify(brief)), { code: 0, messages: [{ status: "unavailable" }] });
   for (const invalid of [
-    { ...brief, editableFiles: ["a.rs", "b.rs", "c.rs"] },
+    { ...brief, editableFiles: ["a.blood", "b.blood", "c.blood"] },
     { ...brief, expectedBehavior: " \t" },
     { ...brief, transcript: "this field must not be sent or echoed" },
   ]) {

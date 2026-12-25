@@ -1,4 +1,4 @@
-// Injected before gl.js by bench-web.py. No instrumentation in the shipped game.
+// Injected before host.js by bench-web.py. No instrumentation in the shipped game.
 (() => {
   if (location.protocol !== "http:") return;
   const request = window.requestAnimationFrame;
@@ -49,7 +49,7 @@
     }
 
     if (gl.isContextLost()) throw new Error("Lost WebGL 2 context");
-    const wasm = performance.getEntriesByType("resource").find(r => new URL(r.name).pathname === "/roadfolk.wasm");
+    const wasm = performance.getEntriesByType("resource").find(r => new URL(r.name).pathname === "/native.wasm");
     if (!wasm) throw new Error("No Roadfolk WASM resource timing");
     finish({
       mode: state.mode, seed: state.seed, width: gl.drawingBufferWidth, height: gl.drawingBufferHeight,
@@ -59,13 +59,13 @@
     });
   }
 
-  // gl.js schedules animation(), which calls wasm_exports.frame(). Count returns
+  // host.js schedules frame(), which calls roadfolk_frame. Count returns
   // from that callback only, never unrelated animation callbacks or idle refreshes.
   document.addEventListener("visibilitychange", () => {
     if (document.hidden && !window.roadfolkBenchmark) finish({ error: "Benchmark tab was hidden" });
   });
   window.requestAnimationFrame = function (callback) {
-    if (callback !== window.animation) return request.call(window, callback);
+    if (callback.name !== "frame") return request.call(window, callback);
     return request.call(window, time => {
       callback(time);
       if (window.roadfolkBenchmark) return;

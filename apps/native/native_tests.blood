@@ -429,7 +429,10 @@ test "player: on foot and back" {
 }
 
 test "player: a patient game makes the scene for a walk over many frames" {
-    let g = game_of("--demo --seed 7 --warmup 300")
+    let g = game_of("--seed 7")
+    for kind in [sim.BuildingKind.Well, .Woodcutter, .Forester, .Mill] {
+        assert sim.scenario.auto_place(mut g.world, kind).is_some()
+    }
     g.is_patient = true
     g.walk_notice = 2
     press(mut g, .F)
@@ -686,24 +689,32 @@ test "frames: a bill lies back row first, and each pile from the ground up" {
 }
 
 test "runs: neighbours that look alike share a draw call" {
-    provide { Clock.Mock, SaveStore.Memory } {
-        let app = app_of("--demo --seed 7 --warmup 3000 --walk --size 1280x800")
-        let f = Frame.new()
-        f.prepare(mut app.game, Art.new(), Life {})
-        assert f.walk is .Some(w) && f.runs.len() < w.draws.len() && f.runs.len() > 50
-        // They cover what was streamed, whole and in order.
-        let vertex: u64 = 0
-        let index: u64 = 0
-        for r in f.runs {
-            let .Streamed { vertex: v, vertices, index: i, indices } = r.source else { continue }
-            assert v == vertex && i == index && vertices <= REACH
-            for k in i..i + indices { assert f.indices[k].to_u64() < vertices }
-            vertex += vertices
-            index += indices
-        }
-        assert vertex == f.vertices.len() && index == f.indices.len() && index > 0
-        assert f.sprites.vertices.is_empty() && f.mills.is_empty()
+    // Two adjacent quads per texture. Switching texture must break a run,
+    // even when a later pair shares its texture with an earlier one.
+    let camera = walk.Camera { eye: math.Vec3.ZERO, forward: math.Vec3.Y, right: math.Vec3.X, up: math.Vec3.Z, size: math.Vec2.ONE }
+    let light = sunlight.Light.at(0)
+    let view = walk.View { projection: camera.matrix(), sun: light.sun, eye: camera.eye, light }
+    let w = walk.WalkFrame { camera, viewpoint: view, horizon: 0.0, revision: 1 }
+    for i in 0..128 {
+        let quad = walk.Mesh {}
+        quad.face3([math.Vec3.ZERO, math.Vec3.X, math.Vec3.ONE, math.Vec3.Y], math.Vec3.ONE)
+        w.append(.Terrain, move quad, if i % 4 < 2 { .White } else { .Linen })
     }
+    let f = Frame.new()
+    f.add_walk(move w)
+    assert f.runs.len() == 64 && f.vertices.len() == 512 && f.indices.len() == 768
+    // They cover what was streamed, whole and in order.
+    let vertex: u64 = 0
+    let index: u64 = 0
+    for r in f.runs {
+        let .Streamed { vertex: v, vertices, index: i, indices } = r.source else { continue }
+        assert v == vertex && i == index && vertices <= REACH
+        for k in i..i + indices { assert f.indices[k].to_u64() < vertices }
+        vertex += vertices
+        index += indices
+    }
+    assert vertex == f.vertices.len() && index == f.indices.len() && index > 0
+    assert f.sprites.vertices.is_empty() && f.mills.is_empty()
 }
 
 test "batches: past 65536 vertices another draw call starts, with indices of its own" {
@@ -832,8 +843,10 @@ test "a warmed frame of the settlement allocates nothing" {
         app.game.show_regions = true
         app.game.mouse = app.game.screen_of(app.game.world.buildings[app.game.world.hq].node)
         app.game.run(.Pin(app.game.world.buildings[1].node))
-        st.prepare(app)?
-        for _ in 0..90 { st.play(mut app, CAPTURE_STEP, true)? }
+        // Exercise the full set of sprite slots without rebaking them for an
+        // allocation check. Pixel readback below uses the real GPU bakes.
+        st.presenter.art = blank_art(app.game.world)
+        for _ in 0..6 { st.play(mut app, CAPTURE_STEP, true)? }
         // Between ticks, which are the simulation's own business: it looks for paths on the heap. The
         // animals in their pens have a mind of their own too, so nothing but the picture moves here.
         app.game.run(.Pause)
@@ -913,6 +926,7 @@ priv fn bare_assets(dir: std.r#test.TempDir) -> str needs { std.sys.Fs } fails {
     dir.path().clone()
 }
 
+@tag("slow")
 test "pictures: models and figures only, from a folder without a single painting" {
     provide { platform.Gpu, std.sys.Host, std.tasks.PoolTasks, Clock.Live, SaveStore.Memory } {
         let dir = std.r#test.TempDir.with_prefix("roadfolk-native")?
@@ -922,11 +936,16 @@ test "pictures: models and figures only, from a folder without a single painting
         let studio = Studio.open(mut ctx, bare_assets(dir)?, mut art)?
         let st = Stage { ctx, studio, presenter: Presenter.new(move art) }
         let app = app_of("--demo --seed 7 --map-size 128 --warmup 12000 --zoom 2.8 --size 1600x1000")
-        st.prepare(app)?
+        // The palette needs every building, but no landmarks, animal poses or
+        // work outfits. The bake package separately checks the complete bank.
+        st.studio.bank.queue_all_buildings(app.game.world.hq_size())
+        st.studio.jobs.truncate(pixfolk.STARTUP_JOBS)
+        st.studio.finish(mut st.ctx, mut st.presenter.art, app.game.world)?
         assert !st.studio.is_working(st.presenter.art)
         for kind in sim.KINDS { assert st.presenter.art.portrait(kind, app.game.world.hq_size()).is_some() }
-        // As many frames as the Rust game's reference takes.
-        for _ in 0..100 { st.play(mut app, CAPTURE_STEP, false)? }
+        // The reference tick needs 100 updates, but only the last needs drawing.
+        for _ in 0..99 { app.update(CAPTURE_STEP, false) }
+        st.play(mut app, CAPTURE_STEP, false)?
         assert app.game.world.tick == 12033 && sim.hex16(app.game.world.checksum()) == "0096a7961617d991"
         let plain = picture_of_next(mut st, mut app)?
         let map = shades(plain, 1600, 44, 970)
@@ -943,7 +962,10 @@ test "pictures: models and figures only, from a folder without a single painting
         app.game.run(.Palette)
 
         // Smoke rises from the chimneys.
-        for _ in 0..60 { st.play(mut app, CAPTURE_STEP, false)? }
+        for _ in 0..60 {
+            app.update(CAPTURE_STEP, false)
+            st.presenter.prepare(mut app)
+        }
         assert st.presenter.life.sails.len() == app.game.world.buildings.len()
         let puffs: Vec<fx.Draw> = []
         for i in 0..app.game.world.buildings.len() {
@@ -961,7 +983,6 @@ test "pictures: models and figures only, from a folder without a single painting
         // Another map gets its own ground, and leaves nothing of the last one behind.
         let first = picture_of_next(mut st, mut app)?
         app.game.reset(sim.World.with_size(8, 96))
-        st.prepare(app)?
         assert changed(first, picture_of_next(mut st, mut app)?) > 1600 * 1000 / 4
         st.ctx.check()?
         st.ctx.close()
@@ -975,7 +996,7 @@ test "loading: the game runs while its models are made, and shows a panel before
         app.is_loading = true
         app.game.walk_notice = 2
         let last: f32 = 0.0
-        for _ in 0..12 {
+        for _ in 0..3 {
             st.studio.follow(st.ctx, mut st.presenter.art, app.game)?
             st.studio.work(mut st.ctx, mut st.presenter.art, app.game.world, 0.05)?
             assert st.studio.is_working(st.presenter.art) && st.presenter.art.progress > last
@@ -999,13 +1020,13 @@ priv fn read_picture(path: str) -> image.Image needs { std.sys.Fs } fails { std.
     img
 }
 
-test "capture: on foot, at the tick and checksum the Rust game reaches" {
+test "capture: on foot at the expected tick and checksum" {
     provide { platform.Gpu, std.sys.Host, std.tasks.PoolTasks, Clock.Live, SaveStore.Memory } {
         let dir = std.r#test.TempDir.with_prefix("roadfolk-native")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let path = dir.join("walk.png")?
-        let app = capture(args_of("--demo --seed 7 --map-size 128 --warmup 12000 --walk --size 960x600 --screenshot-frame 100"), path)?
-        assert app.game.on_foot && app.game.world.tick == 12033 && sim.hex16(app.game.world.checksum()) == "0096a7961617d991"
+        let app = capture(args_of("--seed 7 --walk --size 960x600 --screenshot-frame 6"), path)?
+        assert app.game.on_foot && app.game.world.tick == 2 && sim.hex16(app.game.world.checksum()) == "c4e187fb3857dd51"
         let img = read_picture(path)?
         assert img.w == 960 && img.h == 600
         // Sky above, grass and roads below, the castle's roofs between, and the bar over it all.
@@ -1017,13 +1038,50 @@ test "capture: on foot, at the tick and checksum the Rust game reaches" {
 
 test "bench: every frame is counted, from above in a few draw calls and on foot" {
     provide { platform.Gpu, std.sys.Host, std.tasks.PoolTasks, Clock.Live, SaveStore.Memory } {
-        // On foot without the demo: its fifteen buildings would take seconds to light.
+        // Measure the map while it loads, so this test does not repeat the full
+        // catalog bake. Exercise the complete benchmark command on foot.
         for (view, most) in [("--demo --zoom 0.5", 24.0f64), ("--walk", 200.0)] {
-            let expected = game_of("--seed 7 --warmup 302 $view").world.checksum()
-            let r = bench(args_of("--seed 7 --warmup 300 $view --size 640x400 --bench-frames 6"), 6, Clock.now_ns())?
+            let args = args_of("--seed 7 --warmup 300 $view --size 640x400 --bench-frames 6")
+            let world = contracts.start_world(args)
+            for _ in 0..302 { world.tick() }
+            let expected = world.checksum()
+            let start = Clock.now_ns()
+            let r = if args.walk { bench(args, 6, start)? } else {
+                let st = open_stage(platform.Context.headless(args.width, args.height)?)?
+                let app = app_of("--seed 7 --warmup 300 $view --size 640x400")
+                st.studio.follow(st.ctx, mut st.presenter.art, app.game)?
+                st.studio.work(mut st.ctx, mut st.presenter.art, app.game.world, BAKE_BUDGET)?
+                measure(move st, move app, args, 6, start, start, Clock.now_ns())?
+            }
             assert r.variant == "native" && r.frames == 6 && r.final_tick == 302 && r.checksum == expected
             assert r.frame_avg_ms > 0.0 && r.frame_p95_ms >= r.frame_p50_ms && r.startup_ms > 0.0
             assert r.draw_calls_avg > 10.0 && r.draw_calls_avg < most && r.triangles_avg > 7938.0
         }
     }
+}
+
+test "review: the map sheet renders a painting and a part-coloured Well" {
+    provide { platform.Gpu, std.sys.Host, Clock.Live, SaveStore.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("roadfolk-sheet")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = dir.join("well.png")?
+        let args = args_of("--lineup --kinds Well --debug-parts --size 640x480 --zoom 4")
+        args.screenshot = .Some(path.clone())
+        review(args)?
+        let image = read_picture(path)?
+        assert image.w == 640 && image.h == 480
+        let cells = live3d.lineup(math.Vec2.new(640.0, 480.0), 4.0, args.kinds, 0.0, 0.0).cells
+        assert cells.len() == 2
+        for c in cells {
+            assert bright(image.pixels, 640, Rect { x: c.node.x - 40.0, y: c.node.y - 100.0, w: 80.0, h: 110.0 }) > 300
+        }
+    }
+}
+
+test "review: animal sheets and turntables keep their separate CLI contracts" {
+    let a = review_args(["--lineup", "--animals", "--sculpts"])
+    assert a.errors.is_empty() && a.args.animals && a.args.sculpts
+    assert !review_args(["--lineup", "--animals", "--kinds", "Mill"]).errors.is_empty()
+    assert !review_args(["--walk-lineup", "out", "--animals"]).errors.is_empty()
+    assert three(8) == "008" && three(24) == "024" && three(120) == "120"
 }

@@ -1,0 +1,278 @@
+/// The comparison sheet is the one place the native frontend reads the paintings.
+/// Bake just the models on the sheet, including every pose needed while scrolling.
+namespace native
+
+priv struct Review {
+    paintings: Vec<Option<Image>> = Vec.filled(assets.PICTURE_COUNT, .None)
+    animals: Map<u64, Image> = Map.new()
+    carrier: Image
+    shirt: Option<Image> = .None
+}
+
+priv fn illustration(item: live3d.LineupItem) -> Option<assets.Sprite> {
+    match item {
+        .Building { kind, painted: true, .. } => .Some(assets.building_sprite(kind, .Castle))
+        .Painting(k) => .Some(match k { .Oak => assets.OAK, .Pine => assets.PINE, .Stones => assets.STONES, .Wheat => assets.WHEAT })
+        _ => .None
+    }
+}
+
+priv fn review_model(key: bake.ModelKey) -> live3d.Model fails { platform.Error } {
+    let source: Option<live3d.Model> = match key {
+        .Nature(i) => live3d.nature_model(i)
+        .Building(k) => live3d.building_model(k, .Large)
+        .Castle => live3d.model(.Headquarters, .Castle)
+        .Arch => .Some(live3d.portal_for_map(.Arch))
+        .Oval => .Some(live3d.portal_for_map(.Oval))
+        .Dormant => .Some(live3d.portal_for_map(.Dormant))
+        _ => .None
+    }
+    let .Some(model) = source else { fail platform.Error { kind: .Argument, message: "no model for $key" } }
+    model
+}
+
+/// The gameplay bank always bakes in natural colours. Use the same keys and
+/// upload path for a diagnostic map, leaving the ordinary bank to handle ruins.
+pub fn Stage.prepare_parts(mut st: Stage, g: Game) needs { platform.Gpu } fails { platform.Error } {
+    if g.on_foot && !g.palette_open { return }
+    if !st.studio.parts.is_empty() { return }
+    let baker = bake.Baker.new(mut st.ctx)?
+    for key in models_of(st.studio.bank, g.world) {
+        if key is .Ruin { .. } { continue }
+        st.studio.parts.insert(key, baker.bake_model(mut st.ctx, review_model(key)?, true)?)
+    }
+    baker.destroy(mut st.ctx)
+}
+
+priv fn Stage.bake_review(mut st: Stage, mut baker: bake.Baker, key: bake.ModelKey, debug: bool) needs { platform.Gpu } fails { platform.Error } {
+    if st.presenter.art.has(key) { return }
+    let sprite = baker.bake_model(mut st.ctx, review_model(key)?, debug)?
+    if !st.studio.sheet.file_model(st.ctx, mut st.presenter.art, key, sprite)? {
+        fail platform.Error { kind: .Argument, message: "model sheet full at $key" }
+    }
+}
+
+priv fn Stage.prepare_sheet(mut st: Stage, sheet: live3d.Lineup, debug: bool) -> Review needs { platform.Gpu, std.sys.Fs } fails { platform.Error, assets.Error } {
+    let carrier = pixfolk.BakeJob.Walker { outfit: .CarrierCap, facing: 0, frame: pixfolk.STAND, carrying: false }
+    let figure = carrier.bake()
+    let review = Review { carrier: st.studio.file_figure(st.ctx, figure.bodies[0])? }
+    if figure.shirt is .Some(shirt) { review.shirt = .Some(st.studio.file_figure(st.ctx, shirt)?) }
+    let baker = bake.Baker.new(mut st.ctx)?
+    for c in sheet.cells {
+        if illustration(c.item) is .Some(spec) {
+            let i = spec.picture.index()
+            if review.paintings[i].is_some() { continue }
+            let im = assets.load_image(std.path.join(st.studio.root, spec.picture.path()))?
+            let .Some(uv) = st.studio.sheet.file(st.ctx, im.width, im.height, im.rgba, .None)? else {
+                fail platform.Error { kind: .Argument, message: "painting sheet full" }
+            }
+            let at = spec.place(im.width, im.height, 0.0, 0.0, bake.BAKE)
+            review.paintings[i] = .Some(Image { sheet: .Models, uv, size: math.Vec2.new(at.w, at.h), at: math.Vec2.new(-at.x, -at.y) })
+            continue
+        }
+        match c.item {
+            .Building { kind, .. } => {
+                if kind == .Mill && !debug { continue }
+                let key = bake.building_key(kind, .Castle)
+                st.bake_review(mut baker, key, debug)?
+                if kind == .PigFarm || kind == .DonkeyBreeder {
+                    let kinds: [pixfolk.AnimalKind; 2] = if kind == .PigFarm { [.Pig, .Piglet] } else { [.Donkey, .Foal] }
+                    for species in kinds {
+                        for facing in 0..pixfolk.FACINGS {
+                            for frame in 0..vox.WALK_FRAMES {
+                                let job = animal_job(species, facing, frame)
+                                review.animals.insert(job.slot(), st.studio.file_figure(st.ctx, job.bake().bodies[0])?)
+                            }
+                        }
+                    }
+                }
+            }
+            .Dig { .. } => st.bake_review(mut baker, .Building(.DigSite), debug)?
+            .Nature { index, soil } => {
+                if soil { st.bake_review(mut baker, .Nature(live3d.SOIL), debug)? }
+                st.bake_review(mut baker, .Nature(index), debug)?
+            }
+            .Painting(_) => {}
+        }
+    }
+    baker.destroy(mut st.ctx)
+    st.studio.refresh(st.ctx)?
+    review
+}
+
+priv fn Review.draw_model(r: Review, mut batch: Batch, art: Art, key: bake.ModelKey, node: math.Vec2, z: f32, phase: f32) {
+    let .Some(m) = art.model(key) else { return }
+    let image = if m.facts.frame_index(phase) is .Some(i) { m.frames[i] } else { m.base }
+    batch.push_image(image, image.place(node, z), scene.WHITE)
+    for i in 0..m.facts.pens.len() {
+        for young in [true, false] {
+            let (pos, heading) = live3d.lineup_animal(m.facts.pens[i], i, young)
+            let .Some(foot) = m.facts.ground_point(pos) else { continue }
+            let .Some(ahead) = m.facts.ground_point(pos.add(heading)) else { continue }
+            let way = ahead.sub(foot)
+            let kind: pixfolk.AnimalKind = if key == .Building(.DonkeyBreeder) { if young { .Foal } else { .Donkey } } else if young { .Piglet } else { .Pig }
+            let job = animal_job(kind, pixfolk.facing([way.x, way.y]), (phase.rem_euclid(4.0)).to_u64())
+            if r.animals.lookup(job.slot()) is .Some(im) { batch.push_image(im, im.place_pixels(node.add(foot.scale(z)), z), scene.WHITE) }
+        }
+    }
+}
+
+priv fn Stage.draw_sheet(mut st: Stage, r: Review, sheet: live3d.Lineup, zoom: f32) needs { platform.Gpu } fails { platform.Error } {
+    st.ctx.bind_render_target(platform.SCREEN)?
+    st.ctx.clear(112.0 / 255.0, 136.0 / 255.0, 64.0 / 255.0, 1.0)
+    let b = Batch {}
+    let lines = scene.Mesh.new()
+    for c in sheet.cells {
+        let n = c.node
+        let z = c.scale
+        if c.item is .Building { kind, .. } {
+            let d = live3d.lineup_diamond(n, live3d.footprint_half(kind.size()) * live3d.UNIT * z)
+            for i in 0..4 { lines.push_line(d[i], d[(i + 1) % 4], 1.5, scene.Rgba { r: 70, g: 90, b: 40 }) }
+            b.take_shapes(mut lines)
+        }
+        if illustration(c.item) is .Some(spec) && r.paintings[spec.picture.index()] is .Some(im) {
+            b.push_image(im, im.place(n, z), scene.WHITE)
+        } else {
+            match c.item {
+                .Building { kind: .Mill, phase, .. } if !st.presenter.art.has(.Building(.Mill)) => {
+                    let shot = st.studio.mill.render(mut st.ctx, n, z, phase, sunlight.Light.at(0))?
+                    st.studio.live_body = .Some(shot.texture)
+                    b.push_part(.Live, shot.placement, WHOLE_LIVE, scene.WHITE)
+                }
+                .Building { kind, phase, .. } => r.draw_model(mut b, st.presenter.art, bake.building_key(kind, .Castle), n, z, phase)
+                .Dig { phase, .. } => r.draw_model(mut b, st.presenter.art, .Building(.DigSite), n, z, phase)
+                .Nature { index, soil } => {
+                    if soil { r.draw_model(mut b, st.presenter.art, .Nature(live3d.SOIL), n, z, 0.0) }
+                    r.draw_model(mut b, st.presenter.art, .Nature(index), n, z, 0.0)
+                }
+                .Painting(_) => {}
+            }
+        }
+        let p = c.label_at
+        match c.item {
+            .Building { kind, painted, .. } => {
+                let room = live3d.footprint_half(kind.size()) * live3d.UNIT * z * 3.4
+                let name = kind.name()
+                let scale = std.f32.min(1.0, room / text_width(name, 1.0))
+                write_centred(mut b, name, n.x, p.y - 9.0, scale, scene.WHITE)
+                write_centred(mut b, if painted { "painted" } else { "live" }, n.x, p.y + 8.0, 0.75, TEXT)
+            }
+            .Dig { .. } => write_sized_centred(mut b, c.label, p.x, p.y, 18.0, scene.WHITE)
+            _ => {
+                fill(mut b, Rect { x: n.x - 1.5, y: n.y - 1.5, w: 3.0, h: 3.0 }, GOLD)
+                let scale = std.f32.min(0.75, 29.0 * zoom / text_width(c.label, 1.0))
+                write_centred(mut b, c.label, n.x, p.y - 6.0, scale, scene.WHITE)
+            }
+        }
+    }
+    for n in sheet.carriers {
+        let body = r.carrier
+        b.push_image(body, body.place_pixels(n, zoom), scene.WHITE)
+        if r.shirt is .Some(shirt) { b.push_image(shirt, shirt.place_pixels(n, zoom), tint(pixfolk.shirt_tint(pixfolk.CARRIER_SHIRT))) }
+    }
+    st.overlay(b)?
+}
+
+priv fn sheet_for(args: contracts.Args, size: math.Vec2, scroll: f32, seconds: f32) -> live3d.Lineup {
+    let zoom = args.zoom ?? 2.0
+    if args.nature { return live3d.nature_lineup(size.x, zoom, scroll) }
+    let sheet = live3d.lineup(size, zoom, args.kinds, scroll, seconds)
+    // The mill is rendered live during play and has no entry in BAKE_ORDER.
+    if args.kinds.contains(.Mill) {
+        let half = live3d.footprint_half(sim.BuildingKind.Mill.size()) * live3d.UNIT * zoom
+        let y = (if sheet.cells.is_empty() { 20.0 } else { sheet.height }) + half * 3.0
+        for painted in [true, false] {
+            let label = if painted { "Mill painted" } else { "Mill live" }
+            let node = math.Vec2.new(40.0 + half * (if painted { 2.0 } else { 5.6 }), y - scroll)
+            sheet.cells.push(live3d.LineupCell { node, scale: zoom, label, label_at: off(node, -60.0, half + 24.0), item: .Building { kind: .Mill, painted, phase: seconds * 3.6 } })
+            sheet.carriers.push(off(node, half * 1.414 + 8.0 * zoom, 0.0))
+        }
+        sheet.height = y + half + 40.0
+    }
+    sheet
+}
+
+priv fn review(args: contracts.Args) needs { std.sys.Fs, std.sys.Stdio, platform.Gpu, SaveStore, Clock } fails { platform.Error, assets.Error, image.Error, std.sys.IoError, BadScene } {
+    if args.ruins && args.walk_lineup.is_some() {
+        fail BadScene { why: "--ruins comparison sheets are not available in the native launcher" }
+    }
+    let capture = args.screenshot.is_some() || args.walk_lineup.is_some()
+    let ctx = if capture { platform.Context.headless(args.width, args.height, args.allow_software)? } else {
+        platform.Context.window("Roadfolk lineup", args.width, args.height, 1, args.allow_software)?
+    }
+    let st = open_stage(move ctx, args.lineup && !args.animals)?
+    let scenes: Vec<walk.WalkScene> = []
+    let sheets: Vec<Review> = []
+    let tick: u64 = 0
+    if args.walk_lineup.is_some() || args.animals {
+        let app = App.new(args, 1.0, false)
+        for _ in 0..args.warmup { app.game.step() }
+        tick = app.game.world.tick
+        scenes.push(walk.WalkScene.new(app.game.world, app.game.regions))
+        st.studio.trails.push(Trail.open(st.ctx, st.studio.root, st.studio.linen_png)?)
+        if args.walk_lineup is .Some(dir) {
+            st.portraits(mut scenes[0], app.game.world, args, dir)?
+            st.ctx.close()
+            return
+        }
+    } else {
+        sheets.push(st.prepare_sheet(sheet_for(args, math.Vec2.new(args.width.to_f32(), args.height.to_f32()), 0.0, 0.0), args.debug_parts)?)
+    }
+    let events: Vec<platform.Event> = []
+    let scroll: f32 = 0.0
+    let up = false
+    let down = false
+    let start = Clock.now_ns()
+    let last = start
+    if !capture { st.ctx.set_vsync(true) }
+    loop {
+        let now = Clock.now_ns()
+        let seconds = if capture { (args.screenshot_frame - 1).to_f32() / 60.0 } else { (now - start).to_f32() / 1e9 }
+        let dt = (now - last).to_f32() / 1e9
+        last = now
+        let wheel: f32 = 0.0
+        let pages: f32 = 0.0
+        events.clear()
+        if !capture { st.ctx.poll_events(mut events) }
+        for e in events {
+            match e {
+                .CloseRequested | .KeyDown { key: .Escape, .. } => {
+                    st.ctx.close()
+                    return
+                }
+                .Wheel { y, .. } => { wheel += y }
+                .KeyDown { key, .. } => {
+                    if key is .W | .Up { up = true }
+                    if key is .S | .Down { down = true }
+                    if key is .PageDown | .Space { pages += 1.0 }
+                    if key == .PageUp { pages -= 1.0 }
+                }
+                .KeyUp(key) => {
+                    if key is .W | .Up { up = false }
+                    if key is .S | .Down { down = false }
+                }
+                _ => {}
+            }
+        }
+        if args.animals {
+            st.animal_sheet(mut scenes[0], tick, args.sculpts, std.f32.PI / 4.0 + seconds * 0.4)?
+        } else {
+            let (w, h) = st.ctx.window_size()
+            let size = math.Vec2.new(w.to_f32(), h.to_f32())
+            let sheet = sheet_for(args, size, scroll, seconds)
+            let rows: f32 = if up == down { 0.0 } else if down { 1.0 } else { -1.0 }
+            let offset = live3d.lineup_scroll(scroll, wheel, rows, pages, dt, sheet.height, size.y)
+            if offset != scroll {
+                scroll = offset
+                sheet = sheet_for(args, size, scroll, seconds)
+            }
+            st.draw_sheet(sheets[0], sheet, args.zoom ?? 2.0)?
+        }
+        if args.screenshot is .Some(path) {
+            st.save_picture(path)?
+            st.ctx.close()
+            return
+        }
+        st.ctx.swap_buffers()?
+    }
+}

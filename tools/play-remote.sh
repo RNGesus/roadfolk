@@ -3,7 +3,7 @@ set -euo pipefail
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 
-for program in cargo tigervncserver websockify; do
+for program in blood tigervncserver websockify; do
     if ! command -v "$program" >/dev/null; then
         printf 'Missing %s. See the remote play setup in README.md.\n' "$program" >&2
         exit 1
@@ -14,9 +14,8 @@ if [[ ! -f /usr/share/novnc/vnc.html ]]; then
     exit 1
 fi
 
-# The repository's mise config is for sprite tools. Use the installed Rust toolchain.
-MISE_IGNORED_CONFIG_PATHS="$PWD/mise.toml${MISE_IGNORED_CONFIG_PATHS:+:$MISE_IGNORED_CONFIG_PATHS}" \
-    cargo build --locked --release -p roadfolk --target-dir target
+mkdir -p target/release
+blood build native.main --release -o target/release/roadfolk
 
 size=${ROADFOLK_REMOTE_SIZE:-1024x640}
 umask 077
@@ -40,11 +39,11 @@ trap 'exit 143' TERM
 trap 'exit 129' HUP
 
 touch "$session_dir/Xauthority"
-LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS="${LP_NUM_THREADS:-4}" XAUTHORITY="$session_dir/Xauthority" \
+XAUTHORITY="$session_dir/Xauthority" \
     tigervncserver -fg -autokill yes -geometry "$size" -depth 24 -nolisten tcp \
     -localhost yes -rfbport -1 -rfbunixpath "$vnc_socket" -SecurityTypes None \
     -AcceptCutText=0 -SendCutText=0 -xstartup "$PWD/target/release/roadfolk" \
-    -- --size "$size" --max-fps 30 "$@" &
+    -- --size "$size" --allow-software "$@" &
 pids+=("$!")
 
 # ROADFOLK_REMOTE_PORT serves the viewer on that localhost TCP port (for an editor's preview pane or

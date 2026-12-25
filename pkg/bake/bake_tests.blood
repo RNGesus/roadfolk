@@ -232,6 +232,7 @@ priv fn economy_catalog(mut ctx: platform.Context, world: sim.World) -> (ModelBa
     (bank, elapsed)
 }
 
+@tag("slow")
 test "model bank bakes the seed 7 economy without illustrated assets" {
     provide { platform.Gpu, std.sys.Host } {
         let world = sim.World.with_size(7, 128)

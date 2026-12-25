@@ -18,16 +18,18 @@ if [[ -n $output_dir ]]; then
     mkdir -p -- "$output_dir"
 fi
 
+if [[ -z ${ROADFOLK_BIN:-} ]]; then
+    ROADFOLK_BIN=target/release/roadfolk
+    mkdir -p target/release
+    blood build native.main --release -o "$ROADFOLK_BIN"
+fi
+
 scenario() {
     local capture=()
     if [[ -n $output_dir ]]; then
         capture=(--screenshot "$output_dir/$2.png")
     fi
-    if [[ -n ${ROADFOLK_BIN:-} ]]; then
-        "$ROADFOLK_BIN" "$1" --seed 7 "${capture[@]}"
-    else
-        cargo run --locked -p roadfolk -- "$1" --seed 7 "${capture[@]}"
-    fi
+    "$ROADFOLK_BIN" "$1" --seed 7 "${capture[@]}"
 }
 
 scenario --walk-test settlement

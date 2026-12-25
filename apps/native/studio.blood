@@ -58,6 +58,8 @@ pub struct Studio {
     pub trails: Vec<Trail> = []
 
     priv bank: bake.ModelBank
+    /// Optional part-colour bakes, retained across atlas repacks like the normal bank.
+    priv parts: Map<bake.ModelKey, bake.BakedSprite> = Map.new()
     pub sheet: ModelSheet
     priv vapour: Loose
     priv still_mill: Loose
@@ -94,7 +96,7 @@ priv const SMOOTH: platform.TextureOptions = platform.TextureOptions { mipmaps: 
 priv const CRISP: platform.TextureOptions = platform.TextureOptions { filter: .Crisp, mipmaps: true }
 
 /// Opens the studio with next to nothing in it: `work` still has to bake.
-pub fn Studio.open(mut ctx: platform.Context, move root: str, mut art: Art) -> Studio needs { platform.Gpu, std.sys.Fs } fails { platform.Error, std.sys.IoError } {
+pub fn Studio.open(mut ctx: platform.Context, move root: str, mut art: Art, lineup: bool = false) -> Studio needs { platform.Gpu, std.sys.Fs } fails { platform.Error, std.sys.IoError } {
     let linen_png = std.sys.Fs.read(std.path.join(root, LINEN_FILE))?
     let bank = bake.ModelBank.new(mut ctx)?
     let mill = bake.MillRenderer.new(mut ctx, linen_png)?
@@ -105,15 +107,17 @@ pub fn Studio.open(mut ctx: platform.Context, move root: str, mut art: Art) -> S
     // The wares come last, and right away.
     let jobs = pixfolk.jobs()
     jobs.truncate(jobs.len() - sim.WARE_COUNT)
+    // Review sheets include the paintings and upload in display order, not height order.
+    let rows = if lineup { SHEET_W } else { MODEL_ROWS }
     let st = Studio {
         pipeline: Pipeline.new(ctx)?
         kept: KeptState.new()
         bank
         sheet: ModelSheet {
-            models: empty_sheet(ctx, SHEET_W, MODEL_ROWS, SMOOTH)?
-            surfaces: empty_sheet(ctx, SHEET_W, MODEL_ROWS, SMOOTH)?
+            models: empty_sheet(ctx, SHEET_W, rows, SMOOTH)?
+            surfaces: empty_sheet(ctx, SHEET_W, rows, SMOOTH)?
             shades: empty_sheet(ctx, (SHADE_COLUMNS * sunlight.WIDTH).to_u32(), (SHADE_ROWS * sunlight.SIDE).to_u32(), platform.TextureOptions {})?
-            shelves: Shelves { width: SHEET_W, height: MODEL_ROWS }
+            shelves: Shelves { width: SHEET_W, height: rows }
         }
         vapour: Loose { w: 64, h: 64, rgba: soft }
         still_mill
@@ -134,7 +138,7 @@ pub fn Studio.open(mut ctx: platform.Context, move root: str, mut art: Art) -> S
 
 // ----------------------------------------------------------------- figures
 
-priv fn Studio.file_figure(mut st: Studio, ctx: platform.Context, im: pixfolk.PixelImage) -> Image needs { platform.Gpu } fails { platform.Error } {
+pub fn Studio.file_figure(mut st: Studio, ctx: platform.Context, im: pixfolk.PixelImage) -> Image needs { platform.Gpu } fails { platform.Error } {
     let .Some(slot) = st.figure_shelves.place(im.width, im.height) else { fail platform.Error { kind: .Argument, message: "The figures don't fit on their sheet" } }
     pad(im.width, im.height, im.rgba, mut st.scratch)
     ctx.update_texture(st.figures, slot.x - GUTTER, slot.y - GUTTER, slot.w + 2 * GUTTER, slot.h + 2 * GUTTER, st.scratch)?
@@ -168,19 +172,24 @@ priv fn models_of(bank: bake.ModelBank, w: sim.World) -> Vec<bake.ModelKey> {
     keys
 }
 
+priv fn sprite(bank: bake.ModelBank, parts: Map<bake.ModelKey, bake.BakedSprite>, key: bake.ModelKey) -> Option<view bake.BakedSprite> {
+    if parts.get_view(key) is .Some(sprite) { return .Some(sprite) }
+    bank.get(key)
+}
+
 /// Files what the bank has ready for `w` and isn't on the sheet yet, the tallest first. False if the
 /// sheet is full.
 priv fn Studio.file_ready(mut st: Studio, ctx: platform.Context, mut art: Art, w: sim.World) -> bool needs { platform.Gpu } fails { platform.Error } {
     let ready: Vec<(u32, bake.ModelKey)> = []
-    for key in models_of(st.bank, w) { if !art.has(key) && st.bank.get(key) is .Some(s) { ready.push((s.height, key)) } }
+    for key in models_of(st.bank, w) { if !art.has(key) && sprite(st.bank, st.parts, key) is .Some(s) { ready.push((s.height, key)) } }
     if ready.is_empty() { return true }
     ready.sort_by { a, b => b.0.cmp(a.0) }
-    for (_, key) in ready { if st.bank.get(key) is .Some(s) && !st.sheet.file_model(ctx, mut art, key, s)? { return false } }
+    for (_, key) in ready { if sprite(st.bank, st.parts, key) is .Some(s) && !st.sheet.file_model(ctx, mut art, key, s)? { return false } }
     true
 }
 
 /// Puts a picture on the models' sheet, and its surface map in the same place on the other.
-priv fn ModelSheet.file(mut m: ModelSheet, ctx: platform.Context, w: u32, h: u32, rgba: [u8], surface: Option<Vec<u8>>) -> Option<(f32, f32, f32, f32)> needs { platform.Gpu } fails { platform.Error } {
+pub fn ModelSheet.file(mut m: ModelSheet, ctx: platform.Context, w: u32, h: u32, rgba: [u8], surface: Option<Vec<u8>>) -> Option<(f32, f32, f32, f32)> needs { platform.Gpu } fails { platform.Error } {
     let .Some(slot) = m.shelves.place(w, h) else { return .None }
     let (x, y) = (slot.x - GUTTER, slot.y - GUTTER)
     let (wide, high) = (w + 2 * GUTTER, h + 2 * GUTTER)
@@ -194,7 +203,7 @@ priv fn ModelSheet.file(mut m: ModelSheet, ctx: platform.Context, w: u32, h: u32
 }
 
 /// Files a model with its poses and its shadow. False if there is no room.
-priv fn ModelSheet.file_model(mut m: ModelSheet, ctx: platform.Context, mut art: Art, key: bake.ModelKey, s: bake.BakedSprite) -> bool needs { platform.Gpu } fails { platform.Error } {
+pub fn ModelSheet.file_model(mut m: ModelSheet, ctx: platform.Context, mut art: Art, key: bake.ModelKey, s: bake.BakedSprite) -> bool needs { platform.Gpu } fails { platform.Error } {
     let size = math.Vec2 { x: s.width.to_f32(), y: s.height.to_f32() }
     let at = math.Vec2 { x: s.anchor_x, y: s.anchor_y }
     let .Some(uv) = m.file(ctx, s.width, s.height, s.rgba, s.surface_rgba)? else { return false }
@@ -231,7 +240,7 @@ priv fn Studio.file_loose(mut st: Studio, ctx: platform.Context, mut art: Art) -
 }
 
 /// Brings the smaller versions of the sheets up to date.
-priv fn Studio.refresh(mut st: Studio, ctx: platform.Context) needs { platform.Gpu } fails { platform.Error } {
+pub fn Studio.refresh(mut st: Studio, ctx: platform.Context) needs { platform.Gpu } fails { platform.Error } {
     // Any write makes them anew; the first pixel is always in a gutter with nothing in it.
     for t in [st.sheet.models, st.sheet.surfaces, st.figures] { ctx.update_texture(t, SHEET_W - 1, 0, 1, 1, [0, 0, 0, 0], true)? }
 }
@@ -262,7 +271,7 @@ priv fn Studio.file_models(mut st: Studio, ctx: platform.Context, mut art: Art, 
 pub fn Studio.follow(mut st: Studio, ctx: platform.Context, mut art: Art, g: Game) needs { platform.Gpu } fails { platform.Error } {
     if st.world_seen == .Some(g.map_revision) { return }
     st.world_seen = .Some(g.map_revision)
-    st.bank.queue_for_world(g.world)
+    if st.parts.is_empty() { st.bank.queue_for_world(g.world) } else { st.bank.want_ruins(g.world) }
     for r in g.world.ruins.all() {
         let key = bake.ruin_key(g.world.map, r)
         if art.effects(key).is_none() && st.bank.ruin_effects(key) is .Some(e) { art.put_effects(key, live3d.MapEffects { accent: e.accent, halos: e.halos.clone(), mist: e.mist.clone(), pieces: e.pieces.clone() }) }
