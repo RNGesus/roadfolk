@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sync .agents/skills/blood to the Blood toolchain version pinned in blood/workspace.blood.
+# Sync .agents/skills/blood to the Blood toolchain version pinned in workspace.blood.
 # Safe to run from git hooks (post-checkout/post-merge) and T3 worktree creation scripts.
 set -euo pipefail
 
@@ -11,7 +11,10 @@ fi
 if ! root="$(git rev-parse --show-toplevel 2>/dev/null)"; then
   root="$(cd "$(dirname "$0")/.." && pwd)"
 fi
-ws="$root/blood/workspace.blood"
+ws="$root/workspace.blood"
+if [ ! -f "$ws" ]; then
+  ws="$root/blood/workspace.blood"
+fi
 link="$root/.agents/skills/blood"
 
 if [ ! -f "$ws" ]; then

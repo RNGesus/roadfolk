@@ -1,9 +1,16 @@
 # Roadfolk Blood browser host
 
-Serve the repository root over HTTP and open `/web/blood/?variant=native&demo=economy&walk=1`.
-Place the three freestanding Blood cdylibs beside this page as `native.wasm` (default),
-`quad.wasm` and `ecs.wasm`. The host fetches the selected module and the three PNG
-atlases and tuning file from the repository's `assets/` directory. No Rust loader is used.
+From the repository root, run `python3 -I tools/web-dev.py` and open the printed URL.
+Try `/?demo=economy&walk=1`. The launcher watches `pkg/`, `apps/`, `web/`, `assets/`,
+`workspace.blood` and `package.lock`. It publishes `native.wasm` with a gzip sidecar
+and updates `build.json` for reloads. A failed compile preserves the previous module.
+The private tuning link opens `/tune.html`. The server also serves the page at `/tune`
+and reads `assets/tune.txt` directly. Reload with `?tune` to read new values.
+
+For a static build run `python3 -I tools/web-dev.py --once` and serve `target/web/` over
+HTTP. Alternatively serve the checkout root and visit `/web/` after building. In that
+layout the host fetches `/target/web/native.wasm` and `/assets/`. The only accepted
+variant is `native`, which is also the default.
 
 ## Frontend contract
 
@@ -59,7 +66,7 @@ operation returns 1 for a successful copy or 0 for missing data or insufficient 
 
 ## Verification
 
-Run `node web/blood/test_abi.mjs` with Node 22.7+ and Blood 0.0.23. It copies the
+Run `node web/test_abi.mjs` with Node 22.7+ and Blood 0.0.23. It copies the
 platform and sim packages into a temporary workspace, builds the probe, checks all
 imports against both the Blood declarations and the C implementation, and exercises
 the real Wasm module with a mock GL driver. The test removes its workspace on exit.

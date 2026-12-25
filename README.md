@@ -1,50 +1,54 @@
 <img src="assets/icon.svg" width="64" height="64" alt="">
 
-# Roadfolk — road-economy POC (Rust)
+# Roadfolk — Native Blood
 
 A small Settlers-like proof of concept: flags, roads, one carrier per road (plus a donkey when it gets busy),
 goods routed over the flag graph to the nearest consumer or warehouse, construction sites requesting materials,
 and 26 data-driven building kinds (24 placeable, plus headquarters and dig sites) covering the wood/stone, food, mining and metal chains.
 
-All three workspace crates use Rust 2024. The game requires Rust 1.100 or newer.
-With rustup, `rust-toolchain.toml` selects stable Rust
-and installs rustfmt, Clippy and the WebAssembly target. Run `rustup update stable` to get the latest release.
+## Getting started on Linux
 
+Install Blood 0.0.23, Clang and LLD (tested with LLVM 22), Mesa EGL and OpenGL ES 3,
+and the X11 development headers. The browser build uses `wasm-ld` from LLD. Use Python
+3.10+ for the launchers and Node 22.7+ for JavaScript tests. The default toolchain works
+without compiler or linker overrides. Run from the checkout root so the game finds `assets/`.
+
+```sh
+blood --version
+blood check
+blood run native.main
+mkdir -p target/release
+blood build native.main --release -o target/release/roadfolk
+target/release/roadfolk --demo --seed 7
+target/release/roadfolk --headless --seed 7 --minutes 60
+target/release/roadfolk --help
 ```
-cargo run --release -p roadfolk               # start menu: continue, demos, new game, load, options
-cargo run --release -p roadfolk -- --demo     # skip the menu: a prepared game with an auto-built economy
-cargo run --release -p roadfolk -- --seed 7   # skip the menu: a new game on map 7 (any text works: --seed meadow)
-cargo run --release -p roadfolk -- --seed 7 --map-size 128   # the same, on a 128×128 map (64, 96 or 128; default 64)
-cargo run --release -p roadfolk -- --continue # skip the menu: load the most recent save
-cargo run --release -p roadfolk -- --ui-scale 2   # override display scale (or ROADFOLK_UI_SCALE=2)
-cargo run --release -p roadfolk -- --headless [--seed 7] [--minutes 60]   # no window: demo economy report
-cargo run --release -p roadfolk -- --lineup [--kinds Bakery,Well] [--zoom 6]   # baked building models beside their illustrations
-cargo run --release -p roadfolk -- --lineup --nature   # the trees, stone heaps and grain fields beside their illustrations
-cargo run --release -p roadfolk -- --help     # all command-line options
-```
+
+A plain launch opens the menu. Use `--continue` for the latest save, `--seed meadow`
+to start a map, or `--map-size 128` to change its size. Set `--ui-scale 2` or
+`ROADFOLK_UI_SCALE=2` to override display scaling.
+See the [migration report](docs/blood-migration-experiment.md) for the port and performance results.
 
 ### Playing in the browser (live build)
 
 The game also builds for the browser (WebAssembly, WebGL 2), where it renders on your own machine's GPU.
-`tools/web-dev.py` builds it, serves it and rebuilds when Rust sources, Cargo files, web files or embedded
-art change. Open pages reload after a successful build; a failed build shows the compiler error while
+`tools/web-dev.py` builds it, serves it and rebuilds when Blood sources, manifests, browser files or assets change. Open pages reload after a successful build; a failed build shows the compiler error while
 the last good build keeps running.
 ```
 python3 -I tools/web-dev.py                   # serves on every interface, prints Local and Network URLs
 python3 -I tools/web-dev.py --host 127.0.0.1 --port 8081   # this machine only, another port
 python3 -I tools/web-dev.py --once            # build target/web once (static files, serve anywhere)
 ```
-The build writes both `roadfolk.wasm` and a precompressed `roadfolk.wasm.gz`. The development
+The build writes both `native.wasm` and a precompressed `native.wasm.gz`. The development
 server negotiates gzip automatically. On a static host, enable precompressed delivery for
-`/roadfolk.wasm` with `Content-Type: application/wasm`, `Content-Encoding: gzip` and
+`/native.wasm` with `Content-Type: application/wasm`, `Content-Encoding: gzip` and
 `Vary: Accept-Encoding` for the compressed response. Keep the raw file for other clients.
 
 Like `vite --host`, it lists the network addresses, including the Tailscale name, so on the same tailnet
 you can open e.g. `http://t3code:8080/?demo`. Pass game options in the URL query, as in
-`?demo&seed=7&zoom=2.8`; native-only options like file capture don't apply. Bad query options warn in the
-browser console without stopping the game. In T3 Code, import **Play in browser (live)** from `t3.json`.
+`?demo&seed=7&zoom=2.8`; native-only options like file capture don't apply. See the [web host](web/README.md) for the Wasm contract. In T3 Code, import **Play in browser (live)** from `t3.json`.
 `?demo` (and `?seed=…`) skip the start menu; a plain URL opens it. Saves and options live in the browser's
-local storage, per site address. Models bake in stages, with illustrations standing in as they bake.
+local storage, per site address. The game bakes models in stages.
 
 For repeatable [browser timings](docs/browser-performance.md), run `python3 -I tools/web-dev.py --once`
 then `python3 -I tools/bench-web.py`. The benchmark uses a private Chromium session on the GPU and
@@ -54,7 +58,7 @@ reports WASM transfer, time to the first game frame, and frame pacing on the map
 
 The native game needs a graphical session and OpenGL. On a host without a desktop, the remote launcher
 starts a private virtual display with Mesa software rendering and serves a noVNC viewer over SSH.
-Install the following packages on the host once, alongside a Rust toolchain with Cargo:
+Install the following packages on the host once, alongside the native prerequisites.
 
 ```sh
 sudo apt-get install --no-install-recommends tigervnc-standalone-server novnc websockify \
@@ -63,7 +67,7 @@ sudo apt-get install --no-install-recommends tigervnc-standalone-server novnc we
 
 From the checkout on the host, run `./tools/play-remote.sh` for a fresh game, or
 `./tools/play-remote.sh --demo` for a built economy. Use `ROADFOLK_REMOTE_SIZE=1280x800`
-to override the default 1024×640 desktop size. Remote play caps rendering at 30 FPS by default.
+to override the default 1024×640 desktop size.
 
 In T3 Code, the **Play over VNC** action in `t3.json` (import it in Settings → Projects → Actions) runs the
 launcher with `ROADFOLK_REMOTE_PORT=6080`, so the viewer listens on that localhost port instead of a private
@@ -79,14 +83,8 @@ Screenshots for checking the renderer:
 add `--menu PAGE` (main, demos, new, load, save or options) to capture a menu page, `--walk` to capture
 the first-person view, and `--screenshot-frame N` to advance N frames at a fixed 60 Hz
 (10 by default), so smoke and other effects have time to build up. Missing output directories
-are created at startup. Screenshots render on a virtual display through `xvfb-run`
-(Debian: `apt install xvfb xauth`, Arch: `pacman -S xorg-server-xvfb`), so no window
-appears and nothing grabs the mouse; without Xvfb, or with `--visible`, a normal window opens briefly.
-Where a GPU and a headless Wayland compositor are available, captures run there first (much faster).
-Headless Wayland prefers a 24-bit depth buffer to keep nearby surfaces distinct at a distance.
-The [vendored miniquad patch](vendor/miniquad/ROADFOLK.md) keeps the 16-bit fallback for
-drivers without a suitable 24-bit configuration. On those drivers you may still see fine
-diagonal hatching in the castle walls. `ROADFOLK_NO_GPU=1` selects Xvfb for comparison.
+are created at startup. Native captures use headless EGL on the GPU. They work without
+an X11 display. The interactive desktop window uses X11.
 
 ### Walking and building in first person
 
@@ -114,7 +112,7 @@ weather over the first three days after construction. This is cosmetic. Save slo
 the dates, and buildings in older saves start weathering when first loaded.
 
 To start at ground level in a working settlement, run
-`cargo run --release -p roadfolk -- --walk --demo --seed 7 --warmup 12000`.
+`target/release/roadfolk --walk --demo --seed 7 --warmup 12000`.
 The browser accepts `?walk&demo&seed=7&warmup=12000`.
 
 Each map has named regions based on its landscape, including a region around headquarters. In
@@ -132,11 +130,11 @@ Each takes its region's name ("the Tower of Hartriren"). You can't build on a ru
 first person you can walk round it (and into the stone ring). See [docs/ruins.md](docs/ruins.md).
 
 To check every side of the buildings as the walk draws them, run
-`cargo run -p roadfolk -- --walk-lineup target/walk-lineup [--kinds Mill,Bakery]`. It writes one
+`target/release/roadfolk --walk-lineup target/walk-lineup [--kinds Mill,Bakery]`. It writes one
 PNG per building with four views round it (native only). The portraits show staffed buildings
 working from tick zero. Try `--warmup 2200` for dusk, `--warmup 4800` for midnight, or
 `--warmup 28800` for three days of wear at noon. Add `--nature` for trees, stone heaps,
-fields and flags instead, or `--ruins` for each ruin beside its painting. To step into the walk somewhere other than home, add `--look-at forest`
+fields and flags. To step into the walk somewhere other than home, add `--look-at forest`
 (the thickest woods with stones in them) or `--look-at X,Y` to `--walk`, `--look-up DEGREES` to tilt the first view, and `--circle DEG[,STEPS]` to walk it round the spot it faces (180 views it from behind, STEPS nodes away).
 
 ## Controls
@@ -183,13 +181,12 @@ save), **Demos**, **New game**, **Load game**, **Save game** (in game) and **Opt
   another game or quit). The load and save lists show name, seed, time played, buildings and a preview.
   Delete asks twice. A save from an incompatible game version is listed but not loaded.
 - **Options**: display scale and autosave interval, remembered between runs.
-- Saves go to `ROADFOLK_SAVE_DIR` if set, else `~/.local/share/roadfolk` (Linux, `$XDG_DATA_HOME`),
-  `~/Library/Application Support/Roadfolk` (macOS) or `%APPDATA%\Roadfolk` (Windows). The world format is
-  in `crates/sim/src/save.rs`: versioned, checksummed, about 30 KB, and a loaded game plays on exactly
-  as the saved one would have (tested in `crates/sim/tests/save.rs`).
+- The Linux game uses `ROADFOLK_SAVE_DIR`, then `$XDG_DATA_HOME/roadfolk`, then
+  `~/.local/share/roadfolk`. The [world format](pkg/sim/save.blood) is versioned and
+  checksummed. [Save tests](pkg/sim/save_tests.blood) check that play resumes identically.
 
 ## Economy
-Every building kind is one row in the table in `crates/sim/src/economy.rs` (size, category, cost, and a job:
+Every building kind is one row in the table in `pkg/sim/economy.blood` (size, category, cost, and a job:
 warehouse, works office, field worker, workshop, mine or dig).
 - **Sizes.** Small and medium buildings take one node (medium needs its neighbours free of trees and rocks;
   pig farm and donkey breeder are medium), large ones (farm) also cover the W, E, NW and NE nodes, mines
@@ -226,67 +223,23 @@ warehouse, works office, field worker, workshop, mine or dig).
   shows a delivery still **on the road** (with an ETA; `+N on the way` on a working building) and an unstaffed
   tool trade as **no tool in any storehouse** or **worker on the road** (with an ETA); these are inspector
   messages, not board labels. Click an issue to pin it; on the map the view also jumps there. The figures come
-  from `crates/sim/src/metrics.rs`, an observer that never changes `World::checksum` or saves: a delivery is
+  from `pkg/sim/metrics.blood`, an observer that never changes `World.checksum` or saves: a delivery is
   congested above 4× its free-flow walking time; a good waiting at a flag is busy after 10 s and stalled after
   25 s. `--demo disconnected|long-road|bottleneck|shortage` builds each case on purpose
-  (`crates/sim/tests/transport_demos.rs`).
+  (`pkg/sim/metrics_tests.blood`).
 - **Map.** Each start has a flat core, a mountain with all four ores at distance 12 and a lake at distance 10,
   whatever the map size.
 
 ## Layout
-```
-crates/sim    pure simulation, zero dependencies, deterministic (fixed 20 Hz tick, integer math, seeded RNG)
-  map.rs        6-neighbour node lattice, terrain, deposits (fish, ores), fields
-  economy.rs    wares, building kinds and their data table (size, cost, job, inputs/outputs)
-  report.rs     plain-text production report (headless mode)
-  world.rs      flags, roads, carriers, donkeys, goods, buildings, workers, animals, dispatcher,
-                Command API, checksum
-  scenario.rs   auto-placement helpers (demo economy; a starting point for an AI player)
-  save.rs       world to bytes and back: versioned, checksummed, validated on load
-  metrics.rs    non-authoritative transport observer and Works Office diagnostics
-  pods.rs       bread-chain hub pod layout and planner
-  regions.rs    named geography derived from landscape and seed
-  rng.rs        tiny deterministic PRNG (xorshift64*)
-  ruins.rs      landmark ruins derived from landscape, seed and headquarters
-crates/vox    dependency-free shapes and palettes for pixel settlers, animals and wares
-  shape.rs      signed distance fields and voxel sampling
-  models.rs     tools, grips and stances for workers' work poses
-  nature.rs     walking poses for pigs and donkeys
-  props.rs      wares for the pixel atlas
-  look.rs       face lighting and palette interpolation for the pixel atlas
-crates/game   macroquad renderer + input; turns clicks into sim::Command
-  main.rs       start-up, input, and map drawing
-  clock.rs      frame time for simulation, input and rendering; fixed clock in captures
-  args.rs       game options, usage and validation
-  web.rs        native arguments and browser URL query parsing; `web/` holds the `?agent` observer
-                (`web/agent.rs` compact JSON state, `web/landmarks.rs` regions/ruins/portals,
-                `web/placement.rs` read-only placement queries)
-  hud.rs        top bar, build menu, stock panel, inspector text
-  art.rs        the illustrations and the live models baked over them: placement, sheared shadows,
-                construction reveal, emitter points
-  live3d/       the buildings, trees, stone heaps, fields and pen animals as 3D models, baked to
-                sprites a few a frame; `lineup.rs` shows each beside its illustration
-  mill3d.rs     the mill on the map, its sails turning in 3D
-  pixfolk.rs    settlers, donkeys, deer and pen animals as pixel art
-  figures.rs    a figure's facing and walk frame, shared by the pixel folk and the walk
-  walk/         the first-person walk through the settlement
-  fx.rs         working buildings: chimney smoke, furnace soot, steam, sparks, sawdust, fire glow
-  herds.rs      pigs and donkeys in their pens, following breeding and the animals waiting to leave
-  roads.rs      roads as packed earth: rounded corners, verge, ruts, pebbles, tufts; gravel when busy
-  gfx.rs        terrain mesh, render targets, shadow layer, bloom + colour grading
-  shaders.rs    GLSL: procedural terrain/water, shadow blur, bloom, final grade
-  sunlight.rs   one clock and sun path for map, walk and portraits; baked ground shadows
-  tune.rs       live art knobs from `assets/tune.txt` (`--tune`, `?tune`)
-  menu.rs       start/in-game menu: pages, seed field, slot lists, options, autosave
-  saves.rs      save slots (meta header + world), options file, text seeds
-  preview.rs    map preview for seeds and saves: terrain contours, roads, buildings, HQ
-  digs.rs       dig-site placement, costs and `?agent` ruin/portal state
-  store.rs      files natively, localStorage in the browser; clipboard, clock
-assets/buildings  illustrated stand-ins and references, windmill sailcloth, and offline art inputs
-tools/sprites     optional offline FLUX generation and variant picker
-```
-The renderer only reads `World` and sends `Command`s, so the sim can be driven headless
-(tests, balancing bots, servers) and later moved behind lockstep networking.
+
+- `workspace.blood` pins the toolchain and lists all members. `package.lock` pins dependencies.
+- `apps/native/` owns the desktop entry point, input, menus, GPU batches and art captures.
+  `apps/nativeweb/` exports the same session to the [WebGL 2 host](web/README.md).
+- `pkg/sim/` owns the deterministic 20 Hz simulation, commands, saves and reports.
+  `pkg/contracts/` parses launch arguments and formats benchmark results.
+- `pkg/live3d/`, `pkg/bake/`, `pkg/vox/` and `pkg/pixfolk/` build models and sprites.
+  `pkg/scene/` and `pkg/walk/` prepare map and first-person scenes.
+- `pkg/platform/` provides EGL, GLES and X11. `pkg/page/` provides browser services.
 
 ## Game views and art
 
@@ -298,15 +251,30 @@ The renderer only reads `World` and sends `Command`s, so the sim can be driven h
   and [animals](docs/concepts/animals/road-and-pens/README.md) move among live building models.
   Walk around a donkey to see all 24 views of the animal and its pack.
 - **Modelled illustrations:** buildings, trees, stone heaps and grain fields are made in
-  `crates/game/src/live3d/` and baked into map sprites after startup. Paintings in
-  `assets/buildings/sprites/illustrated/` serve as menu art, stand-ins and visual references.
-  The mill uses the same live tower, bearing, and sails on the map and in the walk (`live3d/mill.rs`).
+  `pkg/live3d/` and baked into map sprites after startup. Paintings in
+  `assets/buildings/sprites/illustrated/` serve as lineup references.
+  The mill uses the same live tower, bearing, and sails on the map and in the walk (`pkg/live3d/mill.blood`).
 
-`--lineup` (`?lineup`) shows each building model beside its painting; `--lineup --nature` shows
-the trees, stone heaps and fields. `--walk-lineup DIR` shows the walk models from four sides.
-For [linked turntables](docs/art-review.md#compare-two-models-through-a-full-turn), add
-`--turntable 24` with `--kinds IronMine` or `--animals`. Compare two versions offline with
-`tools/turntable.py`.
+Run native review commands after building the release executable. Scroll a windowed
+sheet with the wheel, arrow keys, W/S, Page Up/Down or Space. Use `--screenshot` for
+a fixed frame. For animals, add `--sculpts` to inspect the source meshes.
+
+```sh
+game=target/release/roadfolk
+"$game" --lineup --kinds Bakery,Well --zoom 4 --screenshot target/buildings.png
+"$game" --lineup --nature --zoom 2.8 --screenshot target/nature.png
+"$game" --lineup --animals --sculpts --screenshot target/animals.png
+"$game" --walk-lineup target/views --kinds Mill,Bakery,Well
+"$game" --walk-lineup target/spin --kinds Well --turntable 8 --size 640x480
+"$game" --walk-lineup target/parts --kinds Well --turntable 8 --size 640x480 --debug-parts
+python3 -I tools/turntable.py Well target/spin --parts target/parts --out target/well.html
+python3 -I tools/variants.py committed assets/tune.txt --out target/variants.png
+```
+
+The [turntable viewer](docs/art-review.md#compare-two-models-through-a-full-turn)
+works offline. Use the same frame count (4–120) and dimensions for both passes.
+`--animals` can replace `--kinds Well` for animal turntables. The variants tool needs
+ffmpeg with drawtext support.
 See [docs/art-notes.md](docs/art-notes.md),
 [docs/live3d-style.md](docs/live3d-style.md),
 [docs/painting-to-model.md](docs/painting-to-model.md) and
@@ -322,60 +290,24 @@ are not read by the game. The illustrated paintings in `sprites/illustrated/` an
 
 ## Testing
 
+Run these from the checkout root with access to a hardware EGL device. The default
+debug and optimized suites both include GPU readback and the full model bank.
+
 ```sh
-cargo fmt --all -- --check
-cargo test -q --locked --workspace
-./tools/test-walk.sh                 # fast gameplay checks (Linux with Xvfb, xauth and Mesa)
-./tools/test-walk.sh --full          # same scenarios with the full visual captures
-cargo clippy --locked --workspace --all-targets -- -D warnings
-cargo clippy --locked --workspace --lib --bins --target wasm32-unknown-unknown -- -D warnings
+blood check
+blood test --all-reaching
+blood test --all-reaching --release
+blood lint
+tools/test-walk.sh
+tools/test-walk.sh --full target/walk-test
+python3 -I tools/shots.py capture target/reference
 python3 -I tools/web-dev.py --once
 python3 -I -m unittest discover -s tools -p 'test_*.py'
 node --test tools/test_*.mjs
 ```
 
-Pull requests and pushes to `main` start two independent GitHub Actions workflows:
-**CI** (lint, Rust tests, fast gameplay and WebAssembly) and **Tools and audit** (Python,
-Node and RustSec). Neither waits for a separate changed-files job. Markdown and documentation
-media skip both. Changes confined to web JS/HTML or Python and JS tools (except the web
-builder) run only **Tools and audit**. A new push to a PR cancels its previous runs.
-Both workflows omit reference art in `docs/concepts/` from checkout, not game assets.
-
-CI runs the game tests and the rest of the Rust workspace in parallel. Each job caches
-a [nextest](https://nexte.st/) archive of its compiled tests, never their results. Both jobs
-run the tests even on cache hits. The lint job also runs Cargo doctests, which nextest
-doesn't cover. Locally, `cargo test -q --locked --workspace` still runs the entire suite.
-
-CI caches Cargo dependencies and workspace crates. `sccache` reuses compiled libraries,
-including the vendored miniquad, across jobs. The linked gameplay binary and packaged web
-build have separate exact-match keys based on the toolchain and input trees (including
-embedded assets). Even on a hit, CI runs the gameplay assertions and verifies the web files
-and gzip round trip. Debug symbols are disabled only in CI; debug assertions stay enabled.
-
-The default walk test runs walk, dig and portal travel, including baking and checking all
-three portal sprites. It skips the rest of the map bake and screenshot-only scenes.
-For the full set of 29 PNGs, use `--full`. The nightly run (06:27 UTC) and **Actions → CI → Run workflow**
-also run the full suite and keep the `gameplay-screenshots` artifact for seven days.
-
-CI runs [`cargo audit`](https://rustsec.org/) on code changes and weekly, so advisories appear even
-when the lockfile hasn't changed. Vulnerabilities fail the job; informational warnings stay
-visible. Dependabot proposes weekly Cargo and GitHub Actions updates. Review changes to
-the vendored miniquad patch separately, especially headless Wayland capture.
-
-`crates/sim/tests/properties.rs` holds property-based tests ([proptest](https://proptest-rs.github.io/proptest/)).
-They generate seeds and player histories, then check rules that must always hold: roads and buildings stay
-consistent, refused commands change nothing, the same history gives the same world, a loaded save plays on
-like the original, and damaged saves never panic. The normal test run does a short campaign. Run a longer
-one, or replay a shared campaign, with environment variables:
-
-```sh
-PROPTEST_CASES=1000 cargo test -p sim --test properties
-PROPTEST_RNG_SEED=314159 cargo test -p sim --test properties
-```
-
-A failure prints the shrunk history and saves it to `crates/sim/proptest-regressions/properties.txt`, which
-later runs replay first. Commit that file with the fix. If the bug deserves a name, also turn the history into
-an ordinary test.
+`tools/test-walk.sh` builds once unless `ROADFOLK_BIN` already points to an executable.
+The default checks gameplay on seed 7. Full mode renders 29 PNGs across the three scenarios.
 
 For repeatable [performance comparisons](docs/performance.md), use a fixed map, seed and tick count.
 
@@ -411,10 +343,6 @@ headquarters, `portal-home.png` (looking at the headquarters' arch), `portal-hom
 `portal-home-close.png`, `portal-home-menu.png`, `portal-cooldown.png`, `portal-ruin.png`,
 `portal-ruin-wide.png`, `portal-ruin-close.png`, `portal-ruin-menu.png` and `portal.png`.
 
-A world exported from a live `?agent` trial (`tools/export-save.mjs`) replays headlessly with
-`ROADFOLK_SAVE=target/steer/final.rfworld cargo test -p sim --test replay -- --ignored --nocapture`;
-see [docs/live-steering.md](docs/live-steering.md#export-the-world-and-replay-it-headlessly).
-
 `python3 -I tools/token-report.py` summarises agent token usage for this project from T3 Code's
 database and Pi's transcripts, by provider and model, with the heaviest threads. Use `--since`,
 `--by day|thread`, `--json`, or `--images` (slower) to see what images cost in Claude sessions.
@@ -422,29 +350,19 @@ Its tests run with `python3 -I tools/test_token_report.py`.
 
 ### Before/after screenshots
 
-On Linux with Xvfb, xauth, Mesa and Python 3.10+, `./tools/shots.sh capture DIR` builds release
-once (reusing Cargo's cache) and renders the 1600×1000 reference set with seed 7 and UI scale 1:
+On Linux, `python3 -I tools/shots.py capture DIR` builds once and renders the 1600×1000 reference set with seed 7 and UI scale 1:
 
 - `demo.png`: settlement after 12,000 simulation ticks, zoom 2.8.
 - `buildings.png` and `nature.png`: overhead lineups at zoom 1.5 and 2.8 respectively.
 - `walk-lineup/`: four views each of the Mill, Bakery and Well.
-- `walk-test/`: the walk-test frames listed above; `tools/shots.py` checks and prints the five core
-  frames (`settlement-placement.png`, `settlement-route.png`, `settlement-construction.png`,
-  `settlement-wildlife.png` and `settlement.png`).
+- `walk-test/` contains the seven settlement frames listed above.
 
-Compare on the same machine and Mesa version. Captures use software rendering and a fixed 60 Hz
-frame clock; interactive play (including the browser) still uses real time. Capture needs a new or
-empty directory and prints one line per checked PNG.
-
-With these tools in the baseline commit and your changes not yet committed:
+Compare on the same GPU and Mesa version. Captures use a fixed 60 Hz frame clock.
+Capture needs a new or empty directory and prints one line per checked PNG.
+To compare captures from two revisions, run the following command.
 
 ```sh
-shots=$(mktemp -d)
-git stash push -u
-./tools/shots.sh capture "$shots/before"
-git stash pop
-./tools/shots.sh capture "$shots/after"
-./tools/shots.sh compare "$shots/before" "$shots/after" --out "$shots/diffs"
+python3 -I tools/shots.py compare target/before target/after --out target/diffs
 ```
 
 `compare` prints the changed-pixel count and percentage, PSNR, and bounding box per shot, and

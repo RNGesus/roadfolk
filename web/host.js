@@ -3,12 +3,17 @@ import { browserBridge } from "./bridge.js";
 import { listen } from "./input.js";
 
 const encoder = new TextEncoder();
+// Source pages under /web/ share the checkout's assets and the packaged module.
+// A published page keeps both resources beside the browser host.
+const source = new URL(".", import.meta.url).pathname === "/web/";
+export const assetRoot = new URL(source ? "../" : "./", import.meta.url);
+const wasmURL = new URL(source ? "../target/web/native.wasm" : "./native.wasm", import.meta.url);
 export const assets = ["assets/walk-settlers.png", "assets/walk-animals.png", "assets/wares.png", "assets/tune.txt"];
 
 export function options(search) {
   const params = new URLSearchParams(search);
   const variant = params.get("variant") ?? "native";
-  if (!["quad", "ecs", "native"].includes(variant)) throw new Error("Unknown Roadfolk variant " + variant);
+  if (variant !== "native") throw new Error("Unknown Roadfolk variant " + variant);
   const argv = [];
   for (const [k, v] of params) {
     if (k === "variant" || k === "agent") continue;
@@ -83,16 +88,16 @@ export function open(e, files, argv, width, height, dpi, platform) {
 }
 
 async function fetchBytes(path) {
-  const response = await fetch(new URL(path, import.meta.url));
+  const response = await fetch(path);
   if (!response.ok) throw new Error(path + " returned HTTP " + response.status);
   return new Uint8Array(await response.arrayBuffer());
 }
 
 export async function launch(canvas, status, search) {
-  const { variant, agent, argv } = options(search);
+  const { agent, argv } = options(search);
   const [module, files] = await Promise.all([
-    fetchBytes(variant + ".wasm").then(bytes => WebAssembly.compile(bytes)),
-    Promise.all(assets.map(async name => [name, await fetchBytes("../../" + name)])),
+    fetchBytes(wasmURL).then(bytes => WebAssembly.compile(bytes)),
+    Promise.all(assets.map(async name => [name, await fetchBytes(new URL(name, assetRoot))])),
   ]);
   let e, id, raf, stopped = false;
   const controller = new AbortController();

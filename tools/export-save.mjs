@@ -1,6 +1,6 @@
 // Node 22+. Export the live world of an ?agent page as a `.rfworld` file: the bytes
 // `sim::World::to_bytes` writes, the same world body a save slot holds. The player's save slots and
-// localStorage are untouched. Load the file headlessly with crates/sim/tests/replay.rs.
+// localStorage are untouched.
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { pathToFileURL } from "node:url";

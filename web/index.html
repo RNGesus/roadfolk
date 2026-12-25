@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Roadfolk</title>
-  <link rel="icon" href="../../assets/icon.svg">
+  <link rel="icon">
   <style>
     html, body { margin: 0; height: 100%; overflow: hidden; background: #1f2a17; }
     canvas { display: block; width: 100%; height: 100%; outline: none; }
@@ -20,8 +20,27 @@
   <canvas id="glcanvas" tabindex="0" aria-label="Roadfolk"></canvas>
   <div id="status" role="status">Loading Roadfolk…</div>
   <script type="module">
-    import { launch } from "./host.js";
+    import { assetRoot, launch } from "./host.js";
+    document.querySelector('link[rel="icon"]').href = new URL("assets/icon.svg", assetRoot);
     const status = document.getElementById("status");
+    // A standalone checkout has no build status endpoint.
+    let build;
+    async function poll() {
+      try {
+        const response = await fetch("./build.json", { cache: "no-store" });
+        if (response.status === 404) return;
+        const state = await response.json();
+        if (!state.watch) return;
+        if (state.id && build !== undefined && state.id !== build) return location.reload();
+        build = state.id;
+        if (state.error) {
+          status.hidden = false;
+          status.textContent = state.error;
+        }
+      } catch { /* Reconnect after the dev server restarts. */ }
+      setTimeout(poll, 1500);
+    }
+    if (new URL(".", location.href).pathname !== "/web/") poll();
     launch(document.getElementById("glcanvas"), status, location.search).catch(error => {
       console.error(error);
       status.textContent = error.message;

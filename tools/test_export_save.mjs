@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { browserBridge } from "../web/bridge.js";
+import { memoryAccess } from "../web/rf_webgl2.js";
 import { test } from "node:test";
-import { runInNewContext } from "node:vm";
 import { browserError, decodeSave, exportArgs, exportSave } from "./export-save.mjs";
 import { gameState } from "./game-state.mjs";
 
@@ -63,44 +63,33 @@ test("state --full asks for fullState on each poll and is refused with --screen"
   await assert.rejects(gameState({ session, screen: "1,1", full: true }, () => ({})), /without a path, --full/);
 });
 
-// Load web/roadfolk.js as the browser would, with fake timers and Wasm memory.
+// Exercise the real browser bridge with an in-memory Wasm heap.
 function page(search) {
-  const env = {};
+  const window = { addEventListener() {} };
   const buffer = new ArrayBuffer(4096);
-  const timers = new Map();
-  let nextTimer = 1;
-  const canvas = { addEventListener() {}, getBoundingClientRect: () => ({ left: 0, top: 0, right: 640, bottom: 480 }) };
-  const context = {
-    window: { addEventListener() {} }, innerWidth: 640, innerHeight: 480, location: { search },
-    document: { getElementById: () => canvas }, wasm_memory: { buffer },
-    miniquad_add_plugin: plugin => plugin.register_plugin({ env }),
-    URLSearchParams, TextEncoder, TextDecoder, btoa, load() {}, fetch: () => new Promise(() => {}),
-    setTimeout: (fn) => { timers.set(nextTimer, fn); return nextTimer++; },
-    clearTimeout: (id) => timers.delete(id),
-  };
-  runInNewContext(readFileSync(new URL("../web/roadfolk.js", import.meta.url), "utf8"), context);
+  const canvas = { ownerDocument: { defaultView: window } };
+  const env = browserBridge(canvas, memoryAccess(() => ({ buffer })),
+    new URLSearchParams(search).has("agent"), new AbortController().signal);
   const put = (at, bytes) => { new Uint8Array(buffer).set(bytes, at); return bytes.length; };
   const publish = (sample) => {
     const len = put(0, new TextEncoder().encode(JSON.stringify(sample)));
-    env.roadfolk_snapshot(0, len, 3072, 1, 1, 0, 0, 1);
+    env.rf_web_snapshot(0, len, 3072, 1, 1, 0, 0, 1);
   };
   const saved = (meta, data) => {
     const metaLen = put(0, new TextEncoder().encode(JSON.stringify(meta)));
-    env.roadfolk_saved(0, metaLen, 2048, put(2048, data));
+    env.rf_web_saved(0, metaLen, 2048, put(2048, data));
     new Uint8Array(buffer).fill(0); // Wasm memory may be reused right after the call
   };
-  // The page's own start-up polls (build.json) also use timers; fire only the request timeouts.
-  const expire = () => { for (const [id, fn] of [...timers]) { timers.delete(id); fn(); } };
-  return { env, roadfolk: context.window.roadfolk, publish, saved, timers, expire, pending: () => timers.size };
+  return { env, roadfolk: window.roadfolk, publish, saved };
 }
 
 test("save() is a request the next frame answers with the world bytes, base64", async () => {
   const { env, roadfolk, saved } = page("?seed=7&walk&agent");
-  assert.equal(env.roadfolk_agent_requests(), 0, "nothing asked, nothing to do");
+  assert.equal(env.rf_web_agent_requests(), 0, "nothing asked, nothing to do");
   const first = roadfolk.save();
   const second = roadfolk.save();
-  assert.equal(env.roadfolk_agent_requests(), 1, "one save bit for both callers");
-  assert.equal(env.roadfolk_agent_requests(), 0, "reading clears the requests");
+  assert.equal(env.rf_web_agent_requests(), 1, "one save bit for both callers");
+  assert.equal(env.rf_web_agent_requests(), 0, "reading clears the requests");
   saved({ tick: 300, seed: "7", buildings: 2, roads: 1, flags: 2 }, world);
   for (const result of await Promise.all([first, second])) {
     assert.deepEqual(plain(result), { tick: 300, seed: "7", buildings: 2, roads: 1, flags: 2, size: world.length, base64: world.toString("base64") });
@@ -113,7 +102,7 @@ test("fullState() resolves with roads.paths while state() stays small", async ()
   const sample = { mode: "walk", tick: 5, roads: { segments: 1, flags: 2, disconnected: 0, start: null } };
   publish(sample);
   const full = roadfolk.fullState();
-  assert.equal(env.roadfolk_agent_requests(), 2);
+  assert.equal(env.rf_web_agent_requests(), 2);
   const paths = [{ ends: [[32, 33], [33, 37]], path: [[32, 33], [32, 34], [33, 35], [33, 36], [33, 37]] }];
   publish({ ...sample, tick: 6, roads: { ...sample.roads, paths }, walkGrid: [[1]] });
   const got = plain(await full);
@@ -124,19 +113,20 @@ test("fullState() resolves with roads.paths while state() stays small", async ()
   assert.equal(roadfolk.state().tick, 6);
 });
 
-test("an unanswered request fails after its timeout instead of hanging", async () => {
-  const { env, roadfolk, saved, expire } = page("?agent");
+test("an unanswered request fails after its timeout instead of hanging", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { env, roadfolk, saved } = page("?agent");
   const request = roadfolk.save();
-  expire();
-  await assert.rejects(request, /no game frame answered save\(\)/);
-  assert.equal(env.roadfolk_agent_requests(), 1, "the bit is still read and cleared once");
+  t.mock.timers.tick(10000);
+  await assert.rejects(request, /No Roadfolk frame answered/);
+  assert.equal(env.rf_web_agent_requests(), 0, "the expired request is cleared");
   saved({ tick: 1, seed: "7" }, world); // a late answer after the timeout is harmless
 });
 
 test("without ?agent there is no window.roadfolk and the game never sees a request", () => {
   const { env, roadfolk } = page("?seed=7&walk");
   assert.equal(roadfolk, undefined);
-  assert.equal(env.roadfolk_agent_requests(), 0);
-  env.roadfolk_saved(0, 0, 0, 0);
-  env.roadfolk_snapshot(0, 0, 0, 0, 0, 0, 0, 1);
+  assert.equal(env.rf_web_agent_requests(), 0);
+  env.rf_web_saved(0, 0, 0, 0);
+  env.rf_web_snapshot(0, 0, 0, 0, 0, 0, 0, 1);
 });

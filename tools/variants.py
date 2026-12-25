@@ -10,7 +10,7 @@ ones. Every variant is a native screenshot of the same view at the same moment o
 and tiled three to a row. `--with IMAGE` adds a reference tile first, e.g. the concept to match.
 
 QUERY is a game URL query as /tune.html shows it (default: the stone ring up close on seed 7).
-See docs/art-review.md. Needs ffmpeg on PATH (or FFMPEG=path) and a release build of the game.
+See docs/art-review.md. Needs ffmpeg on PATH (or FFMPEG=path) and Blood 0.0.23.
 """
 
 import argparse
@@ -93,10 +93,15 @@ def main():
     args = ap.parse_args()
 
     ffmpeg = os.environ.get("FFMPEG") or shutil.which("ffmpeg")
+    if not ffmpeg and shutil.which("mise"):
+        installed = subprocess.run(["mise", "which", "ffmpeg"], cwd=ROOT, capture_output=True, text=True)
+        if installed.returncode == 0:
+            ffmpeg = installed.stdout.strip()
     if not ffmpeg:
         sys.exit("ffmpeg not found: put it on PATH or set FFMPEG")
-    subprocess.run(["cargo", "build", "--release", "-q", "-p", "roadfolk"], cwd=ROOT, check=True)
     exe = ROOT / "target" / "release" / "roadfolk"
+    exe.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["blood", "build", "native.main", "--release", "-o", exe], cwd=ROOT, check=True)
     # Each variant's knobs and shot go in their own folder, so a sheet can't overwrite a shot.
     shot_dir = WORK / "shots"
     shot_dir.mkdir(parents=True, exist_ok=True)

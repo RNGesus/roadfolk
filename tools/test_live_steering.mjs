@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { browserBridge } from "../web/bridge.js";
+import { memoryAccess } from "../web/rf_webgl2.js";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { fileURLToPath } from "node:url";
@@ -41,20 +42,14 @@ test("wait times out and bad predicates do not silently succeed", async () => {
 });
 
 test("--screen uses the sampled terrain positions, view scale and CSS viewport, not backing pixels", async () => {
-  const env = {};
   const buffer = new ArrayBuffer(1024);
+  const window = { innerWidth: 640, innerHeight: 480, addEventListener() {} };
   const canvas = {
-    addEventListener() {},
-    getBoundingClientRect: () => ({ left: 10, top: 20, right: 650, bottom: 500 }),
+    ownerDocument: { defaultView: window }, width: 1280, height: 960,
+    getBoundingClientRect: () => ({ left: 10, top: 20, right: 650, bottom: 500, width: 640, height: 480 }),
   };
-  const window = { devicePixelRatio: 2, addEventListener() {} };
-  const page = {
-    window, innerWidth: 640, innerHeight: 480, location: { search: "?agent" },
-    document: { getElementById: () => canvas }, wasm_memory: { buffer },
-    miniquad_add_plugin: plugin => plugin.register_plugin({ env }),
-    URLSearchParams, TextEncoder, TextDecoder, load() {},
-  };
-  runInNewContext(readFileSync(new URL("../web/roadfolk.js", import.meta.url), "utf8"), page);
+  const page = { window };
+  const env = browserBridge(canvas, memoryAccess(() => ({ buffer })), true, new AbortController().signal);
   const run = (name, timeout, expression = "window.roadfolk.state()") => {
     assert.equal(name, session);
     return JSON.parse(JSON.stringify(runInNewContext(expression, page)));
@@ -66,7 +61,7 @@ test("--screen uses the sampled terrain positions, view scale and CSS viewport, 
     new Float32Array(buffer, 512).set(mode === "walk"
       ? [NaN, NaN, 32, 0, 16.4, 17.8, 645, 14]
       : [0, 0, 32, 0, 16, 17, 48, 14]);
-    env.roadfolk_snapshot(0, bytes.length, 512, 2, 2, ox, oy, scale);
+    env.rf_web_snapshot(0, bytes.length, 512, 2, 2, ox * 2, oy * 2, scale * 2);
     new Uint8Array(buffer).fill(0);
   };
   await assert.rejects(point("1,1"), /No state/);
@@ -78,10 +73,10 @@ test("--screen uses the sampled terrain positions, view scale and CSS viewport, 
   assert.deepEqual(await point("0,1"), { x: 558, y: 371 });
   assert.equal(await point("1,1"), null);
   publish("walk", 0, 0, 1, {
-    walkGrid: [[2, 0], [16, 0]], buildTargets: { Farm: { x: 80, y: 112 } },
-    keepAll: ["Bread"], keepAllTargets: { Bread: { x: 25.8, y: 30 }, Fish: { x: 635, y: 15 } },
-    stockTargets: { Bread: null, Fish: 16 }, stockDownTargets: { Fish: { x: 20, y: 40 } },
-    stockUpTargets: { Fish: { x: 40, y: 40 }, Meat: { x: 700, y: 15 } },
+    walkGrid: [[2, 0], [16, 0]], buildTargets: { Farm: { x: 160, y: 224 } },
+    keepAll: ["Bread"], keepAllTargets: { Bread: { x: 51.6, y: 60 }, Fish: { x: 1270, y: 30 } },
+    stockTargets: { Bread: null, Fish: 16 }, stockDownTargets: { Fish: { x: 40, y: 80 } },
+    stockUpTargets: { Fish: { x: 80, y: 80 }, Meat: { x: 1400, y: 30 } },
   });
   assert.deepEqual(await gameState({ session, path: "buildTargets.Farm" }, run), { x: 90, y: 132 });
   assert.equal(Object.hasOwn(run(session), "walkGrid"), false);
@@ -104,7 +99,7 @@ test("--screen uses the sampled terrain positions, view scale and CSS viewport, 
 
   // The focus reaches the game as numbers only: near, then targets.
   const focus = () => {
-    const len = env.roadfolk_agent_focus(64, 16);
+    const len = env.rf_web_agent_focus(64, 16);
     return len < 0 ? null : [...new Int32Array(buffer, 64, len)];
   };
   assert.equal(focus(), null);

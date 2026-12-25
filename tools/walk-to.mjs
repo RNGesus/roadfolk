@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { readState } from "./game-state.mjs";
 
-// walk/ground.rs: odd rows are half a step east, and rows grow south.
+// walk/ground.blood: odd rows are half a step east, and rows grow south.
 const STEP = 18;
 const PITCH = -0.15;
 const TOLERANCE = 0.08;
@@ -30,7 +30,7 @@ export function coordinates([col, row]) {
 
 const axial = ([col, row]) => [col - (row - (row & 1)) / 2, row];
 
-// Steps between two tiles, as sim::Map::dist counts them.
+// Steps between two tiles, as sim.Map.dist counts them.
 export function hexDistance(a, b) {
   const [q0, r0] = axial(a), [q1, r1] = axial(b);
   const dq = q0 - q1, dr = r0 - r1;
