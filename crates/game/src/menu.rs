@@ -57,6 +57,8 @@ struct Session {
     name: String,
     /// The seed as typed for a random map; empty for the standard map.
     seed_text: String,
+    /// Changed only to look at it (`--dig-stage`): never written over the player's saves.
+    preview: bool,
 }
 
 pub struct App {
@@ -328,7 +330,11 @@ impl App {
             (None, true) => "Standard map".to_owned(),
             (None, false) => format!("Seed {seed_text}"),
         };
-        self.session = Some(Session { name, seed_text });
+        self.session = Some(Session {
+            name,
+            seed_text,
+            preview: false,
+        });
         self.page = None;
         self.since_save = 0.0;
     }
@@ -354,15 +360,27 @@ impl App {
         self.session = Some(Session {
             name: meta.name,
             seed_text: meta.seed_text,
+            preview: false,
         });
         self.page = None;
         self.since_save = 0.0;
         Ok(())
     }
 
+    /// Keep the game that is on out of every save slot. A game started or loaded after it saves
+    /// as usual.
+    pub fn preview_only(&mut self) {
+        if let Some(s) = &mut self.session {
+            s.preview = true;
+        }
+    }
+
     /// Save into `slot` under `name` (the game's name if empty); returns the name used.
     fn save(&mut self, slot: Slot, name: String) -> Result<String, String> {
         let session = self.session.as_ref().ok_or("no game to save")?;
+        if session.preview {
+            return Err("this is an art preview (--dig-stage)".into());
+        }
         let name = if name.trim().is_empty() {
             session.name.clone()
         } else {
@@ -401,8 +419,8 @@ impl App {
         let Some(name) = self
             .session
             .as_ref()
+            .filter(|s| self.saving && !s.preview)
             .map(|s| s.name.clone())
-            .filter(|_| self.saving)
         else {
             return;
         };

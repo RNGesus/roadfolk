@@ -821,6 +821,7 @@ gone. See [the pictures and measurements](concepts/digs/README.md).
 
 To look at one in play, add `--dig-stage TIER,STAGE` (1–3, 1–4) to any launch: it puts a dig on that stage beside
 every ruin. For the shrine on seed 7: `--seed 7 --dig-stage 3,4 --look-at 38,56 --zoom 3`, with `--walk` for eye level.
+That game is only for looking at: it is never saved, so `--continue --dig-stage 3,4` leaves the save it opened as it was.
 
 **Supplies.** The bill's wares lie beside the site as they arrive, like at any building site. A bill
 of up to 8 units lies loose, one slot per unit, as an ordinary building's does. A bigger one (the
