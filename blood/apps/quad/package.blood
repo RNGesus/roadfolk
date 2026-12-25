@@ -11,8 +11,8 @@ Package {
         Dep { name: "scene" }
         Dep { name: "platform", allow_ffi: true }
         Dep { name: "contracts" }
-        Dep { name: "miniquad" }
-        Dep { name: "macroquad" }
+        Dep { name: "miniquad", allow_ffi: true }
+        Dep { name: "macroquad", allow_ffi: true }
         Dep { name: "math", source: .Blood }
         Dep { name: "image", source: .Blood }
     ]

@@ -1,0 +1,626 @@
+/// Runs `macroquad` on the real GPU: these tests fail on a machine that only has a CPU renderer.
+namespace macroquad
+
+/// The vertex shader Roadfolk's own materials share.
+priv const PASS_VERTEX: str = r"#version 100
+attribute vec3 position;
+attribute vec2 texcoord;
+attribute vec4 color0;
+attribute vec4 normal;
+varying highp vec2 uv;
+varying highp vec4 attr;
+varying highp vec4 nrm;
+uniform mat4 Model;
+uniform mat4 Projection;
+void main() {
+    gl_Position = Projection * Model * vec4(position, 1.0);
+    uv = texcoord;
+    attr = color0 / 255.0;
+    nrm = normal;
+}"
+
+/// Swaps red and blue, and adds a second texture and an offset.
+priv const GRADE_FRAGMENT: str = r"#version 100
+precision mediump float;
+varying highp vec2 uv;
+uniform sampler2D Texture;
+uniform sampler2D Bloom;
+uniform vec3 Lift;
+void main() { gl_FragColor = vec4(texture2D(Texture, uv).bgr + texture2D(Bloom, uv).rgb + Lift, 1.0); }"
+
+priv const NORMAL_FRAGMENT: str = r"#version 100
+precision mediump float;
+varying highp vec4 nrm;
+void main() { gl_FragColor = vec4(nrm.xyz, 1.0); }"
+
+/// The pixel at column `x` of row `y` from the top, as 0xRRGGBB.
+priv fn pixel(rgba: [u8], width: u32, x: u32, y: u32) -> u32 {
+    let at = (y.to_u64() * width.to_u64() + x.to_u64()) * 4
+    (rgba[at].to_u32() << 16) | (rgba[at + 1].to_u32() << 8) | rgba[at + 2].to_u32()
+}
+
+priv fn screen_pixel(mut ctx: Context, x: u32, y: u32) -> u32 needs { platform.Gpu } fails { platform.Error } {
+    let rgba: Vec<u8> = []
+    let (width, _) = ctx.get_screen_data_rgba(mut rgba)?
+    pixel(rgba, width, x, y)
+}
+
+/// Every pixel of columns `x0..x1` and rows `y0..y1` that isn't black.
+priv fn lit_pixels(rgba: [u8], width: u32, x0: u32, y0: u32, x1: u32, y1: u32) -> u64 {
+    let count: u64 = 0
+    for y in y0..y1 {
+        for x in x0..x1 {
+            if pixel(rgba, width, x, y) != 0 { count += 1 }
+        }
+    }
+    count
+}
+
+/// Four texels: red and green over blue and white.
+priv fn corners(ctx: Context) -> Texture2D needs { platform.Gpu } fails { platform.Error } {
+    Texture2D.from_rgba8(ctx, 2, 2, [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255], .Nearest)?
+}
+
+priv fn close_to(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 0.001 }
+
+/// 200 by 100 units onto `rt`, the way Roadfolk draws its passes.
+priv fn camera_over(rt: RenderTarget) -> Camera2D {
+    Camera2D { target: (100.0, 50.0), zoom: (2.0 / 200.0, 2.0 / 100.0), render_target: .Some(rt) }
+}
+
+/// A triangle over all of clip space, at depth `z`.
+priv fn flat_mesh(z: f32, r: u8, g: u8) -> Mesh {
+    let vertices: Vec<platform.Vertex> = []
+    for (x, y) in [(-1.0f32, -1.0f32), (3.0f32, -1.0f32), (-1.0f32, 3.0f32)] {
+        vertices.push(platform.Vertex { x, y, z, u: 0.0, v: 0.0, r, g, b: 0 })
+    }
+    Mesh { vertices, indices: [0, 1, 2] }
+}
+
+test "colours keep their bytes" {
+    for i in 0..256 {
+        let c = i.to_u8()
+        assert Color.from_rgba(c, 255 - c, c, 255).to_u8() == (c, 255 - c, c, 255)
+    }
+    assert WHITE.to_u8() == (255, 255, 255, 255)
+    assert BLANK.to_u8() == (0, 0, 0, 0)
+    assert Color.new(2.0, -1.0, 0.0, 1.0).to_u8() == (255, 0, 0, 255)
+    assert RED.with_alpha(0.0).to_u8().3 == 0
+}
+
+test "rectangles contain, intersect and move" {
+    let r = Rect.new(10.0, 20.0, 30.0, 40.0)
+    assert r.contains((10.0, 20.0)) && r.contains((40.0, 60.0))
+    assert !r.contains((9.9, 30.0)) && !r.contains((20.0, 60.1))
+    assert r.intersect(Rect.new(30.0, 0.0, 30.0, 30.0)) == .Some(Rect.new(30.0, 20.0, 10.0, 10.0))
+    assert r.intersect(Rect.new(41.0, 0.0, 5.0, 100.0)) is .None
+    assert r.overlaps(Rect.new(40.0, 60.0, 5.0, 5.0)) && !r.overlaps(Rect.new(41.0, 0.0, 5.0, 100.0))
+    assert r.offset((-10.0, 5.0)) == Rect.new(0.0, 25.0, 30.0, 40.0)
+    assert r.center() == (25.0, 40.0)
+}
+
+test "a camera maps points to the screen and back" {
+    provide { platform.Gpu } {
+        let ctx = Context.new_headless(200, 100)?
+        let plain = Camera2D { target: (100.0, 50.0), zoom: (2.0 / 200.0, 2.0 / 100.0) }
+        let (x, y) = plain.world_to_screen(ctx, (30.0, 10.0))
+        assert close_to(x, 30.0) && close_to(y, 10.0)
+
+        let turned = Camera2D { target: (5.0, -3.0), zoom: (0.02, 0.05), offset: (0.25, -0.5), rotation: 30.0, viewport: .Some((20, 10, 100, 50)) }
+        let (sx, sy) = turned.world_to_screen(ctx, (7.0, 4.0))
+        let (wx, wy) = turned.screen_to_world(ctx, (sx, sy))
+        assert close_to(wx, 7.0) && close_to(wy, 4.0)
+        // The target lands on the offset, inside the viewport.
+        let (cx, cy) = turned.world_to_screen(ctx, (5.0, -3.0))
+        assert close_to(cx, 20.0 + 0.625 * 100.0) && close_to(cy, 40.0 + 0.75 * 50.0)
+
+        // Macroquad 0.4 shows a display rect bottom up on the screen.
+        let (_, top) = Camera2D.from_display_rect(Rect.new(0.0, 0.0, 20.0, 10.0)).world_to_screen(ctx, (0.0, 0.0))
+        assert close_to(top, 100.0)
+
+        // A quarter turn takes world x to clip space y, down on the screen.
+        let quarter = Camera2D { rotation: 90.0 }.matrix()
+        assert close_to(quarter[0], 0.0) && close_to(quarter[1], -1.0) && close_to(quarter[4], -1.0)
+        ctx.close()
+    }
+}
+
+test "fifty rectangles and fifty sprites take two draw calls" {
+    provide { platform.Gpu } {
+        let ctx = Context.new_headless(200, 200)?
+        let sprite = corners(ctx)?
+        ctx.stats_reset()
+        for i in 0..50 { ctx.draw_rectangle((i % 10).to_f32() * 20.0, (i / 10).to_f32() * 20.0, 10.0, 10.0, WHITE) }
+        for i in 0..50 { ctx.draw_texture_ex(sprite, (i % 10).to_f32() * 20.0, 100.0 + (i / 10).to_f32() * 20.0, WHITE, DrawTextureParams { dest_size: .Some((10.0, 10.0)) }) }
+        assert ctx.stats_draw_calls() == 2
+        assert ctx.stats().triangles == 200
+        let rgba: Vec<u8> = []
+        let _ = ctx.get_screen_data_rgba(mut rgba)?
+        assert pixel(rgba, 200, 185, 85) == 0xffffff
+        assert pixel(rgba, 200, 195, 95) == 0
+        assert pixel(rgba, 200, 182, 182) == 0xff0000
+        assert pixel(rgba, 200, 187, 187) == 0xffffff
+
+        // Shapes and text share the font's texture, so a HUD is one draw.
+        ctx.stats_reset()
+        for i in 0..5 {
+            ctx.draw_rectangle(0.0, i.to_f32() * 30.0, 100.0, 20.0, DARKBLUE)
+            ctx.draw_text("Iron 12", 4.0, i.to_f32() * 30.0 + 14.0, 16.0, WHITE)
+            ctx.draw_circle(150.0, i.to_f32() * 30.0, 5.0, RED)
+        }
+        assert ctx.stats_draw_calls() == 1
+
+        // Each of these breaks a batch: blend mode, camera, and the way back from both.
+        ctx.stats_reset()
+        ctx.draw_rectangle(0.0, 0.0, 5.0, 5.0, WHITE)
+        ctx.set_blend_mode(.Alpha)
+        ctx.draw_rectangle(0.0, 0.0, 5.0, 5.0, WHITE)
+        ctx.set_blend_mode(.Additive)
+        ctx.draw_rectangle(0.0, 0.0, 5.0, 5.0, WHITE)
+        ctx.set_camera(Camera2D {})
+        ctx.draw_rectangle(0.0, 0.0, 5.0, 5.0, WHITE)
+        assert ctx.stats_draw_calls() == 3
+        ctx.next_frame()?
+        ctx.close()
+    }
+}
+
+test "a batch larger than u16 indices reach splits, and every shape lands" {
+    provide { platform.Gpu } {
+        let ctx = Context.new_headless(200, 100)?
+        ctx.stats_reset()
+        for i in 0..20_000 { ctx.draw_rectangle((i % 200).to_f32(), (i / 200).to_f32(), 1.0, 1.0, WHITE) }
+        assert ctx.stats() == platform.Stats { draw_calls: 2, triangles: 40_000 }
+        let rgba: Vec<u8> = []
+        let _ = ctx.get_screen_data_rgba(mut rgba)?
+        assert lit_pixels(rgba, 200, 0, 0, 200, 100) == 20_000
+        ctx.close()
+    }
+}
+
+test "shapes cover the pixels macroquad's do" {
+    provide { platform.Gpu } {
+        let ctx = Context.new_headless(100, 100)?
+        ctx.draw_rectangle_lines(10.0, 10.0, 30.0, 20.0, 4.0, WHITE)
+        ctx.draw_circle(70.0, 20.0, 10.0, WHITE)
+        ctx.draw_circle_lines(20.0, 70.0, 10.0, 4.0, WHITE)
+        ctx.draw_line(50.0, 50.0, 90.0, 50.0, 4.0, WHITE)
+        ctx.draw_triangle((60.0, 60.0), (90.0, 60.0), (60.0, 90.0), WHITE)
+        ctx.draw_ellipse(90.0, 90.0, 8.0, 2.0, 90.0, WHITE)
+        ctx.draw_line(5.0, 95.0, 5.0, 95.0, 4.0, WHITE)
+        let rgba: Vec<u8> = []
+        let _ = ctx.get_screen_data_rgba(mut rgba)?
+        let lit: [(u32, u32); 12] = [(10, 10), (11, 20), (39, 29), (25, 28), (70, 20), (78, 20), (31, 70), (20, 58), (50, 48), (89, 51), (61, 61), (90, 84)]
+        for (x, y) in lit { assert pixel(rgba, 100, x, y) == 0xffffff }
+        let dark: [(u32, u32); 10] = [(9, 20), (12, 20), (25, 27), (81, 20), (20, 70), (28, 70), (50, 52), (80, 80), (84, 90), (5, 95)]
+        for (x, y) in dark { assert pixel(rgba, 100, x, y) == 0 }
+        ctx.next_frame()?
+        ctx.close()
+    }
+}
+
+test "sprites take a source, flips and turns" {
+    provide { platform.Gpu } {
+        let ctx = Context.new_headless(60, 20)?
+        let sprite = corners(ctx)?
+        let size: Option<(f32, f32)> = .Some((10.0, 10.0))
+        ctx.draw_texture_ex(sprite, 0.0, 0.0, WHITE, DrawTextureParams { dest_size: size, flip_x: true })
+        ctx.draw_texture_ex(sprite, 10.0, 0.0, WHITE, DrawTextureParams { dest_size: size, flip_y: true })
+        ctx.draw_texture_ex(sprite, 20.0, 0.0, WHITE, DrawTextureParams { dest_size: size, source: .Some(Rect.new(1.0, 0.0, 1.0, 1.0)) })
+        ctx.draw_texture_ex(sprite, 30.0, 0.0, WHITE, DrawTextureParams { dest_size: size, rotation: std.f32.PI / 2.0 })
+        ctx.draw_texture_ex(sprite, 40.0, 0.0, WHITE, DrawTextureParams { dest_size: size, rotation: std.f32.PI, pivot: .Some((50.0, 10.0)) })
+        ctx.draw_texture(sprite, 0.0, 15.0, Color.from_rgba(255, 128, 0, 255))
+        let rgba: Vec<u8> = []
+        let _ = ctx.get_screen_data_rgba(mut rgba)?
+        // Top left quarter of each, then the turned-around one, whose red corner is bottom right.
+        assert pixel(rgba, 60, 2, 2) == 0x00ff00
+        assert pixel(rgba, 60, 12, 2) == 0x0000ff
+        assert pixel(rgba, 60, 22, 2) == 0x00ff00 && pixel(rgba, 60, 27, 7) == 0x00ff00
+        // Clockwise: blue comes up from the bottom left.
+        assert pixel(rgba, 60, 32, 2) == 0x0000ff && pixel(rgba, 60, 37, 2) == 0xff0000
+        assert pixel(rgba, 60, 57, 17) == 0xff0000
+        // Its own size, times the tint.
+        assert pixel(rgba, 60, 0, 15) == 0xff0000 && pixel(rgba, 60, 1, 15) == 0x008000 && pixel(rgba, 60, 2, 15) == 0
+        ctx.next_frame()?
+        ctx.close()
+    }
+}
+
+test "a render target, a material and text composite onto the screen" {
+    provide { platform.Gpu, std.sys.Host } {
+        let ctx = Context.new_headless(200, 100)?
+        let scene = RenderTarget.new(ctx, 200, 100, RenderTargetParams { sample_count: 4 })?
+        let bloom = RenderTarget.new(ctx, 50, 25)?
+        let grade = ctx.load_material(PASS_VERTEX, GRADE_FRAGMENT, MaterialParams { textures: ["Bloom"] })?
+        assert grade.has_uniform(mut ctx, "Lift") && !grade.has_uniform(mut ctx, "Missing")
+        assert grade.texture_slot(ctx, "Bloom") == .Some(1)
+        grade.set_texture(mut ctx, 1, bloom.texture)
+
+        // Two frames, so state left over from the first can't hold up the second.
+        let rgba: Vec<u8> = []
+        for _ in 0..2 {
+            ctx.next_frame()?
+            ctx.set_camera(camera_over(scene))
+            ctx.clear_background(Color.from_rgba(0, 0, 100, 255))
+            ctx.draw_rectangle(20.0, 10.0, 40.0, 30.0, Color.from_rgba(200, 0, 0, 255))
+            ctx.draw_triangle((120.0, 90.0), (190.0, 90.0), (120.0, 47.0), WHITE)
+            ctx.set_camera(camera_over(bloom))
+            ctx.clear_background(BLACK)
+            ctx.draw_rectangle(100.0, 0.0, 100.0, 50.0, Color.from_rgba(0, 40, 0, 255))
+            ctx.set_default_camera()
+            ctx.gl_use_material(grade)
+            grade.set_uniform_vec3(mut ctx, "Lift", 0.0, 0.0, 20.0 / 255.0)
+            ctx.draw_texture_ex(scene.texture, 0.0, 0.0, WHITE, DrawTextureParams { dest_size: .Some((200.0, 100.0)) })
+            ctx.gl_use_default_material()
+            ctx.draw_text("Iron", 4.0, 90.0, 16.0, YELLOW)
+        }
+        assert ctx.get_screen_data_rgba(mut rgba)? == (200, 100)
+        // The background and the rectangle, their red and blue swapped and lifted, the right way up.
+        assert pixel(rgba, 200, 10, 60) == 0x640014
+        assert pixel(rgba, 200, 40, 20) == 0x0000dc
+        assert pixel(rgba, 200, 40, 45) == 0x640014
+        // Bloom adds green to the top right quarter only.
+        assert pixel(rgba, 200, 180, 10) == 0x642814
+        // The text is drawn over it, ungraded.
+        let yellow: u64 = 0
+        for y in 80u32..92 {
+            for x in 4u32..32 {
+                if pixel(rgba, 200, x, y) == 0xfcf900 { yellow += 1 }
+            }
+        }
+        assert yellow > 20
+
+        // In the scene itself: its own row order, and the triangle's slope smoothed by MSAA.
+        assert scene.read_rgba(mut ctx, mut rgba)? == (200, 100)
+        assert pixel(rgba, 200, 40, 20) == 0xc80000
+        assert pixel(rgba, 200, 122, 85) == 0xffffff
+        let blended: u64 = 0
+        for y in 40u32..95 {
+            for x in 110u32..195 {
+                let green = (pixel(rgba, 200, x, y) >> 8) & 0xff
+                if green > 0 && green < 255 { blended += 1 }
+            }
+        }
+        assert blended > 20
+
+        ctx.save_screenshot_png("/tmp/macroquad-composite.png")?
+        let shot = image.decode(std.sys.Fs.read("/tmp/macroquad-composite.png")?, image.Caps.default())?
+        assert shot.w == 200 && shot.h == 100
+        assert pixel(shot.pixels, 200, 40, 20) == 0x0000dc
+
+        // Freed targets leave the screen and the material usable.
+        ctx.set_camera(camera_over(scene))
+        scene.delete(mut ctx)
+        bloom.delete(mut ctx)
+        ctx.draw_rectangle(0.0, 0.0, 10.0, 10.0, GREEN)
+        assert screen_pixel(mut ctx, 5, 5)? == 0x00e230
+        ctx.next_frame()?
+        ctx.close()
+    }
+}
+
+test "a uniform or texture change only reaches later draws" {
+    provide { platform.Gpu } {
+        let ctx = Context.new_headless(40, 10)?
+        let grade = ctx.load_material(PASS_VERTEX, GRADE_FRAGMENT, MaterialParams { textures: ["Bloom"] })?
+        let black = Texture2D.from_rgba8(ctx, 1, 1, [0, 0, 0, 255])?
+        grade.set_texture(mut ctx, 1, black)
+        ctx.gl_use_material(grade)
+        grade.set_uniform_vec3(mut ctx, "Lift", 0.0, 0.0, 0.0)
+        ctx.draw_texture_ex(black, 0.0, 0.0, WHITE, DrawTextureParams { dest_size: .Some((10.0, 10.0)) })
+        grade.set_uniform_vec3(mut ctx, "Lift", 1.0, 0.0, 0.0)
+        ctx.draw_texture_ex(black, 10.0, 0.0, WHITE, DrawTextureParams { dest_size: .Some((10.0, 10.0)) })
+        black.update(mut ctx, [0, 255, 0, 255])?
+        ctx.draw_texture_ex(black, 20.0, 0.0, WHITE, DrawTextureParams { dest_size: .Some((10.0, 10.0)) })
+        // A deleted sampler reads as white.
+        black.delete(mut ctx)
+        ctx.draw_rectangle(30.0, 0.0, 10.0, 10.0, WHITE)
+        let rgba: Vec<u8> = []
+        let _ = ctx.get_screen_data_rgba(mut rgba)?
+        assert pixel(rgba, 40, 5, 5) == 0
+        assert pixel(rgba, 40, 15, 5) == 0xff0000
+        assert pixel(rgba, 40, 25, 5) == 0xffff00
+        assert pixel(rgba, 40, 35, 5) == 0xffffff
+        ctx.next_frame()?
+        ctx.close()
+    }
+}
+
+test "meshes keep their order with the batch around them" {
+    provide { platform.Gpu } {
+        let ctx = Context.new_headless(30, 10)?
+        let normals = ctx.load_material(PASS_VERTEX, NORMAL_FRAGMENT)?
+        let sprite = corners(ctx)?
+        let mesh = Mesh {
+            vertices: [
+                platform.Vertex { x: 0.0, y: 0.0, z: 0.0, u: 0.0, v: 0.0 },
+                platform.Vertex { x: 10.0, y: 0.0, z: 0.0, u: 1.0, v: 0.0 },
+                platform.Vertex { x: 10.0, y: 10.0, z: 0.0, u: 1.0, v: 1.0 },
+                platform.Vertex { x: 0.0, y: 10.0, z: 0.0, u: 0.0, v: 1.0 },
+            ],
+            indices: [0, 1, 2, 0, 2, 3],
+            texture: .Some(sprite),
+        }
+        let lit = LitMesh {
+            vertices: [
+                platform.LitVertex { x: 10.0, y: 0.0, z: 0.0, u: 0.0, v: 0.0, nx: 0.0, ny: 1.0, nz: 1.0 },
+                platform.LitVertex { x: 30.0, y: 0.0, z: 0.0, u: 0.0, v: 0.0, nx: 0.0, ny: 1.0, nz: 1.0 },
+                platform.LitVertex { x: 10.0, y: 20.0, z: 0.0, u: 0.0, v: 0.0, nx: 0.0, ny: 1.0, nz: 1.0 },
+            ],
+            indices: [0, 1, 2],
+        }
+        ctx.stats_reset()
+        ctx.draw_rectangle(0.0, 0.0, 30.0, 10.0, RED)
+        ctx.draw_mesh(mesh)
+        ctx.gl_use_material(normals)
+        ctx.draw_lit_mesh(lit)
+        ctx.gl_use_default_material()
+        ctx.draw_rectangle(0.0, 0.0, 2.0, 2.0, WHITE)
+        assert ctx.stats_draw_calls() == 4
+        let rgba: Vec<u8> = []
+        let _ = ctx.get_screen_data_rgba(mut rgba)?
+        assert pixel(rgba, 30, 1, 1) == 0xffffff
+        assert pixel(rgba, 30, 7, 2) == 0x00ff00
+        assert pixel(rgba, 30, 2, 7) == 0x0000ff
+        assert pixel(rgba, 30, 12, 5) == 0x00ffff
+        assert pixel(rgba, 30, 29, 8) == 0xe52838
+        ctx.next_frame()?
+        ctx.close()
+    }
+}
+
+test "a depth camera hides what is farther, and raw draws hand the screen back" {
+    provide { platform.Gpu } {
+        let ctx = Context.new_headless(20, 20)?
+        let target = RenderTarget.new(ctx, 20, 20, RenderTargetParams { depth: true })?
+        ctx.set_camera_matrix(IDENTITY, .Some(target))
+        ctx.clear_background(BLACK)
+        ctx.draw_mesh(flat_mesh(-0.5, 0, 255))
+        ctx.draw_mesh(flat_mesh(0.5, 255, 0))
+        ctx.flush()?
+
+        // Raw use of `quad` moves to another pass; the next draw returns to the target.
+        ctx.quad.begin_default_pass(.Clear(0.0, 0.0, 1.0, 1.0))?
+        ctx.draw_mesh(flat_mesh(-0.9, 255, 255))
+        ctx.set_default_camera()
+        assert screen_pixel(mut ctx, 10, 10)? == 0x0000ff
+        ctx.draw_texture(target.texture, 0.0, 0.0, WHITE)
+        assert screen_pixel(mut ctx, 10, 10)? == 0xffff00
+        ctx.next_frame()?
+        ctx.close()
+    }
+}
+
+test "text is pixel exact at its own size and scales evenly" {
+    provide { platform.Gpu, std.sys.Host } {
+        let ctx = Context.new_headless(320, 200)?
+        // "L" from the font's bitmap, white on black.
+        ctx.draw_text("L", 10.0, 20.0, 16.0, WHITE)
+        ctx.draw_text("L", 30.0, 38.0, 32.0, WHITE)
+        let rgba: Vec<u8> = []
+        let _ = ctx.get_screen_data_rgba(mut rgba)?
+        for row in 0..GLYPH_ROWS {
+            for col in 0..GLYPH_WIDTH {
+                let expected: u32 = if glyph_row(glyph_of('L'), row) & (0x80 >> col) != 0 { 0xffffff } else { 0 }
+                assert pixel(rgba, 320, 10 + col, 11 + row) == expected
+                assert pixel(rgba, 320, 30 + col * 2, 20 + row * 2) == expected
+                assert pixel(rgba, 320, 31 + col * 2, 21 + row * 2) == expected
+            }
+        }
+
+        // Width counts characters, and the text stays inside its measured box.
+        assert ctx.measure_text("Iron: 12", 16.0).width == 56.0
+        assert ctx.measure_text("", 16.0) == TextDimensions {}
+        assert ctx.measure_text("a × b — c", 16.0).width == 63.0
+        ctx.clear_background(BLACK)
+        let box = ctx.measure_text("Agypq|", 21.0)
+        ctx.draw_text("Agypq|", 20.0, 60.0, 21.0, WHITE)
+        let _ = ctx.get_screen_data_rgba(mut rgba)?
+        let top = std.f32.floor(60.0 - box.offset_y).to_u32()
+        let bottom = std.f32.ceil(60.0 - box.offset_y + box.height).to_u32()
+        let right = std.f32.ceil(20.0 + box.width).to_u32()
+        let inside = lit_pixels(rgba, 320, 20, top, right, bottom)
+        assert inside > 60
+        assert lit_pixels(rgba, 320, 0, 0, 320, 200) == inside
+
+        // Every size from tiny to huge, twice around the atlas.
+        ctx.clear_background(BLACK)
+        for size in 6..150 { ctx.draw_text("Wg", 5.0, 150.0, size.to_f32(), WHITE) }
+        ctx.flush()?
+        ctx.clear_background(BLACK)
+        ctx.draw_text("L", 10.0, 20.0, 16.0, WHITE)
+        ctx.draw_rectangle(0.0, 0.0, 2.0, 2.0, WHITE)
+        assert screen_pixel(mut ctx, 1, 1)? == 0xffffff
+        let _ = ctx.get_screen_data_rgba(mut rgba)?
+        for row in 0..GLYPH_ROWS {
+            for col in 0..GLYPH_WIDTH {
+                let expected: u32 = if glyph_row(glyph_of('L'), row) & (0x80 >> col) != 0 { 0xffffff } else { 0 }
+                assert pixel(rgba, 320, 10 + col, 11 + row) == expected
+            }
+        }
+
+        // A sheet to look at.
+        ctx.clear_background(DARKBLUE)
+        ctx.draw_text("The quick brown fox jumps over 16", 6.0, 20.0, 16.0, WHITE)
+        ctx.draw_text("Wood 12 · Iron 3 × 4 — 50% (19)", 6.0, 42.0, 19.0, YELLOW)
+        ctx.draw_text("New game 32", 6.0, 76.0, 32.0, GOLD)
+        ctx.draw_text("0123456789 !\"#$%&'()*+,-./:;<=>?@", 6.0, 100.0, 14.0, WHITE)
+        ctx.draw_text("ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`", 6.0, 124.0, 16.0, WHITE)
+        ctx.draw_text("abcdefghijklmnopqrstuvwxyz{|}~", 6.0, 148.0, 16.0, WHITE)
+        ctx.draw_rectangle_lines(4.0, 160.0, 120.0, 30.0, 4.0, WHITE)
+        ctx.draw_text("Button 24", 10.0, 182.0, 24.0, SKYBLUE)
+        ctx.save_screenshot_png("/tmp/macroquad-text.png")?
+        ctx.next_frame()?
+        ctx.close()
+    }
+}
+
+test "PNG bytes and mipmapped art become textures" {
+    provide { platform.Gpu } {
+        let ctx = Context.new_headless(8, 8)?
+        let png = platform.encode_png(2, 1, [255, 0, 0, 255, 0, 0, 255, 255])?
+        let texture = Texture2D.from_png_bytes(ctx, png, .Nearest)?
+        assert texture.width() == 2.0 && texture.height() == 1.0
+        ctx.draw_texture(texture, 0.0, 0.0, WHITE)
+        // One pixel wide black and white stripes, shrunk to grey.
+        let stripes: Vec<u8> = []
+        for i in 0..4096 {
+            let c: u8 = if i % 2 == 0 { 0 } else { 255 }
+            stripes.push_bytes([c, c, c, 255])
+        }
+        let art = Texture2D.mip_texture(ctx, 64, 64, stripes, true)?
+        ctx.draw_texture_ex(art, 4.0, 4.0, WHITE, DrawTextureParams { dest_size: .Some((4.0, 4.0)) })
+        assert screen_pixel(mut ctx, 1, 0)? == 0x0000ff
+        let grey = screen_pixel(mut ctx, 5, 5)? & 0xff
+        assert grey > 110 && grey < 146
+        let bad: Option<Texture2D> = try Texture2D.from_png_bytes(ctx, [1, 2, 3])
+        assert bad is .None
+        ctx.close()
+    }
+}
+
+test "the first error waits for flush, and drawing goes on" {
+    provide { platform.Gpu } {
+        let ctx = Context.new_headless(8, 8)?
+        let gone = RenderTarget.new(ctx, 4, 4)?
+        gone.delete(mut ctx)
+        ctx.set_camera(Camera2D { render_target: .Some(gone) })
+        ctx.draw_rectangle(0.0, 0.0, 1.0, 1.0, WHITE)
+        assert (try ctx.flush()) is .Err(platform.Error { kind: .Argument, .. })
+        ctx.set_default_camera()
+        ctx.draw_rectangle(0.0, 0.0, 8.0, 8.0, WHITE)
+        assert screen_pixel(mut ctx, 4, 4)? == 0xffffff
+        let broken = try ctx.load_material(PASS_VERTEX, "void main() { gl_FragColor = nonsense; }")
+        assert broken is .Err(platform.Error { kind: .Shader, .. })
+        ctx.close()
+    }
+}
+
+test "keys, buttons, the wheel and typing last as long as they should" {
+    provide { platform.Gpu } {
+        let ctx = Context.new_headless(8, 8)?
+        ctx.push_event(.KeyDown { key: .Digit1, repeat: false })
+        ctx.push_event(.Char('1'))
+        ctx.push_event(.Char('!'))
+        ctx.push_event(.MouseMove { x: 3.0, y: 4.0 })
+        ctx.push_event(.MouseDown { button: .Right, x: 5.0, y: 6.0 })
+        ctx.push_event(.Wheel { x: 0.0, y: 1.0 })
+        ctx.push_event(.Wheel { x: 0.0, y: 1.0 })
+        assert !ctx.is_key_down(.Key1)
+        ctx.next_frame()?
+        assert ctx.is_key_down(.Key1) && ctx.is_key_pressed(.Key1) && !ctx.is_key_released(.Key1)
+        assert ctx.is_mouse_button_down(.Right) && ctx.is_mouse_button_pressed(.Right)
+        assert !ctx.is_mouse_button_down(.Left)
+        assert ctx.mouse_position() == (5.0, 6.0)
+        assert ctx.mouse_wheel() == (0.0, 2.0)
+        assert ctx.get_char_pressed() == .Some('1')
+        assert ctx.get_char_pressed() == .Some('!')
+        assert ctx.get_char_pressed() is .None
+
+        // Held: down, but no longer pressed, repeats included.
+        ctx.push_event(.KeyDown { key: .Digit1, repeat: true })
+        ctx.next_frame()?
+        assert ctx.is_key_down(.Key1) && !ctx.is_key_pressed(.Key1)
+        assert ctx.is_mouse_button_down(.Right) && !ctx.is_mouse_button_pressed(.Right)
+        assert ctx.mouse_wheel() == (0.0, 0.0)
+
+        ctx.push_event(.KeyUp(.Digit1))
+        ctx.push_event(.MouseUp { button: .Right, x: 7.0, y: 6.0 })
+        ctx.push_event(.CloseRequested)
+        ctx.next_frame()?
+        assert !ctx.is_key_down(.Key1) && ctx.is_key_released(.Key1)
+        assert !ctx.is_mouse_button_down(.Right) && ctx.is_mouse_button_released(.Right)
+        assert ctx.is_quit_requested()
+        ctx.next_frame()?
+        assert !ctx.is_key_released(.Key1) && !ctx.is_mouse_button_released(.Right)
+        assert !ctx.is_quit_requested()
+
+        // A tap within one frame still counts, and losing focus lets go of the mouse.
+        ctx.push_event(.KeyDown { key: .KeypadEnter, repeat: false })
+        ctx.push_event(.KeyUp(.KeypadEnter))
+        ctx.push_event(.MouseDown { button: .Left, x: 0.0, y: 0.0 })
+        ctx.push_event(.Focus(false))
+        ctx.next_frame()?
+        assert ctx.is_key_pressed(.KpEnter) && !ctx.is_key_down(.KpEnter)
+        assert !ctx.is_mouse_button_down(.Left) && ctx.is_mouse_button_released(.Left)
+        ctx.close()
+    }
+}
+
+test "frames start clean, and a fixed step makes time repeatable" {
+    provide { platform.Gpu } {
+        let ctx = Context.new_headless(10, 6)?
+        assert ctx.screen_width() == 10.0 && ctx.screen_height() == 6.0 && ctx.dpi_scale() == 1.0
+        let grade = ctx.load_material(PASS_VERTEX, GRADE_FRAGMENT, MaterialParams { textures: ["Bloom"] })?
+        ctx.set_fixed_dt(.Some(0.25))
+        ctx.set_blend_mode(.Additive)
+        ctx.gl_use_material(grade)
+        ctx.set_camera(Camera2D { zoom: (0.01, 0.01) })
+        ctx.next_frame()?
+        assert ctx.get_frame_time() == 0.25 && ctx.get_time() == 0.25
+        assert screen_pixel(mut ctx, 5, 3)? == 0
+        // Back to alpha blending through the default camera and material.
+        ctx.draw_rectangle(0.0, 0.0, 10.0, 6.0, Color.from_rgba(0, 0, 255, 255))
+        ctx.draw_rectangle(5.0, 0.0, 5.0, 6.0, Color.from_rgba(255, 0, 0, 128))
+        assert screen_pixel(mut ctx, 2, 3)? == 0x0000ff
+        assert screen_pixel(mut ctx, 7, 3)? == 0x80007f
+        ctx.next_frame()?
+        assert ctx.get_time() == 0.5
+        ctx.set_fixed_dt(.None)
+        ctx.next_frame()?
+        assert ctx.get_time() > 0.5 && ctx.get_frame_time() < 0.25
+        ctx.close()
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn draw_hud(mut ctx: Context, sprite: Texture2D, grade: Material) needs { platform.Gpu } fails { platform.Error } {
+    ctx.gl_use_material(grade)
+    grade.set_uniform_vec3(mut ctx, "Lift", 0.0, 0.1, 0.0)
+    ctx.draw_texture(sprite, 0.0, 0.0, WHITE)
+    ctx.gl_use_default_material()
+    for i in 0..20 {
+        ctx.draw_rectangle(0.0, i.to_f32(), 10.0, 10.0, RED)
+        ctx.draw_text("Iron 12", 0.0, i.to_f32(), 16.0, WHITE)
+        ctx.draw_circle(5.0, 5.0, 3.0, GREEN)
+    }
+    ctx.next_frame()?
+}
+
+test "a warmed-up frame allocates nothing" {
+    provide { platform.Gpu } {
+        let ctx = Context.new_headless(32, 32)?
+        let sprite = corners(ctx)?
+        let grade = ctx.load_material(PASS_VERTEX, GRADE_FRAGMENT, MaterialParams { textures: ["Bloom"] })?
+        for _ in 0..30 { ctx.draw_text("Iron 12", 0.0, 0.0, 16.0, WHITE) }
+        for _ in 0..20 { ctx.draw_circle(5.0, 5.0, 3.0, GREEN) }
+        grade.set_uniform_vec3(mut ctx, "Lift", 0.0, 0.0, 0.0)
+        for _ in 0..20 { ctx.draw_rectangle(0.0, 0.0, 1.0, 1.0, RED) }
+        for _ in 0..200 { ctx.draw_text("Iron 12", 0.0, 0.0, 16.0, WHITE) }
+        ctx.next_frame()?
+        for _ in 0..3 { draw_hud(mut ctx, sprite, grade)? }
+        ctx.close()
+    }
+}
+
+test "a window opens and draws frames" {
+    provide { platform.Gpu, std.sys.Host } {
+        // Xvfb and nested servers may only offer a CPU renderer.
+        let conf = miniquad.Conf { window_title: "macroquad test", window_width: 320, window_height: 200, sample_count: 4, vsync: false, allow_software: true }
+        if std.sys.Env.var("DISPLAY") is .None {
+            assert (try Context.new_window(conf)) is .Err(platform.Error { kind: .Display, .. })
+            std.sys.Stdio.write_out("no DISPLAY: only checked that a window is refused\n")?
+            return
+        }
+        let ctx = Context.new_window(conf)?
+        for _ in 0..3 {
+            ctx.draw_rectangle(0.0, 0.0, 10.0, 10.0, WHITE)
+            ctx.draw_text("window", 20.0, 20.0, 16.0, WHITE)
+            assert screen_pixel(mut ctx, 5, 5)? == 0xffffff
+            assert screen_pixel(mut ctx, 5, 15)? == 0
+            ctx.next_frame()?
+        }
+        std.sys.Stdio.write_out("window: ${ctx.screen_width()} x ${ctx.screen_height()} on ${ctx.quad.gpu_info().renderer}\n")?
+        ctx.close()
+    }
+}

@@ -1,0 +1,186 @@
+/// Text in the built-in font.
+///
+/// The atlas holds each size used as its own set of glyphs, scaled from the bitmap by coverage, so
+/// text lands on the pixel grid at any size and is hard-edged at multiples of 16.
+namespace macroquad
+
+priv const ATLAS_SIZE: u32 = 1024
+/// Larger text is stretched from this size, so a set always fits the atlas.
+priv const MAX_GLYPH_PX: u32 = 128
+/// The atlas starts with a white square, for shapes. This is its middle.
+priv const WHITE_SQUARE: u32 = 4
+priv const WHITE_TEXCOORD: f32 = 2.0 / 1024.0
+
+/// The glyphs of one size: rows of cells from `y` down, a pixel apart.
+@derive(Copy)
+priv struct GlyphSet {
+    px: u32,
+    y: u32,
+    cell_w: u32,
+    cell_h: u32,
+    /// Rows above the baseline.
+    ascent: u32,
+    per_row: u32,
+}
+
+priv struct FontAtlas {
+    texture: miniquad.TextureId,
+    sets: Vec<GlyphSet>,
+    /// The first free row.
+    next_y: u32,
+}
+
+priv fn new_font_atlas(quad: miniquad.QuadContext) -> FontAtlas needs { platform.Gpu } fails { platform.Error } {
+    let rgba: Vec<u8> = Vec.filled(ATLAS_SIZE.to_u64() * ATLAS_SIZE.to_u64() * 4, 0)
+    for y in 0..WHITE_SQUARE {
+        for x in 0..WHITE_SQUARE * 4 { rgba[(y * ATLAS_SIZE * 4 + x).to_u64()] = 255 }
+    }
+    let params = miniquad.TextureParams { width: ATLAS_SIZE, height: ATLAS_SIZE, min_filter: .Nearest, mag_filter: .Nearest }
+    let font = FontAtlas { texture: quad.new_texture_from_data_and_format(rgba, params)?, sets: [], next_y: WHITE_SQUARE + 1 }
+    let native = plan_glyphs(16, font.next_y)
+    add_glyphs(quad, mut font, native)?
+    font
+}
+
+priv fn plan_glyphs(px: u32, y: u32) -> GlyphSet {
+    let scale = px.to_f32() / FONT_EM
+    let cell_w = std.f32.ceil(GLYPH_WIDTH.to_f32() * scale).to_u32()
+    let ascent = std.f32.ceil(GLYPH_ASCENT.to_f32() * scale).to_u32()
+    let descent = std.f32.ceil((GLYPH_ROWS - GLYPH_ASCENT).to_f32() * scale).to_u32()
+    GlyphSet { px, y, cell_w, cell_h: ascent + descent, ascent, per_row: ATLAS_SIZE / (cell_w + 1) }
+}
+
+priv fn glyph_set_height(set: GlyphSet) -> u32 { (GLYPH_COUNT + set.per_row - 1) / set.per_row * (set.cell_h + 1) }
+
+/// Rasterizes a set and uploads its rows.
+priv fn add_glyphs(quad: miniquad.QuadContext, mut font: FontAtlas, set: GlyphSet) needs { platform.Gpu } fails { platform.Error } {
+    let height = glyph_set_height(set)
+    let coverage: Vec<f32> = Vec.filled(ATLAS_SIZE.to_u64() * height.to_u64(), 0.0)
+    let scale = set.px.to_f32() / FONT_EM
+    for glyph in 0..GLYPH_COUNT {
+        let left = glyph % set.per_row * (set.cell_w + 1)
+        let top = glyph / set.per_row * (set.cell_h + 1)
+        for row in 0..GLYPH_ROWS {
+            let bits = glyph_row(glyph, row)
+            for col in 0..GLYPH_WIDTH {
+                if bits & (0x80 >> col) != 0 {
+                    // Measured from the baseline, so that it falls between two pixel rows.
+                    let y = set.ascent.to_f32() + (row.to_f32() - GLYPH_ASCENT.to_f32()) * scale
+                    cover(mut coverage, left, top, col.to_f32() * scale, y, scale)
+                }
+            }
+        }
+    }
+    let rgba: Vec<u8> = Vec.with_capacity(coverage.len() * 4)
+    for c in coverage { rgba.push_bytes([255, 255, 255, (std.f32.min(c, 1.0) * 255.0 + 0.5).to_u8()]) }
+    quad.texture_update_part(font.texture, 0, set.y, ATLAS_SIZE, height, rgba)?
+    font.sets.push(set)
+    font.next_y = set.y + height
+}
+
+/// Adds how much of each pixel the `size` wide square at `x`, `y` of a cell covers.
+priv fn cover(mut coverage: Vec<f32>, left: u32, top: u32, x: f32, y: f32, size: f32) {
+    let x_end = x + size
+    let y_end = y + size
+    for py in y.to_u32()..std.f32.ceil(y_end).to_u32() {
+        let dy = std.f32.min(y_end, py.to_f32() + 1.0) - std.f32.max(y, py.to_f32())
+        for px in x.to_u32()..std.f32.ceil(x_end).to_u32() {
+            let dx = std.f32.min(x_end, px.to_f32() + 1.0) - std.f32.max(x, px.to_f32())
+            coverage[((top + py) * ATLAS_SIZE + left + px).to_u64()] += dx * dy
+        }
+    }
+}
+
+/// The set for a size in real pixels, made on first use.
+priv fn glyphs_at(mut ctx: Context, px: u32) -> GlyphSet needs { platform.Gpu } {
+    for set in ctx.font.sets {
+        if set.px == px { return set }
+    }
+    let set = plan_glyphs(px, ctx.font.next_y)
+    if set.y + glyph_set_height(set) > ATLAS_SIZE {
+        // Full: start over, once the batch has used the old glyphs.
+        submit(mut ctx)
+        ctx.font.sets.clear()
+        set.y = WHITE_SQUARE + 1
+    }
+    let added = try add_glyphs(ctx.quad, mut ctx.font, set)
+    keep_error(mut ctx, move added)
+    set
+}
+
+/// The size of a line of text, in the units of `font_size`.
+@derive(Copy, Eq, Show)
+pub struct TextDimensions {
+    pub width: f32 = 0.0,
+    /// From the top of the tallest glyph to the bottom of the lowest.
+    pub height: f32 = 0.0,
+    /// From the top of the tallest glyph down to the baseline.
+    pub offset_y: f32 = 0.0,
+}
+
+/// Real pixels per em. Fractions round up, as in macroquad.
+priv fn text_px(ctx: Context, font_size: f32) -> f32 { std.f32.max(1.0, std.f32.ceil(font_size * ctx.dpi)) }
+
+pub fn Context.measure_text(ctx: Context, text: str, font_size: f32) -> TextDimensions {
+    let scale = text_px(ctx, font_size) / FONT_EM / ctx.dpi
+    let count: u32 = 0
+    let top = GLYPH_ROWS
+    let bottom: u32 = 0
+    for c in text.chars() {
+        count += 1
+        let glyph = glyph_of(c)
+        for row in 0..GLYPH_ROWS {
+            if glyph_row(glyph, row) != 0 {
+                top = std.num.min(top, row)
+                bottom = std.num.max(bottom, row + 1)
+            }
+        }
+    }
+    let width = (count * GLYPH_WIDTH).to_f32() * scale
+    if bottom == 0 { return TextDimensions { width } }
+    TextDimensions {
+        width,
+        height: (bottom - top).to_f32() * scale,
+        offset_y: (GLYPH_ASCENT.to_f32() - top.to_f32()) * scale,
+    }
+}
+
+/// Writes one line from `x`, with its baseline at `y`. The font has ASCII and `· × – — …`; anything
+/// else shows as `?`.
+pub fn Context.draw_text(mut ctx: Context, text: str, x: f32, y: f32, font_size: f32, color: Color) needs { platform.Gpu } {
+    let px = text_px(ctx, font_size)
+    let set = glyphs_at(mut ctx, std.num.min(px.to_u32(), MAX_GLYPH_PX))
+    let texture = ctx.font.texture
+    let (r, g, b, a) = color.to_u8()
+    let dpi = ctx.dpi
+    let is_snapped = ctx.is_default_camera
+    // From the set's pixels to the caller's units.
+    let unit = px / set.px.to_f32() / dpi
+    let advance = GLYPH_WIDTH.to_f32() * px / FONT_EM / dpi
+    let w = set.cell_w.to_f32() * unit
+    let h = set.cell_h.to_f32() * unit
+    let atlas = ATLAS_SIZE.to_f32()
+    let pen = x
+    for c in text.chars() {
+        let glyph = glyph_of(c)
+        if glyph != 0 {
+            let left = pen
+            let top = y - set.ascent.to_f32() * unit
+            if is_snapped {
+                left = (left * dpi).round() / dpi
+                top = (top * dpi).round() / dpi
+            }
+            let u0 = (glyph % set.per_row * (set.cell_w + 1)).to_f32() / atlas
+            let v0 = (set.y + glyph / set.per_row * (set.cell_h + 1)).to_f32() / atlas
+            let u1 = u0 + set.cell_w.to_f32() / atlas
+            let v1 = v0 + set.cell_h.to_f32() / atlas
+            let first = batch(mut ctx, texture, 4)
+            ctx.vertices.push(platform.Vertex { x: left, y: top, z: 0.0, u: u0, v: v0, r, g, b, a })
+            ctx.vertices.push(platform.Vertex { x: left + w, y: top, z: 0.0, u: u1, v: v0, r, g, b, a })
+            ctx.vertices.push(platform.Vertex { x: left + w, y: top + h, z: 0.0, u: u1, v: v1, r, g, b, a })
+            ctx.vertices.push(platform.Vertex { x: left, y: top + h, z: 0.0, u: u0, v: v1, r, g, b, a })
+            push_indices(mut ctx, first, [0, 1, 2, 0, 2, 3])
+        }
+        pen += advance
+    }
+}

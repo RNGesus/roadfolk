@@ -1,0 +1,224 @@
+/// Keyboard, mouse and quit state, one frame at a time.
+namespace macroquad
+
+/// A key by its unshifted label, with macroquad's names.
+@derive(Copy, Eq, Hash, Show)
+pub enum KeyCode {
+    A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z, Key0, Key1,
+    Key2, Key3, Key4, Key5, Key6, Key7, Key8, Key9, Space, Minus, Equal, Comma, Period, Slash,
+    Escape, Enter, Tab, Backspace, Insert, Delete, Right, Left, Down, Up, PageUp, PageDown,
+    Home, End, F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12, Kp0, Kp1, Kp2, Kp3, Kp4,
+    Kp5, Kp6, Kp7, Kp8, Kp9, KpDecimal, KpDivide, KpMultiply, KpSubtract, KpAdd, KpEnter,
+    LeftShift, LeftControl, LeftAlt, RightShift, RightControl, RightAlt,
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum MouseButton { Left, Right, Middle }
+
+pub fn KeyCode.from_platform(key: platform.Key) -> KeyCode {
+    match key {
+        .A => .A,
+        .B => .B,
+        .C => .C,
+        .D => .D,
+        .E => .E,
+        .F => .F,
+        .G => .G,
+        .H => .H,
+        .I => .I,
+        .J => .J,
+        .K => .K,
+        .L => .L,
+        .M => .M,
+        .N => .N,
+        .O => .O,
+        .P => .P,
+        .Q => .Q,
+        .R => .R,
+        .S => .S,
+        .T => .T,
+        .U => .U,
+        .V => .V,
+        .W => .W,
+        .X => .X,
+        .Y => .Y,
+        .Z => .Z,
+        .Digit0 => .Key0,
+        .Digit1 => .Key1,
+        .Digit2 => .Key2,
+        .Digit3 => .Key3,
+        .Digit4 => .Key4,
+        .Digit5 => .Key5,
+        .Digit6 => .Key6,
+        .Digit7 => .Key7,
+        .Digit8 => .Key8,
+        .Digit9 => .Key9,
+        .Space => .Space,
+        .Minus => .Minus,
+        .Equal => .Equal,
+        .Comma => .Comma,
+        .Period => .Period,
+        .Slash => .Slash,
+        .Escape => .Escape,
+        .Enter => .Enter,
+        .Tab => .Tab,
+        .Backspace => .Backspace,
+        .Insert => .Insert,
+        .Delete => .Delete,
+        .Right => .Right,
+        .Left => .Left,
+        .Down => .Down,
+        .Up => .Up,
+        .PageUp => .PageUp,
+        .PageDown => .PageDown,
+        .Home => .Home,
+        .End => .End,
+        .F1 => .F1,
+        .F2 => .F2,
+        .F3 => .F3,
+        .F4 => .F4,
+        .F5 => .F5,
+        .F6 => .F6,
+        .F7 => .F7,
+        .F8 => .F8,
+        .F9 => .F9,
+        .F10 => .F10,
+        .F11 => .F11,
+        .F12 => .F12,
+        .Keypad0 => .Kp0,
+        .Keypad1 => .Kp1,
+        .Keypad2 => .Kp2,
+        .Keypad3 => .Kp3,
+        .Keypad4 => .Kp4,
+        .Keypad5 => .Kp5,
+        .Keypad6 => .Kp6,
+        .Keypad7 => .Kp7,
+        .Keypad8 => .Kp8,
+        .Keypad9 => .Kp9,
+        .KeypadDecimal => .KpDecimal,
+        .KeypadDivide => .KpDivide,
+        .KeypadMultiply => .KpMultiply,
+        .KeypadSubtract => .KpSubtract,
+        .KeypadAdd => .KpAdd,
+        .KeypadEnter => .KpEnter,
+        .LeftShift => .LeftShift,
+        .LeftControl => .LeftControl,
+        .LeftAlt => .LeftAlt,
+        .RightShift => .RightShift,
+        .RightControl => .RightControl,
+        .RightAlt => .RightAlt,
+    }
+}
+
+pub fn MouseButton.from_platform(button: platform.MouseButton) -> MouseButton {
+    match button {
+        .Left => .Left,
+        .Right => .Right,
+        .Middle => .Middle,
+    }
+}
+
+/// `pressed`, `released`, `wheel`, `chars` and `quit` last one frame.
+priv struct Input {
+    keys_down: Vec<KeyCode> = [],
+    keys_pressed: Vec<KeyCode> = [],
+    keys_released: Vec<KeyCode> = [],
+    buttons_down: Vec<MouseButton> = [],
+    buttons_pressed: Vec<MouseButton> = [],
+    buttons_released: Vec<MouseButton> = [],
+    /// Window pixels.
+    mouse: (f32, f32) = ORIGIN,
+    wheel: (f32, f32) = ORIGIN,
+    chars: Vec<u32> = [],
+    /// How many of `chars` were taken.
+    chars_read: u64 = 0,
+    quit: bool = false,
+}
+
+priv fn input_begin_frame(mut input: Input) {
+    input.keys_pressed.clear()
+    input.keys_released.clear()
+    input.buttons_pressed.clear()
+    input.buttons_released.clear()
+    input.wheel = ORIGIN
+    input.chars.clear()
+    input.chars_read = 0
+    input.quit = false
+}
+
+priv fn add<T: std.Eq + std.Copy>(mut set: Vec<T>, move x: T) {
+    if !set.contains(x) { set.push(move x) }
+}
+
+priv fn input_apply(mut input: Input, event: platform.Event) {
+    match event {
+        .KeyDown { key, repeat } => {
+            let code = KeyCode.from_platform(key)
+            add(mut input.keys_down, code)
+            if !repeat { add(mut input.keys_pressed, code) }
+        }
+        .KeyUp(key) => {
+            let code = KeyCode.from_platform(key)
+            input.keys_down.retain { k => k != code }
+            add(mut input.keys_released, code)
+        }
+        .Char(c) => input.chars.push(c),
+        .MouseMove { x, y } => input.mouse = (x, y),
+        .MouseDown { button, x, y } => {
+            let b = MouseButton.from_platform(button)
+            input.mouse = (x, y)
+            add(mut input.buttons_down, b)
+            add(mut input.buttons_pressed, b)
+        }
+        .MouseUp { button, x, y } => {
+            let b = MouseButton.from_platform(button)
+            input.mouse = (x, y)
+            input.buttons_down.retain { k => k != b }
+            add(mut input.buttons_released, b)
+        }
+        // A free-spinning wheel can send several notches in one frame.
+        .Wheel { x, y } => input.wheel = (input.wheel.0 + x, input.wheel.1 + y),
+        .Resize { .. } => {}
+        .Focus(focused) => if !focused {
+            // The window that took the focus gets the release.
+            for b in input.buttons_down { add(mut input.buttons_released, b) }
+            input.buttons_down.clear()
+        },
+        .CloseRequested => input.quit = true,
+    }
+}
+
+/// Held, from the frame it was pressed until the frame it is let go.
+pub fn Context.is_key_down(ctx: Context, key: KeyCode) -> bool { ctx.input.keys_down.contains(key) }
+
+/// Pressed since the last frame. A held key's repeats don't count.
+pub fn Context.is_key_pressed(ctx: Context, key: KeyCode) -> bool { ctx.input.keys_pressed.contains(key) }
+
+pub fn Context.is_key_released(ctx: Context, key: KeyCode) -> bool { ctx.input.keys_released.contains(key) }
+
+pub fn Context.is_mouse_button_down(ctx: Context, button: MouseButton) -> bool { ctx.input.buttons_down.contains(button) }
+
+pub fn Context.is_mouse_button_pressed(ctx: Context, button: MouseButton) -> bool { ctx.input.buttons_pressed.contains(button) }
+
+pub fn Context.is_mouse_button_released(ctx: Context, button: MouseButton) -> bool { ctx.input.buttons_released.contains(button) }
+
+/// In the units of `screen_width`, from the top left.
+pub fn Context.mouse_position(ctx: Context) -> (f32, f32) { (ctx.input.mouse.0 / ctx.dpi, ctx.input.mouse.1 / ctx.dpi) }
+
+/// Notches since the last frame; `y` is positive away from the user.
+pub fn Context.mouse_wheel(ctx: Context) -> (f32, f32) { ctx.input.wheel }
+
+/// Takes the next code point typed since the last frame, oldest first, control characters
+/// included. Untaken ones are dropped with the frame.
+pub fn Context.get_char_pressed(mut ctx: Context) -> Option<u32> {
+    let at = ctx.input.chars_read
+    if at == ctx.input.chars.len() { return .None }
+    ctx.input.chars_read = at + 1
+    .Some(ctx.input.chars[at])
+}
+
+/// Whether the user asked to close the window since the last frame. It stays open either way.
+pub fn Context.is_quit_requested(ctx: Context) -> bool { ctx.input.quit }
+
+/// Queues input for the next `next_frame`, ahead of the window's own, to script a run.
+pub fn Context.push_event(mut ctx: Context, event: platform.Event) { ctx.events.push(event) }
