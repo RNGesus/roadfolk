@@ -1,0 +1,85 @@
+/// A frame worked out in full before any of it is drawn: plain vertices, ready for a `RenderSink`.
+/// Everything here keeps its memory from frame to frame.
+namespace native
+
+pub struct Frame {
+    pub view: scene.View
+    pub light: scene.Light
+    /// Seconds, for the water and clouds.
+    pub time: f32 = 0.0
+    /// What the current tool shows on the ground, over the roads.
+    pub hints: Batch
+    /// White silhouettes, for the shadow layer.
+    pub shadows: Batch
+    /// Everything that stands on the ground, back to front.
+    pub sprites: Batch
+    pub hud: Batch
+
+    // Scratch space.
+    priv items: Vec<scene.DrawItem> = []
+    priv shapes: scene.Mesh
+    priv words: std.bytes.Bytes
+    priv labels: Vec<Rect> = []
+}
+
+pub fn Frame.new() -> Frame {
+    Frame {
+        view: scene.View { screen_w: 1.0, screen_h: 1.0 }
+        light: scene.Light.at(0)
+        hints: Batch {}
+        shadows: Batch {}
+        sprites: Batch {}
+        hud: Batch {}
+        shapes: scene.Mesh.new()
+        words: std.bytes.Bytes.new()
+    }
+}
+
+/// Works out the picture of `g` as it is now.
+pub fn Frame.prepare(mut f: Frame, g: Game, art: Art) {
+    f.view = g.view
+    f.light = scene.Light.at(g.world.tick)
+    f.time = g.time.to_f32()
+    f.hints.clear()
+    f.shadows.clear()
+    f.sprites.clear()
+    f.hud.clear()
+    f.add_hints(g)
+    f.add_settlement(g, art)
+    f.add_ghost(g, art)
+    f.add_hud(g, art)
+}
+
+/// Shows a game on a `RenderSink`, handing the ground over only when it has changed.
+pub struct Presenter {
+    pub art: Art
+    pub frame: Frame
+    /// `Game.map_revision` and `scene.road_revision` of what the sink has.
+    priv terrain_shown: Option<u32> = .None
+    priv roads_shown: Option<u64> = .None
+}
+
+pub fn Presenter.new(move art: Art) -> Presenter { Presenter { art, frame: Frame.new() } }
+
+pub fn Presenter.show(mut p: Presenter, g: Game) needs { RenderSink } fails { platform.Error } {
+    if p.terrain_shown != .Some(g.map_revision) {
+        let mesh = scene.build_terrain(g.world.map, g.node_pos)
+        let vertices = [
+            platform.LitVertex { x: v.x, y: v.y, z: v.z, u: v.u, v: v.v, r: v.r, g: v.g, b: v.b, a: v.a, nx: v.nx, ny: v.ny, nz: v.nz, nw: v.nw } for v in mesh.vertices
+        ]
+        RenderSink.set_terrain(vertices, mesh.indices)?
+        p.terrain_shown = .Some(g.map_revision)
+        // Another map's roads may happen to have the same revision.
+        p.roads_shown = .None
+    }
+    let revision = scene.road_revision(g.world)
+    if p.roads_shown != .Some(revision) {
+        let mesh = scene.build_road_mesh(g.world, g.node_pos, g.view.z())
+        let white = solid_texel()
+        let vertices = [plain_vertex(v, white) for v in mesh.vertices]
+        RenderSink.set_roads(vertices, mesh.indices)?
+        p.roads_shown = .Some(revision)
+    }
+    p.frame.prepare(g, p.art)
+    RenderSink.draw(p.frame)?
+}

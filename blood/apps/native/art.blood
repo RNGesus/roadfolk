@@ -1,0 +1,35 @@
+/// Reads the art from disk and decodes all of it at once, a picture per task: it is most of the work
+/// of starting up.
+namespace native
+
+priv struct ArtFile {
+    path: str
+    bytes: Vec<u8>
+}
+
+/// Takes the next pixel-art sheet. The cells' places are fixed, so one of another size would draw
+/// garbage.
+priv fn take_sheet(mut images: Vec<assets.DecodedImage>, file: str, w: u32, h: u32) -> assets.DecodedImage fails { assets.Error } {
+    let img = images.remove(0) catch { NotFound { .. } => fail assets.Error { path: file.clone(), why: "missing" } }
+    if img.width != w || img.height != h { fail assets.Error { path: file.clone(), why: "${img.width}x${img.height} pixels instead of ${w}x$h" } }
+    img
+}
+
+/// `assets.load_assets`, on every core.
+pub fn load_art(root: str) -> assets.Assets needs { std.sys.Fs, std.tasks.Tasks } fails { assets.Error } {
+    // The sheets are the largest, so they go first.
+    let paths: Vec<str> = ["$root/${assets.SETTLERS_FILE}", "$root/${assets.ANIMALS_FILE}", "$root/${assets.WARES_FILE}"]
+    for p in assets.PICTURES { paths.push("$root/${p.path()}") }
+    let files: Vec<ArtFile> = Vec.with_capacity(paths.len())
+    for path in paths {
+        let bytes = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => fail assets.Error { path: path.clone(), why: "can't read it" } }
+        files.push(ArtFile { path: path.clone(), bytes })
+    }
+    let decoded = std.tasks.par_map_dynamic(files, 1, { f => try assets.decode_png(f.bytes, f.path) })
+    let images: Vec<assets.DecodedImage> = Vec.with_capacity(decoded.len())
+    for d in move decoded { images.push(d?) }
+    let settlers = take_sheet(mut images, assets.SETTLERS_FILE, assets.SETTLERS_W, assets.SETTLERS_H)?
+    let animals = take_sheet(mut images, assets.ANIMALS_FILE, assets.ANIMALS_W, assets.ANIMALS_H)?
+    let wares = take_sheet(mut images, assets.WARES_FILE, assets.WARES_W, assets.WARES_H)?
+    assets.Assets { pictures: images, settlers, animals, wares, font: assets.build_font_atlas() }
+}
