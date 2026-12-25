@@ -1,0 +1,20 @@
+# Walk integration
+
+All files use `namespace walk`. The package needs no host or GPU capabilities. From the Blood workspace, run `export BLOOD_CC=clang-19` and `blood map --sig pkg/walk` for current signatures.
+
+## World and camera
+
+- Cache `looks(map, regions)` and `meshes(map, palette)` per map. Land and water are separate indexed `Mesh` values with `scene.SceneLitVertex` vertices and `u32` triangle indices. Walk units are Z-up, east is +X and north is +Y.
+- `point` gives the unsunk node. `surface(map, xy)` returns the nearest node and interpolated bed height. `surface_at(map, x, y)` adds a smooth normal. `color_at` uses the flat face normal drawn by the terrain shader. Use `water`, `grounded`, `ground_vertex`, `sunk`, `rim`, `footing` and `base` for placement.
+- Create `Obstacles.new(world)` once per map. Call `obstacles.refresh(world, height)` when building footprints, progress or model availability change. Supply finished model heights by building kind. The unloaded fallback is 12. The four entries in `rocks` can be replaced using `rock_extent(variants)` per cut. `ruin_place` returns the origin and yaw, `ruin_circles` gives model-space circles and `obstacles.ruins` holds their world-space transforms.
+- `Walk.enter(world, regions, obstacles, node_positions, map_camera)` starts at the map focus. `WalkPose.enter` takes a node directly. Send `Input` and elapsed seconds to `Walk.input` once per frame. Its result identifies a right click. The stored yaw, pitch and `landmark_views` pitches are radians. The `circle` and `look_up` commands take degrees. `look_at` accepts a world-space 3D target.
+- `pose.camera(map, viewport_size)` provides `matrix()`, `ray`, `pick`, `project`, `screen_positions` and `agent_positions`. Clipped points return `None`. `pose.sighted_ruin` is read-only. After the simulation accepts a discovery, call `walk.show_found(node)`. Draw the optional `Notice.banner` and `Found.banner` using their screen Y, alpha, title and subtitle.
+- Reuse `pose.walk_grid(map, obstacles)` for `routes`, `landmark_views`, `build_sites`, `road_targets`, `flag_sites` and `open_flag_sites` within one observation. Use `world.flag_dijkstra(world.hq_flag()).dist` for linked flags. The shared road length and room queries remain in `sim.pods`.
+
+## Lighting and drawing
+
+- Keep the original `live3d.Geo` for each pose. `hull(geo, least, width, keep)` reads its part IDs. Draw the shell with front faces culled. `clear` makes an unoccluded copy. `bake_occlusion(geo, suns)` returns scenery lighting with fractional shade under the grain. Use a single model-space sun or `suns_round(8)` for arbitrarily turned models.
+- For architecture use `bake_building(geo)` or create `Trace.building(geo)`, call `trace.step(geo)` with that same pose until true, then take `Trace.finish(move trace)`. Keep the old mesh visible during tracing. The building shader reads 17 sunlight bits above the material in `nw`. Smoothed stone and plaster also use UV for the two higher bit planes. Upload each output mesh unchanged.
+- `scene_vertex()` and `scene_fragment()` compose the shared GLSL for terrain, roads, billboards, models and ink. Bind a white texture for untextured draws. Use byte colours in the 0–255 range. `uniforms(view, instance)` packs Projection, Model and the ten `INSTANCE_UNIFORMS` in order. Select `Lighting.Open`, `Scenery` or `Building` for the vertex encoding.
+- Draw a full-screen clip-space quad with `SKY_VERTEX`, `SKY_FRAGMENT`, the light phase and `horizon(pitch)`. Building shadow atlases use `shade_mesh`, `shade_bank`, `SHADE_VERTEX` and `shade_fragment()` with alpha blending. Use the atlas half extent for both receivers.
+- `folk(world, herd, view, ware, visible)` takes a cache lookup for `WareSprite.new(image)` and a visibility predicate. Draw ground patches at `gaps`, then `contacts.mesh` with `CONTACT_VERTEX`, `CONTACT_FRAGMENT`, `BlendMode.Contact`, depth tested with writes masked. `Contacts.add` accepts extra static footprints. Draw `draws` in order with the identified texture and `Mesh.quad`. The settler and animal textures are the existing walk atlases.

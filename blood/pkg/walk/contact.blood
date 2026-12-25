@@ -1,0 +1,93 @@
+/// Contact blend multiplies destination RGB by one minus source RGB, with depth writes masked.
+namespace walk
+
+pub const BOOTS: math.Vec2 = math.Vec2 { x: 2.0, y: 2.0 }
+pub const HOOVES: math.Vec2 = math.Vec2 { x: 3.4, y: 2.1 }
+pub const ANIMAL_SCALE: f32 = 0.34 * pixfolk.MODEL_H / pixfolk.PX_PER_WORLD
+
+@derive(Copy)
+pub enum Floor {
+    Land
+    Road { across: math.Vec2, rise: f32 }
+    Pen(f32)
+}
+
+/// A road through a hollow spans the heights on its two edges.
+pub fn Floor.under(world: sim.World, walker: sim.Walker, at: math.Vec3, direction: math.Vec2) -> Floor {
+    let map = world.map
+    let road: Option<u32> = .None
+    for n in [walker.pos, walker.stop_node()] {
+        if map.road[n] is .Some(id) {
+            if road.is_none() { road = .Some(id) }
+        } else if !(map.at(n) is .Flag(_)) { return .Land }
+    }
+    if !walker.is_moving() { return .Road { across: math.Vec2.ZERO, rise: 0.0 } }
+    let busy = if road is .Some(id) { world.roads[id].donkey.is_some() } else { false }
+    let half = ROAD_HALF * (if busy { BUSY_SCALE } else { 1.0 })
+    let side = perp(direction)
+    let a = surface(map, at.truncate().add(side.scale(half))) ?? (0, at.z)
+    let b = surface(map, at.truncate().sub(side.scale(half))) ?? (0, at.z)
+    .Road { across: side.scale(1.0 / half), rise: (a.1 + b.1) * 0.5 - at.z }
+}
+
+pub fn Floor.height(f: Floor, offset: math.Vec2, z: f32) -> f32 {
+    match f {
+        .Land => z
+        .Pen(top) => z.max(top)
+        .Road { across, rise } => z + (ROAD_TOP + rise * (1.0 - offset.dot(across).abs()).max(0.0)).max(0.0)
+    }
+}
+
+/// Sample the six fixed hex spokes. Only the UV ellipse turns with the actor.
+pub fn fan(map: sim.Map, at: math.Vec3, direction: math.Vec2, radii: math.Vec2, floor: Floor = .Land) -> [scene.SceneLitVertex; 7] {
+    let x = STEP * 0.5 / ROW
+    let spokes = [math.Vec2.ZERO, math.Vec2.new(2.0 * x, 0.0), math.Vec2.new(x, 1.0), math.Vec2.new(-x, 1.0),
+        math.Vec2.new(-2.0 * x, 0.0), math.Vec2.new(-x, -1.0), math.Vec2.new(x, -1.0)]
+    let inverse = math.Vec2.new(direction.x, -direction.y)
+    let vertices = [scene.SceneLitVertex { x: 0.0, y: 0.0 }; 7]
+    for i in 0..7 {
+        let offset = spokes[i].scale(radii.x)
+        let xy = at.truncate().add(offset)
+        let (_, z) = surface(map, xy) ?? (0, at.z)
+        let local = rotate(inverse, offset)
+        vertices[i] = scene.SceneLitVertex { x: xy.x, y: xy.y, z: floor.height(offset, z), u: local.x / radii.x, v: local.y / radii.y }
+    }
+    vertices
+}
+
+pub struct Contacts {
+    pub mesh: Mesh = Mesh {}
+    pub eye: math.Vec2
+    pub strength: f32
+    pub size: f32
+}
+
+pub fn Contacts.new(eye: math.Vec2, light: sunlight.Light, alpha: f32 = 0.31, size: f32 = 1.0) -> Contacts {
+    Contacts { eye, size, strength: alpha * (0.72 + 0.28 * light.phase.y) }
+}
+
+/// For static props (trunks, rocks, flags or buildings) pass the model's ground radii.
+/// Buildings with a baked atlas normally use shade_mesh instead.
+pub fn Contacts.add(mut batch: Contacts, map: sim.Map, at: math.Vec3, direction: math.Vec2, radii: math.Vec2, floor: Floor = .Land) {
+    if length(at.truncate().sub(batch.eye)) >= 125.0 || radii.x <= 0.0 || radii.y <= 0.0 || batch.size <= 0.0 { return }
+    let start = batch.mesh.vertices.len().to_u32()
+    for v in fan(map, at, direction, radii.scale(batch.size), floor) { batch.mesh.vertices.push(v) }
+    for i in 1u32..=6 {
+        batch.mesh.indices.push(start)
+        batch.mesh.indices.push(start + i)
+        batch.mesh.indices.push(start + i % 6 + 1)
+    }
+}
+
+pub fn Contacts.walker(mut batch: Contacts, world: sim.World, w: sim.Walker, at: math.Vec3, yaw: f32, animal: bool) {
+    let dir = axis(yaw)
+    let floor = Floor.under(world, w, at, dir)
+    if animal { batch.add(world.map, at, dir, HOOVES.scale(ANIMAL_SCALE), floor) }
+    else { batch.add(world.map, at, math.Vec2.X, BOOTS, floor) }
+}
+
+pub fn Contacts.boots(mut batch: Contacts, map: sim.Map, at: math.Vec3) { batch.add(map, at, math.Vec2.X, BOOTS) }
+
+pub fn Contacts.pen(mut batch: Contacts, map: sim.Map, at: math.Vec2, dir: math.Vec2, scale: f32, floor: f32) {
+    batch.add(map, at.extend(floor), dir, HOOVES.scale(scale), .Pen(floor))
+}

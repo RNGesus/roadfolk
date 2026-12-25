@@ -1,0 +1,478 @@
+namespace walk
+
+priv fn valid(mesh: Mesh) {
+    assert mesh.indices.len() % 3 == 0
+    for i in mesh.indices { assert i < mesh.vertices.len() }
+}
+
+test "odd row terrain follows both diagonals and has continuous heights and smooth normals" {
+    let w = sim.World.new(7)
+    let map = w.map
+    assert map.w == 64 && map.h == 64
+    let palette = looks(map, w.regions())
+    let mesh = meshes(map, palette)
+    valid(mesh.land)
+    valid(mesh.water)
+    assert mesh.land.vertices.len() == 63 * 63 * 6
+    assert !mesh.water.vertices.is_empty()
+    for v in mesh.land.vertices {
+        assert v.x >= 0.0 && v.x <= 63.5 * STEP && v.y <= 0.0 && v.y >= -63.0 * ROW
+        assert v.nz > 0.0 && v.nw == -1.0
+    }
+    for v in mesh.water.vertices { assert v.nz == 0.0 && v.nw == -1.0 }
+    for row in [10u32, 11] {
+        let a = point(map, map.node(12, row))
+        assert a.x == (if row == 10 { 216.0 } else { 225.0 })
+        assert a.y == -row.to_f32() * ROW
+        for t in triangles(map, 12, row) {
+            for i in 0..3 {
+                let p = ground(map, t[i]).scale(0.58).add(ground(map, t[(i + 1) % 3]).scale(0.3)).add(ground(map, t[(i + 2) % 3]).scale(0.12))
+                let (n, z) = surface(map, p.truncate()) ?? (0, 0.0)
+                assert n == t[i] && (z - p.z).abs() < 0.001
+            }
+        }
+        let x = a.x + (if row == 10 { 0.75 } else { 0.25 }) * STEP
+        let y = a.y - ROW * 0.5
+        let (_, z0, n0) = surface_at(map, x - 0.001, y) ?? (0, 0.0, math.Vec3.ZERO)
+        let (_, z1, n1) = surface_at(map, x + 0.001, y) ?? (0, 0.0, math.Vec3.ZERO)
+        assert (z0 - z1).abs() < 0.002 && n0.dot(n1) > 0.99999
+    }
+    assert surface(map, math.Vec2.new(-2.0, 30.0)).is_none()
+}
+
+test "walk shaders share the bake decoder and match scene, contact and shade uniforms" {
+    let v = scene_vertex()
+    let f = scene_fragment()
+    assert v.starts_with("#version 100") && f.starts_with("#version 100")
+    assert v.contains(bake.OPEN_SUN) && v.contains(bake.LEAF_FRAME)
+    assert f.contains(bake.PAINT_NOISE) && f.contains(bake.RING_LIGHT)
+    assert f.contains("float lit = clamp(length(nrm.xyz)") && f.contains("if (tex.a < 0.45) discard;")
+    assert CONTACT_VERTEX.contains("gl_Position.z -= 0.003;") && CONTACT_FRAGMENT.contains("Strength * fade")
+    assert SHADE_VERTEX.contains("projectionUV = normal.xyz") && shade_fragment().contains(sunlight.SAMPLE)
+    assert SKY_VERTEX.contains("position.y") && SKY_FRAGMENT.contains("Horizon - y") && horizon(0.0) == 0.5
+    let count: u32 = 0
+    for (name, k) in INSTANCE_UNIFORMS {
+        assert f.contains(name) || v.contains(name)
+        count += k
+    }
+    let light = sunlight.Light.at(0)
+    let data = uniforms(View { projection: scene.IDENTITY, sun: SUN, eye: math.Vec3.Y, light }, Instance { lighting: .Building })
+    assert count == 26 && data[32] == OPEN_CUT && data[47] == 2.0 && data[50] == light.phase.x
+}
+
+test "contact spokes follow terrain while only UV rotates, with culling and rebased indices" {
+    let w = sim.World.new(7)
+    let n = w.map.node(14, 14)
+    w.map.height[n] += 4
+    let at = point(w.map, n)
+    let a = fan(w.map, at, math.Vec2.X, HOOVES)
+    let b = fan(w.map, at, math.Vec2.Y, HOOVES)
+    assert a[0].u == 0.0 && a[0].v == 0.0 && a[1].u < b[1].v.abs()
+    for i in 1..=6 {
+        assert live3d.position(a[i]) == live3d.position(b[i])
+        let p = at.add(live3d.position(a[i])).add(live3d.position(a[i % 6 + 1])).scale(1.0 / 3.0)
+        assert (p.z - grounded(w.map, p.truncate()).z).abs() < 0.001
+    }
+    let light = sunlight.Light.at(0)
+    let batch = Contacts.new(at.truncate(), light)
+    batch.boots(w.map, at)
+    batch.walker(w, sim.Walker.new(n), at, 0.0, true)
+    batch.pen(w.map, at.truncate(), math.Vec2.X, 1.0, at.z + 1.0)
+    batch.boots(w.map, at.add(math.Vec3.X.scale(125.0)))
+    assert batch.mesh.vertices.len() == 21 && batch.mesh.indices.len() == 54
+    assert batch.mesh.vertices[14].z == at.z + 1.0
+    valid(batch.mesh)
+    let shadow = shade_mesh(light, 24.0, at, MODEL_YAW, 8.0, w.map, .Some(n))
+    valid(shadow)
+    assert shadow.vertices[0].nz < 0.0 && shadow.vertices[4].nz > 0.0
+    assert shadow.vertices[4].nw == 0.0
+}
+
+test "regional vote needs 72 percent and notices expire without retriggering" {
+    let w = sim.World.new(7)
+    let r = w.regions()
+    let other: u32 = 0
+    for i in 1..w.map.len() {
+        if r.at(i) != r.at(0) {
+            other = i
+            break
+        }
+    }
+    assert other > 0
+    let n = Notice.new(r.at(0))
+    n.update(r, [(0, 0.31), (other, 0.5), (other, 0.19)], 0.16)
+    assert n.shown() == .Some(r.at(0)) && n.alpha() == 0.5
+    n.update(r, [(0, 0.25), (other, 0.5), (other, 0.25)], 0.5)
+    assert n.shown().is_none() && n.current == r.at(other)
+    n.update(r, [(0, 0.51), (other, 0.3), (other, 0.19)], 0.5)
+    assert n.banner(r).is_some() && n.alpha() == 1.0
+    n.update(r, [(0, 0.51), (other, 0.3), (other, 0.19)], 2.4)
+    assert n.shown().is_none()
+    let ruin = w.ruins.all()[0].node
+    let f = Found.new(ruin)
+    f.elapsed = 4.625
+    assert f.alpha() == 0.5 && f.shown() == .Some(ruin)
+    if f.banner(w) is .Some(banner) { assert banner.text.starts_with("Found ") && banner.under.is_some() } else { assert false }
+    f.elapsed = 5.0
+    assert f.banner(w).is_none()
+}
+
+priv fn check_model(geo: live3d.Geo) {
+    let before = geo.vertices.clone()
+    let shell = hull(geo, 1.0, 0.6, { v => v.nw != 9.0 })
+    assert !shell.vertices.is_empty()
+    valid(shell)
+    for v in shell.vertices { assert v.nw == INK && v.u == 0.6 && v.a == 255 }
+    let mesh = bake_occlusion(geo, suns_round(8))
+    assert mesh.indices == geo.indices && mesh.vertices.len() == before.len()
+    let shade = false
+    let partial = false
+    let sky = false
+    let trace = Trace.building(geo)
+    assert !trace.step(geo)
+    while !trace.step(geo) {}
+    let building = Trace.finish(move trace)
+    for i in 0..before.len() {
+        let v = mesh.vertices[i]
+        let old = before[i]
+        let b = building.vertices[i]
+        assert v.nw <= old.nw && v.nw >= old.nw - SHADE
+        assert b.a >= 100 && (b.nw.to_u32() & 31) == old.nw.to_u32()
+        assert b.r == old.r && b.g == old.g && b.b == old.b
+        if b.nw >= SOFT.to_f32() && b.u != b.v { partial = true }
+        if v.nw < old.nw { shade = true }
+        if v.a < 255 { sky = true }
+    }
+    assert sky && shade && partial
+    assert geo.vertices == before
+    for course in geo.light_courses {
+        for i in 0..course.faces.len() {
+            let j = (i + 1) % course.faces.len()
+            if j == 0 && !course.closed { continue }
+            for (a, b) in [(1u64, 0u64), (2, 3)] {
+                let l = building.vertices[course.faces[i] + a]
+                let r = building.vertices[course.faces[j] + b]
+                assert l.a == r.a && l.u == r.u && l.v == r.v && l.nw == r.nw
+            }
+        }
+    }
+}
+
+test "bakery occlusion preserves canonical geometry and joins masonry" { check_model(live3d.bakery().geo) }
+test "well occlusion preserves canonical geometry and joins masonry" { check_model(live3d.well().geo) }
+
+test "walk enters facing home, picks HQ, and rejects placement around the player" {
+    let w = sim.World.new(7)
+    let o = Obstacles.new(w)
+    let home = w.buildings[w.hq].node
+    let p = WalkPose.enter(w, o, home)
+    assert o.obstruction(w.map, p.pos) <= 0.0
+    assert !build_clear(w, .Bakery, p.node(w.map), p.pos)
+    assert p.bearing_to(w.map, home).1 == "ahead"
+    let goal = o.buildings[0].origin.add(math.Vec3.Z.scale(8.0))
+    p.look_at(w.map, goal)
+    let cam = p.camera(w.map, math.Vec2.new(1280.0, 720.0))
+    let pixel = cam.project(goal) ?? math.Vec2.ZERO
+    assert length(pixel.sub(math.Vec2.new(640.0, 360.0))) < 0.1
+    assert cam.pick(w.map, o, pixel) == .Some(home)
+    assert cam.matrix()[15].is_finite()
+}
+
+test "input clamps frame time, normalizes diagonals and distinguishes right clicks from drag" {
+    let w = sim.World.new(7)
+    let o = Obstacles {}
+    let regions = w.regions()
+    let pos = point(w.map, w.buildings[w.hq].node).truncate()
+    let walk = Walk.new(WalkPose { pos, focus: pos.add(math.Vec2.X.scale(STEP)) }, w.map, regions)
+    assert !walk.input(w.map, regions, o, Input { w: true, d: true, run: true }, 1.0)
+    assert (length(walk.pose.pos.sub(pos)) - 29.0 * 0.08).abs() < 0.001
+    assert !walk.input(w.map, regions, o, Input { pressed: true, right: true, up: true }, 0.05)
+    assert walk.pose.yaw < 0.0 && walk.pose.pitch > 0.0
+    assert walk.input(w.map, regions, o, Input { released: true }, 0.01)
+    assert !walk.input(w.map, regions, o, Input { pressed: true }, 0.01)
+    assert !walk.input(w.map, regions, o, Input { held: true, mouse: math.Vec2.new(100.0, 500.0) }, 0.01)
+    assert walk.pose.pitch == -1.4
+    assert !walk.input(w.map, regions, o, Input { released: true, mouse: math.Vec2.new(100.0, 500.0) }, 0.01)
+    walk.pose.look_up(90.0)
+    assert walk.pose.pitch == 1.3
+    assert walk.pose.circle(w.map, o, 90.0, .Some(1.0))
+    assert (length(walk.pose.pos.sub(walk.pose.focus)) - STEP).abs() < 0.001
+}
+
+test "a nearby ruin is found once" {
+    let w = sim.World.new(7)
+    let o = Obstacles.new(w)
+    let n = w.ruins.all()[0].node
+    let p = WalkPose { pos: point(w.map, n).truncate(), focus: math.Vec2.ZERO }
+    assert p.sighted_ruin(w, o) == .Some(n)
+    w.found.push(n)
+    assert p.sighted_ruin(w, o).is_none()
+}
+
+test "walk graph routes around the castle and gives reachable landmark stands" {
+    let w = sim.World.new(7)
+    let o = Obstacles.new(w)
+    let start = w.map.node(33, 34)
+    let p = WalkPose { pos: point(w.map, start).truncate(), focus: math.Vec2.ZERO }
+    let edges = p.walk_grid(w.map, o)
+    let hq = w.buildings[w.hq].node
+    assert edges[hq] == 0
+    let (order, parent) = routes(w.map, start, edges)
+    assert parent[start] == start && parent[hq] == std.u32.MAX
+    assert order.contains(w.map.node(31, 30)) && order.contains(w.map.node(30, 32))
+    let regions = w.regions()
+    let (entries, views) = p.landmark_views(w, o, regions, edges)
+    assert entries.len() == regions.all().len() && views.len() == w.ruins.all().len()
+    for i in 0..views.len() {
+        if views[i] is .Some((n, pitch)) {
+            let at = point(w.map, n).truncate()
+            let target = w.ruins.all()[i].node
+            let pose = WalkPose { pos: at, focus: math.Vec2.ZERO, yaw: angle(point(w.map, target).truncate().sub(at)), pitch }
+            let hit = o.hit(w.map, pose.eye(w.map), pose.direction()) ?? std.u32.MAX
+            assert hit < w.map.len()
+            assert w.ruins.at(hit) is .Some(r) && r.node == target
+        } else { assert false }
+    }
+}
+
+test "steering respects focus, future footprints and flag connectivity" {
+    let w = sim.World.new(7)
+    let o = Obstacles.new(w)
+    let p = WalkPose.enter(w, o, w.buildings[w.hq].node)
+    let edges = p.walk_grid(w.map, o)
+    let d = w.flag_dijkstra(w.hq_flag()).dist
+    let focus = Focus.parse(w.map, [32, 29, 32, 33, -1, 4, 31, 28, 9]) ?? Focus { near: 0 }
+    assert focus.near == w.map.node(32, 29) && focus.to.len() == 2
+    assert Focus.parse(w.map, [64, 0]).is_none() && Focus.parse(w.map, [32]).is_none()
+    let sites = p.build_sites(w, o, edges, d, .Farm)
+    assert !sites.is_empty() && sites.len() <= 32
+    for (n, s) in sites {
+        assert w.can_place(.Farm, n) && build_clear(w, .Farm, n, point(w.map, s).truncate())
+    }
+    let flags = p.open_flag_sites(w, o, edges, focus)
+    assert !flags.is_empty() && flags.len() <= 32
+    assert p.flag_sites(w, o, edges).is_empty()
+    let gate = w.flags[w.hq_flag()].node
+    let targets = p.road_targets(w, o, edges, gate, d, [gate, 0])
+    assert targets.missing == [(gate,"road start"), (0,"no flag")]
+    let cam = p.camera(w.map, math.Vec2.new(960.0, 540.0))
+    assert cam.agent_positions(w, o).len() == w.map.len()
+}
+
+test "animal atlas uses true bearings, mirrored strides, anchored feet and a stable rack" {
+    let at = math.Vec3.new(19.0, -8.0, 2.0)
+    for i in 0..BEARINGS {
+        let yaw = i.to_f32() / BEARINGS.to_f32() * std.f32.TAU
+        let f = Facing.new(at.add(math.Vec3.X.scale(13.0)), at, yaw)
+        assert f.row == std.num.min(i, BEARINGS - i)
+        assert f.mirror == (i > BEARINGS / 2)
+        assert f.phase(0) == (if f.mirror { 2 } else { 0 })
+        assert f.phase(STAND) == STAND && f.phase(vox.GRAZE) == vox.GRAZE
+        let q = f.draw(.PackDonkey, STAND, math.Vec3.Y, 1.0)
+        assert (q.vertices[0].z - at.z - 10.4).abs() < 0.0001
+        assert (q.vertices[0].y > at.y) == f.mirror
+        let load = f.rack(math.Vec2.new(-1.0, 0.0), 1.0, .Log)
+        assert (load.x < at.x) == (f.row <= 6)
+    }
+    assert column(.Stag, vox.GRAZE) == ANIMAL_COLS - 2 && column(.Deer, vox.GRAZE) == ANIMAL_COLS - 1
+    assert stride(false, 0.7) == STAND && stride(true, 0.75) == 3
+}
+
+test "demo actors produce valid quads, feet and clothing layers" {
+    let w = sim.World.new(7)
+    let _ = sim.scenario.build_demo_economy(mut w)
+    let eye = point(w.map, w.buildings[w.hq].node)
+    let v = FolkView { eye, forward: math.Vec2.Y, alpha: 0.5, seconds: 1.0 }
+    let sprites = [WareSprite.new(pixfolk.ware(kind)) for kind in sim.WARES]
+    let batch = folk(w, herds.Herds.new(), v, { kind => sprites[kind.idx()] }, { _ => true })
+    assert !batch.draws.is_empty() && !batch.contacts.mesh.vertices.is_empty()
+    valid(batch.contacts.mesh)
+    let people = false
+    for q in batch.draws {
+        if q.texture == .Settlers { people = true }
+        for corner in q.vertices {
+            assert corner.u >= 0.0 && corner.u <= 1.00001
+            assert corner.v >= 0.0 && corner.v <= 1.00001
+        }
+    }
+    assert people
+}
+
+test "the drawn shore stops a walker before reaching the nearest water tile" {
+    let w = sim.World.new(7)
+    let o = Obstacles.new(w)
+    let land = w.map.node(12, 12)
+    let sea = land + 1
+    w.map.terrain[land] = .Grass
+    w.map.terrain[sea] = .Water
+    w.map.height[land] = 8
+    w.map.height[sea] = 8
+    w.map.object.set(land, .None)
+    w.map.object.set(sea, .None)
+    let a = point(w.map, land)
+    let b = point(w.map, sea)
+    let last: f32 = 0.0
+    for k in 0..=40 {
+        let t = k.to_f32() / 40.0
+        let p = a.lerp(b, t).truncate()
+        let submerged = water(w.map, p).is_some()
+        if !submerged { last = t }
+        assert (o.obstruction(w.map, p) >= 100000.0) == submerged
+    }
+    assert last > 0.1 && last < 0.35
+    let dry = a.lerp(b, last).truncate()
+    assert o.slide(w.map, dry, math.Vec2.X) == dry
+    assert o.hit(w.map, b.add(math.Vec3.Z.scale(EYE)), math.Vec3.Z.scale(-1.0)) == .Some(sea)
+}
+
+test "a tree appearing underfoot permits escape and a wall blocks the first slide" {
+    let w = sim.World.new(7)
+    let o = Obstacles.new(w)
+    let stuck = math.Vec2.new(604.9, -499.58063)
+    let corner = point(w.map, w.map.node(33, 31)).truncate()
+    assert o.obstruction(w.map, stuck) <= 0.0 && o.obstruction(w.map, stuck.lerp(corner, 0.05)) > 0.5
+    assert o.slide(w.map, stuck, live3d.unit2(corner.sub(stuck)).scale(0.5)) == stuck
+    let pose = WalkPose { pos: stuck, focus: corner }
+    assert (pose.walk_grid(w.map, o)[w.map.node(34, 32)] & (1u16 << sim.NW.to_u16())) == 0
+    let node = w.map.node(33, 34)
+    let pos = point(w.map, node).truncate()
+    w.map.object.set(node, .Tree { age: 1 })
+    assert o.obstruction(w.map, pos) > 0.0
+    assert o.slide(w.map, pos, math.Vec2.X) == pos.add(math.Vec2.X)
+    assert o.slide(w.map, pos.add(math.Vec2.X), math.Vec2.new(-1.0, 1.0)) == pos.add(math.Vec2.ONE)
+}
+
+test "a ridge of trees hides a ruin beyond proximity but a clear ray discovers it" {
+    let w = sim.World.new(7)
+    let o = Obstacles.new(w)
+    let ruin = w.ruins.all()[0].node
+    let (x, y) = w.map.xy(ruin)
+    let sign: i32 = if x < 32 { 1 } else { -1 }
+    let distance = w.ruins.all()[0].kind.radius().to_i32() + 5
+    let n = w.map.node((x.to_i32() + sign * distance).to_u32(), y)
+    let tree = w.map.node((x.to_i32() + sign * (distance - 1)).to_u32(), y)
+    for k in 0..=distance {
+        let node = w.map.node((x.to_i32() + sign * k).to_u32(), y)
+        w.map.terrain[node] = .Grass
+        w.map.height[node] = w.map.height[ruin]
+        w.map.object.set(node, .None)
+    }
+    let p = WalkPose { pos: point(w.map, n).truncate(), focus: point(w.map, ruin).truncate() }
+    p.look_at(w.map, point(w.map, ruin).add(math.Vec3.Z.scale(0.5)))
+    assert p.sighted_ruin(w, o) == .Some(ruin)
+    w.map.object.set(tree, .Tree { age: sim.TREE_MATURE })
+    assert p.sighted_ruin(w, o).is_none()
+}
+
+test "contact follows raised busy road edges over a hollow" {
+    let w = sim.World.new(7)
+    let _ = sim.scenario.build_demo_economy(mut w)
+    let a = w.roads[0].path[1]
+    let b = w.roads[0].path[0]
+    let walker = sim.Walker.new(a)
+    walker.next = .Some(b)
+    for h in mut w.map.height { h = 8 }
+    w.map.height[a] = 7
+    w.map.height[b] = 7
+    let origin = point(w.map, a)
+    let end = point(w.map, b)
+    let direction = live3d.unit2(end.sub(origin).truncate())
+    let at = origin.lerp(end, 0.5)
+    for busy in [false, true] {
+        w.roads[0].donkey = if busy { .Some(0) } else { .None }
+        let floor = Floor.under(w, walker, at, direction)
+        let vertices = fan(w.map, at, math.Vec2.X, BOOTS, floor)
+        let half = ROAD_HALF * (if busy { BUSY_SCALE } else { 1.0 })
+        assert (vertices[0].z - (at.z + ROAD_TOP + 1.3 * half / ROW)).abs() < 0.001
+    }
+}
+
+test "soft light retains all three bit planes at either end of the day" {
+    for level in 0u32..=7 {
+        let sun = [0u32; 17]
+        sun[0] = level
+        sun[16] = 7 - level
+        let planes = sun_planes(sun, 7)
+        for bit in [0u32, 8, 16] {
+            let lo = (planes[0] >> bit) & 1
+            let mid = (planes[1] >> bit) & 1
+            let hi = (planes[2] >> bit) & 1
+            assert lo + 2 * mid + 4 * hi == (if bit == 0 { level } else if bit == 16 { 7 - level } else { 0 })
+        }
+    }
+}
+
+test "bevels copy face lighting and empty models are safe" {
+    let g = live3d.Geo.new()
+    assert bake_building(g).vertices.is_empty()
+    live3d.block(mut g, .Granite, 1.0, math.Vec3.ZERO, math.Vec3.new(2.0, 3.0, 4.0), 0.15)
+    g.light_blocks.push(0)
+    let mesh = bake_building(g)
+    let indices = live3d.bevel_corners()
+    for i in 0..72 {
+        let v = mesh.vertices[24 + i]
+        let source = mesh.vertices[indices[i]]
+        assert v.nw == source.nw && v.u == source.u && v.v == source.v && v.a == source.a
+        assert v.nw >= SOFT.to_f32()
+    }
+    assert hull(g, 5.0, 1.0, { _ => true }).indices.is_empty()
+    assert hull(g, 1.0, 1.0, { _ => false }).indices.is_empty()
+    for v in clear(g).vertices { assert v.a == 255 }
+}
+
+test "map entry selects the nearest node and drives found and region fades" {
+    let w = sim.World.new(7)
+    let regions = w.regions()
+    let o = Obstacles.new(w)
+    let nodes = scene.node_positions(w.map)
+    let hq = w.buildings[w.hq].node
+    let walk = Walk.enter(w, regions, o, nodes, nodes[hq])
+    assert walk.pose.focus == point(w.map, hq).truncate()
+    let ruin = w.ruins.all()[0].node
+    walk.show_found(ruin)
+    for _ in 0..5 { let _ = walk.input(w.map, regions, o, Input {}, 0.08) }
+    assert walk.notice.shown().is_some()
+    if walk.found is .Some(f) { assert f.shown() == .Some(ruin) } else { assert false }
+}
+
+test "a delivery road cannot be planned through the future farm" {
+    let w = sim.World.new(7)
+    let site = w.map.node(33, 36)
+    let gate = w.building_gate(.Farm, site) ?? 0
+    let hq = w.flags[w.hq_flag()].node
+    let dist = w.flag_dijkstra(w.hq_flag()).dist
+    assert connectable(w, dist, .Farm, site, { n => n == hq })
+    assert !connectable(w, dist, .Farm, site, { _ => false })
+    let ns = w.map.neighbors(gate)
+    let footprint = w.footprint(sim.BuildingKind.Farm.size(), site)
+    for n in ns.items() {
+        if n != site && !footprint.contains(n) { w.map.object.set(n, .Field { age: 0 }) }
+    }
+    assert w.can_place(.Farm, site) && w.find_road_path(hq, gate).is_some()
+    assert !connectable(w, dist, .Farm, site, { _ => true })
+}
+
+test "rock extents use the narrowest shape and tallest top, ignoring scree" {
+    let a = live3d.Geo.new()
+    let b = live3d.Geo.new()
+    a.vertices.push(scene.SceneLitVertex { x: 9.0, y: 0.0, z: 0.7 })
+    a.vertices.push(scene.SceneLitVertex { x: 3.0, y: 4.0, z: 6.0 })
+    b.vertices.push(scene.SceneLitVertex { x: 7.0, y: 0.0, z: 8.0 })
+    let variants = [a, b]
+    let extents = rock_extent(variants)
+    assert extents == (5.0 * NATURE_SCALE, 8.0 * NATURE_SCALE)
+    let o = Obstacles {}
+    o.rocks[1] = extents
+    assert o.rock(3) == extents && o.rock(4) == extents
+    assert o.rock(0) == o.rock(1) && o.rock(255) == o.rock(8)
+}
+
+test "all four ruin footprints preserve gaps and the entrance to the shrine" {
+    assert ruin_circles(.Watchtower).len() == 10
+    assert ruin_circles(.HarbourLight).len() == 13
+    assert ruin_circles(.StoneRing).len() == 8
+    let shrine = ruin_circles(.Shrine)
+    assert shrine.len() == 66
+    let gate = rotate(axis(-std.f32.PI / 4.0), math.Vec2.new(0.0, -1.0))
+    for (c, r) in shrine { assert length(c.sub(gate)) > r + BODY * 0.5 }
+}

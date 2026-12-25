@@ -1,0 +1,473 @@
+/// Walk lighting is baked once per pose. The source vertices retain part and grain for
+/// the atlas and for the ink shell. Only Trace.mesh receives sky and sun visibility.
+namespace walk
+
+pub const SHADE: f32 = 0.45
+pub const INK: f32 = 11.0
+priv const SOFT: u32 = 1 << 22
+
+pub fn suns_round(count: u64) -> Vec<math.Vec3> {
+    let sun = live3d.unit3(live3d.SUN)
+    let r = length(sun.truncate())
+    [axis(i.to_f32() / count.to_f32() * std.f32.TAU).scale(r).extend(sun.z) for i in 0..count]
+}
+
+priv fn span(v: math.Vec3) -> f32 { v.x.max(v.y).max(v.z) }
+priv fn unit_or(v: math.Vec3, fallback: math.Vec3) -> math.Vec3 {
+    let n = live3d.unit3(v)
+    if n == math.Vec3.ZERO { fallback } else { n }
+}
+
+/// Quantized position and orientation, or a wall plane and in-plane coordinates.
+@derive(Copy, Eq, Hash)
+priv struct Key {
+    x: i32
+    y: i32
+    z: i32
+    a: i32
+    b: i32 = 0
+    c: i32 = 0
+}
+
+priv fn quant(f: f32) -> i32 { (f * 64.0).round().to_i32() }
+
+priv fn corner_key(v: scene.SceneLitVertex, ink: bool) -> Key {
+    let p = live3d.position(v)
+    if ink { return Key { x: quant(p.x), y: quant(p.y), z: quant(p.z), a: v.a.to_i32() } }
+    let n = unit_or(live3d.normal(v), math.Vec3.Z).scale(2.0)
+    Key { x: quant(p.x), y: quant(p.y), z: quant(p.z), a: n.x.round().to_i32(), b: n.y.round().to_i32(), c: n.z.round().to_i32() }
+}
+
+/// Draw with front faces culled. The vertex shader extrudes each smoothed part by width.
+pub fn hull(geo: live3d.Geo, least: f32, width: f32, keep: scene.SceneLitVertex -> bool) -> Mesh {
+    let smooth: Map<Key, math.Vec3> = Map.new()
+    let lo = [math.Vec3.splat(std.f32.MAX); 256]
+    let hi = [math.Vec3.splat(std.f32.MIN); 256]
+    for v in geo.vertices {
+        let key = corner_key(v, true)
+        let n = smooth.lookup(key) ?? math.Vec3.ZERO
+        smooth.insert(key, n.add(live3d.normal(v)))
+        lo[v.a] = lo[v.a].min(live3d.position(v))
+        hi[v.a] = hi[v.a].max(live3d.position(v))
+    }
+    let mesh = Mesh {}
+    for i in 0..geo.indices.len() / 3 {
+        let tri = geo.indices.view_of()[3 * i..3 * i + 3]
+        let accepted = true
+        for id in tri {
+            let v = geo.vertices[id]
+            if !keep(v) || span(hi[v.a].sub(lo[v.a])) < least { accepted = false }
+        }
+        if !accepted { continue }
+        for id in tri {
+            let v = geo.vertices[id]
+            let n = live3d.unit3(smooth.lookup(corner_key(v, true)) ?? math.Vec3.ZERO)
+            mesh.push(scene.SceneLitVertex { x: v.x, y: v.y, z: v.z, u: width, r: 52, g: 30, b: 20, nx: n.x, ny: n.y, nz: n.z, nw: INK })
+        }
+    }
+    mesh
+}
+
+pub fn clear(geo: live3d.Geo) -> Mesh {
+    let vertices = geo.vertices.clone()
+    for v in mut vertices { v.a = 255 }
+    Mesh { vertices, indices: geo.indices.clone() }
+}
+
+/// A bit per voxel of the model's surface, with a two-cell margin at the low end.
+priv struct Grid {
+    lo: math.Vec3
+    cell: f32
+    reach: f32
+    size: [i32; 3]
+    solid: Vec<u64>
+}
+
+priv fn Grid.new(geo: live3d.Geo) -> Grid {
+    let (low, hi) = geo.bounds()
+    let extent = span(hi.sub(low))
+    if !(extent > 0.0001) {
+        return Grid { lo: low, cell: 1.0, reach: 0.0, size: [0; 3], solid: [] }
+    }
+    let cells = (extent / 0.35).ceil().clamp(64.0, 192.0)
+    let cell = extent / cells
+    let lo = low.sub(math.Vec3.splat(cell * 2.0))
+    let d = hi.sub(lo)
+    let size = [(d.x / cell).ceil().to_i32() + 3, (d.y / cell).ceil().to_i32() + 3, (d.z / cell).ceil().to_i32() + 3]
+    let bits = (size[0] * size[1] * size[2]).to_u64()
+    Grid { lo, cell, reach: 28.0 * (cells / 64.0), size, solid: Vec.filled((bits + 63) / 64, 0) }
+}
+
+priv fn len3(v: math.Vec3) -> f32 { v.dot(v).sqrt() }
+
+priv fn Grid.fill(mut grid: Grid, a: math.Vec3, b: math.Vec3, c: math.Vec3) {
+    let ab = b.sub(a)
+    let ac = c.sub(a)
+    let longest = len3(ab).max(len3(ac)).max(len3(c.sub(b)))
+    let steps = (longest / (grid.cell * 0.5)).ceil().max(1.0).to_u64()
+    let size = grid.size
+    for i in 0..=steps {
+        let start = a.add(ab.scale(i.to_f32() / steps.to_f32()))
+        for j in 0..=steps - i {
+            let q = start.add(ac.scale(j.to_f32() / steps.to_f32())).sub(grid.lo)
+            if q.x < 0.0 || q.y < 0.0 || q.z < 0.0 { continue }
+            let (x, y, z) = ((q.x / grid.cell).to_i32(), (q.y / grid.cell).to_i32(), (q.z / grid.cell).to_i32())
+            if x < size[0] && y < size[1] && z < size[2] {
+                let k = ((z * size[1] + y) * size[0] + x).to_u64()
+                grid.solid[k >> 6] |= 1u64 << (k & 63)
+            }
+        }
+    }
+}
+
+/// Amanatides-Woo traversal, preserving the Z then Y then X tie order at cell edges.
+priv fn Grid.open(grid: Grid, p: math.Vec3, dir: math.Vec3) -> bool {
+    let rel = p.sub(grid.lo)
+    let q = [rel.x / grid.cell, rel.y / grid.cell, rel.z / grid.cell]
+    let d = [dir.x, dir.y, dir.z]
+    let at = [0i32; 3]
+    let step = [0i32; 3]
+    let next = [std.f32.MAX; 3]
+    let delta = [std.f32.MAX; 3]
+    for i in 0..3 {
+        at[i] = q[i].floor().to_i32()
+        if d[i] > 0.0 {
+            step[i] = 1
+            next[i] = (at[i].to_f32() + 1.0 - q[i]) / d[i]
+            delta[i] = 1.0 / d[i]
+        } else if d[i] < 0.0 {
+            step[i] = -1
+            next[i] = (q[i] - at[i].to_f32()) / -d[i]
+            delta[i] = -1.0 / d[i]
+        }
+    }
+    let size = grid.size
+    loop {
+        if at[0] < 0 || at[0] >= size[0] || at[1] < 0 || at[1] >= size[1] || at[2] < 0 || at[2] >= size[2] { return true }
+        let k = ((at[2] * size[1] + at[1]) * size[0] + at[0]).to_u64()
+        if ((grid.solid[k >> 6] >> (k & 63)) & 1) != 0 { return false }
+        let i: u64 = if next[0] < next[1] { if next[0] < next[2] { 0 } else { 2 } } else if next[1] < next[2] { 1 } else { 2 }
+        if next[i] > grid.reach { return true }
+        at[i] += step[i]
+        next[i] += delta[i]
+    }
+}
+
+priv fn Grid.mask(grid: Grid, origin: math.Vec3, dirs: [math.Vec3]) -> u32 {
+    let mask: u32 = 0
+    for i in 0..dirs.len() { if grid.open(origin, dirs[i]) { mask |= 1u32 << i.to_u32() } }
+    mask
+}
+
+@derive(Copy)
+priv struct Corner {
+    position: math.Vec3
+    normal: math.Vec3 = math.Vec3.ZERO
+    visibility: Option<(u32, u32)> = .None
+}
+
+pub struct Trace {
+    pub mesh: Mesh
+    grid: Grid
+    sky: Vec<math.Vec3>
+    suns: Vec<math.Vec3>
+    architecture: bool
+    keys: Map<Key, u64> = Map.new()
+    corners: Vec<Corner> = []
+    ids: Vec<u64> = []
+    triangles: u64 = 0
+    lit: u64 = 0
+    courses_done: bool = false
+    walls: Walls = Walls {}
+    pub done: bool = false
+}
+
+pub fn Trace.new(geo: live3d.Geo, suns: [math.Vec3], architecture: bool = false) -> Trace requires suns.len() <= 32 && (!architecture || suns.len() == sunlight.SAMPLES) {
+    let grid = Grid.new(geo)
+    let done = grid.solid.is_empty()
+    Trace {
+        mesh: Mesh { vertices: geo.vertices.clone(), indices: geo.indices.clone() }
+        grid, sky: bake.sky_directions(), suns: [live3d.unit3(s) for s in suns], architecture, done
+    }
+}
+
+pub fn Trace.building(geo: live3d.Geo) -> Trace { Trace.new(geo, sunlight.directions(), true) }
+
+priv fn Trace.group(mut t: Trace, v: scene.SceneLitVertex) {
+    let key = corner_key(v, false)
+    let id = t.keys.lookup(key) ?? t.corners.len()
+    if id == t.corners.len() {
+        t.keys.insert(key, id)
+        t.corners.push(Corner { position: live3d.position(v) })
+    }
+    let n = t.corners[id].normal
+    t.corners[id].normal = n.add(live3d.unit3(live3d.normal(v)))
+    t.ids.push(id)
+}
+
+priv fn Trace.light(mut t: Trace, i: u64) {
+    let id = t.ids[i]
+    if t.corners[id].visibility.is_none() {
+        let dir = unit_or(t.corners[id].normal, math.Vec3.Z)
+        let clearance = dir.x.abs() + dir.y.abs() + dir.z.abs() + 0.25
+        let origin = t.corners[id].position.add(dir.scale(t.grid.cell * clearance))
+        t.corners[id].visibility = .Some((t.grid.mask(origin, t.sky), t.grid.mask(origin, t.suns)))
+    }
+    let (sky, sun) = t.corners[id].visibility ?? (0, 0)
+    let n = unit_or(live3d.normal(t.mesh.vertices[i]), math.Vec3.Z)
+    let seen: f32 = 0.0
+    let total: f32 = 0.0
+    for j in 0..t.sky.len() {
+        let weight = n.dot(t.sky[j])
+        if weight > 0.0 {
+            total += weight
+            if (sky & (1u32 << j.to_u32())) != 0 { seen += weight }
+        }
+    }
+    let under = (-n.z).max(0.0)
+    let bounce = 0.75 * under * under
+    let fraction: f32 = if total + bounce > 0.0 { (seen + bounce) / (total + bounce) } else { 1.0 }
+    if t.architecture {
+        t.mesh.vertices[i].nw += (sun * 32).to_f32()
+        t.mesh.vertices[i].a = 100 + (fraction * 155.0).to_u8()
+    } else {
+        t.mesh.vertices[i].a = (fraction * 255.0).round().to_u8()
+        let facing: u32 = 0
+        let lit: u32 = 0
+        for j in 0..t.suns.len() {
+            if n.dot(t.suns[j]) > 0.0 {
+                facing += 1
+                lit += (sun >> j.to_u32()) & 1
+            }
+        }
+        if facing > 0 { t.mesh.vertices[i].nw -= SHADE * (1.0 - lit.to_f32() / facing.to_f32()) }
+    }
+}
+
+/// Advance one bounded batch against the same immutable source pose.
+pub fn Trace.step(mut t: Trace, geo: live3d.Geo) -> bool {
+    if t.done { return true }
+    let triangles = geo.indices.len() / 3
+    if t.triangles < triangles {
+        let end = std.num.min(t.triangles + 512, triangles)
+        for i in t.triangles..end {
+            let a = live3d.position(geo.vertices[geo.indices[i * 3]])
+            let b = live3d.position(geo.vertices[geo.indices[i * 3 + 1]])
+            let c = live3d.position(geo.vertices[geo.indices[i * 3 + 2]])
+            t.grid.fill(a, b, c)
+        }
+        t.triangles = end
+        return false
+    }
+    let count = geo.vertices.len()
+    if t.ids.len() < count {
+        for i in t.ids.len()..std.num.min(t.ids.len() + 2048, count) { t.group(geo.vertices[i]) }
+        return false
+    }
+    let end = std.num.min(t.lit + 256, count)
+    for i in t.lit..end { t.light(i) }
+    t.lit = end
+    if end < count { return false }
+    if t.architecture {
+        if !t.courses_done {
+            for course in geo.light_courses { light_course(mut t.mesh, course) }
+            t.courses_done = true
+            return false
+        }
+        if !t.walls.step(geo, mut t.mesh) { return false }
+        for (start, pair) in geo.light_bevels {
+            for i in 0..8 { copy_light(mut t.mesh, pair[if i % 4 == 1 || i % 4 == 2 { 1u64 } else { 0 }], start + i) }
+        }
+    }
+    t.done = true
+    true
+}
+
+pub fn Trace.finish(move t: Trace) -> Mesh requires t.done { t.mesh }
+
+pub fn bake_occlusion(geo: live3d.Geo, suns: [math.Vec3]) -> Mesh {
+    let trace = Trace.new(geo, suns)
+    while !trace.step(geo) {}
+    Trace.finish(move trace)
+}
+
+pub fn bake_building(geo: live3d.Geo) -> Mesh {
+    let trace = Trace.building(geo)
+    while !trace.step(geo) {}
+    Trace.finish(move trace)
+}
+
+priv fn copy_light(mut mesh: Mesh, src: u64, dst: u64) {
+    let v = mesh.vertices[src]
+    mesh.vertices[dst].a = v.a
+    mesh.vertices[dst].nw = v.nw
+    mesh.vertices[dst].u = v.u
+    mesh.vertices[dst].v = v.v
+}
+
+/// Three bit planes carry sevenths of sunlight at all seventeen hours.
+priv struct Blend {
+    weight: u32 = 0
+    sky: u32 = 0
+    sun: [u32; 17] = [0; 17]
+}
+
+priv fn traced(v: scene.SceneLitVertex) -> (u32, u32) { (v.a.to_u32(), v.nw.to_u32() >> 5) }
+
+priv fn Blend.add(mut blend: Blend, w: u32, light: (u32, u32)) {
+    if w == 0 { return }
+    blend.weight += w
+    blend.sky += w * light.0
+    for bit in 0u32..17 { blend.sun[bit] += w * ((light.1 >> bit) & 1) }
+}
+
+pub fn sun_planes(sun: [u32; 17], weight: u32) -> [u32; 3] requires weight > 0 {
+    let planes = [0u32; 3]
+    for bit in 0u32..17 {
+        let level = (sun[bit] * 7 + weight / 2) / weight
+        for k in 0u32..3 { planes[k] |= ((level >> k) & 1) << bit }
+    }
+    planes
+}
+
+priv fn Blend.write(blend: Blend, mut v: scene.SceneLitVertex) {
+    let planes = sun_planes(blend.sun, blend.weight)
+    v.a = ((blend.sky + blend.weight / 2) / blend.weight).to_u8()
+    v.nw = (SOFT | (planes[0] << 5) | (v.nw.to_u32() & 31)).to_f32()
+    v.u = planes[1].to_f32()
+    v.v = planes[2].to_f32()
+}
+
+/// Opposite winding at the top of a course. Snapshot all samples before writing either
+/// copy of a joint, and wrap the kernel only on a closed ring.
+priv fn edge(course: live3d.LightCourse, i: u64, row: u64, end: bool) -> u64 {
+    course.faces[i] + row + (if (row == 2) != end { 1 } else { 0 })
+}
+
+priv fn light_course(mut mesh: Mesh, course: live3d.LightCourse) {
+    let count = course.faces.len()
+    if count == 0 { return }
+    let radius = std.num.clamp(count / 8, 3, 6).to_i64()
+    for row in [0u64, 2] {
+        let samples: Vec<[(u32, u32); 2]> = []
+        for i in 0..count {
+            samples.push([traced(mesh.vertices[edge(course, i, row, false)]), traced(mesh.vertices[edge(course, i, row, true)])])
+        }
+        let joints = if course.closed { count } else { count + 1 }
+        for i in 0..joints {
+            let blend = Blend {}
+            for offset in -radius..radius {
+                let j = i.to_i64() + offset
+                let size = count.to_i64()
+                if !course.closed && (j < 0 || j >= size) { continue }
+                let weight = (radius - std.num.max(offset, -offset - 1)).to_u32()
+                for light in samples[((j % size + size) % size).to_u64()] { blend.add(weight, light) }
+            }
+            if i < count { blend.write(mut mesh.vertices[edge(course, i, row, false)]) }
+            if i > 0 || course.closed { blend.write(mut mesh.vertices[edge(course, (i + count - 1) % count, row, true)]) }
+        }
+    }
+}
+
+priv struct Place {
+    at: math.Vec2
+    light: (u32, u32)
+    vertices: Vec<u64> = []
+}
+
+priv struct Plane {
+    keys: Map<Key, u64> = Map.new()
+    row: Vec<Place> = []
+}
+
+priv struct Walls {
+    keys: Map<Key, u64> = Map.new()
+    planes: Vec<Plane> = []
+    grouped: u64 = 0
+    sorted: bool = false
+    plane: u64 = 0
+    place: u64 = 0
+    bevelled: u64 = 0
+}
+
+priv fn Walls.group(mut walls: Walls, v: scene.SceneLitVertex, i: u64) {
+    let n = live3d.normal(v)
+    let p = live3d.position(v)
+    let across = unit_or(math.Vec3.Z.cross(n), math.Vec3.X)
+    let at = math.Vec2.new(p.dot(across), p.dot(n.cross(across)))
+    let key = Key { x: quant(n.x), y: quant(n.y), z: quant(n.z), a: quant(p.dot(n)) }
+    let id = walls.keys.lookup(key) ?? walls.planes.len()
+    if id == walls.planes.len() {
+        walls.keys.insert(key, id)
+        walls.planes.push(Plane {})
+    }
+    let place = Key { x: quant(at.x), y: quant(at.y), z: 0, a: 0 }
+    let k = walls.planes[id].keys.lookup(place) ?? walls.planes[id].row.len()
+    if k == walls.planes[id].row.len() {
+        walls.planes[id].keys.insert(place, k)
+        walls.planes[id].row.push(Place { at, light: traced(v) })
+    }
+    walls.planes[id].row[k].vertices.push(i)
+}
+
+priv fn blend_at(row: [Place], at: math.Vec2) -> Blend {
+    let blend = Blend {}
+    let lo: u64 = 0
+    let hi = row.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if row[mid].at.x < at.x - 1.1 { lo = mid + 1 } else { hi = mid }
+    }
+    for i in lo..row.len() {
+        if row[i].at.x > at.x + 1.1 { break }
+        let d = row[i].at.sub(at)
+        let far = length(math.Vec2.new(d.x / 1.1, d.y / 0.42))
+        blend.add(((1.0 - far).max(0.0) * 64.0).to_u32(), row[i].light)
+    }
+    blend
+}
+
+priv fn Walls.step(mut walls: Walls, geo: live3d.Geo, mut mesh: Mesh) -> bool {
+    let faces = geo.light_faces.len()
+    let quads = faces + geo.light_blocks.len() * 6
+    if walls.grouped < quads {
+        let end = std.num.min(walls.grouped + 768, quads)
+        for i in walls.grouped..end {
+            let first = if i < faces { geo.light_faces[i] } else { geo.light_blocks[(i - faces) / 6] + (i - faces) % 6 * 4 }
+            for k in first..first + 4 { walls.group(mesh.vertices[k], k) }
+        }
+        walls.grouped = end
+        return false
+    }
+    if !walls.sorted && !walls.planes.is_empty() {
+        for plane in mut walls.planes {
+            plane.row.sort_by({ a, b => if a.at.x < b.at.x { .Less } else if a.at.x > b.at.x { .Greater } else { .Equal } })
+        }
+        walls.sorted = true
+        return false
+    }
+    let left: u64 = 512
+    while left > 0 && walls.plane < walls.planes.len() {
+        let row = walls.planes[walls.plane].row
+        let end = std.num.min(walls.place + left, row.len())
+        for i in walls.place..end {
+            let blend = blend_at(row, row[i].at)
+            for id in row[i].vertices { blend.write(mut mesh.vertices[id]) }
+        }
+        left -= end - walls.place
+        walls.place = end
+        if end == row.len() {
+            walls.plane += 1
+            walls.place = 0
+        }
+    }
+    if left == 0 { return false }
+    let end = std.num.min(walls.bevelled + 256, geo.light_blocks.len())
+    let faces_at_corner = live3d.bevel_corners()
+    for i in walls.bevelled..end {
+        let block = geo.light_blocks[i]
+        for k in 0..72 { copy_light(mut mesh, block + faces_at_corner[k], block + 24 + k) }
+    }
+    walls.bevelled = end
+    end == geo.light_blocks.len()
+}

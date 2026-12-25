@@ -1,0 +1,89 @@
+namespace walk
+
+@derive(Copy)
+pub struct Look {
+    pub grass: math.Vec3
+    pub fir_share: f32
+}
+
+priv fn profile(kind: sim.RegionKind) -> math.Vec4 {
+    match kind {
+        .Seat => math.Vec4.new(142.0, 164.0, 88.0, 0.24)
+        .Lakeshore => math.Vec4.new(150.0, 167.0, 104.0, 0.12)
+        .Highland => math.Vec4.new(125.0, 148.0, 103.0, 0.88)
+        .Woodland => math.Vec4.new(110.0, 151.0, 81.0, 0.36)
+        .Meadow => math.Vec4.new(161.0, 174.0, 85.0, 0.05)
+    }
+}
+
+/// Feather both grass colour and tree mix twice across region borders.
+pub fn looks(map: sim.Map, regions: sim.Regions) -> Vec<Look> {
+    let field = [profile(regions.place(regions.at(n)).kind) for n in 0..map.len()]
+    for _ in 0..2 {
+        let next: Vec<math.Vec4> = Vec.with_capacity(field.len())
+        for n in 0..map.len() {
+            let sum = field[n].scale(2.0)
+            let ns = map.neighbors(n)
+            for m in ns.items() { sum = sum.add(field[m]) }
+            next.push(sum.scale(1.0 / (2.0 + ns.items().len().to_f32())))
+        }
+        field = next
+    }
+    [Look { grass: v.truncate(), fir_share: v.w } for v in field]
+}
+
+pub struct Banner {
+    pub text: str
+    pub under: Option<str> = .None
+    pub alpha: f32
+    pub y: f32
+}
+
+@derive(Copy)
+pub struct Notice {
+    pub current: u8
+    pub elapsed: f32 = 0.0
+}
+
+pub fn Notice.new(current: u8) -> Notice { Notice { current } }
+
+pub fn Notice.update(mut notice: Notice, regions: sim.Regions, tri: [(u32, f32); 3], dt: f32) {
+    notice.elapsed += dt
+    for (n, _) in tri {
+        let id = regions.at(n)
+        if id == notice.current { continue }
+        let share: f32 = 0.0
+        for (m, w) in tri { if regions.at(m) == id { share += w } }
+        if share >= 0.72 {
+            notice.current = id
+            notice.elapsed = 0.0
+            break
+        }
+    }
+}
+
+priv fn fade(t: f32, until: f32) -> f32 { (t / 0.32).min((until - t) / 0.75).clamp(0.0, 1.0) }
+
+pub fn Notice.alpha(n: Notice) -> f32 { fade(n.elapsed, 2.8) }
+pub fn Notice.shown(n: Notice) -> Option<u8> { if n.alpha() > 0.0 { .Some(n.current) } else { .None } }
+pub fn Notice.banner(n: Notice, regions: sim.Regions, ui: f32 = 1.0) -> Option<Banner> {
+    let .Some(id) = n.shown() else { return .None }
+    .Some(Banner { text: regions.place(id).name.clone(), alpha: n.alpha(), y: (scene.TOP_BAR + 18.0) * ui })
+}
+
+@derive(Copy)
+pub struct Found {
+    pub ruin: u32
+    pub elapsed: f32 = 0.0
+}
+
+pub fn Found.new(ruin: u32) -> Found { Found { ruin } }
+pub fn Found.alpha(f: Found) -> f32 { fade(f.elapsed, 5.0) }
+pub fn Found.shown(f: Found) -> Option<u32> { if f.alpha() > 0.0 { .Some(f.ruin) } else { .None } }
+pub fn Found.banner(f: Found, world: sim.World, ui: f32 = 1.0) -> Option<Banner> {
+    let .Some(node) = f.shown() else { return .None }
+    let .Some(ruin) = world.ruins.at(node) else { return .None }
+    let hint = if world.dig_spot(node).is_some() { "Press B, choose Dig site and select the ruin" }
+        else { "Clear room beside the ruin for a dig and its delivery flag" }
+    .Some(Banner { text: "Found ${ruin.name}", under: .Some(hint), alpha: f.alpha(), y: (scene.TOP_BAR + 66.0) * ui })
+}
