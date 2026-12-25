@@ -1,0 +1,35 @@
+/// `f32` sine and cosine with the exact bits Rust's `f32::sin` and `f32::cos` give on Linux.
+///
+/// Some model points come from an angle. `std.f32.sin` rounds the last bit of about a third of those
+/// angles differently from glibc, and even `std.f64.sin` rounded to `f32` misses a few, which would
+/// move the shapes off the Rust ones. So this evaluates the same polynomials as glibc's `sinf`
+/// (from ARM's optimized routines): quarter-turn reduction and the series in `f64`, rounded once.
+namespace vox
+
+/// 2^24 / (pi / 2), so a quarter turn is 1 in the top 8 bits of the scaled angle.
+priv const QUARTERS: f64 = 10680707.430881744
+priv const HALF_PI: f64 = 1.5707963267948966
+
+/// `(sin x, cos x)` in radians. The reduction is only good below 120.
+priv fn sin_cos(x: f32) -> (f32, f32) requires -120.0 < x && x < 120.0 {
+    // Below about pi / 4 (glibc compares the top bits only) the angle needs no reduction.
+    if x.to_bits() >> 20 & 0x7ff < 0x3f4 { return (sin_poly(x.to_f64(), 0), sin_poly(x.to_f64(), 1)) }
+    let n: i32 = ((x.to_f64() * QUARTERS).to_i32() + 0x80_0000) >> 24
+    let r = x.to_f64() - n.to_f64() * HALF_PI
+    (sin_poly(r, n), sin_poly(r, n + 1))
+}
+
+/// `sin(r + n * pi / 2)` for `r` within a quarter turn of 0.
+priv fn sin_poly(r: f64, n: i32) -> f32 {
+    let r2 = r * r
+    let v = if n & 1 == 0 {
+        let r3 = r * r2
+        let high = 0.008332178146138854 + r2 * -0.00019517298981385725
+        r + r3 * -0.16666654943701084 + r3 * r2 * high
+    } else {
+        let r4 = r2 * r2
+        let high = -0.001388676379437604 + r2 * 0.000024390450703564542
+        1.0 + r2 * -0.49999999725108224 + r4 * 0.041666623324344516 + r4 * r2 * high
+    }
+    if n & 2 == 0 { v.to_f32() } else { (-v).to_f32() }
+}

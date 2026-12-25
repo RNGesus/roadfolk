@@ -1,0 +1,391 @@
+/// Signed distance fields for the pixel atlas and the walk's animal meshes.
+///
+/// A scene is an ordered list of shapes that paint their material over what came before,
+/// or carve away parts of earlier shapes. Points and sizes are `[x, y, z]`.
+namespace vox
+
+@derive(Copy, Eq, Show)
+pub enum Sdf {
+    /// A box from `lo` to `hi`, its edges rounded by `r`.
+    Cube { lo: [f32; 3], hi: [f32; 3], r: f32 }
+    /// A cylinder along `axis` (0 = x, 1 = y, 2 = z) through `c` (the other two coordinates, in
+    /// order), from `lo` to `hi` along the axis.
+    Cyl { axis: u64, c: (f32, f32), r: f32, lo: f32, hi: f32 }
+    /// An upright frustum: radius `r0` at `z0` to `r1` at `z1` (a cone if `r1` is 0).
+    Frustum { c: (f32, f32), z0: f32, z1: f32, r0: f32, r1: f32 }
+    Ellipsoid { c: [f32; 3], r: [f32; 3] }
+    /// A round rod of radius `r` from `a` to `b` (braces, handles, poles, limbs).
+    Capsule { a: [f32; 3], b: [f32; 3], r: f32 }
+    /// A box of half-size `half` about `c` along the unit axes `ax` (tilted plates: awnings,
+    /// brackets, rafters), edges rounded by `r`.
+    Obox { c: [f32; 3], ax: [[f32; 3]; 3], half: [f32; 3], r: f32 }
+}
+
+priv fn dir_turned(v: [f32; 3]) -> [f32; 3] { [-v[1], v[0], v[2]] }
+
+priv fn add3(a: [f32; 3], b: [f32; 3]) -> [f32; 3] { [a[0] + b[0], a[1] + b[1], a[2] + b[2]] }
+
+priv fn sub3(a: [f32; 3], b: [f32; 3]) -> [f32; 3] { [a[0] - b[0], a[1] - b[1], a[2] - b[2]] }
+
+priv fn div3(a: [f32; 3], k: f32) -> [f32; 3] { [a[0] / k, a[1] / k, a[2] / k] }
+
+priv fn dot(a: [f32; 3], b: [f32; 3]) -> f32 { a[0] * b[0] + a[1] * b[1] + a[2] * b[2] }
+
+priv fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+
+priv fn len2(a: f32, b: f32) -> f32 { (a * a + b * b).sqrt() }
+
+/// A quarter turn about the vertical axis on a footprint `d` deep: (x, y) -> (d - y, x).
+priv fn point_turned(d: f32, p: [f32; 3]) -> [f32; 3] { [d - p[1], p[0], p[2]] }
+
+/// Distance to a box about the origin, `q` being how far a point is past each pair of faces.
+priv fn box_distance(q: [f32; 3], r: f32) -> f32 {
+    let out = [q[0].max(0.0), q[1].max(0.0), q[2].max(0.0)]
+    dot(out, out).sqrt() + q[0].max(q[1]).max(q[2]).min(0.0) - r
+}
+
+/// How far `p` is past the faces `lo` and `hi` of a box rounded by `r`, along one axis.
+priv fn past_faces(p: f32, lo: f32, hi: f32, r: f32) -> f32 {
+    (p - (lo + hi) / 2.0).abs() - ((hi - lo) / 2.0 - r)
+}
+
+/// The two axes other than `axis`, in order.
+priv fn other_axes(axis: u64) -> (u64, u64) {
+    match axis {
+        0 => (1, 2),
+        1 => (0, 2),
+        _ => (0, 1),
+    }
+}
+
+/// Signed distance (negative inside); exact or a slight underestimate.
+pub fn Sdf.d(s: Sdf, p: [f32; 3]) -> f32 {
+    match s {
+        .Cube { lo, hi, r } => {
+            let q = [
+                past_faces(p[0], lo[0], hi[0], r),
+                past_faces(p[1], lo[1], hi[1], r),
+                past_faces(p[2], lo[2], hi[2], r),
+            ]
+            box_distance(q, r)
+        },
+        .Cyl { axis, c, r, lo, hi } => {
+            let (o1, o2) = other_axes(axis)
+            let radial = len2(p[o1] - c.0, p[o2] - c.1) - r
+            let along = (lo - p[axis]).max(p[axis] - hi)
+            len2(radial.max(0.0), along.max(0.0)) + radial.max(along).min(0.0)
+        },
+        .Frustum { c, z0, z1, r0, r1 } => {
+            let h = z1 - z0
+            let t = ((p[2] - z0) / h).clamp(0.0, 1.0)
+            let radial = len2(p[0] - c.0, p[1] - c.1) - (r0 + (r1 - r0) * t)
+            (radial * h / len2(h, r0 - r1)).max(z0 - p[2]).max(p[2] - z1)
+        },
+        .Ellipsoid { c, r } => {
+            let k = [(p[0] - c[0]) / r[0], (p[1] - c[1]) / r[1], (p[2] - c[2]) / r[2]]
+            (dot(k, k).sqrt() - 1.0) * r[0].min(r[1]).min(r[2])
+        },
+        .Capsule { a, b, r } => {
+            let pa = sub3(p, a)
+            let ba = sub3(b, a)
+            let h = (dot(pa, ba) / dot(ba, ba).max(0.000001)).clamp(0.0, 1.0)
+            let q = [pa[0] - ba[0] * h, pa[1] - ba[1] * h, pa[2] - ba[2] * h]
+            dot(q, q).sqrt() - r
+        },
+        .Obox { c, ax, half, r } => {
+            let v = sub3(p, c)
+            let q = [
+                dot(v, ax[0]).abs() - (half[0] - r),
+                dot(v, ax[1]).abs() - (half[1] - r),
+                dot(v, ax[2]).abs() - (half[2] - r),
+            ]
+            box_distance(q, r)
+        },
+    }
+}
+
+/// Bounding box: its low and high corners.
+pub fn Sdf.aabb(s: Sdf) -> ([f32; 3], [f32; 3]) {
+    match s {
+        .Cube { lo, hi, .. } => (lo, hi),
+        .Cyl { axis, c, r, lo, hi } => {
+            let (o1, o2) = other_axes(axis)
+            let a: [f32; 3] = [0.0; 3]
+            let b: [f32; 3] = [0.0; 3]
+            a[axis] = lo
+            b[axis] = hi
+            a[o1] = c.0 - r
+            b[o1] = c.0 + r
+            a[o2] = c.1 - r
+            b[o2] = c.1 + r
+            (a, b)
+        },
+        .Frustum { c, z0, z1, r0, r1 } => {
+            let r = r0.max(r1)
+            ([c.0 - r, c.1 - r, z0], [c.0 + r, c.1 + r, z1])
+        },
+        .Ellipsoid { c, r } => (sub3(c, r), add3(c, r)),
+        .Capsule { a, b, r } => (
+            [a[0].min(b[0]) - r, a[1].min(b[1]) - r, a[2].min(b[2]) - r],
+            [a[0].max(b[0]) + r, a[1].max(b[1]) + r, a[2].max(b[2]) + r],
+        ),
+        .Obox { c, ax, half, .. } => {
+            let e = [obox_reach(ax, half, 0), obox_reach(ax, half, 1), obox_reach(ax, half, 2)]
+            (sub3(c, e), add3(c, e))
+        },
+    }
+}
+
+/// How far a tilted box reaches from its middle along world axis `k`.
+priv fn obox_reach(ax: [[f32; 3]; 3], half: [f32; 3], k: u64) -> f32 {
+    ax[0][k].abs() * half[0] + ax[1][k].abs() * half[1] + ax[2][k].abs() * half[2]
+}
+
+/// The shape turned a quarter about the vertical axis on a footprint `d` deep.
+priv fn Sdf.turned(s: Sdf, d: f32) -> Sdf {
+    match s {
+        .Cube { lo, hi, r } => .Cube { lo: [d - hi[1], lo[0], lo[2]], hi: [d - lo[1], hi[0], hi[2]], r },
+        // Along x becomes along y and the other way round.
+        .Cyl { axis, c, r, lo, hi } => match axis {
+            0 => .Cyl { axis: 1, c: (d - c.0, c.1), r, lo, hi },
+            1 => .Cyl { axis: 0, c, r, lo: d - hi, hi: d - lo },
+            _ => .Cyl { axis: 2, c: (d - c.1, c.0), r, lo, hi },
+        },
+        .Frustum { c, z0, z1, r0, r1 } => .Frustum { c: (d - c.1, c.0), z0, z1, r0, r1 },
+        .Ellipsoid { c, r } => .Ellipsoid { c: point_turned(d, c), r: [r[1], r[0], r[2]] },
+        .Capsule { a, b, r } => .Capsule { a: point_turned(d, a), b: point_turned(d, b), r },
+        .Obox { c, ax, half, r } => .Obox {
+            c: point_turned(d, c),
+            ax: [dir_turned(ax[0]), dir_turned(ax[1]), dir_turned(ax[2])],
+            half,
+            r,
+        },
+    }
+}
+
+/// A shape and what it does to the ones before it.
+@derive(Eq, Show)
+pub struct Prim {
+    pub sdf: Sdf
+    /// `.None` carves away what came before.
+    pub mat: Option<Mat>
+    /// One fixed shade of the material's ramp instead of its pattern (sills, rims, hoops).
+    pub tone: Option<u8> = .None
+}
+
+/// A material, with an optional fixed shade.
+@derive(Copy, Eq, Show)
+pub struct Paint {
+    pub mat: Mat
+    pub tone: Option<u8> = .None
+}
+
+/// A model as shapes, on a footprint of `w` × `d` units, `h` high.
+pub struct Scene {
+    pub w: i32
+    pub d: i32
+    pub h: i32
+    pub prims: Vec<Prim>
+}
+
+pub fn Scene.new(w: i32, d: i32, h: i32) -> Scene { Scene { w, d, h, prims: [] } }
+
+priv fn Scene.add(mut s: Scene, mat: Mat, sdf: Sdf) { s.prims.push(Prim { sdf, mat: .Some(mat) }) }
+
+/// A box of half-size `half` about `c`, its first axis along `u` and its second horizontal
+/// (unless `u` is upright), rounded by `r`.
+pub fn Scene.obox(mut s: Scene, mat: Mat, c: [f32; 3], u: [f32; 3], half: [f32; 3], r: f32) {
+    let first = div3(u, dot(u, u).sqrt().max(0.000001))
+    let side: [f32; 3] = if first[0].abs() < 0.0001 && first[1].abs() < 0.0001 {
+        [0.0, 1.0, 0.0]
+    } else {
+        cross([0.0, 0.0, 1.0], first)
+    }
+    let second = div3(side, dot(side, side).sqrt())
+    s.add(mat, .Obox { c, ax: [first, second, cross(first, second)], half, r })
+}
+
+/// A flat bar from `a` to `b`, `w` wide (level across) and `t` thick.
+pub fn Scene.bar(mut s: Scene, mat: Mat, a: [f32; 3], b: [f32; 3], w: f32, t: f32) {
+    let u = sub3(b, a)
+    let len = dot(u, u).sqrt()
+    s.obox(mat, div3(add3(a, b), 2.0), u, [len / 2.0, w / 2.0, t / 2.0], 0.0)
+}
+
+/// Gives the shape added last one fixed shade of its ramp.
+pub fn Scene.tone(mut s: Scene, t: u8) {
+    let n = s.prims.len()
+    if n > 0 { s.prims[n - 1].tone = .Some(t) }
+}
+
+/// A rod from `a` to `b`.
+pub fn Scene.rod(mut s: Scene, mat: Mat, a: [f32; 3], b: [f32; 3], r: f32) { s.add(mat, .Capsule { a, b, r }) }
+
+pub fn Scene.cube(mut s: Scene, mat: Mat, lo: [f32; 3], hi: [f32; 3]) { s.rounded(mat, lo, hi, 0.0) }
+
+pub fn Scene.rounded(mut s: Scene, mat: Mat, lo: [f32; 3], hi: [f32; 3], r: f32) { s.add(mat, .Cube { lo, hi, r }) }
+
+/// Removes an upright cylinder of what came before, for hollow containers.
+pub fn Scene.carve_cyl(mut s: Scene, c: (f32, f32), r: f32, z0: f32, z1: f32) {
+    s.prims.push(Prim { sdf: .Cyl { axis: 2, c, r, lo: z0, hi: z1 }, mat: .None })
+}
+
+/// A cylinder along `axis`; `c` are the other two coordinates, `lo` to `hi` the extent along it.
+pub fn Scene.cyl(mut s: Scene, mat: Mat, axis: u64, c: (f32, f32), r: f32, lo: f32, hi: f32) {
+    s.add(mat, .Cyl { axis, c, r, lo, hi })
+}
+
+/// An upright taper from radius `r0` at the base to `r1` at the top.
+pub fn Scene.frustum(mut s: Scene, mat: Mat, c: (f32, f32), z0: f32, z1: f32, r0: f32, r1: f32) {
+    s.add(mat, .Frustum { c, z0, z1, r0, r1 })
+}
+
+pub fn Scene.ellipsoid(mut s: Scene, mat: Mat, c: [f32; 3], r: [f32; 3]) { s.add(mat, .Ellipsoid { c, r }) }
+
+/// The scene turned by `quarters` × 90° about the vertical axis.
+pub fn Scene.turned(s: Scene, quarters: u32) -> Scene {
+    let t = s.clone()
+    for _ in 0..quarters % 4 {
+        let d = t.d.to_f32()
+        for p in mut t.prims { p.sdf = p.sdf.turned(d) }
+        let w = t.w
+        t.w = t.d
+        t.d = w
+    }
+    t
+}
+
+/// Default search margin around a cell. Empty cells return the margin
+/// less the cell's half-diagonal as their safe distance.
+priv const PAD: f32 = 1.5
+priv const FREE: f32 = PAD - 0.87
+
+/// A scene indexed on a grid of unit cells for fast distance and material queries.
+pub struct Field {
+    priv sc: view Scene
+    /// The shapes near each cell, by their place in the scene.
+    priv cells: Vec<Vec<u16>>
+}
+
+pub fn Field.new(sc: Scene) -> Field { index_field(sc, false) }
+
+/// A tighter index for the many short rays through a small sprite.
+/// A carve can raise the distance above `FREE`, so keep its full neighbourhood.
+pub fn Field.for_sprites(sc: Scene) -> Field { index_field(sc, sc.prims.all({ p => p.mat.is_some() })) }
+
+/// The cells from `a - pad` to `b + pad` along an axis of `n`, the last one left out.
+priv fn cell_range(a: f32, b: f32, pad: f32, n: u64) -> (u64, u64) {
+    ((a - pad).floor().max(0.0).to_u64(), std.num.min((b + pad).ceil().max(0.0).to_u64(), n))
+}
+
+priv fn index_field(sc: Scene, solid: bool) -> Field {
+    let w = sc.w.to_u64()
+    let d = sc.d.to_u64()
+    let h = sc.h.to_u64()
+    let cells: Vec<Vec<u16>> = Vec.filled(w * d * h, [])
+    for i in 0..sc.prims.len() {
+        let sdf = sc.prims[i].sdf
+        let (lo, hi) = sdf.aabb()
+        // In a union, dist starts at FREE and only decreases. A limb
+        // or garment farther away than that cannot affect the result.
+        // Keep the wider padding for approximate distance functions.
+        let pad = match sdf {
+            .Cube { .. } | .Capsule { .. } | .Cyl { .. } if solid => FREE + 0.01,
+            _ => PAD,
+        }
+        let (x0, x1) = cell_range(lo[0], hi[0], pad, w)
+        let (y0, y1) = cell_range(lo[1], hi[1], pad, d)
+        let (z0, z1) = cell_range(lo[2], hi[2], pad, h)
+        for z in z0..z1 {
+            for y in y0..y1 {
+                for x in x0..x1 { cells[(z * d + y) * w + x].push(i.to_u16()) }
+            }
+        }
+    }
+    Field { sc, cells }
+}
+
+/// The shapes near `p`, or `.None` outside the grid.
+priv fn Field.near(f: Field, p: [f32; 3]) -> Option<[u16]> {
+    let (x, y, z) = (p[0].floor(), p[1].floor(), p[2].floor())
+    if x < 0.0 || y < 0.0 || z < 0.0 { return .None }
+    if x >= f.sc.w.to_f32() || y >= f.sc.d.to_f32() || z >= f.sc.h.to_f32() { return .None }
+    let i = (z.to_u64() * f.sc.d.to_u64() + y.to_u64()) * f.sc.w.to_u64() + x.to_u64()
+    .Some(f.cells[i].view_of())
+}
+
+/// How far `p` is outside 0 to `size` along one axis.
+priv fn outside(p: f32, size: i32) -> f32 { (-p).max(p - size.to_f32()).max(0.0) }
+
+/// Distance to the scene's surface (a safe underestimate away from it).
+pub fn Field.dist(f: Field, p: [f32; 3]) -> f32 {
+    let .Some(near) = f.near(p) else {
+        // Outside the grid: at least as far as the grid's box.
+        let across = len2(outside(p[0], f.sc.w), outside(p[1], f.sc.d))
+        return len2(across, outside(p[2], f.sc.h)).max(0.05)
+    }
+    let d = FREE
+    for i in near {
+        let prim: view Prim = f.sc.prims[i.to_u64()]
+        let s = prim.sdf.d(p)
+        d = if prim.mat.is_some() { d.min(s) } else { d.max(-s) }
+    }
+    d
+}
+
+/// The paint at a point inside the scene (the last shape covering it).
+pub fn Field.mat_at(f: Field, p: [f32; 3]) -> Option<Paint> {
+    let .Some(near) = f.near(p) else { return .None }
+    let at: Option<Paint> = .None
+    for i in near {
+        let prim: view Prim = f.sc.prims[i.to_u64()]
+        if prim.sdf.d(p) <= 0.0 {
+            at = if prim.mat is .Some(mat) { .Some(Paint { mat, tone: prim.tone }) } else { .None }
+        }
+    }
+    at
+}
+
+/// The unit vector pointing away from the surface near `p`.
+pub fn Field.normal(f: Field, p: [f32; 3]) -> [f32; 3] {
+    let e: f32 = 0.01
+    let g: [f32; 3] = [0.0; 3]
+    for i in 0..3u64 {
+        let a = p
+        let b = p
+        a[i] += e
+        b[i] -= e
+        g[i] = f.dist(a) - f.dist(b)
+    }
+    div3(g, dot(g, g).sqrt().max(0.000001))
+}
+
+/// The scene as cubes, `s` voxels per model unit, shaded per voxel.
+pub fn voxelize(sc: Scene, s: i32) -> Model {
+    let f = Field.new(sc)
+    let (w, d, h) = (sc.w * s, sc.d * s, sc.h * s)
+    let k = s.to_f32()
+    let cells: Vec<u8> = Vec.with_capacity((w * d * h).to_u64())
+    for z in 0..h {
+        for y in 0..d {
+            for x in 0..w {
+                let c = [(x.to_f32() + 0.5) / k, (y.to_f32() + 0.5) / k, (z.to_f32() + 0.5) / k]
+                cells.push(if f.mat_at(c) is .Some(paint) { voxel_shade(paint, x, y, z) } else { 0 })
+            }
+        }
+    }
+    Model { w, d, h, cells }
+}
+
+/// The palette index of a painted voxel: its fixed shade, or one picked by the cell.
+priv fn voxel_shade(paint: Paint, x: i32, y: i32, z: i32) -> u8 {
+    let mat = paint.mat
+    let shade = if paint.tone is .Some(t) {
+        t.to_u64()
+    } else {
+        hash(x, y, z, shade_seed(mat)).to_u64() % mat.shades()
+    }
+    mat.idx(shade)
+}

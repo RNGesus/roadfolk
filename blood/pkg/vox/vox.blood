@@ -1,8 +1,239 @@
-/// Roadfolk SDF voxel package placeholder (ported in Wave 4).
+/// Signed distance fields and posed models for Roadfolk's pixel sprites and walk animals: the
+/// materials, the voxel grid and the shade hash everything else in the package builds on.
 namespace vox
 
-pub const VOX_VERSION: u32 = 1
+/// A material: a short ramp of shades from dark to light. Cells store a palette index, see
+/// `Mat.idx`.
+@derive(Copy, Eq, Show)
+pub enum Mat {
+    Plank
+    Beam
+    Stone
+    Plaster
+    Thatch
+    Bark
+    LogEnd
+    Skin
+    Hair
+    Shirt
+    Trousers
+    Boots
+    Iron
+    Dark
+    Banner
+    Gold
+    Dirt
+    Water
+    Grain
+    Ore
+    Pig
+    Copper
+    Rock
+    Canvas
+    Lacquer
+    Paper
+    Coat
+    Hide
+}
 
-test "vox placeholder" {
-    assert VOX_VERSION == 1
+/// Every material, in palette order.
+pub const MATS: [Mat; 28] = [
+    .Plank, .Beam, .Stone, .Plaster, .Thatch, .Bark, .LogEnd,
+    .Skin, .Hair, .Shirt, .Trousers, .Boots, .Iron, .Dark,
+    .Banner, .Gold, .Dirt, .Water, .Grain, .Ore, .Pig,
+    .Copper, .Rock, .Canvas, .Lacquer, .Paper, .Coat, .Hide,
+]
+
+/// Shades of every material from dark to light (sRGB), in `MATS` order: palette index `i` is
+/// `SHADES[i - 1]`. `Mat.span` says which belong to a material.
+priv const SHADES: [[u8; 3]; 79] = [
+    // Plank
+    [120, 80, 46], [142, 96, 56], [162, 112, 66], [182, 130, 80],
+    // Beam
+    [70, 46, 30], [84, 56, 36], [98, 66, 42],
+    // Stone
+    [108, 106, 102], [126, 124, 118], [144, 141, 133], [164, 160, 150],
+    // Plaster
+    [206, 196, 172], [222, 213, 190], [234, 227, 207],
+    // Thatch
+    [166, 128, 64], [186, 148, 78], [204, 168, 94], [220, 186, 112],
+    // Bark
+    [82, 56, 36], [100, 68, 42],
+    // LogEnd
+    [190, 150, 96], [212, 174, 118],
+    // Skin
+    [220, 170, 132], [238, 192, 154],
+    // Hair
+    [92, 60, 36], [112, 76, 46],
+    // Shirt, in neutral greys: shirts are tinted per trade when drawn.
+    [200, 200, 200], [228, 228, 228],
+    // Trousers
+    [70, 64, 62], [86, 78, 74],
+    // Boots
+    [54, 40, 30],
+    // Iron
+    [78, 86, 98], [108, 116, 128], [146, 154, 166], [206, 212, 220],
+    // Dark
+    [34, 30, 34], [48, 42, 44],
+    // Banner
+    [178, 36, 36], [206, 52, 46],
+    // Gold
+    [200, 156, 40], [232, 196, 70],
+    // Dirt
+    [118, 94, 64], [136, 110, 76],
+    // Water
+    [48, 92, 130], [60, 110, 150], [84, 136, 172],
+    // Grain
+    [180, 146, 60], [204, 170, 76], [226, 196, 100],
+    // Ore
+    [110, 58, 42], [136, 74, 50], [160, 92, 60],
+    // Pig
+    [214, 146, 140], [234, 170, 162],
+    // Copper
+    [150, 82, 42], [184, 108, 56], [214, 140, 80],
+    // Rock
+    [100, 98, 92], [118, 116, 108], [136, 133, 124], [154, 150, 140],
+    // Canvas
+    [204, 186, 148], [222, 206, 170], [236, 224, 194],
+    // Lacquer
+    [118, 30, 26], [150, 42, 32], [176, 58, 40], [198, 80, 52],
+    // Paper
+    [206, 196, 168], [226, 218, 194], [242, 236, 216],
+    // Coat
+    [112, 66, 38], [138, 84, 48], [162, 102, 60], [184, 122, 76],
+    // Hide
+    [98, 92, 88], [120, 114, 108], [140, 134, 126], [160, 154, 146],
+]
+
+/// Where a material's ramp starts in `SHADES`, and how many shades it has.
+priv fn Mat.span(m: Mat) -> (u64, u64) {
+    match m {
+        .Plank => (0, 4),
+        .Beam => (4, 3),
+        .Stone => (7, 4),
+        .Plaster => (11, 3),
+        .Thatch => (14, 4),
+        .Bark => (18, 2),
+        .LogEnd => (20, 2),
+        .Skin => (22, 2),
+        .Hair => (24, 2),
+        .Shirt => (26, 2),
+        .Trousers => (28, 2),
+        .Boots => (30, 1),
+        .Iron => (31, 4),
+        .Dark => (35, 2),
+        .Banner => (37, 2),
+        .Gold => (39, 2),
+        .Dirt => (41, 2),
+        .Water => (43, 3),
+        .Grain => (46, 3),
+        .Ore => (49, 3),
+        .Pig => (52, 2),
+        .Copper => (54, 3),
+        .Rock => (57, 4),
+        .Canvas => (61, 3),
+        .Lacquer => (64, 4),
+        .Paper => (68, 3),
+        .Coat => (71, 4),
+        .Hide => (75, 4),
+    }
+}
+
+/// Stable seed for voxel shade variation; keep these values to preserve existing shading.
+priv fn shade_seed(m: Mat) -> u32 {
+    match m {
+        .Plank => 0,
+        .Beam => 1,
+        .Stone => 2,
+        .Plaster => 3,
+        .Thatch => 4,
+        .Bark => 9,
+        .LogEnd => 10,
+        .Skin => 11,
+        .Hair => 12,
+        .Shirt => 13,
+        .Trousers => 14,
+        .Boots => 15,
+        .Iron => 16,
+        .Dark => 17,
+        .Banner => 18,
+        .Gold => 19,
+        .Dirt => 20,
+        .Water => 22,
+        .Grain => 23,
+        .Ore => 24,
+        .Pig => 25,
+        .Copper => 28,
+        .Rock => 29,
+        .Canvas => 37,
+        .Lacquer => 38,
+        .Paper => 41,
+        .Coat => 43,
+        .Hide => 44,
+    }
+}
+
+/// How many shades the material has.
+pub fn Mat.shades(m: Mat) -> u64 { m.span().1 }
+
+/// Shade `i` of the material's ramp, from dark to light (sRGB). `i` must be below `m.shades()`.
+pub fn Mat.shade(m: Mat, i: u64) -> [u8; 3] {
+    let (first, count) = m.span()
+    assert i < count
+    SHADES[first + i]
+}
+
+/// Palette index of shade `shade` (clamped to the ramp). 0 is "empty".
+pub fn Mat.idx(m: Mat, shade: u64) -> u8 {
+    let (first, count) = m.span()
+    (1 + first + std.num.min(shade, count - 1)).to_u8()
+}
+
+/// The material and colour of a palette index (`.None` for 0 and past the palette).
+pub fn Mat.of(idx: u8) -> Option<(Mat, [u8; 3])> {
+    if idx == 0 { return .None }
+    let i = idx.to_u64() - 1
+    for m in MATS {
+        let (first, count) = m.span()
+        if i < first + count { return .Some((m, SHADES[i])) }
+    }
+    .None
+}
+
+/// A grid of voxel palette indices: `w` along x, `d` along y, `h` up (z).
+pub struct Model {
+    pub w: i32
+    pub d: i32
+    pub h: i32
+    /// One cell per voxel: x runs fastest, then y, then z.
+    priv cells: Vec<u8>
+}
+
+/// The palette index at a cell; 0 for an empty one and outside the box.
+pub fn Model.get(m: Model, x: i32, y: i32, z: i32) -> u8 {
+    if x < 0 || y < 0 || z < 0 || x >= m.w || y >= m.d || z >= m.h { return 0 }
+    m.cells[((z * m.d + y) * m.w + x).to_u64()]
+}
+
+pub fn Model.solid(m: Model, x: i32, y: i32, z: i32) -> bool { m.get(x, y, z) != 0 }
+
+/// How many cells are not empty.
+pub fn Model.count(m: Model) -> u64 {
+    let n: u64 = 0
+    for c in m.cells {
+        if c != 0 { n += 1 }
+    }
+    n
+}
+
+/// Small deterministic hash for shade choices.
+@overflow(wrap)
+pub fn hash(x: i32, y: i32, z: i32, salt: u32) -> u32 {
+    let h: u32 = (x.to_u32() * 0x8da6_b343) ^ (y.to_u32() * 0xd816_3841) ^ (z.to_u32() * 0xcb1a_b31f)
+    h ^= salt * 0x2545_f491
+    h ^= h >> 15
+    h *= 0x2c1b_3c6d
+    h ^= h >> 12
+    h *= 0x297a_2d39
+    h ^ (h >> 15)
 }
