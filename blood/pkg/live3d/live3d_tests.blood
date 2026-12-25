@@ -469,7 +469,7 @@ priv fn check_pens(m: Model, pens: [Pen; 2]) {
 
 test "all baked buildings match Rust in bake order including poses and emissions" {
     let all = models(.Castle)
-    assert all.len() == sim.KIND_COUNT - 2
+    assert all.len() == sim.KIND_COUNT - 1
     for i in 0..all.len() {
         let kind = all[i].0
         let m = all[i].1
@@ -652,7 +652,7 @@ test "all baked buildings match Rust in bake order including poses and emissions
     )
     assert all[23].1.poses.len() == 0
     assert all[22].1.geo.station.is_some()
-    assert building_model(.DigSite, .Castle).is_none()
+    assert all[24].0 == .DigSite && all[24].1.poses.len() == 12
     assert model(.Mill, .Castle).is_none()
 }
 
@@ -905,4 +905,410 @@ test "all thirty trade clusters match Rust in walk slot order" {
     for kind in sim.KINDS {
         if !kinds.contains(kind) { assert yard_clusters(kind).is_empty() }
     }
+}
+
+// Rust live3d fixtures in local coordinates, before GPU upload. Fold the
+// complete u32 triangle list in order, and check part IDs and shader codes.
+@overflow(wrap)
+priv fn landmark_mesh(g: Geo, expected: (u64, u64, (f32, f32, f32), (f32, f32, f32), u64, u64), rgba: u64) {
+    let (vertices, indices, low, high, order, tags) = expected
+    rust_mesh(g, (vertices, indices, low, high))
+    let hash: u64 = 0xcbf29ce484222325
+    for index in g.indices { hash = (hash ^ index.to_u64()) * 0x100000001b3 }
+    assert hash == order
+    let sum: u64 = 0
+    let color_hash: u64 = 0xcbf29ce484222325
+    for i in 0..g.vertices.len() {
+        let v = g.vertices[i]
+        let bytes = v.r.to_u64() | (v.g.to_u64() << 8) | (v.b.to_u64() << 16) | (v.a.to_u64() << 24)
+        color_hash = (color_hash ^ bytes) * 0x100000001b3
+        sum += (i + 1) * (v.a.to_u64() * 32 + v.nw.to_u64())
+    }
+    assert sum == tags && color_hash == rgba
+}
+
+test "dig shadow and all twelve tier and stage meshes match Rust" {
+    let .Some(m) = building_model(.DigSite, .Castle) else {
+        assert false
+        return
+    }
+    assert m.footprint == .Some(.Small) && m.poses.len() == 12
+    landmark_mesh(
+        m.geo,
+        (19089, 27927, (-6.7381454, -6.7381454, 0.0), (6.637845, 6.6362076, 6.87), 0x91eef9a1b9867ae1, 59087725355),
+        0xd5a73f7e3cf2633e,
+    )
+    // Tier 1, pegs through signed.
+    landmark_mesh(
+        m.poses[0],
+        (18235, 26925, (-6.7381454, -6.7381454, 0.0), (6.637845, 6.6362076, 6.87), 0x6ec10ee237b50c00, 49767022744),
+        0x1a0fa2c1ef0bf3d8,
+    )
+    landmark_mesh(
+        m.poses[1],
+        (22795, 33453, (-6.7381454, -6.7381454, 0.0), (6.637845, 6.6362076, 6.87), 0x251c49cf70a0e580, 148548536832),
+        0x62aba2009465cc50,
+    )
+    landmark_mesh(
+        m.poses[2],
+        (23044, 33648, (-6.7381454, -6.7381454, 0.0), (6.637845, 6.6362076, 6.87), 0x65357d7105e69365, 153607715954),
+        0xa0377b8643d6eda6,
+    )
+    landmark_mesh(
+        m.poses[3],
+        (23212, 33864, (-6.7381454, -6.7381454, 0.0), (6.637845, 6.6362076, 6.87), 0x1aa0191cfbd886cd, 156919341941),
+        0x5b39ee71264bb8c6,
+    )
+    // Tier 2, pegs through signed.
+    landmark_mesh(
+        m.poses[4],
+        (22612, 33096, (-6.7381454, -6.7381454, 0.0), (6.637845, 6.6362076, 6.87), 0xf4a6faf9d621e305, 137339038961),
+        0x3c180ad9d6d765b6,
+    )
+    landmark_mesh(
+        m.poses[5],
+        (23380, 34152, (-6.7381454, -6.7381454, 0.0), (6.637845, 6.6362076, 6.87), 0x4bb9fbc99bfb1145, 162518794865),
+        0x4e456c5f43042396,
+    )
+    landmark_mesh(
+        m.poses[6],
+        (23208, 33840, (-6.7381454, -6.7381454, 0.0), (6.637845, 6.6362076, 6.87), 0x2d53cbe5272b99b1, 155123556415),
+        0x1a6689fecf9620dd,
+    )
+    landmark_mesh(
+        m.poses[7],
+        (23208, 33840, (-6.7381454, -6.7381454, 0.0), (6.637845, 6.6362076, 6.87), 0x60432ae61e39e4f9, 156862156660),
+        0xbf25f1fa49158db7,
+    )
+    // Tier 3, pegs through signed.
+    landmark_mesh(
+        m.poses[8],
+        (22608, 33072, (-6.7381454, -6.7381454, 0.0), (6.637845, 6.6362076, 6.87), 0xe9189d1e06eb8961, 137285270608),
+        0x2cbc7421a74be967,
+    )
+    landmark_mesh(
+        m.poses[9],
+        (23376, 34128, (-6.7381454, -6.7381454, 0.0), (6.637845, 6.6362076, 6.87), 0x6c5001afeee74ea1, 162460648912),
+        0xb98e83be44bdfe07,
+    )
+    landmark_mesh(
+        m.poses[10],
+        (23393, 34059, (-6.7381454, -6.7381454, 0.0), (6.637845, 6.6362076, 6.87), 0x7de1f1f11cc27abd, 156830160901),
+        0x1fe87bb7eb299826,
+    )
+    landmark_mesh(
+        m.poses[11],
+        (23481, 34167, (-6.7381454, -6.7381454, 0.0), (6.637845, 6.6362076, 6.87), 0x5c38cc690c9c2629, 159425911791),
+        0xbc8abfe23e047a06,
+    )
+    for tier in 1..=DIG_TIERS {
+        for stage in 0..DIG_STAGES {
+            assert (dig_phase(tier.to_u8(), stage) * 12.0).to_u64() == (tier - 1) * 4 + stage
+        }
+    }
+}
+
+priv fn test_slope(p: math.Vec2) -> f32 { p.x * 0.13 - p.y * 0.04 }
+
+test "portal walk, map and sloped meshes match Rust" {
+    landmark_mesh(
+        PortalArt.Arch.geometry({ _ => 0.0 }),
+        (16402, 23112, (-15.0, -4.599041, -3.0), (15.0, 4.6403623, 22.629744), 0x1165a23bc47ca118, 114652704133),
+        0xf8a4993cacb4dfc9,
+    )
+    landmark_mesh(
+        portal_for_map(.Arch).geo,
+        (16402, 23112, (-10.884354, -3.3371725, -0.2), (10.884354, 3.367156, 16.420675), 0x1165a23bc47ca118, 114652704133),
+        0xf8a4993cacb4dfc9,
+    )
+    landmark_mesh(
+        PortalArt.Arch.geometry(test_slope),
+        (16632, 23454, (-15.0, -4.599041, -4.4884996), (15.0, 4.6403623, 22.629744), 0x00cd69eba582d793, 117537163786),
+        0x60e99a9f1f990883,
+    )
+    landmark_mesh(
+        PortalArt.Dormant.geometry({ _ => 0.0 }),
+        (4253, 5559, (-5.3467627, -4.8860617, -0.84), (5.3477306, 4.883717, 1.83), 0x1f8e8d25cb6e432f, 2957769800),
+        0x32a33c253b9d5117,
+    )
+    landmark_mesh(
+        portal_for_map(.Dormant).geo,
+        (4253, 5559, (-3.1573145, -2.8902748, -0.2), (3.1580079, 2.8899922, 1.3278912), 0x1f8e8d25cb6e432f, 2957769800),
+        0x32a33c253b9d5117,
+    )
+    landmark_mesh(
+        PortalArt.Dormant.geometry(test_slope),
+        (4253, 5559, (-5.3467627, -4.8860617, -1.5297799), (5.3477306, 4.883717, 1.9028001), 0x1f8e8d25cb6e432f, 2957769800),
+        0x32a33c253b9d5117,
+    )
+    landmark_mesh(
+        PortalArt.Oval.geometry({ _ => 0.0 }),
+        (8093, 11319, (-5.3467627, -4.8860617, -0.84), (5.3477306, 4.883717, 11.29), 0x3c0fe2f5e436a22f, 15388250624),
+        0x4f73579148e82795,
+    )
+    landmark_mesh(
+        portal_for_map(.Oval).geo,
+        (8093, 11319, (-3.1573145, -2.8902748, -0.2), (3.1580079, 2.8899922, 8.385306), 0x3c0fe2f5e436a22f, 15388250624),
+        0x4f73579148e82795,
+    )
+    landmark_mesh(
+        PortalArt.Oval.geometry(test_slope),
+        (8093, 11319, (-5.3467627, -4.8860617, -1.5297799), (5.3477306, 4.883717, 11.29), 0x3c0fe2f5e436a22f, 15388250624),
+        0x4f73579148e82795,
+    )
+    assert !portal_for_map(.Arch).fine && portal_for_map(.Oval).fine && portal_for_map(.Dormant).fine
+    let arch = PortalArt.Arch.geometry({ _ => 0.0 })
+    for i in 0..arch.indices.len() / 3 {
+        let t = make3({ j => position(arch.vertices[arch.indices[3 * i + j]]) })
+        assert all_match(t, { p => p.z >= 7.0 }) || all_match(t, { p => p.x >= 8.5 }) || all_match(t, { p => p.x <= -8.5 })
+    }
+}
+
+test "Watchtower body, floating pieces, repeat, rotated bake and dry slope match Rust" {
+    let kind = sim.RuinKind.Watchtower
+    assert colliders(kind).len() == 10
+    assert accent(kind, 0).light != accent(kind, 1).light
+    for variant in 0..2 {
+        let m = ruin_model(kind, variant.to_u8())
+        assert m.floating.len() == 2 && m.halos.len() == 31 && m.mist.len() == 0
+        assert m.accent == accent(kind, variant.to_u8()).light
+        landmark_mesh(
+            m.geo,
+            (94513, 122439, (-27.473785, -28.059578, -9.0), (28.263407, 27.493494, 74.57267), 0x3465ab772c065a12, 13397214349921),
+            if variant == 0 { 0x3788447e5ec30996 } else { 0x0193f97b79636c2e },
+        )
+        landmark_mesh(
+            m.floating[0].geo,
+            (2768, 3882, (-8.36252, -0.9832127, 76.03493), (11.597321, 12.110874, 88.31252), 0x7ee47b8136ca3f8b, 388954251),
+            0x3a6c99d94ef6665d,
+        )
+        landmark_mesh(
+            m.floating[1].geo,
+            (84, 84, (-5.5568194, 7.336383, 89.816956), (-1.2256083, 12.233407, 92.80782), 0xb09023609284a2a1, 303450),
+            0x53b0a1f03cc1bf89,
+        )
+    }
+    let (body, pieces, effects) = ruin_for_map(kind, 0, 0.67)
+    assert pieces.len() == effects.pieces.len() && pieces.len() == 2
+    landmark_mesh(
+        body.geo,
+        (94513, 122439, (-20.487541, -19.473646, -0.2), (19.588627, 20.435862, 54.111687), 0x3465ab772c065a12, 13397214349921),
+        0x3788447e5ec30996,
+    )
+    landmark_mesh(
+        pieces[0].geo,
+        (2768, 3882, (-6.7944584, -3.0353398, 55.17274), (5.357686, 7.0488477, 64.08165), 0x7ee47b8136ca3f8b, 388954251),
+        0x3a6c99d94ef6665d,
+    )
+    landmark_mesh(
+        pieces[1].geo,
+        (84, 84, (-8.1291685, 3.1244214, 65.1733), (-4.4124064, 5.1525326, 67.343544), 0xb09023609284a2a1, 303450),
+        0x53b0a1f03cc1bf89,
+    )
+    landmark_mesh(
+        ruin_on_ground(kind, 0, test_slope, { _ => .None }).geo,
+        (94513, 122439, (-27.473785, -28.059578, -9.0), (28.263407, 27.493494, 74.57267), 0x3465ab772c065a12, 13397214349921),
+        0x3788447e5ec30996,
+    )
+}
+
+test "HarbourLight body, floating pieces, repeat, rotated bake and dry slope match Rust" {
+    let kind = sim.RuinKind.HarbourLight
+    assert colliders(kind).len() == 13
+    assert accent(kind, 0).light != accent(kind, 1).light
+    for variant in 0..2 {
+        let m = ruin_model(kind, variant.to_u8())
+        assert m.floating.len() == 1 && m.halos.len() == 1 && m.mist.len() == 1
+        assert m.accent == accent(kind, variant.to_u8()).light
+        landmark_mesh(
+            m.geo,
+            (78742, 112488, (-27.001526, -26.925684, -6.0), (25.708096, 27.384148, 53.049736), 0xdc706a516f54efc4, 12199251175550),
+            0x0038b342290ecda6,
+        )
+        landmark_mesh(
+            m.floating[0].geo,
+            (1260, 1620, (-5.6652126, -6.5925703, 39.936443), (-0.45127034, -1.5576861, 45.03018), 0xaa366df600c29105, 60376680),
+            if variant == 0 { 0xf17805a815263c6a } else { 0x59404b59ca74f714 },
+        )
+    }
+    let (body, pieces, effects) = ruin_for_map(kind, 0, 0.67)
+    assert pieces.len() == effects.pieces.len() && pieces.len() == 1
+    landmark_mesh(
+        body.geo,
+        (78742, 112488, (-20.025011, -20.141232, -0.2), (20.605911, 19.105415, 38.49414), 0xdc706a516f54efc4, 12199251175550),
+        0x0038b342290ecda6,
+    )
+    landmark_mesh(
+        pieces[0].geo,
+        (1260, 1620, (-1.776668, -5.6165047, 28.978827), (2.046645, -1.8499038, 32.674965), 0xaa366df600c29105, 60376680),
+        0xf17805a815263c6a,
+    )
+    landmark_mesh(
+        ruin_on_ground(kind, 0, test_slope, { _ => .None }).geo,
+        (76462, 109068, (-27.001526, -26.925684, -6.0), (23.550068, 27.384148, 53.049736), 0xc168620cb10bf2dc, 11513835699550),
+        0x02746e408db7c56d,
+    )
+}
+
+test "Shrine body, floating pieces, repeat, rotated bake and dry slope match Rust" {
+    let kind = sim.RuinKind.Shrine
+    assert colliders(kind).len() == 66
+    assert accent(kind, 0).light != accent(kind, 1).light
+    for variant in 0..2 {
+        let m = ruin_model(kind, variant.to_u8())
+        assert m.floating.len() == 0 && m.halos.len() == 20 && m.mist.len() == 1
+        assert m.accent == accent(kind, variant.to_u8()).light
+        landmark_mesh(
+            m.geo,
+            (219828, 291648, (-45.624878, -43.294914, -3.0), (29.070919, 30.536186, 48.799995), 0xcf43d9f6826ec42d, 93353797424630),
+            if variant == 0 { 0x257d2da0d84843c1 } else { 0x856710e06e602269 },
+        )
+    }
+    let (body, pieces, effects) = ruin_for_map(kind, 0, 0.67)
+    assert pieces.len() == effects.pieces.len() && pieces.len() == 0
+    landmark_mesh(
+        body.geo,
+        (219828, 291648, (-22.039528, -35.39556, -0.2), (21.64938, 20.317986, 35.410427), 0xcf43d9f6826ec42d, 93353797424630),
+        0x257d2da0d84843c1,
+    )
+    landmark_mesh(
+        ruin_on_ground(kind, 0, test_slope, { _ => .None }).geo,
+        (219828, 291648, (-45.624878, -43.294914, -3.0), (29.070919, 30.536186, 48.799995), 0xcf43d9f6826ec42d, 93353797424630),
+        0x257d2da0d84843c1,
+    )
+}
+
+test "StoneRing body, floating pieces, repeat, rotated bake and dry slope match Rust" {
+    let kind = sim.RuinKind.StoneRing
+    assert colliders(kind).len() == 8
+    assert accent(kind, 0).light != accent(kind, 1).light
+    for variant in 0..2 {
+        let m = ruin_model(kind, variant.to_u8())
+        assert m.floating.len() == 2 && m.halos.len() == 0 && m.mist.len() == 2
+        assert m.accent == accent(kind, variant.to_u8()).light
+        landmark_mesh(
+            m.geo,
+            (362636, 521940, (-50.872692, -52.181572, -3.5722733), (57.91264, 58.48997, 32.947395), 0x43ae73b2217cda21, 273888783036867),
+            0x8565fc08bacc3e63,
+        )
+        landmark_mesh(
+            m.floating[0].geo,
+            (388, 486, (-26.264072, -40.94969, 33.640167), (12.373451, -20.69422, 48.701122), 0xf295f87ce64099bf, 6188212),
+            0xe1c6b7e4aff00703,
+        )
+        landmark_mesh(
+            m.floating[1].geo,
+            (380, 486, (-41.247936, -18.219418, 32.866608), (-25.176188, 14.320914, 41.52407), 0x7052ffdda813de4f, 5935980),
+            0x6f46badfa5faef17,
+        )
+    }
+    let (body, pieces, effects) = ruin_for_map(kind, 0, 0.67)
+    assert pieces.len() == effects.pieces.len() && pieces.len() == 2
+    landmark_mesh(
+        body.geo,
+        (362636, 521940, (-34.625538, -38.489212, -0.2), (33.978046, 46.49591, 23.907408), 0x43ae73b2217cda21, 273888783036867),
+        0x8565fc08bacc3e63,
+    )
+    landmark_mesh(
+        pieces[0].geo,
+        (388, 486, (-2.7900186, -28.822943, 24.410097), (23.819828, -11.504292, 35.338684), 0xf295f87ce64099bf, 6188212),
+        0xe1c6b7e4aff00703,
+    )
+    landmark_mesh(
+        pieces[1].geo,
+        (380, 486, (-29.01315, -24.692368, 23.848785), (-7.5244837, -7.386008, 30.130844), 0x7052ffdda813de4f, 5935980),
+        0x6f46badfa5faef17,
+    )
+    landmark_mesh(
+        ruin_on_ground(kind, 0, test_slope, { _ => .None }).geo,
+        (362636, 521940, (-50.872692, -52.181572, -3.5722733), (57.91264, 58.48997, 32.947395), 0x43ae73b2217cda21, 273888783036867),
+        0x8565fc08bacc3e63,
+    )
+}
+
+test "portal markers on seed seven keep the approach and anchor across unlock" {
+    let world = sim.World.new(7)
+    let markers = portal_markers(world)
+    assert markers.len() == 5
+    let arches: [u32; 5] = [728, 2744, 3298, 596, 309]
+    for i in 0..markers.len() {
+        let m = markers[i]
+        assert m.art == .Dormant && m.arch == arches[i] && m.front != m.arch
+        let projected = m.screen(world.map, { n => landmark_point(world.map, n).truncate() })
+        assert projected.distance(m.at.truncate()) < 0.0002
+        let forward = from_angle(m.yaw + std.f32.HALF_PI)
+        let dir = landmark_point(world.map, m.front).sub(landmark_point(world.map, m.arch)).truncate()
+        assert forward.dot(unit2(dir)) > 0.99999
+    }
+    let ruin = world.ruins.all()[0].node
+    world.apply(.DiscoverRuin(ruin))?
+    let .Some(spot) = world.dig_spot(ruin) else { fail std.NotFound {} }
+    world.apply(.PlaceBuilding { kind: .DigSite, node: spot })?
+    let .Some(site) = world.dig_site(ruin) else { fail std.NotFound {} }
+    world.buildings[site].state = .Active
+    let active = portal_markers(world)
+    assert active.len() == 6 && active[0].art == .Arch && active[0].arch == 2078
+    assert active[1].art == .Oval && active[1].at == markers[0].at
+    check_mesh(active[1].geometry(world.map))
+    for r in world.ruins.all() {
+        let (base, yaw) = ruin_place(world.map, r)
+        assert base.is_finite() && yaw.is_finite()
+        assert (map_turn(world.map, r) + MODEL_YAW - yaw).abs() < 0.00001
+        if r.kind != .HarbourLight { assert yaw == MODEL_YAW }
+    }
+}
+
+test "landmark glows, moving pieces and vapour follow their sources" {
+    let frame = math.Mat4.IDENTITY
+    let eye = math.Vec3.Y.scale(100.0)
+    let brush = vapour_alpha()
+    assert brush.len() == 4096 && brush[0] == 0 && brush[32 * 64 + 32] > 250
+    assert PortalArt.Arch.glow(frame, eye, math.Vec3.ZERO).is_empty()
+    assert PortalArt.Dormant.glow(frame, eye, math.Vec3.ZERO).is_empty()
+    let glow = PortalArt.Oval.glow(frame, eye, math.Vec3.ZERO)
+    assert glow.len() == 130 && glow[128].radius == 2.75
+    assert glow[31].at.distance(rim(std.f32.HALF_PI).add(math.Vec3.Y.scale(0.08))) < 0.00001
+    let track = shrine_track()
+    assert track.len() == 27 && track[17].0 == math.Vec2.ZERO
+    assert shrine_gate().distance(math.Vec2.splat(-0.70710677)) < 0.00001
+    assert track[0].1 < track[8].1 && track[26].1 < track[17].1
+    let tower = ruin_model(.Watchtower, 0)
+    let (_, _, map) = ruin_for_map(.Watchtower, 0, 0.0)
+    assert map.halos.len() > 0 && map.halos.len() < tower.halos.len()
+    for halo in map.halos { assert halo.at.x > 0.0 }
+    let crystal = ruin_model(.HarbourLight, 0)
+    let dot = crystal.mist[0].puffs(1.75, 2, crystal.accent)
+    assert dot.len() == 300
+    assert dot[5].at.distance(math.Vec3.new(-5.942362, -1.1287055, 48.160957)) < 0.00002
+    assert (dot[5].r - 1.2923138).abs() < 0.00001 && (dot[5].color.w - 0.062681004).abs() < 0.00001
+    let piece = crystal.floating[0]
+    let pivot = piece.transform(frame, 1.75).transform_point3(piece.pivot)
+    assert pivot.truncate().distance(piece.pivot.truncate()) < 0.00001
+    assert (pivot.z - piece.pivot.z).abs() <= piece.bob.0
+    let dots = crystal.dots(frame, 1.75, eye, math.Vec3.Y, math.Vec3.X, true)
+    assert dots.len() == crystal.mist[0].puffs(1.75, 1, crystal.accent).len() + 3
+    let (_, _, fx) = ruin_for_map(.HarbourLight, 0, 0.0)
+    let (behind, front) = fx.dots(1.75, 1.0)
+    assert behind.len() == 1 && front.len() == dot.len()
+    assert (front[5].at.x - landmark_screen(dot[5].at.scale(MAP_SCALE), 1.0).x - dot[5].across * MAP_SCALE * UNIT).abs() < 0.00002
+}
+
+test "inspection sheets filter in bake order, wrap and preserve every dig and field stage" {
+    let screen = math.Vec2.new(800.0, 600.0)
+    let sheet = lineup(screen, 1.0, [.Well, .Bakery], 0.0, 2.0)
+    assert sheet.cells.len() == 4 && sheet.carriers.len() == 4
+    assert sheet.cells[1].item == .Building { kind: .Bakery, painted: false, phase: bakery_phase(4) }
+    assert sheet.cells[3].item == .Building { kind: .Well, painted: false, phase: well_phase(0) }
+    let grid = lineup(screen, 1.0, [.DigSite], 0.0, 0.0)
+    assert grid.cells.len() == 12 && grid.cells[11].label == "3   Signed"
+    assert grid.cells[11].node == math.Vec2.new(700.0, 532.0)
+    let nature = nature_lineup(800.0, 1.0, 0.0)
+    assert nature.cells.len() == NATURE_COUNT + 3 && nature.carriers.len() == 2
+    assert nature.cells[11].item == .Nature { index: stones(0, 3), soil: false }
+    assert nature.cells[nature.cells.len() - 1].item == .Nature { index: field(4), soil: true }
+    assert nature_lineup(320.0, 1.0, 0.0).height > nature.height
+    assert lineup_scroll(0.0, -5.0, 0.0, 0.0, 0.1, 900.0, 600.0) == 80.0
+    assert lineup_scroll(0.0, 0.0, 0.0, 1.0, 0.1, 900.0, 600.0) == 300.0
+    let (kinds, portals) = ruin_lineup(["Watchtower", "ring", "portal"])
+    assert kinds == [.Watchtower, .StoneRing] && portals == [.Arch, .Oval, .Dormant]
 }

@@ -1,6 +1,6 @@
 # Live mesh parity
 
-The reference run used Rust revision `7fd822c` and Blood 0.0.23 on Linux x86-64. The comparison used local-space triangles before GPU upload. For the sailcloth the reference skipped loading the linen texture, keeping the Rust vertex, normal, UV and index calculations.
+The original 207-mesh reference run used Rust revision `7fd822c` and Blood 0.0.23 on Linux x86-64. The comparison used local-space triangles before GPU upload. For the sailcloth the reference skipped loading the linen texture, keeping the Rust vertex, normal, UV and index calculations.
 
 [The regression tests](live3d_tests.blood) check vertex and index counts, both bounds corners within 0.00002 model units, finite positions, normals and UVs, index ranges, light references, and building metadata. The scratch comparison also checked the complete vertex and index streams. All 207 meshes matched on index order, part or opacity bytes and material codes.
 
@@ -19,9 +19,31 @@ The reference run used Rust revision `7fd822c` and Blood 0.0.23 on Linux x86-64.
 
 The maximum absolute differences per component were 7.63e-06 in position, 1.64e-05 in normal and 0.000128 in UV. The largest distance between corresponding bounds corners was 4.92e-07 model units. Roof mottling differed by one byte level on 374 vertices across the storehouse, woodcutter, fisher, pig farm, donkey breeder and mint, including the mint poses.
 
+## Digs, portals and landmark ruins
+
+An additional run against the Rust builders at `a48a291` used Blood 0.0.23 and Clang 19 on Linux x86-64. The same 53 reference meshes were checked in development and release. Combined with the original run, the fixtures cover 260 meshes, 8,146,246 vertices and 11,579,904 indices.
+
+| Group | Meshes | Vertices | Indices |
+| --- | ---: | ---: | ---: |
+| Dig shadow and 12 poses | 13 | 291,641 | 426,171 |
+| Headquarters arch | 3 | 49,436 | 69,678 |
+| Dormant seal | 3 | 12,759 | 16,677 |
+| Lit oval | 3 | 24,279 | 33,957 |
+| Watchtower | 10 | 386,608 | 501,654 |
+| Harbour light | 7 | 316,468 | 451,392 |
+| Shrine | 4 | 879,312 | 1,166,592 |
+| Stone ring | 10 | 1,452,848 | 2,090,676 |
+| **Additional total** | **53** | **3,413,351** | **4,756,797** |
+
+The Rust capture used the default `dig.depth` of 0.74 and all four stages of each tier. Each portal was sampled on flat ground, in the map bake and on a slope. Each ruin includes the body and every floating piece for both flat-ground accents and for variant 0 baked at 0.67 radians, plus the variant 0 body on a dry slope. The slope callback returns `0.13 * x - 0.04 * y`. Flat harbour captures use lake level zero. The dry pass omits foam.
+
+The scratch comparison checked the full streams in order. Vertex and index counts, all indices, RGBA bytes (including the ink part ID) and material codes matched exactly. The largest distance between corresponding bounding-box corners was 8.53e-06 model units. Maximum component differences were 1.15e-05 for positions, 6.74e-05 for normals and 8.23e-04 for finite UV values. Each Rust watchtower body has 392 NaNs in the unused second UV component of material 22. Blood gives those vertices a finite zero. The highland shader uses the first component for the rim.
+
+The committed tests check both bounds corners within 0.00002, counts, finite attributes, ordered index and RGBA fingerprints and the weighted part/material sum. The fingerprints start at `0xcbf29ce484222325`. For each u32 index or little-endian RGBA word, XOR the word then multiply by `0x100000001b3` with u64 wrapping. The tests also exercise seed 7 portal anchors before and after the first unlock, shrine access, glow, vapour, motion and sheet filtering.
+
 ## Buildings
 
-Counts below are for base meshes after site dressing. The castle uses the enlarged site. The mill tower and both hub-local meshes are drawn live. DigSite is the only deferred kind in the 26-kind simulation enum.
+Counts below are for base meshes after site dressing. The castle uses the enlarged site. The mill tower and both hub-local meshes are drawn live. DigSite uses a separate shadow bake and twelve poses. All 26 simulation kinds are covered.
 
 | Model | Vertices | Indices | Extra poses |
 | --- | ---: | ---: | ---: |
@@ -49,6 +71,7 @@ Counts below are for base meshes after site dressing. The castle uses the enlarg
 | Mint | 80,787 | 117,003 | 6 |
 | Headquarters (Castle) | 455,795 | 672,519 | 0 |
 | WorksOffice | 59,748 | 86,970 | 0 |
+| DigSite | 19,089 | 27,927 | 12 |
 | Headquarters (Large) | 400,302 | 589,158 | 0 |
 | Mill | 106,588 | 153,852 | 0 |
 | rotor | 960 | 1,440 | 0 |
