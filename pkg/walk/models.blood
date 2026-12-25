@@ -41,6 +41,9 @@ pub struct Models {
     priv landmarks: Vec<Landmark> = []
     priv portals: Vec<PortalMesh> = []
     priv nature: Vec<(Kind, ModelIds)> = []
+    // Keep warmed meshes off the numbered list until the first draw so
+    // synchronous and stepped scenes allocate the same IDs in draw order.
+    priv warmed: Vec<(Kind, Mesh, Mesh)> = []
     pub buildings: Vec<(sim.BuildingKind, Architecture)> = []
     pub yards: Vec<(live3d.Cluster, Architecture)> = []
     pub rotor: Option<(u64, u64)> = .None
@@ -52,6 +55,33 @@ pub fn Models.store(mut bank: Models, move mesh: Mesh) -> u64 {
     id
 }
 
+priv struct NatureBake {
+    geo: live3d.Geo
+    ink: Mesh
+    trace: Trace
+}
+
+priv fn start_nature(kind: Kind) -> NatureBake requires kind is .Tree { .. } | .Stones { .. } {
+    let tree = kind is .Tree { .. }
+    let geo = match kind {
+        .Tree { pine, variant, young } => live3d.walk_tree(if pine { .Pine } else { .Oak }, variant, young).geo
+        .Stones { shape, size } => live3d.stone_heap(shape, size).geo
+        _ => live3d.Geo.new()
+    }
+    let ink = hull(geo, if tree { 0.0 } else { 1.0 }, 1.0, { v => !tree || v.nw == 1.0 })
+    let suns: Vec<math.Vec3> = if tree { suns_round(8) } else { [live3d.SUN] }
+    NatureBake { trace: Trace.new(geo, suns), geo, ink }
+}
+
+priv fn nature_meshes(mut bank: Models, kind: Kind) -> (Mesh, Mesh) {
+    for i in 0..bank.warmed.len() {
+        if bank.warmed[i].0 == kind && bank.warmed.try_remove(i) is .Some((_, ink, mesh)) { return (ink, mesh) }
+    }
+    let b = start_nature(kind)
+    while !b.trace.step(b.geo) {}
+    (b.ink, Trace.finish(move b.trace))
+}
+
 pub fn Models.get(mut bank: Models, key: Kind) -> ModelIds {
     let kind: Kind = match key {
         .Animal(a, f) if f == 3 || f == STAND => .Animal(a, 1)
@@ -60,15 +90,10 @@ pub fn Models.get(mut bank: Models, key: Kind) -> ModelIds {
     for (k, ids) in bank.nature { if k == kind { return ids } }
     let ink: Option<u64> = .None
     let mesh = match kind {
-        .Tree { pine, variant, young } => {
-            let g = live3d.walk_tree(if pine { .Pine } else { .Oak }, variant, young).geo
-            ink = .Some(bank.store(hull(g, 0.0, 1.0, { v => v.nw == 1.0 })))
-            bake_occlusion(g, suns_round(8))
-        }
-        .Stones { shape, size } => {
-            let g = live3d.stone_heap(shape, size).geo
-            ink = .Some(bank.store(hull(g, 1.0, 1.0, { _ => true })))
-            bake_occlusion(g, [live3d.SUN])
+        .Tree { .. } | .Stones { .. } => {
+            let (shell, lit) = nature_meshes(mut bank, kind)
+            ink = .Some(bank.store(move shell))
+            lit
         }
         .Soil => clear(live3d.soil().geo)
         .Grain(stage) => {
@@ -141,6 +166,10 @@ pub fn Models.building(mut bank: Models, kind: sim.BuildingKind, size: sim.Size)
     // complete poses are lit separately and shared by every site.
     if kind == .DigSite { assert model.poses.len() == digs.POSES && model.spin.is_none() }
     let a = bank.bake(move model)
+    .Some(add_building(mut bank, kind, move a))
+}
+
+priv fn add_building(mut bank: Models, kind: sim.BuildingKind, move a: Architecture) -> u64 {
     let id = bank.buildings.len()
     bank.buildings.push((kind, a))
     if kind == .Mill {
@@ -148,7 +177,7 @@ pub fn Models.building(mut bank: Models, kind: sim.BuildingKind, size: sim.Size)
         let cloth = bank.store(Mesh.from_geo(live3d.sailcloth()))
         bank.rotor = .Some((rotor, cloth))
     }
-    .Some(id)
+    id
 }
 
 pub fn Models.yard(mut bank: Models, p: Placement) -> u64 {
@@ -192,4 +221,88 @@ pub fn Models.prepare_parts(mut bank: Models, kind: sim.BuildingKind, size: sim.
     let debug = bank.bake(move m)
     bank.buildings[i] = (kind, debug)
     true
+}
+
+/// Only one pose is being traced at a time. Store completed meshes in the
+/// same order as Models.bake, including the shared shadow and mill parts.
+priv struct BuildingBake {
+    model: live3d.Model
+    positions: Vec<math.Vec3> = []
+    shadow: Option<sunlight.ShadeBake> = .None
+    batches: u64 = 0
+    shaded: bool = false
+    light: Option<OcclusionBake> = .None
+    turned: Option<live3d.Geo> = .None
+    arch: Architecture
+}
+
+priv fn start_building(move model: live3d.Model, shade: u64) -> BuildingBake {
+    let arch = Architecture {
+        height: model.geo.bounds().1.z, lamp: model.lamp, station: model.geo.station
+        emitters: std.mem.take(mut model.emitters), cycle: if model.spin is .Some(spin) { spin.cycle } else { 1.0 }
+        frames: [], shade
+    }
+    BuildingBake { model, arch }
+}
+
+priv fn building_fraction(b: BuildingBake) -> f32 {
+    if !b.shaded {
+        let count = (b.model.geo.indices.len() / 3 + sunlight.BATCH - 1) / sunlight.BATCH
+        let prepared = b.positions.len().to_f32() / std.num.max(1, b.model.geo.vertices.len()).to_f32()
+        return 0.02 * prepared + 0.23 * b.batches.to_f32() / (std.num.max(count, 1) * (sunlight.CONTACT_LAYER + 1)).to_f32()
+    }
+    let poses = std.num.max(1, b.model.poses.len())
+    let partial = if b.light is .Some(light) { trace_fraction(light.trace) } else { 0.0 }
+    if b.turned.is_some() { return 0.98 + 0.02 * b.arch.frames.len().to_f32() / live3d.SPIN_FRAMES.to_f32() }
+    0.25 + 0.73 * (b.arch.frames.len().to_f32() + partial) / poses.to_f32()
+}
+
+priv fn step_building(mut b: BuildingBake, mut bank: Models, budget: u64) -> bool {
+    if !b.shaded {
+        let n = b.model.geo.vertices.len()
+        if b.positions.len() < n {
+            let end = std.num.min(n, b.positions.len() + budget)
+            for i in b.positions.len()..end { b.positions.push(live3d.position(b.model.geo.vertices[i])) }
+            return false
+        }
+        let .Some(shadow) = std.mem.take(mut b.shadow) else {
+            b.shadow = .Some(sunlight.ShadeBake.new(b.positions))
+            return false
+        }
+        b.batches += 1
+        if shadow.step(b.positions, b.model.geo.indices) {
+            bank.shades.push(sunlight.ShadeBake.finish(move shadow))
+            b.shaded = true
+            b.positions = []
+        } else { b.shadow = .Some(shadow) }
+        return false
+    }
+    if b.turned is .Some(g) && b.model.spin is .Some(spin) {
+        let angle = spin.cycle * b.arch.frames.len().to_f32() / live3d.SPIN_FRAMES.to_f32()
+        b.arch.frames.push(bank.store(Mesh.from_geo(g.turned(spin, angle))))
+        return b.arch.frames.len() == live3d.SPIN_FRAMES
+    }
+    let .Some(light) = std.mem.take(mut b.light) else {
+        let geo = if b.model.poses.is_empty() || b.model.spin.is_some() {
+            std.mem.replace(mut b.model.geo, live3d.Geo.new())
+        } else {
+            std.mem.replace(mut b.model.poses[b.arch.frames.len()], live3d.Geo.new())
+        }
+        b.light = .Some(start_occlusion(move geo))
+        return false
+    }
+    if !light.step(budget) {
+        b.light = .Some(light)
+        return false
+    }
+    let lit = OcclusionBake.finish(move light)
+    if b.model.spin.is_some() {
+        let g = live3d.Geo.new()
+        g.vertices = lit.vertices
+        g.indices = lit.indices
+        b.turned = .Some(g)
+        return false
+    }
+    b.arch.frames.push(bank.store(move lit))
+    b.arch.frames.len() >= b.model.poses.len()
 }

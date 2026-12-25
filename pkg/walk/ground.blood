@@ -212,22 +212,26 @@ pub struct Terrain {
 pub fn meshes(map: sim.Map, palette: [Look]) -> Terrain {
     let out = Terrain {}
     let colors = [tint(map, palette, n) for n in 0..map.len()]
-    for y in 0..map.h - 1 {
-        for x in 0..map.w - 1 {
-            for t in triangles(map, x, y) {
-                let normal = upward(ground(map, t[0]), ground(map, t[1]), ground(map, t[2]))
-                for n in t { out.land.push(land_vertex(ground(map, n), colors[n], normal)) }
-                if level(map, t) is .Some(z) {
-                    for n in t {
-                        let ripple = 0.95 + scene.hash01(n.wrapping_mul(31)) * 0.08
-                        let rgb = math.Vec3.new(77.0, 148.0, 161.0).scale(1.0 / 255.0).scale(ripple)
-                        out.water.push(land_vertex(point(map, n).truncate().extend(z), rgb, math.Vec3.ZERO))
-                    }
+    terrain_cells(mut out, map, colors, 0, (map.w - 1) * (map.h - 1))
+    out
+}
+
+priv fn terrain_cells(mut out: Terrain, map: sim.Map, colors: [math.Vec3], first: u32, end: u32) {
+    for cell in first..end {
+        let x = cell % (map.w - 1)
+        let y = cell / (map.w - 1)
+        for t in triangles(map, x, y) {
+            let normal = upward(ground(map, t[0]), ground(map, t[1]), ground(map, t[2]))
+            for n in t { out.land.push(land_vertex(ground(map, n), colors[n], normal)) }
+            if level(map, t) is .Some(z) {
+                for n in t {
+                    let ripple = 0.95 + scene.hash01(n.wrapping_mul(31)) * 0.08
+                    let rgb = math.Vec3.new(77.0, 148.0, 161.0).scale(1.0 / 255.0).scale(ripple)
+                    out.water.push(land_vertex(point(map, n).truncate().extend(z), rgb, math.Vec3.ZERO))
                 }
             }
         }
     }
-    out
 }
 
 /// Shared road shoulder and yard edge. Fade from unlit tread to the face's grass and normal.

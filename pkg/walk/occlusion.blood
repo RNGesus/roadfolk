@@ -120,36 +120,47 @@ priv fn Grid.fill(mut grid: Grid, a: math.Vec3, b: math.Vec3, c: math.Vec3) {
     }
 }
 
-/// Amanatides-Woo traversal, preserving the Z then Y then X tie order at cell edges.
+@derive(Copy)
+priv struct RayAxis {
+    at: i32
+    step: i32
+    next: f32
+    delta: f32
+}
+
+@inline
+priv fn ray_axis(q: f32, d: f32) -> RayAxis {
+    let at = q.floor().to_i32()
+    if d > 0.0 { return RayAxis { at, step: 1, next: (at.to_f32() + 1.0 - q) / d, delta: 1.0 / d } }
+    if d < 0.0 { return RayAxis { at, step: -1, next: (q - at.to_f32()) / -d, delta: -1.0 / d } }
+    RayAxis { at, step: 0, next: std.f32.MAX, delta: std.f32.MAX }
+}
+
+/// Amanatides-Woo traversal. Keep each axis in scalar locals so the inner
+/// loop needs no dynamic array indexing. Ties still go to Z, then Y, then X.
 priv fn Grid.open(grid: Grid, p: math.Vec3, dir: math.Vec3) -> bool {
     let rel = p.sub(grid.lo)
-    let q = [rel.x / grid.cell, rel.y / grid.cell, rel.z / grid.cell]
-    let d = [dir.x, dir.y, dir.z]
-    let at = [0i32; 3]
-    let step = [0i32; 3]
-    let next = [std.f32.MAX; 3]
-    let delta = [std.f32.MAX; 3]
-    for i in 0..3 {
-        at[i] = q[i].floor().to_i32()
-        if d[i] > 0.0 {
-            step[i] = 1
-            next[i] = (at[i].to_f32() + 1.0 - q[i]) / d[i]
-            delta[i] = 1.0 / d[i]
-        } else if d[i] < 0.0 {
-            step[i] = -1
-            next[i] = (q[i] - at[i].to_f32()) / -d[i]
-            delta[i] = -1.0 / d[i]
-        }
-    }
+    let x = ray_axis(rel.x / grid.cell, dir.x)
+    let y = ray_axis(rel.y / grid.cell, dir.y)
+    let z = ray_axis(rel.z / grid.cell, dir.z)
     let size = grid.size
     loop {
-        if at[0] < 0 || at[0] >= size[0] || at[1] < 0 || at[1] >= size[1] || at[2] < 0 || at[2] >= size[2] { return true }
-        let k = ((at[2] * size[1] + at[1]) * size[0] + at[0]).to_u64()
+        if x.at < 0 || x.at >= size[0] || y.at < 0 || y.at >= size[1] || z.at < 0 || z.at >= size[2] { return true }
+        let k = ((z.at * size[1] + y.at) * size[0] + x.at).to_u64()
         if ((grid.solid[k >> 6] >> (k & 63)) & 1) != 0 { return false }
-        let i: u64 = if next[0] < next[1] { if next[0] < next[2] { 0 } else { 2 } } else if next[1] < next[2] { 1 } else { 2 }
-        if next[i] > grid.reach { return true }
-        at[i] += step[i]
-        next[i] += delta[i]
+        if x.next < y.next && x.next < z.next {
+            if x.next > grid.reach { return true }
+            x.at += x.step
+            x.next += x.delta
+        } else if y.next < z.next {
+            if y.next > grid.reach { return true }
+            y.at += y.step
+            y.next += y.delta
+        } else {
+            if z.next > grid.reach { return true }
+            z.at += z.step
+            z.next += z.delta
+        }
     }
 }
 
@@ -177,17 +188,22 @@ pub struct Trace {
     ids: Vec<u64> = []
     triangles: u64 = 0
     lit: u64 = 0
-    courses_done: bool = false
+    courses: u64 = 0
+    bevels: u64 = 0
     walls: Walls = Walls {}
     pub done: bool = false
 }
 
 pub fn Trace.new(geo: live3d.Geo, suns: [math.Vec3], architecture: bool = false) -> Trace requires suns.len() <= 32 && (!architecture || suns.len() == sunlight.SAMPLES) {
-    let grid = Grid.new(geo)
+    trace_mesh(Grid.new(geo), Mesh { vertices: geo.vertices.clone(), indices: geo.indices.clone() }, suns, architecture)
+}
+
+priv fn trace_mesh(move grid: Grid, move mesh: Mesh, suns: [math.Vec3], architecture: bool) -> Trace {
     let done = grid.solid.is_empty()
+    let count = mesh.vertices.len()
     Trace {
-        mesh: Mesh { vertices: geo.vertices.clone(), indices: geo.indices.clone() }
-        grid, sky: bake.sky_directions(), suns: [live3d.unit3(s) for s in suns], architecture, done
+        mesh, grid, sky: bake.sky_directions(), suns: [live3d.unit3(s) for s in suns], architecture, done
+        ids: Vec.with_capacity(count), corners: Vec.with_capacity(count / 2), keys: Map.with_capacity(count / 2)
     }
 }
 
@@ -246,38 +262,61 @@ priv fn Trace.light(mut t: Trace, i: u64) {
 
 /// Advance one bounded batch against the same immutable source pose.
 pub fn Trace.step(mut t: Trace, geo: live3d.Geo) -> bool {
+    t.advance_trace(geo, 2048, 256)
+}
+
+priv fn step_scenery(mut trace: Trace, geo: live3d.Geo, budget: u64) -> bool {
+    trace.advance_trace(geo, budget, std.num.min(budget, 256))
+}
+
+/// Budget the setup and smoothing passes as well as the actual ray casts.
+/// One course, wall joint or bevel is indivisible.
+priv fn Trace.advance_trace(mut t: Trace, geo: live3d.Geo, budget: u64, rays: u64) -> bool {
     if t.done { return true }
-    let triangles = geo.indices.len() / 3
+    if budget == 0 { return false }
+    let triangles = t.mesh.indices.len() / 3
     if t.triangles < triangles {
-        let end = std.num.min(t.triangles + 512, triangles)
+        let end = std.num.min(t.triangles + std.num.clamp(budget / 3, 1, 512), triangles)
         for i in t.triangles..end {
-            let a = live3d.position(geo.vertices[geo.indices[i * 3]])
-            let b = live3d.position(geo.vertices[geo.indices[i * 3 + 1]])
-            let c = live3d.position(geo.vertices[geo.indices[i * 3 + 2]])
+            let a = live3d.position(t.mesh.vertices[t.mesh.indices[i * 3]])
+            let b = live3d.position(t.mesh.vertices[t.mesh.indices[i * 3 + 1]])
+            let c = live3d.position(t.mesh.vertices[t.mesh.indices[i * 3 + 2]])
             t.grid.fill(a, b, c)
         }
         t.triangles = end
         return false
     }
-    let count = geo.vertices.len()
+    let count = t.mesh.vertices.len()
     if t.ids.len() < count {
-        for i in t.ids.len()..std.num.min(t.ids.len() + 2048, count) { t.group(geo.vertices[i]) }
+        for i in t.ids.len()..std.num.min(t.ids.len() + std.num.min(budget, 2048), count) {
+            let v = t.mesh.vertices[i]
+            t.group(v)
+        }
         return false
     }
-    let end = std.num.min(t.lit + 256, count)
+    let end = std.num.min(t.lit + std.num.min(rays, count), count)
     for i in t.lit..end { t.light(i) }
     t.lit = end
     if end < count { return false }
     if t.architecture {
-        if !t.courses_done {
-            for course in geo.light_courses { light_course(mut t.mesh, course) }
-            t.courses_done = true
+        if t.courses < geo.light_courses.len() {
+            let used: u64 = 0
+            while t.courses < geo.light_courses.len() && used < budget {
+                let course = geo.light_courses[t.courses]
+                light_course(mut t.mesh, course)
+                used += course.faces.len() * 4 + 1
+                t.courses += 1
+            }
             return false
         }
-        if !t.walls.step(geo, mut t.mesh) { return false }
-        for (start, pair) in geo.light_bevels {
+        if !t.walls.step(geo, mut t.mesh, budget) { return false }
+        let limit = std.num.min(t.bevels + std.num.max(1, budget / 8), geo.light_bevels.len())
+        for j in t.bevels..limit {
+            let (start, pair) = geo.light_bevels[j]
             for i in 0..8 { copy_light(mut t.mesh, pair[if i % 4 == 1 || i % 4 == 2 { 1u64 } else { 0 }], start + i) }
         }
+        t.bevels = limit
+        if limit < geo.light_bevels.len() { return false }
     }
     t.done = true
     true
@@ -295,6 +334,49 @@ pub fn bake_building(geo: live3d.Geo) -> Mesh {
     let trace = Trace.building(geo)
     while !trace.step(geo) {}
     Trace.finish(move trace)
+}
+
+/// A self-contained building bake. Keep the masonry annotations until
+/// the last smoothing pass, and the vertex data in the trace itself.
+pub struct OcclusionBake {
+    priv geo: live3d.Geo
+    priv trace: Trace
+}
+
+pub fn OcclusionBake.new(geo: live3d.Geo) -> OcclusionBake {
+    start_occlusion(geo.clone())
+}
+
+priv fn start_occlusion(move geo: live3d.Geo) -> OcclusionBake {
+    // Transfer the source buffers instead of copying a large pose. Before
+    // lighting, grid construction and grouping only read the mesh.
+    let grid = Grid.new(geo)
+    let mesh = Mesh { vertices: std.mem.take(mut geo.vertices), indices: std.mem.take(mut geo.indices) }
+    let trace = trace_mesh(move grid, move mesh, sunlight.directions(), true)
+    OcclusionBake { geo, trace }
+}
+
+pub fn OcclusionBake.step(mut b: OcclusionBake, max_verts: u64) -> bool {
+    b.trace.advance_trace(b.geo, max_verts, std.num.min(max_verts, 384))
+}
+
+/// Ray-lit vertices and total. Wait for step to return true before upload,
+/// since the final masonry passes share light between neighbouring faces.
+pub fn OcclusionBake.progress(b: OcclusionBake) -> (u64, u64) {
+    let n = b.trace.mesh.vertices.len()
+    (if b.trace.done { n } else { b.trace.lit }, n)
+}
+
+priv fn trace_fraction(t: Trace) -> f32 {
+    if t.done { return 1.0 }
+    let n = std.num.max(1, t.mesh.vertices.len()).to_f32()
+    let triangles = std.num.max(1, t.mesh.indices.len() / 3).to_f32()
+    0.12 * t.triangles.to_f32() / triangles + 0.08 * t.ids.len().to_f32() / n + 0.76 * t.lit.to_f32() / n
+}
+
+pub fn OcclusionBake.finish(move b: OcclusionBake) -> Mesh {
+    while !b.step(2048) {}
+    Trace.finish(move b.trace)
 }
 
 priv fn copy_light(mut mesh: Mesh, src: u64, dst: u64) {
@@ -384,7 +466,7 @@ priv struct Walls {
     keys: Map<Key, u64> = Map.new()
     planes: Vec<Plane> = []
     grouped: u64 = 0
-    sorted: bool = false
+    sorted: u64 = 0
     plane: u64 = 0
     place: u64 = 0
     bevelled: u64 = 0
@@ -427,11 +509,11 @@ priv fn blend_at(row: [Place], at: math.Vec2) -> Blend {
     blend
 }
 
-priv fn Walls.step(mut walls: Walls, geo: live3d.Geo, mut mesh: Mesh) -> bool {
+priv fn Walls.step(mut walls: Walls, geo: live3d.Geo, mut mesh: Mesh, budget: u64) -> bool {
     let faces = geo.light_faces.len()
     let quads = faces + geo.light_blocks.len() * 6
     if walls.grouped < quads {
-        let end = std.num.min(walls.grouped + 768, quads)
+        let end = std.num.min(walls.grouped + std.num.clamp(budget / 4, 1, 768), quads)
         for i in walls.grouped..end {
             let first = if i < faces { geo.light_faces[i] } else { geo.light_blocks[(i - faces) / 6] + (i - faces) % 6 * 4 }
             for k in first..first + 4 { walls.group(mesh.vertices[k], k) }
@@ -439,14 +521,17 @@ priv fn Walls.step(mut walls: Walls, geo: live3d.Geo, mut mesh: Mesh) -> bool {
         walls.grouped = end
         return false
     }
-    if !walls.sorted && !walls.planes.is_empty() {
-        for plane in mut walls.planes {
-            plane.row.sort_by({ a, b => if a.at.x < b.at.x { .Less } else if a.at.x > b.at.x { .Greater } else { .Equal } })
+    if walls.sorted < walls.planes.len() {
+        let used: u64 = 0
+        while walls.sorted < walls.planes.len() && used < budget {
+            let i = walls.sorted
+            used += walls.planes[i].row.len()
+            walls.planes[i].row.sort_by({ a, b => if a.at.x < b.at.x { .Less } else if a.at.x > b.at.x { .Greater } else { .Equal } })
+            walls.sorted += 1
         }
-        walls.sorted = true
         return false
     }
-    let left: u64 = 512
+    let left = std.num.min(budget, 512)
     while left > 0 && walls.plane < walls.planes.len() {
         let row = walls.planes[walls.plane].row
         let end = std.num.min(walls.place + left, row.len())
@@ -462,7 +547,7 @@ priv fn Walls.step(mut walls: Walls, geo: live3d.Geo, mut mesh: Mesh) -> bool {
         }
     }
     if left == 0 { return false }
-    let end = std.num.min(walls.bevelled + 256, geo.light_blocks.len())
+    let end = std.num.min(walls.bevelled + std.num.clamp(budget / 72, 1, 256), geo.light_blocks.len())
     let faces_at_corner = live3d.bevel_corners()
     for i in walls.bevelled..end {
         let block = geo.light_blocks[i]

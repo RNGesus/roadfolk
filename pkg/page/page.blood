@@ -5,6 +5,7 @@ namespace page
 
 /// The imports of `web/blood/bridge.js`.
 pub shareable extern service Bridge {
+    priv fn epoch_ms() -> u64 = "rf_web_epoch_ms"
     priv fn storage_read(key: [u8]) -> i32 = "rf_web_storage_read"
     priv fn storage_take(mut out: [u8]) -> i32 = "rf_web_storage_take"
     priv fn storage_write(key: [u8], data: [u8]) -> i32 = "rf_web_storage_write"
@@ -166,8 +167,14 @@ pub fn variables(dpi: f32) -> std.sys.EnvMap {
     std.sys.EnvMap.from([("ROADFOLK_SAVE_DIR", STORAGE), ("ROADFOLK_UI_SCALE", "$dpi")]) ?? std.sys.EnvMap.empty()
 }
 
-/// The page has no wall clock to import. Saves only have to sort by when they were made, so its time
-/// goes on from the newest one there is, in nanoseconds since 1970.
+/// Unix nanoseconds at this instant. A host without a clock can report zero.
+pub fn epoch_ns() -> i64 needs { Bridge } {
+    let ms = Bridge.epoch_ms()
+    if ms == 0 { return time_of_last_save() }
+    (ms * 1_000_000).to_i64()
+}
+
+/// Fallback for an unavailable clock, one second after the newest save.
 pub fn time_of_last_save() -> i64 needs { Bridge } {
     let newest = 0.0f64
     for i in 0..=shell.SLOTS {

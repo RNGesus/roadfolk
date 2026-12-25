@@ -138,17 +138,28 @@ priv fn scenery(mut f: WalkFrame, mut ink: Vec<InstanceParams>, mut bank: Models
     }
 }
 
+priv fn tree_kind(n: u32, age: u32, palette: [Look]) -> Kind {
+    let pine = scene.hash01(n.wrapping_mul(7).wrapping_add(3)) < palette[n].fir_share
+    let young = age.to_f32() < sim.TREE_MATURE.to_f32() * live3d.YOUNG_UNTIL
+    let variant = (n.wrapping_mul(2654435761) >> 7).to_u64()
+    let shape: u64 = if young { 0 } else { variant % (if pine { live3d.PINES } else { live3d.OAKS }) }
+    .Tree { pine, variant: shape, young }
+}
+
+priv fn stone_kind(n: u32, amount: u8) -> Kind {
+    let variant = (n.wrapping_mul(2654435761) >> 7).to_u64()
+    .Stones { shape: (variant >> 3) % live3d.STONE_SHAPES, size: live3d.stone_size(amount) }
+}
+
 priv fn draw_scenery(mut f: WalkFrame, map: sim.Map, l: Layout, palette: [Look], o: Obstacles, mut bank: Models, seconds: f32) {
     let ink: Vec<InstanceParams> = []
     for n in l.scenery {
         let p = point(map, n)
         if !f.visible(p) { continue }
-        let variant = (n.wrapping_mul(2654435761) >> 7).to_u64()
         match map.at(n) {
             .Tree(age) => {
-                let pine = scene.hash01(n.wrapping_mul(7).wrapping_add(3)) < palette[n].fir_share
-                let young = age.to_f32() < sim.TREE_MATURE.to_f32() * live3d.YOUNG_UNTIL
-                let shape: u64 = if young { 0 } else { variant % (if pine { live3d.PINES } else { live3d.OAKS }) }
+                let kind = tree_kind(n, age, palette)
+                let .Tree { young, .. } = kind else { continue }
                 let scale = tree_size(n, age)
                 let at = if age >= sim.TREE_MATURE && l.trees.lookup(n) is .Some((root, id)) {
                     f.draws.push(InstanceParams { pass: .Scenery, mesh_id: id, node: .Some(n) })
@@ -158,11 +169,10 @@ priv fn draw_scenery(mut f: WalkFrame, map: sim.Map, l: Layout, palette: [Look],
                     f.append(.Scenery, move patch)
                     root
                 }
-                let kind = Kind.Tree { pine, variant: shape, young }
                 scenery(mut f, mut ink, mut bank, .Some(n), kind, at, scene.hash01(n) * std.f32.TAU, if young { scale / live3d.YOUNG_SIZE } else { scale })
             }
             .Rock(amount) => {
-                let kind = Kind.Stones { shape: (variant >> 3) % live3d.STONE_SHAPES, size: live3d.stone_size(amount) }
+                let kind = stone_kind(n, amount)
                 scenery(mut f, mut ink, mut bank, .Some(n), kind, sunk(map, p, o.rock(amount).0), MODEL_YAW, NATURE_SCALE)
             }
             .Field(age) => {

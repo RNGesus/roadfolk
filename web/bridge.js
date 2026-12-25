@@ -106,6 +106,7 @@ export function browserBridge(canvas, mem, agent, signal) {
     }, { once: true });
   }
   return {
+    rf_web_epoch_ms: () => BigInt(Date.now()),
     rf_web_storage_read(p, n) {
       found = null;
       try {

@@ -2,7 +2,7 @@
 /// its handle, gives it the page's services instead of a host's, and puts it back.
 namespace nativeweb
 
-/// The browser's clock, and the wall time that goes with its zero: see `page.time_of_last_save`.
+/// Anchor the browser's monotonic clock to Unix time when opening the session.
 priv layer TabClock(start: i64): native.Clock needs { platform.Gpu } {
     fn now_ns() -> u64 { platform.now_ns() }
     fn unix_seconds() -> f64 { (start + platform.now_ns().to_i64()).to_f64() / 1_000_000_000.0 }
@@ -58,7 +58,7 @@ pub fn open(id: u64, width: u32, height: u32, dpi: f32, argv: [u8]) -> i32 {
     let .Some(tab) = std.hot.try_box_take<Tab>(id) else { return 0 }
     provide { page.Bridge, platform.Gpu, std.tasks.PoolTasks } {
         if page.complete_files(tab.files) {
-            tab.start = page.time_of_last_save()
+            tab.start = page.epoch_ns() - platform.now_ns().to_i64()
             tab.session = open_session(tab, width, height, dpi, argv)
         }
     }

@@ -140,7 +140,7 @@ priv fn quoted(s: str) -> str {
 }
 
 /// The last part of `Enum.Variant`, as `Show` writes it.
-priv fn bare(shown: str) -> str { shown[(shown.find(".") catch { _ => return shown.clone() }) + 1..].clone() }
+priv fn bare(shown: str) -> str { shown[(shown.find(".") catch { NotFound {} => return shown.clone() }) + 1..].clone() }
 
 priv fn tile(w: sim.World, n: u32) -> str {
     let (x, y) = w.map.xy(n)

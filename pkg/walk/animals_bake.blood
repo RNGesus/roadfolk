@@ -254,26 +254,51 @@ pub fn animal_cell(kind: pixfolk.AnimalKind, frame: u64, row: u64) -> Vec<u32> r
     out
 }
 
-pub fn animal_atlas() -> pixfolk.PixelImage {
-    let width = ANIMAL_WIDTH * ANIMAL_COLS
-    let height = ANIMAL_HEIGHT * ANIMAL_ROWS
-    let rgba: Vec<u8> = Vec.filled(width * height * 4, 0)
+/// Native uses a bundled sheet. Hosts without it can request this one
+/// from SceneBuild, one cell per step.
+priv struct AtlasBuild {
+    cells: Vec<(pixfolk.AnimalKind, u64, u64)> = []
+    next: u64 = 0
+    rgba: Vec<u8>
+}
+
+priv fn start_atlas() -> AtlasBuild {
+    let b = AtlasBuild { rgba: Vec.filled(ANIMAL_WIDTH * ANIMAL_COLS * ANIMAL_HEIGHT * ANIMAL_ROWS * 4, 0) }
     for kind in pixfolk.ANIMALS {
         for frame in 0..=STAND {
             if frame == vox.GRAZE && !(kind is .Deer | .Stag) { continue }
-            for row in 0..ANIMAL_ROWS {
-                let pixels = animal_cell(kind, frame, row)
-                for i in 0..pixels.len() {
-                    let c = pixels[i]
-                    if c == 0 { continue }
-                    let dst = ((row * ANIMAL_HEIGHT + i / ANIMAL_WIDTH) * width + column(kind, frame) * ANIMAL_WIDTH + i % ANIMAL_WIDTH) * 4
-                    rgba[dst] = (c >> 16).to_u8()
-                    rgba[dst + 1] = ((c >> 8) & 255).to_u8()
-                    rgba[dst + 2] = (c & 255).to_u8()
-                    rgba[dst + 3] = 255
-                }
-            }
+            for row in 0..ANIMAL_ROWS { b.cells.push((kind, frame, row)) }
         }
     }
-    pixfolk.PixelImage { width: width.to_u32(), height: height.to_u32(), anchor_x: ANIMAL_FEET.x, anchor_y: ANIMAL_FEET.y, rgba }
+    b
+}
+
+priv fn step_atlas(mut b: AtlasBuild) -> bool {
+    if b.next == b.cells.len() { return true }
+    let (kind, frame, row) = b.cells[b.next]
+    let width = ANIMAL_WIDTH * ANIMAL_COLS
+    let pixels = animal_cell(kind, frame, row)
+    for i in 0..pixels.len() {
+        let c = pixels[i]
+        if c == 0 { continue }
+        let dst = ((row * ANIMAL_HEIGHT + i / ANIMAL_WIDTH) * width + column(kind, frame) * ANIMAL_WIDTH + i % ANIMAL_WIDTH) * 4
+        b.rgba[dst] = (c >> 16).to_u8()
+        b.rgba[dst + 1] = ((c >> 8) & 255).to_u8()
+        b.rgba[dst + 2] = (c & 255).to_u8()
+        b.rgba[dst + 3] = 255
+    }
+    b.next += 1
+    b.next == b.cells.len()
+}
+
+priv fn finish_atlas(move b: AtlasBuild) -> pixfolk.PixelImage {
+    let width = ANIMAL_WIDTH * ANIMAL_COLS
+    let height = ANIMAL_HEIGHT * ANIMAL_ROWS
+    pixfolk.PixelImage { width: width.to_u32(), height: height.to_u32(), anchor_x: ANIMAL_FEET.x, anchor_y: ANIMAL_FEET.y, rgba: b.rgba }
+}
+
+pub fn animal_atlas() -> pixfolk.PixelImage {
+    let b = start_atlas()
+    while !step_atlas(mut b) {}
+    finish_atlas(move b)
 }

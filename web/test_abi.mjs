@@ -235,6 +235,12 @@ win.localStorage = {
   removeItem: key => slots.delete(key),
 };
 const web = browserBridge(canvas, mem, true, signal);
+const bridgeSource = readFileSync(join(root, "pkg/page/page.blood"), "utf8");
+assert.deepEqual(new Set(Object.keys(web)), new Set(bridgeSource.match(/rf_web_\w+/g)));
+const beforeEpoch = BigInt(Date.now());
+const epoch = web.rf_web_epoch_ms();
+assert.equal(typeof epoch, "bigint");
+assert.ok(beforeEpoch <= epoch && epoch <= BigInt(Date.now()));
 const write = s => Number(mem.write(p, 800, s));
 const key = write("test");
 mem.bytes(p + 800, 3).set([0, 255, 42]);
@@ -270,4 +276,4 @@ controller.abort();
 assert.equal(win.roadfolk, undefined);
 api.rf_close();
 e.blood_free(p, 1024);
-console.log("PASS argv, input queue, save slots, paste and agent requests, focus and projection");
+console.log("PASS argv, input queue, epoch milliseconds, save slots, paste and agent requests, focus and projection");

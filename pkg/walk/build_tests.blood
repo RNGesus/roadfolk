@@ -1,0 +1,85 @@
+namespace walk
+
+/// Compare the complete vertex representation, including signed zeros and
+/// the three sunlight planes. The index order is part of the upload too.
+priv fn same_mesh_bits(a: Mesh, b: Mesh) -> bool {
+    if a.indices != b.indices || a.vertices.len() != b.vertices.len() { return false }
+    for i in 0..a.vertices.len() {
+        let v = a.vertices[i]
+        let w = b.vertices[i]
+        if v.r != w.r || v.g != w.g || v.b != w.b || v.a != w.a ||
+            v.x.to_bits() != w.x.to_bits() || v.y.to_bits() != w.y.to_bits() || v.z.to_bits() != w.z.to_bits() ||
+            v.nx.to_bits() != w.nx.to_bits() || v.ny.to_bits() != w.ny.to_bits() ||
+            v.nz.to_bits() != w.nz.to_bits() || v.nw.to_bits() != w.nw.to_bits() ||
+            v.u.to_bits() != w.u.to_bits() || v.v.to_bits() != w.v.to_bits() { return false }
+    }
+    true
+}
+
+test "stepped building occlusion is bit identical across batch boundaries" {
+    let geo = live3d.bakery().geo
+    let expected = bake_building(geo)
+    let b = OcclusionBake.new(geo)
+    assert !b.step(0) && b.progress() == (0, geo.vertices.len())
+    let previous: u64 = 0
+    loop {
+        let done = b.step(197)
+        let (lit, total) = b.progress()
+        assert total == geo.vertices.len() && previous <= lit && lit <= previous + 197
+        previous = lit
+        if done { break }
+    }
+    assert previous == geo.vertices.len() && b.step(0)
+    assert same_mesh_bits(expected, OcclusionBake.finish(move b))
+    let early = OcclusionBake.new(geo)
+    assert !early.step(1)
+    assert same_mesh_bits(expected, OcclusionBake.finish(move early))
+}
+
+test "stepped scene matches synchronous models layout lighting and obstacles" {
+    let w = sim.World.new(7)
+    assert sim.scenario.auto_place(mut w, .Well).is_some()
+    let regions = w.regions()
+    let expected = WalkScene.new(w, regions)
+    let b = WalkScene.start_build(w, regions)
+    assert !b.step(0) && b.fraction() == 0.0
+    let previous: f32 = 0.0
+    while !b.step(1021) {
+        let now = b.fraction()
+        assert now >= previous && now < 1.0
+        previous = now
+    }
+    assert b.step(0) && b.fraction() == 1.0
+    let s = SceneBuild.finish(move b)
+    assert s.fits(w) && s.revision == expected.revision
+    assert s.models.buildings.len() == expected.models.buildings.len()
+    assert s.models.meshes.len() == expected.models.meshes.len()
+    assert s.models.shades.len() == expected.models.shades.len()
+    for i in 0..s.models.buildings.len() {
+        let (kind, a) = s.models.buildings[i]
+        assert kind == expected.models.buildings[i].0
+        assert a.height.to_bits() == expected.models.buildings[i].1.height.to_bits()
+        assert a.frames == expected.models.buildings[i].1.frames
+        assert a.shade == expected.models.buildings[i].1.shade
+    }
+    for i in 0..s.models.shades.len() {
+        assert s.models.shades[i].pixels == expected.models.shades[i].pixels
+        assert s.models.shades[i].half.to_bits() == expected.models.shades[i].half.to_bits()
+    }
+    assert s.obstacles.rocks == expected.obstacles.rocks
+    assert s.obstacles.buildings.len() == expected.obstacles.buildings.len()
+    for i in 0..s.obstacles.buildings.len() {
+        assert s.obstacles.buildings[i].height.to_bits() == expected.obstacles.buildings[i].height.to_bits()
+    }
+    for i in 0..s.models.meshes.len() { assert same_mesh_bits(s.models.meshes[i], expected.models.meshes[i]) }
+    // A warmed tree or rock must still receive its ID on first draw.
+    assert !s.models.warmed.is_empty()
+    let kind = s.models.warmed[0].0
+    let warmed = s.models.get(kind)
+    let fresh = expected.models.get(kind)
+    assert warmed.mesh == fresh.mesh && warmed.ink == fresh.ink
+    assert same_mesh_bits(s.models.meshes[warmed.mesh], expected.models.meshes[fresh.mesh])
+    if warmed.ink is .Some(i) { assert same_mesh_bits(s.models.meshes[i], expected.models.meshes[i]) }
+    assert s.layout.meshes.len() == expected.layout.meshes.len()
+    for i in 0..s.layout.meshes.len() { assert same_mesh_bits(s.layout.meshes[i], expected.layout.meshes[i]) }
+}

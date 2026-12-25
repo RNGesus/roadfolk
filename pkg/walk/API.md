@@ -1,6 +1,6 @@
 # Walk integration
 
-All files use `namespace walk`. The package needs no host or GPU capabilities. From the Blood workspace, run `export BLOOD_CC=clang-19` and `blood map --sig pkg/walk` for current signatures.
+All files use `namespace walk`. The package needs no host or GPU capabilities. From the Blood workspace, run `blood map --sig pkg/walk` for current signatures.
 
 ## World and camera
 
@@ -49,6 +49,23 @@ for d in frame.draws {
 - Call `s.advance(world, real_seconds, game_seconds)` once per animation update. Use zero deltas while paused. The mill uses speed-adjusted game time. Other machinery, `s.herd` and `s.effects` use real time capped at 0.1 seconds. Call `frame` as many times as needed for a still. It reads the simulation and warms caches without ticking the world or advancing animation.
 - `FrameInput.size` is the positive viewport width and height in pixels. Supply the interpolated fraction of the current simulation tick in `alpha`, the animation clock in `seconds` for work poses and flags, and optional `contact_alpha` and `contact_size` (defaults 0.31 and 1). The default preview is inspection. Use `Preview { tool: .Build(.Well), hover: .Some(node) }`, `.Flag` or `.Road` with an optional `road_start`. Hover and road starts are map node IDs.
 - The initial scene build synchronously bakes placed building kinds, including sunlight atlases and work poses. New building kinds, visible yard clusters, nature and resident sprites are cached on first use. Budget for this on loading screens. Repeated extraction reuses these buffers. `layout_signature` tracks occupancy, site completion, flags, paths and road upgrades. A change replaces layout meshes and increments `s.revision`. Ordinary ticks, growing plants and partial construction progress leave the layout alone.
+
+### Incremental loading
+
+For a single pose, `OcclusionBake.new(geo)` owns its inputs. Call `b.step(max_verts)` until true, then take `OcclusionBake.finish(move b)`. The pair from `b.progress()` counts ray-lit vertices and total vertices. Masonry smoothing follows ray tracing, so wait for the boolean even when the counts match. A zero budget polls without advancing. Both finish functions complete any remaining work synchronously.
+
+For a scene, keep `WalkScene.start_build(world, regions)` across frames. The builder owns a snapshot. Discard it on a world switch. Use `b.fraction()` for estimated progress. Run small batches until the frame budget is spent, as some passes are much cheaper than ray casting.
+
+```blood
+let start = Clock.now_ns()
+while !b.step(1024) {
+    if Clock.now_ns() - start >= 6_000_000 { return }
+}
+let scene = walk.SceneBuild.finish(move b)
+scene.sync(world)
+```
+
+The example assumes the caller retains the builder on an early return. Each step advances one terrain, model, shadow, lighting or layout batch. The vertex budget bounds ray work. It is not a wall-clock deadline. Model constructors, individual shadow batches, atlas cells and spinner frames are indivisible. Trees and stones present on the map are warmed separately and acquire mesh IDs on first use. Yards and landmarks still load on demand. The native frontend already uploads the bundled animal sheet. Hosts without that asset can pass `true` as the third argument to generate one cell per step and take `scene.animals`.
 
 ### Submitting a WalkFrame
 
