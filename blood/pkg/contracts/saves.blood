@@ -1,0 +1,166 @@
+/// Save files, byte for byte those of `crates/game/src/saves.rs`.
+///
+/// A `.sav` is `RFSAVE1\n`, a few `key=value` lines about the game (name, when it was saved, seed,
+/// camera...), a zero byte, then the world as `sim.World.to_bytes` writes it. A `.rfworld` is just
+/// that last part.
+namespace contracts
+
+priv const SAVE_MAGIC: [u8; 8] = b"RFSAVE1\n"
+
+/// What a save says about itself: shown in lists, and used to restore the view.
+pub struct SaveMeta {
+    pub name: str = ""
+    /// Unix time of saving.
+    pub saved: f64 = 0.0
+    pub seed: u64 = 0
+    /// The seed as the player typed it, if it was a random map.
+    pub seed_text: str = ""
+    pub map_w: u32 = sim.DEFAULT_MAP_SIZE
+    pub map_h: u32 = sim.DEFAULT_MAP_SIZE
+    pub tick: u64 = 0
+    pub buildings: u64 = 0
+    pub cam_x: f32 = 0.0
+    pub cam_y: f32 = 0.0
+    pub zoom: f32 = 1.6
+    pub speed: u32 = 1
+}
+
+pub struct Save {
+    pub meta: SaveMeta
+    pub world: sim.World
+}
+
+/// The parts of a save's description that the world itself knows.
+pub fn SaveMeta.from_world(w: sim.World) -> SaveMeta {
+    SaveMeta { seed: w.seed, map_w: w.map.w, map_h: w.map.h, tick: w.tick, buildings: w.buildings.len() }
+}
+
+/// The seed as shown to the player.
+pub fn SaveMeta.seed_label(m: SaveMeta) -> str { if m.seed_text.is_empty() { "${m.seed}" } else { m.seed_text.clone() } }
+
+/// One line's worth of `s`.
+priv fn clean(s: str) -> str { s.replace("\n", " ").replace("\r", " ").replace("\0", " ") }
+
+/// As Rust prints an `f32`: no `.0` on whole numbers. (Beyond 16 digits or below 0.0001 this uses an
+/// exponent where Rust doesn't; both read either.)
+priv fn plain_f32(x: f32) -> str {
+    let s = ""
+    std.text.push_f32_shortest(mut s, x)
+    if s.ends_with(".0") { s[..s.len() - 2].clone() } else { s }
+}
+
+priv fn meta_text(m: SaveMeta) -> str {
+    let s = "name=${clean(m.name)}\nsaved="
+    std.text.push_f64_shortest_compact(mut s, m.saved)
+    s.push("\nseed=${m.seed}\nseed_text=${clean(m.seed_text)}\nsize=${m.map_w}x${m.map_h}\ntick=${m.tick}\nbuildings=${m.buildings}\n")
+    s.push("cam=${plain_f32(m.cam_x)},${plain_f32(m.cam_y)}\nzoom=${plain_f32(m.zoom)}\nspeed=${m.speed}\n")
+    s
+}
+
+/// Reads the description lines. Unknown keys are skipped, and values that don't parse keep their
+/// defaults, so saves from older versions still list.
+priv fn parse_meta(text: str) -> SaveMeta {
+    let m = SaveMeta {}
+    for line in text.lines() {
+        let .Some(kv) = split_pair(line, "=") else { continue }
+        let v = kv.1
+        match kv.0 {
+            "name" => { m.name = v.clone() }
+            "saved" => { m.saved = std.num.parse_f64(v) ?? 0.0 }
+            "seed" => { m.seed = std.num.parse_u64(v) ?? 0 }
+            "seed_text" => { m.seed_text = v.clone() }
+            "size" => {
+                if split_pair(v, "x") is .Some(p) {
+                    let w = std.num.parse_u32(p.0) ?? 0
+                    let h = std.num.parse_u32(p.1) ?? 0
+                    if w > 0 && h > 0 {
+                        m.map_w = w
+                        m.map_h = h
+                    }
+                }
+            }
+            "tick" => { m.tick = std.num.parse_u64(v) ?? 0 }
+            "buildings" => { m.buildings = std.num.parse_u64(v) ?? 0 }
+            "cam" => {
+                if split_pair(v, ",") is .Some(p) {
+                    let x = try std.num.parse_f32(p.0)
+                    let y = try std.num.parse_f32(p.1)
+                    if x is .Ok(cx) && y is .Ok(cy) {
+                        m.cam_x = cx
+                        m.cam_y = cy
+                    }
+                }
+            }
+            "zoom" => { m.zoom = std.num.parse_f32(v) ?? 1.6 }
+            "speed" => { m.speed = std.num.parse_u32(v) ?? 1 }
+            _ => {}
+        }
+    }
+    m
+}
+
+/// The bytes of a `.sav` file.
+pub fn encode_save(meta: SaveMeta, world: sim.World) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push_bytes(SAVE_MAGIC)
+    out.push_bytes(std.bytes.of_str(meta_text(meta)))
+    // When each building was finished only matters for its looks, so it isn't in the world's bytes.
+    let dates = "completed="
+    for i in 0..world.buildings.len() {
+        if i > 0 { dates.push(",") }
+        std.text.push_u64(mut dates, world.buildings[i].completed_at)
+    }
+    dates.push("\n")
+    out.push_bytes(std.bytes.of_str(dates))
+    out.push(0)
+    out.push_bytes(world.to_bytes())
+    out
+}
+
+/// Where the zero byte after a `.sav`'s description is.
+priv fn world_start(bytes: [u8]) -> Option<u64> {
+    if !bytes.starts_with(SAVE_MAGIC) { return .None }
+    for i in SAVE_MAGIC.len()..bytes.len() {
+        if bytes[i] == 0 { return .Some(i) }
+    }
+    .None
+}
+
+/// The description of a `.sav`, without decoding its world. `None` if it isn't one.
+pub fn peek_save(bytes: [u8]) -> Option<SaveMeta> {
+    let .Some(zero) = world_start(bytes) else { return .None }
+    let .Ok(text) = try std.text.from_utf8_slice(bytes[SAVE_MAGIC.len()..zero]) else { return .None }
+    .Some(parse_meta(text))
+}
+
+/// Reads a `.sav` or a `.rfworld`. The latter has no description, so it gets what the world knows.
+pub fn decode_save(bytes: [u8]) -> Save fails { sim.LoadError } {
+    if !bytes.starts_with(SAVE_MAGIC) {
+        let world = sim.World.from_bytes(bytes)?
+        return Save { meta: SaveMeta.from_world(world), world }
+    }
+    let .Some(zero) = world_start(bytes) else { fail sim.LoadError.NotASave }
+    let .Ok(text) = try std.text.from_utf8_slice(bytes[SAVE_MAGIC.len()..zero]) else { fail sim.LoadError.NotASave }
+    let world = sim.World.from_bytes(bytes[zero + 1..])?
+    for line in text.lines() {
+        if !line.starts_with("completed=") { continue }
+        let dates = line[10..].clone().split(",")
+        for i in 0..std.num.min(dates.len(), world.buildings.len()) {
+            let t = std.num.parse_u64(dates[i]) ?? std.u64.MAX
+            if t <= world.tick { world.buildings[i].completed_at = t }
+        }
+        break
+    }
+    Save { meta: parse_meta(text), world }
+}
+
+/// In-game time as `h:mm:ss` or `mm:ss`.
+pub fn game_time(tick: u64) -> str {
+    let secs = tick / sim.TICKS_PER_SECOND.to_u64()
+    let h = secs / 3600
+    let s = if h > 0 { "$h:" } else { "" }
+    std.text.push_u64_pad_start(mut s, secs / 60 % 60, 2, std.text.Char('0'))
+    s.push(":")
+    std.text.push_u64_pad_start(mut s, secs % 60, 2, std.text.Char('0'))
+    s
+}

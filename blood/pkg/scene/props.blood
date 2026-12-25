@@ -1,0 +1,75 @@
+/// The two things on the map that have no picture: flags, and fields before the grain is ripe. Drawn
+/// from shapes, in the coordinates of `foot`, at `z` pixels per world pixel.
+namespace scene
+
+priv const POLE: Rgba = Rgba { r: 122, g: 84, b: 52 }
+priv const POLE_SHADE: Rgba = Rgba { r: 74, g: 48, b: 30 }
+priv const SOCKET: Rgba = Rgba { r: 128, g: 122, b: 112 }
+priv const CLOTH: Rgba = Rgba { r: 46, g: 102, b: 228 }
+priv const CLOTH_SHADE: Rgba = Rgba { r: 32, g: 72, b: 166 }
+priv const SOIL: Rgba = Rgba { r: 122, g: 92, b: 58 }
+priv const SOIL_SHADE: Rgba = Rgba { r: 110, g: 83, b: 52 }
+
+/// A point `dx` right of and `up` above `foot`, in world pixels.
+priv fn above(foot: math.Vec2, z: f32, dx: f32, up: f32) -> math.Vec2 { math.Vec2 { x: foot.x + dx * z, y: foot.y - up * z } }
+
+/// A flag on its pole, as large as the Rust game's (`live3d/pennant.rs`) but simpler. `id` sets the
+/// pennants fluttering apart, `time` is in seconds.
+pub fn Mesh.push_flag(mut m: Mesh, foot: math.Vec2, z: f32, id: u32, time: f32) {
+    m.push_ellipse(foot, 1.6 * z, 0.9 * z, SOCKET)
+    m.push_quad(above(foot, z, -0.65, 0.0), above(foot, z, -0.65, 15.5), above(foot, z, 0.65, 15.5), above(foot, z, 0.65, 0.0), POLE_SHADE)
+    m.push_quad(above(foot, z, -0.65, 0.0), above(foot, z, -0.65, 15.5), above(foot, z, 0.0, 15.5), above(foot, z, 0.0, 0.0), POLE)
+    // The pennant narrows from the hoist to the fly, which the breeze lifts and drops.
+    let top = above(foot, z, 0.5, 14.8)
+    let low = above(foot, z, 0.5, 9.0)
+    for i in 1..=4u32 {
+        let t = i.to_f32() / 4.0
+        let sway = 0.9 * t * std.f32.sin(time * 3.0 + id.to_f32() - 5.2 * t)
+        let next_top = above(foot, z, 0.5 + 8.5 * t, 14.8 - 2.6 * t + sway)
+        let next_low = above(foot, z, 0.5 + 8.5 * t, 9.0 + 2.6 * t + sway)
+        let middle = top.lerp(low, 0.55)
+        let next_middle = next_top.lerp(next_low, 0.55)
+        m.push_quad(top, next_top, next_middle, middle, CLOTH)
+        m.push_quad(middle, next_middle, next_low, low, CLOTH_SHADE)
+        top = next_top
+        low = next_low
+    }
+}
+
+/// The flag's silhouette for the shadow layer; `offset` is `Light.shadow()`.
+pub fn Mesh.push_flag_shadow(mut m: Mesh, foot: math.Vec2, z: f32, offset: math.Vec2) {
+    let tip = foot.add(offset.scale(15.0 * z))
+    m.push_line(foot, tip, 1.5 * z, WHITE)
+    m.push_triangle(tip, foot.add(offset.scale(9.0 * z)), foot.add(offset.scale(12.5 * z)).add(math.Vec2 { x: 8.0 * z, y: 0.0 }), WHITE)
+}
+
+/// A grain field on `node`, from bare soil to nearly ripe (`growth` from its `DrawItem`), as
+/// `draw_field` in `crates/game/src/main.rs`. Ripe ones have a picture, `assets.WHEAT`.
+pub fn Mesh.push_field(mut m: Mesh, foot: math.Vec2, z: f32, growth: f32, node: u32, time: f32) {
+    let left = above(foot, z, -11.0, 0.0)
+    let right = above(foot, z, 11.0, 0.0)
+    m.push_triangle(left, above(foot, z, 0.0, 5.5), right, SOIL)
+    m.push_triangle(left, above(foot, z, 0.0, -5.5), right, SOIL_SHADE)
+    // From young green to ripe gold.
+    let ripe = growth * growth
+    let tone: fn(f32, f32, f32) -> u8 = { from, to, t => std.f32.min((from + (to - from) * t) * 255.0, 255.0).to_u8() }
+    let stalk = Rgba { r: tone(0.42, 0.88, ripe), g: tone(0.66, 0.72, ripe), b: tone(0.28, 0.30, ripe) }
+    let head = Rgba { r: tone(0.4704, 0.9856, ripe), g: tone(0.7392, 0.8064, ripe), b: tone(0.3136, 0.336, ripe) }
+    let height = 1.5 + 5.0 * growth
+    // Rows along the diamond, back to front.
+    for row in 0..5u32 {
+        let y = (row.to_f32() - 2.0) * 2.0
+        let half = 11.0 * (1.0 - y.abs() / 5.5) * 0.85
+        let k: u32 = 0
+        let x = -half
+        while x <= half {
+            let jitter = (hash01(node.wrapping_mul(31).wrapping_add((row + 1) * 7 + k)) - 0.5) * 1.2
+            let sway = std.f32.sin(time * 1.8 + x * 0.2 + row.to_f32() - 2.0) * 0.6 * growth
+            let tip = above(foot, z, x + jitter + sway, height - y)
+            m.push_line(above(foot, z, x + jitter, -y), tip, 0.7 * z, stalk)
+            if growth > 0.5 { m.push_ellipse(tip, 0.8 * z, 0.8 * z, head) }
+            x += 2.2
+            k += 1
+        }
+    }
+}

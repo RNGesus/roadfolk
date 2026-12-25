@@ -1,0 +1,240 @@
+/// The illustrations in `assets/buildings/sprites/illustrated`, what each stands for, and where it goes
+/// on screen, as in `crates/game/src/art.rs`.
+namespace assets
+
+pub const PICTURE_COUNT: u64 = 33
+
+/// One illustration. `index()` is its place in `PICTURES` and `Assets.pictures`.
+@derive(Copy, Eq, Show, std.arena.Ordinal)
+pub enum Picture {
+    Armory
+    Bakery
+    Brewery
+    Castle
+    CoalMine
+    DigSite
+    DonkeyBreeder
+    Dormant
+    Farm
+    Fisher
+    Forester
+    GoldMine
+    GraniteMine
+    Headquarters
+    Hunter
+    IronMine
+    IronSmelter
+    Metalworks
+    Mill
+    Mint
+    Oak
+    Oval
+    PigFarm
+    Pine
+    Portal
+    Quarry
+    Sawmill
+    Slaughterhouse
+    Stones
+    Storehouse
+    Well
+    Wheat
+    Woodcutter
+}
+
+pub const PICTURES: [Picture; 33] = [
+    .Armory,
+    .Bakery,
+    .Brewery,
+    .Castle,
+    .CoalMine,
+    .DigSite,
+    .DonkeyBreeder,
+    .Dormant,
+    .Farm,
+    .Fisher,
+    .Forester,
+    .GoldMine,
+    .GraniteMine,
+    .Headquarters,
+    .Hunter,
+    .IronMine,
+    .IronSmelter,
+    .Metalworks,
+    .Mill,
+    .Mint,
+    .Oak,
+    .Oval,
+    .PigFarm,
+    .Pine,
+    .Portal,
+    .Quarry,
+    .Sawmill,
+    .Slaughterhouse,
+    .Stones,
+    .Storehouse,
+    .Well,
+    .Wheat,
+    .Woodcutter,
+]
+
+priv fn Picture.file(p: Picture) -> str {
+    match p {
+        .Armory => "armory"
+        .Bakery => "bakery"
+        .Brewery => "brewery"
+        .Castle => "castle"
+        .CoalMine => "coal_mine"
+        .DigSite => "dig_site"
+        .DonkeyBreeder => "donkey_breeder"
+        .Dormant => "dormant"
+        .Farm => "farm"
+        .Fisher => "fisher"
+        .Forester => "forester"
+        .GoldMine => "gold_mine"
+        .GraniteMine => "granite_mine"
+        .Headquarters => "headquarters"
+        .Hunter => "hunter"
+        .IronMine => "iron_mine"
+        .IronSmelter => "iron_smelter"
+        .Metalworks => "metalworks"
+        .Mill => "mill"
+        .Mint => "mint"
+        .Oak => "oak"
+        .Oval => "oval"
+        .PigFarm => "pig_farm"
+        .Pine => "pine"
+        .Portal => "portal"
+        .Quarry => "quarry"
+        .Sawmill => "sawmill"
+        .Slaughterhouse => "slaughterhouse"
+        .Stones => "stones"
+        .Storehouse => "storehouse"
+        .Well => "well"
+        .Wheat => "wheat"
+        .Woodcutter => "woodcutter"
+    }
+}
+
+/// Its PNG, from the assets folder.
+pub fn Picture.path(p: Picture) -> str { "buildings/sprites/illustrated/${p.file()}.png" }
+
+/// Where the mill's sails turn: the hub as fractions of the sprite's size, the radius as a fraction
+/// of its height.
+@derive(Copy, Eq, Show)
+pub struct Hub {
+    pub x: f32
+    pub y: f32
+    pub radius: f32
+}
+
+/// How an illustration stands in the world.
+@derive(Copy, Eq, Show)
+pub struct Sprite {
+    pub picture: Picture
+    /// Width in world pixels (nodes are 32 apart).
+    pub world_w: f32
+    /// The point that sits on the node, as fractions of the sprite's size. Without one, the
+    /// footprint diamond fills the sprite's width; none of the illustrations has one.
+    pub anchor: Option<(f32, f32)> = .None
+    /// Mills only: the illustration has no sails.
+    pub hub: Option<Hub> = .None
+}
+
+pub const OAK: Sprite = Sprite { picture: .Oak, world_w: 25.0 }
+pub const PINE: Sprite = Sprite { picture: .Pine, world_w: 20.0 }
+pub const STONES: Sprite = Sprite { picture: .Stones, world_w: 21.0 }
+/// Ripe grain.
+pub const WHEAT: Sprite = Sprite { picture: .Wheat, world_w: 23.0 }
+/// An open portal at the headquarters, an open one at a ruin, and a sealed one at a ruin.
+pub const PORTAL: Sprite = Sprite { picture: .Portal, world_w: 43.0 }
+pub const PORTAL_OVAL: Sprite = Sprite { picture: .Oval, world_w: 17.0 }
+pub const PORTAL_DORMANT: Sprite = Sprite { picture: .Dormant, world_w: 17.0 }
+
+/// Footprint widths in world pixels.
+priv fn world_width(size: sim.Size) -> f32 {
+    match size {
+        .Small => 46.0
+        .Medium => 54.0
+        .Large => 76.0
+        .Castle => 76.0 * 1.8
+        .Mine => 56.0
+    }
+}
+
+priv fn building_picture(kind: sim.BuildingKind) -> Picture {
+    match kind {
+        .Headquarters => .Castle
+        .Storehouse => .Storehouse
+        .Woodcutter => .Woodcutter
+        .Forester => .Forester
+        .Quarry => .Quarry
+        .Sawmill => .Sawmill
+        .Fisher => .Fisher
+        .Hunter => .Hunter
+        .Well => .Well
+        .Farm => .Farm
+        .Mill => .Mill
+        .Bakery => .Bakery
+        .PigFarm => .PigFarm
+        .Slaughterhouse => .Slaughterhouse
+        .Brewery => .Brewery
+        .DonkeyBreeder => .DonkeyBreeder
+        .CoalMine => .CoalMine
+        .IronMine => .IronMine
+        .GoldMine => .GoldMine
+        .GraniteMine => .GraniteMine
+        .IronSmelter => .IronSmelter
+        .Toolmaker => .Metalworks
+        .Armory => .Armory
+        .Mint => .Mint
+        .WorksOffice => .Storehouse
+        .DigSite => .DigSite
+    }
+}
+
+/// The sprite of a building. `hq` is `sim.World.hq_size()`: old saves have a smaller headquarters.
+/// It is drawn as the castle; `Picture.Headquarters` is the older painting of it.
+pub fn building_sprite(kind: sim.BuildingKind, hq: sim.Size) -> Sprite {
+    let world_w: f32 = match kind {
+        .Headquarters => world_width(hq)
+        .Mill => 42.0
+        .Well => 30.0
+        _ => world_width(kind.size())
+    }
+    let hub: Option<Hub> = if kind == .Mill { .Some(Hub { x: 0.13, y: 0.44, radius: 0.54 }) } else { .None }
+    Sprite { picture: building_picture(kind), world_w, hub }
+}
+
+/// Where a sprite lands on screen: its top left corner, its size, and the ground line through the
+/// centre of its footprint (what is above that stands up and casts a shadow).
+@derive(Copy, Eq, Show)
+pub struct Placement {
+    pub x: f32
+    pub y: f32
+    pub w: f32
+    pub h: f32
+    pub ground: f32
+}
+
+/// Where the sprite goes for a node at `(x, y)` on screen, `z` screen pixels per world pixel.
+/// `image_w` and `image_h` are the picture's size in pixels; only their ratio matters.
+pub fn Sprite.place(s: Sprite, image_w: u32, image_h: u32, x: f32, y: f32, z: f32) -> Placement requires image_w > 0 {
+    let w = s.world_w * z
+    let h = w * image_h.to_f32() / image_w.to_f32()
+    if s.anchor is .Some(a) { return Placement { x: x - a.0 * w, y: y - a.1 * h, w, h, ground: y } }
+    // A footprint as wide as the sprite is a diamond half as high; its centre is a quarter of the
+    // width above the sprite's bottom corner.
+    let ground = y + 2.0 * z
+    Placement { x: x - w / 2.0, y: ground + w * 0.25 - h, w, h, ground }
+}
+
+/// Only the lowest `fraction` of a placed sprite, for a building rising out of its site, and the `v`
+/// its texture starts at (it ends at 1).
+pub fn Placement.rising(p: Placement, fraction: f32) -> (Placement, f32) {
+    let f = std.f32.clamp(fraction, 0.0, 1.0)
+    (Placement { y: p.y + p.h * (1.0 - f), h: p.h * f, ..p }, 1.0 - f)
+}
+
+/// A placed mill's hub on screen and its sails' radius, for `scene.push_sails`.
+pub fn Placement.hub(p: Placement, hub: Hub) -> (f32, f32, f32) { (p.x + hub.x * p.w, p.y + hub.y * p.h, p.h * hub.radius) }

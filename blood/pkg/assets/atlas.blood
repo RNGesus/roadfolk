@@ -1,0 +1,283 @@
+/// The three pixel-art atlases: settlers, animals and wares. Their cells are those of
+/// `crates/game/src/pixfolk.rs`, `pixfolk/wares.rs` and `walk/models/sprites.rs`.
+///
+/// Facings are quarter turns as seen on screen: 0 lower right, 1 lower left, 2 upper left, 3 upper
+/// right. Frames 0 to 3 are the walk cycle, then `STAND`, and `GRAZE` for deer. `scene` hands out the
+/// same numbers.
+namespace assets
+
+pub const SETTLERS_W: u32 = 1856
+pub const SETTLERS_H: u32 = 1536
+pub const ANIMALS_W: u32 = 1776
+pub const ANIMALS_H: u32 = 728
+pub const WARES_W: u32 = 29
+pub const WARES_H: u32 = 640
+
+pub const FACINGS: u64 = 4
+pub const WALK_FRAMES: u64 = 4
+pub const STAND: u64 = 4
+pub const GRAZE: u64 = 5
+/// Frames of each work pose.
+pub const POSE_FRAMES: u64 = 3
+
+/// Texels per world pixel of settlers and wares.
+pub const DENSITY: f32 = 2.0
+/// World pixels per unit of the voxel models the figures were baked from.
+priv const WORLD_PER_UNIT: f32 = 5.0 / 2.75
+
+/// One figure in an atlas.
+@derive(Copy, Eq, Show)
+pub struct Cell {
+    /// `u0 > u1` in a mirrored cell.
+    pub u0: f32
+    pub v0: f32
+    pub u1: f32
+    pub v1: f32
+    /// Its size in texels, and the texel that stands on the ground at its node.
+    pub w: f32
+    pub h: f32
+    pub anchor_x: f32
+    pub anchor_y: f32
+    /// Texels per world pixel.
+    pub density: f32
+}
+
+pub fn Cell.uv(c: Cell) -> (f32, f32, f32, f32) { (c.u0, c.v0, c.u1, c.v1) }
+
+/// Screen pixels per texel for art of `density` texels per world pixel at zoom `z`, on a display of
+/// `dpi` device pixels per screen pixel: the nearest whole number of device pixels, or true scale
+/// when a texel is smaller than one.
+pub fn pixel_texel(z: f32, density: f32, dpi: f32) -> f32 {
+    let device = z / density * dpi
+    if device >= 1.0 { std.f32.round(device) / dpi } else { device / dpi }
+}
+
+/// Where the corner goes, on the device pixel grid, for a node at `(x, y)` that is `(anchor_x,
+/// anchor_y)` texels into the picture.
+pub fn pixel_corner(x: f32, y: f32, anchor_x: f32, anchor_y: f32, texel: f32, dpi: f32) -> (f32, f32) {
+    (std.f32.round((x - anchor_x * texel) * dpi) / dpi, std.f32.round((y - anchor_y * texel) * dpi) / dpi)
+}
+
+/// Where the figure goes for a node at `(x, y)` on screen: every texel a whole number of device
+/// pixels, on the grid.
+pub fn Cell.place(c: Cell, x: f32, y: f32, z: f32, dpi: f32) -> Placement {
+    let texel = pixel_texel(z, c.density, dpi)
+    let corner = pixel_corner(x, y, c.anchor_x, c.anchor_y, texel, dpi)
+    Placement { x: corner.0, y: corner.1, w: c.w * texel, h: c.h * texel, ground: y }
+}
+
+/// A cell of an atlas from pixel `(left, top)`.
+priv fn cell(left: u64, top: u64, w: u32, h: u32, anchor_x: f32, anchor_y: f32, density: f32, sheet_w: u32, sheet_h: u32) -> Cell {
+    Cell {
+        u0: left.to_f32() / sheet_w.to_f32()
+        v0: top.to_f32() / sheet_h.to_f32()
+        u1: (left.to_f32() + w.to_f32()) / sheet_w.to_f32()
+        v1: (top.to_f32() + h.to_f32()) / sheet_h.to_f32()
+        w: w.to_f32()
+        h: h.to_f32()
+        anchor_x
+        anchor_y
+        density
+    }
+}
+
+// ---------------------------------------------------------------- settlers
+
+/// What a settler wears.
+@derive(Copy, Eq, Show, std.arena.Ordinal)
+pub enum Trade {
+    Carrier
+    Farm
+    Woodcutter
+    Forester
+    Hunter
+    Fisher
+    Quarry
+}
+
+/// The outfit of a worker of `kind`.
+pub fn Trade.of(kind: sim.BuildingKind) -> Trade {
+    match kind {
+        .Farm => .Farm
+        .Woodcutter => .Woodcutter
+        .Forester => .Forester
+        .Hunter => .Hunter
+        .Fisher => .Fisher
+        .Quarry => .Quarry
+        _ => .Carrier
+    }
+}
+
+/// What a field worker does at the spot.
+@derive(Copy, Eq, Show, std.arena.Ordinal)
+pub enum Pose {
+    Chop
+    Pick
+    Dig
+    Fish
+    Reap
+    Sow
+    Shoot
+}
+
+/// The pose for a task. `ripe` tells a farmer reaping from one sowing.
+pub fn Pose.of(task: sim.FieldTask, ripe: bool) -> Pose {
+    match task {
+        .CutTree => .Chop
+        .Quarry => .Pick
+        .PlantTree => .Dig
+        .Fish => .Fish
+        .Hunt => .Shoot
+        .Farm => if ripe { .Reap } else { .Sow }
+    }
+}
+
+/// A settler's picture: the figure, and its shirt alone in light greys to draw over it in the
+/// trade's colour (`worker_shirt`, `CARRIER_SHIRT`). Both go to the same place.
+@derive(Eq, Show)
+pub struct Figure {
+    pub body: Cell
+    pub shirt: Cell
+}
+
+/// Appearances (skin, hair, cap) of each outfit, picked by settler id.
+priv const VARIANTS: u64 = 3
+/// Each outfit or pose takes a row per variant and one for the shirt.
+priv const ROWS: u64 = VARIANTS + 1
+priv const SETTLER_CELL_H: u32 = 48
+priv const WALK_W: u32 = 32
+priv const WORK_W: u32 = 48
+priv const PERSON_FRAMES: u64 = WALK_FRAMES + 1
+/// Work poses lie to the right of the walkers, who come with empty hands and carrying.
+priv const WORK_LEFT: u64 = 2 * FACINGS * PERSON_FRAMES * 32
+
+priv fn settler_cell(left: u64, row: u64, w: u32, anchor_x: f32, anchor_y: f32) -> Cell {
+    cell(left, row * SETTLER_CELL_H.to_u64(), w, SETTLER_CELL_H, anchor_x, anchor_y, DENSITY, SETTLERS_W, SETTLERS_H)
+}
+
+/// Settler `id` walking or standing (`anim_frame` up to `STAND`). `carrying` raises a hand to the load.
+pub fn walking_settler(trade: Trade, id: u32, anim_frame: u64, facing: u64, carrying: bool) -> Figure requires anim_frame <= STAND && facing < FACINGS {
+    // Every third carrier goes bare-headed: outfit 1.
+    let outfit: u64 = match trade {
+        .Carrier => if id % 3 == 1 { 1 } else { 0 }
+        _ => trade.index() + 1
+    }
+    let hands: u64 = if carrying { FACINGS } else { 0 }
+    let left = ((hands + facing) * PERSON_FRAMES + anim_frame) * WALK_W.to_u64()
+    let row = outfit * ROWS
+    Figure {
+        body: settler_cell(left, row + id.to_u64() % VARIANTS, WALK_W, 16.0, 38.0)
+        shirt: settler_cell(left, row + VARIANTS, WALK_W, 16.0, 38.0)
+    }
+}
+
+/// Settler `id` at work, `frame` below `POSE_FRAMES`.
+pub fn working_settler(pose: Pose, id: u32, frame: u64, facing: u64) -> Figure requires frame < POSE_FRAMES && facing < FACINGS {
+    let left = WORK_LEFT + (facing * POSE_FRAMES + frame) * WORK_W.to_u64()
+    let row = pose.index() * ROWS
+    Figure {
+        body: settler_cell(left, row + id.to_u64() % VARIANTS, WORK_W, 24.0, 42.0)
+        shirt: settler_cell(left, row + VARIANTS, WORK_W, 24.0, 42.0)
+    }
+}
+
+/// `(u0, v0, u1, v1)` of a walking or standing settler's body; see `walking_settler` for its shirt,
+/// size and anchor.
+pub fn settler_uv(job: Trade, anim_frame: u64, facing: u64, id: u32 = 0, carrying: bool = false) -> (f32, f32, f32, f32) {
+    walking_settler(job, id, anim_frame, facing, carrying).body.uv()
+}
+
+/// A shirt's tint, from the colour it should end up with: the cloth is drawn a little grey.
+priv fn shirt(r: f32, g: f32, b: f32) -> (u8, u8, u8) {
+    let lift: fn(f32) -> u8 = { c => std.f32.round(std.f32.min(c / 0.88, 255.0)).to_u8() }
+    (lift(r), lift(g), lift(b))
+}
+
+pub fn carrier_shirt() -> (u8, u8, u8) { shirt(78.0, 104.0, 160.0) }
+
+pub fn worker_shirt(kind: sim.BuildingKind) -> (u8, u8, u8) {
+    match kind {
+        .Bakery => shirt(232.0, 210.0, 158.0)
+        .Sawmill => shirt(191.0, 95.0, 43.0)
+        .Toolmaker => shirt(91.0, 150.0, 155.0)
+        .Woodcutter => shirt(190.0, 60.0, 50.0)
+        .Forester => shirt(60.0, 140.0, 70.0)
+        .Fisher => shirt(50.0, 120.0, 150.0)
+        .Hunter => shirt(110.0, 90.0, 50.0)
+        .Farm => shirt(215.0, 185.0, 90.0)
+        _ => shirt(90.0, 110.0, 150.0)
+    }
+}
+
+// ----------------------------------------------------------------- animals
+
+@derive(Copy, Eq, Show, std.arena.Ordinal)
+pub enum AnimalKind {
+    PackDonkey
+    Donkey
+    Foal
+    Pig
+    Piglet
+    Stag
+    Doe
+}
+
+priv const ANIMAL_W: u32 = 48
+priv const ANIMAL_H: u32 = 56
+/// The columns after every kind's walk and standing pose: a grazing stag, a grazing doe.
+priv const GRAZE_LEFT: u64 = 7 * (WALK_FRAMES + 1)
+
+/// Texels per model unit.
+priv fn animal_density(kind: AnimalKind) -> f32 {
+    match kind {
+        .Pig => 6.0
+        .Foal => 4.0 / 0.6
+        .Piglet => 5.0 / 0.6
+        _ => 5.0
+    }
+}
+
+/// An animal walking, standing or (deer) grazing. The atlas has a row every 15 degrees from facing
+/// us to facing away, all turned to the right; facing left mirrors them, with the other feet first.
+pub fn animal(kind: AnimalKind, anim_frame: u64, facing: u64) -> Cell requires anim_frame <= GRAZE && facing < FACINGS {
+    let left = facing == 1 || facing == 2
+    let away = facing >= 2
+    let frame = if left && anim_frame < WALK_FRAMES { (anim_frame + WALK_FRAMES / 2) % WALK_FRAMES } else { anim_frame }
+    let column: u64 = match kind {
+        .Stag if frame == GRAZE => GRAZE_LEFT
+        .Doe if frame == GRAZE => GRAZE_LEFT + 1
+        _ => kind.index() * (WALK_FRAMES + 1) + std.num.min(frame, STAND)
+    }
+    let row: u64 = if away { 9 } else { 3 }
+    let density = animal_density(kind) / WORLD_PER_UNIT
+    let c = cell(column * ANIMAL_W.to_u64(), row * ANIMAL_H.to_u64(), ANIMAL_W, ANIMAL_H, 20.0, 52.0, density, ANIMALS_W, ANIMALS_H)
+    if left { Cell { u0: c.u1, u1: c.u0, anchor_x: c.w - c.anchor_x, ..c } } else { c }
+}
+
+/// `(u0, v0, u1, v1)` of an animal; see `animal` for its size and anchor. `u0 > u1` when mirrored.
+pub fn animal_uv(kind: AnimalKind, anim_frame: u64, facing: u64) -> (f32, f32, f32, f32) { animal(kind, anim_frame, facing).uv() }
+
+// ------------------------------------------------------------------- wares
+
+/// A ware lying on the ground.
+pub fn ware(w: sim.Ware) -> Cell { cell(0, w.idx() * 32, WARES_W, 32, 13.0, 22.0, DENSITY, WARES_W, WARES_H) }
+
+/// `(u0, v0, u1, v1)` of a ware; see `ware` for its size and anchor.
+pub fn ware_uv(w: sim.Ware) -> (f32, f32, f32, f32) { ware(w).uv() }
+
+/// How far above the ground a settler of `trade` carries a ware, in world pixels: on the cap, a bit
+/// higher over tall hats.
+pub fn head_top(trade: Trade) -> f32 {
+    let hat: f32 = if trade is .Farm | .Woodcutter { 0.45 } else { 0.0 }
+    (7.85 - 0.3 + hat) * WORLD_PER_UNIT
+}
+
+/// The same for a donkey's pack frame.
+pub const PACK_TOP: f32 = 5.4 * WORLD_PER_UNIT - 0.4
+
+/// Where ware `w` goes, `top` world pixels up on `carrier`, who stands at `(x, y)` on screen. The lift
+/// follows the zoom the carrier is really drawn at, so the ware neither floats nor sinks in.
+pub fn place_load(w: sim.Ware, top: f32, carrier: Cell, x: f32, y: f32, z: f32, dpi: f32) -> Placement {
+    let drawn = pixel_texel(z, carrier.density, dpi) * carrier.density
+    Placement { ground: y, ..ware(w).place(x, y - top * drawn, z, dpi) }
+}

@@ -1,0 +1,72 @@
+/// The `--bench-frames` report. Every frontend prints the same lines, so runs can be compared.
+namespace contracts
+
+@derive(Eq, Show)
+pub struct BenchReport {
+    /// `quad`, `ecs` or `native`.
+    pub variant: str
+    pub gpu_renderer: str
+    /// Process start to the first frame drawn, without the warmup.
+    pub startup_ms: f64 = 0.0
+    /// The `--warmup` ticks.
+    pub warmup_ms: f64 = 0.0
+    pub frames: u64 = 0
+    pub frame_avg_ms: f64 = 0.0
+    pub frame_p50_ms: f64 = 0.0
+    pub frame_p95_ms: f64 = 0.0
+    pub draw_calls_avg: f64 = 0.0
+    pub triangles_avg: f64 = 0.0
+    pub final_tick: u64 = 0
+    /// `sim.World.checksum` after the last frame: equal across variants for equal arguments.
+    pub checksum: u64 = 0
+}
+
+/// The smallest of `sorted` that at least `percent`% of them don't exceed (nearest rank).
+priv fn percentile(sorted: [u64], percent: u64) -> u64 {
+    if sorted.is_empty() { return 0 }
+    sorted[std.num.max((sorted.len() * percent + 99) / 100, 1) - 1]
+}
+
+/// Fills in `frames` and the frame times from one duration per frame, in nanoseconds.
+pub fn BenchReport.set_frames(mut r: BenchReport, frame_ns: [u64]) {
+    let sorted = frame_ns.to_vec()
+    sorted.sort()
+    let sum: u64 = 0
+    for ns in sorted { sum += ns }
+    r.frames = sorted.len()
+    r.frame_avg_ms = if r.frames == 0 { 0.0 } else { sum.to_f64() / r.frames.to_f64() / 1_000_000.0 }
+    r.frame_p50_ms = percentile(sorted, 50).to_f64() / 1_000_000.0
+    r.frame_p95_ms = percentile(sorted, 95).to_f64() / 1_000_000.0
+}
+
+/// Fills in the averages from `platform.Stats` summed over all frames. Call `set_frames` first.
+pub fn BenchReport.set_draws(mut r: BenchReport, draw_calls: u64, triangles: u64) {
+    let n = std.num.max(r.frames, 1).to_f64()
+    r.draw_calls_avg = draw_calls.to_f64() / n
+    r.triangles_avg = triangles.to_f64() / n
+}
+
+priv fn push_field(mut s: str, key: str, value: str) {
+    s.push(key)
+    s.push(": ")
+    s.push(value)
+    s.push("\n")
+}
+
+/// One `key: value` line per field, in the order above.
+pub fn BenchReport.summary(r: BenchReport) -> str {
+    let s = ""
+    push_field(mut s, "variant", r.variant)
+    push_field(mut s, "gpu_renderer", r.gpu_renderer)
+    push_field(mut s, "startup_ms", std.text.fmt_f64_fixed(r.startup_ms, 1))
+    push_field(mut s, "warmup_ms", std.text.fmt_f64_fixed(r.warmup_ms, 1))
+    push_field(mut s, "frames", "${r.frames}")
+    push_field(mut s, "frame_avg_ms", std.text.fmt_f64_fixed(r.frame_avg_ms, 3))
+    push_field(mut s, "frame_p50_ms", std.text.fmt_f64_fixed(r.frame_p50_ms, 3))
+    push_field(mut s, "frame_p95_ms", std.text.fmt_f64_fixed(r.frame_p95_ms, 3))
+    push_field(mut s, "draw_calls_avg", std.text.fmt_f64_fixed(r.draw_calls_avg, 1))
+    push_field(mut s, "triangles_avg", std.text.fmt_f64_fixed(r.triangles_avg, 1))
+    push_field(mut s, "final_tick", "${r.final_tick}")
+    push_field(mut s, "checksum", sim.hex16(r.checksum))
+    s
+}
