@@ -1,0 +1,222 @@
+/// A small map of a whole world, for the new-game page and the save slots: `crates/game/src/preview.rs`.
+/// The land is painted into a texture once; roads and buildings go over it as shapes.
+namespace quad
+
+/// Rows of nodes are this far apart, in steps between nodes.
+priv const ROW: f32 = 0.866
+/// Texture pixels per step.
+priv const PREVIEW_PX: f32 = 6.0
+
+/// Where a node lies on the flat map, in steps.
+priv fn flat_spot(map: sim.Map, n: u32) -> math.Vec2 {
+    let (x, y) = map.xy(n)
+    math.Vec2 { x: x.to_f32() + (if y % 2 == 1 { 0.5 } else { 0.0 }), y: y.to_f32() * ROW }
+}
+
+pub struct OverviewMap {
+    priv land: macroquad.Texture2D
+    priv extent: math.Vec2
+    priv hq: math.Vec2
+    priv roads: Vec<Vec<math.Vec2>> = []
+    /// With whether each is finished.
+    priv buildings: Vec<(math.Vec2, bool)> = []
+    /// One line about the land and the start.
+    pub summary: str = ""
+}
+
+/// What the land is like at or between nodes, each a share from 0 to 1.
+@derive(Copy)
+priv struct Land {
+    water: f32 = 0.0
+    /// 0 at the shore, 1 four or more steps out.
+    depth: f32 = 0.0
+    mountain: f32 = 0.0
+    snow: f32 = 0.0
+    forest: f32 = 0.0
+    stone: f32 = 0.0
+    field: f32 = 0.0
+    upland: f32 = 0.0
+    /// Above 1 on slopes that face the sun.
+    light: f32 = 0.0
+}
+
+@inline
+priv fn Land.mix(mut l: Land, o: Land, k: f32) {
+    l.water += o.water * k
+    l.depth += o.depth * k
+    l.mountain += o.mountain * k
+    l.snow += o.snow * k
+    l.forest += o.forest * k
+    l.stone += o.stone * k
+    l.field += o.field * k
+    l.upland += o.upland * k
+    l.light += o.light * k
+}
+
+priv fn soft_cut(v: f32, at: f32) -> f32 {
+    let t = std.f32.clamp((v - at + 0.06) / 0.12, 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+priv fn rgb(r: f32, g: f32, b: f32) -> math.Vec3 { math.Vec3 { x: r, y: g, z: b } }
+
+/// Ground, then cover, then water, each with a crisp edge where it takes over.
+priv fn Land.color(l: Land) -> math.Vec3 {
+    let grass = rgb(0.30, 0.52, 0.18).lerp(rgb(0.45, 0.62, 0.24), l.upland)
+    let rock = rgb(0.50, 0.47, 0.43).lerp(rgb(0.62, 0.58, 0.53), l.upland)
+    let c = grass.lerp(rock, soft_cut(l.mountain, 0.5))
+    c = c.lerp(rgb(0.93, 0.95, 0.99), soft_cut(l.snow, 0.5))
+    c = c.lerp(rgb(0.84, 0.73, 0.36), soft_cut(l.field, 0.45))
+    c = c.lerp(rgb(0.10, 0.29, 0.11), soft_cut(l.forest, 0.45) * 0.85 + std.f32.min(l.forest, 0.45) * 0.3)
+    c = c.lerp(rgb(0.74, 0.72, 0.68), soft_cut(l.stone, 0.4))
+    c = c.scale(std.f32.clamp(l.light, 0.72, 1.25))
+    c = c.lerp(rgb(0.80, 0.73, 0.52), soft_cut(l.water, 0.3))
+    c.lerp(rgb(0.24, 0.62, 0.66).lerp(rgb(0.10, 0.27, 0.50), l.depth.pow(0.7)), soft_cut(l.water, 0.48))
+}
+
+priv fn land_of(map: sim.Map) -> Vec<Land> {
+    let n = map.len().to_u64()
+    // Steps from the nearest shore, for the colour of deep water.
+    let depth: Vec<u32> = [if map.terrain[i] == .Water { std.u32.MAX } else { 0 } for i in 0..n]
+    let queue: Vec<u32> = []
+    for i in 0..n { if depth[i] == 0 { queue.push(i.to_u32()) } }
+    let next: u64 = 0
+    while next < queue.len() {
+        let v = queue[next]
+        next += 1
+        for d in 0..6u64 {
+            let .Some(m) = map.neighbor(v, d) else { continue }
+            if depth[m] != std.u32.MAX { continue }
+            depth[m] = depth[v] + 1
+            queue.push(m)
+        }
+    }
+    let lands: Vec<Land> = Vec.with_capacity(n)
+    for i in 0..n {
+        let v = i.to_u32()
+        let h = map.height[i]
+        let height: fn(sim.Map, u32, u64) -> i32 = { m, at, d => m.height[m.neighbor(at, d) ?? at] }
+        let is_mountain = map.terrain[i] == .Mountain
+        let lit = height(map, v, sim.SE) - height(map, v, sim.NW) + (height(map, v, sim.E) - height(map, v, sim.W)) / 2
+        let l = Land {
+            water: if map.terrain[i] == .Water { 1.0 } else { 0.0 }
+            depth: std.num.min(depth[i], 4).to_f32() / 4.0
+            mountain: if is_mountain { 1.0 } else { 0.0 }
+            snow: if is_mountain { std.f32.clamp((h - 17).to_f32() / 5.0 + 0.5, 0.0, 1.0) } else { 0.0 }
+            upland: std.f32.clamp(if is_mountain { (h - 12).to_f32() / 8.0 } else { (h - 4).to_f32() / 10.0 }, 0.0, 1.0)
+            light: 1.0 + 0.045 * lit.to_f32()
+        }
+        match map.at(i.to_u32()) {
+            .Tree { age } => { l.forest = 0.4 + 0.6 * std.num.min(age, sim.TREE_MATURE).to_f32() / sim.TREE_MATURE.to_f32() }
+            .Rock { .. } => if !is_mountain { l.stone = 1.0 }
+            .Field { .. } => { l.field = 1.0 }
+            _ => {}
+        }
+        lands.push(l)
+    }
+    lands
+}
+
+/// The land as an image, `PREVIEW_PX` to the step: the nodes' shares blended softly, then cut, which
+/// gives curved shores and no pattern of nodes.
+priv fn paint_land(map: sim.Map, w: u64, h: u64) -> Vec<u8> {
+    let lands = land_of(map)
+    let rgba: Vec<u8> = Vec.with_capacity(w * h * 4)
+    let (mw, mh) = (map.w.to_i32(), map.h.to_i32())
+    for py in 0..h {
+        for px in 0..w {
+            let p = math.Vec2 { x: (px.to_f32() + 0.5) / PREVIEW_PX, y: (py.to_f32() + 0.5) / PREVIEW_PX }
+            let row = (p.y / ROW).floor().to_i32()
+            let sum = Land {}
+            let total: f32 = 0.0
+            for y in row - 1..=row + 2 {
+                if y < 0 || y >= mh { continue }
+                let shift: f32 = if y % 2 == 1 { 0.5 } else { 0.0 }
+                let col = (p.x - shift).floor().to_i32()
+                for x in col - 1..=col + 2 {
+                    if x < 0 || x >= mw { continue }
+                    let dx = x.to_f32() + shift - p.x
+                    let dy = y.to_f32() * ROW - p.y
+                    let k = (-(dx * dx + dy * dy) / 0.36).exp()
+                    sum.mix(lands[(y * mw + x).to_u64()], k)
+                    total += k
+                }
+            }
+            let blended = Land {}
+            blended.mix(sum, 1.0 / std.f32.max(total, 0.000001))
+            let c = blended.color()
+            for v in [c.x, c.y, c.z] { rgba.push((std.f32.clamp(v, 0.0, 1.0) * 255.0).round().to_u8()) }
+            rgba.push(255)
+        }
+    }
+    rgba
+}
+
+pub fn OverviewMap.of(ctx: macroquad.Context, world: sim.World) -> OverviewMap needs { platform.Gpu } fails { platform.Error } {
+    let map: view sim.Map = world.map
+    let extent = math.Vec2 { x: map.w.to_f32() - 0.5, y: (map.h - 1).to_f32() * ROW }
+    let w = (extent.x * PREVIEW_PX).ceil().to_u32()
+    let h = (extent.y * PREVIEW_PX).ceil().to_u32()
+    let hq = world.buildings[world.hq].node
+    let water: u64 = 0
+    let forest: u64 = 0
+    let mountain: u64 = 0
+    let trees: u64 = 0
+    let stones: u64 = 0
+    let n = map.len().to_u64()
+    for i in 0..n {
+        let is_near = map.dist(i.to_u32(), hq) <= 10
+        if map.terrain[i] == .Water { water += 1 }
+        if map.terrain[i] == .Mountain { mountain += 1 }
+        match map.at(i.to_u32()) {
+            .Tree { .. } => {
+                forest += 1
+                if is_near { trees += 1 }
+            }
+            .Rock { .. } => if is_near { stones += 1 }
+            _ => {}
+        }
+    }
+    let share: fn(u64, u64) -> u64 = { k, of => (k * 100 + of / 2) / of }
+    OverviewMap {
+        land: macroquad.Texture2D.from_rgba8(ctx, w, h, paint_land(map, w.to_u64(), h.to_u64()))?
+        extent
+        hq: flat_spot(map, hq)
+        roads: [[flat_spot(map, node) for node in r.path] for r in world.roads]
+        buildings: [(flat_spot(map, b.node), b.is_active()) for b in world.buildings]
+        summary: "Water ${share(water, n)}%  ·  forest ${share(forest, n)}%  ·  mountains ${share(mountain, n)}%  ·  near the start: $trees trees, $stones stone piles"
+    }
+}
+
+pub fn OverviewMap.delete(o: OverviewMap, mut ctx: macroquad.Context) needs { platform.Gpu } { o.land.delete(mut ctx) }
+
+/// Fitted into `r` with its proportions kept. `t`, in seconds, pulses the ring round the headquarters.
+pub fn OverviewMap.draw(o: OverviewMap, mut ctx: macroquad.Context, r: macroquad.Rect, t: f64) needs { platform.Gpu } {
+    let k = std.f32.min(r.w / o.extent.x, r.h / o.extent.y)
+    let size = o.extent.scale(k)
+    let corner = math.Vec2 { x: r.x + (r.w - size.x) / 2.0, y: r.y + (r.h - size.y) / 2.0 }
+    let edge = std.f32.max(k * 0.15, 2.0)
+    let shade: fn(f32, f32, f32) -> macroquad.Color = { red, green, blue => macroquad.Color.new(red / 255.0, green / 255.0, blue / 255.0, 1.0) }
+    ctx.draw_rectangle(corner.x - edge, corner.y - edge, size.x + 2.0 * edge, size.y + 2.0 * edge, shade(28.0, 22.0, 16.0))
+    ctx.draw_texture_ex(o.land, corner.x, corner.y, macroquad.WHITE, macroquad.DrawTextureParams { dest_size: .Some((size.x, size.y)) })
+    for path in o.roads {
+        for i in 1..path.len() {
+            let a = corner.add(path[i - 1].scale(k))
+            let b = corner.add(path[i].scale(k))
+            ctx.draw_line(a.x, a.y, b.x, b.y, std.f32.max(k * 0.35, 1.0), shade(214.0, 188.0, 140.0))
+        }
+    }
+    let side = std.f32.max(k * 0.75, 3.0)
+    for (at, is_done) in o.buildings {
+        let c = corner.add(at.scale(k))
+        ctx.draw_rectangle(c.x - side / 2.0 - 1.0, c.y - side / 2.0 - 1.0, side + 2.0, side + 2.0, shade(40.0, 28.0, 18.0))
+        ctx.draw_rectangle(c.x - side / 2.0, c.y - side / 2.0, side, side, if is_done { shade(236.0, 222.0, 190.0) } else { shade(170.0, 150.0, 120.0) })
+    }
+    // A banner and a slowly pulsing ring, to find the start by.
+    let c = corner.add(o.hq.scale(k))
+    let ring = std.f32.max(k * 2.6, 9.0) * (1.0 + 0.12 * std.f64.sin(t * 2.4).to_f32())
+    ctx.draw_circle_lines(c.x, c.y, ring, std.f32.max(k * 0.3, 1.5), macroquad.Color.new(1.0, 0.86, 0.4, 0.9))
+    let pole = std.f32.max(k * 2.2, 10.0)
+    ctx.draw_line(c.x, c.y, c.x, c.y - pole, std.f32.max(k * 0.25, 1.5), shade(50.0, 36.0, 24.0))
+    ctx.draw_triangle((c.x, c.y - pole), (c.x, c.y - pole * 0.55), (c.x + pole * 0.6, c.y - pole * 0.78), shade(200.0, 60.0, 40.0))
+}

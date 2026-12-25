@@ -44,55 +44,132 @@ priv fn frame(mut ctx: macroquad.Context, r: macroquad.Rect, s: f32, c: macroqua
     ctx.draw_rectangle_lines(r.x, r.y, r.w, r.h, std.f32.max((2.0 * s).round(), 2.0), c)
 }
 
-priv fn button(mut ctx: macroquad.Context, r: macroquad.Rect, label: str, is_on: bool, mouse: math.Vec2, s: f32) needs { platform.Gpu } {
+/// `text` is the scale of the label, `s` that of the frame.
+priv fn labelled(mut ctx: macroquad.Context, r: macroquad.Rect, label: str, is_on: bool, mouse: math.Vec2, s: f32, text: f32) needs { platform.Gpu } {
     fill(mut ctx, r, if is_on { BUTTON_ON } else if is_in(r, mouse) { BUTTON_HOVER } else { BUTTON })
     frame(mut ctx, r, s, BUTTON_EDGE)
-    write_centred(mut ctx, label, r.x + r.w / 2.0, r.y + r.h / 2.0 + 4.0 * s, s, TEXT)
+    write_centred(mut ctx, label, r.x + r.w / 2.0, r.y + r.h / 2.0 + 4.0 * text, text, TEXT)
+}
+
+priv fn button(mut ctx: macroquad.Context, r: macroquad.Rect, label: str, is_on: bool, mouse: math.Vec2, s: f32) needs { platform.Gpu } {
+    labelled(mut ctx, r, label, is_on, mouse, s, s)
 }
 
 /// A ware's picture with its middle at `(x, y)`, `z` pixels per world pixel.
-priv fn icon(mut ctx: macroquad.Context, a: Gallery, ware: sim.Ware, x: f32, y: f32, z: f32) needs { platform.Gpu } {
-    let cell = assets.ware(ware)
-    draw_placed(mut ctx, a.wares, cell.place(x, y + 2.5 * z, z, 1.0), cell.uv(), macroquad.WHITE)
+priv fn icon(mut ctx: macroquad.Context, a: Art, ware: sim.Ware, x: f32, y: f32, z: f32) needs { platform.Gpu } {
+    let image = a.ware(ware)
+    a.draw(mut ctx, image, image.place_pixels(math.Vec2 { x, y: y + 2.5 * z }, z, ctx.dpi_scale()), macroquad.WHITE)
 }
 
-/// Everything over the map. `mouse` highlights what it is on.
-pub fn draw_hud(mut ctx: macroquad.Context, a: Gallery, g: Game, mouse: math.Vec2) needs { platform.Gpu } {
-    draw_markers(mut ctx, g)
-    if g.show_regions { draw_regions(mut ctx, g) }
-    draw_bars(mut ctx, g, mouse)
+/// Everything over the picture. `mouse` highlights what it is on.
+pub fn draw_hud(mut ctx: macroquad.Context, a: Art, g: Game, mouse: math.Vec2) needs { platform.Gpu } {
+    if g.on_foot {
+        draw_notices(mut ctx, g)
+    } else {
+        draw_markers(mut ctx, g)
+        if g.show_regions { draw_regions(mut ctx, g) }
+    }
+    draw_bars(mut ctx, a, g, mouse)
     if g.palette_open { draw_palette(mut ctx, a, g, mouse) }
     if g.stock_open { draw_stock(mut ctx, a, g, mouse) }
+    if pin_layout(g) is .Some(p) { draw_pin(mut ctx, g, p, mouse) }
     if g.office_open { draw_office(mut ctx, g, mouse) } else { draw_inspector(mut ctx, g) }
-    if postable_dig(g) is .Some(_) { button(mut ctx, post_rect(g), "Post next dig", false, mouse, g.view.ui) }
+    if site_layout(g) is .Some(p) { draw_site_panel(mut ctx, g, p, mouse) }
+    if g.on_foot { draw_travel(mut ctx, g, mouse) }
 }
 
-/// Rings on the map: the node under the mouse, the selected one, and where a road starts.
+/// Rings on the map: the node under the mouse, where a road starts, and the pinned node.
 priv fn draw_markers(mut ctx: macroquad.Context, g: Game) needs { platform.Gpu } {
     let z = g.view.z()
-    let line = std.f32.max(1.5 * g.view.scale, 1.0)
-    if g.selected is .Some(n) {
-        let p = g.screen_of(n)
-        ctx.draw_circle_lines(p.x, p.y, (9.5 + 1.5 * std.f64.sin(g.time * 4.5).to_f32()) * z, line * 1.5, GOLD)
-    }
+    let ds = g.view.scale
     if g.hover is .Some(n) {
         let p = g.screen_of(n)
-        ctx.draw_circle_lines(p.x, p.y, 5.0 * z, line, macroquad.Color.new(1.0, 1.0, 1.0, 0.8))
+        ctx.draw_circle_lines(p.x, p.y, 5.0 * z, 1.5 * ds, macroquad.Color.new(1.0, 1.0, 1.0, 0.8))
     }
-    if g.road_start is .Some(n) {
+    let start = g.road_start
+    if start.is_none() && g.tool == .Build(.DigSite) && g.hover is .Some(n) { start = g.world.building_gate(.DigSite, n) }
+    if start is .Some(n) {
         let p = g.screen_of(n)
-        ctx.draw_circle_lines(p.x, p.y, 7.0 * z, line * 1.3, macroquad.Color.new(1.0, 1.0, 0.4, 0.9))
+        ctx.draw_circle_lines(p.x, p.y, 7.0 * z, 2.0 * ds, macroquad.Color.new(1.0, 1.0, 0.4, 0.9))
     }
-    // Ruins nobody has looked at yet
+    if g.pinned is .Some(n) {
+        let p = g.screen_of(n)
+        let pulse = 1.0 + 0.25 * std.f64.sin(g.time * 4.5).to_f32()
+        ctx.draw_circle_lines(p.x, p.y, 9.5 * z * pulse, 2.4 * ds, GOLD)
+        ctx.draw_circle_lines(p.x, p.y, 15.0 * z * pulse, 1.4 * ds, GOLD.with_alpha(0.55))
+    }
+}
+
+// ---------------------------------------------------------------- on foot
+
+/// Larger text than the HUD's, with its baseline at `y`.
+priv fn write_large(mut ctx: macroquad.Context, text: str, middle: f32, y: f32, size: f32, c: macroquad.Color) needs { platform.Gpu } {
+    ctx.draw_text(text, (middle - ctx.measure_text(text, size).width / 2.0).round(), y.round(), size, c)
+}
+
+/// A name across the picture, and a line under it.
+priv fn draw_banner(mut ctx: macroquad.Context, b: walk.Banner, ui: f32) needs { platform.Gpu } {
+    if b.alpha <= 0.0 { return }
+    let size = 30.0 * ui
+    let small = 16.0 * ui
+    let w = ctx.measure_text(b.text, size).width
+    if b.under is .Some(line) { w = std.f32.max(w, ctx.measure_text(line, small).width) }
+    let h = (if b.under.is_some() { 64.0 } else { 41.0 }) * ui
+    let middle = ctx.screen_width() / 2.0
+    let fade: fn(macroquad.Color, f32) -> macroquad.Color = { c, alpha => c.with_alpha(c.a * alpha) }
+    let left = middle - w / 2.0 - 20.0 * ui
+    ctx.draw_rectangle(left, b.y, w + 40.0 * ui, h, fade(PANEL, b.alpha))
+    ctx.draw_line(left, b.y + h, left + w + 40.0 * ui, b.y + h, ui, fade(BUTTON_EDGE, b.alpha))
+    write_large(mut ctx, b.text, middle, b.y + 28.0 * ui, size, fade(TEXT, b.alpha))
+    if b.under is .Some(line) { write_large(mut ctx, line, middle, b.y + 52.0 * ui, small, fade(DIM, b.alpha)) }
+}
+
+/// The region just entered, the ruin just found, and what E does here.
+priv fn draw_notices(mut ctx: macroquad.Context, g: Game) needs { platform.Gpu } {
+    let ui = g.view.ui
+    let player = g.treks[0].player
+    if player.notice.banner(g.regions, ui) is .Some(b) { draw_banner(mut ctx, b, ui) }
+    if player.found is .Some(found) && found.banner(g.world, ui) is .Some(b) { draw_banner(mut ctx, b, ui) }
+    if player.travel_prompt(g.world, g.treks[0].scene.obstacles, g.view.screen_h) is .Some(b) { draw_banner(mut ctx, b, ui) }
+}
+
+/// The places a portal leads to, and the flash on arriving.
+priv fn draw_travel(mut ctx: macroquad.Context, g: Game, mouse: math.Vec2) needs { platform.Gpu } {
+    let v = g.view
+    let flash = g.treks[0].player.arrival_alpha(g.time.to_f32())
+    if flash > 0.0 { ctx.draw_rectangle(0.0, 0.0, v.screen_w, v.screen_h, macroquad.Color.new(0.65, 0.94, 1.0, flash)) }
+    let .Some(m) = g.treks[0].player.travel_layout(g.world, g.treks[0].scene.obstacles, g.screen_size(), v.ui) else { return }
+    let s = m.scale
+    let r = rect(m.panel.x, m.panel.y, m.panel.w, m.panel.h)
+    ctx.draw_rectangle(0.0, 0.0, v.screen_w, v.screen_h, macroquad.Color.new(0.03, 0.04, 0.06, 0.32))
+    fill(mut ctx, r, PANEL)
+    frame(mut ctx, r, s, BUTTON_EDGE)
+    ctx.draw_text("Travel to", (r.x + 16.0 * s).round(), (r.y + 29.0 * s).round(), 23.0 * s, TEXT)
+    for row in m.rows {
+        let b = rect(row.rect.x, row.rect.y, row.rect.w, row.rect.h)
+        if row.enabled { button(mut ctx, b, row.title, false, mouse, s) } else { write(mut ctx, "${row.title} (blocked)", b.x, b.y + 19.0 * s, s, DIM) }
+    }
+    write(mut ctx, "Esc  Cancel", r.x + 16.0 * s, r.bottom() - 15.0 * s, s, DIM)
+}
+
+priv fn draw_pin(mut ctx: macroquad.Context, g: Game, p: PinBanner, mouse: math.Vec2) needs { platform.Gpu } {
     let s = g.view.ui
-    for r in g.world.ruins.all() {
-        if g.world.found.contains(r.node) || !g.view.sees(g.node_pos[r.node].x, g.node_pos[r.node].y, 0.0) { continue }
-        let p = g.screen_of(r.node)
-        let y = p.y - 48.0 * z
-        ctx.draw_circle(p.x, y, 11.0 * s, PANEL)
-        ctx.draw_circle_lines(p.x, y, 11.0 * s, line, GOLD)
-        write_centred(mut ctx, "?", p.x, y + 4.0 * s, s, GOLD)
+    fill(mut ctx, p.rect, PANEL)
+    frame(mut ctx, p.rect, s, BUTTON_ON)
+    write_within(mut ctx, p.text, p.rect.x + 10.0 * s, p.rect.y + 20.0 * s, p.clear.x - p.rect.x - 14.0 * s, s, WARN)
+    button(mut ctx, p.clear, "Clear", false, mouse, s)
+}
+
+priv fn draw_site_panel(mut ctx: macroquad.Context, g: Game, p: SitePanel, mouse: math.Vec2) needs { platform.Gpu } {
+    let s = g.view.ui
+    fill(mut ctx, p.rect, PANEL)
+    frame(mut ctx, p.rect, s, BUTTON_EDGE)
+    button(mut ctx, p.close, "Close", false, mouse, s)
+    for i in 0..p.lines.len() {
+        let c = if i == 0 { TEXT } else if is_warning(p.lines[i]) || p.lines[i].starts_with("Find more") { WARN } else { DIM }
+        write_within(mut ctx, p.lines[i], p.rect.x + 12.0 * s, p.rect.y + (25.0 + i.to_f32() * 22.0) * s, p.rect.w - 24.0 * s, s, c)
     }
+    if p.post is .Some((b, label)) { button(mut ctx, b, label, false, mouse, s) }
 }
 
 /// Names of the regions where they fit, without covering panels or one another.
@@ -105,6 +182,8 @@ priv fn draw_regions(mut ctx: macroquad.Context, g: Game) needs { platform.Gpu }
     if g.palette_open { taken.push(palette_layout(g).rect) }
     if g.stock_open { taken.push(stock_rect(g)) }
     if g.office_open { taken.push(office_layout(g).rect) }
+    if site_layout(g) is .Some(p) { taken.push(p.rect) }
+    if pin_layout(g) is .Some(p) { taken.push(p.rect) }
     let gap = 7.0 * s
     for place in g.regions.all() {
         let at = g.screen_of(place.anchor)
@@ -127,34 +206,37 @@ priv fn draw_regions(mut ctx: macroquad.Context, g: Game) needs { platform.Gpu }
     }
 }
 
-priv fn draw_bars(mut ctx: macroquad.Context, g: Game, mouse: math.Vec2) needs { platform.Gpu } {
+priv fn draw_bars(mut ctx: macroquad.Context, a: Art, g: Game, mouse: math.Vec2) needs { platform.Gpu } {
     let s = g.view.ui
     let w = g.view.screen_w
     let h = g.view.screen_h
     let bottom = scene.BOTTOM_BAR * s
     ctx.draw_rectangle(0.0, 0.0, w, scene.TOP_BAR * s, PANEL)
     ctx.draw_rectangle(0.0, h - bottom, w, bottom, PANEL)
-    for b in top_buttons(g, s) { button(mut ctx, b.rect, b.label, b.is_on, mouse, s) }
-    let status = status_text(g)
-    write(mut ctx, status, w - text_width(status, s) - 12.0 * s, 27.0 * s, s, TEXT)
-
-    // What just happened or what the tool does, and the tile on the right
-    let y = h - bottom + 19.0 * s
-    let room = w - 20.0 * s
-    if g.focus() is .Some(n) {
-        let tile = tile_text(g, n)
-        let wide = text_width(tile, s)
-        write(mut ctx, tile, w - wide - 10.0 * s, y, s, DIM)
-        room -= wide + 24.0 * s
+    let bar = BAR_TEXT * s
+    for b in top_buttons(g, s) { labelled(mut ctx, b.rect, b.label, b.is_on, mouse, s, bar) }
+    let x = w - status_width(g, s) + STATUS_GAP * s - 12.0 * s
+    for item in status_items(g) {
+        if item.ware is .Some(ware) { icon(mut ctx, a, ware, x - 10.0 * s, 22.0 * s, 2.0 * s) }
+        write(mut ctx, item.text, x, 27.0 * s, bar, TEXT)
+        x += text_width(item.text, bar) + STATUS_GAP * s
     }
-    if g.has_toast() { write_within(mut ctx, g.toast, 10.0 * s, y, room, s, GOLD) } else { write_within(mut ctx, help_text(g), 10.0 * s, y, room, s, TEXT) }
+
+    // What just happened or what the tool does, and some figures on the right if there is room.
+    let y = h - bottom + 20.0 * s
+    let line = if g.has_toast() { g.toast.clone() } else { help_text(g) }
+    let counts = counts_text(g)
+    let wide = text_width(counts, s)
+    if text_width(line, bar) + wide + 40.0 * s < w { write(mut ctx, counts, w - wide - 10.0 * s, y, s, DIM) }
+    write_within(mut ctx, line, 10.0 * s, y, w - 20.0 * s, bar, TEXT)
 }
 
-priv fn draw_palette(mut ctx: macroquad.Context, a: Gallery, g: Game, mouse: math.Vec2) needs { platform.Gpu } {
+priv fn draw_palette(mut ctx: macroquad.Context, a: Art, g: Game, mouse: math.Vec2) needs { platform.Gpu } {
     let p = palette_layout(g)
     let s = p.s
+    let hq = g.world.hq_size()
     fill(mut ctx, p.rect, PANEL)
-    for head in p.headers { write(mut ctx, head.1.name(), p.rect.x + 10.0 * s, head.0 + 14.0 * s, s, DIM) }
+    for head in p.headers { write(mut ctx, head.1.name(), p.rect.x + 10.0 * s, head.0 + 16.0 * s, s, DIM) }
     for t in p.tiles {
         let r = t.rect
         let is_on = g.tool == .Build(t.kind)
@@ -163,25 +245,32 @@ priv fn draw_palette(mut ctx: macroquad.Context, a: Gallery, g: Game, mouse: mat
     }
     for t in p.tiles {
         let r = t.rect
-        let picture = a.picture(assets.building_sprite(t.kind, .Castle).picture)
         // As large as fits, on the floor of its box.
-        let k = std.f32.min((r.w - 16.0 * s) / picture.width(), (r.h - 42.0 * s) / picture.height())
-        let w = picture.width() * k
-        let h = picture.height() * k
-        ctx.draw_texture_ex(picture, r.x + (r.w - w) / 2.0, r.y + r.h - 37.0 * s - h, macroquad.WHITE, macroquad.DrawTextureParams { dest_size: .Some((w, h)) })
+        if a.portrait(t.kind, hq) is .Some(image) {
+            let room = math.Vec2 { x: r.w - 12.0 * s, y: r.h - 24.0 * s }
+            a.draw(mut ctx, image, bake.fit_icon(image.size, math.Vec2 { x: r.x + 6.0 * s, y: r.y + 4.0 * s }, room), macroquad.WHITE)
+        }
     }
     for t in p.tiles {
         let r = t.rect
-        write_centred(mut ctx, t.kind.name(), r.x + r.w / 2.0, r.bottom() - 23.0 * s, s, TEXT)
-        let cost = price(t.kind)
-        let wood = "${cost.at(.Plank)} wood"
-        let stone = "${cost.at(.Stone)} stone"
-        let line = if cost.at(.Stone) == 0 { wood } else if cost.at(.Plank) == 0 { stone } else { "$wood $stone" }
-        write_centred(mut ctx, line, r.x + r.w / 2.0, r.bottom() - 8.0 * s, s, DIM)
+        let name = t.kind.name()
+        let (_, size) = shell.fit_text(name, r.w - 6.0 * s, 14.0 * s, { text, fs => ctx.measure_text(text, fs).width })
+        write_large(mut ctx, name, r.x + r.w / 2.0, r.bottom() - 6.0 * s, size, TEXT)
     }
+    for t in p.tiles { if is_in(t.rect, mouse) { draw_lines(mut ctx, g, kind_info(t.kind), p.rect.right() + 8.0 * s, t.rect.y, g.view.ui) } }
 }
 
-priv fn draw_stock(mut ctx: macroquad.Context, a: Gallery, g: Game, mouse: math.Vec2) needs { platform.Gpu } {
+/// Lines of text on a panel, from `top` down but clear of the bottom bar.
+priv fn draw_lines(mut ctx: macroquad.Context, g: Game, lines: [str], x: f32, top: f32, s: f32) needs { platform.Gpu } {
+    let w: f32 = 0.0
+    for l in lines { w = std.f32.max(w, text_width(l, s)) }
+    let h = (lines.len().to_f32() * 19.0 + 12.0) * s
+    let y = std.f32.min(top, g.view.screen_h - scene.BOTTOM_BAR * g.view.ui - h - 8.0 * s)
+    fill(mut ctx, rect(x, y, w + 20.0 * s, h), PANEL)
+    for i in 0..lines.len() { write(mut ctx, lines[i], x + 10.0 * s, y + (19.0 + i.to_f32() * 19.0) * s, s, if is_warning(lines[i]) { WARN } else { TEXT }) }
+}
+
+priv fn draw_stock(mut ctx: macroquad.Context, a: Art, g: Game, mouse: math.Vec2) needs { platform.Gpu } {
     let s = g.view.ui
     let r = stock_rect(g)
     fill(mut ctx, r, PANEL)
@@ -267,19 +356,12 @@ priv fn is_warning(line: str) -> bool {
         || line.starts_with("None in storehouse") || line.starts_with("Delayed:") || line.contains("(stalled)")
 }
 
-/// What is under the mouse, or else what was clicked last.
+/// What is under the mouse.
 priv fn draw_inspector(mut ctx: macroquad.Context, g: Game) needs { platform.Gpu } {
-    let .Some(n) = g.focus() else { return }
+    let .Some(n) = g.hover else { return }
     let lines = describe(g, n)
     if lines.is_empty() { return }
     let s = g.view.ui
-    let w: f32 = 0.0
-    for l in lines { w = std.f32.max(w, text_width(l, s)) }
-    let h = (lines.len().to_f32() * 19.0 + 12.0) * s
     let x = if g.palette_open { palette_layout(g).rect.right() + 10.0 * s } else { 10.0 * s }
-    let y = g.view.screen_h - (scene.BOTTOM_BAR + 10.0) * s - h
-    fill(mut ctx, rect(x, y, w + 20.0 * s, h), PANEL)
-    for i in 0..lines.len() {
-        write(mut ctx, lines[i], x + 10.0 * s, y + (19.0 + i.to_f32() * 19.0) * s, s, if is_warning(lines[i]) { WARN } else { TEXT })
-    }
+    draw_lines(mut ctx, g, lines, x, g.view.screen_h, s)
 }

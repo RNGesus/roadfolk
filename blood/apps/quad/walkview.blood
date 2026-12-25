@@ -1,0 +1,353 @@
+/// The first-person picture: submits the draw list `walk.WalkScene` makes, in its order, through
+/// macroquad's camera and miniquad's mesh buffers. Meshes the scene keeps stay on the GPU; billboards,
+/// smoke and whatever else is made anew every frame are gathered and streamed.
+namespace quad
+
+/// `walk.scene_vertex()` and `scene_fragment()` with where their uniforms are.
+@derive(Copy)
+priv struct WalkShader {
+    shader: miniquad.ShaderId
+    projection: miniquad.UniformLocation
+    model: miniquad.UniformLocation
+    cut: miniquad.UniformLocation
+    sun: miniquad.UniformLocation
+    eye: miniquad.UniformLocation
+    lamp: miniquad.UniformLocation
+    ghost: miniquad.UniformLocation
+    occluded: miniquad.UniformLocation
+    aloft: miniquad.UniformLocation
+    haze: miniquad.UniformLocation
+    day: miniquad.UniformLocation
+    condition: miniquad.UniformLocation
+    horizon: miniquad.UniformLocation
+    strength: miniquad.UniformLocation
+}
+
+priv fn walk_shader(quad: miniquad.QuadContext, vertex: str, fragment: str) -> WalkShader needs { platform.Gpu } fails { platform.Error } {
+    let shader = quad.new_shader(vertex, fragment)?
+    quad.apply_shader(shader)
+    // The others don't have all of these; setting one that isn't there does nothing.
+    quad.apply_uniform_i32(quad.get_uniform_location(shader, "Texture"), 0)
+    quad.apply_uniform_mat4(quad.get_uniform_location(shader, "Model"), scene.IDENTITY)
+    WalkShader {
+        shader
+        projection: quad.get_uniform_location(shader, "Projection")
+        model: quad.get_uniform_location(shader, "Model")
+        cut: quad.get_uniform_location(shader, "Cut")
+        sun: quad.get_uniform_location(shader, "Sun")
+        eye: quad.get_uniform_location(shader, "Eye")
+        lamp: quad.get_uniform_location(shader, "Lamp")
+        ghost: quad.get_uniform_location(shader, "Ghost")
+        occluded: quad.get_uniform_location(shader, "Occluded")
+        aloft: quad.get_uniform_location(shader, "Aloft")
+        haze: quad.get_uniform_location(shader, "Haze")
+        day: quad.get_uniform_location(shader, "Day")
+        condition: quad.get_uniform_location(shader, "Condition")
+        horizon: quad.get_uniform_location(shader, "Horizon")
+        strength: quad.get_uniform_location(shader, "Strength")
+    }
+}
+
+/// What must stay the same for meshes made this frame to share a draw call.
+@derive(Copy, Eq)
+priv struct Run {
+    surface: walk.Surface
+    blend: walk.BlendMode
+    cull: walk.CullFace
+    depth_test: bool
+    depth_write: bool
+    lighting: walk.Lighting
+}
+
+pub struct WalkView {
+    priv sky: WalkShader
+    priv ground: WalkShader
+    priv shade: WalkShader
+    priv contact: WalkShader
+    priv dots: WalkShader
+
+    priv target: Option<macroquad.RenderTarget> = .None
+    priv size: (u32, u32)
+
+    /// By mesh id, for the scene in hand.
+    priv models: Vec<Option<miniquad.MeshBuffer>> = []
+    /// By mesh id from `LAYOUT_BASE`, for this revision of the scene's layout.
+    priv layout: Vec<Option<miniquad.MeshBuffer>> = []
+    priv revision: u64 = 0
+    priv shades: Vec<Option<macroquad.Texture2D>> = []
+
+    priv settlers: macroquad.Texture2D
+    priv animals: macroquad.Texture2D
+    priv linen: macroquad.Texture2D
+    priv wares: Vec<macroquad.Texture2D>
+    priv brushes: [macroquad.Texture2D; 3]
+    /// Residents at their windows, by job, body and layer.
+    priv residents: Map<u64, macroquad.Texture2D> = Map.new()
+
+    priv vertices: Vec<platform.LitVertex> = []
+    priv indices: Vec<u16> = []
+}
+
+/// `walk.scene_fragment()` calls `loam` and `grime` but leaves them out. They go before `finish`, after
+/// the noise they use.
+priv fn ground_fragment() -> str {
+    let source = walk.scene_fragment()
+    if source.contains("float grime(") { return source }
+    let at = std.text.find(source, bake.FINISH) ?? 0
+    "${source[..at]}${bake.LOAM}${bake.GRIME}${source[at..]}"
+}
+
+pub fn WalkView.load(ctx: macroquad.Context, root: str, linen_png: [u8]) -> WalkView needs { platform.Gpu, std.sys.Fs } fails { platform.Error, assets.Error } {
+    let quad = ctx.quad
+    let settlers = assets.load_image(std.path.join(root, assets.SETTLERS_FILE))?
+    let animals = assets.load_image(std.path.join(root, assets.ANIMALS_FILE))?
+    let linen = assets.decode_png(linen_png, LINEN_FILE)?
+    let wares: Vec<macroquad.Texture2D> = []
+    for w in sim.WARES {
+        let im = pixfolk.ware(w)
+        wares.push(macroquad.Texture2D.mip_texture(ctx, im.width, im.height, im.rgba, true)?)
+    }
+    WalkView {
+        sky: walk_shader(quad, walk.SKY_VERTEX, walk.SKY_FRAGMENT)?
+        ground: walk_shader(quad, walk.scene_vertex(), ground_fragment())?
+        shade: walk_shader(quad, walk.SHADE_VERTEX, walk.shade_fragment())?
+        contact: walk_shader(quad, walk.CONTACT_VERTEX, walk.CONTACT_FRAGMENT)?
+        dots: walk_shader(quad, scene.SPRITE_VERT, scene.SPRITE_FRAG)?
+        size: (0, 0)
+        settlers: macroquad.Texture2D.mip_texture(ctx, settlers.width, settlers.height, settlers.rgba, true)?
+        animals: macroquad.Texture2D.mip_texture(ctx, animals.width, animals.height, animals.rgba, true)?
+        linen: macroquad.Texture2D.mip_texture(ctx, linen.width, linen.height, linen.rgba)?
+        wares
+        brushes: [
+            macroquad.Texture2D.from_rgba8(ctx, 32, 32, walk.brush_pixels(.Puff))?,
+            macroquad.Texture2D.from_rgba8(ctx, 32, 32, walk.brush_pixels(.Haze))?,
+            macroquad.Texture2D.from_rgba8(ctx, 64, 64, walk.brush_pixels(.Vapour))?,
+        ]
+    }
+}
+
+/// Makes room for number `i`.
+priv fn fit<T>(mut list: Vec<Option<T>>, i: u64) {
+    if list.len() > i { return }
+    list.reserve(i + 1 - list.len())
+    while list.len() <= i { list.push(.None) }
+}
+
+priv fn drop_buffers(quad: miniquad.QuadContext, mut from: Vec<Option<miniquad.MeshBuffer>>) needs { platform.Gpu } {
+    for b in from { if b is .Some(buffer) { quad.delete_mesh_buffer(buffer) } }
+    from.clear()
+}
+
+/// Forgets what belonged to the last scene. Call it before the first frame of another.
+pub fn WalkView.forget(mut v: WalkView, mut ctx: macroquad.Context) needs { platform.Gpu } {
+    drop_buffers(ctx.quad, mut v.models)
+    drop_buffers(ctx.quad, mut v.layout)
+    for t in v.shades { if t is .Some(texture) { texture.delete(mut ctx) } }
+    v.shades.clear()
+    v.revision = 0
+}
+
+@inline
+priv fn lit(v: scene.SceneLitVertex) -> platform.LitVertex {
+    platform.LitVertex { x: v.x, y: v.y, z: v.z, u: v.u, v: v.v, r: v.r, g: v.g, b: v.b, a: v.a, nx: v.nx, ny: v.ny, nz: v.nz, nw: v.nw }
+}
+
+/// The buffer of a mesh that outlives the frame, uploaded when it is first seen.
+priv fn WalkView.buffer(mut v: WalkView, quad: miniquad.QuadContext, s: walk.WalkScene, f: walk.WalkFrame, id: u64) -> miniquad.MeshBuffer needs { platform.Gpu } fails { platform.Error } {
+    let is_layout = id >= walk.LAYOUT_BASE
+    let i = if is_layout { id - walk.LAYOUT_BASE } else { id }
+    let known = if is_layout { v.layout.get_cloned(i) } else { v.models.get_cloned(i) }
+    if known is .Some(.Some(buffer)) { return buffer }
+    let mesh = s.mesh(f, id)
+    let vertices = [lit(p) for p in mesh.vertices]
+    let made = quad.new_mesh_buffer(vertices, mesh.indices)?
+    if is_layout {
+        fit(mut v.layout, i)
+        v.layout[i] = .Some(made)
+    } else {
+        fit(mut v.models, i)
+        v.models[i] = .Some(made)
+    }
+    made
+}
+
+/// The texture of a surface. Those of shadows and residents are made on first use.
+priv fn WalkView.texture(mut v: WalkView, ctx: macroquad.Context, s: walk.WalkScene, surface: walk.Surface) -> miniquad.TextureId needs { platform.Gpu } fails { platform.Error } {
+    match surface {
+        .White | .Sky | .Contact => ctx.quad.white_texture()
+        .Linen => v.linen.id
+        .Shadow(i) => {
+            if v.shades.get_cloned(i) is .Some(.Some(t)) { return t.id }
+            let made = macroquad.Texture2D.from_rgba8(ctx, sunlight.WIDTH.to_u32(), sunlight.SIDE.to_u32(), s.models.shades[i].pixels)?
+            fit(mut v.shades, i)
+            v.shades[i] = .Some(made)
+            made.id
+        }
+        .Sprite(.Settlers) => v.settlers.id
+        .Sprite(.Animals) => v.animals.id
+        .Sprite(.Ware(w)) => v.wares[w.idx()].id
+        .Resident { job, id, shirt } => {
+            let key = (job.slot() * 8 + (id.to_u64() % 3)) * 2 + (if shirt { 1 } else { 0 })
+            if v.residents.lookup(key) is .Some(t) { return t.id }
+            let baked = job.bake()
+            let body = baked.body(id)
+            v.residents.insert(key - key % 2, macroquad.Texture2D.mip_texture(ctx, body.width, body.height, body.rgba, true)?)
+            if baked.shirt is .Some(cloth) { v.residents.insert(key - key % 2 + 1, macroquad.Texture2D.mip_texture(ctx, cloth.width, cloth.height, cloth.rgba, true)?) }
+            (v.residents.lookup(key) ?? v.wares[0]).id
+        }
+        .Particle(brush) => v.brushes[brush_index(brush)].id
+    }
+}
+
+priv fn WalkView.shader(v: WalkView, surface: walk.Surface) -> WalkShader {
+    match surface {
+        .Sky => v.sky
+        .Shadow(_) => v.shade
+        .Contact => v.contact
+        .Particle(_) => v.dots
+        _ => v.ground
+    }
+}
+
+/// Values of the ground shader that differ from draw to draw, as they were set last.
+@derive(Copy, Eq)
+priv struct Instance {
+    cut: f32 = walk.OPEN_CUT
+    lamp: math.Vec4 = math.Vec4.ZERO
+    ghost: math.Vec4 = math.Vec4.ZERO
+    lighting: walk.Lighting = .Open
+    condition: math.Vec4 = math.Vec4.ZERO
+    aloft: bool = false
+}
+
+priv fn instance_of(d: walk.InstanceParams) -> Instance {
+    Instance { cut: d.cut, lamp: d.lamp, ghost: d.ghost, lighting: d.lighting, condition: d.condition, aloft: d.aloft }
+}
+
+priv fn set_instance(quad: miniquad.QuadContext, u: WalkShader, i: Instance) needs { platform.Gpu } {
+    quad.apply_uniform_f32(u.cut, i.cut)
+    quad.apply_uniform_vec4(u.lamp, i.lamp.x, i.lamp.y, i.lamp.z, i.lamp.w)
+    quad.apply_uniform_vec4(u.ghost, i.ghost.x, i.ghost.y, i.ghost.z, i.ghost.w)
+    quad.apply_uniform_f32(u.occluded, i.lighting.index().to_f32())
+    quad.apply_uniform_vec4(u.condition, i.condition.x, i.condition.y, i.condition.z, i.condition.w)
+    quad.apply_uniform_f32(u.aloft, if i.aloft { 1.0 } else { 0.0 })
+}
+
+priv fn run_of(d: walk.InstanceParams) -> Run {
+    Run { surface: d.surface, blend: d.blend, cull: d.cull_face, depth_test: d.depth_test, depth_write: d.depth_write, lighting: d.lighting }
+}
+
+priv fn pipeline(r: Run) -> miniquad.PipelineParams {
+    miniquad.PipelineParams {
+        blend: match r.blend { .None => .None, .Alpha => .Alpha, .Contact => .Contact }
+        depth_test: r.depth_test
+        depth_write: r.depth_write
+        cull_face: match r.cull { .Nothing => .Nothing, .Front => .Front, .Back => .Back }
+    }
+}
+
+priv fn WalkView.fit_target(mut v: WalkView, mut ctx: macroquad.Context) -> macroquad.RenderTarget needs { platform.Gpu } fails { platform.Error } {
+    let size = pixel_size(ctx)
+    if v.target is .Some(t) {
+        if v.size == size { return t }
+        t.delete(mut ctx)
+    }
+    let t = macroquad.RenderTarget.new(ctx, size.0, size.1, macroquad.RenderTargetParams { sample_count: 4, depth: true })?
+    v.target = .Some(t)
+    v.size = size
+    t
+}
+
+/// Draws the scene as the player sees it onto the screen. The HUD goes on top afterwards.
+pub fn WalkView.draw(mut v: WalkView, mut ctx: macroquad.Context, s: walk.WalkScene, f: walk.WalkFrame) needs { platform.Gpu } fails { platform.Error } {
+    let target = v.fit_target(mut ctx)?
+    if v.revision != f.revision {
+        drop_buffers(ctx.quad, mut v.layout)
+        v.revision = f.revision
+    }
+    ctx.set_camera_matrix(f.viewpoint.projection, .Some(target))
+    ctx.clear_background(macroquad.Color.new(0.0, 0.0, 0.0, 1.0))
+    ctx.flush()?
+
+    let view = f.viewpoint
+    let day = view.light.phase
+    for u in [v.sky, v.ground, v.shade, v.contact, v.dots] {
+        ctx.quad.apply_shader(u.shader)
+        ctx.quad.apply_uniform_mat4(u.projection, view.projection)
+        ctx.quad.apply_uniform_vec4(u.day, day.x, day.y, day.z, day.w)
+    }
+    ctx.quad.apply_shader(v.sky.shader)
+    ctx.quad.apply_uniform_f32(v.sky.horizon, f.horizon)
+    ctx.quad.apply_shader(v.contact.shader)
+    ctx.quad.apply_uniform_f32(v.contact.strength, f.contact_strength)
+    ctx.quad.apply_uniform_vec2(v.contact.eye, view.eye.x, view.eye.y)
+    ctx.quad.apply_shader(v.ground.shader)
+    ctx.quad.apply_uniform_vec3(v.ground.sun, view.sun.x, view.sun.y, view.sun.z)
+    ctx.quad.apply_uniform_vec3(v.ground.eye, view.eye.x, view.eye.y, view.eye.z)
+    ctx.quad.apply_uniform_f32(v.ground.haze, view.haze)
+    let last = Instance {}
+    set_instance(ctx.quad, v.ground, last)
+
+    let i: u64 = 0
+    while i < f.draws.len() {
+        let d: view walk.InstanceParams = f.draws[i]
+        let run = run_of(d)
+        let u = v.shader(d.surface)
+        let texture = v.texture(ctx, s, d.surface)?
+        ctx.quad.apply_shader(u.shader)
+        ctx.quad.apply_pipeline_params(pipeline(run))
+        ctx.quad.bind_texture(0, texture)
+        let instance = instance_of(d)
+        if u.shader == v.ground.shader && instance != last {
+            set_instance(ctx.quad, u, instance)
+            last = instance
+        }
+        ctx.quad.apply_uniform_mat4(u.model, d.model)
+        if d.mesh_id < walk.FRAME_BASE {
+            let buffer = v.buffer(ctx.quad, s, f, d.mesh_id)?
+            ctx.quad.draw_mesh_buffer(buffer)?
+            i += 1
+            continue
+        }
+        // As many of the meshes made for this frame as look alike go out together.
+        let model = d.model
+        loop {
+            let mesh = s.mesh(f, f.draws[i].mesh_id)
+            if !v.vertices.is_empty() && v.vertices.len() + mesh.vertices.len() > FULL_MESH { v.stream(ctx.quad)? }
+            v.gather(mesh)
+            i += 1
+            if i == f.draws.len() { break }
+            let next: view walk.InstanceParams = f.draws[i]
+            if next.mesh_id < walk.FRAME_BASE || run_of(next) != run || instance_of(next) != instance || next.model != model { break }
+        }
+        v.stream(ctx.quad)?
+    }
+
+    ctx.set_default_camera()
+    // Glass and smoke leave the target's alpha below 1, which must not let the last frame through.
+    ctx.set_blend_mode(.None)
+    // The camera's rows run from the bottom up.
+    ctx.draw_texture_ex(target.texture, 0.0, 0.0, macroquad.WHITE, macroquad.DrawTextureParams { dest_size: .Some((ctx.screen_width(), ctx.screen_height())), flip_y: true })
+    ctx.set_blend_mode(.Alpha)
+}
+
+priv fn WalkView.gather(mut v: WalkView, mesh: walk.Mesh) {
+    let base = v.vertices.len()
+    assert mesh.vertices.len() <= 65535
+    for p in mesh.vertices { v.vertices.push(lit(p)) }
+    for k in mesh.indices { v.indices.push((base + k.to_u64()).to_u16()) }
+}
+
+priv fn WalkView.stream(mut v: WalkView, quad: miniquad.QuadContext) needs { platform.Gpu } fails { platform.Error } {
+    if !v.indices.is_empty() { quad.draw_lit_immediate(v.vertices, v.indices)? }
+    v.vertices.clear()
+    v.indices.clear()
+}
+
+priv fn brush_index(b: walk.Brush) -> u64 {
+    match b {
+        .Puff => 0
+        .Haze => 1
+        .Vapour => 2
+    }
+}

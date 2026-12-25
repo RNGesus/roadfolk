@@ -4,29 +4,6 @@
 /// indices that only miniquad draws.
 namespace quad
 
-/// The art as textures.
-pub struct Gallery {
-    /// By `Picture.index()`.
-    pub pictures: Vec<macroquad.Texture2D>
-    pub settlers: macroquad.Texture2D
-    pub animals: macroquad.Texture2D
-    pub wares: macroquad.Texture2D
-}
-
-pub fn Gallery.picture(a: Gallery, p: assets.Picture) -> macroquad.Texture2D { a.pictures[p.index()] }
-
-priv fn upload(ctx: macroquad.Context, img: assets.DecodedImage, crisp: bool) -> macroquad.Texture2D needs { platform.Gpu } fails { platform.Error } {
-    macroquad.Texture2D.mip_texture(ctx, img.width, img.height, img.rgba, crisp)?
-}
-
-/// Illustrations are smoothed when enlarged; pixel art keeps its hard edges.
-pub fn Gallery.load(ctx: macroquad.Context) -> Gallery needs { platform.Gpu, std.sys.Fs } fails { platform.Error, assets.Error } {
-    let art = assets.load_assets(assets.find_assets_root()?)?
-    let pictures: Vec<macroquad.Texture2D> = Vec.with_capacity(art.pictures.len())
-    for img in art.pictures { pictures.push(upload(ctx, img, false)?) }
-    Gallery { pictures, settlers: upload(ctx, art.settlers, true)?, animals: upload(ctx, art.animals, true)?, wares: upload(ctx, art.wares, true)? }
-}
-
 /// A shader for meshes that stay on the GPU, with its uniforms.
 @derive(Copy)
 priv struct GroundShader {
@@ -77,20 +54,15 @@ priv struct Targets {
     blurred: macroquad.RenderTarget
 }
 
-/// Shadow silhouettes are gathered per texture, whatever stands where: these follow the pictures.
-priv const SETTLER_SHADOWS: u64 = 33
-priv const ANIMAL_SHADOWS: u64 = 34
-priv const WARE_SHADOWS: u64 = 35
-/// Shapes without a texture.
-priv const PLAIN_SHADOWS: u64 = 36
-priv const SHADOW_LAYERS: u64 = 37
-
 /// A mesh is drawn when it has this many vertices: `u16` indices reach 65535, and no single thing on
 /// the map takes 4000.
 priv const FULL_MESH: u64 = 60000
 
 pub struct Stage {
-    pub gallery: Gallery
+    pub art: Art
+    pub life: Life = Life {}
+    /// Pictures are being made a few at a time, and the player gets to see how far that is.
+    pub is_loading: bool = false
     priv terrain_shader: GroundShader
     priv road_shader: GroundShader
     priv terrain: Option<GroundMesh> = .None
@@ -103,35 +75,60 @@ pub struct Stage {
     priv extract: macroquad.Material
     priv blur: macroquad.Material
     priv composite: macroquad.Material
+    /// `shaders.blood`: over a building, and its shadow on the ground.
+    priv surface: macroquad.Material
+    priv cast: macroquad.Material
     priv targets: Option<Targets> = .None
 
     // Kept from frame to frame for their memory.
     priv items: Vec<scene.DrawItem> = []
     priv shapes: scene.Mesh
-    priv shadows: Vec<scene.Mesh>
+    /// Silhouettes by `Art.sheets`, gathered per texture whatever stands where, and those of shapes.
+    priv shadows: Vec<scene.Mesh> = []
+    priv plain_shadows: scene.Mesh
     priv batch: macroquad.Mesh
+    priv puffs: Vec<fx.Draw> = []
+    /// The portals and seals standing now; `DrawItem`s refer to them from `PORTALS` on.
+    priv portals: Vec<live3d.PortalMarker> = []
+    priv apron: bake.MillApron
+
+    /// The first-person view, once somebody has walked. One at most.
+    priv walks: Vec<WalkView> = []
+    priv root: str
+    /// `Game.trek_revision` the walk's meshes belong to.
+    priv trek_revision: u32 = 0
+    /// `Game.map_revision` whose models were asked for.
+    priv followed: Option<u32> = .None
 }
 
-pub fn Stage.new(mut ctx: macroquad.Context) -> Stage needs { platform.Gpu, std.sys.Fs } fails { platform.Error, assets.Error } {
-    let shadows: Vec<scene.Mesh> = Vec.with_capacity(SHADOW_LAYERS)
-    for _ in 0..SHADOW_LAYERS { shadows.push(scene.Mesh.new()) }
+/// Loads next to nothing: `art` still has to bake.
+pub fn Stage.new(mut ctx: macroquad.Context, move root: str) -> Stage needs { platform.Gpu, std.sys.Fs } fails { platform.Error, std.sys.IoError } {
     let over = miniquad.PipelineParams { blend: .Alpha }
     Stage {
-        gallery: Gallery.load(ctx)?
+        art: Art.load(mut ctx, root)?
         terrain_shader: ground_shader(ctx.quad, scene.TERRAIN_VERT, scene.TERRAIN_FRAG)?
         road_shader: ground_shader(ctx.quad, scene.SPRITE_VERT, scene.SPRITE_FRAG)?
         shadow: ctx.load_material(scene.SHADOW_VERT, scene.SHADOW_FRAG, macroquad.MaterialParams { pipeline: over })?
         extract: ctx.load_material(scene.COMPOSITE_VERT, scene.BLOOM_EXTRACT_FRAG)?
         blur: ctx.load_material(scene.COMPOSITE_VERT, scene.BLOOM_BLUR_FRAG)?
         composite: ctx.load_material(scene.COMPOSITE_VERT, scene.COMPOSITE_FRAG, macroquad.MaterialParams { textures: ["Bloom"] })?
+        surface: ctx.load_material(scene.SPRITE_VERT, SURFACE_FRAG, macroquad.MaterialParams { pipeline: over })?
+        cast: ctx.load_material(scene.SPRITE_VERT, CAST_FRAG, macroquad.MaterialParams { pipeline: over })?
         shapes: scene.Mesh.new()
-        shadows
+        plain_shadows: scene.Mesh.new()
+        apron: bake.mill_apron()
         batch: macroquad.Mesh { vertices: [], indices: [] }
+        root
     }
 }
 
+/// The screen in real pixels.
+pub fn pixel_size(ctx: macroquad.Context) -> (u32, u32) {
+    (std.f32.max(ctx.screen_width() * ctx.dpi_scale(), 1.0).to_u32(), std.f32.max(ctx.screen_height() * ctx.dpi_scale(), 1.0).to_u32())
+}
+
 priv fn Stage.fit_targets(mut st: Stage, mut ctx: macroquad.Context) -> Targets needs { platform.Gpu } fails { platform.Error } {
-    let size = (std.f32.max(ctx.screen_width() * ctx.dpi_scale(), 1.0).to_u32(), std.f32.max(ctx.screen_height() * ctx.dpi_scale(), 1.0).to_u32())
+    let size = pixel_size(ctx)
     if st.targets is .Some(t) {
         if t.size == size { return t }
         for old in [t.scene, t.shadow, t.bloom, t.blurred] { old.delete(mut ctx) }
@@ -231,31 +228,80 @@ priv fn draw_shapes(mut ctx: macroquad.Context, mut from: scene.Mesh, mut batch:
 /// Draws the shapes waiting, before something with a texture goes over them.
 pub fn Stage.flush_shapes(mut st: Stage, mut ctx: macroquad.Context) needs { platform.Gpu } { draw_shapes(mut ctx, mut st.shapes, mut st.batch, .None) }
 
-priv fn shadow_texture(a: Gallery, layer: u64) -> Option<macroquad.Texture2D> {
-    match layer {
-        SETTLER_SHADOWS => .Some(a.settlers)
-        ANIMAL_SHADOWS => .Some(a.animals)
-        WARE_SHADOWS => .Some(a.wares)
-        PLAIN_SHADOWS => .None
-        _ => .Some(a.pictures[layer])
-    }
+/// Adds a picture's silhouette. `fraction` is how much of it stands yet, from the ground up.
+pub fn Stage.cast_image(mut st: Stage, image: Image, p: bake.Placement, fraction: f32, offset: math.Vec2) {
+    while st.shadows.len() <= image.sheet { st.shadows.push(scene.Mesh.new()) }
+    st.shadows[image.sheet].push_shadow(p.pos.x, p.pos.y, p.size.x, p.size.y, p.ground, image.uv, fraction, offset)
 }
 
 priv fn Stage.flush_shadows(mut st: Stage, mut ctx: macroquad.Context, at_least: u64) needs { platform.Gpu } {
-    for layer in 0..SHADOW_LAYERS {
-        if st.shadows[layer].vertices.len() >= at_least { draw_shapes(mut ctx, mut st.shadows[layer], mut st.batch, shadow_texture(st.gallery, layer)) }
+    for i in 0..st.shadows.len() {
+        if st.shadows[i].vertices.len() >= at_least { draw_shapes(mut ctx, mut st.shadows[i], mut st.batch, .Some(st.art.sheets[i])) }
     }
+    if st.plain_shadows.vertices.len() >= at_least { draw_shapes(mut ctx, mut st.plain_shadows, mut st.batch, .None) }
 }
 
 // ------------------------------------------------------------------ frame
 
-/// Draws the settlement onto the screen. The HUD goes on top afterwards.
-pub fn Stage.draw(mut st: Stage, mut ctx: macroquad.Context, g: Game) needs { platform.Gpu } fails { platform.Error } {
+/// Takes up another world: asks for its models and forgets what moved in the last one.
+pub fn Stage.follow(mut st: Stage, mut ctx: macroquad.Context, g: Game) needs { platform.Gpu } {
+    if st.followed != .Some(g.map_revision) {
+        if st.followed.is_some() {
+            st.life.sails.clear()
+            st.life.herds = herds.Herds.new()
+            st.life.fx.clear()
+        }
+        st.art.want(g.world)
+        st.followed = .Some(g.map_revision)
+    }
+    if st.trek_revision != g.trek_revision {
+        for v in mut st.walks { v.forget(mut ctx) }
+        st.trek_revision = g.trek_revision
+    }
+}
+
+/// Draws the settlement onto the screen, from above or through the player's eyes. The HUD goes on top
+/// afterwards.
+pub fn Stage.draw(mut st: Stage, mut ctx: macroquad.Context, mut g: Game) needs { platform.Gpu, std.sys.Fs } fails { platform.Error, assets.Error } {
+    st.follow(mut ctx, g)
+    if !g.on_foot {
+        st.life.advance(g, st.art, g.real_step, g.game_step)
+        st.draw_map(mut ctx, g)?
+        return
+    }
+    if st.walks.is_empty() { st.walks.push(WalkView.load(ctx, st.root, st.art.linen_png)?) }
+    let frame = g.walk_frame()
+    st.walks[0].draw(mut ctx, g.treks[0].scene, frame)?
+}
+
+/// Reads the knobs of `assets/tune.txt` that a frontend can turn while it runs: the smoke, the shade
+/// under walkers, and how much of a dig shows its find.
+pub fn Stage.tune(mut st: Stage, file: str, mut g: Game) needs { std.sys.Fs } {
+    let text = try { std.sys.Fs.read_text(file)? } catch { std.sys.IoError { .. } | std.Malformed { .. } => return }
+    let t = shell.Tune.parse(text)
+    let was = st.life.fx.smoke
+    st.life.fx.smoke = fx.Smoke {
+        density: t.lookup("smoke.density") ?? was.density
+        alpha: t.lookup("smoke.alpha") ?? was.alpha
+        size: t.lookup("smoke.size") ?? was.size
+        sway: t.lookup("smoke.sway") ?? was.sway
+        waves: t.lookup("smoke.waves") ?? was.waves
+        pace: t.lookup("smoke.pace") ?? was.pace
+    }
+    st.life.reveal = t.lookup("dig.reveal") ?? st.life.reveal
+    g.contact = (t.lookup("contact.alpha") ?? g.contact.0, t.lookup("contact.size") ?? g.contact.1)
+}
+
+priv fn Stage.draw_map(mut st: Stage, mut ctx: macroquad.Context, g: Game) needs { platform.Gpu } fails { platform.Error } {
     let t = st.fit_targets(mut ctx)?
     let light = scene.Light.at(g.world.tick)
     let v = g.view
     st.build_terrain(ctx, g)?
     st.build_roads(ctx, g)?
+    let sunlit = sunlight.Light.at(g.world.tick)
+    st.art.turn_mills(mut ctx, g, st.life.sails, sunlit)?
+    let hour = sunlit.phase
+    for m in [st.surface, st.cast] { m.set_uniform_vec4(mut ctx, "Day", hour.x, hour.y, hour.z, hour.w) }
 
     // Ground
     ctx.set_camera(target_camera(v, t.scene))
@@ -269,12 +315,13 @@ pub fn Stage.draw(mut st: Stage, mut ctx: macroquad.Context, g: Game) needs { pl
     ctx.quad.apply_uniform_vec3(st.terrain_shader.light, sun.x, sun.y, sun.z)
     draw_ground(mut ctx, st.terrain, st.terrain_shader, .None, v)?
     draw_hints(mut ctx, g)
+    st.draw_yards(mut ctx, g)
     draw_ground(mut ctx, st.roads, st.road_shader, .Alpha, v)?
     draw_road_preview(mut ctx, g)
 
     // What stands on it
     scene.collect_sprites(g.world, g.node_pos, v, g.alpha(), g.time.to_f32(), mut st.items)
-    add_portals(g, mut st.items)
+    st.add_portals(g)
     scene.sort_sprites(mut st.items)
 
     // Shadows, gathered into a layer of their own so that they merge where they overlap
@@ -283,7 +330,7 @@ pub fn Stage.draw(mut st: Stage, mut ctx: macroquad.Context, g: Game) needs { pl
     let offset = light.shadow()
     for i in 0..st.items.len() {
         let item = st.items[i]
-        st.cast(g, item, offset)
+        st.cast_item(mut ctx, g, item, offset)
         if i % 256 == 255 { st.flush_shadows(mut ctx, FULL_MESH / 2) }
     }
     st.flush_shadows(mut ctx, 1)
@@ -302,7 +349,7 @@ pub fn Stage.draw(mut st: Stage, mut ctx: macroquad.Context, g: Game) needs { pl
         if st.shapes.vertices.len() >= FULL_MESH { st.flush_shapes(mut ctx) }
     }
     st.flush_shapes(mut ctx)
-    draw_ghost(mut ctx, st.gallery, g)
+    st.draw_ghost(mut ctx, g)
 
     st.finish(mut ctx, t, v, light)
     ctx.flush()?

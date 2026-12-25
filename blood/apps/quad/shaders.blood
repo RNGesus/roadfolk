@@ -1,0 +1,44 @@
+/// The two shaders of the overhead picture that `scene` doesn't have, from `crates/game/src/shaders.rs`.
+namespace quad
+
+/// Goes over a baked building: the light's shift through the day, moss and stains, lit windows.
+/// `Texture` is the pose's surface map, `Day` is `Light.phase` and `Condition` `sunlight.condition`.
+priv const SURFACE_FRAG: str = r"#version 100
+precision highp float;
+uniform sampler2D Texture;
+uniform vec4 Condition, Day;
+varying highp vec2 uv;
+float hash(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+}
+float noise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
+               mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
+}
+void main() {
+    vec4 s = texture2D(Texture, uv);
+    float shift = (Day.x - 8.0) * 0.125 * (s.r * 2.0 - 1.0) * Day.y;
+    vec2 p = uv * 21.0 + Condition.y;
+    float patch_ = 0.67 * noise(p) + 0.33 * noise(p * 3.9);
+    float age = Condition.x;
+    float moss = smoothstep(0.83 - 0.28 * age, 0.98 - 0.28 * age, patch_ + 0.12 * uv.y);
+    float stain = s.g * age * (0.08 + 0.41 * moss);
+    vec3 tint = shift > 0.0 ? vec3(1.0, 0.79, 0.52) : vec3(0.12, 0.08, 0.10);
+    float strength = abs(shift) * 0.27;
+    vec3 wear = mix(vec3(0.23, 0.15, 0.10), vec3(0.31, 0.39, 0.15), moss);
+    tint = mix(tint, wear, stain / max(strength + stain, 0.001));
+    float dusk = 0.27 * Day.w;
+    strength += stain;
+    tint = mix(tint, vec3(0.04, 0.07, 0.14), dusk / max(strength + dusk, 0.001));
+    float glow = min(1.0, s.b * Condition.z * (0.28 + 1.38 * Day.w + 0.06 * Condition.w));
+    gl_FragColor = vec4(mix(tint, vec3(1.0, 0.68, 0.24), glow), s.a * min(1.0, strength + dusk + glow));
+}
+"
+
+/// A model's ground shadow at this hour, for the shadow layer. `Texture` is a `sunlight.Shade`.
+priv const CAST_FRAG: str = "#version 100\nprecision highp float;\nvarying highp vec2 uv;\n${sunlight.SAMPLE}void main() { gl_FragColor = vec4(1.0, 1.0, 1.0, max(castShade(uv), 0.6 * layer(uv, 17.0))); }\n"

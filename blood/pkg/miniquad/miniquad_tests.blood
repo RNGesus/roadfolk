@@ -251,3 +251,31 @@ test "reapplying a cached pipeline restores depth and culling after individual c
         q.close()
     }
 }
+
+test "with_platform lends the context and leaves the screen and its state usable" {
+    provide { platform.Gpu } {
+        let q = QuadContext.new_headless(16, 16)?
+        let _ = sprite_shader(q)?
+        let pass = q.new_render_pass(16, 16)?
+        q.begin_pass(pass, .Clear(1.0, 0.0, 0.0, 1.0))?
+        q.apply_pipeline_params(PipelineParams {})
+        let drawn = q.with_platform { mut gl =>
+            let target = gl.create_render_target(4, 4, platform.TargetOptions {})?
+            gl.bind_render_target(target)?
+            gl.clear(0.0, 1.0, 0.0, 1.0)
+            gl.set_blend_mode(.Additive)
+            gl.set_scissor(0, 0, 1, 1)
+            gl.target_texture(target)
+        }?
+        assert q.current_pass() == .None
+        // Its texture draws without a copy, over the whole screen and without the additive blend.
+        q.begin_default_pass(.Clear(1.0, 0.0, 0.0, 1.0))?
+        q.apply_pipeline_params(PipelineParams {})
+        let texture = TextureId.from_platform(drawn, 4, 4)
+        assert texture.width() == 4 && texture.height() == 4
+        q.bind_texture(0, texture)
+        q.draw_immediate(rect(-1.0, -1.0, 1.0, 1.0, 0.0, 255, 255, 255, 255), QUAD)?
+        assert screen_middle(mut q)? == 0x00ff_00ff
+        q.close()
+    }
+}

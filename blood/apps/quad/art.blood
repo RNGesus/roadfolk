@@ -1,0 +1,409 @@
+/// Everything the map is painted with, rendered by the game itself when it starts: buildings, nature
+/// and landmarks from the models in `live3d`, baked on the GPU by `bake`; settlers, animals and wares
+/// from the voxel figures in `pixfolk`. No picture of a building or a tree is read from a file.
+namespace quad
+
+/// A picture in a texture. `at` is the node it stands on, in pixels of the picture.
+@derive(Copy)
+pub struct Image {
+    /// Index in `Art.sheets`.
+    pub sheet: u64
+    pub uv: (f32, f32, f32, f32) = WHOLE
+    pub size: math.Vec2
+    pub at: math.Vec2 = math.Vec2.ZERO
+}
+
+pub const WHOLE: (f32, f32, f32, f32) = (0.0, 0.0, 1.0, 1.0)
+
+/// A pose of a model and where its surface weathers and glows (`shaders.blood`).
+@derive(Copy)
+pub struct Pose {
+    pub image: Image
+    pub surface: Option<macroquad.Texture2D>
+}
+
+/// A baked model on the GPU.
+pub struct Baked {
+    pub base: Pose
+    pub frames: Vec<Pose>
+    /// The shadow it casts at every hour, on the ground.
+    pub shade: Option<macroquad.Texture2D>
+}
+
+/// A settler's body in each build, and the cloth over it that takes the trade's colour.
+pub struct Figure {
+    pub bodies: Vec<Image>
+    pub shirt: Option<Image>
+}
+
+/// A mill's picture this frame, copied out of the one renderer.
+@derive(Copy)
+priv struct MillView {
+    side: u32
+    body: macroquad.RenderTarget
+    shadow: macroquad.RenderTarget
+}
+
+/// A mill as it stands on the screen this frame.
+@derive(Copy)
+pub struct LiveMill {
+    pub building: u32
+    pub body: macroquad.Texture2D
+    pub place: bake.Placement
+    pub tint: math.Vec3
+    pub shadow: macroquad.Texture2D
+    pub shadow_place: bake.Placement
+}
+
+/// Figures wait for company, so that a sheet holds many of them.
+priv const SHEET_JOBS: u64 = 144
+/// How many are rendered at once, each on a thread of its own.
+priv const BATCH_JOBS: u64 = 12
+priv const SHEET_SIDE: u64 = 2048
+/// Transparent pixels round every figure, for the smaller mipmaps.
+priv const GUTTER: u64 = 4
+/// The angle of a mill's sails before the wind gets them.
+pub const STILL_SAILS: f32 = 0.9
+/// Pixels per world pixel of the picture of a mill that isn't working.
+priv const STILL_ZOOM: f32 = 5.0
+
+pub struct Art {
+    pub bank: bake.ModelBank
+    /// Every figure there is, in `BakeJob.slot()` order.
+    priv jobs: Vec<pixfolk.BakeJob>
+    /// Rendered, but not on a sheet yet.
+    priv rendered: Vec<pixfolk.Baked> = []
+    pub sheets: Vec<macroquad.Texture2D> = []
+    priv models: Map<bake.ModelKey, Baked> = Map.new()
+    /// By `BakeJob.slot()`, as far as they are on a sheet.
+    priv figures: Vec<Figure> = []
+    priv wares: Vec<Image> = []
+    /// A round soft white dot.
+    pub vapour: macroquad.Texture2D
+    /// The mill's sailcloth, for both views.
+    pub linen_png: Vec<u8>
+    priv mill: bake.MillRenderer
+    /// A mill standing still, for the palette and building sites.
+    pub still_mill: Image
+    priv mill_views: Vec<MillView> = []
+    pub live_mills: Vec<LiveMill> = []
+}
+
+priv const LINEN_FILE: str = "buildings/mill3d/linen.png"
+
+pub fn Art.load(mut ctx: macroquad.Context, root: str) -> Art needs { platform.Gpu, std.sys.Fs } fails { platform.Error, std.sys.IoError } {
+    let linen_png = std.sys.Fs.read(std.path.join(root, LINEN_FILE))?
+    ctx.flush()?
+    let bank = ctx.quad.with_platform { mut gl => bake.ModelBank.new(mut gl)? }?
+    let mill = ctx.quad.with_platform { mut gl => bake.MillRenderer.new(mut gl, linen_png)? }?
+    let soft: Vec<u8> = []
+    for a in live3d.vapour_alpha() { soft.push_bytes([255, 255, 255, a]) }
+    let art = Art {
+        bank
+        jobs: pixfolk.jobs()
+        vapour: macroquad.Texture2D.from_rgba8(ctx, 64, 64, soft)?
+        linen_png
+        mill
+        still_mill: Image { sheet: 0, size: math.Vec2.ONE }
+    }
+    art.take_still_mill(mut ctx)?
+    let pictures: Vec<pixfolk.PixelImage> = []
+    for w in sim.WARES { pictures.push(pixfolk.ware(w)) }
+    art.wares = pack(ctx, mut art.sheets, pictures)?
+    art
+}
+
+// ----------------------------------------------------------------- baking
+
+/// Asks for the models of `world`: the pictures that are there already stay.
+pub fn Art.want(mut art: Art, world: sim.World) { art.bank.queue_for_world(world) }
+
+/// Bakes all that is still missing. Pictures, captures and benchmarks start with everything there.
+pub fn Art.finish(mut art: Art, mut ctx: macroquad.Context) needs { platform.Gpu, std.tasks.Tasks } fails { platform.Error } {
+    ctx.flush()?
+    ctx.quad.with_platform { mut gl => art.bank.finish_baking(mut gl)? }?
+    art.upload_models(ctx)?
+    art.finish_figures(ctx)?
+}
+
+/// The figures alone, which is all the first-person view takes from here.
+pub fn Art.finish_figures(mut art: Art, ctx: macroquad.Context) needs { platform.Gpu, std.tasks.Tasks } fails { platform.Error } {
+    art.render_figures(art.jobs.len())
+    art.upload_figures(ctx)?
+}
+
+/// Bakes for about `seconds`. Returns whether anything is left to do.
+pub fn Art.bake(mut art: Art, mut ctx: macroquad.Context, seconds: f64) -> bool needs { platform.Gpu, std.tasks.Tasks } fails { platform.Error } {
+    if !art.is_baking() { return false }
+    let until = platform.now_ns() + (seconds * 1_000_000_000.0).to_u64()
+    let (ready, wanted) = art.bank.progress()
+    if ready < wanted {
+        ctx.flush()?
+        ctx.quad.with_platform { mut gl =>
+            while art.bank.step(mut gl, 1)? && platform.now_ns() < until {}
+        }?
+        art.upload_models(ctx)?
+    }
+    // Settlers show up along with the first houses.
+    art.render_figures(BATCH_JOBS)
+    if art.rendered.len() >= SHEET_JOBS || art.figures_left() == 0 { art.upload_figures(ctx)? }
+    art.is_baking()
+}
+
+/// Jobs nobody has rendered yet.
+priv fn Art.figures_left(art: Art) -> u64 { art.jobs.len() - art.figures.len() - art.rendered.len() }
+
+pub fn Art.is_baking(art: Art) -> bool {
+    let (ready, wanted) = art.bank.progress()
+    ready < wanted || art.figures.len() < art.jobs.len()
+}
+
+/// How much of the art is there, 0 to 1. A model takes longer than a figure.
+pub fn Art.progress(art: Art) -> f32 {
+    let (ready, wanted) = art.bank.progress()
+    let all = (wanted.to_u64() * 8 + art.jobs.len()).to_f32()
+    (all - ((wanted - ready).to_u64() * 8 + art.figures_left()).to_f32()) / all
+}
+
+priv fn Art.render_figures(mut art: Art, count: u64) needs { std.tasks.Tasks } {
+    let first = art.jobs.len() - art.figures_left()
+    let batch = art.jobs[first..first + std.num.min(count, art.figures_left())]
+    if batch.is_empty() { return }
+    let baked = std.tasks.par_map_dynamic(batch, 1, { j => j.bake() })
+    for b in move baked { art.rendered.push(move b) }
+}
+
+priv fn Art.upload_figures(mut art: Art, ctx: macroquad.Context) needs { platform.Gpu } fails { platform.Error } {
+    let pictures: Vec<pixfolk.PixelImage> = []
+    let shapes: Vec<(u64, bool)> = []
+    let rendered = std.mem.take(mut art.rendered)
+    for b in move rendered {
+        let pixfolk.Baked { bodies, shirt } = b
+        shapes.push((bodies.len(), shirt.is_some()))
+        for body in move bodies { pictures.push(move body) }
+        match move shirt {
+            .Some(cloth) => pictures.push(move cloth)
+            .None => {}
+        }
+    }
+    let placed = pack(ctx, mut art.sheets, pictures)?
+    let next: u64 = 0
+    for (count, is_dressed) in shapes {
+        let shirt: Option<Image> = if is_dressed { .Some(placed[next + count]) } else { .None }
+        art.figures.push(Figure { bodies: placed[next..next + count].to_vec(), shirt })
+        next += count + (if is_dressed { 1 } else { 0 })
+    }
+}
+
+priv fn Art.upload_models(mut art: Art, ctx: macroquad.Context) needs { platform.Gpu } fails { platform.Error } {
+    for key in art.bank.take_ready() {
+        let .Some(s) = art.bank.get(key) else { continue }
+        let size = (s.width, s.height)
+        let at = math.Vec2 { x: s.anchor_x, y: s.anchor_y }
+        let frames: Vec<Pose> = []
+        for f in s.frames { frames.push(upload_pose(ctx, mut art.sheets, size, at, f.rgba, f.surface_rgba)?) }
+        let shade: Option<macroquad.Texture2D> = .None
+        if s.shadow is .Some(cast) { shade = .Some(macroquad.Texture2D.from_rgba8(ctx, sunlight.WIDTH.to_u32(), sunlight.SIDE.to_u32(), cast.pixels)?) }
+        let base = upload_pose(ctx, mut art.sheets, size, at, s.rgba, s.surface_rgba)?
+        art.models.insert(key, Baked { base, frames, shade })
+    }
+}
+
+priv fn upload_pose(ctx: macroquad.Context, mut sheets: Vec<macroquad.Texture2D>, size: (u32, u32), at: math.Vec2, rgba: [u8], surface_rgba: Option<Vec<u8>>) -> Pose needs { platform.Gpu } fails { platform.Error } {
+    sheets.push(macroquad.Texture2D.mip_texture(ctx, size.0, size.1, rgba)?)
+    let surface: Option<macroquad.Texture2D> = .None
+    if surface_rgba is .Some(map) { surface = .Some(macroquad.Texture2D.mip_texture(ctx, size.0, size.1, map)?) }
+    Pose { image: Image { sheet: sheets.len() - 1, size: math.Vec2 { x: size.0.to_f32(), y: size.1.to_f32() }, at }, surface }
+}
+
+/// Packs pixel art onto as few sheets as it takes, row by row, and says where each picture went.
+priv fn pack(ctx: macroquad.Context, mut sheets: Vec<macroquad.Texture2D>, pictures: [pixfolk.PixelImage]) -> Vec<Image> needs { platform.Gpu } fails { platform.Error } {
+    let out: Vec<Image> = []
+    let first: u64 = 0
+    while first < pictures.len() {
+        let corners: Vec<(u64, u64)> = []
+        let x = GUTTER
+        let y = GUTTER
+        let row: u64 = 0
+        for i in first..pictures.len() {
+            let w = pictures[i].width.to_u64()
+            let h = pictures[i].height.to_u64()
+            if x + w + GUTTER > SHEET_SIDE {
+                x = GUTTER
+                y += row + GUTTER
+                row = 0
+            }
+            if y + h + GUTTER > SHEET_SIDE { break }
+            corners.push((x, y))
+            x += w + GUTTER
+            row = std.num.max(row, h)
+        }
+        let height = y + row + GUTTER
+        let rgba: Vec<u8> = Vec.filled(SHEET_SIDE * height * 4, 0)
+        let sheet = sheets.len()
+        for i in 0..corners.len() {
+            let p: view pixfolk.PixelImage = pictures[first + i]
+            let (left, top) = corners[i]
+            let w = p.width.to_u64()
+            for j in 0..p.height.to_u64() {
+                let to = ((top + j) * SHEET_SIDE + left) * 4
+                for k in 0..w * 4 { rgba[to + k] = p.rgba[j * w * 4 + k] }
+            }
+            let fx = SHEET_SIDE.to_f32()
+            let fy = height.to_f32()
+            out.push(Image {
+                sheet
+                uv: (left.to_f32() / fx, top.to_f32() / fy, (left + w).to_f32() / fx, (top + p.height.to_u64()).to_f32() / fy)
+                size: math.Vec2 { x: p.width.to_f32(), y: p.height.to_f32() }
+                at: math.Vec2 { x: p.anchor_x, y: p.anchor_y }
+            })
+        }
+        sheets.push(macroquad.Texture2D.mip_texture(ctx, SHEET_SIDE.to_u32(), height.to_u32(), rgba, true)?)
+        first += corners.len()
+    }
+    out
+}
+
+// ---------------------------------------------------------------- looking up
+
+pub fn Art.sheet(art: Art, image: Image) -> macroquad.Texture2D { art.sheets[image.sheet] }
+
+pub fn Art.model(art: Art, key: bake.ModelKey) -> Option<view Baked> { art.models.get_view(key) }
+
+/// The picture of a tree, heap of stones or field (`live3d` numbers them).
+pub fn Art.nature(art: Art, index: u64) -> Option<Image> {
+    let .Some(b) = art.models.get_view(.Nature(index)) else { return .None }
+    .Some(b.base.image)
+}
+
+pub fn Art.ware(art: Art, w: sim.Ware) -> Image { art.wares[w.idx()] }
+
+/// Until a trade's clothes are done, everyone wears the carriers'.
+pub fn Art.figure(art: Art, job: pixfolk.BakeJob) -> Option<view Figure> {
+    if art.figures.get_view(job.slot()) is .Some(f) { return .Some(f) }
+    let stand_in: pixfolk.BakeJob = match job {
+        .Walker { carrying, facing, frame, .. } => .Walker { outfit: .CarrierCap, carrying, facing, frame }
+        .Worker { facing, .. } => .Walker { outfit: .CarrierCap, carrying: false, facing, frame: scene.STAND }
+        _ => job
+    }
+    art.figures.get_view(stand_in.slot())
+}
+
+/// Where a model's picture goes for a node at `node` on the screen, `z` pixels per world pixel.
+pub fn Image.place(i: Image, node: math.Vec2, z: f32) -> bake.Placement {
+    let k = z / bake.BAKE
+    bake.Placement { pos: node.sub(i.at.scale(k)), size: i.size.scale(k), ground: node.y }
+}
+
+/// Where pixel art goes: every texel a whole number of screen pixels, on their grid.
+pub fn Image.place_pixels(i: Image, node: math.Vec2, z: f32, dpi: f32) -> bake.Placement {
+    let texel = assets.pixel_texel(z, pixfolk.DENSITY, dpi)
+    let corner = assets.pixel_corner(node.x, node.y, i.at.x, i.at.y, texel, dpi)
+    bake.Placement { pos: math.Vec2 { x: corner.0, y: corner.1 }, size: i.size.scale(texel), ground: node.y }
+}
+
+/// The finished building in its first pose, as sites, the palette and the tool in hand show it.
+pub fn Art.portrait(art: Art, kind: sim.BuildingKind, hq: sim.Size) -> Option<Image> {
+    if kind == .Mill { return .Some(art.still_mill) }
+    let .Some(b) = art.models.get_view(bake.building_key(kind, hq)) else { return .None }
+    // A dig begins with its pegs and string.
+    .Some(if kind == .DigSite && !b.frames.is_empty() { b.frames[0].image } else { b.base.image })
+}
+
+pub fn Art.draw(art: Art, mut ctx: macroquad.Context, image: Image, at: bake.Placement, tint: macroquad.Color) needs { platform.Gpu } {
+    draw_part(mut ctx, art.sheets[image.sheet], image.uv, at, tint)
+}
+
+/// Draws a part of a texture. `uv` is `(u0, v0, u1, v1)`.
+pub fn draw_part(mut ctx: macroquad.Context, texture: macroquad.Texture2D, uv: (f32, f32, f32, f32), at: bake.Placement, tint: macroquad.Color) needs { platform.Gpu } {
+    let w = texture.width()
+    let h = texture.height()
+    let source = macroquad.Rect { x: uv.0 * w, y: uv.1 * h, w: (uv.2 - uv.0) * w, h: (uv.3 - uv.1) * h }
+    ctx.draw_texture_ex(texture, at.pos.x, at.pos.y, tint, macroquad.DrawTextureParams { dest_size: .Some((at.size.x, at.size.y)), source: .Some(source) })
+}
+
+// ------------------------------------------------------------------- mills
+
+/// Renders the mills in view into textures of their own, before the scene needs them. `sails` are the
+/// angles by building.
+pub fn Art.turn_mills(mut art: Art, mut ctx: macroquad.Context, g: Game, sails: [(f32, f32)], light: sunlight.Light) needs { platform.Gpu } fails { platform.Error } {
+    art.live_mills.clear()
+    let z = g.view.z()
+    for i in 0..g.world.buildings.len() {
+        let b: view sim.Building = g.world.buildings[i]
+        if b.kind != .Mill || !b.is_active() { continue }
+        let p = g.node_pos[b.node]
+        if !g.view.sees(p.x, p.y - 40.0, 70.0) { continue }
+        let angle = if i < sails.len() { sails[i].0 } else { STILL_SAILS }
+        let node = g.view.to_screen(p)
+        let f = art.render_mill(mut ctx, art.live_mills.len(), node, z, angle, light, sunlight.condition(g.world, b))?
+        let slot = art.mill_views[art.live_mills.len()]
+        art.live_mills.push(LiveMill {
+            building: i.to_u32(), body: slot.body.texture, place: f.placement, tint: f.tint, shadow: slot.shadow.texture, shadow_place: f.shadow_placement
+        })
+    }
+}
+
+/// Renders a mill and keeps a copy in `mill_views[index]`, upright and with premultiplied edges.
+priv fn Art.render_mill(mut art: Art, mut ctx: macroquad.Context, index: u64, node: math.Vec2, z: f32, angle: f32, light: sunlight.Light, condition: math.Vec4) -> bake.MillFrame needs { platform.Gpu } fails { platform.Error } {
+    ctx.flush()?
+    let f = ctx.quad.with_platform { mut gl => art.mill.render(mut gl, node, z, angle, light, condition)? }?
+    if index < art.mill_views.len() && art.mill_views[index].side != f.side {
+        let old = art.mill_views[index]
+        old.body.delete(mut ctx)
+        old.shadow.delete(mut ctx)
+        art.mill_views[index] = mill_view(ctx, f.side)?
+    }
+    if index == art.mill_views.len() { art.mill_views.push(mill_view(ctx, f.side)?) }
+    let slot = art.mill_views[index]
+    let side = f.side.to_f32()
+    for (from, to) in [(f.texture, slot.body), (f.shadow_texture, slot.shadow)] {
+        ctx.set_camera(macroquad.Camera2D { target: (side / 2.0, side / 2.0), zoom: (2.0 / side, 2.0 / side), render_target: .Some(to) })
+        ctx.set_blend_mode(.None)
+        // The renderer's rows run from the bottom up.
+        let picture = macroquad.Texture2D { id: miniquad.TextureId.from_platform(from, f.side, f.side) }
+        ctx.draw_texture_ex(picture, 0.0, 0.0, macroquad.WHITE, macroquad.DrawTextureParams { dest_size: .Some((side, side)), flip_y: true })
+    }
+    ctx.flush()?
+    ctx.set_blend_mode(.Alpha)
+    f
+}
+
+priv fn mill_view(ctx: macroquad.Context, side: u32) -> MillView needs { platform.Gpu } fails { platform.Error } {
+    MillView { side, body: macroquad.RenderTarget.new(ctx, side, side)?, shadow: macroquad.RenderTarget.new(ctx, side, side)? }
+}
+
+/// Makes `still_mill` out of a mill at noon: cut to size, with straight alpha.
+priv fn Art.take_still_mill(mut art: Art, mut ctx: macroquad.Context) needs { platform.Gpu } fails { platform.Error } {
+    let f = art.render_mill(mut ctx, 0, math.Vec2.ZERO, STILL_ZOOM, STILL_SAILS, sunlight.Light.at(0), math.Vec4.ZERO)?
+    let raw: Vec<u8> = []
+    ctx.read_target_rgba_raw(art.mill_views[0].body, 0, 0, f.side.to_i32(), f.side.to_i32(), mut raw)?
+    ctx.set_default_camera()
+    let side = f.side.to_u64()
+    let lo = (side, side)
+    let hi: (u64, u64) = (0, 0)
+    for y in 0..side {
+        for x in 0..side {
+            if raw[(y * side + x) * 4 + 3] < 8 { continue }
+            lo = (std.num.min(lo.0, x), std.num.min(lo.1, y))
+            hi = (std.num.max(hi.0, x + 1), std.num.max(hi.1, y + 1))
+        }
+    }
+    let w = hi.0 - lo.0
+    let h = hi.1 - lo.1
+    let rgba: Vec<u8> = Vec.with_capacity(w * h * 4)
+    for y in lo.1..hi.1 {
+        for x in lo.0..hi.0 {
+            let i = (y * side + x) * 4
+            let a = raw[i + 3].to_u32()
+            for c in 0..3 { rgba.push(if a == 0 { 0 } else { std.num.min(raw[i + c].to_u32() * 255 / a, 255).to_u8() }) }
+            rgba.push(raw[i + 3])
+        }
+    }
+    // The node, from the picture's corner, in units of `bake.BAKE` like the other models.
+    let scale = f.side.to_f32() / f.placement.size.x
+    let at = f.placement.pos.neg().scale(scale).sub(math.Vec2 { x: lo.0.to_f32(), y: lo.1.to_f32() })
+    let k = bake.BAKE / (scale * STILL_ZOOM)
+    art.sheets.push(macroquad.Texture2D.mip_texture(ctx, w.to_u32(), h.to_u32(), rgba)?)
+    art.still_mill = Image { sheet: art.sheets.len() - 1, size: math.Vec2 { x: w.to_f32(), y: h.to_f32() }.scale(k), at: at.scale(k) }
+}

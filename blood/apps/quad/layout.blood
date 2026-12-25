@@ -5,6 +5,8 @@ namespace quad
 /// All HUD text: the size where macroquad's built-in font is pixel exact.
 pub const FONT_SIZE: f32 = 16.0
 priv const FONT_ADVANCE: f32 = 7.0 / 16.0
+/// How much larger the text in the two bars is.
+pub const BAR_TEXT: f32 = 18.0 / 16.0
 
 /// The width of a line of HUD text at scale `s`: what `Context.measure_text` says, without a context.
 pub fn text_width(text: str, s: f32) -> f32 {
@@ -25,40 +27,66 @@ priv fn rect(x: f32, y: f32, w: f32, h: f32) -> macroquad.Rect { macroquad.Rect.
 /// The top bar's buttons from the left.
 pub fn top_buttons(g: Game, s: f32) -> Vec<Button> {
     let items: [(str, Action, bool); 11] = [
-        ("Inspect", .Tool(.Inspect), g.tool == .Inspect),
-        ("Flag", .Tool(.Flag), g.tool == .Flag),
-        ("Road", .Tool(.Road), g.tool == .Road),
-        ("Build", .Build, g.tool is .Build(_)),
-        ("Palette", .Palette, g.palette_open),
-        ("Stock", .Stock, g.stock_open),
-        ("Office", .Office, g.office_open),
-        ("Regions", .Regions, g.show_regions),
-        ("Pause", .Pause, g.paused),
+        ("Menu", .Menu, false),
+        ("1 Flag", .Tool(.Flag), g.tool == .Flag),
+        ("2 Road", .Tool(.Road), g.tool == .Road),
+        ("B Build", .Palette, g.palette_open || g.tool is .Build(_)),
+        ("I Stock", .Stock, g.stock_open),
+        (if g.on_foot { "F Map" } else { "F Walk" }, .Walk, false),
+        ("R Regions", .Regions, g.show_regions),
+        ("Demo economy", .Demo, false),
         ("-", .Slower, false),
+        ("Pause", .Pause, g.paused),
         ("+", .Faster, false),
     ]
     let out: Vec<Button> = Vec.with_capacity(items.len())
     let x = 8.0 * s
     for item in items {
-        if item.1 is .Palette | .Pause { x += 8.0 * s }
-        let w = std.f32.max(text_width(item.0, s) + 16.0 * s, 26.0 * s)
+        if item.1 == .Regions && g.on_foot { continue }
+        if item.1 is .Tool(.Flag) | .Walk | .Demo { x += 12.0 * s }
+        let w = std.f32.max(text_width(item.0, BAR_TEXT * s) + 18.0 * s, 28.0 * s)
         out.push(Button { rect: rect(x, 8.0 * s, w, 28.0 * s), label: item.0.clone(), action: item.1, is_on: item.2 })
-        x += w + 4.0 * s
+        x += w + 5.0 * s
     }
     out
 }
 
-/// The clock and the counts, on the right of the top bar.
-pub fn status_text(g: Game) -> str {
-    let speed = if g.paused { "paused" } else { "${g.speed}x" }
+/// A figure on the right of the top bar, behind its ware's picture if it has one.
+pub struct Status {
+    pub ware: Option<sim.Ware>
+    pub text: str
+}
+
+/// What building takes most of, and the clock.
+pub fn status_items(g: Game) -> Vec<Status> {
+    let stored = g.world.stored()
+    let out: Vec<Status> = []
+    for w in [sim.Ware.Plank, .Stone, .Tools] { out.push(Status { ware: .Some(w), text: "${w.name()} ${stored.at(w)}" }) }
+    out.push(Status { ware: .None, text: "${contracts.game_time(g.world.tick)}  ${if g.paused { "paused" } else { "x${g.speed}" }}" })
+    out
+}
+
+/// Room for the pictures in front of the figures, and between them.
+pub const STATUS_GAP: f32 = 26.0
+
+pub fn status_width(g: Game, s: f32) -> f32 {
+    let w: f32 = 0.0
+    for i in status_items(g) { w += text_width(i.text, BAR_TEXT * s) + STATUS_GAP * s }
+    w
+}
+
+/// Counts for the right end of the bottom bar.
+pub fn counts_text(g: Game) -> str {
     let w = g.world
-    "${contracts.game_time(w.tick)} $speed   flags ${w.flags.len()}  roads ${w.roads.len()}  bld ${w.buildings.len()}  carriers ${w.carriers.len()}  goods ${w.goods.len()}"
+    let donkeys: u64 = 0
+    for c in w.carriers { if c.donkey { donkeys += 1 } }
+    "carriers ${w.carriers.len() - donkeys}  donkeys $donkeys  goods on the road ${w.goods.len()}  game ${w.animals.len()}"
 }
 
 /// The display's scale, less if the top bar wouldn't fit the window.
 pub fn fit_ui_scale(g: Game) -> f32 {
     let buttons = top_buttons(g, 1.0)
-    let needed = buttons[buttons.len() - 1].rect.right() + text_width(status_text(g), 1.0) + 24.0
+    let needed = buttons[buttons.len() - 1].rect.right() + status_width(g, 1.0) + 12.0
     std.f32.max(whole_pixels(std.f32.min(g.view.scale, g.view.screen_w / needed)), 0.5)
 }
 
@@ -84,8 +112,8 @@ pub struct Palette {
 }
 
 priv const COLUMNS: u64 = 5
-priv const TILE_W: f32 = 106.0
-priv const TILE_H: f32 = 84.0
+priv const TILE_W: f32 = 84.0
+priv const TILE_H: f32 = 82.0
 
 priv fn palette_at(g: Game, s: f32, with_dig: bool) -> Palette {
     let left = 8.0 * s
@@ -94,10 +122,10 @@ priv fn palette_at(g: Game, s: f32, with_dig: bool) -> Palette {
     let gap = 4.0 * s
     let headers: Vec<(f32, sim.Category)> = []
     let tiles: Vec<Tile> = []
-    let y = top + 6.0 * s
+    let y = top + pad
     for category in sim.CATEGORIES {
         headers.push((y, category))
-        y += 20.0 * s
+        y += 24.0 * s
         let count: u64 = 0
         for kind in sim.KINDS {
             if kind.spec().category != category || !(kind.placeable() || (kind == .DigSite && with_dig)) { continue }
@@ -105,18 +133,18 @@ priv fn palette_at(g: Game, s: f32, with_dig: bool) -> Palette {
             tiles.push(Tile { rect: rect(x, y + (count / COLUMNS).to_f32() * (TILE_H * s + gap), TILE_W * s, TILE_H * s), kind })
             count += 1
         }
-        y += ((count + COLUMNS - 1) / COLUMNS).to_f32() * (TILE_H * s + gap) + 2.0 * s
+        y += ((count + COLUMNS - 1) / COLUMNS).to_f32() * (TILE_H * s + gap) + 4.0 * s
     }
     let w = 2.0 * pad + COLUMNS.to_f32() * TILE_W * s + (COLUMNS - 1).to_f32() * gap
-    Palette { rect: rect(left, top, w, y - top + 4.0 * s), headers, tiles, s }
+    Palette { rect: rect(left, top, w, y - top + 6.0 * s), headers, tiles, s }
 }
 
 pub fn palette_layout(g: Game) -> Palette {
-    let with_dig = g.offers_dig()
+    let with_dig = digs.site_wanted(g.world)
     let s = g.view.ui
     let p = palette_at(g, s, with_dig)
     let room = g.view.screen_h - (scene.TOP_BAR + scene.BOTTOM_BAR) * s - 16.0 * s
-    if p.rect.h <= room { p } else { palette_at(g, whole_pixels(s * room / p.rect.h), with_dig) }
+    if p.rect.h <= room { p } else { palette_at(g, s * room / p.rect.h, with_dig) }
 }
 
 // ------------------------------------------------------------------ stock
@@ -206,24 +234,65 @@ pub fn OfficePanel.row(p: OfficePanel, i: u64, s: f32) -> macroquad.Rect {
     rect(p.rect.x + 12.0 * s, p.rect.y + (OFFICE_HEAD + i.to_f32() * OFFICE_ROW) * s, p.rect.w - 24.0 * s, (OFFICE_ROW - 6.0) * s)
 }
 
-// -------------------------------------------------------------- inspector
+// --------------------------------------------------------------- dig site
 
-/// The finished dig site whose next dig the inspector offers.
-pub fn postable_dig(g: Game) -> Option<u32> {
-    let .Some(n) = g.selected else { return .None }
-    let .Some(site) = g.building_at(n) else { return .None }
+pub struct SitePanel {
+    pub rect: macroquad.Rect
+    pub close: macroquad.Rect
+    pub lines: Vec<str>
+    /// The button for the next dig, once it can be posted, and what it says.
+    pub post: Option<(macroquad.Rect, str)> = .None
+}
+
+/// The next dig at a finished site, if it may be posted.
+pub fn postable_dig(g: Game, site: u32) -> Option<u8> {
     let .Some(dig) = g.world.buildings[site].dig else { return .None }
     if !g.world.buildings[site].is_active() { return .None }
     try {
         g.world.check_dig(dig.ruin, dig.tier + 1)?
-        .Some(site)
+        .Some(dig.tier + 1)
     } catch { sim.Refused { .. } => .None }
 }
 
-/// The button that posts it, above the bottom bar's right end.
-pub fn post_rect(g: Game) -> macroquad.Rect {
+pub fn site_layout(g: Game) -> Option<SitePanel> {
+    let .Some(site) = g.site_open else { return .None }
     let s = g.view.ui
-    rect(g.view.screen_w - 158.0 * s, g.view.screen_h - (scene.BOTTOM_BAR + 40.0) * s, 150.0 * s, 30.0 * s)
+    let lines = describe(g, g.world.buildings[site].node)
+    let next = postable_dig(g, site)
+    let close_w = text_width("Close", s) + 20.0 * s
+    let w = 280.0 * s
+    for i in 0..lines.len() { w = std.f32.max(w, text_width(lines[i], s) + (if i == 0 { close_w + 36.0 * s } else { 24.0 * s })) }
+    w = std.f32.min(w, g.view.screen_w - 16.0 * s)
+    let h = (14.0 + lines.len().to_f32() * 22.0 + (if next.is_some() { 40.0 } else { 0.0 })) * s
+    let r = rect(g.view.screen_w - w - 8.0 * s, scene.TOP_BAR * s + 8.0 * s, w, h)
+    let post: Option<(macroquad.Rect, str)> = .None
+    if next is .Some(tier) {
+        let label = "Post ${sim.dig_tier_name(tier)}"
+        post = .Some((rect(r.x + 12.0 * s, r.bottom() - 38.0 * s, text_width(label, s) + 32.0 * s, 28.0 * s), label))
+    }
+    .Some(SitePanel { rect: r, close: rect(r.right() - close_w - 6.0 * s, r.y + 6.0 * s, close_w, 26.0 * s), lines, post })
+}
+
+// -------------------------------------------------------------------- pin
+
+pub struct PinBanner {
+    pub rect: macroquad.Rect
+    pub clear: macroquad.Rect
+    pub text: str
+}
+
+pub fn pin_layout(g: Game) -> Option<PinBanner> {
+    let .Some(n) = g.pinned else { return .None }
+    let s = g.view.ui
+    let text = "Pinned: ${place_label(g, n)}"
+    if g.on_foot {
+        let (steps, way) = g.treks[0].player.pose.bearing_to(g.world.map, n)
+        text.push(if steps == 0 { " – here" } else { " – ~$steps steps away ($way)" })
+    }
+    let clear_w = text_width("Clear", s) + 16.0 * s
+    let w = std.f32.min(text_width(text, s) + clear_w + 28.0 * s, g.view.screen_w - 20.0 * s)
+    let r = rect((g.view.screen_w - w) / 2.0, scene.TOP_BAR * s + 8.0 * s, w, 30.0 * s)
+    .Some(PinBanner { rect: r, clear: rect(r.right() - clear_w - 5.0 * s, r.y + 3.0 * s, clear_w, 24.0 * s), text })
 }
 
 // ------------------------------------------------------------------ mouse
@@ -237,7 +306,8 @@ pub fn is_over_hud(g: Game, m: math.Vec2) -> bool {
         || (g.palette_open && is_in(palette_layout(g).rect, m))
         || (g.stock_open && is_in(stock_rect(g), m))
         || (g.office_open && is_in(office_layout(g).rect, m))
-        || (postable_dig(g).is_some() && is_in(post_rect(g), m))
+        || (site_layout(g) is .Some(p) && is_in(p.rect, m))
+        || (pin_layout(g) is .Some(p) && is_in(p.rect, m))
 }
 
 /// What a click at `m` asks for. `big` steps stock targets by ten.
@@ -251,7 +321,7 @@ pub fn hud_hit(g: Game, m: math.Vec2, big: bool) -> Option<Action> {
             if is_in(p.previous, m) { return .Some(.OfficePage { forward: false }) }
             if is_in(p.next, m) && p.page + 1 < p.pages { return .Some(.OfficePage { forward: true }) }
         }
-        for i in 0..p.shown { if is_in(p.row(i, s), m) { return .Some(.Show(g.overview.issues[p.first + i].target_node)) } }
+        for i in 0..p.shown { if is_in(p.row(i, s), m) { return .Some(.Pin(g.overview.issues[p.first + i].target_node)) } }
         if is_in(p.rect, m) { return .None }
     }
     if g.stock_open && is_in(stock_rect(g), m) {
@@ -267,6 +337,11 @@ pub fn hud_hit(g: Game, m: math.Vec2, big: bool) -> Option<Action> {
     if g.palette_open {
         for t in palette_layout(g).tiles { if is_in(t.rect, m) { return .Some(.Tool(.Build(t.kind))) } }
     }
-    if postable_dig(g) is .Some(site) && is_in(post_rect(g), m) { return .Some(.PostDig(site)) }
+    if site_layout(g) is .Some(p) && is_in(p.rect, m) {
+        if is_in(p.close, m) { return .Some(.CloseSite) }
+        if p.post is .Some(b) && g.site_open is .Some(site) && is_in(b.0, m) { return .Some(.PostDig(site)) }
+        return .None
+    }
+    if pin_layout(g) is .Some(p) && is_in(p.clear, m) { return .Some(.ClearPin) }
     .None
 }

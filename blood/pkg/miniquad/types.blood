@@ -74,6 +74,10 @@ pub struct TextureId {
     priv mipmaps: bool,
 }
 
+/// Names a texture made through `platform`, such as a package's render target, without copying it.
+/// Whoever made it still frees it, and keeps it alive while it is drawn.
+pub fn TextureId.from_platform(raw: platform.Texture, width: u32, height: u32) -> TextureId { TextureId { raw, width, height, mipmaps: false } }
+
 pub fn TextureId.width(t: TextureId) -> u32 { t.width }
 
 pub fn TextureId.height(t: TextureId) -> u32 { t.height }

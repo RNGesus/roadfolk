@@ -33,6 +33,20 @@ pub fn QuadContext.new_window(conf: Conf) -> QuadContext needs { platform.Gpu } 
     wrap_context(move gl, conf.high_dpi)
 }
 
+/// Lends the platform context to `draw`, for packages that draw through `platform` directly. Ends the
+/// pass being drawn first and leaves the screen bound without a scissor, whatever `draw` bound.
+/// Shaders, textures and uniforms it set stay set. If `draw` fails, begin a pass before going on.
+pub fn QuadContext.with_platform<T>(mut q: QuadContext, draw: (mut platform.Context) -> T fails E) -> T needs { platform.Gpu } fails { platform.Error, E } {
+    q.end_render_pass()?
+    // `draw` sets blending, depth and culling behind the cached pipeline's back.
+    q.pipeline = .None
+    let out = draw(mut q.gl)?
+    q.gl.clear_scissor()
+    q.gl.set_color_mask(platform.ColorMask {})
+    bind_pass(mut q, .None)?
+    out
+}
+
 /// Closes the window and frees every GPU object made in this context.
 pub fn QuadContext.close(move q: QuadContext) needs { platform.Gpu } {
     let QuadContext { gl, .. } = q

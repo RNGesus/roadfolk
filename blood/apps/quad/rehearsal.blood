@@ -1,0 +1,96 @@
+/// `--walk-test`, `--dig-test` and `--portal-test`: the scripted play of `walk.smoke_with`, which
+/// checks the rules as it goes, and a picture of every checkpoint if one is asked for.
+namespace quad
+
+pub struct Checkpoint {
+    pub world: sim.World
+    pub step: walk.SmokeStep
+}
+
+pub struct Rehearsal {
+    /// The names of all checkpoints passed, in order.
+    pub stages: Vec<str> = []
+    /// Those to draw, if they were to be kept.
+    pub checkpoints: Vec<Checkpoint> = []
+    pub world: sim.World
+    /// What was shown to work, for the last line of output.
+    pub verdict: str
+}
+
+/// Plays the script `args` name in the world they name. It stops the program where a check fails.
+pub fn rehearse(args: contracts.Args, keep: bool) -> Rehearsal {
+    let world = contracts.start_world(args)
+    let checkpoints: Vec<Checkpoint> = []
+    if !args.dig_test && !args.portal_test {
+        let run = walk.smoke_with(mut world, { w, step => if keep { checkpoints.push(Checkpoint { world: w.clone(), step: step.clone() }) } })
+        let verdict = "walk-test passed: walked, picked Well at node ${run.site}, connected to HQ at node ${run.gate}, completed construction, set stock targets"
+        return Rehearsal { stages: [s.stage.clone() for s in run.steps], checkpoints, world, verdict }
+    }
+    let run = walk.dig_smoke_with(mut world, args.portal_test, { w, step => if keep { checkpoints.push(Checkpoint { world: w.clone(), step: step.clone() }) } })
+    let verdict = if args.portal_test { "portal-test passed: HQ to ruin and back, 600-tick cooldown" } else { "dig-test passed: found ruin ${run.ruin ?? 0} on foot, staked a dig at node ${run.site}, finished tier 1 (2 portals), posted tier 2" }
+    if keep && !args.portal_test { walk.bill_frames(world, run, { w, step => checkpoints.push(Checkpoint { world: w.clone(), step: step.clone() }) }) }
+    Rehearsal { stages: [s.stage.clone() for s in run.steps], checkpoints, world, verdict }
+}
+
+priv fn game_tool(t: walk.Tool) -> Tool {
+    match t {
+        .Inspect => .Inspect
+        .Flag => .Flag
+        .Road => .Road
+        .Build(kind) => .Build(kind)
+    }
+}
+
+/// Puts the game where a checkpoint was reached. The map must be the one it already plays on.
+pub fn Game.stage(mut g: Game, move at: Checkpoint) {
+    let Checkpoint { world, step } = move at
+    g.metrics = sim.TransportMetrics.new(world)
+    g.world = move world
+    g.close_panels()
+    g.toast = ""
+    g.tool = game_tool(step.preview.tool)
+    g.road_start = step.preview.road_start
+    g.hover = step.preview.hover
+    g.on_foot = false
+    if step.map_view {
+        g.look_at(step.target)
+        return
+    }
+    g.start_walking()
+    g.treks[0].player.pose = step.pose
+    g.treks[0].player.travel_from = step.travel_from
+}
+
+/// `walk.png` and `site` make `walk-site.png`.
+pub fn stage_path(path: str, stage: str) -> str {
+    let stem = path.strip_suffix(".png") ?? path
+    "$stem-$stage.png"
+}
+
+/// Draws every checkpoint next to `path`, and the settlement as the script left it to `path` itself.
+pub fn draw_rehearsal(args: contracts.Args, move r: Rehearsal, path: str) needs { platform.Gpu, std.tasks.Tasks, std.sys.Fs } fails { platform.Error, assets.Error, image.Error, std.sys.IoError } {
+    let ctx = macroquad.Context.new_headless(args.width, args.height, args.allow_software)?
+    ctx.set_fixed_dt(.Some(CAPTURE_STEP))
+    let stage = Stage.new(mut ctx, assets.find_assets_root()?)?
+    let g = Game.new(r.world.clone(), args.width.to_f32(), args.height.to_f32())
+    if args.zoom is .Some(zoom) { g.view.zoom = std.f32.clamp(zoom, MIN_ZOOM, MAX_ZOOM) }
+    stage.art.want(g.world)
+    stage.art.finish(mut ctx)?
+    let Rehearsal { checkpoints, world, .. } = move r
+    let n = checkpoints.len()
+    // The script always has checkpoints; the last one's place is where the last picture is taken.
+    let step = checkpoints[n - 1].step.clone()
+    checkpoints.push(Checkpoint { world: move world, step: move step })
+    let i: u64 = 0
+    for c in move checkpoints {
+        let name = c.step.stage.clone()
+        g.stage(move c)
+        g.fit_window(ctx)
+        stage.draw(mut ctx, mut g)?
+        draw_hud(mut ctx, stage.art, g, OFF_SCREEN)
+        if i == n { ctx.save_screenshot_png(path)? } else { ctx.save_screenshot_png(stage_path(path, name))? }
+        ctx.next_frame()?
+        i += 1
+    }
+    ctx.close()
+}

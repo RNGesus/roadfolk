@@ -1,0 +1,56 @@
+/// Save files and options on disk, where the Rust game keeps them too.
+namespace quad
+
+pub struct Store {
+    pub folder: str
+    /// Captures, tests and benchmarks look but don't touch.
+    pub is_writable: bool = true
+}
+
+/// `ROADFOLK_SAVE_DIR`, or `roadfolk` among the user's data.
+pub fn Store.find(is_writable: bool) -> Store needs { std.sys.Env } {
+    let own = variable("ROADFOLK_SAVE_DIR")
+    let data = variable("XDG_DATA_HOME")
+    let home = variable("HOME")
+    let folder = if !own.is_empty() { own } else if !data.is_empty() { std.path.join(data, "roadfolk") } else { std.path.join(if home.is_empty() { "." } else { home }, ".local/share/roadfolk") }
+    Store { folder, is_writable }
+}
+
+/// An environment variable, empty if it isn't set.
+pub fn variable(name: str) -> str needs { std.sys.Env } { (std.sys.Env.var(name) ?? "").clone() }
+
+pub fn Store.read(s: Store, key: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    try { .Some(std.sys.Fs.read(std.path.join(s.folder, key))?) } catch { std.sys.IoError { .. } => .None }
+}
+
+/// Replaces a file, all or nothing. Returns whether it worked; it never does for a store that isn't
+/// writable.
+pub fn Store.write(s: Store, key: str, bytes: [u8]) -> bool needs { std.sys.Fs } {
+    if !s.is_writable { return false }
+    try {
+        std.sys.Fs.make_dir_all(s.folder)?
+        std.sys.Fs.write_atomic(std.path.join(s.folder, key), bytes)?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+pub fn Store.delete(s: Store, key: str) -> bool needs { std.sys.Fs } {
+    if !s.is_writable { return false }
+    try {
+        std.sys.Fs.remove(std.path.join(s.folder, key))?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+pub fn Store.options(s: Store) -> shell.Options needs { std.sys.Fs } {
+    let .Some(bytes) = s.read(shell.OPTIONS_KEY) else { return shell.Options {} }
+    shell.Options.parse(std.text.from_utf8_lossy(bytes))
+}
+
+/// What is in every slot.
+pub fn Store.read_slots(s: Store, mut into: shell.SlotIndex) needs { std.sys.Fs } {
+    for i in 0..=shell.SLOTS {
+        let slot = shell.Slot.at(i)
+        if s.read(slot.key()) is .Some(bytes) { into.set(shell.SlotInfo.read(slot, bytes)) }
+    }
+}

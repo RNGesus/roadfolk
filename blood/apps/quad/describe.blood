@@ -34,7 +34,11 @@ pub fn price(kind: sim.BuildingKind) -> sim.Stock { if kind == .DigSite { sim.Di
 
 pub fn help_text(g: Game) -> str {
     match g.tool {
-        .Inspect => "Click to inspect | F flag, T road, B build, S stock, O office, R regions | WASD or drag scrolls | wheel zooms | Space pauses | F5 save, F9 load"
+        .Inspect => if g.on_foot {
+            "WASD walk | Shift run | Right-drag or arrows to look | B build | 1 flag | 2 road | F map"
+        } else {
+            "1 flag, 2 road, B build, I stock, R regions, F walk | WASD or drag scrolls | wheel zooms | Space pause | +/- speed | Esc menu"
+        }
         .Flag => "Click to place a flag. A flag on a road splits it and adds a carrier. Esc or right-click: cancel"
         .Road => if g.road_start.is_none() {
             "Click a flag to start a road, or drag from it"
@@ -44,7 +48,7 @@ pub fn help_text(g: Game) -> str {
         .Build(.DigSite) => "Select a found ruin to start a dig (costs ${bill_text(price(.DigSite))}). Esc: cancel"
         .Build(kind) => {
             let where_to = match kind.size() {
-                .Mine => "on a mountain; the dots show what lies underneath"
+                .Mine => if g.on_foot { "on a mountain" } else { "on a mountain; the dots show what lies underneath" }
                 .Large | .Castle => "where there is room for a large building"
                 .Medium => "where there is room for a medium building"
                 .Small => "on a free spot"
@@ -54,25 +58,83 @@ pub fn help_text(g: Game) -> str {
     }
 }
 
-/// The node in a few words, for the bottom bar.
-pub fn tile_text(g: Game, n: u32) -> str {
-    let m = g.world.map
-    let p = m.xy(n)
-    let what = match m.at(n) {
-        .Building(b) => g.world.buildings[b].kind.name()
-        .Flag(_) => "flag"
-        .Tree(_) => "tree"
-        .Rock(_) => "rock"
-        .Field(_) => "grain field"
-        .None => if m.road[n].is_some() { "road" } else {
-            match m.terrain[n] {
-                .Water => "water"
-                .Grass => "meadow"
-                .Mountain => "mountain"
-            }
-        }
+/// What a building of this kind is for, for the palette: size and bill, then what it makes, needs and does.
+pub fn kind_info(kind: sim.BuildingKind) -> Vec<str> {
+    let size = match kind.size() {
+        .Small => "small"
+        .Medium => "medium"
+        .Large | .Castle => "large"
+        .Mine => "mine"
     }
-    "(${p.0},${p.1}) $what, height ${m.height[n]}, ${g.regions.place(g.regions.at(n)).name}"
+    let out: Vec<str> = ["${kind.name()} ($size)", "Build: ${bill_text(price(kind))}"]
+    let units: fn(sim.Wares, str) -> str = { wares, between =>
+        let text = ""
+        for w in wares.items() {
+            if !text.is_empty() { text.push(between) }
+            text.push(w.unit())
+        }
+        text
+    }
+    let made = kind.outputs()
+    let per = if kind == .Forester { "sapling" } else { units(made, " or ") }
+    if made.len() > 0 { out.push("Makes ${units(made, " and ")}") }
+    let uses = ""
+    let slots = kind.inputs()
+    for slot in slots.items() {
+        if !uses.is_empty() { uses.push(" + ") }
+        uses.push(if slot.wares == sim.FOOD { "1 food (fish, meat or bread)" } else { "1 ${units(slot.wares, " or ")}" })
+    }
+    if !uses.is_empty() { out.push("Uses $uses per $per") }
+    if time_factor(kind) is .Some(f) { out.push("Time per $per: $f  (sawmill plank = 1x)") }
+    match kind.job() {
+        .Field { task, radius, .. } => out.push(match task {
+            .CutTree => "Fells grown trees within $radius steps"
+            .PlantTree => "Plants saplings within $radius steps"
+            .Quarry => "Cuts stone from rocks within $radius steps"
+            .Fish => "Fishes from shores within $radius steps"
+            .Hunt => "Hunts game within $radius steps"
+            .Farm => "Sows and reaps fields within $radius steps; 5+ free spots keep it busy"
+        })
+        .Mine { deposit, .. } => out.push("Digs ${deposit_name(deposit)} within ${sim.MINE_RADIUS} steps")
+        .Warehouse => if kind == .Storehouse { out.push("Stores wares closer to where they are needed") }
+        .WorksOffice => out.push("Visit to view settlement supply issues and road bottlenecks")
+        .Dig => {
+            out.push("Connect the ruin's flag by road to supply all three digs.")
+            out.push("Digs the ${std.text.lower(sim.dig_tier_name(1))} first; click it for the next dig")
+        }
+        .Produce { .. } => {}
+    }
+    if kind == .DonkeyBreeder { out.push("Donkeys help carriers on busy roads") }
+    if kind.needs_tool() { out.push("The worker brings a tool from a storehouse") }
+    out
+}
+
+/// How long one of its wares takes beside a sawmill's plank, in coarse steps.
+priv fn time_factor(kind: sim.BuildingKind) -> Option<str> {
+    let .Some(base) = sim.BuildingKind.Sawmill.cycle_ticks() else { return .None }
+    let .Some(ticks) = kind.cycle_ticks() else { return .None }
+    let ratio = ticks.to_f32() / base.to_f32()
+    let steps: [(f32, str); 10] = [(0.25, "0.25x"), (0.5, "0.5x"), (0.75, "0.75x"), (1.0, "1x"), (1.5, "1.5x"), (2.0, "2x"), (3.0, "3x"), (4.0, "4x"), (6.0, "6x"), (8.0, "8x")]
+    let best: u64 = 0
+    for i in 0..steps.len() { if (steps[i].0 / ratio).ln().abs() < (steps[best].0 / ratio).ln().abs() { best = i } }
+    .Some(steps[best].1.clone())
+}
+
+/// A node by what stands on it, for the banner over the map.
+pub fn place_label(g: Game, n: u32) -> str {
+    let p = g.world.map.xy(n)
+    match g.world.map.at(n) {
+        .Building(b) => "${building_name(g, b)} (${p.0},${p.1})"
+        .Flag(f) => flag_label(g, f)
+        _ => "(${p.0},${p.1})"
+    }
+}
+
+/// A dig goes by its ruin's name.
+priv fn building_name(g: Game, id: u32) -> str {
+    let b: view sim.Building = g.world.buildings[id]
+    if b.dig is .Some(dig) && g.world.ruins.at(dig.ruin) is .Some(r) { return "Dig site at ${r.name}" }
+    b.kind.name()
 }
 
 /// The inspector's lines about a node. Empty for plain ground.
@@ -87,7 +149,7 @@ pub fn describe(g: Game, n: u32) -> Vec<str> {
         .None => {}
     }
     if g.world.ruins.at(n) is .Some(r) {
-        if !g.world.found.contains(r.node) { return ["An unexplored ruin", "Click it to have a closer look"] }
+        if !g.world.found.contains(r.node) { return ["An unexplored ruin", "Walk there (F) to find out what it is"] }
         return [r.name.clone(), "Found. Start a dig from the build palette"]
     }
     let lies = m.resource[n]
@@ -101,7 +163,7 @@ pub fn describe(g: Game, n: u32) -> Vec<str> {
 priv fn flag_label(g: Game, flag: u32) -> str {
     let f: view sim.Flag = g.world.flags[flag]
     let p = g.world.map.xy(f.node)
-    let owner = if f.building is .Some(b) { g.world.buildings[b].kind.name() } else { g.regions.place(g.regions.at(f.node)).name.clone() }
+    let owner = if f.building is .Some(b) { building_name(g, b) } else { g.regions.place(g.regions.at(f.node)).name.clone() }
     "$owner flag (${p.0},${p.1})"
 }
 
@@ -136,7 +198,7 @@ priv fn jam_text(flag_full: bool, carrier_blocked: bool) -> str { if carrier_blo
 priv fn describe_building(g: Game, id: u32) -> Vec<str> {
     let w = g.world
     let b: view sim.Building = w.buildings[id]
-    let out: Vec<str> = [b.kind.name()]
+    let out: Vec<str> = [building_name(g, id)]
     if b.dig is .Some(dig) { out.push("Dig ${dig.tier} of ${sim.DIG_TIER_COUNT}: ${sim.dig_tier_name(dig.tier)}") }
     let needs = g.metrics.diagnose_building(w, id.to_u64())
     let cut_off = for d in needs { if d.issue is .RouteDisconnected { break true } } else { false }
@@ -154,7 +216,11 @@ priv fn describe_building(g: Game, id: u32) -> Vec<str> {
             }
         }
         .Active => match b.kind {
-            .DigSite => out.push(if b.digs_done() == sim.DIG_TIER_COUNT { "All digs are done" } else { "Finished: the next dig can be posted" })
+            .DigSite => {
+                out.push("Finished")
+                if b.dig is .Some(dig) { out.push(next_dig_text(g, dig)) }
+                if !g.world.connected_to_hq(b.flag) { out.push("Not connected to a storehouse!") }
+            }
             .WorksOffice => {
                 let s = g.overview.summary
                 out.push("Click for the settlement overview")
@@ -170,6 +236,15 @@ priv fn describe_building(g: Game, id: u32) -> Vec<str> {
     if cut_off { out.push("Not connected to a storehouse!") }
     if !b.output.is_empty() { out.push("Finished goods waiting: ${b.output.len()}") }
     out
+}
+
+/// What the next dig at a finished site takes, or why there is none.
+priv fn next_dig_text(g: Game, dig: sim.Dig) -> str {
+    if dig.tier == sim.DIG_TIER_COUNT { return "All three digs are done" }
+    try {
+        g.world.check_dig(dig.ruin, dig.tier + 1)?
+        "Next: ${sim.dig_tier_name(dig.tier + 1)} (${bill_text(sim.DigTier.of(dig.tier + 1).cost)})"
+    } catch { sim.Refused { why } => why.clone() }
 }
 
 /// Inputs in stock and what the worker is up to.
