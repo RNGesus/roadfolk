@@ -22,7 +22,16 @@ pub fn Frame.add_app(mut f: Frame, app: App, art: Art) needs { SaveStore, Clock 
         let r = Rect { x: (v.screen_w - 340.0 * ui) / 2.0, y: (v.screen_h - 60.0 * ui) / 2.0, w: 340.0 * ui, h: 60.0 * ui }
         fill(mut f.hud, r, PANEL)
         outline(mut f.hud, r, ui, BUTTON_EDGE)
-        write_centred(mut f.hud, "Getting the town ready to walk in…", r.center().x, r.center().y, ui, TEXT)
+        if app.game.walk_progress() is .Some(part) {
+            fill(mut f.hud, Rect { x: r.x + 12.0 * ui, y: r.bottom() - 12.0 * ui, w: (r.w - 24.0 * ui) * std.f32.clamp(part, 0.0, 1.0), h: 4.0 * ui }, BUTTON_ON)
+            f.words.clear()
+            f.words.push_str("Getting the town ready to walk in… ")
+            f.words.push_u64((part * 100.0).to_u64())
+            f.words.push_str("%")
+            write_centred(mut f.hud, f.words, r.center().x, r.y + 22.0 * ui, ui, TEXT)
+        } else {
+            write_centred(mut f.hud, "Getting the town ready to walk in…", r.center().x, r.center().y, ui, TEXT)
+        }
     }
     if app.is_loading && art.progress < 1.0 { f.add_progress(v, art.progress) }
 }

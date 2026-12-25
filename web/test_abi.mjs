@@ -138,12 +138,13 @@ for (const { name } of imports) {
   };
 }
 e = new WebAssembly.Instance(module, { env }).exports;
-const { argv, variant, agent } = options("?agent&variant=ecs&demo=economy&walk=1&seed=a+b&zoom=2&map-size=64");
+const { argv, variant, agent } = options("?agent&variant=native&demo=economy&walk=1&seed=a+b&zoom=2&map-size=64");
 assert.equal(options("").variant, "native");
-assert.equal(variant, "ecs");
+assert.equal(variant, "native");
 assert.equal(agent, true);
 assert.deepEqual(new TextDecoder().decode(argv).split("\0"),
   ["--demo", "economy", "--walk", "--seed", "a b", "--zoom", "2", "--map-size", "64"]);
+assert.throws(() => options("?variant=ecs"));
 assert.throws(() => options("?variant=../other"));
 const files = assets.map(name => [name, readFileSync(join(root, name))]);
 const id = open(e, files, argv, 8, 8, 1, platform);

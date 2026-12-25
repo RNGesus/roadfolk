@@ -429,23 +429,26 @@ test "player: on foot and back" {
 }
 
 test "player: a patient game makes the scene for a walk over many frames" {
-    let g = game_of("--seed 7")
-    for kind in [sim.BuildingKind.Well, .Woodcutter, .Forester, .Mill] {
-        assert sim.scenario.auto_place(mut g.world, kind).is_some()
+    provide { Clock.Mock } {
+        let g = game_of("--seed 7")
+        for kind in [sim.BuildingKind.Well, .Woodcutter, .Forester, .Mill] {
+            assert sim.scenario.auto_place(mut g.world, kind).is_some()
+        }
+        g.is_patient = true
+        g.walk_notice = 2
+        press(mut g, .F)
+        let frames: u64 = 0
+        let saw_progress = false
+        while !g.on_foot && frames < 100 {
+            g.await_walk()
+            if g.walk_progress().is_some() { saw_progress = true }
+            g.advance(CAPTURE_STEP)
+            frames += 1
+        }
+        assert g.on_foot && saw_progress && frames > 5 && g.trek_revision == 1 && g.has_scene()
+        let there = [m.0 for m in g.treks[0].scene.models.buildings]
+        for b in g.world.buildings { assert there.contains(b.kind) }
     }
-    g.is_patient = true
-    g.walk_notice = 2
-    press(mut g, .F)
-    let frames: u64 = 0
-    while !g.on_foot && frames < 100 {
-        g.await_walk()
-        g.advance(CAPTURE_STEP)
-        frames += 1
-    }
-    // The notice, the land, and then a frame for every kind of building but the headquarters.
-    assert g.on_foot && frames > 5 && g.trek_revision == 1 && g.has_scene()
-    let there = [m.0 for m in g.treks[0].scene.models.buildings]
-    for b in g.world.buildings { assert there.contains(b.kind) }
 }
 
 test "scripts: the walk plays through" {
