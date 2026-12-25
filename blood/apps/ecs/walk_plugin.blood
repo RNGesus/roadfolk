@@ -146,15 +146,19 @@ priv fn steer(mut world: bevy.EcsWorld, mut game: Game) -> bool {
     is_taken
 }
 
-/// What the player is about to build, for the scene to show.
-priv fn walk_preview(game: Game) -> walk.Preview {
-    let tool: walk.Tool = match game.ui.tool {
+/// The tool in hand, as `walk` names it.
+pub fn Ui.walk_tool(ui: Ui) -> walk.Tool {
+    match ui.tool {
         .Inspect => .Inspect
         .Flag => .Flag
         .Road => .Road
         .Build(kind) => .Build(kind)
     }
-    walk.Preview { tool, hover: game.ui.hover, road_start: game.ui.road_start }
+}
+
+/// What the player is about to build, for the scene to show.
+priv fn walk_preview(game: Game) -> walk.Preview {
+    walk.Preview { tool: game.ui.walk_tool(), hover: game.ui.hover, road_start: game.ui.road_start }
 }
 
 // -------------------------------------------------------------------- hud

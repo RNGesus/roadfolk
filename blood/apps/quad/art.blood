@@ -144,8 +144,12 @@ pub fn Art.bake(mut art: Art, mut ctx: macroquad.Context, seconds: f64) -> bool 
         }?
         art.upload_models(ctx)?
     }
-    // Settlers show up along with the first houses.
-    art.render_figures(BATCH_JOBS)
+    // Settlers show up along with the first houses. Few cores get fewer of them done in time.
+    let batch = std.num.min(BATCH_JOBS, std.tasks.Tasks.width())
+    loop {
+        art.render_figures(batch)
+        if art.figures_left() == 0 || art.rendered.len() >= SHEET_JOBS || platform.now_ns() >= until { break }
+    }
     if art.rendered.len() >= SHEET_JOBS || art.figures_left() == 0 { art.upload_figures(ctx)? }
     art.is_baking()
 }

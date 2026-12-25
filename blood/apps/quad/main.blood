@@ -10,6 +10,8 @@ namespace quad
 pub const CAPTURE_STEP: f64 = 1.0 / 60.0
 /// Seconds of a frame that may go into making pictures while somebody plays.
 priv const BAKE_BUDGET: f64 = 0.02
+/// Frames the loading panel is up before the work it announces begins.
+priv const LOADING_FRAMES: u32 = 2
 /// Where the mouse is when there is none, so that nothing is highlighted.
 pub const OFF_SCREEN: math.Vec2 = math.Vec2 { x: -1.0, y: -1.0 }
 
@@ -61,15 +63,22 @@ pub fn App.set_scene(mut app: App, args: contracts.Args) -> Option<str> needs { 
         app.game.look_at(n)
     }
     if args.walk { app.game.run(.Walk) }
-    if args.circle is .Some((degrees, steps)) && app.game.on_foot && !app.game.circle(degrees, steps) {
-        return .Some("--circle: no room to stand there (off the map or in water); try fewer steps")
-    }
-    if args.look_up is .Some(degrees) && app.game.on_foot { app.game.treks[0].player.pose.look_up(degrees) }
+    if app.face(args) is .Some(why) { return .Some(why) }
     app.game.palette_open = args.palette
     app.game.stock_open = args.stock
     if args.menu is .Some(page) && !app.show(page) {
         return .Some(if page == "save" { "--menu save requires an active game" } else { "--menu wants one of: main, demos, new, load, save, options" })
     }
+    .None
+}
+
+/// Turns the player on foot the way `args` say. Returns what is wrong with that, if anything.
+pub fn App.face(mut app: App, args: contracts.Args) -> Option<str> {
+    if !app.game.on_foot { return .None }
+    if args.circle is .Some((degrees, steps)) && !app.game.circle(degrees, steps) {
+        return .Some("--circle: no room to stand there (off the map or in water); try fewer steps")
+    }
+    if args.look_up is .Some(degrees) { app.game.treks[0].player.pose.look_up(degrees) }
     .None
 }
 
@@ -172,33 +181,9 @@ priv fn scale_in(text: str) -> Option<f32> {
 
 /// The game in a window, until it is closed.
 priv fn play(args: contracts.Args) needs { platform.Gpu, std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { platform.Error, assets.Error, std.sys.IoError, BadScene } {
-    let conf = miniquad.Conf { window_title: "Roadfolk (Macroquad in Blood)", window_width: args.width, window_height: args.height, allow_software: args.allow_software }
-    let ctx = macroquad.Context.new_window(conf)?
-    let stage = Stage.new(mut ctx, assets.find_assets_root()?)?
-    let app = App.new(args, Store.find(true), desktop_scale(ctx), true)
-    app.warm_up(args)
-    if app.set_scene(args) is .Some(why) { fail BadScene { why } }
-    // Loading and warming up are no part of the first frame.
-    ctx.next_frame()?
-    ctx.next_frame()?
-    let next_look = 0.0f64
-    stage.is_loading = true
-    app.game.walk_notice = 2
-    while !app.wants_quit {
-        if ctx.is_quit_requested() {
-            app.apply(.Quit)
-            break
-        }
-        if args.tune is .Some(file) && ctx.get_time() >= next_look {
-            stage.tune(file, mut app.game)
-            next_look = ctx.get_time() + 0.5
-        }
-        stage.follow(mut ctx, app.game)
-        let _ = stage.art.bake(mut ctx, BAKE_BUDGET)?
-        play_frame(mut ctx, mut stage, mut app, true)?
-        ctx.next_frame()?
-    }
-    ctx.close()
+    let session = Session.open(args.clone())?
+    while session.frame()? {}
+    session.close()
 }
 
 priv fn run(args: contracts.Args, started: u64) needs { platform.Gpu, std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio } fails { platform.Error, assets.Error, image.Error, std.sys.IoError, BadScene } {

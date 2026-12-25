@@ -31,8 +31,9 @@ pub struct App {
     pub note: str = ""
     priv note_until: f64 = 0.0
     priv shown: Shown = Shown {}
-    /// What Ctrl+C took. It stays in the game: `pkg/platform` has no clipboard.
-    priv clipboard: str = ""
+    /// What Ctrl+C took. It stays in the game, as `pkg/platform` has no clipboard, unless whoever runs
+    /// the game takes it from here.
+    pub clipboard: str = ""
 }
 
 /// The start menu over a demo that runs on its own, or the game that `args` ask for. Captures leave
@@ -49,10 +50,12 @@ pub fn App.new(args: contracts.Args, move store: Store, detected_scale: f32, wit
     app.game.view.zoom = app.menu.options.zoom
     app.fit_scale()
     if args.ui_scale is .Some(scale) { app.game.view.scale = std.f32.clamp(scale, MIN_SCALE, MAX_SCALE) }
-    if starts { app.menu.started(launch) } else { app.game.toast = "" }
+    if !starts { app.game.toast = "" }
+    // Before `started`, or loading would first put the game nobody has played yet in the autosave slot.
     if args.resume {
         if app.menu.slots.latest() is .Some(slot) { app.load(slot) } else { app.tell("There is no saved game to continue", 6.0) }
     }
+    if starts && app.menu.session.is_none() { app.menu.started(launch) }
     app
 }
 

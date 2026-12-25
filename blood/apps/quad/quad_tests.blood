@@ -324,6 +324,11 @@ test "menu: pages, starting a demo, saving, loading and deleting" {
         // Another start finds the save.
         let again = App.new(args_of("--continue"), Store { folder: folder.clone() }, 1.0, true)
         assert again.menu.mode() == .Play && again.game.world.tick >= tick
+        // Finding one in a slot leaves the autosave alone.
+        std.sys.Fs.remove(std.path.join(folder, "autosave.sav"))?
+        let third = App.new(args_of("--continue"), Store { folder: folder.clone() }, 1.0, true)
+        assert third.menu.mode() == .Play && third.game.world.checksum() == sum
+        assert !std.sys.Fs.exists(std.path.join(folder, "autosave.sav"))?
 
         live_key(mut ctx, mut app, .Escape)?
         choose(mut ctx, mut app, .Open(.Load))?

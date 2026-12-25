@@ -11,6 +11,8 @@ pub struct Studio {
     priv targets: Vec<MillTarget> = []
     priv models: Sheet = Sheet { filter: .Linear, gap: 16 }
     priv folk: Sheet = Sheet { filter: .Crisp, gap: 4 }
+    /// Figures drawn already but not on the sheet yet, by `draw_some_folk`.
+    priv drawn: Vec<pixfolk.Baked> = []
 }
 
 /// A mill's own copy of what `bake.MillRenderer` draws, which it reuses for the next one.
@@ -109,7 +111,31 @@ pub fn open_studio(mut app: bevy.App<Game>, linen: [u8]) needs { platform.Gpu } 
 /// Draws everyone who walks and everything they carry, on every core there is.
 pub fn draw_folk(mut app: bevy.App<Game>) needs { std.tasks.Tasks } {
     if !app.resources.art.figures.is_empty() { return }
-    let baked = std.tasks.par_map_dynamic(pixfolk.jobs(), 4, { job => job.bake() })
+    hang_folk(mut app, std.tasks.par_map_dynamic(pixfolk.jobs(), 4, { job => job.bake() }))
+}
+
+/// Figures that go on the sheet together: every time, the whole sheet is uploaded.
+priv const FOLK_BATCH: u64 = 128
+
+/// `draw_folk` for about `budget_ms`, between two frames of a running game. False once all are there.
+/// The settlers whose turn hasn't come wear what there is.
+priv fn draw_some_folk(mut app: bevy.App<Game>, budget_ms: u64) -> bool needs { platform.Gpu, std.tasks.Tasks } {
+    let jobs = pixfolk.jobs()
+    let first = app.resources.art.figures.len()
+    let until = platform.now_ns() + budget_ms * 1_000_000
+    while first + app.resources.studio.drawn.len() < jobs.len() && app.resources.studio.drawn.len() < FOLK_BATCH {
+        let at = first + app.resources.studio.drawn.len()
+        let baked = std.tasks.par_map_dynamic(jobs[at..std.num.min(at + std.tasks.Tasks.width(), jobs.len())], 1, { job => job.bake() })
+        for b in move baked { app.resources.studio.drawn.push(move b) }
+        if platform.now_ns() >= until { break }
+    }
+    let made = app.resources.studio.drawn.len()
+    if made > 0 && (made >= FOLK_BATCH || first + made >= jobs.len()) { hang_folk(mut app, std.mem.take(mut app.resources.studio.drawn)) }
+    app.resources.art.figures.len() < jobs.len()
+}
+
+/// Puts the next figures, in the order of their jobs, on the sheet and in the book.
+priv fn hang_folk(mut app: bevy.App<Game>, baked: Vec<pixfolk.Baked>) {
     for b in baked {
         let figure = FigurePrint { bodies: [cut_figure(mut app.world.assets, mut app.resources.studio.folk, im) for im in b.bodies] }
         if b.shirt is .Some(shirt) { figure.shirt = .Some(cut_figure(mut app.world.assets, mut app.resources.studio.folk, shirt)) }

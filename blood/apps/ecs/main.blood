@@ -10,7 +10,7 @@ priv const BAKE_MS: u64 = 6
 priv const TUNE_FILE: str = "tune.txt"
 
 /// An option that makes no sense in this world, or one this program doesn't have.
-priv struct BadOption { why: str }
+pub struct BadOption { why: str }
 
 pub fn main() -> u8 {
     provide { platform.Gpu, std.sys.Host, std.tasks.PoolTasks } {
@@ -126,13 +126,7 @@ priv fn apply_options(mut game: Game, args: contracts.Args, display_scale: f32) 
     game.look_at(CameraJump { x: at.x, y: at.y, zoom: .Some(std.f32.clamp(args.zoom ?? game.front.menu.options.zoom, MIN_ZOOM, MAX_ZOOM)) })
     if args.walk {
         toggle_walk(mut game)
-        if std.mem.take(mut game.walking) is .Some(walking) {
-            let has_room = true
-            if args.circle is .Some((degrees, steps)) && game.stage.scene is .Some(s) { has_room = walking.walk.pose.circle(game.sim.map, s.obstacles, degrees, steps) }
-            if args.look_up is .Some(degrees) { walking.walk.pose.look_up(degrees) }
-            game.walking = .Some(walking)
-            if !has_room { fail BadOption { why: "--circle: no room to stand there (off the map or in water); try fewer steps" } }
-        }
+        face_walker(mut game, args)?
     }
     if args.menu is .Some(page) {
         if !game.front.menu.show(page, game.front.started) {
@@ -141,6 +135,16 @@ priv fn apply_options(mut game: Game, args: contracts.Args, display_scale: f32) 
     }
     game.ui.palette_open = args.palette
     game.ui.stock_open = args.stock
+}
+
+/// Turns the walker the way `args` say, if the walk has begun.
+priv fn face_walker(mut game: Game, args: contracts.Args) fails { BadOption } {
+    let .Some(walking) = std.mem.take(mut game.walking) else { return }
+    let has_room = true
+    if args.circle is .Some((degrees, steps)) && game.stage.scene is .Some(s) { has_room = walking.walk.pose.circle(game.sim.map, s.obstacles, degrees, steps) }
+    if args.look_up is .Some(degrees) { walking.walk.pose.look_up(degrees) }
+    game.walking = .Some(walking)
+    if !has_room { fail BadOption { why: "--circle: no room to stand there (off the map or in water); try fewer steps" } }
 }
 
 /// Where `--look-at` points: a node, or the open one with the most trees and stone heaps round it, of
@@ -295,8 +299,11 @@ priv fn finish(app: bevy.App<Game>) needs { platform.Gpu } {
 
 // ----------------------------------------------------------------- playing
 
-priv fn play(args: contracts.Args) needs { std.tasks.Tasks, platform.Gpu, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio } fails { assets.Error, platform.Error, BadOption } {
+/// The game in a window, warmed up and set up as `args` say, with nobody on the map drawn yet. An
+/// `is_patient` one leaves the models for a walk to `Lamp`.
+priv fn open_game(args: contracts.Args, is_patient: bool) -> bevy.App<Game> needs { platform.Gpu, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio } fails { assets.Error, platform.Error, BadOption } {
     let app = new_app(args, false)?
+    app.resources.stage.is_coming = is_patient
     open_files(mut app.resources.front)
     app.init_window("Roadfolk (Bevy in Blood)", args.width, args.height, 1, args.allow_software)?
     if app.gpu is .Some(ctx) { ctx.set_vsync(true) }
@@ -305,6 +312,11 @@ priv fn play(args: contracts.Args) needs { std.tasks.Tasks, platform.Gpu, std.sy
     let is_resumed = args.resume && app.resources.front.is_playing()
     if !is_resumed { apply_options(mut app.resources, args, wanted_scale(app.world.window.scale_factor))? }
     light_studio(mut app)?
+    app
+}
+
+priv fn play(args: contracts.Args) needs { std.tasks.Tasks, platform.Gpu, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio } fails { assets.Error, platform.Error, BadOption } {
+    let app = open_game(args, false)?
     draw_folk(mut app)
     settle(mut app)?
     let orders: std.sync.Channel<Survey> = std.sync.Channel.new(0)
@@ -327,27 +339,39 @@ priv fn play(args: contracts.Args) needs { std.tasks.Tasks, platform.Gpu, std.sy
     outcome?
 }
 
+/// What a running game still has to do beside its frames.
+priv struct Chores {
+    is_baking: bool = true
+    has_coloured: bool = false
+    /// When the `--tune` file was read last.
+    tuned_at: u64 = 0
+}
+
+/// One frame of play, and the work between it and the next.
+priv fn play_frame(mut app: bevy.App<Game>, args: contracts.Args, mut chores: Chores) needs { platform.Gpu, std.sys.Fs } fails { platform.Error } {
+    let from = platform.now_ns()
+    if chores.is_baking || !app.resources.sim.found.is_empty() { chores.is_baking = bake_some(mut app, BAKE_MS)? }
+    if !chores.is_baking && args.debug_parts && !chores.has_coloured {
+        chores.has_coloured = true
+        colour_parts(mut app)?
+    }
+    draw_frame(mut app)?
+    serve_front(mut app)
+    if args.tune is .Some(path) && from - chores.tuned_at > 500_000_000 {
+        chores.tuned_at = from
+        if read_words(path) is .Some(text) && text != app.resources.tune_text {
+            app.resources.tune_in(text)
+            app.resources.tune_text = text
+        }
+    }
+}
+
 priv fn play_frames(mut app: bevy.App<Game>, args: contracts.Args, orders: std.sync.Channel<Survey>, done: std.sync.Channel<walk.WalkScene>) needs { platform.Gpu, std.sys.Fs, std.sys.Clock } fails { platform.Error } {
-    let is_baking = true
-    let has_coloured = false
-    let tuned_at: u64 = 0
+    let chores = Chores {}
     while !app.world.exit_requested {
         let from = platform.now_ns()
-        if is_baking || !app.resources.sim.found.is_empty() { is_baking = bake_some(mut app, BAKE_MS)? }
-        if !is_baking && args.debug_parts && !has_coloured {
-            has_coloured = true
-            colour_parts(mut app)?
-        }
-        draw_frame(mut app)?
-        serve_front(mut app)
+        play_frame(mut app, args, mut chores)?
         meet_surveyor(mut app.resources, orders, done)
-        if args.tune is .Some(path) && from - tuned_at > 500_000_000 {
-            tuned_at = from
-            if read_words(path) is .Some(text) && text != app.resources.tune_text {
-                app.resources.tune_in(text)
-                app.resources.tune_text = text
-            }
-        }
         if args.max_fps is .Some(most) {
             let spent = platform.now_ns() - from
             let whole_frame = 1_000_000_000 / std.num.max(most, 1).to_u64()

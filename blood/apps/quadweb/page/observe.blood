@@ -1,0 +1,451 @@
+/// The `?agent` observer, as `crates/game/src/web.rs` and `web/agent.rs`: the page's `window.roadfolk`
+/// can read what goes on, and ask for the world as a save. Nothing here ever changes the game.
+namespace page
+
+/// What a frontend shows, for `Observer.watch`.
+pub struct Sight {
+    pub world: view sim.World
+    pub regions: view sim.Regions
+    /// Every node in world pixels.
+    pub node_pos: view Vec<math.Vec2>
+    pub view: scene.View
+    /// The menu's page, if it is open.
+    pub page: Option<shell.Page> = .None
+    /// The open panel, `none` without one.
+    pub panel: str = "none"
+    pub tool: walk.Tool = .Inspect
+    pub hover: Option<u32> = .None
+    pub pin: Option<u32> = .None
+    pub road_start: Option<u32> = .None
+    pub paused: bool = false
+    pub speed: u32 = 1
+    /// There while the player is on foot.
+    pub walker: Option<Walker> = .None
+    /// The middle of every button in the open panels, on the screen.
+    pub buttons: Vec<(Button, math.Vec2)> = []
+}
+
+pub struct Walker {
+    pub walk: walk.Walk
+    pub obstacles: walk.Obstacles
+    /// A key for walking is down, whether or not it gets the player anywhere.
+    pub is_stepping: bool
+}
+
+@derive(Copy, Eq)
+pub enum Button {
+    KeepAll(sim.Ware)
+    /// These two only where a click would change the target.
+    LessStock(sim.Ware)
+    MoreStock(sim.Ware)
+    Build(sim.BuildingKind)
+    PostDig
+}
+
+/// What the observer keeps between frames.
+pub struct Observer {
+    /// When the next snapshot is due.
+    priv next: u64 = 0
+    /// The bread-pod planner for the world of this seed, and the tick it was planned from.
+    priv plan: Option<Plan> = .None
+}
+
+pub fn Observer.new() -> Observer { Observer {} }
+
+priv struct Plan {
+    seed: u64
+    tick: u64
+    planner: sim.pods.Planner
+}
+
+/// A snapshot four times a second.
+priv const PACE_NS: u64 = 250_000_000
+/// Planner work a frame, in simulation ticks: a few milliseconds.
+priv const PLAN_BUDGET: u32 = 600
+/// What the page asks for, as bits.
+priv const SAVE: u32 = 1
+priv const FULL: u32 = 2
+/// Most numbers in a focus: its point and 31 targets.
+priv const FOCUS_CAP: u64 = 64
+/// Flags with at least this many goods are listed as congested.
+priv const BUSY_GOODS: u64 = 6
+
+pub fn is_observed() -> bool needs { Bridge } { Bridge.agent_enabled() != 0 }
+
+/// Answers what the page asked, after a frame. `is_covered` says whether a panel hides a point.
+pub fn Observer.watch(mut o: Observer, s: Sight, now: u64, is_covered: math.Vec2 -> bool) needs { Bridge } {
+    let w = s.world
+    let asked = Bridge.agent_requests()
+    let is_planned = o.plan is .Some(p) && p.seed == w.seed
+    if s.page.is_none() && !is_planned { o.plan = .Some(Plan { seed: w.seed, tick: w.tick, planner: sim.pods.Planner.new(w) }) }
+    if std.mem.take(mut o.plan) is .Some(plan) {
+        let _ = plan.planner.step(PLAN_BUDGET)
+        o.plan = .Some(plan)
+    }
+    if asked & SAVE != 0 {
+        let meta = "{\"tick\":${w.tick},\"seed\":\"${w.seed}\",\"buildings\":${w.buildings.len()},\"roads\":${w.roads.len()},\"flags\":${w.flags.len()}}"
+        Bridge.agent_saved(meta, w.to_bytes())
+    }
+    let is_full = asked & FULL != 0
+    if !is_full && now < o.next { return }
+    o.next = now + PACE_NS
+    let numbers: Vec<i32> = Vec.filled(FOCUS_CAP, 0)
+    let count = Bridge.agent_focus(mut numbers)
+    let focus: Option<walk.Focus> = if count > 0 { walk.Focus.parse(w.map, numbers[0..count.to_u64()]) } else { .None }
+    let json = snapshot(s, is_full, focus, if o.plan is .Some(plan) { .Some(plan_json(w, plan)) } else { .None }, is_covered)
+    let at = positions(s)
+    let zero = s.view.to_screen(math.Vec2.ZERO)
+    if s.walker.is_some() { Bridge.agent_snapshot(json, at, w.map.w, w.map.h, 0.0, 0.0, 1.0) } else { Bridge.agent_snapshot(json, at, w.map.w, w.map.h, zero.x, zero.y, s.view.z()) }
+}
+
+/// Where every node is, x and y in turn: in world pixels on the map, on the screen on foot. The page
+/// drops what isn't a number.
+priv fn positions(s: Sight) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(s.node_pos.len() * 2)
+    if s.walker is .Some(w) {
+        for p in w.walk.pose.camera(s.world.map, screen(s)).agent_positions(s.world, w.obstacles) {
+            let at = p ?? math.Vec2.splat(std.f32.NAN)
+            out.push(at.x)
+            out.push(at.y)
+        }
+        return out
+    }
+    for i in 0..s.node_pos.len() {
+        out.push(s.node_pos[i].x)
+        out.push(s.node_pos[i].y)
+    }
+    out
+}
+
+priv fn screen(s: Sight) -> math.Vec2 { math.Vec2 { x: s.view.screen_w, y: s.view.screen_h } }
+
+// ------------------------------------------------------------------- json
+
+priv fn list(items: Vec<str>) -> str { "[${std.text.join(items, ",")}]" }
+
+priv fn object(fields: Vec<str>) -> str { "{${std.text.join(fields, ",")}}" }
+
+/// `s` as a JSON string that is inert in HTML too. Only names from the generator need it.
+priv fn quoted(s: str) -> str {
+    let out = "\""
+    for c in s.chars() {
+        match c {
+            34 => out.push("\\\"")
+            92 => out.push("\\\\")
+            _ => if c < 0x20 || c is 60 | 62 | 38 | 0x2028 | 0x2029 { out.push("\\u${sim.hex16(c.to_u64())[12..]}") } else { out.push(std.text.from_scalar(c)) }
+        }
+    }
+    out.push("\"")
+    out
+}
+
+/// The last part of `Enum.Variant`, as `Show` writes it.
+priv fn bare(shown: str) -> str { shown[(shown.find(".") catch { _ => return shown.clone() }) + 1..].clone() }
+
+priv fn tile(w: sim.World, n: u32) -> str {
+    let (x, y) = w.map.xy(n)
+    "[$x,$y]"
+}
+
+priv fn tile_or_null(w: sim.World, n: Option<u32>) -> str { if n is .Some(at) { tile(w, at) } else { "null" } }
+
+priv fn tiles(w: sim.World, nodes: [u32]) -> str { list([tile(w, n) for n in nodes]) }
+
+priv fn target(w: sim.World, n: u32, stand: u32) -> str { "\"tile\":${tile(w, n)},\"stand\":${tile(w, stand)}" }
+
+priv fn point(at: math.Vec2) -> str { "{\"x\":${at.x},\"y\":${at.y}}" }
+
+/// A place in a list, or null.
+priv fn index(i: Option<u64>) -> str { if i is .Some(at) { "$at" } else { "null" } }
+
+priv fn region_index(regions: sim.Regions, id: u8) -> Option<u64> { regions.all().find_index({ r => r.id == id }) }
+
+priv fn ruin_index(w: sim.World, node: Option<u32>) -> Option<u64> {
+    let .Some(n) = node else { return .None }
+    w.ruins.all().find_index({ r => r.node == n })
+}
+
+// --------------------------------------------------------------- snapshot
+
+priv fn snapshot(s: Sight, is_full: bool, focus: Option<walk.Focus>, plan: Option<str>, is_covered: math.Vec2 -> bool) -> str {
+    let w = s.world
+    let routes = w.flag_dijkstra(w.hq_flag())
+    let mode = if s.page.is_some() { "menu" } else if s.walker.is_some() { "walk" } else { "map" }
+    let panel = if s.page is .Some(p) { p.name() } else { s.panel.clone() }
+    let out: Vec<str> = [
+        "\"mode\":\"$mode\",\"panel\":\"$panel\",\"seed\":\"${w.seed}\",\"mapSize\":${w.map.w},\"tick\":${w.tick},\"paused\":${s.paused},\"speed\":${s.speed}"
+        "\"tool\":\"${tool_name(s.tool)}\",\"hover\":${tile_or_null(w, s.hover)},\"pin\":${tile_or_null(w, s.pin)}"
+    ]
+    let why = refusal(s)
+    out.push("\"hoverLegal\":${why.is_empty()}")
+    if !why.is_empty() { out.push("\"hoverReason\":\"$why\"") }
+    if focus is .Some(f) { out.push("\"focus\":{\"near\":${tile(w, f.near)},\"to\":${tiles(w, f.to)}}") }
+    if s.page.is_none() && s.walker is .Some(walker) { push_walk(mut out, s, walker, focus, routes.dist) } else {
+        push_landmarks(mut out, s, .None, .None)
+        if s.page.is_none() { push_sites(mut out, s, is_covered) }
+    }
+    push_congestion(mut out, w)
+    if s.walker is .Some(walker) { push_player(mut out, s, walker) } else { out.push("\"camera\":{\"x\":${s.view.cam_x},\"y\":${s.view.cam_y},\"zoom\":${s.view.zoom}}") }
+    push_roads(mut out, s, routes.dist, is_full)
+    push_stock(mut out, w)
+    if s.page.is_none() { push_buttons(mut out, s) }
+    if plan is .Some(json) { out.push("\"podPlan\":$json") }
+    out.push("\"buildings\":${list([building(w, i, routes.dist) for i in 0..w.buildings.len()])}")
+    object(out)
+}
+
+priv fn tool_name(t: walk.Tool) -> str {
+    match t {
+        .Inspect => "inspect"
+        .Flag => "flag"
+        .Road => "road"
+        .Build(kind) => bare("$kind")
+    }
+}
+
+/// Why a click with the tool in hand would do nothing, or "".
+priv fn refusal(s: Sight) -> str {
+    let w = s.world
+    if s.page.is_some() { return "menu" }
+    let .Some(n) = s.hover else { return "no tile" }
+    match s.tool {
+        .Inspect => "no placement tool"
+        .Flag => if w.can_place_flag(n) { "" } else { "can't place flag" }
+        .Road => {
+            let .Some(start) = s.road_start else { return if w.flag_at(n).is_some() { "" } else { "start at flag" } }
+            if start == n { "cancels road" } else if w.find_road_path(start, n).is_some() { "" } else { "no road path" }
+        }
+        .Build(kind) => {
+            if s.walker is .Some(walker) && !walk.build_clear(w, kind, n, walker.walk.pose.pos) { return "step clear" }
+            if w.can_place(kind, n) { return "" }
+            if kind == .DigSite { return "select a found ruin without a dig" }
+            match kind.size() {
+                .Mine => "needs mountain spot"
+                .Large | .Castle => "needs large site"
+                .Medium => "needs medium site"
+                .Small => "can't build here"
+            }
+        }
+    }
+}
+
+/// `near` and `views` are for a player on foot: the closest way into each region, and where to stand
+/// to see each ruin.
+priv fn push_landmarks(mut out: Vec<str>, s: Sight, near: Option<Vec<Option<u32>>>, views: Option<Vec<Option<(u32, f32)>>>) {
+    let w = s.world
+    let regions: Vec<str> = []
+    for i in 0..s.regions.all().len() {
+        let r: view sim.Region = s.regions.all()[i]
+        let json = "\"id\":$i,\"kind\":\"${bare("${r.kind}")}\",\"name\":${quoted(r.name)},\"anchor\":${tile(w, r.anchor)}"
+        if near is .Some(entries) { json.push(",\"near\":${tile_or_null(w, entries[i])}") }
+        regions.push("{$json}")
+    }
+    let ruins: Vec<str> = []
+    for i in 0..w.ruins.all().len() {
+        let r: view sim.Ruin = w.ruins.all()[i]
+        let json = "\"kind\":\"${bare("${r.kind}")}\",\"title\":${quoted(r.name)},\"tile\":${tile(w, r.node)},\"radius\":${r.kind.radius()},\"region\":${index(region_index(s.regions, r.region_id))},${digs.ruin_json(w, r.node)}"
+        if views is .Some(list) { json.push(if list[i] is .Some((stand, pitch)) { ",\"view\":{\"stand\":${tile(w, stand)},\"pitch\":${std.text.fmt_f32_fixed(pitch, 3)}}" } else { ",\"view\":null" }) }
+        ruins.push("{$json}")
+    }
+    let obstacles = walk.Obstacles.new(w)
+    out.push("\"regions\":${list(regions)},\"ruins\":${list(ruins)},${digs.portals_json(w, { p => walk.dig_gate(w, obstacles, p) })}")
+}
+
+/// What only somebody on foot needs: where they can go, and where to stand to build something.
+priv fn push_walk(mut out: Vec<str>, s: Sight, walker: Walker, focus: Option<walk.Focus>, dist: [u32]) {
+    let w = s.world
+    let pose = walker.walk.pose
+    let grid = pose.walk_grid(w.map, walker.obstacles)
+    let (near, views) = pose.landmark_views(w, walker.obstacles, s.regions, grid)
+    push_landmarks(mut out, s, .Some(near), .Some(views))
+    let width = w.map.w.to_u64()
+    out.push("\"walkGrid\":${list([list(["$e" for e in grid[y * width..(y + 1) * width]]) for y in 0..w.map.h.to_u64()])}")
+    let wanted: Vec<u32> = if focus is .Some(f) { f.to.clone() } else { [] }
+    if s.road_start is .Some(start) {
+        let found = pose.road_targets(w, walker.obstacles, grid, start, dist, wanted)
+        let ends = ["{${target(w, n, stand)}}" for (n, stand) in found.ends]
+        if ends.len() > 0 { out.push("\"roadTarget\":${ends[0]}") }
+        if ends.len() > 1 { out.push("\"roadFallback\":${ends[1]}") }
+        out.push("\"roadTargets\":${list(ends)}")
+        if !found.missing.is_empty() { out.push("\"roadMissing\":${list(["{\"tile\":${tile(w, n)},\"reason\":\"$why\"}" for (n, why) in found.missing])}") }
+    }
+    let linked: fn(sim.World, Option<sim.BuildingKind>, u32, [u32]) -> str = { world, kind, n, to =>
+        if to.is_empty() { return "" }
+        let .Some(link) = sim.pods.link(world, kind, n, to) else { return "" }
+        ",\"roadLen\":${link.steps},\"linkTo\":${tile(world, link.to)}"
+    }
+    if s.tool is .Build(kind) {
+        let sites: Vec<str> = []
+        for (n, stand) in pose.build_sites(w, walker.obstacles, grid, dist, kind, focus) {
+            let json = target(w, n, stand)
+            // A dig can have its flag on any side, even without a focus.
+            if focus.is_some() || kind == .DigSite {
+                json.push(",\"gate\":${tile_or_null(w, w.building_gate(kind, n))}${linked(w, .Some(kind), n, wanted)}")
+                if kind == .Farm { json.push(",\"room\":${sim.pods.farm_room(w, n)}") }
+            }
+            sites.push("{$json}")
+        }
+        out.push("\"sites\":${list(sites)}")
+    }
+    if s.tool != .Flag { return }
+    let sites = ["{${target(w, n, stand)},\"road\":[${tile(w, ends[0])},${tile(w, ends[1])}]}" for (n, stand, ends) in pose.flag_sites(w, walker.obstacles, grid, focus)]
+    out.push("\"sites\":${list(sites)}")
+    let .Some(f) = focus else { return }
+    let open = ["{${target(w, n, stand)},\"free\":${sim.pods.free_neighbours(w, n)}${linked(w, .None, n, wanted)}}" for (n, stand) in pose.open_flag_sites(w, walker.obstacles, grid, f)]
+    out.push("\"openSites\":${list(open)}")
+}
+
+/// Up to eight places on the map for the building in hand, nearest to the camera first.
+priv fn push_sites(mut out: Vec<str>, s: Sight, is_covered: math.Vec2 -> bool) {
+    let .Build(kind) = s.tool else { return }
+    let w = s.world
+    let camera = math.Vec2 { x: s.view.cam_x, y: s.view.cam_y }
+    // The flat grid only bounds the search; the real positions rank it.
+    let col = std.num.min((camera.x / scene.TW).round().max(0.0).to_u32(), w.map.w - 1)
+    let row = std.num.min((camera.y / scene.TH).round().max(0.0).to_u32(), w.map.h - 1)
+    let nearby: Vec<(f32, u32)> = []
+    for n in w.nodes_within(w.map.node(col, row), 12) {
+        let p = s.view.to_screen(s.node_pos[n])
+        let at = math.Vec2 { x: p.x.round(), y: p.y.round() }
+        let is_on_screen = at.x >= 0.0 && at.x < s.view.screen_w && at.y >= 0.0 && at.y < s.view.screen_h
+        if is_on_screen && w.can_place(kind, n) && !is_covered(at) { nearby.push((s.node_pos[n].distance(camera), n)) }
+    }
+    nearby.sort_by { a, b => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal } }
+    out.push("\"sites\":${list([tile(w, nearby[i].1) for i in 0..std.num.min(nearby.len(), 8)])}")
+}
+
+/// Busiest first: where another flag would help most.
+priv fn push_congestion(mut out: Vec<str>, w: sim.World) {
+    let busy: Vec<u64> = []
+    for i in 0..w.flags.len() { if w.flags[i].goods.len() >= BUSY_GOODS { busy.push(i) } }
+    let load: fn(sim.Flag) -> (u64, u64) = { f => (f.goods.len() + f.waiting.len(), f.waiting.len()) }
+    busy.sort_by { a, b => Ord.cmp(load(w.flags[b]), load(w.flags[a])) }
+    out.push("\"congestion\":${list(["{\"tile\":${tile(w, w.flags[i].node)},\"goods\":${w.flags[i].goods.len()},\"waiting\":${w.flags[i].waiting.len()}}" for i in busy])}")
+}
+
+priv fn push_player(mut out: Vec<str>, s: Sight, walker: Walker) {
+    let w = s.world
+    let walk = walker.walk
+    let here = walk.pose.node(w.map)
+    let facing = walk.pose.camera(w.map, screen(s)).pick(w.map, walker.obstacles, screen(s).scale(0.5))
+    let looking: Option<u32> = if facing is .Some(n) && w.ruins.at(n) is .Some(r) { .Some(r.node) } else { .None }
+    let notice: Option<u64> = if walk.notice.shown() is .Some(id) { region_index(s.regions, id) } else { .None }
+    let found: Option<u32> = if walk.found is .Some(f) { f.shown() } else { .None }
+    out.push(
+        "\"player\":{${walk.portal_json(w, walker.obstacles)},\"x\":${walk.pose.pos.x},\"y\":${walk.pose.pos.y},\"heading\":${walk.pose.yaw},\"pitch\":${walk.pose.pitch},\"tile\":${tile(w, here)},\"facing\":${tile_or_null(w, facing)},\"region\":${index(region_index(s.regions, s.regions.at(here)))},\"notice\":${index(notice)},\"foundNotice\":${index(ruin_index(w, found))},\"facingRuin\":${index(ruin_index(w, looking))},\"walking\":${walker.is_stepping}}",
+    )
+}
+
+/// `is_full` adds every road's flags and tiles, in the order a save has them.
+priv fn push_roads(mut out: Vec<str>, s: Sight, dist: [u32], is_full: bool) {
+    let w = s.world
+    let cut_off: u64 = 0
+    for d in dist { if d == sim.UNREACHABLE { cut_off += 1 } }
+    let json = "\"segments\":${w.roads.len()},\"flags\":${w.flags.len()},\"disconnected\":$cut_off,\"start\":${tile_or_null(w, s.road_start)}"
+    if is_full {
+        let paths = ["{\"ends\":[${tile(w, w.flags[r.ends[0]].node)},${tile(w, w.flags[r.ends[1]].node)}],\"path\":${tiles(w, r.path)}}" for r in w.roads]
+        json.push(",\"paths\":${list(paths)}")
+    }
+    out.push("\"roads\":{$json}")
+}
+
+priv fn push_stock(mut out: Vec<str>, w: sim.World) {
+    let stored = w.stored()
+    out.push("\"stock\":${object(["\"${bare("$ware")}\":${stored.at(ware)}" for ware in sim.WARES])}")
+    out.push("\"produced\":${object(["\"${bare("$ware")}\":${w.produced.at(ware)}" for ware in sim.WARES])}")
+    let kept: Vec<str> = []
+    let targets: Vec<str> = []
+    for ware in sim.WARES {
+        if ware.always_kept() { continue }
+        let name = "\"${bare("$ware")}\""
+        if w.keeps_all(ware) { kept.push(name.clone()) }
+        targets.push("$name:${if w.keeps_all(ware) { "null" } else { "${w.stock_target.at(ware)}" }}")
+    }
+    out.push("\"keepAll\":${list(kept)},\"stockTargets\":${object(targets)}")
+}
+
+/// Where to click in the open panels. The travel menu's rows come from the walk itself.
+priv fn push_buttons(mut out: Vec<str>, s: Sight) {
+    let keep: Vec<str> = []
+    let less: Vec<str> = []
+    let more: Vec<str> = []
+    let build: Vec<str> = []
+    for (button, at) in s.buttons {
+        match button {
+            .KeepAll(ware) => keep.push("\"${bare("$ware")}\":${point(at)}")
+            .LessStock(ware) => less.push("\"${bare("$ware")}\":${point(at)}")
+            .MoreStock(ware) => more.push("\"${bare("$ware")}\":${point(at)}")
+            .Build(kind) => build.push("\"${bare("$kind")}\":${point(at)}")
+            .PostDig => out.push("\"postDigTarget\":${point(at)}")
+        }
+    }
+    if !keep.is_empty() { out.push("\"keepAllTargets\":${object(keep)},\"stockDownTargets\":${object(less)},\"stockUpTargets\":${object(more)}") }
+    if !build.is_empty() && s.walker.is_some() { out.push("\"buildTargets\":${object(build)}") }
+    if s.walker is .Some(w) && w.walk.travel_targets_json(s.world, w.obstacles, screen(s), s.view.ui) is .Some(json) { out.push(json) }
+}
+
+priv fn building(w: sim.World, i: u64, dist: [u32]) -> str {
+    let b: view sim.Building = w.buildings[i]
+    let out: Vec<str> = ["\"kind\":\"${bare("${b.kind}")}\",\"tile\":${tile(w, b.node)}"]
+    if b.dig.is_some() { out.push("\"gate\":${tile(w, w.flags[b.flag].node)}") }
+    let is_linked = dist[b.flag] != sim.UNREACHABLE
+    if !is_linked { out.push("\"connected\":false") }
+    let (status, reason) = match b.state {
+        .Construction { delivered, .. } => {
+            out.push("\"progress\":${std.text.fmt_f32_fixed(b.build_fraction(), 3)}")
+            if delivered == b.cost() { ("building", "") } else { ("planned", if is_linked { "materials" } else { "disconnected" }) }
+        }
+        .Active => {
+            let inputs: Vec<str> = []
+            let slots = b.kind.inputs()
+            for slot in slots.items() { for ware in slot.wares.items() { inputs.push("\"${bare("$ware")}\":${b.stock.at(ware)}") } }
+            if !inputs.is_empty() { out.push("\"inputs\":${object(inputs)}") }
+            if !b.output.is_empty() { out.push("\"output\":${b.output.len()}") }
+            if w.recruit_for(i.to_u32()) is .Some(r) { out.push("\"recruitAt\":${tile(w, w.recruits[r].walker.pos)}") }
+            activity(w, i.to_u32(), b)
+        }
+    }
+    if !reason.is_empty() { out.push("\"reason\":\"$reason\"") }
+    out.push("\"status\":\"$status\"")
+    object(out)
+}
+
+/// What a finished building is up to, and what it waits for.
+priv fn activity(w: sim.World, id: u32, b: sim.Building) -> (str, str) {
+    if b.kind.job() is .Warehouse | .WorksOffice | .Dig { return ("active", "") }
+    if !b.staffed { return ("paused", if w.recruit_for(id).is_some() { "worker on the road" } else if b.kind.needs_tool() { "tools" } else { "worker" }) }
+    let is_out = b.kind.job() is .Field { .. } && b.worker is .Some(n) && w.workers[n].state != .Inside
+    if is_out || b.work_timer > 0 { return ("working", "") }
+    let why = if b.exhausted { "exhausted" } else if w.saturated(b.kind) { "stock target" } else if b.output.len() >= sim.OUTPUT_CAP { "output full" } else if !b.inputs_ready() { "inputs" } else { "" }
+    (if why.is_empty() { "idle" } else { "paused" }, why)
+}
+
+// ------------------------------------------------------------------- pods
+
+/// The planner's progress, then its plan.
+priv fn plan_json(w: sim.World, p: Plan) -> str {
+    let .Some(outcome) = p.planner.done() else {
+        let at = p.planner.progress()
+        let stage = match at.stage { .Hubs => "hubs", .Pairs => "pairs", .Trials => "trials" }
+        return "{\"ready\":false,\"search\":${p.planner.search()},\"stage\":\"$stage\",\"done\":${at.done},\"of\":${at.of},\"plannedAt\":${p.tick}}"
+    }
+    match outcome {
+        .NoPlan { why } => "{\"ready\":true,\"fits\":false,\"reason\":${quoted(why)},\"plannedAt\":${p.tick}}"
+        .Plan { plan } => {
+            let farms: u64 = 0
+            for pod in plan.pods { farms += pod.farms.len() }
+            let out: Vec<str> = ["\"ready\":true,\"fits\":${plan.fits()}"]
+            if !plan.fits() { out.push("\"reason\":${quoted(plan.reason)}") }
+            out.push("\"search\":${plan.search},\"hq\":${tile(w, plan.hq_flag)},\"farms\":$farms,\"pods\":${list([pod_json(w, pod) for pod in plan.pods])}")
+            out.push("\"cost\":${materials(plan.cost)},\"stock\":${materials(plan.stock)}")
+            out.push("\"streaks\":${list(["$n" for n in plan.streaks])},\"tried\":${plan.tried},\"plannedAt\":${p.tick}")
+            object(out)
+        }
+    }
+}
+
+priv fn materials(s: sim.Stock) -> str { "{\"Plank\":${s.at(.Plank)},\"Stone\":${s.at(.Stone)},\"Tools\":${s.at(.Tools)}}" }
+
+priv fn pod_json(w: sim.World, p: sim.pods.Pod) -> str {
+    "{\"hub\":${tile(w, p.hub)},\"trunk\":${p.trunk},\"bakery\":${tile(w, p.bakery)},\"mill\":${tile(w, p.mill)},\"millFlag\":${tile_or_null(w, w.map.neighbor(p.mill, sim.SE))},\"well\":${tile(w, p.well)},\"farms\":${tiles(w, p.farms)}}"
+}

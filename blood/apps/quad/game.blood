@@ -114,6 +114,11 @@ pub struct Game {
     pub walk_notice: u32 = 0
     /// Frames until the walk begins, 0 if it isn't about to.
     pub walk_due: u32 = 0
+    /// Makes a new scene one model a frame while the loading panel is up, instead of all at once.
+    pub is_patient: bool = false
+    /// The scene being made that way, and how many of the buildings have their model.
+    priv lit: Option<walk.WalkScene> = .None
+    priv lit_buildings: u64 = 0
     /// The walk, if there has been one in this world. One at most.
     pub treks: Vec<Trek> = []
     /// Changes with every `Trek`, so that the renderer drops the last one's meshes.
@@ -154,6 +159,7 @@ pub fn Game.reset(mut g: Game, move world: sim.World) {
     next.trek_revision = g.trek_revision
     next.contact = g.contact
     next.walk_notice = g.walk_notice
+    next.is_patient = g.is_patient
     next.toast = ""
     g = next
 }
@@ -274,13 +280,46 @@ priv fn Game.has_scene(g: Game) -> bool { !g.treks.is_empty() && g.treks[0].scen
 pub fn Game.await_walk(mut g: Game) {
     if g.walk_due == 0 { return }
     g.walk_due -= 1
-    if g.walk_due == 0 { g.start_walking() }
+    if g.walk_due > 0 { return }
+    if g.is_patient && !g.has_scene() && !g.light_next() {
+        g.walk_due = 1
+        return
+    }
+    g.start_walking()
+}
+
+/// Makes the next part of `lit`: the land with the headquarters, then a building at a time. True once
+/// all that stands has its model.
+priv fn Game.light_next(mut g: Game) -> bool {
+    let .Some(scene) = std.mem.take(mut g.lit) else {
+        let bare = sim.World.with_size(g.world.seed, g.world.map.w)
+        g.lit = .Some(walk.WalkScene.new(bare, bare.regions()))
+        g.lit_buildings = 0
+        return false
+    }
+    let known = scene.models.buildings.len()
+    while g.lit_buildings < g.world.buildings.len() && scene.models.buildings.len() == known {
+        let _ = scene.models.building(g.world.buildings[g.lit_buildings].kind, scene.hq_size)
+        g.lit_buildings += 1
+    }
+    let is_done = scene.models.buildings.len() == known
+    g.lit = .Some(scene)
+    is_done
+}
+
+/// The scene that `light_next` made for this world, or a new one.
+priv fn Game.take_scene(mut g: Game) -> walk.WalkScene {
+    if std.mem.take(mut g.lit) is .Some(scene) && scene.fits(g.world) {
+        scene.sync(g.world)
+        return scene
+    }
+    walk.WalkScene.new(g.world, g.regions)
 }
 
 /// Goes on foot, starting where the map's camera looks. The first time in a world this makes its scene.
 pub fn Game.start_walking(mut g: Game) {
     if !g.has_scene() {
-        let scene = walk.WalkScene.new(g.world, g.regions)
+        let scene = g.take_scene()
         let player = walk.Walk.enter(g.world, g.regions, scene.obstacles, g.node_pos, math.Vec2 { x: g.view.cam_x, y: g.view.cam_y })
         g.treks = [Trek { scene: move scene, player: move player }]
         g.trek_revision += 1
