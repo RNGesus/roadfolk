@@ -1,0 +1,171 @@
+/// Three-dimensional draws share the scene's depth buffer and run before the 2D layers.
+namespace bevy
+
+priv struct InstanceUniform {
+    name: str,
+    value: UniformVal,
+    location: Option<platform.Uniform> = .None,
+}
+
+pub struct ExtractedMesh3d {
+    pub transform: Transform3d,
+    pub mesh: LitMeshHandle,
+    pub material: MaterialHandle,
+    pub texture: Option<TextureHandle>,
+    pub layer: u8,
+    pub cull: CullFace,
+    pub depth_test: bool,
+    pub depth_write: bool,
+    pub blend: platform.BlendMode,
+    priv first: u64,
+    priv end: u64,
+}
+
+/// A single packed list avoids allocating a new vector for each instance each frame.
+pub fn RenderWorld.push_mesh3d(mut rw: RenderWorld, transform: Transform3d, mesh: LitMesh3d) {
+    let first = rw.instance_values.len()
+    for (name, value) in mesh.uniforms { rw.instance_values.push(InstanceUniform { name: name.clone(), value }) }
+    rw.meshes3d.push(ExtractedMesh3d {
+        transform: transform.clone(), mesh: mesh.mesh, material: mesh.material, texture: mesh.texture,
+        layer: mesh.layer, cull: mesh.cull, blend: mesh.blend,
+        depth_test: mesh.depth_test, depth_write: mesh.depth_write,
+        first, end: rw.instance_values.len(),
+    })
+}
+
+priv fn extract_3d(world: EcsWorld, mut rw: RenderWorld) {
+    rw.camera3d = if world.active_camera3d() is .Some((_, cam)) { .Some(cam.clone()) } else { .None }
+    rw.meshes3d.clear()
+    rw.billboards3d.clear()
+    rw.instance_values.clear()
+    if rw.camera3d.is_none() { return }
+    world.for_each_lit_mesh3d { _, t, m => rw.push_mesh3d(t, m) }
+    world.for_each_billboard3d { _, b => rw.billboards3d.push(b) }
+}
+
+/// Resolve each uniform name once per shader, including names absent from the shader.
+priv fn instance_location(ctx: platform.Context, mut cache: Vec<(platform.Shader, str, platform.Uniform)>, shader: platform.Shader, name: str) -> platform.Uniform needs { platform.Gpu } {
+    for (program, known, at) in cache {
+        if program == shader && known == name { return at }
+    }
+    let at = ctx.get_uniform_location(shader, name)
+    cache.push((shader, name.clone(), at))
+    at
+}
+
+priv fn prepare_3d(ctx: platform.Context, mut rw: RenderWorld) needs { platform.Gpu } {
+    rw.batches3d.clear()
+    let .Some(cam) = rw.camera3d else { return }
+    let forward = cam.target.sub(cam.position).normalize_or_zero()
+    let right = forward.cross(cam.up).normalize_or_zero()
+    let up = right.cross(forward)
+    let meshes = rw.meshes3d.len()
+    assert meshes + rw.billboards3d.len() <= ITEM_MASK
+    rw.keys.clear()
+    for i in 0..meshes {
+        let item = rw.meshes3d[i]
+        rw.keys.push(sort_key(item.layer, std.f32.MIN, i))
+        if item.first == item.end { continue }
+        let .Some(shader) = shader_of(rw.assets, item.material.id) else { continue }
+        for j in item.first..item.end {
+            let at = instance_location(ctx, mut rw.instance_cache, shader.shader, rw.instance_values[j].name)
+            rw.instance_values[j].location = .Some(at)
+        }
+    }
+    for i in 0..rw.billboards3d.len() {
+        let b = rw.billboards3d[i]
+        let distance = b.position.sub(cam.position).dot(forward)
+        if distance >= cam.near && distance <= cam.far {
+            rw.keys.push(sort_key(b.layer, -distance, meshes + i))
+        }
+    }
+    rw.keys.sort_u64()
+    for k in 0..rw.keys.len() {
+        let i = rw.keys[k] & ITEM_MASK
+        if i < meshes {
+            let item = rw.meshes3d[i]
+            rw.batches3d.push(PreparedBatch { layer: item.layer, material: item.material, draw: .Mesh(i) })
+        } else {
+            batch_billboard(mut rw, rw.billboards3d[i - meshes], right, up)
+        }
+    }
+}
+
+priv fn batch_billboard(mut rw: RenderWorld, item: Billboard3d, right: math.Vec3, up: math.Vec3) {
+    let .Some((texture, w, h)) = texture_of(rw.assets, item.texture) else { return }
+    let rect = item.rect ?? Rect.new(0.0, 0.0, w, h)
+    let (u0, u1) = (rect.x / w, (rect.x + rect.w) / w)
+    let (left, end) = if item.flip_x { (u1, u0) } else { (u0, u1) }
+    let (top, bottom) = (rect.y / h, (rect.y + rect.h) / h)
+    let half = right.scale(item.size.0 * 0.5)
+    let height = up.scale(item.size.1)
+    let base = if item.bottom_anchored { item.position } else { item.position.sub(height.scale(0.5)) }
+    let (r, g, b, a) = item.color.to_u8()
+    add_quad(mut rw.batches3d, rw.vertices, item.layer, MaterialHandle.DEFAULT, texture)
+    for (p, u, v) in [(base.sub(half), left, bottom), (base.add(half), end, bottom),
+                      (base.add(half).add(height), end, top), (base.sub(half).add(height), left, top)] {
+        rw.vertices.push(platform.Vertex { x: p.x, y: p.y, z: p.z, u, v, r, g, b, a })
+    }
+    rw.sprite_count += 1
+}
+
+priv fn set_instance_value(ctx: platform.Context, at: platform.Uniform, value: UniformVal) needs { platform.Gpu } {
+    match value {
+        .F32(x) => ctx.set_uniform_f32(at, x),
+        .I32(x) => ctx.set_uniform_i32(at, x),
+        .Vec2(x, y) => ctx.set_uniform_vec2(at, x, y),
+        .Vec3(x, y, z) => ctx.set_uniform_vec3(at, x, y, z),
+        .Vec4(x, y, z, w) => ctx.set_uniform_vec4(at, x, y, z, w),
+        .Mat4(m) => ctx.set_uniform_mat4(at, m),
+    }
+}
+
+priv fn draw_mesh3d(ctx: platform.Context, rw: RenderWorld, item: ExtractedMesh3d, shader: GpuShader, flipped: bool) needs { platform.Gpu } fails { platform.Error } {
+    let .Some(mesh) = slot(rw.assets.lit_meshes, item.mesh.id) else { return }
+    let .Some((texture, _, _)) = texture_of(rw.assets, item.texture ?? TextureHandle.WHITE) else { return }
+    ctx.set_blend_mode(item.blend)
+    ctx.set_depth_state(item.depth_test, item.depth_write)
+    ctx.set_cull_mode(match item.cull {
+        .Nothing => .None,
+        .Front => if flipped { .Back } else { .Front },
+        .Back => if flipped { .Front } else { .Back },
+    })
+    ctx.set_uniform_mat4(shader.model, item.transform.model_matrix())
+    for i in item.first..item.end {
+        if rw.instance_values[i].location is .Some(at) { set_instance_value(ctx, at, rw.instance_values[i].value) }
+    }
+    ctx.bind_texture(0, texture)
+    ctx.draw_indexed(mesh.vertices, mesh.indices, 0, mesh.index_count)?
+}
+
+priv fn draw_3d(ctx: platform.Context, rw: RenderWorld, offscreen: bool) needs { platform.Gpu } fails { platform.Error } {
+    let .Some(cam) = rw.camera3d else { return }
+    let height = rw.window.height.to_i32()
+    if cam.viewport is .Some((x, y, w, h)) {
+        if w <= 0 || h <= 0 { return }
+        ctx.set_viewport(x, if offscreen { height - y - h } else { y }, w.to_u32(), h.to_u32())
+    }
+    let projection = cam.view_projection_matrix(rw.window)
+    // The scene texture stores the top row first. Reflecting clip Y also reverses winding.
+    if offscreen {
+        for col in 0..4 { projection[col * 4 + 1] = -projection[col * 4 + 1] }
+    }
+    for batch in rw.batches3d {
+        let .Some(shader) = use_material(ctx, rw.assets, batch.material.id, projection, false) else { continue }
+        match batch.draw {
+            .Mesh(i) => draw_mesh3d(ctx, rw, rw.meshes3d[i], shader, offscreen)?,
+            .Quads { texture, first, count } => {
+                ctx.set_depth_state(true, false)
+                ctx.set_blend_mode(.Alpha)
+                ctx.set_cull_mode(.None)
+                ctx.set_uniform_mat4(shader.model, IDENTITY)
+                ctx.bind_texture(0, texture)
+                ctx.draw_mesh_immediate(rw.vertices.view_of()[first * 4..(first + count) * 4], rw.quad_indices.view_of()[..count * 6])?
+            }
+        }
+    }
+    ctx.set_viewport(0, 0, rw.window.width, rw.window.height)
+    ctx.set_depth_state(false, false)
+    ctx.set_cull_mode(.None)
+    ctx.set_blend_mode(.Alpha)
+}

@@ -183,3 +183,77 @@ test "bench: averages, percentiles and the printed report" {
     none.set_draws(0, 0)
     assert none.frame_avg_ms == 0.0 && none.frame_p95_ms == 0.0
 }
+
+test "walk view accepts signed angles, fractional steps and a later map size" {
+    let r = parse_args(["--look-at", "95, 4", "--walk", "--look-up", "-80", "--circle", "-360, 0.5", "--map-size", "96"])
+    assert r.errors.is_empty() && r.args.walk && !r.args.walk_test
+    assert r.args.look_at == .Some(.Node(95, 4)) && r.args.look_up == .Some(-80.0)
+    assert r.args.circle == .Some((-360.0, .Some(0.5)))
+    let forest = parse("--look-at forest --circle 360 --look-up 80")
+    assert forest.errors.is_empty() && forest.args.look_at == .Some(.Forest)
+    assert forest.args.circle == .Some((360.0, .None)) && forest.args.look_up == .Some(80.0)
+    let off = parse("--look-at 0,64")
+    assert off.args.look_at.is_none() && off.errors == ["--look-at: X,Y must be on the 64x64 map"]
+}
+
+test "walk tests imply walk, default to seed 7 and reject conflicting modes" {
+    for flag in ["--walk-test", "--dig-test", "--portal-test"] {
+        let r = parse(flag)
+        assert r.errors.is_empty() && r.args.walk && r.args.walk_test && r.args.seed == .Some("7")
+        assert r.args.dig_test == (flag != "--walk-test") && r.args.portal_test == (flag == "--portal-test")
+        assert parse("--seed 29 $flag").args.seed == .Some("29")
+        for mode in ["--headless", "--lineup", "--walk-lineup out"] {
+            assert parse("$flag $mode").errors.len() == 1
+        }
+    }
+}
+
+test "menus and continue respect the saved world's size" {
+    for page in ["main", "demos", "new", "load", "options"] {
+        assert parse("--menu $page").args.menu == .Some(page.clone())
+    }
+    let empty = parse("--menu save")
+    assert empty.errors.len() == 1 && empty.args.menu.is_none()
+    let r = parse("--menu save --continue --map-size 96 --look-at 99,0")
+    assert r.errors.len() == 1 && r.args.resume && r.args.map_size.is_none()
+    assert r.args.menu == .Some("save") && r.args.look_at == .Some(.Node(99, 0))
+}
+
+test "lineup filters accumulate, and optional arguments leave following flags alone" {
+    let r = parse_args(["--lineup", "--nature", "--kinds", "BAKERY, well", "--kinds", "PigFarm", "--dig-stage", "3, 4", "--debug-parts", "--tune", "--ruins", "--ruins", " WatchTower, ,HALL", "--visible", "--max-fps", "60"])
+    assert r.errors.is_empty()
+    let a = r.args
+    assert a.lineup && a.nature && a.debug_parts && a.visible && a.max_fps == .Some(60)
+    assert a.ruins && a.ruin_names == ["watchtower", "hall"] && a.tune == .Some("assets/tune.txt")
+    assert a.kinds == [.Bakery, .Well, .PigFarm] && a.dig_stage == .Some((3, 3))
+    assert parse("--tune art.txt").args.tune == .Some("art.txt")
+    assert parse("--dig-stage 1,1").args.dig_stage == .Some((1, 0))
+    assert parse("--kinds Well --kinds Farm,bad").args.kinds == [.Well]
+}
+
+test "invalid walk and art values leave later options intact" {
+    for line in [
+        "--look-at forest,0", "--look-at 1", "--look-at -1,0", "--look-up NaN", "--look-up -81",
+        "--circle 1,", "--circle -361", "--circle 0,0.49", "--circle 1,31", "--circle 0,1,2",
+        "--circle NaN", "--circle 0,NaN", "--menu invalid", "--kinds Farm,", "--dig-stage 0,1",
+        "--dig-stage 4,1", "--dig-stage 3,5", "--dig-stage 1,0", "--max-fps 0", "--max-fps -1",
+        "--walk-lineup", "--turntable 3", "--turntable 121",
+    ] {
+        let r = parse("$line --stock")
+        assert r.errors.len() == 1 && r.args.stock
+    }
+}
+
+test "turntables select buildings or animals" {
+    let r = parse("--turntable 4 --walk-lineup out --kinds Well")
+    assert r.errors.is_empty() && r.args.walk && r.args.walk_lineup == .Some("out") && r.args.turntable == .Some(4)
+    let line = "--animals --walk-lineup out --turntable 120 --sculpts"
+    let animals = parse(line)
+    assert animals.errors.is_empty() && animals.args.animals && animals.args.sculpts
+    for conflict in ["--ruins", "--nature", "--lineup", "--headless", "--screenshot x", "--debug-parts", "--kinds Well"] {
+        assert parse("$line $conflict").errors.len() == 1
+    }
+    for bad in ["--sculpts", "--animals", "--turntable 4", "--turntable 4 --walk-lineup out"] {
+        assert parse(bad).errors.len() == 1
+    }
+}

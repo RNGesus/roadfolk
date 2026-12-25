@@ -113,9 +113,15 @@ priv struct Fallbacks { black: platform.Texture }
 /// Everything the renderer keeps, apart from the main world. Its lists are emptied and refilled
 /// each frame, and allocate only while they grow.
 ///
-/// A render system in `Extract` may add to `sprites`, `meshes` and `ui`, to draw things that have
-/// no entity.
+/// Render systems in `Extract` can add sprites, meshes, billboards and UI without entities.
+/// Use `push_mesh3d` to append a mesh and its associated per-instance uniforms together.
 pub struct RenderWorld {
+    pub camera3d: Option<Camera3d> = .None,
+    pub meshes3d: Vec<ExtractedMesh3d> = [],
+    pub billboards3d: Vec<Billboard3d> = [],
+    priv instance_values: Vec<InstanceUniform> = [],
+    priv instance_cache: Vec<(platform.Shader, str, platform.Uniform)> = [],
+    priv batches3d: Vec<PreparedBatch> = [],
     pub camera: Option<Camera2d> = .None,
     pub window: WindowState = WindowState {},
     pub config: RenderConfig = RenderConfig {},
@@ -154,6 +160,7 @@ pub fn RenderWorld.push_ui(mut rw: RenderWorld, node: ExtractedUiNode, text: str
 
 /// Copies what is visible, and takes over the asset changes.
 priv fn extract(mut world: EcsWorld, mut rw: RenderWorld) {
+    extract_3d(world, mut rw)
     rw.camera = if world.active_camera() is .Some((_, camera)) { .Some(camera) } else { .None }
     rw.window = world.window
     rw.config = world.render_config
@@ -229,6 +236,7 @@ priv fn prepare(ctx: platform.Context, mut rw: RenderWorld) needs { platform.Gpu
     rw.batches.clear()
     rw.ui_batches.clear()
     rw.sprite_count = 0
+    prepare_3d(ctx, mut rw)
     if rw.camera is .Some(camera) { batch_world(mut rw, camera) }
     prepare_ui(ctx, mut rw)?
 
@@ -569,6 +577,11 @@ priv fn clear(ctx: platform.Context, target: platform.RenderTarget, color: Color
     ctx.clear(color.r, color.g, color.b, color.a)
 }
 
+priv fn scene_color(rw: RenderWorld) -> Color {
+    if rw.camera3d is .Some(cam) && cam.clear_color is .Some(color) { return color }
+    rw.config.clear_color
+}
+
 /// The scene, its shadows and its bloom, then the overlay layers on top.
 priv fn render_post(ctx: platform.Context, rw: RenderWorld, post: PostProcess, t: Targets, black: platform.Texture) needs { platform.Gpu } fails { platform.Error } {
     let above_shadow = LAYER_SHADOW.to_u32() + 1
@@ -576,7 +589,8 @@ priv fn render_post(ctx: platform.Context, rw: RenderWorld, post: PostProcess, t
         clear(ctx, shadow.target, Color.TRANSPARENT)?
         draw_layers(ctx, rw, LAYER_SHADOW.to_u32(), above_shadow, true)?
     }
-    clear(ctx, t.scene.target, rw.config.clear_color)?
+    clear(ctx, t.scene.target, scene_color(rw))?
+    draw_3d(ctx, rw, true)?
     draw_layers(ctx, rw, 0, LAYER_SHADOW.to_u32(), true)?
     if post.shadow is .Some(pass) && t.shadow is .Some(shadow) {
         full_screen(ctx, rw, pass.material, shadow, t.scene.target, black, ORIGIN)?
@@ -603,11 +617,13 @@ priv fn render_post(ctx: platform.Context, rw: RenderWorld, post: PostProcess, t
 priv fn render(ctx: platform.Context, mut rw: RenderWorld) needs { platform.Gpu } fails { platform.Error } {
     // The game may have used the context itself since the last frame.
     ctx.clear_scissor()
+    ctx.set_color_mask(platform.ColorMask {})
     ctx.stats_reset()
     if rw.config.pipeline is .PostProcess(post) && rw.targets is .Some(targets) && rw.fallbacks is .Some(fallbacks) {
         render_post(ctx, rw, post, targets, fallbacks.black)?
     } else {
-        clear(ctx, platform.SCREEN, rw.config.clear_color)?
+        clear(ctx, platform.SCREEN, scene_color(rw))?
+        draw_3d(ctx, rw, false)?
         draw_layers(ctx, rw, 0, LAYER_SHADOW.to_u32(), false)?
         draw_layers(ctx, rw, LAYER_SHADOW.to_u32() + 1, 256, false)?
     }
@@ -617,7 +633,7 @@ priv fn render(ctx: platform.Context, mut rw: RenderWorld) needs { platform.Gpu 
         draw_calls: drawn.draw_calls,
         triangles: drawn.triangles,
         sprites: rw.sprite_count,
-        batches: rw.batches.len() + rw.ui_batches.len(),
+        batches: rw.batches3d.len() + rw.batches.len() + rw.ui_batches.len(),
     }
     ctx.check()?
 }

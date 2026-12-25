@@ -1,4 +1,4 @@
-/// The command line, as `crates/game/src/args.rs` reads it, less the options only the Rust game has.
+/// The command line, as `crates/game/src/args.rs` reads it.
 namespace contracts
 
 pub const HELP: str = """
@@ -11,6 +11,12 @@ pub const HELP: str = """
                              bottleneck, shortage; default: economy)
       --seed TEXT            Start on a map seeded by a number or word (default: 42)
       --map-size N           Start on an N×N map: 64, 96 or 128 (default: 64)
+      --continue             Load the most recent save
+      --menu PAGE            Open main, demos, new, load, save (in a game), or options
+      --walk                 Start in first person
+      --look-at forest|X,Y   Face the forest or a map node
+      --look-up DEGREES      Tilt up or down (-80 to 80)
+      --circle DEG[,STEPS]   Circle the point in view, optionally setting the distance in nodes
       --warmup TICKS         Advance the simulation before drawing (default: 0)
       --palette              Open the build palette
       --stock                Open the stock panel
@@ -18,7 +24,25 @@ pub const HELP: str = """
       --zoom ZOOM            Set the initial zoom
       --size WIDTHxHEIGHT    Set the window size (default: 1280x800; min: 320x240)
 
-    Without a window:
+    Art review:
+      --lineup               Show live models beside their illustrations
+      --nature               Show nature in the lineup
+      --kinds KIND,...       Filter by building kind (e.g. Bakery,Well)
+      --dig-stage T,S        Show a dig at tier 1-3 and stage 1-4
+      --debug-parts          Draw model parts in flat colours
+      --tune [FILE]          Watch art settings (default: assets/tune.txt)
+      --walk-lineup DIR      Capture four views per model
+      --ruins [NAME,...]     Capture ruins, optionally filtered by name
+      --turntable N          Capture 4-120 views with --walk-lineup and --kinds or --animals
+      --animals              Capture animals with --turntable
+      --sculpts              Show the source models with --animals
+
+    Native:
+      --walk-test            Run the first-person construction test
+      --dig-test             Find a ruin and complete the first dig tier
+      --portal-test          Finish a dig and travel through its portal and back
+      --max-fps N            Cap the frame rate
+      --visible              Use a normal window for captures
       --headless             Print a simulation report without opening a window
       --minutes N            Set report length in game minutes (default: 20)
       --sim-only             Time the report's simulation alone, without the transport observer
@@ -29,7 +53,34 @@ pub const HELP: str = """
 
     """
 
+@derive(Copy, Eq, Show)
+pub enum LookAt { Forest, Node(u32, u32) }
+
 pub struct Args {
+    pub resume: bool = false
+    pub menu: Option<str> = .None
+    pub walk: bool = false
+    pub walk_test: bool = false
+    pub dig_test: bool = false
+    pub portal_test: bool = false
+    pub look_at: Option<LookAt> = .None
+    pub look_up: Option<f32> = .None
+    pub circle: Option<(f32, Option<f32>)> = .None
+    pub lineup: bool = false
+    pub nature: bool = false
+    pub ruins: bool = false
+    pub ruin_names: Vec<str> = []
+    pub kinds: Vec<sim.BuildingKind> = []
+    /// Tier 1..3 and zero-based stage 0..3.
+    pub dig_stage: Option<(u8, u64)> = .None
+    pub debug_parts: bool = false
+    pub tune: Option<str> = .None
+    pub walk_lineup: Option<str> = .None
+    pub turntable: Option<u32> = .None
+    pub animals: bool = false
+    pub sculpts: bool = false
+    pub max_fps: Option<u32> = .None
+    pub visible: bool = false
     pub help: bool = false
     pub headless: bool = false
     pub sim_only: bool = false
@@ -139,9 +190,104 @@ priv fn window_size(text: str) -> Option<(u32, u32)> {
     if w < MIN_WIDTH || h < MIN_HEIGHT || w > 16384 || h > 16384 { .None } else { .Some((w, h)) }
 }
 
+priv fn unsigned_pair(text: str, flag: str, expected: str) -> (u32, u32) fails { Bad } {
+    let .Some((a, b)) = split_pair(text, ",") else { fail wants(flag, expected) }
+    let x = std.num.parse_u32(a.trim()) catch { _ => fail wants(flag, expected) }
+    let y = std.num.parse_u32(b.trim()) catch { _ => fail wants(flag, expected) }
+    (x, y)
+}
+
+priv fn circle(text: str) -> (f32, Option<f32>) fails { Bad } {
+    let bad = wants("--circle", "degrees from -360 to 360, then optionally ,steps from 0.5 to 30")
+    let parts = text.split(",")
+    let angle = std.num.parse_f32(parts[0].trim()) ?? 361.0
+    if !std.f32.is_finite(angle) || angle.abs() > 360.0 || parts.len() > 2 { fail bad }
+    if parts.len() == 1 { return (angle, .None) }
+    let steps = std.num.parse_f32(parts[1].trim()) ?? 0.0
+    if !std.f32.is_finite(steps) || steps < 0.5 || steps > 30.0 { fail bad }
+    (angle, .Some(steps))
+}
+
+priv fn building_kinds(text: str) -> Vec<sim.BuildingKind> fails { Bad } {
+    let kinds: Vec<sim.BuildingKind> = []
+    for name in text.split(",") {
+        let key = std.text.lower(name.trim())
+        let kind = for k in sim.KINDS {
+            if std.text.lower(k.name().replace(" ", "")) == key { break k }
+        } else { fail Bad { why: "--kinds: no building kind \"$name\"" } }
+        kinds.push(kind)
+    }
+    kinds
+}
+
 priv fn apply(mut args: Args, flag: str, mut it: Input) fails { Bad } {
     match flag {
         "-h" | "--help" => { args.help = true }
+        "--walk" => { args.walk = true }
+        "--walk-test" | "--dig-test" | "--portal-test" => {
+            args.walk = true
+            args.walk_test = true
+            if flag != "--walk-test" {
+                args.dig_test = true
+                args.portal_test = flag == "--portal-test"
+            }
+        }
+        "--look-at" => {
+            let text = need_value(mut it, flag)?
+            if text == "forest" {
+                args.look_at = .Some(.Forest)
+            } else {
+                let (x, y) = unsigned_pair(text, flag, "forest or X,Y on the map")?
+                args.look_at = .Some(.Node(x, y))
+            }
+        }
+        "--look-up" => {
+            let angle = std.num.parse_f32(need_value(mut it, flag)?.trim()) ?? 81.0
+            if !std.f32.is_finite(angle) || angle.abs() > 80.0 { fail wants(flag, "degrees from -80 to 80") }
+            args.look_up = .Some(angle)
+        }
+        "--circle" => { args.circle = .Some(circle(need_value(mut it, flag)?)?) }
+        "--continue" => { args.resume = true }
+        "--menu" => {
+            let page = need_value(mut it, flag)?
+            if !(page is "main" | "demos" | "new" | "load" | "save" | "options") {
+                fail wants(flag, "one of: main, demos, new, load, save, options")
+            }
+            args.menu = .Some(page)
+        }
+        "--lineup" => { args.lineup = true }
+        "--nature" => { args.nature = true }
+        "--ruins" => {
+            args.ruins = true
+            if take_value(mut it) is .Some(names) {
+                for name in names.split(",") {
+                    let key = std.text.lower(name.trim())
+                    if !key.is_empty() { args.ruin_names.push(key) }
+                }
+            }
+        }
+        "--kinds" => { args.kinds.append_move(building_kinds(need_value(mut it, flag)?)?) }
+        "--dig-stage" => {
+            let expected = "a tier from 1 to 3 and a stage from 1 to 4"
+            let (tier, stage) = unsigned_pair(need_value(mut it, flag)?, flag, expected)?
+            if tier < 1 || tier > 3 || stage < 1 || stage > 4 { fail wants(flag, expected) }
+            args.dig_stage = .Some((tier.to_u8(), stage.to_u64() - 1))
+        }
+        "--debug-parts" => { args.debug_parts = true }
+        "--tune" => { args.tune = .Some(take_value(mut it) ?? "assets/tune.txt") }
+        "--walk-lineup" => {
+            args.walk_lineup = .Some(need_value(mut it, flag)?)
+            args.walk = true
+        }
+        "--turntable" => {
+            let frames = std.num.parse_u32(need_value(mut it, flag)?) ?? 0
+            if frames < 4 || frames > 120 { fail wants(flag, "a frame count from 4 to 120") }
+            args.turntable = .Some(frames)
+        }
+        "--animals" => { args.animals = true }
+        "--sculpts" => { args.sculpts = true }
+        "--visible" => { args.visible = true }
+        "--max-fps" => { args.max_fps = .Some(positive_count(mut it, flag)?) }
         "--headless" => { args.headless = true }
         "--sim-only" => { args.sim_only = true }
         "--palette" => { args.palette = true }
@@ -185,6 +331,38 @@ priv fn apply(mut args: Args, flag: str, mut it: Input) fails { Bad } {
     }
 }
 
+/// These checks depend on later options as well as earlier ones.
+priv fn validate(mut a: Args, mut errors: Vec<str>) {
+    if a.sculpts && !a.animals {
+        errors.push("--sculpts requires --animals")
+    } else if a.animals && (a.turntable.is_none() || a.debug_parts || !a.kinds.is_empty()) {
+        errors.push("--animals needs --turntable without --kinds or --debug-parts")
+    } else if a.turntable.is_some() && (a.walk_lineup.is_none() || (!a.animals && a.kinds.is_empty()) || a.nature || a.ruins || a.lineup || a.headless || a.screenshot.is_some()) {
+        errors.push("--turntable requires --walk-lineup DIR with --kinds or --animals and no other capture modes")
+    }
+    if a.walk_test {
+        if a.headless || a.lineup || a.walk_lineup.is_some() {
+            errors.push("--walk-test, --dig-test and --portal-test cannot run with --headless, --lineup or --walk-lineup")
+        }
+        if a.seed.is_none() { a.seed = .Some("7") }
+    }
+    if a.menu == .Some("save") && !(a.resume || a.walk || a.demo.is_some() || a.seed.is_some() || a.warmup > 0) {
+        errors.push("--menu save requires a game (e.g. --demo, --seed or --continue)")
+        a.menu = .None
+    }
+    if a.resume && a.map_size.is_some() {
+        errors.push("--map-size starts a new game; --continue keeps the save's map")
+        a.map_size = .None
+    }
+    if !a.resume && a.look_at is .Some(.Node(x, y)) {
+        let size = a.map_size ?? sim.DEFAULT_MAP_SIZE
+        if x >= size || y >= size {
+            errors.push("--look-at: X,Y must be on the ${size}x$size map")
+            a.look_at = .None
+        }
+    }
+}
+
 /// Reads the arguments after the program's name (`std.os.args()`). One bad option doesn't stop the
 /// others from being read.
 pub fn parse_args(argv: [str]) -> ParseResult {
@@ -195,6 +373,7 @@ pub fn parse_args(argv: [str]) -> ParseResult {
         it.at += 1
         try { apply(mut out.args, flag, mut it)? } catch { Bad { why } => out.errors.push(why.clone()) }
     }
+    validate(mut out.args, mut out.errors)
     out
 }
 

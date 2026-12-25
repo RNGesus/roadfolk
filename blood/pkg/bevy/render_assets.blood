@@ -222,14 +222,16 @@ priv fn set_uniform_value(ctx: platform.Context, at: platform.Uniform, value: Un
 }
 
 /// Binds a material's shader, state, textures and uniforms. `None` for a material this app doesn't
-/// have.
-priv fn use_material(ctx: platform.Context, assets: RenderAssets, id: u32, projection: [f32; 16]) -> Option<GpuShader> needs { platform.Gpu } {
+/// have. 3D batches set their own blend, depth and culling state.
+priv fn use_material(ctx: platform.Context, assets: RenderAssets, id: u32, projection: [f32; 16], apply_pipeline: bool = true) -> Option<GpuShader> needs { platform.Gpu } {
     let .Some(m) = slot(assets.materials, id) else { return .None }
     let .Some(shader) = slot(assets.shaders, m.asset.shader.id) else { return .None }
     ctx.use_shader(shader.shader)
-    ctx.set_blend_mode(m.asset.blend)
-    ctx.set_depth_state(m.asset.depth_test, m.asset.depth_write)
-    ctx.set_cull_mode(m.asset.cull)
+    if apply_pipeline {
+        ctx.set_blend_mode(m.asset.blend)
+        ctx.set_depth_state(m.asset.depth_test, m.asset.depth_write)
+        ctx.set_cull_mode(m.asset.cull)
+    }
     ctx.set_uniform_mat4(shader.projection, projection)
     for i in 0..m.uniforms.len() { set_uniform_value(ctx, m.uniforms[i], m.asset.uniforms[i].1) }
     for i in 0..m.textures.len() {

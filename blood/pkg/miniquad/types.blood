@@ -39,8 +39,9 @@ pub struct TextureParams {
 }
 
 /// `Alpha` is `(SrcAlpha, OneMinusSrcAlpha)` for colour and alpha alike, macroquad's default.
+/// `Contact` multiplies destination RGB by one minus source RGB and preserves destination alpha.
 @derive(Copy, Eq, Show)
-pub enum BlendMode { None, Alpha, Premultiplied, Additive }
+pub enum BlendMode { None, Alpha, Premultiplied, Additive, Contact }
 
 /// The side of counter-clockwise triangles to skip.
 @derive(Copy, Eq, Show)
@@ -112,3 +113,11 @@ priv enum BufferKind {
 /// A vertex or an index buffer on the GPU.
 @derive(Copy, Eq, Show)
 pub struct BufferId { priv kind: BufferKind }
+
+/// Immutable lit vertices and 32-bit triangle indices, uploaded together.
+@derive(Copy, Eq, Show)
+pub struct MeshBuffer {
+    priv vertices: platform.VertexBuffer,
+    priv indices: platform.IndexBuffer,
+    pub index_count: u32,
+}

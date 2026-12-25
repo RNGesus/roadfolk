@@ -719,3 +719,110 @@ test "an app runs in a window until a system ends it, and its last frame reads b
         app.close()
     }
 }
+
+priv const INSTANCE_FRAGMENT: str = r"#version 100
+precision mediump float;
+uniform vec4 Tint;
+void main() { gl_FragColor = Tint; }"
+
+test "3D depth, contacts, billboards and HUD agree on screen and through MSAA" {
+    provide { platform.Gpu } {
+        let app = App.new(())
+        app.init_headless(96, 96)?
+        let cam = app.commands.spawn()
+        app.commands.insert_camera3d(cam, Camera3d {
+            position: math.Vec3.ZERO, target: math.Vec3.NEG_Z, fovy: std.f32.PI * 0.5,
+            viewport: .Some((0, 32, 64, 64)), clear_color: .Some(Color.from_rgba8(20, 40, 60)),
+        })
+        let vertices = [platform.LitVertex { x, y, z: 0.0, u: 0.0, v: 0.0, nz: 1.0 }
+            for (x, y) in [(-0.5f32, -0.5f32), (0.5f32, -0.5f32), (0.5f32, 0.5f32), (-0.5f32, 0.5f32)]]
+        let mesh = app.world.assets.add_lit_mesh(move vertices, .U32([0, 1, 2, 0, 2, 3]))
+        let shader = app.world.assets.add_shader(DEFAULT_VERTEX, INSTANCE_FRAGMENT)
+        let material = app.world.assets.add_material(MaterialAsset { shader })
+        // Insert the contact first. It must multiply the nearer red surface after both meshes.
+        let contact = app.commands.spawn()
+        app.commands.insert_transform3d(contact, Transform3d { position: math.Vec3.new(-0.1875, 0.0, -0.75), scale: math.Vec3.splat(0.2) })
+        app.commands.insert_lit_mesh3d(contact, LitMesh3d {
+            mesh, material, layer: 80, blend: .Contact, depth_write: false, uniforms: [("Tint", .Vec4(0.5, 0.0, 0.0, 0.0))],
+        })
+        let near = app.commands.spawn()
+        app.commands.insert_transform3d(near, Transform3d { position: math.Vec3.NEG_Z })
+        app.commands.insert_lit_mesh3d(near, LitMesh3d {
+            mesh, material, layer: 10, cull: .Back, uniforms: [("Tint", .Vec4(1.0, 0.0, 0.0, 1.0))],
+        })
+        let far = app.commands.spawn()
+        app.commands.insert_transform3d(far, Transform3d { position: math.Vec3.new(0.0, 0.0, -2.0), scale: math.Vec3.splat(3.0) })
+        app.commands.insert_lit_mesh3d(far, LitMesh3d {
+            mesh, material, layer: 20, uniforms: [("Tint", .Vec4(0.0, 1.0, 0.0, 1.0))],
+        })
+        let blue = app.world.assets.add_texture(1, 1, [0, 0, 255, 255])
+        let actor = app.commands.spawn()
+        app.commands.insert_billboard3d(actor, Billboard3d { position: math.Vec3.new(0.125, 0.125, -0.5), size: (0.125, 0.125), texture: blue })
+        let hidden = app.commands.spawn()
+        app.commands.insert_billboard3d(hidden, Billboard3d { position: math.Vec3.new(0.0, 0.0, -1.5), size: (0.5, 0.5), texture: blue, bottom_anchored: false })
+        let hud = app.commands.spawn()
+        app.commands.insert_ui(hud, UiNode { rect: Rect.new(28.0, 36.0, 60.0, 8.0), bg_color: Color.WHITE })
+        app.commands.flush(mut app.world)
+        let rgba: Vec<u8> = []
+        for pipeline in [RenderPipelineConfig.Direct, .PostProcess(PostProcess { samples: 4 })] {
+            app.world.render_config.pipeline = pipeline
+            app.update_once()?
+            let _ = app.read_framebuffer_rgba(mut rgba)?
+            assert pixel(rgba, 96, 32, 32) == 0xff0000
+            assert pixel(rgba, 96, 12, 32) == 0x00ff00
+            assert pixel(rgba, 96, 24, 32) is 0x7f0000 | 0x800000
+            assert pixel(rgba, 96, 40, 20) == 0x0000ff
+            assert pixel(rgba, 96, 40, 28) == 0xff0000
+            assert pixel(rgba, 96, 32, 40) == 0xffffff && pixel(rgba, 96, 80, 40) == 0xffffff
+            assert pixel(rgba, 96, 32, 80) == 0x14283c
+            assert app.stats().sprites == 2 && app.stats().batches == 5
+        }
+        app.commands.despawn(cam)
+        app.commands.despawn(near)
+        app.commands.despawn(actor)
+        app.commands.flush(mut app.world)
+        assert !app.world.cameras3d.contains(cam) && !app.world.transforms3d.contains(near)
+        assert !app.world.lit_meshes3d.contains(near) && !app.world.billboards3d.contains(actor)
+        app.update_once()?
+        let _ = app.read_framebuffer_rgba(mut rgba)?
+        assert pixel(rgba, 96, 32, 32) == 0 && pixel(rgba, 96, 32, 40) == 0xffffff
+        app.close()
+    }
+}
+
+test "baking through App preserves raw alpha and resets the color mask for rendering" {
+    provide { platform.Gpu } {
+        let app = App.new(())
+        assert (try app.clear_depth(1.0)) is .Err(platform.Error { kind: .Context, .. })
+        app.init_headless(16, 16)?
+        let target = app.raw_gpu()?.create_render_target(8, 8, platform.TargetOptions { depth: true })?
+        app.raw_gpu()?.bind_render_target(target)?
+        app.raw_gpu()?.clear(1.0, 0.0, 0.0, 0.25)
+        app.set_color_mask(platform.ColorMask.NONE)?
+        app.clear_depth(0.5)?
+        app.set_blend_mode(.Contact)?
+        let bytes: Vec<u8> = []
+        app.read_target_rgba_raw(target, 1, 1, 1, 1, mut bytes)?
+        assert bytes == [255, 0, 0, 64]
+        let tex = app.raw_gpu()?.target_texture(target)
+        let image = app.world.assets.import_texture(tex, 8, 8)
+        let hud = app.world.spawn()
+        assert app.world.insert_ui(hud, UiNode { rect: Rect.new(0.0, 0.0, 16.0, 16.0), image: .Some(image) })
+        app.update_once()?
+        let _ = app.read_framebuffer_rgba(mut bytes)?
+        assert pixel(bytes, 16, 8, 8) == 0x400000
+        app.close()
+    }
+}
+
+test "walk transforms pitch locally then turn around world Z, or use an explicit matrix" {
+    let t = Transform3d {
+        position: math.Vec3.new(2.0, 3.0, 4.0), scale: math.Vec3.new(2.0, 3.0, 4.0),
+        yaw: std.f32.PI * 0.5, pitch: std.f32.PI * 0.5,
+    }
+    let m = t.model_matrix()
+    assert (m[1] - 2.0).abs() < 0.0001 && (m[6] - 3.0).abs() < 0.0001 && (m[8] - 4.0).abs() < 0.0001
+    assert (m[12], m[13], m[14]) == (2.0, 3.0, 4.0)
+    t.matrix = .Some(IDENTITY)
+    assert t.model_matrix() == IDENTITY
+}

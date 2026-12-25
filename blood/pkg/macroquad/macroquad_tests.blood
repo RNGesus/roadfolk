@@ -624,3 +624,65 @@ test "a window opens and draws frames" {
         ctx.close()
     }
 }
+
+test "perspective mesh survives a pass switch and occludes a farther billboard" {
+    provide { platform.Gpu } {
+        let ctx = Context.new_headless(64, 64)?
+        let rt = RenderTarget.new(ctx, 64, 64, RenderTargetParams { depth: true, sample_count: 4 })?
+        let cam = Camera3D { position: math.Vec3.ZERO, target: math.Vec3.NEG_Z, fovy: std.f32.PI * 0.5, render_target: .Some(rt) }
+        let vertices = [platform.LitVertex { x, y, z: 0.0, u: 0.0, v: 0.0, g: 0, b: 0, nz: 1.0 }
+            for (x, y) in [(-0.5f32, -0.5f32), (0.5f32, -0.5f32), (0.5f32, 0.5f32), (-0.5f32, 0.5f32)]]
+        assert (try ctx.quad.new_mesh_buffer(vertices, [0, 4, 1])) is .Err(_)
+        let buf = ctx.quad.new_mesh_buffer(vertices, [0, 1, 2, 0, 2, 3])?
+        let blue = Texture2D.from_rgba8(ctx, 1, 1, [0, 0, 255, 255])?
+        ctx.draw_rectangle(0.0, 0.0, 8.0, 8.0, WHITE)
+        ctx.set_camera_3d(cam)
+        ctx.clear_background(BLANK)
+        ctx.set_cull_face(.Back)
+        let model = IDENTITY
+        model[14] = -1.0
+        ctx.set_model_matrix(model)
+        ctx.draw_mesh_buffer(buf)
+        ctx.set_default_camera()
+        assert screen_pixel(mut ctx, 4, 4)? == 0xffffff
+        ctx.set_camera_3d(cam)
+        ctx.draw_billboard_3d(blue, math.Vec3.new(0.0, 0.0, -2.0), (3.0, 3.0))
+        let rgba: Vec<u8> = []
+        ctx.read_target_rgba_raw(rt, 0, 0, 64, 64, mut rgba)?
+        assert pixel(rgba, 64, 32, 32) == 0xff0000 && pixel(rgba, 64, 12, 32) == 0x0000ff
+        assert rgba[3] == 0
+        ctx.set_depth_state(true, false)
+        ctx.clear_depth(1.0)
+        ctx.draw_billboard_3d(blue, math.Vec3.new(0.0, 0.0, -2.0), (3.0, 3.0))
+        ctx.read_target_rgba_raw(rt, 32, 32, 1, 1, mut rgba)?
+        assert rgba == [0, 0, 255, 255]
+        ctx.quad.delete_mesh_buffer(buf)
+        ctx.close()
+    }
+}
+
+test "orthographic contact preserves alpha and camera changes reset masks, clipping and depth" {
+    provide { platform.Gpu } {
+        let ctx = Context.new_headless(32, 32)?
+        let rt = RenderTarget.new(ctx, 32, 32, RenderTargetParams { depth: true })?
+        let white = Texture2D.from_rgba8(ctx, 1, 1, [255, 255, 255, 255])?
+        ctx.set_camera_3d(Camera3D { projection: .Orthographic, fovy: 2.0, render_target: .Some(rt), viewport: .Some((0, 0, 16, 16)) })
+        ctx.clear_background(Color.from_rgba(255, 255, 255, 73))
+        ctx.set_blend_mode(.Contact)
+        ctx.set_depth_state(true, false)
+        ctx.draw_billboard_3d(white, math.Vec3.ZERO, (2.0, 2.0), Color.from_rgba(64, 128, 0, 0))
+        ctx.set_color_mask(platform.ColorMask.NONE)
+        ctx.clear_background(BLACK)
+        ctx.quad.apply_scissor_rect(0, 0, 1, 1)
+        ctx.set_cull_face(.Front)
+        ctx.set_default_camera()
+        ctx.draw_rectangle(0.0, 0.0, 32.0, 32.0, WHITE)
+        let rgba: Vec<u8> = []
+        ctx.read_target_rgba_raw(rt, 8, 8, 1, 1, mut rgba)?
+        assert rgba == [191, 127, 255, 73]
+        ctx.read_target_rgba_raw(rt, 8, 24, 1, 1, mut rgba)?
+        assert rgba == [255, 255, 255, 73]
+        assert screen_pixel(mut ctx, 29, 29)? == 0xffffff
+        ctx.close()
+    }
+}
