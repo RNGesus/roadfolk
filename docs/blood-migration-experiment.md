@@ -6,6 +6,13 @@ Comparison of the original Rust implementation against three full-parity Blood `
 - **Toolchains:** Rust `1.100.1` vs Blood `0.0.23` with LLVM `clang-19` (`19.1.7`) and `clang-22` (`22.1.8`).
 - **Outcome:** Selected **Native Blood** as the sole codebase (`quad`, `ecs`, `miniquad`, `macroquad`, `bevy`, and Rust retired after the benchmark pass).
 
+## Journey Summary
+
+- **Planned:** Test migrating Roadfolk from Rust to Blood by building three full-parity versions (Macroquad-style, Bevy/ECS-style, Native Blood) on Linux and WebAssembly.
+- **Tried:** Ported the deterministic sim, 3D baked models, first-person walk, and WebGL2 host; rejected painting stand-ins for real model parity; benchmarked LTO and clang-19 vs clang-22.
+- **Decided:** Go all-in on **Native Blood** + LLVM 22 and retire Rust and the two framework ports. Sim is 17–28% faster than Rust, draw calls dropped to 19/frame, browser runs at 3 ms, and code shrank 20–56%.
+- **Landed:** Native Blood is now the root codebase; finishing art tools, fast debug tests, property tests, and smoother web walk loading.
+
 ## Headline Metrics
 
 | Metric | Result | Notes |
