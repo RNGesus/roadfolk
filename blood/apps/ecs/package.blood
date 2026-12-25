@@ -3,7 +3,7 @@ Package {
     name: "ecs"
     entry: "ecs.main"
     src: "."
-    caps: [.Fs, .Env, .Stdio, .Clock]
+    caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler]
     deps: [
         Dep { name: "sim" }
         Dep { name: "vox" }

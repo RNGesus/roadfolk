@@ -1,0 +1,151 @@
+/// The title screen, the game menu and the corner note. `shell` has the rules of every page; the
+/// system here gives it keys, typing and clicks, and leaves what needs files to `main`.
+namespace ecs
+
+pub struct Front {
+    pub menu: shell.Menu = closed_menu()
+    /// For `main` to carry out between frames, in order.
+    pub requests: Vec<shell.Action> = []
+    /// The save whose map the page wants to show, for `main` to read.
+    pub wanted: Option<shell.Slot> = .None
+    /// Where saves are, as the options page tells it.
+    pub location: str = ""
+    /// The wall clock when the app's clock was at 0, in seconds.
+    pub started: f64 = 0.0
+    /// What was copied last. `platform` has no system clipboard, so it stays within the game.
+    pub clipboard: str = ""
+    pub changes: u64 = 0
+    /// The menu had this frame's keys and clicks, even if it is closed by now.
+    priv had_input: bool = false
+    priv sketch: Option<Sketch> = .None
+    /// What `sketch` shows.
+    priv sketch_of: str = ""
+    priv note: str = ""
+    priv note_until: f64 = 0.0
+}
+
+/// No menu: straight into the game, nothing saved.
+priv fn closed_menu() -> shell.Menu {
+    let m = shell.Menu.new(shell.Options {}, false)
+    m.page = .None
+    m
+}
+
+pub fn menu_plugin(mut app: bevy.App<Game>) { app.add_systems(.PreUpdate, run_front) }
+
+pub fn Front.is_playing(f: Front) -> bool { f.menu.page.is_none() }
+
+/// Whether keys and clicks are for the game.
+pub fn Front.has_input(f: Front) -> bool { f.is_playing() && !f.had_input }
+
+pub fn Front.mode(f: Front) -> shell.Mode { f.menu.mode() }
+
+/// The time `shell` works with, from the app's.
+pub fn Front.clock(f: Front, now: f64) -> f64 { f.started + now }
+
+pub fn Front.open_menu(mut f: Front, now: f64) {
+    let time = f.clock(now)
+    let _ = f.menu.open(.Main, time)
+    f.changes += 1
+}
+
+/// A few words in the corner, over menus too.
+pub fn Front.tell(mut f: Front, move text: str, now: f64, secs: f64) {
+    f.note = text
+    f.note_until = now + secs
+    f.changes += 1
+}
+
+priv fn Front.apply(mut f: Front, control: shell.Control, now: f64) {
+    let time = f.clock(now)
+    let action = f.menu.apply(control, time)
+    f.changes += 1
+    if action is .Copy(text) { f.clipboard = text.clone() }
+    f.requests.push(move action)
+}
+
+priv fn run_front(mut world: bevy.EcsWorld, mut game: Game, mut _commands: bevy.Commands) {
+    let now = world.time.elapsed_secs
+    let front = std.mem.replace(mut game.front, Front {})
+    front.had_input = !front.is_playing()
+    if front.menu.tick_autosave(world.time.delta_secs.to_f64(), game.ui.paused) { front.requests.push(.Save { slot: .Auto, name: "" }) }
+    if front.had_input {
+        type_field(world.input, mut front, now)
+        for (key, control) in MENU_KEYS { if world.input.just_pressed(key) { front.apply(control, now) } }
+        if world.input.mouse_just_pressed(.Left) && front_layout(world, front, game) is .Some(l) && l.hit(world.input.mouse_pos.0, world.input.mouse_pos.1) is .Some(control) { front.apply(control, now) }
+        game.ui.scale = std.f32.clamp(front.menu.options.scale(game.ui.scale_without_options), MIN_SCALE, MAX_SCALE)
+        draw_sketch_of_page(mut world.assets, mut front, game)
+        if front.mode() == .Attract {
+            let hq = game.hq_pos()
+            let c = shell.attract_camera([hq.x, hq.y], now)
+            game.look_at(CameraJump { x: c.x, y: c.y, zoom: .Some(c.zoom) })
+        }
+    }
+    game.front = front
+}
+
+priv const MENU_KEYS: [(platform.Key, shell.Control); 5] = [
+    (.Escape, .Back), (.Enter, .Enter), (.KeypadEnter, .Enter), (.Up, .Up), (.Down, .Down)
+]
+
+/// The page's text field always has the keyboard: a seed, or the name of a save.
+priv fn type_field(input: bevy.InputState, mut front: Front, now: f64) {
+    let kind: shell.FieldKind = if front.menu.page == .Some(.New) && front.menu.new_game.random { .Seed } else if front.menu.page == .Some(.Save) { .Name } else { return }
+    let time = front.clock(now)
+    let with_control = either(input, .LeftControl, .RightControl)
+    let typed = ""
+    if !with_control { for c in input.chars { if c >= 32 && c != 127 { typed.push(std.text.from_scalar(c)) } } }
+    let pasted = (with_control && input.just_pressed(.V)) || (either(input, .LeftShift, .RightShift) && input.just_pressed(.Insert))
+    if pasted { typed = front.clipboard.clone() }
+    if kind == .Seed && with_control && input.just_pressed(.C) { front.apply(.CopySeed, now) }
+    let rub: shell.Backspace = if input.just_pressed(.Backspace) { if with_control { .Clear } else { .Press } } else if input.pressed(.Backspace) { .Hold } else { .Release }
+    if kind == .Seed {
+        front.menu.new_game.seed.insert(typed, kind, pasted)
+        front.menu.new_game.seed.backspace(rub, time)
+    } else {
+        front.menu.name.insert(typed, kind, pasted)
+        front.menu.name.backspace(rub, time)
+    }
+}
+
+// --------------------------------------------------------------- pictures
+
+/// Makes the map the page shows, once for each seed, size or slot.
+priv fn draw_sketch_of_page(mut a: bevy.Assets, mut front: Front, game: Game) {
+    let wanted = front.menu.preview()
+    let name = match wanted {
+        .Map { seed, size } => "map $seed $size"
+        .Saved(slot) => "slot ${slot.index()}"
+        .Current => "current"
+        .Message(_) => "message"
+        .None => ""
+    }
+    if name == front.sketch_of { return }
+    front.sketch_of = name
+    front.wanted = .None
+    front.drop_sketch(mut a)
+    match wanted {
+        .Map { seed, size } => front.show_world(mut a, sim.World.with_size(seed, size))
+        .Current => front.show_world(mut a, game.sim)
+        .Saved(slot) => { front.wanted = .Some(slot) }
+        _ => {}
+    }
+}
+
+priv fn Front.drop_sketch(mut f: Front, mut a: bevy.Assets) {
+    if std.mem.take(mut f.sketch) is .Some(old) {
+        a.destroy_texture(old.land)
+        a.destroy_texture(old.banner)
+    }
+    f.changes += 1
+}
+
+/// Shows the map of `world` on the page, for example of the save that `main` has read.
+pub fn Front.show_world(mut f: Front, mut a: bevy.Assets, world: sim.World) {
+    f.drop_sketch(mut a)
+    let sketch = sketch_world(mut a, world)
+    f.sketch = .Some(sketch)
+}
+
+/// Has the page's map made again, after its slot changed.
+pub fn Front.forget_sketch(mut f: Front) { f.sketch_of = "" }

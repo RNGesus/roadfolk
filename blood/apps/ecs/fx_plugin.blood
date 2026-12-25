@@ -1,0 +1,46 @@
+/// Smoke, steam, sparks, dust and the glow of fires. `fx` moves the particles; each one in sight is a
+/// `Sprite` entity with a `ParticleLink`, drawn right after its building.
+namespace ecs
+
+pub fn fx_plugin(mut app: bevy.App<Game>) { app.add_systems(.Update, puff) }
+
+/// Real seconds that pass on the map: smoke at 16 times its pace would be a jet.
+priv fn map_seconds(world: bevy.EcsWorld) -> f32 { if world.fixed_time.speed == 0.0 { 0.0 } else { std.f32.min(world.time.delta_secs, 0.1) } }
+
+priv fn puff(mut world: bevy.EcsWorld, mut game: Game, mut _commands: bevy.Commands) {
+    if game.walking.is_some() { return }
+    let clouds = std.mem.replace(mut game.clouds, fx.Fx.new())
+    let w: view sim.World = game.sim
+    clouds.update(w.buildings.len(), map_seconds(world)) { b, out => emit(game, w.buildings[b], mut out) }
+    game.clouds = clouds
+}
+
+/// Where a finished building smokes, and how hard. The hearth of the headquarters is always lit;
+/// trades smoke while they work.
+priv fn emit(game: Game, b: sim.Building, mut out: Vec<(live3d.Emit, math.Vec2)>) -> Option<f32> {
+    if !b.is_active() { return .None }
+    let .Some(bank) = game.studio.bank else { return .None }
+    let .Some(model) = bank.building(b.kind) else { return .None }
+    if model.emitters.is_empty() { return .None }
+    for e in model.emitters { out.push(e) }
+    .Some(if b.kind == .Headquarters || b.work_timer > 0 { 1.0 } else { 0.0 })
+}
+
+/// The particles of building `id`, standing on `node`, from depth `z` on.
+priv fn show_particles(mut world: bevy.EcsWorld, mut game: Game, mut commands: bevy.Commands, id: u32, node: math.Vec2, z: f32) {
+    let dots: Vec<fx.Draw> = []
+    if game.studio.bank is .Some(bank) && bank.building(game.sim.buildings[id].kind) is .Some(model) {
+        game.clouds.draw(id.to_u64(), math.Vec2.ZERO, 1.0, model.emitters, mut dots)
+    }
+    for i in 0..std.num.min(dots.len(), PART_BILL - PART_PARTICLES) {
+        let d = dots[i]
+        let (dot, middle, radius) = match d.shape {
+            .Soft => (Dot.Soft, d.pos, d.size)
+            .Circle => (Dot.Disc, d.pos, d.size)
+            .Square => (Dot.Square, d.pos.add(math.Vec2.splat(d.size * 0.5)), d.size * 0.5)
+        }
+        let at = bevy.Transform2d.from_xyz(node.x + middle.x, node.y + middle.y, z + i.to_f32())
+        let shown = show(mut world, mut game.links, mut commands, part_key(.Building, id, PART_PARTICLES + i), at, .Picture(dot_look(game.art, dot, radius, d.color)))
+        if shown.is_new { game.links.particles.insert(shown.entity, ParticleLink { building: id }, world.change_tick) }
+    }
+}

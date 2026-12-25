@@ -1,0 +1,311 @@
+/// Where the pictures come from: `bake` renders every model once on the GPU, `pixfolk` draws the
+/// settlers, animals and wares pixel by pixel, and the mill is rendered again each frame because its
+/// sails and cloth move. Systems can't reach the GPU, so `main` calls this between frames, and what it
+/// makes goes to `bevy.Assets` and into `Art`.
+namespace ecs
+
+pub struct Studio {
+    /// The models, also for where their chimneys and pens are. None without a GPU.
+    pub bank: Option<bake.ModelBank> = .None
+    priv miller: Option<bake.MillRenderer> = .None
+    priv targets: Vec<MillTarget> = []
+    priv models: Sheet = Sheet { filter: .Linear, gap: 16 }
+    priv folk: Sheet = Sheet { filter: .Crisp, gap: 4 }
+}
+
+/// A mill's own copy of what `bake.MillRenderer` draws, which it reuses for the next one.
+@derive(Copy)
+priv struct MillTarget {
+    side: u32
+    body: platform.RenderTarget
+    shadow: platform.RenderTarget
+}
+
+/// A mill as it looks this frame.
+pub struct MillPicture {
+    pub building: u32
+    pub texture: bevy.TextureHandle
+    /// The texture's width and height.
+    pub side: f32
+    pub tint: math.Vec3
+    pub shadow: bevy.TextureHandle
+    /// For a mill at the origin.
+    pub spot: Spot
+    pub shadow_spot: Spot
+}
+
+// ------------------------------------------------------------------ sheets
+
+priv const SHEET: u32 = 2048
+
+/// Fills square textures with pictures, row by row, opening another when one is full.
+priv struct Sheet {
+    filter: platform.Filter
+    /// Empty pixels between pictures, or their smaller mipmaps would mix.
+    gap: u32
+    texture: Option<bevy.TextureHandle> = .None
+    rgba: Vec<u8> = []
+    /// What the texture doesn't have yet: left, top, width and height.
+    fresh: Vec<[u32; 4]> = []
+    x: u32 = 0
+    y: u32 = 0
+    row_h: u32 = 0
+}
+
+priv fn Sheet.put(mut s: Sheet, mut a: bevy.Assets, w: u32, h: u32, rgba: [u8]) -> Piece {
+    let gap = s.gap
+    let size = SHEET
+    if s.x + w + 2 * gap > size {
+        s.x = 0
+        s.y += s.row_h + gap
+        s.row_h = 0
+    }
+    if s.texture.is_none() || s.y + h + 2 * gap > size {
+        s.flush(mut a)
+        s.rgba = Vec.filled((size * size).to_u64() * 4, 0)
+        s.texture = .Some(a.add_texture(size, size, s.rgba.clone(), platform.TextureOptions { filter: s.filter, mipmaps: true }))
+        s.x = 0
+        s.y = 0
+        s.row_h = 0
+    }
+    let left = s.x + gap
+    let top = s.y + gap
+    let row = w.to_u64() * 4
+    for y in 0..h.to_u64() { s.rgba.copy_from_slice(((top.to_u64() + y) * size.to_u64() + left.to_u64()) * 4, rgba, y * row, row) }
+    s.fresh.push([left, top, w, h])
+    s.x += w + gap
+    s.row_h = std.num.max(s.row_h, h)
+    Piece { texture: s.texture ?? bevy.TextureHandle.WHITE, rect: bevy.Rect.new(left.to_f32(), top.to_f32(), w.to_f32(), h.to_f32()), sheet: size.to_f32() }
+}
+
+/// Uploads what is new: many pictures as the whole sheet at once, a few one by one.
+priv fn Sheet.flush(mut s: Sheet, mut a: bevy.Assets) {
+    let .Some(texture) = s.texture else { return }
+    if s.fresh.len() > 4 {
+        a.update_texture(texture, 0, 0, SHEET, SHEET, s.rgba.clone())
+    } else {
+        for r in s.fresh {
+            let row = r[2].to_u64() * 4
+            let part: Vec<u8> = Vec.filled(row * r[3].to_u64(), 0)
+            for y in 0..r[3].to_u64() { part.copy_from_slice(y * row, s.rgba, ((r[1].to_u64() + y) * SHEET.to_u64() + r[0].to_u64()) * 4, row) }
+            a.update_texture(texture, r[0], r[1], r[2], r[3], part)
+        }
+    }
+    s.fresh.clear()
+}
+
+// ------------------------------------------------------------------ models
+
+/// Sets the ovens up for the world in `game`. `linen` is the PNG of the mill's sailcloth.
+pub fn open_studio(mut app: bevy.App<Game>, linen: [u8]) needs { platform.Gpu } fails { platform.Error } {
+    let .Some(ctx) = std.mem.take(mut app.gpu) else { return }
+    let bank = bake.ModelBank.new(mut ctx)?
+    bank.queue_for_world(app.resources.sim)
+    app.resources.studio.bank = .Some(bank)
+    app.resources.studio.miller = .Some(bake.MillRenderer.new(mut ctx, linen)?)
+    app.gpu = .Some(ctx)
+}
+
+/// Draws everyone who walks and everything they carry, on every core there is.
+pub fn draw_folk(mut app: bevy.App<Game>) needs { std.tasks.Tasks } {
+    if !app.resources.art.figures.is_empty() { return }
+    let baked = std.tasks.par_map_dynamic(pixfolk.jobs(), 4, { job => job.bake() })
+    for b in baked {
+        let figure = FigurePrint { bodies: [cut_figure(mut app.world.assets, mut app.resources.studio.folk, im) for im in b.bodies] }
+        if b.shirt is .Some(shirt) { figure.shirt = .Some(cut_figure(mut app.world.assets, mut app.resources.studio.folk, shirt)) }
+        app.resources.art.figures.push(figure)
+    }
+    app.resources.studio.folk.flush(mut app.world.assets)
+}
+
+/// Bakes everything the world needs, for captures.
+pub fn bake_all(mut app: bevy.App<Game>) needs { platform.Gpu, std.tasks.Tasks } fails { platform.Error } {
+    let .Some(ctx) = std.mem.take(mut app.gpu) else { return }
+    if std.mem.take(mut app.resources.studio.bank) is .Some(bank) {
+        bank.want_ruins(app.resources.sim)
+        bank.finish_baking(mut ctx)?
+        app.resources.studio.bank = .Some(bank)
+    }
+    app.gpu = .Some(ctx)
+    draw_folk(mut app)
+    print_ready(mut app.world.assets, mut app.resources)
+    if app.resources.debug_parts { colour_parts(mut app)? }
+}
+
+/// `--debug-parts`: replaces the pictures of the buildings that stand by ones with
+/// every part in a colour of its own.
+pub fn colour_parts(mut app: bevy.App<Game>) needs { platform.Gpu } fails { platform.Error } {
+    let .Some(ctx) = std.mem.take(mut app.gpu) else { return }
+    let baker = bake.Baker.new(mut ctx)?
+    let size = app.resources.sim.hq_size()
+    for kind in standing_kinds(app.resources.sim) {
+        let .Some(model) = live3d.model(kind, size) else { continue }
+        let sprite = baker.bake_model(mut ctx, move model, true)?
+        let print = print_model(mut app.world.assets, mut app.resources.studio.models, sprite)
+        app.resources.art.prints.insert(bake.building_key(kind, size), print)
+    }
+    app.resources.studio.models.flush(mut app.world.assets)
+    baker.destroy(mut ctx)
+    app.gpu = .Some(ctx)
+}
+
+priv fn standing_kinds(w: sim.World) -> Vec<sim.BuildingKind> {
+    let kinds: Vec<sim.BuildingKind> = []
+    for b in w.buildings { if !kinds.contains(b.kind) { kinds.push(b.kind) } }
+    kinds
+}
+
+/// Bakes for about `budget_ms`, between two frames of a running game. False once all is done.
+pub fn bake_some(mut app: bevy.App<Game>, budget_ms: u64) -> bool needs { platform.Gpu } fails { platform.Error } {
+    let until = platform.now_ns() + budget_ms * 1_000_000
+    let .Some(ctx) = std.mem.take(mut app.gpu) else { return false }
+    let is_busy = false
+    if std.mem.take(mut app.resources.studio.bank) is .Some(bank) {
+        bank.want_ruins(app.resources.sim)
+        is_busy = true
+        while is_busy && platform.now_ns() < until { is_busy = bank.step(mut ctx, 1)? }
+        app.resources.studio.bank = .Some(bank)
+    }
+    app.gpu = .Some(ctx)
+    print_ready(mut app.world.assets, mut app.resources)
+    is_busy
+}
+
+/// Puts what was baked since the last time on the sheets and in the book.
+priv fn print_ready(mut a: bevy.Assets, mut game: Game) {
+    if std.mem.take(mut game.studio.bank) is .Some(bank) {
+        for key in bank.take_ready() {
+            if bank.get(key) is .Some(sprite) { game.art.prints.insert(key, print_model(mut a, mut game.studio.models, sprite)) }
+        }
+        game.studio.models.flush(mut a)
+        game.studio.bank = .Some(bank)
+    }
+}
+
+priv fn cut_figure(mut a: bevy.Assets, mut sheet: Sheet, im: pixfolk.PixelImage) -> Cut {
+    Cut { piece: sheet.put(mut a, im.width, im.height, im.rgba), anchor: math.Vec2.new(im.anchor_x, im.anchor_y), density: im.density }
+}
+
+priv fn print_model(mut a: bevy.Assets, mut sheet: Sheet, sprite: bake.BakedSprite) -> Print {
+    let w = sprite.width
+    let h = sprite.height
+    let poses: Vec<Pose> = []
+    let rest = Pose { body: sheet.put(mut a, w, h, sprite.rgba) }
+    if sprite.surface_rgba is .Some(surface) { rest.surface = .Some(sheet.put(mut a, w, h, surface)) }
+    poses.push(rest)
+    for frame in sprite.frames {
+        let pose = Pose { body: sheet.put(mut a, w, h, frame.rgba) }
+        if frame.surface_rgba is .Some(surface) { pose.surface = .Some(sheet.put(mut a, w, h, surface)) }
+        poses.push(pose)
+    }
+    let flat = sunlight.Corner { at: math.Vec2.ZERO, uv: math.Vec2.ZERO }
+    let print = Print {
+        width: w.to_f32()
+        height: h.to_f32()
+        anchor: math.Vec2.new(sprite.anchor_x, sprite.anchor_y)
+        px_per_world: sprite.px_per_world
+        top: sprite.top
+        poses
+        cycle: sprite.cycle
+        shade_quad: [flat; 4]
+    }
+    if sprite.shadow is .Some(shade) {
+        print.shade = .Some(a.add_texture(sunlight.WIDTH.to_u32(), sunlight.SIDE.to_u32(), shade.pixels.clone(), platform.TextureOptions { filter: .Linear }))
+        print.shade_quad = shade.quad(math.Vec2.ZERO, 1.0)
+    }
+    print
+}
+
+// ------------------------------------------------------------------- mills
+
+/// Asks for a new mill at rest at noon, for the palette and the ghost at the mouse.
+priv const MODEL_MILL: u32 = std.u32.MAX
+
+priv fn mill_picture(game: Game, building: u32) -> Option<MillPicture> {
+    for m in game.mills { if m.building == building { return .Some(m.clone()) } }
+    .None
+}
+
+/// Renders every mill in sight as it stands now. Call it before each frame.
+pub fn render_mills(mut app: bevy.App<Game>) needs { platform.Gpu } fails { platform.Error } {
+    let wanted = std.mem.take(mut app.resources.mills_seen)
+    if wanted.is_empty() { return }
+    let .Some(ctx) = std.mem.take(mut app.gpu) else { return }
+    let zoom = view_of(app.world, app.resources).z()
+    let light = sunlight.Light.at(app.resources.sim.tick)
+    if std.mem.take(mut app.resources.studio.miller) is .Some(miller) {
+        for i in 0..wanted.len() {
+            let id = wanted[i]
+            let shot = if id == MODEL_MILL {
+                miller.render(mut ctx, math.Vec2.ZERO, zoom, 0.9, sunlight.Light.at(0))?
+            } else {
+                miller.render(mut ctx, math.Vec2.ZERO, zoom, sail_angle(app.resources, id), light, sunlight.condition(app.resources.sim, app.resources.sim.buildings[id]))?
+            }
+            let target = mill_target(ctx, mut app.resources.studio.targets, i, shot.side)?
+            ctx.resolve_msaa(shot.target, target.body, shot.side, shot.side)?
+            ctx.resolve_msaa(shot.shadow, target.shadow, shot.side, shot.side)?
+            hang_mill(mut app.world.assets, mut app.resources, i, MillPicture {
+                building: id
+                texture: bevy.TextureHandle.WHITE
+                shadow: bevy.TextureHandle.WHITE
+                side: shot.side.to_f32()
+                tint: shot.tint
+                spot: unscaled(shot.placement, zoom)
+                shadow_spot: unscaled(shot.shadow_placement, zoom)
+            }, ctx.target_texture(target.body), ctx.target_texture(target.shadow), shot.side)
+        }
+        ctx.bind_render_target(platform.SCREEN)?
+        app.resources.studio.miller = .Some(miller)
+    }
+    app.gpu = .Some(ctx)
+}
+
+priv fn unscaled(p: bake.Placement, zoom: f32) -> Spot { Spot { x: p.pos.x / zoom, y: p.pos.y / zoom, w: p.size.x / zoom, h: p.size.y / zoom, ground: 0.0 } }
+
+/// The targets of the `i`th mill in sight, at least as large as asked.
+priv fn mill_target(ctx: platform.Context, mut targets: Vec<MillTarget>, i: u64, side: u32) -> MillTarget needs { platform.Gpu } fails { platform.Error } {
+    if i < targets.len() && targets[i].side == side { return targets[i] }
+    let new = MillTarget {
+        side
+        body: ctx.create_render_target(side, side, platform.TargetOptions {})?
+        shadow: ctx.create_render_target(side, side, platform.TargetOptions {})?
+    }
+    if i < targets.len() {
+        ctx.destroy_render_target(targets[i].body)
+        ctx.destroy_render_target(targets[i].shadow)
+        targets[i] = new
+    } else {
+        targets.push(new)
+    }
+    new
+}
+
+/// Hands the `i`th mill's textures to the renderer, again only when the targets were replaced.
+priv fn hang_mill(mut a: bevy.Assets, mut game: Game, i: u64, picture: MillPicture, body: platform.Texture, shadow: platform.Texture, side: u32) {
+    let hung = picture
+    if i < game.mills.len() {
+        let old = game.mills[i]
+        if a.texture_size(old.texture) == (side, side) {
+            game.mills[i] = MillPicture { texture: old.texture, shadow: old.shadow, ..picture }
+            return
+        }
+        a.destroy_texture(old.texture)
+        a.destroy_texture(old.shadow)
+    }
+    hung.texture = a.import_texture(body, side, side)
+    hung.shadow = a.import_texture(shadow, side, side)
+    if i < game.mills.len() { game.mills[i] = hung } else { game.mills.push(hung) }
+}
+
+/// Frees the ovens' GPU memory.
+pub fn close_studio(mut app: bevy.App<Game>) needs { platform.Gpu } {
+    let .Some(ctx) = std.mem.take(mut app.gpu) else { return }
+    if std.mem.take(mut app.resources.studio.bank) is .Some(bank) { bank.destroy(mut ctx) }
+    if std.mem.take(mut app.resources.studio.miller) is .Some(miller) { miller.destroy(mut ctx) }
+    for t in app.resources.studio.targets {
+        ctx.destroy_render_target(t.body)
+        ctx.destroy_render_target(t.shadow)
+    }
+    app.resources.studio.targets.clear()
+    app.gpu = .Some(ctx)
+}

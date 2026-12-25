@@ -1,17 +1,22 @@
-/// Roadfolk as a Bevy app: `Game` is the app's resources, and four plugins work on it.
+/// Roadfolk as a Bevy app: `Game` is the app's resources, and these plugins work on it.
 ///
 /// - `sim_plugin` owns the rules. It alone changes `Game.sim`, from `SimCmd` events, on fixed ticks.
+/// - `menu_plugin` is the title screen and the game menu: new games, saves, options.
 /// - `input_camera_plugin` turns keys and mouse into camera moves, `Ui` changes and `SimCmd`s.
+/// - `herds_plugin` and `fx_plugin` keep pen animals, smoke and sparks moving.
 /// - `world_sync_plugin` mirrors what `Game.sim` holds as entities, which `bevy` then draws.
+/// - `walk_plugin` does the same in 3D, for walking through the settlement at eye level.
 /// - `hud_plugin` lays the interface out as `UiNode` entities.
 ///
-/// Systems can't touch files, so `main.blood` loads the art before the app starts and serves
-/// `Ui.file_request` between frames.
+/// Systems can't touch files or the GPU, so between frames `files.blood` serves `Front.requests` and
+/// `studio.blood` bakes the models.
 namespace ecs
 
 pub const MIN_ZOOM: f32 = 0.5
 pub const MAX_ZOOM: f32 = 3.5
-priv const MAX_SPEED: u32 = 4
+priv const MAX_SPEED: u32 = 16
+priv const MIN_SCALE: f32 = 0.5
+priv const MAX_SCALE: f32 = 4.0
 
 @derive(Copy, Eq)
 pub enum Tool {
@@ -24,21 +29,29 @@ pub enum Tool {
 /// What a key or a button of the HUD does.
 @derive(Copy, Eq)
 pub enum Action {
+    Menu
     Pick(Tool)
     Palette
     Stock
-    Office
     Regions
+    /// Walk through the settlement, or go back to the map.
+    Walk
     Demo
     Pause
-    Speed(u32)
+    Faster
+    Slower
     KeepAll(sim.Ware)
     /// By 10 with Shift held.
     StepTarget { ware: sim.Ware, up: bool }
+    CloseOffice
     PreviousPage
     NextPage
-    /// Mark a node and go there.
+    /// Mark a node, and on the map go there.
     Pin(u32)
+    ClearPin
+    CloseSite
+    /// Start the next dig of a finished one.
+    PostDig(u32)
 }
 
 /// What the player asks of the simulation. Sent as events, carried out on the next fixed tick.
@@ -47,13 +60,8 @@ pub enum SimCmd {
     Apply(sim.Command)
     /// Build the demo economy beside whatever stands already.
     Demo
-}
-
-/// Asks `main` to touch the quicksave.
-@derive(Copy, Eq, Show)
-pub enum FileRequest {
-    Save
-    Load
+    /// The player found this ruin on foot.
+    Discover(u32)
 }
 
 @derive(Copy)
@@ -80,12 +88,14 @@ pub struct Ui {
     /// The flag node a road is being drawn from.
     pub road_start: Option<u32> = .None
     pub hover: Option<u32> = .None
-    pub selected: Option<u32> = .None
     pub pinned: Option<u32> = .None
     pub palette_open: bool = false
     pub stock_open: bool = false
-    pub office_open: bool = false
+    /// The Works office whose panel is open.
+    pub office: Option<u32> = .None
     pub office_page: u64 = 0
+    /// The dig site whose panel is open.
+    pub site: Option<u32> = .None
     pub show_regions: bool = false
     pub paused: bool = false
     pub speed: u32 = 1
@@ -94,11 +104,14 @@ pub struct Ui {
     pub toast_until: f64 = 0.0
     /// The display's scale, on top of the player's zoom.
     pub scale: f32 = 1.0
-    pub file_request: Option<FileRequest> = .None
+    /// What `main` found the display's scale to be: Ctrl 0 goes back to it.
+    pub detected_scale: f32 = 1.0
+    /// What applies while the options leave the scale to the game.
+    pub scale_without_options: f32 = 1.0
+    /// The middle of the map's view, in world pixels.
+    priv looking_at: math.Vec2 = math.Vec2.ZERO
     priv jump: Option<CameraJump> = .None
     priv drag: Option<Drag> = .None
-    /// How long S has been down: a tap opens the stock panel, holding it pans.
-    priv s_held_secs: f32 = 0.0
 }
 
 /// The app's resources.
@@ -114,13 +127,27 @@ pub struct Game {
     pub ui: Ui = Ui {}
     pub camera: bevy.Entity = bevy.Entity.PLACEHOLDER
     pub links: Links = Links {}
-    /// The decoded pictures, until `world_sync_plugin` hands them to the renderer. Without them the
-    /// game runs all the same, on blank textures.
-    pub pictures: Option<assets.Assets> = .None
     pub art: Art = Art {}
+    pub studio: Studio = Studio {}
     pub ground: Ground = Ground {}
     pub previews: Previews = Previews {}
     pub hud: Hud = Hud {}
+    /// Pigs and donkeys in their pens.
+    pub herds: herds.Herds = herds.Herds.new()
+    /// Smoke, steam, sparks, dust and glows.
+    pub clouds: fx.Fx = fx.Fx.new()
+    /// The mills `render_mills` should draw for the next frame, and what it drew for this one.
+    pub mills_seen: Vec<u32> = []
+    pub mills: Vec<MillPicture> = []
+    /// There while the player walks.
+    pub walking: Option<Walking> = .None
+    pub stage: WalkStage = WalkStage {}
+    pub front: Front = Front {}
+    pub tune: shell.Tune = shell.Tune.parse("")
+    /// The file as last read.
+    priv tune_text: str = ""
+    /// Every part of a building in a colour of its own.
+    pub debug_parts: bool = false
 }
 
 pub fn Game.new(move world: sim.World) -> Game {
@@ -131,7 +158,7 @@ pub fn Game.new(move world: sim.World) -> Game {
         sim: world
     }
     start_fresh(mut game)
-    game.say("Welcome! Open the build menu (B), place a building, then connect its flag to your headquarters with a road (T).", 0.0, 8.0)
+    game.say("Welcome! Open the build menu (B), place a building, then connect its flag to your headquarters with a road (2).", 0.0, 8.0)
     game
 }
 
@@ -143,9 +170,17 @@ pub fn Game.replace_world(mut game: Game, move world: sim.World) {
     game.sim = world
     game.commands.clear()
     game.links.is_stale = true
+    game.mills_seen.clear()
     game.ground.is_stale = true
+    game.stage.is_stale = true
+    game.stage.is_wanted = false
+    game.walking = .None
+    game.herds.clear()
+    game.clouds.clear()
     let scale = game.ui.scale
-    game.ui = Ui { scale }
+    let detected_scale = game.ui.detected_scale
+    let scale_without_options = game.ui.scale_without_options
+    game.ui = Ui { scale, detected_scale, scale_without_options }
     start_fresh(mut game)
 }
 
@@ -188,8 +223,12 @@ pub fn view_of(world: bevy.EcsWorld, game: Game) -> scene.View {
 
 /// Every plugin, in the order their systems should run within a stage.
 pub fn game_plugins(mut app: bevy.App<Game>) {
+    app.add_plugin(menu_plugin)
     app.add_plugin(sim_plugin)
     app.add_plugin(input_camera_plugin)
+    app.add_plugin(herds_plugin)
+    app.add_plugin(fx_plugin)
     app.add_plugin(world_sync_plugin)
+    app.add_plugin(walk_plugin)
     app.add_plugin(hud_plugin)
 }
