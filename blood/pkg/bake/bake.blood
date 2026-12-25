@@ -1,0 +1,7 @@
+namespace bake
+
+pub const BAKE_SCALE: f32 = 5.0
+
+test "bake placeholder" {
+    assert BAKE_SCALE == 5.0
+}

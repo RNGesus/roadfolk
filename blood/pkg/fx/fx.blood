@@ -1,0 +1,7 @@
+namespace fx
+
+pub const FX_VERSION: u32 = 1
+
+test "fx placeholder" {
+    assert FX_VERSION == 1
+}

@@ -1,0 +1,11 @@
+/// Pen-local live animal simulation (pigs and donkeys in building pens).
+Package {
+    name: "herds"
+    src: "."
+    caps: []
+    deps: [
+        Dep { name: "math", source: .Blood }
+        Dep { name: "sim" }
+        Dep { name: "live3d" }
+    ]
+}

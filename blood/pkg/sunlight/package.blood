@@ -1,0 +1,10 @@
+/// Shared sunlight, building wear/condition, and projected shadow helpers.
+Package {
+    name: "sunlight"
+    src: "."
+    caps: []
+    deps: [
+        Dep { name: "math", source: .Blood }
+        Dep { name: "sim" }
+    ]
+}

@@ -1,0 +1,7 @@
+namespace sunlight
+
+pub const SUNLIGHT_VERSION: u32 = 1
+
+test "sunlight placeholder" {
+    assert SUNLIGHT_VERSION == 1
+}

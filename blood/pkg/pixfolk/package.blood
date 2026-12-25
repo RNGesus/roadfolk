@@ -1,0 +1,11 @@
+/// Voxel-raymarched overhead pixel figures, outfits, tools, and animation frames from vox.
+Package {
+    name: "pixfolk"
+    src: "."
+    caps: []
+    deps: [
+        Dep { name: "math", source: .Blood }
+        Dep { name: "sim" }
+        Dep { name: "vox" }
+    ]
+}

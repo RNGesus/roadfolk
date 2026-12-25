@@ -1,0 +1,7 @@
+namespace digs
+
+pub const DIGS_VERSION: u32 = 1
+
+test "digs placeholder" {
+    assert DIGS_VERSION == 1
+}

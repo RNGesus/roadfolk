@@ -1,0 +1,7 @@
+namespace shell
+
+pub const SHELL_VERSION: u32 = 1
+
+test "shell placeholder" {
+    assert SHELL_VERSION == 1
+}

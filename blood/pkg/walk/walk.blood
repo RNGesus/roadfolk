@@ -1,0 +1,7 @@
+namespace walk
+
+pub const EYE: f32 = 4.1
+
+test "walk placeholder" {
+    assert EYE == 4.1
+}

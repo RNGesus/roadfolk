@@ -9,6 +9,15 @@ Package {
         Dep { name: "vox" }
         Dep { name: "assets", caps: [.Fs] }
         Dep { name: "scene" }
+        Dep { name: "sunlight" }
+        Dep { name: "live3d" }
+        Dep { name: "bake", allow_ffi: true }
+        Dep { name: "pixfolk" }
+        Dep { name: "fx" }
+        Dep { name: "herds" }
+        Dep { name: "digs" }
+        Dep { name: "walk" }
+        Dep { name: "shell" }
         Dep { name: "platform", allow_ffi: true }
         Dep { name: "contracts" }
         Dep { name: "bevy", allow_ffi: true }

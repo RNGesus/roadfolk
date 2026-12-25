@@ -1,0 +1,11 @@
+/// Procedural 3D building, castle, nature, animal, ruin, portal, dig, and yard models.
+Package {
+    name: "live3d"
+    src: "."
+    caps: []
+    deps: [
+        Dep { name: "math", source: .Blood }
+        Dep { name: "sim" }
+        Dep { name: "scene" }
+    ]
+}

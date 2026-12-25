@@ -1,0 +1,7 @@
+namespace herds
+
+pub const HERDS_VERSION: u32 = 1
+
+test "herds placeholder" {
+    assert HERDS_VERSION == 1
+}

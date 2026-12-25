@@ -1,0 +1,7 @@
+namespace live3d
+
+pub const UNIT: f32 = 2.45
+
+test "live3d placeholder" {
+    assert UNIT == 2.45
+}

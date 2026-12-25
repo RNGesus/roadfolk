@@ -1,0 +1,7 @@
+namespace pixfolk
+
+pub const PIXFOLK_VERSION: u32 = 1
+
+test "pixfolk placeholder" {
+    assert PIXFOLK_VERSION == 1
+}
