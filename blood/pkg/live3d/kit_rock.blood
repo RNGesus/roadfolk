@@ -4,7 +4,9 @@ namespace live3d
 /// `turn` radians about the vertical and tipped a little, its edges well rounded.
 pub fn stone(mut g: Geo, mut rng: Rng, mat: Mat, at: math.Vec3, size: math.Vec3, turn: f32) {
     let tip = unit3(math.Vec3.new(rng.range(-0.05, 0.05), rng.range(-0.05, 0.05), 1.0))
-    let a = math.Vec3.new(turn.cos(), turn.sin(), 0.0)
+    // Near-equal block edges choose the grain axis by length. Round the
+    // trigonometry once so a last-bit change does not swap the UV axes.
+    let a = math.Vec3.new(turn.to_f64().cos().to_f32(), turn.to_f64().sin().to_f32(), 0.0)
     let a = unit3((a.sub(tip.scale(a.dot(tip)))))
     let b = tip.cross(a)
     // Lifted by as much as the tip lowers its corners, so it stays on the ground.

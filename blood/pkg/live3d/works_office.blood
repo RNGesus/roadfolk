@@ -1,0 +1,217 @@
+namespace live3d
+
+// The Works office: a tidy half-timbered clerk's cabin under a grey-blue slate roof, crowned by
+// an open ridge bell cupola with a gold bell, slate cap, and crimson banner pennant, plus a
+// roofed roadside slate notice board pinned with supply slips beside the front door.
+priv const WORKS_OFFICE_X0: f32 = -5.6
+priv const WORKS_OFFICE_X1: f32 = 4.4
+priv const WORKS_OFFICE_Y0: f32 = -5.6
+priv const WORKS_OFFICE_Y1: f32 = 3.8
+priv const WORKS_OFFICE_EAVE: f32 = 7.8
+
+pub fn works_office() -> Model {
+    let g = Geo.new()
+    let rng = Rng.new(0x50F1)
+    let (deep, long) = (WORKS_OFFICE_X1 - WORKS_OFFICE_X0, WORKS_OFFICE_Y1 - WORKS_OFFICE_Y0)
+    let front_r = Frame.new(math.Vec3.new(WORKS_OFFICE_X1, WORKS_OFFICE_Y1, 0.0), math.Vec3.X.neg(), math.Vec3.Y)
+    let front_l = Frame.new(math.Vec3.new(WORKS_OFFICE_X1, WORKS_OFFICE_Y0, 0.0), math.Vec3.Y, math.Vec3.X)
+    let back_l = Frame.new(math.Vec3.new(WORKS_OFFICE_X0, WORKS_OFFICE_Y1, 0.0), math.Vec3.Y.neg(), math.Vec3.X.neg())
+    let back_r = Frame.new(math.Vec3.new(WORKS_OFFICE_X0, WORKS_OFFICE_Y0, 0.0), math.Vec3.X, math.Vec3.Y.neg())
+    let (door_u, door_z) = (1.4f32, 0.70f32)
+    let door_hole = Hole { u: (door_u - 0.32, door_u + DOOR_W + 0.32), z: (0.0, door_z + DOOR_H + 0.42) }
+    let win_l = Hole { u: (2.6, 5.2), z: (3.0, 5.4) }
+    let back_l_holes: Vec<Hole> = back_wall(long, (3.0, 5.0), .None)
+    let back_r_holes: Vec<Hole> = back_wall(deep, (3.0, 5.0), .None)
+    let footing: f32 = 1.4
+    let walls: [(Frame, f32, Vec<Hole>); 4] = [
+        (front_r, deep, [door_hole]),
+        (front_l, long, [win_l]),
+        (back_l, long, back_l_holes.clone()),
+        (back_r, deep, back_r_holes.clone()),
+    ]
+    masonry(mut g, mut rng, walls, (0.0, footing), Mat.Limestone)
+    for (f, len, holes) in walls {
+        plaster(mut g, mut rng, f, len, (footing, WORKS_OFFICE_EAVE - 0.55), holes)
+        half_timber(mut g, mut rng, f, len, (footing, WORKS_OFFICE_EAVE - 0.55), holes)
+        f.boxed(mut g, Mat.Oak, jitter(mut rng, 0.04), (-0.05, len + 0.05), (WORKS_OFFICE_EAVE - 0.55, WORKS_OFFICE_EAVE), (-WALL, 0.14), BEVEL)
+    }
+    door(mut g, mut rng, front_r, door_u, door_z, DOOR_W, DOOR_H)
+    steps(mut g, mut rng, front_r, door_u - 0.45, door_u + DOOR_W + 0.45, 2, door_z * 0.5, 1.0)
+    // The clerk serves the outdoor writing bench through an open window.
+    let (u, z) = (win_l.u.0, win_l.z.0)
+    let (w, h) = (win_l.u.1 - u, win_l.z.1 - z)
+    frame(mut g, front_l, u, z, w, h, false)
+    room(mut g, front_l, u, z, w, h)
+    shutters(mut g, mut rng, front_l, u, z, w, h)
+    front_l.boxed(mut g, Mat.Plank, 1.0, (u - 0.3, u + w + 0.3), (z - 0.2, z), (-0.4, 0.44), BEVEL)
+    g.station = .Some(Station { at: front_l.at(u + 1.28, 0.51, -0.3), outward: front_l.n })
+    dress(mut g, mut rng, back_l, back_l_holes, true)
+    dress(mut g, mut rng, back_r, back_r_holes, true)
+    // Slate gable roof — crisp civic look, ridge along Y.
+    let roof = Gable {
+        centre: math.Vec2.new((WORKS_OFFICE_X0 + WORKS_OFFICE_X1) * 0.5, (WORKS_OFFICE_Y0 + WORKS_OFFICE_Y1) * 0.5),
+        ridge: math.Vec3.Y,
+        half_len: long * 0.5,
+        half_span: deep * 0.5,
+        eave: WORKS_OFFICE_EAVE,
+        tile: Mat.Slate,
+    }
+    roof.build(mut g, mut rng)
+    roof.gable_end(mut g, mut rng, 1.0)
+    roof.gable_end(mut g, mut rng, -1.0)
+    // Ridge bell cupola (oak belfry, hanging gold bell, miniature slate cap) topped with a
+    // crimson swallowtail banner pennant so the office stands out from map and street level.
+    g.roof_top({ g =>
+        let cx = roof.centre.x
+        let cy = roof.centre.y
+        let ridge_z = roof.ridge_z()
+        // Ridge rolls reach `ridge_z + TILE_T + 0.15 + 0.78` (= ridge_z + 1.68) with radius 0.78.
+        // Keep the cupola base wider than the ridge roll (`cw = 1.35`) and place the belfry sill
+        // bottom (`z_sill - 0.16 = ridge_z + 1.80`) cleanly above the ridge crest without grazing.
+        let cw: f32 = 1.35
+        let z_base: f32 = ridge_z - 0.90
+        let z_sill: f32 = ridge_z + 1.96
+        let z_eave: f32 = z_sill + 2.96
+        // Saddle pedestal straddling the slate ridge and oak sill ledge.
+        cuboid(
+            mut g,
+            Mat.Plank,
+            0.9,
+            math.Vec3.new(cx - cw, cy - cw, z_base),
+            math.Vec3.X.scale((cw * 2.0)),
+            math.Vec3.Y.scale((cw * 2.0)),
+            math.Vec3.Z.scale((z_sill - z_base - 0.12)),
+            BEVEL,
+        )
+        let sill: f32 = cw + 0.16
+        cuboid(
+            mut g,
+            Mat.Oak,
+            0.94,
+            math.Vec3.new(cx - sill, cy - sill, z_sill - 0.16),
+            math.Vec3.X.scale((sill * 2.0)),
+            math.Vec3.Y.scale((sill * 2.0)),
+            math.Vec3.Z.scale(0.28),
+            BEVEL,
+        )
+        // Open four-post oak belfry with top lintel beams and bell yoke beam.
+        let post_off: f32 = cw - 0.18
+        let pw: f32 = 0.30
+        for sx in [-1.0f32, 1.0] {
+            for sy in [-1.0f32, 1.0] {
+                cuboid(
+                    mut g,
+                    Mat.Oak,
+                    jitter(mut rng, 0.04),
+                    math.Vec3.new(cx + sx * post_off - pw * 0.5, cy + sy * post_off - pw * 0.5, z_sill),
+                    math.Vec3.X.scale(pw),
+                    math.Vec3.Y.scale(pw),
+                    math.Vec3.Z.scale((z_eave - z_sill)),
+                    0.03,
+                )
+            }
+        }
+        let beam_h: f32 = 0.34
+        let beam_z: f32 = z_eave - beam_h
+        for sy in [-1.0f32, 1.0] {
+            cuboid(
+                mut g,
+                Mat.Oak,
+                0.92,
+                math.Vec3.new(cx - cw, cy + sy * post_off - pw * 0.55, beam_z),
+                math.Vec3.X.scale((cw * 2.0)),
+                math.Vec3.Y.scale((pw * 1.1)),
+                math.Vec3.Z.scale(beam_h),
+                0.03,
+            )
+        }
+        for sx in [-1.0f32, 1.0] {
+            cuboid(
+                mut g,
+                Mat.Oak,
+                0.92,
+                math.Vec3.new(cx + sx * post_off - pw * 0.55, cy - cw, beam_z),
+                math.Vec3.X.scale((pw * 1.1)),
+                math.Vec3.Y.scale((cw * 2.0)),
+                math.Vec3.Z.scale(beam_h),
+                0.03,
+            )
+        }
+        // Yoke crossbeam holding the bell.
+        let yoke_z: f32 = z_eave - 0.58
+        cuboid(
+            mut g,
+            Mat.DarkWood,
+            0.9,
+            math.Vec3.new(cx - post_off, cy - 0.16, yoke_z),
+            math.Vec3.X.scale((post_off * 2.0)),
+            math.Vec3.Y.scale(0.32),
+            math.Vec3.Z.scale(0.28),
+            0.03,
+        )
+        // Hanging gold bell + iron clapper centered inside the open turret.
+        let bell_h: f32 = 1.83
+        let bell_bot: f32 = yoke_z - bell_h + 0.04
+        lathe(
+            mut g,
+            Mat.Gold,
+            1.0,
+            math.Vec3.new(cx, cy, bell_bot),
+            math.Vec3.Z,
+            [(0.0, 0.12), (0.83, 0.08), (0.96, 0.0), (0.84, 0.26), (0.60, 0.62), (0.5, 1.27), (0.27, 1.62), (0.0, bell_h)],
+            14,
+        )
+        lathe(mut g, Mat.Iron, 0.95, math.Vec3.new(cx, cy, bell_bot - 0.18), math.Vec3.Z, [(0.0, 0.0), (0.14, 0.07), (0.14, 0.16), (0.06, 0.28), (0.0, 0.32)], 8)
+        // Miniature tiled slate cupola cap and crimson swallowtail banner pennant.
+        let apex = cone_roof(mut g, mut rng, Mat.Slate, math.Vec3.new(cx, cy, z_eave), cw * 1.42, 2.10, 0.55)
+        banner_mat(mut g, Mat.Red, apex.sub(math.Vec3.Z.scale(0.25)), 2.25, math.Vec3.new(-1.0, 1.0, 0.0), 2.8, 1.25)
+    })
+    // Roadside slate notice board standing beside the front door (door sits at x in 0.4..3.0,
+    // steps in -0.05..3.45; board sits cleanly to its left at x in -5.1..-1.3).
+    let bx0: f32 = WORKS_OFFICE_X0 + 0.5
+    let bx1: f32 = WORKS_OFFICE_X0 + 4.3
+    let by: f32 = WORKS_OFFICE_Y1 + 1.1
+    let board_h: f32 = 5.4
+    for x in [bx0, bx1] {
+        post(mut g, mut rng, math.Vec3.new(x, by, 0.0), board_h, 0.45)
+    }
+    // Framed dark slate slab.
+    let bw: f32 = bx1 - bx0
+    cuboid(mut g, Mat.Oak, 0.92, math.Vec3.new(bx0 - 0.18, by - 0.28, 1.7), math.Vec3.X.scale((bw + 0.36)), math.Vec3.Y.scale(0.56), math.Vec3.Z.scale(3.1), BEVEL)
+    cuboid(mut g, Mat.Slate, 0.96, math.Vec3.new(bx0 + 0.14, by - 0.34, 1.98), math.Vec3.X.scale((bw - 0.28)), math.Vec3.Y.scale(0.68), math.Vec3.Z.scale(2.52), 0.02)
+    // Pinned parchment/chalk notices on the front face (+y) of the slate, slightly proud of the
+    // slate front (`by + 0.34`) to avoid coplanar z-fighting.
+    for (px, pz, pw, ph) in [(0.4f32, 3.35f32, 0.95f32, 0.85f32), (1.6, 3.25, 1.15, 0.95), (0.55, 2.25, 1.35, 0.78), (2.1, 2.35, 0.9, 0.68)] {
+        cuboid(mut g, Mat.Sack, 1.0, math.Vec3.new(bx0 + px, by + 0.36, pz), math.Vec3.X.scale(pw), math.Vec3.Y.scale(0.08), math.Vec3.Z.scale(ph), 0.01)
+    }
+    // Flat slate rain cap shielding the notice board from rain.
+    cuboid(
+        mut g,
+        Mat.Slate,
+        0.94,
+        math.Vec3.new(bx0 - 0.5, by - 0.8, board_h - 0.1),
+        math.Vec3.X.scale((bw + 1.0)),
+        math.Vec3.Y.scale(1.6),
+        math.Vec3.Z.scale(0.42),
+        BEVEL,
+    )
+    // Iron-caged porch lantern on the front wall beside the door (clear of the notice board cap).
+    let flame = lantern(mut g, math.Vec3.new(WORKS_OFFICE_X1 - 0.65, WORKS_OFFICE_Y1, 6.35), math.Vec3.Y)
+    // Clerk's writing bench along the front-left (+x) wall under the window.
+    let tx: f32 = WORKS_OFFICE_X1 + 0.2
+    let ty: f32 = WORKS_OFFICE_Y0 + 2.4
+    cuboid(mut g, Mat.Plank, 0.94, math.Vec3.new(tx, ty, 1.8), math.Vec3.X.scale(1.5), math.Vec3.Y.scale(3.2), math.Vec3.Z.scale(0.26), BEVEL)
+    for dy in [0.25f32, 2.7] {
+        cuboid(mut g, Mat.Oak, 0.9, math.Vec3.new(tx + 0.2, ty + dy, 0.0), math.Vec3.X.scale(1.1), math.Vec3.Y.scale(0.24), math.Vec3.Z.scale(1.8), 0.02)
+    }
+    // A ledger left open on the writing bench with a bound spine.
+    block(mut g, Mat.DarkWood, 0.82, math.Vec3.new(tx + 0.16, ty + 1.56, 2.06), math.Vec3.new(tx + 1.31, ty + 1.74, 2.20), 0.03)
+    for sign in [-1.0f32, 1.0f32] {
+        let page = math.Vec3.new(tx + 0.22, ty + 1.65, 2.08)
+        cuboid(mut g, Mat.Sack, 1.12, page, math.Vec3.X.scale(1.04), math.Vec3.new(0.0, sign * 0.85, 0.12), math.Vec3.Z.scale(0.13), 0.03)
+    }
+    verge(mut g, mut rng, math.Vec2.new(5.33, 2.85), 1.22)
+    verge(mut g, mut rng, math.Vec2.new(-5.45, 5.5), 1.03)
+    verge(mut g, mut rng, math.Vec2.new(5.15, -4.6), 0.96)
+    Model { geo: g, emitters: [(Emit.Glow, flame)], spin: .None, lamp: .Some((flame, 0.68)) }
+}

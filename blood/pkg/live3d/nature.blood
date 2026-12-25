@@ -1,0 +1,984 @@
+namespace live3d
+
+// Trees, stone heaps and grain fields for the illustrated style, modelled with the kit so they
+// stand among the live buildings in the same light and ink (docs/live3d-style.md).
+//
+// - **Oaks**: a short thick trunk on a flared foot of roots under a rounded crown of bevelled
+//   leaf cubes in clumps, dark olive underneath to yellow-green on top, as oak.png's.
+// - **Firs**: a short trunk under stepped tiers of deep green leaf cubes narrowing into a
+//   rounded cone, as pine.png's.
+// - **Stone heaps**: craggy grey outcrops well over a settler's height, fused into a few big
+//   lumps on bare earth with scree round the foot, cut down from the top as they are
+//   quarried (fresh cuts pale, the chips gathering).
+// - **Grain**: a ploughed bed (drawn flat under roads) and the
+//   plants in five stages, from the first green blades to a full, golden ripe field.
+//
+// Each species has [`OAKS`] or [`PINES`] grown crowns, built once and picked per node, and one
+// young tree.
+// The game picks a model by [`tree`], [`stones`] and [`field`], and scales trees and stones as it
+// scaled their paintings (growth, a little size per node, stones left).
+/// Grown oaks and firs: a few shapes each, picked per node.
+pub const OAKS: u64 = 3
+pub const PINES: u64 = 3
+
+/// Stone heaps: shapes, and sizes as they are quarried down (see [`stone_size`]).
+pub const STONE_SHAPES: u64 = 6
+pub const STONE_SIZES: u64 = 4
+
+/// Grain growth stages: sown, sprouting, young, tall and green, ripe.
+pub const FIELD_STAGES: u64 = 5
+
+/// A tree younger than this (of its time to grow up) is drawn from the young model.
+pub const YOUNG_UNTIL: f32 = 0.4
+
+/// How big a young tree's model is against a grown one's; the game grows it from about half
+/// of that to all of it while young.
+pub const YOUNG_SIZE: f32 = 0.5
+
+/// The grain (vertex normal's w) of the leaf cubes, which the leaf light shades (see
+/// [`leaf_cube`]).
+pub const WALK_LEAF: f32 = 9.0
+
+/// The grain of thin things the sun shines through in the walk (grain, sailcloth, a flag's
+/// cloth): lit on whichever side the eye sees, and glowing from behind where the sun is on the
+/// other side. The map never sees their backs, so only the walk gives it.
+pub const WALK_THIN: f32 = 10.0
+
+/// Which tree models are built for: the map's bake (seen from one side, from above: what is
+/// never seen is left out), or the walk's perspective (all round).
+@derive(Copy, Eq)
+pub enum Look {
+    Map
+    Walk
+}
+
+/// Every nature model, in the order the indices below count them: oaks, a young oak, firs, a
+/// young fir, stone heaps (shape by shape, small to big), the field's soil, then the field's
+/// stages.
+pub fn nature_models() -> Vec<Model> {
+    let out: Vec<Model> = []
+    for i in 0..NATURE_COUNT {
+        if nature_model(i) is .Some(m) { out.push(m) }
+    }
+    out
+}
+
+@derive(Copy, Eq)
+pub enum TreeSpecies {
+    Oak
+    Pine
+}
+
+/// A tree for the walk's perspective, modelled all round.
+pub fn walk_tree(species: TreeSpecies, variant: u64, young: bool) -> Model {
+    match (species == .Pine, young) {
+        (true, true) => young_fir()
+        (true, false) => fir(variant)
+        (false, true) => young_oak(Look.Walk)
+        (false, false) => oak(Look.Walk, variant)
+    }
+}
+
+/// The index of a tree: `variant` picks one of the grown shapes (any number, wrapped).
+pub fn tree(species: TreeSpecies, variant: u64, young: bool) -> u64 {
+    let (base, n) = if species == .Pine { (OAKS + 1, PINES) } else { (0u64, OAKS) }
+    base + if young { n } else { variant % n }
+}
+
+/// The model that draws a tree on a node that picks `variant`, `growth` (0..1) of the way to
+/// grown, and how much bigger than a grown tree's to draw it at that growth, given each model's
+/// height on screen (`top`, see [`top`]; `None` while it isn't baked). A young model is
+/// drawn as tall as its grown tree would be, so the tree doesn't jump when it swaps models.
+/// `None` while the models it needs aren't baked.
+pub fn tree_model(species: TreeSpecies, variant: u64, growth: f32, top: (u64) -> Option<f32>) -> Option<(u64, f32)> {
+    let grown = tree(species, variant, false)
+    let .Some(grown_top) = top(grown) else { return .None }
+    if growth >= YOUNG_UNTIL { return .Some((grown, 1.0)) }
+    let young = tree(species, variant, true)
+    let .Some(young_top) = top(young) else { return .None }
+    .Some((young, grown_top / young_top))
+}
+
+/// The index of a stone heap of `shape` (wrapped) and size (see [`stone_size`]).
+pub fn stones(shape: u64, size: u64) -> u64 {
+    OAKS + PINES + 2 + (shape % STONE_SHAPES) * STONE_SIZES + std.num.min(size, STONE_SIZES - 1)
+}
+
+/// The index of the ploughed soil under every field.
+pub const SOIL: u64 = OAKS + PINES + 2 + STONE_SHAPES * STONE_SIZES
+
+/// The index of the plants of a field at `stage` (see [`field_stage`]).
+pub fn field(stage: u64) -> u64 {
+    SOIL + 1 + std.num.min(stage, FIELD_STAGES - 1)
+}
+
+/// The stage of a field `growth` (0..1) of the way to ripe: four growing stages, then ripe at 1.
+pub fn field_stage(growth: f32) -> u64 {
+    if growth >= 1.0 {
+        FIELD_STAGES - 1
+    } else {
+        std.num.min((std.f32.max(growth, 0.0) * (FIELD_STAGES - 1).to_f32()).to_u64(), FIELD_STAGES - 2)
+    }
+}
+
+/// The heap size for a pile with `amount` stones left (1 to 8): a stub, two stages cut down,
+/// or the whole outcrop.
+pub fn stone_size(amount: u8) -> u64 {
+    (std.num.max(amount, 1).to_u64() - 1) / 2
+}
+
+// ------------------------------------------------------------------ trees
+/// Colours of the painted crowns: oak.png goes from dark olive underneath to yellow-green on
+/// top, pine.png from deep to mid green.
+priv const OAK_UNDER: math.Vec3 = math.Vec3.new(68.0, 98.0, 20.0)
+priv const OAK_TOP: math.Vec3 = math.Vec3.new(192.0, 186.0, 38.0)
+priv const FIR_UNDER: math.Vec3 = math.Vec3.new(22.0, 74.0, 64.0)
+priv const FIR_TOP: math.Vec3 = math.Vec3.new(86.0, 142.0, 112.0)
+
+/// The shape of an oak, as oak.png draws it: a short thick trunk on a flared foot of roots, and
+/// a big rounded crown (centred `centre` high, `rx` across and `rz` up and down) of clusters of
+/// bevelled leaf cubes `cube` on a side.
+@derive(Copy)
+priv struct OakShape {
+    seed: u64
+    girth: f32
+    centre: f32
+    rx: f32
+    rz: f32
+    cube: f32
+    roots: bool
+}
+
+priv fn oak(look: Look, variant: u64) -> Model {
+    let shape = match variant % OAKS {
+        0 => OakShape { seed: 101, girth: 1.0, centre: 8.5, rx: 4.9, rz: 3.9, cube: 1.2, roots: true }
+        1 => OakShape { seed: 118, girth: 1.05, centre: 8.2, rx: 5.1, rz: 3.6, cube: 1.22, roots: true }
+        _ => OakShape { seed: 135, girth: 0.95, centre: 8.8, rx: 4.65, rz: 4.1, cube: 1.18, roots: true }
+    }
+    broadleaf(look, shape)
+}
+
+/// A young oak, [`YOUNG_SIZE`] of a grown one: a slim stem under a small crown of the same cubes.
+priv fn young_oak(look: Look) -> Model {
+    broadleaf(look, OakShape { seed: 151, girth: 0.42, centre: 4.5, rx: 2.6, rz: 2.05, cube: 0.66, roots: false })
+}
+
+priv fn broadleaf(look: Look, o: OakShape) -> Model {
+    let rng = Rng.new(o.seed)
+    let g = Geo.new()
+    let r = o.girth
+    let top: f32 = o.centre - o.rz * 0.3
+    // The trunk: thick and short, flaring into its roots, as oak.png's.
+    let trunk: [(f32, f32); 5] = [(r * 1.75, 0.0), (r * 1.3, 0.35), (r * 1.08, 0.9), (r, 1.8), (r * 0.92, top)]
+    lathe(mut g, Mat.Trunk, 1.0, math.Vec3.ZERO, math.Vec3.Z, trunk, 10)
+    if o.roots {
+        let a0 = rng.range(0.0, std.f32.TAU)
+        for i in 0..5 {
+            let a: f32 = a0 + i.to_f32() / 5.0 * std.f32.TAU + rng.range(-0.3, 0.3)
+            let d = math.Vec3.new(a.cos(), a.sin(), 0.0)
+            let from = d.scale(r).scale(0.55).add(math.Vec3.Z.scale((r * 1.3)))
+            let to = d.scale(r).scale(rng.range(1.9, 2.2)).add(math.Vec3.Z.scale(0.1))
+            let len = to.sub(from).length()
+            lathe(
+                mut g,
+                Mat.Trunk,
+                0.96 * jitter(mut rng, 0.05),
+                from,
+                to.sub(from),
+                [(r * 0.62, 0.0), (r * 0.5, len * 0.45), (r * 0.3, len * 0.85), (r * 0.12, len)],
+                7,
+            )
+        }
+    }
+    // Two boughs forking into the crown, where its underside shows them.
+    let fork = math.Vec3.Z.scale((o.centre - o.rz * 0.75))
+    for k in [-1.0f32, 1.0] {
+        let a: f32 = rng.range(0.0, 0.5) + if k > 0.0 { 0.3 } else { 1.9 }
+        let to = math.Vec3.Z.scale(o.centre).add(math.Vec3.new(a.cos(), a.sin(), 0.0).scale(o.rx).scale(0.45))
+        let len = to.sub(fork).length()
+        lathe(mut g, Mat.Trunk, 0.92, fork.sub(math.Vec3.Z.scale(r)), to.sub(fork).add(math.Vec3.Z.scale(r)), [(r * 0.6, 0.0), (r * 0.32, len)], 6)
+    }
+    cube_crown(look, mut g, mut rng, math.Vec3.Z.scale(o.centre), o.rx, o.rz, o.cube, (OAK_UNDER, OAK_TOP))
+    Model { geo: g }
+}
+
+/// Sets the colour of the vertices from `from` on (keeping their part).
+priv fn paint(mut g: Geo, from: u64, rgb: math.Vec3) {
+    let c = rgb.clamp(math.Vec3.ZERO, math.Vec3.splat(255.0))
+    for vi in from..g.vertices.len() {
+        let v = g.vertices[vi]
+        v.r = c.x.to_u8()
+        v.g = c.y.to_u8()
+        v.b = c.z.to_u8()
+        g.vertices[vi] = v
+    }
+}
+
+/// A leaf cube from `lo` to `hi` (see [`leaf_box`]).
+pub fn leaf_cube(mut g: Geo, lo: math.Vec3, hi: math.Vec3, rgb: math.Vec3, side: math.Vec3) {
+    let d = hi.sub(lo)
+    leaf_box(mut g, lo, [math.Vec3.X.scale(d.x), math.Vec3.Y.scale(d.y), math.Vec3.Z.scale(d.z)], rgb, side)
+}
+
+/// The buckets [`leaf_box`] packs a face's turn into.
+priv const LEAF_TURNS: f32 = 256.0
+
+/// A leaf box from `o` along three square edges, its own part: its top `rgb`, its sides going
+/// to `side`, as the painted leaf cubes are lit yellow on top and greener down their sides. A
+/// plain box whose faces carry [`WALK_LEAF`], for the leaf light (`live3d::shaders::leaf_light`,
+/// in the bake and the walk alike), which rounds its edges and shades its faces from where on
+/// a face it is and which ways the face runs. Each face's `uv` holds both: `v` runs 0..1 up
+/// the face (or along its second edge, on a top), `u` runs 0..1 along the edge square to that,
+/// plus twice the bucket of that edge's turn round the normal (`leaf_frame` in the shaders).
+pub fn leaf_box(mut g: Geo, o: math.Vec3, axes: [math.Vec3; 3], rgb: math.Vec3, side: math.Vec3) {
+    let from = g.vertices.len()
+    cuboid(mut g, Mat.Foliage, 1.0, o, axes[0], axes[1], axes[2], 0.0)
+    let len: [f32; 3] = map3(axes, { a => a.length() })
+    let unit: [math.Vec3; 3] = [axes[0].div(math.Vec3.splat(len[0])), axes[1].div(math.Vec3.splat(len[1])), axes[2].div(math.Vec3.splat(len[2]))]
+    for vi in from..g.vertices.len() {
+        let v = g.vertices[vi]
+        let n = normal(v)
+        let k: u64 = 0
+        for a in 1..3 {
+            if n.dot(unit[a]).abs() >= n.dot(unit[k]).abs() { k = a }
+        }
+        let (i, j) = ((k + 1) % 3, (k + 2) % 3)
+        if unit[i].z.abs() > unit[j].z.abs() + 1e-3 {
+            let old = i
+            i = j
+            j = old
+        }
+        let p = position(v).sub(o)
+        let f = math.Vec2.new(p.dot(unit[i]) / len[i], p.dot(unit[j]) / len[j])
+        let (tu, tv) = (unit[i], unit[j])
+        if tv.z < -1e-3 {
+            tv = tv.neg()
+            f.y = 1.0 - f.y
+        }
+        if n.cross(tu).dot(tv) < 0.0 {
+            tu = tu.neg()
+            f.x = 1.0 - f.x
+        }
+        let r1 = unit3((if n.z.abs() < 0.9 { math.Vec3.Z } else { math.Vec3.X }).cross(n))
+        let r2 = n.cross(r1)
+        let angle = tu.dot(r2).atan2(tu.dot(r1))
+        let turn = if angle < 0.0 { angle + std.f32.TAU } else { angle }
+        let bucket: f32 = (turn / std.f32.TAU * LEAF_TURNS).round() % LEAF_TURNS
+        v.u = f.x + 2.0 * bucket
+        v.v = f.y
+        v.nw = WALK_LEAF
+        g.vertices[vi] = v
+    }
+    paint(mut g, from, rgb)
+    let clamped = side.clamp(math.Vec3.ZERO, math.Vec3.splat(255.0))
+    for vi in from..g.vertices.len() {
+        let v = g.vertices[vi]
+        let up = std.f32.clamp(normal(v).z, 0.0, 1.0)
+        let c = clamped.lerp(math.Vec3.new(v.r.to_f32(), v.g.to_f32(), v.b.to_f32()), up * up)
+        v.r = c.x.to_u8()
+        v.g = c.y.to_u8()
+        v.b = c.z.to_u8()
+        g.vertices[vi] = v
+    }
+}
+
+/// A rounded crown of leaf blocks, as the paintings build theirs: blocks of eight small rounded
+/// cubes (`s` on a side, one part, so the ink runs round the block) heaped over an egg round `centre`, `rx` across and `rz` up and down, on a dark heart
+/// that fills what shows between them. The blocks sit where an even spiral over the egg puts
+/// them, each shifted a little, so the crown is round like the painted one and every tree is its
+/// own, never a grid. Each block is coloured by how high it is and how much it faces up, from
+/// `under` to `top`, its sides greener than its top. On the map, blocks round the far side
+/// (never seen) are left out.
+pub fn cube_crown(look: Look, mut g: Geo, mut rng: Rng, centre: math.Vec3, rx: f32, rz: f32, s: f32, palette: (math.Vec3, math.Vec3)) {
+    let (under, top) = palette
+    let block: f32 = s * 2.0
+    let (hx, hz) = (rx - block * 0.6f32, rz - block * 0.6f32)
+    let from = g.vertices.len()
+    g.one_part({ g =>
+        let profile: Vec<(f32, f32)> = generate_range(0, 6 + 1, { i =>
+            let a: f32 = -std.f32.PI * 0.5 + std.f32.PI * i.to_f32() / 6.0
+            (hx * a.cos(), hz * (1.0 + a.sin()))
+        })
+        lathe(mut g, Mat.Foliage, 1.0, centre.sub(math.Vec3.Z.scale(hz)), math.Vec3.Z, profile, 10)
+    })
+    paint(mut g, from, under.scale(0.75))
+    let view = unit3(math.Vec3.new(1.0, 1.0, 0.8))
+    // Enough blocks to cover the egg the blocks' middles lie on.
+    let (a, c) = (rx - block * 0.5f32, rz - block * 0.5f32)
+    let area: f32 = 4.0 * std.f32.PI * ((a * a * a * a + 2.0 * a * a * c * c) / 3.0).sqrt()
+    let n = (area / (block * block) * 1.0).round().to_u64()
+    let golden: f32 = std.f32.PI * (3.0 - 5f32.sqrt())
+    let turn = rng.range(0.0, std.f32.TAU)
+    for i in 0..n {
+        let dz: f32 = 1.0 - 2.0 * (i.to_f32() + 0.5) / n.to_f32()
+        let ring = std.f32.max((1.0 - dz * dz), 0.0).sqrt()
+        let ang: f32 = turn + i.to_f32() * golden + rng.range(-0.15, 0.15)
+        let dir = math.Vec3.new(ang.cos() * ring, ang.sin() * ring, dz)
+        if look == Look.Map && dir.dot(view) < -0.4 { continue }
+        let on = math.Vec3.new(dir.x * rx, dir.y * rx, dir.z * rz)
+        let normal = unit3(math.Vec3.new(on.x / (rx * rx), on.y / (rx * rx), on.z / (rz * rz)))
+        let c = centre.add(on).sub(normal.scale(block).scale(rng.range(0.45, 0.55))).add(math.Vec3.new(rng.range(-0.08, 0.08), rng.range(-0.08, 0.08), rng.range(-0.08, 0.08)).scale(block))
+        let high = std.f32.clamp(((c.z - (centre.z - rz)) / (2.0 * rz)), 0.0, 1.0)
+        let t = std.f32.pow(std.f32.clamp((0.5 * high + 0.5 * (normal.z * 0.5 + 0.5)), 0.0, 1.0), 1.2)
+        let rgb = under.lerp(top, t).scale(jitter(mut rng, 0.05))
+        // Eight small cubes, two by two by two, each a little bigger or smaller than the next,
+        // set a little off its place and its own shade, so the block reads as a clump of
+        // cubes, never a grid. Cubes turned into the crown, or (on the map) away from the
+        // camera behind the block, are never seen.
+        g.one_part({ g =>
+            // A darker heart, filling the gaps between the eight so no sky or branch shows
+            // through: they read as cracks in one clump.
+            let heart = math.Vec3.splat(s * 0.8)
+            leaf_cube(mut g, c.sub(heart), c.add(heart), rgb.lerp(under, 0.5), under)
+            for q in 0..8 {
+                let o = math.Vec3.new(if q & 1 == 0 { -1.0 } else { 1.0 }, if q & 2 == 0 { -1.0 } else { 1.0 }, if q & 4 == 0 { -1.0 } else { 1.0 })
+                if unit3(o).dot(normal) < -0.25 || (look == Look.Map && o.x < 0.0 && o.y < 0.0 && o.z < 0.0) {
+                    continue
+                }
+                let m: f32 = s * rng.range(0.84, 1.0)
+                let off = math.Vec3.new(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0), rng.range(-1.0, 1.0)).scale(s).scale(0.09).add(normal.scale(s).scale(rng.range(-0.05, 0.08)))
+                let at = c.add(o.scale((s * 0.5 + 0.01))).add(off)
+                let rgb = rgb.scale(jitter(mut rng, 0.05))
+                leaf_cube(mut g, at.sub(math.Vec3.splat(m * 0.5)), at.add(math.Vec3.splat(m * 0.5)), rgb, rgb.lerp(under, 0.15))
+            }
+        })
+    }
+}
+
+/// Two directions square to `n` and to each other.
+priv fn basis(n: math.Vec3) -> (math.Vec3, math.Vec3) {
+    let e1 = if n.z.abs() > 0.9 { math.Vec3.X } else { unit3(math.Vec3.Z.cross(n)) }
+    (e1, unit3(n.cross(e1)))
+}
+
+/// One tier of a fir as `pine.png` lays it out: lobes fanning out from the trunk, each a pair
+/// of bars of leaf cubes stepping down to the rim (see [`conifer`]).
+@derive(Copy)
+priv struct Tier {
+    z: f32
+    reach: f32
+    lobes: u64
+    turn: f32
+}
+
+/// A fir's layout, read off `pine.png` tier by tier, in model units.
+priv struct FirPlan {
+    tiers: Vec<Tier>
+    cross: f32
+    top: (f32, f32)
+    reach: Vec<f32>
+    hang: Vec<f32>
+}
+
+/// The grown firs. The first is `pine.png` as drawn: four tiers of 9, 9, 7 and 5 lobes, the
+/// lower two as wide as each other, a cross and a cube on top. The second is squatter, its
+/// lowest tier wider and its lobes turned. The third is taller and slimmer, with a fifth tier.
+priv fn fir_plan(variant: u64) -> FirPlan {
+    match variant % PINES {
+        0 => FirPlan {
+            tiers: [
+                Tier { z: 3.9, reach: 3.6, lobes: 9, turn: 0.5 },
+                Tier { z: 6.1, reach: 3.5, lobes: 9, turn: 0.0 },
+                Tier { z: 8.6, reach: 2.4, lobes: 7, turn: 0.0 },
+                Tier { z: 10.8, reach: 1.5, lobes: 5, turn: 0.0 },
+            ],
+            cross: 12.5,
+            top: (13.8, 14.7),
+            reach: [0.0, -0.2, 0.1, -0.08, 0.05, -0.15, 0.08],
+            hang: [0.0, -0.08, 0.04, -0.12, 0.0, 0.05, -0.05],
+        }
+        1 => FirPlan {
+            tiers: [
+                Tier { z: 3.7, reach: 3.8, lobes: 10, turn: 0.0 },
+                Tier { z: 5.8, reach: 3.4, lobes: 9, turn: 0.5 },
+                Tier { z: 8.1, reach: 2.3, lobes: 7, turn: 0.25 },
+                Tier { z: 10.2, reach: 1.4, lobes: 5, turn: 0.5 },
+            ],
+            cross: 11.8,
+            top: (13.0, 13.9),
+            reach: [0.1, -0.2, -0.05, 0.15, -0.3, 0.0],
+            hang: [-0.1, 0.05, -0.2, 0.0, 0.1, -0.05],
+        }
+        _ => FirPlan {
+            tiers: [
+                Tier { z: 4.0, reach: 3.4, lobes: 9, turn: 0.0 },
+                Tier { z: 6.0, reach: 3.35, lobes: 9, turn: 0.5 },
+                Tier { z: 8.1, reach: 2.6, lobes: 8, turn: 0.0 },
+                Tier { z: 10.1, reach: 1.95, lobes: 6, turn: 0.5 },
+                Tier { z: 11.9, reach: 1.3, lobes: 5, turn: 0.0 },
+            ],
+            cross: 13.4,
+            top: (14.6, 15.6),
+            reach: [-0.1, 0.1, -0.25, 0.05, 0.0, -0.15, 0.15, -0.05],
+            hang: [0.05, -0.2, 0.0, -0.1, 0.1, -0.15, 0.0, 0.05],
+        }
+    }
+}
+
+priv fn young_fir_plan() -> FirPlan {
+    FirPlan {
+        tiers: [Tier { z: 1.7, reach: 1.9, lobes: 7, turn: 0.5 }, Tier { z: 3.0, reach: 1.35, lobes: 6, turn: 0.0 }, Tier { z: 4.2, reach: 0.85, lobes: 5, turn: 0.0 }],
+        cross: 5.2,
+        top: (5.9, 6.6),
+        reach: [0.0, -0.12, 0.06, -0.06],
+        hang: [0.0, -0.08, 0.04, -0.12, 0.0],
+    }
+}
+
+/// The size of the grown firs' cubes: a lobe's end is as wide as this and two of its bars, the
+/// cube on top a little less, as `pine.png`'s.
+priv const FIR_BLOCK: f32 = 1.2
+
+/// A fir as `pine.png` draws it: a short thick trunk under tiers of lobes, each tier an
+/// umbrella of bars stepping down from the trunk to a lobed rim, the tiers narrowing up to a
+/// cross of cubes and a cube on top. Each variant is laid out by hand in `fir_plan`.
+priv fn fir(variant: u64) -> Model {
+    let rng = Rng.new(211 + variant * 23)
+    let g = Geo.new()
+    conifer(mut g, mut rng, fir_plan(variant), 1.15, FIR_BLOCK)
+    Model { geo: g }
+}
+
+/// A young fir, about [`YOUNG_SIZE`] of a grown one, its cubes smaller.
+priv fn young_fir() -> Model {
+    let rng = Rng.new(241)
+    let g = Geo.new()
+    conifer(mut g, mut rng, young_fir_plan(), 0.4, FIR_BLOCK * 0.62)
+    Model { geo: g }
+}
+
+priv fn conifer(mut g: Geo, mut rng: Rng, plan: FirPlan, girth: f32, b: f32) {
+    let h = plan.top.1
+    // The trunk shows under the lowest tier, as pine.png's: thick, straight, a little flared.
+    let z0 = plan.tiers[0].z
+    let trunk: [(f32, f32); 5] = [(girth * 1.35, 0.0), (girth * 1.1, 0.35), (girth, 1.0), (girth * 0.95, z0 + b), (girth * 0.6, h * 0.6)]
+    lathe(mut g, Mat.Trunk, 1.0, math.Vec3.ZERO, math.Vec3.Z, trunk, 8)
+    for i in 0..4 {
+        let a: f32 = 0.3 + i.to_f32() / 4.0 * std.f32.TAU
+        let d = math.Vec3.new(a.cos(), a.sin(), 0.0)
+        let from = d.scale(girth).scale(0.5).add(math.Vec3.Z.scale((girth * 0.8)))
+        let to = d.scale(girth).scale(1.45).add(math.Vec3.Z.scale(0.08))
+        let len = to.sub(from).length()
+        lathe(mut g, Mat.Trunk, 0.92, from, to.sub(from), [(girth * 0.5, 0.0), (girth * 0.35, len * 0.6), (girth * 0.1, len)], 6)
+    }
+    paint(mut g, 0, math.Vec3.new(200.0, 122.0, 67.0))
+    // Up the tree the blocks go from the shaded blue-green to the sunlit yellow-green, and out
+    // a lobe from its root to its lit end.
+    // The viewer looks along -(1, 1): a lobe at turn 0 points at them.
+    let front: f32 = std.f32.PI * 0.25
+    // The stem the tiers grow from, dark, up through their hearts to the cross.
+    let stem = math.Vec3.new(b, b, 0.0).scale(0.45)
+    leaf_cube(mut g, math.Vec3.Z.scale(z0).sub(stem), math.Vec3.Z.scale(plan.cross).add(stem), FIR_UNDER, FIR_UNDER.scale(0.7))
+    for i in 0..plan.tiers.len() {
+        let tier = plan.tiers[i]
+        // A tier as the painted ones: an umbrella of bars half a block wide running out from
+        // the trunk, stepping down a cube at a time to the rim, so its top is rows of cubes
+        // with grooves fanning between them. The bars go in lobes of two or three, the middle
+        // ones reaching furthest, so the rim is lobed, with a notch between lobes.
+        let w: f32 = b * 0.72
+        let run = w
+        let rise: f32 = b * 0.3
+        let end_high: f32 = b * 0.75
+        let per: f32 = std.f32.TAU * tier.reach / tier.lobes.to_f32()
+        let bars = std.num.clamp((per / w - 0.6).floor().to_u64(), 2, 3)
+        // The heart: dark, under the umbrella's middle and up to the next, so between the
+        // tiers the walk sees shade round the trunk, never the trunk.
+        let next = if i + 1 < plan.tiers.len() { plan.tiers[i + 1].z } else { plan.cross }
+        let core = math.Vec3.new(1.0, 1.0, 0.0).scale(std.f32.max((tier.reach * 0.3), b * 0.5))
+        leaf_cube(mut g, math.Vec3.Z.scale((tier.z + b * 0.3)).sub(core), math.Vec3.Z.scale((next + b * 0.3)).add(core), FIR_UNDER, FIR_UNDER.scale(0.7))
+        for l in 0..tier.lobes {
+            let reach: f32 = tier.reach + plan.reach[(l + i * 3) % plan.reach.len()] * b
+            let hang: f32 = plan.hang[(l + i * 2) % plan.hang.len()] * b
+            let mid: f32 = front + (l.to_f32() + tier.turn) / tier.lobes.to_f32() * std.f32.TAU
+            for k in 0..bars {
+                let off: f32 = k.to_f32() - (bars - 1).to_f32() * 0.5
+                let a: f32 = mid + off * w / tier.reach
+                let (d, t) = (math.Vec3.new(a.cos(), a.sin(), 0.0), math.Vec3.new(-a.sin(), a.cos(), 0.0))
+                let end: f32 = reach + w * 0.5 - off.abs() * w * 0.5
+                // One of the pair hangs a little lower, the left or the right by turns.
+                let foot: f32 = tier.z + hang - if (k + l) % 2 == 0 { 0.0 } else { b * 0.1 }
+                // A hair apart per bar, so the tops of neighbouring bars, where they run
+                // into each other by the trunk, never lie in one plane.
+                let hair: f32 = k.to_f32() * 0.012
+                loop (j: u64 = 0) {
+                    let r1: f32 = end - run * j.to_f32()
+                    if r1 < tier.reach * 0.25 { break }
+                    let r0 = std.f32.max((r1 - run * if j == 0 { 1.0 } else { 1.04 }), tier.reach * 0.15)
+                    let z0: f32 = foot + rise * 0.6 * j.to_f32()
+                    let z1: f32 = foot + end_high + rise * j.to_f32() + hair
+                    let rgb = conifer_colour(z1, 1.0 - 0.15 * j.to_f32(), h).scale(jitter(mut rng, 0.04))
+                    leaf_box(
+                        mut g,
+                        d.scale(r0).sub(t.scale((w * 0.47))).add(math.Vec3.Z.scale(z0)),
+                        [d.scale((r1 - r0)), t.scale((w * 0.94)), math.Vec3.Z.scale((z1 - z0))],
+                        rgb,
+                        rgb.lerp(FIR_UNDER, 0.4),
+                    )
+                    continue(j + 1)
+                }
+            }
+        }
+    }
+    // The cross: four short lobes round a raised cube, the first at the viewer, and the tall
+    // cube on top, a little narrower.
+    for l in 0..4 {
+        let a: f32 = front + l.to_f32() / 4.0 * std.f32.TAU
+        conifer_cube(
+            mut g,
+            math.Vec3.new(a.cos(), a.sin(), 0.0).scale(b).scale(0.62).add(math.Vec3.Z.scale(plan.cross)),
+            b * 0.38,
+            b * 0.8,
+            conifer_colour(plan.cross + b, 0.9, h).scale(jitter(mut rng, 0.04)),
+        )
+    }
+    conifer_cube(mut g, math.Vec3.Z.scale((plan.cross + b * 0.3)), b * 0.42, plan.top.0 - plan.cross, conifer_colour(plan.top.0, 0.8, h))
+    conifer_cube(mut g, math.Vec3.Z.scale(plan.top.0), b * 0.46, plan.top.1 - plan.top.0, FIR_TOP)
+}
+
+// ------------------------------------------------------------------ stones
+/// One lump of a heap's rock: a column of irregular eight-sided rings rising from `at`,
+/// narrowing and leaning as it goes up, so its sides break into the uneven facets of weathered
+/// rock rather than the flat faces of a block.
+@derive(Copy)
+pub struct Lump {
+    pub at: math.Vec3
+    pub half: math.Vec2
+    pub height: f32
+    pub lean: math.Vec2
+    pub hold: f32
+}
+
+/// The rock of a heap of `shape`, before any of it is quarried, as the early games' quarry rock
+/// stands well over a settler's head. Each shape is its own kind of outcrop, so a field of
+/// heaps doesn't repeat: a tor (a tall crag with a fin of rock leaning off its top), twin crags,
+/// a ridge of tilted slabs, a broad dome, a boulder split in two, and a crag with a capstone
+/// overhanging it. Every one stands on a low bed of rock that fuses its lumps, with boulders in
+/// front. The back of a heap is -x -y, away from the camera.
+priv fn heap_rock(shape: u64) -> Vec<Lump> {
+    let rock: Vec<Lump> = [heap_rock_lump(0.2, 0.2, 0.0, 3.7, 3.5, 1.2, 0.0, 0.0, 9.0)]
+    match shape % STONE_SHAPES {
+        0 => append(mut rock, [
+            heap_rock_lump(-1.3, -1.3, 0.0, 2.6, 2.4, 9.2, 0.3, -0.2, 1.0),
+            heap_rock_lump(-1.5, -0.6, 6.4, 1.3, 0.75, 4.6, -0.7, -0.4, 0.9),
+            heap_rock_lump(-0.2, -2.3, 0.0, 1.3, 1.1, 6.6, 0.4, 0.1, 1.05),
+            heap_rock_lump(1.7, -1.0, 0.0, 1.9, 1.7, 5.2, -0.3, 0.1, 1.15),
+            heap_rock_lump(-1.0, 1.8, 0.0, 1.8, 1.6, 4.1, 0.1, -0.3, 1.0),
+        ])
+        1 => append(mut rock, [
+            heap_rock_lump(-2.0, -0.3, 0.0, 1.7, 1.7, 9.2, 0.3, -0.3, 1.0),
+            heap_rock_lump(-0.2, -2.1, 0.0, 1.7, 1.6, 7.0, -0.2, 0.3, 1.05),
+            heap_rock_lump(-1.9, 0.0, 7.2, 0.9, 0.8, 2.6, -0.4, 0.2, 0.95),
+            heap_rock_lump(0.9, 0.5, 0.0, 1.7, 1.6, 3.6, -0.2, -0.2, 1.15),
+        ])
+        2 => append(mut rock, [
+            heap_rock_lump(-2.7, 0.9, 0.0, 1.1, 1.4, 4.8, -0.8, -0.5, 1.1),
+            heap_rock_lump(-1.8, -0.6, 0.0, 1.2, 1.4, 7.6, -0.9, -0.6, 1.0),
+            heap_rock_lump(-0.6, -1.8, 0.0, 1.3, 1.3, 8.4, -0.9, -0.6, 0.95),
+            heap_rock_lump(0.9, -2.7, 0.0, 1.2, 1.1, 5.6, -0.8, -0.5, 1.05),
+            heap_rock_lump(0.6, 0.4, 0.0, 1.5, 1.4, 3.0, -0.3, -0.2, 1.2),
+        ])
+        3 => append(mut rock, [
+            heap_rock_lump(-0.7, -0.7, 0.0, 2.9, 2.8, 7.0, 0.1, 0.1, 1.0),
+            heap_rock_lump(-1.0, -1.1, 6.4, 1.3, 1.2, 2.6, -0.2, 0.3, 0.95),
+            heap_rock_lump(1.6, -1.9, 0.0, 1.3, 1.2, 4.2, 0.3, -0.2, 1.1),
+        ])
+        4 => append(mut rock, [
+            heap_rock_lump(-2.0, -0.9, 0.0, 1.3, 2.3, 7.8, -0.8, 0.1, 1.0),
+            heap_rock_lump(0.5, -1.0, 0.0, 1.1, 2.2, 6.6, 0.6, -0.2, 1.05),
+            heap_rock_lump(-0.6, 1.9, 0.0, 1.6, 1.3, 3.4, 0.1, 0.2, 1.1),
+        ])
+        _ => append(mut rock, [
+            heap_rock_lump(-1.2, -1.5, 0.0, 2.2, 2.0, 6.9, 0.2, 0.2, 1.0),
+            heap_rock_lump(-0.8, -1.1, 6.5, 2.0, 1.6, 2.8, 0.5, 0.4, 0.95),
+            heap_rock_lump(1.7, -0.9, 0.0, 1.5, 1.6, 4.4, -0.2, 0.1, 1.1),
+            heap_rock_lump(-1.7, 1.6, 0.0, 1.5, 1.4, 3.2, 0.2, -0.2, 1.05),
+        ])
+    }
+    // Boulders in front, low, so they are what is left last: two or three of five places,
+    // picked per shape.
+    let rng = Rng.new(733 + shape * 41)
+    let spots: [(f32, f32, f32, f32); 5] = [(1.5, 1.6, 1.3, 2.4), (3.0, 0.7, 0.9, 1.5), (0.3, 3.1, 1.0, 1.7), (2.6, 2.4, 0.8, 1.3), (-1.6, 3.0, 0.9, 1.6)]
+    let first: u64 = (shape * 2) % spots.len()
+    for k in 0..2 + shape % 2 {
+        let (x, y, h, z) = spots[(first + k * 2) % spots.len()]
+        rock.push(heap_rock_lump(
+            x,
+            y,
+            0.0,
+            h * heap_rock_j(mut rng),
+            h * 0.88 * heap_rock_j(mut rng),
+            z * heap_rock_j(mut rng),
+            rng.range(-0.15, 0.2),
+            rng.range(-0.15, 0.2),
+            1.1 + 0.1 * k.to_f32(),
+        ))
+    }
+    rock
+}
+
+/// The height the masons have cut a heap of `size` down to (0 = a stub, [`STONE_SIZES`] - 1 =
+/// whole); each lump stands its [`Lump.hold`] times that at most.
+priv fn heap_cut(size: u64) -> f32 {
+    [1.7f32, 3.2, 5.6, f32.MAX][std.num.min(size, STONE_SIZES - 1)]
+}
+
+/// A heap of grey field rock as the early games stand theirs among the fields: not a pile of
+/// loose stones but a craggy outcrop of the land, a few big lumps (each one part, so ink runs
+/// only along the crevices between them), on a patch of bare earth with scree round its foot.
+/// Quarried down (`size` 2, 1, 0) it is cut from the top: the crag goes first, each lump cut
+/// flat where the masons stopped, the cut face pale and fresh, the chips gathering round the
+/// foot.
+pub fn stone_heap(shape: u64, size: u64) -> Model {
+    Model { geo: heap(shape, size).0 }
+}
+
+/// The geometry of [`stone_heap`], and how many of its vertices are rock (laid first, so a
+/// test can check quarrying leaves the rock below the cut where it was).
+priv fn heap(shape: u64, size: u64) -> (Geo, u64) {
+    let cut = heap_cut(size)
+    let g = Geo.new()
+    let entries = heap_rock(shape)
+    for i in 0..entries.len() {
+        let l = entries[i]
+        let top = std.f32.min((cut * l.hold - l.at.z), l.height)
+        if top > 0.3 {
+            let stream = Rng.new(500 + shape * 97 + i)
+            crag(mut g, mut stream, l, top, Mat.Granite, [0.97f32, 0.95, 1.06, 0.9, 1.0, 0.92, 1.03, 0.98, 1.0, 0.94][i % 10])
+        }
+    }
+    let core = g.vertices.len()
+    let rng = Rng.new(911 + shape * 31)
+    // Bare earth round the foot, where nothing grows for the chips.
+    g.one_part({ g =>
+        let n: u64 = 14
+        let ring: Vec<math.Vec3> = generate_range(0, n, { i =>
+            let a: f32 = i.to_f32() / n.to_f32() * std.f32.TAU
+            let r: f32 = 4.4 + 0.35 * (a * 3.0 + shape.to_f32()).sin() + 0.2 * (a * 5.0).cos()
+            math.Vec3.new(a.cos() * r + 0.3, a.sin() * r + 0.3, 0.02)
+        })
+        let c = math.Vec3.new(0.3, 0.3, 0.02)
+        for i in 0..n {
+            let (p, q) = (ring[i], ring[(i + 1) % n])
+            g.face(Mat.Mud, 1.05, math.Vec3.Z, [c, p, q], [c.truncate(), p.truncate(), q.truncate()])
+        }
+    })
+    // Scree: chips of rock round the foot, more in front where they show, and more the more of
+    // the heap has been cut.
+    let chips: u64 = 9 + (STONE_SIZES - 1 - std.num.min(size, STONE_SIZES - 1)) * 5
+    for i in 0..chips {
+        let a: f32 = 0.75 + rng.range(-1.9, 1.9) * if i % 3 == 0 { 1.6 } else { 1.0 }
+        let at = math.Vec2.new(a.cos(), a.sin()).scale(rng.range(3.7, 4.9))
+        let s = rng.range(0.3, 0.62)
+        let turn = rng.range(0.0, std.f32.PI)
+        stone(mut g, mut rng, Mat.Granite, at.extend(0.0), math.Vec3.new(s * 1.25, s, s * 0.7), turn)
+    }
+    // A few tufts of grass in the rock's lee.
+    for k in 0..2 {
+        let a: f32 = 2.0 + k.to_f32() * 2.3 + shape.to_f32()
+        bush(mut g, mut rng, math.Vec3.new(a.cos() * 4.3, a.sin() * 4.3, 0.0), 0.8)
+    }
+    (g, core)
+}
+
+/// Lays lump `l` up to `top` (its height, or lower where it has been cut), in `tone`: rings of
+/// eight corners, each corner of the rectangle cut by its own chamfer and every ring a little
+/// off the one below, joined by triangles so each face breaks into facets. Uncut, it ends in a
+/// low ridge; cut, in a flat pale face. One part.
+pub fn crag(mut g: Geo, mut rng: Rng, l: Lump, top: f32, mat: Mat, tone: f32) {
+    // A ring about every one and a half units up. Every ring is drawn from the same numbers
+    // whatever the cut, so the rock below a cut is the rock that stood there.
+    let rings_n = std.f32.clamp((l.height / 1.5).ceil(), 3.0, 8.0).to_u64()
+    // Each ring holds its centre, half size, four chamfers, height and eight radial offsets.
+    let rings: Vec<(math.Vec2, math.Vec2, [f32; 4], f32, [f32; 8])> = generate_range(0, rings_n + 1, { k =>
+        let f: f32 = k.to_f32() / rings_n.to_f32()
+        let narrow: f32 = 1.0 - 0.5 * std.f32.pow(f, 1.4)
+        let half = l.half.scale(narrow).mul(math.Vec2.new(rng.range(0.9, 1.08), rng.range(0.9, 1.08)))
+        let off = l.lean.scale(f).add(math.Vec2.new(rng.range(-0.12, 0.12), rng.range(-0.12, 0.12)).mul(l.half))
+        let cut: [f32; 4] = make4({ _ => rng.range(0.2, 0.55) })
+        // Each corner pushed in or out a little, so no two facets lie flat together.
+        let bump: [f32; 8] = make8({ _ => rng.range(-0.14, 0.14) })
+        (l.at.truncate().add(off), half, cut, l.height * std.f32.pow(f, 0.9), bump)
+    })
+    let pts: Vec<[math.Vec3; 8]> = mapped(rings, { ring => crag_corners(ring, l) })
+    let cut = top < l.height - 1e-3
+    if cut {
+        // Keep the rings under the cut and end in one where it was made, along the lump's sides.
+        let z: f32 = l.at.z + top
+        let above = pts.len() - 1
+        for i in 0..pts.len() {
+            if pts[i][0].z > z {
+                above = i
+                break
+            }
+        }
+        let (lo, hi) = (pts[above - 1], pts[above])
+        let ring: [math.Vec3; 8] = make8({ i =>
+            let t: f32 = (z - lo[i].z) / (hi[i].z - lo[i].z)
+            lo[i].lerp(hi[i], t)
+        })
+        pts = pts.slice(0, above)
+        pts.push(ring)
+    }
+    g.one_part({ g =>
+        let facet = Rng.new(l.at.x.to_bits().to_u64() ^ l.at.y.to_bits().to_u64() << 20)
+        for idx_w in 0..pts.len() - 1 {
+            let w = [pts[idx_w], pts[idx_w + 1]]
+            let (a, b) = (w[0], w[1])
+            for i in 0..8 {
+                let k: u64 = (i + 1) % 8
+                crag_tri([a[i], a[k], b[k]], tone, mut g, mat, mut facet)
+                crag_tri([a[i], b[k], b[i]], tone * 0.97, mut g, mat, mut facet)
+            }
+        }
+        let last: [math.Vec3; 8] = pts[pts.len() - 1]
+        let sum = math.Vec3.ZERO
+        for p in last { sum = sum.add(p) }
+        let mid = sum.scale(0.125)
+        // A cut lump ends flat and pale; a whole one in a low ridge along its length.
+        let (apex, shade) = if cut {
+            (mid, tone * 1.16)
+        } else {
+            (mid.add(math.Vec3.Z.scale(std.f32.min(l.half.x, l.half.y)).scale(0.35)), tone * 1.02)
+        }
+        for i in 0..8 {
+            crag_tri([last[i], last[(i + 1) % 8], apex], shade, mut g, mat, mut facet)
+        }
+    })
+}
+
+// ------------------------------------------------------------------ grain
+/// Half the side of a field's square bed, in model units: its diamond is about as wide as the
+/// painted field (23 world pixels).
+pub const FIELD_HALF: f32 = 3.25
+
+/// Rows of plants, and plants per row.
+priv const ROWS: u64 = 9
+priv const ROW_GAP: f32 = 0.68
+
+/// Height of the ridges the plants grow on.
+priv const RIDGE: f32 = 0.26
+
+/// Ripe grain: rows and spacing, packed tighter than the growing stages.
+priv const RIPE_ROWS: u64 = 10
+priv const RIPE_GAP: f32 = 0.68
+
+/// The ploughed bed under a field: dark earth with a ridge along every row, the furrows between
+/// them in shade. Drawn flat on the ground under roads.
+pub fn soil() -> Model {
+    let rng = Rng.new(401)
+    let g = Geo.new()
+    let h = FIELD_HALF
+    block(mut g, Mat.Mud, 0.8, math.Vec3.new(-h, -h, 0.0), math.Vec3.new(h, h, 0.1), 0.08)
+    for k in 0..ROWS {
+        let y = row_y(k)
+        block(mut g, Mat.Mud, jitter(mut rng, 0.06), math.Vec3.new(-h + 0.2, y - 0.23, 0.0), math.Vec3.new(h - 0.2, y + 0.23, RIDGE), 0.1)
+    }
+    Model { geo: g }
+}
+
+priv fn row_y(k: u64) -> f32 {
+    (k.to_f32() - (ROWS - 1).to_f32() * 0.5) * ROW_GAP
+}
+
+/// The plants of a field at growth `stage`, standing in rows on the soil's ridges.
+pub fn field_plants(stage: u64) -> Model {
+    let rng = Rng.new(503 + stage)
+    let g = Geo.new()
+    let golden: f32 = std.f32.PI * (3.0 - 5f32.sqrt())
+    // Ripe grain stands packed as tight as wheat.png's, over a floor of straw, so no soil shows.
+    let (rows, gap) = if stage == FIELD_STAGES - 1 { (RIPE_ROWS, RIPE_GAP) } else { (ROWS, ROW_GAP) }
+    let hidden: Vec<(math.Vec3, math.Vec3, f32)> = Vec.new()
+    if stage == FIELD_STAGES - 1 {
+        let h = FIELD_HALF
+        // A sheaf-high mass of straw inside the outer rows, so no soil or shade shows
+        // between the stalks.
+        block(mut g, Mat.Wheat, 0.68, math.Vec3.new(-h + 0.3, -h + 0.3, 0.0), math.Vec3.new(h - 0.3, h - 0.3, 1.5), 0.1)
+    }
+    for k in 0..rows {
+        for j in 0..rows {
+            let x: f32 = field_plants_place(j, rows, gap) + rng.range(-0.06, 0.06) + if k % 2 == 1 { gap * 0.18 } else { -gap * 0.18 }
+            let at = math.Vec3.new(x, field_plants_place(k, rows, gap) + rng.range(-0.06, 0.06), RIDGE - 0.04)
+            let turn = rng.range(0.0, std.f32.TAU)
+            match stage {
+                // Sown: the first pair of green tips.
+                0 => {
+                    for i in 0..2 {
+                        field_plants_blade(mut g, mut rng, Mat.Shoot, i, at, 0.55, 0.16, 2.6, golden, turn)
+                    }
+                }
+                // Sprouting: a tuft of blades.
+                1 => {
+                    for i in 0..3 {
+                        field_plants_blade(mut g, mut rng, Mat.Shoot, i, at, 1.0, 0.24, 1.6, golden, turn)
+                    }
+                }
+                // Young: a green stalk in a sheaf of long arching blades.
+                2 => {
+                    let h = rng.range(1.5, 1.8)
+                    stalk(mut g, Mat.Shoot, 0.95, at, at.add(math.Vec3.Z.scale(h)), 0.07)
+                    for i in 0..3 {
+                        field_plants_blade(mut g, mut rng, Mat.Shoot, i, at.add(math.Vec3.Z.scale((0.2 + 0.3 * i.to_f32()))), 1.35, 0.28, 1.4, golden, turn)
+                    }
+                }
+                // Tall: green stalks with slim upright ears turning straw-yellow.
+                3 => {
+                    let top = at.add(math.Vec3.new(rng.range(-0.1, 0.1), rng.range(-0.1, 0.1), rng.range(2.8, 3.2)))
+                    stalk(mut g, Mat.Shoot, 1.0, at, top, 0.075)
+                    for i in 0..2 {
+                        field_plants_blade(mut g, mut rng, Mat.Shoot, i, at.add(math.Vec3.Z.scale((0.6 + 0.7 * i.to_f32()))), 1.5, 0.24, 0.7, golden, turn)
+                    }
+                    let shade: f32 = jitter(mut rng, 0.06) * 0.9
+                    ear(mut g, Mat.Hay, shade, top, math.Vec3.Z, 1.25, 0.22)
+                }
+                // Ripe: golden straw, each stalk crowned by a fat ear standing nearly upright,
+                // as wheat.png's.
+                _ => {
+                    let h = rng.range(2.5, 2.9)
+                    let a: f32 = -0.95 + rng.range(-0.6, 0.6)
+                    let lean = math.Vec3.new(a.cos(), a.sin(), 0.0).scale(rng.range(0.04, 0.14))
+                    let top = at.add(lean.scale(1.5)).add(math.Vec3.Z.scale(h))
+                    stalk(mut g, Mat.Wheat, 0.9, at, top, 0.2)
+                    let shade = jitter(mut rng, 0.06)
+                    ear(mut g, Mat.Wheat, shade, top.sub(math.Vec3.Z.scale(0.15)), lean.add(math.Vec3.Z), 2.0, 0.4)
+                    // The rows along the sides in view droop a second ear outwards, so those
+                    // sides are ears from top to bottom, as the painting's are.
+                    let out = math.Vec3.new(if j + 1 == rows { 1.0 } else { 0.0 }, if k + 1 == rows { 1.0 } else { 0.0 }, 0.0)
+                    if out != math.Vec3.ZERO {
+                        let low = at.sub(out.scale(0.2)).add(math.Vec3.Z.scale(rng.range(0.45, 0.75)))
+                        ear(mut g, Mat.Wheat, shade * 0.95, low, out.scale(0.2).add(math.Vec3.Z), 1.7, 0.38)
+                    }
+                    // And the two sides out of view, for the walk.
+                    let away = math.Vec3.new(if j == 0 { 1.0 } else { 0.0 }, if k == 0 { 1.0 } else { 0.0 }, 0.0).neg()
+                    if away != math.Vec3.ZERO { hidden.push((at, away, shade)) }
+                }
+            }
+        }
+    }
+    // Laid after the rest from their own random stream, so the sides in view stay as they were.
+    let back = Rng.new(907 + stage)
+    for (at, out, shade) in hidden {
+        let low = at.sub(out.scale(0.2)).add(math.Vec3.Z.scale(back.range(0.45, 0.75)))
+        ear(mut g, Mat.Wheat, shade * 0.95, low, out.scale(0.2).add(math.Vec3.Z), 1.7, 0.38)
+    }
+    Model { geo: g, fine: true }
+}
+
+/// A straight stalk from `a` to `b`.
+priv fn stalk(mut g: Geo, mat: Mat, shade: f32, a: math.Vec3, b: math.Vec3, r: f32) {
+    let len = b.sub(a).length()
+    lathe(mut g, mat, shade, a, b.sub(a), [(r, 0.0), (r * 0.75, len)], 4)
+}
+
+/// An ear of grain from `base` along `dir`, `len` long and `r` thick: rings of four kernels,
+/// each ring turned half a kernel from the one below, so their faces make the chevrons of a
+/// painted ear; fattest a little below the middle and pointed at the tip. One part.
+priv fn ear(mut g: Geo, mat: Mat, shade: f32, base: math.Vec3, dir: math.Vec3, len: f32, r: f32) {
+    let d = unit3(dir)
+    let (e1, e2) = basis(d)
+    let rings: u64 = 5
+    let tip = base.add(d.scale(len))
+    g.one_part({ g =>
+        let first: [math.Vec3; 4] = ear_ring(1, base, len, r, d, e1, e2, rings)
+        for i in 0..4 {
+            ear_tri([base, first[i], first[(i + 1) % 4]], 0.9, mut g, mat, shade, base, d, e1)
+        }
+        for k in 1..rings {
+            let (lo, hi) = (ear_ring(k, base, len, r, d, e1, e2, rings), ear_ring(k + 1, base, len, r, d, e1, e2, rings))
+            // `hi` is turned an eighth further than `lo` (or back), so each kernel of one ring
+            // sits between two of the other.
+            let (lo, hi) = if k % 2 == 1 { (hi, lo) } else { (lo, hi) }
+            for i in 0..4 {
+                ear_tri([lo[i], lo[(i + 1) % 4], hi[i]], 1.0, mut g, mat, shade, base, d, e1)
+                ear_tri([hi[i], lo[(i + 1) % 4], hi[(i + 1) % 4]], 1.08, mut g, mat, shade, base, d, e1)
+            }
+        }
+        let last: [math.Vec3; 4] = ear_ring(rings, base, len, r, d, e1, e2, rings)
+        for i in 0..4 {
+            ear_tri([last[i], last[(i + 1) % 4], tip], 1.0, mut g, mat, shade, base, d, e1)
+        }
+    })
+}
+
+priv fn conifer_colour(z: f32, out: f32, h: f32) -> math.Vec3 {
+    FIR_UNDER.lerp(FIR_TOP, std.f32.clamp((0.5 + 0.3 * (z / h) + 0.3 * out), 0.0, 1.0))
+}
+
+priv fn conifer_cube(mut g: Geo, x: math.Vec3, half: f32, tall: f32, rgb: math.Vec3) {
+    leaf_cube(mut g, x.sub(math.Vec3.new(half, half, 0.0)), x.add(math.Vec3.new(half, half, tall)), rgb, rgb.lerp(FIR_UNDER, 0.45))
+}
+
+priv fn heap_rock_lump(x: f32, y: f32, z: f32, hx: f32, hy: f32, h: f32, lx: f32, ly: f32, hold: f32) -> Lump { Lump { at: math.Vec3.new(x, y, z), half: math.Vec2.new(hx, hy), height: h, lean: math.Vec2.new(lx, ly), hold } }
+
+priv fn heap_rock_j(mut r: Rng) -> f32 { r.range(0.88, 1.12) }
+
+priv fn crag_corners(entry: (math.Vec2, math.Vec2, [f32; 4], f32, [f32; 8]), l: Lump) -> [math.Vec3; 8] {
+    let (c, half, cut, z, bump) = entry
+    let m = std.f32.min(half.x, half.y)
+    let parts = map4(cut, { k => k * m })
+    let a = parts[0]
+    let b = parts[1]
+    let cc = parts[2]
+    let d = parts[3]
+    let (lo, hi) = (c.sub(half), c.add(half))
+    let z: f32 = l.at.z + z
+    let ring: [math.Vec3; 8] = [
+        math.Vec3.new(lo.x + a, lo.y, z),
+        math.Vec3.new(hi.x - b, lo.y, z),
+        math.Vec3.new(hi.x, lo.y + b, z),
+        math.Vec3.new(hi.x, hi.y - cc, z),
+        math.Vec3.new(hi.x - cc, hi.y, z),
+        math.Vec3.new(lo.x + d, hi.y, z),
+        math.Vec3.new(lo.x, hi.y - d, z),
+        math.Vec3.new(lo.x, lo.y + a, z),
+    ]
+    make8({ i =>
+        let p = ring[i]
+        let out = unit2(p.truncate().sub(c))
+        p.add(out.scale(bump[i]).scale(m).extend(0.0))
+    })
+}
+
+priv fn crag_tri(p: [math.Vec3; 3], tone: f32, mut g: Geo, mat: Mat, mut facet: Rng) {
+    let shade: f32 = tone * jitter(mut facet, 0.05)
+    let n = unit3(p[1].sub(p[0]).cross(p[2].sub(p[0])))
+    let along = unit3(p[1].sub(p[0]))
+    let uv: Vec<math.Vec2> = mapped(p, { q => math.Vec2.new(q.dot(along), q.z) })
+    g.face(mat, shade, n, p, uv)
+}
+
+priv fn field_plants_place(k: u64, rows: u64, gap: f32) -> f32 { (k.to_f32() - (rows - 1).to_f32() * 0.5) * gap }
+
+priv fn field_plants_blade(mut g: Geo, mut rng: Rng, mat: Mat, i: u64, from: math.Vec3, len: f32, w: f32, rise: f32, golden: f32, turn: f32) {
+    let a: f32 = turn + i.to_f32() * golden
+    let dir = math.Vec3.new(a.cos(), a.sin(), rise)
+    // Blades at the edge turn back over the bed rather than over the grass.
+    let tip = from.add(unit3(dir).scale(len))
+    if tip.x.abs() > FIELD_HALF + 0.3 { dir.x = -dir.x }
+    if tip.y.abs() > FIELD_HALF + 0.3 { dir.y = -dir.y }
+    leaf_in(mut g, mat, jitter(mut rng, 0.08), from, dir, len, w)
+}
+
+priv fn ear_ring(k: u64, base: math.Vec3, len: f32, r: f32, d: math.Vec3, e1: math.Vec3, e2: math.Vec3, rings: u64) -> [math.Vec3; 4] {
+    let t: f32 = k.to_f32() / (rings + 1).to_f32()
+    let w: f32 = r * std.f32.clamp((t * (1.0 - t) * 4.0), 0.0, 1.0).sqrt() * (1.0 - 0.25 * t)
+    let off: f32 = if k % 2 == 1 { std.f32.PI * 0.25 } else { 0.0 }
+    make4({ i =>
+        let a: f32 = off + i.to_f32() * std.f32.PI * 0.5
+        base.add(d.scale((len * t))).add(e1.scale(a.cos()).add(e2.scale(a.sin())).scale(w))
+    })
+}
+
+priv fn ear_axis_at(p: math.Vec3, base: math.Vec3, d: math.Vec3) -> math.Vec3 { base.add(d.scale(p.sub(base).dot(d))) }
+
+priv fn ear_tri(p: [math.Vec3; 3], k: f32, mut g: Geo, mat: Mat, shade: f32, base: math.Vec3, d: math.Vec3, e1: math.Vec3) {
+    let c = p[0].add(p[1]).add(p[2]).div(math.Vec3.splat(3.0))
+    let n = unit3(p[1].sub(p[0]).cross(p[2].sub(p[0])))
+    let face: [math.Vec3; 3] = if n.dot(c.sub(ear_axis_at(c, base, d))) < 0.0 {
+        n = n.neg()
+        [p[0], p[2], p[1]]
+    } else {
+        p
+    }
+    let uv: Vec<math.Vec2> = mapped(face, { q => math.Vec2.new(q.dot(e1), q.dot(d)) })
+    g.face(mat, shade * k, n, face, uv)
+}

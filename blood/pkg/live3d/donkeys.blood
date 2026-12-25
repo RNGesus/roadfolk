@@ -1,0 +1,110 @@
+namespace live3d
+
+// The donkey breeder: a half-timbered stable under a mossy roof at the back, an open tiled
+// shelter against its gable over the hay, and a big fenced paddock filling the front of the
+// footprint, as in the painting it replaces. The painting is small and cramped; the paddock
+// here gives the game's live donkeys (see `herds`) room to walk. It is empty: the game puts the
+// donkeys in.
+//
+// What it shows follows what it does (raises donkeys on grain and water): hay under the
+// shelter, a water trough and a manger in the paddock, sacks of grain by the stable door.
+// The stable, in model units around the node: the ridge runs along y, the gable faces +y.
+priv const DONKEYS_X0: f32 = -7.0
+priv const DONKEYS_X1: f32 = -1.4
+priv const DONKEYS_Y0: f32 = -7.4
+priv const DONKEYS_Y1: f32 = 0.6
+priv const DONKEYS_EAVE: f32 = 6.8
+
+/// The paddock's back fence, and the fence splitting it.
+priv const DONKEYS_PX0: f32 = -0.6
+priv const DONKEYS_EDGE: f32 = 7.4
+priv const DONKEYS_SPLIT: f32 = 0.0
+priv const DONKEYS_GATE: (f32, f32) = (1.8, 4.9)
+pub const DONKEYS_PENS: [Pen; 2] = [
+    Pen {
+        lo: math.Vec2.new(DONKEYS_PX0 + 2.0, -DONKEYS_EDGE + 0.4),
+        hi: math.Vec2.new(DONKEYS_EDGE - 0.7, DONKEYS_SPLIT - 0.4),
+        gate: .None,
+    },
+    Pen {
+        lo: math.Vec2.new(DONKEYS_PX0 + 2.0, DONKEYS_SPLIT + 0.4),
+        hi: math.Vec2.new(DONKEYS_EDGE - 0.7, DONKEYS_EDGE - 0.4),
+        gate: .Some(math.Vec2.new((DONKEYS_GATE.0 + DONKEYS_GATE.1) * 0.5, DONKEYS_EDGE + 0.3)),
+    },
+]
+
+pub fn donkeys() -> Model {
+    let g = Geo.new()
+    let rng = Rng.new(0xD0E7)
+    let (deep, wide) = (DONKEYS_X1 - DONKEYS_X0, DONKEYS_Y1 - DONKEYS_Y0)
+    let long = Frame.new(math.Vec3.new(DONKEYS_X1, DONKEYS_Y0, 0.0), math.Vec3.Y, math.Vec3.X)
+    let gable = Frame.new(math.Vec3.new(DONKEYS_X1, DONKEYS_Y1, 0.0), math.Vec3.X.neg(), math.Vec3.Y)
+    let back = Frame.new(math.Vec3.new(DONKEYS_X0, DONKEYS_Y1, 0.0), math.Vec3.Y.neg(), math.Vec3.X.neg())
+    let rear = Frame.new(math.Vec3.new(DONKEYS_X0, DONKEYS_Y0, 0.0), math.Vec3.X, math.Vec3.Y.neg())
+    let window_hole = Hole { u: (1.4, 3.2), z: (3.0, 4.8) }
+    // The door stops short of the corner post (the opening must leave it clear).
+    let (door_u, door_z) = (4.3f32, 0.0f32)
+    let door_hole = Hole { u: (door_u - 0.32, door_u + DOOR_W + 0.6), z: (0.0, DOOR_H + 0.42) }
+    let footing: f32 = 1.4
+    // The back two walls, which the map never shows: the walk goes round.
+    let back_holes: Vec<Hole> = back_wall(wide, (3.0, 4.8), .Some(0.0))
+    let rear_holes: Vec<Hole> = back_wall(deep, (3.0, 4.8), .None)
+    let walls: [(Frame, f32, Vec<Hole>); 4] = [
+        (long, wide, [window_hole, door_hole]),
+        (gable, deep, []),
+        (back, wide, back_holes.clone()),
+        (rear, deep, rear_holes.clone()),
+    ]
+    masonry(mut g, mut rng, walls, (0.0, footing), Mat.Limestone)
+    for (f, len, holes) in walls {
+        plaster(mut g, mut rng, f, len, (footing, DONKEYS_EAVE - 0.5), holes)
+        half_timber(mut g, mut rng, f, len, (footing, DONKEYS_EAVE - 0.5), holes)
+        f.boxed(mut g, Mat.Oak, jitter(mut rng, 0.04), (-0.05, len + 0.05), (DONKEYS_EAVE - 0.55, DONKEYS_EAVE), (-WALL, 0.14), BEVEL)
+    }
+    dress(mut g, mut rng, back, back_holes, true)
+    dress(mut g, mut rng, rear, rear_holes, true)
+    window(mut g, mut rng, long, window_hole.u.0, window_hole.z.0, window_hole.u.1 - window_hole.u.0, window_hole.z.1 - window_hole.z.0)
+    // A stable door in two leaves, the top one open.
+    door(mut g, mut rng, long, door_u, door_z, DOOR_W + 0.3, DOOR_H)
+    let roof = Gable {
+        centre: math.Vec2.new((DONKEYS_X0 + DONKEYS_X1) * 0.5, (DONKEYS_Y0 + DONKEYS_Y1) * 0.5),
+        ridge: math.Vec3.Y,
+        half_len: wide * 0.5,
+        half_span: deep * 0.5,
+        eave: DONKEYS_EAVE,
+        tile: Mat.Moss,
+    }
+    roof.build(mut g, mut rng)
+    roof.gable_end(mut g, mut rng, 1.0)
+    roof.gable_end(mut g, mut rng, -1.0)
+    // The shelter against the gable: a tiled lean-to on posts over the hay.
+    let (reach, pitch) = (4.6f32, 0.4f32)
+    let top = math.Vec3.new((DONKEYS_X0 + DONKEYS_X1) * 0.5, DONKEYS_Y1, DONKEYS_EAVE - 0.5)
+    lean_to(mut g, mut rng, Mat.Tile, top, math.Vec3.X, deep * 0.5 - 0.2, math.Vec3.Y, pitch, reach)
+    let py: f32 = DONKEYS_Y1 + reach - 0.5
+    let under: f32 = top.z - (py - DONKEYS_Y1) * pitch.tan() - 0.2
+    for x in [DONKEYS_X0 + 0.7, DONKEYS_X1 - 0.5] {
+        post(mut g, mut rng, math.Vec3.new(x, py, 0.0), under - 0.5, 0.85)
+    }
+    block(mut g, Mat.Oak, 0.95, math.Vec3.new(DONKEYS_X0 + 0.25, py - 0.45, under - 0.65), math.Vec3.new(DONKEYS_X1 - 0.05, py + 0.45, under), BEVEL)
+    for (x, y, z, along) in [(-5.6f32, 2.2f32, 0.0f32, true), (-3.2, 2.2, 0.0, true), (-4.4, 2.2, 1.5, true), (-5.8, 4.2, 0.0, false)] {
+        hay_bale(mut g, mut rng, math.Vec3.new(x, y, z), if along { math.Vec3.X } else { math.Vec3.Y }, math.Vec3.new(2.3, 1.5, 1.5))
+    }
+    straw_heap(mut g, math.Vec3.new(-3.0, 4.4, 0.0), 1.6, 1.3, 1.1)
+    sack(mut g, mut rng, math.Vec3.new(DONKEYS_X1 + 0.9, DONKEYS_Y0 + 0.9, 0.0), 0.9, 1.8)
+    // The paddock: packed earth inside a post-and-rail fence, a fence splitting off the back
+    // pen, a gap in the front fence towards the flag.
+    block(mut g, Mat.Soil, 1.08, math.Vec3.new(DONKEYS_PX0, -DONKEYS_EDGE + 0.2, 0.0), math.Vec3.new(DONKEYS_EDGE - 0.2, DONKEYS_EDGE - 0.2, 0.06), 0.0)
+    let h: f32 = 2.0
+    // Wide enough for a grown donkey (about 2.0 across) to pass between the posts.
+    let gate = DONKEYS_GATE
+    fence(mut g, mut rng, math.Vec3.new(DONKEYS_PX0, -DONKEYS_EDGE, 0.0), math.Vec3.new(DONKEYS_EDGE, -DONKEYS_EDGE, 0.0), h)
+    fence(mut g, mut rng, math.Vec3.new(DONKEYS_EDGE, -DONKEYS_EDGE, 0.0), math.Vec3.new(DONKEYS_EDGE, DONKEYS_EDGE, 0.0), h)
+    fence(mut g, mut rng, math.Vec3.new(DONKEYS_PX0, DONKEYS_EDGE, 0.0), math.Vec3.new(gate.0, DONKEYS_EDGE, 0.0), h)
+    fence(mut g, mut rng, math.Vec3.new(gate.1, DONKEYS_EDGE, 0.0), math.Vec3.new(DONKEYS_EDGE, DONKEYS_EDGE, 0.0), h)
+    fence(mut g, mut rng, math.Vec3.new(DONKEYS_PX0, DONKEYS_SPLIT, 0.0), math.Vec3.new(DONKEYS_EDGE, DONKEYS_SPLIT, 0.0), h)
+    fence(mut g, mut rng, math.Vec3.new(DONKEYS_PX0, -DONKEYS_EDGE, 0.0), math.Vec3.new(DONKEYS_PX0, DONKEYS_EDGE, 0.0), h)
+    trough(mut g, mut rng, math.Vec3.new(DONKEYS_PX0 + 1.0, -4.2, 0.0), math.Vec3.Y, 3.6, 1.2, 0.9, Mat.Water)
+    trough(mut g, mut rng, math.Vec3.new(DONKEYS_PX0 + 1.0, 3.0, 0.0), math.Vec3.Y, 3.2, 1.2, 1.0, Mat.Hay)
+    Model { geo: g, pens: mapped(DONKEYS_PENS, { v => v }) }
+}

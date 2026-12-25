@@ -1,0 +1,406 @@
+namespace live3d
+
+// The headquarters is a spired castle inspired by the early settlement games.
+// The walls are pale dressed stone, and slender round turrets carry tall red cones.
+//
+// It is meant to look as if it grew over centuries rather than being drawn on a grid. A tall
+// hall under a steep red gable stands in the middle. Blocks of different heights crowd round
+// it: a low battlemented wing to the left, a middling one to the right, and a tall square tower
+// at the back with a turret rising from its roof. No two round towers match:
+// - the tallest and thinnest rises behind the hall;
+// - a stout one holds the left corner;
+// - a shorter one stands at the right;
+// - a slim one is engaged in the hall's back corner;
+// - a small turret is corbelled out high on the right wing.
+//
+// The gate faces the viewer in a small gatehouse under its own gable, flanked by two short
+// turrets with little cones.
+priv const CASTLE_STONE: Mat = Mat.Ashlar
+
+/// The hall in the middle, and its eave.
+priv const CASTLE_HALL: (math.Vec2, math.Vec2) = (math.Vec2.new(-4.4, -3.6), math.Vec2.new(2.6, 2.6))
+priv const CASTLE_HALL_EAVE: f32 = 11.6
+
+/// The gatehouse before the hall's front, and its eave.
+priv const CASTLE_GATE: (math.Vec2, math.Vec2) = (math.Vec2.new(2.6, -2.6), math.Vec2.new(6.8, 1.6))
+priv const CASTLE_GATE_EAVE: f32 = 7.0
+priv const CASTLE_BARTIZAN: math.Vec3 = math.Vec3.new(-1.7, 7.1, 0.0)
+
+/// A round tower: where it stands, its radius, its wall, its cone, how far the cone's eave
+/// reaches past the wall and the tiles' scale, and a banner pole (if any).
+priv struct Tower {
+    c: math.Vec3
+    r: f32
+    z: (f32, f32)
+    cone: f32
+    over: f32
+    scale: f32
+    flag: Option<f32>
+    // Sill course and bearing in degrees from +X.
+    windows: Vec<(u64, i32)>
+}
+
+// The towers, no two alike.
+priv fn castle_towers() -> [Tower; 8] {
+    [
+        Tower {
+            c: math.Vec3.new(-6.6, -2.0, 0.0),
+            r: 1.25,
+            z: (0.0, 24.0),
+            cone: 7.0,
+            over: 0.45,
+            scale: 0.42,
+            flag: .Some(1.1),
+            windows: [(3, 18), (5, 245), (7, 70), (9, 195), (11, 105), (13, 230), (15, 18), (17, 245), (19, 70), (21, 195), (23, 40)],
+        },
+        Tower {
+            c: math.Vec3.new(4.4, -8.0, 0.0),
+            r: 1.6,
+            z: (0.0, 19.0),
+            cone: 5.8,
+            over: 0.45,
+            scale: 0.45,
+            flag: .Some(1.3),
+            windows: [(3, 55), (5, -70), (8, 40), (11, 230), (13, 18), (15, 245), (18, 70)],
+        },
+        Tower {
+            c: math.Vec3.new(-7.6, 6.9, 0.0),
+            r: 1.45,
+            z: (0.0, 15.6),
+            cone: 5.0,
+            over: 0.5,
+            scale: 0.45,
+            flag: .Some(1.3),
+            windows: [(3, 40), (5, 180), (7, 30), (9, 195), (11, 70), (13, 230)],
+        },
+        Tower {
+            c: math.Vec3.new(CASTLE_HALL.0.x, CASTLE_HALL.1.y, 0.0),
+            r: 1.05,
+            z: (0.0, 20.6),
+            cone: 5.0,
+            over: 0.4,
+            scale: 0.4,
+            flag: .None,
+            windows: [(3, 220), (8, 230), (14, 120), (16, 230), (18, 18), (20, 245)],
+        },
+        Tower {
+            c: math.Vec3.new(-6.0, -6.0, 0.0),
+            r: 0.8,
+            z: (17.0, 20.2),
+            cone: 3.6,
+            over: 0.35,
+            scale: 0.36,
+            flag: .None,
+            windows: [],
+        },
+        Tower {
+            c: math.Vec3.new(CASTLE_GATE.1.x + 0.2, CASTLE_GATE.0.y - 0.45, 0.0),
+            r: 0.8,
+            z: (0.0, 8.6),
+            cone: 3.0,
+            over: 0.35,
+            scale: 0.36,
+            flag: .None,
+            windows: [(3, 40), (5, 220)],
+        },
+        Tower {
+            c: math.Vec3.new(CASTLE_GATE.1.x + 0.2, CASTLE_GATE.1.y + 0.45, 0.0),
+            r: 0.8,
+            z: (0.0, 8.0),
+            cone: 2.8,
+            over: 0.35,
+            scale: 0.36,
+            flag: .None,
+            windows: [(3, 20), (5, 140)],
+        },
+        Tower {
+            c: CASTLE_BARTIZAN,
+            r: 0.75,
+            z: (8.2, 13.2),
+            cone: 3.2,
+            over: 0.35,
+            scale: 0.36,
+            flag: .None,
+            windows: [(2, 45)],
+        },
+    ]
+}
+
+pub fn castle(large: bool) -> Model {
+    let g = Geo.new()
+    let rng = Rng.new(0xCA57)
+    // Arrow loops by course, on the four faces (+x, +y, -x, -y). Keep
+    // them on the exposed stretches between the engaged towers and corners.
+    castle_block(mut g, mut rng, math.Vec2.new(-2.4, -9.2), math.Vec2.new(4.0, -3.6), 7.6, [[(3.6, 4)], [], [], [(2.6, 4)]])
+    castle_block(mut g, mut rng, math.Vec2.new(-8.4, 2.6), math.Vec2.new(-2.2, 6.6), 9.6, [[(1.6, 5)], [(2.0, 4)], [(1.85, 5)], []])
+    castle_block(
+        mut g,
+        mut rng,
+        math.Vec2.new(-9.0, -9.0),
+        math.Vec2.new(-4.6, -4.6),
+        17.0,
+        [[(1.9, 10), (1.9, 15)], [(1.9, 6), (1.9, 12)], [(1.9, 8), (1.9, 14)], [(1.9, 4), (1.9, 11)]],
+    )
+    let smoke = chimney(mut g, mut rng, math.Vec2.new(-6.8, 3.8), 9.4, 12.4, 1.3, CASTLE_STONE)
+    // The hall: tall plain walls, arched windows in the gable end to the right, a steep red
+    // roof with stone gables.
+    hall(mut g, mut rng, large)
+    // The gatehouse before the hall, the gate in its front under the owner's shield.
+    gatehouse(mut g, mut rng, large)
+    for t in castle_towers() {
+        turret(mut g, mut rng, t)
+    }
+    // A bartizan corbelled out high on the right wing's front corner: it starts in mid-air on a
+    // stepped stone cone.
+    lathe(
+        mut g,
+        CASTLE_STONE,
+        0.95,
+        CASTLE_BARTIZAN.add(math.Vec3.Z.scale(7.0)),
+        math.Vec3.Z,
+        [(0.0, 0.0), (0.3, 0.1), (0.55, 0.6), (0.68, 1.0), (0.75, 1.2), (0.0, 1.2)],
+        16,
+    )
+    bush(mut g, mut rng, math.Vec3.new(7.4, 3.4, 0.0), 1.0)
+    bush(mut g, mut rng, math.Vec3.new(5.8, -4.8, 0.0), 0.9)
+    bush(mut g, mut rng, math.Vec3.new(-0.6, 7.4, 0.0), 0.8)
+    Model { geo: g, emitters: [(Emit.Smoke, smoke)] }
+}
+
+/// A wing or square tower under a battlemented flat roof.
+priv fn castle_block(mut g: Geo, mut rng: Rng, lo: math.Vec2, hi: math.Vec2, top: f32, slits: [Vec<(f32, u64)>; 4]) {
+    let count = (top / COURSE).round().to_u64()
+    let levels: Vec<f32> = generate_range(0, count + 1, { k => top * k.to_f32() / count.to_f32() })
+    let (deep, wide) = (hi.x - lo.x, hi.y - lo.y)
+    let faces: [(Frame, f32); 4] = [
+        (Frame.new(math.Vec3.new(hi.x, lo.y, 0.0), math.Vec3.Y, math.Vec3.X), wide),
+        (Frame.new(math.Vec3.new(hi.x, hi.y, 0.0), math.Vec3.X.neg(), math.Vec3.Y), deep),
+        (Frame.new(math.Vec3.new(lo.x, hi.y, 0.0), math.Vec3.Y.neg(), math.Vec3.X.neg()), wide),
+        (Frame.new(math.Vec3.new(lo.x, lo.y, 0.0), math.Vec3.X, math.Vec3.Y.neg()), deep),
+    ]
+    for idx in 0..faces.len() {
+        let (f, len) = faces[idx]
+        let holes: Vec<Hole> = mapped(slits[idx], { entry =>
+            let (u, row) = entry
+            Hole { u: (u - 0.2, u + 0.7), z: (levels[row], levels[row + 2]) }
+        })
+        ashlar_wall(mut g, mut rng, f, ashlar_ends(f, len), levels, holes)
+        ashlar_battlements(mut g, mut rng, f, len, top, holes)
+        for h in holes {
+            ashlar_loop_window(mut g, f, h)
+        }
+    }
+    block(mut g, CASTLE_STONE, 0.88, math.Vec3.new(lo.x + 0.1, lo.y + 0.1, top - 0.2), math.Vec3.new(hi.x - 0.1, hi.y - 0.1, top), 0.0)
+}
+
+/// Lay twice as many tiles in each direction on the enlarged castle. Build
+/// around the eave so the ridge and stone gables still meet at the same pitch.
+priv fn tiled_roof(mut g: Geo, mut rng: Rng, roof: Gable, large: bool) {
+    if !large { return roof.build(mut g, mut rng) }
+    let fine = Gable { half_span: roof.half_span * 2.0, half_len: roof.half_len * 2.0, ..roof }
+    g.finer(roof.centre.extend(roof.eave), 0.5, { g => fine.build(mut g, mut rng) })
+}
+
+/// The hall: tall walls, arched windows in its gable end to the right, a steep red gable roof
+/// (ridge along y) with stepped stone gables.
+priv fn hall(mut g: Geo, mut rng: Rng, large: bool) {
+    let (lo, hi) = CASTLE_HALL
+    let (deep, wide) = (hi.x - lo.x, hi.y - lo.y)
+    let front = Frame.new(math.Vec3.new(hi.x, lo.y, 0.0), math.Vec3.Y, math.Vec3.X)
+    let side = Frame.new(math.Vec3.new(hi.x, hi.y, 0.0), math.Vec3.X.neg(), math.Vec3.Y)
+    let back = Frame.new(math.Vec3.new(lo.x, hi.y, 0.0), math.Vec3.Y.neg(), math.Vec3.X.neg())
+    let rear = Frame.new(math.Vec3.new(lo.x, lo.y, 0.0), math.Vec3.X, math.Vec3.Y.neg())
+    // Place the beds at the sills and crowns. The first light keeps its
+    // original clear opening (1.1 by 2.3). The second fits against the wing.
+    let beds: [f32; 13] = [0.0, 0.92, 1.84, 2.76, 3.68, 4.6, 5.52, 6.44, 7.35, 8.4, 9.32, 10.24, 11.15]
+    let parts = hall_tall((1.45, 3.45))
+    let lower = parts[0]
+    let upper = parts[1]
+    let parts = hall_tall((3.45, 4.76))
+    let near_wing = parts[0]
+    let above = parts[1]
+    let side_w: [Hole; 4] = [lower, near_wing, upper, above]
+    let front_w: [Hole; 2] = [Hole { u: (0.0, 1.0), z: (4.6, 6.44) }, Hole { u: (2.20, 3.90), z: (9.32, 11.15) }]
+    let back_w: [Hole; 2] = hall_tall((wide * 0.5 - 1.0, wide * 0.5 + 1.0))
+    let rear_w: [Hole; 2] = hall_tall((deep * 0.5 - 1.0, deep * 0.5 + 1.0))
+    for (f, len, holes) in [(front, wide, front_w[0..2]), (side, deep, side_w[0..4]), (back, wide, back_w[0..2]), (rear, deep, rear_w[0..2])] {
+        let ends: [End; 2] = ashlar_ends(f, len)
+        // The low wing meets the hall at this corner. Only the courses
+        // above its roof turn the corner into the rear wall.
+        let lower_ends: [End; 2] = ends
+        if f.n == math.Vec3.X {
+            lower_ends[0] = End.Join(0.0)
+        } else if f.n == math.Vec3.Y.neg() { lower_ends[1] = End.Join(deep - WALL) }
+        ashlar_wall(mut g, mut rng, f, lower_ends, beds[0..9], holes[0..holes.len() / 2])
+        ashlar_wall(mut g, mut rng, f, ends, beds[8..13], holes[holes.len() / 2..holes.len()])
+        f.boxed(mut g, CASTLE_STONE, 1.04, (-0.15, len + 0.15), (11.15, CASTLE_HALL_EAVE), (-WALL, 0.3), BEVEL)
+    }
+    for i in 0..side_w.len() {
+        let h = side_w[i]
+        let width: f32 = if i % 2 == 0 { 1.1 } else { 0.67 }
+        arched_window(mut g, mut rng, side, h, width, large && i == 0)
+    }
+    for (f, windows) in [(back, back_w), (rear, rear_w)] {
+        for h in windows {
+            arched_window(mut g, mut rng, f, h, 1.1, false)
+        }
+    }
+    arched_window(mut g, mut rng, front, front_w[0], 0.48, false)
+    arched_window(mut g, mut rng, front, front_w[1], 0.9, false)
+    let roof = Gable {
+        centre: lo.add(hi).scale(0.5),
+        ridge: math.Vec3.Y,
+        half_len: wide * 0.5,
+        half_span: deep * 0.5,
+        eave: CASTLE_HALL_EAVE,
+        tile: Mat.Tile,
+    }
+    tiled_roof(mut g, mut rng, roof, large)
+    for (end, y) in [(1.0f32, hi.y), (-1.0, lo.y)] {
+        let base = math.Vec3.new(roof.centre.x, y, roof.eave)
+        stepped_gable(mut g, CASTLE_STONE, base, math.Vec3.X, math.Vec3.Y.scale(end), roof.half_span, roof.rise(), 0.6)
+    }
+    // A round window high in the gable to the right.
+    let o = math.Vec3.new(roof.centre.x, hi.y + 0.12, CASTLE_HALL_EAVE + roof.rise() * 0.35)
+    lathe(mut g, Mat.Void, 1.0, o.sub(math.Vec3.Y.scale(0.1)), math.Vec3.Y, [(0.0, 0.0), (0.55, 0.0), (0.55, 0.05), (0.0, 0.05)], 14)
+    lathe(mut g, CASTLE_STONE, 1.0, o.sub(math.Vec3.Y.scale(0.12)), math.Vec3.Y, [(0.55, 0.0), (0.85, 0.0), (0.85, 0.22), (0.55, 0.22)], 14)
+}
+
+/// The gatehouse before the hall: walls round three sides, the gate in its front under the
+/// shield, and a red gable over it with a stepped stone front.
+priv fn gatehouse(mut g: Geo, mut rng: Rng, large: bool) {
+    let (lo, hi) = CASTLE_GATE
+    let (gd, gw) = (hi.x - lo.x, hi.y - lo.y)
+    let gf = Frame.new(math.Vec3.new(hi.x, lo.y, 0.0), math.Vec3.Y, math.Vec3.X)
+    let gs = Frame.new(math.Vec3.new(hi.x, hi.y, 0.0), math.Vec3.X.neg(), math.Vec3.Y)
+    let gr = Frame.new(math.Vec3.new(lo.x, lo.y, 0.0), math.Vec3.X, math.Vec3.Y.neg())
+    let (gate_u, gate_z, gate_w, gate_h) = (0.75f32, 0.7f32, 2.7f32, 4.6f32)
+    let gh = arched_hole(gate_u, gate_z, gate_w, gate_h)
+    let gwin = Hole { u: (1.2, 2.3), z: (3.96, 5.8) }
+    // A single gate arch spans between the turrets. Its shoulders finish
+    // under the shield. The flanks return straight into the hall.
+    ashlar_wall(mut g, mut rng, gf, ashlar_ends(gf, gw), [0.0, gate_z, gh.z.1, 6.5], [gh])
+    let beds: [f32; 8] = [0.0, 0.99, 1.98, 2.97, 3.96, 4.88, 5.8, 6.5]
+    for f in [gs, gr] {
+        ashlar_wall(mut g, mut rng, f, ashlar_ends(f, gd), beds, [gwin])
+        ashlar_loop_window(mut g, f, gwin)
+    }
+    for (f, len) in [(gf, gw), (gs, gd), (gr, gd)] {
+        f.boxed(mut g, CASTLE_STONE, 1.04, (-0.15, len + 0.15), (CASTLE_GATE_EAVE - 0.5, CASTLE_GATE_EAVE), (-WALL, 0.3), BEVEL)
+    }
+    gate(mut g, mut rng, gf, gate_u, gate_z, gate_w, gate_h)
+    steps(mut g, mut rng, gf, gate_u - 0.5, gate_u + gate_w + 0.5, 2, gate_z * 0.5, 0.8)
+    castle_shield(mut g, gf.at(gate_u + gate_w * 0.5, gate_z + gate_h + 1.0, 0.2), math.Vec3.X)
+    let roof = Gable {
+        centre: math.Vec2.new(lo.x + gd * 0.5 - 0.3, (lo.y + hi.y) * 0.5),
+        ridge: math.Vec3.X,
+        half_len: gd * 0.5 + 0.3,
+        half_span: gw * 0.5,
+        eave: CASTLE_GATE_EAVE,
+        tile: Mat.Tile,
+    }
+    tiled_roof(mut g, mut rng, roof, large)
+    let base = math.Vec3.new(roof.centre.x + roof.half_len, roof.centre.y, roof.eave)
+    stepped_gable(mut g, CASTLE_STONE, base, math.Vec3.Y, math.Vec3.X, roof.half_span, roof.rise(), 0.6)
+}
+
+/// A coursed drum with arched slits, a corbelled course, a red cone and maybe a banner.
+priv fn turret(mut g: Geo, mut rng: Rng, t: Tower) {
+    ashlar_drum(mut g, mut rng, t)
+    let c = math.Vec3.new(t.c.x, t.c.y, 0.0)
+    corbel_ring(mut g, mut rng, c, t.r, t.z.1, std.f32.clamp((t.r * 0.2), 0.2, 0.35), 0.45, CASTLE_STONE)
+    let point = cone_roof(mut g, mut rng, Mat.Tile, c.add(math.Vec3.Z.scale((t.z.1 + 0.5))), t.r + t.over, t.cone, t.scale)
+    if t.flag is .Some(h) {
+        banner(mut g, point.sub(math.Vec3.Z.scale(0.2)), h, math.Vec3.new(-1.0, 1.0, 0.0), 2.0 + t.r * 0.2, 1.1)
+    }
+}
+
+/// A tall window under a stone arch, open where the resident stands.
+priv fn arched_window(mut g: Geo, mut rng: Rng, f: Frame, opening: Hole, w: f32, occupied: bool) {
+    let (a, b) = opening.u
+    let (u0, z0) = (a + ((b - a) - w) * 0.5, opening.z.0)
+    let r: f32 = w * 0.5
+    let spring: f32 = opening.z.1 - (b - a) * 0.5
+    let h: f32 = spring + r - z0
+    room(mut g, f, u0, z0, w, h)
+    if occupied {
+        // enlarge_hq scales the eye position and keeps the person their usual size.
+        // Keep the resident at walk.EYE height in the opening.
+        g.station = .Some(Station { at: f.at(u0 + r, z0 + h * 0.5 - 4.1, -0.5), outward: f.n })
+    } else {
+        f.boxed(mut g, Mat.DarkWood, 1.0, (u0 + r - 0.07, u0 + r + 0.07), (z0, spring + r - 0.05), (-0.42, -0.34), 0.0)
+    }
+    ashlar_arch(mut g, mut rng, f, opening, w, CASTLE_STONE)
+    f.boxed(mut g, CASTLE_STONE, 1.05, opening.u, (z0 - 0.35, z0), (-0.5, 0.35), BEVEL)
+}
+
+/// The gate: two leaves of oak planks under a round head, studded and strapped with iron, in a
+/// ring of dressed voussoirs. Leave [`kit::arched_hole`] open in the wall.
+priv fn gate(mut g: Geo, mut rng: Rng, f: Frame, u0: f32, z0: f32, w: f32, h: f32) {
+    let r: f32 = w * 0.5
+    let uc: f32 = u0 + r
+    let spring: f32 = z0 + h - r
+    f.boxed(mut g, Mat.Void, 1.0, (u0, u0 + w), (z0, spring + r), (-0.5, -0.46), 0.0)
+    let planks: u64 = 6
+    let pw: f32 = w / planks.to_f32()
+    for i in 0..planks {
+        let a: f32 = u0 + i.to_f32() * pw
+        let top: f32 = gate_crown(a + pw * 0.5, r, uc, spring) - 0.04
+        let gap: f32 = if i == planks / 2 - 1 { 0.07 } else { 0.03 }
+        f.boxed(mut g, Mat.Plank, jitter(mut rng, 0.08) * 0.92, (a + 0.03, a + pw - gap), (z0, top), (-0.42, -0.28), 0.04)
+    }
+    for zz in [z0 + 0.8, z0 + 2.4, spring - 0.1] {
+        for (a, b) in [(u0 + 0.12, uc - 0.08), (uc + 0.08, u0 + w - 0.12)] {
+            f.boxed(mut g, Mat.Iron, 1.0, (a, b), (zz, zz + 0.2), (-0.28, -0.2), 0.03)
+            let n: u64 = 3
+            for k in 0..n {
+                let u: f32 = a + 0.25 + (b - a - 0.5) * k.to_f32() / (n - 1).to_f32()
+                f.boxed(mut g, Mat.Iron, 1.1, (u - 0.09, u + 0.09), (zz + 0.01, zz + 0.19), (-0.2, -0.13), 0.03)
+            }
+        }
+    }
+    for u in [uc - 0.45, uc + 0.45] {
+        lathe(mut g, Mat.Iron, 1.0, f.at(u, z0 + h * 0.42, -0.22), f.n, [(0.2, 0.0), (0.2, 0.08), (0.13, 0.08), (0.13, 0.0)], 10)
+    }
+    ashlar_arch(mut g, mut rng, f, arched_hole(u0, z0, w, h), w, Mat.Limestone)
+}
+
+/// A heater shield on the wall at `at` (its middle), facing `n`: the owner's blue with a gold
+/// band across it, on a thick stone tablet.
+priv fn castle_shield(mut g: Geo, at: math.Vec3, n: math.Vec3) {
+    let t = unit3(math.Vec3.Z.cross(n))
+    let (w, h) = (1.3f32, 1.5f32)
+    // Each layer a slab: its face, and its edge round to the layer behind.
+    for (inset, d0, d1, mat) in [(0.0f32, 0.0f32, 0.18f32, Mat.Limestone), (0.22, 0.18, 0.28, Mat.Banner)] {
+        g.next_part()
+        let ps: Vec<math.Vec3> = castle_shield_outline(inset, at, t, w, h)
+        let c = at.add(n.scale(d1))
+        for i in 0..ps.len() {
+            let (a, b) = (ps[i], ps[(i + 1) % ps.len()])
+            g.face(mat, 1.0, n, [c, b.add(n.scale(d1)), a.add(n.scale(d1))], [math.Vec2.new(0.0, 0.0); 3])
+            let out = unit3(b.sub(a).cross(n))
+            let out = if out.dot(a.sub(at)) < 0.0 { out.neg() } else { out }
+            g.face(mat, 0.92, out, [a.add(n.scale(d0)), b.add(n.scale(d0)), b.add(n.scale(d1)), a.add(n.scale(d1))], [math.Vec2.new(0.0, 0.0); 4])
+        }
+    }
+    cuboid(mut g, Mat.Gold, 1.0, at.add(n.scale(0.27)).sub(t.scale(0.5)).add(math.Vec3.Z.scale(0.05)), t.scale(1.0), math.Vec3.Z.scale(0.28), n.scale(0.06), 0.02)
+}
+
+priv fn hall_tall(u: (f32, f32)) -> [Hole; 2] { [Hole { u, z: (4.6, 7.35) }, Hole { u, z: (8.4, 11.15) }] }
+
+priv fn gate_crown(u: f32, r: f32, uc: f32, spring: f32) -> f32 { spring + std.f32.max((r * r - (u - uc) * (u - uc)), 0.0).sqrt() }
+
+priv fn castle_shield_outline(inset: f32, at: math.Vec3, t: math.Vec3, width: f32, height: f32) -> Vec<math.Vec3> {
+    let (w, h) = (width - inset, height - inset)
+    let ps: Vec<math.Vec3> = [at.add(t.scale((-w * 0.5))).add(math.Vec3.Z.scale((h * 0.5))), at.add(t.scale((w * 0.5))).add(math.Vec3.Z.scale((h * 0.5)))]
+    let steps: u64 = 6
+    for k in 0..=steps {
+        let a: f32 = k.to_f32() / steps.to_f32() * std.f32.PI * 0.5
+        ps.push(at.add(t.scale((w * 0.5 * a.cos()))).add(math.Vec3.Z.scale((h * 0.5 - h * a.sin()))))
+    }
+    for k in 1..steps {
+        let a: f32 = std.f32.PI * 0.5 - k.to_f32() / steps.to_f32() * std.f32.PI * 0.5
+        ps.push(at.add(t.scale((-w * 0.5 * a.cos()))).add(math.Vec3.Z.scale((h * 0.5 - h * a.sin()))))
+    }
+    ps
+}

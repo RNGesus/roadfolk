@@ -1,10 +1,13 @@
 # Live models in Blood
 
-All files use `namespace live3d`. The package has no host or GPU capabilities. Run `export BLOOD_CC=clang-19` from `blood/`, then `blood map --sig pkg/live3d` for the current signatures. The file map below records the foundational port. Follow the file links for fields, variant definitions and units.
+All files use `namespace live3d`. The package has no host or GPU capabilities. Run `export BLOOD_CC=clang-19` from `blood/`, then `blood map --sig pkg/live3d` for the current signatures. [Mesh parity](PARITY.md) records the Rust reference counts and comparison results. Follow the file links for fields, variant definitions and units.
 
 ## Building and bake entry points
 
-- `bakery()` and `well()` return bare models. `model(kind, hq_size)` adds the same greenery to every pose. `models(hq_size)` returns the available models in Rust bake order. The current dispatcher covers Bakery and Well. Add new builders to both functions in [models.blood](models.blood).
+- Use `building_model(kind, hq_size)` for a complete site in model space. The dispatcher explicitly handles all 26 values of `sim.BuildingKind`. It returns a model for 25 of them. `DigSite` returns `.None` until the dig builder lands. Its bake slot and exemption from shared grass are already in [models.blood](models.blood).
+- `model(kind, hq_size)` selects map bakes and returns `.None` for the live mill. `models(hq_size)` returns 24 map buildings in Rust bake order. The mill, mine deposits and dig have their own ground treatment. Other models share one set of grass locations across their poses.
+- `Headquarters` accepts `.Large` or `.Castle`. The latter selects denser roof tiling and the resident, then scales the site by `HQ_SCALE` with the station's eye height preserved. The direct constructor `castle(large)` builds the unscaled geometry. The four mine kinds share `mine(deposit)`.
+- The live mill draws `mill().geo` as a fixed tower. Draw `rotor()` and `sailcloth()` separately with the same `rotor_transform(angle)` in radians. It rotates about +X and translates to `HUB`. Wood has painted RGB and zero normals. Cloth carries two-sided normals with `WALK_THIN` and UVs for `assets/buildings/mill3d/linen.png`. Texture loading stays in the renderer. `FRONT_TREAD` anchors the path and `WALL_ENVELOPE` describes the two storeys.
 - A `Model` owns `geo`, `poses`, `emitters`, `lamp`, `pens`, `spin`, `fine` and `silhouette_shadow`. `footprint` and `anchor` make the Rust site size and model origin explicit. `footprint_half` gives model units, `top` gives projected pixels. Pose selection uses `bakery_phase(flour)` and `well_phase(remaining)`.
 - `Geo.vertices` contains `scene.SceneLitVertex` in Z-up model space. `Geo.indices` is a triangle list of `u32`. On model vertices, `a` is `(part % 255) + 1` and `nw` is `mat.grain().code()`. Preserve both through batching. The shader reserves codes 9 through 11. `light_courses`, `light_bevels`, `light_faces` and `light_blocks` contain vertex offsets into this mesh.
 - Pass `mut g` and `mut rng` to drawing functions. `g.one_part` groups primitives for ink. `g.roof_top` excludes ornaments from `roof_max_z`. The `Spin.vertices` pair is half-open. `Geo.turned` copies the mesh for a spin frame. `Geo.transform` applies a Z rotation then a translation. `Geo.merge` appends geometry and rebases lighting and indices.
@@ -12,6 +15,15 @@ All files use `namespace live3d`. The package has no host or GPU capabilities. R
 - `pennant_map` and `pennant_walk` return direct-draw geometry with opacity in `a`. Pass game time in seconds. Both views use code 10 on the cloth. The map draws the cloth first and the walk draws the post first.
 
 [collections.blood](collections.blood) holds private collection helpers. [live3d_tests.blood](live3d_tests.blood) contains the Rust reference values and geometry checks. [package.blood](package.blood) declares the dependencies.
+
+## Nature, animals and yards
+
+- `nature_models()` returns 38 map models with silhouette shadows. `nature_model(index)` builds one or returns `.None` outside that range. `tree(species, variant, young)` selects three mature variants and one sapling per species. Use `.Oak` or `.Pine`. `tree_model` takes a projected-height lookup and returns the index and growth compensation when both heights are available. `walk_tree` builds an all-round crown.
+- `stones(shape, size)` indexes the six heaps at four depletion levels. `stone_size(amount)` maps 1–8 stones to 0–3. `stone_heap` builds the mesh directly. `SOIL` indexes the separate field bed. `field(field_stage(growth))` selects one of five plant models. `leaf_box`, `cube_crown`, `Lump` and `crag` are available for other landscape builders.
+- `animal_models()` returns the 16 map herd models. `animal_model(index)` selects a pig, piglet, donkey or foal in that order, with four consecutive facings per animal. The planted base and two stride poses use `pose_of(frame)`. `HERD_UNIT` converts herd units to model units. `PIGFARM_PENS` and `DONKEYS_PENS` contain the same bounds and gates as the corresponding building models.
+- `animal_mesh(animal, frame)` builds an eye-level sculpt in herd units facing +X. The source for these sculpts is Rust's `walk/models/animals.rs`. `Animal` includes deer with optional antlers, pack donkeys with a rack at `DONKEY_LOAD_Z`, and pigs and donkeys of both ages. Frame `GRAZE` lowers a deer's head.
+- `yard_clusters(kind)` gives the walk slot order for each of ten trades, or an empty list. `yard_model(cluster)` and `cluster.build()` return the same local `Geo`, with the working side facing −Y. Use `cluster.radius()` for clearance. `cluster.wear()` supplies the ground tint, radius and peak blend strength. The walk chooses placement and applies terrain wear.
+- The next dig builder can replace the `.DigSite` branch in the dispatcher. Ruins, portals and lineup tools can consume the public kit and nature helpers independently of the building bake order.
 
 ## Public signatures by file
 
@@ -75,7 +87,117 @@ pub fn Mat.self_lit(mat: Mat) -> bool
 
 ```blood
 pub fn model(kind: sim.BuildingKind, hq_size: sim.Size) -> Option<Model>
+pub fn building_model(kind: sim.BuildingKind, hq_size: sim.Size) -> Option<Model>
 pub fn models(hq_size: sim.Size) -> Vec<(sim.BuildingKind, Model)>
+pub fn yard_clusters(kind: sim.BuildingKind) -> Vec<Cluster>
+pub fn yard_model(cluster: Cluster) -> Geo
+pub const NATURE_COUNT: u64
+pub fn nature_model(index: u64) -> Option<Model>
+pub const ANIMAL_COUNT: u64
+pub fn animal_model(index: u64) -> Option<Model>
+```
+
+### Direct building constructors
+
+Individual builders return bare geometry. Their filenames match the constructor names. [castle_ashlar.blood](castle_ashlar.blood) contains the private masonry helpers.
+
+```blood
+pub fn woodcutter() -> Model
+pub fn forester() -> Model
+pub fn storehouse() -> Model
+pub fn sawmill() -> Model
+pub const PIGFARM_PENS: [Pen; 2]
+pub fn pigfarm() -> Model
+pub const DONKEYS_PENS: [Pen; 2]
+pub fn donkeys() -> Model
+pub fn toolmaker() -> Model
+pub fn quarry() -> Model
+pub fn pick(mut g: Geo, foot: math.Vec3, top: math.Vec3)
+pub fn fisher() -> Model
+pub fn works_office() -> Model
+pub const FIRE_FRAMES: u64
+pub fn smelter() -> Model
+pub fn slaughterhouse() -> Model
+pub fn brewery() -> Model
+pub fn hunter() -> Model
+pub fn armory() -> Model
+pub fn farm() -> Model
+pub fn castle(large: bool) -> Model
+pub const PRESS_FRAMES: u64
+pub fn mint() -> Model
+pub enum Deposit
+pub fn mine(deposit: Deposit) -> Model
+```
+
+### [mill.blood](mill.blood) and [mill_rotor.blood](mill_rotor.blood)
+
+```blood
+pub const WALL_ENVELOPE: math.Vec4
+pub const HUB: math.Vec3
+pub const FRONT_TREAD: math.Vec2
+pub fn rotor_transform(angle: f32) -> math.Mat4
+pub fn mill() -> Model
+pub fn sailcloth() -> Geo
+pub fn rotor() -> Geo
+```
+
+### [animals.blood](animals.blood) and [sculpts.blood](sculpts.blood)
+
+```blood
+pub const HERD_UNIT: f32
+pub const WALK_FRAMES: u64
+pub fn animal_models() -> Vec<Model>
+pub fn pose_of(frame: u64) -> Option<u64>
+pub enum Animal
+pub const GRAZE: u64
+pub const DONKEY_LOAD_Z: f32
+pub fn animal_mesh(animal: Animal, frame: u64) -> Geo
+```
+
+### [nature.blood](nature.blood)
+
+```blood
+pub const OAKS: u64
+pub const PINES: u64
+pub const STONE_SHAPES: u64
+pub const STONE_SIZES: u64
+pub const FIELD_STAGES: u64
+pub const YOUNG_UNTIL: f32
+pub const YOUNG_SIZE: f32
+pub const WALK_LEAF: f32
+pub const WALK_THIN: f32
+pub enum Look
+pub fn nature_models() -> Vec<Model>
+pub enum TreeSpecies
+pub fn walk_tree(species: TreeSpecies, variant: u64, young: bool) -> Model
+pub fn tree(species: TreeSpecies, variant: u64, young: bool) -> u64
+pub fn tree_model(species: TreeSpecies, variant: u64, growth: f32, top: (u64) -> Option<f32>) -> Option<(u64, f32)>
+pub fn stones(shape: u64, size: u64) -> u64
+pub const SOIL: u64
+pub fn field(stage: u64) -> u64
+pub fn field_stage(growth: f32) -> u64
+pub fn stone_size(amount: u8) -> u64
+pub fn leaf_cube(mut g: Geo, lo: math.Vec3, hi: math.Vec3, rgb: math.Vec3, side: math.Vec3)
+pub fn leaf_box(mut g: Geo, o: math.Vec3, axes: [math.Vec3; 3], rgb: math.Vec3, side: math.Vec3)
+pub fn cube_crown(look: Look, mut g: Geo, mut rng: Rng, centre: math.Vec3, rx: f32, rz: f32, s: f32, palette: (math.Vec3, math.Vec3))
+pub struct Lump
+pub fn stone_heap(shape: u64, size: u64) -> Model
+pub fn crag(mut g: Geo, mut rng: Rng, l: Lump, top: f32, mat: Mat, tone: f32)
+pub const FIELD_HALF: f32
+pub fn soil() -> Model
+pub fn field_plants(stage: u64) -> Model
+```
+
+### [yards.blood](yards.blood)
+
+```blood
+pub enum Wear
+pub fn Wear.rgb(this: Wear) -> math.Vec3
+pub enum Cluster
+pub const CLUSTERS: [Cluster; 30]
+pub fn Cluster.radius(this: Cluster) -> f32
+pub fn Cluster.wear(this: Cluster) -> (Wear, f32, f32)
+pub fn Cluster.build(this: Cluster) -> Geo
 ```
 
 ### [bakery.blood](bakery.blood)

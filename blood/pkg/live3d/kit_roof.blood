@@ -249,7 +249,7 @@ pub fn slope(mut g: Geo, mut rng: Rng, tile: Mat, top: math.Vec3, ridge: math.Ve
 
 priv fn slope_seam(k: u64, count: u64, row: u64, len: f32, tw: f32) -> f32 {
     let offset: f32 = if k == 0 || k == count { 0.0 } else {
-        let t: f32 = (k.to_f32() * 2.73 + row.to_f32() * 3.81 + len).sin()
+        let t: f32 = (k.to_f32() * 2.73 + row.to_f32() * 3.81 + len).to_f64().sin().to_f32()
         tw * (0.052 * t + if row % 2 == 0 { -0.07 } else { 0.07 })
     }
     -len + k.to_f32() * tw + offset
@@ -614,7 +614,8 @@ priv fn mottle(mut g: Geo, first: u64, tile: Mat, o: math.Vec3) {
 }
 
 priv fn mottle_hash(p: math.Vec3, k: f32) -> f32 {
-    ((p.x * 12.9898 + p.y * 78.233 + p.z * 37.719 + k).sin() * 43758.547).fract().abs()
+    // The large multiplier amplifies one-ulp sine errors into visible tint changes.
+    ((p.x * 12.9898 + p.y * 78.233 + p.z * 37.719 + k).to_f64().sin().to_f32() * 43758.547).fract().abs()
 }
 
 /// Darkens the vertices from `first` on where a tile tucks under the course above (its first

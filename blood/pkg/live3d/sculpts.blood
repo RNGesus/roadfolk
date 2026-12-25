@@ -1,0 +1,516 @@
+/// Eye-level source sculpts, in herd units with the nose along +X.
+/// See walk/models/animals.rs. The offline painter's per-part labels are
+/// separate from the triangle geometry.
+namespace live3d
+
+@derive(Copy, Eq)
+pub enum Animal {
+    Deer { stag: bool }
+    PackDonkey
+    Donkey { young: bool }
+    Pig { young: bool }
+}
+
+pub const GRAZE: u64 = 4
+pub const DONKEY_LOAD_Z: f32 = 5.4
+
+pub fn animal_mesh(animal: Animal, frame: u64) -> Geo {
+    let g = Geo.new()
+    let step = [1.0f32, 0.0, -1.0, 0.0][frame % WALK_FRAMES]
+    match animal {
+        .Deer { stag } => deer(mut g, if frame == GRAZE { 0.0 } else { step }, stag, frame == GRAZE)
+        .Pig { .. } => pig(mut g, step)
+        .Donkey { .. } | .PackDonkey => {
+            donkey(mut g, step)
+            if animal == .PackDonkey { saddle(mut g) }
+        }
+    }
+    if animal == (.Pig { young: true }) || animal == (.Donkey { young: true }) {
+        for v in mut g.vertices { set_position(mut v, position(v).scale(YOUNG)) }
+    }
+    g
+}
+
+// Same neutral 6-bit palette as pixfolk.walk_albedo for an untinted material.
+priv fn sculpt_channel(c: u8) -> f32 { ((c.to_f32() * 0.84).to_u32() & 252).to_f32() }
+
+priv fn sculpt_paint(material: Mat) -> math.Vec3 {
+    let (r, green, b) = material.rgb()
+    math.Vec3.new(sculpt_channel(r), sculpt_channel(green), sculpt_channel(b))
+}
+
+priv fn sculpt_face(mut g: Geo, color: math.Vec3, points: [math.Vec3]) {
+    let n = unit3(points[2].sub(points[0]).cross(points[points.len() - 1].sub(points[1])))
+    let c = color.clamp(math.Vec3.ZERO, math.Vec3.splat(255.0))
+    let base = g.vertices.len().to_u32()
+    for p in points {
+        g.vertices.push(scene.SceneLitVertex {
+            x: p.x, y: p.y, z: p.z, nx: n.x, ny: n.y, nz: n.z,
+            r: c.x.to_u8(), g: c.y.to_u8(), b: c.z.to_u8(),
+        })
+    }
+    for i in 1..points.len() - 1 {
+        g.indices.push(base)
+        g.indices.push(base + i.to_u32())
+        g.indices.push(base + i.to_u32() + 1)
+    }
+}
+
+// Cross sections run counter-clockwise looking from the far end of the loft.
+// A broad plane on each side and a clipped corner keep the chunky silhouette.
+priv fn oct(c: math.Vec3, u: math.Vec3, v: math.Vec3) -> [math.Vec3; 8] {
+    let (a, b) = (u.scale(0.47), v.scale(0.4))
+    [c.sub(a).sub(v), c.add(a).sub(v), c.add(u).sub(b), c.add(u).add(b), c.add(a).add(v), c.sub(a).add(v), c.sub(u).add(b), c.sub(u).sub(b)]
+}
+
+priv fn loft(mut g: Geo, rings: [[math.Vec3]], color: (u64, u64) -> math.Vec3) {
+    let n = rings[0].len()
+    let start = rings[0].to_vec()
+    reverse(mut start)
+    sculpt_face(mut g, color(0, n / 4), start)
+    for i in 0..rings.len() - 1 {
+        for j in 0..n {
+            let k = (j + 1) % n
+            sculpt_face(mut g, color(i, j), [rings[i][j], rings[i][k], rings[i + 1][k], rings[i + 1][j]])
+        }
+    }
+    sculpt_face(mut g, color(rings.len() - 2, n / 4), rings[rings.len() - 1])
+}
+
+/// From rump to breast (or poll to nose): distance, half-width, belly and back.
+priv fn section(x: f32, w: f32, bottom: f32, top: f32) -> [math.Vec3; 8] {
+    oct(math.Vec3.new(x, 0.0, (top + bottom) * 0.5), math.Vec3.Y.scale(w), math.Vec3.Z.scale(((top - bottom) * 0.5)))
+}
+
+/// As the body turns into the neck, follow both the brisket and the spine.
+/// Building them in a single skin avoids a seam across the shoulders.
+priv fn bend(x: f32, z: f32, back_x: f32, back_z: f32, width: f32) -> [math.Vec3; 8] {
+    let a = math.Vec3.new(x, 0.0, z)
+    let b = math.Vec3.new(back_x, 0.0, back_z)
+    oct(a.add(b).scale(0.5), math.Vec3.Y.scale(width), b.sub(a).scale(0.5))
+}
+
+priv fn coat(hair: math.Vec3, belly: math.Vec3, side: u64) -> math.Vec3 {
+    match side {
+        0 => belly
+        1 | 7 => hair.lerp(belly, 0.38)
+        4 => hair.scale(0.92)
+        _ => hair
+    }
+}
+
+/// A lock of hair, antler or tail. Keep the same side axis at each joint
+/// to prevent the square section rolling as the path bends.
+priv fn taper(mut g: Geo, across: math.Vec3, path: [(math.Vec3, f32)], color: math.Vec3, tip: math.Vec3) {
+    let rings = generate_range(0, path.len(), { i =>
+        let (p, r) = path[i]
+        let next = std.num.min(i + 1, path.len() - 1)
+        let prev = if i == 0 { 0u64 } else { i - 1 }
+        let axis = path[next].0.sub(path[prev].0)
+        let v = unit3(axis.cross(across)).scale(r)
+        let u = unit3(v.cross(axis)).scale(r)
+        [p.sub(u).sub(v), p.add(u).sub(v), p.add(u).add(v), p.sub(u).add(v)]
+    })
+    let n = path.len()
+    let start = rings[0]
+    reverse(mut start)
+    sculpt_face(mut g, if n == 2 { tip } else { color }, start)
+    for i in 0..n - 1 {
+        let tone = if i == n - 2 { tip } else { color }
+        for j in 0..4 {
+            let k = (j + 1) % 4
+            sculpt_face(mut g, tone, [rings[i][j], rings[i][k], rings[i + 1][k], rings[i + 1][j]])
+        }
+    }
+    sculpt_face(mut g, tip, rings[n - 1])
+}
+
+/// A cupped ear: folded rim, shadowed hollow, and a ridge down the back.
+priv fn sculpt_ear(mut g: Geo, root: math.Vec3, tip: math.Vec3, width: f32, hair: math.Vec3, lining: math.Vec3, tilt: f32) {
+    let d = tip.sub(root)
+    let u = unit3(d.cross(math.Vec3.new(1.0, (if root.y < 0.0 { -1.0 } else { 1.0 }) * 0.72, tilt))).scale(width)
+    let n = unit3(u.cross(d))
+    let a = root.add(d.scale(0.32))
+    let b = root.add(d.scale(0.63))
+    let rim: [math.Vec3; 6] = [root, a.add(u.scale(0.89)), b.add(u), tip, b.sub(u), a.sub(u.scale(0.89))]
+    let mid = root.add(d.scale(0.5))
+    let inner: [math.Vec3; 6] = map6(rim, { p => mid.add(p.sub(mid).scale(0.71)).sub(n.scale(0.022)) })
+    for j in 0..6 {
+        let k: u64 = (j + 1) % 6
+        let edge = if j == 2 || j == 3 { hair.scale(0.69) } else { hair }
+        sculpt_face(mut g, edge, [rim[j], rim[k], inner[k], inner[j]])
+        sculpt_face(mut g, lining, [inner[j], inner[k], mid.sub(n.scale(0.105))])
+        sculpt_face(mut g, edge, [rim[k], rim[j], mid.sub(n.scale(0.22))])
+    }
+}
+
+/// A dark eye or nostril sunk into a sloping cheek. The upper corner of
+/// the eye catches a single pale glint.
+priv fn mark(mut g: Geo, at: math.Vec3, normal: math.Vec3, radius: math.Vec2, eye: bool) {
+    let n = unit3(normal)
+    let right = unit3(math.Vec3.Z.cross(n))
+    let u = right.scale(radius.x)
+    let v = n.cross(right).scale(radius.y)
+    let dark = sculpt_paint(Mat.Void).scale(if eye { 0.64 } else { 1.15 })
+    // Make the catchlight one facet of the eye so it never separates from
+    // the surface in profile or flickers against it at a distance.
+    let c = at.add(n.scale(if eye { 0.054 } else { 0.032 }))
+    let rim: [math.Vec3; 8] = oct(c, u.scale(0.97), v.scale(0.97))
+    for j in 0..8 {
+        sculpt_face(mut g, dark, [rim[(j + 1) % 8], rim[j], at.sub(n.scale(0.15))])
+    }
+    if !eye {
+        sculpt_face(mut g, dark, rim)
+        return
+    }
+    let p = c.add(v.scale(0.34)).sub(u.scale((if normal.y < 0.0 { -1.0 } else { 1.0 })).scale(0.25))
+    let (a, b) = (u.scale(0.21), v.scale(0.20))
+    let glint: [math.Vec3; 4] = [p.sub(a).sub(b), p.add(a).sub(b), p.add(a).add(b), p.sub(a).add(b)]
+    sculpt_face(mut g, sculpt_paint(Mat.Bone).scale(1.3), glint)
+    for j in 0..4 {
+        let k: u64 = (j + 1) % 4
+        sculpt_face(mut g, dark, [rim[2 * j], rim[2 * j + 1], glint[k], glint[j]])
+        sculpt_face(mut g, dark, [rim[2 * j + 1], rim[2 * k], glint[k]])
+    }
+}
+
+/// The diagonal pairs reach together. A standing animal uses the same planted
+/// feet as the passing frames, with its hocks still bent.
+priv fn legs(mut g: Geo, animal: Animal, step: f32, hair: math.Vec3) {
+    let (back, front, span, stride, height, width): (f32, f32, f32, f32, f32, f32) = match animal {
+        .Deer { .. } => (-1.5, 1.5, 0.55, 0.9, 3.95, 0.85)
+        .Pig { .. } => (-1.4, 1.0, 0.55, 0.45, 1.45, 0.87)
+        _ => (-1.5, 1.0, 0.50, 0.8, 3.17, 1.06)
+    }
+    let hoof = sculpt_paint(Mat.Void).scale(1.35)
+    for (x, dir) in [(back, -1.0f32), (front, 1.0)] {
+        for s in [-1.0f32, 1.0] {
+            let swing: f32 = s * dir * step * stride
+            let y: f32 = span * s
+            let shoe: [math.Vec3; 6] = legs_ring(swing + 0.07, 0.0, 0.35, 0.28, height, width, x, y)
+            let top: [math.Vec3; 6] = legs_ring(swing, 0.095, 0.245, 0.235, height, width, x, y)
+            if (animal is .Pig { .. }) {
+                loft(mut g, [
+                    shoe,
+                    legs_ring(swing, 0.20, 0.25, 0.24, height, width, x, y),
+                    legs_ring(swing * 0.6, 0.49, 0.26, 0.24, height, width, x, y),
+                    legs_ring(-dir * 0.09, 0.83, 0.37, 0.27, height, width, x, y),
+                    legs_ring(-dir * 0.08, 1.13, 0.34, 0.23, height, width, x, y),
+                ], { i, _ => if i == 0 { hoof } else { hair.scale(0.91) } })
+            } else {
+                let hind = dir < 0.0
+                let hock: f32 = if hind { -0.25 } else { 0.08 }
+                let knee: f32 = if hind { 0.31 } else { -0.19 }
+                loft(mut g, [
+                    shoe,
+                    top,
+                    legs_ring(swing * 0.95 - 0.085, 0.16, 0.17, 0.17, height, width, x, y),
+                    legs_ring(swing * 0.61 + hock, 0.45, 0.22, 0.20, height, width, x, y),
+                    legs_ring(swing * 0.30 + knee, 0.70, if hind { 0.37 } else { 0.26 }, 0.28, height, width, x, y),
+                    legs_ring(if hind { 0.0 } else { -0.12 }, 0.89, if hind { 0.68 } else { 0.40 }, if hind { 0.39 } else { 0.31 }, height, width, x, y),
+                    legs_ring(-dir * 0.17, 1.05, 0.34, 0.21, height, width, x, y),
+                ], { i, _ =>
+                    match i {
+                        0 => hoof
+                        1 => hair.scale(0.54)
+                        2 => hair.scale(0.83)
+                        _ => hair
+                    }
+                })
+            }
+        }
+    }
+}
+
+priv fn deer(mut g: Geo, step: f32, stag: bool, grazing: bool) {
+    let hair = sculpt_paint(Mat.Deer).scale(1.12)
+    let cream = sculpt_paint(Mat.Bone).scale(1.04)
+    legs(mut g, Animal.Deer { stag }, step, hair)
+    let (neck, head, pitch): ([[math.Vec3; 8]; 6], math.Vec3, f32) = if grazing {
+        ([
+            bend(1.32, 3.04, 1.28, 5.12, 0.96),
+            bend(1.72, 3.17, 1.88, 5.01, 0.85),
+            bend(1.90, 3.05, 2.52, 4.52, 0.68),
+            bend(2.04, 2.78, 2.95, 3.82, 0.56),
+            bend(2.17, 2.23, 3.05, 2.65, 0.48),
+            bend(2.27, 1.52, 3.07, 1.67, 0.41),
+        ], math.Vec3.new(2.76, 0.0, 1.47), 0.95)
+    } else {
+        ([
+            bend(1.28, 3.04, 0.78, 5.04, 0.97),
+            bend(1.91, 3.24, 0.98, 5.11, 0.90),
+            bend(2.16, 3.96, 1.10, 5.23, 0.79),
+            bend(2.32, 4.84, 1.25, 5.48, 0.66),
+            bend(2.48, 5.79, 1.42, 6.11, 0.50),
+            bend(2.61, 6.80, 1.83, 6.99, 0.44),
+        ], math.Vec3.new(2.29, 0.0, 6.96), 0.12)
+    }
+    loft(mut g, [
+        section(-2.56, 0.60, 3.55, 4.67),
+        section(-2.08, 0.90, 3.28, 4.94),
+        section(-1.41, 1.01, 3.12, 5.13),
+        section(-0.49, 0.93, 3.31, 4.98),
+        section(0.52, 0.99, 3.09, 5.00),
+        neck[0],
+        neck[1],
+        neck[2],
+        neck[3],
+        neck[4],
+        neck[5],
+    ], { i, j =>
+        if i == 0 && j != 4 { cream.scale(1.14) } else if i >= 5 && i <= 7 && (j <= 1 || j == 7) {
+            hair.scale(1.06)
+        } else if i >= 8 && (j == 1 || j == 7) {
+            hair.lerp(cream, if i == 8 { 0.19 } else { 0.42 })
+        } else if i >= 7 && j == 4 { hair.scale(0.84) } else { coat(hair, cream, j) }
+    })
+    // The white flag on the rump, with a darker top to the raised tail.
+    loft(
+        mut g,
+        [section(-2.89, 0.17, 4.84, 5.09), section(-2.56, 0.31, 4.36, 4.92), section(-2.33, 0.25, 4.31, 4.76)],
+        { _, j => if j >= 3 && j <= 5 { hair.scale(0.88) } else { cream } },
+    )
+    let start = g.vertices.len()
+    loft(
+        mut g,
+        [
+            section(-0.60, 0.39, -0.29, 0.36),
+            section(-0.21, 0.63, -0.59, 0.72),
+            section(0.30, 0.64, -0.56, 0.63),
+            section(0.79, 0.43, -0.49, 0.26),
+            section(1.23, 0.34, -0.41, 0.10),
+        ],
+        { _, j => coat(hair, cream, j) },
+    )
+    let nose = sculpt_paint(Mat.Void)
+    loft(
+        mut g,
+        [section(1.00, 0.33, -0.23, 0.215), section(1.24, 0.35, -0.32, 0.16), section(1.45, 0.25, -0.26, 0.06)],
+        { _, j => if j == 4 { nose.scale(1.43) } else { nose } },
+    )
+    for s in [-1.0f32, 1.0] {
+        mark(mut g, math.Vec3.new(0.47, 0.56 * s, 0.12), math.Vec3.new(0.54, s, 0.14), math.Vec2.new(0.163, 0.18), true)
+        sculpt_ear(mut g, math.Vec3.new(-0.29, s * 0.33, 0.35), if grazing {
+            math.Vec3.new(-1.09, s * 1.40, 0.73 + s * 0.16)
+        } else {
+            math.Vec3.new(-0.58, s * 1.49, 1.04 + s * 0.09)
+        }, 0.34, hair, cream.scale(0.98), if grazing { 1.41 } else { 0.0 })
+        if stag {
+            // Brow tine first, a swept main beam and an open fork at the crown.
+            let wood = sculpt_paint(Mat.Bark).lerp(sculpt_paint(Mat.Sack), 0.34)
+            let polish = sculpt_paint(Mat.Sack).scale(1.08)
+            let brow = deer_p(0.06, 0.53, 1.09, s)
+            let fork = deer_p(-0.38, 1.03, 1.55, s)
+            taper(
+                mut g,
+                math.Vec3.Y,
+                [
+                    (deer_p(-0.02, 0.32, 0.47, s), 0.148),
+                    (brow, 0.126),
+                    (fork, 0.105),
+                    (deer_p(-0.81, 1.55, 1.94, s), 0.078),
+                    (deer_p(-0.87, 1.67, 2.37 + s * 0.07, s), 0.022),
+                ],
+                wood,
+                polish,
+            )
+            taper(mut g, math.Vec3.Y, [(brow, 0.109), (deer_p(0.43, 0.48, 1.35, s), 0.08), (deer_p(0.57, 0.35, 1.69, s), 0.024)], wood, polish)
+            taper(mut g, math.Vec3.Y, [(fork, 0.092), (deer_p(-0.12, 1.02, 1.89, s), 0.077), (deer_p(-0.05, 0.91, 2.25 - s * 0.08, s), 0.025)], wood, polish)
+        }
+    }
+    pose_head(mut g, start, head, pitch)
+}
+
+priv fn pose_head(mut g: Geo, start: u64, base: math.Vec3, pitch: f32) {
+    let q = math.Quat.from_rotation_y(pitch)
+    for vi in start..g.vertices.len() {
+        let v = g.vertices[vi]
+        set_position(mut v, base.add(q.mul_vec3(position(v))))
+        set_normal(mut v, q.mul_vec3(normal(v)))
+        g.vertices[vi] = v
+    }
+}
+
+priv fn pig(mut g: Geo, step: f32) {
+    let pink = sculpt_paint(Mat.Pig).scale(1.10)
+    let rose = pink.lerp(sculpt_paint(Mat.Red), 0.52)
+    let belly = pink.lerp(sculpt_paint(Mat.Bone), 0.37)
+    legs(mut g, Animal.Pig { young: false }, step, pink)
+    loft(mut g, [
+        section(-2.20, 0.52, 1.31, 2.09),
+        section(-1.85, 0.92, 0.93, 2.47),
+        section(-1.26, 1.06, 0.80, 2.63),
+        section(-0.15, 1.09, 0.69, 2.65),
+        section(0.76, 1.03, 0.77, 2.48),
+        section(1.28, 0.85, 1.08, 2.38),
+        section(1.66, 0.84, 1.12, 2.57),
+        section(1.98, 0.77, 1.11, 2.50),
+        section(2.40, 0.54, 1.23, 2.13),
+        section(2.56, 0.33, 1.39, 1.93),
+    ], { _, j => coat(pink, belly, j) })
+    loft(mut g, [section(2.29, 0.40, 1.37, 1.95), section(2.69, 0.45, 1.32, 2.05), section(2.81, 0.39, 1.41, 2.00)], { i, j =>
+        if i == 0 && j == 0 {
+            rose.scale(0.68)
+        } else if i == 0 { pink.scale(0.86) } else { rose.scale(1.14) }
+    })
+    for s in [-1.0f32, 1.0] {
+        mark(mut g, math.Vec3.new(2.80, s * 0.18, 1.70), math.Vec3.X, math.Vec2.new(0.068, 0.112), false)
+        mark(mut g, math.Vec3.new(2.21, s * 0.62, 1.98), math.Vec3.new(0.72, s, 0.29), math.Vec2.new(0.123, 0.148), true)
+        sculpt_ear(mut g, math.Vec3.new(1.54, s * 0.46, 2.25), math.Vec3.new(1.83 + s * 0.12, s * 0.95, 2.92 + s * 0.03), 0.35, pink, rose, 0.16)
+    }
+    // A real loop, visible from behind as well as over the rump.
+    taper(mut g, math.Vec3.Y, [
+        (pig_p(-2.07, 1.94, step), 0.087),
+        (pig_p(-2.39, 2.03, step), 0.074),
+        (pig_p(-2.58, 2.31, step), 0.071),
+        (pig_p(-2.48, 2.53, step), 0.067),
+        (pig_p(-2.27, 2.46, step), 0.061),
+        (pig_p(-2.29, 2.24, step), 0.057),
+        (pig_p(-2.52, 2.19, step), 0.041),
+    ], pink.scale(0.93), rose)
+}
+
+priv fn donkey(mut g: Geo, step: f32) {
+    let grey = sculpt_paint(Mat.Donkey).scale(1.14)
+    let cream = sculpt_paint(Mat.Bone).scale(0.98)
+    let mane = sculpt_paint(Mat.Void).scale(1.48)
+    legs(mut g, Animal.Donkey { young: false }, step, grey)
+    loft(mut g, [
+        section(-2.59, 0.54, 2.93, 3.90),
+        section(-2.14, 0.92, 2.49, 4.27),
+        section(-1.51, 1.06, 2.33, 4.38),
+        section(-0.50, 1.11, 2.15, 4.23),
+        section(0.32, 1.08, 2.20, 4.25),
+        bend(1.09, 2.24, 0.69, 4.31, 1.00),
+        bend(1.69, 2.51, 0.93, 4.37, 0.89),
+        bend(1.98, 3.15, 1.06, 4.50, 0.79),
+        bend(2.24, 3.94, 1.27, 4.86, 0.67),
+        bend(2.52, 4.63, 1.76, 5.20, 0.46),
+    ], { i, j => coat(grey, if i < 5 { cream } else { grey.scale(1.17) }, j) })
+    // A short, bristly mane along the crest of the neck.
+    loft(mut g, [
+        donkey_crest(1.06, 4.09, 0.16),
+        donkey_crest(1.15, 4.53, 0.21),
+        donkey_crest(1.36, 4.73, 0.19),
+        donkey_crest(1.43, 5.04, 0.23),
+        donkey_crest(1.85, 5.40, 0.18),
+        donkey_crest(2.16, 5.36, 0.14),
+    ], { _, j => if j == 2 { mane.scale(1.33) } else { mane } })
+    let start = g.vertices.len()
+    loft(
+        mut g,
+        [
+            section(-0.58, 0.40, -0.41, 0.37),
+            section(-0.23, 0.62, -0.73, 0.64),
+            section(0.30, 0.64, -0.59, 0.63),
+            section(0.71, 0.48, -0.52, 0.37),
+            section(1.10, 0.41, -0.47, 0.29),
+        ],
+        { _, j => coat(grey, grey.scale(1.26), j) },
+    )
+    loft(
+        mut g,
+        [section(0.72, 0.45, -0.54, 0.16), section(1.02, 0.56, -0.56, 0.34), section(1.37, 0.52, -0.55, 0.29), section(1.52, 0.36, -0.39, 0.15)],
+        { _, j => if j == 0 { cream.scale(0.75) } else { cream } },
+    )
+    for s in [-1.0f32, 1.0] {
+        mark(mut g, math.Vec3.new(0.46, s * 0.57, 0.10), math.Vec3.new(0.51, s, 0.18), math.Vec2.new(0.153, 0.181), true)
+        mark(mut g, math.Vec3.new(1.43, s * 0.43, 0.01), math.Vec3.new(1.0, s, 0.20), math.Vec2.new(0.094, 0.123), false)
+        sculpt_ear(
+            mut g,
+            math.Vec3.new(-0.27, s * 0.31, 0.39),
+            math.Vec3.new(-1.03 + s * 0.16, s * 0.93, 1.63 + s * 0.06),
+            0.31,
+            grey.scale(0.82),
+            sculpt_paint(Mat.Pig).scale(0.80),
+            0.0,
+        )
+    }
+    taper(mut g, math.Vec3.Y, [(math.Vec3.new(-0.34, 0.0, 0.53), 0.21), (math.Vec3.new(0.13, 0.0, 0.71), 0.21), (math.Vec3.new(0.46, 0.08, 0.41), 0.055)], mane, mane)
+    pose_head(mut g, start, math.Vec3.new(2.22, 0.0, 4.88), 0.29)
+    taper(mut g, math.Vec3.Y, [
+        (math.Vec3.new(-2.35, 0.0, 3.81), 0.16),
+        (math.Vec3.new(-2.72, 0.0, 3.56), 0.126),
+        (math.Vec3.new(-2.85, 0.16 * step, 2.48), 0.084),
+        (math.Vec3.new(-2.97, 0.20 * step, 2.18), 0.17),
+        (math.Vec3.new(-3.01, 0.22 * step + 0.07, 1.73), 0.216),
+        (math.Vec3.new(-3.08, 0.26 * step + 0.14, 1.55), 0.105),
+    ], mane, mane.scale(0.78))
+}
+
+priv fn saddle(mut g: Geo) {
+    let cloth = sculpt_paint(Mat.Red).lerp(sculpt_paint(Mat.Bark), 0.18)
+    let trim = sculpt_paint(Mat.Gold)
+    let leather = sculpt_paint(Mat.Bark).scale(0.81)
+    // Fold the cloth over the ribs. Leave the underside open to the cinch.
+    loft(mut g, [
+        saddle_band(-1.22, 2.77, -0.09, 0.0),
+        saddle_band(-1.21, 2.91, -0.09, 0.0),
+        saddle_band(-1.17, 3.8, -0.09, 0.02),
+        saddle_band(-0.70, 4.32, -0.055, 0.07),
+        saddle_band(0.0, 4.39, 0.0, 0.09),
+        saddle_band(0.70, 4.32, 0.055, 0.07),
+        saddle_band(1.17, 3.8, 0.09, 0.02),
+        saddle_band(1.21, 2.91, 0.09, 0.0),
+        saddle_band(1.22, 2.77, 0.09, 0.0),
+    ], { i, j => if i == 0 || i == 7 { trim } else if j == 0 { cloth.scale(0.68) } else { cloth } })
+    // Two pairs of angled struts carry the rack above the withers.
+    for s in [-1.0f32, 1.0] {
+        for x in [-0.75f32, 0.65] {
+            taper(mut g, math.Vec3.X, [(math.Vec3.new(x, s * 0.78, 4.22), 0.139), (math.Vec3.new(x, s * 0.43, 5.19), 0.136)], leather, sculpt_paint(Mat.Oak))
+        }
+        loft(mut g, [
+            saddle_strap(0.28, 2.14, 0.0, -0.052, s),
+            saddle_strap(1.09, 2.46, 0.036, -0.036, s),
+            saddle_strap(1.33, 2.88, 0.055, 0.0, s),
+            saddle_strap(1.30, 3.84, 0.055, 0.01, s),
+            saddle_strap(0.77, 4.43, 0.03, 0.05, s),
+            saddle_strap(0.56, 4.39, 0.0, 0.052, s),
+        ], { _, _ => leather })
+        let buckle = math.Vec3.new(0.46, s * 1.36, 3.36)
+        let size = math.Vec3.new(0.18, 0.052, 0.12)
+        block(mut g, Mat.Gold, 0.83, buckle.sub(size), buckle.add(size), 0.0)
+        block(mut g, Mat.Oak, 0.85, math.Vec3.new(-1.13, s * 0.52 - 0.11, 4.93), math.Vec3.new(1.07, s * 0.52 + 0.11, 5.19), 0.0)
+    }
+    // The bottom of the carried ware rests on this plane (see PixelFolk::pack_lift).
+    block(mut g, Mat.Plank, 0.91, math.Vec3.new(-1.09, -0.89, DONKEY_LOAD_Z - 0.25), math.Vec3.new(1.06, 0.89, DONKEY_LOAD_Z), 0.063)
+}
+
+priv fn legs_ring(dx: f32, z: f32, rx: f32, ry: f32, height: f32, width: f32, x: f32, y: f32) -> [math.Vec3; 6] {
+    let p = math.Vec3.new(x + dx, y, z * height)
+    let a = math.Vec3.X.scale((rx * width))
+    let b = math.Vec3.Y.scale((ry * width))
+    [
+        p.sub(a).sub(b.scale(0.64)),
+        p.add(a.scale(0.55)).sub(b),
+        p.add(a).sub(b.scale(0.52)),
+        p.add(a).add(b.scale(0.52)),
+        p.add(a.scale(0.55)).add(b),
+        p.sub(a).add(b.scale(0.64)),
+    ]
+}
+
+priv fn deer_p(x: f32, y: f32, z: f32, s: f32) -> math.Vec3 { math.Vec3.new(x, s * y, z) }
+
+priv fn pig_p(x: f32, z: f32, step: f32) -> math.Vec3 { math.Vec3.new(x, (-x - 2.10) * (1.09 + step * 0.16), z) }
+
+priv fn donkey_crest(x: f32, z: f32, w: f32) -> [math.Vec3; 4] {
+    let c = math.Vec3.new(x, 0.0, z)
+    let y = math.Vec3.Y.scale(w)
+    let up = math.Vec3.new(-0.35, 0.0, 0.23)
+    [c.sub(y), c.add(y), c.add(y.scale(0.79)).add(up), c.sub(y.scale(0.79)).add(up)]
+}
+
+priv fn saddle_band(y: f32, z: f32, dy: f32, dz: f32) -> [math.Vec3; 4] {
+    let c = math.Vec3.new(-0.19, y, z)
+    let u = math.Vec3.X.neg().scale(1.12)
+    let v = math.Vec3.new(0.0, dy, dz)
+    [c.sub(u).sub(v), c.add(u).sub(v), c.add(u).add(v), c.sub(u).add(v)]
+}
+
+priv fn saddle_strap(y: f32, z: f32, dy: f32, dz: f32, s: f32) -> [math.Vec3; 4] {
+    let c = math.Vec3.new(0.46, s * y, z)
+    let u = math.Vec3.X.scale(0.13)
+    let v = math.Vec3.new(0.0, s * dy, dz).scale(s)
+    [c.sub(u).sub(v), c.add(u).sub(v), c.add(u).add(v), c.sub(u).add(v)]
+}

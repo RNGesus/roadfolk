@@ -1,0 +1,126 @@
+# Live mesh parity
+
+The reference run used Rust revision `7fd822c` and Blood 0.0.23 on Linux x86-64. The comparison used local-space triangles before GPU upload. For the sailcloth the reference skipped loading the linen texture, keeping the Rust vertex, normal, UV and index calculations.
+
+[The regression tests](live3d_tests.blood) check vertex and index counts, both bounds corners within 0.00002 model units, finite positions, normals and UVs, index ranges, light references, and building metadata. The scratch comparison also checked the complete vertex and index streams. All 207 meshes matched on index order, part or opacity bytes and material codes.
+
+| Group | Meshes | Vertices | Indices |
+| --- | ---: | ---: | ---: |
+| Baked buildings and both HQ sizes | 25 | 2,266,802 | 3,280,056 |
+| Building poses | 20 | 1,665,989 | 2,424,183 |
+| Live mill tower, rotor and cloth | 3 | 107,676 | 155,484 |
+| Map and walk trees | 16 | 68,784 | 103,176 |
+| Stone heaps | 24 | 130,080 | 169,296 |
+| Soil and wheat | 6 | 50,968 | 53,460 |
+| Map herd and poses | 48 | 247,584 | 362,304 |
+| Walk animal sculpts | 35 | 57,080 | 84,840 |
+| Yard clusters | 30 | 137,932 | 190,308 |
+| **Total** | **207** | **4,732,895** | **6,823,107** |
+
+The maximum absolute differences per component were 7.63e-06 in position, 1.64e-05 in normal and 0.000128 in UV. The largest distance between corresponding bounds corners was 4.92e-07 model units. Roof mottling differed by one byte level on 374 vertices across the storehouse, woodcutter, fisher, pig farm, donkey breeder and mint, including the mint poses.
+
+## Buildings
+
+Counts below are for base meshes after site dressing. The castle uses the enlarged site. The mill tower and both hub-local meshes are drawn live. DigSite is the only deferred kind in the 26-kind simulation enum.
+
+| Model | Vertices | Indices | Extra poses |
+| --- | ---: | ---: | ---: |
+| Bakery | 75,639 | 110,349 | 5 |
+| Forester | 51,207 | 73,497 | 0 |
+| Woodcutter | 43,644 | 62,724 | 0 |
+| Sawmill | 59,510 | 86,418 | 0 |
+| Toolmaker | 54,398 | 78,648 | 0 |
+| Storehouse | 77,787 | 112,443 | 0 |
+| Quarry | 24,129 | 32,313 | 0 |
+| Fisher | 43,855 | 62,475 | 0 |
+| Hunter | 53,152 | 76,716 | 0 |
+| Well | 56,572 | 82,728 | 5 |
+| Farm | 104,762 | 146,076 | 0 |
+| PigFarm | 42,126 | 60,588 | 0 |
+| Slaughterhouse | 90,653 | 133,029 | 0 |
+| Brewery | 89,550 | 130,368 | 0 |
+| DonkeyBreeder | 47,341 | 68,031 | 0 |
+| CoalMine | 37,434 | 49,176 | 0 |
+| IronMine | 37,038 | 48,636 | 0 |
+| GoldMine | 36,642 | 48,240 | 0 |
+| GraniteMine | 34,360 | 45,930 | 0 |
+| IronSmelter | 127,873 | 185,925 | 4 |
+| Armory | 82,498 | 120,096 | 0 |
+| Mint | 80,787 | 117,003 | 6 |
+| Headquarters (Castle) | 455,795 | 672,519 | 0 |
+| WorksOffice | 59,748 | 86,970 | 0 |
+| Headquarters (Large) | 400,302 | 589,158 | 0 |
+| Mill | 106,588 | 153,852 | 0 |
+| rotor | 960 | 1,440 | 0 |
+| sailcloth | 128 | 192 | 0 |
+
+## Nature and animals
+
+Each row sums the indicated meshes, including all facings and poses for animals. Each map herd species has four facings with a planted frame and two stride poses. Each walk sculpt was checked at frames 0 through 4, including the grazing frame for deer.
+
+| Models | Meshes | Vertices | Indices |
+| --- | ---: | ---: | ---: |
+| Map oaks including sapling | 4 | 12,052 | 18,078 |
+| Map pines including sapling | 4 | 20,096 | 30,144 |
+| Walk oaks including sapling | 4 | 16,540 | 24,810 |
+| Walk pines including sapling | 4 | 20,096 | 30,144 |
+| Stone heap 0, sizes 0–3 | 4 | 22,048 | 28,584 |
+| Stone heap 1, sizes 0–3 | 4 | 21,952 | 28,488 |
+| Stone heap 2, sizes 0–3 | 4 | 22,408 | 28,944 |
+| Stone heap 3, sizes 0–3 | 4 | 20,992 | 27,528 |
+| Stone heap 4, sizes 0–3 | 4 | 21,064 | 27,600 |
+| Stone heap 5, sizes 0–3 | 4 | 21,616 | 28,152 |
+| Soil | 1 | 960 | 1,320 |
+| Wheat stage 0 | 1 | 3,888 | 3,888 |
+| Wheat stage 1 | 1 | 5,832 | 5,832 |
+| Wheat stage 2 | 1 | 7,128 | 7,776 |
+| Wheat stage 3 | 1 | 14,904 | 15,552 |
+| Wheat stage 4 | 1 | 18,256 | 19,092 |
+| Map pig | 12 | 49,200 | 72,288 |
+| Map piglet | 12 | 49,200 | 72,288 |
+| Map donkey | 12 | 74,592 | 108,864 |
+| Map foal | 12 | 74,592 | 108,864 |
+| Walk doe | 5 | 7,480 | 11,220 |
+| Walk stag | 5 | 9,000 | 13,500 |
+| Walk pack donkey | 5 | 11,480 | 17,040 |
+| Walk pig | 5 | 6,080 | 8,940 |
+| Walk piglet | 5 | 6,080 | 8,940 |
+| Walk donkey | 5 | 8,480 | 12,600 |
+| Walk foal | 5 | 8,480 | 12,600 |
+
+## Yards
+
+Clusters follow walk slot order. All 30 stay inside their declared clearance radius.
+
+| Cluster | Vertices | Indices |
+| --- | ---: | ---: |
+| WoodcutterFirewoodRack | 3,368 | 4,248 |
+| WoodcutterSawhorse | 1,106 | 1,440 |
+| WoodcutterStumps | 1,464 | 1,926 |
+| FisherNetFrame | 4,332 | 5,442 |
+| FisherCatch | 9,328 | 13,092 |
+| FisherOarsAndReeds | 5,004 | 6,894 |
+| BakeryGardenBed | 5,296 | 6,876 |
+| BakeryOvenWoodAndBench | 3,260 | 4,338 |
+| BakerySupplyBarrels | 7,728 | 11,196 |
+| ToolmakerCoalAndIron | 6,336 | 8,934 |
+| ToolmakerTimberAndWheel | 4,940 | 6,834 |
+| ToolmakerQuenchRack | 4,680 | 6,672 |
+| QuarryDressedBlocks | 3,512 | 4,608 |
+| QuarryMasonTrestle | 5,074 | 7,194 |
+| QuarryStoneSled | 4,464 | 6,354 |
+| ForesterNursery | 10,742 | 14,856 |
+| ForesterPottingBench | 3,974 | 5,460 |
+| ForesterWaterButt | 4,204 | 5,928 |
+| SawmillPlanks | 2,400 | 3,312 |
+| SawmillLogs | 1,448 | 1,800 |
+| SawmillBladeStand | 2,412 | 3,258 |
+| HunterGameRack | 4,240 | 5,976 |
+| HunterDressingTable | 4,236 | 5,994 |
+| HunterPacking | 3,596 | 4,758 |
+| WellTrough | 3,488 | 5,052 |
+| WellPails | 4,920 | 6,468 |
+| WellBarrels | 5,264 | 7,632 |
+| FarmSheaves | 9,500 | 12,522 |
+| FarmBales | 2,048 | 2,892 |
+| FarmGrain | 5,568 | 8,352 |
