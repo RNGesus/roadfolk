@@ -85,87 +85,10 @@ pub fn Obstacles.new(world: sim.World) -> Obstacles {
     o.refresh(world, { _ => 12.0 })
     for ruin in world.ruins.all() {
         let center = point(world.map, ruin.node)
-        let turn = axis(ruin_place(world.map, ruin).1)
-        let circles: Vec<(math.Vec2, f32)> = []
-        for (c, r) in ruin_circles(ruin.kind) { circles.push((center.truncate().add(rotate(turn, c)), r)) }
+        let circles = live3d.ruin_colliders(world.map, ruin)
         o.ruins.push(Stones { node: ruin.node, center, reach: ruin_reach(ruin.kind), circles })
     }
     o
-}
-
-pub fn ruin_reach(kind: sim.RuinKind) -> f32 { STEP * (kind.radius().to_f32() + 0.6) }
-
-pub fn ruin_place(map: sim.Map, ruin: sim.Ruin) -> (math.Vec3, f32) {
-    let center = point(map, ruin.node)
-    let neighbours = map.neighbors(ruin.node)
-    let yaw = MODEL_YAW
-    if ruin.kind == .HarbourLight {
-        let wet = math.Vec2.ZERO
-        let nodes = ruin.footprint.clone()
-        for m in neighbours.items() {
-            let ring = map.neighbors(m)
-            for n in ring.items() { nodes.push(n) }
-        }
-        for n in nodes {
-            if map.terrain[n] == .Water { wet = wet.add(live3d.unit2(point(map, n).sub(center).truncate())) }
-        }
-        yaw = angle(wet)
-    }
-    let low = center.z
-    for n in neighbours.items() { if map.terrain[n] != .Water { low = low.min(point(map, n).z) } }
-    (center.truncate().extend(low.max(center.z - 2.6)), yaw)
-}
-
-/// Model-space picking circles from live3d/ruins.rs. In particular keep the shrine gate
-/// and ring centre open. A scene may replace the transformed circles in Obstacles.ruins.
-pub fn ruin_circles(kind: sim.RuinKind) -> Vec<(math.Vec2, f32)> {
-    let out: Vec<(math.Vec2, f32)> = []
-    let turn = axis(-std.f32.PI / 4.0)
-    match kind {
-        .Watchtower => {
-            let rocks: [(f32, f32, f32); 10] = [
-                (0.0, 0.0, 14.0), (12.0, -12.0, 5.0), (-12.0, 12.0, 5.0), (6.0, -15.0, 4.0), (-15.0, 6.0, 3.6),
-                (-2.0, 16.0, 3.6), (14.0, -4.0, 3.2), (-13.0, -4.0, 3.6), (-9.0, -13.0, 3.6), (0.0, -16.0, 3.2)
-            ]
-            for (x, y, r) in rocks { out.push((math.Vec2.new(x, y), r)) }
-        }
-        .StoneRing => {
-            let ring: [(f32, f32, f32); 8] = [
-                (282.0, 36.0, 9.6), (232.0, 33.0, 8.6), (206.0, 35.0, 5.8), (162.0, 37.0, 8.6),
-                (349.0, 40.0, 7.4), (94.0, 40.0, 9.4), (22.0, 40.2, 15.5), (63.0, 38.2, 11.9)
-            ]
-            for i in 0..8 {
-                let (a, r, w) = ring[i]
-                out.push((axis(a * DEG).scale(r), w * (if i < 6 { 0.85 } else { 0.45 })))
-            }
-        }
-        .HarbourLight => {
-            for dx in [6.6f32, -6.6] { out.push((rotate(turn, math.Vec2.new(0.85 + dx, -5.0)), 6.4)) }
-            for y in [-19.0f32, -14.0, -9.0, -4.0, 1.0, 6.0, 11.0, 16.0, 20.0] { out.push((math.Vec2.new(11.0, y), 2.8)) }
-            for x in [1.0f32, 6.0] { out.push((math.Vec2.new(x, -20.0), 2.8)) }
-        }
-        .Shrine => {
-            for x in [10.7f32, -2.3] {
-                for d in [1.3f32, 3.6, 5.9, 8.2, 10.3] { out.push((math.Vec2.new(x, -1.0 - d), 1.5)) }
-            }
-            let blocks: [(f32, f32, f32); 16] = [
-                (-5.6, -4.0, 3.6), (-9.8, -7.8, 2.6),
-                (-11.6, 5.6, 4.6 * 0.95), (-9.2, 2.6, 4.2 * 0.95), (-5.6, 10.6, 2.8 * 0.95), (-3.9, 14.0, 1.5 * 0.95),
-                (18.9, 1.0, 5.2 * 0.95), (15.4, -0.4, 3.6 * 0.95), (25.0, 4.6, 3.2 * 0.95), (-17.8, -2.0, 3.0 * 0.95),
-                (17.5, 10.5, 2.9 * 0.8), (12.2, 14.4, 2.1 * 0.8), (-4.4, 19.6, 1.9 * 0.8), (-8.2, 16.0, 2.4 * 0.8),
-                (-17.0, 9.0, 2.4 * 0.8), (-12.4, 10.2, 3.3)
-            ]
-            for (x, y, r) in blocks { out.push((math.Vec2.new(x, y), r)) }
-            let step = (std.f32.TAU - 2.0 * (18.4f32 / 24.5).acos()) / 40.0
-            let mid: f32 = (9.3 - 0.9) * 0.5
-            for i in 0..40 {
-                let a = -std.f32.PI * 0.5 + (19.5 - i.to_f32()) * step
-                out.push((math.Vec2.new(mid, -19.4).add(axis(a).scale(24.5)), 1.7))
-            }
-            for item in mut out { item.0 = rotate(turn, item.0.sub(math.Vec2.new(mid, 0.0))) }
-        }
-    }
-    out
 }
 
 priv fn box_distance(p: math.Vec2, center: math.Vec2) -> f32 {
@@ -229,7 +152,8 @@ pub fn WalkPose.enter(world: sim.World, o: Obstacles, focus: u32) -> WalkPose {
         pitch = if castle { 0.29 } else { 0.23 }
     } else if world.ruins.at(focus) is .Some(r) && r.node == focus && r.kind == .Shrine {
         shrine = true
-        target = target.add(rotate(axis(MODEL_YAW), rotate(axis(-std.f32.PI / 4.0), math.Vec2.new(0.0, -1.0))))
+        let (origin, yaw) = place(map, r)
+        target = origin.truncate().add(rotate(axis(yaw), live3d.shrine_gate()))
         preferred = target.sub(math.Vec2.Y.scale(3.8 * STEP))
         pitch = 16.0 * DEG
     }
@@ -309,6 +233,8 @@ pub struct Walk {
     pub pose: WalkPose
     pub notice: Notice
     pub found: Option<Found> = .None
+    pub travel_from: Option<sim.Portal> = .None
+    pub arrived: Option<f32> = .None
     drag: Option<(math.Vec2, math.Vec2, bool)> = .None
 }
 
@@ -338,6 +264,7 @@ pub fn WalkPose.move_by(mut p: WalkPose, map: sim.Map, o: Obstacles, delta: math
 
 /// True on a released right click that did not become a camera drag.
 pub fn Walk.input(mut w: Walk, map: sim.Map, regions: sim.Regions, o: Obstacles, keys: Input, elapsed: f32) -> bool {
+    if w.travel_menu() { return false }
     let dt = elapsed.clamp(0.0, 0.08)
     w.pose.yaw -= key_axis(keys.right, keys.left) * dt * 1.7
     w.pose.pitch += key_axis(keys.up, keys.down) * dt * 1.4

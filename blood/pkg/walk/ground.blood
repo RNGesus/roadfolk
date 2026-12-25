@@ -6,7 +6,7 @@ pub const ROW: f32 = STEP * 0.8660254
 pub const ROAD_HALF: f32 = 1.28
 pub const BUSY_SCALE: f32 = 1.27
 pub const ROAD_TOP: f32 = 0.12
-pub const MODEL_YAW: f32 = -3.0 * (std.f32.PI / 4.0)
+pub const MODEL_YAW: f32 = live3d.MODEL_YAW
 pub const NATURE_SCALE: f32 = STEP / scene.TW * live3d.UNIT
 
 /// CPU output for an indexed walk draw. A model's original part IDs remain in live3d.Geo.

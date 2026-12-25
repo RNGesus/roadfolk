@@ -10,14 +10,7 @@ pub enum Grove { Eye, Map, Trees, Stones, Close, Fields { against: bool, close: 
 
 priv fn inspection(eye: math.Vec3, target: math.Vec3, size: math.Vec2, fovy: f32, near: f32, far: f32, tick: u64,
                    lawn: math.Vec3, r: f32, z: f32, revision: u64) -> WalkFrame {
-    let forward = live3d.unit3(target.sub(eye))
-    let right = live3d.unit3(forward.cross(math.Vec3.Z))
-    let camera = Camera { eye, forward, right, up: right.cross(forward), size }
-    let view_matrix = math.Mat4.look_at_rh(eye, target, math.Vec3.Z)
-    let matrix = math.Mat4.perspective_rh_no(fovy, size.x / size.y, near, far).mul(view_matrix)
-    let light = sunlight.Light.at(tick)
-    let viewpoint = View { projection: columns(matrix), eye, light, sun: light.sun }
-    let frame = WalkFrame { camera, viewpoint, horizon: 0.5, revision }
+    let frame = inspection_view(eye, target, size, fovy, near, far, tick, revision)
     let ground = Mesh {}
     ground.face3([math.Vec3.new(-r, -r, z), math.Vec3.new(r, -r, z), math.Vec3.new(r, r, z), math.Vec3.new(-r, r, z)], lawn)
     frame.append(.Terrain, move ground)
@@ -153,4 +146,24 @@ pub fn WalkScene.grove(mut s: WalkScene, mode: Grove, size: math.Vec2, seconds: 
     }
     for draw in ink { f.draws.push(draw.clone()) }
     f
+}
+
+
+/// Vertical span is the full height in model units for orthographic views,
+/// otherwise the perspective field of view in radians.
+priv fn inspection_view(eye: math.Vec3, target: math.Vec3, size: math.Vec2, vertical: f32, near: f32,
+                        far: f32, tick: u64, revision: u64, ortho: bool = false) -> WalkFrame {
+    let forward = live3d.unit3(target.sub(eye))
+    let right = live3d.unit3(forward.cross(math.Vec3.Z))
+    let camera = Camera { eye, forward, right, up: right.cross(forward), size }
+    let view_matrix = math.Mat4.look_at_rh(eye, target, math.Vec3.Z)
+    let aspect = size.x / size.y
+    let projection = if ortho {
+        let h = vertical * 0.5
+        let w = h * aspect
+        math.Mat4.orthographic_rh_no(-w, w, -h, h, near, far)
+    } else { math.Mat4.perspective_rh_no(vertical, aspect, near, far) }
+    let light = sunlight.Light.at(tick)
+    let viewpoint = View { projection: columns(projection.mul(view_matrix)), eye, light, sun: light.sun }
+    WalkFrame { camera, viewpoint, horizon: 0.5, revision }
 }
