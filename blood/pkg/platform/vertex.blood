@@ -116,8 +116,22 @@ pub enum Filter { Nearest, Linear, Crisp }
 pub enum Wrap { Repeat, Clamp }
 
 /// `Alpha` is `(SrcAlpha, OneMinusSrcAlpha)` for colour and alpha alike, macroquad's default.
+/// `Contact` is for contact shadows: it multiplies the colour below by `1 - source colour`, channel
+/// by channel, and leaves the alpha below alone.
 @repr(u32) @derive(Copy, Eq, Show)
-pub enum BlendMode { None, Alpha, Premultiplied, Additive }
+pub enum BlendMode { None, Alpha, Premultiplied, Additive, Contact }
+
+/// The channels draws and clears may change. `ColorMask {}` is all four, the state a context starts in.
+@derive(Copy, Eq, Show)
+pub struct ColorMask {
+    pub r: bool = true,
+    pub g: bool = true,
+    pub b: bool = true,
+    pub a: bool = true,
+}
+
+/// Depth only.
+pub const ColorMask.NONE: ColorMask = ColorMask { r: false, g: false, b: false, a: false }
 
 @repr(u32) @derive(Copy, Eq, Show)
 pub enum CullMode { None, Back, Front }

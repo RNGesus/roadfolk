@@ -1,7 +1,116 @@
+/// Dig sites in the game (#17), from `crates/game/src/digs.rs`: which build spots and bills a dig
+/// uses, which pose its model shows, and the digs and portals in the `?agent` state. The rules
+/// themselves live in `sim` (`World.dig_ruin_near`, `World.check_dig`, `World.portals`).
 namespace digs
 
-pub const DIGS_VERSION: u32 = 1
+/// Poses per tier, in both views: pegs and string, timber and shoring, the find, the sign.
+pub const STAGES: u64 = 4
+/// Poses of the dig model, tier by tier.
+pub const POSES: u64 = sim.DIG_TIER_COUNT.to_u64() * STAGES
+/// `dig.reveal` in `assets/tune.txt`: the share of a dig's work before the find shows.
+pub const REVEAL: f32 = 0.75
 
-test "digs placeholder" {
-    assert DIGS_VERSION == 1
+/// Which stage of its tier `b` shows, 0 to 3.
+pub fn stage_of(b: sim.Building, reveal: f32 = REVEAL) -> u64 {
+    match b.state {
+        .Construction { delivered, .. } => if delivered.total() == 0 { 0 } else if b.build_fraction() >= reveal { 2 } else { 1 }
+        .Active => 3
+    }
+}
+
+/// Which pose of the dig model `b` shows, as `pose_phase` numbers them.
+pub fn phase(b: sim.Building, reveal: f32 = REVEAL) -> f32 {
+    let tier: u8 = if b.dig is .Some(d) { d.tier } else { 1 }
+    pose_phase(tier, stage_of(b, reveal))
+}
+
+/// The middle of a pose's share of 0 to 1, clear of rounding at its ends. Tiers count from 1.
+pub fn pose_phase(tier: u8, stage: u64) -> f32 requires tier >= 1 && tier <= sim.DIG_TIER_COUNT && stage < STAGES {
+    let pose = (tier.to_u64() - 1) * STAGES + stage
+    (pose.to_f32() + 0.5) / POSES.to_f32()
+}
+
+/// `--dig-stage`, for looking at the art: a dig beside every ruin that has room for one, on `tier` at
+/// `stage`, whatever has been found or delivered.
+pub fn show_stage(mut world: sim.World, tier: u8, stage: u64) requires tier >= 1 && tier <= sim.DIG_TIER_COUNT && stage < STAGES {
+    let bill = sim.DigTier.of(tier)
+    let half = sim.NO_STOCK
+    for w in sim.WARES { half.put(w, (bill.cost.at(w) + 1) / 2) }
+    let state: sim.BuildState = match stage {
+        0 => .Construction { delivered: sim.NO_STOCK, progress: 0 }
+        1 => .Construction { delivered: half, progress: 0 }
+        2 => .Construction { delivered: bill.cost, progress: bill.ticks * 9 / 10 }
+        _ => .Active
+    }
+    let ruins = [r.node for r in world.ruins.all()]
+    for ruin in ruins {
+        // A ruin that is already found or dug keeps what it has.
+        let _ = world.try_apply(.DiscoverRuin(ruin))
+        if world.dig_spot(ruin) is .Some(n) { let _ = world.try_apply(.PlaceBuilding { kind: .DigSite, node: n }) }
+        if world.dig_site(ruin) is .Some(site) {
+            world.buildings[site].dig = .Some(sim.Dig { ruin, tier })
+            world.buildings[site].state = state
+        }
+    }
+}
+
+/// Offer the dig tool when a discovered ruin has a free site and delivery point.
+pub fn site_wanted(world: sim.World) -> bool { world.found.any({ r => world.dig_spot(r).is_some() }) }
+
+/// What placing `kind` costs: a dig site posts the first tier's bill.
+pub fn build_cost(kind: sim.BuildingKind) -> sim.Stock { if kind == .DigSite { sim.DigTier.of(1).cost } else { kind.cost() } }
+
+/// Where a portal's model stands and where a trip to it ends. The walk works these out, as they
+/// depend on its collisions: a view, not a rule.
+@derive(Copy, Eq, Show)
+pub struct Gate {
+    /// The reserved approach tile.
+    pub arch: u32
+    /// `None` while nothing beside the arch is clear.
+    pub landing: Option<u32>
+}
+
+priv fn tile_json(world: sim.World, n: u32) -> str {
+    let (x, y) = world.map.xy(n)
+    "[$x,$y]"
+}
+
+priv fn place_json(world: sim.World, n: Option<u32>) -> str { if n is .Some(at) { tile_json(world, at) } else { "null" } }
+
+/// A ruin's `"found":B` and, once staked, `,"dig":{"site":[c,r],"tier":T,"done":B}`, to follow the
+/// other fields of its object in the `?agent` state.
+pub fn ruin_json(world: sim.World, ruin: u32) -> str {
+    let json = "\"found\":${sim.has_sorted(world.found, ruin)}"
+    if world.dig_site(ruin) is .Some(site) && world.buildings[site].dig is .Some(dig) {
+        let b = world.buildings[site]
+        json.push(",\"dig\":{\"site\":${tile_json(world, b.node)},\"tier\":${dig.tier},\"done\":${b.is_active()}}")
+    }
+    json
+}
+
+/// `"portalCooldown":T,"portals":[...]`. Keeps the original landmark tile and includes the reserved
+/// approach and safe landing separately, from `gate`.
+pub fn portals_json(world: sim.World, gate: sim.Portal -> Option<Gate>) -> str {
+    let list: Vec<str> = []
+    for p in world.portals() {
+        let (kind, n) = match p {
+            .Headquarters(n) => ("Headquarters", n)
+            .Ruin(n) => ("Ruin", n)
+        }
+        let arch: Option<u32> = .None
+        let landing: Option<u32> = .None
+        if gate(p) is .Some(g) {
+            arch = .Some(g.arch)
+            landing = g.landing
+        }
+        list.push("{\"kind\":\"$kind\",\"tile\":${tile_json(world, n)},\"arch\":${place_json(world, arch)},\"landing\":${place_json(world, landing)}}")
+    }
+    "\"portalCooldown\":${world.portal_cooldown},\"portals\":[${std.text.join(list, ",")}]"
+}
+
+/// The digs part of the `?agent` state on its own, for native checks (`--dig-test`):
+/// `{"ruins":[{"tile":[c,r],"found":B[,"dig":{...}]},...],"portalCooldown":T,"portals":[...]}`.
+pub fn state_json(world: sim.World, gate: sim.Portal -> Option<Gate>) -> str {
+    let ruins = ["{\"tile\":${tile_json(world, r.node)},${ruin_json(world, r.node)}}" for r in world.ruins.all()]
+    "{\"ruins\":[${std.text.join(ruins, ",")}],${portals_json(world, gate)}}"
 }

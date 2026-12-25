@@ -32,6 +32,10 @@ pub struct GpuInfo {
     pub version: str,
     pub is_software: bool,
     pub max_samples: u32,
+    /// The longest side of a texture or render target.
+    pub max_texture_size: i32,
+    /// How many vec4 uniforms a fragment shader can have.
+    pub max_fragment_uniform_vectors: i32,
 }
 
 @derive(Copy, Eq, Show)
@@ -104,6 +108,8 @@ pub fn Context.gpu_info(_ctx: Context) -> GpuInfo needs { Gpu } {
         version: info_text(2),
         is_software: Gpu.is_software() != 0,
         max_samples: Gpu.max_samples(),
+        max_texture_size: Gpu.max_texture_size(),
+        max_fragment_uniform_vectors: Gpu.max_fragment_uniform_vectors(),
     }
 }
 
@@ -321,7 +327,8 @@ pub fn Context.target_texture(_ctx: Context, target: RenderTarget) -> Texture ne
 /// The samples per pixel the target really has.
 pub fn Context.target_samples(_ctx: Context, target: RenderTarget) -> u32 needs { Gpu } { Gpu.target_samples(target.raw) }
 
-/// Draws into `target` from now on, and sets the viewport to all of it. `SCREEN` is the screen.
+/// Draws into `target` from now on, and sets the viewport to all of it. `SCREEN` is the screen. What
+/// the target holds stays, colour and depth, so a pass can be left and resumed.
 pub fn Context.bind_render_target(_ctx: Context, target: RenderTarget) needs { Gpu } fails { Error } {
     expect(Gpu.target_bind(target.raw))?
 }
@@ -352,6 +359,28 @@ pub fn Context.clear(_ctx: Context, r: f32, g: f32, b: f32, a: f32, clear_depth:
     Gpu.clear(r, g, b, a, flag(clear_depth))
 }
 
+/// Resets depth to `depth` (1.0 is the far plane) and leaves colour alone, whatever the depth state.
+/// Like `clear`, it stays inside the scissor.
+pub fn Context.clear_depth(_ctx: Context, depth: f32) needs { Gpu } { Gpu.clear_depth(depth) }
+
+/// Replaces `out` with the `w` x `h` RGBA8 pixels whose bottom-left corner is `x`, `y`, exactly as
+/// `target` stores them: bottom row first, alpha untouched. Brings a multisampled target's texture up
+/// to date first. The bound target, the viewport and the scissor stay as they were. Reuses `out`'s
+/// storage, and leaves it empty on failure.
+///
+/// Averaging samples also blends ids kept in alpha along edges: draw ids into a target with 1 sample.
+pub fn Context.read_target_rgba_raw(_ctx: Context, target: RenderTarget, x: i32, y: i32, w: i32, h: i32, mut out: Vec<u8>) needs { Gpu } fails { Error } {
+    out.clear()
+    expect(Gpu.target_covers(target.raw, x, y, w, h))?
+    let bytes = w.to_u64() * h.to_u64() * 4
+    let ok: i32 = 0
+    let _ = out.write_zeroed_u8(bytes) { mut dst =>
+        ok = Gpu.target_read_raw(target.raw, x, y, w, h, mut dst)
+        if ok == 0 { 0 } else { bytes }
+    }
+    expect(ok)?
+}
+
 /// Replaces `out` with the bound target's RGBA8 pixels, top row first and fully opaque, and
 /// returns their width and height. Reuses `out`'s storage. In a window, call it before
 /// `swap_buffers`.
@@ -375,6 +404,11 @@ pub fn Context.set_blend_mode(_ctx: Context, mode: BlendMode) needs { Gpu } { Gp
 
 /// `tests` keeps what is at least as near as before (`LEQUAL`). Both are off at first.
 pub fn Context.set_depth_state(_ctx: Context, tests: bool, writes: bool) needs { Gpu } { Gpu.set_depth(flag(tests), flag(writes)) }
+
+/// Which channels draws and `clear` may change. Depth isn't affected.
+pub fn Context.set_color_mask(_ctx: Context, mask: ColorMask) needs { Gpu } {
+    Gpu.set_color_mask(flag(mask.r), flag(mask.g), flag(mask.b), flag(mask.a))
+}
 
 /// Which side of counter-clockwise triangles to skip.
 pub fn Context.set_cull_mode(_ctx: Context, mode: CullMode) needs { Gpu } { Gpu.set_cull(mode) }

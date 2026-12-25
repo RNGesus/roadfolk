@@ -77,6 +77,9 @@ test "a headless context runs on the GPU, not a CPU renderer" {
         assert !info.is_software
         assert info.version.contains("OpenGL ES 3")
         assert info.max_samples >= 4
+        assert info.max_texture_size >= 4096
+        // OpenGL ES 3.0 promises at least this many.
+        assert info.max_fragment_uniform_vectors >= 224
         assert ctx.window_size() == (64, 32)
         assert ctx.dpi_scale() == 1.0
         assert now_ns() > 0
@@ -418,6 +421,191 @@ test "blend, depth and cull modes decide what lands" {
             ctx.clear(0.0, 0.0, 0.0, 1.0)
             ctx.draw_mesh_immediate(white, QUAD)?
             assert middle(ctx)? == expected
+        }
+        ctx.check()?
+        ctx.close()
+    }
+}
+
+/// Fills rows `y` to `y + 2` of the bound target, counted from the bottom.
+priv fn fill_rows(ctx: Context, y: i32, r: u8, g: u8, b: u8, a: u8) needs { Gpu } {
+    ctx.set_scissor(0, y, 8, 2)
+    ctx.clear(r.to_f32() / 255.0, g.to_f32() / 255.0, b.to_f32() / 255.0, a.to_f32() / 255.0)
+    ctx.clear_scissor()
+}
+
+test "raw target pixels keep their alpha and come bottom row first" {
+    provide { Gpu } {
+        let ctx = Context.headless(16, 16)?
+        let _ = sprite_shader(ctx)?
+        ctx.clear(0.0, 0.0, 1.0, 1.0)
+        let sizes: [u32; 2] = [1, 4]
+        for samples in sizes {
+            let target = ctx.create_render_target(8, 6, TargetOptions { samples })?
+            assert ctx.target_samples(target) == samples
+            ctx.bind_render_target(target)?
+            fill_rows(ctx, 0, 10, 20, 30, 0)
+            fill_rows(ctx, 2, 40, 50, 60, 128)
+            // Drawn rather than cleared, over the top third.
+            ctx.draw_mesh_immediate(rect(-1.0, 1.0 / 3.0, 1.0, 1.0, 0.0, 70, 80, 90, 217), QUAD)?
+            // One odd pixel in the second row from the bottom shows both axes.
+            ctx.set_scissor(6, 1, 1, 1)
+            ctx.clear(1.0, 0.0, 0.0, 203.0 / 255.0)
+
+            // Read while the screen is bound, with a scissor that would clip a resolve.
+            ctx.bind_render_target(SCREEN)?
+            let out: Vec<u8> = [1, 2, 3]
+            ctx.read_target_rgba_raw(target, 0, 0, 8, 6, mut out)?
+            assert out.len() == 8 * 6 * 4
+            for y in 0u32..6 {
+                let expected: u32 = if y < 2 { 0x0a14_1e00 } else if y < 4 { 0x2832_3c80 } else { 0x4650_5ad9 }
+                for x in 0u32..8 {
+                    assert pixel(out, 8, x, y) == if x == 6 && y == 1 { 0xff00_00cb } else { expected }
+                }
+            }
+            // A part of it.
+            ctx.read_target_rgba_raw(target, 5, 1, 2, 3, mut out)?
+            assert out.len() == 2 * 3 * 4
+            assert pixel(out, 2, 0, 0) == 0x0a14_1e00 && pixel(out, 2, 1, 0) == 0xff00_00cb
+            assert pixel(out, 2, 0, 1) == 0x2832_3c80 && pixel(out, 2, 1, 2) == 0x2832_3c80
+
+            // The screen is still bound, viewport, scissor and all.
+            ctx.draw_mesh_immediate(rect(-1.0, -1.0, 1.0, 1.0, 0.0, 0, 255, 0, 255), QUAD)?
+            ctx.clear_scissor()
+            assert ctx.read_framebuffer_rgba(mut out)? == (16, 16)
+            assert pixel(out, 16, 6, 14) == 0x00ff_00ff
+            assert pixel(out, 16, 8, 8) == 0x0000_ffff
+            ctx.clear(0.0, 0.0, 1.0, 1.0)
+
+            // The same while the target itself is bound, and drawing into it goes on.
+            ctx.bind_render_target(target)?
+            ctx.read_target_rgba_raw(target, 0, 5, 1, 1, mut out)?
+            assert pixel(out, 1, 0, 0) == 0x4650_5ad9
+            ctx.clear(0.0, 0.0, 0.0, 128.0 / 255.0)
+            ctx.read_target_rgba_raw(target, 0, 5, 1, 1, mut out)?
+            assert pixel(out, 1, 0, 0) == 0x0000_0080
+            // The screenshot path stays opaque.
+            assert middle(ctx)? == 0x0000_00ff
+
+            let outside: [(i32, i32, i32, i32); 6] = [(-1, 0, 1, 1), (0, 0, 9, 6), (7, 0, 2, 1), (0, 6, 1, 1), (0, 0, 0, 1), (2_147_483_647, 0, 2_147_483_647, 1)]
+            for (x, y, w, h) in outside {
+                assert (try ctx.read_target_rgba_raw(target, x, y, w, h, mut out)) is .Err(Error { kind: .Argument, .. })
+                assert out.is_empty()
+            }
+            ctx.bind_render_target(SCREEN)?
+            ctx.destroy_render_target(target)
+            assert (try ctx.read_target_rgba_raw(target, 0, 0, 1, 1, mut out)) is .Err(Error { message: "unknown render target", .. })
+        }
+        let screen: Vec<u8> = []
+        ctx.read_target_rgba_raw(SCREEN, 0, 0, 1, 1, mut screen)?
+        assert pixel(screen, 1, 0, 0) == 0x0000_ffff
+        ctx.check()?
+        ctx.close()
+    }
+}
+
+test "contact shadows multiply the ground and leave its alpha" {
+    provide { Gpu } {
+        let ctx = Context.headless(8, 8)?
+        let _ = sprite_shader(ctx)?
+        let target = ctx.create_render_target(4, 4, TargetOptions {})?
+        ctx.bind_render_target(target)?
+        ctx.clear(1.0, 200.0 / 255.0, 100.0 / 255.0, 217.0 / 255.0)
+        ctx.set_blend_mode(.Contact)
+        // `src` alpha is there to show it is ignored.
+        ctx.draw_mesh_immediate(rect(-1.0, -1.0, 1.0, 1.0, 0.0, 51, 102, 255, 40), QUAD)?
+        let out: Vec<u8> = []
+        ctx.read_target_rgba_raw(target, 1, 1, 1, 1, mut out)?
+        // 255 * (1 - 0.2), 200 * (1 - 0.4), 100 * (1 - 1).
+        assert pixel(out, 1, 0, 0) == 0xcc78_00d9
+        // No shade, no change.
+        ctx.draw_mesh_immediate(rect(-1.0, -1.0, 1.0, 1.0, 0.0, 0, 0, 0, 255), QUAD)?
+        ctx.read_target_rgba_raw(target, 1, 1, 1, 1, mut out)?
+        assert pixel(out, 1, 0, 0) == 0xcc78_00d9
+        // The next mode sets its own factors for alpha too.
+        ctx.set_blend_mode(.Additive)
+        ctx.clear(0.0, 0.0, 0.0, 0.0)
+        ctx.draw_mesh_immediate(rect(-1.0, -1.0, 1.0, 1.0, 0.0, 9, 9, 9, 255), QUAD)?
+        ctx.read_target_rgba_raw(target, 1, 1, 1, 1, mut out)?
+        assert pixel(out, 1, 0, 0) == 0x0909_09ff
+        ctx.check()?
+        ctx.close()
+    }
+}
+
+test "the colour mask picks the channels draws and clears change" {
+    provide { Gpu } {
+        let ctx = Context.headless(8, 8)?
+        let _ = sprite_shader(ctx)?
+        let target = ctx.create_render_target(4, 4, TargetOptions { depth: true, samples: 4 })?
+        ctx.bind_render_target(target)?
+        let out: Vec<u8> = []
+        ctx.clear(0.0, 0.0, 0.0, 0.0)
+        ctx.set_color_mask(ColorMask { a: false })
+        ctx.draw_mesh_immediate(rect(-1.0, -1.0, 1.0, 1.0, 0.0, 10, 20, 30, 40), QUAD)?
+        ctx.read_target_rgba_raw(target, 0, 0, 1, 1, mut out)?
+        assert pixel(out, 1, 0, 0) == 0x0a14_1e00
+        ctx.set_color_mask(ColorMask { r: false, b: false })
+        ctx.clear(1.0, 1.0, 1.0, 1.0)
+        ctx.read_target_rgba_raw(target, 0, 0, 1, 1, mut out)?
+        assert pixel(out, 1, 0, 0) == 0x0aff_1eff
+
+        // A depth-only pass still writes depth.
+        ctx.set_color_mask(ColorMask.NONE)
+        ctx.set_depth_state(true, true)
+        ctx.draw_mesh_immediate(rect(-1.0, -1.0, 1.0, 1.0, -0.5, 1, 2, 3, 4), QUAD)?
+        ctx.set_color_mask(ColorMask {})
+        ctx.draw_mesh_immediate(rect(-1.0, -1.0, 1.0, 1.0, 0.5, 9, 9, 9, 9), QUAD)?
+        ctx.read_target_rgba_raw(target, 0, 0, 1, 1, mut out)?
+        assert pixel(out, 1, 0, 0) == 0x0aff_1eff
+        ctx.draw_mesh_immediate(rect(-1.0, -1.0, 1.0, 1.0, -0.5, 1, 2, 3, 4), QUAD)?
+        ctx.read_target_rgba_raw(target, 0, 0, 1, 1, mut out)?
+        assert pixel(out, 1, 0, 0) == 0x0102_0304
+        ctx.check()?
+        ctx.close()
+    }
+}
+
+test "depth clears alone, and a resumed target keeps colour and depth" {
+    provide { Gpu } {
+        let ctx = Context.headless(8, 8)?
+        let _ = sprite_shader(ctx)?
+        let far = rect(-1.0, -1.0, 1.0, 1.0, 0.5, 255, 0, 0, 255)
+        let sizes: [u32; 2] = [1, 4]
+        for samples in sizes {
+            let target = ctx.create_render_target(8, 8, TargetOptions { depth: true, samples })?
+            ctx.bind_render_target(target)?
+            ctx.set_depth_state(true, true)
+            ctx.clear(0.0, 0.0, 0.0, 1.0)
+            ctx.draw_mesh_immediate(rect(-1.0, -1.0, 1.0, 1.0, -0.5, 0, 255, 0, 255), QUAD)?
+
+            // Another pass in between, then back: nothing was cleared.
+            ctx.bind_render_target(SCREEN)?
+            ctx.clear(1.0, 1.0, 1.0, 1.0)
+            ctx.bind_render_target(target)?
+            assert middle(ctx)? == 0x00ff_00ff
+            ctx.draw_mesh_immediate(far, QUAD)?
+            assert middle(ctx)? == 0x00ff_00ff
+
+            // Colour stays and depth goes, even while depth writes are off.
+            ctx.set_depth_state(true, false)
+            ctx.clear_depth(1.0)
+            assert middle(ctx)? == 0x00ff_00ff
+            ctx.draw_mesh_immediate(far, QUAD)?
+            assert middle(ctx)? == 0xff00_00ff
+
+            // Depth 0.25 is z = -0.5 in clip space: in front of `far`, behind -0.9.
+            ctx.clear_depth(0.25)
+            ctx.draw_mesh_immediate(rect(-1.0, -1.0, 1.0, 1.0, 0.0, 0, 0, 255, 255), QUAD)?
+            assert middle(ctx)? == 0xff00_00ff
+            ctx.draw_mesh_immediate(rect(-1.0, -1.0, 1.0, 1.0, -0.9, 0, 0, 255, 255), QUAD)?
+            assert middle(ctx)? == 0x0000_ffff
+            // An ordinary clear still goes to the far plane.
+            ctx.clear(0.0, 0.0, 0.0, 1.0)
+            ctx.draw_mesh_immediate(far, QUAD)?
+            assert middle(ctx)? == 0xff00_00ff
+            ctx.set_depth_state(false, false)
+            ctx.destroy_render_target(target)
         }
         ctx.check()?
         ctx.close()

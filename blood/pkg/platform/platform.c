@@ -97,7 +97,7 @@ typedef struct {
     Ring vertices, indices;
     GLuint program, white;
     GLboolean depth_write;
-    GLint max_samples, max_texture;
+    GLint max_samples, max_texture, max_fragment_uniforms;
     uint64_t draw_calls, triangles;
 
     GLenum gl_error;
@@ -253,6 +253,7 @@ static void ring_resize(Ring *r, GLenum kind, size_t size) {
 static void setup_gl(void) {
     glGetIntegerv(GL_MAX_SAMPLES, &g.max_samples);
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &g.max_texture);
+    glGetIntegerv(GL_MAX_FRAGMENT_UNIFORM_VECTORS, &g.max_fragment_uniforms);
     // Layouts 0..2 are Vertex, LitVertex and FloatVertex in vertex.blood.
     static const RfAttribute color[] = {{0, 3, FORMAT_F32, 0}, {1, 2, FORMAT_F32, 12}, {2, 4, FORMAT_U8, 20}};
     static const RfAttribute lit[] = {{0, 3, FORMAT_F32, 0}, {1, 2, FORMAT_F32, 12}, {2, 4, FORMAT_U8, 20}, {3, 4, FORMAT_F32, 24}};
@@ -497,6 +498,8 @@ size_t rf_info_text(uint32_t which, char *out, size_t cap) {
 
 uint32_t rf_is_software(void) { return (uint32_t)g.software; }
 uint32_t rf_max_samples(void) { return (uint32_t)g.max_samples; }
+int32_t rf_max_texture_size(void) { return g.max_texture; }
+int32_t rf_max_fragment_uniform_vectors(void) { return g.max_fragment_uniforms; }
 uint32_t rf_width(void) { return (uint32_t)g.width; }
 uint32_t rf_height(void) { return (uint32_t)g.height; }
 float rf_dpi_scale(void) { return g.dpi; }
@@ -1055,7 +1058,8 @@ uint32_t rf_target_samples(uint32_t handle) {
     return t ? (uint32_t)t->samples : 0;
 }
 
-// Also sets the viewport to the whole target. Handle 0 is the screen.
+// Also sets the viewport to the whole target. Handle 0 is the screen. Clears nothing, so a pass can
+// leave a target and come back to it.
 int32_t rf_target_bind(uint32_t handle) {
     Target *t = target_of(handle);
     if (!g.open || !t) return fail(ERR_ARGUMENT, "unknown render target");
@@ -1116,6 +1120,16 @@ void rf_clear(float r, float gr, float b, float a, uint32_t depth) {
     if (depth && !g.depth_write) glDepthMask(GL_FALSE);
 }
 
+// Depth alone. The clear depth goes back to the far plane, which rf_clear counts on.
+void rf_clear_depth(float depth) {
+    if (!g.open) return;
+    glClearDepthf(depth);
+    if (!g.depth_write) glDepthMask(GL_TRUE);
+    glClear(GL_DEPTH_BUFFER_BIT);
+    if (!g.depth_write) glDepthMask(GL_FALSE);
+    glClearDepthf(1.f);
+}
+
 uint32_t rf_bound_width(void) { Target *t = target_of(g.bound); return t ? (uint32_t)t->width : 0; }
 uint32_t rf_bound_height(void) { Target *t = target_of(g.bound); return t ? (uint32_t)t->height : 0; }
 
@@ -1139,12 +1153,42 @@ int32_t rf_read_pixels(uint8_t *out, size_t len) {
     return 1;
 }
 
+static int inside(const Target *t, int32_t x, int32_t y, int32_t w, int32_t h) {
+    return x >= 0 && y >= 0 && w > 0 && h > 0 && x < t->width && y < t->height && w <= t->width - x && h <= t->height - y;
+}
+
+// Whether the rectangle lies in the target, so callers can check it before they allocate.
+int32_t rf_target_covers(uint32_t handle, int32_t x, int32_t y, int32_t w, int32_t h) {
+    Target *t = target_of(handle);
+    if (!g.open || !t) return fail(ERR_ARGUMENT, "unknown render target");
+    return inside(t, x, y, w, h) ? 1 : fail(ERR_ARGUMENT, "reading %dx%d pixels at %d,%d of a %dx%d target", w, h, x, y, t->width, t->height);
+}
+
+// Reads any target exactly as stored: bottom row first, alpha included. The bound target stays.
+int32_t rf_target_read_raw(uint32_t handle, int32_t x, int32_t y, int32_t w, int32_t h, uint8_t *out, size_t len) {
+    if (!rf_target_covers(handle, x, y, w, h)) return 0;
+    Target *t = target_of(handle);
+    if (len != (size_t)w * (size_t)h * 4) return fail(ERR_ARGUMENT, "reading %dx%d pixels into %zu bytes", w, h, len);
+    if (t->sample_fbo != t->draw_fbo && !rf_target_resolve(handle, handle, (uint32_t)t->width, (uint32_t)t->height)) return 0;
+    drain_gl();
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, t->sample_fbo);
+    glReadPixels(x, y, w, h, GL_RGBA, GL_UNSIGNED_BYTE, out);
+    rebind();
+    return gl_ok("read target");
+}
+
 // ---------------------------------------------------------------- Pipeline state and counters
 
 void rf_set_blend(uint32_t mode) {
     if (!g.open) return;
     if (mode == 0) { glDisable(GL_BLEND); return; }
     glEnable(GL_BLEND);
+    glBlendEquation(GL_FUNC_ADD);
+    if (mode == 4) {
+        // Darkens the colour by the source and leaves alpha alone.
+        glBlendFuncSeparate(GL_ZERO, GL_ONE_MINUS_SRC_COLOR, GL_ZERO, GL_ONE);
+        return;
+    }
     // The same factors for alpha, as macroquad does: off-screen layers rely on it.
     glBlendFunc(mode == 2 ? GL_ONE : GL_SRC_ALPHA, mode == 3 ? GL_ONE : GL_ONE_MINUS_SRC_ALPHA);
 }
@@ -1156,6 +1200,10 @@ void rf_set_depth(uint32_t test, uint32_t write) {
     glDepthFunc(test ? GL_LEQUAL : GL_ALWAYS);
     glDepthMask(write ? GL_TRUE : GL_FALSE);
     g.depth_write = write ? GL_TRUE : GL_FALSE;
+}
+
+void rf_set_color_mask(uint32_t r, uint32_t gr, uint32_t b, uint32_t a) {
+    if (g.open) glColorMask(r ? GL_TRUE : GL_FALSE, gr ? GL_TRUE : GL_FALSE, b ? GL_TRUE : GL_FALSE, a ? GL_TRUE : GL_FALSE);
 }
 
 void rf_set_cull(uint32_t mode) {

@@ -1,0 +1,139 @@
+/// Ports the Rust module's tests and compares with a state recorded from it.
+namespace digs
+
+priv fn no_gate(_p: sim.Portal) -> Option<Gate> { .None }
+
+/// The gates the Rust walk finds on seed 7 once every ruin has a portal.
+priv fn seed7_gate(p: sim.Portal) -> Option<Gate> {
+    match p {
+        .Headquarters(_) => .Some(Gate { arch: 2078, landing: .Some(2077) })
+        .Ruin(730) => .Some(Gate { arch: 728, landing: .Some(727) })
+        .Ruin(2872) => .Some(Gate { arch: 2744, landing: .Some(2680) })
+        .Ruin(3556) => .Some(Gate { arch: 3298, landing: .Some(3234) })
+        .Ruin(338) => .Some(Gate { arch: 596, landing: .Some(661) })
+        .Ruin(311) => .Some(Gate { arch: 309, landing: .Some(308) })
+        .Ruin(_) => .None
+    }
+}
+
+/// A new world with its first ruin found, that ruin, and its dig spot.
+priv fn found_ruin() -> (sim.World, u32, u32) fails { sim.Refused, std.NotFound } {
+    let world = sim.World.new(7)
+    let ruin = world.ruins.all()[0].node
+    world.apply(.DiscoverRuin(ruin))?
+    let .Some(spot) = world.dig_spot(ruin) else { fail std.NotFound {} }
+    (world, ruin, spot)
+}
+
+priv fn dig_spots(world: sim.World) -> Vec<u32> { [n for n in 0..world.map.len() if world.can_place(.DigSite, n)] }
+
+test "dig spots follow the place command" {
+    let fresh = sim.World.new(7)
+    assert !site_wanted(fresh)
+    assert dig_spots(fresh).is_empty()
+    let (world, _, spot) = found_ruin()?
+    assert site_wanted(world)
+    assert dig_spots(world) == [spot]
+    world.apply(.PlaceBuilding { kind: .DigSite, node: spot })?
+    // One site per ruin.
+    assert !site_wanted(world)
+    assert dig_spots(world).is_empty()
+}
+
+test "poses follow deliveries, work and completion in each tier" {
+    let (world, ruin, spot) = found_ruin()?
+    world.apply(.PlaceBuilding { kind: .DigSite, node: spot })?
+    let .Some(site) = world.dig_site(ruin) else { fail std.NotFound {} }
+    assert POSES == 12
+    let one = sim.Stock.of([(.Plank, 1)])
+    for tier in 1u8..=sim.DIG_TIER_COUNT {
+        let bill = sim.DigTier.of(tier)
+        world.buildings[site].dig = .Some(sim.Dig { ruin, tier })
+        let states: [(sim.BuildState, u64); 7] = [
+            (.Construction { delivered: sim.NO_STOCK, progress: 0 }, 0),
+            (.Construction { delivered: one, progress: 0 }, 1),
+            (.Construction { delivered: bill.cost, progress: bill.ticks / 2 }, 1),
+            (.Construction { delivered: bill.cost, progress: bill.ticks * 3 / 4 - 1 }, 1),
+            (.Construction { delivered: bill.cost, progress: bill.ticks * 3 / 4 }, 2),
+            (.Construction { delivered: bill.cost, progress: bill.ticks - 1 }, 2),
+            (.Active, 3),
+        ]
+        for (state, stage) in states {
+            world.buildings[site].state = state
+            assert stage_of(world.buildings[site]) == stage
+            let frame = (phase(world.buildings[site]) * POSES.to_f32()).to_u64()
+            assert frame == (tier.to_u64() - 1) * STAGES + stage
+        }
+        // `dig.reveal` can be tuned.
+        world.buildings[site].state = states[2].0
+        assert stage_of(world.buildings[site], 0.5) == 2
+    }
+    // Buildings without a dig read as the first tier.
+    assert phase(world.buildings[world.hq]) == pose_phase(1, 3)
+}
+
+test "pose phases are the Rust game's" {
+    let phases: [(u8, u64, f32); 5] = [(1, 0, 0.041666668), (2, 1, 0.45833334), (3, 2, 0.875), (1, 3, 0.29166666), (3, 3, 0.9583333)]
+    for (tier, stage, expected) in phases { assert pose_phase(tier, stage) == expected }
+}
+
+test "a dig site costs the first bill" {
+    assert build_cost(.DigSite) == sim.Stock.of([(.Plank, 4), (.Stone, 2), (.Bread, 1)])
+    assert build_cost(.Well) == sim.BuildingKind.Well.cost()
+}
+
+test "json shows found ruins, digs and portals" {
+    let fresh = sim.World.new(7)
+    assert ruin_json(fresh, fresh.ruins.all()[0].node) == "\"found\":false"
+    assert portals_json(fresh, no_gate) == "\"portalCooldown\":0,\"portals\":[]"
+    let (world, ruin, spot) = found_ruin()?
+    assert ruin_json(world, ruin) == "\"found\":true"
+    world.apply(.PlaceBuilding { kind: .DigSite, node: spot })?
+    let (x, y) = world.map.xy(spot)
+    assert ruin_json(world, ruin) == "\"found\":true,\"dig\":{\"site\":[$x,$y],\"tier\":1,\"done\":false}"
+    let state = state_json(world, no_gate)
+    assert state.split("\"found\":").len() - 1 == world.ruins.all().len()
+    assert state.ends_with("\"portals\":[]}")
+
+    // A finished dig opens two portals. Without gates their places are null.
+    let .Some(site) = world.dig_site(ruin) else { fail std.NotFound {} }
+    world.buildings[site].state = .Active
+    world.portal_cooldown = 600
+    let (hx, hy) = world.map.xy(world.buildings[world.hq].node)
+    let (rx, ry) = world.map.xy(ruin)
+    let hq = "{\"kind\":\"Headquarters\",\"tile\":[$hx,$hy],\"arch\":null,\"landing\":null}"
+    let there = "{\"kind\":\"Ruin\",\"tile\":[$rx,$ry],\"arch\":null,\"landing\":null}"
+    assert portals_json(world, no_gate) == "\"portalCooldown\":600,\"portals\":[$hq,$there]"
+    // A gate can be blocked on every side.
+    let blocked = portals_json(world) { p => .Some(Gate { arch: if p is .Ruin(_) { 0 } else { 1 }, landing: .None }) }
+    assert blocked.contains("\"arch\":[1,0],\"landing\":null},") && blocked.ends_with("\"arch\":[0,0],\"landing\":null}]")
+}
+
+test "staged digs leave the Rust game's exact world" {
+    let sums: [(u8, u64, u64); 5] = [
+        (1, 0, 0x26db_e365_d03f_f71f), (2, 1, 0x8bcc_b9bb_306e_e4f8), (3, 2, 0x13f5_18f4_ed1f_ecb7),
+        (1, 3, 0x79c5_ef29_360a_f517), (3, 3, 0x7946_abce_8d61_7bdd),
+    ]
+    for (tier, stage, sum) in sums {
+        let world = sim.World.new(7)
+        show_stage(mut world, tier, stage)
+        assert world.checksum() == sum
+        let sites: u64 = 0
+        for b in world.buildings {
+            if b.dig is .Some(_) {
+                assert phase(b) == pose_phase(tier, stage)
+                sites += 1
+            }
+        }
+        assert sites == 5
+        // Staging it again on the same world only changes the pose.
+        show_stage(mut world, tier, 0)
+        assert world.buildings.count({ b => b.dig is .Some(_) }) == 5
+    }
+}
+
+test "the staged state matches the Rust game's json" {
+    let world = sim.World.new(7)
+    show_stage(mut world, 2, 1)
+    assert state_json(world, seed7_gate) == r#"{"ruins":[{"tile":[26,11],"found":true,"dig":{"site":[25,12],"tier":2,"done":false}},{"tile":[56,44],"found":true,"dig":{"site":[54,45],"tier":2,"done":false}},{"tile":[36,55],"found":true,"dig":{"site":[38,56],"tier":2,"done":false}},{"tile":[18,5],"found":true,"dig":{"site":[18,6],"tier":2,"done":false}},{"tile":[55,4],"found":true,"dig":{"site":[53,5],"tier":2,"done":false}}],"portalCooldown":0,"portals":[{"kind":"Headquarters","tile":[32,32],"arch":[30,32],"landing":[29,32]},{"kind":"Ruin","tile":[26,11],"arch":[24,11],"landing":[23,11]},{"kind":"Ruin","tile":[56,44],"arch":[56,42],"landing":[56,41]},{"kind":"Ruin","tile":[36,55],"arch":[34,51],"landing":[34,50]},{"kind":"Ruin","tile":[18,5],"arch":[20,9],"landing":[21,10]},{"kind":"Ruin","tile":[55,4],"arch":[53,4],"landing":[52,4]}]}"#
+}

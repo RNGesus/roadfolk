@@ -1,0 +1,198 @@
+/// The shadows a building casts on the ground: its model flattened along each of the day's sun
+/// directions and blurred, all in one picture. The day moves on without baking anything again.
+namespace sunlight
+
+/// Pixels along one projection's side.
+pub const SIDE: u64 = 144
+/// Four consecutive projections share the RGBA channels of each of the five tiles, left to right. The
+/// last tile holds the 17th and, in green, contact shade.
+pub const WIDTH: u64 = SIDE * 5
+/// Triangles one `ShadeBake.step` rasterizes at most.
+pub const BATCH: u64 = 2048
+/// The layer `SAMPLE`'s `layer` reads contact shade from.
+pub const CONTACT_LAYER: u64 = SAMPLES
+
+/// World pixels per model unit, `live3d.UNIT`.
+priv const MODEL_UNIT: f32 = 2.45
+
+/// Where the shadow of `p` falls on the ground (z = 0).
+pub fn project(p: math.Vec3, sun: math.Vec3) -> math.Vec2 { p.truncate().sub(sun.truncate().scale(p.z / sun.z)) }
+
+/// Rasterizes the projections in batches, so an interactive walk can share the work across frames. The
+/// map bake uses the same steps to completion (`Shade.bake`).
+pub struct ShadeBake {
+    priv half: f32
+    priv pixels: Vec<u8>
+    /// The coverage of the projection being drawn, 0 to 1.
+    priv plane: Vec<f32>
+    priv spare: Vec<f32>
+    priv layer: u64
+    priv triangle: u64
+}
+
+/// A finished shadow picture: upload it as a `WIDTH` x `SIDE` texture with linear filtering.
+pub struct Shade {
+    /// RGBA8, for GL as it is: the first row has the smallest model y.
+    pub pixels: Vec<u8>
+    /// How far the picture reaches from the model's origin, in model units.
+    pub half: f32
+}
+
+/// Starts baking a model given by its vertices' positions.
+pub fn ShadeBake.new(positions: [math.Vec3]) -> ShadeBake {
+    // Projection is affine in hour, so the two ends bound the whole path.
+    let first = direction(-1.0)
+    let last = direction(1.0)
+    let reach: f32 = 0.0
+    for p in positions {
+        for q in [p.truncate(), project(p, first), project(p, last)] {
+            reach = std.f32.max(reach, std.f32.max(q.x.abs(), q.y.abs()))
+        }
+    }
+    ShadeBake {
+        half: reach + 2.0
+        pixels: Vec.filled(WIDTH * SIDE * 4, 0)
+        plane: Vec.filled(SIDE * SIDE, 0.0)
+        spare: Vec.filled(SIDE * SIDE, 0.0)
+        layer: 0
+        triangle: 0
+    }
+}
+
+/// How far the shadow can reach from the model's origin.
+pub fn ShadeBake.half(b: ShadeBake) -> f32 { b.half }
+
+pub fn ShadeBake.is_done(b: ShadeBake) -> bool { b.layer > CONTACT_LAYER }
+
+/// Draws the next `BATCH` triangles, three `indices` into `positions` each, and answers whether that
+/// was the last of the work. Pass the same model every time.
+pub fn ShadeBake.step(mut b: ShadeBake, positions: [math.Vec3], indices: [u32]) -> bool {
+    if b.is_done() { return true }
+    let contact = b.layer == CONTACT_LAYER
+    let sun = if contact { math.Vec3.Z } else { direction(b.layer.to_f32() / 8.0 - 1.0) }
+    let scale = SIDE.to_f32() / (2.0 * b.half)
+    let count = indices.len() / 3
+    let end = std.num.min(b.triangle + BATCH, count)
+    let origin = math.Vec2.splat(b.half)
+    for t in b.triangle..end {
+        let p = positions[indices[t * 3]]
+        let q = positions[indices[t * 3 + 1]]
+        let r = positions[indices[t * 3 + 2]]
+        // Only what touches the ground has contact shade.
+        if contact && (p.z > 1.25 || q.z > 1.25 || r.z > 1.25) { continue }
+        fill(
+            mut b.plane,
+            project(p, sun).add(origin).scale(scale),
+            project(q, sun).add(origin).scale(scale),
+            project(r, sun).add(origin).scale(scale),
+        )
+    }
+    b.triangle = end
+    if end < count { return false }
+
+    let softness = if contact { 0.38 } else { 0.24 + 0.30 * (1.0 - sun.z) }
+    blur(mut b.plane, mut b.spare, std.f32.round(scale * softness).to_u64())
+    let tile = b.layer / 4 * SIDE
+    let channel = b.layer % 4
+    for y in 0..SIDE {
+        for x in 0..SIDE {
+            // Running sums can end a hair outside 0 to 1.
+            let value = std.f32.clamp(b.plane[y * SIDE + x] * 255.0, 0.0, 255.0)
+            b.pixels[4 * (y * WIDTH + tile + x) + channel] = value.to_u8()
+        }
+    }
+    for v in mut b.plane { v = 0.0 }
+    b.triangle = 0
+    b.layer += 1
+    b.is_done()
+}
+
+/// The picture, once `step` has answered `true`.
+pub fn ShadeBake.finish(move b: ShadeBake) -> Shade requires b.is_done() { Shade { pixels: b.pixels, half: b.half } }
+
+/// Bakes a whole model in one go.
+pub fn Shade.bake(positions: [math.Vec3], indices: [u32]) -> Shade {
+    let b = ShadeBake.new(positions)
+    while !b.step(positions, indices) {}
+    b.finish()
+}
+
+priv fn pixel_row(y: f32) -> u64 { std.f32.max(std.f32.floor(y + 0.5), 0.0).to_u64() }
+
+/// Scanline union, so overlapping roof tiles never darken the shadow twice.
+priv fn fill(mut plane: Vec<f32>, a: math.Vec2, b: math.Vec2, c: math.Vec2) {
+    let edges: [(math.Vec2, math.Vec2); 3] = [(a, b), (b, c), (c, a)]
+    let top = std.f32.min(std.f32.min(a.y, b.y), c.y)
+    let bottom = std.f32.max(std.f32.max(a.y, b.y), c.y)
+    for y in pixel_row(top)..pixel_row(bottom) {
+        let mid = y.to_f32() + 0.5
+        let lo = SIDE.to_f32()
+        let hi: f32 = 0.0
+        for (u, v) in edges {
+            if (u.y < mid) != (v.y < mid) {
+                let x = u.x + (mid - u.y) * (v.x - u.x) / (v.y - u.y)
+                lo = std.f32.min(lo, x)
+                hi = std.f32.max(hi, x)
+            }
+        }
+        if lo < hi {
+            for x in pixel_row(lo)..pixel_row(hi) { plane[y * SIDE + x] = 1.0 }
+        }
+    }
+}
+
+/// Two separable box passes approximate a soft penumbra. Each of the four single ones transposes.
+priv fn blur(mut plane: Vec<f32>, mut spare: Vec<f32>, wanted: u64) {
+    let radius = std.num.max(wanted, 1)
+    let size = (2 * radius + 1).to_f32()
+    for _ in 0..4u64 {
+        for y in 0..SIDE {
+            let row = y * SIDE
+            let sum: f32 = 0.0
+            for x in 0..radius { sum += plane[row + x] }
+            for x in 0..SIDE {
+                if x + radius < SIDE { sum += plane[row + x + radius] }
+                if x > radius { sum -= plane[row + x - radius - 1] }
+                spare[x * SIDE + y] = sum / size
+            }
+        }
+        std.mem.swap(mut plane, mut spare)
+    }
+}
+
+/// A corner of the ground quad that shows a `Shade` on the map.
+@derive(Copy, Eq)
+pub struct Corner {
+    pub at: math.Vec2
+    pub uv: math.Vec2
+}
+
+/// The two triangles of `Shade.quad`.
+pub const QUAD_INDICES: [u16; 6] = [0, 1, 2, 0, 2, 3]
+
+/// The isometric diamond the picture covers around a building at `node` on screen.
+pub fn Shade.quad(s: Shade, node: math.Vec2, zoom: f32) -> [Corner; 4] {
+    let k = s.half * zoom * MODEL_UNIT * 1.4142135
+    [corner(node, k, 0.0, 0.0), corner(node, k, 1.0, 0.0), corner(node, k, 1.0, 1.0), corner(node, k, 0.0, 1.0)]
+}
+
+priv fn corner(node: math.Vec2, k: f32, u: f32, v: f32) -> Corner {
+    Corner { at: math.Vec2 { x: node.x + (v - u) * k, y: node.y + (u + v - 1.0) * 0.5 * k }, uv: math.Vec2 { x: u, y: v } }
+}
+
+/// GLSL that samples a `Shade`: put it after the precision line. `Texture` is the picture and `Day` is
+/// `Light.phase`. `castShade(uv)` is the sun's shadow now and `layer(uv, 17.0)` the contact shade.
+pub const SAMPLE: str = r"
+uniform sampler2D Texture;
+uniform vec4 Day;
+float layer(vec2 p, float i) {
+    if (max(abs(p.x - 0.5), abs(p.y - 0.5)) >= 0.499) return 0.0;
+    vec4 c = texture2D(Texture, vec2((p.x + floor(i * 0.25)) * 0.2, p.y));
+    float channel = mod(i, 4.0);
+    return channel < 1.5 ? (channel < 0.5 ? c.r : c.g) : (channel < 2.5 ? c.b : c.a);
+}
+float castShade(vec2 p) {
+    float i = floor(Day.x);
+    return mix(layer(p, i), layer(p, i + 1.0), fract(Day.x)) * Day.y;
+}
+"
