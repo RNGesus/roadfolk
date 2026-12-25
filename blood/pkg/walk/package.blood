@@ -14,5 +14,6 @@ Package {
         Dep { name: "pixfolk" }
         Dep { name: "herds" }
         Dep { name: "digs" }
+        Dep { name: "fx" }
     ]
 }

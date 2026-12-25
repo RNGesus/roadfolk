@@ -476,3 +476,215 @@ test "all four ruin footprints preserve gaps and the entrance to the shrine" {
     let gate = rotate(axis(-std.f32.PI / 4.0), math.Vec2.new(0.0, -1.0))
     for (c, r) in shrine { assert length(c.sub(gate)) > r + BODY * 0.5 }
 }
+
+test "walk animal poses share the passing mesh, retain paint labels and follow the real pen gates" {
+    let bank = Models {}
+    for kind in pixfolk.ANIMALS {
+        for f in 0..kind.frames() {
+            let ids = bank.get(.Animal(kind, f))
+            let m = bank.meshes[ids.mesh]
+            valid(m)
+            assert labels(kind, m.vertices.len()).len() == m.vertices.len()
+            assert m.vertices.any({ v => v.z == 0.0 })
+        }
+    }
+    assert bank.meshes.len() == 23
+    for donkey in [false, true] {
+        let (pens, flag) = herd_ground(donkey)
+        let src = if donkey { live3d.DONKEYS_PENS } else { live3d.PIGFARM_PENS }
+        assert pens.len() == 2 && (length(flag) * live3d.HERD_UNIT - STEP).abs() < 0.001
+        for i in 0..2 {
+            assert length(pens[i].lo.scale(live3d.HERD_UNIT).sub(src[i].lo)) < 0.001
+            assert pens[i].gate.is_some() == src[i].gate.is_some()
+        }
+    }
+}
+
+test "all quarry cuts use measured crags and active trade yards occupy dry separate ground" {
+    let w = sim.World.new(7)
+    let o = Obstacles.new(w)
+    for i in 0..4 {
+        let (r, h) = measured_rock_extent((i * 2 + 1).to_u8())
+        assert (r - ROCKS[i].0).abs() < 0.002 && (h - ROCKS[i].1).abs() < 0.002
+    }
+    let _ = sim.scenario.build_scenario(mut w, .Economy)
+    assert compute_placements(w, o).is_empty()
+    while w.tick < 12000 { w.tick() }
+    let before = layout_signature(w)
+    let props = compute_placements(w, o)
+    assert !props.is_empty()
+    let palette = looks(w.map, w.regions())
+    for i in 0..props.len() {
+        let p = props[i]
+        let m = p.ground_mesh(w.map, palette)
+        valid(m)
+        assert m.vertices.len() == 41 && m.indices.len() == 180
+        assert water(w.map, p.pos.truncate()).is_none()
+        for j in 0..i {
+            assert length(p.pos.sub(props[j].pos).truncate()) >= p.cluster.radius() + props[j].cluster.radius() + 0.45
+        }
+    }
+    w.tick += 1
+    assert layout_signature(w) == before
+    w.map.object.set(props[0].node, .Rock(6))
+    assert layout_signature(w) != before
+    assert !compute_placements(w, o).contains(props[0])
+}
+
+test "walk architecture lights the castle, its apron and live rotor independently" {
+    let w = sim.World.new(7)
+    let bank = Models {}
+    let id = bank.building(.Headquarters, w.hq_size()) ?? 100
+    assert id == 0 && bank.building_height(.Headquarters) > 12.0
+    valid(bank.meshes[bank.buildings[id].1.at(0.0)])
+    let _ = bank.building(.Mill, w.hq_size())
+    assert bank.rotor.is_some()
+    valid(foundation(w, looks(w.map, w.regions()), w.hq.to_u64(), base(w.map, w.buildings[w.hq])))
+    valid(scaffolding(4.0, 7.0))
+}
+
+priv fn economy_frame(size: u32) {
+    let world = sim.World.with_size(7, size)
+    let _ = sim.scenario.build_scenario(mut world, .Economy)
+    while world.tick < 12000 { world.tick() }
+    let regions = world.regions()
+    let s = WalkScene.new(world, regions)
+    let hq = world.buildings[world.hq].node
+    let positions = scene.node_positions(world.map)
+    let walk = Walk.enter(world, regions, s.obstacles, positions, positions[hq])
+    let before = s.revision
+    for _ in 0..25 { s.advance(world, 0.1, 0.1) }
+    assert s.revision == before && s.fits(world)
+    assert s.obstacles.buildings[world.hq].height == s.models.building_height(.Headquarters)
+    let input = FrameInput { size: math.Vec2.new(1280.0, 720.0), seconds: 1.0 }
+    let frame = s.frame(world, walk.pose, input)
+    let seen = [false; 13]
+    let last: u64 = 0
+    let castle = false
+    for d in frame.draws {
+        let mesh = s.mesh(frame, d.mesh_id)
+        assert !mesh.vertices.is_empty() && !mesh.indices.is_empty()
+        valid(mesh)
+        for v in mesh.vertices {
+            assert v.x.is_finite() && v.y.is_finite() && v.z.is_finite()
+            assert v.x.abs() < STEP * (size + 2).to_f32() && v.y.abs() < STEP * (size + 2).to_f32() && v.z.abs() < 500.0
+        }
+        for x in d.model { assert x.is_finite() }
+        assert uniforms(frame.viewpoint, d.instance())[32] == d.cut
+        assert d.model[15] == 1.0 && d.pass.index() >= last
+        last = d.pass.index()
+        seen[last] = true
+        if d.node == .Some(hq) && d.lighting == .Building { castle = true }
+        if d.pass == .Contacts { assert d.blend == .Contact && !d.depth_write }
+        if d.ink_hull { assert d.cull_face == .Front }
+    }
+    assert castle && frame.draws.any({ d => d.surface is .Sprite(_) })
+    assert frame.draws.any({ d => d.ink_hull }) && frame.draws.any({ d => d.surface is .Particle(_) })
+    let count = s.models.meshes.len()
+    let second = s.frame(world, walk.pose, input)
+    assert count == s.models.meshes.len() && second.draws.len() == frame.draws.len()
+    assert second.revision == frame.revision
+    for pass in [Pass.Sky, .Terrain, .Roads, .Buildings, .Scenery, .Contacts, .Actors] { assert seen[pass.index()] }
+    let found_mill = false
+    for b in world.buildings {
+        if b.kind != .Mill { continue }
+        found_mill = true
+        assert b.is_active()
+        let pose = WalkPose.enter(world, s.obstacles, b.node)
+        let mill = s.frame(world, pose, input)
+        assert mill.draws.any({ d => d.aloft && d.surface == .Linen && d.node == .Some(b.node) })
+    }
+    assert found_mill && s.revision == before
+}
+
+test "economy 64 walk scene after 12000 ticks" { economy_frame(64) }
+test "economy 128 walk scene after 12000 ticks" { economy_frame(128) }
+
+@overflow(wrap)
+priv fn atlas_digest(pixels: [u8]) -> u64 {
+    let h: u64 = 14695981039346656037
+    for v in pixels { h = (h ^ v.to_u64()) * 1099511628211 }
+    h
+}
+
+test "all 481 eye-level animal cells match the checked-in walk atlas RGBA" {
+    let atlas = animal_atlas()
+    assert atlas.width == 1776 && atlas.height == 728
+    let digest = atlas_digest(atlas.rgba)
+    assert digest == 1045144588447222910
+}
+
+test "walk smoke connects and completes the well and adjusts stock on foot and map" {
+    let w = sim.World.new(7)
+    let run = smoke(mut w)
+    assert run.steps.len() == 6 && run.steps[0].stage == "placement" && run.steps[1].stage == "route"
+    assert run.steps[2].stage == "construction" && run.steps[2].tick > 0 && run.steps[2].tick < w.tick
+    assert run.steps[3].stage == "wildlife" && run.steps[5].map_view
+    assert w.buildings[1].is_active() && w.connected_to_hq(w.buildings[1].flag)
+    assert w.stock_target.at(.Fish) == sim.STOCK_TARGET + 2
+}
+
+test "dig smoke unlocks tier two, produces both bills and checks the round trip cooldown" {
+    let w = sim.World.new(7)
+    let run = dig_smoke(mut w)
+    assert run.steps.len() == 3 && run.steps[0].stage == "found" && run.steps[2].stage == "post"
+    let count: u64 = 0
+    bill_frames(w, run, { _, step =>
+        assert step.stage.starts_with("bills-")
+        count += 1
+    })
+    assert count == 3 && w.found.len() == 2
+    let far = sim.World.new(7)
+    let trip = dig_smoke(mut far, true)
+    assert trip.steps.any({ s => s.stage == "cooldown" }) && far.portal_cooldown == sim.PORTAL_COOLDOWN
+    assert trip.steps[trip.steps.len() - 1].stage == "ruin-menu"
+}
+
+test "walk frame separates a ghost, rising site, cached foundations and extension meshes" {
+    let w = sim.World.new(7)
+    let regions = w.regions()
+    let s = WalkScene.new(w, regions)
+    let _ = smoke_with(mut w, { world, step =>
+        if step.map_view || step.stage == "wildlife" || step.stage == "stock" { return }
+        let input = FrameInput { size: SCREEN, preview: step.preview }
+        let f = s.frame_with(world, step.pose, input, { _, frame, dots =>
+            let p = point(world.map, step.target)
+            let m = Mesh {}
+            m.patch(world.map, p.truncate(), 1.0, 0.08, math.Vec3.ONE)
+            frame.append(.Ruins, m.clone())
+            frame.append(.Portals, move m)
+            dots.push(Dot { distance: 0.0, pos: p, radius: 1.0, color: math.Vec4.ONE, brush: .Haze })
+        })
+        assert f.draws.any({ d => d.pass == .Ruins }) && f.draws.any({ d => d.pass == .Portals })
+        assert f.draws[f.draws.len() - 1].pass == .Effects
+        if step.stage == "placement" {
+            assert f.draws.any({ d => d.pass == .Placement && d.ghost.w == 1.0 })
+        } else if step.stage == "route" {
+            assert f.draws.any({ d => d.pass == .Placement && d.mesh_id >= FRAME_BASE })
+        } else if step.stage == "construction" {
+            assert f.draws.any({ d => d.pass == .Buildings && d.cut > 0.0 && d.cut < OPEN_CUT })
+            assert s.obstacles.buildings[1].height < s.models.building_height(.Well)
+        }
+    })
+    let before = s.revision
+    s.sync(w)
+    assert s.revision > before && s.obstacles.buildings[1].height == s.models.building_height(.Well)
+    let (bank, faces) = dig_bank(w.map, s.palette, point(w.map, w.buildings[1].node), 6.0, 1)
+    valid(bank)
+    assert bank.indices.len() == 3 * faces.len() && faces.len() == 336
+    w.map.height[0] += 1
+    assert !s.fits(w)
+    assert brush_pixels(.Puff).len() == 32 * 32 * 4 && brush_pixels(.Vapour).len() == 64 * 64 * 4
+    let fields = s.grove(.Fields { against: true, close: true }, SCREEN)
+    assert fields.draws.len() == 10
+    let animals = s.animal_portrait(.Stag, vox.GRAZE, 0.6, SCREEN, w.tick, true)
+    assert animals.draws.len() == 2 && animals.draws[1].surface == .White
+    let sprite = s.animal_portrait(.Stag, vox.GRAZE, 0.6, SCREEN, w.tick, false)
+    assert sprite.draws[1].surface == .Sprite(.Animals)
+    assert s.models.prepare_parts(.Well, s.hq_size)
+    let lineup = s.portrait(w, .Well, 0.4, SCREEN, .Lineup(true))
+    assert lineup.is_some()
+    if lineup is .Some(viewport) {
+        assert viewport.draws.any({ d => d.aloft && d.lighting == .Building && d.lamp == math.Vec4.ZERO })
+    }
+}

@@ -1,0 +1,185 @@
+/// Immutable, renderer-independent model buffers. IDs stay stable for a scene.
+namespace walk
+
+pub fn measured_rock_extent(amount: u8) -> (f32, f32) {
+    let size = live3d.stone_size(amount)
+    let variants: Vec<live3d.Geo> = []
+    for shape in 0..live3d.STONE_SHAPES {
+        let m = live3d.stone_heap(shape, size)
+        variants.push(move m.geo)
+    }
+    rock_extent(variants)
+}
+
+pub fn model_at(p: math.Vec3, yaw: f32, scale: f32 = 1.0) -> [f32; 16] {
+    let d = axis(yaw).scale(scale)
+    [d.x, d.y, 0.0, 0.0, -d.y, d.x, 0.0, 0.0, 0.0, 0.0, scale, 0.0, p.x, p.y, p.z, 1.0]
+}
+
+priv fn turned(p: math.Vec3) -> math.Vec3 { rotate(axis(MODEL_YAW), p.truncate()).extend(p.z) }
+
+pub fn Mesh.from_geo(move geo: live3d.Geo) -> Mesh { Mesh { vertices: geo.vertices, indices: geo.indices } }
+
+@derive(Copy, Eq)
+pub enum Kind {
+    Tree { pine: bool, variant: u64, young: bool }
+    Stones { shape: u64, size: u64 }
+    Soil
+    Grain(u64)
+    Animal(pixfolk.AnimalKind, u64)
+}
+
+@derive(Copy)
+pub struct ModelIds {
+    pub mesh: u64
+    pub ink: Option<u64> = .None
+}
+
+pub struct Models {
+    pub meshes: Vec<Mesh> = []
+    pub shades: Vec<sunlight.Shade> = []
+    priv nature: Vec<(Kind, ModelIds)> = []
+    pub buildings: Vec<(sim.BuildingKind, Architecture)> = []
+    pub yards: Vec<(live3d.Cluster, Architecture)> = []
+    pub rotor: Option<(u64, u64)> = .None
+}
+
+pub fn Models.store(mut bank: Models, move mesh: Mesh) -> u64 {
+    let id = bank.meshes.len()
+    bank.meshes.push(move mesh)
+    id
+}
+
+pub fn Models.get(mut bank: Models, key: Kind) -> ModelIds {
+    let kind: Kind = match key {
+        .Animal(a, f) if f == 3 || f == STAND => .Animal(a, 1)
+        _ => key
+    }
+    for (k, ids) in bank.nature { if k == kind { return ids } }
+    let ink: Option<u64> = .None
+    let mesh = match kind {
+        .Tree { pine, variant, young } => {
+            let g = live3d.walk_tree(if pine { .Pine } else { .Oak }, variant, young).geo
+            ink = .Some(bank.store(hull(g, 0.0, 1.0, { v => v.nw == 1.0 })))
+            bake_occlusion(g, suns_round(8))
+        }
+        .Stones { shape, size } => {
+            let g = live3d.stone_heap(shape, size).geo
+            ink = .Some(bank.store(hull(g, 1.0, 1.0, { _ => true })))
+            bake_occlusion(g, [live3d.SUN])
+        }
+        .Soil => clear(live3d.soil().geo)
+        .Grain(stage) => {
+            let m = clear(live3d.field_plants(stage).geo)
+            for v in mut m.vertices { v.nw = live3d.WALK_THIN }
+            m
+        }
+        .Animal(a, frame) => clear(animal_mesh(a, frame))
+    }
+    let ids = ModelIds { mesh: bank.store(move mesh), ink }
+    bank.nature.push((kind, ids))
+    ids
+}
+
+pub struct Architecture {
+    pub height: f32
+    pub lamp: Option<(math.Vec3, f32)>
+    pub station: Option<live3d.Station>
+    pub emitters: Vec<(live3d.Emit, math.Vec3)>
+    pub cycle: f32
+    pub frames: Vec<u64>
+    pub shade: u64
+}
+
+pub fn Architecture.at(a: Architecture, phase: f32) -> u64 {
+    let f = (phase.rem_euclid(a.cycle) / a.cycle * a.frames.len().to_f32()).to_u64()
+    a.frames[std.num.min(f, a.frames.len() - 1)]
+}
+
+priv fn Models.bake(mut bank: Models, move model: live3d.Model) -> Architecture {
+    let positions = [live3d.position(v) for v in model.geo.vertices]
+    let shade = bank.shades.len()
+    bank.shades.push(sunlight.Shade.bake(positions, model.geo.indices))
+    let frames: Vec<u64> = []
+    let cycle: f32 = 1.0
+    if model.spin is .Some(spin) {
+        cycle = spin.cycle
+        let lit = bake_building(model.geo)
+        let g = live3d.Geo.new()
+        g.vertices = lit.vertices
+        g.indices = lit.indices
+        for i in 0..live3d.SPIN_FRAMES {
+            frames.push(bank.store(Mesh.from_geo(g.turned(spin, cycle * i.to_f32() / live3d.SPIN_FRAMES.to_f32()))))
+        }
+    } else if model.poses.is_empty() {
+        frames.push(bank.store(bake_building(model.geo)))
+    } else {
+        for pose in model.poses { frames.push(bank.store(bake_building(pose))) }
+    }
+    Architecture {
+        height: model.geo.bounds().1.z, lamp: model.lamp, station: model.geo.station
+        emitters: model.emitters, cycle, frames, shade
+    }
+}
+
+priv fn Models.find(bank: Models, kind: sim.BuildingKind) -> Option<u64> {
+    for i in 0..bank.buildings.len() { if bank.buildings[i].0 == kind { return .Some(i) } }
+    .None
+}
+
+pub fn Models.building(mut bank: Models, kind: sim.BuildingKind, size: sim.Size) -> Option<u64> {
+    if bank.find(kind) is .Some(i) { return .Some(i) }
+    let .Some(model) = live3d.building_model(kind, size) else { return .None }
+    let a = bank.bake(move model)
+    let id = bank.buildings.len()
+    bank.buildings.push((kind, a))
+    if kind == .Mill {
+        let rotor = bank.store(Mesh.from_geo(live3d.rotor()))
+        let cloth = bank.store(Mesh.from_geo(live3d.sailcloth()))
+        bank.rotor = .Some((rotor, cloth))
+    }
+    .Some(id)
+}
+
+pub fn Models.yard(mut bank: Models, p: Placement) -> u64 {
+    for i in 0..bank.yards.len() { if bank.yards[i].0 == p.cluster { return i } }
+    let a = bank.bake(p.model())
+    let id = bank.yards.len()
+    bank.yards.push((p.cluster, a))
+    id
+}
+
+pub fn Models.building_height(bank: Models, kind: sim.BuildingKind) -> f32 {
+    if bank.find(kind) is .Some(i) { bank.buildings[i].1.height } else { 12.0 }
+}
+
+priv fn colour_parts(mut g: live3d.Geo) {
+    for v in mut g.vertices {
+        let turns = v.a.to_f32() * 0.6180339
+        let hue = (turns - turns.floor()) * 6.0
+        let channels = [0u8; 3]
+        for j in 0..3 {
+            let shift = [0.0f32, 4.0, 2.0][j]
+            let channel = ((hue + shift).rem_euclid(6.0) - 3.0).abs() - 1.0
+            channels[j] = (255.0 * (0.07 + 0.8 * channel.clamp(0.0, 1.0))).round().to_u8()
+        }
+        v.r = channels[0]
+        v.g = channels[1]
+        v.b = channels[2]
+        v.nw = 0.0
+    }
+}
+
+/// For a dedicated inspector scene. Apply debug hues before lighting
+/// reuses the vertex alpha channel that carries the part ID.
+pub fn Models.prepare_parts(mut bank: Models, kind: sim.BuildingKind, size: sim.Size) -> bool {
+    let .Some(i) = bank.building(kind, size) else { return false }
+    let .Some(src) = live3d.building_model(kind, size) else { return false }
+    let m = src
+    m.lamp = .None
+    colour_parts(mut m.geo)
+    for pose in mut m.poses { colour_parts(mut pose) }
+    let debug = bank.bake(move m)
+    bank.buildings[i] = (kind, debug)
+    true
+}

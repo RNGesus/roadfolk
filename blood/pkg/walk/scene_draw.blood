@@ -1,0 +1,235 @@
+namespace walk
+
+priv fn columns(m: math.Mat4) -> [f32; 16] {
+    [
+        m.x_axis.x, m.x_axis.y, m.x_axis.z, m.x_axis.w,
+        m.y_axis.x, m.y_axis.y, m.y_axis.z, m.y_axis.w,
+        m.z_axis.x, m.z_axis.y, m.z_axis.z, m.z_axis.w,
+        m.w_axis.x, m.w_axis.y, m.w_axis.z, m.w_axis.w
+    ]
+}
+
+priv fn building_phase(b: sim.Building, angle: f32) -> f32 {
+    match b.kind {
+        .Well => live3d.well_phase(b.work_timer)
+        .Bakery => live3d.bakery_phase(b.stock.at(.Flour))
+        .DigSite => digs.phase(b)
+        _ => angle
+    }
+}
+
+pub fn WalkFrame.sprite(mut f: WalkFrame, pass: Pass, q: Billboard) {
+    let m = Mesh {}
+    m.quad(q.vertices)
+    f.append(pass, move m, .Sprite(q.texture))
+}
+
+priv fn resident(mut f: WalkFrame, at: math.Vec3, a: Architecture, kind: sim.BuildingKind, id: u32, c: math.Vec4, mut cache: Map<u64, WareSprite>, yaw: f32 = MODEL_YAW) {
+    let .Some(station) = a.station else { return }
+    if c.z <= 0.0 { return }
+    let outward = rotate(axis(yaw), station.outward.truncate()).extend(station.outward.z)
+    let right = math.Vec3.Z.cross(outward)
+    let centre = at.add(rotate(axis(yaw), station.at.truncate()).extend(station.at.z))
+    let foot = centre.add(right.scale(c.w * 0.16)).sub(math.Vec3.Z.scale(c.w.abs() * 0.10))
+    let delta = f.camera.eye.sub(centre)
+    if delta.dot(delta) > 95.0 * 95.0 { return }
+    let dir = [-delta.dot(right), delta.dot(outward)]
+    let trade = pixfolk.Trade.of(kind)
+    let job: pixfolk.BakeJob = if trade == .Carrier {
+        .Counter { facing: pixfolk.facing(dir), frame: (c.w.clamp(-1.0, 1.0).round() + 1.0).to_u64() }
+    } else {
+        .Walker { outfit: pixfolk.Outfit.of(trade, id), carrying: false, facing: pixfolk.facing(dir), frame: pixfolk.STAND }
+    }
+    // Both layers use the same cropped image bounds. The renderer bakes
+    // the job once and selects body(id) and shirt in order.
+    let body = if cache.lookup(job.slot()) is .Some(bounds) { bounds } else {
+        let im = job.bake()
+        let bounds = WareSprite.new(im.body(id))
+        cache.insert(job.slot(), bounds)
+        bounds
+    }
+    for shirt in [false, true] {
+        let tint: [u8; 3] = if shirt { pixfolk.shirt_tint(pixfolk.worker_shirt(kind)) } else { [255, 255, 255] }
+        let q = billboard(.Settlers, foot, right, body.size, body.anchor, FOLK_SCALE / body.density, math.Vec2.ZERO, math.Vec2.ONE, tint)
+        let m = Mesh {}
+        m.quad(q.vertices)
+        f.append(.Buildings, move m, .Resident { job, id, shirt })
+    }
+}
+
+priv fn shadow(mut f: WalkFrame, pass: Pass, map: sim.Map, at: math.Vec3, node: u32, yard: f32, bank: Models, id: u64) {
+    let receiver = shade_mesh(f.viewpoint.light, bank.shades[id].half, at, MODEL_YAW, yard, map, .Some(node))
+    let mesh_id = f.store(move receiver)
+    f.draws.push(InstanceParams { pass, mesh_id, surface: .Shadow(id), blend: .Alpha, depth_write: false, node: .Some(node) })
+}
+
+priv fn draw_sites(mut f: WalkFrame, world: sim.World, mut s: WalkScene, mut dots: Vec<Dot>) {
+    let map = world.map
+    for i in 0..world.buildings.len() {
+        let b = world.buildings[i]
+        if !f.visible(point(map, b.node)) { continue }
+        let (p, footing_id, model) = s.layout.sites[i]
+        let node = b.node
+        if !s.layout.meshes[footing_id - LAYOUT_BASE].indices.is_empty() {
+            f.draws.push(InstanceParams { pass: .Buildings, mesh_id: footing_id, node: .Some(node) })
+        }
+        let .Some(id) = model else { continue }
+        let a = s.models.buildings[id].1
+        let half = live3d.footprint_half(b.size_on(map))
+        let whole = b.is_active() || b.kind == .DigSite
+        let angle: f32 = if whole { building_phase(b, s.sails[i].0) } else { 0.0 }
+        let transform = model_at(p, MODEL_YAW)
+        let c = sunlight.condition(world, b)
+        let d = InstanceParams { pass: .Buildings, mesh_id: a.at(angle), node: .Some(node), model: transform, lighting: .Building, condition: c }
+        if whole {
+            shadow(mut f, .Buildings, map, p, node, half, s.models, a.shade)
+            if s.layout.banks.get_view(i) is .Some(bank) {
+                f.draws.push(InstanceParams { pass: .Buildings, mesh_id: bank.0, node: .Some(node) })
+                let shade = shade_bank(f.viewpoint.light, s.models.shades[a.shade].half, p, MODEL_YAW, bank.1)
+                let receiver = f.store(move shade)
+                f.draws.push(InstanceParams { pass: .Buildings, mesh_id: receiver, surface: .Shadow(a.shade), blend: .Alpha, depth_write: false })
+            }
+        } else { d.cut = a.height * b.build_fraction() }
+        if b.is_active() {
+            if a.lamp is .Some((lamp, strength)) {
+                let intensity: f32 = if b.kind == .Bakery { 0.24 + s.effects.glow(i, lamp.truncate()) } else { 1.0 }
+                d.lamp = p.add(turned(lamp)).extend(strength * intensity * (1.0 + 1.4 * f.viewpoint.light.phase.w))
+            }
+            building_dots(mut dots, f.camera, s.effects, i, p, a.emitters)
+        }
+        f.draws.push(d)
+        resident(mut f, p, a, b.kind, b.worker ?? b.node, c, mut s.residents)
+        if b.is_active() && b.kind == .Mill && s.models.rotor is .Some((rotor, cloth)) {
+            let tower = math.Mat4.from_translation(p).mul(math.Mat4.from_rotation_z(MODEL_YAW))
+            let spin = columns(tower.mul(live3d.rotor_transform(angle)))
+            for part in [rotor, cloth] {
+                f.draws.push(InstanceParams { pass: .Buildings, mesh_id: part, surface: if part == cloth { .Linen } else { .White }, model: spin, aloft: true, node: .Some(node) })
+            }
+        }
+        if !whole {
+            let mesh_id = f.store(scaffolding(half * 0.83, drawn_height(a.height, b)))
+            f.draws.push(InstanceParams { pass: .Buildings, mesh_id, model: transform, node: .Some(node) })
+        }
+    }
+}
+
+priv fn draw_yards(mut f: WalkFrame, world: sim.World, l: Layout, mut bank: Models) {
+    for (p, _) in l.yards {
+        if !f.visible(p.pos) { continue }
+        let i = bank.yard(p)
+        let a = bank.yards[i].1
+        shadow(mut f, .Yards, world.map, p.pos, p.node, 0.0, bank, a.shade)
+        f.draws.push(InstanceParams {
+            pass: .Yards, mesh_id: a.at(0.0), model: model_at(p.pos, MODEL_YAW), node: .Some(p.node)
+            lighting: .Building, condition: math.Vec4.new(0.18, scene.hash01(p.seed) * 32.0, 0.0, 0.0)
+        })
+    }
+}
+
+priv fn scenery(mut f: WalkFrame, mut ink: Vec<InstanceParams>, mut bank: Models, node: Option<u32>, kind: Kind, at: math.Vec3, yaw: f32, scale: f32) {
+    let ids = bank.get(kind)
+    let d = InstanceParams { pass: .Scenery, mesh_id: ids.mesh, node, model: model_at(at, yaw, scale), lighting: .Scenery }
+    if !bank.meshes[ids.mesh].indices.is_empty() { f.draws.push(d.clone()) }
+    if ids.ink is .Some(id) && !bank.meshes[id].indices.is_empty() {
+        d.mesh_id = id
+        d.ink_hull = true
+        d.cull_face = .Front
+        ink.push(d)
+    }
+}
+
+priv fn draw_scenery(mut f: WalkFrame, map: sim.Map, l: Layout, palette: [Look], o: Obstacles, mut bank: Models, seconds: f32) {
+    let ink: Vec<InstanceParams> = []
+    for n in l.scenery {
+        let p = point(map, n)
+        if !f.visible(p) { continue }
+        let variant = (n.wrapping_mul(2654435761) >> 7).to_u64()
+        match map.at(n) {
+            .Tree(age) => {
+                let pine = scene.hash01(n.wrapping_mul(7).wrapping_add(3)) < palette[n].fir_share
+                let young = age.to_f32() < sim.TREE_MATURE.to_f32() * live3d.YOUNG_UNTIL
+                let shape: u64 = if young { 0 } else { variant % (if pine { live3d.PINES } else { live3d.OAKS }) }
+                let scale = tree_size(n, age)
+                let at = if age >= sim.TREE_MATURE && l.trees.lookup(n) is .Some((root, id)) {
+                    f.draws.push(InstanceParams { pass: .Scenery, mesh_id: id, node: .Some(n) })
+                    root
+                } else {
+                    let (root, patch) = tree_foot(map, p, scale)
+                    f.append(.Scenery, move patch)
+                    root
+                }
+                let kind = Kind.Tree { pine, variant: shape, young }
+                scenery(mut f, mut ink, mut bank, .Some(n), kind, at, scene.hash01(n) * std.f32.TAU, if young { scale / live3d.YOUNG_SIZE } else { scale })
+            }
+            .Rock(amount) => {
+                let kind = Kind.Stones { shape: (variant >> 3) % live3d.STONE_SHAPES, size: live3d.stone_size(amount) }
+                scenery(mut f, mut ink, mut bank, .Some(n), kind, sunk(map, p, o.rock(amount).0), MODEL_YAW, NATURE_SCALE)
+            }
+            .Field(age) => {
+                let .Some((at, id)) = l.beds.lookup(n) else { continue }
+                f.draws.push(InstanceParams { pass: .Scenery, mesh_id: id, node: .Some(n) })
+                let stage = live3d.field_stage(age.to_f32() / sim.GRAIN_RIPE.to_f32())
+                scenery(mut f, mut ink, mut bank, .Some(n), .Soil, at, MODEL_YAW, NATURE_SCALE)
+                scenery(mut f, mut ink, mut bank, .Some(n), .Grain(stage), at, MODEL_YAW, NATURE_SCALE)
+            }
+            .Flag(id) => {
+                let mesh_id = f.store(Mesh.from_geo(live3d.pennant_walk(p, id.to_f32(), seconds)))
+                f.draws.push(InstanceParams { pass: .Scenery, mesh_id, lighting: .Scenery, node: .Some(n) })
+            }
+            _ => {}
+        }
+    }
+    for d in ink { f.draws.push(d.clone()) }
+}
+
+priv fn actors(mut f: WalkFrame, s: WalkScene, world: sim.World, input: FrameInput, pose: WalkPose) {
+    let v = FolkView { eye: f.camera.eye, forward: pose.forward(), alpha: input.alpha, seconds: input.seconds,
+        contact_alpha: input.contact_alpha, contact_size: input.contact_size }
+    let people = folk(world, s.herd, v, { w => s.wares[w.idx()] }, { p => f.visible(p) })
+    f.contact_strength = people.contacts.strength
+    if !people.contacts.mesh.indices.is_empty() {
+        let id = f.store(move people.contacts.mesh)
+        f.draws.push(InstanceParams { pass: .Contacts, mesh_id: id, surface: .Contact, blend: .Contact, depth_write: false })
+    }
+    let gaps = Mesh {}
+    for p in people.gaps { gaps.patch(world.map, p, 0.55, 0.07, rgb(196, 186, 150)) }
+    f.append(.Actors, move gaps)
+    for q in people.draws { f.sprite(.Actors, q) }
+}
+
+pub fn WalkScene.frame(mut s: WalkScene, world: sim.World, pose: WalkPose, input: FrameInput) -> WalkFrame {
+    s.frame_with(world, pose, input, { _, _, _ => () })
+}
+
+/// Extension point after nature and ink, before contact shadows. Append
+/// opaque ruins then portals here and enqueue translucent dots for sorting.
+pub fn WalkScene.frame_with(mut s: WalkScene, world: sim.World, pose: WalkPose, input: FrameInput,
+                            landmarks: (mut Models, mut WalkFrame, mut Vec<Dot>) -> ()) -> WalkFrame {
+    s.sync(world)
+    let camera = pose.camera(world.map, input.size)
+    let light = sunlight.Light.at(world.tick)
+    let viewpoint = View { projection: camera.matrix(), sun: light.world_sun(MODEL_YAW), eye: camera.eye, light }
+    let f = WalkFrame { camera, viewpoint, horizon: horizon(pose.pitch), revision: s.revision }
+    f.draws.push(InstanceParams { pass: .Sky, mesh_id: 0, surface: .Sky, depth_test: false, depth_write: false })
+    for id in 1..=2 {
+        if !s.models.meshes[id].indices.is_empty() { f.draws.push(InstanceParams { pass: .Terrain, mesh_id: id }) }
+    }
+    for (p, id) in s.layout.yards {
+        if f.visible(p.pos) { f.draws.push(InstanceParams { pass: .YardGround, mesh_id: id, node: .Some(p.node) }) }
+    }
+    for (a, b, id) in s.layout.roads {
+        if f.visible(point(world.map, a)) || f.visible(point(world.map, b)) { f.draws.push(InstanceParams { pass: .Roads, mesh_id: id }) }
+    }
+    let dots: Vec<Dot> = []
+    for (at, id) in s.layout.tracks {
+        if f.visible(at) { f.draws.push(InstanceParams { pass: .Roads, mesh_id: id }) }
+    }
+    draw_sites(mut f, world, mut s, mut dots)
+    draw_yards(mut f, world, s.layout, mut s.models)
+    draw_scenery(mut f, world.map, s.layout, s.palette, s.obstacles, mut s.models, input.seconds)
+    landmarks(mut s.models, mut f, mut dots)
+    actors(mut f, s, world, input, pose)
+    placement(mut f, world, input.preview, mut s.models)
+    draw_dots(mut f, mut dots)
+    f
+}

@@ -1,0 +1,279 @@
+/// Orthographic 3x supersampling. Keep the centre-most covered sample
+/// instead of blending palette colours across a silhouette.
+namespace walk
+
+priv const LINE: u32 = 0x321f22
+priv const BLACK: u32 = 0x24151b
+priv const DEER: [u32; 5] = [0x6a342b, 0x914429, 0xb85d2e, 0xdb7c3b, 0xf3a04c]
+priv const GREY: [u32; 5] = [0x4c3a42, 0x705255, 0x92736a, 0xb49883, 0xdbc0a0]
+priv const PINK: [u32; 5] = [0x8c4353, 0xb85e66, 0xe1807c, 0xf29989, 0xffbaa1]
+priv const CREAM: [u32; 5] = [0x9d715b, 0xba896d, 0xdcaf85, 0xffdca1, 0xffedc4]
+priv const RED: [u32; 5] = [0x712433, 0x9e2732, 0xc13b31, 0xe65b3b, 0xff9053]
+priv const SS: u64 = 3
+priv const SW: u64 = ANIMAL_WIDTH * SS
+priv const SH: u64 = ANIMAL_HEIGHT * SS
+
+priv struct AnimalPose {
+    animal: pixfolk.AnimalKind
+    frame: u64
+    row: u64
+    front: math.Vec2
+    side: math.Vec2
+    size: f32
+    scale: f32
+    toes: [f32; 4] = [0.0; 4]
+    pig: bool
+    deer: bool
+    hair: [u32; 5]
+    head: math.Vec3
+}
+
+priv fn animal_pose(g: live3d.Geo, parts: [Part], animal: pixfolk.AnimalKind, frame: u64, row: u64) -> AnimalPose {
+    let front = match row {
+        0 => math.Vec2.X
+        6 => math.Vec2.Y.scale(-1.0)
+        12 => math.Vec2.X.scale(-1.0)
+        _ => axis(-row.to_f32() * std.f32.TAU / BEARINGS.to_f32())
+    }
+    let pig = animal is .Pig | .Piglet
+    let deer = animal is .Deer | .Stag
+    let size: f32 = if animal is .Foal | .Piglet { 0.6 } else { 1.0 }
+    let head = if deer {
+        if frame == vox.GRAZE { math.Vec3.new(2.76, 0.0, 1.47) } else { math.Vec3.new(2.29, 0.0, 6.96) }
+    } else if pig { math.Vec3.new(1.65, 0.0, 1.78) } else { math.Vec3.new(2.22, 0.0, 4.88) }
+    let p = AnimalPose { animal, frame, row, front, side: perp(front), size, scale: size * density(animal),
+        pig, deer, head, hair: if deer { DEER } else if pig { PINK } else { GREY } }
+    if p.side.x < 0.4 { return p }
+    let feet = [0.0f32; 4]
+    let count = [0.0f32; 4]
+    for j in 0..parts.len() {
+        if parts[j] is .Leg(i) && g.vertices[j].z == 0.0 {
+            feet[i] += live3d.position(g.vertices[j]).truncate().dot(p.side) / size
+            count[i] += 1.0
+        }
+    }
+    let order = [0u64, 1, 2, 3]
+    for i in 0..4 {
+        feet[i] /= count[i]
+        if frame != 0 && frame != 2 {
+            let sign: f32 = if front.x < 0.0 { -1.0 } else { 1.0 }
+            p.toes[i] = (if i % 2 == 0 { -0.60 } else { 0.60 }) * sign * (1.0 - front.x.abs())
+        }
+        let j = i
+        while j > 0 && feet[order[j - 1]] + p.toes[order[j - 1]] > feet[i] + p.toes[i] {
+            order[j] = order[j - 1]
+            j -= 1
+        }
+        order[j] = i
+    }
+    let gap: f32 = if pig { 0.83 } else { 1.03 }
+    for _ in 0..5 {
+        for j in 0..3 {
+            let (l, r) = (order[j], order[j + 1])
+            let d = (gap + feet[l] + p.toes[l] - feet[r] - p.toes[r]).max(0.0) * 0.5
+            p.toes[l] -= d
+            p.toes[r] += d
+        }
+    }
+    p
+}
+
+priv fn project_animal(a: AnimalPose, pos: math.Vec3, part: Part) -> math.Vec3 {
+    let p = pos.scale(1.0 / a.size)
+    let face = part is .Head | .Muzzle | .Eye | .Nostril | .Ear
+    if face || (a.pig && part == .Body && p.x >= 1.28) {
+        let k: f32 = (if a.pig { 1.16 } else { 1.33 }) + (1.0 - a.size) * 0.24
+        let d = p.sub(a.head)
+        p = a.head.add(math.Vec3.new(d.x * 1.10, d.y * (k * 1.14), d.z * k))
+        if a.frame == vox.GRAZE { p.z += 0.50 + 0.30 * a.front.x }
+        else if a.frame == 0 || a.frame == 2 { p.z -= 1.0 / a.scale }
+    } else if a.pig && part == .Body {
+        p.z += 0.16 * (1.84 - p.z).max(0.0)
+        p.z += 0.21 * (1.0 - (p.x + 0.5).abs() * 0.68).max(0.0) * (p.z - 1.4).max(0.0)
+        if p.x < -1.92 { p.x += 0.16 * (p.z - 1.6).abs() }
+    } else if a.deer {
+        if part == .Tail { p.z += (-p.x - 2.35).max(0.0) * 0.43 }
+        if part == .Body && p.x < -2.35 { p.x += 0.48 * (p.z - 4.0).abs() }
+    }
+    if part == .Ear && !a.deer && !a.pig {
+        p.x -= (p.z - 5.3).max(0.0) * (if p.y < 0.0 { 0.32 } else { 0.04 })
+    }
+    let depth = p.truncate().dot(a.front)
+    let x = p.truncate().dot(a.side)
+    let z = p.z - 0.085 * depth
+    if part is .Leg(i) {
+        let reach: f32 = if a.pig { 1.3 } else if a.deer { 3.65 } else { 2.85 }
+        let foot = (1.0 - p.z / reach).clamp(0.0, 1.0)
+        let step = ((i >= 2) == (i % 2 == 1)) == (a.frame == 3)
+        if (a.frame == 1 || a.frame == 3) && step { z += foot * (if a.pig { 0.22 } else { 0.48 }) }
+        x += a.toes[i] * foot.sqrt()
+        z += foot * (1.0 / a.scale + 0.085 * (1.5 * a.front.x.abs() + 0.5 * a.side.x))
+        if p.z < 0.06 { z = z.max(1.0 / a.scale) }
+    }
+    let screen = ANIMAL_FEET.add(math.Vec2.new(x, -z).scale(a.scale))
+    if part == .Ear {
+        let side: f32 = if p.y < 0.0 { -1.0 } else { 1.0 }
+        screen.x += side * a.side.x * a.side.x * a.side.x * (if a.pig { 1.7 } else { 1.4 })
+    }
+    screen.extend(depth + 0.085 * p.z)
+}
+
+priv fn markings(a: AnimalPose, ink: u32, part: Part, p: math.Vec3) -> u32 {
+    if part != .Body || p.y.abs() < 0.40 { return ink }
+    if a.deer {
+        if p.z < 3.49 && p.x.abs() < 1.25 { return if p.z < 3.36 { CREAM[1] } else { CREAM[2] } }
+        if a.animal == .Deer {
+            for (x, z) in [(-1.9f32, 4.24f32), (-1.48, 4.56), (-1.2, 3.98), (-0.68, 4.36)] {
+                let d = math.Vec2.new(x - p.x, z - p.z)
+                if d.dot(d) < 0.024 { return CREAM[2] }
+            }
+        }
+        if p.x < -1.55 && p.z > 4.7 && p.z < 4.88 { return CREAM[2] }
+    } else if a.pig {
+        let d = math.Vec2.new(p.x + 1.4, p.z - 1.76)
+        if d.dot(d) < 0.14 { return PINK[3] }
+        if p.x > 1.2 && p.x < 1.6 && p.z < 1.62 { return PINK[1] }
+        if p.x > 1.85 && p.x < 2.32 && p.z < 1.76 { return 0xdc6e70 }
+    } else if p.z < 2.55 && p.x.abs() < 1.25 { return CREAM[1] }
+    ink
+}
+
+priv fn animal_ink(a: AnimalPose, part: Part, v: scene.SceneLitVertex) -> u32 {
+    let n = live3d.normal(v)
+    let light = 0.44 * n.truncate().dot(a.front) - 0.36 * n.truncate().dot(a.side) + 0.78 * n.z
+    let b: u64 = 0
+    for limit in [0.02f32, 0.29, 0.58, 0.83] { if limit < light { b += 1 } }
+    let p = live3d.position(v).scale(1.0 / a.size)
+    match part {
+        .Leg(i) => {
+            if v.r < 50 { return LINE }
+            let near = if a.side.x > 0.15 { i % 2 == 0 } else { (i >= 2) == (a.front.x > 0.0) }
+            a.hair[if near { std.num.clamp(b, 1, 3) } else { std.num.min(b.saturating_sub(2), 1) }]
+        }
+        .Body | .Head if a.deer && v.r > 190 => CREAM[b]
+        .Body if a.deer && a.frame != vox.GRAZE && p.z > 4.7 && n.x > 0.65 => CREAM[std.num.min(b + 1, 3)]
+        .Head if a.deer && (n.z < -0.65 || (n.z < -0.2 && p.x > 2.5)) => CREAM[std.num.max(b, 1)]
+        .Body if !a.pig && n.z < -0.65 && p.x < 1.2 => CREAM[std.num.min(b, 2)]
+        .Body if a.pig && n.z < -0.2 => PINK[std.num.max(b, 1)]
+        .Body | .Head => a.hair[b]
+        .Muzzle if a.deer => if b > 2 { 0x543029 } else { BLACK }
+        .Muzzle if a.pig => [0x91364cu32, 0xb64c5d, 0xda646a, 0xff857e, 0xffab8b][b]
+        .Muzzle => CREAM[b]
+        .Tail if a.deer => if v.r > 190 { CREAM[std.num.max(b, 2)] } else { DEER[b] }
+        .Mane | .Tail => if b > 2 { 0x513039 } else { LINE }
+        .Ear if a.deer && v.r > 180 => CREAM[std.num.max(b, 2)]
+        .Ear if a.pig => PINK[if v.g < 121 { std.num.min(b, 2) } else { std.num.max(b, 2) }]
+        .Ear if !a.deer && v.r.to_u32().saturating_sub(v.g.to_u32()) > 35 => PINK[std.num.min(b + 1, 3)]
+        .Ear => a.hair[b.saturating_sub(1)]
+        .Blanket => if v.g > 110 { 0xe9a33b } else { RED[b.saturating_sub(1)] }
+        .Tack if v.r > 180 && v.b < 90 => 0xffc530
+        .Tack if p.z < 4.4 => 0x673223
+        .Tack => [0x482325u32, 0x66341f, 0x965324, 0xb97a39, 0xd89252][b]
+        _ => BLACK
+    }
+}
+
+@derive(Copy)
+priv struct Sample {
+    depth: f32 = std.f32.MIN
+    ink: u32 = 0
+    part: Part = .Empty
+}
+
+priv fn animal_raster(g: live3d.Geo, parts: [Part], pose: AnimalPose) -> Vec<Sample> {
+    let buf: Vec<Sample> = Vec.filled(SW * SH, Sample {})
+    let projected: Vec<math.Vec3> = []
+    for i in 0..parts.len() {
+        let p = project_animal(pose, live3d.position(g.vertices[i]), parts[i])
+        projected.push(p.truncate().scale(3.0).extend(p.z))
+    }
+    for t in 0..g.indices.len() / 3 {
+        let (i, j, k) = (g.indices[t * 3], g.indices[t * 3 + 1], g.indices[t * 3 + 2])
+        let part = parts[i]
+        if part is .Eye | .Nostril | .Antler { continue }
+        if pose.pig && part == .Tail { continue }
+        if !pose.pig && !pose.deer && pose.row <= 8 && (part is .Head | .Muzzle) { continue }
+        let (a, b, c) = (projected[i], projected[j], projected[k])
+        let (u, v) = (b.sub(a), c.sub(a))
+        let area = u.x * v.y - u.y * v.x
+        if area.abs() < 0.00001 { continue }
+        let ink = animal_ink(pose, part, g.vertices[i])
+        let lo = a.min(b).min(c)
+        let hi = a.max(b).max(c)
+        for y in lo.y.floor().to_i32()..hi.y.ceil().to_i32() {
+            for x in lo.x.floor().to_i32()..hi.x.ceil().to_i32() {
+                let q = math.Vec2.new(x.to_f32() + 0.5, y.to_f32() + 0.5).sub(a.truncate())
+                let s = (q.x * v.y - q.y * v.x) / area
+                let r = (u.x * q.y - u.y * q.x) / area
+                if s < 0.0 || r < 0.0 || s + r > 1.00001 { continue }
+                let depth = a.z + s * u.z + r * v.z
+                let idx = y.to_u64() * SW + x.to_u64()
+                if depth <= buf[idx].depth { continue }
+                let local = live3d.position(g.vertices[i]).scale(1.0 - s - r).add(live3d.position(g.vertices[j]).scale(s)).add(live3d.position(g.vertices[k]).scale(r))
+                buf[idx] = Sample { depth, ink: markings(pose, ink, part, local.scale(1.0 / pose.size)), part }
+            }
+        }
+    }
+    let image: Vec<Sample> = Vec.filled(ANIMAL_WIDTH * ANIMAL_HEIGHT, Sample {})
+    for i in 0..image.len() {
+        let start = (i / ANIMAL_WIDTH * SW + i % ANIMAL_WIDTH) * SS
+        let count: u64 = 0
+        for offset in [SW + 1, 1, SW, SW + 2, 2 * SW + 1, 0, 2, 2 * SW, 2 * SW + 2] {
+            let h = buf[start + offset]
+            if h.part == .Empty { continue }
+            if count == 0 { image[i] = h }
+            count += 1
+        }
+        if count < 4 && !(image[i].part is .Tail | .Ear | .Tack) { image[i] = Sample {} }
+    }
+    image
+}
+
+/// Packed 0xRRGGBB, zero transparent. Frame STAND is independent of the two passing sprites.
+pub fn animal_cell(kind: pixfolk.AnimalKind, frame: u64, row: u64) -> Vec<u32> requires row < ANIMAL_ROWS {
+    let g = animal_mesh(kind, frame)
+    let parts = labels(kind, g.vertices.len())
+    let pose = animal_pose(g, parts, kind, frame, row)
+    let image = animal_raster(g, parts, pose)
+    let out: Vec<u32> = Vec.filled(image.len(), 0)
+    for i in ANIMAL_WIDTH..image.len() - ANIMAL_WIDTH {
+        let h = image[i]
+        let adjacent = [image[i - 1], image[i + 1], image[i - ANIMAL_WIDTH], image[i + ANIMAL_WIDTH]]
+        if h.part != .Empty {
+            let seam = adjacent[..].any({ q => q.part != .Empty && q.depth - h.depth > 0.80 && h.part != q.part })
+            out[i] = if h.part == .Blanket && adjacent[3].part != .Blanket { 0xf6af3c }
+                else if h.part == .Blanket && adjacent[0].part != .Blanket { RED[0] }
+                else if seam { LINE } else { h.ink }
+        } else if adjacent[..].any({ q => q.part != .Empty }) {
+            let l = image[i - 1].part is .Leg(_)
+            let r = image[i + 1].part is .Leg(_)
+            if !((l && (r || (image[i + 2].part is .Leg(_)))) || ((image[i - 2].part is .Leg(_)) && r)) { out[i] = LINE }
+        }
+    }
+    paint_features(mut out, image, pose, g, parts)
+    out
+}
+
+pub fn animal_atlas() -> pixfolk.PixelImage {
+    let width = ANIMAL_WIDTH * ANIMAL_COLS
+    let height = ANIMAL_HEIGHT * ANIMAL_ROWS
+    let rgba: Vec<u8> = Vec.filled(width * height * 4, 0)
+    for kind in pixfolk.ANIMALS {
+        for frame in 0..=STAND {
+            if frame == vox.GRAZE && !(kind is .Deer | .Stag) { continue }
+            for row in 0..ANIMAL_ROWS {
+                let pixels = animal_cell(kind, frame, row)
+                for i in 0..pixels.len() {
+                    let c = pixels[i]
+                    if c == 0 { continue }
+                    let dst = ((row * ANIMAL_HEIGHT + i / ANIMAL_WIDTH) * width + column(kind, frame) * ANIMAL_WIDTH + i % ANIMAL_WIDTH) * 4
+                    rgba[dst] = (c >> 16).to_u8()
+                    rgba[dst + 1] = ((c >> 8) & 255).to_u8()
+                    rgba[dst + 2] = (c & 255).to_u8()
+                    rgba[dst + 3] = 255
+                }
+            }
+        }
+    }
+    pixfolk.PixelImage { width: width.to_u32(), height: height.to_u32(), anchor_x: ANIMAL_FEET.x, anchor_y: ANIMAL_FEET.y, rgba }
+}
