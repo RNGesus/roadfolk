@@ -26,34 +26,47 @@ pub fn Stage.overlay(st: Stage, b: Batch) needs { platform.Gpu } fails { platfor
     draw_batch(st.ctx, b)?
 }
 
-priv fn Stage.start_portrait(st: Stage) -> Layer needs { platform.Gpu } fails { platform.Error } {
+priv const PAPER: math.Vec3 = math.Vec3 { x: 204.0, y: 219.0, z: 212.0 }
+
+pub fn Stage.start_portrait(st: Stage, paper: math.Vec3 = PAPER) -> Layer needs { platform.Gpu } fails { platform.Error } {
     let layer = fit_layers(st.ctx, st.studio.kept.layers)?.scene
     st.ctx.bind_render_target(layer.target)?
-    st.ctx.clear(204.0 / 255.0, 219.0 / 255.0, 212.0 / 255.0, 1.0)
+    st.ctx.clear(paper.x / 255.0, paper.y / 255.0, paper.z / 255.0, 1.0)
     layer
 }
 
-priv fn Stage.end_portrait(st: Stage, target: Layer, labels: Batch) needs { platform.Gpu } fails { platform.Error } {
+pub fn Stage.end_portrait(st: Stage, target: Layer, labels: Batch) needs { platform.Gpu } fails { platform.Error } {
     st.ctx.resolve_msaa(target.target, target.target, target.w, target.h)?
     st.ctx.bind_render_target(platform.SCREEN)?
     st.studio.pipeline.stamp(st.ctx, target.texture)?
     st.overlay(labels)?
 }
 
-priv fn Stage.panel(mut st: Stage, s: walk.WalkScene, move view: walk.WalkFrame, grid: u32, i: u32) needs { platform.Gpu } fails { platform.Error } {
+pub fn Stage.panel(mut st: Stage, s: walk.WalkScene, move view: walk.WalkFrame, grid: u32, i: u32) needs { platform.Gpu } fails { platform.Error } {
     let (w, h) = st.ctx.window_size()
     let col = i % grid
     let row = grid - 1 - i / grid
     let x = w * col / grid
     let y = h * row / grid
-    st.ctx.set_viewport(x.to_i32(), y.to_i32(), w * (col + 1) / grid - x, h * (row + 1) / grid - y)
+    st.view_at(s, move view, x, y, w * (col + 1) / grid - x, h * (row + 1) / grid - y)?
+}
+
+/// Draws into a part of the bound target, whose bottom left corner is `x`, `y`.
+pub fn Stage.view_at(mut st: Stage, s: walk.WalkScene, move view: walk.WalkFrame, x: u32, y: u32, w: u32, h: u32) needs { platform.Gpu } fails { platform.Error } {
+    st.ctx.set_viewport(x.to_i32(), y.to_i32(), w, h)
     let f = Frame.new()
     st.studio.trails[0].ready(st.ctx, s, view)?
     f.add_walk(move view)
     if f.walk is .Some(frame) { st.studio.trails[0].draw(st.ctx, frame, f)? }
 }
 
-priv fn Stage.write_view(st: Stage, dir: str, file: str) needs { platform.Gpu, std.sys.Fs, std.sys.Stdio } fails { platform.Error, image.Error, std.sys.IoError } {
+/// The white cross between the four views of a montage.
+priv fn quarter(mut b: Batch, size: math.Vec2) {
+    fill(mut b, Rect { x: size.x * 0.5 - 1.0, y: 0.0, w: 2.0, h: size.y }, scene.WHITE)
+    fill(mut b, Rect { x: 0.0, y: size.y * 0.5 - 1.0, w: size.x, h: 2.0 }, scene.WHITE)
+}
+
+pub fn Stage.write_view(st: Stage, dir: str, file: str) needs { platform.Gpu, std.sys.Fs, std.sys.Stdio } fails { platform.Error, image.Error, std.sys.IoError } {
     let path = std.path.join(dir, "$file.png")
     st.save_picture(path)?
     std.sys.Stdio.write_out("$path\n")?
@@ -133,8 +146,7 @@ pub fn Stage.portraits(mut st: Stage, mut s: walk.WalkScene, world: sim.World, a
             let scale = std.f32.min(1.0, (half.x - 24.0) / text_width(label, 1.0))
             write(mut labels, label, (i % 2).to_f32() * half.x + 12.0, (i / 2).to_f32() * half.y + 19.0, scale, INK)
         }
-        fill(mut labels, Rect { x: half.x - 1.0, y: 0.0, w: 2.0, h: size.y }, scene.WHITE)
-        fill(mut labels, Rect { x: 0.0, y: half.y - 1.0, w: size.x, h: 2.0 }, scene.WHITE)
+        quarter(mut labels, size)
         if subject is .Building(_) { write_sized(mut labels, name, 12.0, size.y - 14.0, 26.0, INK) }
         st.end_portrait(target, labels)?
         st.write_view(dir, slug)?

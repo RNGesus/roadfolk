@@ -193,9 +193,6 @@ priv fn sheet_for(args: contracts.Args, size: math.Vec2, scroll: f32, seconds: f
 }
 
 priv fn review(args: contracts.Args) needs { std.sys.Fs, std.sys.Stdio, platform.Gpu, SaveStore, Clock } fails { platform.Error, assets.Error, image.Error, std.sys.IoError, BadScene } {
-    if args.ruins && args.walk_lineup.is_some() {
-        fail BadScene { why: "--ruins comparison sheets are not available in the native launcher" }
-    }
     let capture = args.screenshot.is_some() || args.walk_lineup.is_some()
     let ctx = if capture { platform.Context.headless(args.width, args.height, args.allow_software)? } else {
         platform.Context.window("Roadfolk lineup", args.width, args.height, 1, args.allow_software)?
@@ -211,7 +208,7 @@ priv fn review(args: contracts.Args) needs { std.sys.Fs, std.sys.Stdio, platform
         scenes.push(walk.WalkScene.new(app.game.world, app.game.regions))
         st.studio.trails.push(Trail.open(st.ctx, st.studio.root, st.studio.linen_png)?)
         if args.walk_lineup is .Some(dir) {
-            st.portraits(mut scenes[0], app.game.world, args, dir)?
+            if args.ruins { st.ruin_sheets(mut scenes[0], args.ruin_names, dir)? } else { st.portraits(mut scenes[0], app.game.world, args, dir)? }
             st.ctx.close()
             return
         }

@@ -1088,3 +1088,62 @@ test "review: animal sheets and turntables keep their separate CLI contracts" {
     assert !review_args(["--walk-lineup", "out", "--animals"]).errors.is_empty()
     assert three(8) == "008" && three(24) == "024" && three(120) == "120"
 }
+
+/// A picture of `rows`, where `#` is painted.
+priv fn painted(rows: [str]) -> assets.DecodedImage {
+    let rgba: Vec<u8> = []
+    for row in rows { for i in 0..row.len() { for v in [0u8, 0, 0, if row.byte(i) == '#' { 255 } else { 0 }] { rgba.push(v) } } }
+    assets.DecodedImage { width: rows[0].len().to_u32(), height: rows.len().to_u32(), rgba }
+}
+
+test "ruins: the island's widest row sets the scale, and outlines are scored where they differ" {
+    let im = painted(["..##..", ".####.", ".#..#.", "......"])
+    let .Some(c) = calibrate(.Watchtower, im) else { fail BadScene { why: "no outline" } }
+    // Both rows of four are as wide; the lower one counts.
+    assert c.anchor == math.Vec2.new(2.5, 2.0) && c.ppu == 3.0 / 54.0
+    let .Some(ring) = calibrate(.StoneRing, im) else { fail BadScene { why: "no outline" } }
+    assert ring.anchor == math.Vec2.new(2.5, 4.0 * 0.62) && ring.ppu == 3.0 / 90.0
+    assert calibrate(.Shrine, painted(["...", "..."])).is_none()
+
+    // A target's first row is its lowest.
+    let o = lay_over(im, painted(["#.....", ".#..#.", ".####.", "......"]).rgba)
+    assert (o.both, o.only_painting, o.only_model) == (6, 2, 1)
+    assert overlay_score(o, 3.0) == "IoU 0.667   painting covered 0.750   model outside 0.143   (3.00 px per unit)"
+    assert o.rgba[2 * 4..2 * 4 + 4] == [234, 63, 51, 255] && o.rgba[3 * 6 * 4..3 * 6 * 4 + 4] == [51, 107, 242, 255]
+    assert o.rgba[7 * 4..7 * 4 + 4] == [114, 114, 114, 255] && o.rgba[..4] == [255, 255, 255, 255]
+}
+
+/// Pixels unlike the one in the top left corner, which shows the bare background.
+priv fn drawn(im: image.Image) -> u64 {
+    let n: u64 = 0
+    for i in 0..im.pixels.len() {
+        if i % 4 == 0 && (im.pixels[i].to_i32() - im.pixels[0].to_i32()).abs() > 40 { n += 1 }
+    }
+    n
+}
+
+test "review: portals and a ruin are drawn beside its painting" {
+    provide { platform.Gpu, std.sys.Host, Clock.Live, SaveStore.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("roadfolk-ruins")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let args = args_of("--ruins portal,watchtower --size 480x300")
+        args.walk_lineup = .Some(dir.path().clone())
+        review(args)?
+        for portal in ["portal", "oval", "dormant"] {
+            for view in ["painting", "front", "right", "back", "left", "oblique"] {
+                let image = read_picture(dir.join("$portal-$view.png")?)?
+                assert image.w == 480 && image.h == 300 && drawn(image) > 1_000
+            }
+        }
+        for view in ["", "-overlay", "-sides", "-top"] {
+            let image = read_picture(dir.join("ruin-highland-watchtower$view.png")?)?
+            assert image.w == 480 && image.h == 300 && drawn(image) > 10_000
+        }
+        let full = read_picture(dir.join("ruin-highland-watchtower-overlay-full.png")?)?
+        assert full.w == 987 && full.h == 1594
+        // Red where only the painting is, blue where only the model is.
+        let seen = shades(full.pixels, 987, 0, 1594)
+        assert seen.orange > 10_000 && seen.blue > 10_000
+        assert !std.sys.Fs.exists(dir.join("ruin-meadow-stone-ring.png")?)?
+    }
+}
