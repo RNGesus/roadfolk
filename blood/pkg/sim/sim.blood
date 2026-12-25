@@ -1,8 +1,0 @@
-/// Roadfolk simulation package placeholder (ported in Wave 1-2).
-namespace sim
-
-pub const TICKS_PER_SECOND: u32 = 20
-
-test "sim placeholder" {
-    assert TICKS_PER_SECOND == 20
-}

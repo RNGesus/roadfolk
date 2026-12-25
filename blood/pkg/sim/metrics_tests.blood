@@ -1,0 +1,58 @@
+namespace sim
+
+test "metrics: observing changes nothing" {
+    let w = World.new(7)
+    let _ = sim.scenario.build_demo_economy(mut w)
+    let m = TransportMetrics.new(w)
+    let alone = w.clone()
+    for _ in 0..600u64 {
+        w.tick()
+        m.observe(w)
+        alone.tick()
+    }
+    assert w.checksum() == alone.checksum() && m.summary(w).completed_deliveries > 0
+}
+
+test "metrics: an unlinked site, then a workshop that runs dry" {
+    let w = World.new(7)
+    let site: u32 = 0
+    while !w.can_place(.Sawmill, site) { site += 1 }
+    w.apply(.PlaceBuilding { kind: .Sawmill, node: site })?
+    let b = w.buildings.len() - 1
+    let m = TransportMetrics.new(w)
+    assert m.diagnose_building(w, b)[0].waiting_ticks == 0
+    for _ in 0..5u64 {
+        w.tick()
+        m.observe(w)
+    }
+    let rows = m.diagnose_building(w, b)
+    assert rows[0].waiting_ticks == 5 && rows[0].issue is .RouteDisconnected
+    assert m.settlement_issues(w)[0].kind == .DisconnectedSite(b.to_u32())
+    // Once active, staffed and stocked to the cap there is nothing to report.
+    w.buildings[b].state = .Active
+    w.buildings[b].staffed = true
+    w.buildings[b].work_timer = 10
+    w.buildings[b].stock = Stock.of([(.Log, 4)])
+    w.tick()
+    m.observe(w)
+    assert m.diagnose_building(w, b).is_empty()
+    // Below the cap while unlinked is reported, without a wait until the slot is empty.
+    w.buildings[b].stock.put(.Log, 3)
+    assert m.diagnose_building(w, b).len() == 1
+    w.buildings[b].stock.put(.Log, 0)
+    w.tick()
+    m.observe(w)
+    let dry = m.diagnose_building(w, b)
+    assert dry.len() == 1 && dry[0].ware == .Log && dry[0].waiting_ticks == 0 && dry[0].issue is .RouteDisconnected
+    w.tick()
+    m.observe(w)
+    assert m.diagnose_building(w, b)[0].waiting_ticks == 1
+}
+
+test "metrics: percentiles come from the most recent samples" {
+    let s = Samples { vals: [], oldest: 0 }
+    assert percentile(sorted_samples(s), 0.5) == 0
+    for i in 0..SAMPLE_WINDOW + 10 { push_sample(mut s, i) }
+    let sorted = sorted_samples(s)
+    assert sorted.len() == SAMPLE_WINDOW && sorted[0] == 10 && percentile(sorted, 1.0) == SAMPLE_WINDOW + 9
+}

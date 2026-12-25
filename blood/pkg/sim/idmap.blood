@@ -1,0 +1,117 @@
+namespace sim
+
+/// A map from `u32` ids to values, always iterated in id order (as Rust's `BTreeMap`): the
+/// simulation's draws and checksum depend on that order. Ids are handed out counting up, so an
+/// insert is normally a push. Walk it with `ids` and `vals`, which run in parallel.
+pub struct IdMap<V> {
+    pub ids: Vec<u32>
+    pub vals: Vec<V>
+}
+
+pub fn IdMap.new<V>() -> IdMap<V> { IdMap { ids: [], vals: [] } }
+
+pub fn IdMap.len<V>(m: IdMap<V>) -> u64 { m.ids.len() }
+
+/// The position of the first id that is at least `id`.
+priv fn lower_bound(ids: [u32], id: u32) -> u64 {
+    let lo: u64 = 0
+    let hi = ids.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if ids[mid] < id { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+/// Where `id` is in `ids` and `vals`.
+pub fn IdMap.find<V>(m: IdMap<V>, id: u32) -> Option<u64> {
+    let at = lower_bound(m.ids, id)
+    if at < m.ids.len() && m.ids[at] == id { .Some(at) } else { .None }
+}
+
+/// Where `id` is; traps when it isn't there.
+pub fn IdMap.pos<V>(m: IdMap<V>, id: u32) -> u64 {
+    let at = lower_bound(m.ids, id)
+    assert m.ids[at] == id
+    at
+}
+
+pub fn IdMap.has<V>(m: IdMap<V>, id: u32) -> bool { m.find(id).is_some() }
+
+/// Adds `v`, or replaces what `id` had.
+pub fn IdMap.insert<V>(mut m: IdMap<V>, id: u32, move v: V) {
+    let at = lower_bound(m.ids, id)
+    if at < m.ids.len() && m.ids[at] == id {
+        m.vals[at] = v
+        return
+    }
+    m.ids.push(id)
+    m.vals.push(v)
+    let i = m.ids.len() - 1
+    while i > at {
+        m.ids.swap(i, i - 1)
+        m.vals.swap(i, i - 1)
+        i -= 1
+    }
+}
+
+/// Takes `id` out, if it is there.
+pub fn IdMap.remove<V>(mut m: IdMap<V>, id: u32) -> Option<V> {
+    let .Some(at) = m.find(id) else { return .None }
+    let _ = m.ids.try_remove(at)
+    m.vals.try_remove(at)
+}
+
+/// Adds `x` to a sorted list; false if it was there already.
+pub fn insert_sorted(mut xs: Vec<u32>, x: u32) -> bool {
+    let at = lower_bound(xs, x)
+    if at < xs.len() && xs[at] == x { return false }
+    xs.push(x)
+    let i = xs.len() - 1
+    while i > at {
+        xs.swap(i, i - 1)
+        i -= 1
+    }
+    true
+}
+
+/// Whether a sorted list holds `x`.
+pub fn has_sorted(xs: [u32], x: u32) -> bool {
+    let at = lower_bound(xs, x)
+    at < xs.len() && xs[at] == x
+}
+
+/// Removes every `x`, keeping the order of the rest.
+priv fn drop_id(mut xs: Vec<u32>, x: u32) {
+    let kept: u64 = 0
+    for i in 0..xs.len() {
+        let y = xs[i]
+        if y != x {
+            xs[kept] = y
+            kept += 1
+        }
+    }
+    xs.truncate(kept)
+}
+
+/// Where `x` is in `xs`, if anywhere.
+priv fn index_in(xs: [u32], x: u32) -> Option<u64> {
+    for i in 0..xs.len() {
+        if xs[i] == x { return .Some(i) }
+    }
+    .None
+}
+
+test "id map: iterates in id order whatever the insertion order" {
+    let m: IdMap<str> = IdMap.new()
+    m.insert(5, "five")
+    m.insert(2, "two")
+    m.insert(9, "nine")
+    m.insert(5, "FIVE")
+    assert m.ids == [2, 5, 9] && m.vals[m.pos(5)] == "FIVE"
+    assert m.remove(2) == .Some("two") && m.remove(2) == .None
+    assert m.ids == [5, 9] && !m.has(2) && m.has(9)
+    let s: Vec<u32> = []
+    assert insert_sorted(mut s, 4) && insert_sorted(mut s, 1) && !insert_sorted(mut s, 4)
+    assert s == [1, 4] && has_sorted(s, 1) && !has_sorted(s, 2)
+}

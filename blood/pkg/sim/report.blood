@@ -1,0 +1,89 @@
+/// Plain-text economy report: what a world made in some minutes, line by line. The lines read
+/// exactly as the Rust version's; `apps/headless` runs the world, keeps the time and prints them.
+namespace sim.report
+
+/// The wares shown in the per-minute table.
+pub const SHOWN: [sim.Ware; 11] = [.Log, .Plank, .Stone, .Fish, .Meat, .Grain, .Bread, .Coal, .IronOre, .Iron, .Tools]
+
+pub const TICKS_PER_MINUTE: u32 = 60 * sim.TICKS_PER_SECOND
+
+/// `text` right-aligned in `width` columns, after a space.
+priv fn push_cell(mut line: str, text: str, width: u64) {
+    line.push(" ")
+    std.text.push_pad_start(mut line, text, width, std.text.Char(' '))
+}
+
+priv fn push_count(mut line: str, n: u64, width: u64) {
+    line.push(" ")
+    std.text.push_u64_pad_start(mut line, n, width, std.text.Char(' '))
+}
+
+/// What was built, for the first line.
+pub fn intro_line(w: sim.World, title: str, built: u64) -> str {
+    "seed ${w.seed}: $title with $built buildings, ${w.roads.len()} roads\n"
+}
+
+pub fn header_line() -> str {
+    let line = " time"
+    for x in SHOWN { push_cell(mut line, x.name(), 8) }
+    push_cell(mut line, "carriers", 8)
+    push_cell(mut line, "goods", 6)
+    line.push("\n")
+    line
+}
+
+/// The wares made so far, after `minute` minutes.
+pub fn minute_line(w: sim.World, minute: u32) -> str {
+    let line = ""
+    std.text.push_u64_pad_start(mut line, minute.to_u64(), 4, std.text.Char(' '))
+    line.push("m")
+    for x in SHOWN { push_count(mut line, w.produced.at(x).to_u64(), 8) }
+    push_count(mut line, w.carriers.len(), 8)
+    push_count(mut line, w.goods.len(), 6)
+    line.push("\n")
+    line
+}
+
+/// Rust's `{:.1}` and `{:.2}`: exact ties go to the even digit.
+priv fn push_float(mut line: str, label: str, x: f32, decimals: u8, unit: str) {
+    line.push(label)
+    std.text.push_f32_ties_even(mut line, x, decimals)
+    line.push(unit)
+}
+
+/// The transport performance summary: two lines.
+pub fn transport_lines(w: sim.World, s: sim.TransportSummary) -> str {
+    let line = "transport: ${s.completed_deliveries} delivered (${s.in_flight_goods} in flight)"
+    push_float(mut line, " | transit avg ", s.avg_transit_secs, 1, "s")
+    push_float(mut line, " p50 ", s.p50_transit_secs, 1, "s")
+    push_float(mut line, " p95 ", s.p95_transit_secs, 1, "s")
+    push_float(mut line, " max ", s.max_transit_secs, 1, "s")
+    push_float(mut line, " (", s.avg_delay_ratio, 2, "x free-flow)")
+    push_float(mut line, " | flag dwell avg ", s.avg_flag_dwell_secs, 1, "s")
+    push_float(mut line, " p95 ", s.p95_flag_dwell_secs, 1, "s")
+    push_float(mut line, " max ", s.max_flag_dwell_secs, 1, "s")
+    push_float(mut line, " | blocked ", s.blocked_carrier_secs, 1, "s\n")
+    line.push("bottlenecks: worst flag ")
+    if s.worst_flag is .Some(f) {
+        let p = w.map.xy(w.flags[f.flag].node)
+        line.push("#${f.flag}@(${p.0},${p.1})")
+        push_float(mut line, " ", f.dwell_secs, 1, "s max (${f.occupancy}/${sim.FLAG_CAPACITY})")
+    } else {
+        line.push("none")
+    }
+    line.push(" | worst road ")
+    if s.worst_road is .Some(r) { line.push("#${r.road} load ${r.load} (${r.steps} steps)") } else { line.push("none") }
+    line.push(" | sites: ${s.disconnected_sites} disconnected, ${s.stock_starved_sites} stock-starved, ${s.delayed_sites} delayed\n")
+    line
+}
+
+/// How fast `ticks` ticks ran in `ns` nanoseconds, and where they led.
+pub fn speed_line(w: sim.World, ticks: u64, ns: u64) -> str {
+    let secs = std.f64.max(ns.to_f64() / 1_000_000_000.0, 0.000000001)
+    let line = "simulated $ticks ticks in "
+    std.text.push_f64_ties_even(mut line, secs, 3)
+    line.push("s (")
+    std.text.push_f64_ties_even(mut line, ticks.to_f64() / secs, 0)
+    line.push(" ticks/s), checksum ${sim.hex16(w.checksum())}\n")
+    line
+}

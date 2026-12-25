@@ -1,0 +1,687 @@
+/// Time: one `World.tick` moves every building, worker, carrier, good and animal on by one step.
+namespace sim
+
+/// Advance the simulation by one tick. The order of the steps, and of every random draw in them, is
+/// part of the simulation: replays and saves depend on it.
+pub fn World.tick(mut w: World) {
+    w.tick += 1
+    w.portal_cooldown = w.portal_cooldown.saturating_sub(1)
+    w.stored_now = w.stored()
+    w.map.object.grow()
+    for b in 0..w.buildings.len() { update_building(mut w, b) }
+    for k in 0..w.workers.len() { update_worker(mut w, k) }
+    update_recruits(mut w)
+    for c in 0..w.carriers.len() { update_carrier(mut w, c.to_u32()) }
+    update_animals(mut w)
+    if w.tick % 4 == 0 { dispatch(mut w) }
+}
+
+// --------------------------------------------------------------- buildings
+
+priv fn update_building(mut w: World, b: u64) {
+    if w.buildings[b].state is .Construction { delivered, progress } {
+        if delivered != w.buildings[b].cost() { return }
+        if progress + 1 < w.buildings[b].build_ticks() {
+            w.buildings[b].state = .Construction { delivered, progress: progress + 1 }
+            return
+        }
+        // A trade's worker walks in (see `send_recruits`); a storehouse, the Works Office and a dig
+        // site (each tier) are staffed now.
+        w.buildings[b].state = .Active
+        w.buildings[b].completed_at = w.tick
+        if !w.buildings[b].kind.worker_walks_in() { staff(mut w, b) }
+        return
+    }
+    let kind = w.buildings[b].kind
+    let flag = w.buildings[b].flag
+    if !w.buildings[b].output.is_empty() && w.flags[flag].has_room() && w.buildings[b].output.try_remove(0) is .Some(ware) {
+        spawn_good(mut w, ware, flag, .None)
+    }
+    if !w.buildings[b].staffed {
+        // A tool delivered the way saves from before #39 did it staffs the building.
+        if w.buildings[b].stock.at(.Tools) > 0 && kind.needs_tool() {
+            w.buildings[b].stock.spend(.Tools)
+            staff(mut w, b)
+        }
+        return
+    }
+    match kind.job() {
+        .Produce { outputs, ticks, .. } => produce(mut w, b, outputs, ticks, .None)
+        .Mine { deposit, output, ticks } => produce(mut w, b, one_ware(output), ticks, deposit)
+        _ => {}
+    }
+}
+
+/// Recruits walk on; one who reaches their building's door moves in.
+priv fn update_recruits(mut w: World) {
+    let i: u64 = 0
+    while i < w.recruits.len() {
+        if !walker_tick(mut w.recruits[i].walker) {
+            i += 1
+            continue
+        }
+        let b = w.recruits[i].building.to_u64()
+        let _ = w.recruits.try_remove(i)
+        if !w.buildings[b].staffed { staff(mut w, b) }
+    }
+}
+
+/// An active warehouse, with a tool to spare if the recruit needs one.
+priv fn can_send_recruit(b: Building, tool: bool) -> bool { b.is_active() && b.kind.is_warehouse() && (!tool || b.stock.at(.Tools) > 0) }
+
+/// Send a worker to each finished building that waits for one: from the nearest warehouse (by steps
+/// along the roads) that is connected to it and, for a tool trade, has a tool, which they take
+/// along. Without such a warehouse the building waits.
+priv fn send_recruits(mut w: World) {
+    for b in 0..w.buildings.len() {
+        if !w.needs_recruit(b.to_u32()) { continue }
+        let tool = w.buildings[b].kind.needs_tool()
+        if !w.buildings.any({ x => can_send_recruit(x, tool) }) { continue }
+        let flag = w.buildings[b].flag
+        let dist = w.road_steps(flag)
+        let source: Option<u64> = .None
+        let nearest = UNREACHABLE
+        for x in 0..w.buildings.len() {
+            if x == b || !can_send_recruit(w.buildings[x], tool) { continue }
+            let d = dist[w.buildings[x].flag]
+            if d < nearest {
+                source = .Some(x)
+                nearest = d
+            }
+        }
+        let .Some(from) = source else { continue }
+        let start = w.flags[w.buildings[from].flag].node
+        let .Some(route) = w.road_route(start, flag) else { continue }
+        if tool { w.buildings[from].stock.spend(.Tools) }
+        let path: Vec<u32> = [start]
+        for n in route { path.push(n) }
+        path.push(w.buildings[b].node)
+        // Even at the larger castle, the door is one step back from the flag.
+        let walker = Walker.new(w.map.neighbor(start, NW) ?? start)
+        set_path(mut walker, path)
+        w.recruits.push(Recruit { building: b.to_u32(), walker })
+    }
+}
+
+/// The worker moves in: production can start, field workers get a body.
+priv fn staff(mut w: World, b: u64) {
+    w.buildings[b].staffed = true
+    let kind = w.buildings[b].kind
+    if !(kind.job() is .Field { .. }) { return }
+    w.buildings[b].worker = .Some(w.workers.len().to_u32())
+    let walker = Walker.new(w.buildings[b].node)
+    w.workers.push(Worker { building: b.to_u32(), kind, walker, state: .Inside, timer: 20, carrying: .None, target: .None, prey: .None })
+}
+
+/// Workshops and mines: wait for one of each input (and, for mines, a deposit left to dig).
+/// `dig` is `None` for a workshop.
+priv fn produce(mut w: World, b: u64, outputs: Wares, ticks: u32, dig: Deposit) {
+    if w.buildings[b].work_timer > 0 {
+        w.buildings[b].work_timer -= 1
+        if w.buildings[b].work_timer == 0 {
+            let ware = outputs.items()[w.buildings[b].cycles.to_u64() % outputs.len()]
+            w.buildings[b].cycles += 1
+            w.buildings[b].output.push(ware)
+            w.produced.gain(ware)
+        }
+        return
+    }
+    if w.buildings[b].output.len() >= OUTPUT_CAP || !w.buildings[b].inputs_ready() || w.saturated(w.buildings[b].kind) { return }
+    if dig != .None {
+        let spot: Option<u32> = .None
+        for x in w.nodes_within(w.buildings[b].node, MINE_RADIUS) {
+            if w.map.resource[x].kind == dig && w.map.resource[x].amount > 0 {
+                spot = .Some(x)
+                break
+            }
+        }
+        let .Some(x) = spot else {
+            w.buildings[b].exhausted = true
+            return
+        }
+        w.map.resource[x] = w.map.resource[x].less_one()
+    }
+    consume_inputs(mut w.buildings[b])
+    w.buildings[b].work_timer = ticks
+}
+
+// ----------------------------------------------------------- field workers
+
+/// Where a field worker goes next, and how.
+priv struct Trip {
+    target: u32
+    path: Vec<u32>
+}
+
+priv fn update_worker(mut w: World, wi: u64) {
+    let arrived = walker_tick(mut w.workers[wi].walker)
+    let b = w.workers[wi].building
+    let kind = w.workers[wi].kind
+    let home = w.buildings[b].node
+    let .Field { task, radius, work, rest } = kind.job() else { return }
+    match w.workers[wi].state {
+        .Inside => {
+            if w.workers[wi].timer > 0 {
+                w.workers[wi].timer -= 1
+                return
+            }
+            if w.buildings[b].output.len() >= OUTPUT_CAP || w.saturated(kind) { return }
+            let trip = if task == .Hunt { find_prey(mut w, wi, home, radius) } else { find_target(mut w, task, home, radius) }
+            match move trip {
+                .Some(t) => {
+                    w.reserved[t.target] = true
+                    w.workers[wi].target = .Some(t.target)
+                    set_path(mut w.workers[wi].walker, t.path)
+                    w.workers[wi].state = .GoingOut
+                }
+                .None => { w.workers[wi].timer = rest * 3 }
+            }
+        }
+        .GoingOut => {
+            if !arrived { return }
+            w.workers[wi].state = .Working
+            w.workers[wi].timer = work
+        }
+        .Working => {
+            if w.workers[wi].timer > 0 {
+                w.workers[wi].timer -= 1
+                return
+            }
+            let t = w.workers[wi].target ?? home
+            w.workers[wi].target = .None
+            w.reserved[t] = false
+            w.workers[wi].carrying = finish_task(mut w, wi, task, t)
+            let path = walk_path(w, t, home)
+            set_path(mut w.workers[wi].walker, path)
+            w.workers[wi].state = .Returning
+        }
+        .Returning => {
+            if !arrived { return }
+            w.workers[wi].state = .Inside
+            w.workers[wi].timer = rest
+            if w.workers[wi].carrying is .Some(ware) {
+                w.workers[wi].carrying = .None
+                w.buildings[b].output.push(ware)
+                w.produced.gain(ware)
+            }
+        }
+    }
+}
+
+/// The worker is done at node `t`: change the map and return what they bring home.
+priv fn finish_task(mut w: World, wi: u64, task: FieldTask, t: u32) -> Option<Ware> {
+    let object = w.map.at(t)
+    match task {
+        .CutTree => {
+            if !(object is .Tree(_)) { return .None }
+            w.map.object.set(t, .None)
+            .Some(.Log)
+        }
+        .Quarry => {
+            let .Rock(amount) = object else { return .None }
+            w.map.object.set(t, if amount <= 1 { .None } else { .Rock(amount - 1) })
+            .Some(.Stone)
+        }
+        .PlantTree => {
+            if object == .None && w.map.road[t] is .None { w.map.object.set(t, .Tree(0)) }
+            .None
+        }
+        .Farm => {
+            if object is .Field(age) && age >= GRAIN_RIPE {
+                w.map.object.set(t, .None)
+                return .Some(.Grain)
+            }
+            if object == .None && w.map.road[t] is .None { w.map.object.set(t, .Field(0)) }
+            .None
+        }
+        .Fish => {
+            let near = w.map.neighbors(t)
+            for nb in near.items() {
+                if has_fish(w.map, nb) {
+                    w.map.resource[nb] = w.map.resource[nb].less_one()
+                    return .Some(.Fish)
+                }
+            }
+            .None
+        }
+        .Hunt => {
+            let .Some(prey) = w.workers[wi].prey else { return .None }
+            w.workers[wi].prey = .None
+            if w.animals.remove(prey) is .Some(_) { .Some(.Meat) } else { .None }
+        }
+    }
+}
+
+priv fn has_fish(m: Map, n: u32) -> bool { m.resource[n].kind == .Fish && m.resource[n].amount > 0 }
+
+/// Dry ground without a building or a ruin.
+priv fn walkable(w: World, n: u32) -> bool { w.map.terrain[n] != .Water && !(w.map.at(n) is .Building(_)) && !w.ruins.blocks(n) }
+
+/// Free grass away from buildings and flags, for planting.
+priv fn plantable(w: World, home: u32, n: u32) -> bool {
+    let m = w.map
+    if w.reserved[n] || m.terrain[n] != .Grass || m.at(n) != .None || m.road[n] is .Some(_) { return false }
+    if m.dist(n, home) < 2 || w.ruins.blocks(n) { return false }
+    let near = m.neighbors(n)
+    for nb in near.items() {
+        if m.at(nb) is .Building(_) | .Flag(_) { return false }
+    }
+    true
+}
+
+/// Whether there is something at `n` for a worker who takes things home.
+priv fn harvestable(w: World, task: FieldTask, n: u32) -> bool {
+    match task {
+        .CutTree => w.map.at(n) is .Tree(age) && age >= TREE_MATURE
+        .Quarry => w.map.at(n) is .Rock(_)
+        .Farm => w.map.at(n) is .Field(age) && age >= GRAIN_RIPE
+        .Fish => {
+            let near = w.map.neighbors(n)
+            for nb in near.items() {
+                if has_fish(w.map, nb) { return true }
+            }
+            false
+        }
+        .PlantTree | .Hunt => false
+    }
+}
+
+priv fn find_target(mut w: World, task: FieldTask, home: u32, radius: u32) -> Option<Trip> {
+    let search = bfs(w.map, [home], radius, .None) { n => walkable(w, n) }
+    // The nearest thing to take home, else (for those who plant) any free spot.
+    let candidates: Vec<u32> = []
+    for i in 1..search.order.len() {
+        let n = search.order[i]
+        if !w.reserved[n] && harvestable(w, task, n) {
+            candidates.push(n)
+            break
+        }
+    }
+    if candidates.is_empty() && task is .PlantTree | .Farm {
+        for i in 1..search.order.len() {
+            if plantable(w, home, search.order[i]) { candidates.push(search.order[i]) }
+        }
+    }
+    if candidates.is_empty() { return .None }
+    let target = candidates[w.rng.range(candidates.len().to_u32())]
+    match move path_from(search.parent, home, target) {
+        .Some(path) => .Some(Trip { target, path })
+        .None => .None
+    }
+}
+
+/// The nearest unhunted animal within `radius`; it stops where it is and waits for the hunter.
+priv fn find_prey(mut w: World, wi: u64, home: u32, radius: u32) -> Option<Trip> {
+    let best: Option<u64> = .None
+    let nearest = radius.saturating_add(1)
+    for i in 0..w.animals.len() {
+        let a = w.animals.vals[i]
+        if a.hunted || w.reserved[a.walker.stop_node()] { continue }
+        let d = w.map.dist(home, a.walker.stop_node())
+        if d < nearest {
+            best = .Some(i)
+            nearest = d
+        }
+    }
+    let .Some(i) = best else { return .None }
+    let target = w.animals.vals[i].walker.stop_node()
+    let path = walk_path(w, home, target)
+    w.animals.vals[i].hunted = true
+    clear_path(mut w.animals.vals[i].walker)
+    w.workers[wi].prey = .Some(w.animals.ids[i])
+    .Some(Trip { target, path })
+}
+
+priv fn walk_path(w: World, from: u32, to: u32) -> Vec<u32> {
+    let search = bfs(w.map, [from], 64, .Some(to)) { n => n == to || walkable(w, n) }
+    path_from(search.parent, from, to) ?? [to]
+}
+
+// --------------------------------------------------------------- wild game
+
+priv fn spawn_animal(mut w: World) {
+    let hq = w.buildings[w.hq].node
+    for _ in 0..20u64 {
+        let n = w.rng.range(w.map.len())
+        if !w.map.is_interior(n) || w.map.terrain[n] != .Grass || !(w.map.at(n) is .None | .Tree(_)) { continue }
+        if w.map.dist(n, hq) < 8 || w.ruins.animal_blocked(n) { continue }
+        let id = w.next_animal
+        w.next_animal += 1
+        let timer = w.rng.range(100)
+        w.animals.insert(id, Animal { walker: Walker.new(n), hunted: false, timer })
+        return
+    }
+}
+
+priv fn update_animals(mut w: World) {
+    if w.tick % 600 == 0 && w.animals.len() < MAX_ANIMALS { spawn_animal(mut w) }
+    for i in 0..w.animals.len() { update_animal(mut w.animals.vals[i], w.map, w.ruins, mut w.rng) }
+}
+
+priv fn update_animal(mut a: Animal, map: Map, ruins: Ruins, mut rng: Rng) {
+    if !walker_tick(mut a.walker) || a.hunted { return }
+    if a.timer > 0 {
+        a.timer -= 1
+        return
+    }
+    // Amble a few steps in a random direction over open ground.
+    let at = a.walker.pos
+    let dir = rng.range(6).to_u64()
+    let steps = 1 + rng.range(3)
+    clear_path(mut a.walker)
+    for _ in 0..steps {
+        let .Some(nb) = map.neighbor(at, dir) else { break }
+        let open = map.is_interior(nb) && map.terrain[nb] == .Grass && map.at(nb) is .None | .Tree(_) | .Field(_) && ruins.can_step(map, at, nb)
+        if !open { break }
+        a.walker.path.push(nb)
+        at = nb
+    }
+    walker_pop(mut a.walker)
+    a.walker.step = 0
+    a.timer = 30 + rng.range(150)
+}
+
+// ---------------------------------------------------------------- carriers
+
+priv fn update_carrier(mut w: World, ci: u32) {
+    if !walker_tick(mut w.carriers[ci].walker) { return }
+    let r = w.carriers[ci].road
+    let len = w.roads[r].path.len()
+    match w.carriers[ci].job {
+        .Joining => {
+            let pos = w.carriers[ci].walker.pos
+            if index_in(w.roads[r].path, pos) is .Some(i) {
+                w.carriers[ci].idx = i
+                look_for_work(mut w, ci)
+                return
+            }
+            // Off its road: it was split on the way, or a donkey from a save made before #54
+            // finished its cross-country path somewhere else. Only such a donkey can stand off the
+            // roads, and only it walks cross-country again.
+            let path = w.route_to_road(pos, r) ?? walk_path(w, pos, w.roads[r].path[len / 2])
+            set_path(mut w.carriers[ci].walker, path)
+        }
+        .ToMiddle => {
+            w.carriers[ci].idx = len / 2
+            look_for_work(mut w, ci)
+        }
+        .Idle => look_for_work(mut w, ci)
+        .Fetch { end, good } => {
+            let f = w.roads[r].ends[end]
+            drop_id(mut w.flags[f].goods, good)
+            if w.goods.find(good) is .Some(g) { w.goods.vals[g].flag = .None }
+            w.carriers[ci].idx = end_index(end, len)
+            w.carriers[ci].carrying = .Some(good)
+            w.carriers[ci].job = .Deliver(1 - end)
+            carrier_walk_to(mut w, ci, end_index(1 - end, len))
+        }
+        .Deliver(end) => {
+            w.carriers[ci].idx = end_index(end, len)
+            unload(mut w, ci, r, end, len)
+        }
+    }
+}
+
+/// The index on a road of `len` nodes of its end 0 or 1.
+priv fn end_index(end: u64, len: u64) -> u64 { if end == 0 { 0 } else { len - 1 } }
+
+/// A carrier stands at end `end` of its road with its good: put it down, swap it, or wait.
+priv fn unload(mut w: World, ci: u32, r: u32, end: u64, len: u64) {
+    let f = w.roads[r].ends[end]
+    let .Some(gid) = w.carriers[ci].carrying else {
+        w.carriers[ci].job = .Idle
+        return
+    }
+    let home = w.goods.vals[w.goods.pos(gid)].dest is .Some(d) && w.buildings[d].flag == f
+    if home || w.flags[f].has_room_for(ci) {
+        drop_id(mut w.flags[f].waiting, ci)
+        w.carriers[ci].carrying = .None
+        if home { deliver(mut w, gid) } else { put_good_on_flag(mut w, gid, f) }
+        look_for_work(mut w, ci)
+    } else if good_for_road(w, f, r) is .Some(other) {
+        // Flag is full but something wants to travel back: swap goods (prevents deadlock).
+        drop_id(mut w.flags[f].waiting, ci)
+        drop_id(mut w.flags[f].goods, other)
+        w.goods.vals[w.goods.pos(other)].flag = .None
+        put_good_on_flag(mut w, gid, f)
+        w.carriers[ci].carrying = .Some(other)
+        w.carriers[ci].job = .Deliver(1 - end)
+        carrier_walk_to(mut w, ci, end_index(1 - end, len))
+    } else if index_in(w.flags[f].waiting, ci) is .None {
+        // Wait at the full flag, behind whoever got here first.
+        w.flags[f].waiting.push(ci)
+    }
+}
+
+/// The first good at flag `f` that waits for road `r` and no carrier is fetching.
+priv fn good_for_road(w: World, f: u32, r: u32) -> Option<u32> {
+    for gid in w.flags[f].goods {
+        let g = w.goods.vals[w.goods.pos(gid)]
+        if !g.reserved && g.next_road is .Some(next) && next == r { return .Some(gid) }
+    }
+    .None
+}
+
+/// A free carrier fetches the next good, from the nearer end if it can, or goes back to the middle.
+priv fn look_for_work(mut w: World, ci: u32) {
+    let r = w.carriers[ci].road
+    let len = w.roads[r].path.len()
+    let idx = w.carriers[ci].idx
+    let near: u64 = if idx * 2 < len { 0 } else { 1 }
+    w.carriers[ci].job = .Idle
+    for k in 0..2u64 {
+        let end = if k == 0 { near } else { 1 - near }
+        if good_for_road(w, w.roads[r].ends[end], r) is .Some(gid) {
+            w.goods.vals[w.goods.pos(gid)].reserved = true
+            w.carriers[ci].job = .Fetch { end, good: gid }
+            carrier_walk_to(mut w, ci, end_index(end, len))
+            return
+        }
+    }
+    if idx != len / 2 {
+        w.carriers[ci].job = .ToMiddle
+        carrier_walk_to(mut w, ci, len / 2)
+    }
+}
+
+/// Walk along its road to the node at index `target`.
+priv fn carrier_walk_to(mut w: World, ci: u32, target: u64) {
+    let r = w.carriers[ci].road
+    let from = w.carriers[ci].idx
+    if target > from {
+        set_path_along(mut w.carriers[ci].walker, w.roads[r].path[from + 1..target + 1], false)
+    } else {
+        set_path_along(mut w.carriers[ci].walker, w.roads[r].path[target..from], true)
+    }
+}
+
+// ------------------------------------------------------------------- goods
+
+priv fn spawn_good(mut w: World, ware: Ware, flag: u32, dest: Option<u32>) {
+    let id = w.next_good
+    w.next_good += 1
+    w.goods.insert(id, Good { ware, flag: .None, dest, next_road: .None, reserved: false })
+    put_good_on_flag(mut w, id, flag)
+}
+
+priv fn put_good_on_flag(mut w: World, gid: u32, f: u32) {
+    w.flags[f].goods.push(gid)
+    let next = good_route(w, gid, f)
+    let g = w.goods.pos(gid)
+    w.goods.vals[g].flag = .Some(f)
+    w.goods.vals[g].reserved = false
+    w.goods.vals[g].next_road = next
+}
+
+/// The road a good at flag `at` should take next.
+priv fn good_route(w: World, gid: u32, at: u32) -> Option<u32> {
+    let .Some(dest) = w.goods.vals[w.goods.pos(gid)].dest else { return .None }
+    let df = w.buildings[dest].flag
+    if df == at { return .None }
+    w.flag_dijkstra(df).via[at]
+}
+
+priv fn reroute_flag(mut w: World, f: u32) {
+    for i in 0..w.flags[f].goods.len() {
+        let gid = w.flags[f].goods[i]
+        let g = w.goods.pos(gid)
+        if !w.goods.vals[g].reserved { w.goods.vals[g].next_road = good_route(w, gid, f) }
+    }
+}
+
+priv fn deliver(mut w: World, gid: u32) {
+    let .Some(g) = w.goods.remove(gid) else { return }
+    let .Some(b) = g.dest else { return }
+    match w.buildings[b].state {
+        .Construction { delivered, progress } => {
+            let more = delivered
+            more.gain(g.ware)
+            w.buildings[b].state = .Construction { delivered: more, progress }
+        }
+        .Active => w.buildings[b].stock.gain(g.ware)
+    }
+    w.buildings[b].incoming.put(g.ware, w.buildings[b].incoming.at(g.ware).saturating_sub(1))
+}
+
+priv fn is_warehouse(w: World, b: u32) -> bool { w.buildings[b].kind.is_warehouse() && w.buildings[b].is_active() }
+
+/// Route tables made during one dispatch, per source flag. A table stays as it was when first asked
+/// for, even though goods move onto flags meanwhile: that is part of the rules.
+priv struct RouteCache { tables: Vec<Routes> }
+
+priv fn cache_routes(mut c: RouteCache, w: World, f: u32) {
+    if c.tables[f].dist.is_empty() { c.tables[f] = w.flag_dijkstra(f) }
+}
+
+/// The nearest warehouse whose flag reaches flag `to` and which `ok` accepts, the first of equals.
+/// Every warehouse's routes must be in the cache.
+priv fn nearest_warehouse(w: World, warehouses: [u32], c: RouteCache, to: u32, ok: u32 -> bool) -> Option<u32> {
+    let best: Option<u32> = .None
+    let nearest = UNREACHABLE
+    for x in warehouses {
+        let d = c.tables[w.buildings[x].flag].dist[to]
+        if d < nearest && ok(x) {
+            best = .Some(x)
+            nearest = d
+        }
+    }
+    best
+}
+
+/// Match free goods and warehouse stock with building requests, send donkeys to busy roads, and
+/// refresh routes.
+priv fn dispatch(mut w: World) {
+    let cache = RouteCache { tables: Vec.from_fn(w.flags.len()) { _ => Routes { dist: [], via: [] } } }
+    let warehouses: Vec<u32> = []
+    for b in 0..w.buildings.len().to_u32() {
+        if is_warehouse(w, b) { warehouses.push(b) }
+    }
+    dispatch_goods(mut w, mut cache, warehouses)
+    // Warehouses hand out stock to whoever asks, nearest warehouse first.
+    for x in warehouses { cache_routes(mut cache, w, w.buildings[x].flag) }
+    for b in 0..w.buildings.len().to_u32() {
+        if !w.buildings[b].wants_goods() { continue }
+        let flag = w.buildings[b].flag
+        for ware in WARES {
+            while w.buildings[b].demand(ware) > 0 {
+                let source = nearest_warehouse(w, warehouses, cache, flag) { x =>
+                    w.buildings[x].stock.at(ware) > 0 && w.flags[w.buildings[x].flag].has_room()
+                }
+                let .Some(x) = source else { break }
+                w.buildings[x].stock.spend(ware)
+                w.buildings[b].incoming.gain(ware)
+                let wf = w.buildings[x].flag
+                spawn_good(mut w, ware, wf, .Some(b))
+            }
+        }
+    }
+    send_recruits(mut w)
+    dispatch_donkeys(mut w, cache, warehouses)
+}
+
+/// Every good lying free at a flag looks for a consumer (or a warehouse), then for its next road.
+priv fn dispatch_goods(mut w: World, mut cache: RouteCache, warehouses: [u32]) {
+    let free: Vec<u32> = []
+    for i in 0..w.goods.len() {
+        if w.goods.vals[i].flag is .Some(_) && !w.goods.vals[i].reserved { free.push(w.goods.ids[i]) }
+    }
+    for gid in free {
+        let good = w.goods.vals[w.goods.pos(gid)]
+        let ware = good.ware
+        let f = good.flag ?? 0
+        let dest = good.dest
+        // Goods without a consumer (or just heading to storage) look for a building that needs
+        // them, else for the nearest warehouse.
+        let flexible = match dest {
+            .Some(d) => is_warehouse(w, d)
+            .None => true
+        }
+        if flexible {
+            cache_routes(mut cache, w, f)
+            if nearest_consumer(w, ware, cache.tables[f].dist) is .Some(b) {
+                w.buildings[b].incoming.gain(ware)
+                dest = .Some(b)
+            } else if dest is .None {
+                let nearest = UNREACHABLE
+                for x in warehouses {
+                    let d = cache.tables[f].dist[w.buildings[x].flag]
+                    if d < nearest {
+                        dest = .Some(x)
+                        nearest = d
+                    }
+                }
+            }
+            w.goods.vals[w.goods.pos(gid)].dest = dest
+        }
+        let .Some(d) = dest else { continue }
+        let df = w.buildings[d].flag
+        if df == f {
+            drop_id(mut w.flags[f].goods, gid)
+            deliver(mut w, gid)
+            continue
+        }
+        cache_routes(mut cache, w, df)
+        w.goods.vals[w.goods.pos(gid)].next_road = cache.tables[df].via[f]
+    }
+}
+
+/// The nearest building that asks for `ware`, the first of equals.
+priv fn nearest_consumer(w: World, ware: Ware, dist: [u32]) -> Option<u32> {
+    let best: Option<u32> = .None
+    let nearest = UNREACHABLE
+    for b in 0..w.buildings.len() {
+        let d = dist[w.buildings[b].flag]
+        if d < nearest && w.buildings[b].demand(ware) > 0 {
+            best = .Some(b.to_u32())
+            nearest = d
+        }
+    }
+    best
+}
+
+/// Busy roads get a donkey from the nearest warehouse that has one.
+priv fn dispatch_donkeys(mut w: World, cache: RouteCache, warehouses: [u32]) {
+    for ri in 0..w.roads.len() {
+        let r = ri.to_u32()
+        let waiting: u32 = 0
+        for f in w.roads[ri].ends {
+            for gid in w.flags[f].goods {
+                if w.goods.vals[w.goods.pos(gid)].next_road is .Some(next) && next == r { waiting += 1 }
+            }
+        }
+        let load = w.roads[ri].load - w.roads[ri].load / 8 + waiting * 8
+        w.roads[ri].load = load
+        if load < DONKEY_LOAD || w.roads[ri].donkey is .Some(_) { continue }
+        let source = nearest_warehouse(w, warehouses, cache, w.roads[ri].ends[0]) { x => w.buildings[x].stock.at(.Donkey) > 0 }
+        let .Some(x) = source else { continue }
+        // Along the roads from the warehouse's flag to the middle of the road.
+        let start = w.flags[w.buildings[x].flag].node
+        let .Some(path) = w.route_to_road(start, r) else { continue }
+        w.buildings[x].stock.spend(.Donkey)
+        let c = new_carrier(r, start, 0, true)
+        c.job = .Joining
+        set_path(mut c.walker, path)
+        w.roads[ri].donkey = .Some(w.carriers.len().to_u32())
+        w.carriers.push(c)
+    }
+}

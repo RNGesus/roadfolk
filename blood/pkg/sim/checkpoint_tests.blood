@@ -1,0 +1,67 @@
+/// Exact parity with the Rust simulation, which wrote `fixtures/sim_checkpoints.txt`: the state's
+/// checksum, its counts and the bytes it saves as, at every tick listed there.
+namespace sim
+
+priv const CHECKPOINTS: str = "fixtures/sim_checkpoints.txt"
+
+/// The line the reference generator prints for a scenario just built.
+priv fn scenario_line(w: World, name: str, map: u64, built: u64) -> str {
+    let size = w.map.w
+    "SCENARIO name=$name seed=${w.seed} size=$size map_hash=${hex16(map)} built=$built flags=${w.flags.len()} roads=${w.roads.len()} buildings=${w.buildings.len()} ruins=${w.ruins.all().len()}"
+}
+
+/// The line it prints at a tick.
+priv fn tick_line(w: World) -> str {
+    let p = w.produced
+    let line = "  tick=${w.tick} checksum=${hex16(w.checksum())} flags=${w.flags.len()} roads=${w.roads.len()} bld=${w.buildings.len()}"
+    line.push(" car=${w.carriers.len()} wrk=${w.workers.len()} rec=${w.recruits.len()} gds=${w.goods.len()} ani=${w.animals.len()}")
+    line.push(" log=${p.at(.Log)} plk=${p.at(.Plank)} stn=${p.at(.Stone)} brd=${p.at(.Bread)} tls=${p.at(.Tools)}")
+    let saved = w.to_bytes()
+    line.push(" save_len=${saved.len()} save_hash=${hex16(fnv_bytes(saved))}")
+    line
+}
+
+/// Plays the scenario that `text` lists as `name` on a `size` map and compares every line.
+priv fn check_scenario(text: str, name: str, size: u32) fails { LoadError } {
+    let sc = sim.scenario.Scenario.parse(name)
+    assert sc.is_some()
+    let w = World.with_size(7, size)
+    let map = map_hash(w.map)
+    let built = sim.scenario.build_scenario(mut w, sc ?? .Economy).len()
+    let head = scenario_line(w, name, map, built)
+    let inside = false
+    let seen: u64 = 0
+    for line in text.lines() {
+        if line.starts_with("SCENARIO ") {
+            inside = line == head
+            if inside { seen += 1 }
+        } else if inside && line.starts_with("  tick=") {
+            let from: view str = line[7..]
+            let to = from.find(" ") ?? 0
+            let target = std.num.parse_u64(from[..to]) ?? 0
+            while w.tick < target { w.tick() }
+            assert line == tick_line(w)
+            // A loaded save is the same world: it saves to the same bytes and plays on the same way.
+            let bytes = w.to_bytes()
+            let again = World.from_bytes(bytes)?
+            assert again.checksum() == w.checksum() && again.to_bytes() == bytes
+            w = again
+            seen += 1
+        }
+    }
+    assert seen >= 3
+}
+
+test "checkpoints: economy on 64" { provide { std.sys.Host } { check_scenario(std.sys.Fs.read_text(CHECKPOINTS)?, "economy", 64)? } }
+
+test "checkpoints: economy on 96" { provide { std.sys.Host } { check_scenario(std.sys.Fs.read_text(CHECKPOINTS)?, "economy", 96)? } }
+
+test "checkpoints: economy on 128" { provide { std.sys.Host } { check_scenario(std.sys.Fs.read_text(CHECKPOINTS)?, "economy", 128)? } }
+
+test "checkpoints: disconnected" { provide { std.sys.Host } { check_scenario(std.sys.Fs.read_text(CHECKPOINTS)?, "disconnected", 64)? } }
+
+test "checkpoints: long road" { provide { std.sys.Host } { check_scenario(std.sys.Fs.read_text(CHECKPOINTS)?, "long-road", 64)? } }
+
+test "checkpoints: bottleneck" { provide { std.sys.Host } { check_scenario(std.sys.Fs.read_text(CHECKPOINTS)?, "bottleneck", 64)? } }
+
+test "checkpoints: shortage" { provide { std.sys.Host } { check_scenario(std.sys.Fs.read_text(CHECKPOINTS)?, "shortage", 64)? } }

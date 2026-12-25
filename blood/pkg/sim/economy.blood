@@ -1,0 +1,539 @@
+/// Static economy data: the wares, the building kinds, and what each building needs and makes.
+///
+/// Everything a building does is described by its `Spec`; `world.blood` only interprets the table.
+namespace sim
+
+@derive(Copy, Eq, Ord, Hash, Show, std.arena.Ordinal)
+pub enum Ware {
+    Log
+    Plank
+    Stone
+    Tools
+    Grain
+    Flour
+    Water
+    Bread
+    Fish
+    Meat
+    Pig
+    Beer
+    Coal
+    IronOre
+    Iron
+    Gold
+    Coin
+    Sword
+    Shield
+    Donkey
+}
+
+pub const WARE_COUNT: u64 = 20
+
+/// Saves store wares by position: only append.
+pub const WARES: [Ware; 20] = [
+    .Log,
+    .Plank,
+    .Stone,
+    .Tools,
+    .Grain,
+    .Flour,
+    .Water,
+    .Bread,
+    .Fish,
+    .Meat,
+    .Pig,
+    .Beer,
+    .Coal,
+    .IronOre,
+    .Iron,
+    .Gold,
+    .Coin,
+    .Sword,
+    .Shield,
+    .Donkey,
+]
+
+/// Building materials are always kept, regardless of player settings.
+pub fn Ware.always_kept(w: Ware) -> bool { w is .Log | .Plank | .Stone }
+
+@inline
+pub fn Ware.idx(w: Ware) -> u64 { w.index() }
+
+pub fn Ware.name(w: Ware) -> str {
+    match w {
+        .Log => "Logs"
+        .Plank => "Planks"
+        .Stone => "Stones"
+        .Tools => "Tools"
+        .Grain => "Grain"
+        .Flour => "Flour"
+        .Water => "Water"
+        .Bread => "Bread"
+        .Fish => "Fish"
+        .Meat => "Meat"
+        .Pig => "Pigs"
+        .Beer => "Beer"
+        .Coal => "Coal"
+        .IronOre => "Iron ore"
+        .Iron => "Iron"
+        .Gold => "Gold"
+        .Coin => "Coins"
+        .Sword => "Swords"
+        .Shield => "Shields"
+        .Donkey => "Donkeys"
+    }
+}
+
+/// One item, lower case ("1 plank", "per loaf of bread" reads as "per bread").
+pub fn Ware.unit(w: Ware) -> str {
+    match w {
+        .Log => "log"
+        .Plank => "plank"
+        .Stone => "stone"
+        .Tools => "tool"
+        .Grain => "grain"
+        .Flour => "flour"
+        .Water => "water"
+        .Bread => "bread"
+        .Fish => "fish"
+        .Meat => "meat"
+        .Pig => "pig"
+        .Beer => "beer"
+        .Coal => "coal"
+        .IronOre => "iron ore"
+        .Iron => "iron"
+        .Gold => "gold"
+        .Coin => "coin"
+        .Sword => "sword"
+        .Shield => "shield"
+        .Donkey => "donkey"
+    }
+}
+
+/// A short list of wares, held inline so the static tables stay plain data.
+@derive(Copy, Eq)
+pub struct Wares {
+    priv at: [Ware; 3]
+    priv n: u8
+}
+
+pub fn Wares.items(w: Wares) -> [Ware] { w.at[0..w.n.to_u64()] }
+
+pub fn Wares.len(w: Wares) -> u64 { w.n.to_u64() }
+
+pub fn Wares.has(w: Wares, ware: Ware) -> bool {
+    for x in w.items() {
+        if x == ware { return true }
+    }
+    false
+}
+
+pub const NO_WARES: Wares = Wares { at: [.Log, .Log, .Log], n: 0 }
+
+/// What miners eat: any one of these per load of ore.
+pub const FOOD: Wares = Wares { at: [.Fish, .Meat, .Bread], n: 3 }
+
+pub fn one_ware(w: Ware) -> Wares { Wares { at: [w, .Log, .Log], n: 1 } }
+
+priv fn two_wares(a: Ware, b: Ware) -> Wares { Wares { at: [a, b, .Log], n: 2 } }
+
+/// A count per ware.
+@derive(Copy, Eq, Hash)
+pub struct Stock { pub n: [u32; 20] }
+
+pub const NO_STOCK: Stock = Stock { n: [0; 20] }
+
+pub fn Stock.of(items: [(Ware, u32)]) -> Stock {
+    let s = NO_STOCK
+    for it in items { s.n[it.0.idx()] += it.1 }
+    s
+}
+
+@inline
+pub fn Stock.at(s: Stock, w: Ware) -> u32 { s.n[w.idx()] }
+
+pub fn Stock.put(mut s: Stock, w: Ware, n: u32) { s.n[w.idx()] = n }
+
+pub fn Stock.gain(mut s: Stock, w: Ware) { s.n[w.idx()] += 1 }
+
+pub fn Stock.spend(mut s: Stock, w: Ware) { s.n[w.idx()] -= 1 }
+
+pub fn Stock.add(mut s: Stock, other: Stock) {
+    for i in 0..WARE_COUNT { s.n[i] += other.n[i] }
+}
+
+pub fn Stock.total(s: Stock) -> u32 {
+    let t: u32 = 0
+    for n in s.n { t += n }
+    t
+}
+
+/// Footprint class. Small and medium buildings take one node, large ones also the nodes to their
+/// west, east, north-west and north-east; mines go on mountains.
+@derive(Copy, Eq, Hash, Show)
+pub enum Size {
+    Small
+    Medium
+    Large
+    /// Headquarters occupies the central node and all six neighbours.
+    Castle
+    Mine
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum Category {
+    Storage
+    Materials
+    Food
+    Mining
+    Metal
+}
+
+/// In build menu order.
+pub const CATEGORIES: [Category; 5] = [.Materials, .Food, .Mining, .Metal, .Storage]
+
+pub fn Category.name(c: Category) -> str {
+    match c {
+        .Storage => "Logistics"
+        .Materials => "Wood & stone"
+        .Food => "Food"
+        .Mining => "Mines"
+        .Metal => "Metal"
+    }
+}
+
+/// What a field worker does at the spot they walk to.
+@derive(Copy, Eq, Hash, Show)
+pub enum FieldTask {
+    CutTree
+    PlantTree
+    Quarry
+    Fish
+    Hunt
+    /// Harvest ripe grain, or sow a new field if none is ripe.
+    Farm
+}
+
+/// One input slot: any of `wares`, up to `cap` of them in stock together.
+@derive(Copy, Eq)
+pub struct Input {
+    pub wares: Wares
+    pub cap: u32
+}
+
+/// A building's input slots, held inline like `Wares`.
+@derive(Copy, Eq)
+pub struct Inputs {
+    priv at: [Input; 2]
+    priv n: u8
+}
+
+pub fn Inputs.items(x: Inputs) -> [Input] { x.at[0..x.n.to_u64()] }
+
+pub const NO_INPUTS: Inputs = Inputs { at: [Input { wares: NO_WARES, cap: 0 }, Input { wares: NO_WARES, cap: 0 }], n: 0 }
+
+priv const MINE_FOOD: Inputs = Inputs { at: [Input { wares: FOOD, cap: 2 }, Input { wares: NO_WARES, cap: 0 }], n: 1 }
+
+priv fn one_input(w: Ware, cap: u32) -> Inputs {
+    Inputs { at: [Input { wares: one_ware(w), cap }, Input { wares: NO_WARES, cap: 0 }], n: 1 }
+}
+
+priv fn two_inputs(a: Ware, b: Ware, cap: u32) -> Inputs {
+    Inputs { at: [Input { wares: one_ware(a), cap }, Input { wares: one_ware(b), cap }], n: 2 }
+}
+
+@derive(Copy, Eq)
+pub enum Job {
+    /// Stores wares and hands them out (headquarters, storehouse).
+    Warehouse
+    /// District logistics office: no production; visiting it opens the settlement issue overview.
+    WorksOffice
+    /// The worker walks out within `radius` nodes, spends `work` ticks at the spot, rests `rest` ticks.
+    Field { task: FieldTask, radius: u32, work: u32, rest: u32 }
+    /// One of every input slot becomes the next of `outputs` (cycling) after `ticks`.
+    Produce { inputs: Inputs, outputs: Wares, ticks: u32 }
+    /// Digs `deposit` within `MINE_RADIUS` of the mine; every load eats one `FOOD`.
+    Mine { deposit: Deposit, output: Ware, ticks: u32 }
+    /// A dig site at a ruin: all its work is construction, one tier at a time (see `DigTier`).
+    /// Nothing happens while it stands finished.
+    Dig
+}
+
+/// How far around a mine its miners dig.
+pub const MINE_RADIUS: u32 = 2
+
+@derive(Copy)
+pub struct Spec {
+    pub size: Size
+    pub category: Category
+    pub planks: u32
+    pub stones: u32
+    pub job: Job
+    /// The worker needs a set of tools before starting.
+    pub tool: bool
+}
+
+@derive(Copy, Eq, Ord, Hash, Show, std.arena.Ordinal)
+pub enum BuildingKind {
+    Headquarters
+    Storehouse
+    Woodcutter
+    Forester
+    Quarry
+    Sawmill
+    Fisher
+    Hunter
+    Well
+    Farm
+    Mill
+    Bakery
+    PigFarm
+    Slaughterhouse
+    Brewery
+    DonkeyBreeder
+    CoalMine
+    IronMine
+    GoldMine
+    GraniteMine
+    IronSmelter
+    Toolmaker
+    Armory
+    Mint
+    WorksOffice
+    /// Staked beside a found ruin through the dig rules, never from the build menu.
+    DigSite
+}
+
+pub const KIND_COUNT: u64 = 26
+
+/// Saves store kinds by position: only append.
+pub const KINDS: [BuildingKind; 26] = [
+    .Headquarters,
+    .Storehouse,
+    .Woodcutter,
+    .Forester,
+    .Quarry,
+    .Sawmill,
+    .Fisher,
+    .Hunter,
+    .Well,
+    .Farm,
+    .Mill,
+    .Bakery,
+    .PigFarm,
+    .Slaughterhouse,
+    .Brewery,
+    .DonkeyBreeder,
+    .CoalMine,
+    .IronMine,
+    .GoldMine,
+    .GraniteMine,
+    .IronSmelter,
+    .Toolmaker,
+    .Armory,
+    .Mint,
+    .WorksOffice,
+    .DigSite,
+]
+
+/// One row per kind, in `KINDS` order. A dig site's row holds the materials of the first tier; its
+/// real bill is `Building.cost`. The toolmaker brings their own hammer, or a lost tool supply could
+/// never be rebuilt.
+priv const SPECS: [Spec; 26] = [
+    // Headquarters
+    Spec { size: .Castle, category: .Storage, planks: 0, stones: 0, tool: false, job: .Warehouse },
+    // Storehouse
+    Spec { size: .Medium, category: .Storage, planks: 3, stones: 3, tool: false, job: .Warehouse },
+    // Woodcutter
+    Spec { size: .Small, category: .Materials, planks: 2, stones: 0, tool: true, job: .Field { task: .CutTree, radius: 7, work: 50, rest: 30 } },
+    // Forester
+    Spec { size: .Small, category: .Materials, planks: 2, stones: 0, tool: true, job: .Field { task: .PlantTree, radius: 5, work: 40, rest: 50 } },
+    // Quarry
+    Spec { size: .Small, category: .Materials, planks: 2, stones: 0, tool: true, job: .Field { task: .Quarry, radius: 7, work: 70, rest: 30 } },
+    // Sawmill
+    Spec { size: .Medium, category: .Materials, planks: 2, stones: 2, tool: true, job: .Produce { inputs: one_input(.Log, 4), outputs: one_ware(.Plank), ticks: 80 } },
+    // Fisher
+    Spec { size: .Small, category: .Food, planks: 2, stones: 0, tool: true, job: .Field { task: .Fish, radius: 7, work: 90, rest: 40 } },
+    // Hunter
+    Spec { size: .Small, category: .Food, planks: 2, stones: 0, tool: true, job: .Field { task: .Hunt, radius: 10, work: 40, rest: 60 } },
+    // Well
+    Spec { size: .Small, category: .Food, planks: 2, stones: 0, tool: false, job: .Produce { inputs: NO_INPUTS, outputs: one_ware(.Water), ticks: 70 } },
+    // Farm
+    Spec { size: .Large, category: .Food, planks: 3, stones: 3, tool: true, job: .Field { task: .Farm, radius: 4, work: 60, rest: 40 } },
+    // Mill
+    Spec { size: .Medium, category: .Food, planks: 2, stones: 2, tool: false, job: .Produce { inputs: one_input(.Grain, 4), outputs: one_ware(.Flour), ticks: 90 } },
+    // Bakery
+    Spec { size: .Medium, category: .Food, planks: 2, stones: 2, tool: true, job: .Produce { inputs: two_inputs(.Flour, .Water, 4), outputs: one_ware(.Bread), ticks: 100 } },
+    // PigFarm
+    Spec { size: .Medium, category: .Food, planks: 3, stones: 2, tool: false, job: .Produce { inputs: two_inputs(.Grain, .Water, 4), outputs: one_ware(.Pig), ticks: 200 } },
+    // Slaughterhouse
+    Spec { size: .Medium, category: .Food, planks: 2, stones: 2, tool: true, job: .Produce { inputs: one_input(.Pig, 4), outputs: one_ware(.Meat), ticks: 80 } },
+    // Brewery
+    Spec { size: .Medium, category: .Food, planks: 2, stones: 2, tool: false, job: .Produce { inputs: two_inputs(.Grain, .Water, 4), outputs: one_ware(.Beer), ticks: 100 } },
+    // DonkeyBreeder
+    Spec { size: .Medium, category: .Storage, planks: 3, stones: 2, tool: false, job: .Produce { inputs: two_inputs(.Grain, .Water, 4), outputs: one_ware(.Donkey), ticks: 300 } },
+    // CoalMine
+    Spec { size: .Mine, category: .Mining, planks: 4, stones: 0, tool: true, job: .Mine { deposit: .Coal, output: .Coal, ticks: 120 } },
+    // IronMine
+    Spec { size: .Mine, category: .Mining, planks: 4, stones: 0, tool: true, job: .Mine { deposit: .Iron, output: .IronOre, ticks: 120 } },
+    // GoldMine
+    Spec { size: .Mine, category: .Mining, planks: 4, stones: 0, tool: true, job: .Mine { deposit: .Gold, output: .Gold, ticks: 140 } },
+    // GraniteMine
+    Spec { size: .Mine, category: .Mining, planks: 4, stones: 0, tool: true, job: .Mine { deposit: .Granite, output: .Stone, ticks: 100 } },
+    // IronSmelter
+    Spec { size: .Medium, category: .Metal, planks: 2, stones: 2, tool: true, job: .Produce { inputs: two_inputs(.IronOre, .Coal, 4), outputs: one_ware(.Iron), ticks: 120 } },
+    // Toolmaker
+    Spec { size: .Medium, category: .Metal, planks: 2, stones: 2, tool: false, job: .Produce { inputs: two_inputs(.Iron, .Plank, 4), outputs: one_ware(.Tools), ticks: 140 } },
+    // Armory
+    Spec { size: .Medium, category: .Metal, planks: 2, stones: 2, tool: true, job: .Produce { inputs: two_inputs(.Iron, .Coal, 4), outputs: two_wares(.Sword, .Shield), ticks: 140 } },
+    // Mint
+    Spec { size: .Medium, category: .Metal, planks: 2, stones: 2, tool: true, job: .Produce { inputs: two_inputs(.Gold, .Coal, 4), outputs: one_ware(.Coin), ticks: 140 } },
+    // WorksOffice
+    Spec { size: .Small, category: .Storage, planks: 2, stones: 1, tool: false, job: .WorksOffice },
+    // DigSite
+    Spec { size: .Small, category: .Storage, planks: 4, stones: 2, tool: false, job: .Dig },
+]
+
+/// Everything the player can build from the build menu (all but the headquarters and dig sites,
+/// which are staked at ruins).
+pub fn BuildingKind.placeable(k: BuildingKind) -> bool { !(k is .Headquarters | .DigSite) }
+
+pub fn BuildingKind.spec(k: BuildingKind) -> Spec { SPECS[k.index()] }
+
+@inline
+pub fn BuildingKind.job(k: BuildingKind) -> Job { SPECS[k.index()].job }
+
+/// The worker needs a set of tools.
+@inline
+pub fn BuildingKind.needs_tool(k: BuildingKind) -> bool { SPECS[k.index()].tool }
+
+pub fn BuildingKind.name(k: BuildingKind) -> str {
+    match k {
+        .Headquarters => "Headquarters"
+        .Storehouse => "Storehouse"
+        .Woodcutter => "Woodcutter"
+        .Forester => "Forester"
+        .Quarry => "Quarry"
+        .Sawmill => "Sawmill"
+        .Fisher => "Fisher"
+        .Hunter => "Hunter"
+        .Well => "Well"
+        .Farm => "Farm"
+        .Mill => "Mill"
+        .Bakery => "Bakery"
+        .PigFarm => "Pig farm"
+        .Slaughterhouse => "Slaughterhouse"
+        .Brewery => "Brewery"
+        .DonkeyBreeder => "Donkey breeder"
+        .CoalMine => "Coal mine"
+        .IronMine => "Iron mine"
+        .GoldMine => "Gold mine"
+        .GraniteMine => "Granite mine"
+        .IronSmelter => "Iron smelter"
+        .Toolmaker => "Toolmaker"
+        .Armory => "Armory"
+        .Mint => "Mint"
+        .WorksOffice => "Works office"
+        .DigSite => "Dig site"
+    }
+}
+
+@inline
+pub fn BuildingKind.size(k: BuildingKind) -> Size { SPECS[k.index()].size }
+
+pub fn BuildingKind.cost(k: BuildingKind) -> Stock {
+    let s = k.spec()
+    Stock.of([(.Plank, s.planks), (.Stone, s.stones)])
+}
+
+@inline
+pub fn BuildingKind.is_warehouse(k: BuildingKind) -> bool { k is .Headquarters | .Storehouse }
+
+/// A finished building of this kind waits for its worker to walk in from a warehouse (#39).
+/// Storehouses, the Works Office and dig sites are staffed the moment they are finished.
+pub fn BuildingKind.worker_walks_in(k: BuildingKind) -> bool { !(k.job() is .Warehouse | .WorksOffice | .Dig) }
+
+/// Input slots: what the building asks carriers for while it runs.
+@inline
+pub fn BuildingKind.inputs(k: BuildingKind) -> Inputs {
+    match k.job() {
+        .Produce { inputs, .. } => inputs
+        .Mine { .. } => MINE_FOOD
+        _ => NO_INPUTS
+    }
+}
+
+/// What comes out (for the build menu and the inspector).
+pub fn BuildingKind.outputs(k: BuildingKind) -> Wares {
+    match k.job() {
+        .Warehouse | .WorksOffice | .Dig => NO_WARES
+        .Produce { outputs, .. } => outputs
+        .Field { task, .. } => match task {
+            .CutTree => one_ware(.Log)
+            .PlantTree => NO_WARES
+            .Quarry => one_ware(.Stone)
+            .Fish => one_ware(.Fish)
+            .Hunt => one_ware(.Meat)
+            .Farm => one_ware(.Grain)
+        }
+        .Mine { output, .. } => one_ware(output)
+    }
+}
+
+/// Typical ticks per ware made (per sapling planted for the forester), counting the field worker's
+/// walk out and back and their rest; `None` for warehouses. Ignores waiting for inputs and, for
+/// farms, the grain ripening (enough fields hide it).
+pub fn BuildingKind.cycle_ticks(k: BuildingKind) -> Option<u32> {
+    match k.job() {
+        .Warehouse | .WorksOffice | .Dig => .None
+        .Produce { ticks, .. } => .Some(ticks)
+        .Mine { ticks, .. } => .Some(ticks)
+        .Field { task, radius, work, rest } => {
+            // Targets lie about two thirds of the radius away on average; fields are spread over
+            // the whole radius, and each grain takes two trips (sow, then harvest).
+            let farm = task == .Farm
+            let steps = if farm { radius } else { (2 * radius + 2) / 3 }
+            let trip = 2 * steps * STEP_TICKS + work + rest
+            .Some(if farm { 2 * trip } else { trip })
+        }
+    }
+}
+
+/// Ticks of building work once all materials are on site.
+pub fn BuildingKind.build_ticks(k: BuildingKind) -> u32 {
+    match k.size() {
+        .Small => 120
+        .Medium => 180
+        .Large | .Castle => 260
+        .Mine => 160
+    }
+}
+
+/// One of the three digs at a ruin's site, dug in order (#17). Tier `t` can be posted once `t`
+/// ruins are found and tier `t - 1` is finished at the same ruin.
+@derive(Copy)
+pub struct DigTier {
+    pub cost: Stock
+    /// Ticks of work once the whole bill is on site.
+    pub ticks: u32
+}
+
+pub const DIG_TIER_COUNT: u8 = 3
+
+priv const DIG_TIERS: [DigTier; 3] = [
+    DigTier { cost: Stock.of([(.Plank, 4), (.Stone, 2), (.Bread, 1)]), ticks: 30 * TICKS_PER_SECOND },
+    DigTier { cost: Stock.of([(.Plank, 6), (.Stone, 4), (.Tools, 2), (.Bread, 2)]), ticks: 60 * TICKS_PER_SECOND },
+    DigTier { cost: Stock.of([(.Plank, 8), (.Stone, 8), (.Iron, 4), (.Bread, 4), (.Coin, 2)]), ticks: 90 * TICKS_PER_SECOND },
+]
+
+/// Tier `t`, counted from 1.
+pub fn DigTier.of(t: u8) -> DigTier { DIG_TIERS[t.to_u64() - 1] }
+
+/// The name of tier `t`, counted from 1.
+pub fn dig_tier_name(t: u8) -> str {
+    match t {
+        1 => "Shallow cut"
+        2 => "Buried gallery"
+        _ => "Deep vault"
+    }
+}

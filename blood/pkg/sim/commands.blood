@@ -1,0 +1,263 @@
+/// Player input, and the construction it causes.
+namespace sim
+
+/// Player input. In a lockstep multiplayer game these are the only things sent over the network.
+@derive(Copy, Eq)
+pub enum Command {
+    PlaceFlag { node: u32 }
+    BuildRoad { from: u32, to: u32 }
+    PlaceBuilding { kind: BuildingKind, node: u32 }
+    KeepAll { ware: Ware, on: bool }
+    /// The player saw the ruin covering this node (any node of its footprint). Idempotent.
+    DiscoverRuin { node: u32 }
+    /// Post the next dig tier at a dig site (a building id) whose current tier is finished.
+    PostDig { site: u32 }
+    /// The game checks the walker's aim and landing before requesting a trip.
+    Travel { from: Portal, to: Portal }
+    /// Producers of `ware` pause once the warehouses together hold `target` (0 to
+    /// `MAX_STOCK_TARGET`). Turns **Keep all** off for that ware.
+    SetStockTarget { ware: Ware, target: u32 }
+}
+
+/// A command the rules don't allow, with the reason to show the player.
+@derive(Eq, Show)
+pub struct Refused { pub why: str }
+
+/// Whether dig tier `tier` may be posted at the ruin centred on `ruin`: enough ruins found and the
+/// tier before finished there.
+pub fn World.check_dig(w: World, ruin: u32, tier: u8) fails { Refused } {
+    if !has_sorted(w.found, ruin) { fail Refused { why: "This ruin hasn't been found yet" } }
+    if tier > DIG_TIER_COUNT { fail Refused { why: "Every dig at this ruin is done" } }
+    if w.found.len() < tier { fail Refused { why: "Find more ruins to unlock the next dig" } }
+    let done = match w.dig_site(ruin) {
+        .Some(s) => w.buildings[s].digs_done()
+        .None => 0
+    }
+    if done + 1 != tier { fail Refused { why: "The dig before this one isn't finished" } }
+}
+
+pub fn World.apply(mut w: World, cmd: Command) fails { Refused } {
+    match cmd {
+        .KeepAll { ware, on } => {
+            if ware.always_kept() { fail Refused { why: "Building materials are always kept" } }
+            w.stock_target.put(ware, if on { KEEP_ALL } else { STOCK_TARGET })
+        }
+        .SetStockTarget { ware, target } => {
+            if ware.always_kept() { fail Refused { why: "Building materials are always kept" } }
+            if target > MAX_STOCK_TARGET { fail Refused { why: "Stock target too high: use Keep all to lift the limit" } }
+            w.stock_target.put(ware, target)
+        }
+        .PlaceFlag(n) => {
+            if !w.can_place_flag(n) { fail Refused { why: "Can't place a flag here (too close to another flag?)" } }
+            let _ = flag_or_split(mut w, n)
+        }
+        .BuildRoad { from, to } => {
+            let .Some(tail) = w.find_road_path(from, to) else { fail Refused { why: "No valid road path" } }
+            let fa = flag_or_split(mut w, from)
+            let fb = flag_or_split(mut w, to)
+            let path: Vec<u32> = Vec.with_capacity(tail.len() + 1)
+            path.push(from)
+            for n in tail { path.push(n) }
+            add_road(mut w, path, fa, fb)
+        }
+        .DiscoverRuin(n) => {
+            let .Some(r) = w.ruins.at(n) else { fail Refused { why: "There is no ruin here" } }
+            let centre = r.node
+            let _ = insert_sorted(mut w.found, centre)
+        }
+        .Travel { from, to } => {
+            if w.portal_cooldown > 0 { fail Refused { why: "The portals are recharging" } }
+            let open = w.portals()
+            if from == to || !open.contains(from) || !open.contains(to) { fail Refused { why: "Choose two different open portals" } }
+            w.portal_cooldown = PORTAL_COOLDOWN
+        }
+        .PostDig(site) => {
+            if site >= w.buildings.len() { fail Refused { why: "No such building" } }
+            let .Some(dig) = w.buildings[site].dig else { fail Refused { why: "Not a dig site" } }
+            if !w.buildings[site].is_active() { fail Refused { why: "The current dig isn't finished yet" } }
+            w.check_dig(dig.ruin, dig.tier + 1)?
+            w.buildings[site].dig = .Some(Dig { ruin: dig.ruin, tier: dig.tier + 1 })
+            w.buildings[site].state = NEW_SITE
+        }
+        .PlaceBuilding { kind, node } => {
+            if kind == .Headquarters { fail Refused { why: "Only one headquarters" } }
+            let dig: Option<Dig> = .None
+            if kind == .DigSite {
+                let .Some(ruin) = w.dig_ruin_near(node) else { fail Refused { why: "Choose a found ruin without a dig" } }
+                w.check_dig(ruin, 1)?
+                dig = .Some(Dig { ruin, tier: 1 })
+            } else if !w.can_place(kind, node) {
+                fail Refused {
+                    why: match kind.size() {
+                        .Mine => "Mines go on a free mountain spot"
+                        .Large | .Castle => "Not enough room for a large building here"
+                        .Medium => "Not enough room for a medium building here"
+                        .Small => "Can't build here"
+                    }
+                }
+            }
+            let b = place_building(mut w, kind, node)
+            w.buildings[b].dig = dig
+        }
+    }
+}
+
+/// `apply` for callers that only ask whether it worked.
+pub fn World.try_apply(mut w: World, cmd: Command) -> bool {
+    try {
+        w.apply(cmd)?
+        true
+    } catch {
+        Refused { .. } => false
+    }
+}
+
+priv fn place_flag(mut w: World, n: u32) -> u32 {
+    let id = w.flags.len().to_u32()
+    w.flags.push(Flag { node: n, goods: [], roads: [], building: .None, waiting: [] })
+    w.map.object.set(n, .Flag(id))
+    id
+}
+
+/// The flag at `n`: the one there, or a new one, which splits the road it lands on.
+priv fn flag_or_split(mut w: World, n: u32) -> u32 {
+    if w.flag_at(n) is .Some(f) { return f }
+    if w.map.road[n] is .Some(r) { return split_road(mut w, r, n) }
+    place_flag(mut w, n)
+}
+
+/// Puts a building where the caller checked it fits.
+priv fn place_building(mut w: World, kind: BuildingKind, n: u32) -> u32 {
+    let gate = w.building_gate(kind, n)
+    assert gate.is_some()
+    let flag = flag_or_split(mut w, gate ?? n)
+    let id = w.buildings.len().to_u32()
+    w.flags[flag].building = .Some(id)
+    w.map.object.set(n, .Building(id))
+    for x in w.footprint(kind.size(), n) { w.map.object.set(x, .Building(id)) }
+    w.buildings.push(Building {
+        kind
+        node: n
+        flag
+        state: NEW_SITE
+        completed_at: 0
+        stock: NO_STOCK
+        incoming: NO_STOCK
+        output: []
+        staffed: false
+        worker: .None
+        work_timer: 0
+        cycles: 0
+        exhausted: false
+        dig: .None
+    })
+    id
+}
+
+/// A carrier waiting in the middle of road `r`.
+priv fn hire_carrier(mut w: World, r: u32) {
+    let mid = w.roads[r].path.len() / 2
+    let pos = w.roads[r].path[mid]
+    w.roads[r].carrier = w.carriers.len().to_u32()
+    w.carriers.push(new_carrier(r, pos, mid, false))
+}
+
+priv fn add_road(mut w: World, move path: Vec<u32>, fa: u32, fb: u32) {
+    let r = w.roads.len().to_u32()
+    for i in 1..path.len() - 1 { w.map.road[path[i]] = .Some(r) }
+    w.flags[fa].roads.push(r)
+    w.flags[fb].roads.push(r)
+    w.roads.push(Road { path, ends: [fa, fb], carrier: 0, donkey: .None, load: 0 })
+    hire_carrier(mut w, r)
+}
+
+/// While a road is being split: no carrier yet.
+priv const NOBODY: u32 = 4_294_967_295
+
+/// Put a flag in the middle of a road: the road becomes two roads, each with its own carrier.
+/// A donkey stays on the half it is on.
+priv fn split_road(mut w: World, r: u32, n: u32) -> u32 {
+    let old = w.roads[r].path.clone()
+    let k = index_in(old, n) ?? old.len()
+    let a = w.roads[r].ends[0]
+    let b = w.roads[r].ends[1]
+    let crew: Vec<u32> = [w.roads[r].carrier]
+    if w.roads[r].donkey is .Some(d) { crew.push(d) }
+    w.map.road[n] = .None
+    let f = place_flag(mut w, n)
+    let r2 = w.roads.len().to_u32()
+    for i in k + 1..old.len() - 1 { w.map.road[old[i]] = .Some(r2) }
+    if index_in(w.flags[b].roads, r) is .Some(slot) { w.flags[b].roads[slot] = r2 }
+    w.flags[f].roads = [r, r2]
+    let load = w.roads[r].load / 2
+    w.roads[r].path = piece(old, 0, k + 1, false)
+    w.roads[r].ends = [a, f]
+    w.roads[r].carrier = NOBODY
+    w.roads[r].donkey = .None
+    w.roads[r].load = load
+    w.roads.push(Road { path: piece(old, k, old.len(), false), ends: [f, b], carrier: NOBODY, donkey: .None, load })
+    for ci in crew {
+        // A donkey still on its way joins the first half; it re-plans its walk below.
+        let joining = w.carriers[ci].job == .Joining
+        let road = r
+        let idx: u64 = 0
+        if !joining {
+            release_carrier(mut w, ci, f)
+            idx = index_in(old, w.carriers[ci].walker.pos) ?? k
+            if idx > k {
+                road = r2
+                idx -= k
+            }
+        }
+        w.carriers[ci].road = road
+        w.carriers[ci].idx = idx
+        if w.carriers[ci].donkey { w.roads[road].donkey = .Some(ci) } else { w.roads[road].carrier = ci }
+        if joining { rejoin(mut w, ci) }
+    }
+    if w.roads[r].carrier == NOBODY { hire_carrier(mut w, r) }
+    if w.roads[r2].carrier == NOBODY { hire_carrier(mut w, r2) }
+    reroute_flag(mut w, a)
+    reroute_flag(mut w, b)
+    reroute_flag(mut w, f)
+    reroute_recruits(mut w)
+    f
+}
+
+/// Re-plan a joining donkey's walk along the roads to the middle of its road, from where it will
+/// stand once its current step is done. A donkey off the roads (one loaded from a save made before
+/// #54, on its old cross-country path) keeps its path.
+priv fn rejoin(mut w: World, ci: u32) {
+    let path = w.route_to_road(w.carriers[ci].walker.stop_node(), w.carriers[ci].road)
+    if path is .Some(p) { reroute_walker(mut w.carriers[ci].walker, p.clone()) }
+}
+
+/// Cancel whatever a carrier was doing; a carried good is dropped at flag `f`.
+priv fn release_carrier(mut w: World, ci: u32, f: u32) {
+    for flag in mut w.flags { drop_id(mut flag.waiting, ci) }
+    if w.carriers[ci].job is .Fetch { good, .. } && w.goods.find(good) is .Some(g) { w.goods.vals[g].reserved = false }
+    if w.carriers[ci].carrying is .Some(gid) {
+        w.carriers[ci].carrying = .None
+        w.flags[f].goods.push(gid)
+        let g = w.goods.pos(gid)
+        w.goods.vals[g].flag = .Some(f)
+        w.goods.vals[g].reserved = false
+        w.goods.vals[g].next_road = .None
+    }
+    stop_walker(mut w.carriers[ci].walker)
+    w.carriers[ci].job = .Idle
+}
+
+/// Re-plan every recruit's walk along the roads after the road network changed, from where they will
+/// stand once their current step is done. One stepping in at its building's door keeps going.
+priv fn reroute_recruits(mut w: World) {
+    for i in 0..w.recruits.len() {
+        let b = w.recruits[i].building
+        let node = w.buildings[b].node
+        let route = w.road_route(w.recruits[i].walker.stop_node(), w.buildings[b].flag)
+        if route is .Some(found) {
+            let path = found.clone()
+            path.push(node)
+            reroute_walker(mut w.recruits[i].walker, path)
+        }
+    }
+}

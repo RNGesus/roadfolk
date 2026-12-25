@@ -1,0 +1,411 @@
+/// Landmark ruins: one per region outside the seat, left by whoever lived here before the settlers.
+///
+/// Like regions, ruins are derived from the permanent landscape, the seed and the headquarters,
+/// never stored: old saves gain them on load and the save format stays the same. A ruin is fixed
+/// scenery. Only the ruin's own excavation and shrine delivery flag may occupy its footprint.
+namespace sim
+
+@derive(Copy, Eq, Hash, Show)
+pub enum RuinKind {
+    /// Highland: a tapered tower with a broken crown hovering above it.
+    Watchtower
+    /// Lakeshore: two pillars under a broken ring, standing half in the water.
+    HarbourLight
+    /// Woodland: a split arch over a sealed round door.
+    Shrine
+    /// Meadow: six uprights and two fallen stones in a ring, two capstones floating above them.
+    StoneRing
+}
+
+pub const RUIN_KINDS: [RuinKind; 4] = [.Watchtower, .HarbourLight, .Shrine, .StoneRing]
+
+/// The ruin a region of this kind gets, if any (the seat has the headquarters).
+pub fn RuinKind.from_region(home: RegionKind) -> Option<RuinKind> {
+    match home {
+        .Seat => .None
+        .Highland => .Some(.Watchtower)
+        .Lakeshore => .Some(.HarbourLight)
+        .Woodland => .Some(.Shrine)
+        .Meadow => .Some(.StoneRing)
+    }
+}
+
+/// Siting radius. A shrine occupies only part of its outer ring.
+pub fn RuinKind.radius(k: RuinKind) -> u32 {
+    match k {
+        // The shrine includes the whole yard, with a rear wall over 45 walk units from the centre
+        // (more than two 18-unit steps).
+        .Shrine => 3
+        .StoneRing => 2
+        _ => 1
+    }
+}
+
+/// Steps from the centre node to the ring the portal arch stands on (`Ruin.arch`): just outside the
+/// footprint, or a step further out at the stone ring, whose fallen stones lie past its footprint
+/// (up to 48 walk units from the centre).
+pub fn RuinKind.arch_ring(k: RuinKind) -> u32 { if k == .StoneRing { k.radius() + 2 } else { k.radius() + 1 } }
+
+/// The landmark's title, for a region root such as "Randoja".
+pub fn RuinKind.title(k: RuinKind, root: str) -> str {
+    match k {
+        .Watchtower => "the Tower of $root"
+        .HarbourLight => "the Beacon of $root"
+        .Shrine => "the Shrine of $root"
+        .StoneRing => "the Stones of $root"
+    }
+}
+
+pub struct Ruin {
+    pub kind: RuinKind
+    /// The region's id.
+    pub region_id: u8
+    /// The centre of the footprint, where the model stands.
+    pub node: u32
+    /// Occupied ground, centre first.
+    pub footprint: Vec<u32>
+    pub name: str
+    /// How many ruins of the same kind the map has before this one (0 for the first). Each repeat
+    /// of a kind gets its own accent colour, so no two landmarks look alike.
+    pub variant: u8
+    /// The tile kept clear for the ruin's portal arch (#18): just outside the footprint
+    /// (`RuinKind.arch_ring`), on the side nearest the headquarters. As at `Ruins.hq_arch`, nothing
+    /// may be built, flagged or planted there, and a road may pass under. `None` if no tile round
+    /// the ruin fits.
+    pub arch: Option<u32>
+}
+
+/// The shrine entrance is two rows in front of its centre, inside the reserved yard.
+pub fn Ruin.shrine_entry(r: Ruin, map: Map) -> Option<u32> { if r.kind == .Shrine { .Some(r.node + 2 * map.w) } else { .None } }
+
+/// In the per-node ruin tables: no ruin here.
+priv const NO_RUIN: u8 = 255
+
+pub struct Ruins {
+    priv list: Vec<Ruin>
+    /// Index into `list` per node, for the nodes a ruin covers.
+    priv by_node: Vec<u8>
+    /// Keep the original discs for portal siting and wildlife. Changing animal paths would shift the
+    /// random sequence shared with the economy.
+    priv siting: Vec<u8>
+    /// The tile beside the headquarters kept clear for its portal's arch (#18).
+    priv hq_arch: Option<u32>
+    /// Per node, whether it is the headquarters' or a ruin's arch tile.
+    priv arches: Vec<bool>
+}
+
+/// No ruins at all: a world still being put together.
+pub fn Ruins.none() -> Ruins { Ruins { list: [], by_node: [], siting: [], hq_arch: .None, arches: [] } }
+
+pub fn Ruins.all(r: Ruins) -> [Ruin] { r.list }
+
+/// The ruin covering `n`, if any.
+pub fn Ruins.at(r: Ruins, n: u32) -> Option<view Ruin> { if r.blocks_road(n) { .Some(r.list[r.by_node[n]]) } else { .None } }
+
+/// Block ordinary building, flag and planting commands on the landmark and portal tiles.
+pub fn Ruins.blocks(r: Ruins, n: u32) -> bool { r.blocks_road(n) || (n < r.arches.len() && r.arches[n]) }
+
+/// No road may run here: a ruin's footprint. A road may pass under a portal's arch, so an arch is
+/// never in the way of one.
+pub fn Ruins.blocks_road(r: Ruins, n: u32) -> bool { n < r.by_node.len() && r.by_node[n] != NO_RUIN }
+
+/// Where the headquarters' portal arch stands: two steps west or east of the headquarters, on the
+/// side away from its flag and never beside the flag. Kept clear of buildings, flags and trees from
+/// the start so the arch never moves; roads may pass under it. Derived like the ruins: from the
+/// generated landscape, so a world keeps the same tile across saves. In an older save that has
+/// built, flagged or planted there, the next candidate still clear; `None` if none is.
+pub fn Ruins.hq_arch(r: Ruins) -> Option<u32> { r.hq_arch }
+
+/// No animal appears here.
+pub fn Ruins.animal_blocked(r: Ruins, n: u32) -> bool {
+    (n < r.siting.len() && r.siting[n] != NO_RUIN) || (n < r.arches.len() && r.arches[n])
+}
+
+/// Animals grazing inside a siting disc when the ruin appears may walk outwards.
+pub fn Ruins.can_step(r: Ruins, map: Map, from: u32, to: u32) -> bool {
+    if to >= r.siting.len() || r.siting[to] == NO_RUIN { return true }
+    let centre = r.list[r.siting[to]].node
+    map.dist(to, centre) > map.dist(from, centre)
+}
+
+/// The ruins of a newly generated world, from its untouched objects (before the headquarters) and
+/// deposits.
+pub fn Ruins.from_new(w: World, pristine: [Object]) -> Ruins { derive_ruins(w, pristine, w.map.resource) }
+
+/// The ruins of a loaded world. The untouched objects and deposits come from regenerating its map,
+/// so neither what was built nor what was mined before saving moves a ruin (#100). A ruin whose
+/// footprint an older save has occupied or reserved for planting is left out.
+pub fn Ruins.from_loaded(w: World) -> Ruins {
+    let fresh = Map.generate(w.map.w, w.map.h, w.seed)
+    if fresh.terrain == w.map.terrain && fresh.height == w.map.height {
+        derive_ruins(w, fresh.object.cells, fresh.resource)
+    } else {
+        derive_ruins(w, w.map.object.cells, w.map.resource)
+    }
+}
+
+@derive(Copy)
+priv struct Taken {
+    node: u32
+    kind: RuinKind
+}
+
+/// `pristine` and `deposits` are the objects and resources the map was generated with.
+priv fn derive_ruins(w: World, pristine: [Object], deposits: [Resource]) -> Ruins {
+    let map = w.map
+    let hq = w.buildings[w.hq].node
+    let regions = w.regions()
+    let planting = planting_sites(w)
+    let list: Vec<Ruin> = []
+    // Every site chosen so far, kept even when its ruin is left out below, so that what an older
+    // save put on one ruin never moves another.
+    let taken: Vec<Taken> = []
+    for place in regions.places {
+        let .Some(kind) = RuinKind.from_region(place.kind) else { continue }
+        let site = RuinSite { map, pristine, deposits, regions, hq, seed: w.seed, region_id: place.id, kind }
+        let .Some(node) = best_ruin_site(site, taken) else { continue }
+        let variant = taken.count({ t => t.kind == kind })
+        taken.push(Taken { node, kind })
+        let footprint = disc(map, node, kind.radius())
+        if kind == .Shrine {
+            // Keep the rear wall and left shoulder, freeing the unused approach.
+            let c = map.xy(node)
+            footprint.retain { n =>
+                let p = map.xy(n)
+                map.dist(node, n) <= 2 || p.1 + 3 == c.1 || (p.1 + 2 == c.1 && p.0 < c.0)
+            }
+        }
+        let ruin = Ruin { kind, region_id: place.id, node, footprint, name: kind.title(place.root), variant: variant.to_u8(), arch: .None }
+        if yard_clear(w, ruin, planting) { list.push(ruin) }
+    }
+    let nodes = map.len().to_u64()
+    let by_node: Vec<u8> = Vec.filled(nodes, NO_RUIN)
+    let siting: Vec<u8> = Vec.filled(nodes, NO_RUIN)
+    for i in 0..list.len() {
+        for n in list[i].footprint { by_node[n] = i.to_u8() }
+        for n in disc(map, list[i].node, list[i].kind.radius()) { siting[n] = i.to_u8() }
+    }
+    let arches: Vec<bool> = Vec.filled(nodes, false)
+    let hq_arch = site_hq_arch(w, pristine, siting, planting)
+    if hq_arch is .Some(n) { arches[n] = true }
+    for i in 0..list.len() {
+        let arch = site_ruin_arch(w, pristine, siting, arches, planting, list[i])
+        list[i].arch = arch
+        if arch is .Some(n) { arches[n] = true }
+    }
+    Ruins { list, by_node, siting, hq_arch, arches }
+}
+
+/// Earlier saves can have unrelated occupants in a ruin's yard, or a forester or farmer on the way to
+/// plant. Only this ruin's own excavation and its entrance flag belong inside. A hunt in the yard
+/// leaves nothing behind, so it doesn't count (#113).
+priv fn yard_clear(w: World, ruin: Ruin, planting: [bool]) -> bool {
+    let dig = w.dig_site(ruin.node)
+    for n in ruin.footprint {
+        if planting[n] || w.map.road[n] is .Some(_) { return false }
+        let ok = match w.map.at(n) {
+            .None => true
+            .Building(b) => dig == .Some(b)
+            .Flag(f) => ruin.shrine_entry(w.map) == .Some(n) && dig is .Some(b) && w.buildings[b].flag == f
+            _ => false
+        }
+        if !ok { return false }
+    }
+    true
+}
+
+/// Per node, whether a worker is out to leave something there: a forester's sapling or a farmer's
+/// field. Only these work sites keep a ruin or an arch off a tile in a loaded save. Other workers
+/// reserve their target too, but take from it or leave it as it was: a hunter reserves the tile its
+/// prey waits on for the whole hunt, and animals may wait on an arch (#113).
+priv fn planting_sites(w: World) -> Vec<bool> {
+    let sites: Vec<bool> = Vec.filled(w.map.len().to_u64(), false)
+    for k in w.workers {
+        if k.kind.job() is .Field { task, .. } && task is .PlantTree | .Farm && k.target is .Some(t) && w.reserved[t] { sites[t] = true }
+    }
+    sites
+}
+
+/// See `Ruins.hq_arch`. Candidates come from the landscape and the headquarters alone, in a fixed
+/// order; only an older save's buildings, flags, plantings or planting sites can rule one out.
+priv fn site_hq_arch(w: World, pristine: [Object], siting: [u8], planting: [bool]) -> Option<u32> {
+    let map = w.map
+    let hq = w.buildings[w.hq].node
+    let flag = w.flags[w.hq_flag()].node
+    let hy = map.xy(hq).1.to_i32()
+    let best: Option<u32> = .None
+    let best_key = std.u64.MAX
+    for n in disc(map, hq, 2) {
+        let away = map.dist(n, flag)
+        if map.dist(n, hq) != 2 || away < 2 || !map.is_interior(n) || map.terrain[n] != .Grass { continue }
+        if pristine[n] != .None || siting[n] != NO_RUIN || map.at(n) != .None || planting[n] { continue }
+        // Level with the headquarters first, then far from the flag, then in node order.
+        let rows = (map.xy(n).1.to_i32() - hy).abs().to_u64()
+        let key = rows << 40 | (255 - away.to_u64()) << 32 | n.to_u64()
+        if key < best_key {
+            best = .Some(n)
+            best_key = key
+        }
+    }
+    best
+}
+
+/// See `Ruin.arch`. As for `site_hq_arch`, candidates come from the landscape alone, in a fixed
+/// order: dry ground (grass, or a watchtower's mountainside) whose neighbours are dry too, so the
+/// arch and its landing stand clear of the water, outside every footprint and on no other arch's
+/// tile. Spots with no tree or rock just outside them, where the opening faces and a trip lands,
+/// come first, then the nearest the headquarters.
+priv fn site_ruin_arch(w: World, pristine: [Object], siting: [u8], arches: [bool], planting: [bool], ruin: Ruin) -> Option<u32> {
+    let map = w.map
+    let hq = w.buildings[w.hq].node
+    let ring = ruin.kind.arch_ring()
+    let best: Option<u32> = .None
+    let best_key = std.u64.MAX
+    for n in disc(map, ruin.node, ring) {
+        if map.dist(n, ruin.node) != ring || !map.is_interior(n) || map.terrain[n] == .Water { continue }
+        if pristine[n] != .None || siting[n] != NO_RUIN || arches[n] || map.at(n) != .None || planting[n] { continue }
+        let near = map.neighbors(n)
+        let dry = true
+        let open = true
+        for o in near.items() {
+            if map.terrain[o] == .Water { dry = false }
+            if map.dist(o, ruin.node) > ring && (pristine[o] != .None || siting[o] != NO_RUIN) { open = false }
+        }
+        if !dry { continue }
+        let key = bit(!open) << 62 | map.dist(n, hq).to_u64() << 32 | n.to_u64()
+        if key < best_key {
+            best = .Some(n)
+            best_key = key
+        }
+    }
+    best
+}
+
+priv struct RuinSite {
+    map: view Map
+    pristine: [Object]
+    /// Untouched deposits, so a mine that has used one up doesn't move the ruin (#100).
+    deposits: [Resource]
+    regions: view Regions
+    hq: u32
+    seed: u64
+    region_id: u8
+    kind: RuinKind
+}
+
+@derive(Copy)
+priv struct RuinRules {
+    from_hq: u32
+    spacing: u32
+    spread: u32
+    in_region: bool
+}
+
+/// Rules from strict to lenient: the first that leaves any spot wins. The last is for shrines only:
+/// across the shrine's wider yard the outer ground can vary more than the slab's footing.
+priv const RUIN_PASSES: [RuinRules; 4] = [
+    RuinRules { from_hq: 10, spacing: 10, spread: 2, in_region: true },
+    RuinRules { from_hq: 9, spacing: 8, spread: 3, in_region: true },
+    RuinRules { from_hq: 8, spacing: 6, spread: 4, in_region: false },
+    RuinRules { from_hq: 8, spacing: 6, spread: 8, in_region: false },
+]
+
+priv fn best_ruin_site(s: RuinSite, taken: [Taken]) -> Option<u32> {
+    let passes: u64 = if s.kind == .Shrine { 4 } else { 3 }
+    for pass in 0..passes {
+        let best: Option<u32> = .None
+        let best_score = std.i64.MIN
+        for n in 0..s.map.len() {
+            if !ruin_fits(s, n, RUIN_PASSES[pass], taken) { continue }
+            let score = ruin_score(s, n)
+            if score >= best_score {
+                best = .Some(n)
+                best_score = score
+            }
+        }
+        if best is .Some(_) { return best }
+    }
+    .None
+}
+
+priv fn ruin_fits(s: RuinSite, n: u32, rules: RuinRules, taken: [Taken]) -> bool {
+    let map = s.map
+    let r = s.kind.radius()
+    let p = map.xy(n)
+    // The whole footprint plus a ring around it stays off the map border.
+    if p.0 <= r + 1 || p.1 <= r + 1 || p.0 + r + 2 >= map.w || p.1 + r + 2 >= map.h { return false }
+    if map.dist(n, s.hq) < rules.from_hq { return false }
+    for t in taken {
+        if map.dist(n, t.node) < std.num.max(rules.spacing, r + t.kind.radius() + 1) { return false }
+    }
+    if rules.in_region && s.regions.at(n) != s.region_id { return false }
+    let terrain = map.terrain[n]
+    if terrain == .Water { return false }
+    let lo = std.i32.MAX
+    let hi = std.i32.MIN
+    let all_dry = true
+    for m in disc(map, n, r) {
+        if map.terrain[m] == .Water {
+            all_dry = false
+            continue
+        }
+        if s.pristine[m] != .None { return false }
+        lo = std.num.min(lo, map.height[m])
+        hi = std.num.max(hi, map.height[m])
+    }
+    let spread = if terrain == .Mountain { rules.spread + 2 } else { rules.spread }
+    if hi - lo > spread.to_i32() { return false }
+    let near = map.neighbors(n)
+    // Even in the shrine's last pass the slab itself needs reasonably level ground.
+    if s.kind == .Shrine && rules.spread > 4 {
+        let low = map.height[n]
+        let high = low
+        for m in near.items() {
+            low = std.num.min(low, map.height[m])
+            high = std.num.max(high, map.height[m])
+        }
+        if high - low > 4 { return false }
+    }
+    let wet = wet_neighbors(map, n)
+    match s.kind {
+        // Half in the water: open water on one side, a firm bank on the other.
+        .HarbourLight => terrain == .Grass && wet >= 2 && wet <= 4
+        .Watchtower => wet == 0 && all_dry
+        .Shrine | .StoneRing => terrain == .Grass && all_dry
+    }
+}
+
+priv fn wet_neighbors(m: Map, n: u32) -> u32 {
+    let wet: u32 = 0
+    let near = m.neighbors(n)
+    for x in near.items() {
+        if m.terrain[x] == .Water { wet += 1 }
+    }
+    wet
+}
+
+/// High and conspicuous, but not on the best building land or the ore.
+priv fn ruin_score(s: RuinSite, n: u32) -> i64 {
+    let map = s.map
+    let score = map.height[n].to_i64() * 4
+    for m in disc(map, n, s.kind.radius()) {
+        if map.terrain[m] == .Grass {
+            let flat = true
+            let near = map.neighbors(m)
+            for o in near.items() {
+                if (map.height[o] - map.height[m]).abs() > 1 { flat = false }
+            }
+            if flat { score -= 5 }
+        }
+        score -= match s.deposits[m].kind {
+            .Coal | .Iron | .Gold => 30
+            .Granite => 4
+            _ => 0
+        }
+    }
+    // Out where the settlers will find it, not on the doorstep.
+    score += std.num.min(map.dist(n, s.hq), 22).to_i64()
+    if s.kind == .HarbourLight { score += 6 * std.num.min(wet_neighbors(map, n), 3).to_i64() }
+    // A seeded tiebreak, so equal spots don't always resolve towards one corner.
+    score * 16 + (mix64(s.seed ^ n.to_u64()) % 16).to_i64()
+}
