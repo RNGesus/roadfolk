@@ -1,0 +1,118 @@
+namespace herds
+
+priv fn source(donkey: bool = true) -> Source {
+    Source {
+        donkey, staffed: true, flag: math.Vec2.new(30.0, 19.0),
+        pens: [
+            live3d.Pen { lo: math.Vec2.new(4.0, 13.0), hi: math.Vec2.new(15.0, 18.0), gate: .Some(math.Vec2.new(12.0, 18.5)) },
+            live3d.Pen { lo: math.Vec2.new(14.0, 4.0), hi: math.Vec2.new(18.0, 12.0) }
+        ]
+    }
+}
+
+priv fn step(mut h: Herds, s: Source, dt: f32 = 0.1) {
+    h.update(1, dt) { _ => .Some(s.clone()) }
+}
+
+priv fn inside(h: Herds, s: Source) {
+    for a in h.herds[0].animals {
+        let p = s.pens[a.pen]
+        assert a.pos.x >= p.lo.x && a.pos.x <= p.hi.x && a.pos.y >= p.lo.y && a.pos.y <= p.hi.y
+    }
+}
+
+test "foal grows, waits, walks through the gate and disappears at the flag" {
+    let h = Herds.new()
+    let s = source()
+    assert h.views(0).is_empty() && h.footprints(0).is_empty()
+    step(mut h, s)
+    assert count(h.herds[0].animals, .Pair) == 2
+    s.progress = .Some(0.1)
+    step(mut h, s)
+    assert h.herds[0].animals[2].young
+    s.progress = .Some(0.6)
+    step(mut h, s)
+    assert !h.herds[0].animals[2].young
+    s.progress = .None
+    s.waiting = 1
+    step(mut h, s)
+    assert count(h.herds[0].animals, .Waiting) == 1
+    s.waiting = 0
+    step(mut h, s)
+    assert count(h.herds[0].animals, .Leaving) == 1
+    assert h.herds[0].animals[2].path.contains(math.Vec2.new(12.0, 18.5))
+    assert h.herds[0].animals[2].path.contains(math.Vec2.new(12.0, 20.0))
+    assert h.herds[0].animals[2].path.contains(s.flag)
+    for _ in 0..400 { step(mut h, s) }
+    assert h.views(0).len() == 2
+    h.clear()
+    assert h.views(0).is_empty()
+}
+
+test "pigs and donkeys wander in both axes with stable views and matching footprints" {
+    for donkey in [false, true] {
+        let s = source(donkey)
+        let h = Herds.new()
+        let other = Herds.new()
+        s.waiting = 2
+        let moved = [false, false]
+        for i in 0..2000 {
+            s.progress = .Some((i % 100).to_f32() / 100.0)
+            step(mut h, s, 0.05)
+            step(mut other, s, 0.05)
+            inside(h, s)
+            let views = h.views(0)
+            assert views == other.views(0) && views.len() == 5 && h.views(1).is_empty()
+            let feet = h.footprints(0)
+            assert feet.len() == views.len()
+            for j in 0..views.len() {
+                let v = views[j]
+                assert feet.contains((v.pos, v.heading, v.young))
+                if j > 0 {
+                    let p = views[j - 1].pos
+                    assert p.x + p.y <= v.pos.x + v.pos.y
+                }
+                if !v.moving { assert v.pose().is_none() }
+            }
+            for j in 0..2 {
+                let a = h.herds[0].animals[j]
+                if a.rest <= 0.0 && a.pos != a.goal { moved[j] = true }
+            }
+        }
+        assert moved[0] && moved[1]
+        assert walk_room(s.pens[0], donkey) > 1.0
+        s.staffed = false
+        s.progress = .None
+        s.waiting = 0
+        step(mut h, s)
+        assert count(h.herds[0].animals, .Leaving) == MAX_LEAVING
+        assert h.views(0).len() == MAX_LEAVING
+    }
+}
+
+test "changed pen layout resets a herd and limits departures" {
+    let s = source()
+    let h = Herds.new()
+    s.waiting = 8
+    step(mut h, s)
+    s.waiting = 0
+    step(mut h, s)
+    assert h.views(0).len() == MAX_LEAVING + 2
+    s.pens = [live3d.Pen { lo: math.Vec2.new(-9.0, -6.0), hi: math.Vec2.ZERO }]
+    step(mut h, s)
+    inside(h, s)
+    assert h.views(0).len() == 2
+    h.update(1, 0.1) { _ => .None }
+    assert h.views(0).is_empty()
+}
+
+test "the resting and passing frames share a base sprite with opposite stride extremes" {
+    let v = View { pos: math.Vec2.ZERO, heading: math.Vec2.X, moving: false, phase: 0.0, young: false, donkey: true }
+    assert v.motion() == .Grazing && v.pose().is_none()
+    v.moving = true
+    let poses: [Option<u64>; 4] = [.Some(0), .None, .Some(1), .None]
+    for i in 0..4 {
+        v.phase = 2.0 + i.to_f32() * 0.25
+        assert v.pose() == poses[i]
+    }
+}

@@ -1,0 +1,59 @@
+namespace fx
+
+priv fn work(mut f: Fx, dt: f32) {
+    f.update(1, dt) { _, mut emitters =>
+        for kind in [live3d.Emit.Smoke, .Soot, .Steam, .Dust, .Sparks, .Glow] {
+            emitters.push((kind, math.Vec2.new(1.0, -2.0)))
+        }
+        .Some(1.0)
+    }
+}
+
+test "all emitters share the building clock and pause without changing a draw" {
+    let f = Fx.new()
+    assert f.glow(0, math.Vec2.ZERO) == 0.0 && f.particles(0).is_empty()
+    work(mut f, 0.1)
+    assert (f.buildings[0].activity - 0.08).abs() < 0.00001
+    for _ in 0..79 { work(mut f, 0.02) }
+    assert f.buildings[0].activity == 1.0
+    let particles = f.particles(0)
+    let kinds: [bool; 5] = [false; 5]
+    for p in particles {
+        kinds[p.0] = true
+        assert p.1.is_finite()
+        match p.2 {
+            .Puff { radius, body, cap } => {
+                assert radius > 0.0 && body.w >= 0.0 && cap.w == body.w * 0.7
+                assert p.0 < 4
+            }
+            .Spark { size, color } => { assert p.0 == 4 && size == 0.75 && color.x == 1.0 }
+        }
+    }
+    for seen in kinds { assert seen }
+    let draws: Vec<Draw> = []
+    let node = math.Vec2.new(12.1, 25.9)
+    f.draw(0, node, 2.0, f.scratch, mut draws)
+    assert draws[0].pos == math.Vec2.new(14.0, 22.0)
+    assert draws[0].size == draws[1].size * 2.0
+    assert draws[0].color.w == 0.25 * f.glow(0, math.Vec2.new(1.0, -2.0))
+    let t = f.t
+    work(mut f, 0.0)
+    let paused: Vec<Draw> = []
+    f.draw(0, node, 2.0, f.scratch, mut paused)
+    assert f.t == t && draws == paused
+    for _ in 0..80 { f.update(1, 0.1) { _, mut _emitters => .None } }
+    assert f.particles(0).is_empty() && f.glow(0, math.Vec2.ZERO) == 0.0
+}
+
+test "emitter debt, xorshift stream, growth cap and clear" {
+    let f = Fx.new()
+    let rng: u32 = 0
+    let _ = rand(mut rng)
+    assert rng == 270369
+    f.smoke.density = 100.0
+    work(mut f, 1.0)
+    assert f.particles(0).len() == MAX_PARTS
+    for debt in f.buildings[0].owed { assert debt >= 0.0 && debt < 1.0 }
+    f.clear()
+    assert f.particles(0).is_empty() && f.t == 1.0
+}
