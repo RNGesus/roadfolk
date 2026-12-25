@@ -1,0 +1,76 @@
+namespace live3d
+
+priv fn mapped<T, U>(values: [T], f: T -> U) -> Vec<U> {
+    let result: Vec<U> = Vec.with_capacity(values.len())
+    for item in values { result.push(f(item)) }
+    result
+}
+
+priv fn generate_range<T>(lo: u64, hi: u64, f: u64 -> T) -> Vec<T> {
+    let result: Vec<T> = []
+    for i in lo..hi { result.push(f(i)) }
+    result
+}
+
+priv fn reverse<T: Copy>(mut values: [T]) {
+    for i in 0..values.len() / 2 {
+        let j = values.len() - 1 - i
+        let item = values[i]
+        values[i] = values[j]
+        values[j] = item
+    }
+}
+
+priv fn compare(a: f32, b: f32) -> Ordering {
+    if a < b { .Less } else if a > b { .Greater } else { .Equal }
+}
+
+priv fn dedup(mut values: Vec<f32>, epsilon: f32) {
+    let out: Vec<f32> = []
+    for v in values {
+        if out.is_empty() || (v != out[out.len() - 1] && (v - out[out.len() - 1]).abs() >= epsilon) { out.push(v) }
+    }
+    values = move out
+}
+
+priv fn append<T: Copy>(mut out: Vec<T>, values: [T]) {
+    for v in values { out.push(v.clone()) }
+}
+
+priv fn square(x: f32) -> f32 { x * x }
+
+priv fn map2<T, U>(xs: [T; 2], f: T -> U) -> [U; 2] {
+    [f(xs[0]), f(xs[1])]
+}
+
+priv fn map3<T, U>(xs: [T; 3], f: T -> U) -> [U; 3] {
+    [f(xs[0]), f(xs[1]), f(xs[2])]
+}
+
+priv fn map4<T, U>(xs: [T; 4], f: T -> U) -> [U; 4] {
+    [f(xs[0]), f(xs[1]), f(xs[2]), f(xs[3])]
+}
+
+priv fn map5<T, U>(xs: [T; 5], f: T -> U) -> [U; 5] {
+    [f(xs[0]), f(xs[1]), f(xs[2]), f(xs[3]), f(xs[4])]
+}
+
+priv fn map6<T, U>(xs: [T; 6], f: T -> U) -> [U; 6] {
+    [f(xs[0]), f(xs[1]), f(xs[2]), f(xs[3]), f(xs[4]), f(xs[5])]
+}
+
+priv fn map7<T, U>(xs: [T; 7], f: T -> U) -> [U; 7] {
+    [f(xs[0]), f(xs[1]), f(xs[2]), f(xs[3]), f(xs[4]), f(xs[5]), f(xs[6])]
+}
+
+priv fn map8<T, U>(xs: [T; 8], f: T -> U) -> [U; 8] {
+    [f(xs[0]), f(xs[1]), f(xs[2]), f(xs[3]), f(xs[4]), f(xs[5]), f(xs[6]), f(xs[7])]
+}
+
+priv fn make4<T>(f: u64 -> T) -> [T; 4] {
+    [f(0), f(1), f(2), f(3)]
+}
+
+priv fn make8<T>(f: u64 -> T) -> [T; 8] {
+    [f(0), f(1), f(2), f(3), f(4), f(5), f(6), f(7)]
+}

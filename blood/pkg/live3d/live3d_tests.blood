@@ -1,0 +1,409 @@
+namespace live3d
+
+// Values sampled from Rust Mat::rgb and Mat::grain, including the shader's reserved gap.
+priv const PALETTE: [(Mat, (u8, u8, u8), f32); 72] = [
+    (.Tile, (198, 102, 52), 3.0),
+    (.TileRidge, (186, 88, 42), 3.0),
+    (.Slate, (84, 92, 110), 3.0),
+    (.Moss, (132, 152, 50), 3.0),
+    (.Limestone, (232, 194, 150), 2.0),
+    (.Interior, (108, 61, 33), 24.0),
+    (.Plaster, (250, 216, 172), 4.0),
+    (.Oak, (148, 88, 42), 1.0),
+    (.Plank, (192, 122, 60), 1.0),
+    (.DarkWood, (82, 50, 30), 1.0),
+    (.Clay, (238, 196, 146), 2.0),
+    (.Iron, (64, 62, 66), 0.0),
+    (.Steel, (178, 182, 190), 0.0),
+    (.Soil, (96, 64, 42), 2.0),
+    (.Subsoil, (118, 70, 47), 25.0),
+    (.Lamp, (255, 208, 120), 6.0),
+    (.Sack, (222, 186, 134), 5.0),
+    (.Wicker, (204, 146, 64), 1.0),
+    (.Bread, (186, 124, 74), 0.0),
+    (.HotBread, (212, 118, 48), 6.0),
+    (.Ember, (255, 150, 40), 6.0),
+    (.Flame, (224, 78, 22), 6.0),
+    (.Blaze, (255, 212, 64), 6.0),
+    (.Void, (40, 26, 20), 0.0),
+    (.Endgrain, (226, 170, 104), 7.0),
+    (.Bark, (110, 68, 38), 1.0),
+    (.Water, (64, 118, 140), 0.0),
+    (.Leaf, (150, 192, 58), 0.0),
+    (.Pine, (62, 124, 72), 0.0),
+    (.Ochre, (226, 168, 58), 3.0),
+    (.Rock, (180, 172, 158), 2.0),
+    (.RustRock, (178, 128, 104), 2.0),
+    (.CoalRock, (88, 84, 86), 2.0),
+    (.Coal, (52, 50, 56), 2.0),
+    (.Ore, (184, 98, 64), 2.0),
+    (.Gold, (250, 196, 52), 8.0),
+    (.Copper, (214, 120, 58), 8.0),
+    (.Hay, (234, 196, 92), 5.0),
+    (.Pig, (240, 168, 156), 0.0),
+    (.Donkey, (146, 126, 112), 0.0),
+    (.DonkeyPale, (218, 206, 190), 0.0),
+    (.Meat, (184, 70, 58), 0.0),
+    (.Bone, (238, 222, 192), 0.0),
+    (.Fish, (156, 172, 184), 0.0),
+    (.Red, (196, 54, 44), 5.0),
+    (.Mud, (122, 86, 58), 2.0),
+    (.Banner, (44, 92, 196), 5.0),
+    (.Thatch, (186, 140, 76), 1.0),
+    (.Ashlar, (226, 220, 206), 2.0),
+    (.Foliage, (150, 176, 46), 0.0),
+    (.Trunk, (188, 110, 50), 1.0),
+    (.Shoot, (118, 184, 68), 0.0),
+    (.Wheat, (244, 160, 24), 0.0),
+    (.Granite, (134, 138, 140), 2.0),
+    (.Skin, (250, 174, 112), 0.0),
+    (.Hair, (106, 60, 32), 0.0),
+    (.Breeches, (168, 120, 80), 0.0),
+    (.Deer, (176, 104, 56), 0.0),
+    (.Basalt, (122, 103, 89), 21.0),
+    (.Gravel, (158, 124, 92), 15.0),
+    (.Megalith, (178, 154, 127), 18.0),
+    (.MossyMegalith, (178, 154, 127), 20.0),
+    (.RingMeadow, (156, 153, 71), 19.0),
+    (.Sandstone, (214, 182, 148), 2.0),
+    (.Brownstone, (156, 125, 94), 13.0),
+    (.Lichen, (214, 192, 70), 0.0),
+    (.Driftwood, (168, 136, 104), 1.0),
+    (.OldCopper, (150, 86, 62), 2.0),
+    (.RuneCyan, (92, 238, 226), 12.0),
+    (.RuneAmber, (200, 84, 30), 12.0),
+    (.RuneViolet, (128, 100, 255), 12.0),
+    (.RuneCrimson, (150, 26, 38), 12.0),
+]
+
+test "palette and shader channels" {
+    let g = Geo.new()
+    for (mat, rgb, code) in PALETTE {
+        assert mat.rgb() == rgb
+        assert mat.grain().code() == code
+        assert mat.self_lit() == (code == 6.0 || code == 12.0)
+        g.next_part()
+        g.face(mat, 1.0, math.Vec3.Z.scale(3.0), [math.Vec3.ZERO, math.Vec3.X, math.Vec3.Y], [math.Vec2.ZERO; 3])
+        let v = g.vertices[g.vertices.len() - 1]
+        assert (v.r, v.g, v.b) == rgb
+        assert v.nw == code && v.a.to_u32() == g.part + 1
+        assert normal(v) == math.Vec3.Z
+    }
+    assert Grain.ChippedBasalt.code() == 14.0
+    assert Grain.VeinBank.code() == 16.0
+    assert Grain.GrassBlade.code() == 17.0
+    assert Grain.HewnBasaltRim.code() == 22.0
+    assert Grain.MatteLeaf.code() == 23.0
+}
+
+test "model random stream matches Rust bits" {
+    let rng = Rng.new(0xBA4E)
+    for bits in [1041423136u32, 1064813873, 1035382680, 1052290722, 1064231737, 1053582702] {
+        assert rng.f().to_bits() == bits
+    }
+}
+
+priv fn check_mesh(g: Geo) {
+    assert g.vertices.len() > 0 && g.indices.len() > 0 && g.indices.len() % 3 == 0
+    for v in g.vertices {
+        assert position(v).is_finite() && normal(v).is_finite()
+        assert v.u.is_finite() && v.v.is_finite() && v.nw.is_finite()
+        assert v.a > 0
+    }
+    for i in g.indices { assert i.to_u64() < g.vertices.len() }
+    let (lo, hi) = g.bounds()
+    assert hi.x > lo.x && hi.y > lo.y && hi.z >= lo.z
+    for course in g.light_courses {
+        for first in course.faces { assert first + 3 < g.vertices.len() }
+    }
+    for (first, corners) in g.light_bevels {
+        assert first + 7 < g.vertices.len()
+        for i in corners { assert i < g.vertices.len() }
+    }
+    for first in g.light_faces { assert first + 3 < g.vertices.len() }
+    for first in g.light_blocks { assert first + 95 < g.vertices.len() }
+}
+
+// Order-sensitive sums from the Rust builders. This checks triangle order and
+// every shader tag, including the rollover after the 255th part.
+priv fn reference(g: Geo, low: math.Vec3, high: math.Vec3, indices: u64, tags: u64, rgb: u64) {
+    check_mesh(g)
+    let (lo, hi) = g.bounds()
+    assert lo.distance(low) < 0.00002
+    assert hi.distance(high) < 0.00002
+    let index_sum: u64 = 0
+    let tag_sum: u64 = 0
+    let colour_sum: u64 = 0
+    for i in 0..g.indices.len() { index_sum += (i + 1) * g.indices[i].to_u64() }
+    for i in 0..g.vertices.len() {
+        let v = g.vertices[i]
+        tag_sum += (i + 1) * (v.a.to_u64() * 32 + v.nw.to_u64())
+        colour_sum += v.r.to_u64() + v.g.to_u64() + v.b.to_u64()
+    }
+    assert index_sum == indices
+    assert tag_sum == tags
+    assert colour_sum == rgb
+}
+
+test "bakery matches Rust with zero through four sacks" {
+    let m = bakery()
+    assert m.emitters.len() == 2 && m.pens.is_empty()
+    assert m.emitters[0].0 == .Smoke && m.emitters[1].0 == .Glow
+    assert m.emitters[0].1.distance(math.Vec3.new(0.4000001, -1.0, 14.137909)) < 0.00001
+    assert m.emitters[1].1.distance(math.Vec3.new(1.7219721, 5.8970847, 3.15)) < 0.00001
+    let .Some((lamp, strength)) = m.lamp else {
+        assert false
+        return
+    }
+    assert lamp.distance(m.emitters[1].1.add(math.Vec3.Z.scale(0.25))) < 0.00001 && strength == 0.58
+    let .Some(station) = m.geo.station else {
+        assert false
+        return
+    }
+    assert station.at.distance(math.Vec3.new(5.5, -5.08, 0.54)) < 0.00001
+    assert station.outward == math.Vec3.X
+    assert m.geo.vertices.len() == 74638 && m.geo.indices.len() == 108834
+    assert m.geo.part == 501 && m.geo.walls.len() == 93
+    assert (m.geo.roof_max_z() - 13.217909).abs() < 0.00001
+    assert m.geo.light_courses.len() == 16 && m.geo.light_bevels.len() == 668
+    assert m.geo.light_faces.len() == 81 && m.geo.light_blocks.len() == 105
+    let lo = math.Vec3.new(-6.722833, -8.47, 0.0)
+    let hi = math.Vec3.new(8.053144, 8.063967, 14.131908)
+    reference(m.geo, lo, hi, 293900333563266, 12931178937373, 30847882)
+    let sums: [(u64, u64, u64); 5] = [
+        (293900333563266, 12931178937373, 30847882),
+        (304176704893386, 13288037647553, 31273258),
+        (314688535825506, 13652917732773, 31702594),
+        (325438493527626, 14025909509833, 32132722),
+        (336429245167746, 14407103295533, 32584234),
+    ]
+    assert m.poses.len() == 5
+    for i in 0..5 {
+        assert m.poses[i].vertices.len() == 74638 + 840 * i
+        assert m.poses[i].indices.len() == 108834 + 1260 * i
+        assert (bakery_phase(i.to_u32()) * 5.0).to_u64() == i
+        reference(m.poses[i], lo, hi, sums[i].0, sums[i].1, sums[i].2)
+    }
+    assert bakery_phase(100) == bakery_phase(4)
+}
+
+priv fn bucket_water(g: Geo) -> f32 {
+    let water: Mat = .Water
+    let z: f32 = 0.0
+    for v in g.vertices {
+        if (v.r, v.g, v.b) == water.rgb() { z = std.f32.max(z, v.z) }
+    }
+    z
+}
+
+test "well matches Rust across the bucket cycle" {
+    let m = well()
+    assert m.emitters.is_empty() && m.pens.is_empty() && m.lamp.is_none()
+    assert m.geo.station.is_none() && m.geo.walls.is_empty()
+    assert m.geo.vertices.len() == 55794 && m.geo.indices.len() == 81534
+    assert m.geo.part == 431 && m.geo.light_courses.len() == 20 && m.geo.light_bevels.len() == 552
+    assert m.geo.light_faces.is_empty() && m.geo.light_blocks.is_empty()
+    let lo = math.Vec3.new(-4.7464337, -6.279993, 0.0)
+    let hi = math.Vec3.new(5.7245812, 6.342912, 11.558682)
+    reference(m.geo, lo, hi, 122176524007946, 6336168360340, 22363520)
+    assert m.poses.len() == 5
+    for pose in m.poses {
+        assert pose.vertices.len() == 55794 && pose.indices.len() == 81534
+        reference(pose, lo, hi, 122176524007946, 6336168360340, 22363520)
+    }
+    assert bucket_water(m.poses[0]) > WELL_WALL_H && bucket_water(m.poses[4]) < WELL_WALL_H
+    assert well_phase(0) == 0.1 && well_phase(35) == 0.9
+    for t in 0u32..35 {
+        assert well_phase(t) == well_phase(70 - t)
+        assert well_phase(t + 1) >= well_phase(t)
+    }
+}
+
+test "shared foot greenery is identical across poses" {
+    let all = models(.Castle)
+    assert all.len() == 2
+    assert all[0].0 == .Bakery && all[1].0 == .Well
+    assert all[0].1.geo.vertices.len() == 75639 && all[0].1.geo.indices.len() == 110349
+    assert all[1].1.geo.vertices.len() == 56572 && all[1].1.geo.indices.len() == 82728
+    for (kind, m) in all {
+        let n: u64 = if kind == .Bakery { 1001 } else { 778 }
+        for pose in m.poses {
+            for i in 1..=n {
+                // Each sack adds two ink parts ahead of the same grass.
+                let expected = m.geo.vertices[m.geo.vertices.len() - i]
+                let actual = pose.vertices[pose.vertices.len() - i]
+                assert actual.a.to_u32() == (expected.a.to_u32() - 1 + pose.part - m.geo.part) % 255 + 1
+                assert actual == scene.SceneLitVertex { a: actual.a, ..expected }
+            }
+        }
+    }
+    assert model(.Mill, .Castle).is_none()
+}
+
+test "boxes bevels and nested parts" {
+    let g = Geo.new()
+    block(mut g, .Oak, 1.0, math.Vec3.ZERO, math.Vec3.ONE, 0.1)
+    assert g.vertices.len() == 96 && g.indices.len() == 132
+    let corners = bevel_corners()
+    for i in 0..72 {
+        assert corners[i] < 24
+        assert position(g.vertices[corners[i]]) == position(g.vertices[24 + i])
+    }
+    assert !clears(g, math.Vec3.ZERO, math.Vec3.ONE)
+    assert clears(g, math.Vec3.splat(1.1), math.Vec3.splat(2.0))
+    let start = g.vertices.len()
+    g.one_part({ group =>
+        cylinder(mut group, .Copper, 1.0, math.Vec3.ZERO, math.Vec3.Z, 0.5, 12)
+        cone(mut group, .Gold, 1.0, math.Vec3.Z, math.Vec3.Z.scale(2.0), 0.5, 12)
+    })
+    for i in start..g.vertices.len() { assert g.vertices[i].a == 3 }
+    g.roof_top({ roof =>
+        block(mut roof, .Ashlar, 1.0, math.Vec3.ZERO, math.Vec3.splat(3.0), 0.0)
+    })
+    assert g.roof_max_z() == 2.0 && g.bounds().1.z == 3.0
+    check_mesh(g)
+}
+
+test "transported profiles keep their absolute roll and sharp caps" {
+    let g = Geo.new()
+    let profile = bevel(math.Vec2.new(1.0, 0.5), 0.1)
+    let path: [(math.Vec3, f32); 3] = [(math.Vec3.ZERO, 0.0), (math.Vec3.Z.scale(5.0), 0.0), (math.Vec3.new(5.0, 0.0, 5.0), 0.0)]
+    twisted_sweep(mut g, .Sandstone, 1.0, profile, math.Vec3.X, path)
+    assert position(g.vertices[8]).distance(math.Vec3.new(5.0, 0.4, 4.0)) < 0.00001
+    assert normal(g.vertices[8]) == math.Vec3.X
+    assert g.indices.len() == (2 * 8 * 2 + 12) * 3 && g.part == 1
+    check_mesh(g)
+    let sections = generate_range(0, 9, { i =>
+        Section { centre: math.Vec3.Z.scale(i.to_f32()), roll: i.to_f32() * 0.14, half: math.Vec2.new(1.0, 0.6), cut: 0.12 }
+    })
+    let chamfer = Geo.new()
+    twisted_bevel_sweep(mut chamfer, .Basalt, 1.0, math.Vec3.X, sections)
+    check_mesh(chamfer)
+    for i in 0..8 {
+        let v = chamfer.vertices[i]
+        assert v.x == v.u && v.y == v.v
+    }
+    assert chamfer.indices.len() == (8 * 8 * 2 + 12) * 3
+    let envelope = Geo.new()
+    twisted_envelope_sweep(mut envelope, .Basalt, 1.0, math.Vec3.X, sections)
+    check_mesh(envelope)
+    // With no initial roll, the bottom cap lies exactly in its UV plane.
+    for i in 0..8 {
+        let v = envelope.vertices[i]
+        assert v.x == v.u
+        assert v.y == v.v
+    }
+    for v in envelope.vertices {
+        assert v.x.abs() <= 1.00001 && v.y.abs() <= 0.60001
+        assert (normal(v).length() - 1.0).abs() < 0.00001
+    }
+}
+
+test "spin and merge keep lighting references and shader channels" {
+    let g = Geo.new()
+    let rng = Rng.new(1)
+    let origin = math.Vec3.ZERO
+    let z = math.Vec3.Z
+    let profile = bevel(math.Vec2.ONE, 0.1)
+    prism(mut g, .Ochre, 1.0, profile, math.Vec3.X, origin, z)
+    let span = saw_blade(mut g, origin, z, 2.0, 12)
+    let spin = Spin { vertices: span, centre: origin, axis: z, cycle: std.f32.TAU / 12.0 }
+    let turned = g.turned(spin, 0.3)
+    assert g.vertices[0] == turned.vertices[0]
+    assert g.indices == turned.indices
+    assert g.vertices[span.0].nw == turned.vertices[span.0].nw
+    assert position(g.vertices[span.0 + 1]) != position(turned.vertices[span.0 + 1])
+    let slab = Geo.new()
+    coping(mut slab, mut rng, (.Rock, 1.0), origin, (1.0, 2.0), (0.0, 0.5), 9)
+    slab.transform(std.f32.HALF_PI, z)
+    let first = g.vertices.len()
+    let base = g.indices.len()
+    g.merge(slab)
+    assert g.indices[base].to_u64() == first
+    assert g.light_courses[0].faces[0] == first + slab.light_courses[0].faces[0]
+    assert g.light_bevels[0].0 == first + slab.light_bevels[0].0
+    check_mesh(g)
+}
+
+test "pennant batches preserve the fixed hoist and pointed fly" {
+    let start = fold(0.0, 0.0)
+    for i in 0..64 {
+        let t = i.to_f32() * std.f32.TAU / 64.0
+        assert fold(t, 0.0) == start
+        let tip = fold(t, 1.0)
+        assert tip[0] == tip[4]
+        assert tip[0].x > start[0].x && tip[0].x < 2.25
+    }
+    let map = pennant_map(math.Vec2.ZERO, 1.0, 0.2, 1.0)
+    let walk = pennant_walk(math.Vec3.ZERO, 0.2, 1.0)
+    assert map.vertices.len() == 136 && map.indices.len() == 282
+    assert walk.vertices.len() == 220 && walk.indices.len() == 618
+    assert map.vertices[52].y == 0.0 && walk.vertices[0].z < 0.0
+    assert walk.vertices[168].nw == 10.0 && walk.vertices[168].a == 255
+    check_mesh(map)
+    check_mesh(walk)
+}
+
+test "rock seams foliage roofs and yard details" {
+    let g = Geo.new()
+    let rng = Rng.new(12345)
+    let origin = math.Vec3.ZERO
+    let dressings: Vec<Mat> = [.Coal, .Gold, .Ore]
+    let blocks = outcrop(mut rng, [([-6.0f32, 6.0], [-1.0f32, 1.0], [0.0f32, 3.0], dressings)])
+    assert blocks.len() == 3
+    for (rock, ore) in blocks {
+        rock.build_ledge(mut g, mut rng, .Rock, .Some((math.Vec3.X, ore)), .Some(math.Vec3.Y))
+    }
+    wallow(mut g, mut rng, origin, 2.5)
+    pine(mut g, mut rng, origin, 6.0, 2.0)
+    sheaf(mut g, mut rng, origin, 3.0)
+    axe(mut g, origin, math.Vec3.X, 0.6)
+    banner(mut g, origin, 6.0, math.Vec3.X, 2.0, 1.3)
+    cone_roof(mut g, mut rng, .Moss, origin, 2.4, 3.2, 0.9)
+    hip_roof(mut g, mut rng, .Ochre, math.Vec2.ZERO, 3.2, 4.0, PITCH)
+    check_mesh(g)
+}
+
+test "wall workshop and yard kit in Rust draw order" {
+    let (x, y, z, o) = (math.Vec3.X, math.Vec3.Y, math.Vec3.Z, math.Vec3.ZERO)
+    let g = Geo.new()
+    let rng = Rng.new(3221)
+    let f = Frame.new(o, y, x)
+    let holes = [Hole { u: (2.0, 4.0), z: (3.0, 5.0) }]
+    half_timber(mut g, mut rng, f, 12.0, (0.0, 7.0), holes)
+    boards(mut g, mut rng, f, 12.0, (0.0, 7.0), holes, .Plank)
+    plaster_with_light_samples(mut g, mut rng, f, 12.0, (0.0, 7.0), holes, PLASTER_LIGHT)
+    shed_window(mut g, mut rng, f, holes[0])
+    casement(mut g, f, 2.0, 3.0, 2.0, 2.0)
+    arched_opening(mut g, mut rng, f, 6.0, 0.0, 3.0, 5.0, 2.0, .Oak, 6.0)
+    lean_to(mut g, mut rng, .Thatch, z, y, 4.0, x, PITCH, 3.0)
+    corbel_ring(mut g, mut rng, o, 4.0, 5.0, 0.5, 0.8, .Ashlar)
+    stepped_gable(mut g, .Ashlar, z, x, y, 3.0, 2.0, 0.6)
+    woodpile(mut g, mut rng, o, x, y, 4.0, 0.3, 5, 3)
+    plank_stack(mut g, mut rng, o, x, 3.0, 3, 2)
+    planter(mut g, mut rng, o, 1.8, 1.4, 3.0)
+    chopping_block(mut g, mut rng, o, 0.7, 0.9, y)
+    bench(mut g, mut rng, o, x, 4.0, 1.2, 1.0)
+    anvil(mut g, mut rng, o, x)
+    grindstone(mut g, mut rng, o, y, 1.0)
+    workbench(mut g, mut rng, f, (0.0, 5.0), 1.5, 1.9)
+    hanging_tools(mut g, mut rng, f, (0.0, 5.0), 4.0)
+    lantern(mut g, z, x)
+    fence(mut g, mut rng, o, x.scale(6.0), 1.6)
+    cut_stone(mut g, mut rng, o, math.Vec3.ONE)
+    crate_box(mut g, mut rng, o, x, 1.9)
+    hay_bale(mut g, mut rng, o, x, math.Vec3.new(2.0, 1.4, 1.3))
+    straw_heap(mut g, o, 2.3, 1.9, 0.9)
+    trough(mut g, mut rng, o, x, 3.0, 1.4, 1.1, .Water)
+    sign(mut g, mut rng, z, x, 2.3, 1.2)
+    wheel(mut g, mut rng, o, x, 2.6, 0.4, 12)
+    chips(mut g, mut rng, math.Vec2.ZERO, math.Vec2.X)
+    shrub(mut g, mut rng, o, 1.6)
+    moss(mut g, mut rng, o, y, 1.6)
+    assert g.vertices.len() == 32640
+    assert g.indices.len() == 45036
+    assert g.part == 458 && g.walls.len() == 8 && g.light_faces.len() == 670
+    let low = math.Vec3.new(-4.55, -4.55, -2.6599998)
+    let high = math.Vec3.new(6.21, 12.0, 7.0)
+    reference(g, low, high, 21933655196898, 2334343113762, 12491190)
+}

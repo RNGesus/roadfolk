@@ -1,0 +1,174 @@
+namespace live3d
+
+// The well: a round wall of big stone blocks under a little tiled roof on two oak posts, with
+// a windlass and a bucket on its rope, as in the painting it replaces.
+//
+// What it shows follows what it does (draws water): water down the shaft, the rope wound on the
+// windlass with its crank, and the bucket hanging over the shaft. It fills its footprint, as
+// the painted well does: the old modelled well looked small beside it.
+/// The shaft's centre, the wall's outer radius and its height.
+priv const WELL_C: math.Vec2 = math.Vec2.new(0.4, 0.0)
+
+priv const WELL_R: f32 = 2.9
+
+priv const WELL_WALL_H: f32 = 3.5
+
+/// Height of the roof's eave beams.
+priv const WELL_EAVE: f32 = 9.05
+
+/// The size of the roof tiles against the usual ones, so that the little roof shows four courses
+/// a side, as painted. The usual tile left it two.
+priv const WELL_TILES: f32 = 0.6
+
+/// Five bucket heights, played down and back up once per batch of water.
+priv const WELL_STEPS: u64 = 4
+
+pub fn well() -> Model {
+    let m = well_build(0.0)
+    m.poses = generate_range(0, WELL_STEPS + 1, { i => well_build(i.to_f32() / WELL_STEPS.to_f32()).geo })
+    m
+}
+
+pub fn well_phase(remaining: u32) -> f32 {
+    let kind: sim.BuildingKind = .Well
+    let .Produce { ticks, .. } = kind.job() else { return 0.0 }
+    let t: f32 = remaining.to_f32() / ticks.to_f32()
+    let step: f32 = (WELL_STEPS.to_f32() * (0.5 - 0.5 * (std.f32.TAU * t).cos())).round()
+    (step + 0.5) / (WELL_STEPS + 1).to_f32()
+}
+
+priv fn well_build(depth: f32) -> Model {
+    let g = Geo.new()
+    let rng = Rng.new(0x3E11)
+    let c = WELL_C.extend(0.0)
+    // The wall: four courses of big blocks fitted round the shaft, staggered, then a coping of
+    // tapered slabs a little wider. Each runs right through to the shaft and lines it.
+    let thick: f32 = 0.9
+    let foot: f32 = WELL_WALL_H - 0.42
+    let ch: f32 = foot / 4.0
+    let beds: [(f32, f32); 5] = map5([0.0f32, 1.0, 2.0, 3.0, 4.0], { k => (WELL_R, ch * k) })
+    let grey: (Mat, f32) = (.Rock, 1.06)
+    let first = g.vertices.len()
+    rings(mut g, mut rng, grey, c, beds, [10u64; 4], thick, WELL_WALL_H, { _ => 0.0 })
+    // The lip hides a narrow band of sky from the course below it. The grid that the walk traces
+    // its shadows in is too coarse to tell.
+    for i_vertex in first..g.vertices.len() {
+        let v = g.vertices[i_vertex]
+        let t = std.f32.clamp(((position(v).z - 3.0 * ch) / ch), 0.0, 1.0)
+        v.r = (v.r.to_f32() * (1.0 - 0.16 * t)).round().to_u8()
+        v.g = (v.g.to_f32() * (1.0 - 0.16 * t)).round().to_u8()
+        v.b = (v.b.to_f32() * (1.0 - 0.16 * t)).round().to_u8()
+        g.vertices[i_vertex] = v
+    }
+    let across: (f32, f32) = (WELL_R - thick - 0.12, WELL_R + 0.17)
+    let pale: (Mat, f32) = (.Rock, 1.13)
+    coping(mut g, mut rng, pale, c, across, (foot, WELL_WALL_H), 11)
+    // The water, down the dark shaft.
+    let inner: f32 = WELL_R - thick
+    disc(mut g, .Water, 0.9, c.add(math.Vec3.Z.scale((WELL_WALL_H - 1.4))), math.Vec3.Z, inner, 22)
+    // Two oak posts on stone pads either side of the shaft, carrying the roof frame.
+    let py: f32 = WELL_R + 0.45
+    for y in [-py, py] {
+        post(mut g, mut rng, math.Vec3.new(WELL_C.x, y, 0.0), WELL_EAVE, 0.85)
+    }
+    // Tie beams across the post tops and wall plates under the eaves.
+    let span: f32 = 1.68
+    for y in [-py, py] {
+        block(
+            mut g,
+            .Oak,
+            0.95,
+            math.Vec3.new(WELL_C.x - span, y - 0.3, WELL_EAVE - 0.55),
+            math.Vec3.new(WELL_C.x + span, y + 0.3, WELL_EAVE),
+            BEVEL,
+        )
+        for s in [-1.0f32, 1.0] {
+            let foot = math.Vec3.new(WELL_C.x + s * 0.4, y, WELL_EAVE - 2.2)
+            strut(mut g, .Oak, foot, math.Vec3.new(WELL_C.x + s * 1.9, y, WELL_EAVE - 0.5), math.Vec3.Y.scale(y.signum()), 0.36)
+        }
+    }
+    for x in [WELL_C.x - span + 0.3, WELL_C.x + span - 0.3] {
+        block(
+            mut g,
+            .Oak,
+            0.95,
+            math.Vec3.new(x - 0.3, -py - 0.5, WELL_EAVE),
+            math.Vec3.new(x + 0.3, py + 0.5, WELL_EAVE + 0.45),
+            BEVEL,
+        )
+    }
+    let roof = Gable { centre: WELL_C, ridge: math.Vec3.Y, half_len: py + 0.4, half_span: span, eave: WELL_EAVE + 0.4, tile: .Tile }
+    roof.build_finer(mut g, mut rng, WELL_TILES)
+    // An open truss at each end: a king post and two rafters showing under the tiles.
+    let ridge: f32 = roof.ridge_z()
+    for y in [-py, py] {
+        block(
+            mut g,
+            .Oak,
+            0.9,
+            math.Vec3.new(WELL_C.x - 0.25, y - 0.25, WELL_EAVE),
+            math.Vec3.new(WELL_C.x + 0.25, y + 0.25, ridge - 0.2),
+            BEVEL,
+        )
+    }
+    // The windlass: a log axle between the posts, the rope wound round its middle, a crank on
+    // the right-hand post.
+    let axle_z: f32 = 6.8
+    let (a0, a1) = (math.Vec3.new(WELL_C.x, -py + 0.5f32, axle_z), math.Vec3.new(WELL_C.x, py + 0.2f32, axle_z))
+    rod(mut g, .Bark, .Endgrain, 1.0, a0, a1, 0.5, 12)
+    for i in -3i64..=3 {
+        let start = math.Vec3.new(WELL_C.x, i.to_f32() * 0.22, axle_z)
+        lathe(mut g, .Sack, 1.12, start, math.Vec3.Y, [(0.53, -0.12), (0.72, -0.06), (0.72, 0.06), (0.53, 0.12)], 12)
+    }
+    let crank = math.Vec3.new(WELL_C.x, py + 0.65, axle_z)
+    rod(mut g, .Iron, .Iron, 1.0, a1, crank, 0.14, 6)
+    // Pay out one drum radius of rope per radian of the crank.
+    let drop: f32 = depth * 1.98
+    let turn: f32 = drop / 0.72
+    let grip = crank.add(math.Vec3.new(-turn.sin(), 0.0, -turn.cos()).scale(1.28))
+    rod(mut g, .Iron, .Iron, 1.0, crank, grip, 0.15, 6)
+    rod(mut g, .Plank, .Plank, 1.0, grip, grip.add(math.Vec3.Y.scale(0.88)), 0.20, 8)
+    // The bucket hangs from the outer turn of rope and dips just below the water.
+    let bucket = math.Vec3.new(WELL_C.x + 0.72, 0.0, WELL_WALL_H + 0.38 - drop)
+    rope(mut g, .Sack, math.Vec3.new(bucket.x, 0.0, axle_z), bucket.add(math.Vec3.Z.scale(1.72)), 0.12)
+    barrel(mut g, mut rng, bucket, 0.84, 1.24, .Water)
+    let handle: Vec<math.Vec3> = generate_range(0, 6 + 1, {
+        i => let t: f32 = i.to_f32() / 6.0 * std.f32.PI
+        bucket.add(math.Vec3.new(0.0, -0.84 * t.cos(), 1.1 + 0.66 * t.sin()))
+    })
+    for pair_index in 0..handle.len() - 1 {
+        let w = handle[pair_index..pair_index + 2]
+        rod(mut g, .Iron, .Iron, 1.0, w[0], w[1], 0.09, 6)
+    }
+    // Field stones, bushes and flowers round the foot, as painted.
+    stone(mut g, mut rng, .Rock, math.Vec3.new(4.9, -3.8, 0.0), math.Vec3.new(1.4, 1.2, 0.85), 0.4)
+    stone(mut g, mut rng, .Rock, math.Vec3.new(3.6, 5.2, 0.0), math.Vec3.new(1.3, 1.1, 0.75), -0.3)
+    bush(mut g, mut rng, math.Vec3.new(-3.0, 4.6, 0.0), 2.0)
+    bush(mut g, mut rng, math.Vec3.new(-2.6, -4.6, 0.0), 1.8)
+    for (x, y, size) in [
+        (4.24f32, 2.12f32, 1.35f32),
+        (3.7, 3.98, 1.0),
+        (3.85, -3.25, 1.3),
+        (3.65, -1.88, 0.73),
+        (-2.0, 3.6, 1.5),
+        (-1.6, -3.9, 1.26),
+        (-3.3, -1.3, 0.9),
+    ] {
+        verge(mut g, mut rng, math.Vec2.new(x, y), size)
+    }
+    for (x, y) in [(4.0f32, 1.6f32), (-3.8f32, 3.2f32), (3.2f32, -4.6f32), (-1.6f32, -5.4f32)] {
+        well_flower(mut g, math.Vec3.new(x, y, 0.0))
+    }
+    Model { geo: g, footprint: .Some(.Small), emitters: [], spin: .None, lamp: .None }
+}
+
+/// A daisy on a short stem at `at`.
+priv fn well_flower(mut g: Geo, at: math.Vec3) {
+    rod(mut g, .Leaf, .Leaf, 0.8, at, at.add(math.Vec3.Z.scale(0.9)), 0.06, 4)
+    for k in 0..5 {
+        let a: f32 = k.to_f32() / 5.0 * std.f32.TAU
+        let p = at.add(math.Vec3.Z.scale(0.9)).add(math.Vec3.new(a.cos(), a.sin(), 0.0).scale(0.22))
+        ball(mut g, .Plaster, 1.1, p, 0.17, 0.5)
+    }
+    ball(mut g, .Ochre, 1.0, at.add(math.Vec3.Z.scale(0.95)), 0.12, 0.8)
+}

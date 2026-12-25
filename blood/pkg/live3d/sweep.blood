@@ -1,0 +1,194 @@
+namespace live3d
+
+// Sweep a convex section along an open path. Each sweep is one ink part.
+/// Rectangle centred on the path, with a straight chamfer at each corner.
+pub fn bevel(half: math.Vec2, cut: f32) -> [math.Vec2; 8] {
+    assert half.is_finite() && cut > 0.0 && cut < std.f32.min(half.x, half.y)
+    let (x, y) = (half.x, half.y)
+    [
+        math.Vec2.new(x, y - cut),
+        math.Vec2.new(x - cut, y),
+        math.Vec2.new(cut - x, y),
+        math.Vec2.new(-x, y - cut),
+        math.Vec2.new(-x, cut - y),
+        math.Vec2.new(cut - x, -y),
+        math.Vec2.new(x - cut, -y),
+        math.Vec2.new(x, cut - y),
+    ]
+}
+
+/// One bevelled cross-section along a transported sweep: centre on the path,
+/// axial roll in radians, half-extents `(along across, along tangent × across)`
+/// and corner chamfer cut.
+@derive(Copy, Eq)
+pub struct Section {
+    pub centre: math.Vec3
+    pub roll: f32
+    pub half: math.Vec2
+    pub cut: f32
+}
+
+/// Each sample gives the centre and absolute roll in radians. Transport the unrolled
+/// frame by the shortest turn between tangents, starting with local X along `across`
+/// projected onto the first section. Use a strictly convex CCW profile. Sample bends
+/// and roll finely enough that adjacent sections don't fold through one another.
+pub fn twisted_sweep(mut g: Geo, mat: Mat, shade: f32, profile: [math.Vec2], across: math.Vec3, path: [(math.Vec3, f32)]) {
+    assert profile.len() >= 3 && path.len() >= 2
+    let centres: Vec<math.Vec3> = mapped(path, { sample => sample.0 })
+    let (directions, frames) = transport(centres, across)
+    let rings: Vec<(Vec<math.Vec3>, f32)> = Vec.with_capacity(path.len())
+    let distance: f32 = 0.0
+    for i in 0..path.len() {
+        let ((centre, roll), (tangent, x)) = (path[i], frames[i])
+        assert roll.is_finite()
+        if i > 0 { distance += centre.distance(path[i - 1].0) }
+        let u = math.Quat.from_axis_angle(tangent, roll).mul_vec3(x)
+        let v = tangent.cross(u)
+        let ring: Vec<math.Vec3> = mapped(profile, { p => centre.add(u.scale(p.x)).add(v.scale(p.y)) })
+        rings.push((ring, distance))
+    }
+    emit_sweep(mut g, mat, shade, directions, frames, rings, profile, profile, false)
+}
+
+/// Sweep a varying chamfered rectangle along an open path using parallel transport
+/// and smooth interior strip normals (keeping crisp joint bevels at both end segments).
+pub fn twisted_bevel_sweep(mut g: Geo, mat: Mat, shade: f32, across: math.Vec3, sections: [Section]) {
+    assert sections.len() >= 2
+    let centres: Vec<math.Vec3> = mapped(sections, { s => s.centre })
+    let (directions, frames) = transport(centres, across)
+    let rings: Vec<(Vec<math.Vec3>, f32)> = Vec.with_capacity(sections.len())
+    let distance: f32 = 0.0
+    let first_uv: [math.Vec2; 8] = [math.Vec2.ZERO; 8]
+    let last_uv: [math.Vec2; 8] = [math.Vec2.ZERO; 8]
+    for i in 0..sections.len() {
+        let (sec, (tangent, x)) = (sections[i], frames[i])
+        assert sec.roll.is_finite()
+        if i > 0 { distance += sec.centre.distance(sections[i - 1].centre) }
+        let prof: [math.Vec2; 8] = bevel(sec.half, sec.cut)
+        if i == 0 { first_uv = prof }
+        if i + 1 == sections.len() { last_uv = prof }
+        let u = math.Quat.from_axis_angle(tangent, sec.roll).mul_vec3(x)
+        let v = tangent.cross(u)
+        let ring: Vec<math.Vec3> = mapped(prof, { p => sec.centre.add(u.scale(p.x)).add(v.scale(p.y)) })
+        rings.push((ring, distance))
+    }
+    emit_sweep(mut g, mat, shade, directions, frames, rings, first_uv, last_uv, sections.len() >= 4)
+}
+
+/// Sweep a rolled chamfered section scaled into the exact unrolled `(half.x, half.y)`
+/// bounding envelope at every station, so side and front silhouettes stay flush at
+/// every roll angle and masonry joint.
+pub fn twisted_envelope_sweep(mut g: Geo, mat: Mat, shade: f32, across: math.Vec3, sections: [Section]) {
+    assert sections.len() >= 2
+    let centres: Vec<math.Vec3> = mapped(sections, { s => s.centre })
+    let (directions, frames) = transport(centres, across)
+    let rings: Vec<(Vec<math.Vec3>, f32)> = Vec.with_capacity(sections.len())
+    let distance: f32 = 0.0
+    let first_uv: [math.Vec2; 8] = [math.Vec2.ZERO; 8]
+    let last_uv: [math.Vec2; 8] = [math.Vec2.ZERO; 8]
+    for i in 0..sections.len() {
+        let (sec, (tangent, x)) = (sections[i], frames[i])
+        assert sec.roll.is_finite() && sec.half.is_finite() && std.f32.min(sec.half.x, sec.half.y) > 0.0
+        if i > 0 { distance += sec.centre.distance(sections[i - 1].centre) }
+        let f = std.f32.clamp((sec.cut / std.f32.min(sec.half.x, sec.half.y)), 0.05, 0.48)
+        let unit: [math.Vec2; 8] = bevel(math.Vec2.ONE, f)
+        let (sr, cr) = sec.roll.sin_cos()
+        let ext = std.f32.max((cr.abs() + (1.0 - f) * sr.abs()), (1.0 - f) * cr.abs() + sr.abs())
+        let y = tangent.cross(x)
+        let ring: Vec<math.Vec3> = Vec.with_capacity(8)
+        for j in 0..8 {
+            let p = unit[j]
+            let rx = (p.x * cr - p.y * sr) / ext * sec.half.x
+            let ry = (p.x * sr + p.y * cr) / ext * sec.half.y
+            if i == 0 { first_uv[j] = math.Vec2.new(rx, ry) }
+            if i + 1 == sections.len() { last_uv[j] = math.Vec2.new(rx, ry) }
+            ring.push(sec.centre.add(x.scale(rx)).add(y.scale(ry)))
+        }
+        rings.push((ring, distance))
+    }
+    emit_sweep(mut g, mat, shade, directions, frames, rings, first_uv, last_uv, sections.len() >= 4)
+}
+
+priv fn transport(centres: [math.Vec3], across: math.Vec3) -> (Vec<math.Vec3>, Vec<(math.Vec3, math.Vec3)>) {
+    let directions: Vec<math.Vec3> = generate_range(1, centres.len(), { i => tangent_of(centres[i].sub(centres[i - 1])) })
+    let tangent = directions[0]
+    let x = tangent_of(tangent.cross(across).cross(tangent))
+    let frames: Vec<(math.Vec3, math.Vec3)> = Vec.with_capacity(centres.len())
+    for i in 0..centres.len() {
+        if i > 0 {
+            let next = match directions.get_cloned(i) {
+                .Some(d) => tangent_of(directions[i - 1].add(d))
+                .None => directions[i - 1]
+            }
+            let transported = math.Quat.from_rotation_arc(tangent, next).mul_vec3(x)
+            // Reproject after tiny turns that round to an identity rotation.
+            x = unit3(next.cross(transported).cross(next))
+            tangent = next
+        }
+        frames.push((tangent, x))
+    }
+    (directions, frames)
+}
+
+priv fn emit_sweep(
+    mut g: Geo,
+    mat: Mat,
+    shade: f32,
+    directions: [math.Vec3],
+    frames: [(math.Vec3, math.Vec3)],
+    rings: [(Vec<math.Vec3>, f32)],
+    start_uv: [math.Vec2],
+    end_uv: [math.Vec2],
+    smooth_interior: bool,
+) {
+    g.next_part()
+    let first = rings[0].0[..]
+    let last = rings[rings.len() - 1].0[..]
+    let start: Vec<math.Vec3> = first.to_vec()
+    reverse(mut start)
+    let uv: Vec<math.Vec2> = start_uv.to_vec()
+    reverse(mut uv)
+    g.face(mat, shade, directions[0].neg(), start, uv)
+    g.face(mat, shade, frames[frames.len() - 1].0, last, end_uv)
+    // A twisted quad isn't planar. Use the two incident edges at each corner
+    // for the normal so the diagonal doesn't draw a crease across the face.
+    // When `smooth_interior` is set, blend corner normals across interior rings
+    // (1..segs-1) while keeping crisp seams at the start/end bevel collars.
+    let segs: u64 = rings.len() - 1
+    let n = first.len()
+    let s: f32 = 0.0
+    for i in 0..n {
+        let j: u64 = (i + 1) % n
+        let t: f32 = s + start_uv[i].distance(start_uv[j])
+        let quads: Vec<([math.Vec3; 4], [math.Vec2; 4], [math.Vec3; 4])> = Vec.with_capacity(segs)
+        for seg in 0..segs {
+            let (a, b) = (rings[seg].0[..], rings[seg + 1].0[..])
+            let (d, e) = (rings[seg].1, rings[seg + 1].1)
+            let p: [math.Vec3; 4] = [a[i], a[j], b[j], b[i]]
+            let uv: [math.Vec2; 4] = [math.Vec2.new(d, s), math.Vec2.new(d, t), math.Vec2.new(e, t), math.Vec2.new(e, s)]
+            let normals: [math.Vec3; 4] = map4([0u64, 1, 2, 3], { k => unit3((p[(k + 1) % 4].sub(p[k])).cross(p[(k + 3) % 4].sub(p[k]))) })
+            quads.push((p, uv, normals))
+        }
+        for seg in 0..segs {
+            let (p, uv, normals) = quads[seg]
+            if smooth_interior && seg >= 1 && seg + 1 < segs {
+                if seg > 1 {
+                    normals[0] = unit3((normals[0].add(quads[seg - 1].2[3])))
+                    normals[1] = unit3((normals[1].add(quads[seg - 1].2[2])))
+                }
+                if seg + 2 < segs {
+                    normals[2] = unit3((normals[2].add(quads[seg + 1].2[1])))
+                    normals[3] = unit3((normals[3].add(quads[seg + 1].2[0])))
+                }
+            }
+            g.smooth(mat, shade, normals, p, uv)
+        }
+        s = t
+    }
+}
+
+priv fn tangent_of(v: math.Vec3) -> math.Vec3 {
+    let n = unit3(v)
+    assert n != math.Vec3.ZERO
+    n
+}

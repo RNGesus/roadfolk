@@ -1,7 +1,348 @@
+/// Geometry in model space. Z is up and one model unit is UNIT world pixels.
 namespace live3d
 
 pub const UNIT: f32 = 2.45
+pub const VIEW: math.Vec3 = math.Vec3 { x: 0.6123724, y: 0.6123724, z: 0.5 }
+pub const SUN: math.Vec3 = math.Vec3 { x: 0.50, y: 0.15, z: 0.85 }
+pub const HQ_SCALE: f32 = 1.8
+pub const SPIN_FRAMES: u64 = 4
 
-test "live3d placeholder" {
-    assert UNIT == 2.45
+@derive(Copy, Eq)
+pub enum Emit {
+    Smoke
+    Soot
+    Steam
+    Sparks
+    Glow
+    Dust
+}
+
+@derive(Copy, Eq)
+pub struct Pen {
+    pub lo: math.Vec2
+    pub hi: math.Vec2
+    pub gate: Option<math.Vec2> = .None
+}
+
+@derive(Copy, Eq)
+pub struct Spin {
+    /// Half-open range of moving vertices.
+    pub vertices: (u64, u64)
+    pub centre: math.Vec3
+    pub axis: math.Vec3
+    pub cycle: f32
+}
+
+pub struct Model {
+    /// Buildings use a square site centred on the node. Free-standing props have no site.
+    pub footprint: Option<sim.Size> = .None
+    pub anchor: math.Vec3 = math.Vec3.ZERO
+    pub geo: Geo
+    pub emitters: Vec<(Emit, math.Vec3)> = []
+    pub spin: Option<Spin> = .None
+    /// Position and strength of an interior light in model units.
+    pub lamp: Option<(math.Vec3, f32)> = .None
+    /// Ground bounds and gates in model units before projection.
+    pub pens: Vec<Pen> = []
+    /// Additional complete meshes sharing the base model’s shadow and lighting maps.
+    pub poses: Vec<Geo> = []
+    /// Use lighter ink for thin parts such as grain stalks.
+    pub fine: bool = false
+    /// Cast the ground shadow from the sprite silhouette.
+    pub silhouette_shadow: bool = false
+}
+
+pub fn Model.new() -> Model { Model { geo: Geo.new() } }
+
+/// First vertex of each quad in winding order. Only closed courses wrap at the seam.
+pub struct LightCourse {
+    pub closed: bool
+    pub faces: Vec<u64>
+}
+
+/// Opening or wall dressing in the local coordinates of its frame.
+pub struct WallMark {
+    pub o: math.Vec3
+    pub u: math.Vec3
+    pub us: (f32, f32)
+    pub zs: (f32, f32)
+    pub hole: bool
+    pub what: str
+}
+
+/// Model-space triangles. Each face has its own vertices and grain coordinates.
+pub struct Geo {
+    pub vertices: Vec<scene.SceneLitVertex> = []
+    pub indices: Vec<u32> = []
+    pub light_courses: Vec<LightCourse> = []
+    /// First joint vertex paired with the two face corners supplying light.
+    pub light_bevels: Vec<(u64, [u64; 2])> = []
+    /// First vertices of coplanar quads sharing light with their neighbours.
+    pub light_faces: Vec<u64> = []
+    /// First vertices of bevelled blocks, with corners given by bevel_corners().
+    pub light_blocks: Vec<u64> = []
+    pub walls: Vec<WallMark> = []
+    pub station: Option<Station> = .None
+    /// Each new part advances the ink ID stored as (part % 255) + 1 in alpha.
+    pub part: u32 = 0
+    hold: u32 = 0
+    roof_top_depth: u32 = 0
+    roof_height: f32 = 0.0
+}
+
+pub fn Geo.new() -> Geo { Geo {} }
+
+pub fn Geo.mark(mut g: Geo, f: Frame, us: (f32, f32), zs: (f32, f32), hole: bool, what: str) {
+    g.walls.push(WallMark { o: f.o, u: f.u, us, zs, hole, what: what.clone() })
+}
+
+pub fn Geo.next_part(mut g: Geo) {
+    if g.hold == 0 { g.part += 1 }
+}
+
+/// Hold one ink ID across all nested primitives.
+pub fn Geo.one_part(mut g: Geo, draw: (mut Geo) -> ()) {
+    g.next_part()
+    g.hold += 1
+    draw(mut g)
+    g.hold -= 1
+}
+
+/// Exclude ornaments and chimneys from the main roof height.
+pub fn Geo.roof_top<T>(mut g: Geo, draw: (mut Geo) -> T) -> T {
+    g.roof_top_depth += 1
+    let result = draw(mut g)
+    g.roof_top_depth -= 1
+    result
+}
+
+pub fn Geo.roof_max_z(g: Geo) -> f32 { g.roof_height }
+
+pub fn position(v: scene.SceneLitVertex) -> math.Vec3 { math.Vec3.new(v.x, v.y, v.z) }
+
+pub fn normal(v: scene.SceneLitVertex) -> math.Vec3 { math.Vec3.new(v.nx, v.ny, v.nz) }
+
+pub fn set_position(mut v: scene.SceneLitVertex, p: math.Vec3) {
+    v.x = p.x
+    v.y = p.y
+    v.z = p.z
+}
+
+pub fn set_normal(mut v: scene.SceneLitVertex, n: math.Vec3) {
+    v.nx = n.x
+    v.ny = n.y
+    v.nz = n.z
+}
+
+/// Scale new vertices about a pivot after drawing, including the recorded roof height.
+pub fn Geo.finer<T>(mut g: Geo, pivot: math.Vec3, scale: f32, draw: (mut Geo) -> T) -> T {
+    let first = g.vertices.len()
+    let roof = g.roof_height
+    g.roof_height = std.f32.MIN
+    let result = draw(mut g)
+    for i in first..g.vertices.len() {
+        let p = position(g.vertices[i])
+        set_position(mut g.vertices[i], pivot.add(p.sub(pivot).scale(scale)))
+    }
+    g.roof_height = std.f32.max(roof, pivot.z + (g.roof_height - pivot.z) * scale)
+    result
+}
+
+// Match glam's reciprocal multiplication, including zero-length normals.
+pub fn unit3(v: math.Vec3) -> math.Vec3 {
+    let inv: f32 = 1.0 / v.dot(v).sqrt()
+    if inv.is_finite() && inv > 0.0 { v.scale(inv) } else { math.Vec3.ZERO }
+}
+
+pub fn unit2(v: math.Vec2) -> math.Vec2 {
+    let inv: f32 = 1.0 / v.dot(v).sqrt()
+    if inv.is_finite() && inv > 0.0 { v.scale(inv) } else { math.Vec2.ZERO }
+}
+
+priv fn channel(c: u8, k: f32) -> u8 { std.f32.clamp(c.to_f32() * k, 0.0, 255.0).to_u8() }
+
+/// Emit a flat counter-clockwise polygon as a triangle fan. Wood grain runs along u.
+pub fn Geo.face(mut g: Geo, mat: Mat, shade: f32, n: math.Vec3, points: [math.Vec3], uv: [math.Vec2]) {
+    polygon(mut g, mat, shade, [n], points, uv)
+}
+
+/// Use one normal per corner. The fourth normal channel carries the grain code.
+pub fn Geo.smooth(mut g: Geo, mat: Mat, shade: f32, normals: [math.Vec3], points: [math.Vec3], uv: [math.Vec2]) {
+    assert normals.len() == points.len()
+    polygon(mut g, mat, shade, normals, points, uv)
+}
+
+priv fn polygon(mut g: Geo, mat: Mat, shade: f32, normals: [math.Vec3], points: [math.Vec3], uv: [math.Vec2]) {
+    assert points.len() == uv.len() && points.len() >= 3
+    let rgb = mat.rgb()
+    let r = channel(rgb.0, shade)
+    let green = channel(rgb.1, shade)
+    let b = channel(rgb.2, shade)
+    let a = (g.part % 255 + 1).to_u8()
+    let nw = mat.grain().code()
+    let base = g.vertices.len().to_u32()
+    for i in 0..points.len() {
+        let p = points[i]
+        let n = unit3(normals[if normals.len() == 1 { 0 } else { i }])
+        if g.roof_top_depth == 0 { g.roof_height = std.f32.max(g.roof_height, p.z) }
+        g.vertices.push(scene.SceneLitVertex {
+            x: p.x, y: p.y, z: p.z, u: uv[i].x, v: uv[i].y,
+            r, g: green, b, a, nx: n.x, ny: n.y, nz: n.z, nw,
+        })
+    }
+    for i in 1..points.len().to_u32() - 1 {
+        g.indices.push(base)
+        g.indices.push(base + i)
+        g.indices.push(base + i + 1)
+    }
+}
+
+pub fn Geo.bounds(g: Geo) -> (math.Vec3, math.Vec3) {
+    let lo = math.Vec3.splat(std.f32.MAX)
+    let hi = math.Vec3.splat(std.f32.MIN)
+    for v in g.vertices {
+        lo = lo.min(position(v))
+        hi = hi.max(position(v))
+    }
+    (lo, hi)
+}
+
+/// Copy the mesh and rotate only the half-open vertex span around the spin axis.
+pub fn Geo.turned(g: Geo, spin: Spin, angle: f32) -> Geo {
+    let out = g.clone()
+    out.hold = 0
+    out.roof_top_depth = 0
+    let q = math.Quat.from_axis_angle(unit3(spin.axis), angle)
+    for i in spin.vertices.0..spin.vertices.1 {
+        let v = g.vertices[i]
+        set_position(mut out.vertices[i], spin.centre.add(q.mul_vec3(position(v).sub(spin.centre))))
+        set_normal(mut out.vertices[i], q.mul_vec3(normal(v)))
+    }
+    out
+}
+
+/// Height in map pixels above the anchor at the model origin.
+pub fn top(geo: Geo) -> f32 {
+    let toward = unit3(VIEW)
+    let up = toward.cross(unit3(math.Vec3.Z.cross(toward)))
+    let height: f32 = 0.0
+    for v in geo.vertices { height = std.f32.max(height, position(v).dot(up)) }
+    height * UNIT
+}
+
+pub fn footprint_half(size: sim.Size) -> f32 {
+    let width: f32 = match size {
+        .Small => 46.0
+        .Medium => 54.0
+        .Large => 76.0
+        .Castle => 76.0 * HQ_SCALE
+        .Mine => 56.0
+    }
+    width / UNIT / (2.0 * std.f32.sqrt(2.0))
+}
+
+pub fn enlarge_hq(mut model: Model) {
+    for v in mut model.geo.vertices {
+        let p = position(v)
+        set_position(mut v, p.scale(HQ_SCALE))
+    }
+    if model.geo.station is .Some(s) {
+        let eyes = math.Vec3.Z.scale(4.1)
+        model.geo.station = .Some(Station { at: s.at.add(eyes).scale(HQ_SCALE).sub(eyes), outward: s.outward })
+    }
+    for wall in mut model.geo.walls {
+        wall.o = wall.o.scale(HQ_SCALE)
+        wall.us = (wall.us.0 * HQ_SCALE, wall.us.1 * HQ_SCALE)
+        wall.zs = (wall.zs.0 * HQ_SCALE, wall.zs.1 * HQ_SCALE)
+    }
+    for emitter in mut model.emitters { emitter.1 = emitter.1.scale(HQ_SCALE) }
+    model.geo.roof_height *= HQ_SCALE
+}
+
+@derive(Copy)
+pub struct Rng { state: u64 }
+
+@overflow(wrap)
+pub fn Rng.new(seed: u64) -> Rng { Rng { state: seed * 0x9E3779B97F4A7C15 | 1 } }
+
+@overflow(wrap)
+pub fn Rng.f(mut rng: Rng) -> f32 {
+    let x = rng.state
+    x = x ^ (x << 13)
+    x = x ^ (x >> 7)
+    x = x ^ (x << 17)
+    rng.state = x
+    (x >> 40).to_f32() / 16777216.0
+}
+
+pub fn Rng.range(mut rng: Rng, lo: f32, hi: f32) -> f32 { lo + (hi - lo) * rng.f() }
+
+priv fn from_angle(angle: f32) -> math.Vec2 { math.Vec2.new(angle.cos(), angle.sin()) }
+
+priv fn rotate2(axis: math.Vec2, v: math.Vec2) -> math.Vec2 {
+    math.Vec2.new(axis.x * v.x - axis.y * v.y, axis.y * v.x + axis.x * v.y)
+}
+
+/// Transform a complete mesh by a rotation around the vertical and a translation.
+/// Wall coordinates and light indices stay local to their faces.
+pub fn Geo.transform(mut g: Geo, angle: f32, offset: math.Vec3) {
+    let q = math.Quat.from_rotation_z(angle)
+    for v in mut g.vertices {
+        let p = position(v)
+        let n = normal(v)
+        set_position(mut v, q.mul_vec3(p).add(offset))
+        set_normal(mut v, q.mul_vec3(n))
+    }
+    for wall in mut g.walls {
+        wall.o = q.mul_vec3(wall.o).add(offset)
+        wall.u = q.mul_vec3(wall.u)
+    }
+    if g.station is .Some(s) {
+        g.station = .Some(Station { at: q.mul_vec3(s.at).add(offset), outward: q.mul_vec3(s.outward) })
+    }
+    g.roof_height += offset.z
+}
+
+/// Append a model-space mesh. Rebase all walk-lighting references and part IDs,
+/// keeping the first station if both meshes supply one.
+pub fn Geo.merge(mut g: Geo, other: Geo) {
+    let start = g.vertices.len()
+    for vertex in other.vertices {
+        let v = vertex
+        if g.hold > 0 {
+            v.a = (g.part % 255 + 1).to_u8()
+        } else if v.a != 0 {
+            v.a = ((v.a.to_u32() - 1 + g.part % 255) % 255 + 1).to_u8()
+        }
+        g.vertices.push(v)
+    }
+    for i in other.indices { g.indices.push(start.to_u32() + i) }
+    for i in other.light_faces { g.light_faces.push(start + i) }
+    for i in other.light_blocks { g.light_blocks.push(start + i) }
+    for (i, corners) in other.light_bevels {
+        g.light_bevels.push((start + i, [start + corners[0], start + corners[1]]))
+    }
+    for course in other.light_courses {
+        let faces = mapped(course.faces, { i => start + i })
+        g.light_courses.push(LightCourse { closed: course.closed, faces })
+    }
+    for wall in other.walls { g.walls.push(wall.clone()) }
+    if g.station.is_none() { g.station = other.station }
+    if g.hold == 0 { g.part += other.part }
+    if g.roof_top_depth == 0 { g.roof_height = std.f32.max(g.roof_height, other.roof_height) }
+}
+
+/// True when every triangle lies completely outside at least one pair of box planes.
+pub fn clears(g: Geo, lo: math.Vec3, hi: math.Vec3) -> bool {
+    for tri in 0..g.indices.len() / 3 {
+        let a = position(g.vertices[g.indices[tri * 3].to_u64()])
+        let b = position(g.vertices[g.indices[tri * 3 + 1].to_u64()])
+        let c = position(g.vertices[g.indices[tri * 3 + 2].to_u64()])
+        let low = a.min(b).min(c)
+        let high = a.max(b).max(c)
+        if high.x >= lo.x && high.y >= lo.y && high.z >= lo.z && low.x <= hi.x && low.y <= hi.y && low.z <= hi.z {
+            return false
+        }
+    }
+    true
 }

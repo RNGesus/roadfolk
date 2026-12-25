@@ -1,0 +1,746 @@
+namespace live3d
+
+// Fitted stone, as the headquarters lays it: every block is a whole stone that runs back into
+// the wall, and only its exposed face gets a chamfer and a narrow bed of pointing. Blocks meet
+// in tight joints on one plane. Loose blocks standing proud by different amounts over dark
+// gaps read as plates stuck on a wall.
+/// How a stone is dressed. Each block leaves half the joint (`joint`) at its edge.
+@derive(Copy, Eq)
+pub struct Cut {
+    pub joint: f32
+    pub chamfer: f32
+    pub pointing: f32
+    pub bed: Option<Mat>
+    pub rough: f32
+}
+
+/// The houses' stone.
+priv const HOUSE: Cut = Cut { joint: 0.016, chamfer: 0.04, pointing: 0.72, bed: .None, rough: 0.065 }
+
+/// Fieldstone laid in rings, and the coping on it: cut by eye, with broader edges and open joints.
+priv const RUBBLE: Cut = Cut { joint: 0.022, chamfer: 0.06, rough: 0.11, ..HOUSE }
+
+priv const COPING: Cut = Cut { joint: 0.035, chamfer: 0.085, rough: 0.13, ..HOUSE }
+
+/// The least and the most that the edges of a squared block are bevelled, corner by corner. Most
+/// are near the least.
+priv const HEWN: (f32, f32) = (0.038, 0.095)
+
+/// How deep the pointing lies behind the faces of a wall's or a shaft's stones. Shallow, so that
+/// a joint is a fine line and no dark gap, yet clear of the corners of the blocks: twice this is
+/// more than their widest bevel, and nearer, the pointing shows through it as a seam.
+priv const RECESS: f32 = 0.08
+
+/// How far the face of a wall's stones stands out of its plan.
+priv const PROUD: f32 = 0.09
+
+/// The length of a header, the end of a corner stone that shows on the next wall. Two make a
+/// stretcher.
+priv const RETURN: f32 = 0.8
+
+/// The shortest stone worth cutting. A run leaves none shorter beside a corner or an opening.
+priv const LEAST: f32 = 0.45
+
+/// A whole block of stone from `o` along three perpendicular edges, hewn by hand unless it is
+/// the castle's: each corner has a bevel of its own. Its faces stay flat and in their planes: one
+/// set back even a little is shaded by its neighbours, and reads as a loose plate again.
+priv fn hewn(mut g: Geo, mat: Mat, shade: f32, o: math.Vec3, edges: [math.Vec3; 3]) {
+    // A stream of its own leaves the rest of the building as it is.
+    let own = own_stream(o)
+    let (bevel, tone) = if mat == .Ashlar { ([0.06f32; 8], 1.0f32) } else {
+        let (least, most) = HEWN
+        let bevel: [f32; 8] = make8({ _ => least + (most - least) * square(own.f()) })
+        g.light_blocks.push(g.vertices.len())
+        (bevel, jitter(mut own, 0.065))
+    }
+    cuboid_where(mut g, mat, shade * tone, o, edges, bevel, { _ => true })
+}
+
+pub fn quad(mut g: Geo, mat: Mat, shade: f32, p: [math.Vec3; 4]) {
+    let u = unit3((p[1].sub(p[0])))
+    // Of both triangles: a face cut to an opening is not quite flat.
+    let n = unit3((p[2].sub(p[0])).cross(p[3].sub(p[1])))
+    let v = n.cross(u)
+    g.smooth(mat, shade, [n; 4], p, map4(p, { q => math.Vec2.new(q.dot(u), q.dot(v)) }))
+}
+
+/// A stone with a quadrilateral face, `depth` deep. Each corner has its own direction into the
+/// wall so the ends of the stones in a drum are radial. A false edge is an internal facet
+/// of the same block, with neither a joint nor an end face. Returns the first vertices of its
+/// face, its back and its first and third sides (0 where there is no such side).
+pub fn dressed_stone(mut g: Geo, cut: Cut, mat: Mat, shade: f32, face: [math.Vec3; 4], inward: [math.Vec3; 4], depth: f32, edge: [bool; 4]) -> [u64; 4] {
+    let (joint, chamfer) = (cut.joint, cut.chamfer)
+    // From a corner towards the next, never so far on a small stone that its edges cross.
+    // How much more is taken off each corner of the face, evenly on both of its edges. Two facets
+    // of a block share the corners between them, so those stay true.
+    let wear: [f32; 4] = make4({
+        i => if cut.rough == 0.0 || !edge[i] || !edge[(i + 3) % 4] { return 0.0 }
+        let rng = own_stream(face[i])
+        rng.range(0.0, cut.rough)
+    })
+    let even: [f32; 4] = [0.0f32; 4]
+    let back = dressed_stone_ring(depth, 0.0, even, face, inward, edge)
+    let bed = dressed_stone_ring(chamfer, 0.0, even, face, inward, edge)
+    let rim = dressed_stone_ring(chamfer, joint, even, face, inward, edge)
+    let front = dressed_stone_ring(0.0, joint + chamfer, wear, face, inward, edge)
+    let first = g.vertices.len()
+    let faces: [u64; 4] = [first, first + 4, 0, 0]
+    quad(mut g, mat, shade, front)
+    quad(mut g, mat, shade, [back[3], back[2], back[1], back[0]])
+    for i in 0..edge.len() {
+        let end = edge[i]
+        if end {
+            let j: u64 = (i + 1) % 4
+            if i % 2 == 0 { faces[2 + i / 2] = g.vertices.len() }
+            quad(mut g, mat, shade, [back[i], back[j], bed[j], bed[i]])
+            let pointing: Mat = (cut.bed ?? mat)
+            quad(mut g, pointing, cut.pointing, [bed[i], bed[j], rim[j], rim[i]])
+            quad(mut g, mat, shade, [rim[i], rim[j], front[j], front[i]])
+        }
+    }
+    faces
+}
+
+priv fn dressed_stone_side(i: u64, to: u64, face: [math.Vec3; 4]) -> math.Vec3 {
+    face[to].sub(face[i])
+}
+
+priv fn dressed_stone_along(i: u64, to: u64, amount: f32, face: [math.Vec3; 4]) -> math.Vec3 {
+    let side = dressed_stone_side(i, to, face)
+    unit3(side).scale(std.f32.min(amount, side.length_sq().sqrt() * 0.42))
+}
+
+priv fn dressed_stone_ring(depth: f32, inset: f32, wear: [f32; 4], face: [math.Vec3; 4], inward: [math.Vec3; 4], edge: [bool; 4]) -> [math.Vec3; 4] {
+    make4({
+        i => let prev: u64 = (i + 3) % 4
+        let next: u64 = (i + 1) % 4
+        let p = face[i].add(inward[i].scale(depth))
+        if edge[prev] { p = p.add(dressed_stone_along(i, next, inset + wear[i], face)) }
+        if edge[i] { p = p.add(dressed_stone_along(i, prev, inset + wear[i], face)) }
+        p
+    })
+}
+
+/// Light the pointing and the bevels of the [`stone`] that starts at the vertex `first` from the
+/// corners of the face beside them. Traced deep in a joint they would come out nearly black.
+priv fn light_joints(mut g: Geo, first: u64, edge: [bool; 4]) {
+    let nth: u64 = 0
+    for i in 0..4 {
+        if !edge[i] { continue }
+
+        // After the face and the back, each outer edge has its side, its pointing and its bevel.
+        let start: u64 = first + (2 + nth * 3) * 4
+        g.light_bevels.push((start + 4, [first + i, first + (i + 1) % 4]))
+        nth += 1
+    }
+}
+
+/// The beds between the courses of stone in the band `z`.
+priv fn beds(z: (f32, f32)) -> Vec<f32> {
+    let rows = std.f32.max(((z.1 - z.0) / COURSE).round(), 1.0).to_u64()
+    generate_range(0, rows + 1, { k => z.0 + (z.1 - z.0) * k.to_f32() / rows.to_f32() })
+}
+
+/// The openings of a wall that cut into the course `z`.
+priv fn cutting(holes: [Hole], z: (f32, f32)) -> Vec<Hole> {
+    let cut: Vec<Hole> = []
+    for h in holes { if h.z.0 < z.1 - 0.03 && h.z.1 > z.0 + 0.03 { cut.push(h) } }
+    cut.sort_by({ a, b => compare(a.u.0, b.u.0) })
+    cut
+}
+
+/// Whether wall `a` ends where wall `b` starts, at an outside corner.
+priv fn meet(a: (Frame, f32, Vec<Hole>), b: (Frame, f32, Vec<Hole>)) -> bool {
+    a.0.at(a.1, 0.0, 0.0).distance(b.0.o) < 0.01 && a.0.u.dot(b.0.n) > 0.99
+}
+
+/// How far from its start (or its end) a wall is free of openings in the course `z`.
+priv fn clear(axes: (Frame, f32, Vec<Hole>), at_end: bool, z: (f32, f32)) -> f32 {
+    let (_, len, holes) = axes
+    let d = len
+    for h in cutting(holes, z) { d = std.f32.max(std.f32.min(d, if at_end { len - h.u.1 } else { h.u.0 }), 0.0) }
+    d
+}
+
+/// How much of a wall the neighbour's header takes up at its start (or its end): a
+/// [`RETURN`], the whole pier where an opening leaves less than a stone beside it, or half of a
+/// short wall.
+priv fn header(wall: (Frame, f32, Vec<Hole>), at_end: bool, z: (f32, f32)) -> f32 {
+    let room: f32 = clear(wall, at_end, z)
+    if room == wall.1 && room < 2.0 * RETURN + LEAST {
+        // Too short for a stone between the headers of both its ends: they share it.
+        room * 0.5
+    } else if room < RETURN + LEAST { room } else { RETURN }
+}
+
+/// Coursed stone in the band `z` of `walls`, laid as one job. Where one wall ends at the start
+/// of another, whole blocks turn the corner, the two walls taking turns to own it. The courses
+/// between them bond and stop at the openings.
+pub fn masonry(mut g: Geo, mut rng: Rng, walls: [(Frame, f32, Vec<Hole>)], z: (f32, f32), mat: Mat) {
+    let beds: Vec<f32> = beds(z)
+    for wall in walls {
+        let (f, len, holes) = wall
+        for h in holes {
+            g.mark(f, h.u, h.z, true, "opening")
+        }
+        // Pointing just behind the faces, on the core of the wall. It is laid course by course:
+        // the walk lights corners, and those of a whole wall lie in the dark under its eaves.
+        let face: f32 = PROUD - RECESS
+        let before: Option<(Frame, f32, Vec<Hole>)> = find_wall(walls, { w => meet(w, wall) })
+        let after: Option<(Frame, f32, Vec<Hole>)> = find_wall(walls, { w => meet(wall, w) })
+        let (first, last) = (masonry_short(before), len - masonry_short(after))
+        g.one_part({ g =>
+            for pair_index in 0..beds.len() - 1 {
+                let zz = beds[pair_index..pair_index + 2]
+                for (u, zz) in solid(len, zz[0], zz[1], holes) {
+                    let u: (f32, f32) = (std.f32.max(u.0, first), std.f32.min(u.1, last))
+                    if u.0 >= u.1 { continue }
+                    f.boxed(mut g, mat, HOUSE.pointing, u, zz, (-WALL, face), 0.0)
+                }
+            }
+        })
+        for row in 0..beds.len() - 1 {
+            let zz = beds[row..row + 2]
+            let zz: (f32, f32) = (zz[0], zz[1])
+            // Walls run along x or y, so of two that meet one owns the corner.
+            let owner = (row % 2 == 0) == (f.u.x.abs() > 0.5)
+            // Lay `u` as whole stones, bonded over `full`, its end stones as deep as given.
+            // The corner a neighbour shares: where this wall's stones start in this course, how
+            // deep the first one reaches (the header it shows on the neighbour), and where the
+            // bond is measured from.
+            let (start_u, deep, bond) = masonry_corner(before, false, owner, zz, wall)
+            let (end, end_deep, end_bond) = masonry_corner(after, true, owner, zz, wall)
+            for h in cutting(holes, zz) {
+                masonry_run((start_u, h.u.0), (bond, h.u.0), zz, (deep, WALL), owner, mut rng, len, f, mut g, mat)
+                start_u = h.u.1
+                deep = WALL
+                bond = h.u.1
+                // What the opening leaves of its own courses, under its sill and over its head.
+                for part in [(zz.0, h.z.0), (h.z.1, zz.1)] {
+                    if part.1 - part.0 > 0.03 {
+                        masonry_run(h.u, h.u, part, (WALL, WALL), owner, mut rng, len, f, mut g, mat)
+                    }
+                }
+            }
+            masonry_run((start_u, len - end), (bond, len - end_bond), zz, (deep, end_deep), owner, mut rng, len, f, mut g, mat)
+        }
+    }
+}
+
+priv fn masonry_short(next: Option<(Frame, f32, Vec<Hole>)>) -> f32 {
+    if next.is_some() { RECESS - PROUD } else { 0.0 }
+}
+
+priv fn masonry_run(
+    u: (f32, f32),
+    full: (f32, f32),
+    z: (f32, f32),
+    ends: (f32, f32),
+    owner: bool,
+    mut rng: Rng,
+    len: f32,
+    f: Frame,
+    mut g: Geo,
+    mat: Mat,
+) {
+    if u.1 - u.0 < 0.05 { return }
+    let count = std.f32.max(((full.1 - full.0) / (2.0 * RETURN)).round(), 1.0)
+    let pitch: f32 = (full.1 - full.0) / count
+    let shift: f32 = if owner { 0.0 } else { 0.5 }
+    let cuts: Vec<f32> = [u.0]
+    for k in 0..=count.to_u64() {
+        // Cut by hand: the joints wander a little off the bond.
+        let at: f32 = full.0 + (k.to_f32() + shift) * pitch + rng.range(-0.15, 0.15)
+        if at > cuts[cuts.len() - 1] + LEAST && at < u.1 - LEAST { cuts.push(at) }
+    }
+    cuts.push(u.1)
+    let last: u64 = cuts.len() - 2
+    for k in 0..cuts.len() - 1 {
+        let w = cuts[k..k + 2]
+        let left: f32 = if k == 0 { ends.0 } else { WALL }
+        let right: f32 = if k == last { ends.1 } else { WALL }
+        // A header stops at an opening close to the corner on the other wall.
+        let deep: f32 = if std.f32.min(left, right) < WALL { std.f32.min(left, right) } else { std.f32.max(left, right) }
+        let j: f32 = HOUSE.joint
+        // The joint of a thin strip over an opening leaves most of it.
+        let bed = std.f32.min(j, (z.1 - z.0) * 0.15)
+        // A slab that turns the corner is whole: no joint there.
+        let left: f32 = if w[0] < 0.0 { w[0] } else { w[0] + j }
+        let right: f32 = if w[1] > len { w[1] } else { w[1] - j }
+        let (us, zs) = ((left, right), (z.0 + bed, z.1 - bed))
+        // The stones that turn a corner are the best of the lot.
+        let turns = w[0] < 0.0 || w[1] > len
+        let shade = jitter(mut rng, 0.05) * if turns { 1.045 } else { 1.0 }
+        let deep: f32 = deep - j
+        let edges: [math.Vec3; 3] = [f.u.scale((us.1 - us.0)), math.Vec3.Z.scale((zs.1 - zs.0)), f.n.scale((deep + PROUD))]
+        hewn(mut g, mat, shade, f.at(us.0, zs.0, -deep), edges)
+        g.mark(f, us, zs, false, "course")
+    }
+}
+
+priv fn masonry_corner(
+    next: Option<(Frame, f32, Vec<Hole>)>,
+    at_end: bool,
+    owner: bool,
+
+    zz: (f32, f32),
+    wall: (Frame, f32, Vec<Hole>),
+) -> (f32, f32, f32) {
+    match next {
+        .None => (0.0, WALL, 0.0)
+        .Some(w) if owner => (-PROUD, header(w, !at_end, zz), -PROUD)
+        .Some(_) => (header(wall, at_end, zz), WALL, -PROUD)
+    }
+}
+
+/// Dressed corner stones on plastered `walls` over the band `z`: one whole stone to a course,
+/// its long side on one wall and its end on the other, turned about from course to course.
+pub fn quoins(mut g: Geo, mut rng: Rng, walls: [(Frame, f32, Vec<Hole>)], z: (f32, f32), mat: Mat) {
+    let courses = std.f32.max(((z.1 - z.0) / (COURSE * 1.15)).round(), 1.0).to_u64()
+    let ch: f32 = (z.1 - z.0) / courses.to_f32()
+    let proud: f32 = PROUD + 0.05
+    for a in walls {
+        let .Some(b) = find_wall(walls, { b => meet(a, b) }) else { continue }
+        let at = b.0.o
+        // The bed they lie on shows between them.
+        let (o, axes) = quoins_block((quoins_bed(a, true, z), quoins_bed(b, false, z)), z, 0.02f32, at, b, a)
+        cuboid(mut g, mat, HOUSE.pointing, o, axes[0], axes[1], axes[2], 0.0)
+        for c in 0..courses {
+            let zz: (f32, f32) = (z.0 + c.to_f32() * ch, z.0 + (c + 1).to_f32() * ch)
+            let zs: (f32, f32) = (zz.0 + HOUSE.joint, zz.1 - HOUSE.joint)
+            let (la, lb) = (quoins_reach(a, true, c % 2 == 1, zz), quoins_reach(b, false, c % 2 == 0, zz))
+            if std.f32.min(la, lb) < 0.2 { continue }
+            let (o, edges) = quoins_block((la, lb), zs, proud, at, b, a)
+            let shade = jitter(mut rng, 0.05) * 1.045
+            hewn(mut g, mat, shade, o, edges)
+            g.mark(a.0, (a.1 - la, a.1 + proud), zs, false, "quoin")
+            g.mark(b.0, (-proud, lb), zs, false, "quoin")
+        }
+    }
+}
+
+priv fn quoins_block(pair: (f32, f32), z: (f32, f32), out: f32, at: math.Vec3, b: (Frame, f32, Vec<Hole>), a: (Frame, f32, Vec<Hole>)) -> (math.Vec3, [math.Vec3; 3]) {
+    let (la, lb) = pair
+    let o = at.sub(b.0.n.scale(la)).sub(a.0.n.scale(lb)).add(math.Vec3.Z.scale(z.0))
+    let (along, across) = (b.0.n.scale((la + out)), a.0.n.scale((lb + out)))
+    (o, [along, across, math.Vec3.Z.scale((z.1 - z.0))])
+}
+
+priv fn quoins_bed(w: (Frame, f32, Vec<Hole>), end: bool, z: (f32, f32)) -> f32 {
+    std.f32.min((RETURN - 0.1), clear(w, end, z) - 0.04)
+}
+
+priv fn quoins_reach(w: (Frame, f32, Vec<Hole>), end: bool, long: bool, zz: (f32, f32)) -> f32 {
+    let l: f32 = if long { 2.0 * RETURN } else { RETURN }
+    std.f32.min(l, clear(w, end, zz) - 0.04)
+}
+
+/// The dressed surround of a round-headed opening: jambs and tapered arch stones that meet on
+/// radial cuts all the way through the reveal.
+@derive(Copy, Eq)
+pub struct Arch {
+    pub opening: (f32, f32, f32, f32)
+    pub ring: f32
+    pub mat: Mat
+    pub proud: f32
+    pub depth: f32
+    pub over: Option<f32>
+}
+
+pub fn Arch.lay(arch: Arch, mut g: Geo, mut rng: Rng, f: Frame) {
+    let (u0, z0, w, h) = arch.opening
+    let (ring, mat, proud, depth, over) = (arch.ring, arch.mat, arch.proud, arch.depth, arch.over)
+
+    let r: f32 = w * 0.5
+    let outer: f32 = r + ring
+    let (mid, spring, top) = (u0 + r, z0 + h - r, z0 + h + ring)
+    let timber = mat == .Oak
+    let cut = Cut { rough: if timber { 0.0 } else { HOUSE.rough }, ..HOUSE }
+    let jambs: u64 = if spring - z0 < 0.05 { 0 } else if timber { 1 } else { beds((z0, spring)).len() - 1 }
+    for (a, b) in [(-outer, -r), (r, outer)] {
+        for k in 0..jambs {
+            let (lo, hi) = (arch_level(k, z0, spring, jambs), arch_level(k + 1, z0, spring, jambs))
+            let face: [(f32, f32); 4] = [(a, lo), (b, lo), (b, hi), (a, hi)]
+            if timber {
+                // The grain runs along the first side.
+                face = [face[1], face[2], face[3], face[0]]
+            }
+            lay_arch_stone(mut g, mat, 0.07, map4(face, {
+                pair => let (u, z) = pair
+                arch_at(u, z, proud, f, mid)
+            }), mut rng, cut, f, depth, timber)
+        }
+    }
+    // An odd number, so one is the keystone.
+    let pieces: u64 = std.num.max(((std.f32.PI * (r + ring * 0.5) / (2.9 * ring)).floor().to_u64() * 2 + 1), if over.is_none() { 9 } else { 7 })
+    // The backs of the stones are flat. Between the jambs they go round the circle, not inside
+    // it, so the keystone reaches the bed over it and no notch shows there.
+    let around: f32 = outer / (std.f32.PI * 0.5 / pieces.to_f32()).cos()
+    for i in 0..pieces {
+        let face: [math.Vec3; 4] = [
+            arch_arc(i, r, pieces, outer, around, f, mid, spring, proud),
+            arch_arc(i, outer, pieces, outer, around, f, mid, spring, proud),
+            arch_arc(i + 1, outer, pieces, outer, around, f, mid, spring, proud),
+            arch_arc(i + 1, r, pieces, outer, around, f, mid, spring, proud),
+        ]
+        lay_arch_stone(mut g, mat, 0.07, face, mut rng, cut, f, depth, timber)
+    }
+    let .Some(stone_top) = over else { return }
+    // The cut ends of the courses tuck in behind the arch stones.
+    let behind: f32 = r + ring * 0.5
+    let coursed = std.f32.min(stone_top, top)
+    let levels: Vec<f32> = [spring]
+    if coursed > spring + 0.15 {
+        let beds: Vec<f32> = beds((0.0, stone_top))
+        append(mut levels, beds.filter({ z => z > spring + 0.3 && z < coursed - 0.3 }))
+        levels.push(coursed)
+        for pair_index in 0..levels.len() - 1 {
+            let z = levels[pair_index..pair_index + 2]
+            for face in arch_shoulders(z[0], z[1], PROUD, outer, behind, spring, f, mid) {
+                lay_arch_stone(mut g, .Limestone, 0.05, face, mut rng, cut, f, depth, timber)
+            }
+        }
+    }
+    let plaster: f32 = levels[levels.len() - 1]
+    if plaster < top - 0.1 {
+        // It carries on the plaster beside it: the same part, so that the map draws no ink
+        // between them, in the same tone.
+        g.next_part()
+        let first = g.vertices.len()
+        let corner = arch_at(-outer, top, 0.0, f, mid)
+        let colour: Option<scene.SceneLitVertex> = .None
+        let distance = std.f32.MAX
+        let plaster_mat: Mat = .Plaster
+        for v in g.vertices {
+            if v.nw == plaster_mat.grain().code() && normal(v).dot(f.n) > 0.99 && position(v).sub(f.o).dot(f.n).abs() < 0.001 {
+                let d = arch_away(v, corner)
+                if d < distance {
+                    distance = d
+                    colour = .Some(v)
+                }
+            }
+        }
+
+        // In a fine grid, as beside it, or the shadow of the arch comes out in wedges.
+        let (rows, cols) = (arch_cells(top - plaster), arch_cells(outer))
+        for k in 0..rows {
+            for corners in arch_shoulders(
+                plaster_level(k, plaster, top, rows),
+                plaster_level(k + 1, plaster, top, rows),
+                0.0,
+                outer,
+                behind,
+                spring,
+                f,
+                mid,
+            ) {
+                let (a, b, c, d) = (corners[0], corners[1], corners[2], corners[3])
+                for i in 0..cols {
+                    let ((a, d), (b, c)) = (arch_across(i, cols, a, b, d, c), arch_across(i + 1, cols, a, b, d, c))
+                    g.light_faces.push(g.vertices.len())
+                    quad(mut g, .Plaster, 1.0, [a, b, c, d])
+                }
+            }
+        }
+        if colour is .Some(colour) {
+            for i_vertex in first..g.vertices.len() {
+                let v = g.vertices[i_vertex]
+                v.r = colour.r
+                v.g = colour.g
+                v.b = colour.b
+                v.a = colour.a
+                g.vertices[i_vertex] = v
+            }
+        }
+    }
+}
+
+priv fn arch_at(u: f32, z: f32, d: f32, f: Frame, mid: f32) -> math.Vec3 {
+    f.at(mid + u, z, d)
+}
+
+priv fn lay_arch_stone(mut g: Geo, mat: Mat, tone: f32, face: [math.Vec3; 4], mut rng: Rng, cut: Cut, f: Frame, depth: f32, timber: bool) {
+    g.next_part()
+    let shade = jitter(mut rng, tone)
+    let first = g.vertices.len()
+    let whole: [bool; 4] = [true; 4]
+    dressed_stone(mut g, cut, mat, shade, face, [f.n.neg(); 4], depth, whole)
+    // Blended light takes the place of the texture coordinates, which the grain of oak
+    // runs along.
+    if !timber {
+        g.light_faces.push(first)
+        light_joints(mut g, first, whole)
+    }
+}
+
+priv fn arch_level(k: u64, z0: f32, spring: f32, jambs: u64) -> f32 {
+    z0 + (spring - z0) * k.to_f32() / jambs.to_f32()
+}
+
+priv fn arch_arc(i: u64, radius: f32, pieces: u64, outer: f32, around: f32, f: Frame, mid: f32, spring: f32, proud: f32) -> math.Vec3 {
+    let inside = 0 < i && i < pieces
+    let reach: f32 = if radius == outer && inside { around } else { radius }
+    let a = from_angle(i.to_f32() * std.f32.PI / pieces.to_f32()).scale(reach)
+    arch_at(a.x, spring + a.y, proud, f, mid)
+}
+
+priv fn arch_edge(z: f32, behind: f32, spring: f32) -> f32 {
+    std.f32.max((behind * behind - square((z - spring))), 0.0).sqrt()
+}
+
+priv fn arch_shoulders(lo: f32, hi: f32, d: f32, outer: f32, behind: f32, spring: f32, f: Frame, mid: f32) -> [[math.Vec3; 4]; 2] {
+    map2([
+        [(-outer, lo), (-arch_edge(lo, behind, spring), lo), (-arch_edge(hi, behind, spring), hi), (-outer, hi)],
+        [(arch_edge(lo, behind, spring), lo), (outer, lo), (outer, hi), (arch_edge(hi, behind, spring), hi)],
+    ], {
+        face => map4(face, {
+            pair => let (u, z) = pair
+            arch_at(u, z, d, f, mid)
+        })
+    })
+}
+
+priv fn arch_away(v: scene.SceneLitVertex, corner: math.Vec3) -> f32 {
+    position(v).distance_sq(corner)
+}
+
+priv fn arch_cells(l: f32) -> u64 {
+    std.f32.max((l / PLASTER_LIGHT).ceil(), 1.0).to_u64()
+}
+
+priv fn plaster_level(k: u64, plaster: f32, top: f32, rows: u64) -> f32 {
+    plaster + (top - plaster) * k.to_f32() / rows.to_f32()
+}
+
+priv fn arch_across(i: u64, cols: u64, a: math.Vec3, b: math.Vec3, d: math.Vec3, c: math.Vec3) -> (math.Vec3, math.Vec3) {
+    let t: f32 = i.to_f32() / cols.to_f32()
+    (a.lerp(b, t), d.lerp(c, t))
+}
+
+/// One course of whole blocks, each about `long`, round the rectangle `lo..hi`, `deep` thick.
+/// Two opposite sides run over both of their corners and the others fit in between, turned about
+/// from course to course, so that they bond.
+pub fn course(mut g: Geo, mut rng: Rng, dressing: (Mat, f32, f32), corners: (math.Vec2, math.Vec2), z: (f32, f32), deep: f32, turned: bool) {
+    let (mat, tone, long) = dressing
+    let (lo, hi) = corners
+    let (mid, half) = ((lo.add(hi)).scale(0.5f32), (hi.sub(lo)).scale(0.5f32))
+    let j: f32 = HOUSE.joint
+    for n in [math.Vec3.X, math.Vec3.Y, math.Vec3.X.neg(), math.Vec3.Y.neg()] {
+        let u = math.Vec3.Z.cross(n)
+        let (out, along) = (n.truncate().dot(half).abs(), u.truncate().dot(half).abs())
+        // The slabs that turn the corners are whole: no joint there.
+        let owner = (n.x != 0.0) == turned
+        let (reach, end) = if owner { (along, 0.0f32) } else { (along - deep, j) }
+        let count = std.f32.max((2.0 * reach / long).round(), 1.0).to_u64()
+        let pitch: f32 = 2.0 * reach / count.to_f32()
+        let start_u: f32 = end - reach
+        for k in 1..=count {
+            let last = k == count
+            let joint: f32 = k.to_f32() * pitch - reach + rng.range(-0.08, 0.08) * pitch
+            let to: f32 = if last { reach - end } else { joint - j }
+            let edges: [math.Vec3; 3] = [u.scale((to - start_u)), n.scale((deep - j)), math.Vec3.Z.scale((z.1 - z.0 - 2.0 * j))]
+            let shade: f32 = tone * jitter(mut rng, 0.06)
+            let at = u.scale(start_u).add(n.scale((out - deep + j)))
+            hewn(mut g, mat, shade, mid.extend(z.0 + j).add(at), edges)
+            start_u = joint + j
+        }
+    }
+}
+
+/// The pointing behind one [`course`], filling the rectangle it encloses. Laid course by course:
+/// as in [`masonry`], so that its corners are lit.
+pub fn core(mut g: Geo, mat: Mat, corners: (math.Vec2, math.Vec2), z: (f32, f32)) {
+    let (lo, hi) = corners
+    let (lo, hi) = (lo.add(math.Vec2.splat(RECESS)), hi.sub(math.Vec2.splat(RECESS)))
+    block(mut g, mat, HOUSE.pointing, lo.extend(z.0), hi.extend(z.1), 0.0)
+}
+
+/// One stone of a ring round an upright axis at `at`, cut on the arc in enough facets that it
+/// looks round: from each of `cuts`, 0 to 1 along it, to the next. `corner` gives the points of
+/// its face there, at its foot and at its top, and `inward` the way into the stone from a point.
+/// Its curved sides are lit as one round face: flat, the facets meet in creases. Only the first
+/// and last facet stay flat when they are `eased`, the worn ends of the stone. Adds the facets to
+/// `strip`.
+priv fn arc_stone(
+    mut g: Geo,
+    cut: Cut,
+    look: (Mat, f32),
+    at: math.Vec3,
+    cuts: [f32],
+    eased: bool,
+    depth: f32,
+    corner: (f32) -> [math.Vec3; 2],
+    inward: (math.Vec3) -> math.Vec3,
+    mut strip: Vec<[u64; 4]>,
+) {
+    let (mat, shade) = look
+
+    g.next_part()
+    let facets: u64 = cuts.len() - 1
+    for k in 0..facets {
+        let left = corner(cuts[k])
+        let a = left[0]
+        let d = left[1]
+        let right = corner(cuts[k + 1])
+        let b = right[0]
+        let c = right[1]
+        let face: [math.Vec3; 4] = [a, b, c, d]
+        let first = g.vertices.len()
+        let edge: [bool; 4] = [true, k + 1 == facets, true, k == 0]
+        let quads: [u64; 4] = dressed_stone(mut g, cut, mat, shade, face, map4(face, inward), depth, edge)
+        // The face, the back, and three quads to each outer edge. Those of the joints at its two
+        // ends stay flat. The rest turn with the arc: each side of a quad takes the normal of
+        // its own line up the stone, which the next facet shares.
+        let flat = eased && (k == 0 || k + 1 == facets)
+        let opposite: u64 = if edge[1] { 8 } else { 5 }
+        for q in [0u64, 1, 2, 3, 4, opposite, opposite + 1, opposite + 2] {
+            if flat { break }
+            let start = first + 4 * q
+
+            for (i, j) in [(0u64, 3u64), (1, 2)] {
+                let (p, up) = (position(g.vertices[start + i]), position(g.vertices[start + j]).sub(position(g.vertices[start + i])))
+                let out = unit2((p.sub(at)).truncate()).extend(0.0)
+                let n = unit3((out.scale(up.z).sub(math.Vec3.Z.scale(up.dot(out)))))
+                for v in [i, j] {
+                    let flat = normal(g.vertices[start + v])
+                    let n = if n.dot(flat) < 0.0 { n.neg() } else { n }
+                    set_normal(mut g.vertices[start + v], n)
+                }
+            }
+        }
+        light_joints(mut g, first, edge)
+        strip.push(quads)
+    }
+}
+
+/// Let the walk blend its light along a course of [`arc_stone`]s, over the joints between them.
+/// Traced corner by corner, a shadow would cut across the stones in triangles.
+priv fn light_strip(mut g: Geo, strip: [[u64; 4]], closed: bool) {
+    for side in 0..4 {
+        let faces: Vec<u64> = mapped(strip, { quads => quads[side] })
+        // The upper side winds the other way.
+        if side == 3 { reverse(mut faces) }
+        g.light_courses.push(LightCourse { closed, faces })
+    }
+}
+
+/// How many facets a stone of a ring has.
+priv const FACETS: u64 = 4
+
+/// The facets of a slab in a coping, the narrow ones at its ends eased off.
+priv const SLAB: [f32; 7] = [0.0f32, 0.055, 0.28, 0.5, 0.72, 0.945, 1.0]
+
+/// A coping of `count` whole slabs round an upright axis at `at`, from the inner to the outer
+/// radius `r`. They are fitted by eye: no two are as wide, as high or reach as far.
+pub fn coping(mut g: Geo, mut rng: Rng, look: (Mat, f32), at: math.Vec3, r: (f32, f32), z: (f32, f32), count: u64) {
+    let (mat, tone) = look
+    let pitch: f32 = std.f32.TAU / count.to_f32()
+    // On a small ring the same faults would break it up.
+    let k = std.f32.clamp((r.1 / 3.0), 0.4, 1.0)
+    let cut = Cut { joint: COPING.joint * k, chamfer: COPING.chamfer * k, rough: COPING.rough * k, ..COPING }
+    let joints: Vec<f32> = generate_range(0, count, { i => (i.to_f32() + rng.range(-0.12, 0.12)) * pitch })
+    let strip: Vec<[u64; 4]> = Vec.new()
+    for i in 0..joints.len() {
+        let start_angle = joints[i]
+        let to: f32 = (joints.get(i + 1) ?? joints[0] + std.f32.TAU)
+        // The joint is open all the way down.
+        let open: f32 = cut.joint * 0.7 / r.1
+        let (start_angle, to) = (start_angle + open, to - open)
+        let inner: f32 = r.0 + rng.range(-0.05, 0.03) * k
+        let outer: f32 = r.1 + rng.range(-0.05, 0.05) * k
+        let (near, far) = (rng.range(-0.05f32, 0.0f32) * k, rng.range(-0.05f32, 0.0f32) * k)
+        let shade: f32 = tone * jitter(mut rng, 0.09)
+        let (finish, depth) = ((mat, shade), z.1 - z.0 - 0.02f32)
+        arc_stone(mut g, cut, finish, at, SLAB, true, depth,
+            { t => coping_corner(t, start_angle, to, k, outer, far, inner, near, at, z) },
+            { _ => math.Vec3.Z.neg() }, mut strip)
+    }
+    light_strip(mut g, strip, true)
+}
+
+priv fn coping_corner(t: f32, start_angle: f32, to: f32, k: f32, outer: f32, far: f32, inner: f32, near: f32, at: math.Vec3, heights: (f32, f32)) -> [math.Vec3; 2] {
+    let out = round(start_angle + (to - start_angle) * t)
+    let ease: f32 = if t == 0.0 || t == 1.0 { 0.075 * k } else { 0.0 }
+    map2([(outer - ease, heights.1 + far - ease * 0.6), (inner + ease * 0.5, heights.1 + near - ease * 0.6)], {
+        pair => let (r, z) = pair
+        at.add(out.scale(r)).add(math.Vec3.Z.scale(z))
+    })
+}
+
+/// Rings of whole stones round an upright axis at `at`, `depth` deep: ring `k` holds `counts[k]`
+/// stones between the beds `k` and `k + 1`, each a radius and a height. Every stone tapers
+/// towards the axis at the height `aim`, or towards the axis at its own height below that, so a
+/// drum and the dome it carries are fitted alike. `gap` is half the width of an opening towards
+/// +x at a height (0: none), to which the stones beside it are cut.
+pub fn rings(
+    mut g: Geo,
+    mut rng: Rng,
+    look: (Mat, f32),
+    at: math.Vec3,
+    beds: [(f32, f32)],
+    counts: [u64],
+    depth: f32,
+    aim: f32,
+    gap: (f32) -> f32,
+) {
+    let (mat, tone) = look
+    let cut = if mat == .Rock { RUBBLE } else { HOUSE }
+    for row in 0..beds.len() - 1 {
+        let bed = beds[row..row + 2]
+        let count = counts[row]
+        let (lo, hi) = (rings_open(bed[0], gap), rings_open(bed[1], gap))
+        let pitch: f32 = std.f32.TAU / count.to_f32()
+        let shift: f32 = (row % 2).to_f32() * 0.5
+        // The angles of the joints, at the foot and the top of the ring. Only the cuts beside
+        // the opening lean.
+        let wide = std.f32.max(lo, hi)
+        let cuts: Vec<(f32, f32)> = []
+        if wide > 0.0 { cuts.push((lo, hi)) }
+        for k in 0..count {
+            let a = (k.to_f32() + shift + rng.range(-0.1, 0.1)) * pitch
+            if wide == 0.0 || (a > wide + pitch * 0.4 && a < std.f32.TAU - wide - pitch * 0.4) {
+                cuts.push((a, a))
+            }
+        }
+        if wide > 0.0 {
+            cuts.push((std.f32.TAU - lo, std.f32.TAU - hi))
+        } else { cuts.push((cuts[0].0 + std.f32.TAU, cuts[0].1 + std.f32.TAU)) }
+        let strip: Vec<[u64; 4]> = Vec.new()
+        for pair_index in 0..cuts.len() - 1 {
+            let cut_at = cuts[pair_index..pair_index + 2]
+            let (a, b) = (cut_at[0], cut_at[1])
+            let span = std.f32.max((b.0 - a.0), b.1 - a.1)
+            let facets = std.f32.max((span / pitch * FACETS.to_f32()).round(), 1.0).to_u64()
+            let cuts: Vec<f32> = generate_range(0, facets + 1, { k => k.to_f32() / facets.to_f32() })
+
+            let finish: (Mat, f32) = (mat, tone * jitter(mut rng, 0.09))
+            arc_stone(mut g, cut, finish, at, cuts, false, depth,
+                { t => rings_corner(t, at, bed, a, b) }, { p => rings_inward(p, at, aim) }, mut strip)
+        }
+        light_strip(mut g, strip, wide == 0.0)
+    }
+}
+
+priv fn rings_open(pair: (f32, f32), gap: (f32) -> f32) -> f32 {
+    let (r, z) = pair
+    std.f32.min((gap(z) / r), 1.0).asin()
+}
+
+priv fn rings_point(pair: (f32, f32), a: f32, at: math.Vec3) -> math.Vec3 {
+    let (r, z) = pair
+    at.add(round(a).scale(r)).add(math.Vec3.Z.scale(z))
+}
+
+priv fn rings_corner(t: f32, at: math.Vec3, bed: [(f32, f32)], a: (f32, f32), b: (f32, f32)) -> [math.Vec3; 2] {
+    [rings_point(bed[0], a.0 + (b.0 - a.0) * t, at), rings_point(bed[1], a.1 + (b.1 - a.1) * t, at)]
+}
+
+priv fn rings_inward(p: math.Vec3, at: math.Vec3, aim: f32) -> math.Vec3 {
+    let axis = math.Vec3.new(at.x, at.y, std.f32.min(p.z, at.z + aim))
+    unit3((axis.sub(p)))
+}
+
+priv fn find_wall(walls: [(Frame, f32, Vec<Hole>)], matches: ((Frame, f32, Vec<Hole>)) -> bool) -> Option<(Frame, f32, Vec<Hole>)> {
+    for w in walls { if matches(w) { return .Some(w.clone()) } }
+    .None
+}

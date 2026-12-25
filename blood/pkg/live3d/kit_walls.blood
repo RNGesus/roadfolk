@@ -1,0 +1,174 @@
+namespace live3d
+
+/// A wall face: `o` is its bottom left corner on the outside as seen from outside, `u` runs to
+/// the right along it, `n` points out of the building.
+@derive(Copy, Eq)
+pub struct Frame {
+    pub o: math.Vec3
+    pub u: math.Vec3
+    pub n: math.Vec3
+}
+
+pub fn Frame.new(o: math.Vec3, u: math.Vec3, n: math.Vec3) -> Frame {
+    Frame { o, u: unit3(u), n: unit3(n) }
+}
+
+/// The point `u` along, `z` up and `d` out of the wall.
+pub fn Frame.at(f: Frame, u: f32, z: f32, d: f32) -> math.Vec3 {
+    f.o.add(f.u.scale(u)).add(math.Vec3.Z.scale(z)).add(f.n.scale(d))
+}
+
+/// A box spanning `u0..u1`, `z0..z1` and `d0..d1` (negative depth is inside the wall).
+pub fn Frame.boxed(f: Frame, mut g: Geo, mat: Mat, shade: f32, u: (f32, f32), z: (f32, f32), d: (f32, f32), bevel: f32) {
+    cuboid(
+        mut g,
+        mat,
+        shade,
+        f.at(u.0, z.0, d.0),
+        f.u.scale((u.1 - u.0)),
+        math.Vec3.Z.scale((z.1 - z.0)),
+        f.n.scale((d.1 - d.0)),
+        bevel,
+    )
+}
+
+/// A rectangular opening in a wall, `u0..u1` along it and `z0..z1` up.
+@derive(Copy, Eq)
+pub struct Hole {
+    pub u: (f32, f32)
+    pub z: (f32, f32)
+}
+
+/// The parts of the band `z0..z1` of a wall `len` long that no hole covers, as (u, z) rectangles.
+pub fn solid(len: f32, z0: f32, z1: f32, holes: [Hole]) -> Vec<((f32, f32), (f32, f32))> {
+    let cuts: Vec<f32> = [0.0f32, len]
+    for h in holes {
+        append(mut cuts, [std.f32.clamp(h.u.0, 0.0, len), std.f32.clamp(h.u.1, 0.0, len)])
+    }
+    cuts.sort_by(compare)
+    dedup(mut cuts, 0.0)
+    let out: Vec<((f32, f32), (f32, f32))> = Vec.new()
+    for pair_index in 0..cuts.len() - 1 {
+        let w = cuts[pair_index..pair_index + 2]
+        let (a, b) = (w[0], w[1])
+        if b - a < 1.0e-3 { continue }
+        let mid: f32 = (a + b) * 0.5
+        let spans: Vec<(f32, f32)> = [(z0, z1)]
+        for h in holes {
+            if h.u.0 >= mid || mid >= h.u.1 { continue }
+            let keep: Vec<(f32, f32)> = []
+            for (s, e) in spans {
+                let below = std.f32.min(h.z.0, e)
+                let above = std.f32.max(h.z.1, s)
+                if below - s > 0.001 { keep.push((s, below)) }
+                if e - above > 0.001 { keep.push((above, e)) }
+            }
+            spans = move keep
+        }
+        for band in spans { out.push(((a, b), band)) }
+    }
+    out
+}
+
+/// A plastered wall band with holes.
+pub fn plaster(mut g: Geo, mut rng: Rng, f: Frame, len: f32, z: (f32, f32), holes: [Hole]) {
+    plaster_with_light_samples(mut g, mut rng, f, len, z, holes, std.f32.INFINITY)
+}
+
+/// The spacing of the light samples on plaster round an arch, close enough for its shadow.
+pub const PLASTER_LIGHT: f32 = 0.35
+
+/// Divide the exposed plaster face so vertex lighting can sample the open wall
+/// between the shadows at its edges. The interior and window jambs stay solid.
+pub fn plaster_with_light_samples(mut g: Geo, mut rng: Rng, f: Frame, len: f32, z: (f32, f32), holes: [Hole], spacing: f32) {
+    let shade = jitter(mut rng, 0.015)
+    g.one_part({ g =>
+        for ((u0, u1), (z0, z1)) in solid(len, z.0, z.1, holes) {
+            let width: f32 = u1 - u0
+            let height: f32 = z1 - z0
+            let cols = std.f32.max((width / spacing).ceil(), 1.0).to_u64()
+            let rows = std.f32.max((height / spacing).ceil(), 1.0).to_u64()
+            if cols == 1 && rows == 1 {
+                f.boxed(mut g, .Plaster, shade, (u0, u1), (z0, z1), (-WALL, 0.0), 0.0)
+                continue
+            }
+            cuboid_where(
+                mut g,
+                .Plaster,
+                shade,
+                f.at(u0, z0, -WALL),
+                [f.u.scale(width), math.Vec3.Z.scale(height), f.n.scale(WALL)],
+                [0.0f32; 8],
+                { n => n.dot(f.n) < 0.99 },
+            )
+            for col in 0..cols {
+                for row in 0..rows {
+                    let left: f32 = u0 + width * col.to_f32() / cols.to_f32()
+                    let right: f32 = u0 + width * (col + 1).to_f32() / cols.to_f32()
+                    let bottom: f32 = z0 + height * row.to_f32() / rows.to_f32()
+                    let top: f32 = z0 + height * (row + 1).to_f32() / rows.to_f32()
+                    let uv: [math.Vec2; 4] = [math.Vec2.new(left, bottom), math.Vec2.new(right, bottom), math.Vec2.new(right, top), math.Vec2.new(left, top)]
+                    g.light_faces.push(g.vertices.len())
+                    g.face(.Plaster, shade, f.n, map4(uv, { p => f.at(p.x, p.y, 0.0) }), uv)
+                }
+            }
+        }
+    })
+}
+
+/// Oak half-timbering over a plastered storey `z.0..z.1`: a sill beam and a wall plate, corner
+/// posts, posts about every [`PANEL`] that keep clear of the openings, and a diagonal brace in
+/// every panel without an opening (alternating direction).
+pub fn half_timber(mut g: Geo, mut rng: Rng, f: Frame, len: f32, z: (f32, f32), holes: [Hole]) {
+    let d: (f32, f32) = (-0.1, 0.16)
+    let (lo, hi) = (z.0 + 0.36f32, z.1 - 0.4f32)
+    // The sill beam and the wall plate run the wall's length, broken where an opening rises
+    // through them.
+    for (b0, b1, what) in [(z.0, lo, "sill beam"), (hi, z.1, "wall plate")] {
+        let cuts: Vec<(f32, f32)> = []
+        for h in holes { if h.z.0 < b1 && h.z.1 > b0 { cuts.push(h.u) } }
+        cuts.sort_by({ p, q => compare(p.0, q.0) })
+        let u: f32 = 0.0
+        cuts.push((len, len))
+        for (c0, c1) in cuts {
+            if c0 - u > 0.3 {
+                f.boxed(mut g, .Oak, jitter(mut rng, 0.04), (u, c0), (b0, b1), d, BEVEL)
+                g.mark(f, (u, c0), (b0, b1), false, what)
+            }
+            u = std.f32.max(u, c1)
+        }
+    }
+    let posts: Vec<f32> = [0.0f32, len - BEAM]
+    let n = std.f32.max((len / PANEL).round(), 1.0).to_u64()
+    for k in 1..n {
+        let u: f32 = len * k.to_f32() / n.to_f32() - BEAM * 0.5
+        if half_timber_clear(u, holes, lo) { posts.push(u) }
+    }
+    posts.sort_by(compare)
+    for u in posts {
+        f.boxed(mut g, .Oak, jitter(mut rng, 0.05), (u, u + BEAM), (lo, hi), d, BEVEL)
+        g.mark(f, (u, u + BEAM), (lo, hi), false, "post")
+    }
+    for h in holes {
+        g.mark(f, h.u, h.z, true, "opening")
+    }
+    for i in 0..posts.len() - 1 {
+        let w = posts[i..i + 2]
+        let (a, b) = (w[0] + BEAM, w[1])
+        let open = holes.any({ h => h.u.1 > a && h.u.0 < b && h.z.1 > lo })
+        if b - a < 1.0 || open { continue }
+        let (start_u, to) = if i % 2 == 0 { (a + 0.15f32, b - 0.15f32) } else { (b - 0.15f32, a + 0.15f32) }
+        strut(mut g, .Oak, f.at(start_u, lo, 0.16), f.at(to, hi, 0.16), f.n, 0.36)
+    }
+}
+
+priv fn half_timber_clear(u: f32, holes: [Hole], lo: f32) -> bool {
+    holes.all({ h => h.z.1 < lo || u + BEAM < h.u.0 - 0.45 || u > h.u.1 + 0.45 })
+}
+
+/// A square timber between two points, `face` its outward direction.
+pub fn strut(mut g: Geo, mat: Mat, a: math.Vec3, b: math.Vec3, face: math.Vec3, w: f32) {
+    let d = b.sub(a)
+    let side = unit3(d.cross(face)).scale(w)
+    cuboid(mut g, mat, 0.95, a.sub(side.scale(0.5)).sub(face.scale(0.3)), d, side, face.scale(0.3), BEVEL * 0.6)
+}
