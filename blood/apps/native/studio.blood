@@ -276,15 +276,23 @@ pub fn Studio.is_working(st: Studio, art: Art) -> bool {
     ready < wanted || art.figures.len() < st.jobs.len()
 }
 
+/// Bakes the next `size` figures, each on a thread of its own.
+priv fn Studio.bake_figures(mut st: Studio, ctx: platform.Context, mut art: Art, size: u64) needs { platform.Gpu, std.tasks.Tasks } fails { platform.Error } {
+    let done = art.figures.len()
+    let batch = st.jobs[done..std.num.min(done + size, st.jobs.len())]
+    let baked = std.tasks.par_map_dynamic(batch, 1, { j => j.bake() })
+    st.file_figures(ctx, mut art, baked)?
+}
+
 /// Bakes for about `seconds`, the models here and the figures on the other threads.
 pub fn Studio.work(mut st: Studio, mut ctx: platform.Context, mut art: Art, w: sim.World, seconds: f64) needs { platform.Gpu, std.tasks.Tasks } fails { platform.Error } {
     if !st.is_working(art) { return }
     let until = platform.now_ns() + (seconds * 1_000_000_000.0).to_u64()
-    let done = art.figures.len()
-    let batch = st.jobs[done..std.num.min(done + FIGURE_BATCH, st.jobs.len())]
-    let baked = std.tasks.par_map_dynamic(batch, 1, { j => j.bake() })
-    st.file_figures(ctx, mut art, baked)?
+    // Few cores get fewer figures done in time.
+    let size = std.num.min(FIGURE_BATCH, std.tasks.Tasks.width())
+    st.bake_figures(ctx, mut art, size)?
     while platform.now_ns() < until && st.bank.step(mut ctx, 1)? {}
+    while platform.now_ns() < until && art.figures.len() < st.jobs.len() { st.bake_figures(ctx, mut art, size)? }
     st.file_models(ctx, mut art, w)?
     st.refresh(ctx)?
     let (ready, wanted) = st.bank.progress()

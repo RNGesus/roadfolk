@@ -1,0 +1,77 @@
+/// The game in a window, one frame at a time. `main` runs it in a loop; the browser package calls it
+/// from the page's animation frames.
+namespace native
+
+/// Frames the loading panel is up before the work it announces begins.
+priv const LOADING_FRAMES: u32 = 2
+/// How often to look at the `--tune` file, in nanoseconds.
+priv const TUNE_PACE: u64 = 500_000_000
+
+pub struct Session {
+    pub stage: Stage
+    pub app: App
+    priv args: contracts.Args
+    /// Used again every frame.
+    priv events: Vec<platform.Event> = []
+    /// When the last frame began.
+    priv last: u64
+    priv next_look: u64 = 0
+    /// Makes every frame last this long, however long it really takes.
+    priv fixed_dt: Option<f64> = .None
+    /// The walk that `args` ask for hasn't begun yet, so where it looks is still to be set.
+    priv must_face: bool
+}
+
+/// Loads the game and warms it up. An `is_patient` one never works long on a single frame: it makes
+/// the scene for a walk a model at a time, where the window's program would rather have it at once.
+pub fn Session.open(move args: contracts.Args, is_patient: bool = false) -> Session needs { platform.Gpu, std.sys.Fs, std.sys.Env, Clock, SaveStore } fails { platform.Error, assets.Error, std.sys.IoError, BadScene } {
+    let stage = open_stage(platform.Context.window("Roadfolk (native Blood)", args.width, args.height, 1, args.allow_software)?)?
+    stage.ctx.set_vsync(true)
+    let app = App.new(args, desktop_scale(stage.ctx), true)
+    for _ in 0..args.warmup { app.game.step() }
+    app.game.is_patient = is_patient
+    if is_patient { app.game.walk_notice = LOADING_FRAMES }
+    app.set_scene(args)?
+    app.game.walk_notice = LOADING_FRAMES
+    app.is_loading = true
+    let must_face = args.walk && !app.game.on_foot
+    // Loading and warming up are no part of the first frame.
+    Session { stage, app, args, last: Clock.now_ns(), must_face }
+}
+
+/// Bakes every model at once, for pictures that must not depend on how fast that goes, and lets every
+/// frame from now on last a sixtieth of a second.
+pub fn Session.finish_loading(mut s: Session) needs { platform.Gpu, std.tasks.Tasks } fails { platform.Error } {
+    s.fixed_dt = .Some(CAPTURE_STEP)
+    s.stage.studio.follow(s.stage.ctx, mut s.stage.presenter.art, s.app.game)?
+    s.stage.studio.finish(mut s.stage.ctx, mut s.stage.presenter.art, s.app.game.world)?
+}
+
+/// Draws and shows a frame. False once the player has closed the game.
+pub fn Session.frame(mut s: Session) -> bool needs { platform.Gpu, std.sys.Fs, std.tasks.Tasks, Clock, SaveStore } fails { platform.Error, assets.Error, BadScene } {
+    s.events.clear()
+    s.stage.ctx.poll_events(mut s.events)
+    for e in s.events { s.app.handle(e) }
+    let now = Clock.now_ns()
+    let dt = s.fixed_dt ?? (now - s.last).to_f64() / 1_000_000_000.0
+    s.last = now
+    if s.args.tune is .Some(file) && now >= s.next_look {
+        if read_knobs(file) is .Some(text) { s.stage.presenter.tune(mut s.app.game, text) }
+        s.next_look = now + TUNE_PACE
+    }
+    if s.must_face && s.app.game.on_foot {
+        s.must_face = false
+        s.app.face(s.args)?
+    }
+    s.stage.studio.follow(s.stage.ctx, mut s.stage.presenter.art, s.app.game)?
+    s.stage.studio.work(mut s.stage.ctx, mut s.stage.presenter.art, s.app.game.world, BAKE_BUDGET)?
+    s.stage.play(mut s.app, dt, true)?
+    s.stage.ctx.swap_buffers()?
+    !s.app.wants_quit
+}
+
+pub fn Session.close(move s: Session) needs { platform.Gpu } {
+    let Session { stage, .. } = s
+    let Stage { ctx, .. } = stage
+    ctx.close()
+}

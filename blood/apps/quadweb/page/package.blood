@@ -1,5 +1,5 @@
 /// What the browser page gives a Roadfolk frontend: files, saved games, clipboard, clock and the
-/// `?agent` observer. Shared by `quadweb` and `ecsweb`; the page's half is `web/blood/bridge.js`.
+/// `?agent` observer. Shared by `quadweb`, `ecsweb` and `nativeweb`; the page's half is `web/blood/bridge.js`.
 Package {
     name: "page"
     src: "."

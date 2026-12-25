@@ -1,0 +1,19 @@
+/// Roadfolk written for Blood itself, in the browser: a cdylib for wasm32 that `web/blood/` loads.
+Package {
+    name: "nativeweb"
+    src: "."
+    caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler]
+    deps: [
+        Dep { name: "native", caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler], allow_ffi: true }
+        Dep { name: "page", caps: [.Fs, .Env, .Clock], allow_ffi: true }
+        Dep { name: "platform", allow_ffi: true }
+        Dep { name: "contracts" }
+        Dep { name: "sim" }
+        Dep { name: "math", source: .Blood }
+        Dep { name: "assets", caps: [.Fs] }
+    ]
+    ffi: Ffi {
+        symbols: ["roadfolk_*", "rf_web_*"]
+        common: Link { ld_flags: ["--allow-undefined", "--export-memory"] }
+    }
+}

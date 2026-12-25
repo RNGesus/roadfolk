@@ -60,15 +60,21 @@ pub fn App.set_scene(mut app: App, args: contracts.Args) needs { Clock } fails {
         app.game.look_at(n)
     }
     if args.walk { app.game.run(.Walk) }
-    if args.circle is .Some((degrees, steps)) && app.game.on_foot && !app.game.circle(degrees, steps) {
-        fail BadScene { why: "--circle: no room to stand there (off the map or in water); try fewer steps" }
-    }
-    if args.look_up is .Some(degrees) && app.game.on_foot { app.game.treks[0].player.pose.look_up(degrees) }
+    app.face(args)?
     app.game.palette_open = args.palette
     app.game.stock_open = args.stock
     if args.menu is .Some(page) && !app.show(page) {
         fail BadScene { why: if page == "save" { "--menu save requires an active game" } else { "--menu wants one of: main, demos, new, load, save, options" } }
     }
+}
+
+/// Turns the player on foot the way `args` say.
+pub fn App.face(mut app: App, args: contracts.Args) fails { BadScene } {
+    if !app.game.on_foot { return }
+    if args.circle is .Some((degrees, steps)) && !app.game.circle(degrees, steps) {
+        fail BadScene { why: "--circle: no room to stand there (off the map or in water); try fewer steps" }
+    }
+    if args.look_up is .Some(degrees) { app.game.treks[0].player.pose.look_up(degrees) }
 }
 
 /// What the tuning file says. It may be gone for a moment while an editor has it.
@@ -233,33 +239,9 @@ priv fn desktop_scale(ctx: platform.Context) -> f32 needs { platform.Gpu, std.sy
 
 /// The game in a window, until it is closed.
 priv fn play(args: contracts.Args) needs { platform.Gpu, std.sys.Fs, std.sys.Env, std.tasks.Tasks, Clock, SaveStore } fails { platform.Error, assets.Error, std.sys.IoError, BadScene } {
-    let st = open_stage(platform.Context.window("Roadfolk (native Blood)", args.width, args.height, 1, args.allow_software)?)?
-    st.ctx.set_vsync(true)
-    let app = App.new(args, desktop_scale(st.ctx), true)
-    for _ in 0..args.warmup { app.game.step() }
-    app.set_scene(args)?
-    app.is_loading = true
-    app.game.walk_notice = 2
-    let events: Vec<platform.Event> = []
-    let last = Clock.now_ns()
-    let next_look: u64 = 0
-    while !app.wants_quit {
-        events.clear()
-        st.ctx.poll_events(mut events)
-        for e in events { app.handle(e) }
-        let now = Clock.now_ns()
-        let dt = (now - last).to_f64() / 1_000_000_000.0
-        last = now
-        if args.tune is .Some(file) && now >= next_look {
-            if read_knobs(file) is .Some(text) { st.presenter.tune(mut app.game, text) }
-            next_look = now + 500_000_000
-        }
-        st.studio.follow(st.ctx, mut st.presenter.art, app.game)?
-        st.studio.work(mut st.ctx, mut st.presenter.art, app.game.world, BAKE_BUDGET)?
-        st.play(mut app, dt, true)?
-        st.ctx.swap_buffers()?
-    }
-    st.ctx.close()
+    let session = Session.open(args.clone())?
+    while session.frame()? {}
+    session.close()
 }
 
 priv fn run(args: contracts.Args, started: u64) needs { platform.Gpu, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.tasks.Tasks, Clock, SaveStore } fails { platform.Error, assets.Error, image.Error, std.sys.IoError, BadScene } {

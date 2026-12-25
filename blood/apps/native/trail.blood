@@ -47,15 +47,6 @@ priv fn trail_pass(ctx: platform.Context, vertex: str, fragment: str) -> TrailPa
     }
 }
 
-/// `walk.scene_fragment()` calls `loam` and `grime` but leaves them out. They go before `finish`, after
-/// the noise they use.
-pub fn trail_fragment() -> str {
-    let source = walk.scene_fragment()
-    if source.contains("float grime(") { return source }
-    let at = std.text.find(source, bake.FINISH) ?? 0
-    "${source[..at]}${bake.LOAM}${bake.GRIME}${source[at..]}"
-}
-
 /// Part of a buffer pair in `MeshStore`.
 @derive(Copy, Eq)
 pub struct Slice {
@@ -144,7 +135,7 @@ priv fn upload(ctx: platform.Context, im: assets.DecodedImage, options: platform
 pub fn Trail.open(ctx: platform.Context, root: str, linen_png: [u8]) -> Trail needs { platform.Gpu, std.sys.Fs } fails { platform.Error, assets.Error } {
     let t = Trail {
         sky: trail_pass(ctx, walk.SKY_VERTEX, walk.SKY_FRAGMENT)?
-        ground: trail_pass(ctx, walk.scene_vertex(), trail_fragment())?
+        ground: trail_pass(ctx, walk.scene_vertex(), walk.scene_fragment())?
         shade: trail_pass(ctx, walk.SHADE_VERTEX, walk.shade_fragment())?
         contact: trail_pass(ctx, walk.CONTACT_VERTEX, walk.CONTACT_FRAGMENT)?
         dots: trail_pass(ctx, scene.SPRITE_VERT, scene.SPRITE_FRAG)?

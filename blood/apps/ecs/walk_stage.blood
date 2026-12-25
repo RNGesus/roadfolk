@@ -57,18 +57,8 @@ pub struct WalkStage {
     priv people_shown: u64 = 0
 }
 
-/// `walk.scene_fragment` calls `loam` and `grime` of `bake`, but leaves their source out. This adds
-/// what is missing.
-priv fn walk_fragment() -> str {
-    let source = walk.scene_fragment()
-    let helpers = bake.PAINT_NOISE.clone()
-    if !source.contains(bake.LOAM) { helpers.push(bake.LOAM) }
-    if !source.contains(bake.GRIME) { helpers.push(bake.GRIME) }
-    source.replace(bake.PAINT_NOISE, helpers)
-}
-
 priv fn load_walk(mut a: bevy.Assets, mut stage: WalkStage) {
-    let ground = a.add_shader(walk.scene_vertex(), walk_fragment())
+    let ground = a.add_shader(walk.scene_vertex(), walk.scene_fragment())
     stage.ground = a.add_material(bevy.MaterialAsset { shader: ground, uniforms: [("Haze", .F32(1.0))], blend: .None })
     // `bevy` keeps its off-screen picture top row first, so the bottom of clip space is the top.
     let sky = a.add_shader(walk.SKY_VERTEX.replace("(1.0 - position.y)", "(1.0 + position.y)"), walk.SKY_FRAGMENT)

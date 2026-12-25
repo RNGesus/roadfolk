@@ -428,6 +428,23 @@ test "player: on foot and back" {
     assert g.on_foot && g.trek_revision == 1
 }
 
+test "player: a patient game makes the scene for a walk over many frames" {
+    let g = game_of("--demo --seed 7 --warmup 300")
+    g.is_patient = true
+    g.walk_notice = 2
+    press(mut g, .F)
+    let frames: u64 = 0
+    while !g.on_foot && frames < 100 {
+        g.await_walk()
+        g.advance(CAPTURE_STEP)
+        frames += 1
+    }
+    // The notice, the land, and then a frame for every kind of building but the headquarters.
+    assert g.on_foot && frames > 5 && g.trek_revision == 1 && g.has_scene()
+    let there = [m.0 for m in g.treks[0].scene.models.buildings]
+    for b in g.world.buildings { assert there.contains(b.kind) }
+}
+
 test "scripts: the walk plays through" {
     let r = rehearse(args_of("--walk-test --seed 7"), false)
     assert r.stages == ["placement", "route", "construction", "wildlife", "stock", "stock-map"]
@@ -533,6 +550,11 @@ test "menu: pages, starting a demo, saving, loading and deleting" {
         // Another start finds the save.
         let again = App.new(args_of("--continue"), 1.0, true)
         assert again.menu.mode() == .Play && again.game.world.tick >= tick
+        // Finding one in a slot leaves the autosave alone.
+        SaveStore.delete("autosave.sav")?
+        let third = App.new(args_of("--continue"), 1.0, true)
+        assert third.menu.mode() == .Play && third.game.world.checksum() == kept.checksum()
+        assert SaveStore.read("autosave.sav").is_none()
         live_key(mut app, .Escape)
         choose(mut app, .Open(.Load))
         choose(mut app, .Select(.Manual(1)))

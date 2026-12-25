@@ -88,15 +88,6 @@ pub struct WalkView {
     priv indices: Vec<u16> = []
 }
 
-/// `walk.scene_fragment()` calls `loam` and `grime` but leaves them out. They go before `finish`, after
-/// the noise they use.
-priv fn ground_fragment() -> str {
-    let source = walk.scene_fragment()
-    if source.contains("float grime(") { return source }
-    let at = std.text.find(source, bake.FINISH) ?? 0
-    "${source[..at]}${bake.LOAM}${bake.GRIME}${source[at..]}"
-}
-
 pub fn WalkView.load(ctx: macroquad.Context, root: str, linen_png: [u8]) -> WalkView needs { platform.Gpu, std.sys.Fs } fails { platform.Error, assets.Error } {
     let quad = ctx.quad
     let settlers = assets.load_image(std.path.join(root, assets.SETTLERS_FILE))?
@@ -109,7 +100,7 @@ pub fn WalkView.load(ctx: macroquad.Context, root: str, linen_png: [u8]) -> Walk
     }
     WalkView {
         sky: walk_shader(quad, walk.SKY_VERTEX, walk.SKY_FRAGMENT)?
-        ground: walk_shader(quad, walk.scene_vertex(), ground_fragment())?
+        ground: walk_shader(quad, walk.scene_vertex(), walk.scene_fragment())?
         shade: walk_shader(quad, walk.SHADE_VERTEX, walk.shade_fragment())?
         contact: walk_shader(quad, walk.CONTACT_VERTEX, walk.CONTACT_FRAGMENT)?
         dots: walk_shader(quad, scene.SPRITE_VERT, scene.SPRITE_FRAG)?

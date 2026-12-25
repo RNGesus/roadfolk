@@ -363,6 +363,8 @@ pub fn scene_fragment() -> str {
     let source = SCENE_FRAGMENT_HEADER.clone()
     source.push(bake.PAINT_NOISE)
     source.push(bake.FINISH)
+    source.push(bake.LOAM)
+    source.push(bake.GRIME)
     source.push(bake.LEAF_LIGHT)
     source.push(bake.HIGHLAND_LIGHT)
     source.push(bake.RING_LIGHT)

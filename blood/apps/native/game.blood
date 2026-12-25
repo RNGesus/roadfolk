@@ -154,6 +154,11 @@ pub struct Game {
     pub walk_notice: u32 = 0
     /// Frames until the walk begins, 0 if it isn't about to.
     pub walk_due: u32 = 0
+    /// Makes a new scene one model a frame while the loading panel is up, instead of all at once.
+    pub is_patient: bool = false
+    /// The scene being made that way, and how many of the buildings have their model.
+    priv lit: Option<walk.WalkScene> = .None
+    priv lit_buildings: u64 = 0
     /// The walk, if there has been one in this world. One at most.
     pub treks: Vec<Trek> = []
     /// Changes with every `Trek`, so that the renderer drops the last one's meshes.
@@ -196,6 +201,7 @@ pub fn Game.reset(mut g: Game, move world: sim.World) {
     next.trek_revision = g.trek_revision
     next.contact = g.contact
     next.walk_notice = g.walk_notice
+    next.is_patient = g.is_patient
     next.mouse = g.mouse
     next.held = g.held
     next.edits = g.edits + 1
