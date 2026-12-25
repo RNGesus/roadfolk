@@ -1,20 +1,19 @@
 /// What stands on the map, turned into vertices: each `scene.DrawItem` adds its picture to the sprites
-/// and its silhouette to the shadows in one go.
+/// and its silhouette, or the shadow its model was baked with, to the shadows in one go.
 namespace native
 
-/// Portals join the ruins among the items, with ids from here on: the index of a ruin whose arch it
-/// is, or `HOME_PORTAL`.
+/// Portals and seals join the ruins among the items, with ids from here on: indices of
+/// `Frame.portals`.
 priv const PORTALS: u32 = 1000
-priv const HOME_PORTAL: u32 = 1999
 
-pub fn Frame.add_settlement(mut f: Frame, g: Game, art: Art) {
+pub fn Frame.add_settlement(mut f: Frame, g: Game, art: Art, life: Life) {
     scene.collect_sprites(g.world, g.node_pos, f.view, g.alpha(), f.time, mut f.items)
-    add_portals(g, mut f.items)
+    f.add_portals(g)
     scene.sort_sprites(mut f.items)
     let site = Site { z: f.view.z(), cast: f.light.shadow(), time: f.time }
     for i in 0..f.items.len() {
         let item = f.items[i]
-        f.add_item(g, art, item, f.view.to_screen(math.Vec2 { x: item.x, y: item.y }), site)
+        f.add_item(g, art, life, item, f.view.to_screen(math.Vec2 { x: item.x, y: item.y }), site)
     }
 }
 
@@ -30,281 +29,373 @@ priv struct Site {
 
 priv fn faint(alpha: u8) -> scene.Rgba { scene.Rgba { a: alpha, ..scene.WHITE } }
 
+priv fn tint(c: [u8; 3]) -> scene.Rgba { scene.Rgba { r: c[0], g: c[1], b: c[2] } }
+
+pub fn floats(c: math.Vec4) -> scene.Rgba {
+    let byte: fn(f32) -> u8 = { v => (std.f32.clamp(v, 0.0, 1.0) * 255.0).round().to_u8() }
+    scene.Rgba { r: byte(c.x), g: byte(c.y), b: byte(c.z), a: byte(c.w) }
+}
+
+priv fn off(from: math.Vec2, x: f32, y: f32) -> math.Vec2 { math.Vec2 { x: from.x + x, y: from.y + y } }
+
 /// A picture's shadow alone; `fraction` is how much of it stands.
-priv fn Frame.shade(mut f: Frame, sheet: Sheet, p: assets.Placement, uv: (f32, f32, f32, f32), fraction: f32, s: Site) {
-    f.shapes.push_shadow(p.x, p.y, p.w, p.h, p.ground, uv, fraction, s.cast)
-    f.shadows.take_cutouts(mut f.shapes, sheet)
+priv fn Frame.shade(mut f: Frame, i: Image, p: bake.Placement, fraction: f32, s: Site) {
+    f.shapes.push_shadow(p.pos.x, p.pos.y, p.size.x, p.size.y, p.ground, i.uv, fraction, s.cast)
+    f.shadows.take_cutouts(mut f.shapes, i.sheet)
 }
 
 /// A picture and its shadow.
-priv fn Frame.stand(mut f: Frame, sheet: Sheet, p: assets.Placement, uv: (f32, f32, f32, f32), s: Site) {
-    f.shade(sheet, p, uv, 1.0, s)
-    f.sprites.push_picture(sheet, p, uv, scene.WHITE)
+priv fn Frame.stand(mut f: Frame, i: Image, p: bake.Placement, s: Site) {
+    f.shade(i, p, 1.0, s)
+    f.sprites.push_image(i, p, scene.WHITE)
 }
 
-priv fn place(s: assets.Sprite, from: Portrait, at: math.Vec2, z: f32) -> assets.Placement { s.place(from.w, from.h, at.x, at.y, z) }
-
-priv fn Frame.stand_sprite(mut f: Frame, art: Art, sprite: assets.Sprite, at: math.Vec2, scale: f32, s: Site) {
-    let from = art.portrait(sprite.picture)
-    f.stand(.Pictures, place(sprite, from, at, s.z * scale), from.uv, s)
-}
-
-priv fn Frame.add_item(mut f: Frame, g: Game, art: Art, item: scene.DrawItem, at: math.Vec2, s: Site) {
+priv fn Frame.add_item(mut f: Frame, g: Game, art: Art, life: Life, item: scene.DrawItem, at: math.Vec2, s: Site) {
     match item.kind {
-        .Tree => f.stand_sprite(art, if item.pine { assets.PINE } else { assets.OAK }, at, item.scale, s)
-        .Rock => f.stand_sprite(art, assets.STONES, at, item.scale, s)
-        .Field => f.add_field(art, item, at, s)
-        .Flag => f.add_flag(g, item.id, at, s)
-        .Building => f.add_building(g, art, item, at, s)
-        .Ruin => if item.id >= PORTALS { f.stand_sprite(art, portal_sprite(g, item.id), at, 1.0, s) } else { f.add_ruin(g, item.id, at, s) }
-        .Animal => f.add_folk(Folk { sheet: .Animals, body: assets.animal(if item.look % 3 == 0 { .Stag } else { .Doe }, item.frame, item.facing) }, item, at, s)
-        .Carrier | .Worker | .Recruit => f.add_folk(folk_of(g, item), item, at, s)
+        .Tree | .Rock | .Field => f.add_nature(g, art, item, at, s)
+        .Flag => f.add_flag(g, art, item.id, at, s)
+        .Building => f.add_building(g, art, life, item, at, s)
+        .Ruin => f.add_landmark(g, art, item.id, at, s)
+        .Animal | .Carrier | .Worker | .Recruit => if folk_of(art, g, item) is .Some(who) { f.add_folk(art, who, item.carrying, at, s) }
     }
 }
 
-priv fn Frame.add_field(mut f: Frame, art: Art, item: scene.DrawItem, at: math.Vec2, s: Site) {
-    if item.growth >= 1.0 {
-        f.stand_sprite(art, assets.WHEAT, at, item.scale, s)
-        return
+// ----------------------------------------------------------------- nature
+
+priv fn Frame.add_nature(mut f: Frame, g: Game, art: Art, item: scene.DrawItem, at: math.Vec2, s: Site) {
+    let pick = (item.id.wrapping_mul(2654435761) >> 7).to_u64()
+    let index: u64 = 0
+    let scale = s.z
+    if item.kind == .Tree {
+        let species: live3d.TreeSpecies = if item.pine { .Pine } else { .Oak }
+        // A young model is drawn as tall as its grown tree would be at this age.
+        let .Some((i, grown)) = live3d.tree_model(species, pick, item.growth, { i => if art.nature(i) is .Some(n) { .Some(n.1) } else { .None } }) else { return }
+        index = i
+        scale = s.z * item.scale * grown
+    } else if item.kind == .Rock {
+        index = live3d.stones(pick >> 3, live3d.stone_size(if g.world.map.at(item.id) is .Rock(left) { left } else { 1 }))
+    } else {
+        index = live3d.field(live3d.field_stage(item.growth))
     }
-    f.shapes.push_ellipse(at.add(s.cast.scale((1.5 + 5.0 * item.growth) * 0.6 * s.z)), 10.0 * s.z, 4.5 * s.z, scene.WHITE)
-    f.shadows.take_shapes(mut f.shapes)
-    f.shapes.push_field(at, s.z, item.growth, item.id, s.time)
-    f.sprites.take_shapes(mut f.shapes)
+    if art.nature(index) is .Some((image, _)) { f.stand(image, image.place(at, scale), s) }
+}
+
+/// What lies flat on the ground under the roads: the mills' yards and the soil of fields.
+pub fn Frame.add_yards(mut f: Frame, g: Game, art: Art) {
+    let z = f.view.z()
+    for b in g.world.buildings {
+        if b.kind != .Mill || !f.view.sees(g.node_pos[b.node].x, g.node_pos[b.node].y, 60.0) { continue }
+        let at = g.screen_of(b.node)
+        for v in art.apron.vertices { f.shapes.vertices.push(scene.SceneVertex { x: at.x + v.x * z, y: at.y + v.y * z, r: v.r, g: v.g, b: v.b, a: v.a }) }
+        for i in art.apron.indices { f.shapes.indices.push(i.to_u32()) }
+        f.under.take_shapes(mut f.shapes)
+    }
+    let .Some((soil, _)) = art.nature(live3d.SOIL) else { return }
+    for n in 0..g.world.map.len() {
+        if !(g.world.map.at(n) is .Field(_)) || !f.view.sees(g.node_pos[n].x, g.node_pos[n].y, 30.0) { continue }
+        f.under.push_image(soil, soil.place(g.screen_of(n), z), scene.WHITE)
+    }
 }
 
 // ------------------------------------------------------------- those who walk
 
-/// A settler or animal: its atlas cells, and how high up it carries things.
+/// A figure of pixel art, and how many world pixels above its feet it carries things.
 priv struct Folk {
-    sheet: Sheet
-    body: assets.Cell
-    /// The shirt over it, in the trade's colour.
-    shirt: Option<(assets.Cell, scene.Rgba)> = .None
-    load_top: f32 = 0.0
+    body: Image
+    /// The cloth over it, in the trade's colour.
+    shirt: Option<(Image, scene.Rgba)> = .None
+    lift: f32 = 0.0
 }
 
-priv fn settler(figure: assets.Figure, shirt: (u8, u8, u8), trade: assets.Trade) -> Folk {
-    Folk {
-        sheet: .Settlers
-        body: figure.body
-        shirt: .Some((figure.shirt, scene.Rgba { r: shirt.0, g: shirt.1, b: shirt.2 }))
-        load_top: assets.head_top(trade)
-    }
+priv fn animal_job(kind: pixfolk.AnimalKind, facing: u64, frame: u64) -> pixfolk.BakeJob {
+    let motion: pixfolk.Motion = if frame < scene.STAND { .Walking { phase: frame.to_f32() / 4.0 } } else { .Standing }
+    .Animal { kind, facing, frame: kind.frame(motion, frame == scene.GRAZE) }
 }
 
-/// A carrier, worker or recruit.
-priv fn folk_of(g: Game, item: scene.DrawItem) -> Folk {
-    let loaded = item.carrying.is_some()
-    if item.kind == .Carrier {
-        if item.donkey { return Folk { sheet: .Animals, body: assets.animal(.PackDonkey, item.frame, item.facing), load_top: assets.PACK_TOP } }
-        return settler(assets.walking_settler(.Carrier, item.look, item.frame, item.facing, loaded), assets.carrier_shirt(), .Carrier)
+priv fn folk_of(art: Art, g: Game, item: scene.DrawItem) -> Option<Folk> {
+    let shirt = pixfolk.CARRIER_SHIRT
+    let trade: pixfolk.Trade = .Carrier
+    if item.kind == .Animal {
+        let .Some(f) = art.figure(animal_job(if item.look % 3 == 0 { .Stag } else { .Deer }, item.facing, item.frame)) else { return .None }
+        return .Some(Folk { body: f.bodies[0] })
     }
-    let kind = if item.kind == .Worker { g.world.workers[item.id].kind } else { g.world.buildings[g.world.recruits[item.id].building].kind }
-    let trade = assets.Trade.of(kind)
-    let figure = if item.work is .Some(work) {
-        assets.working_settler(assets.Pose.of(work.task, work.ripe), item.look, item.frame, item.facing)
+    if item.kind != .Carrier {
+        let kind = if item.kind == .Worker { g.world.workers[item.id].kind } else { g.world.buildings[g.world.recruits[item.id].building].kind }
+        trade = pixfolk.Trade.of(kind)
+        shirt = pixfolk.worker_shirt(kind)
+    } else if item.donkey {
+        let .Some(f) = art.figure(animal_job(.PackDonkey, item.facing, item.frame)) else { return .None }
+        return .Some(Folk { body: f.bodies[0], lift: pixfolk.LOAD_TOP })
+    }
+    let job: pixfolk.BakeJob = if item.work is .Some(work) {
+        .Worker { pose: pixfolk.field_pose(work.task, work.ripe), facing: item.facing, frame: item.frame }
     } else {
-        assets.walking_settler(trade, item.look, item.frame, item.facing, loaded)
+        .Walker { outfit: pixfolk.Outfit.of(trade, item.look), carrying: item.carrying.is_some(), facing: item.facing, frame: item.frame }
     }
-    settler(figure, assets.worker_shirt(kind), trade)
+    let .Some(f) = art.figure(job) else { return .None }
+    let cloth: Option<(Image, scene.Rgba)> = if f.shirt is .Some(s) { .Some((s, tint(pixfolk.shirt_tint(shirt)))) } else { .None }
+    .Some(Folk { body: f.bodies[item.look.to_u64() % f.bodies.len()], shirt: cloth, lift: pixfolk.head_top(trade) })
 }
 
-priv fn Frame.add_folk(mut f: Frame, who: Folk, item: scene.DrawItem, at: math.Vec2, s: Site) {
-    f.stand(who.sheet, who.body.place(at.x, at.y, s.z, 1.0), who.body.uv(), s)
-    if who.shirt is .Some(shirt) { f.sprites.push_picture(who.sheet, shirt.0.place(at.x, at.y, s.z, 1.0), shirt.0.uv(), shirt.1) }
-    if item.carrying is .Some(ware) { f.stand(.Wares, assets.place_load(ware, who.load_top, who.body, at.x, at.y, s.z, 1.0), assets.ware_uv(ware), s) }
+priv fn Frame.add_folk(mut f: Frame, art: Art, who: Folk, carrying: Option<sim.Ware>, at: math.Vec2, s: Site) {
+    let p = who.body.place_pixels(at, s.z)
+    f.stand(who.body, p, s)
+    if who.shirt is .Some((cloth, color)) { f.sprites.push_image(cloth, cloth.place_pixels(at, s.z), color) }
+    let .Some(w) = carrying else { return }
+    let .Some(ware) = art.ware(w) else { return }
+    // Raised by the zoom the figure is really drawn at, its shadow cast from the carrier's feet.
+    let load = ware.place_pixels(off(at, 0.0, -who.lift * pixfolk.zoom(s.z, 1.0)), s.z)
+    f.stand(ware, bake.Placement { ground: at.y, ..load }, s)
 }
 
-// ------------------------------------------------------- flags and buildings
+// ----------------------------------------------------------------- flags
 
-priv fn Frame.add_flag(mut f: Frame, g: Game, id: u32, at: math.Vec2, s: Site) {
+priv fn Frame.add_flag(mut f: Frame, g: Game, art: Art, id: u32, at: math.Vec2, s: Site) {
     f.shapes.push_flag_shadow(at, s.z, s.cast)
     f.shadows.take_shapes(mut f.shapes)
-    f.add_goods(g, id, at, true, s)
-    f.shapes.push_flag(at, s.z, id, s.time)
+    f.add_goods(g, art, id, at, true, s)
+    art.flutter.push(mut f.shapes, at, s.z, id, s.time)
     f.sprites.take_shapes(mut f.shapes)
-    f.add_goods(g, id, at, false, s)
+    f.add_goods(g, art, id, at, false, s)
 }
 
 /// The wares lying at a flag, behind its pole or in front of it.
-priv fn Frame.add_goods(mut f: Frame, g: Game, flag: u32, at: math.Vec2, behind: bool, s: Site) {
+priv fn Frame.add_goods(mut f: Frame, g: Game, art: Art, flag: u32, at: math.Vec2, behind: bool, s: Site) {
     let goods = g.world.flags[flag].goods.view_of()
     for spot in scene.FLAG_SPOTS {
         if spot.good >= goods.len() || (spot.dy < 0.0) != behind { continue }
-        let cell = assets.ware(g.world.goods.vals[g.world.goods.pos(goods[spot.good])].ware)
-        f.stand(.Wares, cell.place(at.x + spot.dx * s.z, at.y + spot.dy * s.z, s.z, 1.0), cell.uv(), s)
+        let .Some(ware) = art.ware(g.world.goods.vals[g.world.goods.pos(goods[spot.good])].ware) else { continue }
+        f.stand(ware, ware.place_pixels(off(at, spot.dx * s.z, spot.dy * s.z), s.z), s)
     }
 }
 
-priv fn Frame.add_building(mut f: Frame, g: Game, art: Art, item: scene.DrawItem, at: math.Vec2, s: Site) {
+// ------------------------------------------------------------- buildings
+
+priv fn Frame.add_building(mut f: Frame, g: Game, art: Art, life: Life, item: scene.DrawItem, at: math.Vec2, s: Site) {
     let b: view sim.Building = g.world.buildings[item.id]
-    let sprite = assets.building_sprite(b.kind, g.world.hq_size())
-    let from = art.portrait(sprite.picture)
-    let p = place(sprite, from, at, s.z)
-    if b.is_active() || b.kind == .DigSite {
-        f.stand(.Pictures, p, from.uv, s)
-        if sprite.hub is .Some(hub) {
-            let sails = p.hub(hub)
-            let spin = if item.id < g.spins.len() { g.spins[item.id] } else { scene.Spin {} }
-            f.shapes.push_sails(sails.0, sails.1, sails.2, spin.angle)
-            f.sprites.take_shapes(mut f.shapes)
-        }
-    } else {
+    let hq = g.world.hq_size()
+    if b.kind == .Mill && b.is_active() {
+        f.add_mill(g, life, item.id, at, s)
+    } else if b.is_active() || b.kind == .DigSite {
+        f.add_finished(g, art, life, item.id, at, s)
+    } else if art.portrait(b.kind, hq) is .Some(image) {
         // A faint picture of the finished building, and the part that stands already.
-        f.shade(.Pictures, p, from.uv, item.growth, s)
-        f.sprites.push_picture(.Pictures, p, from.uv, faint(41))
-        let risen = p.rising(item.growth)
-        let top = from.uv.1 + (from.uv.3 - from.uv.1) * risen.1
-        f.sprites.push_picture(.Pictures, risen.0, (from.uv.0, top, from.uv.2, from.uv.3), scene.WHITE)
+        let p = image.place(at, s.z)
+        f.shade(image, p, item.growth, s)
+        f.sprites.push_image(image, p, faint(41))
+        let (risen, top) = p.rising(item.growth)
+        f.sprites.push_part(image.sheet, risen, (image.uv.0, image.uv.1 + (image.uv.3 - image.uv.1) * top, image.uv.2, image.uv.3), scene.WHITE)
+    } else {
+        f.add_plot(at, b.kind.size(), s)
     }
-    if b.state is .Construction { delivered, .. } { f.add_bill(b.cost(), delivered, item.growth, p, s.z) }
+    if b.is_active() { f.add_household(g, art, life, item.id, at, s) }
+    if b.state is .Construction { delivered, .. } {
+        f.lay_bill(bill_corner(art, b.kind, hq, at, s.z), s.z, b.cost(), delivered)
+        f.add_bill(art, s)
+    }
 }
 
-/// The bill of a building site, delivered wares solid and missing ones faint, over a progress bar.
-priv fn Frame.add_bill(mut f: Frame, cost: sim.Stock, delivered: sim.Stock, done: f32, p: assets.Placement, z: f32) {
-    let y = p.y + p.h
-    let middle = p.x + p.w / 2.0
-    let count = std.f32.max(cost.total().to_f32(), 1.0)
-    let step = std.f32.min(6.5, 60.0 / count) * z
-    let x = middle - (count - 1.0) * step / 2.0
-    for ware in sim.WARES {
-        let cell = assets.ware(ware)
-        for i in 0..cost.at(ware) {
-            f.sprites.push_picture(.Wares, cell.place(x, y + 5.0 * z, z, 1.0), cell.uv(), if i < delivered.at(ware) { scene.WHITE } else { faint(76) })
-            x += step
+/// Room for a mill's shadow and its picture, which `Studio.turn_mills` fills in.
+priv fn Frame.add_mill(mut f: Frame, g: Game, life: Life, id: u32, at: math.Vec2, s: Site) {
+    f.mills.push(MillShot {
+        building: id, node: at, angle: if id < life.sails.len() { life.sails[id].0 } else { STILL_SAILS }
+        condition: sunlight.condition(g.world, g.world.buildings[id]), body: f.sprites.vertices.len(), shadow: f.shadows.vertices.len()
+    })
+    f.sprites.push_part(.Live, bake.mill_placement(at, s.z), WHOLE_LIVE, scene.WHITE)
+    f.shadows.push_part(.Live, bake.Placement { pos: at, size: math.Vec2.ZERO, ground: at.y }, WHOLE_LIVE, scene.WHITE)
+}
+
+priv fn Frame.add_finished(mut f: Frame, g: Game, art: Art, life: Life, id: u32, at: math.Vec2, s: Site) {
+    let b: view sim.Building = g.world.buildings[id]
+    let .Some(m) = art.model(bake.building_key(b.kind, g.world.hq_size())) else {
+        f.add_plot(at, b.kind.size(), s)
+        return
+    }
+    let pose = m.base
+    if m.facts.frame_index(life.phase(id.to_u64(), b)) is .Some(i) { pose = m.frames[i] }
+    let p = pose.place(at, s.z)
+    if m.cast is .Some(cast) { f.shadows.push_cast(cast, at, s.z) } else { f.shade(pose, p, 1.0, s) }
+    if m.weathers { f.sprites.push_weathered(pose, p, sunlight.condition(g.world, b)) } else { f.sprites.push_image(pose, p, scene.WHITE) }
+}
+
+/// Trodden earth where a building stands whose model is still baking.
+priv fn Frame.add_plot(mut f: Frame, at: math.Vec2, size: sim.Size, s: Site) {
+    let r = live3d.footprint_half(size) * 1.4142135 * live3d.UNIT * s.z
+    f.shapes.push_quad(off(at, -r, 0.0), off(at, 0.0, -r * 0.5), off(at, r, 0.0), off(at, 0.0, r * 0.5), scene.Rgba { r: 150, g: 124, b: 86 })
+    f.sprites.take_shapes(mut f.shapes)
+}
+
+/// A round soft glow or puff.
+priv fn Frame.add_soft(mut f: Frame, art: Art, at: math.Vec2, r: f32, c: scene.Rgba) {
+    if art.vapour is .Some(dot) { f.sprites.push_image(dot, bake.Placement { pos: off(at, -r, -r), size: math.Vec2.splat(2.0 * r), ground: at.y }, c) }
+}
+
+/// The animals in the pens, then smoke, sparks and glowing doors.
+priv fn Frame.add_household(mut f: Frame, g: Game, art: Art, life: Life, id: u32, at: math.Vec2, s: Site) {
+    let b = id.to_u64()
+    let .Some(m) = art.model(bake.building_key(g.world.buildings[id].kind, g.world.hq_size())) else { return }
+    for v in life.herds.views(b) {
+        let .Some(foot) = m.facts.ground_point(v.pos) else { continue }
+        let .Some(ahead) = m.facts.ground_point(v.pos.add(v.heading)) else { continue }
+        let kind: pixfolk.AnimalKind = if v.donkey { if v.young { .Foal } else { .Donkey } } else if v.young { .Piglet } else { .Pig }
+        let motion: pixfolk.Motion = if v.moving { .Walking { phase: v.phase } } else { .Standing }
+        let way = ahead.sub(foot)
+        let .Some(figure) = art.figure(.Animal { kind, facing: pixfolk.facing([way.x, way.y]), frame: kind.frame(motion, false) }) else { continue }
+        f.stand(figure.bodies[0], figure.bodies[0].place_pixels(at.add(foot.scale(s.z)), s.z), s)
+    }
+    f.puffs.clear()
+    life.fx.draw(b, at, s.z, m.facts.emitters, mut f.puffs)
+    for i in 0..f.puffs.len() {
+        let d = f.puffs[i]
+        let c = floats(d.color)
+        match d.shape {
+            .Soft => f.add_soft(art, d.pos, d.size, c)
+            .Circle => {
+                f.shapes.push_ellipse(d.pos, d.size, d.size, c)
+                f.sprites.take_shapes(mut f.shapes)
+            }
+            .Square => {
+                f.shapes.push_rect(d.pos.x, d.pos.y, d.size, d.size, c)
+                f.sprites.take_shapes(mut f.shapes)
+            }
         }
     }
-    let w = 30.0 * z
-    let left = middle - w / 2.0
-    f.shapes.push_rect(left - z * 0.6, y + 8.4 * z, w + z * 1.2, 3.2 * z, scene.Rgba { r: 30, g: 22, b: 16, a: 210 })
-    f.shapes.push_rect(left, y + 9.0 * z, w * std.f32.clamp(done, 0.0, 1.0), 2.0 * z, scene.Rgba { r: 236, g: 190, b: 84 })
-    f.sprites.take_shapes(mut f.shapes)
+}
+
+// ----------------------------------------------------------------- bills
+
+/// Bills of at most this many wares lie one by one, others in piles.
+priv const LOOSE_BILL: u32 = 8
+priv const PILE_UNITS: u32 = 4
+/// How much higher each ware of a pile lies, in world pixels.
+priv const PILE_LAYER: f32 = 2.5
+
+/// One ware of a building site's bill, there or still to come.
+@derive(Copy)
+pub struct BillSlot {
+    pub at: math.Vec2
+    pub ware: sim.Ware
+    /// How many lie under it.
+    pub level: u32
+    pub present: bool
+    foot: f32
+}
+
+/// Where the piles start. A dig fills its tile, so they stand clear of its corner.
+priv fn bill_corner(art: Art, kind: sim.BuildingKind, hq: sim.Size, at: math.Vec2, z: f32) -> math.Vec2 {
+    if kind == .DigSite { return at.add(math.Vec2 { x: live3d.footprint_half(kind.size()) * 1.4142135 * live3d.UNIT + 4.0, y: -2.0 }.scale(z)) }
+    let .Some(image) = art.portrait(kind, hq) else { return off(at, 16.0 * z, 0.0) }
+    let p = image.place(at, z)
+    math.Vec2 { x: p.pos.x + p.size.x * 0.85, y: p.ground }
+}
+
+/// Lays the bill out in `Frame.slots`, beside a site in two rows: back row first, each pile from the
+/// ground up.
+pub fn Frame.lay_bill(mut f: Frame, corner: math.Vec2, z: f32, cost: sim.Stock, delivered: sim.Stock) {
+    let cap = if cost.total() <= LOOSE_BILL { 1 } else { PILE_UNITS }
+    let tallest: u32 = 1
+    for w in sim.WARES { tallest = std.num.max(tallest, std.num.min(cost.at(w), cap)) }
+    // The back row stands clear of the front piles.
+    let step = 6.0 + (tallest - 1).to_f32() * PILE_LAYER
+    f.slots.clear()
+    let pile: u32 = 0
+    for ware in sim.WARES {
+        for i in 0..cost.at(ware) {
+            let level = i % cap
+            let foot = corner.y - (pile % 2).to_f32() * step * z
+            f.slots.push(BillSlot { at: math.Vec2 { x: corner.x + (pile / 2).to_f32() * 6.0 * z, y: foot - level.to_f32() * PILE_LAYER * z }, ware, level, present: i < delivered.at(ware), foot })
+            if level + 1 == cap || i + 1 == cost.at(ware) { pile += 1 }
+        }
+    }
+    // By insertion, which keeps equal ones in order without any memory.
+    for i in 1..std.num.max(f.slots.len(), 1) {
+        let j = i
+        while j > 0 && f.slots[j].is_before(f.slots[j - 1]) {
+            f.slots.swap(j, j - 1)
+            j -= 1
+        }
+    }
+}
+
+pub fn BillSlot.is_before(a: BillSlot, b: BillSlot) -> bool { a.foot < b.foot || (a.foot == b.foot && a.level < b.level) }
+
+/// Wares that have come, and boxes where the others will lie. One shadow per pile, under its lowest.
+priv fn Frame.add_bill(mut f: Frame, art: Art, s: Site) {
+    let line = 0.6 * s.z
+    for i in 0..f.slots.len() {
+        let slot = f.slots[i]
+        if !slot.present {
+            let x = slot.at.x - 2.5 * s.z
+            let y = slot.at.y - 2.5 * s.z
+            let w = 5.0 * s.z
+            let h = (if slot.level == 0 { 5.0 } else { PILE_LAYER }) * s.z
+            for r in [(x, y, w, line), (x, y + h - line, w, line), (x, y + line, line, h - 2.0 * line), (x + w - line, y + line, line, h - 2.0 * line)] {
+                f.shapes.push_rect(r.0, r.1, r.2, r.3, faint(128))
+            }
+            f.sprites.take_shapes(mut f.shapes)
+            continue
+        }
+        let .Some(ware) = art.ware(slot.ware) else { continue }
+        let p = ware.place_pixels(slot.at, s.z)
+        if slot.level == 0 { f.shade(ware, p, 1.0, s) }
+        f.sprites.push_image(ware, p, scene.WHITE)
+    }
 }
 
 // ------------------------------------------------------- ruins and portals
 
-/// A stone of a ruin's marker: its foot from the ruin's centre, width and height, in world pixels.
-@derive(Copy)
-priv struct Stone {
-    x: f32
-    y: f32
-    w: f32
-    h: f32
+/// What the portals standing in a world depend on: how many ruins are found and dug.
+priv fn portal_state(w: sim.World) -> u64 {
+    let state: u64 = 1
+    for r in w.ruins.all() {
+        let digs: u64 = if w.dig_site(r.node) is .Some(site) { 1 + w.buildings[site].digs_done().to_u64() } else { 0 }
+        state = state.wrapping_mul(11).wrapping_add(digs * 2 + (if w.found.contains(r.node) { 1 } else { 0 }))
+    }
+    state
 }
 
-/// The Rust game bakes these landmarks from voxels; here a few upright stones per kind mark them,
-/// back to front.
-priv fn standing_stones(kind: sim.RuinKind) -> [Stone; 6] {
-    match kind {
-        .Watchtower => [
-            Stone { x: -12.0, y: -7.0, w: 4.0, h: 8.0 },
-            Stone { x: 13.0, y: -5.0, w: 4.0, h: 11.0 },
-            Stone { x: 0.0, y: 0.0, w: 15.0, h: 40.0 },
-            Stone { x: 1.0, y: 1.0, w: 19.0, h: 20.0 },
-            Stone { x: -14.0, y: 6.0, w: 5.0, h: 6.0 },
-            Stone { x: 11.0, y: 8.0, w: 6.0, h: 5.0 },
-        ]
-        .HarbourLight => [
-            Stone { x: 0.0, y: -8.0, w: 5.0, h: 7.0 },
-            Stone { x: -11.0, y: 0.0, w: 7.0, h: 36.0 },
-            Stone { x: 11.0, y: 0.0, w: 7.0, h: 30.0 },
-            Stone { x: -15.0, y: 7.0, w: 5.0, h: 6.0 },
-            Stone { x: 2.0, y: 9.0, w: 6.0, h: 4.0 },
-            Stone { x: 15.0, y: 7.0, w: 4.0, h: 8.0 },
-        ]
-        .Shrine => [
-            Stone { x: -15.0, y: -12.0, w: 6.0, h: 16.0 },
-            Stone { x: 15.0, y: -12.0, w: 6.0, h: 16.0 },
-            Stone { x: -8.0, y: -4.0, w: 7.0, h: 28.0 },
-            Stone { x: 8.0, y: -4.0, w: 7.0, h: 24.0 },
-            Stone { x: -22.0, y: 8.0, w: 6.0, h: 10.0 },
-            Stone { x: 22.0, y: 8.0, w: 6.0, h: 10.0 },
-        ]
-        .StoneRing => [
-            Stone { x: -14.0, y: -17.0, w: 7.0, h: 20.0 },
-            Stone { x: 14.0, y: -17.0, w: 7.0, h: 24.0 },
-            Stone { x: -29.0, y: 0.0, w: 8.0, h: 22.0 },
-            Stone { x: 29.0, y: 0.0, w: 8.0, h: 16.0 },
-            Stone { x: -14.0, y: 17.0, w: 7.0, h: 17.0 },
-            Stone { x: 14.0, y: 17.0, w: 7.0, h: 21.0 },
-        ]
+/// Finds the portals and seals in view. A ruin's picture includes its whole apron, so its portal comes
+/// after it even on the far side.
+priv fn Frame.add_portals(mut f: Frame, g: Game) {
+    let state = (g.map_revision, portal_state(g.world))
+    if f.portals_of != .Some(state) {
+        f.portals = live3d.portal_markers(g.world)
+        f.portals_of = .Some(state)
+    }
+    for i in 0..f.portals.len() {
+        let m = f.portals[i]
+        let p = m.screen(g.world.map, { n => g.node_pos[n] })
+        if !f.view.sees(p.x, p.y, 50.0) { continue }
+        let y = if m.portal is .Ruin { node } { std.f32.max(p.y, g.node_pos[node].y) } else { p.y }
+        f.items.push(scene.DrawItem { kind: .Ruin, id: PORTALS + i.to_u32(), x: p.x, y: p.y, depth: y * f.view.z() })
     }
 }
 
-priv const STONE_LIT: scene.Rgba = scene.Rgba { r: 176, g: 172, b: 160 }
-priv const STONE_DARK: scene.Rgba = scene.Rgba { r: 112, g: 110, b: 112 }
-priv const STONE_TOP: scene.Rgba = scene.Rgba { r: 206, g: 202, b: 186 }
-/// Rings and runes: gold once found, a dull blue before.
-priv const FOUND: scene.Rgba = scene.Rgba { r: 255, g: 206, b: 96 }
-priv const UNFOUND: scene.Rgba = scene.Rgba { r: 126, g: 152, b: 178 }
-
-priv fn off(from: math.Vec2, x: f32, y: f32) -> math.Vec2 { math.Vec2 { x: from.x + x, y: from.y + y } }
-
-/// A stone narrower at the top, lit from the left, with a slanted break on top.
-priv fn push_stone(mut m: scene.Mesh, foot: math.Vec2, half: f32, height: f32, rune: Option<scene.Rgba>) {
-    let edge = off(foot, half * 0.15, half * 0.3)
-    let ridge = off(foot, half * 0.15, -height)
-    let left = off(foot, -half * 0.8, -height)
-    let right = off(foot, half * 0.8, half * 0.5 - height)
-    m.push_quad(off(foot, -half, 0.0), left, ridge, edge, STONE_LIT)
-    m.push_quad(edge, ridge, right, off(foot, half, 0.0), STONE_DARK)
-    m.push_triangle(left, right, off(foot, -half * 0.1, -height - half * 0.5), STONE_TOP)
-    if rune is .Some(c) { m.push_rect(foot.x - half * 0.45, foot.y - height * 0.7, half * 0.35, height * 0.35, c) }
+/// A portal, or a ruin: the stone, the pieces that float over it, and its glow and vapour.
+priv fn Frame.add_landmark(mut f: Frame, g: Game, art: Art, id: u32, at: math.Vec2, s: Site) {
+    let is_portal = id >= PORTALS
+    let ruin = if is_portal { bake.RuinKey { kind: .Watchtower, variant: 0, turn: 0 } } else { bake.ruin_key(g.world.map, g.world.ruins.all()[id]) }
+    let key: bake.ModelKey = if is_portal { bake.portal_key(f.portals[id - PORTALS].art) } else { .Ruin { key: ruin, piece: .None } }
+    let .Some(body) = art.model(key) else { return }
+    if body.cast is .Some(cast) { f.shadows.push_cast(cast, at, s.z) }
+    f.sprites.push_image(body.base, body.base.place(at, s.z), scene.WHITE)
+    if is_portal { return }
+    let .Some(effects) = art.effects(ruin) else { return }
+    let (behind, front) = effects.dots(s.time, s.z)
+    for d in behind { f.add_dot(art, at, d) }
+    for i in 0..effects.pieces.len() {
+        let .Some(piece) = art.model(.Ruin { key: ruin, piece: .Some(i) }) else { continue }
+        f.sprites.push_image(piece.base, piece.base.place(off(at, 0.0, effects.lift(i, s.time, s.z)), s.z), scene.WHITE)
+    }
+    for d in front { f.add_dot(art, at, d) }
 }
 
-priv fn Frame.add_ruin(mut f: Frame, g: Game, id: u32, at: math.Vec2, s: Site) {
-    let r: view sim.Ruin = g.world.ruins.all()[id]
-    let glow = if g.world.found.contains(r.node) { FOUND } else { UNFOUND }
-    let reach: f32 = match r.kind {
-        .StoneRing => 44.0
-        .Shrine => 36.0
-        _ => 27.0
+priv fn Frame.add_dot(mut f: Frame, art: Art, at: math.Vec2, d: live3d.MapDot) {
+    let p = at.add(d.at)
+    if d.brush == .Vapour {
+        f.add_soft(art, p, d.radius, floats(d.color))
+    } else {
+        f.shapes.push_ellipse(p, d.radius, d.radius, floats(d.color))
+        f.sprites.take_shapes(mut f.shapes)
     }
-    let stones = standing_stones(r.kind)
-    for stone in stones {
-        let foot = off(at, stone.x * s.z, stone.y * s.z)
-        f.shapes.push_line(foot, foot.add(s.cast.scale(stone.h * s.z)), stone.w * s.z, scene.WHITE)
-    }
-    f.shadows.take_shapes(mut f.shapes)
-    push_ring(mut f.shapes, at, reach * s.z, reach * 0.6 * s.z, 1.6 * s.z, scene.Rgba { a: 150, ..glow })
-    for stone in stones {
-        push_stone(mut f.shapes, off(at, stone.x * s.z, stone.y * s.z), stone.w * s.z / 2.0, stone.h * s.z, if stone.h > 15.0 { .Some(glow) } else { .None })
-    }
-    f.sprites.take_shapes(mut f.shapes)
-}
-
-/// An elliptic outline.
-pub fn push_ring(mut m: scene.Mesh, c: math.Vec2, rx: f32, ry: f32, width: f32, color: scene.Rgba) {
-    let last = off(c, rx, 0.0)
-    for i in 1..=36u32 {
-        let sc = std.f32.sin_cos(i.to_f32() / 36.0 * std.f32.TAU)
-        let next = off(c, rx * sc.1, ry * sc.0)
-        m.push_line(last, next, width, color)
-        last = next
-    }
-}
-
-priv fn add_portal(g: Game, mut items: Vec<scene.DrawItem>, node: u32, id: u32) {
-    let p = g.node_pos[node]
-    if g.view.sees(p.x, p.y, 50.0) { items.push(scene.DrawItem { kind: .Ruin, id, x: p.x, y: p.y, depth: p.y * g.view.z() }) }
-}
-
-/// Arches stand on tiles of their own beside the ruins and, once one is open, the headquarters.
-priv fn add_portals(g: Game, mut items: Vec<scene.DrawItem>) {
-    let any = false
-    let ruins = g.world.ruins.all()
-    for i in 0..ruins.len() {
-        if is_open(g, ruins[i]) { any = true }
-        if ruins[i].arch is .Some(node) { add_portal(g, mut items, node, PORTALS + i.to_u32()) }
-    }
-    if any && g.world.ruins.hq_arch() is .Some(node) { add_portal(g, mut items, node, HOME_PORTAL) }
-}
-
-/// The first dig opens a ruin's portal.
-priv fn is_open(g: Game, r: sim.Ruin) -> bool { if g.world.dig_site(r.node) is .Some(site) { g.world.buildings[site].digs_done() >= 1 } else { false } }
-
-priv fn portal_sprite(g: Game, id: u32) -> assets.Sprite {
-    if id == HOME_PORTAL { return assets.PORTAL }
-    if is_open(g, g.world.ruins.all()[id - PORTALS]) { assets.PORTAL_OVAL } else { assets.PORTAL_DORMANT }
 }

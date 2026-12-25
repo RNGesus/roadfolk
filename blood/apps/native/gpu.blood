@@ -1,11 +1,12 @@
 /// Frames on the GPU, straight through `platform`: the passes of `scene/shaders.blood`, a dozen draw
 /// calls however much there is to see. One shader draws everything between the ground and the
-/// finished picture, with all its textures bound once and for all.
+/// finished picture, with all its textures bound at once.
 namespace native
 
-/// Texture units: the sheets take the first five, for good.
-priv const SCENE_UNIT: i32 = 5
-priv const LAYER_UNIT: i32 = 6
+/// Texture units beyond those of the sheets: the pass before this one, and the finished scene, which
+/// takes the place of what only the scene needs.
+priv const LAYER_UNIT: i32 = 7
+priv const SCENE_UNIT: i32 = 4
 
 @derive(Copy)
 priv struct TerrainPass {
@@ -20,6 +21,7 @@ priv struct TerrainPass {
 priv struct SheetPass {
     shader: platform.Shader
     projection: platform.Uniform
+    day: platform.Uniform
 }
 
 /// A shader that covers the whole target. `a` and `b` are what it takes besides its textures.
@@ -31,7 +33,7 @@ priv struct FullPass {
     b: platform.Uniform
 }
 
-/// What never changes while a context is open: shaders and textures.
+/// Shaders and what they always draw with.
 pub struct Pipeline {
     priv terrain: TerrainPass
     priv sheets: SheetPass
@@ -39,10 +41,14 @@ pub struct Pipeline {
     priv extract: FullPass
     priv blur: FullPass
     priv composite: FullPass
+    /// Takes a texture from `LAYER_UNIT` as it is.
+    priv plain: FullPass
     /// Two triangles over the whole target, `v = 0` at the bottom.
     priv cover: platform.VertexBuffer
     priv cover_indices: platform.IndexBuffer
 }
+
+priv const PLAIN_FRAG: str = "#version 100\nprecision highp float;\nvarying highp vec2 uv;\nuniform sampler2D Texture;\nvoid main() { gl_FragColor = texture2D(Texture, uv); }\n"
 
 priv fn full_pass(ctx: platform.Context, fragment: str, texture_unit: i32, a: str, b: str) -> FullPass needs { platform.Gpu } fails { platform.Error } {
     let shader = ctx.create_shader(scene.COMPOSITE_VERT, fragment)?
@@ -58,27 +64,16 @@ priv fn full_pass(ctx: platform.Context, fragment: str, texture_unit: i32, a: st
     }
 }
 
-priv fn upload_sheet(ctx: platform.Context, sheet: Sheet, width: u32, height: u32, rgba: [u8], options: platform.TextureOptions) needs { platform.Gpu } fails { platform.Error } {
-    ctx.bind_texture(sheet.index().to_u32(), ctx.create_texture(width, height, rgba, options)?)
-}
-
-/// Compiles the shaders and uploads all art. Illustrations are smoothed when enlarged; pixel art and
-/// text keep their hard edges.
-pub fn Pipeline.new(ctx: platform.Context, art: assets.Assets, atlas: Atlas) -> Pipeline needs { platform.Gpu } fails { platform.Error } {
-    let crisp = platform.TextureOptions { filter: .Crisp, mipmaps: true }
-    upload_sheet(ctx, .Pictures, atlas.width, atlas.height, atlas.rgba, platform.TextureOptions { mipmaps: true })?
-    upload_sheet(ctx, .Settlers, art.settlers.width, art.settlers.height, art.settlers.rgba, crisp)?
-    upload_sheet(ctx, .Animals, art.animals.width, art.animals.height, art.animals.rgba, crisp)?
-    upload_sheet(ctx, .Wares, art.wares.width, art.wares.height, art.wares.rgba, crisp)?
-    upload_sheet(ctx, .Font, art.font.width, art.font.height, art.font.rgba, platform.TextureOptions { filter: .Crisp })?
-
+pub fn Pipeline.new(ctx: platform.Context) -> Pipeline needs { platform.Gpu } fails { platform.Error } {
     let ground = ctx.create_shader(scene.TERRAIN_VERT, scene.TERRAIN_FRAG)?
     ctx.use_shader(ground)
     ctx.set_uniform_mat4(ctx.get_uniform_location(ground, "Model"), scene.IDENTITY)
-    let sheets = ctx.create_shader(SHEET_VERT, SHEET_FRAG)?
+    let sheets = ctx.create_shader(SHEET_VERT, sheet_fragment())?
     ctx.use_shader(sheets)
-    let samplers = ["Pictures", "Settlers", "Animals", "Wares", "Font"]
-    for i in 0..samplers.len() { ctx.set_uniform_i32(ctx.get_uniform_location(sheets, samplers[i]), i.to_i32()) }
+    for (name, sheet) in [("Models", Sheet.Models), ("Figures", .Figures), ("Font", .Font), ("Live", .Live), ("Mills", .Mills), ("Shades", .Shades)] {
+        ctx.set_uniform_i32(ctx.get_uniform_location(sheets, name), sheet.index().to_i32())
+    }
+    ctx.set_uniform_i32(ctx.get_uniform_location(sheets, "Surfaces"), SURFACE_UNIT.to_i32())
 
     let corner = platform.Vertex { x: -1.0, y: -1.0, z: 0.0, u: 0.0, v: 0.0 }
     let corners = [corner, platform.Vertex { x: 1.0, u: 1.0, ..corner }, platform.Vertex { x: 1.0, y: 1.0, u: 1.0, v: 1.0, ..corner }, platform.Vertex { y: 1.0, v: 1.0, ..corner }]
@@ -90,11 +85,12 @@ pub fn Pipeline.new(ctx: platform.Context, art: assets.Assets, atlas: Atlas) -> 
             zoom: ctx.get_uniform_location(ground, "Zoom")
             light: ctx.get_uniform_location(ground, "Light")
         }
-        sheets: SheetPass { shader: sheets, projection: ctx.get_uniform_location(sheets, "Projection") }
+        sheets: SheetPass { shader: sheets, projection: ctx.get_uniform_location(sheets, "Projection"), day: ctx.get_uniform_location(sheets, "Day") }
         shadow: full_pass(ctx, scene.SHADOW_FRAG, LAYER_UNIT, "Texel", "Tint")?
         extract: full_pass(ctx, scene.BLOOM_EXTRACT_FRAG, SCENE_UNIT, "Texel", "")?
         blur: full_pass(ctx, scene.BLOOM_BLUR_FRAG, LAYER_UNIT, "Dir", "")?
         composite: full_pass(ctx, scene.COMPOSITE_FRAG, SCENE_UNIT, "Aspect", "Day")?
+        plain: full_pass(ctx, PLAIN_FRAG, LAYER_UNIT, "", "")?
         cover: ctx.create_vertex_buffer(corners, .Static)?
         cover_indices: ctx.create_index_buffer([0, 1, 2, 0, 2, 3], .Static)?
     }
@@ -109,14 +105,15 @@ priv struct Layer {
     h: u32
 }
 
-priv fn new_layer(ctx: platform.Context, w: u32, h: u32, samples: u32) -> Layer needs { platform.Gpu } fails { platform.Error } {
+priv fn new_layer(ctx: platform.Context, w: u32, h: u32, options: platform.TargetOptions) -> Layer needs { platform.Gpu } fails { platform.Error } {
     let size = (std.num.max(w, 1), std.num.max(h, 1))
-    let target = ctx.create_render_target(size.0, size.1, platform.TargetOptions { samples })?
+    let target = ctx.create_render_target(size.0, size.1, options)?
     Layer { target, texture: ctx.target_texture(target), w: size.0, h: size.1 }
 }
 
 @derive(Copy)
 priv struct Layers {
+    /// With depth, for the first-person view.
     scene: Layer
     /// Half the size.
     shadow: Layer
@@ -133,11 +130,25 @@ priv struct Ground {
     count: u32
 }
 
-priv fn drop_ground(ctx: platform.Context, old: Option<Ground>) needs { platform.Gpu } {
-    if old is .Some(g) {
-        ctx.destroy_vertex_buffer(g.vertices)
-        ctx.destroy_index_buffer(g.indices)
+/// What a `RenderSink.Gpu` keeps between frames. The layer itself is opened anew for each of them.
+pub struct KeptState {
+    priv layers: std.cell.Cell<Option<Layers>>
+    priv terrain: std.cell.Cell<Option<Ground>>
+    priv roads: std.cell.Cell<Option<Ground>>
+    priv chart: std.cell.Cell<Option<platform.Texture>>
+}
+
+pub fn KeptState.new() -> KeptState {
+    KeptState { layers: std.cell.Cell.new(.None), terrain: std.cell.Cell.new(.None), roads: std.cell.Cell.new(.None), chart: std.cell.Cell.new(.None) }
+}
+
+priv fn replace_ground(ctx: platform.Context, kept: std.cell.Cell<Option<Ground>>, vertices: [platform.LitVertex], indices: [u32]) needs { platform.Gpu } fails { platform.Error } {
+    if kept.replace(.None) is .Some(old) {
+        ctx.destroy_vertex_buffer(old.vertices)
+        ctx.destroy_index_buffer(old.indices)
     }
+    if indices.is_empty() { return }
+    kept.set(.Some(Ground { vertices: ctx.create_lit_vertex_buffer(vertices, .Static)?, indices: ctx.create_wide_index_buffer(indices, .Static)?, count: indices.len().to_u32() }))
 }
 
 priv fn fit_layers(ctx: platform.Context, kept: std.cell.Cell<Option<Layers>>) -> Layers needs { platform.Gpu } fails { platform.Error } {
@@ -148,10 +159,10 @@ priv fn fit_layers(ctx: platform.Context, kept: std.cell.Cell<Option<Layers>>) -
         kept.set(.None)
     }
     let l = Layers {
-        scene: new_layer(ctx, w, h, 4)?
-        shadow: new_layer(ctx, w / 2, h / 2, 1)?
-        bloom: new_layer(ctx, w / 4, h / 4, 1)?
-        blurred: new_layer(ctx, w / 4, h / 4, 1)?
+        scene: new_layer(ctx, w, h, platform.TargetOptions { depth: true, samples: 4 })?
+        shadow: new_layer(ctx, w / 2, h / 2, platform.TargetOptions {})?
+        bloom: new_layer(ctx, w / 4, h / 4, platform.TargetOptions {})?
+        blurred: new_layer(ctx, w / 4, h / 4, platform.TargetOptions {})?
     }
     kept.set(.Some(l))
     l
@@ -161,7 +172,7 @@ priv fn draw_batch(ctx: platform.Context, b: Batch) needs { platform.Gpu } fails
     let from = Cut { vertex: 0, index: 0 }
     for i in 0..b.draw_calls() {
         let to = if i < b.cuts.len() { b.cuts[i] } else { Cut { vertex: b.vertices.len(), index: b.indices.len() } }
-        ctx.draw_mesh_immediate(b.vertices.view_of()[from.vertex..to.vertex], b.indices.view_of()[from.index..to.index])?
+        ctx.draw_lit_mesh_immediate(b.vertices.view_of()[from.vertex..to.vertex], b.indices.view_of()[from.index..to.index])?
         from = to
     }
 }
@@ -170,26 +181,53 @@ priv fn draw_batch(ctx: platform.Context, b: Batch) needs { platform.Gpu } fails
 priv const FLIPPED: [f32; 16] = [1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
 
 /// Fills the bound target through `pass`, whose own uniforms are set.
-priv fn draw_cover(ctx: platform.Context, p: Pipeline, pass: FullPass, to_screen: bool) needs { platform.Gpu } fails { platform.Error } {
-    ctx.set_uniform_mat4(pass.projection, if to_screen { FLIPPED } else { scene.IDENTITY })
+priv fn draw_cover(ctx: platform.Context, p: Pipeline, pass: FullPass, matrix: [f32]) needs { platform.Gpu } fails { platform.Error } {
+    ctx.set_uniform_mat4(pass.projection, matrix)
     ctx.draw_indexed(p.cover, p.cover_indices, 0, 6)?
+}
+
+/// Copies a texture into the viewport as it is, bottom row first.
+pub fn Pipeline.stamp(p: Pipeline, ctx: platform.Context, from: platform.Texture) needs { platform.Gpu } fails { platform.Error } {
+    ctx.set_blend_mode(.None)
+    ctx.set_depth_state(false, false)
+    ctx.set_cull_mode(.None)
+    ctx.bind_texture(LAYER_UNIT.to_u32(), from)
+    ctx.use_shader(p.plain.shader)
+    draw_cover(ctx, p, p.plain, scene.IDENTITY)?
 }
 
 priv fn draw_ground(ctx: platform.Context, ground: Option<Ground>) needs { platform.Gpu } fails { platform.Error } {
     if ground is .Some(g) { ctx.draw_indexed(g.vertices, g.indices, 0, g.count)? }
 }
 
+/// Binds every sheet; `live` goes on the one that changes from pass to pass. Baking and mills may
+/// have left anything there.
+priv fn bind_sheets(ctx: platform.Context, st: Studio) needs { platform.Gpu } {
+    ctx.bind_texture(Sheet.Models.index().to_u32(), st.sheet.models)
+    ctx.bind_texture(SURFACE_UNIT, st.sheet.surfaces)
+    ctx.bind_texture(Sheet.Figures.index().to_u32(), st.figures)
+    ctx.bind_texture(Sheet.Font.index().to_u32(), st.font)
+    ctx.bind_texture(Sheet.Mills.index().to_u32(), st.mills(ctx))
+    ctx.bind_texture(Sheet.Shades.index().to_u32(), st.sheet.shades)
+}
+
+priv fn bind_live(ctx: platform.Context, live: Option<platform.Texture>) needs { platform.Gpu } { ctx.bind_texture(Sheet.Live.index().to_u32(), live ?? ctx.white_texture()) }
+
 /// The settlement into the scene target, with the shadows gathered first so that they merge where
 /// they overlap.
-priv fn draw_scene(ctx: platform.Context, p: Pipeline, l: Layers, terrain: Option<Ground>, roads: Option<Ground>, f: Frame) needs { platform.Gpu } fails { platform.Error } {
+priv fn draw_map(ctx: platform.Context, st: Studio, l: Layers, f: Frame) needs { platform.Gpu } fails { platform.Error } {
+    let p: view Pipeline = st.pipeline
     let v = f.view
     let world = v.world_matrix(true)
     let screen = v.screen_matrix(true)
+    let hour = f.sun.phase
     ctx.bind_render_target(l.shadow.target)?
     ctx.clear(0.0, 0.0, 0.0, 0.0)
     ctx.set_blend_mode(.Alpha)
     ctx.use_shader(p.sheets.shader)
+    ctx.set_uniform_vec4(p.sheets.day, hour.x, hour.y, hour.z, hour.w)
     ctx.set_uniform_mat4(p.sheets.projection, screen)
+    bind_live(ctx, st.live_shadow)
     draw_batch(ctx, f.shadows)?
 
     ctx.bind_render_target(l.scene.target)?
@@ -202,46 +240,48 @@ priv fn draw_scene(ctx: platform.Context, p: Pipeline, l: Layers, terrain: Optio
     ctx.set_uniform_f32(p.terrain.time, f.time)
     ctx.set_uniform_f32(p.terrain.zoom, v.z())
     ctx.set_uniform_vec3(p.terrain.light, sun.x, sun.y, sun.z)
-    draw_ground(ctx, terrain)?
+    draw_ground(ctx, st.kept.terrain.get())?
 
     ctx.set_blend_mode(.Alpha)
     ctx.use_shader(p.sheets.shader)
+    bind_live(ctx, st.live_body)
+    draw_batch(ctx, f.under)?
     ctx.set_uniform_mat4(p.sheets.projection, world)
-    draw_ground(ctx, roads)?
+    draw_ground(ctx, st.kept.roads.get())?
     ctx.set_uniform_mat4(p.sheets.projection, screen)
-    draw_batch(ctx, f.hints)?
+    draw_batch(ctx, f.plan)?
 
     let tint = f.light.shadow_tint()
     ctx.bind_texture(LAYER_UNIT.to_u32(), l.shadow.texture)
     ctx.use_shader(p.shadow.shader)
     ctx.set_uniform_vec2(p.shadow.a, 1.0 / l.shadow.w.to_f32(), 1.0 / l.shadow.h.to_f32())
     ctx.set_uniform_vec4(p.shadow.b, tint.x, tint.y, tint.z, tint.w)
-    draw_cover(ctx, p, p.shadow, false)?
+    draw_cover(ctx, p, p.shadow, scene.IDENTITY)?
 
     ctx.use_shader(p.sheets.shader)
     draw_batch(ctx, f.sprites)?
     ctx.resolve_msaa(l.scene.target, l.scene.target, l.scene.w, l.scene.h)?
 }
 
-/// Bloom, then scene and bloom graded onto the screen, then the HUD.
-priv fn draw_screen(ctx: platform.Context, p: Pipeline, l: Layers, f: Frame) needs { platform.Gpu } fails { platform.Error } {
+/// Bloom, then scene and bloom graded onto the screen.
+priv fn grade_map(ctx: platform.Context, p: Pipeline, l: Layers, f: Frame) needs { platform.Gpu } fails { platform.Error } {
     ctx.set_blend_mode(.None)
     ctx.bind_texture(SCENE_UNIT.to_u32(), l.scene.texture)
     ctx.bind_render_target(l.bloom.target)?
     ctx.use_shader(p.extract.shader)
     ctx.set_uniform_vec2(p.extract.a, 1.0 / l.scene.w.to_f32(), 1.0 / l.scene.h.to_f32())
-    draw_cover(ctx, p, p.extract, false)?
+    draw_cover(ctx, p, p.extract, scene.IDENTITY)?
 
     ctx.use_shader(p.blur.shader)
     for _ in 0..2u32 {
         ctx.bind_render_target(l.blurred.target)?
         ctx.bind_texture(LAYER_UNIT.to_u32(), l.bloom.texture)
         ctx.set_uniform_vec2(p.blur.a, 1.5 / l.bloom.w.to_f32(), 0.0)
-        draw_cover(ctx, p, p.blur, false)?
+        draw_cover(ctx, p, p.blur, scene.IDENTITY)?
         ctx.bind_render_target(l.bloom.target)?
         ctx.bind_texture(LAYER_UNIT.to_u32(), l.blurred.texture)
         ctx.set_uniform_vec2(p.blur.a, 0.0, 1.5 / l.bloom.h.to_f32())
-        draw_cover(ctx, p, p.blur, false)?
+        draw_cover(ctx, p, p.blur, scene.IDENTITY)?
     }
 
     let day = f.light.phase
@@ -250,31 +290,49 @@ priv fn draw_screen(ctx: platform.Context, p: Pipeline, l: Layers, f: Frame) nee
     ctx.use_shader(p.composite.shader)
     ctx.set_uniform_vec2(p.composite.a, f.view.screen_w / f.view.screen_h, 1.0)
     ctx.set_uniform_vec4(p.composite.b, day.x, day.y, day.z, day.w)
-    draw_cover(ctx, p, p.composite, true)?
-
-    ctx.set_blend_mode(.Alpha)
-    ctx.use_shader(p.sheets.shader)
-    ctx.set_uniform_mat4(p.sheets.projection, f.view.screen_matrix())
-    draw_batch(ctx, f.hud)?
+    draw_cover(ctx, p, p.composite, FLIPPED)?
 }
 
-/// Draws to the context's window, or its framebuffer if it has none.
-pub layer RenderSink.Gpu(ctx: view platform.Context, pipeline: view Pipeline): RenderSink needs { platform.Gpu } {
-    let layers: std.cell.Cell<Option<Layers>> = std.cell.Cell.new(.None)
-    let terrain: std.cell.Cell<Option<Ground>> = std.cell.Cell.new(.None)
-    let roads: std.cell.Cell<Option<Ground>> = std.cell.Cell.new(.None)
+/// What the player sees, and how it gets to the screen: opaque, as glass and smoke leave the target's
+/// alpha below 1.
+priv fn draw_trail(ctx: platform.Context, st: Studio, l: Layers, f: Frame) needs { platform.Gpu } fails { platform.Error } {
+    ctx.bind_render_target(l.scene.target)?
+    ctx.set_depth_state(true, true)
+    ctx.clear(0.0, 0.0, 0.0, 1.0)
+    if !st.trails.is_empty() && f.walk is .Some(w) { st.trails[0].draw(ctx, w, f)? }
+    ctx.set_depth_state(false, false)
+    ctx.set_cull_mode(.None)
+    ctx.resolve_msaa(l.scene.target, l.scene.target, l.scene.w, l.scene.h)?
+    ctx.bind_render_target(platform.SCREEN)?
+    st.pipeline.stamp(ctx, l.scene.texture)?
+    bind_sheets(ctx, st)
+}
+
+/// Draws to the context's window, or its framebuffer if it has none, with what `studio` holds.
+pub layer RenderSink.Gpu(ctx: view platform.Context, studio: view Studio): RenderSink needs { platform.Gpu } {
     fn size() -> (u32, u32) { ctx.window_size() }
-    fn set_terrain(vertices: [platform.LitVertex], indices: [u32]) fails { platform.Error } {
-        drop_ground(ctx, terrain.replace(.None))
-        terrain.set(.Some(Ground { vertices: ctx.create_lit_vertex_buffer(vertices, .Static)?, indices: ctx.create_wide_index_buffer(indices, .Static)?, count: indices.len().to_u32() }))
-    }
-    fn set_roads(vertices: [platform.Vertex], indices: [u32]) fails { platform.Error } {
-        drop_ground(ctx, roads.replace(.None))
-        roads.set(.Some(Ground { vertices: ctx.create_vertex_buffer(vertices, .Dynamic)?, indices: ctx.create_wide_index_buffer(indices, .Dynamic)?, count: indices.len().to_u32() }))
+    fn set_terrain(vertices: [platform.LitVertex], indices: [u32]) fails { platform.Error } { replace_ground(ctx, studio.kept.terrain, vertices, indices)? }
+    fn set_roads(vertices: [platform.LitVertex], indices: [u32]) fails { platform.Error } { replace_ground(ctx, studio.kept.roads, vertices, indices)? }
+    fn set_chart(width: u32, height: u32, rgba: [u8]) fails { platform.Error } {
+        if studio.kept.chart.replace(.None) is .Some(old) { ctx.destroy_texture(old) }
+        studio.kept.chart.set(.Some(ctx.create_texture(width, height, rgba, platform.TextureOptions {})?))
     }
     fn draw(frame: Frame) fails { platform.Error } {
-        let l = fit_layers(ctx, layers)?
-        draw_scene(ctx, pipeline, l, terrain.get(), roads.get(), frame)?
-        draw_screen(ctx, pipeline, l, frame)?
+        let l = fit_layers(ctx, studio.kept.layers)?
+        let p: view Pipeline = studio.pipeline
+        ctx.set_depth_state(false, false)
+        ctx.set_cull_mode(.None)
+        bind_sheets(ctx, studio)
+        if frame.walk.is_some() {
+            draw_trail(ctx, studio, l, frame)?
+        } else {
+            draw_map(ctx, studio, l, frame)?
+            grade_map(ctx, p, l, frame)?
+        }
+        ctx.set_blend_mode(.Alpha)
+        bind_live(ctx, studio.kept.chart.get())
+        ctx.use_shader(p.sheets.shader)
+        ctx.set_uniform_mat4(p.sheets.projection, frame.view.screen_matrix())
+        draw_batch(ctx, frame.hud)?
     }
 }

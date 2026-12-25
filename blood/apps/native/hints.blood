@@ -14,9 +14,12 @@ pub fn Frame.add_hints(mut f: Frame, g: Game) {
         .Inspect => {}
         .Flag => f.add_flag_spots(g)
         .Road => f.add_road_plan(g)
-        .Build(kind) => f.add_building_spots(g, kind)
+        .Build(kind) => {
+            f.add_building_spots(g, kind)
+            f.add_footprint(g, kind)
+        }
     }
-    f.hints.take_shapes(mut f.shapes)
+    f.under.take_shapes(mut f.shapes)
 }
 
 priv fn Frame.add_flag_spots(mut f: Frame, g: Game) {
@@ -25,7 +28,7 @@ priv fn Frame.add_flag_spots(mut f: Frame, g: Game) {
         let p = g.node_pos[n]
         if !f.view.sees(p.x, p.y, 10.0) || !g.world.can_place_flag(n) { continue }
         f.shapes.push_ellipse(f.view.to_screen(p), r, r, SPOT)
-        if f.shapes.vertices.len() > PLENTY { f.hints.take_shapes(mut f.shapes) }
+        if f.shapes.vertices.len() > PLENTY { f.under.take_shapes(mut f.shapes) }
     }
 }
 
@@ -64,7 +67,7 @@ priv fn Frame.add_building_spots(mut f: Frame, g: Game, kind: sim.BuildingKind) 
             f.shapes.push_ellipse(at, r, r, deposit_color(lies.kind, if wanted == .Some(lies.kind) { 242 } else { 89 }))
         }
         if g.world.can_place(kind, n) { push_size_icon(mut f.shapes, at, z, kind.size()) }
-        if f.shapes.vertices.len() > PLENTY { f.hints.take_shapes(mut f.shapes) }
+        if f.shapes.vertices.len() > PLENTY { f.under.take_shapes(mut f.shapes) }
     }
 }
 
@@ -74,6 +77,7 @@ priv fn push_size_icon(mut m: scene.Mesh, p: math.Vec2, zoom: f32, size: sim.Siz
     if size == .Mine {
         m.push_line(at(p, -3.5 * zoom, 0.0), at(p, 3.0 * zoom, -7.0 * zoom), 1.1 * zoom, ROOM)
         m.push_line(at(p, 3.5 * zoom, 0.0), at(p, -3.0 * zoom, -7.0 * zoom), 1.1 * zoom, ROOM)
+        m.push_triangle(at(p, -5.0 * zoom, -5.0 * zoom), at(p, -zoom, -8.0 * zoom), at(p, -2.0 * zoom, -6.0 * zoom), ROOM)
         return
     }
     let z = zoom * match size {
@@ -103,6 +107,20 @@ priv fn Frame.add_road_plan(mut f: Frame, g: Game) {
     } else {
         f.shapes.push_line(last, g.screen_of(to), 2.0 * z, NO_WAY)
     }
+    f.plan.take_shapes(mut f.shapes)
+}
+
+priv const TAKEN: scene.Rgba = scene.Rgba { r: 190, g: 255, b: 150, a: 120 }
+priv const REFUSED: scene.Rgba = scene.Rgba { r: 255, g: 76, b: 76, a: 120 }
+
+/// The tiles the building in hand would take at the node under the mouse, and where its flag goes;
+/// red where it can't stand.
+priv fn Frame.add_footprint(mut f: Frame, g: Game, kind: sim.BuildingKind) {
+    let .Some(n) = g.hover else { return }
+    let .Some(site) = bake.footprint(g.world, kind, n) else { return }
+    let z = f.view.z()
+    for node in site.nodes { f.shapes.push_ellipse(g.screen_of(node), 9.0 * z, 5.0 * z, if site.allowed { TAKEN } else { REFUSED }) }
+    if site.allowed && site.entrance is .Some(gate) { f.shapes.push_ellipse(g.screen_of(gate), 3.5 * z, 2.2 * z, PLAN) }
 }
 
 /// The building in hand where it would stand.
@@ -110,8 +128,6 @@ pub fn Frame.add_ghost(mut f: Frame, g: Game, art: Art) {
     let .Build(kind) = g.tool else { return }
     let .Some(n) = g.hover else { return }
     if !g.world.can_place(kind, n) { return }
-    let s = assets.building_sprite(kind, g.world.hq_size())
-    let from = art.portrait(s.picture)
-    let at = g.screen_of(n)
-    f.sprites.push_picture(.Pictures, s.place(from.w, from.h, at.x, at.y, f.view.z()), from.uv, scene.Rgba { a: 153, ..scene.WHITE })
+    let .Some(image) = art.portrait(kind, g.world.hq_size()) else { return }
+    f.sprites.push_image(image, image.place(g.screen_of(n), f.view.z()), scene.Rgba { a: 153, ..scene.WHITE })
 }

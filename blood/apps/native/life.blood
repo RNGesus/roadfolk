@@ -1,0 +1,80 @@
+/// What moves on the map without the simulation knowing: wheels and sails, the animals in their pens,
+/// smoke and sparks. `Presenter` keeps one; the first-person view has its own in `walk.WalkScene`.
+namespace native
+
+/// The angle of a mill's sails before the wind gets them.
+pub const STILL_SAILS: f32 = 0.9
+
+pub struct Life {
+    /// Angle and speed of whatever turns, by building.
+    pub sails: Vec<(f32, f32)> = []
+    pub herds: herds.Herds = herds.Herds.new()
+    pub fx: fx.Fx = fx.Fx.new()
+    /// Share of a dig's work before what it finds shows.
+    pub reveal: f32 = digs.REVEAL
+}
+
+/// Forgets what moved in the last world.
+pub fn Life.clear(mut l: Life) {
+    l.sails.clear()
+    l.herds.clear()
+    l.fx.clear()
+}
+
+/// Lets `g`'s last frame pass here too.
+pub fn Life.advance(mut l: Life, g: Game, art: Art) {
+    let w = g.world
+    let n = w.buildings.len()
+    l.sails.truncate(n)
+    l.sails.reserve(n - l.sails.len())
+    while l.sails.len() < n { l.sails.push((STILL_SAILS, 0.0)) }
+    if g.real_step <= 0.0 { return }
+    let dt = std.f32.min(g.real_step, 0.1)
+    for i in 0..n {
+        let b: view sim.Building = w.buildings[i]
+        let (full, step, ease): (f32, f32, f32) = match b.kind {
+            .Mill => (-1.4, g.game_step, 0.8)
+            .Sawmill => (3.6, dt, 1.2)
+            .IronSmelter => (1.8, dt, 4.0)
+            .Mint => (0.75, dt, 3.0)
+            _ => continue
+        }
+        let target: f32 = if b.work_timer > 0 || b.kind == .IronSmelter { full } else { 0.0 }
+        let (angle, speed) = l.sails[i]
+        speed += (target - speed) * std.f32.min(step * ease, 1.0)
+        l.sails[i] = (angle + speed * step, speed)
+    }
+    let hq = w.hq_size()
+    l.herds.update(n, dt, { i => herd_source(g, art, w.buildings[i]) })
+    l.fx.update(n, dt, { i, emitters =>
+        let b: view sim.Building = w.buildings[i]
+        if !b.is_active() || b.kind == .Mill { return .None }
+        let .Some(m) = art.model(bake.building_key(b.kind, hq)) else { return .None }
+        for e in m.facts.emitters { emitters.push(e) }
+        if emitters.is_empty() { return .None }
+        .Some(if b.kind == .Headquarters || b.work_timer > 0 { 1.0 } else { 0.0 })
+    })
+}
+
+/// How breeding goes and where the gate is, once the farm's model with its pens is there.
+priv fn herd_source(g: Game, art: Art, b: sim.Building) -> Option<herds.Source> {
+    if !b.is_active() || !(b.kind is .PigFarm | .DonkeyBreeder) { return .None }
+    let .Some(m) = art.model(.Building(b.kind)) else { return .None }
+    if m.facts.pens.is_empty() { return .None }
+    let .Some(flag) = m.facts.ground_coords(g.node_pos[g.world.flags[b.flag].node].sub(g.node_pos[b.node])) else { return .None }
+    let progress: Option<f32> = .None
+    if b.work_timer > 0 {
+        progress = .Some(if b.kind.job() is .Produce { ticks, .. } { 1.0 - b.work_timer.to_f32() / std.num.max(ticks, 1).to_f32() } else { 0.5 })
+    }
+    .Some(herds.Source { donkey: b.kind == .DonkeyBreeder, pens: m.facts.pens.clone(), flag, staffed: b.staffed, progress, waiting: b.output.len() })
+}
+
+/// Which pose of its model a finished building shows, as `BakedSprite.frame_index` takes it.
+pub fn Life.phase(l: Life, i: u64, b: sim.Building) -> f32 {
+    match b.kind {
+        .Well => live3d.well_phase(b.work_timer)
+        .Bakery => live3d.bakery_phase(b.stock.at(.Flour))
+        .DigSite => digs.phase(b, l.reveal)
+        _ => if i < l.sails.len() { l.sails[i].0 } else { STILL_SAILS }
+    }
+}
