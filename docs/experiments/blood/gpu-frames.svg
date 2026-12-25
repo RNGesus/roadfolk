@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 350" width="760" height="350" role="img" aria-label="Full-parity GPU frame times and baking startup across Blood variants">
+  <style>
+    .bg { fill: #16181d; stroke: #2b2f3a; stroke-width: 1; rx: 10; }
+    .title { fill: #eceff4; font: 600 14px system-ui, -apple-system, sans-serif; }
+    .sub { fill: #9aa3b2; font: 400 11.5px system-ui, -apple-system, sans-serif; }
+    .grp { fill: #dce1ea; font: 600 11.5px system-ui, -apple-system, sans-serif; }
+    .lbl { fill: #a4adbc; font: 400 11px system-ui, -apple-system, sans-serif; }
+    .val { fill: #eceff4; font: 500 11px ui-monospace, SFMono-Regular, monospace; text-anchor: end; }
+    .track { fill: #232732; rx: 3; }
+    .c-quad { fill: #2a9d8f; rx: 3; }
+    .c-ecs { fill: #9b5de5; rx: 3; }
+    .c-nat { fill: #e9c46a; rx: 3; }
+  </style>
+  <rect class="bg" x="1" y="1" width="758" height="348"/>
+  <text class="title" x="20" y="28">Full-Parity GPU Frames &amp; Startup (1600×1000, LTO, AMD Radeon iGPU)</text>
+  <text class="sub" x="740" y="28" text-anchor="end">Lower is better · median of 3 runs</text>
+
+  <!-- Legend -->
+  <rect class="c-quad" x="20" y="42" width="10" height="10"/><text class="lbl" x="35" y="51">Macroquad-in-Blood (quad)</text>
+  <rect class="c-ecs" x="210" y="42" width="10" height="10"/><text class="lbl" x="225" y="51">Bevy-in-Blood (ecs)</text>
+  <rect class="c-nat" x="360" y="42" width="10" height="10"/><text class="lbl" x="375" y="51">Native Blood (native)</text>
+
+  <!-- Iso Zoom 2.8 (max 14ms -> 480px) -->
+  <text class="grp" x="20" y="78">Baked Isometric — Zoom 2.8 (185k tris, p50 ms)</text>
+  <text class="lbl" x="20" y="96">quad (195 draws)</text>
+  <rect class="track" x="175" y="85" width="480" height="13"/><rect class="c-quad" x="175" y="85" width="340" height="13"/><text class="val" x="740" y="96">9.93 ms</text>
+  <text class="lbl" x="20" y="114">ecs (133 draws)</text>
+  <rect class="track" x="175" y="103" width="480" height="13"/><rect class="c-ecs" x="175" y="103" width="324" height="13"/><text class="val" x="740" y="114">9.45 ms</text>
+  <text class="lbl" x="20" y="132">native (19 draws)</text>
+  <rect class="track" x="175" y="121" width="480" height="13"/><rect class="c-nat" x="175" y="121" width="328" height="13"/><text class="val" x="740" y="132">9.58 ms</text>
+
+  <!-- Iso Zoom 0.5 -->
+  <text class="grp" x="20" y="158">Baked Isometric — Zoom 0.5 Stress (202k tris, p50 ms)</text>
+  <text class="lbl" x="20" y="176">quad (2,109 draws)</text>
+  <rect class="track" x="175" y="165" width="480" height="13"/><rect class="c-quad" x="175" y="165" width="363" height="13"/><text class="val" x="740" y="176">10.59 ms</text>
+  <text class="lbl" x="20" y="194">ecs (201 draws)</text>
+  <rect class="track" x="175" y="183" width="480" height="13"/><rect class="c-ecs" x="175" y="183" width="374" height="13"/><text class="val" x="740" y="194">10.92 ms</text>
+  <text class="lbl" x="20" y="212">native (19 draws, c22)</text>
+  <rect class="track" x="175" y="201" width="480" height="13"/><rect class="c-nat" x="175" y="201" width="342" height="13"/><text class="val" x="740" y="212">9.98 ms</text>
+
+  <!-- Walk 3D -->
+  <text class="grp" x="20" y="238">First-Person 3D Walk (716k tris, p50 ms)</text>
+  <text class="lbl" x="20" y="256">quad (291 draws)</text>
+  <rect class="track" x="175" y="245" width="480" height="13"/><rect class="c-quad" x="175" y="245" width="451" height="13"/><text class="val" x="740" y="256">13.16 ms</text>
+  <text class="lbl" x="20" y="274">ecs (140 draws)</text>
+  <rect class="track" x="175" y="263" width="480" height="13"/><rect class="c-ecs" x="175" y="263" width="462" height="13"/><text class="val" x="740" y="274">13.48 ms</text>
+  <text class="lbl" x="20" y="292">native (189 draws)</text>
+  <rect class="track" x="175" y="281" width="480" height="13"/><rect class="c-nat" x="175" y="281" width="447" height="13"/><text class="val" x="740" y="292">13.04 ms</text>
+
+  <!-- Baked Startup note -->
+  <text class="sub" x="20" y="330">95-model GPU bake startup (LTO): quad 5.17 s · native 5.18 s · ecs 5.75 s (vs ~10.4 s implied Rust)</text>
+</svg>
