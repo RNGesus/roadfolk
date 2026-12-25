@@ -1,4 +1,6 @@
-/// Miniquad-in-Blood: low-level cross-platform graphics/window context abstraction.
+/// Miniquad-in-Blood: the low-level graphics and window context `macroquad` is built on.
+///
+/// Dependents list it with `platform` (`allow_ffi: true`) and `provide { platform.Gpu }`.
 Package {
     name: "miniquad"
     src: "."

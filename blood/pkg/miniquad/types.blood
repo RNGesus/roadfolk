@@ -1,0 +1,114 @@
+/// Settings, pipeline state and the typed handles GPU objects are known by.
+namespace miniquad
+
+/// The window to open. `window_width` and `window_height` are pixels.
+pub struct Conf {
+    pub window_title: str = "",
+    pub window_width: u32 = 800,
+    pub window_height: u32 = 600,
+    /// Samples per pixel of the window itself; off-screen passes choose their own.
+    pub sample_count: u32 = 1,
+    /// Reports the desktop's scale from `dpi_scale`. When false that is always 1.
+    pub high_dpi: bool = false,
+    pub vsync: bool = true,
+    /// Accepts a CPU renderer, such as under Xvfb.
+    pub allow_software: bool = false,
+}
+
+@derive(Copy, Eq, Show)
+pub enum FilterMode { Linear, Nearest }
+
+/// How mipmap levels are picked. A texture has levels only when this isn't `None`; `Nearest` and
+/// `Linear` both blend levels for a `Linear` `min_filter` and pick one for a `Nearest` one.
+@derive(Copy, Eq, Show)
+pub enum MipmapFilterMode { None, Linear, Nearest }
+
+@derive(Copy, Eq, Show)
+pub enum TextureWrap { Clamp, Repeat }
+
+/// Size and sampling of a new texture; both are fixed for its lifetime.
+@derive(Copy, Eq, Show)
+pub struct TextureParams {
+    pub width: u32,
+    pub height: u32,
+    pub min_filter: FilterMode = .Linear,
+    /// `Nearest` over a `Linear` `min_filter` keeps enlarged voxel art crisp.
+    pub mag_filter: FilterMode = .Linear,
+    pub mipmap_filter: MipmapFilterMode = .None,
+    pub wrap: TextureWrap = .Clamp,
+}
+
+/// `Alpha` is `(SrcAlpha, OneMinusSrcAlpha)` for colour and alpha alike, macroquad's default.
+@derive(Copy, Eq, Show)
+pub enum BlendMode { None, Alpha, Premultiplied, Additive }
+
+/// The side of counter-clockwise triangles to skip.
+@derive(Copy, Eq, Show)
+pub enum CullFace { Nothing, Front, Back }
+
+/// Fixed-function state of a draw. The default overwrites pixels and ignores depth.
+@derive(Copy, Eq, Show)
+pub struct PipelineParams {
+    pub blend: BlendMode = .None,
+    /// Keeps what is at least as near as before (`LessOrEqual`).
+    pub depth_test: bool = false,
+    pub depth_write: bool = false,
+    pub cull_face: CullFace = .Nothing,
+}
+
+/// What a pass does to its pixels first. `Clear` also resets depth to the far plane.
+@derive(Copy, Eq, Show)
+pub enum PassAction {
+    Clear(f32, f32, f32, f32),
+    Nothing,
+}
+
+// Handles are plain `Copy` ids. Deleting an object is explicit, and its id may then be reused.
+
+@derive(Copy, Eq, Show)
+pub struct TextureId {
+    priv raw: platform.Texture,
+    priv width: u32,
+    priv height: u32,
+    priv mipmaps: bool,
+}
+
+pub fn TextureId.width(t: TextureId) -> u32 { t.width }
+
+pub fn TextureId.height(t: TextureId) -> u32 { t.height }
+
+@derive(Copy, Eq, Show)
+pub struct ShaderId { priv raw: platform.Shader }
+
+/// A uniform's place in one shader.
+@derive(Copy, Eq, Show)
+pub struct UniformLocation { priv raw: platform.Uniform }
+
+/// False when the shader has no such uniform, or its compiler dropped it as unused. Setting it is
+/// then a no-op, as in GL.
+pub fn UniformLocation.exists(u: UniformLocation) -> bool { u.raw.exists() }
+
+/// An off-screen framebuffer and the texture its picture ends up in.
+@derive(Copy, Eq, Show)
+pub struct RenderPass {
+    priv target: platform.RenderTarget,
+    priv texture: TextureId,
+    priv samples: u32,
+}
+
+pub fn RenderPass.width(p: RenderPass) -> u32 { p.texture.width }
+
+pub fn RenderPass.height(p: RenderPass) -> u32 { p.texture.height }
+
+/// The samples per pixel it really has, which the GPU may have lowered.
+pub fn RenderPass.samples(p: RenderPass) -> u32 { p.samples }
+
+@derive(Copy, Eq, Show)
+priv enum BufferKind {
+    Vertices(platform.VertexBuffer),
+    Indices(platform.IndexBuffer),
+}
+
+/// A vertex or an index buffer on the GPU.
+@derive(Copy, Eq, Show)
+pub struct BufferId { priv kind: BufferKind }

@@ -1,8 +1,295 @@
-/// Miniquad-in-Blood library placeholder (implemented in Wave 3).
+/// Miniquad's rendering context for Blood: textures, shaders, passes, pipelines and draws over
+/// `platform`.
+///
+/// Everything `needs { platform.Gpu }`; `provide` it in `main` or a test.
 namespace miniquad
 
-pub const MINIQUAD_VERSION: u32 = 1
-
-test "miniquad placeholder" {
-    assert MINIQUAD_VERSION == 1
+/// The open window or headless framebuffer. One per thread; end it with `close`.
+pub struct QuadContext {
+    priv gl: platform.Context,
+    priv high_dpi: bool,
+    /// The off-screen pass being drawn, or `None` for the screen.
+    priv pass: Option<RenderPass>,
+    priv viewport: Option<(i32, i32, u32, u32)>,
+    priv pipeline: Option<PipelineParams>,
 }
+
+priv fn bad_argument(message: str) -> platform.Error {
+    platform.Error { kind: .Argument, message: message.clone() }
+}
+
+priv fn wrap_context(move gl: platform.Context, high_dpi: bool) -> QuadContext {
+    QuadContext { gl, high_dpi, pass: .None, viewport: .None, pipeline: .None }
+}
+
+/// Opens an off-screen context on the GPU. Refuses CPU renderers unless `allow_software`.
+pub fn QuadContext.new_headless(width: u32, height: u32, allow_software: bool = false) -> QuadContext needs { platform.Gpu } fails { platform.Error } {
+    wrap_context(platform.Context.headless(width, height, allow_software)?, false)
+}
+
+pub fn QuadContext.new_window(conf: Conf) -> QuadContext needs { platform.Gpu } fails { platform.Error } {
+    let gl = platform.Context.window(conf.window_title, conf.window_width, conf.window_height, conf.sample_count, conf.allow_software)?
+    gl.set_vsync(conf.vsync)
+    wrap_context(move gl, conf.high_dpi)
+}
+
+/// Closes the window and frees every GPU object made in this context.
+pub fn QuadContext.close(move q: QuadContext) needs { platform.Gpu } {
+    let QuadContext { gl, .. } = q
+    gl.close()
+}
+
+// Textures
+
+/// `rgba` is `params.width * params.height` RGBA8 pixels; its first row is texcoord y = 0.
+pub fn QuadContext.new_texture_from_data_and_format(q: QuadContext, rgba: [u8], params: TextureParams) -> TextureId needs { platform.Gpu } fails { platform.Error } {
+    let filter: platform.Filter = match (params.min_filter, params.mag_filter) {
+        (.Linear, .Linear) => .Linear,
+        (.Nearest, .Nearest) => .Nearest,
+        (.Linear, .Nearest) => .Crisp,
+        (.Nearest, .Linear) => fail bad_argument("a texture can't smooth only when enlarged"),
+    }
+    let mipmaps = params.mipmap_filter != .None
+    let wrap: platform.Wrap = if params.wrap == .Repeat { .Repeat } else { .Clamp }
+    let raw = q.gl.create_texture(params.width, params.height, rgba, platform.TextureOptions { filter, wrap, mipmaps })?
+    TextureId { raw, width: params.width, height: params.height, mipmaps }
+}
+
+/// Replaces every pixel, and the mipmaps if it has them.
+pub fn QuadContext.texture_update(q: QuadContext, texture: TextureId, rgba: [u8]) needs { platform.Gpu } fails { platform.Error } {
+    q.texture_update_part(texture, 0, 0, texture.width, texture.height, rgba)?
+}
+
+pub fn QuadContext.texture_update_part(q: QuadContext, texture: TextureId, x: u32, y: u32, width: u32, height: u32, rgba: [u8]) needs { platform.Gpu } fails { platform.Error } {
+    q.gl.update_texture(texture.raw, x, y, width, height, rgba, texture.mipmaps)?
+}
+
+pub fn QuadContext.delete_texture(q: QuadContext, texture: TextureId) needs { platform.Gpu } { q.gl.destroy_texture(texture.raw) }
+
+/// One opaque white pixel, for drawing plain colours with a textured shader.
+pub fn QuadContext.white_texture(q: QuadContext) -> TextureId needs { platform.Gpu } {
+    TextureId { raw: q.gl.white_texture(), width: 1, height: 1, mipmaps: false }
+}
+
+/// Units 0 to 7.
+pub fn QuadContext.bind_texture(q: QuadContext, unit: u32, texture: TextureId) needs { platform.Gpu } { q.gl.bind_texture(unit, texture.raw) }
+
+// Render passes
+
+/// An off-screen picture. `samples` above 1 smooths edges, and `linear` filters its texture.
+pub fn QuadContext.new_render_pass(q: QuadContext, width: u32, height: u32, depth: bool = false, samples: u32 = 1, linear: bool = true) -> RenderPass needs { platform.Gpu } fails { platform.Error } {
+    let target = q.gl.create_render_target(width, height, platform.TargetOptions { depth, samples, linear })?
+    let texture = TextureId { raw: q.gl.target_texture(target), width, height, mipmaps: false }
+    RenderPass { target, texture, samples: q.gl.target_samples(target) }
+}
+
+/// The pass's picture. Its first row, texcoord y = 0, is the bottom of clip space.
+pub fn QuadContext.render_pass_texture(_q: QuadContext, pass: RenderPass) -> TextureId { pass.texture }
+
+/// Brings a multisampled pass's texture up to date. `end_render_pass` already does it.
+pub fn QuadContext.resolve_render_pass(q: QuadContext, pass: RenderPass) needs { platform.Gpu } fails { platform.Error } {
+    if pass.samples > 1 { q.gl.resolve_msaa(pass.target, pass.target, pass.texture.width, pass.texture.height)? }
+}
+
+/// Frees the pass and its texture. If it is being drawn, drawing goes on to the screen.
+pub fn QuadContext.delete_render_pass(mut q: QuadContext, pass: RenderPass) needs { platform.Gpu } {
+    if q.pass == .Some(pass) {
+        q.pass = .None
+        q.viewport = .None
+    }
+    q.gl.destroy_render_target(pass.target)
+}
+
+priv fn bind_pass(mut q: QuadContext, pass: Option<RenderPass>) needs { platform.Gpu } fails { platform.Error } {
+    q.gl.bind_render_target(if pass is .Some(p) { p.target } else { platform.SCREEN })?
+    q.pass = pass
+    q.viewport = .None
+}
+
+/// Draws into `pass` from now on, over all of it.
+pub fn QuadContext.begin_pass(mut q: QuadContext, pass: RenderPass, action: PassAction) needs { platform.Gpu } fails { platform.Error } {
+    bind_pass(mut q, .Some(pass))?
+    q.apply_pass_action(action)
+}
+
+/// Draws to the screen from now on, over all of it.
+pub fn QuadContext.begin_default_pass(mut q: QuadContext, action: PassAction) needs { platform.Gpu } fails { platform.Error } {
+    bind_pass(mut q, .None)?
+    q.apply_pass_action(action)
+}
+
+/// Clears the current pass, or does nothing.
+pub fn QuadContext.apply_pass_action(q: QuadContext, action: PassAction) needs { platform.Gpu } {
+    if action is .Clear(r, g, b, a) { q.gl.clear(r, g, b, a) }
+}
+
+/// Finishes the current pass, resolving its samples, and goes back to the screen.
+pub fn QuadContext.end_render_pass(mut q: QuadContext) needs { platform.Gpu } fails { platform.Error } {
+    if q.pass is .Some(pass) {
+        q.resolve_render_pass(pass)?
+        bind_pass(mut q, .None)?
+    }
+}
+
+/// The off-screen pass being drawn, or `None` for the screen.
+pub fn QuadContext.current_pass(q: QuadContext) -> Option<RenderPass> { q.pass }
+
+/// Pixels from the pass's bottom left, as GL counts them. Beginning a pass resets it.
+pub fn QuadContext.apply_viewport(mut q: QuadContext, x: i32, y: i32, width: u32, height: u32) needs { platform.Gpu } {
+    q.viewport = .Some((x, y, width, height))
+    q.gl.set_viewport(x, y, width, height)
+}
+
+/// Clips draws and clears to a rectangle, counted like the viewport, until `clear_scissor`.
+pub fn QuadContext.apply_scissor_rect(q: QuadContext, x: i32, y: i32, width: u32, height: u32) needs { platform.Gpu } { q.gl.set_scissor(x, y, width, height) }
+
+pub fn QuadContext.clear_scissor(q: QuadContext) needs { platform.Gpu } { q.gl.clear_scissor() }
+
+// Shaders and pipeline state
+
+/// Compiles and links GLSL ES 1.00 or 3.x. Attributes are `position`, `texcoord`, `color0`
+/// (0..255), `normal` and `extra`.
+pub fn QuadContext.new_shader(q: QuadContext, vertex_glsl: str, fragment_glsl: str) -> ShaderId needs { platform.Gpu } fails { platform.Error } {
+    ShaderId { raw: q.gl.create_shader(vertex_glsl, fragment_glsl)? }
+}
+
+pub fn QuadContext.delete_shader(q: QuadContext, shader: ShaderId) needs { platform.Gpu } { q.gl.destroy_shader(shader.raw) }
+
+/// Look uniforms up once and keep them: this asks the driver by name.
+pub fn QuadContext.get_uniform_location(q: QuadContext, shader: ShaderId, name: str) -> UniformLocation needs { platform.Gpu } {
+    UniformLocation { raw: q.gl.get_uniform_location(shader.raw, name) }
+}
+
+/// Draws, and `apply_uniform_*`, use this shader from now on. A shader keeps its uniforms.
+pub fn QuadContext.apply_shader(q: QuadContext, shader: ShaderId) needs { platform.Gpu } { q.gl.use_shader(shader.raw) }
+
+pub fn QuadContext.apply_pipeline_params(mut q: QuadContext, params: PipelineParams) needs { platform.Gpu } {
+    if q.pipeline == .Some(params) { return }
+    q.pipeline = .Some(params)
+    q.gl.set_blend_mode(match params.blend {
+        .None => .None,
+        .Alpha => .Alpha,
+        .Premultiplied => .Premultiplied,
+        .Additive => .Additive,
+    })
+    q.gl.set_depth_state(params.depth_test, params.depth_write)
+    q.gl.set_cull_mode(match params.cull_face {
+        .Nothing => .None,
+        .Front => .Front,
+        .Back => .Back,
+    })
+}
+
+/// Also picks the texture unit a sampler reads.
+pub fn QuadContext.apply_uniform_i32(q: QuadContext, u: UniformLocation, value: i32) needs { platform.Gpu } { q.gl.set_uniform_i32(u.raw, value) }
+
+pub fn QuadContext.apply_uniform_f32(q: QuadContext, u: UniformLocation, value: f32) needs { platform.Gpu } { q.gl.set_uniform_f32(u.raw, value) }
+
+pub fn QuadContext.apply_uniform_vec2(q: QuadContext, u: UniformLocation, x: f32, y: f32) needs { platform.Gpu } { q.gl.set_uniform_vec2(u.raw, x, y) }
+
+pub fn QuadContext.apply_uniform_vec3(q: QuadContext, u: UniformLocation, x: f32, y: f32, z: f32) needs { platform.Gpu } { q.gl.set_uniform_vec3(u.raw, x, y, z) }
+
+pub fn QuadContext.apply_uniform_vec4(q: QuadContext, u: UniformLocation, x: f32, y: f32, z: f32, w: f32) needs { platform.Gpu } { q.gl.set_uniform_vec4(u.raw, x, y, z, w) }
+
+/// `m` is 16 floats, column by column.
+pub fn QuadContext.apply_uniform_mat4(q: QuadContext, u: UniformLocation, m: [f32]) needs { platform.Gpu } { q.gl.set_uniform_mat4(u.raw, m) }
+
+/// Fills a uniform array of floats (`components` 1) or vec2 to vec4 from packed values.
+pub fn QuadContext.apply_uniform_array(q: QuadContext, u: UniformLocation, components: u32, values: [f32]) needs { platform.Gpu } { q.gl.set_uniform_array(u.raw, components, values) }
+
+// Buffers and draws
+
+pub fn QuadContext.new_vertex_buffer(q: QuadContext, vertices: [platform.Vertex], usage: platform.Usage = .Static) -> BufferId needs { platform.Gpu } fails { platform.Error } {
+    BufferId { kind: .Vertices(q.gl.create_vertex_buffer(vertices, usage)?) }
+}
+
+pub fn QuadContext.new_lit_vertex_buffer(q: QuadContext, vertices: [platform.LitVertex], usage: platform.Usage = .Static) -> BufferId needs { platform.Gpu } fails { platform.Error } {
+    BufferId { kind: .Vertices(q.gl.create_lit_vertex_buffer(vertices, usage)?) }
+}
+
+pub fn QuadContext.new_index_buffer(q: QuadContext, indices: [u16], usage: platform.Usage = .Static) -> BufferId needs { platform.Gpu } fails { platform.Error } {
+    BufferId { kind: .Indices(q.gl.create_index_buffer(indices, usage)?) }
+}
+
+pub fn QuadContext.new_wide_index_buffer(q: QuadContext, indices: [u32], usage: platform.Usage = .Static) -> BufferId needs { platform.Gpu } fails { platform.Error } {
+    BufferId { kind: .Indices(q.gl.create_wide_index_buffer(indices, usage)?) }
+}
+
+pub fn QuadContext.delete_buffer(q: QuadContext, buffer: BufferId) needs { platform.Gpu } {
+    match buffer.kind {
+        .Vertices(b) => q.gl.destroy_vertex_buffer(b),
+        .Indices(b) => q.gl.destroy_index_buffer(b),
+    }
+}
+
+/// Draws `count` indices from `offset` on. Every index must be inside the vertex buffer: that part
+/// isn't checked.
+pub fn QuadContext.draw_indexed(q: QuadContext, vertices: BufferId, indices: BufferId, offset: u32, count: u32) needs { platform.Gpu } fails { platform.Error } {
+    let .Vertices(v) = vertices.kind else { fail bad_argument("draw_indexed takes its vertex buffer first") }
+    let .Indices(i) = indices.kind else { fail bad_argument("draw_indexed takes an index buffer second") }
+    q.gl.draw_indexed(v, i, offset, count)?
+}
+
+/// Uploads and draws in one call through a reused ring buffer.
+pub fn QuadContext.draw_immediate(q: QuadContext, vertices: [platform.Vertex], indices: [u16]) needs { platform.Gpu } fails { platform.Error } {
+    q.gl.draw_mesh_immediate(vertices, indices)?
+}
+
+/// `draw_immediate` for vertices with a `normal`.
+pub fn QuadContext.draw_lit_immediate(q: QuadContext, vertices: [platform.LitVertex], indices: [u16]) needs { platform.Gpu } fails { platform.Error } {
+    q.gl.draw_lit_mesh_immediate(vertices, indices)?
+}
+
+// The window and the frame
+
+/// The window's (or headless framebuffer's) size in pixels.
+pub fn QuadContext.screen_size(q: QuadContext) -> (u32, u32) needs { platform.Gpu } { q.gl.window_size() }
+
+/// Pixels per logical unit: 1 unless `Conf.high_dpi` is set.
+pub fn QuadContext.dpi_scale(q: QuadContext) -> f32 needs { platform.Gpu } { if q.high_dpi { q.gl.dpi_scale() } else { 1.0 } }
+
+/// Appends the input since the last call to `out`, oldest first.
+pub fn QuadContext.poll_events(q: QuadContext, mut out: Vec<platform.Event>) needs { platform.Gpu } { q.gl.poll_events(mut out) }
+
+/// Shows the frame, ending any pass still open. Fails with the frame's first GL error.
+pub fn QuadContext.commit_frame(mut q: QuadContext) needs { platform.Gpu } fails { platform.Error } {
+    q.end_render_pass()?
+    q.gl.swap_buffers()?
+    q.gl.check()?
+}
+
+pub fn QuadContext.set_vsync(q: QuadContext, on: bool) needs { platform.Gpu } { q.gl.set_vsync(on) }
+
+/// Waits until the GPU has done everything submitted so far, for timing a frame.
+pub fn QuadContext.finish(q: QuadContext) needs { platform.Gpu } { q.gl.finish() }
+
+priv fn read_rgba(mut q: QuadContext, from: Option<RenderPass>, mut out: Vec<u8>) -> (u32, u32) needs { platform.Gpu } fails { platform.Error } {
+    let pass = q.pass
+    if from == pass { return q.gl.read_framebuffer_rgba(mut out)? }
+    let viewport = q.viewport
+    bind_pass(mut q, from)?
+    let size = try q.gl.read_framebuffer_rgba(mut out)
+    bind_pass(mut q, pass)?
+    if viewport is .Some((x, y, w, h)) { q.apply_viewport(x, y, w, h) }
+    size?
+}
+
+/// Replaces `out` with the screen's RGBA8 pixels, top row first and fully opaque, and returns
+/// their width and height. In a window, call it before `commit_frame`.
+pub fn QuadContext.read_screen_rgba(mut q: QuadContext, mut out: Vec<u8>) -> (u32, u32) needs { platform.Gpu } fails { platform.Error } {
+    read_rgba(mut q, .None, mut out)?
+}
+
+/// `read_screen_rgba` for an off-screen pass: the top of clip space comes first.
+pub fn QuadContext.read_pass_rgba(mut q: QuadContext, pass: RenderPass, mut out: Vec<u8>) -> (u32, u32) needs { platform.Gpu } fails { platform.Error } {
+    read_rgba(mut q, .Some(pass), mut out)?
+}
+
+/// Draws and triangles since `stats_reset`.
+pub fn QuadContext.stats(q: QuadContext) -> platform.Stats needs { platform.Gpu } { q.gl.stats() }
+
+pub fn QuadContext.stats_draw_calls(q: QuadContext) -> u64 needs { platform.Gpu } { q.gl.stats_draw_calls() }
+
+pub fn QuadContext.stats_reset(q: QuadContext) needs { platform.Gpu } { q.gl.stats_reset() }
+
+pub fn QuadContext.gpu_info(q: QuadContext) -> platform.GpuInfo needs { platform.Gpu } { q.gl.gpu_info() }
