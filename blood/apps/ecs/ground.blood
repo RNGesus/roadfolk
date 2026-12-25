@@ -1,0 +1,75 @@
+/// What lies flat on the map: the terrain and the roads, each one entity on `LAYER_GROUND`, plus what
+/// the tools draw there. Also the time of day in every material that knows it.
+namespace ecs
+
+pub struct Ground {
+    pub terrain: bevy.Entity = bevy.Entity.PLACEHOLDER
+    priv terrain_meshes: Vec<bevy.LitMeshHandle> = []
+    pub roads: bevy.Entity = bevy.Entity.PLACEHOLDER
+    /// `scene.road_revision` of the road mesh.
+    pub roads_drawn: Option<u64> = .None
+    /// How often the road mesh was built.
+    pub road_builds: u64 = 0
+    priv road_meshes: Vec<bevy.MeshHandle> = []
+    /// The simulation was replaced: build both again.
+    priv is_stale: bool = false
+}
+
+priv fn lit_vertices(t: scene.TerrainMesh) -> Vec<platform.LitVertex> {
+    [
+        platform.LitVertex { x: v.x, y: v.y, z: v.z, u: v.u, v: v.v, r: v.r, g: v.g, b: v.b, a: v.a, nx: v.nx, ny: v.ny, nz: v.nz, nw: v.nw }
+        for v in t.vertices
+    ]
+}
+
+priv fn spawn_ground(mut world: bevy.EcsWorld, mut game: Game, mut commands: bevy.Commands) {
+    let terrain = scene.build_terrain(game.sim.map, game.node_pos)
+    let mesh = world.assets.add_lit_mesh(lit_vertices(terrain), .U32(terrain.indices))
+    game.ground.terrain_meshes.push(mesh)
+    game.ground.terrain = commands.spawn()
+    commands.insert_name(game.ground.terrain, "terrain")
+    commands.insert_transform(game.ground.terrain, bevy.Transform2d {})
+    commands.insert_lit_mesh(game.ground.terrain, bevy.LitMesh2d { mesh, material: game.art.terrain })
+    game.ground.roads = commands.spawn()
+    commands.insert_name(game.ground.roads, "roads")
+    commands.insert_transform(game.ground.roads, bevy.Transform2d { z: 1.0 })
+}
+
+/// Builds the road mesh again when a road, flag or building changed the network, and only then.
+priv fn sync_ground(mut world: bevy.EcsWorld, mut game: Game, mut commands: bevy.Commands) {
+    if game.ground.is_stale {
+        game.ground.is_stale = false
+        game.ground.roads_drawn = .None
+        let terrain = scene.build_terrain(game.sim.map, game.node_pos)
+        world.assets.set_lit_mesh(game.ground.terrain_meshes[0], lit_vertices(terrain), .U32(terrain.indices))
+    }
+    let revision = scene.road_revision(game.sim)
+    if game.ground.roads_drawn == .Some(revision) { return }
+    game.ground.roads_drawn = .Some(revision)
+    game.ground.road_builds += 1
+    let roads = scene.build_road_mesh(game.sim, game.node_pos, view_of(world, game).z())
+    let vertices = [to_vertex(v) for v in roads.vertices]
+    if game.ground.road_meshes.is_empty() {
+        let mesh = world.assets.add_mesh(vertices, .U32(roads.indices))
+        game.ground.road_meshes.push(mesh)
+        commands.insert_mesh(game.ground.roads, bevy.Mesh2d { mesh, material: game.art.sprite })
+    } else {
+        world.assets.set_mesh(game.ground.road_meshes[0], vertices, .U32(roads.indices))
+    }
+}
+
+/// The sun, the clouds and the waves: uniforms of the terrain, shadow and grading materials.
+priv fn sync_light(mut world: bevy.EcsWorld, mut game: Game, mut _commands: bevy.Commands) {
+    let light = scene.Light.at(game.sim.tick)
+    let toward = light.ground()
+    let art: view Art = game.art
+    world.assets.set_uniform(art.terrain, "Time", .F32(world.time.elapsed_secs.to_f32()))
+    world.assets.set_uniform(art.terrain, "Zoom", .F32(view_of(world, game).z()))
+    world.assets.set_uniform(art.terrain, "Light", .Vec3(toward.x, toward.y, toward.z))
+    let shear = light.shadow()
+    world.assets.set_uniform(art.cast, "Shear", .Vec2(shear.x, shear.y))
+    let tint = light.shadow_tint()
+    world.assets.set_uniform(art.shadow, "Tint", .Vec4(tint.x, tint.y, tint.z, tint.w))
+    let day = light.phase
+    world.assets.set_uniform(art.composite, "Day", .Vec4(day.x, day.y, day.z, day.w))
+}

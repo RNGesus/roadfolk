@@ -1,0 +1,331 @@
+/// Mirrors the simulation as entities. `scene` works out what is in sight, where and in which order;
+/// the systems here give each thing an entity with its link, `Transform2d`, `Visibility` and `Sprite`
+/// or `Mesh2d`. From there `bevy` extracts, sorts, batches and draws.
+namespace ecs
+
+/// `Transform2d.z` between two things in the drawing order, for the parts of each.
+priv const DEPTH_STEP: f32 = 16.0
+/// Above everything in `LAYER_WORLD`.
+priv const PREVIEW_DEPTH: f32 = 1_000_000.0
+
+pub fn world_sync_plugin(mut app: bevy.App<Game>) {
+    app.world.render_config.clear_color = bevy.Color { r: scene.BACKGROUND[0], g: scene.BACKGROUND[1], b: scene.BACKGROUND[2] }
+    app.add_systems(.Startup, set_up_scene)
+    app.add_systems(.Update, sync_ground)
+    app.add_systems(.Update, sync_things)
+    app.add_systems(.Update, turn_sails)
+    app.add_systems(.Update, sync_previews)
+    app.add_systems(.PostUpdate, prune_components)
+    app.add_systems(.PostUpdate, sync_light)
+}
+
+priv fn set_up_scene(mut world: bevy.EcsWorld, mut game: Game, mut commands: bevy.Commands) {
+    if std.mem.take(mut game.pictures) is .Some(pictures) {
+        game.art = load_art(mut world.assets, move pictures)
+        world.render_config.pipeline = pipeline(mut world.assets, game.art)
+    }
+    spawn_ground(mut world, mut game, mut commands)
+    spawn_shadows(mut world, mut game.links.shadows, game.art, mut commands)
+    spawn_previews(mut world, mut game, mut commands)
+}
+
+/// Bevy's own tables forget a despawned entity at once, the game's do it here.
+priv fn prune_components(mut world: bevy.EcsWorld, mut game: Game, mut _commands: bevy.Commands) { prune_links(mut game.links, world.entities) }
+
+/// One frame's worth of what every thing needs to know.
+@derive(Copy)
+priv struct Frame {
+    view: scene.View
+    time: f32
+    hq: sim.Size
+}
+
+priv fn sync_things(mut world: bevy.EcsWorld, mut game: Game, mut commands: bevy.Commands) {
+    // Nothing to show it with: no art was loaded.
+    if game.art.picture_rects.is_empty() { return }
+    if game.links.is_stale {
+        game.links.is_stale = false
+        forget_all(mut world, mut game.links, mut commands)
+    }
+    let frame = Frame { view: view_of(world, game), time: world.time.elapsed_secs.to_f32(), hq: game.sim.hq_size() }
+    game.links.frame += 1
+    game.links.shadows.still.clear()
+    game.links.shadows.moving.clear()
+    game.links.shadows.shapes.clear()
+    let items = std.mem.take(mut game.links.items)
+    scene.collect_sprites(game.sim, game.node_pos, frame.view, world.fixed_time.overstep_fraction, frame.time, mut items)
+    scene.sort_sprites(mut items)
+    for i in 0..items.len() {
+        let depth = i.to_f32() * DEPTH_STEP
+        let item = items[i]
+        match item.kind {
+            .Tree | .Rock | .Field => show_nature(mut world, mut game, mut commands, frame, item, depth)
+            .Flag => show_flag(mut world, mut game, mut commands, frame, item, depth)
+            .Building => show_building(mut world, mut game, mut commands, frame, item, depth)
+            .Ruin => show_ruin(mut world, mut game, mut commands, item, depth)
+            .Animal => show_animal(mut world, mut game, mut commands, frame, item, depth)
+            .Carrier | .Worker | .Recruit => show_settler(mut world, mut game, mut commands, frame, item, depth)
+        }
+    }
+    game.links.items = items
+    show_hq_portal(mut world, mut game, mut commands)
+    retire_unseen(mut world, mut game.links, mut commands, game.sim)
+    upload_shadows(mut world.assets, mut game.links.shadows, game.art)
+}
+
+// ---------------------------------------------------------------- pictures
+
+/// An illustration's part of the sheet.
+priv fn picture_rect(art: Art, p: assets.Picture) -> bevy.Rect { art.picture_rects[p.index()] }
+
+/// `sprite` standing on `foot`, `k` times its own size, in world pixels.
+priv fn place_picture(art: Art, sprite: assets.Sprite, foot: math.Vec2, k: f32 = 1.0) -> assets.Placement {
+    let r = picture_rect(art, sprite.picture)
+    sprite.place(r.w.to_u32(), r.h.to_u32(), foot.x, foot.y, k)
+}
+
+/// A placement as a transform, which holds the picture's top left corner.
+priv fn at_corner(p: assets.Placement, z: f32) -> bevy.Transform2d { bevy.Transform2d { x: p.x, y: p.y, z } }
+
+priv fn picture_look(art: Art, rect: bevy.Rect, p: assets.Placement, alpha: f32 = 1.0) -> bevy.Sprite {
+    bevy.Sprite {
+        texture: art.pictures.texture
+        color: bevy.Color.WHITE.with_alpha(alpha)
+        custom_size: .Some((p.w, p.h))
+        rect: .Some(rect)
+        anchor_x: 0.0
+        anchor_y: 0.0
+        material: art.sprite
+    }
+}
+
+priv fn show_nature(mut world: bevy.EcsWorld, mut game: Game, mut commands: bevy.Commands, frame: Frame, item: scene.DrawItem, z: f32) {
+    let foot = math.Vec2 { x: item.x, y: item.y }
+    let key = part_key(item.kind, item.id, 0)
+    let shown = if item.kind == .Field && item.growth < 1.0 {
+        let mesh = field_mesh(mut world.assets, mut game.art, item.id, item.growth, frame.time)
+        push_patch_caster(mut game.links.shadows.shapes, foot, 0.9 + 3.0 * item.growth, 10.0, 4.5)
+        let look = bevy.Mesh2d { mesh, material: game.art.sprite, layer: bevy.LAYER_WORLD }
+        show(mut world, mut game.links, mut commands, key, bevy.Transform2d.from_xyz(foot.x, foot.y, z), .Shape(look))
+    } else {
+        let sprite = match item.kind {
+            .Rock => assets.STONES
+            .Field => assets.WHEAT
+            _ => if item.pine { assets.PINE } else { assets.OAK }
+        }
+        let p = place_picture(game.art, sprite, foot, item.scale)
+        let rect = picture_rect(game.art, sprite.picture)
+        game.links.shadows.still.push(Caster { at: p, rect })
+        show(mut world, mut game.links, mut commands, key, at_corner(p, z), .Picture(picture_look(game.art, rect, p)))
+    }
+    if shown.is_new { game.links.nature.insert(shown.entity, NatureLink { node: item.id, kind: item.kind }, world.change_tick) }
+}
+
+priv fn show_building(mut world: bevy.EcsWorld, mut game: Game, mut commands: bevy.Commands, frame: Frame, item: scene.DrawItem, z: f32) {
+    let b: view sim.Building = game.sim.buildings[item.id]
+    let sprite = assets.building_sprite(b.kind, frame.hq)
+    let p = place_picture(game.art, sprite, math.Vec2 { x: item.x, y: item.y })
+    let rect = picture_rect(game.art, sprite.picture)
+    let is_whole = b.is_active()
+    let look = picture_look(game.art, rect, p)
+    let at = p
+    if !is_whole {
+        // A faint ghost of the finished building behind the part that stands already.
+        let ghost = picture_look(game.art, rect, p, 0.16)
+        let _ = show(mut world, mut game.links, mut commands, part_key(.Building, item.id, 1), at_corner(p, z), .Picture(ghost))
+        let (standing, from) = p.rising(item.growth)
+        at = standing
+        look.custom_size = .Some((standing.w, standing.h))
+        look.rect = .Some(bevy.Rect.new(rect.x, rect.y + rect.h * from, rect.w, rect.h * (1.0 - from)))
+        show_bill(mut world, mut game, mut commands, frame, item, z)
+    }
+    game.links.shadows.still.push(Caster { at: p, rect, fraction: item.growth })
+    let shown = show(mut world, mut game.links, mut commands, part_key(.Building, item.id, 0), at_corner(at, z + 1.0), .Picture(look))
+    if shown.is_new { game.links.buildings.insert(shown.entity, BuildingLink { id: item.id }, world.change_tick) }
+    if is_whole && sprite.hub is .Some(hub) { show_sails(mut world, mut game, mut commands, shown.entity, item.id, p.hub(hub), z + 2.0) }
+}
+
+/// The materials a building site has, lying beside it.
+priv fn show_bill(mut world: bevy.EcsWorld, mut game: Game, mut commands: bevy.Commands, frame: Frame, item: scene.DrawItem, z: f32) {
+    let .Construction { delivered, .. } = game.sim.buildings[item.id].state else { return }
+    let slot: u64 = 0
+    for ware in sim.WARES {
+        for _ in 0..delivered.at(ware) {
+            if slot == 8 { return }
+            let foot = math.Vec2 { x: item.x - 13.5 + (slot % 4).to_f32() * 9.0, y: item.y + 9.0 + (slot / 4).to_f32() * 5.0 }
+            show_ware(mut world, mut game, mut commands, frame, part_key(.Building, item.id, 2 + slot), ware, foot, z + 3.0 + slot.to_f32())
+            slot += 1
+        }
+    }
+}
+
+/// The sails are a child of the mill's entity, turned by the `SailAnim` there.
+priv fn show_sails(mut world: bevy.EcsWorld, mut game: Game, mut commands: bevy.Commands, mill: bevy.Entity, id: u32, hub: (f32, f32, f32), z: f32) {
+    if !game.links.sails.contains(mill) {
+        let spin = scene.Spin {}
+        let sails = scene.Mesh.new()
+        sails.push_sails(0.0, 0.0, hub.2, spin.angle)
+        game.links.sails.insert(mill, SailAnim { spin, mesh: add_scene_mesh(mut world.assets, sails), drawn_angle: spin.angle }, world.change_tick)
+    }
+    let .Some(sail) = game.links.sails.get_view(mill) else { return }
+    let look = bevy.Mesh2d { mesh: sail.mesh, material: game.art.sprite, layer: bevy.LAYER_WORLD }
+    let _ = show(mut world, mut game.links, mut commands, part_key(.Building, id, 1), bevy.Transform2d.from_xyz(hub.0, hub.1, z), .Shape(look))
+}
+
+/// Spins every mill's sails up while its miller works, and lets them coast to a stop. Only those that
+/// moved get a new mesh.
+priv fn turn_sails(mut world: bevy.EcsWorld, mut game: Game, mut _commands: bevy.Commands) {
+    let dt = world.time.delta_secs * world.fixed_time.speed.to_f32()
+    let frame = view_of(world, game)
+    for i in 0..game.links.sails.len() {
+        let entity = game.links.sails.entity_at(i)
+        let .Some(link) = game.links.buildings.get_view(entity) else { continue }
+        let b: view sim.Building = game.sim.buildings[link.id]
+        let sail: SailAnim = game.links.sails.value_at(i).to_owned()
+        sail.spin.turn(b.work_timer > 0, dt)
+        let at = game.node_pos[b.node]
+        if (sail.spin.angle - sail.drawn_angle).abs() > 0.002 && frame.sees(at.x, at.y, 90.0) {
+            let sprite = assets.building_sprite(.Mill, .Castle)
+            if sprite.hub is .Some(hub) {
+                let radius = place_picture(game.art, sprite, at).hub(hub).2
+                let m = scene.Mesh.new()
+                m.push_sails(0.0, 0.0, radius, sail.spin.angle)
+                set_scene_mesh(mut world.assets, sail.mesh, m)
+                sail.drawn_angle = sail.spin.angle
+            }
+        }
+        let _ = game.links.sails.modify(entity, world.change_tick) { s => s = sail }
+    }
+}
+
+priv fn show_ruin(mut world: bevy.EcsWorld, mut game: Game, mut commands: bevy.Commands, item: scene.DrawItem, z: f32) {
+    let ruin: view sim.Ruin = game.sim.ruins.all()[item.id]
+    let foot = math.Vec2 { x: item.x, y: item.y }
+    let look = bevy.Mesh2d { mesh: game.art.ruins[ruin_slot(ruin.kind)], material: game.art.sprite, layer: bevy.LAYER_WORLD }
+    let shown = show(mut world, mut game.links, mut commands, part_key(.Ruin, item.id, 0), bevy.Transform2d.from_xyz(foot.x, foot.y, z + 1.0), .Shape(look))
+    if shown.is_new { game.links.ruins.insert(shown.entity, RuinLink { index: item.id }, world.change_tick) }
+    let (rx, height) = match ruin.kind {
+        .StoneRing => (54.0f32, 4.2f32)
+        .Watchtower => (16.0f32, 21.0f32)
+        .HarbourLight => (18.0f32, 17.5f32)
+        .Shrine => (16.0f32, 14.0f32)
+    }
+    push_patch_caster(mut game.links.shadows.shapes, foot, height, rx, rx * 0.42)
+    // Its portal, open once the first dig is done.
+    let .Some(arch) = ruin.arch else { return }
+    let is_open = if game.sim.dig_site(ruin.node) is .Some(site) { game.sim.buildings[site].digs_done() > 0 } else { false }
+    show_portal(mut world, mut game, mut commands, part_key(.Ruin, item.id, 1), if is_open { assets.PORTAL_OVAL } else { assets.PORTAL_DORMANT }, arch, z + 2.0)
+}
+
+/// The headquarters has a portal as soon as any ruin does.
+priv fn show_hq_portal(mut world: bevy.EcsWorld, mut game: Game, mut commands: bevy.Commands) {
+    if game.sim.portals().is_empty() { return }
+    let .Some(arch) = game.sim.ruins.hq_arch() else { return }
+    show_portal(mut world, mut game, mut commands, part_key(.Ruin, game.sim.ruins.all().len().to_u32(), 1), assets.PORTAL, arch, PREVIEW_DEPTH - 1.0)
+}
+
+priv fn show_portal(mut world: bevy.EcsWorld, mut game: Game, mut commands: bevy.Commands, key: u64, sprite: assets.Sprite, node: u32, z: f32) {
+    let p = place_picture(game.art, sprite, game.node_pos[node])
+    let rect = picture_rect(game.art, sprite.picture)
+    game.links.shadows.still.push(Caster { at: p, rect })
+    let _ = show(mut world, mut game.links, mut commands, key, at_corner(p, z), .Picture(picture_look(game.art, rect, p)))
+}
+
+// ------------------------------------------------------------ pixel figures
+
+/// A cell of the folk sheet at a placement on screen. Texels are whole screen pixels there, so it is
+/// placed on screen first and taken back to the world after.
+priv fn show_cell(
+    mut world: bevy.EcsWorld, mut game: Game, mut commands: bevy.Commands, view: scene.View, key: u64,
+    atlas: Atlas, cell: assets.Cell, on_screen: assets.Placement, z: f32, color: bevy.Color, casts: bool,
+) -> Shown {
+    let corner = view.to_world(math.Vec2 { x: on_screen.x, y: on_screen.y })
+    let foot = view.to_world(math.Vec2 { x: on_screen.x, y: on_screen.ground })
+    let p = assets.Placement { x: corner.x, y: corner.y, w: on_screen.w / view.z(), h: on_screen.h / view.z(), ground: foot.y }
+    let (rect, is_mirrored) = cell_rect(atlas, cell)
+    if casts { game.links.shadows.moving.push(Caster { at: p, rect, is_mirrored }) }
+    let look = bevy.Sprite {
+        texture: game.art.folk.texture
+        color
+        custom_size: .Some((p.w, p.h))
+        rect: .Some(rect)
+        flip_x: is_mirrored
+        anchor_x: 0.0
+        anchor_y: 0.0
+        material: game.art.sprite
+    }
+    show(mut world, mut game.links, mut commands, key, at_corner(p, z), .Picture(look))
+}
+
+/// A ware lying on the ground at a world point.
+priv fn show_ware(mut world: bevy.EcsWorld, mut game: Game, mut commands: bevy.Commands, frame: Frame, key: u64, ware: sim.Ware, foot: math.Vec2, z: f32) {
+    let at = frame.view.to_screen(foot)
+    let cell = assets.ware(ware)
+    let _ = show_cell(mut world, mut game, mut commands, frame.view, key, .Wares, cell, cell.place(at.x, at.y, frame.view.z(), 1.0), z, bevy.Color.WHITE, true)
+}
+
+priv fn show_flag(mut world: bevy.EcsWorld, mut game: Game, mut commands: bevy.Commands, frame: Frame, item: scene.DrawItem, z: f32) {
+    let foot = math.Vec2 { x: item.x, y: item.y }
+    let mesh = game.art.flags[flag_frame(item.id, frame.time)]
+    let look = bevy.Mesh2d { mesh, material: game.art.sprite, layer: bevy.LAYER_WORLD }
+    let shown = show(mut world, mut game.links, mut commands, part_key(.Flag, item.id, 0), bevy.Transform2d.from_xyz(foot.x, foot.y, z + 4.0), .Shape(look))
+    if shown.is_new { game.links.flags.insert(shown.entity, FlagLink { id: item.id }, world.change_tick) }
+    push_flag_caster(mut game.links.shadows.shapes, foot)
+    let front: f32 = 5.0
+    let back: f32 = 0.0
+    for spot in scene.FLAG_SPOTS {
+        let .Some(good) = game.sim.flags[item.id].goods.get_cloned(spot.good) else { continue }
+        let ware = game.sim.goods.vals[game.sim.goods.pos(good)].ware
+        let order = if spot.dy < 0.0 { back } else { front }
+        if spot.dy < 0.0 { back += 1.0 } else { front += 1.0 }
+        show_ware(mut world, mut game, mut commands, frame, part_key(.Flag, item.id, 1 + spot.good), ware, foot.add(math.Vec2 { x: spot.dx, y: spot.dy }), z + order)
+    }
+}
+
+priv fn show_animal(mut world: bevy.EcsWorld, mut game: Game, mut commands: bevy.Commands, frame: Frame, item: scene.DrawItem, z: f32) {
+    let at = frame.view.to_screen(math.Vec2 { x: item.x, y: item.y })
+    let cell = assets.animal(if item.id % 3 == 0 { .Stag } else { .Doe }, item.frame, item.facing)
+    let shown = show_cell(mut world, mut game, mut commands, frame.view, part_key(.Animal, item.id, 0), .Animals, cell, cell.place(at.x, at.y, frame.view.z(), 1.0), z, bevy.Color.WHITE, true)
+    if shown.is_new { game.links.animals.insert(shown.entity, AnimalLink { id: item.id }, world.change_tick) }
+}
+
+/// What a settler wears, and their shirt's colour.
+priv fn outfit(w: sim.World, item: scene.DrawItem) -> (assets.Trade, (u8, u8, u8)) {
+    let kind = match item.kind {
+        .Worker => w.workers[item.id].kind
+        .Recruit => w.buildings[w.recruits[item.id].building].kind
+        _ => return (.Carrier, assets.carrier_shirt())
+    }
+    (assets.Trade.of(kind), assets.worker_shirt(kind))
+}
+
+/// Part 0 is the body (or the donkey), 1 the shirt, 2 the load.
+priv fn show_settler(mut world: bevy.EcsWorld, mut game: Game, mut commands: bevy.Commands, frame: Frame, item: scene.DrawItem, z: f32) {
+    // Recruits change places in their list as others arrive; their building stays.
+    let id = if item.kind == .Recruit { game.sim.recruits[item.id].building } else { item.id }
+    let at = frame.view.to_screen(math.Vec2 { x: item.x, y: item.y })
+    let zoom = frame.view.z()
+    let key = part_key(item.kind, id, 0)
+    let (trade, shirt) = outfit(game.sim, item)
+    let body: assets.Cell = if item.donkey { assets.animal(.PackDonkey, item.frame, item.facing) } else { figure_of(item, trade).body }
+    let atlas: Atlas = if item.donkey { .Animals } else { .Settlers }
+    let shown = show_cell(mut world, mut game, mut commands, frame.view, key, atlas, body, body.place(at.x, at.y, zoom, 1.0), z, bevy.Color.WHITE, true)
+    if shown.is_new { game.links.settlers.insert(shown.entity, SettlerLink { kind: item.kind, id }, world.change_tick) }
+    if !item.donkey {
+        let cloth = figure_of(item, trade).shirt
+        let color = bevy.Color.from_rgba8(shirt.0, shirt.1, shirt.2)
+        let _ = show_cell(mut world, mut game, mut commands, frame.view, part_key(item.kind, id, 1), .Settlers, cloth, cloth.place(at.x, at.y, zoom, 1.0), z + 1.0, color, false)
+    }
+    let .Some(ware) = item.carrying else { return }
+    let top = if item.donkey { assets.PACK_TOP } else { assets.head_top(trade) }
+    let load = assets.place_load(ware, top, body, at.x, at.y, zoom, 1.0)
+    let _ = show_cell(mut world, mut game, mut commands, frame.view, part_key(item.kind, id, 2), .Wares, assets.ware(ware), load, z + 2.0, bevy.Color.WHITE, true)
+}
+
+priv fn figure_of(item: scene.DrawItem, trade: assets.Trade) -> assets.Figure {
+    if item.work is .Some(work) {
+        assets.working_settler(assets.Pose.of(work.task, work.ripe), item.look, item.frame, item.facing)
+    } else {
+        assets.walking_settler(trade, item.look, item.frame, item.facing, item.carrying.is_some())
+    }
+}

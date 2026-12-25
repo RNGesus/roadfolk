@@ -1,9 +1,208 @@
-/// Roadfolk Bevy-in-Blood entry placeholder.
+/// The program: `main` reads the command line and does what `contracts.Args.mode` says. Everything
+/// with files, clocks or a window is here; the systems of the app have none of them.
 namespace ecs
 
-pub fn main() -> u8 fails { std.sys.IoError } {
-    provide { std.sys.Host } {
-        std.sys.Stdio.write_out("roadfolk-ecs placeholder\n")?
+/// One frame of captures and benchmarks, so that the simulation gets the same ticks on every run.
+priv const CAPTURE_DT: f32 = 1.0 / 60.0
+priv const QUICKSAVE: str = "quicksave-ecs.sav"
+
+pub fn main() -> u8 {
+    provide { platform.Gpu, std.sys.Host } {
+        let started = platform.now_ns()
+        let parsed = contracts.parse_args(std.os.args())
+        if parsed.complaint() != "" {
+            std.sys.Stdio.eprintln(parsed.complaint())
+            return 2
+        }
+        try {
+            match parsed.args.mode() {
+                .Help => std.sys.Stdio.write_out(contracts.HELP)?
+                .Report => report(parsed.args)?
+                .Screenshot => screenshot(parsed.args)?
+                .Bench => bench(parsed.args, started)?
+                .Play => play(parsed.args)?
+            }
+            0
+        } catch {
+            assets.Error { path, why } => complain("$path: $why")
+            platform.Error { message, .. } => complain(message)
+            std.sys.IoError { path, .. } => complain("can't write $path")
+        }
     }
-    0
+}
+
+priv fn complain(why: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("roadfolk-ecs: $why")
+    1
+}
+
+priv fn report(args: contracts.Args) needs { std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    contracts.write_report(args, { => std.sys.Clock.now() }, { text => std.sys.Stdio.write_out(text)? })?
+}
+
+// ------------------------------------------------------------------- setup
+
+/// The app with the world `args` ask for, its art loaded, before the warmup and without a screen.
+pub fn new_app(args: contracts.Args) -> bevy.App<Game> needs { std.sys.Fs } fails { assets.Error } {
+    let pictures = assets.load_assets(assets.find_assets_root()?)?
+    let game = Game.new(contracts.start_world(args))
+    game.pictures = .Some(pictures)
+    let app = bevy.App.new(game)
+    app.add_plugin(game_plugins)
+    app
+}
+
+/// What `args` say about the interface, once the display's scale is known.
+priv fn apply_options(mut game: Game, args: contracts.Args, display_scale: f32) {
+    game.ui.scale = args.ui_scale ?? display_scale
+    game.ui.palette_open = args.palette
+    game.ui.stock_open = args.stock
+    let home = game.hq_pos()
+    game.look_at(CameraJump { x: home.x, y: home.y, zoom: .Some(args.zoom ?? 1.6) })
+}
+
+priv fn warm_up(mut game: Game, ticks: u64) {
+    for _ in 0..ticks { game.step_sim() }
+}
+
+/// An app drawing off screen, whose frames each last `CAPTURE_DT`.
+pub fn capture_app(args: contracts.Args) -> bevy.App<Game> needs { platform.Gpu, std.sys.Fs } fails { assets.Error, platform.Error } {
+    let app = new_app(args)?
+    app.init_headless(args.width, args.height, args.allow_software)?
+    apply_options(mut app.resources, args, 1.0)
+    app.world.time.fixed_dt_override = .Some(CAPTURE_DT)
+    app
+}
+
+// ---------------------------------------------------------------- captures
+
+priv fn screenshot(args: contracts.Args) needs { platform.Gpu, std.sys.Fs, std.sys.Stdio } fails { assets.Error, platform.Error, std.sys.IoError } {
+    let app = capture_app(args)?
+    warm_up(mut app.resources, args.warmup)
+    for _ in 0..args.screenshot_frame { app.update_once()? }
+    save_picture(mut app, args)?
+    let drawn = app.stats()
+    let info = app.gpu_info()?
+    let w: view sim.World = app.resources.sim
+    std.sys.Stdio.write_out(
+        "size: ${args.width}x${args.height}\ngpu_renderer: ${info.renderer}\nframe: ${args.screenshot_frame}\nentities: ${app.world.entities.alive_count()}\ndraw_calls: ${drawn.draw_calls}\ntriangles: ${drawn.triangles}\ntick: ${w.tick}\nchecksum: ${sim.hex16(w.checksum())}\n",
+    )?
+    app.close()
+}
+
+priv fn save_picture(mut app: bevy.App<Game>, args: contracts.Args) needs { platform.Gpu, std.sys.Fs, std.sys.Stdio } fails { platform.Error, std.sys.IoError } {
+    let .Some(path) = args.screenshot else { return }
+    let rgba: Vec<u8> = []
+    let (width, height) = app.read_framebuffer_rgba(mut rgba)?
+    let png = platform.encode_png(width, height, rgba) catch { e => fail platform.Error { kind: .Argument, message: "can't encode the picture ($e)" } }
+    std.sys.Fs.write(path, png)?
+    std.sys.Stdio.write_out("screenshot: $path\n")?
+}
+
+priv fn bench(args: contracts.Args, started: u64) needs { platform.Gpu, std.sys.Fs, std.sys.Stdio } fails { assets.Error, platform.Error, std.sys.IoError } {
+    let frames = args.bench_frames ?? 0
+    let app = capture_app(args)?
+    let warmup_from = platform.now_ns()
+    warm_up(mut app.resources, args.warmup)
+    let warmup_ns = platform.now_ns() - warmup_from
+    // Uploads and shader compilation belong to starting up. No time passes in this frame, so the
+    // measured ones begin at the warmup's last tick.
+    app.world.time.fixed_dt_override = .Some(0.0)
+    app.update_once()?
+    finish(app)
+    let ready = platform.now_ns()
+    app.world.time.fixed_dt_override = .Some(CAPTURE_DT)
+
+    let frame_ns: Vec<u64> = Vec.with_capacity(frames.to_u64())
+    let draw_calls: u64 = 0
+    let triangles: u64 = 0
+    for _ in 0..frames {
+        let from = platform.now_ns()
+        app.update_once()?
+        finish(app)
+        frame_ns.push(platform.now_ns() - from)
+        draw_calls += app.stats().draw_calls
+        triangles += app.stats().triangles
+    }
+    let result = contracts.BenchReport {
+        variant: "ecs"
+        gpu_renderer: app.gpu_info()?.renderer
+        startup_ms: (ready - started - warmup_ns).to_f64() / 1_000_000.0
+        warmup_ms: warmup_ns.to_f64() / 1_000_000.0
+        final_tick: app.resources.sim.tick
+        checksum: app.resources.sim.checksum()
+    }
+    result.set_frames(frame_ns)
+    result.set_draws(draw_calls, triangles)
+    save_picture(mut app, args)?
+    std.sys.Stdio.write_out(result.summary())?
+    app.close()
+}
+
+/// Waits for the GPU, so that a frame's time holds all of its work.
+priv fn finish(app: bevy.App<Game>) needs { platform.Gpu } {
+    if app.gpu is .Some(ctx) { ctx.finish() }
+}
+
+// ----------------------------------------------------------------- playing
+
+priv fn play(args: contracts.Args) needs { platform.Gpu, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { assets.Error, platform.Error } {
+    let app = new_app(args)?
+    app.init_window("Roadfolk (Bevy in Blood)", args.width, args.height, 1, args.allow_software)?
+    if app.gpu is .Some(ctx) { ctx.set_vsync(true) }
+    apply_options(mut app.resources, args, app.world.window.scale_factor)
+    warm_up(mut app.resources, args.warmup)
+    while !app.world.exit_requested {
+        app.update_once()?
+        if std.mem.take(mut app.resources.ui.file_request) is .Some(request) { serve_file(mut app, request) }
+    }
+    app.close()
+}
+
+/// `$XDG_DATA_HOME/roadfolk`, where the Rust game keeps its saves too; this file is only ours.
+priv fn save_folder() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("XDG_DATA_HOME") is .Some(data) && !data.is_empty() { return std.path.join(data, "roadfolk") }
+    std.path.join(std.sys.Env.var("HOME") ?? ".", ".local/share/roadfolk")
+}
+
+/// Systems can't reach files, so F5 and F9 only leave a request that is served here between frames.
+priv fn serve_file(mut app: bevy.App<Game>, request: FileRequest) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let folder = save_folder()
+    let path = std.path.join(folder, QUICKSAVE)
+    let now = app.world.time.elapsed_secs
+    match request {
+        .Save => {
+            let bytes = quicksave(app.world, app.resources, std.sys.Clock.wall().ns.to_f64() / 1_000_000_000.0)
+            try {
+                std.sys.Fs.make_dir_all(folder)?
+                std.sys.Fs.write(path, bytes)?
+                app.resources.say("Saved. F9 loads it.", now)
+            } catch {
+                std.sys.IoError { .. } => app.resources.say("Can't write $path", now)
+            }
+        }
+        .Load => {
+            let .Ok(bytes) = try std.sys.Fs.read(path) else {
+                app.resources.say("No quicksave yet: F5 makes one.", now)
+                return
+            }
+            let is_loaded = (try load_quicksave(mut app.resources, bytes)).is_ok()
+            app.resources.say(if is_loaded { "Loaded." } else { "The quicksave is damaged, so nothing was loaded." }, now)
+        }
+    }
+}
+
+/// The game and its view as a `.sav`.
+pub fn quicksave(world: bevy.EcsWorld, game: Game, unix_secs: f64) -> Vec<u8> {
+    let view = view_of(world, game)
+    let meta = contracts.SaveMeta { name: "Quicksave", saved: unix_secs, cam_x: view.cam_x, cam_y: view.cam_y, zoom: view.zoom, speed: game.ui.speed, ..contracts.SaveMeta.from_world(game.sim) }
+    contracts.encode_save(meta, game.sim)
+}
+
+/// Plays a `.sav` from now on, looking where it was saved. A damaged one changes nothing.
+pub fn load_quicksave(mut game: Game, bytes: [u8]) fails { sim.LoadError } {
+    let contracts.Save { meta, world } = contracts.decode_save(bytes)?
+    game.replace_world(move world)
+    game.ui.speed = std.num.clamp(meta.speed, 1, MAX_SPEED)
+    game.look_at(CameraJump { x: meta.cam_x, y: meta.cam_y, zoom: .Some(std.f32.clamp(meta.zoom, MIN_ZOOM, MAX_ZOOM)) })
 }

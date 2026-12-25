@@ -1,0 +1,265 @@
+/// What the HUD says about things, as `crates/game/src/hud.rs` words it.
+namespace ecs
+
+priv const TPS: u64 = 20
+
+/// A few lines about a node, or none if there is nothing to say.
+pub fn describe(game: Game, node: u32) -> Vec<str> {
+    let map: view sim.Map = game.sim.map
+    match map.at(node) {
+        .Building(id) => describe_building(game, id)
+        .Flag(id) => describe_flag(game, id)
+        .Tree(age) => if age < sim.TREE_MATURE { ["Young tree (${age * 100 / sim.TREE_MATURE}% grown)"] } else { ["Tree"] }
+        .Rock(amount) => ["Rock ($amount stones left)"]
+        .Field(age) => if age >= sim.GRAIN_RIPE { ["Grain field, ripe"] } else { ["Grain field (${age * 100 / sim.GRAIN_RIPE}% grown)"] }
+        .None => {
+            if game.sim.ruins.at(node) is .Some(ruin) { return [ruin.name.clone()] }
+            let r = map.resource[node]
+            match map.terrain[node] {
+                .Mountain => if r.kind == .None { ["Mountain: nothing left to mine"] } else { ["Mountain: ${deposit_name(r.kind)} (${r.amount} loads)"] }
+                .Water => if r.kind == .Fish { ["Water: fish (${r.amount})"] } else { [] }
+                .Grass => []
+            }
+        }
+    }
+}
+
+priv fn deposit_name(d: sim.Deposit) -> str {
+    match d {
+        .None => "Nothing"
+        .Fish => "Fish"
+        .Coal => "Coal"
+        .Iron => "Iron ore"
+        .Gold => "Gold"
+        .Granite => "Granite"
+    }
+}
+
+/// `n` with one decimal.
+priv fn tenths(n: f32) -> str { std.text.fmt_f32_fixed(n, 1) }
+
+priv fn whole(n: f32) -> str { std.text.fmt_f32_fixed(n, 0) }
+
+priv fn place_of(game: Game, node: u32) -> str {
+    let xy = game.sim.map.xy(node)
+    "(${xy.0}, ${xy.1})"
+}
+
+priv fn flag_label(game: Game, flag: u32) -> str {
+    let f: view sim.Flag = game.sim.flags[flag]
+    let place = place_of(game, f.node)
+    if f.building is .Some(b) { return "${game.sim.buildings[b].kind.name()} flag $place" }
+    "${game.regions.place(game.regions.at(f.node)).name} flag $place"
+}
+
+priv fn describe_flag(game: Game, id: u32) -> Vec<str> {
+    let snap = game.metrics.flag_snapshot(game.sim, id)
+    let full = if snap.occupancy >= sim.FLAG_CAPACITY { " (full)" } else { "" }
+    let out: Vec<str> = ["Flag", "Goods waiting: ${snap.occupancy}/${sim.FLAG_CAPACITY}$full", "Roads: ${game.sim.flags[id].roads.len()}"]
+    if snap.oldest_dwell_ticks > 0 { out.push("Oldest waiting: ${(snap.oldest_dwell_ticks + TPS - 1) / TPS}s (${snap.state.label()})") }
+    if snap.blocked_carriers > 0 { out.push("Delayed: ${snap.blocked_carriers} waiting to unload") }
+    if snap.avg_dwell_ticks > 0.0 {
+        out.push("Avg wait: ${tenths(snap.avg_dwell_ticks / TPS.to_f32())}s (peak ${snap.max_dwell_ticks / TPS}s)")
+    }
+    out
+}
+
+priv fn describe_building(game: Game, id: u32) -> Vec<str> {
+    let w: view sim.World = game.sim
+    let b: view sim.Building = w.buildings[id]
+    let needs = game.metrics.diagnose_building(w, id.to_u64())
+    let is_cut_off = needs.any { d => d.issue is .RouteDisconnected }
+    let out: Vec<str> = [b.kind.name()]
+    if b.dig is .Some(dig) { out.push("Dig ${dig.tier} of ${sim.DIG_TIER_COUNT}: ${sim.dig_tier_name(dig.tier)}") }
+    if b.state is .Construction { delivered, .. } {
+        out.push("Under construction ${(b.build_fraction() * 100.0).to_u32()}%")
+        let cost = b.cost()
+        for ware in sim.WARES {
+            if cost.at(ware) == 0 { continue }
+            let line = "${ware.name()}: ${delivered.at(ware)}/${cost.at(ware)}"
+            for d in needs {
+                if d.ware == ware && !is_cut_off { line.push(" · ${supply_text(game, d.issue)}") }
+            }
+            out.push(line)
+        }
+    } else if b.kind.is_warehouse() {
+        out.push("Stores ${b.stock.total()} wares")
+        let line = ""
+        let count: u32 = 0
+        for ware in sim.WARES {
+            if b.stock.at(ware) == 0 { continue }
+            line.push(if line.is_empty() { "" } else { ", " })
+            line.push("${ware.name()} ${b.stock.at(ware)}")
+            count += 1
+            if count % 4 == 0 { out.push(std.mem.take(mut line)) }
+        }
+        if !line.is_empty() { out.push(line) }
+    } else {
+        let slots = b.kind.inputs()
+        for slot in slots.items() {
+            let have: u32 = 0
+            let coming: u32 = 0
+            for ware in slot.wares.items() {
+                have += b.stock.at(ware)
+                coming += b.incoming.at(ware)
+            }
+            let more = if coming > 0 { " (+$coming on the way)" } else { "" }
+            out.push("${slot_name(slot.wares)} $have/${slot.cap}$more")
+        }
+        if b.kind.job() is .Mine { deposit, .. } { out.push("${deposit_name(deposit)} left within ${sim.MINE_RADIUS}: ${w.deposit_left(b.node, deposit)}") }
+        let doing = activity(w, id)
+        if !doing.is_empty() { out.push(doing) }
+        for d in needs {
+            if d.issue is .StockUnavailable | .DelayedOnRoad { .. } { out.push("${d.label()}: ${supply_text(game, d.issue)}") }
+        }
+        if !b.output.is_empty() { out.push("Finished goods waiting: ${b.output.len()}") }
+    }
+    if is_cut_off || !w.connected_to_hq(b.flag) { out.push("Not connected to a storehouse!") }
+    out
+}
+
+priv fn slot_name(wares: sim.Wares) -> str {
+    let items = wares.items()
+    sim.slot_ware_label(wares, items[0])
+}
+
+priv fn supply_text(game: Game, issue: sim.SupplyIssue) -> str {
+    match issue {
+        .RouteDisconnected => "not connected to a storehouse"
+        .StockUnavailable => "none in any storehouse"
+        .DelayedOnRoad { flag, dwell_ticks, flag_full, carrier_blocked } => {
+            "waiting ${std.num.max(dwell_ticks / TPS, 1)}s at ${flag_label(game, flag)}${jam_text(flag_full, carrier_blocked)}"
+        }
+        .OnTheRoad(eta) => "on the road (~${std.num.max(eta / TPS, 1)}s away)"
+        .WorkerOnTheRoad(eta) => "worker on the road (~${std.num.max(eta / TPS, 1)}s away)"
+    }
+}
+
+priv fn jam_text(flag_full: bool, carrier_blocked: bool) -> str { if carrier_blocked { " (carrier blocked)" } else if flag_full { " (full)" } else { "" } }
+
+/// What the building's worker is doing right now.
+priv fn activity(w: sim.World, id: u32) -> str {
+    let b: view sim.Building = w.buildings[id]
+    let job = b.kind.job()
+    if job is .Dig { return "Finished" }
+    if !b.staffed {
+        let .Some(r) = w.recruit_for(id) else { return "Waiting for a worker" }
+        return "Worker on the road (~${std.num.max(w.recruits[r].walker.ticks_left() / sim.TICKS_PER_SECOND, 1)}s away)"
+    }
+    match job {
+        .Warehouse | .Dig => ""
+        .WorksOffice => "Tracking supply issues: click to see them"
+        .Produce { .. } | .Mine { .. } => {
+            if b.work_timer > 0 { return "Working..." }
+            if b.exhausted { return "Nothing left to dig here!" }
+            if w.saturated(b.kind) { return "Paused: enough in store" }
+            if b.inputs_ready() { "Waiting to send goods out" } else { "Waiting for supplies" }
+        }
+        .Field { task, .. } => {
+            let .Some(worker) = b.worker else { return "" }
+            match w.workers[worker].state {
+                .Inside => if w.saturated(b.kind) { "Paused: enough in store" } else { "Resting" }
+                .GoingOut => "Heading out"
+                .Returning => "Coming home"
+                .Working => match task {
+                    .CutTree => "Felling a tree"
+                    .PlantTree => "Planting a sapling"
+                    .Quarry => "Cutting stone"
+                    .Fish => "Fishing"
+                    .Hunt => "Hunting"
+                    .Farm => "Working the fields"
+                }
+            }
+        }
+    }
+}
+
+// ----------------------------------------------------------------- palette
+
+priv fn cost_text(kind: sim.BuildingKind) -> str {
+    let cost = kind.cost()
+    let parts = ["${cost.at(ware)} ${std.text.lower(ware.name())}" for ware in sim.WARES if cost.at(ware) > 0]
+    if parts.is_empty() { "nothing" } else { std.text.join(parts, ", ") }
+}
+
+priv fn units(wares: sim.Wares, sep: str) -> str { std.text.join([w.unit() for w in wares.items()], sep) }
+
+/// The build palette's tooltip.
+priv fn kind_info(kind: sim.BuildingKind) -> Vec<str> {
+    let size = match kind.size() {
+        .Small => "small"
+        .Medium => "medium"
+        .Large | .Castle => "large"
+        .Mine => "mine"
+    }
+    let out: Vec<str> = ["${kind.name()} ($size)", "Build: ${cost_text(kind)}"]
+    let made = kind.outputs()
+    if made.len() > 0 { out.push("Makes ${units(made, " or ")}") }
+    let slots = kind.inputs()
+    let uses = [if slot.wares == sim.FOOD { "food (fish, meat or bread)" } else { units(slot.wares, " or ") } for slot in slots.items()]
+    if !uses.is_empty() { out.push("Uses ${std.text.join(uses, " + ")}") }
+    match kind.job() {
+        .Field { task, radius, .. } => out.push(match task {
+            .CutTree => "Fells grown trees within $radius steps"
+            .PlantTree => "Plants saplings within $radius steps"
+            .Quarry => "Cuts stone from rocks within $radius steps"
+            .Fish => "Fishes from shores within $radius steps"
+            .Hunt => "Hunts game within $radius steps"
+            .Farm => "Sows and reaps fields within $radius steps"
+        })
+        .Mine { deposit, .. } => out.push("Digs ${std.text.lower(deposit_name(deposit))} within ${sim.MINE_RADIUS} steps")
+        .Warehouse => out.push("Stores wares closer to where they are needed")
+        .WorksOffice => out.push("Watches supplies and road bottlenecks")
+        _ => {}
+    }
+    if kind == .DonkeyBreeder { out.push("Donkeys help carriers on busy roads") }
+    if kind.needs_tool() { out.push("The worker brings a tool from a storehouse") }
+    out
+}
+
+/// The bottom bar's hint for the tool in hand.
+priv fn help_text(ui: Ui) -> str {
+    match ui.tool {
+        .Inspect => "Click to inspect | WASD or drag: scroll | wheel, +/-: zoom | Space: pause | 1 2 3: speed | F5 save, F9 load"
+        .Flag => "Click to place a flag. On a road it splits it and adds a carrier. Esc or right-click: stop"
+        .Road => if ui.road_start.is_some() {
+            "Click a flag to connect, or a free spot to go on from there. Esc or right-click: stop"
+        } else {
+            "Click a flag to start a road"
+        }
+        .Build(kind) => {
+            let spot = match kind.size() {
+                .Mine => "on a mountain; the dots show what lies underneath"
+                .Large | .Castle => "where there is room for a large building"
+                .Medium => "where there is room for a medium building"
+                .Small => "on a free spot"
+            }
+            "Place a ${kind.name()} $spot (costs ${cost_text(kind)}). Esc: stop, B: pick another"
+        }
+    }
+}
+
+// ------------------------------------------------------------ Works office
+
+/// A problem's headline and details.
+priv fn issue_text(game: Game, issue: sim.SettlementIssue) -> (str, str) {
+    let name: fn(Game, u32) -> str = { g, b => "${g.sim.buildings[b].kind.name()} ${place_of(g, g.sim.buildings[b].node)}" }
+    match issue.kind {
+        .DisconnectedSite(b) => ("DISCONNECTED  ${name(game, b)}", "Its flag has no road to any storehouse")
+        .DelayedDelivery { building, need, flag, dwell_ticks, flag_full, carrier_blocked } => (
+            "DELAYED  ${name(game, building)} — ${need.label()}",
+            "${need.here} here, ${need.incoming} in, ${need.missing} missing · waiting ${std.num.max(dwell_ticks / TPS, 1)}s at ${flag_label(game, flag)}${jam_text(flag_full, carrier_blocked)}",
+        )
+        .StockShortage { building, need } => (
+            "NO STOCK  ${name(game, building)} — ${need.label()}",
+            "${need.here} here, ${need.incoming} in, ${need.missing} missing · none in storehouse (waiting ${need.waiting_ticks / TPS}s)",
+        )
+        .CongestedFlag { flag, occupancy, oldest_dwell_ticks, blocked_carriers, state } => {
+            let blocked = if blocked_carriers > 0 { " · $blocked_carriers carriers blocked" } else { "" }
+            (
+                "BOTTLENECK  ${flag_label(game, flag)}",
+                "Goods $occupancy/${sim.FLAG_CAPACITY} · oldest ${std.num.max(oldest_dwell_ticks / TPS, 1)}s (${state.label()})$blocked",
+            )
+        }
+    }
+}

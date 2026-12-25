@@ -1,0 +1,195 @@
+/// Roadfolk as a Bevy app: `Game` is the app's resources, and four plugins work on it.
+///
+/// - `sim_plugin` owns the rules. It alone changes `Game.sim`, from `SimCmd` events, on fixed ticks.
+/// - `input_camera_plugin` turns keys and mouse into camera moves, `Ui` changes and `SimCmd`s.
+/// - `world_sync_plugin` mirrors what `Game.sim` holds as entities, which `bevy` then draws.
+/// - `hud_plugin` lays the interface out as `UiNode` entities.
+///
+/// Systems can't touch files, so `main.blood` loads the art before the app starts and serves
+/// `Ui.file_request` between frames.
+namespace ecs
+
+pub const MIN_ZOOM: f32 = 0.5
+pub const MAX_ZOOM: f32 = 3.5
+priv const MAX_SPEED: u32 = 4
+
+@derive(Copy, Eq)
+pub enum Tool {
+    Inspect
+    Flag
+    Road
+    Build(sim.BuildingKind)
+}
+
+/// What a key or a button of the HUD does.
+@derive(Copy, Eq)
+pub enum Action {
+    Pick(Tool)
+    Palette
+    Stock
+    Office
+    Regions
+    Demo
+    Pause
+    Speed(u32)
+    KeepAll(sim.Ware)
+    /// By 10 with Shift held.
+    StepTarget { ware: sim.Ware, up: bool }
+    PreviousPage
+    NextPage
+    /// Mark a node and go there.
+    Pin(u32)
+}
+
+/// What the player asks of the simulation. Sent as events, carried out on the next fixed tick.
+@derive(Copy, Eq)
+pub enum SimCmd {
+    Apply(sim.Command)
+    /// Build the demo economy beside whatever stands already.
+    Demo
+}
+
+/// Asks `main` to touch the quicksave.
+@derive(Copy, Eq, Show)
+pub enum FileRequest {
+    Save
+    Load
+}
+
+@derive(Copy)
+priv struct Drag {
+    button: platform.MouseButton
+    /// The mouse and the camera when it began.
+    from: (f32, f32)
+    camera: (f32, f32)
+    /// Far enough to be a drag, not a click.
+    has_moved: bool = false
+}
+
+/// Where the camera goes in the next frame.
+@derive(Copy)
+pub struct CameraJump {
+    pub x: f32
+    pub y: f32
+    pub zoom: Option<f32> = .None
+}
+
+/// The interface's own state.
+pub struct Ui {
+    pub tool: Tool = .Inspect
+    /// The flag node a road is being drawn from.
+    pub road_start: Option<u32> = .None
+    pub hover: Option<u32> = .None
+    pub selected: Option<u32> = .None
+    pub pinned: Option<u32> = .None
+    pub palette_open: bool = false
+    pub stock_open: bool = false
+    pub office_open: bool = false
+    pub office_page: u64 = 0
+    pub show_regions: bool = false
+    pub paused: bool = false
+    pub speed: u32 = 1
+    pub toast: str = ""
+    /// On the app's clock.
+    pub toast_until: f64 = 0.0
+    /// The display's scale, on top of the player's zoom.
+    pub scale: f32 = 1.0
+    pub file_request: Option<FileRequest> = .None
+    priv jump: Option<CameraJump> = .None
+    priv drag: Option<Drag> = .None
+    /// How long S has been down: a tap opens the stock panel, holding it pans.
+    priv s_held_secs: f32 = 0.0
+}
+
+/// The app's resources.
+pub struct Game {
+    /// The one authoritative simulation. Entities only show it.
+    pub sim: sim.World
+    pub metrics: sim.TransportMetrics
+    pub regions: sim.Regions
+    /// Every node in world pixels.
+    pub node_pos: Vec<math.Vec2>
+    /// To the simulation, read by `sim_plugin`.
+    pub commands: bevy.Events<SimCmd> = bevy.Events.new()
+    pub ui: Ui = Ui {}
+    pub camera: bevy.Entity = bevy.Entity.PLACEHOLDER
+    pub links: Links = Links {}
+    /// The decoded pictures, until `world_sync_plugin` hands them to the renderer. Without them the
+    /// game runs all the same, on blank textures.
+    pub pictures: Option<assets.Assets> = .None
+    pub art: Art = Art {}
+    pub ground: Ground = Ground {}
+    pub previews: Previews = Previews {}
+    pub hud: Hud = Hud {}
+}
+
+pub fn Game.new(move world: sim.World) -> Game {
+    let game = Game {
+        metrics: sim.TransportMetrics.new(world)
+        regions: world.regions()
+        node_pos: scene.node_positions(world.map)
+        sim: world
+    }
+    start_fresh(mut game)
+    game.say("Welcome! Open the build menu (B), place a building, then connect its flag to your headquarters with a road (T).", 0.0, 8.0)
+    game
+}
+
+/// Plays `world` from now on, with fresh tools and panels, looking at its headquarters.
+pub fn Game.replace_world(mut game: Game, move world: sim.World) {
+    game.metrics = sim.TransportMetrics.new(world)
+    game.regions = world.regions()
+    game.node_pos = scene.node_positions(world.map)
+    game.sim = world
+    game.commands.clear()
+    game.links.is_stale = true
+    game.ground.is_stale = true
+    let scale = game.ui.scale
+    game.ui = Ui { scale }
+    start_fresh(mut game)
+}
+
+priv fn start_fresh(mut game: Game) {
+    let home = game.hq_pos()
+    game.ui.jump = .Some(CameraJump { x: home.x, y: home.y, zoom: .Some(1.6) })
+}
+
+/// Where the headquarters stands, in world pixels.
+pub fn Game.hq_pos(game: Game) -> math.Vec2 { game.node_pos[game.sim.buildings[game.sim.hq].node] }
+
+/// Centres the camera in the next frame.
+pub fn Game.look_at(mut game: Game, jump: CameraJump) { game.ui.jump = .Some(jump) }
+
+/// Shows a message for `secs` from `now` on the app's clock.
+pub fn Game.say(mut game: Game, move text: str, now: f64, secs: f64 = 4.0) {
+    game.ui.toast = text
+    game.ui.toast_until = now + secs
+}
+
+/// One tick of the rules, and of the Works office's observer.
+pub fn Game.step_sim(mut game: Game) {
+    game.sim.tick()
+    game.metrics.observe(game.sim)
+}
+
+/// The camera component as `scene` wants it.
+pub fn view_of(world: bevy.EcsWorld, game: Game) -> scene.View {
+    let camera = if world.cameras.get_view(game.camera) is .Some(c) { c.to_owned() } else { bevy.Camera2d {} }
+    scene.View {
+        cam_x: camera.target_x
+        cam_y: camera.target_y
+        zoom: camera.zoom / game.ui.scale
+        scale: game.ui.scale
+        ui: world.render_config.ui_scale
+        screen_w: world.window.width.to_f32()
+        screen_h: world.window.height.to_f32()
+    }
+}
+
+/// Every plugin, in the order their systems should run within a stage.
+pub fn game_plugins(mut app: bevy.App<Game>) {
+    app.add_plugin(sim_plugin)
+    app.add_plugin(input_camera_plugin)
+    app.add_plugin(world_sync_plugin)
+    app.add_plugin(hud_plugin)
+}
