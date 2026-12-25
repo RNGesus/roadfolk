@@ -1,0 +1,244 @@
+/// Bevy for Blood: an entity world, systems in stages, plugins, and a renderer that works from its
+/// own copy of the frame.
+///
+/// Blood's function pointers can't capture, so an `App<R>` carries the game's own state, `R`, and
+/// hands it to every system next to the world:
+///
+///     fn move_ships(mut world: bevy.EcsWorld, mut game: Game, mut commands: bevy.Commands) { .. }
+///
+/// Nor can they need services, so systems never touch the GPU or a file: they queue changes in
+/// `world.assets`, and `main` loads what they start from into `R`.
+namespace bevy
+
+/// When a system runs. `Commands` take effect at the end of each stage, and of each fixed tick.
+@derive(Copy, Eq, Show)
+pub enum Stage {
+    /// Once, before the first frame.
+    Startup,
+    PreUpdate,
+    /// Zero or more times a frame, at the pace of `FixedTime`.
+    FixedUpdate,
+    Update,
+    PostUpdate,
+    // The last three only run with a window or a headless screen open. Systems come before the
+    // renderer's own step, and render systems after it.
+    /// Copies the visible part of the world into the `RenderWorld`.
+    Extract,
+    /// Uploads assets, sorts and batches.
+    Prepare,
+    Render,
+}
+
+@derive(Copy)
+priv struct SystemEntry<R> {
+    stage: Stage,
+    run: fn(mut EcsWorld, mut R, mut Commands) -> (),
+    /// `change_tick` when it last ran.
+    last_run: u64 = 0,
+}
+
+@derive(Copy)
+priv struct RenderSystemEntry<R> {
+    stage: Stage,
+    run: fn(mut EcsWorld, mut R, mut RenderWorld) -> (),
+}
+
+/// Systems in the order they were added.
+pub struct Schedule<R> {
+    priv systems: Vec<SystemEntry<R>> = [],
+    priv render_systems: Vec<RenderSystemEntry<R>> = [],
+}
+
+pub struct App<R> {
+    pub world: EcsWorld,
+    /// The game's own state, `R`.
+    pub resources: R,
+    pub commands: Commands,
+    pub render_world: RenderWorld,
+    /// The open window or headless screen, for GPU work of the game's own between frames, such as
+    /// baking sprites for `Assets.import_texture`. The renderer sets all the state it needs again.
+    pub gpu: Option<platform.Context> = .None,
+    priv schedule: Schedule<R>,
+    priv events: Vec<platform.Event> = [],
+    priv has_window: bool = false,
+    priv has_started: bool = false,
+    /// When the last frame began, once there was one.
+    priv last_ns: Option<u64> = .None,
+}
+
+pub fn App.new<R>(move resources: R) -> App<R> {
+    App {
+        world: EcsWorld.new(),
+        resources,
+        commands: Commands.new(),
+        render_world: RenderWorld.new(),
+        schedule: Schedule {},
+    }
+}
+
+// Building
+
+/// Runs `plugin` now, to add its systems, resources and assets.
+pub fn App.add_plugin<R>(mut app: App<R>, plugin: fn(mut App<R>) -> ()) { plugin(mut app) }
+
+/// Systems of a stage run in the order they were added.
+pub fn App.add_systems<R>(mut app: App<R>, stage: Stage, system: fn(mut EcsWorld, mut R, mut Commands) -> ()) {
+    app.schedule.systems.push(SystemEntry { stage, run: system })
+}
+
+/// Runs after the renderer's own step in `Extract`, `Prepare` or `Render`; other stages never call
+/// it. In `Extract` it can add to the render world's lists, and in `Render` read its stats.
+pub fn App.add_render_system<R>(mut app: App<R>, stage: Stage, system: fn(mut EcsWorld, mut R, mut RenderWorld) -> ()) {
+    app.schedule.render_systems.push(RenderSystemEntry { stage, run: system })
+}
+
+/// Opens an off-screen display, for tests and captures. Refuses CPU renderers unless
+/// `allow_software`.
+pub fn App.init_headless<R>(mut app: App<R>, width: u32, height: u32, allow_software: bool = false) needs { platform.Gpu } fails { platform.Error } {
+    let ctx = platform.Context.headless(width, height, allow_software)?
+    open(mut app, move ctx, false)
+}
+
+/// Opens a window on `$DISPLAY`. `samples` smooths what the `Direct` pipeline draws.
+pub fn App.init_window<R>(mut app: App<R>, title: str, width: u32, height: u32, samples: u32 = 1, allow_software: bool = false) needs { platform.Gpu } fails { platform.Error } {
+    let ctx = platform.Context.window(title, width, height, samples, allow_software)?
+    open(mut app, move ctx, true)
+}
+
+priv fn open<R>(mut app: App<R>, move ctx: platform.Context, has_window: bool) needs { platform.Gpu } {
+    app.world.window = window_state(ctx)
+    app.gpu = .Some(ctx)
+    app.has_window = has_window
+}
+
+priv fn window_state(ctx: platform.Context) -> WindowState needs { platform.Gpu } {
+    let (width, height) = ctx.window_size()
+    WindowState { width, height, scale_factor: ctx.dpi_scale() }
+}
+
+// Running
+
+/// Runs one stage's systems, then their commands.
+priv fn run_stage<R>(mut app: App<R>, stage: Stage) {
+    for i in 0..app.schedule.systems.len() {
+        if app.schedule.systems[i].stage != stage { continue }
+        app.world.change_tick += 1
+        app.world.last_run_tick = app.schedule.systems[i].last_run
+        app.schedule.systems[i].last_run = app.world.change_tick
+        let run = app.schedule.systems[i].run
+        run(mut app.world, mut app.resources, mut app.commands)
+    }
+    app.commands.flush(mut app.world)
+}
+
+priv fn run_render_systems<R>(mut app: App<R>, stage: Stage) {
+    for i in 0..app.schedule.render_systems.len() {
+        if app.schedule.render_systems[i].stage != stage { continue }
+        let run = app.schedule.render_systems[i].run
+        run(mut app.world, mut app.resources, mut app.render_world)
+    }
+}
+
+/// Runs the `Startup` stage. The first frame does it if nothing did before; later calls do
+/// nothing.
+pub fn App.startup<R>(mut app: App<R>) {
+    if app.has_started { return }
+    app.has_started = true
+    run_stage(mut app, .Startup)
+}
+
+/// Queues input for the next frame, ahead of the window's own, to script a run.
+pub fn App.push_event<R>(mut app: App<R>, event: platform.Event) { app.events.push(event) }
+
+/// Runs a frame of `delta_secs` up to `PostUpdate`, with no window, GPU or clock: for testing a
+/// game's logic.
+pub fn App.advance<R>(mut app: App<R>, delta_secs: f32) {
+    app.startup()
+    begin_input_frame(mut app.world.input)
+    for event in app.events { apply_event(mut app.world.input, event) }
+    app.events.clear()
+    if app.world.input.close_requested { app.world.exit_requested = true }
+
+    app.world.time.delta_secs = delta_secs
+    app.world.time.elapsed_secs += delta_secs.to_f64()
+    app.world.time.frame_count += 1
+    run_stage(mut app, .PreUpdate)
+    app.world.fixed_time.frame_ticks = 0
+    app.world.fixed_time.accumulator_secs += delta_secs.to_f64() * app.world.fixed_time.speed
+    while take_tick(mut app.world.fixed_time) { run_stage(mut app, .FixedUpdate) }
+    let fixed = app.world.fixed_time.accumulator_secs / app.world.fixed_time.timestep_secs
+    app.world.fixed_time.overstep_fraction = if fixed.is_finite() { fixed.to_f32() } else { 0.0 }
+    run_stage(mut app, .Update)
+    run_stage(mut app, .PostUpdate)
+}
+
+/// Runs one frame: takes in input, moves the clocks, runs every stage and shows the picture. With
+/// no window or headless screen open, it stops after `PostUpdate`.
+pub fn App.update_once<R>(mut app: App<R>) needs { platform.Gpu } fails { platform.Error } {
+    if app.gpu is .Some(ctx) {
+        ctx.poll_events(mut app.events)
+        app.world.window = window_state(ctx)
+    }
+    app.advance(frame_delta(mut app))
+    if app.gpu is .None { return }
+
+    run_stage(mut app, .Extract)
+    extract(mut app.world, mut app.render_world)
+    run_render_systems(mut app, .Extract)
+    run_stage(mut app, .Prepare)
+    if app.gpu is .Some(ctx) { prepare(ctx, mut app.render_world)? }
+    run_render_systems(mut app, .Prepare)
+    run_stage(mut app, .Render)
+    if app.gpu is .Some(ctx) { render(ctx, mut app.render_world)? }
+    run_render_systems(mut app, .Render)
+    if app.gpu is .Some(ctx) { ctx.swap_buffers()? }
+}
+
+/// Seconds since the last frame began. The first one takes no time.
+priv fn frame_delta<R>(mut app: App<R>) -> f32 needs { platform.Gpu } {
+    let now = platform.now_ns()
+    let real = if app.last_ns is .Some(last) { (now - last).to_f64() / 1_000_000_000.0 } else { 0.0 }
+    app.last_ns = .Some(now)
+    app.world.time.fixed_dt_override ?? std.f32.min(real.to_f32(), app.world.time.max_delta_secs)
+}
+
+/// Runs frames until a system sets `EcsWorld.exit_requested` or the user closes the window.
+pub fn App.run_until_exit<R>(mut app: App<R>) needs { platform.Gpu } fails { platform.Error } {
+    while !app.world.exit_requested { app.update_once()? }
+}
+
+// Looking at the result
+
+priv fn no_screen() -> platform.Error { platform.Error { kind: .Context, message: "the app has no window or headless screen open" } }
+
+/// Replaces `out` with the last frame's RGBA8 pixels, top row first and opaque, and returns their
+/// width and height.
+pub fn App.read_framebuffer_rgba<R>(mut app: App<R>, mut out: Vec<u8>) -> (u32, u32) needs { platform.Gpu } fails { platform.Error } {
+    let .Some(ctx) = app.gpu else { fail no_screen() }
+    // Showing a window's frame gives up its pixels, so draw them again.
+    if app.has_window { render(ctx, mut app.render_world)? }
+    ctx.bind_render_target(platform.SCREEN)?
+    ctx.read_framebuffer_rgba(mut out)?
+}
+
+pub fn App.save_screenshot_png<R>(mut app: App<R>, path: str) needs { platform.Gpu, std.sys.Fs } fails { platform.Error, image.Error, std.sys.IoError } {
+    let rgba: Vec<u8> = []
+    let (width, height) = app.read_framebuffer_rgba(mut rgba)?
+    platform.save_png(path, width, height, rgba)?
+}
+
+/// What the last frame drew.
+pub fn App.stats<R>(app: App<R>) -> RenderStats { app.render_world.stats }
+
+pub fn App.stats_draw_calls<R>(app: App<R>) -> u64 { app.render_world.stats.draw_calls }
+
+pub fn App.gpu_info<R>(app: App<R>) -> platform.GpuInfo needs { platform.Gpu } fails { platform.Error } {
+    let .Some(ctx) = app.gpu else { fail no_screen() }
+    ctx.gpu_info()
+}
+
+/// Closes the window and frees everything on the GPU.
+pub fn App.close<R>(move app: App<R>) needs { platform.Gpu } {
+    let App { gpu, .. } = app
+    if gpu is .Some(ctx) { ctx.close() }
+}
