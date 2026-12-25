@@ -38,6 +38,8 @@ pub struct ModelIds {
 pub struct Models {
     pub meshes: Vec<Mesh> = []
     pub shades: Vec<sunlight.Shade> = []
+    priv landmarks: Vec<Landmark> = []
+    priv portals: Vec<PortalMesh> = []
     priv nature: Vec<(Kind, ModelIds)> = []
     pub buildings: Vec<(sim.BuildingKind, Architecture)> = []
     pub yards: Vec<(live3d.Cluster, Architecture)> = []
@@ -96,10 +98,15 @@ pub fn Architecture.at(a: Architecture, phase: f32) -> u64 {
     a.frames[std.num.min(f, a.frames.len() - 1)]
 }
 
-priv fn Models.bake(mut bank: Models, move model: live3d.Model) -> Architecture {
-    let positions = [live3d.position(v) for v in model.geo.vertices]
+priv fn bake_shadow(mut bank: Models, geo: live3d.Geo) -> u64 {
+    let positions = [live3d.position(v) for v in geo.vertices]
     let shade = bank.shades.len()
-    bank.shades.push(sunlight.Shade.bake(positions, model.geo.indices))
+    bank.shades.push(sunlight.Shade.bake(positions, geo.indices))
+    shade
+}
+
+priv fn Models.bake(mut bank: Models, move model: live3d.Model) -> Architecture {
+    let shade = bake_shadow(mut bank, model.geo)
     let frames: Vec<u64> = []
     let cycle: f32 = 1.0
     if model.spin is .Some(spin) {
@@ -130,6 +137,9 @@ priv fn Models.find(bank: Models, kind: sim.BuildingKind) -> Option<u64> {
 pub fn Models.building(mut bank: Models, kind: sim.BuildingKind, size: sim.Size) -> Option<u64> {
     if bank.find(kind) is .Some(i) { return .Some(i) }
     let .Some(model) = live3d.building_model(kind, size) else { return .None }
+    // A dig's exposed pavement is the shadow caster only. The twelve
+    // complete poses are lit separately and shared by every site.
+    if kind == .DigSite { assert model.poses.len() == digs.POSES && model.spin.is_none() }
     let a = bank.bake(move model)
     let id = bank.buildings.len()
     bank.buildings.push((kind, a))

@@ -197,16 +197,7 @@ priv fn tree_foot(map: sim.Map, p: math.Vec3, scale: f32) -> (math.Vec3, Mesh) {
 /// The shrine's approach belongs to the road pass, including the petals
 /// and specks of loose dirt at the frayed end.
 priv fn shrine_approach(map: sim.Map, base: math.Vec2, yaw: f32) -> Mesh {
-    let track: Vec<(math.Vec2, f32)> = []
-    for i in 0..27 {
-        let y: f32 = 34.0 - i.to_f32() * 2.0
-        let x = 0.7 * (y * 0.16).sin() * (y / 12.0).clamp(0.0, 1.0)
-        let half = 2.0 + 1.2 * ((y - 2.0) / 22.0).clamp(0.0, 1.0)
-        let front = ((34.0 - y) / 12.0).clamp(0.0, 1.0)
-        let ends = front * front * (3.0 - 2.0 * front) * ((y + 18.0) / 6.0).clamp(0.0, 1.0)
-        let q = rotate(axis(-std.f32.PI / 4.0), math.Vec2.new(x, y))
-        track.push((base.add(rotate(axis(yaw), q)), half * (0.3 + 0.7 * ends)))
-    }
+    let track = [(base.add(rotate(axis(yaw), q)), half) for (q, half) in live3d.shrine_track()]
     let m = Mesh {}
     let prev = [scene.SceneLitVertex { x: 0.0, y: 0.0 }; 5]
     for i in 0..track.len() {

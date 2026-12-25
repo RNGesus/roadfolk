@@ -1,5 +1,15 @@
 namespace walk
 
+/// Resolve a map or walk pick through a ruin. A flag in its yard always
+/// remains selectable, especially when starting or finishing a road.
+pub fn dig_hover(world: sim.World, tool: Tool, node: u32) -> u32 {
+    if world.flag_at(node).is_some() { return node }
+    let .Some(r) = world.ruins.at(node) else { return node }
+    if tool == .Build(.DigSite) { return world.dig_spot(r.node) ?? node }
+    if tool == .Inspect && world.dig_site(r.node) is .Some(id) { return world.buildings[id].node }
+    node
+}
+
 priv fn outline(mut m: Mesh, map: sim.Map, n: u32, color: math.Vec3) {
     let p = point(map, n).truncate()
     for i in 0..6 {
@@ -57,10 +67,11 @@ priv fn placement(mut f: WalkFrame, world: sim.World, preview: Preview, mut bank
     }
     let green = rgb(146, 242, 142)
     if tool == .Road && preview.road_start is .Some(start) { outline(mut m, map, start, green) }
-    let .Some(n) = preview.hover else {
+    let .Some(picked) = preview.hover else {
         f.append(.Placement, move m)
         return
     }
+    let n = dig_hover(world, tool, picked)
     let valid = false
     if tool == .Road {
         if preview.road_start is .Some(start) {

@@ -77,11 +77,43 @@ Use `s.mesh(frame, d.mesh_id)` to borrow any of the three without copying. A fra
 
 ### Landmarks and digs
 
-Use `s.frame_with(world, pose, input, landmarks)` to add landmark batches. The callback has type `(mut Models, mut WalkFrame, mut Vec<Dot>) -> ()`. It runs after nature ink and before contacts. Capture the world and landmark caches in the closure. Use `frame.visible(point)` for the walk's horizontal visibility check. Emit ruin batches before portal batches. `frame` uses an empty callback.
+`s.frame(world, pose, input)` includes all visible landmarks, seals, portals and digs. Quad, ECS and native can submit the same ordered list without a landmark callback. The animation clock is `input.seconds`. Use the same time for repeated stills.
 
-- Cache immutable geometry with `bank.store(move mesh)`. Append `InstanceParams` to `frame.draws` for explicit transforms, lighting and ink. For transient geometry use `frame.store(move mesh)` or `frame.append(.Ruins, move mesh)`. `Mesh.from_geo` transfers the raw buffers. `model_at(position, yaw, scale)` uses Z-up walk coordinates.
-- Append `Dot { distance, pos, radius, color, brush }` for mist and portal glows. Distance is from the eye. Colour is straight RGBA in 0–1. All dots share the final back-to-front sort with building smoke, sparks and glow.
-- The road pass already supplies the shrine approach. A dig uses `live3d.building_model(.DigSite, hq_size)` when available. Until that branch returns a model, its architecture is skipped. Digs use `digs.phase` for the complete pose at each stage. Sloped sites cache a turf bank and reuse its faces in `shade_bank`.
+- `place(map, ruin)` and its existing alias `ruin_place` give the base and absolute yaw in radians. `map_turn(map, ruin)` gives the extra turn relative to `MODEL_YAW` for the map bake. The harbour faces its water. `ruin_reach(kind)` bounds the visibility and picking tests. Entering on the shrine's centre aims at the doorway from the track axis when clear, with a 16° upward pitch.
+- The scene fits each stone body to terrain, keys it by node, kind, variant and optional dig site, and uploads each floating piece once. Ruin draws carry the landmark centre in `node`. Use scenery lighting, the supplied `aloft` flag and front culling for ink. Halos, mist and portal glows arrive in the shared sorted Effects pass. Preserve the supplied particle order even when brush textures change.
+- Offer the dig tool when `digs.site_wanted(world)`. Resolve a picked map or walk node with `walk.dig_hover(world, tool, node)` before issuing a command. Building a dig snaps to the available site beside a found ruin. Inspecting its stones selects the placed site. A delivery flag stays selectable. The placement preview also resolves the hover internally. Use `world.building_gate(.DigSite, site)` for the road start.
+- A dig draws a whole mesh at every stage, including construction. `s.models.building(.DigSite, s.hq_size)` returns the architecture index. The shared exposed pavement casts the shadow. The 12 visible `frames` run from tier 1 through 3 with pegs, shoring, find and sign in each. `a.at(digs.phase(b))` selects the same mesh as the scene. Slopes get a turf bank with its own shadow receiver. Staking clears plants and loose stones in the dig square.
+- For extra geometry use `s.frame_with(world, pose, input, landmarks)`. Its callback `(mut Models, mut WalkFrame, mut Vec<Dot>) -> ()` runs between built-in ruins and portals. Append extra ruins before extra portals. Use `frame.visible(point)`, `bank.store(move mesh)` for immutable models, `frame.store(move mesh)` or `frame.append(.Ruins, move mesh)` for transient geometry and `Dot { distance, pos, radius, color, brush }` for straight RGBA in 0–1. `Mesh.from_geo` transfers raw buffers. `model_at(position, yaw, scale)` uses Z-up walk coordinates.
+
+### Portal input and HUD
+
+Keep the `Walk` value across frames. The pose alone omits the open menu, notices and arrival flash. Call `s.sync(world)` after world edits and before input. Use edge events for E, Escape and mouse presses. The frontend supplies a monotonic clock in seconds and a positive viewport in pixels.
+
+```blood
+let event = walk.TravelInput {
+    size: viewport, ui: ui_scale, now: seconds
+    open: e_pressed, cancel: escape_pressed || right_pressed
+    click: if left_pressed { .Some(mouse) } else { .None }
+}
+let consumed = player.travel_input(mut world, regions, s.obstacles, event)?
+let prompt = player.travel_prompt(world, s.obstacles, viewport.y)
+let menu = player.travel_layout(world, s.obstacles, viewport, ui_scale)
+let flash = player.arrival_alpha(seconds)
+```
+
+- Handle `sim.Refused { why }` by displaying `why` and consuming the event. When `consumed` is true skip movement, picking, building and other click handling. On opening, clear hover, select Inspect and close competing panels. `player.travel_menu()` reports the modal state. Cancel closes without cost. The lower-level calls are `player.open_travel(world, obstacles) -> bool` and `player.travel(mut world, regions, obstacles, destination, now)` which can fail with `sim.Refused`.
+- `player.nearby(world, obstacles)` finds the nearest open gate within two steps. `player.aiming(world, obstacles, gate)` checks the sight line separately. Travel rechecks both and the destination landing before sending the sim command. It lands facing out, resets pitch, starts the region notice and clears the found notice. The sim ticks down the shared 600-tick timer. The unlocked oval stays lit during recharge. `travel_prompt` returns the optional banner with “E  Travel” or the rounded-up remaining seconds.
+- Draw `TravelMenu.panel` over a dark scrim. Its pixel rectangles use top-left coordinates. At `menu.scale`, label it “Travel to” at offset (16, 29) and “Esc  Cancel” at (16, height − 15), scaling the offsets. Each row has `rect`, `portal`, `index`, `title` and `enabled`. Dim disabled rows and append “ (blocked)”. Use `rect.contains(mouse)` for hover and `rect.center()` for automation. Draw the final full-screen flash in RGB (0.65, 0.94, 1) with alpha `flash`. It fades quadratically over 0.6 seconds.
+- `live3d.portal_markers(world)` includes dormant seals, active ovals and the unlocked HQ arch. Portal body and ink draws identify the reserved arch in `node`. The projected shadow follows the actual terrain under the inset anchor. `walk.gate(world, obstacles, portal)` resolves a reserved approach even before unlock. `walk.gates(world, obstacles)` returns only open gates in sim order. A `Gate` has `portal`, `arch`, `at`, `front`, optional `landing`, `facing(map)` and `screen(map, project)`. A missing landing means all exits are blocked.
+
+For agent observations, indices are zero-based in `world.portals()`. Only `state_json` includes the enclosing object. `travel_targets_json` returns `None` with the menu closed and omits disabled rows.
+
+```blood
+let state = digs.state_json(world, { p => walk.dig_gate(world, s.obstacles, p) })
+let portals = digs.portals_json(world, { p => walk.dig_gate(world, s.obstacles, p) })
+let facing = player.portal_json(world, s.obstacles)
+let targets = player.travel_targets_json(world, s.obstacles, viewport, ui_scale)
+```
 
 ### Models, yards and inspection
 
@@ -90,10 +122,12 @@ Use `s.frame_with(world, pose, input, landmarks)` to add landmark batches. The c
 - `herd_ground(donkey)` returns two pens and the gate direction scaled to the flag in herd coordinates. `herd_source(building)` supplies the production-dependent herd input. `animal_mesh(kind, frame)` gives live3d geometry. `animal_cell(kind, frame, row)` gives packed RGB inks with zero transparent. `animal_atlas()` returns the complete RGBA8 sheet for offline use. The normal frame only references the atlas.
 - `s.portrait(world, kind, azimuth, size, mode)` returns an optional frame for `.Lineup(aloft)` or `.Turntable`. In a dedicated comparison scene, `s.models.prepare_parts(kind, s.hq_size)` assigns part colours before lighting. `s.animal_portrait(kind, pose, azimuth, size, tick, sculpt)` selects the 3D sculpt or sprite. `s.grove(mode, size, seconds)` supports Eye, Map, Trees, Stones, Close and Fields with against and close flags. Angles are radians. The caller sets the viewport and clears the background.
 
+- For the native landmark lineup, `s.ruin_portrait(kind, azimuth, elevation, fovy, size, seconds)` uses radians for both angles and degrees for the vertical field of view. `s.ruin_ortho(kind, ppu, anchor, size, mask, seconds)` takes pixels per unit and a top-left pixel anchor. A mask omits glow, vapour and water. `s.portal_portrait(art, angle, elevation, size)` uses degrees for both angles. All three return a `WalkFrame` with haze disabled and separate flat-ground models.
+
 ### Scripted checks
 
 Run each on a fresh `sim.World.new(7)`. These assertion-based scenarios exercise picking, simulation commands and timing. Window events, actual HUD buttons, screenshots and file output stay with the frontend.
 
 - `smoke(mut world)` walks, verifies orientation and off-centre picking, places and connects a well, waits for completion and adjusts stock targets.
-- `dig_smoke(mut world)` discovers a visible ruin, connects its dig, completes tier one, discovers another by proximity and posts tier two. With `travel = true` it selects the distant reachable ruin, checks landings, aim, return travel and the 600-tick cooldown.
-- The result is a `SmokeRun` with site, gate, optional ruin and ordered steps. Use `smoke_with(mut world, visit)` or `dig_smoke_with(mut world, travel, visit)` to observe each live checkpoint through `visit(world, step)`. A `SmokeStep` gives the stage name, tick, pose, placement preview, map-view flag and target node. Use `bill_frames(world, run, visit)` after the non-travel dig to inspect the two partial bills on a copy.
+- `dig_smoke(mut world)` discovers a visible ruin, connects its dig, completes tier one, discovers another by proximity and posts tier two. `portal_test(mut world)` is the same as `dig_smoke(mut world, true)`. It selects the distant reachable ruin, checks the dormant and unlocked markers, aim, menu cancellation, row clicks, JSON, both landings and the 600-tick cooldown.
+- The result is a `SmokeRun` with site, gate, optional ruin and ordered steps. Use `smoke_with(mut world, visit)` or `dig_smoke_with(mut world, travel, visit)` to observe each live checkpoint through `visit(world, step)`. A `SmokeStep` gives the stage name, tick, pose, placement preview, map-view flag, target node and optional `travel_from`. Restore that field on the player to reproduce the menu at a checkpoint. Use `bill_frames(world, run, visit)` after the non-travel dig to inspect the two partial bills on a copy.

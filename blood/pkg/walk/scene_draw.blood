@@ -13,7 +13,7 @@ priv fn building_phase(b: sim.Building, angle: f32) -> f32 {
     match b.kind {
         .Well => live3d.well_phase(b.work_timer)
         .Bakery => live3d.bakery_phase(b.stock.at(.Flour))
-        .DigSite => digs.phase(b)
+        .DigSite => live3d.dig_phase(if b.dig is .Some(dig) { dig.tier } else { 1 }, digs.stage_of(b))
         _ => angle
     }
 }
@@ -201,8 +201,8 @@ pub fn WalkScene.frame(mut s: WalkScene, world: sim.World, pose: WalkPose, input
     s.frame_with(world, pose, input, { _, _, _ => () })
 }
 
-/// Extension point after nature and ink, before contact shadows. Append
-/// opaque ruins then portals here and enqueue translucent dots for sorting.
+/// Extra draws between the built-in ruins and portals. Enqueue any
+/// translucent dots here for the shared back-to-front sort.
 pub fn WalkScene.frame_with(mut s: WalkScene, world: sim.World, pose: WalkPose, input: FrameInput,
                             landmarks: (mut Models, mut WalkFrame, mut Vec<Dot>) -> ()) -> WalkFrame {
     s.sync(world)
@@ -227,7 +227,9 @@ pub fn WalkScene.frame_with(mut s: WalkScene, world: sim.World, pose: WalkPose, 
     draw_sites(mut f, world, mut s, mut dots)
     draw_yards(mut f, world, s.layout, mut s.models)
     draw_scenery(mut f, world.map, s.layout, s.palette, s.obstacles, mut s.models, input.seconds)
+    draw_ruins(mut f, world, mut s.models, input.seconds, mut dots)
     landmarks(mut s.models, mut f, mut dots)
+    draw_portals(mut f, world, mut s.models, mut dots)
     actors(mut f, s, world, input, pose)
     placement(mut f, world, input.preview, mut s.models)
     draw_dots(mut f, mut dots)

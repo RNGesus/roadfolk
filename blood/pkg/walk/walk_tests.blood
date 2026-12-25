@@ -473,7 +473,7 @@ test "all four ruin footprints preserve gaps and the entrance to the shrine" {
     assert ruin_circles(.StoneRing).len() == 8
     let shrine = ruin_circles(.Shrine)
     assert shrine.len() == 66
-    let gate = rotate(axis(-std.f32.PI / 4.0), math.Vec2.new(0.0, -1.0))
+    let gate = live3d.shrine_gate()
     for (c, r) in shrine { assert length(c.sub(gate)) > r + BODY * 0.5 }
 }
 
@@ -635,7 +635,7 @@ test "dig smoke unlocks tier two, produces both bills and checks the round trip 
     })
     assert count == 3 && w.found.len() == 2
     let far = sim.World.new(7)
-    let trip = dig_smoke(mut far, true)
+    let trip = portal_test(mut far)
     assert trip.steps.any({ s => s.stage == "cooldown" }) && far.portal_cooldown == sim.PORTAL_COOLDOWN
     assert trip.steps[trip.steps.len() - 1].stage == "ruin-menu"
 }
@@ -687,4 +687,207 @@ test "walk frame separates a ghost, rising site, cached foundations and extensio
     if lineup is .Some(viewport) {
         assert viewport.draws.any({ d => d.aloft && d.lighting == .Building && d.lamp == math.Vec4.ZERO })
     }
+}
+
+test "landmark frames ground and light all four ruins and move only the floating pieces" {
+    let w = sim.World.new(7)
+    let regions = w.regions()
+    let positions = scene.node_positions(w.map)
+    let s = WalkScene.new(w, regions)
+    let seen: Vec<sim.RuinKind> = []
+    for r in w.ruins.all() {
+        if seen.contains(r.kind) { continue }
+        seen.push(r.kind)
+        let (at, yaw) = place(w.map, r)
+        let centre = point(w.map, r.node)
+        assert at.truncate() == centre.truncate() && at.z <= centre.z && at.z >= centre.z - 2.6
+        assert map_turn(w.map, r) == yaw - MODEL_YAW
+        assert s.obstacles.ruins.any({ stones => stones.node == r.node && stones.circles == live3d.ruin_colliders(w.map, r) })
+        let player = Walk.enter(w, regions, s.obstacles, positions, positions[r.node])
+        if r.kind == .Shrine {
+            let focus = at.truncate().add(rotate(axis(yaw), live3d.shrine_gate()))
+            assert player.pose.focus == focus && player.pose.pitch == 16.0 * DEG
+            assert s.obstacles.obstruction(w.map, player.pose.pos) <= 0.0
+        }
+        let a = s.frame(w, player.pose, FrameInput { size: SCREEN })
+        let count = s.models.meshes.len()
+        let b = s.frame(w, player.pose, FrameInput { size: SCREEN, seconds: 1.3 })
+        assert count == s.models.meshes.len()
+        let body = false
+        let moving = false
+        for d in a.draws {
+            if d.pass != .Ruins || d.node != .Some(r.node) { continue }
+            assert d.mesh_id < LAYOUT_BASE && d.lighting == .Scenery
+            let mesh = s.mesh(a, d.mesh_id)
+            valid(mesh)
+            assert !mesh.indices.is_empty()
+            if d.ink_hull {
+                assert d.cull_face == .Front
+            } else if d.aloft {
+                moving = moving || b.draws.any({ x => x.mesh_id == d.mesh_id && x.model != d.model })
+            } else {
+                assert d.model == model_at(at, yaw)
+                assert mesh.vertices.any({ v => v.a < 255 })
+                body = true
+            }
+        }
+        assert body && moving == (r.kind != .Shrine)
+        assert a.draws.any({ d => d.pass == .Ruins && d.node == .Some(r.node) && d.ink_hull })
+        if r.kind != .Watchtower { assert a.draws.any({ d => d.surface == .Particle(.Vapour) }) }
+        if r.kind != .StoneRing { assert a.draws.any({ d => d.surface == .Particle(.Haze) }) }
+    }
+    assert seen.len() == 4
+}
+
+test "dig frames select all twelve whole poses and change the dormant seal into a glowing portal" {
+    let w = sim.World.new(7)
+    let s = WalkScene.new(w, w.regions())
+    let ruin = w.ruins.all()[0].node
+    let portal = sim.Portal.Ruin(ruin)
+    let .Some(dormant) = gate(w, s.obstacles, portal) else {
+        assert false
+        return
+    }
+    let pose = WalkPose.enter(w, s.obstacles, ruin)
+    pose.pos = point(w.map, dormant.landing ?? dormant.front).truncate()
+    pose.look_at(w.map, dormant.at.add(math.Vec3.Z.scale(4.0)))
+    let input = FrameInput { size: SCREEN }
+    let first = s.frame(w, pose, input)
+    let dormant_id = for d in first.draws {
+        if d.pass == .Portals && d.node == .Some(dormant.arch) && !d.ink_hull && d.surface == .White { break d.mesh_id }
+    } else { std.u64.MAX }
+    assert dormant_id < LAYOUT_BASE && gates(w, s.obstacles).is_empty()
+    let seen: Vec<u64> = []
+    let active = std.u64.MAX
+    for tier in 1u8..=3 {
+        for stage in 0..4 {
+            digs.show_stage(mut w, tier, stage)
+            let id = w.dig_site(ruin) ?? sim.UNREACHABLE
+            let node = w.buildings[id].node
+            let f = s.frame(w, pose, input)
+            let i = s.models.building(.DigSite, s.hq_size) ?? std.u64.MAX
+            let a = s.models.buildings[i].1
+            assert a.frames.len() == 12
+            let expected = a.frames[(tier.to_u64() - 1) * 4 + stage]
+            assert !seen.contains(expected) && !s.mesh(f, expected).indices.is_empty()
+            seen.push(expected)
+            assert f.draws.any({ d => d.pass == .Buildings && d.node == .Some(node) && d.mesh_id == expected && d.cut == OPEN_CUT && d.lighting == .Building })
+            assert f.draws.any({ d => d.pass == .Buildings && d.node == .Some(node) && d.surface == .Shadow(a.shade) })
+            let seal = for d in f.draws {
+                if d.pass == .Portals && d.node == .Some(dormant.arch) && !d.ink_hull && d.surface == .White { break d.mesh_id }
+            } else { std.u64.MAX }
+            assert seal < LAYOUT_BASE
+            if tier == 1 && stage < 3 { assert seal == dormant_id } else {
+                if active == std.u64.MAX { active = seal }
+                assert active == seal && seal != dormant_id
+                assert f.draws.any({ d => d.surface == .Particle(.Vapour) && s.mesh(f, d.mesh_id).vertices[0].g == 255 })
+            }
+        }
+    }
+    w.portal_cooldown = sim.PORTAL_COOLDOWN
+    let recharging = s.frame(w, pose, input)
+    assert recharging.draws.any({ d => d.pass == .Portals && d.mesh_id == active })
+    let home = gates(w, s.obstacles)[0]
+    pose.pos = point(w.map, home.landing ?? home.front).truncate()
+    pose.look_at(w.map, home.at)
+    let arch = s.frame(w, pose, input)
+    assert arch.draws.any({ d => d.pass == .Portals && d.node == .Some(home.arch) && d.lighting == .Scenery })
+}
+
+test "portal landings match the Rust seed 7 snapshot and blocked rows never consume a trip" {
+    let w = sim.World.new(7)
+    let o = Obstacles.new(w)
+    let hq = sim.Portal.Headquarters(w.buildings[w.hq].node)
+    assert dig_gate(w, o, hq) == .Some(digs.Gate { arch: 2078, landing: .Some(2077) })
+    digs.show_stage(mut w, 2, 1)
+    o.refresh(w, { _ => 12.0 })
+    let open = gates(w, o)
+    assert open.len() == 6
+    let expected: [(u32, u32); 6] = [(2078,2077), (728,727), (2744,2680), (3298,3234), (596,661), (309,308)]
+    for i in 0..open.len() {
+        let g = open[i]
+        assert dig_gate(w, o, g.portal) == .Some(digs.Gate { arch: expected[i].0, landing: .Some(expected[i].1) })
+        assert length(point(w.map, expected[i].1).sub(g.at).truncate()) <= 2.0 * STEP
+    }
+    let regions = w.regions()
+    let p = WalkPose { pos: point(w.map, 2077).truncate(), focus: open[0].at.truncate() }
+    p.look_at(w.map, open[0].at.add(math.Vec3.Z.scale(4.0)))
+    let player = Walk.new(p, w.map, regions)
+    assert player.open_travel(w, o)
+    let neighbours = w.map.neighbors(open[1].arch)
+    for n in neighbours.items() { w.map.object.set(n, .Tree(sim.TREE_MATURE)) }
+    assert digs.portals_json(w, { q => dig_gate(w, o, q) }).contains("\"landing\":null")
+    if player.travel_layout(w, o, SCREEN) is .Some(menu) {
+        assert !menu.rows[0].enabled
+        let click = TravelInput { size: SCREEN, click: .Some(menu.rows[0].rect.center()) }
+        assert (player.travel_input(mut w, regions, o, click) ?? false)
+        assert player.travel_menu() && player.pose == p && w.portal_cooldown == 0
+        player.pose.yaw += std.f32.PI
+        let reason = try {
+            player.travel(mut w, regions, o, open[2].portal, 1.0)?
+            ""
+        } catch { sim.Refused { why } => why.clone() }
+        assert reason == "Move closer and look at the portal" && !player.travel_menu() && w.portal_cooldown == 0
+    } else { assert false }
+}
+
+test "landmark inspection reuses flat models and masks omit effects" {
+    let w = sim.World.new(7)
+    let s = WalkScene.new(w, w.regions())
+    let portrait = s.ruin_portrait(.HarbourLight, 0.75, 0.35, 35.0, SCREEN, 1.0)
+    assert portrait.draws.any({ d => d.pass == .Ruins && d.aloft }) && portrait.viewpoint.haze == 0.0
+    let count = s.models.meshes.len()
+    let mask = s.ruin_ortho(.HarbourLight, 4.0, SCREEN.scale(0.5), SCREEN, true, 1.0)
+    assert s.models.meshes.len() == count && !mask.draws.any({ d => d.pass == .Effects })
+    assert mask.viewpoint.projection[15] == 1.0
+    for art in [live3d.PortalArt.Arch, .Dormant, .Oval] {
+        let view = s.portal_portrait(art, 25.0, 12.0, SCREEN)
+        assert view.draws.any({ d => d.pass == .Portals && d.ink_hull })
+        assert view.draws.any({ d => d.pass == .Effects }) == (art == .Oval)
+    }
+}
+
+test "dig clearing removes plants and entire loose stones while preserving connected masonry" {
+    let geo = live3d.Geo.new()
+    // The first two faces share a corner across part IDs. Their combined
+    // span is six units even though each face spans only three.
+    for (x, grain, part) in [(0.0f32, 2.0f32, 1u8), (3.0, 2.0, 2), (0.0, 3.0, 3), (0.0, 2.0, 4), (7.0, 2.0, 5)] {
+        let y = if part == 4 { 2.0f32 } else { 0.0 }
+        for (u, v) in [(0.0f32, 0.0f32), (3.0, 0.0), (0.0, 1.0)] {
+            geo.indices.push(geo.vertices.len().to_u32())
+            geo.vertices.push(scene.SceneLitVertex { x: x + u, y: y + v, a: part, nw: grain })
+        }
+    }
+    clear_ground(mut geo, { p => p.x < 4.0 })
+    assert geo.indices == [0u32, 1, 2, 3, 4, 5, 12, 13, 14]
+}
+
+test "reserved approaches and landings remain in return range across the Rust seed sweep" {
+    let count: u64 = 0
+    let fronts: u64 = 0
+    for i in 1..=63 {
+        let seed: u64 = if i <= 60 { i } else { [71u64, 116, 946][i - 61] }
+        let w = sim.World.new(seed)
+        let o = Obstacles.new(w)
+        let portals: Vec<sim.Portal> = [.Headquarters(w.buildings[w.hq].node)]
+        for r in w.ruins.all() { portals.push(.Ruin(r.node)) }
+        for p in portals {
+            if gate(w, o, p) is .Some(g) && g.landing is .Some(n) {
+                count += 1
+                if n == g.front { fronts += 1 }
+                let base = point(w.map, g.arch).truncate()
+                assert w.ruins.blocks(g.arch) && w.map.at(n) == .None
+                assert length(g.at.truncate().sub(base)) < STEP && o.obstruction(w.map, g.at.truncate()) <= 0.0
+                assert length(g.at.truncate().sub(point(w.map, n).truncate())) <= 2.0 * STEP
+                assert o.obstruction(w.map, point(w.map, n).truncate()) <= 0.0
+                let feet: f32 = if p is .Headquarters(_) { 11.45 } else { 4.0 }
+                for sign in [1.0f32, -1.0] {
+                    let across = perp(g.facing(w.map)).scale(sign)
+                    assert o.obstruction(w.map, base.add(across.scale(4.0))) <= 0.0
+                    assert o.obstruction(w.map, g.at.truncate().add(across.scale(feet))) <= 0.0
+                }
+            } else { assert false }
+        }
+    }
+    assert fronts * 100 >= count * 98
 }

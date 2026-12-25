@@ -1,0 +1,318 @@
+/// The sim owns unlocks and the shared timer. Walk owns approach clearance,
+/// aim, menu hit testing and arrival. All views use live3d's marker anchors.
+namespace walk
+
+@derive(Copy)
+pub struct Gate {
+    pub portal: sim.Portal
+    pub arch: u32
+    pub at: math.Vec3
+    pub front: u32
+    pub landing: Option<u32>
+}
+
+pub fn Gate.facing(g: Gate, map: sim.Map) -> math.Vec2 {
+    live3d.unit2(point(map, g.front).sub(point(map, g.arch)).truncate())
+}
+
+pub fn Gate.screen(g: Gate, map: sim.Map, project: u32 -> math.Vec2) -> math.Vec2 {
+    let .Some(tri) = face(map, g.at.truncate()) else { return project(g.arch) }
+    let pos = math.Vec2.ZERO
+    for (n, w) in tri { pos = pos.add(project(n).scale(w)) }
+    pos
+}
+
+priv fn landing(map: sim.Map, o: Obstacles, arch: u32, front: u32) -> Option<u32> {
+    let dir = for i in 0..6 { if map.neighbor(arch, i) == .Some(front) { break i } } else { return .None }
+    let base = point(map, arch).truncate()
+    for turn in [0u64, 1, 5, 2, 4, 3] {
+        let .Some(n) = map.neighbor(arch, (dir + turn) % 6) else { continue }
+        if map.at(n) != .None { continue }
+        let dest = point(map, n).truncate()
+        let open = for i in 1..=8 {
+            if o.obstruction(map, base.lerp(dest, i.to_f32() / 8.0)) > 0.0 { break false }
+        } else { true }
+        if open { return .Some(n) }
+    }
+    .None
+}
+
+priv fn approach(map: sim.Map, o: Obstacles, marker: live3d.PortalMarker) -> Gate {
+    Gate { portal: marker.portal, arch: marker.arch, at: marker.at, front: marker.front,
+        landing: landing(map, o, marker.arch, marker.front) }
+}
+
+/// Also resolves reserved approaches before the first unlock. An absent
+/// approach and an existing gate with all landings blocked are distinct.
+pub fn gate(world: sim.World, o: Obstacles, portal: sim.Portal) -> Option<Gate> {
+    for marker in live3d.portal_markers(world) {
+        if marker.portal == portal { return .Some(approach(world.map, o, marker)) }
+    }
+    // The map omits HQ altogether until a ruin has opened.
+    let .Headquarters(hq) = portal else { return .None }
+    if hq != world.buildings[world.hq].node { return .None }
+    let .Some(arch) = world.ruins.hq_arch() else { return .None }
+    let map = world.map
+    let base = point(map, arch)
+    let out = base.sub(point(map, hq)).truncate()
+    let inset = (length(out) - (if world.hq_size() == .Castle { 31.0 } else { 23.0 })).max(0.0)
+    let p = base.truncate().sub(live3d.unit2(out).scale(inset))
+    let at = if surface(map, p).is_some() && water(map, p).is_none() { grounded(map, p) } else { base }
+    let best = std.f32.MIN
+    let front = arch
+    for d in 0..6 {
+        let .Some(n) = map.neighbor(arch, d) else { continue }
+        let score = point(map, n).sub(base).truncate().dot(out)
+        if score >= best {
+            best = score
+            front = n
+        }
+    }
+    if front == arch { return .None }
+    .Some(Gate { portal, arch, at, front, landing: landing(map, o, arch, front) })
+}
+
+pub fn dig_gate(world: sim.World, o: Obstacles, portal: sim.Portal) -> Option<digs.Gate> {
+    gate(world, o, portal).map({ move g => digs.Gate { arch: g.arch, landing: g.landing } })
+}
+
+pub fn gates(world: sim.World, o: Obstacles) -> Vec<Gate> {
+    let open: Vec<Gate> = []
+    for m in live3d.portal_markers(world) {
+        if m.art != .Dormant { open.push(approach(world.map, o, m)) }
+    }
+    open
+}
+
+priv fn portal_name(world: sim.World, portal: sim.Portal) -> str {
+    if portal is .Ruin(n) && world.ruins.at(n) is .Some(r) { return r.name.clone() }
+    "Headquarters"
+}
+
+pub fn Walk.nearby(w: Walk, world: sim.World, o: Obstacles) -> Option<Gate> {
+    let nearest: Option<live3d.PortalMarker> = .None
+    let best = std.f32.MAX
+    for m in live3d.portal_markers(world) {
+        if m.art == .Dormant { continue }
+        let d = length(w.pose.pos.sub(m.at.truncate()))
+        if d <= 2.0 * STEP && d < best {
+            best = d
+            nearest = .Some(m)
+        }
+    }
+    nearest.map({ move m => approach(world.map, o, m) })
+}
+
+pub fn Walk.aiming(w: Walk, world: sim.World, o: Obstacles, g: Gate) -> bool {
+    let cam = w.pose.camera(world.map, math.Vec2.ONE)
+    let delta = g.at.add(math.Vec3.Z.scale(4.0)).sub(cam.eye)
+    let along = delta.dot(cam.forward)
+    along > 0.0 && delta.sub(cam.forward.scale(along)).length() <= 4.5 &&
+        o.hit(world.map, cam.eye, cam.forward, along - 1.0).is_none()
+}
+
+pub fn Walk.travel_menu(w: Walk) -> bool { w.travel_from.is_some() }
+
+pub fn Walk.open_travel(mut w: Walk, world: sim.World, o: Obstacles) -> bool {
+    if world.portal_cooldown != 0 { return false }
+    w.travel_from = .None
+    w.drag = .None
+    if w.nearby(world, o) is .Some(g) && w.aiming(world, o, g) { w.travel_from = .Some(g.portal) }
+    w.travel_menu()
+}
+
+pub fn Walk.travel(mut w: Walk, mut world: sim.World, regions: sim.Regions, o: Obstacles, to: sim.Portal, now: f32) fails { sim.Refused } {
+    let .Some(from) = w.travel_from else { fail sim.Refused { why: "Look at a portal first" } }
+    w.travel_from = .None
+    if !(w.nearby(world, o) is .Some(g) && g.portal == from && w.aiming(world, o, g)) {
+        fail sim.Refused { why: "Move closer and look at the portal" }
+    }
+    let .Some(dest) = gate(world, o, to) else { fail sim.Refused { why: "No room for this portal" } }
+    let .Some(n) = dest.landing else { fail sim.Refused { why: "No clear landing" } }
+    world.apply(.Travel { from, to })?
+    w.pose.pos = point(world.map, n).truncate()
+    w.pose.yaw = angle(w.pose.pos.sub(dest.at.truncate()))
+    w.pose.pitch = 0.0
+    w.notice = Notice.new(regions.at(n))
+    w.found = .None
+    w.arrived = .Some(now)
+}
+
+pub fn Walk.arrival_alpha(w: Walk, now: f32) -> f32 {
+    let .Some(start) = w.arrived else { return 0.0 }
+    let fade = (1.0 - (now - start) / 0.6).clamp(0.0, 1.0)
+    fade * fade
+}
+
+pub fn Walk.travel_prompt(w: Walk, world: sim.World, o: Obstacles, height: f32) -> Option<Banner> {
+    if w.travel_menu() { return .None }
+    let .Some(g) = w.nearby(world, o) else { return .None }
+    if !w.aiming(world, o, g) { return .None }
+    let secs = (world.portal_cooldown.to_u64() + sim.TICKS_PER_SECOND.to_u64() - 1) / sim.TICKS_PER_SECOND.to_u64()
+    let text = if secs == 0 { "E  Travel" } else { "Ready in ${secs}s" }
+    .Some(Banner { text, under: .Some(portal_name(world, g.portal)), alpha: 1.0, y: height * 0.65 })
+}
+
+@derive(Copy)
+pub struct TravelRect {
+    pub x: f32
+    pub y: f32
+    pub w: f32
+    pub h: f32
+}
+
+pub fn TravelRect.center(r: TravelRect) -> math.Vec2 { math.Vec2.new(r.x + 0.5 * r.w, r.y + 0.5 * r.h) }
+pub fn TravelRect.contains(r: TravelRect, p: math.Vec2) -> bool {
+    p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h
+}
+
+pub struct TravelRow {
+    pub rect: TravelRect
+    pub portal: sim.Portal
+    pub index: u64
+    pub title: str
+    pub enabled: bool
+}
+
+pub struct TravelMenu {
+    pub panel: TravelRect
+    pub scale: f32
+    pub rows: Vec<TravelRow> = []
+}
+
+pub fn Walk.travel_layout(w: Walk, world: sim.World, o: Obstacles, size: math.Vec2, ui: f32 = 1.0) -> Option<TravelMenu> {
+    let .Some(from) = w.travel_from else { return .None }
+    let portals = world.portals()
+    let h = 84.0 + 36.0 * portals.len().saturating_sub(1).to_f32()
+    let scale = ui.min(size.x / 380.0).min(size.y / (h + 20.0))
+    let panel = TravelRect { x: size.x * 0.5 - 180.0 * scale, y: (size.y - h * scale) * 0.5, w: 360.0 * scale, h: h * scale }
+    let menu = TravelMenu { panel, scale }
+    let open = gates(world, o)
+    for i in 0..portals.len() {
+        let portal = portals[i]
+        if portal == from { continue }
+        let enabled = open.any({ g => g.portal == portal && g.landing.is_some() })
+        let title = portal_name(world, portal)
+        let rect = TravelRect { x: panel.x + 16.0 * scale, y: panel.y + (44.0 + 36.0 * menu.rows.len().to_f32()) * scale,
+            w: 328.0 * scale, h: 28.0 * scale }
+        menu.rows.push(TravelRow { rect, portal, index: i, title, enabled })
+    }
+    .Some(menu)
+}
+
+@derive(Copy)
+pub struct TravelInput {
+    pub size: math.Vec2
+    pub ui: f32 = 1.0
+    pub now: f32 = 0.0
+    pub open: bool = false
+    pub cancel: bool = false
+    pub click: Option<math.Vec2> = .None
+}
+
+/// A modal click is consumed even if it misses the rows or a landing is blocked.
+pub fn Walk.travel_input(mut w: Walk, mut world: sim.World, regions: sim.Regions, o: Obstacles, input: TravelInput) -> bool fails { sim.Refused } {
+    if !w.travel_menu() { return input.open && w.open_travel(world, o) }
+    if input.cancel {
+        w.travel_from = .None
+    } else if input.click is .Some(p) && w.travel_layout(world, o, input.size, input.ui) is .Some(menu) {
+        for row in menu.rows {
+            if row.enabled && row.rect.contains(p) {
+                w.travel(mut world, regions, o, row.portal, input.now)?
+                break
+            }
+        }
+    }
+    true
+}
+
+pub fn Walk.portal_json(w: Walk, world: sim.World, o: Obstacles) -> str {
+    let near = "null"
+    let facing = "null"
+    if w.nearby(world, o) is .Some(g) {
+        let portals = world.portals()
+        for i in 0..portals.len() { if portals[i] == g.portal { near = "$i" } }
+        if w.aiming(world, o, g) { facing = near.clone() }
+    }
+    "\"atPortal\":$near,\"facingPortal\":$facing,\"portalMenu\":${w.travel_menu()}"
+}
+
+pub fn Walk.travel_targets_json(w: Walk, world: sim.World, o: Obstacles, size: math.Vec2, ui: f32 = 1.0) -> Option<str> {
+    let .Some(menu) = w.travel_layout(world, o, size, ui) else { return .None }
+    let rows: Vec<str> = []
+    for row in menu.rows {
+        if !row.enabled { continue }
+        let c = row.rect.center()
+        rows.push("{\"portal\":${row.index},\"x\":${c.x},\"y\":${c.y}}")
+    }
+    .Some("\"travelTargets\":[${std.text.join(rows, ",")}]")
+}
+
+@derive(Copy)
+priv struct PortalMesh {
+    art: live3d.PortalArt
+    at: math.Vec3
+    yaw: f32
+    ids: ModelIds
+    shade: Option<u64>
+}
+
+priv fn Models.portal(mut bank: Models, art: live3d.PortalArt, at: math.Vec3, yaw: f32, build: () -> live3d.Geo) -> u64 {
+    for i in 0..bank.portals.len() {
+        let p = bank.portals[i]
+        if p.art == art && p.at == at && p.yaw == yaw { return i }
+    }
+    let g = build()
+    let shade: Option<u64> = if at == math.Vec3.ZERO { .None } else { .Some(bake_shadow(mut bank, g)) }
+    let ids = bake_stone(mut bank, g, if art == .Arch { 0.42 } else { 0.15 }, false)
+    let index = bank.portals.len()
+    bank.portals.push(PortalMesh { art, at, yaw, ids, shade })
+    index
+}
+
+priv fn PortalMesh.draw(p: PortalMesh, mut f: WalkFrame, node: Option<u32>, mut dots: Vec<Dot>) {
+    let ink: Vec<InstanceParams> = []
+    let model = live3d.landmark_frame(p.at, if node.is_some() { MODEL_YAW } else { 0.0 })
+    stone_draw(mut f, mut ink, p.ids, .Portals, node, model)
+    for d in ink { f.draws.push(d.clone()) }
+    let c = f.camera
+    glow_dots(mut dots, p.art.glow(live3d.landmark_frame(p.at, p.yaw), c.eye, c.eye.add(c.forward)))
+}
+
+priv fn draw_portals(mut f: WalkFrame, world: sim.World, mut bank: Models, mut dots: Vec<Dot>) {
+    for m in live3d.portal_markers(world) {
+        if !f.visible(m.at) { continue }
+        let id = bank.portal(m.art, m.at, m.yaw) { m.geometry(world.map) }
+        let p = bank.portals[id]
+        if p.shade is .Some(shade) {
+            let below = (surface(world.map, m.at.truncate()) ?? (m.arch, 0.0)).0
+            shadow(mut f, .Portals, world.map, m.at, below, 0.0, bank, shade)
+        }
+        p.draw(mut f, .Some(m.arch), mut dots)
+    }
+}
+
+/// Orthographic lineup angles are in degrees. Play uses terrain-fitted
+/// models, while these studies keep the portal in its own local frame.
+pub fn WalkScene.portal_portrait(mut s: WalkScene, art: live3d.PortalArt, angle: f32, elevation: f32, size: math.Vec2) -> WalkFrame {
+    let (height, span): (f32, f32) = match art {
+        .Arch => (10.0, 31.0)
+        _ if elevation < 15.0 => (5.25, 14.0)
+        _ => (4.55, 13.85)
+    }
+    let target = math.Vec3.Z.scale(height)
+    let e = elevation * DEG
+    let eye = target.add(axis(angle * DEG).scale(e.cos()).extend(e.sin()).scale(75.0))
+    let f = inspection_view(eye, target, size, span, 1.0, 160.0, 0, s.revision, true)
+    f.viewpoint.sun = live3d.SUN
+    f.viewpoint.haze = 0.0
+    let ground = Mesh {}
+    ground.face3([math.Vec3.new(-45.0, -45.0, 0.0), math.Vec3.new(45.0, -45.0, 0.0),
+        math.Vec3.new(45.0, 45.0, 0.0), math.Vec3.new(-45.0, 45.0, 0.0)], rgb(171, 183, 166))
+    f.append(.Terrain, move ground)
+    let id = s.models.portal(art, math.Vec3.ZERO, 0.0) { art.geometry({ _ => 0.0 }) }
+    let dots: Vec<Dot> = []
+    s.models.portals[id].draw(mut f, .None, mut dots)
+    draw_dots(mut f, mut dots)
+    f
+}
