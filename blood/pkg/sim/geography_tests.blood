@@ -1,0 +1,42 @@
+/// Regions and ruins as the Rust version derives them.
+namespace sim
+
+/// Which region every node is in, as one number.
+priv fn region_hash(r: Regions, nodes: u32) -> u64 {
+    let h: u64 = 0
+    for n in 0..nodes { h = h.wrapping_mul(31).wrapping_add(r.at(n).to_u64()) }
+    h
+}
+
+test "geography: seed 7 on 128 has Rust's regions and ruins" {
+    let w = World.with_size(7, 128)
+    let r = w.regions()
+    let names: [str; 6] = ["Dorrina's Hold", "Harrola's Shore", "Hartriren Heights", "The Fendola Forest", "Arra Fields", "Plains of Arlimor"]
+    let anchors: [u32; 6] = [8256, 14306, 9400, 10932, 10635, 254]
+    assert r.all().len() == 6
+    for i in 0..6u64 { assert r.all()[i].name == names[i] && r.all()[i].anchor == anchors[i] }
+    assert region_hash(r, w.map.len()) == 3669380883261141374
+    let ruins = w.ruins.all()
+    let titles: [str; 5] = ["the Beacon of Harrola", "the Tower of Hartriren", "the Shrine of Fendola", "the Stones of Arra", "the Stones of Arlimor"]
+    let nodes: [u32; 5] = [10332, 9140, 15024, 1173, 1638]
+    let arches: [u32; 5] = [10075, 8885, 14510, 1177, 1634]
+    assert ruins.len() == 5
+    for i in 0..5u64 { assert ruins[i].name == titles[i] && ruins[i].node == nodes[i] && ruins[i].arch == .Some(arches[i]) }
+    assert ruins[3].variant == 0 && ruins[4].variant == 1 && ruins[2].footprint.len() == 24
+    assert w.ruins.hq_arch() == .Some(8254)
+}
+
+test "geography: smaller maps agree too" {
+    let a = World.new(4)
+    assert region_hash(a.regions(), a.map.len()) == 1349944716656392717 && a.ruins.hq_arch() == .Some(2078)
+    let b = World.new(8)
+    assert region_hash(b.regions(), b.map.len()) == 3551694719175186902 && b.ruins.hq_arch() == .Some(2078)
+}
+
+test "ruins: footprints and arches stay clear of building" {
+    let w = World.new(7)
+    for r in w.ruins.all() {
+        for n in r.footprint { assert w.ruins.blocks_road(n) && !w.can_place_flag(n) && w.max_size_at(n) is .None }
+        if r.arch is .Some(n) { assert w.ruins.blocks(n) && !w.ruins.blocks_road(n) && !w.can_place_flag(n) }
+    }
+}

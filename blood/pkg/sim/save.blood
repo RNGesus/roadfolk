@@ -1,0 +1,771 @@
+/// Saving and loading a `World`: a compact binary encoding of the whole simulation state, byte for
+/// byte the Rust version's. A loaded world continues exactly as the saved one would have (same ticks,
+/// same random draws).
+///
+/// Layout: the magic `RFWORLD`, the format version, an FNV-1a hash of the body, then the body.
+/// Integers are LEB128 varints (signed ones zig-zagged), so the mostly small numbers take a byte or
+/// two each. Enums are stored as their position in a fixed list; bump `SAVE_FORMAT` whenever a stored
+/// type or the order of `WARES` / `KINDS` changes, and old saves are refused cleanly instead of
+/// loading as garbage.
+///
+/// State added since format 1 goes in optional sections after the format-1 body, each written only
+/// when it holds something. A world without such state saves exactly as format 1 did, and a save that
+/// lacks a section loads with its default. A later section needs the ones before it, so they are
+/// written (empty if need be) whenever a later one is. Sections so far:
+/// 1. Carriers queued at full flags (`Flag.waiting`).
+/// 2. Ruins found (`World.found`) and dig sites (`Building.dig`). Ruins themselves are derived on
+///    load, so a found ruin or dig site whose ruin is no longer there is dropped.
+/// 3. Remaining portal cooldown in ticks. Portal locations still come from digs. Written as 0 when
+///    there is none but a later section follows.
+/// 4. Workers walking in to finished trade buildings (`World.recruits`), each as its building and
+///    walker. A save without it has none; tools already on the road to, or in the stock of, an
+///    unstaffed building still staff it on arrival, as they did before.
+namespace sim
+
+/// Version of the encoding. Saves of any other version are refused.
+pub const SAVE_FORMAT: u32 = 1
+priv const SAVE_MAGIC: [u8; 7] = b"RFWORLD"
+/// Magic, format version and body hash.
+priv const SAVE_HEAD: u64 = 19
+
+@derive(Eq, Show)
+pub enum LoadError {
+    /// Not a world save at all.
+    NotASave
+    /// A save from another version of the game.
+    Version { found: u32 }
+    /// Damaged or cut short.
+    Corrupt { what: str }
+}
+
+/// What to tell the player.
+pub fn LoadError.message(e: LoadError) -> str {
+    match e {
+        .NotASave => "not a Roadfolk save"
+        .Version(v) => "saved by another version of the game (format $v, this one reads $SAVE_FORMAT)"
+        .Corrupt(what) => "the save is damaged ($what)"
+    }
+}
+
+priv fn corrupt(what: str) -> LoadError { .Corrupt(what.clone()) }
+
+/// The whole simulation state as bytes (see the top of this file for the layout).
+pub fn World.to_bytes(w: World) -> Vec<u8> {
+    let body: Vec<u8> = Vec.with_capacity(w.map.len().to_u64() * 7)
+    write_world(mut body, w)
+    let out: Vec<u8> = Vec.with_capacity(body.len() + SAVE_HEAD)
+    out.push_bytes(SAVE_MAGIC)
+    out.push_u32_le(SAVE_FORMAT)
+    out.push_u64_le(fnv_bytes(body))
+    out.push_bytes(body)
+    out
+}
+
+priv fn has_save_head(bytes: [u8], len: u64) -> bool { bytes.len() >= len && bytes[0..7] == SAVE_MAGIC[..] }
+
+priv fn word_le(bytes: [u8], from: u64, len: u64) -> u64 {
+    let v: u64 = 0
+    for i in 0..len { v |= bytes[from + i].to_u64() << (8 * i) }
+    v
+}
+
+/// The format version of a world save, without decoding it (`None` if it is not one).
+pub fn save_format_of(bytes: [u8]) -> Option<u32> { if has_save_head(bytes, 11) { .Some(word_le(bytes, 7, 4).to_u32()) } else { .None } }
+
+/// A world saved with `World.to_bytes`.
+pub fn World.from_bytes(bytes: [u8]) -> World fails { LoadError } {
+    if !has_save_head(bytes, SAVE_HEAD) { fail LoadError.NotASave }
+    let version = word_le(bytes, 7, 4).to_u32()
+    if version != SAVE_FORMAT { fail LoadError.Version(version) }
+    if fnv_bytes(bytes[SAVE_HEAD..]) != word_le(bytes, 11, 8) { fail corrupt("checksum mismatch") }
+    let r = SaveReader { data: bytes, pos: SAVE_HEAD }
+    let w = read_world(mut r)?
+    if r.more() { fail corrupt("trailing bytes") }
+    validate_world(w)?
+    w.ruins = Ruins.from_loaded(w)
+    // Found ruins and digs refer to ruins by centre node; drop those the map no longer has.
+    let centres: Vec<u32> = []
+    for ruin in w.ruins.all() { centres.push(ruin.node) }
+    w.found.retain { n => centres.contains(n) }
+    for i in 0..w.buildings.len() {
+        if w.buildings[i].dig is .Some(d) && !centres.contains(d.ruin) { w.buildings[i].dig = .None }
+    }
+    w
+}
+
+// ----------------------------------------------------------------- writing
+
+priv fn put(mut out: Vec<u8>, v: u64) {
+    let rest = v
+    while rest > 0x7f {
+        out.push((rest & 0x7f).to_u8() | 0x80)
+        rest >>= 7
+    }
+    out.push(rest.to_u8())
+}
+
+priv fn put32(mut out: Vec<u8>, v: u32) { put(mut out, v.to_u64()) }
+
+priv fn put_bool(mut out: Vec<u8>, v: bool) { out.push(if v { 1 } else { 0 }) }
+
+/// `None` as 0, `Some(v)` as `v + 1`.
+priv fn put_opt(mut out: Vec<u8>, v: Option<u32>) {
+    put(mut out, match v {
+        .Some(x) => x.to_u64() + 1
+        .None => 0
+    })
+}
+
+priv fn put_stock(mut out: Vec<u8>, s: Stock) {
+    for v in s.n { put32(mut out, v) }
+}
+
+priv fn put_list(mut out: Vec<u8>, xs: [u32]) {
+    put(mut out, xs.len())
+    for x in xs { put32(mut out, x) }
+}
+
+priv fn put_walker(mut out: Vec<u8>, k: Walker) {
+    put32(mut out, k.pos)
+    put_opt(mut out, k.next)
+    put32(mut out, k.step)
+    put_list(mut out, k.ahead())
+}
+
+priv fn write_map(mut out: Vec<u8>, m: Map) {
+    put32(mut out, m.w)
+    put32(mut out, m.h)
+    for i in 0..m.len() {
+        let height = m.height[i].to_i64()
+        put(mut out, ((height << 1) ^ (height >> 63)).to_u64())
+        out.push(match m.terrain[i] {
+            .Water => 0
+            .Grass => 1
+            .Mountain => 2
+        })
+        match m.at(i) {
+            .None => out.push(0)
+            .Tree(age) => put_tagged(mut out, 1, age)
+            .Rock(amount) => {
+                out.push(2)
+                out.push(amount)
+            }
+            .Field(age) => put_tagged(mut out, 3, age)
+            .Flag(f) => put_tagged(mut out, 4, f)
+            .Building(b) => put_tagged(mut out, 5, b)
+        }
+        put_opt(mut out, m.road[i])
+        out.push(m.resource[i].kind.index().to_u8())
+        out.push(m.resource[i].amount)
+    }
+}
+
+priv fn put_tagged(mut out: Vec<u8>, tag: u8, v: u32) {
+    out.push(tag)
+    put32(mut out, v)
+}
+
+priv fn write_building(mut out: Vec<u8>, b: Building) {
+    put(mut out, b.kind.index())
+    put32(mut out, b.node)
+    put32(mut out, b.flag)
+    match b.state {
+        .Construction { delivered, progress } => {
+            out.push(0)
+            put_stock(mut out, delivered)
+            put32(mut out, progress)
+        }
+        .Active => out.push(1)
+    }
+    put_stock(mut out, b.stock)
+    put_stock(mut out, b.incoming)
+    put(mut out, b.output.len())
+    for ware in b.output { put(mut out, ware.idx()) }
+    put_bool(mut out, b.staffed)
+    put_opt(mut out, b.worker)
+    put32(mut out, b.work_timer)
+    put32(mut out, b.cycles)
+    put_bool(mut out, b.exhausted)
+}
+
+priv fn write_carrier(mut out: Vec<u8>, c: Carrier) {
+    put32(mut out, c.road)
+    put_walker(mut out, c.walker)
+    put(mut out, c.idx)
+    match c.job {
+        .Joining => out.push(0)
+        .Idle => out.push(1)
+        .ToMiddle => out.push(2)
+        .Fetch { end, good } => {
+            out.push(3)
+            put(mut out, end)
+            put32(mut out, good)
+        }
+        .Deliver(end) => {
+            out.push(4)
+            put(mut out, end)
+        }
+    }
+    put_opt(mut out, c.carrying)
+    put_bool(mut out, c.donkey)
+}
+
+priv fn write_worker(mut out: Vec<u8>, k: Worker) {
+    put32(mut out, k.building)
+    put(mut out, k.kind.index())
+    put_walker(mut out, k.walker)
+    out.push(k.state.index().to_u8())
+    put32(mut out, k.timer)
+    put_opt(mut out, match k.carrying {
+        .Some(ware) => .Some(ware.idx().to_u32())
+        .None => .None
+    })
+    put_opt(mut out, k.target)
+    put_opt(mut out, k.prey)
+}
+
+priv fn write_world(mut out: Vec<u8>, w: World) {
+    put(mut out, w.seed)
+    put(mut out, w.tick)
+    put(mut out, w.rng.state())
+    write_map(mut out, w.map)
+    put(mut out, w.flags.len())
+    for f in w.flags {
+        put32(mut out, f.node)
+        put_list(mut out, f.goods)
+        put_list(mut out, f.roads)
+        put_opt(mut out, f.building)
+    }
+    put(mut out, w.roads.len())
+    for r in w.roads {
+        put_list(mut out, r.path)
+        put32(mut out, r.ends[0])
+        put32(mut out, r.ends[1])
+        put32(mut out, r.carrier)
+        put_opt(mut out, r.donkey)
+        put32(mut out, r.load)
+    }
+    put(mut out, w.buildings.len())
+    for b in w.buildings { write_building(mut out, b) }
+    put(mut out, w.carriers.len())
+    for c in w.carriers { write_carrier(mut out, c) }
+    put(mut out, w.workers.len())
+    for k in w.workers { write_worker(mut out, k) }
+    put(mut out, w.goods.len())
+    for i in 0..w.goods.len() {
+        let g = w.goods.vals[i]
+        put32(mut out, w.goods.ids[i])
+        put(mut out, g.ware.idx())
+        put_opt(mut out, g.flag)
+        put_opt(mut out, g.dest)
+        put_opt(mut out, g.next_road)
+        put_bool(mut out, g.reserved)
+    }
+    put(mut out, w.animals.len())
+    for i in 0..w.animals.len() {
+        let a = w.animals.vals[i]
+        put32(mut out, w.animals.ids[i])
+        put_walker(mut out, a.walker)
+        put_bool(mut out, a.hunted)
+        put32(mut out, a.timer)
+    }
+    // Reserved nodes are few: store their indices.
+    let reserved: Vec<u32> = []
+    for n in 0..w.map.len() {
+        if w.reserved[n] { reserved.push(n) }
+    }
+    put_list(mut out, reserved)
+    put32(mut out, w.hq)
+    put_stock(mut out, w.produced)
+    put_stock(mut out, w.stock_target)
+    put_stock(mut out, w.stored_now)
+    put32(mut out, w.next_good)
+    put32(mut out, w.next_animal)
+    write_sections(mut out, w)
+}
+
+/// The optional sections, up to the last one that holds something.
+priv fn write_sections(mut out: Vec<u8>, w: World) {
+    let queues = w.flags.count({ f => !f.waiting.is_empty() })
+    let digs = w.buildings.count({ b => b.dig is .Some(_) })
+    let recruiting = !w.recruits.is_empty()
+    let cooling = w.portal_cooldown > 0 || recruiting
+    let digging = !w.found.is_empty() || digs > 0 || cooling
+    // Section 1: queues at full flags, as (flag, carriers in arrival order).
+    if queues > 0 || digging {
+        put(mut out, queues)
+        for i in 0..w.flags.len() {
+            if w.flags[i].waiting.is_empty() { continue }
+            put(mut out, i)
+            put_list(mut out, w.flags[i].waiting)
+        }
+    }
+    // Section 2: ruin centres found, then dig sites as (building, ruin centre, tier). Whether a
+    // site's tier is finished is its building's state.
+    if digging {
+        put_list(mut out, w.found)
+        put(mut out, digs)
+        for i in 0..w.buildings.len() {
+            let .Some(d) = w.buildings[i].dig else { continue }
+            put(mut out, i)
+            put32(mut out, d.ruin)
+            out.push(d.tier)
+        }
+    }
+    // Section 3: the portal cooldown.
+    if cooling { put32(mut out, w.portal_cooldown) }
+    // Section 4: workers walking in, as (building, walker).
+    if recruiting {
+        put(mut out, w.recruits.len())
+        for k in w.recruits {
+            put32(mut out, k.building)
+            put_walker(mut out, k.walker)
+        }
+    }
+}
+
+// ----------------------------------------------------------------- reading
+
+priv struct SaveReader {
+    data: [u8]
+    pos: u64
+}
+
+/// There are bytes left.
+priv fn SaveReader.more(r: SaveReader) -> bool { r.pos < r.data.len() }
+
+priv fn SaveReader.byte(mut r: SaveReader) -> u8 fails { LoadError } {
+    if !r.more() { fail corrupt("cut short") }
+    let b = r.data[r.pos]
+    r.pos += 1
+    b
+}
+
+priv fn SaveReader.word(mut r: SaveReader) -> u64 fails { LoadError } {
+    let v: u64 = 0
+    for i in 0..10u64 {
+        let b = r.byte()?
+        v |= (b & 0x7f).to_u64() << (7 * i)
+        if b & 0x80 == 0 { return v }
+    }
+    fail corrupt("number too long")
+}
+
+priv fn SaveReader.num(mut r: SaveReader) -> u32 fails { LoadError } {
+    let v = r.word()?
+    if v > std.u32.MAX_U64 { fail corrupt("number out of range") }
+    v.to_u32()
+}
+
+priv fn SaveReader.flag(mut r: SaveReader) -> bool fails { LoadError } {
+    match r.byte()? {
+        0 => false
+        1 => true
+        _ => fail corrupt("flag byte")
+    }
+}
+
+priv fn SaveReader.opt(mut r: SaveReader) -> Option<u32> fails { LoadError } {
+    let v = r.word()?
+    if v == 0 { return .None }
+    if v - 1 > std.u32.MAX_U64 { fail corrupt("number out of range") }
+    .Some((v - 1).to_u32())
+}
+
+/// A list length, checked against what is left (every item takes at least one byte).
+priv fn SaveReader.count(mut r: SaveReader) -> u64 fails { LoadError } {
+    let n = r.word()?
+    if n > r.data.len() - r.pos { fail corrupt("list length") }
+    n
+}
+
+priv fn SaveReader.nums(mut r: SaveReader) -> Vec<u32> fails { LoadError } {
+    let n = r.count()?
+    let out: Vec<u32> = Vec.with_capacity(n)
+    for _ in 0..n { out.push(r.num()?) }
+    out
+}
+
+priv fn SaveReader.stock(mut r: SaveReader) -> Stock fails { LoadError } {
+    let s = NO_STOCK
+    for i in 0..WARE_COUNT { s.n[i] = r.num()? }
+    s
+}
+
+priv fn ware_at(i: u32) -> Ware fails { LoadError } {
+    if i >= WARE_COUNT { fail corrupt("ware") }
+    WARES[i]
+}
+
+priv fn SaveReader.kind(mut r: SaveReader) -> BuildingKind fails { LoadError } {
+    let i = r.num()?
+    if i >= KIND_COUNT { fail corrupt("building kind") }
+    KINDS[i]
+}
+
+/// A road end: 0 or 1.
+priv fn SaveReader.end(mut r: SaveReader) -> u64 fails { LoadError } {
+    let e = r.word()?
+    if e > 1 { fail corrupt("road end") }
+    e
+}
+
+priv fn SaveReader.walker(mut r: SaveReader) -> Walker fails { LoadError } {
+    let k = Walker.new(r.num()?)
+    k.next = r.opt()?
+    k.step = r.num()?
+    k.path = r.nums()?
+    k
+}
+
+/// The smallest map side a save may have. Loading regenerates the map from the seed to place the
+/// ruins (`Ruins.from_loaded`), and `Map.generate` needs room for the start's hill 12 nodes from the
+/// centre: smaller maps can make it trap. New games are at least 64 a side.
+priv const MIN_MAP_SIDE: u32 = 25
+priv const MAX_MAP_SIDE: u32 = 4096
+
+/// The largest height, up or down, a save may hold. New maps run from 2 to about 31. Within this
+/// bound, the height differences and sums the game compares can't overflow.
+pub const MAX_HEIGHT: i64 = 4096
+
+/// Deposits in the order saves store them. Like `WARES` and `KINDS`, only append.
+pub const DEPOSITS: [Deposit; 6] = [.None, .Fish, .Coal, .Iron, .Gold, .Granite]
+
+priv fn read_map(mut r: SaveReader) -> Map fails { LoadError } {
+    let w = r.num()?
+    let h = r.num()?
+    if w < MIN_MAP_SIDE || h < MIN_MAP_SIDE || w > MAX_MAP_SIDE || h > MAX_MAP_SIDE { fail corrupt("map size") }
+    let n = (w * h).to_u64()
+    // Every node takes at least five bytes: refuse sizes the data cannot hold before allocating.
+    if n > r.data.len() - SAVE_HEAD { fail corrupt("map size") }
+    let height: Vec<i32> = Vec.with_capacity(n)
+    let terrain: Vec<Terrain> = Vec.with_capacity(n)
+    let cells: Vec<Object> = Vec.with_capacity(n)
+    let road: Vec<Option<u32>> = Vec.with_capacity(n)
+    let resource: Vec<Resource> = Vec.with_capacity(n)
+    for _ in 0..n {
+        let zigzag = r.word()?
+        let z = (zigzag >> 1).to_i64() ^ -(zigzag & 1).to_i64()
+        if z < -MAX_HEIGHT || z > MAX_HEIGHT { fail corrupt("height") }
+        height.push(z.to_i32())
+        let ground: Terrain = match r.byte()? {
+            0 => .Water
+            1 => .Grass
+            2 => .Mountain
+            _ => fail corrupt("terrain")
+        }
+        terrain.push(ground)
+        let object: Object = match r.byte()? {
+            0 => .None
+            1 => .Tree(r.num()?)
+            2 => .Rock(r.byte()?)
+            3 => .Field(r.num()?)
+            4 => .Flag(r.num()?)
+            5 => .Building(r.num()?)
+            _ => fail corrupt("map object")
+        }
+        cells.push(object)
+        road.push(r.opt()?)
+        let kind = r.byte()?
+        if kind >= DEPOSITS.len() { fail corrupt("deposit") }
+        resource.push(Resource { kind: DEPOSITS[kind], amount: r.byte()? })
+    }
+    Map { w, h, height, terrain, object: MapObjects.from_cells(cells), road, resource }
+}
+
+priv fn read_building(mut r: SaveReader, tick: u64) -> Building fails { LoadError } {
+    let kind = r.kind()?
+    let node = r.num()?
+    let flag = r.num()?
+    let state: BuildState = match r.byte()? {
+        0 => {
+            let delivered = r.stock()?
+            .Construction { delivered, progress: r.num()? }
+        }
+        1 => .Active
+        _ => fail corrupt("building state")
+    }
+    let stock = r.stock()?
+    let incoming = r.stock()?
+    let output: Vec<Ware> = []
+    for _ in 0..r.count()? { output.push(ware_at(r.num()?)?) }
+    let staffed = r.flag()?
+    let worker = r.opt()?
+    let work_timer = r.num()?
+    let cycles = r.num()?
+    let exhausted = r.flag()?
+    Building {
+        kind
+        node
+        flag
+        state
+        // The game restores visual ages from optional slot metadata.
+        completed_at: if state is .Active { tick } else { 0 }
+        stock
+        incoming
+        output
+        staffed
+        worker
+        work_timer
+        cycles
+        exhausted
+        dig: .None
+    }
+}
+
+priv fn read_carrier(mut r: SaveReader) -> Carrier fails { LoadError } {
+    let road = r.num()?
+    let walker = r.walker()?
+    let idx = r.word()?
+    let job: CarrierJob = match r.byte()? {
+        0 => .Joining
+        1 => .Idle
+        2 => .ToMiddle
+        3 => {
+            let end = r.end()?
+            .Fetch { end, good: r.num()? }
+        }
+        4 => .Deliver(r.end()?)
+        _ => fail corrupt("carrier job")
+    }
+    let carrying = r.opt()?
+    let donkey = r.flag()?
+    Carrier { road, walker, idx, job, carrying, donkey }
+}
+
+priv fn read_worker(mut r: SaveReader) -> Worker fails { LoadError } {
+    let building = r.num()?
+    let kind = r.kind()?
+    let walker = r.walker()?
+    let state: WorkerState = match r.byte()? {
+        0 => .Inside
+        1 => .GoingOut
+        2 => .Working
+        3 => .Returning
+        _ => fail corrupt("worker state")
+    }
+    let timer = r.num()?
+    let carrying: Option<Ware> = match r.opt()? {
+        .Some(i) => .Some(ware_at(i)?)
+        .None => .None
+    }
+    let target = r.opt()?
+    let prey = r.opt()?
+    Worker { building, kind, walker, state, timer, carrying, target, prey }
+}
+
+priv fn read_good(mut r: SaveReader) -> Good fails { LoadError } {
+    let ware = ware_at(r.num()?)?
+    let flag = r.opt()?
+    let dest = r.opt()?
+    let next_road = r.opt()?
+    let reserved = r.flag()?
+    Good { ware, flag, dest, next_road, reserved }
+}
+
+priv fn read_world(mut r: SaveReader) -> World fails { LoadError } {
+    let seed = r.word()?
+    let tick = r.word()?
+    let rng = Rng.from_state(r.word()?)
+    let map = read_map(mut r)?
+    let flags: Vec<Flag> = []
+    for _ in 0..r.count()? {
+        let node = r.num()?
+        let goods = r.nums()?
+        let roads = r.nums()?
+        let building = r.opt()?
+        flags.push(Flag { node, goods, roads, building, waiting: [] })
+    }
+    let roads: Vec<Road> = []
+    for _ in 0..r.count()? {
+        let path = r.nums()?
+        let a = r.num()?
+        let b = r.num()?
+        let carrier = r.num()?
+        let donkey = r.opt()?
+        let load = r.num()?
+        roads.push(Road { path, ends: [a, b], carrier, donkey, load })
+    }
+    let buildings: Vec<Building> = []
+    for _ in 0..r.count()? { buildings.push(read_building(mut r, tick)?) }
+    let carriers: Vec<Carrier> = []
+    for _ in 0..r.count()? { carriers.push(read_carrier(mut r)?) }
+    let workers: Vec<Worker> = []
+    for _ in 0..r.count()? { workers.push(read_worker(mut r)?) }
+    let goods: IdMap<Good> = IdMap.new()
+    for _ in 0..r.count()? {
+        let id = r.num()?
+        goods.insert(id, read_good(mut r)?)
+    }
+    let animals: IdMap<Animal> = IdMap.new()
+    for _ in 0..r.count()? {
+        let id = r.num()?
+        let walker = r.walker()?
+        let hunted = r.flag()?
+        let timer = r.num()?
+        animals.insert(id, Animal { walker, hunted, timer })
+    }
+    let reserved: Vec<bool> = Vec.filled(map.len().to_u64(), false)
+    for n in r.nums()? {
+        if n >= reserved.len() { fail corrupt("reserved node") }
+        reserved[n] = true
+    }
+    let hq = r.num()?
+    let produced = r.stock()?
+    let stock_target = r.stock()?
+    let stored_now = r.stock()?
+    let next_good = r.num()?
+    let next_animal = r.num()?
+    let w = World {
+        seed
+        tick
+        map
+        rng
+        flags
+        roads
+        buildings
+        carriers
+        workers
+        recruits: []
+        goods
+        animals
+        reserved
+        hq
+        ruins: Ruins.none()
+        found: []
+        portal_cooldown: 0
+        produced
+        stock_target
+        stored_now
+        next_good
+        next_animal
+    }
+    read_sections(mut r, mut w)?
+    w
+}
+
+/// The optional sections, as far as the save has them.
+priv fn read_sections(mut r: SaveReader, mut w: World) fails { LoadError } {
+    // Section 1 (absent from saves made before flag queues): carriers queued at full flags.
+    if !r.more() { return }
+    for _ in 0..r.count()? {
+        let f = r.num()?
+        let queue = r.nums()?
+        if f >= w.flags.len() || queue.is_empty() || !w.flags[f].waiting.is_empty() { fail corrupt("flag queue") }
+        w.flags[f].waiting = queue
+    }
+    // Section 2 (absent from saves made before digs): ruins found and dig sites.
+    if !r.more() { return }
+    for n in r.nums()? {
+        if !insert_sorted(mut w.found, n) { fail corrupt("found ruin") }
+    }
+    for _ in 0..r.count()? {
+        let b = r.num()?
+        let ruin = r.num()?
+        let tier = r.byte()?
+        if b >= w.buildings.len() || w.buildings[b].kind != .DigSite || w.buildings[b].dig is .Some(_) { fail corrupt("dig site") }
+        if w.dig_site(ruin).is_some() || !has_sorted(w.found, ruin) || tier < 1 || tier > DIG_TIER_COUNT { fail corrupt("dig site") }
+        w.buildings[b].dig = .Some(Dig { ruin, tier })
+    }
+    // Section 3: a trip still cooling down (0 only when a later section follows).
+    if !r.more() { return }
+    w.portal_cooldown = r.num()?
+    if w.portal_cooldown > PORTAL_COOLDOWN || (!r.more() && w.portal_cooldown == 0) { fail corrupt("portal cooldown") }
+    // Section 4 (absent from saves made before #39): workers walking in.
+    if !r.more() { return }
+    for _ in 0..r.count()? {
+        let building = r.num()?
+        let walker = r.walker()?
+        w.recruits.push(Recruit { building, walker })
+    }
+    if w.recruits.is_empty() { fail corrupt("recruits") }
+}
+
+// -------------------------------------------------------------- validation
+
+/// `x` is `None` or below `limit`.
+priv fn opt_below(x: Option<u32>, limit: u64) -> bool {
+    match x {
+        .Some(v) => v < limit
+        .None => true
+    }
+}
+
+priv fn all_below(xs: [u32], limit: u64) -> bool {
+    for x in xs {
+        if x >= limit { return false }
+    }
+    true
+}
+
+priv fn walker_ok(k: Walker, nodes: u64) -> bool { k.pos < nodes && opt_below(k.next, nodes) && all_below(k.path, nodes) }
+
+/// A carrier queued at flag `f` stands with a good at the end of its road that is this flag.
+priv fn queued_here(w: World, c: u32, f: u64) -> bool {
+    if c >= w.carriers.len() || w.carriers[c].carrying is .None || w.carriers[c].road >= w.roads.len() { return false }
+    w.carriers[c].job is .Deliver(end) && w.roads[w.carriers[c].road].ends[end] == f
+}
+
+priv fn carrier_ok(w: World, c: Carrier) -> bool {
+    if c.road >= w.roads.len() || c.idx >= w.roads[c.road].path.len() || !walker_ok(c.walker, w.map.len().to_u64()) { return false }
+    if c.job is .Fetch { good, .. } && !w.goods.has(good) { return false }
+    !(c.carrying is .Some(g) && !w.goods.has(g))
+}
+
+/// Cross-references must point at things that exist, so a damaged save fails here instead of trapping
+/// somewhere in the simulation later.
+priv fn validate_world(w: World) fails { LoadError } {
+    let nodes = w.map.len().to_u64()
+    let flags = w.flags.len()
+    let roads = w.roads.len()
+    let buildings = w.buildings.len()
+    let carriers = w.carriers.len()
+    for i in 0..nodes {
+        let ok = match w.map.object.cells[i] {
+            .Flag(f) => f < flags
+            .Building(b) => b < buildings
+            _ => true
+        }
+        if !ok || !opt_below(w.map.road[i], roads) { fail corrupt("map references") }
+    }
+    let queued: Vec<bool> = Vec.filled(carriers, false)
+    for fi in 0..flags {
+        let f = w.flags[fi]
+        for c in f.waiting {
+            if !queued_here(w, c, fi) || queued[c] { fail corrupt("flag queue") }
+            queued[c] = true
+        }
+        if f.node >= nodes || !all_below(f.roads, roads) || !opt_below(f.building, buildings) { fail corrupt("flag") }
+        for g in f.goods {
+            if !w.goods.has(g) { fail corrupt("flag") }
+        }
+    }
+    for r in w.roads {
+        if r.path.len() < 2 || !all_below(r.path, nodes) || !all_below(r.ends, flags) { fail corrupt("road") }
+        if r.carrier >= carriers || !opt_below(r.donkey, carriers) { fail corrupt("road") }
+    }
+    for b in w.buildings {
+        if b.node >= nodes || b.flag >= flags || !opt_below(b.worker, w.workers.len()) { fail corrupt("building") }
+    }
+    for c in w.carriers {
+        if !carrier_ok(w, c) { fail corrupt("carrier") }
+    }
+    for k in w.workers {
+        if k.building >= buildings || !walker_ok(k.walker, nodes) || !opt_below(k.target, nodes) { fail corrupt("worker") }
+    }
+    // At most one recruit per building, and only for a trade building still waiting for its worker.
+    let called: Vec<bool> = Vec.filled(buildings, false)
+    for k in w.recruits {
+        if k.building >= buildings || k.walker.step >= STEP_TICKS || !walker_ok(k.walker, nodes) { fail corrupt("recruit") }
+        let b = w.buildings[k.building]
+        if b.staffed || !b.kind.worker_walks_in() || called[k.building] { fail corrupt("recruit") }
+        called[k.building] = true
+    }
+    for g in w.goods.vals {
+        if !opt_below(g.flag, flags) || !opt_below(g.dest, buildings) || !opt_below(g.next_road, roads) { fail corrupt("good") }
+    }
+    for a in w.animals.vals {
+        if !walker_ok(a.walker, nodes) { fail corrupt("animal") }
+    }
+    if w.hq >= buildings || w.reserved.len() != nodes { fail corrupt("headquarters") }
+}

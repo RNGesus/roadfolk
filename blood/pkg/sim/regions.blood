@@ -1,0 +1,225 @@
+/// Named geography, derived from the permanent landscape and seed, never from live objects.
+namespace sim
+
+@derive(Copy, Eq, Show)
+pub enum RegionKind {
+    Seat
+    Lakeshore
+    Highland
+    Woodland
+    Meadow
+}
+
+pub struct Region {
+    /// Position in `Regions.all`, stable within a map for this version of the generator.
+    pub id: u8
+    pub kind: RegionKind
+    /// A representative node, not necessarily suitable for building on.
+    pub anchor: u32
+    /// The place name without its geographic descriptor, for landmarks in this region.
+    pub root: str
+    pub name: str
+}
+
+pub struct Regions {
+    priv places: Vec<Region>
+    priv by_node: Vec<u8>
+}
+
+pub fn Regions.all(r: Regions) -> [Region] { r.places }
+
+/// The id of the region covering `node`.
+pub fn Regions.at(r: Regions, node: u32) -> u8 { r.by_node[node] }
+
+pub fn Regions.place(r: Regions, id: u8) -> view Region { r.places[id] }
+
+priv const WOODLAND_THRESHOLD: f32 = 0.55
+
+@derive(Copy)
+priv struct Land {
+    terrain: Terrain
+    /// Number of wet or rocky nodes in the seven-node neighbourhood, including this node.
+    water: u32
+    rock: u32
+    woods: f32
+}
+
+/// How well a node represents a landscape, if it can at all.
+priv fn land_fit(l: Land, kind: RegionKind) -> Option<u32> {
+    match kind {
+        .Lakeshore if l.terrain == .Grass && l.water > 0 => .Some(l.water * 20)
+        .Highland if l.terrain == .Mountain => .Some(l.rock * 12)
+        .Woodland if l.terrain == .Grass && l.woods >= WOODLAND_THRESHOLD => .Some((l.woods * 100.0).to_u32())
+        .Meadow if l.terrain == .Grass && l.water == 0 && l.woods < WOODLAND_THRESHOLD => .Some(((1.0 - l.woods) * 100.0).to_u32())
+        _ => .None
+    }
+}
+
+priv fn land_kind(l: Land) -> RegionKind {
+    match l.terrain {
+        .Water => .Lakeshore
+        .Mountain => .Highland
+        .Grass => if l.water > 0 { .Lakeshore } else if l.woods >= WOODLAND_THRESHOLD { .Woodland } else { .Meadow }
+    }
+}
+
+/// Regional fronts spread readily along the terrain they represent, more slowly across a different
+/// landscape. Water belongs to the shore if one is close enough to claim it.
+priv fn land_cost(l: Land, kind: RegionKind) -> u32 {
+    match l.terrain {
+        .Water => if kind == .Lakeshore { 2 } else { 10 }
+        .Mountain => if kind == .Highland { 3 } else { 5 }
+        .Grass => if land_kind(l) == kind { 3 } else { 4 }
+    }
+}
+
+priv fn survey(m: Map, forest: [f32], n: u32) -> Land {
+    let t = m.terrain[n]
+    let here = Land { terrain: t, water: if t == .Water { 1 } else { 0 }, rock: if t == .Mountain { 1 } else { 0 }, woods: 0.0 + forest[n] }
+    let near = m.neighbors(n)
+    for x in near.items() {
+        if m.terrain[x] == .Water { here.water += 1 }
+        if m.terrain[x] == .Mountain { here.rock += 1 }
+        here.woods += forest[x]
+    }
+    here.woods /= (near.items().len() + 1).to_f32()
+    here
+}
+
+@derive(Copy)
+priv struct Seat {
+    node: u32
+    kind: RegionKind
+}
+
+/// Steps from `n` to the nearest chosen seat.
+priv fn clearance(m: Map, n: u32, sites: [Seat]) -> u32 {
+    let gap = UNREACHABLE
+    for s in sites { gap = std.num.min(gap, m.dist(n, s.node)) }
+    gap
+}
+
+/// The map's region index, rebuilt for a consumer (the walk's terrain mesh, say). Ids and names
+/// survive save and load and changes such as forestry or construction.
+pub fn World.regions(w: World) -> Regions { derive_regions(w.map, w.seed, w.buildings[w.hq].node) }
+
+priv fn derive_regions(m: Map, seed: u64, hq: u32) -> Regions {
+    let rng = Rng.new(seed)
+    let forest = landscape_noise(mut rng, m.w, m.h).forest
+    let land: Vec<Land> = Vec.with_capacity(m.len().to_u64())
+    let candidates: Vec<u32> = []
+    for n in 0..m.len() {
+        land.push(survey(m, forest, n))
+        if m.is_interior(n) && m.terrain[n] != .Water { candidates.push(n) }
+    }
+    let spacing = std.num.clamp(std.num.min(m.w, m.h) / 6, 2, 12)
+    let sites: Vec<Seat> = [Seat { node: hq, kind: .Seat }]
+    // Give each significant landscape a seat on dry ground, preferring recognizable local terrain
+    // and then proximity to home. Well-spaced sites leave room for several steps inside.
+    let kinds: [RegionKind; 4] = [.Lakeshore, .Highland, .Woodland, .Meadow]
+    for kind in kinds {
+        let best: Option<u32> = .None
+        let best_fit: u32 = 0
+        let best_dist: u32 = 0
+        for n in candidates {
+            let .Some(fit) = land_fit(land[n], kind) else { continue }
+            if clearance(m, n, sites) < spacing { continue }
+            let d = m.dist(n, hq)
+            // Equal spots: the last in node order.
+            if best is .None || fit > best_fit || (fit == best_fit && d <= best_dist) {
+                best = .Some(n)
+                best_fit = fit
+                best_dist = d
+            }
+        }
+        if best is .Some(n) { sites.push(Seat { node: n, kind }) }
+    }
+    // Cover the hinterland with the geography actually found there, not a second fixed set of
+    // biomes. Favour interior sites so an anchor doesn't sit in the corner of its region.
+    while sites.len() < 6 {
+        let best: Option<u32> = .None
+        let best_score: u32 = 0
+        for n in candidates {
+            let gap = clearance(m, n, sites)
+            if gap < spacing { continue }
+            let p = m.xy(n)
+            let edge = std.num.min(std.num.min(p.0, p.1), std.num.min(m.w - 1 - p.0, m.h - 1 - p.1))
+            let score = gap * 4 + std.num.min(edge, spacing) * 2
+            if best is .None || score >= best_score {
+                best = .Some(n)
+                best_score = score
+            }
+        }
+        let .Some(n) = best else { break }
+        sites.push(Seat { node: n, kind: land_kind(land[n]) })
+    }
+    let places = name_places(seed, sites)
+    // Grow all regions together (cost, id, node is the deterministic tie order, packed into one
+    // word). The first front to reach a node claims it, then advances from there. Every claimed node
+    // has a path back to its own anchor: no isolated slivers from classifying nodes on their own.
+    let unclaimed = std.u8.MAX
+    let by_node: Vec<u8> = Vec.filled(m.len().to_u64(), unclaimed)
+    let heap: std.BinaryHeap<std.Reverse<u64>> = std.BinaryHeap.new()
+    for r in places { heap.push(std.Reverse.new(front(0, r.id, r.anchor))) }
+    while heap.pop() is .Some(top) {
+        let n = (top.value & 0xff_ffff).to_u32()
+        if by_node[n] != unclaimed { continue }
+        let id = (top.value >> 24).to_u8()
+        let cost = (top.value >> 32).to_u32()
+        by_node[n] = id
+        let kind = places[id].kind
+        let near = m.neighbors(n)
+        for x in near.items() {
+            if by_node[x] == unclaimed { heap.push(std.Reverse.new(front(cost + land_cost(land[x], kind), id, x))) }
+        }
+    }
+    Regions { places, by_node }
+}
+
+/// A frontier entry. Nodes fit 24 bits: maps are at most 4096 a side.
+priv fn front(cost: u32, id: u8, n: u32) -> u64 { cost.to_u64() << 32 | id.to_u64() << 24 | n.to_u64() }
+
+priv const NAME_FIRST: [str; 12] = ["Ar", "Bel", "Dor", "El", "Fen", "Har", "Mel", "Os", "Ran", "Tor", "Vel", "Wen"]
+priv const NAME_MIDDLE: [str; 8] = ["da", "do", "li", "ma", "ri", "ro", "ta", "tri"]
+priv const NAME_LAST: [str; 10] = ["ra", "den", "ja", "ka", "la", "mere", "mor", "na", "ren", "va"]
+
+priv fn region_word(kind: RegionKind, i: u32) -> str {
+    let words: [str; 3] = match kind {
+        .Seat => ["Hold", "March", "Heartland"]
+        .Lakeshore => ["Lake", "Shore", "Water"]
+        .Highland => ["Mountains", "Heights", "Crags"]
+        .Woodland => ["Forest", "Woods", "Weald"]
+        .Meadow => ["Plains", "Fields", "Meadow"]
+    }
+    words[i].clone()
+}
+
+priv fn name_places(seed: u64, sites: [Seat]) -> Vec<Region> {
+    let places: Vec<Region> = []
+    for i in 0..sites.len() {
+        // Independent stream per index, separate from the terrain and simulation draws. Mixing in
+        // the whole seed keeps nearby numeric seeds from sharing a pattern.
+        let rng = Rng.new(name_seed(seed, i))
+        let kind = sites[i].kind
+        let word = region_word(kind, rng.range(3))
+        let pattern = rng.range(4)
+        let root = ""
+        while true {
+            root = NAME_FIRST[rng.range(12)].clone()
+            if rng.chance(55) { root.push(NAME_MIDDLE[rng.range(8)]) }
+            root.push(NAME_LAST[rng.range(10)])
+            if !places.any({ r => r.root == root }) { break }
+        }
+        let name = match pattern {
+            0 => "$root $word"
+            1 => "$word of $root"
+            2 => "${root}'s $word"
+            _ => "The $root $word"
+        }
+        places.push(Region { id: i.to_u8(), kind, anchor: sites[i].node, root, name })
+    }
+    places
+}
+
+@overflow(wrap)
+priv fn name_seed(seed: u64, index: u64) -> u64 { mix64(seed + index * 0x9E37_79B9_7F4A_7C15) }

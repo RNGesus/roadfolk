@@ -1,0 +1,40 @@
+/// The planner's layout for seed 7 is the one Rust picks, and the recipe rebuilds it.
+namespace sim.pods
+
+/// Seed 7's plan, as Rust finds it: the docs' worked example.
+priv fn seed_7_pods() -> Vec<Pod> {
+    [
+        Pod { hub: 2207, trunk: 2, bakery: 2270, mill: 2205, well: 2077, farms: [2074, 2850, 1750, 1884] },
+        Pod { hub: 2276, trunk: 4, bakery: 2339, mill: 2020, well: 2083, farms: [1960, 1710, 2160] },
+    ]
+}
+
+test "pods: the planner ranks and trials seed 7 as Rust does" {
+    let o = plan(sim.World.new(7))
+    assert o is .Plan(p) && p.pods == seed_7_pods() && p.fits() && p.streaks == [6000, 6000, 6000, 6000, 6000, 6000]
+    assert o is .Plan(q) && q.tried == 1 && q.search == 0 && q.hq_flag == 2209
+    assert o is .Plan(c) && c.cost == sim.Stock.of([(.Plank, 33), (.Stone, 29), (.Tools, 9)])
+}
+
+test "pods: the recipe follows the plan from a later start" {
+    let w = sim.World.new(7)
+    for _ in 0..200u64 { w.tick() }
+    let pods = seed_7_pods()
+    assert build_plan(mut w, pods)? == pods
+    assert branch(w, pods[0].hub).len() >= 7
+}
+
+test "pods: splits keep segments at two or three steps" {
+    assert split_points(3, { _ => true }).is_empty()
+    assert split_points(7, { _ => true }) == [3, 5]
+    assert split_points(8, { i => i != 4 }) == [3, 6]
+    assert split_points(9, { _ => false }).is_empty()
+}
+
+test "pods: ties in distance go to the lower node" {
+    let m = sim.Map.generate(64, 64, 7)
+    let near = m.node(28, 33)
+    let a = ground_key(m, m.node(28, 30), near)
+    let b = ground_key(m, m.node(26, 31), near)
+    assert a.0 == b.0 && a.0 == 2646 && a < b
+}

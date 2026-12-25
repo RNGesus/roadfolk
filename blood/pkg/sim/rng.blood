@@ -1,0 +1,92 @@
+/// Tiny deterministic PRNG (xorshift64*). Never use the host's randomness inside the simulation.
+namespace sim
+
+@derive(Copy, Eq)
+pub struct Rng { priv raw: u64 }
+
+pub fn Rng.new(seed: u64) -> Rng { Rng { raw: (seed ^ 0x9E37_79B9_7F4A_7C15) | 1 } }
+
+@overflow(wrap)
+pub fn Rng.next_u64(mut r: Rng) -> u64 {
+    let x = r.raw
+    x ^= x >> 12
+    x ^= x << 25
+    x ^= x >> 27
+    r.raw = x
+    x * 0x2545_F491_4F6C_DD1D
+}
+
+/// Uniform integer in `0..n`.
+pub fn Rng.range(mut r: Rng, n: u32) -> u32 {
+    let bound: u64 = std.num.max(n, 1).to_u64()
+    (r.next_u64() % bound).to_u32()
+}
+
+/// True with `pct` percent probability.
+pub fn Rng.chance(mut r: Rng, pct: u32) -> bool { r.range(100) < pct }
+
+pub fn Rng.state(r: Rng) -> u64 { r.raw }
+
+/// Resume from a saved `Rng.state` (never zero: xorshift would stay at zero forever).
+pub fn Rng.from_state(state: u64) -> Rng { Rng { raw: std.num.max(state, 1) } }
+
+/// SplitMix64: advance `x` by the golden gamma, then finalize.
+@overflow(wrap)
+pub fn mix64(x: u64) -> u64 {
+    let a = x + 0x9E37_79B9_7F4A_7C15
+    let b = (a ^ (a >> 30)) * 0xBF58_476D_1CE4_E5B9
+    let c = (b ^ (b >> 27)) * 0x94D0_49BB_1331_11EB
+    c ^ (c >> 31)
+}
+
+/// FNV-1a, 64 bits. `World.checksum` feeds it words, the save format bytes.
+@derive(Copy, Eq)
+pub struct Fnv { pub hash: u64 = 0xcbf2_9ce4_8422_2325 }
+
+@overflow(wrap)
+pub fn Fnv.add_byte(mut h: Fnv, b: u8) { h.hash = (h.hash ^ b.to_u64()) * 0x0100_0000_01b3 }
+
+/// The eight bytes of `v`, little end first.
+@overflow(wrap)
+pub fn Fnv.add(mut h: Fnv, v: u64) {
+    let x = h.hash
+    let rest = v
+    for _ in 0..8u64 {
+        x = (x ^ (rest & 0xff)) * 0x0100_0000_01b3
+        rest >>= 8
+    }
+    h.hash = x
+}
+
+pub fn fnv_bytes(data: [u8]) -> u64 {
+    let h = Fnv {}
+    for b in data { h.add_byte(b) }
+    h.hash
+}
+
+/// `v` as sixteen hex digits, the way checksums are printed.
+pub fn hex16(v: u64) -> str {
+    let s = ""
+    for i in 0..16u64 { s.push_byte(std.enc.hex_digit_lower((v >> (60 - 4 * i)) & 15) & 127) }
+    s
+}
+
+test "rng: seeding, ranges and resuming" {
+    let r = Rng.new(7)
+    assert r.state() == (7u64 ^ 0x9E37_79B9_7F4A_7C15) | 1
+    for _ in 0..200u64 { assert r.range(6) < 6 }
+    let again = Rng.from_state(r.state())
+    assert again.next_u64() == r.next_u64()
+    assert Rng.from_state(0).state() == 1
+    assert r.range(0) == 0
+}
+
+test "fnv: words hash as their little-endian bytes" {
+    let words = Fnv {}
+    words.add(0x0102_0304_0506_0708)
+    let bytes: [u8; 8] = [8, 7, 6, 5, 4, 3, 2, 1]
+    assert words.hash == fnv_bytes(bytes)
+    assert fnv_bytes(b"") == 0xcbf2_9ce4_8422_2325
+    assert hex16(0x00ab_cdef_0123_4567) == "00abcdef01234567"
+    assert fnv_bytes(b"a") == 0xaf63_dc4c_8601_ec8c
+}

@@ -1,0 +1,884 @@
+/// Non-authoritative transport performance observer and Works Office diagnostics.
+///
+/// Tracks delivery transit times, flag dwell times, flag saturation, blocked carriers, and
+/// per-building supply diagnostics without changing the `World`, its random draws, its checksum or
+/// its saves.
+namespace sim
+
+/// Flag dwell above which a waiting good is considered busy/queued (10 s of sim time; calibrated
+/// just above the seed-7 balanced economy's 9.6 s p95).
+pub const FLAG_DWELL_BUSY_TICKS: u64 = 200
+/// Flag dwell above which a waiting good is considered stalled/jammed (25 s of sim time; above
+/// normal startup bursts while catching long-road and bottleneck queues cleanly).
+pub const FLAG_DWELL_STALLED_TICKS: u64 = 500
+/// Ratio of actual transit time to pure free-flow walking time (`steps * STEP_TICKS`) above which a
+/// route is congested. Balanced multi-building economies average ~2-4x due to midpoint fetches.
+pub const DELAY_RATIO_CONGESTED: f32 = 4.0
+/// Maximum recent completed samples retained for percentile summaries.
+priv const SAMPLE_WINDOW: u64 = 8192
+
+@derive(Copy, Eq, Show)
+pub enum FlowState {
+    Flowing
+    Busy
+    Stalled
+}
+
+pub fn FlowState.label(s: FlowState) -> str {
+    match s {
+        .Flowing => "flowing"
+        .Busy => "busy"
+        .Stalled => "stalled"
+    }
+}
+
+pub fn FlowState.from_flag_dwell(dwell: u64, full_and_blocked: bool) -> FlowState {
+    if dwell >= FLAG_DWELL_STALLED_TICKS || (full_and_blocked && dwell >= FLAG_DWELL_BUSY_TICKS / 2) { return .Stalled }
+    if dwell >= FLAG_DWELL_BUSY_TICKS || full_and_blocked { .Busy } else { .Flowing }
+}
+
+/// Diagnosed reason a building's requested ware is not yet on site.
+@derive(Copy, Eq, Show)
+pub enum SupplyIssue {
+    /// Site flag has no road path to any active warehouse.
+    RouteDisconnected
+    /// Connected to a warehouse, nothing is incoming, and no reachable warehouse has stock.
+    StockUnavailable
+    /// At least one incoming (or warehouse-queued) good is delayed at a bottleneck flag.
+    DelayedOnRoad { flag: u32, dwell_ticks: u64, flag_full: bool, carrier_blocked: bool }
+    /// Supplies are moving normally along the road network.
+    OnTheRoad { eta_ticks: u64 }
+    /// The building's worker is walking in from a warehouse with its tool (#39).
+    WorkerOnTheRoad { eta_ticks: u64 }
+}
+
+/// Works Office diagnostic row for one unmet ware (or food group) at a building or site.
+@derive(Copy, Eq, Show)
+pub struct WareSupplyDiagnosis {
+    pub ware: Ware
+    /// This row stands for a multi-ware food slot (`FOOD`: fish/meat/bread), not one specific ware.
+    pub is_food_group: bool
+    pub here: u32
+    pub incoming: u32
+    pub missing: u32
+    /// Sim ticks since this building has continuously been waiting (construction or empty slot).
+    pub waiting_ticks: u64
+    pub issue: SupplyIssue
+}
+
+/// Display label: "Food" for an unsatisfied food group, or the specific ware's name.
+pub fn WareSupplyDiagnosis.label(d: WareSupplyDiagnosis) -> str {
+    let moving = d.issue is .DelayedOnRoad { .. } | .OnTheRoad(_)
+    if d.is_food_group && (d.incoming == 0 || !moving) { "Food" } else { d.ware.name() }
+}
+
+/// Format a ware label for Works Office displays (collapsing the food slot to "Food").
+pub fn slot_ware_label(wares: Wares, fallback: Ware) -> str { if wares == FOOD { "Food" } else { fallback.name() } }
+
+/// Live snapshot for inspecting a single flag.
+@derive(Copy, Show)
+pub struct FlagSnapshot {
+    pub occupancy: u64
+    pub max_occupancy: u64
+    pub oldest_dwell_ticks: u64
+    pub max_dwell_ticks: u64
+    pub avg_dwell_ticks: f32
+    pub blocked_carriers: u32
+    pub state: FlowState
+}
+
+/// Urgency tier for entries shown in the Works Office settlement overview.
+@derive(Copy, Eq, Ord, Show)
+pub enum IssueSeverity {
+    /// Highest urgency: disconnected site, blocked carrier, or stalled flag.
+    High
+    /// Moderate urgency: busy/congested flag or missing storehouse stock.
+    Medium
+}
+
+/// One actionable problem surfaced by a built Works office.
+@derive(Copy, Eq, Show)
+pub enum IssueKind {
+    /// Site or active workshop has no road path to any active warehouse.
+    DisconnectedSite { building: u32 }
+    /// Building's requested ware is delayed or blocked at a specific bottleneck flag.
+    DelayedDelivery { building: u32, need: WareSupplyDiagnosis, flag: u32, dwell_ticks: u64, flag_full: bool, carrier_blocked: bool }
+    /// Connected building has unmet demand and zero stock in reachable warehouses.
+    StockShortage { building: u32, need: WareSupplyDiagnosis }
+    /// A road flag is currently busy, stalled, or blocking carriers from unloading.
+    CongestedFlag { flag: u32, occupancy: u64, oldest_dwell_ticks: u64, blocked_carriers: u32, state: FlowState }
+}
+
+/// Entry on the Works Office issue board, paired with the map node to pin or jump to.
+@derive(Copy, Eq, Show)
+pub struct SettlementIssue {
+    pub severity: IssueSeverity
+    pub target_node: u32
+    pub kind: IssueKind
+}
+
+@derive(Copy, Show)
+pub struct WorstFlag {
+    pub flag: u32
+    pub dwell_secs: f32
+    pub occupancy: u64
+}
+
+@derive(Copy, Eq, Show)
+pub struct WorstRoad {
+    pub road: u32
+    pub load: u32
+    /// The road's length when the peak occurred.
+    pub steps: u64
+}
+
+/// Aggregate transport performance metrics over the observed simulation interval.
+@derive(Copy)
+pub struct TransportSummary {
+    pub completed_deliveries: u64
+    pub in_flight_goods: u64
+    pub avg_transit_secs: f32
+    pub p50_transit_secs: f32
+    pub p95_transit_secs: f32
+    pub max_transit_secs: f32
+    pub avg_delay_ratio: f32
+    pub avg_flag_dwell_secs: f32
+    pub p95_flag_dwell_secs: f32
+    pub max_flag_dwell_secs: f32
+    pub max_flag_occupancy: u64
+    pub blocked_carrier_secs: f32
+    pub max_road_load: u32
+    /// The flag with the longest observed wait.
+    pub worst_flag: Option<WorstFlag>
+    /// The busiest road segment.
+    pub worst_road: Option<WorstRoad>
+    pub disconnected_sites: u64
+    pub stock_starved_sites: u64
+    pub delayed_sites: u64
+}
+
+@derive(Copy)
+priv struct GoodTrace {
+    dest: Option<u32>
+    dispatched_at: Option<u64>
+    ideal_ticks: u64
+    current_flag: Option<u32>
+    flag_since: u64
+    /// Consecutive ticks the carrier carrying this good has been stalled at its current full flag.
+    blocked_ticks: u64
+}
+
+@derive(Copy)
+priv struct FlagStats {
+    max_occupancy: u64 = 0
+    blocked_carriers: u32 = 0
+    completed_waits: u64 = 0
+    total_wait_ticks: u64 = 0
+    max_dwell_ticks: u64 = 0
+}
+
+@derive(Copy)
+priv struct RoadStats {
+    last_ends: [u32; 2]
+    last_steps: u64
+    max_load: u32
+    max_load_steps: u64
+}
+
+/// The most recent `SAMPLE_WINDOW` values. Their order doesn't matter to a percentile.
+priv struct Samples {
+    vals: Vec<u64>
+    /// The oldest value, once the window is full.
+    oldest: u64
+}
+
+priv fn push_sample(mut s: Samples, v: u64) {
+    if s.vals.len() < SAMPLE_WINDOW {
+        s.vals.push(v)
+        return
+    }
+    s.vals[s.oldest] = v
+    s.oldest = (s.oldest + 1) % SAMPLE_WINDOW
+}
+
+priv fn sorted_samples(s: Samples) -> Vec<u64> {
+    let v = s.vals.clone()
+    v.sort_u64()
+    v
+}
+
+/// The value at fraction `p` of a sorted list (0 of an empty one).
+priv fn percentile(sorted: [u64], p: f32) -> u64 {
+    if sorted.is_empty() { return 0 }
+    let last = sorted.len() - 1
+    sorted[std.num.min((last.to_f32() * p).round().to_u64(), last)]
+}
+
+pub struct TransportMetrics {
+    priv goods: IdMap<GoodTrace>
+    priv flags: Vec<FlagStats>
+    priv roads: Vec<RoadStats>
+    /// Whether each building was active on the previous tick, so construction demand clocks are
+    /// cleared once upon completion.
+    priv building_active: Vec<bool>
+    /// Flat table indexed by `demand_slot`: tick when `(building, slot key ware)` started
+    /// continuously waiting (construction item short of its cost, unstaffed tool, or active input
+    /// slot with nothing in it).
+    priv demand_since: Vec<Option<u64>>
+    priv completed_deliveries: u64
+    priv total_transit_ticks: u64
+    priv max_transit_ticks: u64
+    priv delay_ratio_sum: f64
+    priv delay_ratio_count: u64
+    priv completed_dwells: u64
+    priv total_dwell_ticks: u64
+    priv max_dwell_ticks: u64
+    priv blocked_carrier_ticks: u64
+    priv transit_samples: Samples
+    priv dwell_samples: Samples
+}
+
+/// Free-flow distance tables made during one observation: per source flag, empty until asked for.
+priv struct FreeFlow { tables: Vec<Vec<u32>> }
+
+priv fn no_free_flow() -> FreeFlow { FreeFlow { tables: [] } }
+
+priv fn flow_steps(mut c: FreeFlow, w: World, src: u32, dst: u32) -> u32 {
+    while c.tables.len() <= src { c.tables.push([]) }
+    if c.tables[src].is_empty() { c.tables[src] = w.road_steps(src) }
+    c.tables[src][dst]
+}
+
+/// Free-flow walking ticks between two flags (0 where there is no way).
+priv fn ideal_ticks(mut c: FreeFlow, w: World, src: u32, dst: u32) -> u64 {
+    if src == dst { return 0 }
+    let d = flow_steps(mut c, w, src, dst)
+    if d == UNREACHABLE { 0 } else { d.to_u64() * STEP_TICKS.to_u64() }
+}
+
+/// The carrier holding good `gid`: an index into `World.carriers`.
+priv fn carrier_of(w: World, gid: u32) -> Option<u64> {
+    for i in 0..w.carriers.len() {
+        if w.carriers[i].carrying is .Some(g) && g == gid { return .Some(i) }
+    }
+    .None
+}
+
+/// The flag a carrier brings its good to.
+priv fn delivery_flag(w: World, c: Carrier) -> Option<u32> { if c.job is .Deliver(end) { .Some(w.roads[c.road].ends[end]) } else { .None } }
+
+/// Ticks a carrier still walks to the end of its road.
+priv fn road_left(c: Carrier) -> u64 { (c.walker.ahead().len() + 1) * STEP_TICKS.to_u64() }
+
+/// Free-flow walking ticks from a good's current position (flag or carrier in transit) to `dest`.
+priv fn ideal_for_good(mut c: FreeFlow, w: World, gid: u32, flag: Option<u32>, dest: u32) -> u64 {
+    let goal = w.buildings[dest].flag
+    if flag is .Some(f) { return ideal_ticks(mut c, w, f, goal) }
+    let .Some(i) = carrier_of(w, gid) else { return 0 }
+    let .Some(next) = delivery_flag(w, w.carriers[i]) else { return 0 }
+    let left = if w.carriers[i].walker.is_moving() { road_left(w.carriers[i]) } else { 0 }
+    left + ideal_ticks(mut c, w, next, goal)
+}
+
+priv fn trace_new_good(mut c: FreeFlow, w: World, gid: u32, g: Good) -> GoodTrace {
+    let trace = GoodTrace { dest: g.dest, dispatched_at: .None, ideal_ticks: 0, current_flag: g.flag, flag_since: w.tick, blocked_ticks: 0 }
+    if g.dest is .Some(dest) {
+        trace.dispatched_at = .Some(w.tick)
+        trace.ideal_ticks = ideal_for_good(mut c, w, gid, g.flag, dest)
+    }
+    trace
+}
+
+/// The carrier stands at a full flag with a good it cannot put down.
+priv fn is_blocked(c: Carrier) -> bool { c.job is .Deliver(_) && !c.walker.is_moving() && c.carrying is .Some(_) }
+
+/// Create a fresh observer seeded from the current state of `w`, so snapshots taken right away never
+/// report maxima below live values.
+pub fn TransportMetrics.new(w: World) -> TransportMetrics {
+    let m = TransportMetrics {
+        goods: IdMap.new()
+        flags: []
+        roads: []
+        building_active: []
+        demand_since: []
+        completed_deliveries: 0
+        total_transit_ticks: 0
+        max_transit_ticks: 0
+        delay_ratio_sum: 0.0
+        delay_ratio_count: 0
+        completed_dwells: 0
+        total_dwell_ticks: 0
+        max_dwell_ticks: 0
+        blocked_carrier_ticks: 0
+        transit_samples: Samples { vals: [], oldest: 0 }
+        dwell_samples: Samples { vals: [], oldest: 0 }
+    }
+    sync_sizes(mut m, w)
+    for i in 0..w.flags.len() { m.flags[i].max_occupancy = w.flags[i].goods.len() }
+    for i in 0..w.roads.len() { m.roads[i].max_load = w.roads[i].load }
+    for c in w.carriers {
+        if is_blocked(c) && delivery_flag(w, c) is .Some(f) { m.flags[f].blocked_carriers += 1 }
+    }
+    let flow = no_free_flow()
+    for i in 0..w.goods.len() {
+        let gid = w.goods.ids[i]
+        m.goods.insert(gid, trace_new_good(mut flow, w, gid, w.goods.vals[i]))
+    }
+    update_demand_clocks(mut m, w)
+    m
+}
+
+priv fn demand_slot(building: u64, ware: Ware) -> u64 { building * WARE_COUNT + ware.idx() }
+
+/// Ticks building `b` has been waiting for `ware`.
+priv fn waited(m: TransportMetrics, w: World, b: u64, ware: Ware) -> u64 {
+    let slot = demand_slot(b, ware)
+    if slot < m.demand_since.len() && m.demand_since[slot] is .Some(since) { w.tick.saturating_sub(since) } else { 0 }
+}
+
+priv fn sync_sizes(mut m: TransportMetrics, w: World) {
+    while m.flags.len() < w.flags.len() { m.flags.push(FlagStats {}) }
+    while m.roads.len() < w.roads.len() {
+        let r = w.roads[m.roads.len()]
+        let steps = r.steps().to_u64()
+        m.roads.push(RoadStats { last_ends: r.ends, last_steps: steps, max_load: 0, max_load_steps: steps })
+    }
+    while m.building_active.len() < w.buildings.len() {
+        m.building_active.push(w.buildings[m.building_active.len()].is_active())
+        for _ in 0..WARE_COUNT { m.demand_since.push(.None) }
+    }
+}
+
+/// Observe the state of `w` after one `World.tick`.
+pub fn TransportMetrics.observe(mut m: TransportMetrics, w: World) {
+    sync_sizes(mut m, w)
+    complete_gone_goods(mut m, w)
+    trace_live_goods(mut m, w)
+    for i in 0..w.flags.len() {
+        m.flags[i].blocked_carriers = 0
+        m.flags[i].max_occupancy = std.num.max(m.flags[i].max_occupancy, w.flags[i].goods.len())
+    }
+    for i in 0..w.roads.len() { observe_road(mut m.roads[i], w.roads[i]) }
+    observe_carriers(mut m, w)
+    update_demand_clocks(mut m, w)
+}
+
+/// Goods that disappeared since the previous tick were delivered. Both id lists are sorted, so one
+/// pass over them finds the missing ones.
+priv fn complete_gone_goods(mut m: TransportMetrics, w: World) {
+    let kept: u64 = 0
+    let live: u64 = 0
+    for i in 0..m.goods.len() {
+        let id = m.goods.ids[i]
+        let t = m.goods.vals[i]
+        while live < w.goods.len() && w.goods.ids[live] < id { live += 1 }
+        if live < w.goods.len() && w.goods.ids[live] == id {
+            if kept != i {
+                m.goods.ids[kept] = id
+                m.goods.vals[kept] = t
+            }
+            kept += 1
+            continue
+        }
+        if t.current_flag is .Some(f) { record_dwell(mut m, f, w.tick.saturating_sub(t.flag_since)) }
+        let .Some(start) = t.dispatched_at else { continue }
+        let elapsed = w.tick.saturating_sub(start)
+        m.completed_deliveries += 1
+        m.total_transit_ticks += elapsed
+        m.max_transit_ticks = std.num.max(m.max_transit_ticks, elapsed)
+        push_sample(mut m.transit_samples, elapsed)
+        if t.ideal_ticks > 0 {
+            m.delay_ratio_sum += elapsed.to_f64() / t.ideal_ticks.to_f64()
+            m.delay_ratio_count += 1
+        }
+    }
+    m.goods.ids.truncate(kept)
+    m.goods.vals.truncate(kept)
+}
+
+/// Dispatches and redirects, flag arrivals and departures, live maxima. After
+/// `complete_gone_goods` the traced goods are the first of the world's, in the same order, unless a
+/// save handed out ids out of order.
+priv fn trace_live_goods(mut m: TransportMetrics, w: World) {
+    let flow = no_free_flow()
+    for i in 0..w.goods.len() {
+        let gid = w.goods.ids[i]
+        let g = w.goods.vals[i]
+        if i >= m.goods.len() || m.goods.ids[i] != gid {
+            m.goods.insert(gid, trace_new_good(mut flow, w, gid, g))
+            continue
+        }
+        let t = m.goods.vals[i]
+        if t.dest != g.dest {
+            // Restart transit clock and free-flow baseline for the new destination so
+            // warehouse-to-consumer redirects don't mix legs.
+            let fresh = trace_new_good(mut flow, w, gid, g)
+            t.dest = fresh.dest
+            t.dispatched_at = fresh.dispatched_at
+            t.ideal_ticks = fresh.ideal_ticks
+        }
+        if t.current_flag != g.flag {
+            if t.current_flag is .Some(left) { record_dwell(mut m, left, w.tick.saturating_sub(t.flag_since)) }
+            t.current_flag = g.flag
+            if g.flag is .Some(_) { t.flag_since = w.tick }
+            t.blocked_ticks = 0
+        } else if g.flag is .Some(f) {
+            t.blocked_ticks = 0
+            let dwell = w.tick.saturating_sub(t.flag_since)
+            m.max_dwell_ticks = std.num.max(m.max_dwell_ticks, dwell)
+            m.flags[f].max_dwell_ticks = std.num.max(m.flags[f].max_dwell_ticks, dwell)
+        }
+        if t.dispatched_at is .Some(start) { m.max_transit_ticks = std.num.max(m.max_transit_ticks, w.tick.saturating_sub(start)) }
+        m.goods.vals[i] = t
+    }
+}
+
+priv fn observe_road(mut s: RoadStats, r: Road) {
+    let steps = r.steps().to_u64()
+    if s.last_ends != r.ends || s.last_steps != steps {
+        // Road was split (shortened to a new endpoint): reset the segment's peak so an old pre-split
+        // peak isn't paired with the new shortened segment length.
+        s.last_ends = r.ends
+        s.last_steps = steps
+        s.max_load = r.load
+        s.max_load_steps = steps
+    } else if r.load >= s.max_load {
+        s.max_load = r.load
+        s.max_load_steps = steps
+    }
+}
+
+/// Blocked-at-full-flag detection.
+priv fn observe_carriers(mut m: TransportMetrics, w: World) {
+    for c in w.carriers {
+        let blocked = is_blocked(c)
+        if blocked {
+            m.blocked_carrier_ticks += 1
+            if delivery_flag(w, c) is .Some(f) { m.flags[f].blocked_carriers += 1 }
+        }
+        if !(c.job is .Deliver(_) | .Fetch { .. }) { continue }
+        if c.carrying is .Some(gid) && m.goods.find(gid) is .Some(i) {
+            m.goods.vals[i].blocked_ticks = if blocked { m.goods.vals[i].blocked_ticks + 1 } else { 0 }
+        }
+    }
+}
+
+priv fn record_dwell(mut m: TransportMetrics, flag: u32, dwell: u64) {
+    m.completed_dwells += 1
+    m.total_dwell_ticks += dwell
+    m.max_dwell_ticks = std.num.max(m.max_dwell_ticks, dwell)
+    push_sample(mut m.dwell_samples, dwell)
+    m.flags[flag].completed_waits += 1
+    m.flags[flag].total_wait_ticks += dwell
+    m.flags[flag].max_dwell_ticks = std.num.max(m.flags[flag].max_dwell_ticks, dwell)
+}
+
+/// A clock that starts (once) while something is lacking and stops when it isn't.
+priv fn run_clock(mut since: Option<u64>, lacking: bool, now: u64) {
+    if !lacking {
+        since = .None
+    } else if since is .None {
+        since = .Some(now)
+    }
+}
+
+/// Building demand and starvation clocks (only relevant wares per building).
+priv fn update_demand_clocks(mut m: TransportMetrics, w: World) {
+    for bi in 0..w.buildings.len() {
+        let b = w.buildings[bi]
+        if b.state is .Construction { delivered, .. } {
+            // Under-construction Storehouses need planks and stone like any other site.
+            m.building_active[bi] = false
+            let cost = b.cost()
+            for x in WARES {
+                if cost.at(x) > 0 { run_clock(mut m.demand_since[demand_slot(bi, x)], delivered.at(x) < cost.at(x), w.tick) }
+            }
+            continue
+        }
+        if !m.building_active[bi] {
+            // Building just completed construction: clear its construction clocks once.
+            m.building_active[bi] = true
+            let cost = b.cost()
+            for x in WARES {
+                if cost.at(x) > 0 { m.demand_since[demand_slot(bi, x)] = .None }
+            }
+        }
+        if b.kind.is_warehouse() { continue }
+        if b.kind.needs_tool() { run_clock(mut m.demand_since[demand_slot(bi, .Tools)], !b.staffed && b.stock.at(.Tools) == 0, w.tick) }
+        // Track active input starvation from when a slot actually runs dry, not while the workshop
+        // is healthy below the slot's cap.
+        let slots = b.kind.inputs()
+        for slot in slots.items() {
+            run_clock(mut m.demand_since[demand_slot(bi, slot.wares.items()[0])], stock_sum(b.stock, slot.wares) == 0, w.tick)
+        }
+    }
+}
+
+/// Live diagnostic snapshot for a single flag.
+pub fn TransportMetrics.flag_snapshot(m: TransportMetrics, w: World, flag: u32) -> FlagSnapshot {
+    let goods = w.flags[flag].goods
+    let oldest: u64 = 0
+    for gid in goods {
+        if m.goods.find(gid) is .Some(i) { oldest = std.num.max(oldest, w.tick.saturating_sub(m.goods.vals[i].flag_since)) }
+    }
+    let s = if flag < m.flags.len() { m.flags[flag] } else { FlagStats {} }
+    let full_and_blocked = goods.len() >= FLAG_CAPACITY && s.blocked_carriers > 0
+    FlagSnapshot {
+        occupancy: goods.len()
+        max_occupancy: std.num.max(s.max_occupancy, goods.len())
+        oldest_dwell_ticks: oldest
+        max_dwell_ticks: std.num.max(s.max_dwell_ticks, oldest)
+        avg_dwell_ticks: if s.completed_waits > 0 { s.total_wait_ticks.to_f32() / s.completed_waits.to_f32() } else { 0.0 }
+        blocked_carriers: s.blocked_carriers
+        state: FlowState.from_flag_dwell(oldest, full_and_blocked)
+    }
+}
+
+// ------------------------------------------------------------- diagnostics
+
+/// One slot of a building to diagnose: any of `wares`, listed under `key`.
+@derive(Copy)
+priv struct Need {
+    building: u64
+    wares: Wares
+    key: Ware
+    food: bool
+    here: u32
+    incoming: u32
+    missing: u32
+}
+
+/// Warehouses a building is linked to by road, and the distances from its flag: `dist` with
+/// congestion as goods see it, `steps` without.
+priv struct Reach {
+    dist: Vec<u32>
+    steps: Vec<u32>
+    warehouses: Vec<u64>
+}
+
+/// Something here still waits for a delivery.
+priv fn has_demand(b: Building) -> bool {
+    if b.state is .Construction { delivered, .. } {
+        let cost = b.cost()
+        for x in WARES {
+            if delivered.at(x) < cost.at(x) { return true }
+        }
+        return false
+    }
+    if !b.staffed && b.kind.needs_tool() && b.stock.at(.Tools) == 0 { return true }
+    let slots = b.kind.inputs()
+    for slot in slots.items() {
+        if stock_sum(b.stock, slot.wares) < slot.cap { return true }
+    }
+    false
+}
+
+/// Diagnose unmet construction or input wares for building `bi` (the Works Office and site-board
+/// view). Returns one entry per ware (or food slot) that still needs delivery.
+pub fn TransportMetrics.diagnose_building(m: TransportMetrics, w: World, bi: u64) -> Vec<WareSupplyDiagnosis> {
+    let out: Vec<WareSupplyDiagnosis> = []
+    let b = w.buildings[bi]
+    // Skip flag-graph searches when the building has nothing waiting on delivery.
+    if (b.is_active() && b.kind.is_warehouse()) || !has_demand(b) { return out }
+    let reach = Reach { dist: w.flag_dijkstra(b.flag).dist, steps: w.road_steps(b.flag), warehouses: [] }
+    for i in 0..w.buildings.len() {
+        let x = w.buildings[i]
+        if x.is_active() && x.kind.is_warehouse() && reach.dist[x.flag] != UNREACHABLE { reach.warehouses.push(i) }
+    }
+    if b.state is .Construction { delivered, .. } {
+        let cost = b.cost()
+        for x in WARES {
+            if delivered.at(x) >= cost.at(x) { continue }
+            let need = Need { building: bi, wares: one_ware(x), key: x, food: false, here: delivered.at(x), incoming: b.incoming.at(x), missing: b.demand(x) }
+            out.push(diagnose_need(m, w, need, reach))
+        }
+        return out
+    }
+    if !b.staffed && b.kind.needs_tool() && b.stock.at(.Tools) == 0 && diagnose_tool(m, w, bi, reach) is .Some(d) { out.push(d) }
+    let slots = b.kind.inputs()
+    for slot in slots.items() {
+        let here = stock_sum(b.stock, slot.wares)
+        if here >= slot.cap { continue }
+        let incoming = stock_sum(b.incoming, slot.wares)
+        let missing = slot.cap.saturating_sub(here + incoming)
+        let need = Need { building: bi, wares: slot.wares, key: slot.wares.items()[0], food: slot.wares == FOOD, here, incoming, missing }
+        let d = diagnose_need(m, w, need, reach)
+        // Only surface active input lines when empty (waiting) or delayed in transit.
+        if here == 0 || d.issue is .RouteDisconnected | .DelayedOnRoad { .. } { out.push(d) }
+    }
+    out
+}
+
+/// An unstaffed tool trade's worker: on the road with its tool, or waiting because no connected
+/// warehouse has one. A tool on the road from a save made before #39 is diagnosed like any ware.
+priv fn diagnose_tool(m: TransportMetrics, w: World, bi: u64, reach: Reach) -> Option<WareSupplyDiagnosis> {
+    let line = WareSupplyDiagnosis {
+        ware: .Tools
+        is_food_group: false
+        here: 0
+        incoming: 0
+        missing: 1
+        waiting_ticks: waited(m, w, bi, .Tools)
+        issue: .RouteDisconnected
+    }
+    if w.recruit_for(bi.to_u32()) is .Some(r) {
+        line.incoming = 1
+        line.missing = 0
+        line.issue = .WorkerOnTheRoad(w.recruits[r].walker.ticks_left().to_u64())
+        return .Some(line)
+    }
+    let incoming = w.buildings[bi].incoming.at(.Tools)
+    if incoming > 0 {
+        return .Some(diagnose_need(m, w, Need { building: bi, wares: one_ware(.Tools), key: .Tools, food: false, here: 0, incoming, missing: 0 }, reach))
+    }
+    if reach.warehouses.is_empty() { return .Some(line) }
+    // A worker leaves at the next dispatch once a connected warehouse has a tool.
+    for x in reach.warehouses {
+        if w.buildings[x].stock.at(.Tools) > 0 { return .None }
+    }
+    line.issue = .StockUnavailable
+    .Some(line)
+}
+
+/// A good held up on its way.
+@derive(Copy)
+priv struct Delay {
+    ware: Ware
+    flag: u32
+    dwell: u64
+    full: bool
+    blocked: bool
+}
+
+priv fn diagnose_need(m: TransportMetrics, w: World, need: Need, reach: Reach) -> WareSupplyDiagnosis {
+    let row = WareSupplyDiagnosis {
+        ware: need.key
+        is_food_group: need.food
+        here: need.here
+        incoming: need.incoming
+        missing: need.missing
+        waiting_ticks: waited(m, w, need.building, need.key)
+        issue: .RouteDisconnected
+    }
+    if reach.warehouses.is_empty() { return row }
+    let worst: Option<Delay> = .None
+    let eta: Option<(Ware, u64)> = .None
+    // Inspect live goods heading to this building for any of its wares.
+    for i in 0..w.goods.len() {
+        let g = w.goods.vals[i]
+        if !(g.dest is .Some(d) && d == need.building) || !need.wares.has(g.ware) { continue }
+        let left: Option<u64> = .None
+        if g.flag is .Some(f) {
+            let dwell = if m.goods.find(w.goods.ids[i]) is .Some(t) { w.tick.saturating_sub(m.goods.vals[t].flag_since) } else { 0 }
+            let full = w.flags[f].goods.len() >= FLAG_CAPACITY
+            let blocked = f < m.flags.len() && m.flags[f].blocked_carriers > 0
+            if FlowState.from_flag_dwell(dwell, full && blocked) != .Flowing && !(worst is .Some(x) && dwell <= x.dwell) {
+                worst = .Some(Delay { ware: g.ware, flag: f, dwell, full, blocked })
+            }
+            left = .Some(steps_ticks(reach, f) + STEP_TICKS.to_u64())
+        } else if carrier_of(w, w.goods.ids[i]) is .Some(ci) && delivery_flag(w, w.carriers[ci]) is .Some(f) {
+            // Carried: is that carrier blocked at a full flag?
+            if w.carriers[ci].walker.is_moving() {
+                left = .Some(road_left(w.carriers[ci]) + steps_ticks(reach, f))
+            } else {
+                let dwell = if m.goods.find(w.goods.ids[i]) is .Some(t) { m.goods.vals[t].blocked_ticks } else { 0 }
+                if !(worst is .Some(x) && x.blocked && dwell <= x.dwell) {
+                    worst = .Some(Delay { ware: g.ware, flag: f, dwell, full: w.flags[f].goods.len() >= FLAG_CAPACITY, blocked: true })
+                }
+            }
+        }
+        if left is .Some(ticks) && !(eta is .Some(e) && ticks >= e.1) { eta = .Some((g.ware, ticks)) }
+    }
+    if worst is .Some(x) {
+        row.ware = x.ware
+        row.issue = .DelayedOnRoad { flag: x.flag, dwell_ticks: x.dwell, flag_full: x.full, carrier_blocked: x.blocked }
+        return row
+    }
+    // If goods are still missing, check whether a reachable warehouse actually holds stock.
+    if need.missing > 0 {
+        let source = nearest_stocked(w, need.wares, reach)
+        if source is .None && need.incoming == 0 {
+            row.issue = .StockUnavailable
+            return row
+        }
+        if source is .Some(x) && w.flags[w.buildings[x].flag].goods.len() >= FLAG_CAPACITY {
+            let flag = w.buildings[x].flag
+            let snap = m.flag_snapshot(w, flag)
+            for ware in need.wares.items() {
+                if w.buildings[x].stock.at(ware) > 0 {
+                    row.ware = ware
+                    break
+                }
+            }
+            row.issue = .DelayedOnRoad { flag, dwell_ticks: snap.oldest_dwell_ticks, flag_full: true, carrier_blocked: snap.blocked_carriers > 0 }
+            return row
+        }
+    }
+    let e = eta ?? (need.key, 0)
+    row.ware = e.0
+    row.issue = .OnTheRoad(e.1)
+    row
+}
+
+/// Free-flow ticks from `flag` to the building (0 where there is no way).
+priv fn steps_ticks(reach: Reach, flag: u32) -> u64 {
+    if reach.steps[flag] == UNREACHABLE { 0 } else { reach.steps[flag].to_u64() * STEP_TICKS.to_u64() }
+}
+
+/// The nearest linked warehouse with any of `wares`, the first of equals.
+priv fn nearest_stocked(w: World, wares: Wares, reach: Reach) -> Option<u64> {
+    let best: Option<u64> = .None
+    let nearest = UNREACHABLE
+    for x in reach.warehouses {
+        let d = reach.dist[w.buildings[x].flag]
+        if d < nearest && stock_sum(w.buildings[x].stock, wares) > 0 {
+            best = .Some(x)
+            nearest = d
+        }
+    }
+    best
+}
+
+/// What the Works office shows.
+pub struct Overview {
+    pub summary: TransportSummary
+    /// The most urgent first.
+    pub issues: Vec<SettlementIssue>
+}
+
+/// Sites with each kind of trouble.
+@derive(Copy)
+priv struct SiteCounts {
+    disconnected: u64 = 0
+    starved: u64 = 0
+    delayed: u64 = 0
+}
+
+/// Build both the aggregate `TransportSummary` and the sorted `SettlementIssue` list in a single pass
+/// over the settlement (avoids duplicating per-building diagnostics).
+pub fn TransportMetrics.overview(m: TransportMetrics, w: World) -> Overview {
+    let issues: Vec<SettlementIssue> = []
+    let sites = SiteCounts {}
+    for bi in 0..w.buildings.len() { add_site_issues(m, w, bi, mut issues, mut sites) }
+    for fi in 0..w.flags.len().to_u32() {
+        let snap = m.flag_snapshot(w, fi)
+        if snap.state == .Flowing && snap.blocked_carriers == 0 { continue }
+        issues.push(SettlementIssue {
+            severity: if snap.state == .Stalled || snap.blocked_carriers > 0 { .High } else { .Medium }
+            target_node: w.flags[fi].node
+            kind: .CongestedFlag {
+                flag: fi
+                occupancy: snap.occupancy
+                oldest_dwell_ticks: snap.oldest_dwell_ticks
+                blocked_carriers: snap.blocked_carriers
+                state: snap.state
+            }
+        })
+    }
+    issues.sort_by { a, b => Ord.cmp(issue_rank(a), issue_rank(b)) }
+    Overview { summary: build_summary(m, w, sites), issues }
+}
+
+/// Severity, then the kind of trouble, then the longest wait, then the node.
+priv fn issue_rank(i: SettlementIssue) -> (IssueSeverity, u8, u64, u32) {
+    let rank: (u8, u64) = match i.kind {
+        .DisconnectedSite(building) => (0, building.to_u64())
+        .DelayedDelivery { dwell_ticks, .. } => (1, dwell_ticks)
+        .CongestedFlag { oldest_dwell_ticks, .. } => (2, oldest_dwell_ticks)
+        .StockShortage { need, .. } => (3, need.waiting_ticks)
+    }
+    (i.severity, rank.0, std.u64.MAX - rank.1, i.target_node)
+}
+
+priv fn add_site_issues(m: TransportMetrics, w: World, bi: u64, mut issues: Vec<SettlementIssue>, mut sites: SiteCounts) {
+    let rows = m.diagnose_building(w, bi)
+    let building = bi.to_u32()
+    if rows.any({ d => d.issue is .RouteDisconnected }) {
+        sites.disconnected += 1
+        issues.push(SettlementIssue { severity: .High, target_node: w.flags[w.buildings[bi].flag].node, kind: .DisconnectedSite(building) })
+        return
+    }
+    let starved = false
+    let delayed = false
+    for d in rows {
+        match d.issue {
+            .DelayedOnRoad { flag, dwell_ticks, flag_full, carrier_blocked } => {
+                delayed = true
+                let urgent = carrier_blocked || dwell_ticks >= FLAG_DWELL_STALLED_TICKS || (flag_full && dwell_ticks >= FLAG_DWELL_BUSY_TICKS / 2)
+                issues.push(SettlementIssue {
+                    severity: if urgent { .High } else { .Medium }
+                    target_node: w.flags[flag].node
+                    kind: .DelayedDelivery { building, need: d, flag, dwell_ticks, flag_full, carrier_blocked }
+                })
+            }
+            .StockUnavailable => {
+                starved = true
+                issues.push(SettlementIssue { severity: .Medium, target_node: w.buildings[bi].node, kind: .StockShortage { building, need: d } })
+            }
+            _ => {}
+        }
+    }
+    if starved { sites.starved += 1 }
+    if delayed { sites.delayed += 1 }
+}
+
+/// Build the sorted list of live settlement issues displayed when visiting a Works office.
+pub fn TransportMetrics.settlement_issues(m: TransportMetrics, w: World) -> Vec<SettlementIssue> { m.overview(w).issues }
+
+/// Compute an aggregate transport report for headless benchmarks and HUD summaries.
+pub fn TransportMetrics.summary(m: TransportMetrics, w: World) -> TransportSummary { m.overview(w).summary }
+
+priv fn secs(ticks: u64) -> f32 { ticks.to_f32() / TICKS_PER_SECOND.to_f32() }
+
+/// The mean of `total` ticks over `count` events, in seconds.
+priv fn mean_secs(total: u64, count: u64) -> f32 { if count > 0 { total.to_f32() / count.to_f32() / TICKS_PER_SECOND.to_f32() } else { 0.0 } }
+
+priv fn build_summary(m: TransportMetrics, w: World, sites: SiteCounts) -> TransportSummary {
+    let max_occupancy: u64 = 0
+    let worst_flag: Option<WorstFlag> = .None
+    for i in 0..m.flags.len() {
+        let s = m.flags[i]
+        let occupancy = if i < w.flags.len() { std.num.max(s.max_occupancy, w.flags[i].goods.len()) } else { s.max_occupancy }
+        max_occupancy = std.num.max(max_occupancy, occupancy)
+        let dwell = secs(s.max_dwell_ticks)
+        if s.max_dwell_ticks > 0 && !(worst_flag is .Some(x) && dwell <= x.dwell_secs) {
+            worst_flag = .Some(WorstFlag { flag: i.to_u32(), dwell_secs: dwell, occupancy })
+        }
+    }
+    let max_load: u32 = 0
+    let worst_road: Option<WorstRoad> = .None
+    for i in 0..m.roads.len() {
+        let load = m.roads[i].max_load
+        let steps = m.roads[i].max_load_steps
+        if i < w.roads.len() && w.roads[i].load > load {
+            load = w.roads[i].load
+            steps = w.roads[i].steps().to_u64()
+        }
+        if load > max_load {
+            max_load = load
+            worst_road = .Some(WorstRoad { road: i.to_u32(), load, steps })
+        }
+    }
+    let transits = sorted_samples(m.transit_samples)
+    let dwells = sorted_samples(m.dwell_samples)
+    TransportSummary {
+        completed_deliveries: m.completed_deliveries
+        in_flight_goods: w.goods.len()
+        avg_transit_secs: mean_secs(m.total_transit_ticks, m.completed_deliveries)
+        p50_transit_secs: secs(percentile(transits, 0.5))
+        p95_transit_secs: secs(percentile(transits, 0.95))
+        max_transit_secs: secs(m.max_transit_ticks)
+        avg_delay_ratio: if m.delay_ratio_count > 0 { (m.delay_ratio_sum / m.delay_ratio_count.to_f64()).to_f32() } else { 0.0 }
+        avg_flag_dwell_secs: mean_secs(m.total_dwell_ticks, m.completed_dwells)
+        p95_flag_dwell_secs: secs(percentile(dwells, 0.95))
+        max_flag_dwell_secs: secs(m.max_dwell_ticks)
+        max_flag_occupancy: max_occupancy
+        blocked_carrier_secs: secs(m.blocked_carrier_ticks)
+        max_road_load: max_load
+        worst_flag
+        worst_road
+        disconnected_sites: sites.disconnected
+        stock_starved_sites: sites.starved
+        delayed_sites: sites.delayed
+    }
+}

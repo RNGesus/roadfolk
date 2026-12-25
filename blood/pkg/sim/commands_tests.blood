@@ -1,0 +1,132 @@
+/// Long games of random player commands, replayed from the Rust simulation: the same draws pick the
+/// same roads, flags, buildings, digs, trips and stock targets there, and it ended on these hashes.
+/// Every kind of command runs, refused ones included, with donkeys, digs of several tiers and
+/// portals in play.
+namespace sim
+
+priv fn random_node(w: World, mut r: Rng) -> u32 {
+    let near = w.nodes_within(w.buildings[w.hq].node, 14)
+    near[r.range(near.len().to_u32())]
+}
+
+priv fn random_flag(w: World, mut r: Rng) -> u32 { w.flags[r.range(w.flags.len().to_u32())].node }
+
+/// The next command. The order of the draws is part of the recorded games.
+priv fn random_command(w: World, mut r: Rng) -> Option<Command> {
+    match r.range(12) {
+        0 | 1 => .Some(.PlaceFlag(random_node(w, mut r)))
+        2 | 3 | 4 => {
+            let from = random_flag(w, mut r)
+            .Some(.BuildRoad { from, to: if r.chance(50) { random_flag(w, mut r) } else { random_node(w, mut r) } })
+        }
+        5 | 6 => {
+            let kind = KINDS[r.range(26)]
+            .Some(.PlaceBuilding { kind, node: random_node(w, mut r) })
+        }
+        7 => {
+            let ware = WARES[r.range(20)]
+            .Some(.KeepAll { ware, on: r.chance(50) })
+        }
+        8 => {
+            let ware = WARES[r.range(20)]
+            .Some(.SetStockTarget { ware, target: r.range(110) })
+        }
+        9 => {
+            let ruins = w.ruins.all()
+            if ruins.is_empty() { return .None }
+            let yard = ruins[r.range(ruins.len().to_u32())].footprint
+            .Some(.DiscoverRuin(yard[r.range(yard.len().to_u32())]))
+        }
+        10 => {
+            let c: Command = .PostDig(r.range(w.buildings.len().to_u32()))
+            for i in 0..w.buildings.len() {
+                if w.buildings[i].dig is .Some(_) { c = .PostDig(i.to_u32()) }
+            }
+            for f in w.found {
+                if w.dig_spot(f) is .Some(spot) && r.chance(60) { c = .PlaceBuilding { kind: .DigSite, node: spot } }
+            }
+            .Some(c)
+        }
+        _ => {
+            let open = w.portals()
+            if open.len() < 2 { return .None }
+            let from = open[r.range(open.len().to_u32())]
+            .Some(.Travel { from, to: open[r.range(open.len().to_u32())] })
+        }
+    }
+}
+
+/// Plays 7760 ticks on seed `seed` and gives the checksum and the save's hash.
+priv fn random_game(seed: u64, sc: sim.scenario.Scenario, rich: bool) -> (World, str) {
+    let w = World.new(seed)
+    let _ = sim.scenario.build_scenario(mut w, sc)
+    let r = Rng.new(seed ^ 0xabcdef)
+    if rich {
+        for i in 0..WARE_COUNT { w.buildings[w.hq].stock.n[i] += 60 }
+    }
+    for step in 0..80u64 {
+        for _ in 0..3u64 {
+            if random_command(w, mut r) is .Some(c) { let _ = w.try_apply(c) }
+        }
+        if step % 4 == 3 {
+            let last = w.flags.len().to_u32() - 1
+            let _ = sim.scenario.connect_flag(mut w, last)
+        }
+        for _ in 0..97u64 { w.tick() }
+    }
+    let hashes = "${hex16(w.checksum())} ${hex16(fnv_bytes(w.to_bytes()))}"
+    (w, hashes)
+}
+
+priv fn donkeys(w: World) -> u64 { w.carriers.count({ c => c.donkey }) }
+
+test "random game: seed 4, a rich shortage town" {
+    let end = random_game(4, .Shortage, true)
+    assert end.1 == "726f38afe4e358c6 348ffa3e470460c8"
+    assert donkeys(end.0) == 19 && end.0.portals().len() == 6
+}
+
+test "random game: seed 5, the demo economy" {
+    let end = random_game(5, .Economy, false)
+    assert end.1 == "05209d72f4b2bc10 844926e1fbac15df"
+}
+
+test "random game: seed 8, a rich bottleneck town" {
+    let end = random_game(8, .Bottleneck, true)
+    assert end.1 == "b8e7b6c4ac3d18d2 477986ab2f59f252"
+    assert donkeys(end.0) == 18
+}
+
+/// Why `c` is refused ("" if it isn't).
+priv fn why_not(mut w: World, c: Command) -> str {
+    try {
+        w.apply(c)?
+        ""
+    } catch {
+        Refused { why } => why.clone()
+    }
+}
+
+test "commands: refusals say why and change nothing" {
+    let w = World.new(7)
+    let before = w.checksum()
+    let hq = w.buildings[w.hq].node
+    assert why_not(mut w, .PlaceBuilding { kind: .Headquarters, node: hq }) == "Only one headquarters"
+    assert why_not(mut w, .PlaceBuilding { kind: .Bakery, node: hq }) == "Not enough room for a medium building here"
+    assert why_not(mut w, .PlaceFlag(hq)) == "Can't place a flag here (too close to another flag?)"
+    assert why_not(mut w, .BuildRoad { from: hq, to: hq }) == "No valid road path"
+    assert why_not(mut w, .KeepAll { ware: .Log, on: false }) == "Building materials are always kept"
+    assert why_not(mut w, .SetStockTarget { ware: .Bread, target: 100 }) == "Stock target too high: use Keep all to lift the limit"
+    assert why_not(mut w, .DiscoverRuin(hq)) == "There is no ruin here"
+    assert why_not(mut w, .PostDig(99)) == "No such building"
+    assert why_not(mut w, .PostDig(w.hq)) == "Not a dig site"
+    assert why_not(mut w, .Travel { from: .Headquarters(hq), to: .Headquarters(hq) }) == "Choose two different open portals"
+    assert w.checksum() == before
+}
+
+test "commands: keep all and stock targets replace each other" {
+    let w = World.new(7)
+    assert w.stock_target.at(.Bread) == STOCK_TARGET && w.keeps_all(.Plank)
+    assert why_not(mut w, .KeepAll { ware: .Bread, on: true }) == "" && w.keeps_all(.Bread)
+    assert why_not(mut w, .SetStockTarget { ware: .Bread, target: 3 }) == "" && w.stock_target.at(.Bread) == 3
+}

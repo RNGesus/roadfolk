@@ -1,0 +1,45 @@
+/// The report reads as Rust's `roadfolk --headless`, down to the rounding.
+namespace sim.report
+
+/// Three minutes of a demo on seed 7, as the headless runner prints it, without the speed line.
+priv fn three_minutes(sc: sim.scenario.Scenario) -> str {
+    let w = sim.World.new(7)
+    let built = sim.scenario.build_scenario(mut w, sc)
+    let out = intro_line(w, sc.title(), built.len())
+    out.push(header_line())
+    let metrics = sim.TransportMetrics.new(w)
+    for minute in 1..=3u32 {
+        for _ in 0..TICKS_PER_MINUTE {
+            w.tick()
+            metrics.observe(w)
+        }
+        out.push(minute_line(w, minute))
+    }
+    out.push(transport_lines(w, metrics.summary(w)))
+    out
+}
+
+test "report: a jammed town" {
+    assert three_minutes(.Bottleneck) == """
+        seed 7: Demo: bottleneck junction with 14 buildings, 19 roads
+         time     Logs   Planks   Stones     Fish     Meat    Grain    Bread     Coal Iron ore     Iron    Tools carriers  goods
+           1m        9        0        4        0        0        0        0        0        0        0        0       19     15
+           2m       30       19       21        0        0        0        0        0        0        0        0       19     37
+           3m       48       33       38        0        0        1        0        0        0        0        0       19     61
+        transport: 135 delivered (61 in flight) | transit avg 19.5s p50 15.5s p95 40.9s max 67.6s (6.11x free-flow) | flag dwell avg 5.3s p95 24.4s max 59.0s | blocked 412.6s
+        bottlenecks: worst flag #3@(30,31) 59.0s max (8/8) | worst road #0 load 890 (5 steps) | sites: 0 disconnected, 4 stock-starved, 2 delayed
+
+        """
+}
+
+test "report: a long road" {
+    let text = three_minutes(.LongRoad)
+    assert text.contains("transport: 64 delivered (40 in flight) | transit avg 28.1s p50 28.9s p95 55.0s max 64.0s (8.10x free-flow) | flag dwell avg 9.8s p95 48.2s max 48.5s | blocked 222.8s\n")
+    assert text.contains("bottlenecks: worst flag #0@(33,34) 48.5s max (8/8) | worst road #0 load 818 (10 steps) | sites: 0 disconnected, 2 stock-starved, 1 delayed\n")
+}
+
+test "report: the speed line" {
+    let w = sim.World.new(7)
+    let line = speed_line(w, 1200, 2_500_000)
+    assert line == "simulated 1200 ticks in 0.003s (480000 ticks/s), checksum ${sim.hex16(w.checksum())}\n"
+}
