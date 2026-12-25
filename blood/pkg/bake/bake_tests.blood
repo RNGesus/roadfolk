@@ -1,0 +1,177 @@
+namespace bake
+
+test "compile all model shaders on hardware" {
+    provide { platform.Gpu, std.sys.Host } {
+        let ctx = platform.Context.headless(32, 32)?
+        let info = ctx.gpu_info()
+        std.sys.Stdio.write_out("Renderer ${info.renderer}\n")?
+        assert !info.is_software && info.max_samples >= 4
+        ctx.destroy_shader(ctx.create_shader(DEPTH_VERTEX, DEPTH_FRAGMENT)?)
+        ctx.destroy_shader(ctx.create_shader(PARTS_VERTEX, PARTS_FRAGMENT)?)
+        ctx.destroy_shader(ctx.create_shader(LIT_VERTEX, lit_fragment())?)
+        let walk = "precision highp float;\n"
+        walk.push(OPEN_SUN)
+        walk.push("void main() { vec2 t = vec2(0.0); gl_FragColor = vec4(open_sun(32.0, 0.5, t)); }")
+        ctx.destroy_shader(ctx.create_shader(DEPTH_VERTEX, walk)?)
+        ctx.check()?
+        ctx.close()
+    }
+}
+
+test "leaf and surface samples flip vertically and preserve alpha codes" {
+    let ids: [u8; 16] = [1, 0, 0, 128, 0, 0, 0, 0, 3, 0, 0, 249, 4, 0, 0, 231]
+    assert leaf_mask(ids, 2, 2)[0]
+    assert surface_map(ids, 2, 2).view_of() == [252, 0, 255, 255]
+    let src: [u8; 16] = [128, 64, 32, 128, 0, 0, 0, 0, 128, 64, 32, 128, 0, 0, 0, 0]
+    assert downsample(src, 2, 2).view_of() == [255, 127, 63, 64]
+}
+
+test "ink favours the far side, skips leaves and treats touching faces lightly" {
+    let ids: [u8; 16] = [1, 255, 0, 200, 2, 0, 0, 200, 3, 0, 0, 200, 4, 0, 0, 128]
+    let image: [u8; 16] = [255; 16]
+    ink(mut image, ids, 4, 1, 2.0, 1.0)
+    assert image[0] == 96 && image[4] == 169 && image[8] == 169 && image[12] == 255
+    let rgba: [u8; 36] = [100; 36]
+    for i in 0..9 { rgba[i * 4 + 3] = 255 }
+    rgba[16] = 200
+    sharpen(mut rgba, 3, 3, 0.45)
+    assert rgba[16] == 245
+    let leafy = [true, false, false, false, false, false, false, false, false]
+    outline(mut rgba, 3, 3, 0.7, leafy)
+    assert rgba[0] == 89 && rgba[4] == 66 && rgba[16] == 245
+}
+
+test "sky and camera fitting" {
+    assert sky_directions().len() == AO_DIRS
+    let camera = fit_camera([math.Vec3.ZERO, math.Vec3.Z])
+    assert columns(camera.matrix)[15] == 1.0
+    assert pixel(camera, math.Vec3.ZERO).0 > 0.0
+}
+
+priv fn verify(sprite: BakedSprite) {
+    let n = sprite.width.to_u64() * sprite.height.to_u64()
+    assert n > 0 && sprite.rgba.len() == n * 4
+    assert sprite.anchor_x > 0.0 && sprite.anchor_x < sprite.width.to_f32()
+    assert sprite.anchor_y > 0.0 && sprite.anchor_y < sprite.height.to_f32()
+    assert sprite.ground_map.is_some() && sprite.shadow.is_some()
+    let p = math.Vec2.new(1.25, -2.0)
+    let w = sprite.ground_point(p) ?? math.Vec2.ZERO
+    assert (sprite.ground_coords(w) ?? math.Vec2.ZERO).distance(p) < 0.0001
+    let opaque: u64 = 0
+    let clear: u64 = 0
+    let materials: u64 = 0
+    let .Some(surface) = sprite.surface_rgba else {
+        assert false
+        return
+    }
+    assert surface.len() == n * 4
+    for i in 0..n {
+        if sprite.rgba[i * 4 + 3] == 255 { opaque += 1 }
+        if sprite.rgba[i * 4 + 3] == 0 { clear += 1 }
+        if surface[i * 4 + 3] == 255 { materials += 1 }
+    }
+    assert clear > n / 10 && opaque > n / 10 && clear + opaque < n
+    assert materials > n / 10 && materials < n
+    assert sprite.frames.len() == 5
+    assert sprite.frame_index(-0.1) == .Some(4)
+    for frame in sprite.frames {
+        assert frame.rgba.len() == 4 * n && frame.surface_rgba.is_some()
+    }
+}
+
+test "bake bakery and well with all poses on the GPU" {
+    provide { platform.Gpu, std.sys.Host } {
+        let ctx = platform.Context.headless(32, 32)?
+        let baker = Baker.new(mut ctx)?
+        for name in ["bakery", "well"] {
+            let model = if name == "bakery" { live3d.bakery() } else { live3d.well() }
+            ctx.stats_reset()
+            let start = platform.now_ns()
+            let sprite = if name == "bakery" {
+                baker.start(mut ctx, move model)?
+                for i in 0..9 {
+                    assert baker.step(mut ctx)?.is_none()
+                    assert ctx.stats_draw_calls() == 1 + i * 6
+                }
+                baker.finish(mut ctx)?
+            } else {
+                baker.bake_model(mut ctx, move model)?
+            }
+            ctx.finish()
+            let micros = (platform.now_ns() - start) / 1000
+            std.sys.Stdio.write_out("$name ${sprite.width}x${sprite.height} in $micros us\n")?
+            assert !baker.busy()
+            verify(sprite)
+            if name == "bakery" {
+                assert sprite.width == 264 && sprite.height == 270
+                assert sprite.emitters.len() == 2 && sprite.emitters[0].0 == .Smoke && sprite.emitters[1].0 == .Glow
+            } else {
+                assert sprite.width == 209 && sprite.height == 219
+                assert sprite.emitters.is_empty()
+            }
+            platform.save_png("/tmp/bake-$name.png", sprite.width, sprite.height, sprite.rgba)?
+            ctx.check()?
+        }
+        baker.destroy(mut ctx)
+        ctx.close()
+    }
+}
+
+priv fn triangle(grain: f32) -> live3d.Model {
+    let model = live3d.Model.new()
+    for p in [math.Vec2.new(-1.0, -1.0), math.Vec2.new(1.0, -1.0), math.Vec2.new(0.0, 1.0)] {
+        model.geo.vertices.push(scene.SceneLitVertex { x: p.x, y: p.y, a: 177, ny: 1.0, nw: grain })
+    }
+    model.geo.indices = [0, 1, 2]
+    model
+}
+
+test "GPU part IDs and packed alpha survive readback without blending" {
+    provide { platform.Gpu } {
+        let ctx = platform.Context.headless(32, 32)?
+        let shader = ctx.create_shader(PARTS_VERTEX, PARTS_FRAGMENT)?
+        ctx.use_shader(shader)
+        ctx.set_uniform_mat4(ctx.get_uniform_location(shader, "Model"), scene.IDENTITY)
+        let rt = target(ctx, 32, 32, 1)?
+        let samples: [(f32, u8); 3] = [(9.0, 128), (2.0, 214), (24.0, 249)]
+        for sample in samples {
+            let model = triangle(sample.0)
+            let mesh = upload(ctx, model.geo)?
+            render(ctx, rt, shader, math.Mat4.IDENTITY, mesh, 32, 32, 0.0)?
+            let raw: Vec<u8> = []
+            ctx.read_target_rgba_raw(rt, 16, 16, 1, 1, mut raw)?
+            assert raw[0] == 177 && raw[3] == sample.1
+            release_mesh(ctx, mesh)
+        }
+        ctx.destroy_render_target(rt)
+        ctx.destroy_shader(shader)
+        ctx.check()?
+        ctx.close()
+    }
+}
+
+test "cancel and reuse a rig for a spinning silhouette with pens" {
+    provide { platform.Gpu } {
+        let ctx = platform.Context.headless(32, 32)?
+        let b = Baker.new(mut ctx)?
+        let room = Baker.room([triangle(2.0)])
+        b.resize(mut ctx, room)?
+        b.start(mut ctx, triangle(2.0))?
+        b.cancel(mut ctx)
+        assert !b.busy()
+        let model = triangle(2.0)
+        model.fine = true
+        model.silhouette_shadow = true
+        model.spin = .Some(live3d.Spin { vertices: (0, 3), centre: math.Vec3.ZERO, axis: math.Vec3.Z, cycle: std.f32.TAU })
+        model.pens = [live3d.Pen { lo: math.Vec2.ZERO, hi: math.Vec2.splat(HERD_UNIT), gate: .Some(math.Vec2.X.scale(HERD_UNIT)) }]
+        let s = b.bake_model(mut ctx, move model, true)?
+        assert (s.width, s.height) == room
+        assert s.pens[0].hi == math.Vec2.ONE && s.pens[0].gate == .Some(math.Vec2.X)
+        assert s.frames.len() == live3d.SPIN_FRAMES && s.frame_index(std.f32.PI) == .Some(2)
+        assert s.frames[0].rgba == s.rgba && s.frames[1].rgba != s.rgba
+        assert s.surface_rgba.is_none() && s.shadow.is_none()
+        b.destroy(mut ctx)
+        ctx.check()?
+        ctx.close()
+    }
+}

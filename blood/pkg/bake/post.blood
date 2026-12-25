@@ -1,0 +1,147 @@
+/// GL reads from the bottom. Only the supersample reduction flips the colour rows.
+namespace bake
+
+priv const INK: [f32; 3] = [52.0, 30.0, 20.0]
+priv const TOUCH: f32 = 0.35
+
+priv fn depth_at(ids: [u8], i: u64, extent: f32) -> f32 {
+    (ids[i + 1].to_f32() + ids[i + 2].to_f32() / 255.0) / 255.0 * extent
+}
+
+/// The stencil reads only the untouched ID buffer, so we can tint the lit pixels in place.
+priv fn ink(mut image: [u8], ids: [u8], w: u64, h: u64, extent: f32, strength: f32) {
+    for y in 0..h {
+        for x in 0..w {
+            let i = (y * w + x) * 4
+            if ids[i + 3] < 200 { continue }
+            let d = depth_at(ids, i, extent)
+            let weight: f32 = 0.0
+            let x0 = if x < 2 { 0 } else { x - 2 }
+            let y0 = if y < 2 { 0 } else { y - 2 }
+            for ny in y0..std.num.min(y + 3, h) {
+                for nx in x0..std.num.min(x + 3, w) {
+                    let j = (ny * w + nx) * 4
+                    if ids[j + 3] == 0 || ids[j] == ids[i] { continue }
+                    let nd = depth_at(ids, j, extent)
+                    let near = nx + 1 >= x && nx <= x + 1 && ny + 1 >= y && ny <= y + 1
+                    if nd < d - TOUCH {
+                        weight = std.f32.max(weight, if near { 0.78 } else { 0.5 })
+                    } else if near && (d - nd).abs() <= TOUCH {
+                        weight = std.f32.max(weight, 0.42)
+                    }
+                }
+            }
+            if weight == 0.0 { continue }
+            let k = weight * strength
+            let alpha = image[i + 3].to_f32() / 255.0
+            for c in 0..3 {
+                image[i + c] = (image[i + c].to_f32() * (1.0 - k) + INK[c] * alpha * k).to_u8()
+            }
+        }
+    }
+}
+
+/// Average premultiplied samples, then divide by the original alpha sum.
+priv fn downsample(src: [u8], sw: u64, sh: u64) -> Vec<u8> {
+    let k = SUPERSAMPLE
+    let w = sw / k
+    let h = sh / k
+    let out: Vec<u8> = Vec.filled(w * h * 4, 0)
+    for y in 0..h {
+        for x in 0..w {
+            let acc: [u32; 4] = [0; 4]
+            for dy in 0..k {
+                for dx in 0..k {
+                    let sy = sh - 1 - (y * k + dy)
+                    let i = (sy * sw + x * k + dx) * 4
+                    for c in 0..4 { acc[c] += src[i + c].to_u32() }
+                }
+            }
+            let alpha = acc[3] / (k * k).to_u32()
+            if alpha == 0 { continue }
+            let o = (y * w + x) * 4
+            for c in 0..3 { out[o + c] = std.num.min(acc[c] * 255 / acc[3], 255).to_u8() }
+            out[o + 3] = alpha.to_u8()
+        }
+    }
+    out
+}
+
+priv fn sharpen(mut rgba: [u8], w: u64, h: u64, amount: f32) {
+    let src = rgba.to_vec()
+    for y in 1..(h - 1) {
+        for x in 1..(w - 1) {
+            let i = (y * w + x) * 4
+            if src[i + 3] < 250 { continue }
+            for c in 0..3 {
+                let sum: f32 = 0.0
+                let n: f32 = 0.0
+                for j in [i - 4, i + 4, i - w * 4, i + w * 4] {
+                    if src[j + 3] >= 250 {
+                        sum += src[j + c].to_f32()
+                        n += 1.0
+                    }
+                }
+                if n == 0.0 { continue }
+                let v = src[i + c].to_f32()
+                rgba[i + c] = std.f32.clamp(v + amount * (v - sum / n), 0.0, 255.0).to_u8()
+            }
+        }
+    }
+}
+
+priv fn leaf_mask(ids: [u8], sw: u64, sh: u64) -> Vec<bool> {
+    let k = SUPERSAMPLE
+    let w = sw / k
+    let h = sh / k
+    let mask: Vec<bool> = Vec.filled(w * h, false)
+    for y in 0..h {
+        for x in 0..w {
+            for j in 0..(k * k) {
+                let sy = sh - 1 - (y * k + j / k)
+                let a = ids[(sy * sw + x * k + j % k) * 4 + 3]
+                if a > 0 && a < 200 {
+                    mask[y * w + x] = true
+                    break
+                }
+            }
+        }
+    }
+    mask
+}
+
+priv fn outline(mut rgba: [u8], w: u64, h: u64, strength: f32, leafy: [bool]) {
+    for y in 0..h {
+        for x in 0..w {
+            let i = (y * w + x) * 4
+            if rgba[i + 3] < 40 { continue }
+            if x > 0 && x + 1 < w && y > 0 && y + 1 < h &&
+                rgba[i - 1] >= 110 && rgba[i + 7] >= 110 &&
+                rgba[i - w * 4 + 3] >= 110 && rgba[i + w * 4 + 3] >= 110 { continue }
+            let k = if leafy[i / 4] { strength * 0.3 } else { strength }
+            for c in 0..3 {
+                rgba[i + c] = (rgba[i + c].to_f32() * (1.0 - k) + INK[c] * k).to_u8()
+            }
+        }
+    }
+}
+
+/// Take the upper left sample only. The alpha byte packs material and face direction.
+priv fn surface_map(ids: [u8], sw: u64, sh: u64) -> Vec<u8> {
+    let w = sw / SUPERSAMPLE
+    let h = sh / SUPERSAMPLE
+    let out: Vec<u8> = Vec.filled(w * h * 4, 0)
+    for i in 0..(w * h) {
+        let x = i % w * SUPERSAMPLE
+        let y = sh - 1 - i / w * SUPERSAMPLE
+        let code = ids[(y * sw + x) * 4 + 3]
+        if code < 200 { continue }
+        let value = code - 200
+        let grain = value / 5
+        out[i * 4] = (value % 5) * 63
+        out[i * 4 + 1] = if grain == 2 || grain == 3 { 255 } else if grain == 1 || grain == 4 { 110 } else { 0 }
+        out[i * 4 + 2] = if grain == 9 { 255 } else { 0 }
+        out[i * 4 + 3] = if grain == 6 { 0 } else { 255 }
+    }
+    out
+}
