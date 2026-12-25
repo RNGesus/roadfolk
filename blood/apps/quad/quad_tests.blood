@@ -1,0 +1,445 @@
+/// The whole app without a window: its reports, its pictures from the real GPU, and a player whose
+/// mouse and keys are macroquad events. The GPU tests fail on a machine that only has a CPU renderer.
+namespace quad
+
+priv fn args_of(line: str) -> contracts.Args {
+    let parsed = contracts.parse_args(line.split(" "))
+    assert parsed.errors.is_empty()
+    parsed.args
+}
+
+priv fn game_of(line: str) -> Game {
+    let args = args_of(line)
+    let g = start_game(args)
+    for _ in 0..args.warmup { g.step() }
+    g
+}
+
+test "report: an hour of the economy ends where the Rust game's does" {
+    let out = ""
+    contracts.write_report(args_of("--headless --seed 7 --map-size 64 --minutes 60"), { => 0 }, { s => out.push(s) })
+    assert out.trim().ends_with("checksum d9fccb9fa6af7c22")
+}
+
+test "clock: frames of a sixtieth add up to twenty ticks a second" {
+    let g = game_of("--seed 7")
+    for _ in 0..100 { g.advance(CAPTURE_STEP) }
+    assert g.world.tick == 33
+    g.run(.Speed(4))
+    for _ in 0..60 { g.advance(CAPTURE_STEP) }
+    assert g.world.tick >= 112 && g.world.tick <= 114
+    let before = g.world.tick
+    g.run(.Pause)
+    g.advance(1.0)
+    assert g.world.tick == before && g.has_toast()
+    // A stall counts for a quarter of a second.
+    g.run(.Speed(1))
+    g.advance(60.0)
+    assert g.world.tick <= before + 6 && !g.has_toast()
+}
+
+test "the start: the camera looks at the headquarters, and the zoom stays in range" {
+    let g = game_of("--seed 7 --zoom 2.8 --size 1600x1000 --stock")
+    let home = g.world.buildings[g.world.hq].node
+    assert g.screen_of(home).distance(g.view.center()) < 0.01
+    assert g.view.zoom == 2.8 && g.stock_open && !g.palette_open
+    assert game_of("--zoom 99").view.zoom == MAX_ZOOM
+}
+
+// --------------------------------------------------------------- pictures
+
+@derive(Copy, Eq, Show)
+priv struct Shades {
+    /// Green ground, blue water, orange roofs, and the HUD's light text.
+    green: u64 = 0
+    blue: u64 = 0
+    orange: u64 = 0
+    light: u64 = 0
+    black: u64 = 0
+}
+
+/// Counts pixels of rows `top..bottom` by rough colour.
+priv fn shades(img: image.Image, top: u32, bottom: u32) -> Shades {
+    let out = Shades {}
+    for i in top.to_u64() * img.w.to_u64()..bottom.to_u64() * img.w.to_u64() {
+        let r = img.pixels[i * 4].to_i32()
+        let g = img.pixels[i * 4 + 1].to_i32()
+        let b = img.pixels[i * 4 + 2].to_i32()
+        if r + g + b == 0 { out.black += 1 }
+        if g > b + 25 && g + 12 > r { out.green += 1 }
+        if b > r + 40 && b > g { out.blue += 1 }
+        if r > g + 60 && g > b { out.orange += 1 }
+        if r > 180 && g > 170 && b > 150 { out.light += 1 }
+    }
+    out
+}
+
+test "capture: the GPU draws ground, water, buildings and HUD, at the tick the Rust game reaches" {
+    provide { platform.Gpu, std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("roadfolk-quad")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = dir.join("map.png")?
+        let args = args_of("--demo --seed 7 --map-size 128 --warmup 12000 --zoom 1.4 --size 960x600 --screenshot-frame 100")
+        let g = capture(args, path)?
+        assert g.world.tick == 12033
+        assert sim.hex16(g.world.checksum()) == "0096a7961617d991"
+        let img = image.decode(std.sys.Fs.read(path)?, image.Caps.default())?
+        assert img.w == 960 && img.h == 600
+        for i in 0..img.pixels.len() / 4 { assert img.pixels[i * 4 + 3] == 255 }
+        let map = shades(img, 44, 570)
+        assert map.green > 100_000 && map.blue > 10_000 && map.orange > 5_000 && map.black < 100
+        let bar = shades(img, 0, 44)
+        assert bar.light > 500 && bar.blue < 50
+    }
+}
+
+/// Which rows of the picture hold most of the roofs' orange decides whether it is upright.
+test "capture: the picture is upright, and panels cover the map" {
+    provide { platform.Gpu, std.sys.Host } {
+        let ctx = macroquad.Context.new_headless(960, 600)?
+        ctx.set_fixed_dt(.Some(CAPTURE_STEP))
+        let stage = Stage.new(mut ctx)?
+        let g = game_of("--demo --seed 7 --warmup 2000 --zoom 2.0 --size 960x600")
+        // The headquarters' foot a third of the way down: its towers reach into the upper half only.
+        g.view.cam_y += 60.0
+        play_frame(mut ctx, mut stage, mut g, false)?
+        let plain = screen_image(mut ctx)?
+        assert shades(plain, 60, 300).orange > shades(plain, 330, 570).orange
+        ctx.next_frame()?
+        g.run(.Palette)
+        g.view.cam_y -= 60.0
+        play_frame(mut ctx, mut stage, mut g, false)?
+        let covered = screen_image(mut ctx)?
+        let r = palette_layout(g).rect
+        assert r.h > 200.0
+        // Between two tiles of the palette the map only shimmers through.
+        let at = ((r.y + 3.0).to_u64() * 960 + r.x.to_u64() + 30) * 4
+        assert covered.pixels[at] < 60 && covered.pixels[at + 1] < 60 && covered.pixels[at + 2] < 60
+        ctx.close()
+    }
+}
+
+priv fn screen_image(mut ctx: macroquad.Context) -> image.Image needs { platform.Gpu } fails { platform.Error } {
+    let pixels: Vec<u8> = []
+    let (w, h) = ctx.get_screen_data_rgba(mut pixels)?
+    image.Image { w, h, pixels }
+}
+
+test "bench: every frame is counted" {
+    provide { platform.Gpu, std.sys.Host } {
+        let r = bench(args_of("--demo --seed 7 --warmup 300 --size 640x400 --bench-frames 6"), 6, platform.now_ns())?
+        assert r.variant == "quad" && r.frames == 6 && r.final_tick == 302
+        assert r.frame_avg_ms > 0.0 && r.frame_p95_ms >= r.frame_p50_ms && r.startup_ms > 0.0
+        assert r.draw_calls_avg > 10.0 && r.triangles_avg > 7938.0
+        assert r.checksum == game_of("--demo --seed 7 --warmup 302").world.checksum()
+    }
+}
+
+test "drawing the settlement allocates nothing once warm" {
+    provide { platform.Gpu, std.sys.Host } {
+        let ctx = macroquad.Context.new_headless(640, 400)?
+        ctx.set_fixed_dt(.Some(CAPTURE_STEP))
+        let stage = Stage.new(mut ctx)?
+        let g = game_of("--demo --seed 7 --warmup 3000 --zoom 1.0 --size 640x400")
+        g.run(.Pause)
+        for _ in 0..3 {
+            g.advance(CAPTURE_STEP)
+            stage.draw(mut ctx, g)?
+            ctx.next_frame()?
+        }
+        let before = std.perf.heap_allocs()
+        for _ in 0..3 {
+            g.advance(CAPTURE_STEP)
+            stage.draw(mut ctx, g)?
+            ctx.next_frame()?
+        }
+        assert std.perf.heap_allocs() == before
+        ctx.close()
+    }
+}
+
+// ----------------------------------------------------------------- player
+
+/// Plays one frame in which `events` came in, without drawing it.
+priv fn act(mut ctx: macroquad.Context, mut g: Game, events: [platform.Event]) needs { platform.Gpu, std.sys.Fs, std.sys.Clock } fails { platform.Error } {
+    for e in events { ctx.push_event(e) }
+    ctx.next_frame()?
+    g.fit_window(ctx)
+    g.control(ctx)
+}
+
+priv fn press(mut ctx: macroquad.Context, mut g: Game, key: platform.Key) needs { platform.Gpu, std.sys.Fs, std.sys.Clock } fails { platform.Error } {
+    act(mut ctx, mut g, [.KeyDown { key, repeat: false }, .KeyUp(key)])?
+}
+
+priv fn click_at(mut ctx: macroquad.Context, mut g: Game, x: f32, y: f32, button: platform.MouseButton) needs { platform.Gpu, std.sys.Fs, std.sys.Clock } fails { platform.Error } {
+    act(mut ctx, mut g, [.MouseMove { x, y }, .MouseDown { button, x, y }])?
+    act(mut ctx, mut g, [.MouseUp { button, x, y }])?
+}
+
+priv fn click_node(mut ctx: macroquad.Context, mut g: Game, node: u32) needs { platform.Gpu, std.sys.Fs, std.sys.Clock } fails { platform.Error } {
+    let p = g.screen_of(node)
+    click_at(mut ctx, mut g, p.x, p.y, .Left)?
+}
+
+priv fn click_rect(mut ctx: macroquad.Context, mut g: Game, r: macroquad.Rect) needs { platform.Gpu, std.sys.Fs, std.sys.Clock } fails { platform.Error } {
+    let c = r.center()
+    click_at(mut ctx, mut g, c.0, c.1, .Left)?
+}
+
+/// Presses the left button at one node and lets go at another.
+priv fn drag_nodes(mut ctx: macroquad.Context, mut g: Game, from: u32, to: u32) needs { platform.Gpu, std.sys.Fs, std.sys.Clock } fails { platform.Error } {
+    let a = g.screen_of(from)
+    act(mut ctx, mut g, [.MouseMove { x: a.x, y: a.y }, .MouseDown { button: .Left, x: a.x, y: a.y }])?
+    let b = g.screen_of(to)
+    act(mut ctx, mut g, [.MouseMove { x: b.x, y: b.y }])?
+    act(mut ctx, mut g, [.MouseUp { button: .Left, x: b.x, y: b.y }])?
+}
+
+/// The nearest node to the headquarters' flag, at least `far` steps off, that fits `ok`.
+priv fn spot(g: Game, far: u32, ok: u32 -> bool) -> u32 {
+    let home = g.world.flags[g.world.hq_flag()].node
+    let best = home
+    let nearest = std.u32.MAX
+    for n in 0..g.world.map.len() {
+        let d = g.world.map.dist(home, n)
+        if d >= far && d < nearest && ok(n) {
+            best = n
+            nearest = d
+        }
+    }
+    assert best != home
+    best
+}
+
+test "player: a flag, then a road dragged from it to the headquarters" {
+    provide { platform.Gpu, std.sys.Host } {
+        let ctx = macroquad.Context.new_headless(1280, 800)?
+        let g = game_of("--seed 7")
+        let home = g.world.flags[g.world.hq_flag()].node
+        let node = spot(g, 4) { n => g.world.can_place_flag(n) && g.world.find_road_path(home, n).is_some() }
+
+        press(mut ctx, mut g, .F)?
+        assert g.tool == .Flag
+        click_node(mut ctx, mut g, node)?
+        assert g.world.flags.len() == 2 && g.world.flag_at(node).is_some()
+        // Too close to the first: refused, and said so.
+        let beside = g.world.map.neighbor(node, sim.E) ?? node
+        click_node(mut ctx, mut g, beside)?
+        assert g.world.flags.len() == 2 && g.toast.contains("Can't place a flag")
+
+        press(mut ctx, mut g, .T)?
+        let camera = (g.view.cam_x, g.view.cam_y)
+        drag_nodes(mut ctx, mut g, node, home)?
+        assert g.world.roads.len() == 1 && g.world.carriers.len() == 1 && g.road_start.is_none()
+        assert (g.view.cam_x, g.view.cam_y) == camera
+        assert g.world.connected_to_hq(g.world.flag_at(node) ?? 0)
+
+        // The same commands give the same world.
+        let twin = game_of("--seed 7").world
+        twin.apply(.PlaceFlag(node))?
+        twin.apply(.BuildRoad { from: node, to: home })?
+        assert twin.checksum() == g.world.checksum()
+        ctx.close()
+    }
+}
+
+test "player: a building from the palette, connected click by click" {
+    provide { platform.Gpu, std.sys.Host } {
+        let ctx = macroquad.Context.new_headless(1280, 800)?
+        let g = game_of("--seed 7 --zoom 1")
+        press(mut ctx, mut g, .B)?
+        assert g.palette_open
+        let at = for t in palette_layout(g).tiles { if t.kind == .Woodcutter { break t.rect } } else { rect(0.0, 0.0, 0.0, 0.0) }
+        click_rect(mut ctx, mut g, at)?
+        assert g.tool == .Build(.Woodcutter) && !g.palette_open
+
+        let node = spot(g, 4) { n => g.world.can_place(.Woodcutter, n) }
+        click_node(mut ctx, mut g, node)?
+        assert g.world.buildings.len() == 2 && g.world.buildings[1].kind == .Woodcutter
+        // It isn't connected, so the road tool takes over from its flag.
+        assert g.tool == .Road && g.road_start == .Some(g.world.flags[1].node)
+        click_node(mut ctx, mut g, g.world.flags[0].node)?
+        assert g.world.roads.len() == 1 && g.world.connected_to_hq(1)
+
+        // Right-click puts the tool away; clicking the building selects it.
+        click_at(mut ctx, mut g, 640.0, 600.0, .Right)?
+        assert g.tool == .Inspect
+        click_node(mut ctx, mut g, node)?
+        assert g.selected == .Some(node) && describe(g, node)[0] == "Woodcutter"
+        for _ in 0..4000 { g.step() }
+        assert g.world.buildings[1].is_active()
+        ctx.close()
+    }
+}
+
+test "player: scrolling, zooming, speed and the S key's two uses" {
+    provide { platform.Gpu, std.sys.Host } {
+        let ctx = macroquad.Context.new_headless(1280, 800)?
+        ctx.set_fixed_dt(.Some(CAPTURE_STEP))
+        let g = game_of("--seed 7")
+        act(mut ctx, mut g, [.MouseMove { x: 300.0, y: 250.0 }])?
+        let mouse = math.Vec2 { x: 300.0, y: 250.0 }
+        let under = g.view.to_world(mouse)
+        act(mut ctx, mut g, [.Wheel { x: 0.0, y: 1.0 }])?
+        press(mut ctx, mut g, .Equal)?
+        assert g.view.zoom > 2.0 && g.view.to_world(mouse).distance(under) < 0.1
+        for _ in 0..30 { press(mut ctx, mut g, .Minus)? }
+        assert g.view.zoom == MIN_ZOOM
+
+        let x = g.view.cam_x
+        let y = g.view.cam_y
+        act(mut ctx, mut g, [.KeyDown { key: .D, repeat: false }])?
+        assert g.view.cam_x > x
+        act(mut ctx, mut g, [.KeyUp(.D)])?
+        // Dragging the map moves it with the mouse and clicks nothing.
+        let drag_from = g.view.to_world(mouse)
+        act(mut ctx, mut g, [.MouseDown { button: .Left, x: 300.0, y: 250.0 }])?
+        act(mut ctx, mut g, [.MouseMove { x: 400.0, y: 300.0 }])?
+        act(mut ctx, mut g, [.MouseUp { button: .Left, x: 400.0, y: 300.0 }])?
+        assert g.view.to_world(math.Vec2 { x: 400.0, y: 300.0 }).distance(drag_from) < 0.1 && g.selected.is_none()
+
+        y = g.view.cam_y
+        act(mut ctx, mut g, [.KeyDown { key: .S, repeat: false }])?
+        act(mut ctx, mut g, [.KeyUp(.S)])?
+        assert g.stock_open && g.view.cam_y == y
+        act(mut ctx, mut g, [.KeyDown { key: .S, repeat: false }])?
+        for _ in 0..20 { act(mut ctx, mut g, [])? }
+        act(mut ctx, mut g, [.KeyUp(.S)])?
+        assert g.stock_open && g.view.cam_y > y
+        press(mut ctx, mut g, .Escape)?
+        assert !g.stock_open
+
+        press(mut ctx, mut g, .Digit3)?
+        assert g.speed == 4
+        press(mut ctx, mut g, .Space)?
+        assert g.paused
+        ctx.close()
+    }
+}
+
+test "player: stock targets, the office and region names" {
+    provide { platform.Gpu, std.sys.Host } {
+        let ctx = macroquad.Context.new_headless(1280, 800)?
+        let g = game_of("--demo --seed 7 --warmup 3000")
+        press(mut ctx, mut g, .I)?
+        let row = stock_row(g, sim.Ware.Bread.idx())
+        click_rect(mut ctx, mut g, row.more)?
+        assert g.world.stock_target.at(.Bread) == sim.STOCK_TARGET + 1
+        act(mut ctx, mut g, [.KeyDown { key: .LeftShift, repeat: false }])?
+        click_rect(mut ctx, mut g, row.less)?
+        assert g.world.stock_target.at(.Bread) == sim.STOCK_TARGET - 9
+        click_rect(mut ctx, mut g, row.keep)?
+        assert g.world.keeps_all(.Bread)
+        // Planks are always kept.
+        click_rect(mut ctx, mut g, stock_row(g, sim.Ware.Plank.idx()).keep)?
+        assert g.world.keeps_all(.Plank)
+        press(mut ctx, mut g, .Escape)?
+
+        click_node(mut ctx, mut g, g.world.buildings[g.world.hq].node)?
+        assert g.office_open && g.overview.summary.completed_deliveries > 0
+        press(mut ctx, mut g, .O)?
+        assert !g.office_open
+        press(mut ctx, mut g, .R)?
+        assert g.show_regions
+        ctx.close()
+    }
+}
+
+test "player: F5 and F9 bring a game back" {
+    provide { platform.Gpu, std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("roadfolk-quad")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let ctx = macroquad.Context.new_headless(1280, 800)?
+        let g = game_of("--demo --seed 7 --warmup 500 --zoom 2")
+        g.save_path = dir.join("quick.sav")?
+        press(mut ctx, mut g, .F9)?
+        assert g.toast.contains("Can't read") && g.map_revision == 0
+        press(mut ctx, mut g, .F5)?
+        let sum = g.world.checksum()
+        let camera = g.view
+        for _ in 0..200 { g.step() }
+        g.zoom_at(math.Vec2 { x: 10.0, y: 10.0 }, 0.7)
+        press(mut ctx, mut g, .F9)?
+        assert g.world.checksum() == sum && g.world.tick == 500 && g.map_revision == 1
+        assert g.view.zoom == camera.zoom && (g.view.cam_x - camera.cam_x).abs() < 0.01
+        ctx.close()
+    }
+}
+
+test "another map gets its own ground" {
+    provide { platform.Gpu, std.sys.Host } {
+        let ctx = macroquad.Context.new_headless(480, 300)?
+        ctx.set_fixed_dt(.Some(CAPTURE_STEP))
+        let stage = Stage.new(mut ctx)?
+        let g = game_of("--seed 7 --zoom 0.5 --size 480x300")
+        play_frame(mut ctx, mut stage, mut g, false)?
+        let first = screen_image(mut ctx)?
+        ctx.next_frame()?
+        g.reset(sim.World.with_size(8, 96))
+        play_frame(mut ctx, mut stage, mut g, false)?
+        let second = screen_image(mut ctx)?
+        let changed: u64 = 0
+        for i in 0..first.pixels.len() { if first.pixels[i] != second.pixels[i] { changed += 1 } }
+        assert changed > first.pixels.len() / 4
+        ctx.close()
+    }
+}
+
+test "a ruin is found with a click, and then takes a dig" {
+    let g = game_of("--demo --seed 7 --warmup 3000")
+    let ruin = g.world.ruins.all()[0].node
+    assert !g.offers_dig() && describe(g, ruin)[0] == "An unexplored ruin"
+    g.click(ruin)
+    assert g.world.found.contains(ruin) && g.toast.starts_with("You found")
+    assert g.offers_dig()
+    let has_tile = for t in palette_layout(g).tiles { if t.kind == .DigSite { break true } } else { false }
+    assert has_tile
+    g.run(.Tool(.Build(.DigSite)))
+    g.click(g.world.dig_spot(ruin) ?? ruin)
+    assert g.world.dig_site(ruin).is_some() && g.tool == .Road
+}
+
+test "layout: text is as wide as macroquad draws it, and the bar fits every window" {
+    provide { platform.Gpu } {
+        let ctx = macroquad.Context.new_headless(64, 64)?
+        for s in [0.5f32, 0.83, 1.0, 1.25, 2.0] {
+            assert (text_width("Iron ore – 12", s) - ctx.measure_text("Iron ore – 12", FONT_SIZE * s).width).abs() < 0.01
+        }
+        ctx.close()
+    }
+    let g = game_of("--demo --seed 7")
+    for w in [1600.0f32, 1000.0, 790.0, 640.0] {
+        g.view.screen_w = w
+        g.view.ui = fit_ui_scale(g)
+        let buttons = top_buttons(g, g.view.ui)
+        assert buttons[buttons.len() - 1].rect.right() + text_width(status_text(g), g.view.ui) <= w + 1.0
+    }
+}
+
+test "layout: the palette offers every building and stays between the bars" {
+    let g = game_of("--seed 7 --palette --size 1280x600")
+    g.view.ui = fit_ui_scale(g)
+    let p = palette_layout(g)
+    assert p.tiles.len() == 24 && p.s < 1.0
+    assert p.rect.bottom() <= 600.0 - scene.BOTTOM_BAR * g.view.ui
+    for t in p.tiles {
+        let c = t.rect.center()
+        let m = math.Vec2 { x: c.0, y: c.1 }
+        assert is_over_hud(g, m) && hud_hit(g, m, false) == .Some(.Tool(.Build(t.kind)))
+    }
+}
+
+test "words: every node of a lively map can be described" {
+    let g = game_of("--demo --seed 7 --warmup 2500")
+    let told: u64 = 0
+    for n in 0..g.world.map.len() {
+        for line in describe(g, n) { assert !line.is_empty() }
+        if !describe(g, n).is_empty() { told += 1 }
+        assert tile_text(g, n).starts_with("(")
+    }
+    assert told > 500
+    g.refresh_overview()
+    for issue in g.overview.issues { assert !issue_lines(g, issue).0.is_empty() }
+    assert bill_text(sim.Stock.of([(.Plank, 2), (.Stone, 1)])) == "2 planks, 1 stone"
+}

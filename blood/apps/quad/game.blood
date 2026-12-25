@@ -1,0 +1,406 @@
+/// The running game apart from its pictures: the world, the camera, tools and panels, and what a click
+/// or button does to them, as `Game` in `crates/game/src/main.rs`. Nothing here draws or polls.
+namespace quad
+
+/// Real seconds count for at most this much, so a stall doesn't fast-forward the settlement.
+priv const LONGEST_FRAME: f64 = 0.25
+/// Ticks one frame may take before the rest is dropped.
+priv const TICKS_PER_FRAME: u32 = 200
+pub const MIN_ZOOM: f32 = 0.5
+pub const MAX_ZOOM: f32 = 3.5
+pub const MAX_SPEED: u32 = 16
+/// Ticks the Works Office's figures are kept before they are worked out again.
+priv const OVERVIEW_TICKS: u64 = 20
+
+@derive(Copy, Eq, Show)
+pub enum Tool {
+    Inspect
+    Flag
+    Road
+    Build(sim.BuildingKind)
+}
+
+/// What a button, key or panel row asks for.
+@derive(Copy, Eq)
+pub enum Action {
+    Tool(Tool)
+    /// The Build button: the building picked last, or the palette if there is none.
+    Build
+    Palette
+    Stock
+    Office
+    Regions
+    Pause
+    Slower
+    Faster
+    Speed(u32)
+    KeepAll(sim.Ware)
+    StockTarget { ware: sim.Ware, up: bool, big: bool }
+    OfficePage { forward: bool }
+    /// Move the camera to a node and select what is there.
+    Show(u32)
+    /// Post the next dig at a dig site, a building id.
+    PostDig(u32)
+}
+
+/// A mouse button held down on the map.
+@derive(Copy)
+pub struct Drag {
+    pub mouse: math.Vec2
+    pub camera: math.Vec2
+    /// Far enough from where it began to be a drag, not a click.
+    pub moved: bool = false
+    /// It began on a flag with the road tool, and draws a road instead of moving the map.
+    pub road: bool = false
+}
+
+pub struct Game {
+    pub world: sim.World
+    pub metrics: sim.TransportMetrics
+    pub regions: sim.Regions
+    pub node_pos: Vec<math.Vec2>
+    /// Changes with every new or loaded world, so that the renderer rebuilds its ground.
+    pub map_revision: u32 = 0
+    pub view: scene.View
+    /// Seconds since the game started, stopped or not. Drives what moves on its own.
+    pub time: f64 = 0.0
+
+    pub speed: u32 = 1
+    pub paused: bool = false
+    /// Game seconds not simulated yet: less than a tick.
+    pub behind: f64 = 0.0
+
+    pub tool: Tool = .Inspect
+    pub last_kind: Option<sim.BuildingKind> = .None
+    pub road_start: Option<u32> = .None
+    /// The node under the mouse, unless a panel is.
+    pub hover: Option<u32> = .None
+    /// The node clicked last with the inspect tool.
+    pub selected: Option<u32> = .None
+    pub left: Option<Drag> = .None
+    pub right: Option<Drag> = .None
+    /// Seconds the S key has been held: a tap opens the stock panel, holding it scrolls.
+    pub s_held: f32 = 0.0
+
+    pub palette_open: bool = false
+    pub stock_open: bool = false
+    pub office_open: bool = false
+    pub show_regions: bool = false
+    pub office_page: u64 = 0
+    pub overview: sim.Overview
+    priv overview_tick: u64
+    pub toast: str = ""
+    priv toast_until: f64 = 0.0
+
+    /// Mill sails, by building.
+    pub spins: Vec<scene.Spin> = []
+    pub save_path: str = "/tmp/roadfolk-quad.sav"
+}
+
+pub fn Game.new(move world: sim.World, width: f32, height: f32) -> Game {
+    let metrics = sim.TransportMetrics.new(world)
+    let node_pos = scene.node_positions(world.map)
+    let overview = metrics.overview(world)
+    let home = node_pos[world.buildings[world.hq].node]
+    let g = Game {
+        regions: world.regions()
+        metrics
+        node_pos
+        overview
+        overview_tick: world.tick
+        view: scene.View { cam_x: home.x, cam_y: home.y, screen_w: width, screen_h: height }
+        world
+    }
+    g.say_for("Welcome! Open the build palette (B), place a building, then connect its flag to your headquarters with a road (T).", 8.0)
+    g
+}
+
+/// Plays `world` from now on: fresh tools, panels and figures. The camera goes to the headquarters.
+pub fn Game.reset(mut g: Game, move world: sim.World) {
+    let next = Game.new(move world, g.view.screen_w, g.view.screen_h)
+    next.view = scene.View { cam_x: next.view.cam_x, cam_y: next.view.cam_y, ..g.view }
+    next.map_revision = g.map_revision + 1
+    next.time = g.time
+    next.save_path = g.save_path.clone()
+    next.toast = ""
+    g = next
+}
+
+/// Shows `text` at the bottom for a few seconds.
+pub fn Game.say(mut g: Game, text: str) { g.say_for(text, 4.0) }
+
+pub fn Game.say_for(mut g: Game, text: str, seconds: f64) {
+    g.toast = text.clone()
+    g.toast_until = g.time + seconds
+}
+
+pub fn Game.has_toast(g: Game) -> bool { !g.toast.is_empty() && g.time < g.toast_until }
+
+/// How far this frame is between two ticks, 0 to 1.
+pub fn Game.alpha(g: Game) -> f32 { std.f64.min(g.behind * sim.TICKS_PER_SECOND.to_f64(), 1.0).to_f32() }
+
+pub fn Game.screen_of(g: Game, node: u32) -> math.Vec2 { g.view.to_screen(g.node_pos[node]) }
+
+pub fn Game.step(mut g: Game) {
+    g.world.tick()
+    g.metrics.observe(g.world)
+}
+
+/// Lets `dt` real seconds pass: whole ticks at 20 a second times the speed, then what turns.
+pub fn Game.advance(mut g: Game, dt: f64) {
+    g.time += dt
+    if !g.paused {
+        let tick = 1.0 / sim.TICKS_PER_SECOND.to_f64()
+        g.behind += std.f64.min(dt, LONGEST_FRAME) * g.speed.to_f64()
+        let budget = TICKS_PER_FRAME
+        while g.behind >= tick && budget > 0 {
+            g.step()
+            g.behind -= tick
+            budget -= 1
+        }
+        if budget == 0 { g.behind = 0.0 }
+    }
+    let turned: f32 = if g.paused { 0.0 } else { dt.to_f32() * g.speed.to_f32() }
+    while g.spins.len() < g.world.buildings.len() { g.spins.push(scene.Spin {}) }
+    for i in 0..g.world.buildings.len() {
+        if g.world.buildings[i].kind == .Mill { g.spins[i].turn(g.world.buildings[i].work_timer > 0, turned) }
+    }
+    let stale = g.world.tick >= g.overview_tick + OVERVIEW_TICKS
+    if stale && (g.office_open || g.shows_office()) { g.refresh_overview() }
+}
+
+/// Whether the inspector describes a Works Office, which quotes the overview.
+priv fn Game.shows_office(g: Game) -> bool {
+    let .Some(n) = g.focus() else { return false }
+    if g.building_at(n) is .Some(b) { g.world.buildings[b].kind == .WorksOffice } else { false }
+}
+
+/// The node to describe: the one under the mouse, or else the selected one.
+pub fn Game.focus(g: Game) -> Option<u32> { if g.hover.is_some() { g.hover } else { g.selected } }
+
+pub fn Game.refresh_overview(mut g: Game) {
+    g.overview = g.metrics.overview(g.world)
+    g.overview_tick = g.world.tick
+}
+
+pub fn Game.building_at(g: Game, node: u32) -> Option<u32> {
+    match g.world.map.at(node) {
+        .Building(b) => .Some(b)
+        _ => .None
+    }
+}
+
+// ----------------------------------------------------------------- camera
+
+/// Multiplies the zoom, keeping the world point under `mouse` where it is.
+pub fn Game.zoom_at(mut g: Game, mouse: math.Vec2, factor: f32) {
+    let before = g.view.to_world(mouse)
+    g.view.zoom = std.f32.clamp(g.view.zoom * factor, MIN_ZOOM, MAX_ZOOM)
+    let after = g.view.to_world(mouse)
+    g.view.cam_x += before.x - after.x
+    g.view.cam_y += before.y - after.y
+}
+
+pub fn Game.look_at(mut g: Game, node: u32) {
+    g.view.cam_x = g.node_pos[node].x
+    g.view.cam_y = g.node_pos[node].y
+}
+
+/// The node to act on at a point of the map. Ruins hand over to their dig: the spot for one while
+/// placing it, the site once it is there.
+pub fn Game.pick(g: Game, mouse: math.Vec2) -> Option<u32> {
+    let at = g.view.to_world(mouse)
+    let .Some(n) = g.view.pick_node(at.x, at.y, g.world.map, g.node_pos) else { return .None }
+    if g.world.flag_at(n).is_some() { return .Some(n) }
+    if g.world.ruins.at(n) is .Some(r) {
+        if g.tool == .Build(.DigSite) { return .Some(g.world.dig_spot(r.node) ?? n) }
+        if g.tool == .Inspect && g.world.dig_site(r.node) is .Some(site) { return .Some(g.world.buildings[site].node) }
+    }
+    .Some(n)
+}
+
+// --------------------------------------------------------------- commands
+
+/// Applies `cmd`, or says why not.
+pub fn Game.order(mut g: Game, cmd: sim.Command) -> bool {
+    try {
+        g.world.apply(cmd)?
+        true
+    } catch {
+        sim.Refused { why } => {
+            g.say(why)
+            false
+        }
+    }
+}
+
+/// Whether any found ruin has room for a dig, which puts dig sites on the palette.
+pub fn Game.offers_dig(g: Game) -> bool {
+    for r in g.world.found { if g.world.dig_spot(r).is_some() { return true } }
+    false
+}
+
+/// What a click on - or + makes of a stock target: `None` at either end and while all is kept.
+pub fn stepped_target(current: u32, up: bool, big: bool) -> Option<u32> {
+    if current > sim.MAX_STOCK_TARGET { return .None }
+    let by: u32 = if big { 10 } else { 1 }
+    let next = if up { std.num.min(current + by, sim.MAX_STOCK_TARGET) } else { current.saturating_sub(by) }
+    if next == current { .None } else { .Some(next) }
+}
+
+priv fn Game.close_panels(mut g: Game) {
+    g.palette_open = false
+    g.stock_open = false
+    g.office_open = false
+}
+
+pub fn Game.run(mut g: Game, action: Action) {
+    match action {
+        .Tool(tool) => {
+            g.tool = tool
+            g.road_start = .None
+            g.palette_open = false
+            g.office_open = false
+            if tool is .Build(kind) { g.last_kind = .Some(kind) }
+        }
+        .Build => if g.last_kind is .Some(kind) { g.run(.Tool(.Build(kind))) } else { g.run(.Palette) }
+        .Palette => {
+            g.palette_open = !g.palette_open
+            if g.palette_open { g.office_open = false }
+        }
+        .Stock => {
+            g.stock_open = !g.stock_open
+            if g.stock_open { g.office_open = false }
+        }
+        .Office => {
+            let open = !g.office_open
+            g.close_panels()
+            g.office_open = open
+            g.office_page = 0
+            if open { g.refresh_overview() }
+        }
+        .Regions => { g.show_regions = !g.show_regions }
+        .Pause => { g.paused = !g.paused }
+        .Slower => { g.speed = std.num.max(g.speed / 2, 1) }
+        .Faster => { g.speed = std.num.min(g.speed * 2, MAX_SPEED) }
+        .Speed(speed) => {
+            g.speed = speed
+            g.paused = false
+        }
+        .KeepAll(ware) => {
+            let on = !g.world.keeps_all(ware)
+            let _ = g.order(.KeepAll { ware, on })
+        }
+        .StockTarget { ware, up, big } => if stepped_target(g.world.stock_target.at(ware), up, big) is .Some(target) {
+            let _ = g.order(.SetStockTarget { ware, target })
+        }
+        .OfficePage { forward } => { g.office_page = if forward { g.office_page + 1 } else { g.office_page.saturating_sub(1) } }
+        .Show(node) => {
+            g.look_at(node)
+            g.office_open = false
+            g.selected = .Some(node)
+        }
+        .PostDig(site) => { let _ = g.order(.PostDig(site)) }
+    }
+}
+
+/// Takes back one step: the road begun, then the tool.
+pub fn Game.cancel(mut g: Game) { if g.road_start.is_some() { g.road_start = .None } else { g.tool = .Inspect } }
+
+/// Esc: closes what is open, one thing at a time.
+pub fn Game.escape(mut g: Game) {
+    if g.office_open || g.palette_open || g.stock_open {
+        g.close_panels()
+    } else if g.road_start.is_some() || g.tool != .Inspect {
+        g.cancel()
+    } else {
+        g.selected = .None
+    }
+}
+
+/// Builds a road from the flag at `from` to `to`. One that ends on a new flag goes on from there.
+pub fn Game.draw_road(mut g: Game, from: u32, to: u32) {
+    let connects = g.world.flag_at(to).is_some()
+    if g.order(.BuildRoad { from, to }) { g.road_start = if connects { .None } else { .Some(to) } }
+}
+
+/// A click on the map with the current tool.
+pub fn Game.click(mut g: Game, n: u32) {
+    match g.tool {
+        .Inspect => g.inspect(n)
+        .Flag => { let _ = g.order(.PlaceFlag(n)) }
+        .Road => {
+            let .Some(start) = g.road_start else {
+                if g.world.flag_at(n).is_some() { g.road_start = .Some(n) } else { g.say("Roads start at a flag: click one.") }
+                return
+            }
+            if start == n { g.road_start = .None } else { g.draw_road(start, n) }
+        }
+        .Build(kind) => {
+            if !g.order(.PlaceBuilding { kind, node: n }) { return }
+            let flag = g.world.buildings[g.world.buildings.len() - 1].flag
+            if g.world.connected_to_hq(flag) { return }
+            g.tool = .Road
+            g.road_start = .Some(g.world.flags[flag].node)
+            g.say(if kind == .DigSite { "Connect the ruin's flag to your roads to supply the dig." } else { "Now draw a road from the new flag to your network." })
+        }
+    }
+}
+
+priv fn Game.inspect(mut g: Game, n: u32) {
+    g.selected = .Some(n)
+    if g.building_at(n) is .Some(b) {
+        let kind = g.world.buildings[b].kind
+        if kind == .Headquarters || kind == .WorksOffice {
+            if !g.world.buildings[b].is_active() {
+                g.say("The Works office is still under construction.")
+            } else if !g.office_open {
+                g.run(.Office)
+            }
+        }
+        return
+    }
+    // The Rust game finds ruins on foot; from above, a click is how the player sees one.
+    if g.world.ruins.at(n) is .Some(r) {
+        let node = r.node
+        let name = r.name.clone()
+        if !g.world.found.contains(node) && g.order(.DiscoverRuin(node)) { g.say("You found $name. A dig site is on the build palette.") }
+    }
+}
+
+// ------------------------------------------------------------------ saves
+
+pub fn Game.save(mut g: Game) needs { std.sys.Fs, std.sys.Clock } {
+    let meta = contracts.SaveMeta {
+        name: "Quick save"
+        saved: std.sys.Clock.wall().ns.to_f64() / 1_000_000_000.0
+        cam_x: g.view.cam_x
+        cam_y: g.view.cam_y
+        zoom: g.view.zoom
+        speed: g.speed
+        ..contracts.SaveMeta.from_world(g.world)
+    }
+    let path = g.save_path.clone()
+    try {
+        std.sys.Fs.write_atomic(path, contracts.encode_save(meta, g.world))?
+        g.say("Saved to $path (F9 loads it)")
+    } catch { std.sys.IoError { .. } => g.say("Can't write $path") }
+}
+
+pub fn Game.load(mut g: Game) needs { std.sys.Fs } {
+    let path = g.save_path.clone()
+    try {
+        let bytes = std.sys.Fs.read(path)?
+        let save = contracts.decode_save(bytes)?
+        let meta = save.meta
+        g.reset(save.world)
+        g.view.cam_x = meta.cam_x
+        g.view.cam_y = meta.cam_y
+        g.view.zoom = std.f32.clamp(meta.zoom, MIN_ZOOM, MAX_ZOOM)
+        g.speed = std.num.clamp(meta.speed, 1, MAX_SPEED)
+        g.say("Loaded ${meta.name}, ${contracts.game_time(g.world.tick)} into the game")
+    } catch {
+        std.sys.IoError { .. } => g.say("Can't read $path")
+        e => g.say("$path: ${e.message()}")
+    }
+}
