@@ -1,0 +1,285 @@
+/// The heads-up display, drawn over the graded picture with macroquad's shapes and text.
+namespace quad
+
+priv const PANEL: macroquad.Color = macroquad.Color { r: 0.08, g: 0.07, b: 0.06, a: 0.88 }
+priv const TEXT: macroquad.Color = macroquad.Color { r: 0.94, g: 0.90, b: 0.82 }
+priv const DIM: macroquad.Color = macroquad.Color { r: 0.71, g: 0.67, b: 0.59 }
+priv const WARN: macroquad.Color = macroquad.Color { r: 0.98, g: 0.71, b: 0.43 }
+priv const BUTTON: macroquad.Color = macroquad.Color { r: 0.24, g: 0.21, b: 0.18 }
+priv const BUTTON_HOVER: macroquad.Color = macroquad.Color { r: 0.35, g: 0.31, b: 0.25 }
+priv const BUTTON_ON: macroquad.Color = macroquad.Color { r: 0.71, g: 0.55, b: 0.24 }
+priv const BUTTON_EDGE: macroquad.Color = macroquad.Color { r: 0.47, g: 0.41, b: 0.31 }
+priv const GOLD: macroquad.Color = macroquad.Color { r: 1.0, g: 0.72, b: 0.22, a: 0.95 }
+
+/// One line with its baseline at `y`.
+priv fn write(mut ctx: macroquad.Context, text: str, x: f32, y: f32, s: f32, c: macroquad.Color) needs { platform.Gpu } {
+    ctx.draw_text(text, x.round(), y.round(), FONT_SIZE * s, c)
+}
+
+/// `write`, cut short with dots if it is wider than `room`.
+priv fn write_within(mut ctx: macroquad.Context, text: str, x: f32, y: f32, room: f32, s: f32, c: macroquad.Color) needs { platform.Gpu } {
+    if text_width(text, s) <= room {
+        write(mut ctx, text, x, y, s, c)
+        return
+    }
+    let fits = std.f32.max(room / text_width("x", s) - 1.0, 0.0).to_u64()
+    let cut = ""
+    let n: u64 = 0
+    for ch in text.chars() {
+        if n >= fits { break }
+        std.text.push_char(mut cut, ch)
+        n += 1
+    }
+    cut.push("…")
+    write(mut ctx, cut, x, y, s, c)
+}
+
+priv fn write_centred(mut ctx: macroquad.Context, text: str, middle: f32, y: f32, s: f32, c: macroquad.Color) needs { platform.Gpu } {
+    write(mut ctx, text, middle - text_width(text, s) / 2.0, y, s, c)
+}
+
+priv fn fill(mut ctx: macroquad.Context, r: macroquad.Rect, c: macroquad.Color) needs { platform.Gpu } { ctx.draw_rectangle(r.x, r.y, r.w, r.h, c) }
+
+priv fn frame(mut ctx: macroquad.Context, r: macroquad.Rect, s: f32, c: macroquad.Color) needs { platform.Gpu } {
+    ctx.draw_rectangle_lines(r.x, r.y, r.w, r.h, std.f32.max((2.0 * s).round(), 2.0), c)
+}
+
+priv fn button(mut ctx: macroquad.Context, r: macroquad.Rect, label: str, is_on: bool, mouse: math.Vec2, s: f32) needs { platform.Gpu } {
+    fill(mut ctx, r, if is_on { BUTTON_ON } else if is_in(r, mouse) { BUTTON_HOVER } else { BUTTON })
+    frame(mut ctx, r, s, BUTTON_EDGE)
+    write_centred(mut ctx, label, r.x + r.w / 2.0, r.y + r.h / 2.0 + 4.0 * s, s, TEXT)
+}
+
+/// A ware's picture with its middle at `(x, y)`, `z` pixels per world pixel.
+priv fn icon(mut ctx: macroquad.Context, a: Gallery, ware: sim.Ware, x: f32, y: f32, z: f32) needs { platform.Gpu } {
+    let cell = assets.ware(ware)
+    draw_placed(mut ctx, a.wares, cell.place(x, y + 2.5 * z, z, 1.0), cell.uv(), macroquad.WHITE)
+}
+
+/// Everything over the map. `mouse` highlights what it is on.
+pub fn draw_hud(mut ctx: macroquad.Context, a: Gallery, g: Game, mouse: math.Vec2) needs { platform.Gpu } {
+    draw_markers(mut ctx, g)
+    if g.show_regions { draw_regions(mut ctx, g) }
+    draw_bars(mut ctx, g, mouse)
+    if g.palette_open { draw_palette(mut ctx, a, g, mouse) }
+    if g.stock_open { draw_stock(mut ctx, a, g, mouse) }
+    if g.office_open { draw_office(mut ctx, g, mouse) } else { draw_inspector(mut ctx, g) }
+    if postable_dig(g) is .Some(_) { button(mut ctx, post_rect(g), "Post next dig", false, mouse, g.view.ui) }
+}
+
+/// Rings on the map: the node under the mouse, the selected one, and where a road starts.
+priv fn draw_markers(mut ctx: macroquad.Context, g: Game) needs { platform.Gpu } {
+    let z = g.view.z()
+    let line = std.f32.max(1.5 * g.view.scale, 1.0)
+    if g.selected is .Some(n) {
+        let p = g.screen_of(n)
+        ctx.draw_circle_lines(p.x, p.y, (9.5 + 1.5 * std.f64.sin(g.time * 4.5).to_f32()) * z, line * 1.5, GOLD)
+    }
+    if g.hover is .Some(n) {
+        let p = g.screen_of(n)
+        ctx.draw_circle_lines(p.x, p.y, 5.0 * z, line, macroquad.Color.new(1.0, 1.0, 1.0, 0.8))
+    }
+    if g.road_start is .Some(n) {
+        let p = g.screen_of(n)
+        ctx.draw_circle_lines(p.x, p.y, 7.0 * z, line * 1.3, macroquad.Color.new(1.0, 1.0, 0.4, 0.9))
+    }
+    // Ruins nobody has looked at yet
+    let s = g.view.ui
+    for r in g.world.ruins.all() {
+        if g.world.found.contains(r.node) || !g.view.sees(g.node_pos[r.node].x, g.node_pos[r.node].y, 0.0) { continue }
+        let p = g.screen_of(r.node)
+        let y = p.y - 48.0 * z
+        ctx.draw_circle(p.x, y, 11.0 * s, PANEL)
+        ctx.draw_circle_lines(p.x, y, 11.0 * s, line, GOLD)
+        write_centred(mut ctx, "?", p.x, y + 4.0 * s, s, GOLD)
+    }
+}
+
+/// Names of the regions where they fit, without covering panels or one another.
+priv fn draw_regions(mut ctx: macroquad.Context, g: Game) needs { platform.Gpu } {
+    let s = g.view.ui
+    let inset = 8.0 * s
+    let v = g.view
+    let area = rect(inset, scene.TOP_BAR * s + inset, v.screen_w - 2.0 * inset, v.screen_h - (scene.TOP_BAR + scene.BOTTOM_BAR) * s - 2.0 * inset)
+    let taken: Vec<macroquad.Rect> = []
+    if g.palette_open { taken.push(palette_layout(g).rect) }
+    if g.stock_open { taken.push(stock_rect(g)) }
+    if g.office_open { taken.push(office_layout(g).rect) }
+    let gap = 7.0 * s
+    for place in g.regions.all() {
+        let at = g.screen_of(place.anchor)
+        let w = text_width(place.name, s) + 18.0 * s
+        let h = 26.0 * s
+        if !is_in(area, at) || w > area.w { continue }
+        // Above the anchor, over the spires at the headquarters, or else below it.
+        let lift = if place.kind == .Seat { gap + 70.0 * v.z() } else { gap }
+        let x = std.f32.clamp(at.x - w / 2.0, area.x, area.right() - w)
+        for y in [at.y - lift - h, at.y + gap] {
+            let r = rect(x, y, w, h)
+            let clash = for o in taken { if o.overlaps(r) { break true } } else { false }
+            if clash || r.y < area.y || r.bottom() > area.bottom() { continue }
+            fill(mut ctx, r, PANEL)
+            fill(mut ctx, rect(r.x, r.bottom() - s, r.w, s), BUTTON_EDGE)
+            write(mut ctx, place.name, r.x + 9.0 * s, r.y + 17.0 * s, s, TEXT)
+            taken.push(r)
+            break
+        }
+    }
+}
+
+priv fn draw_bars(mut ctx: macroquad.Context, g: Game, mouse: math.Vec2) needs { platform.Gpu } {
+    let s = g.view.ui
+    let w = g.view.screen_w
+    let h = g.view.screen_h
+    let bottom = scene.BOTTOM_BAR * s
+    ctx.draw_rectangle(0.0, 0.0, w, scene.TOP_BAR * s, PANEL)
+    ctx.draw_rectangle(0.0, h - bottom, w, bottom, PANEL)
+    for b in top_buttons(g, s) { button(mut ctx, b.rect, b.label, b.is_on, mouse, s) }
+    let status = status_text(g)
+    write(mut ctx, status, w - text_width(status, s) - 12.0 * s, 27.0 * s, s, TEXT)
+
+    // What just happened or what the tool does, and the tile on the right
+    let y = h - bottom + 19.0 * s
+    let room = w - 20.0 * s
+    if g.focus() is .Some(n) {
+        let tile = tile_text(g, n)
+        let wide = text_width(tile, s)
+        write(mut ctx, tile, w - wide - 10.0 * s, y, s, DIM)
+        room -= wide + 24.0 * s
+    }
+    if g.has_toast() { write_within(mut ctx, g.toast, 10.0 * s, y, room, s, GOLD) } else { write_within(mut ctx, help_text(g), 10.0 * s, y, room, s, TEXT) }
+}
+
+priv fn draw_palette(mut ctx: macroquad.Context, a: Gallery, g: Game, mouse: math.Vec2) needs { platform.Gpu } {
+    let p = palette_layout(g)
+    let s = p.s
+    fill(mut ctx, p.rect, PANEL)
+    for head in p.headers { write(mut ctx, head.1.name(), p.rect.x + 10.0 * s, head.0 + 14.0 * s, s, DIM) }
+    for t in p.tiles {
+        let r = t.rect
+        let is_on = g.tool == .Build(t.kind)
+        fill(mut ctx, r, if is_on { BUTTON_ON } else if is_in(r, mouse) { BUTTON_HOVER } else { BUTTON })
+        frame(mut ctx, r, s, BUTTON_EDGE)
+    }
+    for t in p.tiles {
+        let r = t.rect
+        let picture = a.picture(assets.building_sprite(t.kind, .Castle).picture)
+        // As large as fits, on the floor of its box.
+        let k = std.f32.min((r.w - 16.0 * s) / picture.width(), (r.h - 42.0 * s) / picture.height())
+        let w = picture.width() * k
+        let h = picture.height() * k
+        ctx.draw_texture_ex(picture, r.x + (r.w - w) / 2.0, r.y + r.h - 37.0 * s - h, macroquad.WHITE, macroquad.DrawTextureParams { dest_size: .Some((w, h)) })
+    }
+    for t in p.tiles {
+        let r = t.rect
+        write_centred(mut ctx, t.kind.name(), r.x + r.w / 2.0, r.bottom() - 23.0 * s, s, TEXT)
+        let cost = price(t.kind)
+        let wood = "${cost.at(.Plank)} wood"
+        let stone = "${cost.at(.Stone)} stone"
+        let line = if cost.at(.Stone) == 0 { wood } else if cost.at(.Plank) == 0 { stone } else { "$wood $stone" }
+        write_centred(mut ctx, line, r.x + r.w / 2.0, r.bottom() - 8.0 * s, s, DIM)
+    }
+}
+
+priv fn draw_stock(mut ctx: macroquad.Context, a: Gallery, g: Game, mouse: math.Vec2) needs { platform.Gpu } {
+    let s = g.view.ui
+    let r = stock_rect(g)
+    fill(mut ctx, r, PANEL)
+    let stored = g.world.stored()
+    for i in 0..sim.WARE_COUNT {
+        let row = stock_row(g, i)
+        let line = row.y + 14.0 * s
+        if i % STOCK_ROWS == 0 {
+            write(mut ctx, "In store (made so far)", row.x, r.y + 24.0 * s, s, DIM)
+            write_centred(mut ctx, "Target", (row.less.x + row.more.right()) / 2.0, r.y + 24.0 * s, s, DIM)
+            write(mut ctx, "Keep all", row.keep.x, r.y + 24.0 * s, s, DIM)
+        }
+        let ware = row.ware
+        let count = "${stored.at(ware)}"
+        let shade = if stored.at(ware) > 0 { TEXT } else { DIM }
+        write(mut ctx, ware.name(), row.x + 20.0 * s, line, s, shade)
+        write(mut ctx, count, row.x + 125.0 * s - text_width(count, s), line, s, shade)
+        write(mut ctx, "(${g.world.produced.at(ware)})", row.x + 132.0 * s, line, s, DIM)
+        let kept = g.world.keeps_all(ware)
+        let target = g.world.stock_target.at(ware)
+        write_centred(mut ctx, if kept { "all" } else { "$target" }, (row.less.right() + row.more.x) / 2.0, line, s, if kept { DIM } else { TEXT })
+        if ware.always_kept() {
+            write_centred(mut ctx, "On", row.keep.x + row.keep.w / 2.0, line, s, DIM)
+            continue
+        }
+        for (b, label, up) in [(row.less, "-", false), (row.more, "+", true)] {
+            if stepped_target(target, up, false).is_some() {
+                button(mut ctx, b, label, false, mouse, s)
+            } else {
+                frame(mut ctx, b, s, BUTTON)
+                write_centred(mut ctx, label, b.x + b.w / 2.0, line, s, BUTTON_EDGE)
+            }
+        }
+        button(mut ctx, row.keep, if kept { "On" } else { "Off" }, kept, mouse, s)
+    }
+    for i in 0..sim.WARE_COUNT {
+        let row = stock_row(g, i)
+        icon(mut ctx, a, row.ware, row.x + 6.0 * s, row.y + 10.0 * s, 2.0 * s)
+    }
+}
+
+priv fn draw_office(mut ctx: macroquad.Context, g: Game, mouse: math.Vec2) needs { platform.Gpu } {
+    let s = g.view.ui
+    let p = office_layout(g)
+    let r = p.rect
+    let sum = g.overview.summary
+    let room = r.w - 24.0 * s
+    let x = r.x + 12.0 * s
+    fill(mut ctx, r, PANEL)
+    frame(mut ctx, r, s, BUTTON_EDGE)
+    write(mut ctx, "Works office – Settlement issue overview", x, r.y + 25.0 * s, s, TEXT)
+    button(mut ctx, p.close, "Close", false, mouse, s)
+    let transit = "Transit: avg ${tenths(sum.avg_transit_secs)}s (p95 ${tenths(sum.p95_transit_secs)}s, ${tenths(sum.avg_delay_ratio)}x) | Flag wait: avg ${tenths(sum.avg_flag_dwell_secs)}s (max ${tenths(sum.max_flag_dwell_secs)}s) | Blocked: ${tenths(sum.blocked_carrier_secs)}s"
+    write_within(mut ctx, transit, x, r.y + 50.0 * s, room, s, DIM)
+    let sites = "In flight: ${sum.in_flight_goods} | Delivered: ${sum.completed_deliveries} | Sites: ${sum.disconnected_sites} disconnected, ${sum.delayed_sites} delayed, ${sum.stock_starved_sites} stock-starved"
+    write_within(mut ctx, sites, x, r.y + 70.0 * s, room, s, DIM)
+    fill(mut ctx, rect(r.x + 10.0 * s, r.y + 82.0 * s, r.w - 20.0 * s, std.f32.max(s, 1.0)), BUTTON_EDGE)
+
+    if p.shown == 0 { write(mut ctx, "All sites are supplied and roads are flowing cleanly.", x, r.y + 114.0 * s, s, TEXT) }
+    for i in 0..p.shown {
+        let row = p.row(i, s)
+        let issue = g.overview.issues[p.first + i]
+        let lines = issue_lines(g, issue)
+        let is_hot = is_in(row, mouse)
+        fill(mut ctx, row, if is_hot { BUTTON_HOVER } else { macroquad.Color.new(0.14, 0.12, 0.10, 0.92) })
+        frame(mut ctx, row, s, if is_hot { BUTTON_ON } else { BUTTON_EDGE })
+        write_within(mut ctx, lines.0, row.x + 10.0 * s, row.y + 16.0 * s, row.w - 20.0 * s, s, if issue.severity == .High { WARN } else { TEXT })
+        write_within(mut ctx, lines.1, row.x + 10.0 * s, row.y + 34.0 * s, row.w - 20.0 * s, s, DIM)
+    }
+
+    let hint = "Click an issue to go there (Esc closes)"
+    if p.pages > 1 {
+        write_within(mut ctx, "Page ${p.page + 1}/${p.pages} of ${g.overview.issues.len()} issues · $hint", x, r.bottom() - 12.0 * s, r.w - 160.0 * s, s, DIM)
+        button(mut ctx, p.previous, "< Prev", false, mouse, s)
+        button(mut ctx, p.next, "Next >", false, mouse, s)
+    } else {
+        write(mut ctx, hint, x, r.bottom() - 12.0 * s, s, DIM)
+    }
+}
+
+priv fn is_warning(line: str) -> bool {
+    line.starts_with("Not connected") || line.starts_with("Nothing left") || line.starts_with("Waiting for a worker")
+        || line.starts_with("None in storehouse") || line.starts_with("Delayed:") || line.contains("(stalled)")
+}
+
+/// What is under the mouse, or else what was clicked last.
+priv fn draw_inspector(mut ctx: macroquad.Context, g: Game) needs { platform.Gpu } {
+    let .Some(n) = g.focus() else { return }
+    let lines = describe(g, n)
+    if lines.is_empty() { return }
+    let s = g.view.ui
+    let w: f32 = 0.0
+    for l in lines { w = std.f32.max(w, text_width(l, s)) }
+    let h = (lines.len().to_f32() * 19.0 + 12.0) * s
+    let x = if g.palette_open { palette_layout(g).rect.right() + 10.0 * s } else { 10.0 * s }
+    let y = g.view.screen_h - (scene.BOTTOM_BAR + 10.0) * s - h
+    fill(mut ctx, rect(x, y, w + 20.0 * s, h), PANEL)
+    for i in 0..lines.len() {
+        write(mut ctx, lines[i], x + 10.0 * s, y + (19.0 + i.to_f32() * 19.0) * s, s, if is_warning(lines[i]) { WARN } else { TEXT })
+    }
+}

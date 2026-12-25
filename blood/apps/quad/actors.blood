@@ -1,0 +1,436 @@
+/// What stands on the map: every `scene.DrawItem` as macroquad draws, and as a silhouette for the
+/// shadow layer.
+namespace quad
+
+priv const WHOLE: (f32, f32, f32, f32) = (0.0, 0.0, 1.0, 1.0)
+
+/// Portals join the ruins among the items, with ids from here on: the index of a ruin whose arch it
+/// is, or `HOME_PORTAL`.
+priv const PORTALS: u32 = 1000
+priv const HOME_PORTAL: u32 = 1999
+
+priv fn color(c: scene.Rgba) -> macroquad.Color { macroquad.Color.from_rgba(c.r, c.g, c.b, c.a) }
+
+priv fn tint(c: (u8, u8, u8)) -> macroquad.Color { macroquad.Color.from_rgba(c.0, c.1, c.2, 255) }
+
+/// Draws a part of a texture where `assets` places it.
+pub fn draw_placed(mut ctx: macroquad.Context, texture: macroquad.Texture2D, p: assets.Placement, uv: (f32, f32, f32, f32), tint: macroquad.Color) needs { platform.Gpu } {
+    let w = texture.width()
+    let h = texture.height()
+    // A mirrored cell runs from right to left: its source has a negative width.
+    let source = macroquad.Rect { x: uv.0 * w, y: uv.1 * h, w: (uv.2 - uv.0) * w, h: (uv.3 - uv.1) * h }
+    ctx.draw_texture_ex(texture, p.x, p.y, tint, macroquad.DrawTextureParams { dest_size: .Some((p.w, p.h)), source: .Some(source) })
+}
+
+priv fn place_sprite(a: Gallery, s: assets.Sprite, at: math.Vec2, z: f32) -> assets.Placement {
+    let id = a.picture(s.picture).id
+    s.place(id.width(), id.height(), at.x, at.y, z)
+}
+
+/// The illustration of a tree, rock or ripe field, and its size; `None` for anything else.
+priv fn nature_sprite(item: scene.DrawItem) -> Option<assets.Sprite> {
+    match item.kind {
+        .Tree => .Some(if item.pine { assets.PINE } else { assets.OAK })
+        .Rock => .Some(assets.STONES)
+        .Field => if item.growth >= 1.0 { .Some(assets.WHEAT) } else { .None }
+        _ => .None
+    }
+}
+
+/// A settler or animal: its atlas cells, and how high up it carries things.
+@derive(Copy)
+priv struct Folk {
+    body: assets.Cell
+    /// The shirt over it, in the trade's colour.
+    shirt: Option<(assets.Cell, macroquad.Color)>
+    is_animal: bool
+    load_top: f32 = 0.0
+}
+
+priv fn folk_of(g: Game, item: scene.DrawItem) -> Option<Folk> {
+    let dressed: fn(assets.Figure, (u8, u8, u8), assets.Trade) -> Folk = { figure, shirt, trade =>
+        Folk { body: figure.body, shirt: .Some((figure.shirt, tint(shirt))), is_animal: false, load_top: assets.head_top(trade) }
+    }
+    let loaded = item.carrying.is_some()
+    match item.kind {
+        .Carrier => {
+            if item.donkey { return .Some(Folk { body: assets.animal(.PackDonkey, item.frame, item.facing), shirt: .None, is_animal: true, load_top: assets.PACK_TOP }) }
+            .Some(dressed(assets.walking_settler(.Carrier, item.look, item.frame, item.facing, loaded), assets.carrier_shirt(), .Carrier))
+        }
+        .Worker | .Recruit => {
+            let kind = if item.kind == .Worker { g.world.workers[item.id].kind } else { g.world.buildings[g.world.recruits[item.id].building].kind }
+            let trade = assets.Trade.of(kind)
+            let figure = if item.work is .Some(work) {
+                assets.working_settler(assets.Pose.of(work.task, work.ripe), item.look, item.frame, item.facing)
+            } else {
+                assets.walking_settler(trade, item.look, item.frame, item.facing, loaded)
+            }
+            .Some(dressed(figure, assets.worker_shirt(kind), trade))
+        }
+        .Animal => .Some(Folk { body: assets.animal(if item.look % 3 == 0 { .Stag } else { .Doe }, item.frame, item.facing), shirt: .None, is_animal: true })
+        _ => .None
+    }
+}
+
+// ---------------------------------------------------------------- shadows
+
+priv fn Stage.cast_placed(mut st: Stage, layer: u64, p: assets.Placement, uv: (f32, f32, f32, f32), fraction: f32, offset: math.Vec2) {
+    st.shadows[layer].push_shadow(p.x, p.y, p.w, p.h, p.ground, uv, fraction, offset)
+}
+
+/// Adds the item's silhouette to the shadow layers.
+pub fn Stage.cast(mut st: Stage, g: Game, item: scene.DrawItem, offset: math.Vec2) {
+    let z = g.view.z()
+    let at = g.view.to_screen(math.Vec2 { x: item.x, y: item.y })
+    if nature_sprite(item) is .Some(s) {
+        let p = place_sprite(st.gallery, s, at, z * item.scale)
+        st.cast_placed(s.picture.index(), p, WHOLE, 1.0, offset)
+        return
+    }
+    if folk_of(g, item) is .Some(f) {
+        st.cast_placed(if f.is_animal { ANIMAL_SHADOWS } else { SETTLER_SHADOWS }, f.body.place(at.x, at.y, z, 1.0), f.body.uv(), 1.0, offset)
+        if item.carrying is .Some(ware) {
+            st.cast_placed(WARE_SHADOWS, assets.place_load(ware, f.load_top, f.body, at.x, at.y, z, 1.0), assets.ware_uv(ware), 1.0, offset)
+        }
+        return
+    }
+    match item.kind {
+        .Flag => {
+            st.shadows[PLAIN_SHADOWS].push_flag_shadow(at, z, offset)
+            let goods = g.world.flags[item.id].goods.view_of()
+            for spot in scene.FLAG_SPOTS {
+                if spot.good >= goods.len() { continue }
+                let cell = assets.ware(ware_of(g, goods[spot.good]))
+                st.cast_placed(WARE_SHADOWS, cell.place(at.x + spot.dx * z, at.y + spot.dy * z, z, 1.0), cell.uv(), 1.0, offset)
+            }
+        }
+        .Building => {
+            let b: view sim.Building = g.world.buildings[item.id]
+            let s = assets.building_sprite(b.kind, g.world.hq_size())
+            let whole = b.kind == .DigSite
+            st.cast_placed(s.picture.index(), place_sprite(st.gallery, s, at, z), WHOLE, if whole { 1.0 } else { item.growth }, offset)
+        }
+        .Field => {
+            let c = at.add(offset.scale((1.5 + 5.0 * item.growth) * 0.6 * z))
+            st.shadows[PLAIN_SHADOWS].push_ellipse(c, 10.0 * z, 4.5 * z, scene.WHITE)
+        }
+        .Ruin => if item.id >= PORTALS {
+            let s = portal_sprite(g, item.id)
+            st.cast_placed(s.picture.index(), place_sprite(st.gallery, s, at, z), WHOLE, 1.0, offset)
+        } else {
+            for stone in standing_stones(g.world.ruins.all()[item.id].kind) {
+                let foot = at.add(math.Vec2 { x: stone.x * z, y: stone.y * z })
+                st.shadows[PLAIN_SHADOWS].push_line(foot, foot.add(offset.scale(stone.h * z)), stone.w * z, scene.WHITE)
+            }
+        }
+        _ => {}
+    }
+}
+
+priv fn ware_of(g: Game, good: u32) -> sim.Ware { g.world.goods.vals[g.world.goods.pos(good)].ware }
+
+// ---------------------------------------------------------------- sprites
+
+/// Draws the item. Shapes wait in `st.shapes` until something with a texture comes.
+pub fn Stage.draw_item(mut st: Stage, mut ctx: macroquad.Context, g: Game, item: scene.DrawItem) needs { platform.Gpu } {
+    let z = g.view.z()
+    let at = g.view.to_screen(math.Vec2 { x: item.x, y: item.y })
+    if nature_sprite(item) is .Some(s) {
+        st.flush_shapes(mut ctx)
+        draw_placed(mut ctx, st.gallery.picture(s.picture), place_sprite(st.gallery, s, at, z * item.scale), WHOLE, macroquad.WHITE)
+        return
+    }
+    if folk_of(g, item) is .Some(f) {
+        st.flush_shapes(mut ctx)
+        let sheet = if f.is_animal { st.gallery.animals } else { st.gallery.settlers }
+        draw_placed(mut ctx, sheet, f.body.place(at.x, at.y, z, 1.0), f.body.uv(), macroquad.WHITE)
+        if f.shirt is .Some(shirt) { draw_placed(mut ctx, sheet, shirt.0.place(at.x, at.y, z, 1.0), shirt.0.uv(), shirt.1) }
+        if item.carrying is .Some(ware) {
+            draw_placed(mut ctx, st.gallery.wares, assets.place_load(ware, f.load_top, f.body, at.x, at.y, z, 1.0), assets.ware_uv(ware), macroquad.WHITE)
+        }
+        return
+    }
+    match item.kind {
+        .Flag => {
+            st.draw_goods(mut ctx, g, item.id, at, true)
+            st.shapes.push_flag(at, z, item.id, g.time.to_f32())
+            st.draw_goods(mut ctx, g, item.id, at, false)
+        }
+        .Field => st.shapes.push_field(at, z, item.growth, item.id, g.time.to_f32())
+        .Building => st.draw_building(mut ctx, g, item, at)
+        .Ruin => if item.id >= PORTALS {
+            st.flush_shapes(mut ctx)
+            let s = portal_sprite(g, item.id)
+            draw_placed(mut ctx, st.gallery.picture(s.picture), place_sprite(st.gallery, s, at, z), WHOLE, macroquad.WHITE)
+        } else {
+            st.push_ruin(g, item.id, at, z)
+        }
+        _ => {}
+    }
+}
+
+/// The wares lying at a flag, behind its pole or in front of it.
+priv fn Stage.draw_goods(mut st: Stage, mut ctx: macroquad.Context, g: Game, flag: u32, at: math.Vec2, behind: bool) needs { platform.Gpu } {
+    let z = g.view.z()
+    let goods = g.world.flags[flag].goods.view_of()
+    if goods.is_empty() { return }
+    for spot in scene.FLAG_SPOTS {
+        if spot.good >= goods.len() || (spot.dy < 0.0) != behind { continue }
+        st.flush_shapes(mut ctx)
+        let cell = assets.ware(ware_of(g, goods[spot.good]))
+        draw_placed(mut ctx, st.gallery.wares, cell.place(at.x + spot.dx * z, at.y + spot.dy * z, z, 1.0), cell.uv(), macroquad.WHITE)
+    }
+}
+
+priv fn Stage.draw_building(mut st: Stage, mut ctx: macroquad.Context, g: Game, item: scene.DrawItem, at: math.Vec2) needs { platform.Gpu } {
+    let z = g.view.z()
+    let b: view sim.Building = g.world.buildings[item.id]
+    let s = assets.building_sprite(b.kind, g.world.hq_size())
+    let picture = st.gallery.picture(s.picture)
+    let p = place_sprite(st.gallery, s, at, z)
+    st.flush_shapes(mut ctx)
+    if b.is_active() || b.kind == .DigSite {
+        draw_placed(mut ctx, picture, p, WHOLE, macroquad.WHITE)
+        if s.hub is .Some(hub) {
+            let turning = p.hub(hub)
+            let spin = if item.id < g.spins.len() { g.spins[item.id] } else { scene.Spin {} }
+            st.shapes.push_sails(turning.0, turning.1, turning.2, spin.angle)
+        }
+    } else {
+        // A faint picture of the finished building, and the part that stands already.
+        draw_placed(mut ctx, picture, p, WHOLE, macroquad.WHITE.with_alpha(0.16))
+        let risen = p.rising(item.growth)
+        draw_placed(mut ctx, picture, risen.0, (0.0, risen.1, 1.0, 1.0), macroquad.WHITE)
+    }
+    if b.state is .Construction { delivered, .. } { st.draw_site(mut ctx, b.cost(), delivered, item.growth, p, z) }
+}
+
+/// The bill of a building site, delivered wares solid and missing ones faint, over a progress bar.
+priv fn Stage.draw_site(mut st: Stage, mut ctx: macroquad.Context, cost: sim.Stock, delivered: sim.Stock, done: f32, p: assets.Placement, z: f32) needs { platform.Gpu } {
+    let y = p.y + p.h
+    let middle = p.x + p.w / 2.0
+    let step = std.f32.min(6.5, 60.0 / cost.total().to_f32()) * z
+    let x = middle - (cost.total().to_f32() - 1.0) * step / 2.0
+    for ware in sim.WARES {
+        let cell = assets.ware(ware)
+        for i in 0..cost.at(ware) {
+            let shade = if i < delivered.at(ware) { macroquad.WHITE } else { macroquad.WHITE.with_alpha(0.3) }
+            draw_placed(mut ctx, st.gallery.wares, cell.place(x, y + 5.0 * z, z, 1.0), cell.uv(), shade)
+            x += step
+        }
+    }
+    let w = 30.0 * z
+    let left = middle - w / 2.0
+    st.shapes.push_rect(left - z * 0.6, y + 8.4 * z, w + z * 1.2, 3.2 * z, scene.Rgba { r: 30, g: 22, b: 16, a: 210 })
+    st.shapes.push_rect(left, y + 9.0 * z, w * std.f32.clamp(done, 0.0, 1.0), 2.0 * z, scene.Rgba { r: 236, g: 190, b: 84 })
+}
+
+// ------------------------------------------------------- ruins and portals
+
+/// A stone of a ruin's marker: its foot from the ruin's centre, width and height, in world pixels.
+@derive(Copy)
+priv struct Stone {
+    x: f32
+    y: f32
+    w: f32
+    h: f32
+}
+
+/// The Rust game bakes these landmarks from voxels; here a few upright stones per kind mark them,
+/// back to front.
+priv fn standing_stones(kind: sim.RuinKind) -> [Stone; 6] {
+    match kind {
+        .Watchtower => [
+            Stone { x: -12.0, y: -7.0, w: 4.0, h: 8.0 },
+            Stone { x: 13.0, y: -5.0, w: 4.0, h: 11.0 },
+            Stone { x: 0.0, y: 0.0, w: 15.0, h: 40.0 },
+            Stone { x: 1.0, y: 1.0, w: 19.0, h: 20.0 },
+            Stone { x: -14.0, y: 6.0, w: 5.0, h: 6.0 },
+            Stone { x: 11.0, y: 8.0, w: 6.0, h: 5.0 },
+        ]
+        .HarbourLight => [
+            Stone { x: 0.0, y: -8.0, w: 5.0, h: 7.0 },
+            Stone { x: -11.0, y: 0.0, w: 7.0, h: 36.0 },
+            Stone { x: 11.0, y: 0.0, w: 7.0, h: 30.0 },
+            Stone { x: -15.0, y: 7.0, w: 5.0, h: 6.0 },
+            Stone { x: 2.0, y: 9.0, w: 6.0, h: 4.0 },
+            Stone { x: 15.0, y: 7.0, w: 4.0, h: 8.0 },
+        ]
+        .Shrine => [
+            Stone { x: -15.0, y: -12.0, w: 6.0, h: 16.0 },
+            Stone { x: 15.0, y: -12.0, w: 6.0, h: 16.0 },
+            Stone { x: -8.0, y: -4.0, w: 7.0, h: 28.0 },
+            Stone { x: 8.0, y: -4.0, w: 7.0, h: 24.0 },
+            Stone { x: -22.0, y: 8.0, w: 6.0, h: 10.0 },
+            Stone { x: 22.0, y: 8.0, w: 6.0, h: 10.0 },
+        ]
+        .StoneRing => [
+            Stone { x: -14.0, y: -17.0, w: 7.0, h: 20.0 },
+            Stone { x: 14.0, y: -17.0, w: 7.0, h: 24.0 },
+            Stone { x: -29.0, y: 0.0, w: 8.0, h: 22.0 },
+            Stone { x: 29.0, y: 0.0, w: 8.0, h: 16.0 },
+            Stone { x: -14.0, y: 17.0, w: 7.0, h: 17.0 },
+            Stone { x: 14.0, y: 17.0, w: 7.0, h: 21.0 },
+        ]
+    }
+}
+
+priv const STONE_LIT: scene.Rgba = scene.Rgba { r: 176, g: 172, b: 160 }
+priv const STONE_DARK: scene.Rgba = scene.Rgba { r: 112, g: 110, b: 112 }
+priv const STONE_TOP: scene.Rgba = scene.Rgba { r: 206, g: 202, b: 186 }
+/// Rings and runes: gold once found, a dull blue before.
+priv const FOUND: scene.Rgba = scene.Rgba { r: 255, g: 206, b: 96 }
+priv const UNFOUND: scene.Rgba = scene.Rgba { r: 126, g: 152, b: 178 }
+
+/// Half the width of a ruin's marker, in world pixels.
+priv fn ruin_reach(r: sim.Ruin) -> f32 { if r.kind == .StoneRing { 44.0 } else if r.kind == .Shrine { 36.0 } else { 27.0 } }
+
+priv fn Stage.push_ruin(mut st: Stage, g: Game, id: u32, at: math.Vec2, z: f32) {
+    let r = g.world.ruins.all()[id]
+    let glow = if g.world.found.contains(r.node) { FOUND } else { UNFOUND }
+    let reach = ruin_reach(r) * z
+    push_ring(mut st.shapes, at, reach, reach * 0.6, 1.6 * z, scene.Rgba { a: 150, ..glow })
+    for s in standing_stones(r.kind) {
+        let foot = at.add(math.Vec2 { x: s.x * z, y: s.y * z })
+        let half = s.w * z / 2.0
+        let top = foot.y - s.h * z
+        // Narrower at the top, lit from the left, a slanted break on top.
+        let corner: fn(math.Vec2, f32, f32) -> math.Vec2 = { foot, dx, y => math.Vec2 { x: foot.x + dx, y } }
+        st.shapes.push_quad(corner(foot, -half, foot.y), corner(foot, -half * 0.8, top), corner(foot, half * 0.15, top), corner(foot, half * 0.15, foot.y + half * 0.3), STONE_LIT)
+        st.shapes.push_quad(corner(foot, half * 0.15, foot.y + half * 0.3), corner(foot, half * 0.15, top), corner(foot, half * 0.8, top + half * 0.5), corner(foot, half, foot.y), STONE_DARK)
+        st.shapes.push_triangle(corner(foot, -half * 0.8, top), corner(foot, half * 0.8, top + half * 0.5), corner(foot, -half * 0.1, top - half * 0.5), STONE_TOP)
+        if s.h > 15.0 { st.shapes.push_rect(foot.x - half * 0.45, foot.y - s.h * z * 0.7, half * 0.35, s.h * z * 0.35, glow) }
+    }
+}
+
+/// An elliptic outline.
+priv fn push_ring(mut m: scene.Mesh, c: math.Vec2, rx: f32, ry: f32, width: f32, color: scene.Rgba) {
+    let last = c.add(math.Vec2 { x: rx, y: 0.0 })
+    for i in 1..=36u32 {
+        let sc = std.f32.sin_cos(i.to_f32() / 36.0 * std.f32.TAU)
+        let next = c.add(math.Vec2 { x: rx * sc.1, y: ry * sc.0 })
+        m.push_line(last, next, width, color)
+        last = next
+    }
+}
+
+/// Arches stand on tiles of their own beside the ruins and, once one is open, the headquarters.
+priv fn add_portals(g: Game, mut items: Vec<scene.DrawItem>) {
+    let add: fn(Game, mut Vec<scene.DrawItem>, u32, u32) -> () = { g, mut items, node, id =>
+        let p = g.node_pos[node]
+        if g.view.sees(p.x, p.y, 50.0) { items.push(scene.DrawItem { kind: .Ruin, id, x: p.x, y: p.y, depth: p.y * g.view.z() }) }
+    }
+    let any = false
+    let ruins = g.world.ruins.all()
+    for i in 0..ruins.len() {
+        if is_open(g, ruins[i]) { any = true }
+        if ruins[i].arch is .Some(node) { add(g, mut items, node, PORTALS + i.to_u32()) }
+    }
+    if any && g.world.ruins.hq_arch() is .Some(node) { add(g, mut items, node, HOME_PORTAL) }
+}
+
+/// The first dig opens a ruin's portal.
+priv fn is_open(g: Game, r: sim.Ruin) -> bool { if g.world.dig_site(r.node) is .Some(site) { g.world.buildings[site].digs_done() >= 1 } else { false } }
+
+priv fn portal_sprite(g: Game, id: u32) -> assets.Sprite {
+    if id == HOME_PORTAL { return assets.PORTAL }
+    if is_open(g, g.world.ruins.all()[id - PORTALS]) { assets.PORTAL_OVAL } else { assets.PORTAL_DORMANT }
+}
+
+// ------------------------------------------------------------------ hints
+
+priv fn deposit_color(d: sim.Deposit) -> macroquad.Color {
+    match d {
+        .Coal => macroquad.Color.from_rgba(30, 30, 34, 255)
+        .Iron => macroquad.Color.from_rgba(190, 95, 60, 255)
+        .Gold => macroquad.Color.from_rgba(250, 205, 60, 255)
+        .Granite => macroquad.Color.from_rgba(225, 225, 230, 255)
+        .Fish => macroquad.Color.from_rgba(200, 235, 255, 255)
+        .None => macroquad.Color.new(0.0, 0.0, 0.0, 0.0)
+    }
+}
+
+/// What a building of this kind is after underground or in the water.
+priv fn wanted_deposit(kind: sim.BuildingKind) -> Option<sim.Deposit> {
+    match kind.job() {
+        .Mine { deposit, .. } => .Some(deposit)
+        .Field { task: .Fish, .. } => .Some(.Fish)
+        _ => .None
+    }
+}
+
+/// Where the current tool can be used, on the ground under roads and sprites.
+priv fn draw_hints(mut ctx: macroquad.Context, g: Game) needs { platform.Gpu } {
+    let z = g.view.z()
+    let m = g.world.map
+    match g.tool {
+        .Inspect | .Road => {}
+        .Flag => for n in 0..m.len() {
+            let p = g.node_pos[n]
+            if !g.view.sees(p.x, p.y, 10.0) || !g.world.can_place_flag(n) { continue }
+            let at = g.view.to_screen(p)
+            ctx.draw_circle(at.x, at.y, 2.2 * z, macroquad.Color.new(1.0, 0.9, 0.3, 0.7))
+        }
+        .Build(kind) => {
+            let wanted = wanted_deposit(kind)
+            for n in 0..m.len() {
+                let p = g.node_pos[n]
+                if !g.view.sees(p.x, p.y, 10.0) { continue }
+                let at = g.view.to_screen(p)
+                let lies = m.resource[n]
+                if wanted.is_some() && lies.kind != .None && m.at(n) == .None {
+                    let shade = deposit_color(lies.kind).with_alpha(if wanted == .Some(lies.kind) { 0.95 } else { 0.35 })
+                    ctx.draw_circle(at.x, at.y, (1.0 + lies.amount.to_f32() * 0.22) * z, shade)
+                }
+                if g.world.can_place(kind, n) { draw_size_icon(mut ctx, at, z, kind.size()) }
+            }
+        }
+    }
+}
+
+/// A little house as large as what fits, or crossed tools for a mine.
+priv fn draw_size_icon(mut ctx: macroquad.Context, p: math.Vec2, zoom: f32, size: sim.Size) needs { platform.Gpu } {
+    let c = macroquad.Color.new(1.0, 1.0, 1.0, 0.65)
+    if size == .Mine {
+        ctx.draw_line(p.x - 3.5 * zoom, p.y, p.x + 3.0 * zoom, p.y - 7.0 * zoom, 1.1 * zoom, c)
+        ctx.draw_line(p.x + 3.5 * zoom, p.y, p.x - 3.0 * zoom, p.y - 7.0 * zoom, 1.1 * zoom, c)
+        return
+    }
+    let z = zoom * match size {
+        .Small | .Mine => 0.8f32
+        .Medium => 1.05f32
+        .Large | .Castle => 1.35f32
+    }
+    ctx.draw_rectangle(p.x - 3.0 * z, p.y - 4.0 * z, 6.0 * z, 4.0 * z, c)
+    ctx.draw_triangle((p.x - 4.0 * z, p.y - 4.0 * z), (p.x + 4.0 * z, p.y - 4.0 * z), (p.x, p.y - 8.0 * z), c)
+    if size == .Large { ctx.draw_rectangle(p.x + 3.5 * z, p.y - 3.0 * z, 3.0 * z, 3.0 * z, c) }
+}
+
+/// The road that would be built to the node under the mouse, or a red line if there is no way.
+priv fn draw_road_preview(mut ctx: macroquad.Context, g: Game) needs { platform.Gpu } {
+    let .Some(start) = g.road_start else { return }
+    let .Some(to) = g.hover else { return }
+    if g.tool != .Road || start == to { return }
+    let z = g.view.z()
+    let last = g.screen_of(start)
+    if g.world.find_road_path(start, to) is .Some(path) {
+        for n in path {
+            let next = g.screen_of(n)
+            ctx.draw_line(last.x, last.y, next.x, next.y, 3.0 * z, macroquad.Color.new(1.0, 1.0, 0.6, 0.85))
+            ctx.draw_circle(next.x, next.y, 1.5 * z, macroquad.Color.new(1.0, 1.0, 0.6, 0.85))
+            last = next
+        }
+    } else {
+        let end = g.screen_of(to)
+        ctx.draw_line(last.x, last.y, end.x, end.y, 2.0 * z, macroquad.Color.new(1.0, 0.3, 0.3, 0.7))
+    }
+}
+
+/// The building in hand where it would stand.
+priv fn draw_ghost(mut ctx: macroquad.Context, a: Gallery, g: Game) needs { platform.Gpu } {
+    let .Build(kind) = g.tool else { return }
+    let .Some(n) = g.hover else { return }
+    if !g.world.can_place(kind, n) { return }
+    let s = assets.building_sprite(kind, g.world.hq_size())
+    draw_placed(mut ctx, a.picture(s.picture), place_sprite(a, s, g.screen_of(n), g.view.z()), WHOLE, macroquad.WHITE.with_alpha(0.6))
+}

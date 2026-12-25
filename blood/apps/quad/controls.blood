@@ -1,0 +1,128 @@
+/// Mouse and keys, read from macroquad once a frame.
+namespace quad
+
+/// Pixels the mouse may wander, at HUD scale 1, before a click becomes a drag.
+priv const DRAG_START: f32 = 5.0
+/// Holding S for longer than this scrolls instead of opening the stock panel.
+priv const TAP_SECONDS: f32 = 0.2
+/// World pixels a second that keys scroll, at zoom 1.
+priv const SCROLL_SPEED: f32 = 650.0
+priv const ZOOM_STEP: f32 = 1.15
+
+priv fn is_any_down(ctx: macroquad.Context, a: macroquad.KeyCode, b: macroquad.KeyCode) -> bool { ctx.is_key_down(a) || ctx.is_key_down(b) }
+
+priv fn is_any_pressed(ctx: macroquad.Context, a: macroquad.KeyCode, b: macroquad.KeyCode) -> bool {
+    ctx.is_key_pressed(a) || ctx.is_key_pressed(b)
+}
+
+/// Takes in the window's size and picks the HUD's scale so that the top bar fits.
+pub fn Game.fit_window(mut g: Game, ctx: macroquad.Context) {
+    g.view.screen_w = ctx.screen_width()
+    g.view.screen_h = ctx.screen_height()
+    g.view.ui = fit_ui_scale(g)
+}
+
+/// Everything the player did since the last frame.
+pub fn Game.control(mut g: Game, ctx: macroquad.Context) needs { std.sys.Fs, std.sys.Clock } {
+    let at = ctx.mouse_position()
+    let mouse = math.Vec2 { x: at.0, y: at.1 }
+    g.keys(ctx, mouse)
+    g.scroll(ctx, mouse)
+    g.hover = if is_over_hud(g, mouse) { .None } else { g.pick(mouse) }
+    g.left_button(ctx, mouse)
+    g.right_button(ctx, mouse)
+}
+
+priv fn Game.keys(mut g: Game, ctx: macroquad.Context, mouse: math.Vec2) needs { std.sys.Fs, std.sys.Clock } {
+    let bound: [(macroquad.KeyCode, Action); 11] = [
+        (.F, .Tool(.Flag)),
+        (.T, .Tool(.Road)),
+        (.B, .Palette),
+        (.I, .Stock),
+        (.O, .Office),
+        (.R, .Regions),
+        (.Space, .Pause),
+        (.Key1, .Speed(1)),
+        (.Key2, .Speed(2)),
+        (.Key3, .Speed(4)),
+        (.H, .Show(g.world.buildings[g.world.hq].node)),
+    ]
+    for b in bound { if ctx.is_key_pressed(b.0) { g.run(b.1) } }
+    if ctx.is_key_pressed(.Escape) { g.escape() }
+    if is_any_pressed(ctx, .Equal, .KpAdd) { g.zoom_at(mouse, ZOOM_STEP) }
+    if is_any_pressed(ctx, .Minus, .KpSubtract) { g.zoom_at(mouse, 1.0 / ZOOM_STEP) }
+    if ctx.is_key_pressed(.F5) { g.save() }
+    if ctx.is_key_pressed(.F9) { g.load() }
+}
+
+priv fn Game.scroll(mut g: Game, ctx: macroquad.Context, mouse: math.Vec2) {
+    let dt = ctx.get_frame_time()
+    let by = SCROLL_SPEED * dt / g.view.zoom
+    if ctx.is_key_down(.S) {
+        g.s_held += dt
+    } else {
+        if g.s_held > 0.0 && g.s_held <= TAP_SECONDS { g.run(.Stock) }
+        // Both a press and a release may fall into one frame.
+        if g.s_held == 0.0 && ctx.is_key_pressed(.S) { g.run(.Stock) }
+        g.s_held = 0.0
+    }
+    if is_any_down(ctx, .A, .Left) { g.view.cam_x -= by }
+    if is_any_down(ctx, .D, .Right) { g.view.cam_x += by }
+    if is_any_down(ctx, .W, .Up) { g.view.cam_y -= by }
+    if g.s_held > TAP_SECONDS || ctx.is_key_down(.Down) { g.view.cam_y += by }
+    let wheel = ctx.mouse_wheel().1
+    if wheel == 0.0 { return }
+    if is_over_hud(g, mouse) {
+        if g.office_open { g.run(.OfficePage { forward: wheel < 0.0 }) }
+    } else {
+        g.zoom_at(mouse, if wheel > 0.0 { ZOOM_STEP } else { 1.0 / ZOOM_STEP })
+    }
+}
+
+/// Moves the map with the mouse once it has gone far enough. Returns whether it has.
+priv fn Game.pull(mut g: Game, mut drag: Drag, mouse: math.Vec2) -> bool {
+    if mouse.distance(drag.mouse) > DRAG_START * g.view.ui { drag.moved = true }
+    if drag.moved && !drag.road {
+        g.view.cam_x = drag.camera.x - (mouse.x - drag.mouse.x) / g.view.z()
+        g.view.cam_y = drag.camera.y - (mouse.y - drag.mouse.y) / g.view.z()
+    }
+    drag.moved
+}
+
+priv fn Game.left_button(mut g: Game, ctx: macroquad.Context, mouse: math.Vec2) {
+    if ctx.is_mouse_button_pressed(.Left) {
+        if is_over_hud(g, mouse) {
+            if hud_hit(g, mouse, is_any_down(ctx, .LeftShift, .RightShift)) is .Some(action) { g.run(action) }
+            return
+        }
+        // The road tool draws from the flag the button went down on.
+        let on_flag = g.hover is .Some(n) && g.world.flag_at(n).is_some()
+        let road = g.tool == .Road && g.road_start.is_none() && on_flag
+        if road { g.road_start = g.hover }
+        g.left = .Some(Drag { mouse, camera: math.Vec2 { x: g.view.cam_x, y: g.view.cam_y }, road })
+    }
+    let .Some(drag) = g.left else { return }
+    let moved = g.pull(mut drag, mouse)
+    g.left = .Some(drag)
+    if !ctx.is_mouse_button_released(.Left) { return }
+    g.left = .None
+    let .Some(n) = g.hover else { return }
+    if drag.road {
+        // Let go on the same flag, it was a click: the road goes on to the next one.
+        if g.road_start is .Some(start) && moved && start != n { g.draw_road(start, n) }
+    } else if !moved {
+        g.click(n)
+    }
+}
+
+/// The right button moves the map too; a click with it takes a step back.
+priv fn Game.right_button(mut g: Game, ctx: macroquad.Context, mouse: math.Vec2) {
+    if ctx.is_mouse_button_pressed(.Right) { g.right = .Some(Drag { mouse, camera: math.Vec2 { x: g.view.cam_x, y: g.view.cam_y } }) }
+    let .Some(drag) = g.right else { return }
+    let moved = g.pull(mut drag, mouse)
+    g.right = .Some(drag)
+    if !ctx.is_mouse_button_released(.Right) { return }
+    g.right = .None
+    if moved { return }
+    if g.palette_open || g.stock_open || g.office_open { g.escape() } else { g.cancel() }
+}

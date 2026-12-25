@@ -1,9 +1,143 @@
-/// Roadfolk Macroquad-in-Blood entry placeholder.
+/// Roadfolk on Macroquad-in-Blood: the overhead game as one immediate-mode loop over a
+/// `macroquad.Context`. `game.blood` is the state, `controls.blood` the input, `stage.blood` and
+/// `actors.blood` the picture, `layout.blood` and `hud.blood` the panels over it.
+///
+/// Run it from the repository's root or from `blood/`, where it finds `assets/`.
 namespace quad
 
-pub fn main() -> u8 fails { std.sys.IoError } {
-    provide { std.sys.Host } {
-        std.sys.Stdio.write_out("roadfolk-quad placeholder\n")?
+/// Captures and benchmarks advance by exactly this much a frame.
+priv const CAPTURE_STEP: f64 = 1.0 / 60.0
+
+/// The game `args` ask for, before its warmup ticks.
+pub fn start_game(args: contracts.Args) -> Game {
+    let g = Game.new(contracts.start_world(args), args.width.to_f32(), args.height.to_f32())
+    if args.zoom is .Some(zoom) { g.view.zoom = std.f32.clamp(zoom, MIN_ZOOM, MAX_ZOOM) }
+    if args.ui_scale is .Some(scale) { g.view.scale = std.f32.clamp(scale, 0.5, 4.0) }
+    g.palette_open = args.palette
+    g.stock_open = args.stock
+    g
+}
+
+/// One frame up to, but not including, `next_frame`. `is_live` takes input.
+pub fn play_frame(mut ctx: macroquad.Context, mut stage: Stage, mut g: Game, is_live: bool) needs { platform.Gpu, std.sys.Fs, std.sys.Clock } fails { platform.Error } {
+    g.fit_window(ctx)
+    if is_live { g.control(ctx) }
+    g.advance(ctx.get_frame_time().to_f64())
+    stage.draw(mut ctx, g)?
+    // Without a player there is no mouse to highlight anything.
+    let mouse = if is_live { ctx.mouse_position() } else { (-1.0f32, -1.0f32) }
+    draw_hud(mut ctx, stage.gallery, g, math.Vec2 { x: mouse.0, y: mouse.1 })
+    ctx.flush()?
+}
+
+/// `args.screenshot_frame` frames off screen; the last goes to `args.screenshot`.
+pub fn capture(args: contracts.Args, path: str) -> Game needs { platform.Gpu, std.sys.Fs, std.sys.Clock } fails { platform.Error, assets.Error, image.Error, std.sys.IoError } {
+    let ctx = macroquad.Context.new_headless(args.width, args.height, args.allow_software)?
+    ctx.set_fixed_dt(.Some(CAPTURE_STEP))
+    let stage = Stage.new(mut ctx)?
+    let g = start_game(args)
+    for _ in 0..args.warmup { g.step() }
+    for frame in 1..=args.screenshot_frame {
+        play_frame(mut ctx, mut stage, mut g, false)?
+        if frame < args.screenshot_frame { ctx.next_frame()? }
     }
-    0
+    ctx.save_screenshot_png(path)?
+    ctx.close()
+    g
+}
+
+/// Draws `frames` frames off screen as fast as they go and measures them. A frame's time runs until
+/// the GPU has finished it.
+pub fn bench(args: contracts.Args, frames: u32, started: u64) -> contracts.BenchReport needs { platform.Gpu, std.sys.Fs, std.sys.Clock } fails { platform.Error, assets.Error, image.Error, std.sys.IoError } {
+    let ctx = macroquad.Context.new_headless(args.width, args.height, args.allow_software)?
+    ctx.set_fixed_dt(.Some(CAPTURE_STEP))
+    let stage = Stage.new(mut ctx)?
+    let g = start_game(args)
+    let warming = platform.now_ns()
+    for _ in 0..args.warmup { g.step() }
+    let warm = platform.now_ns()
+
+    let times: Vec<u64> = Vec.with_capacity(frames.to_u64())
+    let startup: u64 = 0
+    let draw_calls: u64 = 0
+    let triangles: u64 = 0
+    for frame in 1..=frames {
+        let begun = platform.now_ns()
+        ctx.stats_reset()
+        play_frame(mut ctx, mut stage, mut g, false)?
+        let drawn = ctx.stats()
+        ctx.quad.finish()
+        let ended = platform.now_ns()
+        times.push(ended - begun)
+        draw_calls += drawn.draw_calls
+        triangles += drawn.triangles
+        if frame == 1 { startup = ended - warm + (warming - started) }
+        if frame == frames && args.screenshot is .Some(path) { ctx.save_screenshot_png(path)? }
+        ctx.next_frame()?
+    }
+    let report = contracts.BenchReport {
+        variant: "quad"
+        gpu_renderer: ctx.quad.gpu_info().renderer
+        startup_ms: startup.to_f64() / 1_000_000.0
+        warmup_ms: (warm - warming).to_f64() / 1_000_000.0
+        final_tick: g.world.tick
+        checksum: g.world.checksum()
+    }
+    report.set_frames(times)
+    report.set_draws(draw_calls, triangles)
+    ctx.close()
+    report
+}
+
+/// The game in a window, until it is closed.
+priv fn play(args: contracts.Args) needs { platform.Gpu, std.sys.Fs, std.sys.Clock } fails { platform.Error, assets.Error } {
+    let conf = miniquad.Conf { window_title: "Roadfolk (Macroquad in Blood)", window_width: args.width, window_height: args.height, allow_software: args.allow_software }
+    let ctx = macroquad.Context.new_window(conf)?
+    let stage = Stage.new(mut ctx)?
+    let g = start_game(args)
+    for _ in 0..args.warmup { g.step() }
+    // Loading and warming up are no part of the first frame.
+    ctx.next_frame()?
+    ctx.next_frame()?
+    while !ctx.is_quit_requested() {
+        play_frame(mut ctx, mut stage, mut g, true)?
+        ctx.next_frame()?
+    }
+    ctx.close()
+}
+
+priv fn run(args: contracts.Args, started: u64) needs { platform.Gpu, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { platform.Error, assets.Error, image.Error, std.sys.IoError } {
+    match args.mode() {
+        .Help => std.sys.Stdio.write_out(contracts.HELP)?
+        .Report => contracts.write_report(args, { => std.sys.Clock.now() }, { s => std.sys.Stdio.write_out(s)? })?
+        .Screenshot => {
+            let path = args.screenshot ?? "roadfolk.png"
+            let g = capture(args, path)?
+            std.sys.Stdio.write_out("$path: ${args.width}x${args.height}, tick ${g.world.tick}, checksum ${sim.hex16(g.world.checksum())}\n")?
+        }
+        .Bench => std.sys.Stdio.write_out(bench(args, args.bench_frames ?? 1, started)?.summary())?
+        .Play => play(args)?
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, platform.Gpu } {
+        let started = platform.now_ns()
+        let parsed = contracts.parse_args(std.os.args())
+        if !parsed.errors.is_empty() {
+            std.sys.Stdio.eprintln(parsed.complaint().trim())
+            return 2
+        }
+        let trouble = try {
+            run(parsed.args, started)?
+            return 0
+        } catch {
+            platform.Error { message, .. } => message.clone()
+            assets.Error { path, why } => "$path: $why"
+            std.sys.IoError { path, .. } => "can't write $path"
+            image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => "can't encode the screenshot"
+        }
+        std.sys.Stdio.eprintln("roadfolk-quad: $trouble")
+        1
+    }
 }
