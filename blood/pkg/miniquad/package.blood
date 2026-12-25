@@ -4,7 +4,7 @@ Package {
     src: "."
     caps: []
     deps: [
-        Dep { name: "platform" }
+        Dep { name: "platform", allow_ffi: true }
         Dep { name: "math", source: .Blood }
     ]
 }

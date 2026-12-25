@@ -9,7 +9,7 @@ Package {
         Dep { name: "vox" }
         Dep { name: "assets", caps: [.Fs] }
         Dep { name: "scene" }
-        Dep { name: "platform" }
+        Dep { name: "platform", allow_ffi: true }
         Dep { name: "contracts" }
         Dep { name: "bevy" }
         Dep { name: "math", source: .Blood }
