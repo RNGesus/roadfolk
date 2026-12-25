@@ -1,0 +1,181 @@
+namespace live3d
+
+/// One broad pointed leaf from `base` along `dir`, `len` long and `w` wide, folded up along its
+/// midrib so the two halves catch the light differently.
+pub fn leaf(mut g: Geo, shade: f32, base: math.Vec3, dir: math.Vec3, len: f32, w: f32) {
+    leaf_in(mut g, .Leaf, shade, base, dir, len, w)
+}
+
+/// A [`leaf`] of `mat`: an oak's leaves, a pine's sprays of needles, a blade of grain.
+pub fn leaf_in(mut g: Geo, mat: Mat, shade: f32, base: math.Vec3, dir: math.Vec3, len: f32, w: f32) {
+    g.next_part()
+    let d = unit3(dir)
+    let s = (d.cross(math.Vec3.Z).try_normalize() ?? math.Vec3.X)
+    let up = unit3(s.cross(d))
+    let tip = base.add(d.scale(len))
+    let mid = base.add(d.scale(len).scale(0.45)).add(up.scale(w).scale(0.18))
+    let (l, r) = (
+        base.add(d.scale(len).scale(0.42)).add(s.scale(w).scale(0.5)),
+        base.add(d.scale(len).scale(0.42)).sub(s.scale(w).scale(0.5)),
+    )
+    let under = base.add(d.scale(len).scale(0.45)).sub(up.scale(w).scale(0.05))
+    leaf_in_tri([base, l, mid], up.add(s), 1.04, mut g, mat, shade)
+    leaf_in_tri([mid, l, tip], up.add(s), 1.04, mut g, mat, shade)
+    leaf_in_tri([base, mid, r], up.sub(s), 0.92, mut g, mat, shade)
+    leaf_in_tri([mid, tip, r], up.sub(s), 0.92, mut g, mat, shade)
+    leaf_in_tri([base, r, under], up.neg(), 0.7, mut g, mat, shade)
+    leaf_in_tri([base, under, l], up.neg(), 0.7, mut g, mat, shade)
+    leaf_in_tri([under, r, tip], up.neg(), 0.7, mut g, mat, shade)
+    leaf_in_tri([under, tip, l], up.neg(), 0.7, mut g, mat, shade)
+}
+
+priv fn leaf_in_tri(p: [math.Vec3; 3], toward: math.Vec3, k: f32, mut g: Geo, mat: Mat, shade: f32) {
+    let n = unit3((p[1].sub(p[0])).cross(p[2].sub(p[0])))
+    let ordered: [math.Vec3; 3] = if n.dot(toward) < 0.0 {
+        n = n.neg()
+        [p[0], p[2], p[1]]
+    } else { p }
+    let uv: Vec<math.Vec2> = mapped(ordered, { q => math.Vec2.new(q.x + q.z, q.y - q.z) })
+    g.face(mat, shade * k, n, ordered, uv)
+}
+
+/// A young tree `h` tall: a straight stem with plump leaves in turned pairs up its upper
+/// half and a tuft at the tip, as a nursery sapling grows.
+pub fn sapling(mut g: Geo, mut rng: Rng, at: math.Vec3, h: f32) {
+    let top = at.add(math.Vec3.new(rng.range(-0.08, 0.08), rng.range(-0.08, 0.08), h * 0.86))
+    rod(mut g, .Bark, .Bark, 1.0, at, top, 0.13, 6)
+    let tiers: i64 = 4
+    let a = rng.range(0.0, std.f32.TAU)
+    for i in 0..tiers {
+        let t: f32 = i.to_f32() / (tiers - 1).to_f32()
+        let z = at.add((top.sub(at)).scale((0.5 + 0.42 * t)))
+        let len: f32 = h * (0.37 - 0.09 * t)
+        for side in [-1.0f32, 1.0] {
+            let out = math.Vec3.new(a.cos(), a.sin(), 0.0).scale(side)
+            let shade = jitter(mut rng, 0.08)
+            let rise: f32 = 0.55 + 0.25 * t
+            // Held up to the light, the face turned to the sky.
+            let face = math.Vec3.Z.sub(out.scale(rise).scale(0.6))
+            broad_leaf(mut g, shade * 1.12, z, out.add(math.Vec3.Z.scale(rise)), face, len, len * 0.8)
+        }
+        a += std.f32.PI * 0.5 + rng.range(-0.35, 0.35)
+    }
+    for i in 0..3 {
+        let b: f32 = a + i.to_f32() / 3.0 * std.f32.TAU
+        let shade = jitter(mut rng, 0.08)
+        let out = math.Vec3.new(b.cos(), b.sin(), 0.0)
+        broad_leaf(mut g, shade * 1.12, top, out.scale(0.45).add(math.Vec3.Z), math.Vec3.Z.scale(0.45).sub(out), h * 0.24, h * 0.2)
+    }
+}
+
+/// A pine `h` tall at `at`, its lowest boughs reaching `r`: a short trunk under five tiers of
+/// thick drooping boughs, as hunter.png paints it. Each bough swells to a rounded tip that hangs
+/// clear of its neighbours, over a shaded underside.
+pub fn pine(mut g: Geo, mut rng: Rng, at: math.Vec3, h: f32, r: f32) {
+    rod(mut g, .Bark, .Bark, 1.0, at, at.add(math.Vec3.Z.scale(h).scale(0.3)), r * 0.16, 7)
+    // The boughs draw from a stream of their own, so the model's takes what it always did.
+    let own = own_stream(at)
+    let tiers: u64 = 5
+    for i in 0..tiers {
+        let t: f32 = i.to_f32() / (tiers - 1).to_f32()
+        let shade = jitter(mut rng, 0.05) * (0.84 + 0.2 * t)
+        let turn = rng.range(0.0, std.f32.TAU)
+        let n: i64 = [9i64, 8, 7, 6, 5][i]
+        let reach: f32 = r * (1.0 - 0.66 * t)
+        let foot = at.add(math.Vec3.Z.scale(h).scale((0.12 + 0.6 * t)))
+        let tall: f32 = h * (0.3 - 0.02 * t)
+        for k in 0..n {
+            let a: f32 = turn + (k.to_f32() + own.range(-0.1, 0.1)) / n.to_f32() * std.f32.TAU
+            let far: f32 = reach * own.range(0.9, 1.0)
+            let hang: f32 = tall * own.range(-0.03, 0.05)
+            bough(mut g, jitter(mut own, 0.06) * shade, foot.add(math.Vec3.Z.scale(hang)), a, std.f32.PI / n.to_f32(), far, tall)
+        }
+    }
+}
+    // Along it: how far out, how high, how wide against its share of the ring, and its tone.
+priv const RUN: [(f32, f32, f32, f32); 5] = [
+        (0.03, 1.0, 1.0, 0.62),
+        (0.34, 0.56, 1.06, 0.78),
+        (0.66, 0.24, 1.0, 0.94),
+        (0.9, 0.07, 0.74, 1.12),
+        (1.0, 0.0, 0.3, 1.2),
+    ]
+
+/// One bough of a [`pine`]'s tier: a thick lobe from the trunk `tall` above `foot` down to its
+/// rounded tip `reach` out at angle `a`, `half` (radians) to either side of its spine.
+priv fn bough(mut g: Geo, shade: f32, foot: math.Vec3, a: f32, half: f32, reach: f32, tall: f32) {
+    let drop = math.Vec3.Z.scale(reach).scale(0.14)
+    let outward = math.Vec3.new(a.cos(), a.sin(), 0.35)
+    g.next_part()
+    for i in 0..RUN.len() - 1 {
+        let tone: f32 = (RUN[i].3 + RUN[i + 1].3) * 0.5
+        for side in [-1.0f32, 1.0] {
+            let lit: f32 = tone * if side > 0.0 { 1.04 } else { 0.96 }
+            bough_put(lit, [
+                bough_spot(i, 0.0, a, half, reach, foot, tall),
+                bough_spot(i, side, a, half, reach, foot, tall),
+                bough_spot(i + 1, side, a, half, reach, foot, tall),
+                bough_spot(i + 1, 0.0, a, half, reach, foot, tall),
+            ], outward, mut g, shade)
+            // The bough's thickness below its edge.
+            if i > 0 {
+                let turn: f32 = a + side * std.f32.PI * 0.5
+                let (p, q) = (bough_spot(i, side, a, half, reach, foot, tall), bough_spot(i + 1, side, a, half, reach, foot, tall))
+                let away = math.Vec3.new(turn.cos(), turn.sin(), 0.0).add(outward.scale(0.3))
+                bough_put(tone * 0.7, [p, q, q.sub(drop), p.sub(drop)], away, mut g, shade)
+            }
+        }
+    }
+    let tip: u64 = RUN.len() - 1
+    let (l, m, e) = (
+        bough_spot(tip, -1.0, a, half, reach, foot, tall),
+        bough_spot(tip, 0.0, a, half, reach, foot, tall),
+        bough_spot(tip, 1.0, a, half, reach, foot, tall),
+    )
+    bough_put(1.0, [l, m, e, e.sub(drop), l.sub(drop)], outward, mut g, shade)
+    let under: Vec<math.Vec3> = [foot.add(math.Vec3.Z.scale(tall).scale(0.12))]
+    append(mut under, generate_range(1, tip + 1, { i => bough_spot(i, -1.0, a, half, reach, foot, tall).sub(drop) }))
+    for k in 0..tip { under.push(bough_spot(tip - k, 1.0, a, half, reach, foot, tall).sub(drop)) }
+    for k in 1..under.len() - 1 {
+        bough_put(0.42, [under[0], under[k], under[k + 1]], math.Vec3.Z.neg(), mut g, shade)
+    }
+}
+
+priv fn bough_spot(i: u64, side: f32, a: f32, half: f32, reach: f32, foot: math.Vec3, tall: f32) -> math.Vec3 {
+    let (out, up, wide, _) = RUN[i]
+    let turn: f32 = a + side * half * wide
+    // The spine stands above the bough's edges, more towards the tip.
+    let crest: f32 = if side == 0.0 { reach * 0.1 * out } else { 0.0 }
+    foot.add(math.Vec3.new(turn.cos(), turn.sin(), 0.0).scale(reach).scale(out)).add(math.Vec3.Z.scale((tall * up + crest)))
+}
+
+priv fn bough_put(tone: f32, points: [math.Vec3], toward: math.Vec3, mut g: Geo, shade: f32) {
+    let n = unit3((points[1].sub(points[0])).cross(points[2].sub(points[0])))
+    let p: Vec<math.Vec3> = points.to_vec()
+    let n = if n.dot(toward) < 0.0 {
+        reverse(mut p)
+        n.neg()
+    } else { n }
+    g.face(.Pine, shade * tone, n, p, Vec.filled(p.len(), math.Vec2.ZERO))
+}
+
+/// A plank box of soil `w` square and `h` high at `at`, with a sapling `tree` tall in it.
+pub fn planter(mut g: Geo, mut rng: Rng, at: math.Vec3, w: f32, h: f32, tree: f32) {
+    let hw: f32 = w * 0.5
+    let t: f32 = 0.24
+    let rows: i64 = 2
+    for k in 0..rows {
+        let (z0, z1) = (h * k.to_f32() / rows.to_f32(), h * (k + 1).to_f32() / rows.to_f32())
+        for (o, a, b) in [
+            (math.Vec3.new(-hw, -hw, 0.0), math.Vec3.X.scale(w), math.Vec3.Y.scale(t)),
+            (math.Vec3.new(-hw, hw - t, 0.0), math.Vec3.X.scale(w), math.Vec3.Y.scale(t)),
+            (math.Vec3.new(-hw, -hw + t, 0.0), math.Vec3.X.scale(t), math.Vec3.Y.scale((w - 2.0 * t))),
+            (math.Vec3.new(hw - t, -hw + t, 0.0), math.Vec3.X.scale(t), math.Vec3.Y.scale((w - 2.0 * t))),
+        ] {
+            let shade = jitter(mut rng, 0.08)
+            cuboid(mut g, .Plank, shade, at.add(o).add(math.Vec3.Z.scale((z0 + 0.02))), a, b, math.Vec3.Z.scale((z1 - z0 - 0.04)), 0.07)
+        }
+    }
+    block(mut g, .Soil, 1.0, at.sub(math.Vec3.new(hw - t, hw - t, 0.0)), at.add(math.Vec3.new(hw - t, hw - t, h - 0.15)), 0.0)
+    sapling(mut g, mut rng, at.add(math.Vec3.Z.scale((h - 0.15))), tree)
+}

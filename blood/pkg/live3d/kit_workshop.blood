@@ -1,0 +1,401 @@
+namespace live3d
+
+/// A chopping block (a short round of trunk) at `at`, `r` across and `h` high, with an axe
+/// left bitten into the middle of its top, the handle reaching out towards `lean` (horizontal).
+pub fn chopping_block(mut g: Geo, mut rng: Rng, at: math.Vec3, r: f32, h: f32, direction: math.Vec3) {
+    rod(mut g, .Bark, .Endgrain, jitter(mut rng, 0.05), at, at.add(math.Vec3.Z.scale(h)), r, 12)
+    let lean = unit3(math.Vec3.new(direction.x, direction.y, 0.0))
+    axe(mut g, at.add(math.Vec3.Z.scale(h)).sub(lean.scale(r).scale(0.15)), lean, 0.6)
+}
+
+/// An axe left where its last swing stopped: the edge of the blade bitten into the wood at
+/// `bite` (a point on the surface), the handle reaching out towards `lean` (horizontal, unit)
+/// and up at `rise` radians, square to the blade, as a swung axe sticks.
+pub fn axe(mut g: Geo, bite: math.Vec3, lean: math.Vec3, rise: f32) {
+    let handle = lean.scale(rise.cos()).add(math.Vec3.Z.scale(rise.sin()))
+    // From the eye of the head down to its edge: square to the handle, into the wood.
+    let down = lean.scale(rise.sin()).sub(math.Vec3.Z.scale(rise.cos()))
+    let side = unit3(handle.cross(down))
+    // The head: a steel wedge, thick and narrow at the eye, thin and flaring at the edge, which
+    // is buried 0.5 deep so only its upper part shows above the wood.
+    let (eye, edge) = (bite.sub(down.scale(0.75f32)), bite.add(down.scale(0.5f32)))
+    let back = axe_corners(eye, 0.34, 0.19, handle, side)
+    let front = axe_corners(edge, 0.6, 0.04, handle, side)
+    let mid = (eye.add(edge)).scale(0.5)
+    g.next_part()
+    axe_quad(back, mid, handle, down, mut g)
+    axe_quad(front, mid, handle, down, mut g)
+    for i in 0..4 {
+        let j: u64 = (i + 1) % 4
+        axe_quad([back[i], back[j], front[j], front[i]], mid, handle, down, mut g)
+    }
+    // The handle through the eye, a short stub showing behind it, the long end reaching out.
+    rod(mut g, .Plank, .Plank, 0.95, eye.sub(handle.scale(0.45)), eye.add(handle.scale(2.7)), 0.15, 8)
+}
+
+priv fn axe_corners(c: math.Vec3, along: f32, thick: f32, handle: math.Vec3, side: math.Vec3) -> [math.Vec3; 4] {
+    [
+        c.sub(handle.scale(along)).sub(side.scale(thick)),
+        c.add(handle.scale(along)).sub(side.scale(thick)),
+        c.add(handle.scale(along)).add(side.scale(thick)),
+        c.sub(handle.scale(along)).add(side.scale(thick)),
+    ]
+}
+
+priv fn axe_quad(p: [math.Vec3; 4], mid: math.Vec3, handle: math.Vec3, down: math.Vec3, mut g: Geo) {
+    let n = unit3((p[1].sub(p[0])).cross(p[2].sub(p[0])))
+    let centre = (p[0].add(p[1]).add(p[2]).add(p[3])).scale(0.25)
+    let ordered: [math.Vec3; 4] = if n.dot(centre.sub(mid)) < 0.0 {
+        n = n.neg()
+        [p[0], p[3], p[2], p[1]]
+    } else { p }
+    let uv: Vec<math.Vec2> = mapped(ordered, { q => math.Vec2.new(q.dot(handle), q.dot(down)) })
+    g.face(.Steel, 1.0, n, ordered, uv)
+}
+
+/// A circular saw blade of radius `r` round `c`, turning about `axis`: a thin steel disc with
+/// `teeth` hooked teeth, a darker ring and an iron hub. Returns its vertices (to turn them).
+pub fn saw_blade(mut g: Geo, c: math.Vec3, axis: math.Vec3, r: f32, teeth: u64) -> (u64, u64) {
+    let first = g.vertices.len()
+    let n = unit3(axis)
+    let e1 = if n.z.abs() > 0.9 { math.Vec3.X } else { unit3(math.Vec3.Z.cross(n)) }
+    let e2 = n.cross(e1)
+    let t: f32 = 0.1
+    let rim: Vec<(f32, f32)> = Vec.new()
+    for k in 0..teeth {
+        let a: f32 = k.to_f32() / teeth.to_f32() * std.f32.TAU
+        let da: f32 = std.f32.TAU / teeth.to_f32()
+        rim.push((a, r))
+        rim.push((a + da * 0.72, r + 0.34))
+        rim.push((a + da * 0.78, r))
+    }
+    let m = rim.len()
+    g.one_part({ g =>
+        for side in [-1.0f32, 1.0] {
+            for i in 0..m {
+                let (a0, r0) = rim[i]
+                let (a1, r1) = rim[(i + 1) % m]
+                let pts: [math.Vec3; 3] = if side > 0.0 {
+                    [c.add(n.scale(t)), saw_blade_at(a0, r0, side, c, e1, e2, n, t), saw_blade_at(a1, r1, side, c, e1, e2, n, t)]
+                } else {
+                    [c.sub(n.scale(t)), saw_blade_at(a1, r1, side, c, e1, e2, n, t), saw_blade_at(a0, r0, side, c, e1, e2, n, t)]
+                }
+                g.face(.Steel, 1.0, n.scale(side), pts, [math.Vec2.new(0.0, 0.0), math.Vec2.new(1.0, 0.0), math.Vec2.new(0.0, 1.0)])
+            }
+        }
+        for i in 0..m {
+            let (a0, r0) = rim[i]
+            let (a1, r1) = rim[(i + 1) % m]
+            let p: [math.Vec3; 4] = [
+                saw_blade_at(a0, r0, -1.0, c, e1, e2, n, t),
+                saw_blade_at(a1, r1, -1.0, c, e1, e2, n, t),
+                saw_blade_at(a1, r1, 1.0, c, e1, e2, n, t),
+                saw_blade_at(a0, r0, 1.0, c, e1, e2, n, t),
+            ]
+            let out = unit3((p[1].sub(p[0])).cross(n))
+            g.face(.Steel, 0.85, out, p, [math.Vec2.new(0.0, 0.0); 4])
+        }
+    })
+    // A darker ring halfway out (closed on both faces) and the round hub. Both repeat every tooth (their segments divide
+    // the tooth pitch), so a spin that loops after one tooth never shows a jump.
+    lathe(
+        mut g,
+        .Iron,
+        0.95,
+        c.sub(n.scale((t + 0.02))),
+        n,
+        [(r * 0.66, 0.0), (r * 0.66, 2.0 * t + 0.04), (r * 0.52, 2.0 * t + 0.04), (r * 0.52, 0.0), (r * 0.66, 0.0)],
+        teeth * 2,
+    )
+    lathe(mut g, .Iron, 1.0, c.sub(n.scale(0.35)), n, [(0.0, 0.0), (0.5, 0.0), (0.5, 0.7), (0.0, 0.7)], teeth)
+    (first, g.vertices.len())
+}
+
+priv fn saw_blade_at(a: f32, rr: f32, side: f32, c: math.Vec3, e1: math.Vec3, e2: math.Vec3, n: math.Vec3, t: f32) -> math.Vec3 {
+    c.add((e1.scale(a.cos()).add(e2.scale(a.sin()))).scale(rr)).add(n.scale((t * side)))
+}
+
+/// A trestle bench: a thick plank top `len` along `dir` and `w` across, `h` high on four splayed
+/// legs.
+pub fn bench(mut g: Geo, mut rng: Rng, at: math.Vec3, dir: math.Vec3, len: f32, w: f32, h: f32) {
+    let d = unit3(math.Vec3.new(dir.x, dir.y, 0.0))
+    let s = math.Vec3.Z.cross(d)
+    let top: f32 = 0.42
+    cuboid(
+        mut g,
+        .Oak,
+        jitter(mut rng, 0.05),
+        at.sub(d.scale(len).scale(0.5)).sub(s.scale(w).scale(0.5)).add(math.Vec3.Z.scale((h - top))),
+        d.scale(len),
+        s.scale(w),
+        math.Vec3.Z.scale(top),
+        BEVEL,
+    )
+    for (a, b) in [(-1.0f32, -1.0f32), (-1.0f32, 1.0f32), (1.0f32, -1.0f32), (1.0f32, 1.0f32)] {
+        let head = at.add(d.scale(a).scale((len * 0.5 - 0.6))).add(s.scale(b).scale((w * 0.5 - 0.35))).add(math.Vec3.Z.scale((h - top)))
+        let foot = math.Vec3.new(head.x, head.y, at.z).add(d.scale(a).scale(0.25)).add(s.scale(b).scale(0.3))
+        strut(mut g, .Oak, foot, head, s.scale(b), 0.4)
+    }
+}
+
+/// Sawn planks stacked `rows` high at `at`, each about `len` long along `dir`, `per_row` side
+/// by side.
+pub fn plank_stack(mut g: Geo, mut rng: Rng, at: math.Vec3, dir: math.Vec3, len: f32, per_row: u64, rows: u64) {
+    let d = unit3(math.Vec3.new(dir.x, dir.y, 0.0))
+    let s = math.Vec3.Z.cross(d)
+    let (pw, pt) = (1.0f32, 0.42f32)
+    for row in 0..rows {
+        // Square courses, each board a little off line, as a stack is built by hand.
+        let n: u64 = per_row
+        for i in 0..n {
+            let off: f32 = (i.to_f32() - (n.to_f32() - 1.0) * 0.5) * (pw + 0.06)
+            let l: f32 = len - row.to_f32() * 0.2 + rng.range(-0.15, 0.15)
+            let o = at.sub(d.scale((l * 0.5))).add(d.scale(rng.range(-0.12, 0.12))).add(s.scale((off - pw * 0.5))).add(math.Vec3.Z.scale((row.to_f32() * pt)))
+            let shade = jitter(mut rng, 0.1) * 1.05
+            cuboid(mut g, .Plank, shade, o, d.scale(l), s.scale(pw), math.Vec3.Z.scale((pt - 0.02)), 0.08)
+        }
+    }
+}
+
+/// An anvil on a stump at `at`, its horn pointing along `dir`.
+pub fn anvil(mut g: Geo, mut rng: Rng, at: math.Vec3, dir: math.Vec3) {
+    let d = unit3(math.Vec3.new(dir.x, dir.y, 0.0))
+    let s = math.Vec3.Z.cross(d)
+    let stump: f32 = 1.6
+    rod(mut g, .Bark, .Endgrain, jitter(mut rng, 0.05), at, at.add(math.Vec3.Z.scale(stump)), 1.3, 12)
+    let z = at.add(math.Vec3.Z.scale(stump))
+    // Foot, waist, face, then the horn tapering out in front: big enough to read at a glance.
+    let k: f32 = 1.35
+    cuboid(
+        mut g,
+        .Iron,
+        0.95,
+        z.sub((d.scale(0.8).add(s.scale(0.6))).scale(k)),
+        d.scale(1.6).scale(k),
+        s.scale(1.2).scale(k),
+        math.Vec3.Z.scale(0.32).scale(k),
+        0.07,
+    )
+    cuboid(
+        mut g,
+        .Iron,
+        0.95,
+        z.sub((d.scale(0.45).add(s.scale(0.32))).scale(k)).add(math.Vec3.Z.scale(0.32).scale(k)),
+        d.scale(0.9).scale(k),
+        s.scale(0.64).scale(k),
+        math.Vec3.Z.scale(0.45).scale(k),
+        0.05,
+    )
+    cuboid(
+        mut g,
+        .Iron,
+        1.1,
+        z.sub((d.scale(1.0).add(s.scale(0.48))).scale(k)).add(math.Vec3.Z.scale(0.77).scale(k)),
+        d.scale(2.0).scale(k),
+        s.scale(0.96).scale(k),
+        math.Vec3.Z.scale(0.48).scale(k),
+        0.08,
+    )
+    lathe(
+        mut g,
+        .Iron,
+        1.1,
+        z.add((d.scale(1.0).add(math.Vec3.Z.scale(1.01))).scale(k)),
+        d,
+        [(0.0, 0.0), (0.3 * k, 0.0), (0.2 * k, 0.55 * k), (0.06 * k, 0.95 * k), (0.0, k)],
+        10,
+    )
+}
+
+/// A grindstone at `at`: a stone wheel `r` across on an iron axle along `axis` (horizontal), in
+/// an oak frame, with a crank and a trough of water under the wheel.
+pub fn grindstone(mut g: Geo, mut rng: Rng, at: math.Vec3, axis: math.Vec3, r: f32) {
+    let a = unit3(math.Vec3.new(axis.x, axis.y, 0.0))
+    let s = math.Vec3.Z.cross(a)
+    let hub = at.add(math.Vec3.Z.scale((r + 0.75)))
+    let w: f32 = 0.6
+    // Trough under the wheel, with water in it.
+    cuboid(
+        mut g,
+        .Plank,
+        jitter(mut rng, 0.06),
+        at.sub(s.scale((r * 0.8))).sub(a.scale(0.65)),
+        s.scale((r * 1.6)),
+        a.scale(1.3),
+        math.Vec3.Z.scale(0.6),
+        0.06,
+    )
+    cuboid(
+        mut g,
+        .Water,
+        1.0,
+        at.sub(s.scale((r * 0.8 - 0.15))).sub(a.scale(0.5)).add(math.Vec3.Z.scale(0.45)),
+        s.scale((r * 1.6 - 0.3)),
+        a.scale(1.0),
+        math.Vec3.Z.scale(0.17),
+        0.0,
+    )
+    // The wheel: a thick stone disc with a rounded rim.
+    let shade = jitter(mut rng, 0.05) * 0.92
+    lathe(
+        mut g,
+        .Limestone,
+        shade,
+        hub.sub(a.scale((w * 0.5))),
+        a,
+        [(0.0, 0.0), (r - 0.1, 0.0), (r, 0.1), (r, w - 0.1), (r - 0.1, w), (0.0, w)],
+        22,
+    )
+    // Either face: a shallow ring cut round the bed, and the iron washer on the axle.
+    for side in [-1.0f32, 1.0] {
+        let face = hub.add(a.scale(side).scale((w * 0.5)))
+        for (mat, tone, r0, r1, proud) in [(Mat.Limestone, shade * 0.74f32, r * 0.72f32, r * 0.78f32, 0.015f32), (.Iron, 1.25f32, 0.0f32, r * 0.2f32, 0.09f32)] {
+            lathe(mut g, mat, tone, face, a.scale(side), [(r1 + 0.02, 0.0), (r1, proud), (r0, proud), (r0, 0.0)], 20)
+        }
+    }
+    // The rim is worn darker and wet where the blades are held.
+    lathe(
+        mut g,
+        .Limestone,
+        shade * 0.8,
+        hub.sub(a.scale((w * 0.24))),
+        a,
+        [(r - 0.01, 0.0), (r + 0.012, 0.03), (r + 0.012, w * 0.48 - 0.03), (r - 0.01, w * 0.48)],
+        22,
+    )
+    // Frame: an A-trestle either side, the axle and a crank.
+    for side in [-1.0f32, 1.0] {
+        let foot = at.add(a.scale(side).scale((w * 0.5 + 0.45))).add(math.Vec3.Z.scale(0.18))
+        for t in [-1.0f32, 1.0] {
+            strut(
+                mut g,
+                .Oak,
+                foot.add(s.scale(t).scale((r * 0.85))),
+                hub.add(a.scale(side).scale((w * 0.5 + 0.45))).sub(math.Vec3.Z.scale(0.1)),
+                a.scale(side),
+                0.34,
+            )
+        }
+    }
+    rod(mut g, .Iron, .Iron, 1.0, hub.sub(a.scale((w * 0.5 + 0.8))), hub.add(a.scale((w * 0.5 + 1.1))), 0.13, 6)
+    let crank = hub.add(a.scale((w * 0.5 + 1.0)))
+    cuboid(mut g, .Iron, 1.0, crank.sub(s.scale(0.07)).sub(a.scale(0.07)), math.Vec3.Z.scale(0.85), s.scale(0.14), a.scale(0.14), 0.0)
+    rod(
+        mut g,
+        .DarkWood,
+        .DarkWood,
+        1.0,
+        crank.add(math.Vec3.Z.scale(0.8)),
+        crank.add(math.Vec3.Z.scale(0.8)).add(a.scale(0.65)),
+        0.11,
+        6,
+    )
+}
+
+/// A workbench against a wall: a thick plank top along `u` of `f`, `depth` out from the wall
+/// and `h` high, on oak legs with a shelf.
+pub fn workbench(mut g: Geo, mut rng: Rng, f: Frame, u: (f32, f32), depth: f32, h: f32) {
+    f.boxed(mut g, .Oak, jitter(mut rng, 0.05), u, (h - 0.45, h), (0.0, depth), BEVEL)
+    for uu in [u.0 + 0.1, u.1 - 0.52] {
+        for d in [0.15f32, depth - 0.55] {
+            f.boxed(mut g, .Oak, 0.9, (uu, uu + 0.42), (0.0, h - 0.45), (d, d + 0.4), 0.05)
+        }
+    }
+    f.boxed(mut g, .Plank, 0.85, (u.0 + 0.1, u.1 - 0.1), (0.7, 0.98), (0.15, depth - 0.15), 0.05)
+}
+
+/// A hammer, its handle from `a` along `dir` (`len` long), its head across `side`.
+pub fn hammer(mut g: Geo, a: math.Vec3, dir: math.Vec3, side: math.Vec3, len: f32) {
+    let d = unit3(dir)
+    let s = unit3(side)
+    let t = unit3(d.cross(s))
+    rod(mut g, .Plank, .Plank, 0.95, a, a.add(d.scale(len)), 0.11, 6)
+    let head = a.add(d.scale((len - 0.1)))
+    cuboid(
+        mut g,
+        .Steel,
+        0.8,
+        head.sub(s.scale(0.5)).sub(d.scale(0.22)).sub(t.scale(0.22)),
+        s.scale(1.0),
+        d.scale(0.46),
+        t.scale(0.44),
+        0.06,
+    )
+}
+
+/// Tools hanging from a peg rail on a wall: hammers, a hand saw and tongs, along `u` of `f`,
+/// the rail at height `z`.
+pub fn hanging_tools(mut g: Geo, mut rng: Rng, f: Frame, u: (f32, f32), z: f32) {
+    f.boxed(mut g, .Oak, 0.9, u, (z, z + 0.34), (0.0, 0.22), 0.05)
+    let n = std.f32.max(((u.1 - u.0) / 1.0).floor(), 1.0).to_u64()
+    for i in 0..n {
+        let x: f32 = u.0 + (i.to_f32() + 0.5) * (u.1 - u.0) / n.to_f32()
+        let peg = f.at(x, z - 0.05, 0.34)
+        match i % 4 {
+            0 | 2 => {
+                let len: f32 = 1.6 + rng.range(0.0, 0.3)
+                hammer(mut g, peg.sub(math.Vec3.Z.scale(len)), math.Vec3.Z, f.u, len)
+            }
+            1 => {
+                // A hand saw: a steel blade tapering down from its wooden grip.
+                let top = peg.sub(math.Vec3.Z.scale(0.1))
+                cuboid(
+                    mut g,
+                    .Plank,
+                    0.95,
+                    top.sub(f.u.scale(0.3)).sub(math.Vec3.Z.scale(0.55)).sub(f.n.scale(0.1)),
+                    f.u.scale(0.6),
+                    math.Vec3.Z.scale(0.55),
+                    f.n.scale(0.2),
+                    0.05,
+                )
+                g.next_part()
+                let b: [math.Vec3; 4] = [
+                    top.sub(f.u.scale(0.24)).sub(math.Vec3.Z.scale(0.55)),
+                    top.add(f.u.scale(0.24)).sub(math.Vec3.Z.scale(0.55)),
+                    top.add(f.u.scale(0.14)).sub(math.Vec3.Z.scale(2.4)),
+                    top.sub(f.u.scale(0.24)).sub(math.Vec3.Z.scale(2.4)),
+                ]
+                for (side, off) in [(1.0f32, 0.04f32), (-1.0f32, -0.02f32)] {
+                    let p: Vec<math.Vec3> = mapped(b, { p => p.add(f.n.scale(off)) })
+                    g.face(.Steel, 1.0, f.n.scale(side), p, [math.Vec2.new(0.0, 0.0); 4])
+                }
+            }
+            _ => {
+                // Tongs: two iron arms crossed at the rivet.
+                let a = peg.sub(math.Vec3.Z.scale(0.1))
+                rod(mut g, .Iron, .Iron, 1.0, a.add(f.u.scale(0.22)), a.sub(f.u.scale(0.28)).sub(math.Vec3.Z.scale(2.1)), 0.08, 5)
+                rod(mut g, .Iron, .Iron, 1.0, a.sub(f.u.scale(0.22)), a.add(f.u.scale(0.28)).sub(math.Vec3.Z.scale(2.1)), 0.08, 5)
+            }
+        }
+    }
+}
+
+/// A lantern hanging from an iron bracket at `at` on a wall facing `out`: an iron cage round a
+/// glowing flame. Returns the flame (for the glow emitter).
+pub fn lantern(mut g: Geo, at: math.Vec3, out: math.Vec3) -> math.Vec3 {
+    let o = unit3(math.Vec3.new(out.x, out.y, 0.0))
+    let hang = at.add(o.scale(0.9))
+    rod(mut g, .Iron, .Iron, 1.0, at, hang, 0.07, 5)
+    let c = hang.sub(math.Vec3.Z.scale(1.0))
+    block(mut g, .Lamp, 1.0, c.sub(math.Vec3.new(0.32, 0.32, 0.42)), c.add(math.Vec3.new(0.32, 0.32, 0.42)), 0.0)
+    block(mut g, .Iron, 1.0, c.add(math.Vec3.new(-0.42, -0.42, 0.42)), c.add(math.Vec3.new(0.42, 0.42, 0.62)), 0.05)
+    block(mut g, .Iron, 1.0, c.add(math.Vec3.new(-0.38, -0.38, -0.58)), c.add(math.Vec3.new(0.38, 0.38, -0.42)), 0.04)
+    for (x, y) in [(-1.0f32, -1.0f32), (-1.0f32, 1.0f32), (1.0f32, -1.0f32), (1.0f32, 1.0f32)] {
+        let p = c.add(math.Vec3.new(x, y, 0.0).scale(0.35))
+        block(mut g, .Iron, 1.0, p.sub(math.Vec3.new(0.05, 0.05, 0.44)), p.add(math.Vec3.new(0.05, 0.05, 0.44)), 0.0)
+    }
+    rod(mut g, .Iron, .Iron, 1.0, c.add(math.Vec3.Z.scale(0.62)), hang, 0.05, 4)
+    c
+}
+
+/// A fan of pale splinters and bark where wood is cut.
+pub fn chips(mut g: Geo, mut rng: Rng, at: math.Vec2, along: math.Vec2) {
+    for i in 0..10 {
+        let d = from_angle(rng.range(0.0, std.f32.TAU))
+        let p = at.add(along.scale(rng.range(-1.0, 1.0))).add(d.scale(rng.range(0.1, 0.45)))
+        let size = rng.range(0.3, 0.68)
+        let mat: Mat = if i % 3 == 0 { .Bark } else { .Plank }
+        stone(mut g, mut rng, mat, p.extend(0.04), math.Vec3.new(size, size * 0.44, 0.16), d.y.atan2(d.x))
+    }
+}

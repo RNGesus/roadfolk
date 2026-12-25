@@ -1,0 +1,255 @@
+namespace live3d
+
+priv const CELL: f32 = 0.4
+
+/// Grass and the odd flower where a building meets the ground, as the paintings tuck green round
+/// the foot of every wall, crate and rock: laid once a model is built, from its own geometry.
+/// Free ground beside anything standing (stone, timber, plaster or tile reaching down to the
+/// ground) gets a tuft now and then; ground already covered (floors, steps, paths, bushes), the
+/// ground in front of a doorway (see [`Geo.walls`]) and the edge of the footprint (`half`) stay
+/// clear. Returns where to plant (each spot with the way out from what it grows against), for
+/// [`plant_greenery`].
+pub fn foot_greenery(g: Geo, seed: u64, half: f32, scale: f32) -> Vec<(math.Vec2, math.Vec2)> {
+    let n: u64 = ((half + 1.0) * 2.0 / CELL).ceil().to_u64()
+    // Covered: anything low over the ground. Standing: an upright face of a hard material that
+    // comes down to the ground.
+    let covered: Vec<bool> = Vec.filled(n * n, false)
+    let blocked: Vec<bool> = Vec.filled(n * n, false)
+    let standing: Vec<bool> = Vec.filled(n * n, false)
+    // Standing ground cells of a wall or crag (taller than a barrel or a crate).
+    let tall: Vec<bool> = Vec.filled(n * n, false)
+    for tri in 0..g.indices.len() / 3 {
+        let t: [u32; 3] = [g.indices[3 * tri], g.indices[3 * tri + 1], g.indices[3 * tri + 2]]
+        let v: [scene.SceneLitVertex; 3] = map3(t, { k => g.vertices[k.to_u64()] })
+        let p: [math.Vec3; 3] = map3(v, { v => position(v) })
+        let lo = std.f32.min(std.f32.min(p[0].z, p[1].z), p[2].z)
+        if lo > 1.0 { continue }
+        let grain: i64 = v[0].nw.to_i64()
+        let hi = std.f32.max(std.f32.max(p[0].z, p[1].z), p[2].z)
+        let upright = normal(v[0]).z.abs() < 0.4 && grain >= 1 && grain <= 4 && lo < 0.35 && hi > 0.45
+        // Lying flat on the ground (a floor, a path, a pen's mud): grass keeps off it, but it
+        // doesn't shut the ground beyond it in.
+        let flat = std.f32.max(std.f32.max(p[0].z, p[1].z), p[2].z) < 0.3 && normal(v[0]).z > 0.9
+        let reach = std.f32.max(std.f32.max((p[1].sub(p[0])).length_sq().sqrt(), (p[2].sub(p[0])).length_sq().sqrt()), (p[2].sub(p[1])).length_sq().sqrt())
+        let steps: u64 = std.num.clamp(((reach / (CELL * 0.5)).ceil().to_u64()), 1, 120)
+        for a in 0..=steps {
+            for b in 0..=steps - a {
+                let (u, w) = (a.to_f32() / steps.to_f32(), b.to_f32() / steps.to_f32())
+                let q = p[0].add((p[1].sub(p[0])).scale(u)).add((p[2].sub(p[0])).scale(w))
+                if q.z > 1.0 { continue }
+                if foot_greenery_cell_of(q.truncate(), half, n) is .Some((i, j)) {
+                    covered[i * n + j] = true
+                    blocked[i * n + j] = blocked[i * n + j] || !flat
+                    if upright && q.z < 0.5 {
+                        standing[i * n + j] = true
+                        tall[i * n + j] = tall[i * n + j] || hi > 1.6
+                    }
+                }
+            }
+        }
+    }
+    // The ground in front of each doorway, and a little inside it.
+    let doors: Vec<(math.Vec2, math.Vec2, math.Vec2)> = []
+    for w in g.walls {
+        if w.hole && w.zs.0 < 0.8 * scale {
+            let out = unit2(w.u.cross(math.Vec3.Z).truncate())
+            doors.push((w.o.truncate().add(w.u.truncate().scale(w.us.0)), w.o.truncate().add(w.u.truncate().scale(w.us.1)), out))
+        }
+    }
+
+    // Only the ground outside: cells reached from the edge without crossing anything standing
+    // (so never the ground of a room or a yard shut in by walls).
+    let outside: Vec<bool> = Vec.filled(n * n, false)
+    let queue: Vec<(u64, u64)> = []
+    for k in 0..n { append(mut queue, [(k, 0), (k, n - 1), (0, k), (n - 1, k)]) }
+    while !queue.is_empty() {
+        let (i, j) = queue.pop() ?? (0, 0)
+
+        if outside[i * n + j] || blocked[i * n + j] { continue }
+        outside[i * n + j] = true
+        if i > 0 { queue.push((i - 1, j)) }
+        if j > 0 { queue.push((i, j - 1)) }
+        if i + 1 < n { queue.push((i + 1, j)) }
+        if j + 1 < n { queue.push((i, j + 1)) }
+    }
+    let rng = Rng.new(seed)
+    let spots: Vec<(math.Vec2, math.Vec2, bool)> = Vec.new()
+    for i in 1..n - 1 {
+        for j in 1..n - 1 {
+            if !outside[i * n + j] || covered[i * n + j] { continue }
+            let c = foot_greenery_centre_of(i, j, half)
+            if std.f32.max(c.x.abs(), c.y.abs()) > half + 0.4 || foot_greenery_by_door(c, doors) { continue }
+            // Away from the standing neighbours.
+            let away = math.Vec2.ZERO
+            let by_tall = false
+            for (di, dj) in [(-1i64, 0i64), (1, 0), (0, -1), (0, 1)] {
+                let k: u64 = (i.to_i64() + di).to_u64() * n + (j.to_i64() + dj).to_u64()
+                if standing[k] {
+                    away = away.sub(math.Vec2.new(di.to_f32(), dj.to_f32()))
+                    by_tall = by_tall || tall[k]
+                }
+            }
+            if away != math.Vec2.ZERO { spots.push((c, unit2(away), by_tall)) }
+        }
+    }
+    // Sparse and uneven: a shuffled walk along the candidates, each kept clear of the last.
+    for offset in 1..spots.len() {
+        let k = spots.len() - offset
+        let j = (rng.f() * (k + 1).to_f32()).to_u64() % (k + 1)
+        let tmp = spots[k]
+        spots[k] = spots[j]
+        spots[j] = tmp
+    }
+    let placed: Vec<(math.Vec2, math.Vec2)> = Vec.new()
+    for (c, away, by_tall) in spots {
+        // Mostly along walls and crags; a barrel or a crate only now and then, so the grass
+        // doesn't crowd the props.
+        let keep: f32 = if by_tall { 0.65 } else { 0.3 }
+        if (rng.f() > keep || placed.any({
+            spot => spot.0.distance(c) < 1.5
+        })) { continue }
+        placed.push((c, away))
+    }
+    placed
+}
+
+priv fn foot_greenery_cell_of(p: math.Vec2, half: f32, n: u64) -> Option<(u64, u64)> {
+    let q = (p.add(math.Vec2.splat(half + 1.0))).div(math.Vec2.splat(CELL))
+    if (q.x >= 0.0 && q.y >= 0.0 && (q.x.to_u64()) < n && (q.y.to_u64()) < n) { .Some((q.x.to_u64(), q.y.to_u64())) } else { .None }
+}
+
+priv fn foot_greenery_centre_of(i: u64, j: u64, half: f32) -> math.Vec2 {
+    math.Vec2.new(i.to_f32() + 0.5, j.to_f32() + 0.5).scale(CELL).sub(math.Vec2.splat(half + 1.0))
+}
+
+priv fn foot_greenery_by_door(p: math.Vec2, doors: Vec<(math.Vec2, math.Vec2, math.Vec2)>) -> bool {
+    doors.any({
+        door => let (a, b, out) = door
+        let along = unit2((b.sub(a)))
+        let t: f32 = (p.sub(a)).dot(along)
+        let d: f32 = (p.sub(a)).dot(out)
+        t > -1.0 && t < (b.sub(a)).length_sq().sqrt() + 1.0 && d > -0.8 && d < 2.6
+    })
+}
+
+/// Lays the grass [`foot_greenery`] picked, from its own random stream (`seed`), so every pose
+/// of a model gets the same. Nothing reaches past the footprint's low-reach limit (`half` + 0.3).
+pub fn plant_greenery(mut g: Geo, spots: [(math.Vec2, math.Vec2)], seed: u64, half: f32) {
+    let bound: f32 = half + 0.25
+    let rng = Rng.new(seed ^ 0x7F4A)
+    for (c, away) in spots {
+        let at = c.add(away.scale(0.05))
+        if rng.f() < 0.12 {
+            // Now and then a bigger clump, as the paintings' corners have.
+            let h = rng.range(0.9, 1.25)
+            tuft(mut g, mut rng, (at.add(away.scale(0.3))).extend(0.0), h, bound)
+            tuft(mut g, mut rng, (at.add(away.scale(0.5)).add(math.Vec2.new(-away.y, away.x).scale(0.5))).extend(0.0), h * 0.7, bound)
+            continue
+        }
+        let h = rng.range(0.7, 1.05)
+        tuft(mut g, mut rng, at.extend(0.0), h, bound)
+        if rng.f() < 0.55 {
+            let side = math.Vec2.new(-away.y, away.x).scale(rng.range(-0.7, 0.7)).add(away.scale(0.4))
+            let h = rng.range(0.45, 0.7)
+            tuft(mut g, mut rng, (at.add(side)).extend(0.0), h, bound)
+        }
+        if rng.f() < 0.16 {
+            let at = at.add(away.scale(0.35))
+            // A flower's head spreads 0.4 round its stalk.
+            if std.f32.max(at.x.abs(), at.y.abs()) + 0.5 < bound { flower(mut g, mut rng, at.extend(0.0)) }
+        }
+    }
+}
+
+/// A tuft of grass blades about `h` tall, splayed out from `at`. Each blade one flat kite (four
+/// corners), not a [`leaf`]'s folded eight faces: a building's foot carries dozens of tufts, and
+/// the walk traces sky and sun at every corner. No blade reaches past `bound` (on x or y): one
+/// that would is cut shorter, as if cropped, so the model keeps to its footprint.
+pub fn tuft(mut g: Geo, mut rng: Rng, at: math.Vec3, h: f32, bound: f32) {
+    let k = rng.range(8.0, 14.0).to_u64()
+    let turn = rng.range(0.0, std.f32.TAU)
+    // Each tuft its own green, some fresher, some duller, and its own droop.
+    let tone = rng.range(0.84, 1.04)
+    let droop = rng.range(0.04, 0.24)
+    g.one_part({ g =>
+        for i in 0..k {
+            let a: f32 = turn + i.to_f32() * 2.399 + rng.range(-0.25, 0.25)
+            let d = from_angle(a)
+            let lean = rng.range(0.6, 1.25)
+            let len: f32 = h * rng.range(0.7, 1.15)
+            let dir = unit3((d.scale(lean)).extend(1.0))
+            let side = math.Vec2.new(-d.y, d.x).extend(0.0).scale(0.19)
+            let base = (at.add((d.scale(0.08)).extend(0.0))).clamp(math.Vec3.new(-bound, -bound, std.f32.MIN), math.Vec3.new(bound, bound, std.f32.MAX))
+            // Bowed out a little past half way, so the blade arches. Each corner is `base` plus
+            // `len` times one of these.
+            let reach: [math.Vec3; 3] = [
+                dir.scale(0.45).add((d.scale(0.08)).extend(0.0)).sub(side),
+                dir.add((d.scale(0.22)).extend(-droop)),
+                dir.scale(0.45).add((d.scale(0.08)).extend(0.0)).add(side),
+            ]
+            for w in reach {
+                for (b, w) in [(base.x, w.x), (base.y, w.y)] {
+                    if w.abs() > 1.0e-4 {
+                        len = std.f32.min(len, std.f32.max(((bound - b * w.signum()) / w.abs()), 0.0))
+                    }
+                }
+            }
+            if len < h * 0.25 { continue }
+            let ps: [math.Vec3; 4] = [base, base.add(reach[0].scale(len)), base.add(reach[1].scale(len)), base.add(reach[2].scale(len))]
+            let n = unit3((side.scale(len)).cross(ps[2].sub(base)))
+            if n.z < 0.0 { n = n.neg() }
+            // Lighter than a bush's leaves, so a tuft reads as the meadow's grass growing up the wall.
+            let shade: f32 = tone * jitter(mut rng, 0.1) * if i % 2 == 0 { 0.96 } else { 1.1 }
+            g.face(.Leaf, shade, n, ps, map4(ps, { q => math.Vec2.new(q.x + q.z, q.y - q.z) }))
+        }
+    })
+}
+
+/// A small meadow flower at `at`: a stalk, a flat star of five pale petals round a yellow eye.
+/// Flat pieces, a few corners each, like [`tuft`]'s blades.
+pub fn flower(mut g: Geo, mut rng: Rng, at: math.Vec3) {
+    let h = rng.range(0.6, 0.9)
+    let turn = rng.range(0.0, std.f32.TAU)
+    let lean = from_angle(turn).scale(0.12)
+    let head = at.add(lean.extend(h))
+    g.one_part({ g =>
+        let side = math.Vec2.new(-turn.sin(), turn.cos()).extend(0.0).scale(0.05)
+        let stalk: [math.Vec3; 4] = [at.sub(side), at.add(side), head.add(side.scale(0.6)), head.sub(side.scale(0.6))]
+        let n = unit3(side.cross(head.sub(at)))
+        g.face(.Leaf, 0.8, n, stalk, map4(stalk, { q => q.truncate() }))
+        let star: Vec<math.Vec3> = generate_range(0, 10, {
+            k => let a: f32 = turn + k.to_f32() / 10.0 * std.f32.TAU
+            head.add(from_angle(a).extend(0.0).scale(if k % 2 == 0 { 0.36 } else { 0.14 })).add(math.Vec3.Z.scale(0.02))
+        })
+        let fan: Vec<math.Vec3> = [head.add(math.Vec3.Z.scale(0.03))]
+        append(mut fan, star)
+        fan.push(star[0])
+        g.face(.Plaster, 1.12, math.Vec3.Z, fan, mapped(fan, { q => q.truncate() }))
+        let eye: Vec<math.Vec3> = generate_range(
+            0,
+            5,
+            { k => head.add(from_angle(turn + k.to_f32() / 5.0 * std.f32.TAU).extend(0.0).scale(0.11)).add(math.Vec3.Z.scale(0.06)) },
+        )
+        g.face(.Ochre, 1.0, math.Vec3.Z, eye, mapped(eye, { q => q.truncate() }))
+    })
+}
+
+/// Low plants growing between a few stones. Each cluster has a darker skirt of
+/// broad leaves and a lighter upright centre. Keep doorways and work paths clear.
+pub fn verge(mut g: Geo, mut rng: Rng, at: math.Vec2, size: f32) {
+    for i in 0..3 {
+        let angle: f32 = i.to_f32() * 2.4 + rng.range(-0.3, 0.3)
+        let d = from_angle(angle)
+        let r: f32 = size * rng.range(0.35, 0.7)
+        stone(mut g, mut rng, .Rock, (at.add(d.scale(size).scale(0.55))).extend(0.0), math.Vec3.new(1.0, 0.72, 0.46).scale(r), angle)
+    }
+    for i in 0..12 {
+        let a: f32 = i.to_f32() * 2.4 + rng.range(-0.18, 0.18)
+        let d = from_angle(a)
+        let t: f32 = i.to_f32() / 11.0
+        let dir = d.extend(0.32 + t * 1.65)
+        let len: f32 = size * rng.range(0.64, 1.04)
+        let base = (at.add(d.scale(size).scale(0.12))).extend(0.08)
+        leaf(mut g, 0.69 + 0.4 * t, base, dir, len, size * (0.54 - t * 0.22))
+    }
+}

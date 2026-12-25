@@ -1,0 +1,222 @@
+namespace live3d
+
+/// A barrel on the ground at `at`: oak staves, iron hoops, and `top` (planks or water).
+pub fn barrel(mut g: Geo, mut rng: Rng, at: math.Vec3, r: f32, h: f32, top: Mat) {
+    cask(mut g, mut rng, at, math.Vec3.Z, r, h, top)
+}
+
+/// A barrel `h` long from `at` (the middle of one end) along `axis`: upright as [`barrel`], or
+/// laid on its side in a rack with its end towards the camera. `top` fills the far end; the near
+/// end shows its boards.
+pub fn cask(mut g: Geo, mut rng: Rng, at: math.Vec3, direction: math.Vec3, r: f32, h: f32, top: Mat) {
+    let axis = unit3(direction)
+    let profile: [(f32, f32); 5] = map5([0.0f32, 0.22, 0.5, 0.78, 1.0], { t => (cask_bulge(t, r), h * t) })
+    // The walk has no ink pass. Give the twelve staves narrow dark joints that
+    // follow the bulge all the way from head to head, including between hoops.
+    let pitch: f32 = std.f32.TAU / 12.0
+    for i in 0..12 {
+        let start: f32 = i.to_f32() * pitch
+        let shade = jitter(mut rng, 0.085) * 0.79
+        g.one_part({ g =>
+            lathe_arc(mut g, .Bark, 0.93, at, axis, profile, 1, start, start + 0.032)
+            lathe_arc(mut g, .Plank, shade, at, axis, profile, 2, start + 0.032, start + pitch)
+        })
+    }
+    // Broad forged bands with rolled edges and a narrow binding on each rim.
+    let band = std.f32.min((0.115 * h), 0.31 * r)
+    for t in [0.17f32, 0.83] {
+        let z: f32 = h * t
+        let low = cask_bulge(t - 0.5 * band / h, r)
+        let high = cask_bulge(t + 0.5 * band / h, r)
+        lathe(mut g, .Iron, 1.18, at.add(axis.scale(z)), axis, [
+            (low - 0.03 * r, -0.5 * band),
+            (low + 0.055 * r, -0.42 * band),
+            (high + 0.055 * r, 0.42 * band),
+            (high - 0.03 * r, 0.5 * band),
+        ], 32)
+    }
+    for (end, inward, fill) in [(at.add(axis.scale(h)), axis.neg(), top), (at, axis, .Plank)] {
+        let inset = std.f32.min((r * 0.12), h * 0.08)
+        lathe(
+            mut g,
+            .Iron,
+            1.02,
+            end,
+            inward,
+            [(0.78 * r, inset), (0.78 * r, 0.0), (0.89 * r, 0.0), (0.91 * r, inset * 0.65), (0.84 * r, inset)],
+            32,
+        )
+        disc(mut g, fill, 1.0, end.add(inward.scale(inset)), inward.neg(), r * 0.80, 32)
+    }
+}
+
+priv fn cask_bulge(t: f32, r: f32) -> f32 {
+    r * (0.85 + 0.15 * (t * std.f32.PI).sin())
+}
+
+/// A full flour sack sitting at `at`: a slumped, lumpy body, the neck gathered and tied with
+/// cord, the cloth above the tie flaring into a ruffle.
+pub fn sack(mut g: Geo, mut rng: Rng, at: math.Vec3, r: f32, h: f32) {
+    let profile: [(f32, f32); 12] = [
+        (0.0, 0.0),
+        (r * 0.95, 0.02),
+        (r * 1.06, h * 0.12),
+        (r * 1.0, h * 0.3),
+        (r * 0.84, h * 0.5),
+        (r * 0.58, h * 0.68),
+        (r * 0.3, h * 0.79),
+        (r * 0.28, h * 0.84),
+        (r * 0.52, h * 0.9),
+        (r * 0.68, h * 0.97),
+        (r * 0.5, h * 1.0),
+        (0.0, h * 0.94),
+    ]
+    let lean = math.Vec3.new(rng.range(-0.08, 0.08), rng.range(-0.08, 0.08), 1.0)
+    let first = g.vertices.len()
+    lathe(mut g, .Sack, jitter(mut rng, 0.04), at, lean, profile, 18)
+    // Lumps: push the cloth in and out round the sack, more on the belly than at the neck.
+    let (k, phase) = (rng.range(2.5f32, 3.5f32).round(), rng.range(0.0f32, std.f32.TAU))
+    for i_vertex in first..g.vertices.len() {
+        let v = g.vertices[i_vertex]
+        let d = position(v).sub(at)
+        let a: f32 = d.y.atan2(d.x)
+        let belly = std.f32.clamp((1.0 - ((d.z / h) - 0.35).abs() * 2.0), 0.0, 1.0)
+        let gather = std.f32.clamp((1.0 - ((d.z / h) - 0.93).abs() * 9.0), 0.0, 1.0)
+        let s: f32 = 1.0 + 0.1 * belly * (a * k + phase).sin() + 0.22 * gather * (a * 9.0 + phase).sin()
+        // Slumped: the top sags to one side.
+        let sag: f32 = square((d.z / h)) * 0.18 * r
+        // The leaning base settles flat on the ground.
+        set_position(mut v, at.add(math.Vec3.new(d.x * s + sag * phase.cos(), d.y * s + sag * phase.sin(), std.f32.max(d.z, 0.0))))
+        g.vertices[i_vertex] = v
+    }
+    let neck = at.add(unit3(lean).scale(h).scale(0.79)).add(math.Vec3.new(phase.cos(), phase.sin(), 0.0).scale((square(0.79) * 0.18 * r)))
+    lathe(mut g, .Bark, 1.0, neck, lean, [(r * 0.34, 0.0), (r * 0.34, h * 0.06)], 12)
+}
+
+/// A loaf lying along `dir` (horizontal).
+pub fn loaf(mut g: Geo, mut rng: Rng, mat: Mat, at: math.Vec3, dir: math.Vec3, len: f32, r: f32) {
+    let profile: Vec<(f32, f32)> = generate_range(0, 6 + 1, {
+        i => let t: f32 = i.to_f32() / 6.0
+        (r * std.f32.pow(std.f32.max((t * std.f32.PI).sin(), 0.0), 0.6), len * t)
+    })
+    let start = at.sub(unit3(dir).scale(len).scale(0.5)).add(math.Vec3.Z.scale(r).scale(0.75))
+    // Squash: build it round, then flatten its underside by sinking it.
+    lathe_arc(mut g, mat, jitter(mut rng, 0.06), start, dir, profile, 10, 0.0, std.f32.TAU)
+}
+
+/// A shallow wicker basket at `at` heaped with loaves.
+pub fn bread_basket(mut g: Geo, mut rng: Rng, at: math.Vec3, r: f32) {
+    let h: f32 = r * 0.85
+    // Woven sides in bands, a thick rolled rim.
+    let bands: i64 = 4
+    for b in 0..bands {
+        let (t0, t1) = (b.to_f32() / bands.to_f32(), (b + 1).to_f32() / bands.to_f32())
+        lathe(mut g, .Wicker, if b % 2 == 0 { 1.0 } else { 0.88 }, at, math.Vec3.Z, [
+            (bread_basket_rad(t0, r) + 0.04, h * t0),
+            (bread_basket_rad((t0 + t1) * 0.5, r) + 0.07, h * (t0 + t1) * 0.5),
+            (bread_basket_rad(t1, r) + 0.04, h * t1),
+        ], 18)
+    }
+    lathe(
+        mut g,
+        .Wicker,
+        1.05,
+        at,
+        math.Vec3.Z,
+        [(r * 0.86, h - 0.05), (r * 1.06, h - 0.1), (r * 1.1, h + 0.05), (r * 0.98, h + 0.14), (r * 0.86, h + 0.05)],
+        18,
+    )
+    disc(mut g, .Wicker, 0.6, at.add(math.Vec3.Z.scale((h * 0.7))), math.Vec3.Z, r * 0.9, 18)
+    // Heaped loaves: a ring of them leaning out, two more on top.
+    let ring: i64 = 6
+    for i in 0..ring {
+        let a: f32 = i.to_f32() / ring.to_f32() * std.f32.TAU + rng.range(-0.15, 0.15)
+        let p = at.add(math.Vec3.new(a.cos(), a.sin(), 0.0).scale(r).scale(0.5)).add(math.Vec3.Z.scale((h * 0.82)))
+        let dir = unit3(math.Vec3.new(-a.sin(), a.cos(), rng.range(-0.1, 0.1)))
+        loaf(mut g, mut rng, .Bread, p, dir, r * 0.85, r * 0.28)
+    }
+    loaf(
+        mut g,
+        mut rng,
+        .Bread,
+        at.add(math.Vec3.new(0.1, -0.15, 0.0).scale(r)).add(math.Vec3.Z.scale((h * 1.15))),
+        unit3(math.Vec3.new(1.0, 0.4, 0.0)),
+        r * 0.9,
+        r * 0.3,
+    )
+    loaf(
+        mut g,
+        mut rng,
+        .Bread,
+        at.add(math.Vec3.new(-0.15, 0.25, 0.0).scale(r)).add(math.Vec3.Z.scale((h * 1.1))),
+        unit3(math.Vec3.new(-0.3, 1.0, 0.0)),
+        r * 0.85,
+        r * 0.28,
+    )
+}
+
+priv fn bread_basket_rad(t: f32, r: f32) -> f32 {
+    r * (0.8 + 0.18 * t)
+}
+
+/// Logs stacked lengthwise along `dir` (horizontal), `rows` high, `per_row` in the bottom row.
+pub fn woodpile(mut g: Geo, mut rng: Rng, at: math.Vec3, dir: math.Vec3, across: math.Vec3, len: f32, r: f32, per_row: u64, rows: u64) {
+    for row in 0..rows {
+        let n: u64 = per_row - row
+        for i in 0..n {
+            let off: f32 = (i.to_f32() - (n.to_f32() - 1.0) * 0.5) * r * 2.0
+            let z: f32 = r + row.to_f32() * r * 1.72
+            let p = at.add(across.scale(off)).add(math.Vec3.Z.scale(z)).add(dir.scale(rng.range(-0.15, 0.15)))
+            let rr: f32 = r * rng.range(0.88, 1.0)
+            rod(mut g, .Bark, .Endgrain, jitter(mut rng, 0.06), p.sub(dir.scale(len).scale(0.5)), p.add(dir.scale(len).scale(0.5)), rr, 14)
+        }
+    }
+}
+
+/// A wall band of upright boards nailed over a dark core, with holes: the plank walls of the
+/// woodland trades. Boards are about a unit wide on one grid along the wall, so they line up
+/// across an opening.
+pub fn boards(mut g: Geo, mut rng: Rng, f: Frame, len: f32, z: (f32, f32), holes: [Hole], mat: Mat) {
+    g.one_part({ g =>
+        for (u, zz) in solid(len, z.0, z.1, holes) {
+            f.boxed(mut g, .DarkWood, 0.7, u, zz, (-WALL, -0.12), 0.0)
+        }
+    })
+    let n = std.f32.max((len / 0.95).round(), 1.0).to_u64()
+    let bw: f32 = len / n.to_f32()
+    let shades: Vec<f32> = generate_range(0, n, { _ => jitter(mut rng, 0.1) })
+    let proud: Vec<f32> = generate_range(0, n, { _ => rng.range(0.0, 0.07) })
+    for ((u0, u1), zz) in solid(len, z.0, z.1, holes) {
+        for i in 0..n {
+            let (a, b) = (std.f32.max((i.to_f32() * bw), u0), std.f32.min(((i + 1).to_f32() * bw), u1))
+            if b - a < 0.12 { continue }
+            f.boxed(mut g, mat, shades[i], (a + 0.04, b - 0.04), zz, (-0.14, proud[i]), 0.07)
+        }
+    }
+}
+
+/// A square oak post standing on a dressed stone pad, from the ground to `h`.
+pub fn post(mut g: Geo, mut rng: Rng, at: math.Vec3, h: f32, w: f32) {
+    let p: f32 = w * 0.75 + 0.2
+    block(
+        mut g,
+        .Limestone,
+        jitter(mut rng, 0.06),
+        at.sub(math.Vec3.new(p, p, 0.0)),
+        at.add(math.Vec3.new(p, p, 0.55)),
+        BEVEL * 1.5,
+    )
+    block(
+        mut g,
+        .Oak,
+        jitter(mut rng, 0.05),
+        at.add(math.Vec3.new(-w * 0.5, -w * 0.5, 0.55)),
+        at.add(math.Vec3.new(w * 0.5, w * 0.5, h)),
+        BEVEL,
+    )
+}
+
+/// A log from `a` to `b`: bark round, fresh end grain at both ends.
+pub fn log(mut g: Geo, mut rng: Rng, a: math.Vec3, b: math.Vec3, r: f32) {
+    rod(mut g, .Bark, .Endgrain, jitter(mut rng, 0.06), a, b, r, 14)
+}

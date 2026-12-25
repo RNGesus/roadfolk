@@ -1,0 +1,430 @@
+namespace live3d
+
+// The shared parts every live building is assembled from. Sizes are in model units
+// (1 unit = [`UNIT`] world pixels); the standard ones are the constants below, so doors,
+// courses and tiles keep the same size from building to building.
+/// A door's height to the crown of its arch (a carrier is about 7.5 units tall; the paintings
+/// draw doors a little under a person's height and houses tall around them).
+pub const DOOR_H: f32 = 5.2
+
+pub const DOOR_W: f32 = 2.6
+
+/// Height of one course of stone blocks: big, chunky blocks, about eight to a wall.
+pub const COURSE: f32 = 0.9
+
+/// Height of the stone plinth under plastered walls.
+pub const PLINTH: f32 = 2.7
+
+/// Eave height of a one-storey house.
+pub const EAVE: f32 = 8.0
+
+/// Roof pitch.
+pub const PITCH: f32 = 0.58
+
+/// How far eaves and gables reach past the walls.
+pub const OVERHANG: f32 = 1.1
+
+/// Roof tiles: width across the roof, length down the slope (the part showing), thickness, and
+/// how much each one arches across its width.
+pub const TILE_W: f32 = 1.85
+
+pub const TILE_STEP: f32 = 1.55
+
+pub const TILE_T: f32 = 0.75
+
+pub const TILE_ARCH: f32 = 0.07
+
+/// Thickness of structural timber (posts, beams, frames).
+pub const BEAM: f32 = 0.5
+
+/// Wall thickness.
+pub const WALL: f32 = 0.5
+
+/// Spacing of the posts in half-timbering.
+pub const PANEL: f32 = 2.6
+
+/// Edge bevel of stone blocks and timber: wide enough to catch the light as a highlight.
+pub const BEVEL: f32 = 0.16
+
+/// A box from `o` along three perpendicular edges `a`, `b`, `c`, its edges chamfered by `bevel`.
+pub fn cuboid(mut g: Geo, mat: Mat, shade: f32, o: math.Vec3, a: math.Vec3, b: math.Vec3, c: math.Vec3, bevel: f32) {
+    cuboid_where(mut g, mat, shade, o, [a, b, c], [bevel; 8], { _ => true })
+}
+
+/// A [`cuboid`] of the faces `keep` picks by their normals, each corner with a bevel of its own:
+/// the bits of its index say on which side of `a`, `b` and `c` it lies.
+pub fn cuboid_where(mut g: Geo, mat: Mat, shade: f32, o: math.Vec3, edges: [math.Vec3; 3], cuts: [f32; 8], keep: (math.Vec3) -> bool) {
+    let a = edges[0]
+    let b = edges[1]
+    let c = edges[2]
+    g.next_part()
+    let axes: [math.Vec3; 3] = [a, b, c]
+    let len: [f32; 3] = map3(axes, { v => v.length_sq().sqrt() })
+    for length in len { if length < 0.0001 { return } }
+    let unit: [math.Vec3; 3] = [a.div(math.Vec3.splat(len[0])), b.div(math.Vec3.splat(len[1])), c.div(math.Vec3.splat(len[2]))]
+    let half: [f32; 3] = map3(len, { l => l * 0.5 })
+    let centre = o.add((a.add(b).add(c)).scale(0.5))
+    let limit = std.f32.min(std.f32.min(half[0], half[1]), half[2]) * 0.45
+    let bevel: [f32; 8] = map8(cuts, { b => std.f32.clamp(b, 0.0, limit) })
+    let long: u64 = 0
+    for i in 1..3 { if len[i] >= len[long] { long = i } }
+    // The point of corner `s` (signs per axis) that lies on the face of axis `k`.
+    for k in 0..3 {
+        let (i, j) = ((k + 1) % 3, (k + 2) % 3)
+        for sk in [-1.0f32, 1.0] {
+            cuboid_face(mut g, unit[k].scale(sk), [
+                face_corner(-1.0, -1.0, k, sk, i, j, bevel, centre, half, unit),
+                face_corner(1.0, -1.0, k, sk, i, j, bevel, centre, half, unit),
+                face_corner(1.0, 1.0, k, sk, i, j, bevel, centre, half, unit),
+                face_corner(-1.0, 1.0, k, sk, i, j, bevel, centre, half, unit),
+            ], keep, unit, long, mat, shade)
+        }
+    }
+    let chamfer = false
+    for cut in bevel { if cut > 0.0001 { chamfer = true } }
+    if !chamfer { return }
+    // Chamfers along the 12 edges, and a small triangle at each of the 8 corners.
+    for k in 0..3 {
+        let (i, j) = ((k + 1) % 3, (k + 2) % 3)
+        for si in [-1.0f32, 1.0] {
+            for sj in [-1.0f32, 1.0] {
+                let n = unit3((unit[i].scale(si).add(unit[j].scale(sj))))
+                cuboid_face(mut g, n, [
+                    bevel_point(i, corner_signs(-1.0, i, si, j, sj, k), bevel, centre, half, unit),
+                    bevel_point(i, corner_signs(1.0, i, si, j, sj, k), bevel, centre, half, unit),
+                    bevel_point(j, corner_signs(1.0, i, si, j, sj, k), bevel, centre, half, unit),
+                    bevel_point(j, corner_signs(-1.0, i, si, j, sj, k), bevel, centre, half, unit),
+                ], keep, unit, long, mat, shade)
+            }
+        }
+    }
+    for sx in [-1.0f32, 1.0] {
+        for sy in [-1.0f32, 1.0] {
+            for sz in [-1.0f32, 1.0] {
+                let s: [f32; 3] = [sx, sy, sz]
+                let n = unit3((unit[0].scale(sx).add(unit[1].scale(sy)).add(unit[2].scale(sz))))
+                cuboid_face(mut g, n, [
+                    bevel_point(0, s, bevel, centre, half, unit),
+                    bevel_point(1, s, bevel, centre, half, unit),
+                    bevel_point(2, s, bevel, centre, half, unit),
+                ], keep, unit, long, mat, shade)
+            }
+        }
+    }
+}
+
+priv fn cuboid_uv(n: math.Vec3, ps: [math.Vec3], unit: [math.Vec3; 3], long: u64) -> Vec<math.Vec2> {
+    let u = unit[long]
+    if u.dot(n).abs() > 0.9 { u = unit[(long + 1) % 3] }
+    let v = unit3(n.cross(u))
+    mapped(ps, { p => math.Vec2.new(p.dot(u), p.dot(v)) })
+}
+
+priv fn bevel_point(k: u64, s: [f32; 3], bevel: [f32; 8], centre: math.Vec3, half: [f32; 3], unit: [math.Vec3; 3]) -> math.Vec3 {
+    let bits = map3(s, { v => if v > 0.0 { 1u64 } else { 0u64 } })
+    let x = bits[0]
+    let y = bits[1]
+    let z = bits[2]
+    let e: f32 = bevel[x + 2 * y + 4 * z]
+    let p = centre
+    for i in 0..3 {
+        let reach: f32 = if i == k { half[i] } else { half[i] - e }
+        p = p.add(unit[i].scale(s[i]).scale(reach))
+    }
+    p
+}
+
+priv fn cuboid_face(
+    mut g: Geo,
+    n: math.Vec3,
+    ps: [math.Vec3],
+    keep: (math.Vec3) -> bool,
+    unit: [math.Vec3; 3],
+    long: u64,
+    mat: Mat,
+    shade: f32,
+) {
+    if keep(n) {
+        let uv = cuboid_uv(n, ps, unit, long)
+        g.face(mat, shade, n, ps, uv)
+    }
+}
+
+priv fn face_corner(
+    si: f32,
+    sj: f32,
+    k: u64,
+    sk: f32,
+    i: u64,
+    j: u64,
+    bevel: [f32; 8],
+    centre: math.Vec3,
+    half: [f32; 3],
+    unit: [math.Vec3; 3],
+) -> math.Vec3 {
+    let s: [f32; 3] = [0.0f32; 3]
+    s[k] = sk
+    s[i] = si
+    s[j] = sj
+    bevel_point(k, s, bevel, centre, half, unit)
+}
+
+priv fn corner_signs(sk: f32, i: u64, si: f32, j: u64, sj: f32, k: u64) -> [f32; 3] {
+    let s: [f32; 3] = [0.0f32; 3]
+    s[i] = si
+    s[j] = sj
+    s[k] = sk
+    s
+}
+
+/// For each of the 72 vertices of a [`cuboid`]'s bevels, laid after the 24 of its faces, the face
+/// vertex at the same corner.
+pub fn bevel_corners() -> [u64; 72] {
+    let g = Geo.new()
+    block(mut g, .Limestone, 1.0, math.Vec3.ZERO, math.Vec3.ONE, 0.1)
+    let corners: [u64; 72] = [0; 72]
+    for k in 0..72 {
+        let p = position(g.vertices[24 + k])
+        for i in 0..24 {
+            if position(g.vertices[i]).distance_sq(p) < 0.000001 {
+                corners[k] = i
+                break
+            }
+        }
+    }
+    corners
+
+}
+
+/// An axis-aligned box between two corners.
+pub fn block(mut g: Geo, mat: Mat, shade: f32, lo: math.Vec3, hi: math.Vec3, bevel: f32) {
+    let d = hi.sub(lo)
+    cuboid(mut g, mat, shade, lo, math.Vec3.X.scale(d.x), math.Vec3.Y.scale(d.y), math.Vec3.Z.scale(d.z), bevel)
+}
+
+/// A surface of revolution around `axis` (unit) through `base`: `profile` is (radius, height)
+/// pairs from bottom to top, smooth-shaded. `ring` picks the swept angle, from `ref_dir`.
+pub fn lathe(mut g: Geo, mat: Mat, shade: f32, base: math.Vec3, axis: math.Vec3, profile: [(f32, f32)], segments: u64) {
+    lathe_arc(mut g, mat, shade, base, axis, profile, segments, 0.0, std.f32.TAU)
+}
+
+pub fn lathe_arc(
+    mut g: Geo,
+    mat: Mat,
+    shade: f32,
+    base: math.Vec3,
+    direction: math.Vec3,
+    profile: [(f32, f32)],
+    segments: u64,
+    start_angle: f32,
+    to: f32,
+) {
+    g.next_part()
+    let axis = unit3(direction)
+    let e1 = if axis.z.abs() > 0.9 { math.Vec3.X } else { unit3(math.Vec3.Z.cross(axis)) }
+    let e1 = unit3((e1.sub(axis.scale(e1.dot(axis)))))
+    let e2 = axis.cross(e1)
+    let m = profile.len()
+    for s in 0..segments {
+        let (t0, t1) = (
+            start_angle + (to - start_angle) * s.to_f32() / segments.to_f32(),
+            start_angle + (to - start_angle) * (s + 1).to_f32() / segments.to_f32(),
+        )
+        let (d0, d1) = (lathe_arc_dir(t0, e1, e2), lathe_arc_dir(t1, e1, e2))
+        for i in 0..m - 1 {
+            let (ra, ha) = profile[i]
+            let (rb, hb) = profile[i + 1]
+            let p: [math.Vec3; 4] = [
+                base.add(axis.scale(ha)).add(d0.scale(ra)),
+                base.add(axis.scale(ha)).add(d1.scale(ra)),
+                base.add(axis.scale(hb)).add(d1.scale(rb)),
+                base.add(axis.scale(hb)).add(d0.scale(rb)),
+            ]
+            let n: [math.Vec3; 4] = [
+                lathe_arc_normal_at(i, d0, profile, m, axis),
+                lathe_arc_normal_at(i, d1, profile, m, axis),
+                lathe_arc_normal_at(i + 1, d1, profile, m, axis),
+                lathe_arc_normal_at(i + 1, d0, profile, m, axis),
+            ]
+            let uv: [math.Vec2; 4] = [
+                math.Vec2.new(t0 * std.f32.max(ra, 0.3), ha),
+                math.Vec2.new(t1 * std.f32.max(ra, 0.3), ha),
+                math.Vec2.new(t1 * std.f32.max(rb, 0.3), hb),
+                math.Vec2.new(t0 * std.f32.max(rb, 0.3), hb),
+            ]
+            g.smooth(mat, shade, n, p, uv)
+        }
+    }
+}
+
+priv fn lathe_arc_dir(t: f32, e1: math.Vec3, e2: math.Vec3) -> math.Vec3 {
+    e1.scale(t.cos()).add(e2.scale(t.sin()))
+}
+
+priv fn lathe_arc_normal_at(i: u64, d: math.Vec3, profile: [(f32, f32)], m: u64, axis: math.Vec3) -> math.Vec3 {
+    let (r0, h0) = profile[if i == 0 { 0 } else { i - 1 }]
+    let (r1, h1) = profile[std.num.min((i + 1), m - 1)]
+    let (dr, dh) = (r1 - r0, h1 - h0)
+    unit3((d.scale(dh).sub(axis.scale(dr))))
+}
+
+/// A flat board cut to `outline` (corners as (along `u`, along `v`) from `at`, counter-clockwise
+/// seen from its front, every one in sight of `at`), `thick` towards `u` × `v`.
+pub fn plate(mut g: Geo, mat: Mat, shade: f32, at: math.Vec3, axes: (math.Vec3, math.Vec3), outline: [(f32, f32)], thick: f32) {
+    let (u, v) = axes
+    let n = u.cross(v)
+    let c = at.add(n.scale(thick))
+    g.one_part({ g =>
+        for i in 0..outline.len() {
+            let (a, b) = outline[i]
+            let (a1, b1) = outline[(i + 1) % outline.len()]
+            let (p, q) = (c.add(u.scale(a)).add(v.scale(b)), c.add(u.scale(a1)).add(v.scale(b1)))
+            g.face(mat, shade, n, [c, p, q], [plate_uv(c, at, v, u), plate_uv(p, at, v, u), plate_uv(q, at, v, u)])
+            let side: [math.Vec3; 4] = [p.sub(n.scale(thick)), q.sub(n.scale(thick)), q, p]
+            let away = unit3((q.sub(p)).cross(n))
+            g.face(mat, shade, away, side, map4(side, { item => plate_uv(item, at, v, u) }))
+        }
+    })
+}
+
+priv fn plate_uv(p: math.Vec3, at: math.Vec3, v: math.Vec3, u: math.Vec3) -> math.Vec2 {
+    math.Vec2.new((p.sub(at)).dot(v), (p.sub(at)).dot(u))
+}
+
+/// A flat disc facing `n`.
+pub fn disc(mut g: Geo, mat: Mat, shade: f32, centre: math.Vec3, facing: math.Vec3, r: f32, segments: u64) {
+    g.next_part()
+    let n = unit3(facing)
+    let e1 = if n.z.abs() > 0.9 { math.Vec3.X } else { unit3(math.Vec3.Z.cross(n)) }
+    let e2 = n.cross(e1)
+    for s in 0..segments {
+        let (a, b) = (s.to_f32() / segments.to_f32() * std.f32.TAU, (s + 1).to_f32() / segments.to_f32() * std.f32.TAU)
+        let p: [math.Vec3; 3] = [
+            centre,
+            centre.add((e1.scale(a.cos()).add(e2.scale(a.sin()))).scale(r)),
+            centre.add((e1.scale(b.cos()).add(e2.scale(b.sin()))).scale(r)),
+        ]
+        // End grain is drawn round the log's own heart: its coordinates run from the centre (0)
+        // to the rim (1). Other materials keep world-scaled grain.
+        let uv: Vec<math.Vec2> = if mat == .Endgrain {
+            mapped(p, { q => math.Vec2.new((q.sub(centre)).dot(e1), (q.sub(centre)).dot(e2)).div(math.Vec2.splat(r)) })
+        } else { mapped(p, { q => math.Vec2.new(q.dot(e1), q.dot(e2)) }) }
+        g.face(mat, shade, n, p, uv)
+    }
+}
+
+/// A wallow of churned [`Mat.Soil`] lying flat at `centre` in a pen's [`Mat.Mud`], about `r`
+/// across: a ragged outline, wettest and darkest in the middle, its rim fading out into the mud
+/// round it (the outer ring takes the mud's own colour), so it has no hard edge. One part.
+pub fn wallow(mut g: Geo, mut rng: Rng, centre: math.Vec3, r: f32) {
+    let n: u64 = 18
+    let turn = rng.range(0.0, std.f32.TAU)
+    let stretch = rng.range(1.0, 1.35)
+    // A ragged radius, each point eased towards its neighbours so the edge wanders, not spikes.
+    let raw: Vec<f32> = generate_range(0, n, { _ => rng.range(0.72, 1.18) })
+    let edge: Vec<math.Vec2> = generate_range(0, n, {
+        i => let k: f32 = (raw[(i + n - 1) % n] + raw[i] * 2.0 + raw[(i + 1) % n]) * 0.25
+        let a: f32 = i.to_f32() / n.to_f32() * std.f32.TAU
+        rotate2(from_angle(turn), math.Vec2.new(a.cos() * stretch, a.sin())).scale(r).scale(k)
+    })
+    let bands: [(Vec<math.Vec3>, f32); 4] = [
+        (wallow_ring(0.0, edge, centre), 0.78),
+        (wallow_ring(0.5, edge, centre), 0.84),
+        (wallow_ring(1.0, edge, centre), 0.95),
+        (wallow_ring(1.45, edge, centre), 1.0),
+    ]
+    let mud_mat: Mat = .Mud
+    let mud = mud_mat.rgb()
+    g.one_part({ g =>
+        for pair_index in 0..bands.len() - 1 {
+            let w = bands[pair_index..pair_index + 2]
+            let (lo, hi) = (w[0].0[..], w[1].0[..])
+            let (a, b) = (w[0].1, w[1].1)
+            for i in 0..n {
+                let k: u64 = (i + 1) % n
+                let first = g.vertices.len()
+                let ps: [math.Vec3; 4] = [lo[i], lo[k], hi[k], hi[i]]
+                let uv: [math.Vec2; 4] = map4(ps, { p => p.truncate() })
+                g.smooth(.Soil, 1.0, [math.Vec3.Z; 4], ps, uv)
+                // Each corner in its band's shade; the outermost in the mud's colour.
+                let last = pair_index == 2
+                for i_vertex in first..g.vertices.len() {
+                    let v = g.vertices[i_vertex]
+                    let j = i_vertex - first
+                    let shade: f32 = if j < 2 { a } else { b }
+                    if j >= 2 && last {
+                        v.r = mud.0
+                        v.g = mud.1
+                        v.b = mud.2
+                    } else {
+                        v.r = channel(v.r, shade)
+                        v.g = channel(v.g, shade)
+                        v.b = channel(v.b, shade)
+                    }
+                    g.vertices[i_vertex] = v
+                }
+            }
+        }
+    })
+}
+
+priv fn wallow_ring(f: f32, edge: Vec<math.Vec2>, centre: math.Vec3) -> Vec<math.Vec3> {
+    mapped(edge, { p => centre.add((p.scale(f)).extend(0.0)) })
+}
+
+/// A closed cylinder with one material and one ink part.
+pub fn cylinder(mut g: Geo, mat: Mat, shade: f32, a: math.Vec3, b: math.Vec3, r: f32, segments: u64) {
+    g.one_part({ part => rod(mut part, mat, mat, shade, a, b, r, segments) })
+}
+
+/// A closed cone with a flat base and smooth sides.
+pub fn cone(mut g: Geo, mat: Mat, shade: f32, base: math.Vec3, tip: math.Vec3, r: f32, segments: u64) {
+    let axis = tip.sub(base)
+    let up = unit3(axis)
+    let x = if up.z.abs() > 0.9 { unit3(math.Vec3.Y.cross(up)) } else { unit3(math.Vec3.Z.cross(up)) }
+    let y = up.cross(x)
+    let height = axis.dot(axis).sqrt()
+    g.one_part({ part =>
+        disc(mut part, mat, shade, base, up.neg(), r, segments)
+        for i in 0..segments {
+            let a = std.f32.TAU * i.to_f32() / segments.to_f32()
+            let b = std.f32.TAU * (i + 1).to_f32() / segments.to_f32()
+            let u = lathe_arc_dir(a, x, y)
+            let v = lathe_arc_dir(b, x, y)
+            let n = u.scale(height).add(up.scale(r))
+            let m = v.scale(height).add(up.scale(r))
+            part.smooth(mat, shade, [n, m, n.add(m)], [base.add(u.scale(r)), base.add(v.scale(r)), tip],
+                [math.Vec2.new(a * r, 0.0), math.Vec2.new(b * r, 0.0), math.Vec2.new((a + b) * r * 0.5, height)])
+        }
+    })
+}
+
+/// A straight, flat-sided sweep of a convex, counter-clockwise profile.
+pub fn prism(mut g: Geo, mat: Mat, shade: f32, profile: [math.Vec2], across: math.Vec3, a: math.Vec3, b: math.Vec3) {
+    twisted_sweep(mut g, mat, shade, profile, across, [(a, 0.0), (b, 0.0)])
+}
+
+/// A log or post: a cylinder from `a` to `b` with `side` bark and `ends` on its caps.
+pub fn rod(mut g: Geo, side: Mat, ends: Mat, shade: f32, a: math.Vec3, b: math.Vec3, r: f32, segments: u64) {
+    let axis = b.sub(a)
+    lathe(mut g, side, shade, a, axis, [(r, 0.0), (r, axis.length_sq().sqrt())], segments)
+    disc(mut g, ends, shade, a, axis.neg(), r, segments)
+    disc(mut g, ends, shade, b, axis, r, segments)
+}
+
+/// Shade jitter for one piece, so courses and tiles never look stamped.
+pub fn jitter(mut rng: Rng, amount: f32) -> f32 {
+    1.0 + rng.range(-amount, amount)
+}
+
+/// A random stream of its own for one part, seeded by where it stands: a part can gain detail
+/// without shifting what the model draws after it.
+@overflow(wrap)
+pub fn own_stream(at: math.Vec3) -> Rng {
+    Rng.new(seed_component(at.x) * 0x9E3779B1 + seed_component(at.y) * 0x85EBCA77 + seed_component(at.z) * 0xC2B2AE3D + 17)
+}
+
+@overflow(wrap)
+priv fn seed_component(v: f32) -> u64 {
+    (v * 64.0).round().to_i64().to_u64()
+}

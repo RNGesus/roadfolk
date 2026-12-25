@@ -1,0 +1,31 @@
+/// Building dispatch and shared site dressing. The individual constructors build
+/// the bare models, so the bake and walk can also inspect them without grass.
+namespace live3d
+
+pub fn model(kind: sim.BuildingKind, hq_size: sim.Size) -> Option<Model> {
+    let m = match kind {
+        .Bakery => bakery()
+        .Well => well()
+        _ => return .None
+    }
+    let size = if kind == .Headquarters { hq_size } else { kind.size() }
+    m.footprint = .Some(size)
+    if size == .Castle { enlarge_hq(mut m) }
+    if kind.size() != .Mine && kind != .DigSite {
+        let scale: f32 = if size == .Castle { HQ_SCALE } else { 1.0 }
+        let half = footprint_half(size)
+        let seed: u64 = 0x6EA5 ^ (kind.index() * 0x9E37)
+        let spots = foot_greenery(m.geo, seed, half, scale)
+        plant_greenery(mut m.geo, spots, seed, half)
+        for pose in mut m.poses { plant_greenery(mut pose, spots, seed, half) }
+    }
+    .Some(m)
+}
+
+pub fn models(hq_size: sim.Size) -> Vec<(sim.BuildingKind, Model)> {
+    let result: Vec<(sim.BuildingKind, Model)> = []
+    for kind in [sim.BuildingKind.Bakery, sim.BuildingKind.Well] {
+        if model(kind, hq_size) is .Some(m) { result.push((kind, m)) }
+    }
+    result
+}
