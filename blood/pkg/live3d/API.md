@@ -4,8 +4,8 @@ All files use `namespace live3d`. The package has no host or GPU capabilities. R
 
 ## Building and bake entry points
 
-- Use `building_model(kind, hq_size)` for a complete site in model space. The dispatcher explicitly handles all 26 values of `sim.BuildingKind`. It returns a model for 25 of them. `DigSite` returns `.None` until the dig builder lands. Its bake slot and exemption from shared grass are already in [models.blood](models.blood).
-- `model(kind, hq_size)` selects map bakes and returns `.None` for the live mill. `models(hq_size)` returns 24 map buildings in Rust bake order. The mill, mine deposits and dig have their own ground treatment. Other models share one set of grass locations across their poses.
+- `building_model(kind, hq_size)` returns `.Some(Model)` for every one of the 26 values of `sim.BuildingKind`, including the mill tower and dig site.
+- `model(kind, hq_size)` selects map bakes and returns `.None` for the live mill. `models(hq_size)` returns 25 map buildings in `BAKE_ORDER`. The dig occupies the final slot. The mill, mine deposits and dig have their own ground treatment. Other models share one set of grass locations across their poses.
 - `Headquarters` accepts `.Large` or `.Castle`. The latter selects denser roof tiling and the resident, then scales the site by `HQ_SCALE` with the station's eye height preserved. The direct constructor `castle(large)` builds the unscaled geometry. The four mine kinds share `mine(deposit)`.
 - The live mill draws `mill().geo` as a fixed tower. Draw `rotor()` and `sailcloth()` separately with the same `rotor_transform(angle)` in radians. It rotates about +X and translates to `HUB`. Wood has painted RGB and zero normals. Cloth carries two-sided normals with `WALK_THIN` and UVs for `assets/buildings/mill3d/linen.png`. Texture loading stays in the renderer. `FRONT_TREAD` anchors the path and `WALL_ENVELOPE` describes the two storeys.
 - A `Model` owns `geo`, `poses`, `emitters`, `lamp`, `pens`, `spin`, `fine` and `silhouette_shadow`. `footprint` and `anchor` make the Rust site size and model origin explicit. `footprint_half` gives model units, `top` gives projected pixels. Pose selection uses `bakery_phase(flour)` and `well_phase(remaining)`.
@@ -23,7 +23,20 @@ All files use `namespace live3d`. The package has no host or GPU capabilities. R
 - `animal_models()` returns the 16 map herd models. `animal_model(index)` selects a pig, piglet, donkey or foal in that order, with four consecutive facings per animal. The planted base and two stride poses use `pose_of(frame)`. `HERD_UNIT` converts herd units to model units. `PIGFARM_PENS` and `DONKEYS_PENS` contain the same bounds and gates as the corresponding building models.
 - `animal_mesh(animal, frame)` builds an eye-level sculpt in herd units facing +X. The source for these sculpts is Rust's `walk/models/animals.rs`. `Animal` includes deer with optional antlers, pack donkeys with a rack at `DONKEY_LOAD_Z`, and pigs and donkeys of both ages. Frame `GRAZE` lowers a deer's head.
 - `yard_clusters(kind)` gives the walk slot order for each of ten trades, or an empty list. `yard_model(cluster)` and `cluster.build()` return the same local `Geo`, with the working side facing −Y. Use `cluster.radius()` for clearance. `cluster.wear()` supplies the ground tint, radius and peak blend strength. The walk chooses placement and applies terrain wear.
-- The next dig builder can replace the `.DigSite` branch in the dispatcher. Ruins, portals and lineup tools can consume the public kit and nature helpers independently of the building bake order.
+
+## Digs, portals and ruins
+
+- [Dig sites](dig.blood) use a shared shadow mesh with the whole pavement exposed. Draw one of the 12 meshes in `poses` for the visible site. The index is `(tier - 1) * 4 + stage` for tiers 1–3 and stages 0–3 (pegs, shoring, find, signed). `dig_phase` gives the centre of its frame. `dig()` uses the shipped depth of 0.74. Pass the current `dig.depth` to `dig_with_depth` for a new bake.
+- [Portals](portal.blood) use `PortalArt.Arch` at HQ and `.Dormant` or `.Oval` at ruins. Call `art.geometry(ground)` for a walk mesh with local heights, or `portal_for_map(art)` for a map symbol. The map broadens the [oval](portal_oval.blood) and turns it towards the camera. The open portal has a lit jewel and a swept rim. The arch opening stays empty.
+- [Placement](landmarks.blood) supplies the map and walk anchors. `portal_markers(world)` gives each visible marker with its reserved node, front, terrain anchor, absolute yaw and art. Use `marker.screen(map, project)` with a node-to-screen callback. For the walk, `marker.geometry(map)` includes the rotation relative to `MODEL_YAW`. Draw it at `marker.at` with that house yaw. For the fringe, use `marker.art.glow(landmark_frame(marker.at, marker.yaw), eye, target)`. The last two optional arguments are the rim and jewel strengths. Portal travel, landing checks and cooldown remain with the simulation and walk.
+- [Ruin dispatch](ruins.blood) accepts every `sim.RuinKind`. The [watchtower](ruins_watchtower.blood), [harbour light](ruins_harbour.blood), [shrine](ruins_shrine.blood) and [stone ring](ruins_stonering.blood) share the [stone and planting helpers](ruins_geometry.blood). `ruin_model(kind, variant)` uses flat land and water at zero. `ruin_on_ground` accepts local terrain and lake-height callbacks. Return `.None` on dry land. Variants select alternating accents, including on the floating pieces.
+- `ruin_place(map, ruin)` returns the walk base and absolute yaw in radians. The harbour faces its water. Use `colliders(kind)` for local circles and `ruin_colliders(map, ruin)` for world circles. `shrine_gate()` and `shrine_track()` are already turned into model space. The sim owns the occupied tiles. `painted_island_radius` is for framing a portrait.
+- For a walk instance, draw `RuinModel.geo` with `landmark_frame(base, yaw)` and each `piece.geo` with `piece.transform(frame, seconds)`. Sort the camera-facing dots from `RuinModel.dots` by depth. For a map bake, pass `map_turn(map, ruin)` to `ruin_for_map`. It returns the body, one model per floating piece, and `MapEffects`. Draw the body, the first group from `fx.dots`, the pieces shifted by `fx.lift`, then the second group. Map dot coordinates are pixel offsets from the node.
+- [Effects](ruins_effects.blood) use the committed values in `assets/tune.txt`. For live tuning pass a prefix/name lookup to `Halo.tuned_with` or `Mist.puffs_with`. `vapour_alpha()` returns a row-major 64 × 64 alpha mask for a white, linearly filtered texture. `GlowDot` and `MapDot` carry RGBA floats. Texture creation and drawing stay with the renderer.
+
+## Inspection sheets
+
+[Lineup helpers](lineup.blood) consume parsed filters, screen dimensions, scroll in pixels, and game time in seconds. `lineup` keeps the map bake order when filtering by kind. A dig-only selection uses the three-by-four pose sheet. `nature_lineup` includes the paintings and carriers, heaps in depletion order and every grain stage over soil. `ruin_lineup` matches substrings of the painting slugs and includes portal views for an explicit `portal` filter. Use `lineup_scroll` with the returned sheet height. Input, text measurement, textures and GPU draws belong to the caller.
 
 ## Public signatures by file
 
@@ -88,6 +101,7 @@ pub fn Mat.self_lit(mat: Mat) -> bool
 ```blood
 pub fn model(kind: sim.BuildingKind, hq_size: sim.Size) -> Option<Model>
 pub fn building_model(kind: sim.BuildingKind, hq_size: sim.Size) -> Option<Model>
+pub const BAKE_ORDER: [sim.BuildingKind; 25]
 pub fn models(hq_size: sim.Size) -> Vec<(sim.BuildingKind, Model)>
 pub fn yard_clusters(kind: sim.BuildingKind) -> Vec<Cluster>
 pub fn yard_model(cluster: Cluster) -> Geo
@@ -95,6 +109,117 @@ pub const NATURE_COUNT: u64
 pub fn nature_model(index: u64) -> Option<Model>
 pub const ANIMAL_COUNT: u64
 pub fn animal_model(index: u64) -> Option<Model>
+```
+
+### [dig.blood](dig.blood)
+
+```blood
+pub const DIG_TIERS: u64
+pub const DIG_STAGES: u64
+pub const DIG_DEPTH: f32
+pub fn dig_phase(tier: u8, stage: u64) -> f32
+pub fn dig() -> Model
+pub fn dig_with_depth(depth: f32) -> Model
+pub fn rounded(p: math.Vec2, half: f32, r: f32) -> math.Vec2
+```
+
+### [portal.blood](portal.blood)
+
+```blood
+pub enum PortalArt
+pub fn PortalArt.geometry(this: PortalArt, ground: (math.Vec2) -> f32) -> Geo
+pub fn portal_for_map(kind: PortalArt) -> Model
+```
+
+### [portal_oval.blood](portal_oval.blood)
+
+```blood
+pub fn rim(angle: f32) -> math.Vec3
+pub fn oval_loop_of_light(mut g: Geo, thickness: f32)
+pub fn PortalArt.glow(art: PortalArt, frame: math.Mat4, eye: math.Vec3, target: math.Vec3, strength: f32 = 0.35, spill: f32 = 0.30) -> Vec<GlowDot>
+```
+
+### [ruins.blood](ruins.blood)
+
+```blood
+pub struct RuinModel
+pub fn painted_island_radius(kind: sim.RuinKind) -> f32
+pub fn shrine_gate() -> math.Vec2
+pub fn shrine_track() -> Vec<(math.Vec2, f32)>
+pub fn colliders(kind: sim.RuinKind) -> Vec<(math.Vec2, f32)>
+pub struct Accent
+pub fn accents(kind: sim.RuinKind) -> [Accent; 2]
+pub fn accent(kind: sim.RuinKind, variant: u8) -> Accent
+pub fn ruin_model(kind: sim.RuinKind, variant: u8) -> RuinModel
+pub fn ruin_on_ground(kind: sim.RuinKind, variant: u8, ground: (math.Vec2) -> f32, lake: (math.Vec2) -> Option<f32>) -> RuinModel
+pub const MAP_SCALE: f32
+pub struct MapEffects
+pub fn ruin_for_map(kind: sim.RuinKind, variant: u8, turn: f32) -> (Model, Vec<Model>, MapEffects)
+```
+
+### [ruins_harbour.blood](ruins_harbour.blood)
+
+```blood
+pub const QUAY_X: f32
+pub const QUAY_Y: f32
+pub const QUAY_BACK: f32
+```
+
+### [landmarks.blood](landmarks.blood)
+
+```blood
+pub const MODEL_YAW: f32
+pub fn ruin_place(map: sim.Map, ruin: sim.Ruin) -> (math.Vec3, f32)
+pub fn map_turn(map: sim.Map, ruin: sim.Ruin) -> f32
+pub fn ruin_colliders(map: sim.Map, ruin: sim.Ruin) -> Vec<(math.Vec2, f32)>
+pub fn landmark_frame(base: math.Vec3, yaw: f32) -> math.Mat4
+pub fn Floating.transform(piece: Floating, frame: math.Mat4, seconds: f32) -> math.Mat4
+pub fn MapEffects.lift(fx: MapEffects, i: u64, seconds: f32, zoom: f32) -> f32
+pub fn landmark_screen(p: math.Vec3, zoom: f32) -> math.Vec2
+pub struct PortalMarker
+pub fn PortalMarker.screen(marker: PortalMarker, map: sim.Map, project: u32 -> math.Vec2) -> math.Vec2
+pub fn PortalMarker.geometry(marker: PortalMarker, map: sim.Map) -> Geo
+pub fn portal_markers(world: sim.World) -> Vec<PortalMarker>
+```
+
+### [ruins_effects.blood](ruins_effects.blood)
+
+```blood
+pub struct Floating
+pub struct Halo
+pub fn Halo.tuned(this: Halo) -> (f32, f32)
+pub fn Halo.tuned_with(this: Halo, knob: (str, str) -> f32) -> (f32, f32)
+pub struct Mist
+pub enum MistSource
+pub struct Puff
+pub fn Mist.arch_visibility(this: Mist, at: math.Vec3) -> f32
+pub fn Mist.puffs(this: Mist, t: f32, every: u64, accent: math.Vec3) -> Vec<Puff>
+pub fn Mist.puffs_with(this: Mist, t: f32, stride: u64, accent: math.Vec3, knob: (str, str) -> f32) -> Vec<Puff>
+pub fn ruin_knob(prefix: str, name: str) -> f32
+pub fn vapour_alpha() -> Vec<u8>
+pub enum Brush
+pub struct GlowDot
+pub struct MapDot
+pub fn MapEffects.dots(fx: MapEffects, seconds: f32, zoom: f32) -> (Vec<MapDot>, Vec<MapDot>)
+pub fn RuinModel.dots(m: RuinModel, frame: math.Mat4, seconds: f32, eye: math.Vec3, toward: math.Vec3, right: math.Vec3, walk: bool) -> Vec<GlowDot>
+```
+
+### [lineup.blood](lineup.blood)
+
+```blood
+pub fn display_phase(kind: sim.BuildingKind, angle: f32) -> f32
+pub fn lineup_scroll(offset: f32, wheel: f32, rows: f32, pages: f32, dt: f32, height: f32, viewport: f32) -> f32
+pub struct LineupCell
+pub enum LineupItem
+pub enum Painting
+pub struct Lineup
+pub fn lineup_diamond(node: math.Vec2, half: f32) -> [math.Vec2; 4]
+pub fn lineup_animal(pen: Pen, index: u64, young: bool) -> (math.Vec2, math.Vec2)
+pub fn lineup(screen: math.Vec2, zoom: f32, only: [sim.BuildingKind], scroll: f32, seconds: f32) -> Lineup
+pub fn dig_lineup(screen: math.Vec2, zoom: f32) -> Lineup
+pub fn nature_lineup(width: f32, zoom: f32, scroll: f32) -> Lineup
+pub fn ruin_slug(kind: sim.RuinKind) -> str
+pub fn ruin_lineup(names: [str]) -> (Vec<sim.RuinKind>, Vec<PortalArt>)
 ```
 
 ### Direct building constructors

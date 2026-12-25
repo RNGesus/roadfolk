@@ -1,0 +1,500 @@
+namespace live3d
+
+/// A piece hovering over a ruin, turning and bobbing about `pivot` (model space).
+pub struct Floating {
+    pub geo: Geo
+    pub pivot: math.Vec3
+    pub bob: (f32, f32)
+    pub turn: f32
+    pub phase: f32
+}
+
+/// A soft glow round a point (model space), `r` across, breathing slowly.
+pub struct Halo {
+    pub at: math.Vec3
+    pub r: f32
+    pub strength: f32
+    pub tune: str
+}
+
+/// Its strength and reach as drawn now, after its knobs.
+pub fn Halo.tuned(this: Halo) -> (f32, f32) {
+    Halo.tuned_with(this, ruin_knob)
+}
+
+pub fn Halo.tuned_with(this: Halo, knob: (str, str) -> f32) -> (f32, f32) {
+    if this.tune.is_empty() { return (this.strength, this.r) }
+    (this.strength * knob(this.tune, "glow"), this.r * knob(this.tune, "reach"))
+}
+
+/// Vapour rising from a ruin's accent, as the vapour concepts (`docs/concepts/ruins/*vapour*`)
+/// paint it: soft dots gathering round the source, then drawing in to a column of strands that
+/// twist round each other as they climb, swaying as a wave runs up them and leaning over, paler
+/// and thinner as they go until they fade out. The dots linger at the source before they climb,
+/// so the vapour gathers there first.
+///
+/// Where it rises from is the model's; how it looks is the knobs `<tune>.*` in
+/// `assets/tune.txt`. Supply the current lookup to puffs_with for live tuning.
+pub struct Mist {
+    pub at: math.Vec3
+    pub follow: Option<u64>
+    pub along: math.Vec3
+    pub lean: math.Vec3
+    pub sink: (math.Vec3, f32)
+    pub tune: str
+    pub scale: f32
+    pub pace: f32
+    pub shell: math.Vec3
+    pub source: MistSource
+}
+
+@derive(Copy, Eq)
+pub enum MistSource {
+    Capstone
+    Crystal
+    Rim
+}
+
+/// One dot of a [`Mist`] at some moment: its place on the mist's middle line (model space), how
+/// far it swings off it across the view and towards the eye, its radius, colour and opacity.
+@derive(Copy)
+pub struct Puff {
+    pub at: math.Vec3
+    pub across: f32
+    pub toward: f32
+    pub r: f32
+    pub color: math.Vec4
+}
+
+/// The pale grey vapour turns towards as it rises.
+priv const VAPOUR: math.Vec3 = math.Vec3.new(0.88, 0.86, 0.86)
+
+/// The map draws over a flat sprite. Let the arch hide the wisp as it
+/// crosses the stone between the tip of the lancet and the ridge.
+pub fn Mist.arch_visibility(this: Mist, at: math.Vec3) -> f32 {
+    let z: f32 = at.z / this.scale
+    let mid: f32 = 0.5 * (LANCET_TOP + SHRINE_APEX)
+    std.f32.clamp(((z - mid).abs() - 0.5 * (SHRINE_APEX - LANCET_TOP) + 0.5), 0.0, 1.0)
+}
+
+/// Thin only the surrounding cloud on the map. Keep every sample of the
+/// rising curls in both views, reducing their opacity instead.
+pub fn Mist.puffs(this: Mist, t: f32, every: u64, accent: math.Vec3) -> Vec<Puff> {
+    Mist.puffs_with(this, t, every, accent, ruin_knob)
+}
+
+pub fn Mist.puffs_with(this: Mist, t: f32, stride: u64, accent: math.Vec3, knob: (str, str) -> f32) -> Vec<Puff> {
+    let tune = this.tune
+    let rim = this.source == MistSource.Rim
+    let cap = this.source == MistSource.Capstone
+    // Stagger the two capstones' curls as well as their rise times.
+    let phase: f32 = if cap { 2.1 * this.follow.unwrap_or(0).to_f32() } else { 0.0 }
+    let s = this.scale
+    let (alpha, rise, linger, life) = (knob(tune, "alpha"), knob(tune, "rise") * s, knob(tune, "linger"), std.f32.max(knob(tune, "life"), 0.1) * this.pace)
+    let (gather, size, sway, spin) = (knob(tune, "gather") * s, (knob(tune, "size-low") * s, knob(tune, "size-high") * s), knob(tune, "sway") * s, knob(tune, "spin") * s)
+    let (lean, curl, pale, shade) = (this.lean.scale(knob(tune, "lean")).scale(s), knob(tune, "curl"), (knob(tune, "pale-low"), knob(tune, "pale-high")), knob(tune, "shade"))
+    let every = std.num.max(stride, 1)
+    let n = std.f32.max(knob(tune, "count"), 0.0).to_u64()
+    let strands = std.num.max(knob(tune, "strands").round().to_u64(), 1)
+    // Round a rim (the shrine's door), the column rises from all along the rim's arc, not
+    // from a point: each dot sets out a little outside its own place on the edge (so the
+    // edge stays crisp) and climbs slowly, hugging the rim until it is over its top, then
+    // drawing in towards the middle (`draw` of the way) by the time it is `sink` over the
+    // top, so the cloud tapers into the opening. In the opening it thins to `eye-alpha`
+    // (the sky shows through) until it is `eye` over the rim's top, then tapers
+    // and fades above the ridge.
+    let rim_arc = if rim {
+        ((knob(tune, "arc") * 0.017453292), (knob(tune, "arc-turn") * 0.017453292), knob(tune, "draw"))
+    } else {
+        (0.0f32, 0.0f32, 0.0f32)
+    }
+    let eye = if rim { (knob(tune, "eye") * s, knob(tune, "eye-alpha")) } else { (0.0f32, 1.0f32) }
+    // And it drifts from side to side in a slow S as it climbs: `wave` either way, one
+    // bend every `wave-length` up, the bends creeping up over time.
+    let wave = if rim {
+        (knob(tune, "wave") * s, std.f32.max(knob(tune, "wave-length"), 1.0) * s)
+    } else {
+        (0.0f32, 1.0f32)
+    }
+    // A group leaves the same point on the seam. Its samples fan out
+    // around the bend, forming a coloured fold with a paler, curling edge.
+    let (clump, billow, curl_by) = if rim {
+        (std.num.max(knob(tune, "clump").round().to_u64(), 1), knob(tune, "billow") * s, knob(tune, "puff-curl"))
+    } else {
+        (1u64, 0.0f32, 0.0f32)
+    }
+    let crystal = this.source == MistSource.Crystal
+    let flow: f32 = if crystal { knob(tune, "flow") } else { 0.0 }
+    // Carry the ember or ice colour into the lit edge of the curl.
+    let tint = if crystal {
+        math.Vec3.new(accent.x.sqrt(), accent.y.sqrt(), accent.z.sqrt())
+    } else {
+        accent
+    }
+    let samples: Vec<Puff> = []
+    for i in 0..n {
+        let u = (t / life + i.to_f32() / n.to_f32()).fract()
+        let up: f32 = rise * std.f32.pow(u, linger)
+        if rim {
+            let (arc, arc_turn, draw) = rim_arc
+            let group = (i / clump).to_u32()
+            let phase: f32 = (i % clump).to_f32() * std.f32.TAU / clump.to_f32()
+            let core = i % clump == 0
+            let a: f32 = std.f32.HALF_PI - arc_turn + (hash01(group * 0x51ED + 2) - 0.5) * arc
+            let gap: f32 = 1.4 * s
+            let along: f32 = a.cos() * (this.shell.x + gap)
+            let high: f32 = (a.sin() - 1.0) * (this.shell.z + gap)
+            // Lose the random offsets as the arc draws in. Even a small
+            // height difference would break the tip into individual dots.
+            let q = std.f32.clamp((up / ((this.sink.1 + 1.0) * s)), 0.0, 1.0)
+            let inward: f32 = draw * q * q * (3.0 - 2.0 * q)
+            let off: f32 = along * (1.0 - inward)
+            let z: f32 = up + high * (1.0 - inward)
+            let back = std.f32.clamp(((z - this.sink.1 * s) / (2.0 * s)), 0.0, 1.0)
+            let through: f32 = back * (1.0 - std.f32.clamp(((z - eye.0) / (3.0 * s)), 0.0, 1.0))
+            // Keep the bend within the lancet. The thinner edge slips
+            // round the broad fold as they rise together through the eye.
+            let twist: f32 = u * std.f32.TAU * 1.8 - t * curl_by + phase
+            let bend: f32 = wave.0 * (z / wave.1 * std.f32.TAU - t * 0.46 + 0.32 * twist.sin()).sin() * q * (0.78 - 0.23 * through)
+            let roll: f32 = billow * (0.58 + 1.05 * q) * (1.0 - 0.62 * u)
+            let at = this.at.add(this.along.scale((off + bend + roll * twist.cos()))).add(math.Vec3.Z.scale(z)).add(this.sink.0.scale(back)).add(lean.scale(std.f32.pow(u, curl)))
+            let across: f32 = sway * (twist * 1.5).sin() * u
+            let width: f32 = if core { 0.83 } else { 0.48 }
+            let r: f32 = (size.0 + (size.1 - size.0) * u) * (width + 0.74 * (1.0 - q)) * (1.0 - 0.62 * u) * (1.0 + 0.16 * twist.sin())
+            let toward: f32 = spin * twist.sin() + 0.6 * r * (1.0 - back)
+            let wide = std.f32.clamp(((off.abs() / this.shell.x - 0.2) / 0.25), 0.0, 1.0)
+            let fade: f32 = std.f32.min((up / (2.5 * s)), 1.0) * (1.0 - power4(u)) * (1.0 - back * wide) * (1.0 + (eye.1 - 1.0) * through)
+            let light: f32 = if core { shade * (0.93 - 0.38 * q) } else { 1.0 }
+            let c = accent.lerp(VAPOUR, pale.0 + (pale.1 - pale.0) * u).scale(light)
+            let opacity: f32 = alpha * fade * if core { 1.5 + 0.85 * q } else { 1.35 }
+            samples.push(Puff { at, across, toward, r, color: math.Vec4.new(c.x, c.y, c.z, std.f32.min(opacity, 1.0) / every.to_f32()) })
+            continue
+        }
+        let strand = (i % strands).to_f32()
+        // A broad fold of coloured mist and a thinner, sunlit edge.
+        // Keep neighbouring samples on the same flowing curve even
+        // where the plume narrows. Scatter only at the stone itself.
+        let angle: f32 = strand * std.f32.TAU / strands.to_f32()
+        let wave: f32 = u * std.f32.TAU * (1.25 + 0.52 * u) - t * 0.92 - phase + 0.26 * angle
+        let twist: f32 = u * std.f32.TAU * 1.4 - t * 0.82 + angle + phase
+        let spread = power4((1.0 - u))
+        // Trace the sides of the gem with two faint arcs. Ease them
+        // into the same bend before the plume reaches the break.
+        let around: f32 = if crystal { std.f32.max((1.0 - u / 0.22), 0.0) } else { 0.0 }
+        let join: f32 = around * around * (3.0 - 2.0 * around)
+        let from: f32 = if crystal {
+            gather * angle.cos() * join
+        } else {
+            // Gather the scattered shoulder mist into continuous strands
+            // before the first bend, so the narrow curl stays legible.
+            (hash01(i.to_u32() * 0x9E37 + 11) * 2.0 - 1.0) * gather * spread * std.f32.max((1.0 - 2.5 * u), 0.0)
+        }
+        // The crystal plume has to clear the broken end early, then
+        // rise above it. The capstones bend away later in their climb.
+        let bend: f32 = if cap { std.f32.pow(u, curl) } else { 1.0 - std.f32.pow((1.0 - u), curl) }
+        let z: f32 = up - 1.3 * this.shell.z * join
+        let at = this.at.add(math.Vec3.Z.scale(z)).add(this.along.scale(from)).add(lean.scale((bend * (1.0 - join))))
+        let drift: f32 = sway * (0.65 + 1.3 * u) * wave.sin()
+        let roll: f32 = spin * (1.0 - 0.83 * u) * (1.0 + 0.4 * twist.sin())
+        // Let a compression run up the two sides of the crystal curl
+        // in turn, faster than the slow sway of its silhouette. Modulate
+        // whole folds by age so neighbouring dots stay together.
+        let fold: f32 = if flow > 0.0 {
+            (u * std.f32.TAU * 2.4 - t * flow + angle + 0.4 * wave.sin()).sin() * (4.0 * u * (1.0 - u))
+        } else {
+            0.0
+        }
+        let across: f32 = (drift + roll * (twist.cos() + 0.7 * fold)) * (1.0 - 0.84 * join)
+        let toward: f32 = roll * twist.sin()
+        // The dark fold runs down the heart of the plume. Draw the
+        // outer strand in and let it go pale as the two cross.
+        let core = strand == 0.0 && strands > 1
+        let base: f32 = size.0 + (size.1 - size.0) * u
+        let billow: f32 = 1.0 + 0.19 * (2.0 * twist + wave).sin() - 0.13 * fold
+        let skirt: f32 = if crystal { 0.35 } else { 1.2 }
+        // Keep a slim, pale ribbon winding around the darker heart of each
+        // capstone curl. The broad shoulder cloud already fills its base.
+        let (heart, edge) = if cap { (1.18f32, 0.62f32) } else { (1.57f32, 0.95f32) }
+        let width: f32 = if core { heart } else { edge }
+        let r: f32 = base * (skirt * spread + width * billow * (1.0 - 0.76 * u))
+        let fade: f32 = std.f32.min((u * 11.0), 1.0) * std.f32.pow((1.0 - power3(u)), 0.7)
+        let light: f32 = if !core { 1.0 } else if crystal { shade } else { shade * (0.60 + 0.4 * u) }
+        let col_tint = if cap { tint.lerp(VAPOUR.scale(0.52), 0.28) } else { tint }
+        let c = col_tint.lerp(VAPOUR, pale.0 + (pale.1 - pale.0) * u).scale(light)
+        let opacity: f32 = alpha * fade * (1.0 + 0.40 * fold) * if cap { 1.24 } else if core { 0.80 } else { 0.96 }
+        samples.push(Puff { at, across, toward, r, color: math.Vec4.new(c.x, c.y, c.z, opacity / every.to_f32()) })
+    }
+    // The wrap: dots on a shell `surround` out from what it wraps (an ellipsoid round its
+    // half-size), circling it slowly and drifting up into the column, each fading in and
+    // out on its own clock, so it sits in a cloud.
+    let wrap: u64 = std.f32.max(knob(tune, "wrap"), 0.0).to_u64() / every
+    let (gap, swirl, wrap_alpha, wrap_size) = (knob(tune, "surround") * s, knob(tune, "swirl"), knob(tune, "wrap-alpha"), knob(tune, "wrap-size") * s)
+    let (wrap_size, wrap_alpha) = if cap { (wrap_size * 2.05, wrap_alpha * 0.11) } else { (wrap_size, wrap_alpha) }
+    let shell = this.shell.add(math.Vec3.splat(gap))
+    let centre = this.at.sub(math.Vec3.Z.scale(this.shell.z))
+    let side = unit3(this.along.cross(math.Vec3.Z))
+    // A rim's arc: how much of it the cloud covers, centred over the top and turned that far
+    // towards the source's left (the painting's door glows over the top and down its left).
+    let (arc, arc_turn) = if rim { (rim_arc.0, rim_arc.1) } else { (std.f32.TAU, 0.0f32) }
+    for i in 0..wrap {
+        let u = (t / (life * 0.6) + mist_puffs_h(i, 1)).fract()
+        let a: f32 = mist_puffs_h(i, 2) * std.f32.TAU + t * swirl * (0.7 + 0.6 * mist_puffs_h(i, 3))
+        // Keep capstone shoulder mist above the underside so no pink collar glows beneath the stone.
+        let z: f32 = if cap { mist_puffs_h(i, 4) * 1.0 - 0.02 } else { mist_puffs_h(i, 4) * 2.0 - 1.0 }
+        let ring = (1.0 - z * z).sqrt()
+        let out: f32 = 1.0 + mist_puffs_h(i, 5) * if cap { 0.13 } else { 0.3 }
+        let r: f32 = wrap_size * (0.8 + 0.5 * mist_puffs_h(i, 8))
+        let (at, taper) = if rim {
+            // Round the edge along its arc, sliding along it and fainter towards its ends, a
+            // little either side of the edge, front to back.
+            let p: f32 = a / std.f32.TAU
+            let p: f32 = p - p.floor()
+            let a: f32 = std.f32.HALF_PI - arc_turn + (p - 0.5) * arc
+            let taper: f32 = if arc < std.f32.TAU - 0.01 { 1.0 - 0.8 * square((2.0 * p - 1.0)) } else { 1.0 }
+            // Out past the edge by most of its own radius, so the glow hugs the rim and the
+            // stone round it, not the disc's face (it is drawn towards the eye, below, so
+            // it never dips behind the stone and is cut off).
+            let round = this.along.scale(a.cos()).add(math.Vec3.Z.scale(a.sin()))
+            (centre.add(round.scale((shell.x + 0.6 * r)).scale((0.5 + 0.5 * out))).add(math.Vec3.Z.scale(gap).scale(u)), taper)
+        } else {
+            (centre.add(this.along.scale(shell.x).scale(a.cos()).add(side.scale(shell.y).scale(a.sin())).scale(ring).scale(out)).add(math.Vec3.Z.scale((shell.z * z * out + gap * u))), 1.0f32)
+        }
+        // Let the cloud pool on the upper shoulders, leaving clean air below the stone.
+        let taper: f32 = if cap {
+            std.f32.pow(std.f32.clamp(((z + 0.02) / 1.02), 0.0, 1.0), 0.8) * 1.35
+        } else {
+            taper
+        }
+        let fade: f32 = (u * std.f32.PI).sin() * taper
+        let dark: f32 = if mist_puffs_h(i, 6) < 0.4 { shade } else { 1.0 }
+        let wrap_tint = if cap { accent.lerp(VAPOUR.scale(0.56), 0.42) } else { accent }
+        let c = wrap_tint.lerp(VAPOUR, pale.0 + (pale.1 - pale.0) * 0.3 * mist_puffs_h(i, 7)).scale(dark)
+        // Round a rim, drawn towards the eye by more than its radius, so no dot dips behind
+        // the stone and is cut off, whichever way it is seen from.
+        let toward: f32 = if rim { 0.6 * r + shell.y * 0.4 * (z + 1.0) } else { 0.0 }
+        samples.push(Puff { at, across: 0.0, toward, r, color: math.Vec4.new(c.x, c.y, c.z, wrap_alpha * fade) })
+    }
+    samples
+}
+
+priv fn mist_puffs_h(i: u64, salt: u32) -> f32 { hash01(i.to_u32() * 0x2C1B + salt) }
+
+/// Committed settings from assets/tune.txt. Hosts may supply live values to
+/// tuned_with and puffs_with instead.
+pub fn ruin_knob(prefix: str, name: str) -> f32 {
+    match "$prefix.$name" {
+        "stone-ring.vapour.alpha" => 0.1725
+        "stone-ring.vapour.count" => 115.0
+        "stone-ring.vapour.strands" => 2.0
+        "stone-ring.vapour.rise" => 23.6
+        "stone-ring.vapour.linger" => 1.18
+        "stone-ring.vapour.life" => 9.0
+        "stone-ring.vapour.gather" => 16.35
+        "stone-ring.vapour.wrap" => 240.0
+        "stone-ring.vapour.wrap-alpha" => 0.235
+        "stone-ring.vapour.wrap-size" => 1.875
+        "stone-ring.vapour.surround" => 2.0
+        "stone-ring.vapour.swirl" => 0.25
+        "stone-ring.vapour.size-low" => 3.2
+        "stone-ring.vapour.size-high" => 4.2
+        "stone-ring.vapour.sway" => 2.2
+        "stone-ring.vapour.spin" => 2.6
+        "stone-ring.vapour.lean" => 8.5
+        "stone-ring.vapour.curl" => 2.0
+        "stone-ring.vapour.pale-low" => 0.25
+        "stone-ring.vapour.pale-high" => 0.6
+        "stone-ring.vapour.shade" => 0.8
+        "harbour-light.crystal.glow" => 1.14
+        "harbour-light.crystal.reach" => 1.05
+        "harbour-light.vapour.flow" => 3.1
+        "harbour-light.vapour.alpha" => 0.105
+        "harbour-light.vapour.count" => 300.0
+        "harbour-light.vapour.strands" => 2.0
+        "harbour-light.vapour.rise" => 19.0
+        "harbour-light.vapour.linger" => 1.15
+        "harbour-light.vapour.life" => 9.0
+        "harbour-light.vapour.gather" => 3.7
+        "harbour-light.vapour.wrap" => 0.0
+        "harbour-light.vapour.wrap-alpha" => 0.34
+        "harbour-light.vapour.wrap-size" => 1.6
+        "harbour-light.vapour.surround" => 0.0
+        "harbour-light.vapour.swirl" => 0.25
+        "harbour-light.vapour.size-low" => 1.06
+        "harbour-light.vapour.size-high" => 2.08
+        "harbour-light.vapour.sway" => 1.4
+        "harbour-light.vapour.spin" => 1.52
+        "harbour-light.vapour.lean" => 7.4
+        "harbour-light.vapour.curl" => 3.4
+        "harbour-light.vapour.pale-low" => 0.10
+        "harbour-light.vapour.pale-high" => 0.54
+        "harbour-light.vapour.shade" => 0.89
+        "shrine.vapour.alpha" => 0.085
+        "shrine.vapour.count" => 400.0
+        "shrine.vapour.strands" => 1.0
+        "shrine.vapour.rise" => 35.0
+        "shrine.vapour.linger" => 1.3
+        "shrine.vapour.life" => 29.0
+        "shrine.vapour.gather" => 0.0
+        "shrine.vapour.draw" => 0.86
+        "shrine.vapour.eye" => 21.0
+        "shrine.vapour.eye-alpha" => 0.88
+        "shrine.vapour.wave" => 1.65
+        "shrine.vapour.wave-length" => 18.0
+        "shrine.vapour.clump" => 4.0
+        "shrine.vapour.billow" => 1.45
+        "shrine.vapour.puff-curl" => 0.26
+        "shrine.vapour.wrap" => 50.0
+        "shrine.vapour.wrap-alpha" => 0.055
+        "shrine.vapour.wrap-size" => 2.4
+        "shrine.vapour.surround" => 0.15
+        "shrine.vapour.swirl" => 0.18
+        "shrine.vapour.arc" => 127.0
+        "shrine.vapour.arc-turn" => 0.0
+        "shrine.vapour.size-low" => 2.1
+        "shrine.vapour.size-high" => 5.3
+        "shrine.vapour.sway" => 0.65
+        "shrine.vapour.spin" => 0.48
+        "shrine.vapour.lean" => 1.0
+        "shrine.vapour.curl" => 2.0
+        "shrine.vapour.pale-low" => 0.15
+        "shrine.vapour.pale-high" => 0.52
+        "shrine.vapour.shade" => 1.0
+        "watchtower.vein.glow" => 2.0
+        "watchtower.vein.reach" => 1.0
+        _ => 0.0
+    }
+}
+
+/// 64 by 64 alpha plane for a white, linearly filtered vapour billboard.
+pub fn vapour_alpha() -> Vec<u8> {
+    let alpha: Vec<u8> = Vec.with_capacity(4096)
+    for y in 0..64 {
+        for x in 0..64 {
+            let p = math.Vec2.new(x.to_f32() + 0.5, y.to_f32() + 0.5).scale(2.0 / 64.0).sub(math.Vec2.ONE)
+            alpha.push((square(std.f32.max(1.0 - p.length_sq(), 0.0)) * 255.0).to_u8())
+        }
+    }
+    alpha
+}
+
+@derive(Copy, Eq)
+pub enum Brush {
+    Haze
+    Vapour
+}
+
+@derive(Copy)
+pub struct GlowDot {
+    pub depth: f32
+    pub at: math.Vec3
+    pub radius: f32
+    pub color: math.Vec4
+    pub brush: Brush
+}
+
+@derive(Copy)
+pub struct MapDot {
+    pub at: math.Vec2
+    pub radius: f32
+    pub color: math.Vec4
+    pub brush: Brush
+}
+
+priv const HALO_LAYERS: [(f32, f32, f32); 3] = [(1.0, 0.14, 0.0), (0.82, 0.26, 0.0), (0.65, 0.45, 0.05)]
+
+priv fn halo_pulse(seconds: f32, index: u64) -> f32 { 0.78 + 0.22 * (seconds * 0.8 + index.to_f32() * 1.7).sin() }
+
+priv fn crystal_piece(mist: [Mist]) -> Option<u64> {
+    for source in mist { if source.source == .Crystal { return source.follow } }
+    .None
+}
+
+/// Map pixels relative to the body anchor. Draw the first group behind
+/// the floating pieces and the second over them.
+pub fn MapEffects.dots(fx: MapEffects, seconds: f32, zoom: f32) -> (Vec<MapDot>, Vec<MapDot>) {
+    let behind: Vec<MapDot> = []
+    let front: Vec<MapDot> = []
+    let crystal = crystal_piece(fx.mist)
+    let k = UNIT * zoom
+    for i in 0..fx.halos.len() {
+        let h = fx.halos[i]
+        let (strength, radius) = h.tuned()
+        let at = landmark_screen(h.at, zoom)
+        if crystal is .Some(piece) {
+            let alpha = std.f32.min(halo_pulse(seconds, 0) * strength, 1.0)
+            behind.push(MapDot {
+                at: at.add(math.Vec2.Y.scale(fx.lift(piece, seconds, zoom))),
+                radius: radius * k, color: fx.accent.extend(alpha), brush: .Vapour,
+            })
+        } else {
+            let pulse = halo_pulse(seconds, i)
+            for (size, alpha, white) in HALO_LAYERS {
+                front.push(MapDot {
+                    at, radius: radius * size * (0.94 + 0.06 * pulse) * k,
+                    color: mix3(fx.accent, math.Vec3.ONE, white).extend(std.f32.min(alpha * pulse * strength, 0.9)),
+                    brush: .Haze,
+                })
+            }
+        }
+    }
+    for mist in fx.mist {
+        let lift: f32 = if mist.follow is .Some(i) { fx.lift(i, seconds, zoom) } else { 0.0 }
+        for puff in mist.puffs(seconds, 2, fx.accent) {
+            let at = landmark_screen(puff.at, zoom).add(math.Vec2.new(puff.across * k, lift))
+            let above = std.f32.clamp((puff.at.z - mist.at.z) / mist.shell.z, 0.0, 1.0)
+            let (size, opacity): (f32, f32) = match mist.source {
+                .Capstone => (1.16 - 0.22 * above, 0.65 + 2.9 * above)
+                .Rim => (1.12, (1.0 + 1.65 * above) * mist.arch_visibility(puff.at))
+                .Crystal => (1.1, 0.9 + 1.35 * above)
+            }
+            let color = puff.color
+            color.w = std.f32.min(color.w * opacity, 1.0)
+            front.push(MapDot { at, radius: puff.r * k * size, color, brush: .Vapour })
+        }
+    }
+    (behind, front)
+}
+
+/// Camera-facing billboards in walk coordinates. Sort by depth with other
+/// translucent geometry. A portrait omits the distance boost.
+pub fn RuinModel.dots(m: RuinModel, frame: math.Mat4, seconds: f32, eye: math.Vec3, toward: math.Vec3, right: math.Vec3, walk: bool) -> Vec<GlowDot> {
+    let dots: Vec<GlowDot> = []
+    let crystal = crystal_piece(m.mist)
+    let source = if crystal is .Some(i) { m.floating[i].transform(frame, seconds) } else { frame }
+    for i in 0..m.halos.len() {
+        let h = m.halos[i]
+        let pulse = halo_pulse(seconds, i)
+        let at = source.transform_point3(h.at).add(toward.scale(0.4))
+        let d = at.distance(eye)
+        let start: f32 = if crystal.is_some() { 4.0 } else { 6.0 }
+        let far: f32 = if walk { std.f32.clamp((d / LANDMARK_STEP - start) / 4.0, 0.0, 1.0) } else { 0.0 }
+        let (strength, radius) = h.tuned()
+        let k = strength * (1.0 + 0.5 * far)
+        for j in 0..HALO_LAYERS.len() {
+            let (size, alpha, white) = HALO_LAYERS[j]
+            dots.push(GlowDot {
+                depth: d - 0.01 * j.to_f32(), at: at.add(toward.scale(0.03).scale(j.to_f32())),
+                radius: radius * size * (0.94 + 0.06 * pulse) * (1.0 + 0.3 * far),
+                color: mix3(m.accent, math.Vec3.ONE, white).extend(std.f32.min(alpha * pulse * k, 0.9)),
+                brush: .Haze,
+            })
+        }
+    }
+    for original in m.mist {
+        let mist = original.clone()
+        let plane = frame
+        if mist.follow is .Some(i) {
+            let piece = m.floating[i]
+            if mist.source == .Capstone {
+                mist.along = math.Quat.from_rotation_z(piece.turn * seconds).mul_vec3(mist.along)
+            }
+            let rise = bob_height(piece.bob, piece.phase, seconds)
+            plane = frame.mul(math.Mat4.from_translation(math.Vec3.Z.scale(rise)))
+        }
+        for puff in mist.puffs(seconds, 1, m.accent) {
+            let at = plane.transform_point3(puff.at).add(right.scale(puff.across)).add(toward.scale(puff.toward))
+            dots.push(GlowDot { depth: eye.sub(at).dot(toward), at, radius: puff.r, color: puff.color, brush: .Vapour })
+        }
+    }
+    dots
+}

@@ -1,0 +1,183 @@
+/// Inspection sheets in screen pixels. The caller supplies zoom, viewport,
+/// clock and input and draws the paintings, bakes, carrier and labels.
+namespace live3d
+
+pub fn display_phase(kind: sim.BuildingKind, angle: f32) -> f32 {
+    match kind {
+        .Bakery => bakery_phase(4)
+        .Well => well_phase(0)
+        .DigSite => dig_phase(3, 3)
+        _ => angle
+    }
+}
+
+/// Positive rows and pages move down. The wheel contributes at most one notch.
+pub fn lineup_scroll(offset: f32, wheel: f32, rows: f32, pages: f32, dt: f32, height: f32, viewport: f32) -> f32 {
+    let notch: f32 = if wheel == 0.0 { 0.0 } else { sign_of(wheel) * 80.0 }
+    let y = offset - notch + rows * (dt * 900.0) + pages * (viewport * 0.8)
+    std.f32.clamp(y, 0.0, std.f32.max(height - viewport, 0.0))
+}
+
+pub struct LineupCell {
+    pub label: str
+    pub node: math.Vec2
+    pub label_at: math.Vec2
+    pub scale: f32
+    pub item: LineupItem
+}
+
+@derive(Copy, Eq)
+pub enum LineupItem {
+    Building { kind: sim.BuildingKind, painted: bool, phase: f32 }
+    Dig { tier: u8, stage: u64, phase: f32 }
+    Painting { kind: Painting }
+    Nature { index: u64, soil: bool }
+}
+
+@derive(Copy, Eq)
+pub enum Painting { Oak, Pine, Stones, Wheat }
+
+pub struct Lineup {
+    pub cells: Vec<LineupCell> = []
+    pub carriers: Vec<math.Vec2> = []
+    /// Unscrolled extent, for lineup_scroll.
+    pub height: f32 = 0.0
+}
+
+pub fn lineup_diamond(node: math.Vec2, half: f32) -> [math.Vec2; 4] {
+    let x = math.Vec2.X.scale(half * 1.414)
+    let y = math.Vec2.Y.scale(half * 0.707)
+    [node.sub(x), node.add(y), node.add(x), node.sub(y)]
+}
+
+/// Model-space animal position and heading, before the sprite projects them.
+pub fn lineup_animal(pen: Pen, index: u64, young: bool) -> (math.Vec2, math.Vec2) {
+    let size = pen.hi.sub(pen.lo)
+    let along = if size.y > size.x { math.Vec2.X } else { math.Vec2.Y }
+    let across = math.Vec2.new(along.y, along.x)
+    let width = std.f32.min(size.x, size.y)
+    let side: f32 = if young { -1.0 } else { 1.0 }
+    let at = pen.lo.add(pen.hi).scale(0.5).add(across.scale(side * width * 0.22)).add(along.scale(side * 0.8))
+    (at, if (index % 2 == 0) == young { along } else { along.neg() })
+}
+
+pub fn lineup(screen: math.Vec2, zoom: f32, only: [sim.BuildingKind], scroll: f32, seconds: f32) -> Lineup {
+    if only.len() == 1 && only[0] == .DigSite { return dig_lineup(screen, zoom) }
+    let kinds = selected(BAKE_ORDER, { k => only.is_empty() || has(only, k) })
+    let big: f32 = 0.0
+    for kind in kinds { big = std.f32.max(big, footprint_half(kind.size()) * UNIT * zoom) }
+    let left = big * 2.0 + 40.0
+    let node = math.Vec2.new(left, big * 3.0 + 20.0 - scroll)
+    let sheet = Lineup {}
+    for kind in kinds {
+        let half = footprint_half(kind.size()) * UNIT * zoom
+        if node.x > left && node.x + half * 6.0 > screen.x {
+            node = math.Vec2.new(left, node.y + big * 4.6)
+        }
+        let phase = display_phase(kind, seconds * 3.6)
+        for painted in [true, false] {
+            let label = if painted { "painted" } else { "live" }
+            sheet.cells.push(LineupCell {
+                label: "$kind $label", node, scale: zoom,
+                label_at: math.Vec2.new(node.x - 60.0, node.y + half + 24.0),
+                item: .Building { kind, painted, phase },
+            })
+            sheet.carriers.push(node.add(math.Vec2.X.scale(half * 1.414 + 8.0 * zoom)))
+            node.x += half * 3.6
+        }
+        node.x += half * 0.6
+    }
+    sheet.height = node.y + big * 1.2 + 40.0 + scroll
+    sheet
+}
+
+/// Dig labels are centred horizontally on label_at.
+pub fn dig_lineup(screen: math.Vec2, zoom: f32) -> Lineup {
+    let sheet = Lineup { height: screen.y }
+    let w = screen.x / DIG_STAGES.to_f32()
+    let h = screen.y / DIG_TIERS.to_f32()
+    for row in 0..DIG_TIERS {
+        let tier = (row + 1).to_u8()
+        for stage in 0..DIG_STAGES {
+            let name = ["Posted", "Shoring", "Find", "Signed"][stage]
+            let x = w * (stage.to_f32() + 0.5)
+            let y = h * row.to_f32()
+            sheet.cells.push(LineupCell {
+                label: "$tier   $name", node: math.Vec2.new(x, y + h * 0.66), scale: zoom,
+                label_at: math.Vec2.new(x, y + 20.0),
+                item: .Dig { tier, stage, phase: dig_phase(tier, stage) },
+            })
+        }
+    }
+    sheet
+}
+
+priv fn nature_cell(mut sheet: Lineup, mut node: math.Vec2, width: f32, zoom: f32, label: str, item: LineupItem) {
+    let step = 30.0 * zoom
+    if node.x + step > width { node = math.Vec2.new(step, node.y + 44.0 * zoom) }
+    sheet.cells.push(LineupCell {
+        label: label.clone(), node, label_at: node.add(math.Vec2.new(-26.0, 12.0 * zoom)),
+        scale: if item == (.Painting { kind: .Stones }) { zoom * 1.19 } else { zoom }, item,
+    })
+    node.x += step
+}
+
+pub fn nature_lineup(width: f32, zoom: f32, scroll: f32) -> Lineup {
+    let sheet = Lineup {}
+    let step = 30.0 * zoom
+    let node = math.Vec2.new(step, 34.0 * zoom - scroll)
+    sheet.carriers.push(node)
+    node.x += step * 0.6
+    for species in [TreeSpecies.Oak, TreeSpecies.Pine] {
+        let name = if species == .Oak { "oak" } else { "pine" }
+        let count = if species == .Oak { OAKS } else { PINES }
+        nature_cell(mut sheet, mut node, width, zoom, "$name painted", .Painting { kind: if species == .Oak { .Oak } else { .Pine } })
+        for v in 0..=count {
+            let young = v == count
+            let label = if young { "young $name" } else { "$name $v" }
+            let index = tree(species, if young { 0 } else { v }, young)
+            nature_cell(mut sheet, mut node, width, zoom, label, .Nature { index, soil: false })
+        }
+    }
+    node = math.Vec2.new(step, node.y + 44.0 * zoom)
+    sheet.carriers.push(node)
+    node.x += step * 0.6
+    nature_cell(mut sheet, mut node, width, zoom, "stones painted", .Painting { kind: .Stones })
+    for shape in 0..STONE_SHAPES {
+        for i in 0..STONE_SIZES {
+            let size = STONE_SIZES - 1 - i
+            let item = LineupItem.Nature { index: stones(shape, size), soil: false }
+            nature_cell(mut sheet, mut node, width, zoom, "heap $shape/$size", item)
+        }
+    }
+    node = math.Vec2.new(step, node.y + 30.0 * zoom)
+    nature_cell(mut sheet, mut node, width, zoom, "wheat painted", .Painting { kind: .Wheat })
+    for stage in 0..FIELD_STAGES {
+        let item = LineupItem.Nature { index: field(stage), soil: true }
+        nature_cell(mut sheet, mut node, width, zoom, "field $stage", item)
+    }
+    sheet.height = node.y + 20.0 * zoom + scroll
+    sheet
+}
+
+pub fn ruin_slug(kind: sim.RuinKind) -> str {
+    match kind {
+        .Watchtower => "highland-watchtower"
+        .HarbourLight => "lakeshore-harbour-light"
+        .Shrine => "woodland-shrine"
+        .StoneRing => "meadow-stone-ring"
+    }
+}
+
+/// --ruins matches substrings of the painting slug. Only an explicit
+/// "portal" requests the three portal portraits.
+pub fn ruin_lineup(names: [str]) -> (Vec<sim.RuinKind>, Vec<PortalArt>) {
+    let kinds: Vec<sim.RuinKind> = []
+    let portals: Vec<PortalArt> = []
+    for kind in sim.RUIN_KINDS {
+        let slug = ruin_slug(kind)
+        if names.is_empty() || any_match(names, { n => slug.contains(std.text.lower(n)) }) { kinds.push(kind) }
+    }
+    if any_match(names, { n => std.text.lower(n) == "portal" }) { portals = [.Arch, .Oval, .Dormant] }
+    (kinds, portals)
+}

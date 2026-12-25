@@ -1,0 +1,241 @@
+namespace live3d
+
+// The headquarters arch and the smaller ruin portals. Local x spans the road, y runs through it.
+// Both faces carry the same jewel. The opening itself is empty, even during cooldown.
+@derive(Copy, Eq)
+pub enum PortalArt {
+    Arch
+    Dormant
+    Oval
+}
+
+pub fn PortalArt.geometry(this: PortalArt, ground: (math.Vec2) -> f32) -> Geo {
+    // Keep tufts and paving from stretching the shadow across a cliff.
+    // Generated heights span (31 - 2) * 1.3 plus 1.3 for the water bed.
+    match this {
+        PortalArt.Arch => portal_arch({ p => portal_grade(p, ground) })
+        _ => oval_model(this == PortalArt.Oval, { p => portal_grade(p, ground) })
+    }
+}
+
+priv fn portal_grade(p: math.Vec2, ground: (math.Vec2) -> f32) -> f32 { std.f32.clamp(ground(p), -40.0, 40.0) }
+
+priv const SPRING: f32 = 7.4
+priv const OCHRE: math.Vec3 = math.Vec3.new(1.24, 1.14, 1.16)
+
+/// Cut the stones like the harbour masonry. The shrine's flecked brownstone,
+/// tinted ochre here, keeps some reflected light in the deep joints.
+priv fn portal_stone(mut g: Geo, shade: f32, rings: [(math.Vec2, math.Vec2, f32, math.Vec2, f32)]) {
+    let first = g.vertices.len()
+    harbour_block(mut g, Mat.Brownstone, shade, rings, 0.8)
+    harbour_tint(mut g, first, OCHRE)
+}
+
+/// Build each wedge upright, wider at its head, then swing it into place.
+priv fn arch(mut g: Geo, mut rng: Rng) {
+    for i in 0..9 {
+        let key = i == 4
+        let (lo, hi, depth, cut, shade) = if key {
+            (8.55f32, 15.18f32, 2.26f32, 0.28f32, 1.08f32)
+        } else {
+            (9.42f32, rng.range(13.10f32, 13.62f32), rng.range(1.96f32, 2.10f32), rng.range(0.16f32, 0.27f32), rng.range(0.91f32, 1.05f32))
+        }
+        let rake = math.Vec2.new(rng.range(-0.06, 0.06), rng.range(-0.05, 0.05))
+        let first = g.vertices.len()
+        portal_stone(
+            mut g,
+            shade,
+            [
+                portal_wedge(lo, cut, math.Vec2.ZERO, key, depth),
+                portal_wedge(lo + cut, 0.0, math.Vec2.ZERO, key, depth),
+                portal_wedge(hi - cut, 0.0, rake, key, depth),
+                portal_wedge(hi, cut, rake, key, depth),
+            ],
+        )
+        let angle: f32 = std.f32.PI * (i.to_f32() + 0.5) / 9.0
+        let rotate = math.Quat.from_rotation_y(std.f32.PI * 0.5 - angle)
+        for vi in first..g.vertices.len() {
+            let v = g.vertices[vi]
+            // Bow the exposed crown. Leave the key's lower edge straight.
+            let p = position(v)
+            let bow: f32 = if key { 0.035 * (p.z - lo) / (hi - lo) } else { 0.5 / p.z }
+            set_position(mut v, math.Vec3.Z.scale(SPRING).add(rotate.mul_vec3(p.sub(math.Vec3.Z.scale((bow * p.x * p.x))))))
+            let n = normal(v)
+            let bent = n.add(math.Vec3.X.scale((2.0 * bow * p.x * n.z)))
+            set_normal(mut v, rotate.mul_vec3(unit3(bent)))
+            g.vertices[vi] = v
+        }
+    }
+}
+
+priv fn portal_wedge(r: f32, inset: f32, tilt: math.Vec2, key: bool, depth: f32) -> (math.Vec2, math.Vec2, f32, math.Vec2, f32) {
+    let width: f32 = r * (std.f32.PI / 18.0).tan() + if key { (r - 11.0) * 0.08 } else { 0.0 }
+    (math.Vec2.ZERO, math.Vec2.new(width, depth).sub(math.Vec2.splat(inset)), r, tilt, 0.17 + inset * 0.32)
+}
+
+/// A thread of turquoise along each lip of a stone lining. Slope the
+/// return back into the arch so it clears the chamfers on the stone faces.
+priv fn inlay(mut g: Geo, feet: [f32; 2]) {
+    let path: Vec<(math.Vec2, f32)> = [(math.Vec2.X, feet[0])]
+    for i in 0..=36 {
+        path.push((from_angle(std.f32.PI * i.to_f32() / 36.0), SPRING))
+    }
+    path.push((math.Vec2.NEG_X, feet[1]))
+    g.one_part({ g =>
+        for idx_pair in 0..path.len() - 1 {
+            let pair = [path[idx_pair], path[idx_pair + 1]]
+            let mid = unit2(pair[0].0.add(pair[1].0))
+            let inward = math.Vec3.new(-mid.x, 0.0, -mid.y)
+            for side in [-1.0f32, 1.0f32] {
+                let front = math.Vec3.Y.scale(side)
+                for (mat, tone, n, r0, y0, r1, y1) in [
+                    (Mat.Brownstone, 0.89f32, inward, 8.76f32, 0.0f32, 8.76f32, 1.48f32),
+                    (Mat.RuneCyan, 0.87, unit3(inward.add(front)), 8.76, 1.48, 9.10, 1.70),
+                    (Mat.Brownstone, 0.9, unit3(front.add(inward.scale(0.6))), 9.10, 1.70, 9.96, 1.18),
+                ] {
+                    let first = g.vertices.len()
+                    face_to(
+                        mut g,
+                        mat,
+                        tone,
+                        n,
+                        [
+                            inlay_at(0, r0, side * y0, pair),
+                            inlay_at(0, r1, side * y1, pair),
+                            inlay_at(1, r1, side * y1, pair),
+                            inlay_at(1, r0, side * y0, pair),
+                        ],
+                    )
+                    if mat == Mat.Brownstone { harbour_tint(mut g, first, OCHRE) }
+                }
+            }
+        }
+    })
+}
+
+priv fn inlay_at(i: u64, radius: f32, depth: f32, pair: [(math.Vec2, f32); 2]) -> math.Vec3 {
+    let (d, z) = pair[i]
+    math.Vec3.new(d.x * radius, depth, z + d.y * radius)
+}
+
+priv fn portal_arch(ground: (math.Vec2) -> f32) -> Geo {
+    let g = Geo.new()
+    let rng = Rng.new(52)
+    let feet: [f32; 2] = [0.0; 2]
+    let entries = [1.0f32, -1.0f32]
+    for i in 0..entries.len() {
+        let side = entries[i]
+        let x: f32 = 11.45 * side
+        let c = math.Vec2.new(x, 0.0)
+        let foot = std.f32.clamp(ground(c), -2.0, 1.65)
+        feet[i] = foot + 1.35
+        // Splay the base into the slope and vary the bottom course to meet it.
+        portal_stone(
+            mut g,
+            0.99,
+            [
+                portal_arch_ring(2.85, foot - 3.0, c),
+                portal_arch_ring(2.85, foot + 0.46, c),
+                portal_arch_ring(2.43, foot + 1.84, c),
+                portal_arch_ring(2.22, foot + 1.99, c),
+            ],
+        )
+        let joint: f32 = 3.65 + foot * 0.58
+        let tilt = math.Vec2.new(side * 0.06, -0.035)
+        for (lo, hi, w, bevel, tone, bottom, top) in [
+            (foot + 1.97f32, joint, 2.10f32, 0.15f32, 0.96f32, math.Vec2.ZERO, tilt),
+            (joint, 5.38f32, 2.08f32, 0.17f32, 1.01f32, tilt, math.Vec2.ZERO),
+            (6.18f32, SPRING, 2.45f32, 0.16f32, 1.08f32, math.Vec2.ZERO, math.Vec2.ZERO),
+        ] {
+            portal_stone(mut g, tone, [
+                portal_arch_course(w - bevel, lo, bottom, side, c, w),
+                portal_arch_course(w, lo + bevel, bottom, side, c, w),
+                portal_arch_course(w, hi - bevel, top, side, c, w),
+                portal_arch_course(w - bevel, hi, top, side, c, w),
+            ])
+        }
+        harbour_block(
+            mut g,
+            Mat.Gold,
+            0.99,
+            [portal_arch_ring(2.09, 5.38, c), portal_arch_ring(2.21, 5.50, c), portal_arch_ring(2.21, 6.06, c), portal_arch_ring(2.09, 6.18, c)],
+            0.86,
+        )
+        for y in [-1.0f32, 1.0f32] {
+            for (dx, dy, h) in [(0.45f32, 2.87f32, 2.05f32), (1.62f32, 2.85f32, 2.45f32), (2.78f32, 1.45f32, 2.35f32)] {
+                let p = math.Vec2.new(x + side * dx, y * dy)
+                let first = g.vertices.len()
+                tuft(mut g, mut rng, p.extend(ground(p) - 0.04), h, 15.0)
+                // Stand the grass up along the plinth within the shallow footprint.
+                for vi in first..g.vertices.len() {
+                    let v = g.vertices[vi]
+                    v.y = p.y + (v.y - p.y) * 0.7
+                    g.vertices[vi] = v
+                }
+                harbour_tint(mut g, first, math.Vec3.new(1.05, 1.35, 1.15))
+            }
+        }
+    }
+    arch(mut g, mut rng)
+    inlay(mut g, feet)
+    let diamond: [math.Vec2; 4] = [math.Vec2.Y, math.Vec2.X, math.Vec2.NEG_Y, math.Vec2.NEG_X]
+    let centre = math.Vec2.new(0.0, 18.97)
+    let frame: [math.Vec2; 4] = map4(diamond, { p => centre.add(p.mul(math.Vec2.new(1.77, 2.54))) })
+    let first = g.vertices.len()
+    prism_bevel(mut g, Mat.Gold, 1.0, frame, (4.98, 0.0), [], 0.15)
+    for vi in first..g.vertices.len() {
+        let v = g.vertices[vi]
+        v.y += 2.49
+        g.vertices[vi] = v
+    }
+    for side in [-1.0f32, 1.0f32] {
+        let rim: [math.Vec3; 4] = map4(diamond, { p =>
+            let q = centre.add(p.mul(math.Vec2.new(1.40, 2.00)))
+            math.Vec3.new(q.x, side * 2.48, q.y)
+        })
+        let tip = math.Vec3.new(-0.2, side * 3.04, 18.98)
+        g.one_part({ g =>
+            let entries = [0.83f32, 0.58f32, 0.98f32, 1.45f32]
+            for i in 0..entries.len() {
+                let tone = entries[i]
+                let (a, b) = (rim[i], rim[(i + 1) % 4])
+                let n = unit3(a.sub(tip).cross(b.sub(tip))).scale(side)
+                face_to(mut g, Mat.RuneCyan, tone, n, [a, b, tip])
+            }
+        })
+    }
+    g
+}
+
+priv fn portal_arch_ring(r: f32, z: f32, c: math.Vec2) -> (math.Vec2, math.Vec2, f32, math.Vec2, f32) {
+    (c, math.Vec2.splat(r), z, math.Vec2.ZERO, 0.18)
+}
+
+priv fn portal_arch_course(r: f32, z: f32, slope: math.Vec2, side: f32, c: math.Vec2, w: f32) -> (math.Vec2, math.Vec2, f32, math.Vec2, f32) {
+    let shift: f32 = std.f32.max((w - 2.12f32), 0.0) * side
+    (c.add(math.Vec2.X.scale(shift)), math.Vec2.splat(r), z, slope, 0.16)
+}
+
+/// One map symbol in the house camera, so even an east-west gateway shows its opening.
+pub fn portal_for_map(kind: PortalArt) -> Model {
+    // The thin thread would be less than one pixel at map zoom. Give it
+    // a broader stroke and turn the seal towards the house camera.
+    let geo = match kind {
+        PortalArt.Arch => portal_arch({ _ => 0.0 })
+        _ => {
+            let g = oval_base(kind == PortalArt.Oval, { _ => 0.0 })
+            if kind == PortalArt.Oval { oval_loop_of_light(mut g, 2.4) }
+            let turn = math.Quat.from_rotation_z(-std.f32.PI / 5.0)
+            for v in mut g.vertices {
+                set_position(mut v, turn.mul_vec3(position(v)))
+                set_normal(mut v, turn.mul_vec3(normal(v)))
+            }
+            g
+        }
+    }
+    for v in mut geo.vertices {
+        set_position(mut v, position(v).scale(MAP_SCALE))
+        v.z = std.f32.max(v.z, -0.2)
+    }
+    Model { geo, fine: kind != PortalArt.Arch }
+}

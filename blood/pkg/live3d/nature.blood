@@ -290,6 +290,10 @@ pub fn leaf_box(mut g: Geo, o: math.Vec3, axes: [math.Vec3; 3], rgb: math.Vec3, 
 /// `under` to `top`, its sides greener than its top. On the map, blocks round the far side
 /// (never seen) are left out.
 pub fn cube_crown(look: Look, mut g: Geo, mut rng: Rng, centre: math.Vec3, rx: f32, rz: f32, s: f32, palette: (math.Vec3, math.Vec3)) {
+    crown_blocks(look, mut g, mut rng, centre, rx, rz, s, palette, from_angle)
+}
+
+priv fn crown_blocks(look: Look, mut g: Geo, mut rng: Rng, centre: math.Vec3, rx: f32, rz: f32, s: f32, palette: (math.Vec3, math.Vec3), direction: f32 -> math.Vec2) {
     let (under, top) = palette
     let block: f32 = s * 2.0
     let (hx, hz) = (rx - block * 0.6f32, rz - block * 0.6f32)
@@ -313,7 +317,7 @@ pub fn cube_crown(look: Look, mut g: Geo, mut rng: Rng, centre: math.Vec3, rx: f
         let dz: f32 = 1.0 - 2.0 * (i.to_f32() + 0.5) / n.to_f32()
         let ring = std.f32.max((1.0 - dz * dz), 0.0).sqrt()
         let ang: f32 = turn + i.to_f32() * golden + rng.range(-0.15, 0.15)
-        let dir = math.Vec3.new(ang.cos() * ring, ang.sin() * ring, dz)
+        let dir = direction(ang).scale(ring).extend(dz)
         if look == Look.Map && dir.dot(view) < -0.4 { continue }
         let on = math.Vec3.new(dir.x * rx, dir.y * rx, dir.z * rz)
         let normal = unit3(math.Vec3.new(on.x / (rx * rx), on.y / (rx * rx), on.z / (rz * rz)))

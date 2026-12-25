@@ -8,7 +8,7 @@ pub fn model(kind: sim.BuildingKind, hq_size: sim.Size) -> Option<Model> {
 }
 
 /// A map building or live windmill tower. The mill's two moving meshes are
-/// hub-local and share rotor_transform. DigSite will supply its own ground cover.
+/// hub-local and share rotor_transform. DigSite supplies its own ground cover.
 pub fn building_model(kind: sim.BuildingKind, hq_size: sim.Size) -> Option<Model> {
     let m = match kind {
         .Bakery => bakery()
@@ -35,7 +35,7 @@ pub fn building_model(kind: sim.BuildingKind, hq_size: sim.Size) -> Option<Model
         .Mint => mint()
         .Headquarters => castle(hq_size == .Castle)
         .WorksOffice => works_office()
-        .DigSite => return .None
+        .DigSite => dig()
         .Mill => mill()
     }
     let size = if kind == .Headquarters { hq_size } else { kind.size() }
@@ -52,36 +52,38 @@ pub fn building_model(kind: sim.BuildingKind, hq_size: sim.Size) -> Option<Model
     .Some(m)
 }
 
+/// Also the inspection sheet order. The mill is drawn live.
+pub const BAKE_ORDER: [sim.BuildingKind; 25] = [
+    .Bakery,
+    .Forester,
+    .Woodcutter,
+    .Sawmill,
+    .Toolmaker,
+    .Storehouse,
+    .Quarry,
+    .Fisher,
+    .Hunter,
+    .Well,
+    .Farm,
+    .PigFarm,
+    .Slaughterhouse,
+    .Brewery,
+    .DonkeyBreeder,
+    .CoalMine,
+    .IronMine,
+    .GoldMine,
+    .GraniteMine,
+    .IronSmelter,
+    .Armory,
+    .Mint,
+    .Headquarters,
+    .WorksOffice,
+    .DigSite,
+]
+
 pub fn models(hq_size: sim.Size) -> Vec<(sim.BuildingKind, Model)> {
     let result: Vec<(sim.BuildingKind, Model)> = []
-    let order: [sim.BuildingKind; 25] = [
-        .Bakery,
-        .Forester,
-        .Woodcutter,
-        .Sawmill,
-        .Toolmaker,
-        .Storehouse,
-        .Quarry,
-        .Fisher,
-        .Hunter,
-        .Well,
-        .Farm,
-        .PigFarm,
-        .Slaughterhouse,
-        .Brewery,
-        .DonkeyBreeder,
-        .CoalMine,
-        .IronMine,
-        .GoldMine,
-        .GraniteMine,
-        .IronSmelter,
-        .Armory,
-        .Mint,
-        .Headquarters,
-        .WorksOffice,
-        .DigSite,
-    ]
-    for kind in order {
+    for kind in BAKE_ORDER {
         if model(kind, hq_size) is .Some(m) { result.push((kind, m)) }
     }
     result

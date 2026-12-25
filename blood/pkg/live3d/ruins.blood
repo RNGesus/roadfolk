@@ -1,0 +1,283 @@
+namespace live3d
+
+// The four landmark ruins (docs/ruins.md), modelled from their front paintings in
+// `docs/concepts/ruins/`, with the backs designed from the back views. Monolithic foreign
+// stone in the house style, one impossible touch each (pieces floating above the stone) and
+// one cool accent each (a glowing seam, a glowing crystal, vapour rising into the sky).
+//
+// Model space as for the buildings: +x is the front left on the map, +y the front right, z up,
+// the ruin's centre node at the origin. Units are the walk's (a settler is about 5.5 units tall,
+// a grown tree about 17–23). The ground under a ruin is never quite level, so every model
+// reaches well below z = 0 and is sunk to the lowest ground under it.
+//
+// The floating pieces are separate geometry with a pivot, so the walk turns and bobs them
+// with a transform. The glow halos and vapour use the accent colour.
+
+pub struct RuinModel {
+    pub geo: Geo
+    pub floating: Vec<Floating>
+    pub accent: math.Vec3
+    pub halos: Vec<Halo>
+    pub mist: Vec<Mist>
+    pub height: f32
+}
+
+/// The radius in walk units represented by the concept painting's island. This is the
+/// lineup's art calibration, independent of how much ground the simulation reserves.
+pub fn painted_island_radius(kind: sim.RuinKind) -> f32 {
+    match kind {
+        sim.RuinKind.StoneRing => 45.0
+        _ => 27.0
+    }
+}
+
+/// The slab was drawn in painting coordinates. Put its axis through the
+/// landmark node before turning the entire shrine into model space.
+priv fn shrine_point(p: math.Vec2) -> math.Vec2 {
+    rotate2(from_angle(HARBOUR_TURN), p.sub(SHRINE_ORIGIN))
+}
+
+pub fn shrine_gate() -> math.Vec2 {
+    shrine_point(math.Vec2.new(SHRINE_AXIS, SHRINE_FRONT))
+}
+
+priv fn shrine_trail_x(y: f32) -> f32 {
+    // Meander out in the meadow and straighten between the jambs.
+    SHRINE_AXIS + 0.7 * (y * 0.16).sin() * std.f32.clamp((y / 12.0), 0.0, 1.0)
+}
+
+/// The worn dirt track at the shrine, as the walk lays it over its ground (model space, turned):
+/// (middle, half width) every 2 units from well out in front, up to the door, through it and a
+/// little way into the yard, wandering a touch, widest before the door and thinning out at
+/// both ends. The model's own floor wears the same track (see [`shrine`]).
+pub fn shrine_track() -> Vec<(math.Vec2, f32)> {
+    // End the approach at the delivery flag two rows in front of the shrine.
+    generate_range(0, 27, { i =>
+        let y: f32 = SHRINE_TRACK_END - i.to_f32() * 2.0
+        let x = shrine_trail_x(y)
+        let half: f32 = 2.0 + 1.2 * std.f32.clamp(((y - 2.0) / 22.0), 0.0, 1.0)
+        // The front end frays out over a long stretch into the grass, not a blunt stop.
+        let (front, back) = (std.f32.clamp(((SHRINE_TRACK_END - y) / 12.0), 0.0, 1.0), std.f32.clamp(((y + 18.0) / 6.0), 0.0, 1.0))
+        let ends: f32 = front * front * (3.0 - 2.0 * front) * back
+        (shrine_point(math.Vec2.new(x, y)), half * (0.3 + 0.7 * ends))
+    })
+}
+
+priv const SHRINE_TRACK_END: f32 = 34.0
+
+/// Impassable circles in model space. The centre of the stone ring stays open.
+pub fn colliders(kind: sim.RuinKind) -> Vec<(math.Vec2, f32)> {
+    match kind {
+        sim.RuinKind.Watchtower => [
+            (math.Vec2.ZERO, 14.0),
+            (math.Vec2.new(12.0, -12.0), 5.0),
+            (math.Vec2.new(-12.0, 12.0), 5.0),
+            (math.Vec2.new(6.0, -15.0), 4.0),
+            (math.Vec2.new(-15.0, 6.0), 3.6),
+            (math.Vec2.new(-2.0, 16.0), 3.6),
+            (math.Vec2.new(14.0, -4.0), 3.2),
+            (math.Vec2.new(-13.0, -4.0), 3.6),
+            (math.Vec2.new(-9.0, -13.0), 3.6),
+            (math.Vec2.new(0.0, -16.0), 3.2),
+        ]
+        sim.RuinKind.StoneRing => chained(
+            mapped(uprights(), { u => (ring_spot(u.angle, u.r), std.f32.max(u.half.x, u.half.y) * 0.85) }),
+            mapped(FALLEN, { f => (ring_spot(f.0, f.1), std.f32.max(f.3.x, f.3.y) * 0.45) }),
+        )
+        sim.RuinKind.HarbourLight => {
+            let turn = from_angle(HARBOUR_TURN)
+            let out: Vec<(math.Vec2, f32)> = [
+                (rotate2(turn, math.Vec2.new(HARBOUR_LEFT + 6.6, -HARBOUR_BACK)), 6.4),
+                (rotate2(turn, math.Vec2.new(HARBOUR_LEFT - 6.6, -HARBOUR_BACK)), 6.4),
+            ]
+            append(
+                mut out,
+                map9([-19.0f32, -14.0f32, -9.0f32, -4.0f32, 1.0f32, 6.0f32, 11.0f32, 16.0f32, 20.0f32], { y => (math.Vec2.new(QUAY_X, y), 2.8f32) }),
+            )
+            append(mut out, map2([1.0f32, 6.0f32], { x => (math.Vec2.new(x, QUAY_Y), 2.8f32) }))
+            out
+        }
+        sim.RuinKind.Shrine => {
+            // The slab's two legs (the opening between them is the way into the yard), the
+            // blocks against its right side and the outcrops round it, the boulders, and the
+            // wall ring.
+            let mid: f32 = SHRINE_FRONT - 3.5
+            let out: Vec<(math.Vec2, f32)> = flat_map(
+                [10.7f32, -2.3f32],
+                { x => mapped([1.3f32, 3.6f32, 5.9f32, 8.2f32, 10.3f32], { d => (math.Vec2.new(x, SHRINE_FRONT - d), 1.5f32) }) },
+            )
+            out.push((math.Vec2.new(-5.6, mid + 0.5), 3.6))
+            out.push((math.Vec2.new(-9.8, mid - 3.3), 2.6))
+            append(mut out, mapped(SHRINE_BLOCKS, { entry =>
+                let (c, half) = (entry.0, entry.1)
+                (c, std.f32.max(half.x, half.y) * 0.95)
+            }))
+            append(mut out, mapped(SHRINE_BOULDERS, { entry =>
+                let (c, half) = (entry.0, entry.1)
+                (c, std.f32.max(half.x, half.y) * 0.8)
+            }))
+            out.push((SHRINE_LEDGE.0, 3.3))
+            append(mut out, mapped(shrine_wall(), { entry =>
+                let (c, _) = entry
+                (c, 1.7f32)
+            }))
+            mapped(out, { entry =>
+                let (c, r) = entry
+                (shrine_point(c), r)
+            })
+        }
+    }
+}
+
+/// A ruin's accent: the colour of its glowing stone (its `Grain.Rune` faces) and of the light
+/// round it (halos, mist and haze, 0..1).
+@derive(Copy)
+pub struct Accent {
+    pub rune: Mat
+    pub stone: [u8; 3]
+    pub light: math.Vec3
+}
+
+/// The accents of ruins of `kind`: the painted one first, then one for each repeat of the kind
+/// on a map (`sim.Ruin.variant`), each far from the others and from the other kinds' first.
+pub fn accents(kind: sim.RuinKind) -> [Accent; 2] {
+    match kind {
+        // Cyan, then spring green.
+        sim.RuinKind.Watchtower => [
+            accents_painted(Mat.RuneCyan, math.Vec3.new(0.36, 0.93, 0.89)),
+            accents_repeat(Mat.RuneCyan, [124, 240, 104], math.Vec3.new(0.52, 0.95, 0.42)),
+        ]
+        // Amber, then ice blue.
+        sim.RuinKind.HarbourLight => [
+            accents_painted(Mat.RuneAmber, math.Vec3.new(1.0, 0.56, 0.16)),
+            accents_repeat(Mat.RuneAmber, [112, 178, 250], math.Vec3.new(0.46, 0.72, 1.0)),
+        ]
+        // Violet, then rose.
+        sim.RuinKind.Shrine => [
+            accents_painted(Mat.RuneViolet, math.Vec3.new(0.66, 0.46, 0.88)),
+            accents_repeat(Mat.RuneViolet, [240, 84, 160], math.Vec3.new(0.92, 0.34, 0.62)),
+        ]
+        // Crimson, then emerald.
+        sim.RuinKind.StoneRing => [
+            accents_painted(Mat.RuneCrimson, math.Vec3.new(0.88, 0.22, 0.28)),
+            accents_repeat(Mat.RuneCrimson, [26, 128, 84], math.Vec3.new(0.24, 0.8, 0.52)),
+        ]
+    }
+}
+
+priv fn accents_painted(rune: Mat, light: math.Vec3) -> Accent { Accent { rune, stone: rgb_bytes(rune), light } }
+
+priv fn accents_repeat(rune: Mat, stone: [u8; 3], light: math.Vec3) -> Accent { Accent { rune, stone, light } }
+
+/// The accent of the `variant`th ruin of `kind` on a map (they take turns past the last).
+pub fn accent(kind: sim.RuinKind, variant: u8) -> Accent {
+    let all: [Accent; 2] = accents(kind)
+    all[variant.to_u64() % all.len()]
+}
+
+/// The model of the `variant`th ruin of `kind` on a map: the same stone, in its own accent.
+pub fn ruin_model(kind: sim.RuinKind, variant: u8) -> RuinModel {
+    ruin_on_ground(kind, variant, { _ => 0.0 }, { _ => .Some(0.0) })
+}
+
+/// Heights above the model floor, sampled in local coordinates. Sand follows
+/// the terrain down to the lake bed. Only foam needs the water level (None
+/// on dry land). The map bake and portraits use a flat datum for both.
+pub fn ruin_on_ground(kind: sim.RuinKind, variant: u8, ground: (math.Vec2) -> f32, lake: (math.Vec2) -> Option<f32>) -> RuinModel {
+    let m = match kind {
+        sim.RuinKind.Watchtower => watchtower(ground)
+        // Only the painted amber crystal has its turned-away facets sunk to mahogany: on the
+        // repeats' colours they read as dark wireframe.
+        sim.RuinKind.HarbourLight => harbour_light(accent(kind, variant).stone == rgb_bytes(Mat.RuneAmber), ground, lake)
+        sim.RuinKind.Shrine => shrine(ground)
+        sim.RuinKind.StoneRing => stone_ring(ground)
+    }
+    let accent = accent(kind, variant)
+    m.accent = accent.light
+    if accent.stone != rgb_bytes(accent.rune) {
+        // Every glowing face is the rune colour times its shade: scale each channel across.
+        let (from, to) = (rgb_bytes(accent.rune), accent.stone)
+        ruin_on_ground_recolour(mut m.geo, from, to)
+        for f in mut m.floating { ruin_on_ground_recolour(mut f.geo, from, to) }
+    }
+    m.height = ruin_on_ground_top(m.geo)
+    for f in m.floating { m.height = std.f32.max(m.height, ruin_on_ground_top(f.geo) + f.bob.0) }
+    m
+}
+
+priv fn ruin_on_ground_recolour(mut g: Geo, from: [u8; 3], to: [u8; 3]) {
+    for v in mut g.vertices {
+        if !(v.nw == Grain.Rune.code()) { continue }
+        v.r = std.f32.min((v.r.to_f32() * to[0].to_f32() / from[0].to_f32()).round(), 255.0).to_u8()
+        v.g = std.f32.min((v.g.to_f32() * to[1].to_f32() / from[1].to_f32()).round(), 255.0).to_u8()
+        v.b = std.f32.min((v.b.to_f32() * to[2].to_f32() / from[2].to_f32()).round(), 255.0).to_u8()
+    }
+}
+
+priv fn ruin_on_ground_top(g: Geo) -> f32 {
+    let high: f32 = 0.0
+    for v in g.vertices { high = std.f32.max(high, v.z) }
+    high
+}
+
+// ------------------------------------------------------------------ the map
+/// How much smaller a ruin is baked for the map than the walk draws it, so its island fills its
+/// footprint there too: map nodes are 32 world pixels apart and walk nodes 18 units, while the
+/// bake draws [`UNIT`] pixels a unit. (Buildings keep the bake's own scale.)
+pub const MAP_SCALE: f32 = 32.0 / 18.0 / UNIT
+
+/// What the map draws round a baked ruin (in model units already scaled by [`MAP_SCALE`]): its
+/// accent, its halos and mist, and how each floating piece bobs (pivot, rise and period, phase).
+pub struct MapEffects {
+    pub accent: math.Vec3
+    pub halos: Vec<Halo>
+    pub mist: Vec<Mist>
+    pub pieces: Vec<(math.Vec3, (f32, f32), f32)>
+}
+
+/// The `variant`th ruin of `kind` for the map bake, turned by `turn` radians about its middle
+/// (the harbour light faces its water) and scaled by [`MAP_SCALE`]: its stone as one model, cut
+/// off just under the ground (the walk sinks the rest into uneven ground; the map's ground is
+/// drawn flat), each floating piece as a model of its own (the map bobs it, but doesn't turn
+/// it), and what glows round them.
+pub fn ruin_for_map(kind: sim.RuinKind, variant: u8, turn: f32) -> (Model, Vec<Model>, MapEffects) {
+    let m = ruin_model(kind, variant)
+    let k = MAP_SCALE
+    let q = math.Quat.from_rotation_z(turn)
+    let body = Model { geo: ruin_for_map_scaled(std.mem.replace(mut m.geo, Geo.new()), .Some(-0.2), k, q) }
+    let pieces: Vec<Model> = Vec.new()
+    let motion: Vec<(math.Vec3, (f32, f32), f32)> = Vec.new()
+    for f in mut m.floating {
+        motion.push((ruin_for_map_at(f.pivot, k, q), (f.bob.0 * k, f.bob.1), f.phase))
+        pieces.push(Model { geo: ruin_for_map_scaled(std.mem.replace(mut f.geo, Geo.new()), .None, k, q), silhouette_shadow: true })
+    }
+    // The map draws halos over a flat sprite, without the walk's depth
+    // test. Only the tower seam facing the camera (+x, +y) can spill light.
+    let halos: Vec<Halo> = []
+    for h in m.halos {
+        if kind != sim.RuinKind.Watchtower || q.mul_vec3(math.Vec3.X).dot(math.Vec3.new(1.0, 1.0, 0.0)) * h.at.x > 0.0 {
+            halos.push(Halo { at: ruin_for_map_at(h.at, k, q), r: h.r * k, strength: h.strength, tune: h.tune.clone() })
+        }
+    }
+    for p in mut m.mist {
+        p.at = ruin_for_map_at(p.at, k, q)
+        p.along = q.mul_vec3(p.along)
+        p.lean = q.mul_vec3(p.lean)
+        p.sink = (ruin_for_map_at(p.sink.0, k, q), p.sink.1)
+        p.scale *= k
+        p.shell = p.shell.scale(k)
+    }
+    let mist = std.mem.take(mut m.mist)
+    (body, pieces, MapEffects { accent: m.accent, halos, mist, pieces: motion })
+}
+
+priv fn ruin_for_map_at(p: math.Vec3, k: f32, q: math.Quat) -> math.Vec3 { q.mul_vec3(p).scale(k) }
+
+priv fn ruin_for_map_scaled(move geo: Geo, floor: Option<f32>, k: f32, q: math.Quat) -> Geo {
+    for v in mut geo.vertices {
+        set_position(mut v, ruin_for_map_at(position(v), k, q))
+        set_normal(mut v, q.mul_vec3(normal(v)))
+        if floor is .Some(value) { v.z = std.f32.max(v.z, value) }
+    }
+    geo
+}

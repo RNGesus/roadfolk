@@ -1,0 +1,226 @@
+namespace live3d
+
+priv fn mix_scalar(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+priv fn perp(p: math.Vec2) -> math.Vec2 { math.Vec2.new(-p.y, p.x) }
+priv fn sign_of(x: f32) -> f32 { if x.to_bits() >> 31 == 0 { 1.0 } else { -1.0 } }
+priv fn sign2(p: math.Vec2) -> math.Vec2 { math.Vec2.new(sign_of(p.x), sign_of(p.y)) }
+priv fn sin_cos(a: f32) -> (f32, f32) { (a.sin(), a.cos()) }
+
+priv fn sum2(points: [math.Vec2]) -> math.Vec2 {
+    let result = math.Vec2.ZERO
+    for p in points { result = result.add(p) }
+    result
+}
+
+priv fn sum3(points: [math.Vec3]) -> math.Vec3 {
+    let result = math.Vec3.ZERO
+    for p in points { result = result.add(p) }
+    result
+}
+
+priv fn enumerated<T: Copy>(values: [T]) -> Vec<(u64, T)> {
+    let result: Vec<(u64, T)> = []
+    for i in 0..values.len() { result.push((i, values[i].clone())) }
+    result
+}
+
+priv fn any_match<T>(values: [T], f: T -> bool) -> bool {
+    for v in values { if f(v) { return true } }
+    false
+}
+
+priv fn selected<T: Copy>(values: [T], f: T -> bool) -> Vec<T> {
+    let result: Vec<T> = []
+    for v in values { if f(v) { result.push(v.clone()) } }
+    result
+}
+
+priv fn reversed<T: Copy>(values: [T]) -> Vec<T> {
+    let result: Vec<T> = []
+    for i in 0..values.len() { result.push(values[values.len() - 1 - i].clone()) }
+    result
+}
+
+priv fn sequence(lo: u64, hi: u64) -> Vec<u64> { generate_range(lo, hi, { i => i }) }
+
+priv fn is_some_and<T>(value: Option<T>, f: T -> bool) -> bool {
+    if value is .Some(v) { f(v) } else { false }
+}
+
+priv fn power6(x: f32) -> f32 { square(x) * square(square(x)) }
+priv fn saturating_sub(a: u64, b: u64) -> u64 { if a > b { a - b } else { 0 } }
+
+priv fn perp_dot(a: math.Vec2, b: math.Vec2) -> f32 { a.x * b.y - a.y * b.x }
+priv fn to_angle(v: math.Vec2) -> f32 { v.y.atan2(v.x) }
+priv fn to_array(v: math.Vec3) -> [f32; 3] { [v.x, v.y, v.z] }
+priv fn power3(x: f32) -> f32 { x * square(x) }
+priv fn power4(x: f32) -> f32 { square(square(x)) }
+
+priv fn clamp_length_max(v: math.Vec2, limit: f32) -> math.Vec2 {
+    if v.length_sq() > limit * limit { v.scale(limit / v.length()) } else { v }
+}
+
+// Match glam's choice of tangent on the unit sphere.
+priv fn any_orthonormal_vector(n: math.Vec3) -> math.Vec3 {
+    let sign = sign_of(n.z)
+    let a: f32 = -1.0 / (sign + n.z)
+    math.Vec3.new(n.x * n.y * a, sign + n.y * n.y * a, -n.y)
+}
+
+@overflow(wrap)
+priv fn hash01(n: u32) -> f32 {
+    let x = n * 0x9E3779B1
+    x ^= x >> 15
+    x *= 0x85EBCA77
+    x ^= x >> 13
+    (x & 0xFFFF).to_f32() / 65535.0
+}
+
+@overflow(wrap)
+priv fn wrapping_mul_u32(a: u32, b: u32) -> u32 { a * b }
+@overflow(wrap)
+priv fn wrapping_add_u32(a: u32, b: u32) -> u32 { a + b }
+
+priv fn rgb_bytes(mat: Mat) -> [u8; 3] {
+    let (r, g, b) = mat.rgb()
+    [r, g, b]
+}
+
+priv fn rgb_vector(mat: Mat) -> math.Vec3 {
+    let (r, g, b) = mat.rgb()
+    math.Vec3.new(r.to_f32(), g.to_f32(), b.to_f32())
+}
+
+priv fn set_rgb(mut vertex: scene.SceneLitVertex, rgb: [u8; 3]) {
+    vertex.r = rgb[0]
+    vertex.g = rgb[1]
+    vertex.b = rgb[2]
+}
+
+priv fn set_uv(mut vertex: scene.SceneLitVertex, uv: math.Vec2) {
+    vertex.u = uv.x
+    vertex.v = uv.y
+}
+
+priv fn sum_scalar(values: [f32]) -> f32 {
+    let result: f32 = 0.0
+    for v in values { result += v }
+    result
+}
+
+priv fn max_over(values: [f32], initial: f32) -> f32 {
+    let result = initial
+    for v in values { result = std.f32.max(result, v) }
+    result
+}
+
+priv fn maximum(values: [u64]) -> Option<u64> {
+    let result: u64 = 0
+    for v in values { result = std.num.max(result, v) }
+    if values.is_empty() { .None } else { .Some(result) }
+}
+
+priv fn has<T: Eq>(values: [T], item: T) -> bool {
+    for v in values { if v == item { return true } }
+    false
+}
+
+priv fn all_match<T>(values: [T], f: T -> bool) -> bool {
+    for v in values { if !f(v) { return false } }
+    true
+}
+
+priv fn is_none_or<T>(value: Option<T>, f: T -> bool) -> bool {
+    if value is .Some(v) { f(v) } else { true }
+}
+
+priv fn map_or<T, U>(value: Option<T>, move default_value: U, f: T -> U) -> U {
+    if value is .Some(v) { f(v) } else { default_value }
+}
+
+priv fn option_map<T, U>(value: Option<T>, f: T -> U) -> Option<U> {
+    if value is .Some(v) { .Some(f(v)) } else { .None }
+}
+
+priv fn zip_pairs<T: Copy, U: Copy>(a: [T], b: [U]) -> Vec<(T, U)> {
+    let result: Vec<(T, U)> = []
+    for i in 0..std.num.min(a.len(), b.len()) { result.push((a[i].clone(), b[i].clone())) }
+    result
+}
+
+priv fn chained<T: Copy>(a: [T], b: [T]) -> Vec<T> {
+    let result: Vec<T> = Vec.with_capacity(a.len() + b.len())
+    append(mut result, a)
+    append(mut result, b)
+    result
+}
+
+priv fn step_by<T: Copy>(a: [T], step: u64) -> Vec<T> {
+    let result: Vec<T> = []
+    for i in 0..a.len() { if i % step == 0 { result.push(a[i].clone()) } }
+    result
+}
+
+priv fn find_index<T>(a: [T], f: T -> bool) -> Option<u64> {
+    for i in 0..a.len() { if f(a[i]) { return .Some(i) } }
+    .None
+}
+
+priv fn find_first<T: Copy>(a: [T], f: T -> bool) -> Option<T> {
+    for v in a { if f(v) { return .Some(v.clone()) } }
+    .None
+}
+
+priv fn filter_map<T, U>(a: [T], f: T -> Option<U>) -> Vec<U> {
+    let result: Vec<U> = []
+    for v in a { if f(v) is .Some(x) { result.push(x) } }
+    result
+}
+
+priv fn flat_map<T, U: Copy>(a: [T], f: T -> Vec<U>) -> Vec<U> {
+    let result: Vec<U> = []
+    for v in a { append(mut result, f(v)) }
+    result
+}
+
+priv fn insert_at<T: std.Storable>(mut values: Vec<T>, index: u64, move item: T) {
+    let next = move item
+    for i in index..values.len() { next = values.replace(i, move next) catch { NotFound {} => { return } } }
+    values.push(move next)
+}
+
+priv fn make3<T>(f: u64 -> T) -> [T; 3] { [f(0), f(1), f(2)] }
+
+priv fn map9<T, U>(xs: [T; 9], f: T -> U) -> [U; 9] {
+    [f(xs[0]), f(xs[1]), f(xs[2]), f(xs[3]), f(xs[4]), f(xs[5]), f(xs[6]), f(xs[7]), f(xs[8])]
+}
+
+priv fn map10<T, U>(xs: [T; 10], f: T -> U) -> [U; 10] {
+    [f(xs[0]), f(xs[1]), f(xs[2]), f(xs[3]), f(xs[4]), f(xs[5]), f(xs[6]), f(xs[7]), f(xs[8]), f(xs[9])]
+}
+priv fn power16(x: f32) -> f32 { power4(power4(x)) }
+
+priv fn triples<T: Copy>(values: [T]) -> Vec<[T; 3]> {
+    let result: Vec<[T; 3]> = []
+    for i in 0..values.len() / 3 {
+        let j = i * 3
+        result.push([values[j].clone(), values[j + 1].clone(), values[j + 2].clone()])
+    }
+    result
+}
+
+priv fn broken_tile(i: u64, j: u64) -> bool {
+    ((i == 1 || i == 3 || i == 6) && (j == 2 || j == 5)) ||
+    ((i == 2 || i == 4 || i == 7) && j == 3) || ((i == 4 || i == 5) && j == 1)
+}
+
+// Keep glam's f32 operation order when interpolating geometry. Widening
+// a lerp can flip the diagonal chosen for an almost coplanar stone face.
+priv fn mix2(a: math.Vec2, b: math.Vec2, t: f32) -> math.Vec2 { a.add(b.sub(a).scale(t)) }
+priv fn mix3(a: math.Vec3, b: math.Vec3, t: f32) -> math.Vec3 { a.add(b.sub(a).scale(t)) }
+
+// Round the direction once. A one-ulp change can flip the diagonal
+// of a planar menhir facet when testing convexity.
+priv fn precise_direction(angle: f32) -> math.Vec2 {
+    math.Vec2.new(angle.to_f64().cos().to_f32(), angle.to_f64().sin().to_f32())
+}
