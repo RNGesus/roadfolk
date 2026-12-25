@@ -1,0 +1,102 @@
+/// One texture for all illustrations, packed at startup. What stands on the map overlaps back to
+/// front in any mix of pictures, and with a texture each every change of picture would end a draw.
+namespace native
+
+/// Pixels kept clear round every picture, filled with its own edge. A picture then samples exactly as
+/// one clamped at its edge would, down to an eighth of its size; below that a sprite is a few pixels.
+pub const GUTTER: u32 = 8
+pub const ATLAS_W: u32 = 2048
+/// The height is a multiple of this, so that the first mipmaps halve evenly.
+priv const HEIGHT_STEP: u32 = 64
+
+/// Where a picture lies, its gutter not counted, in pixels.
+@derive(Copy, Eq, Show)
+pub struct Slot {
+    pub x: u32
+    pub y: u32
+    pub w: u32
+    pub h: u32
+}
+
+pub struct Atlas {
+    pub width: u32
+    pub height: u32
+    pub rgba: Vec<u8>
+    /// In the order the pictures came in: by `assets.Picture.index()`.
+    pub slots: Vec<Slot>
+}
+
+/// Places pictures of these sizes on shelves, the tallest first, and returns the height it takes. Every
+/// picture must fit the width with its gutters.
+pub fn pack_shelves(sizes: [(u32, u32)], mut slots: Vec<Slot>) -> u32 {
+    slots.clear()
+    for size in sizes { slots.push(Slot { x: 0, y: 0, w: size.0, h: size.1 }) }
+    let order = [i for i in 0..sizes.len()]
+    order.sort_by { a, b => if sizes[a].1 != sizes[b].1 { sizes[b].1.cmp(sizes[a].1) } else { a.cmp(b) } }
+    let x: u32 = 0
+    let y: u32 = 0
+    let shelf: u32 = 0
+    for i in order {
+        let w = sizes[i].0 + 2 * GUTTER
+        assert w <= ATLAS_W
+        if x + w > ATLAS_W {
+            x = 0
+            y += shelf
+            shelf = 0
+        }
+        slots[i].x = x + GUTTER
+        slots[i].y = y + GUTTER
+        x += w
+        shelf = std.num.max(shelf, sizes[i].1 + 2 * GUTTER)
+    }
+    std.num.max((y + shelf + HEIGHT_STEP - 1) / HEIGHT_STEP, 1) * HEIGHT_STEP
+}
+
+/// Copies a picture to its slot and its edges out into the gutter.
+priv fn blit(mut a: Atlas, slot: Slot, img: assets.DecodedImage) {
+    let g = GUTTER.to_u64()
+    let w = slot.w.to_u64() * 4
+    let stride = a.width.to_u64() * 4
+    let left = slot.x.to_u64() * 4
+    for row in 0..slot.h.to_u64() + 2 * g {
+        let from = std.num.min(row.saturating_sub(g), slot.h.to_u64() - 1) * w
+        let to = (slot.y.to_u64() + row - g) * stride + left
+        a.rgba.copy_from_slice(to, img.rgba, from, w)
+        for x in 0..g * 4 {
+            a.rgba[to - g * 4 + x] = img.rgba[from + x % 4]
+            a.rgba[to + w + x] = img.rgba[from + w - 4 + x % 4]
+        }
+    }
+}
+
+pub fn Atlas.pack(images: [assets.DecodedImage]) -> Atlas {
+    let sizes = [(img.width, img.height) for img in images]
+    let slots: Vec<Slot> = []
+    let height = pack_shelves(sizes, mut slots)
+    let a = Atlas { width: ATLAS_W, height, rgba: Vec.filled(ATLAS_W.to_u64() * height.to_u64() * 4, 0), slots }
+    for i in 0..images.len() { blit(mut a, a.slots[i], images[i]) }
+    a
+}
+
+/// A picture in the atlas: its texture coordinates, and its size in pixels.
+@derive(Copy, Eq, Show)
+pub struct Portrait {
+    pub uv: (f32, f32, f32, f32)
+    pub w: u32
+    pub h: u32
+}
+
+/// What drawing needs to know about the atlas, without its pixels.
+pub struct Art { priv portraits: Vec<Portrait> }
+
+pub fn Art.of(a: Atlas) -> Art {
+    let w = a.width.to_f32()
+    let h = a.height.to_f32()
+    Art {
+        portraits: [
+            Portrait { uv: (s.x.to_f32() / w, s.y.to_f32() / h, (s.x + s.w).to_f32() / w, (s.y + s.h).to_f32() / h), w: s.w, h: s.h } for s in a.slots
+        ]
+    }
+}
+
+pub fn Art.portrait(a: Art, p: assets.Picture) -> Portrait { a.portraits[p.index()] }

@@ -3,7 +3,7 @@ Package {
     name: "native"
     entry: "native.main"
     src: "."
-    caps: [.Fs, .Env, .Stdio, .Clock]
+    caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler]
     deps: [
         Dep { name: "sim" }
         Dep { name: "vox" }
@@ -14,4 +14,7 @@ Package {
         Dep { name: "math", source: .Blood }
         Dep { name: "image", source: .Blood }
     ]
+    // No C of its own, but `Clock.Live` and `RenderSink.Gpu` stand on `platform.Gpu`, and only a
+    // package that owns up to C may provide such layers.
+    ffi: Ffi { symbols: [] }
 }

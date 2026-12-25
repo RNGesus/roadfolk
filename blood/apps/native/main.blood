@@ -1,9 +1,171 @@
-/// Roadfolk Native Blood entry placeholder.
+/// Roadfolk written for Blood itself, with no engine in between. The game (`game.blood`,
+/// `controls.blood`) only knows the services in `services.blood`; `frame.blood` turns it into plain
+/// vertices, and `gpu.blood` draws them. This file wires the real services in and picks what to do.
+///
+/// Run it from the repository's root or from `blood/`, where it finds `assets/`.
 namespace native
 
-pub fn main() -> u8 fails { std.sys.IoError } {
-    provide { std.sys.Host } {
-        std.sys.Stdio.write_out("roadfolk-native placeholder\n")?
+/// Captures and benchmarks advance by exactly this much a frame.
+priv const CAPTURE_STEP: f64 = 1.0 / 60.0
+
+/// The quick save lies beside the Rust game's folder, not in it: that one lists what it finds.
+priv fn save_path() -> str needs { std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? "/tmp"
+    std.path.join(std.sys.Env.var("XDG_DATA_HOME") ?? "$home/.local/share", "roadfolk-native/quick.sav")
+}
+
+/// The game `args` ask for, before its warmup ticks.
+pub fn start_game(args: contracts.Args) -> Game {
+    let g = Game.new(contracts.start_world(args), args.width.to_f32(), args.height.to_f32())
+    if args.zoom is .Some(zoom) { g.view.zoom = std.f32.clamp(zoom, MIN_ZOOM, MAX_ZOOM) }
+    if args.ui_scale is .Some(scale) { g.view.scale = std.f32.clamp(scale, 0.5, 4.0) }
+    g.palette_open = args.palette
+    g.stock_open = args.stock
+    g
+}
+
+/// Lets `dt` seconds pass and shows the result.
+pub fn play_frame(mut p: Presenter, mut g: Game, dt: f64) needs { RenderSink } fails { platform.Error } {
+    let (w, h) = RenderSink.size()
+    g.view.screen_w = w.to_f32()
+    g.view.screen_h = h.to_f32()
+    g.advance(dt)
+    g.settle()
+    p.show(g)?
+}
+
+/// An open context with all art on it, and what drawing with it takes.
+priv struct Stage {
+    ctx: platform.Context
+    pipeline: Pipeline
+    presenter: Presenter
+}
+
+priv fn open_stage(move ctx: platform.Context) -> Stage needs { platform.Gpu, std.sys.Fs, std.tasks.Tasks } fails { platform.Error, assets.Error } {
+    let art = load_art(assets.find_assets_root()?)?
+    let atlas = Atlas.pack(art.pictures)
+    let pipeline = Pipeline.new(ctx, art, atlas)?
+    Stage { ctx, pipeline, presenter: Presenter.new(Art.of(atlas)) }
+}
+
+priv fn save_picture(ctx: platform.Context, path: str) needs { platform.Gpu, std.sys.Fs } fails { platform.Error, image.Error, std.sys.IoError } {
+    let pixels: Vec<u8> = []
+    let (w, h) = ctx.read_framebuffer_rgba(mut pixels)?
+    platform.save_png(path, w, h, pixels)?
+}
+
+/// `args.screenshot_frame` frames off screen; the last goes to `path`.
+pub fn capture(args: contracts.Args, path: str) -> Game needs { platform.Gpu, std.sys.Fs, std.tasks.Tasks } fails { platform.Error, assets.Error, image.Error, std.sys.IoError } {
+    let st = open_stage(platform.Context.headless(args.width, args.height, args.allow_software)?)?
+    let g = start_game(args)
+    for _ in 0..args.warmup { g.step() }
+    provide { RenderSink.Gpu(st.ctx, st.pipeline) } {
+        for _ in 0..args.screenshot_frame { play_frame(mut st.presenter, mut g, CAPTURE_STEP)? }
     }
-    0
+    save_picture(st.ctx, path)?
+    st.ctx.close()
+    g
+}
+
+/// Draws `frames` frames off screen as fast as they go and measures them. A frame's time runs until
+/// the GPU has finished it.
+pub fn bench(args: contracts.Args, frames: u32, started: u64) -> contracts.BenchReport needs { platform.Gpu, std.sys.Fs, std.tasks.Tasks, Clock } fails { platform.Error, assets.Error, image.Error, std.sys.IoError } {
+    let st = open_stage(platform.Context.headless(args.width, args.height, args.allow_software)?)?
+    let g = start_game(args)
+    let warming = Clock.now_ns()
+    for _ in 0..args.warmup { g.step() }
+    let warm = Clock.now_ns()
+
+    let times: Vec<u64> = Vec.with_capacity(frames.to_u64())
+    let startup: u64 = 0
+    let draw_calls: u64 = 0
+    let triangles: u64 = 0
+    provide { RenderSink.Gpu(st.ctx, st.pipeline) } {
+        for frame in 0..frames {
+            let begun = Clock.now_ns()
+            st.ctx.stats_reset()
+            play_frame(mut st.presenter, mut g, CAPTURE_STEP)?
+            st.ctx.finish()
+            let ended = Clock.now_ns()
+            let drawn = st.ctx.stats()
+            times.push(ended - begun)
+            draw_calls += drawn.draw_calls
+            triangles += drawn.triangles
+            if frame == 0 { startup = ended - warm + (warming - started) }
+        }
+    }
+    let report = contracts.BenchReport {
+        variant: "native"
+        gpu_renderer: st.ctx.gpu_info().renderer
+        startup_ms: startup.to_f64() / 1_000_000.0
+        warmup_ms: (warm - warming).to_f64() / 1_000_000.0
+        final_tick: g.world.tick
+        checksum: g.world.checksum()
+    }
+    report.set_frames(times)
+    report.set_draws(draw_calls, triangles)
+    if args.screenshot is .Some(path) { save_picture(st.ctx, path)? }
+    st.ctx.close()
+    report
+}
+
+/// The game in a window, until it is closed.
+priv fn play(args: contracts.Args) needs { platform.Gpu, std.sys.Fs, std.tasks.Tasks, Clock, SaveStore } fails { platform.Error, assets.Error } {
+    let st = open_stage(platform.Context.window("Roadfolk (native Blood)", args.width, args.height, 1, args.allow_software)?)?
+    st.ctx.set_vsync(true)
+    let g = start_game(args)
+    if args.ui_scale.is_none() { g.view.scale = std.f32.clamp(st.ctx.dpi_scale(), 0.5, 4.0) }
+    for _ in 0..args.warmup { g.step() }
+    let events: Vec<platform.Event> = []
+    let last = Clock.now_ns()
+    provide { RenderSink.Gpu(st.ctx, st.pipeline) } {
+        while !g.is_over {
+            events.clear()
+            st.ctx.poll_events(mut events)
+            for e in events { g.handle(e) }
+            let now = Clock.now_ns()
+            let dt = (now - last).to_f64() / 1_000_000_000.0
+            last = now
+            g.glide(dt.to_f32())
+            play_frame(mut st.presenter, mut g, dt)?
+            st.ctx.swap_buffers()?
+        }
+    }
+    st.ctx.close()
+}
+
+priv fn run(args: contracts.Args, started: u64) needs { platform.Gpu, std.sys.Fs, std.tasks.Tasks, std.sys.Stdio, Clock, SaveStore } fails { platform.Error, assets.Error, image.Error, std.sys.IoError } {
+    match args.mode() {
+        .Help => std.sys.Stdio.write_out(contracts.HELP)?
+        .Report => contracts.write_report(args, { => Clock.now_ns() }, { s => std.sys.Stdio.write_out(s)? })?
+        .Screenshot => {
+            let path = args.screenshot ?? "roadfolk.png"
+            let g = capture(args, path)?
+            std.sys.Stdio.write_out("$path: ${args.width}x${args.height}, tick ${g.world.tick}, checksum ${sim.hex16(g.world.checksum())}\n")?
+        }
+        .Bench => std.sys.Stdio.write_out(bench(args, args.bench_frames ?? 1, started)?.summary())?
+        .Play => play(args)?
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, platform.Gpu, Clock.Live } {
+        let started = Clock.now_ns()
+        let parsed = contracts.parse_args(std.os.args())
+        if !parsed.errors.is_empty() {
+            std.sys.Stdio.eprintln(parsed.complaint().trim())
+            return 2
+        }
+        let trouble = try {
+            provide { SaveStore.Disk(save_path()) } { run(parsed.args, started)? }
+            return 0
+        } catch {
+            platform.Error { message, .. } => message.clone()
+            assets.Error { path, why } => "$path: $why"
+            std.sys.IoError { path, .. } => "can't write $path"
+            image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => "can't encode the screenshot"
+        }
+        std.sys.Stdio.eprintln("roadfolk-native: $trouble")
+        1
+    }
 }

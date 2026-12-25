@@ -1,0 +1,278 @@
+/// What the inspector, the help line and the Works Office say, as `crates/game/src/hud.rs` words it.
+namespace native
+
+priv fn seconds(ticks: u64) -> u64 { std.num.max(ticks / sim.TICKS_PER_SECOND.to_u64(), 1) }
+
+/// `x` with one decimal.
+priv fn tenths(x: f32) -> str { std.text.fmt_f32_fixed(x, 1) }
+
+priv fn deposit_name(d: sim.Deposit) -> str {
+    match d {
+        .None => "nothing"
+        .Coal => "coal"
+        .Iron => "iron ore"
+        .Gold => "gold"
+        .Granite => "granite"
+        .Fish => "fish"
+    }
+}
+
+/// "2 planks, 1 stone".
+pub fn bill_text(bill: sim.Stock) -> str {
+    let s = ""
+    for w in sim.WARES {
+        let n = bill.at(w)
+        if n == 0 { continue }
+        if !s.is_empty() { s.push(", ") }
+        s.push("$n ${w.unit()}${if n == 1 { "" } else { "s" }}")
+    }
+    s
+}
+
+/// What placing `kind` costs: a dig site takes its first tier's materials.
+pub fn price(kind: sim.BuildingKind) -> sim.Stock { if kind == .DigSite { sim.DigTier.of(1).cost } else { kind.cost() } }
+
+pub fn help_text(g: Game) -> str {
+    match g.tool {
+        .Inspect => "Click to inspect | F flag, T road, B build, S stock, O office, R regions | WASD or drag scrolls | wheel zooms | Space pauses | F5 save, F9 load"
+        .Flag => "Click to place a flag. A flag on a road splits it and adds a carrier. Esc or right-click: cancel"
+        .Road => if g.road_start.is_none() {
+            "Click a flag to start a road, or drag from it"
+        } else {
+            "Click a flag to connect, or a free spot to go on from there. Esc or right-click: stop"
+        }
+        .Build(.DigSite) => "Select a found ruin to start a dig (costs ${bill_text(price(.DigSite))}). Esc: cancel"
+        .Build(kind) => {
+            let where_to = match kind.size() {
+                .Mine => "on a mountain; the dots show what lies underneath"
+                .Large | .Castle => "where there is room for a large building"
+                .Medium => "where there is room for a medium building"
+                .Small => "on a free spot"
+            }
+            "${kind.name()}: place it $where_to (costs ${bill_text(kind.cost())}). Esc: cancel"
+        }
+    }
+}
+
+/// The node in a few words, for the bottom bar.
+pub fn tile_text(g: Game, n: u32) -> str {
+    let m = g.world.map
+    let p = m.xy(n)
+    let what = match m.at(n) {
+        .Building(b) => g.world.buildings[b].kind.name()
+        .Flag(_) => "flag"
+        .Tree(_) => "tree"
+        .Rock(_) => "rock"
+        .Field(_) => "grain field"
+        .None => if m.road[n].is_some() { "road" } else {
+            match m.terrain[n] {
+                .Water => "water"
+                .Grass => "meadow"
+                .Mountain => "mountain"
+            }
+        }
+    }
+    "(${p.0},${p.1}) $what, height ${m.height[n]}, ${g.regions.place(g.regions.at(n)).name}"
+}
+
+/// The inspector's lines about a node. Empty for plain ground.
+pub fn describe(g: Game, n: u32) -> Vec<str> {
+    let m = g.world.map
+    match m.at(n) {
+        .Building(b) => { return describe_building(g, b) }
+        .Flag(f) => { return describe_flag(g, f) }
+        .Tree(age) => { return [if age < sim.TREE_MATURE { "Young tree (${age * 100 / sim.TREE_MATURE}% grown)" } else { "Tree" }] }
+        .Rock(amount) => { return ["Rock ($amount stones left)"] }
+        .Field(age) => { return [if age >= sim.GRAIN_RIPE { "Grain field, ripe" } else { "Grain field (${age * 100 / sim.GRAIN_RIPE}% grown)" }] }
+        .None => {}
+    }
+    if g.world.ruins.at(n) is .Some(r) {
+        if !g.world.found.contains(r.node) { return ["An unexplored ruin", "Click it to have a closer look"] }
+        return [r.name.clone(), "Found. Start a dig from the build palette"]
+    }
+    let lies = m.resource[n]
+    if m.terrain[n] == .Mountain {
+        return [if lies.kind == .None { "Mountain: nothing left to mine" } else { "Mountain: ${deposit_name(lies.kind)} (${lies.amount} loads)" }]
+    }
+    if m.terrain[n] == .Water && lies.kind == .Fish { return ["Water: fish (${lies.amount})"] }
+    []
+}
+
+priv fn flag_label(g: Game, flag: u32) -> str {
+    let f: view sim.Flag = g.world.flags[flag]
+    let p = g.world.map.xy(f.node)
+    let owner = if f.building is .Some(b) { g.world.buildings[b].kind.name() } else { g.regions.place(g.regions.at(f.node)).name.clone() }
+    "$owner flag (${p.0},${p.1})"
+}
+
+priv fn describe_flag(g: Game, id: u32) -> Vec<str> {
+    let snap = g.metrics.flag_snapshot(g.world, id)
+    let full = if snap.occupancy >= sim.FLAG_CAPACITY { " (full)" } else { "" }
+    let out: Vec<str> = ["Flag", "Goods waiting: ${snap.occupancy}/${sim.FLAG_CAPACITY}$full", "Roads: ${g.world.flags[id].roads.len()}"]
+    if snap.oldest_dwell_ticks > 0 { out.push("Oldest waiting: ${seconds(snap.oldest_dwell_ticks)}s (${snap.state.label()})") }
+    if snap.blocked_carriers > 0 { out.push("Delayed: ${snap.blocked_carriers} carriers waiting to unload") }
+    if snap.avg_dwell_ticks > 0.0 {
+        out.push("Avg wait: ${tenths(snap.avg_dwell_ticks / sim.TICKS_PER_SECOND.to_f32())}s (peak ${seconds(snap.max_dwell_ticks)}s)")
+    }
+    out
+}
+
+/// "Not connected to a storehouse!" and the like; `ware` is named unless empty.
+priv fn issue_text(g: Game, issue: sim.SupplyIssue, ware: str) -> str {
+    match issue {
+        .RouteDisconnected => "Not connected to a storehouse!"
+        .StockUnavailable => if ware.is_empty() { "None in storehouse stock" } else { "None in storehouse stock ($ware)" }
+        .DelayedOnRoad { flag, dwell_ticks, flag_full, carrier_blocked } => {
+            let name = if ware.is_empty() { "" } else { "$ware " }
+            "Delayed: ${name}waiting ${seconds(dwell_ticks)}s at ${flag_label(g, flag)}${jam_text(flag_full, carrier_blocked)}"
+        }
+        .OnTheRoad(eta) => if eta > 0 { "On the road (~${seconds(eta)}s away)" } else { "On the road" }
+        .WorkerOnTheRoad(eta) => "Worker on the road (~${seconds(eta)}s away)"
+    }
+}
+
+priv fn jam_text(flag_full: bool, carrier_blocked: bool) -> str { if carrier_blocked { " (carrier blocked)" } else if flag_full { " (full)" } else { "" } }
+
+priv fn describe_building(g: Game, id: u32) -> Vec<str> {
+    let w = g.world
+    let b: view sim.Building = w.buildings[id]
+    let out: Vec<str> = [b.kind.name()]
+    if b.dig is .Some(dig) { out.push("Dig ${dig.tier} of ${sim.DIG_TIER_COUNT}: ${sim.dig_tier_name(dig.tier)}") }
+    let needs = g.metrics.diagnose_building(w, id.to_u64())
+    let cut_off = for d in needs { if d.issue is .RouteDisconnected { break true } } else { false }
+    match b.state {
+        .Construction { delivered, .. } => {
+            let percent = (b.build_fraction() * 100.0).to_u32()
+            out.push(if b.dig.is_some() { "Dug $percent%" } else { "Under construction $percent%" })
+            let cost = b.cost()
+            for ware in sim.WARES {
+                let need = cost.at(ware)
+                if need == 0 { continue }
+                let ready = if delivered.at(ware) >= need { " (ready)" } else { "" }
+                out.push("${ware.name()}: ${delivered.at(ware)}/$need$ready")
+                for d in needs { if d.ware == ware && !cut_off { out.push(issue_text(g, d.issue, "")) } }
+            }
+        }
+        .Active => match b.kind {
+            .DigSite => out.push(if b.digs_done() == sim.DIG_TIER_COUNT { "All digs are done" } else { "Finished: the next dig can be posted" })
+            .WorksOffice => {
+                let s = g.overview.summary
+                out.push("Click for the settlement overview")
+                out.push("Issues: ${g.overview.issues.len()}, transit avg ${tenths(s.avg_transit_secs)}s, flag wait max ${tenths(s.max_flag_dwell_secs)}s")
+            }
+            .Headquarters | .Storehouse => out.push("Stores ${b.stock.total()} wares")
+            _ => push_work(g, id, mut out)
+        }
+    }
+    if b.is_active() && !cut_off {
+        for d in needs { if d.issue is .StockUnavailable | .DelayedOnRoad { .. } { out.push(issue_text(g, d.issue, d.label())) } }
+    }
+    if cut_off { out.push("Not connected to a storehouse!") }
+    if !b.output.is_empty() { out.push("Finished goods waiting: ${b.output.len()}") }
+    out
+}
+
+/// Inputs in stock and what the worker is up to.
+priv fn push_work(g: Game, id: u32, mut out: Vec<str>) {
+    let b: view sim.Building = g.world.buildings[id]
+    let slots = b.kind.inputs()
+    for slot in slots.items() {
+        let have: u32 = 0
+        let coming: u32 = 0
+        for ware in slot.wares.items() {
+            have += b.stock.at(ware)
+            coming += b.incoming.at(ware)
+        }
+        let more = if coming > 0 { " (+$coming on the way)" } else { "" }
+        out.push("${sim.slot_ware_label(slot.wares, slot.wares.items()[0])} $have/${slot.cap}$more")
+    }
+    if b.kind.job() is .Mine { deposit, .. } { out.push("Left within ${sim.MINE_RADIUS}: ${g.world.deposit_left(b.node, deposit)} ${deposit_name(deposit)}") }
+    out.push(activity(g, id))
+}
+
+priv fn activity(g: Game, id: u32) -> str {
+    let w = g.world
+    let b: view sim.Building = w.buildings[id]
+    if !b.staffed {
+        if w.recruit_for(id) is .Some(r) { return "Worker on the road (~${seconds(w.recruits[r].walker.ticks_left().to_u64())}s away)" }
+        return "Waiting for a worker"
+    }
+    let paused = w.saturated(b.kind)
+    if b.kind.job() is .Field { task, .. } {
+        let .Some(worker) = b.worker else { return "Resting" }
+        return match w.workers[worker].state {
+            .Inside => if paused { "Paused: enough in store" } else { "Resting" }
+            .GoingOut => "Heading out"
+            .Returning => "Coming home"
+            .Working => match task {
+                .CutTree => "Felling a tree"
+                .PlantTree => "Planting a sapling"
+                .Quarry => "Cutting stone"
+                .Fish => "Fishing"
+                .Hunt => "Hunting"
+                .Farm => "Working the fields"
+            }
+        }
+    }
+    if b.work_timer > 0 { return "Working..." }
+    if b.exhausted { return "Nothing left to dig here!" }
+    if paused { return "Paused: enough in store" }
+    if !b.inputs_ready() { return "Waiting for supplies" }
+    "Waiting to send goods out"
+}
+
+/// Two lines of the Works Office about an issue: what and where, then the figures.
+pub fn issue_lines(g: Game, issue: sim.SettlementIssue) -> (str, str) {
+    let site: fn(sim.World, u32) -> str = { w, id =>
+        let p = w.map.xy(w.buildings[id].node)
+        "${w.buildings[id].kind.name()} (${p.0},${p.1})"
+    }
+    let amounts: fn(sim.WareSupplyDiagnosis) -> str = { d => "${d.here} here, ${d.incoming} incoming, ${d.missing} missing" }
+    match issue.kind {
+        .DisconnectedSite(building) => ("DISCONNECTED  ${site(g.world, building)}", "Its flag is not connected to any storehouse")
+        .DelayedDelivery { building, need, flag, dwell_ticks, flag_full, carrier_blocked } => (
+            "DELAYED  ${site(g.world, building)} - ${need.label()}",
+            "${amounts(need)} | waiting ${seconds(dwell_ticks)}s at ${flag_label(g, flag)}${jam_text(flag_full, carrier_blocked)}",
+        )
+        .StockShortage { building, need } => (
+            "NO STOCK  ${site(g.world, building)} - ${need.label()}",
+            "${amounts(need)} | none in storehouse (waiting ${need.waiting_ticks / sim.TICKS_PER_SECOND.to_u64()}s)",
+        )
+        .CongestedFlag { flag, occupancy, oldest_dwell_ticks, blocked_carriers, state } => {
+            let blocked = if blocked_carriers > 0 { " | $blocked_carriers carriers blocked" } else { "" }
+            ("BOTTLENECK  ${flag_label(g, flag)}", "Goods $occupancy/${sim.FLAG_CAPACITY} | oldest ${seconds(oldest_dwell_ticks)}s (${state.label()})$blocked")
+        }
+    }
+}
+
+/// The Works Office's figures for the whole settlement.
+pub fn summary_lines(sum: sim.TransportSummary) -> (str, str) {
+    (
+        "Transit: avg ${tenths(sum.avg_transit_secs)}s (p95 ${tenths(sum.p95_transit_secs)}s, ${tenths(sum.avg_delay_ratio)}x) | Flag wait: avg ${tenths(sum.avg_flag_dwell_secs)}s (max ${tenths(sum.max_flag_dwell_secs)}s) | Blocked: ${tenths(sum.blocked_carrier_secs)}s",
+        "In flight: ${sum.in_flight_goods} | Delivered: ${sum.completed_deliveries} | Sites: ${sum.disconnected_sites} disconnected, ${sum.delayed_sites} delayed, ${sum.stock_starved_sites} starved",
+    )
+}
+
+/// The clock and the counts for the top bar. `speed` 0 means paused.
+pub fn write_status(w: sim.World, speed: u32, mut out: std.bytes.Bytes) {
+    out.clear()
+    out.push_str(contracts.game_time(w.tick))
+    if speed == 0 {
+        out.push_str(" paused")
+    } else {
+        out.push_str(" ")
+        out.push_u64(speed.to_u64())
+        out.push_str("x")
+    }
+    let counts: [(str, u64); 5] = [
+        ("  flags ", w.flags.len()),
+        ("  roads ", w.roads.len()),
+        ("  bld ", w.buildings.len()),
+        ("  carriers ", w.carriers.len()),
+        ("  goods ", w.goods.len()),
+    ]
+    for c in counts {
+        out.push_str(c.0)
+        out.push_u64(c.1)
+    }
+}

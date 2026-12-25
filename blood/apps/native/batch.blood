@@ -1,0 +1,143 @@
+/// Triangles gathered for one draw call. Every vertex names the texture it reads (`Sheet`, in the
+/// otherwise unused `z`), so pictures, pixel art, plain shapes and text share a call in any order.
+namespace native
+
+/// The textures the sheet shader chooses from. `index()` is a sheet's texture unit too.
+@derive(Copy, Eq, Show, std.arena.Ordinal)
+pub enum Sheet {
+    /// The atlas of illustrations.
+    Pictures
+    Settlers
+    Animals
+    Wares
+    /// Glyphs, and the white square that plain shapes read.
+    Font
+}
+
+pub const SHEET_VERT: str = r"#version 100
+attribute vec3 position;
+attribute vec2 texcoord;
+attribute vec4 color0;
+
+varying highp vec2 uv;
+varying lowp vec4 color;
+varying highp float sheet;
+
+uniform mat4 Projection;
+
+void main() {
+    gl_Position = Projection * vec4(position.xy, 0.0, 1.0);
+    uv = texcoord;
+    color = color0 / 255.0;
+    sheet = position.z;
+}
+"
+
+/// `scene.SPRITE_FRAG` with a choice of textures. A triangle's vertices all name the same sheet, so
+/// the four fragments of a derivative take the same branch and mipmaps work as usual.
+pub const SHEET_FRAG: str = r"#version 100
+precision mediump float;
+varying highp vec2 uv;
+varying lowp vec4 color;
+varying highp float sheet;
+
+uniform sampler2D Pictures;
+uniform sampler2D Settlers;
+uniform sampler2D Animals;
+uniform sampler2D Wares;
+uniform sampler2D Font;
+
+void main() {
+    vec4 texel;
+    if (sheet < 0.5) texel = texture2D(Pictures, uv);
+    else if (sheet < 1.5) texel = texture2D(Settlers, uv);
+    else if (sheet < 2.5) texel = texture2D(Animals, uv);
+    else if (sheet < 3.5) texel = texture2D(Wares, uv);
+    else texel = texture2D(Font, uv);
+    gl_FragColor = color * texel;
+}
+"
+
+/// `u16` indices reach this many vertices.
+priv const REACH: u64 = 65536
+
+/// Where a draw call after the first one starts.
+@derive(Copy, Eq, Show)
+pub struct Cut {
+    pub vertex: u64
+    pub index: u64
+}
+
+pub struct Batch {
+    pub vertices: Vec<platform.Vertex> = []
+    /// Counted from the start of their draw call.
+    pub indices: Vec<u16> = []
+    /// One per draw call beyond the first; a batch only needs those past 65536 vertices.
+    pub cuts: Vec<Cut> = []
+    /// The first vertex of the last draw call.
+    priv start: u64 = 0
+}
+
+/// Empties the batch but keeps its memory.
+pub fn Batch.clear(mut b: Batch) {
+    b.vertices.clear()
+    b.indices.clear()
+    b.cuts.clear()
+    b.start = 0
+}
+
+pub fn Batch.draw_calls(b: Batch) -> u64 { if b.indices.is_empty() { 0 } else { b.cuts.len() + 1 } }
+
+/// The index of the next vertex, with room for `count` in the same draw call.
+priv fn Batch.next_index(mut b: Batch, count: u64) -> u16 {
+    if b.vertices.len() - b.start + count > REACH {
+        b.start = b.vertices.len()
+        b.cuts.push(Cut { vertex: b.start, index: b.indices.len() })
+    }
+    (b.vertices.len() - b.start).to_u16()
+}
+
+/// A picture, or part of one, tinted by `c`.
+pub fn Batch.push_picture(mut b: Batch, sheet: Sheet, p: assets.Placement, uv: (f32, f32, f32, f32), c: scene.Rgba) {
+    let first = b.next_index(4)
+    let v = platform.Vertex { x: p.x, y: p.y, z: sheet.index().to_f32(), u: uv.0, v: uv.1, r: c.r, g: c.g, b: c.b, a: c.a }
+    b.vertices.push(v)
+    b.vertices.push(platform.Vertex { x: p.x + p.w, u: uv.2, ..v })
+    b.vertices.push(platform.Vertex { x: p.x + p.w, y: p.y + p.h, u: uv.2, v: uv.3, ..v })
+    b.vertices.push(platform.Vertex { y: p.y + p.h, v: uv.3, ..v })
+    for corner in [0u16, 1, 2, 0, 2, 3] { b.indices.push(first + corner) }
+}
+
+/// Moves shapes out of `m` that read `sheet` where their texture coordinates say.
+pub fn Batch.take_cutouts(mut b: Batch, mut m: scene.Mesh, sheet: Sheet) {
+    let first = b.next_index(m.vertices.len())
+    let z = sheet.index().to_f32()
+    for v in m.vertices { b.vertices.push(platform.Vertex { x: v.x, y: v.y, z, u: v.u, v: v.v, r: v.r, g: v.g, b: v.b, a: v.a }) }
+    for i in m.indices { b.indices.push(first + i.to_u16()) }
+    m.clear()
+}
+
+/// Moves plain coloured shapes out of `m`, at most 65536 vertices of them.
+pub fn Batch.take_shapes(mut b: Batch, mut m: scene.Mesh) {
+    if m.indices.is_empty() { return }
+    let first = b.next_index(m.vertices.len())
+    let white = solid_texel()
+    for v in m.vertices { b.vertices.push(plain_vertex(v, white)) }
+    for i in m.indices { b.indices.push(first + i.to_u16()) }
+    m.clear()
+}
+
+/// The middle of the font's white square.
+pub fn solid_texel() -> (f32, f32) {
+    let uv = assets.glyph_uv(assets.SOLID)
+    ((uv.0 + uv.2) / 2.0, (uv.1 + uv.3) / 2.0)
+}
+
+/// A vertex of a plain shape as the sheet shader wants it.
+@inline
+pub fn plain_vertex(v: scene.SceneVertex, white: (f32, f32)) -> platform.Vertex {
+    platform.Vertex { x: v.x, y: v.y, z: FONT_Z, u: white.0, v: white.1, r: v.r, g: v.g, b: v.b, a: v.a }
+}
+
+/// `Sheet.Font` as a vertex names it.
+priv const FONT_Z: f32 = 4.0
