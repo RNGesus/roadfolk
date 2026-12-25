@@ -9,6 +9,8 @@ Package {
         Dep { name: "sunlight" }
         Dep { name: "scene" }
         Dep { name: "live3d" }
+        Dep { name: "sim" }
+        Dep { name: "image", source: .Blood }
         Dep { name: "platform", allow_ffi: true }
     ]
 }

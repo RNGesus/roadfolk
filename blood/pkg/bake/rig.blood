@@ -88,7 +88,7 @@ varying highp vec2 uv;
 uniform sampler2D Tile;
 void main() { gl_FragColor = texture2D(Tile, uv); }"
 
-priv fn new_rig(ctx: platform.Context) -> Rig needs { platform.Gpu } fails { platform.Error } {
+priv fn new_rig(ctx: platform.Context, fragment: str) -> Rig needs { platform.Gpu } fails { platform.Error } {
     let info = ctx.gpu_info()
     let width = (AO_COLS * AO_TILE).to_u32()
     let height = (AO_DIRS / AO_COLS * AO_TILE).to_u32()
@@ -99,7 +99,7 @@ priv fn new_rig(ctx: platform.Context) -> Rig needs { platform.Gpu } fails { pla
     errdefer { ctx.destroy_shader(depth) }
     let parts = ctx.create_shader(PARTS_VERTEX, PARTS_FRAGMENT)?
     errdefer { ctx.destroy_shader(parts) }
-    let lit = ctx.create_shader(LIT_VERTEX, lit_fragment())?
+    let lit = ctx.create_shader(LIT_VERTEX, fragment)?
     errdefer { ctx.destroy_shader(lit) }
     let copy = ctx.create_shader(COPY_VERTEX, COPY_FRAGMENT)?
     errdefer { ctx.destroy_shader(copy) }
@@ -151,14 +151,18 @@ priv fn render(ctx: platform.Context, rt: platform.RenderTarget, shader: platfor
 }
 
 priv fn sun_pass(ctx: platform.Context, rig: Rig, job: BakeJob) needs { platform.Gpu } fails { platform.Error } {
-    let sun = fit(job.points, live3d.SUN, 1.0).0
-    render(ctx, rig.shadow, rig.depth, sun, job.mesh, SHADOW_SIZE, SHADOW_SIZE, 1.0)?
-    ctx.resolve_msaa(rig.shadow, rig.shadow, SHADOW_SIZE, SHADOW_SIZE)?
-    ctx.use_shader(rig.lit)
-    ctx.set_uniform_mat4(ctx.get_uniform_location(rig.lit, "SunMatrix"), columns(sun))
+    sun_depth(ctx, rig, job.points, job.mesh, live3d.SUN)?
     let (p, strength) = job.model.lamp ?? (math.Vec3.ZERO, 0.0)
     ctx.set_uniform_vec4(ctx.get_uniform_location(rig.lit, "Lamp"), p.x, p.y, p.z, strength)
     ctx.set_uniform_f32(ctx.get_uniform_location(rig.lit, "DebugParts"), if job.debug_parts { 1.0 } else { 0.0 })
+}
+
+priv fn sun_depth(ctx: platform.Context, rig: Rig, points: [math.Vec3], mesh: Mesh, towards: math.Vec3) needs { platform.Gpu } fails { platform.Error } {
+    let sun = fit(points, towards, 1.0).0
+    render(ctx, rig.shadow, rig.depth, sun, mesh, SHADOW_SIZE, SHADOW_SIZE, 1.0)?
+    ctx.resolve_msaa(rig.shadow, rig.shadow, SHADOW_SIZE, SHADOW_SIZE)?
+    ctx.use_shader(rig.lit)
+    ctx.set_uniform_mat4(ctx.get_uniform_location(rig.lit, "SunMatrix"), columns(sun))
 }
 
 priv const TILE_QUAD: [platform.Vertex; 4] = [
@@ -169,16 +173,16 @@ priv const TILE_QUAD: [platform.Vertex; 4] = [
 ]
 
 /// Fit only this step's views. Keep the four columns of every matrix for the lit pass.
-priv fn depth_atlas(ctx: platform.Context, rig: Rig, mut job: BakeJob) needs { platform.Gpu } fails { platform.Error } {
-    let start = job.ao.len() / 16
+priv fn depth_atlas(ctx: platform.Context, rig: Rig, points: [math.Vec3], mesh: Mesh, mut ao: Vec<f32>) needs { platform.Gpu } fails { platform.Error } {
+    let start = ao.len() / 16
     if start == 0 {
         ctx.bind_render_target(rig.atlas)?
         ctx.clear(1.0, 1.0, 1.0, 1.0, false)
     }
     let tile = AO_TILE.to_u32()
     for i in start..std.num.min(start + AO_STEP, AO_DIRS) {
-        let matrix = fit(job.points, rig.sky[i], 1.0).0
-        render(ctx, rig.scratch, rig.depth, matrix, job.mesh, tile, tile, 1.0)?
+        let matrix = fit(points, rig.sky[i], 1.0).0
+        render(ctx, rig.scratch, rig.depth, matrix, mesh, tile, tile, 1.0)?
         ctx.resolve_msaa(rig.scratch, rig.scratch, tile, tile)?
         ctx.bind_render_target(rig.atlas)?
         ctx.set_viewport((i % AO_COLS * AO_TILE).to_i32(), (i / AO_COLS * AO_TILE).to_i32(), tile, tile)
@@ -186,10 +190,10 @@ priv fn depth_atlas(ctx: platform.Context, rig: Rig, mut job: BakeJob) needs { p
         ctx.use_shader(rig.copy)
         ctx.bind_texture(0, ctx.target_texture(rig.scratch))
         ctx.draw_mesh_immediate(TILE_QUAD, [0, 1, 2, 0, 2, 3])?
-        for v in columns(matrix) { job.ao.push(v) }
+        for v in columns(matrix) { ao.push(v) }
     }
-    if job.ao.len() == AO_DIRS * 16 {
+    if ao.len() == AO_DIRS * 16 {
         ctx.use_shader(rig.lit)
-        ctx.set_uniform_array(ctx.get_uniform_location(rig.lit, "AoColumns"), 4, job.ao)
+        ctx.set_uniform_array(ctx.get_uniform_location(rig.lit, "AoColumns"), 4, ao)
     }
 }

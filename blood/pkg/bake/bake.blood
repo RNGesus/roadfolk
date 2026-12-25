@@ -76,7 +76,7 @@ pub struct Baker {
 }
 
 pub fn Baker.new(mut ctx: platform.Context) -> Baker needs { platform.Gpu } fails { platform.Error } {
-    Baker { rig: new_rig(ctx)? }
+    Baker { rig: new_rig(ctx, lit_fragment())? }
 }
 
 pub fn Baker.busy(b: Baker) -> bool { b.job.is_some() }
@@ -200,7 +200,7 @@ priv fn advance(ctx: platform.Context, rig: Rig, mut job: BakeJob) -> bool needs
         sun_pass(ctx, rig, job)?
         job.sun_done = true
     } else if job.ao.len() < AO_DIRS * 16 {
-        depth_atlas(ctx, rig, mut job)?
+        depth_atlas(ctx, rig, job.points, job.mesh, mut job.ao)?
     } else if job.base.is_none() {
         let frame = shoot(ctx, rig, job, job.mesh)?
         job.base = .Some(frame)

@@ -175,3 +175,220 @@ test "cancel and reuse a rig for a spinning silhouette with pens" {
         ctx.close()
     }
 }
+
+priv fn visible(rgba: [u8]) -> bool {
+    for i in 0..rgba.len() / 4 {
+        if rgba[i * 4 + 3] > 128 { return true }
+    }
+    false
+}
+
+priv fn check_upload(bank: ModelBank, key: ModelKey) {
+    let .Some(s) = bank.get(key) else {
+        assert false
+        return
+    }
+    assert s.rgba.len() == s.width.to_u64() * s.height.to_u64() * 4 && visible(s.rgba)
+    // Floating caps are anchored at the node below the cropped image.
+    if !(key is .Ruin { piece: .Some(_), .. }) {
+        assert s.anchor_x > 0.0 && s.anchor_x < s.width.to_f32()
+        assert s.anchor_y > 0.0 && s.anchor_y < s.height.to_f32()
+    }
+    if key is .Building(_) | .Castle {
+        let .Some(shade) = s.shadow else {
+            assert false
+            return
+        }
+        assert shade.half > 0.0 && shade.pixels.len() == sunlight.WIDTH * sunlight.SIDE * 4
+    }
+    for f in s.frames { assert f.rgba.len() == s.rgba.len() && visible(f.rgba) }
+}
+
+/// No filesystem capability here. Building every model must work even with
+/// an empty asset directory. Only the caller writes out the capture.
+priv fn economy_catalog(mut ctx: platform.Context, world: sim.World) -> (ModelBank, u64) needs { platform.Gpu } fails { platform.Error } {
+    let start = platform.now_ns()
+    let bank = ModelBank.new(mut ctx)?
+    bank.queue_for_world(world)
+    let before = bank.progress()
+    assert before.0 == 0 && before.1 > 82
+    bank.want_ruins(world)
+    assert bank.progress() == before && bank.step(mut ctx, 0)?
+    assert !bank.baker.busy() && bank.step(mut ctx, 1)?
+    assert bank.baker.busy() && bank.take_ready().is_empty()
+    bank.finish_baking(mut ctx)?
+    ctx.finish()
+    let elapsed = (platform.now_ns() - start) / 1000000
+    assert bank.progress() == (before.1, before.1) && !bank.step(mut ctx, 1)?
+    let keys = bank.take_ready()
+    assert keys.len() == before.1.to_u64() && keys[0] == .Castle
+    assert keys[1] == .Arch && keys[2] == .Oval && keys[3] == .Dormant
+    for i in 0..keys.len() {
+        if i > 0 { assert priority(keys[i]) >= priority(keys[i - 1]) }
+        check_upload(bank, keys[i])
+    }
+    bank.queue_for_world(world)
+    assert !bank.step(mut ctx, 1)? && bank.take_ready().is_empty()
+    (bank, elapsed)
+}
+
+test "model bank bakes the seed 7 economy without illustrated assets" {
+    provide { platform.Gpu, std.sys.Host } {
+        let world = sim.World.with_size(7, 128)
+        let built = sim.scenario.build_scenario(mut world, .Economy)
+        assert !built.is_empty() && world.hq_size() == .Castle
+        let ctx = platform.Context.headless(32, 32)?
+        let info = ctx.gpu_info()
+        assert !info.is_software
+        let (bank, elapsed) = economy_catalog(mut ctx, world)?
+        std.sys.Stdio.write_out("Economy 128x128 seed 7, ${bank.progress().0} models in $elapsed ms on ${info.renderer}\n")?
+        let node = math.Vec2.new(54.25, 82.75)
+        for kind in sim.KINDS {
+            assert bank.building(kind).is_some() == (kind != .Mill)
+            let .Some(at) = bank.preview(kind, node, 2.0) else {
+                assert false
+                continue
+            }
+            assert at.ground == node.y
+            if bank.building(kind) is .Some(s) {
+                let anchor = math.Vec2.new(s.anchor_x, s.anchor_y)
+                assert at.pos.add(anchor.scale(2.0 / s.px_per_world)).distance(node) < 0.001
+            }
+            let .Some(icon) = bank.icon(kind, math.Vec2.ZERO, math.Vec2.splat(60.0)) else {
+                assert false
+                continue
+            }
+            assert (icon.pos.y + icon.size.y - 60.0).abs() < 0.001 && icon.size.x <= 60.001
+        }
+        for b in world.buildings { assert b.kind == .Mill || bank.building(b.kind).is_some() }
+        if bank.building(.Headquarters) is .Some(castle) {
+            platform.save_png("/tmp/bake-castle.png", castle.width, castle.height, castle.rgba)?
+        }
+        for art in [live3d.PortalArt.Arch, .Dormant, .Oval] { assert bank.portal(art).is_some() }
+        for tier in 1..=live3d.DIG_TIERS {
+            for stage in 0..live3d.DIG_STAGES { assert bank.dig(tier.to_u8(), stage).is_some() }
+        }
+        assert bank.dig(0, 0).is_none() && bank.dig(3, 4).is_none()
+        assert bank.tree(.Oak, 1, false).is_some() && bank.tree(.Pine, 0, true).is_some()
+        assert bank.stone_heap(5, 3).is_some() && bank.wheat(4).is_some() && bank.soil().is_some()
+        let animals: [HerdAnimal; 4] = [.Pig, .Piglet, .Donkey, .Foal]
+        for i in 0..live3d.ANIMAL_COUNT {
+            let .Some(s) = bank.animal(animals[i / 4], i % 4) else {
+                assert false
+                continue
+            }
+            assert s.frames.len() == 2
+        }
+        let kinds: Set<sim.RuinKind> = Set.new()
+        for r in world.ruins.all() {
+            let _ = kinds.insert(r.kind)
+            let key = ruin_key(world.map, r)
+            assert bank.ruin(key).is_some()
+            let .Some(fx) = bank.ruin_effects(key) else {
+                assert false
+                continue
+            }
+            for i in 0..fx.pieces.len() { assert bank.ruin(key, .Some(i)).is_some() }
+        }
+        let extra_start = platform.now_ns()
+        for kind in sim.RUIN_KINDS {
+            if !kinds.contains(kind) { bank.want_ruin(RuinKey { kind, variant: 0, turn: 0 }) }
+        }
+        bank.queue_all_buildings(.Large)
+        assert bank.building(.Headquarters).is_none()
+        bank.finish_baking(mut ctx)?
+        ctx.finish()
+        let total = elapsed + (platform.now_ns() - extra_start) / 1000000
+        std.sys.Stdio.write_out("Full catalog with both HQ sizes, ${bank.progress().0} models in $total ms\n")?
+        let added = bank.take_ready()
+        assert added[0] == .Building(.Headquarters)
+        for key in added { check_upload(bank, key) }
+        assert bank.get(.Castle).is_some() && bank.building(.Headquarters).is_some()
+        bank.destroy(mut ctx)
+        ctx.check()?
+        ctx.close()
+    }
+}
+
+@overflow(wrap)
+priv fn pixel_hash(pixels: [u8]) -> u64 {
+    let h: u64 = 0xcbf29ce484222325
+    for byte in pixels { h = (h ^ byte.to_u64()) * 0x100000001b3 }
+    h
+}
+
+priv fn mill_pixels(ctx: platform.Context, rt: platform.RenderTarget, side: u32) -> Vec<u8> needs { platform.Gpu } fails { platform.Error } {
+    let pixels: Vec<u8> = []
+    ctx.read_target_rgba_raw(rt, 0, 0, side.to_i32(), side.to_i32(), mut pixels)?
+    let n = side.to_u64() * side.to_u64()
+    let opaque: u64 = 0
+    let clear: u64 = 0
+    for i in 0..n {
+        if pixels[4 * i + 3] == 255 { opaque += 1 }
+        if pixels[4 * i + 3] == 0 { clear += 1 }
+    }
+    assert opaque > n / 100 && clear > n / 4 && clear + opaque < n
+    pixels
+}
+
+priv fn top_down(raw: [u8], side: u32) -> Vec<u8> {
+    let pixels: Vec<u8> = Vec.with_capacity(raw.len())
+    let row = side.to_u64() * 4
+    for y in 0..side.to_u64() {
+        let start = raw.len() - (y + 1) * row
+        for b in raw[start..start + row] { pixels.push(b) }
+    }
+    pixels
+}
+
+test "live mill reuses the 4x target and turns both sails and ground shadow" {
+    provide { platform.Gpu, std.sys.Host } {
+        let ctx = platform.Context.headless(32, 32)?
+        let linen = std.sys.Fs.read("../assets/buildings/mill3d/linen.png")?
+        let mill = MillRenderer.new(mut ctx, linen)?
+        let node = math.Vec2.new(150.0, 200.0)
+        let light = sunlight.Light.at(0)
+        let a = mill.render(mut ctx, node, 3.0, 0.0, light)?
+        assert ctx.target_samples(a.target) == 4 && a.side == mill_side(3.0, ctx.dpi_scale())
+        assert a.placement.ground == node.y && a.placement.size.x == 42.0 * UNIT * 3.0
+        assert a.placement.pos.add(a.placement.size.scale(0.5)).distance(node.sub(math.Vec2.Y.scale(11.0 * MILL_RISE * 3.0))) < 0.0001
+        let first = pixel_hash(mill_pixels(ctx, a.target, a.side)?)
+        let shadow = pixel_hash(mill_pixels(ctx, a.shadow, a.side)?)
+        let b = mill.render(mut ctx, node, 3.0, 0.7, light)?
+        assert a.target == b.target && a.shadow == b.shadow
+        let pixels = mill_pixels(ctx, b.target, b.side)?
+        assert first != pixel_hash(pixels)
+        assert shadow != pixel_hash(mill_pixels(ctx, b.shadow, b.side)?)
+        platform.save_png("/tmp/bake-mill3d.png", b.side, b.side, top_down(pixels, b.side))?
+        let c = mill.render(mut ctx, node, 3.01, 0.0, light)?
+        assert c.target == a.target && pixel_hash(mill_pixels(ctx, c.target, c.side)?) == first
+        let d = mill.render(mut ctx, node, 1.0, 0.0, sunlight.Light.at(1200))?
+        assert d.side < a.side && ctx.target_samples(d.target) == 4
+        mill.destroy(mut ctx)
+        ctx.check()?
+        ctx.close()
+    }
+}
+
+test "placement helpers keep the footprint, palette baseline and map proportions" {
+    let world = sim.World.new(7)
+    let node = world.buildings[world.hq].node
+    let .Some(site) = footprint(world, .Headquarters, node) else {
+        assert false
+        return
+    }
+    assert site.nodes.len() == 7 && site.nodes[0] == node && !site.allowed
+    assert site.entrance == .Some(world.flags[world.hq_flag()].node)
+    assert footprint(world, .Farm, world.map.len()).is_none()
+    let icon = fit_icon(math.Vec2.new(80.0, 40.0), math.Vec2.ZERO, math.Vec2.splat(60.0))
+    let (crop, top) = icon.rising(0.25)
+    assert top == 0.75 && crop.size.y == 7.5 && crop.pos.y == 52.5
+    let preview = PreviewMap.fit(world.map, math.Vec2.ZERO, math.Vec2.splat(300.0))
+    assert preview.size.y < preview.size.x && (preview.size.x - 300.0).abs() < 0.001
+    let odd = preview.spot(world.map, world.map.node(0, 1))
+    assert (odd.x - preview.pos.x - 0.5 * preview.scale).abs() < 0.001
+    let apron = mill_apron()
+    assert apron.vertices.len() == 169 && apron.indices.len() == 267
+    let road = mill_approach(math.Vec2.ZERO, 1.0, math.Vec2.ONE)
+    assert road[2] == math.Vec2.ONE && road[1].x < road[0].x && road[1].y > road[0].y
+}

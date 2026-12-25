@@ -1,0 +1,94 @@
+/// Live tower lighting from mill3d/geometry.rs. Use the same sunlight and
+/// sky visibility functions as the map baker, with the rotor shadow evaluated
+/// analytically on the walls so the sky atlas stays fixed as the sails turn.
+namespace bake
+
+priv fn mill_fragment() -> str {
+    let source = LIT_HEADER.clone()
+    source.push(PAINT_NOISE)
+    source.push(VISIBILITY)
+    source.push(FINISH)
+    source.push(GRIME)
+    source.push(MILL_MAIN)
+    source
+}
+
+priv const MILL_MAIN: str = r"
+uniform vec3 Hub;
+uniform vec2 Turn;
+uniform vec4 Day;
+uniform vec4 Condition;
+uniform vec4 Walls;
+uniform float Mode;
+uniform sampler2D Paint;
+
+void main() {
+    if (Mode > 0.5) {
+        vec4 paint = texture2D(Paint, uv);
+        if (Mode > 1.5) {
+            gl_FragColor = vec4(1.0, 1.0, 1.0, paint.a);
+        } else {
+            // Keep the painted linen and oiled wood readable after sunset.
+            vec3 tint = mix(vec3(1.0), vec3(0.65, 0.73, 0.89), Day.w);
+            gl_FragColor = vec4(albedo * paint.rgb * tint, paint.a);
+        }
+        return;
+    }
+    int kind = int(nrm.w + 0.5);
+    if (kind == 24) {
+        // A timber lining receives its light from the occupied room.
+        float flame = (0.93 + 0.07 * Condition.w + 0.06 * noise(pos * 2.3)) * (0.48 + albedo.r);
+        vec3 lamplight = vec3(1.0, 0.61, 0.25) * (0.43 + 0.72 * Day.w) * flame;
+        gl_FragColor = vec4(mix(albedo * 0.50, lamplight, Condition.z), 1.0);
+        return;
+    }
+
+    // Trace from the wall toward the sun and into the rotating sail plane.
+    float gap = Hub.x + 0.45 - pos.x;
+    vec2 hit = pos.yz - Hub.yz + gap * Sun.yz / max(Sun.x, 0.05);
+    vec2 arm = vec2(dot(hit, Turn), dot(hit, vec2(-Turn.y, Turn.x)));
+    float cloth = 0.0;
+    for (int i = 0; i < 4; ++i) {
+        vec2 d = abs(arm - vec2(7.175, 1.7)) - vec2(4.175, 1.45);
+        cloth = max(cloth, 1.0 - smoothstep(-0.18, 0.36, max(d.x, d.y)));
+        arm = vec2(arm.y, -arm.x);
+    }
+    float shade = cloth * step(0.0, gap) * smoothstep(0.0, 0.15, Sun.x);
+
+    vec3 n = normalize(nrm.xyz);
+    // The recess behind the jamb only sees light through the window opening.
+    // Dampen the shelf and books there without dimming the shutters or sill.
+    float wall = mix(Walls.x, Walls.y, step(Walls.z, pos.z));
+    float depth = wall - max(abs(pos.x), abs(pos.y));
+    float recess = smoothstep(0.65, 1.35, depth) * step(pos.z, Walls.w);
+    vec2 exposure = vec2(sky_seen(n), lit(n));
+    float sun = max(dot(n, Sun), 0.0) * Day.y * mix(0.18, 1.0, exposure.y) * (1.0 - 0.75 * shade);
+    sun *= 1.0 - 0.85 * recess;
+    float up = 0.5 + 0.5 * n.z;
+    vec3 fill = mix(vec3(0.58, 0.50, 0.50), vec3(0.68, 0.68, 0.74), up);
+    fill *= mix(vec3(0.22, 0.17, 0.15), vec3(1.0), exposure.x);
+    fill *= 1.0 - 0.48 * recess;
+    // Ambient light keeps a gentle distinction between the two map-facing walls after sunset.
+    fill *= 1.0 + Day.w * 0.11 * (n.x - n.y);
+    vec3 light = fill + vec3(0.72, 0.64, 0.50) * sun * mix(0.55, 1.0, exposure.x);
+    float contact = mix(0.82, 1.0, smoothstep(0.0, 1.4, pos.z));
+    float grain = 1.0;
+    if (kind == 1) {
+        grain = (0.90 + 0.14 * noise(vec3(uv.x * 0.7, uv.y * 9.0, 0.0)) + 0.05 * noise(vec3(uv * 3.0, 4.0))) * grime(pos);
+    } else if (kind == 2) {
+        grain = (0.92 + 0.10 * noise(pos * 2.2) + 0.05 * noise(pos * 7.0)) * grime(pos);
+    } else if (kind == 3 || kind == 4) {
+        grain = finish(kind, pos);
+    } else if (kind == 5) {
+        grain = 0.94 + 0.08 * noise(pos * 1.6) + 0.04 * noise(vec3(uv * 14.0, 1.0));
+    }
+    float damp = 1.0 - smoothstep(0.0, 5.0, pos.z + 0.6 * sin(pos.x * 2.0 + pos.y));
+    vec3 age = mix(vec3(1.0), vec3(0.62, 0.75, 0.51), Condition.x * (0.2 + 0.8 * damp));
+    vec3 color = albedo * grain * light * contact * age;
+    float luminance = dot(color, vec3(0.299, 0.587, 0.114));
+    color = mix(vec3(luminance), color, mix(1.12 + 0.25 * (1.0 - sun), 0.55, recess));
+    // Keep detail where noon light catches the limestone. The map grades and blooms afterward.
+    vec3 high = max(color - 0.68, vec3(0.0));
+    color = min(color, vec3(0.68)) + high / (1.0 + 2.8 * high);
+    gl_FragColor = vec4(color, 1.0);
+}"
