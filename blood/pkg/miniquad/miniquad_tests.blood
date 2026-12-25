@@ -227,3 +227,27 @@ test "pipeline state decides what lands, and buffers draw again and again" {
         q.close()
     }
 }
+
+test "reapplying a cached pipeline restores depth and culling after individual changes" {
+    provide { platform.Gpu } {
+        let q = QuadContext.new_headless(8, 8)?
+        let _ = sprite_shader(q)?
+        let pass = q.new_render_pass(8, 8, true)?
+        q.begin_pass(pass, .Clear(1.0, 1.0, 1.0, 0.0))?
+        let pipeline = PipelineParams { depth_test: true, depth_write: true, cull_face: .Back }
+        q.apply_pipeline_params(pipeline)
+        q.set_cull_face(.Front)
+        q.apply_pipeline_params(pipeline)
+        q.draw_immediate(rect(-1.0, -1.0, 1.0, 1.0, -0.5, 255, 0, 0, 37), QUAD)?
+        q.set_depth_state(false, false)
+        q.apply_pipeline_params(pipeline)
+        q.draw_immediate(rect(-1.0, -1.0, 1.0, 1.0, 0.5, 0, 255, 0, 255), QUAD)?
+        let rgba: Vec<u8> = []
+        q.read_pass_rgba_raw(pass, 4, 4, 1, 1, mut rgba)?
+        assert rgba == [255, 0, 0, 37]
+        q.end_render_pass()?
+        assert (try q.read_pass_rgba_raw(pass, 7, 7, 2, 2, mut rgba)) is .Err(platform.Error { kind: .Argument, .. })
+        assert q.current_pass().is_none()
+        q.close()
+    }
+}

@@ -171,14 +171,36 @@ pub fn QuadContext.apply_pipeline_params(mut q: QuadContext, params: PipelinePar
         .Alpha => .Alpha,
         .Premultiplied => .Premultiplied,
         .Additive => .Additive,
+        .Contact => .Contact,
     })
     q.gl.set_depth_state(params.depth_test, params.depth_write)
-    q.gl.set_cull_mode(match params.cull_face {
+    q.gl.set_cull_mode(cull_mode(params.cull_face))
+}
+
+priv fn cull_mode(face: CullFace) -> platform.CullMode {
+    match face {
         .Nothing => .None,
         .Front => .Front,
         .Back => .Back,
-    })
+    }
 }
+
+/// Individual state changes invalidate the saved pipeline, so reapplying it restores every field.
+pub fn QuadContext.set_cull_face(mut q: QuadContext, face: CullFace) needs { platform.Gpu } {
+    q.pipeline = .None
+    q.gl.set_cull_mode(cull_mode(face))
+}
+
+pub fn QuadContext.set_depth_state(mut q: QuadContext, tests: bool, writes: bool) needs { platform.Gpu } {
+    q.pipeline = .None
+    q.gl.set_depth_state(tests, writes)
+}
+
+pub fn QuadContext.set_color_mask(q: QuadContext, mask: platform.ColorMask) needs { platform.Gpu } {
+    q.gl.set_color_mask(mask)
+}
+
+pub fn QuadContext.clear_depth(q: QuadContext, depth: f32) needs { platform.Gpu } { q.gl.clear_depth(depth) }
 
 /// Also picks the texture unit a sampler reads.
 pub fn QuadContext.apply_uniform_i32(q: QuadContext, u: UniformLocation, value: i32) needs { platform.Gpu } { q.gl.set_uniform_i32(u.raw, value) }
@@ -238,6 +260,31 @@ pub fn QuadContext.draw_immediate(q: QuadContext, vertices: [platform.Vertex], i
 /// `draw_immediate` for vertices with a `normal`.
 pub fn QuadContext.draw_lit_immediate(q: QuadContext, vertices: [platform.LitVertex], indices: [u16]) needs { platform.Gpu } fails { platform.Error } {
     q.gl.draw_lit_mesh_immediate(vertices, indices)?
+}
+
+/// Validates indices once. Subsequent draws only bind the buffers.
+pub fn QuadContext.new_mesh_buffer(q: QuadContext, vertices: [platform.LitVertex], indices: [u32]) -> MeshBuffer needs { platform.Gpu } fails { platform.Error } {
+    for i in indices {
+        if i.to_u64() >= vertices.len() { fail bad_argument("mesh index outside the vertex buffer") }
+    }
+    let v = q.gl.create_lit_vertex_buffer(vertices, .Static)?
+    errdefer q.gl.destroy_vertex_buffer(v)
+    let i = q.gl.create_wide_index_buffer(indices, .Static)?
+    MeshBuffer { vertices: v, indices: i, index_count: indices.len().to_u32() }
+}
+
+pub fn QuadContext.draw_mesh_buffer(q: QuadContext, buf: MeshBuffer) needs { platform.Gpu } fails { platform.Error } {
+    q.gl.draw_indexed(buf.vertices, buf.indices, 0, buf.index_count)?
+}
+
+pub fn QuadContext.delete_mesh_buffer(q: QuadContext, buf: MeshBuffer) needs { platform.Gpu } {
+    q.gl.destroy_vertex_buffer(buf.vertices)
+    q.gl.destroy_index_buffer(buf.indices)
+}
+
+/// Bottom row first, with alpha intact. Leaves the current pass bound.
+pub fn QuadContext.read_pass_rgba_raw(q: QuadContext, pass: RenderPass, x: i32, y: i32, w: i32, h: i32, mut out: Vec<u8>) needs { platform.Gpu } fails { platform.Error } {
+    q.gl.read_target_rgba_raw(pass.target, x, y, w, h, mut out)?
 }
 
 // The window and the frame

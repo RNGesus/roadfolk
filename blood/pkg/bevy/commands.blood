@@ -10,6 +10,10 @@ priv enum Command {
     Mesh { entity: Entity, value: Mesh2d },
     LitMesh { entity: Entity, value: LitMesh2d },
     Camera { entity: Entity, value: Camera2d },
+    Transform3d { entity: Entity, value: Transform3d },
+    Camera3d { entity: Entity, value: Camera3d },
+    LitMesh3d { entity: Entity, value: LitMesh3d },
+    Billboard3d { entity: Entity, value: Billboard3d },
     Ui { entity: Entity, value: UiNode },
     Name { entity: Entity, value: str },
     ClearUi,
@@ -51,6 +55,14 @@ pub fn Commands.insert_lit_mesh(mut c: Commands, entity: Entity, value: LitMesh2
 
 pub fn Commands.insert_camera(mut c: Commands, entity: Entity, value: Camera2d) { c.queue.push(.Camera { entity, value }) }
 
+pub fn Commands.insert_transform3d(mut c: Commands, entity: Entity, value: Transform3d) { c.queue.push(.Transform3d { entity, value: value.clone() }) }
+
+pub fn Commands.insert_camera3d(mut c: Commands, entity: Entity, value: Camera3d) { c.queue.push(.Camera3d { entity, value: value.clone() }) }
+
+pub fn Commands.insert_lit_mesh3d(mut c: Commands, entity: Entity, move value: LitMesh3d) { c.queue.push(.LitMesh3d { entity, value }) }
+
+pub fn Commands.insert_billboard3d(mut c: Commands, entity: Entity, value: Billboard3d) { c.queue.push(.Billboard3d { entity, value }) }
+
 pub fn Commands.insert_ui(mut c: Commands, entity: Entity, move value: UiNode) { c.queue.push(.Ui { entity, value }) }
 
 pub fn Commands.insert_name(mut c: Commands, entity: Entity, move value: str) { c.queue.push(.Name { entity, value }) }
@@ -82,6 +94,10 @@ priv fn apply(move command: Command, mut world: EcsWorld) {
         .Mesh { entity, value } => { let _ = world.insert_mesh(entity, value) }
         .LitMesh { entity, value } => { let _ = world.insert_lit_mesh(entity, value) }
         .Camera { entity, value } => { let _ = world.insert_camera(entity, value) }
+        .Transform3d { entity, value } => { let _ = world.insert_transform3d(entity, value) }
+        .Camera3d { entity, value } => { let _ = world.insert_camera3d(entity, value) }
+        .LitMesh3d { entity, value } => { let _ = world.insert_lit_mesh3d(entity, move value) }
+        .Billboard3d { entity, value } => { let _ = world.insert_billboard3d(entity, value) }
         .Ui { entity, value } => { let _ = world.insert_ui(entity, move value) }
         .Name { entity, value } => { let _ = world.insert_name(entity, move value) }
         .ClearUi => while !world.ui_nodes.is_empty() {

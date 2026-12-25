@@ -1,4 +1,4 @@
-/// Macroquad for Blood: immediate-mode 2D drawing over `miniquad`, on an explicit `Context`.
+/// Macroquad for Blood: immediate-mode 2D and 3D drawing over `miniquad`, on an explicit `Context`.
 ///
 /// Draws collect in one batch and reach the GPU together. A change of texture, material, blend
 /// mode or camera starts a new batch, so draw things that share them in a row. Shapes and text
@@ -40,6 +40,8 @@ priv const IDENTITY: [f32; 16] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0
 priv struct MaterialState {
     shader: miniquad.ShaderId,
     projection: miniquad.UniformLocation,
+    model: miniquad.UniformLocation,
+    model_value: [f32; 16] = IDENTITY,
     pipeline: miniquad.PipelineParams,
     /// Slot `i + 1` is texture unit `i + 1`.
     texture_names: Vec<str>,
@@ -61,6 +63,12 @@ pub struct Context {
 
     priv projection: [f32; 16] = IDENTITY,
     priv depth: bool = false,
+    priv depth_override: Option<(bool, bool)> = .None,
+    priv cull_override: Option<miniquad.CullFace> = .None,
+    priv mask: platform.ColorMask = platform.ColorMask {},
+    priv model: Option<[f32; 16]> = .None,
+    priv right: math.Vec3 = math.Vec3.X,
+    priv up: math.Vec3 = math.Vec3.Y,
     priv pass: Option<miniquad.RenderPass> = .None,
     priv viewport: Option<(i32, i32, u32, u32)> = .None,
     /// Whether one unit is one logical pixel of the screen.
@@ -136,11 +144,19 @@ priv fn apply_state(mut ctx: Context, texture: miniquad.TextureId) needs { platf
     let m = ctx.materials[ctx.material]
     ctx.quad.apply_shader(m.shader)
     ctx.quad.apply_uniform_mat4(m.projection, ctx.projection)
-    ctx.quad.apply_pipeline_params(if ctx.material == 0 {
+    ctx.quad.apply_uniform_mat4(m.model, ctx.model ?? m.model_value)
+    ctx.quad.set_color_mask(ctx.mask)
+    let pipeline = if ctx.material == 0 {
         miniquad.PipelineParams { blend: ctx.blend, depth_test: ctx.depth, depth_write: ctx.depth }
     } else {
         m.pipeline
-    })
+    }
+    if ctx.depth_override is .Some((tests, writes)) {
+        pipeline.depth_test = tests
+        pipeline.depth_write = writes
+    }
+    if ctx.cull_override is .Some(face) { pipeline.cull_face = face }
+    ctx.quad.apply_pipeline_params(pipeline)
     ctx.quad.bind_texture(0, texture)
     for i in 0..m.textures.len() { ctx.quad.bind_texture(i.to_u32() + 1, m.textures[i] ?? ctx.white) }
 }
@@ -189,8 +205,10 @@ priv fn screen_projection(ctx: Context) -> [f32; 16] {
 
 /// Leaves the current pass, resolving it, and continues in the one `ctx` names.
 priv fn bind_target(mut ctx: Context) needs { platform.Gpu } fails { platform.Error } {
-    ctx.quad.end_render_pass()?
+    ctx.quad.clear_scissor()
+    if ctx.quad.current_pass() != ctx.pass { ctx.quad.end_render_pass()? }
     if ctx.pass is .Some(pass) { ctx.quad.begin_pass(pass, .Nothing)? }
+    else { ctx.quad.begin_default_pass(.Nothing)? }
     if ctx.viewport is .Some((x, y, w, h)) { ctx.quad.apply_viewport(x, y, w, h) }
 }
 
@@ -198,9 +216,17 @@ priv fn switch_camera(mut ctx: Context, projection: [f32; 16], target: Option<Re
     submit(mut ctx)
     ctx.projection = projection
     ctx.depth = depth
+    ctx.model = .None
+    ctx.right = math.Vec3.X
+    ctx.up = math.Vec3.Y
+    ctx.blend = .Alpha
+    ctx.depth_override = .None
+    ctx.cull_override = .None
+    ctx.mask = platform.ColorMask {}
+    ctx.quad.set_color_mask(ctx.mask)
+    ctx.quad.apply_pipeline_params(miniquad.PipelineParams { blend: .Alpha, depth_test: depth, depth_write: depth })
     ctx.is_default_camera = false
     let pass: Option<miniquad.RenderPass> = if target is .Some(rt) { .Some(rt.pass) } else { .None }
-    if ctx.pass == pass && ctx.viewport == viewport { return }
     ctx.pass = pass
     ctx.viewport = viewport
     let bound = try bind_target(mut ctx)
@@ -225,14 +251,54 @@ pub fn Context.set_default_camera(mut ctx: Context) needs { platform.Gpu } {
     ctx.is_default_camera = true
 }
 
-/// Fills the current camera's whole target, and resets its depth.
-pub fn Context.clear_background(mut ctx: Context, color: Color) needs { platform.Gpu } {
+priv fn before_clear(mut ctx: Context) needs { platform.Gpu } {
     submit(mut ctx)
     if ctx.quad.current_pass() != ctx.pass {
         let bound = try bind_target(mut ctx)
         keep_error(mut ctx, move bound)
     }
+    ctx.quad.set_color_mask(ctx.mask)
+}
+
+/// Fills the current camera's whole target and resets its depth.
+pub fn Context.clear_background(mut ctx: Context, color: Color) needs { platform.Gpu } {
+    before_clear(mut ctx)
     ctx.quad.apply_pass_action(.Clear(color.r, color.g, color.b, color.a))
+}
+
+/// Overrides the material's Model until the next camera change.
+pub fn Context.set_model_matrix(mut ctx: Context, matrix: [f32; 16]) needs { platform.Gpu } {
+    submit(mut ctx)
+    ctx.model = .Some(matrix)
+}
+
+pub fn Context.set_cull_face(mut ctx: Context, face: miniquad.CullFace) needs { platform.Gpu } {
+    submit(mut ctx)
+    ctx.cull_override = .Some(face)
+    ctx.quad.set_cull_face(face)
+}
+
+pub fn Context.set_depth_state(mut ctx: Context, tests: bool, writes: bool) needs { platform.Gpu } {
+    submit(mut ctx)
+    ctx.depth_override = .Some((tests, writes))
+    ctx.quad.set_depth_state(tests, writes)
+}
+
+pub fn Context.set_color_mask(mut ctx: Context, mask: platform.ColorMask) needs { platform.Gpu } {
+    submit(mut ctx)
+    ctx.mask = mask
+    ctx.quad.set_color_mask(mask)
+}
+
+pub fn Context.clear_depth(mut ctx: Context, depth: f32) needs { platform.Gpu } {
+    before_clear(mut ctx)
+    ctx.quad.clear_depth(depth)
+}
+
+/// Bottom row first, with alpha intact, including everything submitted so far.
+pub fn Context.read_target_rgba_raw(mut ctx: Context, target: RenderTarget, x: i32, y: i32, w: i32, h: i32, mut out: Vec<u8>) needs { platform.Gpu } fails { platform.Error } {
+    ctx.flush()?
+    ctx.quad.read_pass_rgba_raw(target.pass, x, y, w, h, mut out)?
 }
 
 /// How the default material blends, `.Alpha` at first. Materials carry their own.
@@ -273,14 +339,14 @@ priv fn new_material(quad: miniquad.QuadContext, vertex: str, fragment: str, mov
     if texture_names.len() > 7 { fail platform.Error { kind: .Argument, message: "a material has at most 7 textures of its own" } }
     let shader = quad.new_shader(vertex, fragment)?
     quad.apply_shader(shader)
-    quad.apply_uniform_mat4(quad.get_uniform_location(shader, "Model"), IDENTITY)
+    let model = quad.get_uniform_location(shader, "Model")
     quad.apply_uniform_i32(quad.get_uniform_location(shader, "Texture"), 0)
     for i in 0..texture_names.len() {
         quad.apply_uniform_i32(quad.get_uniform_location(shader, texture_names[i]), i.to_i32() + 1)
     }
     let textures: Vec<Option<miniquad.TextureId>> = Vec.filled(texture_names.len(), .None)
     let projection = quad.get_uniform_location(shader, "Projection")
-    MaterialState { shader, projection, pipeline, texture_names, textures }
+    MaterialState { shader, projection, model, pipeline, texture_names, textures }
 }
 
 /// Compiles a material from GLSL ES, with macroquad's names: attributes `position`, `texcoord`,
@@ -336,6 +402,9 @@ pub fn Material.set_uniform_vec4(m: Material, mut ctx: Context, name: str, x: f3
 /// `value` is 16 floats, column by column.
 pub fn Material.set_uniform_mat4(m: Material, mut ctx: Context, name: str, value: [f32]) needs { platform.Gpu } {
     let at = uniform(mut ctx, m, name)
+    if name == "Model" && value.len() == 16 {
+        for i in 0..16 { ctx.materials[m.index].model_value[i] = value[i] }
+    }
     ctx.quad.apply_uniform_mat4(at, value)
 }
 

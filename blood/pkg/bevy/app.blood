@@ -242,3 +242,25 @@ pub fn App.close<R>(move app: App<R>) needs { platform.Gpu } {
     let App { gpu, .. } = app
     if gpu is .Some(ctx) { ctx.close() }
 }
+
+/// Borrow the renderer's context between frames, for example to bake an imported texture.
+pub fn App.raw_gpu<R>(app: App<R>) -> view platform.Context fails { platform.Error } {
+    let .Some(ctx) = app.gpu else { fail no_screen() }
+    ctx
+}
+
+pub fn App.read_target_rgba_raw<R>(app: App<R>, target: platform.RenderTarget, x: i32, y: i32, w: i32, h: i32, mut out: Vec<u8>) needs { platform.Gpu } fails { platform.Error } {
+    app.raw_gpu()?.read_target_rgba_raw(target, x, y, w, h, mut out)?
+}
+
+pub fn App.set_color_mask<R>(app: App<R>, mask: platform.ColorMask) needs { platform.Gpu } fails { platform.Error } {
+    app.raw_gpu()?.set_color_mask(mask)
+}
+
+pub fn App.clear_depth<R>(app: App<R>, depth: f32) needs { platform.Gpu } fails { platform.Error } {
+    app.raw_gpu()?.clear_depth(depth)
+}
+
+pub fn App.set_blend_mode<R>(app: App<R>, mode: platform.BlendMode) needs { platform.Gpu } fails { platform.Error } {
+    app.raw_gpu()?.set_blend_mode(mode)
+}

@@ -18,6 +18,10 @@ pub struct EcsWorld {
     pub meshes: Table<Mesh2d> = Table {},
     pub lit_meshes: Table<LitMesh2d> = Table {},
     pub cameras: Table<Camera2d> = Table {},
+    pub transforms3d: Table<Transform3d> = Table {},
+    pub cameras3d: Table<Camera3d> = Table {},
+    pub lit_meshes3d: Table<LitMesh3d> = Table {},
+    pub billboards3d: Table<Billboard3d> = Table {},
     pub ui_nodes: Table<UiNode> = Table {},
     pub names: Table<str> = Table {},
 
@@ -48,6 +52,10 @@ pub fn EcsWorld.despawn(mut w: EcsWorld, entity: Entity) -> bool {
     let _ = w.meshes.remove(entity)
     let _ = w.lit_meshes.remove(entity)
     let _ = w.cameras.remove(entity)
+    let _ = w.transforms3d.remove(entity)
+    let _ = w.cameras3d.remove(entity)
+    let _ = w.lit_meshes3d.remove(entity)
+    let _ = w.billboards3d.remove(entity)
     let _ = w.ui_nodes.remove(entity)
     let _ = w.names.remove(entity)
     true
@@ -85,6 +93,22 @@ pub fn EcsWorld.insert_lit_mesh(mut w: EcsWorld, entity: Entity, value: LitMesh2
 
 pub fn EcsWorld.insert_camera(mut w: EcsWorld, entity: Entity, value: Camera2d) -> bool {
     insert_alive(w.entities, mut w.cameras, entity, value, w.change_tick)
+}
+
+pub fn EcsWorld.insert_transform3d(mut w: EcsWorld, entity: Entity, value: Transform3d) -> bool {
+    insert_alive(w.entities, mut w.transforms3d, entity, value.clone(), w.change_tick)
+}
+
+pub fn EcsWorld.insert_camera3d(mut w: EcsWorld, entity: Entity, value: Camera3d) -> bool {
+    insert_alive(w.entities, mut w.cameras3d, entity, value.clone(), w.change_tick)
+}
+
+pub fn EcsWorld.insert_lit_mesh3d(mut w: EcsWorld, entity: Entity, move value: LitMesh3d) -> bool {
+    insert_alive(w.entities, mut w.lit_meshes3d, entity, move value, w.change_tick)
+}
+
+pub fn EcsWorld.insert_billboard3d(mut w: EcsWorld, entity: Entity, value: Billboard3d) -> bool {
+    insert_alive(w.entities, mut w.billboards3d, entity, value, w.change_tick)
 }
 
 pub fn EcsWorld.insert_ui(mut w: EcsWorld, entity: Entity, move value: UiNode) -> bool {
@@ -133,4 +157,28 @@ pub fn EcsWorld.active_camera(w: EcsWorld) -> Option<(Entity, Camera2d)> {
         if camera.active { return .Some((w.cameras.entity_at(i), camera)) }
     }
     .None
+}
+
+pub fn EcsWorld.active_camera3d(w: EcsWorld) -> Option<(Entity, Camera3d)> {
+    for i in 0..w.cameras3d.len() {
+        let camera: Camera3d = w.cameras3d.value_at(i).to_owned()
+        if camera.active { return .Some((w.cameras3d.entity_at(i), camera)) }
+    }
+    .None
+}
+
+pub fn EcsWorld.for_each_lit_mesh3d(w: EcsWorld, visit: (Entity, Transform3d, LitMesh3d) -> ()) {
+    for i in 0..w.lit_meshes3d.len() {
+        let entity = w.lit_meshes3d.entity_at(i)
+        if !w.is_visible(entity) { continue }
+        let transform = if w.transforms3d.get_view(entity) is .Some(t) { t.to_owned() } else { Transform3d {} }
+        visit(entity, transform, w.lit_meshes3d.value_at(i))
+    }
+}
+
+pub fn EcsWorld.for_each_billboard3d(w: EcsWorld, visit: (Entity, Billboard3d) -> ()) {
+    for i in 0..w.billboards3d.len() {
+        let entity = w.billboards3d.entity_at(i)
+        if w.is_visible(entity) { visit(entity, w.billboards3d.value_at(i)) }
+    }
 }
