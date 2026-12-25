@@ -1,0 +1,124 @@
+namespace live3d
+
+// The toolmaker's workshop: a broad half-timbered shop under a slate gable roof, its gable to
+// the front-left standing wide open on two stout posts over a flagged floor, and a tall stone
+// forge chimney at the back-left, as in the painting it replaces (`metalworks.png`).
+//
+// What it shows follows what it does (makes tools from iron and planks): a workbench in the bay
+// with iron bars, tongs and a hammer on it, a rack of tools on the back wall, a lantern lighting
+// the bay, finished tools hung on the outside wall, and the anvil and grindstone out front.
+// The shop, in model units around the node: the ridge runs along x, the open gable faces +x.
+// It fills its footprint as painted, but the open bay is only the front of it: a partition at
+// `XB` closes off the forge room under the chimney, so the bay stays shallow enough for the
+// camera to see its back wall under the gable's tie beam.
+priv const TOOLMAKER_X0: f32 = -5.6
+priv const TOOLMAKER_X1: f32 = 3.0
+priv const TOOLMAKER_XB: f32 = -1.4
+priv const TOOLMAKER_Y0: f32 = -6.6
+priv const TOOLMAKER_Y1: f32 = 5.4
+priv const TOOLMAKER_EAVE: f32 = 7.0
+
+pub fn toolmaker() -> Model {
+    let g = Geo.new()
+    let rng = Rng.new(0x7001)
+    let (deep, wide) = (TOOLMAKER_X1 - TOOLMAKER_X0, TOOLMAKER_Y1 - TOOLMAKER_Y0)
+    let side = Frame.new(math.Vec3.new(TOOLMAKER_X1, TOOLMAKER_Y1, 0.0), math.Vec3.X.neg(), math.Vec3.Y)
+    let back = Frame.new(math.Vec3.new(TOOLMAKER_X0, TOOLMAKER_Y1, 0.0), math.Vec3.Y.neg(), math.Vec3.X.neg())
+    let rear = Frame.new(math.Vec3.new(TOOLMAKER_X0, TOOLMAKER_Y0, 0.0), math.Vec3.X, math.Vec3.Y.neg())
+    // A stone footing to about waist height (it shows inside the bay too), plaster and oak above.
+    let footing: f32 = 2.2
+    // The back two walls, which the map never shows: the walk goes round.
+    let back_holes: Vec<Hole> = back_wall(wide, (3.2, 5.0), .None)
+    let rear_holes: Vec<Hole> = back_wall(deep, (3.2, 5.0), .Some(0.3))
+    let walls: [(Frame, f32, Vec<Hole>); 3] = [(side, deep, []), (back, wide, back_holes.clone()), (rear, deep, rear_holes.clone())]
+    masonry(mut g, mut rng, walls, (0.0, footing), Mat.Limestone)
+    for (f, len, holes) in walls {
+        plaster(mut g, mut rng, f, len, (footing, TOOLMAKER_EAVE - 0.5), holes)
+        // The long wall is plain plaster between its corner posts, as painted, so the finished
+        // tools hung on it read.
+        if f != side {
+            half_timber(mut g, mut rng, f, len, (footing, TOOLMAKER_EAVE - 0.5), holes)
+        }
+        f.boxed(mut g, Mat.Oak, jitter(mut rng, 0.04), (-0.05, len + 0.05), (TOOLMAKER_EAVE - 0.55, TOOLMAKER_EAVE), (-WALL, 0.14), BEVEL)
+    }
+    dress(mut g, mut rng, back, back_holes, true)
+    dress(mut g, mut rng, rear, rear_holes, true)
+    // An oak post up the back corner of the long wall, where its plaster stops.
+    side.boxed(mut g, Mat.Oak, jitter(mut rng, 0.04), (deep - 0.75, deep + 0.05), (footing, TOOLMAKER_EAVE - 0.5), (-WALL, 0.2), BEVEL)
+    // Big corner stones at the back, as painted.
+    for y in [TOOLMAKER_Y0, TOOLMAKER_Y1] {
+        let shade = jitter(mut rng, 0.06)
+        block(mut g, Mat.Limestone, shade, math.Vec3.new(TOOLMAKER_X0 - 0.5, y - 0.8, 0.0), math.Vec3.new(TOOLMAKER_X0 + 0.9, y + 0.8, 1.3), BEVEL * 1.5)
+    }
+    // The partition closing off the forge room: stone below, plaster above, like the walls.
+    let partition = Frame.new(math.Vec3.new(TOOLMAKER_XB, TOOLMAKER_Y0 + WALL, 0.0), math.Vec3.Y, math.Vec3.X)
+    let inside: f32 = wide - 2.0 * WALL
+    masonry(mut g, mut rng, [(partition, inside, [])], (0.0, footing), Mat.Limestone)
+    plaster(mut g, mut rng, partition, inside, (footing, TOOLMAKER_EAVE), [])
+    // The flagged floor of the bay, running out a little past the posts.
+    let (fx0, fx1, fy0, fy1) = (TOOLMAKER_XB, TOOLMAKER_X1 + 1.0f32, TOOLMAKER_Y0 + WALL, TOOLMAKER_Y1 - WALL)
+    let (nx, ny) = (4u64, 6u64)
+    let (sx, sy) = ((fx1 - fx0) / nx.to_f32(), (fy1 - fy0) / ny.to_f32())
+    for i in 0..nx {
+        for j in 0..ny {
+            let o = math.Vec3.new(fx0 + i.to_f32() * sx, fy0 + j.to_f32() * sy, 0.0)
+            let shade = jitter(mut rng, 0.08)
+            block(mut g, Mat.Limestone, shade, o.add(math.Vec3.new(0.06, 0.06, 0.0)), o.add(math.Vec3.new(sx - 0.06, sy - 0.06, 0.24)), 0.08)
+        }
+    }
+    // The open gable: two stout posts on stone pads with block capitals, braced into the tie
+    // beam under the gable.
+    let w: f32 = 1.25
+    for (y, b) in [(TOOLMAKER_Y0 + 0.65, 1.0f32), (TOOLMAKER_Y1 - 0.65, -1.0)] {
+        // A hair proud of the walls' ends, so the two don't flicker.
+        post(mut g, mut rng, math.Vec3.new(TOOLMAKER_X1 - 0.61, y, 0.0), TOOLMAKER_EAVE - 0.7, w)
+        let c = math.Vec3.new(TOOLMAKER_X1 - 0.65, y, TOOLMAKER_EAVE - 0.75)
+        block(mut g, Mat.Oak, 1.0, c.sub(math.Vec3.new(0.85, 0.85, 0.0)), c.add(math.Vec3.new(0.85, 0.85, 0.7)), BEVEL)
+        let foot = math.Vec3.new(TOOLMAKER_X1 - 0.3, y + b * w * 0.5, TOOLMAKER_EAVE - 2.9)
+        strut(mut g, Mat.Oak, foot, foot.add(math.Vec3.new(0.0, b * 2.2, 2.2)), math.Vec3.X, 0.5)
+    }
+    let roof = Gable {
+        centre: math.Vec2.new((TOOLMAKER_X0 + TOOLMAKER_X1) * 0.5, (TOOLMAKER_Y0 + TOOLMAKER_Y1) * 0.5),
+        ridge: math.Vec3.X,
+        half_len: deep * 0.5,
+        half_span: wide * 0.5,
+        eave: TOOLMAKER_EAVE,
+        tile: Mat.Slate,
+    }
+    roof.build(mut g, mut rng)
+    roof.gable_end(mut g, mut rng, 1.0)
+    roof.gable_end(mut g, mut rng, -1.0)
+    let ridge = roof.ridge_z()
+    chimney(mut g, mut rng, math.Vec2.new(TOOLMAKER_X0 + 1.3, TOOLMAKER_Y0 + 2.0), ridge - 4.5, ridge + 1.2, 2.7, Mat.Limestone)
+    // In the bay, along the back wall: the tool rack on the left and the workbench to its right
+    // with the work on it, both low enough to show under the gable's tie beam (the camera looks
+    // down past it onto only the lower few units of the back wall), and the lantern on the left
+    // post lighting them.
+    hanging_tools(mut g, mut rng, partition, (0.6, 3.8), 4.4)
+    let bench_at = Frame.new(math.Vec3.new(TOOLMAKER_XB + 0.1, TOOLMAKER_Y0 + WALL, 0.0), math.Vec3.Y, math.Vec3.X)
+    let (bu, bd, bh) = ((4.0f32, 7.4f32), 1.6f32, 2.6f32)
+    workbench(mut g, mut rng, bench_at, bu, bd, bh)
+    g.station = .Some(Station { at: bench_at.at(5.5, 0.25, bd + 0.96), outward: math.Vec3.X.neg() })
+    let top: f32 = bh + 0.22
+    // A bundle of iron bars (the iron coming in), a pair of tongs and a hammer.
+    for k in 0..3 {
+        let o = bench_at.at(bu.0 + 0.3, top + if k == 1 { 0.26 } else { 0.0 }, 0.5 + k.to_f32() * 0.34 - if k == 1 { 0.17 } else { 0.0 })
+        cuboid(mut g, Mat.Iron, jitter(mut rng, 0.08), o, math.Vec3.Y.scale(1.3), math.Vec3.X.scale(0.3), math.Vec3.Z.scale(0.26), 0.05)
+    }
+    let tongs = bench_at.at(bu.0 + 1.85, top + 0.1, 0.5)
+    rod(mut g, Mat.Iron, Mat.Iron, 1.0, tongs, tongs.add(math.Vec3.new(0.5, 1.5, 0.0)), 0.1, 5)
+    rod(mut g, Mat.Iron, Mat.Iron, 1.0, tongs.add(math.Vec3.new(0.5, 0.0, 0.0)), tongs.add(math.Vec3.new(0.0, 1.5, 0.0)), 0.1, 5)
+    hammer(mut g, bench_at.at(bu.1 - 0.4, top + 0.12, 0.15), math.Vec3.X, math.Vec3.Y.neg(), 1.3)
+    let flame = lantern(mut g, math.Vec3.new(TOOLMAKER_X1 - 0.65, TOOLMAKER_Y0 + 0.65 + w * 0.5, 5.0), math.Vec3.Y)
+    // Outside: finished tools hung on the long wall, the anvil and the grindstone out front.
+    hanging_tools(mut g, mut rng, side, (1.8, 6.4), 5.3)
+    let anvil_at = math.Vec3.new(TOOLMAKER_X1 + 2.6, TOOLMAKER_Y0 + 2.4, 0.0)
+    anvil(mut g, mut rng, anvil_at, math.Vec3.Y)
+    grindstone(mut g, mut rng, math.Vec3.new(TOOLMAKER_X1 + 2.0, TOOLMAKER_Y1 - 0.9, 0.0), math.Vec3.Y, 1.8)
+    Model {
+        geo: g,
+        emitters: [(Emit.Sparks, anvil_at.add(math.Vec3.Z.scale(3.4))), (Emit.Glow, flame)],
+        spin: .None,
+        lamp: .Some((flame.add(math.Vec3.Y.scale(0.6)), 1.5)),
+    }
+}

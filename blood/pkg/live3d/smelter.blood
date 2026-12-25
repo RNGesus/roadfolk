@@ -1,0 +1,237 @@
+namespace live3d
+
+// The iron smelter: a squat stone furnace drawing in over stepped shoulders to a tall stack, its
+// arched mouth raised on steps to the front and roaring with fire, a tiled stone hall behind it, and a coal shed leaning against the hall to the left, as in
+// the painting it replaces.
+//
+// What it shows follows what it does (smelts iron ore with coal): coal heaped in the shed, ore
+// piled by the furnace mouth, the fire roaring in it, and finished iron bars stacked by the
+// barrels.
+// The hall, in model units around the node: the ridge runs along y.
+priv const SMELTER_X0: f32 = -7.2
+priv const SMELTER_X1: f32 = -1.6
+priv const SMELTER_Y0: f32 = -7.0
+priv const SMELTER_Y1: f32 = 7.0
+priv const SMELTER_EAVE: f32 = 6.6
+
+// The furnace in front of the hall.
+priv const SMELTER_FX0: f32 = -1.8
+priv const SMELTER_FX1: f32 = 3.4
+priv const SMELTER_FY0: f32 = -0.9
+priv const SMELTER_FY1: f32 = 5.3
+priv const SMELTER_FH: f32 = 6.6
+
+/// The size of the roof tiles against the usual ones: about those of the headquarters' turrets,
+/// small enough for these short slopes to show their courses.
+priv const SMELTER_TILES: f32 = 0.72
+
+/// How many poses the fire licks through, shown in turn as the furnace burns.
+pub const FIRE_FRAMES: u64 = 4
+
+/// The smelter, its fire licking through [`FIRE_FRAMES`] poses.
+pub fn smelter() -> Model {
+    let m = smelter_build(0)
+    m.poses = generate_range(0, FIRE_FRAMES, { f => smelter_build(f).geo })
+    m
+}
+
+priv fn smelter_build(frame: u64) -> Model {
+    let g = Geo.new()
+    let rng = Rng.new(0x5E17)
+    let (deep, wide) = (SMELTER_X1 - SMELTER_X0, SMELTER_Y1 - SMELTER_Y0)
+    let long = Frame.new(math.Vec3.new(SMELTER_X1, SMELTER_Y0, 0.0), math.Vec3.Y, math.Vec3.X)
+    let gable = Frame.new(math.Vec3.new(SMELTER_X1, SMELTER_Y1, 0.0), math.Vec3.X.neg(), math.Vec3.Y)
+    let back = Frame.new(math.Vec3.new(SMELTER_X0, SMELTER_Y1, 0.0), math.Vec3.Y.neg(), math.Vec3.X.neg())
+    let rear = Frame.new(math.Vec3.new(SMELTER_X0, SMELTER_Y0, 0.0), math.Vec3.X, math.Vec3.Y.neg())
+    let gwin = Hole { u: (1.6, 3.2), z: (2.8, 4.6) }
+    // The back two walls, which the map never shows: the walk goes round.
+    let back_holes: Vec<Hole> = back_wall(wide, (2.8, 4.6), .None)
+    let rear_holes: Vec<Hole> = back_wall(deep, (2.8, 4.6), .None)
+    let walls: [(Frame, f32, Vec<Hole>); 4] = [(long, wide, []), (gable, deep, [gwin]), (back, wide, back_holes.clone()), (rear, deep, rear_holes.clone())]
+    masonry(mut g, mut rng, walls, (0.0, SMELTER_EAVE - 0.5), Mat.Limestone)
+    for (f, len, _) in walls {
+        f.boxed(mut g, Mat.Oak, jitter(mut rng, 0.04), (-0.05, len + 0.05), (SMELTER_EAVE - 0.55, SMELTER_EAVE), (-WALL, 0.14), BEVEL)
+    }
+    dress(mut g, mut rng, back, back_holes, false)
+    dress(mut g, mut rng, rear, rear_holes, false)
+    casement(mut g, gable, gwin.u.0, gwin.z.0, gwin.u.1 - gwin.u.0, gwin.z.1 - gwin.z.0)
+    let roof = Gable {
+        centre: math.Vec2.new((SMELTER_X0 + SMELTER_X1) * 0.5, (SMELTER_Y0 + SMELTER_Y1) * 0.5),
+        ridge: math.Vec3.Y,
+        half_len: wide * 0.5,
+        half_span: deep * 0.5,
+        eave: SMELTER_EAVE,
+        tile: Mat.Tile,
+    }
+    roof.build_finer(mut g, mut rng, SMELTER_TILES)
+    roof.gable_end(mut g, mut rng, 1.0)
+    roof.gable_end(mut g, mut rng, -1.0)
+    // The furnace: coursed stone with big corner stones, a stepped course on top, the arched
+    // mouth in front.
+    let faces: [(Frame, f32); 3] = [
+        (Frame.new(math.Vec3.new(SMELTER_FX1, SMELTER_FY0, 0.0), math.Vec3.Y, math.Vec3.X), SMELTER_FY1 - SMELTER_FY0),
+        (Frame.new(math.Vec3.new(SMELTER_FX1, SMELTER_FY1, 0.0), math.Vec3.X.neg(), math.Vec3.Y), SMELTER_FX1 - SMELTER_FX0),
+        (Frame.new(math.Vec3.new(SMELTER_FX0, SMELTER_FY0, 0.0), math.Vec3.X, math.Vec3.Y.neg()), SMELTER_FX1 - SMELTER_FX0),
+    ]
+    // The arch ends on a bed, so the course over it runs right across the front.
+    let (mu, mz, mw, mh) = (1.2f32, 1.2f32, 3.8f32, 3.9f32)
+    let mouth = arched_hole(mu, mz, mw, mh)
+    let walls: [(Frame, f32, Vec<Hole>); 3] = map3([0u64, 1, 2], { i => (faces[i].0, faces[i].1, []) })
+    walls[0].2.push(mouth)
+    masonry(mut g, mut rng, walls, (0.0, SMELTER_FH), Mat.Limestone)
+    // The top: a cornice of slabs, then two courses stepping in to the foot of the stack, as the
+    // painted furnace's shoulders draw in to its chimney.
+    let entries = [(0.25f32, SMELTER_FH, SMELTER_FH + 0.6f32), (-0.5f32, SMELTER_FH + 0.6f32, SMELTER_FH + 1.4f32), (-1.1f32, SMELTER_FH + 1.4f32, SMELTER_FH + 2.2f32)]
+    for k in 0..entries.len() {
+        let (out, z0, z1) = entries[k]
+        let tone = jitter(mut rng, 0.03)
+        // The pointing of the steps reaches down into the course below, or light shows through
+        // the bed. That of the cornice would hang out over the wall.
+        let foot: f32 = if k == 0 { z0 } else { z0 - 0.1 }
+        core(mut g, Mat.Limestone, smelter_build_plan(out), (foot, z1 - 0.1))
+        let (at, turned) = (smelter_build_plan(out), k % 2 == 1)
+        course(mut g, mut rng, (Mat.Limestone, tone, 1.7), at, (z0, z1), 1.0, turned)
+    }
+    // The mouth, raised on steps, the fire roaring in it: embers heaped on the hearth and the
+    // back of the firebox glowing.
+    let mouth_f = faces[0].0
+    arched_opening(mut g, mut rng, mouth_f, mu, mz, mw, mh, 2.2, Mat.Limestone, SMELTER_FH)
+    // The firebox is lined with firebrick that the fire lights from inside (the lamp), a glowing
+    // seam of embers along the back.
+    mouth_f.boxed(mut g, Mat.Ore, 0.8, (mu, mu + mw), (mz, mz + mh), (-2.15, -2.05), 0.0)
+    mouth_f.boxed(mut g, Mat.Ember, 0.6, (mu + 0.5, mu + mw - 0.5), (mz, mz + 1.0), (-2.05, -1.95), 0.0)
+    steps(mut g, mut rng, mouth_f, mu - 0.7, mu + mw + 0.7, 3, mz / 3.0, 0.7)
+    let fire_at = mouth_f.at(mu + mw * 0.5, mz, -1.45)
+    fire(mut g, mut rng, mouth_f, fire_at, frame)
+    // Pokers and tongs leant on the arch.
+    for (u, lean) in [(mu + mw + 0.9, 0.5f32), (mu + mw + 1.4, 0.8)] {
+        let foot = mouth_f.at(u, 0.05, 1.1)
+        let top = mouth_f.at(u - lean, 3.6, 0.43)
+        rod(mut g, Mat.Iron, Mat.Iron, 1.0, foot, top, 0.09, 5)
+        rod(mut g, Mat.Iron, Mat.Iron, 1.0, foot, foot.add(unit3(top.sub(foot)).scale(0.6)).add(mouth_f.u.scale(0.3)), 0.08, 4)
+    }
+    // The stack, rising from the stepped top in two stages, each capped like a chimney.
+    let c = math.Vec2.new((SMELTER_FX0 + SMELTER_FX1) * 0.5, (SMELTER_FY0 + SMELTER_FY1) * 0.5)
+    chimney(mut g, mut rng, c, SMELTER_FH + 2.2, 11.4, 2.9, Mat.Limestone)
+    let stack = chimney(mut g, mut rng, c, 11.8, 15.4, 2.3, Mat.Limestone)
+    // The coal shed, built against the hall's long wall beside the furnace: two plank side
+    // walls under a tiled lean-to hung from the wall, its front on posts, coal heaped inside.
+    let (sx0, sx1, sy0, sy1) = (SMELTER_X1, 5.0f32, SMELTER_Y0, -1.2f32)
+    let bin_h: f32 = 1.4
+    for (o, a, b) in [
+        (math.Vec3.new(sx0, sy0, 0.0), math.Vec3.X.scale((sx1 - sx0 - 0.8)), math.Vec3.Y.scale(0.3)),
+        (math.Vec3.new(sx0, sy1 - 0.3, 0.0), math.Vec3.X.scale((sx1 - sx0 - 0.8)), math.Vec3.Y.scale(0.3)),
+    ] {
+        let n = std.f32.max((a.length() / 0.95).round(), 1.0).to_u64()
+        for i in 0..n {
+            let along = a.div(math.Vec3.splat(n.to_f32()))
+            let shade = jitter(mut rng, 0.09)
+            cuboid(
+                mut g,
+                Mat.Plank,
+                shade,
+                o.add(along.scale(i.to_f32())).add(unit3(along).scale(0.03)),
+                along.sub(unit3(along).scale(0.06)),
+                b,
+                math.Vec3.Z.scale(bin_h),
+                0.05,
+            )
+        }
+    }
+    // The roof stands high enough over the open front that the heap shows under it.
+    let (rz, pitch, reach) = (SMELTER_EAVE - 0.6f32, 0.2f32, sx1 - sx0)
+    let top = math.Vec3.new(sx0, (sy0 + sy1) * 0.5, rz)
+    let half: f32 = (sy1 - sy0) * 0.5 + 0.3
+    g.finer(top, SMELTER_TILES, { g =>
+        let (half, reach) = (half / SMELTER_TILES, reach / SMELTER_TILES)
+        lean_to(mut g, mut rng, Mat.Tile, top, math.Vec3.Y, half, math.Vec3.X, pitch, reach)
+    })
+    let eave: f32 = rz - reach * pitch.tan()
+    let x: f32 = sx1 - 0.6
+    for y in [sy0 + 0.4, sy1 - 0.4] {
+        block(mut g, Mat.Oak, jitter(mut rng, 0.05), math.Vec3.new(x - 0.3, y - 0.3, 0.0), math.Vec3.new(x + 0.3, y + 0.3, eave - 0.3), BEVEL)
+    }
+    block(mut g, Mat.Oak, 0.95, math.Vec3.new(sx1 - 1.0, sy0, eave - 0.8), math.Vec3.new(sx1 - 0.2, sy1, eave - 0.25), BEVEL)
+    let heap = math.Vec3.new((sx0 + sx1) * 0.5 + 0.3, (sy0 + sy1) * 0.5, 0.0)
+    lathe(mut g, Mat.Coal, 0.8, heap, math.Vec3.Z, [(2.3, 0.0), (2.0, 0.9), (1.2, 2.0), (0.3, 2.7), (0.0, 2.8)], 12)
+    // Big broken lumps all over it, so it is a heap of coal and not a dome. Their stream is
+    // their own: the rest of the yard stays where it was.
+    let lumps = Rng.new(0x5E17)
+    let n: u64 = 34
+    for i in 0..n {
+        let t: f32 = (i.to_f32() + 0.5) / n.to_f32()
+        let a: f32 = i.to_f32() * 2.399_963
+        let r: f32 = 2.05 * (1.0 - t * t).sqrt()
+        let size = math.Vec3.new(lumps.range(0.6, 0.95), lumps.range(0.55, 0.85), lumps.range(0.5, 0.75))
+        let p = heap.add(math.Vec3.new(a.cos() * r, a.sin() * r, 2.6 * t))
+        let turn = lumps.range(0.0, std.f32.TAU)
+        stone(mut g, mut lumps, Mat.Coal, p, size, turn)
+    }
+    for k in 0..9 {
+        let a: f32 = k.to_f32() * 2.4
+        let r: f32 = 0.6 + 1.6 * ((k % 3).to_f32() / 2.0)
+        let p = heap.add(math.Vec3.new(a.cos() * r, a.sin() * r, std.f32.max((2.85 - r * 1.05), 0.1)))
+        stone(mut g, mut rng, Mat.Coal, p, math.Vec3.splat(0.55), a)
+    }
+    // A few lumps spilled out of the open front.
+    for k in 0..5 {
+        let p = math.Vec3.new(sx1 - 0.3 + (k % 2).to_f32() * 0.5, sy0 + 1.2 + k.to_f32() * 0.7, 0.2)
+        stone(mut g, mut rng, Mat.Coal, p, math.Vec3.splat(0.5), k.to_f32() * 1.3)
+    }
+    // Ore piled by the shed, iron bars stacked beside barrels at the right.
+    for k in 0..7 {
+        let a: f32 = k.to_f32() * 2.2
+        let p = math.Vec3.new(6.3 + a.cos() * 0.75, -1.9 + a.sin() * 0.85, if k == 6 { 0.5 } else { 0.0 })
+        stone(mut g, mut rng, Mat.Ore, p, math.Vec3.new(0.75, 0.65, 0.55), a)
+    }
+    for row in 0..3 {
+        for k in 0..(4 - row) {
+            let o = math.Vec3.new(4.4 + k.to_f32() * 0.55 + row.to_f32() * 0.27, 2.4, row.to_f32() * 0.32)
+            cuboid(mut g, Mat.Iron, jitter(mut rng, 0.08) * 1.25, o, math.Vec3.X.scale(0.45), math.Vec3.Y.scale(1.8), math.Vec3.Z.scale(0.3), 0.06)
+        }
+    }
+    barrel(mut g, mut rng, math.Vec3.new(5.4, 6.1, 0.0), 1.0, 2.2, Mat.Plank)
+    barrel(mut g, mut rng, math.Vec3.new(3.2, 6.6, 0.0), 0.95, 2.1, Mat.Water)
+    bush(mut g, mut rng, math.Vec3.new(SMELTER_X0 + 0.6, SMELTER_Y1 - 0.1, 0.0), 1.2)
+    Model {
+        geo: g,
+        emitters: [(Emit.Soot, stack), (Emit.Sparks, stack), (Emit.Glow, stack.sub(math.Vec3.Z.scale(0.2))), (Emit.Glow, fire_at.add(math.Vec3.Z.scale(0.6)))],
+        lamp: .Some((mouth_f.at(mu + mw * 0.5, mz + 1.4, -1.3), 1.3)),
+    }
+}
+
+/// The fire on the hearth at `hearth`, in the mouth `f` looks out of: a bed of coal glowing
+/// through, and tongues of flame, each red-orange outside, orange within and yellow-white at
+/// its heart, leaning a little towards the mouth. `frame` (0..[`FIRE_FRAMES`]) sets how they lick.
+priv fn fire(mut g: Geo, mut rng: Rng, f: Frame, hearth: math.Vec3, frame: u64) {
+    lathe(mut g, Mat.Ember, 0.7, hearth, math.Vec3.Z, [(1.35, 0.0), (1.2, 0.2), (0.7, 0.38), (0.0, 0.45)], 14)
+    for k in 0..12 {
+        let a: f32 = k.to_f32() * 2.4
+        let r: f32 = 0.4 + 1.2 * ((k % 4).to_f32() / 3.0)
+        let p = hearth.add(f.u.scale((a.cos() * r))).add(f.n.scale((a.sin() * r * 0.6))).add(math.Vec3.Z.scale((0.4 - r * 0.2)))
+        let mat = if k % 4 == 0 { Mat.Coal } else { Mat.Ember }
+        stone(mut g, mut rng, mat, p, math.Vec3.splat(0.42), a)
+    }
+    g.one_part({ g =>
+        // A white-hot heart low in the fire, the brightest thing on the map.
+        let heart: [(f32, f32); 4] = [(1.15, 0.0), (1.25, 0.35), (0.9, 0.85), (0.0, 1.2)]
+        lathe(mut g, Mat.Blaze, 1.0, hearth.add(f.n.scale(0.3)).add(math.Vec3.Z.scale(0.25)), math.Vec3.Z, heart, 12)
+        let entries = [(-1.3f32, 1.9f32), (-0.65, 2.8), (0.0, 3.5), (0.65, 2.7), (1.3, 2.0)]
+        for i in 0..entries.len() {
+            let (du, h) = entries[i]
+            // Each tongue rises and falls and sways a little from frame to frame.
+            let w: f32 = ((i * 7 + frame * 3) % 5).to_f32() / 4.0
+            let h: f32 = h * (0.82 + 0.36 * w)
+            let sway: f32 = (((i + frame) % 3).to_f32() - 1.0) * 0.16
+            let axis = unit3(math.Vec3.Z.add(f.u.scale(sway)).add(f.n.scale(0.1)))
+            let base = hearth.add(f.u.scale(du)).add(math.Vec3.Z.scale(0.3))
+            for (mat, shade, k, out) in [(Mat.Flame, 1.0f32, 1.0f32, 0.0f32), (Mat.Ember, 0.85, 0.74, 0.24), (Mat.Blaze, 1.0, 0.5, 0.42)] {
+                let (r, h) = (0.72 * k, h * (0.55 + 0.45 * k))
+                let profile: [(f32, f32); 5] = [(r * 0.85, 0.0), (r, h * 0.25), (r * 0.8, h * 0.5), (r * 0.42, h * 0.76), (0.0, h)]
+                lathe(mut g, mat, shade, base.add(f.n.scale(out)), axis, profile, 10)
+            }
+        }
+    })
+}
+
+priv fn smelter_build_plan(out: f32) -> (math.Vec2, math.Vec2) { (math.Vec2.new(SMELTER_FX0 - out, SMELTER_FY0 - out), math.Vec2.new(SMELTER_FX1 + out, SMELTER_FY1 + out)) }

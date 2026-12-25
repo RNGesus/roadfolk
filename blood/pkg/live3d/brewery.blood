@@ -1,0 +1,313 @@
+namespace live3d
+
+// The brewery: a plastered brewhouse on a stone plinth under a tiled roof with a stone chimney,
+// its long side to the front-left with an arched door under an awning, and a great copper
+// kettle on a fired brick hearth at its front-right corner, as in the painting it replaces.
+//
+// What it shows follows what it does (brews beer from grain and water): sacks of grain by the
+// door, the kettle steaming over its fire with its pipe into the brewhouse, casks racked in the
+// open cellar door and on their sides out front waiting to go out, a tankard on the sign and
+// hops climbing the wall.
+// The brewhouse, in model units around the node: the ridge runs along y, the gable faces +y.
+priv const BREWERY_X0: f32 = -7.0
+priv const BREWERY_X1: f32 = 2.4
+priv const BREWERY_Y0: f32 = -7.4
+priv const BREWERY_Y1: f32 = 1.2
+priv const BREWERY_EAVE: f32 = 7.6
+
+/// The kettle's hearth: centre and half size.
+priv const BREWERY_HEARTH: math.Vec2 = math.Vec2.new(0.8, 4.4)
+priv const BREWERY_HEARTH_HALF: f32 = 2.4
+
+pub fn brewery() -> Model {
+    let g = Geo.new()
+    let rng = Rng.new(0xB2E3)
+    let (deep, wide) = (BREWERY_X1 - BREWERY_X0, BREWERY_Y1 - BREWERY_Y0)
+    let long = Frame.new(math.Vec3.new(BREWERY_X1, BREWERY_Y0, 0.0), math.Vec3.Y, math.Vec3.X)
+    let gable = Frame.new(math.Vec3.new(BREWERY_X1, BREWERY_Y1, 0.0), math.Vec3.X.neg(), math.Vec3.Y)
+    let back = Frame.new(math.Vec3.new(BREWERY_X0, BREWERY_Y1, 0.0), math.Vec3.Y.neg(), math.Vec3.X.neg())
+    let rear = Frame.new(math.Vec3.new(BREWERY_X0, BREWERY_Y0, 0.0), math.Vec3.X, math.Vec3.Y.neg())
+    let window_hole = Hole { u: (1.3, 2.9), z: (3.0, 5.2) }
+    let (door_u, door_z) = (4.8f32, 1.2f32)
+    let door_hole = arched_hole(door_u, door_z, DOOR_W, DOOR_H)
+    let gwin = Hole { u: (2.0, 3.6), z: (4.2, 5.6) }
+    // The back two walls, which the map never shows: the walk goes round.
+    let back_holes: Vec<Hole> = back_wall(wide, (3.0, 5.2), .None)
+    let rear_holes: Vec<Hole> = back_wall(deep, (3.0, 5.2), .Some(0.3))
+    let walls: [(Frame, f32, Vec<Hole>); 4] = [
+        (long, wide, [window_hole, door_hole]),
+        (gable, deep, [gwin]),
+        (back, wide, back_holes.clone()),
+        (rear, deep, rear_holes.clone()),
+    ]
+    masonry(mut g, mut rng, walls, (0.0, PLINTH * 0.6), Mat.Limestone)
+    quoins(mut g, mut rng, walls, (PLINTH * 0.6, BREWERY_EAVE - 0.55), Mat.Limestone)
+    for (f, len, holes) in walls {
+        plaster(mut g, mut rng, f, len, (PLINTH * 0.6, BREWERY_EAVE - 0.5), holes)
+        f.boxed(mut g, Mat.Oak, jitter(mut rng, 0.04), (-0.05, len + 0.05), (BREWERY_EAVE - 0.55, BREWERY_EAVE), (-WALL, 0.14), BEVEL)
+    }
+    dress(mut g, mut rng, back, back_holes, true)
+    dress(mut g, mut rng, rear, rear_holes, true)
+    window(mut g, mut rng, long, window_hole.u.0, window_hole.z.0, window_hole.u.1 - window_hole.u.0, window_hole.z.1 - window_hole.z.0)
+    casement(mut g, gable, gwin.u.0, gwin.z.0, gwin.u.1 - gwin.u.0, gwin.z.1 - gwin.z.0)
+    // The door stands open on the cellar: casks racked on their sides inside.
+    let cellar: f32 = 3.2
+    arched_opening(mut g, mut rng, long, door_u, door_z, DOOR_W, DOOR_H, cellar, Mat.Limestone, PLINTH * 0.6)
+    for (u, z) in [(0.62f32, 0.0f32), (1.98, 0.0), (1.3, 1.22)] {
+        let at = long.at(door_u + u, door_z + 0.66 + z, -cellar + 0.1)
+        cask(mut g, mut rng, at, math.Vec3.X, 0.66, 1.9, Mat.Endgrain)
+    }
+    steps(mut g, mut rng, long, door_u - 0.6, door_u + DOOR_W + 0.6, 3, door_z / 3.0, 0.7)
+    awning(mut g, mut rng, long, (door_u - 0.8, door_u + DOOR_W + 0.8), door_z + DOOR_H + 0.5, 1.7, 0.8)
+    let roof = Gable {
+        centre: math.Vec2.new((BREWERY_X0 + BREWERY_X1) * 0.5, (BREWERY_Y0 + BREWERY_Y1) * 0.5),
+        ridge: math.Vec3.Y,
+        half_len: wide * 0.5,
+        half_span: deep * 0.5,
+        eave: BREWERY_EAVE,
+        tile: Mat.Tile,
+    }
+    roof.build(mut g, mut rng)
+    roof.gable_end(mut g, mut rng, 1.0)
+    roof.gable_end(mut g, mut rng, -1.0)
+    let ridge = roof.ridge_z()
+    let smoke = chimney(mut g, mut rng, math.Vec2.new((BREWERY_X0 + BREWERY_X1) * 0.5, -1.8), ridge - 2.0, ridge + 2.0, 2.1, Mat.Limestone)
+    let (fire, steam) = kettle(mut g, mut rng)
+    // Casks of beer racked in front of the brewhouse, their ends to the road; grain sacks by the
+    // door; barrels by the kettle.
+    rack(mut g, mut rng, math.Vec3.new(BREWERY_X1 + 1.0, BREWERY_Y0 + 0.2, 0.0))
+    sack(mut g, mut rng, math.Vec3.new(BREWERY_X1 + 1.0, BREWERY_Y1 - 0.2, 0.0), 0.95, 1.9)
+    sack(mut g, mut rng, math.Vec3.new(BREWERY_X1 + 2.4, BREWERY_Y1 - 0.9, 0.0), 0.85, 1.7)
+    barrel(mut g, mut rng, math.Vec3.new(BREWERY_HEARTH.x + 5.5, BREWERY_HEARTH.y + 1.3, 0.0), 1.0, 2.2, Mat.Plank)
+    barrel(mut g, mut rng, math.Vec3.new(BREWERY_HEARTH.x + 3.6, BREWERY_HEARTH.y + 2.2, 0.0), 1.0, 2.2, Mat.Plank)
+    barrel(mut g, mut rng, math.Vec3.new(-4.4, BREWERY_Y1 + 1.4, 0.0), 1.0, 2.2, Mat.Plank)
+    // A tankard on the sign, and hops climbing the corner.
+    let sign = sign(mut g, mut rng, math.Vec3.new(BREWERY_X1 + 0.1, BREWERY_Y0 + 0.4, 6.3), math.Vec3.X, 2.2, 1.9)
+    for (face, n) in [sign, sign_back(sign)] {
+        tankard(mut g, face.add(n.scale(0.05)), n, 0.55)
+    }
+    hops(mut g, mut rng, math.Vec3.new(BREWERY_X1 + 0.3, BREWERY_Y0 + 1.1, 0.0), 5.7)
+    bush(mut g, mut rng, math.Vec3.new(BREWERY_X0 + 0.6, BREWERY_Y1 + 1.2, 0.0), 1.5)
+    Model { geo: g, emitters: [(Emit.Smoke, smoke), (Emit.Steam, steam), (Emit.Glow, fire)] }
+}
+
+/// The kettle: a square hearth of coursed stone with an arched fire hole to the front, a copper
+/// kettle sitting in it with a domed lid and a swan-neck pipe into the brewhouse. Returns the
+/// fire (for the glow) and the top of the lid (for the steam).
+priv fn kettle(mut g: Geo, mut rng: Rng) -> (math.Vec3, math.Vec3) {
+    let h: f32 = 2.6
+    let (c, s) = (BREWERY_HEARTH, BREWERY_HEARTH_HALF)
+    let faces: [Frame; 4] = [
+        Frame.new(math.Vec3.new(c.x + s, c.y - s, 0.0), math.Vec3.Y, math.Vec3.X),
+        Frame.new(math.Vec3.new(c.x + s, c.y + s, 0.0), math.Vec3.X.neg(), math.Vec3.Y),
+        Frame.new(math.Vec3.new(c.x - s, c.y + s, 0.0), math.Vec3.Y.neg(), math.Vec3.X.neg()),
+        Frame.new(math.Vec3.new(c.x - s, c.y - s, 0.0), math.Vec3.X, math.Vec3.Y.neg()),
+    ]
+    let hole = arched_hole(1.2, 0.2, 2.2, 1.9)
+    let walls: [(Frame, f32, Vec<Hole>); 4] = map4([0u64, 1, 2, 3], { i => (faces[i], 2.0 * s, []) })
+    walls[0].2.push(hole)
+    masonry(mut g, mut rng, walls, (0.0, h), Mat.Limestone)
+    // The fire hole: an arch of stone, a dark firebox and the fire in it.
+    arched_opening(mut g, mut rng, faces[0], 1.2, 0.2, 2.2, 1.9, 1.6, Mat.Limestone, h)
+    let fire = faces[0].at(2.3, 0.5, -0.9)
+    lathe(mut g, Mat.Ember, 1.0, fire.sub(math.Vec3.Z.scale(0.25)), math.Vec3.Z, [(0.8, 0.0), (0.45, 0.35), (0.0, 0.5)], 10)
+    // The hearth top, and the copper kettle sitting in it: a fat pot, a rolled rim, a domed lid.
+    block(mut g, Mat.Limestone, 0.95, math.Vec3.new(c.x - s - 0.2, c.y - s - 0.2, h), math.Vec3.new(c.x + s + 0.2, c.y + s + 0.2, h + 0.35), BEVEL)
+    let base = c.extend(h + 0.3)
+    let r: f32 = s * 0.88
+    let first = g.vertices.len()
+    // The pot and its onion dome, one beaten skin, over a rolled seam.
+    lathe(
+        mut g,
+        Mat.Copper,
+        1.0,
+        base,
+        math.Vec3.Z,
+        [
+            (r * 0.8, 0.0),
+            (r * 0.95, 0.35),
+            (r, 0.8),
+            (r * 0.99, 1.2),
+            (r * 0.96, 1.6),
+            (r * 0.89, 2.05),
+            (r * 0.78, 2.5),
+            (r * 0.62, 2.95),
+            (r * 0.42, 3.3),
+            (r * 0.25, 3.55),
+            (0.3, 3.85),
+        ],
+        40,
+    )
+    let (seam, proud) = (1.2f32, r * 0.99f32)
+    lathe(
+        mut g,
+        Mat.Copper,
+        0.82,
+        base.add(math.Vec3.Z.scale(seam)),
+        math.Vec3.Z,
+        [(proud - 0.02, -0.16), (proud + 0.09, -0.1), (proud + 0.12, 0.0), (proud + 0.09, 0.1), (proud - 0.02, 0.16)],
+        40,
+    )
+    // The swan neck: up from the dome, over and down into the brewhouse wall, bending smoothly.
+    let bend: [math.Vec3; 6] = [
+        base.add(math.Vec3.Z.scale(3.6)),
+        base.add(math.Vec3.Z.scale(4.35)),
+        base.add(math.Vec3.new(-0.25, -0.75, 5.1)),
+        base.add(math.Vec3.new(-0.75, -1.8, 5.1)),
+        math.Vec3.new(c.x - 0.9, BREWERY_Y1 + 1.1, base.z + 3.65),
+        math.Vec3.new(c.x - 0.9, BREWERY_Y1 - 0.1, base.z + 3.65),
+    ]
+    let path: Vec<(math.Vec3, f32)> = generate_range(0, 14 + 1, { i =>
+        // De Casteljau, over all six.
+        let t: f32 = i.to_f32() / 14.0
+        let p: [math.Vec3; 6] = bend
+        for rev in 1..p.len() {
+            let n = p.len() - rev
+            for k in 0..n {
+                p[k] = p[k].lerp(p[k + 1], t)
+            }
+        }
+        (p[0], 0.0)
+    })
+    let round_profile: Vec<math.Vec2> = generate_range(0, 12, { i => from_angle(i.to_f32() / 12.0 * std.f32.TAU).scale(0.29) })
+    twisted_sweep(mut g, Mat.Copper, 0.95, round_profile, math.Vec3.X, path)
+    // Collars where it leaves the dome and where it enters the wall.
+    let wall = math.Vec3.new(c.x - 0.9, BREWERY_Y1, base.z + 3.65)
+    for (at, axis, wide) in [(base.add(math.Vec3.Z.scale(3.72f32)), math.Vec3.Z, 0.46f32), (wall.sub(math.Vec3.Y.scale(0.02f32)), math.Vec3.Y, 0.52f32)] {
+        lathe(mut g, Mat.Copper, 0.82, at, axis, [(0.0, 0.0), (wide, 0.0), (wide, 0.14), (0.3, 0.24)], 16)
+    }
+    burnish(mut g, first)
+    // Rivets round the seam.
+    for i in 0..16 {
+        let out = round(i.to_f32() / 16.0 * std.f32.TAU)
+        let at = base.add(math.Vec3.Z.scale(seam)).add(out.scale((proud + 0.11)))
+        ball(mut g, Mat.Gold, 0.95, at, 0.075, 1.0)
+    }
+    (fire.add(math.Vec3.Z.scale(0.3)), base.add(math.Vec3.Z.scale(4.1)))
+}
+
+/// Polishes the copper laid from vertex `first` on. The renderer gives metal one small glint, and
+/// plain copper under it reads as fired clay; real polish mirrors its surroundings. So each
+/// point takes the tone of what it would mirror: a broad pale sweep towards the sun, a thin one
+/// of sky on the far side, bright sky on top and the dark yard underneath.
+priv fn burnish(mut g: Geo, first: u64) {
+    let sun = unit3(math.Vec3.new(0.86, 0.16, 0.48))
+    let sky = unit3(math.Vec3.new(-0.05, 0.94, 0.34))
+    for vi in first..g.vertices.len() {
+        let v = g.vertices[vi]
+        let n = normal(v)
+        let under: f32 = 1.0 - burnish_smooth(-0.55, 0.12, n.z)
+        let edge: f32 = 1.0 - burnish_smooth(0.0, 0.5, n.dot(VIEW))
+        let shine: f32 = burnish_smooth(0.84, 0.97, n.dot(sun)) + 0.4 * burnish_smooth(0.93, 0.99, n.dot(sky))
+        let warm: f32 = 0.3 * burnish_smooth(0.45, 0.95, n.z)
+        let k: f32 = (1.08 - 0.42 * under) * (1.0 - 0.22 * edge)
+        let colors = [v.r, v.g, v.b]
+        let entries: [(f32, f32); 3] = [(250.0, 255.0), (176.0, 206.0), (84.0, 122.0)]
+        for c in 0..entries.len() {
+            let (gold, light) = entries[c]
+            let base: f32 = colors[c].to_f32() * k
+            let base: f32 = base + (gold - base) * warm
+            colors[c] = std.f32.clamp((base + (light - base) * std.f32.min(shine, 1.0) * 0.7), 0.0, 255.0).to_u8()
+        }
+        v.r = colors[0]
+        v.g = colors[1]
+        v.b = colors[2]
+        g.vertices[vi] = v
+    }
+}
+
+/// Casks of beer on their sides in a timber rack at `at` (its back corner, against the wall), ends
+/// out along +x: three below and two laid in the hollows over them.
+priv fn rack(mut g: Geo, mut rng: Rng, at: math.Vec3) {
+    let (r, len) = (0.95f32, 2.3f32)
+    for x in [0.35f32, len - 0.55] {
+        block(mut g, Mat.Oak, jitter(mut rng, 0.05), at.add(math.Vec3.new(x, 0.0, 0.0)), at.add(math.Vec3.new(x + 0.45, 5.9, 0.42)), BEVEL)
+    }
+    for k in 0..3 {
+        rack_lay(mut g, mut rng, 1.0 + k.to_f32() * 1.95, 0.42 + r, at, r, len)
+    }
+    for k in 0..2 {
+        rack_lay(mut g, mut rng, 1.97 + k.to_f32() * 1.95, 0.42 + r + 1.65, at, r, len)
+    }
+}
+
+/// A tankard with a head of foam on a sign's face at `at`, facing `n`, `s` across its body.
+priv fn tankard(mut g: Geo, at: math.Vec3, n: math.Vec3, s: f32) {
+    let side = unit3(math.Vec3.Z.cross(n))
+    let base = at.sub(math.Vec3.Z.scale(s).scale(1.1)).sub(side.scale(s).scale(0.2))
+    cuboid(mut g, Mat.Ochre, 1.0, base.sub(side.scale(s)), side.scale(s).scale(2.0), n.scale(0.2), math.Vec3.Z.scale(s).scale(1.9), 0.05)
+    for z in [0.25f32, 1.45] {
+        cuboid(
+            mut g,
+            Mat.Iron,
+            1.0,
+            base.sub(side.scale((s + 0.05))).add(math.Vec3.Z.scale(s).scale(z)).add(n.scale(0.02)),
+            side.scale((s * 2.0 + 0.1)),
+            n.scale(0.22),
+            math.Vec3.Z.scale(0.14),
+            0.0,
+        )
+    }
+    // The foam, heaped over the rim.
+    for (u, r) in [(-0.6f32, 0.42f32), (0.0, 0.5), (0.6, 0.42)] {
+        lathe(
+            mut g,
+            Mat.Plaster,
+            1.05,
+            base.add(math.Vec3.Z.scale(s).scale(1.9)).add(side.scale((s * u))).add(n.scale(0.12)),
+            n,
+            [(r, 0.0), (r * 0.7, 0.14), (0.0, 0.18)],
+            10,
+        )
+    }
+    // The handle.
+    let h0 = base.add(side.scale(s)).add(math.Vec3.Z.scale(s).scale(0.5)).add(n.scale(0.1))
+    let h1 = base.add(side.scale(s)).add(math.Vec3.Z.scale(s).scale(1.5)).add(n.scale(0.1))
+    let o = side.scale(s).scale(0.6)
+    for (a, b) in [(h0, h0.add(o)), (h0.add(o), h1.add(o)), (h1.add(o), h1)] {
+        rod(mut g, Mat.Ochre, Mat.Ochre, 0.9, a, b, 0.1, 5)
+    }
+}
+
+/// A hop vine climbing from `at` up a wall corner to `h`: a twisting stem with clumps of leaves
+/// and pale green cones hanging from it.
+priv fn hops(mut g: Geo, mut rng: Rng, at: math.Vec3, h: f32) {
+    let n: u64 = 7
+    let prev = at
+    for i in 1..=n {
+        let t: f32 = i.to_f32() / n.to_f32()
+        let p = at.add(math.Vec3.new(0.25 * (t * 9.0).sin(), 0.25 * (t * 7.0).cos(), h * t))
+        rod(mut g, Mat.Bark, Mat.Bark, 1.0, prev, p, 0.08, 4)
+        // Broad leaves fanned out from the stem, away from the wall and drooping a little.
+        let size: f32 = 0.95 + 0.3 * rng.range(0.0, 1.0)
+        let tone = jitter(mut rng, 0.1)
+        for k in 0..5 {
+            let turn: f32 = (k.to_f32() - 2.0) * 0.62 + if i % 2 == 0 { 0.3 } else { -0.3 }
+            let out = math.Vec3.new(turn.cos(), turn.sin(), 0.0)
+            let dip: f32 = if k % 2 == 0 { -0.45 } else { 0.35 }
+            broad_leaf(
+                mut g,
+                tone * (0.72 + 0.1 * k.to_f32() + 0.12 * t),
+                p.add(math.Vec3.Z.scale((0.16 * (k % 3).to_f32()))),
+                out.add(math.Vec3.Z.scale(dip)),
+                out.add(math.Vec3.Z.scale(0.7)),
+                size,
+                size * 0.85,
+            )
+        }
+        if i % 2 == 1 {
+            let cone = p.add(math.Vec3.new(0.6, 0.0, -0.4))
+            lathe(mut g, Mat.Hay, 1.1, cone.sub(math.Vec3.Z.scale(0.35)), math.Vec3.Z, [(0.0, 0.0), (0.22, 0.15), (0.24, 0.4), (0.0, 0.62)], 6)
+        }
+        prev = p
+    }
+}
+
+priv fn burnish_smooth(a: f32, b: f32, x: f32) -> f32 {
+    let t = std.f32.clamp(((x - a) / (b - a)), 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+priv fn rack_lay(mut g: Geo, mut rng: Rng, y: f32, z: f32, at: math.Vec3, r: f32, len: f32) {
+    cask(mut g, mut rng, at.add(math.Vec3.new(0.0, y, z)), math.Vec3.X, r, len, Mat.Plank)
+}

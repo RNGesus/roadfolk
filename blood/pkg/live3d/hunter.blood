@@ -1,0 +1,355 @@
+namespace live3d
+
+// The hunter's lodge: a plank cabin on a stone footing under a tiled gable roof, its gable to the
+// front-left with the door and a pair of antlers mounted on a shield high in the gable, and a
+// stone chimney, as in the painting it replaces.
+//
+// What it shows follows what it does (hunts game for meat): a great pair of antlers over the
+// door, a pelt stretched to dry on a frame, the bow and a quiver of arrows leaning by the door,
+// the pine wood it hunts in behind, and a lantern for coming home after dark.
+// The cabin, in model units around the node: the ridge runs along x, the gable faces +x.
+priv const HUNTER_X0: f32 = -6.0
+priv const HUNTER_X1: f32 = 2.4
+priv const HUNTER_Y0: f32 = -5.4
+priv const HUNTER_Y1: f32 = 3.0
+priv const HUNTER_EAVE: f32 = 6.6
+
+pub fn hunter() -> Model {
+    let g = Geo.new()
+    let rng = Rng.new(0x4E27)
+    let (deep, wide) = (HUNTER_X1 - HUNTER_X0, HUNTER_Y1 - HUNTER_Y0)
+    let front = Frame.new(math.Vec3.new(HUNTER_X1, HUNTER_Y0, 0.0), math.Vec3.Y, math.Vec3.X)
+    let side = Frame.new(math.Vec3.new(HUNTER_X1, HUNTER_Y1, 0.0), math.Vec3.X.neg(), math.Vec3.Y)
+    let back = Frame.new(math.Vec3.new(HUNTER_X0, HUNTER_Y1, 0.0), math.Vec3.Y.neg(), math.Vec3.X.neg())
+    let rear = Frame.new(math.Vec3.new(HUNTER_X0, HUNTER_Y0, 0.0), math.Vec3.X, math.Vec3.Y.neg())
+    let (door_u, door_z) = (4.6f32, 0.7f32)
+    let door_hole = Hole { u: (door_u - 0.32, door_u + DOOR_W + 0.32), z: (0.0, door_z + DOOR_H + 0.42) }
+    let window_hole = Hole { u: (1.2, 3.0), z: (2.8, 4.6) }
+    let footing: f32 = 1.1
+    // The back two walls, which the map never shows: the walk goes round.
+    let back_holes: Vec<Hole> = back_wall(wide, (2.8, 4.6), .None)
+    let rear_holes: Vec<Hole> = back_wall(deep, (2.8, 4.6), .Some(0.0))
+    let walls: [(Frame, f32, Vec<Hole>); 4] = [
+        (front, wide, [window_hole, door_hole]),
+        (side, deep, []),
+        (back, wide, back_holes.clone()),
+        (rear, deep, rear_holes.clone()),
+    ]
+    masonry(mut g, mut rng, walls, (0.0, footing), Mat.Limestone)
+    for (f, len, holes) in walls {
+        boards(mut g, mut rng, f, len, (footing, HUNTER_EAVE - 0.5), holes, Mat.Plank)
+        // Corner posts and a wall plate.
+        for u in [-0.05f32, len - 0.55] {
+            f.boxed(mut g, Mat.Oak, jitter(mut rng, 0.05), (u, u + 0.6), (footing, HUNTER_EAVE - 0.5), (-WALL, 0.22), BEVEL)
+        }
+        f.boxed(mut g, Mat.Oak, jitter(mut rng, 0.04), (-0.05, len + 0.05), (HUNTER_EAVE - 0.55, HUNTER_EAVE), (-WALL, 0.2), BEVEL)
+    }
+    dress(mut g, mut rng, back, back_holes, true)
+    dress(mut g, mut rng, rear, rear_holes, true)
+    window(mut g, mut rng, front, window_hole.u.0, window_hole.z.0, window_hole.u.1 - window_hole.u.0, window_hole.z.1 - window_hole.z.0)
+    door(mut g, mut rng, front, door_u, door_z, DOOR_W, DOOR_H)
+    steps(mut g, mut rng, front, door_u - 0.6, door_u + DOOR_W + 0.6, 1, door_z, 0.9)
+    let roof = Gable {
+        centre: math.Vec2.new((HUNTER_X0 + HUNTER_X1) * 0.5, (HUNTER_Y0 + HUNTER_Y1) * 0.5),
+        ridge: math.Vec3.X,
+        half_len: deep * 0.5,
+        half_span: wide * 0.5,
+        eave: HUNTER_EAVE,
+        tile: Mat.Tile,
+    }
+    roof.build(mut g, mut rng)
+    // Plank gables, like the walls.
+    for (f, end) in [(front, 1.0f32), (back, -1.0)] {
+        let rise = roof.rise()
+        let n = (wide / 0.95).round().to_u64()
+        let bw: f32 = wide / n.to_f32()
+        for i in 0..n {
+            let mid: f32 = (i.to_f32() + 0.5) * bw
+            let h: f32 = rise * (1.0 - ((mid - wide * 0.5).abs() / (wide * 0.5))) - 0.1
+            if h > 0.2 {
+                f.boxed(
+                    mut g,
+                    Mat.Plank,
+                    jitter(mut rng, 0.09),
+                    (i.to_f32() * bw + 0.04, (i + 1).to_f32() * bw - 0.04),
+                    (HUNTER_EAVE, HUNTER_EAVE + h),
+                    (-WALL, 0.05),
+                    0.06,
+                )
+            }
+        }
+        let _ = end
+    }
+    let ridge = roof.ridge_z()
+    let smoke = chimney(mut g, mut rng, math.Vec2.new(HUNTER_X0 + 2.0, HUNTER_Y1 - 1.4), ridge - 2.4, ridge + 1.5, 2.0, Mat.Limestone)
+    // The trophy: a great pair of antlers on an oak shield high in the gable, over the door.
+    // It stands out past the roof's overhang on a bracket, so the eaves don't hide it.
+    let plaque = front.at(wide * 0.5, HUNTER_EAVE + 1.0, 1.0)
+    block(mut g, Mat.Oak, 0.9, front.at(wide * 0.5 - 0.3, HUNTER_EAVE + 0.4, 0.0), front.at(wide * 0.5 + 0.3, HUNTER_EAVE + 1.4, 1.05), BEVEL)
+    hunter_shield(mut g, plaque)
+    let skull = plaque.add(math.Vec3.new(0.36, 0.0, 0.42))
+    stag_skull(mut g, skull)
+    for s in [-1.0f32, 1.0] {
+        antler(mut g, skull.add(math.Vec3.new(0.2, s * 0.22, 0.42)), s, 2.1)
+    }
+    // A pelt stretched to dry on a frame of poles against the long wall, the bow and a quiver of
+    // arrows leaning by the door, a lantern on the corner, a pine behind.
+    pelt(mut g, mut rng, side, 1.0, 5.0)
+    bow(mut g, math.Vec3.new(HUNTER_X1 + 0.85, HUNTER_Y0 + 0.25, 0.12), math.Vec3.new(HUNTER_X1 + 0.42, HUNTER_Y0 + 0.3, 5.0))
+    quiver(mut g, mut rng, math.Vec3.new(HUNTER_X1 + 0.8, HUNTER_Y1 - 0.5, 0.12))
+    let flame = lantern(mut g, front.at(-0.2, 5.6, 0.2), math.Vec3.X)
+    pine(mut g, mut rng, math.Vec3.new(HUNTER_X0 + 1.0, HUNTER_Y1 + 2.05, 0.0), 12.4, 1.7)
+    stone(mut g, mut rng, Mat.Rock, math.Vec3.new(HUNTER_X1 + 2.6, HUNTER_Y0 + 0.6, 0.0), math.Vec3.new(1.3, 1.1, 0.75), 0.3)
+    bush(mut g, mut rng, math.Vec3.new(HUNTER_X1 + 2.5, HUNTER_Y1 + 2.0, 0.0), 1.6)
+    bush(mut g, mut rng, math.Vec3.new(HUNTER_X0 + 1.4, HUNTER_Y0 + 0.1, 0.0), 1.3)
+    Model {
+        geo: g,
+        emitters: [(Emit.Smoke, smoke), (Emit.Glow, flame)],
+        spin: .None,
+        lamp: .Some((flame.add(math.Vec3.new(0.8, 0.0, 0.0)), 0.8)),
+    }
+}
+
+/// The oak shield the trophy hangs on, its face to +x: square shoulders curving in to a point,
+/// a paler board inside a dark raised rim.
+priv fn hunter_shield(mut g: Geo, at: math.Vec3) {
+    let outline: [(f32, f32); 12] = [
+        (0.0, -1.75),
+        (0.62, -1.2),
+        (1.08, -0.45),
+        (1.22, 0.35),
+        (1.12, 1.05),
+        (0.5, 0.92),
+        (0.0, 1.12),
+        (-0.5, 0.92),
+        (-1.12, 1.05),
+        (-1.22, 0.35),
+        (-1.08, -0.45),
+        (-0.62, -1.2),
+    ]
+    for (mat, shade, k, depth) in [(Mat.Oak, 0.8f32, 1.0f32, 0.26f32), (Mat.Plank, 1.05, 0.8, 0.34)] {
+        let rim: Vec<(f32, f32)> = mapped(outline, { entry =>
+            let (y, z) = entry
+            (y * k, z * k)
+        })
+        plate(mut g, mat, shade, at, (math.Vec3.Y, math.Vec3.Z), rim, depth)
+    }
+}
+
+/// A stag's bare skull on the shield, facing +x: a broad brow narrowing down a long nose, with
+/// dark eye sockets and nostrils.
+priv fn stag_skull(mut g: Geo, at: math.Vec3) {
+    let SKULL: f32 = 0.8
+    // Brow to muzzle, down and a little out.
+    let sections: Vec<Section> = mapped([
+        (0.0f32, 0.75f32, 0.3f32, 0.22f32),
+        (0.16, 0.5, 0.52, 0.36),
+        (0.24, 0.1, 0.56, 0.4),
+        (0.34, -0.4, 0.36, 0.33),
+        (0.42, -0.95, 0.25, 0.26),
+        (0.44, -1.3, 0.27, 0.22),
+        (0.4, -1.45, 0.17, 0.12),
+    ], { entry =>
+        let (x, z, wide, deep) = entry
+        Section {
+            centre: at.add(math.Vec3.new(x, 0.0, z).scale(SKULL)),
+            half: math.Vec2.new(wide, deep).scale(SKULL),
+            cut: 0.45 * f32.min(wide, deep) * SKULL,
+            roll: 0.0,
+        }
+    })
+    twisted_bevel_sweep(mut g, Mat.Bone, 1.0, math.Vec3.Y, sections)
+    for s in [-1.0f32, 1.0] {
+        ball(mut g, Mat.Void, 1.0, at.add(math.Vec3.new(0.44, s * 0.4, 0.0).scale(SKULL)), 0.17 * SKULL, 1.1)
+        ball(mut g, Mat.Void, 1.0, at.add(math.Vec3.new(0.6, s * 0.11, -1.22).scale(SKULL)), 0.08 * SKULL, 1.4)
+    }
+}
+
+/// A tapering horn along `path` (points and half-thickness), one smooth bent piece.
+priv fn horn(mut g: Geo, path: [(math.Vec3, f32)]) {
+    let sections: Vec<Section> = mapped(path, { entry =>
+        let (centre, r) = entry
+        Section { centre, half: math.Vec2.splat(r), cut: r * 0.55, roll: 0.0 }
+    })
+    twisted_bevel_sweep(mut g, Mat.Bone, 1.0, math.Vec3.X, sections)
+}
+
+/// One antler rising from `base` on the `side` (±1 along y) of the skull, `k` times the size of
+/// a red deer's on the plaque: a beam sweeping out, up and back in, with a brow tine forward,
+/// two standing up off it and a fork at the tip.
+priv fn antler(mut g: Geo, base: math.Vec3, side: f32, k: f32) {
+    let path: Vec<(math.Vec3, f32)> = mapped(generate_range(0, 8 + 1, { i => i.to_f32() / 8.0 }), { t => (antler_beam(t, base, side, k), antler_thick(t, k)) })
+    horn(mut g, path)
+    // The burr where it leaves the bone.
+    ball(mut g, Mat.Bone, 0.88, base.add(math.Vec3.new(0.0, side * 0.3, 0.02)), 0.34, 0.6)
+    // They rise off the beam, not along it, so each shows against the roof from the map.
+    for (t, len, out, lift) in [
+        (0.1f32, 0.6f32, math.Vec3.new(1.0, 0.1, 0.2), 0.5f32),
+        (0.36, 0.75, math.Vec3.new(0.15, -0.12, 1.0), 0.1),
+        (0.6, 0.7, math.Vec3.new(0.1, -0.05, 1.0), 0.1),
+        (0.8, 0.5, math.Vec3.new(0.05, 0.75, 0.5), 0.3),
+    ] {
+        let from = antler_beam(t, base, side, k)
+        let dir = unit3(math.Vec3.new(out.x, out.y * side, out.z))
+        let r: f32 = antler_thick(t, k) * 0.82
+        let tine: Vec<(math.Vec3, f32)> = mapped([0.0f32, 0.35, 0.7, 1.0], { q =>
+            let p = from.add(dir.scale(len).scale(q).add(math.Vec3.Z.scale(lift).scale(len).scale(q).scale(q)).scale(k))
+            (p, r * (1.0 - 0.8 * q))
+        })
+        horn(mut g, tine)
+    }
+}
+
+/// A pelt stretched on a frame of poles leaning against wall `f` at `u`, `h` tall: the skin
+/// laced inside the frame, its four legs and neck splayed out to the poles.
+priv fn pelt(mut g: Geo, mut rng: Rng, f: Frame, u: f32, h: f32) {
+    let w: f32 = 3.4
+    for uu in [u, u + w] {
+        rod(mut g, Mat.Bark, Mat.Bark, 1.0, pelt_foot(uu, f), pelt_top(uu, f, h).add(math.Vec3.Z.scale(0.5)), 0.15, 6)
+    }
+    for z in [0.5f32, h - 0.25] {
+        let t: f32 = z / h
+        let a = pelt_foot(u - 0.35, f).lerp(pelt_top(u - 0.35, f, h), t)
+        let b = pelt_foot(u + w + 0.35, f).lerp(pelt_top(u + w + 0.35, f, h), t)
+        rod(mut g, Mat.Bark, Mat.Bark, 1.0, a, b, 0.13, 6)
+    }
+    // The skin's outline round its middle, as (across 0..1, up 0..1): body, legs to the four
+    // corners, the neck to the top.
+    let outline: [(f32, f32); 22] = [
+        (0.5, 0.97),
+        (0.62, 0.86),
+        (0.7, 0.8),
+        (0.95, 0.92),
+        (0.88, 0.7),
+        (0.78, 0.6),
+        (0.8, 0.4),
+        (0.9, 0.28),
+        (0.96, 0.08),
+        (0.74, 0.18),
+        (0.6, 0.08),
+        (0.5, 0.03),
+        (0.4, 0.08),
+        (0.26, 0.18),
+        (0.04, 0.08),
+        (0.1, 0.28),
+        (0.2, 0.4),
+        (0.22, 0.6),
+        (0.12, 0.7),
+        (0.05, 0.92),
+        (0.3, 0.8),
+        (0.38, 0.86),
+    ]
+    let normal = {
+        let d = pelt_top(u, f, h).sub(pelt_foot(u, f))
+        let n = unit3(d.cross(f.u))
+        if n.dot(f.n) < 0.0 { n.neg() } else { n }
+    }
+    // The hide has a body: it bellies off the frame in the middle, and its edge shows as the
+    // pale cut skin. Cream at the belly's edge, darker towards the spine.
+    let shade = jitter(mut rng, 0.03)
+    let c = (0.5f32, 0.5f32)
+    g.one_part({ g =>
+        for k in 0..outline.len() {
+            let (p, q) = (outline[k], outline[(k + 1) % outline.len()])
+            for (near, far, mat) in [(0.0f32, 0.4f32, Mat.Sack), (0.4, 0.8, Mat.Sack), (0.8, 1.0, Mat.Bone)] {
+                let ring: [(f32, f32); 4] = [pelt_inner(p, near, c), pelt_inner(p, far, c), pelt_inner(q, far, c), pelt_inner(q, near, c)]
+                let points: Vec<math.Vec3> = mapped(ring, { entry =>
+                    let (s, t) = entry
+                    pelt_belly(s, t, f, u, h, w, normal)
+                })
+                if near == 0.0 { let _ = points.pop() ?? math.Vec3.ZERO }
+                let n = unit3(points[1].sub(points[0]).cross(points[2].sub(points[0])))
+                let n = if n.dot(normal) < 0.0 {
+                    reverse(mut points)
+                    n.neg()
+                } else {
+                    n
+                }
+                let uv: Vec<math.Vec2> = mapped(points, { v => math.Vec2.new(v.dot(f.u), v.z) })
+                // Lit as one soft skin, only half following its facets.
+                let soft = Vec.filled(points.len(), unit3(n.add(normal.scale(2.0))))
+                g.smooth(mat, shade, soft, points, uv)
+            }
+            // The cut edge, and the skin's back for anyone looking along the wall.
+            let (front, rear) = ([pelt_belly(p.0, p.1, f, u, h, w, normal), pelt_belly(q.0, q.1, f, u, h, w, normal)], [pelt_at(p.0, p.1, f, u, h, w), pelt_at(q.0, q.1, f, u, h, w)])
+            let mid = pelt_at(c.0, c.1, f, u, h, w)
+            let edge: [math.Vec3; 4] = [rear[0], rear[1], front[1], front[0]]
+            let n = unit3(edge[1].sub(edge[0]).cross(edge[3].sub(edge[0])))
+            let n = if n.dot(rear[0].add(rear[1]).scale(0.5).sub(mid)) < 0.0 {
+                reverse(mut edge)
+                n.neg()
+            } else {
+                n
+            }
+            g.face(Mat.Bone, shade, n, edge, [math.Vec2.ZERO; 4])
+            g.face(Mat.Bone, shade * 0.8, normal.neg(), [mid, rear[1], rear[0]], [math.Vec2.ZERO; 3])
+        }
+    })
+    // The darker spine down its middle, tapering at both ends.
+    let spine: [(f32, f32); 5] = [(0.14, 0.02), (0.34, 0.05), (0.5, 0.06), (0.7, 0.05), (0.9, 0.02)]
+    g.one_part({ g =>
+        for idx_pair in 0..spine.len() - 1 {
+            let pair = [spine[idx_pair], spine[idx_pair + 1]]
+            let ((t0, w0), (t1, w1)) = (pair[0], pair[1])
+            let p: [math.Vec3; 4] = map4([(0.5 - w0, t0), (0.5 + w0, t0), (0.5 + w1, t1), (0.5 - w1, t1)], { entry =>
+                let (s, t) = entry
+                pelt_belly(s, t, f, u, h, w, normal).add(normal.scale(0.03))
+            })
+            g.face(Mat.Bread, 1.0, normal, p, map4(p, { v => math.Vec2.new(v.dot(f.u), v.z) }))
+        }
+    })
+    // Lacing from the legs to the poles.
+    for (s, t, uu, tt) in [(0.95f32, 0.92f32, 1.0f32, 0.95f32), (0.05, 0.92, 0.0, 0.95), (0.96, 0.08, 1.0, 0.05), (0.04, 0.08, 0.0, 0.05)] {
+        rope(mut g, Mat.Bark, pelt_at(s, t, f, u, h, w), pelt_at(uu, tt, f, u, h, w).sub(normal.scale(0.05)), 0.04)
+    }
+}
+
+/// A longbow leaning from `foot` to `top`, strung, its belly bowed away from the wall.
+priv fn bow(mut g: Geo, foot: math.Vec3, top: math.Vec3) {
+    let d = top.sub(foot)
+    let out = unit3(d.cross(math.Vec3.Y)).scale(if d.cross(math.Vec3.Y).x < 0.0 { -1.0 } else { 1.0 })
+    let pts: Vec<math.Vec3> = generate_range(0, 8 + 1, { i =>
+        let t: f32 = i.to_f32() / 8.0
+        foot.add(d.scale(t)).add(out.scale((0.6 * (t * std.f32.PI).sin())))
+    })
+    for idx_w in 0..pts.len() - 1 {
+        let w = [pts[idx_w], pts[idx_w + 1]]
+        rod(mut g, Mat.DarkWood, Mat.DarkWood, 1.0, w[0], w[1], 0.11, 5)
+    }
+    rope(mut g, Mat.Bone, foot.add(d.scale(0.02)), top.sub(d.scale(0.02)), 0.03)
+}
+
+/// A leather quiver of arrows standing at `at`.
+priv fn quiver(mut g: Geo, mut rng: Rng, at: math.Vec3) {
+    let lean = unit3(math.Vec3.new(-0.2, -0.1, 1.0))
+    lathe(mut g, Mat.Bark, 1.0, at, lean, [(0.0, 0.0), (0.42, 0.0), (0.5, 2.2), (0.55, 2.3), (0.0, 2.3)], 10)
+    for k in 0..5 {
+        let a: f32 = k.to_f32() * 1.3
+        let base = at.add(lean.scale(2.2)).add(math.Vec3.new(a.cos(), a.sin(), 0.0).scale(0.25))
+        let tip = base.add(lean.add(math.Vec3.new(rng.range(-0.08, 0.08), rng.range(-0.08, 0.08), 0.0)).scale(1.1))
+        rod(mut g, Mat.Plank, Mat.Plank, 1.0, base, tip, 0.05, 4)
+        lathe(mut g, Mat.Red, 1.0, tip.sub(lean.scale(0.5)), lean, [(0.0, 0.0), (0.16, 0.1), (0.16, 0.5), (0.0, 0.55)], 4)
+    }
+}
+
+priv fn antler_beam(t: f32, base: math.Vec3, side: f32, k: f32) -> math.Vec3 {
+    base.add(math.Vec3.new(0.75 * t, side * (0.12 + 2.3 * t - 0.95 * t * t), 0.95 * t + 0.5 * t * t).scale(k))
+}
+
+priv fn antler_thick(t: f32, k: f32) -> f32 { (0.155 - 0.11 * t) * k }
+
+priv fn pelt_foot(uu: f32, f: Frame) -> math.Vec3 { f.at(uu, 0.15, 1.0) }
+
+priv fn pelt_top(uu: f32, f: Frame, h: f32) -> math.Vec3 { f.at(uu, h, 0.3) }
+
+priv fn pelt_at(s: f32, t: f32, f: Frame, u: f32, h: f32, w: f32) -> math.Vec3 {
+    let uu: f32 = u + 0.1 + (w - 0.2) * s
+    pelt_foot(uu, f).lerp(pelt_top(uu, f, h), 0.1 + 0.85 * t).add(f.n.scale(0.1))
+}
+
+priv fn pelt_belly(s: f32, t: f32, f: Frame, u: f32, h: f32, w: f32, normal: math.Vec3) -> math.Vec3 {
+    let d = std.f32.min(math.Vec2.new((s - 0.5) * 2.0, (t - 0.5) * 2.0).length(), 1.0)
+    pelt_at(s, t, f, u, h, w).add(normal.scale((0.12 + 0.3 * (1.0 - d * d))))
+}
+
+priv fn pelt_inner(v: (f32, f32), w: f32, c: (f32, f32)) -> (f32, f32) { (c.0 + (v.0 - c.0) * w, c.1 + (v.1 - c.1) * w) }

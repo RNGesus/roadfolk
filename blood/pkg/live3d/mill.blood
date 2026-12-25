@@ -1,0 +1,115 @@
+namespace live3d
+
+// The shared windmill: a square stone storey with steps under a tiled porch, a
+// half-timbered upper storey, and a hipped pantile roof. On the front wall the
+// modeled bearing carries the turning sails; the rear door opens onto the yard.
+/// The stone storey's walls, the belt course on top of it, and the timber storey above.
+priv const MILL_STONE: f32 = 5.9
+priv const MILL_STONE_TOP: f32 = 10.2
+priv const MILL_BELT_TOP: f32 = 11.05
+priv const MILL_TIMBER: f32 = 5.7
+priv const MILL_EAVE: f32 = 18.8
+
+/// Wall radii and heights for the map light falling through the recessed windows.
+pub const WALL_ENVELOPE: math.Vec4 = math.Vec4.new(MILL_STONE, MILL_TIMBER, MILL_BELT_TOP, MILL_EAVE)
+
+/// How far the hood over the front door reaches out from the wall.
+priv const MILL_PORCH: f32 = 0.8
+
+/// Where the sails turn (their axle along +x), far enough out to clear the eaves.
+pub const HUB: math.Vec3 = math.Vec3.new(7.4, 0.0, 17.0)
+priv const MILL_FRONT_DOOR_U: f32 = 2.9
+priv const MILL_FRONT_STEP_COUNT: u64 = 3
+priv const MILL_FRONT_STEP_RUN: f32 = 0.66
+
+/// Center of the bottom tread, where the map path reaches the mill.
+pub const FRONT_TREAD: math.Vec2 = math.Vec2.new(MILL_STONE + MILL_FRONT_STEP_COUNT.to_f32() * MILL_FRONT_STEP_RUN, MILL_FRONT_DOOR_U + DOOR_W * 0.5 - MILL_STONE)
+
+pub fn rotor_transform(angle: f32) -> math.Mat4 {
+    math.Mat4.from_translation(HUB).mul(math.Mat4.from_rotation_x(angle))
+}
+
+pub fn mill() -> Model {
+    let g = Geo.new()
+    let rng = Rng.new(0x3111)
+    let len: f32 = MILL_STONE * 2.0
+    let mid: f32 = len * 0.5
+    // The stone storey. Front (+x): the door up three steps, a small window beside it. The
+    // others: a small window high up, and at the rear (-y) a door at the ground.
+    let (door_u, door_z) = (MILL_FRONT_DOOR_U, 1.5f32)
+    let door_hole = Hole { u: (door_u, door_u + DOOR_W), z: (door_z, door_z + DOOR_H) }
+    let rear_door = Hole { u: (mid - DOOR_W * 0.5, mid + DOOR_W * 0.5), z: (0.45, 0.45 + DOOR_H) }
+    let stone: [Frame; 4] = mill_walls(MILL_STONE)
+    let stone_holes: [Vec<Hole>; 4] = [[door_hole, mill_small(7.6)], [mill_small(mid - 0.85)], [mill_small(mid - 0.85)], [rear_door, mill_small(mid + 2.2)]]
+    let laid: [(Frame, f32, Vec<Hole>); 4] = map4([0u64, 1, 2, 3], { i => (stone[i], len, stone_holes[i].clone()) })
+    masonry(mut g, mut rng, laid, (0.0, MILL_STONE_TOP), Mat.Limestone)
+    for idx in 0..stone.len() {
+        let f = stone[idx]
+        // A plinth course standing proud at the foot, broken by a door at the ground.
+        let from: f32 = -0.3
+        for h in stone_holes[idx] {
+            if !(h.z.0 < 1.0) { continue }
+            f.boxed(mut g, Mat.Limestone, jitter(mut rng, 0.05), (from, h.u.0), (0.0, 1.0), (-WALL, 0.3), BEVEL)
+            from = h.u.1
+        }
+        f.boxed(mut g, Mat.Limestone, jitter(mut rng, 0.05), (from, len + 0.3), (0.0, 1.0), (-WALL, 0.3), BEVEL)
+        for h in stone_holes[idx] {
+            if !(h.u.1 - h.u.0 < 2.0) { continue }
+            casement(mut g, f, h.u.0, h.z.0, h.u.1 - h.u.0, h.z.1 - h.z.0)
+        }
+        // The belt: a stone string course and the oak sill of the timber storey on it.
+        f.boxed(mut g, Mat.Limestone, 0.95, (-0.35, len + 0.35), (MILL_STONE_TOP, MILL_STONE_TOP + 0.4), (-WALL, 0.35), BEVEL)
+    }
+    door(mut g, mut rng, stone[0], door_u, door_z, DOOR_W, DOOR_H)
+    steps(mut g, mut rng, stone[0], door_u - 0.5, door_u + DOOR_W + 0.5, MILL_FRONT_STEP_COUNT, door_z / MILL_FRONT_STEP_COUNT.to_f32(), MILL_FRONT_STEP_RUN)
+    // The hood over the door, as in the painting: shallow, as the sails sweep just in front of
+    // it (`nothing_stands_where_the_sails_turn`).
+    let porch = stone[0].at(door_u + DOOR_W * 0.5, door_z + DOOR_H + 1.5, 0.0)
+    lean_to(mut g, mut rng, Mat.Tile, porch, math.Vec3.Y, DOOR_W * 0.5 + 0.8, math.Vec3.X, 0.62, MILL_PORCH)
+    door(mut g, mut rng, stone[3], rear_door.u.0, rear_door.z.0, DOOR_W, DOOR_H)
+    steps(mut g, mut rng, stone[3], rear_door.u.0 - 0.3, rear_door.u.1 + 0.3, 1, 0.45, 0.8)
+    // The timber storey: plaster between oak posts, braces and plates, a window each side. On
+    // the front the window keeps clear of the axle.
+    let timber: [Frame; 4] = mill_walls(MILL_TIMBER)
+    let tlen: f32 = MILL_TIMBER * 2.0
+    let timber_holes: [Hole; 4] = [mill_window(7.9), mill_window(tlen * 0.5 - 1.1), mill_window(tlen * 0.5 - 1.1), mill_window(tlen * 0.5 - 1.1)]
+    for i in 0..timber.len() {
+        let (f, hole) = (timber[i], timber_holes[i])
+        let holes: [Hole; 1] = [hole]
+        f.boxed(mut g, Mat.Oak, jitter(mut rng, 0.05), (-0.3, tlen + 0.3), (MILL_STONE_TOP + 0.4, MILL_BELT_TOP), (-WALL, 0.42), BEVEL)
+        plaster_with_light_samples(mut g, mut rng, f, tlen, (MILL_BELT_TOP, MILL_EAVE), holes, 1.0)
+        half_timber(mut g, mut rng, f, tlen, (MILL_BELT_TOP, MILL_EAVE), holes)
+        let (w, h) = (hole.u.1 - hole.u.0, hole.z.1 - hole.z.0)
+        if i == 0 {
+            casement(mut g, f, hole.u.0, hole.z.0, w, h)
+        } else {
+            window(mut g, mut rng, f, hole.u.0, hole.z.0, w, h)
+        }
+    }
+    // The bearing the axle turns in: an oak block on the front wall, its collar (part of the
+    // rotor) reaching into it.
+    cuboid(mut g, Mat.Oak, 0.9, math.Vec3.new(MILL_TIMBER - 0.1, -1.6, HUB.z - 1.7), math.Vec3.X.scale(0.6), math.Vec3.Y.scale(3.2), math.Vec3.Z.scale(3.4), BEVEL)
+    lathe(mut g, Mat.DarkWood, 0.9, math.Vec3.new(MILL_TIMBER + 0.45, 0.0, HUB.z), math.Vec3.X, [(0.0, 0.0), (1.35, 0.0), (1.35, 0.3), (0.0, 0.3)], 16)
+    // The roof, steep, overhanging as far as the sails allow, the chimney at its point.
+    let apex = hip_roof(mut g, mut rng, Mat.Tile, math.Vec2.ZERO, MILL_TIMBER + 0.9, MILL_EAVE, 0.76)
+    chimney(mut g, mut rng, math.Vec2.ZERO, apex.z - 1.6, apex.z + 2.6, 1.8, Mat.Limestone)
+    // Grain in, flour out: a barrel and a crate by the right-hand wall, sacks by the back door.
+    barrel(mut g, mut rng, math.Vec3.new(-1.8, 7.2, 0.0), 0.85, 2.2, Mat.Plank)
+    crate_box(mut g, mut rng, math.Vec3.new(2.6, 7.1, 0.0), math.Vec3.X, 1.7)
+    sack(mut g, mut rng, math.Vec3.new(-3.6, -7.0, 0.0), 0.9, 1.8)
+    sack(mut g, mut rng, math.Vec3.new(-5.2, -6.8, 0.0), 0.85, 1.7)
+    Model { geo: g, emitters: [], spin: .None, lamp: .None }
+}
+
+priv fn mill_walls(h: f32) -> [Frame; 4] {
+    [
+        Frame.new(math.Vec3.new(h, -h, 0.0), math.Vec3.Y, math.Vec3.X),
+        Frame.new(math.Vec3.new(h, h, 0.0), math.Vec3.X.neg(), math.Vec3.Y),
+        Frame.new(math.Vec3.new(-h, h, 0.0), math.Vec3.Y.neg(), math.Vec3.X.neg()),
+        Frame.new(math.Vec3.new(-h, -h, 0.0), math.Vec3.X, math.Vec3.Y.neg()),
+    ]
+}
+
+priv fn mill_small(u0: f32) -> Hole { Hole { u: (u0, u0 + 1.7), z: (5.6, 7.9) } }
+
+priv fn mill_window(u0: f32) -> Hole { Hole { u: (u0, u0 + 2.2), z: (12.6, 15.6) } }

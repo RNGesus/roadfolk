@@ -1,0 +1,118 @@
+namespace live3d
+
+// The map uses the light painted into the wood. Match the zero normals
+// and byte conversion of Macroquad's untextured Vertex.new.
+priv fn rotor_channel(c: u8, light: f32) -> u8 {
+    (c.to_f32() / 255.0 * light * 255.0).to_u8()
+}
+
+priv fn rotor_indices(mut g: Geo, base: u32) {
+    for i in [0u32, 1, 2, 0, 2, 3] { g.indices.push(base + i) }
+}
+
+priv fn rotor_quad(mut g: Geo, points: [math.Vec3; 4], rgb: [u8; 3]) {
+    let n = unit3(points[1].sub(points[0]).cross(points[2].sub(points[0])))
+    let light: f32 = 0.76 + 0.24 * std.f32.max(n.dot(math.Vec3.new(0.52, -0.22, 0.82)), 0.0)
+    let base = g.vertices.len().to_u32()
+    for v in points {
+        g.vertices.push(scene.SceneLitVertex {
+            x: v.x, y: v.y, z: v.z,
+            r: rotor_channel(rgb[0], light),
+            g: rotor_channel(rgb[1], light),
+            b: rotor_channel(rgb[2], light),
+        })
+    }
+    rotor_indices(mut g, base)
+}
+
+priv fn rotor_block(mut g: Geo, origin: math.Vec3, a: math.Vec3, b: math.Vec3, c: math.Vec3, color: [u8; 3]) {
+    if a.cross(b).dot(c) < 0.0 {
+        rotor_block(mut g, origin.add(b), a, b.neg(), c, color)
+        return
+    }
+    let o = origin
+    rotor_quad(mut g, [o, o.add(b), o.add(a).add(b), o.add(a)], color)
+    rotor_quad(mut g, [o.add(c), o.add(a).add(c), o.add(a).add(b).add(c), o.add(b).add(c)], color)
+    rotor_quad(mut g, [o, o.add(a), o.add(a).add(c), o.add(c)], color)
+    rotor_quad(mut g, [o.add(a), o.add(a).add(b), o.add(a).add(b).add(c), o.add(a).add(c)], color)
+    rotor_quad(mut g, [o.add(b), o.add(b).add(c), o.add(a).add(b).add(c), o.add(a).add(b)], color)
+    rotor_quad(mut g, [o, o.add(c), o.add(b).add(c), o.add(b)], color)
+}
+
+/// Hub-local linen panels. The renderer binds mill3d/linen.png for these UVs.
+pub fn sailcloth() -> Geo {
+    let mesh = Geo.new()
+    for blade in 0..4 {
+        let (s, c) = (blade.to_f32() * std.f32.HALF_PI).sin_cos()
+        let radial = math.Vec3.new(0.0, c, s)
+        let across = math.Vec3.new(0.0, -s, c)
+        // A shallow belly in each panel catches the light between the laths.
+        for i in 0..4 {
+            for j in 0..2 {
+                let (u, v) = (i.to_f32() / 4.0, j.to_f32() / 2.0)
+                let corners: [(f32, f32); 4] = [(u, v), (u + 0.25, v), (u + 0.25, v + 0.5), (u, v + 0.5)]
+                let base = mesh.vertices.len().to_u32()
+                for (u, v) in corners {
+                    let p = sailcloth_point(u, v, radial, across)
+                    let t = sailcloth_uv(u, v).div(math.Vec2.new(130.0, 151.0))
+                    // The walk lights the cloth from both sides. The map uses the painted light.
+                    let d: f32 = 0.01
+                    let normal = unit3(sailcloth_point(u + d, v, radial, across).sub(p).cross(sailcloth_point(u, v + d, radial, across).sub(p)))
+                    mesh.vertices.push(scene.SceneLitVertex {
+                        x: p.x, y: p.y, z: p.z, u: t.x, v: t.y,
+                        nx: normal.x, ny: normal.y, nz: normal.z, nw: WALK_THIN,
+                    })
+                }
+                rotor_indices(mut mesh, base)
+            }
+        }
+    }
+    mesh
+}
+
+/// Hub-local sail frames, turned boss and collar reaching into the tower.
+pub fn rotor() -> Geo {
+    let g = Geo.new()
+    let wood: [u8; 3] = [133, 81, 40]
+    for i in 0..4 {
+        let (s, c) = (i.to_f32() * std.f32.HALF_PI).sin_cos()
+        let radial = math.Vec3.new(0.0, c, s)
+        let across = math.Vec3.new(0.0, -s, c)
+        let axle = math.Vec3.X
+        rotor_block(mut g, across.neg().scale(0.2), axle.scale(0.47), radial.scale(11.2), across.scale(0.4), wood)
+        rotor_block(mut g, radial.scale(3.2).add(across.scale(3.12)).add(axle.scale(0.48)), axle.scale(0.22), radial.scale(8.0), across.scale(0.18), wood)
+        for r in [3.3f32, 5.8, 8.4, 10.9] {
+            rotor_block(mut g, radial.scale(r).add(axle.scale(0.16)), axle.scale(0.18), radial.scale(0.2), across.scale(3.25).add(axle.scale(0.48)), wood)
+        }
+    }
+    // Turned timber boss and washer. The rear collar reaches into the tower.
+    for segment in 0..12 {
+        let (p, q) = (rotor_rim(segment), rotor_rim(segment + 1))
+        for (back, front, radius, color) in [
+            (-1.8f32, -1.45f32, 1.28f32, [99u8, 78, 57]),
+            (-1.46, 0.8, 0.88, [160, 107, 59]),
+            (0.78, 1.06, 0.97, [125, 89, 56]),
+            (1.05, 1.28, 0.72, [188, 132, 76]),
+        ] {
+            let a = math.Vec3.X.scale(back)
+            let b = math.Vec3.X.scale(front)
+            rotor_quad(mut g, [a.add(p.scale(radius)), a.add(q.scale(radius)), b.add(q.scale(radius)), b.add(p.scale(radius))], color)
+            rotor_quad(mut g, [b, b.add(p.scale(radius)), b.add(q.scale(radius)), b], color)
+        }
+    }
+    g
+}
+
+priv fn sailcloth_point(u: f32, v: f32, radial: math.Vec3, across: math.Vec3) -> math.Vec3 {
+    let swell: f32 = (std.f32.PI * u).sin() * (std.f32.PI * v).sin()
+    radial.scale((3.0 + 8.35 * u)).add(across.scale((0.25 + 2.9 * v))).add(math.Vec3.X.scale((0.23 + 0.46 * v + 0.42 * swell)))
+}
+
+priv fn sailcloth_uv(u: f32, v: f32) -> math.Vec2 {
+    math.Vec2.new(81.0, 137.0).lerp(math.Vec2.new(11.0, 39.0), u).lerp(math.Vec2.new(119.0, 113.0).lerp(math.Vec2.new(48.0, 13.0), u), v)
+}
+
+priv fn rotor_rim(i: u64) -> math.Vec3 {
+    let (s, c) = (i.to_f32() * std.f32.TAU / 12.0).sin_cos()
+    math.Vec3.new(0.0, c, s)
+}

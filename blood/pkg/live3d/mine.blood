@@ -1,0 +1,435 @@
+namespace live3d
+
+// The mines (coal, iron, gold, granite): a broad hill of split blocks with moss in
+// its seams, a heavy timber A-frame over the adit driven into its front with a short roof
+// running back into the rock, a lantern lit inside, rails running out to a loaded cart, pit
+// props leant by the mouth and a winding wheel on a headframe over the shaft on the hilltop, as
+// in the paintings they replace.
+//
+// The four share one model and differ in what they bring out: what the cart holds and what
+// shows in the rock (seams of coal, rust-red ore, glinting gold) — the granite mine cuts blocks
+// from its face, and has no shaft to wind.
+@derive(Copy, Eq)
+pub enum Deposit {
+    Coal
+    Iron
+    Gold
+    Granite
+}
+
+/// Where the adit's posts stand (its mouth), and the half width between them.
+priv const MINE_MOUTH: f32 = 3.8
+priv const MINE_ADIT: f32 = 2.8
+
+/// How far right of the middle the adit is cut, towards the camera, so the hill to its left
+/// rises beside it rather than in front of it.
+priv const MINE_AY: f32 = 1.7
+
+/// Where the adit's roof runs back into the hill.
+priv const MINE_BACK: f32 = 0.6
+
+/// Height of the posts.
+priv const MINE_POST_H: f32 = 6.8
+
+priv fn Deposit.material(this: Deposit) -> Mat {
+    match this {
+        Deposit.Iron => Mat.Ore
+        Deposit.Coal => Mat.Coal
+        Deposit.Gold => Mat.Gold
+        Deposit.Granite => Mat.Rock
+    }
+}
+
+priv fn Deposit.seed(this: Deposit) -> u64 {
+    match this {
+        Deposit.Coal => 0xC0A1
+        Deposit.Iron => 0x1205
+        Deposit.Gold => 0x601D
+        Deposit.Granite => 0x6A41
+    }
+}
+
+@derive(Copy, Eq)
+priv enum Face {
+    Bare
+    Moss(math.Vec3)
+    Vein(math.Vec3)
+    Pocket(math.Vec3)
+}
+
+/// Stepped shelves around the tunnel. Keep the two wings short of the spoil heap
+/// and the timber rack. The winding gear stands on the unbroken crown between them.
+priv fn hill(mut g: Geo, deposit: Deposit) {
+    let rng = Rng.new(deposit.seed())
+    let (x, y) = (math.Vec3.X, math.Vec3.Y)
+    let beds: Vec<([f32; 2], [f32; 2], [f32; 2], Vec<Face>)> = [
+        ([-7.5, -3.8], [-7.3, 7.4], [0.0, 3.3], [Face.Bare, Face.Bare, Face.Vein(x.neg()), Face.Bare, Face.Bare]),
+        ([-7.2, -3.7], [-7.5, 0.6], [2.4, 6.1], [Face.Bare, Face.Vein(x.neg())]),
+        ([-7.6, -3.9], [-0.5, 7.5], [2.6, 5.3], [Face.Bare, Face.Bare, Face.Moss(x.neg())]),
+        ([-7.4, -3.7], [-5.9, 0.1], [5.4, 8.2], [Face.Moss(x.neg()), Face.Bare]),
+        ([-6.65, -3.9], [-0.7, 5.9], [4.6, 7.5], [Face.Pocket(x.neg()), Face.Bare]),
+        ([-4.7, 0.1], [-5.2, 5.3], [0.0, 8.1], [Face.Bare, Face.Bare]),
+        ([-6.3, -0.2], [-3.6, 0.4], [7.2, 10.8], [Face.Bare, Face.Bare]),
+        ([-5.8, 0.0], [-0.5, 4.0], [7.2, 10.3], [Face.Moss(x.neg()), Face.Bare]),
+        ([-4.7, 2.9], [4.9, 7.5], [0.0, 2.8], [Face.Bare, Face.Bare, Face.Bare]),
+        ([-4.9, 2.9], [4.9, 7.6], [2.1, 5.1], [Face.Bare, Face.Bare, Face.Vein(y)]),
+        ([-5.4, -0.4], [4.6, 7.4], [4.0, 7.6], [Face.Moss(y), Face.Bare]),
+        ([-1.3, 2.0], [5.1, 7.1], [4.3, 6.4], [Face.Bare]),
+        ([-5.1, -0.1], [3.2, 6.3], [6.9, 9.9], [Face.Moss(y), Face.Pocket(y)]),
+        ([-4.7, 7.5], [-7.4, -4.2], [0.0, 2.9], [Face.Bare, Face.Bare, Face.Bare, Face.Vein(x)]),
+        ([-4.9, 6.7], [-7.2, -4.3], [2.2, 4.5], [Face.Bare, Face.Vein(y.neg()), Face.Bare, Face.Moss(x)]),
+        ([-4.9, 3.9], [-7.3, -4.0], [3.7, 7.4], [Face.Bare, Face.Moss(y.neg()), Face.Pocket(x)]),
+        ([-4.6, -0.1], [-5.7, -3.0], [6.4, 9.2], [Face.Pocket(y.neg()), Face.Moss(x)]),
+        ([-0.7, 2.9], [-5.0, -1.9], [0.0, 4.4], [Face.Bare, Face.Bare]),
+        ([-0.8, 3.0], [-4.6, -2.0], [3.6, 6.6], [Face.Bare]),
+    ]
+    let blocks = outcrop(mut rng, beds)
+    for (b, face) in blocks {
+        let rock = match deposit {
+            Deposit.Coal => Mat.CoalRock
+            Deposit.Iron if face is .Pocket(_) => Mat.RustRock
+            _ => Mat.Rock
+        }
+        let (vein, moss): (Option<(math.Vec3, Mat)>, Option<math.Vec3>) = match face {
+            Face.Moss(dir) => (.None, .Some(dir))
+            Face.Pocket(dir) if deposit != Deposit.Granite => (.Some((dir, deposit.material())), .None)
+            // The low steps beside the cart and rack catch smaller flecks of
+            // gold too. The rear stays quieter, with just its rich pockets.
+            Face.Vein(dir) if deposit == .Coal || deposit == .Iron || (deposit == Deposit.Gold && (dir == x || dir == y)) => {
+                (.Some((dir, deposit.material())), .None)
+            }
+            _ => (.None, .None)
+        }
+        b.build_ledge(mut g, mut rng, rock, vein, moss)
+        if deposit == Deposit.Gold && face is .Pocket(_) {
+            // Reserve the old crystal cluster's draws (centre and four shards)
+            // so the cuts and moss on every subsequent stone stay put.
+            for _ in 0..(2u64 + 4 * 5) {
+                rng.f()
+            }
+        }
+    }
+    moss(mut g, mut rng, math.Vec3.new(7.3, -4.35, 0.0), math.Vec3.ZERO, 0.85)
+}
+
+/// Post bounds before moving the adit and its cart over to the cut.
+priv fn portal_posts() -> [(math.Vec3, math.Vec3); 2] {
+    map2([-MINE_ADIT - 0.45, MINE_ADIT + 0.45], { y => (math.Vec3.new(MINE_MOUTH - 0.5, y - 0.5, 0.0), math.Vec3.new(MINE_MOUTH + 0.5, y + 0.5, MINE_POST_H)) })
+}
+
+pub fn mine(deposit: Deposit) -> Model {
+    let g = Geo.new()
+    let rng = Rng.new(deposit.seed())
+    hill(mut g, deposit)
+    pit_props(mut g)
+    // The adit and all in front of it are built down the middle, then moved over to the cut.
+    let start = g.vertices.len()
+    // The adit: a dark tunnel into the hill, a timber set inside it, the floor trodden earth.
+    block(mut g, Mat.Void, 1.0, math.Vec3.new(MINE_BACK - 1.0, -MINE_ADIT - 0.6, 0.0), math.Vec3.new(MINE_BACK + 0.35, MINE_ADIT + 0.6, MINE_POST_H + 2.0), 0.0)
+    block(mut g, Mat.Mud, 0.6, math.Vec3.new(MINE_BACK, -MINE_ADIT - 0.6, 0.0), math.Vec3.new(MINE_MOUTH + 0.4, MINE_ADIT + 0.6, 0.08), 0.0)
+    for side in [-1.0f32, 1.0] {
+        let y: f32 = side * (MINE_ADIT + 0.36)
+        block(mut g, Mat.DarkWood, 0.76, math.Vec3.new(MINE_BACK, y - 0.17, 0.0), math.Vec3.new(MINE_MOUTH, y + 0.17, MINE_POST_H), 0.03)
+    }
+    let set: f32 = MINE_MOUTH - 2.4
+    for y in [-MINE_ADIT + 0.1, MINE_ADIT - 0.1] {
+        block(mut g, Mat.Oak, 0.55, math.Vec3.new(set - 0.3, y - 0.3, 0.0), math.Vec3.new(set + 0.3, y + 0.3, MINE_POST_H - 0.6), 0.08)
+    }
+    block(mut g, Mat.Oak, 0.5, math.Vec3.new(set - 0.35, -MINE_ADIT - 0.3, MINE_POST_H - 0.8), math.Vec3.new(set + 0.35, MINE_ADIT + 0.3, MINE_POST_H - 0.2), 0.08)
+    // The A-frame over the mouth: two stout posts and a lintel with corner braces, two heavy
+    // rafters crossing over the apex, a collar and a king post, as painted.
+    let roof_mat = Mat.Slate
+    let roof = Gable {
+        centre: math.Vec2.new((MINE_BACK + MINE_MOUTH) * 0.5, 0.0),
+        ridge: math.Vec3.X,
+        half_len: (MINE_MOUTH - MINE_BACK) * 0.5,
+        half_span: MINE_ADIT + 0.9,
+        eave: MINE_POST_H + 0.6,
+        tile: roof_mat,
+    }
+    roof.build(mut g, mut rng)
+    let apex: f32 = roof.ridge_z() + 0.9
+    let fx: f32 = MINE_MOUTH + 0.9
+    for (lo, hi) in portal_posts() {
+        block(mut g, Mat.Oak, jitter(mut rng, 0.05), lo, hi, BEVEL)
+        let y: f32 = (lo.y + hi.y) * 0.5
+        let inward: f32 = -y.signum()
+        beam(
+            mut g,
+            Mat.Oak,
+            math.Vec3.new(MINE_MOUTH + 0.3, y + inward * 0.35, MINE_POST_H - 1.6),
+            math.Vec3.new(MINE_MOUTH + 0.3, y + inward * 1.7, MINE_POST_H + 0.04),
+            0.42,
+        )
+    }
+    block(
+        mut g,
+        Mat.Oak,
+        0.95,
+        math.Vec3.new(MINE_MOUTH - 0.45, -MINE_ADIT - 1.2, MINE_POST_H),
+        math.Vec3.new(MINE_MOUTH + 0.65, MINE_ADIT + 1.2, MINE_POST_H + 0.75),
+        BEVEL,
+    )
+    for s in [-1.0f32, 1.0] {
+        let foot = math.Vec3.new(fx, s * (MINE_ADIT + 1.6), MINE_POST_H + 0.3)
+        let top = math.Vec3.new(fx, 0.0, apex)
+        let d = unit3(top.sub(foot))
+        beam(mut g, Mat.Oak, foot, top.add(d.scale(1.1)), 0.85)
+    }
+    let collar: f32 = MINE_POST_H + 0.75 + (apex - MINE_POST_H - 0.75) * 0.45
+    let cw: f32 = (MINE_ADIT + 1.6) * (1.0 - (collar - MINE_POST_H - 0.3) / (apex - MINE_POST_H - 0.3))
+    block(mut g, Mat.Oak, 0.92, math.Vec3.new(fx - 0.2, -cw, collar - 0.25), math.Vec3.new(fx + 0.35, cw, collar + 0.3), BEVEL)
+    block(mut g, Mat.Oak, 0.9, math.Vec3.new(fx - 0.25, -0.3, MINE_POST_H + 0.75), math.Vec3.new(fx + 0.3, 0.3, apex - 0.4), BEVEL)
+    rod(mut g, Mat.Bark, Mat.Endgrain, 1.0, math.Vec3.new(MINE_MOUTH - 0.6, 0.0, apex - 0.5), math.Vec3.new(fx + 0.6, 0.0, apex - 0.5), 0.45, 12)
+    let flame = lantern(mut g, math.Vec3.new(MINE_MOUTH - 0.4, -MINE_ADIT + 0.1, MINE_POST_H - 0.7), math.Vec3.Y)
+    track(mut g, mut rng)
+    running_gear(mut g)
+    cart_body(mut g, mut rng)
+    cart_load(mut g, deposit)
+    mine_heap(mut g, deposit)
+    for vi in start..g.vertices.len() {
+        let v = g.vertices[vi]
+        v.y += MINE_AY
+        g.vertices[vi] = v
+    }
+    let flame = flame.add(math.Vec3.Y.scale(MINE_AY))
+    // A winding wheel on a headframe over the shaft on the hilltop (not for the granite mine,
+    // which quarries its face).
+    if deposit != Deposit.Granite {
+        let (hx, top) = (-3.4f32, 15.8f32)
+        for y in [-1.5f32, 1.5] {
+            block(mut g, Mat.Oak, jitter(mut rng, 0.05), math.Vec3.new(hx - 0.4, y - 0.4, 8.0), math.Vec3.new(hx + 0.4, y + 0.4, top), BEVEL)
+            beam(mut g, Mat.Oak, math.Vec3.new(hx + 3.0, y, 8.6), math.Vec3.new(hx + 0.3, y, top - 1.2), 0.5)
+        }
+        block(mut g, Mat.Oak, 0.95, math.Vec3.new(hx - 0.5, -2.2, top - 0.1), math.Vec3.new(hx + 0.5, 2.2, top + 0.6), BEVEL)
+        block(mut g, Mat.Oak, 0.9, math.Vec3.new(hx - 0.45, -1.9, top - 5.2), math.Vec3.new(hx + 0.45, 1.9, top - 4.6), BEVEL)
+        let hub = math.Vec3.new(hx, 0.0, top - 2.3)
+        wheel(mut g, mut rng, hub, math.Vec3.Y, 2.05, 0.45, 8)
+        rod(mut g, Mat.Iron, Mat.Iron, 1.0, hub.sub(math.Vec3.Y.scale(1.6)), hub.add(math.Vec3.Y.scale(1.6)), 0.13, 6)
+        rope(mut g, Mat.Iron, hub.add(math.Vec3.new(2.0, 0.0, 0.0)), math.Vec3.new(hx + 2.0, 0.0, 8.0), 0.08)
+    }
+    Model {
+        geo: g,
+        emitters: [(Emit.Glow, flame)],
+        spin: .None,
+        lamp: .Some((flame.add(math.Vec3.new(0.6, 0.6, 0.0)), 1.3)),
+    }
+}
+
+/// A square timber `w` thick from `a` to `b`, its faces square to the vertical plane through it.
+priv fn beam(mut g: Geo, mat: Mat, a: math.Vec3, b: math.Vec3, w: f32) {
+    let d = b.sub(a)
+    let side = (math.Vec3.Z.cross(d).try_normalize() ?? math.Vec3.Y).scale(w)
+    let up = unit3(d.cross(side)).scale(w)
+    cuboid(mut g, mat, 0.95, a.sub(side.scale(0.5)).sub(up.scale(0.5)), d, side, up, BEVEL)
+}
+
+/// A trestle outside the right post. Each spare timber bears on the upper front
+/// edge of its crossbar. Varying their run keeps the three feet and cut ends distinct.
+priv fn pit_props(mut g: Geo) {
+    let (x, z, bevel) = (5.26f32, 3.52f32, 0.07f32)
+    for y in [5.24f32, 7.45] {
+        block(mut g, Mat.Oak, 0.89, math.Vec3.new(x - 0.5, y - 0.21, 0.0), math.Vec3.new(x - 0.08, y + 0.21, z - 0.4), bevel)
+    }
+    block(mut g, Mat.Oak, 0.95, math.Vec3.new(x - 0.56, 4.81, z - 0.44), math.Vec3.new(x, 7.88, z), bevel)
+    for (y, slope, h, tone) in [(5.48f32, 0.51f32, 4.6f32, 1.01f32), (6.32, 0.45, 4.94, 0.88), (7.17, 0.41, 4.38, 1.08)] {
+        let foot = math.Vec3.new(x + (z - bevel) * slope, y - 0.33, 0.0)
+        cuboid(mut g, Mat.Plank, tone, foot, math.Vec3.new(-slope, 0.0, 1.0).scale(h), math.Vec3.Y.scale(0.66), math.Vec3.new(1.0, 0.0, slope).scale(0.48), 0.06)
+    }
+}
+
+priv const MINE_GAUGE: f32 = 1.45
+
+// centreline to either running surface
+priv const MINE_RAIL_TOP: f32 = 0.42
+priv const MINE_WHEEL: f32 = 0.60
+priv const MINE_CART_X: f32 = 5.1
+priv const MINE_DECK: f32 = MINE_RAIL_TOP + 2.0 * MINE_WHEEL + 0.22
+priv const MINE_RIM: f32 = MINE_DECK + 1.68
+
+priv fn track(mut g: Geo, mut rng: Rng) {
+    for k in 0..7 {
+        let x: f32 = 1.46 + k.to_f32() * 1.04
+        block(mut g, Mat.Oak, jitter(mut rng, 0.08), math.Vec3.new(x - 0.26, -MINE_GAUGE - 0.48, 0.0), math.Vec3.new(x + 0.26, MINE_GAUGE + 0.48, 0.22), 0.05)
+    }
+    for y in [-MINE_GAUGE, MINE_GAUGE] {
+        block(mut g, Mat.Iron, 1.2, math.Vec3.new(MINE_BACK + 0.35, y - 0.13, 0.22), math.Vec3.new(8.23, y + 0.13, MINE_RAIL_TOP), 0.03)
+    }
+}
+
+/// Cast wheels with a raised tyre, recessed web and boss, outboard of the axle boxes.
+priv fn running_gear(mut g: Geo) {
+    for x in [MINE_CART_X - 1.35, MINE_CART_X + 1.35] {
+        let axle = math.Vec3.new(x, 0.0, MINE_RAIL_TOP + MINE_WHEEL)
+        rod(mut g, Mat.Iron, Mat.Steel, 0.94, axle.sub(math.Vec3.Y.scale(1.78)), axle.add(math.Vec3.Y.scale(1.78)), 0.13, 8)
+        for side in [-1.0f32, 1.0] {
+            let n = math.Vec3.Y.scale(side)
+            let bearing = axle.add(n.scale(0.94))
+            block(mut g, Mat.DarkWood, 1.0, bearing.sub(math.Vec3.new(0.26, 0.19, 0.21)), bearing.add(math.Vec3.new(0.26, 0.19, MINE_WHEEL + 0.04)), 0.05)
+            let hub = axle.add(n.scale(MINE_GAUGE))
+            lathe(mut g, Mat.Iron, 1.25, hub, n, [(0.42, -0.17), (MINE_WHEEL, -0.17), (MINE_WHEEL, 0.17), (0.42, 0.17), (0.42, -0.17)], 12)
+            lathe(mut g, Mat.Iron, 0.74, hub, n, [(0.16, -0.1), (0.43, -0.1), (0.43, 0.1), (0.16, 0.1)], 12)
+            lathe(mut g, Mat.Steel, 0.7, hub, n, [(0.2, -0.14), (0.24, 0.15), (0.19, 0.26), (0.12, 0.26)], 8)
+        }
+    }
+}
+
+/// An open tub. Each course of ironwork goes round the staves, with corner
+/// straps fastening the two hoops. The bottom is the only full-width panel.
+priv fn cart_body(mut g: Geo, mut rng: Rng) {
+    let (l, w, thick) = (2.12f32, 1.64f32, 0.23f32)
+    let centre = math.Vec3.new(MINE_CART_X, 0.0, MINE_DECK)
+    block(mut g, Mat.DarkWood, 0.9, centre.sub(math.Vec3.new(l, w, 0.2)), centre.add(math.Vec3.new(l, w, 0.0)), 0.04)
+    for (along, out, half, depth, count) in [(math.Vec3.X, math.Vec3.Y, l, w, 6u64), (math.Vec3.Y, math.Vec3.X, w - thick, l, 4)] {
+        for s in [-1.0f32, 1.0] {
+            let n = out.scale(s)
+            let step: f32 = half * 2.0 / count.to_f32()
+            let staves = g.vertices.len()
+            for k in 0..count {
+                let base = centre.add(n.scale((depth - thick))).add(along.scale((-half + step * k.to_f32())))
+                cuboid(mut g, Mat.Plank, jitter(mut rng, 0.12), base, along.scale(step), n.scale(thick), math.Vec3.Z.scale((MINE_RIM - MINE_DECK)), 0.046)
+            }
+            // The scoured inside faces are dark even at the lip, where the sun
+            // catches them. Leave the cut ends of each stave bright.
+            for vi in staves..g.vertices.len() {
+                let v = g.vertices[vi]
+                if normal(v).dot(n) < -0.5 {
+                    let (r, green, blue) = Mat.DarkWood.rgb()
+                    v.r = r
+                    v.g = green
+                    v.b = blue
+                }
+                g.vertices[vi] = v
+            }
+            let run: f32 = if along == math.Vec3.X { l + 0.08 } else { w }
+            for z in [MINE_DECK - 0.1, MINE_RIM - 0.26] {
+                cuboid(
+                    mut g,
+                    Mat.Iron,
+                    1.1,
+                    math.Vec3.new(MINE_CART_X, 0.0, z).add(n.scale((depth - 0.02))).sub(along.scale(run)),
+                    along.scale(run).scale(2.0),
+                    n.scale(0.1),
+                    math.Vec3.Z.scale(0.21),
+                    0.02,
+                )
+            }
+            for end in [-1.0f32, 1.0] {
+                let strap = centre.add(n.scale((depth + 0.05))).add(along.scale(((run - 0.34) * end)))
+                cuboid(
+                    mut g,
+                    Mat.Iron,
+                    1.0,
+                    strap.sub(along.scale(0.12)).sub(math.Vec3.Z.scale(0.1)),
+                    along.scale(0.24),
+                    n.scale(0.1),
+                    math.Vec3.Z.scale((MINE_RIM - MINE_DECK + 0.08)),
+                    0.02,
+                )
+                for h in [0.02f32, MINE_RIM - MINE_DECK - 0.16f32] {
+                    disc(mut g, Mat.Steel, 0.86, strap.add(n.scale(0.11)).add(math.Vec3.Z.scale(h)), n, 0.078, 6)
+                }
+            }
+        }
+    }
+}
+
+priv fn cart_load(mut g: Geo, deposit: Deposit) {
+    let rng = Rng.new(deposit.seed())
+    let centre = math.Vec3.new(MINE_CART_X, 0.0, MINE_DECK)
+    if deposit == Deposit.Granite {
+        for (x, y, z, h) in [
+            (-1.18f32, -0.62f32, 0.0f32, 1.52f32),
+            (0.0, -0.62, 0.0, 1.52),
+            (1.18, -0.62, 0.0, 1.52),
+            (-1.18, 0.62, 0.0, 1.52),
+            (0.0, 0.62, 0.0, 1.52),
+            (1.18, 0.62, 0.0, 1.52),
+            (-1.19, -0.62, 1.52, 1.1),
+            (0.01, -0.62, 1.52, 1.05),
+            (1.18, -0.62, 1.52, 0.94),
+            (-0.85, 0.58, 1.52, 1.05),
+            (0.42, 0.62, 1.52, 0.97),
+        ] {
+            let o = centre.add(math.Vec3.new(x, y, z))
+            block(mut g, Mat.Rock, jitter(mut rng, 0.08), o.sub(math.Vec3.new(0.57, 0.56, 0.0)), o.add(math.Vec3.new(0.57, 0.56, h)), 0.12)
+        }
+        return
+    }
+    // A bed of fines below the lip, then larger pieces piled up through the opening.
+    // Leave the inside faces and a little dark space in the corners visible.
+    let mat = deposit.material()
+    let z: f32 = MINE_RIM - 0.52
+    block(mut g, mat, 0.59, centre.sub(math.Vec3.new(1.83, 1.35, 0.0)), math.Vec3.new(MINE_CART_X + 1.83, 1.35, z), 0.15)
+    for (x, y, dz, r) in [
+        (-1.31f32, -0.72f32, 0.0f32, 0.48f32),
+        (-0.42, -0.80, 0.0, 0.57),
+        (0.57, -0.60, 0.0, 0.63),
+        (1.4, -0.8, 0.0, 0.41),
+        (-1.17, 0.07, 0.0, 0.64),
+        (-0.19, 0.12, 0.0, 0.64),
+        (0.78, 0.28, 0.0, 0.58),
+        (1.43, -0.02, 0.0, 0.41),
+        (-1.33, 0.84, 0.0, 0.43),
+        (-0.51, 0.74, 0.0, 0.51),
+        (0.18, 0.89, 0.0, 0.43),
+        (1.26, 0.82, 0.0, 0.5),
+        (-0.84, -0.3, 0.53, 0.55),
+        (0.03, -0.43, 0.55, 0.53),
+        (0.91, -0.15, 0.48, 0.47),
+        (0.06, 0.33, 0.59, 0.59),
+        (-0.47, 0.03, 1.04, 0.42),
+    ] {
+        nugget(mut g, mut rng, mat, math.Vec3.new(MINE_CART_X + x, y, z + dz), r)
+    }
+}
+
+/// A fractured lump with a flat foot and a few angular facets round an off-centre peak.
+priv fn nugget(mut g: Geo, mut rng: Rng, mat: Mat, at: math.Vec3, r: f32) {
+    let turn = rng.range(0.0, std.f32.TAU)
+    let tone = jitter(mut rng, 0.14)
+    let peak = at.add(math.Vec3.new(rng.range(-0.36, 0.36), rng.range(-0.36, 0.36), rng.range(1.2, 1.61)).scale(r))
+    let sides: [(math.Vec3, math.Vec3); 5] = map5([0u64, 1, 2, 3, 4], { i =>
+        let d = round(turn + i.to_f32() * std.f32.TAU / 5.0 + rng.range(-0.16, 0.16))
+        (at.add(d.scale(r)), at.add(d.scale(rng.range(0.59, 0.98)).add(math.Vec3.Z.scale(rng.range(0.7, 1.30))).scale(r)))
+    })
+    g.one_part({ g =>
+        for i in 0..sides.len() {
+            let (a, b) = sides[i]
+            let (c, d) = sides[(i + 1) % sides.len()]
+            for ps in [[a, c, d], [a, d, b], [b, d, peak]] {
+                let n = unit3(ps[1].sub(ps[0]).cross(ps[2].sub(ps[0])))
+                g.face(mat, tone * jitter(mut rng, 0.07), n, ps, map3(ps, { p => math.Vec2.new(p.x + p.z, p.y) }))
+            }
+        }
+    })
+}
+
+/// Loose rock stacked just beyond the sleepers, clear of the wheels and the left post.
+priv fn mine_heap(mut g: Geo, deposit: Deposit) {
+    let rng = Rng.new(deposit.seed() ^ 0xD163)
+    let at = math.Vec3.new(6.39, -3.74, 0.0)
+    if deposit == Deposit.Granite {
+        for (x, y, z) in [(-0.68f32, -0.66f32, 0.0f32), (0.68, -0.66, 0.0), (-0.68, 0.66, 0.0), (0.68, 0.66, 0.0), (0.0, 0.0, 1.12)] {
+            cut_stone(mut g, mut rng, at.add(math.Vec3.new(x, y, z)), math.Vec3.new(1.28, 1.23, 1.12))
+        }
+    } else {
+        for (x, y, z, r) in [
+            (-0.8f32, -0.52f32, 0.0f32, 0.62f32),
+            (0.15, -0.77, 0.0, 0.67),
+            (0.92, -0.26, 0.0, 0.52),
+            (-0.93, 0.56, 0.0, 0.48),
+            (0.02, 0.48, 0.0, 0.76),
+            (0.91, 0.64, 0.0, 0.54),
+            (-0.34, -0.24, 0.52, 0.77),
+            (0.48, -0.09, 0.52, 0.58),
+            (-0.42, 0.69, 0.45, 0.39),
+            (1.28, -0.75, 0.0, 0.34),
+            (0.24, 1.27, 0.0, 0.27),
+            (-1.24, -0.03, 0.0, 0.38),
+            (-0.15, 0.06, 1.19, 0.46),
+        ] {
+            nugget(mut g, mut rng, deposit.material(), at.add(math.Vec3.new(x, y, z)), r)
+        }
+    }
+}

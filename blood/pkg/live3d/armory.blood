@@ -1,0 +1,219 @@
+namespace live3d
+
+// The armory: a stone workshop with a half-timbered upper storey under a tiled roof, its gable
+// to the front-left with a wide open bay, and a shield hung out on a bracket, as in the
+// painting it replaces.
+//
+// What it shows follows what it does (forges swords and shields from iron and coal): helmets
+// on a shelf in the bay under two shields, a breastplate on the bench, lit by the forge, a
+// suit of armour on a stand and a rack of spears out front, coal in
+// a crate and the forge's smoke over the roof.
+// The house, in model units around the node: the ridge runs along x, the gable faces +x.
+priv const ARMORY_X0: f32 = -7.5
+priv const ARMORY_X1: f32 = 3.6
+priv const ARMORY_Y0: f32 = -7.1
+priv const ARMORY_Y1: f32 = 3.8
+priv const ARMORY_EAVE: f32 = 7.2
+priv const ARMORY_STONE: f32 = 3.6
+
+pub fn armory() -> Model {
+    let g = Geo.new()
+    let rng = Rng.new(0xA2A7)
+    let (deep, wide) = (ARMORY_X1 - ARMORY_X0, ARMORY_Y1 - ARMORY_Y0)
+    let front = Frame.new(math.Vec3.new(ARMORY_X1, ARMORY_Y0, 0.0), math.Vec3.Y, math.Vec3.X)
+    let side = Frame.new(math.Vec3.new(ARMORY_X1, ARMORY_Y1, 0.0), math.Vec3.X.neg(), math.Vec3.Y)
+    let back = Frame.new(math.Vec3.new(ARMORY_X0, ARMORY_Y1, 0.0), math.Vec3.Y.neg(), math.Vec3.X.neg())
+    let rear = Frame.new(math.Vec3.new(ARMORY_X0, ARMORY_Y0, 0.0), math.Vec3.X, math.Vec3.Y.neg())
+    let (bay_u, bay_z, bay_w, bay_h) = (1.9f32, 0.6f32, 6.4f32, 4.8f32)
+    let bay = arched_hole(bay_u, bay_z, bay_w, bay_h)
+    let window_hole = Hole { u: (3.4, 5.6), z: (4.2, 6.1) }
+    // The back two walls, which the map never shows: the walk goes round.
+    let back_holes: Vec<Hole> = back_wall(wide, (4.2, 6.1), .None)
+    let rear_holes: Vec<Hole> = back_wall(deep, (4.2, 6.1), .Some(0.3))
+    let walls: [(Frame, f32, Vec<Hole>); 4] = [(front, wide, [bay]), (side, deep, [window_hole]), (back, wide, back_holes.clone()), (rear, deep, rear_holes.clone())]
+    masonry(mut g, mut rng, walls, (0.0, ARMORY_STONE), Mat.Limestone)
+    for (f, len, holes) in walls {
+        // Lit in between its shaded corners too, or it breaks off darker than over the arch.
+        let band = (ARMORY_STONE, ARMORY_EAVE - 0.5)
+        plaster_with_light_samples(mut g, mut rng, f, len, band, holes, PLASTER_LIGHT)
+        half_timber(mut g, mut rng, f, len, (ARMORY_STONE, ARMORY_EAVE - 0.5), holes)
+        f.boxed(mut g, Mat.Oak, jitter(mut rng, 0.04), (-0.05, len + 0.05), (ARMORY_EAVE - 0.55, ARMORY_EAVE), (-WALL, 0.14), BEVEL)
+    }
+    dress(mut g, mut rng, back, back_holes, true)
+    dress(mut g, mut rng, rear, rear_holes, true)
+    window(mut g, mut rng, side, window_hole.u.0, window_hole.z.0, window_hole.u.1 - window_hole.u.0, window_hole.z.1 - window_hole.z.0)
+    arched_opening(mut g, mut rng, front, bay_u, bay_z, bay_w, bay_h, 3.4, Mat.Limestone, ARMORY_STONE)
+    steps(mut g, mut rng, front, bay_u - 0.6, bay_u + bay_w + 0.6, 2, bay_z * 0.5, 0.75)
+    // Helmets on a shelf across the back of the bay, a shield hung over them.
+    let shelf_z: f32 = bay_z + 1.7
+    front.boxed(mut g, Mat.Oak, 0.9, (bay_u + 0.1, bay_u + bay_w - 0.1), (shelf_z - 0.25, shelf_z), (-3.3, -2.4), 0.04)
+    for k in 0..4 {
+        let p = front.at(bay_u + 1.0 + k.to_f32() * 1.45, shelf_z, -2.85)
+        helmet(mut g, p, 0.6)
+    }
+    for (du, s) in [(bay_w * 0.3f32, 0.8f32), (bay_w * 0.7, 0.8)] {
+        armory_shield(mut g, front.at(bay_u + du, shelf_z + 1.7, -3.25), math.Vec3.X, s)
+    }
+    // A breastplate on an anvil-side bench in the bay, the work in hand.
+    bench(mut g, mut rng, front.at(bay_u + bay_w * 0.5, bay_z, -1.2), math.Vec3.Y, 3.0, 1.3, 1.3)
+    lathe(mut g, Mat.Steel, 1.0, front.at(bay_u + bay_w * 0.5 - 0.6, bay_z + 1.3, -1.2), math.Vec3.Z, [(0.0, 0.0), (0.55, 0.0), (0.5, 0.25), (0.0, 0.3)], 10)
+    let roof = Gable {
+        centre: math.Vec2.new((ARMORY_X0 + ARMORY_X1) * 0.5, (ARMORY_Y0 + ARMORY_Y1) * 0.5),
+        ridge: math.Vec3.X,
+        half_len: deep * 0.5,
+        half_span: wide * 0.5,
+        eave: ARMORY_EAVE,
+        tile: Mat.Tile,
+    }
+    roof.build(mut g, mut rng)
+    roof.gable_end(mut g, mut rng, 1.0)
+    roof.gable_end(mut g, mut rng, -1.0)
+    let ridge = roof.ridge_z()
+    let smoke = chimney(mut g, mut rng, math.Vec2.new(ARMORY_X0 + 2.4, ARMORY_Y0 + 2.4), ridge - 2.8, ridge + 1.6, 2.2, Mat.Limestone)
+    // The sign: a red shield on a bracket off the gable corner.
+    let sign = sign(mut g, mut rng, math.Vec3.new(ARMORY_X1 + 0.1, ARMORY_Y0 + 0.5, 6.4), math.Vec3.X, 2.0, 1.8)
+    for (face, n) in [sign, sign_back(sign)] {
+        armory_shield(mut g, face.add(n.scale(0.05)), n, 0.6)
+    }
+    // A suit of armour on its stand, a rack of spears, a crate of coal.
+    armour_stand(mut g, mut rng, math.Vec3.new(ARMORY_X1 + 2.0, ARMORY_Y0 + 1.0, 0.0))
+    spear_rack(mut g, mut rng, math.Vec3.new(ARMORY_X1 - 2.2, ARMORY_Y1 + 1.6, 0.0))
+    crate_box(mut g, mut rng, math.Vec3.new(ARMORY_X1 + 2.5, ARMORY_Y1 + 1.4, 0.0), math.Vec3.X, 1.8)
+    for k in 0..4 {
+        let a: f32 = k.to_f32() * 1.7
+        let p = math.Vec3.new(ARMORY_X1 + 2.5 + a.cos() * 0.35, ARMORY_Y1 + 1.4 + a.sin() * 0.35, 1.78)
+        stone(mut g, mut rng, Mat.Coal, p, math.Vec3.splat(0.5), a)
+    }
+    barrel(mut g, mut rng, math.Vec3.new(ARMORY_X1 + 0.6, ARMORY_Y1 + 2.6, 0.0), 0.95, 2.1, Mat.Water)
+    shrub(mut g, mut rng, math.Vec3.new(ARMORY_X0 + 0.8, ARMORY_Y1 + 1.3, 0.0), 1.4)
+    // The forge at the back of the bay lights the helmets and shields from inside.
+    let glow = front.at(bay_u + bay_w * 0.5, bay_z + 1.6, -0.6)
+    Model { geo: g, emitters: [(Emit.Smoke, smoke)], lamp: .Some((glow, 1.3)) }
+}
+
+/// A round iron helmet sitting on `at` (bottom centre), `r` in radius, with a nose guard.
+priv fn helmet(mut g: Geo, at: math.Vec3, r: f32) {
+    let dome: Vec<(f32, f32)> = generate_range(0, 6 + 1, { i =>
+        let a: f32 = i.to_f32() / 6.0 * std.f32.HALF_PI
+        (r * a.cos(), r * 0.15 + r * 1.05 * a.sin())
+    })
+    lathe(mut g, Mat.Steel, 1.0, at, math.Vec3.Z, dome, 14)
+    lathe(mut g, Mat.Iron, 1.0, at, math.Vec3.Z, [(r * 1.08, 0.0), (r * 1.08, r * 0.22), (r * 0.98, r * 0.22)], 14)
+    block(mut g, Mat.Iron, 1.0, at.add(math.Vec3.new(r * 0.9, -0.06, -r * 0.4)), at.add(math.Vec3.new(r * 1.06, 0.06, r * 0.4)), 0.0)
+}
+
+/// A kite shield facing `n` with its middle at `at`, `s` across its upper half: red, with an
+/// iron rim and a gold boss.
+priv fn armory_shield(mut g: Geo, at: math.Vec3, facing: math.Vec3, s: f32) {
+    let n = unit3(facing)
+    let side = unit3(math.Vec3.Z.cross(n))
+    // The face as a stack of thin slabs, wide at the top and narrowing to a point.
+    let rows: u64 = 6
+    for i in 0..rows {
+        let t: f32 = i.to_f32() / rows.to_f32()
+        let w: f32 = s * if t < 0.45 { 1.0 } else { 1.0 - (t - 0.45) / 0.55 * 0.85 }
+        let z0: f32 = s * 0.9 - t * s * 2.2
+        let h: f32 = s * 2.2 / rows.to_f32()
+        let o = at.sub(side.scale(w)).add(math.Vec3.Z.scale((z0 - h)))
+        cuboid(mut g, Mat.Iron, 1.0, o.sub(side.scale(0.1)).sub(n.scale(0.02)), side.scale((2.0 * w + 0.2)), n.scale(0.12), math.Vec3.Z.scale((h + 0.02)), 0.0)
+        cuboid(mut g, Mat.Red, 1.0, o, side.scale((2.0 * w)), n.scale(0.16), math.Vec3.Z.scale(h), 0.0)
+    }
+    cuboid(mut g, Mat.Ochre, 1.0, at.sub(side.scale(0.06)).add(math.Vec3.Z.scale((-s * 1.2))), side.scale(0.12), n.scale(0.2), math.Vec3.Z.scale(s).scale(2.0), 0.0)
+    cuboid(
+        mut g,
+        Mat.Ochre,
+        1.0,
+        at.sub(side.scale(s).scale(0.9)).add(math.Vec3.Z.scale((s * 0.2))),
+        side.scale(s).scale(1.8),
+        n.scale(0.2),
+        math.Vec3.Z.scale(0.12),
+        0.0,
+    )
+    lathe(mut g, Mat.Gold, 1.0, at.add(math.Vec3.Z.scale((s * 0.25))).add(n.scale(0.16)), n, [(s * 0.28, 0.0), (s * 0.2, 0.12), (0.0, 0.2)], 10)
+}
+
+/// A full suit of plate on a wooden cross-stand at `at`, facing +x: sabatons, greaves with
+/// knee cops, a banded skirt of tassets, a ridged breastplate, layered pauldrons, arms with
+/// elbow cops and gauntlets, and a visored great helm with a crest.
+priv fn armour_stand(mut g: Geo, mut rng: Rng, at: math.Vec3) {
+    block(mut g, Mat.Oak, jitter(mut rng, 0.05), at.add(math.Vec3.new(-1.0, -0.22, 0.0)), at.add(math.Vec3.new(1.0, 0.22, 0.3)), 0.06)
+    block(mut g, Mat.Oak, jitter(mut rng, 0.05), at.add(math.Vec3.new(-0.22, -1.0, 0.0)), at.add(math.Vec3.new(0.22, 1.0, 0.3)), 0.06)
+    let up = math.Vec3.Z
+    for s in [-1.0f32, 1.0] {
+        let hip = at.add(math.Vec3.new(0.0, s * 0.34, 0.0))
+        // Sabaton, greave and knee cop, then the thigh up into the skirt.
+        block(mut g, Mat.Iron, 1.0, hip.add(math.Vec3.new(-0.25, -0.2, 0.3)), hip.add(math.Vec3.new(0.55, 0.2, 0.62)), 0.08)
+        lathe(mut g, Mat.Steel, 0.95, hip.add(up.scale(0.6)), up, [(0.24, 0.0), (0.3, 0.45), (0.26, 0.85)], 10)
+        lathe(mut g, Mat.Steel, 1.0, hip.add(math.Vec3.new(0.08, 0.0, 1.45)), up, [(0.0, 0.0), (0.3, 0.02), (0.33, 0.18), (0.0, 0.36)], 10)
+        lathe(mut g, Mat.Steel, 0.92, hip.add(up.scale(1.75)), up, [(0.28, 0.0), (0.34, 0.6)], 10)
+    }
+    // The skirt: three overlapping bands, each a little wider below.
+    for k in 0..3 {
+        let z: f32 = 2.25 + k.to_f32() * 0.24
+        lathe(
+            mut g,
+            Mat.Steel,
+            0.9 + 0.05 * k.to_f32(),
+            at.add(up.scale(z)),
+            up,
+            [(0.0, 0.0), (0.78 - 0.06 * k.to_f32(), 0.0), (0.66 - 0.06 * k.to_f32(), 0.3), (0.0, 0.3)],
+            14,
+        )
+    }
+    // The breastplate, swelling at the chest, a raised ridge down its middle and a gorget above.
+    lathe(mut g, Mat.Steel, 1.0, at.add(up.scale(2.95)), up, [(0.0, 0.0), (0.6, 0.0), (0.76, 0.6), (0.8, 1.05), (0.6, 1.35), (0.0, 1.4)], 16)
+    rod(mut g, Mat.Steel, Mat.Steel, 1.08, at.add(math.Vec3.new(0.6, 0.0, 3.05)), at.add(math.Vec3.new(0.8, 0.0, 3.95)), 0.08, 5)
+    lathe(mut g, Mat.Iron, 1.0, at.add(up.scale(4.25)), up, [(0.46, 0.0), (0.44, 0.3), (0.0, 0.32)], 12)
+    for s in [-1.0f32, 1.0] {
+        let side = math.Vec3.Y.scale(s)
+        // Pauldrons: two lames, each a shallow dome capping the shoulder.
+        let sh = at.add(side.scale(0.82)).add(up.scale(3.95))
+        for (k, r) in [(0u64, 0.52f32), (1, 0.42)] {
+            let axis = unit3(side.scale(0.6).add(up))
+            lathe(
+                mut g,
+                Mat.Steel,
+                1.0 - 0.06 * k.to_f32(),
+                sh.sub(up.scale((0.22 * k.to_f32()))),
+                axis,
+                [(0.0, -0.05), (r, 0.0), (r * 0.8, r * 0.45), (0.0, r * 0.6)],
+                12,
+            )
+        }
+        // The arm hangs a little out from the body, elbow cop half way, gauntlet at the wrist.
+        let elbow = at.add(side.scale(0.98)).add(math.Vec3.new(0.12, 0.0, 3.05))
+        let wrist = at.add(side.scale(0.92)).add(math.Vec3.new(0.28, 0.0, 2.2))
+        rod(mut g, Mat.Steel, Mat.Steel, 0.92, sh.sub(up.scale(0.2)), elbow, 0.2, 8)
+        rod(mut g, Mat.Steel, Mat.Steel, 0.92, elbow, wrist, 0.18, 8)
+        lathe(mut g, Mat.Steel, 1.0, elbow.sub(up.scale(0.18)), up, [(0.0, 0.0), (0.26, 0.05), (0.27, 0.2), (0.0, 0.36)], 8)
+        block(mut g, Mat.Iron, 1.0, wrist.add(math.Vec3.new(-0.2, -0.17, -0.5)), wrist.add(math.Vec3.new(0.22, 0.17, 0.05)), 0.08)
+    }
+    // The great helm: flat-topped, a dark visor slit and breaths, a red crest along the top.
+    let head = at.add(up.scale(4.55))
+    lathe(mut g, Mat.Steel, 1.0, head, up, [(0.0, 0.0), (0.44, 0.0), (0.47, 0.55), (0.42, 0.85), (0.24, 0.98), (0.0, 1.0)], 14)
+    block(mut g, Mat.Void, 1.0, head.add(math.Vec3.new(0.36, -0.32, 0.56)), head.add(math.Vec3.new(0.5, 0.32, 0.66)), 0.0)
+    for k in 0..3 {
+        let y: f32 = -0.18 + k.to_f32() * 0.18
+        block(mut g, Mat.Void, 1.0, head.add(math.Vec3.new(0.38, y - 0.04, 0.28)), head.add(math.Vec3.new(0.5, y + 0.04, 0.36)), 0.0)
+    }
+    block(mut g, Mat.Steel, 1.1, head.add(math.Vec3.new(0.42, -0.04, 0.05)), head.add(math.Vec3.new(0.5, 0.04, 0.56)), 0.0)
+    block(mut g, Mat.Red, 1.0, head.add(math.Vec3.new(-0.4, -0.08, 0.95)), head.add(math.Vec3.new(0.3, 0.08, 1.35)), 0.08)
+}
+
+/// A rack of spears at `at`: two trestle posts and a rail, the spears leaning against it with
+/// their iron heads up.
+priv fn spear_rack(mut g: Geo, mut rng: Rng, at: math.Vec3) {
+    let len: f32 = 3.6
+    for x in [-len * 0.5, len * 0.5] {
+        post(mut g, mut rng, at.add(math.Vec3.new(x, 0.0, 0.0)), 2.6, 0.4)
+    }
+    block(mut g, Mat.Oak, 0.95, at.add(math.Vec3.new(-len * 0.5 - 0.2, -0.2, 2.3)), at.add(math.Vec3.new(len * 0.5 + 0.2, 0.2, 2.6)), BEVEL)
+    for k in 0..5 {
+        let x: f32 = -len * 0.5 + 0.45 + k.to_f32() * (len - 0.9) / 4.0
+        let foot = at.add(math.Vec3.new(x + 0.15, -0.9, 0.0))
+        let head = at.add(math.Vec3.new(x - 0.05, 0.35, 4.2 + 0.2 * (k % 2).to_f32()))
+        rod(mut g, Mat.Oak, Mat.Oak, jitter(mut rng, 0.06), foot, head, 0.08, 5)
+        let d = unit3(head.sub(foot))
+        lathe(mut g, Mat.Steel, 1.0, head, d, [(0.16, 0.0), (0.2, 0.15), (0.0, 0.7)], 6)
+    }
+}

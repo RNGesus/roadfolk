@@ -1,0 +1,146 @@
+namespace live3d
+
+// The quarry: a mossy hill of square-cut rock rising to the back, a slate-roofed lean-to shed
+// built against its face, and a timber crane lifting a cut block, as in the painting it
+// replaces.
+//
+// What it shows follows what it does (cuts stone out of the rock): the worked face, cut blocks
+// stacked in the shed and waiting at its foot, one swinging on the crane's chain, and a pick
+// left leaning on a block.
+/// The crag's face, where the shed stands against it.
+priv const QUARRY_FACE: f32 = -1.4
+priv const QUARRY_CRANE_BACK: math.Vec3 = math.Vec3.new(-2.4, 5.1, 0.0)
+priv const QUARRY_CRANE_HEIGHT: f32 = 9.4
+
+priv fn quarry_crag(mut g: Geo, mut rng: Rng) {
+    // The high back splits across the end of the shed. Drop a course at a time
+    // towards the crane, leaving a recess for its rear post and a low spur by the pick.
+    let (x, y) = (math.Vec3.X, math.Vec3.Y)
+    let beds: Vec<([f32; 2], [f32; 2], [f32; 2], Vec<Option<math.Vec3>>)> = [
+        ([-6.4, -3.8], [-6.1, 6.4], [0.0, 2.9], Vec.filled(5, .None)),
+        ([-6.0, -3.7], [-6.1, 0.8], [2.0, 4.7], Vec.filled(3, .None)),
+        ([-6.1, -3.6], [-0.3, 6.0], [2.2, 4.8], [.None, .None, .Some(y)]),
+        ([-6.3, -3.5], [-6.1, 1.4], [3.9, 6.4], Vec.filled(3, .None)),
+        ([-6.2, -3.5], [0.5, 5.5], [4.1, 6.7], [.None, .Some(x.neg())]),
+        ([-5.7, -3.0], [-5.2, 2.3], [5.7, 7.8], [.Some(y.neg()), .None, .None]),
+        ([-4.5, QUARRY_FACE], [-4.6, 3.5], [0.0, 3.9], Vec.filled(2, .None)),
+        ([-4.4, QUARRY_FACE], [-4.3, 3.5], [3.1, 6.6], Vec.filled(3, .None)),
+        ([-4.0, QUARRY_FACE], [-4.0, 2.4], [5.8, 7.4], [.None, .Some(y)]),
+        ([-4.6, 5.6], [-6.2, -4.35], [0.0, 2.0], Vec.filled(5, .None)),
+        ([-4.6, 2.8], [-6.2, -4.1], [1.4, 3.8], [.None, .None, .Some(x)]),
+        ([-4.6, -0.3], [-5.9, -3.8], [3.1, 5.6], [.None, .Some(y.neg())]),
+    ]
+    let stream = Rng.new(0x51A8)
+    let blocks = outcrop(mut stream, beds)
+    for (b, moss) in blocks {
+        b.build_ledge(mut g, mut rng, Mat.Rock, .None, moss)
+    }
+}
+
+pub fn quarry() -> Model {
+    let g = Geo.new()
+    let rng = Rng.new(0x0A44)
+    quarry_crag(mut g, mut rng)
+    // The shed: a slate lean-to against the face on two posts, cut blocks stacked under it.
+    let (y0, y1) = (-3.6f32, 3.0f32)
+    let top = math.Vec3.new(QUARRY_FACE, (y0 + y1) * 0.5, 7.0)
+    let reach: f32 = 3.8
+    let pitch: f32 = 0.45
+    lean_to(mut g, mut rng, Mat.Slate, top, math.Vec3.Y, (y1 - y0) * 0.5, math.Vec3.X, pitch, reach)
+    let px: f32 = QUARRY_FACE + reach - 0.6
+    let under: f32 = top.z - (px - QUARRY_FACE) * pitch.tan() - 0.25
+    for y in [y0 + 0.5, y1 - 0.5] {
+        post(mut g, mut rng, math.Vec3.new(px, y, 0.0), under - 0.5, 0.8)
+    }
+    block(mut g, Mat.Oak, 0.95, math.Vec3.new(px - 0.45, y0, under - 0.6), math.Vec3.new(px + 0.45, y1, under), BEVEL)
+    // The dark worked face behind, and the cut stone stacked under the roof.
+    block(mut g, Mat.Void, 0.8, math.Vec3.new(QUARRY_FACE - 0.05, y0 + 0.3, 0.0), math.Vec3.new(QUARRY_FACE + 0.1, y1 - 0.3, top.z - 0.6), 0.0)
+    for y in [y0 + 0.34, y1 - 0.34] {
+        block(mut g, Mat.Oak, 0.78, math.Vec3.new(QUARRY_FACE - 0.2, y - 0.21, 0.0), math.Vec3.new(QUARRY_FACE + 0.36, y + 0.21, top.z - 0.65), 0.08)
+    }
+    for (x, y, z, s) in [
+        (QUARRY_FACE + 1.3, -1.9f32, 0.0f32, 1.5f32),
+        (QUARRY_FACE + 1.3, -0.2, 0.0, 1.5),
+        (QUARRY_FACE + 1.3, 1.4, 0.0, 1.5),
+        (QUARRY_FACE + 1.2, -1.1, 1.5 * 0.85, 1.4),
+        (QUARRY_FACE + 1.4, 0.55, 1.5 * 0.85, 1.45),
+    ] {
+        cut_block(mut g, mut rng, math.Vec3.new(x, y, z), s)
+    }
+    // The crane: a timber gantry on the right, two stout posts and a beam running back to the
+    // crag, braced at both heads, a winding drum on the front post and a cut block hanging from
+    // the pulley on its chain.
+    let (cy, top) = (QUARRY_CRANE_BACK.y, QUARRY_CRANE_HEIGHT)
+    let (front, back) = (4.58f32, QUARRY_CRANE_BACK.x)
+    for x in [front, back] {
+        post(mut g, mut rng, math.Vec3.new(x, cy, 0.0), top, 1.0)
+    }
+    block(mut g, Mat.Oak, 0.95, math.Vec3.new(back - 0.8, cy - 0.5, top), math.Vec3.new(front + 0.9, cy + 0.5, top + 0.85), BEVEL)
+    for (x, s) in [(front, -1.0f32), (back, 1.0)] {
+        strut(mut g, Mat.Oak, math.Vec3.new(x + s * 0.4, cy + 0.3, top - 2.6), math.Vec3.new(x + s * 2.4, cy + 0.3, top + 0.1), math.Vec3.Y, 0.5)
+    }
+    // The winch's shaft passes through the front post. The guide rope comes off
+    // the drum between the post and the hand wheel.
+    let winch = math.Vec3.new(front, cy, 3.4)
+    rod(mut g, Mat.Iron, Mat.Steel, 0.81, winch.sub(math.Vec3.Y.scale(0.62)), winch.add(math.Vec3.Y.scale(1.53)), 0.17, 8)
+    rod(mut g, Mat.DarkWood, Mat.Oak, 1.0, winch.add(math.Vec3.Y.scale(0.52)), winch.add(math.Vec3.Y.scale(0.91)), 0.48, 10)
+    wheel(mut g, mut rng, winch.add(math.Vec3.Y.scale(1.1)), math.Vec3.Y, 1.28, 0.4, 6)
+    let pulley = math.Vec3.new(1.13, cy, top - 0.78)
+    for side in [-1.0f32, 1.0f32] {
+        let o = pulley.add(math.Vec3.Y.scale((side * 0.33)))
+        block(mut g, Mat.Iron, 1.1, o.sub(math.Vec3.new(0.16, 0.08, 0.13)), o.add(math.Vec3.new(0.16, 0.08, 0.88)), 0.03)
+    }
+    wheel(mut g, mut rng, pulley, math.Vec3.Y, 0.66, 0.3, 5)
+    rod(mut g, Mat.Iron, Mat.Steel, 0.9, pulley.sub(math.Vec3.Y.scale(0.49)), pulley.add(math.Vec3.Y.scale(0.49)), 0.12, 8)
+    rope(mut g, Mat.Iron, pulley.add(math.Vec3.new(0.67, 0.0, 0.26)), winch.add(math.Vec3.new(-0.45, 0.7, -0.15)), 0.075)
+    // Linked rings down the free side of the pulley. A continuous iron sling
+    // cradles the block, cut square where the straps bear on it.
+    let start = pulley.sub(math.Vec3.X.scale(0.7))
+    let hook = start.sub(math.Vec3.Z.scale(3.72))
+    for k in 0..10 {
+        lathe(
+            mut g,
+            Mat.Iron,
+            1.22,
+            start.lerp(hook, k.to_f32() / 9.0),
+            if k % 2 == 0 { math.Vec3.X } else { math.Vec3.Y },
+            [(0.145, -0.06), (0.28, 0.0), (0.145, 0.06), (0.145, -0.06)],
+            8,
+        )
+    }
+    let bottom = hook.sub(math.Vec3.Z.scale(2.64))
+    let half = math.Vec3.new(0.96, 0.87, 0.0)
+    block(mut g, Mat.Rock, 1.12, bottom.sub(half), bottom.add(half).add(math.Vec3.Z.scale(1.65)), 0.14)
+    for side in [-1.0f32, 1.0f32] {
+        let foot = bottom.add(math.Vec3.X.scale((side * 0.99))).sub(math.Vec3.Z.scale(0.04))
+        let shoulder = foot.add(math.Vec3.Z.scale(1.63))
+        rope(mut g, Mat.Iron, hook, shoulder, 0.1)
+        rope(mut g, Mat.Iron, shoulder, foot, 0.1)
+    }
+    rope(mut g, Mat.Iron, bottom.sub(math.Vec3.new(1.0, 0.0, 0.04)), bottom.add(math.Vec3.new(1.0, 0.0, -0.04)), 0.1)
+    // Blocks waiting at the crag's foot, the pick leaning on one.
+    cut_block(mut g, mut rng, math.Vec3.new(3.43, -1.5, 0.0), 1.55)
+    cut_block(mut g, mut rng, math.Vec3.new(5.2, -1.6, 0.0), 1.6)
+    cut_block(mut g, mut rng, math.Vec3.new(5.0, 1.0, 0.0), 1.4)
+    pick(mut g, math.Vec3.new(5.0, -0.1, 0.15), math.Vec3.new(5.1, -1.0, 1.52))
+    moss(mut g, mut rng, math.Vec3.new(5.89, 4.12, 0.0), math.Vec3.ZERO, 0.86)
+    moss(mut g, mut rng, math.Vec3.new(5.51, -5.27, 0.0), math.Vec3.ZERO, 1.14)
+    Model { geo: g, emitters: [], spin: .None, lamp: .None }
+}
+
+/// A squared block of dressed stone, `s` on a side, standing at `at` (bottom centre).
+priv fn cut_block(mut g: Geo, mut rng: Rng, at: math.Vec3, s: f32) {
+    cut_stone(mut g, mut rng, at, math.Vec3.new(s, s * 0.95, s * 0.85))
+}
+
+/// A pick lying against something: its handle from `foot` (on the ground) up to `top`, the iron
+/// head across the top.
+pub fn pick(mut g: Geo, foot: math.Vec3, top: math.Vec3) {
+    let d = unit3(top.sub(foot))
+    rod(mut g, Mat.Plank, Mat.Plank, 0.95, foot, top, 0.13, 6)
+    let side = unit3(d.cross(math.Vec3.Z))
+    let across = unit3(d.cross(side))
+    let mid = top.sub(d.scale(0.1))
+    lathe(mut g, Mat.Iron, 1.0, mid, across, [(0.2, 0.0), (0.12, 0.9), (0.0, 1.05)], 6)
+    lathe(mut g, Mat.Iron, 1.0, mid, across.neg(), [(0.2, 0.0), (0.12, 0.9), (0.0, 1.05)], 6)
+}
