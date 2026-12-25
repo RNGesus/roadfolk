@@ -1,0 +1,177 @@
+import { createPlatform, memoryAccess } from "./rf_webgl2.js";
+import { browserBridge } from "./bridge.js";
+import { listen } from "./input.js";
+
+const encoder = new TextEncoder();
+export const assets = ["assets/walk-settlers.png", "assets/walk-animals.png", "assets/wares.png", "assets/tune.txt"];
+
+export function options(search) {
+  const params = new URLSearchParams(search);
+  const variant = params.get("variant") ?? "native";
+  if (!["quad", "ecs", "native"].includes(variant)) throw new Error("Unknown Roadfolk variant " + variant);
+  const argv = [];
+  for (const [k, v] of params) {
+    if (k === "variant" || k === "agent") continue;
+    if (k.includes("\0") || v.includes("\0")) throw new Error("NUL in game argument");
+    if (k === "walk" && (v === "0" || v === "false")) continue;
+    argv.push("--" + k);
+    if (v && !(k === "walk" && (v === "1" || v === "true"))) argv.push(v);
+  }
+  return { variant, agent: params.has("agent"), argv: encoder.encode(argv.join("\0")) };
+}
+
+// Only the explicit platform and page implementations are linkable. In particular,
+// --allow-undefined must never silently link libc, WASI or a new native dependency.
+export function validateImports(module, env) {
+  const imports = WebAssembly.Module.imports(module);
+  const invalid = imports.filter(i => i.module !== "env" || i.kind !== "function" ||
+    !i.name.startsWith("rf_") || !Object.hasOwn(env, i.name) || typeof env[i.name] !== "function");
+  if (invalid.length) throw new Error("Unsupported Blood Wasm imports: " +
+    invalid.map(i => i.module + "." + i.name + " (" + i.kind + ")").join(", "));
+  return imports;
+}
+
+export function trapRecord(e) {
+  const p = e.__blood_last_trap_ptr() >>> 0;
+  const view = new DataView(e.memory.buffer, p, 16);
+  const kind = view.getUint32(0, true), expr = view.getUint32(4, true);
+  const ptr = view.getUint32(8, true), len = view.getUint32(12, true);
+  const fn = len && ptr + len <= e.memory.buffer.byteLength
+    ? new TextDecoder().decode(new Uint8Array(e.memory.buffer, ptr, len)) : "#" + ptr;
+  return { kind, expr, fn };
+}
+
+// @export slices are borrowed only for this call. Reacquire memory after every
+// allocation, including when a second slice grows the heap.
+function withBytes(e, data, use) {
+  if (!data.length) return use(0, 0);
+  const p = e.blood_alloc(data.length, 16) >>> 0;
+  if (!p) throw new Error("Blood could not allocate " + data.length + " bytes");
+  new Uint8Array(e.memory.buffer, p, data.length).set(data);
+  // A thrown trap discards the entire instance. Never re-enter it to free scratch.
+  const result = use(p, data.length);
+  e.blood_free(p, data.length);
+  return result;
+}
+
+export function open(e, files, argv, width, height, dpi, platform) {
+  const arities = {
+    blood_alloc: 2, blood_free: 2, __blood_last_trap_ptr: 0,
+    roadfolk_create: 0, roadfolk_asset: 5, roadfolk_open: 6, roadfolk_frame: 2, roadfolk_close: 1,
+  };
+  for (const [name, arity] of Object.entries(arities)) {
+    if (typeof e[name] !== "function") throw new Error("Missing Wasm export " + name);
+    if (e[name].length !== arity) throw new Error(name + " must take " + arity + " Wasm arguments");
+  }
+  if (!(e.memory instanceof WebAssembly.Memory)) throw new Error("Missing Wasm memory export");
+  e.__wasm_call_ctors?.();
+  const id = e.roadfolk_create();
+  if (typeof id !== "bigint" || !id) throw new Error("roadfolk_create failed to return a u64 handle");
+  for (const [name, data] of files) {
+    const accepted = withBytes(e, encoder.encode(name), (np, nn) =>
+      withBytes(e, data, (p, n) => e.roadfolk_asset(id, np, nn, p, n)));
+    if (!accepted) {
+      e.roadfolk_close(id);
+      throw new Error("Blood rejected " + name);
+    }
+  }
+  if (!withBytes(e, argv, (p, n) => e.roadfolk_open(id, width, height, dpi, p, n))) {
+    e.roadfolk_close(id);
+    throw new Error(platform.error || "roadfolk_open failed");
+  }
+  return id;
+}
+
+async function fetchBytes(path) {
+  const response = await fetch(new URL(path, import.meta.url));
+  if (!response.ok) throw new Error(path + " returned HTTP " + response.status);
+  return new Uint8Array(await response.arrayBuffer());
+}
+
+export async function launch(canvas, status, search) {
+  const { variant, agent, argv } = options(search);
+  const [module, files] = await Promise.all([
+    fetchBytes(variant + ".wasm").then(bytes => WebAssembly.compile(bytes)),
+    Promise.all(assets.map(async name => [name, await fetchBytes("../../" + name)])),
+  ]);
+  let e, id, raf, stopped = false;
+  const controller = new AbortController();
+  const { signal } = controller;
+  const mem = memoryAccess(() => e.memory);
+  const platform = createPlatform(canvas, mem);
+  const env = { ...platform.env, ...browserBridge(canvas, mem, agent, signal) };
+  function stop(error) {
+    if (stopped) return;
+    stopped = true;
+    cancelAnimationFrame(raf);
+    controller.abort();
+    try {
+      // A trap makes further entry into this Wasm instance unsafe.
+      if (id && !error) e.roadfolk_close(id);
+    } catch (cause) {
+      error = cause;
+    } finally {
+      platform.env.rf_close();
+    }
+    if (error && typeof e?.__blood_last_trap_ptr === "function" && e.memory instanceof WebAssembly.Memory) {
+      const { kind, expr, fn } = trapRecord(e);
+      if (kind) error = new Error("Blood trap " + kind + " in " + fn + " at expression " + expr, { cause: error });
+    }
+    status.textContent = error ? error.message : "Roadfolk closed";
+    status.hidden = false;
+    if (error) console.error(error);
+  }
+  function size() {
+    const dpi = window.devicePixelRatio || 1;
+    return [Math.max(1, Math.round(canvas.clientWidth * dpi)),
+      Math.max(1, Math.round(canvas.clientHeight * dpi)), dpi];
+  }
+  try {
+    const imports = validateImports(module, env);
+    e = (await WebAssembly.instantiate(module, { env })).exports;
+    // Polling frontends already receive the same input via platform.Context.
+    const poll = imports.some(i => i.name === "rf_poll_events");
+    if (!poll && e.roadfolk_event?.length !== 5) throw new Error("Expected roadfolk_event(id, kind, code, x, y) or rf_poll_events");
+    if (!poll && e.roadfolk_resize?.length !== 4) throw new Error("Expected roadfolk_resize(id, width, height, dpi)");
+    let [width, height, dpi] = size();
+    id = open(e, files, argv, width, height, dpi, platform);
+    function input(kind, code = 0, x = 0, y = 0) {
+      if (poll) platform.event(kind, code, x, y);
+      else {
+        try { e.roadfolk_event(id, kind, code, x, y); }
+        catch (error) { stop(error); }
+      }
+    }
+    function frame() {
+      if (stopped) return;
+      try {
+        const [w, h, scale] = size();
+        if (w !== width || h !== height || scale !== dpi) {
+          width = w;
+          height = h;
+          dpi = scale;
+          platform.resize(w, h, poll);
+          if (!poll) e.roadfolk_resize(id, w, h, scale);
+        }
+        const result = e.roadfolk_frame(id, env.rf_now_ns());
+        if (result < 0) throw new Error(platform.error || "roadfolk_frame failed");
+        if (!result) return stop();
+        raf = requestAnimationFrame(frame);
+      } catch (error) { stop(error); }
+    }
+    listen(canvas, input, signal);
+    window.addEventListener("pagehide", event => {
+      if (event.persisted) return;
+      input(10);
+      if (poll) {
+        cancelAnimationFrame(raf);
+        frame();
+      }
+      stop();
+    }, { signal });
+    canvas.addEventListener("webglcontextlost", () => stop(new Error("WebGL context lost. Reload to restart.")), { signal });
+    status.hidden = true;
+    canvas.focus();
+    raf = requestAnimationFrame(frame);
+  } catch (error) { stop(error); }
+}

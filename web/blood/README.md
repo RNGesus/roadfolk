@@ -1,0 +1,65 @@
+# Roadfolk Blood browser host
+
+Serve the repository root over HTTP and open `/web/blood/?variant=native&demo=economy&walk=1`.
+Place the three freestanding Blood cdylibs beside this page as `native.wasm` (default),
+`quad.wasm` and `ecs.wasm`. The host fetches the selected module and the three PNG
+atlases and tuning file from the repository's `assets/` directory. No Rust loader is used.
+
+## Frontend contract
+
+Use Blood 0.0.23 with `--target wasm32-unknown-unknown --emit cdylib`. The entry
+package needs `common: Link { ld_flags: ["--allow-undefined", "--export-memory"] }`
+in its FFI manifest. The only permitted imports are the functions implemented by
+the platform and browser bridge in module `env`. The host uses exported `memory`,
+`blood_alloc`, `blood_free`, `__blood_last_trap_ptr` and, when present,
+`__wasm_call_ctors` (once). A slice below expands to two i32 values, pointer and
+element count. Pointers are byte addresses. A u64 is an i64 in Wasm and a BigInt
+in JavaScript, including opaque handles whose high bit is set.
+
+| Blood export in call order | Behavior |
+| --- | --- |
+| `roadfolk_create() -> u64` | Create the state, typically with `std.hot.box_new`. Zero signals failure. |
+| `roadfolk_asset(id: u64, name: [u8], data: [u8]) -> i32` | Called once per file. Copy or decode both borrowed slices before return. Return 1 on success, 0 on failure. |
+| `roadfolk_open(id: u64, width: u32, height: u32, dpi: f32, argv: [u8]) -> i32` | Open a window context using the supplied framebuffer size. Return 1 on success, 0 on failure. |
+| `roadfolk_resize(id: u64, width: u32, height: u32, dpi: f32)` | Update a callback-based frontend after the canvas changes size. |
+| `roadfolk_event(id: u64, kind: u32, code: u32, x: f32, y: f32)` | Receive one platform RawEvent in a callback-based frontend. |
+| `roadfolk_frame(id: u64, now_ns: u64) -> i32` | Advance and present one frame. Return 1 to continue, 0 to close or a negative value on failure. |
+| `roadfolk_close(id: u64)` | Close the context and release the handle, including after a rejected asset or open. |
+
+Asset names are UTF-8 paths in order, `assets/walk-settlers.png`, `assets/walk-animals.png`,
+`assets/wares.png`, `assets/tune.txt`. The argv slice holds UTF-8 strings separated by
+NUL bytes with no trailing NUL or executable name. An empty slice means no arguments.
+The host strips `variant` and `agent` and translates `walk=1` to the bare flag `--walk`.
+All borrowed slices expire when the export returns.
+
+If a module imports `rf_poll_events`, use `Context.poll_events` for all input including
+resize and close. The host skips both callback exports in this mode to avoid duplicate
+delivery. Coordinates and dimensions are framebuffer pixels. The agent API converts
+them to CSS pixels. The browser controls vsync through requestAnimationFrame.
+
+## Optional browser imports
+
+Use these names with `extern service`. Lengths and status codes return i32. A take
+operation returns 1 for a successful copy or 0 for missing data or insufficient space.
+
+- `rf_web_storage_read(key: [u8]) -> i32` caches a slot and returns its length or -1.
+  `rf_web_storage_take(mut out: [u8]) -> i32` consumes it. Keys are UTF-8, prefixed
+  with `roadfolk/` in localStorage. Values are base64.
+- `rf_web_storage_write(key: [u8], data: [u8]) -> i32` and
+  `rf_web_storage_remove(key: [u8]) -> i32` return 1 on success.
+- `rf_web_copy_text(text: [u8])`, `rf_web_paste_len() -> i32` (0 if empty),
+  `rf_web_paste_take(mut out: [u8]) -> i32` use UTF-8.
+- `rf_web_agent_enabled() -> u32`, `rf_web_agent_requests() -> u32` (read and clear
+  save bit 1 and full snapshot bit 2), `rf_web_agent_focus(mut out: [i32]) -> i32`
+  (number of entries or -1) implement the opt-in `?agent` observer.
+- `rf_web_saved(meta: [u8], data: [u8])` takes UTF-8 JSON metadata and raw world bytes.
+  `rf_web_snapshot(json: [u8], @ptr positions: [f32], cols: u32, rows: u32, ox: f32, oy: f32, scale: f32)`
+  takes UTF-8 JSON and an interleaved array of x,y positions in row-major order.
+  The positions pointer has no length argument. Supply two floats per tile.
+
+## Verification
+
+Run `node web/blood/test_abi.mjs` with Node 22.7+ and Blood 0.0.23. It copies the
+platform and sim packages into a temporary workspace, builds the probe, checks all
+imports against both the Blood declarations and the C implementation, and exercises
+the real Wasm module with a mock GL driver. The test removes its workspace on exit.
