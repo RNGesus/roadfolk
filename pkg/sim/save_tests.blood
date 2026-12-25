@@ -1,0 +1,96 @@
+/// Saves from format 1 (`fixtures/saves`) load here and play on to the same
+/// checksums; damaged ones are refused.
+namespace sim
+
+priv const FIXTURES: str = "fixtures/saves"
+
+/// The world bytes of a `.rfworld` export, or of a `.sav` slot (`RFSAVE1`, slot metadata, a zero
+/// byte, then the same world bytes).
+priv fn world_part(bytes: [u8]) -> [u8] {
+    if !bytes.starts_with(b"RFSAVE1\n") { return bytes }
+    let at: u64 = 8
+    while bytes[at] != 0 { at += 1 }
+    bytes[at + 1..]
+}
+
+/// Loads `name`, plays 300 ticks and compares it with its line in `checksums.txt`.
+priv fn check_fixture(name: str) needs { std.sys.Fs } fails { LoadError, std.sys.IoError, Malformed } {
+    let file = std.sys.Fs.read("$FIXTURES/$name")?
+    let w = World.from_bytes(world_part(file))?
+    let bytes = w.to_bytes()
+    let again = World.from_bytes(bytes)?
+    assert again.checksum() == w.checksum()
+    assert again.to_bytes() == bytes
+    let line = "$name tick=${w.tick} flags=${w.flags.len()} roads=${w.roads.len()} buildings=${w.buildings.len()}"
+    line.push(" carriers=${w.carriers.len()} workers=${w.workers.len()}")
+    for _ in 0..300u64 { w.tick() }
+    line.push(" after=300 checksum=${hex16(w.checksum())}")
+    let expected = ""
+    for l in std.sys.Fs.read_text("$FIXTURES/checksums.txt")?.lines() {
+        if l.starts_with("$name ") { expected = l.trim() }
+    }
+    assert line == expected
+}
+
+test "fixture: a slot with queues, digs and a portal cooldown" { provide { std.sys.Host } { check_fixture("dig-economy-0c73355.sav")? } }
+
+test "fixture: carriers at full flags, from before queues" { provide { std.sys.Host } { check_fixture("jammed-flags-f240d52.rfworld")? } }
+
+test "fixture: a tool on the road, from before workers walked in" { provide { std.sys.Host } { check_fixture("tool-on-road-0c35669.rfworld")? } }
+
+test "fixture: a worker walking in" { provide { std.sys.Host } { check_fixture("walk-in-072a6c2.rfworld")? } }
+
+/// Why `bytes` don't load ("" if they do).
+priv fn refusal(bytes: [u8]) -> str {
+    try {
+        let _ = World.from_bytes(bytes)?
+        ""
+    } catch {
+        e => e.message()
+    }
+}
+
+/// `body` behind a head that vouches for it.
+priv fn signed(body: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push_bytes(SAVE_MAGIC)
+    out.push_u32_le(SAVE_FORMAT)
+    out.push_u64_le(fnv_bytes(body))
+    out.push_bytes(body)
+    out
+}
+
+test "saves: anything else than a whole save of this format is refused" {
+    let good = World.new(3).to_bytes()
+    assert refusal(good) == "" && save_format_of(good) == .Some(1)
+    assert refusal(b"") == "not a Roadfolk save" && save_format_of(b"RFWORLD") is .None
+    assert refusal(good[0..18]) == "not a Roadfolk save"
+    let later = good.clone()
+    later[7] = 2
+    assert refusal(later) == "saved by another version of the game (format 2, this one reads 1)"
+    let flipped = good.clone()
+    flipped[1000] ^= 1
+    assert refusal(flipped) == "the save is damaged (checksum mismatch)"
+    let longer = good.view_of()[SAVE_HEAD..].to_vec()
+    longer.push(1)
+    assert refusal(signed(longer)) == "the save is damaged (list length)"
+}
+
+test "saves: a cut or altered body with a valid hash fails cleanly instead of trapping" {
+    let w = World.new(5)
+    let _ = sim.scenario.build_demo_economy(mut w)
+    for _ in 0..700u64 { w.tick() }
+    let good = w.to_bytes()
+    let body = good.view_of()[SAVE_HEAD..]
+    let rng = Rng.new(1)
+    for _ in 0..40u64 { assert refusal(signed(body[..rng.range(body.len().to_u32() - 1000).to_u64()])) != "" }
+    // Behind the map every byte is a count, an id or a state: loading must return, whatever it says.
+    let refused: u64 = 0
+    for _ in 0..60u64 {
+        let bad = body.to_vec()
+        let at = bad.len() - 1 - rng.range(1500).to_u64()
+        bad[at] = rng.range(256).to_u8()
+        if refusal(signed(bad)) != "" { refused += 1 }
+    }
+    assert refused > 10
+}

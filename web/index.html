@@ -4,29 +4,28 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Roadfolk</title>
-  <link rel="icon" href="icon.svg">
+  <link rel="icon" href="../../assets/icon.svg">
   <style>
     html, body { margin: 0; height: 100%; overflow: hidden; background: #1f2a17; }
     canvas { display: block; width: 100%; height: 100%; outline: none; }
     #status {
-      position: fixed; left: 12px; bottom: 12px; max-width: min(860px, calc(100% - 24px));
-      font: 13px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      color: #f4ecd8; background: rgba(28, 22, 16, 0.92); border: 1px solid #6b5536;
-      border-radius: 6px; padding: 8px 12px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
-    }
-    #status[hidden] { display: none; }
-    #status.error { border-color: #b3462f; }
-    #status pre { margin: 6px 0 0; max-height: 50vh; overflow: auto; white-space: pre-wrap; }
-    #status button {
-      float: right; margin-left: 12px; font: inherit; color: inherit; background: none;
-      border: 1px solid #6b5536; border-radius: 4px; cursor: pointer;
+      position: fixed; left: 12px; bottom: 12px; right: 12px; width: fit-content;
+      padding: 8px 12px; border: 1px solid #6b5536; border-radius: 6px;
+      background: #1c1610eb; color: #f4ecd8; font: 14px/1.5 system-ui, sans-serif;
+      overflow-wrap: anywhere;
     }
   </style>
 </head>
 <body>
-  <canvas id="glcanvas" tabindex="1"></canvas>
-  <div id="status" hidden></div>
-  <script src="gl.js"></script>
-  <script src="roadfolk.js"></script>
+  <canvas id="glcanvas" tabindex="0" aria-label="Roadfolk"></canvas>
+  <div id="status" role="status">Loading Roadfolk…</div>
+  <script type="module">
+    import { launch } from "./host.js";
+    const status = document.getElementById("status");
+    launch(document.getElementById("glcanvas"), status, location.search).catch(error => {
+      console.error(error);
+      status.textContent = error.message;
+    });
+  </script>
 </body>
 </html>
