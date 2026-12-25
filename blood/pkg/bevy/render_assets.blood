@@ -1,0 +1,242 @@
+/// The render world's side of `Assets`: the GPU objects behind the handles.
+namespace bevy
+
+@derive(Copy)
+priv struct GpuTexture {
+    texture: platform.Texture,
+    width: u32,
+    height: u32,
+    has_mipmaps: bool = false,
+    is_imported: bool = false,
+}
+
+@derive(Copy)
+priv struct GpuMesh {
+    vertices: platform.VertexBuffer,
+    indices: platform.IndexBuffer,
+    index_count: u32,
+}
+
+/// A shader with the places of the uniforms the renderer sets itself.
+@derive(Copy)
+priv struct GpuShader {
+    shader: platform.Shader,
+    model: platform.Uniform,
+    projection: platform.Uniform,
+    texel: platform.Uniform,
+    dir: platform.Uniform,
+    aspect: platform.Uniform,
+}
+
+/// A place in the shader for each of the asset's uniforms and textures.
+priv struct GpuMaterial {
+    asset: MaterialAsset,
+    uniforms: Vec<platform.Uniform> = [],
+    textures: Vec<platform.Uniform> = [],
+}
+
+/// Texture units: 0 holds `Texture`, then come a material's own, then `Bloom`.
+priv const MAX_MATERIAL_TEXTURES: u64 = 6
+priv const BLOOM_UNIT: u32 = 7
+
+/// GPU objects by handle id. Gaps are what was destroyed.
+pub struct RenderAssets {
+    priv textures: Vec<Option<GpuTexture>> = [],
+    priv meshes: Vec<Option<GpuMesh>> = [],
+    priv lit_meshes: Vec<Option<GpuMesh>> = [],
+    priv shaders: Vec<Option<GpuShader>> = [],
+    priv materials: Vec<Option<GpuMaterial>> = [],
+}
+
+priv fn slot<T>(slots: Vec<Option<T>>, id: u32) -> Option<view T> {
+    let at = id.to_u64()
+    if at >= slots.len() { return .None }
+    match slots[at] {
+        .Some(x) => .Some(x),
+        .None => .None,
+    }
+}
+
+/// Fills the slot and returns what was there.
+priv fn put<T: std.Storable>(mut slots: Vec<Option<T>>, id: u32, move value: Option<T>) -> Option<T> {
+    let at = id.to_u64()
+    if slots.len() <= at {
+        slots.reserve(at + 1 - slots.len())
+        while slots.len() <= at { slots.push(.None) }
+    }
+    std.mem.replace(mut slots[at], move value)
+}
+
+priv fn argument_error(move message: str) -> platform.Error { platform.Error { kind: .Argument, message } }
+
+/// The GPU texture and its size.
+priv fn texture_of(assets: RenderAssets, handle: TextureHandle) -> Option<(platform.Texture, f32, f32)> {
+    let .Some(t) = slot(assets.textures, handle.id) else { return .None }
+    .Some((t.texture, t.width.to_f32(), t.height.to_f32()))
+}
+
+priv fn shader_of(assets: RenderAssets, material: u32) -> Option<GpuShader> {
+    let .Some(m) = slot(assets.materials, material) else { return .None }
+    let .Some(shader) = slot(assets.shaders, m.asset.shader.id) else { return .None }
+    .Some(shader.to_owned())
+}
+
+priv fn too_many_textures() -> platform.Error { argument_error("a material has at most $MAX_MATERIAL_TEXTURES textures of its own") }
+
+priv fn destroy_mesh(ctx: platform.Context, move old: Option<GpuMesh>) needs { platform.Gpu } {
+    if old is .Some(mesh) {
+        ctx.destroy_vertex_buffer(mesh.vertices)
+        ctx.destroy_index_buffer(mesh.indices)
+    }
+}
+
+priv fn upload_indices(ctx: platform.Context, vertices: platform.VertexBuffer, indices: Indices) -> GpuMesh needs { platform.Gpu } fails { platform.Error } {
+    match indices {
+        .U16(xs) => GpuMesh { vertices, indices: ctx.create_index_buffer(xs, .Static)?, index_count: xs.len().to_u32() },
+        .U32(xs) => GpuMesh { vertices, indices: ctx.create_wide_index_buffer(xs, .Static)?, index_count: xs.len().to_u32() },
+    }
+}
+
+/// Refuses indices past the last vertex, which GL would read without a check.
+priv fn check_indices(indices: Indices, vertex_count: u64) fails { platform.Error } {
+    let highest: u64 = 0
+    match indices {
+        .U16(xs) => for i in xs { highest = std.num.max(highest, i.to_u64()) },
+        .U32(xs) => for i in xs { highest = std.num.max(highest, i.to_u64()) },
+    }
+    if highest >= vertex_count { fail argument_error("a mesh has $vertex_count vertices, but an index of $highest") }
+}
+
+priv fn new_shader(ctx: platform.Context, vertex: str, fragment: str) -> GpuShader needs { platform.Gpu } fails { platform.Error } {
+    let shader = ctx.create_shader(vertex, fragment)?
+    ctx.use_shader(shader)
+    ctx.set_uniform_i32(ctx.get_uniform_location(shader, "Texture"), 0)
+    ctx.set_uniform_i32(ctx.get_uniform_location(shader, "Bloom"), BLOOM_UNIT.to_i32())
+    GpuShader {
+        shader,
+        model: ctx.get_uniform_location(shader, "Model"),
+        projection: ctx.get_uniform_location(shader, "Projection"),
+        texel: ctx.get_uniform_location(shader, "Texel"),
+        dir: ctx.get_uniform_location(shader, "Dir"),
+        aspect: ctx.get_uniform_location(shader, "Aspect"),
+    }
+}
+
+priv fn new_material(ctx: platform.Context, assets: RenderAssets, move asset: MaterialAsset) -> GpuMaterial needs { platform.Gpu } fails { platform.Error } {
+    let .Some(shader) = slot(assets.shaders, asset.shader.id) else { fail argument_error("a material's shader belongs to another app") }
+    if asset.textures.len() > MAX_MATERIAL_TEXTURES { fail too_many_textures() }
+    let uniforms: Vec<platform.Uniform> = []
+    for (name, _) in asset.uniforms { uniforms.push(ctx.get_uniform_location(shader.shader, name)) }
+    let textures: Vec<platform.Uniform> = []
+    for (name, _) in asset.textures { textures.push(ctx.get_uniform_location(shader.shader, name)) }
+    GpuMaterial { asset, uniforms, textures }
+}
+
+/// Changes a material's setting, or adds it.
+priv fn set_uniform(ctx: platform.Context, mut assets: RenderAssets, material: u32, name: str, value: UniformValue) needs { platform.Gpu } {
+    let .Some(shader) = shader_of(assets, material) else { return }
+    // Taken out to be edited, and put back below.
+    let .Some(m) = put(mut assets.materials, material, .None) else { return }
+    let at: u64 = 0
+    while at < m.asset.uniforms.len() && m.asset.uniforms[at].0 != name { at += 1 }
+    if at < m.asset.uniforms.len() {
+        m.asset.uniforms[at].1 = value.clone()
+    } else {
+        m.asset.uniforms.push((name.clone(), value.clone()))
+        m.uniforms.push(ctx.get_uniform_location(shader.shader, name))
+    }
+    let _ = put(mut assets.materials, material, .Some(m))
+}
+
+priv fn set_material_texture(ctx: platform.Context, mut assets: RenderAssets, material: u32, name: str, texture: TextureHandle) needs { platform.Gpu } fails { platform.Error } {
+    let .Some(shader) = shader_of(assets, material) else { return }
+    let .Some(m) = put(mut assets.materials, material, .None) else { return }
+    let at: u64 = 0
+    while at < m.asset.textures.len() && m.asset.textures[at].0 != name { at += 1 }
+    let is_full = at == MAX_MATERIAL_TEXTURES
+    if at < m.asset.textures.len() {
+        m.asset.textures[at].1 = texture
+    } else if !is_full {
+        m.asset.textures.push((name.clone(), texture))
+        m.textures.push(ctx.get_uniform_location(shader.shader, name))
+    }
+    let _ = put(mut assets.materials, material, .Some(m))
+    if is_full { fail too_many_textures() }
+}
+
+/// Carries out one queued change.
+priv fn apply_asset(ctx: platform.Context, mut assets: RenderAssets, command: AssetCommand) needs { platform.Gpu } fails { platform.Error } {
+    match command {
+        .AddTexture { id, width, height, rgba, options } => {
+            let texture = ctx.create_texture(width, height, rgba, options)?
+            let _ = put(mut assets.textures, id, .Some(GpuTexture { texture, width, height, has_mipmaps: options.mipmaps }))
+        }
+        .ImportTexture { id, width, height, texture } => {
+            let _ = put(mut assets.textures, id, .Some(GpuTexture { texture, width, height, is_imported: true }))
+        }
+        .UpdateTexture { id, x, y, width, height, rgba } => if slot(assets.textures, id) is .Some(t) {
+            ctx.update_texture(t.texture, x, y, width, height, rgba, t.has_mipmaps)?
+        },
+        .DestroyTexture(id) => if put(mut assets.textures, id, .None) is .Some(t) {
+            if !t.is_imported { ctx.destroy_texture(t.texture) }
+        },
+        .SetMesh { id, vertices, indices } => {
+            check_indices(indices, vertices.len())?
+            let mesh = upload_indices(ctx, ctx.create_vertex_buffer(vertices, .Static)?, indices)?
+            destroy_mesh(ctx, put(mut assets.meshes, id, .Some(mesh)))
+        }
+        .DestroyMesh(id) => destroy_mesh(ctx, put(mut assets.meshes, id, .None)),
+        .SetLitMesh { id, vertices, indices } => {
+            check_indices(indices, vertices.len())?
+            let mesh = upload_indices(ctx, ctx.create_lit_vertex_buffer(vertices, .Static)?, indices)?
+            destroy_mesh(ctx, put(mut assets.lit_meshes, id, .Some(mesh)))
+        }
+        .DestroyLitMesh(id) => destroy_mesh(ctx, put(mut assets.lit_meshes, id, .None)),
+        .AddShader { id, vertex, fragment } => {
+            let shader = new_shader(ctx, vertex, fragment)?
+            let _ = put(mut assets.shaders, id, .Some(shader))
+        }
+        .AddMaterial { id, material } => {
+            let made = new_material(ctx, assets, material.clone())?
+            let _ = put(mut assets.materials, id, .Some(made))
+        }
+        .CloneMaterial { id, from } => if slot(assets.materials, from) is .Some(m) {
+            let made = new_material(ctx, assets, m.asset.clone())?
+            let _ = put(mut assets.materials, id, .Some(made))
+        },
+        .SetUniform { material, name, value } => set_uniform(ctx, mut assets, material, name, value),
+        .SetTexture { material, name, texture } => set_material_texture(ctx, mut assets, material, name, texture)?,
+    }
+}
+
+priv fn set_uniform_value(ctx: platform.Context, at: platform.Uniform, value: UniformValue) needs { platform.Gpu } {
+    match value {
+        .F32(x) => ctx.set_uniform_f32(at, x),
+        .I32(x) => ctx.set_uniform_i32(at, x),
+        .Vec2(x, y) => ctx.set_uniform_vec2(at, x, y),
+        .Vec3(x, y, z) => ctx.set_uniform_vec3(at, x, y, z),
+        .Vec4(x, y, z, w) => ctx.set_uniform_vec4(at, x, y, z, w),
+        .Mat4(m) => ctx.set_uniform_mat4(at, m),
+        .Array { components, values } => ctx.set_uniform_array(at, components, values),
+    }
+}
+
+/// Binds a material's shader, state, textures and uniforms. `None` for a material this app doesn't
+/// have.
+priv fn use_material(ctx: platform.Context, assets: RenderAssets, id: u32, projection: [f32; 16]) -> Option<GpuShader> needs { platform.Gpu } {
+    let .Some(m) = slot(assets.materials, id) else { return .None }
+    let .Some(shader) = slot(assets.shaders, m.asset.shader.id) else { return .None }
+    ctx.use_shader(shader.shader)
+    ctx.set_blend_mode(m.asset.blend)
+    ctx.set_depth_state(m.asset.depth_test, m.asset.depth_write)
+    ctx.set_cull_mode(m.asset.cull)
+    ctx.set_uniform_mat4(shader.projection, projection)
+    for i in 0..m.uniforms.len() { set_uniform_value(ctx, m.uniforms[i], m.asset.uniforms[i].1) }
+    for i in 0..m.textures.len() {
+        let unit = i.to_u32() + 1
+        let texture = if texture_of(assets, m.asset.textures[i].1) is .Some((t, _, _)) { t } else { ctx.white_texture() }
+        ctx.bind_texture(unit, texture)
+        ctx.set_uniform_i32(m.textures[i], unit.to_i32())
+    }
+    .Some(shader.to_owned())
+}

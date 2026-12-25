@@ -1,8 +1,11 @@
-/// Bevy-in-Blood: ECS, World, Schedules, Plugins, Events, Commands, and Render pipeline.
+/// Bevy-in-Blood: ECS, schedules, plugins, events, commands and a two-world 2D renderer.
+///
+/// Dependents list it with `platform` (`allow_ffi: true`) and `provide { platform.Gpu }`.
 Package {
     name: "bevy"
     src: "."
     caps: []
+    test_caps: [.Fs, .Env, .Stdio]
     deps: [
         Dep { name: "platform", allow_ffi: true }
         Dep { name: "math", source: .Blood }
