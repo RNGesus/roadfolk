@@ -164,7 +164,9 @@ pub fn aims(map: sim.Map, target: u32, eye: math.Vec2) -> Vec<math.Vec3> {
     out
 }
 
-pub fn Camera.agent_positions(cam: Camera, world: sim.World, o: Obstacles) -> Vec<Option<math.Vec2>> {
+/// Prefer an aim the active tool can hit. A ruin may hide only part
+/// of the tile. If every aim is blocked, keep the ground projection.
+pub fn Camera.agent_positions(cam: Camera, world: sim.World, pick: math.Vec2 -> Option<u32>) -> Vec<Option<math.Vec2>> {
     let map = world.map
     let positions = cam.screen_positions(map)
     let .Some((start, _)) = surface(map, cam.eye.truncate()) else { return positions }
@@ -173,7 +175,7 @@ pub fn Camera.agent_positions(cam: Camera, world: sim.World, o: Obstacles) -> Ve
         for aim in aims(map, n, cam.eye.truncate()) {
             let .Some(at) = cam.project(aim) else { continue }
             let pixel = math.Vec2.new(at.x.round(), at.y.round())
-            if cam.pick(map, o, pixel) == .Some(n) {
+            if pick(pixel) == .Some(n) {
                 positions[n] = .Some(pixel)
                 break
             }

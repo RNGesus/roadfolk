@@ -107,7 +107,11 @@ priv fn turn_game(mut session: native.Session, mut observer: page.Observer, now:
     page.paste_into(mut session.app.menu)
     let turned: i32 = try { if session.frame()? { 1 } else { 0 } } catch { platform.Error { .. } | assets.Error { .. } | native.BadScene { .. } => -1 }
     page.copy_from(mut session.app.clipboard)
-    if page.is_observed() { observer.watch(sight(session), now) { at => session.app.menu.page.is_none() && native.is_over_hud(session.app.game, at) } }
+    if page.is_observed() {
+        observer.watch(sight(session), now, { at => session.app.game.walk_hit(at) }) { at =>
+            session.app.menu.page.is_none() && native.is_over_hud(session.app.game, at)
+        }
+    }
     turned
 }
 
@@ -115,12 +119,7 @@ priv fn turn_game(mut session: native.Session, mut observer: page.Observer, now:
 priv fn sight(session: native.Session) -> page.Sight {
     let g: view native.Game = session.app.game
     let walker: Option<page.Walker> = .None
-    if g.on_foot {
-        walker = .Some(page.Walker {
-            walk: g.treks[0].player.clone(), obstacles: g.treks[0].scene.obstacles.clone()
-            facing: g.walk_hit(g.screen_size().scale(0.5)), is_stepping: g.is_stepping()
-        })
-    }
+    if g.on_foot { walker = .Some(page.Walker { walk: g.treks[0].player.clone(), obstacles: g.treks[0].scene.obstacles.clone(), is_stepping: g.is_stepping() }) }
     let is_travelling = g.on_foot && g.treks[0].player.travel_menu()
     page.Sight {
         world: g.world
