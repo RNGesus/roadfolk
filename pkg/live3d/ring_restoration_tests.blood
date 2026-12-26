@@ -1,0 +1,58 @@
+namespace live3d
+
+priv fn ring_plinth_faces(g: Geo) -> Vec<scene.SceneLitVertex> {
+    let faces = selected(g.vertices, { v =>
+        v.nw == Grain.Megalith.code() && position(v).truncate().length() < 17.0
+    })
+    // The part number advances when the gate is repaired.
+    for v in mut faces { v.a = 1 }
+    faces
+}
+
+test "ring repairs: seven poses retain the six megaliths, plinth and both unlit accents" {
+    let old = ruin_model(.StoneRing, 0)
+    let plinth = ring_plinth_faces(old.geo)
+    assert !plinth.is_empty()
+    // The first mossy face starts the fallen slab. The plinth starts
+    // after the two pieces in the grass, untouched by the first job.
+    let six: u64 = 0
+    while old.geo.vertices[six].nw != Grain.MossyMegalith.code() { six += 1 }
+    let fallen = six
+    while position(old.geo.vertices[fallen]).truncate().length() > 17.0 { fallen += 1 }
+    for i in 0u8..=6 {
+        let stage = sim.Restoration { finished: i / 2, working: i % 2 == 1 }
+        let red = ruin_model(.StoneRing, 0, stage)
+        let green = ruin_model(.StoneRing, 1, stage)
+        check_mesh(red.geo)
+        assert red.accent == accent(.StoneRing, 0).light && green.accent == accent(.StoneRing, 1).light
+        assert red.accent != green.accent && red.geo.vertices == green.geo.vertices && red.geo.indices == green.geo.indices
+        assert red.halos.is_empty() && red.floating.len() == 2 && red.mist.len() == 2
+        let kept = if stage.finished < 2 { fallen } else { six }
+        for j in 0..kept { assert red.geo.vertices[j] == old.geo.vertices[j] }
+        assert ring_plinth_faces(red.geo) == plinth
+        assert !red.geo.vertices.any({ v => v.nw == Grain.Rune.code() || v.nw == Grain.Glow.code() })
+        let covered = red.geo.vertices.any({ v => v.nw == Grain.RingMeadow.code() && v.z > 0.2 })
+        assert covered == (stage.finished == 0)
+        for k in 0..2 {
+            let piece = red.floating[k]
+            assert piece.geo.vertices == green.floating[k].geo.vertices
+            assert red.mist[k].source == .Capstone && red.mist[k].follow == .Some(k)
+            assert red.mist[k].tune == "stone-ring.vapour" && red.mist[k].shell == old.mist[k].shell
+            if stage.finished < 3 {
+                let found = old.floating[k]
+                assert piece.geo.vertices == found.geo.vertices && piece.pivot == found.pivot
+                assert piece.bob == found.bob && piece.turn == found.turn && piece.phase == found.phase
+            }
+        }
+        let circles = colliders(.StoneRing, stage)
+        for k in 0..FALLEN.len() {
+            let (angle, distance, _, size) = FALLEN[k]
+            let foot = circles[6 + k]
+            if stage.finished < 2 {
+                assert foot.0 == ring_spot(angle, distance) && foot.1 == size.x * 0.45
+            } else {
+                assert foot.0 == ring_spot(angle, 35.5) && foot.1 == size.y * 0.5
+            }
+        }
+    }
+}
