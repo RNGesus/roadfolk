@@ -111,6 +111,7 @@ priv struct Landmark {
     body: ModelIds
     pieces: Vec<ModelIds>
     effects: live3d.RuinModel
+    portrait_height: Option<f32> = .None
 }
 
 priv fn discard_stone(mut meshes: Vec<Mesh>, ids: ModelIds) {
@@ -346,10 +347,16 @@ pub fn WalkScene.ruin_portrait(mut s: WalkScene, kind: sim.RuinKind, azimuth: f3
                                fovy: f32, size: math.Vec2, seconds: f32, knob: (str, str) -> f32,
                                study: RuinStudy = RuinStudy {}) -> WalkFrame {
     let id = s.models.landmark(study_key(kind, study), .None, math.Mat4.IDENTITY)
+    // Hold the original framing across stages even if a repair changes
+    // the highest stone. The entire turntable shares this measurement.
+    if s.models.landmarks[id].portrait_height.is_none() && (study.stage.working || study.stage.finished > 0) {
+        s.models.landmarks[id].portrait_height = .Some(live3d.ruin_model(kind, 0).height)
+    }
     let m = s.models.landmarks[id]
+    let height = m.portrait_height ?? m.effects.height
     let reach = ruin_reach(kind)
-    let dist = m.effects.height.max(reach * 1.5) * 0.62 / (fovy * DEG * 0.5).tan()
-    let target = math.Vec3.Z.scale(m.effects.height * 0.45)
+    let dist = height.max(reach * 1.5) * 0.62 / (fovy * DEG * 0.5).tan()
+    let target = math.Vec3.Z.scale(height * 0.45)
     let eye = target.add(axis(azimuth).scale(elevation.cos()).extend(elevation.sin()).scale(dist))
     let r = reach * 1.6
     let f = inspection(eye, target, size, fovy * DEG, dist * 0.2, dist * 3.0, 0, rgb(118, 148, 72), r, -0.02, s.revision)

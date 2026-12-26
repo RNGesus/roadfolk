@@ -6,8 +6,9 @@
 ///   union, with the full-size overlay on its own as `ruin-SLUG-overlay-full.png`;
 /// - `ruin-SLUG-sides.png`: four sides at about eye height;
 /// - `ruin-SLUG-top.png`: from overhead, its front at the bottom.
-/// The name `portal` adds six views of each portal. Ruins have no part colours on foot, so
-/// `--debug-parts` changes nothing here.
+/// `--ruin-stages` replaces these with a fixed-camera progression. `--turntable`
+/// produces individual frames. `--debug-parts` colours both stone and moving pieces.
+/// The name `portal` adds six views of each portal to a standard review.
 namespace native
 
 /// Where the floating pieces and the vapour stand, in seconds.
@@ -292,8 +293,10 @@ priv fn Stage.compare_repairs(mut st: Stage, mut s: walk.WalkScene, kind: sim.Ru
     let cell = math.Vec2.new((w / columns).to_f32(), (h / 2).to_f32())
     let paper = math.Vec2.new(painting.width.to_f32(), painting.height.to_f32())
     let header = std.f32.min(46.0, cell.y * 0.18)
-    let k = std.f32.min(cell.x / paper.x, (cell.y - header) / paper.y) * 0.91
-    let anchor = cell.sub(paper.scale(k)).scale(0.5).add(c.anchor.scale(k)).add(math.Vec2.Y.scale(header * 0.5))
+    // The stone ring's vapour rises above the outline of its painting.
+    let plume = if kind == .StoneRing { paper.y * 0.18 } else { 0.0 }
+    let k = std.f32.min(cell.x / paper.x, (cell.y - header) / (paper.y + plume)) * 0.91
+    let anchor = cell.sub(paper.scale(k)).scale(0.5).add(c.anchor.scale(k)).add(math.Vec2.Y.scale((header + k * plume) * 0.5))
     for row in 0u32..2 {
         for col in 0..columns {
             let study = walk.RuinStudy {

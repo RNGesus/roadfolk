@@ -286,7 +286,10 @@ test "ruin studies choose one accent or the complete progression" {
                      "--ruin-stages --dig-stage 1,1", "--ruin-stages --ruin-variant 0", "--ruin-stages --headless"] {
         assert parse("$line $conflict").errors.len() == 1
     }
-    for bad in ["--ruin-variant 1", "--ruin-stages", "--walk-lineup out --ruins portal --turntable 8"] {
+    for flag in ["--debug-parts", "--dig-stage 1,1", "--turntable 8", "--ruin-stages", "--ruin-variant 1"] {
+        assert parse("--walk-lineup out --ruins portal $flag").errors.len() == 1
+    }
+    for bad in ["--ruin-variant 1", "--ruin-stages"] {
         assert parse(bad).errors.len() == 1
     }
 }

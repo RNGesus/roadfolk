@@ -1925,11 +1925,14 @@ test "ruin lineup: the same camera distinguishes repairs, accent variants and in
         let s = walk.WalkScene.new(w, w.regions())
         st.studio.trails.push(Trail.open(st.ctx, st.studio.root, st.studio.linen_png)?)
         let last: Vec<u8> = []
+        let eye = math.Vec3.ZERO
         for i in 0..4 {
             if i == 1 { args.dig_stage = .Some((2, 1)) }
             if i == 2 { args.ruin_variant = .Some(1) }
             if i == 3 { args.debug_parts = true }
             st.ruin_sheets(mut s, args, dir.path(), Knobs.new())?
+            let frame = s.ruin_portrait(.Watchtower, 0.0, 0.1, 40.0, math.Vec2.splat(480.0), 2.0, live3d.ruin_knob, ruin_study(args))
+            if i == 0 { eye = frame.camera.eye } else { assert eye == frame.camera.eye }
             let front = read_picture(dir.join("watchtower-004-000.png")?)?
             let side = read_picture(dir.join("watchtower-004-003.png")?)?
             assert drawn(front) > 10000 && changed(front.pixels, side.pixels) > 1000
