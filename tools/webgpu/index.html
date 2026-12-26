@@ -1,0 +1,16 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Roadfolk parts pass probe</title>
+<pre id="result">Running…</pre>
+<script type="module">
+  import { compare } from './probe.js';
+  const result = document.getElementById('result');
+  try {
+    result.textContent = JSON.stringify(await compare(), null, 2);
+    result.dataset.status = 'ok';
+  } catch (error) {
+    result.textContent = String(error) + '\n' + error.stack;
+    result.dataset.status = 'failed';
+    console.error(error);
+  }
+</script>
