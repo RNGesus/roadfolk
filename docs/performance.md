@@ -86,9 +86,13 @@ the larger stone ring in this run. These are CPU measurements on one machine, wi
 frame-time guarantee. First sightings, review sheets and offline captures still build
 the requested version in full.
 
-Selecting the visible stonework reuses both bakes. In addition to the figures above,
-the map keeps one bit per texel for each distinct ruin sprite on screen. The walk
-retains the lighting grids for the current model and moving pieces. On seed 7 the
-finished watchtower at 56,44 used 58,768 bytes of map masks and 464,648 bytes of
-walk grids. The new grids replace the old ones with the mesh. Neither view needs
-to read back pixels from the GPU when the player moves the pointer.
+Selection reuses both bakes. The map keeps a one-bit mask for each visible ruin
+sprite and for the poses of buildings that can overlap it from in front. Two
+sites showing the same sprite share its mask. The map releases the mask when the
+last copy leaves the view. For the live mill it uses the palette picture, so the
+tips of moving sails can differ slightly from the clickable outline.
+
+The walk keeps the lighting grids for the current stone and floating pieces.
+They change with the mesh. On seed 7, the finished watchtower at 56,44 used
+58,768 bytes of map masks and 464,648 bytes of walk grids in addition to the
+model costs above. Moving the pointer requires no GPU readback in either view.
