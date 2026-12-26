@@ -1344,9 +1344,9 @@ priv fn stone_ring(ground: (math.Vec2) -> f32, finished: u8) -> RuinModel {
         // its supports and the vapour round it stay where they were.
         let belly: f32 = if k == 0 { 1.3 } else { 0.0 }
         // Once level, the two uneven beds float together. Measure from the lowest
-        // vertex so the trough clears even the high tip of S1 (32.95) by 4.55.
+        // vertex so the trough clears even the high tip of S1 (32.95) by 6.05.
         let bob: (f32, f32) = if aligned { (0.50, 8.0) } else { (0.6, 8.0 + k.to_f32() * 1.7) }
-        let z: f32 = if aligned { 37.5 + bob.0 - piece.bounds().0.z + belly }
+        let z: f32 = if aligned { 39.0 + bob.0 - piece.bounds().0.z + belly }
             else { std.f32.max(a.height, b.height) + 5.0 + thick * 0.5 - sink }
         let pivot = mid.extend(z)
         shift(mut piece, pivot.sub(math.Vec3.Z.scale(belly)))

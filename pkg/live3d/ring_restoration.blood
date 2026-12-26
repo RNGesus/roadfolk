@@ -13,11 +13,13 @@ priv fn worn_ring_path(mut v: scene.SceneLitVertex, front: math.Vec2, ground: ma
     set_uv(mut v, math.Vec2.new(-p.y, -p.x))
     let a = p.dot(perp(front))
     if a.abs() > 8.0 { return }
-    let bend = 0.2 + 1.25 * (d * 0.14 - 1.2).sin() + 0.65 * (d * 0.38 + 1.0).sin()
-    let fray = 0.4 * (a * 2.3 + d * 1.2).sin() + 0.26 * (a * 1.8 - d * 0.61).cos()
-    let width = 2.29 + d * 0.009 + fray
-    let worn = 1.0 - smoothstep(width - 1.5, width + 1.5, (a - bend).abs())
-    let earth = math.Vec3.new(149.0, 111.0, 82.0).scale(1.0 + fray * 0.065)
+    // Swing back across the opening between the stones. The lawn cells
+    // spread out towards the rim, so keep the worn centre narrow there too.
+    let bend = 1.89 * (d * 0.27 - 2.67).sin() + 0.56 * (d * 0.42 + 0.6).sin()
+    let fray = 0.22 * (a * 2.3 + d * 1.2).sin() + 0.18 * (a * 1.8 - d * 0.61).cos()
+    let width = 2.04 + 0.16 * (d * 0.6).sin() + fray
+    let worn = 1.0 - smoothstep(width - 1.1, width + 1.1, (a - bend).abs())
+    let earth = math.Vec3.new(153.0, 113.0, 80.0).scale(1.0 + fray * 0.065)
     let sod = math.Vec3.new(v.r.to_f32(), v.g.to_f32(), v.b.to_f32())
     set_rgb(mut v, map3(to_array(sod.lerp(earth, worn)), { c => c.round().to_u8() }))
 }
@@ -35,14 +37,14 @@ priv fn reset_stone(mut g: Geo, size: math.Vec3, left: bool) {
     ]
     let cuts: [(f32, f32, f32); 12] = if left {
         // A thin high edge, then a deep nick and the low shelf left behind.
-        [(0.51, -0.63, 13.95), (0.69, -0.33, 12.85), (0.61, 0.12, 11.6), (0.46, 0.34, 8.44),
-         (0.24, 0.93, 7.24), (-0.34, 0.87, 7.63), (-0.48, 0.16, 8.95), (-0.64, 0.11, 11.88),
-         (-0.74, -0.38, 13.76), (-0.41, -0.65, 14.81), (-0.07, -0.82, 15.5), (0.34, -0.78, 14.86)]
+        [(0.61, -0.68, 13.95), (0.81, -0.33, 12.85), (0.77, 0.24, 11.6), (0.57, 0.53, 8.77),
+         (0.24, 0.96, 7.54), (-0.36, 0.94, 8.04), (-0.61, 0.39, 9.18), (-0.79, 0.16, 11.88),
+         (-0.78, -0.42, 13.76), (-0.43, -0.74, 14.81), (-0.07, -0.88, 15.5), (0.38, -0.89, 14.86)]
     } else {
         // The stump keeps its broad blunt sloping top and broken left shoulder.
-        [(0.62, -0.67, 7.88), (0.79, -0.40, 8.42), (0.68, 0.01, 11.14), (0.43, 0.53, 12.04),
-         (0.17, 0.69, 12.53), (-0.25, 0.73, 12.82), (-0.58, 0.46, 12.59), (-0.73, -0.06, 11.54),
-         (-0.70, -0.36, 10.63), (-0.56, -0.49, 8.34), (-0.16, -0.97, 7.38), (0.31, -0.89, 7.55)]
+        [(0.68, -0.68, 7.88), (0.91, -0.44, 8.64), (0.78, -0.13, 11.14), (0.58, 0.65, 12.04),
+         (0.18, 0.87, 12.53), (-0.26, 0.89, 12.82), (-0.63, 0.56, 12.59), (-0.75, -0.26, 11.54),
+         (-0.80, -0.50, 10.48), (-0.57, -0.63, 8.78), (-0.16, -0.97, 7.38), (0.31, -0.89, 7.55)]
     }
     let base = mapped(outline, { p => math.Vec2.new(p.0, p.1).mul(half) })
     let heel = mapped(base, { p => p.extend(-3.2) })
@@ -61,7 +63,7 @@ priv fn reset_stone(mut g: Geo, size: math.Vec3, left: bool) {
     })
     let waist = mapped(enumerated(base), { row =>
         let (i, p) = row
-        let reach = 0.12 + 0.29 * hash01(i.to_u32() * 37 + 9)
+        let reach = 0.05 + 0.15 * hash01(i.to_u32() * 37 + 9)
         p.lerp(edge[i].truncate(), reach).extend(2.6 + 0.28 * edge[i].z * hash01(i.to_u32() * 47 + 3))
     })
     let ridge = if left {
@@ -75,13 +77,13 @@ priv fn reset_stone(mut g: Geo, size: math.Vec3, left: bool) {
     // Along the face, height, half-width of the mend. The lower ends
     // vanish into the ground, the upper ends die out in the stone.
     let seam: [(f32, f32, f32); 9] = if left {
-        [(-2.32, -0.2, 0.24), (-1.56, 1.12, 0.26), (-1.22, 2.62, 0.33),
-         (-0.49, 3.31, 0.24), (-0.48, 4.01, 0.32), (0.18, 4.47, 0.29),
-         (0.68, 5.48, 0.38), (1.43, 6.17, 0.21), (1.76, 7.06, 0.02)]
+        [(-2.37, -0.2, 0.05), (-1.72, 1.18, 0.19), (-0.94, 2.52, 0.38),
+         (-0.20, 2.94, 0.18), (-0.40, 3.76, 0.25), (0.27, 4.24, 0.40),
+         (0.67, 5.50, 0.29), (1.45, 6.42, 0.21), (1.60, 7.36, 0.02)]
     } else {
-        [(2.40, -0.2, 0.12), (2.03, 1.63, 0.24), (1.17, 3.01, 0.36),
-         (0.62, 3.92, 0.29), (-0.08, 4.46, 0.33), (-0.17, 5.12, 0.25),
-         (-1.02, 6.28, 0.40), (-1.72, 7.15, 0.29), (-3.23, 7.84, 0.05)]
+        [(2.28, -0.2, 0.05), (1.92, 1.76, 0.19), (1.20, 2.94, 0.31),
+         (0.90, 3.77, 0.21), (-0.08, 4.19, 0.38), (0.02, 5.22, 0.25),
+         (-0.92, 6.27, 0.36), (-1.83, 6.96, 0.27), (-3.04, 7.74, 0.02)]
     }
     let first = g.indices.len()
     let start = g.vertices.len()
@@ -98,7 +100,9 @@ priv fn reset_stone(mut g: Geo, size: math.Vec3, left: bool) {
         set_rgb(mut v, map3([v.r, v.g, v.b], { c => (c.to_f32() * shade).round().to_u8() }))
         if left && v.nz > 0.42 {
             v.nw = Grain.MossyMegalith.code()
-            set_uv(mut v, math.Vec2.new(v.x / half.x, (v.z - 10.7) / 5.0))
+            // Fade down from the crest, staying on the mossy side of the
+            // grain's UV cutoff so it never draws a line across a facet.
+            set_uv(mut v, math.Vec2.new(v.x / half.x + 0.045 * v.y, 0.75 + (size.x - v.z) * 0.235))
         }
         g.vertices[vi] = v
     }
@@ -173,12 +177,13 @@ priv fn ring_cramp(mut g: Geo, rock: Geo, center: math.Vec2, along: math.Vec2) {
     let side = unit3(math.Vec3.X.cross(bar))
     let out = unit3(bar.cross(side))
     g.one_part({ g =>
-        cuboid(mut g, .Iron, 1.14, a.sub(side.scale(0.16)).sub(out.scale(0.09)),
-            bar, side.scale(0.32), out.scale(0.26), 0.05)
-        let wide = unit3(bar).scale(0.50)
+        // Carry the full width of the flat past both sunken pins.
+        let lip = unit3(bar).scale(0.23)
+        cuboid(mut g, .Iron, 1.14, a.sub(lip).sub(side.scale(0.225)).sub(out.scale(0.10)),
+            bar.add(lip.scale(2.0)), side.scale(0.45), out.scale(0.24), 0.05)
         for end in [a, b] {
-            let bed = end.sub(wide.scale(0.5)).sub(side.scale(0.26)).sub(out.scale(0.34))
-            cuboid(mut g, .OldCopper, 0.69, bed, wide, side.scale(0.52), out.scale(0.59), 0.073)
+            let bed = end.sub(lip.scale(0.5)).sub(side.scale(0.115)).sub(out.scale(0.26))
+            cuboid(mut g, .OldCopper, 0.76, bed, lip, side.scale(0.23), out.scale(0.48), 0.04)
         }
     })
 }

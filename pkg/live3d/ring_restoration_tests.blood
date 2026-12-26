@@ -57,6 +57,17 @@ test "ring repairs: seven poses retain the six megaliths, plinth and both unlit 
     }
 }
 
+test "ring repairs: both shoulders and their ironwork stay inside the old feet" {
+    for k in 0..FALLEN.len() {
+        let (angle, _, _, size) = FALLEN[k]
+        let radius = raised_foot(angle, size).1
+        let stone = Geo.new()
+        reset_stone(mut stone, size, k == 0)
+        assert stone.vertices.all({ v => position(v).truncate().length() <= radius })
+        assert (stone.bounds().1.z - [15.5f32, 12.82][k]).abs() < 0.001
+    }
+}
+
 // The two bearings and the sockets are inside broad faces. Probe the
 // triangles themselves, since the useful part of each end is bevelled.
 priv fn ring_stone_depth(g: Geo, at: math.Vec3, out: math.Vec3) -> f32 {
@@ -97,12 +108,11 @@ test "ring repairs: paired beds cover all four bearings through a complete float
         check_mesh(cap.geo)
         assert cap.pivot.truncate().distance(a.lerp(b, 0.5)) < 0.0001
         assert m.mist[k].along.distance(along.extend(0.0)) < 0.0001
-        assert cap.turn == 0.0 && cap.bob.0 > 0.0 && cap.bob.1 > 0.0
-        assert cap.bob == m.floating[0].bob && cap.phase == m.floating[0].phase
+        assert cap.turn == 0.0 && cap.bob == (0.50, 8.0) && cap.phase == 0.0
         // At zero angular velocity the lower bound is exact for every
         // point of every triangle, including times between sampled frames.
         let low = cap.geo.bounds().0.z - cap.bob.0
-        assert (low - 37.5).abs() < 0.001 && low - high >= 4.5
+        assert (low - 39.0).abs() < 0.001 && low - high >= 4.5
         assert low - before.floating[k].geo.bounds().0.z > 3.5
         for (bearing, sign) in [(a, -1.0f32), (b, 1.0)] {
             let top = 40.0 - ring_stone_depth(m.geo, bearing.extend(40.0), math.Vec3.Z)
@@ -125,12 +135,16 @@ test "ring repairs: paired beds cover all four bearings through a complete float
             let expected = rotate2(along, p.truncate()).add(cap.pivot.truncate()).extend(p.z + rise)
             assert position(cap.geo.vertices[i]).distance(expected) < 0.0001
         }
-        for j in 0..=32 {
-            let t = cap.bob.1 * j.to_f32() / 32.0
-            let p = position(cap.geo.vertices[0])
+        // Compare both views at 60 Hz, including the crest, trough and loop.
+        let p = position(cap.geo.vertices[0])
+        for j in 0..=480 {
+            let t = j.to_f32() / 60.0
             let delta = cap.transform(math.Mat4.IDENTITY, t).transform_point3(p).sub(p)
             assert delta.truncate().length() < 0.0001
-            assert (fx.lift(k, t, 2.8) + delta.z * 0.866 * MAP_SCALE * UNIT * 2.8).abs() < 0.0001
+            assert (delta.z - 0.5 * (std.f32.TAU * t / 8.0).sin()).abs() < 0.0001
+            for zoom in [1.45f32, 2.8, 3.45] {
+                assert (fx.lift(k, t, zoom) + delta.z * 0.866 * MAP_SCALE * UNIT * zoom).abs() < 0.0001
+            }
         }
     }
 }
