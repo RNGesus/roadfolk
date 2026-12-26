@@ -3,39 +3,23 @@ namespace live3d
 /// Keep golden_tuft's angle, shade and length for each blade, even where
 /// clearance takes a whole tuft away. Cut only the height of the banks.
 priv fn shrine_tuft(mut g: Geo, mut rng: Rng, p: math.Vec2, size: f32, trimmed: f32, ground: math.Vec2 -> f32, cleared: bool) {
-    let blades = map7([0u64, 1, 2, 3, 4, 5, 6], { i =>
-        let a = i.to_f32() * 2.399 + rng.range(-0.3, 0.3)
-        (a, jitter(mut rng, 0.1) * 0.9, rng.range(0.8, 1.2))
-    })
-    if cleared && trimmed == 0.0 { return }
     let h = ground(shrine_point(p))
     let at = p.extend(std.f32.max(h, 0.0) + 0.08)
-    let base = at.sub(math.Vec3.Z.scale(0.1))
     let first = g.vertices.len()
-    g.one_part({ g =>
-        for (a, shade, reach) in blades {
-            let d = from_angle(a)
-            let foot = base.add(d.extend(0.0).scale(size).scale(0.25))
-            leaf_in(mut g, .Shoot, shade, foot, d.scale(0.6).extend(1.0), size * reach, size * 0.35)
-        }
-    })
-    // Measure the tip colour before lifting the tuft onto the new grade.
-    let lift = if cleared { shrine_tread_rise(p, { _ => h }) + 0.08 - at.z } else { 0.0f32 }
-    let scale = if cleared { trimmed / size } else { 1.0f32 }
+    golden_tuft(mut g, mut rng, at, size, cleared && trimmed == 0.0)
+    if !cleared || trimmed == 0.0 { return }
+    // Lift the original blades onto the new grade after colouring them.
+    let lift = shrine_tread_rise(p, { _ => h }) + 0.08 - at.z
+    let scale = trimmed / size
+    let base = at.z - 0.1
     for vi in first..g.vertices.len() {
         let v = g.vertices[vi]
-        let tip = std.f32.clamp((v.z - at.z) / size, 0.0, 1.0)
-        let leaf = math.Vec3.new(130.0, 139.0, 48.0).lerp(math.Vec3.new(222.0, 208.0, 89.0), tip)
-        set_rgb(mut v, map3(to_array(leaf), { c => c.to_u8() }))
-        v.nw = Grain.GrassBlade.code()
         if scale != 1.0 {
-            v.z = base.z + (v.z - base.z) * scale
+            v.z = base + (v.z - base) * scale
             set_normal(mut v, unit3(math.Vec3.new(v.nx * scale, v.ny * scale, v.nz)))
         }
-        if cleared {
-            v.z += lift
-            set_uv(mut v, math.Vec2.new(v.x + v.z, v.y - v.z))
-        }
+        v.z += lift
+        set_uv(mut v, math.Vec2.new(v.x + v.z, v.y - v.z))
         g.vertices[vi] = v
     }
 }
