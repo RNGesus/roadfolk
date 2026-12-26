@@ -319,25 +319,33 @@ pub fn Game.look_at(mut g: Game, node: u32) {
     g.view.cam_y = g.node_pos[node].y
 }
 
+/// The raw target before a project is resolved to its supply yard. The
+/// browser's facing tile and the player's click use the same ray.
+pub fn Game.walk_hit(g: Game, mouse: math.Vec2) -> Option<u32> {
+    if !g.on_foot { return .None }
+    let trek = g.treks[0]
+    let cam = trek.player.pose.camera(g.world.map, g.screen_size())
+    if g.tool == .Build(.DigSite) || g.tool == .Inspect {
+        trek.scene.pick_stone(g.world.map, cam, mouse, g.time.to_f32())
+    } else { cam.pick(g.world.map, trek.scene.obstacles, mouse) }
+}
+
 /// Both views select the landmark for restoration and its project for inspection.
 pub fn Game.pick(g: Game, mouse: math.Vec2) -> Option<u32> {
     let tool = walk_tool(g.tool)
-    let stone = tool == .Build(.DigSite) || tool == .Inspect
-    if g.on_foot {
-        let trek = g.treks[0]
-        let cam = trek.player.pose.camera(g.world.map, g.screen_size())
-        let picked = if stone { trek.scene.pick_stone(g.world.map, cam, mouse, g.time.to_f32()) } else {
-            cam.pick(g.world.map, trek.scene.obstacles, mouse)
-        }
-        return picked.map({ move n => walk.dig_hover(g.world, tool, n) })
-    }
+    if g.on_foot { return g.walk_hit(mouse).map({ move n => walk.dig_hover(g.world, tool, n) }) }
     let at = g.view.to_world(mouse)
     let ground = g.view.pick_node(at.x, at.y, g.world.map, g.node_pos)
-    if stone && hit_stonework(g.stonework, mouse) is .Some(node) {
-        if ground is .Some(n) && (g.world.flag_at(n).is_some() || (g.building_at(n).is_some() && g.node_pos[n].y >= g.node_pos[node].y)) {
-            return .Some(n)
+    if tool == .Build(.DigSite) || tool == .Inspect {
+        // The player can pan or zoom between the last draw and this click.
+        let camera = g.stonework.camera ?? g.view
+        let pixel = if camera == g.view { mouse } else { camera.to_screen(at) }
+        if hit_stonework(g.stonework, pixel) is .Some(node) {
+            if ground is .Some(n) && g.world.flag_at(n).is_some() && g.node_pos[n].y >= g.node_pos[node].y {
+                return .Some(n)
+            }
+            return .Some(walk.dig_hover(g.world, tool, node))
         }
-        return .Some(walk.dig_hover(g.world, tool, node))
     }
     ground.map({ move n => walk.dig_hover(g.world, tool, n) })
 }

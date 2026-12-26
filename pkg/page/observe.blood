@@ -28,6 +28,8 @@ pub struct Sight {
 pub struct Walker {
     pub walk: walk.Walk
     pub obstacles: walk.Obstacles
+    /// What the centre ray hits in the displayed walk, before resolving a project.
+    pub facing: Option<u32>
     /// A key for walking is down, whether or not it gets the player anywhere.
     pub is_stepping: bool
 }
@@ -327,7 +329,7 @@ priv fn push_player(mut out: Vec<str>, s: Sight, walker: Walker) {
     let w = s.world
     let walk = walker.walk
     let here = walk.pose.node(w.map)
-    let facing = walk.pose.camera(w.map, screen(s)).pick(w.map, walker.obstacles, screen(s).scale(0.5))
+    let facing = walker.facing
     let looking: Option<u32> = if facing is .Some(n) && w.ruins.at(n) is .Some(r) { .Some(r.node) } else { .None }
     let notice: Option<u64> = if walk.notice.shown() is .Some(id) { region_index(s.regions, id) } else { .None }
     let found: Option<u32> = if walk.found is .Some(f) { f.shown() } else { .None }

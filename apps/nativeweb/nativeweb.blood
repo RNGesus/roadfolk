@@ -115,7 +115,12 @@ priv fn turn_game(mut session: native.Session, mut observer: page.Observer, now:
 priv fn sight(session: native.Session) -> page.Sight {
     let g: view native.Game = session.app.game
     let walker: Option<page.Walker> = .None
-    if g.on_foot { walker = .Some(page.Walker { walk: g.treks[0].player.clone(), obstacles: g.treks[0].scene.obstacles.clone(), is_stepping: g.is_stepping() }) }
+    if g.on_foot {
+        walker = .Some(page.Walker {
+            walk: g.treks[0].player.clone(), obstacles: g.treks[0].scene.obstacles.clone()
+            facing: g.walk_hit(g.screen_size().scale(0.5)), is_stepping: g.is_stepping()
+        })
+    }
     let is_travelling = g.on_foot && g.treks[0].player.travel_menu()
     page.Sight {
         world: g.world
