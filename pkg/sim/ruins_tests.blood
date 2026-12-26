@@ -4,10 +4,12 @@ namespace sim
 test "restoration access: mainland replacements keep the other landmarks and survive a reload" {
     // All four kinds used to appear on islands. The small northern
     // island of seed 922 has only five tiles and no room for a portal.
-    for seed in [30u64, 46, 276, 922] {
+    // On 534, 732, 778 and 980 the only dry path went along the
+    // outermost row. A carrier can cross it, but a player cannot.
+    for seed in [30u64, 46, 276, 534, 732, 778, 922, 980, 981] {
         let w = World.new(seed)
         let hq = w.flags[w.hq_flag()].node
-        let paths = bfs(w.map, [hq], UNREACHABLE, .None) { n => w.map.terrain[n] != .Water }
+        let paths = bfs(w.map, [hq], UNREACHABLE, .None) { n => w.map.is_interior(n) && w.map.terrain[n] != .Water }
         assert w.ruins.all().len() == 5
         for r in w.ruins.all() {
             assert paths.parent[r.node] != UNREACHABLE && r.arch.is_some()

@@ -713,8 +713,8 @@ landscape, the seed and the headquarters, and are never saved:
   around the yard but keeps the slab's footing fairly level.
 - The harbour light needs grass with two to four water neighbours, so it stands on the shoreline with open water on one side.
 
-**Road access.** Water can separate a region from headquarters. After selecting all
-original sites, the generator checks which ones have a dry connection to home. For a
+**Road and foot access.** After selecting all original sites, the generator checks
+which ones have a dry connection to home inside the playable border. For a
 disconnected landmark it repeats the same search on connected land, leaving space
 for the other landmarks and their portals. A forest along the route may still need
 clearing. Discoveries and projects in older saves keep their original centres, even

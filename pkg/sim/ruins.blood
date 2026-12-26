@@ -180,11 +180,12 @@ priv fn derive_ruins(w: World, pristine: [Object], deposits: [Resource]) -> Ruin
         taken.push(Taken { node, kind })
         list.push(Ruin { kind, region_id: place.id, node, footprint: [], name: kind.title(place.root), variant: variant.to_u8(), arch: .None })
     }
-    // A road can cross cleared forest, but never water. Keep all original
-    // positions reserved above before retrying sites cut off from home.
+    // Both carriers and the player can cross cleared forest. Water
+    // stops both, and the walk also stops at the outermost map row.
+    // Reserve all original positions before retrying disconnected sites.
     // Always compute the replacement, even for an old discovery that
     // must keep its original centre, so other regions see the same sites.
-    let land = bfs(map, [hq], UNREACHABLE, .None) { n => map.terrain[n] != .Water }
+    let land = bfs(map, [hq], UNREACHABLE, .None) { n => map.is_interior(n) && map.terrain[n] != .Water }
     for ruin in mut list {
         let kind = ruin.kind
         let original = ruin.node
