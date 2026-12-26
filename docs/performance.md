@@ -85,3 +85,10 @@ step was about 15–23 ms across repeated runs. Generating the source geometry i
 the larger stone ring in this run. These are CPU measurements on one machine, with no
 frame-time guarantee. First sightings, review sheets and offline captures still build
 the requested version in full.
+
+Selecting the visible stonework reuses both bakes. In addition to the figures above,
+the map keeps one bit per texel for each distinct ruin sprite on screen. The walk
+retains the lighting grids for the current model and moving pieces. On seed 7 the
+finished watchtower at 56,44 used 58,768 bytes of map masks and 464,648 bytes of
+walk grids. The new grids replace the old ones with the mesh. Neither view needs
+to read back pixels from the GPU when the player moves the pointer.
