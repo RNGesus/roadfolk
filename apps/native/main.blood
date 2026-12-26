@@ -110,6 +110,14 @@ pub fn Stage.play(mut st: Stage, mut app: App, dt: f64, is_live: bool) needs { p
     let (w, h) = st.ctx.window_size()
     app.fit(w, h)
     app.update(dt, is_live)
+    if is_live && app.game.on_foot {
+        // Keep movement and interaction responsive while the new masonry is lit.
+        let start = Clock.now_ns()
+        for _ in 0..128 {
+            if app.game.treks[0].scene.step_restoration(app.game.world) { break }
+            if Clock.now_ns() - start >= 5_000_000 { break }
+        }
+    }
     st.show(mut app)?
 }
 

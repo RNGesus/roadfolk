@@ -255,6 +255,9 @@ test "restoration: a live map requests only changed landmarks and reuses a compl
             let .Some(r) = world.ruins.at(node) else { fail std.NotFound {} }
             let key = ruin_key(world, r)
             assert key.stage == world.restoration(node)
+            // While the player is still walking, the map may finish a
+            // different bake before this new appearance has been requested.
+            assert bank.retire_ruins(world).is_empty()
             let start = platform.now_ns()
             bank.want_ruin(key)
             let pending = bank.progress()

@@ -308,6 +308,8 @@ priv fn Studio.file_models(mut st: Studio, ctx: platform.Context, mut art: Art, 
 pub fn Studio.follow(mut st: Studio, mut ctx: platform.Context, mut art: Art, g: Game) needs { platform.Gpu } fails { platform.Error } {
     let state = (g.map_revision, landmark_state(g.world))
     if st.world_seen == .Some(state) { return }
+    // Don't build a second, flat-ground version during a repair on foot.
+    if g.on_foot && !g.palette_open && st.world_seen is .Some((map, _)) && map == g.map_revision { return }
     st.world_seen = .Some(state)
     if st.parts.is_empty() { st.bank.queue_for_world(g.world) } else { st.bank.want_ruins(g.world) }
     for r in g.world.ruins.all() {

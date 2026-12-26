@@ -38,34 +38,55 @@ priv fn corner_key(v: scene.SceneLitVertex, ink: bool) -> Key {
     Key { x: quant(p.x), y: quant(p.y), z: quant(p.z), a: n.x.round().to_i32(), b: n.y.round().to_i32(), c: n.z.round().to_i32() }
 }
 
-/// Draw with front faces culled. The vertex shader extrudes each smoothed part by width.
-pub fn hull(geo: live3d.Geo, least: f32, width: f32, keep: scene.SceneLitVertex -> bool) -> Mesh {
-    let smooth: Map<Key, math.Vec3> = Map.new()
-    let lo = [math.Vec3.splat(std.f32.MAX); 256]
-    let hi = [math.Vec3.splat(std.f32.MIN); 256]
-    for v in geo.vertices {
-        let key = corner_key(v, true)
-        let n = smooth.lookup(key) ?? math.Vec3.ZERO
-        smooth.insert(key, n.add(live3d.normal(v)))
-        lo[v.a] = lo[v.a].min(live3d.position(v))
-        hi[v.a] = hi[v.a].max(live3d.position(v))
+/// Compute shared corner normals before extruding any faces. Live landmark
+/// changes can yield between batches of either pass.
+priv struct InkShell {
+    smooth: Map<Key, math.Vec3> = Map.new()
+    lo: Vec<math.Vec3> = Vec.filled(256, math.Vec3.splat(std.f32.MAX))
+    hi: Vec<math.Vec3> = Vec.filled(256, math.Vec3.splat(std.f32.MIN))
+    vertices: u64 = 0
+    triangles: u64 = 0
+    mesh: Mesh = Mesh {}
+}
+
+priv fn step_shell(mut h: InkShell, geo: live3d.Geo, least: f32, width: f32, keep: scene.SceneLitVertex -> bool) -> bool {
+    if h.vertices < geo.vertices.len() {
+        let end = std.num.min(h.vertices + 4096, geo.vertices.len())
+        for i in h.vertices..end {
+            let v = geo.vertices[i]
+            let key = corner_key(v, true)
+            let n = h.smooth.lookup(key) ?? math.Vec3.ZERO
+            h.smooth.insert(key, n.add(live3d.normal(v)))
+            h.lo[v.a] = h.lo[v.a].min(live3d.position(v))
+            h.hi[v.a] = h.hi[v.a].max(live3d.position(v))
+        }
+        h.vertices = end
+        return false
     }
-    let mesh = Mesh {}
-    for i in 0..geo.indices.len() / 3 {
+    let end = std.num.min(h.triangles + 1024, geo.indices.len() / 3)
+    for i in h.triangles..end {
         let tri = geo.indices.view_of()[3 * i..3 * i + 3]
         let accepted = true
         for id in tri {
             let v = geo.vertices[id]
-            if !keep(v) || span(hi[v.a].sub(lo[v.a])) < least { accepted = false }
+            if !keep(v) || span(h.hi[v.a].sub(h.lo[v.a])) < least { accepted = false }
         }
         if !accepted { continue }
         for id in tri {
             let v = geo.vertices[id]
-            let n = live3d.unit3(smooth.lookup(corner_key(v, true)) ?? math.Vec3.ZERO)
-            mesh.push(scene.SceneLitVertex { x: v.x, y: v.y, z: v.z, u: width, r: 52, g: 30, b: 20, nx: n.x, ny: n.y, nz: n.z, nw: INK })
+            let n = live3d.unit3(h.smooth.lookup(corner_key(v, true)) ?? math.Vec3.ZERO)
+            h.mesh.push(scene.SceneLitVertex { x: v.x, y: v.y, z: v.z, u: width, r: 52, g: 30, b: 20, nx: n.x, ny: n.y, nz: n.z, nw: INK })
         }
     }
-    mesh
+    h.triangles = end
+    end == geo.indices.len() / 3
+}
+
+/// Draw with front faces culled. The vertex shader extrudes each smoothed part by width.
+pub fn hull(geo: live3d.Geo, least: f32, width: f32, keep: scene.SceneLitVertex -> bool) -> Mesh {
+    let h = InkShell {}
+    while !step_shell(mut h, geo, least, width, keep) {}
+    h.mesh
 }
 
 pub fn clear(geo: live3d.Geo) -> Mesh {

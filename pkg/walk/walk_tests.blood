@@ -1008,3 +1008,45 @@ test "restoration: the two reset stones vacate their fallen footprints" {
         assert after[i].0.length() < before[i].0.length()
     }
 }
+
+test "restoration: a superseded repair cannot replace a visible landmark" {
+    let w = sim.World.new(7)
+    let s = WalkScene.new(w, w.regions())
+    let tower = w.map.node(56, 44)
+    let .Some(r) = w.ruins.at(tower) else { fail std.NotFound {} }
+    let (at, yaw) = place(w.map, r)
+    let transform = live3d.landmark_frame(at, yaw)
+    let camera = WalkPose.enter(w, s.obstacles, tower)
+    camera.look_at(w.map, at.add(math.Vec3.Z.scale(13.0)))
+    let input = FrameInput { size: SCREEN }
+    let first = s.frame(w, camera, input)
+    let ids = [d.mesh_id for d in first.draws if d.pass == .Ruins && d.node == .Some(tower)]
+    assert !ids.is_empty()
+    assert w.try_apply(.DiscoverRuin(tower))
+    assert w.try_apply(.PlaceBuilding { kind: .DigSite, node: tower })
+    let .Some(id) = w.dig_site(tower) else { fail std.NotFound {} }
+    for _ in 0..12 { assert !s.step_restoration(w) }
+    let during = s.frame(w, camera, input)
+    assert ids == [d.mesh_id for d in during.draws if d.pass == .Ruins && d.node == .Some(tower)]
+    w.buildings[id].state = .Active
+    assert !s.step_restoration(w)
+    assert s.models.retired_landmarks.is_empty()
+    let steps: u64 = 0
+    while !s.step_restoration(w) {
+        steps += 1
+        assert steps < 100000
+    }
+    assert steps > 12 && s.models.retired_landmarks.len() == 1
+    let final = s.frame(w, camera, input)
+    let after = [d.mesh_id for d in final.draws if d.pass == .Ruins && d.node == .Some(tower)]
+    assert !after.is_empty() && s.step_restoration(w)
+    for old in ids { assert s.models.meshes[old].indices.is_empty() }
+    // A cold capture of the finished state must upload identical stone and ink.
+    let .Some(finished) = w.ruins.at(tower) else { fail std.NotFound {} }
+    let job = start_landmark(landmark_key(w, finished), .Some(w.map), transform)
+    while !step_landmark(mut job) {}
+    for (ink, mesh) in job.ready {
+        assert after.any({ i => same_mesh_bits(s.models.meshes[i], mesh) })
+        assert ink.indices.is_empty() || after.any({ i => same_mesh_bits(s.models.meshes[i], ink) })
+    }
+}

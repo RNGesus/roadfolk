@@ -42,6 +42,8 @@ pub struct Models {
     /// The body mesh of each superseded landmark. Uploaders retire its
     /// buffer on the next frame. Mesh IDs stay unique for this scene.
     pub retired_landmarks: Vec<u64> = []
+    priv repair: Option<LandmarkBake> = .None
+    priv defer_repairs: bool = false
     priv portals: Vec<PortalMesh> = []
     priv nature: Vec<(Kind, ModelIds)> = []
     // Keep warmed meshes off the numbered list until the first draw so

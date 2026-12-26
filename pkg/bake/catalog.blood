@@ -143,7 +143,9 @@ pub fn ModelBank.complete_ruin(bank: ModelBank, key: RuinKey) -> bool {
 /// Removing an entry during a bake would move the active job in `order`.
 pub fn ModelBank.retire_ruins(mut bank: ModelBank, world: sim.World) -> Vec<RuinKey> {
     if bank.sprites.len() != bank.order.len() { return [] }
-    let keep = [ruin_key(world, r) for r in world.ruins.all()]
+    // A live walk can delay the request until the player returns to the
+    // map. Keep exactly the last complete appearance of each landmark.
+    let keep = [ruin_key(world, r).available({ key => bank.complete_ruin(key) }) for r in world.ruins.all()]
     let retired = [k for k in bank.effects.keys_view() if !keep.contains(k)]
     if retired.is_empty() { return retired }
     for key in retired {

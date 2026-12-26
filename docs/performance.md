@@ -62,3 +62,12 @@ bytes of map data and 47,503,848 bytes of walk geometry for one tower. Releasing
 left 3,854,584 and 6,786,588 bytes after stage three on the same machine. The tests check
 current sprite counts, release of obsolete mesh data and GPU slices, retention of the terrain
 buffer and a return to the original map. The model sizes will change with art passes.
+
+In a live walk, a repair keeps its old, fully lit model until the new stone, ink and moving
+parts can be exchanged together. The game checks a 5 ms budget between batches. It splits
+the outline and lighting passes and defers the map version while on foot. On the same seed,
+a release build took about 190–220 ms of total work per tower change. The longest single
+step was about 17–21 ms. Generating the source geometry is still one step, up to 67 ms for
+the larger stone ring in this run. These are CPU measurements on one machine, with no
+frame-time guarantee. First sightings, review sheets and offline captures still build
+the requested version in full.

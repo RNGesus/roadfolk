@@ -1443,6 +1443,12 @@ test "restoration: a live map refreshes at stage boundaries without a new world"
             if !working { app.game.world.buildings[id].state = .Active }
             let .Some(landmark) = app.game.world.ruins.at(tower) else { fail std.NotFound {} }
             let key = bake.ruin_key(app.game.world, landmark)
+            // The walk has its own terrain-fitted model. Don't also pay
+            // for the map model while it is off screen.
+            app.game.on_foot = true
+            st.studio.follow(mut st.ctx, mut st.presenter.art, app.game)?
+            assert st.studio.bank.ruin_effects(key).is_none()
+            app.game.on_foot = false
             st.studio.follow(mut st.ctx, mut st.presenter.art, app.game)?
             assert key.stage.working == working && key != prior
             assert visible_ruin(st.presenter.art, key) == prior
@@ -1741,6 +1747,16 @@ test "restoration: walk retires old tower geometry and keeps other GPU buffers" 
                 app.game.world.buildings[id].state = if state % 2 == 0 { .Active } else { .Construction { delivered: sim.NO_STOCK, progress: 0 } }
             }
             let start = platform.now_ns()
+            let longest: u64 = 0
+            let steps: u64 = 0
+            loop {
+                let t = platform.now_ns()
+                if app.game.treks[0].scene.step_restoration(app.game.world) { break }
+                longest = std.num.max(longest, platform.now_ns() - t)
+                steps += 1
+                assert steps < 100000
+            }
+            if state > 0 { assert steps > 8 }
             st.show(mut app)?
             st.ctx.finish()
             let ms = (platform.now_ns() - start) / 1000000
@@ -1766,7 +1782,7 @@ test "restoration: walk retires old tower geometry and keeps other GPU buffers" 
                 }
             }
             assert bytes > 0 && tris > 0
-            std.sys.Stdio.write_out("Tower walk $state   $tris triangles, $bytes bytes in $ms ms\n")?
+            std.sys.Stdio.write_out("Tower walk $state   $tris triangles, $bytes bytes in $ms ms, $steps steps, longest ${longest / 1000} us\n")?
         }
         st.ctx.check()?
         st.ctx.close()
