@@ -277,11 +277,3 @@ priv fn restoration_icon() -> Model {
     }
     Model { geo: g }
 }
-
-/// One marker per completed tier until the permanent repair is modelled.
-priv fn restoration_markers(mut g: Geo, foot: math.Vec3, finished: u8) {
-    for i in 0..finished {
-        let a = foot.add(math.Vec3.Z.scale(i.to_f32() * 2.0))
-        block(mut g, .Ochre, 1.1, a, a.add(math.Vec3.new(2.4, 2.4, 1.7)), 0.13)
-    }
-}

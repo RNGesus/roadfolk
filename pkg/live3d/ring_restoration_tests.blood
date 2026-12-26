@@ -56,3 +56,97 @@ test "ring repairs: seven poses retain the six megaliths, plinth and both unlit 
         }
     }
 }
+
+// The two bearings and the sockets are inside broad faces. Probe the
+// triangles themselves, since the useful part of each end is bevelled.
+priv fn ring_stone_depth(g: Geo, at: math.Vec3, out: math.Vec3) -> f32 {
+    let hit = std.f32.MAX
+    for i in 0..g.indices.len() / 3 {
+        let v = g.vertices[g.indices[3 * i]]
+        if v.nw != Grain.Megalith.code() && v.nw != Grain.MossyMegalith.code() { continue }
+        let a = position(v).sub(at)
+        let b = position(g.vertices[g.indices[3 * i + 1]]).sub(at)
+        let c = position(g.vertices[g.indices[3 * i + 2]]).sub(at)
+        let u = b.cross(c).dot(out)
+        let v = c.cross(a).dot(out)
+        let w = a.cross(b).dot(out)
+        if u < -0.00001 || v < -0.00001 || w < -0.00001 || u + v + w < 1e-6 { continue }
+        let depth = -(u * a.dot(out) + v * b.dot(out) + w * c.dot(out)) / (u + v + w)
+        if depth > 0.0 { hit = std.f32.min(hit, depth) }
+    }
+    hit
+}
+
+test "ring repairs: paired beds cover all four bearings through a complete float" {
+    let stage = sim.Restoration { finished: 3 }
+    let m = ruin_model(.StoneRing, 0, stage)
+    let before = ruin_model(.StoneRing, 0, sim.Restoration { finished: 2 })
+    assert m.geo.vertices == before.geo.vertices && m.geo.indices == before.geo.indices
+    let (_, pieces, fx) = ruin_for_map(.StoneRing, 1, 0.0, stage)
+    assert pieces.len() == 2 && fx.pieces.len() == 2 && fx.mist.len() == 2
+    let standing = uprights()
+    let high = m.geo.bounds().1.z
+    assert high > 32.9
+    for k in 0..2 {
+        let first = standing[k * 2]
+        let second = standing[k * 2 + 1]
+        let a = ring_spot(first.angle, first.r)
+        let b = ring_spot(second.angle, second.r)
+        let along = unit2(b.sub(a))
+        let cap = m.floating[k]
+        check_mesh(cap.geo)
+        assert cap.pivot.truncate().distance(a.lerp(b, 0.5)) < 0.0001
+        assert m.mist[k].along.distance(along.extend(0.0)) < 0.0001
+        assert cap.turn == 0.0 && cap.bob.0 > 0.0 && cap.bob.1 > 0.0
+        assert cap.bob == m.floating[0].bob && cap.phase == m.floating[0].phase
+        // At zero angular velocity the lower bound is exact for every
+        // point of every triangle, including times between sampled frames.
+        let low = cap.geo.bounds().0.z - cap.bob.0
+        assert (low - 37.5).abs() < 0.001 && low - high >= 4.5
+        assert low - before.floating[k].geo.bounds().0.z > 3.5
+        for (bearing, sign) in [(a, -1.0f32), (b, 1.0)] {
+            let top = 40.0 - ring_stone_depth(m.geo, bearing.extend(40.0), math.Vec3.Z)
+            assert top > 23.0
+            for point in [bearing, bearing.add(along.scale(sign * 1.65))] {
+                let bed = ring_stone_depth(cap.geo, point.extend(0.0), math.Vec3.Z.neg())
+                assert bed < 44.0 && bed - cap.bob.0 - top >= 4.5
+            }
+        }
+        // Besides the bed height, check the actual profile against the
+        // unrotated stone. Neither the tip nor the old yaw can survive.
+        let rock = Geo.new()
+        let rng = Rng.new(0xca9 + k)
+        let size = m.mist[k].shell.scale(2.0)
+        capstone(mut rock, mut rng, (size.x, size.y, size.z), k == 1)
+        let rise = cap.geo.bounds().0.z - rock.bounds().0.z
+        assert cap.geo.indices == rock.indices && cap.geo.vertices.len() == rock.vertices.len()
+        for i in 0..rock.vertices.len() {
+            let p = position(rock.vertices[i])
+            let expected = rotate2(along, p.truncate()).add(cap.pivot.truncate()).extend(p.z + rise)
+            assert position(cap.geo.vertices[i]).distance(expected) < 0.0001
+        }
+        for j in 0..=32 {
+            let t = cap.bob.1 * j.to_f32() / 32.0
+            let p = position(cap.geo.vertices[0])
+            let delta = cap.transform(math.Mat4.IDENTITY, t).transform_point3(p).sub(p)
+            assert delta.truncate().length() < 0.0001
+            assert (fx.lift(k, t, 2.8) + delta.z * 0.866 * MAP_SCALE * UNIT * 2.8).abs() < 0.0001
+        }
+    }
+}
+
+test "ring repairs: both cantilever decks fasten to the insides of their uprights" {
+    let circle = ruin_model(.StoneRing, 0, sim.Restoration { finished: 2 })
+    let work = ring_platforms(3)
+    assert work.len() == 2
+    for s in work {
+        let out = perp(s.along).extend(0.0)
+        for x in [-s.half, s.half] {
+            for z in [-1.06f32, -5.0] {
+                let centre = s.center.add(s.along.scale(x)).extend(s.deck + z)
+                let depth = ring_stone_depth(circle.geo, centre, out)
+                assert depth > 1.65 && depth < 3.95
+            }
+        }
+    }
+}
