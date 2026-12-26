@@ -197,6 +197,42 @@ test "harbour repairs: two fitted crown stones close only the gap and both cryst
     }
 }
 
+test "harbour repairs: the planar crown rolls one way through the break and the head joint" {
+    let ring = math.Vec3.new(-0.4, -HARBOUR_BACK, 41.1)
+    // A quarter turn repeats the cut. Follow the unwrapped roll fed
+    // to the sweep all the way from the head back to the same joint.
+    for closed in [false, true] {
+        let head = harbour_stone_sample(73.0, 0.0, ring, closed)
+        let previous = head
+        let last_step: f32 = 0.0
+        let last: u64 = if closed { 433 } else { 380 }
+        for degree in 74..=last {
+            let a = degree.to_f32()
+            let section = harbour_stone_sample(a, 0.0, ring, closed)
+            let (s, c) = sin_cos(a * 0.017453292)
+            let centre = math.Vec3.new(-0.4 - 9.9 * c, -HARBOUR_BACK, 41.45 + 9.825 * s)
+            assert section.centre.distance(centre) < 0.00001
+            // Only the bridge and the open arm's square end can rest.
+            // Bound changes of speed too, especially at the old fracture.
+            let step = previous.roll - section.roll
+            assert step >= 0.0 && step < 0.02
+            if (closed || degree > 104) && (degree <= 248 || degree > 293) { assert step > 0.0 }
+            if degree > 74 { assert (step - last_step).abs() < 0.001 }
+            last_step = step
+            previous = section
+        }
+        if closed {
+            assert previous.centre.distance(head.centre) < 0.00001
+            assert (head.roll - previous.roll - std.f32.PI).abs() < 0.00001
+            let first_step = head.roll - harbour_stone_sample(74.0, 0.0, ring, closed).roll
+            assert (first_step - last_step).abs() < 0.00001
+        } else {
+            let tip = harbour_stone_sample(380.4, 0.06, ring, false)
+            assert tip.roll < previous.roll && (tip.roll + std.f32.PI / 3.0).abs() < 0.00001
+        }
+    }
+}
+
 test "harbour repairs: all three joints of the closing arc meet on the same octagonal cut" {
     let light = ruin_model(.HarbourLight, 0, sim.Restoration { finished: 3 })
     let along = from_angle(HARBOUR_TURN)
@@ -218,22 +254,21 @@ test "harbour repairs: all three joints of the closing arc meet on the same octa
     }
 }
 
-test "harbour repairs: the new arc follows the old arm's depth on both rims" {
+test "harbour repairs: the new arc follows the opposite face of the old arm on both rims" {
     let light = ruin_model(.HarbourLight, 0, sim.Restoration { finished: 3 })
     let along = from_angle(HARBOUR_TURN)
     let front = perp(along)
     let middle = along.scale(HARBOUR_LEFT - 0.4).sub(front.scale(HARBOUR_BACK))
-    // A twist can stay inside the ellipse yet pinch the opening in
-    // projection. Compare the two shoulders of each cut, front and back.
+    // At equal heights a continuous twist carries the front bevel of
+    // one arm to the back of the other. Probe both rims from both sides.
     for angle in [24.0f32, 34.0, 53.0, 65.0] {
         let (s, c) = sin_cos(angle * 0.017453292)
         for offset in [-1.25f32, 1.25] {
             let x = along.scale((9.9 + offset) * c).extend(0.0)
             let centre = middle.extend(41.45 + (9.825 + offset) * s)
             for dir in [front.extend(0.0), front.neg().extend(0.0)] {
-                let at = centre.add(dir.scale(8.0))
-                let old = harbour_hit(light.geo, at.add(x), dir)
-                let repair = harbour_hit(light.geo, at.sub(x), dir)
+                let old = harbour_hit(light.geo, centre.add(x).sub(dir.scale(8.0)), dir.neg())
+                let repair = harbour_hit(light.geo, centre.sub(x).add(dir.scale(8.0)), dir)
                 assert old.1 > 0 && repair.1 > 0 && (old.0 - repair.0).abs() < 0.18
             }
         }
