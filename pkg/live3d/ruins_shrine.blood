@@ -92,7 +92,7 @@ priv const IVY: (math.Vec3, math.Vec3) = (math.Vec3.new(180.0, 157.0, 65.0), mat
 ///
 /// Built facing +y with its width along x (+x the painting's left), then turned to face the
 /// painting's view, as the harbour light is.
-priv fn shrine(ground: (math.Vec2) -> f32) -> RuinModel {
+priv fn shrine(ground: (math.Vec2) -> f32, finished: u8) -> RuinModel {
     let g = Geo.new()
     let rng = Rng.new(0x5_421e)
     let stone = Mat.Brownstone
@@ -1451,6 +1451,7 @@ priv fn shrine(ground: (math.Vec2) -> f32) -> RuinModel {
     // middle, so the stone above hides it until it curls out over the tip.
     let seam_top = shift.add(turn.mul_vec3(math.Vec3.new(door_x, SHRINE_FRONT + 0.55, door_z + door_r + 0.2)))
     let sink: (math.Vec3, f32) = (turn.mul_vec3(math.Vec3.new(0.0f32, -3.6f32, 0.0f32)), 4.0f32)
+    restoration_markers(mut g, math.Vec3.new(6.0, -3.0, 4.0), finished)
     RuinModel {
         geo: g,
         floating: Vec.new(),
@@ -2073,4 +2074,10 @@ priv fn shrine_halos(door_x: f32, door_z: f32, door_r: f32, turn: math.Quat, shi
                 Halo { at: shrine_rim(deg, out, door_x, door_z, door_r, turn, shift), r: 3.0, strength: strength * 0.32, tune: "" }
             }
     })
+}
+
+priv fn shrine_platforms(tier: u8) -> Vec<Scaffold> {
+    let along = from_angle(HARBOUR_TURN)
+    if tier == 1 { return [Scaffold { center: shrine_point(math.Vec2.new(SHRINE_AXIS + 9.5, 1.5)), along, half: 3.5, deck: 7.0, grounded: true }] }
+    [Scaffold { center: shrine_point(math.Vec2.new(SHRINE_AXIS, 1.0)), along, half: 10.0, deck: if tier == 2 { 31.0 } else { 12.0 } }]
 }

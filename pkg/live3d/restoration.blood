@@ -1,0 +1,61 @@
+/// Temporary work platforms in landmark coordinates. The same layout drives
+/// the map, the walk and the feet the player has to walk around.
+namespace live3d
+
+@derive(Copy)
+priv struct Scaffold {
+    center: math.Vec2
+    along: math.Vec2
+    half: f32
+    deck: f32
+    /// Elevated platforms are cantilevered from the stonework.
+    grounded: bool = false
+}
+
+priv fn Scaffold.at(s: Scaffold, x: f32, y: f32) -> math.Vec2 {
+    s.center.add(s.along.scale(x)).add(perp(s.along).scale(y))
+}
+
+priv fn scaffold_feet(s: Scaffold) -> [math.Vec2; 4] {
+    [s.at(-s.half, -1.5), s.at(-s.half, 1.5), s.at(s.half, -1.5), s.at(s.half, 1.5)]
+}
+
+priv fn scaffold_layout(kind: sim.RuinKind, stage: sim.Restoration) -> Vec<Scaffold> {
+    if !stage.working { return [] }
+    let tier = stage.finished + 1
+    match kind {
+        .Watchtower => tower_platforms(tier)
+        .HarbourLight => harbour_platforms(tier)
+        .Shrine => shrine_platforms(tier)
+        .StoneRing => ring_platforms(tier)
+    }
+}
+
+priv fn scaffold(mut g: Geo, s: Scaffold, ground: math.Vec2 -> f32) {
+    for foot in scaffold_feet(s) {
+        let z = if s.grounded { ground(foot) - 0.3 } else { s.deck - 3.0 }
+        beam(mut g, .Oak, foot.extend(z), foot.extend(s.deck + 2.4), 0.6)
+    }
+    let u = s.along.extend(0.0)
+    let v = perp(s.along).extend(0.0)
+    cuboid(mut g, .Plank, 1.1, s.at(-s.half - 0.6, -2.0).extend(s.deck), u.scale(2.0 * s.half + 1.2), v.scale(4.0), math.Vec3.Z.scale(0.55), 0.08)
+    for x in [-s.half, s.half] {
+        beam(mut g, .Oak, s.at(x, -3.4).extend(s.deck - 4.0), s.at(x, 1.5).extend(s.deck), 0.6)
+    }
+    beam(mut g, .Oak, s.at(-s.half, 1.5).extend(s.deck + 2.2), s.at(s.half, 1.5).extend(s.deck + 2.2), 0.45)
+}
+
+/// A single trestle for the tool palette. In play only the landmark draws the work.
+priv fn restoration_icon() -> Model {
+    let g = Geo.new()
+    scaffold(mut g, Scaffold { center: math.Vec2.ZERO, along: math.Vec2.X, half: 4.5, deck: 5.2, grounded: true }, { _ => 0.3 })
+    Model { geo: g }
+}
+
+/// One marker per completed tier until the permanent repair is modelled.
+priv fn restoration_markers(mut g: Geo, foot: math.Vec3, finished: u8) {
+    for i in 0..finished {
+        let a = foot.add(math.Vec3.Z.scale(i.to_f32() * 2.0))
+        block(mut g, .Ochre, 1.1, a, a.add(math.Vec3.new(2.4, 2.4, 1.7)), 0.13)
+    }
+}

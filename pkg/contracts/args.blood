@@ -28,7 +28,7 @@ pub const HELP: str = """
       --lineup               Show live models beside their illustrations
       --nature               Show nature in the lineup
       --kinds KIND,...       Filter by building kind (e.g. Bakery,Well)
-      --dig-stage T,S        Show a dig at tier 1-3 and stage 1-4
+      --dig-stage T,S        Show restoration tier 1-3, supply/work stage 1-4
       --debug-parts          Draw model parts in flat colours
       --tune [FILE]          Watch art settings (default: assets/tune.txt)
       --walk-lineup DIR      Capture four views per model
@@ -39,8 +39,8 @@ pub const HELP: str = """
 
     Native:
       --walk-test            Run the first-person construction test
-      --dig-test             Find a ruin and complete the first dig tier
-      --portal-test          Finish a dig and travel through its portal and back
+      --dig-test             Find a ruin and finish its first restoration stage
+      --portal-test          Restore a ruin and travel through its portal and back
       --headless             Print a simulation report without opening a window
       --minutes N            Set report length in game minutes (default: 20)
       --sim-only             Time the report's simulation alone, without the transport observer
@@ -209,7 +209,7 @@ priv fn building_kinds(text: str) -> Vec<sim.BuildingKind> fails { Bad } {
     for name in text.split(",") {
         let key = std.text.lower(name.trim())
         let kind = for k in sim.KINDS {
-            if std.text.lower(k.name().replace(" ", "")) == key { break k }
+            if (k == .DigSite && key == "digsite") || std.text.lower(k.name().replace(" ", "")) == key { break k }
         } else { fail Bad { why: "--kinds: no building kind \"$name\"" } }
         kinds.push(kind)
     }

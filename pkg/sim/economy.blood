@@ -300,7 +300,7 @@ pub enum BuildingKind {
     Armory
     Mint
     WorksOffice
-    /// Staked beside a found ruin through the dig rules, never from the build menu.
+    /// A supply yard placed automatically when the player starts restoring a ruin.
     DigSite
 }
 
@@ -434,7 +434,7 @@ pub fn BuildingKind.name(k: BuildingKind) -> str {
         .Armory => "Armory"
         .Mint => "Mint"
         .WorksOffice => "Works office"
-        .DigSite => "Dig site"
+        .DigSite => "Restore ruin"
     }
 }
 
@@ -529,11 +529,13 @@ priv const DIG_TIERS: [DigTier; 3] = [
 /// Tier `t`, counted from 1.
 pub fn DigTier.of(t: u8) -> DigTier { DIG_TIERS[t.to_u64() - 1] }
 
-/// The name of tier `t`, counted from 1.
-pub fn dig_tier_name(t: u8) -> str {
-    match t {
-        1 => "Shallow cut"
-        2 => "Buried gallery"
-        _ => "Deep vault"
+/// The work a player orders at this landmark, in tier order.
+pub fn RuinKind.restoration_step(kind: RuinKind, tier: u8) -> str {
+    let names: [str; 3] = match kind {
+        .Watchtower => ["Shore up the base", "Mend the walls", "Rebuild the crown"]
+        .HarbourLight => ["Repair the quay", "Mend both pillars", "Light the beacon"]
+        .Shrine => ["Clear the gateway", "Mend the wall and arch", "Light the door seal"]
+        .StoneRing => ["Clear the grounds", "Raise the fallen stones", "Align the capstones"]
     }
+    names[tier - 1].clone()
 }

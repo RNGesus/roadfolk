@@ -88,8 +88,6 @@ pub struct Stage {
     debug_parts: bool = false
     debug_trek: u32 = 0
     debug_buildings: u64 = 0
-    /// How deep the dig of the part-coloured models goes.
-    parts_depth: f32 = live3d.DIG_DEPTH
 }
 
 priv fn open_stage(move ctx: platform.Context, lineup: bool = false) -> Stage needs { platform.Gpu, std.sys.Fs } fails { platform.Error, assets.Error, std.sys.IoError } {
@@ -225,6 +223,7 @@ pub fn draw_rehearsal(args: contracts.Args, move r: Rehearsal, path: str) needs 
     let i: u64 = 0
     for c in move checkpoints {
         app.game.stage(move c)
+        st.prepare(app)?
         st.show(mut app)?
         st.save_picture(paths[i])?
         i += 1

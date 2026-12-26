@@ -43,7 +43,7 @@ priv fn random_command(w: World, mut r: Rng) -> Option<Command> {
                 if w.buildings[i].dig is .Some(_) { c = .PostDig(i.to_u32()) }
             }
             for f in w.found {
-                if w.dig_spot(f) is .Some(spot) && r.chance(60) { c = .PlaceBuilding { kind: .DigSite, node: spot } }
+                if w.can_place(.DigSite, f) && r.chance(60) { c = .PlaceBuilding { kind: .DigSite, node: f } }
             }
             .Some(c)
         }
@@ -119,7 +119,7 @@ test "commands: refusals say why and change nothing" {
     assert why_not(mut w, .SetStockTarget { ware: .Bread, target: 100 }) == "Stock target too high: use Keep all to lift the limit"
     assert why_not(mut w, .DiscoverRuin(hq)) == "There is no ruin here"
     assert why_not(mut w, .PostDig(99)) == "No such building"
-    assert why_not(mut w, .PostDig(w.hq)) == "Not a dig site"
+    assert why_not(mut w, .PostDig(w.hq)) == "No restoration here"
     assert why_not(mut w, .Travel { from: .Headquarters(hq), to: .Headquarters(hq) }) == "Choose two different open portals"
     assert w.checksum() == before
 }

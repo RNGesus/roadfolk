@@ -87,6 +87,7 @@ priv struct LandmarkKey {
     variant: u8 = 0
     node: Option<u32> = .None
     site: Option<u32> = .None
+    stage: sim.Restoration = sim.Restoration {}
 }
 
 priv struct Landmark {
@@ -102,8 +103,8 @@ priv fn Models.landmark(mut bank: Models, key: LandmarkKey, map: Option<view sim
     let m = if map is .Some(land) {
         live3d.ruin_on_ground(key.kind, key.variant,
             { p => if surface(land, frame.transform_point3(p.extend(0.0)).truncate()) is .Some((_, h)) { h - z } else { 0.0 } },
-            { p => water(land, frame.transform_point3(p.extend(0.0)).truncate()).map({ move h => h - z }) })
-    } else { live3d.ruin_model(key.kind, key.variant) }
+            { p => water(land, frame.transform_point3(p.extend(0.0)).truncate()).map({ move h => h - z }) }, key.stage)
+    } else { live3d.ruin_model(key.kind, key.variant, key.stage) }
     if key.site is .Some(n) && map is .Some(land) {
         let centre = point(land, n).truncate()
         let half = live3d.footprint_half(.Small) + 0.3
@@ -169,8 +170,9 @@ priv fn draw_ruins(mut f: WalkFrame, world: sim.World, mut bank: Models, seconds
         if !offsets.any({ d => f.visible(centre.add(d.scale(reach))) }) { continue }
         let (at, yaw) = place(world.map, r)
         let frame = live3d.landmark_frame(at, yaw)
+        let stage = world.restoration(r.node)
         let site = world.dig_site(r.node).map({ move id => world.buildings[id].node })
-        let key = LandmarkKey { kind: r.kind, variant: r.variant, node: .Some(r.node), site }
+        let key = LandmarkKey { kind: r.kind, variant: r.variant, node: .Some(r.node), stage, site }
         let id = bank.landmark(key, .Some(world.map), frame)
         bank.landmarks[id].draw(mut f, frame, seconds, mut ink, mut dots, knob)
     }

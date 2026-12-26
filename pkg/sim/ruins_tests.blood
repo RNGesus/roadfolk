@@ -106,7 +106,12 @@ test "digs: attached sites keep their ruins and portal arches on reload" {
         let site = w.dig_spot(r.node) ?? std.u32.MAX
         assert site < w.map.len() && site != r.node && r.arch != .Some(site)
         assert r.footprint.contains(site) == (r.kind is .Shrine | .StoneRing)
-        w.apply(.PlaceBuilding { kind: .DigSite, node: site })?
+        assert !w.can_place(.DigSite, site) && !w.try_apply(.PlaceBuilding { kind: .DigSite, node: site })
+        assert w.can_place(.DigSite, r.node)
+        let gate = w.building_gate(.DigSite, r.node)
+        w.apply(.PlaceBuilding { kind: .DigSite, node: r.node })?
+        let yard = w.buildings[w.buildings.len() - 1]
+        assert yard.node == site && gate == .Some(w.flags[yard.flag].node)
     }
     let loaded = World.from_bytes(w.to_bytes())?
     assert same_ruins(fresh, loaded.ruins) && loaded.flags.len() == fresh.all().len() + 1
@@ -117,8 +122,7 @@ test "digs: vanished ruins lose discoveries and portals but leave the site" {
     let w = World.new(7)
     let ruin = w.ruins.all()[0].node
     w.apply(.DiscoverRuin(ruin))?
-    let node = w.dig_spot(ruin) ?? std.u32.MAX
-    w.apply(.PlaceBuilding { kind: .DigSite, node })?
+    w.apply(.PlaceBuilding { kind: .DigSite, node: ruin })?
     w.buildings[1].state = .Active
     assert w.portals().len() == 2
     let gone = w.buildings[w.hq].node
@@ -141,8 +145,7 @@ test "digs: a mid-dig save opens its portal and a saved cooldown expires on the 
     let w = World.new(7)
     let ruin = w.ruins.all()[0].node
     w.apply(.DiscoverRuin(ruin))?
-    let node = w.dig_spot(ruin) ?? std.u32.MAX
-    w.apply(.PlaceBuilding { kind: .DigSite, node })?
+    w.apply(.PlaceBuilding { kind: .DigSite, node: ruin })?
     let tier = DigTier.of(1)
     w.buildings[1].state = .Construction { delivered: tier.cost, progress: tier.ticks - 1 }
     let base = World.from_bytes(w.to_bytes())?
@@ -167,4 +170,71 @@ test "digs: a mid-dig save opens its portal and a saved cooldown expires on the 
     assert loaded.portal_cooldown == 0 && loaded.to_bytes() == base.to_bytes()
     loaded.apply(trip)?
     assert loaded.portal_cooldown == PORTAL_COOLDOWN
+}
+
+test "restoration: each saved tier keeps the same yard, delivery flag and completed repairs" {
+    let w = World.new(7)
+    let centres = [r.node for r in w.ruins.all()]
+    let ruin = centres[0]
+    assert !w.try_apply(.PlaceBuilding { kind: .DigSite, node: ruin })
+    assert w.restoration(ruin) == Restoration {}
+    w.apply(.DiscoverRuin(ruin))?
+    w.apply(.PlaceBuilding { kind: .DigSite, node: ruin })?
+    let id = w.dig_site(ruin) ?? std.u32.MAX
+    let (yard, flag) = (w.buildings[id].node, w.buildings[id].flag)
+    let gate = w.flags[flag].node
+    assert !w.try_apply(.PlaceBuilding { kind: .DigSite, node: ruin })
+    for tier in 1u8..=DIG_TIER_COUNT {
+        if tier > 1 {
+            assert !w.try_apply(.PostDig(id))
+            w.apply(.DiscoverRuin(centres[tier - 1]))?
+            w.apply(.PostDig(id))?
+        }
+        let bill = DigTier.of(tier)
+        assert !w.try_apply(.PostDig(id))
+        assert w.restoration(ruin) == Restoration { finished: tier - 1, working: true }
+        w.buildings[id].state = .Construction { delivered: bill.cost, progress: bill.ticks - 1 }
+        for completed in [false, true] {
+            if completed { w.tick() }
+            let bytes = w.to_bytes()
+            let saved = World.from_bytes(bytes)?
+            let finished = if completed { tier } else { tier - 1 }
+            assert saved.to_bytes() == bytes
+            assert saved.restoration(ruin) == Restoration { finished, working: !completed }
+            assert saved.dig_site(ruin) == .Some(id) && saved.buildings[id].node == yard
+            assert saved.buildings[id].flag == flag && saved.flags[flag].node == gate
+            assert saved.flags[flag].building == .Some(id)
+            assert saved.portals().len() == (if finished > 0 { 2 } else { 0 })
+        }
+    }
+    assert !w.try_apply(.PostDig(id)) && w.buildings.len() == 2 && w.flags.len() == 2
+}
+
+test "restoration: real deliveries still reproduce all three pre-restoration saves" {
+    provide { std.sys.Host } {
+        // Recorded at 5076153 with the former dig commands. The seed 7 shrine
+        // has a direct road to HQ. Only add the shortfall for the final bill.
+        for tier in 1u8..=DIG_TIER_COUNT {
+            let bytes = std.sys.Fs.read("fixtures/restoration/seed7-tier$tier-5076153.rfworld")?
+            let old = World.from_bytes(bytes)?
+            let ruin: u32 = 3556
+            assert old.restoration(ruin) == Restoration { finished: tier }
+            let .Some(site) = old.dig_site(ruin) else { fail std.NotFound {} }
+            assert old.buildings[site].node == 3622 && old.flags[old.buildings[site].flag].node == 3684
+            assert old.portals().len() == 2 && old.to_bytes() == bytes
+            let w = World.new(7)
+            for n in old.found { w.apply(.DiscoverRuin(n))? }
+            w.apply(.PlaceBuilding { kind: .DigSite, node: ruin })?
+            let flag = w.buildings[site].flag
+            w.apply(.BuildRoad { from: w.flags[flag].node, to: w.flags[w.hq_flag()].node })?
+            for step in 1u8..=tier {
+                if step > 1 { w.apply(.PostDig(site))? }
+                if step == 3 { w.buildings[w.hq].stock.add(Stock.of([(.Bread, 3), (.Iron, 4), (.Coin, 2)])) }
+                while !w.buildings[site].is_active() && w.tick < old.tick { w.tick() }
+                assert w.restoration(ruin) == Restoration { finished: step }
+                assert w.buildings[site].flag == flag && w.connected_to_hq(flag)
+            }
+            assert w.to_bytes() == bytes
+        }
+    }
 }

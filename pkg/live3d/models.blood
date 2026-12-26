@@ -2,15 +2,14 @@
 /// the bare models, so the bake and walk can also inspect them without grass.
 namespace live3d
 
-pub fn model(kind: sim.BuildingKind, hq_size: sim.Size, dig_depth: f32 = DIG_DEPTH) -> Option<Model> {
+pub fn model(kind: sim.BuildingKind, hq_size: sim.Size) -> Option<Model> {
     if kind == .Mill { return .None }
-    building_model(kind, hq_size, dig_depth)
+    building_model(kind, hq_size)
 }
 
 /// A map building or live windmill tower. The mill's two moving meshes are
-/// hub-local and share rotor_transform. DigSite supplies its own ground cover, and
-/// goes `dig_depth` down (`dig.depth` in assets/tune.txt).
-pub fn building_model(kind: sim.BuildingKind, hq_size: sim.Size, dig_depth: f32 = DIG_DEPTH) -> Option<Model> {
+/// hub-local and share rotor_transform. DigSite is only a palette icon.
+pub fn building_model(kind: sim.BuildingKind, hq_size: sim.Size) -> Option<Model> {
     let m = match kind {
         .Bakery => bakery()
         .Forester => forester()
@@ -36,7 +35,7 @@ pub fn building_model(kind: sim.BuildingKind, hq_size: sim.Size, dig_depth: f32 
         .Mint => mint()
         .Headquarters => castle(hq_size == .Castle)
         .WorksOffice => works_office()
-        .DigSite => dig_with_depth(dig_depth)
+        .DigSite => restoration_icon()
         .Mill => mill()
     }
     let size = if kind == .Headquarters { hq_size } else { kind.size() }

@@ -129,8 +129,7 @@ pub fn Art.figure(art: Art, job: pixfolk.BakeJob) -> Option<view Figure> {
 pub fn Art.portrait(art: Art, kind: sim.BuildingKind, hq: sim.Size) -> Option<Image> {
     if kind == .Mill { return art.still_mill }
     let .Some(m) = art.models.get_view(bake.building_key(kind, hq)) else { return .None }
-    // A dig begins with its pegs and string.
-    .Some(if kind == .DigSite && !m.frames.is_empty() { m.frames[0] } else { m.base })
+    .Some(m.base)
 }
 
 // --------------------------------------------------------------- pennants

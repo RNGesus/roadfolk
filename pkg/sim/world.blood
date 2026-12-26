@@ -45,7 +45,7 @@ pub enum BuildState {
 
 priv const NEW_SITE: BuildState = .Construction { delivered: NO_STOCK, progress: 0 }
 
-/// What a dig site is digging (#17).
+/// Saved restoration project. The historical Dig and DigSite identifiers keep save section 2 intact.
 @derive(Copy, Eq)
 pub struct Dig {
     /// The centre node of the ruin, which identifies it (ruins are derived, not saved).
@@ -255,7 +255,21 @@ pub fn Building.build_ticks(b: Building) -> u32 {
     }
 }
 
-/// Dig tiers finished at this site (0 for other buildings).
+/// What has been restored at a landmark. The next tier is scaffolded until the
+/// construction actually finishes. Deliveries and elapsed work do not advance it.
+@derive(Copy, Eq, Hash, Show)
+pub struct Restoration {
+    pub finished: u8 = 0
+    pub working: bool = false
+}
+
+pub fn World.restoration(w: World, ruin: u32) -> Restoration {
+    let .Some(site) = w.dig_site(ruin) else { return Restoration {} }
+    let b = w.buildings[site]
+    Restoration { finished: b.digs_done(), working: !b.is_active() }
+}
+
+/// Restoration tiers finished at this yard (0 for other buildings).
 pub fn Building.digs_done(b: Building) -> u8 {
     match b.dig {
         .Some(d) => if b.is_active() { d.tier } else { d.tier - 1 }
@@ -567,7 +581,7 @@ pub fn World.max_size_at(w: World, n: u32) -> Option<Size> {
 }
 
 pub fn World.can_place(w: World, kind: BuildingKind, n: u32) -> bool {
-    if kind == .DigSite { return w.dig_ruin_near(n).is_some() }
+    if kind == .DigSite { return w.dig_spot(n).is_some() }
     w.size_fits(kind.size(), n)
 }
 
@@ -907,7 +921,7 @@ pub fn World.saturated(w: World, kind: BuildingKind) -> bool {
 
 // -------------------------------------------------------------------- digs
 
-/// The dig site at the ruin centred on `ruin`, if one is staked.
+/// The supply yard serving the ruin centred on `ruin`, once restoration has started.
 pub fn World.dig_site(w: World, ruin: u32) -> Option<u32> {
     for b in 0..w.buildings.len() {
         if w.buildings[b].dig is .Some(d) && d.ruin == ruin { return .Some(b.to_u32()) }
@@ -915,7 +929,7 @@ pub fn World.dig_site(w: World, ruin: u32) -> Option<u32> {
     .None
 }
 
-/// Room for a dig at `n`, with at least one tile left for its flag (a tight shoreline may leave
+/// Room for supplies at `n`, with at least one tile left for its flag (a tight shoreline may leave
 /// just one).
 priv fn dig_fits(w: World, r: Ruin, n: u32) -> bool {
     let m = w.map
@@ -930,7 +944,7 @@ priv fn dig_fits(w: World, r: Ruin, n: u32) -> bool {
     false
 }
 
-/// One site per discovered landmark. The ring and shrine have room inside. At the tower and beacon
+/// Choose the supply yard automatically. The ring and shrine have room inside. At the tower and beacon
 /// prefer a level spot along the front edge.
 pub fn World.dig_spot(w: World, ruin: u32) -> Option<u32> {
     let .Some(r) = w.ruins.at(ruin) else { return .None }
@@ -965,7 +979,7 @@ pub fn World.dig_spot(w: World, ruin: u32) -> Option<u32> {
 }
 
 /// Whether `n` can be the delivery point of a dig at `site`: the shrine's entrance or a free tile
-/// touching the landmark. Keeps an approach for a new road, excluding the future excavation and
+/// touching the landmark. Keeps an approach for a new road, excluding the future supply yard and
 /// portal tiles as flag positions. Roads can still run through a portal.
 priv fn is_ruin_gate(w: World, r: Ruin, site: u32, n: u32) -> bool {
     let m = w.map
@@ -996,9 +1010,9 @@ priv fn bit(on: bool) -> u64 { if on { 1 } else { 0 } }
 
 /// Preview and construction share the same delivery point. Prefer a connected flag or road, then the
 /// shrine entrance, then a short approach from the network.
-pub fn World.building_gate(w: World, kind: BuildingKind, site: u32) -> Option<u32> {
-    if kind != .DigSite { return entrance(w, kind.size(), site) }
-    let .Some(centre) = w.dig_ruin_near(site) else { return .None }
+pub fn World.building_gate(w: World, kind: BuildingKind, centre: u32) -> Option<u32> {
+    if kind != .DigSite { return entrance(w, kind.size(), centre) }
+    let .Some(site) = w.dig_spot(centre) else { return .None }
     let .Some(r) = w.ruins.at(centre) else { return .None }
     let m = w.map
     let dist = w.flag_dijkstra(w.hq_flag()).dist
@@ -1045,14 +1059,6 @@ pub fn World.building_gate(w: World, kind: BuildingKind, site: u32) -> Option<u3
         }
     }
     best
-}
-
-/// Only the attached spot of a discovered ruin accepts a dig.
-pub fn World.dig_ruin_near(w: World, n: u32) -> Option<u32> {
-    for r in w.found {
-        if w.map.dist(r, n) <= 2 && w.dig_spot(r) == .Some(n) { return .Some(r) }
-    }
-    .None
 }
 
 /// Where the player can travel: a ruin whose first dig is finished has a portal, and the headquarters

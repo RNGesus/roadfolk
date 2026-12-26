@@ -246,6 +246,7 @@ pub fn connectable(world: sim.World, dist: [u32], kind: sim.BuildingKind, site: 
     let seen: Vec<bool> = Vec.filled(world.map.len().to_u64(), false)
     for n in world.footprint(kind.size(), site) { seen[n] = true }
     seen[site] = true
+    if kind == .DigSite && world.dig_spot(site) is .Some(yard) { seen[yard] = true }
     seen[gate] = true
     let queue: Vec<(u32, u32)> = [(gate, 0)]
     let head: u64 = 0

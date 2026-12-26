@@ -66,8 +66,8 @@ pub fn shrine_track() -> Vec<(math.Vec2, f32)> {
 priv const SHRINE_TRACK_END: f32 = 34.0
 
 /// Impassable circles in model space. The centre of the stone ring stays open.
-pub fn colliders(kind: sim.RuinKind) -> Vec<(math.Vec2, f32)> {
-    match kind {
+pub fn colliders(kind: sim.RuinKind, stage: sim.Restoration = sim.Restoration {}) -> Vec<(math.Vec2, f32)> {
+    let circles: Vec<(math.Vec2, f32)> = match kind {
         sim.RuinKind.Watchtower => [
             (math.Vec2.ZERO, 14.0),
             (math.Vec2.new(12.0, -12.0), 5.0),
@@ -82,7 +82,10 @@ pub fn colliders(kind: sim.RuinKind) -> Vec<(math.Vec2, f32)> {
         ]
         sim.RuinKind.StoneRing => chained(
             mapped(uprights(), { u => (ring_spot(u.angle, u.r), std.f32.max(u.half.x, u.half.y) * 0.85) }),
-            mapped(FALLEN, { f => (ring_spot(f.0, f.1), std.f32.max(f.3.x, f.3.y) * 0.45) }),
+            mapped(FALLEN, { f =>
+                if stage.finished >= 2 { raised_foot(f.0, f.3) }
+                else { (ring_spot(f.0, f.1), std.f32.max(f.3.x, f.3.y) * 0.45) }
+            }),
         )
         sim.RuinKind.HarbourLight => {
             let turn = from_angle(HARBOUR_TURN)
@@ -127,6 +130,10 @@ pub fn colliders(kind: sim.RuinKind) -> Vec<(math.Vec2, f32)> {
             })
         }
     }
+    for s in scaffold_layout(kind, stage) {
+        if s.grounded { for foot in scaffold_feet(s) { circles.push((foot, 0.52)) } }
+    }
+    circles
 }
 
 /// A ruin's accent: the colour of its glowing stone (its `Grain.Rune` faces) and of the light
@@ -176,22 +183,24 @@ pub fn accent(kind: sim.RuinKind, variant: u8) -> Accent {
 }
 
 /// The model of the `variant`th ruin of `kind` on a map: the same stone, in its own accent.
-pub fn ruin_model(kind: sim.RuinKind, variant: u8) -> RuinModel {
-    ruin_on_ground(kind, variant, { _ => 0.0 }, { _ => .Some(0.0) })
+pub fn ruin_model(kind: sim.RuinKind, variant: u8, stage: sim.Restoration = sim.Restoration {}) -> RuinModel {
+    ruin_on_ground(kind, variant, { _ => 0.0 }, { _ => .Some(0.0) }, stage)
 }
 
 /// Heights above the model floor, sampled in local coordinates. Sand follows
 /// the terrain down to the lake bed. Only foam needs the water level (None
 /// on dry land). The map bake and portraits use a flat datum for both.
-pub fn ruin_on_ground(kind: sim.RuinKind, variant: u8, ground: (math.Vec2) -> f32, lake: (math.Vec2) -> Option<f32>) -> RuinModel {
+pub fn ruin_on_ground(kind: sim.RuinKind, variant: u8, ground: (math.Vec2) -> f32, lake: (math.Vec2) -> Option<f32>,
+                      stage: sim.Restoration = sim.Restoration {}) -> RuinModel {
     let m = match kind {
-        sim.RuinKind.Watchtower => watchtower(ground)
+        sim.RuinKind.Watchtower => watchtower(ground, stage.finished)
         // Only the painted amber crystal has its turned-away facets sunk to mahogany: on the
         // repeats' colours they read as dark wireframe.
-        sim.RuinKind.HarbourLight => harbour_light(accent(kind, variant).stone == rgb_bytes(Mat.RuneAmber), ground, lake)
-        sim.RuinKind.Shrine => shrine(ground)
-        sim.RuinKind.StoneRing => stone_ring(ground)
+        sim.RuinKind.HarbourLight => harbour_light(accent(kind, variant).stone == rgb_bytes(Mat.RuneAmber), ground, lake, stage.finished)
+        sim.RuinKind.Shrine => shrine(ground, stage.finished)
+        sim.RuinKind.StoneRing => stone_ring(ground, stage.finished)
     }
+    for s in scaffold_layout(kind, stage) { scaffold(mut m.geo, s, ground) }
     let accent = accent(kind, variant)
     m.accent = accent.light
     if accent.stone != rgb_bytes(accent.rune) {
@@ -240,8 +249,8 @@ pub struct MapEffects {
 /// off just under the ground (the walk sinks the rest into uneven ground; the map's ground is
 /// drawn flat), each floating piece as a model of its own (the map bobs it, but doesn't turn
 /// it), and what glows round them.
-pub fn ruin_for_map(kind: sim.RuinKind, variant: u8, turn: f32) -> (Model, Vec<Model>, MapEffects) {
-    let m = ruin_model(kind, variant)
+pub fn ruin_for_map(kind: sim.RuinKind, variant: u8, turn: f32, stage: sim.Restoration = sim.Restoration {}) -> (Model, Vec<Model>, MapEffects) {
+    let m = ruin_model(kind, variant, stage)
     let k = MAP_SCALE
     let q = math.Quat.from_rotation_z(turn)
     let body = Model { geo: ruin_for_map_scaled(std.mem.replace(mut m.geo, Geo.new()), .Some(-0.2), k, q) }

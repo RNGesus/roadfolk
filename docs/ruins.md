@@ -1,10 +1,9 @@
 # Ruins
 
 Every region except the headquarters region (`RegionKind::Seat`) has one landmark ruin. A ruin was built by
-someone before the settlers. It stays in place throughout all three digs. It
-stands above the tree line, so in first person you can steer by it from neighbouring regions. It takes its
-region's root as its name ("the Tower of Randoja"). Once the player has found it on foot, the settlers can dig
-beside it, and once its first dig is done it holds a portal (see [Digs](#digs)).
+someone before the settlers. It stands above the tree line, so in first person you can steer by it from
+neighbouring regions. It takes its region's root as its name ("the Tower of Randoja"). Find a ruin on
+foot and the settlers can [restore it in three stages](#restoration). The first stage opens a portal.
 
 ## Files
 
@@ -686,7 +685,7 @@ vapour stays above the capstone undersides with both strands legible on the map
 ## Planned
 
 The remaining work covers settler reactions and tasks that give the player items. See
-digs [#17](https://github.com/RNGesus/roadfolk/issues/17), rewards [#44](https://github.com/RNGesus/roadfolk/issues/44),
+the original proposal [#17](https://github.com/RNGesus/roadfolk/issues/17), rewards [#44](https://github.com/RNGesus/roadfolk/issues/44),
 and build tasks and items [#20](https://github.com/RNGesus/roadfolk/issues/20). See the first-person plan [#43](https://github.com/RNGesus/roadfolk/issues/43).
 
 ## As built
@@ -702,7 +701,7 @@ landscape, the seed and the headquarters, and are never saved:
 - The footprint reaches one step from the centre for the tower and beacon, two for the stone ring.
   The shrine reserves two steps plus five tiles for the rear wall and shoulder, 24 tiles in all.
   The original three-step disc still governs world generation, portal placement and wildlife.
-- Only the attached excavation and the shrine's entrance flag may occupy the grounds.
+- Only the supply yard and the shrine's entrance flag may occupy the grounds.
   Ordinary building, planting and road routes stay outside.
 - Settlers walk round it.
 
@@ -721,11 +720,12 @@ Arlimor" on seed 7) is variant 1 and takes the second accent (see Shared look).
 **Older saves.** Every site chosen stays reserved for the spacing checks, even when an older save's flag, road or
 building leaves its ruin out. So what an old save put on one ruin never moves another one.
 
-### Digs
+<a id="digs"></a>
 
-Each ruin can have one **dig site**, which runs three digs in order. A dig is a building project: the site posts
-a bill, carriers bring it and the crew digs for a while once it is all there. Work goes on while the player is
-elsewhere. Stalling costs nothing extra.
+### Restoration
+
+The ruin itself changes over three projects. You can leave the area or switch views while the
+settlers work. A delay costs nothing, and several ruins can be under repair at once.
 
 **Finding a ruin.** Only on foot. In the walk a ruin counts as found the first time the player:
 - comes within **3 steps** of its footprint (`walk::FIND_NEAR`, node distance from the tile underfoot), facing
@@ -735,46 +735,44 @@ elsewhere. Stalling costs nothing extra.
   found from afar.
 
 The game then sends `Command::DiscoverRuin`, which the sim saves (save section 2). Under the region's name a
-notice reads "Found the Tower of Randoja" for five seconds, with the hint to stake a dig. The map view never finds
-a ruin.
+notice reads "Found the Tower of Randoja" for five seconds and explains how to start restoration.
+The map never discovers ruins.
 
-**Staking a dig.** Press **B**, choose **Dig site** under Logistics and select a discovered ruin.
-In either view the preview snaps to the excavation and marks the delivery flag. The stone ring and
-shrine have room inside their grounds. The tower and beacon use a dry spot along the edge,
-preferring level ground towards the front. The tool appears when a found ruin has space for both
-the excavation and a delivery flag. A wooded shoreline may need clearing first.
+**Starting work.** Press **B**, choose **Restore ruin** under Logistics, then select the landmark
+in either view. Its grounds and delivery flag light up in the preview. The tool appears when a
+found ruin has room for supplies and a flag. A wooded shoreline may need clearing first.
 
-**Deliveries.** The first dig claims a free flag, splits a passing road or places a flag at the ruin.
-The shrine favours the entrance two rows in front of its centre unless an existing connection or a
-blocked approach calls for another spot. The other ruins use the edge of their grounds.
-When a connection is needed, draw a road from the highlighted flag to the network. A long route may
-need relay flags. The excavation has no separate flag or path. The same delivery point serves all
-three digs. Existing saves keep their original sites, flags and roads.
+The settlers stack supplies in the shrine's yard or just inside the stone ring. At a tower or
+harbour light they use a dry tile along the edge, preferring level ground towards the front.
+The first project claims a free flag, splits a passing road or places a flag at the ruin. The
+shrine favours the entrance two rows in front unless an existing connection or a blocked approach
+calls for another spot. The other ruins use the edge of their grounds. Connect the highlighted
+flag to your road network. A long route may need relay flags. One flag serves all three stages.
 
-**The digs.** The bills are the same on every ruin and seed.
+**Ordering repairs.** Select the ruin to check deliveries and work progress. When the crew
+finishes, the scaffolding comes down and the repairs remain. The panel offers the next job and
+lists its cost, or explains how to unlock it. Find two ruins to start the second stage, three
+to start the third. Complete each stage in order at the same ruin.
 
-| Dig | Bill | Work once the bill is in |
+| Stage | Supplies | Work after delivery |
 |---|---|---|
-| 1 Shallow cut | 4 planks, 2 stone, 1 bread | 30 s |
-| 2 Buried gallery | 6 planks, 4 stone, 2 tools, 2 bread | 60 s |
-| 3 Deep vault | 8 planks, 8 stone, 4 iron, 4 bread, 2 coins | 90 s |
+| 1 | 4 planks, 2 stone, 1 bread | 30 s |
+| 2 | 6 planks, 4 stone, 2 tools, 2 bread | 60 s |
+| 3 | 8 planks, 8 stone, 4 iron, 4 bread, 2 coins | 90 s |
 
-Dig `t` can be posted at a site once `t` ruins are found and dig `t - 1` is finished there. Several sites can dig
-at once.
+| Landmark | Stage 1 | Stage 2 | Stage 3 |
+|---|---|---|---|
+| Watchtower | Shore up the base | Mend the walls | Rebuild the crown |
+| Harbour light | Repair the quay | Mend both pillars | Light the beacon |
+| Shrine | Clear the gateway | Mend the wall and arch | Light the door seal |
+| Stone ring | Clear the grounds | Raise the fallen stones | Align the capstones |
 
-**Site panel.** Inspect the ruin or its dig. The panel shows the ruin's name, which dig it is on and
-how far it is dug. While the bill comes in, it lists each ware as delivered, incoming or missing. Once a dig is
-finished, the panel names the next dig and its bill, with a button that posts it. If the next dig is locked, it
-says why ("Find more ruins to unlock the next dig"). After the third dig it says "All three digs are done".
-Escape or Close shuts it.
+**Portals.** Finishing the first stage lights the crystal in the ground beside the stonework
+and opens an upright oval above it. The first such repair anywhere opens the headquarters arch.
+Only the player travels. Carriers, goods and donkeys keep to the roads. The walk graph and
+`tools/walk-to.mjs` stay walking-only.
 
-**Portals.** They are derived, never saved. A ruin whose first dig is finished has one, and the headquarters
-has one as soon as any ruin has one. Only the player travels; carriers, goods and donkeys keep to the roads.
-The walk graph and `tools/walk-to.mjs` stay walking-only.
-
-- **Where portals appear.** Every ruin with a reserved approach has a diamond set into the ground
-  beside its stonework. Finishing the first dig lights the crystal and opens an upright oval above it.
-  The first such dig also opens the stone arch beside headquarters.
+- **Where portals appear.** Every ruin with a reserved approach has a diamond set into the ground.
   [Placement](../pkg/walk/portals.blood) uses the same spot for the walk model, aim and map sprite.
 - **Approach tiles.** The sim keeps one tile clear per portal from the start. Nothing can be built, flagged
   or planted there. Roads can cross it. The landscape determines the tiles. When loading an older save
@@ -803,44 +801,27 @@ The walk graph and `tools/walk-to.mjs` stay walking-only.
   only while it runs, so a save without a cooldown is byte for byte what it was before, and older saves load
   with no cooldown.
 
-**Looks.** Every ruin's dig uncovers the same thing: a stone pavement with a sun laid into it, buried under the
-turf. The first dig shows its left ray, the second its middle and the third all eight rays and a crack on the
-right. Only the cut in the earth moves. Three red-capped posts, one in the corner where the two fences meet and one
-at the far end of each, stay where they are from the first day.
+**Supplies.** The first bill lies loose, one slot per unit. The larger bills use two rows of
+piles, up to four units of a ware per pile. The third bill's 26 units make seven piles. Missing
+supplies leave boxes on the map and bare patches in the walk. Completed yards leave no building
+or collision box.
 
-| Stage | What stands there |
-|---|---|
-| Staked, nothing delivered | posts and rope (the first dig), or the last dig's opening and shoring |
-| Supplies coming in, and most of the work | board shoring between the posts and a stack of timber |
-| The last quarter of the work (`dig.reveal` in [the tuning file](../assets/tune.txt)) | the find, dug partway, with a ladder |
-| Finished | the whole opening and a sun plaque on the right-hand post, for good |
+**Saves and tools.** The existing `DigSite` building records the supply tile and flag.
+Save section 2 records the ruin and tier. An active yard has finished that tier. A yard under
+construction has finished the tier before it. [World.restoration](../pkg/sim/world.blood)
+derives both views and the walk's collision shapes from those fields. Loading an earlier save
+keeps the original tile, road, flag, deliveries and progress. Neither the models nor the portals
+add save data. The `dig` fields of the agent state keep their original meaning.
 
-Both views show the same twelve poses ([dig.blood](../pkg/live3d/dig.blood)). In the walk a dig on a slope
-sits in turf banked up to its rim instead of on a building's stone footing, and the plants and loose stones that grew there are
-gone. See [the pictures and measurements](concepts/digs/README.md).
+Use `--seed 7 --dig-stage 2,2 --look-at 56,44 --zoom 2.8` to see the tower under repair.
+Add `--walk` for eye level. The first number picks the tier (1–3). The second picks an empty
+bill (1), a partial delivery (2), work nearly complete (3) or finished repairs (4). This
+stages every ruin with room for a yard and disables saving, including with `--continue`.
 
-![The three finished digs, painting above and model below](concepts/digs/dig-lineup.png)
-
-To look at one in play, add `--dig-stage TIER,STAGE` (1–3, 1–4) to any launch: it puts a dig on that stage beside
-every ruin. For the shrine on seed 7: `--seed 7 --dig-stage 3,4 --look-at 38,56 --zoom 3`, with `--walk` for eye level.
-That game is only for looking at: it is never saved, so `--continue --dig-stage 3,4` leaves the save it opened as it was.
-
-**Supplies.** The bill's wares lie beside the site as they arrive, like at any building site. A bill
-of up to 8 units lies loose, one slot per unit, as an ordinary building's does. A bigger one (the
-second and third digs) is piled: up to 4 units of a ware to a pile, in two rows, the map and the
-walk laying out the same piles. A pile grows as its wares come. On the map, a column of empty boxes
-stands for the units still missing. In the walk, a bare patch lies under each pile that is still
-short. The third dig's 26 units make 7 piles.
-
-| Third dig, map | Third dig, walk |
-|---|---|
-| ![The third dig's bill on the map, piled](concepts/digs/dig-supplies-map.png) | ![The third dig's bill in the walk, piled](concepts/digs/dig-supplies-walk.png) |
-
-**Checks.** `./tools/test-walk.sh` also runs `--dig-test` and `--portal-test` (see [README](../README.md#testing)).
-
-| Found on foot | Site panel |
-|---|---|
-| ![The found notice in the walk](concepts/digs/found-notice.png) | ![The dig site panel, during the first dig and after it](concepts/digs/site-panel.png) |
+[The native checks](../README.md#testing) include `--dig-test` and `--portal-test`.
+[Three pre-restoration saves](../fixtures/restoration/) from `5076153` check completed tiers,
+real delivery routes and byte-for-byte compatibility. The [old excavation studies](concepts/digs/README.md)
+document the previous art.
 
 #### Portal models
 
@@ -870,7 +851,7 @@ run `target/release/roadfolk --walk-lineup target/arch --ruins portal --size 144
 The painting studies use the angle of each reference. The oblique portraits use the map camera.
 For the [map pair](concepts/portals/arch-map.png), run `--portal-test --seed 7 --zoom 2.8 --screenshot target/portal.png`.
 
-| Before the first dig | After the first dig |
+| Before restoration | After the first stage |
 |---|---|
 | ![Dormant crystal](concepts/portals/dormant.png) | ![Open oval](concepts/portals/oval-close.png) |
 
@@ -886,7 +867,7 @@ Each model is in `live3d::ruins` and built from the house kit (bevelled `hewn` b
 tufts). Ink is drawn round the stone only.
 
 **In the walk** (`walk::ruins`):
-- The body is uploaded to the GPU once per kind and accent.
+- The walk fits each body to its own terrain and reuses it until its restoration stage changes.
 - Each floating piece (tower slab and chip, harbour crystal, the two capstones) is its own buffer. Only its transform moves it: a slow bob and turn, with no re-upload.
 - Halos and vapour are soft billboard dots, tinted with the ruin's accent and worked out from the clock each frame.
   The vapour's dots come from `Mist::puffs`, which the map uses too, so it moves the same in both.
@@ -907,8 +888,8 @@ tufts). Ink is drawn round the stone only.
 - Halos and vapour use the accent colour. Vapour rises with the piece it follows. The map uses
   the walk’s `Mist::puffs` with every rising sample and half the surrounding cloud samples.
 - The harbour light is baked turned to face its water, in sixteenths of a turn. The walk uses the exact shore angle.
-- A sprite is baked for each kind, accent and turn the map has, right after the buildings' models. Until then a
-  simple drawn stand-in shows.
+- Each distinct kind, accent, orientation and stage on the map gets a sprite. While a new stage bakes,
+  the last complete body and its moving pieces stay together.
 
 ### Where the models differ from the paintings
 

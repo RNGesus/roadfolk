@@ -83,7 +83,7 @@ pub fn Found.shown(f: Found) -> Option<u32> { if f.alpha() > 0.0 { .Some(f.ruin)
 pub fn Found.banner(f: Found, world: sim.World, ui: f32 = 1.0) -> Option<Banner> {
     let .Some(node) = f.shown() else { return .None }
     let .Some(ruin) = world.ruins.at(node) else { return .None }
-    let hint = if world.dig_spot(node).is_some() { "Press B, choose Dig site and select the ruin" }
-        else { "Clear room beside the ruin for a dig and its delivery flag" }
+    let hint = if world.dig_spot(node).is_some() { "Press B, choose Restore ruin and select the landmark" }
+        else { "Clear room for supplies and a delivery flag" }
     .Some(Banner { text: "Found ${ruin.name}", under: .Some(hint), alpha: f.alpha(), y: (scene.TOP_BAR + 66.0) * ui })
 }

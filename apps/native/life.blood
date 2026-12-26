@@ -68,13 +68,11 @@ priv fn herd_source(g: Game, art: Art, b: sim.Building) -> Option<herds.Source> 
     .Some(herds.Source { donkey: b.kind == .DonkeyBreeder, pens: m.facts.pens.clone(), flag, staffed: b.staffed, progress, waiting: b.output.len() })
 }
 
-/// Which pose of its model a finished building shows, as `BakedSprite.frame_index` takes it. A dig
-/// shows its find after the share `reveal` of its work.
-pub fn Life.phase(l: Life, i: u64, b: sim.Building, reveal: f32) -> f32 {
+/// Which pose of its model a finished building shows, as `BakedSprite.frame_index` takes it.
+pub fn Life.phase(l: Life, i: u64, b: sim.Building) -> f32 {
     match b.kind {
         .Well => live3d.well_phase(b.work_timer)
         .Bakery => live3d.bakery_phase(b.stock.at(.Flour))
-        .DigSite => digs.phase(b, reveal)
         _ => if i < l.sails.len() { l.sails[i].0 } else { STILL_SAILS }
     }
 }

@@ -15,7 +15,7 @@ export const assets = ["assets/walk-settlers.png", "assets/walk-animals.png", "a
 // Which painting in assets/buildings/sprites/illustrated/ a building has, by its name for ?kinds.
 // test_abi.mjs holds this against pkg/assets/sprites.blood.
 export const painted = new Map([
-  ...(`armory bakery brewery coal_mine dig_site donkey_breeder farm fisher forester gold_mine granite_mine hunter
+  ...(`armory bakery brewery coal_mine donkey_breeder farm fisher forester gold_mine granite_mine hunter
     iron_mine iron_smelter mill mint pig_farm quarry sawmill slaughterhouse storehouse well woodcutter`)
     .split(/\s+/).map(file => [file.replaceAll("_", ""), file]),
   ["headquarters", "castle"], ["toolmaker", "metalworks"], ["worksoffice", "storehouse"],
@@ -30,12 +30,11 @@ export function paintings(search) {
   if (!params.has("nature")) {
     // Like the game, which drops a list with a name in it that it doesn't know.
     const kinds = params.getAll("kinds").map(list => list.split(",").map(name => name.trim().toLowerCase()))
-      .filter(list => list.every(name => painted.has(name))).flat();
-    // Digs alone are a sheet of their own, without the painting.
-    if (kinds.length === 1 && kinds[0] === "digsite") return [];
+      .filter(list => list.every(name => painted.has(name) || name === "digsite" || name === "restoreruin")).flat();
+    // The restoration tool has a scaffold icon and no painting.
     // The mill turns, so it is only shown when asked for.
     const shown = kinds.length ? kinds : [...painted.keys()].filter(name => name !== "mill");
-    files = new Set(shown.map(name => painted.get(name)));
+    files = new Set(shown.filter(name => painted.has(name)).map(name => painted.get(name)));
   }
   return [...files].map(file => "assets/buildings/sprites/illustrated/" + file + ".png");
 }

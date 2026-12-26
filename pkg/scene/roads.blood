@@ -202,8 +202,8 @@ priv fn model_ground(node: math.Vec2, z: f32, x: f32, y: f32) -> math.Vec2 {
 priv fn road_strips(w: sim.World, node_pos: [math.Vec2], z: f32) -> Vec<Strip> {
     let out: Vec<Strip> = Vec.with_capacity(w.buildings.len() + w.roads.len())
     for b in w.buildings {
-        // The delivery road of a dig already ends at the ruin.
-        if b.dig.is_some() { continue }
+        // The supply road already ends at the landmark itself.
+        if b.kind == .DigSite { continue }
         let flag = w.flags[b.flag].node
         let door = node_pos[b.node].scale(z)
         let to = node_pos[flag].scale(z)
@@ -269,7 +269,7 @@ pub fn road_revision(w: sim.World) -> u64 {
     let h = sim.mix64(w.flags.len())
     for f in w.flags { h = sim.mix64(h ^ f.node.to_u64()) }
     for b in w.buildings {
-        let looks: u64 = if b.dig.is_some() { 1 } else if b.kind == .Mill { 2 } else { 0 }
+        let looks: u64 = if b.kind == .DigSite { 1 } else if b.kind == .Mill { 2 } else { 0 }
         h = sim.mix64(h ^ (b.node.to_u64() << 34 | b.flag.to_u64() << 2 | looks))
     }
     for r in w.roads {

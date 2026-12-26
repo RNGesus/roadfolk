@@ -237,28 +237,40 @@ priv fn economy_catalog(mut ctx: platform.Context, world: sim.World) -> (ModelBa
 }
 
 @tag("gpu")
-test "another dig depth bakes only the dig again, wherever the bank is" {
+test "restoration: a live map requests only changed landmarks and reuses a complete bake" {
     provide { platform.Gpu, std.sys.Host } {
         let ctx = platform.Context.headless(32, 32)?
         let bank = ModelBank.new(mut ctx)?
-        let dig: ModelKey = .Building(.DigSite)
-        for key in [dig, .Building(.Well), .Nature(0)] { enqueue(mut bank, key) }
-        // Nothing is baked yet, so there is nothing to take back.
-        assert !bank.set_dig_depth(mut ctx, 0.8) && !bank.set_dig_depth(mut ctx, 0.8)
-        while bank.sprites.is_empty() { let _ = bank.step(mut ctx, 1)? }
-        let deep = bank.get(dig).map({ move s => pixel_hash(s.frames[10].rgba) })
-        // The next one is on its way, and stays there.
-        let _ = bank.step(mut ctx, 1)?
-        assert bank.baker.busy() && bank.order == [dig, .Building(.Well), .Nature(0)]
-        assert bank.set_dig_depth(mut ctx, 0.3)
-        assert bank.get(dig).is_none() && bank.order == [.Building(.Well), dig, .Nature(0)] && bank.progress() == (0, 3) && bank.take_ready().is_empty()
-        while bank.sprites.len() < 1 || !bank.baker.busy() { let _ = bank.step(mut ctx, 1)? }
-        // This time it is the dig that's underway.
-        assert !bank.set_dig_depth(mut ctx, 0.4) && !bank.baker.busy()
-        bank.finish_baking(mut ctx)?
-        assert bank.take_ready() == [.Building(.Well), dig, .Nature(0)] && bank.progress() == (3, 3)
-        let shallow = bank.get(dig).map({ move s => pixel_hash(s.frames[10].rgba) })
-        assert deep.is_some() && shallow.is_some() && deep != shallow
+        let world = sim.World.new(7)
+        let node = for r in world.ruins.all() { if r.kind == .Watchtower { break r.node } } else { fail std.NotFound {} }
+        world.apply(.DiscoverRuin(node))?
+        let hashes: Vec<u64> = []
+        for state in 0..=6 {
+            if state == 1 { world.apply(.PlaceBuilding { kind: .DigSite, node })? }
+            if state > 0 {
+                let .Some(id) = world.dig_site(node) else { fail std.NotFound {} }
+                world.buildings[id].dig = .Some(sim.Dig { ruin: node, tier: ((state + 1) / 2).to_u8() })
+                world.buildings[id].state = if state % 2 == 0 { .Active } else { .Construction { delivered: sim.NO_STOCK, progress: 0 } }
+            }
+            let .Some(r) = world.ruins.at(node) else { fail std.NotFound {} }
+            let key = ruin_key(world, r)
+            assert key.stage == world.restoration(node)
+            bank.want_ruin(key)
+            let pending = bank.progress()
+            bank.want_ruin(key)
+            assert bank.progress() == pending
+            bank.finish_baking(mut ctx)?
+            let .Some(body) = bank.ruin(key) else { fail std.NotFound {} }
+            let hash = pixel_hash(body.rgba)
+            assert !hashes.contains(hash)
+            hashes.push(hash)
+            let .Some(fx) = bank.ruin_effects(key) else { fail std.NotFound {} }
+            for i in 0..fx.pieces.len() { assert bank.ruin(key, .Some(i)).is_some() }
+            let count = fx.pieces.len()
+            let ready = bank.take_ready()
+            assert ready.len() == 1 + count
+            assert ready.all({ id => id is .Ruin { key: baked, .. } && baked == key })
+        }
         bank.destroy(mut ctx)
         ctx.check()?
         ctx.close()
@@ -300,10 +312,7 @@ test "model bank bakes the seed 7 economy without illustrated assets" {
             platform.save_png("/tmp/bake-castle.png", castle.width, castle.height, castle.rgba)?
         }
         for art in [live3d.PortalArt.Arch, .Dormant, .Oval] { assert bank.portal(art).is_some() }
-        for tier in 1..=live3d.DIG_TIERS {
-            for stage in 0..live3d.DIG_STAGES { assert bank.dig(tier.to_u8(), stage).is_some() }
-        }
-        assert bank.dig(0, 0).is_none() && bank.dig(3, 4).is_none()
+        assert bank.building(.DigSite) is .Some(icon) && icon.frames.is_empty()
         assert bank.tree(.Oak, 1, false).is_some() && bank.tree(.Pine, 0, true).is_some()
         assert bank.stone_heap(5, 3).is_some() && bank.wheat(4).is_some() && bank.soil().is_some()
         let animals: [HerdAnimal; 4] = [.Pig, .Piglet, .Donkey, .Foal]
@@ -317,7 +326,7 @@ test "model bank bakes the seed 7 economy without illustrated assets" {
         let kinds: Set<sim.RuinKind> = Set.new()
         for r in world.ruins.all() {
             let _ = kinds.insert(r.kind)
-            let key = ruin_key(world.map, r)
+            let key = ruin_key(world, r)
             assert bank.ruin(key).is_some()
             let .Some(fx) = bank.ruin_effects(key) else {
                 assert false

@@ -45,7 +45,7 @@ pub fn App.new(args: contracts.Args, detected_scale: f32, with_menu: bool) -> Ap
         let slot = shell.Slot.at(i)
         if SaveStore.read(slot.key()) is .Some(bytes) { menu.slots.set(shell.SlotInfo.read(slot, bytes)) }
     }
-    let named = args.walk || args.demo.is_some() || args.seed.is_some() || args.warmup > 0 || args.walk_test || args.dig_test || args.portal_test
+    let named = args.walk || args.dig_stage.is_some() || args.demo.is_some() || args.seed.is_some() || args.warmup > 0 || args.walk_test || args.dig_test || args.portal_test
     let starts = args.resume || named || (args.menu.is_none() && (!with_menu || args.map_size.is_some()))
     let launch = if starts { shell.Launch.new(args.seed ?? "", args.map_size ?? sim.DEFAULT_MAP_SIZE, args.demo) } else { shell.attract() }
     if args.map_size is .Some(size) { menu.map_size = size }

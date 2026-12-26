@@ -35,6 +35,8 @@ An additional run against the Rust builders at `a48a291` used Blood 0.0.23 and C
 | Stone ring | 10 | 1,452,848 | 2,090,676 |
 | **Additional total** | **53** | **3,413,351** | **4,756,797** |
 
+This table records the migration baseline. Restoration retired the 13 excavation meshes. The original, untouched ruins still have their parity checks.
+
 The Rust capture used the default `dig.depth` of 0.74 and all four stages of each tier. Each portal was sampled on flat ground, in the map bake and on a slope. Each ruin includes the body and every floating piece for both flat-ground accents and for variant 0 baked at 0.67 radians, plus the variant 0 body on a dry slope. The slope callback returns `0.13 * x - 0.04 * y`. Flat harbour captures use lake level zero. The dry pass omits foam.
 
 The scratch comparison checked the full streams in order. Vertex and index counts, all indices, RGBA bytes (including the ink part ID) and material codes matched exactly. The largest distance between corresponding bounding-box corners was 8.53e-06 model units. Maximum component differences were 1.15e-05 for positions, 6.74e-05 for normals and 8.23e-04 for finite UV values. Each Rust watchtower body has 392 NaNs in the unused second UV component of material 22. Blood gives those vertices a finite zero. The highland shader uses the first component for the rim.

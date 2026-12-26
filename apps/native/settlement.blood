@@ -174,9 +174,17 @@ priv fn Frame.add_goods(mut f: Frame, g: Game, art: Art, flag: u32, at: math.Vec
 priv fn Frame.add_building(mut f: Frame, g: Game, art: Art, life: Life, item: scene.DrawItem, at: math.Vec2, s: Site) {
     let b: view sim.Building = g.world.buildings[item.id]
     let hq = g.world.hq_size()
+    // A restoration has no second building. Only its supplies sit at the yard.
+    if b.kind == .DigSite {
+        if b.state is .Construction { delivered, .. } {
+            f.lay_bill(off(at, -9.0 * s.z, 5.0 * s.z), s.z, b.cost(), delivered)
+            f.add_bill(art, s)
+        }
+        return
+    }
     if b.kind == .Mill && b.is_active() {
         f.add_mill(g, life, item.id, at, s)
-    } else if b.is_active() || b.kind == .DigSite {
+    } else if b.is_active() {
         f.add_finished(g, art, life, item.id, at, s)
     } else if art.portrait(b.kind, hq) is .Some(image) {
         // A faint picture of the finished building, and the part that stands already.
@@ -212,7 +220,7 @@ priv fn Frame.add_finished(mut f: Frame, g: Game, art: Art, life: Life, id: u32,
         return
     }
     let pose = m.base
-    if m.facts.frame_index(life.phase(id.to_u64(), b, g.knobs.reveal)) is .Some(i) { pose = m.frames[i] }
+    if m.facts.frame_index(life.phase(id.to_u64(), b)) is .Some(i) { pose = m.frames[i] }
     let p = pose.place(at, s.z)
     if m.cast is .Some(cast) { f.shadows.push_cast(cast, at, s.z) } else { f.shade(pose, p, 1.0, s) }
     if m.weathers { f.sprites.push_weathered(pose, p, sunlight.condition(g.world, b)) } else { f.sprites.push_image(pose, p, scene.WHITE) }
@@ -281,9 +289,8 @@ pub struct BillSlot {
     foot: f32
 }
 
-/// Where the piles start. A dig fills its tile, so they stand clear of its corner.
+/// Where the piles start beside an ordinary building.
 priv fn bill_corner(art: Art, kind: sim.BuildingKind, hq: sim.Size, at: math.Vec2, z: f32) -> math.Vec2 {
-    if kind == .DigSite { return at.add(math.Vec2 { x: live3d.footprint_half(kind.size()) * 1.4142135 * live3d.UNIT + 4.0, y: -2.0 }.scale(z)) }
     let .Some(image) = art.portrait(kind, hq) else { return off(at, 16.0 * z, 0.0) }
     let p = image.place(at, z)
     math.Vec2 { x: p.pos.x + p.size.x * 0.85, y: p.ground }
@@ -344,12 +351,13 @@ priv fn Frame.add_bill(mut f: Frame, art: Art, s: Site) {
 
 // ------------------------------------------------------- ruins and portals
 
-/// What the portals standing in a world depend on: how many ruins are found and dug.
-priv fn portal_state(w: sim.World) -> u64 {
+/// Seven possible looks per landmark, from untouched to fully restored.
+/// A delivery changes the piles without scheduling another bake.
+priv fn landmark_state(w: sim.World) -> u64 {
     let state: u64 = 1
     for r in w.ruins.all() {
-        let digs: u64 = if w.dig_site(r.node) is .Some(site) { 1 + w.buildings[site].digs_done().to_u64() } else { 0 }
-        state = state.wrapping_mul(11).wrapping_add(digs * 2 + (if w.found.contains(r.node) { 1 } else { 0 }))
+        let stage = w.restoration(r.node)
+        state = state.wrapping_mul(7).wrapping_add(stage.finished.to_u64() * 2 + (if stage.working { 1 } else { 0 }))
     }
     state
 }
@@ -357,7 +365,7 @@ priv fn portal_state(w: sim.World) -> u64 {
 /// Finds the portals and seals in view. A ruin's picture includes its whole apron, so its portal comes
 /// after it even on the far side.
 priv fn Frame.add_portals(mut f: Frame, g: Game) {
-    let state = (g.map_revision, portal_state(g.world))
+    let state = (g.map_revision, landmark_state(g.world))
     if f.portals_of != .Some(state) {
         f.portals = live3d.portal_markers(g.world)
         f.portals_of = .Some(state)
@@ -371,10 +379,29 @@ priv fn Frame.add_portals(mut f: Frame, g: Game) {
     }
 }
 
+/// Keep the last complete landmark until the baker has the new stone and
+/// every moving piece. Never pair a crown with a different stage's motion.
+priv fn visible_ruin(art: Art, wanted: bake.RuinKey) -> bake.RuinKey {
+    let key = wanted
+    loop {
+        if art.model(.Ruin { key, piece: .None }).is_some() && art.effects(key) is .Some(fx) {
+            let ready = for i in 0..fx.pieces.len() {
+                if !art.has(.Ruin { key, piece: .Some(i) }) { break false }
+            } else { true }
+            if ready { return key }
+        }
+        if key.stage.working { key.stage.working = false }
+        else if key.stage.finished > 0 {
+            key.stage.finished -= 1
+            key.stage.working = true
+        } else { return wanted }
+    }
+}
+
 /// A portal, or a ruin: the stone, the pieces that float over it, and its glow and vapour.
 priv fn Frame.add_landmark(mut f: Frame, g: Game, art: Art, id: u32, at: math.Vec2, s: Site) {
     let is_portal = id >= PORTALS
-    let ruin = if is_portal { bake.RuinKey { kind: .Watchtower, variant: 0, turn: 0 } } else { bake.ruin_key(g.world.map, g.world.ruins.all()[id]) }
+    let ruin = if is_portal { bake.RuinKey { kind: .Watchtower, variant: 0, turn: 0 } } else { visible_ruin(art, bake.ruin_key(g.world, g.world.ruins.all()[id])) }
     let key: bake.ModelKey = if is_portal { bake.portal_key(f.portals[id - PORTALS].art) } else { .Ruin { key: ruin, piece: .None } }
     let .Some(body) = art.model(key) else { return }
     if body.cast is .Some(cast) { f.shadows.push_cast(cast, at, s.z) }

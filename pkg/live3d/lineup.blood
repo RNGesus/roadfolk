@@ -6,7 +6,6 @@ pub fn display_phase(kind: sim.BuildingKind, angle: f32) -> f32 {
     match kind {
         .Bakery => bakery_phase(4)
         .Well => well_phase(0)
-        .DigSite => dig_phase(3, 3)
         _ => angle
     }
 }
@@ -29,7 +28,6 @@ pub struct LineupCell {
 @derive(Copy, Eq)
 pub enum LineupItem {
     Building { kind: sim.BuildingKind, painted: bool, phase: f32 }
-    Dig { tier: u8, stage: u64, phase: f32 }
     Painting { kind: Painting }
     Nature { index: u64, soil: bool }
 }
@@ -62,7 +60,6 @@ pub fn lineup_animal(pen: Pen, index: u64, young: bool) -> (math.Vec2, math.Vec2
 }
 
 pub fn lineup(screen: math.Vec2, zoom: f32, only: [sim.BuildingKind], scroll: f32, seconds: f32) -> Lineup {
-    if only.len() == 1 && only[0] == .DigSite { return dig_lineup(screen, zoom) }
     let kinds = selected(BAKE_ORDER, { k => only.is_empty() || has(only, k) })
     let big: f32 = 0.0
     for kind in kinds { big = std.f32.max(big, footprint_half(kind.size()) * UNIT * zoom) }
@@ -76,6 +73,7 @@ pub fn lineup(screen: math.Vec2, zoom: f32, only: [sim.BuildingKind], scroll: f3
         }
         let phase = display_phase(kind, seconds * 3.6)
         for painted in [true, false] {
+            if painted && kind == .DigSite { continue }
             let label = if painted { "painted" } else { "live" }
             sheet.cells.push(LineupCell {
                 label: "$kind $label", node, scale: zoom,
@@ -88,27 +86,6 @@ pub fn lineup(screen: math.Vec2, zoom: f32, only: [sim.BuildingKind], scroll: f3
         node.x += half * 0.6
     }
     sheet.height = node.y + big * 1.2 + 40.0 + scroll
-    sheet
-}
-
-/// Dig labels are centred horizontally on label_at.
-pub fn dig_lineup(screen: math.Vec2, zoom: f32) -> Lineup {
-    let sheet = Lineup { height: screen.y }
-    let w = screen.x / DIG_STAGES.to_f32()
-    let h = screen.y / DIG_TIERS.to_f32()
-    for row in 0..DIG_TIERS {
-        let tier = (row + 1).to_u8()
-        for stage in 0..DIG_STAGES {
-            let name = ["Posted", "Shoring", "Find", "Signed"][stage]
-            let x = w * (stage.to_f32() + 0.5)
-            let y = h * row.to_f32()
-            sheet.cells.push(LineupCell {
-                label: "$tier   $name", node: math.Vec2.new(x, y + h * 0.66), scale: zoom,
-                label_at: math.Vec2.new(x, y + 20.0),
-                item: .Dig { tier, stage, phase: dig_phase(tier, stage) },
-            })
-        }
-    }
     sheet
 }
 

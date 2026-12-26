@@ -707,7 +707,7 @@ priv fn harbour_fern(mut g: Geo, mut rng: Rng, at: math.Vec3, size: f32) {
 /// bushes behind.
 ///
 /// Model space: the water lies out along +x (the painting's front left); the walk turns it so.
-priv fn harbour_light(painted: bool, ground: (math.Vec2) -> f32, lake: (math.Vec2) -> Option<f32>) -> RuinModel {
+priv fn harbour_light(painted: bool, ground: (math.Vec2) -> f32, lake: (math.Vec2) -> Option<f32>, finished: u8) -> RuinModel {
     let g = Geo.new()
     let rng = Rng.new(0x4a7b)
     let stone = Mat.Sandstone
@@ -1613,6 +1613,7 @@ priv fn harbour_light(painted: bool, ground: (math.Vec2) -> f32, lake: (math.Vec
     gem(mut crystal, Mat.RuneAmber, 2.61, painted)
     tilt(mut crystal, math.Quat.from_rotation_x(0.35))
     shift(mut crystal, crystal_at)
+    restoration_markers(mut g, math.Vec3.new(10.5, 6.0, 5.2), finished)
     RuinModel {
         geo: g,
         floating: [Floating { geo: crystal, pivot: crystal_at, bob: (0.5, 4.6), turn: 0.35, phase: 0.0 }],
@@ -1829,4 +1830,11 @@ priv fn harbour_tints(part: u8, q: math.Vec3) -> (f32, f32) {
     let key = part.to_u32() * 0x9E37 + q.x.round().to_i32().to_u32() * 0x2F6B
         + q.y.round().to_i32().to_u32() * 0x6A09 + q.z.round().to_i32().to_u32() * 0x1F35
     (hash01(key * 0x2F6B + 13), hash01(key * 0x6A09 + 29))
+}
+
+priv fn harbour_platforms(tier: u8) -> Vec<Scaffold> {
+    if tier == 1 { return [Scaffold { center: math.Vec2.new(QUAY_X, 3.0), along: math.Vec2.Y.neg(), half: 6.0, deck: 7.5, grounded: true }] }
+    let along = from_angle(HARBOUR_TURN)
+    let z: f32 = if tier == 2 { 21.0 } else { 43.0 }
+    [Scaffold { center: perp(along).scale(1.0), along, half: 11.5, deck: z }]
 }

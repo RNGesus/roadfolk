@@ -31,7 +31,7 @@ pub fn rehearse(args: contracts.Args, keep: bool) -> Rehearsal {
         return Rehearsal { stages: [s.stage.clone() for s in run.steps], checkpoints, world, end: ending(run), verdict }
     }
     let run = walk.dig_smoke_through(mut world, args.portal_test, { w, step => if keep { checkpoints.push(Checkpoint { world: w.clone(), step: step.clone() }) } }, { mut w, button => desk.press_for(mut w, button) })
-    let verdict = if args.portal_test { "portal-test passed: HQ to ruin and back, 600-tick cooldown" } else { "dig-test passed: found ruin ${run.ruin ?? 0} on foot, staked a dig at node ${run.site}, finished tier 1 (2 portals), posted tier 2" }
+    let verdict = if args.portal_test { "portal-test passed: HQ to ruin and back, 600-tick cooldown" } else { "dig-test passed: found ruin ${run.ruin ?? 0} on foot, started restoration with supplies at node ${run.site}, finished tier 1 (2 portals), posted tier 2" }
     if keep && !args.portal_test { walk.bill_frames(world, run, { w, step => checkpoints.push(Checkpoint { world: w.clone(), step: step.clone() }) }) }
     Rehearsal { stages: [s.stage.clone() for s in run.steps], checkpoints, world, end: ending(run), verdict }
 }

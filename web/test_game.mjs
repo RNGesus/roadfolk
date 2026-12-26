@@ -135,29 +135,6 @@ const cases = {
     check();
     return search + (missing.length ? " without " + missing : "") + " shows the comparison sheet";
   },
-  async digs({ wasm }) {
-    const name = "assets/tune.txt";
-    const text = readFileSync(join(root, name), "utf8");
-    const served = { [name]: text };
-    const { slots, check } = lockedSlots("tuning digs");
-    const { seen, record } = watchSheet();
-    const page = await openPage("?lineup&kinds=DigSite&zoom=5&tune", { wasm, slots, served, record });
-    page.next();
-    const baked = seen.uploads.length;
-    // Looking at the same file again bakes nothing.
-    const polls = page.fetched.length;
-    await until(page, () => page.fetched.length >= polls + 3, 5, "never polled");
-    assert.equal(seen.uploads.length, baked);
-    served[name] = text.replace(/^dig\.depth = 0\.74/m, "dig.depth = 0.5");
-    assert.notEqual(served[name], text);
-    await until(page, () => seen.uploads.length > baked, 5, "the slider never reached the digs");
-    const again = seen.uploads.length;
-    page.next();
-    assert.equal(seen.uploads.length, again);
-    page.leave();
-    check();
-    return "?lineup&kinds=DigSite&tune bakes the digs again when dig.depth changes";
-  },
   async tune({ wasm }) {
     const name = "assets/tune.txt";
     const text = readFileSync(join(root, name), "utf8");
@@ -202,7 +179,7 @@ if (!isMainThread) {
         "--emit", "cdylib", "--release", "-o", wasm], { cwd: root, stdio: "inherit" });
     }
     const jobs = [
-      { name: "play" }, { name: "tune" }, { name: "digs" },
+      { name: "play" }, { name: "tune" }, { name: "capture", search: "?seed=7&dig-stage=3,4&look-at=56,44&zoom=3" },
       { name: "lineup", search: "?lineup&kinds=DigSite&zoom=5", wanted: [] },
       { name: "lineup", search: "?lineup&kinds=Bakery,Well&zoom=6", wanted: ["bakery", "well"] },
       { name: "lineup", search: "?lineup&kinds=Bakery,Well&zoom=6", wanted: ["bakery"], missing: ["well"] },

@@ -7,14 +7,6 @@ priv struct Review {
     animals: Map<u64, Image> = Map.new()
     carrier: Image
     shirt: Option<Image> = .None
-    dig: Option<DigPlace> = .None
-}
-
-/// The models' sheet as it was before the dig went on it, after everything else. One of another depth
-/// goes back there, so that no number of them fills the sheet.
-priv struct DigPlace {
-    shelves: Shelves
-    shade_count: u64
 }
 
 priv fn illustration(item: live3d.LineupItem) -> Option<assets.Sprite> {
@@ -25,10 +17,10 @@ priv fn illustration(item: live3d.LineupItem) -> Option<assets.Sprite> {
     }
 }
 
-priv fn review_model(key: bake.ModelKey, dig_depth: f32) -> live3d.Model fails { platform.Error } {
+priv fn review_model(key: bake.ModelKey) -> live3d.Model fails { platform.Error } {
     let source: Option<live3d.Model> = match key {
         .Nature(i) => live3d.nature_model(i)
-        .Building(k) => live3d.building_model(k, .Large, dig_depth)
+        .Building(k) => live3d.building_model(k, .Large)
         .Castle => live3d.model(.Headquarters, .Castle)
         .Arch => .Some(live3d.portal_for_map(.Arch))
         .Oval => .Some(live3d.portal_for_map(.Oval))
@@ -43,54 +35,31 @@ priv fn review_model(key: bake.ModelKey, dig_depth: f32) -> live3d.Model fails {
 /// upload path for a diagnostic map, leaving the ordinary bank to handle ruins.
 pub fn Stage.prepare_parts(mut st: Stage, g: Game) needs { platform.Gpu } fails { platform.Error } {
     if g.on_foot && !g.palette_open { return }
-    let dig: bake.ModelKey = .Building(.DigSite)
-    if st.parts_depth != g.knobs.dig_depth && st.studio.parts.remove(dig).is_some() {
-        st.studio.dig_is_old = true
-        // `follow` files it as if the world were new.
-        st.studio.world_seen = .None
-    }
-    if st.studio.parts.contains(dig) { return }
-    st.parts_depth = g.knobs.dig_depth
+    if !st.studio.parts.is_empty() { return }
     let baker = bake.Baker.new(mut st.ctx)?
     for key in models_of(st.studio.bank, g.world) {
         if key is .Ruin { .. } || st.studio.parts.contains(key) { continue }
-        st.studio.parts.insert(key, baker.bake_model(mut st.ctx, review_model(key, g.knobs.dig_depth)?, true)?)
+        st.studio.parts.insert(key, baker.bake_model(mut st.ctx, review_model(key)?, true)?)
     }
     baker.destroy(mut st.ctx)
 }
 
-priv fn Stage.bake_review(mut st: Stage, mut baker: bake.Baker, key: bake.ModelKey, debug: bool, dig_depth: f32) needs { platform.Gpu } fails { platform.Error } {
-    if !st.presenter.art.has(key) { st.rebake_review(mut baker, key, debug, dig_depth)? }
-}
-
-/// Bakes a model for the sheet, in place of the last one by that key.
-priv fn Stage.rebake_review(mut st: Stage, mut baker: bake.Baker, key: bake.ModelKey, debug: bool, dig_depth: f32) needs { platform.Gpu } fails { platform.Error } {
-    let sprite = baker.bake_model(mut st.ctx, review_model(key, dig_depth)?, debug)?
+priv fn Stage.bake_review(mut st: Stage, mut baker: bake.Baker, key: bake.ModelKey, debug: bool) needs { platform.Gpu } fails { platform.Error } {
+    if st.presenter.art.has(key) { return }
+    let sprite = baker.bake_model(mut st.ctx, review_model(key)?, debug)?
     if !st.studio.sheet.file_model(st.ctx, mut st.presenter.art, key, sprite)? {
         fail platform.Error { kind: .Argument, message: "model sheet full at $key" }
     }
 }
 
-/// Bakes the dig, which has to come last, or bakes it again for another depth.
-priv fn Stage.bake_dig(mut st: Stage, mut baker: bake.Baker, mut review: Review, debug: bool, dig_depth: f32) needs { platform.Gpu } fails { platform.Error } {
-    if review.dig is .Some(place) {
-        st.studio.sheet.shelves = place.shelves.clone()
-        st.studio.sheet.shade_count = place.shade_count
-    } else {
-        review.dig = .Some(DigPlace { shelves: st.studio.sheet.shelves.clone(), shade_count: st.studio.sheet.shade_count })
-    }
-    st.rebake_review(mut baker, .Building(.DigSite), debug, dig_depth)?
-}
-
 /// Only a picture to keep insists on every painting. On screen the sheet says which is missing.
-priv fn Stage.prepare_sheet(mut st: Stage, sheet: live3d.Lineup, args: contracts.Args, dig_depth: f32) -> Review needs { platform.Gpu, std.sys.Fs } fails { platform.Error, assets.Error } {
+priv fn Stage.prepare_sheet(mut st: Stage, sheet: live3d.Lineup, args: contracts.Args) -> Review needs { platform.Gpu, std.sys.Fs } fails { platform.Error, assets.Error } {
     let carrier = pixfolk.BakeJob.Walker { outfit: .CarrierCap, facing: 0, frame: pixfolk.STAND, carrying: false }
     let figure = carrier.bake()
     let review = Review { carrier: st.studio.file_figure(st.ctx, figure.bodies[0])? }
     if figure.shirt is .Some(shirt) { review.shirt = .Some(st.studio.file_figure(st.ctx, shirt)?) }
     let baker = bake.Baker.new(mut st.ctx)?
     let debug = args.debug_parts
-    let has_dig = false
     for c in sheet.cells {
         if illustration(c.item) is .Some(spec) {
             let i = spec.picture.index()
@@ -109,11 +78,10 @@ priv fn Stage.prepare_sheet(mut st: Stage, sheet: live3d.Lineup, args: contracts
             continue
         }
         match c.item {
-            .Building { kind: .DigSite, .. } | .Dig { .. } => { has_dig = true }
             .Building { kind, .. } => {
                 if kind == .Mill && !debug { continue }
                 let key = bake.building_key(kind, .Castle)
-                st.bake_review(mut baker, key, debug, dig_depth)?
+                st.bake_review(mut baker, key, debug)?
                 if kind == .PigFarm || kind == .DonkeyBreeder {
                     let kinds: [pixfolk.AnimalKind; 2] = if kind == .PigFarm { [.Pig, .Piglet] } else { [.Donkey, .Foal] }
                     for species in kinds {
@@ -127,13 +95,12 @@ priv fn Stage.prepare_sheet(mut st: Stage, sheet: live3d.Lineup, args: contracts
                 }
             }
             .Nature { index, soil } => {
-                if soil { st.bake_review(mut baker, .Nature(live3d.SOIL), debug, dig_depth)? }
-                st.bake_review(mut baker, .Nature(index), debug, dig_depth)?
+                if soil { st.bake_review(mut baker, .Nature(live3d.SOIL), debug)? }
+                st.bake_review(mut baker, .Nature(index), debug)?
             }
             .Painting(_) => {}
         }
     }
-    if has_dig { st.bake_dig(mut baker, mut review, debug, dig_depth)? }
     baker.destroy(mut st.ctx)
     st.studio.refresh(st.ctx)?
     review
@@ -180,7 +147,6 @@ priv fn Stage.draw_sheet(mut st: Stage, r: Review, sheet: live3d.Lineup, zoom: f
                     b.push_part(.Live, shot.placement, WHOLE_LIVE, scene.WHITE)
                 }
                 .Building { kind, phase, .. } => r.draw_model(mut b, st.presenter.art, bake.building_key(kind, .Castle), n, z, phase)
-                .Dig { phase, .. } => r.draw_model(mut b, st.presenter.art, .Building(.DigSite), n, z, phase)
                 .Nature { index, soil } => {
                     if soil { r.draw_model(mut b, st.presenter.art, .Nature(live3d.SOIL), n, z, 0.0) }
                     r.draw_model(mut b, st.presenter.art, .Nature(index), n, z, 0.0)
@@ -197,7 +163,6 @@ priv fn Stage.draw_sheet(mut st: Stage, r: Review, sheet: live3d.Lineup, zoom: f
                 write_centred(mut b, name, n.x, p.y - 9.0, scale, scene.WHITE)
                 write_centred(mut b, if is_missing { "no painting" } else if painted { "painted" } else { "live" }, n.x, p.y + 8.0, 0.75, TEXT)
             }
-            .Dig { .. } => write_sized_centred(mut b, c.label, p.x, p.y, 18.0, scene.WHITE)
             _ => {
                 fill(mut b, Rect { x: n.x - 1.5, y: n.y - 1.5, w: 3.0, h: 3.0 }, GOLD)
                 let scale = std.f32.min(0.75, 29.0 * zoom / text_width(c.label, 1.0))
@@ -243,10 +208,10 @@ priv fn review_knobs(args: contracts.Args) -> Knobs needs { std.sys.Fs } fails {
 }
 
 /// The warmed-up world of `args` and its scene, with what draws it on foot.
-priv fn Stage.open_scene(mut st: Stage, args: contracts.Args, dig_depth: f32) -> (App, walk.WalkScene) needs { platform.Gpu, std.sys.Fs, SaveStore, Clock } fails { platform.Error, assets.Error } {
+priv fn Stage.open_scene(mut st: Stage, args: contracts.Args) -> (App, walk.WalkScene) needs { platform.Gpu, std.sys.Fs, SaveStore, Clock } fails { platform.Error, assets.Error } {
     let app = App.new(args, 1.0, false)
     for _ in 0..args.warmup { app.game.step() }
-    let scene = walk.WalkScene.new(app.game.world, app.game.regions, dig_depth)
+    let scene = walk.WalkScene.new(app.game.world, app.game.regions)
     st.studio.trails.push(Trail.open(st.ctx, st.studio.root, st.studio.linen_png)?)
     (app, scene)
 }
@@ -286,28 +251,16 @@ pub fn ReviewSession.open(move args: contracts.Args) -> ReviewSession needs { st
 priv fn open_review(move ctx: platform.Context, move args: contracts.Args, move knobs: Knobs) -> ReviewSession needs { std.sys.Fs, platform.Gpu, SaveStore, Clock } fails { platform.Error, assets.Error, std.sys.IoError } {
     let r = ReviewSession { stage: open_stage(move ctx, !args.animals)?, args, knobs }
     if r.args.animals {
-        let (app, scene) = r.stage.open_scene(r.args, r.knobs.dig_depth)?
+        let (app, scene) = r.stage.open_scene(r.args)?
         r.tick = app.game.world.tick
         r.scenes.push(move scene)
     } else {
         let size = math.Vec2.new(r.args.width.to_f32(), r.args.height.to_f32())
-        r.sheets.push(r.stage.prepare_sheet(sheet_for(r.args, size, 0.0, 0.0), r.args, r.knobs.dig_depth)?)
+        r.sheets.push(r.stage.prepare_sheet(sheet_for(r.args, size, 0.0, 0.0), r.args)?)
     }
     r.start = Clock.now_ns()
     r.last = r.start
     r
-}
-
-/// Lays what `--tune` says now over the numbers so far. A dig on the sheet is baked again if it goes
-/// deeper or less deep; nothing else there depends on them.
-priv fn ReviewSession.turn_knobs(mut r: ReviewSession, text: str) needs { platform.Gpu } fails { platform.Error } {
-    let depth = r.knobs.dig_depth
-    r.knobs.load(text)
-    if r.knobs.dig_depth == depth || r.sheets.is_empty() || r.sheets[0].dig.is_none() { return }
-    let baker = bake.Baker.new(mut r.stage.ctx)?
-    r.stage.bake_dig(mut baker, mut r.sheets[0], r.args.debug_parts, r.knobs.dig_depth)?
-    baker.destroy(mut r.stage.ctx)
-    r.stage.studio.refresh(r.stage.ctx)?
 }
 
 /// The time that a picture shows, which doesn't depend on how long making it takes.
@@ -358,7 +311,7 @@ pub fn ReviewSession.frame(mut r: ReviewSession) -> bool needs { platform.Gpu, s
         }
     }
     if r.args.tune is .Some(file) && now >= r.next_look {
-        if read_knobs(file) is .Some(text) { r.turn_knobs(text)? }
+        if read_knobs(file) is .Some(text) { r.knobs.load(text) }
         r.next_look = now + TUNE_PACE
     }
     // A page can ask for a still as well.
@@ -381,7 +334,7 @@ priv fn review(args: contracts.Args) needs { std.sys.Fs, std.sys.Stdio, platform
         if args.ruins { let _ = ruins_named(args.ruin_names)? }
         let knobs = review_knobs(args)?
         let st = open_stage(platform.Context.headless(args.width, args.height, args.allow_software)?, args.lineup && !args.animals)?
-        let (app, scene) = st.open_scene(args, knobs.dig_depth)?
+        let (app, scene) = st.open_scene(args)?
         if args.ruins { st.ruin_sheets(mut scene, args.ruin_names, dir, knobs)? } else { st.portraits(mut scene, app.game.world, args, dir)? }
         st.ctx.close()
         return
