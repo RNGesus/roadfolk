@@ -34,10 +34,36 @@ The close-ups pair each work platform with the repaired stone after its removal.
 
 ![Work platforms above each final detail](closeup.png)
 
-[Three completions on the map](repairs.mp4) cuts between three orders, each already
-90% built. Each shot runs for three seconds across the actual last tick of work.
+The [map clip](repairs.mp4) cuts between three orders, each already 90% built.
+Each shot runs for three seconds across the actual last tick of work.
 [The finished landmark on foot](motion.mp4) runs for 6 seconds. Both clips use the
 native game at 60 Hz, cropped and encoded at 30 frames per second.
+
+## One continuous half-twist
+
+Follow one broad face of the sandstone from the top of the eye down to
+the piers and back up the other side. The centre of the ring stays in one
+vertical plane. The cross-section turns in one direction, finishing half
+a turn from where it started. Opposite corners of the bevel then meet at
+the last joint. The two lower arms keep their original profile. To fit the
+closing stones, the upper stones of the long arm turn a few degrees at the
+last repair.
+
+The earlier closing stones turned back towards the start. In the comparison,
+look at the seam just above the crystal, then follow its bevel down the
+shorter arm. [Orbit the two crowns together](twist.mp4) for a closer look.
+The camera makes one circuit in six seconds with the stone and light held
+still.
+
+![Earlier and corrected crowns from the front, at an angle and from behind](twist.png)
+
+To check the profile, use the same release build as below. The turntable
+writes 120 views at three degrees per step.
+
+```sh
+target/release/roadfolk --seed 7 --walk-lineup target/harbour-orbit --ruins harbour \
+    --ruin-variant 0 --dig-stage 3,4 --turntable 120 --size 1600x1600
+```
 
 ## Two shores
 
@@ -58,23 +84,39 @@ Read from left to right, starting with the untouched landmark.
 
 ## Review
 
-Claude Opus 5.6 High passed the third blind comparison. It scored the silhouette,
-placement, form, materials, legibility and overall quality **4/5**. Effects scored
-**3/5**. The first review caught an uneven closing arc, steps that looked like
+After the [twist correction](https://github.com/RNGesus/roadfolk/issues/160),
+Claude Opus 5.6 High checked the cuts in the mesh and separately reviewed
+the pictures and motion. The bevel runs through the last stone without
+turning back. The turn is easier to see at an angle than head-on. The
+crystal still floats and rotates independently. The fourth art review
+scored effects **3/5** and the other six criteria **4/5**. The orbit
+comparison was labelled so the two versions could be followed throughout.
+
+We followed the same flat face through each section of the native ring,
+allowing for the change in width and depth along the ellipse. The old
+closed ring unwound about 38.5° near the top. The corrected face turns
+180° over one circuit, without reversing at any of the 134 sections.
+In the six poses before completion, the same 110 sections keep their original
+positions and twist. Both colours gave the same result.
+
+### Earlier studies
+
+The first review caught an uneven closing arc, steps that looked like
 grooves and rubble that should have gone. The new stones meet on the same cut
 plane at all three joints. Stepping back the flanking blocks exposes the stairs
 without extending the quay.
 
-The final review flagged the surviving wisp, its visibility from opposite shores,
+The third review flagged the surviving wisp, its visibility from opposite shores,
 the regular facets, subtle pillar mends at a distance and a shoulder on the ring
 from below. We kept the [harbour's vapour](../../../ruins.md#shared-look) and
 the original crystal shape. On foot the stone can hide the plume. The map shows
 both colours above the ring. An animal crosses the blue view as the last job finishes.
 
-[Light comparison](light-study.png) shows the previous review build under
-**Current**. A lights each facet separately. B, used here, spreads the light
-across the middle of the crystal and softens the halo. Check the last two rows
-for how the ice and gold centres read at a distance.
+The [light comparison](light-study.png) predates the twist correction.
+**Current** shows the earlier build. A lights each facet separately.
+B spreads the light across the middle of the crystal and softens the halo.
+We kept B for the finished crown. Check the last two rows to see how the ice
+and gold centres read at a distance.
 
 ## Model cost
 
@@ -91,7 +133,7 @@ The figures exclude temporary buffers and allocator overhead. See the
 | Second work | 2 | 2,876,884 | 68,538 | 7,522,136 |
 | Second repair | 2 | 2,876,884 | 71,658 | 7,919,896 |
 | Third work | 2 | 3,119,092 | 75,680 | 8,318,320 |
-| Third repair | 2 | 2,897,764 | 72,194 | 7,978,328 |
+| Third repair | 2 | 2,889,412 | 72,194 | 7,978,328 |
 
 ## Recreate the views
 
