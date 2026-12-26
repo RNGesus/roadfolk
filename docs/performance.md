@@ -50,12 +50,26 @@ invalidate projected geometry.
 
 ## Restoration cost
 
-Run `blood test --all-reaching --release -k 'restoration:' --show-output` on a hardware GPU.
-To repeat timings without cached verdicts, set `BLOOD_NO_VERDICT_CACHE=1`. The two tower
-probes print seven rows apiece. State 0 is the untouched tower. States 1, 3 and 5 are work
-in progress, and 2, 4 and 6 are completed stages. The map probe counts RGBA, surface and
-shadow bytes. The walk probe counts the displayed stone, ink and moving meshes at 40 bytes per
-vertex and four per index. Both exclude temporary bake buffers and allocator overhead.
+To reproduce the [gallery measurements](concepts/restoration/README.md) on a hardware GPU,
+run the following from the repository root. Add the landmark name to the filter to check just
+one model, for example `-k 'restoration: cost shrine'`.
+
+```sh
+BLOOD_NO_VERDICT_CACHE=1 blood test --all-reaching --release -k 'restoration: cost' --show-output
+```
+
+Each landmark has seven rows per view. State 0 is the original ruin, 1, 3 and 5 are work
+in progress, and 2, 4 and 6 show completed repairs. The probes use the first landmark of
+each kind on seed 7. Both views use the same site, including the harbour at `26,11`.
+
+- The [map test](../pkg/bake/bake_tests.blood) counts colour, surface and shadow bytes.
+  It checks the edges of every sprite, including the floating pieces, for clipping.
+- The [walk test](../apps/native/native_tests.blood) counts visible stone, ink and moving
+  meshes at 40 bytes per vertex and four per index. It checks that retired meshes release
+  their GPU slices and the terrain buffer stays in place.
+
+Both figures exclude temporary buffers and allocator overhead. Compare counts and bytes
+at the same pose. Wall times vary with machine load and have no pass threshold.
 
 With the first temporary models on seed 7, keeping all seven appearances consumed 26,982,088
 bytes of map data and 47,503,848 bytes of walk geometry for one tower. Releasing old versions

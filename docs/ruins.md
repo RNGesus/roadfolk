@@ -887,7 +887,9 @@ tufts). Ink is drawn round the stone only.
 
 **In the walk** (`walk::ruins`):
 - The walk fits each body to its own terrain and reuses it until its restoration stage changes.
-- Each floating piece (tower slab and chip, harbour crystal, the two capstones) is its own buffer. Only its transform moves it: a slow bob and turn, with no re-upload.
+- Each floating piece has its own buffer. The crown and its chip become a single
+  hovering stone after the third repair. The two aligned capstones keep bobbing
+  together without turning out of alignment. Only the transforms change each frame.
 - Halos and vapour are soft billboard dots, tinted with the ruin's accent and worked out from the clock each frame.
   The vapour's dots come from `Mist::puffs`, which the map uses too, so it moves the same in both.
   Every ruin's vapour has the stone ring's cloud knobs (`wrap`, `surround`, ...): round a shell the size of its
@@ -995,6 +997,10 @@ The [walk clip](concepts/ruins-harbour-vapour.mp4) starts on that frame and cove
 - `--walk --seed 7 --look-at 56,44` steps into the walk facing the tower. The browser takes `?demo&seed=7&walk&look-at=56,44`.
 
 ### Reviewing restoration
+
+The [restoration gallery](concepts/restoration/README.md) shows the starting point
+and all three repairs for the four landmarks. Follow a row to compare both accents,
+inspect the scaffolding or replay the last ticks of each project.
 
 Build the release game first. Use a fresh output directory for each capture.
 
