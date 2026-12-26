@@ -236,7 +236,9 @@ priv fn economy_catalog(mut ctx: platform.Context, world: sim.World) -> (ModelBa
     (bank, elapsed)
 }
 
-priv fn restoration_cost_map(kind: sim.RuinKind, label: str) needs { platform.Gpu, std.sys.Stdio } fails { platform.Error, std.sys.IoError, std.NotFound, sim.Refused } {
+// A live map requests only changed landmarks and reuses a complete bake.
+priv fn restoration_cost_map(kind: sim.RuinKind, label: str)
+    needs { platform.Gpu, std.sys.Stdio } fails { platform.Error, std.sys.IoError, std.NotFound, sim.Refused } {
     let ctx = platform.Context.headless(32, 32)?
     let bank = ModelBank.new(mut ctx)?
     let world = sim.World.new(7)
@@ -269,6 +271,13 @@ priv fn restoration_cost_map(kind: sim.RuinKind, label: str) needs { platform.Gp
         assert bank.complete_ruin(key) && bank.effects.len() == 1
         let .Some(fx) = bank.ruin_effects(key) else { fail std.NotFound {} }
         let count = fx.pieces.len()
+        let expected: u64 = match kind {
+            .Watchtower => if state == 6 { 1 } else { 2 }
+            .HarbourLight => 1
+            .Shrine => 0
+            .StoneRing => 2
+        }
+        assert count == expected
         let bytes: u64 = 0
         let hash: u64 = 0
         for i in 0..=count {
@@ -276,6 +285,7 @@ priv fn restoration_cost_map(kind: sim.RuinKind, label: str) needs { platform.Gp
             let width = s.width.to_u64()
             let height = s.height.to_u64()
             assert width > 0 && height > 0 && s.rgba.len() == width * height * 4 && visible(s.rgba)
+            // Only a faint antialiasing fringe may touch the crop.
             for x in 0..width {
                 assert s.rgba[x * 4 + 3] <= 4
                 assert s.rgba[((height - 1) * width + x) * 4 + 3] <= 4

@@ -1880,15 +1880,15 @@ test "restoration: ring supplies clear the left stone at the standard southwest 
     }
 }
 
-/// Measures the walk's restoration rebuilding cost for one landmark through all seven poses.
-priv fn restoration_cost_walk(kind: sim.RuinKind, label: str, x: u32, y: u32, circle: str, pitch: str) needs { platform.Gpu, std.sys.Fs, std.sys.Stdio, Clock, SaveStore } fails { platform.Error, assets.Error, std.sys.IoError, std.NotFound } {
+/// Measure visible geometry and check that each replacement retires the previous meshes.
+priv fn restoration_cost_walk(kind: sim.RuinKind, label: str, x: u32, y: u32, circle: str, pitch: str)
+    needs { platform.Gpu, std.sys.Fs, std.sys.Stdio, Clock, SaveStore }
+    fails { platform.Error, assets.Error, std.sys.IoError, std.NotFound } {
     let st = open_stage(platform.Context.headless(640, 480)?)?
     let app = app_of("--seed 7 --walk --look-at $x,$y --circle $circle --look-up $pitch")
     let site = app.game.world.map.node(x, y)
     let first = for r in app.game.world.ruins.all() { if r.kind == kind { break r.node } } else { fail std.NotFound {} }
     assert first == site
-    let .Some(ruin) = app.game.world.ruins.at(site) else { fail std.NotFound {} }
-    assert ruin.kind == kind
     let previous: Vec<u64> = []
     let terrain: Option<Slice> = .None
     for state in 0u8..=6 {
@@ -1926,17 +1926,28 @@ priv fn restoration_cost_walk(kind: sim.RuinKind, label: str, x: u32, y: u32, ci
         let .Some(frame) = st.presenter.frame.walk else { fail std.NotFound {} }
         let bytes: u64 = 0
         let tris: u64 = 0
+        let bodies = 0u64
+        let pieces = 0u64
         previous.clear()
         for d in frame.draws {
             if d.pass == .Ruins && d.node == .Some(site) {
                 let mesh = models.meshes[d.mesh_id]
                 assert gpu.slices[d.mesh_id].is_some()
+                if !d.ink_hull {
+                    if d.aloft { pieces += 1 } else { bodies += 1 }
+                }
                 bytes += mesh.vertices.len() * 40 + mesh.indices.len() * 4
                 tris += mesh.indices.len() / 3
                 previous.push(d.mesh_id)
             }
         }
-        assert bytes > 0 && tris > 0
+        let expected: u64 = match kind {
+            .Watchtower => if state == 6 { 1 } else { 2 }
+            .HarbourLight => 1
+            .Shrine => 0
+            .StoneRing => 2
+        }
+        assert bodies == 1 && pieces == expected && bytes > 0 && tris > 0
         std.sys.Stdio.write_out("$label walk $state   $tris triangles, $bytes bytes in $ms ms, $steps steps, longest ${longest / 1000} us\n")?
     }
     st.ctx.check()?
