@@ -1427,7 +1427,11 @@ test "restoration: a live map refreshes at stage boundaries without a new world"
         let st = open_stage(platform.Context.headless(800, 600)?)?
         let app = app_of("--seed 7 --look-at 56,44 --zoom 2.8")
         let tower = app.game.world.map.node(56, 44)
-        // The landmark bakes share the full map catalog but need no figure poses.
+        // A preloaded diagnostic model keeps the unrelated building
+        // catalog out of the test. The landmarks use the normal map bank.
+        let baker = bake.Baker.new(mut st.ctx)?
+        st.studio.parts.insert(.Arch, baker.bake_model(mut st.ctx, live3d.portal_for_map(.Arch), true)?)
+        baker.destroy(mut st.ctx)
         st.studio.jobs.truncate(pixfolk.STARTUP_JOBS)
         app.game.run(.Pause)
         st.prepare(app)?
