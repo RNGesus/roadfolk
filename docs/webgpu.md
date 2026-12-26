@@ -74,8 +74,9 @@ as a review requirement, not an accepted tolerance. All five pages gave the same
 - [`rig.blood`](../pkg/bake/rig.blood) allocates **4× lit, 1× parts**. The issue's
   suggestion that tags survive a 4× resolve is the wrong invariant. Never average IDs,
   blend them or apply sRGB conversion. At 1×, near over far with `less-equal` preserved
-  ID 177, depth bytes 63/191 and alpha 128, 214 and 249 in separate fixtures, matching
-  the [native bake test](../pkg/bake/bake_tests.blood). These are samples, not every code.
+  ID 177 and alpha 128, 214 and 249 in separate fixtures, matching the [native bake
+  test](../pkg/bake/bake_tests.blood). The WebGPU fixtures additionally check depth
+  bytes 63/191 and occlusion. These are samples, not every code.
 - At 4×, `rgba8unorm` + `depth24plus-stencil8`, resolve into a 1× texture **before**
   copying. The synthetic contact draw uses depth testing without writes, additive
   `(zero, one-minus-src)` for RGB and `(zero, one)` for alpha. Source `(0.2,0.4,0.6,0.8)`
@@ -98,22 +99,26 @@ browser support survey. No WebGPU game exists to fill in a second set of game nu
 
 Seed 7 economy, 12,000 warmup ticks, 1280 × 720, one run per scene in table order:
 
-| Scene | Browser first frame | Early / later fps | Later p95 gap | Browser draws/frame¹ | Native startup | Native p50 / p95 | Native draws/frame |
+| Scene | Browser first frame | Early / later fps | Later p95 gap | Browser draws/frame¹ | Native startup | Native p50 / p95 / mean (ms) | Native draws/frame |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Map 2.8 | 1,705 ms | 34.6 / 60.0 | 18.5 ms | 19.3 | 5,540 ms | 7.15 / 9.45 ms | 19.3 |
-| Map 0.5 | 515 ms | 32.7 / 60.0 | 17.8 ms | 19.3 | 5,523 ms | 5.67 / 8.14 ms | 19.3 |
-| Walk | 512 ms | 37.8 / 60.0 | 26.2 ms | 181.1 | 5,763 ms | 11.20 / 12.29 ms | 182.2 |
+| Map 2.8 | 1,705 ms | 34.6 / 60.0 | 18.5 ms | 19.3 | 5,540 ms | 7.15 / 9.45 / 7.82 | 19.3 |
+| Map 0.5 | 515 ms | 32.7 / 60.0 | 17.8 ms | 19.3 | 5,523 ms | 5.67 / 8.14 / 6.54 | 19.3 |
+| Walk | 512 ms | 37.8 / 60.0 | 26.2 ms | 181.1 | 5,763 ms | 11.20 / 12.29 / 14.41 | 182.2 |
 
 - Browser: [benchmark protocol](browser-performance.md), first callback return from
   navigation, then 10-second windows starting 5 and 60 seconds later. The first page may
   warm caches for the others. Baking is staged; 60 fps is refresh-limited, not GPU time.
-- ¹ Separate diagnostic run: count `drawElements` between the same later window's endpoints
+- ¹ One-off diagnostic, not part of the stock benchmark commands below. We wrapped
+  `WebGL2RenderingContext.prototype.drawElements` and `readPixels` in a temporary
+  copy of `tools/bench-web.mjs`. Count `drawElements` between the later window's endpoints
   and divide by completed frames. Count `readPixels` from navigation through the window's
   end: **323 calls, 253,584,896 bytes** per scene (`4 × width × height` per call). This
   includes non-catalogue work such as the still mill. It is not a browser 95-model timer.
   No timing conclusions from that instrumented run; other work overlapped it.
 - Native: [`bench`](../apps/native/main.blood), 300 frames with GPU finish per frame.
-  Startup includes preparation and first frame, excluding simulation warmup. Separately,
+  The walk mean exceeds p95: a few slow frames materially affect the average. The
+  summary doesn't identify them or their cause. Startup includes preparation and
+  first frame, excluding simulation warmup. Separately,
   the release bake test timed 94 economy models in 5,812 ms; extending to the full 95
   including both HQ sizes gave 6,067 ms. Not the same work as starting the game.
 - Release build observations (fresh `BLOOD_CACHE_DIR` per target after `blood pkg fetch`,
@@ -186,7 +191,7 @@ loss and unsupported-browser tests, and measured build and download overhead.
 ## Reproduce
 
 From the checkout root, with [project prerequisites](../README.md), `agent-browser`,
-Chromium, Mesa Vulkan and access to the render node:
+Chromium, `uv`, Mesa Vulkan, `vulkan-tools` (Debian's `vulkaninfo`) and render-node access:
 
 ```sh
 vulkaninfo --summary
@@ -202,10 +207,23 @@ window presentation, the v29 UI host or the Well mesh. In another terminal:
 ```sh
 s=roadfolk-webgpu-$$
 flags=--use-angle=gl-egl,--use-gl=angle,--ignore-gpu-blocklist,--enable-unsafe-webgpu,--enable-features=Vulkan,--use-vulkan=native,--disable-vulkan-surface
-agent-browser --session "$s" --args "$flags" open http://127.0.0.1:18765/tools/webgpu/
+url=http://127.0.0.1:18765/tools/webgpu/
+agent-browser --session "$s" --args "$flags" open "$url"
 agent-browser --session "$s" wait --fn '!!document.querySelector("#result")?.dataset.status'
-agent-browser --session "$s" get text '#result'
+for run in 1 2 3 4 5; do
+  agent-browser --session "$s" open "$url"
+  agent-browser --session "$s" wait --fn '!!document.querySelector("#result")?.dataset.status'
+  agent-browser --session "$s" get text '#result' > "target/webgpu-$run.json"
+done
 agent-browser --session "$s" close
+python3 -I - <<'PY'
+import json, statistics
+from pathlib import Path
+pages = [json.loads(Path(f'target/webgpu-{i}.json').read_text()) for i in range(1, 6)]
+for key in ('gl', 'serial', 'triple'):
+    values = [statistics.median(page[key]) for page in pages]
+    print(key, statistics.median(values), values)
+PY
 ```
 
 Use those flags **only in an isolated session on trusted localhost**. Here, the usual
