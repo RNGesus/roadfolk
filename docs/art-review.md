@@ -158,8 +158,7 @@ reads the file only when asked to, and then again whenever it changes:
 - **Adding a knob:** add its line to `assets/tune.txt` with a range and a short description, and its default to
   `live3d.ruin_knob` (ruins and portals) or `built_in` in `apps/native/knobs.blood` (everything else). Read it where
   it's drawn, every frame, through the `knob` function that the drawing code is handed, or as a field of the game's
-  `Knobs`. Then it tunes live. `dig.depth` is the one knob that goes into meshes: changing it bakes the dig again,
-  on the map and on foot. The tests fail when a default differs from the file, and when either has a knob that the
+  `Knobs`. The tests fail when a default differs from the file, and when either has a knob that the
   other lacks.
 
 ## 5. The independent check

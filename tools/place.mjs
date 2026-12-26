@@ -77,7 +77,12 @@ export async function place(options, runner = browser(options.session, options.s
   const result = { kind, site: null, stand: null, connected: null, flag: null, connectedTo: null, roadLen: null, splits: [] };
   let controlling = false, clicked = false, unpaused = false, focused = false;
   const wait = (description, check) => ctx.wait(description, check);
-  const building = s => s.buildings.find(b => b.kind === kind && same(b.tile, result.site));
+  const building = s => {
+    // The selected landmark reports its supply yard separately.
+    const ruin = kind === "DigSite" && s.ruins?.find(r => same(r.tile, result.site));
+    const tile = ruin?.dig?.site ?? result.site;
+    return s.buildings?.find(b => b.kind === kind && same(b.tile, tile));
+  };
   const others = () => (ctx.state.buildings ?? []).filter(b => b.kind === kind).map(b => b.tile);
   const ready = s => s.tool === kind && s.panel === "none" && Array.isArray(s.sites);
   const rank = (sites, tried = new Set()) => rankSites(sites?.filter(s => !tried.has(key(s.tile))),
