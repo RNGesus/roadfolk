@@ -723,14 +723,19 @@ priv fn capstone_point(dx: f32, y: f32, z: f32, small: bool, u: f32, foot: f32, 
 
 // ------------------------------------------------------------------ the stone ring
 /// A low spray of fern fronds, with paired leaflets sweeping towards each tip.
-priv fn ring_fern(mut g: Geo, mut rng: Rng, at: math.Vec3, size: f32) {
+priv fn ring_fern(mut g: Geo, mut rng: Rng, at: math.Vec3, size: f32, cleared: bool = false) {
+    // Sample even the cleared fronds so later ferns keep their shape and shade.
+    // Only the plants still standing take an ink part.
+    let turn = rng.range(0.0, std.f32.TAU)
+    let fronds = map7([0u64, 1, 2, 3, 4, 5, 6], { i =>
+        let angle = turn + i.to_f32() * 2.399 + rng.range(-0.2, 0.2)
+        (angle, size * rng.range(0.96, 1.58), size * rng.range(1.15, 1.72), rng.range(0.90, 1.05))
+    })
+    if cleared { return }
     g.one_part({ g =>
-        let turn = rng.range(0.0, std.f32.TAU)
-        for i in 0..7 {
-            let d = from_angle(turn + i.to_f32() * 2.399 + rng.range(-0.2, 0.2))
+        for (angle, len, high, shade) in fronds {
+            let d = from_angle(angle)
             let side = perp(d).extend(0.0)
-            let len: f32 = size * rng.range(0.96, 1.58)
-            let high: f32 = size * rng.range(1.15, 1.72)
             let n = unit3(d.neg().scale(0.28).extend(1.0))
             let start = g.vertices.len()
             for j in 0..4 {
@@ -753,7 +758,6 @@ priv fn ring_fern(mut g: Geo, mut rng: Rng, at: math.Vec3, size: f32) {
                     ring_fern_stem(1.11, at, d, len, high),
                 ],
             )
-            let shade = rng.range(0.90, 1.05)
             for vi in start..g.vertices.len() {
                 let v = g.vertices[vi]
                 let t = std.f32.clamp(((v.z - at.z) / high), 0.0, 1.0)
@@ -1276,9 +1280,9 @@ priv fn stone_ring(ground: (math.Vec2) -> f32, finished: u8) -> RuinModel {
         (17.1, 42.5, 1.12),
         (-13.6, 8.0, 0.86),
     ] {
-        if finished > 0 && (a.abs() < 7.0 || (d < 5.0 && a.abs() < 12.0)) { continue }
-        if finished >= 2 && d > 33.0 && a.abs() < 23.0 { continue }
-        ring_fern(mut g, mut bush_rng, across.scale(a).add(toward.scale(d)).extend(0.05), size)
+        let cleared = (finished > 0 && (a.abs() < 7.0 || (d < 5.0 && a.abs() < 12.0)))
+            || (finished >= 2 && d > 33.0 && a.abs() < 23.0)
+        ring_fern(mut g, mut bush_rng, across.scale(a).add(toward.scale(d)).extend(0.05), size, cleared)
     }
     // Low banks of grass follow the broken stones. Leave the worn centre
     // of the approach clear and let the banks peter out towards the path.
@@ -1297,14 +1301,14 @@ priv fn stone_ring(ground: (math.Vec2) -> f32, finished: u8) -> RuinModel {
         (-12.0, 1.0, 1.6),
         (11.4, -0.5, 1.7),
     ] {
-        if finished > 0 && (x.abs() < 8.0 || y < 2.0) { continue }
-        if finished >= 2 && y > 36.0 { continue }
+        let cleared = (finished > 0 && (x.abs() < 8.0 || y < 2.0)) || (finished >= 2 && y > 36.0)
         let root = across.scale(x).add(toward.scale(y))
         for i in -2i32..=2 {
             let at = root.add(across.scale((i.to_f32() * size * 0.49))).add(toward.scale(grass.range(-0.75, 0.75)))
             let height: f32 = size * grass.range(0.85, 1.24) * (1.0 - 0.19 * i.to_f32().abs())
             // The meadow can rise above the lawn at the entrance.
-            golden_tuft(mut g, mut grass, at.extend(std.f32.max(ground(at), 0.08)), height)
+            let z = if cleared { 0.0f32 } else { std.f32.max(ground(at), 0.08) }
+            golden_tuft(mut g, mut grass, at.extend(z), height, cleared)
         }
     }
     if finished >= 2 { ring_foot_grass(mut g, ground) }

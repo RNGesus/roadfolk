@@ -9,6 +9,38 @@ priv fn ring_plinth_faces(g: Geo) -> Vec<scene.SceneLitVertex> {
     faces
 }
 
+priv fn ring_plants_near(g: Geo, across: f32, toward: f32, radius: f32) -> Vec<scene.SceneLitVertex> {
+    let front = unit2(math.Vec2.new(1.0, 1.0))
+    let at = perp(front).scale(across).add(front.scale(toward))
+    let plants = selected(g.vertices, { v =>
+        v.nw == Grain.GrassBlade.code() && position(v).truncate().distance(at) < radius
+    })
+    // Removing earlier plants renumbers the ink parts, but must leave
+    // every vertex and its colour in place.
+    for v in mut plants { v.a = 1 }
+    plants
+}
+
+test "ring repairs: clearing the path and raising the stones leave surviving plants in place" {
+    let found = ruin_model(.StoneRing, 0)
+    let cleared = ruin_model(.StoneRing, 0, sim.Restoration { finished: 1 })
+    let raised = ruin_model(.StoneRing, 0, sim.Restoration { finished: 2 })
+    // The last fern and both side banks follow removals in their random streams.
+    for (a, d, radius) in [(-13.6f32, 8.0f32, 1.6f32), (-26.0, 27.0, 4.5), (25.5, 25.0, 4.5)] {
+        let plants = ring_plants_near(found.geo, a, d, radius)
+        assert !plants.is_empty()
+        assert ring_plants_near(cleared.geo, a, d, radius) == plants
+        assert ring_plants_near(raised.geo, a, d, radius) == plants
+    }
+    // The entrance ferns stay until the stones rise.
+    for (a, d) in [(12.6f32, 43.0f32), (-17.0, 41.4)] {
+        let plants = ring_plants_near(found.geo, a, d, 3.0)
+        assert !plants.is_empty()
+        assert ring_plants_near(cleared.geo, a, d, 3.0) == plants
+        assert ring_plants_near(raised.geo, a, d, 1.0).is_empty()
+    }
+}
+
 test "ring repairs: seven poses retain the six megaliths, plinth and both unlit accents" {
     let old = ruin_model(.StoneRing, 0)
     let plinth = ring_plinth_faces(old.geo)
