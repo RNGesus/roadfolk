@@ -2099,3 +2099,64 @@ test "ruin lineup: the same camera distinguishes repairs, accent variants and in
         st.ctx.close()
     }
 }
+
+@tag("gpu")
+test "restoration: a click on the high shaft starts and opens the project in either view" {
+    provide { platform.Gpu, std.sys.Host, std.tasks.PoolTasks, Clock.Live, SaveStore.Memory } {
+        let st = open_stage(platform.Context.headless(1280, 1240)?)?
+        // Only the landmark bank is needed. Skip the unrelated building catalog.
+        let baker = bake.Baker.new(mut st.ctx)?
+        st.studio.parts.insert(.Arch, baker.bake_model(mut st.ctx, live3d.portal_for_map(.Arch), true)?)
+        baker.destroy(mut st.ctx)
+        st.studio.jobs.truncate(pixfolk.STARTUP_JOBS)
+        for foot in [false, true] {
+            let app = app_of("--seed 7 --look-at 56,44 --size 1280x1240 --zoom 2.8")
+            let tower = app.game.world.map.node(56, 44)
+            assert app.game.order(.DiscoverRuin(tower))
+            let mouse = app.game.screen_of(tower).sub(math.Vec2.Y.scale(70.0 * app.game.view.z()))
+            if foot {
+                app.game.start_walking()
+                assert app.game.circle(0.0, .Some(4.5))
+                let target = walk.point(app.game.world.map, tower).add(math.Vec3.Z.scale(44.0))
+                app.game.treks[0].player.pose.look_at(app.game.world.map, target)
+                mouse = app.game.screen_size().scale(0.5)
+            }
+            app.game.run(.Tool(.Build(.DigSite)))
+            st.prepare(app)?
+            st.show(mut app)?
+            app.game.settle()
+            assert app.game.pick(mouse) == .Some(tower)
+            click_at(mut app.game, mouse, .Left)
+            let .Some(site) = app.game.world.dig_site(tower) else { fail std.NotFound {} }
+            assert app.game.tool == .Road
+            assert app.game.pick(mouse) == (if foot { .None } else { .Some(app.game.world.map.node(56, 40)) })
+            app.game.run(.Tool(.Inspect))
+            st.prepare(app)?
+            st.show(mut app)?
+            assert app.game.pick(mouse) == .Some(app.game.world.buildings[site].node)
+            click_at(mut app.game, mouse, .Left)
+            assert app.game.site_open == .Some(site)
+            if !foot {
+                let gate = app.game.world.flags[app.game.world.buildings[site].flag].node
+                assert app.game.pick(app.game.screen_of(gate)) == .Some(gate)
+                // The old slab is in the air gap below the repaired crown.
+                let base = app.game.screen_of(tower)
+                let slab = base.sub(math.Vec2.Y.scale(129.0 * app.game.view.z()))
+                let crown = base.sub(math.Vec2.Y.scale(149.0 * app.game.view.z()))
+                let yard = app.game.world.buildings[site].node
+                assert app.game.pick(slab) == .Some(yard) && app.game.pick(crown) != .Some(yard)
+                digs.show_stage(mut app.game.world, 3, 3)
+                st.studio.follow(mut st.ctx, mut st.presenter.art, app.game)?
+                st.show(mut app)?
+                assert app.game.pick(slab) == .Some(yard)
+                st.prepare(app)?
+                st.show(mut app)?
+                assert app.game.pick(slab) != .Some(yard) && app.game.pick(crown) == .Some(yard)
+                app.game.reset(sim.World.new(7))
+                assert app.game.stonework.prints.is_empty() && app.game.stonework.masks.is_empty()
+            }
+        }
+        st.ctx.check()?
+        st.ctx.close()
+    }
+}

@@ -1206,3 +1206,36 @@ test "ruin lineup: side views and narrow turntables include the near rim of a ta
         }
     }
 }
+
+test "restoration: the rising crown moves its picking surface while the air below stays open" {
+    let w = sim.World.new(7)
+    let s = WalkScene.new(w, w.regions())
+    let tower = w.map.node(56, 44)
+    let .Some(r) = w.ruins.at(tower) else { fail std.NotFound {} }
+    let (at, _) = place(w.map, r)
+    let pose = WalkPose.enter(w, s.obstacles, tower)
+    pose.look_at(w.map, at.add(math.Vec3.Z.scale(14.0)))
+    let _ = s.frame(w, pose, FrameInput { size: SCREEN })
+    // Horizontal rays at fixed elevations isolate the crown from the parapet.
+    let cam = Camera { eye: at.add(math.Vec3.new(0.0, -52.0, 84.0)), forward: math.Vec3.Y,
+        right: math.Vec3.X, up: math.Vec3.Z, size: SCREEN }
+    let mouse = SCREEN.scale(0.5)
+    assert s.pick_stone(w.map, cam, mouse, 0.0) == .Some(tower)
+    let high = Camera { eye: cam.eye.add(math.Vec3.Z.scale(12.0)), ..cam }
+    assert s.pick_stone(w.map, high, mouse, 0.0).is_none()
+    digs.show_stage(mut w, 3, 3)
+    assert !s.step_restoration(w)
+    assert s.pick_stone(w.map, cam, mouse, 0.0) == .Some(tower)
+    while !s.step_restoration(w) {}
+    let _ = s.frame(w, pose, FrameInput { size: SCREEN })
+    for time in [0.0f32, 1.75, 5.25, 45.0] {
+        assert s.pick_stone(w.map, cam, mouse, time).is_none()
+        assert s.pick_stone(w.map, high, mouse, time) == .Some(tower)
+    }
+    let far = Camera { eye: high.eye.sub(math.Vec3.Y.scale(REACH)), ..high }
+    assert s.pick_stone(w.map, far, mouse, 0.0).is_none()
+    // Ordinary clicks still stop at a nearer building.
+    let front = w.buildings[w.hq].node
+    s.obstacles.buildings.push(BuildingBox { node: front, origin: high.eye.add(math.Vec3.Y.scale(20.0)), half: 3.0, height: 8.0 })
+    assert s.pick_stone(w.map, high, mouse, 0.0) == .Some(front)
+}

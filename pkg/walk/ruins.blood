@@ -114,6 +114,8 @@ priv struct Landmark {
     body: ModelIds
     pieces: Vec<ModelIds>
     effects: live3d.RuinModel
+    frame: math.Mat4
+    surfaces: Vec<Grid>
 }
 
 priv fn discard_stone(mut meshes: Vec<Mesh>, ids: ModelIds) {
@@ -132,6 +134,8 @@ priv struct LandmarkBake {
     shell: Option<Mesh> = .None
     light: Option<Trace> = .None
     ready: Vec<(Mesh, Mesh)> = []
+    frame: math.Mat4
+    surfaces: Vec<Grid> = []
 }
 
 priv fn start_landmark(key: LandmarkKey, map: Option<view sim.Map>, frame: math.Mat4) -> LandmarkBake {
@@ -148,7 +152,7 @@ priv fn start_landmark(key: LandmarkKey, map: Option<view sim.Map>, frame: math.
     let clear: Option<(math.Mat4, math.Vec2)> = if key.site is .Some(n) && map is .Some(land) {
         .Some((frame, point(land, n).truncate()))
     } else { .None }
-    LandmarkBake { key, model: m, clear }
+    LandmarkBake { key, model: m, clear, frame }
 }
 
 priv fn step_landmark(mut job: LandmarkBake) -> bool {
@@ -181,7 +185,8 @@ priv fn step_landmark(mut job: LandmarkBake) -> bool {
         job.light = .Some(trace)
         return false
     }
-    job.ready.push((std.mem.take(mut job.shell) ?? Mesh {}, Trace.finish(move trace)))
+    if job.key.node.is_some() { job.surfaces.push(trace.grid) }
+    job.ready.push((std.mem.take(mut job.shell) ?? Mesh {}, trace.mesh))
     if i == 0 { job.model.geo = live3d.Geo.new() } else { job.model.floating[i - 1].geo = live3d.Geo.new() }
     i == job.model.floating.len()
 }
@@ -207,7 +212,7 @@ priv fn publish_landmark(mut bank: Models, move job: LandmarkBake) -> u64 {
         pieces.push(store_stone(mut bank, move ink, move stone, false))
     }
     let index = bank.landmarks.len()
-    bank.landmarks.push(Landmark { key, body, pieces, effects: job.model })
+    bank.landmarks.push(Landmark { key, body, pieces, effects: job.model, frame: job.frame, surfaces: job.surfaces })
     index
 }
 

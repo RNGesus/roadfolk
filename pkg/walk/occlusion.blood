@@ -159,30 +159,39 @@ priv fn ray_axis(q: f32, d: f32) -> RayAxis {
 
 /// Amanatides-Woo traversal. Keep each axis in scalar locals so the inner
 /// loop needs no dynamic array indexing. Ties still go to Z, then Y, then X.
-priv fn Grid.open(grid: Grid, p: math.Vec3, dir: math.Vec3) -> bool {
+/// Reach and hit distance are in cells. A clear ray returns std.f32.MAX.
+priv fn first_solid(grid: Grid, p: math.Vec3, dir: math.Vec3, reach: f32) -> f32 {
     let rel = p.sub(grid.lo)
     let x = ray_axis(rel.x / grid.cell, dir.x)
     let y = ray_axis(rel.y / grid.cell, dir.y)
     let z = ray_axis(rel.z / grid.cell, dir.z)
     let size = grid.size
+    let distance: f32 = 0.0
     loop {
-        if x.at < 0 || x.at >= size[0] || y.at < 0 || y.at >= size[1] || z.at < 0 || z.at >= size[2] { return true }
+        if x.at < 0 || x.at >= size[0] || y.at < 0 || y.at >= size[1] || z.at < 0 || z.at >= size[2] { return std.f32.MAX }
         let k = ((z.at * size[1] + y.at) * size[0] + x.at).to_u64()
-        if ((grid.solid[k >> 6] >> (k & 63)) & 1) != 0 { return false }
+        if ((grid.solid[k >> 6] >> (k & 63)) & 1) != 0 { return distance }
         if x.next < y.next && x.next < z.next {
-            if x.next > grid.reach { return true }
+            if x.next > reach { return std.f32.MAX }
+            distance = x.next
             x.at += x.step
             x.next += x.delta
         } else if y.next < z.next {
-            if y.next > grid.reach { return true }
+            if y.next > reach { return std.f32.MAX }
+            distance = y.next
             y.at += y.step
             y.next += y.delta
         } else {
-            if z.next > grid.reach { return true }
+            if z.next > reach { return std.f32.MAX }
+            distance = z.next
             z.at += z.step
             z.next += z.delta
         }
     }
+}
+
+priv fn Grid.open(grid: Grid, p: math.Vec3, dir: math.Vec3) -> bool {
+    first_solid(grid, p, dir, grid.reach) == std.f32.MAX
 }
 
 priv fn Grid.mask(grid: Grid, origin: math.Vec3, dirs: [math.Vec3]) -> u32 {

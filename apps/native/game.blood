@@ -113,6 +113,7 @@ pub struct Game {
     pub road_start: Option<u32> = .None
     /// The node under the mouse, unless a panel is.
     pub hover: Option<u32> = .None
+    priv stonework: Stonework = Stonework {}
     /// A node marked in the Works Office's list.
     pub pinned: Option<u32> = .None
     /// Where the mouse was last seen: off the map before that, and in captures.
@@ -320,14 +321,25 @@ pub fn Game.look_at(mut g: Game, node: u32) {
 
 /// Both views select the landmark for restoration and its project for inspection.
 pub fn Game.pick(g: Game, mouse: math.Vec2) -> Option<u32> {
+    let tool = walk_tool(g.tool)
+    let stone = tool == .Build(.DigSite) || tool == .Inspect
     if g.on_foot {
-        let scene = g.treks[0].scene.obstacles
-        let .Some(n) = g.treks[0].player.pose.camera(g.world.map, g.screen_size()).pick(g.world.map, scene, mouse) else { return .None }
-        return .Some(walk.dig_hover(g.world, walk_tool(g.tool), n))
+        let trek = g.treks[0]
+        let cam = trek.player.pose.camera(g.world.map, g.screen_size())
+        let picked = if stone { trek.scene.pick_stone(g.world.map, cam, mouse, g.time.to_f32()) } else {
+            cam.pick(g.world.map, trek.scene.obstacles, mouse)
+        }
+        return picked.map({ move n => walk.dig_hover(g.world, tool, n) })
     }
     let at = g.view.to_world(mouse)
-    let .Some(n) = g.view.pick_node(at.x, at.y, g.world.map, g.node_pos) else { return .None }
-    .Some(walk.dig_hover(g.world, walk_tool(g.tool), n))
+    let ground = g.view.pick_node(at.x, at.y, g.world.map, g.node_pos)
+    if stone && hit_stonework(g.stonework, mouse) is .Some(node) {
+        if ground is .Some(n) && (g.world.flag_at(n).is_some() || (g.building_at(n).is_some() && g.node_pos[n].y >= g.node_pos[node].y)) {
+            return .Some(n)
+        }
+        return .Some(walk.dig_hover(g.world, tool, node))
+    }
+    ground.map({ move n => walk.dig_hover(g.world, tool, n) })
 }
 
 pub fn Game.screen_size(g: Game) -> math.Vec2 { math.Vec2 { x: g.view.screen_w, y: g.view.screen_h } }

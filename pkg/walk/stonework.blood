@@ -1,0 +1,46 @@
+/// Picking uses the surface grids already filled for the landmark's
+/// lighting. House, flag and terrain occlusion still use the ordinary walk ray.
+namespace walk
+
+pub fn WalkScene.pick_stone(s: WalkScene, map: sim.Map, cam: Camera, mouse: math.Vec2, seconds: f32) -> Option<u32> {
+    first_hit(s.obstacles, map, cam.eye, cam.ray(mouse), REACH, .Some(s.models), seconds)
+}
+
+/// No model yet means use the usual stone circles. A miss on a loaded
+/// model leaves the space between uprights and below caps open.
+priv fn landmark_hit(bank: Models, node: u32, eye: math.Vec3, dir: math.Vec3, seconds: f32) -> Option<f32> {
+    for l in bank.landmarks {
+        if l.key.node != .Some(node) { continue }
+        let nearest = std.f32.MAX
+        for i in 0..l.surfaces.len() {
+            let frame = if i == 0 { l.frame } else { l.effects.floating[i - 1].transform(l.frame, seconds) }
+            let .Some(local) = frame.try_inverse() else { continue }
+            let hit = surface_hit(l.surfaces[i], local.transform_point3(eye), local.transform_vector3(dir))
+            nearest = nearest.min(hit)
+        }
+        return .Some(nearest)
+    }
+    .None
+}
+
+/// A walk ray can start well outside the grid. Advance just inside its
+/// padded bounds before tracing in cell units as the lighting does.
+priv fn surface_hit(grid: Grid, eye: math.Vec3, dir: math.Vec3) -> f32 {
+    if grid.solid.is_empty() { return std.f32.MAX }
+    let p = eye.sub(grid.lo)
+    let entry: f32 = 0.25
+    for (q, d, n) in [(p.x, dir.x, grid.size[0]), (p.y, dir.y, grid.size[1]), (p.z, dir.z, grid.size[2])] {
+        let high = n.to_f32() * grid.cell
+        if q < 0.0 {
+            if d <= 0.0 { return std.f32.MAX }
+            entry = entry.max(-q / d)
+        } else if q >= high {
+            if d >= 0.0 { return std.f32.MAX }
+            entry = entry.max((high - q) / d)
+        }
+    }
+    entry += 0.001
+    if entry > REACH { return std.f32.MAX }
+    let distance = first_solid(grid, eye.add(dir.scale(entry)), dir, (REACH - entry) / grid.cell)
+    if distance == std.f32.MAX { distance } else { entry + distance * grid.cell }
+}
