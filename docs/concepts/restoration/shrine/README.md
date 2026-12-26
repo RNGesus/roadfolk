@@ -55,6 +55,22 @@ to see the vapour drift above the groove. At frame 360,
 
 ![Violet and rose seals at dusk and at midnight](dusk.png)
 
+## Stone and planting between jobs
+
+Clearing the gateway removes the long roots, stones and plants on the track.
+Further out, the crew trims the banks without shifting each blade sideways.
+Setting the new courses leaves the moss on the untouched rear wall in place.
+
+The earlier model skipped random samples for removed rocks and plants.
+That reshaped [five permanent footings](https://github.com/RNGesus/roadfolk/issues/162)
+and moved [grass and moss](https://github.com/RNGesus/roadfolk/issues/161)
+outside the work area. The new model takes the same samples and draws
+only what remains. On flat ground and on a slope, all the surviving
+brownstone faces keep their positions, normals, texture coordinates and
+colours after the first repair.
+
+![Meadow edge, buttress footing and rear wall before each repair, in the earlier version and after the fix](plants.png)
+
 ## Earlier saves
 
 The three [saved worlds](../../../../fixtures/restoration) from before restoration
@@ -72,16 +88,20 @@ Read from left to right, starting with the untouched landmark.
 
 ## Review
 
-Claude Opus 5.6 High passed the third blind comparison at **4/5** on each
-of the seven criteria. The sun still picks out the left bevel of the keystone,
-and the verge has a visible edge on some meadows. The vapour can soften
-the outline of the high deck from above. Its supports are easier to inspect
-from below.
+The updated shrine passed its fourth blind review with Claude Opus 5.6 High.
+It scored **3/5** for part placement and **4/5** on the other six criteria.
+The tree ledge, smaller outcrops and shrub still crowd the right edge of
+the approach. These are permanent features of the original buttress.
 
-The first comparison exposed two problems. The decks
-looked unsupported, and the back of the door looked like a loose disc.
-Both platforms now have braces that reach the stone. The second repair
-adds a fitted surround to the rear seal.
+The reviewer saw a steady seam and a slow drift in both colours. The rose
+plume is strongest at midnight. The first two repairs are subtler than the
+last at ordinary map zoom.
+
+In the first comparison the decks looked unsupported and the back of the
+door looked like a loose disc. Both platforms now have braces that reach
+the stone. The vapour softens their outlines from above, so the close-ups
+show the braces from below. The second repair fits a stone surround to the
+rear seal.
 
 [Stone colour study](stone-study.png) compares the earlier yellow cuts with
 two treatments and the paintover. The warm tan in column B keeps the
@@ -103,11 +123,11 @@ The figures exclude temporary buffers and allocator overhead. See the
 | --- | ---: | ---: | ---: | ---: |
 | As found | 1 | 2,896,704 | 135,642 | 15,031,944 |
 | First work | 1 | 2,896,704 | 135,760 | 15,219,840 |
-| First repair | 1 | 2,892,208 | 121,815 | 13,504,260 |
-| Second work | 1 | 2,941,400 | 128,857 | 14,188,204 |
-| Second repair | 1 | 2,892,208 | 126,731 | 14,088,052 |
-| Third work | 1 | 2,892,208 | 129,983 | 14,402,916 |
-| Third repair | 1 | 2,892,208 | 126,745 | 14,075,020 |
+| First repair | 1 | 2,901,152 | 122,551 | 13,633,492 |
+| Second work | 1 | 2,950,344 | 129,593 | 14,317,436 |
+| Second repair | 1 | 2,901,152 | 127,467 | 14,217,284 |
+| Third work | 1 | 2,901,152 | 130,719 | 14,532,148 |
+| Third repair | 1 | 2,901,152 | 127,481 | 14,204,252 |
 
 ## Recreate the views
 
