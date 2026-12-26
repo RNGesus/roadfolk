@@ -35,10 +35,14 @@ priv fn stone_hit(g: Geo, kind: sim.RuinKind, pos: math.Vec3, out: math.Vec3) ->
 // the buried end and the outside knee, across the full width of a deck.
 priv fn seated(g: Geo, kind: sim.RuinKind, s: Scaffold) -> bool {
     let out = perp(s.along).extend(0.0)
+    // Start just past the outer end of the crossbeam (+2.50). A face
+    // beyond the centre of the deck can bury its knee as well.
+    let reach = 2.6f32
     for x in [-s.half, s.half] {
         for z in [-1.06f32, -5.0] {
             let at = s.center.add(s.along.scale(x)).extend(s.deck + z)
-            let (depth, _) = stone_hit(g, kind, at, out)
+            let (distance, _) = stone_hit(g, kind, at.add(out.scale(reach)), out)
+            let depth = distance - reach
             if !(depth > 1.65 && depth < 3.95) { return false }
         }
     }
@@ -58,9 +62,17 @@ test "restoration: the support probe ignores timber and rejects a buried or disp
     for offset in [math.Vec2.new(3.0, 0.0), math.Vec2.new(0.0, -1.5), math.Vec2.new(0.0, 2.0)] {
         assert !seated(g, .StoneRing, Scaffold { center: offset, ..deck })
     }
+    // A low wall supports the lower brace but misses the crossbeam.
+    let low = Geo.new()
+    block(mut low, .Megalith, 1.0, lo, math.Vec3.new(6.0, -2.5, 9.0), 0.1)
+    assert !seated(low, .StoneRing, deck)
     // A nearer face buries the knee even with a good bearing behind it.
-    block(mut g, .Megalith, 1.0, math.Vec3.new(3.0, -1.7, 5.0), math.Vec3.new(5.0, -1.0, 9.0), 0.1)
-    assert !seated(g, .StoneRing, deck)
+    for front in [-1.0f32, 0.5] {
+        let wall = Geo.new()
+        block(mut wall, .Megalith, 1.0, lo, hi, 0.1)
+        block(mut wall, .Megalith, 1.0, math.Vec3.new(3.0, -1.7, 5.0), math.Vec3.new(5.0, front, 9.0), 0.1)
+        assert !seated(wall, .StoneRing, deck)
+    }
 }
 
 test "restoration: ground posts meet their collision feet and all cantilevers bear in stone" {
