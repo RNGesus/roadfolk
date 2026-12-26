@@ -632,6 +632,8 @@ priv fn shrine(ground: (math.Vec2) -> f32, finished: u8, working: bool = false) 
                     let chip = if lit_seal { edge - 0.12 } else { r - 0.45 }
                     shrine_chip(mut g, stone, shrine_lip_point(a, (chip, lift), n, c, up, side), n, shrine_rad(a, up, side).neg(), size)
                 }
+            } else if mended {
+                shrine_seal_setting(mut g, c, n, up)
             }
         })
     }

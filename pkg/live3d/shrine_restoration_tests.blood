@@ -99,6 +99,30 @@ test "shrine repairs: the fitted crown keeps the lancet and the original peak" {
     }
 }
 
+test "shrine repairs: the ten rear stones seat the seal only after the second repair" {
+    let samples = [
+        // The two bearings and three fan stones on each side.
+        (6.33f32, 11.30f32, true), (6.75, 13.34, true), (6.44, 21.80, true), (5.04, 23.56, true), (2.83, 24.09, true),
+        // Bare slab beside the lancet trim, the chipped edge and the groove.
+        (1.33, 24.21, false), (7.25, 14.63, false), (5.05, 21.465, false),
+    ]
+    for (finished, working) in [(1u8, true), (2, false), (2, true), (3, false)] {
+        let m = shrine({ _ => 0.0 }, finished, working)
+        shrine_local(mut m.geo)
+        for side in [-1.0f32, 1.0] {
+            for (dx, z, raised) in samples {
+                let x = SHRINE_AXIS + side * dx
+                let .Some((front, _)) = shrine_hit(m.geo, x, z, false, true) else { fail std.NotFound {} }
+                let .Some((back, _)) = shrine_hit(m.geo, x, z, true, true) else { fail std.NotFound {} }
+                assert (front - SHRINE_FRONT).abs() < 0.002
+                let relief = SHRINE_FRONT - shrine_depth(z, SHRINE_DEPTH.0, SHRINE_DEPTH.1) - back
+                if finished < 2 || !raised { assert relief.abs() < 0.002 }
+                else { assert relief > 0.25 && relief < 0.75 }
+            }
+        }
+    }
+}
+
 test "shrine repairs: the inlaid rim and full seam show on both faces in both accents" {
     let stage = sim.Restoration { finished: 3 }
     let violet = ruin_model(.Shrine, 0, stage)
