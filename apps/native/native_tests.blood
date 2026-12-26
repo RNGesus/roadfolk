@@ -1402,6 +1402,25 @@ test "capture: a --tune file that isn't there stops it" {
     }
 }
 
+priv fn check_model_slots(art: Art) {
+    let boxes: Vec<(f32, f32, f32, f32)> = []
+    let casts: Vec<(f32, f32)> = []
+    for k in art.models.keys_view() {
+        let .Some(m) = art.models.get_view(k) else { continue }
+        boxes.push(m.base.uv)
+        for f in m.frames { boxes.push(f.uv) }
+        if m.cast is .Some(c) { casts.push((c.corner.x, c.corner.y)) }
+    }
+    for i in 0..boxes.len() {
+        let a = boxes[i]
+        for j in 0..i {
+            let b = boxes[j]
+            assert a.2 <= b.0 || b.2 <= a.0 || a.3 <= b.1 || b.3 <= a.1
+        }
+    }
+    for i in 0..casts.len() { for j in 0..i { assert casts[i] != casts[j] } }
+}
+
 @tag("gpu")
 test "restoration: a live map refreshes at stage boundaries without a new world" {
     provide { platform.Gpu, std.sys.Host, std.tasks.PoolTasks, Clock.Live, SaveStore.Memory } {
@@ -1429,6 +1448,7 @@ test "restoration: a live map refreshes at stage boundaries without a new world"
             assert visible_ruin(st.presenter.art, key) == prior
             st.prepare(app)?
             assert visible_ruin(st.presenter.art, key) == key
+            check_model_slots(st.presenter.art)
             st.show(mut app)?
             let baked = st.studio.bank.progress()
             assert baked.0 == baked.1 && baked.0 <= before.0
@@ -1437,6 +1457,21 @@ test "restoration: a live map refreshes at stage boundaries without a new world"
             assert st.studio.bank.progress() == baked
             prior = key
         }
+        // Complete the second repair before the working model finishes.
+        app.game.world.buildings[id].dig = .Some(sim.Dig { ruin: tower, tier: 2 })
+        app.game.world.buildings[id].state = .Construction { delivered: sim.NO_STOCK, progress: 0 }
+        st.studio.follow(mut st.ctx, mut st.presenter.art, app.game)?
+        assert st.studio.bank.step(mut st.ctx, 1)?
+        app.game.world.buildings[id].state = .Active
+        let .Some(restored) = app.game.world.ruins.at(tower) else { fail std.NotFound {} }
+        let next = bake.ruin_key(app.game.world, restored)
+        st.studio.follow(mut st.ctx, mut st.presenter.art, app.game)?
+        assert visible_ruin(st.presenter.art, next) == prior
+        check_model_slots(st.presenter.art)
+        st.prepare(app)?
+        assert visible_ruin(st.presenter.art, next) == next
+        check_model_slots(st.presenter.art)
+        prior = next
         // Reloading a world at an earlier stage must restore the correct
         // appearance without holding the superseded art alive.
         app.game.reset(sim.World.new(7))
@@ -1444,6 +1479,7 @@ test "restoration: a live map refreshes at stage boundaries without a new world"
         assert st.studio.bank.complete_ruin(bare) && st.presenter.art.effects(bare).is_some()
         assert st.studio.bank.ruin(prior).is_none() && st.presenter.art.effects(prior).is_none()
         assert st.studio.bank.progress() == before
+        check_model_slots(st.presenter.art)
         st.ctx.check()?
         st.ctx.close()
     }
@@ -1658,6 +1694,13 @@ test "restoration: both views select the landmark and the preview shows the actu
         let .Some(id) = g.world.dig_site(node) else { fail std.NotFound {} }
         let gate = g.world.flags[g.world.buildings[id].flag].node
         assert g.world.buildings[id].node == yard && preview.entrance == .Some(gate)
+        let need = sim.WareSupplyDiagnosis {
+            ware: .Stone, is_food_group: false, here: 0, incoming: 0, missing: 1, waiting_ticks: 100, issue: .StockUnavailable
+        }
+        let row = sim.SettlementIssue { severity: .Medium, target_node: yard, kind: .StockShortage { building: id, need } }
+        let label = place_label(g, row.target_node)
+        let .Some(landmark) = g.world.ruins.at(node) else { fail std.NotFound {} }
+        assert label.contains(landmark.name) && issue_lines(g, row).0.contains(label)
         assert g.tool == .Road && g.road_start == .Some(gate)
         assert g.pick(g.screen_of(gate)) == .Some(gate)
         press(mut g, .Escape)
@@ -1725,6 +1768,42 @@ test "restoration: walk retires old tower geometry and keeps other GPU buffers" 
             assert bytes > 0 && tris > 0
             std.sys.Stdio.write_out("Tower walk $state   $tris triangles, $bytes bytes in $ms ms\n")?
         }
+        st.ctx.check()?
+        st.ctx.close()
+    }
+}
+
+@tag("gpu")
+test "restoration: retiring the first landmark preserves later GPU chunks" {
+    provide { platform.Gpu, std.sys.Host, Clock.Live, SaveStore.Memory } {
+        let st = open_stage(platform.Context.headless(640, 480)?)?
+        let app = app_of("--seed 7 --walk --look-at 56,44 --circle 0,5 --look-up 20")
+        let tower = app.game.world.map.node(56, 44)
+        let harbour = app.game.world.map.node(26, 11)
+        st.show(mut app)?
+        app.game.look_at(harbour)
+        app.game.start_walking()
+        assert app.game.circle(-45.0, .Some(3.2))
+        st.show(mut app)?
+        let .Some(frame) = st.presenter.frame.walk else { fail std.NotFound {} }
+        let ids = [d.mesh_id for d in frame.draws if d.pass == .Ruins && d.node == .Some(harbour)]
+        assert !ids.is_empty()
+        let .Some(saved) = st.studio.trails[0].models.slices[ids[0]] else { fail std.NotFound {} }
+        assert app.game.order(.DiscoverRuin(tower))
+        assert app.game.order(.PlaceBuilding { kind: .DigSite, node: tower })
+        app.game.look_at(tower)
+        app.game.start_walking()
+        assert app.game.circle(0.0, .Some(5.0))
+        st.show(mut app)?
+        let store = st.studio.trails[0].models
+        for id in ids {
+            let .Some(slice) = store.slices[id] else { fail std.NotFound {} }
+            assert slice.chunk + 1 == saved.chunk && slice.chunk < store.chunks.len()
+        }
+        app.game.look_at(harbour)
+        app.game.start_walking()
+        assert app.game.circle(-45.0, .Some(3.2))
+        st.show(mut app)?
         st.ctx.check()?
         st.ctx.close()
     }

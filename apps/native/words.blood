@@ -306,11 +306,7 @@ priv fn activity(g: Game, id: u32) -> str {
 
 /// Two lines of the Works Office about an issue: what and where, then the figures.
 pub fn issue_lines(g: Game, issue: sim.SettlementIssue) -> (str, str) {
-    let site: fn(Game, u32) -> str = { game, id =>
-        let b = game.world.buildings[id]
-        let p = game.world.map.xy(if b.dig is .Some(dig) { dig.ruin } else { b.node })
-        "${building_name(game, id)} (${p.0},${p.1})"
-    }
+    let site: fn(Game, u32) -> str = { game, id => place_label(game, game.world.buildings[id].node) }
     let amounts: fn(sim.WareSupplyDiagnosis) -> str = { d => "${d.here} here, ${d.incoming} incoming, ${d.missing} missing" }
     match issue.kind {
         .DisconnectedSite(building) => ("DISCONNECTED  ${site(g, building)}", "Its flag is not connected to any storehouse")
