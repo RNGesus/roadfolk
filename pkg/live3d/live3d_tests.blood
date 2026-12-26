@@ -947,6 +947,32 @@ test "restoration: work platforms have matching feet and the palette has no exca
     }
 }
 
+priv fn boulder_top(g: Geo, apex: math.Vec3) -> bool {
+    g.vertices.any({ v =>
+        (v.nw == Grain.Basalt.code() || v.nw == Grain.ChippedBasalt.code()) && position(v).distance(apex) < 0.8
+    })
+}
+
+test "restoration: cleared shrine rubble no longer blocks the walk" {
+    let found = colliders(.Shrine)
+    let work = colliders(.Shrine, sim.Restoration { working: true })
+    let open = colliders(.Shrine, sim.Restoration { finished: 1 })
+    let before = shrine({ _ => 0.0 }, 0)
+    let after = shrine({ _ => 0.0 }, 1)
+    for (p, _, top, _) in SHRINE_BOULDERS {
+        let c = shrine_point(p)
+        assert found.any({ pair => pair.0 == c }) && work.any({ pair => pair.0 == c })
+        assert open.all({ pair => pair.0.distance(c) > pair.1 })
+        let apex = c.extend(top)
+        assert boulder_top(before.geo, apex) && !boulder_top(after.geo, apex)
+    }
+    assert open.len() + SHRINE_BOULDERS.len() == found.len()
+    assert open.all({ pair => found.contains(pair) })
+    for tier in 2u8..=sim.DIG_TIER_COUNT {
+        assert colliders(.Shrine, sim.Restoration { finished: tier }) == open
+    }
+}
+
 priv fn test_slope(p: math.Vec2) -> f32 { p.x * 0.13 - p.y * 0.04 }
 
 test "portal walk, map and sloped meshes match Rust" {

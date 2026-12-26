@@ -767,6 +767,10 @@ to start the third. Complete each stage in order at the same ruin.
 | Shrine | Clear the gateway | Mend the wall and arch | Light the door seal |
 | Stone ring | Clear the grounds | Raise the fallen stones | Align the capstones |
 
+The five loose boulders outside the shrine leave with the first repair. The flanking
+outcrops and the tree ledge stay. Walkers can cross the cleared ground as soon as the
+new model appears, including when a saved project resumes.
+
 **Portals.** Finishing the first stage lights the crystal in the ground beside the stonework
 and opens an upright oval above it. The first such repair anywhere opens the headquarters arch.
 Only the player travels. Carriers, goods and donkeys keep to the roads. The walk graph and
