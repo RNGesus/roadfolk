@@ -60,7 +60,9 @@ priv fn open_show(mut tab: Tab, width: u32, height: u32, dpi: f32, argv: [u8]) -
         let is_capture = args.mode() is .Screenshot | .Bench
         try {
             if is_review { return .Some(.Review(native.ReviewSession.open(move args)?)) }
-            let session = native.Session.open(move args, true)?
+            // Capture frame one must already be on foot when requested.
+            // Only interactive sessions build the walk across several frames.
+            let session = native.Session.open(move args, !is_capture)?
             if is_capture { session.finish_loading()? }
             .Some(.Game(session))
         } catch { platform.Error { .. } | assets.Error { .. } | std.sys.IoError { .. } | native.BadScene { .. } => .None }

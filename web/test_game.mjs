@@ -113,6 +113,20 @@ const cases = {
     check();
     return search + " leaves the browser's saves alone";
   },
+  async walkCapture({ wasm }) {
+    const search = "?seed=7&walk&look-at=56,44&circle=0,5&look-up=20&dig-stage=3,4&screenshot=x";
+    const { slots, check } = lockedSlots(search);
+    let walkDrawn = false;
+    const record = ([call, location]) => {
+      if (call === "uniform1fv" && location?.name === "Strength") walkDrawn = true;
+    };
+    const page = await openPage(search, { wasm, slots, record });
+    page.next();
+    assert(walkDrawn, "fixed-step capture must start on foot on the first frame");
+    page.leave();
+    check();
+    return search + " starts on foot on the first frame";
+  },
   // The comparison sheet, not the menu. A painting that can't be had doesn't stop it.
   async lineup({ wasm, search, wanted, missing = [] }) {
     const { slots, check } = lockedSlots(search);
@@ -179,7 +193,7 @@ if (!isMainThread) {
         "--emit", "cdylib", "--release", "-o", wasm], { cwd: root, stdio: "inherit" });
     }
     const jobs = [
-      { name: "play" }, { name: "tune" }, { name: "capture", search: "?seed=7&dig-stage=3,4&look-at=56,44&zoom=3" },
+      { name: "play" }, { name: "tune" }, { name: "walkCapture" }, { name: "capture", search: "?seed=7&dig-stage=3,4&look-at=56,44&zoom=3" },
       { name: "lineup", search: "?lineup&kinds=DigSite&zoom=5", wanted: [] },
       { name: "lineup", search: "?lineup&kinds=Bakery,Well&zoom=6", wanted: ["bakery", "well"] },
       { name: "lineup", search: "?lineup&kinds=Bakery,Well&zoom=6", wanted: ["bakery"], missing: ["well"] },
