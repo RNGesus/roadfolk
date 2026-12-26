@@ -1,85 +1,6 @@
-// Diagnostic only. Serve from the checkout root after web-dev.py --once.
-import { assets, open, options, paintings } from '../../web/host.js';
-import { browserBridge } from '../../web/bridge.js';
-import { createPlatform, memoryAccess } from '../../web/rf_webgl2.js';
-
-const batches = 9, repeats = 30;
-const software = /swiftshader|llvmpipe|softpipe|swrast|software rasterizer/i;
-
-// Snapshot the *actual* first parts pass in the Well lineup, not a reconstruction
-// from model data. Repeat in place while the game still owns all the bindings.
-function capture(gl, draw) {
-  const [x, y, width, height] = gl.getParameter(gl.VIEWPORT);
-  if (x || y || gl.getParameter(gl.SAMPLES) > 1 || gl.getVertexAttrib(0, gl.VERTEX_ATTRIB_ARRAY_STRIDE) !== 40)
-    throw new Error('Unexpected parts target or LitVertex layout');
-  const program = gl.getParameter(gl.CURRENT_PROGRAM);
-  const matrix = name => gl.getUniform(program, gl.getUniformLocation(program, name));
-  const matrices = new Float32Array([...matrix('Projection'), ...matrix('Model')]);
-  const vertices = gl.getVertexAttrib(0, gl.VERTEX_ATTRIB_ARRAY_BUFFER_BINDING);
-  const previous = gl.getParameter(gl.ARRAY_BUFFER_BINDING);
-  gl.bindBuffer(gl.ARRAY_BUFFER, vertices);
-  const read = target => {
-    const data = new Uint8Array(gl.getBufferParameter(target, gl.BUFFER_SIZE));
-    gl.getBufferSubData(target, 0, data);
-    return data;
-  };
-  const vertex = read(gl.ARRAY_BUFFER), index = read(gl.ELEMENT_ARRAY_BUFFER);
-  gl.bindBuffer(gl.ARRAY_BUFFER, previous);
-  const reference = new Uint8Array(width * height * 4);
-  const times = [];
-  for (let b = -1; b < batches; b++) {
-    const start = performance.now();
-    for (let i = 0; i < repeats; i++) {
-      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-      draw();
-      gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, reference);
-    }
-    if (b >= 0) times.push((performance.now() - start) / repeats);
-  }
-  if (gl.getError() || gl.isContextLost()) throw new Error('WebGL2 replay failed');
-  return { width, height, matrices, vertex, index, reference, times };
-}
-
-async function well() {
-  const canvas = document.createElement('canvas');
-  const gl = canvas.getContext('webgl2', { alpha: false, stencil: true, antialias: false });
-  const debug = gl?.getExtension('WEBGL_debug_renderer_info');
-  const renderer = debug && gl.getParameter(debug.UNMASKED_RENDERER_WEBGL);
-  if (!renderer || software.test(renderer)) throw new Error(`Need hardware WebGL2: ${renderer}`);
-  const draw = gl.drawElements.bind(gl);
-  let mesh;
-  gl.drawElements = (mode, count, type, offset) => {
-    const run = () => draw(mode, count, type, offset);
-    if (mesh) return run();
-    const shaders = gl.getAttachedShaders(gl.getParameter(gl.CURRENT_PROGRAM));
-    if (!shaders.some(s => gl.getShaderSource(s).includes('surfaceCode'))) return run();
-    if (mode !== gl.TRIANGLES || type !== gl.UNSIGNED_INT || offset) throw new Error('Unexpected index layout');
-    mesh = { ...capture(gl, run), count, renderer };
-  };
-
-  const query = '?lineup&kinds=Well';
-  const files = await Promise.all([...assets, ...paintings(query)].map(async path => {
-    const res = await fetch('../../' + path);
-    if (!res.ok) throw new Error(`Missing ${path}`);
-    return [path, new Uint8Array(await res.arrayBuffer())];
-  }));
-  let exports;
-  const controller = new AbortController();
-  const mem = memoryAccess(() => exports.memory);
-  const platform = createPlatform(canvas, mem);
-  const env = { ...platform.env, ...browserBridge(canvas, mem, false, controller.signal) };
-  const wasm = await fetch('../../target/web/native.wasm');
-  if (!wasm.ok) throw new Error('Run python3 -I tools/web-dev.py --once first');
-  exports = (await WebAssembly.instantiate(await wasm.arrayBuffer(), { env })).instance.exports;
-  const id = open(exports, files, options(query).argv, 1280, 720, 1, platform);
-  exports.roadfolk_close(id);
-  controller.abort();
-  if (!mesh) throw new Error('No Well parts draw');
-  return mesh;
-}
+import { batches, load, repeats, software, well } from './well.js';
 
 const format = 'rgba8unorm';
-const depthStencil = { format: 'depth24plus-stencil8', depthWriteEnabled: true, depthCompare: 'less-equal' };
 const blend = {
   color: { srcFactor: 'zero', dstFactor: 'one-minus-src', operation: 'add' },
   alpha: { srcFactor: 'zero', dstFactor: 'one', operation: 'add' },
@@ -88,6 +9,7 @@ const blend = {
 // With no mesh, run the same state fixtures as native.py. Never resolve IDs.
 async function makePass(device, module, samples, mesh) {
   const shadow = samples === 4;
+  const depthStencil = { format: 'depth24plus-stencil8', depthWriteEnabled: !shadow, depthCompare: 'less-equal' };
   const { width, height } = mesh ?? { width: 65, height: 32 };
   const size = [width, height];
   const pitch = Math.ceil(width * 4 / 256) * 256;
@@ -138,7 +60,7 @@ async function makePass(device, module, samples, mesh) {
       draw.setVertexBuffer(0, vertex);
       draw.setIndexBuffer(index, 'uint32');
       draw.drawIndexed(mesh.count);
-    } else draw.draw(6, 1, first);
+    } else draw.draw(shadow ? 3 : 6, 1, first);
     draw.end();
     encoder.copyTextureToBuffer({ texture: out }, { buffer, bytesPerRow: pitch }, size);
     device.queue.submit([encoder.finish()]);
@@ -182,13 +104,15 @@ async function replay(device, module, mesh) {
   if (gpu.some((v, i) => v !== second[i] || v !== third[i])) throw new Error('Inconsistent WebGPU staging buffers');
   const gl = mesh.reference;
   const diff = [0, 0, 0, 0];
-  let covered = 0, coverageChanges = 0, depthOverOne = 0, changed = 0;
+  let covered = 0, coverageChanges = 0, depthOverOne = 0, maxDepthDelta = 0, changed = 0;
   // post.blood reconstructs depth as (G * 255 + B) / (255 * 255).
   const depth = (bytes, i) => bytes[i + 1] * 255 + bytes[i + 2];
   for (let i = 0; i < gl.length; i += 4) {
     if (gl[i + 3]) covered++;
     if (!!gl[i + 3] !== !!gpu[i + 3]) coverageChanges++;
-    if (Math.abs(depth(gl, i) - depth(gpu, i)) > 1) depthOverOne++;
+    const delta = Math.abs(depth(gl, i) - depth(gpu, i));
+    if (delta > 1) depthOverOne++;
+    maxDepthDelta = Math.max(maxDepthDelta, delta);
     let different = false;
     for (let c = 0; c < 4; c++) {
       if (gl[i + c] !== gpu[i + c]) { diff[c]++; different = true; }
@@ -196,7 +120,7 @@ async function replay(device, module, mesh) {
     if (different) changed++;
   }
   if (!covered || coverageChanges >= covered) throw new Error('Empty or disjoint Well render');
-  return { covered, changed, diff, coverageChanges, depthOverOne, serial, triple };
+  return { gpu, covered, changed, diff, coverageChanges, depthOverOne, maxDepthDelta, serial, triple };
 }
 
 export async function compare() {
@@ -205,18 +129,36 @@ export async function compare() {
   const { vendor, architecture, description, isFallbackAdapter } = adapter.info;
   if (isFallbackAdapter || software.test(`${vendor} ${architecture} ${description}`) || !vendor || vendor === 'google')
     throw new Error(`Need hardware WebGPU: ${vendor} ${architecture} ${description}`);
-  const mesh = await well();
+  const source = await load();
+  const mesh = await well(source);
+  const shader = await (await fetch('parts.wgsl', { cache: 'no-store' })).arrayBuffer();
   const device = await adapter.requestDevice();
+  device.pushErrorScope('validation');
+  let output;
   try {
-    device.pushErrorScope('validation');
-    const module = device.createShaderModule({ code: await (await fetch('parts.wgsl')).text() });
+    const module = device.createShaderModule({ code: new TextDecoder().decode(shader) });
     await checkState(device, module, 1);
     await checkState(device, module, 4);
-    const result = await replay(device, module, mesh);
+    output = await replay(device, module, mesh);
+  } finally {
     const error = await device.popErrorScope();
+    device.destroy();
     if (error) throw new Error(error.message);
-    return { browser: navigator.userAgent, webgpu: { vendor, architecture, description, isFallbackAdapter },
-      webgl: mesh.renderer, width: mesh.width, height: mesh.height, indices: mesh.count,
-      repeats, gl: mesh.times, ...result };
-  } finally { device.destroy(); }
+  }
+  const { gpu, ...result } = output;
+  const second = await well(source, { ...mesh, gpu });
+  const atlasChanged = second.uploads.map((bytes, index) => {
+    const reference = mesh.uploads[index];
+    let pixels = 0;
+    for (let i = 0; i < bytes.length; i += 4) {
+      if ([0, 1, 2, 3].some(c => bytes[i + c] !== reference[i + c])) pixels++;
+    }
+    return pixels;
+  });
+  const hash = async data => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', data)),
+    byte => byte.toString(16).padStart(2, '0')).join('');
+  return { browser: navigator.userAgent, webgpu: { vendor, architecture, description, isFallbackAdapter },
+    wasmSHA256: await hash(source.wasm), wgslSHA256: await hash(shader),
+    webgl: mesh.renderer, width: mesh.width, height: mesh.height, indices: mesh.count,
+    repeats, gl: mesh.times, ...result, atlasChanged };
 }

@@ -53,6 +53,8 @@ local storage, per site address. The game bakes models in stages.
 For repeatable [browser timings](docs/browser-performance.md), run `python3 -I tools/web-dev.py --once`
 then `python3 -I tools/bench-web.py`. The benchmark uses a private Chromium session on the GPU and
 reports WASM transfer, time to the first game frame, and frame pacing on the map and on foot.
+The [WebGPU investigation](docs/webgpu.md) compares a real sprite-baking pass on both APIs
+and explains why the game still uses WebGL 2.
 
 ### Playing on a headless Debian host
 

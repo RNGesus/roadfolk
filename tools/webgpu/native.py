@@ -25,7 +25,7 @@ def check(device, module, samples):
         layout='auto', vertex={'module': module, 'entry_point': 'triangle'},
         fragment={'module': module, 'entry_point': 'shadow' if shadow else 'pack', 'targets': [target]},
         multisample={'count': samples}, depth_stencil={
-            'format': 'depth24plus-stencil8', 'depth_write_enabled': True, 'depth_compare': 'less-equal',
+            'format': 'depth24plus-stencil8', 'depth_write_enabled': not shadow, 'depth_compare': 'less-equal',
         })
     attachment = wgpu.TextureUsage.RENDER_ATTACHMENT
     output = device.create_texture(size=SIZE, format='rgba8unorm', usage=attachment | wgpu.TextureUsage.COPY_SRC)
@@ -42,7 +42,7 @@ def check(device, module, samples):
             'depth_store_op': 'discard', 'stencil_read_only': True,
         })
         render.set_pipeline(pipeline)
-        render.draw(6, first_vertex=i * 6)
+        render.draw(3 if shadow else 6, first_vertex=i * 6)
         render.end()
         encoder.copy_texture_to_buffer({'texture': output}, {'buffer': stage, 'bytes_per_row': PITCH}, SIZE)
         device.queue.submit([encoder.finish()])

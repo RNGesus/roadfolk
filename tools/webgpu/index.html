@@ -7,7 +7,7 @@
   const result = document.getElementById('result');
   try {
     result.textContent = JSON.stringify(await compare(), null, 2);
-    result.dataset.status = 'ok';
+    result.dataset.status = 'completed';
   } catch (error) {
     result.textContent = String(error) + '\n' + error.stack;
     result.dataset.status = 'failed';
