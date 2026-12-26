@@ -149,6 +149,19 @@ priv struct Taken {
     kind: RuinKind
 }
 
+priv fn ruin_footprint(map: Map, node: u32, kind: RuinKind) -> Vec<u32> {
+    let footprint = disc(map, node, kind.radius())
+    if kind == .Shrine {
+        // Keep the rear wall and left shoulder, freeing the unused approach.
+        let c = map.xy(node)
+        footprint.retain { n =>
+            let p = map.xy(n)
+            map.dist(node, n) <= 2 || p.1 + 3 == c.1 || (p.1 + 2 == c.1 && p.0 < c.0)
+        }
+    }
+    footprint
+}
+
 /// `pristine` and `deposits` are the objects and resources the map was generated with.
 priv fn derive_ruins(w: World, pristine: [Object], deposits: [Resource]) -> Ruins {
     let map = w.map
@@ -174,24 +187,21 @@ priv fn derive_ruins(w: World, pristine: [Object], deposits: [Resource]) -> Ruin
     let land = bfs(map, [hq], UNREACHABLE, .None) { n => map.terrain[n] != .Water }
     for ruin in mut list {
         let kind = ruin.kind
-        if land.parent[ruin.node] == UNREACHABLE {
+        let original = ruin.node
+        if land.parent[original] == UNREACHABLE {
             let site = RuinSite { map, pristine, deposits, regions, hq, seed: w.seed, region_id: ruin.region_id, kind }
             if best_ruin_site(site, taken, land.parent) is .Some(replacement) {
                 taken.push(Taken { node: replacement, kind })
-                if !has_sorted(w.found, ruin.node) { ruin.node = replacement }
+                if !has_sorted(w.found, original) { ruin.node = replacement }
             }
         }
-        let node = ruin.node
-        let footprint = disc(map, node, kind.radius())
-        if kind == .Shrine {
-            // Keep the rear wall and left shoulder, freeing the unused approach.
-            let c = map.xy(node)
-            footprint.retain { n =>
-                let p = map.xy(n)
-                map.dist(node, n) <= 2 || p.1 + 3 == c.1 || (p.1 + 2 == c.1 && p.0 < c.0)
-            }
+        ruin.footprint = ruin_footprint(map, ruin.node, kind)
+        // An older settlement may already use the mainland site. The
+        // original island can still be seen and count as a discovery.
+        if ruin.node != original && !yard_clear(w, ruin, planting) {
+            ruin.node = original
+            ruin.footprint = ruin_footprint(map, original, kind)
         }
-        ruin.footprint = footprint
     }
     list.retain { ruin => yard_clear(w, ruin, planting) }
     let nodes = map.len().to_u64()
@@ -347,7 +357,13 @@ priv fn best_ruin_site(s: RuinSite, taken: [Taken], land: [u32]) -> Option<u32> 
         let best: Option<u32> = .None
         let best_score = std.i64.MIN
         for n in 0..s.map.len() {
-            if !land.is_empty() && land[n] == UNREACHABLE { continue }
+            if !land.is_empty() {
+                if land[n] == UNREACHABLE { continue }
+                // Keep replacement sites off every original portal ring
+                // and its neighbours. Crowding a landing can change which
+                // arch wins, even when the arch itself would be clear.
+                if taken.any({ t => s.map.dist(n, t.node) <= s.kind.arch_ring() + t.kind.arch_ring() }) { continue }
+            }
             if !ruin_fits(s, n, RUIN_PASSES[pass], taken) { continue }
             let score = ruin_score(s, n)
             if score >= best_score {

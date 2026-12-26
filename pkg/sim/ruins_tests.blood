@@ -21,6 +21,33 @@ test "restoration access: mainland replacements keep the other landmarks and sur
     }
 }
 
+test "restoration access: a mainland replacement leaves an existing tower portal in place" {
+    // The original shrine at 3084 was on an island. A replacement at
+    // 1000 would crowd the landing of the existing tower at 877.
+    let w = World.new(478)
+    w.apply(.DiscoverRuin(877))?
+    w.apply(.PlaceBuilding { kind: .DigSite, node: 877 })?
+    let .Some(id) = w.dig_site(877) else { fail std.NotFound {} }
+    w.buildings[id].state = .Active
+    let loaded = World.from_bytes(w.to_bytes())?
+    assert loaded.ruins.at(877) is .Some(tower) && tower.arch == .Some(875)
+    assert loaded.portals().len() == 2
+    assert loaded.buildings[id].node == 940 && loaded.flags[loaded.buildings[id].flag].node == 1005
+    assert same_ruins(w.ruins, loaded.ruins)
+}
+
+test "restoration access: an older flag on the mainland keeps the undiscovered island ruin" {
+    let w = World.new(30)
+    assert w.ruins.at(2184) is .Some(tower) && tower.node == 2184
+    w.ruins = Ruins.none()
+    w.apply(.PlaceFlag(2184))?
+    let loaded = World.from_bytes(w.to_bytes())?
+    assert loaded.flag_at(2184).is_some() && loaded.ruins.at(2184).is_none()
+    assert loaded.ruins.all().len() == 5
+    assert loaded.ruins.at(3131) is .Some(r) && r.kind == .Watchtower && r.node == 3131
+    assert same_ruins(loaded.ruins, World.from_bytes(loaded.to_bytes())?.ruins)
+}
+
 test "restoration access: new trees at a harbour landing do not move its arch on reload" {
     let w = World.new(678)
     let before = w.ruins.clone()

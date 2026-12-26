@@ -715,9 +715,11 @@ landscape, the seed and the headquarters, and are never saved:
 
 **Road access.** Water can separate a region from headquarters. After selecting all
 original sites, the generator checks which ones have a dry connection to home. For a
-disconnected landmark it repeats the same search on connected land, keeping the other
-landmarks in place. A forest along the route may still need clearing. Discoveries and
-projects in older saves keep their original centres, even on an island.
+disconnected landmark it repeats the same search on connected land, leaving space
+for the other landmarks and their portals. A forest along the route may still need
+clearing. Discoveries and projects in older saves keep their original centres, even
+on an island. An undiscovered island ruin also stays put if an older settlement
+already occupies the proposed mainland site.
 
 **Names** come from the region root: "the Tower of Hartriren", "the Beacon of Harrola", "the Shrine of Fendola",
 "the Stones of Arra" (seed 7). A map with two lakeshore regions gets two harbour lights; the second ("the Beacon of
