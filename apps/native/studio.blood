@@ -48,6 +48,8 @@ pub struct ModelSheet {
     pub shades: platform.Texture
     priv shelves: Shelves
     priv shade_count: u64 = 0
+    priv freed: Vec<Slot> = []
+    priv freed_shades: Vec<u64> = []
     priv scratch: Vec<u8> = []
 }
 
@@ -164,7 +166,7 @@ priv fn models_of(bank: bake.ModelBank, w: sim.World) -> Vec<bake.ModelKey> {
     for kind in live3d.BAKE_ORDER { keys.push(bake.building_key(kind, w.hq_size())) }
     for i in 0..live3d.NATURE_COUNT { keys.push(.Nature(i)) }
     for r in w.ruins.all() {
-        let key = bake.ruin_key(w, r)
+        let key = bake.ruin_key(w, r).available({ k => bank.complete_ruin(k) })
         if keys.contains(bake.ModelKey.Ruin { key, piece: .None }) { continue }
         keys.push(.Ruin { key, piece: .None })
         if bank.ruin_effects(key) is .Some(effects) { for i in 0..effects.pieces.len() { keys.push(.Ruin { key, piece: .Some(i) }) } }
@@ -188,9 +190,38 @@ priv fn Studio.file_ready(mut st: Studio, ctx: platform.Context, mut art: Art, w
     true
 }
 
+/// Return the obsolete base sprite and shadow to the existing sheets.
+/// Ruin pieces have individual keys, without any pose frames.
+priv fn ModelSheet.recycle(mut m: ModelSheet, mut art: Art, key: bake.RuinKey) {
+    let .Some(fx) = art.effects.remove(key) else { return }
+    for j in 0..=fx.pieces.len() {
+        let id = bake.ModelKey.Ruin { key, piece: if j == 0 { .None } else { .Some(j - 1) } }
+        let .Some(model) = art.models.remove(id) else { continue }
+        let (u, v, _, _) = model.base.uv
+        m.freed.push(Slot {
+            x: (u * m.shelves.width.to_f32()).round().to_u32()
+            y: (v * m.shelves.height.to_f32()).round().to_u32()
+            w: model.facts.width, h: model.facts.height
+        })
+        if model.cast is .Some(c) {
+            let x = (c.corner.x * SHADE_COLUMNS.to_f32()).round().to_u64()
+            let y = (c.corner.y * SHADE_ROWS.to_f32()).round().to_u64()
+            m.freed_shades.push(y * SHADE_COLUMNS + x)
+        }
+    }
+}
+
+priv fn ModelSheet.room(mut m: ModelSheet, w: u32, h: u32) -> Option<Slot> {
+    // Repaired bodies and floating pieces usually keep their original bounds.
+    for i in 0..m.freed.len() {
+        if m.freed[i].w == w && m.freed[i].h == h { return m.freed.try_remove(i) }
+    }
+    m.shelves.place(w, h)
+}
+
 /// Puts a picture on the models' sheet, and its surface map in the same place on the other.
 pub fn ModelSheet.file(mut m: ModelSheet, ctx: platform.Context, w: u32, h: u32, rgba: [u8], surface: Option<Vec<u8>>) -> Option<(f32, f32, f32, f32)> needs { platform.Gpu } fails { platform.Error } {
-    let .Some(slot) = m.shelves.place(w, h) else { return .None }
+    let .Some(slot) = m.room(w, h) else { return .None }
     let (x, y) = (slot.x - GUTTER, slot.y - GUTTER)
     let (wide, high) = (w + 2 * GUTTER, h + 2 * GUTTER)
     pad(w, h, rgba, mut m.scratch)
@@ -214,11 +245,14 @@ pub fn ModelSheet.file_model(mut m: ModelSheet, ctx: platform.Context, mut art: 
     }
     let cast: Option<Cast> = .None
     if s.shadow is .Some(shade) {
-        if m.shade_count == SHADE_COLUMNS * SHADE_ROWS { return false }
-        let (column, row) = (m.shade_count % SHADE_COLUMNS, m.shade_count / SHADE_COLUMNS)
+        let index = if (try m.freed_shades.pop()) is .Ok(free) { free } else {
+            if m.shade_count == SHADE_COLUMNS * SHADE_ROWS { return false }
+            m.shade_count += 1
+            m.shade_count - 1
+        }
+        let (column, row) = (index % SHADE_COLUMNS, index / SHADE_COLUMNS)
         ctx.update_texture(m.shades, (column * sunlight.WIDTH).to_u32(), (row * sunlight.SIDE).to_u32(), sunlight.WIDTH.to_u32(), sunlight.SIDE.to_u32(), shade.pixels)?
         cast = .Some(Cast { shade: sunlight.Shade { pixels: [], half: shade.half }, corner: math.Vec2 { x: column.to_f32() / SHADE_COLUMNS.to_f32(), y: row.to_f32() / SHADE_ROWS.to_f32() } })
-        m.shade_count += 1
     }
     art.put(key, Model { base: Image { sheet: .Models, uv, size, at }, frames, cast, weathers: s.surface_rgba.is_some(), facts: facts_of(s) })
     true
@@ -247,6 +281,7 @@ pub fn Studio.refresh(mut st: Studio, ctx: platform.Context) needs { platform.Gp
 
 /// Files the models of `w` that are there, on larger sheets if these are full.
 priv fn Studio.file_models(mut st: Studio, ctx: platform.Context, mut art: Art, w: sim.World) needs { platform.Gpu } fails { platform.Error } {
+    for key in st.bank.retire_ruins(w) { st.sheet.recycle(mut art, key) }
     if st.file_ready(ctx, mut art, w)? { return }
     let is_first = true
     loop {
@@ -255,6 +290,8 @@ priv fn Studio.file_models(mut st: Studio, ctx: platform.Context, mut art: Art, 
         is_first = false
         st.sheet.shelves = Shelves { width: SHEET_W, height: rows }
         st.sheet.shade_count = 0
+        st.sheet.freed.clear()
+        st.sheet.freed_shades.clear()
         ctx.destroy_texture(st.sheet.models)
         ctx.destroy_texture(st.sheet.surfaces)
         st.sheet.models = empty_sheet(ctx, SHEET_W, rows, SMOOTH)?

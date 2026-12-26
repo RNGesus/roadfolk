@@ -1431,11 +1431,19 @@ test "restoration: a live map refreshes at stage boundaries without a new world"
             assert visible_ruin(st.presenter.art, key) == key
             st.show(mut app)?
             let baked = st.studio.bank.progress()
-            assert baked.0 == baked.1 && baked.0 > before.0
+            assert baked.0 == baked.1 && baked.0 <= before.0
+            assert st.studio.bank.ruin(prior).is_none() && st.presenter.art.effects(prior).is_none()
             st.studio.follow(mut st.ctx, mut st.presenter.art, app.game)?
             assert st.studio.bank.progress() == baked
             prior = key
         }
+        // Reloading a world at an earlier stage must restore the correct
+        // appearance without holding the superseded art alive.
+        app.game.reset(sim.World.new(7))
+        st.prepare(app)?
+        assert st.studio.bank.complete_ruin(bare) && st.presenter.art.effects(bare).is_some()
+        assert st.studio.bank.ruin(prior).is_none() && st.presenter.art.effects(prior).is_none()
+        assert st.studio.bank.progress() == before
         st.ctx.check()?
         st.ctx.close()
     }
@@ -1668,5 +1676,56 @@ test "restoration: bills lie in seven, five and seven piles at the supply yard" 
         assert f.slots.len() == bill.total().to_u64()
         assert f.slots.count({ s => s.level == 0 }) == piles
         assert f.slots.all({ s => s.present && s.level < 4 })
+    }
+}
+
+@tag("gpu")
+test "restoration: walk retires old tower geometry and keeps other GPU buffers" {
+    provide { platform.Gpu, std.sys.Host, Clock.Live, SaveStore.Memory } {
+        let st = open_stage(platform.Context.headless(640, 480)?)?
+        let app = app_of("--seed 7 --walk --look-at 56,44 --circle 0,5 --look-up 20")
+        let tower = app.game.world.map.node(56, 44)
+        let previous: Vec<u64> = []
+        let terrain: Option<Slice> = .None
+        for state in 0u8..=6 {
+            if state == 1 {
+                assert app.game.order(.DiscoverRuin(tower))
+                assert app.game.order(.PlaceBuilding { kind: .DigSite, node: tower })
+            }
+            if state > 0 {
+                let .Some(id) = app.game.world.dig_site(tower) else { fail std.NotFound {} }
+                app.game.world.buildings[id].dig = .Some(sim.Dig { ruin: tower, tier: (state + 1) / 2 })
+                app.game.world.buildings[id].state = if state % 2 == 0 { .Active } else { .Construction { delivered: sim.NO_STOCK, progress: 0 } }
+            }
+            let start = platform.now_ns()
+            st.show(mut app)?
+            st.ctx.finish()
+            let ms = (platform.now_ns() - start) / 1000000
+            let models = app.game.treks[0].scene.models
+            let gpu = st.studio.trails[0].models
+            if state == 0 { terrain = gpu.slices[1] }
+            assert terrain.is_some() && gpu.slices[1] == terrain
+            for id in previous {
+                assert models.meshes[id].vertices.is_empty() && models.meshes[id].indices.is_empty()
+                assert gpu.slices[id].is_none()
+            }
+            let .Some(frame) = st.presenter.frame.walk else { fail std.NotFound {} }
+            let bytes: u64 = 0
+            let tris: u64 = 0
+            previous.clear()
+            for d in frame.draws {
+                if d.pass == .Ruins && d.node == .Some(tower) {
+                    let mesh = models.meshes[d.mesh_id]
+                    assert gpu.slices[d.mesh_id].is_some()
+                    bytes += mesh.vertices.len() * 40 + mesh.indices.len() * 4
+                    tris += mesh.indices.len() / 3
+                    previous.push(d.mesh_id)
+                }
+            }
+            assert bytes > 0 && tris > 0
+            std.sys.Stdio.write_out("Tower walk $state   $tris triangles, $bytes bytes in $ms ms\n")?
+        }
+        st.ctx.check()?
+        st.ctx.close()
     }
 }

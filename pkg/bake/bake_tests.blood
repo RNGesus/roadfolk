@@ -255,18 +255,31 @@ test "restoration: a live map requests only changed landmarks and reuses a compl
             let .Some(r) = world.ruins.at(node) else { fail std.NotFound {} }
             let key = ruin_key(world, r)
             assert key.stage == world.restoration(node)
+            let start = platform.now_ns()
             bank.want_ruin(key)
             let pending = bank.progress()
             bank.want_ruin(key)
-            assert bank.progress() == pending
+            assert bank.progress() == pending && bank.retire_ruins(world).is_empty()
             bank.finish_baking(mut ctx)?
-            let .Some(body) = bank.ruin(key) else { fail std.NotFound {} }
-            let hash = pixel_hash(body.rgba)
-            assert !hashes.contains(hash)
-            hashes.push(hash)
+            ctx.finish()
+            let elapsed = (platform.now_ns() - start) / 1000000
+            let retired = bank.retire_ruins(world)
+            assert retired.len() == (if state == 0 { 0 } else { 1 })
+            assert bank.complete_ruin(key) && bank.effects.len() == 1
             let .Some(fx) = bank.ruin_effects(key) else { fail std.NotFound {} }
-            for i in 0..fx.pieces.len() { assert bank.ruin(key, .Some(i)).is_some() }
             let count = fx.pieces.len()
+            let bytes: u64 = 0
+            let hash: u64 = 0
+            for i in 0..=count {
+                let .Some(s) = bank.ruin(key, if i == 0 { .None } else { .Some(i - 1) }) else { fail std.NotFound {} }
+                bytes += s.rgba.len()
+                if s.surface_rgba is .Some(surface) { bytes += surface.len() }
+                if s.shadow is .Some(shade) { bytes += shade.pixels.len() }
+                hash = hash.wrapping_mul(31).wrapping_add(pixel_hash(s.rgba))
+            }
+            assert bank.sprites.len() == count + 1 && !hashes.contains(hash)
+            hashes.push(hash)
+            std.sys.Stdio.write_out("Tower map $state   ${count + 1} sprites, $bytes bytes in $elapsed ms\n")?
             let ready = bank.take_ready()
             assert ready.len() == 1 + count
             assert ready.all({ id => id is .Ruin { key: baked, .. } && baked == key })

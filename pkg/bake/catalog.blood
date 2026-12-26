@@ -116,6 +116,47 @@ pub fn ModelBank.want_ruins(mut bank: ModelBank, world: sim.World) {
     for ruin in world.ruins.all() { bank.want_ruin(ruin_key(world, ruin)) }
 }
 
+/// A complete body and all its pieces must be ready before an upload
+/// can replace the last stage. A sheet repack uses this same choice.
+pub fn RuinKey.available(wanted: RuinKey, complete: RuinKey -> bool) -> RuinKey {
+    let key = wanted
+    loop {
+        if complete(key) { return key }
+        if key.stage.working { key.stage.working = false }
+        else if key.stage.finished > 0 {
+            key.stage.finished -= 1
+            key.stage.working = true
+        } else { return wanted }
+    }
+}
+
+pub fn ModelBank.complete_ruin(bank: ModelBank, key: RuinKey) -> bool {
+    if !bank.sprites.contains(.Ruin { key, piece: .None }) { return false }
+    let .Some(fx) = bank.effects.get_view(key) else { return false }
+    for i in 0..fx.pieces.len() {
+        if !bank.sprites.contains(.Ruin { key, piece: .Some(i) }) { return false }
+    }
+    true
+}
+
+/// Once the queue has drained, keep only the current world's landmarks.
+/// Removing an entry during a bake would move the active job in `order`.
+pub fn ModelBank.retire_ruins(mut bank: ModelBank, world: sim.World) -> Vec<RuinKey> {
+    if bank.sprites.len() != bank.order.len() { return [] }
+    let keep = [ruin_key(world, r) for r in world.ruins.all()]
+    let retired = [k for k in bank.effects.keys_view() if !keep.contains(k)]
+    if retired.is_empty() { return retired }
+    for key in retired {
+        if bank.effects.remove(key) is .Some(fx) {
+            let _ = bank.sprites.remove(.Ruin { key, piece: .None })
+            for i in 0..fx.pieces.len() { let _ = bank.sprites.remove(.Ruin { key, piece: .Some(i) }) }
+        }
+    }
+    bank.order.retain { id => !(id is .Ruin { key, .. } && retired.contains(key)) }
+    bank.ready.retain { id => !(id is .Ruin { key, .. } && retired.contains(key)) }
+    retired
+}
+
 pub fn ModelBank.queue_for_world(mut bank: ModelBank, world: sim.World) {
     bank.queue_all_buildings(world.hq_size())
     for key in [ModelKey.Arch, .Oval, .Dormant] { enqueue(mut bank, key) }

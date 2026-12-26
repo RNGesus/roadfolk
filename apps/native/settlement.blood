@@ -382,20 +382,14 @@ priv fn Frame.add_portals(mut f: Frame, g: Game) {
 /// Keep the last complete landmark until the baker has the new stone and
 /// every moving piece. Never pair a crown with a different stage's motion.
 priv fn visible_ruin(art: Art, wanted: bake.RuinKey) -> bake.RuinKey {
-    let key = wanted
-    loop {
-        if art.model(.Ruin { key, piece: .None }).is_some() && art.effects(key) is .Some(fx) {
-            let ready = for i in 0..fx.pieces.len() {
-                if !art.has(.Ruin { key, piece: .Some(i) }) { break false }
-            } else { true }
-            if ready { return key }
+    wanted.available({ key =>
+        if !art.has(.Ruin { key, piece: .None }) { return false }
+        let .Some(fx) = art.effects(key) else { return false }
+        for i in 0..fx.pieces.len() {
+            if !art.has(.Ruin { key, piece: .Some(i) }) { return false }
         }
-        if key.stage.working { key.stage.working = false }
-        else if key.stage.finished > 0 {
-            key.stage.finished -= 1
-            key.stage.working = true
-        } else { return wanted }
-    }
+        true
+    })
 }
 
 /// A portal, or a ruin: the stone, the pieces that float over it, and its glow and vapour.

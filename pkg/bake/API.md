@@ -20,3 +20,8 @@ Use `portal_key(art)` for `.Arch`, `.Oval` and `.Dormant`. For landmarks use `ru
 `sprite.place(node, zoom)` and `bank.preview(kind, node, zoom)` align the origin with the screen-space node. Sort on `ground`. Use `footprint(world, kind, node_id)` for occupied nodes and validity. `bank.icon(kind, corner, room)` fits the full image into a palette slot. Both helpers return no placement for a pending bake. Mill placement is always available and uses the live texture.
 
 Supply the bytes of `assets/buildings/mill3d/linen.png` to `MillRenderer.new(mut ctx, linen_png)?`. Call `mill.render(mut ctx, node, zoom, sail_angle, light, condition)?` with radians, a `sunlight.Light` and optional material condition. The frame exposes a resolved white ground mask and a resolved body with separate placements. Apply the frame's dusk tint to the body. Both textures have their bottom row first and MSAA edge colours are premultiplied. Flip V for a top-down quad. Flush each composite before rendering another mill or resizing. The next render reuses the targets. Rebind the frontend pass and its GPU state after baking or drawing the mill. Use `mill_apron()` for the static underlay and `mill_approach(node, zoom, flag)` for the entrance path. Call `mill.destroy(mut ctx)` at shutdown.
+
+A change to the supply yard's stage requests a new `RuinKey`. Call `want_ruins(world)`
+again after a project starts or finishes. Use `key.available` to display the last complete
+set of stone and floating pieces during a bake. Once the queue drains,
+`retire_ruins(world)` returns obsolete keys so the uploader can reuse their atlas slots.

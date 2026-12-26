@@ -97,8 +97,26 @@ priv struct Landmark {
     effects: live3d.RuinModel
 }
 
+priv fn discard_stone(mut bank: Models, ids: ModelIds) {
+    bank.meshes[ids.mesh] = Mesh {}
+    if ids.ink is .Some(id) { bank.meshes[id] = Mesh {} }
+}
+
 priv fn Models.landmark(mut bank: Models, key: LandmarkKey, map: Option<view sim.Map>, frame: math.Mat4) -> u64 {
-    for i in 0..bank.landmarks.len() { if bank.landmarks[i].key == key { return i } }
+    for i in 0..bank.landmarks.len() {
+        let old = bank.landmarks[i].key
+        if old == key { return i }
+        // Only one version can stand on this node. Flat studies have no
+        // node and may deliberately show several versions side by side.
+        if key.node.is_some() && old.node == key.node {
+            if bank.landmarks.try_remove(i) is .Some(previous) {
+                bank.retired_landmarks.push(previous.body.mesh)
+                discard_stone(mut bank, previous.body)
+                for ids in previous.pieces { discard_stone(mut bank, ids) }
+            }
+            break
+        }
+    }
     let z = frame.w_axis.z
     let m = if map is .Some(land) {
         live3d.ruin_on_ground(key.kind, key.variant,
