@@ -1027,6 +1027,7 @@ test "restoration: a superseded repair cannot replace a visible landmark" {
     let .Some(id) = w.dig_site(tower) else { fail std.NotFound {} }
     for _ in 0..12 { assert !s.step_restoration(w) }
     let during = s.frame(w, camera, input)
+    assert s.obstacles.ruins.any({ r => r.node == tower && !r.stage.working && r.stage.finished == 0 })
     assert ids == [d.mesh_id for d in during.draws if d.pass == .Ruins && d.node == .Some(tower)]
     w.buildings[id].state = .Active
     assert !s.step_restoration(w)
@@ -1038,6 +1039,7 @@ test "restoration: a superseded repair cannot replace a visible landmark" {
     }
     assert steps > 12 && s.models.retired_landmarks.len() == 1
     let final = s.frame(w, camera, input)
+    assert s.obstacles.ruins.any({ r => r.node == tower && !r.stage.working && r.stage.finished == 1 })
     let after = [d.mesh_id for d in final.draws if d.pass == .Ruins && d.node == .Some(tower)]
     assert !after.is_empty() && s.step_restoration(w)
     for old in ids { assert s.models.meshes[old].indices.is_empty() }

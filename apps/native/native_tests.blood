@@ -1190,11 +1190,11 @@ test "a warmed frame of the settlement allocates nothing" {
         // Exercise the full set of sprite slots without rebaking them for an
         // allocation check. Pixel readback below uses the real GPU bakes.
         st.presenter.art = blank_art(app.game.world)
-        for _ in 0..6 { st.play(mut app, CAPTURE_STEP, true)? }
+        for _ in 0..6 { st.play(mut app, CAPTURE_STEP, .Live)? }
         // Between ticks, which are the simulation's own business: it looks for paths on the heap. The
         // animals in their pens have a mind of their own too, so nothing but the picture moves here.
         app.game.run(.Pause)
-        st.play(mut app, 0.0, true)?
+        st.play(mut app, 0.0, .Live)?
         let sails = st.presenter.frame.mills.len()
         for _ in 0..10 { draw_warm_frame(mut st, mut app, CAPTURE_STEP)? }
         assert sails == 1 && st.presenter.frame.sprites.vertices.len() > 1000 && st.presenter.frame.hud.vertices.len() > 1000
@@ -1256,7 +1256,7 @@ priv fn changed(a: [u8], b: [u8]) -> u64 {
 
 /// Plays a frame and returns its picture.
 priv fn picture_of_next(mut st: Stage, mut app: App) -> Vec<u8> needs { platform.Gpu, std.sys.Fs, SaveStore, Clock } fails { platform.Error, assets.Error } {
-    st.play(mut app, CAPTURE_STEP, false)?
+    st.play(mut app, CAPTURE_STEP, .Offline)?
     let pixels: Vec<u8> = []
     let _ = st.ctx.read_framebuffer_rgba(mut pixels)?
     pixels
@@ -1290,7 +1290,7 @@ test "pictures: models and figures only, from a folder without a single painting
         for kind in sim.KINDS { assert st.presenter.art.portrait(kind, app.game.world.hq_size()).is_some() }
         // The reference tick needs 100 updates, but only the last needs drawing.
         for _ in 0..99 { app.update(CAPTURE_STEP, false) }
-        st.play(mut app, CAPTURE_STEP, false)?
+        st.play(mut app, CAPTURE_STEP, .Offline)?
         assert app.game.world.tick == 12033 && sim.hex16(app.game.world.checksum()) == "0096a7961617d991"
         let plain = picture_of_next(mut st, mut app)?
         let map = shades(plain, 1600, 44, 970)
@@ -1322,7 +1322,7 @@ test "pictures: models and figures only, from a folder without a single painting
         app.game.view.zoom = 1.0
         let home = app.game.world.buildings.len()
         for i in 1..home { if app.game.world.buildings[i].is_active() { app.game.world.buildings[i].kind = .Mill } }
-        st.play(mut app, 0.0, false)?
+        st.play(mut app, 0.0, .Offline)?
         assert st.presenter.frame.mills.len() > 3 && st.studio.mill_page.is_some()
 
         // Another map gets its own ground, and leaves nothing of the last one behind.
@@ -1347,7 +1347,7 @@ test "loading: the game runs while its models are made, and shows a panel before
             st.studio.work(mut st.ctx, mut st.presenter.art, app.game.world, 0.05)?
             assert st.studio.is_working(st.presenter.art) && st.presenter.art.progress > last
             last = st.presenter.art.progress
-            st.play(mut app, CAPTURE_STEP, false)?
+            st.play(mut app, CAPTURE_STEP, .Offline)?
         }
         assert last < 1.0 && app.game.world.tick > 0
         let before = picture_of_next(mut st, mut app)?
@@ -1450,9 +1450,11 @@ test "restoration: a live map refreshes at stage boundaries without a new world"
             // The walk has its own terrain-fitted model. Don't also pay
             // for the map model while it is off screen.
             app.game.on_foot = true
+            app.game.palette_open = working
             st.studio.follow(mut st.ctx, mut st.presenter.art, app.game)?
             assert st.studio.bank.ruin_effects(key).is_none()
             app.game.on_foot = false
+            app.game.palette_open = false
             st.studio.follow(mut st.ctx, mut st.presenter.art, app.game)?
             assert key.stage.working == working && key != prior
             assert visible_ruin(st.presenter.art, key) == prior
@@ -1481,7 +1483,13 @@ test "restoration: a live map refreshes at stage boundaries without a new world"
         st.prepare(app)?
         assert visible_ruin(st.presenter.art, next) == next
         check_model_slots(st.presenter.art)
-        prior = next
+        // A fixed-step web capture shows a completed repair, including
+        // all moving pieces, on the very next frame.
+        app.game.world.buildings[id].dig = .Some(sim.Dig { ruin: tower, tier: 3 })
+        let .Some(finished) = app.game.world.ruins.at(tower) else { fail std.NotFound {} }
+        prior = bake.ruin_key(app.game.world, finished)
+        st.play(mut app, CAPTURE_STEP, .WebCapture)?
+        assert visible_ruin(st.presenter.art, prior) == prior && st.studio.bank.complete_ruin(prior)
         // Reloading a world at an earlier stage must restore the correct
         // appearance without holding the superseded art alive.
         app.game.reset(sim.World.new(7))
@@ -1788,6 +1796,38 @@ test "restoration: walk retires old tower geometry and keeps other GPU buffers" 
             assert bytes > 0 && tris > 0
             std.sys.Stdio.write_out("Tower walk $state   $tris triangles, $bytes bytes in $ms ms, $steps steps, longest ${longest / 1000} us\n")?
         }
+        st.ctx.check()?
+        st.ctx.close()
+    }
+}
+
+@tag("gpu")
+test "restoration: live frames keep the old tower until its replacement is complete" {
+    provide { platform.Gpu, std.sys.Host, Clock.Live, SaveStore.Memory } {
+        let st = open_stage(platform.Context.headless(480, 320)?)?
+        let app = app_of("--seed 7 --walk --look-at 56,44 --circle 0,5 --look-up 20")
+        let tower = app.game.world.map.node(56, 44)
+        app.game.run(.Pause)
+        st.play(mut app, CAPTURE_STEP, .Live)?
+        let .Some(first) = st.presenter.frame.walk else { fail std.NotFound {} }
+        let old = [d.mesh_id for d in first.draws if d.pass == .Ruins && d.node == .Some(tower)]
+        assert !old.is_empty() && app.game.order(.DiscoverRuin(tower))
+        assert app.game.order(.PlaceBuilding { kind: .DigSite, node: tower })
+        st.play(mut app, CAPTURE_STEP, .Live)?
+        let .Some(interim) = st.presenter.frame.walk else { fail std.NotFound {} }
+        assert old == [d.mesh_id for d in interim.draws if d.pass == .Ruins && d.node == .Some(tower)]
+        // An existing walk continues preparing in the background on the map.
+        app.game.stop_walking()
+        st.presenter.art = blank_art(app.game.world)
+        for _ in 0..1000 {
+            st.play(mut app, CAPTURE_STEP, .Live)?
+            if !app.game.treks[0].scene.models.retired_landmarks.is_empty() { break }
+        }
+        assert app.game.treks[0].scene.models.retired_landmarks.len() == 1
+        app.game.look_at(tower)
+        app.game.start_walking()
+        st.play(mut app, CAPTURE_STEP, .Live)?
+        for id in old { assert st.studio.trails[0].models.slices[id].is_none() }
         st.ctx.check()?
         st.ctx.close()
     }

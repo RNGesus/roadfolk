@@ -185,7 +185,7 @@ pub fn WalkScene.mesh(s: WalkScene, f: WalkFrame, id: u64) -> view Mesh {
 /// Rebuild world-space geometry only for layout edits. Heights alone change
 /// during construction, and tree growth and work phases are read at draw time.
 pub fn WalkScene.sync(mut s: WalkScene, world: sim.World) {
-    refresh_ruins(mut s.obstacles, world)
+    refresh_ruins(mut s.obstacles, world, .Some(s.models))
     let key = layout_signature(world)
     if s.revision == 0 || s.layout.key != key {
         let build = LayoutBuild.new(world, s.obstacles, key)

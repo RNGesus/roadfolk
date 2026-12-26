@@ -310,7 +310,7 @@ pub fn Studio.follow(mut st: Studio, mut ctx: platform.Context, mut art: Art, g:
     if st.world_seen == .Some(state) { return }
     // Don't build a second, flat-ground version during a repair on foot.
     if st.world_seen is .Some((map, _)) {
-        if g.on_foot && !g.palette_open && map == g.map_revision { return }
+        if g.on_foot && map == g.map_revision { return }
     }
     st.world_seen = .Some(state)
     if st.parts.is_empty() { st.bank.queue_for_world(g.world) } else { st.bank.want_ruins(g.world) }
@@ -318,6 +318,16 @@ pub fn Studio.follow(mut st: Studio, mut ctx: platform.Context, mut art: Art, g:
         let key = bake.ruin_key(g.world, r)
         if art.effects(key).is_none() && st.bank.ruin_effects(key) is .Some(e) { art.put_effects(key, live3d.MapEffects { accent: e.accent, halos: e.halos.clone(), mist: e.mist.clone(), pieces: e.pieces.clone() }) }
     }
+    st.file_models(ctx, mut art, g.world)?
+    st.refresh(ctx)?
+}
+
+/// Fixed-clock captures start fully prepared. If the simulated work
+/// finishes during the capture, render the change on that exact frame.
+pub fn Studio.capture_changes(mut st: Studio, mut ctx: platform.Context, mut art: Art, g: Game) needs { platform.Gpu } fails { platform.Error } {
+    if st.world_seen.is_none() || st.world_seen == .Some((g.map_revision, landmark_state(g.world))) { return }
+    st.follow(mut ctx, mut art, g)?
+    st.bank.finish_baking(mut ctx)?
     st.file_models(ctx, mut art, g.world)?
     st.refresh(ctx)?
 }

@@ -91,11 +91,19 @@ pub fn Obstacles.new(world: sim.World) -> Obstacles {
 
 /// Keep the terrain-fitted collision circles until a project starts or finishes.
 /// Building counts alone miss tier changes at an existing yard.
-priv fn refresh_ruins(mut o: Obstacles, world: sim.World) {
+priv fn refresh_ruins(mut o: Obstacles, world: sim.World, models: Option<view Models> = .None) {
     let ruins = world.ruins.all()
     for i in 0..ruins.len() {
         let ruin = ruins[i]
         let stage = world.restoration(ruin.node)
+        // Keep feet and raised stones solid only while their model is visible.
+        if models is .Some(bank) {
+            if bank.defer_repairs {
+                for l in bank.landmarks {
+                    if l.key.node == .Some(ruin.node) { stage = l.key.stage; break }
+                }
+            }
+        }
         if i < o.ruins.len() && o.ruins[i].node == ruin.node && o.ruins[i].stage == stage { continue }
         let center = point(world.map, ruin.node)
         let circles = live3d.ruin_colliders(world.map, ruin, stage)
