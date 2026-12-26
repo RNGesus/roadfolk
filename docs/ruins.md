@@ -824,7 +824,9 @@ stages every ruin with room for a yard and disables saving, including with `--co
 
 [The native checks](../README.md#testing) include `--dig-test` and `--portal-test`.
 [Three pre-restoration saves](../fixtures/restoration/) from `5076153` check completed tiers,
-real delivery routes and byte-for-byte compatibility. The [old excavation studies](concepts/digs/README.md)
+real delivery routes and byte-for-byte compatibility. The [Rust save](../fixtures/saves/dig-economy-0c73355.sav)
+starts midway through the second repair with its yard outside the shrine grounds. Its original
+carriers bring the remaining supplies. The [old excavation studies](concepts/digs/README.md)
 document the previous art.
 
 #### Portal models
