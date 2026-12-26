@@ -1,12 +1,12 @@
 namespace live3d
 
-priv const CROWN_PIVOT_Z: f32 = 100.96
+priv const CROWN_PIVOT_Z: f32 = 101.56
 
 /// The crown has its own moving mesh, so neither sky bake sees it over
 /// the parapet. Approximate the solid angle of the full stone by a disc
 /// at the mean underside height. Only upward faces lose a little skylight.
 priv fn crown_shelter(mut g: Geo, first: u64, o: math.Vec2) {
-    let under = o.extend(CROWN_PIVOT_Z - 6.6)
+    let under = o.extend(CROWN_PIVOT_Z - 7.2)
     let r2 = square(11.0)
     for i in first..g.vertices.len() {
         let v = g.vertices[i]
@@ -23,15 +23,15 @@ priv fn crown_shelter(mut g: Geo, first: u64, o: math.Vec2) {
 // the struck rim and the weathered shoulder to a corner of the underside.
 priv fn crown_edge() -> [[math.Vec3; 4]; 15] {
     [
-        [math.Vec3.new(-12.25, -3.80, 0.59), math.Vec3.new(-13.08, -4.12, -0.14), math.Vec3.new(-11.58, -4.65, -2.36), math.Vec3.new(-9.86, -4.06, -4.27)],
-        [math.Vec3.new(-9.57, -6.02, 0.92), math.Vec3.new(-9.83, -6.74, 0.46), math.Vec3.new(-9.64, -6.84, -1.70), math.Vec3.new(-8.14, -5.36, -5.40)],
-        [math.Vec3.new(-6.43, -6.88, 1.08), math.Vec3.new(-6.82, -7.45, 0.61), math.Vec3.new(-6.72, -7.85, -1.59), math.Vec3.new(-5.31, -6.63, -6.32)],
-        [math.Vec3.new(0.22, -9.41, 0.84), math.Vec3.new(0.06, -10.07, 0.05), math.Vec3.new(-1.28, -10.02, -3.04), math.Vec3.new(-2.20, -7.32, -7.58)],
-        [math.Vec3.new(4.83, -11.24, 0.42), math.Vec3.new(4.99, -11.97, -0.04), math.Vec3.new(3.03, -10.51, -3.86), math.Vec3.new(1.72, -6.58, -8.93)],
-        [math.Vec3.new(7.86, -5.67, 0.41), math.Vec3.new(8.44, -6.27, -0.28), math.Vec3.new(7.81, -6.04, -3.91), math.Vec3.new(5.14, -5.52, -7.52)],
-        [math.Vec3.new(10.75, -1.04, 0.45), math.Vec3.new(11.69, -1.35, -0.53), math.Vec3.new(10.96, -1.34, -3.72), math.Vec3.new(9.23, -2.06, -5.68)],
-        [math.Vec3.new(12.10, 3.54, 0.81), math.Vec3.new(12.97, 3.49, -0.41), math.Vec3.new(11.16, 3.33, -3.10), math.Vec3.new(9.72, 2.52, -5.05)],
-        [math.Vec3.new(10.72, 5.67, 1.31), math.Vec3.new(11.37, 6.18, 0.52), math.Vec3.new(9.92, 5.74, -3.16), math.Vec3.new(8.44, 5.19, -5.20)],
+        [math.Vec3.new(-12.94, -3.32, 0.78), math.Vec3.new(-13.56, -3.85, 0.14), math.Vec3.new(-12.79, -3.35, -1.86), math.Vec3.new(-10.61, -3.97, -3.96)],
+        [math.Vec3.new(-9.57, -6.02, 1.14), math.Vec3.new(-9.83, -6.74, 0.64), math.Vec3.new(-9.92, -6.84, -2.15), math.Vec3.new(-8.02, -5.33, -5.52)],
+        [math.Vec3.new(-6.43, -6.88, 1.28), math.Vec3.new(-6.82, -7.45, 0.84), math.Vec3.new(-6.92, -7.85, -1.82), math.Vec3.new(-5.31, -6.33, -6.18)],
+        [math.Vec3.new(0.22, -9.41, 1.02), math.Vec3.new(0.06, -10.07, 0.45), math.Vec3.new(-0.88, -10.02, -3.98), math.Vec3.new(-2.40, -7.03, -8.32)],
+        [math.Vec3.new(4.83, -11.24, 0.82), math.Vec3.new(4.99, -11.97, 0.18), math.Vec3.new(3.54, -10.00, -4.70), math.Vec3.new(2.42, -5.71, -9.95)],
+        [math.Vec3.new(8.14, -5.67, 0.66), math.Vec3.new(8.81, -6.27, 0.03), math.Vec3.new(8.36, -6.04, -4.84), math.Vec3.new(5.77, -5.38, -7.99)],
+        [math.Vec3.new(11.39, -1.04, 0.72), math.Vec3.new(12.07, -1.35, -0.13), math.Vec3.new(11.32, -1.34, -3.79), math.Vec3.new(9.41, -2.06, -5.98)],
+        [math.Vec3.new(12.78, 3.54, 1.11), math.Vec3.new(13.45, 3.49, 0.10), math.Vec3.new(11.37, 3.33, -3.20), math.Vec3.new(9.85, 2.52, -5.35)],
+        [math.Vec3.new(11.08, 5.67, 1.32), math.Vec3.new(11.67, 6.18, 0.52), math.Vec3.new(10.12, 5.74, -3.32), math.Vec3.new(8.48, 5.19, -5.48)],
         [math.Vec3.new(7.72, 8.35, 1.41), math.Vec3.new(8.17, 8.85, 0.45), math.Vec3.new(7.80, 8.13, -3.39), math.Vec3.new(6.96, 7.49, -4.71)],
         [math.Vec3.new(3.13, 9.79, 1.53), math.Vec3.new(3.25, 10.48, 0.89), math.Vec3.new(3.32, 9.79, -2.46), math.Vec3.new(2.24, 8.35, -4.60)],
         [math.Vec3.new(-2.06, 10.58, 1.26), math.Vec3.new(-2.05, 11.44, 0.55), math.Vec3.new(-2.20, 11.02, -1.80), math.Vec3.new(-1.72, 8.84, -4.35)],
@@ -46,6 +46,16 @@ priv fn crown_triangle(mut g: Geo, tri: [math.Vec3; 3], n: math.Vec3, shade: f32
     let from = g.vertices.len()
     cut_tri(mut g, .Basalt, shade, n, tri, cuts_for([tri]))
     if worn { tower_rim(mut g, from, tri[1], tri[2]) }
+    // The broken faces see warm light bounced off the tower below. The
+    // moving mesh is lit in isolation, so that stone is absent from its bake.
+    if n.z < 0.0 {
+        let bounce = square(n.z)
+        for i in from..g.vertices.len() {
+            let v = g.vertices[i]
+            g.vertices[i].r = channel(v.r, 1.0 + 0.34 * bounce)
+            g.vertices[i].b = channel(v.b, 1.0 - 0.15 * bounce)
+        }
+    }
 }
 
 /// One fitted block, from the broken outside edge round to a succession
@@ -54,7 +64,7 @@ priv fn crown_triangle(mut g: Geo, tri: [math.Vec3; 3], n: math.Vec3, shade: f32
 priv fn crown_bed(mut g: Geo, outer: [math.Vec3], joint: [math.Vec3], heart: math.Vec3, shade: f32, up: f32) {
     let edge = chained(outer, joint)
     let out = math.Vec3.Z.scale(up)
-    let (inset, drop) = if up > 0.0 { (0.028f32, 0.085f32) } else { (0.065f32, 0.31f32) }
+    let (inset, drop) = if up > 0.0 { (0.035f32, 0.09f32) } else { (0.048f32, 0.04f32) }
     let lip: Vec<math.Vec3> = generate_range(0, edge.len(), { i =>
         if i < outer.len() { edge[i] }
         else { edge[i].lerp(heart, inset).add(out.scale(drop)) }
@@ -73,18 +83,19 @@ priv fn crown_bed(mut g: Geo, outer: [math.Vec3], joint: [math.Vec3], heart: mat
             let k = (i + 1) % edge.len()
             let (a, b) = (lip[i], lip[k])
             let n = unit3(a.sub(heart).cross(b.sub(heart))).scale(up)
-            let plane = unit3(n.lerp(out, 0.36))
-            crown_triangle(mut g, [heart, a, b], plane, shade, k > 0 && k < outer.len() && up > 0.0)
+            let plane = if up > 0.0 { unit3(n.lerp(out, 0.36)) } else { n }
+            let tone = if up > 0.0 { shade } else { shade * (0.80 + 0.34 * square(n.z)) }
+            crown_triangle(mut g, [heart, a, b], plane, tone, k > 0 && k < outer.len() && up > 0.0)
             for t in [[edge[i], edge[k], b], [edge[i], b, a]] {
                 let bevel = unit3(t[1].sub(t[0]).cross(t[2].sub(t[0]))).scale(up)
-                crown_triangle(mut g, t, bevel, shade * if up > 0.0 { 0.84 } else { 0.52 }, false)
+                let bank = if up > 0.0 { bevel } else { unit3(bevel.lerp(out, 0.24)) }
+                crown_triangle(mut g, t, bank, shade * if up > 0.0 { 0.78 } else { 0.48 }, false)
             }
         }
     })
 }
 
-/// The front joint slopes down the thicker end onto the sheared heel.
-/// Its opposite number breaks across the back. Both taper into the beds.
+/// The ends of the old fractures run down the sides and into the heel.
 priv fn crown_cheek(mut g: Geo, a: [math.Vec3; 4], b: [math.Vec3; 4], split: bool, shade: f32) {
     let lip = a
     if split {
@@ -95,7 +106,7 @@ priv fn crown_cheek(mut g: Geo, a: [math.Vec3; 4], b: [math.Vec3; 4], split: boo
     }
     for j in 0..3 {
         let k = j + 1
-        let tone = shade * [1.12f32, 1.0, 0.84][j]
+        let tone = shade * [1.07f32, 1.0, 0.91][j]
         let n = unit3(b[j].sub(lip[k]).cross(lip[j].sub(b[k])))
         // The shorter diagonal keeps the long worn corners from making
         // a hairline fold against the sky in the grazing view.
@@ -115,6 +126,25 @@ priv fn crown_cheek(mut g: Geo, a: [math.Vec3; 4], b: [math.Vec3; 4], split: boo
     }
 }
 
+/// Follow the transverse break from the high shoulder to the heavy heel.
+/// The two shorter joints meet it at different heights, leaving a broad
+/// slab on the left and a deeper, sharply sheared stone at the front.
+priv fn crown_underside(mut g: Geo, b: [math.Vec3]) {
+    let a = math.Vec3.new(0.75, -4.17, -9.42)
+    let c = math.Vec3.new(0.43, -2.13, -8.67)
+    let d = math.Vec3.new(-0.88, 0.96, -7.08)
+    let e = math.Vec3.new(-1.32, 5.13, -6.21)
+    let f = math.Vec3.new(3.13, 2.40, -7.92)
+    let h = math.Vec3.new(6.96, 1.65, -7.34)
+    let p = math.Vec3.new(-5.96, -3.32, -6.48)
+    let q = math.Vec3.new(-2.87, -2.85, -7.62)
+    crown_bed(mut g, [b[11], b[12], b[13], b[14], b[0], b[1]], [p, q, c, d, e],
+        math.Vec3.new(-5.78, 1.37, -5.76), 0.90, -1.0)
+    crown_bed(mut g, [b[1], b[2], b[3], b[4]], [a, c, q, p], math.Vec3.new(-2.21, -5.10, -8.67), 0.73, -1.0)
+    crown_bed(mut g, [b[4], b[5], b[6], b[7]], [h, f, d, c, a], math.Vec3.new(4.78, -2.15, -9.42), 1.15, -1.0)
+    crown_bed(mut g, [b[7], b[8], b[9], b[10], b[11]], [e, d, f, h], math.Vec3.new(2.42, 5.49, -7.79), 1.01, -1.0)
+}
+
 priv fn tower_reassembled(move g: Geo, move chip: Geo, sections: Vec<[math.Vec3; 8]>, o: math.Vec2, mut wear: Rng) -> Floating {
     // Level the original slab and let the missing stones into all four
     // sides. Its old transverse fracture continues out to the new front lip.
@@ -124,7 +154,7 @@ priv fn tower_reassembled(move g: Geo, move chip: Geo, sections: Vec<[math.Vec3;
     let back: Vec<math.Vec3> = mapped(sections, { row => row[2].add(at) })
     let edge = crown_edge()
     let e: Vec<math.Vec3> = mapped(edge, { row => row[0] })
-    let j = math.Vec3.new(2.08, -7.24, 0.98)
+    let j = math.Vec3.new(2.42, -6.71, 0.73)
     crown_bed(mut g, [e[11], e[12], e[13], e[14], e[0], e[1]], [front[0], sections[0][1].add(at), back[0], back[1], back[2]],
         math.Vec3.new(-11.2, -2.6, 1.06), 1.02, 1.0)
     crown_bed(mut g, [e[1], e[2], e[3], e[4]], [j, front[2], front[1], front[0]],
@@ -136,45 +166,39 @@ priv fn tower_reassembled(move g: Geo, move chip: Geo, sections: Vec<[math.Vec3;
     crown_bed(mut g, [e[9], e[10], e[11]], [back[2], back[3], back[4], back[5]],
         math.Vec3.new(-0.2, 9.6, 1.39), 1.07, 1.0)
 
+    // The grooves separate the stones. Share the ink shell across them
+    // so the extruded outline can't break through when seen from below.
     g.one_part({ g =>
         for i in 0..edge.len() {
-            let split = i == 4 || i == 11
+            let split = i == 1 || i == 4 || i == 7 || i == 11
             crown_cheek(mut g, edge[i], edge[(i + 1) % edge.len()], split, if i < 4 || i > 11 { 1.04 } else { 0.99 })
         }
+        crown_underside(mut g, mapped(edge, { row => row[3] }))
     })
-
-    // Two oblique seams between the broad underside facets. Keep the
-    // shallow left bed and the short heavy heel clear from ground level.
-    let b: Vec<math.Vec3> = mapped(edge, { row => row[3] })
-    let a = math.Vec3.new(0.38, -4.55, -7.15)
-    let c = math.Vec3.new(0.68, -2.50, -7.22)
-    let d = math.Vec3.new(-0.56, 0.64, -7.03)
-    let e = math.Vec3.new(-1.46, 5.42, -6.36)
-    let f = math.Vec3.new(4.06, 1.88, -7.60)
-    let h = math.Vec3.new(6.63, 1.48, -6.95)
-    crown_bed(mut g, [b[11], b[12], b[13], b[14], b[0], b[1], b[2], b[3], b[4]], [a, c, d, e],
-        math.Vec3.new(-5.78, -1.2, -6.41), 0.79, -1.0)
-    crown_bed(mut g, [b[4], b[5], b[6], b[7]], [h, f, d, c, a], math.Vec3.new(4.6, -3.2, -7.83), 1.06, -1.0)
-    crown_bed(mut g, [b[7], b[8], b[9], b[10], b[11]], [e, d, f, h], math.Vec3.new(2.0, 5.8, -6.92), 0.90, -1.0)
 
     // The thin end of the old splinter keys into a raised shoulder. Its
     // thick torn end shows against the sky, now carried by the same pivot.
     let ridge: Vec<math.Vec3> = [
-        math.Vec3.new(1.32, 8.25, 2.79), math.Vec3.new(2.65, 5.83, 2.03), math.Vec3.new(4.77, 3.28, 1.58),
-        math.Vec3.new(6.56, 2.93, 1.57), math.Vec3.new(9.08, 3.77, 1.68), math.Vec3.new(9.79, 5.63, 2.09),
-        math.Vec3.new(6.14, 7.65, 2.95), math.Vec3.new(3.00, 9.12, 2.80),
+        math.Vec3.new(1.32, 8.25, 2.79), math.Vec3.new(2.31, 5.91, 2.37), math.Vec3.new(4.49, 3.23, 1.97),
+        math.Vec3.new(6.56, 2.93, 2.08), math.Vec3.new(9.45, 3.77, 2.18), math.Vec3.new(9.79, 5.63, 2.40),
+        math.Vec3.new(6.14, 7.65, 2.91), math.Vec3.new(3.00, 9.12, 2.80),
     ]
     let shoulder: Vec<math.Vec3> = [
-        math.Vec3.new(0.40, 8.75, 1.65), math.Vec3.new(1.72, 5.34, 1.54), math.Vec3.new(4.44, 2.10, 1.10),
-        math.Vec3.new(6.71, 1.97, 0.94), math.Vec3.new(9.77, 2.56, 1.15), math.Vec3.new(10.36, 5.26, 1.47),
+        math.Vec3.new(0.40, 8.75, 1.65), math.Vec3.new(1.56, 5.34, 1.74), math.Vec3.new(4.06, 2.35, 1.37),
+        math.Vec3.new(6.60, 2.22, 1.31), math.Vec3.new(10.12, 2.91, 1.41), math.Vec3.new(10.55, 5.23, 1.52),
         math.Vec3.new(6.82, 8.10, 2.24), math.Vec3.new(2.72, 9.70, 2.11),
     ]
-    let foot: Vec<math.Vec3> = generate_range(0, ridge.len(), { i => shoulder[i].lerp(ridge[i], -0.22).truncate().extend(-0.1) })
-    lump_rings(mut g, .Basalt, 1.04, [ridge, shoulder, foot],
-        [math.Vec3.new(5.10, 5.93, 2.78)], [math.Vec3.new(5.10, 5.93, -0.4)])
-    let lean = math.Quat.from_rotation_z(0.23).mul(math.Quat.from_rotation_x(0.58))
-    pose(mut chip, 0, lean, math.Vec3.new(4.03, 7.40, 2.38))
-    g.merge(chip)
+    let foot: Vec<math.Vec3> = generate_range(0, ridge.len(), { i =>
+        shoulder[i].lerp(ridge[i], if i >= 2 && i <= 4 { -0.83 } else { -0.22 }).truncate().extend(-0.1)
+    })
+    let lean = math.Quat.from_rotation_z(0.08).mul(math.Quat.from_rotation_x(0.46))
+    pose(mut chip, 0, lean, math.Vec3.new(3.94, 6.74, 2.52))
+    let rings = [ridge, shoulder, foot]
+    g.one_part({ g =>
+        lump_rings(mut g, .Basalt, 1.04, rings,
+            [math.Vec3.new(5.10, 5.93, 2.78)], [math.Vec3.new(5.10, 5.93, -0.4)])
+        g.merge(chip)
+    })
     for (p, width) in [(back[2], 0.98f32), (back[2].lerp(sections[2][1].add(at), 0.16), 0.57),
                        (math.Vec3.new(7.72, 1.74, 0.61), 1.22), (math.Vec3.new(8.27, 1.87, 0.62), 0.71)] {
         tower_grass(mut g, mut wear, p.sub(math.Vec3.Z.scale(0.09)), width)

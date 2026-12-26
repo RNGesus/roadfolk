@@ -209,3 +209,24 @@ test "watchtower repairs: changing accent recolours the same two veins and leave
     let (_, pieces, fx) = ruin_for_map(.Watchtower, 1, 0.0, stage)
     assert pieces.len() == 1 && fx.pieces.len() == 1 && fx.accent == green.accent
 }
+
+test "watchtower repairs: the stones and joint returns tile the underside of the crown" {
+    let rim: Vec<math.Vec3> = mapped(crown_edge(), { row => row[3] })
+    let g = Geo.new()
+    crown_underside(mut g, rim)
+    // Looking straight up, each bevel must turn towards us. Together
+    // the faces should cover exactly the area inside the broken edge.
+    let area: f32 = 0.0
+    for i in 0..rim.len() {
+        area += perp_dot(rim[i].truncate(), rim[(i + 1) % rim.len()].truncate())
+    }
+    for ix in triples(g.indices) {
+        let a = position(g.vertices[ix[0]])
+        let b = position(g.vertices[ix[1]])
+        let c = position(g.vertices[ix[2]])
+        let projected = b.sub(a).cross(c.sub(a)).z
+        assert projected < 0.0
+        area += projected
+    }
+    assert area.abs() < 0.001
+}
