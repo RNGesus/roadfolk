@@ -1,0 +1,58 @@
+namespace live3d
+
+// The course is laid in the same frame as the broken wall. Distances
+// run from the elbow along the long arm, +y leads in from the lake.
+priv const QUAY_STAIR: (f32, f32) = (23.10, 33.60)
+
+/// A broad water stair cut out of both courses. Each slab carries the
+/// next all the way back to the bank. Leave the old coping as the top
+/// landing, with a damp lower tread clear of the water and its foam.
+priv fn harbour_steps(mut g: Geo) {
+    let (a, b) = QUAY_STAIR
+    let height: f32 = (QUAY_HIGH - 1.45) / 3.0
+    for i in 0..4 {
+        let level: f32 = QUAY_HIGH - (3 - i).to_f32() * height
+        let toe = [0.07f32, 1.84, 3.58, 5.32][i]
+        let heel: f32 = QUAY_DEEP - 0.08 - i.to_f32() * 0.04
+        let centre = math.Vec2.new((a + b) * 0.5, (heel + toe) * 0.5)
+        let half = math.Vec2.new((b - a) * 0.5 - 0.045, (heel - toe) * 0.5)
+        let base: f32 = if i == 0 { QUAY_COURSES[0].1 } else { level - height - 0.10 }
+        harbour_pillow(mut g, .Sandstone, [1.02f32, 1.06, 1.10, 1.01][i], centre, half,
+            (base, level), (0.19, math.Vec2.new(0.005, -0.009), [0.18f32, 0.07, 0.10, 0.14][i]), true)
+    }
+}
+
+/// Reset the old stock in broken bond, with the longer slabs across the
+/// breach. Only a few replacements still have pale, freshly dressed edges.
+priv fn harbour_reset(mut g: Geo, mut feet: Vec<(f32, f32, f32)>, arm: u64, course: u64, len: f32) {
+    let (stair, end) = QUAY_STAIR
+    let cuts: [f32] = if arm == 0 {
+        if course == 0 { [0.0, 4.87, 9.0, 13.93, 19.5, stair, end, 36.44, len] }
+        else { [0.0, 5.75, 12.21, 17.24, stair, end, len] }
+    } else if course == 0 { [0.0, 4.97, len] }
+    else { [0.0, 3.78, len] }
+    let (_, z0, z1) = QUAY_COURSES[course]
+    for i in 0..cuts.len() - 1 {
+        let (a, b) = (cuts[i], cuts[i + 1])
+        if arm == 0 && a == stair {
+            if course == 0 {
+                harbour_steps(mut g)
+                feet.push((a, b, 0.07))
+            }
+            continue
+        }
+        let fresh = course == 1 && ((arm == 0 && (i == 1 || i == 3)) || (arm == 1 && i == 0))
+        let seed = quay_seed(a, course, arm)
+        let gap: f32 = 0.025 + 0.022 * hash01(seed + 11)
+        let face: f32 = (if course == 0 { 0.04 } else { 0.40 }) + 0.15 * hash01(seed + 6)
+        let back: f32 = QUAY_DEEP - 0.06
+        let centre = math.Vec2.new((a + b) * 0.5, (back + face) * 0.5)
+        let half = math.Vec2.new((b - a) * 0.5 - gap, (back - face) * 0.5)
+        let wear: f32 = if fresh { 0.07 } else { 0.12 + 0.12 * hash01(seed + 3) }
+        let shade: f32 = if fresh { 1.10 } else { [0.86f32, 0.94][course] + 0.09 * hash01(seed + 15) }
+        let tip = math.Vec2.new(hash01(seed + 2) - 0.5, hash01(seed + 5) - 0.5).scale(0.033)
+        let top: f32 = z1 + 0.15 * (hash01(seed + 9) - 0.5)
+        harbour_pillow(mut g, .Sandstone, shade, centre, half, (z0, top), (0.23 + wear * 0.47, tip, wear), arm == 0 && course == 1)
+        if course == 0 { feet.push((a + gap, b - gap, face)) }
+    }
+}

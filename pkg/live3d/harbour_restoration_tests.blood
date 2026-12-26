@@ -1,0 +1,224 @@
+namespace live3d
+
+// Project onto the fitted stone, including the chamfers. Return the
+// distance and ink part of the first surface facing the probe.
+priv fn harbour_hit(g: Geo, pos: math.Vec3, out: math.Vec3) -> (f32, u8) {
+    let hit = std.f32.MAX
+    let part: u8 = 0
+    for i in 0..g.indices.len() / 3 {
+        let vertex = g.vertices[g.indices[3 * i]]
+        if vertex.nw != Grain.Stone.code() { continue }
+        let a = position(vertex).sub(pos)
+        let b = position(g.vertices[g.indices[3 * i + 1]]).sub(pos)
+        let c = position(g.vertices[g.indices[3 * i + 2]]).sub(pos)
+        let u = b.cross(c).dot(out)
+        let v = c.cross(a).dot(out)
+        let w = a.cross(b).dot(out)
+        if u < -0.00001 || v < -0.00001 || w < -0.00001 || u + v + w < 1e-6 { continue }
+        let depth = -(u * a.dot(out) + v * b.dot(out) + w * c.dot(out)) / (u + v + w)
+        if depth > 0.0 && depth < hit {
+            hit = depth
+            part = vertex.a
+        }
+    }
+    (hit, part)
+}
+
+// Keep the posts and their straps, the landward bank, collars and
+// capitals fixed down to the ink and weathering between repairs.
+priv fn harbour_unchanged(g: Geo) -> Vec<scene.SceneLitVertex> {
+    selected(g.vertices, { v =>
+        let bank = v.x < QUAY_BACK - 0.1 && v.z < 3.0 && v.nw == Grain.Stone.code()
+        let post = v.x > QUAY_X + 3.0 && v.z > QUAY_WET
+        (v.z > 27.0 && v.z < 34.0) || bank || post || v.nw == Grain.Wood.code() || v.nw == Grain.MatteLeaf.code()
+    })
+}
+
+test "harbour repairs: retained stone, posts and planting keep their geometry and colour" {
+    let light = ruin_model(.HarbourLight, 0)
+    let original = harbour_unchanged(light.geo)
+    for tier in 1u8..=3 {
+        let repaired = ruin_model(.HarbourLight, 0, sim.Restoration { finished: tier })
+        assert harbour_unchanged(repaired.geo) == original
+        if tier < 3 { assert repaired.floating[0].geo.vertices == light.floating[0].geo.vertices }
+    }
+}
+
+test "harbour repairs: a reset elbow, three clear water steps and a level landing within the old wall" {
+    let light = ruin_model(.HarbourLight, 0, sim.Restoration { finished: 1 })
+    check_mesh(light.geo)
+    let top: f32 = 6.0
+    // Probe each side of the old breach, the middle of it and the
+    // coping on the short arm. An extra block over the hole won't do.
+    for p in [math.Vec2.new(10.3, -15.1), math.Vec2.new(10.3, -11.9), math.Vec2.new(10.3, -8.7),
+              math.Vec2.new(10.3, -5.8), math.Vec2.new(3.2, -19.0)] {
+        let z = top - harbour_hit(light.geo, p.extend(top), math.Vec3.Z).0
+        assert (z - QUAY_HIGH).abs() < 0.18
+    }
+    let stair = Geo.new()
+    harbour_steps(mut stair)
+    let (lo, hi) = stair.bounds()
+    assert lo.y >= 0.0 && hi.y <= QUAY_DEEP && hi.x - lo.x > 9.0
+    let edge = QUAY_X + 2.5
+    for y in [1.50f32, 5.85, 10.2] {
+        let last = QUAY_WET
+        for depth in [0.85f32, 2.65, 4.46, 6.05] {
+            let at = math.Vec3.new(edge - depth, y, top)
+            let z = top - harbour_hit(light.geo, at, math.Vec3.Z).0
+            assert z > last + 0.45 && z < last + 1.40
+            last = z
+        }
+        assert (last - QUAY_HIGH).abs() < 0.06
+    }
+    assert colliders(.HarbourLight, sim.Restoration { finished: 3 }) == colliders(.HarbourLight)
+}
+
+test "harbour repairs: a fitted key wraps both faces of each pier and leaves the cleft open" {
+    let quay = ruin_model(.HarbourLight, 0, sim.Restoration { finished: 1 })
+    let both = ruin_model(.HarbourLight, 0, sim.Restoration { finished: 2 })
+    check_mesh(both.geo)
+    let along = from_angle(HARBOUR_TURN)
+    let front = perp(along)
+    let middle = along.scale(HARBOUR_LEFT).sub(front.scale(HARBOUR_BACK))
+    for (side, joint) in [(-1.0f32, 14.2f32), (1.0, 16.1)] {
+        let axis = middle.add(along.scale(side * 5.6))
+        let at = axis.add(front.scale(10.0)).extend(joint)
+        let (depth, key) = harbour_hit(both.geo, at, front.extend(0.0))
+        assert key > 0 && depth < harbour_hit(quay.geo, at, front.extend(0.0)).0
+        assert harbour_hit(both.geo, axis.sub(front.scale(10.0)).extend(joint), front.neg().extend(0.0)).1 == key
+        let outer = middle.add(along.scale(side * 18.0)).extend(joint)
+        assert harbour_hit(both.geo, outer, along.scale(side).extend(0.0)).1 == key
+        // At this height the broad wing is let into old stone. The
+        // narrow waist ends below it, leaving the old inner face intact.
+        for x in [2.35f32, 7.35] {
+            let probe = middle.add(along.scale(side * x)).add(front.scale(10.0)).extend(joint + 2.32)
+            let part = harbour_hit(both.geo, probe, front.extend(0.0)).1
+            assert part != 0 && (part == key) == (x > 5.0)
+        }
+    }
+    for z in [10.5f32, 14.0, 16.0, 22.0] {
+        assert harbour_hit(both.geo, middle.add(front.scale(12.0)).extend(z), front.extend(0.0)).1 == 0
+    }
+}
+
+test "harbour repairs: two fitted crown stones close only the gap and both crystals burn in place" {
+    let along = from_angle(HARBOUR_TURN)
+    let front = perp(along)
+    let middle = along.scale(HARBOUR_LEFT - 0.4).sub(front.scale(HARBOUR_BACK))
+    for variant in [0u8, 1] {
+        let before = ruin_model(.HarbourLight, variant, sim.Restoration { finished: 2 })
+        let after = ruin_model(.HarbourLight, variant, sim.Restoration { finished: 3 })
+        check_mesh(after.geo)
+        let stones: Set<u8> = Set.new()
+        for angle in [32.0f32, 39.0, 52.0, 65.0] {
+            let (s, c) = sin_cos(angle * 0.017453292)
+            let at = middle.sub(along.scale(9.9 * c)).add(front.scale(8.0)).extend(41.45 + 9.825 * s)
+            assert harbour_hit(before.geo, at, front.extend(0.0)).1 == 0
+            let part = harbour_hit(after.geo, at, front.extend(0.0)).1
+            assert part > 0
+            let _ = stones.insert(part)
+        }
+        assert stones.len() == 2 && after.floating.len() == 1
+        let old = before.floating[0]
+        let lit = after.floating[0]
+        assert lit.pivot == old.pivot && lit.bob == old.bob && lit.turn == old.turn && lit.phase == old.phase
+        assert lit.geo.indices == old.geo.indices && lit.geo.vertices.len() == old.geo.vertices.len()
+        assert after.halos[0].at == lit.pivot && after.halos[0].r > before.halos[0].r
+        assert after.halos[0].strength > before.halos[0].strength
+        let gain: i64 = 0
+        let dark: u64 = 0
+        let hot: u64 = 0
+        for i in 0..lit.geo.vertices.len() {
+            let v = lit.geo.vertices[i]
+            let a = old.geo.vertices[i]
+            assert position(v) == position(a) && normal(v) == normal(a)
+            let value = v.r.to_i64() + v.g.to_i64() + v.b.to_i64()
+            gain += value - a.r.to_i64() - a.g.to_i64() - a.b.to_i64()
+            if value < 235 { dark += 1 }
+            if value > 535 {
+                hot += 1
+                assert (v.r > v.b) == (variant == 0)
+            }
+        }
+        assert gain > 60 * lit.geo.vertices.len().to_i64() && dark > 30 && hot > 30
+    }
+}
+
+test "harbour repairs: both wisps curl clear of the closed ring while the beacon bobs" {
+    let light = ruin_model(.HarbourLight, 0, sim.Restoration { finished: 3 })
+    let gem = light.floating[0]
+    let mist = light.mist[0]
+    assert mist.source == .Crystal && mist.follow == .Some(0)
+    let axis = from_angle(HARBOUR_TURN)
+    // Use a circle just inside the elliptical opening. The rolled
+    // crown extends at most 2.95 either side of its plane. Bound the
+    // full brush and its camera-facing offset for any walk direction.
+    for frame in 0..240 {
+        let t = frame.to_f32() * 0.2
+        let rise = bob_height(gem.bob, gem.phase, t)
+        let puffs = mist.puffs(t, 1, light.accent)
+        assert puffs.len() == 300
+        for puff in puffs {
+            let p = puff.at.sub(gem.pivot)
+            let radial = math.Vec2.new(p.truncate().dot(axis) + 0.24, p.z + rise + 0.7).length()
+            let depth = p.truncate().dot(perp(axis)).abs()
+            let clearance = math.Vec2.new(std.f32.max(7.25 - radial, 0.0), std.f32.max(depth - 2.95, 0.0))
+            let drift = math.Vec2.new(puff.across, puff.toward)
+            assert clearance.length() > drift.length() + puff.r
+        }
+    }
+}
+
+test "harbour work: trestle clear of the piles, ladders seated and cantilevers socketed in stone" {
+    for tier in 1u8..=3 {
+        let stage = sim.Restoration { finished: tier - 1 }
+        let light = ruin_model(.HarbourLight, 0, stage)
+        for s in harbour_platforms(tier) {
+            let feet = scaffold_feet(s)
+            if s.grounded {
+                assert tier == 1
+                for p in feet {
+                    assert p.x > QUAY_X + 2.5 + 0.55
+                    for pair in [math.Vec2.new(18.0, -15.0), math.Vec2.new(21.0, -1.0)] {
+                        for side in [-1.0f32, 1.0] {
+                            let pile = pair.add(unit2(math.Vec2.new(-1.0, 1.0)).scale(1.6 * side))
+                            assert p.distance(pile) > 2.25
+                        }
+                    }
+                }
+                continue
+            }
+            let out = perp(s.along).extend(0.0)
+            for x in [-s.half, s.half] {
+                for z in [-5.0f32, -1.06] {
+                    let at = s.center.add(s.along.scale(x)).extend(s.deck + z)
+                    let d = harbour_hit(light.geo, at, out).0
+                    assert d > 1.65 && d < 3.95
+                }
+            }
+            let .Some(sill) = s.sill else { fail std.NotFound {} }
+            // Both ropes bear on the timber. Its 0.62-wide section seats
+            // against the shoulder face or across the top of the stub.
+            let bearing = if s.hoist { math.Vec3.Z } else { out }
+            for x in [-1.07f32, 1.07] {
+                let at = sill.add(s.along.scale(x).extend(0.0)).add(bearing)
+                assert (harbour_hit(light.geo, at, bearing).0 - 1.0).abs() < 0.31
+            }
+            if tier == 2 {
+                let .Some(z) = s.landing else { fail std.NotFound {} }
+                for i in 2..4 {
+                    let level = s.deck - harbour_hit(light.geo, feet[i].extend(s.deck), math.Vec3.Z).0
+                    assert level > z - 0.09 && level < z + 0.09
+                }
+            } else {
+                assert s.hoist
+                let gear = Geo.new()
+                scaffold(mut gear, s, { _ => 0.0 })
+                let pivot = light.floating[0].pivot
+                for v in gear.vertices {
+                    assert position(v).sub(pivot).dot(out) > 7.35
+                }
+            }
+        }
+    }
+}
