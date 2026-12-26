@@ -84,6 +84,8 @@ pub struct Studio {
     priv scratch: Vec<u8> = []
     /// `Game.trek_revision` whose meshes `trails` has.
     priv trek_seen: u32 = 0
+    /// The dig on the sheet is from before `dig.depth` changed. It stays until the new one is baked.
+    priv dig_is_old: bool = false
     /// `Game.map_revision` whose models were asked for.
     priv world_seen: Option<u32> = .None
 }
@@ -181,10 +183,11 @@ priv fn sprite(bank: bake.ModelBank, parts: Map<bake.ModelKey, bake.BakedSprite>
 /// sheet is full.
 priv fn Studio.file_ready(mut st: Studio, ctx: platform.Context, mut art: Art, w: sim.World) -> bool needs { platform.Gpu } fails { platform.Error } {
     let ready: Vec<(u32, bake.ModelKey)> = []
-    for key in models_of(st.bank, w) { if !art.has(key) && sprite(st.bank, st.parts, key) is .Some(s) { ready.push((s.height, key)) } }
+    for key in models_of(st.bank, w) { if (!art.has(key) || (st.dig_is_old && key == .Building(.DigSite))) && sprite(st.bank, st.parts, key) is .Some(s) { ready.push((s.height, key)) } }
     if ready.is_empty() { return true }
     ready.sort_by { a, b => b.0.cmp(a.0) }
     for (_, key) in ready { if sprite(st.bank, st.parts, key) is .Some(s) && !st.sheet.file_model(ctx, mut art, key, s)? { return false } }
+    if ready.any({ r => r.1 == .Building(.DigSite) }) { st.dig_is_old = false }
     true
 }
 
@@ -268,7 +271,8 @@ priv fn Studio.file_models(mut st: Studio, ctx: platform.Context, mut art: Art, 
 
 /// Asks for the models of the game's world and hands its landmarks' effects over. What is there
 /// already stays.
-pub fn Studio.follow(mut st: Studio, ctx: platform.Context, mut art: Art, g: Game) needs { platform.Gpu } fails { platform.Error } {
+pub fn Studio.follow(mut st: Studio, mut ctx: platform.Context, mut art: Art, g: Game) needs { platform.Gpu } fails { platform.Error } {
+    if st.bank.set_dig_depth(mut ctx, g.knobs.dig_depth) { st.dig_is_old = true }
     if st.world_seen == .Some(g.map_revision) { return }
     st.world_seen = .Some(g.map_revision)
     if st.parts.is_empty() { st.bank.queue_for_world(g.world) } else { st.bank.want_ruins(g.world) }

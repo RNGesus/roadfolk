@@ -1,4 +1,5 @@
-// Same save keys, binary encoding and window.roadfolk API as web/roadfolk.js.
+// The page's half of pkg/page: saves in localStorage, the clipboard, the clock and the ?agent
+// observer, window.roadfolk (docs/live-steering.md).
 const encoder = new TextEncoder();
 function base64(bytes) {
   let binary = "";

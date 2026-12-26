@@ -17,10 +17,10 @@ priv fn illustration(item: live3d.LineupItem) -> Option<assets.Sprite> {
     }
 }
 
-priv fn review_model(key: bake.ModelKey) -> live3d.Model fails { platform.Error } {
+priv fn review_model(key: bake.ModelKey, dig_depth: f32) -> live3d.Model fails { platform.Error } {
     let source: Option<live3d.Model> = match key {
         .Nature(i) => live3d.nature_model(i)
-        .Building(k) => live3d.building_model(k, .Large)
+        .Building(k) => live3d.building_model(k, .Large, dig_depth)
         .Castle => live3d.model(.Headquarters, .Castle)
         .Arch => .Some(live3d.portal_for_map(.Arch))
         .Oval => .Some(live3d.portal_for_map(.Oval))
@@ -35,24 +35,31 @@ priv fn review_model(key: bake.ModelKey) -> live3d.Model fails { platform.Error 
 /// upload path for a diagnostic map, leaving the ordinary bank to handle ruins.
 pub fn Stage.prepare_parts(mut st: Stage, g: Game) needs { platform.Gpu } fails { platform.Error } {
     if g.on_foot && !g.palette_open { return }
-    if !st.studio.parts.is_empty() { return }
+    let dig: bake.ModelKey = .Building(.DigSite)
+    if st.parts_depth != g.knobs.dig_depth && st.studio.parts.remove(dig).is_some() {
+        st.studio.dig_is_old = true
+        // `follow` files it as if the world were new.
+        st.studio.world_seen = .None
+    }
+    if st.studio.parts.contains(dig) { return }
+    st.parts_depth = g.knobs.dig_depth
     let baker = bake.Baker.new(mut st.ctx)?
     for key in models_of(st.studio.bank, g.world) {
-        if key is .Ruin { .. } { continue }
-        st.studio.parts.insert(key, baker.bake_model(mut st.ctx, review_model(key)?, true)?)
+        if key is .Ruin { .. } || st.studio.parts.contains(key) { continue }
+        st.studio.parts.insert(key, baker.bake_model(mut st.ctx, review_model(key, g.knobs.dig_depth)?, true)?)
     }
     baker.destroy(mut st.ctx)
 }
 
-priv fn Stage.bake_review(mut st: Stage, mut baker: bake.Baker, key: bake.ModelKey, debug: bool) needs { platform.Gpu } fails { platform.Error } {
+priv fn Stage.bake_review(mut st: Stage, mut baker: bake.Baker, key: bake.ModelKey, debug: bool, dig_depth: f32) needs { platform.Gpu } fails { platform.Error } {
     if st.presenter.art.has(key) { return }
-    let sprite = baker.bake_model(mut st.ctx, review_model(key)?, debug)?
+    let sprite = baker.bake_model(mut st.ctx, review_model(key, dig_depth)?, debug)?
     if !st.studio.sheet.file_model(st.ctx, mut st.presenter.art, key, sprite)? {
         fail platform.Error { kind: .Argument, message: "model sheet full at $key" }
     }
 }
 
-priv fn Stage.prepare_sheet(mut st: Stage, sheet: live3d.Lineup, debug: bool) -> Review needs { platform.Gpu, std.sys.Fs } fails { platform.Error, assets.Error } {
+priv fn Stage.prepare_sheet(mut st: Stage, sheet: live3d.Lineup, debug: bool, dig_depth: f32) -> Review needs { platform.Gpu, std.sys.Fs } fails { platform.Error, assets.Error } {
     let carrier = pixfolk.BakeJob.Walker { outfit: .CarrierCap, facing: 0, frame: pixfolk.STAND, carrying: false }
     let figure = carrier.bake()
     let review = Review { carrier: st.studio.file_figure(st.ctx, figure.bodies[0])? }
@@ -74,7 +81,7 @@ priv fn Stage.prepare_sheet(mut st: Stage, sheet: live3d.Lineup, debug: bool) ->
             .Building { kind, .. } => {
                 if kind == .Mill && !debug { continue }
                 let key = bake.building_key(kind, .Castle)
-                st.bake_review(mut baker, key, debug)?
+                st.bake_review(mut baker, key, debug, dig_depth)?
                 if kind == .PigFarm || kind == .DonkeyBreeder {
                     let kinds: [pixfolk.AnimalKind; 2] = if kind == .PigFarm { [.Pig, .Piglet] } else { [.Donkey, .Foal] }
                     for species in kinds {
@@ -87,10 +94,10 @@ priv fn Stage.prepare_sheet(mut st: Stage, sheet: live3d.Lineup, debug: bool) ->
                     }
                 }
             }
-            .Dig { .. } => st.bake_review(mut baker, .Building(.DigSite), debug)?
+            .Dig { .. } => st.bake_review(mut baker, .Building(.DigSite), debug, dig_depth)?
             .Nature { index, soil } => {
-                if soil { st.bake_review(mut baker, .Nature(live3d.SOIL), debug)? }
-                st.bake_review(mut baker, .Nature(index), debug)?
+                if soil { st.bake_review(mut baker, .Nature(live3d.SOIL), debug, dig_depth)? }
+                st.bake_review(mut baker, .Nature(index), debug, dig_depth)?
             }
             .Painting(_) => {}
         }
@@ -194,6 +201,13 @@ priv fn sheet_for(args: contracts.Args, size: math.Vec2, scroll: f32, seconds: f
 
 priv fn review(args: contracts.Args) needs { std.sys.Fs, std.sys.Stdio, platform.Gpu, SaveStore, Clock } fails { platform.Error, assets.Error, image.Error, std.sys.IoError, BadScene } {
     let capture = args.screenshot.is_some() || args.walk_lineup.is_some()
+    // Mistakes come before any window or world.
+    if args.walk_lineup.is_some() && args.ruins { let _ = ruins_named(args.ruin_names)? }
+    let knobs = Knobs.new()
+    if args.tune is .Some(file) {
+        let .Some(text) = read_knobs(file) else { fail BadScene { why: "--tune: can't read $file" } }
+        knobs.load(text)
+    }
     let ctx = if capture { platform.Context.headless(args.width, args.height, args.allow_software)? } else {
         platform.Context.window("Roadfolk lineup", args.width, args.height, 1, args.allow_software)?
     }
@@ -205,15 +219,15 @@ priv fn review(args: contracts.Args) needs { std.sys.Fs, std.sys.Stdio, platform
         let app = App.new(args, 1.0, false)
         for _ in 0..args.warmup { app.game.step() }
         tick = app.game.world.tick
-        scenes.push(walk.WalkScene.new(app.game.world, app.game.regions))
+        scenes.push(walk.WalkScene.new(app.game.world, app.game.regions, knobs.dig_depth))
         st.studio.trails.push(Trail.open(st.ctx, st.studio.root, st.studio.linen_png)?)
         if args.walk_lineup is .Some(dir) {
-            if args.ruins { st.ruin_sheets(mut scenes[0], args.ruin_names, dir)? } else { st.portraits(mut scenes[0], app.game.world, args, dir)? }
+            if args.ruins { st.ruin_sheets(mut scenes[0], args.ruin_names, dir, knobs)? } else { st.portraits(mut scenes[0], app.game.world, args, dir)? }
             st.ctx.close()
             return
         }
     } else {
-        sheets.push(st.prepare_sheet(sheet_for(args, math.Vec2.new(args.width.to_f32(), args.height.to_f32()), 0.0, 0.0), args.debug_parts)?)
+        sheets.push(st.prepare_sheet(sheet_for(args, math.Vec2.new(args.width.to_f32(), args.height.to_f32()), 0.0, 0.0), args.debug_parts, knobs.dig_depth)?)
     }
     let events: Vec<platform.Event> = []
     let scroll: f32 = 0.0

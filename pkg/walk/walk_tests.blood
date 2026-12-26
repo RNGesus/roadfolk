@@ -836,14 +836,14 @@ test "portal landings match the Rust seed 7 snapshot and blocked rows never cons
 test "landmark inspection reuses flat models and masks omit effects" {
     let w = sim.World.new(7)
     let s = WalkScene.new(w, w.regions())
-    let portrait = s.ruin_portrait(.HarbourLight, 0.75, 0.35, 35.0, SCREEN, 1.0)
+    let portrait = s.ruin_portrait(.HarbourLight, 0.75, 0.35, 35.0, SCREEN, 1.0, live3d.ruin_knob)
     assert portrait.draws.any({ d => d.pass == .Ruins && d.aloft }) && portrait.viewpoint.haze == 0.0
     let count = s.models.meshes.len()
-    let mask = s.ruin_ortho(.HarbourLight, 4.0, SCREEN.scale(0.5), SCREEN, true, 1.0)
+    let mask = s.ruin_ortho(.HarbourLight, 4.0, SCREEN.scale(0.5), SCREEN, true, 1.0, live3d.ruin_knob)
     assert s.models.meshes.len() == count && !mask.draws.any({ d => d.pass == .Effects })
     assert mask.viewpoint.projection[15] == 1.0
     for art in [live3d.PortalArt.Arch, .Dormant, .Oval] {
-        let view = s.portal_portrait(art, 25.0, 12.0, SCREEN)
+        let view = s.portal_portrait(art, 25.0, 12.0, SCREEN, live3d.ruin_knob)
         assert view.draws.any({ d => d.pass == .Portals && d.ink_hull })
         assert view.draws.any({ d => d.pass == .Effects }) == (art == .Oval)
     }
@@ -892,4 +892,119 @@ test "reserved approaches and landings remain in return range across the Rust se
         }
     }
     assert fronts * 100 >= count * 98
+}
+
+/// The dots of a frame, as one row of vertices.
+priv fn light_of(s: WalkScene, f: WalkFrame) -> Vec<scene.SceneLitVertex> {
+    let out: Vec<scene.SceneLitVertex> = []
+    for d in f.draws { if d.pass == .Effects { for v in s.mesh(f, d.mesh_id).vertices { out.push(v) } } }
+    out
+}
+
+priv fn same_light(a: [scene.SceneLitVertex], b: [scene.SceneLitVertex]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if a[i].a != b[i].a || a[i].x != b[i].x || a[i].z != b[i].z { return false } }
+    true
+}
+
+test "knobs: a walk frame takes ruins, portals and how far a dig has come from its caller" {
+    let w = sim.World.new(7)
+    digs.show_stage(mut w, 1, 3)
+    let regions = w.regions()
+    let s = WalkScene.new(w, regions)
+    let positions = scene.node_positions(w.map)
+    let input = FrameInput { size: SCREEN, seconds: 1.3 }
+    for ruin in w.ruins.all() {
+        let pose = Walk.enter(w, regions, s.obstacles, positions, positions[ruin.node]).pose
+        let plain = s.frame(w, pose, input)
+        assert same_light(light_of(s, plain), light_of(s, s.frame_tuned(w, pose, input, live3d.ruin_knob)))
+        for group in ["vapour", "portal"] {
+            let at_portal = group == "portal"
+            // The highland watchtower has a halo and no vapour.
+            if !at_portal && ruin.kind == .Watchtower { continue }
+            if at_portal {
+                let .Some(g) = gate(w, s.obstacles, .Ruin(ruin.node)) else { continue }
+                pose.pos = point(w.map, g.landing ?? g.front).truncate()
+                pose.look_at(w.map, g.at.add(math.Vec3.Z.scale(4.0)))
+            }
+            let before = s.frame(w, pose, input)
+            let after = s.frame_tuned(w, pose, input, { prefix, name => live3d.ruin_knob(prefix, name) * (if prefix.contains(group) { 0.5 } else { 1.0 }) })
+            assert !same_light(light_of(s, before), light_of(s, after))
+        }
+    }
+    // At nine tenths of the work the find shows, but not if it takes all of it.
+    digs.show_stage(mut w, 1, 2)
+    let id = s.models.building(.DigSite, s.hq_size) ?? 0
+    let site = w.dig_site(w.ruins.all()[0].node) ?? 0
+    let node = w.buildings[site].node
+    let pose = Walk.enter(w, regions, s.obstacles, positions, positions[node]).pose
+    for (reveal, stage) in [(digs.REVEAL, 2u64), (0.95, 1)] {
+        let f = s.frame(w, pose, FrameInput { size: SCREEN, dig_reveal: reveal })
+        let expected = s.models.buildings[id].1.frames[stage]
+        assert f.draws.any({ d => d.pass == .Buildings && d.node == .Some(node) && d.mesh_id == expected })
+    }
+}
+
+test "knobs: another dig depth bakes the digs of a scene again in their place" {
+    let w = sim.World.new(7)
+    digs.show_stage(mut w, 2, 2)
+    let s = WalkScene.new(w, w.regions())
+    let i = s.models.building(.DigSite, s.hq_size) ?? 0
+    let dig = s.models.buildings[i].1.at(digs.pose_phase(2, 2))
+    let before = s.models.meshes[dig].clone()
+    let (meshes, shades) = (s.models.meshes.len(), s.models.shades.len())
+    assert !s.set_dig_depth(live3d.DIG_DEPTH) && s.set_dig_depth(0.5) && !s.set_dig_depth(0.5)
+    assert !same_mesh_bits(before, s.models.meshes[dig])
+    assert s.models.meshes.len() == meshes && s.models.shades.len() == shades
+    // As if it had been made that deep.
+    let fresh = Models { dig_depth: 0.5 }
+    let _ = fresh.building(.DigSite, .Castle)
+    let old: view Architecture = s.models.buildings[i].1
+    let new: view Architecture = fresh.buildings[0].1
+    assert old.frames.len() == 12 && old.height == new.height
+    for k in 0..12 { assert same_mesh_bits(s.models.meshes[old.frames[k]], fresh.meshes[new.frames[k]]) }
+    assert s.models.shades[old.shade].pixels == fresh.shades[new.shade].pixels
+}
+
+test "knobs: a scene without a dig takes the depth on, made at once or in steps" {
+    let bare = sim.World.new(7)
+    let late = WalkScene.new(bare, bare.regions())
+    assert !late.set_dig_depth(0.5) && late.models.dig_depth == 0.5
+    assert WalkScene.new(bare, bare.regions(), 0.5).models.dig_depth == 0.5
+    assert WalkScene.start_build(bare, bare.regions(), false, 0.5).scene.models.dig_depth == 0.5
+}
+
+test "scripts: checkpoints name their panels, buttons can be somebody else's, and the end is a step of its own" {
+    let w = sim.World.new(7)
+    let twin = sim.World.new(7)
+    let presses: u64 = 0
+    let run = smoke_through(mut w, { _, _ => () }, { mut world, button =>
+        presses += 1
+        press_directly(mut world, button)
+    })
+    let _ = smoke(mut twin)
+    assert w.checksum() == twin.checksum() && presses == 3 + (sim.STOCK_TARGET + 2).to_u64() + 1 + 1 + 120 + 1 + 1
+    for step in run.steps { assert step.panel == if step.stage.starts_with("stock") { .Stock } else { .None } }
+    assert run.end is .Some(end) && end.map_view && end.panel == .None && end.tick == w.tick
+
+    let dug = sim.World.new(7)
+    let posted: Vec<u32> = []
+    let dig = dig_smoke_through(mut dug, false, { _, _ => () }, { mut world, button =>
+        if button is .PostDig(site) { posted.push(site) }
+        press_directly(mut world, button)
+    })
+    let site = dug.dig_site(dig.ruin ?? 0) ?? 0
+    assert posted == [site] && dig.end is .Some(end) && end.panel == .Site(site)
+    for step in dig.steps {
+        assert step.panel == if step.stage is "site" | "post" { .Site(site) } else { .None }
+        assert step.found.is_some() == (step.stage == "found")
+    }
+
+    let far = sim.World.new(7)
+    let trip = portal_test(mut far)
+    let last = trip.steps[trip.steps.len() - 1]
+    let .Some(end) = trip.end else { fail std.NotFound {} }
+    // The last checkpoint is at the ruin with its menu open, the end back home with a region's name up.
+    assert last.travel_from.is_some() && end.travel_from.is_none() && !end.map_view && end.tick == far.tick
+    assert end.pose.node(far.map) != last.pose.node(far.map) && (end.notice is .Some(n) && n.shown().is_some())
 }

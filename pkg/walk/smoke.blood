@@ -2,6 +2,23 @@
 /// checkpoint before the next simulation command without needing a GPU.
 namespace walk
 
+/// The settlement's panel that is open at a step.
+@derive(Copy, Eq, Show)
+pub enum Panel {
+    None
+    Stock
+    /// Of the dig site with this building ID.
+    Site(u32)
+}
+
+/// A button of one of those panels.
+@derive(Copy, Eq, Show)
+pub enum Press {
+    KeepAll(sim.Ware)
+    StockTarget { ware: sim.Ware, up: bool }
+    PostDig(u32)
+}
+
 pub struct SmokeStep {
     pub stage: str
     pub tick: u64
@@ -9,6 +26,10 @@ pub struct SmokeStep {
     pub preview: Preview = Preview {}
     pub map_view: bool = false
     pub travel_from: Option<sim.Portal> = .None
+    pub panel: Panel = .None
+    /// What the player is told: the ruin just found, and the region they have come to.
+    pub found: Option<Found> = .None
+    pub notice: Option<Notice> = .None
     pub target: u32
 }
 
@@ -17,13 +38,16 @@ pub struct SmokeRun {
     pub gate: u32
     pub ruin: Option<u32> = .None
     pub steps: Vec<SmokeStep> = []
+    /// How the script leaves the game. It is no checkpoint, so nobody is told of it.
+    pub end: Option<SmokeStep> = .None
 }
 
 priv const SCREEN: math.Vec2 = math.Vec2 { x: 1280.0, y: 720.0 }
 
 priv fn record_step(mut run: SmokeRun, w: sim.World, p: WalkPose, visit: (sim.World, SmokeStep) -> (),
-                    stage: str, target: u32, map_view: bool = false, preview: Preview = Preview {}, travel_from: Option<sim.Portal> = .None) {
-    let step = SmokeStep { stage: stage.clone(), tick: w.tick, pose: p, preview, map_view, target, travel_from }
+                    stage: str, target: u32, map_view: bool = false, preview: Preview = Preview {}, travel_from: Option<sim.Portal> = .None,
+                    panel: Panel = .None, found: Option<Found> = .None) {
+    let step = SmokeStep { stage: stage.clone(), tick: w.tick, pose: p, preview, map_view, target, travel_from, panel, found }
     visit(w, step)
     run.steps.push(move step)
 }
@@ -47,18 +71,28 @@ priv fn check_orientation(map: sim.Map, hq: u32) {
     assert (at[map.node(x, y - 2)] ?? SCREEN).y < home.y && home.y < (at[map.node(x, y + 2)] ?? math.Vec2.ZERO).y
 }
 
-priv fn stock_clicks(mut w: sim.World, ware: sim.Ware, up: bool, times: u32) {
-    for _ in 0..times {
-        if ware.always_kept() || w.keeps_all(ware) { continue }
-        let current = w.stock_target.at(ware)
-        let target = if up { std.num.min(current + 1, sim.MAX_STOCK_TARGET) } else { current.saturating_sub(1) }
-        if target != current { assert w.try_apply(.SetStockTarget { ware, target }) }
+/// What a button does to the world, for scripts that run without a frontend's panels.
+pub fn press_directly(mut w: sim.World, button: Press) {
+    match button {
+        .KeepAll(ware) => { assert w.try_apply(.KeepAll { ware, on: !w.keeps_all(ware) }) }
+        .StockTarget { ware, up } => {
+            if ware.always_kept() || w.keeps_all(ware) { return }
+            let current = w.stock_target.at(ware)
+            let target = if up { std.num.min(current + 1, sim.MAX_STOCK_TARGET) } else { current.saturating_sub(1) }
+            if target != current { assert w.try_apply(.SetStockTarget { ware, target }) }
+        }
+        .PostDig(site) => { assert w.try_apply(.PostDig(site)) }
     }
 }
 
 pub fn smoke(mut w: sim.World) -> SmokeRun { smoke_with(mut w, { _, _ => () }) }
 
 pub fn smoke_with(mut w: sim.World, visit: (sim.World, SmokeStep) -> ()) -> SmokeRun {
+    smoke_through(mut w, visit, { mut world, button => press_directly(mut world, button) })
+}
+
+/// The same with every panel button pressed by `press`, so that a frontend can check its own.
+pub fn smoke_through(mut w: sim.World, visit: (sim.World, SmokeStep) -> (), press: (mut sim.World, Press) -> ()) -> SmokeRun {
     let hq = w.buildings[w.hq].node
     let gate = w.flags[w.hq_flag()].node
     let o = Obstacles.new(w)
@@ -143,18 +177,19 @@ pub fn smoke_with(mut w: sim.World, visit: (sim.World, SmokeStep) -> ()) -> Smok
         }
     } else { false }
     assert found
-    stock_clicks(mut w, .Fish, true, 3)
-    stock_clicks(mut w, .Water, false, sim.STOCK_TARGET + 2)
-    assert w.try_apply(.KeepAll { ware: .Meat, on: true })
-    stock_clicks(mut w, .Meat, true, 1)
-    stock_clicks(mut w, .Coal, true, 120)
-    stock_clicks(mut w, .Plank, false, 1)
+    for _ in 0..3 { press(mut w, .StockTarget { ware: .Fish, up: true }) }
+    for _ in 0..sim.STOCK_TARGET + 2 { press(mut w, .StockTarget { ware: .Water, up: false }) }
+    press(mut w, .KeepAll(.Meat))
+    press(mut w, .StockTarget { ware: .Meat, up: true })
+    for _ in 0..120 { press(mut w, .StockTarget { ware: .Coal, up: true }) }
+    press(mut w, .StockTarget { ware: .Plank, up: false })
     assert w.stock_target.at(.Fish) == sim.STOCK_TARGET + 3 && w.stock_target.at(.Water) == 0
     assert w.keeps_all(.Meat) && w.keeps_all(.Plank) && w.stock_target.at(.Coal) == sim.MAX_STOCK_TARGET
-    record_step(mut run, w, p, visit, "stock", hq)
-    stock_clicks(mut w, .Fish, false, 1)
+    record_step(mut run, w, p, visit, "stock", hq, false, Preview {}, .None, .Stock)
+    press(mut w, .StockTarget { ware: .Fish, up: false })
     assert w.stock_target.at(.Fish) == sim.STOCK_TARGET + 2
-    record_step(mut run, w, p, visit, "stock-map", hq, true)
+    record_step(mut run, w, p, visit, "stock-map", hq, true, Preview {}, .None, .Stock)
+    run.end = .Some(SmokeStep { stage: "end", tick: w.tick, pose: p, map_view: true, target: site })
     run
 }
 
@@ -221,6 +256,10 @@ pub fn dig_smoke(mut w: sim.World, travel: bool = false) -> SmokeRun {
 }
 
 pub fn dig_smoke_with(mut w: sim.World, travel: bool, visit: (sim.World, SmokeStep) -> ()) -> SmokeRun {
+    dig_smoke_through(mut w, travel, visit, { mut world, button => press_directly(mut world, button) })
+}
+
+pub fn dig_smoke_through(mut w: sim.World, travel: bool, visit: (sim.World, SmokeStep) -> (), press: (mut sim.World, Press) -> ()) -> SmokeRun {
     let home_flag = w.flags[w.hq_flag()].node
     let hq = w.buildings[w.hq].node
     assert w.found.is_empty() && !digs.site_wanted(w)
@@ -236,7 +275,7 @@ pub fn dig_smoke_with(mut w: sim.World, travel: bool, visit: (sim.World, SmokeSt
     player.show_found(ruin)
     for _ in 0..13 { let _ = player.input(w.map, regions, o, Input {}, 0.08) }
     assert player.found is .Some(notice) && notice.shown() == .Some(ruin)
-    record_step(mut run, w, p, visit, "found", ruin)
+    record_step(mut run, w, p, visit, "found", ruin, false, Preview {}, .None, .None, player.found)
     if travel {
         assert gates(w, o).is_empty()
         assert live3d.portal_markers(w).any({ m => m.portal == .Ruin(ruin) && m.art == .Dormant })
@@ -265,7 +304,7 @@ pub fn dig_smoke_with(mut w: sim.World, travel: bool, visit: (sim.World, SmokeSt
         if w.buildings[id].is_active() { break }
         if !shown && w.buildings[id].state is .Construction { delivered, .. } && delivered.total() >= 4 {
             shown = true
-            record_step(mut run, w, p, visit, "site", site, true)
+            record_step(mut run, w, p, visit, "site", site, true, Preview {}, .None, .Site(id))
         }
         w.tick()
     }
@@ -286,10 +325,12 @@ pub fn dig_smoke_with(mut w: sim.World, travel: bool, visit: (sim.World, SmokeSt
     } else {
         let other = second_ruin(mut p, w, o, ruin) ?? sim.UNREACHABLE
         assert other != sim.UNREACHABLE && other != ruin && w.try_apply(.DiscoverRuin(other))
-        record_step(mut run, w, p, visit, "post", site, true)
-        assert w.try_apply(.PostDig(id)) && w.buildings[id].flag == flag
+        record_step(mut run, w, p, visit, "post", site, true, Preview {}, .None, .Site(id))
+        press(mut w, .PostDig(id))
+        assert w.buildings[id].flag == flag
         assert !w.buildings[id].is_active() && (w.buildings[id].dig is .Some(d) && d.tier == 2)
         assert !w.try_apply(.PostDig(id)) && w.portals().len() == 2
+        run.end = .Some(SmokeStep { stage: "end", tick: w.tick, pose: p, map_view: true, panel: .Site(id), target: site })
     }
     run
 }
@@ -381,6 +422,9 @@ priv fn test_trip(mut run: SmokeRun, mut w: sim.World, pose: WalkPose, o: Obstac
         assert player.portal_json(w, o) == "\"atPortal\":${1 - i},\"facingPortal\":null,\"portalMenu\":false"
         assert w.portal_cooldown == sim.PORTAL_COOLDOWN
     }
+    // Back home a second later: the flash of arriving is over, and the region's name is up.
+    for _ in 0..13 { let _ = player.input(w.map, regions, o, Input {}, 0.08) }
+    run.end = .Some(SmokeStep { stage: "end", tick: w.tick, pose: player.pose, notice: .Some(player.notice), target: portal_centre(open[0]) })
 }
 
 /// Optional final illustration fixture. Works on a copy so the posted tier

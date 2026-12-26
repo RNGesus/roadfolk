@@ -163,8 +163,7 @@ pub struct Game {
     pub treks: Vec<Trek> = []
     /// Changes with every `Trek`, so that the renderer drops the last one's meshes.
     pub trek_revision: u32 = 0
-    /// How dark and how wide the shade under walkers is.
-    pub contact: (f32, f32)
+    pub knobs: Knobs
 }
 
 pub fn Game.new(move world: sim.World, width: f32, height: f32) -> Game {
@@ -180,7 +179,7 @@ pub fn Game.new(move world: sim.World, width: f32, height: f32) -> Game {
         overview_tick: world.tick
         office_head: ("", "")
         words: Words {}
-        contact: (0.31, 1.0)
+        knobs: Knobs.new()
         view: scene.View { cam_x: home.x, cam_y: home.y, screen_w: width, screen_h: height }
         world
     }
@@ -199,7 +198,7 @@ pub fn Game.reset(mut g: Game, move world: sim.World) {
     next.map_revision = g.map_revision + 1
     next.time = g.time
     next.trek_revision = g.trek_revision
-    next.contact = g.contact
+    next.knobs = std.mem.replace(mut g.knobs, Knobs.new())
     next.walk_notice = g.walk_notice
     next.is_patient = g.is_patient
     next.mouse = g.mouse
@@ -246,7 +245,7 @@ pub fn Game.advance(mut g: Game, dt: f64) {
     g.real_step = if g.paused { 0.0 } else { dt.to_f32() }
     g.game_step = g.real_step * g.speed.to_f32()
     if g.on_foot { g.treks[0].scene.advance(g.world, g.real_step, g.game_step) }
-    let stale = g.world.tick >= g.overview_tick + OVERVIEW_TICKS
+    let stale = g.world.tick.saturating_sub(g.overview_tick) >= OVERVIEW_TICKS
     if stale && (g.office_open || g.shows_office()) { g.refresh_overview() }
 }
 

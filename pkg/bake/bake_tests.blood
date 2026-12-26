@@ -236,6 +236,35 @@ priv fn economy_catalog(mut ctx: platform.Context, world: sim.World) -> (ModelBa
     (bank, elapsed)
 }
 
+@tag("gpu")
+test "another dig depth bakes only the dig again, wherever the bank is" {
+    provide { platform.Gpu, std.sys.Host } {
+        let ctx = platform.Context.headless(32, 32)?
+        let bank = ModelBank.new(mut ctx)?
+        let dig: ModelKey = .Building(.DigSite)
+        for key in [dig, .Building(.Well), .Nature(0)] { enqueue(mut bank, key) }
+        // Nothing is baked yet, so there is nothing to take back.
+        assert !bank.set_dig_depth(mut ctx, 0.8) && !bank.set_dig_depth(mut ctx, 0.8)
+        while bank.sprites.is_empty() { let _ = bank.step(mut ctx, 1)? }
+        let deep = bank.get(dig).map({ move s => pixel_hash(s.frames[10].rgba) })
+        // The next one is on its way, and stays there.
+        let _ = bank.step(mut ctx, 1)?
+        assert bank.baker.busy() && bank.order == [dig, .Building(.Well), .Nature(0)]
+        assert bank.set_dig_depth(mut ctx, 0.3)
+        assert bank.get(dig).is_none() && bank.order == [.Building(.Well), dig, .Nature(0)] && bank.progress() == (0, 3) && bank.take_ready().is_empty()
+        while bank.sprites.len() < 1 || !bank.baker.busy() { let _ = bank.step(mut ctx, 1)? }
+        // This time it is the dig that's underway.
+        assert !bank.set_dig_depth(mut ctx, 0.4) && !bank.baker.busy()
+        bank.finish_baking(mut ctx)?
+        assert bank.take_ready() == [.Building(.Well), dig, .Nature(0)] && bank.progress() == (3, 3)
+        let shallow = bank.get(dig).map({ move s => pixel_hash(s.frames[10].rgba) })
+        assert deep.is_some() && shallow.is_some() && deep != shallow
+        bank.destroy(mut ctx)
+        ctx.check()?
+        ctx.close()
+    }
+}
+
 @tag("slow")
 @tag("gpu")
 test "model bank bakes the seed 7 economy without illustrated assets" {

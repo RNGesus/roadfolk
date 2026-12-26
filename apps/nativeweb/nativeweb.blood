@@ -1,4 +1,4 @@
-/// The native Blood variant behind the exports that `web/blood/host.js` calls. Each takes the game out of
+/// The native Blood variant behind the exports that `web/host.js` calls. Each takes the game out of
 /// its handle, gives it the page's services instead of a host's, and puts it back.
 namespace nativeweb
 
@@ -8,13 +8,14 @@ priv layer TabClock(start: i64): native.Clock needs { platform.Gpu } {
     fn unix_seconds() -> f64 { (start + platform.now_ns().to_i64()).to_f64() / 1_000_000_000.0 }
 }
 
-/// Saves and options in the page's storage.
-priv layer TabSaves: native.SaveStore needs { page.Bridge } {
+/// Saves and options in the page's storage. Captures and benchmarks look but don't touch, as
+/// `native.SaveStore.Disk` has it on the desktop.
+priv layer TabSaves(writable: bool): native.SaveStore needs { page.Bridge } {
     fn read(key: str) -> Option<Vec<u8>> { page.load(key) }
-    fn write(key: str, bytes: [u8]) fails { native.StoreError } { if !page.store(key, bytes) { fail native.StoreError { key: key.clone() } } }
-    fn delete(key: str) fails { native.StoreError } { if !page.remove(key) { fail native.StoreError { key: key.clone() } } }
+    fn write(key: str, bytes: [u8]) fails { native.StoreError } { if !writable || !page.store(key, bytes) { fail native.StoreError { key: key.clone() } } }
+    fn delete(key: str) fails { native.StoreError } { if !writable || !page.remove(key) { fail native.StoreError { key: key.clone() } } }
     fn place() -> str { page.STORAGE.clone() }
-    fn is_writable() -> bool { true }
+    fn is_writable() -> bool { writable }
 }
 
 priv struct Tab {
@@ -22,6 +23,8 @@ priv struct Tab {
     files: u64
     /// The wall time at the zero of the page's own clock.
     start: i64 = 0
+    /// Somebody plays here, so saves and options are theirs to change.
+    is_play: bool = false
     session: Option<native.Session> = .None
     observer: page.Observer = page.Observer.new()
 }
@@ -38,9 +41,10 @@ pub fn asset(id: u64, name: [u8], data: [u8]) -> i32 {
 }
 
 /// Options that make no sense are left out, as in the Rust game's browser build.
-priv fn open_session(tab: Tab, width: u32, height: u32, dpi: f32, argv: [u8]) -> Option<native.Session> needs { page.Bridge, platform.Gpu, std.tasks.Tasks } {
-    provide { page.PageFs(tab.files), std.sys.Env.Fixed(page.variables(dpi)), TabClock(tab.start), TabSaves } {
-        let args = contracts.parse_args(page.arguments(argv)).args
+priv fn open_session(mut tab: Tab, width: u32, height: u32, dpi: f32, argv: [u8]) -> Option<native.Session> needs { page.Bridge, platform.Gpu, std.tasks.Tasks } {
+    let args = contracts.parse_args(page.arguments(argv)).args
+    tab.is_play = args.mode() == .Play
+    provide { page.PageFs(tab.files), std.sys.Env.Fixed(page.variables(dpi)), TabClock(tab.start), TabSaves(tab.is_play) } {
         args.width = width
         args.height = height
         args.allow_software = true
@@ -59,7 +63,7 @@ pub fn open(id: u64, width: u32, height: u32, dpi: f32, argv: [u8]) -> i32 {
     provide { page.Bridge, platform.Gpu, std.tasks.PoolTasks } {
         if page.complete_files(tab.files) {
             tab.start = page.epoch_ns() - platform.now_ns().to_i64()
-            tab.session = open_session(tab, width, height, dpi, argv)
+            tab.session = open_session(mut tab, width, height, dpi, argv)
         }
     }
     let is_open = tab.session.is_some()
@@ -70,7 +74,7 @@ pub fn open(id: u64, width: u32, height: u32, dpi: f32, argv: [u8]) -> i32 {
 /// What `roadfolk_frame` returns: 1 to go on, 0 once the player has left the game, -1 for an error.
 priv fn turn(mut tab: Tab, now: u64) -> i32 needs { page.Bridge, platform.Gpu, std.tasks.Tasks } {
     let .Some(session) = std.mem.take(mut tab.session) else { return -1 }
-    let result = provide { page.PageFs(tab.files), TabClock(tab.start), TabSaves } {
+    let result = provide { page.PageFs(tab.files), TabClock(tab.start), TabSaves(tab.is_play) } {
         // The game's own clipboard stays empty, so that Ctrl+V doesn't paste a second time.
         page.paste_into(mut session.app.menu)
         let turned: i32 = try { if session.frame()? { 1 } else { 0 } } catch { platform.Error { .. } | assets.Error { .. } | native.BadScene { .. } => -1 }

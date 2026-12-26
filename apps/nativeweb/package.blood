@@ -1,4 +1,4 @@
-/// Roadfolk written for Blood itself, in the browser: a cdylib for wasm32 that `web/blood/` loads.
+/// Roadfolk written for Blood itself, in the browser: a cdylib for wasm32 that `web/` loads.
 Package {
     name: "nativeweb"
     src: "."

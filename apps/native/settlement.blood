@@ -212,7 +212,7 @@ priv fn Frame.add_finished(mut f: Frame, g: Game, art: Art, life: Life, id: u32,
         return
     }
     let pose = m.base
-    if m.facts.frame_index(life.phase(id.to_u64(), b)) is .Some(i) { pose = m.frames[i] }
+    if m.facts.frame_index(life.phase(id.to_u64(), b, g.knobs.reveal)) is .Some(i) { pose = m.frames[i] }
     let p = pose.place(at, s.z)
     if m.cast is .Some(cast) { f.shadows.push_cast(cast, at, s.z) } else { f.shade(pose, p, 1.0, s) }
     if m.weathers { f.sprites.push_weathered(pose, p, sunlight.condition(g.world, b)) } else { f.sprites.push_image(pose, p, scene.WHITE) }
@@ -381,7 +381,7 @@ priv fn Frame.add_landmark(mut f: Frame, g: Game, art: Art, id: u32, at: math.Ve
     f.sprites.push_image(body.base, body.base.place(at, s.z), scene.WHITE)
     if is_portal { return }
     let .Some(effects) = art.effects(ruin) else { return }
-    let (behind, front) = effects.dots(s.time, s.z)
+    let (behind, front) = effects.dots_with(s.time, s.z, { prefix, name => g.knobs.ruin(prefix, name) })
     for d in behind { f.add_dot(art, at, d) }
     for i in 0..effects.pieces.len() {
         let .Some(piece) = art.model(.Ruin { key: ruin, piece: .Some(i) }) else { continue }

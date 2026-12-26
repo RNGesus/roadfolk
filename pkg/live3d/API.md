@@ -26,13 +26,13 @@ All files use `namespace live3d`. The package has no host or GPU capabilities. R
 
 ## Digs, portals and ruins
 
-- [Dig sites](dig.blood) use a shared shadow mesh with the whole pavement exposed. Draw one of the 12 meshes in `poses` for the visible site. The index is `(tier - 1) * 4 + stage` for tiers 1–3 and stages 0–3 (pegs, shoring, find, signed). `dig_phase` gives the centre of its frame. `dig()` uses the shipped depth of 0.74. Pass the current `dig.depth` to `dig_with_depth` for a new bake.
+- [Dig sites](dig.blood) use a shared shadow mesh with the whole pavement exposed. Draw one of the 12 meshes in `poses` for the visible site. The index is `(tier - 1) * 4 + stage` for tiers 1–3 and stages 0–3 (pegs, shoring, find, signed). `dig_phase` gives the centre of its frame. `dig()` uses the shipped depth of 0.74. Pass the current `dig.depth` to `dig_with_depth`, `model` or `building_model` for a new bake.
 - [Portals](portal.blood) use `PortalArt.Arch` at HQ and `.Dormant` or `.Oval` at ruins. Call `art.geometry(ground)` for a walk mesh with local heights, or `portal_for_map(art)` for a map symbol. The map broadens the [oval](portal_oval.blood) and turns it towards the camera. The open portal has a lit jewel and a swept rim. The arch opening stays empty.
-- [Placement](landmarks.blood) supplies the map and walk anchors. `portal_markers(world)` gives each visible marker with its reserved node, front, terrain anchor, absolute yaw and art. Use `marker.screen(map, project)` with a node-to-screen callback. For the walk, `marker.geometry(map)` includes the rotation relative to `MODEL_YAW`. Draw it at `marker.at` with that house yaw. For the fringe, use `marker.art.glow(landmark_frame(marker.at, marker.yaw), eye, target)`. The last two optional arguments are the rim and jewel strengths. Portal travel, landing checks and cooldown remain with the simulation and walk.
+- [Placement](landmarks.blood) supplies the map and walk anchors. `portal_markers(world)` gives each visible marker with its reserved node, front, terrain anchor, absolute yaw and art. Use `marker.screen(map, project)` with a node-to-screen callback. For the walk, `marker.geometry(map)` includes the rotation relative to `MODEL_YAW`. Draw it at `marker.at` with that house yaw. For the fringe, use `marker.art.glow(landmark_frame(marker.at, marker.yaw), eye, target)`. For live tuning pass a prefix/name lookup to `glow_with`, which asks for `portal.rim-glow` and `portal.crystal-glow`. Portal travel, landing checks and cooldown remain with the simulation and walk.
 - [Ruin dispatch](ruins.blood) accepts every `sim.RuinKind`. The [watchtower](ruins_watchtower.blood), [harbour light](ruins_harbour.blood), [shrine](ruins_shrine.blood) and [stone ring](ruins_stonering.blood) share the [stone and planting helpers](ruins_geometry.blood). `ruin_model(kind, variant)` uses flat land and water at zero. `ruin_on_ground` accepts local terrain and lake-height callbacks. Return `.None` on dry land. Variants select alternating accents, including on the floating pieces.
 - `ruin_place(map, ruin)` returns the walk base and absolute yaw in radians. The harbour faces its water. Use `colliders(kind)` for local circles and `ruin_colliders(map, ruin)` for world circles. `shrine_gate()` and `shrine_track()` are already turned into model space. The sim owns the occupied tiles. `painted_island_radius` is for framing a portrait.
 - For a walk instance, draw `RuinModel.geo` with `landmark_frame(base, yaw)` and each `piece.geo` with `piece.transform(frame, seconds)`. Sort the camera-facing dots from `RuinModel.dots` by depth. For a map bake, pass `map_turn(map, ruin)` to `ruin_for_map`. It returns the body, one model per floating piece, and `MapEffects`. Draw the body, the first group from `fx.dots`, the pieces shifted by `fx.lift`, then the second group. Map dot coordinates are pixel offsets from the node.
-- [Effects](ruins_effects.blood) use the committed values in `assets/tune.txt`. For live tuning pass a prefix/name lookup to `Halo.tuned_with` or `Mist.puffs_with`. `vapour_alpha()` returns a row-major 64 × 64 alpha mask for a white, linearly filtered texture. `GlowDot` and `MapDot` carry RGBA floats. Texture creation and drawing stay with the renderer.
+- [Effects](ruins_effects.blood) use the committed values in `assets/tune.txt`. For live tuning pass a prefix/name lookup to `Halo.tuned_with`, `Mist.puffs_with`, `MapEffects.dots_with` or `RuinModel.dots_with`. `vapour_alpha()` returns a row-major 64 × 64 alpha mask for a white, linearly filtered texture. `GlowDot` and `MapDot` carry RGBA floats. Texture creation and drawing stay with the renderer.
 
 ## Inspection sheets
 
@@ -136,7 +136,8 @@ pub fn portal_for_map(kind: PortalArt) -> Model
 ```blood
 pub fn rim(angle: f32) -> math.Vec3
 pub fn oval_loop_of_light(mut g: Geo, thickness: f32)
-pub fn PortalArt.glow(art: PortalArt, frame: math.Mat4, eye: math.Vec3, target: math.Vec3, strength: f32 = 0.35, spill: f32 = 0.30) -> Vec<GlowDot>
+pub fn PortalArt.glow(art: PortalArt, frame: math.Mat4, eye: math.Vec3, target: math.Vec3) -> Vec<GlowDot>
+pub fn PortalArt.glow_with(art: PortalArt, frame: math.Mat4, eye: math.Vec3, target: math.Vec3, knob: (str, str) -> f32) -> Vec<GlowDot>
 ```
 
 ### [ruins.blood](ruins.blood)

@@ -136,23 +136,24 @@ priv fn caption(mut b: Batch, text: str, x: f32, y: f32, room: f32, s: f32 = 1.0
 priv fn name_ruin(mut b: Batch, kind: sim.RuinKind, bottom: f32, room: f32) { caption(mut b, ruin_title(kind), 12.0, bottom - 14.0, room, 2.0) }
 
 /// The model's outline at the painting's size, bottom row first.
-priv fn Stage.model_outline(mut st: Stage, mut s: walk.WalkScene, kind: sim.RuinKind, c: Calibration, w: u32, h: u32) -> Vec<u8> needs { platform.Gpu } fails { platform.Error } {
+priv fn Stage.model_outline(mut st: Stage, mut s: walk.WalkScene, kind: sim.RuinKind, c: Calibration, w: u32, h: u32, knobs: Knobs) -> Vec<u8> needs { platform.Gpu } fails { platform.Error } {
     let layer = new_layer(st.ctx, w, h, platform.TargetOptions { depth: true, samples: 4 })?
     defer st.ctx.destroy_render_target(layer.target)
     st.ctx.bind_render_target(layer.target)?
     st.ctx.clear(0.0, 0.0, 0.0, 0.0)
-    st.view_at(s, s.ruin_ortho(kind, c.ppu, c.anchor, math.Vec2.new(w.to_f32(), h.to_f32()), true, STUDY_TIME), 0, 0, w, h)?
+    st.view_at(s, s.ruin_ortho(kind, c.ppu, c.anchor, math.Vec2.new(w.to_f32(), h.to_f32()), true, STUDY_TIME, { p, n => knobs.ruin(p, n) }), 0, 0, w, h)?
     let pixels: Vec<u8> = []
     st.ctx.read_target_rgba_raw(layer.target, 0, 0, w.to_i32(), h.to_i32(), mut pixels)?
+    st.ctx.check()?
     pixels
 }
 
 /// The painting, then the overlay, each beside the model: all at one scale, fitted to half the
 /// picture.
-priv fn Stage.compare_ruin(mut st: Stage, mut s: walk.WalkScene, kind: sim.RuinKind, painting: assets.DecodedImage, dir: str) needs { platform.Gpu, std.sys.Fs, std.sys.Stdio } fails { platform.Error, assets.Error, image.Error, std.sys.IoError } {
+priv fn Stage.compare_ruin(mut st: Stage, mut s: walk.WalkScene, kind: sim.RuinKind, painting: assets.DecodedImage, dir: str, knobs: Knobs) needs { platform.Gpu, std.sys.Fs, std.sys.Stdio } fails { platform.Error, assets.Error, image.Error, std.sys.IoError } {
     let slug = live3d.ruin_slug(kind)
     let .Some(c) = calibrate(kind, painting) else { fail assets.Error { path: ruin_painting(st.studio.root, kind), why: "the painting has no outline" } }
-    let overlay = lay_over(painting, st.model_outline(mut s, kind, c, painting.width, painting.height)?)
+    let overlay = lay_over(painting, st.model_outline(mut s, kind, c, painting.width, painting.height, knobs)?)
     let score = overlay_score(overlay, c.ppu)
     std.sys.Stdio.write_out("$slug: $score\n")?
     platform.save_png(std.path.join(dir, "ruin-$slug-overlay-full.png"), painting.width, painting.height, overlay.rgba)?
@@ -167,7 +168,7 @@ priv fn Stage.compare_ruin(mut st: Stage, mut s: walk.WalkScene, kind: sim.RuinK
     let k = std.f32.min(pane.x / paper.x, pane.y / paper.y) * 0.96
     let corner = pane.sub(paper.scale(k)).scale(0.5)
     let target = st.start_portrait()?
-    st.view_at(s, s.ruin_ortho(kind, c.ppu * k, corner.add(c.anchor.scale(k)), pane, false, STUDY_TIME), half, 0, half, full_h)?
+    st.view_at(s, s.ruin_ortho(kind, c.ppu * k, corner.add(c.anchor.scale(k)), pane, false, STUDY_TIME, { p, n => knobs.ruin(p, n) }), half, 0, half, full_h)?
     for (picture, label, suffix) in [
         (premultiplied(painting.rgba), "painting", ""),
         (overlay.rgba.clone(), "outlines: red painting only, blue model only", "-overlay"),
@@ -193,7 +194,7 @@ priv fn Stage.compare_ruin(mut st: Stage, mut s: walk.WalkScene, kind: sim.RuinK
 }
 
 /// Four sides at eye height, then the plan.
-priv fn Stage.walk_round_ruin(mut st: Stage, mut s: walk.WalkScene, kind: sim.RuinKind, dir: str) needs { platform.Gpu, std.sys.Fs, std.sys.Stdio } fails { platform.Error, image.Error, std.sys.IoError } {
+priv fn Stage.walk_round_ruin(mut st: Stage, mut s: walk.WalkScene, kind: sim.RuinKind, dir: str, knobs: Knobs) needs { platform.Gpu, std.sys.Fs, std.sys.Stdio } fails { platform.Error, image.Error, std.sys.IoError } {
     let slug = live3d.ruin_slug(kind)
     let (w, h) = st.ctx.window_size()
     let size = math.Vec2.new(w.to_f32(), h.to_f32())
@@ -202,7 +203,7 @@ priv fn Stage.walk_round_ruin(mut st: Stage, mut s: walk.WalkScene, kind: sim.Ru
     let labels = Batch {}
     for i in 0u32..4 {
         let at = i.to_f32()
-        st.panel(s, s.ruin_portrait(kind, std.f32.PI * (0.25 + 0.5 * at), std.f32.PI * 8.0 / 180.0, 40.0, half, STUDY_TIME + at * 1.5), 2, i)?
+        st.panel(s, s.ruin_portrait(kind, std.f32.PI * (0.25 + 0.5 * at), std.f32.PI * 8.0 / 180.0, 40.0, half, STUDY_TIME + at * 1.5, { p, n => knobs.ruin(p, n) }), 2, i)?
         caption(mut labels, SIDES[i.to_u64()], (i % 2).to_f32() * half.x + 12.0, (i / 2).to_f32() * half.y + 26.0, half.x - 24.0)
     }
     quarter(mut labels, size)
@@ -211,7 +212,7 @@ priv fn Stage.walk_round_ruin(mut st: Stage, mut s: walk.WalkScene, kind: sim.Ru
     st.write_view(dir, "ruin-$slug-sides")?
 
     let above = st.start_portrait()?
-    st.panel(s, s.ruin_portrait(kind, std.f32.PI * 0.25, std.f32.PI * 88.0 / 180.0, 40.0, size, STUDY_TIME), 1, 0)?
+    st.panel(s, s.ruin_portrait(kind, std.f32.PI * 0.25, std.f32.PI * 88.0 / 180.0, 40.0, size, STUDY_TIME, { p, n => knobs.ruin(p, n) }), 1, 0)?
     let plan = Batch {}
     caption(mut plan, "from above, front at the bottom", 12.0, 26.0, size.x - 24.0)
     name_ruin(mut plan, kind, size.y, size.x - 24.0)
@@ -219,7 +220,7 @@ priv fn Stage.walk_round_ruin(mut st: Stage, mut s: walk.WalkScene, kind: sim.Ru
     st.write_view(dir, "ruin-$slug-top")?
 }
 
-priv fn Stage.portal_views(mut st: Stage, mut s: walk.WalkScene, art: live3d.PortalArt, dir: str) needs { platform.Gpu, std.sys.Fs, std.sys.Stdio } fails { platform.Error, image.Error, std.sys.IoError } {
+priv fn Stage.portal_views(mut st: Stage, mut s: walk.WalkScene, art: live3d.PortalArt, dir: str, knobs: Knobs) needs { platform.Gpu, std.sys.Fs, std.sys.Stdio } fails { platform.Error, image.Error, std.sys.IoError } {
     let (w, h) = st.ctx.window_size()
     let size = math.Vec2.new(w.to_f32(), h.to_f32())
     let prefix = match art {
@@ -232,7 +233,7 @@ priv fn Stage.portal_views(mut st: Stage, mut s: walk.WalkScene, art: live3d.Por
     for (name, angle, elevation) in [study, ("front", 90.0, 8.0), ("right", 0.0, 8.0), ("back", 270.0, 8.0), ("left", 180.0, 8.0), ("oblique", 45.0, 30.0)] {
         // Behind them, the colour of the ground they stand on.
         let target = st.start_portrait(math.Vec3.new(171.0, 183.0, 166.0))?
-        st.panel(s, s.portal_portrait(art, angle, elevation, size), 1, 0)?
+        st.panel(s, s.portal_portrait(art, angle, elevation, size, { p, n => knobs.ruin(p, n) }), 1, 0)?
         st.end_portrait(target, Batch {})?
         st.write_view(dir, "$prefix-$name")?
     }
@@ -243,10 +244,20 @@ priv fn ruin_painting(root: str, kind: sim.RuinKind) -> str {
     std.path.normalize(std.path.join(root, "../docs/concepts/ruins/${live3d.ruin_slug(kind)}-front.png"))
 }
 
-pub fn Stage.ruin_sheets(mut st: Stage, mut s: walk.WalkScene, names: [str], dir: str) needs { platform.Gpu, std.sys.Fs, std.sys.Stdio } fails { platform.Error, assets.Error, image.Error, std.sys.IoError } {
-    std.sys.Fs.make_dir_all(dir)?
+/// What `--ruins` asks for. Names that fit nothing at all are a mistake.
+pub fn ruins_named(names: [str]) -> (Vec<sim.RuinKind>, Vec<live3d.PortalArt>) fails { BadScene } {
     let (kinds, portals) = live3d.ruin_lineup(names)
-    for art in portals { st.portal_views(mut s, art, dir)? }
+    if kinds.is_empty() && portals.is_empty() {
+        let known = std.text.join([live3d.ruin_slug(k) for k in sim.RUIN_KINDS], ", ")
+        fail BadScene { why: "--ruins: nothing is called ${std.text.join(names.to_vec(), ", ")}; there are $known and portal" }
+    }
+    (kinds, portals)
+}
+
+pub fn Stage.ruin_sheets(mut st: Stage, mut s: walk.WalkScene, names: [str], dir: str, knobs: Knobs) needs { platform.Gpu, std.sys.Fs, std.sys.Stdio } fails { platform.Error, assets.Error, image.Error, std.sys.IoError, BadScene } {
+    let (kinds, portals) = ruins_named(names)?
+    std.sys.Fs.make_dir_all(dir)?
+    for art in portals { st.portal_views(mut s, art, dir, knobs)? }
     for kind in kinds {
         let path = ruin_painting(st.studio.root, kind)
         // A ruin that has no painting yet doesn't keep the others from being drawn.
@@ -256,7 +267,7 @@ pub fn Stage.ruin_sheets(mut st: Stage, mut s: walk.WalkScene, names: [str], dir
                 continue
             }
         }
-        st.compare_ruin(mut s, kind, assets.decode_png(png, path)?, dir)?
-        st.walk_round_ruin(mut s, kind, dir)?
+        st.compare_ruin(mut s, kind, assets.decode_png(png, path)?, dir, knobs)?
+        st.walk_round_ruin(mut s, kind, dir, knobs)?
     }
 }

@@ -55,12 +55,22 @@ pub fn App.new(args: contracts.Args, detected_scale: f32, with_menu: bool) -> Ap
     app.fit_scale()
     if args.ui_scale is .Some(scale) { app.game.view.scale = std.f32.clamp(scale, MIN_SCALE, MAX_SCALE) }
     if !starts { app.game.toast = "" }
-    // Before `started`, or loading would first put the game nobody has played yet in the autosave slot.
     if args.resume {
-        if app.menu.slots.latest() is .Some(slot) { app.load(slot) } else { app.tell("There is no saved game to continue", 6.0) }
+        app.resume()
+    } else if starts {
+        app.menu.started(launch)
     }
-    if starts && app.menu.session.is_none() { app.menu.started(launch) }
     app
+}
+
+/// Goes on with the newest save. If that can't be loaded it's the start menu instead, and says why:
+/// with a new game the next autosave would replace the last one that's still good.
+priv fn App.resume(mut app: App) needs { SaveStore, Clock } {
+    if app.menu.slots.latest() is .Some(slot) { app.load(slot) } else { app.tell("There is no saved game to continue", 6.0) }
+    if app.menu.session.is_some() { return }
+    app.game.reset(shell.attract().world())
+    app.game.view.zoom = app.menu.options.zoom
+    let _ = app.menu.open(.Main, Clock.unix_seconds())
 }
 
 priv fn read_options() -> shell.Options needs { SaveStore } {
@@ -227,6 +237,10 @@ pub fn App.fit(mut app: App, width: u32, height: u32) {
 }
 
 // ------------------------------------------------------------------ frames
+
+/// Whether this frame has time to spare for the map's models. A walk about to begin has not: its
+/// scene comes first while the player waits.
+pub fn App.may_bake(app: App) -> bool { app.game.walk_due == 0 || app.menu.mode() != .Play }
 
 /// Lets a frame's `dt` seconds pass: the game, the game standing still behind the menu, or the demo
 /// behind the start menu. `is_live` lets held keys move the player or the map.
