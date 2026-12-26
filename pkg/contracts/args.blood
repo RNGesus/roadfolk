@@ -48,6 +48,7 @@ pub const HELP: str = """
       --sim-only             Time the report's simulation alone, without the transport observer
       --screenshot FILE      Write a PNG and exit
       --screenshot-frame N   Capture on frame N (default: 10)
+      --screenshot-count N   Write 2-600 consecutive PNGs at 60 Hz with --screenshot
       --bench-frames N       Draw N frames off screen after the warmup and print their timings
       --allow-software       Accept a CPU renderer (llvmpipe); refused by default
 
@@ -98,6 +99,7 @@ pub struct Args {
     pub screenshot: Option<str> = .None
     /// Counted from 1.
     pub screenshot_frame: u32 = 10
+    pub screenshot_count: u32 = 1
     pub palette: bool = false
     pub stock: bool = false
     pub bench_frames: Option<u32> = .None
@@ -305,6 +307,11 @@ priv fn apply(mut args: Args, flag: str, mut it: Input) fails { Bad } {
         "--ui-scale" => { args.ui_scale = .Some(positive_float(mut it, flag)?) }
         "--screenshot" => { args.screenshot = .Some(need_value(mut it, flag)?) }
         "--screenshot-frame" => { args.screenshot_frame = positive_count(mut it, flag)? }
+        "--screenshot-count" => {
+            let count = positive_count(mut it, flag)?
+            if count < 2 || count > 600 { fail wants(flag, "a frame count from 2 to 600") }
+            args.screenshot_count = count
+        }
         "--bench-frames" => { args.bench_frames = .Some(positive_count(mut it, flag)?) }
         "--minutes" => {
             let text = need_value(mut it, flag)?
@@ -342,6 +349,9 @@ priv fn apply(mut args: Args, flag: str, mut it: Input) fails { Bad } {
 priv fn validate(mut a: Args, mut errors: Vec<str>) {
     // Reports and benchmarks exit before native can run a rehearsal or capture a turntable.
     let report_or_bench = a.headless || a.sim_only || a.bench_frames.is_some()
+    if a.screenshot_count > 1 && (a.screenshot.is_none() || report_or_bench || a.lineup || a.walk_lineup.is_some() || a.walk_test) {
+        errors.push("--screenshot-count needs --screenshot FILE in a native game, without another capture or benchmark")
+    }
     let sheets = a.walk_lineup.is_some() && !a.lineup && !report_or_bench && a.screenshot.is_none() && !a.nature
     let turn_subjects = [a.animals, a.ruins, !a.kinds.is_empty()]
     if (a.ruin_variant.is_some() || a.ruin_stages) && (!sheets || !a.ruins || a.animals || !a.kinds.is_empty()) {

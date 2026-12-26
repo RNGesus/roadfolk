@@ -13,6 +13,19 @@ test "args: the defaults" {
     assert a.mode() == .Play && a.seed_value() == 42
 }
 
+test "args: consecutive native screenshots require a regular capture" {
+    let r = parse("--screenshot-count 600 --walk --screenshot-frame 20 --screenshot crown.png")
+    assert r.errors.is_empty() && r.args.mode() == .Screenshot && r.args.screenshot_count == 600
+    assert parse("--screenshot still.png").args.screenshot_count == 1
+    assert parse("--screenshot-count 2").errors.len() == 1
+    for extra in ["--walk-test", "--portal-test", "--dig-test", "--walk-lineup path", "--lineup", "--headless", "--sim-only", "--bench-frames 4"] {
+        assert !parse("--screenshot clip.png --screenshot-count 3 $extra").errors.is_empty()
+    }
+    for bad in ["0", "1", "601", "abc", "-5"] {
+        assert !parse("--screenshot clip.png --screenshot-count $bad").errors.is_empty()
+    }
+}
+
 test "args: every option" {
     let r = parse("--seed meadow --map-size 128 --warmup 3000 --zoom 2.5 --ui-scale 1.25 --size 1600x1000 --screenshot a.png --screenshot-frame 3 --palette --stock --minutes 5 --sim-only --bench-frames 600 --allow-software --demo long-road")
     assert r.errors.is_empty()

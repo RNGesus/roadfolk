@@ -136,6 +136,27 @@ single model, or two with `--blind` for a random A/B order. The key prints only 
 Keep the seed, size, number of frames and `--warmup` ticks the same for comparisons.
 The regular four-view lineup, map at zoom 2.8 and moving gameplay clips still matter.
 
+### Record motion in the running game
+
+Use a fresh output directory and a release build. This records two seconds on foot with
+one GPU context. It advances the same simulation, animation clock and camera that make
+a single still. The screenshot mode leaves saved games alone.
+
+```sh
+target/release/roadfolk --seed 7 --walk --look-at 56,44 --circle 0,5 --look-up 20 \
+    --dig-stage 3,4 --size 1280x960 --screenshot-frame 90 --screenshot-count 120 \
+    --screenshot target/motion/tower.png
+ffmpeg -framerate 60 -start_number 1 -i target/motion/tower-%06d.png \
+    -vf 'crop=680:840:300:60,fps=30' -c:v libx264 -crf 18 -pix_fmt yuv420p \
+    -movflags +faststart -an target/motion/tower.mp4
+```
+
+With `--screenshot-count`, the first PNG always has number 000001 and shows the
+`--screenshot-frame` you requested. Here, `tower-000120.png` matches a single still
+at frame 209. You can save 2–600 consecutive frames per run at 60 Hz. Adjust the crop
+to keep the moving parts and nearby stone in frame. Commit the cropped MP4 with the
+review shots. Leave the source frames under `target/`.
+
 ## 4. Tune live
 
 Numbers that are a matter of taste (opacity, size, rise, colour mix, sway) live in `assets/tune.txt`, not in

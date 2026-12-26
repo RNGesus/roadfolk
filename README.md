@@ -86,6 +86,10 @@ the first-person view, and `--screenshot-frame N` to advance N frames at a fixed
 are created at startup. Native captures use headless EGL on the GPU. They work without
 an X11 display. The interactive desktop window uses X11.
 
+For a [short motion study](docs/art-review.md#record-motion-in-the-running-game), add
+`--screenshot-count 120` to capture two seconds in one run. The first file is
+`shot-000001.png` at the requested frame. A single screenshot still uses `shot.png`.
+
 ### Walking and building in first person
 
 Press **F** or click **F Walk** to step into the settlement. Use **WASD** to walk, **Shift** to run,
