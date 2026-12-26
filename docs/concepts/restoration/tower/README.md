@@ -51,8 +51,9 @@ light from the deck below.
 The main differences from the study are the smaller crown and position of its shoulder,
 the narrower doorway, the lighter shape of the shaft repairs, the width of the lookout
 and the ragged ground edge. The native tower keeps its original slits, parapet and island.
-Distance haze softens the underside. On seed 7 the portal overlaps the bottom of the mend
-in the map projection. The platform and the finished stones exchange on the completion tick.
+Distance haze softens the underside. On seed 7 the tower hides its portal on the far
+side. The map clip uses the green tower on seed 24 at `53,9` so you can see the portal
+open beside the entrance. The platform and the finished stones exchange on the completion tick.
 
 ## Model cost
 
