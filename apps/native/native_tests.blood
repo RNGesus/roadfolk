@@ -1938,7 +1938,7 @@ test "ruin lineup: the same camera distinguishes repairs, accent variants and in
         st.studio.trails.push(Trail.open(st.ctx, st.studio.root, st.studio.linen_png)?)
         let last: Vec<u8> = []
         let eye = math.Vec3.ZERO
-        let (height, _) = repair_extents(.Watchtower)
+        let (height, radius, _) = repair_extents(.Watchtower)
         for i in 0..4 {
             if i == 1 { args.dig_stage = .Some((2, 1)) }
             if i == 2 { args.ruin_variant = .Some(1) }
@@ -1946,6 +1946,7 @@ test "ruin lineup: the same camera distinguishes repairs, accent variants and in
             st.ruin_sheets(mut s, args, dir.path(), Knobs.new())?
             let study = ruin_study(args)
             study.frame_height = height
+            study.frame_radius = radius
             let frame = s.ruin_portrait(.Watchtower, 0.0, 0.1, 40.0, math.Vec2.splat(480.0), 2.0, live3d.ruin_knob, study)
             if i == 0 { eye = frame.camera.eye } else { assert eye == frame.camera.eye }
             let front = read_picture(dir.join("watchtower-004-000.png")?)?

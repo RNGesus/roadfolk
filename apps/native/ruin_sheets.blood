@@ -254,24 +254,44 @@ pub fn ruins_named(names: [str]) -> (Vec<sim.RuinKind>, Vec<live3d.PortalArt>) f
     (kinds, portals)
 }
 
-/// Measure unlit geometry once per lineup, before any GPU work. A tall
+/// Measure each ruin once before rendering its comparison views. A tall
 /// crown or a raised platform can extend above the original painting.
 /// Both accents use the same positions and differ only in colour.
-priv fn repair_extents(kind: sim.RuinKind) -> (f32, f32) {
-    let up = live3d.unit3(live3d.VIEW).cross(live3d.unit3(math.Vec3.new(-1.0, 1.0, 0.0)))
+priv fn repair_extents(kind: sim.RuinKind) -> (f32, f32, f32) {
+    let toward = live3d.unit3(live3d.VIEW)
+    let right = live3d.unit3(math.Vec3.new(-1.0, 1.0, 0.0))
+    let up = toward.cross(right)
     let height: f32 = 0.0
+    let radius: f32 = 0.0
     let ceiling: f32 = 0.0
     for i in 0u8..=2 * sim.DIG_TIER_COUNT {
         let stage = sim.Restoration { finished: i / 2, working: i % 2 == 1 }
         let m = live3d.ruin_model(kind, 0, stage)
         height = height.max(m.height)
-        for v in m.geo.vertices { ceiling = ceiling.max(up.dot(live3d.position(v))) }
+        for v in m.geo.vertices {
+            let p = live3d.position(v)
+            ceiling = ceiling.max(up.dot(p))
+            radius = radius.max(p.truncate().length())
+        }
         for f in m.floating {
             let frame = f.transform(math.Mat4.IDENTITY, STUDY_TIME)
-            for v in f.geo.vertices { ceiling = ceiling.max(up.dot(frame.transform_point3(live3d.position(v)))) }
+            let reach: f32 = 0.0
+            for v in f.geo.vertices {
+                let p = live3d.position(v)
+                ceiling = ceiling.max(up.dot(frame.transform_point3(p)))
+                reach = reach.max(p.sub(f.pivot).truncate().length())
+            }
+            radius = radius.max(f.pivot.truncate().length() + reach)
+        }
+        // Use the committed effect envelope even in a part-colour view,
+        // so toggling parts or comparing tune files keeps the camera still.
+        for dot in m.dots(math.Mat4.IDENTITY, STUDY_TIME, toward.scale(150.0), toward, right, false) {
+            if dot.brush != .Vapour { continue }
+            height = height.max(dot.at.z + dot.radius)
+            ceiling = ceiling.max(up.dot(dot.at) + dot.radius)
         }
     }
-    (height, ceiling)
+    (height, radius, ceiling)
 }
 
 /// Add transparent rows above the painting, keeping its calibrated
@@ -323,10 +343,8 @@ priv fn Stage.compare_repairs(mut st: Stage, mut s: walk.WalkScene, kind: sim.Ru
     let cell = math.Vec2.new((w / columns).to_f32(), (h / 2).to_f32())
     let paper = math.Vec2.new(painting.width.to_f32(), painting.height.to_f32())
     let header = std.f32.min(46.0, cell.y * 0.18)
-    // The stone ring's vapour rises above the outline of its painting.
-    let plume = if kind == .StoneRing { paper.y * 0.18 } else { 0.0 }
-    let k = std.f32.min(cell.x / paper.x, (cell.y - header) / (paper.y + plume)) * 0.91
-    let anchor = cell.sub(paper.scale(k)).scale(0.5).add(c.anchor.scale(k)).add(math.Vec2.Y.scale((header + k * plume) * 0.5))
+    let k = std.f32.min(cell.x / paper.x, (cell.y - header) / paper.y) * 0.91
+    let anchor = cell.sub(paper.scale(k)).scale(0.5).add(c.anchor.scale(k)).add(math.Vec2.Y.scale(header * 0.5))
     for row in 0u32..2 {
         for col in 0..columns {
             let study = walk.RuinStudy {
@@ -360,10 +378,11 @@ pub fn Stage.ruin_sheets(mut st: Stage, mut s: walk.WalkScene, args: contracts.A
     for art in portals { st.portal_views(mut s, art, dir, knobs)? }
     for kind in kinds {
         let study = ruin_study(args)
-        let (height, ceiling) = if args.turntable.is_some() || args.ruin_stages || args.dig_stage.is_some() {
+        let (height, radius, ceiling) = if args.turntable.is_some() || args.ruin_stages || args.dig_stage.is_some() {
             repair_extents(kind)
-        } else { (0.0f32, 0.0f32) }
+        } else { (0.0f32, 0.0f32, 0.0f32) }
         study.frame_height = height
+        study.frame_radius = radius
         if args.turntable is .Some(frames) {
             st.turn_ruin(mut s, kind, study, frames, dir, knobs)?
             continue

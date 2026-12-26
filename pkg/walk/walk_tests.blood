@@ -1054,3 +1054,22 @@ test "restoration: a superseded repair cannot replace a visible landmark" {
         assert ink.indices.is_empty() || after.any({ i => same_mesh_bits(s.models.meshes[i], ink) })
     }
 }
+
+test "ruin lineup: side views and narrow turntables include the near rim of a tall stone ring" {
+    let tan_half = (20.0f32 * DEG).tan()
+    for aspect in [0.47f32, 1.0, 1.6] {
+        for tilt in [8.0f32, 15.0, 88.0] {
+            let e = tilt * DEG
+            let dist = fit_orbit(50.0, 80.0, 36.0, e, tan_half, aspect)
+            for i in 0..360 {
+                let p = axis(i.to_f32() * DEG).scale(50.0)
+                for z in [-36.0f32, 44.0] {
+                    let depth = dist - p.x * e.cos() - z * e.sin()
+                    assert depth > 0.0
+                    assert p.y.abs() < depth * tan_half * aspect
+                    assert (z * e.cos() - p.x * e.sin()).abs() < depth * tan_half
+                }
+            }
+        }
+    }
+}
