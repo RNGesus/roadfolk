@@ -1493,7 +1493,17 @@ test "restoration: a live map refreshes at stage boundaries without a new world"
         // Reloading a world at an earlier stage must restore the correct
         // appearance without holding the superseded art alive.
         app.game.reset(sim.World.new(7))
-        st.prepare(app)?
+        st.studio.follow(mut st.ctx, mut st.presenter.art, app.game)?
+        assert st.studio.bank.step(mut st.ctx, 1)?
+        st.play(mut app, CAPTURE_STEP, .Live)?
+        assert !st.studio.bank.complete_ruin(bare)
+        assert visible_ruin(st.presenter.art, bare) == prior
+        assert bare.available({ key => st.studio.bank.complete_ruin(key) }) == prior
+        while st.studio.is_working(st.presenter.art) {
+            st.studio.work(mut st.ctx, mut st.presenter.art, app.game.world, BAKE_BUDGET)?
+        }
+        st.play(mut app, CAPTURE_STEP, .Live)?
+        assert visible_ruin(st.presenter.art, bare) == bare
         assert st.studio.bank.complete_ruin(bare) && st.presenter.art.effects(bare).is_some()
         assert st.studio.bank.ruin(prior).is_none() && st.presenter.art.effects(prior).is_none()
         assert st.studio.bank.progress() == before

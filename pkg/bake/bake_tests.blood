@@ -453,3 +453,17 @@ test "placement helpers keep the footprint, palette baseline and map proportions
     let road = mill_approach(math.Vec2.ZERO, 1.0, math.Vec2.ONE)
     assert road[2] == math.Vec2.ONE && road[1].x < road[0].x && road[1].y > road[0].y
 }
+
+test "restoration: a complete matching appearance bridges every save transition" {
+    let states = [RuinKey {
+        kind: .HarbourLight, variant: 1, turn: 13
+        stage: sim.Restoration { finished: i / 2, working: i % 2 == 1 }
+    } for i in 0u8..=2 * sim.DIG_TIER_COUNT]
+    for wanted in states {
+        for retained in states {
+            assert wanted.available({ k => k == retained }) == retained
+            assert wanted.available({ k => k == retained || k == wanted }) == wanted
+        }
+        assert wanted.available({ k => k.turn != 13 || k.variant != 1 || k.kind != .HarbourLight }) == wanted
+    }
+}

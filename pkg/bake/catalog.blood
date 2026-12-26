@@ -126,8 +126,17 @@ pub fn RuinKey.available(wanted: RuinKey, complete: RuinKey -> bool) -> RuinKey 
         else if key.stage.finished > 0 {
             key.stage.finished -= 1
             key.stage.working = true
-        } else { return wanted }
+        } else { break }
     }
+    // A previous save can ask for older masonry after its sprites have
+    // been retired. Keep a complete newer model during that reverse step.
+    key = wanted
+    while key.stage.finished < sim.DIG_TIER_COUNT {
+        if key.stage.working { key.stage.finished += 1 }
+        key.stage.working = !key.stage.working
+        if complete(key) { return key }
+    }
+    wanted
 }
 
 pub fn ModelBank.complete_ruin(bank: ModelBank, key: RuinKey) -> bool {
