@@ -1842,7 +1842,7 @@ test "restoration: ring supplies clear the left stone at the standard southwest 
     for zoom in [1.45f32, 3.45] {
         g.view.zoom = zoom
         let corner = g.screen_of(ring).sub(math.Vec2.X.scale(42.0 * g.view.z()))
-        for (tier, piles, half_shadows) in [(1u8, 7u64, 4u64), (2, 5, 4), (3, 7, 5)] {
+        for (tier, half_piles, full_piles) in [(1u8, 4u64, 7u64), (2, 4, 5), (3, 5, 7)] {
             let cost = sim.DigTier.of(tier).cost
             g.world.buildings[site].dig = .Some(sim.Dig { ruin: ring, tier })
             g.world.buildings[site].state = .Construction { delivered: sim.NO_STOCK, progress: 0 }
@@ -1850,25 +1850,18 @@ test "restoration: ring supplies clear the left stone at the standard southwest 
             let layout = [s.at for s in frame.slots]
             let shadows = frame.shadows.vertices.len()
             assert frame.slots.all({ s => !s.present })
-            let half = sim.NO_STOCK
-            for ware in sim.WARES { half.put(ware, (cost.at(ware) + 1) / 2) }
-            g.world.buildings[site].state = .Construction { delivered: half, progress: 0 }
-            frame.prepare(mut g, art, Life {})
-            assert frame.slots.len() == layout.len()
-            for i in 0..layout.len() { assert frame.slots[i].at.distance(layout[i]) < 0.001 }
-            assert frame.shadows.vertices.len() == shadows + 6 * half_shadows
-            for ware in sim.WARES {
-                assert frame.slots.count({ s => s.ware == ware && s.present }) == ((cost.at(ware) + 1) / 2).to_u64()
-            }
-            g.world.buildings[site].state = .Construction { delivered: cost, progress: 0 }
-            frame.prepare(mut g, art, Life {})
-            assert frame.slots.len() == layout.len()
-            for i in 0..layout.len() { assert frame.slots[i].at.distance(layout[i]) < 0.001 }
             assert frame.slots.any({ s => s.level == 0 && s.at.distance(corner) < 0.001 })
             assert frame.slots.all({ s => s.at.x >= corner.x - 0.001 && s.at.y <= corner.y + 0.001 })
-            assert frame.shadows.vertices.len() == shadows + 6 * piles
-            for ware in sim.WARES {
-                assert frame.slots.count({ s => s.ware == ware && s.present }) == cost.at(ware).to_u64()
+            let half = sim.NO_STOCK
+            for ware in sim.WARES { half.put(ware, (cost.at(ware) + 1) / 2) }
+            for (delivered, piles) in [(half, half_piles), (cost, full_piles)] {
+                g.world.buildings[site].state = .Construction { delivered, progress: 0 }
+                frame.prepare(mut g, art, Life {})
+                assert [s.at for s in frame.slots] == layout
+                assert frame.shadows.vertices.len() == shadows + 6 * piles
+                for ware in sim.WARES {
+                    assert frame.slots.count({ s => s.ware == ware && s.present }) == delivered.at(ware).to_u64()
+                }
             }
         }
     }
