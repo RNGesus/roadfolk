@@ -179,13 +179,22 @@ priv fn sprite(bank: bake.ModelBank, parts: Map<bake.ModelKey, bake.BakedSprite>
     bank.get(key)
 }
 
-/// Files what the bank has ready for `w` and isn't on the sheet yet, the tallest first. False if the
-/// sheet is full.
+/// Pack landmarks last. Closing a crown changes the number and size of
+/// its pictures. Moving a tree by one texel on the sheet changes which
+/// pixels the GPU averages when drawing that tree at smaller scales.
+priv fn upload_order(a: (u32, bake.ModelKey), b: (u32, bake.ModelKey)) -> Ordering {
+    let left = a.1 is .Ruin { .. }
+    let right = b.1 is .Ruin { .. }
+    if left == right { b.0.cmp(a.0) } else if left { .Greater } else { .Less }
+}
+
+/// File the newly ready pictures, tallest first within each group.
+/// Return false if the sheet is full.
 priv fn Studio.file_ready(mut st: Studio, ctx: platform.Context, mut art: Art, w: sim.World) -> bool needs { platform.Gpu } fails { platform.Error } {
     let ready: Vec<(u32, bake.ModelKey)> = []
     for key in models_of(st.bank, w) { if !art.has(key) && sprite(st.bank, st.parts, key) is .Some(s) { ready.push((s.height, key)) } }
     if ready.is_empty() { return true }
-    ready.sort_by { a, b => b.0.cmp(a.0) }
+    ready.sort_by(upload_order)
     for (_, key) in ready { if sprite(st.bank, st.parts, key) is .Some(s) && !st.sheet.file_model(ctx, mut art, key, s)? { return false } }
     true
 }

@@ -1131,6 +1131,28 @@ test "shelves: pictures of all sizes lie apart, and a full sheet says so" (seed:
     assert slots.len() > 20 && s.place(2048, 10).is_none()
 }
 
+test "shelves: closing the crown keeps the same texels under the trees and buildings" {
+    let tower = bake.RuinKey { kind: .Watchtower, variant: 0, turn: 0 }
+    let before: Vec<(bake.ModelKey, Slot)> = []
+    for closed in [false, true] {
+        let sheets = Shelves { width: 512, height: 256 }
+        let key = bake.RuinKey { stage: sim.Restoration { finished: if closed { 3 } else { 0 } }, ..tower }
+        let ready: Vec<(u32, bake.ModelKey)> = [
+            (59, .Nature(0)), (83, .Building(.Bakery)), (65, .Arch), (59, .Nature(1)),
+            (105, .Ruin { key, piece: .None }), (if closed { 84 } else { 68 }, .Ruin { key, piece: .Some(0) }),
+        ]
+        if !closed { ready.push((73, .Ruin { key, piece: .Some(1) })) }
+        ready.sort_by(upload_order)
+        let fixed: Vec<(bake.ModelKey, Slot)> = []
+        for (height, item) in ready {
+            let .Some(slot) = sheets.place(48, height) else { fail std.NotFound {} }
+            if !(item is .Ruin { .. }) { fixed.push((item, slot)) }
+        }
+        assert fixed.len() == 4
+        if closed { assert fixed == before } else { before = fixed }
+    }
+}
+
 test "gutters: a picture's edges are drawn out all round" {
     let out: Vec<u8> = []
     let rgba: Vec<u8> = []
