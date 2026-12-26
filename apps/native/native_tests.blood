@@ -1880,64 +1880,94 @@ test "restoration: ring supplies clear the left stone at the standard southwest 
     }
 }
 
-@tag("gpu")
-test "restoration: walk retires old tower geometry and keeps other GPU buffers" {
-    provide { platform.Gpu, std.sys.Host, Clock.Live, SaveStore.Memory } {
-        let st = open_stage(platform.Context.headless(640, 480)?)?
-        let app = app_of("--seed 7 --walk --look-at 56,44 --circle 0,5 --look-up 20")
-        let tower = app.game.world.map.node(56, 44)
-        let previous: Vec<u64> = []
-        let terrain: Option<Slice> = .None
-        for state in 0u8..=6 {
-            if state == 1 {
-                assert app.game.order(.DiscoverRuin(tower))
-                assert app.game.order(.PlaceBuilding { kind: .DigSite, node: tower })
-            }
-            if state > 0 {
-                let .Some(id) = app.game.world.dig_site(tower) else { fail std.NotFound {} }
-                app.game.world.buildings[id].dig = .Some(sim.Dig { ruin: tower, tier: (state + 1) / 2 })
-                app.game.world.buildings[id].state = if state % 2 == 0 { .Active } else { .Construction { delivered: sim.NO_STOCK, progress: 0 } }
-            }
-            let start = platform.now_ns()
-            let longest: u64 = 0
-            let steps: u64 = 0
-            loop {
-                let t = platform.now_ns()
-                if app.game.treks[0].scene.step_restoration(app.game.world) { break }
-                longest = std.num.max(longest, platform.now_ns() - t)
-                steps += 1
-                assert steps < 100000
-            }
-            if state > 0 { assert steps > 8 }
-            st.show(mut app)?
-            st.ctx.finish()
-            let ms = (platform.now_ns() - start) / 1000000
-            let models = app.game.treks[0].scene.models
-            let gpu = st.studio.trails[0].models
-            if state == 0 { terrain = gpu.slices[1] }
-            assert terrain.is_some() && gpu.slices[1] == terrain
-            for id in previous {
-                assert models.meshes[id].vertices.is_empty() && models.meshes[id].indices.is_empty()
-                assert gpu.slices[id].is_none()
-            }
-            let .Some(frame) = st.presenter.frame.walk else { fail std.NotFound {} }
-            let bytes: u64 = 0
-            let tris: u64 = 0
-            previous.clear()
-            for d in frame.draws {
-                if d.pass == .Ruins && d.node == .Some(tower) {
-                    let mesh = models.meshes[d.mesh_id]
-                    assert gpu.slices[d.mesh_id].is_some()
-                    bytes += mesh.vertices.len() * 40 + mesh.indices.len() * 4
-                    tris += mesh.indices.len() / 3
-                    previous.push(d.mesh_id)
-                }
-            }
-            assert bytes > 0 && tris > 0
-            std.sys.Stdio.write_out("Tower walk $state   $tris triangles, $bytes bytes in $ms ms, $steps steps, longest ${longest / 1000} us\n")?
+/// Measures the walk's restoration rebuilding cost for one landmark through all seven poses.
+priv fn restoration_cost_walk(kind: sim.RuinKind, label: str, x: u32, y: u32, circle: str, pitch: str) needs { platform.Gpu, std.sys.Fs, std.sys.Stdio, Clock, SaveStore } fails { platform.Error, assets.Error, std.sys.IoError, std.NotFound } {
+    let st = open_stage(platform.Context.headless(640, 480)?)?
+    let app = app_of("--seed 7 --walk --look-at $x,$y --circle $circle --look-up $pitch")
+    let site = app.game.world.map.node(x, y)
+    let first = for r in app.game.world.ruins.all() { if r.kind == kind { break r.node } } else { fail std.NotFound {} }
+    assert first == site
+    let .Some(ruin) = app.game.world.ruins.at(site) else { fail std.NotFound {} }
+    assert ruin.kind == kind
+    let previous: Vec<u64> = []
+    let terrain: Option<Slice> = .None
+    for state in 0u8..=6 {
+        if state == 1 {
+            assert app.game.order(.DiscoverRuin(site))
+            assert app.game.order(.PlaceBuilding { kind: .DigSite, node: site })
         }
-        st.ctx.check()?
-        st.ctx.close()
+        if state > 0 {
+            let .Some(id) = app.game.world.dig_site(site) else { fail std.NotFound {} }
+            app.game.world.buildings[id].dig = .Some(sim.Dig { ruin: site, tier: (state + 1) / 2 })
+            app.game.world.buildings[id].state = if state % 2 == 0 { .Active } else { .Construction { delivered: sim.NO_STOCK, progress: 0 } }
+        }
+        let start = platform.now_ns()
+        let longest: u64 = 0
+        let steps: u64 = 0
+        loop {
+            let t = platform.now_ns()
+            if app.game.treks[0].scene.step_restoration(app.game.world) { break }
+            longest = std.num.max(longest, platform.now_ns() - t)
+            steps += 1
+            assert steps < 100000
+        }
+        if state > 0 { assert steps > 8 }
+        st.show(mut app)?
+        st.ctx.finish()
+        let ms = (platform.now_ns() - start) / 1000000
+        let models = app.game.treks[0].scene.models
+        let gpu = st.studio.trails[0].models
+        if state == 0 { terrain = gpu.slices[1] }
+        assert terrain.is_some() && gpu.slices[1] == terrain
+        for id in previous {
+            assert models.meshes[id].vertices.is_empty() && models.meshes[id].indices.is_empty()
+            assert gpu.slices[id].is_none()
+        }
+        let .Some(frame) = st.presenter.frame.walk else { fail std.NotFound {} }
+        let bytes: u64 = 0
+        let tris: u64 = 0
+        previous.clear()
+        for d in frame.draws {
+            if d.pass == .Ruins && d.node == .Some(site) {
+                let mesh = models.meshes[d.mesh_id]
+                assert gpu.slices[d.mesh_id].is_some()
+                bytes += mesh.vertices.len() * 40 + mesh.indices.len() * 4
+                tris += mesh.indices.len() / 3
+                previous.push(d.mesh_id)
+            }
+        }
+        assert bytes > 0 && tris > 0
+        std.sys.Stdio.write_out("$label walk $state   $tris triangles, $bytes bytes in $ms ms, $steps steps, longest ${longest / 1000} us\n")?
+    }
+    st.ctx.check()?
+    st.ctx.close()
+}
+
+@tag("gpu")
+test "restoration: cost watchtower walk" {
+    provide { platform.Gpu, std.sys.Host, Clock.Live, SaveStore.Memory } {
+        restoration_cost_walk(.Watchtower, "watchtower", 56, 44, "0,5.5", "22")?
+    }
+}
+
+@tag("gpu")
+test "restoration: cost harbour walk" {
+    provide { platform.Gpu, std.sys.Host, Clock.Live, SaveStore.Memory } {
+        restoration_cost_walk(.HarbourLight, "harbour", 26, 11, "-45,4.6", "23")?
+    }
+}
+
+@tag("gpu")
+test "restoration: cost shrine walk" {
+    provide { platform.Gpu, std.sys.Host, Clock.Live, SaveStore.Memory } {
+        restoration_cost_walk(.Shrine, "shrine", 36, 55, "0,4.4", "13")?
+    }
+}
+
+@tag("gpu")
+test "restoration: cost ring walk" {
+    provide { platform.Gpu, std.sys.Host, Clock.Live, SaveStore.Memory } {
+        restoration_cost_walk(.StoneRing, "ring", 18, 5, "0,5.25", "10")?
     }
 }
 
