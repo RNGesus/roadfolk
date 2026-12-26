@@ -1,6 +1,52 @@
 /// Save compatibility for the derived ruins and portal sites (#100, #113).
 namespace sim
 
+test "restoration access: mainland replacements keep the other landmarks and survive a reload" {
+    // All four kinds used to appear on islands. The small northern
+    // island of seed 922 has only five tiles and no room for a portal.
+    for seed in [30u64, 46, 276, 922] {
+        let w = World.new(seed)
+        let hq = w.flags[w.hq_flag()].node
+        let paths = bfs(w.map, [hq], UNREACHABLE, .None) { n => w.map.terrain[n] != .Water }
+        assert w.ruins.all().len() == 5
+        for r in w.ruins.all() {
+            assert paths.parent[r.node] != UNREACHABLE && r.arch.is_some()
+            w.apply(.DiscoverRuin(r.node))?
+        }
+        let loaded = World.from_bytes(w.to_bytes())?
+        assert same_ruins(w.ruins, loaded.ruins) && w.found == loaded.found
+        if seed == 46 {
+            for n in [1038u32, 2249, 659] { assert w.ruins.at(n) is .Some(r) && r.node == n }
+        }
+    }
+}
+
+test "restoration access: new trees at a harbour landing do not move its arch on reload" {
+    let w = World.new(678)
+    let before = w.ruins.clone()
+    let .Some(beacon) = before.at(3347) else { fail std.NotFound {} }
+    let .Some(arch) = beacon.arch else { fail std.NotFound {} }
+    let near = w.map.neighbors(arch)
+    for n in near.items() {
+        if w.map.at(n) == .None && !w.ruins.blocks(n) && w.map.terrain[n] == .Grass {
+            w.map.object.set(n, .Tree { age: 1 })
+        }
+    }
+    assert same_ruins(before, World.from_bytes(w.to_bytes())?.ruins)
+}
+
+test "restoration access: a project saved on an island retains its actual yard and flag" {
+    provide { std.sys.Host } {
+        let bytes = std.sys.Fs.read("fixtures/restoration/seed46-ring-5076153.rfworld")?
+        let w = World.from_bytes(bytes)?
+        let .Some(id) = w.dig_site(885) else { fail std.NotFound {} }
+        assert w.ruins.at(885) is .Some(r) && r.kind == .StoneRing && r.node == 885
+        assert w.restoration(885) == Restoration { working: true }
+        assert w.buildings[id].node == 949 && w.flags[w.buildings[id].flag].node == 1076
+        assert w.to_bytes() == bytes
+    }
+}
+
 test "ruins: an older save keeps its shrine yard flag without moving other ruins" {
     let w = World.new(7)
     let fresh = w.ruins.clone()

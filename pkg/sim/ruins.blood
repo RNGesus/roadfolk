@@ -41,9 +41,8 @@ pub fn RuinKind.radius(k: RuinKind) -> u32 {
     }
 }
 
-/// Steps from the centre node to the ring the portal arch stands on (`Ruin.arch`): just outside the
-/// footprint, or a step further out at the stone ring, whose fallen stones lie past its footprint
-/// (up to 48 walk units from the centre).
+/// Preferred portal distance in steps. The stone ring needs an extra
+/// step for its fallen slabs. A narrow shore may need up to two more.
 pub fn RuinKind.arch_ring(k: RuinKind) -> u32 { if k == .StoneRing { k.radius() + 2 } else { k.radius() + 1 } }
 
 /// The landmark's title, for a region root such as "Randoja".
@@ -68,8 +67,8 @@ pub struct Ruin {
     /// How many ruins of the same kind the map has before this one (0 for the first). Each repeat
     /// of a kind gets its own accent colour, so no two landmarks look alike.
     pub variant: u8
-    /// The tile kept clear for the ruin's portal arch (#18): just outside the footprint
-    /// (`RuinKind.arch_ring`), on the side nearest the headquarters. As at `Ruins.hq_arch`, nothing
+    /// The tile kept clear for the ruin's portal arch (#18). Prefer the
+    /// ring outside the footprint, on the side nearest the headquarters. As at `Ruins.hq_arch`, nothing
     /// may be built, flagged or planted there, and a road may pass under. `None` if no tile round
     /// the ruin fits.
     pub arch: Option<u32>
@@ -163,9 +162,26 @@ priv fn derive_ruins(w: World, pristine: [Object], deposits: [Resource]) -> Ruin
     for place in regions.places {
         let .Some(kind) = RuinKind.from_region(place.kind) else { continue }
         let site = RuinSite { map, pristine, deposits, regions, hq, seed: w.seed, region_id: place.id, kind }
-        let .Some(node) = best_ruin_site(site, taken) else { continue }
+        let .Some(node) = best_ruin_site(site, taken, []) else { continue }
         let variant = taken.count({ t => t.kind == kind })
         taken.push(Taken { node, kind })
+        list.push(Ruin { kind, region_id: place.id, node, footprint: [], name: kind.title(place.root), variant: variant.to_u8(), arch: .None })
+    }
+    // A road can cross cleared forest, but never water. Keep all original
+    // positions reserved above before retrying sites cut off from home.
+    // Always compute the replacement, even for an old discovery that
+    // must keep its original centre, so other regions see the same sites.
+    let land = bfs(map, [hq], UNREACHABLE, .None) { n => map.terrain[n] != .Water }
+    for ruin in mut list {
+        let kind = ruin.kind
+        if land.parent[ruin.node] == UNREACHABLE {
+            let site = RuinSite { map, pristine, deposits, regions, hq, seed: w.seed, region_id: ruin.region_id, kind }
+            if best_ruin_site(site, taken, land.parent) is .Some(replacement) {
+                taken.push(Taken { node: replacement, kind })
+                if !has_sorted(w.found, ruin.node) { ruin.node = replacement }
+            }
+        }
+        let node = ruin.node
         let footprint = disc(map, node, kind.radius())
         if kind == .Shrine {
             // Keep the rear wall and left shoulder, freeing the unused approach.
@@ -175,9 +191,9 @@ priv fn derive_ruins(w: World, pristine: [Object], deposits: [Resource]) -> Ruin
                 map.dist(node, n) <= 2 || p.1 + 3 == c.1 || (p.1 + 2 == c.1 && p.0 < c.0)
             }
         }
-        let ruin = Ruin { kind, region_id: place.id, node, footprint, name: kind.title(place.root), variant: variant.to_u8(), arch: .None }
-        if yard_clear(w, ruin, planting) { list.push(ruin) }
+        ruin.footprint = footprint
     }
+    list.retain { ruin => yard_clear(w, ruin, planting) }
     let nodes = map.len().to_u64()
     let by_node: Vec<u8> = Vec.filled(nodes, NO_RUIN)
     let siting: Vec<u8> = Vec.filled(nodes, NO_RUIN)
@@ -274,13 +290,14 @@ priv fn site_ruin_arch(w: World, pristine: [Object], siting: [u8], arches: [bool
         let near = map.neighbors(n)
         let dry = true
         let open = true
-        // On a fallback shore the only open neighbour can be the
-        // delivery flag itself. Require a landing beyond the yard.
+        // The flag can take the only clear neighbour on a narrow bank.
+        // Look for a landing beyond the yard in the original landscape.
+        // Later occupants can block a landing without moving the arch.
         let landing = ring == ruin.kind.arch_ring()
         for o in near.items() {
             if map.terrain[o] == .Water { dry = false }
             if !landing && map.is_interior(o) && map.dist(o, ruin.node) > ruin.kind.arch_ring() &&
-                pristine[o] == .None && siting[o] == NO_RUIN && map.at(o) == .None && !planting[o] {
+                pristine[o] == .None && siting[o] == NO_RUIN {
                 landing = true
             }
             if map.dist(o, ruin.node) > ring && (pristine[o] != .None || siting[o] != NO_RUIN) { open = false }
@@ -324,12 +341,13 @@ priv const RUIN_PASSES: [RuinRules; 4] = [
     RuinRules { from_hq: 8, spacing: 6, spread: 8, in_region: false },
 ]
 
-priv fn best_ruin_site(s: RuinSite, taken: [Taken]) -> Option<u32> {
+priv fn best_ruin_site(s: RuinSite, taken: [Taken], land: [u32]) -> Option<u32> {
     let passes: u64 = if s.kind == .Shrine { 4 } else { 3 }
     for pass in 0..passes {
         let best: Option<u32> = .None
         let best_score = std.i64.MIN
         for n in 0..s.map.len() {
+            if !land.is_empty() && land[n] == UNREACHABLE { continue }
             if !ruin_fits(s, n, RUIN_PASSES[pass], taken) { continue }
             let score = ruin_score(s, n)
             if score >= best_score {
