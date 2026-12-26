@@ -119,26 +119,33 @@ priv fn gem(mut g: Geo, mat: Mat, r: f32, deepen: bool, burning: bool) {
                 let glint: f32 = (0.64 + 0.35 * gleam) * gem_bright(ring[k], ring[j], lit)
                 let edge = if burning { rim.lerp(heart, glint * 0.61) } else { rim.lerp(glow, glint) }
                 gem_paint(mut g, [ring[k], ring[j], inner[j], inner[k]], [edge, edge, warm, warm], mat, n)
-                gem_paint(mut g, [mid, inner[k], inner[j]], [heart, warm, warm], mat, n)
+                // The rune palette caps red at 143 on the ice repeat.
+                // Use a white emissive centre on its hottest facets only.
+                if burning && !deepen && warm.x > 230.0 {
+                    let ice = math.Vec3.new(143.0, 226.0, 255.0)
+                    gem_paint(mut g, [mid, inner[k], inner[j]], [math.Vec3.new(222.0, 246.0, 255.0), ice, ice], .Blaze, n)
+                } else {
+                    gem_paint(mut g, [mid, inner[k], inner[j]], [heart, warm, warm], mat, n)
+                }
             }
         }
     })
 }
 
-/// Keep the crystal's dark rind. The fire shows through on the broad
-/// faces, hottest near the equator so it burns throughout a full turn.
+/// The middle belt of facets stays hot through a turn. Fade to a dark
+/// rind at the poles, leaving a few cooler facets between the bright ones.
 /// The repeat is still in amber space here, before the rune palette swap.
 priv fn harbour_fire(n: math.Vec3, value: f32, gleam: f32, amber: bool) -> (math.Vec3, math.Vec3, math.Vec3) {
     let up = math.Quat.from_rotation_x(0.35).mul_vec3(n).z.abs()
-    let heat = std.f32.clamp(1.08 * (1.0 - up) + 0.38 * (value - 0.5) + 0.25 * gleam, 0.0, 1.0)
+    let heat = std.f32.clamp(1.10 - 1.14 * square(up) + 0.46 * (value - 0.5) + 0.12 * gleam, 0.0, 1.0)
     if amber {
-        (math.Vec3.new(78.0, 21.0, 4.0).lerp(math.Vec3.new(222.0, 89.0, 9.0), heat),
-         math.Vec3.new(141.0, 52.0, 6.0).lerp(math.Vec3.new(255.0, 207.0, 77.0), heat),
-         math.Vec3.new(218.0, 89.0, 10.0).lerp(math.Vec3.new(255.0, 250.0, 214.0), heat))
+        (math.Vec3.new(78.0, 21.0, 4.0).lerp(math.Vec3.new(230.0, 132.0, 20.0), heat),
+         math.Vec3.new(141.0, 52.0, 6.0).lerp(math.Vec3.new(255.0, 218.0, 128.0), heat),
+         math.Vec3.new(218.0, 89.0, 10.0).lerp(math.Vec3.new(255.0, 252.0, 229.0), heat))
     } else {
-        (math.Vec3.new(14.0, 13.0, 9.0).lerp(math.Vec3.new(83.0, 43.0, 23.0), heat),
-         math.Vec3.new(78.0, 44.0, 22.0).lerp(math.Vec3.new(255.0, 112.0, 31.0), heat),
-         math.Vec3.new(145.0, 72.0, 27.0).lerp(math.Vec3.new(255.0, 125.0, 31.0), heat))
+        (math.Vec3.new(14.0, 13.0, 9.0).lerp(math.Vec3.new(155.0, 64.0, 28.0), heat),
+         math.Vec3.new(91.0, 50.0, 23.0).lerp(math.Vec3.new(255.0, 114.0, 31.0), heat),
+         math.Vec3.new(149.0, 73.0, 27.0).lerp(math.Vec3.new(255.0, 125.0, 31.0), heat))
     }
 }
 
@@ -420,11 +427,9 @@ priv fn harbour_block_cut_at(column: u64, row: u64, a: [math.Vec3; 8], b: [math.
 
 /// One stone of the harbour light's planar vertical ring, from `a0` to `a1` degrees (0 along
 /// -x, the painting's right, turning up over the top), lofted through `n` sections. At each
-/// angle `shape` gives the inner and outer edge points in the ring's vertical plane (`y = back`)
-/// One bevelled stone of the harbour light's broken crown, swept along the straight upright
-/// ellipse with an axial roll `roll(a)` around the tangent. Every station fills the exact
-/// straight-ellipse `(hd, hw)` envelope so side and front silhouettes stay flush at every
-/// roll angle and masonry joint.
+/// angle `shape` gives the inner and outer edge points in the ring's vertical plane
+/// and the half depth. The section rolls around the tangent within those bounds.
+/// Either end can be fitted flush to its neighbour at their shared angle.
 priv fn harbour_stone(
     mut g: Geo,
     terminal: bool,
@@ -434,17 +439,43 @@ priv fn harbour_stone(
     roll: (f32) -> f32,
     bevel: f32,
     n: u64,
+    fit: (bool, bool),
 ) {
     let (a0, a1) = angles
     let sections: Vec<Section> = Vec.with_capacity(n + 3)
     let run: f32 = if terminal { 4.2 } else { 1.0 }
-    sections.push(harbour_stone_sample(a0, if terminal { 0.48 } else { 0.06 }, shape, roll, bevel))
+    sections.push(harbour_stone_sample(a0, if terminal { 0.48 } else if fit.0 { 0.11 } else { 0.06 }, shape, roll, bevel))
     for i in 0..=n {
         let a: f32 = a0 + run + (a1 - a0 - run - 1.0) * i.to_f32() / n.to_f32()
         sections.push(harbour_stone_sample(a, 0.0, shape, roll, bevel))
     }
-    sections.push(harbour_stone_sample(a1, 0.06, shape, roll, bevel))
+    sections.push(harbour_stone_sample(a1, if fit.1 { 0.11 } else { 0.06 }, shape, roll, bevel))
+    // The sweep uses the first and last chords to orient its caps. Run
+    // each fitted bevel along the tangent so the two ends of a joint
+    // share one cut plane from the inner rim to the outer edge.
+    if fit.0 { sections[1].centre = sections[0].centre.add(harbour_crown_tangent(a0)) }
+    if fit.1 { sections[n + 1].centre = sections[n + 2].centre.sub(harbour_crown_tangent(a1)) }
+    let from = g.vertices.len()
     twisted_envelope_sweep(mut g, Mat.Sandstone, shade, math.Vec3.Y, sections)
+    // The tight beds get no open gap to cast a shadow. Darken only
+    // the recessed edge of each bevel, including on the rear face.
+    for (fitted, angle, index) in [(fit.0, a0, 0u64), (fit.1, a1, n + 2)] {
+        if !fitted { continue }
+        let axis = unit3(harbour_crown_tangent(angle))
+        let centre = sections[index].centre
+        for i in from..g.vertices.len() {
+            let v = g.vertices[i]
+            if position(v).sub(centre).dot(axis).abs() < 0.001 {
+                set_rgb(mut g.vertices[i], map3([v.r, v.g, v.b], { c => (c.to_f32() * 0.48).round().to_u8() }))
+            }
+        }
+    }
+}
+
+/// One degree along the ellipse midway between the two rims.
+priv fn harbour_crown_tangent(a: f32) -> math.Vec3 {
+    let (s, c) = sin_cos(a * 0.017453292)
+    math.Vec3.new(9.9 * s, 0.0, 9.825 * c).scale(0.017453292)
 }
 
 priv fn harbour_stone_sample(a: f32, inset: f32, shape: (f32) -> (math.Vec3, math.Vec3, f32), roll: (f32) -> f32, bevel: f32) -> Section {
@@ -1015,16 +1046,17 @@ priv fn harbour_light(painted: bool, ground: (math.Vec2) -> f32, lake: (math.Vec
     for k in 0..entries.len() {
         let (a0, a1) = entries[k]
         let shade = [1.035f32, 1.00f32, 1.01f32, 0.94f32, 1.02f32, 0.96f32][k]
-        let gap: f32 = 0.10
+        let fit = (burning && k == 0, burning && k == 5)
         harbour_stone(
             mut g,
             k == 0 && !burning,
             shade,
-            (a0 + gap, a1 - gap),
+            (if fit.0 { a0 } else { a0 + 0.10 }, if fit.1 { a1 } else { a1 - 0.10 }),
             { a => harbour_light_shape(a, back, seat, ring_c) },
-            { a => harbour_light_crown_roll(a) },
+            { a => if fit.1 { harbour_closed_roll(a) } else { harbour_light_crown_roll(a) } },
             0.36,
             14,
+            fit,
         )
     }
     // Two crisp non-overlapping stepped masonry blocks left by the fracture.
@@ -1032,6 +1064,14 @@ priv fn harbour_light(painted: bool, ground: (math.Vec2) -> f32, lake: (math.Vec
     // rolled envelope so the break reads as solid matte stonework from every angle.
     let end: f32 = 380.4
     g.one_part({ g =>
+        // Lift the fractured stub back to the last full block. Its ink
+        // slot now belongs to the lower of the two new voussoirs.
+        if burning {
+            harbour_stone(mut g, false, 1.0, (370.0, 404.0),
+                { a => harbour_light_shape(a, back, seat, ring_c) },
+                { a => harbour_closed_roll(a) }, 0.36, 14, (true, true))
+            return
+        }
         harbour_stone(
             mut g,
             false,
@@ -1041,9 +1081,8 @@ priv fn harbour_light(painted: bool, ground: (math.Vec2) -> f32, lake: (math.Vec
             { a => harbour_light_crown_roll(a) },
             0.36,
             5,
+            (false, false),
         )
-        // Dress back the chipped ledges to the stub's last sound section.
-        if burning { return }
         let (p_in, p_out, hd) = harbour_light_shape(end, back, seat, ring_c)
         let u = unit3(p_out.sub(p_in))
         let along = unit3(math.Vec3.Y.cross(u))
@@ -1140,7 +1179,7 @@ priv fn harbour_light(painted: bool, ground: (math.Vec2) -> f32, lake: (math.Vec
         let from = g.vertices.len()
         for course in 0..2 {
             if finished >= 1 {
-                harbour_reset(mut g, mut feet[arm], arm, course, len)
+                harbour_reset(mut g, mut feet[arm], arm, course, len, ground)
                 continue
             }
             let (y0, z0, z1) = QUAY_COURSES[course]
@@ -1445,8 +1484,15 @@ priv fn harbour_light(painted: bool, ground: (math.Vec2) -> f32, lake: (math.Vec
         let sink: f32 = s * (0.1 + 0.4 * hash01(i.to_u32() * 0x51ED + 7))
         let turn = rough.range(0.0, std.f32.TAU)
         let half = math.Vec2.new(s * rough.range(1.0, 1.25), s * rough.range(0.75, 0.95))
+        let shade = rough.range(0.84, 0.97)
+        // Clear only the spill of loose stones beside the right foot.
+        // Keep their draws and ink slots for the pebbles and bushes.
+        if finished >= 1 && i >= 15 {
+            g.next_part()
+            continue
+        }
         let at = g.vertices.len()
-        harbour_boulder(mut g, half, s * 1.32, rough.range(0.84, 0.97), 0x7ae1 + i)
+        harbour_boulder(mut g, half, s * 1.32, shade, 0x7ae1 + i)
         pose(mut g, at, math.Quat.from_rotation_z(turn), harbour_light_rooted(math.Vec2.new(x, y), ground).sub(math.Vec3.Z.scale(sink)))
     }
     harbour_tint(mut g, from, HARBOUR_WARM)
@@ -1612,19 +1658,12 @@ priv fn harbour_light(painted: bool, ground: (math.Vec2) -> f32, lake: (math.Vec
         }
     }
     if burning {
-        // Lay the last two voussoirs after the bank so no old stone
+        // Lay the upper voussoir after the bank so no old stone
         // changes its ink ID or its weathering when the ring closes.
         let from = g.vertices.len()
-        for (lo, hi, shade) in [(end + 0.1, 405.9f32, 1.015f32), (406.1f32, 432.9f32, 0.98f32)] {
-            harbour_stone(mut g, false, shade, (lo, hi),
-                { a => harbour_light_shape(a, back, seat, ring_c) },
-                { a =>
-                    // Continue the right arm's -60° roll into the
-                    // quarter-turn section of the old head stone.
-                    let t = std.f32.min((a - end) / 39.0, 1.0)
-                    harbour_light_crown_roll(end) - std.f32.PI / 6.0 * t * t * (3.0 - 2.0 * t)
-                }, 0.36, 10)
-        }
+        harbour_stone(mut g, false, 0.98, (404.0, 433.0),
+            { a => harbour_light_shape(a, back, seat, ring_c) },
+            { a => harbour_closed_roll(a) }, 0.36, 12, (true, true))
         harbour_crown_finish(mut g, from, ring_c)
         pose(mut g, from, turn, turn.mul_vec3(math.Vec3.X).scale(HARBOUR_LEFT))
         harbour_tone(mut g.vertices[from..g.vertices.len()])
@@ -1880,6 +1919,18 @@ priv fn harbour_light_crown_roll(a: f32) -> f32 {
     }
 }
 
+/// Blend from the old arm's cut at 332° through the former break at
+/// 380°. From there follow the opposite side in reverse, reaching
+/// its square section (104°) at the head joint (433°). A quarter
+/// turn leaves the bevelled square section unchanged.
+priv fn harbour_closed_roll(a: f32) -> f32 {
+    if a >= 380.0 { return harbour_light_crown_roll(104.0 + (433.0 - a)) - std.f32.HALF_PI }
+    let t = (a - 332.0) / 48.0
+    let low = harbour_light_crown_roll(332.0)
+    let high = harbour_light_crown_roll(157.0) - std.f32.HALF_PI
+    low + (high - low) * t * t * (3.0 - 2.0 * t) - 0.84 * t * (1.0 - t)
+}
+
 priv fn quay_wetness(n: math.Vec3) -> f32 { std.f32.clamp((std.f32.max(n.x, -n.y) * 1.6), 0.0, 1.0) }
 
 priv fn harbour_light_rooted(p: math.Vec2, ground: (math.Vec2) -> f32) -> math.Vec3 { p.extend(ground(p)) }
@@ -1895,13 +1946,17 @@ priv fn quay_foam(mut g: Geo, lake: (math.Vec2) -> Option<f32>, mut lap: Rng, fe
     g.one_part({ g =>
         for (lo, hi, face) in feet {
             for (offset, width) in [(0.42f32, 0.28f32), (1.48f32, 0.15f32)] {
+                // Bring the near crest against the tread. Keep the
+                // outer scallops and gaps on their original stream.
+                let stair = (lo, hi) == QUAY_STAIR && offset < 1.0
+                let reach: f32 = if stair { 0.26 } else { offset }
                 let a: f32 = lo - lap.range(0.0, 0.25)
                 while a < hi {
                     let b = std.f32.min((a + lap.range(1.8, 3.9)), hi + 0.2)
-                    let bow: f32 = offset * lap.range(0.24, 0.56)
-                    harbour_foam(mut g, lake, width, { t =>
+                    let bow: f32 = reach * lap.range(0.24, 0.56)
+                    harbour_foam(mut g, lake, if stair { 0.48 } else { width }, { t =>
                         let x: f32 = a + (b - a) * t
-                        let y: f32 = face - offset - bow * (std.f32.PI * t).sin() + 0.14 * (1.8 * x).sin()
+                        let y: f32 = face - reach - bow * (std.f32.PI * t).sin() + 0.14 * (1.8 * x).sin()
                         (at.add(turn.mul_vec3(math.Vec3.new(x, y, 0.0))).truncate(), out)
                     })
                     a = b + lap.range(0.08, 0.49) * offset

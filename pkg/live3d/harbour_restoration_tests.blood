@@ -36,10 +36,24 @@ priv fn harbour_unchanged(g: Geo) -> Vec<scene.SceneLitVertex> {
 
 test "harbour repairs: retained stone, posts and planting keep their geometry and colour" {
     let light = ruin_model(.HarbourLight, 0)
-    let original = harbour_unchanged(light.geo)
+    // Identify just the four loose blocks by probing their crests before
+    // the repair. Keep comparing every footing and the rest of the bank.
+    let spill = [math.Vec2.new(-9.5, 12.1), math.Vec2.new(-11.8, 9.3), math.Vec2.new(-13.9, 6.6), math.Vec2.new(-6.4, 13.6)]
+    let loose: Set<u8> = Set.new()
+    for p in spill {
+        let (d, part) = harbour_hit(light.geo, p.extend(5.0), math.Vec3.Z)
+        assert part > 0 && d < 4.0
+        let _ = loose.insert(part)
+    }
+    assert loose.len() == 4
+    let original = selected(harbour_unchanged(light.geo), { v => v.nw != Grain.Stone.code() || !loose.contains(v.a) })
     for tier in 1u8..=3 {
         let repaired = ruin_model(.HarbourLight, 0, sim.Restoration { finished: tier })
         assert harbour_unchanged(repaired.geo) == original
+        for p in spill {
+            let (d, _) = harbour_hit(repaired.geo, p.extend(5.0), math.Vec3.Z)
+            assert (5.0 - d - 0.09).abs() < 0.001
+        }
         if tier < 3 { assert repaired.floating[0].geo.vertices == light.floating[0].geo.vertices }
     }
 }
@@ -71,6 +85,26 @@ test "harbour repairs: a reset elbow, three clear water steps and a level landin
         assert (last - QUAY_HIGH).abs() < 0.06
     }
     assert colliders(.HarbourLight, sim.Restoration { finished: 3 }) == colliders(.HarbourLight)
+}
+
+test "harbour repairs: broad flats run to a deeper landing and the two bottom corners stand proud" {
+    let light = ruin_model(.HarbourLight, 0, sim.Restoration { finished: 1 })
+    let edge = QUAY_X + 2.5
+    for (toe, heel) in [(0.24f32, 1.45f32), (1.78, 3.0), (3.3, 4.53), (4.89, 6.46)] {
+        let a = harbour_hit(light.geo, math.Vec3.new(edge - toe, 5.85, 6.0), math.Vec3.Z)
+        let b = harbour_hit(light.geo, math.Vec3.new(edge - heel, 5.85, 6.0), math.Vec3.Z)
+        assert a.1 != 0 && a.1 == b.1 && (a.0 - b.0).abs() < 0.01
+    }
+    // Sight along the water at each riser. Both must be visible past
+    // the cheek at the beach end without crossing the old water face.
+    for (z, projection) in [(1.15f32, 2.25f32), (2.1, 0.8)] {
+        let step = harbour_hit(light.geo, math.Vec3.new(edge + 1.0, 11.0, z), math.Vec3.X)
+        let cheek = harbour_hit(light.geo, math.Vec3.new(edge + 1.0, 13.5, z), math.Vec3.X)
+        assert step.1 != 0 && cheek.1 != 0 && step.0 >= 1.0 && cheek.0 > step.0 + projection
+    }
+    assert any_match(light.geo.vertices, { v =>
+        v.y > 1.0 && v.y < 11.0 && (v.x - edge).abs() < 0.1 && (v.z - 0.12).abs() < 0.001 && v.g > 230
+    })
 }
 
 test "harbour repairs: a fitted key wraps both faces of each pier and leaves the cleft open" {
@@ -119,15 +153,19 @@ test "harbour repairs: two fitted crown stones close only the gap and both cryst
             let _ = stones.insert(part)
         }
         assert stones.len() == 2 && after.floating.len() == 1
+        assert after.mist.len() == 1 && after.halos.len() == 1
         let old = before.floating[0]
         let lit = after.floating[0]
         assert lit.pivot == old.pivot && lit.bob == old.bob && lit.turn == old.turn && lit.phase == old.phase
         assert lit.geo.indices == old.geo.indices && lit.geo.vertices.len() == old.geo.vertices.len()
         assert after.halos[0].at == lit.pivot && after.halos[0].r > before.halos[0].r
         assert after.halos[0].strength > before.halos[0].strength
+        assert after.halos[0].r <= 6.14 && after.halos[0].strength <= 2.52
         let gain: i64 = 0
         let dark: u64 = 0
         let hot: u64 = 0
+        let pale: u64 = 0
+        let white: u64 = 0
         for i in 0..lit.geo.vertices.len() {
             let v = lit.geo.vertices[i]
             let a = old.geo.vertices[i]
@@ -135,12 +173,58 @@ test "harbour repairs: two fitted crown stones close only the gap and both cryst
             let value = v.r.to_i64() + v.g.to_i64() + v.b.to_i64()
             gain += value - a.r.to_i64() - a.g.to_i64() - a.b.to_i64()
             if value < 235 { dark += 1 }
+            if v.g > 190 && v.b > 100 && v.r > 130 { pale += 1 }
+            if v.r > 210 && v.g > 225 && v.b > 210 { white += 1 }
             if value > 535 {
                 hot += 1
                 assert (v.r > v.b) == (variant == 0)
             }
         }
         assert gain > 60 * lit.geo.vertices.len().to_i64() && dark > 30 && hot > 30
+        assert pale > lit.geo.vertices.len() / 5 && white > 24
+    }
+}
+
+test "harbour repairs: all three joints of the closing arc meet on the same octagonal cut" {
+    let light = ruin_model(.HarbourLight, 0, sim.Restoration { finished: 3 })
+    let along = from_angle(HARBOUR_TURN)
+    let middle = along.scale(HARBOUR_LEFT - 0.4).sub(perp(along).scale(HARBOUR_BACK))
+    for angle in [10.0f32, 44.0, 73.0] {
+        let (s, c) = sin_cos(angle * 0.017453292)
+        let centre = middle.sub(along.scale(9.9 * c)).extend(41.45 + 9.825 * s)
+        let tangent = unit3(along.scale(9.9 * s).extend(9.825 * c))
+        let caps = selected(light.geo.vertices, { v =>
+            let d = position(v).sub(centre)
+            d.length() < 4.0 && d.dot(tangent).abs() < 0.001 && normal(v).dot(tangent).abs() > 0.99999
+        })
+        assert caps.len() == 16
+        for v in caps {
+            assert any_match(caps, { other =>
+                v.a != other.a && position(v).distance(position(other)) < 0.001 && normal(v).dot(normal(other)) < -0.99999
+            })
+        }
+    }
+}
+
+test "harbour repairs: the new arc follows the old arm's depth on both rims" {
+    let light = ruin_model(.HarbourLight, 0, sim.Restoration { finished: 3 })
+    let along = from_angle(HARBOUR_TURN)
+    let front = perp(along)
+    let middle = along.scale(HARBOUR_LEFT - 0.4).sub(front.scale(HARBOUR_BACK))
+    // A twist can stay inside the ellipse yet pinch the opening in
+    // projection. Compare the two shoulders of each cut, front and back.
+    for angle in [24.0f32, 34.0, 53.0, 65.0] {
+        let (s, c) = sin_cos(angle * 0.017453292)
+        for offset in [-1.25f32, 1.25] {
+            let x = along.scale((9.9 + offset) * c).extend(0.0)
+            let centre = middle.extend(41.45 + (9.825 + offset) * s)
+            for dir in [front.extend(0.0), front.neg().extend(0.0)] {
+                let at = centre.add(dir.scale(8.0))
+                let old = harbour_hit(light.geo, at.add(x), dir)
+                let repair = harbour_hit(light.geo, at.sub(x), dir)
+                assert old.1 > 0 && repair.1 > 0 && (old.0 - repair.0).abs() < 0.18
+            }
+        }
     }
 }
 
