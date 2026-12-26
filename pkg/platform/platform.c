@@ -13,6 +13,8 @@
 #include <X11/Xresource.h>
 #include <X11/Xutil.h>
 #include <X11/keysym.h>
+#include <dlfcn.h>
+#include <locale.h>
 #include <poll.h>
 #include <stdarg.h>
 #include <stddef.h>
@@ -82,6 +84,8 @@ typedef struct {
 
     Display *x11;
     Window window;
+    XIM xim;
+    XIC xic;
     Atom wm_delete;
     Atom atom_clipboard, atom_utf8, atom_targets, atom_incr, atom_pasted;
     char *clipboard; // What rf_clipboard_set offers other programs.
@@ -297,6 +301,8 @@ void rf_close(void) {
         if (g.owns_display) eglTerminate(g.egl);
     }
     if (g.x11) {
+        if (g.xic) XDestroyIC(g.xic);
+        if (g.xim) XCloseIM(g.xim);
         if (g.window) XDestroyWindow(g.x11, g.window);
         if (g.colormap) XFreeColormap(g.x11, g.colormap);
         XCloseDisplay(g.x11);
@@ -470,6 +476,14 @@ int32_t rf_init_window(const char *title, size_t title_len, uint32_t width, uint
                     (const unsigned char *)title, (int)title_len);
     // A held key then repeats as presses only, without a release before each one.
     XkbSetDetectableAutoRepeat(g.x11, True, NULL);
+    setlocale(LC_CTYPE, "");
+    if (!XSetLocaleModifiers("")) XSetLocaleModifiers("@im=none");
+    g.xim = XOpenIM(g.x11, NULL, NULL, NULL);
+    if (!g.xim && XSetLocaleModifiers("@im=none")) g.xim = XOpenIM(g.x11, NULL, NULL, NULL);
+    if (g.xim) {
+        g.xic = XCreateIC(g.xim, XNInputStyle, XIMPreeditNothing | XIMStatusNothing,
+                          XNClientWindow, g.window, XNFocusWindow, g.window, NULL);
+    }
     XMapWindow(g.x11, g.window);
     XSync(g.x11, False);
 
@@ -601,6 +615,59 @@ static void release_keys(void) {
     memset(g.pressed, 0, sizeof g.pressed);
 }
 
+static uint32_t keysym_to_utf32(KeySym sym) {
+    typedef uint32_t (*XkbToUtf32)(uint32_t);
+    static int probed = 0;
+    static XkbToUtf32 xkb_fn = NULL;
+    if (!probed) {
+        probed = 1;
+        void *lib = dlopen("libxkbcommon.so.0", RTLD_LAZY);
+        if (lib) xkb_fn = (XkbToUtf32)(void (*)(void))dlsym(lib, "xkb_keysym_to_utf32");
+    }
+    uint32_t cp = 0;
+    if (xkb_fn) {
+        cp = xkb_fn((uint32_t)sym);
+    } else if ((sym >= 0x0020 && sym <= 0x007E) || (sym >= 0x00A0 && sym <= 0x00FF)) {
+        cp = (uint32_t)sym;
+    } else if (sym >= 0x01000100 && sym <= 0x0110FFFF) {
+        cp = (uint32_t)(sym - 0x01000000);
+    }
+    if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) return 0;
+    return cp;
+}
+
+static void push_utf8_chars(const char *text, int n) {
+    for (int i = 0; i < n; ) {
+        uint8_t b0 = (uint8_t)text[i];
+        uint32_t cp = 0;
+        int len = 1;
+        if (b0 < 0x80) {
+            cp = b0;
+        } else if ((b0 & 0xE0) == 0xC0 && i + 1 < n) {
+            uint8_t b1 = (uint8_t)text[i + 1];
+            if ((b1 & 0xC0) == 0x80) { cp = ((uint32_t)(b0 & 0x1F) << 6) | (b1 & 0x3F); len = 2; }
+            if (cp < 0x80) cp = 0;
+        } else if ((b0 & 0xF0) == 0xE0 && i + 2 < n) {
+            uint8_t b1 = (uint8_t)text[i + 1], b2 = (uint8_t)text[i + 2];
+            if ((b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80) {
+                cp = ((uint32_t)(b0 & 0x0F) << 12) | ((uint32_t)(b1 & 0x3F) << 6) | (b2 & 0x3F);
+                len = 3;
+            }
+            if (cp < 0x800 || (cp >= 0xD800 && cp <= 0xDFFF)) cp = 0;
+        } else if ((b0 & 0xF8) == 0xF0 && i + 3 < n) {
+            uint8_t b1 = (uint8_t)text[i + 1], b2 = (uint8_t)text[i + 2], b3 = (uint8_t)text[i + 3];
+            if ((b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80 && (b3 & 0xC0) == 0x80) {
+                cp = ((uint32_t)(b0 & 0x07) << 18) | ((uint32_t)(b1 & 0x3F) << 12) |
+                     ((uint32_t)(b2 & 0x3F) << 6) | (b3 & 0x3F);
+                len = 4;
+            }
+            if (cp < 0x10000 || cp > 0x10FFFF) cp = 0;
+        }
+        if (cp) push_event(EV_CHAR, cp, 0.f, 0.f);
+        i += len;
+    }
+}
+
 static void on_key(XKeyEvent *e, int down) {
     // Level 0 ignores Shift, so "+" and "=" are the same key. Layouts that put digits on level 1
     // (AZERTY) fall back to it.
@@ -613,10 +680,27 @@ static void on_key(XKeyEvent *e, int down) {
         *word = down ? *word | bit : *word & ~bit;
     }
     if (down) {
-        char text[16];
-        // XLookupString answers in Latin-1, whose bytes are Unicode code points.
-        int n = XLookupString(e, text, sizeof text, NULL, NULL);
-        for (int i = 0; i < n; i++) push_event(EV_CHAR, (unsigned char)text[i], 0.f, 0.f);
+        char text[32];
+        KeySym sym = NoSymbol;
+        int n = 0;
+        if (g.xic) {
+            Status status = 0;
+            n = Xutf8LookupString(g.xic, e, text, (int)sizeof text, &sym, &status);
+            if ((status == XLookupChars || status == XLookupBoth) && n > 0) {
+                push_utf8_chars(text, n);
+                return;
+            }
+        } else {
+            n = XLookupString(e, text, sizeof text, &sym, NULL);
+            if (n > 0) {
+                for (int i = 0; i < n; i++) push_event(EV_CHAR, (unsigned char)text[i], 0.f, 0.f);
+                return;
+            }
+        }
+        if (sym != NoSymbol && !(e->state & (ControlMask | Mod1Mask))) {
+            uint32_t cp = keysym_to_utf32(sym);
+            if (cp) push_event(EV_CHAR, cp, 0.f, 0.f);
+        }
     }
 }
 
@@ -637,6 +721,31 @@ static void on_button(XButtonEvent *e, int down) {
 // The program that asked may be gone by now, and Xlib's own handler would end ours for it.
 static int ignore_x11_error(Display *x11, XErrorEvent *e) { (void)x11; (void)e; return 0; }
 
+// Encodes UTF-8 into ISO-8859-1. Returns 0 if any code point is above U+00FF or invalid UTF-8.
+// When `out` is NULL, only checks whether the text fits in Latin-1 and writes the byte count.
+static int utf8_to_latin1(const char *src, size_t len, unsigned char *out, size_t *out_len) {
+    size_t n = 0;
+    for (size_t i = 0; i < len; ) {
+        uint8_t b0 = (uint8_t)src[i];
+        uint32_t cp;
+        if (b0 < 0x80) {
+            cp = b0;
+            i += 1;
+        } else if ((b0 == 0xC2 || b0 == 0xC3) && i + 1 < len) {
+            uint8_t b1 = (uint8_t)src[i + 1];
+            if ((b1 & 0xC0) != 0x80) return 0;
+            cp = ((uint32_t)(b0 & 0x1F) << 6) | (uint32_t)(b1 & 0x3F);
+            i += 2;
+        } else {
+            return 0;
+        }
+        if (out) out[n] = (unsigned char)cp;
+        n++;
+    }
+    if (out_len) *out_len = n;
+    return 1;
+}
+
 // Hands the copied text to a program that wants to paste it, or tells it that there is none.
 static void on_selection_request(const XSelectionRequestEvent *ask) {
     // Older programs name no property and expect the answer under the target's name.
@@ -650,15 +759,26 @@ static void on_selection_request(const XSelectionRequestEvent *ask) {
     // One request has to hold all of it: longer texts would need the INCR protocol.
     int fits = g.clipboard && g.clipboard_len + 64 <= 4 * (size_t)XMaxRequestSize(g.x11);
     if (ask->selection == g.atom_clipboard && fits) {
+        size_t latin1_len = 0;
+        int has_latin1 = utf8_to_latin1(g.clipboard, g.clipboard_len, NULL, &latin1_len);
         if (ask->target == g.atom_targets) {
             const Atom targets[] = {g.atom_targets, g.atom_utf8, XA_STRING};
             XChangeProperty(g.x11, ask->requestor, property, XA_ATOM, 32, PropModeReplace,
-                            (const unsigned char *)targets, 3);
+                            (const unsigned char *)targets, has_latin1 ? 3 : 2);
             answer.xselection.property = property;
-        } else if (ask->target == g.atom_utf8 || ask->target == XA_STRING) {
+        } else if (ask->target == g.atom_utf8) {
             XChangeProperty(g.x11, ask->requestor, property, ask->target, 8, PropModeReplace,
                             (const unsigned char *)g.clipboard, (int)g.clipboard_len);
             answer.xselection.property = property;
+        } else if (ask->target == XA_STRING && has_latin1) {
+            unsigned char *buf = latin1_len ? malloc(latin1_len) : NULL;
+            if (!latin1_len || buf) {
+                utf8_to_latin1(g.clipboard, g.clipboard_len, buf, NULL);
+                XChangeProperty(g.x11, ask->requestor, property, XA_STRING, 8, PropModeReplace,
+                                buf ? buf : (const unsigned char *)"", (int)latin1_len);
+                free(buf);
+                answer.xselection.property = property;
+            }
         }
     }
     XSendEvent(g.x11, ask->requestor, False, NoEventMask, &answer);
@@ -694,6 +814,7 @@ static void pump_x11(void) {
             if ((Atom)e.xclient.data.l[0] == g.wm_delete) push_event(EV_CLOSE, 0, 0.f, 0.f);
             break;
         case SelectionRequest: on_selection_request(&e.xselectionrequest); break;
+        case MappingNotify: XRefreshKeyboardMapping(&e.xmapping); break;
         }
     }
 }

@@ -755,6 +755,39 @@ if mode == 'paste':
     formats, _ = ask(targets)
     sys.stdout.buffer.write(b'%d ' % formats + ask(utf8)[1])
     sys.exit()
+if mode == 'paste_latin':
+    formats, _ = ask(targets)
+    fn('XConvertSelection', I, P, L, L, L, L, L)(display, clipboard, 31, prop, window, 0)
+    e = Event()
+    while (e[0] & 0xffffffff) != 31:
+        next_event(display, e)
+    if not e[7]:
+        sys.stdout.buffer.write(b'%d refused' % formats)
+        sys.exit()
+    kind, form, count, left, data = L(), I(), L(), L(), P()
+    fn('XGetWindowProperty', I, P, L, L, ctypes.c_long, ctypes.c_long, I, L, P, P, P, P, P)(display, window, prop,
+        0, 9999, 1, 0, *map(ctypes.byref, (kind, form, count, left, data)))
+    raw = ctypes.string_at(data, count.value) if form.value == 8 else b''
+    sys.stdout.buffer.write(b'%d ' % formats + raw.hex().encode())
+    sys.exit()
+if mode == 'type_unicode':
+    import struct
+    target = owner(display, clipboard)
+    change_map = fn('XChangeKeyboardMapping', I, P, I, I, P, I)
+    # Map three distinct spare keycodes to Greek alpha, Cyrillic a, and Unicode star.
+    pairs = ((245, 0x07e1), (246, 0x06c1), (247, 0x01002605))
+    arr = (L * 3)(*(sym for _, sym in pairs))
+    change_map(display, 245, 1, arr, 3)
+    sync(display, 0)
+    for kc, _ in pairs:
+        raw = bytearray(192)
+        struct.pack_into('=i', raw, 0, 2)
+        struct.pack_into('=QQQQ', raw, 32, target, root, 0, 0)
+        struct.pack_into('=II', raw, 80, 0, kc)
+        buf = (ctypes.c_char * 192).from_buffer(raw)
+        send(display, target, 0, 1, buf)
+    sync(display, 0)
+    sys.exit()
 e = Event()
 e[0], e[4], e[5], e[6], e[7] = 33, owner(display, clipboard), protocols, 32, close
 send(display, e[4], 0, 0, e)
@@ -797,7 +830,7 @@ test "the clipboard goes to other programs and comes from them" {
             assert ctx.clipboard_get() == .Some(text.clone())
         }
 
-        // The other program asks while this one plays on.
+        // Non-Latin-1 text advertises only TARGETS + UTF8_STRING and refuses XA_STRING.
         let events: Vec<Event> = []
         let reader = other_program("paste", "")?
         defer std.sys.IoChild.abort(move reader)
@@ -808,7 +841,47 @@ test "the clipboard goes to other programs and comes from them" {
         }
         let pasted = std.bytes.Bytes.new()
         while reader.read_stdout_some(mut pasted)? > 0 {}
-        assert pasted.to_str()? == "3 Zoë 7 ☼"
+        assert pasted.to_str()? == "2 Zoë 7 ☼"
+
+        let refuse = other_program("paste_latin", "")?
+        defer std.sys.IoChild.abort(move refuse)
+        let rexit: Option<std.sys.Exit> = .None
+        while rexit.is_none() {
+            ctx.poll_events(mut events)
+            rexit = refuse.wait_within(2_000_000)?
+        }
+        let refused = std.bytes.Bytes.new()
+        while refuse.read_stdout_some(mut refused)? > 0 {}
+        assert refused.to_str()? == "2 refused"
+
+        // Latin-1 representable accented text advertises XA_STRING and converts UTF-8 to Latin-1.
+        ctx.clipboard_set("Zoë")
+        let latin = other_program("paste_latin", "")?
+        defer std.sys.IoChild.abort(move latin)
+        let lexit: Option<std.sys.Exit> = .None
+        while lexit.is_none() {
+            ctx.poll_events(mut events)
+            lexit = latin.wait_within(2_000_000)?
+        }
+        let latin_out = std.bytes.Bytes.new()
+        while latin.read_stdout_some(mut latin_out)? > 0 {}
+        assert latin_out.to_str()? == "3 5a6feb"
+
+        // Non-Latin-1 keyboard keysyms (Greek alpha, Cyrillic a, Unicode star) arrive as EV_CHAR.
+        let typer = other_program("type_unicode", "")?
+        defer std.sys.IoChild.abort(move typer)
+        let texit: Option<std.sys.Exit> = .None
+        let chars: Vec<u32> = []
+        while texit.is_none() {
+            events.clear()
+            ctx.poll_events(mut events)
+            for ev in events { if ev is .Char(c) { chars.push(c) } }
+            texit = typer.wait_within(2_000_000)?
+        }
+        events.clear()
+        ctx.poll_events(mut events)
+        for ev in events { if ev is .Char(c) { chars.push(c) } }
+        assert chars.contains(0x03b1) && chars.contains(0x0430) && chars.contains(0x2605)
 
         for mode in ["copy", "latin", "mute"] {
             ctx.clipboard_set("mine")
