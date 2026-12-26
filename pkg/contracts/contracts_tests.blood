@@ -263,6 +263,21 @@ test "turntables select buildings or animals" {
     }
 }
 
+test "ruin studies choose one accent or the complete progression" {
+    let line = "--walk-lineup out --ruins tower"
+    let selection = parse("$line --ruin-variant 1 --turntable 8 --dig-stage 2,3 --debug-parts")
+    assert selection.errors.is_empty() && selection.args.ruin_variant == .Some(1) && selection.args.dig_stage == .Some((2, 2))
+    assert parse("$line --ruin-variant 0").args.ruin_variant == .Some(0)
+    assert parse("$line --ruin-stages").args.ruin_stages && parse("$line --ruin-stages").errors.is_empty()
+    for conflict in ["--ruin-variant 2", "--turntable 6 --kinds Well", "--ruin-stages --turntable 8",
+                     "--ruin-stages --dig-stage 1,1", "--ruin-stages --ruin-variant 0", "--ruin-stages --headless"] {
+        assert parse("$line $conflict").errors.len() == 1
+    }
+    for bad in ["--ruin-variant 1", "--ruin-stages", "--walk-lineup out --ruins portal --turntable 8"] {
+        assert parse(bad).errors.len() == 1
+    }
+}
+
 test "turntables and rehearsals cannot replace each other" {
     let capture = "--turntable 4 --walk-lineup out --kinds Well"
     for flag in ["--walk-test", "--dig-test", "--portal-test", "--sim-only", "--bench-frames 1", "--headless", "--lineup", "--screenshot out.png"] {

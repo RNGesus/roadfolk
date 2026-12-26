@@ -975,6 +975,31 @@ The [walk clip](concepts/ruins-harbour-vapour.mp4) starts on that frame and cove
   beside the model, the outline overlay, four sides, and a plan from overhead (`ruin-NAME-top.png`).
 - `--walk --seed 7 --look-at 56,44` steps into the walk facing the tower. The browser takes `?demo&seed=7&walk&look-at=56,44`.
 
+### Reviewing restoration
+
+Build the release game first. Use a fresh output directory for each capture.
+
+```sh
+game=target/release/roadfolk
+"$game" --walk-lineup target/progress --ruins watchtower --ruin-stages --size 2800x1280
+"$game" --walk-lineup target/mending --ruins watchtower --dig-stage 2,2 --ruin-variant 1 --size 1600x1280
+"$game" --walk-lineup target/stone --ruins watchtower --dig-stage 3,4 --turntable 12 --size 800x800
+"$game" --walk-lineup target/parts --ruins watchtower --dig-stage 3,4 --turntable 12 --size 800x800 --debug-parts
+python3 -I tools/turntable.py Watchtower target/stone --parts target/parts --out target/stone.html
+```
+
+The first command fixes the camera, scale and clock across seven columns. Read from left to right
+from the untouched ruin through work and completion for each tier. Accent 0 is above accent 1.
+For the wider shrine and stone ring, try `--size 3360x960`. The usual comparison, outline overlay,
+side and top views take one `--dig-stage T,S` and one `--ruin-variant 0|1`. Stages 1–3 show the
+same scaffold on the current repair. Stage 4 shows that repair finished. Omit both flags to see
+the original model in its first accent. The paintings always show the original ruins.
+
+The turntable uses a fixed pose throughout the turn. Use the names `Watchtower`, `HarbourLight`,
+`Shrine` and `StoneRing` with the viewer. The corresponding `--ruins` filters are `watchtower`,
+`harbour`, `shrine` and `ring`. Part colours cover the stone and moving pieces and omit effects.
+Use a real map and walk capture to check terrain, suppliers, delivery flags and portal access.
+
 ## Readability at small size
 
 These are general lessons about readability, not art to copy:

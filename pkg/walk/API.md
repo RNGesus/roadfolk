@@ -140,6 +140,7 @@ let targets = player.travel_targets_json(world, s.obstacles, viewport, ui_scale)
 - `s.portrait(world, kind, azimuth, size, mode)` returns an optional frame for `.Lineup(aloft)` or `.Turntable`. In a dedicated comparison scene, `s.models.prepare_parts(kind, s.hq_size)` assigns part colours before lighting. `s.animal_portrait(kind, pose, azimuth, size, tick, sculpt)` selects the 3D sculpt or sprite. `s.grove(mode, size, seconds)` supports Eye, Map, Trees, Stones, Close and Fields with against and close flags. Angles are radians. The caller sets the viewport and clears the background.
 
 - For the native landmark lineup, `s.ruin_portrait(kind, azimuth, elevation, fovy, size, seconds, knob)` uses radians for both angles and degrees for the vertical field of view. `s.ruin_ortho(kind, ppu, anchor, size, mask, seconds, knob)` takes pixels per unit and a top-left pixel anchor. A mask omits glow, vapour and water. `s.portal_portrait(art, angle, elevation, size, knob)` uses degrees for both angles. Pass `live3d.ruin_knob` as `knob` for the committed settings. All three return a `WalkFrame` with haze disabled and separate flat-ground models.
+- Both ruin cameras accept a trailing `RuinStudy { stage, variant, parts }`. Omit it for an untouched ruin in its first accent. Discard the matching review uploads and call `s.release_studies()` between one-use poses in a large comparison sheet.
 
 ### Scripted checks
 

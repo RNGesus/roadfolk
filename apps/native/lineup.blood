@@ -335,7 +335,7 @@ priv fn review(args: contracts.Args) needs { std.sys.Fs, std.sys.Stdio, platform
         let knobs = review_knobs(args)?
         let st = open_stage(platform.Context.headless(args.width, args.height, args.allow_software)?, args.lineup && !args.animals)?
         let (app, scene) = st.open_scene(args)?
-        if args.ruins { st.ruin_sheets(mut scene, args.ruin_names, dir, knobs)? } else { st.portraits(mut scene, app.game.world, args, dir)? }
+        if args.ruins { st.ruin_sheets(mut scene, args, dir, knobs)? } else { st.portraits(mut scene, app.game.world, args, dir)? }
         st.ctx.close()
         return
     }

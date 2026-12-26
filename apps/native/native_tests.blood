@@ -1878,3 +1878,46 @@ test "restoration: retiring the first landmark preserves later GPU chunks" {
         st.ctx.close()
     }
 }
+
+test "ruin lineup: portraits match the yard through every stage of a repair" {
+    let args = args_of("--walk-lineup out --ruins tower --ruin-variant 1")
+    let w = sim.World.new(7)
+    let tower = w.map.node(56, 44)
+    assert ruin_study(args).stage == w.restoration(tower)
+    for tier in 1u8..=sim.DIG_TIER_COUNT {
+        for step in 0..digs.STAGES {
+            args.dig_stage = .Some((tier, step))
+            digs.show_stage(mut w, tier, step)
+            let study = ruin_study(args)
+            assert study.variant == 1 && study.stage == w.restoration(tower)
+        }
+    }
+}
+
+@tag("gpu")
+test "ruin lineup: the same camera distinguishes repairs, accent variants and inspection colours" {
+    provide { platform.Gpu, std.sys.Host, Clock.Live, SaveStore.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("roadfolk-ruin-turn")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let args = args_of("--walk-lineup out --ruins watchtower --turntable 4 --size 480x480")
+        args.walk_lineup = .Some(dir.path().clone())
+        let st = open_stage(platform.Context.headless(args.width, args.height)?)?
+        let w = sim.World.new(7)
+        let s = walk.WalkScene.new(w, w.regions())
+        st.studio.trails.push(Trail.open(st.ctx, st.studio.root, st.studio.linen_png)?)
+        let last: Vec<u8> = []
+        for i in 0..4 {
+            if i == 1 { args.dig_stage = .Some((2, 1)) }
+            if i == 2 { args.ruin_variant = .Some(1) }
+            if i == 3 { args.debug_parts = true }
+            st.ruin_sheets(mut s, args, dir.path(), Knobs.new())?
+            let front = read_picture(dir.join("watchtower-004-000.png")?)?
+            let side = read_picture(dir.join("watchtower-004-003.png")?)?
+            assert drawn(front) > 10000 && changed(front.pixels, side.pixels) > 1000
+            if !last.is_empty() { assert changed(front.pixels, last) > 35 }
+            last = front.pixels
+        }
+        st.ctx.check()?
+        st.ctx.close()
+    }
+}
