@@ -34,6 +34,31 @@ priv fn check_fixture(name: str) needs { std.sys.Fs } fails { LoadError, std.sys
 
 test "fixture: a slot with queues, digs and a portal cooldown" { provide { std.sys.Host } { check_fixture("dig-economy-0c73355.sav")? } }
 
+test "restoration: a Rust save finishes its second repair on the original road" {
+    provide { std.sys.Host } {
+        // This yard predates automatic placement. Its tile is outside
+        // the shrine grounds and the original road still serves it.
+        let slot = std.sys.Fs.read("$FIXTURES/dig-economy-0c73355.sav")?
+        let w = World.from_bytes(world_part(slot))?
+        let shrine = w.map.node(45, 28)
+        let .Some(site) = w.dig_site(shrine) else { fail std.NotFound {} }
+        let flag = w.buildings[site].flag
+        assert w.buildings[site].node == w.map.node(42, 23)
+        assert w.flags[flag].node == 1579 && w.connected_to_hq(flag)
+        assert w.restoration(shrine) == Restoration { finished: 1, working: true }
+        assert w.portals().len() == 2 && w.portal_cooldown == 500
+        for _ in 0..1800 {
+            if w.buildings[site].is_active() { break }
+            w.tick()
+        }
+        let loaded = World.from_bytes(w.to_bytes())?
+        assert loaded.restoration(shrine) == Restoration { finished: 2 }
+        assert loaded.dig_site(shrine) == .Some(site) && loaded.buildings[site].flag == flag
+        assert loaded.flags[flag].node == 1579 && loaded.connected_to_hq(flag)
+        assert loaded.portal_cooldown == 0 && !loaded.try_apply(.PostDig(site))
+    }
+}
+
 test "fixture: carriers at full flags, from before queues" { provide { std.sys.Host } { check_fixture("jammed-flags-f240d52.rfworld")? } }
 
 test "fixture: a tool on the road, from before workers walked in" { provide { std.sys.Host } { check_fixture("tool-on-road-0c35669.rfworld")? } }
