@@ -1831,6 +1831,49 @@ test "restoration: bills lie in seven, five and seven piles at the supply yard" 
     }
 }
 
+test "restoration: ring supplies clear the left stone at the standard southwest yard" {
+    let g = game_of("--seed 7 --size 1280x800 --look-at 18,5")
+    let ring = g.world.map.node(18, 5)
+    assert g.order(.DiscoverRuin(ring)) && g.order(.PlaceBuilding { kind: .DigSite, node: ring })
+    let .Some(site) = g.world.dig_site(ring) else { fail std.NotFound {} }
+    assert g.world.map.neighbor(ring, sim.SW) == .Some(g.world.buildings[site].node)
+    let art = blank_art(g.world)
+    let frame = Frame.new()
+    for zoom in [1.45f32, 3.45] {
+        g.view.zoom = zoom
+        let corner = g.screen_of(ring).sub(math.Vec2.X.scale(42.0 * g.view.z()))
+        for (tier, piles) in [(1u8, 7u64), (2, 5), (3, 7)] {
+            let cost = sim.DigTier.of(tier).cost
+            g.world.buildings[site].dig = .Some(sim.Dig { ruin: ring, tier })
+            g.world.buildings[site].state = .Construction { delivered: sim.NO_STOCK, progress: 0 }
+            frame.prepare(mut g, art, Life {})
+            let shadows = frame.shadows.vertices.len()
+            assert frame.slots.all({ s => !s.present })
+            g.world.buildings[site].state = .Construction { delivered: cost, progress: 0 }
+            frame.prepare(mut g, art, Life {})
+            assert frame.slots.any({ s => s.level == 0 && s.at.distance(corner) < 0.001 })
+            assert frame.slots.all({ s => s.at.x >= corner.x - 0.001 && s.at.y <= corner.y + 0.001 })
+            assert frame.shadows.vertices.len() == shadows + 6 * piles
+            for ware in sim.WARES {
+                assert frame.slots.count({ s => s.ware == ware && s.present }) == cost.at(ware).to_u64()
+            }
+        }
+    }
+
+    // Ordinary yards and an older ring site elsewhere follow their own tile.
+    digs.show_stage(mut g.world, 1, 1)
+    g.world.buildings[site].node = g.world.map.node(21, 7)
+    for zoom in [1.45f32, 3.45] {
+        g.view.zoom = zoom
+        for b in g.world.buildings {
+            if b.kind != .DigSite { continue }
+            let at = g.screen_of(b.node)
+            let expected = at.add(math.Vec2.new(-9.0, 5.0).scale(g.view.z()))
+            assert supply_corner(g, b, at, g.view.z()).distance(expected) < 0.001
+        }
+    }
+}
+
 @tag("gpu")
 test "restoration: walk retires old tower geometry and keeps other GPU buffers" {
     provide { platform.Gpu, std.sys.Host, Clock.Live, SaveStore.Memory } {
