@@ -20,7 +20,7 @@ They use three seconds of native gameplay with a fixed capture clock.
 In the field lineup the wheat hides the tip from one of the two viewpoints.
 
 The map and walk use the same cross-sections and clock in
-[`pennant.rs`](../../../crates/game/src/live3d/pennant.rs). The map gives the
+[`pennant.blood`](../../../pkg/live3d/pennant.blood). The map gives the
 shaft a slightly wider profile so it still reads at low zoom. The walk uses
 a six-sided post and lights the visible face of the thin cloth. The base sits
 below the road surface. The two projections each reuse one set of post
@@ -33,7 +33,8 @@ eight-ware junction. The next two views show a quieter road and the back of
 its flag.
 
 ```sh
-cargo build --locked --release -p roadfolk
+mkdir -p target/release
+blood build native.main --release -o target/release/roadfolk
 bin=target/release/roadfolk
 scratch=$(mktemp -d)
 road_view() {

@@ -838,6 +838,7 @@ priv fn draw_warm_frame(mut st: Stage, mut app: App, dt: f64) needs { platform.G
     provide { RenderSink.Gpu(st.ctx, st.studio) } { st.presenter.show(app)? }
 }
 
+@tag("gpu")
 test "a warmed frame of the settlement allocates nothing" {
     provide { platform.Gpu, std.sys.Host, std.tasks.PoolTasks, Clock.Live, SaveStore.Memory } {
         let st = open_stage(platform.Context.headless(1280, 800)?)?
@@ -930,6 +931,7 @@ priv fn bare_assets(dir: std.r#test.TempDir) -> str needs { std.sys.Fs } fails {
 }
 
 @tag("slow")
+@tag("gpu")
 test "pictures: models and figures only, from a folder without a single painting" {
     provide { platform.Gpu, std.sys.Host, std.tasks.PoolTasks, Clock.Live, SaveStore.Memory } {
         let dir = std.r#test.TempDir.with_prefix("roadfolk-native")?
@@ -992,6 +994,7 @@ test "pictures: models and figures only, from a folder without a single painting
     }
 }
 
+@tag("gpu")
 test "loading: the game runs while its models are made, and shows a panel before a walk" {
     provide { platform.Gpu, std.sys.Host, std.tasks.PoolTasks, Clock.Live, SaveStore.Memory } {
         let st = open_stage(platform.Context.headless(640, 400)?)?
@@ -1023,6 +1026,7 @@ priv fn read_picture(path: str) -> image.Image needs { std.sys.Fs } fails { std.
     img
 }
 
+@tag("gpu")
 test "capture: on foot at the expected tick and checksum" {
     provide { platform.Gpu, std.sys.Host, std.tasks.PoolTasks, Clock.Live, SaveStore.Memory } {
         let dir = std.r#test.TempDir.with_prefix("roadfolk-native")?
@@ -1039,6 +1043,7 @@ test "capture: on foot at the expected tick and checksum" {
     }
 }
 
+@tag("gpu")
 test "bench: every frame is counted, from above in a few draw calls and on foot" {
     provide { platform.Gpu, std.sys.Host, std.tasks.PoolTasks, Clock.Live, SaveStore.Memory } {
         // Measure the map while it loads, so this test does not repeat the full
@@ -1063,6 +1068,7 @@ test "bench: every frame is counted, from above in a few draw calls and on foot"
     }
 }
 
+@tag("gpu")
 test "review: the map sheet renders a painting and a part-coloured Well" {
     provide { platform.Gpu, std.sys.Host, Clock.Live, SaveStore.Memory } {
         let dir = std.r#test.TempDir.with_prefix("roadfolk-sheet")?
@@ -1122,6 +1128,7 @@ priv fn drawn(im: image.Image) -> u64 {
     n
 }
 
+@tag("gpu")
 test "review: portals and a ruin are drawn beside its painting" {
     provide { platform.Gpu, std.sys.Host, Clock.Live, SaveStore.Memory } {
         let dir = std.r#test.TempDir.with_prefix("roadfolk-ruins")?

@@ -48,7 +48,8 @@ The street shots use seed 7 and 9,600 warmup ticks. The two detail shots use fra
 The wide walk frame comes after the region name fades.
 
 ```sh
-cargo build --locked --release -p roadfolk
+mkdir -p target/release
+blood build native.main --release -o target/release/roadfolk
 bin=target/release/roadfolk
 "$bin" --seed 7 --lineup --kinds Headquarters --size 2260x1520 --zoom 5 \
     --screenshot target/hq-lineup.png
@@ -73,7 +74,7 @@ Use an isolated save folder to keep your usual autosave out of the comparison.
 
 ```sh
 saved=$(mktemp -d)
-fixture=crates/sim/tests/fixtures/dig-economy-0c73355.sav
+fixture=fixtures/saves/dig-economy-0c73355.sav
 cp "$fixture" "$saved/autosave.sav"
 old_site_view() {
     ROADFOLK_SAVE_DIR="$saved" target/release/roadfolk --continue --ui-scale 1 \

@@ -5,7 +5,8 @@ The original [walk sheet](trades-walk.png) and the [yard paintover](trades-walk-
 Run the native game from the repository root with the arguments for one row at a time.
 
 ```sh
-cargo build --release --locked -p roadfolk
+mkdir -p target/release
+blood build native.main --release -o target/release/roadfolk
 target/release/roadfolk --walk --demo --seed 7 --warmup 9600 --size 1280x800 \
     --look-at 30,29 --circle 10,2.2 --look-up -5 --screenshot target/forester.png
 ```

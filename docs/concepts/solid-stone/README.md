@@ -10,5 +10,5 @@ share the same parts.
 - [In the settlement](gameplay.png)
 
 Reproduce a view with
-`cargo run --release -p roadfolk -- --walk-lineup target/walk-lineup --kinds IronSmelter,Slaughterhouse,Well,Bakery,Armory --turntable 8 --seed 7 --size 2800x1800`
+`target/release/roadfolk --walk-lineup target/walk-lineup --kinds IronSmelter,Slaughterhouse,Well,Bakery,Armory --turntable 8 --seed 7 --size 2800x1800`
 and `--lineup --kinds IronSmelter,Slaughterhouse,Well,Bakery --zoom 3.4`.

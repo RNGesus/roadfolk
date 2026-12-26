@@ -116,8 +116,9 @@ user has seen both.
 
 ## Checking a model
 
-1. Run `cargo test -p roadfolk live3d`. It checks the footprint, the height limit, that
-   every vertex is finite and that nothing of a wall reaches into its openings. A NaN vertex
+1. Run `blood test pkg/live3d`. It checks that every vertex is finite and compares each model with
+   its recorded mesh, so a deliberate change needs new values there. Check the footprint, the height
+   limit and that nothing of a wall reaches into its openings by eye. A NaN vertex
    hides footprint faults: one in the fisher's boat hid a shrub outside the plot.
    Clamp before `powf` on a sine or cosine.
 2. Look at a baked model up close beside the painting: `?lineup&kinds=<Kind>&zoom=6`.
@@ -220,7 +221,7 @@ Look at it next to the normal lineup at zoom 6. A clean parts view doesn't mean 
 | Brewery | Didn't say brewery; roof too small, clay-coloured still | Cask rack, tankard sign, hops. A full-depth roof (its depth had been taken from the cellar's) and burnished copper |
 | Well | Not well-like; then loose stones and a roof of two courses | Fitted rings under a coping of tapered slabs, small roof in smaller tiles, bucket; kept the original angle |
 | Smelter | Unfinished; fire boring; then fire too far out; coal shed detached | Old furnace kept, layered flickering fire inside the mouth, shed as a lean-to (pending) |
-| All stone walls and chimneys | "Looks like loosely attached stone plates"; dark seams down the corners | The headquarters' fitted stone, shared (`stonework.rs`): whole slabs that turn the corner, fine joints, small uneven bevels ("not that rough", "just not as perfect as the castle"). Arches stay round and stand out of the wall; squared off to fill the opening they looked awful. A perfectly even well coping was "a bit too clean": its slabs now differ |
+| All stone walls and chimneys | "Looks like loosely attached stone plates"; dark seams down the corners | The headquarters' fitted stone, shared (`stonework.blood`): whole slabs that turn the corner, fine joints, small uneven bevels ("not that rough", "just not as perfect as the castle"). Arches stay round and stand out of the wall; squared off to fill the opening they looked awful. A perfectly even well coping was "a bit too clean": its slabs now differ |
 | Armory, mint | Unused space; armour a blob | Larger houses, props at the edges, a modelled suit of armour |
 | Headquarters | Towers placed oddly, "too far from reality" | A spired ashlar castle. The two-tower alternative was retired after the all-around comparison. The castle was first a tidy square with four equal turrets; it read better made irregular and tall (its own height limit, 3.2 × the half footprint) |
 | Mint | The press was tiny and hidden in the portico | A big bronze fly press out in front of the portico with a swinging ball arm (animated), the coin sign beside it, not behind it |

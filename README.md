@@ -306,6 +306,11 @@ python3 -I -m unittest discover -s tools -p 'test_*.py'
 node --test tools/test_*.mjs
 ```
 
+Tests that need the GPU are tagged `gpu`. [CI](.github/workflows/ci.yml) runs on machines without one,
+so it skips them with `--skip-tag gpu`, plays the gameplay scenarios and draws a frame on Mesa's CPU
+renderer. Run the full suites above on a machine with a GPU before merging. Tag any new test that
+opens a headless context.
+
 `tools/test-walk.sh` builds once unless `ROADFOLK_BIN` already points to an executable.
 The default checks gameplay on seed 7. Full mode renders 29 PNGs across the three scenarios.
 

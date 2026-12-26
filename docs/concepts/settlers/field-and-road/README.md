@@ -31,7 +31,8 @@ commands. The lineup uses map slots 4 and 14 in each outfit row. The street
 and map captures use the same seed, zoom and clock on each side.
 
 ```sh
-cargo build --locked --release -p roadfolk
+mkdir -p target/release
+blood build native.main --release -o target/release/roadfolk
 bin=target/release/roadfolk
 "$bin" --demo --seed 7 --ui-scale 1 --size 1600x1000 --look-at 33,33 --walk \
     --circle 0,1.35 --look-up -6 --warmup 9600 --screenshot target/street.png

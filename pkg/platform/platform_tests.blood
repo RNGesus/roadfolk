@@ -69,6 +69,7 @@ priv fn middle(ctx: Context) -> u32 needs { Gpu } fails { Error } {
     pixel(rgba, width, width / 2, height / 2)
 }
 
+@tag("gpu")
 test "a headless context runs on the GPU, not a CPU renderer" {
     provide { Gpu, std.sys.Host } {
         let ctx = Context.headless(64, 32)?
@@ -89,6 +90,7 @@ test "a headless context runs on the GPU, not a CPU renderer" {
     }
 }
 
+@tag("gpu")
 test "a textured triangle reads back, encodes to PNG and lands on disk" {
     provide { Gpu, std.sys.Host } {
         let ctx = Context.headless(256, 256)?
@@ -130,6 +132,7 @@ test "a textured triangle reads back, encodes to PNG and lands on disk" {
     }
 }
 
+@tag("gpu")
 test "lit vertex shader compiles, binds uniforms, and renders grass" {
     provide { Gpu } {
         let vert = """
@@ -188,6 +191,7 @@ test "lit vertex shader compiles, binds uniforms, and renders grass" {
     }
 }
 
+@tag("gpu")
 test "a broken shader fails with the driver's log" {
     provide { Gpu } {
         let ctx = Context.headless(16, 16)?
@@ -203,6 +207,7 @@ test "a broken shader fails with the driver's log" {
     }
 }
 
+@tag("gpu")
 test "vertex buffers of every layout draw the same colour" {
     provide { Gpu } {
         let ctx = Context.headless(32, 32)?
@@ -258,6 +263,7 @@ test "vertex buffers of every layout draw the same colour" {
     }
 }
 
+@tag("gpu")
 test "bad sizes, ranges and dead handles fail instead of reaching GL" {
     provide { Gpu } {
         let ctx = Context.headless(16, 16)?
@@ -282,6 +288,7 @@ test "bad sizes, ranges and dead handles fail instead of reaching GL" {
     }
 }
 
+@tag("gpu")
 test "render targets, MSAA resolve and the scissor keep their pixels apart" {
     provide { Gpu } {
         let ctx = Context.headless(32, 32)?
@@ -345,6 +352,7 @@ test "render targets, MSAA resolve and the scissor keep their pixels apart" {
     }
 }
 
+@tag("gpu")
 test "blend, depth and cull modes decide what lands" {
     provide { Gpu } {
         let ctx = Context.headless(8, 8)?
@@ -396,6 +404,7 @@ priv fn fill_rows(ctx: Context, y: i32, r: u8, g: u8, b: u8, a: u8) needs { Gpu 
     ctx.clear_scissor()
 }
 
+@tag("gpu")
 test "raw target pixels keep their alpha and come bottom row first" {
     provide { Gpu } {
         let ctx = Context.headless(16, 16)?
@@ -466,6 +475,7 @@ test "raw target pixels keep their alpha and come bottom row first" {
     }
 }
 
+@tag("gpu")
 test "contact shadows multiply the ground and leave its alpha" {
     provide { Gpu } {
         let ctx = Context.headless(8, 8)?
@@ -495,6 +505,7 @@ test "contact shadows multiply the ground and leave its alpha" {
     }
 }
 
+@tag("gpu")
 test "the colour mask picks the channels draws and clears change" {
     provide { Gpu } {
         let ctx = Context.headless(8, 8)?
@@ -528,6 +539,7 @@ test "the colour mask picks the channels draws and clears change" {
     }
 }
 
+@tag("gpu")
 test "depth clears alone, and a resumed target keeps colour and depth" {
     provide { Gpu } {
         let ctx = Context.headless(8, 8)?
@@ -574,6 +586,7 @@ test "depth clears alone, and a resumed target keeps colour and depth" {
     }
 }
 
+@tag("gpu")
 test "texture updates, mipmaps and filters reach the sampler" {
     provide { Gpu } {
         let ctx = Context.headless(8, 8)?
@@ -607,6 +620,7 @@ test "texture updates, mipmaps and filters reach the sampler" {
     }
 }
 
+@tag("gpu")
 test "immediate draws survive wrapping and outgrowing the ring buffer" {
     provide { Gpu } {
         let ctx = Context.headless(8, 8)?
@@ -645,6 +659,7 @@ priv fn draw_frame(ctx: Context, u: Uniform, quad: [Vertex], mut events: Vec<Eve
     ctx.swap_buffers()?
 }
 
+@tag("gpu")
 test "a frame allocates nothing" {
     provide { Gpu } {
         let ctx = Context.headless(8, 8)?

@@ -34,7 +34,8 @@ Use seed 7. The [road views](walk.png) look towards the iron mine from the front
 and the back. The two sides of each comparison use the same camera and light.
 
 ```sh
-cargo build --locked --release -p roadfolk
+mkdir -p target/release
+blood build native.main --release -o target/release/roadfolk
 bin=target/release/roadfolk
 "$bin" --seed 7 --lineup --kinds Quarry,CoalMine,IronMine,GoldMine,GraniteMine \
     --zoom 6 --size 1080x2780 --screenshot target/ores.png
@@ -58,5 +59,5 @@ They also reject slivers, repeated edges and open seams in the iron and gold hil
 Only a stone sitting on the ground can have an open face underneath.
 
 ```sh
-cargo test --locked -p roadfolk -- live3d::mine::tests live3d::quarry::the_crag
+blood test pkg/live3d
 ```

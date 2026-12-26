@@ -1,7 +1,7 @@
 """Offline geometry trial. Run from the repository root with an empty scratch directory.
 
-export ROADFOLK_TRIAL=$(mktemp -d)
-cargo test -q --locked -p roadfolk export_trial -- --ignored
+The Rust version's export_trial test wrote the meshes to $ROADFOLK_TRIAL. The Blood port has no exporter.
+
 mise exec blender@5.3.0 -- blender -b --factory-startup --python-exit-code 1 -P docs/concepts/ruins/blender/ring.py
 python3 -I docs/concepts/ruins/blender/sheet.py
 """

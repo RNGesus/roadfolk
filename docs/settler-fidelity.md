@@ -18,11 +18,11 @@ From left to right: **Carrier (cap)**, **Carrier (bare)**, **Farm**, **Woodcutte
 
 ![All eight settler outfits, front-right and rear-left views](concepts/settlers-trades.png)
 
-*Crops generated from `PIXEL_SHEET=/tmp/pixel_sheet.png PIXEL_ZOOM=8 cargo test --locked -p roadfolk pixel_sheet -- --ignored --nocapture`.*
+*Crops from the Rust version's sprite sheet export.*
 
 ## What was wrong before
 
-At `a8d683b`, settlers baked in `crates/game/src/pixfolk.rs` (`DENSITY = 1.4`, `FOLK = 1.12`) stood ~22–23 texels tall:
+At `a8d683b`, settlers (`DENSITY = 1.4`, `FOLK = 1.12`) stood ~22–23 texels tall:
 
 1. **Not enough texels for a face.** The head left roughly 5 × 4 texels of skin.
 2. **One eye lost in the outline.** Geometry eyes on an oblique sphere merged with the 1-texel `INK` silhouette, leaving a single dark dot on flat peach skin with no brow or cheek shading.
@@ -31,8 +31,8 @@ At `a8d683b`, settlers baked in `crates/game/src/pixfolk.rs` (`DENSITY = 1.4`, `
 
 ## How the figures are built
 
-The figure, palettes and sprite bakes live in `crates/game/src/pixfolk.rs`.
-`crates/vox/src/models.rs` sets the hands and tools for field work. The
+The figure, palettes and sprite bakes live in `pkg/pixfolk/`.
+`pkg/vox/models.blood` sets the hands and tools for field work. The
 [matched captures](concepts/settlers/field-and-road/README.md) show how the
 same poses read at the two camera heights.
 
@@ -120,26 +120,19 @@ cells leave space for the axe, pick, scythe, fishing rod and bow. All 84 field
 poses are baked offline. A woodcutter can swing an axe on the first frame of the
 walk even if the map has yet to finish its own bake.
 
-After changing the figures, shading or outfit order, regenerate the atlas from the repository root.
-The last step losslessly compresses the PNG with Pillow. The workspace tests compare a sample of
-each outfit against a fresh bake.
-
-```sh
-WALK_ATLAS=/tmp/walk-settlers.png cargo test --locked -p roadfolk bake_walk_atlas -- --ignored
-python3 -I -c 'from PIL import Image; Image.open("/tmp/walk-settlers.png").save("assets/walk-settlers.png", optimize=True)'
-```
+The atlas is checked in as `assets/walk-settlers.png`. The Blood port can't export a new one yet, so a
+change to the figures, shading or outfit order needs that exporter first. `blood test pkg/pixfolk`
+draws every cell again and compares it with hashes recorded from the file.
 
 ## Verification commands
 
 ```sh
-# Full test suite (includes eye, brow and moustache separation, distinct trade silhouettes,
-# worker tool occlusion, hue-shifted ramps/rim/soft skin outline, and BakeQueue pacing)
-cargo test -q --locked --workspace
-
-# Regenerate the magnified sprite sheet and print ray-march timing
-PIXEL_SHEET=/tmp/pixel_sheet.png PIXEL_ZOOM=8 cargo test --locked -p roadfolk pixel_sheet -- --ignored --nocapture
+# Figures, outfits, tools and the walk atlas against their recorded pixels
+blood test pkg/pixfolk pkg/vox
 
 # Overhead and first-person screenshot checks
-cargo run -p roadfolk -- --demo --warmup 12000 --screenshot /tmp/demo.png --zoom 2.8
-cargo run -p roadfolk -- --walk --demo --seed 7 --warmup 12000 --screenshot /tmp/walk.png
+mkdir -p target/release
+blood build native.main --release -o target/release/roadfolk
+target/release/roadfolk --demo --warmup 12000 --screenshot target/demo.png --zoom 2.8
+target/release/roadfolk --walk --demo --seed 7 --warmup 12000 --screenshot target/walk.png
 ```

@@ -29,7 +29,7 @@ Other GPU users, background builds, shader caches and the observer can all affec
 | Field | What it measures |
 | --- | --- |
 | `wasmMs`, `encodedBytes`, `decodedBytes` | Browser resource timing for the module request and its compressed and expanded body sizes. |
-| `firstFrameMs` | Navigation start through the first return from miniquad's game animation callback, including initialization and the simulation warmup. |
+| `firstFrameMs` | Navigation start through the first return from the game's animation callback, including initialization and the simulation warmup. |
 | `early`, `later` | Ten-second windows starting 5 and 60 seconds after that first frame. The first includes startup work such as baking models. |
 | `fps`, `p95Ms` | Completed game callbacks per second and the 95th percentile of gaps between them. GPU work can finish asynchronously, so these describe application pacing. |
 | `fromTick`, `toTick` | The game's latest observed tick at each end of the window. |

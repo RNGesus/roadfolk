@@ -15,7 +15,8 @@ The [lineup](yard-lineup.png) pairs each paintover on the left with a cropped na
 Run from the repository root. Replace the three camera arguments with those from the capture notes to see the other yards.
 
 ```sh
-cargo build --release --locked -p roadfolk
+mkdir -p target/release
+blood build native.main --release -o target/release/roadfolk
 target/release/roadfolk --walk --demo --seed 7 --warmup 9600 --size 1280x800 \
     --look-at 39,26 --circle 15,2.2 --look-up -4 --screenshot target/fisher.png
 ```

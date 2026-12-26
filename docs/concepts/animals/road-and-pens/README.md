@@ -39,8 +39,8 @@ load covers it. The original size of the log makes the fit especially close.
 
 ## From model to sprite
 
-The source models in `walk/models/animals.rs` define the proportions, joints,
-gait and pack rack. The offline painter in `walk/models/animals/bake.rs`
+The source models in `pkg/live3d/sculpts.blood` define the proportions, joints,
+gait and pack rack. The offline painter in `pkg/walk/animals_bake.blood`
 rasterizes their labelled parts. It separates the near and far legs and adds
 pixel-scale features after projection so a small turn cannot erase an eye.
 
@@ -70,25 +70,12 @@ through tall, square and landscape frames. Normal gameplay uses its own camera.
 
 ## Reproduce the checks
 
-From the repository root, run the workspace tests and rebuild both offline
-textures. These commands keep the results in a temporary directory. The final
-step compares the decoded pixels, including transparent padding.
+From the repository root, draw every cell of both sheets again and compare it with the checked-in
+textures. The Blood port has no command that writes new ones.
 
 ```sh
-cargo test -q --locked --workspace
-scratch=$(mktemp -d)
-ANIMAL_ATLAS="$scratch/walk-animals.png" cargo test --locked -p roadfolk bake_animal_atlas -- --ignored
-WARE_STRIP="$scratch/wares.png" cargo test --locked -p roadfolk bake_ware_strip -- --ignored
-python3 -I - "$scratch" <<'PY'
-from pathlib import Path
-import sys
-from PIL import Image
-for name in ('walk-animals.png', 'wares.png'):
-    actual = Image.open(Path(sys.argv[1]) / name).convert('RGBA')
-    expected = Image.open(Path('assets') / name).convert('RGBA')
-    assert actual.size == expected.size and actual.tobytes() == expected.tobytes(), name
-    print(name, actual.size)
-PY
+blood test pkg/walk -k "walk atlas"
+blood test pkg/pixfolk -k wares
 ```
 
 For the static comparison the walk lineup uses fixed pen poses. Ordinary game
@@ -98,7 +85,9 @@ Check that the ears sit in front of the load on approach and in profile. The
 load passes in front on departure. The saddle is visible again after delivery.
 
 ```sh
-cargo build --quiet --locked --release -p roadfolk
+scratch=$(mktemp -d)
+mkdir -p target/release
+blood build native.main --release -o target/release/roadfolk
 target/release/roadfolk --walk-lineup "$scratch/pens" --seed 7 --size 1600x1000 --kinds DonkeyBreeder,PigFarm
 target/release/roadfolk --walk-lineup "$scratch/tall" --seed 7 --size 416x790 --animals --turntable 8
 ```

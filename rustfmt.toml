@@ -1,2 +1,0 @@
-# Match the workspace crates when rustfmt runs outside Cargo.
-edition = "2024"

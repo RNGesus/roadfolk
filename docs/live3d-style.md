@@ -1,12 +1,13 @@
 # Live 3D buildings: the design system
 
 All 26 building kinds, including headquarters, the Works Office and the dig sites, have live 3D models.
-The overhead map bakes 25 of them (`crates/game/src/live3d/`) into sprites in stages, with each
+The overhead map bakes 25 of them (`pkg/live3d/`) into sprites in stages, with each
 painting standing in until its sprite is ready. The mill draws the kit-built tower and rotor in
-`live3d/mill.rs` in both views. The map renders them in a depth-tested pass in `mill3d.rs`.
+`pkg/live3d/mill.blood` in both views. The map renders them in a depth-tested pass in
+`pkg/bake/mill3d.blood`.
 These are the shared rules that make the models read as one set.
 
-## 1. One rig (`live3d/mod.rs`): never per model
+## 1. One rig (`pkg/bake`): never per model
 
 - **Camera**: orthographic, 45° around and 30° up (`VIEW`), the same as `mill3d`.
   `UNIT` = 2.45 world px per model unit.
@@ -19,7 +20,7 @@ These are the shared rules that make the models read as one set.
   into one atlas (`AO_COLS` × 640 px tiles). The lit shader averages what each surface point
   sees of the sky, so corners, eaves, the gaps between stones and the inside of an oven go
   dark without any hand-painted shading.
-- **Light** (`shaders.rs`): warm sun, a sky fill that is bluer on top and warmer below, scaled
+- **Light** (`pkg/bake/shaders.blood`): warm sun, a sky fill that is bluer on top and warmer below, scaled
   by the sky occlusion to a warm dark brown (not grey), contact darkening near the ground, and
   a saturation push in the shade, because painted shadows keep their colour. `Grain::Glow`
   materials (`Ember`, `Flame`, `Blaze`, `HotBread`, `Lamp`) are self-lit. A fire is layered
@@ -37,7 +38,7 @@ These are the shared rules that make the models read as one set.
   nothing per frame beyond one sprite.
 - **WebGL pitfalls**: a render target with depth must be MSAA (`live3d::target`). Single-sample
   depth targets stay blank on WebGL2. Matrix arrays reach the shader only as `vec4` columns,
-  because miniquad's web `glUniformMatrix4fv` uploads one matrix.
+  because miniquad, which the Rust version used, uploaded one matrix per `glUniformMatrix4fv`.
 
 ## 2. One palette (`Mat`)
 
@@ -52,7 +53,7 @@ from grain (`Grain`: wood, stone, tile, plaster, cloth, end-grain rings, dug ear
 which the shader adds procedurally. A colour that is missing becomes a new `Mat` entry, with
 the painting it was sampled from noted beside it.
 
-## 3. One kit (`live3d/kit.rs`): shared proportions
+## 3. One kit (`pkg/live3d/kit*.blood`): shared proportions
 
 | Constant | Value | Meaning |
 |---|---|---|
@@ -74,7 +75,7 @@ Parts:
   `Hole`s and `arched_hole`s for doors and windows; `door`, `arched_door`, `window`
   (= `casement` + `shutters`), `casement`, `frame`, `awning`, `steps`, `post` (an oak post on
   a stone pad), `strut` (braces).
-- Stone ([stonework.rs](../crates/game/src/live3d/stonework.rs)): blocks are whole and fitted, as
+- Stone ([stonework.blood](../pkg/live3d/stonework.blood)): blocks are whole and fitted, as
   on the headquarters. `masonry` and `quoins` take all the walls of a house at once, so that one
   slab turns each corner, the walls taking turns to own it. `Arch` tapers its stones and cuts the
   courses over its shoulders to fit; `course` and `core` lay a shaft or a cornice; `rings` a drum
@@ -115,17 +116,17 @@ Parts:
   tiled roof on a tower. The cone returns its tip for a `banner` with a pole, knob and
   double-sided swallowtail. Use `stepped_gable` for a continuous stone gable.
   The castle has its own wall, arch, drum and battlement builders in
-  [ashlar.rs](../crates/game/src/live3d/castle/ashlar.rs).
+  [castle_ashlar.blood](../pkg/live3d/castle_ashlar.blood).
 - Thatch: a `Gable` or `slope` with `tile: Mat::Thatch` lays bundled straw courses with a thick
   eave and a rolled ridge held by hazel spars instead of tiles.
 - For a rock face, give `outcrop` the limits of each horizontal bed and one entry per
   stone along its longer axis. It staggers the joints and returns each `Boulder` with its
   entry. `build_ledge` sets the coal vein or iron and gold pockets into the side of the
   block, including its chamfers. Low moss can grow along the exposed top.
-- Animals: `animals.rs` bakes pigs and donkeys (and their young) in four facings and four
-  walk frames for overhead stand-ins. `pixfolk.rs` supplies the final overhead sprites.
+- Animals: `animals.blood` bakes pigs and donkeys (and their young) in four facings and four
+  walk frames for overhead stand-ins. `pkg/pixfolk` supplies the final overhead sprites.
   The walk and its farm lineup use [24-view sprites](concepts/animals/road-and-pens/README.md)
-  painted offline from the models in `walk/models/animals.rs`. `herds.rs` moves the animals
+  painted offline from the models in `pkg/live3d/sculpts.blood`. `pkg/herds` moves the animals
   in their pens.
 - Primitives: `cuboid`, `block`, `lathe`, `lathe_arc`, `rod`, `disc`.
 
@@ -135,10 +136,10 @@ into the building.
 A shared part that gains detail must not move what a model lays after it. Draw the new detail
 from `kit::own_stream(at)` and take as many numbers from the model's `Rng` as the part did before.
 
-## 4. Footprint and height: checked by tests
+## 4. Footprint and height
 
-`live3d::tests::every_model_keeps_to_its_footprint` runs on every model in
-`live3d::models()`, the headquarters and the walk's mill:
+The Rust version tested these limits on every model. The Blood tests compare each model with its
+recorded mesh instead, so check a new or changed model against them in the lineup:
 
 - Nothing goes below ground.
 - Nothing below door height leaves the footprint diamond (`footprint_half`, ±0.3).
@@ -206,7 +207,7 @@ that failed and a checklist are in [painting-to-model.md](painting-to-model.md).
   views of each building as the walk draws it).
 - **Give buildings depth at street level.** The walk traces sun and sky visibility into
   building vertices once per model or pose. A little reflected light keeps the woodwork
-  legible under deep eaves. Both views use `sunlight.rs` to blend adjacent projections
+  legible under deep eaves. Both views use `pkg/sunlight` to blend adjacent projections
   from 17 sun directions. A separate contact mask grounds the building at night.
   Ground shadows use the base pose so moving parts leave a stable silhouette. The map
   keeps its baked self-shading and uses the parts pass to tint faces by direction,
@@ -218,7 +219,7 @@ that failed and a checklist are in [painting-to-model.md](painting-to-model.md).
   workbench. Check the depth of the sill and the view past the mullion from both sides.
 - **The walk draws nature as the bake does, by other means.** Its trees and stone heaps are the
   same models (trees with one solid block per leaf block: `nature::walk_tree`), and it has no
-  depth maps or ink pass, so it fakes them (`walk/occlusion.rs`, `walk/scene.rs`). Sky occlusion
+  depth maps or ink pass, so it fakes them (`pkg/walk/occlusion.blood`, `pkg/walk/scene.blood`). Sky occlusion
   and sun shadow are traced once per model on the CPU into the vertices (stones from the sun as
   on the map, so heaps stand turned as there; trees from the sun all round, since they turn any
   way). The ink round crags, chips and trunks is a shell pushed out about two pixels and drawn
@@ -276,7 +277,7 @@ frames match exactly. The game picks the pose with `Baked::frame(angle)`.
 - A model with no spin may still animate: `Model::poses` hold whole alternative geometries
   (same parts, other shapes) and become the frames, picked by `Baked::frame(angle)` with a
   cycle of 1. The smelter's fire flickers this way through `smelter::FIRE_FRAMES` (4),
-  driven in real time from the sails loop in `main.rs`, always on (the furnace never goes
+  driven in real time, always on (the furnace never goes
   out). The mint's press strikes the same way (`mint::PRESS_FRAMES`, 6 poses of the arm and
   screw), but only while the mint works.
 - Both cameras use `Game::building_phase` for the working well and the bakery's flour rack.
@@ -289,10 +290,10 @@ frames match exactly. The game picks the pose with `Baked::frame(angle)`.
 
 ## 7. Adding a building
 
-1. Write `live3d/<name>.rs` with `pub fn model() -> Model` from kit parts. Use emitters for
+1. Write `pkg/live3d/<name>.blood` with a function that returns a `Model` from kit parts. Use emitters for
    smoke and glow.
 2. Add it to `live3d::models()`. The illustrated style now draws it.
-3. `cargo test -p roadfolk live3d`.
+3. Add its mesh to `pkg/live3d/live3d_tests.blood` and run `blood test pkg/live3d`.
 4. Review in the lineup: `?lineup` (native: `--lineup`) shows the baked building models beside
    their paintings, with the footprint and a carrier, at zoom 2. Up close, one kind fits the
    window: `&kinds=sawmill&zoom=6`. Use the wheel, up/down arrows, W/S or Page Up/Down to
@@ -307,18 +308,18 @@ chopping block), sawmill (open shed with the turning blade, lean-to, plank stack
 quarry (block outcrop with a gantry crane), fisher, hunter (antlers on the gable, a pelt on a
 frame, pine), well (stone ring, windlass, tiled hood), farm, pig farm (sty and pens with live
 pigs), slaughterhouse, brewery (open arch with casks, a cask rack, hops), donkey breeder
-(paddock with live donkeys), the four mines (`mine.rs`: one block hill, timber portal, cart on
+(paddock with live donkeys), the four mines (`mine.blood`: one block hill, timber portal, cart on
 rails and headframe, coloured by deposit), iron smelter (arched furnace mouth with a flickering
 fire, coal shed, tall stack), armory, mint (a big fly press striking before the portico, a
 gold coin sign), headquarters and the Works Office (`storehouse.png` stand-in painting). The shared
-windmill model lives in `live3d/mill.rs`.
+windmill model lives in `pkg/live3d/mill.blood`.
 
 New settlements reserve the centre and all six neighbours for headquarters. Its flag
 stands two steps southeast. The castle renders at 1.8× scale, with finer tiles on
 the hall and gatehouse. Older saves keep their adjacent flag, original model scale
 and walking clearance.
 
-The headquarters (`castle.rs`) is a tall pale ashlar castle in
+The headquarters (`castle.blood`) is a tall pale ashlar castle in
 the manner of the early settlement games, made to look as if it grew over time rather than
 being planned. A hall under a steep red gable has battlemented blocks of different heights
 crowded round it, and round towers that each differ in radius, height and spire: engaged in
@@ -350,7 +351,7 @@ frame, so no frame waits for a whole model. The lineups keep `models()` order. N
 including for `--nature`. For a filtered before/after pair, use the same `--kinds`, `--zoom`
 and `--screenshot-frame` on both revisions, then run `python3 -I tools/pngdiff.py BASE NEW`.
 
-## 8. Nature: trees, stone heaps and fields (`live3d/nature.rs`)
+## 8. Nature: trees, stone heaps and fields (`pkg/live3d/nature.blood`)
 
 The illustrated style also models the map's nature. The paintings `oak.png`, `pine.png`,
 `stones.png` and `wheat.png` stand in until each model is baked, and stay as the fallback.
@@ -412,7 +413,8 @@ room, so the small models don't pay for a building-sized target.
 
 Review: `?lineup&nature&zoom=6` (native: `--lineup --nature`) shows each painting beside its models: the trees and young trees, the heaps at
 every size, and the field stages on their soil. The controls are the same as for the building lineup.
-Tests in `nature.rs` check that every model is finite, stays above ground and within its node,
-and is under 20k vertices. They also check that the trees match the paintings' width, that the
+`blood test pkg/live3d` compares them with their recorded meshes. Keep to the limits the models were
+built to: every model is finite, stays above ground and within its node, and is under 20k vertices. Check that
+the trees match the paintings' width, that the
 young trees match `YOUNG_SIZE` and don't jump in height when they swap to the grown model, and
 that a heap only shrinks as it is quarried, keeping the boulders it has left.

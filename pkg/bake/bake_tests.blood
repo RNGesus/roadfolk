@@ -1,5 +1,6 @@
 namespace bake
 
+@tag("gpu")
 test "compile all model shaders on hardware" {
     provide { platform.Gpu, std.sys.Host } {
         let ctx = platform.Context.headless(32, 32)?
@@ -79,6 +80,7 @@ priv fn verify(sprite: BakedSprite) {
     }
 }
 
+@tag("gpu")
 test "bake bakery and well with all poses on the GPU" {
     provide { platform.Gpu, std.sys.Host } {
         let ctx = platform.Context.headless(32, 32)?
@@ -126,6 +128,7 @@ priv fn triangle(grain: f32) -> live3d.Model {
     model
 }
 
+@tag("gpu")
 test "GPU part IDs and packed alpha survive readback without blending" {
     provide { platform.Gpu } {
         let ctx = platform.Context.headless(32, 32)?
@@ -150,6 +153,7 @@ test "GPU part IDs and packed alpha survive readback without blending" {
     }
 }
 
+@tag("gpu")
 test "cancel and reuse a rig for a spinning silhouette with pens" {
     provide { platform.Gpu } {
         let ctx = platform.Context.headless(32, 32)?
@@ -233,6 +237,7 @@ priv fn economy_catalog(mut ctx: platform.Context, world: sim.World) -> (ModelBa
 }
 
 @tag("slow")
+@tag("gpu")
 test "model bank bakes the seed 7 economy without illustrated assets" {
     provide { platform.Gpu, std.sys.Host } {
         let world = sim.World.with_size(7, 128)
@@ -342,6 +347,7 @@ priv fn top_down(raw: [u8], side: u32) -> Vec<u8> {
     pixels
 }
 
+@tag("gpu")
 test "live mill reuses the 4x target and turns both sails and ground shadow" {
     provide { platform.Gpu, std.sys.Host } {
         let ctx = platform.Context.headless(32, 32)?

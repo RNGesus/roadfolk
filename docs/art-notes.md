@@ -26,7 +26,7 @@ building themes can be found in [the project history](https://github.com/RNGesus
     light at every corner, and leafier tufts delayed the weathering pass by seconds. Blades are
     cut short at the footprint edge.
   - **Worn yards and road edges in the walk.** A flat building sits on a rounded apron of worn
-    earth that frays into the grass (`apron` in `walk/scene.rs`). Roads and flag circles get a
+    earth that frays into the grass (`apron` in `pkg/walk`). Roads and flag circles get a
     ragged shoulder that blends from earth into the local grass colour (`shoulder`,
     `ring_shoulder`). Both take their grass from `ground::color_at` and fade the sun term out
     at their edge so they don't leave a seam.
@@ -53,10 +53,10 @@ building themes can be found in [the project history](https://github.com/RNGesus
   - the woodcutter's slit was the log bay's board wall ending flush with the end walls' plaster.
     The storehouse's lone crate moved from in front of the steps to the stack's far end;
   - fine hatching on the castle came from 16-bit depth in headless GPU captures. The capture
-    path now prefers 24-bit depth when the driver supports it. Check the [capture notes](../vendor/miniquad/ROADFOLK.md)
+    path now prefers 24-bit depth when the driver supports it. Rule that out
     before changing the stones. The faint line at eye height also appeared in Xvfb and remains
     a separate observation.
-- **Pixel settlers and animals.** `pixfolk.rs` renders small shape models into sprites designed
+- **Pixel settlers and animals.** `pkg/pixfolk` renders small shape models into sprites designed
   for the pixel scale: big hands and boots, clear walking poses and silhouettes, and a few flat
   shades with ink. Tool hafts and fishing lines use a lower coverage threshold so they stay
   visible. Settlers and wares share a device-pixel scale. At low zoom they fall back
@@ -93,10 +93,10 @@ building themes can be found in [the project history](https://github.com/RNGesus
   its body. The ground, road tread and pen floor each set the height. Check both midday
   and night when adjusting `contact.alpha` or `contact.size`.
 - **Work is visible.** Mills turn, sawmill blades spin, and the smelter fire and mint press have
-  animated poses. `fx.rs` adds smoke, steam, sparks and dust at the model's emitter points.
+  animated poses. `pkg/fx` adds smoke, steam, sparks and dust at the model's emitter points.
   Chimney smoke is a continuous plume of soft vapour-brush puffs that curl and sway, not a row
   of beads; its `smoke.*` knobs are in `assets/tune.txt` (views "Village smoke" and "Map: village smoke").
-  Staffed pig farms and donkey breeders populate their pens; `herds.rs` tracks the breeding
+  Staffed pig farms and donkey breeders populate their pens; `pkg/herds` tracks the breeding
   cycle and animals leaving for the flag.
 
 ## How to look at the art
@@ -105,9 +105,9 @@ building themes can be found in [the project history](https://github.com/RNGesus
 reviewer before you show anything, variant sheets to pick from (`tools/variants.py`), and live knobs
 (`assets/tune.txt`, the `/tune.html` page of `tools/web-dev.py`).
 
-- **In a settlement:** `cargo run --release -p roadfolk -- --demo --seed 7 --warmup 12000 --zoom 2.8`.
-  For a native capture add `--screenshot /path/to/shot.png`. With Xvfb and xauth installed, it
-  uses a private virtual display and waits for the art to bake. `--visible` uses a normal window.
+- **In a settlement:** `target/release/roadfolk --demo --seed 7 --warmup 12000 --zoom 2.8`.
+  For a native capture add `--screenshot /path/to/shot.png`. It draws off screen
+  on the GPU, without a display, and waits for the art to bake.
 - **In the browser:** start `python3 -I tools/web-dev.py --host 127.0.0.1 --port 8081` and open
   `http://127.0.0.1:8081/?demo&seed=7&warmup=12000&zoom=2.8`. Allow time for the live art to
   replace the stand-ins. For smoke, moving parts and pen activity, record a clip at 1× speed

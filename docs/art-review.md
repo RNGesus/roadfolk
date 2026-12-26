@@ -79,10 +79,13 @@ and the viewport, so a change to the roof height leaves the ground in the same p
 Capture a baseline before changing the model. Use a fresh directory for each round.
 
 ```sh
-cargo run --release --locked -p roadfolk -- --walk-lineup target/ore-v1 \
+mkdir -p target/release
+blood build native.main --release -o target/release/roadfolk
+target/release/roadfolk --walk-lineup target/ore-v1 \
     --kinds IronMine,CoalMine --turntable 24 --size 960x800 --seed 7
-# Edit the model, then capture with the same options.
-cargo run --release --locked -p roadfolk -- --walk-lineup target/ore-v2 \
+# Edit the model, rebuild, then capture with the same options.
+blood build native.main --release -o target/release/roadfolk
+target/release/roadfolk --walk-lineup target/ore-v2 \
     --kinds IronMine,CoalMine --turntable 24 --size 960x800 --seed 7
 python3 -I tools/turntable.py IronMine target/ore-v1 target/ore-v2 --out target/iron.html
 ```
@@ -108,7 +111,7 @@ For an unobstructed look at the animals, replace `--kinds …` with `--animals`.
 This captures the walk's standing and grazing poses without a pen, trees or a carried load.
 
 ```sh
-cargo run --release --locked -p roadfolk -- --walk-lineup target/herds \
+target/release/roadfolk --walk-lineup target/herds \
     --animals --turntable 24 --size 960x800 --seed 7
 python3 -I tools/turntable.py PackDonkey target/herds --out target/donkey.html
 ```
@@ -122,7 +125,7 @@ against the drawing seen at eye level, repeat the capture with `--sculpts` in
 a second directory. Animals drawn as meshes give the same picture in both modes.
 
 ```sh
-cargo run --release --locked -p roadfolk -- --walk-lineup target/sculpts \
+target/release/roadfolk --walk-lineup target/sculpts \
     --animals --sculpts --turntable 24 --size 960x800 --seed 7
 python3 -I tools/turntable.py PackDonkey target/sculpts target/herds --out target/pack.html
 ```
@@ -221,7 +224,7 @@ failed. These are the roles and habits behind that round. They apply to every mo
 |---|---|---|
 | Modeller | Codex GPT-6.2 Astra, xhigh | Art changes only: geometry, materials, shaders, effects |
 | Reviewer | Claude Opus, medium, fresh each round | Blind A/B review per §5 |
-| Coordinator | Claude (the main thread) | Baseline renders, review sheets, briefs, docs, tests, clippy, commits, pushes, tooling |
+| Coordinator | Claude (the main thread) | Baseline renders, review sheets, briefs, docs, tests, lint, commits, pushes, tooling |
 
 The reviewer only has to be a different provider from the modeller (§5). With Codex modelling, an Opus review is
 enough. Codex reviewers are only needed when Claude models.
@@ -230,7 +233,7 @@ enough. Codex reviewers are only needed when Claude models.
 hit the 5-hour cap within about 25 minutes each.
 - No Codex reviews while Codex models; Opus reviews.
 - The coordinator does everything that isn't art: renders the before state, builds sheets, keeps docs in step, runs
-  tests and clippy, commits. The modeller gets a fixed render script and the review sheets with problems marked.
+  tests and lint, commits. The modeller gets a fixed render script and the review sheets with problems marked.
 - Render only the model being worked on, not every model in its lineup.
 - A tight brief: the top problems first, with image locations and a direction for the fix, and a render budget
   ("stop after about N renders and report").

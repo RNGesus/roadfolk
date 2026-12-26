@@ -11,7 +11,7 @@
     },
     {
       "name": "Test workspace",
-      "command": "cargo test -q --locked --workspace",
+      "command": "blood test --all-reaching",
       "icon": "test"
     },
     {
@@ -21,7 +21,7 @@
     },
     {
       "name": "Lint workspace",
-      "command": "cargo clippy --workspace --all-targets -- -D warnings",
+      "command": "blood lint",
       "icon": "lint"
     },
     {
