@@ -175,3 +175,34 @@ test "shrine repairs: the walk stays open and the high platforms bear on stone" 
         }
     }
 }
+
+test "shrine repairs: the two splayed supports reach stone only during the high work" {
+    for finished in 0u8..=2 {
+        let still = shrine(test_slope, finished)
+        let active = shrine(test_slope, finished, true)
+        let added = still.geo.vertices.len()
+        assert active.geo.vertices[0..added] == still.geo.vertices.view_of()
+        if finished == 0 {
+            assert active.geo.vertices.len() == added
+            continue
+        }
+        check_mesh(active.geo)
+        assert active.geo.vertices.len() > added
+        shrine_local(mut still.geo)
+        shrine_local(mut active.geo)
+        let deck = for s in shrine_platforms(finished + 1) {
+            if !s.grounded { break s }
+        } else { fail std.NotFound {} }
+        let centre = rotate2(from_angle(-HARBOUR_TURN), deck.center).add(SHRINE_ORIGIN)
+        let z = deck.deck - if deck.hoist { 7.65 } else { 5.08 }
+        for sign in [-1.0f32, 1.0] {
+            let x = centre.x + sign * if deck.hoist { 6.14 } else { 6.40 }
+            let .Some((wall, _)) = shrine_hit(still.geo, x, z, false, true) else { fail std.NotFound {} }
+            let stub = selected(active.geo.vertices[added..active.geo.vertices.len()], { v =>
+                (v.x - x).abs() < 0.75 && (v.z - z).abs() < 0.75
+            })
+            assert stub.any({ v => v.y < wall }) && stub.any({ v => v.y > wall + 1.0 })
+        }
+        for i in added..active.geo.vertices.len() { assert active.geo.vertices[i].z > 7.6 }
+    }
+}

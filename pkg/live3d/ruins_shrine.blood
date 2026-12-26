@@ -98,7 +98,7 @@ priv const IVY: (math.Vec3, math.Vec3) = (math.Vec3.new(180.0, 157.0, 65.0), mat
 ///
 /// Built facing +y with its width along x (+x the painting's left), then turned to face the
 /// painting's view, as the harbour light is.
-priv fn shrine(ground: (math.Vec2) -> f32, finished: u8) -> RuinModel {
+priv fn shrine(ground: (math.Vec2) -> f32, finished: u8, working: bool = false) -> RuinModel {
     let g = Geo.new()
     let cleared = finished >= 1
     let mended = finished >= 2
@@ -1423,13 +1423,16 @@ priv fn shrine(ground: (math.Vec2) -> f32, finished: u8) -> RuinModel {
         if c.distance(SHRINE_COURT) < SHRINE_RADIUS + 1.5 || ((c.x - SHRINE_AXIS).abs() < 6.0 && c.y > 0.0) || shrine_inside(c, loose) {
             continue
         }
+        let cushions: Vec<(math.Vec3, f32, f32, math.Vec3)> = []
+        for _ in 0..grass.range(3.0, 6.0).to_u64() {
+            let p = c.add(math.Vec2.new(grass.range(-1.3, 1.3), grass.range(-1.3, 1.3)))
+            let s = grass.range(0.5, 1.0)
+            let h = grass.range(0.12, 0.3)
+            let z = if cleared { shrine_tread_rise(p, ground) } else { 0.0f32 }
+            cushions.push((p.extend(z), s, h, top.scale(jitter(mut grass, 0.08))))
+        }
         g.one_part({ g =>
-            for _ in 0..grass.range(3.0, 6.0).to_u64() {
-                let p = c.add(math.Vec2.new(grass.range(-1.3, 1.3), grass.range(-1.3, 1.3)))
-                let s = grass.range(0.5, 1.0)
-                let h = grass.range(0.12, 0.3)
-                moss_cushion(mut g, p.extend(0.0), math.Vec3.Z, s, h, top.scale(jitter(mut grass, 0.08)), side)
-            }
+            for (p, s, h, colour) in cushions { moss_cushion(mut g, p, math.Vec3.Z, s, h, colour, side) }
         })
     }
     // Small rubble and fallen leaves where the wall and the roots meet the ground.
@@ -1469,6 +1472,11 @@ priv fn shrine(ground: (math.Vec2) -> f32, finished: u8) -> RuinModel {
     let turn = math.Quat.from_rotation_z(HARBOUR_TURN)
     let shift = shrine_point(math.Vec2.ZERO).extend(0.0)
     pose(mut g, start, turn, shift)
+    if working && cleared {
+        for s in shrine_platforms(finished + 1) {
+            if !s.grounded { shrine_bearings(mut g, s) }
+        }
+    }
     // The glow hugs the door's rim over its upper arc, ten o'clock to two, strongest on top.
     // Each sits out past the rim and in front of the face by more than the depth its lower
     // edge leans back when seen from below, so its soft dot lies over the rim and the stone
