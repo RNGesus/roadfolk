@@ -1,0 +1,138 @@
+namespace live3d
+
+/// Keep golden_tuft's angle, shade and length for each blade, even where
+/// clearance takes a whole tuft away. Cut only the height of the banks.
+priv fn shrine_tuft(mut g: Geo, mut rng: Rng, p: math.Vec2, size: f32, trimmed: f32, ground: math.Vec2 -> f32, cleared: bool) {
+    let blades = map7([0u64, 1, 2, 3, 4, 5, 6], { i =>
+        let a = i.to_f32() * 2.399 + rng.range(-0.3, 0.3)
+        (a, jitter(mut rng, 0.1) * 0.9, rng.range(0.8, 1.2))
+    })
+    if cleared && trimmed == 0.0 { return }
+    let h = ground(shrine_point(p))
+    let at = p.extend(std.f32.max(h, 0.0) + 0.08)
+    let base = at.sub(math.Vec3.Z.scale(0.1))
+    let first = g.vertices.len()
+    g.one_part({ g =>
+        for (a, shade, reach) in blades {
+            let d = from_angle(a)
+            let foot = base.add(d.extend(0.0).scale(size).scale(0.25))
+            leaf_in(mut g, .Shoot, shade, foot, d.scale(0.6).extend(1.0), size * reach, size * 0.35)
+        }
+    })
+    // Measure the tip colour before lifting the tuft onto the new grade.
+    let lift = if cleared { shrine_tread_rise(p, { _ => h }) + 0.08 - at.z } else { 0.0f32 }
+    let scale = if cleared { trimmed / size } else { 1.0f32 }
+    for vi in first..g.vertices.len() {
+        let v = g.vertices[vi]
+        let tip = std.f32.clamp((v.z - at.z) / size, 0.0, 1.0)
+        let leaf = math.Vec3.new(130.0, 139.0, 48.0).lerp(math.Vec3.new(222.0, 208.0, 89.0), tip)
+        set_rgb(mut v, map3(to_array(leaf), { c => c.to_u8() }))
+        v.nw = Grain.GrassBlade.code()
+        if scale != 1.0 {
+            v.z = base.z + (v.z - base.z) * scale
+            set_normal(mut v, unit3(math.Vec3.new(v.nx * scale, v.ny * scale, v.nz)))
+        }
+        if cleared {
+            v.z += lift
+            set_uv(mut v, math.Vec2.new(v.x + v.z, v.y - v.z))
+        }
+        g.vertices[vi] = v
+    }
+}
+
+/// Trace roots and forks against their rocks to locate the grass. Only
+/// the runners still present need tubes or the knots along their length.
+priv fn shrine_roots(mut g: Geo, mut root_ends: Vec<math.Vec2>, ivy_foot: math.Vec3, tree_foot: math.Vec3,
+                     loose: [(math.Vec2, math.Vec2, f32, math.Vec2)], draw: bool) {
+    let root = (Mat.Driftwood, 0.9f32)
+    let root_rng = Rng.new(0x5_2007)
+    let clipped = loose.is_empty()
+    // Clip the runners that trailed over the loose stones. The climber
+    // still grips its foot and a few short roots hang over the ledge.
+    let fans: Vec<(math.Vec3, Vec<f32>, (f32, f32), f32)> = if clipped {
+        [
+            (ivy_foot, [70.0, 111.0, 153.0], (2.3, 3.5), 0.95),
+            (tree_foot, [81.0, 117.0, 151.0, 178.0], (5.0, 6.8), 1.23),
+        ]
+    } else {
+        [
+            (ivy_foot, [150.0, 112.0, 72.0, 176.0, 136.0, 94.0, 196.0], (4.6, 6.6), 1.5),
+            (tree_foot, [56.0, 198.0, 30.0, 124.0, 158.0, 88.0, 10.0, 178.0], (8.0, 11.0), 2.12),
+        ]
+    }
+    for (foot, fan, reach, thick) in fans {
+        for deg in fan {
+            let len = root_rng.range(reach.0, reach.1)
+            let steps = (len / 0.9).ceil().to_u64()
+            let step: f32 = len / steps.to_f32()
+            // Its way turning a little as it goes, kinking now and then.
+            let (a, turn) = ((deg * 0.017453292), root_rng.range(-0.1, 0.1))
+            let at = foot.truncate().add(from_angle(a).scale(0.5))
+            let knots = (root_rng.range(0.2, 0.45), root_rng.range(0.55, 0.8))
+            let end = foot.add(math.Vec3.Z.scale(1.3))
+            let path: Vec<math.Vec3> = []
+            let radii: Vec<f32> = []
+            if draw {
+                path.push(end)
+                radii.push(0.78 * thick)
+            }
+            let forks: Vec<(math.Vec2, f32, f32)> = Vec.new()
+            for i in 0..=steps {
+                let u: f32 = i.to_f32() / steps.to_f32()
+                // Roots drape down over a rock's edge but never climb one: met by a rise, it
+                // dives into the grass at the rock's foot.
+                let here = shrine_lie(at, 0.45 - 1.3 * u * u, loose)
+                if i > 0 && here.z > end.z + 0.4 {
+                    end = end.truncate().lerp(at, 0.3).extend(std.f32.min(end.z, 0.4) - 0.7)
+                    if draw {
+                        path.push(end)
+                        radii.push(radii[radii.len() - 1] * 0.9)
+                    }
+                    break
+                }
+                end = here
+                if draw {
+                    path.push(here)
+                    let knot: f32 = 1.0 + 0.22 * (std.f32.max((1.0 - square(((u - knots.0) * 9.0))), 0.0) + std.f32.max((1.0 - square(((u - knots.1) * 9.0))), 0.0))
+                    radii.push(thick * (0.64 - 0.38 * u) * knot)
+                }
+                if i == steps / 3 || i == steps * 2 / 3 {
+                    forks.push((at, a, if i == steps / 3 { 1.0 } else { 0.7 }))
+                }
+                // Curling harder towards its end, so none runs out straight.
+                a += turn * (1.0 + 3.0 * u) + if root_rng.range(0.0, 1.0) < 0.3 + 0.3 * u {
+                    root_rng.range(-0.4, 0.4)
+                } else {
+                    0.0
+                }
+                at = at.add(from_angle(a).scale(step).scale((1.0 - 0.25 * u)))
+            }
+            if draw { tube_by(mut g, root.0, root.1, path, radii, 0.45, 7) }
+            if !clipped { root_ends.push(end.truncate()) }
+            // Two finer forks off it, a third and two thirds of the way, each curving away to
+            // one side, the second finer.
+            for (from, a, fine) in forks {
+                let side: f32 = if root_rng.range(0.0, 1.0) < 0.5 { -1.0 } else { 1.0 }
+                let (a, at) = (a + side * 0.75f32, from)
+                let twig: Vec<math.Vec3> = Vec.new()
+                let tip = from.extend(0.0)
+                let count: u64 = 0
+                for i in 0..=4 {
+                    let u: f32 = i.to_f32() / 4.0
+                    let here = shrine_lie(at, 0.35 - 0.8 * u * u, loose)
+                    if i > 0 && here.z > tip.z + 0.4 { break }
+                    tip = here
+                    count += 1
+                    if draw { twig.push(here) }
+                    a -= side * 0.12
+                    at = at.add(from_angle(a).scale(len).scale(0.1))
+                }
+                if count < 2 { continue }
+                if !clipped { root_ends.push(tip.truncate()) }
+                if !draw { continue }
+                let r: Vec<f32> = generate_range(0, twig.len(), { i => thick * fine * (0.3 - 0.055 * i.to_f32()) })
+                tube_by(mut g, root.0, root.1 * 0.96, twig, r, 0.6, 6)
+            }
+        }
+    }
+}

@@ -28,6 +28,73 @@ priv fn shrine_local(mut g: Geo) {
     pose(mut g, 0, math.Quat.from_rotation_z(-HARBOUR_TURN), SHRINE_ORIGIN.extend(0.0))
 }
 
+// Compare the planting in draw order. Grading the yard can lift it and
+// adding stone can renumber the ink IDs. Flat petals also use GrassBlade
+// on the new tread, so keep only the folded blades of the tufts.
+priv fn shrine_patch(g: Geo, grain: Grain, inside: math.Vec2 -> bool) -> Vec<(math.Vec2, [u8; 3])> {
+    let patch: Vec<(math.Vec2, [u8; 3])> = []
+    for v in g.vertices {
+        if v.nw != grain.code() || (grain == .GrassBlade && v.nz == 1.0) { continue }
+        let xy = position(v).truncate()
+        if inside(rotate2(from_angle(-HARBOUR_TURN), xy).add(SHRINE_ORIGIN)) {
+            patch.push((xy, [v.r, v.g, v.b]))
+        }
+    }
+    patch
+}
+
+test "shrine repairs: mending the returns keeps the moss at the rear wall toe" {
+    let (p, _) = shrine_wall_at(17.8)
+    let toe = p.add(unit2(p.sub(SHRINE_COURT)).scale(1.75))
+    let before = shrine({ _ => 0.0 }, 1)
+    let after = shrine({ _ => 0.0 }, 2)
+    let moss = shrine_patch(before.geo, .MatteLeaf, { q => q.distance(toe) <= 1.5 })
+    assert !moss.is_empty()
+    assert shrine_patch(after.geo, .MatteLeaf, { q => q.distance(toe) <= 1.5 }) == moss
+}
+
+priv fn shrine_fringe(p: math.Vec2) -> bool {
+    p.x >= 22.5 && p.x <= 32.0 && p.y >= 9.0 && p.y <= 28.0
+}
+
+test "shrine repairs: clearing the path keeps the meadow fringe and rear grass" {
+    let old = shrine({ _ => 0.0 }, 0)
+    let cleared = shrine({ _ => 0.0 }, 1)
+    for grain in [Grain.GrassBlade, Grain.MatteLeaf] {
+        let fringe = shrine_patch(old.geo, grain, shrine_fringe)
+        assert !fringe.is_empty()
+        assert shrine_patch(cleared.geo, grain, shrine_fringe) == fringe
+        let rear = shrine_patch(old.geo, grain, { p => p.y < -26.0 })
+        assert !rear.is_empty()
+        assert shrine_patch(cleared.geo, grain, { p => p.y < -26.0 }) == rear
+    }
+}
+
+test "shrine repairs: a trimmed or removed tuft keeps the original blade sequence" {
+    let p = math.Vec2.new(-6.0, -14.0)
+    let stream = Rng.new(0x5_7072)
+    let old = Geo.new()
+    let rng = stream
+    golden_tuft(mut old, mut rng, p.extend(shrine_hillside(p, test_slope) + 0.08), 1.04)
+    let next = rng.f()
+    for height in [0.0f32, 0.72] {
+        let cut = Geo.new()
+        let choices = stream
+        shrine_tuft(mut cut, mut choices, p, 1.04, height, test_slope, true)
+        assert choices.f() == next
+        if height == 0.0 {
+            assert cut.vertices.is_empty() && cut.indices.is_empty()
+            continue
+        }
+        assert cut.indices == old.indices && cut.vertices.len() == old.vertices.len()
+        assert cut.bounds().1.z - cut.bounds().0.z < old.bounds().1.z - old.bounds().0.z
+        for i in 0..old.vertices.len() {
+            let (a, b) = (old.vertices[i], cut.vertices[i])
+            assert a.x == b.x && a.y == b.y && a.r == b.r && a.g == b.g && a.b == b.b
+        }
+    }
+}
+
 test "shrine repairs: a graded earth path runs through the clear gate and into the yard" {
     let m = shrine(test_slope, 1)
     check_mesh(m.geo)
