@@ -1,0 +1,185 @@
+/// Mouse and keys, one `platform.Event` at a time in the order they came. What depends on how long a
+/// key is held happens in `Game.glide`, once a frame.
+namespace native
+
+/// Pixels the mouse may wander, at HUD scale 1, before a click becomes a drag.
+priv const DRAG_START: f32 = 5.0
+/// World pixels a second that keys scroll, at zoom 1.
+priv const SCROLL_SPEED: f32 = 650.0
+priv const ZOOM_STEP: f32 = 1.15
+pub const MIN_SCALE: f32 = 0.5
+pub const MAX_SCALE: f32 = 4.0
+/// Where the mouse is when there is none, so that nothing is highlighted.
+pub const OFF_SCREEN: math.Vec2 = math.Vec2 { x: -1.0, y: -1.0 }
+
+// Bits of `Game.held`.
+priv const A: u32 = 1
+priv const LEFT: u32 = 2
+priv const D: u32 = 4
+priv const RIGHT: u32 = 8
+priv const W: u32 = 16
+priv const UP: u32 = 32
+priv const S: u32 = 64
+priv const DOWN: u32 = 128
+priv const SHIFT: u32 = 768
+pub const CONTROL: u32 = 3072
+
+priv fn held_bit(key: platform.Key) -> u32 {
+    match key {
+        .A => A
+        .Left => LEFT
+        .D => D
+        .Right => RIGHT
+        .W => W
+        .Up => UP
+        .S => S
+        .Down => DOWN
+        .LeftShift => 256
+        .RightShift => 512
+        .LeftControl => 1024
+        .RightControl => 2048
+        _ => 0
+    }
+}
+
+/// Keeps track of what is held down and where the mouse is, whoever the event is for.
+pub fn Game.note(mut g: Game, event: platform.Event) {
+    match event {
+        .KeyDown { key, .. } => { g.held |= held_bit(key) }
+        .KeyUp(key) => { g.held &= ~held_bit(key) }
+        .MouseMove { x, y } | .MouseDown { x, y, .. } => { g.mouse = math.Vec2 { x, y } }
+        .MouseUp { button, x, y } => {
+            g.mouse = math.Vec2 { x, y }
+            if button == .Right && g.look.held { g.look = Look { released: true, ..g.look } }
+            if button == .Right { g.look.held = false }
+        }
+        _ => {}
+    }
+}
+
+/// What the player did, after `note` has seen it.
+pub fn Game.handle(mut g: Game, event: platform.Event) {
+    if g.on_foot && g.travel(event) { return }
+    match event {
+        .KeyDown { key, repeat: false } => g.press(key)
+        .MouseMove { .. } => g.pull()
+        .MouseDown { button, .. } => g.button_down(button)
+        .MouseUp { button, .. } => {
+            g.pull()
+            g.button_up(button)
+        }
+        .Wheel { y, .. } => g.wheel(y)
+        _ => {}
+    }
+}
+
+/// Scrolls the map for `dt` seconds by the keys held, or moves the player.
+pub fn Game.glide(mut g: Game, dt: f32) {
+    if g.on_foot {
+        g.stroll(dt)
+        return
+    }
+    let by = SCROLL_SPEED * dt / g.view.zoom
+    if g.held & (A | LEFT) != 0 { g.view.cam_x -= by }
+    if g.held & (D | RIGHT) != 0 { g.view.cam_x += by }
+    if g.held & (W | UP) != 0 { g.view.cam_y -= by }
+    if g.held & (S | DOWN) != 0 { g.view.cam_y += by }
+}
+
+priv fn Game.press(mut g: Game, key: platform.Key) {
+    if g.held & CONTROL != 0 {
+        g.resize(key)
+        return
+    }
+    match key {
+        .Digit1 => g.run(.Tool(.Flag))
+        .Digit2 => g.run(.Tool(.Road))
+        .B => g.run(.Palette)
+        .I => g.run(.Stock)
+        .O => g.run(.Office)
+        .F => g.run(.Walk)
+        .R => g.run(.Regions)
+        .Space => g.run(.Pause)
+        .H => g.run(.Pin(g.world.buildings[g.world.hq].node))
+        .Escape => g.escape()
+        .Equal | .KeypadAdd => g.run(.Faster)
+        .Minus | .KeypadSubtract => g.run(.Slower)
+        _ => {}
+    }
+}
+
+/// Ctrl with +, - and 0 changes the size of the HUD and the map.
+priv fn Game.resize(mut g: Game, key: platform.Key) {
+    let old = g.view.scale
+    let quarters = (old * 4.0).round()
+    match key {
+        .Equal | .KeypadAdd => { g.view.scale = (quarters + 1.0) / 4.0 }
+        .Minus | .KeypadSubtract => { g.view.scale = (quarters - 1.0) / 4.0 }
+        .Digit0 | .Keypad0 => { g.view.scale = 1.0 }
+        _ => return
+    }
+    g.view.scale = std.f32.clamp(g.view.scale, MIN_SCALE, MAX_SCALE)
+    if g.view.scale != old { g.say("Display scale ${(g.view.scale * 100.0).round().to_u32()}%  (Ctrl +/- to change, Ctrl 0 to reset)") }
+}
+
+/// The wheel zooms the map. Over the HUD, and on foot, it turns the office's pages.
+priv fn Game.wheel(mut g: Game, notches: f32) {
+    if notches == 0.0 { return }
+    if !g.on_foot && !is_over_hud(g, g.mouse) {
+        g.zoom_at(g.mouse, if notches > 0.0 { ZOOM_STEP } else { 1.0 / ZOOM_STEP })
+    } else if g.office_open {
+        g.run(.OfficePage { forward: notches < 0.0 })
+    }
+}
+
+/// Moves the map with the mouse once a drag has gone far enough.
+priv fn Game.pull(mut g: Game) {
+    let .Some(drag) = g.drag else { return }
+    let way = g.mouse.sub(drag.from)
+    if way.length() > DRAG_START * g.view.ui { drag.moved = true }
+    if drag.moved && !drag.road && !g.on_foot {
+        g.view.cam_x = drag.camera.x - way.x / g.view.z()
+        g.view.cam_y = drag.camera.y - way.y / g.view.z()
+    }
+    g.drag = .Some(drag)
+}
+
+priv fn Game.button_down(mut g: Game, button: platform.MouseButton) {
+    if button == .Right && g.on_foot {
+        g.look = Look { pressed: true, held: true }
+        return
+    }
+    if g.drag.is_some() || button == .Middle { return }
+    let drag = Drag { button, from: g.mouse, camera: math.Vec2 { x: g.view.cam_x, y: g.view.cam_y } }
+    if button == .Left {
+        if is_over_hud(g, g.mouse) {
+            if hud_hit(g, g.mouse, g.held & SHIFT != 0) is .Some(action) { g.run(action) }
+            return
+        }
+        // The road tool draws from the flag the button went down on.
+        if g.tool == .Road && g.road_start.is_none() && g.pick(g.mouse) is .Some(n) && g.world.flag_at(n).is_some() {
+            drag.road = true
+            g.road_start = .Some(n)
+        }
+    }
+    g.drag = .Some(drag)
+}
+
+priv fn Game.button_up(mut g: Game, button: platform.MouseButton) {
+    let .Some(drag) = g.drag else { return }
+    if drag.button != button { return }
+    g.drag = .None
+    if button == .Right {
+        // A click with it takes a step back.
+        if !drag.moved { g.cancel() }
+        return
+    }
+    if is_over_hud(g, g.mouse) { return }
+    let .Some(n) = g.pick(g.mouse) else { return }
+    if drag.road {
+        // Let go on the same flag, it was a click: the road goes on to the next one.
+        if g.road_start is .Some(start) && drag.moved && start != n { g.draw_road(start, n) }
+    } else if !drag.moved {
+        g.click(n)
+    }
+}

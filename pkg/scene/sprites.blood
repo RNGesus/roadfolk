@@ -1,0 +1,288 @@
+/// Everything that stands on the ground, where it is this frame and in which order to draw it, from
+/// `Game.draw`, `work_pose` and `illustrated_nature` in `crates/game/src/main.rs`.
+///
+/// Facings and frames are the ones `assets` takes: facing 0 lower right, 1 lower left, 2 upper left,
+/// 3 upper right; frames 0 to 3 walking, `STAND`, and `GRAZE` for deer.
+namespace scene
+
+pub const STAND: u64 = 4
+pub const GRAZE: u64 = 5
+
+@derive(Copy, Eq, Show, std.arena.Ordinal)
+pub enum SpriteKind {
+    Tree
+    Rock
+    Field
+    Flag
+    Building
+    Ruin
+    Carrier
+    Animal
+    Worker
+    /// A worker walking in to a finished building.
+    Recruit
+}
+
+/// A field worker busy at the spot. The item's `frame` is then a frame of the work pose (0 to 2).
+@derive(Copy, Eq, Show)
+pub struct Work {
+    pub task: sim.FieldTask
+    /// Tells a farmer reaping from one sowing.
+    pub ripe: bool
+}
+
+@derive(Copy, Eq, Show)
+pub struct DrawItem {
+    pub kind: SpriteKind
+    /// The node of a tree, rock or field; an animal's id in `World.animals`; otherwise the index in the
+    /// world's `flags`, `buildings`, `ruins`, `carriers`, `workers` or `recruits`.
+    pub id: u32
+    /// Where it stands, in world pixels.
+    pub x: f32
+    pub y: f32
+    /// What `sort_sprites` sorts by; higher is nearer.
+    pub depth: f32
+    /// Size relative to the sprite's own, for trees and rocks.
+    pub scale: f32 = 1.0
+    /// How grown a tree or field is, or how far a building is built, 0 to 1.
+    pub growth: f32 = 1.0
+    /// A pine rather than an oak.
+    pub pine: bool = false
+    /// A donkey rather than a settler.
+    pub donkey: bool = false
+    /// Picks a settler's looks (`id` in `assets.walking_settler`).
+    pub look: u32 = 0
+    pub facing: u64 = 0
+    pub frame: u64 = STAND
+    /// On the head, or a donkey's back.
+    pub carrying: Option<sim.Ware> = .None
+    pub work: Option<Work> = .None
+}
+
+/// Which quarter of the screen `(dx, dy)` points to.
+pub fn facing_of(dx: f32, dy: f32) -> u64 {
+    if dy < -0.05 {
+        if dx >= 0.0 { 3 } else { 2 }
+    } else {
+        if dx >= 0.0 { 0 } else { 1 }
+    }
+}
+
+/// Where a walker is, in world pixels, `alpha` (0 to 1) of the way from this tick to the next.
+pub fn walker_position(k: sim.Walker, node_pos: [math.Vec2], alpha: f32) -> math.Vec2 {
+    let at = node_pos[k.pos]
+    if k.next is .Some(n) { return at.lerp(node_pos[n], step_progress(k, alpha)) }
+    at
+}
+
+priv fn step_progress(k: sim.Walker, alpha: f32) -> f32 { std.f32.min((k.step.to_f32() + alpha) / sim.STEP_TICKS.to_f32(), 1.0) }
+
+/// Which way a walker faces and its walk frame. Standing ones face left or right for good, by `id`.
+pub fn walker_pose(k: sim.Walker, node_pos: [math.Vec2], alpha: f32, id: u32) -> (u64, u64) {
+    let .Some(n) = k.next else { return (if hash01(id + 5) < 0.5 { 1 } else { 0 }, STAND) }
+    let d = node_pos[n].sub(node_pos[k.pos])
+    // Two steps between nodes take the whole cycle. The steps left count down by one, so the feet
+    // alternate whichever way the road runs.
+    let phase = ((k.ahead().len() % 2).to_f32() + step_progress(k, alpha)) / 2.0
+    (facing_of(d.x, d.y), (phase * 4.0).to_u64() % 4)
+}
+
+priv fn is_pine(map: sim.Map, n: u32) -> bool { map.terrain[n] == .Mountain || hash01(n.wrapping_mul(7).wrapping_add(3)) < 0.3 }
+
+/// Beside `p`, facing it from the left or right (`side` -1 or 1).
+priv fn beside(p: math.Vec2, side: f32, distance: f32) -> (math.Vec2, u64) { (math.Vec2 { x: p.x + side * distance, y: p.y + 1.5 }, if side < 0.0 { 0 } else { 1 }) }
+
+/// How a field worker at the spot stands there: beside the tree, stone, field or animal, or at the
+/// water's edge. `None` for anyone not at work.
+priv fn work_pose(w: sim.World, i: u32, node_pos: [math.Vec2], alpha: f32) -> Option<(Work, math.Vec2, u64)> {
+    let k: view sim.Worker = w.workers[i]
+    if k.state != .Working { return .None }
+    let .Some(target) = k.target else { return .None }
+    let .Field { task, .. } = k.kind.job() else { return .None }
+    let at = node_pos[target]
+    let side: f32 = if hash01(i.wrapping_mul(31).wrapping_add(target)) < 0.5 { -1.0 } else { 1.0 }
+    let ripe = w.map.at(target) is .Field(age) && age >= sim.GRAIN_RIPE
+    let pose = match task {
+        .CutTree => beside(at, side, 7.0)
+        .Quarry => beside(at, side, 9.0)
+        .PlantTree => beside(at, side, 5.0)
+        .Farm => beside(at, side, if ripe { 8.0 } else { 4.0 })
+        .Hunt => {
+            let prey = at
+            if k.prey is .Some(id) && w.animals.find(id) is .Some(slot) { prey = walker_position(w.animals.vals[slot].walker, node_pos, alpha) }
+            beside(prey, side, 14.0)
+        }
+        .Fish => {
+            let .Some(water) = fishing_water(w.map, target) else { return .None }
+            let d = node_pos[water].sub(at)
+            (at.lerp(node_pos[water], 0.3), facing_of(d.x, d.y))
+        }
+    }
+    .Some((Work { task, ripe }, pose.0, pose.1))
+}
+
+/// The water next to `n` to cast into, where the fish are if any are left.
+priv fn fishing_water(map: sim.Map, n: u32) -> Option<u32> {
+    let near = map.neighbors(n)
+    for m in near.items() { if map.resource[m].kind == .Fish { return .Some(m) } }
+    for m in near.items() { if map.terrain[m] == .Water { return .Some(m) } }
+    .None
+}
+
+/// The frame of the work pose at `time`: a long wind-up and a quick blow for tools, a slow bob for the
+/// rod, the bow drawn and loosed.
+priv fn work_frame(work: Work, i: u32, time: f32) -> u64 {
+    let k = (time * 4.0 + hash01(i + 77) * 6.0).to_u64()
+    let blow: [u64; 6] = [0, 0, 1, 2, 2, 1]
+    let bob: [u64; 6] = [0, 0, 1, 1, 0, 2]
+    let reap: [u64; 6] = [0, 1, 2, 2, 1, 0]
+    let sow: [u64; 4] = [0, 1, 2, 2]
+    let shoot: [u64; 6] = [0, 1, 1, 1, 2, 2]
+    match work.task {
+        .CutTree | .Quarry | .PlantTree => blow[k % 6]
+        .Fish => bob[k % 6]
+        .Farm => if work.ripe { reap[k % 6] } else { sow[k % 4] }
+        .Hunt => shoot[k % 6]
+    }
+}
+
+/// Fills `out` with all there is to draw in `view`, unsorted. `alpha` is how much of the next tick has
+/// passed (0 to 1), `time` a clock in seconds for what moves on its own. `out` keeps its memory from
+/// frame to frame.
+pub fn collect_sprites(w: sim.World, node_pos: [math.Vec2], view: View, alpha: f32, time: f32, mut out: Vec<DrawItem>) requires time >= 0.0 {
+    out.clear()
+    // The offsets below, which settle ties, are in screen pixels.
+    let z = view.z()
+    for n in 0..w.map.len() {
+        let object = w.map.object.cells[n]
+        if object == .None { continue }
+        let p = node_pos[n]
+        // A castle's spires show when its foot is below the screen.
+        let tall = object is .Building(_) && view.sees(p.x, p.y - 80.0, 90.0)
+        if !tall && !view.sees(p.x, p.y, 50.0) { continue }
+        let item = DrawItem { kind: .Tree, id: n, x: p.x, y: p.y, depth: p.y * z }
+        match object {
+            .Tree(age) => {
+                item.growth = std.num.min(age, sim.TREE_MATURE).to_f32() / sim.TREE_MATURE.to_f32()
+                item.scale = (0.3 + 0.7 * item.growth) * (0.85 + 0.3 * hash01(n))
+                item.pine = is_pine(w.map, n)
+            }
+            .Rock(amount) => {
+                item.kind = .Rock
+                item.scale = 0.55 + amount.to_f32() * 0.08
+            }
+            .Field(age) => {
+                item.kind = .Field
+                item.growth = std.num.min(age, sim.GRAIN_RIPE).to_f32() / sim.GRAIN_RIPE.to_f32()
+                item.depth -= 0.1
+            }
+            .Flag(id) => {
+                item.kind = .Flag
+                item.id = id
+                item.depth += 0.1
+            }
+            .Building(id) => {
+                // Large buildings cover several nodes; draw them once, at their own.
+                if w.buildings[id].node != n { continue }
+                item.kind = .Building
+                item.id = id
+                item.growth = w.buildings[id].build_fraction()
+            }
+            .None => {}
+        }
+        out.push(item)
+    }
+    let ruins = w.ruins.all()
+    for i in 0..ruins.len() {
+        let p = node_pos[ruins[i].node]
+        if view.sees(p.x, p.y - 50.0, 120.0) { out.push(DrawItem { kind: .Ruin, id: i.to_u32(), x: p.x, y: p.y, depth: p.y * z }) }
+    }
+    for i in 0..w.carriers.len() {
+        let c: view sim.Carrier = w.carriers[i]
+        let p = walker_position(c.walker, node_pos, alpha)
+        if !view.sees(p.x, p.y, 20.0) { continue }
+        let id = i.to_u32()
+        let pose = walker_pose(c.walker, node_pos, alpha, id)
+        let carrying: Option<sim.Ware> = .None
+        if c.carrying is .Some(g) { carrying = .Some(w.goods.vals[w.goods.pos(g)].ware) }
+        out.push(DrawItem { kind: .Carrier, id, x: p.x, y: p.y, depth: p.y * z + 0.2, donkey: c.donkey, look: id, facing: pose.0, frame: pose.1, carrying })
+    }
+    for i in 0..w.animals.len() {
+        let k: view sim.Walker = w.animals.vals[i].walker
+        let p = walker_position(k, node_pos, alpha)
+        if !view.sees(p.x, p.y, 20.0) { continue }
+        let id = w.animals.ids[i]
+        let pose = walker_pose(k, node_pos, alpha, id)
+        let grazing = !k.is_moving() && std.f32.sin(time * 0.5 + id.to_f32() * 1.7) > 0.3
+        out.push(DrawItem { kind: .Animal, id, x: p.x, y: p.y, depth: p.y * z + 0.15, look: id, facing: pose.0, frame: if grazing { GRAZE } else { pose.1 } })
+    }
+    for i in 0..w.workers.len() {
+        let k: view sim.Worker = w.workers[i]
+        if k.state == .Inside { continue }
+        let id = i.to_u32()
+        let item = DrawItem { kind: .Worker, id, x: 0.0, y: 0.0, depth: 0.0, look: id, carrying: k.carrying }
+        let p = walker_position(k.walker, node_pos, alpha)
+        if work_pose(w, id, node_pos, alpha) is .Some(pose) {
+            p = pose.1
+            item.work = .Some(pose.0)
+            item.carrying = .None
+            item.facing = pose.2
+            item.frame = work_frame(pose.0, id, time)
+        } else {
+            let pose = walker_pose(k.walker, node_pos, alpha, id + 10_000)
+            item.facing = pose.0
+            item.frame = pose.1
+        }
+        if view.sees(p.x, p.y, 20.0) { out.push(DrawItem { x: p.x, y: p.y, depth: p.y * z + 0.2, ..item }) }
+    }
+    for i in 0..w.recruits.len() {
+        let r: view sim.Recruit = w.recruits[i]
+        let p = walker_position(r.walker, node_pos, alpha)
+        if !view.sees(p.x, p.y, 20.0) { continue }
+        let look = 20_000 + r.building
+        let pose = walker_pose(r.walker, node_pos, alpha, look)
+        // A trade that needs a tool brings it along.
+        let carrying: Option<sim.Ware> = if w.buildings[r.building].kind.needs_tool() { .Some(.Tools) } else { .None }
+        out.push(DrawItem { kind: .Recruit, id: i.to_u32(), x: p.x, y: p.y, depth: p.y * z + 0.2, look, facing: pose.0, frame: pose.1, carrying })
+    }
+}
+
+/// What stands on nodes comes before whoever walks past at the same depth.
+priv fn rank(k: SpriteKind) -> u64 { if k is .Tree | .Rock | .Field | .Flag | .Building { 0 } else { k.index() } }
+
+priv fn is_before(a: DrawItem, b: DrawItem) -> bool {
+    if a.depth != b.depth { return a.depth < b.depth }
+    let ra = rank(a.kind)
+    let rb = rank(b.kind)
+    if ra != rb { return ra < rb }
+    if ra == 0 && a.x != b.x { return a.x < b.x }
+    a.id < b.id
+}
+
+/// Back to front. Ties are settled too (left to right for what stands on nodes, by id for walkers),
+/// so the order never depends on how the items came in.
+pub fn sort_sprites(mut items: Vec<DrawItem>) {
+    items.sort_unstable_by { a, b => if is_before(a, b) { .Less } else if is_before(b, a) { .Greater } else { .Equal } }
+}
+
+/// Where the good with this index in `Flag.goods` lies, in world pixels from the flag's foot. Those
+/// with `dy < 0` lie behind the pole.
+@derive(Copy, Eq, Show)
+pub struct FlagSpot {
+    pub good: u64
+    pub dx: f32
+    pub dy: f32
+}
+
+/// The places of the up to `sim.FLAG_CAPACITY` goods at a flag, back to front. Draw those behind the
+/// pole, the flag, then the others, skipping any whose `good` isn't there.
+pub const FLAG_SPOTS: [FlagSpot; 8] = [
+    FlagSpot { good: 7, dx: 0.0, dy: -4.0 },
+    FlagSpot { good: 4, dx: -9.0, dy: -3.0 },
+    FlagSpot { good: 5, dx: 9.0, dy: -3.0 },
+    FlagSpot { good: 0, dx: -6.0, dy: 1.0 },
+    FlagSpot { good: 1, dx: 6.0, dy: 1.0 },
+    FlagSpot { good: 2, dx: -4.0, dy: 5.0 },
+    FlagSpot { good: 3, dx: 4.0, dy: 5.0 },
+    FlagSpot { good: 6, dx: 0.0, dy: 7.0 },
+]

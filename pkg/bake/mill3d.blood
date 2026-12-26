@@ -1,0 +1,271 @@
+/// A live, depth-tested windmill occupying a single map sprite slot.
+namespace bake
+
+priv const MILL_FRAME: f32 = 42.0
+priv const MILL_CENTRE: f32 = 11.0
+priv const MILL_RISE: f32 = 0.8660254 * UNIT
+
+pub fn mill_placement(node: math.Vec2, zoom: f32) -> Placement {
+    let size = math.Vec2.splat(MILL_FRAME * UNIT * zoom)
+    let pos = node.sub(size.scale(0.5)).sub(math.Vec2.Y.scale(MILL_CENTRE * MILL_RISE * zoom))
+    Placement { pos, size, ground: node.y }
+}
+
+pub fn mill_side(zoom: f32, dpi: f32) -> u32 {
+    let pixels = (MILL_FRAME * UNIT * zoom * dpi).ceil().to_u32()
+    let wanted = std.num.max(pixels, std.num.min(pixels, 320) * 2)
+    (std.num.max(wanted, 1) + 63) / 64 * 64
+}
+
+priv fn mill_camera() -> math.Mat4 {
+    let centre = math.Vec3.Z.scale(MILL_CENTRE)
+    let eye = centre.add(live3d.VIEW.scale(49.0))
+    let half = MILL_FRAME * 0.5
+    math.Mat4.orthographic_rh_no(-half, half, -half, half, 15.0, 90.0).mul(math.Mat4.look_at_rh(eye, centre, math.Vec3.Z))
+}
+
+/// Both resolved images are bottom-row first. Composite the white mask in
+/// the ground pass and the tinted body at placement.ground. Handles belong
+/// to the renderer and must be sampled before its next render or resize.
+pub struct MillFrame {
+    pub side: u32
+    pub target: platform.RenderTarget
+    pub texture: platform.Texture
+    pub placement: Placement
+    pub tint: math.Vec3
+    pub shadow: platform.RenderTarget
+    pub shadow_texture: platform.Texture
+    pub shadow_placement: Placement
+}
+
+pub struct MillRenderer {
+    priv rig: Rig
+    priv tower: Mesh
+    priv rotor: Mesh
+    priv cloth: Mesh
+    priv linen: platform.Texture
+    priv bounds: Vec<math.Vec3>
+    priv sun: Option<math.Vec3> = .None
+    priv side: u32 = 0
+    priv target: platform.RenderTarget = platform.SCREEN
+    priv shadow: platform.RenderTarget = platform.SCREEN
+}
+
+/// Orient the two-sided kit triangles to their authored normals. This lets
+/// back-face culling keep the visible side of overlapping pantiles.
+priv fn orient_tower(mut geo: live3d.Geo) {
+    for t in 0..geo.indices.len() / 3 {
+        let i = t * 3
+        let a = geo.vertices[geo.indices[i]]
+        let b = geo.vertices[geo.indices[i + 1]]
+        let c = geo.vertices[geo.indices[i + 2]]
+        let normal = live3d.normal(a).add(live3d.normal(b)).add(live3d.normal(c))
+        let ab = live3d.position(b).sub(live3d.position(a))
+        let ac = live3d.position(c).sub(live3d.position(a))
+        if ab.cross(ac).dot(normal) < 0.0 {
+            let tmp = geo.indices[i + 1]
+            geo.indices[i + 1] = geo.indices[i + 2]
+            geo.indices[i + 2] = tmp
+        }
+    }
+}
+
+priv fn mill_state(ctx: platform.Context) needs { platform.Gpu } {
+    ctx.clear_scissor()
+    ctx.set_color_mask(platform.ColorMask {})
+    ctx.set_cull_mode(.None)
+    ctx.set_blend_mode(.None)
+}
+
+/// Supply the bytes of assets/buildings/mill3d/linen.png. Only this material
+/// uses an image. Tower, wood and cloth geometry stay resident between draws.
+pub fn MillRenderer.new(mut ctx: platform.Context, linen_png: [u8]) -> MillRenderer needs { platform.Gpu } fails { platform.Error } {
+    let cloth_image = image.decode(linen_png, image.Caps.default()) catch {
+        e => fail platform.Error { kind: .Argument, message: "Invalid mill linen ($e)" }
+    }
+    let linen = ctx.create_texture(cloth_image.w, cloth_image.h, cloth_image.pixels, platform.TextureOptions { mipmaps: true })?
+    errdefer { ctx.destroy_texture(linen) }
+    let rig = new_rig(ctx, mill_fragment())?
+    errdefer { release_rig(ctx, rig) }
+    let model = live3d.mill()
+    orient_tower(mut model.geo)
+    let tower = upload(ctx, model.geo)?
+    errdefer { release_mesh(ctx, tower) }
+    let rotor = upload(ctx, live3d.rotor())?
+    errdefer { release_mesh(ctx, rotor) }
+    let cloth = upload(ctx, live3d.sailcloth())?
+    errdefer { release_mesh(ctx, cloth) }
+    let (lo, hi) = model.geo.bounds()
+    let bounds: Vec<math.Vec3> = []
+    for x in [lo.x, hi.x] {
+        for y in [lo.y, hi.y] {
+            for z in [lo.z, hi.z] { bounds.push(math.Vec3.new(x, y, z)) }
+        }
+    }
+    mill_state(ctx)
+    let points = positions(model.geo)
+    let ao: Vec<f32> = []
+    while ao.len() < AO_DIRS * 16 { depth_atlas(ctx, rig, points, tower, mut ao)? }
+    ctx.bind_render_target(platform.SCREEN)?
+    let shader = rig.lit
+    ctx.use_shader(shader)
+    let hub = live3d.HUB
+    let w = live3d.WALL_ENVELOPE
+    ctx.set_uniform_vec3(ctx.get_uniform_location(shader, "Hub"), hub.x, hub.y, hub.z)
+    ctx.set_uniform_vec4(ctx.get_uniform_location(shader, "Walls"), w.x, w.y, w.z, w.w)
+    ctx.set_uniform_i32(ctx.get_uniform_location(shader, "Paint"), 2)
+    MillRenderer { rig, tower, rotor, cloth, linen, bounds }
+}
+
+priv fn release_mill_targets(m: MillRenderer, ctx: platform.Context) needs { platform.Gpu } {
+    if m.side == 0 { return }
+    ctx.destroy_render_target(m.target)
+    ctx.destroy_render_target(m.shadow)
+}
+
+pub fn MillRenderer.destroy(move m: MillRenderer, mut ctx: platform.Context) needs { platform.Gpu } {
+    release_mill_targets(m, ctx)
+    for mesh in [m.tower, m.rotor, m.cloth] { release_mesh(ctx, mesh) }
+    ctx.destroy_texture(m.linen)
+    release_rig(ctx, m.rig)
+}
+
+pub fn MillRenderer.prepare(mut m: MillRenderer, mut ctx: platform.Context, zoom: f32) needs { platform.Gpu } fails { platform.Error } {
+    let side = mill_side(zoom, ctx.dpi_scale())
+    if side == m.side { return }
+    let body = ctx.create_render_target(side, side, platform.TargetOptions { depth: true, samples: 4 })?
+    errdefer { ctx.destroy_render_target(body) }
+    let shadow = ctx.create_render_target(side, side, platform.TargetOptions { samples: 4 })?
+    release_mill_targets(m, ctx)
+    m.side = side
+    m.target = body
+    m.shadow = shadow
+}
+
+priv fn mill_pass(m: MillRenderer, ctx: platform.Context, projection: math.Mat4, angle: f32, shadow: bool) needs { platform.Gpu } fails { platform.Error } {
+    let dest = if shadow { m.shadow } else { m.target }
+    ctx.bind_render_target(dest)?
+    ctx.set_depth_state(!shadow, !shadow)
+    ctx.clear(0.0, 0.0, 0.0, 0.0, !shadow)
+    ctx.set_cull_mode(if shadow { .None } else { .Back })
+    ctx.set_blend_mode(.None)
+    let shader = m.rig.lit
+    ctx.use_shader(shader)
+    ctx.set_uniform_mat4(ctx.get_uniform_location(shader, "Projection"), columns(projection))
+    let model = ctx.get_uniform_location(shader, "Model")
+    let mode = ctx.get_uniform_location(shader, "Mode")
+    ctx.set_uniform_mat4(model, scene.IDENTITY)
+    ctx.set_uniform_f32(mode, if shadow { 2.0 } else { 0.0 })
+    ctx.bind_texture(2, ctx.white_texture())
+    ctx.draw_indexed(m.tower.vertices, m.tower.indices, 0, m.tower.count)?
+    ctx.set_cull_mode(.None)
+    ctx.set_blend_mode(.Alpha)
+    ctx.set_uniform_mat4(model, columns(live3d.rotor_transform(angle)))
+    if !shadow { ctx.set_uniform_f32(mode, 1.0) }
+    ctx.draw_indexed(m.rotor.vertices, m.rotor.indices, 0, m.rotor.count)?
+    ctx.bind_texture(2, m.linen)
+    ctx.draw_indexed(m.cloth.vertices, m.cloth.indices, 0, m.cloth.count)?
+    ctx.resolve_msaa(dest, dest, m.side, m.side)?
+}
+
+/// Render between frontend passes. Angle is in radians. condition carries
+/// weathering, room light and flame variation as in the live walk material.
+pub fn MillRenderer.render(mut m: MillRenderer, mut ctx: platform.Context, node: math.Vec2, zoom: f32, sail_angle: f32, light: sunlight.Light, condition: math.Vec4 = math.Vec4.ZERO) -> MillFrame needs { platform.Gpu } fails { platform.Error } {
+    m.prepare(mut ctx, zoom)?
+    mill_state(ctx)
+    let sun = light.sun
+    let shader = m.rig.lit
+    if m.sun != .Some(sun) {
+        sun_depth(ctx, m.rig, m.bounds, m.tower, sun)?
+        ctx.set_uniform_vec3(ctx.get_uniform_location(shader, "Sun"), sun.x, sun.y, sun.z)
+        m.sun = .Some(sun)
+    }
+    ctx.use_shader(shader)
+    ctx.bind_texture(0, ctx.target_texture(m.rig.shadow))
+    ctx.bind_texture(1, ctx.target_texture(m.rig.atlas))
+    let day = light.phase
+    ctx.set_uniform_vec4(ctx.get_uniform_location(shader, "Day"), day.x, day.y, day.z, day.w)
+    ctx.set_uniform_vec4(ctx.get_uniform_location(shader, "Condition"), condition.x, condition.y, condition.z, condition.w)
+    ctx.set_uniform_vec2(ctx.get_uniform_location(shader, "Turn"), sail_angle.cos(), sail_angle.sin())
+    // Centre a square mask halfway up the projected rotor's sweep. Allow
+    // room for the tip at sunrise and sunset as the sun moves sideways.
+    let offset = light.shadow()
+    let shift = offset.scale(15.0 * MILL_RISE)
+    let half = 40.0 * UNIT
+    let ortho = math.Mat4.orthographic_rh_no(-half, half, half, -half, -1.0, 1.0)
+    mill_pass(m, ctx, ortho.mul(shadow_matrix(shift.neg(), 1.0, offset)), sail_angle, true)?
+    mill_pass(m, ctx, mill_camera(), sail_angle, false)?
+    ctx.set_depth_state(false, false)
+    ctx.set_blend_mode(.None)
+    ctx.bind_render_target(platform.SCREEN)?
+    let shadow_placement = Placement {
+        pos: node.add(shift.sub(math.Vec2.splat(half)).scale(zoom))
+        size: math.Vec2.splat(2.0 * half * zoom)
+        ground: node.y
+    }
+    MillFrame {
+        side: m.side, target: m.target, texture: ctx.target_texture(m.target), placement: mill_placement(node, zoom),
+        tint: math.Vec3.ONE.sub(math.Vec3.new(0.27, 0.23, 0.12).scale(day.w)),
+        shadow: m.shadow, shadow_texture: ctx.target_texture(m.shadow), shadow_placement
+    }
+}
+
+priv fn mill_ground(p: math.Vec2) -> math.Vec2 {
+    math.Vec2.new(p.y - p.x, (p.x + p.y) * 0.5).scale(0.70710677 * UNIT)
+}
+
+/// Overlap the bottom tread, leave square to the door, then turn to the flag.
+pub fn mill_approach(node: math.Vec2, zoom: f32, flag: math.Vec2) -> [math.Vec2; 3] {
+    let tread = live3d.FRONT_TREAD
+    let step = mill_ground(tread.sub(math.Vec2.X.scale(0.25)))
+    let outward = mill_ground(tread.add(math.Vec2.X.scale(3.2)))
+    [node.add(step.scale(zoom)), node.add(outward.scale(zoom)), flag]
+}
+
+/// Upload once. Draw under roads and shadows with translation node and scale zoom.
+pub struct MillApron {
+    pub vertices: Vec<platform.Vertex> = []
+    pub indices: Vec<u16> = []
+}
+
+priv fn apron_polygon(mut apron: MillApron, points: [math.Vec2], rgb: [u8; 3], fringe: bool = false) {
+    let base = apron.vertices.len().to_u16()
+    for i in 0..points.len() {
+        let q = mill_ground(points[i])
+        apron.vertices.push(platform.Vertex {
+            x: q.x, y: q.y, z: 0.0, u: 0.0, v: 0.0, r: rgb[0], g: rgb[1], b: rgb[2],
+            a: if fringe && i >= 2 { 0 } else { 255 }
+        })
+        if i >= 2 {
+            apron.indices.push(base)
+            apron.indices.push(base + i.to_u16() - 1)
+            apron.indices.push(base + i.to_u16())
+        }
+    }
+}
+
+pub fn mill_apron() -> MillApron {
+    let edge = [
+        math.Vec2.new(-7.1, -7.5), math.Vec2.new(-2.4, -8.7), math.Vec2.new(3.4, -8.4),
+        math.Vec2.new(7.4, -6.5), math.Vec2.new(9.5, -4.6), math.Vec2.new(10.4, -1.5),
+        math.Vec2.new(9.7, 2.6), math.Vec2.new(7.5, 6.7), math.Vec2.new(4.9, 8.8),
+        math.Vec2.new(0.0, 9.3), math.Vec2.new(-4.2, 8.5), math.Vec2.new(-7.9, 6.6),
+        math.Vec2.new(-8.4, 0.1)
+    ]
+    let apron = MillApron {}
+    let earth: [u8; 3] = [166, 139, 94]
+    let stone: [[u8; 3]; 4] = [[180, 155, 120], [169, 144, 110], [190, 166, 130], [176, 150, 114]]
+    apron_polygon(mut apron, edge, earth)
+    for i in 0..edge.len() {
+        let a = edge[i]
+        let b = edge[(i + 1) % edge.len()]
+        apron_polygon(mut apron, [a, b, b.scale(1.16), a.scale(1.16)], earth, true)
+        for j in 0..2 {
+            let left = a.lerp(b, if j == 0 { 0.04 } else { 0.50 })
+            let right = a.lerp(b, if j == 0 { 0.44 } else { 0.93 })
+            let slab = [left.scale(0.98), right.scale(0.96), right.scale(0.80), left.scale(0.83)]
+            apron_polygon(mut apron, slab, stone[(i * 3 + j) % stone.len()])
+        }
+    }
+    apron
+}

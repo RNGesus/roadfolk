@@ -1,0 +1,11 @@
+/// Standalone headless Roadfolk simulation runner & benchmark binary.
+Package {
+    name: "headless"
+    entry: "headless.main"
+    src: "."
+    caps: [.Fs, .Env, .Stdio, .Clock]
+    deps: [
+        Dep { name: "sim" }
+        Dep { name: "contracts" }
+    ]
+}

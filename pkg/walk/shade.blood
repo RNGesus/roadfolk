@@ -1,0 +1,488 @@
+/// The same shader draws ground, roads, billboards, live models, ruins and ink.
+/// Color attributes are bytes passed as floats (not normalized).
+namespace walk
+
+pub const OPEN_CUT: f32 = 10000.0
+pub const SUN: math.Vec3 = math.Vec3 { x: -0.2474874, y: -0.4596194, z: 0.85 }
+
+/// Component counts in upload order, following the Projection and Model matrices.
+pub const INSTANCE_UNIFORMS: [(str, u32); 10] = [
+    ("Cut", 1), ("Sun", 3), ("Eye", 3), ("Lamp", 4), ("Ghost", 4),
+    ("Occluded", 1), ("Aloft", 1), ("Haze", 1), ("Day", 4), ("Condition", 4)
+]
+pub const CONTACT_UNIFORMS: [(str, u32); 2] = [("Strength", 1), ("Eye", 2)]
+pub const SHADE_UNIFORMS: [(str, u32); 1] = [("Day", 4)]
+pub const SKY_UNIFORMS: [(str, u32); 2] = [("Day", 4), ("Horizon", 1)]
+
+@derive(Copy, Eq, std.arena.Ordinal)
+pub enum Lighting { Open, Scenery, Building }
+
+pub struct Instance {
+    pub model: [f32; 16] = scene.IDENTITY
+    pub cut: f32 = OPEN_CUT
+    pub lamp: math.Vec4 = math.Vec4.ZERO
+    pub ghost: math.Vec4 = math.Vec4.ZERO
+    pub lighting: Lighting = .Open
+    pub condition: math.Vec4 = math.Vec4.ZERO
+    pub aloft: bool = false
+}
+
+pub struct View {
+    pub projection: [f32; 16]
+    pub sun: math.Vec3
+    pub eye: math.Vec3
+    pub light: sunlight.Light
+    pub haze: f32 = 1.0
+}
+
+pub fn uniforms(viewpoint: View, inst: Instance) -> [f32; 58] {
+    let v = viewpoint
+    let out = [0.0f32; 58]
+    for i in 0..16 {
+        out[i] = v.projection[i]
+        out[i + 16] = inst.model[i]
+    }
+    let d = v.light.phase
+    let c = inst.condition
+    let l = inst.lamp
+    let g = inst.ghost
+    let tail = [
+        inst.cut, v.sun.x, v.sun.y, v.sun.z, v.eye.x, v.eye.y, v.eye.z,
+        l.x, l.y, l.z, l.w, g.x, g.y, g.z, g.w, inst.lighting.index().to_f32(),
+        if inst.aloft { 1.0 } else { 0.0 }, v.haze, d.x, d.y, d.z, d.w, c.x, c.y, c.z, c.w
+    ]
+    for i in 0..26 { out[32 + i] = tail[i] }
+    out
+}
+
+/// The sky in scene.rs is a screen-space quad fading to haze over 60% of the screen.
+/// Use a full-screen clip-space quad and a normalized horizon measured from the top.
+pub fn horizon(pitch: f32) -> f32 { 0.5 + pitch.tan() / (2.0 * (FOVY * 0.5).tan()) }
+
+pub const SKY_VERTEX: str = r"#version 100
+attribute vec3 position;
+varying highp float y;
+void main() {
+    gl_Position = vec4(position, 1.0);
+    y = (1.0 - position.y) * 0.5;
+}"
+
+pub const SKY_FRAGMENT: str = r"#version 100
+precision highp float;
+uniform highp vec4 Day;
+uniform float Horizon;
+varying highp float y;
+void main() {
+    vec3 haze = mix(mix(vec3(0.80,0.86,0.83), vec3(1.0,0.70,0.48), Day.z), vec3(0.20,0.26,0.41), Day.w);
+    vec3 sky = mix(mix(vec3(122.,176.,207.), vec3(157.,125.,165.), Day.z), vec3(24.,35.,69.), Day.w) / 255.0;
+    gl_FragColor = vec4(mix(haze, sky, clamp((Horizon - y) / 0.6, 0.0, 1.0)), 1.0);
+}"
+
+priv const SCENE_VERTEX_HEADER: str = r"#version 100
+attribute vec3 position;
+attribute vec2 texcoord;
+attribute vec4 color0;
+attribute vec4 normal;
+uniform mat4 Projection;
+uniform mat4 Model;
+uniform vec3 Eye;
+// Above zero: the vertex alpha is how much sky the vertex sees (including buildings, see
+// `occlusion`); elsewhere it is the bake's part and the sky is open.
+uniform float Occluded;
+uniform highp vec4 Day;
+varying highp vec2 uv;
+varying lowp vec3 albedo;
+varying lowp float seen;
+varying highp vec3 world;
+varying highp vec3 pos;
+varying highp vec4 nrm;
+// A leaf cube's face: the ways its uv runs, in the ground frame (see the fragment shader).
+varying highp vec3 tanU;
+varying highp vec3 tanV;
+varying highp float distanceToEye;
+"
+
+priv const SCENE_VERTEX_MAIN: str = r"
+void main() {
+    uv = texcoord;
+    vec4 p = Model * vec4(position,1.0);
+    if (normal.w > 10.5 && normal.w < 11.5) {
+        // Ink round a part (`occlusion::hull`): pushed out about two pixels at any distance.
+        p.xyz += normalize(mat3(Model) * normal.xyz) * (0.0032 * texcoord.x) * length(p.xyz - Eye);
+    }
+    world = p.xyz;
+    pos = position;
+    gl_Position = Projection * p;
+    distanceToEye = gl_Position.w;
+    albedo = color0.rgb / 255.0;
+    seen = Occluded > 0.5 ? color0.a / 255.0 : 1.0;
+    // The normal turned into the ground frame (models are turned and evenly scaled), and the
+    // material's grain kept in w.
+    vec3 n = normal.xyz;
+    nrm = vec4(length(n) > 0.1 ? normalize(mat3(Model) * n) : vec3(0.0), normal.w);
+    if (Occluded > 1.5) {
+        float openSun = open_sun(normal.w, Day.x, uv);
+        nrm.w = mod(normal.w, 32.0) - 0.45 * 0.82 * (1.0 - openSun);
+    }
+    // A leaf box (`nature::leaf_box`): where on its face, and the ways that runs.
+    tanU = vec3(0.0);
+    tanV = vec3(0.0);
+    if ((nrm.w > 8.5 && nrm.w < 9.5) || (nrm.w > 22.5 && nrm.w < 23.5)) {
+        vec2 f;
+        vec3 u;
+        vec3 v;
+        leaf_frame(normalize(n), texcoord, f, u, v);
+        uv = f;
+        tanU = normalize(mat3(Model) * u);
+        tanV = normalize(mat3(Model) * v);
+    }
+}"
+
+pub fn scene_vertex() -> str {
+    let source = SCENE_VERTEX_HEADER.clone()
+    source.push(bake.LEAF_FRAME)
+    source.push(bake.OPEN_SUN)
+    source.push(SCENE_VERTEX_MAIN)
+    source
+}
+
+priv const SCENE_FRAGMENT_HEADER: str = r"#version 100
+precision highp float;
+uniform sampler2D Texture;
+uniform float Cut;
+uniform vec4 Condition;
+uniform float Occluded;
+uniform highp vec4 Day;
+// Above zero: what is drawn turns round its own frame up in the air (the mill's sails), so it
+// isn't darkened where its frame is near zero, as what stands on the ground is.
+uniform float Aloft;
+// 1 in the walk; 0 for portraits, which look from far off and shouldn't haze.
+uniform float Haze;
+uniform vec3 Sun;
+uniform vec3 Eye;
+// The building's lamp, on the ground: position and strength (0: none).
+uniform vec4 Lamp;
+// Above zero: a placement preview, screened and tinted green (or red: can't build there).
+uniform vec4 Ghost;
+varying highp vec2 uv;
+varying lowp vec3 albedo;
+varying lowp float seen;
+varying highp vec3 world;
+varying highp vec3 pos;
+varying highp vec4 nrm;
+varying highp vec3 tanU;
+varying highp vec3 tanV;
+varying highp float distanceToEye;
+"
+
+priv const SCENE_FRAGMENT_MAIN: str = r"
+void main() {
+    vec3 haze = mix(mix(vec3(0.80,0.86,0.83), vec3(1.0,0.70,0.48), Day.z), vec3(0.20,0.26,0.41), Day.w);
+    if (nrm.w > 10.5 && nrm.w < 11.5) {
+        gl_FragColor = vec4(mix(vec3(0.204, 0.118, 0.078), haze, smoothstep(45.,160.,distanceToEye) * Haze), 1.0);
+        return;
+    }
+    if (pos.z > Cut) discard;
+    if (Ghost.a > 0.5 && mod(floor(gl_FragCoord.x) + floor(gl_FragCoord.y), 2.0) < 1.0) discard;
+    vec4 tex = texture2D(Texture, uv);
+    if (tex.a < 0.45) discard;
+    vec3 c = albedo * tex.rgb;
+    // A ruin's glowing seam or crystal (`live3d::Grain::Rune`, past the ink): lit on its own,
+    // and the haze takes it later than the rest, so it still shows from afar.
+    float emissive = 0.0;
+    float kind = nrm.w;
+    if (kind < -0.5) {
+        // The ground and what lies flat on it: lit in the vertex colour, mottled in the plane.
+        // Sunlit by its normal, unlit where it has none (a road, a path): a vertex of each in
+        // one face (a road's shoulder fading into the grass) blends between the two.
+        float lit = clamp(length(nrm.xyz), 0.0, 1.0);
+        if (lit > 0.001) c *= mix(1.0, 0.70 + 0.36 * max(0.0, dot(nrm.xyz / lit, Sun)), lit);
+        if (kind < -1.5) {
+            // A footing's dry stone: courses with staggered joints, each stone its own shade.
+            float row = floor(world.z / 0.9);
+            float along = dot(world.xy, vec2(-nrm.y, nrm.x)) / 1.7 + row * 0.5;
+            vec2 cell = vec2(fract(along), fract(world.z / 0.9));
+            float joint = smoothstep(0.0, 0.06, min(cell.x, 1.0 - cell.x)) * smoothstep(0.0, 0.1, min(cell.y, 1.0 - cell.y));
+            c *= (0.62 + 0.38 * joint) * (0.86 + 0.18 * hash(vec3(floor(along), row, 3.0)));
+        }
+        c *= 0.88 + 0.16 * noise(vec3(world.xy * 0.24, 0.0)) + 0.10 * noise(vec3(world.xy * 4.0, 0.0));
+    } else if (length(nrm.xyz) > 0.1) {
+        vec3 n = nrm.xyz;
+        int k = int(kind + 0.5);
+        // Traced sun shadow, kept under the grain (`occlusion::SHADE`): 1 in the sun.
+        float shadow = clamp(1.0 + (kind - float(k)) / 0.45, 0.0, 1.0);
+        shadow *= Day.y;
+        float g = 1.0;
+        float ink = 0.0;
+        if (k == 1) {
+            g = (0.90 + 0.14 * noise(vec3(uv.x * 0.7, uv.y * 9.0, 0.0)) + 0.05 * noise(vec3(uv * 3.0, 4.0))) * grime(pos);
+        } else if (k == 2) {
+            g = (0.92 + 0.10 * noise(pos * 2.2) + 0.05 * noise(pos * 7.0)) * grime(pos);
+            // The painted stones are pale: from the eye a crag shows its sides, not the tops
+            // that light it up on the map.
+            if (Occluded > 0.5 && Occluded < 1.5) g *= 1.12;
+        } else if (k == 3 || k == 4) {
+            g = finish(k, pos);
+        } else if (k == 25) {
+            g = loam(pos);
+        } else if (k == 5) {
+            g = 0.94 + 0.08 * noise(pos * 1.6) + 0.04 * noise(vec3(uv * 14.0, 1.0));
+        } else if (k == 7) {
+            float d = length(uv);
+            float a = atan(uv.y, uv.x);
+            float rr = d * 4.5 + 0.12 * noise(vec3(uv * 2.5, 5.0));
+            float ring = smoothstep(0.34, 0.47, abs(fract(rr) - 0.5)) * smoothstep(0.1, 0.2, d) * (1.0 - smoothstep(0.86, 0.94, d));
+            float check = smoothstep(0.96, 0.995, cos(a * 5.0 + 1.6 * noise(vec3(uv * 1.5, 2.0))))
+                * smoothstep(0.12, 0.22, d) * (1.0 - smoothstep(0.5, 0.72, d));
+            g = 1.03 - 0.12 * smoothstep(0.72, 0.96, d) - 0.5 * (1.0 - smoothstep(0.07, 0.12, d)) - 0.16 * ring - 0.25 * check;
+        }
+        c *= g;
+        // The pattern stays fixed in model space as the building weathers.
+        if (Occluded > 1.5 && Condition.x > 0.0 && k >= 1 && k <= 4) {
+            vec3 q = pos + vec3(Condition.y, -Condition.y, 0.0);
+            float damp = 1.0 - smoothstep(0.0, 3.2, pos.z);
+            float patch = noise(q * 0.76) * 0.68 + noise(q * 3.7) * 0.32;
+            float age = Condition.x;
+            if (k == 1) {
+                // Exposed oak silvers, especially on the horizontal faces.
+                float grey = dot(c, vec3(0.30, 0.56, 0.14));
+                c = mix(c, vec3(grey * 1.08, grey, grey * 0.88), age * (0.25 + 0.6 * patch));
+            } else if (k == 4) {
+                float drip = noise(q * vec3(2.4, 2.4, 0.28));
+                c *= 1.0 - age * (0.24 * smoothstep(0.39, 0.85, drip) + 0.14 * damp);
+            } else {
+                float moss = smoothstep(0.83 - age * 0.28, 0.98 - age * 0.28, patch + 0.21 * damp);
+                float exposure = k == 3 ? 0.64 + 0.35 * n.z : 0.24 + 0.74 * damp;
+                c = mix(c, vec3(0.34, 0.42, 0.16) * (0.68 + patch * 0.40), moss * exposure * age * 0.78);
+                c *= 1.0 - age * (0.08 + 0.16 * damp);
+            }
+        }
+        if (k == 9 || k == 23) {
+            // A leaf cube (uv 0..1 across each face), in the leaf light the bake's are: its
+            // detail (rounded edges, gradients, creases) fading out with distance, where it
+            // would only shimmer.
+            vec3 leaf = c;
+            c = leaf_light(c, n, uv, tanU, tanV, Sun, shadow, seen, pos, (k == 23 ? 0.14 : 1.0) * (1.0 - smoothstep(45.0, 140.0, distanceToEye)));
+            // From the eye a crown shows its sides and undersides, which the map never does,
+            // and the map's leaf light leaves the sides dark and the undersides bright (all sky
+            // and grass bounce). Real leaves are thin: the sun comes through them, so a crown's
+            // sides glow green even where the sun doesn't fall on them, most on the side turned
+            // from the sun and when the eye looks towards it; the undersides, which see neither
+            // sky nor sun, stay the darkest. So, in the walk only: undersides half as bright,
+            // sides lit through, both less deep in a crown, where the sky can't reach.
+            vec3 look = normalize(world - Eye);
+            float deep = mix(0.4, 1.0, seen);
+            float side = 1.0 - abs(n.z);
+            float lit = max(dot(n, Sun), 0.0) * shadow;
+            float away = max(-dot(n, Sun), 0.0) * (0.6 + 0.4 * pow(max(dot(look, Sun), 0.0), 3.0));
+            float glow = side * (0.35 * (1.0 - lit) + 0.4 * away);
+            c = c * (1.0 - 0.5 * max(-n.z, 0.0)) + leaf * deep * vec3(0.50, 0.60, 0.28) * glow;
+        } else if (k == 19) {
+            c = ring_meadow(albedo, uv, shadow, seen);
+        } else if (k == 18 || k == 20) {
+            c = ring_light(albedo, pos, n, Sun, shadow, seen, k == 20 ? uv : vec2(0.0, -1.0));
+        } else if ((k >= 13 && k <= 17) || k == 21 || k == 22) {
+            c = highland_light(albedo, pos, k, uv.x, n, Sun, shadow, seen);
+        } else if (k == 12) {
+            c = albedo * (1.08 + 0.22 * noise(pos * 1.7 + vec3(0.0, 0.0, 3.0)));
+            emissive = 1.0;
+        } else if (k == 24) {
+            float flame = (0.93 + 0.07 * Condition.w + 0.06 * noise(pos * 2.3)) * (0.48 + albedo.r);
+            vec3 lamplight = vec3(1.0, 0.61, 0.20) * (0.43 + 0.72 * Day.w) * flame;
+            c = mix(albedo * 0.50, lamplight, Condition.z);
+        } else if (k == 6) {
+            c *= 1.0 + 0.4 * noise(pos * 3.0);
+        } else {
+            // Thin things (`nature::WALK_THIN`: grain, sailcloth, flags) are lit on the side the
+            // eye sees, and where the sun is on their other side it shines through them, warm
+            // and deep in their own colour, most when the eye looks towards the sun.
+            float through = 0.0;
+            if (k == 10) {
+                if (dot(n, Eye - world) < 0.0) n = -n;
+                through = max(-dot(n, Sun), 0.0) * shadow * (0.55 + 0.45 * pow(max(dot(normalize(world - Eye), Sun), 0.0), 2.0));
+            }
+            float sun = max(dot(n, Sun), 0.0) * shadow;
+            float up = 0.5 + 0.5 * n.z;
+            // Occluded corners go a warm dark brown, not grey, as in the bake.
+            vec3 sky = mix(vec3(0.58, 0.50, 0.50), vec3(0.68, 0.68, 0.74), up) * mix(vec3(0.22, 0.17, 0.15), vec3(1.0), seen);
+            vec3 light = min(sky + vec3(0.72, 0.64, 0.50) * sun * mix(0.55, 1.0, seen), vec3(1.15));
+            light += (vec3(0.45, 0.38, 0.22) + 0.5 * albedo) * through * 0.75;
+            if (Lamp.w > 0.0) {
+                vec3 d = Lamp.xyz - world;
+                float dist = max(length(d), 0.001);
+                light += vec3(1.0, 0.72, 0.40) * Lamp.w * max(dot(n, d / dist), 0.0) / (1.0 + 0.07 * dist * dist);
+            }
+            c *= light * mix(0.82, 1.0, Aloft > 0.5 ? 1.0 : smoothstep(0.0, 1.4, pos.z));
+            float l = dot(c, vec3(0.299, 0.587, 0.114));
+            c = mix(vec3(l), c, 1.12 + 0.25 * (1.0 - sun));
+            if (k == 8) {
+                vec3 h = normalize(Sun + normalize(Eye - world));
+                c += albedo * vec3(0.9, 0.8, 0.6) * pow(max(dot(n, h), 0.0), 28.0) * sun;
+            }
+            if (Occluded > 0.5) {
+                // Trees and stones: faces turning away round the silhouette darken into the ink
+                // the bake draws round every part, so a crag or a trunk keeps its outline
+                // against what stands behind it.
+                float facing = abs(dot(n, normalize(Eye - world)));
+                ink = max(ink, (1.0 - smoothstep(0.08, 0.42, facing)) * 0.6);
+            }
+            c = mix(c, vec3(0.204, 0.118, 0.078), ink * (1.0 - smoothstep(45.0, 140.0, distanceToEye)));
+        }
+    }
+    if (abs(kind - 6.0) > 0.5 && (kind < 23.5 || kind > 24.5) && emissive < 0.5) {
+        c *= mix(vec3(1.0), vec3(1.12, 0.88, 0.68), Day.z);
+        c *= mix(vec3(1.0), vec3(0.54, 0.68, 0.96), Day.w);
+        if (Lamp.w > 0.0) {
+            vec3 delta = Lamp.xyz - world;
+            c += Day.w * Lamp.w * vec3(0.32, 0.13, 0.034) / (1.0 + dot(delta, delta));
+        }
+    }
+    if (Ghost.a > 0.5) c = mix(c, Ghost.rgb, 0.45);
+    // The map's finish (`shaders::BRIGHT_FRAGMENT` and `COMPOSITE_FRAGMENT`), per pixel: bright
+    // colours bloom a little, shadows go cool and highlights warm, with a little more
+    // saturation and contrast. The haze stays as the sky is drawn.
+    // Keep detail on pale masonry and roof bevels before the warm grade.
+    // Leave fire, windows and lamps free to glow above the surface highlights.
+    bool surface = Occluded > 1.5 && abs(kind - 6.0) > 0.5 && (kind < 23.5 || kind > 24.5);
+    if (surface) {
+        vec3 high = max(c - 0.68, vec3(0.0));
+        c = min(c, vec3(0.68)) + high / (1.0 + 2.8 * high);
+        c += vec3(0.022, 0.018, 0.014) * (1.0 - smoothstep(0.0, 0.26, max(c.r, max(c.g, c.b))));
+    }
+    c = clamp(c, 0.0, 1.0);
+    c += c * smoothstep(0.78, 1.0, max(c.r, max(c.g, c.b))) * (surface ? 0.10 : 0.25);
+    float lum = dot(c, vec3(0.299, 0.587, 0.114));
+    c = mix(c, c * vec3(0.90, 0.97, 1.10), smoothstep(0.45, 0.0, lum) * 0.6);
+    c = mix(c, c * vec3(1.05, 1.00, 0.93), smoothstep(0.55, 1.0, lum) * 0.5);
+    c = mix(vec3(lum), c, 1.12);
+    c = (c - 0.5) * 1.05 + 0.5;
+    gl_FragColor = vec4(mix(clamp(c, 0.0, 1.0), haze, smoothstep(65.,205.,distanceToEye) * Haze * (1.0 - 0.5 * emissive)), 1.0);
+}"
+
+pub fn scene_fragment() -> str {
+    let source = SCENE_FRAGMENT_HEADER.clone()
+    source.push(bake.PAINT_NOISE)
+    source.push(bake.FINISH)
+    source.push(bake.LOAM)
+    source.push(bake.GRIME)
+    source.push(bake.LEAF_LIGHT)
+    source.push(bake.HIGHLAND_LIGHT)
+    source.push(bake.RING_LIGHT)
+    source.push(SCENE_FRAGMENT_MAIN)
+    source
+}
+
+pub const CONTACT_VERTEX: str = r"#version 100
+attribute vec3 position;
+attribute vec2 texcoord;
+uniform mat4 Projection, Model;
+uniform vec2 Eye;
+varying highp vec2 uv;
+varying lowp float fade;
+void main() {
+    gl_Position = Projection * Model * vec4(position, 1.0);
+    // A small depth bias, leaving the projected soles exactly where they are.
+    gl_Position.z -= 0.003;
+    uv = texcoord;
+    fade = 1.0 - smoothstep(55.0, 115.0, distance(position.xy, Eye));
+}"
+
+pub const CONTACT_FRAGMENT: str = r"#version 100
+precision highp float;
+uniform float Strength;
+varying highp vec2 uv;
+varying lowp float fade;
+void main() {
+    float a = max(0.0, 1.0 - dot(uv, uv));
+    float shade = Strength * fade * a * a * (0.6 + 0.4 * a);
+    // Multiply the ground colour, so even the darkest pen cannot get lighter.
+    gl_FragColor = vec4(vec3(0.94, 1.0, 0.88) * shade, 0.0);
+}"
+
+pub const SHADE_VERTEX: str = r"#version 100
+attribute vec3 position;
+attribute vec2 texcoord;
+attribute vec4 normal;
+uniform mat4 Projection, Model;
+varying highp vec2 uv;
+varying highp vec3 projectionUV;
+varying lowp float fade;
+void main() {
+    gl_Position = Projection * Model * vec4(position, 1.0);
+    uv = texcoord;
+    projectionUV = normal.xyz;
+    fade = 1.0 - smoothstep(65.0, 155.0, gl_Position.w);
+}"
+
+priv const SHADE_FRAGMENT_HEADER: str = r"#version 100
+precision highp float;
+"
+
+priv const SHADE_FRAGMENT_MAIN: str = r"
+varying highp vec2 uv;
+varying highp vec3 projectionUV;
+varying lowp float fade;
+void main() {
+    vec2 d = abs(uv - 0.5);
+    if (max(d.x, d.y) < projectionUV.z) discard;
+    float contact = layer(uv, 17.0);
+    float sun = castShade(projectionUV.xy);
+    float shade = 0.50 * contact + 0.34 * sun;
+    // Wear the grass down around walls and props. Fade into the original
+    // terrain rather than cutting a regular polygon out of the meadow.
+    float earth = 0.0;
+    if (projectionUV.z < 0.0) {
+        vec2 q = (uv - 0.5) / -projectionUV.z;
+        float rim = length(q) + 0.046 * sin(q.x * 17.0 + q.y * 5.0) + 0.036 * sin(q.y * 21.0);
+        earth = 0.70 * (1.0 - smoothstep(0.45, 0.98, rim));
+    }
+    float alpha = shade + (1.0 - shade) * earth;
+    vec3 tint = mix(vec3(0.63, 0.50, 0.31), vec3(0.115, 0.073, 0.085), shade / max(alpha, 0.001));
+    tint *= mix(vec3(1.0), vec3(0.42, 0.55, 0.84), Day.w);
+    gl_FragColor = vec4(tint, fade * alpha);
+}"
+
+pub fn shade_fragment() -> str {
+    let source = SHADE_FRAGMENT_HEADER.clone()
+    source.push(sunlight.SAMPLE)
+    source.push(SHADE_FRAGMENT_MAIN)
+    source
+}
+
+/// Signed extent lets the hillside shader discard pixels already covered by the yard.
+priv fn receiver(light: sunlight.Light, half: f32, origin: math.Vec3, turn: math.Vec2, p: math.Vec3, extent: f32) -> scene.SceneLitVertex {
+    let d = p.sub(origin)
+    let xy = rotate(turn, d.truncate())
+    let k: f32 = 1.0 / (2.0 * half)
+    let cast = sunlight.project(xy.extend(d.z), light.sun).scale(k)
+    scene.SceneLitVertex {
+        x: p.x, y: p.y, z: p.z, u: xy.x * k + 0.5, v: xy.y * k + 0.5
+        nx: cast.x + 0.5, ny: cast.y + 0.5, nz: extent
+    }
+}
+
+pub fn shade_mesh(light: sunlight.Light, half: f32, origin: math.Vec3, yaw: f32, yard: f32, map: sim.Map, node: Option<u32>) -> Mesh {
+    let mesh = Mesh {}
+    let extent = yard / (2.0 * half)
+    let lift: f32 = if node.is_some() { 0.13 } else { 0.0 }
+    let turn = axis(-yaw)
+    let quad = [scene.SceneLitVertex { x: 0.0, y: 0.0 }; 4]
+    for i in 0..4 {
+        let p = origin.add(rotate(axis(yaw), CORNERS[i].scale(yard)).extend(lift))
+        quad[i] = receiver(light, half, origin, turn, p, -extent)
+    }
+    mesh.quad(quad)
+    if node is .Some(n) {
+        nearby_faces(map, n, half, { tri =>
+            for p in tri { mesh.push(receiver(light, half, origin, turn, p.add(math.Vec3.Z.scale(lift)), extent)) }
+        })
+    }
+    mesh
+}
+
+pub fn shade_bank(light: sunlight.Light, half: f32, origin: math.Vec3, yaw: f32, bank: [[math.Vec3; 3]]) -> Mesh {
+    let mesh = Mesh {}
+    let turn = axis(-yaw)
+    for tri in bank { for p in tri { mesh.push(receiver(light, half, origin, turn, p, 0.0)) } }
+    mesh
+}

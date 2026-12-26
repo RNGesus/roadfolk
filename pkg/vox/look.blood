@@ -1,0 +1,23 @@
+/// Face lighting and palette interpolation for the pixel atlas.
+namespace vox
+
+/// Brightness of a surface facing `n` (unit, outward): tops brightest, the left (+y) faces a
+/// little darker, the right (+x) faces darkest, blended smoothly for slanted and curved surfaces.
+pub fn face_light(n: [f32; 3]) -> f32 {
+    light_part(n[2], 1.0, 0.5) + light_part(n[1], 0.84, 0.75) + light_part(n[0], 0.68, 0.75)
+}
+
+priv fn light_part(v: f32, pos: f32, neg: f32) -> f32 { v * v * (if v > 0.0 { pos } else { neg }) }
+
+/// A colour between the shades of a material's ramp (`i` from 0 to `mat.shades() - 1`, clamped).
+pub fn ramp_at(mat: Mat, i: f32) -> [f32; 3] {
+    let last = mat.shades() - 1
+    let at = i.clamp(0.0, last.to_f32())
+    let a = at.floor().to_u64()
+    let f = at.fract()
+    let lo = mat.shade(a)
+    let hi = mat.shade(std.num.min(a + 1, last))
+    [mix_shade(lo[0], hi[0], f), mix_shade(lo[1], hi[1], f), mix_shade(lo[2], hi[2], f)]
+}
+
+priv fn mix_shade(a: u8, b: u8, f: f32) -> f32 { a.to_f32() * (1.0 - f) + b.to_f32() * f }

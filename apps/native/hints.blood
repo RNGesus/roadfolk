@@ -1,0 +1,133 @@
+/// What the tool in hand shows on the ground: where it can be used, and the road or building to be.
+namespace native
+
+priv const SPOT: scene.Rgba = scene.Rgba { r: 255, g: 230, b: 76, a: 178 }
+priv const PLAN: scene.Rgba = scene.Rgba { r: 255, g: 255, b: 153, a: 217 }
+priv const NO_WAY: scene.Rgba = scene.Rgba { r: 255, g: 76, b: 76, a: 178 }
+priv const ROOM: scene.Rgba = scene.Rgba { r: 255, g: 255, b: 255, a: 166 }
+
+/// Shapes wait until there are this many vertices, well within what one draw call can index.
+priv const PLENTY: u64 = 4000
+
+pub fn Frame.add_hints(mut f: Frame, g: Game) {
+    match g.tool {
+        .Inspect => {}
+        .Flag => f.add_flag_spots(g)
+        .Road => f.add_road_plan(g)
+        .Build(kind) => {
+            f.add_building_spots(g, kind)
+            f.add_footprint(g, kind)
+        }
+    }
+    f.under.take_shapes(mut f.shapes)
+}
+
+priv fn Frame.add_flag_spots(mut f: Frame, g: Game) {
+    let r = 2.2 * f.view.z()
+    for n in 0..g.world.map.len() {
+        let p = g.node_pos[n]
+        if !f.view.sees(p.x, p.y, 10.0) || !g.world.can_place_flag(n) { continue }
+        f.shapes.push_ellipse(f.view.to_screen(p), r, r, SPOT)
+        if f.shapes.vertices.len() > PLENTY { f.under.take_shapes(mut f.shapes) }
+    }
+}
+
+priv fn deposit_color(d: sim.Deposit, alpha: u8) -> scene.Rgba {
+    let c: (u8, u8, u8) = match d {
+        .Coal => (30, 30, 34)
+        .Iron => (190, 95, 60)
+        .Gold => (250, 205, 60)
+        .Granite => (225, 225, 230)
+        .Fish => (200, 235, 255)
+        .None => (0, 0, 0)
+    }
+    scene.Rgba { r: c.0, g: c.1, b: c.2, a: alpha }
+}
+
+/// What a building of this kind is after underground or in the water.
+priv fn wanted_deposit(kind: sim.BuildingKind) -> Option<sim.Deposit> {
+    match kind.job() {
+        .Mine { deposit, .. } => .Some(deposit)
+        .Field { task: .Fish, .. } => .Some(.Fish)
+        _ => .None
+    }
+}
+
+priv fn Frame.add_building_spots(mut f: Frame, g: Game, kind: sim.BuildingKind) {
+    let z = f.view.z()
+    let m: view sim.Map = g.world.map
+    let wanted = wanted_deposit(kind)
+    for n in 0..m.len() {
+        let p = g.node_pos[n]
+        if !f.view.sees(p.x, p.y, 10.0) { continue }
+        let at = f.view.to_screen(p)
+        let lies = m.resource[n]
+        if wanted.is_some() && lies.kind != .None && m.at(n) == .None {
+            let r = (1.0 + lies.amount.to_f32() * 0.22) * z
+            f.shapes.push_ellipse(at, r, r, deposit_color(lies.kind, if wanted == .Some(lies.kind) { 242 } else { 89 }))
+        }
+        if g.world.can_place(kind, n) { push_size_icon(mut f.shapes, at, z, kind.size()) }
+        if f.shapes.vertices.len() > PLENTY { f.under.take_shapes(mut f.shapes) }
+    }
+}
+
+/// A little house as large as what fits, or crossed tools for a mine.
+priv fn push_size_icon(mut m: scene.Mesh, p: math.Vec2, zoom: f32, size: sim.Size) {
+    let at: fn(math.Vec2, f32, f32) -> math.Vec2 = { p, x, y => math.Vec2 { x: p.x + x, y: p.y + y } }
+    if size == .Mine {
+        m.push_line(at(p, -3.5 * zoom, 0.0), at(p, 3.0 * zoom, -7.0 * zoom), 1.1 * zoom, ROOM)
+        m.push_line(at(p, 3.5 * zoom, 0.0), at(p, -3.0 * zoom, -7.0 * zoom), 1.1 * zoom, ROOM)
+        m.push_triangle(at(p, -5.0 * zoom, -5.0 * zoom), at(p, -zoom, -8.0 * zoom), at(p, -2.0 * zoom, -6.0 * zoom), ROOM)
+        return
+    }
+    let z = zoom * match size {
+        .Small | .Mine => 0.8f32
+        .Medium => 1.05f32
+        .Large | .Castle => 1.35f32
+    }
+    m.push_rect(p.x - 3.0 * z, p.y - 4.0 * z, 6.0 * z, 4.0 * z, ROOM)
+    m.push_triangle(at(p, -4.0 * z, -4.0 * z), at(p, 4.0 * z, -4.0 * z), at(p, 0.0, -8.0 * z), ROOM)
+    if size == .Large { m.push_rect(p.x + 3.5 * z, p.y - 3.0 * z, 3.0 * z, 3.0 * z, ROOM) }
+}
+
+/// The road that would be built to the node under the mouse, or a red line if there is no way.
+priv fn Frame.add_road_plan(mut f: Frame, g: Game) {
+    let .Some(from) = g.road_start else { return }
+    let .Some(to) = g.hover else { return }
+    if from == to { return }
+    let z = f.view.z()
+    let last = g.screen_of(from)
+    if g.world.find_road_path(from, to) is .Some(path) {
+        for n in path {
+            let next = g.screen_of(n)
+            f.shapes.push_line(last, next, 3.0 * z, PLAN)
+            f.shapes.push_ellipse(next, 1.5 * z, 1.5 * z, PLAN)
+            last = next
+        }
+    } else {
+        f.shapes.push_line(last, g.screen_of(to), 2.0 * z, NO_WAY)
+    }
+    f.plan.take_shapes(mut f.shapes)
+}
+
+priv const TAKEN: scene.Rgba = scene.Rgba { r: 190, g: 255, b: 150, a: 120 }
+priv const REFUSED: scene.Rgba = scene.Rgba { r: 255, g: 76, b: 76, a: 120 }
+
+/// The tiles the building in hand would take at the node under the mouse, and where its flag goes;
+/// red where it can't stand.
+priv fn Frame.add_footprint(mut f: Frame, g: Game, kind: sim.BuildingKind) {
+    let .Some(n) = g.hover else { return }
+    let .Some(site) = bake.footprint(g.world, kind, n) else { return }
+    let z = f.view.z()
+    for node in site.nodes { f.shapes.push_ellipse(g.screen_of(node), 9.0 * z, 5.0 * z, if site.allowed { TAKEN } else { REFUSED }) }
+    if site.allowed && site.entrance is .Some(gate) { f.shapes.push_ellipse(g.screen_of(gate), 3.5 * z, 2.2 * z, PLAN) }
+}
+
+/// The building in hand where it would stand.
+pub fn Frame.add_ghost(mut f: Frame, g: Game, art: Art) {
+    let .Build(kind) = g.tool else { return }
+    let .Some(n) = g.hover else { return }
+    if !g.world.can_place(kind, n) { return }
+    let .Some(image) = art.portrait(kind, g.world.hq_size()) else { return }
+    f.sprites.push_image(image, image.place(g.screen_of(n), f.view.z()), scene.Rgba { a: 153, ..scene.WHITE })
+}

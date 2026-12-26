@@ -1,0 +1,204 @@
+/// Worker poses and their tools, sampled by the game's pixel settler renderer.
+namespace vox
+
+/// What a worker does out of doors, each shown in `POSE_FRAMES` frames by `worker`.
+@derive(Copy, Eq, Hash, Show)
+pub enum Pose {
+    /// Swinging an axe at a tree.
+    Chop
+    /// Swinging a pick at stone.
+    Pick
+    /// Digging with a spade (planting a tree).
+    Dig
+    /// Holding a rod over the water.
+    Fish
+    /// Mowing grain with a scythe.
+    Reap
+    /// Scattering seed from a bag.
+    Sow
+    /// Drawing a bow.
+    Shoot
+}
+
+pub const POSES: [Pose; 7] = [.Chop, .Pick, .Dig, .Fish, .Reap, .Sow, .Shoot]
+
+/// Frames of each `Pose`.
+pub const POSE_FRAMES: u64 = 3
+
+/// The offset of a centered 4 × 4 settler in the 10 × 10 tool scene.
+pub const WORKER_OFFSET: f32 = 3.0
+
+/// The tools for this pose, along with the right and left grips and the stance (the feet's stride)
+/// in settler coordinates. The pixel renderer places its figure over the tools, facing +x.
+pub fn worker(pose: Pose, frame: u64) -> (Scene, [[f32; 3]; 2], f32) {
+    let s = Scene.new(10, 10, 11)
+    let f = frame % POSE_FRAMES
+    let (hands, stance) = match pose {
+        .Chop | .Pick => swing_tool(mut s, pose, f),
+        .Dig => dig(mut s, f),
+        .Fish => fish_with_rod(mut s, f),
+        .Reap => reap(mut s, f),
+        .Sow => sow(mut s, f),
+        .Shoot => shoot(mut s, f),
+    }
+    (s, hands, stance)
+}
+
+/// A point in settler coordinates, moved to the tool scene.
+priv fn by_settler(p: [f32; 3]) -> [f32; 3] { [p[0] + WORKER_OFFSET, p[1] + WORKER_OFFSET, p[2]] }
+
+/// `h` moved `k` along `u`, keeping its y: the tools swing upright, in the x-z plane.
+priv fn along(h: [f32; 3], u: [f32; 3], k: f32) -> [f32; 3] { [h[0] + u[0] * k, h[1], h[2] + u[2] * k] }
+
+priv fn mix3(a: [f32; 3], b: [f32; 3], k: f32) -> [f32; 3] {
+    [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k]
+}
+
+/// An axe or a pick on its swing.
+priv fn swing_tool(mut s: Scene, pose: Pose, f: u64) -> ([[f32; 3]; 2], f32) {
+    // Keep the grips in front of the face even on the backswing.
+    // Swing the blade overhead, then forward and down to strike.
+    let (h, u): ([f32; 3], [f32; 3]) = match f {
+        0 => ([3.68, 2.0, 7.10], [-0.6, 0.0, 0.8]),
+        1 => ([3.72, 2.0, 6.48], [0.5, 0.0, 0.87]),
+        _ => ([3.64, 2.0, 3.58], [0.82, 0.0, -0.57]),
+    }
+    let head = along(h, u, 2.4)
+    s.rod(.Beam, by_settler(along(h, u, -0.92)), by_settler(head), 0.22)
+    s.tone(2)
+    // The cutting edge leads the swing: perpendicular to the haft, ahead of it.
+    let e = [u[2], 0.0, -u[0]]
+    if pose == .Chop {
+        s.obox(.Iron, by_settler(along(head, e, 0.3)), u, [0.42, 0.13, 0.66], 0.0)
+        s.tone(2)
+    } else {
+        for k in [1.0f32, -1.0] {
+            let tip = [head[0] + e[0] * 1.15 * k - u[0] * 0.3, head[1], head[2] + e[2] * 1.15 * k - u[2] * 0.3]
+            s.rod(.Iron, by_settler(head), by_settler(tip), 0.19)
+            s.tone(1)
+        }
+    }
+    ([[h[0], 1.85, h[2]], [h[0] - u[0] * 0.65, 2.15, h[2] - u[2] * 0.65]], 0.18)
+}
+
+/// The blade in the ground, levering, lifting a clod.
+priv fn dig(mut s: Scene, f: u64) -> ([[f32; 3]; 2], f32) {
+    let (top, blade): ([f32; 3], [f32; 3]) = match f {
+        0 => ([3.76, 2.1, 5.34], [4.4, 2.0, 0.7]),
+        1 => ([3.40, 2.1, 4.98], [4.8, 2.0, 0.9]),
+        _ => ([3.55, 2.0, 4.0], [5.5, 2.0, 2.4]),
+    }
+    let down = sub3(blade, top)
+    let u = div3(down, dot(down, down).sqrt().max(0.000001))
+    s.rod(.Beam, by_settler(top), by_settler(blade), 0.2)
+    s.tone(2)
+    s.rod(.Beam, by_settler(mix3(top, blade, -0.08)), by_settler([top[0], top[1] + 0.001, top[2] + 0.05]), 0.28)
+    s.tone(1)
+    s.obox(.Iron, by_settler(along(blade, u, 0.45)), u, [0.62, 0.52, 0.1], 0.0)
+    s.tone(2)
+    if f > 0 {
+        let clod = along(blade, u, 0.5)
+        s.ellipsoid(.Dirt, by_settler([clod[0], clod[1], clod[2] + 0.3]), [0.4, 0.38, 0.28])
+        s.tone(0)
+    }
+    ([mix3(top, blade, 0.05), mix3(top, blade, 0.4)], 0.4)
+}
+
+priv fn fish_with_rod(mut s: Scene, f: u64) -> ([[f32; 3]; 2], f32) {
+    let butt: [f32; 3] = [2.3, 2.1, 3.3]
+    let tip: [f32; 3] = match f {
+        0 => [6.2, 2.2, 7.4],
+        1 => [6.3, 2.2, 6.9],
+        _ => [6.1, 2.2, 7.7],
+    }
+    s.rod(.Beam, by_settler(butt), by_settler(tip), 0.15)
+    s.tone(1)
+    s.rod(.Plaster, by_settler(tip), by_settler([tip[0] + 0.4, 2.2, 0.05]), 0.1)
+    s.tone(2)
+    ([mix3(butt, tip, 0.12), mix3(butt, tip, 0.3)], 0.25)
+}
+
+/// A point swung about the settler's middle by the angle whose sine and cosine are `swing`.
+priv fn swung(p: [f32; 3], swing: (f32, f32)) -> [f32; 3] {
+    let (sin, cos) = swing
+    let dx = p[0] - 2.0
+    let dy = p[1] - 2.0
+    [2.0 + dx * cos - dy * sin, 2.0 + dx * sin + dy * cos, p[2]]
+}
+
+/// The scythe swung about the body from the right to the left.
+priv fn reap(mut s: Scene, f: u64) -> ([[f32; 3]; 2], f32) {
+    let swing = sin_cos(match f {
+        0 => -0.75,
+        1 => 0.0,
+        _ => 0.75,
+    })
+    let top: [f32; 3] = [2.4, 1.4, 4.8]
+    let foot: [f32; 3] = [4.4, 2.5, 0.7]
+    let handle = swung([3.4, 2.6, 3.3], swing)
+    s.rod(.Beam, by_settler(swung(top, swing)), by_settler(swung(foot, swing)), 0.19)
+    s.tone(2)
+    s.rod(.Beam, by_settler(swung(mix3(top, foot, 0.45), swing)), by_settler(handle), 0.15)
+    s.tone(1)
+    // The blade runs off to the left of the snath, along the ground, curving back.
+    let tip = swung([3.6, 5.75, 0.48], swing)
+    let mid = swung([4.5, 3.95, 0.55], swing)
+    s.bar(.Iron, by_settler(swung(foot, swing)), by_settler(mid), 0.45, 0.1)
+    s.tone(3)
+    s.bar(.Iron, by_settler(mid), by_settler(tip), 0.32, 0.1)
+    s.tone(3)
+    ([swung(mix3(top, foot, 0.1), swing), handle], 0.22)
+}
+
+/// The seed bag on the right hip; the left hand casts in an arc.
+priv fn sow(mut s: Scene, f: u64) -> ([[f32; 3]; 2], f32) {
+    s.ellipsoid(.Canvas, by_settler([2.3, 0.55, 3.0]), [0.6, 0.45, 0.7])
+    s.tone(1)
+    s.rod(.Bark, by_settler([2.3, 0.7, 3.6]), by_settler([2.0, 3.0, 5.0]), 0.06)
+    s.tone(0)
+    let hand: [f32; 3] = match f {
+        0 => [1.2, 3.6, 3.1],
+        1 => [3.0, 3.7, 3.9],
+        _ => [3.6, 4.2, 5.0],
+    }
+    if f == 2 {
+        for k in 0..7i32 {
+            let dx = (k % 3).to_f32() * 0.55
+            let dy = (k / 3).to_f32() * 0.5
+            let dz = (-(k % 4)).to_f32() * 0.45
+            s.ellipsoid(.Grain, by_settler([4.2 + dx, 4.0 + dy, 4.6 + dz]), [0.17, 0.17, 0.17])
+            s.tone(2)
+        }
+    }
+    ([[2.3, 0.9, 3.4], hand], if f == 1 { 0.6 } else { -0.3 })
+}
+
+/// Bow held out in the left hand, the right drawing the string to the chin.
+priv fn shoot(mut s: Scene, f: u64) -> ([[f32; 3]; 2], f32) {
+    let grip: [f32; 3] = [4.95, 2.1, 5.0]
+    let upper: [f32; 3] = [4.12, 2.1, 7.5]
+    let lower: [f32; 3] = [4.12, 2.1, 2.5]
+    for (mid, end) in [([4.8f32, 2.1, 6.3], upper), ([4.8, 2.1, 3.7], lower)] {
+        s.rod(.Bark, by_settler(grip), by_settler(mid), 0.17)
+        s.tone(1)
+        s.rod(.Bark, by_settler(mid), by_settler(end), 0.14)
+        s.tone(1)
+    }
+    let draw: [f32; 3] = match f {
+        0 => [3.65, 2.1, 5.0],
+        1 => [2.75, 2.1, 5.1],
+        _ => [4.08, 2.1, 5.0],
+    }
+    s.rod(.Plaster, by_settler(upper), by_settler(draw), 0.06)
+    s.tone(2)
+    s.rod(.Plaster, by_settler(draw), by_settler(lower), 0.06)
+    s.tone(2)
+    if f < 2 {
+        s.rod(.Beam, by_settler(draw), by_settler([5.84, 2.1, 5.0]), 0.12)
+        s.tone(2)
+        s.ellipsoid(.Iron, by_settler([5.95, 2.1, 5.0]), [0.26, 0.13, 0.13])
+        s.tone(2)
+    }
+    let back: [f32; 3] = if f == 2 { [2.2, 2.3, 5.3] } else { draw }
+    ([back, grip], 0.22)
+}

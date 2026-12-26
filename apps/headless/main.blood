@@ -1,0 +1,132 @@
+/// `rf-headless`: runs the economy without any graphics and prints what it makes per in-game minute,
+/// as `roadfolk --headless` does.
+namespace headless
+
+const USAGE: str = """
+    Usage: rf-headless [--seed TEXT] [--map-size 64|96|128] [--minutes N] [--demo [SCENARIO]] [--sim-only]
+
+      --seed TEXT       Start on a map seeded by a number or word (default: 42)
+      --map-size SIZE   Side of the map in nodes: 64, 96 or 128 (default: 64)
+      --minutes N       Set report length in game minutes (default: 20)
+      --demo SCENARIO   economy (default), disconnected, long-road, bottleneck or shortage
+      --sim-only        Time the simulation alone, without the transport observer
+      --help            Print this help
+
+    """
+
+pub struct Args {
+    pub seed: str = "42"
+    pub map_size: u32 = 64
+    pub minutes: u32 = 20
+    pub scenario: sim.scenario.Scenario = .Economy
+    pub sim_only: bool = false
+    pub help: bool = false
+}
+
+/// A command line that doesn't make sense, with what to tell the user.
+pub struct BadArgs { pub why: str }
+
+priv fn value_of(args: [str], i: u64) -> str fails { BadArgs } {
+    if i + 1 >= args.len() || args[i + 1].starts_with("--") { fail BadArgs { why: "${args[i]} needs a value" } }
+    args[i + 1].clone()
+}
+
+pub fn parse_args(args: [str]) -> Args fails { BadArgs } {
+    let out = Args {}
+    let i: u64 = 0
+    while i < args.len() {
+        let arg = args[i].clone()
+        i += 1
+        match arg {
+            "--help" | "-h" => { out.help = true }
+            // The whole program is headless; accepted so the game's own command line works here.
+            "--headless" => {}
+            "--sim-only" => { out.sim_only = true }
+            "--seed" => {
+                out.seed = value_of(args, i - 1)?
+                i += 1
+            }
+            "--map-size" => {
+                let text = value_of(args, i - 1)?
+                out.map_size = std.num.parse_u32(text) ?? 0
+                let known = false
+                for size in sim.MAP_SIZES { known = known || size == out.map_size }
+                if !known { fail BadArgs { why: "--map-size must be 64, 96 or 128, not $text" } }
+                i += 1
+            }
+            "--minutes" => {
+                let text = value_of(args, i - 1)?
+                out.minutes = std.num.parse_u32(text) ?? 0
+                if out.minutes == 0 { fail BadArgs { why: "--minutes must be a whole number from 1, not $text" } }
+                i += 1
+            }
+            "--demo" => {
+                // The name is optional: a bare --demo is the default economy.
+                if i >= args.len() || args[i].starts_with("--") { continue }
+                let .Some(s) = sim.scenario.Scenario.parse(args[i]) else {
+                    fail BadArgs { why: "unknown scenario ${args[i]} (expected: economy, disconnected, long-road, bottleneck, shortage)" }
+                }
+                out.scenario = s
+                i += 1
+            }
+            _ => fail BadArgs { why: "unknown option $arg" }
+        }
+    }
+    out
+}
+
+/// A seed typed by a person: a number as it is, else a hash of the text, ignoring case and outer
+/// spaces.
+pub fn seed_from_text(text: str) -> u64 {
+    let t = text.trim()
+    let digits = if t.starts_with("+") { t[1..].clone() } else { t.clone() }
+    let number = !digits.is_empty()
+    for b in std.bytes.of_str(digits) {
+        if b < '0' || b > '9' { number = false }
+    }
+    let hash = sim.fnv_bytes(std.bytes.of_str(std.text.lower(t)))
+    if number { std.num.parse_u64(digits) ?? hash } else { hash }
+}
+
+priv fn run(args: Args) needs { std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let w = sim.World.with_size(seed_from_text(args.seed), args.map_size)
+    let built = sim.scenario.build_scenario(mut w, args.scenario)
+    std.sys.Stdio.write_out(sim.report.intro_line(w, args.scenario.title(), built.len()))?
+    std.sys.Stdio.write_out(sim.report.header_line())?
+    let metrics = sim.TransportMetrics.new(w)
+    let start = std.sys.Clock.now()
+    for minute in 1..=args.minutes {
+        if args.sim_only {
+            for _ in 0..sim.report.TICKS_PER_MINUTE { w.tick() }
+        } else {
+            for _ in 0..sim.report.TICKS_PER_MINUTE {
+                w.tick()
+                metrics.observe(w)
+            }
+        }
+        std.sys.Stdio.write_out(sim.report.minute_line(w, minute))?
+    }
+    let elapsed = std.sys.Clock.now() - start
+    if !args.sim_only { std.sys.Stdio.write_out(sim.report.transport_lines(w, metrics.summary(w)))? }
+    let ticks = args.minutes.to_u64() * sim.report.TICKS_PER_MINUTE.to_u64()
+    std.sys.Stdio.write_out(sim.report.speed_line(w, ticks, elapsed))?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            let args = parse_args(std.os.args())?
+            if args.help { std.sys.Stdio.write_out(USAGE)? } else { run(args)? }
+            0
+        } catch {
+            BadArgs { why } => {
+                std.sys.Stdio.eprintln("rf-headless: $why\n$USAGE")
+                2
+            }
+            std.sys.IoError { path, .. } => {
+                std.sys.Stdio.eprintln("rf-headless: can't write the report $path")
+                1
+            }
+        }
+    }
+}

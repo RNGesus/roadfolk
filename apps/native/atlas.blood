@@ -1,0 +1,77 @@
+/// Puts many pictures on one sheet, whenever they turn up. What stands on the map overlaps back to
+/// front in any mix of pictures, and with a texture each every change of picture would end a draw.
+namespace native
+
+/// Pixels kept clear round every picture, filled with its own edge. A picture then samples exactly as
+/// one clamped at its edge would, down to an eighth of its size; below that a sprite is a few pixels.
+pub const GUTTER: u32 = 8
+
+/// Where a picture lies, its gutter not counted, in pixels.
+@derive(Copy, Eq, Show)
+pub struct Slot {
+    pub x: u32
+    pub y: u32
+    pub w: u32
+    pub h: u32
+}
+
+/// A row of pictures: its top and height, and where the next one goes.
+@derive(Copy)
+priv struct Shelf {
+    y: u32
+    h: u32
+    x: u32
+}
+
+pub struct Shelves {
+    pub width: u32
+    pub height: u32
+    priv shelves: Vec<Shelf> = []
+    /// Where the next shelf starts.
+    priv top: u32 = 0
+}
+
+/// Finds room for a picture: on the shelf that fits it best, or on one of its own if that would waste
+/// more than a quarter of the shelf's height. `None` once the sheet is full.
+pub fn Shelves.place(mut s: Shelves, w: u32, h: u32) -> Option<Slot> {
+    let wide = w + 2 * GUTTER
+    let high = h + 2 * GUTTER
+    let best: Option<u64> = .None
+    for i in 0..s.shelves.len() {
+        let shelf = s.shelves[i]
+        if shelf.h < high || shelf.x + wide > s.width { continue }
+        if best is .Some(b) && s.shelves[b].h <= shelf.h { continue }
+        best = .Some(i)
+    }
+    let has_room = wide <= s.width && s.top + high <= s.height
+    let is_snug = best is .Some(b) && s.shelves[b].h * 3 <= high * 4
+    if has_room && !is_snug {
+        best = .Some(s.shelves.len())
+        s.shelves.push(Shelf { y: s.top, h: high, x: 0 })
+        s.top += high
+    }
+    let .Some(i) = best else { return .None }
+    let slot = Slot { x: s.shelves[i].x + GUTTER, y: s.shelves[i].y + GUTTER, w, h }
+    s.shelves[i].x += wide
+    .Some(slot)
+}
+
+pub fn Shelves.uv(s: Shelves, slot: Slot) -> (f32, f32, f32, f32) {
+    let w = s.width.to_f32()
+    let h = s.height.to_f32()
+    (slot.x.to_f32() / w, slot.y.to_f32() / h, (slot.x + slot.w).to_f32() / w, (slot.y + slot.h).to_f32() / h)
+}
+
+/// Replaces `out` with the picture and its gutter, into which its edges are drawn out.
+pub fn pad(w: u32, h: u32, rgba: [u8], mut out: Vec<u8>) {
+    let g = GUTTER.to_u64()
+    let row = w.to_u64() * 4
+    out.clear()
+    out.reserve((row + 8 * g) * (h.to_u64() + 2 * g))
+    for y in 0..h.to_u64() + 2 * g {
+        let from = std.num.min(y.saturating_sub(g), h.to_u64() - 1) * row
+        for _ in 0..g { out.push_bytes(rgba[from..from + 4]) }
+        out.push_bytes(rgba[from..from + row])
+        for _ in 0..g { out.push_bytes(rgba[from + row - 4..from + row]) }
+    }
+}

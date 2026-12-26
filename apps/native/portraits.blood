@@ -1,0 +1,167 @@
+/// Walk inspections share the live scene's mesh cache, lighting and multisampled target.
+/// A montage changes the viewport between draws and resolves the image just once.
+namespace native
+
+priv const SIDES: [str; 4] = ["front, as the map sees it", "right side (+y) and back", "back", "left side (+x) and rear"]
+priv const ANIMAL_VIEWS: [(str, pixfolk.AnimalKind, u64); 9] = [
+    ("stag", .Stag, walk.STAND), ("doe", .Deer, walk.STAND),
+    ("grazingstag", .Stag, vox.GRAZE), ("grazingdoe", .Deer, vox.GRAZE),
+    ("packdonkey", .PackDonkey, walk.STAND), ("donkey", .Donkey, walk.STAND),
+    ("foal", .Foal, walk.STAND), ("pig", .Pig, walk.STAND), ("piglet", .Piglet, walk.STAND),
+]
+
+priv fn three(n: u32) -> str { if n < 10 { "00$n" } else if n < 100 { "0$n" } else { "$n" } }
+
+pub fn Stage.overlay(st: Stage, b: Batch) needs { platform.Gpu } fails { platform.Error } {
+    let (w, h) = st.ctx.window_size()
+    let view = scene.View { screen_w: w.to_f32(), screen_h: h.to_f32() }
+    let p = st.studio.pipeline.sheets
+    st.ctx.set_depth_state(false, false)
+    st.ctx.set_cull_mode(.None)
+    st.ctx.set_blend_mode(.Alpha)
+    bind_sheets(st.ctx, st.studio)
+    bind_live(st.ctx, st.studio.live_body)
+    st.ctx.use_shader(p.shader)
+    st.ctx.set_uniform_mat4(p.projection, view.screen_matrix())
+    draw_batch(st.ctx, b)?
+}
+
+priv const PAPER: math.Vec3 = math.Vec3 { x: 204.0, y: 219.0, z: 212.0 }
+
+pub fn Stage.start_portrait(st: Stage, paper: math.Vec3 = PAPER) -> Layer needs { platform.Gpu } fails { platform.Error } {
+    let layer = fit_layers(st.ctx, st.studio.kept.layers)?.scene
+    st.ctx.bind_render_target(layer.target)?
+    st.ctx.clear(paper.x / 255.0, paper.y / 255.0, paper.z / 255.0, 1.0)
+    layer
+}
+
+pub fn Stage.end_portrait(st: Stage, target: Layer, labels: Batch) needs { platform.Gpu } fails { platform.Error } {
+    st.ctx.resolve_msaa(target.target, target.target, target.w, target.h)?
+    st.ctx.bind_render_target(platform.SCREEN)?
+    st.studio.pipeline.stamp(st.ctx, target.texture)?
+    st.overlay(labels)?
+}
+
+pub fn Stage.panel(mut st: Stage, s: walk.WalkScene, move view: walk.WalkFrame, grid: u32, i: u32) needs { platform.Gpu } fails { platform.Error } {
+    let (w, h) = st.ctx.window_size()
+    let col = i % grid
+    let row = grid - 1 - i / grid
+    let x = w * col / grid
+    let y = h * row / grid
+    st.view_at(s, move view, x, y, w * (col + 1) / grid - x, h * (row + 1) / grid - y)?
+}
+
+/// Draws into a part of the bound target, whose bottom left corner is `x`, `y`.
+pub fn Stage.view_at(mut st: Stage, s: walk.WalkScene, move view: walk.WalkFrame, x: u32, y: u32, w: u32, h: u32) needs { platform.Gpu } fails { platform.Error } {
+    st.ctx.set_viewport(x.to_i32(), y.to_i32(), w, h)
+    let f = Frame.new()
+    st.studio.trails[0].ready(st.ctx, s, view)?
+    f.add_walk(move view)
+    if f.walk is .Some(frame) { st.studio.trails[0].draw(st.ctx, frame, f)? }
+}
+
+/// The white cross between the four views of a montage.
+priv fn quarter(mut b: Batch, size: math.Vec2) {
+    fill(mut b, Rect { x: size.x * 0.5 - 1.0, y: 0.0, w: 2.0, h: size.y }, scene.WHITE)
+    fill(mut b, Rect { x: 0.0, y: size.y * 0.5 - 1.0, w: size.x, h: 2.0 }, scene.WHITE)
+}
+
+pub fn Stage.write_view(st: Stage, dir: str, file: str) needs { platform.Gpu, std.sys.Fs, std.sys.Stdio } fails { platform.Error, image.Error, std.sys.IoError } {
+    let path = std.path.join(dir, "$file.png")
+    st.save_picture(path)?
+    std.sys.Stdio.write_out("$path\n")?
+}
+
+@derive(Copy)
+priv enum Subject { Building(sim.BuildingKind), Animal(u64), Grove(bool) }
+
+priv fn Subject.view(subject: Subject, mut s: walk.WalkScene, world: sim.World, size: math.Vec2, angle: f32, pose: walk.Portrait, i: u32, sculpt: bool) -> walk.WalkFrame fails { BadScene } {
+    match subject {
+        .Building(kind) => {
+            let .Some(frame) = s.portrait(world, kind, angle, size, pose) else { fail BadScene { why: "no walk portrait for $kind" } }
+            frame
+        }
+        .Animal(index) => {
+            let (_, kind, frame) = ANIMAL_VIEWS[index]
+            s.animal_portrait(kind, frame, angle, size, world.tick, sculpt)
+        }
+        .Grove(fields) => {
+            let mode: walk.Grove = if fields { .Fields { against: i % 2 == 1, close: i >= 2 } } else {
+                [walk.Grove.Eye, .Map, .Trees, .Stones][i.to_u64()]
+            }
+            s.grove(mode, size)
+        }
+    }
+}
+
+priv const INK: scene.Rgba = scene.Rgba { r: 0, g: 0, b: 0 }
+
+pub fn Stage.portraits(mut st: Stage, mut s: walk.WalkScene, world: sim.World, args: contracts.Args, dir: str) needs { platform.Gpu, std.sys.Fs, std.sys.Stdio } fails { platform.Error, image.Error, std.sys.IoError, BadScene } {
+    std.sys.Fs.make_dir_all(dir)?
+    let size = math.Vec2.new(args.width.to_f32(), args.height.to_f32())
+    let subjects: Vec<(str, Subject)> = []
+    if args.nature {
+        let target = st.start_portrait()?
+        let close = s.grove(.Close, size)
+        st.panel(s, move close, 1, 0)?
+        st.end_portrait(target, Batch {})?
+        st.write_view(dir, "trees")?
+        subjects = [("nature", .Grove(false)), ("fields", .Grove(true))]
+    } else if args.animals {
+        for i in 0..ANIMAL_VIEWS.len() { subjects.push((ANIMAL_VIEWS[i].0.clone(), .Animal(i))) }
+    } else {
+        let kinds = if args.kinds.is_empty() { sim.KINDS.to_vec() } else { args.kinds.clone() }
+        for kind in kinds { subjects.push((kind.name(), .Building(kind))) }
+    }
+    let aloft = false
+    for (name, subject) in subjects {
+        let slug = std.text.lower(name.replace(" ", ""))
+        if args.debug_parts && subject is .Building(k) && !s.models.prepare_parts(k, s.hq_size) {
+            fail BadScene { why: "no part colours for $k" }
+        }
+        if args.turntable is .Some(count) {
+            for i in 0..count {
+                let target = st.start_portrait()?
+                let angle = std.f32.PI / 4.0 + std.f32.TAU * i.to_f32() / count.to_f32()
+                let frame = subject.view(mut s, world, size, angle, .Turntable, i, args.sculpts)?
+                st.panel(s, move frame, 1, 0)?
+                st.end_portrait(target, Batch {})?
+                st.write_view(dir, "${slug}-${three(count)}-${three(i)}")?
+            }
+            continue
+        }
+        let target = st.start_portrait()?
+        let half = size.scale(0.5)
+        let labels = Batch {}
+        for i in 0u32..4 {
+            let angle = std.f32.PI * (0.25 + 0.5 * i.to_f32())
+            let frame = subject.view(mut s, world, half, angle, .Lineup(aloft), i, args.sculpts)?
+            st.panel(s, move frame, 2, i)?
+            if subject is .Building(.Mill) { aloft = true }
+            let label = match subject {
+                .Grove(false) => ["from the eye", "from above, as the map", "trees, close", "stones, close"][i.to_u64()]
+                .Grove(true) => ["fields, sun behind", "fields, against the sun", "close, sun behind", "close, against the sun"][i.to_u64()]
+                _ => SIDES[i.to_u64()]
+            }
+            let scale = std.f32.min(1.0, (half.x - 24.0) / text_width(label, 1.0))
+            write(mut labels, label, (i % 2).to_f32() * half.x + 12.0, (i / 2).to_f32() * half.y + 19.0, scale, INK)
+        }
+        quarter(mut labels, size)
+        if subject is .Building(_) { write_sized(mut labels, name, 12.0, size.y - 14.0, 26.0, INK) }
+        st.end_portrait(target, labels)?
+        st.write_view(dir, slug)?
+    }
+}
+
+pub fn Stage.animal_sheet(mut st: Stage, mut s: walk.WalkScene, tick: u64, sculpt: bool, angle: f32) needs { platform.Gpu } fails { platform.Error } {
+    let target = st.start_portrait()?
+    let size = math.Vec2.new(target.w.to_f32(), target.h.to_f32()).scale(1.0 / 3.0)
+    let labels = Batch {}
+    for i in 0..ANIMAL_VIEWS.len() {
+        let (name, kind, pose) = ANIMAL_VIEWS[i]
+        let frame = s.animal_portrait(kind, pose, angle, size, tick, sculpt)
+        st.panel(s, move frame, 3, i.to_u32())?
+        write_sized(mut labels, name, (i % 3).to_f32() * size.x + 8.0, (i / 3).to_f32() * size.y + 20.0, 16.0, INK)
+    }
+    st.end_portrait(target, labels)?
+}

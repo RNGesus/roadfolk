@@ -1,0 +1,208 @@
+/// Placing models without a dependency on the walk renderer. World coordinates
+/// are east, north, up. The sim owns the reserved tiles and portal unlocks.
+namespace live3d
+
+pub const MODEL_YAW: f32 = -3.0 * (std.f32.PI / 4.0)
+priv const LANDMARK_STEP: f32 = 18.0
+priv const LANDMARK_ROW: f32 = LANDMARK_STEP * 0.8660254
+
+priv fn landmark_point(map: sim.Map, n: u32) -> math.Vec3 {
+    let (x, y) = map.xy(n)
+    math.Vec3.new(
+        (x.to_f32() + (y % 2).to_f32() * 0.5) * LANDMARK_STEP,
+        -y.to_f32() * LANDMARK_ROW,
+        map.height[n].to_f32() * 1.3,
+    )
+}
+
+/// Walk base and absolute yaw. The harbour's +X faces water. Count two-hop
+/// paths separately so nearby shores get the same weight as in Rust.
+pub fn ruin_place(map: sim.Map, ruin: sim.Ruin) -> (math.Vec3, f32) {
+    let c = landmark_point(map, ruin.node)
+    let low = c.z
+    let yaw = MODEL_YAW
+    let adjacent = map.neighbors(ruin.node)
+    for n in adjacent.items() {
+        if map.terrain[n] != .Water { low = std.f32.min(low, landmark_point(map, n).z) }
+    }
+    if ruin.kind == .HarbourLight {
+        let wet = math.Vec2.ZERO
+        for n in ruin.footprint {
+            if map.terrain[n] == .Water { wet = wet.add(unit2(landmark_point(map, n).sub(c).truncate())) }
+        }
+        for m in adjacent.items() {
+            let outer = map.neighbors(m)
+            for n in outer.items() {
+                if map.terrain[n] == .Water { wet = wet.add(unit2(landmark_point(map, n).sub(c).truncate())) }
+            }
+        }
+        yaw = to_angle(wet)
+    }
+    (c.truncate().extend(std.f32.max(low, c.z - 2.6)), yaw)
+}
+
+pub fn map_turn(map: sim.Map, ruin: sim.Ruin) -> f32 {
+    if ruin.kind == .HarbourLight { ruin_place(map, ruin).1 - MODEL_YAW } else { 0.0 }
+}
+
+pub fn ruin_colliders(map: sim.Map, ruin: sim.Ruin) -> Vec<(math.Vec2, f32)> {
+    let (base, yaw) = ruin_place(map, ruin)
+    let turn = from_angle(yaw)
+    mapped(colliders(ruin.kind), { circle => (base.truncate().add(rotate2(turn, circle.0)), circle.1) })
+}
+
+pub fn landmark_frame(base: math.Vec3, yaw: f32) -> math.Mat4 {
+    math.Mat4.from_translation(base).mul(math.Mat4.from_rotation_z(yaw))
+}
+
+priv fn bob_height(bob: (f32, f32), phase: f32, seconds: f32) -> f32 {
+    bob.0 * (std.f32.TAU * (seconds / bob.1 + phase)).sin()
+}
+
+pub fn Floating.transform(piece: Floating, frame: math.Mat4, seconds: f32) -> math.Mat4 {
+    let rise = bob_height(piece.bob, piece.phase, seconds)
+    frame.mul(landmark_frame(piece.pivot.add(math.Vec3.Z.scale(rise)), piece.turn * seconds))
+        .mul(math.Mat4.from_translation(piece.pivot.neg()))
+}
+
+pub fn MapEffects.lift(fx: MapEffects, i: u64, seconds: f32, zoom: f32) -> f32 {
+    let (_, bob, phase) = fx.pieces[i]
+    -bob_height(bob, phase, seconds) * 0.866 * (UNIT * zoom)
+}
+
+/// Project an already map-scaled point relative to the sprite's node.
+pub fn landmark_screen(p: math.Vec3, zoom: f32) -> math.Vec2 {
+    math.Vec2.new((p.y - p.x) * 0.70710677, (p.x + p.y) * 0.5 * 0.70710677 - p.z * 0.866).scale(UNIT * zoom)
+}
+
+/// The seal may be inset from the reserved arch node. Reuse its triangle's
+/// barycentric weights for both terrain height and map screen placement.
+priv fn landmark_face(map: sim.Map, p: math.Vec2) -> Option<[(u32, f32); 3]> {
+    let row = -p.y / LANDMARK_ROW
+    if row < 0.0 || row >= map.h.to_f32() - 1.0 { return .None }
+    let y = row.floor().to_u32()
+    let v = row.fract()
+    let odd = y % 2 == 1
+    let col = p.x / LANDMARK_STEP - 0.5 * if odd { 1.0 - v } else { v }
+    if col < 0.0 || col >= map.w.to_f32() - 1.0 { return .None }
+    let u = col.fract()
+    let a = map.node(col.floor().to_u32(), y)
+    let (b, c, d) = (a + 1, a + map.w, a + map.w + 1)
+    if odd && u > v { .Some([(a, 1.0 - u), (b, u - v), (d, v)]) }
+    else if odd { .Some([(a, 1.0 - v), (c, v - u), (d, u)]) }
+    else if u + v < 1.0 { .Some([(a, 1.0 - u - v), (b, u), (c, v)]) }
+    else { .Some([(b, 1.0 - v), (c, 1.0 - u), (d, u + v - 1.0)]) }
+}
+
+priv fn landmark_surface(map: sim.Map, p: math.Vec2) -> Option<(f32, bool)> {
+    let .Some(tri) = landmark_face(map, p) else { return .None }
+    let land: f32 = 0.0
+    let water = std.f32.MIN
+    for (n, weight) in tri {
+        let z = landmark_point(map, n).z
+        if map.terrain[n] == .Water {
+            let w = z - 0.25
+            water = if water == std.f32.MIN { w } else { std.f32.min(water, w) }
+            land += (z - 1.3) * weight
+        } else {
+            land += z * weight
+        }
+    }
+    .Some((land, land < water))
+}
+
+@derive(Copy)
+pub struct PortalMarker {
+    pub portal: sim.Portal
+    pub art: PortalArt
+    pub arch: u32
+    pub front: u32
+    pub at: math.Vec3
+    pub yaw: f32
+}
+
+pub fn PortalMarker.screen(marker: PortalMarker, map: sim.Map, project: u32 -> math.Vec2) -> math.Vec2 {
+    let .Some(tri) = landmark_face(map, marker.at.truncate()) else { return project(marker.arch) }
+    let result = math.Vec2.ZERO
+    for (n, weight) in tri { result = result.add(project(n).scale(weight)) }
+    result
+}
+
+/// The walk draws the returned geometry in the house frame at marker.at.
+pub fn PortalMarker.geometry(marker: PortalMarker, map: sim.Map) -> Geo {
+    let turn = from_angle(marker.yaw)
+    let geo = marker.art.geometry({ p =>
+        let at = marker.at.truncate().add(rotate2(turn, p))
+        if landmark_surface(map, at) is .Some((z, _)) { z - marker.at.z } else { 0.0 }
+    })
+    geo.transform(marker.yaw - MODEL_YAW, math.Vec3.ZERO)
+    geo
+}
+
+priv fn portal_anchor(world: sim.World, portal: sim.Portal, arch: u32, out: math.Vec2) -> math.Vec3 {
+    let base = landmark_point(world.map, arch)
+    let dir = unit2(out)
+    let inset: f32 = match portal {
+        .Headquarters { .. } => std.f32.max(out.length() - if world.hq_size() == .Castle { 31.0 } else { 23.0 }, 0.0)
+        .Ruin { node } => {
+            let .Some(ruin) = world.ruins.at(node) else { return base }
+            let limit = LANDMARK_STEP - 0.5
+            for (p, r) in ruin_colliders(world.map, ruin) {
+                let delta = base.truncate().sub(p)
+                let half_sq = square(r + 5.5) - square(perp_dot(delta, dir))
+                if half_sq > 0.0 && delta.dot(dir) > 0.0 {
+                    limit = std.f32.min(limit, delta.dot(dir) - half_sq.sqrt())
+                }
+            }
+            let spot = base.truncate().sub(dir.scale(limit))
+            let adjacent = world.map.neighbors(arch)
+            for n in adjacent.items() {
+                if world.map.at(n) != .None && landmark_point(world.map, n).truncate().distance(spot) < 13.0 {
+                    limit = std.f32.min(limit, 4.0)
+                }
+            }
+            std.f32.max(limit, 0.0)
+        }
+    }
+    let point = base.truncate().sub(dir.scale(inset))
+    if landmark_surface(world.map, point) is .Some((z, false)) { point.extend(z) } else { base }
+}
+
+priv fn add_marker(mut markers: Vec<PortalMarker>, world: sim.World, portal: sim.Portal, art: PortalArt, arch: u32, center: u32) {
+    let base = landmark_point(world.map, arch)
+    let out = base.sub(landmark_point(world.map, center)).truncate()
+    let best = std.f32.MIN
+    let front = arch
+    for dir in 0..6 {
+        if world.map.neighbor(arch, dir) is .Some(n) {
+            let along = landmark_point(world.map, n).sub(base).truncate().dot(out)
+            if along >= best {
+                best = along
+                front = n
+            }
+        }
+    }
+    if front == arch { return }
+    let facing = unit2(landmark_point(world.map, front).sub(base).truncate())
+    let yaw = to_angle(facing) - std.f32.HALF_PI
+    markers.push(PortalMarker { portal, art, arch, front, yaw, at: portal_anchor(world, portal, arch, out) })
+}
+
+/// HQ appears only after the first unlock. Seals keep the same anchor when lit.
+pub fn portal_markers(world: sim.World) -> Vec<PortalMarker> {
+    let markers: Vec<PortalMarker> = []
+    let open = world.portals()
+    if world.ruins.hq_arch() is .Some(arch) {
+        for portal in open {
+            if portal is .Headquarters { node } { add_marker(mut markers, world, portal, .Arch, arch, node) }
+        }
+    }
+    for ruin in world.ruins.all() {
+        if ruin.arch is .Some(arch) {
+            let portal = sim.Portal.Ruin { node: ruin.node }
+            let art = if open.contains(portal) { PortalArt.Oval } else { PortalArt.Dormant }
+            add_marker(mut markers, world, portal, art, arch, ruin.node)
+        }
+    }
+    markers
+}

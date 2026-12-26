@@ -1,0 +1,461 @@
+/// Terrain on a 6-neighbour node lattice ("odd-r" layout: odd rows are shifted half a node right).
+/// Every node is a possible spot for a flag, a tree, a building or a road segment. Nodes are plain
+/// `u32` indices, row by row.
+namespace sim
+
+@derive(Copy, Eq, Show)
+pub enum Terrain {
+    Water
+    Grass
+    Mountain
+}
+
+@derive(Copy, Eq, Show)
+pub enum Object {
+    None
+    Tree { age: u32 }
+    Rock { amount: u8 }
+    /// A grain field, ripe at `GRAIN_RIPE`.
+    Field { age: u32 }
+    /// A flag, by index into `World.flags`.
+    Flag { id: u32 }
+    /// A building, by index into `World.buildings`.
+    Building { id: u32 }
+}
+
+/// Ticks until a sapling can be cut.
+pub const TREE_MATURE: u32 = 1600
+/// Ticks until a sown field can be harvested.
+pub const GRAIN_RIPE: u32 = 1000
+
+/// What can be taken out of a node: fish in water, ore and granite in mountains.
+@derive(Copy, Eq, Hash, Show, std.arena.Ordinal)
+pub enum Deposit {
+    None
+    Fish
+    Coal
+    Iron
+    Gold
+    Granite
+}
+
+@derive(Copy, Eq, Show)
+pub struct Resource {
+    pub kind: Deposit
+    pub amount: u8
+}
+
+pub const NO_RESOURCE: Resource = Resource { kind: .None, amount: 0 }
+
+/// The deposit with one unit dug or caught; an empty one loses its kind.
+pub fn Resource.less_one(r: Resource) -> Resource {
+    if r.amount <= 1 { NO_RESOURCE } else { Resource { kind: r.kind, amount: r.amount - 1 } }
+}
+
+/// Direction indices.
+pub const E: u64 = 0
+pub const SE: u64 = 1
+pub const SW: u64 = 2
+pub const W: u64 = 3
+pub const NW: u64 = 4
+pub const NE: u64 = 5
+
+/// The map's object grid. Young plants are normally sparse, so their indices are remembered between
+/// ticks, and `layout_revision` tracks tree, field and rock occupancy. Both are derived: never
+/// saved, never in the world checksum. Read `cells` directly, write through `MapObjects.set`.
+pub struct MapObjects {
+    pub cells: Vec<Object>
+    /// Whether `growing` lists every young plant (filled by the first tick).
+    priv indexed: bool
+    priv growing: Vec<u32>
+    priv layout: u64
+}
+
+priv fn is_growing(o: Object) -> bool {
+    match o {
+        .Tree(age) => age < TREE_MATURE
+        .Field(age) => age < GRAIN_RIPE
+        _ => false
+    }
+}
+
+/// What a renderer's layout cache cares about: 0 for nothing it draws as scenery.
+priv fn layout_extent(o: Object) -> u64 {
+    match o {
+        .Tree(_) => 257
+        .Field(_) => 258
+        .Rock(amount) => amount.to_u64() + 1
+        _ => 0
+    }
+}
+
+priv fn layout_part(index: u64, extent: u64) -> u64 { if extent == 0 { 0 } else { mix64(index * 512 + extent) } }
+
+pub fn MapObjects.from_cells(move cells: Vec<Object>) -> MapObjects {
+    let layout: u64 = 0
+    for i in 0..cells.len() { layout ^= layout_part(i, layout_extent(cells[i])) }
+    MapObjects { cells, indexed: false, growing: [], layout }
+}
+
+/// Write one cell while keeping the growing-plant index and layout revision up to date.
+pub fn MapObjects.set(mut o: MapObjects, index: u32, object: Object) {
+    let i = index.to_u64()
+    let old = o.cells[i]
+    if old == object { return }
+    o.cells[i] = object
+    let before = layout_extent(old)
+    let after = layout_extent(object)
+    if before != after { o.layout ^= layout_part(i, before) ^ layout_part(i, after) }
+    if !o.indexed { return }
+    let was = is_growing(old)
+    let now = is_growing(object)
+    if !was && now {
+        o.growing.push(index)
+    } else if was && !now {
+        for j in 0..o.growing.len() {
+            if o.growing[j] == index {
+                let last = o.growing.len() - 1
+                o.growing[j] = o.growing[last]
+                o.growing.truncate(last)
+                return
+            }
+        }
+    }
+}
+
+/// Changes when tree, field or rock occupancy or a rock's amount changes, never by plants ageing.
+/// It is a hash of that layout, so equal layouts (a copied world's, say) share a revision and
+/// different ones don't. Never saved or included in the world checksum.
+pub fn MapObjects.layout_revision(o: MapObjects) -> u64 { o.layout }
+
+/// Plants one tick older, and whether another tick is needed.
+priv fn aged(o: Object) -> (Object, bool) {
+    match o {
+        .Tree(age) => if age < TREE_MATURE { (.Tree(age + 1), age + 1 < TREE_MATURE) } else { (o, false) }
+        .Field(age) => if age < GRAIN_RIPE { (.Field(age + 1), age + 1 < GRAIN_RIPE) } else { (o, false) }
+        _ => (o, false)
+    }
+}
+
+/// Every young plant grows by one tick.
+pub fn MapObjects.grow(mut o: MapObjects) {
+    if o.indexed {
+        let kept: u64 = 0
+        for j in 0..o.growing.len() {
+            let i = o.growing[j]
+            let next = aged(o.cells[i])
+            o.cells[i] = next.0
+            if next.1 {
+                o.growing[kept] = i
+                kept += 1
+            }
+        }
+        o.growing.truncate(kept)
+        return
+    }
+    o.growing.clear()
+    for i in 0..o.cells.len() {
+        let next = aged(o.cells[i])
+        o.cells[i] = next.0
+        if next.1 { o.growing.push(i.to_u32()) }
+    }
+    o.indexed = true
+}
+
+pub struct Map {
+    pub w: u32
+    pub h: u32
+    pub height: Vec<i32>
+    pub terrain: Vec<Terrain>
+    pub object: MapObjects
+    /// Road id occupying the node (interior road nodes only; flags are not marked).
+    pub road: Vec<Option<u32>>
+    pub resource: Vec<Resource>
+}
+
+/// The neighbours of a node, in direction order (E, SE, SW, W, NW, NE), without those off the map.
+@derive(Copy)
+pub struct Neighbors {
+    priv at: [u32; 6]
+    priv n: u64
+}
+
+pub fn Neighbors.items(x: Neighbors) -> [u32] { x.at[0..x.n] }
+
+/// Number of nodes.
+pub fn Map.len(m: Map) -> u32 { m.w * m.h }
+
+@inline
+pub fn Map.node(m: Map, x: u32, y: u32) -> u32 { y * m.w + x }
+
+@inline
+pub fn Map.xy(m: Map, n: u32) -> (u32, u32) { (n % m.w, n / m.w) }
+
+/// The object at `n`.
+@inline
+pub fn Map.at(m: Map, n: u32) -> Object { m.object.cells[n] }
+
+pub fn Map.neighbor(m: Map, n: u32, dir: u64) -> Option<u32> {
+    let p = m.xy(n)
+    let x = p.0.to_i32()
+    let y = p.1.to_i32()
+    let odd = y & 1
+    let nx = x + match dir {
+        0 => 1
+        1 => odd
+        2 => odd - 1
+        3 => -1
+        4 => odd - 1
+        _ => odd
+    }
+    let ny = y + match dir {
+        0 | 3 => 0
+        1 | 2 => 1
+        _ => -1
+    }
+    if nx < 0 || ny < 0 || nx >= m.w.to_i32() || ny >= m.h.to_i32() { return .None }
+    .Some(m.node(nx.to_u32(), ny.to_u32()))
+}
+
+pub fn Map.neighbors(m: Map, n: u32) -> Neighbors {
+    let p = m.xy(n)
+    let x = p.0
+    let y = p.1
+    if x > 0 && y > 0 && x + 1 < m.w && y + 1 < m.h {
+        let odd = y & 1
+        let below = n + m.w + odd
+        let above = n - m.w + odd
+        return Neighbors { at: [n + 1, below, below - 1, n - 1, above - 1, above], n: 6 }
+    }
+    let out = Neighbors { at: [0; 6], n: 0 }
+    for d in 0..6u64 {
+        if m.neighbor(n, d) is .Some(nb) {
+            out.at[out.n] = nb
+            out.n += 1
+        }
+    }
+    out
+}
+
+/// Not on the map border (all six neighbours exist).
+pub fn Map.is_interior(m: Map, n: u32) -> bool {
+    let p = m.xy(n)
+    p.0 > 0 && p.1 > 0 && p.0 + 1 < m.w && p.1 + 1 < m.h
+}
+
+/// Exact step distance on the lattice (integer, so it is safe to use in the simulation).
+pub fn Map.dist(m: Map, a: u32, b: u32) -> u32 {
+    let pa = m.xy(a)
+    let pb = m.xy(b)
+    let ay = pa.1.to_i32()
+    let by = pb.1.to_i32()
+    let aq = pa.0.to_i32() - (ay - (ay & 1)) / 2
+    let bq = pb.0.to_i32() - (by - (by & 1)) / 2
+    let dq = aq - bq
+    let dr = ay - by
+    ((dq.abs() + dr.abs() + (dq + dr).abs()) / 2).to_u32()
+}
+
+/// `n` and every node within `r` steps, centre first and then in node order.
+pub fn disc(m: Map, n: u32, r: u32) -> Vec<u32> {
+    let out: Vec<u32> = [n]
+    let p = m.xy(n)
+    for y in p.1.saturating_sub(r)..std.num.min(p.1 + r + 1, m.h) {
+        for x in p.0.saturating_sub(r + 1)..std.num.min(p.0 + r + 2, m.w) {
+            let o = m.node(x, y)
+            if o != n && m.dist(o, n) <= r { out.push(o) }
+        }
+    }
+    out
+}
+
+/// All nodes exactly `r` steps from `center`, in node order.
+priv fn ring_nodes(m: Map, center: u32, r: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for i in 0..m.len() {
+        if m.dist(i, center) == r { out.push(i) }
+    }
+    out
+}
+
+/// The same size and seed always give the same map. All noise is `f32`, evaluated in a fixed
+/// order: changing either changes every seed's world.
+pub fn Map.generate(w: u32, h: u32, seed: u64) -> Map {
+    let rng = Rng.new(seed)
+    let land = landscape_noise(mut rng, w, h)
+    let ore_a = noise_field(mut rng, w, h, [Octave { scale: 5, amp: 1.0 }, Octave { scale: 2, amp: 0.3 }])
+    let ore_b = noise_field(mut rng, w, h, [Octave { scale: 4, amp: 1.0 }, Octave { scale: 2, amp: 0.3 }])
+    let n = (w * h).to_u64()
+    let map = Map {
+        w
+        h
+        height: Vec.filled(n, 0)
+        terrain: Vec.filled(n, .Grass)
+        object: MapObjects.from_cells(Vec.filled(n, .None))
+        road: Vec.filled(n, .None)
+        resource: Vec.filled(n, NO_RESOURCE)
+    }
+    let center = map.node(w / 2, h / 2)
+    // Every start gets a mountain with all four deposits and a fishing lake within reach.
+    let hills = ring_nodes(map, center, 12)
+    let hill = hills[rng.range(hills.len().to_u32())]
+    let shores: Vec<u32> = []
+    for i in ring_nodes(map, center, 10) {
+        if map.dist(i, hill) >= 16 { shores.push(i) }
+    }
+    let lake = shores[rng.range(shores.len().to_u32())]
+    for i in 0..map.len() {
+        let d = map.dist(i, center).to_f32()
+        let e = land.elev[i]
+        // Blend the start area into pleasant, flat grassland.
+        // Flat out to distance 5, fading into the natural terrain by distance 11.
+        let t = std.f32.clamp((11.0 - d) / 6.0, 0.0, 1.0)
+        e = e * (1.0 - t) + 0.5 * t
+        let dh = map.dist(i, hill).to_f32()
+        if dh <= 5.0 {
+            // Stays below the snow line (height 17).
+            e = std.f32.max(e, 0.77 - 0.009 * dh)
+        }
+        let dl = map.dist(i, lake).to_f32()
+        if dl <= 3.0 { e = std.f32.min(e, 0.16 + 0.06 * dl) }
+        let terrain: Terrain = if e < 0.30 { .Water } else if e > 0.72 { .Mountain } else { .Grass }
+        map.terrain[i] = terrain
+        map.height[i] = match terrain {
+            .Water => 2
+            .Mountain => ((e - 0.30) * 30.0 + (e - 0.72) * 30.0).to_i32() + 2
+            .Grass => ((e - 0.30) * 30.0).to_i32() + 2
+        }
+        map.resource[i] = match terrain {
+            .Water => Resource { kind: .Fish, amount: 4 + rng.range(5).to_u8() }
+            .Mountain => {
+                let kind = ore_kind(map, i, hill, dh, ore_a[i], ore_b[i])
+                Resource { kind, amount: 6 + rng.range(6).to_u8() }
+            }
+            .Grass => NO_RESOURCE
+        }
+        if d < 4.0 { continue }
+        let object: Object = match terrain {
+            .Grass => grass_object(mut rng, land.forest[i], d, e)
+            .Mountain => if dh > 3.0 && rng.chance(25) { .Rock(4 + rng.range(4).to_u8()) } else { .None }
+            .Water => .None
+        }
+        map.object.set(i, object)
+    }
+    // Guarantee at least one forest and one rock field within reach of the start.
+    clump(mut map, mut rng, center, false)
+    clump(mut map, mut rng, center, true)
+    map
+}
+
+/// What a mountain node holds. The start mountain has one quarter per deposit.
+priv fn ore_kind(m: Map, n: u32, hill: u32, from_hill: f32, a: f32, b: f32) -> Deposit {
+    if from_hill <= 3.0 {
+        let p = m.xy(n)
+        let c = m.xy(hill)
+        let north = p.1 <= c.1
+        let west = p.0 < c.0
+        return if north && west { .Coal } else if north { .Iron } else if west { .Granite } else { .Gold }
+    }
+    if a > 0.55 {
+        if b > 0.5 { .Coal } else { .Iron }
+    } else if b > 0.7 {
+        .Gold
+    } else {
+        .Granite
+    }
+}
+
+/// The tree or rock on a grass node, if any. The order of the draws is part of the seed's world.
+priv fn grass_object(mut rng: Rng, forest: f32, d: f32, e: f32) -> Object {
+    let dense: u32 = if forest > 0.6 { 55 } else if forest > 0.5 { 14 } else { 2 }
+    // Keep the land around the headquarters open enough to build on.
+    let pct = if d < 7.0 { std.num.min(dense, 14) } else { dense }
+    if rng.chance(pct) {
+        return .Tree(if rng.chance(85) { TREE_MATURE } else { rng.range(TREE_MATURE) })
+    }
+    if e > 0.64 && rng.chance(8) { return .Rock(3 + rng.range(3).to_u8()) }
+    .None
+}
+
+priv fn clump(mut map: Map, mut rng: Rng, center: u32, rock: bool) {
+    let p = map.xy(center)
+    for _ in 0..500u64 {
+        let x = p.0 + rng.range(19) - 9
+        let y = p.1 + rng.range(19) - 9
+        let c = map.node(x, y)
+        let from_center = map.dist(c, center)
+        if from_center < 7 || from_center > 8 { continue }
+        for n in 0..map.len() {
+            if map.dist(n, c) > 3 || map.dist(n, center) < 4 { continue }
+            if map.terrain[n] == .Water || map.at(n) != .None { continue }
+            if rock {
+                if rng.chance(45) { map.object.set(n, .Rock(4 + rng.range(3).to_u8())) }
+            } else if rng.chance(65) {
+                map.object.set(n, .Tree(TREE_MATURE))
+            }
+        }
+        return
+    }
+}
+
+priv struct Landscape {
+    elev: Vec<f32>
+    forest: Vec<f32>
+}
+
+/// The first two draws of map generation, shared with the derived geography so a cleared or
+/// replanted forest doesn't rename the land. Keep their order for old seeds.
+priv fn landscape_noise(mut rng: Rng, w: u32, h: u32) -> Landscape {
+    let elev = noise_field(mut rng, w, h, [Octave { scale: 14, amp: 1.0 }, Octave { scale: 6, amp: 0.45 }, Octave { scale: 3, amp: 0.15 }])
+    let forest = noise_field(mut rng, w, h, [Octave { scale: 9, amp: 1.0 }, Octave { scale: 4, amp: 0.35 }])
+    Landscape { elev, forest }
+}
+
+@derive(Copy)
+priv struct Octave {
+    scale: u32
+    amp: f32
+}
+
+/// Multi-octave value noise, normalised to 0..1.
+priv fn noise_field(mut rng: Rng, w: u32, h: u32, octaves: [Octave]) -> Vec<f32> {
+    let out: Vec<f32> = Vec.filled((w * h).to_u64(), 0.0)
+    for o in octaves {
+        let scale = o.scale.to_f32()
+        let gw = w / o.scale + 3
+        let gh = h / o.scale + 3
+        let grid: Vec<f32> = Vec.with_capacity((gw * gh).to_u64())
+        for _ in 0..gw * gh { grid.push(rng.range(10_000).to_f32() / 10_000.0) }
+        for y in 0..h {
+            for x in 0..w {
+                let shift: f32 = if y & 1 == 1 { 0.5 } else { 0.0 }
+                let fx = (x.to_f32() + shift) / scale
+                let fy = y.to_f32() * 0.866 / scale
+                let x0 = fx.floor().to_u32()
+                let y0 = fy.floor().to_u32()
+                let tx = smooth(fx - x0.to_f32())
+                let ty = smooth(fy - y0.to_f32())
+                let xa = std.num.min(x0, gw - 1)
+                let xb = std.num.min(x0 + 1, gw - 1)
+                let ya = std.num.min(y0, gh - 1) * gw
+                let yb = std.num.min(y0 + 1, gh - 1) * gw
+                let top = lerp(grid[ya + xa], grid[ya + xb], tx)
+                let bot = lerp(grid[yb + xa], grid[yb + xb], tx)
+                out[y * w + x] += lerp(top, bot, ty) * o.amp
+            }
+        }
+    }
+    let lo = std.f32.MAX
+    let hi = std.f32.MIN
+    for v in out {
+        lo = std.f32.min(lo, v)
+        hi = std.f32.max(hi, v)
+    }
+    let span = std.f32.max(hi - lo, 0.000001)
+    for v in mut out { v = (v - lo) / span }
+    out
+}
+
+priv fn smooth(t: f32) -> f32 { t * t * (3.0 - 2.0 * t) }
+
+priv fn lerp(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }

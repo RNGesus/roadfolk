@@ -1,9 +1,7 @@
 """Capture or compare Roadfolk's reference screenshots on Linux."""
 
 import argparse
-import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 
@@ -13,11 +11,11 @@ import pngdiff
 
 ROOT = Path(__file__).resolve().parent.parent
 KINDS = ("Mill", "Bakery", "Well")
-WALK_STAGES = ("placement", "route", "construction", "wildlife")
+WALK_STAGES = ("placement", "route", "construction", "wildlife", "stock", "stock-map")
 
 
-def run(argv, env=None):
-    cmd = subprocess.run(argv, cwd=ROOT, env=env, stdout=subprocess.PIPE,
+def run(argv):
+    cmd = subprocess.run(argv, cwd=ROOT, stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, text=True, errors="replace")
     if cmd.returncode:
         raise RuntimeError(f"{' '.join(map(str, argv))} exited {cmd.returncode}:\n{cmd.stdout.rstrip()}")
@@ -25,20 +23,15 @@ def run(argv, env=None):
 
 
 def capture(directory):
-    if not shutil.which("xvfb-run"):
-        raise ValueError("capture requires xvfb-run (and xauth)")
     directory = directory.resolve()
     directory.mkdir(parents=True, exist_ok=True)
     if any(directory.iterdir()):
         raise ValueError(f"{directory}: capture needs a new or empty directory")
 
-    target = ROOT / os.environ.get("CARGO_TARGET_DIR", "target")
-    run(["cargo", "build", "--quiet", "--release", "--locked", "-p", "roadfolk",
-         "--target-dir", target])
-    command = [target / "release" / "roadfolk", "--seed", "7", "--size", "1600x1000",
-               "--ui-scale", "1"]
-    env = dict(os.environ, LIBGL_ALWAYS_SOFTWARE="1")
-    env.pop("ROADFOLK_OFFSCREEN", None)  # The game starts its own Xvfb.
+    exe = ROOT / "target" / "release" / "roadfolk"
+    exe.parent.mkdir(parents=True, exist_ok=True)
+    run(["blood", "build", "native.main", "--release", "-o", exe])
+    command = [exe, "--seed", "7", "--size", "1600x1000", "--ui-scale", "1"]
     walk_lineup = directory / "walk-lineup"
     walk_test = directory / "walk-test"
     for folder in (walk_lineup, walk_test):
@@ -58,7 +51,7 @@ def capture(directory):
          + [walk_test / "settlement.png"]),
     ]
     for flags, files in plan:
-        log = run([*command, *flags], env)
+        log = run([*command, *flags])
         for file in files:
             if not file.is_file() or file.stat().st_size == 0:
                 raise RuntimeError(f"capture did not write {file}:\n{log.rstrip()}")

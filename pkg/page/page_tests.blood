@@ -1,0 +1,45 @@
+/// What needs no browser. `web/test_abi.mjs` tests the page's half of the imports, and a build
+/// that a browser runs the rest.
+namespace page
+
+test "linen: the copy built in is the repository's file" {
+    provide { std.sys.Host } {
+        let path = if std.sys.Fs.exists(LINEN_FILE)? { LINEN_FILE } else { "../$LINEN_FILE" }
+        assert linen_png() == std.sys.Fs.read(path)?
+    }
+}
+
+test "arguments: NUL separates them" {
+    assert arguments([]) == Vec.new<str>()
+    assert arguments(std.bytes.of_str("--demo\0economy\0--seed\0a b")) == ["--demo", "economy", "--seed", "a b"]
+}
+
+test "files: a newer one takes the place of the last" {
+    let files = new_files()
+    for name in NEEDED { assert add_file(files, name, [1, 2]) }
+    assert complete_files(files)
+    let tune = "assets/tune.txt"
+    for text in ["smoke.alpha = 0.1", "smoke.alpha = 0.9"] {
+        assert add_file(files, tune, std.bytes.of_str(text))
+        assert find_file(files, tune) == .Some(std.bytes.of_str(text))
+    }
+    // An empty answer is no file, and leaves the last one alone.
+    assert !add_file(files, tune, []) && find_file(files, tune) == .Some(std.bytes.of_str("smoke.alpha = 0.9"))
+    assert complete_files(files) && find_file(files, NEEDED[0]) == .Some([1, 2])
+    assert std.hot.with_box<Files, u64>(files, { f => f.files.len() }) == NEEDED.len() + 1
+    drop_files(files)
+}
+
+test "files: only what the page announces, and saves apart from them" {
+    let files = new_files()
+    assert !add_file(files, "assets/other.png", [1]) && !add_file(files, NEEDED[0], [])
+    for name in NEEDED { assert add_file(files, name, [1, 2]) }
+    assert complete_files(files)
+    // The paintings are welcome, but nothing waits for them.
+    for name in ["bakery", "oak"] { assert add_file(files, "assets/buildings/sprites/illustrated/$name.png", [3]) }
+    assert find_file(files, "assets/buildings/sprites/illustrated/oak.png") == .Some([3])
+    for name in ["castle2.png", "castle.txt", "../castle.png"] { assert !add_file(files, "assets/buildings/sprites/illustrated/$name", [3]) }
+    assert find_file(files, "assets/wares.png") == .Some([1, 2]) && find_file(files, "wares.png").is_none()
+    assert key_of("$STORAGE/slot1.sav") == .Some("slot1.sav") && key_of("assets/wares.png").is_none()
+    drop_files(files)
+}

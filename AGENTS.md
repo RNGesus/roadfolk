@@ -15,7 +15,23 @@ Route each subtask and record one reason. The lead decides behavior and reviews 
 
 **Limits.** Scouts are read/test-only and write scratch artifacts only; leave tracked files untouched. Patch workers get separate worktrees. No pushing, merging, or redelegating. Start with two concurrent workers max and one retry per task. Hand back if scope grows, a design choice is needed, or the same check fails twice.
 
-**Accept.** Require commands, results, and uncertainties. The lead checks the full diff (including new files) against scope and reruns the acceptance check. For Rust use `cargo test -q --locked --workspace`; see [README](README.md#testing) for walk and screenshot checks.
+**Accept.** Require commands, results, and uncertainties. The lead checks the full diff (including new files) against scope and reruns the acceptance check. Use the [Native Blood checks](README.md#testing).
+
+## Native Blood workflow
+
+Work at the checkout root. Install Blood 0.0.23, Clang and LLD (LLVM 22), Mesa EGL/GLES3
+and X11 headers on Linux. Use the default compiler and linker. Run `blood --version` and
+`tools/sync-blood-skill.sh --strict` to check the pinned version and link its local skill.
+See the [migration report](docs/blood-migration-experiment.md).
+
+- Run `blood check`, `blood test --all-reaching`, `blood test --all-reaching --release` and `blood lint`.
+- Start with `blood run native.main`. For captures, run `mkdir -p target/release` then
+  `blood build native.main --release -o target/release/roadfolk`.
+- Use `tools/test-walk.sh` for scripted play and `tools/test-walk.sh --full DIR` for its PNGs.
+  Run `python3 -I tools/shots.py capture DIR` with an empty output directory.
+- Follow the [art review examples](README.md#game-views-and-art) for `tools/turntable.py`,
+  `--debug-parts` and `tools/variants.py`.
+- Run `python3 -I tools/web-dev.py` for the WebGL 2 host or add `--once` to build `target/web/`.
 
 ## Context cost
 

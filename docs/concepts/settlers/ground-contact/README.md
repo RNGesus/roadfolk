@@ -43,7 +43,8 @@ The fixed model portraits keep their original lighting.
 From the repository root, capture the same seed and clock on each revision.
 
 ```sh
-cargo build --locked --release -p roadfolk
+mkdir -p target/release
+blood build native.main --release -o target/release/roadfolk
 out=$(mktemp -d)
 contact_view() {
     name=$1

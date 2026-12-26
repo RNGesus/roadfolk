@@ -63,12 +63,14 @@ which serves all three digs. The excavation has no flag or path of its own.
 ## Looking at it
 
 ```sh
+mkdir -p target/release
+blood build native.main --release -o target/release/roadfolk
 # All twelve poses, as the map draws them. Add --debug-parts to check the joints.
-cargo run --release --locked -p roadfolk -- --lineup --kinds DigSite --zoom 5
+target/release/roadfolk --lineup --kinds DigSite --zoom 5
 # The finished third dig as the walk draws it, from four sides.
-cargo run --release --locked -p roadfolk -- --walk-lineup target/dig --kinds DigSite
+target/release/roadfolk --walk-lineup target/dig --kinds DigSite
 # Any pose beside every ruin in play: tier 1-3, stage 1-4 as in the table. Add --walk for eye level.
-cargo run --release --locked -p roadfolk -- --seed 7 --dig-stage 3,4 --look-at 38,56 --zoom 3
+target/release/roadfolk --seed 7 --dig-stage 3,4 --look-at 38,56 --zoom 3
 ```
 
 On seed 7 the digs are at `38,56` (shrine), `18,6` (stone ring), `54,45` (watchtower), and `25,12` and `53,5` (harbour

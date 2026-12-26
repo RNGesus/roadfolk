@@ -1,0 +1,461 @@
+/// Scripted first-person integration checks. Frontends can observe each
+/// checkpoint before the next simulation command without needing a GPU.
+namespace walk
+
+/// The settlement's panel that is open at a step.
+@derive(Copy, Eq, Show)
+pub enum Panel {
+    None
+    Stock
+    /// Of the dig site with this building ID.
+    Site(u32)
+}
+
+/// A button of one of those panels.
+@derive(Copy, Eq, Show)
+pub enum Press {
+    KeepAll(sim.Ware)
+    StockTarget { ware: sim.Ware, up: bool }
+    PostDig(u32)
+}
+
+pub struct SmokeStep {
+    pub stage: str
+    pub tick: u64
+    pub pose: WalkPose
+    pub preview: Preview = Preview {}
+    pub map_view: bool = false
+    pub travel_from: Option<sim.Portal> = .None
+    pub panel: Panel = .None
+    /// What the player is told: the ruin just found, and the region they have come to.
+    pub found: Option<Found> = .None
+    pub notice: Option<Notice> = .None
+    pub target: u32
+}
+
+pub struct SmokeRun {
+    pub site: u32
+    pub gate: u32
+    pub ruin: Option<u32> = .None
+    pub steps: Vec<SmokeStep> = []
+    /// How the script leaves the game. It is no checkpoint, so nobody is told of it.
+    pub end: Option<SmokeStep> = .None
+}
+
+priv const SCREEN: math.Vec2 = math.Vec2 { x: 1280.0, y: 720.0 }
+
+priv fn record_step(mut run: SmokeRun, w: sim.World, p: WalkPose, visit: (sim.World, SmokeStep) -> (),
+                    stage: str, target: u32, map_view: bool = false, preview: Preview = Preview {}, travel_from: Option<sim.Portal> = .None,
+                    panel: Panel = .None, found: Option<Found> = .None) {
+    let step = SmokeStep { stage: stage.clone(), tick: w.tick, pose: p, preview, map_view, target, travel_from, panel, found }
+    visit(w, step)
+    run.steps.push(move step)
+}
+
+priv fn pick_center(p: WalkPose, w: sim.World, o: Obstacles) -> Option<u32> {
+    p.camera(w.map, SCREEN).pick(w.map, o, SCREEN.scale(0.5))
+}
+
+priv fn smoke_aim(mut p: WalkPose, map: sim.Map, n: u32, height: f32) {
+    p.look_at(map, point(map, n).add(math.Vec3.Z.scale(height)))
+}
+
+priv fn check_orientation(map: sim.Map, hq: u32) {
+    let (x, y) = map.xy(hq)
+    let target = point(map, hq).truncate()
+    let p = WalkPose { pos: target.sub(math.Vec2.Y.scale(STEP * 4.0)), focus: target, yaw: std.f32.PI / 2.0 }
+    let at = p.camera(map, SCREEN).screen_positions(map)
+    assert at[map.node(x, y + 5)].is_none() && at[map.node(x + 10, y)].is_none()
+    let home = at[hq] ?? math.Vec2.ZERO
+    assert (at[map.node(x + 2, y)] ?? math.Vec2.ZERO).x > home.x && home.x > (at[map.node(x - 2, y)] ?? SCREEN).x
+    assert (at[map.node(x, y - 2)] ?? SCREEN).y < home.y && home.y < (at[map.node(x, y + 2)] ?? math.Vec2.ZERO).y
+}
+
+/// What a button does to the world, for scripts that run without a frontend's panels.
+pub fn press_directly(mut w: sim.World, button: Press) {
+    match button {
+        .KeepAll(ware) => { assert w.try_apply(.KeepAll { ware, on: !w.keeps_all(ware) }) }
+        .StockTarget { ware, up } => {
+            if ware.always_kept() || w.keeps_all(ware) { return }
+            let current = w.stock_target.at(ware)
+            let target = if up { std.num.min(current + 1, sim.MAX_STOCK_TARGET) } else { current.saturating_sub(1) }
+            if target != current { assert w.try_apply(.SetStockTarget { ware, target }) }
+        }
+        .PostDig(site) => { assert w.try_apply(.PostDig(site)) }
+    }
+}
+
+pub fn smoke(mut w: sim.World) -> SmokeRun { smoke_with(mut w, { _, _ => () }) }
+
+pub fn smoke_with(mut w: sim.World, visit: (sim.World, SmokeStep) -> ()) -> SmokeRun {
+    smoke_through(mut w, visit, { mut world, button => press_directly(mut world, button) })
+}
+
+/// The same with every panel button pressed by `press`, so that a frontend can check its own.
+pub fn smoke_through(mut w: sim.World, visit: (sim.World, SmokeStep) -> (), press: (mut sim.World, Press) -> ()) -> SmokeRun {
+    let hq = w.buildings[w.hq].node
+    let gate = w.flags[w.hq_flag()].node
+    let o = Obstacles.new(w)
+    let p = WalkPose.enter(w, o, hq)
+    let initial = p.pos
+    let right = p.right()
+    p.move_by(w.map, o, right)
+    assert length(initial.sub(p.pos)) > 0.9
+    check_orientation(w.map, hq)
+    let here = p.node(w.map)
+    let sites: Vec<u32> = []
+    for n in 0..w.map.len() {
+        let d = w.map.dist(gate, n)
+        if d >= 2 && d <= 4 && w.can_place(.Well, n) && build_clear(w, .Well, n, p.pos) { sites.push(n) }
+    }
+    sites.sort_by { a, b => Ord.cmp(w.map.dist(a, here), w.map.dist(b, here)) }
+    let site = sim.UNREACHABLE
+    for n in sites {
+        smoke_aim(mut p, w.map, n, 0.0)
+        if pick_center(p, w, o) == .Some(n) {
+            site = n
+            break
+        }
+    }
+    assert site != sim.UNREACHABLE
+    let run = SmokeRun { site, gate }
+    let off = p
+    off.yaw += 0.22
+    off.pitch += 0.08
+    let cam = off.camera(w.map, SCREEN)
+    let drawn = cam.project(point(w.map, site)) ?? math.Vec2.ZERO
+    assert length(drawn.sub(SCREEN.scale(0.5))) > 60.0 && cam.pick(w.map, o, drawn) == .Some(site)
+    record_step(mut run, w, p, visit, "placement", site, false, Preview { tool: .Build(.Well), hover: .Some(site) })
+    assert w.try_apply(.PlaceBuilding { kind: .Well, node: site })
+    let id = w.buildings.len() - 1
+    let flag = w.buildings[id].flag
+    let from = w.flags[flag].node
+    assert w.buildings[id].kind == .Well && w.buildings[id].node == site
+    o.refresh(w, { _ => 12.0 })
+    smoke_aim(mut p, w.map, gate, 1.5)
+    assert pick_center(p, w, o) == .Some(gate)
+    record_step(mut run, w, p, visit, "route", gate, false, Preview { tool: .Road, hover: .Some(gate), road_start: .Some(from) })
+    assert w.try_apply(.BuildRoad { from, to: gate }) && w.connected_to_hq(flag)
+    let half = false
+    for _ in 0..8000 {
+        if w.buildings[id].is_active() { break }
+        if !half && w.buildings[id].build_fraction() >= 0.5 {
+            half = true
+            smoke_aim(mut p, w.map, site, 2.0)
+            record_step(mut run, w, p, visit, "construction", site)
+        }
+        w.tick()
+    }
+    assert half && w.buildings[id].is_active()
+    o.refresh(w, { _ => 12.0 })
+    for _ in 0..12 {
+        let delta = p.right().scale(0.6)
+        p.move_by(w.map, o, delta)
+    }
+    smoke_aim(mut p, w.map, site, 3.0)
+    if !w.animals.vals.is_empty() {
+        let deer = w.animals.vals[0].walker
+        let start = point(w.map, deer.pos)
+        let target = start.lerp(point(w.map, deer.next ?? deer.pos), deer.step.to_f32() / sim.STEP_TICKS.to_f32())
+        let ns = w.map.neighbors(deer.pos)
+        for n in ns.items() {
+            let at = point(w.map, n).truncate()
+            if o.obstruction(w.map, at) > 0.0 || w.map.at(n) != .None { continue }
+            let wildlife = p
+            wildlife.pos = at
+            wildlife.look_at(w.map, target.add(math.Vec3.Z.scale(2.2)))
+            record_step(mut run, w, wildlife, visit, "wildlife", deer.pos)
+            break
+        }
+    }
+    let found = for n in 0..w.map.len() {
+        if w.map.dist(n, hq) != 3 || o.obstruction(w.map, point(w.map, n).truncate()) > 0.0 { continue }
+        p.pos = point(w.map, n).truncate()
+        smoke_aim(mut p, w.map, hq, 2.0)
+        if pick_center(p, w, o) == .Some(hq) {
+            break true
+        }
+    } else { false }
+    assert found
+    for _ in 0..3 { press(mut w, .StockTarget { ware: .Fish, up: true }) }
+    for _ in 0..sim.STOCK_TARGET + 2 { press(mut w, .StockTarget { ware: .Water, up: false }) }
+    press(mut w, .KeepAll(.Meat))
+    press(mut w, .StockTarget { ware: .Meat, up: true })
+    for _ in 0..120 { press(mut w, .StockTarget { ware: .Coal, up: true }) }
+    press(mut w, .StockTarget { ware: .Plank, up: false })
+    assert w.stock_target.at(.Fish) == sim.STOCK_TARGET + 3 && w.stock_target.at(.Water) == 0
+    assert w.keeps_all(.Meat) && w.keeps_all(.Plank) && w.stock_target.at(.Coal) == sim.MAX_STOCK_TARGET
+    record_step(mut run, w, p, visit, "stock", hq, false, Preview {}, .None, .Stock)
+    press(mut w, .StockTarget { ware: .Fish, up: false })
+    assert w.stock_target.at(.Fish) == sim.STOCK_TARGET + 2
+    record_step(mut run, w, p, visit, "stock-map", hq, true, Preview {}, .None, .Stock)
+    run.end = .Some(SmokeStep { stage: "end", tick: w.tick, pose: p, map_view: true, target: site })
+    run
+}
+
+pub fn dig_target(w: sim.World, gate: u32, distant: bool) -> Option<(u32, u32)> {
+    let best = std.u64.MAX
+    let result: Option<(u32, u32)> = .None
+    for r in w.ruins.all() {
+        let copy = w.clone()
+        if !copy.try_apply(.DiscoverRuin(r.node)) { continue }
+        let .Some(n) = copy.dig_spot(r.node) else { continue }
+        if !copy.try_apply(.PlaceBuilding { kind: .DigSite, node: n }) { continue }
+        let flag = copy.flags[copy.buildings[copy.buildings.len() - 1].flag].node
+        let .Some(path) = copy.find_road_path(flag, gate) else { continue }
+        let key = if distant { std.u64.MAX - w.map.dist(r.node, gate).to_u64() } else { path.len() }
+        if key < best {
+            best = key
+            result = .Some((r.node, n))
+        }
+    }
+    result
+}
+
+priv fn sight_test(mut p: WalkPose, w: sim.World, o: Obstacles, ruin: u32) -> bool {
+    for n in 0..w.map.len() {
+        let dist = w.map.dist(n, ruin)
+        if dist < 6 || dist > 10 { continue }
+        let near = false
+        for r in w.ruins.all() { if r.footprint.any({ tile => w.map.dist(n, tile) <= FIND_NEAR }) { near = true } }
+        if near { continue }
+        p.pos = point(w.map, n).truncate()
+        if o.obstruction(w.map, p.pos) > 0.0 { continue }
+        smoke_aim(mut p, w.map, ruin, 6.0)
+        if p.sighted_ruin(w, o) != .Some(ruin) { continue }
+        p.yaw += std.f32.PI
+        if p.sighted_ruin(w, o).is_none() {
+            smoke_aim(mut p, w.map, ruin, 6.0)
+            return true
+        }
+    }
+    false
+}
+
+priv fn second_ruin(mut p: WalkPose, w: sim.World, o: Obstacles, first: u32) -> Option<u32> {
+    for r in w.ruins.all() {
+        if r.node == first { continue }
+        for n in 0..w.map.len() {
+            let dist = std.u32.MAX
+            for tile in r.footprint { dist = std.num.min(dist, w.map.dist(n, tile)) }
+            if dist != FIND_NEAR { continue }
+            p.pos = point(w.map, n).truncate()
+            if o.obstruction(w.map, p.pos) > 0.0 { continue }
+            smoke_aim(mut p, w.map, r.node, 0.0)
+            p.yaw += std.f32.PI
+            return p.sighted_ruin(w, o)
+        }
+    }
+    .None
+}
+
+pub fn portal_test(mut w: sim.World) -> SmokeRun { dig_smoke(mut w, true) }
+
+pub fn dig_smoke(mut w: sim.World, travel: bool = false) -> SmokeRun {
+    dig_smoke_with(mut w, travel, { _, _ => () })
+}
+
+pub fn dig_smoke_with(mut w: sim.World, travel: bool, visit: (sim.World, SmokeStep) -> ()) -> SmokeRun {
+    dig_smoke_through(mut w, travel, visit, { mut world, button => press_directly(mut world, button) })
+}
+
+pub fn dig_smoke_through(mut w: sim.World, travel: bool, visit: (sim.World, SmokeStep) -> (), press: (mut sim.World, Press) -> ()) -> SmokeRun {
+    let home_flag = w.flags[w.hq_flag()].node
+    let hq = w.buildings[w.hq].node
+    assert w.found.is_empty() && !digs.site_wanted(w)
+    let (ruin, site) = dig_target(w, home_flag, travel) ?? (sim.UNREACHABLE, sim.UNREACHABLE)
+    assert ruin != sim.UNREACHABLE
+    let run = SmokeRun { site, gate: home_flag, ruin: .Some(ruin) }
+    let o = Obstacles.new(w)
+    let p = WalkPose.enter(w, o, hq)
+    assert sight_test(mut p, w, o, ruin)
+    assert w.try_apply(.DiscoverRuin(ruin)) && w.found.contains(ruin)
+    let regions = w.regions()
+    let player = Walk.new(p, w.map, regions)
+    player.show_found(ruin)
+    for _ in 0..13 { let _ = player.input(w.map, regions, o, Input {}, 0.08) }
+    assert player.found is .Some(notice) && notice.shown() == .Some(ruin)
+    record_step(mut run, w, p, visit, "found", ruin, false, Preview {}, .None, .None, player.found)
+    if travel {
+        assert gates(w, o).is_empty()
+        assert live3d.portal_markers(w).any({ m => m.portal == .Ruin(ruin) && m.art == .Dormant })
+        if gate(w, o, .Ruin(ruin)) is .Some(marker) {
+            close_gate(mut run, w, p, visit, marker, "dormant")
+        } else { assert false }
+    }
+    let visible = for n in w.nodes_within(ruin, 5) {
+        p.pos = point(w.map, n).truncate()
+        if w.map.dist(n, ruin) < 3 || o.obstruction(w.map, p.pos) > 0.0 { continue }
+        smoke_aim(mut p, w.map, ruin, 6.0)
+        if pick_center(p, w, o) == .Some(ruin) {
+            break true
+        }
+    } else { false }
+    assert visible && dig_hover(w, .Build(.DigSite), ruin) == site && digs.site_wanted(w)
+    let from = w.building_gate(.DigSite, site) ?? sim.UNREACHABLE
+    assert w.try_apply(.PlaceBuilding { kind: .DigSite, node: site })
+    let id = w.dig_site(ruin) ?? sim.UNREACHABLE
+    let flag = w.buildings[id].flag
+    assert w.buildings[id].node == site && w.flags[flag].node == from && !digs.site_wanted(w)
+    assert w.try_apply(.BuildRoad { from, to: home_flag }) && w.connected_to_hq(flag)
+    assert dig_hover(w, .Inspect, from) == from && dig_hover(w, .Inspect, ruin) == site
+    let shown = false
+    for _ in 0..40000 {
+        if w.buildings[id].is_active() { break }
+        if !shown && w.buildings[id].state is .Construction { delivered, .. } && delivered.total() >= 4 {
+            shown = true
+            record_step(mut run, w, p, visit, "site", site, true, Preview {}, .None, .Site(id))
+        }
+        w.tick()
+    }
+    assert shown && w.buildings[id].is_active() && w.buildings[id].digs_done() == 1
+    assert !w.try_apply(.PostDig(id)) && w.portals().len() == 2
+    o.refresh(w, { _ => 12.0 })
+    let state = digs.state_json(w, { portal => dig_gate(w, o, portal) })
+    let (rx, ry) = w.map.xy(ruin)
+    let (sx, sy) = w.map.xy(site)
+    assert state.contains("{\"tile\":[$rx,$ry],\"found\":true,\"dig\":{\"site\":[$sx,$sy],\"tier\":1,\"done\":true}}")
+    assert w.found.len() == 1 && state.contains("\"kind\":\"Headquarters\"") && state.contains("\"kind\":\"Ruin\"")
+    assert !state.contains("\"arch\":null") && !state.contains("\"landing\":null")
+    if travel {
+        assert live3d.portal_markers(w).any({ m => m.portal == .Ruin(ruin) && m.art == .Oval })
+        record_step(mut run, w, p, visit, "ruin-map", ruin, true)
+        record_step(mut run, w, p, visit, "map", hq, true)
+        test_trip(mut run, mut w, p, o, regions, visit)
+    } else {
+        let other = second_ruin(mut p, w, o, ruin) ?? sim.UNREACHABLE
+        assert other != sim.UNREACHABLE && other != ruin && w.try_apply(.DiscoverRuin(other))
+        record_step(mut run, w, p, visit, "post", site, true, Preview {}, .None, .Site(id))
+        press(mut w, .PostDig(id))
+        assert w.buildings[id].flag == flag
+        assert !w.buildings[id].is_active() && (w.buildings[id].dig is .Some(d) && d.tier == 2)
+        assert !w.try_apply(.PostDig(id)) && w.portals().len() == 2
+        run.end = .Some(SmokeStep { stage: "end", tick: w.tick, pose: p, map_view: true, panel: .Site(id), target: site })
+    }
+    run
+}
+
+priv fn portal_centre(g: Gate) -> u32 {
+    match g.portal { .Headquarters(n) => n, .Ruin(n) => n }
+}
+
+priv fn close_gate(mut run: SmokeRun, w: sim.World, pose: WalkPose, visit: (sim.World, SmokeStep) -> (), g: Gate, stage: str) {
+    let p = pose
+    let home = g.portal is .Headquarters(_)
+    p.pos = g.at.truncate().add(g.facing(w.map).scale(if home { 24.0 } else { 18.0 }))
+    p.look_at(w.map, g.at.add(math.Vec3.Z.scale(if home { 9.0 } else { 3.2 })))
+    record_step(mut run, w, p, visit, stage, portal_centre(g))
+}
+
+priv fn wide_gate(w: sim.World, o: Obstacles, pose: WalkPose, g: Gate) -> WalkPose {
+    let centre = point(w.map, portal_centre(g)).truncate()
+    let arch = g.at.truncate()
+    let facing = g.facing(w.map)
+    let out = if facing.dot(arch.sub(centre)) < 0.0 { facing.scale(-1.0) } else { facing }
+    let turns: [f32; 7] = if g.portal is .Headquarters(_) { [50.0, -50.0, 25.0, -25.0, 0.0, 75.0, -75.0] }
+        else { [0.0, 25.0, -25.0, 50.0, -50.0, 75.0, -75.0] }
+    let first = pose
+    for turn in turns {
+        for steps in [3.0f32, 4.0, 2.5] {
+            let p = pose
+            p.pos = arch.add(rotate(axis(turn * DEG), out).scale(steps * STEP))
+            p.yaw = angle(arch.lerp(centre, 0.35).sub(p.pos))
+            p.pitch = 0.15
+            if steps == 3.0 && turn == turns[0] { first = p }
+            if o.obstruction(w.map, p.pos) > 0.0 { continue }
+            let n = p.node(w.map)
+            let ns = w.map.neighbors(n)
+            if (w.map.at(n) is .Tree(_) | .Rock(_)) || ns.items().any({ m => w.map.at(m) is .Tree(_) | .Rock(_) }) { continue }
+            let eye = p.eye(w.map)
+            let d = g.at.add(math.Vec3.Z.scale(4.0)).sub(eye)
+            if o.hit(w.map, eye, live3d.unit3(d), d.length() - 6.0).is_none() { return p }
+        }
+    }
+    first
+}
+
+priv fn test_trip(mut run: SmokeRun, mut w: sim.World, pose: WalkPose, o: Obstacles, regions: sim.Regions, visit: (sim.World, SmokeStep) -> ()) {
+    let open = gates(w, o)
+    assert open.len() == 2 && open[0].portal is .Headquarters(_) && open[1].portal is .Ruin(_)
+    let player = Walk.new(pose, w.map, regions)
+    player.pose.pos = point(w.map, open[0].landing ?? sim.UNREACHABLE).truncate()
+    let activate = TravelInput { size: SCREEN, open: true }
+    let cancel = TravelInput { size: SCREEN, cancel: true }
+    for i in 0..2 {
+        let g = open[i]
+        let dest = open[1 - i]
+        let stage = if i == 0 { "home" } else { "ruin" }
+        let target = g.at.add(math.Vec3.Z.scale(4.0))
+        player.pose.look_at(w.map, target)
+        player.pose.yaw += std.f32.PI
+        assert !player.open_travel(w, o)
+        player.pose.look_at(w.map, target)
+        if i == 1 {
+            assert !player.open_travel(w, o)
+            assert w.portal_cooldown == sim.PORTAL_COOLDOWN
+            assert digs.state_json(w, { portal => dig_gate(w, o, portal) }).contains("\"portalCooldown\":600")
+            assert player.travel_prompt(w, o, SCREEN.y) is .Some(b) && b.text == "Ready in 30s"
+            record_step(mut run, w, player.pose, visit, "cooldown", portal_centre(g))
+            for _ in 0..sim.PORTAL_COOLDOWN { w.tick() }
+        }
+        assert player.travel_prompt(w, o, SCREEN.y) is .Some(b) && b.text == "E  Travel"
+        record_step(mut run, w, player.pose, visit, stage, portal_centre(g))
+        record_step(mut run, w, wide_gate(w, o, player.pose, g), visit, "${stage}-wide", portal_centre(g))
+        close_gate(mut run, w, player.pose, visit, g, "${stage}-close")
+        assert (player.travel_input(mut w, regions, o, activate) ?? false)
+        assert (player.travel_input(mut w, regions, o, cancel) ?? false)
+        assert !player.travel_menu() && w.portal_cooldown == 0
+        assert (player.travel_input(mut w, regions, o, activate) ?? false)
+        assert player.portal_json(w, o) == "\"atPortal\":$i,\"facingPortal\":$i,\"portalMenu\":true"
+        record_step(mut run, w, player.pose, visit, "${stage}-menu", portal_centre(g), false, Preview {}, player.travel_from)
+        if player.travel_layout(w, o, SCREEN) is .Some(menu) {
+            assert menu.rows.len() == 1 && menu.rows[0].enabled && menu.rows[0].portal == dest.portal
+            let click = menu.rows[0].rect.center()
+            let expected = "\"travelTargets\":[{\"portal\":${1 - i},\"x\":${click.x},\"y\":${click.y}}]"
+            assert player.travel_targets_json(w, o, SCREEN) == .Some(expected)
+            let input = TravelInput { size: SCREEN, click: .Some(click), now: 1.0 }
+            assert (player.travel_input(mut w, regions, o, input) ?? false)
+        } else { assert false }
+        let n = player.pose.node(w.map)
+        assert dest.landing == .Some(n) && player.notice.current == regions.at(n)
+        assert player.pose.pitch == 0.0 && player.arrival_alpha(1.0) == 1.0
+        assert player.portal_json(w, o) == "\"atPortal\":${1 - i},\"facingPortal\":null,\"portalMenu\":false"
+        assert w.portal_cooldown == sim.PORTAL_COOLDOWN
+    }
+    // Back home a second later: the flash of arriving is over, and the region's name is up.
+    for _ in 0..13 { let _ = player.input(w.map, regions, o, Input {}, 0.08) }
+    run.end = .Some(SmokeStep { stage: "end", tick: w.tick, pose: player.pose, notice: .Some(player.notice), target: portal_centre(open[0]) })
+}
+
+/// Optional final illustration fixture. Works on a copy so the posted tier
+/// and the economy remain available to the caller.
+pub fn bill_frames(w: sim.World, run: SmokeRun, visit: (sim.World, SmokeStep) -> ()) {
+    let copy = w.clone()
+    let ruin = run.ruin ?? sim.UNREACHABLE
+    let id = w.dig_site(ruin) ?? sim.UNREACHABLE
+    copy.buildings[id].dig = .Some(sim.Dig { ruin, tier: 3 })
+    copy.buildings[id].state = .Construction { delivered: sim.Stock.of([(.Plank, 5), (.Stone, 8), (.Iron, 1), (.Coin, 2)]), progress: 0 }
+    let small = sim.UNREACHABLE
+    for n in 0..w.map.len() {
+        let d = w.map.dist(n, run.site)
+        if d >= 4 && d <= 6 && w.can_place(.Bakery, n) {
+            small = n
+            break
+        }
+    }
+    assert copy.try_apply(.PlaceBuilding { kind: .Bakery, node: small })
+    let last = copy.buildings.len() - 1
+    copy.buildings[last].state = .Construction { delivered: sim.Stock.of([(.Plank, 1), (.Stone, 2)]), progress: 0 }
+    let p = run.steps[0].pose
+    p.focus = point(w.map, run.site).truncate().lerp(point(w.map, small).truncate(), 0.5)
+    visit(copy, SmokeStep { stage: "bills-map", tick: copy.tick, pose: p, map_view: true, target: run.site })
+    for index in [id.to_u64(), last] {
+        let b = copy.buildings[index]
+        let half = live3d.footprint_half(b.kind.size())
+        let origin = base(w.map, b)
+        let bill = origin.truncate().add(rotate(axis(MODEL_YAW), math.Vec2.new(half * 0.7 - 2.5, half + 2.0)))
+        p.pos = bill.add(rotate(axis(MODEL_YAW), axis(std.f32.PI / 4.0).scale(1.6 * STEP)))
+        p.look_at(w.map, bill.extend(origin.z))
+        visit(copy, SmokeStep { stage: if index == last { "bills-walk-small" } else { "bills-walk" }, tick: copy.tick, pose: p, target: b.node })
+    }
+}

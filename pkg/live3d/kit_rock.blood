@@ -1,0 +1,528 @@
+namespace live3d
+
+/// A rough field stone standing on the ground at `at` (its bottom centre): a box `size` turned
+/// `turn` radians about the vertical and tipped a little, its edges well rounded.
+pub fn stone(mut g: Geo, mut rng: Rng, mat: Mat, at: math.Vec3, size: math.Vec3, turn: f32) {
+    let tip = unit3(math.Vec3.new(rng.range(-0.05, 0.05), rng.range(-0.05, 0.05), 1.0))
+    // Near-equal block edges choose the grain axis by length. Round the
+    // trigonometry once so a last-bit change does not swap the UV axes.
+    let a = math.Vec3.new(turn.to_f64().cos().to_f32(), turn.to_f64().sin().to_f32(), 0.0)
+    let a = unit3((a.sub(tip.scale(a.dot(tip)))))
+    let b = tip.cross(a)
+    // Lifted by as much as the tip lowers its corners, so it stays on the ground.
+    let o = at.sub(a.scale(size.x).scale(0.5)).sub(b.scale(size.y).scale(0.5)).add(math.Vec3.Z.scale((std.f32.max(size.x, size.y) * 0.05)))
+    let bevel = std.f32.min(std.f32.min(size.x, size.y), size.z) * 0.2
+    cuboid(mut g, mat, jitter(mut rng, 0.08), o, a.scale(size.x), b.scale(size.y), tip.scale(size.z), bevel)
+}
+
+/// Dressed stone for a quarry or a granite mine. Unlike a field stone, both
+/// bearing faces are flat so a second course can sit directly on the first.
+pub fn cut_stone(mut g: Geo, mut rng: Rng, at: math.Vec3, size: math.Vec3) {
+    let dir = round(rng.range(-0.06, 0.06))
+    let a = dir.scale(size.x)
+    let b = math.Vec3.Z.cross(dir).scale(size.y)
+    cuboid(
+        mut g,
+        .Rock,
+        jitter(mut rng, 0.08),
+        at.sub((a.add(b)).scale(0.5)),
+        a,
+        b,
+        math.Vec3.Z.scale(size.z),
+        std.f32.min(std.f32.min(size.x, size.y), size.z) * 0.12,
+    )
+}
+
+/// One big block of an [`outcrop`]: its bottom centre, size, turn about the vertical and tip
+/// off it, and whether its top is open to the sky (nothing laid on it).
+@derive(Copy, Eq)
+pub struct Boulder {
+    pub at: math.Vec3
+    pub size: math.Vec3
+    pub turn: f32
+    pub tip: math.Vec2
+    pub open: bool
+}
+
+/// Its three edge directions (along its size).
+pub fn Boulder.axes(rock: Boulder) -> (math.Vec3, math.Vec3, math.Vec3) {
+    let up = unit3(math.Vec3.new(rock.tip.x, rock.tip.y, 1.0))
+    let a = math.Vec3.new(rock.turn.cos(), rock.turn.sin(), 0.0)
+    let a = unit3((a.sub(up.scale(a.dot(up)))))
+    (a, up.cross(a), up)
+}
+
+/// The middle of its top face.
+pub fn Boulder.top(rock: Boulder) -> math.Vec3 {
+    let (_, _, up) = rock.axes()
+    rock.at.add(up.scale(rock.size.z))
+}
+
+/// Lays it in `mat` as broken rock, not a squared block: its corners cut back unevenly, each
+/// side broken into flat facets by a ring half way up, leaning in a little, the top tipped
+/// and rising to a blunt point, its edge worn back in a band between the sides' tone and the
+/// lighter top's, as the ruins' outcrops (`ruins::outcrop_rim`). One part.
+pub fn Boulder.build(rock: Boulder, mut g: Geo, mut rng: Rng, mat: Mat) {
+    rock.build_ledge(mut g, mut rng, mat, .None, .None)
+}
+
+/// Cut the side facing `dir` and both adjacent chamfers to fit the mineral.
+pub fn Boulder.build_ledge(rock: Boulder, mut g: Geo, mut stream: Rng, mat: Mat, vein: Option<(math.Vec3, Mat)>, moss: Option<math.Vec3>) {
+    // One draw per rock, independent of how many facets or veins it has.
+    let tone = jitter(mut stream, 0.11)
+    let rng = Rng.new((tone.to_bits().to_u64()) ^ ((rock.at.x.to_bits().to_u64()) << 21) ^ ((rock.at.y.to_bits().to_u64()) << 7) ^ rock.at.z.to_bits().to_u64())
+    let (a, b, up) = rock.axes()
+    let (hx, hy, h) = (rock.size.x * 0.5f32, rock.size.y * 0.5f32, rock.size.z)
+    let small = std.f32.min(hx, hy) * 2.0
+    let rough: f32 = small * 0.045
+    // The foot: a rectangle, each corner cut back by its own amount (a chamfer of 8 to 20 %
+    // of the narrow side).
+    let (c0, c1, c2, c3) = (
+        ledge_cut(small, mut rng),
+        ledge_cut(small, mut rng),
+        ledge_cut(small, mut rng),
+        ledge_cut(small, mut rng),
+    )
+    let foot: [math.Vec2; 8] = [
+        math.Vec2.new(-hx + c0, -hy),
+        math.Vec2.new(hx - c1, -hy),
+        math.Vec2.new(hx, -hy + c1),
+        math.Vec2.new(hx, hy - c2),
+        math.Vec2.new(hx - c2, hy),
+        math.Vec2.new(-hx + c3, hy),
+        math.Vec2.new(-hx, hy - c3),
+        math.Vec2.new(-hx, -hy + c0),
+    ]
+    let n = foot.len()
+    let slope = math.Vec2.new(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0)).scale((h * 0.05 / std.f32.max(hx, hy)))
+    let mid_f = rng.range(0.4, 0.6)
+    let r0: [math.Vec3; 8] = map8(foot, { p => ledge_world(p.scale(0.97), 0.0, rock, a, b, h, up) })
+    let r1: Vec<math.Vec3> = mapped(ledge_ring(mut rng, mid_f, foot, rough), { p => ledge_world(p, ledge_top(p, h, slope) * mid_f + rng.range(-0.5, 0.5) * rough, rock, a, b, h, up) })
+    let r2: Vec<math.Vec2> = ledge_ring(mut rng, 1.0, foot, rough)
+    // The worn rim, deeper at one corner.
+    let rim: f32 = small * 0.07
+    let chip = rng.range(0.0, n.to_f32()).to_u64()
+    let depth: Vec<f32> = generate_range(0, n, { i => rim * if i == chip { rng.range(1.6, 2.2) } else { rng.range(0.6, 1.1) } })
+    let outer: Vec<math.Vec3> = generate_range(
+        0,
+        n,
+        { i => ledge_world(r2[i], ledge_top(r2[i], h, slope) - depth[i] * 0.9, rock, a, b, h, up) },
+    )
+    let inner2: Vec<math.Vec2> = generate_range(0, n, { i => r2[i].sub(unit2(r2[i]).scale(depth[i])) })
+    let inner: Vec<math.Vec3> = mapped(inner2, { p => ledge_world(p, ledge_top(p, h, slope), rock, a, b, h, up) })
+    let total = math.Vec2.ZERO
+    for p in inner2 { total = total.add(p) }
+    let peak = total.div(math.Vec2.splat(n.to_f32())).add(math.Vec2.new(rng.range(-0.2, 0.2) * hx, rng.range(-0.2, 0.2) * hy))
+    let apex = ledge_world(peak, ledge_top(peak, h, slope) + rough * rng.range(0.4, 1.2), rock, a, b, h, up)
+    let mid = rock.at.add(up.scale((h * 0.45)))
+    let seam: Option<(u64, Mat)> = if vein is .Some((dir, ore)) { .Some((ledge_side(dir, a, b), ore)) } else { .None }
+    let faces: Vec<([math.Vec3; 3], Mat, f32)> = Vec.new()
+    for (lo, hi, rim) in [(r0[..], r1[..], false), (r1[..], outer[..], false), (outer[..], inner[..], true)] {
+        for i in 0..n {
+            if seam is .Some((j, _)) {
+                if !rim && (i + n + 1 - j) % n < 3 { continue }
+            }
+            let k: u64 = (i + 1) % n
+            for t in [[lo[i], lo[k], hi[k]], [lo[i], hi[k], hi[i]]] {
+                let shade: f32 = if rim { 1.03 } else { 1.0 }
+                faces.push((t, mat, tone * shade * jitter(mut rng, 0.06)))
+            }
+        }
+    }
+    if seam is .Some((j, ore)) {
+        let rings: [[math.Vec3]; 3] = [r0[..], r1[..], outer[..]]
+        if ore == .Coal { mineral_vein(mut faces, mut rng, rings, j, (mat, tone), ore) } else { mineral_pockets(mut faces, mut rng, rings, j, (mat, tone), ore) }
+    }
+    for i in 0..n {
+        faces.push(([inner[i], inner[(i + 1) % n], apex], mat, tone * 1.06 * jitter(mut rng, 0.03)))
+    }
+    // Slumped ledges can show their underside in the walk.
+    if rock.at.z > 0.0 {
+        for i in 1..n - 1 {
+            faces.push(([r0[0], r0[i + 1], r0[i]], mat, tone * 0.83))
+        }
+    }
+    g.one_part({ g =>
+        for (t, material, shade) in faces {
+            let nrm = unit3((t[1].sub(t[0])).cross(t[2].sub(t[0])))
+            let centre = (t[0].add(t[1]).add(t[2])).div(math.Vec3.splat(3.0))
+            let t: [math.Vec3; 3] = if nrm.dot(centre.sub(mid)) < 0.0 {
+                nrm = nrm.neg()
+                [t[0], t[2], t[1]]
+            } else { t }
+            let u = if a.dot(nrm).abs() > 0.9 { b } else { a }
+            let v = unit3(nrm.cross(u))
+            let uv: [math.Vec2; 3] = map3(t, { p => math.Vec2.new(p.dot(u), p.dot(v)) })
+            g.face(material, shade, nrm, t, uv)
+        }
+    })
+    if rock.open && moss is .Some(dir) {
+        let i = ledge_side(dir, a, b)
+        ledge_moss(mut g, mut rng, [inner[i], inner[i + 1], apex])
+    }
+}
+
+priv fn ledge_world(p: math.Vec2, z: f32, rock: Boulder, a: math.Vec3, b: math.Vec3, h: f32, up: math.Vec3) -> math.Vec3 {
+    let q = rock.at.add(a.scale(p.x)).add(b.scale(p.y))
+    // Ease the tilt out towards the foot of a ground-level slab. Even a low
+    // slumped offcut sits flat without driving its waist through the soil.
+    if rock.at.z == 0.0 { q.z *= std.f32.min((z / h), 1.0) }
+    q.add(up.scale(z))
+}
+
+priv fn ledge_cut(small: f32, mut rng: Rng) -> f32 {
+    small * rng.range(0.08, 0.2)
+}
+
+priv fn ledge_top(p: math.Vec2, h: f32, slope: math.Vec2) -> f32 {
+    h * 0.97 + slope.dot(p)
+}
+
+priv fn ledge_ring(mut rng: Rng, f: f32, foot: [math.Vec2; 8], rough: f32) -> Vec<math.Vec2> {
+    mapped(foot, { p => p.scale((1.0 - BOULDER_TAPER * f)).add(math.Vec2.new(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0)).scale(rough)) })
+}
+
+priv fn ledge_side(dir: math.Vec3, a: math.Vec3, b: math.Vec3) -> u64 {
+    if a.dot(dir).abs() > b.dot(dir).abs() { if a.dot(dir) > 0.0 { 2 } else { 6 } } else if b.dot(dir) > 0.0 { 4 } else { 0 }
+}
+
+/// Cut through a side and its two chamfers, with broken stone between the pockets.
+priv fn mineral_pockets(
+    mut faces: Vec<([math.Vec3; 3], Mat, f32)>,
+    mut rng: Rng,
+    section: [[math.Vec3]; 3],
+    edge_index: u64,
+    wall: (Mat, f32),
+    ore: Mat,
+) {
+    let foot = section[0]
+    let waist = section[1]
+    let rim = section[2]
+    let (rock, tone) = wall
+    let gold = ore == .Gold
+    let n = foot.len()
+    let span: [u64; 4] = [(edge_index + n - 1) % n, edge_index, edge_index + 1, (edge_index + 2) % n]
+    let bottom: [math.Vec3; 4] = map4(span, { i => foot[i] })
+    let top: [math.Vec3; 4] = map4(span, { i => rim[i] })
+    let ends: [math.Vec3; 2] = [waist[span[0]], waist[span[3]]]
+    let normal = unit3((bottom[2].sub(bottom[1])).cross(top[1].sub(bottom[1])))
+    if rng.f() < 0.5 {
+        reverse(mut bottom)
+        reverse(mut top)
+        reverse(mut ends)
+    }
+    let invert = rng.f() < 0.5
+    if invert { std.mem.swap(mut bottom, mut top) }
+    // Each section runs from lip to lip. The two middle vertices form the
+    // exposed facets. Rust sits below the surface, gold breaks the surface
+    // a little higher up, clear of the shelf in front.
+    let (width, centre, relief, slope) = if gold {
+        (1.16f32, if invert { 0.42f32 } else { 0.58f32 }, 0.43f32, rng.range(-0.16, 0.11))
+    } else {
+        let width: f32 = if rock == .RustRock { 1.09 } else { 0.92 }
+        (width, 0.5f32, -0.02f32, rng.range(-0.33, 0.22))
+    }
+    // Across and up as fractions of the panel, relief in model units.
+    let cuts: [[math.Vec3; 4]; 6] = [
+        mineral_pockets_section([0.0f32; 4], [0.26f32, 0.38, 0.51, 0.61], [0.0f32; 2], mut rng, centre, width, slope, bottom, top, normal),
+        mineral_pockets_section(
+            [0.23f32, 0.18, 0.20, 0.19],
+            [0.24f32, 0.33, 0.56, 0.65],
+            [relief - 0.13, relief - 0.14],
+            mut rng,
+            centre,
+            width,
+            slope,
+            bottom,
+            top,
+            normal,
+        ),
+        mineral_pockets_section(
+            [0.42f32, 0.35, 0.44, 0.39],
+            [0.20f32, 0.34, 0.52, 0.66],
+            [relief * 0.68, relief],
+            mut rng,
+            centre,
+            width,
+            slope,
+            bottom,
+            top,
+            normal,
+        ),
+        mineral_pockets_section(
+            [0.60f32, 0.58, 0.61, 0.57],
+            [0.28f32, 0.42, 0.60, 0.78],
+            [-0.17f32, -0.17],
+            mut rng,
+            centre,
+            width,
+            slope,
+            bottom,
+            top,
+            normal,
+        ),
+        mineral_pockets_section(
+            [0.79f32, 0.75, 0.81, 0.79],
+            [0.39f32, 0.49, 0.65, 0.73],
+            [-0.10f32, relief * 0.44],
+            mut rng,
+            centre,
+            width,
+            slope,
+            bottom,
+            top,
+            normal,
+        ),
+        mineral_pockets_section([1.0f32; 4], [0.39f32, 0.50, 0.63, 0.74], [0.0f32; 2], mut rng, centre, width, slope, bottom, top, normal),
+    ]
+    // Keep every original perimeter edge whole. The lowest and highest
+    // corners of the cut meet the full bottom and top edges respectively.
+    let l = ends[0]
+    let r = ends[1]
+    for (row, ring) in [(0u64, bottom), (3, top)] {
+        let (a, b, c, d) = (ring[0], ring[1], ring[2], ring[3])
+        let points = map6(cuts, { col => col[row] })
+        let p = points[0]
+        let q = points[1]
+        let s = points[2]
+        let t = points[3]
+        let u = points[4]
+        let v = points[5]
+        let (point, corner) = if row == 0 { (s, c) } else { (t, b) }
+        for tri in [[a, b, l], [l, b, p], [p, b, q], [q, b, s], [point, b, c], [s, corner, t], [t, c, u], [u, c, v], [v, c, r], [r, c, d]] {
+            faces.push((tri, rock, tone * jitter(mut rng, 0.025)))
+        }
+    }
+    // Cut the banks in the host stone. Give the small chip one darker
+    // broken face of its own so it stays visible beside the larger pocket.
+    let host: (Mat, f32) = (rock, tone)
+    let bank: (Mat, f32) = (rock, tone * 0.93)
+    let chip: (Mat, f32) = if gold { (.Sandstone, tone * 0.82) } else { (.RustRock, tone * 0.88) }
+    let dark: (Mat, f32) = (ore, 0.80)
+    let mid: (Mat, f32) = (ore, 1.00)
+    let light: (Mat, f32) = (ore, 1.12)
+    let glint: (Mat, f32) = (ore, 1.26)
+    let broad = rng.f() < 0.5
+    for (end, col) in [(l, cuts[0]), (r, cuts[5])] {
+        for pair_index in 0..col.len() - 1 {
+            let pair = col[pair_index..pair_index + 2]
+            let shade = [host, bank, host][pair_index]
+            mineral_pockets_face([end, pair[0], pair[1]], shade, mut faces, mut rng)
+        }
+    }
+    // One pair of facets per interval up each section. Vary where the
+    // stone interrupts the lode, keeping just one small face in full light.
+    let edge: (Mat, f32) = if gold { light } else { bank }
+    let flank: (Mat, f32) = if gold { mid } else { bank }
+    let veins: [[[(Mat, f32); 2]; 3]; 5] = if broad {
+        [
+            [[host, bank], [flank, edge], [host, bank]],
+            [[bank, edge], [mid, light], [glint, bank]],
+            [[bank, dark], [mid, dark], [bank, bank]],
+            [[bank, host], [bank, flank], [bank, edge]],
+            [[host, host], [light, chip], [bank, host]],
+        ]
+    } else {
+        [
+            [[bank, host], [flank, edge], [host, host]],
+            [[bank, mid], [light, glint], [mid, bank]],
+            [[host, bank], [dark, mid], [light, edge]],
+            [[host, bank], [bank, flank], [bank, host]],
+            [[bank, host], [chip, light], [edge, bank]],
+        ]
+    }
+    for pair_index in 0..cuts.len() - 1 {
+        let pair = cuts[pair_index..pair_index + 2]
+        let shades = veins[pair_index]
+        let (a, b) = (pair[0], pair[1])
+        for i in 0..shades.len() {
+            let (u, v) = (shades[i][0], shades[i][1])
+            if a[i].distance_sq(b[i + 1]) < b[i].distance_sq(a[i + 1]) {
+                mineral_pockets_face([a[i], b[i], b[i + 1]], u, mut faces, mut rng)
+                mineral_pockets_face([a[i], b[i + 1], a[i + 1]], v, mut faces, mut rng)
+            } else {
+                mineral_pockets_face([a[i], b[i], a[i + 1]], u, mut faces, mut rng)
+                mineral_pockets_face([b[i], b[i + 1], a[i + 1]], v, mut faces, mut rng)
+            }
+        }
+    }
+}
+
+priv fn mineral_pockets_section(
+    xs: [f32; 4],
+    ys: [f32; 4],
+    depths: [f32; 2],
+    mut rng: Rng,
+    centre: f32,
+    width: f32,
+    slope: f32,
+    bottom: [math.Vec3; 4],
+    top: [math.Vec3; 4],
+    normal: math.Vec3,
+) -> [math.Vec3; 4] {
+    make4({
+        i => let u: f32 = xs[i]
+        if u > 0.0 && u < 1.0 { u += rng.range(-0.022, 0.022) }
+        let h: f32 = centre + (ys[i] - 0.5) * width + (u - 0.5) * slope + rng.range(-0.019, 0.019)
+        let z: f32 = [0.0f32, depths[0], depths[1], 0.0][i]
+        bottom[1].lerp(bottom[2], u).lerp(top[1].lerp(top[2], u), h).add(normal.scale(z))
+    })
+}
+
+priv fn mineral_pockets_face(t: [math.Vec3; 3], surface: (Mat, f32), mut faces: Vec<([math.Vec3; 3], Mat, f32)>, mut rng: Rng) {
+    let (mat, v) = surface
+    faces.push((t, mat, v * jitter(mut rng, 0.046)))
+}
+
+/// Split three contiguous rock panels around one tapering seam. The end points
+/// are the original waist vertices, so the adjacent faces still meet exactly.
+priv fn mineral_vein(
+    mut faces: Vec<([math.Vec3; 3], Mat, f32)>,
+    mut rng: Rng,
+    section: [[math.Vec3]; 3],
+    edge: u64,
+    wall: (Mat, f32),
+    ore: Mat,
+) {
+    let foot = section[0]
+    let waist = section[1]
+    let rim = section[2]
+    let (rock, tone) = wall
+    let n = foot.len()
+    let dip = rng.range(0.25, 0.59) * if rng.f() < 0.5 { -1.0 } else { 1.0 }
+    let offset = rng.range(-0.25, 0.25)
+    let branch = rng.range(2.0, 6.0).to_u64()
+    let width = rng.range(0.31, 0.62)
+    let last: Option<[math.Vec3; 5]> = .None
+    for k in 0..=8 {
+        let i: u64 = (edge + match k {
+            0 => n - 1
+            7 => 1
+            8 => 2
+            _ => 0
+        }) % n
+        let j: u64 = (i + 1) % n
+        let t: f32 = if k >= 2 && k < 7 { (k.to_f32() - 1.0 + rng.range(-0.38, 0.38)) / 6.0 } else { 0.0 }
+        let (base, mid, lip) = (mineral_vein_sample(foot, i, j, t), mineral_vein_sample(waist, i, j, t), mineral_vein_sample(rim, i, j, t))
+        let next: [math.Vec3; 5] = if k == 0 || k == 8 { [base, mid, mid, mid, lip] } else {
+            let s: f32 = if k == 7 { 1.0 } else { t }
+            let u = std.f32.clamp((dip * (2.0 * s - 1.0) + offset + rng.range(-0.12, 0.12)), -0.56, 0.56)
+            let w: f32 = width * rng.range(0.43, 1.32) / base.distance(lip)
+            let spur: f32 = if k == branch { 0.39 } else { 0.0 }
+            // A narrow fork and a chipped ridge catching the light. The banks and
+            // surrounding rock share vertices, with no underlying face to shine through.
+            let normal = unit3((foot[j].sub(foot[i])).cross(lip.sub(base)))
+            let ridge = mineral_vein_at(u, base, lip).add(normal.scale(rng.range(0.02, 0.13)))
+            [base, mineral_vein_at(u - w - spur, base, lip), ridge, mineral_vein_at(u + w, base, lip), lip]
+        }
+        if last is .Some(prev) {
+            for p in 0..[(rock, tone), (ore, 0.76), (ore, 1.02), (rock, tone)].len() {
+                let (mat, shade) = [(rock, tone), (ore, 0.76f32), (ore, 1.02f32), (rock, tone)][p]
+                let corners = [prev[p], next[p], next[p + 1], prev[p + 1]]
+                let a = corners[0]
+                let b = corners[1]
+                let c = corners[2]
+                let d = corners[3]
+                let variation: f32 = if mat == rock { 0.025 } else { 0.12 }
+                if b != c { faces.push(([a, b, c], mat, shade * jitter(mut rng, variation))) }
+                if a != d { faces.push(([a, c, d], mat, shade * jitter(mut rng, variation))) }
+            }
+        }
+        last = .Some(next)
+    }
+}
+
+priv fn mineral_vein_sample(ring: [math.Vec3], i: u64, j: u64, t: f32) -> math.Vec3 {
+    ring[i].lerp(ring[j], t)
+}
+
+priv fn mineral_vein_at(u: f32, base: math.Vec3, lip: math.Vec3) -> math.Vec3 {
+    base.lerp(lip, 0.5 + 0.44 * std.f32.clamp(u, -0.95, 0.95))
+}
+
+/// Low clumps following a broken lip. Each is planted on the actual top triangle,
+/// so a strongly tilted slab can't leave a patch hanging in space beside it.
+priv fn ledge_moss(mut g: Geo, mut rng: Rng, section: [math.Vec3; 3]) {
+    let a = section[0]
+    let b = section[1]
+    let peak = section[2]
+    let up = unit3((b.sub(a)).cross(peak.sub(a)))
+    let width = std.f32.clamp(a.distance(b), 1.4, 2.6)
+    let tone = rng.range(0.62, 0.75)
+    for (t, inset, scale) in [(0.13f32, 0.25f32, 0.21f32), (0.39f32, 0.05f32, 0.30f32), (0.62f32, 0.33f32, 0.28f32), (0.83f32, 0.08f32, 0.18f32)] {
+        let at = a.lerp(b, t).lerp(peak, inset)
+        let r: f32 = width * scale * jitter(mut rng, 0.16)
+        lathe(
+            mut g,
+            .Leaf,
+            tone * jitter(mut rng, 0.12),
+            at,
+            up,
+            [(0.0, -r * 0.28), (r, -r * 0.02), (r * 0.83, r * 0.25), (0.0, r * 0.4)],
+            6,
+        )
+    }
+}
+
+/// How much a [`Boulder`]'s sides lean in, of its width, from its foot to its top.
+priv const BOULDER_TAPER: f32 = 0.1
+
+/// A horizontal bed spans x, y and z. The last field gives one dressing per stone
+/// along the longer horizontal axis, in increasing coordinate order. Each site
+/// specifies its own cuts for the work and which faces carry mineral or moss.
+/// Split each bed into interlocking blocks. Break joints independently on every
+/// course, keeping the big steps and the ends of the ledges where the artist put them.
+pub fn outcrop<T: Copy>(mut rng: Rng, beds: [([f32; 2], [f32; 2], [f32; 2], Vec<T>)]) -> Vec<(Boulder, T)> {
+    let LAP: f32 = 0.26
+    let blocks: Vec<(Boulder, T)> = []
+    for (xs, ys, zs, stones) in beds {
+        let (x0, x1) = (xs[0], xs[1])
+        let (y0, y1) = (ys[0], ys[1])
+        let (z0, z1) = (zs[0], zs[1])
+        let span = [x1 - x0, y1 - y0]
+
+        let along: u64 = if span[1] > span[0] { 1u64 } else { 0u64 }
+        let across: u64 = 1 - along
+        let width: f32 = span[along] / stones.len().to_f32()
+        let start: f32 = 0.0
+        for i in 0..stones.len() {
+            let dressing = stones[i].clone()
+            let last = i + 1 == stones.len()
+            let end: f32 = if last { span[along] } else { (i.to_f32() + 1.0 + rng.range(-0.31, 0.31)) * width }
+            // Sink neighbours into each other where their corners are chipped away.
+            let lo = [x0, y0]
+            let hi = [x1, y1]
+            hi[along] = lo[along] + end + if last { 0.0 } else { LAP }
+            lo[along] += start
+            start = end - LAP
+            lo[across] += rng.range(-0.32, 0.55)
+            hi[across] += rng.range(-0.55, 0.32)
+            let (bottom, tilt) = if z0 == 0.0f32 { (0.0f32, 0.3f32) } else { (z0 + rng.range(-0.27f32, 0.21f32), 1.0f32) }
+            let lo = math.Vec2.new(lo[0], lo[1])
+            let hi = math.Vec2.new(hi[0], hi[1])
+            let b = Boulder {
+                at: ((lo.add(hi)).scale(0.5)).extend(bottom),
+                size: (hi.sub(lo)).extend(z1 + rng.range(-0.34, 0.37) - bottom),
+                turn: rng.range(-0.21, 0.21),
+                tip: math.Vec2.new(rng.range(-0.08, 0.08), rng.range(-0.08, 0.08)).scale(tilt),
+                open: true,
+            }
+            blocks.push((b, dressing))
+        }
+    }
+    // Test the top against higher courses. Ignore the small height offsets
+    // between neighbours so they don't hide each other's moss.
+    for i in 0..blocks.len() {
+        let b = blocks[i].0
+        let t = b.top()
+        let open = !blocks.any({
+            block => let (o, _) = block
+            if o.at.z <= b.at.z + 0.3 { return false }
+            let (x, y, up) = o.axes()
+            let d = t.sub(o.at)
+            d.z < up.z * o.size.z && d.dot(x).abs() < 0.5 * o.size.x && d.dot(y).abs() < 0.5 * o.size.y
+        })
+        blocks[i].0.open = open
+    }
+    blocks
+}

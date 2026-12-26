@@ -1,0 +1,99 @@
+namespace live3d
+
+// The woodcutter's hut: a low half-timbered cabin under a mossy slab roof, its gable to the
+// front-right with the door, and the long front-left side opened into a log bay under the eave,
+// as in the painting it replaces.
+//
+// What it shows follows what it does (fells trees and brings in the logs): the felled logs
+// stacked end-on in the bay, and a chopping block with the axe bitten into it by the door.
+// The cabin, in model units around the node: the ridge runs along y, the gable faces +y.
+priv const WOODCUTTER_X0: f32 = -6.0
+priv const WOODCUTTER_X1: f32 = 4.6
+priv const WOODCUTTER_Y0: f32 = -6.0
+priv const WOODCUTTER_Y1: f32 = 3.4
+
+// The back wall of the log bay along the front-left side.
+priv const WOODCUTTER_XW: f32 = 1.4
+
+// A hut: lower eaves than the kit default.
+priv const WOODCUTTER_EAVE: f32 = 7.0
+
+pub fn woodcutter() -> Model {
+    let g = Geo.new()
+    let rng = Rng.new(0x3D0C)
+    let (deep, long) = (WOODCUTTER_X1 - WOODCUTTER_X0, WOODCUTTER_Y1 - WOODCUTTER_Y0)
+    let gable = Frame.new(math.Vec3.new(WOODCUTTER_X1, WOODCUTTER_Y1, 0.0), math.Vec3.X.neg(), math.Vec3.Y)
+    let back = Frame.new(math.Vec3.new(WOODCUTTER_X0, WOODCUTTER_Y1, 0.0), math.Vec3.Y.neg(), math.Vec3.X.neg())
+    let rear = Frame.new(math.Vec3.new(WOODCUTTER_X0, WOODCUTTER_Y0, 0.0), math.Vec3.X, math.Vec3.Y.neg())
+    // Its ends stop inside the end walls: flush with their outer faces, the boards' dark core
+    // showed there as a slit down the plaster.
+    let bay = Frame.new(math.Vec3.new(WOODCUTTER_XW, WOODCUTTER_Y0 + 0.25, 0.0), math.Vec3.Y, math.Vec3.X)
+    // The gable front: a plank door off-centre, over a low stone footing.
+    let (door_u, door_z) = (5.2f32, 0.35f32)
+    let door_hole = Hole { u: (door_u - 0.32, door_u + DOOR_W + 0.32), z: (0.0, door_z + DOOR_H + 0.42) }
+    let footing: f32 = 1.0
+    // The back two walls, which the map never shows: the walk goes round.
+    let back_holes: Vec<Hole> = back_wall(long, (2.8, 4.6), .None)
+    let rear_holes: Vec<Hole> = back_wall(deep, (2.8, 4.6), .Some(0.0))
+    let walls: [(Frame, f32, Vec<Hole>); 3] = [(gable, deep, [door_hole]), (back, long, back_holes.clone()), (rear, deep, rear_holes.clone())]
+    masonry(mut g, mut rng, walls, (0.0, footing), Mat.Limestone)
+    for (f, len, holes) in walls {
+        plaster(mut g, mut rng, f, len, (footing, WOODCUTTER_EAVE - 0.5), holes)
+        half_timber(mut g, mut rng, f, len, (footing, WOODCUTTER_EAVE - 0.5), holes)
+        f.boxed(mut g, Mat.Oak, jitter(mut rng, 0.04), (-0.05, len + 0.05), (WOODCUTTER_EAVE - 0.55, WOODCUTTER_EAVE), (-WALL, 0.14), BEVEL)
+    }
+    dress(mut g, mut rng, back, back_holes, true)
+    dress(mut g, mut rng, rear, rear_holes, true)
+    // The bay's back wall: rough boards, mostly hidden by the logs.
+    boards(mut g, mut rng, bay, long - 0.5, (0.0, WOODCUTTER_EAVE - 0.5), [], Mat.Plank)
+    door(mut g, mut rng, gable, door_u, door_z, DOOR_W, DOOR_H)
+    steps(mut g, mut rng, gable, door_u - 0.4, door_u + DOOR_W + 0.4, 1, door_z, 0.8)
+    // The bay's open side: stout corner posts on stone pads and an eave beam across them.
+    for y in [WOODCUTTER_Y0 + 0.5, WOODCUTTER_Y1 - 0.5] {
+        // A hair proud of the walls' ends, so the two don't flicker.
+        post(mut g, mut rng, math.Vec3.new(WOODCUTTER_X1 - 0.46, y, 0.0), WOODCUTTER_EAVE - 0.5, 1.0)
+    }
+    cuboid(
+        mut g,
+        Mat.Oak,
+        0.95,
+        math.Vec3.new(WOODCUTTER_X1 - 1.0, WOODCUTTER_Y0, WOODCUTTER_EAVE - 0.6),
+        math.Vec3.X.scale(1.05),
+        math.Vec3.Y.scale(long),
+        math.Vec3.Z.scale(0.6),
+        BEVEL,
+    )
+    let roof = Gable {
+        centre: math.Vec2.new((WOODCUTTER_X0 + WOODCUTTER_X1) * 0.5, (WOODCUTTER_Y0 + WOODCUTTER_Y1) * 0.5),
+        ridge: math.Vec3.Y,
+        half_len: long * 0.5,
+        half_span: deep * 0.5,
+        eave: WOODCUTTER_EAVE,
+        tile: Mat.Moss,
+    }
+    roof.build(mut g, mut rng)
+    roof.gable_end(mut g, mut rng, 1.0)
+    roof.gable_end(mut g, mut rng, -1.0)
+    // The felled trunks, cut to length and stacked end-on in the bay.
+    let r: f32 = 1.35
+    woodpile(
+        mut g,
+        mut rng,
+        math.Vec3.new((WOODCUTTER_XW + WOODCUTTER_X1) * 0.5 - 0.1, (WOODCUTTER_Y0 + WOODCUTTER_Y1) * 0.5, 0.0),
+        math.Vec3.X,
+        math.Vec3.Y,
+        WOODCUTTER_X1 - WOODCUTTER_XW - 0.4,
+        r,
+        3,
+        2,
+    )
+    // The chopping block by the door with the axe in it, and a round cut off a trunk.
+    chopping_block(mut g, mut rng, math.Vec3.new(1.6, WOODCUTTER_Y1 + 1.9, 0.0), 1.3, 1.5, math.Vec3.new(-1.0, 0.4, 0.0))
+    log(mut g, mut rng, math.Vec3.new(3.9, WOODCUTTER_Y1 + 2.5, 0.62), math.Vec3.new(4.9, WOODCUTTER_Y1 + 2.0, 0.62), 0.62)
+    chips(mut g, mut rng, math.Vec2.new(3.42, 4.65), math.Vec2.new(0.18, 1.0))
+    chips(mut g, mut rng, math.Vec2.new(1.5, 6.05), math.Vec2.new(1.64, 0.05))
+    for (x, y, size) in [(5.45f32, -4.7f32, 1.18f32), (5.15, -3.1, 0.64), (5.45, 2.9, 0.95), (-5.2, 4.0, 1.26), (-3.9, 4.15, 0.6)] {
+        verge(mut g, mut rng, math.Vec2.new(x, y), size)
+    }
+    Model { geo: g, emitters: [], spin: .None, lamp: .None }
+}

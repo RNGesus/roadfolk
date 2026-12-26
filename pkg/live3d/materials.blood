@@ -1,0 +1,236 @@
+namespace live3d
+
+/// The shared model palette.
+@derive(Copy, Eq)
+pub enum Mat {
+    Tile
+    TileRidge
+    Slate
+    Moss
+    Limestone
+    Interior
+    Plaster
+    Oak
+    Plank
+    DarkWood
+    Clay
+    Iron
+    Steel
+    Soil
+    Subsoil
+    Lamp
+    Sack
+    Wicker
+    Bread
+    HotBread
+    Ember
+    Flame
+    Blaze
+    Void
+    Endgrain
+    Bark
+    Water
+    Leaf
+    Pine
+    Ochre
+    Rock
+    RustRock
+    CoalRock
+    Coal
+    Ore
+    Gold
+    Copper
+    Hay
+    Pig
+    Donkey
+    DonkeyPale
+    Meat
+    Bone
+    Fish
+    Red
+    Mud
+    Banner
+    Thatch
+    Ashlar
+    Foliage
+    Trunk
+    Shoot
+    Wheat
+    Granite
+    Skin
+    Hair
+    Breeches
+    Deer
+    Basalt
+    Gravel
+    Megalith
+    MossyMegalith
+    RingMeadow
+    Sandstone
+    Brownstone
+    Lichen
+    Driftwood
+    OldCopper
+    RuneCyan
+    RuneAmber
+    RuneViolet
+    RuneCrimson
+}
+
+/// The walk reserves codes 9 through 11. Never use the ordinal as the shader code.
+@derive(Copy, Eq)
+pub enum Grain {
+    Plain
+    Wood
+    Stone
+    Tile
+    Plaster
+    Cloth
+    Glow
+    Rings
+    Metal
+    Rune
+    Basalt
+    ChippedBasalt
+    Gravel
+    VeinBank
+    GrassBlade
+    Megalith
+    RingMeadow
+    MossyMegalith
+    HewnBasalt
+    HewnBasaltRim
+    MatteLeaf
+    Interior
+    Loam
+}
+
+pub fn Grain.code(value: Grain) -> f32 {
+    match value {
+        .Plain => 0.0
+        .Wood => 1.0
+        .Stone => 2.0
+        .Tile => 3.0
+        .Plaster => 4.0
+        .Cloth => 5.0
+        .Glow => 6.0
+        .Rings => 7.0
+        .Metal => 8.0
+        .Rune => 12.0
+        .Basalt => 13.0
+        .ChippedBasalt => 14.0
+        .Gravel => 15.0
+        .VeinBank => 16.0
+        .GrassBlade => 17.0
+        .Megalith => 18.0
+        .RingMeadow => 19.0
+        .MossyMegalith => 20.0
+        .HewnBasalt => 21.0
+        .HewnBasaltRim => 22.0
+        .MatteLeaf => 23.0
+        .Interior => 24.0
+        .Loam => 25.0
+    }
+}
+
+pub fn Mat.rgb(value: Mat) -> (u8, u8, u8) {
+    match value {
+        .Tile => (198, 102, 52)
+        .TileRidge => (186, 88, 42)
+        .Slate => (84, 92, 110)
+        .Moss => (132, 152, 50)
+        .Limestone => (232, 194, 150)
+        .Plaster => (250, 216, 172)
+        .Oak => (148, 88, 42)
+        .Plank => (192, 122, 60)
+        .DarkWood => (82, 50, 30)
+        .Clay => (238, 196, 146)
+        .Iron => (64, 62, 66)
+        .Steel => (178, 182, 190)
+        .Soil => (96, 64, 42)
+        .Subsoil => (118, 70, 47)
+        .Lamp => (255, 208, 120)
+        .Sack => (222, 186, 134)
+        .Wicker => (204, 146, 64)
+        .Bread => (186, 124, 74)
+        .Ember => (255, 150, 40)
+        .Flame => (224, 78, 22)
+        .Blaze => (255, 212, 64)
+        .HotBread => (212, 118, 48)
+        .Void => (40, 26, 20)
+        .Interior => (108, 61, 33)
+        .Endgrain => (226, 170, 104)
+        .Bark => (110, 68, 38)
+        .Water => (64, 118, 140)
+        .Leaf => (150, 192, 58)
+        .Pine => (62, 124, 72)
+        .Ochre => (226, 168, 58)
+        .Rock => (180, 172, 158)
+        .RustRock => (178, 128, 104)
+        .CoalRock => (88, 84, 86)
+        .Coal => (52, 50, 56)
+        .Ore => (184, 98, 64)
+        .Gold => (250, 196, 52)
+        .Copper => (214, 120, 58)
+        .Hay => (234, 196, 92)
+        .Pig => (240, 168, 156)
+        .Donkey => (146, 126, 112)
+        .DonkeyPale => (218, 206, 190)
+        .Meat => (184, 70, 58)
+        .Bone => (238, 222, 192)
+        .Fish => (156, 172, 184)
+        .Red => (196, 54, 44)
+        .Mud => (122, 86, 58)
+        .Banner => (44, 92, 196)
+        .Thatch => (186, 140, 76)
+        .Ashlar => (226, 220, 206)
+        .Foliage => (150, 176, 46)
+        .Trunk => (188, 110, 50)
+        .Shoot => (118, 184, 68)
+        .Wheat => (244, 160, 24)
+        .Granite => (134, 138, 140)
+        .Skin => (250, 174, 112)
+        .Hair => (106, 60, 32)
+        .Breeches => (168, 120, 80)
+        .Deer => (176, 104, 56)
+        .Basalt => (122, 103, 89)
+        .Gravel => (158, 124, 92)
+        .Megalith | .MossyMegalith => (178, 154, 127)
+        .RingMeadow => (156, 153, 71)
+        .Sandstone => (214, 182, 148)
+        .Brownstone => (156, 125, 94)
+        .Lichen => (214, 192, 70)
+        .Driftwood => (168, 136, 104)
+        .OldCopper => (150, 86, 62)
+        .RuneCyan => (92, 238, 226)
+        .RuneAmber => (200, 84, 30)
+        .RuneViolet => (128, 100, 255)
+        .RuneCrimson => (150, 26, 38)
+    }
+}
+
+pub fn Mat.grain(value: Mat) -> Grain {
+    match value {
+        .Tile | .TileRidge | .Slate | .Moss | .Ochre => .Tile
+        .Limestone | .Ashlar | .Clay | .Soil | .Rock | .RustRock | .CoalRock | .Coal | .Ore | .Mud | .Granite | .Sandstone | .OldCopper => .Stone
+        .Megalith => .Megalith
+        .MossyMegalith => .MossyMegalith
+        .RingMeadow => .RingMeadow
+        .Basalt => .HewnBasalt
+        .Brownstone => .Basalt
+        .Gravel => .Gravel
+        .Subsoil => .Loam
+        .Lichen => .Plain
+        .RuneCyan | .RuneAmber | .RuneViolet | .RuneCrimson => .Rune
+        .Plaster => .Plaster
+        .Interior => .Interior
+        .Oak | .Trunk | .Plank | .DarkWood | .Bark | .Wicker | .Thatch | .Driftwood => .Wood
+        .Sack | .Hay | .Red | .Banner => .Cloth
+        .Ember | .Flame | .Blaze | .HotBread | .Lamp => .Glow
+        .Endgrain => .Rings
+        .Gold | .Copper => .Metal
+        .Iron | .Steel | .Bread | .Void | .Water | .Leaf | .Foliage | .Shoot | .Wheat | .Pine | .Pig | .Donkey | .DonkeyPale | .Meat | .Bone | .Fish | .Skin | .Hair | .Breeches | .Deer => .Plain
+    }
+}
+
+pub fn Mat.self_lit(mat: Mat) -> bool { mat.grain() is .Glow | .Rune }

@@ -1,0 +1,633 @@
+namespace live3d
+
+/// A gable roof: the ridge runs along `ridge` (unit, horizontal) through `centre` at the walls'
+/// mid-line; walls stand `half_span` either side of it and `half_len` along it, eaves at `eave`.
+/// Lays rows of `tile` over a dark underlay, a ridge cap and barge boards. Returns the ridge
+/// height.
+@derive(Copy, Eq)
+pub struct Gable {
+    pub centre: math.Vec2
+    pub ridge: math.Vec3
+    pub half_len: f32
+    pub half_span: f32
+    pub eave: f32
+    pub tile: Mat
+}
+
+pub fn Gable.rise(roof: Gable) -> f32 {
+    roof.half_span * PITCH.tan()
+}
+
+pub fn Gable.ridge_z(roof: Gable) -> f32 {
+    roof.eave + roof.rise()
+}
+
+priv fn Gable.across(roof: Gable) -> math.Vec3 {
+    unit3(math.Vec3.Z.cross(roof.ridge))
+}
+
+pub fn Gable.build(roof: Gable, mut g: Geo, mut rng: Rng) {
+    let r = unit3(roof.ridge)
+    let s = roof.across()
+    let c = roof.centre.extend(0.0)
+    let top = c.add(math.Vec3.Z.scale(roof.ridge_z()))
+    let len: f32 = roof.half_len + OVERHANG * 0.7
+    let reach: f32 = roof.half_span + OVERHANG
+    let slope_len: f32 = reach / PITCH.cos()
+    for side in [-1.0f32, 1.0] {
+        let down = unit3((s.scale(side).scale(PITCH.cos()).sub(math.Vec3.Z.scale(PITCH.sin()))))
+        slope(mut g, mut rng, roof.tile, top, r, len, down, slope_len)
+    }
+    // Ridge cap: a row of rounded rolls astride a tiled or slate ridge; on moss, a row of the
+    // same chunky slabs laid flat along it.
+    if roof.tile == .Thatch {
+        thatch_ridge(mut g, mut rng, top, r, len)
+        return
+    }
+    // A ridge board under the rolls, so no light shows between them and the tiles' tops when
+    // the roof is seen from below, as in first person.
+    cuboid(
+        mut g,
+        .DarkWood,
+        0.8,
+        top.sub(s.scale(0.6)).sub(r.scale(len)),
+        r.scale(len).scale(2.0),
+        s.scale(1.2),
+        math.Vec3.Z.scale((TILE_T + 0.2)),
+        0.0,
+    )
+    let caps: u64 = (len * 2.0 / TILE_W).ceil().to_u64()
+    for k in 0..caps {
+        let a0: f32 = -len + k.to_f32() * TILE_W
+        let a1 = std.f32.min((a0 + TILE_W), len)
+        let base = top.add(r.scale(a0)).add(math.Vec3.Z.scale((TILE_T + 0.15)))
+        if roof.tile != .Moss {
+            let cap: Mat = if roof.tile == .Tile { .TileRidge } else { roof.tile }
+            // Each roll a little wider at one end, so it laps over the next and its round end shows.
+            let first = g.vertices.len()
+            lathe_arc(
+                mut g,
+                cap,
+                jitter(mut rng, 0.06),
+                base,
+                r,
+                [(0.0, 0.0), (0.78, 0.02), (0.7, a1 - a0 - 0.1), (0.66, a1 - a0 + 0.08), (0.0, a1 - a0 + 0.08)],
+                10,
+                0.0,
+                std.f32.PI,
+            )
+            // The same shine as the tiles, as a stripe along the side of the roll the sun faces.
+            let sun = unit3(SUN)
+            for i_vertex in first..g.vertices.len() {
+                let v = g.vertices[i_vertex]
+                let k: f32 = 0.5 * smoothstep(0.8, 0.97, normal(v).dot(sun))
+                v.r = (v.r.to_f32() + (255.0 - v.r.to_f32()) * k).to_u8()
+                v.g = (v.g.to_f32() + (228.0 - v.g.to_f32()) * k).to_u8()
+                v.b = (v.b.to_f32() + (184.0 - v.b.to_f32()) * k).to_u8()
+                g.vertices[i_vertex] = v
+            }
+        } else {
+            let w: f32 = 0.95
+            let first = g.vertices.len()
+            cuboid(
+                mut g,
+                roof.tile,
+                jitter(mut rng, 0.07) * 1.05,
+                base.sub(s.scale(w)).sub(math.Vec3.Z.scale(0.55)).add(r.scale(0.04)),
+                s.scale(w).scale(2.0),
+                r.scale((a1 - a0 - 0.08)),
+                math.Vec3.Z.scale((TILE_T + 0.35)),
+                BEVEL,
+            )
+            mottle(mut g, first, roof.tile, base)
+        }
+    }
+}
+
+/// [`Gable.build`] with every tile, roll and board `scale` as big, on the same planes and
+/// reaching as far. A small roof needs the smaller tile to show enough courses.
+pub fn Gable.build_finer(roof: Gable, mut g: Geo, mut rng: Rng, scale: f32) {
+    let half_span = gable_build_finer_grown(roof.half_span, OVERHANG, scale)
+    let fine = Gable {
+        half_span,
+        half_len: gable_build_finer_grown(roof.half_len, OVERHANG * 0.7, scale),
+        eave: roof.eave + roof.rise() / scale - half_span * PITCH.tan(),
+        ..roof,
+    }
+    g.finer(roof.centre.extend(roof.eave), scale, { g => fine.build(mut g, mut rng) })
+}
+
+priv fn gable_build_finer_grown(half: f32, over: f32, scale: f32) -> f32 {
+    (half + over) / scale - over
+}
+
+/// Fills the triangle under the roof at one gable end (`end` = ±1 along the ridge) with
+/// plaster and an oak truss, standing on the wall top.
+pub fn Gable.gable_end(roof: Gable, mut g: Geo, mut rng: Rng, end: f32) {
+    let r = unit3(roof.ridge).scale(end)
+    let s = roof.across()
+    let base = roof.centre.extend(0.0).add(r.scale(roof.half_len)).add(math.Vec3.Z.scale(roof.eave))
+    let hs: f32 = roof.half_span
+    let rise: f32 = roof.rise()
+    // Plaster triangle as thin steps (each a box), so it shades like the walls.
+    let steps: i64 = 10
+    g.one_part({ g =>
+        for i in 0..steps {
+            let z0: f32 = rise * i.to_f32() / steps.to_f32()
+            let z1: f32 = rise * (i + 1).to_f32() / steps.to_f32()
+            let w: f32 = hs * (1.0 - (i.to_f32() + 0.5) / steps.to_f32())
+            cuboid(
+                mut g,
+                .Plaster,
+                jitter(mut rng, 0.01),
+                base.sub(s.scale(w)).add(math.Vec3.Z.scale(z0)).sub(r.scale(WALL)),
+                s.scale(w).scale(2.0),
+                math.Vec3.Z.scale((z1 - z0)),
+                r.scale(WALL),
+                0.0,
+            )
+        }
+    })
+    // Tie beam, king post and two braces, standing a little proud of the plaster.
+    let out = r.scale(0.12)
+    cuboid(
+        mut g,
+        .Oak,
+        0.95,
+        base.sub(s.scale((hs + 0.1))).sub(math.Vec3.Z.scale(0.1)).add(out).sub(r.scale(0.3)),
+        s.scale((hs + 0.1)).scale(2.0),
+        math.Vec3.Z.scale(BEAM),
+        r.scale(0.3),
+        BEVEL,
+    )
+    cuboid(
+        mut g,
+        .Oak,
+        0.95,
+        base.sub(s.scale(BEAM).scale(0.5)).add(math.Vec3.Z.scale((BEAM - 0.25))).add(out).sub(r.scale(0.3)),
+        s.scale(BEAM),
+        math.Vec3.Z.scale((rise - BEAM + 0.25)),
+        r.scale(0.3),
+        BEVEL,
+    )
+    for side in [-1.0f32, 1.0] {
+        let foot = base.add(s.scale(side).scale(hs).scale(0.62)).add(math.Vec3.Z.scale(BEAM))
+        let head = base.add(s.scale(side).scale(BEAM).scale(0.5)).add(math.Vec3.Z.scale((rise * 0.62)))
+        strut(mut g, .Oak, foot.add(out), head.add(out), r, 0.32)
+    }
+}
+
+/// One tiled roof slope hanging from the line through `top` along `r` (`len` either way), and
+/// running `slope_len` down `down` (unit, down the slope and outwards): dark boards, courses of
+/// [`pantile`]s in columns from verge to verge (the same tile throughout), barge boards down
+/// both verges and a fascia under the eave.
+pub fn slope(mut g: Geo, mut rng: Rng, tile: Mat, top: math.Vec3, ridge: math.Vec3, len: f32, down: math.Vec3, slope_len: f32) {
+    let r = unit3(ridge)
+    let up = unit3(r.cross(down))
+    if up.z < 0.0 { up = up.neg() }
+    let out = unit3(math.Vec3.new(down.x, down.y, 0.0))
+    if tile == .Thatch {
+        thatch(mut g, mut rng, top, r, len, down, up, slope_len)
+        return
+    }
+    // Underlay: dark boards the tiles lie on, ending inside the barge boards. Flush with their
+    // outer faces, the two flickered as a dotted line down every verge.
+    let bed: f32 = len - 0.1
+    cuboid(
+        mut g,
+        .DarkWood,
+        0.8,
+        top.sub(r.scale(bed)).sub(up.scale(0.12)),
+        r.scale(bed).scale(2.0),
+        down.scale(slope_len),
+        up.scale(0.12),
+        0.0,
+    )
+    // Courses from the ridge down; each overlaps the one below, its front edge lifted over it.
+    let rows: u64 = (slope_len / TILE_STEP).ceil().to_u64()
+    let count = std.f32.max(((len * 2.0) / TILE_W).round(), 1.0).to_u64()
+    let tw: f32 = len * 2.0 / count.to_f32()
+    for row in 0..rows {
+        let start = std.f32.max((slope_len - (row.to_f32() + 1.0) * TILE_STEP), 0.0)
+        let l = std.f32.min((slope_len - row.to_f32() * TILE_STEP - start), TILE_STEP + 0.45)
+        // Let neighbouring courses slip a little. Both tiles sharing a joint
+        // use the same offset, so the narrow gap stays constant at the verges.
+        for k in 0..count {
+            let a0 = slope_seam(k, count, row, len, tw)
+            let tilt: f32 = 0.3 + rng.range(-0.045, 0.045)
+            let along = unit3((down.scale(tilt.cos()).add(up.scale(tilt.sin()))))
+            let thick = unit3(r.cross(along))
+            if thick.dot(up) < 0.0 { thick = thick.neg() }
+            let o = top.add(down.scale(start)).add(r.scale((a0 + 0.04))).add(up.scale(0.02))
+            let shade = jitter(mut rng, 0.12) * if row == rows - 1 { 0.92 } else { 1.0 }
+            let first = g.vertices.len()
+            pantile(mut g, tile, shade, o, r, along, thick, (slope_seam(k + 1, count, row, len, tw) - a0 - 0.12, l), TILE_T, TILE_ARCH)
+            // Darker only where the tile tucks under the course above, so every course reads and
+            // the exposed top stays flat and matte, as painted.
+            tuck(mut g, first, o, along, l)
+            mottle(mut g, first, tile, o)
+        }
+    }
+    // Barge boards along both verges.
+    for end in [-1.0f32, 1.0] {
+        let o = top.add(r.scale((end * len))).sub(r.scale(if end > 0.0 { 0.3 } else { 0.0 })).sub(up.scale(0.3))
+        cuboid(mut g, .Oak, 0.95, o, r.scale(0.3), down.scale(slope_len), up.scale(0.8), 0.08)
+    }
+    // Fascia under the eave.
+    let eave_pt = top.add(down.scale(slope_len))
+    cuboid(
+        mut g,
+        .Oak,
+        0.85,
+        eave_pt.sub(r.scale(len)).sub(math.Vec3.Z.scale(0.5)),
+        r.scale(len).scale(2.0),
+        out.scale(0.14),
+        math.Vec3.Z.scale(0.5),
+        0.03,
+    )
+}
+
+priv fn slope_seam(k: u64, count: u64, row: u64, len: f32, tw: f32) -> f32 {
+    let offset: f32 = if k == 0 || k == count { 0.0 } else {
+        let t: f32 = (k.to_f32() * 2.73 + row.to_f32() * 3.81 + len).to_f64().sin().to_f32()
+        tw * (0.052 * t + if row % 2 == 0 { -0.07 } else { 0.07 })
+    }
+    -len + k.to_f32() * tw + offset
+}
+
+/// Thatch on one roof slope (see [`slope`]): thick courses of straw laid in bundles of uneven
+/// width, each course lapping the one below with a rounded, ragged front, on a dark straw bed.
+/// The eave course is the thickest and hangs out past the rest, as thatch is cut.
+priv fn thatch(mut g: Geo, mut rng: Rng, top: math.Vec3, r: math.Vec3, half_len: f32, down: math.Vec3, up: math.Vec3, slope_len: f32) {
+    let len: f32 = half_len + 0.25
+    cuboid(
+        mut g,
+        .Thatch,
+        0.62,
+        top.sub(r.scale(len)).sub(up.scale(0.2)),
+        r.scale(len).scale(2.0),
+        down.scale(slope_len),
+        up.scale(0.3),
+        0.0,
+    )
+    let step: f32 = TILE_STEP * 0.8
+    let rows: u64 = (slope_len / step).ceil().to_u64()
+    for row in 0..rows {
+        let eave = row + 1 == rows
+        let start = std.f32.max((slope_len - (row.to_f32() + 1.0) * step), 0.0)
+        let l: f32 = slope_len - row.to_f32() * step - start + if eave { 0.55 } else { 0.5 }
+        let t: f32 = if eave { 1.15 } else { 0.85 }
+        let a: f32 = -len - rng.range(0.0, 0.6)
+        while a < len - 0.05 {
+            let w = std.f32.min(rng.range(0.9, 1.6), len - a)
+            let a0 = std.f32.max(a, -len)
+            a += w
+            let tilt: f32 = 0.2 + rng.range(-0.04, 0.04)
+            let along = unit3((down.scale(tilt.cos()).add(up.scale(tilt.sin()))))
+            let thick = {
+                let n = unit3(r.cross(along))
+                if n.dot(up) < 0.0 { n.neg() } else { n }
+            }
+            let o = top.add(down.scale(start)).add(r.scale(a0)).sub(up.scale(0.05))
+            let reach: f32 = l + rng.range(-0.18, 0.12)
+            let first = g.vertices.len()
+            cuboid(mut g, .Thatch, jitter(mut rng, 0.1), o, r.scale((a - a0 + 0.05)), along.scale(reach), thick.scale(t), 0.34)
+            tuck(mut g, first, o, along, reach)
+        }
+    }
+}
+
+/// The ridge of a thatched roof: a thick rounded roll of straw along `r` through `top`, pinned
+/// down with crossed hazel spars.
+priv fn thatch_ridge(mut g: Geo, mut rng: Rng, top: math.Vec3, r: math.Vec3, len: f32) {
+    let base = top.add(math.Vec3.Z.scale(0.45)).sub(r.scale((len + 0.3)))
+    lathe_arc(
+        mut g,
+        .Thatch,
+        jitter(mut rng, 0.04) * 1.04,
+        base,
+        r,
+        [(0.0, 0.0), (1.05, 0.0), (1.05, (len + 0.3) * 2.0), (0.0, (len + 0.3) * 2.0)],
+        12,
+        0.0,
+        std.f32.PI,
+    )
+    let s = unit3(math.Vec3.Z.cross(r))
+    let n: u64 = ((len * 2.0) / 1.3).round().to_u64()
+    for k in 0..=n {
+        let a: f32 = -len + k.to_f32() * (len * 2.0 / n.to_f32())
+        for side in [-1.0f32, 1.0] {
+            let p = top.add(r.scale(a)).add(math.Vec3.Z.scale(0.45))
+            let lo = p.add(s.scale(side).scale(0.95)).sub(math.Vec3.Z.scale(0.2))
+            let hi = p.add(s.scale(side).scale(0.55)).add(math.Vec3.Z.scale(0.82))
+            rod(mut g, .DarkWood, .DarkWood, 1.0, lo.sub(r.scale(0.35)), hi.add(r.scale(0.35)), 0.06, 4)
+        }
+    }
+}
+
+/// A lean-to roof against a wall: hangs from the line through `top` along `r` (`len` either
+/// way), sloping `out` (horizontal) at `pitch` until it reaches `reach` out from the wall, with
+/// a header beam against the wall under its top. Returns the height of its eave.
+pub fn lean_to(mut g: Geo, mut rng: Rng, tile: Mat, top: math.Vec3, ridge: math.Vec3, len: f32, direction: math.Vec3, pitch: f32, reach: f32) -> f32 {
+    let out = unit3(math.Vec3.new(direction.x, direction.y, 0.0))
+    let down = unit3((out.scale(pitch.cos()).sub(math.Vec3.Z.scale(pitch.sin()))))
+    let slope_len: f32 = reach / pitch.cos()
+    slope(mut g, mut rng, tile, top, ridge, len, down, slope_len)
+    let r = unit3(ridge)
+    cuboid(
+        mut g,
+        .Oak,
+        0.9,
+        top.sub(r.scale(len)).sub(math.Vec3.Z.scale(0.75)).sub(out.scale(0.1)),
+        r.scale(len).scale(2.0),
+        out.scale(0.5),
+        math.Vec3.Z.scale(0.55),
+        BEVEL,
+    )
+    top.z - reach * pitch.tan()
+}
+
+/// A hipped roof over a square: four slopes of `tile` at `pitch` rising from eaves `half` out
+/// from `centre` (walls plus overhang) at height `eave` to a point, each course of tiles
+/// narrowing with the slope, over a dark underlay, with rolls down the four hips and a fascia
+/// round the eave. Returns the apex.
+pub fn hip_roof(mut g: Geo, mut rng: Rng, tile: Mat, centre: math.Vec2, half: f32, eave: f32, pitch: f32) -> math.Vec3 {
+    let rise: f32 = half * pitch.tan()
+    let apex = centre.extend(eave + rise)
+    let slope_len: f32 = half / pitch.cos()
+    // Underlay: a dark pyramid just under the tiles.
+    lathe_arc(
+        mut g,
+        .DarkWood,
+        0.8,
+        centre.extend(eave - 0.1),
+        math.Vec3.Z,
+        [(0.0, 0.0), (half * 1.41421356, 0.0), (0.0, rise)],
+        4,
+        std.f32.PI * 0.25,
+        std.f32.PI * 2.25,
+    )
+    for side in 0..4 {
+        let out = round(side.to_f32() * std.f32.HALF_PI)
+        let r = math.Vec3.Z.cross(out)
+        let down = unit3((out.scale(pitch.cos()).sub(math.Vec3.Z.scale(pitch.sin()))))
+        let up = {
+            let n = unit3(r.cross(down))
+            if n.z < 0.0 { n.neg() } else { n }
+        }
+        let rows: u64 = (slope_len / TILE_STEP).ceil().to_u64()
+        for row in 0..rows {
+            let start = std.f32.max((slope_len - (row.to_f32() + 1.0) * TILE_STEP), 0.0)
+            let l = std.f32.min((slope_len - row.to_f32() * TILE_STEP - start), TILE_STEP + 0.45)
+            // The course is as wide as the slope where its tiles' fronts lie, so it reaches the
+            // hips; the hip rolls cover the ends.
+            let hw: f32 = (start + l) * pitch.cos()
+            let count = std.f32.max(((hw * 2.0) / TILE_W).round(), 1.0).to_u64()
+            let tw: f32 = hw * 2.0 / count.to_f32()
+            for k in 0..count {
+                let a0: f32 = -hw + k.to_f32() * tw
+                let tilt: f32 = 0.3 + rng.range(-0.03, 0.03)
+                let along = unit3((down.scale(tilt.cos()).add(up.scale(tilt.sin()))))
+                let thick = unit3(r.cross(along))
+                if thick.dot(up) < 0.0 { thick = thick.neg() }
+                let o = apex.add(down.scale(start)).add(r.scale((a0 + 0.04))).add(up.scale(0.02))
+                let shade = jitter(mut rng, 0.12) * if row == rows - 1 { 0.92 } else { 1.0 }
+                let first = g.vertices.len()
+                pantile(mut g, tile, shade, o, r, along, thick, (tw - 0.12, l), TILE_T, TILE_ARCH)
+                tuck(mut g, first, o, along, l)
+                mottle(mut g, first, tile, o)
+            }
+        }
+        // Fascia under the eave.
+        let eave_mid = apex.add(down.scale(slope_len))
+        cuboid(
+            mut g,
+            .Oak,
+            0.85,
+            eave_mid.sub(r.scale(half)).sub(math.Vec3.Z.scale(0.5)),
+            r.scale(half).scale(2.0),
+            out.scale(0.14),
+            math.Vec3.Z.scale(0.5),
+            0.03,
+        )
+        // A roll of ridge tiles down the hip to the next side's corner.
+        let corner = eave_mid.add(r.scale(half))
+        let hip = corner.sub(apex)
+        let n: u64 = (hip.length_sq().sqrt() / TILE_W).ceil().to_u64()
+        let cap: Mat = if tile == .Tile { .TileRidge } else { tile }
+        for k in 0..n {
+            let base = apex.add(hip.scale((k.to_f32() / n.to_f32()))).add(math.Vec3.Z.scale((TILE_T + 0.1)))
+            let seg: f32 = hip.length_sq().sqrt() / n.to_f32()
+            lathe_arc(
+                mut g,
+                cap,
+                jitter(mut rng, 0.06),
+                base,
+                unit3(hip),
+                [(0.0, 0.0), (0.7, 0.02), (0.62, seg - 0.1), (0.58, seg + 0.08), (0.0, seg + 0.08)],
+                10,
+                0.0,
+                std.f32.TAU,
+            )
+        }
+    }
+    apex
+}
+
+/// One chunky roof tile from `o`: a thick slab `size.0` across (unit `across`), `size.1` down
+/// the slope (unit `along`) and `t` thick (along `up`), nearly flat on top (`arch` of crown),
+/// its sides and front edge rounded by a small bevel, its front a straight face that stands
+/// proud of the course below.
+pub fn pantile(
+    mut g: Geo,
+    mat: Mat,
+    shade: f32,
+    o: math.Vec3,
+    across: math.Vec3,
+    along: math.Vec3,
+    up: math.Vec3,
+    size: (f32, f32),
+    t: f32,
+    arch: f32,
+) {
+    g.next_part()
+    let first = g.vertices.len()
+    let (w, l) = size
+    let b = std.f32.min((t * 0.28), w * 0.2)
+    // Samples across: bevel, middle, bevel; down the slope: the back, then the front bevel.
+    let xs = pantile_edge([0.0f32, 1.0, w * 0.5], b)
+    let right = pantile_edge([w, -1.0, w * 0.5], b)
+    reverse(mut right)
+    append(mut xs, right[1..])
+    dedup(mut xs, 0.00001)
+    let ys: Vec<f32> = [0.0f32, (l - b) * 0.2, (l - b) * 0.6]
+    let front = pantile_edge([l, -1.0, l - b], b)
+    reverse(mut front)
+    append(mut ys, front[1..])
+    dedup(mut ys, 0.00001)
+    // Height of the top: a quarter round within `b` of the sides and front, a faint crown.
+    for j in 0..ys.len() - 1 {
+        let (y0, y1) = (ys[j], ys[j + 1])
+        for i in 0..xs.len() - 1 {
+            let (x0, x1) = (xs[i], xs[i + 1])
+            g.smooth(mat, shade, [
+                pantile_normal(x0, y0, w, l, b, t, arch, up, across, along),
+                pantile_normal(x1, y0, w, l, b, t, arch, up, across, along),
+                pantile_normal(x1, y1, w, l, b, t, arch, up, across, along),
+                pantile_normal(x0, y1, w, l, b, t, arch, up, across, along),
+            ], [
+                pantile_at(x0, y0, pantile_h(x0, y0, w, l, b, t, arch), o, across, along, up),
+                pantile_at(x1, y0, pantile_h(x1, y0, w, l, b, t, arch), o, across, along, up),
+                pantile_at(x1, y1, pantile_h(x1, y1, w, l, b, t, arch), o, across, along, up),
+                pantile_at(x0, y1, pantile_h(x0, y1, w, l, b, t, arch), o, across, along, up),
+            ], [math.Vec2.new(x0, y0), math.Vec2.new(x1, y0), math.Vec2.new(x1, y1), math.Vec2.new(x0, y1)])
+        }
+        for (x, side) in [(0.0f32, across.neg()), (w, across)] {
+            g.face(mat, shade, side, [
+                pantile_at(x, y0, 0.0, o, across, along, up),
+                pantile_at(x, y1, 0.0, o, across, along, up),
+                pantile_at(x, y1, pantile_h(x, y1, w, l, b, t, arch), o, across, along, up),
+                pantile_at(x, y0, pantile_h(x, y0, w, l, b, t, arch), o, across, along, up),
+            ], [math.Vec2.new(y0, 0.0), math.Vec2.new(y1, 0.0), math.Vec2.new(y1, t), math.Vec2.new(y0, t)])
+        }
+    }
+    for i in 0..xs.len() - 1 {
+        let (x0, x1) = (xs[i], xs[i + 1])
+        // The thick front edge, and the hidden back.
+        g.face(mat, shade, along, [
+            pantile_at(x0, l, 0.0, o, across, along, up),
+            pantile_at(x0, l, pantile_h(x0, l, w, l, b, t, arch), o, across, along, up),
+            pantile_at(x1, l, pantile_h(x1, l, w, l, b, t, arch), o, across, along, up),
+            pantile_at(x1, l, 0.0, o, across, along, up),
+        ], [math.Vec2.new(x0, 0.0), math.Vec2.new(x0, t), math.Vec2.new(x1, t), math.Vec2.new(x1, 0.0)])
+        g.face(mat, shade, along.neg(), [
+            pantile_at(x0, 0.0, 0.0, o, across, along, up),
+            pantile_at(x1, 0.0, 0.0, o, across, along, up),
+            pantile_at(x1, 0.0, pantile_h(x1, 0.0, w, l, b, t, arch), o, across, along, up),
+            pantile_at(x0, 0.0, pantile_h(x0, 0.0, w, l, b, t, arch), o, across, along, up),
+        ], [math.Vec2.new(x0, 0.0); 4])
+    }
+    g.face(mat, shade, up.neg(), [
+        pantile_at(0.0, 0.0, 0.0, o, across, along, up),
+        pantile_at(0.0, l, 0.0, o, across, along, up),
+        pantile_at(w, l, 0.0, o, across, along, up),
+        pantile_at(w, 0.0, 0.0, o, across, along, up),
+    ], [math.Vec2.new(0.0, 0.0); 4])
+    // Moss and ochre are matte: a cream shine over them reads as glazed plastic.
+    let shine: f32 = match mat {
+        .Moss => 0.18f32
+        .Ochre => 0.3f32
+        _ => 0.45
+    }
+    edge_shine(mut g, first, o, (across, along, up), (w, l, t), b, shine)
+}
+
+priv fn pantile_edge(e: [f32; 3], b: f32) -> Vec<f32> {
+    [e[0], e[0] + e[1] * (b * 0.08), e[0] + e[1] * (b * 0.3), e[0] + e[1] * (b * 0.65), e[0] + e[1] * b, e[2]]
+}
+
+priv fn pantile_h(x: f32, y: f32, w: f32, l: f32, b: f32, t: f32, arch: f32) -> f32 {
+    let d = std.f32.clamp(std.f32.min(std.f32.min(x, w - x), l - y), 0.0, b)
+    let round = std.f32.max((b * b - (b - d) * (b - d)), 0.0).sqrt()
+    let u: f32 = x / w * 2.0 - 1.0
+    t - b + round + arch * (1.0 - u * u)
+}
+
+priv fn pantile_at(x: f32, y: f32, z: f32, o: math.Vec3, across: math.Vec3, along: math.Vec3, up: math.Vec3) -> math.Vec3 {
+    o.add(across.scale(x)).add(along.scale(y)).add(up.scale(z))
+}
+
+priv fn pantile_normal(x: f32, y: f32, w: f32, l: f32, b: f32, t: f32, arch: f32, up: math.Vec3, across: math.Vec3, along: math.Vec3) -> math.Vec3 {
+    let e: f32 = 0.004
+    let (x0, x1) = (std.f32.max((x - e), 0.0f32), std.f32.min((x + e), w))
+    let (y0, y1) = (std.f32.max((y - e), 0.0f32), std.f32.min((y + e), l))
+    let hx: f32 = (pantile_h(x1, y, w, l, b, t, arch) - pantile_h(x0, y, w, l, b, t, arch)) / (x1 - x0)
+    let hy: f32 = (pantile_h(x, y1, w, l, b, t, arch) - pantile_h(x, y0, w, l, b, t, arch)) / (y1 - y0)
+    unit3((up.sub(across.scale(std.f32.clamp(hx, -8.0, 8.0))).sub(along.scale(std.f32.clamp(hy, -8.0, 8.0)))))
+}
+
+/// The painted tile's shine: a thin pale band along the crest of each rounded edge (the front and
+/// both sides), brightest on the edges turned to the sun, over an otherwise matte top.
+priv fn edge_shine(
+    mut g: Geo,
+    first: u64,
+    o: math.Vec3,
+    axes: (math.Vec3, math.Vec3, math.Vec3),
+    size: (f32, f32, f32),
+    b: f32,
+    strength: f32,
+) {
+    let SHINE: [f32; 3] = [255.0f32, 228.0, 184.0]
+    let (across, along, up) = axes
+    let (w, l, t) = size
+    let sun = unit3(SUN)
+    for i_vertex in first..g.vertices.len() {
+        let v = g.vertices[i_vertex]
+        let p = position(v).sub(o)
+        let (x, y, z) = (p.dot(across), p.dot(along), p.dot(up))
+        if z < t - b - 0.01 { continue }
+        let d = std.f32.min(std.f32.min(x, w - x), l - y)
+        let band: f32 = smoothstep(0.0, 0.3 * b, d) * (1.0 - smoothstep(0.5 * b, b, d))
+        let facing: f32 = 0.35 + 0.65 * std.f32.clamp(normal(v).dot(sun), 0.0, 1.0)
+        let k: f32 = strength * band * facing
+        v.r = (v.r.to_f32() + (SHINE[0] - v.r.to_f32()) * k).to_u8()
+        v.g = (v.g.to_f32() + (SHINE[1] - v.g.to_f32()) * k).to_u8()
+        v.b = (v.b.to_f32() + (SHINE[2] - v.b.to_f32()) * k).to_u8()
+        g.vertices[i_vertex] = v
+    }
+}
+
+priv fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
+    let t = std.f32.clamp(((x - a) / (b - a)), 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Moss and ochre tiles as painted: never one flat colour over the roof. Each tile leans to a
+/// darker or a sunnier tint by a broad patch across the roof (so the tints gather in drifts, as
+/// the shrine's moss does) and a little by itself, a few moss tiles show the old brown tile
+/// through, and each is speckled across its face. Without a random draw, so the model's stream,
+/// and all laid after the roof, stay as they were.
+priv fn mottle(mut g: Geo, first: u64, tile: Mat, o: math.Vec3) {
+    let (dark, mid, sunny, bare) = match tile {
+        .Moss => ([78.0f32, 102.0f32, 38.0f32], [116.0f32, 136.0f32, 48.0f32], [170.0f32, 176.0f32, 70.0f32], [126.0f32, 112.0f32, 68.0f32])
+        .Ochre => ([196.0f32, 120.0f32, 46.0f32], [214.0f32, 156.0f32, 62.0f32], [234.0f32, 198.0f32, 112.0f32], [176.0f32, 128.0f32, 74.0f32])
+        _ => return
+    }
+    let drift: f32 = 0.5 + 0.5 * ((o.x * 0.33 + o.y * 0.21 + 1.3).sin() * (o.y * 0.37 - o.x * 0.13 + o.z * 0.4).cos())
+    let t = std.f32.clamp((drift * 0.65 + mottle_hash(o, 0.0) * 0.35), 0.0, 1.0)
+    let bare_chance: f32 = if tile == .Moss { 0.12 } else { 0.0 }
+    let (to, k) = if mottle_hash(o, 5.0) < bare_chance {
+        (bare, 0.55f32)
+    } else if t < 0.4 {
+        (dark, 0.35 + (0.4 - t) / 0.4 * 0.6)
+    } else if t > 0.68 {
+        (sunny, (t - 0.68) / 0.32 * 0.7)
+    } else { (mid, 0.45f32) }
+    for i_vertex in first..g.vertices.len() {
+        let v = g.vertices[i_vertex]
+        let speck: f32 = 0.9 + 0.16 * mottle_hash((position(v).scale(3.0)).floor(), 2.0)
+        v.r = std.f32.clamp((v.r.to_f32() + (to[0] - v.r.to_f32()) * k) * speck, 0.0, 255.0).to_u8()
+        v.g = std.f32.clamp((v.g.to_f32() + (to[1] - v.g.to_f32()) * k) * speck, 0.0, 255.0).to_u8()
+        v.b = std.f32.clamp((v.b.to_f32() + (to[2] - v.b.to_f32()) * k) * speck, 0.0, 255.0).to_u8()
+        g.vertices[i_vertex] = v
+    }
+}
+
+priv fn mottle_hash(p: math.Vec3, k: f32) -> f32 {
+    // The large multiplier amplifies one-ulp sine errors into visible tint changes.
+    ((p.x * 12.9898 + p.y * 78.233 + p.z * 37.719 + k).to_f64().sin().to_f32() * 43758.547).fract().abs()
+}
+
+/// Darkens the vertices from `first` on where a tile tucks under the course above (its first
+/// fifth along `along`), leaving the rest of it at full colour.
+priv fn tuck(mut g: Geo, first: u64, o: math.Vec3, along: math.Vec3, len: f32) {
+    for i_vertex in first..g.vertices.len() {
+        let v = g.vertices[i_vertex]
+        let t = std.f32.clamp(((position(v).sub(o)).dot(along) / len), 0.0, 1.0)
+        let k: f32 = 0.6 + 0.42 * smoothstep(0.0, 0.22, t)
+        v.r = channel(v.r, k)
+        v.g = channel(v.g, k)
+        v.b = channel(v.b, k)
+        g.vertices[i_vertex] = v
+    }
+}

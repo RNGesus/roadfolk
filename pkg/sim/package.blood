@@ -1,0 +1,8 @@
+/// Authoritative deterministic Roadfolk simulation in Blood.
+Package {
+    name: "sim"
+    src: "."
+    caps: []
+    test_caps: [.Fs]
+    test_deps: [Dep { name: "verify", source: .Blood }]
+}

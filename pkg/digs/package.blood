@@ -1,0 +1,9 @@
+/// Dig sites, tiers, stages, ruin discovery, and portal activation presentation.
+Package {
+    name: "digs"
+    src: "."
+    caps: []
+    deps: [
+        Dep { name: "sim" }
+    ]
+}

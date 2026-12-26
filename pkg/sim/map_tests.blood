@@ -1,0 +1,74 @@
+namespace sim
+
+/// The map hash of `fixtures/sim_checkpoints.txt`.
+priv fn map_hash(m: Map) -> u64 {
+    let h = Fnv {}
+    h.add(m.w.to_u64())
+    h.add(m.h.to_u64())
+    for t in m.terrain {
+        h.add(match t {
+            .Water => 0
+            .Grass => 1
+            .Mountain => 2
+        })
+    }
+    for z in m.height { h.add(z.to_u64()) }
+    for r in m.resource {
+        h.add(r.kind.index())
+        h.add(r.amount.to_u64())
+    }
+    h.hash
+}
+
+test "map: seed 7 matches Rust on 64" { assert map_hash(Map.generate(64, 64, 7)) == 0xa744_3b65_89fe_7cd3 }
+
+test "map: seed 7 matches Rust on 96" { assert map_hash(Map.generate(96, 96, 7)) == 0xdc73_5e5a_4726_a0bc }
+
+test "map: seed 7 matches Rust on 128" { assert map_hash(Map.generate(128, 128, 7)) == 0x6196_187a_8b3f_4b7b }
+
+test "map: neighbours and distances agree on the odd-r lattice" {
+    let m = Map.generate(64, 64, 7)
+    for n in 0..m.len() {
+        let near: Vec<u32> = []
+        for d in 0..6u64 {
+            if m.neighbor(n, d) is .Some(nb) {
+                assert m.dist(n, nb) == 1
+                near.push(nb)
+            }
+        }
+        let all = m.neighbors(n)
+        assert near.len() == all.items().len()
+        for i in 0..near.len() { assert near[i] == all.items()[i] }
+        assert m.is_interior(n) == (near.len() == 6)
+    }
+    assert disc(m, m.node(20, 20), 2).len() == 19
+}
+
+test "map objects: growth index and layout revision follow every write" {
+    let o = MapObjects.from_cells([.None, .Tree(TREE_MATURE - 2), .Rock(2)])
+    let start = o.layout_revision()
+    o.grow()
+    assert o.layout_revision() == start
+    assert o.cells[1] == .Tree(TREE_MATURE - 1)
+    o.set(0, .Field(GRAIN_RIPE - 1))
+    let sown = o.layout_revision()
+    assert sown != start
+    o.grow()
+    assert o.layout_revision() == sown
+    assert o.cells[0] == .Field(GRAIN_RIPE) && o.cells[1] == .Tree(TREE_MATURE)
+    assert o.growing.is_empty()
+    o.set(2, .Rock(1))
+    let quarried = o.layout_revision()
+    assert quarried != sown
+    o.set(2, .Rock(1))
+    assert o.layout_revision() == quarried
+    o.set(1, .Tree(0))
+    assert o.layout_revision() == quarried && o.growing.len() == 1
+    o.set(1, .None)
+    assert o.layout_revision() != quarried && o.growing.is_empty()
+    // A copy has the same layout, so it may share cached meshes until either one changes.
+    let copy = o.clone()
+    assert copy.layout_revision() == o.layout_revision()
+    copy.set(0, .None)
+    assert copy.layout_revision() != o.layout_revision()
+}

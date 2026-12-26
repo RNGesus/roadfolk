@@ -1,0 +1,143 @@
+/// What goes over the picture: the HUD while the game is on, the menu's pages, and the small panels
+/// that may lie over either.
+namespace native
+
+priv const TITLE: scene.Rgba = scene.Rgba { r: 232, g: 196, b: 110 }
+priv const FIELD: scene.Rgba = scene.Rgba { r: 28, g: 23, b: 18 }
+priv const DISABLED: scene.Rgba = scene.Rgba { r: 43, g: 40, b: 34 }
+
+pub fn Frame.add_app(mut f: Frame, app: App, art: Art) needs { SaveStore, Clock } {
+    if app.menu.mode() == .Play { f.add_hud(app.game, art) }
+    if app.layout() is .Some(l) { f.add_page(app, l) }
+    let v = app.game.view
+    let ui = v.ui
+    if app.has_note() {
+        let size = 16.0 * ui
+        let w = sized_width(app.note, size) + 20.0 * ui
+        let r = Rect { x: v.screen_w - w - 8.0 * ui, y: (scene.TOP_BAR + 8.0) * ui, w, h: 28.0 * ui }
+        fill(mut f.hud, r, PANEL)
+        write_sized(mut f.hud, app.note, r.x + 10.0 * ui, r.y + 20.0 * ui, size, if app.note == "Autosaved" { DIM } else { WARN })
+    }
+    if app.game.walk_due > 0 {
+        let r = Rect { x: (v.screen_w - 340.0 * ui) / 2.0, y: (v.screen_h - 60.0 * ui) / 2.0, w: 340.0 * ui, h: 60.0 * ui }
+        fill(mut f.hud, r, PANEL)
+        outline(mut f.hud, r, ui, BUTTON_EDGE)
+        if app.game.walk_progress() is .Some(part) {
+            fill(mut f.hud, Rect { x: r.x + 12.0 * ui, y: r.bottom() - 12.0 * ui, w: (r.w - 24.0 * ui) * std.f32.clamp(part, 0.0, 1.0), h: 4.0 * ui }, BUTTON_ON)
+            f.words.clear()
+            f.words.push_str("Getting the town ready to walk in… ")
+            f.words.push_u64((part * 100.0).to_u64())
+            f.words.push_str("%")
+            write_centred(mut f.hud, f.words, r.center().x, r.y + 22.0 * ui, ui, TEXT)
+        } else {
+            write_centred(mut f.hud, "Getting the town ready to walk in…", r.center().x, r.center().y, ui, TEXT)
+        }
+    }
+    if app.is_loading && art.progress < 1.0 { f.add_progress(v, art.progress) }
+}
+
+/// How far the pictures are, while some are still being made.
+priv fn Frame.add_progress(mut f: Frame, v: scene.View, part: f32) {
+    let ui = v.ui
+    let r = Rect { x: (v.screen_w - 280.0 * ui) / 2.0, y: v.screen_h - (scene.BOTTOM_BAR + 46.0) * ui, w: 280.0 * ui, h: 34.0 * ui }
+    fill(mut f.hud, r, PANEL)
+    fill(mut f.hud, Rect { x: r.x + 8.0 * ui, y: r.bottom() - 10.0 * ui, w: (r.w - 16.0 * ui) * std.f32.clamp(part, 0.0, 1.0), h: 4.0 * ui }, BUTTON_ON)
+    f.words.clear()
+    f.words.push_str("Building the models… ")
+    f.words.push_u64((part * 100.0).to_u64())
+    f.words.push_str("%")
+    write_centred(mut f.hud, f.words, r.center().x, r.y + 12.0 * ui, ui, TEXT)
+}
+
+priv fn rect_of(r: shell.Rect) -> Rect { Rect { x: r.x, y: r.y, w: r.w, h: r.h } }
+
+/// `write_sized`, smaller or cut short where it is wider than `room`.
+priv fn write_fitted(mut b: Batch, text: str, x: f32, y: f32, room: f32, px: f32, c: scene.Rgba) {
+    let (fitted, size) = shell.fit_text(text, room, px, { t, size => sized_width(t, size) })
+    write_sized(mut b, fitted, x, y, size, c)
+}
+
+priv fn write_fitted_centred(mut b: Batch, text: str, at: f32, y: f32, room: f32, px: f32, c: scene.Rgba) {
+    let (fitted, size) = shell.fit_text(text, room, px, { t, size => sized_width(t, size) })
+    write_sized_centred(mut b, fitted, at, y, size, c)
+}
+
+priv fn page_button(mut to: Batch, b: shell.Button, mouse: math.Vec2, s: f32) {
+    let r = rect_of(b.rect)
+    let is_hot = b.enabled && r.has(mouse)
+    fill(mut to, r, if !b.enabled { DISABLED } else if b.on { BUTTON_ON } else if is_hot { BUTTON_HOVER } else { BUTTON })
+    outline(mut to, r, s, if is_hot { BUTTON_ON } else { BUTTON_EDGE })
+    let room = r.w - 12.0 * s
+    if b.detail.is_empty() && !(b.control is .Select(_)) {
+        let size = std.f32.min(19.0 * s, r.h * 0.5)
+        write_fitted_centred(mut to, b.label, r.center().x, r.center().y + 7.0 * font_scale(size), room, size, if b.enabled { TEXT } else { DIM })
+        return
+    }
+    let size = std.f32.min(17.0 * s, r.h * 0.4)
+    write_fitted(mut to, b.label, r.x + 10.0 * s, r.y + r.h * 0.45, room, size, TEXT)
+    write_fitted(mut to, b.detail, r.x + 10.0 * s, r.y + r.h * 0.86, room, size * 0.84, if b.warning { WARN } else if b.on { TEXT } else { DIM })
+}
+
+priv fn Frame.add_page(mut f: Frame, app: App, l: shell.Layout) {
+    let .Some(page) = app.menu.page else { return }
+    let s = l.scale
+    let mouse = app.game.mouse
+    let p = rect_of(l.panel)
+    fill(mut f.hud, Rect { x: 0.0, y: 0.0, w: f.view.screen_w, h: f.view.screen_h }, fade(scene.Rgba { r: 5, g: 5, b: 10 }, l.shade))
+    fill(mut f.hud, p, scene.Rgba { a: 240, ..PANEL })
+    outline(mut f.hud, p, 1.5, BUTTON_EDGE)
+    let left = p.x + 26.0 * s
+    let middle = p.center().x
+    let room = p.w - 32.0 * s
+    if page == .Main {
+        write_sized_centred(mut f.hud, l.title, middle, p.y + 62.0 * s, 48.0 * s, TITLE)
+        write_fitted_centred(mut f.hud, l.subtitle, middle, p.y + 92.0 * s, room, 17.0 * s, DIM)
+        write_fitted_centred(mut f.hud, l.footer, middle, p.bottom() - 18.0 * s, room, 15.0 * s, DIM)
+    } else if page == .Demos {
+        write_sized_centred(mut f.hud, l.title, middle, p.y + 46.0 * s, 32.0 * s, TITLE)
+        write_fitted_centred(mut f.hud, l.subtitle, middle, p.y + 76.0 * s, room, 16.0 * s, DIM)
+    } else {
+        write_sized(mut f.hud, l.title, left, p.y + 48.0 * s, 30.0 * s, TITLE)
+    }
+    for b in l.buttons { page_button(mut f.hud, b, mouse, s) }
+
+    let (top, step, size): (f32, f32, f32) = if page == .Options { (206.0, 19.0, 14.0) } else { (142.0, 21.0, 16.0) }
+    for i in 0..l.lines.len() { write_sized(mut f.hud, l.lines[i], left, p.y + (top + i.to_f32() * step) * s, size * s, DIM) }
+    if page == .New && l.buttons.len() > 2 { write_sized(mut f.hud, "Map size", left, l.buttons[2].rect.y - 7.0 * s, 15.0 * s, DIM) }
+    for i in 0..l.values.len() {
+        let y = p.y + (110.0 + i.to_f32() * 52.0) * s
+        write_sized(mut f.hud, l.values[i].0, left, y, 18.0 * s, TEXT)
+        write_sized_centred(mut f.hud, l.values[i].1, p.right() - 170.0 * s, y, 18.0 * s, TEXT)
+    }
+    if l.field is .Some(r) {
+        let is_seed = page == .New
+        write_sized(mut f.hud, if is_seed { "Seed" } else { "Name" }, r.x, r.y - 7.0 * s, 15.0 * s, DIM)
+        let hint = if is_seed { "Any number or word" } else if app.menu.session is .Some(session) { session.name.clone() } else { "" }
+        f.add_field_box(rect_of(r), if is_seed { app.menu.new_game.seed.text } else { app.menu.name.text }, hint, s, (app.clock * 2.0).to_i64() % 2 == 0)
+        if is_seed { write_sized(mut f.hud, l.footer, r.x, r.y + 112.0 * s, 14.0 * s, DIM) }
+    }
+    if l.preview is .Some(r) { f.add_preview(app, rect_of(r), l.caption, s) }
+    if app.menu.error is .Some(why) { write_fitted(mut f.hud, why, left, p.bottom() - 80.0 * s, 420.0 * s, 16.0 * s, WARN) }
+}
+
+/// Where text is typed, with a blinking caret.
+priv fn Frame.add_field_box(mut f: Frame, r: Rect, text: str, hint: str, s: f32, has_caret: bool) {
+    fill(mut f.hud, r, FIELD)
+    outline(mut f.hud, r, 1.5 * s, BUTTON_ON)
+    let size = std.f32.min(20.0 * s, r.h * 0.55)
+    write_sized(mut f.hud, if text.is_empty() { hint } else { text }, r.x + 10.0 * s, r.center().y + 7.0 * font_scale(size), size, if text.is_empty() { DIM } else { TEXT })
+    if has_caret { fill(mut f.hud, Rect { x: r.x + 12.0 * s + sized_width(text, size), y: r.y + r.h * 0.22, w: std.f32.max(1.5 * s, 1.0), h: r.h * 0.56 }, TEXT) }
+}
+
+priv fn Frame.add_preview(mut f: Frame, app: App, r: Rect, caption: str, s: f32) {
+    let middle = r.center().x
+    write_fitted_centred(mut f.hud, caption, middle, r.bottom() + 23.0 * s, r.w, 17.0 * s, TEXT)
+    if app.chart() is .Some(c) {
+        f.add_chart(c, r, app.clock)
+        write_fitted_centred(mut f.hud, c.summary, middle, r.bottom() + 43.0 * s, r.w, 14.0 * s, DIM)
+        return
+    }
+    fill(mut f.hud, r, FIELD)
+    let text = if app.menu.preview() is .Message { text } { text } else if app.shown.is_made { "No picture of this map" } else { "…" }
+    write_sized_centred(mut f.hud, text, middle, r.center().y, 18.0 * s, DIM)
+}

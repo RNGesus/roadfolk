@@ -1,0 +1,75 @@
+/// Eye-level models use herd units. The atlas painter shares these same sculpts.
+namespace walk
+
+pub fn herd_ground(donkey: bool) -> (Vec<live3d.Pen>, math.Vec2) {
+    let source = if donkey { live3d.DONKEYS_PENS } else { live3d.PIGFARM_PENS }
+    let pens: Vec<live3d.Pen> = []
+    let k: f32 = 1.0 / live3d.HERD_UNIT
+    for p in source {
+        let gate: Option<math.Vec2> = if p.gate is .Some(g) { .Some(g.scale(k)) } else { .None }
+        pens.push(live3d.Pen { lo: p.lo.scale(k), hi: p.hi.scale(k), gate })
+    }
+    (pens, axis(-std.f32.PI / 3.0 - MODEL_YAW).scale(STEP).scale(k))
+}
+
+pub fn herd_source(b: sim.Building) -> Option<herds.Source> {
+    if !b.is_active() || !(b.kind is .PigFarm | .DonkeyBreeder) { return .None }
+    let donkey = b.kind == .DonkeyBreeder
+    let (pens, flag) = herd_ground(donkey)
+    let progress: Option<f32> = if b.work_timer == 0 { .None } else if b.kind.spec().job is .Produce { ticks, .. } {
+        .Some(1.0 - b.work_timer.to_f32() / std.num.max(ticks, 1).to_f32())
+    } else { .Some(0.5) }
+    .Some(herds.Source { donkey, pens, flag, staffed: b.staffed, progress, waiting: b.output.len() })
+}
+
+pub fn animal_mesh(kind: pixfolk.AnimalKind, frame: u64) -> live3d.Geo {
+    let species: live3d.Animal = match kind {
+        .Stag | .Deer => .Deer { stag: kind == .Stag }
+        .PackDonkey => .PackDonkey
+        .Donkey | .Foal => .Donkey { young: kind == .Foal }
+        .Pig | .Piglet => .Pig { young: kind == .Piglet }
+    }
+    live3d.animal_mesh(species, frame)
+}
+
+// live3d emits unshared face vertices in the original sculpt's order. Recover
+// the painter's labels from its ring counts without duplicating any geometry.
+@derive(Copy, Eq)
+priv enum Part { Empty, Leg(u64), Body, Head, Muzzle, Eye, Nostril, Ear, Antler, Mane, Tail, Blanket, Tack }
+
+priv fn label(mut parts: Vec<Part>, part: Part, count: u64) {
+    for _ in 0..count { parts.push(part) }
+}
+
+priv fn loft_count(sides: u64, rings: u64) -> u64 { sides * (2 + 4 * (rings - 1)) }
+
+priv fn labels(kind: pixfolk.AnimalKind, count: u64) -> Vec<Part> {
+    let parts: Vec<Part> = []
+    let pig = kind is .Pig | .Piglet
+    let deer = kind is .Deer | .Stag
+    for i in 0..4 { label(mut parts, .Leg(i), loft_count(6, if pig { 5 } else { 7 })) }
+    label(mut parts, .Body, loft_count(8, if deer { 11 } else { 10 }))
+    if deer { label(mut parts, .Tail, loft_count(8, 3)) }
+    if !pig && !deer { label(mut parts, .Mane, loft_count(4, 6)) }
+    if !pig { label(mut parts, .Head, loft_count(8, 5)) }
+    label(mut parts, .Muzzle, loft_count(8, if pig || deer { 3 } else { 4 }))
+    for _ in 0..2 {
+        if pig { label(mut parts, .Nostril, 32) }
+        label(mut parts, .Eye, 56)
+        if !pig && !deer { label(mut parts, .Nostril, 32) }
+        label(mut parts, .Ear, 60)
+        if kind == .Stag { label(mut parts, .Antler, loft_count(4, 5) + 2 * loft_count(4, 3)) }
+    }
+    if pig { label(mut parts, .Tail, loft_count(4, 7)) }
+    if !pig && !deer {
+        label(mut parts, .Mane, loft_count(4, 3))
+        label(mut parts, .Tail, loft_count(4, 6))
+    }
+    if kind == .PackDonkey {
+        label(mut parts, .Blanket, loft_count(4, 9))
+        let rest = count - parts.len()
+        label(mut parts, .Tack, rest)
+    }
+    assert parts.len() == count
+    parts
+}

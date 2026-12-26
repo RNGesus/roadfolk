@@ -1,0 +1,102 @@
+namespace walk
+
+/// Resolve a map or walk pick through a ruin. A flag in its yard always
+/// remains selectable, especially when starting or finishing a road.
+pub fn dig_hover(world: sim.World, tool: Tool, node: u32) -> u32 {
+    if world.flag_at(node).is_some() { return node }
+    let .Some(r) = world.ruins.at(node) else { return node }
+    if tool == .Build(.DigSite) { return world.dig_spot(r.node) ?? node }
+    if tool == .Inspect && world.dig_site(r.node) is .Some(id) { return world.buildings[id].node }
+    node
+}
+
+priv fn outline(mut m: Mesh, map: sim.Map, n: u32, color: math.Vec3) {
+    let p = point(map, n).truncate()
+    for i in 0..6 {
+        let a = axis((i.to_f32() + 0.5) * std.f32.TAU / 6.0)
+        let b = axis((i.to_f32() + 1.5) * std.f32.TAU / 6.0)
+        m.decal(map, [p.add(a.scale(5.6)), p.add(b.scale(5.6)), p.add(b.scale(5.2)), p.add(a.scale(5.2))], 0.24, color)
+    }
+}
+
+priv fn deposit_color(d: sim.Deposit) -> math.Vec3 {
+    match d {
+        .Coal => rgb(30, 30, 34)
+        .Iron => rgb(190, 95, 60)
+        .Gold => rgb(250, 205, 60)
+        .Granite => rgb(225, 225, 230)
+        .Fish => rgb(200, 235, 255)
+        .None => math.Vec3.ZERO
+    }
+}
+
+priv fn can_preview(world: sim.World, tool: Tool, n: u32, eye: math.Vec3) -> bool {
+    if tool is .Build(k) { world.can_place(k, n) && build_clear(world, k, n, eye.truncate()) } else { world.can_place_flag(n) }
+}
+
+priv fn placement(mut f: WalkFrame, world: sim.World, preview: Preview, mut bank: Models) {
+    let tool = preview.tool
+    if tool == .Inspect { return }
+    let map = world.map
+    let eye = f.camera.eye
+    let m = Mesh {}
+    if tool is .Build(_) | .Flag {
+        let wanted: sim.Deposit = if tool is .Build(k) {
+            match k.spec().job {
+                .Mine { deposit, .. } => deposit
+                .Field { task: .Fish, .. } => .Fish
+                _ => .None
+            }
+        } else { .None }
+        for n in 0..map.len() {
+            let p = point(map, n)
+            let delta = p.sub(eye)
+            if delta.dot(delta) > REACH * REACH { continue }
+            let r = map.resource[n]
+            if wanted != .None && r.kind != .None && map.at(n) == .None {
+                let c = deposit_color(r.kind).lerp(rgb(110, 132, 78), if r.kind == wanted { 0.0 } else { 0.65 })
+                m.patch(map, p.truncate().add(math.Vec2.splat(1.4)), 0.6 + r.amount.to_f32() * 0.14, 0.2, c)
+            }
+            if can_preview(world, tool, n, eye) {
+                let q = p.truncate()
+                let x = math.Vec2.X.scale(0.65)
+                let y = math.Vec2.Y.scale(0.65)
+                m.decal(map, [q.sub(x), q.add(y), q.add(x), q.sub(y)], 0.22, rgb(221, 230, 187))
+            }
+        }
+    }
+    let green = rgb(146, 242, 142)
+    if tool == .Road && preview.road_start is .Some(start) { outline(mut m, map, start, green) }
+    let .Some(picked) = preview.hover else {
+        f.append(.Placement, move m)
+        return
+    }
+    let n = dig_hover(world, tool, picked)
+    let valid = false
+    if tool == .Road {
+        if preview.road_start is .Some(start) {
+            if world.find_road_path(start, n) is .Some(path) {
+                let a = start
+                for b in path {
+                    m.strip(map, a, b, 0.7, 0.24, green)
+                    a = b
+                }
+                valid = true
+            } else { valid = n == start }
+        } else { valid = world.flag_at(n).is_some() }
+    } else { valid = can_preview(world, tool, n, eye) }
+    let color = if valid { green } else { rgb(240, 94, 77) }
+    outline(mut m, map, n, color)
+    if tool is .Build(k) {
+        for tile in world.footprint(k.size(), n) { outline(mut m, map, tile, color) }
+        if world.building_gate(k, n) is .Some(gate) {
+            if k == .DigSite { outline(mut m, map, gate, color) } else { m.strip(map, n, gate, 0.35, 0.26, color) }
+        }
+    }
+    f.append(.Placement, move m)
+    if tool is .Build(k) && bank.building(k, world.hq_size()) is .Some(id) {
+        let p = footing(map, n, live3d.footprint_half(k.size()))
+        f.draws.push(InstanceParams { pass: .Placement, mesh_id: bank.buildings[id].1.at(0.0), model: model_at(p, MODEL_YAW),
+            ghost: color.extend(1.0), lighting: .Building, node: .Some(n) })
+    }
+}

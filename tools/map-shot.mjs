@@ -11,7 +11,7 @@ import { gameState, readState } from "./game-state.mjs";
 import { batch, interruptSignal, parseTile, walkTo } from "./walk-to.mjs";
 
 const USAGE = "Usage: node tools/map-shot.mjs --session NAME --out PATH.png [--around COL,ROW --radius N] [--width PX]";
-const MIN_ZOOM = 0.5, MAX_ZOOM = 3.5; // main.rs clamps the wheel zoom to these
+const MIN_ZOOM = 0.5, MAX_ZOOM = 3.5; // game.blood clamps the wheel zoom to these
 const MARGIN = 40; // CSS pixels kept round the framed tiles
 
 export function mapShotArgs(args) {

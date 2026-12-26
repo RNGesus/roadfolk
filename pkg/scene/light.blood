@@ -1,0 +1,52 @@
+/// The time of day, from `crates/game/src/sunlight.rs`.
+namespace scene
+
+/// Ticks from one noon to the next.
+pub const DAY: u64 = 20 * 60 * 8
+
+/// Towards the sun at noon, before scaling to unit length.
+priv const SUN: math.Vec3 = math.Vec3 { x: 0.5, y: 0.15, z: 0.85 }
+
+@derive(Copy, Eq)
+pub struct Light {
+    /// Towards the sun, in the building models' space (z up).
+    pub sun: math.Vec3
+    /// The shaders' `Day`: hour (0 to 16, noon at 8), direct light, golden light, night.
+    pub phase: math.Vec4
+}
+
+/// Tick 0 is noon.
+pub fn Light.at(tick: u64) -> Light {
+    let t = (tick % DAY).to_f32() / DAY.to_f32() * std.f32.TAU
+    let sc = std.f32.sin_cos(t)
+    let elevation = sc.1
+    let hour = -sc.0
+    // The sun crosses the roofs from east to west, never so low that shadows cover the settlement.
+    let noon = math.Vec2 { x: SUN.x / SUN.z, y: SUN.y / SUN.z }
+    let across = math.Vec2 { x: -noon.y, y: noon.x }.normalize_or_zero()
+    let flat = noon.add(across.scale(hour * 1.24))
+    Light {
+        sun: flat.extend(1.0).normalize_or_zero()
+        phase: math.Vec4 {
+            x: (hour + 1.0) * 8.0
+            y: std.f32.clamp((elevation + 0.36) / 0.72, 0.0, 1.0)
+            z: std.f32.max(1.0 - elevation.abs() * 1.7, 0.0)
+            w: 1.0 - std.f32.clamp((elevation + 0.7) / 0.86, 0.0, 1.0)
+        }
+    }
+}
+
+/// How far a point's shadow falls from its foot, per pixel of height on screen.
+pub fn Light.shadow(l: Light) -> math.Vec2 {
+    let s = l.sun
+    math.Vec2 { x: s.x - s.y, y: -0.5 * (s.x + s.y) }.scale(1.0 / (s.z * 1.2247449))
+}
+
+/// The terrain shader's `Light`.
+pub fn Light.ground(l: Light) -> math.Vec3 {
+    let s = l.shadow()
+    math.Vec3 { x: -s.x, y: -s.y * 2.0, z: 1.0 }.normalize_or_zero()
+}
+
+/// The shadow shader's `Tint`.
+pub fn Light.shadow_tint(l: Light) -> math.Vec4 { math.Vec4 { x: 0.04, y: 0.07, z: 0.18, w: 0.15 + 0.27 * l.phase.y } }

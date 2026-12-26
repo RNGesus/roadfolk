@@ -1,0 +1,235 @@
+/// Triangles gathered for one draw call. Every vertex names the texture it reads (`Sheet`, in the
+/// otherwise unused `z`), so models, voxel figures, plain shapes and text share a call in any order.
+namespace native
+
+/// Where the sheet shader looks a pixel up. `index()` is a sheet's texture unit too, but for
+/// `Weathered`, which reads two.
+@derive(Copy, Eq, Show, std.arena.Ordinal)
+pub enum Sheet {
+    /// Baked models, smoothed at every size.
+    Models
+    /// A baked building with its surface map over it: the hour, moss and stains, lit windows. The
+    /// vertex colour's red and green are 0 or 255 at the picture's edges, and `normal` holds
+    /// `sunlight.condition`.
+    Weathered
+    /// Voxel figures and wares, with hard pixels.
+    Figures
+    /// Glyphs, and the white square that plain shapes read.
+    Font
+    /// Whatever was drawn for this pass alone, premultiplied: the last mill, or the menu's map.
+    Live
+    /// The other mills in view, side by side.
+    Mills
+    /// A model's shadow on the ground at this hour. `normal` holds its corner on the sheet.
+    Shades
+}
+
+/// Shadows on their sheet, across and down. Each is `sunlight.WIDTH` x `sunlight.SIDE`.
+pub const SHADE_COLUMNS: u64 = 5
+pub const SHADE_ROWS: u64 = 13
+
+pub const SHEET_VERT: str = r"#version 100
+attribute vec3 position;
+attribute vec2 texcoord;
+attribute vec4 color0;
+attribute vec4 normal;
+
+varying highp vec2 uv;
+varying highp vec4 color;
+varying highp float sheet;
+varying highp vec4 extra;
+
+uniform mat4 Projection;
+
+void main() {
+    gl_Position = Projection * vec4(position.xy, 0.0, 1.0);
+    uv = texcoord;
+    color = color0 / 255.0;
+    sheet = position.z;
+    extra = normal;
+}
+"
+
+/// `weathered` is `SURFACE_FRAG` in `crates/game/src/shaders.rs`, laid over the picture right away
+/// instead of in a second draw: the result blends exactly like the two one after the other.
+priv const SHEET_MAIN: str = r"
+float hash(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+}
+float noise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
+               mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
+}
+vec4 weathered() {
+    vec4 base = texture2D(Models, uv);
+    vec4 s = texture2D(Surfaces, uv);
+    vec2 at = color.rg;
+    float shift = (Day.x - 8.0) * 0.125 * (s.r * 2.0 - 1.0) * Day.y;
+    vec2 p = at * 21.0 + extra.y;
+    float growth = 0.67 * noise(p) + 0.33 * noise(p * 3.9);
+    float age = extra.x;
+    float moss = smoothstep(0.83 - 0.28 * age, 0.98 - 0.28 * age, growth + 0.12 * at.y);
+    float stain = s.g * age * (0.08 + 0.41 * moss);
+    vec3 tint = shift > 0.0 ? vec3(1.0, 0.79, 0.52) : vec3(0.12, 0.08, 0.10);
+    float strength = abs(shift) * 0.27;
+    vec3 wear = mix(vec3(0.23, 0.15, 0.10), vec3(0.31, 0.39, 0.15), moss);
+    tint = mix(tint, wear, stain / max(strength + stain, 0.001));
+    float dusk = 0.27 * Day.w;
+    strength += stain;
+    tint = mix(tint, vec3(0.04, 0.07, 0.14), dusk / max(strength + dusk, 0.001));
+    float glow = min(1.0, s.b * extra.z * (0.28 + 1.38 * Day.w + 0.06 * extra.w));
+    tint = mix(tint, vec3(1.0, 0.68, 0.24), glow);
+    float over = s.a * min(1.0, strength + dusk + glow);
+    float alpha = 1.0 - (1.0 - base.a) * (1.0 - over);
+    return vec4((base.rgb * base.a * (1.0 - over) + tint * over) / max(alpha, 0.001), alpha);
+}
+vec4 straight(vec4 c) { return vec4(c.rgb / max(c.a, 0.001), c.a); }
+void main() {
+    if (sheet < 0.5) gl_FragColor = color * texture2D(Models, uv);
+    else if (sheet < 1.5) gl_FragColor = weathered();
+    else if (sheet < 2.5) gl_FragColor = color * texture2D(Figures, uv);
+    else if (sheet < 3.5) gl_FragColor = color * texture2D(Font, uv);
+    else if (sheet < 4.5) gl_FragColor = color * straight(texture2D(Live, uv));
+    else if (sheet < 5.5) gl_FragColor = color * straight(texture2D(Mills, uv));
+    else gl_FragColor = vec4(1.0, 1.0, 1.0, max(castShade(uv), 0.6 * layer(uv, 17.0)));
+}
+"
+
+/// A triangle's vertices all name the same sheet, so the four fragments of a derivative take the same
+/// branch and mipmaps work as usual.
+pub fn sheet_fragment() -> str {
+    // `sunlight` samples a texture of its own; here its picture is one of many on a sheet.
+    let sample = sunlight.SAMPLE.replace("uniform sampler2D Texture;", "").replace("uniform vec4 Day;", "").replace("texture2D(Texture, ", "shadeTexel(")
+    let head = "#version 100\nprecision highp float;\nvarying highp vec2 uv;\nvarying highp vec4 color;\nvarying highp float sheet;\nvarying highp vec4 extra;\nuniform sampler2D Models, Surfaces, Figures, Font, Live, Mills, Shades;\nuniform vec4 Day;\n"
+    let texel = "vec4 shadeTexel(vec2 p) { return texture2D(Shades, extra.xy + p / vec2($SHADE_COLUMNS.0, $SHADE_ROWS.0)); }\n"
+    "$head$texel$sample$SHEET_MAIN"
+}
+
+/// `u16` indices reach this many vertices.
+priv const REACH: u64 = 65536
+
+/// Where a draw call after the first one starts.
+@derive(Copy, Eq, Show)
+pub struct Cut {
+    pub vertex: u64
+    pub index: u64
+}
+
+pub struct Batch {
+    pub vertices: Vec<platform.LitVertex> = []
+    /// Counted from the start of their draw call.
+    pub indices: Vec<u16> = []
+    /// One per draw call beyond the first; a batch only needs those past 65536 vertices.
+    pub cuts: Vec<Cut> = []
+    /// The first vertex of the last draw call.
+    priv start: u64 = 0
+}
+
+/// Empties the batch but keeps its memory.
+pub fn Batch.clear(mut b: Batch) {
+    b.vertices.clear()
+    b.indices.clear()
+    b.cuts.clear()
+    b.start = 0
+}
+
+pub fn Batch.draw_calls(b: Batch) -> u64 { if b.indices.is_empty() { 0 } else { b.cuts.len() + 1 } }
+
+/// The index of the next vertex, with room for `count` in the same draw call.
+priv fn Batch.next_index(mut b: Batch, count: u64) -> u16 {
+    if b.vertices.len() - b.start + count > REACH {
+        b.start = b.vertices.len()
+        b.cuts.push(Cut { vertex: b.start, index: b.indices.len() })
+    }
+    (b.vertices.len() - b.start).to_u16()
+}
+
+/// Two triangles between the last four vertices, the first of which has index `first`.
+priv fn Batch.close_quad(mut b: Batch, first: u16) { for corner in [0u16, 1, 2, 0, 2, 3] { b.indices.push(first + corner) } }
+
+/// A part of a sheet, tinted by `c`.
+pub fn Batch.push_part(mut b: Batch, sheet: Sheet, p: bake.Placement, uv: (f32, f32, f32, f32), c: scene.Rgba) {
+    let first = b.next_index(4)
+    let v = platform.LitVertex { x: p.pos.x, y: p.pos.y, z: sheet.index().to_f32(), u: uv.0, v: uv.1, r: c.r, g: c.g, b: c.b, a: c.a }
+    b.vertices.push(v)
+    b.vertices.push(platform.LitVertex { x: p.pos.x + p.size.x, u: uv.2, ..v })
+    b.vertices.push(platform.LitVertex { x: p.pos.x + p.size.x, y: p.pos.y + p.size.y, u: uv.2, v: uv.3, ..v })
+    b.vertices.push(platform.LitVertex { y: p.pos.y + p.size.y, v: uv.3, ..v })
+    b.close_quad(first)
+}
+
+pub fn Batch.push_image(mut b: Batch, i: Image, p: bake.Placement, c: scene.Rgba) { b.push_part(i.sheet, p, i.uv, c) }
+
+/// A building's picture with its surface map over it.
+pub fn Batch.push_weathered(mut b: Batch, i: Image, p: bake.Placement, condition: math.Vec4) {
+    let first = b.next_index(4)
+    let v = platform.LitVertex {
+        x: p.pos.x, y: p.pos.y, z: Sheet.Weathered.index().to_f32(), u: i.uv.0, v: i.uv.1, r: 0, g: 0
+        nx: condition.x, ny: condition.y, nz: condition.z, nw: condition.w
+    }
+    b.vertices.push(v)
+    b.vertices.push(platform.LitVertex { x: p.pos.x + p.size.x, u: i.uv.2, r: 255, ..v })
+    b.vertices.push(platform.LitVertex { x: p.pos.x + p.size.x, y: p.pos.y + p.size.y, u: i.uv.2, v: i.uv.3, r: 255, g: 255, ..v })
+    b.vertices.push(platform.LitVertex { y: p.pos.y + p.size.y, v: i.uv.3, g: 255, ..v })
+    b.close_quad(first)
+}
+
+/// All of `Sheet.Live`, whose first row is the bottom of the picture.
+pub const WHOLE_LIVE: (f32, f32, f32, f32) = (0.0, 1.0, 1.0, 0.0)
+
+/// Changes the quad whose first vertex is `first`, as `push_part` would have made it.
+pub fn Batch.set_part(mut b: Batch, first: u64, sheet: Sheet, p: bake.Placement, uv: (f32, f32, f32, f32), c: scene.Rgba) {
+    let v = platform.LitVertex { x: p.pos.x, y: p.pos.y, z: sheet.index().to_f32(), u: uv.0, v: uv.1, r: c.r, g: c.g, b: c.b, a: c.a }
+    b.vertices[first] = v
+    b.vertices[first + 1] = platform.LitVertex { x: p.pos.x + p.size.x, u: uv.2, ..v }
+    b.vertices[first + 2] = platform.LitVertex { x: p.pos.x + p.size.x, y: p.pos.y + p.size.y, u: uv.2, v: uv.3, ..v }
+    b.vertices[first + 3] = platform.LitVertex { y: p.pos.y + p.size.y, v: uv.3, ..v }
+}
+
+/// The shadow a model was baked with, on the ground round `node`.
+pub fn Batch.push_cast(mut b: Batch, cast: Cast, node: math.Vec2, z: f32) {
+    let first = b.next_index(4)
+    for c in cast.shade.quad(node, z) {
+        b.vertices.push(platform.LitVertex { x: c.at.x, y: c.at.y, z: Sheet.Shades.index().to_f32(), u: c.uv.x, v: c.uv.y, nx: cast.corner.x, ny: cast.corner.y })
+    }
+    b.close_quad(first)
+}
+
+/// Moves shapes out of `m` that read `sheet` where their texture coordinates say.
+pub fn Batch.take_cutouts(mut b: Batch, mut m: scene.Mesh, sheet: Sheet) {
+    let first = b.next_index(m.vertices.len())
+    let z = sheet.index().to_f32()
+    for v in m.vertices { b.vertices.push(platform.LitVertex { x: v.x, y: v.y, z, u: v.u, v: v.v, r: v.r, g: v.g, b: v.b, a: v.a }) }
+    for i in m.indices { b.indices.push(first + i.to_u16()) }
+    m.clear()
+}
+
+/// Moves plain coloured shapes out of `m`, at most 65536 vertices of them.
+pub fn Batch.take_shapes(mut b: Batch, mut m: scene.Mesh) {
+    if m.indices.is_empty() { return }
+    let first = b.next_index(m.vertices.len())
+    let white = solid_texel()
+    for v in m.vertices { b.vertices.push(plain_vertex(v, white)) }
+    for i in m.indices { b.indices.push(first + i.to_u16()) }
+    m.clear()
+}
+
+/// The middle of the font's white square.
+pub fn solid_texel() -> (f32, f32) {
+    let uv = assets.glyph_uv(assets.SOLID)
+    ((uv.0 + uv.2) / 2.0, (uv.1 + uv.3) / 2.0)
+}
+
+/// A vertex of a plain shape as the sheet shader wants it.
+@inline
+pub fn plain_vertex(v: scene.SceneVertex, white: (f32, f32)) -> platform.LitVertex {
+    platform.LitVertex { x: v.x, y: v.y, z: FONT_Z, u: white.0, v: white.1, r: v.r, g: v.g, b: v.b, a: v.a }
+}
+
+/// `Sheet.Font` as a vertex names it.
+priv const FONT_Z: f32 = 3.0

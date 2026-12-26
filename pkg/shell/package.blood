@@ -1,0 +1,10 @@
+/// Shared game menu, save slots, options, previews, and live art tuning.
+Package {
+    name: "shell"
+    src: "."
+    caps: []
+    deps: [
+        Dep { name: "sim" }
+        Dep { name: "contracts" }
+    ]
+}

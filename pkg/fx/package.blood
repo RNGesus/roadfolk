@@ -1,0 +1,11 @@
+/// Smoke, steam, sparks, dust, and glow particles over working buildings.
+Package {
+    name: "fx"
+    src: "."
+    caps: []
+    deps: [
+        Dep { name: "math", source: .Blood }
+        Dep { name: "sim" }
+        Dep { name: "live3d" }
+    ]
+}

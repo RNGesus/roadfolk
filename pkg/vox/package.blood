@@ -1,0 +1,6 @@
+/// SDF voxel models, sampling, and materials in Blood.
+Package {
+    name: "vox"
+    src: "."
+    caps: []
+}

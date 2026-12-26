@@ -1,0 +1,239 @@
+/// Terrain-fitted landmarks. Share live3d's transforms with map bakes, picks
+/// and collision, and retain only motion and effect data once lit.
+namespace walk
+
+pub fn place(map: sim.Map, ruin: sim.Ruin) -> (math.Vec3, f32) { live3d.ruin_place(map, ruin) }
+pub fn ruin_place(map: sim.Map, ruin: sim.Ruin) -> (math.Vec3, f32) { place(map, ruin) }
+pub fn map_turn(map: sim.Map, ruin: sim.Ruin) -> f32 { live3d.map_turn(map, ruin) }
+pub fn ruin_circles(kind: sim.RuinKind) -> Vec<(math.Vec2, f32)> { live3d.colliders(kind) }
+pub fn ruin_reach(kind: sim.RuinKind) -> f32 { STEP * (kind.radius().to_f32() + 0.6) }
+
+priv fn inked(v: scene.SceneLitVertex) -> bool {
+    v.nw.to_i32() is 2 | 3 | 13 | 14 | 18 | 20 | 21 | 22
+}
+
+priv fn bake_stone(mut bank: Models, geo: live3d.Geo, stroke: f32, round: bool, bounce: bool = false) -> ModelIds {
+    let shell = hull(geo, 1.0, stroke, inked)
+    let ink: Option<u64> = if shell.indices.is_empty() { .None } else { .Some(bank.store(move shell)) }
+    let suns: Vec<math.Vec3> = if round { suns_round(8) } else { [live3d.SUN] }
+    let mesh = bake_occlusion(geo, suns)
+    if bounce {
+        // Light reflected from the water and sand under the quay.
+        for v in mut mesh.vertices {
+            let fill = 0.53 * (1.0 - v.z / 7.0).clamp(0.0, 1.0)
+            v.a += ((255.0 - v.a.to_f32()) * fill).round().to_u8()
+        }
+    }
+    ModelIds { mesh: bank.store(move mesh), ink }
+}
+
+priv fn root_face(mut links: Vec<u64>, index: u64) -> u64 {
+    let i = index
+    while links[i] != i {
+        links[i] = links[links[i]]
+        i = links[i]
+    }
+    i
+}
+
+/// Remove vegetation face by face, but lift loose stones whole. Shared
+/// quantized corners connect the faces even across different ink parts.
+priv fn clear_ground(mut g: live3d.Geo, dug: math.Vec2 -> bool) {
+    let count = g.indices.len() / 3
+    let links = [i for i in 0..count]
+    let corners: Map<Key, u64> = Map.new()
+    let grows = [g.vertices[g.indices[3 * i]].nw.to_i32() is 1 | 3 | 5 | 9 | 17 | 23 for i in 0..count]
+    for i in 0..count {
+        if grows[i] { continue }
+        for j in 0..3 {
+            let v = g.vertices[g.indices[i * 3 + j]]
+            let key = Key { x: quant(v.x), y: quant(v.y), z: quant(v.z), a: 0 }
+            if corners.lookup(key) is .Some(other) {
+                let a = root_face(mut links, i)
+                let b = root_face(mut links, other)
+                links[std.num.max(a, b)] = std.num.min(a, b)
+            } else { corners.insert(key, i) }
+        }
+    }
+    let bounds = Vec.filled(count, (math.Vec3.splat(std.f32.MAX), math.Vec3.splat(std.f32.MIN)))
+    for i in 0..count {
+        if grows[i] { continue }
+        let root = root_face(mut links, i)
+        let (lo, hi) = bounds[root]
+        for j in 0..3 {
+            let p = live3d.position(g.vertices[g.indices[i * 3 + j]])
+            lo = lo.min(p)
+            hi = hi.max(p)
+        }
+        bounds[root] = (lo, hi)
+    }
+    let kept: Vec<u32> = Vec.with_capacity(g.indices.len())
+    for i in 0..count {
+        let face = g.indices.view_of()[3 * i..3 * i + 3]
+        if grows[i] {
+            if face.any({ id => dug(live3d.position(g.vertices[id]).truncate()) }) { continue }
+        } else {
+            let (lo, hi) = bounds[links[i]]
+            if span(hi.sub(lo)) < 5.0 && dug(lo.add(hi).scale(0.5).truncate()) { continue }
+        }
+        for id in face { kept.push(id) }
+    }
+    g.indices = kept
+}
+
+@derive(Copy, Eq)
+priv struct LandmarkKey {
+    kind: sim.RuinKind
+    variant: u8 = 0
+    node: Option<u32> = .None
+    site: Option<u32> = .None
+}
+
+priv struct Landmark {
+    key: LandmarkKey
+    body: ModelIds
+    pieces: Vec<ModelIds>
+    effects: live3d.RuinModel
+}
+
+priv fn Models.landmark(mut bank: Models, key: LandmarkKey, map: Option<view sim.Map>, frame: math.Mat4) -> u64 {
+    for i in 0..bank.landmarks.len() { if bank.landmarks[i].key == key { return i } }
+    let z = frame.w_axis.z
+    let m = if map is .Some(land) {
+        live3d.ruin_on_ground(key.kind, key.variant,
+            { p => if surface(land, frame.transform_point3(p.extend(0.0)).truncate()) is .Some((_, h)) { h - z } else { 0.0 } },
+            { p => water(land, frame.transform_point3(p.extend(0.0)).truncate()).map({ move h => h - z }) })
+    } else { live3d.ruin_model(key.kind, key.variant) }
+    if key.site is .Some(n) && map is .Some(land) {
+        let centre = point(land, n).truncate()
+        let half = live3d.footprint_half(.Small) + 0.3
+        clear_ground(mut m.geo, { p => box_distance(frame.transform_point3(p.extend(0.0)).truncate(), centre) < half })
+    }
+    let stroke: f32 = match key.kind {
+        .Watchtower => 0.48
+        .StoneRing => 0.62
+        .HarbourLight => 0.34
+        .Shrine => 0.63
+    }
+    let harbour = key.kind == .HarbourLight
+    let body = bake_stone(mut bank, m.geo, stroke, harbour, harbour)
+    m.geo = live3d.Geo.new()
+    let pieces: Vec<ModelIds> = []
+    for piece in mut m.floating {
+        pieces.push(bake_stone(mut bank, piece.geo, stroke, true))
+        piece.geo = live3d.Geo.new()
+    }
+    let index = bank.landmarks.len()
+    bank.landmarks.push(Landmark { key, body, pieces, effects: m })
+    index
+}
+
+priv fn glow_dots(mut dots: Vec<Dot>, glow: [live3d.GlowDot]) {
+    for d in glow {
+        dots.push(Dot { distance: d.depth, pos: d.at, radius: d.radius, color: d.color,
+            brush: match d.brush { .Haze => .Haze, .Vapour => .Vapour } })
+    }
+}
+
+priv fn stone_draw(mut f: WalkFrame, mut ink: Vec<InstanceParams>, ids: ModelIds, pass: Pass,
+                   node: Option<u32>, frame: math.Mat4, aloft: bool = false) {
+    let d = InstanceParams { pass, mesh_id: ids.mesh, node, model: columns(frame), lighting: .Scenery, aloft }
+    f.draws.push(d.clone())
+    if ids.ink is .Some(id) {
+        d.mesh_id = id
+        d.ink_hull = true
+        d.cull_face = .Front
+        ink.push(d)
+    }
+}
+
+priv fn Landmark.draw(m: Landmark, mut f: WalkFrame, frame: math.Mat4, seconds: f32, mut ink: Vec<InstanceParams>,
+                      mut dots: Vec<Dot>, knob: (str, str) -> f32, mask: bool = false, ortho: bool = false) {
+    stone_draw(mut f, mut ink, m.body, .Ruins, m.key.node, frame)
+    for i in 0..m.pieces.len() {
+        let transform = m.effects.floating[i].transform(frame, seconds)
+        stone_draw(mut f, mut ink, m.pieces[i], .Ruins, m.key.node, transform, true)
+    }
+    if mask { return }
+    let toward = f.camera.forward.neg()
+    let eye = if ortho { f.camera.eye.add(toward.scale(10000.0)) } else { f.camera.eye }
+    glow_dots(mut dots, m.effects.dots_with(frame, seconds, eye, toward, f.camera.right, m.key.node.is_some(), knob))
+}
+
+priv fn draw_ruins(mut f: WalkFrame, world: sim.World, mut bank: Models, seconds: f32, mut dots: Vec<Dot>, knob: (str, str) -> f32) {
+    let ink: Vec<InstanceParams> = []
+    for r in world.ruins.all() {
+        let centre = point(world.map, r.node)
+        let reach = ruin_reach(r.kind)
+        let offsets = [math.Vec3.ZERO, math.Vec3.X, math.Vec3.X.neg(), math.Vec3.Y, math.Vec3.Y.neg()]
+        if !offsets.any({ d => f.visible(centre.add(d.scale(reach))) }) { continue }
+        let (at, yaw) = place(world.map, r)
+        let frame = live3d.landmark_frame(at, yaw)
+        let site = world.dig_site(r.node).map({ move id => world.buildings[id].node })
+        let key = LandmarkKey { kind: r.kind, variant: r.variant, node: .Some(r.node), site }
+        let id = bank.landmark(key, .Some(world.map), frame)
+        bank.landmarks[id].draw(mut f, frame, seconds, mut ink, mut dots, knob)
+    }
+    for d in ink { f.draws.push(d.clone()) }
+}
+
+priv fn ruin_study(mut f: WalkFrame, m: Landmark, radius: f32, seconds: f32, ortho: bool, mask: bool, knob: (str, str) -> f32) {
+    f.viewpoint.sun = live3d.SUN
+    f.viewpoint.haze = 0.0
+    let ground = Mesh {}
+    if ortho && m.key.kind != .StoneRing {
+        let lawn = if mask { math.Vec3.ONE } else { rgb(118, 148, 72) }
+        let centre = math.Vec3.Z.scale(-0.02)
+        for i in 0..48 {
+            let a = axis(i.to_f32() / 48.0 * std.f32.TAU).scale(radius).extend(centre.z)
+            let b = axis((i + 1).to_f32() / 48.0 * std.f32.TAU).scale(radius).extend(centre.z)
+            ground.face3([centre, a, b, b], lawn)
+        }
+    }
+    if m.key.kind == .HarbourLight && !mask {
+        let a = live3d.QUAY_X + 2.5
+        let side = live3d.QUAY_Y - 2.5
+        let start = live3d.QUAY_BACK - 4.0
+        let r = radius * 1.5
+        let lake = rgb(78, 160, 170)
+        for (x0, x1, y) in [(a, r, r), (start, a, side)] {
+            ground.face3([math.Vec3.new(x0, -r, 0.05), math.Vec3.new(x1, -r, 0.05),
+                math.Vec3.new(x1, y, 0.05), math.Vec3.new(x0, y, 0.05)], lake)
+        }
+    }
+    f.append(.Terrain, move ground)
+    let ink: Vec<InstanceParams> = []
+    let dots: Vec<Dot> = []
+    m.draw(mut f, math.Mat4.IDENTITY, seconds, mut ink, mut dots, knob, mask, ortho)
+    for d in ink { f.draws.push(d.clone()) }
+    draw_dots(mut f, mut dots)
+}
+
+/// Flat-ground lineup, angles in radians except the vertical FOV in degrees.
+pub fn WalkScene.ruin_portrait(mut s: WalkScene, kind: sim.RuinKind, azimuth: f32, elevation: f32,
+                               fovy: f32, size: math.Vec2, seconds: f32, knob: (str, str) -> f32) -> WalkFrame {
+    let id = s.models.landmark(LandmarkKey { kind }, .None, math.Mat4.IDENTITY)
+    let m = s.models.landmarks[id]
+    let reach = ruin_reach(kind)
+    let dist = m.effects.height.max(reach * 1.5) * 0.62 / (fovy * DEG * 0.5).tan()
+    let target = math.Vec3.Z.scale(m.effects.height * 0.45)
+    let eye = target.add(axis(azimuth).scale(elevation.cos()).extend(elevation.sin()).scale(dist))
+    let r = reach * 1.6
+    let f = inspection(eye, target, size, fovy * DEG, dist * 0.2, dist * 3.0, 0, rgb(118, 148, 72), r, -0.02, s.revision)
+    ruin_study(mut f, m, r, seconds, false, false, knob)
+    f
+}
+
+/// Match the painting with the node at anchor (pixels from top left).
+pub fn WalkScene.ruin_ortho(mut s: WalkScene, kind: sim.RuinKind, ppu: f32, anchor: math.Vec2, size: math.Vec2,
+                            mask: bool, seconds: f32, knob: (str, str) -> f32) -> WalkFrame requires ppu > 0.0 {
+    let id = s.models.landmark(LandmarkKey { kind }, .None, math.Mat4.IDENTITY)
+    let toward = live3d.unit3(live3d.VIEW)
+    let right = live3d.unit3(math.Vec3.new(-1.0, 1.0, 0.0))
+    let up = toward.cross(right)
+    let centre = right.scale(anchor.x - size.x * 0.5).add(up.scale(size.y * 0.5 - anchor.y)).scale(-1.0 / ppu)
+    let eye = centre.add(toward.scale(150.0))
+    let f = inspection_view(eye, centre, size, size.y / ppu, 1.0, 400.0, 0, s.revision, true)
+    ruin_study(mut f, s.models.landmarks[id], live3d.painted_island_radius(kind), seconds, true, mask, knob)
+    f
+}

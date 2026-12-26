@@ -1,0 +1,80 @@
+/// What the game asks of the world outside: a clock, a clipboard, somewhere to keep saves, and
+/// something to show a frame on. `main` provides the real ones below; tests provide their own (`native_tests.blood`).
+namespace native
+
+pub service Clock {
+    /// Nanoseconds on a clock that only runs forward.
+    fn now_ns() -> u64
+    /// Seconds since 1970, to date saves with and to pick seeds by.
+    fn unix_seconds() -> f64
+}
+
+pub layer Clock.Live: Clock needs { platform.Gpu, std.sys.Clock } {
+    fn now_ns() -> u64 { platform.now_ns() }
+    fn unix_seconds() -> f64 { std.sys.Clock.wall().ns.to_f64() / 1_000_000_000.0 }
+}
+
+/// The clipboard that the game shares with other programs.
+pub service Clipboard {
+    /// `None` if there is no text on it, or no way to ask.
+    fn read() -> Option<str>
+    fn write(text: str)
+}
+
+/// The desktop's. In a browser it reads nothing and writes nothing: there the page pastes into the
+/// menu and copies from `App.clipboard`.
+pub layer Clipboard.Window(ctx: view platform.Context): Clipboard needs { platform.Gpu } {
+    fn read() -> Option<str> { ctx.clipboard_get() }
+    fn write(text: str) { ctx.clipboard_set(text) }
+}
+
+/// A save or the options couldn't be written or deleted.
+@derive(Eq, Show)
+pub struct StoreError { pub key: str }
+
+/// Keeps saves and options by name.
+pub service SaveStore {
+    /// `None` if there is nothing by that name.
+    fn read(key: str) -> Option<Vec<u8>>
+    /// Replaces what is kept, all or nothing.
+    fn write(key: str, bytes: [u8]) fails { StoreError }
+    fn delete(key: str) fails { StoreError }
+    /// Where that is, in words for the player.
+    fn place() -> str
+    /// Captures, benchmarks and scripts look but don't touch.
+    fn is_writable() -> bool
+}
+
+/// Keeps them as files in one folder, made when there is something to save.
+pub layer SaveStore.Disk(move folder: str, writable: bool): SaveStore needs { std.sys.Fs } {
+    fn read(key: str) -> Option<Vec<u8>> {
+        try { .Some(std.sys.Fs.read(std.path.join(folder, key))?) } catch { std.sys.IoError { .. } => .None }
+    }
+    fn write(key: str, bytes: [u8]) fails { StoreError } {
+        if !writable { fail StoreError { key: key.clone() } }
+        try {
+            std.sys.Fs.make_dir_all(folder)?
+            std.sys.Fs.write_atomic(std.path.join(folder, key), bytes)?
+        } catch { std.sys.IoError { .. } => fail StoreError { key: key.clone() } }
+    }
+    fn delete(key: str) fails { StoreError } {
+        if !writable { fail StoreError { key: key.clone() } }
+        std.sys.Fs.remove(std.path.join(folder, key)) catch { std.sys.IoError { .. } => fail StoreError { key: key.clone() } }
+    }
+    fn place() -> str { folder.clone() }
+    fn is_writable() -> bool { writable }
+}
+
+/// Takes finished frames. The ground, the roads and the menu's map stay with it between frames, as
+/// they rarely change.
+pub service RenderSink {
+    /// The picture's width and height in pixels.
+    fn size() -> (u32, u32)
+    /// Replaces the ground, in world pixels.
+    fn set_terrain(vertices: [platform.LitVertex], indices: [u32]) fails { platform.Error }
+    /// Replaces the roads, in world pixels.
+    fn set_roads(vertices: [platform.LitVertex], indices: [u32]) fails { platform.Error }
+    /// Replaces the land on the menu's small map: RGBA8, top row first.
+    fn set_chart(width: u32, height: u32, rgba: [u8]) fails { platform.Error }
+    fn draw(frame: Frame) fails { platform.Error }
+}

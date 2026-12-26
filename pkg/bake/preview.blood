@@ -1,0 +1,97 @@
+/// Screen-space model placement shared by the map, construction previews and palette.
+namespace bake
+
+@derive(Copy, Eq)
+pub struct Placement {
+    pub pos: math.Vec2
+    pub size: math.Vec2
+    pub ground: f32
+}
+
+/// Align the projected model origin with the node, including off-image
+/// anchors on floating ruin pieces. Keep subpixel precision at every zoom.
+pub fn BakedSprite.place(sprite: BakedSprite, node: math.Vec2, zoom: f32) -> Placement {
+    let k = zoom / sprite.px_per_world
+    Placement {
+        pos: node.sub(math.Vec2.new(sprite.anchor_x, sprite.anchor_y).scale(k))
+        size: math.Vec2.new(sprite.width.to_f32(), sprite.height.to_f32()).scale(k)
+        ground: node.y
+    }
+}
+
+/// Preserve aspect ratio, centre horizontally and align to the palette baseline.
+pub fn fit_icon(image: math.Vec2, corner: math.Vec2, room: math.Vec2) -> Placement {
+    let k = std.f32.min(room.x / image.x, room.y / image.y)
+    let size = image.scale(k)
+    let baseline = corner.y + room.y
+    Placement { pos: math.Vec2.new(corner.x + (room.x - size.x) * 0.5, baseline - size.y), size, ground: baseline }
+}
+
+pub fn BakedSprite.icon(sprite: BakedSprite, corner: math.Vec2, room: math.Vec2) -> Placement {
+    fit_icon(math.Vec2.new(sprite.width.to_f32(), sprite.height.to_f32()), corner, room)
+}
+
+/// Clip both source and destination from the top as a building rises.
+/// The second result is the top V coordinate in a top-down sprite.
+pub fn Placement.rising(at: Placement, fraction: f32) -> (Placement, f32) {
+    let f = std.f32.clamp(fraction, 0.0, 1.0)
+    let y = at.pos.y + at.size.y * (1.0 - f)
+    (Placement { pos: math.Vec2.new(at.pos.x, y), size: math.Vec2.new(at.size.x, at.size.y * f), ground: at.ground }, 1.0 - f)
+}
+
+pub struct Footprint {
+    /// Centre first, followed by every extra tile kept by the simulation.
+    pub nodes: Vec<u32>
+    pub entrance: Option<u32>
+    pub allowed: bool
+}
+
+/// The preview uses exactly the sim's site and dig rules. The flag at a
+/// castle is one step beyond the six neighbours reserved for the building.
+pub fn footprint(world: sim.World, kind: sim.BuildingKind, node: u32) -> Option<Footprint> {
+    if node >= world.map.len() { return .None }
+    let size = kind.size()
+    let nodes: Vec<u32> = [node]
+    for n in world.footprint(size, node) { nodes.push(n) }
+    let entrance = world.map.neighbor(node, sim.SE)
+    if size == .Castle && entrance is .Some(front) { entrance = world.map.neighbor(front, sim.SE) }
+    .Some(Footprint { nodes, entrance, allowed: world.can_place(kind, node) })
+}
+
+/// Resolve a ghost at its map node. The live mill uses the same square frame
+/// as the finished mill, even while the catalog is empty.
+pub fn ModelBank.preview(bank: ModelBank, kind: sim.BuildingKind, node: math.Vec2, zoom: f32) -> Option<Placement> {
+    if kind == .Mill { return .Some(mill_placement(node, zoom)) }
+    let .Some(s) = bank.building(kind) else { return .None }
+    .Some(s.place(node, zoom))
+}
+
+pub fn ModelBank.icon(bank: ModelBank, kind: sim.BuildingKind, corner: math.Vec2, room: math.Vec2) -> Option<Placement> {
+    if kind == .Mill { return .Some(fit_icon(math.Vec2.ONE, corner, room)) }
+    let .Some(s) = bank.building(kind) else { return .None }
+    .Some(s.icon(corner, room))
+}
+
+/// Top-down preview.rs layout for new-game and saved maps. Draw the terrain
+/// in this rectangle, then project roads and buildings at the final scale.
+@derive(Copy)
+pub struct PreviewMap {
+    pub pos: math.Vec2
+    pub size: math.Vec2
+    pub scale: f32
+}
+
+priv const PREVIEW_ROW: f32 = 0.866
+
+pub fn PreviewMap.fit(map: sim.Map, corner: math.Vec2, room: math.Vec2) -> PreviewMap {
+    let extent = math.Vec2.new(map.w.to_f32() - 0.5, (map.h - 1).to_f32() * PREVIEW_ROW)
+    let k = std.f32.min(room.x / extent.x, room.y / extent.y)
+    let size = extent.scale(k)
+    PreviewMap { pos: corner.add(room.sub(size).scale(0.5)), size, scale: k }
+}
+
+pub fn PreviewMap.spot(preview: PreviewMap, map: sim.Map, node: u32) -> math.Vec2 {
+    let (x, y) = map.xy(node)
+    let p = math.Vec2.new(x.to_f32() + (y % 2).to_f32() * 0.5, y.to_f32() * PREVIEW_ROW)
+    preview.pos.add(p.scale(preview.scale))
+}

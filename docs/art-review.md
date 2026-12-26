@@ -79,10 +79,13 @@ and the viewport, so a change to the roof height leaves the ground in the same p
 Capture a baseline before changing the model. Use a fresh directory for each round.
 
 ```sh
-cargo run --release --locked -p roadfolk -- --walk-lineup target/ore-v1 \
+mkdir -p target/release
+blood build native.main --release -o target/release/roadfolk
+target/release/roadfolk --walk-lineup target/ore-v1 \
     --kinds IronMine,CoalMine --turntable 24 --size 960x800 --seed 7
-# Edit the model, then capture with the same options.
-cargo run --release --locked -p roadfolk -- --walk-lineup target/ore-v2 \
+# Edit the model, rebuild, then capture with the same options.
+blood build native.main --release -o target/release/roadfolk
+target/release/roadfolk --walk-lineup target/ore-v2 \
     --kinds IronMine,CoalMine --turntable 24 --size 960x800 --seed 7
 python3 -I tools/turntable.py IronMine target/ore-v1 target/ore-v2 --out target/iron.html
 ```
@@ -108,7 +111,7 @@ For an unobstructed look at the animals, replace `--kinds …` with `--animals`.
 This captures the walk's standing and grazing poses without a pen, trees or a carried load.
 
 ```sh
-cargo run --release --locked -p roadfolk -- --walk-lineup target/herds \
+target/release/roadfolk --walk-lineup target/herds \
     --animals --turntable 24 --size 960x800 --seed 7
 python3 -I tools/turntable.py PackDonkey target/herds --out target/donkey.html
 ```
@@ -122,7 +125,7 @@ against the drawing seen at eye level, repeat the capture with `--sculpts` in
 a second directory. Animals drawn as meshes give the same picture in both modes.
 
 ```sh
-cargo run --release --locked -p roadfolk -- --walk-lineup target/sculpts \
+target/release/roadfolk --walk-lineup target/sculpts \
     --animals --sculpts --turntable 24 --size 960x800 --seed 7
 python3 -I tools/turntable.py PackDonkey target/sculpts target/herds --out target/pack.html
 ```
@@ -136,8 +139,8 @@ The regular four-view lineup, map at zoom 2.8 and moving gameplay clips still ma
 ## 4. Tune live
 
 Numbers that are a matter of taste (opacity, size, rise, colour mix, sway) live in `assets/tune.txt`, not in
-code. Each line is `key = value   # min..max  what it does`. The game builds the file in, and reads it again while
-it runs:
+code. Each line is `key = value   # min..max  what it does`. The same values are built into the game as defaults; it
+reads the file only when asked to, and then again whenever it changes:
 
 - **In the browser:** run `python3 -I tools/web-dev.py` and open the **Private tuning link** printed at startup.
   The link's fragment grants write access for that server run. Keep it private; `/tune.html` without the key is
@@ -152,10 +155,12 @@ it runs:
   - **Send note** appends a note to `target/tune-notes.md`, with the view, the variant and every knob that differs
     from the committed file. Read the notes before the next round.
 - **Natively:** `--tune [FILE]` re-reads FILE (default `assets/tune.txt`) whenever it changes.
-- **Adding a knob:** add its line to `assets/tune.txt` with a range and a short description, and read it with
-  `crate::tune::get("key")` where it's drawn, every frame. Then it tunes live. A knob read only when a mesh is built
-  needs a rebuild to show. The tests fail on a knob the code reads that the file lacks, and on a value outside its
-  range.
+- **Adding a knob:** add its line to `assets/tune.txt` with a range and a short description, and its default to
+  `live3d.ruin_knob` (ruins and portals) or `built_in` in `apps/native/knobs.blood` (everything else). Read it where
+  it's drawn, every frame, through the `knob` function that the drawing code is handed, or as a field of the game's
+  `Knobs`. Then it tunes live. `dig.depth` is the one knob that goes into meshes: changing it bakes the dig again,
+  on the map and on foot. The tests fail when a default differs from the file, and when either has a knob that the
+  other lacks.
 
 ## 5. The independent check
 
@@ -221,7 +226,7 @@ failed. These are the roles and habits behind that round. They apply to every mo
 |---|---|---|
 | Modeller | Codex GPT-6.2 Astra, xhigh | Art changes only: geometry, materials, shaders, effects |
 | Reviewer | Claude Opus, medium, fresh each round | Blind A/B review per §5 |
-| Coordinator | Claude (the main thread) | Baseline renders, review sheets, briefs, docs, tests, clippy, commits, pushes, tooling |
+| Coordinator | Claude (the main thread) | Baseline renders, review sheets, briefs, docs, tests, lint, commits, pushes, tooling |
 
 The reviewer only has to be a different provider from the modeller (§5). With Codex modelling, an Opus review is
 enough. Codex reviewers are only needed when Claude models.
@@ -230,7 +235,7 @@ enough. Codex reviewers are only needed when Claude models.
 hit the 5-hour cap within about 25 minutes each.
 - No Codex reviews while Codex models; Opus reviews.
 - The coordinator does everything that isn't art: renders the before state, builds sheets, keeps docs in step, runs
-  tests and clippy, commits. The modeller gets a fixed render script and the review sheets with problems marked.
+  tests and lint, commits. The modeller gets a fixed render script and the review sheets with problems marked.
 - Render only the model being worked on, not every model in its lineup.
 - A tight brief: the top problems first, with image locations and a direction for the fix, and a render budget
   ("stop after about N renders and report").

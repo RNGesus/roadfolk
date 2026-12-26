@@ -1,0 +1,16 @@
+/// Isometric 3D model baking pipeline (sun shadow, 24-dir sky AO, ink, downsample, sharpen, surface).
+Package {
+    name: "bake"
+    src: "."
+    caps: []
+    test_caps: [.Fs, .Stdio]
+    deps: [
+        Dep { name: "math", source: .Blood }
+        Dep { name: "sunlight" }
+        Dep { name: "scene" }
+        Dep { name: "live3d" }
+        Dep { name: "sim" }
+        Dep { name: "image", source: .Blood }
+        Dep { name: "platform", allow_ffi: true }
+    ]
+}

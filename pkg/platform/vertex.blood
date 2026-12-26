@@ -1,0 +1,153 @@
+/// Vertex formats, their attribute layouts, and the typed handles GPU objects are known by.
+namespace platform
+
+/// Macroquad's 2D vertex: 24 bytes. `r g b a` reach the shader's `color0` as 0..255, so GLSL
+/// divides by 255.
+@repr(C) @derive(Copy, Eq, Show)
+pub struct Vertex {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub u: f32,
+    pub v: f32,
+    pub r: u8 = 255,
+    pub g: u8 = 255,
+    pub b: u8 = 255,
+    pub a: u8 = 255,
+}
+
+/// `Vertex` plus the `normal` vec4 that Roadfolk's terrain and models use: 40 bytes, the same as
+/// macroquad 0.4's own `Vertex`.
+@repr(C) @derive(Copy, Eq, Show)
+pub struct LitVertex {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub u: f32,
+    pub v: f32,
+    pub r: u8 = 255,
+    pub g: u8 = 255,
+    pub b: u8 = 255,
+    pub a: u8 = 255,
+    pub nx: f32 = 0.0,
+    pub ny: f32 = 0.0,
+    pub nz: f32 = 0.0,
+    pub nw: f32 = 0.0,
+}
+
+/// A vertex whose `color0` is four floats, passed through unchanged: 36 bytes.
+@repr(C) @derive(Copy, Eq, Show)
+pub struct FloatVertex {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub u: f32,
+    pub v: f32,
+    pub r: f32 = 1.0,
+    pub g: f32 = 1.0,
+    pub b: f32 = 1.0,
+    pub a: f32 = 1.0,
+}
+
+/// How an attribute is stored. `U8` reaches the shader as 0..255, `Unorm8` as 0..1.
+@repr(u32) @derive(Copy, Eq, Show)
+pub enum AttributeFormat { F32, U8, Unorm8 }
+
+/// One attribute of a custom layout. Every shader binds `position` = 0, `texcoord` = 1,
+/// `color0` = 2, `normal` = 3 and `extra` = 4.
+@repr(C) @derive(Copy)
+pub struct VertexAttribute {
+    pub location: u32,
+    pub components: u32,
+    pub format: AttributeFormat,
+    /// Bytes from the start of the vertex.
+    pub offset: u32,
+}
+
+/// Attribute layout of a vertex buffer, from `Context.create_vertex_layout`.
+@derive(Copy, Eq, Show)
+pub struct VertexLayout { priv raw: u32 }
+
+priv const COLOR_LAYOUT: u32 = 0
+priv const LIT_LAYOUT: u32 = 1
+priv const FLOAT_LAYOUT: u32 = 2
+
+// GPU objects are plain `Copy` ids that a scene can store anywhere. Destroying one is explicit;
+// drawing with it afterwards fails or draws nothing, and its id may be reused.
+
+@derive(Copy, Eq, Show)
+pub struct Shader { priv raw: u32 }
+
+/// A uniform's place in one shader. Setting a missing one does nothing, as in GL.
+@derive(Copy, Eq, Show)
+pub struct Uniform { priv raw: i32 }
+
+/// False when the shader has no such uniform, or its compiler dropped it as unused.
+pub fn Uniform.exists(u: Uniform) -> bool { u.raw >= 0 }
+
+@derive(Copy, Eq, Show)
+pub struct VertexBuffer { priv raw: u32 }
+
+/// Remembers whether it holds `u16` or `u32` indices, so a draw can't read it wrongly.
+@derive(Copy, Eq, Show)
+pub struct IndexBuffer { priv raw: u32 }
+
+@derive(Copy, Eq, Show)
+pub struct Texture { priv raw: u32 }
+
+/// An off-screen framebuffer, or the screen.
+@derive(Copy, Eq, Show)
+pub struct RenderTarget { priv raw: u32 }
+
+/// The window, or the headless context's own framebuffer.
+pub const SCREEN: RenderTarget = RenderTarget { raw: 0 }
+
+@repr(u32) @derive(Copy, Eq, Show)
+pub enum Usage { Static, Dynamic }
+
+@repr(u32) @derive(Copy, Eq, Show)
+pub enum Primitive { Triangles, TriangleStrip, Lines, LineStrip, Points }
+
+/// `Crisp` smooths when shrinking but keeps hard pixels when enlarging, for voxel art.
+@repr(u32) @derive(Copy, Eq, Show)
+pub enum Filter { Nearest, Linear, Crisp }
+
+@repr(u32) @derive(Copy, Eq, Show)
+pub enum Wrap { Repeat, Clamp }
+
+/// `Alpha` is `(SrcAlpha, OneMinusSrcAlpha)` for colour and alpha alike, macroquad's default.
+/// `Contact` is for contact shadows: it multiplies the colour below by `1 - source colour`, channel
+/// by channel, and leaves the alpha below alone.
+@repr(u32) @derive(Copy, Eq, Show)
+pub enum BlendMode { None, Alpha, Premultiplied, Additive, Contact }
+
+/// The channels draws and clears may change. `ColorMask {}` is all four, the state a context starts in.
+@derive(Copy, Eq, Show)
+pub struct ColorMask {
+    pub r: bool = true,
+    pub g: bool = true,
+    pub b: bool = true,
+    pub a: bool = true,
+}
+
+/// Depth only.
+pub const ColorMask.NONE: ColorMask = ColorMask { r: false, g: false, b: false, a: false }
+
+@repr(u32) @derive(Copy, Eq, Show)
+pub enum CullMode { None, Back, Front }
+
+@derive(Copy)
+pub struct TextureOptions {
+    pub filter: Filter = .Linear,
+    pub wrap: Wrap = .Clamp,
+    pub mipmaps: bool = false,
+}
+
+@derive(Copy)
+pub struct TargetOptions {
+    pub depth: bool = false,
+    /// Samples per pixel, lowered to what the GPU supports. Above 1, call `resolve` before
+    /// sampling the target's texture.
+    pub samples: u32 = 1,
+    pub linear: bool = true,
+}

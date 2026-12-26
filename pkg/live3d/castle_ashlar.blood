@@ -1,0 +1,342 @@
+namespace live3d
+
+// Cut stone for the castle, fitted as [`stonework`] describes.
+/// Each block leaves half the joint at its edge.
+priv const ASHLAR_JOINT: f32 = 0.016
+priv const ASHLAR_CHAMFER: f32 = 0.04
+priv const ASHLAR_DEPTH: f32 = 0.56
+priv const ASHLAR_PROUD: f32 = 0.09
+priv const ASHLAR_RETURN: f32 = 0.80
+priv const ASHLAR_CUT: Cut = Cut { joint: ASHLAR_JOINT, chamfer: ASHLAR_CHAMFER, pointing: 0.69, bed: .Some(CASTLE_STONE), rough: 0.0 }
+
+/// One of the castle's stones (see [`stonework::stone`]).
+priv fn ashlar_stone(mut g: Geo, mat: Mat, shade: f32, face: [math.Vec3; 4], inward: [math.Vec3; 4], edge: [bool; 4]) {
+    let _ = dressed_stone(mut g, ASHLAR_CUT, mat, shade, face, inward, ASHLAR_DEPTH, edge)
+}
+
+/// A fitted arch, occupying the entire opening including its two shoulders. The
+/// jambs and tapered voussoirs meet on radial cuts all the way through the reveal.
+priv fn ashlar_arch(mut g: Geo, mut rng: Rng, f: Frame, h: Hole, w: f32, mat: Mat) {
+    let pieces: u64 = if w > 2.0 { 9 } else if w > 0.8 { 7 } else { 5 }
+    let mid: f32 = (h.u.0 + h.u.1) * 0.5
+    let outer: f32 = (h.u.1 - h.u.0) * 0.5
+    let r: f32 = w * 0.5
+    let spring: f32 = h.z.1 - outer
+    for (a, b) in [(-outer, -r), (r, outer)] {
+        g.next_part()
+        ashlar_stone(
+            mut g,
+            mat,
+            jitter(mut rng, 0.045),
+            [ashlar_arch_at(a, h.z.0, f, mid), ashlar_arch_at(b, h.z.0, f, mid), ashlar_arch_at(b, spring, f, mid), ashlar_arch_at(a, spring, f, mid)],
+            [f.n.neg(); 4],
+            [true; 4],
+        )
+    }
+    for i in 0..pieces {
+        g.next_part()
+        ashlar_stone(mut g, mat, jitter(mut rng, 0.055), [
+            ashlar_arch_arc(i, r, f, pieces, mid, spring),
+            ashlar_arch_arc(i, outer, f, pieces, mid, spring),
+            ashlar_arch_arc(i + 1, outer, f, pieces, mid, spring),
+            ashlar_arch_arc(i + 1, r, f, pieces, mid, spring),
+        ], [f.n.neg(); 4], [true; 4])
+    }
+    // The spandrels run from the exact facets of the arch to the bed
+    // above. Close the sides too, where the head projects from a drum.
+    g.next_part()
+    for i in 0..pieces {
+        let (p, q) = (ashlar_arch_shoulder(i + 1, f, pieces, mid, outer, spring), ashlar_arch_shoulder(i, f, pieces, mid, outer, spring))
+        quad(mut g, CASTLE_STONE, 0.98, [p, q, ashlar_arch_top(q, f, h), ashlar_arch_top(p, f, h)])
+    }
+    let (a, b) = (ashlar_arch_shoulder(pieces, f, pieces, mid, outer, spring), ashlar_arch_shoulder(0, f, pieces, mid, outer, spring))
+    quad(mut g, CASTLE_STONE, 0.98, [ashlar_arch_back(a, f), a, ashlar_arch_top(a, f, h), ashlar_arch_back(ashlar_arch_top(a, f, h), f)])
+    quad(mut g, CASTLE_STONE, 0.98, [b, ashlar_arch_back(b, f), ashlar_arch_back(ashlar_arch_top(b, f, h), f), ashlar_arch_top(b, f, h)])
+    quad(
+        mut g,
+        CASTLE_STONE,
+        0.98,
+        [ashlar_arch_top(a, f, h), ashlar_arch_top(b, f, h), ashlar_arch_back(ashlar_arch_top(b, f, h), f), ashlar_arch_back(ashlar_arch_top(a, f, h), f)],
+    )
+}
+
+/// Number the half-stones, so alternate beds start one half-stone further
+/// round the circle. An opening spans two of these units, across two courses.
+@derive(Copy)
+priv struct Drum {
+    centre: math.Vec3
+    radius: f32
+    half_stones: i32
+    base: f32
+    rise: f32
+    rows: u64
+}
+
+priv fn Drum.new(t: Tower) -> Drum {
+    let rows = ((t.z.1 - t.z.0) / COURSE).round().to_u64()
+    let radius: f32 = t.r + 0.12
+    Drum {
+        centre: t.c,
+        radius,
+        half_stones: 2 * std.f32.max((std.f32.TAU * radius / 1.30).round(), 5.0).to_i32(),
+        base: t.z.0,
+        rise: (t.z.1 - t.z.0) / rows.to_f32(),
+        rows,
+    }
+}
+
+priv fn Drum.unit(this: Drum, degrees: i32) -> i32 {
+    ((degrees.to_f32() * (std.f32.PI / 180.0)) / this.angle(1)).round().to_i32()
+}
+
+priv fn Drum.angle(this: Drum, unit: i32) -> f32 {
+    std.f32.TAU * ((unit % this.half_stones + this.half_stones) % this.half_stones).to_f32() / this.half_stones.to_f32()
+}
+
+priv fn Drum.level(this: Drum, row: u64) -> f32 {
+    this.base + this.rise * row.to_f32()
+}
+
+/// Start just after the opening and end at its far jamb, even across angle zero.
+priv fn Drum.course(this: Drum, row: u64, opening: Option<i32>, lay: (i32, i32) -> ()) {
+    let parity = (row % 2).to_i32()
+    let start = if opening is .Some(centre) { centre + 1 } else { parity }
+    let stop: i32 = start + this.half_stones - if opening.is_some() { 2 } else { 0 }
+    while start < stop {
+        let end = std.num.min((start + 2 - (((start - parity) % 2 + 2) % 2)), stop)
+        lay(start, end)
+        start = end
+    }
+}
+
+priv fn Drum.block(this: Drum, mut g: Geo, row: u64, start: i32, end: i32, shade: f32) {
+    g.next_part()
+    for unit in start..end {
+        let a = round(this.angle(unit))
+        let b = round(this.angle(unit + 1))
+        ashlar_stone(
+            mut g,
+            CASTLE_STONE,
+            shade,
+            [drum_block_at(a, row, this), drum_block_at(b, row, this), drum_block_at(b, row + 1, this), drum_block_at(a, row + 1, this)],
+            [a.neg(), b.neg(), b.neg(), a.neg()],
+            [true, unit + 1 == end, true, unit == start],
+        )
+    }
+}
+
+priv fn Drum.body(this: Drum, mut g: Geo, mut rng: Rng, windows: [(u64, i32)]) {
+    for row in 0..this.rows {
+        let opening: Option<i32> = .None
+        for (sill, degrees) in windows {
+            if row >= sill && row < sill + 2 {
+                opening = .Some(this.unit(degrees))
+                break
+            }
+        }
+        this.course(row, opening, { a, b => this.block(mut g, row, a, b, jitter(mut rng, 0.05)) })
+    }
+}
+
+priv fn Drum.slit(this: Drum, mut g: Geo, mut rng: Rng, row: u64, unit: i32) {
+    let n = round(this.angle(unit))
+    let angle = this.angle(1)
+    let half: f32 = this.radius * angle.sin()
+    let f = Frame.new(this.centre.add(n.scale((this.radius * angle.cos()))), math.Vec3.Z.cross(n), n)
+    let h = Hole { u: (-half, half), z: (this.level(row), this.level(row + 2)) }
+    // The chord puts both sides of the arch on the ends of the radial blocks.
+    let w: f32 = 0.46
+    f.boxed(mut g, Mat.Interior, 0.76, (-w * 0.5, w * 0.5), h.z, (-0.34, -0.29), 0.0)
+    ashlar_arch(mut g, mut rng, f, h, w, CASTLE_STONE)
+    let sill: f32 = this.radius * (1.0 - angle.cos()) + 0.16
+    f.boxed(mut g, CASTLE_STONE, 1.055, (-half - 0.07, half + 0.07), (h.z.0 - 0.29, h.z.0), (-0.32, sill), 0.05)
+}
+
+priv fn ashlar_drum(mut g: Geo, mut rng: Rng, t: Tower) {
+    let drum = Drum.new(t)
+    drum.body(mut g, mut rng, t.windows)
+    for (row, degrees) in t.windows {
+        drum.slit(mut g, mut rng, row, drum.unit(degrees))
+    }
+}
+
+/// An outside corner interlocks with the next wall. At a window or an abutting
+/// wall, both courses stop at the same cut instead.
+@derive(Copy, Eq)
+priv enum End {
+    Corner(f32)
+    Join(f32)
+}
+
+priv fn End.at(this: End, out: f32) -> f32 {
+    match this {
+        End.Corner(u) => u + out
+        End.Join(u) => u
+    }
+}
+
+/// Divide the whole run first. The alternate course has half stones at the ends.
+/// At a corner the adjoining wall's header already occupies that half.
+priv fn ashlar_bond(ends: [End; 2], offset: bool, lay: (f32, f32) -> ()) {
+    let parts = ends
+    let left = parts[0]
+    let right = parts[1]
+    let (a, b) = (left.at(-ASHLAR_PROUD), right.at(ASHLAR_PROUD))
+    let count = std.f32.max(((b - a) / (2.0 * ASHLAR_RETURN)).round(), 1.0).to_u64()
+    let pitch: f32 = (b - a) / count.to_f32()
+    if !offset || b - a < 1.35 {
+        for k in 0..count {
+            lay(a + pitch * k.to_f32(), a + pitch * (k + 1).to_f32())
+        }
+        return
+    }
+    let first = if left is .Corner(_) { 1u64 } else { 0u64 }
+    let last: u64 = count - if right is .Corner(_) { 1 } else { 0 }
+    let start: f32 = if first == 1 { a + ASHLAR_RETURN } else { a }
+    for k in first..=last {
+        let end: f32 = if k < last {
+            a + (k.to_f32() + 0.5) * pitch
+        } else if last == count { b } else { b - ASHLAR_RETURN }
+        lay(start, end)
+        start = end
+    }
+}
+
+/// All openings start and finish on a bed. Only cut courses between those two
+/// levels, so the bond continues uninterrupted over a lintel and below a sill.
+priv fn ashlar_wall(mut g: Geo, mut rng: Rng, f: Frame, ends: [End; 2], levels: [f32], holes: [Hole]) {
+    for h in holes {
+        g.mark(f, h.u, h.z, true, "opening")
+    }
+    for row in 0..levels.len() - 1 {
+        let zz = [levels[row], levels[row + 1]]
+        let z = (zz[0], zz[1])
+        let offset = (row % 2 == 0) == (f.u.x.abs() > 0.5)
+        let start = ends[0]
+        for h in holes {
+            if !(h.z.0 < z.1 && h.z.1 > z.0) { continue }
+            ashlar_wall_run(start, End.Join(h.u.0), mut g, mut rng, f, z, offset)
+            start = End.Join(h.u.1)
+        }
+        ashlar_wall_run(start, ends[1], mut g, mut rng, f, z, offset)
+    }
+}
+
+/// Arrow loop in the flat curtain wall. Light catches the deep sill and the
+/// lintel carried past the reveal on both sides.
+priv fn ashlar_loop_window(mut g: Geo, f: Frame, h: Hole) {
+    let (a, b) = h.u
+    let (bottom, top) = (h.z.0 + 0.10f32, h.z.1 - 0.22f32)
+    f.boxed(mut g, Mat.Interior, 0.76, (a + 0.2, b - 0.2), (bottom, top), (-0.45, -0.35), 0.0)
+    for u in [(a, a + 0.2), (b - 0.2, b)] {
+        f.boxed(mut g, CASTLE_STONE, 1.02, u, (bottom, top), (-0.49, 0.11), 0.035)
+    }
+    f.boxed(mut g, CASTLE_STONE, 1.05, (a - 0.06, b + 0.06), (h.z.0 - 0.14, bottom), (-0.50, 0.23), 0.045)
+    f.boxed(mut g, CASTLE_STONE, 1.03, (a - 0.09, b + 0.09), (top, h.z.1 + 0.10), (-0.50, 0.19), 0.045)
+}
+
+/// A wing can meet the hall and then an engaged tower at the same end.
+/// Stop on the outside of the hall, with the final stone tucked into the
+/// drum. The hall's own faces sit just outside its plan.
+priv fn ashlar_ends(f: Frame, len: f32) -> [End; 2] {
+    let (lo, hi) = CASTLE_HALL
+    map2([(0.0f32, 1.0f32), (len, -1.0)], { entry =>
+        let (u, direction) = entry
+        let p = f.at(u, 0.0, ASHLAR_PROUD).truncate()
+        let end = End.Corner(u)
+        let distance = p.sub(p.clamp(lo, hi)).abs()
+        if distance.x <= 0.001 && distance.y <= 0.001 {
+            let along = f.u.truncate().scale(direction)
+            let reach = std.f32.max(lo.sub(p).dot(along), hi.sub(p).dot(along))
+            end = End.Join(u + direction * reach)
+        }
+        let u = end.at(0.0)
+        let p = f.at(u, 0.0, ASHLAR_PROUD).truncate()
+        for t in castle_towers() {
+            if t.z.0 <= f.o.z && p.distance(t.c.truncate()) < t.r {
+                let v = t.c.truncate().sub(p)
+                let half = (t.r * t.r - square(v.dot(f.n.truncate()))).sqrt()
+                return End.Join(u + v.dot(f.u.truncate()) + direction * half)
+            }
+        }
+        end
+    })
+}
+
+/// Carry the parapet on corbels. One solid merlon straddles each corner,
+/// shared with the next face. Leave the space taken up by a turret clear.
+priv fn ashlar_battlements(mut g: Geo, mut rng: Rng, f: Frame, len: f32, top: f32, holes: [Hole]) {
+    let towers = castle_towers()
+    let n = (len / 1.25).round()
+    for k in 0..n.to_u64() {
+        let u: f32 = (k.to_f32() + 0.5) * len / n
+        let us = (u - 0.28, u + 0.28)
+        let zs = (top - 0.8, top)
+        let blocked = !ashlar_battlements_clear(u, top, 0.28, f, towers)
+        for h in holes {
+            if h.u.0 < us.1 + 0.15 && h.u.1 > us.0 - 0.15 && h.z.1 > zs.0 - 0.15 { blocked = true }
+        }
+        if blocked {
+            continue
+        }
+        f.boxed(mut g, CASTLE_STONE, jitter(mut rng, 0.05), us, zs, (-0.2, 0.35), BEVEL)
+        g.mark(f, us, zs, false, "corbel")
+    }
+    let out: f32 = 0.28
+    let crown = Frame.new(f.at(-out, top, out), f.u, f.n)
+    let length: f32 = len + out * 2.0
+    ashlar_wall(mut g, mut rng, crown, ashlar_ends(crown, length), [0.0, 0.8], [])
+    let count = ((len + 0.7) / 2.1).round()
+    for k in 0..count.to_u64() {
+        let centre: f32 = 0.11 + k.to_f32() * (len - 0.22) / count
+        if !ashlar_battlements_clear(centre, top + 0.8, 0.35, f, towers) { continue }
+        let half: f32 = if k == 0 { 0.44 } else { 0.55 }
+        let (a, b) = (centre - half, centre + half)
+        f.boxed(mut g, CASTLE_STONE, jitter(mut rng, 0.055), (a, b), (top + 0.8, top + 1.85), (-0.55, 0.33), 0.09)
+        f.boxed(mut g, CASTLE_STONE, 0.97, (a - 0.08, b + 0.08), (top + 1.85, top + 2.1), (-0.63, 0.41), 0.055)
+    }
+}
+
+priv fn ashlar_arch_at(u: f32, z: f32, f: Frame, mid: f32) -> math.Vec3 { f.at(mid + u, z, 0.17) }
+
+priv fn ashlar_arch_arc(i: u64, radius: f32, f: Frame, pieces: u64, mid: f32, spring: f32) -> math.Vec3 {
+    let a: f32 = i.to_f32() * std.f32.PI / pieces.to_f32()
+    ashlar_arch_at(a.cos() * radius, spring + a.sin() * radius, f, mid)
+}
+
+priv fn ashlar_arch_shoulder(i: u64, f: Frame, pieces: u64, mid: f32, outer: f32, spring: f32) -> math.Vec3 { ashlar_arch_arc(i, outer, f, pieces, mid, spring).sub(f.n.scale((0.17 - ASHLAR_PROUD))) }
+
+priv fn ashlar_arch_top(p: math.Vec3, f: Frame, h: Hole) -> math.Vec3 { math.Vec3.new(p.x, p.y, f.o.z + h.z.1) }
+
+priv fn ashlar_arch_back(p: math.Vec3, f: Frame) -> math.Vec3 { p.sub(f.n.scale((ASHLAR_DEPTH - 0.17 + ASHLAR_PROUD))) }
+
+priv fn drum_block_at(n: math.Vec3, row: u64, this: Drum) -> math.Vec3 { this.centre.add(n.scale(this.radius)).add(math.Vec3.Z.scale(this.level(row))) }
+
+priv fn ashlar_wall_run(start: End, stop: End, mut g: Geo, mut rng: Rng, f: Frame, z: (f32, f32), offset: bool) {
+    let (left, right) = (start.at(-ASHLAR_PROUD), stop.at(ASHLAR_PROUD))
+    if right - left < 0.001 { return }
+    // Recessed pointing just behind the chamfers. Wrap it around the
+    // exposed ends of the headers as well.
+    let d: f32 = ASHLAR_PROUD - ASHLAR_CHAMFER - ASHLAR_JOINT
+    let (a, b) = (start.at(-d), stop.at(d))
+    g.next_part()
+    quad(mut g, CASTLE_STONE, 0.69, [f.at(a, z.0, d), f.at(b, z.0, d), f.at(b, z.1, d), f.at(a, z.1, d)])
+    ashlar_bond([start, stop], offset, { a, b =>
+        let quoin = (start is .Corner(_) && a == left) || (stop is .Corner(_) && (b - right).abs() < 0.001)
+        let shade: f32 = jitter(mut rng, 0.05) * if quoin { 1.045 } else { 1.0 }
+        let us = (a + ASHLAR_JOINT, b - ASHLAR_JOINT)
+        let zs = (z.0 + ASHLAR_JOINT, z.1 - ASHLAR_JOINT)
+        f.boxed(mut g, CASTLE_STONE, shade, us, zs, (ASHLAR_PROUD - ASHLAR_RETURN + ASHLAR_JOINT, ASHLAR_PROUD - ASHLAR_JOINT), ASHLAR_CHAMFER)
+        g.mark(f, us, zs, false, if quoin { "quoin" } else { "course" })
+    })
+}
+
+priv fn ashlar_battlements_clear(u: f32, z: f32, margin: f32, f: Frame, towers: [Tower]) -> bool {
+    let p = f.at(u, z, 0.0).truncate()
+    let (lo, hi) = CASTLE_HALL
+    if p.distance(p.clamp(lo, hi)) <= margin { return false }
+    for t in towers {
+        if z >= t.z.0 && p.distance(t.c.truncate()) <= t.r + margin { return false }
+    }
+    true
+}

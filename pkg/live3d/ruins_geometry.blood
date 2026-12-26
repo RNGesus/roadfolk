@@ -1,0 +1,718 @@
+namespace live3d
+
+// ------------------------------------------------------------------ shared pieces
+/// The corners of a box's outline at height `z`, round `c`, its corners cut off by `chamfer`
+/// of its shorter half: counter-clockwise from above, starting on the -y side, so sides 0, 2,
+/// 4 and 6 are the -y, +x, +y and -x faces and the odd ones the cut corners.
+priv fn chamfered(c: math.Vec2, half: math.Vec2, z: f32, chamfer: f32) -> [math.Vec3; 8] {
+    let k: f32 = std.f32.min(half.x, half.y) * chamfer
+    let (lo, hi) = (c.sub(half), c.add(half))
+    [
+        math.Vec3.new(lo.x + k, lo.y, z),
+        math.Vec3.new(hi.x - k, lo.y, z),
+        math.Vec3.new(hi.x, lo.y + k, z),
+        math.Vec3.new(hi.x, hi.y - k, z),
+        math.Vec3.new(hi.x - k, hi.y, z),
+        math.Vec3.new(lo.x + k, hi.y, z),
+        math.Vec3.new(lo.x, hi.y - k, z),
+        math.Vec3.new(lo.x, lo.y + k, z),
+    ]
+}
+
+/// One stone of the crown. Each side gives its exposed foot and the width of its bevel.
+/// Where two halves share a lid, neither has a wall along the join.
+/// Its corners are returned so the moss can grow inside the bevel.
+priv fn tower_chunk(
+    mut g: Geo,
+    shade: f32,
+    boundary: [math.Vec2],
+    top: (math.Vec2) -> f32,
+    side: (math.Vec2, math.Vec2) -> Option<([math.Vec3; 2], f32)>,
+) -> Vec<math.Vec3> {
+    let mat = Mat.Basalt
+    // Corners that close up to under a tenth (as clipping leaves them) dropped first.
+    let kept: Vec<math.Vec2> = Vec.new()
+    for p in boundary {
+        if (kept.is_empty() || kept[kept.len() - 1].distance(p) > 0.1) { kept.push(p) }
+    }
+    if kept.len() > 3 && kept[0].distance(kept[kept.len() - 1]) <= 0.1 { let _ = kept.pop() ?? math.Vec2.ZERO }
+    let outline: [math.Vec2] = kept
+    let n = outline.len()
+    if n < 3 { return Vec.new() }
+    let sides: Vec<Option<([math.Vec3; 2], f32)>> = generate_range(0, n, { i => side(outline[i], outline[(i + 1) % n]) })
+    let d: Vec<f32> = mapped(sides, { s =>
+        map_or(s, 0.0, { entry =>
+            let (_, bevel) = entry
+            bevel
+        })
+    })
+    // The lid's corners: where the sides, each moved in by its bevel, cross.
+    let lid: Vec<math.Vec3> = generate_range(0, n, { i =>
+        let j: u64 = (i + n - 1) % n
+        let (p, a, b) = (outline[j], outline[i], outline[(i + 1) % n])
+        let (n0, n1) = (unit2(perp(a.sub(p))), unit2(perp(b.sub(a))))
+        let det = perp_dot(n0, n1)
+        let u = if det.abs() < 0.2 {
+            n0.add(n1).scale((d[j] + d[i])).scale(0.5).div(math.Vec2.splat(std.f32.max((1.0 + n0.dot(n1)), 0.2)))
+        } else {
+            math.Vec2.new(d[j] * n1.y - d[i] * n0.y, d[i] * n0.x - d[j] * n1.x).div(math.Vec2.splat(det))
+        }
+        let q = a.add(clamp_length_max(u, 0.44 * std.f32.min(a.distance(p), a.distance(b))))
+        q.extend(top(q))
+    })
+    // How far down the rim's bevel reaches at each corner.
+    let drop: Vec<f32> = generate_range(0, n, { i => std.f32.max(d[i], d[(i + n - 1) % n]) })
+    g.one_part({ g =>
+        for i in 0..n {
+            let .Some((foot, _)) = sides[i] else {
+                continue
+            }
+            let k: u64 = (i + 1) % n
+            let (a, b) = (outline[i], outline[k])
+            let out = unit2(perp(b.sub(a))).neg()
+            let along = unit2(b.sub(a))
+            let (ta, tb) = (a.extend(top(a) - drop[i]), b.extend(top(b) - drop[k]))
+            let parts = foot
+            let fa = parts[0]
+            let fb = parts[1]
+            if fa.z < ta.z || fb.z < tb.z {
+                fa.z = std.f32.min(fa.z, ta.z)
+                fb.z = std.f32.min(fb.z, tb.z)
+                fine_quad(mut g, mat, shade, out.extend(0.0), [fa, fb, tb, ta], { p => math.Vec2.new(p.truncate().dot(along), p.z) }, RUIN_CELL)
+            }
+            // The bevel, or where a side without one meets a bevelled corner, the wall's last
+            // sliver up to the lid.
+            let rim: Vec<math.Vec3> = Vec.new()
+            for q in [ta, tb, lid[k], lid[i]] {
+                if (rim.is_empty() || rim[rim.len() - 1].distance(q) > 0.02) && (rim.is_empty() || rim[0].distance(q) > 0.02) {
+                    rim.push(q)
+                }
+            }
+            if rim.len() < 3 { continue }
+            let nrm = if d[i] > 0.0 {
+                unit3(rim[1].sub(rim[0]).cross(rim[2].sub(rim[0])))
+            } else {
+                out.extend(0.0)
+            }
+            let nrm = if nrm.dot(out.extend(0.5)) < 0.0 { nrm.neg() } else { nrm }
+            let start = g.vertices.len()
+            face_to(mut g, mat, shade, nrm, rim)
+            if d[i] > 0.0 { tower_rim(mut g, start, lid[i], lid[k]) }
+        }
+        let mid = sum3(lid).div(math.Vec3.splat(n.to_f32()))
+        let tris: Vec<[math.Vec3; 3]> = generate_range(0, n, { i => [mid, lid[i], lid[(i + 1) % n]] })
+        let nrm = unit3(sum3(mapped(tris, { t => t[1].sub(mid).cross(t[2].sub(mid)) })))
+        let cuts = cuts_for(tris)
+        for i in 0..tris.len() {
+            let t = tris[i]
+            let start = g.vertices.len()
+            cut_tri(mut g, mat, shade, nrm.scale(sign_of(nrm.z)), t, cuts)
+            if d[i] > 0.0 { tower_rim(mut g, start, t[1], t[2]) }
+        }
+    })
+    lid
+}
+
+/// A flat quad (counter-clockwise from outside) cut into cells about `cell` across ([`RUIN_CELL`]
+/// mostly), so the walk's sky and sun tracing, kept per corner, doesn't smear a shadow across a
+/// whole wall.
+priv fn fine_quad(mut g: Geo, mat: Mat, shade: f32, n: math.Vec3, corners: [math.Vec3; 4], uv: (math.Vec3) -> math.Vec2, cell: f32) {
+    let (p0, p1, p2, p3) = (corners[0], corners[1], corners[2], corners[3])
+    let (nu, nv) = (fine_quad_cuts(std.f32.max(p1.sub(p0).length(), p2.sub(p3).length()), cell), fine_quad_cuts(std.f32.max(p3.sub(p0).length(), p2.sub(p1).length()), cell))
+    for v in 0..nv {
+        for u in 0..nu {
+            let q: [math.Vec3; 4] = [
+                fine_quad_at(u, v, nu, nv, corners),
+                fine_quad_at(u + 1, v, nu, nv, corners),
+                fine_quad_at(u + 1, v + 1, nu, nv, corners),
+                fine_quad_at(u, v + 1, nu, nv, corners),
+            ]
+            g.face(mat, shade, n, q, map4(q, uv))
+        }
+    }
+}
+
+priv fn fine_quad_cuts(len: f32, cell: f32) -> u64 { std.num.clamp((len / cell).ceil().to_u64(), 1, 16) }
+
+priv fn fine_quad_at(column: u64, row: u64, nu: u64, nv: u64, corners: [math.Vec3; 4]) -> math.Vec3 {
+    let (p0, p1, p2, p3) = (corners[0], corners[1], corners[2], corners[3])
+    let (u, v) = (column.to_f32() / nu.to_f32(), row.to_f32() / nv.to_f32())
+    mix3(mix3(p0, p1, u), mix3(p3, p2, u), v)
+}
+
+/// How finely [`fine_quad`] cuts a wall.
+priv const RUIN_CELL: f32 = 3.5
+
+/// A faceted lump: a top ring (counter-clockwise from above), its sides down to a lower ring of
+/// as many corners, its top closing up to `ridge` and its underside down to `keel` (each a
+/// point or a line of two, every ring corner joined to the nearer end). Every facet is a
+/// triangle, so the rings needn't be flat. One part.
+priv fn lump(mut g: Geo, mat: Mat, shade: f32, top: [math.Vec3], low: [math.Vec3], ridge: [math.Vec3], keel: [math.Vec3]) {
+    lump_rings(mut g, mat, shade, [mapped(top, { p => p }), mapped(low, { p => p })], ridge, keel)
+}
+
+/// A faceted lump of `rings` from the top down (each counter-clockwise from above, all of as
+/// many corners), the top closing up to the line of points `ridge` and the underside down to
+/// `keel`, every ring corner joined to the nearest point. One part.
+priv fn lump_rings(mut g: Geo, mat: Mat, shade: f32, rings: [Vec<math.Vec3>], ridge: [math.Vec3], keel: [math.Vec3]) {
+    layered_lump(mut g, mat, shade, rings, ridge, keel, false, { _, _ => (mat, shade) })
+}
+
+/// As lump_rings, with a choice of stone for the faces between two rings.
+/// Called `convex`, each side quad folds along whichever diagonal bends it outwards, so a
+/// twisted band never folds into a shallow valley (which the walk's ink shows as a seam).
+priv fn layered_lump(
+    mut g: Geo,
+    mat: Mat,
+    shade: f32,
+    rings: [Vec<math.Vec3>],
+    ridge: [math.Vec3],
+    keel: [math.Vec3],
+    convex: bool,
+    wall: (u64, u64) -> (Mat, f32),
+) {
+    // Closing a ring onto a line: each corner to its nearest point, and between two corners
+    // whose nearest differ, the points between.
+    g.one_part({ g =>
+        layered_lump_close(mut g, rings[0], ridge, 1.0, mat, shade)
+        for layer in 0..rings.len() - 1 {
+            let a = rings[layer]
+            let b = rings[layer + 1]
+            for i in 0..a.len() {
+                let k: u64 = (i + 1) % a.len()
+                // The sides, outward: counter-clockwise seen from outside.
+                let material = wall(layer, i)
+                let out = b[k].sub(b[i]).cross(a[k].sub(b[i]))
+                if convex && a[i].sub(b[i]).dot(out) > 0.0 {
+                    layered_lump_tri(mut g, b[i], b[k], a[i], 0.0, material)
+                    layered_lump_tri(mut g, b[k], a[k], a[i], 0.0, material)
+                } else {
+                    layered_lump_tri(mut g, b[i], b[k], a[k], 0.0, material)
+                    layered_lump_tri(mut g, b[i], a[k], a[i], 0.0, material)
+                }
+            }
+        }
+        layered_lump_close(mut g, rings[rings.len() - 1], keel, -1.0, mat, shade)
+    })
+}
+
+priv fn layered_lump_tri(mut g: Geo, a: math.Vec3, second: math.Vec3, third: math.Vec3, up: f32, material: (Mat, f32)) {
+    let (mat, shade) = material
+    // Facing `up` (+1) or down (-1), or outwards (0) as given: turned round if not.
+    let (b, c) = if up != 0.0 && second.sub(a).cross(third.sub(a)).z * up < 0.0 { (third, second) } else { (second, third) }
+    let n = unit3(b.sub(a).cross(c.sub(a)))
+    let (u, v) = (unit3(b.sub(a)), n.cross(unit3(b.sub(a))))
+    g.face(
+        mat,
+        shade,
+        n,
+        [a, b, c],
+        [math.Vec2.new(0.0, 0.0), math.Vec2.new(b.sub(a).dot(u), b.sub(a).dot(v)), math.Vec2.new(c.sub(a).dot(u), c.sub(a).dot(v))],
+    )
+}
+
+priv fn layered_lump_d(q: math.Vec3, p: math.Vec3) -> f32 { q.sub(p).truncate().length() }
+
+priv fn layered_lump_near(line: [math.Vec3], p: math.Vec3) -> u64 {
+    let best: u64 = 0
+    for i in 1..line.len() { if layered_lump_d(line[i], p) < layered_lump_d(line[best], p) { best = i } }
+    best
+}
+
+priv fn layered_lump_close(mut g: Geo, ring: [math.Vec3], line: [math.Vec3], up: f32, mat: Mat, shade: f32) {
+    let n = ring.len()
+    for i in 0..n {
+        let k: u64 = (i + 1) % n
+        let (ri, rk) = (layered_lump_near(line, ring[i]), layered_lump_near(line, ring[k]))
+        layered_lump_tri(mut g, line[ri], ring[i], ring[k], up, (mat, shade))
+        let j = ri
+        while j != rk {
+            let next: u64 = if rk > j { j + 1 } else { j - 1 }
+            layered_lump_tri(mut g, line[j], ring[k], line[next], up, (mat, shade))
+            j = next
+        }
+    }
+}
+
+/// A thin crack drawn on a face through `points` (on the face), `n` its outward normal.
+priv fn crack(mut g: Geo, points: [math.Vec3], n: math.Vec3, w: f32) {
+    g.one_part({ g =>
+        for idx_p in 0..points.len() - 1 {
+            let p = [points[idx_p], points[idx_p + 1]]
+            let along = unit3(p[1].sub(p[0]))
+            let side = n.cross(along).scale((w * 0.5))
+            let lift = n.scale(0.04)
+            let q: [math.Vec3; 4] = [p[0].sub(side).add(lift), p[1].sub(side).add(lift), p[1].add(side).add(lift), p[0].add(side).add(lift)]
+            g.face(Mat.Void, 1.4, n, q, [math.Vec2.ZERO; 4])
+        }
+    })
+}
+
+/// A rounded bush of leaf-cube clumps round a dark heart, as the oak's crown: olive-yellow on
+/// top to dark olive underneath.
+priv fn clump_bush(mut g: Geo, mut rng: Rng, at: math.Vec3, r: f32, tall: f32, leaf: (math.Vec3, math.Vec3), cube: f32) {
+    let rz: f32 = r * tall
+    // Tiny differences in a leaf corner's local height can change the byte
+    // produced by the additional matte lighting pass on landmark shrubs.
+    crown_blocks(.Walk, mut g, mut rng, at.add(math.Vec3.Z.scale(rz * 0.85)), r, rz, cube, leaf, precise_direction)
+}
+
+/// The highland bushes' leaves, dark to light: olive.
+priv const OLIVE: (math.Vec3, math.Vec3) = (math.Vec3.new(108.0, 103.0, 34.0), math.Vec3.new(187.0, 165.0, 54.0))
+
+/// The meadow's: yellow-olive.
+priv const MEADOW: (math.Vec3, math.Vec3) = (math.Vec3.new(129.0, 123.0, 34.0), math.Vec3.new(200.0, 184.0, 57.0))
+
+/// A tuft of grass blades on a ledge.
+priv fn ruin_tuft(mut g: Geo, mut rng: Rng, at: math.Vec3, r: f32) {
+    g.one_part({ g =>
+        for i in 0..7 {
+            let a: f32 = i.to_f32() * 2.399 + rng.range(-0.3, 0.3)
+            let dir = math.Vec3.new(a.cos() * 0.6, a.sin() * 0.6, 1.0)
+            leaf_in(
+                mut g,
+                Mat.Shoot,
+                jitter(mut rng, 0.1) * 0.9,
+                at.add(math.Vec3.new(a.cos(), a.sin(), 0.0).scale(r).scale(0.25)),
+                dir,
+                r * rng.range(0.8, 1.2),
+                r * 0.35,
+            )
+        }
+    })
+}
+
+/// The shrine's yard: one grass patch over the union of `circles` (each holding `c`), its edge
+/// uneven, `feather` wide at the rim where it fades from `inner` to `outer` (raw colours, as
+/// the material would give them), so it melts into the grass round it. One part.
+priv fn yard(mut g: Geo, mat: Mat, c: math.Vec2, circles: [(math.Vec2, f32)], z: f32, feather: f32, colors: ([u8; 3], [u8; 3])) {
+    let (inner, outer) = colors
+    // Cut into small, even cells (rings about 1 apart, 160 round), so the sky and sun traced
+    // at each corner stay where they fall: a fan's long slivers smear every shadow into spokes.
+    // The rim's outer edge sits a hair lower, which tells the recolouring how far out each
+    // corner is.
+    let (rings, n) = (24u64, 160u64)
+    let edge: Vec<(math.Vec2, f32, f32)> = generate_range(0, n, { i =>
+        let a: f32 = i.to_f32() / n.to_f32() * std.f32.TAU
+        let u = math.Vec2.new(a.cos(), a.sin())
+        let k: f32 = 1.0 + 0.05 * (a * 3.0 + 0.7).sin() + 0.04 * (a * 7.0 + 1.9).cos()
+        (u, yard_reach(u, c, circles) * k, feather * (0.7 + 0.6 * hash01((i / 2 * 7919).to_u32())))
+    })
+    let start = g.vertices.len()
+    g.one_part({ g =>
+        for i in 0..n {
+            let (p, q) = (yard_at(i, 1, c, z, rings, n, edge), yard_at(i + 1, 1, c, z, rings, n, edge))
+            g.face(mat, 1.0, math.Vec3.Z, [c.extend(z), p, q], [c, p.truncate(), q.truncate()])
+            for j in 1..=rings {
+                let quad: [math.Vec3; 4] = [
+                    yard_at(i, j, c, z, rings, n, edge),
+                    yard_at(i, j + 1, c, z, rings, n, edge),
+                    yard_at(i + 1, j + 1, c, z, rings, n, edge),
+                    yard_at(i + 1, j, c, z, rings, n, edge),
+                ]
+                g.face(mat, 1.0, math.Vec3.Z, quad, map4(quad, { p => p.truncate() }))
+            }
+        }
+    })
+    for vi in start..g.vertices.len() {
+        let v = g.vertices[vi]
+        let k = std.f32.clamp(((z - v.z) / DROP), 0.0, 1.0)
+        set_rgb(mut v, make3({ i => mix_scalar(inner[i].to_f32(), outer[i].to_f32(), k).round().to_u8() }))
+        g.vertices[vi] = v
+    }
+}
+
+priv fn yard_reach(u: math.Vec2, c: math.Vec2, circles: [(math.Vec2, f32)]) -> f32 {
+    max_over(mapped(circles, { entry =>
+        let (o, r) = entry
+        let d = o.sub(c)
+        let b = u.dot(d)
+        b + std.f32.max((r * r - d.length_sq() + b * b), 0.0).sqrt()
+        }), 0.0)
+}
+
+priv fn yard_at(i: u64, j: u64, c: math.Vec2, z: f32, rings: u64, n: u64, edge: Vec<(math.Vec2, f32, f32)>) -> math.Vec3 {
+    let (u, r, f) = edge[i % n]
+    if j <= rings {
+        c.add(u.scale(r).scale(j.to_f32()).div(math.Vec2.splat(rings.to_f32()))).extend(z)
+    } else {
+        c.add(u.scale((r + f))).extend(z - DROP)
+    }
+}
+
+priv const DROP: f32 = 0.01
+
+/// Turns the vertices of `g` from `from` on by `q` about the origin, then moves them to `at`:
+/// for a piece built at the origin and set in place.
+priv fn pose(mut g: Geo, from: u64, q: math.Quat, at: math.Vec3) {
+    for vi in from..g.vertices.len() {
+        let v = g.vertices[vi]
+        set_position(mut v, q.mul_vec3(position(v)).add(at))
+        set_normal(mut v, q.mul_vec3(normal(v)))
+        g.vertices[vi] = v
+    }
+}
+
+/// Turns every vertex of `g` about the origin.
+priv fn tilt(mut g: Geo, q: math.Quat) {
+    pose(mut g, 0, q, math.Vec3.ZERO)
+}
+
+/// The part of the polygon `poly` where `side` is at least 0 (Sutherland-Hodgman).
+priv fn clip(poly: [math.Vec2], side: (math.Vec2) -> f32) -> Vec<math.Vec2> {
+    let out: Vec<math.Vec2> = Vec.new()
+    for i in 0..poly.len() {
+        let (a, b) = (poly[i], poly[(i + 1) % poly.len()])
+        let (sa, sb) = (side(a), side(b))
+        if sa >= 0.0 { out.push(a) }
+        if (sa >= 0.0) != (sb >= 0.0) { out.push(mix2(a, b, sa / (sa - sb))) }
+    }
+    out
+}
+
+/// Moves every vertex of `g` by `by`.
+priv fn shift(mut g: Geo, by: math.Vec3) {
+    pose(mut g, 0, math.Quat.IDENTITY, by)
+}
+
+/// A face from `points` (a flat polygon of three or four corners, either way round) wound so it
+/// faces along `n`.
+priv fn face_to(mut g: Geo, mat: Mat, shade: f32, n: math.Vec3, points: [math.Vec3]) {
+    let p: Vec<math.Vec3> = mapped(points, { v => v })
+    if p[1].sub(p[0]).cross(p[2].sub(p[0])).dot(n) < 0.0 { reverse(mut p) }
+    let e = if n.z.abs() > 0.9 { math.Vec3.X } else { unit3(math.Vec3.Z.cross(n)) }
+    let f = n.cross(e)
+    let uv: Vec<math.Vec2> = mapped(p, { q => math.Vec2.new(q.dot(e), q.dot(f)) })
+    g.face(mat, shade, n, p, uv)
+}
+
+/// The triangles that fill a simple polygon (either way round), clipped off it ear by ear.
+priv fn ear_clip(poly: [math.Vec2]) -> Vec<[u64; 3]> {
+    let n = poly.len()
+    let sign = sign_of(sum_scalar(generate_range(0, n, { i => perp_dot(poly[i], poly[(i + 1) % n]) })))
+    let left: Vec<u64> = sequence(0, n)
+    let out: Vec<[u64; 3]> = Vec.new()
+    while left.len() > 3 {
+        let m = left.len()
+        let ear: Option<u64> = find_first(sequence(0, m), { i =>
+            let (a, b, c) = (left[(i + m - 1) % m], left[i], left[(i + 1) % m])
+            perp_dot(poly[b].sub(poly[a]), poly[c].sub(poly[b])) * sign > 1e-6 && !any_match(
+                left,
+                { j => !has([a, b, c], j) && ear_clip_inside(poly[j], poly[a], poly[b], poly[c], sign) },
+            )
+        })
+        let .Some(i) = ear else {
+            break
+        }
+        out.push([left[(i + m - 1) % m], left[i], left[(i + 1) % m]])
+        for j in i..left.len() - 1 { left[j] = left[j + 1] }
+        let _ = left.pop() ?? 0
+    }
+    if left.len() == 3 { out.push([left[0], left[1], left[2]]) }
+    out
+}
+
+priv fn ear_clip_inside(p: math.Vec2, a: math.Vec2, b: math.Vec2, c: math.Vec2, sign: f32) -> bool {
+    let d: [f32; 3] = map3([perp_dot(b.sub(a), p.sub(a)), perp_dot(c.sub(b), p.sub(b)), perp_dot(a.sub(c), p.sub(c))], { d => d * sign })
+    all_match(d, { d => d > 1e-5 })
+}
+
+/// A flat face over `tris`, every triangle cut alike into smaller ones no longer than about
+/// [`RUIN_CELL`] (so neighbours share their corners), so the walk's sky and sun tracing, kept per
+/// corner, doesn't smear a shadow across it.
+priv fn fine_tris(mut g: Geo, mat: Mat, shade: f32, n: math.Vec3, tris: [[math.Vec3; 3]]) {
+    let cuts = cuts_for(tris)
+    for t in tris {
+        cut_tri(mut g, mat, shade, n, t, cuts)
+    }
+}
+
+/// How many times to cut each side of `tris` so the longest is no more than about [`RUIN_CELL`].
+priv fn cuts_for(tris: [[math.Vec3; 3]]) -> u64 {
+    let longest: f32 = 0.0
+    for t in tris {
+        for i in 0..3 {
+            longest = std.f32.max(longest, t[i].sub(t[(i + 1) % 3]).length())
+        }
+    }
+    std.num.clamp((longest / RUIN_CELL).ceil().to_u64(), 1, 8)
+}
+
+/// Triangle `t` facing `n`, each side cut `cuts` times.
+priv fn cut_tri(mut g: Geo, mat: Mat, shade: f32, n: math.Vec3, t: [math.Vec3; 3], cuts: u64) {
+    for i in 0..cuts {
+        for j in 0..cuts - i {
+            face_to(mut g, mat, shade, n, [cut_tri_at(i, j, t, cuts), cut_tri_at(i + 1, j, t, cuts), cut_tri_at(i, j + 1, t, cuts)])
+            if i + j + 1 < cuts {
+                face_to(mut g, mat, shade, n, [cut_tri_at(i + 1, j, t, cuts), cut_tri_at(i + 1, j + 1, t, cuts), cut_tri_at(i, j + 1, t, cuts)])
+            }
+        }
+    }
+}
+
+priv fn cut_tri_at(i: u64, j: u64, t: [math.Vec3; 3], cuts: u64) -> math.Vec3 {
+    t[0].add(t[1].sub(t[0]).scale((i.to_f32() / cuts.to_f32()))).add(t[2].sub(t[0]).scale((j.to_f32() / cuts.to_f32())))
+}
+
+/// A root: flat-sided, `sides` round, through `points`, `r.0` thick at the first to `r.1` at
+/// the last, `flat` of that up and down: one ring at each point, turned to the mean of the
+/// lengths either side and carried along so the bends close without collars, capped at both
+/// ends. Lit a little brighter on top. One part.
+priv fn tube(mut g: Geo, mat: Mat, shade: f32, points: [math.Vec3], r: (f32, f32), flat: f32, sides: u64) {
+    let n = points.len()
+    let radii: Vec<f32> = generate_range(0, n, { i => r.0 + (r.1 - r.0) * i.to_f32() / std.num.max((n - 1), 1).to_f32() })
+    tube_by(mut g, mat, shade, points, radii, flat, sides)
+}
+
+/// A [`tube`] with its own radius at each of its `points`, so it can swell into knots.
+priv fn tube_by(mut g: Geo, mat: Mat, shade: f32, points: [math.Vec3], radii: [f32], flat: f32, sides: u64) {
+    let n = points.len()
+    let along: Vec<math.Vec3> = generate_range(0, n, { i => unit3(points[std.num.min((i + 1), n - 1)].sub(points[saturating_sub(i, 1)])) })
+    let up = if along[0].z.abs() > 0.95 { math.Vec3.X } else { math.Vec3.Z }
+    let e1 = unit3(up.sub(along[0].scale(along[0].dot(up))))
+    let rings: Vec<Vec<math.Vec3>> = generate_range(0, n, { i =>
+        let d = along[i]
+        e1 = unit3(e1.sub(d.scale(d.dot(e1))))
+        let e2 = d.cross(e1)
+        generate_range(0, sides, { k =>
+            let ang: f32 = k.to_f32() / sides.to_f32() * std.f32.TAU
+            points[i].add(e1.scale(ang.cos()).scale(flat).add(e2.scale(ang.sin())).scale(tube_by_rad(i, radii)))
+        })
+    })
+    g.one_part({ g =>
+        for i in 0..n - 1 {
+            for k in 0..sides {
+                let q: [math.Vec3; 4] = [rings[i][k], rings[i][(k + 1) % sides], rings[i + 1][(k + 1) % sides], rings[i + 1][k]]
+                let c = q[0].add(q[1]).add(q[2]).add(q[3]).scale(0.25)
+                let mid = unit3(c.sub(points[i].add(points[i + 1]).scale(0.5)))
+                face_to(mut g, mat, shade * (0.9 + 0.16 * mid.z), mid, q)
+            }
+        }
+        for (i, out) in [(0u64, along[0].neg()), (n - 1, along[n - 1])] {
+            face_to(mut g, mat, shade * 0.9, out, rings[i])
+        }
+    })
+}
+
+priv fn tube_by_rad(i: u64, radii: [f32]) -> f32 { radii[i] }
+
+/// A flat-sided piece of the shrine's slab: `outline` (x, z points round a simple shape), its
+/// face at y = 0 and its back at y = -(`depth.0` + `depth.1` z), so it can thin as it rises,
+/// its edges cut back by `bevel` on both faces: each edge not in `open`
+/// gets a slope off the face, its side, and a slope onto the back, so the slab reads as hewn
+/// stone with a thickness, not a card. The edges in `open` (where it meets another piece, or
+/// where the lancet's reveal takes over) get neither. One part.
+priv fn prism_bevel(mut g: Geo, mat: Mat, shade: f32, outline: [math.Vec2], depth_profile: (f32, f32), open: [u64], bevel: f32) {
+    let (d0, dz) = depth_profile
+    let n = outline.len()
+    let ccw = sum_scalar(generate_range(0, n, { i => perp_dot(outline[i], outline[(i + 1) % n]) })) > 0.0
+    // Each edge's inward normal, and how far its face's edge sits in from it.
+    let inward: Vec<math.Vec2> = generate_range(0, n, { i =>
+        let t = unit2(outline[(i + 1) % n].sub(outline[i]))
+        if ccw { perp(t) } else { perp(t).neg() }
+    })
+    // The face's corners: where the two edges' lines, each moved in by its cut, cross.
+    let inset: Vec<math.Vec2> = generate_range(0, n, { i =>
+        let j: u64 = (i + n - 1) % n
+        let (na, nb) = (inward[j], inward[i])
+        let (ca, cb) = (prism_bevel_cut(j, open, bevel), prism_bevel_cut(i, open, bevel))
+        let det = perp_dot(na, nb)
+        let p = outline[i]
+        if det.abs() < 1e-3 { return p.add(nb.scale(std.f32.max(cb, ca))) }
+        // Solve na·(q - p) = ca, nb·(q - p) = cb.
+        let d = math.Vec2.new(ca * nb.y - cb * na.y, na.x * cb - nb.x * ca).div(math.Vec2.splat(det))
+        p.add(clamp_length_max(d, bevel * 2.5))
+    })
+    let back_n = unit3(math.Vec3.new(0.0, -1.0, -dz))
+    g.one_part({ g =>
+        for i in selected(sequence(0, n), { i => !has(open, i) }) {
+            let k: u64 = (i + 1) % n
+            let out = inward[i].neg()
+            let out3 = math.Vec3.new(out.x, 0.0, out.y)
+            let (a, b, ia, ib) = (outline[i], outline[k], inset[i], inset[k])
+            for (q, hint, tone) in [
+                ([
+                    prism_bevel_front(ia, 0.0f32),
+                    prism_bevel_front(ib, 0.0f32),
+                    prism_bevel_front(b, bevel),
+                    prism_bevel_front(a, bevel),
+                    ], out3.add(math.Vec3.Y), 1.04f32),
+                ([
+                    prism_bevel_front(a, bevel),
+                    prism_bevel_front(b, bevel),
+                    prism_bevel_back(b, bevel, d0, dz),
+                    prism_bevel_back(a, bevel, d0, dz),
+                    ], out3, 1.0),
+                ([
+                    prism_bevel_back(a, bevel, d0, dz),
+                    prism_bevel_back(b, bevel, d0, dz),
+                    prism_bevel_back(ib, 0.0, d0, dz),
+                    prism_bevel_back(ia, 0.0, d0, dz),
+                    ], out3.add(back_n), 0.98),
+            ] {
+                let nrm = unit3(q[1].sub(q[0]).cross(q[3].sub(q[0])))
+                if nrm.dot(hint) < 0.0 { nrm = nrm.neg() }
+                let q: [math.Vec3; 4] = if q[1].sub(q[0]).cross(q[3].sub(q[0])).dot(nrm) < 0.0 {
+                    [q[3], q[2], q[1], q[0]]
+                } else {
+                    q
+                }
+                fine_quad(mut g, mat, shade * tone, nrm, q, { p => math.Vec2.new(p.x + p.z, p.y) }, RUIN_CELL)
+            }
+        }
+        let tris: Vec<[u64; 3]> = ear_clip(inset)
+        fine_tris(mut g, mat, shade, math.Vec3.Y, prism_bevel_caps({ p => prism_bevel_front(p, 0.0) }, inset, tris))
+        fine_tris(mut g, mat, shade, back_n, prism_bevel_caps({ p => prism_bevel_back(p, 0.0, d0, dz) }, inset, tris))
+    })
+}
+
+priv fn prism_bevel_cut(i: u64, open: [u64], bevel: f32) -> f32 { if has(open, i) { 0.0 } else { bevel } }
+
+priv fn prism_bevel_back(p: math.Vec2, by: f32, d0: f32, dz: f32) -> math.Vec3 { math.Vec3.new(p.x, -(d0 + dz * p.y) + by, p.y) }
+
+priv fn prism_bevel_front(p: math.Vec2, by: f32) -> math.Vec3 { math.Vec3.new(p.x, -by, p.y) }
+
+priv fn prism_bevel_caps(f: (math.Vec2) -> math.Vec3, inset: Vec<math.Vec2>, tris: Vec<[u64; 3]>) -> Vec<[math.Vec3; 3]> {
+    mapped(tris, { t => map3(t, { k => f(inset[k]) }) })
+}
+
+/// A broken stone outcrop on `base` (x, y points round its foot): from `z0` up to a top
+/// plane `top` high over its middle that tips by `slope` a unit, narrowing by `taper` of its
+/// size on the way, with a ring half way up and each of its corners pushed up to `rough` off
+/// true, so each side breaks into flat facets. The top rises a little to a blunt point, the
+/// faces in `tone` and the top in `tone` × `lid`. One part. Called with a `rim`, the top's edge
+/// is worn back that far, unevenly, chipped deeper at a corner or two, in a band between the
+/// two tones, as the paintings' rocks.
+priv fn ruin_outcrop(
+    mut g: Geo,
+    mut rng: Rng,
+    mat: Mat,
+    shades: (f32, f32),
+    base: [math.Vec2],
+    elevations: (f32, f32),
+    slope: math.Vec2,
+    taper: f32,
+    rough: f32,
+) {
+    let (tone, lid) = shades
+    let (z0, top) = elevations
+    outcrop_rim(mut g, mut rng, mat, (tone, lid), base, (z0, top), slope, taper, rough, 0.0)
+}
+
+/// [`outcrop`], its top's edge worn back by `rim`.
+priv fn outcrop_rim(
+    mut g: Geo,
+    mut rng: Rng,
+    mat: Mat,
+    shades: (f32, f32),
+    base: [math.Vec2],
+    elevations: (f32, f32),
+    slope: math.Vec2,
+    taper: f32,
+    rough: f32,
+    rim: f32,
+) {
+    let (tone, lid) = shades
+    let (z0, top) = elevations
+    let n = base.len()
+    let c = sum2(base).div(math.Vec2.splat(n.to_f32()))
+    let mid_f = rng.range(0.42, 0.62)
+    let r0: Vec<math.Vec3> = mapped(base, { p => p.extend(z0) })
+    let r1: Vec<math.Vec3> = mapped(
+        outcrop_rim_ring(mut rng, mid_f, base, taper, rough, c),
+        { p => p.extend(z0 + (outcrop_rim_plane(p, top, slope, c) - z0) * mid_f + rng.range(-0.5, 0.5) * rough) },
+    )
+    let r2: Vec<math.Vec3> = mapped(outcrop_rim_ring(mut rng, 1.0, base, taper, rough, c), { p => p.extend(outcrop_rim_plane(p, top, slope, c)) })
+    // The worn rim: the side's top ring dropped by about `rim`, and the top's edge drawn in by
+    // as much, so a bevel runs round between them; one or two corners chipped deeper.
+    let bevel: Vec<([math.Vec3; 3], math.Vec3, f32)> = Vec.new()
+    let lid_ring: Vec<math.Vec3> = r2.clone()
+    if rim > 0.0 {
+        let chips: [u64; 2] = [rng.range(0.0, n.to_f32()).to_u64(), rng.range(0.0, n.to_f32()).to_u64()]
+        let depth: Vec<f32> = generate_range(0, n, { i => rim * if has(chips, i) { rng.range(1.6, 2.2) } else { rng.range(0.6, 1.1) } })
+        let inner: Vec<math.Vec3> = generate_range(0, n, { i =>
+            let p = r2[i].truncate()
+            let q = p.add(unit2(c.sub(p)).scale(depth[i]))
+            q.extend(outcrop_rim_plane(q, top, slope, c))
+        })
+        let outer: Vec<math.Vec3> = generate_range(0, n, { i => r2[i].sub(math.Vec3.Z.scale(depth[i]).scale(0.9)) })
+        for i in 0..n {
+            let k: u64 = (i + 1) % n
+            let shade: f32 = tone * (1.0 + (lid - 1.0) * 0.55) * jitter(mut rng, 0.05)
+            for t in [[outer[i], outer[k], inner[k]], [outer[i], inner[k], inner[i]]] {
+                let nrm = unit3(t[1].sub(t[0]).cross(t[2].sub(t[0])))
+                let m = t[0].add(t[1]).add(t[2]).div(math.Vec3.splat(3.0))
+                if nrm.dot(m.truncate().sub(c).extend(0.0)) < 0.0 { nrm = nrm.neg() }
+                bevel.push((t, nrm, shade))
+            }
+        }
+        r2 = outer
+        lid_ring = inner
+    }
+    // Every facet, then all cut alike into cells (so the walk's tracing doesn't smear across
+    // a big face, and neighbours share their corners).
+    let faces: Vec<([math.Vec3; 3], math.Vec3, f32)> = Vec.new()
+    for (a, b) in [(r0, r1.clone()), (r1, r2)] {
+        for i in 0..n {
+            let k: u64 = (i + 1) % n
+            let shade: f32 = tone * jitter(mut rng, 0.09)
+            for t in [[a[i], a[k], b[k]], [a[i], b[k], b[i]]] {
+                let nrm = unit3(t[1].sub(t[0]).cross(t[2].sub(t[0])))
+                let m = t[0].add(t[1]).add(t[2]).div(math.Vec3.splat(3.0))
+                if nrm.dot(m.truncate().sub(c).extend(0.0)) < 0.0 { nrm = nrm.neg() }
+                faces.push((t, nrm, shade))
+            }
+        }
+    }
+    append(mut faces, bevel)
+    let apex = sum3(lid_ring).div(math.Vec3.splat(n.to_f32())).add(math.Vec3.Z.scale(rough).scale(rng.range(0.3, 1.2)))
+    for i in 0..n {
+        let t: [math.Vec3; 3] = [lid_ring[i], lid_ring[(i + 1) % n], apex]
+        let nrm = unit3(t[1].sub(t[0]).cross(t[2].sub(t[0])))
+        if nrm.z < 0.0 { nrm = nrm.neg() }
+        faces.push((t, nrm, tone * lid * jitter(mut rng, 0.04)))
+    }
+    let cuts = cuts_for(mapped(faces, { f => f.0 }))
+    g.one_part({ g =>
+        for (t, nrm, shade) in faces {
+            let from = g.vertices.len()
+            cut_tri(mut g, mat, shade, nrm, t, cuts)
+            if (mat == Mat.Basalt || mat == Mat.Brownstone) && rim > 0.0 {
+                let edge = selected(t, { v => has(lid_ring, v) })
+                if edge.len() >= 2 { tower_rim(mut g, from, edge[0], edge[1]) }
+            }
+        }
+    })
+}
+
+priv fn outcrop_rim_ring(mut rng: Rng, f: f32, base: [math.Vec2], taper: f32, rough: f32, c: math.Vec2) -> Vec<math.Vec2> {
+    mapped(base, { p =>
+        let shove = if f > 0.0 {
+            math.Vec2.new(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0)).scale(rough)
+        } else {
+            math.Vec2.ZERO
+        }
+        c.add(p.sub(c).scale((1.0 - taper * f))).add(shove)
+    })
+}
+
+priv fn outcrop_rim_plane(p: math.Vec2, top: f32, slope: math.Vec2, c: math.Vec2) -> f32 { top + slope.dot(p.sub(c)) }
+
+/// The corners of a rectangle of `half` about `c`, turned by `turn`, each corner cut back by
+/// about `cut`.
+priv fn squared(mut rng: Rng, c: math.Vec2, half: math.Vec2, turn: f32, cut: f32) -> Vec<math.Vec2> {
+    let (hx, hy) = (half.x, half.y)
+    let (a, b, cc, d) = (squared_k(mut rng, cut), squared_k(mut rng, cut), squared_k(mut rng, cut), squared_k(mut rng, cut))
+    mapped([
+        math.Vec2.new(-hx + a, -hy),
+        math.Vec2.new(hx - b, -hy),
+        math.Vec2.new(hx, -hy + b),
+        math.Vec2.new(hx, hy - cc),
+        math.Vec2.new(hx - cc, hy),
+        math.Vec2.new(-hx + d, hy),
+        math.Vec2.new(-hx, hy - d),
+        math.Vec2.new(-hx, -hy + a),
+        ], { p => c.add(rotate2(from_angle(turn), p)) })
+}
+
+priv fn squared_k(mut rng: Rng, cut: f32) -> f32 { cut * rng.range(0.5, 1.3) }

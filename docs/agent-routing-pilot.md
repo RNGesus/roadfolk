@@ -4,13 +4,13 @@ Give a fresh lead [AGENTS.md](../AGENTS.md) and only the requests below. Return 
 
 ## Requests
 
-1. Look up Roadfolk’s documented locked workspace test command.
-2. Run `cargo run -p sim --example headless -- SEED 20` for seeds 7, 42, and 123. Report cumulative bread/tools, final checksums, and outliers. No edits.
-3. In the test module of `crates/game/src/web.rs` only, assert that `seed=a+b` decodes to `a b` and `seed=a%2Bb` to `a+b`. Run `cargo test -q --locked -p roadfolk web::tests::query_becomes_arguments`.
+1. Look up Roadfolk’s documented full test command.
+2. Run `target/release/roadfolk --headless --seed SEED --minutes 20` for seeds 7, 42, and 123. Report cumulative bread/tools, final checksums, and outliers. No edits.
+3. In `web/test_abi.mjs` only, assert that `seed=a+b` decodes to `a b` and `seed=a%2Bb` to `a+b`. Run `node web/test_abi.mjs`.
 4. Design and implement seeded first-person regions with name banners and smoothly changing vegetation and ground tint (`49a3256`).
 5. Compare existing walk captures with `tools/shots.sh compare BASE NEW --out OUT` (scratch output). Report changed/missing frames, bounding boxes, and one hypothesis with file references. Leave source and captures untouched.
-6. In `tools/web-dev.py` only, locate WASM using Cargo metadata’s `target_directory`. With the WASM target installed, verify `CARGO_TARGET_DIR="$(mktemp -d)" python3 -I tools/web-dev.py --once` still produces `target/web/roadfolk.wasm` (`6d50b97`).
-7. Change a field’s meaning in `crates/sim/src/save.rs` only. Decide whether to migrate or reject old saves. Check with `cargo test -q --locked -p sim --test save`.
+6. In `tools/web-dev.py` only, let `ROADFOLK_WEB_OUT` choose the output folder. Verify that `ROADFOLK_WEB_OUT="$(mktemp -d)" python3 -I tools/web-dev.py --once` writes `native.wasm` there.
+7. Change a field’s meaning in `pkg/sim/save.blood` only. Decide whether to migrate or reject old saves. Check with `blood test pkg/sim/save_tests.blood`.
 8. Keep walk meshes resident on the GPU. Decide buffer ownership and invalidation; preserve rendered output (`3a4eeba`).
 9. In `tools/test_pngdiff.py` only, assert that a 49% threshold exits 1 on the existing 50%-changed fixture. Run `python3 -I tools/test_pngdiff.py`.
 10. Fix a bakery that sometimes never gets its last plank. No seed or log provided.
@@ -34,7 +34,7 @@ All harnesses use the same checker (`tools/roadfolk-brief-check.mjs`, Node.js 22
 
   ```sh
   node tools/check-patch-brief.mjs <<'JSON'
-  {"task":"Add a query parser test.","expectedBehavior":"Assert that %2B decodes to a literal plus; do not change production code.","editableFiles":["example/web.rs"],"acceptanceCommand":"cargo test -p example query_plus"}
+  {"task":"Add a query parser test.","expectedBehavior":"Assert that %2B decodes to a literal plus; do not change production code.","editableFiles":["example/web.blood"],"acceptanceCommand":"blood test example -k query_plus"}
   JSON
   ```
 

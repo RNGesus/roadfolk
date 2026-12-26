@@ -531,15 +531,17 @@ the disc, left a gap in the arch and all but disappeared above the peak at play 
   over three units. In the walk, rising ground lifts the grass and low root tips. The stone stays fixed.
   One graded strip carries the worn path across the terrain, avoiding overlapping surfaces on slopes.
 
-**Review on seed 7.** Run `cargo run --release --locked -p roadfolk -- --seed 7 --size 1600x1000 --walk-lineup target/shrine-review --ruins shrine`.
+**Review on seed 7.** [Build the game](../README.md#getting-started-on-linux), then run
+`target/release/roadfolk --seed 7 --size 1600x1000 --walk-lineup target/shrine-review --ruins shrine`.
 For the front use `--demo --seed 7 --walk --look-at 36,55 --circle 0,3.8 --look-up 16`, then
 `--circle 0,5 --look-up 13` for distance. For the map use `--demo --seed 7 --look-at 36,55 --zoom 2`.
 
 **How to read the overlay.** At 20.44 px per unit the approved geometry scored 0.774 silhouette
 intersection over union against the painting. The old offset gate and squeezed wall scored 0.815.
 These numbers measure overlap in one projection. Use the overlay to locate visible differences
-and the overhead view to judge alignment. Check the diameter, arc endpoints and block tangents with
-`cargo test --locked -p roadfolk shrine_gate_faces_out_along_the_yard_diameter`.
+and the overhead view to judge alignment. The tests in
+[live3d_tests.blood](../pkg/live3d/live3d_tests.blood) hold the gate's direction and the finished mesh:
+`blood test pkg/live3d -k Shrine -k landmark`.
 
 The blind still comparison favoured the revised curl, scoring effects 2→3 and distance readability
 and overall polish 3→4 out of 5. That review preceded the final centring, darker curl and new ivy.
@@ -773,7 +775,7 @@ The walk graph and `tools/walk-to.mjs` stay walking-only.
 - **Where portals appear.** Every ruin with a reserved approach has a diamond set into the ground
   beside its stonework. Finishing the first dig lights the crystal and opens an upright oval above it.
   The first such dig also opens the stone arch beside headquarters.
-  [Placement](../crates/game/src/walk/portals.rs) uses the same spot for the walk model, aim and map sprite.
+  [Placement](../pkg/walk/portals.blood) uses the same spot for the walk model, aim and map sprite.
 - **Approach tiles.** The sim keeps one tile clear per portal from the start. Nothing can be built, flagged
   or planted there. Roads can cross it. The landscape determines the tiles. When loading an older save
   with an occupied tile, the next clear candidate is used.
@@ -813,7 +815,7 @@ at the far end of each, stay where they are from the first day.
 | The last quarter of the work (`dig.reveal` in [the tuning file](../assets/tune.txt)) | the find, dug partway, with a ladder |
 | Finished | the whole opening and a sun plaque on the right-hand post, for good |
 
-Both views show the same twelve poses ([dig.rs](../crates/game/src/live3d/dig.rs)). In the walk a dig on a slope
+Both views show the same twelve poses ([dig.blood](../pkg/live3d/dig.blood)). In the walk a dig on a slope
 sits in turf banked up to its rim instead of on a building's stone footing, and the plants and loose stones that grew there are
 gone. See [the pictures and measurements](concepts/digs/README.md).
 
@@ -843,7 +845,7 @@ short. The third dig's 26 units make 7 piles.
 #### Portal models
 
 The [ruin study](concepts/portals/oval-front.png) shows the dark and lit crystal. The
-[model](../crates/game/src/live3d/ruins/portal/oval.rs) has a raised faceted jewel on nine paving
+[model](../pkg/live3d/portal_oval.blood) has a raised faceted jewel on nine paving
 stones with a brass inlay. Warm bevels pick out the four corner stones at eye level. When the
 portal opens, the whole socket glows, brightest where the oval meets the crystal. The hollow
 oval leaves the ruin visible through it. The walk traces its soft fringe along the same curve
@@ -864,7 +866,7 @@ turns towards the map camera and uses a wider stroke so its rim survives at map 
 of each painting appears while the sprite bakes.
 
 For the headquarters [comparison](concepts/portals/arch-lineup.png) and [four sides](concepts/portals/arch-sides.png),
-run `cargo run --locked -p roadfolk -- --walk-lineup target/arch --ruins portal --size 1440x1440`.
+run `target/release/roadfolk --walk-lineup target/arch --ruins portal --size 1440x1440`.
 The painting studies use the angle of each reference. The oblique portraits use the map camera.
 For the [map pair](concepts/portals/arch-map.png), run `--portal-test --seed 7 --zoom 2.8 --screenshot target/portal.png`.
 
@@ -988,7 +990,7 @@ The [walk clip](concepts/ruins-harbour-vapour.mp4) starts on that frame and cove
 - The tower's crown bobbing on the map: [MP4](concepts/ruins-map-floating.mp4)
 
 **To look again:**
-- `cargo run --release -p roadfolk -- --seed 7 --walk-lineup DIR --ruins` writes the lineups: the painting
+- `target/release/roadfolk --seed 7 --walk-lineup DIR --ruins` writes the lineups: the painting
   beside the model, the outline overlay, four sides, and a plan from overhead (`ruin-NAME-top.png`).
 - `--walk --seed 7 --look-at 56,44` steps into the walk facing the tower. The browser takes `?demo&seed=7&walk&look-at=56,44`.
 

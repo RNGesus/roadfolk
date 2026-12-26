@@ -1,0 +1,172 @@
+/// Supersample each texel once for all palette variants.
+namespace pixfolk
+
+priv const SS: u64 = 4
+priv const MARGIN: f32 = 2.0
+priv const SUN: [f32; 3] = [-0.6, 0.2, 0.78]
+
+@derive(Copy)
+priv struct Texel {
+    paint: vox.Paint
+    light: f32
+    depth: f32
+    part: u64
+    sunlit: bool
+}
+
+@derive(Copy)
+priv struct Bounds {
+    size: [f32; 3]
+    lo: [f32; 3] = [std.f32.MAX; 3]
+    hi: [f32; 3] = [std.f32.MIN; 3]
+}
+
+priv fn dot(a: [f32; 3], b: [f32; 3]) -> f32 { a[0] * b[0] + a[1] * b[1] + a[2] * b[2] }
+
+priv fn at(o: [f32; 3], d: [f32; 3], t: f32) -> [f32; 3] {
+    [o[0] + d[0] * t, o[1] + d[1] * t, o[2] + d[2] * t]
+}
+
+/// Intersect the padded scene bounds first. Both view and sun have nonzero components.
+priv fn march(f: vox.Field, b: Bounds, o: [f32; 3], d: [f32; 3]) -> Option<f32> {
+    let t: f32 = 0.0
+    let end = std.f32.MAX
+    for i in 0..3 {
+        let inv = 1.0 / d[i]
+        let t0 = (b.lo[i] - o[i]) * inv
+        let t1 = (b.hi[i] - o[i]) * inv
+        t = t.max(t0.min(t1))
+        end = end.min(t0.max(t1))
+        if t > end { return .None }
+    }
+    for _ in 0..300 {
+        if t > end { break }
+        let p = at(o, d, t)
+        if p[2] < -0.01 { break }
+        for i in 0..3 {
+            if (p[i] < -1.0 && d[i] <= 0.0) || (p[i] > b.size[i] + 1.0 && d[i] >= 0.0) { return .None }
+        }
+        let s = f.dist(p)
+        if s < 0.004 { return .Some(t) }
+        t += (s * 0.9).max(0.004)
+    }
+    .None
+}
+
+/// Keep the nearest sample and accumulate lighting in ray order for each material.
+@derive(Copy)
+priv struct Group {
+    paint: vox.Paint
+    count: u64 = 0
+    depth: f32 = std.f32.MAX
+    inside: [f32; 3] = [0.0; 3]
+    light: f32 = 0.0
+    sun: u64 = 0
+}
+
+priv fn thin(mat: vox.Mat) -> bool { mat is .Beam | .Iron | .Plaster | .Bark | .Grain | .Dark }
+
+priv fn Group.front(g: Group) -> bool { g.count >= 5 || (g.count >= 3 && thin(g.paint.mat)) }
+
+priv fn resolve(sc: vox.Scene, groups: [Group], hits: u64) -> Option<Texel> {
+    if hits < 3 { return .None }
+    let g = groups[0]
+    for i in 1..groups.len() {
+        let q = groups[i]
+        // Nearest strong group wins. Otherwise take the majority, breaking ties by depth.
+        if q.front() {
+            if !g.front() || q.depth < g.depth { g = q }
+        } else if !g.front() && (q.count > g.count || (q.count == g.count && q.depth <= g.depth)) {
+            g = q
+        }
+    }
+    if hits < 7 && !(thin(g.paint.mat) && g.count >= 3) { return .None }
+    let part = std.u64.MAX
+    for i in 0..sc.prims.len() {
+        let k = sc.prims.len() - i - 1
+        if sc.prims[k].mat.is_some() && sc.prims[k].sdf.d(g.inside) <= 0.0 {
+            part = k
+            break
+        }
+    }
+    .Some(Texel { paint: g.paint, light: g.light / g.count.to_f32(), depth: g.depth, part, sunlit: g.sun * 2 >= g.count })
+}
+
+priv fn sample(f: vox.Field, p: [f32; 3], n: [f32; 3]) -> Option<vox.Paint> {
+    for e in [0.02f32, 0.15, 0.4] {
+        if f.mat_at(at(p, n, -e)) is .Some(paint) { return .Some(paint) }
+    }
+    .None
+}
+
+priv fn march_view(sc: vox.Scene, scale: f32, walk: bool) -> Grid {
+    let f = vox.Field.for_sprites(sc)
+    let a = 4.0 * DENSITY / PX_PER_WORLD / scale
+    let hh = MODEL_H * DENSITY / PX_PER_WORLD / scale
+    let size = [sc.w.to_f32(), sc.d.to_f32(), sc.h.to_f32()]
+    let rise = a * (if walk { 0.125 } else { 0.5 })
+    let k = hh / (2.0 * rise)
+    let dl = (2.0 * k * k + 1.0).sqrt()
+    let dn = [-k / dl, -k / dl, -1.0 / dl]
+    let length = dot(SUN, SUN).sqrt()
+    let sun = [SUN[0] / length, SUN[1] / length, SUN[2] / length]
+    let cx = (size[0] / 2.0 - size[1] / 2.0) * a + size[1] * a
+    let cy = (size[0] / 2.0 + size[1] / 2.0) * rise + size[2] * hh
+    let width = ((size[0] + size[1]) * a + 2.0 * MARGIN).ceil().to_u64() + 1
+    let height = ((size[0] + size[1]) * rise + size[2] * hh + 2.0 * MARGIN).ceil().to_u64() + 1
+    let grid = Grid {
+        width, height, ax: cx.floor() + MARGIN, ay: cy.floor() + MARGIN, hh,
+        texels: Vec.with_capacity(width * height),
+    }
+    let b = Bounds { size }
+    for idx in 0..sc.prims.len() {
+        if sc.prims[idx].mat.is_none() { continue }
+        let (lo, hi) = sc.prims[idx].sdf.aabb()
+        for i in 0..3 {
+            b.lo[i] = b.lo[i].min(lo[i] - 0.25)
+            b.hi[i] = b.hi[i].max(hi[i] + 0.25)
+        }
+        if grid.head.is_none() && sc.prims[idx].mat == .Some(.Skin) {
+            if sc.prims[idx].sdf is .Ellipsoid { r, .. } && r[0] > 0.8 { grid.head = .Some(idx) }
+        }
+    }
+    let groups: Vec<Group> = Vec.with_capacity(SS * SS)
+    for py in 0..height {
+        for px in 0..width {
+            groups.clear()
+            let hits: u64 = 0
+            if b.lo[0] <= b.hi[0] {
+                for j in 0..SS {
+                    let sy = py.to_f32() + (j.to_f32() + 0.5) / SS.to_f32()
+                    let y = sy - MARGIN + cy.fract() - size[2] * hh
+                    let sum = (y + size[2] * hh) / rise
+                    for i in 0..SS {
+                        let sx = px.to_f32() + (i.to_f32() + 0.5) / SS.to_f32()
+                        let diff = (sx - MARGIN + cx.fract() - size[1] * a) / a
+                        let o = [(sum + diff) / 2.0, (sum - diff) / 2.0, size[2]]
+                        let .Some(t) = march(f, b, o, dn) else { continue }
+                        let p = at(o, dn, t)
+                        let n = f.normal(p)
+                        let .Some(paint) = sample(f, p, n) else { continue }
+                        let direct = paint.mat != .Skin && dot(n, sun) > 0.0 && march(f, b, at(p, n, 0.03), sun).is_none()
+                        let lit: f32 = if paint.mat == .Skin || direct { 1.0 } else { 0.75 }
+                        let depth = (if walk { dot(p, dn) } else { t / dl }) / scale
+                        hits += 1
+                        let g: u64 = 0
+                        while g < groups.len() && groups[g].paint != paint { g += 1 }
+                        if g == groups.len() { groups.push(Group { paint }) }
+                        groups[g].count += 1
+                        groups[g].light += vox.face_light(n) * lit
+                        if direct { groups[g].sun += 1 }
+                        if depth < groups[g].depth {
+                            groups[g].depth = depth
+                            groups[g].inside = at(p, n, -0.05)
+                        }
+                    }
+                }
+            }
+            grid.texels.push(resolve(sc, groups, hits))
+        }
+    }
+    grid
+}

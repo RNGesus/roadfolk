@@ -1,0 +1,310 @@
+/// The first-person view on the GPU: the scene's shaders, textures and meshes. Meshes of a scene stay
+/// in a few large buffers, in the order they were first drawn, so that neighbours go in one call.
+namespace native
+
+/// A shader of `walk` with where its uniforms are. Not all have all; setting one that isn't there does
+/// nothing.
+@derive(Copy)
+priv struct TrailPass {
+    shader: platform.Shader
+    projection: platform.Uniform
+    model: platform.Uniform
+    cut: platform.Uniform
+    sun: platform.Uniform
+    eye: platform.Uniform
+    lamp: platform.Uniform
+    ghost: platform.Uniform
+    occluded: platform.Uniform
+    aloft: platform.Uniform
+    haze: platform.Uniform
+    day: platform.Uniform
+    condition: platform.Uniform
+    horizon: platform.Uniform
+    strength: platform.Uniform
+}
+
+priv fn trail_pass(ctx: platform.Context, vertex: str, fragment: str) -> TrailPass needs { platform.Gpu } fails { platform.Error } {
+    let shader = ctx.create_shader(vertex, fragment)?
+    ctx.use_shader(shader)
+    ctx.set_uniform_i32(ctx.get_uniform_location(shader, "Texture"), 0)
+    ctx.set_uniform_mat4(ctx.get_uniform_location(shader, "Model"), scene.IDENTITY)
+    TrailPass {
+        shader
+        projection: ctx.get_uniform_location(shader, "Projection")
+        model: ctx.get_uniform_location(shader, "Model")
+        cut: ctx.get_uniform_location(shader, "Cut")
+        sun: ctx.get_uniform_location(shader, "Sun")
+        eye: ctx.get_uniform_location(shader, "Eye")
+        lamp: ctx.get_uniform_location(shader, "Lamp")
+        ghost: ctx.get_uniform_location(shader, "Ghost")
+        occluded: ctx.get_uniform_location(shader, "Occluded")
+        aloft: ctx.get_uniform_location(shader, "Aloft")
+        haze: ctx.get_uniform_location(shader, "Haze")
+        day: ctx.get_uniform_location(shader, "Day")
+        condition: ctx.get_uniform_location(shader, "Condition")
+        horizon: ctx.get_uniform_location(shader, "Horizon")
+        strength: ctx.get_uniform_location(shader, "Strength")
+    }
+}
+
+/// Part of a buffer pair in `MeshStore`.
+@derive(Copy, Eq)
+pub struct Slice {
+    pub chunk: u64
+    /// In indices.
+    pub first: u32
+    pub count: u32
+}
+
+@derive(Copy)
+priv struct Chunk {
+    vertices: platform.VertexBuffer
+    indices: platform.IndexBuffer
+}
+
+/// Meshes that live equally long, by number.
+priv struct MeshStore {
+    slices: Vec<Option<Slice>> = []
+    chunks: Vec<Chunk> = []
+}
+
+priv fn MeshStore.get(s: MeshStore, i: u64) -> Option<Slice> { if i < s.slices.len() { s.slices[i] } else { .None } }
+
+priv fn MeshStore.clear(mut s: MeshStore, ctx: platform.Context) needs { platform.Gpu } {
+    for c in s.chunks {
+        ctx.destroy_vertex_buffer(c.vertices)
+        ctx.destroy_index_buffer(c.indices)
+    }
+    s.chunks.clear()
+    s.slices.clear()
+}
+
+/// Meshes on their way to the GPU.
+priv struct Parcel {
+    vertices: Vec<platform.LitVertex> = []
+    indices: Vec<u32> = []
+}
+
+/// Notes where mesh `i` will be, and packs it.
+priv fn MeshStore.pack(mut s: MeshStore, i: u64, mesh: walk.Mesh, mut into: Parcel) {
+    if s.slices.len() <= i {
+        s.slices.reserve(i + 1 - s.slices.len())
+        while s.slices.len() <= i { s.slices.push(.None) }
+    }
+    s.slices[i] = .Some(Slice { chunk: s.chunks.len(), first: into.indices.len().to_u32(), count: mesh.indices.len().to_u32() })
+    let base = into.vertices.len().to_u32()
+    into.vertices.reserve(mesh.vertices.len())
+    into.indices.reserve(mesh.indices.len())
+    for v in mesh.vertices { into.vertices.push(lit(v)) }
+    for k in mesh.indices { into.indices.push(base + k) }
+}
+
+priv fn MeshStore.send(mut s: MeshStore, ctx: platform.Context, parcel: Parcel) needs { platform.Gpu } fails { platform.Error } {
+    if parcel.indices.is_empty() { return }
+    s.chunks.push(Chunk { vertices: ctx.create_lit_vertex_buffer(parcel.vertices, .Static)?, indices: ctx.create_wide_index_buffer(parcel.indices, .Static)? })
+}
+
+pub struct Trail {
+    priv sky: TrailPass
+    priv ground: TrailPass
+    priv shade: TrailPass
+    priv contact: TrailPass
+    priv dots: TrailPass
+
+    /// By mesh id, for the scene in hand.
+    priv models: MeshStore = MeshStore {}
+    /// By mesh id from `LAYOUT_BASE`, for this revision of the scene's layout.
+    priv layout: MeshStore = MeshStore {}
+    priv revision: u64 = 0
+    priv shades: Vec<Option<platform.Texture>> = []
+
+    priv settlers: platform.Texture
+    priv animals: platform.Texture
+    priv linen: platform.Texture
+    priv wares: Vec<platform.Texture> = []
+    /// By `walk.Brush.index()`.
+    priv brushes: Vec<platform.Texture> = []
+    /// Residents at their windows, by `resident_key`.
+    priv residents: Map<u64, platform.Texture> = Map.new()
+}
+
+priv fn upload(ctx: platform.Context, im: assets.DecodedImage, options: platform.TextureOptions) -> platform.Texture needs { platform.Gpu } fails { platform.Error } {
+    ctx.create_texture(im.width, im.height, im.rgba, options)?
+}
+
+pub fn Trail.open(ctx: platform.Context, root: str, linen_png: [u8]) -> Trail needs { platform.Gpu, std.sys.Fs } fails { platform.Error, assets.Error } {
+    let t = Trail {
+        sky: trail_pass(ctx, walk.SKY_VERTEX, walk.SKY_FRAGMENT)?
+        ground: trail_pass(ctx, walk.scene_vertex(), walk.scene_fragment())?
+        shade: trail_pass(ctx, walk.SHADE_VERTEX, walk.shade_fragment())?
+        contact: trail_pass(ctx, walk.CONTACT_VERTEX, walk.CONTACT_FRAGMENT)?
+        dots: trail_pass(ctx, scene.SPRITE_VERT, scene.SPRITE_FRAG)?
+        settlers: upload(ctx, assets.load_image(std.path.join(root, assets.SETTLERS_FILE))?, CRISP)?
+        animals: upload(ctx, assets.load_image(std.path.join(root, assets.ANIMALS_FILE))?, CRISP)?
+        linen: upload(ctx, assets.decode_png(linen_png, LINEN_FILE)?, SMOOTH)?
+    }
+    for w in sim.WARES {
+        let im = pixfolk.ware(w)
+        t.wares.push(ctx.create_texture(im.width, im.height, im.rgba, CRISP)?)
+    }
+    for (brush, side) in [(walk.Brush.Puff, 32u32), (.Haze, 32), (.Vapour, 64)] { t.brushes.push(ctx.create_texture(side, side, walk.brush_pixels(brush), platform.TextureOptions {})?) }
+    t
+}
+
+/// Forgets what belonged to the last scene. Call it before the first frame of another.
+pub fn Trail.forget(mut t: Trail, ctx: platform.Context) needs { platform.Gpu } {
+    t.models.clear(ctx)
+    t.layout.clear(ctx)
+    for s in t.shades { if s is .Some(texture) { ctx.destroy_texture(texture) } }
+    t.shades.clear()
+    t.revision = 0
+}
+
+/// Sends the GPU whatever the frame shows that it hasn't seen yet.
+pub fn Trail.ready(mut t: Trail, ctx: platform.Context, s: walk.WalkScene, f: walk.WalkFrame) needs { platform.Gpu } fails { platform.Error } {
+    if t.revision != f.revision {
+        t.layout.clear(ctx)
+        t.revision = f.revision
+    }
+    let models = Parcel {}
+    let layout = Parcel {}
+    for d in f.draws {
+        if d.mesh_id < walk.LAYOUT_BASE {
+            if t.models.get(d.mesh_id).is_none() { t.models.pack(d.mesh_id, s.mesh(f, d.mesh_id), mut models) }
+        } else if d.mesh_id < walk.FRAME_BASE {
+            let i = d.mesh_id - walk.LAYOUT_BASE
+            if t.layout.get(i).is_none() { t.layout.pack(i, s.mesh(f, d.mesh_id), mut layout) }
+        }
+        match d.surface {
+            .Shadow(i) => {
+                if t.shades.len() <= i {
+                    t.shades.reserve(i + 1 - t.shades.len())
+                    while t.shades.len() <= i { t.shades.push(.None) }
+                }
+                if t.shades[i].is_none() { t.shades[i] = .Some(ctx.create_texture(sunlight.WIDTH.to_u32(), sunlight.SIDE.to_u32(), s.models.shades[i].pixels, platform.TextureOptions {})?) }
+            }
+            .Resident { job, id, .. } => t.meet(ctx, job, id)?
+            _ => {}
+        }
+    }
+    t.models.send(ctx, models)?
+    t.layout.send(ctx, layout)?
+}
+
+priv fn resident_key(job: pixfolk.BakeJob, id: u32, shirt: bool) -> u64 { (job.slot() * pixfolk.VARIANTS + id.to_u64() % pixfolk.VARIANTS) * 2 + (if shirt { 1 } else { 0 }) }
+
+/// Makes the pictures of somebody at a window.
+priv fn Trail.meet(mut t: Trail, ctx: platform.Context, job: pixfolk.BakeJob, id: u32) needs { platform.Gpu } fails { platform.Error } {
+    if t.residents.contains(resident_key(job, id, false)) { return }
+    let baked = job.bake()
+    let body = baked.body(id)
+    t.residents.insert(resident_key(job, id, false), ctx.create_texture(body.width, body.height, body.rgba, CRISP)?)
+    if baked.shirt is .Some(cloth) { t.residents.insert(resident_key(job, id, true), ctx.create_texture(cloth.width, cloth.height, cloth.rgba, CRISP)?) }
+}
+
+priv fn Trail.texture(t: Trail, ctx: platform.Context, surface: walk.Surface) -> platform.Texture needs { platform.Gpu } {
+    match surface {
+        .White | .Sky | .Contact => ctx.white_texture()
+        .Linen => t.linen
+        .Shadow(i) => t.shades[i] ?? ctx.white_texture()
+        .Sprite(.Settlers) => t.settlers
+        .Sprite(.Animals) => t.animals
+        .Sprite(.Ware(w)) => t.wares[w.idx()]
+        .Resident { job, id, shirt } => t.residents.lookup(resident_key(job, id, shirt)) ?? ctx.white_texture()
+        .Particle(brush) => t.brushes[match brush { .Puff => 0u64, .Haze => 1, .Vapour => 2 }]
+    }
+}
+
+priv fn Trail.pass(t: Trail, surface: walk.Surface) -> TrailPass {
+    match surface {
+        .Sky => t.sky
+        .Shadow(_) => t.shade
+        .Contact => t.contact
+        .Particle(_) => t.dots
+        _ => t.ground
+    }
+}
+
+priv fn set_tone(ctx: platform.Context, u: TrailPass, i: Tone) needs { platform.Gpu } {
+    ctx.set_uniform_f32(u.cut, i.cut)
+    ctx.set_uniform_vec4(u.lamp, i.lamp.x, i.lamp.y, i.lamp.z, i.lamp.w)
+    ctx.set_uniform_vec4(u.ghost, i.ghost.x, i.ghost.y, i.ghost.z, i.ghost.w)
+    ctx.set_uniform_f32(u.occluded, i.lighting.index().to_f32())
+    ctx.set_uniform_vec4(u.condition, i.condition.x, i.condition.y, i.condition.z, i.condition.w)
+    ctx.set_uniform_f32(u.aloft, if i.aloft { 1.0 } else { 0.0 })
+}
+
+priv fn set_look(ctx: platform.Context, l: Look3d) needs { platform.Gpu } {
+    ctx.set_blend_mode(match l.blend { .None => .None, .Alpha => .Alpha, .Contact => .Contact })
+    ctx.set_depth_state(l.depth_test, l.depth_write)
+    ctx.set_cull_mode(match l.cull { .Nothing => .None, .Front => .Front, .Back => .Back })
+}
+
+priv fn Trail.set_scene(t: Trail, ctx: platform.Context, f: walk.WalkFrame) needs { platform.Gpu } {
+    let view = f.viewpoint
+    let day = view.light.phase
+    for u in [t.sky, t.ground, t.shade, t.contact, t.dots] {
+        ctx.use_shader(u.shader)
+        ctx.set_uniform_mat4(u.projection, view.projection)
+        ctx.set_uniform_vec4(u.day, day.x, day.y, day.z, day.w)
+    }
+    ctx.use_shader(t.sky.shader)
+    ctx.set_uniform_f32(t.sky.horizon, f.horizon)
+    ctx.use_shader(t.contact.shader)
+    ctx.set_uniform_f32(t.contact.strength, f.contact_strength)
+    ctx.set_uniform_vec2(t.contact.eye, view.eye.x, view.eye.y)
+    ctx.use_shader(t.ground.shader)
+    ctx.set_uniform_vec3(t.ground.sun, view.sun.x, view.sun.y, view.sun.z)
+    ctx.set_uniform_vec3(t.ground.eye, view.eye.x, view.eye.y, view.eye.z)
+    ctx.set_uniform_f32(t.ground.haze, view.haze)
+}
+
+priv fn Trail.slice(t: Trail, id: u64) -> Option<(view MeshStore, Slice)> {
+    let store: view MeshStore = if id >= walk.LAYOUT_BASE { t.layout } else { t.models }
+    let .Some(s) = store.get(if id >= walk.LAYOUT_BASE { id - walk.LAYOUT_BASE } else { id }) else { return .None }
+    .Some((store, s))
+}
+
+/// Draws the scene as the player sees it into the bound target.
+pub fn Trail.draw(t: Trail, ctx: platform.Context, w: walk.WalkFrame, f: Frame) needs { platform.Gpu } fails { platform.Error } {
+    t.set_scene(ctx, w)
+    let look: Option<Look3d> = .None
+    let tone = Tone {}
+    set_tone(ctx, t.ground, tone)
+    let i: u64 = 0
+    while i < f.runs.len() {
+        let run: view Run = f.runs[i]
+        i += 1
+        let u = t.pass(run.look.surface)
+        if look != .Some(run.look) {
+            ctx.use_shader(u.shader)
+            ctx.bind_texture(0, t.texture(ctx, run.look.surface))
+            set_look(ctx, run.look)
+            look = .Some(run.look)
+        }
+        if u.shader == t.ground.shader && run.tone != tone {
+            set_tone(ctx, u, run.tone)
+            tone = run.tone
+        }
+        ctx.set_uniform_mat4(u.model, run.model)
+        match run.source {
+            .Streamed { vertex, vertices, index, indices } => {
+                ctx.draw_lit_mesh_immediate(f.vertices.view_of()[vertex..vertex + vertices], f.indices.view_of()[index..index + indices])?
+            }
+            .Kept(id) => {
+                let .Some((store, part)) = t.slice(id) else { continue }
+                let count = part.count
+                // Neighbours on the GPU that differ in nothing else go along.
+                while i < f.runs.len() && f.runs[i].matches(run) && f.runs[i].source is .Kept(next) && (next >= walk.LAYOUT_BASE) == (id >= walk.LAYOUT_BASE) {
+                    let .Some((_, more)) = t.slice(next) else { break }
+                    if more.chunk != part.chunk || more.first != part.first + count { break }
+                    count += more.count
+                    i += 1
+                }
+                if count == 0 { continue }
+                let c = store.chunks[part.chunk]
+                ctx.draw_indexed(c.vertices, c.indices, part.first, count)?
+            }
+        }
+    }
+}

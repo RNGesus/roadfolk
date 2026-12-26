@@ -1,0 +1,300 @@
+/// Terrain-conforming decals, road shoulders, level foundations and scaffold.
+namespace walk
+
+priv fn rgb(r: u8, g: u8, b: u8) -> math.Vec3 { math.Vec3.new(r.to_f32(), g.to_f32(), b.to_f32()).scale(1.0 / 255.0) }
+
+pub fn Mesh.face3(mut m: Mesh, points: [math.Vec3; 4], color: math.Vec3, normal: math.Vec3 = math.Vec3.ZERO, grain: f32 = -1.0) {
+    let v = [scene.SceneLitVertex { x: 0.0, y: 0.0 }; 4]
+    for i in 0..4 {
+        v[i] = land_vertex(points[i], color, normal)
+        v[i].nw = grain
+    }
+    m.quad(v)
+}
+
+pub fn Mesh.decal(mut m: Mesh, map: sim.Map, q: [math.Vec2; 4], lift: f32, color: math.Vec3) {
+    let p = [math.Vec3.ZERO; 4]
+    for i in 0..4 { p[i] = grounded(map, q[i], lift) }
+    m.face3(p, color)
+}
+
+pub fn Mesh.patch(mut m: Mesh, map: sim.Map, at: math.Vec2, r: f32, lift: f32, color: math.Vec3) {
+    for i in 0..8 {
+        let a = at.add(axis(i.to_f32() * std.f32.TAU / 8.0).scale(r))
+        let b = at.add(axis((i + 1).to_f32() * std.f32.TAU / 8.0).scale(r))
+        m.decal(map, [at, a, b, at], lift, color)
+    }
+}
+
+priv fn strip_edges(p: math.Vec2, side: math.Vec2) -> (math.Vec2, math.Vec2) {
+    let wear = (p.x * 0.57 + p.y * 0.84).sin() * 0.045 + (p.y * 1.74).cos() * 0.04
+    (p.sub(side.scale(1.0 + wear)), p.add(side.scale(1.0 - wear)))
+}
+
+pub fn Mesh.strip(mut m: Mesh, map: sim.Map, from: u32, to: u32, width: f32, lift: f32, color: math.Vec3) {
+    let a = point(map, from).truncate()
+    let b = point(map, to).truncate()
+    let side = perp(live3d.unit2(b.sub(a))).scale(width)
+    for i in 0..4 {
+        let (xl, xr) = strip_edges(a.lerp(b, i.to_f32() / 4.0), side)
+        let (yl, yr) = strip_edges(a.lerp(b, (i + 1).to_f32() / 4.0), side)
+        m.decal(map, [xl, xr, yr, yl], lift, color)
+    }
+}
+
+priv fn fray(p: math.Vec2, reach: f32) -> f32 {
+    reach + 0.45 * ((p.x * 0.43 + p.y * 0.71).sin() + 0.6 * (p.y * 1.37 - p.x * 0.29).cos())
+}
+
+priv fn road_mesh(map: sim.Map, palette: [Look], from: u32, to: u32, busy: bool) -> Mesh {
+    let edge = if busy { rgb(140, 131, 112) } else { rgb(145, 118, 82) }
+    let dirt = if busy { rgb(176, 166, 142) } else { rgb(189, 159, 113) }
+    let scale: f32 = if busy { BUSY_SCALE } else { 1.0 }
+    let inner = 1.62 * scale
+    let outer = 2.7 * scale
+    let a = point(map, from).truncate()
+    let b = point(map, to).truncate()
+    let m = Mesh {}
+    if from == to {
+        for i in 0..12 {
+            let x = axis(i.to_f32() * std.f32.TAU / 12.0)
+            let y = axis((i + 1).to_f32() * std.f32.TAU / 12.0)
+            m.quad([
+                ground_vertex(map, palette, a.add(x.scale(inner)), 0.07, edge, 0.0),
+                ground_vertex(map, palette, a.add(y.scale(inner)), 0.07, edge, 0.0),
+                ground_vertex(map, palette, a.add(y.scale(outer)), 0.07, edge, 1.0),
+                ground_vertex(map, palette, a.add(x.scale(outer)), 0.07, edge, 1.0)
+            ])
+        }
+        m.patch(map, a, 1.65 * scale, 0.09, edge)
+        m.patch(map, a, ROAD_HALF * scale, ROAD_TOP, dirt)
+    } else {
+        let side = perp(live3d.unit2(b.sub(a)))
+        let n = (length(b.sub(a)) / 1.5).ceil().max(1.0).to_u64()
+        for i in 0..n {
+            let x = a.lerp(b, i.to_f32() / n.to_f32())
+            let y = a.lerp(b, (i + 1).to_f32() / n.to_f32())
+            for sign in [-1.0f32, 1.0] {
+                let d = side.scale(sign)
+                m.quad([
+                    ground_vertex(map, palette, x.add(d.scale(inner)), 0.07, edge, 0.0),
+                    ground_vertex(map, palette, y.add(d.scale(inner)), 0.07, edge, 0.0),
+                    ground_vertex(map, palette, y.add(d.scale(fray(y, outer))), 0.07, edge, 1.0),
+                    ground_vertex(map, palette, x.add(d.scale(fray(x, outer))), 0.07, edge, 1.0)
+                ])
+            }
+        }
+        m.strip(map, from, to, 1.65 * scale, 0.09, edge)
+        m.strip(map, from, to, ROAD_HALF * scale, ROAD_TOP, dirt)
+    }
+    m
+}
+
+pub fn Mesh.skirt(mut m: Mesh, map: sim.Map, centre: math.Vec3, half: f32, stone: bool) -> math.Vec3 {
+    let ring = rim(map, centre.truncate(), half, MODEL_YAW)
+    let top = centre.z
+    for p in ring { top = top.max(p.z) }
+    let c = if stone { rgb(166, 150, 122) } else { rgb(108, 82, 55) }
+    for i in 0..24 {
+        let a = ring[i]
+        let b = ring[(i + 1) % 24]
+        let n = live3d.unit3(b.sub(a).cross(math.Vec3.Z))
+        if n.dot(a.sub(centre)) < 0.0 { n = n.scale(-1.0) }
+        m.face3([a, b, b.truncate().extend(top), a.truncate().extend(top)], c, n, if stone { -2.0 } else { -1.0 })
+    }
+    centre.truncate().extend(top)
+}
+
+priv fn apron_point(map: sim.Map, palette: [Look], centre: math.Vec2, half: f32, wear: f32, seed: u32, j: u64, ring: (f32, f32)) -> scene.SceneLitVertex {
+    let (f, w) = ring
+    let a = j.to_f32() / 40.0 * std.f32.TAU
+    let d = axis(a)
+    let reach = half / (d.x.abs().pow(4.0) + d.y.abs().pow(4.0)).pow(0.25)
+    let rag: f32 = if f > 1.0 { 1.0 + 0.09 * (a * 5.0 + seed.to_f32() * 1.7).sin() + 0.06 * (a * 11.0 + seed.to_f32() * 0.6).cos() } else { 1.0 }
+    let at = centre.add(rotate(axis(MODEL_YAW), d.scale(reach * f * rag)))
+    let earth = rgb(158, 138, 96)
+    let v = ground_vertex(map, palette, at, 0.05, earth, 1.0)
+    let k = w * wear * (0.85 + 0.3 * scene.hash01(seed.wrapping_mul(97).wrapping_add(j.to_u32() * 7 + (f * 10.0).to_u32())))
+    let grass = rgb(v.r, v.g, v.b)
+    land_vertex(live3d.position(v), grass.lerp(earth, k.min(1.0)), live3d.normal(v))
+}
+
+priv fn foundation(world: sim.World, palette: [Look], i: u64, at: math.Vec3) -> Mesh {
+    let map = world.map
+    let b = world.buildings[i]
+    let m = Mesh {}
+    if b.dig.is_none() { m.strip(map, b.node, world.flags[b.flag].node, 0.83, 0.10, rgb(179, 151, 107)) }
+    let half = live3d.footprint_half(b.size_on(map))
+    let p = point(map, b.node)
+    let ring = rim(map, p.truncate(), half, MODEL_YAW)
+    if at.z > p.z + 0.05 || ring[..].any({ q => q.z < at.z - 0.05 }) {
+        if b.kind != .DigSite {
+            let _ = m.skirt(map, at, half, true)
+            let q = [math.Vec3.ZERO; 4]
+            for k in 0..4 { q[k] = p.truncate().add(rotate(axis(MODEL_YAW), CORNERS[k].scale(half))).extend(at.z + 0.06) }
+            m.face3(q, rgb(145, 134, 94))
+        }
+    } else {
+        let wear: f32 = if b.is_active() { 0.65 } else { 0.9 }
+        let rings: [(f32, f32); 5] = [(0.0, 1.0), (0.85, 1.0), (1.08, 0.7), (1.28, 0.35), (1.5, 0.0)]
+        for r in 0..4 {
+            for j in 0..40 {
+                let q = [scene.SceneLitVertex { x: 0.0, y: 0.0 }; 4]
+                for k in 0..4 {
+                    let col = if k == 1 || k == 2 { j + 1 } else { j }
+                    q[k] = apron_point(map, palette, p.truncate(), half, wear, i.to_u32(), col, rings[r + k / 2])
+                }
+                m.quad(q)
+            }
+        }
+    }
+    m
+}
+
+priv fn Mesh.beam(mut m: Mesh, center: math.Vec3, size: math.Vec3) {
+    let axes = [math.Vec3.X, math.Vec3.Y, math.Vec3.Z]
+    let half = [size.x * 0.5, size.y * 0.5, size.z * 0.5]
+    for i in 0..3 {
+        for sign in [1.0f32, -1.0] {
+            let n = axes[i].scale(sign)
+            let c = center.add(n.scale(half[i]))
+            let j = (i + 1) % 3
+            let k = (i + 2) % 3
+            let u = axes[j].scale(half[j] * sign)
+            let v = axes[k].scale(half[k])
+            m.face3([c.sub(u).sub(v), c.add(u).sub(v), c.add(u).add(v), c.sub(u).add(v)], rgb(150, 100, 57), n, 0.0)
+        }
+    }
+}
+
+priv fn scaffolding(r: f32, h: f32) -> Mesh {
+    let m = Mesh {}
+    for x in [-r, r] {
+        for y in [-r, r] { m.beam(math.Vec3.new(x, y, h * 0.5), math.Vec3.new(0.35, 0.35, h)) }
+        let z: f32 = 3.0
+        while z < h - 1.0 {
+            m.beam(math.Vec3.new(x, 0.0, z), math.Vec3.new(0.22, 2.0 * r, 0.22))
+            m.beam(math.Vec3.new(0.0, x, z), math.Vec3.new(2.0 * r, 0.22, 0.22))
+            z += 3.0
+        }
+        m.beam(math.Vec3.new(x, 0.0, h - 0.45), math.Vec3.new(0.25, 2.0 * r, 0.32))
+        m.beam(math.Vec3.new(0.0, x, h - 0.45), math.Vec3.new(2.0 * r, 0.25, 0.32))
+    }
+    m
+}
+
+priv fn tree_size(n: u32, age: u32) -> f32 {
+    let growth = std.num.min(age, sim.TREE_MATURE).to_f32() / sim.TREE_MATURE.to_f32()
+    NATURE_SCALE * (0.3 + 0.7 * growth) * (0.85 + 0.3 * scene.hash01(n))
+}
+
+priv fn tree_foot(map: sim.Map, p: math.Vec3, scale: f32) -> (math.Vec3, Mesh) {
+    let patch = Mesh {}
+    patch.patch(map, p.truncate(), scale * 2.3, 0.055, rgb(102, 123, 72))
+    (sunk(map, p, scale * 0.8), patch)
+}
+
+/// The shrine's approach belongs to the road pass, including the petals
+/// and specks of loose dirt at the frayed end.
+priv fn shrine_approach(map: sim.Map, base: math.Vec2, yaw: f32) -> Mesh {
+    let track = [(base.add(rotate(axis(yaw), q)), half) for (q, half) in live3d.shrine_track()]
+    let m = Mesh {}
+    let prev = [scene.SceneLitVertex { x: 0.0, y: 0.0 }; 5]
+    for i in 0..track.len() {
+        let (p, half) = track[i]
+        let side = perp(live3d.unit2(track[std.num.min(i + 1, track.len() - 1)].0.sub(track[i.saturating_sub(1)].0)))
+        let wear = 0.12 * (p.x * 0.57 + p.y * 0.84).sin() + 0.1 * (p.y * 1.74 - p.x * 0.6).cos()
+        let tread = (0.68 + 0.32 * (i.to_f32() * 1.58 + wear).sin()) * (i.to_f32() / 7.0).min(1.0)
+        let row = prev
+        for j in 0..5 {
+            let x = [-1.25f32, -0.55, 0.0, 0.55, 1.25][j]
+            let at = p.add(side.scale(half * (x - wear)))
+            let dirt = tread * (1.0 - x.abs()).max(0.0)
+            let c = math.Vec3.new(129.0, 146.0, 76.0).lerp(math.Vec3.new(182.0, 139.0, 92.0), dirt)
+            row[j] = land_vertex(grounded(map, at, 0.09), c.scale(1.0 / 255.0), math.Vec3.ZERO)
+        }
+        if i > 0 { for j in 0..4 { m.quad([prev[j], prev[j + 1], row[j + 1], row[j]]) } }
+        prev = row
+    }
+    for i in 0u32..22 {
+        let k = 2 + (scene.hash01(i * 0x3f1 + 7) * 22.0).to_u64()
+        let (a, half) = track[k]
+        let b = track[k + 1].0
+        let side = perp(live3d.unit2(b.sub(a)))
+        let p = a.lerp(b, scene.hash01(i * 0x51d + 3)).add(side.scale(half * (scene.hash01(i * 0x2a7 + 5) * 1.6 - 0.8)))
+        let dir = axis(scene.hash01(i * 0x13 + 1) * 6.3)
+        let (u, v) = (dir.scale(0.4), perp(dir).scale(0.25))
+        m.decal(map, [p.sub(u), p.add(v), p.add(u), p.sub(v)], 0.15, rgb(232, 138, 52))
+    }
+    for i in 0u32..26 {
+        let k = (scene.hash01(i * 0x2b9 + 11) * 9.0).to_u64()
+        let (a, half) = track[k]
+        let b = track[k + 1].0
+        let side = perp(live3d.unit2(b.sub(a)))
+        let p = a.lerp(b, scene.hash01(i * 0x1c3 + 2)).add(side.scale((half + 0.9) * (scene.hash01(i * 0x4e1 + 9) * 2.0 - 1.0)))
+        m.patch(map, p, 0.25 + 0.3 * scene.hash01(i * 0x67 + 4), 0.1, if i % 3 == 0 { rgb(150, 136, 82) } else { rgb(134, 138, 72) })
+    }
+    m
+}
+
+priv fn bank_point(map: sim.Map, at: math.Vec3, half: f32, seed: u32, j: u64, ring: u64) -> math.Vec3 {
+    let side = j / 14 % 4
+    let edge = CORNERS[side].lerp(CORNERS[(side + 1) % 4], (j % 14).to_f32() / 14.0)
+    let out = live3d.unit2(math.Vec2.new(edge.x * edge.x.abs().pow(6.0), edge.y * edge.y.abs().pow(6.0)))
+    let turn = axis(MODEL_YAW)
+    let foot = at.truncate().add(rotate(turn, edge.scale(half)))
+    let fall = (at.z - grounded(map, foot).z).max(0.0)
+    let own = scene.hash01(seed.wrapping_mul(389).wrapping_add((j % 56).to_u32() * 31 + ring.to_u32()))
+    let most: f32 = if out.y > 0.7 { 0.65 } else { 3.0 }
+    let along = edge.dot(math.Vec2.new(3.1, 2.3)) + seed.to_f32()
+    let spread = (0.8 + 1.3 * fall).min(most) * (0.92 + 0.16 * along.sin())
+    let k = ring.to_f32() / 3.0
+    let rag = (own - 0.5) * 0.4 * k
+    let q = edge.scale(half - 0.2).add(out.scale(spread + 0.2).scale(k + rag))
+    let inner = q.x.abs().max(q.y.abs()) - (0.6 + 0.8 * spread * k)
+    let past = math.Vec2.new(q.x.abs() - inner, q.y.abs() - inner)
+    if past.x.min(past.y) > 0.0 {
+        let corner = math.Vec2.splat(inner).add(live3d.unit2(past).scale(length(past).min(past.x.max(past.y))))
+        q.x = if q.x < 0.0 { -corner.x } else { corner.x }
+        q.y = if q.y < 0.0 { -corner.y } else { corner.y }
+    }
+    let p = at.truncate().add(rotate(turn, q))
+    let land = grounded(map, p, 0.05).z
+    let lump: f32 = if ring == 0 { 0.0 } else { 0.16 * (own - 0.5) }
+    let top = at.z + 0.34
+    p.extend(if ring == 3 { land } else { land.max(top + (land - top) * k.pow(0.7) + lump) })
+}
+
+/// Keep the same triangles for the projected shadow and the turf.
+pub fn dig_bank(map: sim.Map, palette: [Look], at: math.Vec3, half: f32, seed: u32) -> (Mesh, Vec<[math.Vec3; 3]>) {
+    let m = Mesh {}
+    let faces: Vec<[math.Vec3; 3]> = []
+    let (r, g, b) = live3d.Mat.Subsoil.rgb()
+    let earth = math.Vec3.new(r.to_f32() * 0.92, g.to_f32() * 0.84, b.to_f32() * 0.78).scale(1.0 / 255.0)
+    for ring in 0..3 {
+        for j in 0..56 {
+            let p = [
+                bank_point(map, at, half, seed, j, ring), bank_point(map, at, half, seed, j + 1, ring),
+                bank_point(map, at, half, seed, j + 1, ring + 1), bank_point(map, at, half, seed, j, ring + 1)
+            ]
+            let n = live3d.unit3(p[2].sub(p[0]).cross(p[3].sub(p[1])))
+            if n.z < 0.0 { n = n.scale(-1.0) }
+            let quad = [scene.SceneLitVertex { x: 0.0, y: 0.0 }; 4]
+            for i in 0..4 {
+                let q = p[i]
+                let layer = ring + i / 2
+                let patch = (q.x * 0.9 + q.y * 0.5).sin() * (q.y * 1.1 - q.x * 0.4).cos()
+                let turf: f32 = match layer { 0 => 0.25 + 0.2 * patch, 1 => 0.88 + 0.12 * patch, _ => 1.0 }
+                let v = ground_vertex(map, palette, q.truncate(), 0.0, earth, turf)
+                live3d.set_position(mut v, q)
+                let normal = live3d.unit3(live3d.normal(v).lerp(n, 0.4 * (1.0 - layer.to_f32() / 3.0)))
+                live3d.set_normal(mut v, normal)
+                quad[i] = v
+            }
+            m.quad(quad)
+            faces.push([p[0], p[1], p[2]])
+            faces.push([p[0], p[2], p[3]])
+        }
+    }
+    (m, faces)
+}

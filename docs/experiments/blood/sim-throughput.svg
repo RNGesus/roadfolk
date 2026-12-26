@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 350" width="760" height="350" role="img" aria-label="Pure simulation throughput: Rust vs Blood LTO">
+  <style>
+    .bg { fill: #16181d; stroke: #2b2f3a; stroke-width: 1; rx: 10; }
+    .title { fill: #eceff4; font: 600 14px system-ui, -apple-system, sans-serif; }
+    .sub { fill: #9aa3b2; font: 400 11.5px system-ui, -apple-system, sans-serif; }
+    .grp { fill: #dce1ea; font: 600 11.5px system-ui, -apple-system, sans-serif; }
+    .lbl { fill: #a4adbc; font: 400 11px system-ui, -apple-system, sans-serif; }
+    .val { fill: #eceff4; font: 500 11px ui-monospace, SFMono-Regular, monospace; text-anchor: end; }
+    .track { fill: #232732; rx: 3; }
+    .c-rust { fill: #e07a5f; rx: 3; }
+    .c-rlto { fill: #9b5de5; rx: 3; }
+    .c-bc19 { fill: #2a9d8f; rx: 3; }
+    .c-bc22 { fill: #e9c46a; rx: 3; }
+  </style>
+  <rect class="bg" x="1" y="1" width="758" height="348"/>
+  <text class="title" x="20" y="28">Pure Simulation Throughput (72,000 ticks, seed 7)</text>
+  <text class="sub" x="740" y="28" text-anchor="end">Higher is better · median of 5 runs</text>
+
+  <!-- Legend -->
+  <rect class="c-rust" x="20" y="42" width="10" height="10"/><text class="lbl" x="35" y="51">Rust def</text>
+  <rect class="c-rlto" x="108" y="42" width="10" height="10"/><text class="lbl" x="123" y="51">Rust fat-LTO</text>
+  <rect class="c-bc19" x="220" y="42" width="10" height="10"/><text class="lbl" x="235" y="51">Blood c19 --lto full</text>
+  <rect class="c-bc22" x="366" y="42" width="10" height="10"/><text class="lbl" x="381" y="51">Blood c22 --lto full</text>
+
+  <!-- 64x64 (max 1359 -> 500px) -->
+  <text class="grp" x="20" y="78">64×64 (checksum d9fccb9fa6af7c22)</text>
+  <text class="lbl" x="20" y="96">Rust def</text>
+  <rect class="track" x="155" y="85" width="500" height="13"/><rect class="c-rust" x="155" y="85" width="358" height="13"/><text class="val" x="740" y="96">973k t/s</text>
+  <text class="lbl" x="20" y="114">Rust fat-LTO</text>
+  <rect class="track" x="155" y="103" width="500" height="13"/><rect class="c-rlto" x="155" y="103" width="390" height="13"/><text class="val" x="740" y="114">1,061k t/s</text>
+  <text class="lbl" x="20" y="132">Blood c19 LTO</text>
+  <rect class="track" x="155" y="121" width="500" height="13"/><rect class="c-bc19" x="155" y="121" width="500" height="13"/><text class="val" x="740" y="132">1,359k t/s</text>
+  <text class="lbl" x="20" y="150">Blood c22 LTO</text>
+  <rect class="track" x="155" y="139" width="500" height="13"/><rect class="c-bc22" x="155" y="139" width="492" height="13"/><text class="val" x="740" y="150">1,338k t/s</text>
+
+  <!-- 96x96 -->
+  <text class="grp" x="20" y="176">96×96 (checksum b455a79e6150ba64)</text>
+  <text class="lbl" x="20" y="194">Rust def</text>
+  <rect class="track" x="155" y="183" width="500" height="13"/><rect class="c-rust" x="155" y="183" width="181" height="13"/><text class="val" x="740" y="194">492k t/s</text>
+  <text class="lbl" x="20" y="212">Rust fat-LTO</text>
+  <rect class="track" x="155" y="201" width="500" height="13"/><rect class="c-rlto" x="155" y="201" width="190" height="13"/><text class="val" x="740" y="212">517k t/s</text>
+  <text class="lbl" x="20" y="230">Blood c19 LTO</text>
+  <rect class="track" x="155" y="219" width="500" height="13"/><rect class="c-bc19" x="155" y="219" width="221" height="13"/><text class="val" x="740" y="230">602k t/s</text>
+  <text class="lbl" x="20" y="248">Blood c22 LTO</text>
+  <rect class="track" x="155" y="237" width="500" height="13"/><rect class="c-bc22" x="155" y="237" width="223" height="13"/><text class="val" x="740" y="248">605k t/s</text>
+
+  <!-- 128x128 -->
+  <text class="grp" x="20" y="274">128×128 (checksum 06f085ac1348cb87)</text>
+  <text class="lbl" x="20" y="292">Rust def</text>
+  <rect class="track" x="155" y="281" width="500" height="13"/><rect class="c-rust" x="155" y="281" width="326" height="13"/><text class="val" x="740" y="292">885k t/s</text>
+  <text class="lbl" x="20" y="310">Rust fat-LTO</text>
+  <rect class="track" x="155" y="299" width="500" height="13"/><rect class="c-rlto" x="155" y="299" width="359" height="13"/><text class="val" x="740" y="310">977k t/s</text>
+  <text class="lbl" x="20" y="328">Blood c19 / c22 LTO</text>
+  <rect class="track" x="155" y="317" width="500" height="13"/><rect class="c-bc19" x="155" y="317" width="454" height="13"/><text class="val" x="740" y="328">1,234k / 1,222k</text>
+</svg>

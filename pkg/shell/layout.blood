@@ -1,0 +1,267 @@
+/// Page layout in logical pixels. The caller supplies font measurement and
+/// draws the resulting controls, lines, input field and preview.
+namespace shell
+
+@derive(Copy, Eq, Show)
+pub struct Rect { pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
+
+pub fn Rect.contains(r: Rect, x: f32, y: f32) -> bool { x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h }
+
+pub struct Screen {
+    pub width: f32
+    pub height: f32
+    pub detected_scale: f32 = 1.0
+    pub native: bool = true
+    pub now: f64 = 0.0
+    pub wall_time: f64 = 0.0
+    pub tick: u64 = 0
+    pub location: str = ""
+}
+
+pub struct Button {
+    pub rect: Rect
+    pub control: Control
+    pub label: str
+    pub detail: str = ""
+    pub enabled: bool = true
+    pub on: bool = false
+    pub warning: bool = false
+}
+
+pub struct Layout {
+    pub panel: Rect
+    pub scale: f32
+    pub shade: f32
+    pub title: str
+    pub subtitle: str = ""
+    pub footer: str = ""
+    pub buttons: Vec<Button> = []
+    pub lines: Vec<str> = []
+    pub preview: Option<Rect> = .None
+    pub caption: str = ""
+    pub field: Option<Rect> = .None
+    pub values: Vec<(str, str)> = []
+}
+
+pub fn Layout.hit(l: Layout, x: f32, y: f32) -> Option<Control> {
+    for b in l.buttons { if b.enabled && b.rect.contains(x, y) { return .Some(b.control) } }
+    .None
+}
+
+pub fn fit_text(text: str, width: f32, fs: f32, measure: (str, f32) -> f32) -> (str, f32) {
+    let size = fs
+    while measure(text, size) > width && size > fs * 0.7 { size -= 1.0 }
+    if measure(text, size) <= width { return (text.clone(), size) }
+    let cut = text.clone()
+    while !cut.is_empty() && measure("${cut}…", size) > width { cut = drop_last(cut) }
+    ("${std.text.trim_end(cut)}…", size)
+}
+
+/// Greedy wrapping, preferring a directory separator inside long paths.
+pub fn wrap(text: str, width: f32, fs: f32, measure: (str, f32) -> f32) -> Vec<str> {
+    let lines: Vec<str> = []
+    let line = ""
+    for word in std.text.split_whitespace(text) {
+        let next = if line.is_empty() { word.clone() } else { "$line $word" }
+        if measure(next, fs) <= width {
+            line = next
+            continue
+        }
+        if !line.is_empty() { lines.push(std.mem.take(mut line)) }
+        let rest = word.clone()
+        while !rest.is_empty() && measure(rest, fs) > width {
+            let at: u64 = 0
+            let slash: u64 = 0
+            for c in rest.chars() {
+                let end = at + std.text.from_scalar(c).len()
+                if at > 0 && measure(rest[..end].clone(), fs) > width { break }
+                if at > 0 && (c == 47 || c == 92) { slash = end }
+                at = end
+            }
+            if slash > 0 { at = slash }
+            lines.push(rest[..at].clone())
+            rest = rest[at..].clone()
+        }
+        line = rest
+    }
+    if !line.is_empty() { lines.push(line) }
+    lines
+}
+
+priv fn panel(screen: Screen, width: f32, height: f32) -> Rect {
+    let w = width.min(screen.width - 16.0)
+    let h = height.min(screen.height - 16.0)
+    Rect { x: ((screen.width - w) / 2.0).round(), y: ((screen.height - h) / 2.0).round(), w, h }
+}
+
+priv fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect { Rect { x, y, w, h } }
+
+priv fn Layout.button(mut l: Layout, r: Rect, label: str, control: Control, enabled: bool = true, on: bool = false) {
+    l.buttons.push(Button { rect: r, control, label: label.clone(), enabled, on })
+}
+
+priv fn main_layout(mut l: Layout, m: Menu, screen: Screen) {
+    let s = l.scale
+    let game = m.session.is_some()
+    let latest: Option<Slot> = if game { .None } else { m.slots.latest() }
+    let n: f32 = (if game { 6.0 } else { 5.0 }) + (if screen.native { 1.0 } else { 0.0 })
+    let footer: f32 = if latest.is_some() { 44.0 } else { 16.0 }
+    l.panel = panel(screen, 360.0 * s, (128.0 + n * 54.0 + footer) * s)
+    l.title = "Roadfolk"
+    l.subtitle = if m.session is .Some(sess) { "${sess.name}  ·  ${contracts.game_time(screen.tick)}" } else { "a road-economy game" }
+    if latest is .Some(slot) && m.slots.get(slot).meta is .Some(meta) {
+        l.footer = "Last saved: ${meta.name}  ·  ${ago(meta.saved, screen.wall_time)}"
+    }
+    let r = rect(l.panel.x + (l.panel.w - 300.0 * s) / 2.0, l.panel.y + 128.0 * s, 300.0 * s, 44.0 * s)
+    if game { l.button(r, "Resume", .Resume, true, true) }
+    else { l.button(r, "Continue", .Enter, latest.is_some(), latest.is_some()) }
+    r.y += 54.0 * s
+    l.button(r, "Demos", .Open(.Demos))
+    r.y += 54.0 * s
+    if game { l.button(r, "Save game", .Open(.Save)) }
+    else { l.button(r, "New game", .Open(.New)) }
+    r.y += 54.0 * s
+    l.button(r, "Load game", .Open(.Load))
+    r.y += 54.0 * s
+    if game {
+        l.button(r, "New game", .Open(.New))
+        r.y += 54.0 * s
+    }
+    l.button(r, "Options", .Open(.Options))
+    r.y += 54.0 * s
+    if screen.native { l.button(r, "Quit", .Quit) }
+}
+
+pub const DEMOS: [(sim.scenario.Scenario, str, str); 5] = [
+    (.Bottleneck, "Bottleneck junction", "Single funnel flag hits 8/8 full & blocks carriers"),
+    (.Disconnected, "Disconnected site", "Starter village + unlinked Bakery (lay 1 road)"),
+    (.LongRoad, "Long unsplit road", "Distant cluster over one 10+ step spine road"),
+    (.Shortage, "Stock shortage", "Connected sites run HQ out of stone (no Quarry)"),
+    (.Economy, "Balanced economy", "Healthy 15-building baseline with split roads"),
+]
+
+priv fn demos_layout(mut l: Layout, screen: Screen) {
+    let s = l.scale
+    let bw = (420.0 * s).min(screen.width - 60.0 * s)
+    let p = panel(screen, bw + 48.0 * s, 488.0 * s)
+    l.panel = p
+    l.title = "Transport Demos"
+    l.subtitle = "Stress demos start on seed 7 (warmed up) with a Works office ready to visit"
+    let y = p.y + 104.0 * s
+    for (sc, label, detail) in DEMOS {
+        let r = rect(p.x + (p.w - bw) / 2.0, y, bw, 54.0 * s)
+        l.buttons.push(Button { rect: r, label: label.clone(), detail: detail.clone(), control: .Demo(sc) })
+        y += 64.0 * s
+    }
+    l.button(rect(p.x + (p.w - 140.0 * s) / 2.0, y + 6.0 * s, 140.0 * s, 38.0 * s), "Back", .Back)
+}
+
+priv fn new_layout(mut l: Layout, ng: NewGame, screen: Screen, measure: (str, f32) -> f32) {
+    let s = l.scale
+    let p = panel(screen, (980.0 * s).min(screen.width - 24.0), (600.0 * s).min(screen.height - 24.0))
+    l.panel = p
+    l.title = "New game"
+    let x = p.x + 26.0 * s
+    let right = x + 170.0 * s
+    let half = 160.0 * s
+    let y = p.y + 76.0 * s
+    l.button(rect(x, y, half, 40.0 * s), "Standard map", .Random(false), true, !ng.random)
+    l.button(rect(right, y, half, 40.0 * s), "Random map", .Random(true), true, ng.random)
+    let about = if ng.random {
+        "A map grown from a seed. Type any number or word, or roll a new one; the same seed always makes the same map, so share it to share the map."
+    } else {
+        "The usual start (seed 42): the same map every time. Every map has a mountain with coal, iron, gold and granite and a lake within reach of the headquarters."
+    }
+    l.lines = wrap(about, 330.0 * s, 16.0 * s, measure)
+    y += (90.0 + 21.0 * l.lines.len().to_f32()) * s
+    let third = 310.0 * s / 3.0
+    for i in 0..sim.MAP_SIZES.len() {
+        let size = sim.MAP_SIZES[i]
+        let r = rect(x + i.to_f32() * (third + 10.0 * s), y, third, 38.0 * s)
+        l.button(r, "$size × $size", .Size(size), true, size == ng.size)
+    }
+    let enabled = ng.map_seed().is_some()
+    if ng.random {
+        y += 72.0 * s
+        l.field = .Some(rect(x, y, 330.0 * s, 42.0 * s))
+        y += 52.0 * s
+        l.button(rect(x, y, half, 38.0 * s), "New seed", .Roll)
+        let copied = screen.now - ng.copied < 1.5
+        l.button(rect(right, y, half, 38.0 * s), if copied { "Copied" } else { "Copy" }, .CopySeed, enabled, copied)
+        l.footer = "Ctrl+V pastes a seed, Ctrl+C copies it"
+    }
+    l.preview = .Some(rect(p.x + 382.0 * s, p.y + 26.0 * s, p.w - 408.0 * s, p.h - 82.0 * s))
+    l.caption = ng.caption()
+    let by = p.y + p.h - 70.0 * s
+    l.button(rect(x, by, half, 44.0 * s), "Start game", .Enter, enabled, enabled)
+    l.button(rect(right, by, half, 44.0 * s), "Back", .Back)
+}
+
+priv fn slots_layout(mut l: Layout, m: Menu, screen: Screen, saving: bool) {
+    let s = l.scale
+    let p = panel(screen, (980.0 * s).min(screen.width - 24.0), (620.0 * s).min(screen.height - 24.0))
+    l.panel = p
+    l.title = if saving { "Save game" } else { "Load game" }
+    let x = p.x + 26.0 * s
+    let top = p.y + 74.0 * s
+    let n = if saving { SLOTS } else { SLOTS + 1 }
+    let room = (if saving { 186.0f32 } else { 100.0 }) * s
+    let h = ((p.y + p.h - room - top) / n.to_f32() - 6.0 * s).min(52.0 * s)
+    for i in 0..n {
+        let slot = Slot.at(if saving { i + 1 } else { i })
+        let info = m.slots.get(slot)
+        let (label, detail) = info.lines(screen.wall_time)
+        let r = rect(x, top + i.to_f32() * (h + 6.0 * s), 420.0 * s, h)
+        l.buttons.push(Button { rect: r, control: .Select(slot), label, detail, on: slot == m.selected, warning: info.problem.is_some() })
+    }
+    let info = m.slots.get(m.selected)
+    l.preview = .Some(rect(p.x + 472.0 * s, p.y + 56.0 * s, p.w - 498.0 * s, p.h - 142.0 * s))
+    let y = p.y + p.h - 70.0 * s
+    let bw = 400.0 * s / 3.0
+    if saving {
+        l.caption = if info.meta.is_some() { "In this slot now (saving replaces it)" } else { "Your game" }
+        l.field = .Some(rect(x, y - 70.0 * s, 420.0 * s, 40.0 * s))
+        let label = if info.meta.is_some() { "Overwrite" } else { "Save" }
+        l.button(rect(x, y, bw * 2.0 + 10.0 * s, 44.0 * s), label, .Enter, m.saving, true)
+    } else {
+        l.button(rect(x, y, bw, 44.0 * s), "Load", .Enter, info.loadable(), info.loadable())
+        let label = if m.confirm_delete { "Really delete?" } else { "Delete" }
+        l.button(rect(x + bw + 10.0 * s, y, bw, 44.0 * s), label, .Delete, m.saving && info.meta.is_some(), m.confirm_delete)
+    }
+    l.button(rect(x + 2.0 * (bw + 10.0 * s), y, bw, 44.0 * s), "Back", .Back)
+}
+
+priv fn options_layout(mut l: Layout, o: Options, screen: Screen, measure: (str, f32) -> f32) {
+    let s = l.scale
+    let w = (560.0 * s).min(screen.width - 16.0)
+    l.lines = wrap("Saves are kept in ${screen.location}.", w - 52.0 * s, 14.0 * s, measure)
+    let p = panel(screen, w, (282.0 + l.lines.len().to_f32() * 19.0) * s)
+    l.panel = p
+    l.title = "Options"
+    let pct = (o.scale(screen.detected_scale) * 100.0).round().to_u64()
+    let scale = if o.ui_scale.is_some() { "$pct%" } else { "Auto ($pct%)" }
+    let auto = if o.autosave == 0 { "Off" } else { "Every ${o.autosave} min" }
+    l.values = [("Display scale", scale), ("Autosave", auto)]
+    let x = p.x + p.w - 314.0 * s
+    for row in 0..2 {
+        let y = p.y + (86.0 + row.to_f32() * 52.0) * s
+        l.button(rect(x, y, 38.0 * s, 38.0 * s), "<", .Change { row, forward: false })
+        l.button(rect(x + 250.0 * s, y, 38.0 * s, 38.0 * s), ">", .Change { row, forward: true })
+    }
+    l.button(rect(p.x + 26.0 * s, p.y + p.h - 70.0 * s, 160.0 * s, 44.0 * s), "Back", .Back)
+}
+
+pub fn layout(m: Menu, screen: Screen, measure: (str, f32) -> f32) -> Option<Layout> {
+    let .Some(page) = m.page else { return .None }
+    let scale = m.options.scale(screen.detected_scale).min(screen.width / 1000.0).min(screen.height / 680.0).max(0.45)
+    let shade: f32 = if m.session.is_some() { 0.55 } else { 0.25 }
+    let l = Layout { scale, shade, panel: rect(0.0, 0.0, 0.0, 0.0), title: "" }
+    match page {
+        .Main => main_layout(mut l, m, screen)
+        .Demos => demos_layout(mut l, screen)
+        .New => new_layout(mut l, m.new_game, screen, measure)
+        .Save | .Load => slots_layout(mut l, m, screen, page == .Save)
+        .Options => options_layout(mut l, m.options, screen, measure)
+    }
+    .Some(l)
+}

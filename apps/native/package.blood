@@ -1,0 +1,29 @@
+/// Roadfolk idiomatic Native Blood variant (services, direct batching, zero-alloc frame loop).
+Package {
+    name: "native"
+    entry: "native.main"
+    src: "."
+    caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler]
+    deps: [
+        Dep { name: "sim" }
+        Dep { name: "vox" }
+        Dep { name: "assets", caps: [.Fs] }
+        Dep { name: "scene" }
+        Dep { name: "sunlight" }
+        Dep { name: "live3d" }
+        Dep { name: "bake", allow_ffi: true }
+        Dep { name: "pixfolk" }
+        Dep { name: "fx" }
+        Dep { name: "herds" }
+        Dep { name: "digs" }
+        Dep { name: "walk" }
+        Dep { name: "shell" }
+        Dep { name: "platform", allow_ffi: true }
+        Dep { name: "contracts" }
+        Dep { name: "math", source: .Blood }
+        Dep { name: "image", source: .Blood }
+    ]
+    // No C of its own, but `Clock.Live` and `RenderSink.Gpu` stand on `platform.Gpu`, and only a
+    // package that owns up to C may provide such layers.
+    ffi: Ffi { symbols: [] }
+}

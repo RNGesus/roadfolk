@@ -1,0 +1,405 @@
+/// Pure menu state. Supply input, elapsed time and the slot index from the frontend.
+/// Actions describe work for the frontend, including clipboard and storage operations.
+namespace shell
+
+pub const SHELL_VERSION: u32 = 1
+
+@derive(Copy, Eq, Show)
+pub enum Page { Main, Demos, New, Load, Save, Options }
+
+pub fn Page.name(page: Page) -> str {
+    match page {
+        .Main => "main"
+        .Demos => "demos"
+        .New => "new"
+        .Load => "load"
+        .Save => "save"
+        .Options => "options"
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Mode { Play, Frozen, Attract }
+
+@derive(Copy, Eq, Show)
+pub struct Camera {
+    pub x: f32
+    pub y: f32
+    pub zoom: f32
+}
+
+pub fn attract_camera(hq: [f32; 2], now: f64) -> Camera {
+    let t = now.to_f32()
+    Camera { x: hq[0] + (t * 0.045).sin() * 260.0, y: hq[1] + ((t * 0.031).sin() * 110.0 - 30.0), zoom: 1.45 }
+}
+
+pub struct Launch {
+    pub name: str
+    pub seed_text: str
+    pub seed: u64
+    pub size: u32
+    pub demo: Option<sim.scenario.Scenario> = .None
+    pub warmup: u64 = 0
+}
+
+pub fn attract() -> Launch {
+    Launch { name: "Demo economy", seed_text: "", seed: contracts.STANDARD_SEED, size: sim.DEFAULT_MAP_SIZE, demo: .Some(.Economy), warmup: 2400 }
+}
+
+pub fn Launch.new(seed_text: str, size: u32, demo: Option<sim.scenario.Scenario> = .None) -> Launch {
+    let text = seed_text.trim()
+    let seed = if text.is_empty() { contracts.STANDARD_SEED } else { contracts.seed_from_text(text) }
+    let name = if demo is .Some(sc) { sc.title() } else if text.is_empty() { "Standard map" } else { "Seed $text" }
+    Launch { seed, name, seed_text: text, size, demo }
+}
+
+pub fn Launch.world(l: Launch) -> sim.World {
+    let w = sim.World.with_size(l.seed, l.size)
+    if l.demo is .Some(sc) { let _ = sim.scenario.build_scenario(mut w, sc) }
+    for _ in 0..l.warmup { w.tick() }
+    w
+}
+
+pub fn random_seed(time: f64) -> u64 {
+    let z = time.to_bits() ^ (time * 1000000.0).max(0.0).to_u64()
+    z = z.wrapping_add(0x9E3779B97F4A7C15)
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58476D1CE4E5B9)
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EB)
+    z = z ^ (z >> 31)
+    100000000 + z % 900000000
+}
+
+@derive(Copy, Eq, Show)
+pub enum FieldKind { Seed, Name }
+
+@derive(Copy, Eq, Show)
+pub enum Backspace { Press, Clear, Hold, Release }
+
+@derive(Copy, Eq, Show)
+pub enum Click { Touch, Mouse }
+
+pub struct Field {
+    pub text: str = ""
+    priv held: Option<f64> = .None
+}
+
+pub fn Field.insert(mut field: Field, text: str, kind: FieldKind, paste: bool) {
+    let seed = kind == .Seed
+    let input = if seed && paste { text.trim() } else { text.clone() }
+    let limit: u64 = if seed { 24 } else { 32 }
+    let count = std.text.char_count(field.text)
+    for c in input.chars() {
+        if count >= limit { break }
+        if c < 32 || (c >= 127 && c <= 159) || (seed && count == 0 && c == 32) { continue }
+        field.text.push(std.text.from_scalar(c))
+        count += 1
+    }
+}
+
+priv fn drop_last(text: str) -> str {
+    if text.is_empty() { "" } else { text[..text.floor_char_boundary(text.len() - 1)].clone() }
+}
+
+pub fn Field.backspace(mut field: Field, key: Backspace, now: f64) {
+    if key is .Press | .Clear {
+        field.held = .Some(now)
+        field.text = if key == .Clear { "" } else { drop_last(field.text) }
+    } else if key == .Release {
+        field.held = .None
+    } else if field.held is .Some(t) && now - t > 0.45 {
+        field.text = drop_last(field.text)
+        field.held = .Some(now - 0.41)
+    }
+}
+
+pub struct Session {
+    pub name: str
+    pub seed_text: str
+    pub preview: bool = false
+}
+
+pub struct NewGame {
+    pub random: bool = true
+    pub seed: Field = Field {}
+    pub size: u32 = sim.DEFAULT_MAP_SIZE
+    pub copied: f64 = -10.0
+}
+
+pub fn NewGame.map_seed(ng: NewGame) -> Option<u64> {
+    if !ng.random { return .Some(contracts.STANDARD_SEED) }
+    if ng.seed.text.trim().is_empty() { .None } else { .Some(contracts.seed_from_text(ng.seed.text)) }
+}
+
+pub fn NewGame.caption(ng: NewGame) -> str {
+    let .Some(n) = ng.map_seed() else { return "Type a seed to see its map" }
+    let text = ng.seed.text.trim()
+    let number: Option<u64> = try std.num.parse_u64(text)
+    let title = if !ng.random { "Standard map" }
+        else if number.is_some() { "Seed $n" }
+        else { "Seed \"$text\"  (map number $n)" }
+    "$title  ·  ${ng.size} × ${ng.size}"
+}
+
+pub enum Preview {
+    Map { seed: u64, size: u32 }
+    Saved { slot: Slot }
+    Current
+    Message { text: str }
+    None
+}
+
+@derive(Copy, Eq, Show)
+pub enum Control {
+    Open { page: Page }
+    Back
+    Resume
+    Enter
+    Demo { scenario: sim.scenario.Scenario }
+    Random { on: bool }
+    Size { size: u32 }
+    Roll
+    CopySeed
+    Select { slot: Slot }
+    Up
+    Down
+    Delete
+    Change { row: u64, forward: bool }
+    Quit
+}
+
+pub enum Action {
+    Stay
+    Start { launch: Launch }
+    Load { slot: Slot }
+    Save { slot: Slot, name: str }
+    Delete { slot: Slot }
+    Copy { text: str }
+    OptionsChanged { options: Options }
+    Quit
+}
+
+pub struct Menu {
+    pub page: Option<Page> = .Some(.Main)
+    pub options: Options
+    pub session: Option<Session> = .None
+    pub saving: bool = true
+    pub slots: SlotIndex
+    pub selected: Slot = .Auto
+    pub name: Field = Field {}
+    pub confirm_delete: bool = false
+    pub error: Option<str> = .None
+    pub new_game: NewGame = NewGame {}
+    pub map_size: u32
+    pub since_save: f64 = 0.0
+    priv last_click: Option<(Slot, f64)> = .None
+    priv last_tap: f64 = -1.0
+}
+
+pub fn Menu.new(options: Options, saving: bool = true) -> Menu {
+    Menu { options, saving, slots: SlotIndex.new(), map_size: options.default_map_size }
+}
+
+pub fn Menu.mode(m: Menu) -> Mode {
+    if m.page.is_none() { .Play } else if m.session.is_some() { .Frozen } else { .Attract }
+}
+
+/// Suppress the synthetic mouse click following a touch start.
+pub fn Menu.clicked(mut m: Menu, click: Click, now: f64) -> bool {
+    if click == .Touch { m.last_tap = now }
+    click == .Touch || now - m.last_tap > 0.35
+}
+
+priv fn Menu.select(mut m: Menu, slot: Slot) {
+    m.selected = slot
+    m.confirm_delete = false
+    m.error = .None
+    if m.slots.get(slot).meta is .Some(meta) { m.name.text = meta.name.clone() }
+}
+
+pub fn Menu.open(mut m: Menu, page: Page, time: f64) -> bool {
+    if page == .Save && m.session.is_none() { return false }
+    m.page = .Some(page)
+    m.error = .None
+    if page == .New {
+        m.new_game = NewGame { size: m.map_size, seed: Field { text: "${random_seed(time)}" } }
+    }
+    if page is .Save | .Load {
+        m.name = Field {}
+        m.last_click = .None
+        let target = if page == .Save { m.slots.save_target() } else { m.slots.latest() ?? Slot.Auto }
+        m.select(target)
+    }
+    true
+}
+
+pub fn Menu.show(mut m: Menu, name: str, time: f64) -> bool {
+    for page in [Page.Main, .Demos, .New, .Load, .Save, .Options] {
+        if page.name() == name { return m.open(page, time) }
+    }
+    false
+}
+
+pub fn Menu.preview(m: Menu) -> Preview {
+    if m.page == .Some(.New) {
+        let .Some(seed) = m.new_game.map_seed() else { return .Message("Type a seed to see its map") }
+        return .Map { seed, size: m.new_game.size }
+    }
+    if m.page != .Some(.Load) && m.page != .Some(.Save) { return .None }
+    let info = m.slots.get(m.selected)
+    if info.loadable() { return .Saved(m.selected) }
+    if m.page == .Some(.Save) && info.meta.is_none() { return .Current }
+    .Message(info.problem.clone() ?? "Empty slot")
+}
+
+/// Mark the current game as an art preview. Starting or loading a game resets the flag.
+pub fn Menu.preview_only(mut m: Menu) {
+    if m.session is .Some(s) {
+        m.session = .Some(Session { name: s.name.clone(), seed_text: s.seed_text.clone(), preview: true })
+    }
+}
+
+pub fn Menu.can_save(m: Menu) -> bool {
+    if m.session is .Some(s) { m.saving && !s.preview } else { false }
+}
+
+/// The frontend saves the previous session before starting, quitting, or
+/// replacing it with a successfully decoded manual slot.
+pub fn Menu.autosave_before(m: Menu, action: Action) -> bool {
+    if !m.can_save() { return false }
+    match action {
+        .Start(_) | .Quit => true
+        .Load(slot) => slot != .Auto
+        _ => false
+    }
+}
+
+pub fn Menu.tick_autosave(mut m: Menu, dt: f64, paused: bool) -> bool {
+    if m.mode() != .Play || paused || m.options.autosave == 0 || !m.can_save() { return false }
+    m.since_save += dt
+    if m.since_save < m.options.autosave.to_f64() * 60.0 { return false }
+    m.since_save = 0.0
+    true
+}
+
+pub fn Menu.started(mut m: Menu, launch: Launch) {
+    if launch.demo.is_none() { m.map_size = launch.size }
+    m.session = .Some(Session { name: launch.name.clone(), seed_text: launch.seed_text.clone() })
+    m.page = .None
+    m.since_save = 0.0
+}
+
+pub fn Menu.loaded(mut m: Menu, meta: contracts.SaveMeta, home: [f32; 2]) -> (Camera, u32) {
+    m.session = .Some(Session { name: meta.name.clone(), seed_text: meta.seed_text.clone() })
+    m.page = .None
+    m.since_save = 0.0
+    let pos = if meta.cam_x == 0.0 && meta.cam_y == 0.0 { home } else { [meta.cam_x, meta.cam_y] }
+    (Camera { x: pos[0], y: pos[1], zoom: meta.zoom.clamp(0.5, 3.5) }, std.num.clamp(meta.speed, 1, 16))
+}
+
+pub fn Menu.meta(m: Menu, world: sim.World, name: str, now: f64, camera: Camera, speed: u32) -> Option<contracts.SaveMeta> {
+    if !m.can_save() { return .None }
+    let .Some(s) = m.session else { return .None }
+    let label = if name.trim().is_empty() { s.name.clone() } else { name.trim() }
+    .Some(contracts.SaveMeta {
+        name: label, seed_text: s.seed_text.clone(), saved: now, cam_x: camera.x, cam_y: camera.y,
+        zoom: camera.zoom, speed, ..contracts.SaveMeta.from_world(world)
+    })
+}
+
+/// Acknowledge a successful write. Autosaving leaves the menu open.
+pub fn Menu.saved(mut m: Menu, slot: Slot, move meta: contracts.SaveMeta) {
+    if slot != .Auto {
+        if m.session is .Some(s) { m.session = .Some(Session { name: meta.name.clone(), seed_text: s.seed_text.clone() }) }
+        m.page = .None
+    }
+    m.slots.set(SlotInfo { slot, meta: .Some(meta) })
+}
+
+pub fn Menu.deleted(mut m: Menu, slot: Slot) {
+    m.slots.set(SlotInfo { slot })
+    m.confirm_delete = false
+    m.last_click = .None
+}
+
+priv fn Menu.enter(mut m: Menu, page: Page) -> Action {
+    match page {
+        .Main => {
+            if m.session.is_none() && m.slots.latest() is .Some(slot) { return .Load(slot) }
+        }
+        .New => {
+            if m.new_game.map_seed().is_some() {
+                let text = if m.new_game.random { m.new_game.seed.text.clone() } else { "" }
+                return .Start(Launch.new(text, m.new_game.size))
+            }
+        }
+        .Load => { if m.slots.get(m.selected).loadable() { return .Load(m.selected) } }
+        .Save => {
+            if m.session is .Some(s) && m.selected != .Auto {
+                if s.preview { m.error = .Some("Can't save: this is an art preview (--dig-stage)") }
+                else if m.saving {
+                    let name = if m.name.text.trim().is_empty() { s.name.clone() } else { m.name.text.trim() }
+                    return .Save { slot: m.selected, name }
+                }
+            }
+        }
+        _ => {}
+    }
+    .Stay
+}
+
+/// Apply keyboard or hit-tested input. Call started, loaded, saved or deleted
+/// after success. On failure keep the current page and set error.
+pub fn Menu.apply(mut m: Menu, control: Control, now: f64) -> Action {
+    let .Some(page) = m.page else { return .Stay }
+    let slots = page is .Save | .Load
+    match control {
+        .Open(p) => { let _ = m.open(p, now) }
+        .Back => {
+            if page != .Main { let _ = m.open(.Main, now) }
+            else if m.session.is_some() { m.page = .None }
+        }
+        .Resume if page == .Main && m.session.is_some() => { m.page = .None }
+        .Enter => return m.enter(page)
+        .Demo(sc) if page == .Demos => {
+            let launch = Launch.new("7", sim.DEFAULT_MAP_SIZE, .Some(sc))
+            launch.warmup = 3000
+            return .Start(launch)
+        }
+        .Random(on) if page == .New => { m.new_game.random = on }
+        .Size(size) if page == .New => {
+            for valid in sim.MAP_SIZES { if valid == size { m.new_game.size = size } }
+        }
+        .Roll if page == .New && m.new_game.random => { m.new_game.seed.text = "${random_seed(now)}" }
+        .CopySeed if page == .New && m.new_game.random => {
+            let text = m.new_game.seed.text.trim()
+            if !text.is_empty() {
+                m.new_game.copied = now
+                return .Copy(text)
+            }
+        }
+        .Select(slot) if slots => {
+            if slot == .Manual(0) || slot.index() > SLOTS || (page == .Save && slot == .Auto) { return .Stay }
+            let double = if m.last_click is .Some(last) { last.0 == slot && now - last.1 < 0.4 } else { false }
+            m.last_click = .Some((slot, now))
+            if m.selected != slot { m.select(slot) }
+            if double && page == .Load { return m.enter(page) }
+        }
+        .Up | .Down if slots => {
+            let lower: u64 = if page == .Save { 1 } else { 0 }
+            let i = m.selected.index()
+            if control == .Up && i > lower { m.select(Slot.at(i - 1)) }
+            if control == .Down && i < SLOTS { m.select(Slot.at(i + 1)) }
+        }
+        .Delete if page == .Load && m.saving && m.slots.get(m.selected).meta.is_some() => {
+            if m.confirm_delete { return .Delete(m.selected) }
+            m.confirm_delete = true
+        }
+        .Change { row, forward } if page == .Options => {
+            m.options.change(row, forward)
+            return .OptionsChanged(m.options)
+        }
+        .Quit => return .Quit
+        _ => {}
+    }
+    .Stay
+}

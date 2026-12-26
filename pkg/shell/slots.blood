@@ -1,0 +1,99 @@
+/// The frontend reads the nine keys and supplies bytes for occupied slots.
+namespace shell
+
+pub const SLOTS: u64 = 8
+
+@derive(Copy, Eq, Show)
+pub enum Slot { Auto, Manual { number: u64 } }
+
+pub fn Slot.index(slot: Slot) -> u64 { match slot { .Auto => 0, .Manual(n) => n } }
+
+pub fn Slot.at(i: u64) -> Slot requires i <= SLOTS { if i == 0 { .Auto } else { .Manual(i) } }
+
+pub fn Slot.key(slot: Slot) -> str { match slot { .Auto => "autosave.sav", .Manual(n) => "slot$n.sav" } }
+
+pub fn Slot.label(slot: Slot) -> str { match slot { .Auto => "Autosave", .Manual(n) => "Slot $n" } }
+
+pub struct SlotInfo {
+    pub slot: Slot
+    pub meta: Option<contracts.SaveMeta> = .None
+    pub problem: Option<str> = .None
+}
+
+pub fn SlotInfo.loadable(info: SlotInfo) -> bool { info.meta.is_some() && info.problem.is_none() }
+
+/// Only inspect the save description and world format. Full decoding is deferred to load.
+pub fn SlotInfo.read(slot: Slot, bytes: [u8]) -> SlotInfo {
+    let .Some(meta) = contracts.peek_save(bytes) else {
+        return SlotInfo { slot, meta: .Some(contracts.SaveMeta { name: "(unreadable)" }), problem: .Some("not a Roadfolk save") }
+    }
+    let offset: u64 = 0
+    while offset < bytes.len() && bytes[offset] != 0 { offset += 1 }
+    let problem: Option<str> = match sim.save_format_of(bytes[offset + 1..]) {
+        .Some(v) if v == sim.SAVE_FORMAT => .None
+        .Some(v) => .Some(sim.LoadError.Version(v).message())
+        .None => .Some("the save is damaged")
+    }
+    SlotInfo { slot, meta: .Some(meta), problem }
+}
+
+pub fn ago(saved: f64, now: f64) -> str {
+    let s = (now - saved).max(0.0)
+    if s < 60.0 { "just now" }
+    else if s < 3600.0 { "${(s / 60.0).to_u64()} min ago" }
+    else if s < 86400.0 { "${(s / 3600.0).to_u64()} h ago" }
+    else if s < 172800.0 { "yesterday" }
+    else { "${(s / 86400.0).to_u64()} days ago" }
+}
+
+pub fn SlotInfo.lines(info: SlotInfo, now: f64) -> (str, str) {
+    let label = info.slot.label()
+    let .Some(m) = info.meta else { return (label, "Empty") }
+    let detail = if info.problem is .Some(error) { error.clone() } else {
+        "Seed ${m.seed_label()}  ·  ${m.map_w} × ${m.map_h}  ·  ${contracts.game_time(m.tick)} played  ·  ${m.buildings} buildings  ·  ${ago(m.saved, now)}"
+    }
+    ("$label  ·  ${m.name}", detail)
+}
+
+pub struct SlotIndex { priv entries: Vec<SlotInfo> }
+
+pub fn SlotIndex.new() -> SlotIndex {
+    let entries: Vec<SlotInfo> = []
+    for i in 0..=SLOTS { entries.push(SlotInfo { slot: Slot.at(i) }) }
+    SlotIndex { entries }
+}
+
+pub fn SlotIndex.set(mut slots: SlotIndex, move info: SlotInfo) {
+    let i = info.slot.index()
+    slots.entries[i] = info
+}
+
+pub fn SlotIndex.get(slots: SlotIndex, slot: Slot) -> view SlotInfo { slots.entries[slot.index()] }
+
+/// Order floating-point timestamps like Rust total_cmp, including signed zero.
+priv fn timestamp(info: SlotInfo) -> u64 {
+    let .Some(m) = info.meta else { return 0 }
+    let bits = m.saved.to_bits()
+    let sign: u64 = 0x8000000000000000
+    if bits < sign { bits ^ sign } else { bits ^ std.u64.MAX }
+}
+
+/// Continue and Load pick the last slot on a tie. Never reorder the visible list.
+pub fn SlotIndex.newest_first(slots: SlotIndex) -> Vec<Slot> {
+    let order: Vec<Slot> = []
+    for info in slots.entries { if info.loadable() { order.push(info.slot) } }
+    order.sort_by { a, b => Ord.cmp((timestamp(slots.get(b)), b.index()), (timestamp(slots.get(a)), a.index())) }
+    order
+}
+
+pub fn SlotIndex.latest(slots: SlotIndex) -> Option<Slot> { slots.newest_first().get_cloned(0) }
+
+/// Prefer the first empty manual slot, then the oldest (first on a tie).
+pub fn SlotIndex.save_target(slots: SlotIndex) -> Slot {
+    let oldest: u64 = 1
+    for i in 1..=SLOTS {
+        if slots.entries[i].meta.is_none() { return Slot.at(i) }
+        if timestamp(slots.entries[i]) < timestamp(slots.entries[oldest]) { oldest = i }
+    }
+    Slot.at(oldest)
+}

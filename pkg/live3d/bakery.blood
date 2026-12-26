@@ -1,0 +1,204 @@
+namespace live3d
+
+// The bakery: a plastered cottage on a stone plinth, with dressed stone corners, under a
+// tiled gable roof with a stone chimney, and a domed bread oven built against its
+// front-right wall, as in the painting it replaces.
+//
+// What it shows follows what it does (flour and water in, bread out): flour sacks by the
+// window, a water barrel by the steps, loaves baking in the glowing mouth of the oven and a
+// basket of finished loaves in front of it. The door is shut; no bread lies about anywhere a
+// baker would not put it.
+// The house, in model units around the node.
+priv const X0: f32 = -5.0
+
+priv const X1: f32 = 5.8
+
+priv const Y0: f32 = -7.7
+
+priv const Y1: f32 = 1.6
+
+/// The oven's centre and radius, and the height of its hearth.
+priv const OVEN: math.Vec2 = math.Vec2.new(-0.6, 4.62)
+
+priv const OVEN_R: f32 = 3.15
+
+priv const HEARTH: f32 = 2.5
+
+priv const SACKS: u64 = 4
+
+pub fn bakery_phase(flour: u32) -> f32 {
+    (std.num.min(flour, SACKS.to_u32()).to_f32() + 0.5) / (SACKS + 1).to_f32()
+}
+
+pub fn bakery() -> Model {
+    // The map shares sun and sky maps across poses, and both views share a
+    // ground shadow. Only the permanent rack can cast into those maps.
+    let m = bakery_build(0)
+    m.poses = generate_range(0, SACKS + 1, { n => bakery_build(n).geo })
+    m
+}
+
+priv fn bakery_build(flour: u64) -> Model {
+    let g = Geo.new()
+    let rng = Rng.new(0xBA4E)
+    let front = Frame.new(math.Vec3.new(X1, Y0, 0.0), math.Vec3.Y, math.Vec3.X)
+    let side = Frame.new(math.Vec3.new(X1, Y1, 0.0), math.Vec3.X.neg(), math.Vec3.Y)
+    let back = Frame.new(math.Vec3.new(X0, Y1, 0.0), math.Vec3.Y.neg(), math.Vec3.X.neg())
+    let rear = Frame.new(math.Vec3.new(X0, Y0, 0.0), math.Vec3.X, math.Vec3.Y.neg())
+    let (wide, deep) = (Y1 - Y0, X1 - X0)
+    // The front: a serving hatch, then the arched door up two steps beside the oven.
+    let window = Hole { u: (1.28, 4.04), z: (2.86, 5.64) }
+    let (door_u, door_z) = (5.3f32, 1.65f32)
+    let door = arched_hole(door_u, door_z, DOOR_W, DOOR_H)
+    // The back two walls, which the map never shows: the walk goes round.
+    let back_holes: Vec<Hole> = back_wall(wide, (3.0, 5.5), .None)
+    let rear_holes: Vec<Hole> = back_wall(deep, (3.0, 5.5), .Some(0.3))
+    let walls: [(Frame, f32, Vec<Hole>); 4] = [(front, wide, [window, door]), (side, deep, []), (back, wide, back_holes.clone()), (rear, deep, rear_holes.clone())]
+    masonry(mut g, mut rng, walls, (0.0, PLINTH * 0.7), .Limestone)
+    quoins(mut g, mut rng, walls, (PLINTH * 0.7, EAVE - 0.55), .Limestone)
+    for (f, len, holes) in walls {
+        // A stone plinth, cream plaster above, dressed stone up the corners.
+        plaster(mut g, mut rng, f, len, (PLINTH * 0.7, EAVE - 0.5), holes)
+        // Oak wall plate under the eaves.
+        f.boxed(mut g, .Oak, jitter(mut rng, 0.04), (-0.05, len + 0.05), (EAVE - 0.55, EAVE), (-WALL, 0.14), BEVEL)
+    }
+    dress(mut g, mut rng, back, back_holes, true)
+    dress(mut g, mut rng, rear, rear_holes, true)
+    // An open serving hatch, with the baker behind the cooling shelf.
+    let (u, z) = (window.u.0, window.z.0)
+    let (w, h) = (window.u.1 - u, window.z.1 - z)
+    frame(mut g, front, u, z, w, h, false)
+    room(mut g, front, u, z, w, h)
+    g.station = .Some(Station { at: front.at(u + 1.34, z - 2.32, -0.30), outward: front.n })
+    let bread = Rng.new(0xB0A7)
+    front.boxed(mut g, .Plank, 1.0, (u - 0.08, u + w + 0.08), (z - 0.12, z + 0.1), (-1.1, 0.32), 0.04)
+    for centre in [u + 0.58, u + 1.38, u + 2.18] {
+        loaf(mut g, mut bread, .Bread, front.at(centre, z + 0.12, -0.08), math.Vec3.X, 0.93, 0.37)
+    }
+    arched_door(mut g, mut rng, front, door_u, door_z, DOOR_W, DOOR_H, PLINTH * 0.7)
+    steps(mut g, mut rng, front, door_u - 0.6, door_u + DOOR_W + 0.6, 3, door_z / 3.0, 0.72)
+    awning(mut g, mut rng, front, (door_u - 0.8, door_u + DOOR_W + 0.8), door_z + DOOR_H + 0.5, 1.7, 0.8)
+    // Roof: ridge along y, so the long slope faces the front-left; the chimney near the
+    // right-hand end of the ridge.
+    let roof = Gable {
+        centre: math.Vec2.new((X0 + X1) * 0.5, (Y0 + Y1) * 0.5),
+        ridge: math.Vec3.Y,
+        half_len: wide * 0.5,
+        half_span: deep * 0.5,
+        eave: EAVE,
+        tile: .Tile,
+    }
+    roof.build(mut g, mut rng)
+    roof.gable_end(mut g, mut rng, 1.0)
+    roof.gable_end(mut g, mut rng, -1.0)
+    let ridge: f32 = roof.ridge_z()
+    let smoke = chimney(mut g, mut rng, math.Vec2.new((X0 + X1) * 0.5, -1.0), ridge - 2.0, ridge + 2.2, 2.1, .Limestone)
+    let mouth = oven(mut g, mut rng)
+    // Flour by the window, water by the steps, bread out by the oven.
+    // A stepped rack keeps the flour off damp ground. Use a separate stream so
+    // delivering a sack never rearranges the loaves, barrel staves or garden.
+    let cloth = Rng.new(0xF10A)
+    for (x, h) in [(5.86f32, 0.88f32), (6.95f32, 0.33f32)] {
+        for y in [-7.36f32, -4.58] {
+            block(mut g, .Oak, 0.85, math.Vec3.new(x, y, 0.0), math.Vec3.new(x + 1.08, y + 0.27, h - 0.18), 0.04)
+        }
+        block(mut g, .Plank, 1.0, math.Vec3.new(x, -7.55, h - 0.18), math.Vec3.new(x + 1.09, -4.08, h), 0.05)
+    }
+    let slots: [(f32, f32, f32); 4] = [(6.42, -6.84, 0.88), (6.42, -5.23, 0.88), (7.47, -6.48, 0.33), (7.47, -4.84, 0.33)]
+    for (x, y, z) in slots[..flour] {
+        sack(mut g, mut cloth, math.Vec3.new(x, y, z), 0.57, 1.65)
+    }
+    barrel(mut g, mut rng, math.Vec3.new(7.1, 3.4, 0.0), 0.95, 2.4, .Water)
+    bread_basket(mut g, mut rng, math.Vec3.new(5.4, 5.8, 0.0), 1.6)
+    verge(mut g, mut rng, math.Vec2.new(-4.4, 3.2), 1.53)
+    verge(mut g, mut rng, math.Vec2.new(-4.45, 5.0), 0.88)
+    verge(mut g, mut rng, math.Vec2.new(3.2, 2.3), 0.91)
+    verge(mut g, mut rng, math.Vec2.new(-5.9, -6.3), 1.35)
+    Model {
+        geo: g, footprint: .Some(.Medium),
+        emitters: [(.Smoke, smoke), (.Glow, mouth)],
+        spin: .None,
+        lamp: .Some((mouth.add(math.Vec3.Z.scale(0.25)), 0.58)),
+    }
+}
+
+/// The domed oven on a ring of stone blocks, its arched brick mouth turned to the front with
+/// loaves baking inside, and a clay flue on top. Returns the mouth (for the glow).
+priv fn oven(mut g: Geo, mut rng: Rng) -> math.Vec3 {
+    let c = OVEN.extend(0.0)
+    // Base: courses of whole blocks round a ring, then the hearth: a rim of slabs and its floor.
+    let rim: f32 = HEARTH - 0.3
+    let round: f32 = OVEN_R + 0.14
+    let beds: [(f32, f32); 4] = map4([0.0f32, 1.0, 2.0, 3.0], { k => (round, rim * k / 3.0) })
+    let stone: (Mat, f32) = (.Limestone, 1.0)
+    rings(mut g, mut rng, stone, c, beds, [14u64; 3], 0.8, HEARTH, { _ => 0.0 })
+    let across: (f32, f32) = (OVEN_R - 0.6, OVEN_R + 0.24)
+    coping(mut g, mut rng, stone, c, across, (rim, HEARTH), 15)
+    let floor = c.add(math.Vec3.Z.scale((HEARTH - 0.06)))
+    disc(mut g, .Limestone, 0.95, floor, math.Vec3.Z, OVEN_R, 32)
+    // The dome, a little taller than round, with a lip at its foot, and the mouth cut out of
+    // its lower part (turned towards the front).
+    let r: f32 = OVEN_R - 0.2
+    let h: f32 = 3.8
+    let foot: f32 = HEARTH + 0.25
+    let m = unit3(math.Vec3.new(1.0, 0.55, 0.0))
+    let t = math.Vec3.new(-m.y, m.x, 0.0)
+    let arch_r: f32 = 1.5
+    let ring: f32 = 0.72
+    let s_cut = std.f32.pow(((arch_r + 0.05) / h), 1.0 / 1.1).asin()
+    let lower: Vec<(f32, f32)> = [(r + 0.1, HEARTH), (r + 0.1, foot - 0.03), (r, foot)]
+    append(mut lower, generate_range(1, 4 + 1, { i => oven_dome(s_cut * i.to_f32() / 4.0, r, foot, h) }))
+    let upper: Vec<(f32, f32)> = generate_range(0, 10 + 1, { i => oven_dome(s_cut + (std.f32.PI * 0.5 - s_cut) * i.to_f32() / 10.0, r, foot, h) })
+    let (facing, gap) = (m.y.atan2(m.x), ((arch_r + 0.05f32) / r).asin())
+    g.one_part({ g =>
+        lathe_arc(mut g, .Clay, 1.0, c, math.Vec3.Z, lower, 30, facing + gap, facing - gap + std.f32.TAU)
+        lathe(mut g, .Clay, 1.0, c, math.Vec3.Z, upper, 36)
+    })
+    // The chamber inside, dark, with the fire at the back and loaves on the hearth.
+    let inner: f32 = r - 0.35
+    // The hearth floor glows with the heat.
+    disc(mut g, .Ember, 0.62, c.add(math.Vec3.Z.scale(foot)), math.Vec3.Z, inner, 24)
+    // Open towards the mouth as well, or its front face would hide what is inside.
+    let inner_gap = std.f32.min(((arch_r + 0.05) / inner), 1.0).asin()
+    let chamber: [(f32, f32); 4] = [(inner, HEARTH + 0.01), (inner, foot + 1.0), (inner * 0.6, foot + 2.5), (0.0, foot + 2.9)]
+    lathe_arc(mut g, .Void, 1.0, c, math.Vec3.Z, chamber, 24, facing + inner_gap, facing - inner_gap + std.f32.TAU)
+    cuboid(
+        mut g,
+        .Ember,
+        1.0,
+        c.sub(m.scale(0.6)).sub(t.scale(1.1)).add(math.Vec3.Z.scale(foot)),
+        m.scale(1.0),
+        t.scale(2.2),
+        math.Vec3.Z.scale(0.3),
+        0.08,
+    )
+    for i in 0..[-0.75f32, 0.05, 0.8].len() {
+        let s = [-0.75f32, 0.05, 0.8][i]
+        let dir = unit3((t.scale((0.9 + 0.1 * i.to_f32())).add(m.scale(0.3))))
+        loaf(
+            mut g,
+            mut rng,
+            .HotBread,
+            c.add(m.scale((r - 0.95 - 0.3 * (i % 2).to_f32()))).add(t.scale(s)).add(math.Vec3.Z.scale(foot)),
+            dir,
+            0.9,
+            0.36,
+        )
+    }
+    // Mouth: a stone arch round the opening, standing proud of the dome.
+    let base = c.add(m.scale((r - 0.5))).add(math.Vec3.Z.scale(foot))
+    let mouth = Arch { opening: (-arch_r, 0.0, 2.0 * arch_r, arch_r), ring, mat: .Limestone, proud: 0.7, depth: 1.15, over: .None }
+    mouth.lay(mut g, mut rng, Frame.new(base, t, m))
+    // A stone ledge under the mouth to draw the loaves out onto.
+    let ledge = base.add(m.scale(0.55)).sub(t.scale(1.6)).sub(math.Vec3.Z.scale(0.4))
+    cuboid(mut g, .Limestone, 1.0, ledge, m.scale(0.75), t.scale(3.2), math.Vec3.Z.scale(0.4), BEVEL)
+    // Flue: a clay pot on the crown of the dome.
+    let top = c.add(math.Vec3.Z.scale((HEARTH + 0.25 + h - 0.15)))
+    lathe(mut g, .Clay, 0.95, top, math.Vec3.Z, [(0.7, 0.0), (0.62, 0.7), (0.72, 0.75), (0.72, 0.95), (0.45, 0.95), (0.45, 0.5)], 16)
+    disc(mut g, .Void, 1.0, top.add(math.Vec3.Z.scale(0.6)), math.Vec3.Z, 0.45, 12)
+    base.add(m.scale(0.2)).add(math.Vec3.Z.scale(0.4))
+}
+
+priv fn oven_dome(s: f32, r: f32, foot: f32, h: f32) -> (f32, f32) {
+    (r * std.f32.pow(std.f32.max(s.cos(), 0.0), 0.9), foot + h * std.f32.pow(std.f32.max(s.sin(), 0.0), 1.1))
+}

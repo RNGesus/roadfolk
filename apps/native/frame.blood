@@ -1,0 +1,159 @@
+/// A frame worked out in full before any of it is drawn: plain vertices, ready for a `RenderSink`.
+/// Everything here keeps its memory from frame to frame.
+namespace native
+
+/// A working mill in view. It turns, so it is rendered anew for every frame, and `Studio.turn_mills`
+/// then says where its picture and shadow are.
+@derive(Copy)
+pub struct MillShot {
+    /// The building's id.
+    pub building: u32
+    pub node: math.Vec2
+    /// Of the sails, in radians.
+    pub angle: f32
+    /// `sunlight.condition`.
+    pub condition: math.Vec4
+    /// The first vertices of its two quads, in `Frame.sprites` and `Frame.shadows`.
+    pub body: u64
+    pub shadow: u64
+}
+
+pub struct Frame {
+    pub view: scene.View
+    /// The sun over the map, and over the models.
+    pub light: scene.Light
+    pub sun: sunlight.Light
+    /// Seconds, for the water and clouds.
+    pub time: f32 = 0.0
+
+    /// Flat on the ground under the roads: hints, yards and the soil of fields.
+    pub under: Batch
+    /// Over the roads: the one to be.
+    pub plan: Batch
+    /// White silhouettes and ground shadows, for the shadow layer.
+    pub shadows: Batch
+    /// Everything that stands on the ground, back to front.
+    pub sprites: Batch
+    pub mills: Vec<MillShot> = []
+
+    /// On foot: what the scene wants drawn, in its order, and the same as few draw calls. The map's
+    /// batches are empty then.
+    pub walk: Option<walk.WalkFrame> = .None
+    pub runs: Vec<Run> = []
+    /// Billboards, smoke and whatever else is made anew for every frame.
+    pub vertices: Vec<platform.LitVertex> = []
+    pub indices: Vec<u16> = []
+
+    pub hud: Batch
+
+    // Scratch space.
+    priv items: Vec<scene.DrawItem> = []
+    priv shapes: scene.Mesh
+    priv words: std.bytes.Bytes
+    priv labels: Vec<Rect> = []
+    priv slots: Vec<BillSlot> = []
+    priv puffs: Vec<fx.Draw> = []
+    /// The portals and seals standing now, and what they were worked out for.
+    priv portals: Vec<live3d.PortalMarker> = []
+    priv portals_of: Option<(u32, u64)> = .None
+}
+
+pub fn Frame.new() -> Frame {
+    Frame {
+        view: scene.View { screen_w: 1.0, screen_h: 1.0 }
+        light: scene.Light.at(0)
+        sun: sunlight.Light.at(0)
+        under: Batch {}
+        plan: Batch {}
+        shadows: Batch {}
+        sprites: Batch {}
+        hud: Batch {}
+        shapes: scene.Mesh.new()
+        words: std.bytes.Bytes.new()
+    }
+}
+
+/// Works out the picture of `g` as it is now, without the HUD.
+pub fn Frame.prepare(mut f: Frame, mut g: Game, art: Art, life: Life) {
+    f.view = g.view
+    f.light = scene.Light.at(g.world.tick)
+    f.sun = sunlight.Light.at(g.world.tick)
+    f.time = g.time.to_f32()
+    f.under.clear()
+    f.plan.clear()
+    f.shadows.clear()
+    f.sprites.clear()
+    f.hud.clear()
+    f.mills.clear()
+    f.runs.clear()
+    f.vertices.clear()
+    f.indices.clear()
+    f.walk = .None
+    if g.on_foot {
+        f.add_walk(g.walk_frame())
+        return
+    }
+    f.add_hints(g)
+    f.add_yards(g, art)
+    f.add_settlement(g, art, life)
+    f.add_ghost(g, art)
+}
+
+/// Shows the game on a `RenderSink`, handing over what stays there only when it has changed.
+pub struct Presenter {
+    pub art: Art
+    pub frame: Frame
+    pub life: Life = Life {}
+    /// `Game.map_revision` of the world `life` is about.
+    priv lives_in: Option<u32> = .None
+    /// `Game.map_revision`, `scene.road_revision` and `App.chart_revision` of what the sink has.
+    priv terrain_shown: Option<u32> = .None
+    priv roads_shown: Option<u64> = .None
+    priv chart_shown: u32 = 0
+}
+
+pub fn Presenter.new(move art: Art) -> Presenter { Presenter { art, frame: Frame.new() } }
+
+/// Works out the whole picture: the settlement from above or on foot, the HUD or the menu.
+pub fn Presenter.prepare(mut p: Presenter, mut app: App) needs { SaveStore, Clock } {
+    if p.lives_in != .Some(app.game.map_revision) {
+        p.life.clear()
+        p.lives_in = .Some(app.game.map_revision)
+    }
+    if !app.game.on_foot { p.life.advance(app.game, p.art) }
+    p.frame.prepare(mut app.game, p.art, p.life)
+    p.frame.add_app(app, p.art)
+}
+
+/// Draws what `prepare` worked out.
+pub fn Presenter.show(mut p: Presenter, app: App) needs { RenderSink } fails { platform.Error } {
+    let g: view Game = app.game
+    if !g.on_foot { p.show_ground(g)? }
+    if p.chart_shown != app.chart_revision && app.chart() is .Some(c) {
+        RenderSink.set_chart(c.width, c.height, c.land)?
+        p.chart_shown = app.chart_revision
+    }
+    RenderSink.draw(p.frame)?
+}
+
+priv fn Presenter.show_ground(mut p: Presenter, g: Game) needs { RenderSink } fails { platform.Error } {
+    if p.terrain_shown != .Some(g.map_revision) {
+        let mesh = scene.build_terrain(g.world.map, g.node_pos)
+        RenderSink.set_terrain([lit(v) for v in mesh.vertices], mesh.indices)?
+        p.terrain_shown = .Some(g.map_revision)
+        // Another map's roads may happen to have the same revision.
+        p.roads_shown = .None
+    }
+    let revision = scene.road_revision(g.world)
+    if p.roads_shown != .Some(revision) {
+        let mesh = scene.build_road_mesh(g.world, g.node_pos, g.view.z())
+        let white = solid_texel()
+        RenderSink.set_roads([plain_vertex(v, white) for v in mesh.vertices], mesh.indices)?
+        p.roads_shown = .Some(revision)
+    }
+}
+
+@inline
+pub fn lit(v: scene.SceneLitVertex) -> platform.LitVertex {
+    platform.LitVertex { x: v.x, y: v.y, z: v.z, u: v.u, v: v.v, r: v.r, g: v.g, b: v.b, a: v.a, nx: v.nx, ny: v.ny, nz: v.nz, nw: v.nw }
+}

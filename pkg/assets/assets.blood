@@ -1,0 +1,74 @@
+/// The game's art as plain data: PNGs decoded to RGBA, which picture stands for what and where it
+/// goes on screen (`sprites.blood`), the pixel-art atlases (`atlas.blood`) and a small built-in font
+/// (`font.blood`). Uploading and drawing are up to each frontend.
+namespace assets
+
+/// Straight (not premultiplied) RGBA8, row by row from the top.
+pub struct DecodedImage {
+    pub width: u32
+    pub height: u32
+    pub rgba: Vec<u8>
+}
+
+/// Art that is missing or can't be decoded.
+@derive(Eq, Show)
+pub struct Error {
+    pub path: str
+    pub why: str
+}
+
+pub fn Error.message(e: Error) -> str { "${e.path}: ${e.why}" }
+
+/// `path` is only for the error.
+pub fn decode_png(bytes: [u8], path: str) -> DecodedImage fails { Error } {
+    let img = image.decode(bytes, image.Caps.default()) catch { e => fail Error { path: path.clone(), why: "can't decode it ($e)" } }
+    DecodedImage { width: img.w, height: img.h, rgba: img.pixels }
+}
+
+pub fn load_image(path: str) -> DecodedImage needs { std.sys.Fs } fails { Error } {
+    let bytes = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => fail Error { path: path.clone(), why: "can't read it" } }
+    decode_png(bytes, path)?
+}
+
+/// The repository's `assets` folder, from the repository root or from `blood/`.
+pub fn find_assets_root() -> str needs { std.sys.Fs } fails { Error } {
+    for root in ["assets", "../assets"] {
+        // Look inside: a package folder may be called `assets` too.
+        if std.sys.Fs.exists("$root/$WARES_FILE") ?? false { return root.clone() }
+    }
+    fail Error { path: "assets", why: "not found here or in the parent folder; run from the repository or its blood/ folder" }
+}
+
+/// Everything a frontend uploads.
+pub struct Assets {
+    /// By `Picture.index()`.
+    pub pictures: Vec<DecodedImage>
+    pub settlers: DecodedImage
+    pub animals: DecodedImage
+    pub wares: DecodedImage
+    pub font: DecodedImage
+}
+
+pub const SETTLERS_FILE: str = "walk-settlers.png"
+pub const ANIMALS_FILE: str = "walk-animals.png"
+pub const WARES_FILE: str = "wares.png"
+
+/// Loads all the art under `root` (see `find_assets_root`).
+pub fn load_assets(root: str) -> Assets needs { std.sys.Fs } fails { Error } {
+    let pictures: Vec<DecodedImage> = Vec.with_capacity(PICTURE_COUNT)
+    for p in PICTURES { pictures.push(load_image("$root/${p.path()}")?) }
+    Assets {
+        pictures
+        settlers: load_atlas(root, SETTLERS_FILE, SETTLERS_W, SETTLERS_H)?
+        animals: load_atlas(root, ANIMALS_FILE, ANIMALS_W, ANIMALS_H)?
+        wares: load_atlas(root, WARES_FILE, WARES_W, WARES_H)?
+        font: build_font_atlas()
+    }
+}
+
+/// The cells' places are fixed, so an atlas of another size would draw garbage.
+priv fn load_atlas(root: str, file: str, w: u32, h: u32) -> DecodedImage needs { std.sys.Fs } fails { Error } {
+    let img = load_image("$root/$file")?
+    if img.width != w || img.height != h { fail Error { path: "$root/$file", why: "${img.width}x${img.height} pixels instead of ${w}x$h" } }
+    img
+}

@@ -112,10 +112,10 @@ class WasmDeliveryTest(unittest.TestCase):
         # DevServer captures the directory at startup. Recreate its contents for each case.
         self.root.mkdir()
         self.addCleanup(shutil.rmtree, self.root)
-        wasm = self.root / "roadfolk.wasm"
+        wasm = self.root / "native.wasm"
         wasm.write_bytes(self.raw)
-        write_gzip(wasm, self.root / "roadfolk.wasm.gz")
-        self.compressed = (self.root / "roadfolk.wasm.gz").read_bytes()
+        write_gzip(wasm, self.root / "native.wasm.gz")
+        self.compressed = (self.root / "native.wasm.gz").read_bytes()
         self.tune.write_text("test.size = 1\n")
 
     def request(self, method, path, accept=None):
@@ -132,7 +132,7 @@ class WasmDeliveryTest(unittest.TestCase):
         for method in ("GET", "HEAD"):
             for accept in ("gzip", "br, gzip;q=0.5", "GZIP"):
                 with self.subTest(method=method, accept=accept):
-                    status, headers, body = self.request(method, "/roadfolk.wasm?v=123", accept)
+                    status, headers, body = self.request(method, "/native.wasm?v=123", accept)
                     self.assertEqual(status, 200)
                     self.assertEqual(headers.get("content-type"), "application/wasm")
                     self.assertEqual(headers.get("content-encoding"), "gzip")
@@ -147,30 +147,35 @@ class WasmDeliveryTest(unittest.TestCase):
     def test_raw_fallback_for_other_clients_and_q_zero(self):
         for accept in (None, "", "identity", "br", "gzip;q=0", "gzip; q=0.0", "br, gzip;q=0"):
             with self.subTest(accept=accept):
-                status, headers, body = self.request("GET", "/roadfolk.wasm?v=9", accept)
+                status, headers, body = self.request("GET", "/native.wasm?v=9", accept)
                 self.assertEqual(status, 200)
                 self.assertEqual(headers.get("content-type"), "application/wasm")
                 self.assertNotIn("content-encoding", headers)
                 self.assertEqual(headers.get("content-length"), str(len(self.raw)))
                 self.assertEqual(headers.get("vary"), "Accept-Encoding")
                 self.assertEqual(body, self.raw)
-        status, headers, body = self.request("HEAD", "/roadfolk.wasm", "gzip;q=0")
+        status, headers, body = self.request("HEAD", "/native.wasm", "gzip;q=0")
         self.assertEqual(status, 200)
         self.assertNotIn("content-encoding", headers)
         self.assertEqual(headers.get("content-length"), str(len(self.raw)))
         self.assertEqual(body, b"")
 
     def test_missing_gzip_sidecar_falls_back_to_raw(self):
-        (self.root / "roadfolk.wasm.gz").unlink()
+        (self.root / "native.wasm.gz").unlink()
         for method in ("GET", "HEAD"):
             with self.subTest(method=method):
-                status, headers, body = self.request(method, "/roadfolk.wasm", "gzip")
+                status, headers, body = self.request(method, "/native.wasm", "gzip")
                 self.assertEqual(status, 200)
                 self.assertEqual(headers.get("content-type"), "application/wasm")
                 self.assertNotIn("content-encoding", headers)
                 self.assertEqual(headers.get("content-length"), str(len(self.raw)))
                 self.assertEqual(headers.get("vary"), "Accept-Encoding")
                 self.assertEqual(body, self.raw if method == "GET" else b"")
+
+    def test_tuning_page_and_live_asset(self):
+        (self.root / "tune.html").write_text("tuning")
+        self.assertEqual(self.request("GET", "/tune")[2], b"tuning")
+        self.assertEqual(self.request("GET", "/assets/tune.txt")[2], b"test.size = 1\n")
 
     def test_tuning_route_is_not_rewritten(self):
         status, headers, body = self.request("GET", "/tune.txt?x=1", "gzip")
@@ -185,7 +190,7 @@ class WasmBuildTest(unittest.TestCase):
     def test_gzip_is_deterministic_and_round_trips(self):
         with tempfile.TemporaryDirectory() as name:
             root = Path(name)
-            source = root / "roadfolk.wasm"
+            source = root / "native.wasm"
             raw = b"\x00asm" + bytes(range(256)) * 20
             source.write_bytes(raw)
             first, second = root / "first.gz", root / "second.gz"
@@ -203,27 +208,30 @@ class WasmBuildTest(unittest.TestCase):
             (repo / "web" / "index.html").write_text("new page")
             (repo / "assets").mkdir()
             (repo / "assets" / "icon.svg").write_text("<svg/>")
-            gl = tmp / "gl.js"
-            gl.write_text("// gl")
-            artifact = tmp / "roadfolk.wasm"
+            paintings = Path("assets/buildings/sprites/illustrated")
+            (repo / paintings).mkdir(parents=True)
+            (repo / paintings / "well.png").write_bytes(b"painting")
             new_raw = b"\x00asm new build" * 50
-            artifact.write_bytes(new_raw)
+
+            def compile_wasm(cmd, **kwargs):
+                self.assertEqual(cmd[:-1], ["blood", "build", "nativeweb", "--target",
+                                "wasm32-unknown-unknown", "--emit", "cdylib", "--release", "-o"])
+                Path(cmd[-1]).write_bytes(new_raw)
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+
             out = tmp / "out"
             out.mkdir()
             old_raw, old_gz = b"old wasm", b"old gzip"
-            (out / "roadfolk.wasm").write_bytes(old_raw)
-            (out / "roadfolk.wasm.gz").write_bytes(old_gz)
-            builds = object.__new__(Builds)
-            builds.gl_js = gl
-            builds.wasm = artifact
-            builds.state = {"id": "old", "ok": True, "building": False, "error": None}
+            (out / "native.wasm").write_bytes(old_raw)
+            (out / "native.wasm.gz").write_bytes(old_gz)
             globals_ = Builds.build.__globals__
             with patch.dict(globals_, OUT=out, ROOT=repo):
+                builds = Builds()
                 with patch("subprocess.run") as run:
                     run.return_value = subprocess.CompletedProcess([], 1, "", "error: nope")
                     self.assertFalse(builds.build())
-                self.assertEqual((out / "roadfolk.wasm").read_bytes(), old_raw)
-                self.assertEqual((out / "roadfolk.wasm.gz").read_bytes(), old_gz)
+                self.assertEqual((out / "native.wasm").read_bytes(), old_raw)
+                self.assertEqual((out / "native.wasm.gz").read_bytes(), old_gz)
                 self.assertFalse(builds.state["ok"])
 
                 def fail_gzip(source, destination):
@@ -231,31 +239,33 @@ class WasmBuildTest(unittest.TestCase):
 
                 with patch.dict(globals_, write_gzip=fail_gzip):
                     with patch("subprocess.run") as run:
-                        run.return_value = subprocess.CompletedProcess([], 0, "", "")
+                        run.side_effect = compile_wasm
                         self.assertFalse(builds.build())
-                self.assertEqual((out / "roadfolk.wasm").read_bytes(), old_raw)
-                self.assertEqual((out / "roadfolk.wasm.gz").read_bytes(), old_gz)
+                self.assertEqual((out / "native.wasm").read_bytes(), old_raw)
+                self.assertEqual((out / "native.wasm.gz").read_bytes(), old_gz)
                 self.assertFalse(builds.state["ok"])
 
                 with patch("subprocess.run") as run:
-                    run.return_value = subprocess.CompletedProcess([], 0, "", "")
+                    run.side_effect = compile_wasm
                     self.assertTrue(builds.build())
-                self.assertEqual((out / "roadfolk.wasm").read_bytes(), new_raw)
-                self.assertEqual(gzip.decompress((out / "roadfolk.wasm.gz").read_bytes()), new_raw)
+                self.assertEqual((out / "native.wasm").read_bytes(), new_raw)
+                self.assertEqual(gzip.decompress((out / "native.wasm.gz").read_bytes()), new_raw)
+                self.assertEqual((out / "assets/icon.svg").read_text(), "<svg/>")
+                self.assertEqual((out / "index.html").read_text(), "new page")
+                # ?lineup fetches these.
+                self.assertEqual((out / paintings / "well.png").read_bytes(), b"painting")
                 self.assertFalse(list(out.glob("*.tmp")))
 
 
 class WatchedFilesTest(unittest.TestCase):
-    def test_watched_includes_embedded_assets_and_miniquad_but_not_tune(self):
+    def test_watched_includes_blood_workspace_web_and_assets_but_not_tune(self):
         root = web_dev["ROOT"]
-        watched = web_dev["WATCHED"]
         seen = web_dev["snapshot"]()
         for rel in ("assets/walk-settlers.png", "assets/walk-animals.png", "assets/wares.png",
-                    "vendor/miniquad/js/gl.js", "vendor/miniquad/src/lib.rs",
-                    "vendor/miniquad/build.rs", "vendor/miniquad/Cargo.toml"):
+                    "pkg/sim/world.blood", "apps/nativeweb/nativeweb.blood",
+                    "web/host.js", "workspace.blood", "package.lock"):
             with self.subTest(path=rel):
                 self.assertIn(root / rel, seen)
-        self.assertIn(root / "vendor" / "miniquad", watched)
         self.assertNotIn(root / "assets" / "tune.txt", seen)
 
     def test_snapshot_detects_edits_to_a_watched_file_and_ignores_tune(self):

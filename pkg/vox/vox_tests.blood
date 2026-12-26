@@ -1,0 +1,608 @@
+/// Checks the Rust crate's own unit tests, then that every model, voxel and field sample is
+/// bit-identical to what the Rust `vox` crate (`crates/vox`) gives.
+namespace vox
+
+/// FNV-1a over the little-endian bytes of 32-bit words.
+@derive(Copy)
+priv struct Digest { h: u64 = 0xcbf2_9ce4_8422_2325 }
+
+priv fn digest_u32(mut d: Digest, v: u32) {
+    for shift in [0u32, 8, 16, 24] {
+        d.h = (d.h ^ ((v >> shift) & 255).to_u64()).wrapping_mul(0x100_0000_01b3)
+    }
+}
+
+priv fn digest_f32(mut d: Digest, v: f32) { digest_u32(mut d, v.to_bits()) }
+
+priv fn digest_all(mut d: Digest, vs: [f32]) {
+    for v in vs { digest_f32(mut d, v) }
+}
+
+/// What the Rust crate gives for one model, as digests of the bits.
+@derive(Copy)
+priv struct Golden {
+    /// Every shape with its material, tone and bounding box.
+    scene: u64
+    /// The scene turned one, two and three quarters.
+    turned: u64
+    /// `voxelize` at 3 voxels per unit, and how many cells it fills.
+    voxels: u64
+    solid: u64
+    /// Distance, paint and normal on a grid that also reaches outside the scene.
+    field: u64
+}
+
+/// By place in `WARES`.
+priv const WARE_GOLDEN: [Golden; 20] = [
+    // Log
+    Golden { scene: 0x3947dd9ec5c4c1bb, turned: 0x666ae441cbf95aca, voxels: 0x98c65d4dea918504, solid: 677, field: 0xdc742d404db4ad16 },
+    // Plank
+    Golden { scene: 0x744cb9a0351626d5, turned: 0x3c04d4334f6f7d3b, voxels: 0xf525036fef84c0b4, solid: 679, field: 0x3f33a87e51e832f1 },
+    // Stone
+    Golden { scene: 0xa6712b9610d1816d, turned: 0x7bd3a1be722efcdc, voxels: 0x8925e247c6f83327, solid: 1224, field: 0x5117a5baeb4d798f },
+    // Tools
+    Golden { scene: 0xcf5a18a052678821, turned: 0x10133fbf72bc1343, voxels: 0x99fa0f1a765fa004, solid: 579, field: 0x09a6facfde2e0d56 },
+    // Grain
+    Golden { scene: 0xe690fe5dcec3de6e, turned: 0x93ff28848b082292, voxels: 0x7fdf946bbde2c037, solid: 453, field: 0x9676123936e53903 },
+    // Flour
+    Golden { scene: 0x27522c10625d8568, turned: 0xd69463e9bbb40d98, voxels: 0x06aa640a9f2d44d7, solid: 682, field: 0x839dc4e982521b19 },
+    // Water
+    Golden { scene: 0x74bcb47f2f5b2952, turned: 0x463ab854af185e41, voxels: 0x3712b8dd01361307, solid: 636, field: 0xa6f0912daaa8df28 },
+    // Bread
+    Golden { scene: 0x06cdde99e68ac64c, turned: 0x0a79b5b03f20b72f, voxels: 0x99b2810464765e16, solid: 552, field: 0x0b4ec065cb99b322 },
+    // Fish
+    Golden { scene: 0xd3bf54566fae4784, turned: 0x7adc2537c07ce0f1, voxels: 0xf201936813022994, solid: 151, field: 0xf79b716a3626682d },
+    // Meat
+    Golden { scene: 0x43356051bc245c63, turned: 0x11f6b590b581dd11, voxels: 0x43546b2a7857e3e7, solid: 548, field: 0x39effdca78f1fbac },
+    // Pig
+    Golden { scene: 0x9800c4f1831492f8, turned: 0x712417b7bc5f9c0a, voxels: 0x6aa519b515d6c547, solid: 462, field: 0xe2e3dbb68b3861b4 },
+    // Beer
+    Golden { scene: 0x5d335c24059b92a8, turned: 0x42ae169bdf5bc973, voxels: 0x1b2dba6c4c0cc7e7, solid: 884, field: 0xb7b5bd101107ff4a },
+    // Coal
+    Golden { scene: 0x4b99aec14a02b108, turned: 0x4943a30bd361c6f9, voxels: 0xc7f46fc64b3c52e2, solid: 603, field: 0x772e62bed4b0c009 },
+    // IronOre
+    Golden { scene: 0x251cf703a89c4883, turned: 0xdb12d533176ab15a, voxels: 0x3622d838331d4cef, solid: 538, field: 0x1eebe8d32e6b13d5 },
+    // Iron
+    Golden { scene: 0x2a660492090e1749, turned: 0x40c7b515dd069f32, voxels: 0xa0371b94c9ca0d07, solid: 432, field: 0x3bd78195e9f4bac0 },
+    // Gold
+    Golden { scene: 0xe19b89ff6ad8625f, turned: 0x40102f05ffe61483, voxels: 0x546262b99ee82bae, solid: 211, field: 0x283311940e290e2b },
+    // Coin
+    Golden { scene: 0xdb393ad46608aead, turned: 0x3d9a0f8fc5b802d5, voxels: 0xef47135e6d82c27e, solid: 393, field: 0xb43710e56a1d9b73 },
+    // Sword
+    Golden { scene: 0x26711c7cd8e7275a, turned: 0xcaa6e6b924081679, voxels: 0x85a7c0433da5d897, solid: 34, field: 0x2672eedc43320fad },
+    // Shield
+    Golden { scene: 0xe716278cc14bf59c, turned: 0xaa8d953524155cf4, voxels: 0x8fd35a3ae6230557, solid: 334, field: 0x82aa3b20677d2e3d },
+    // Donkey
+    Golden { scene: 0x5234000484848257, turned: 0xd8135fc99a68b1fd, voxels: 0x48c5feb74e6b38c7, solid: 244, field: 0x1100a113e32618b5 },
+]
+
+/// Each pose in `POSES` order, by frame.
+priv const WORKER_GOLDEN: [Golden; 21] = [
+    // Chop 0
+    Golden { scene: 0xa0d20310385fc754, turned: 0x23233e84ffb2cf00, voxels: 0xe874a01f3d8c84a4, solid: 16, field: 0x4c784faccfcc1316 },
+    // Chop 1
+    Golden { scene: 0x266a35b99940a629, turned: 0x2c94bfca4888d508, voxels: 0xca2cd7502a5950c4, solid: 18, field: 0xfb7494bd8d24966c },
+    // Chop 2
+    Golden { scene: 0x53b6e92fdb36a5a1, turned: 0xff8f85ee894e38d6, voxels: 0xdfa43b44dd36c004, solid: 18, field: 0x85bb3a5384f57724 },
+    // Pick 0
+    Golden { scene: 0x64e2fa9dada67938, turned: 0xf0997905bbcb4649, voxels: 0x538f5a2831e12044, solid: 26, field: 0x42a4ba7573f43675 },
+    // Pick 1
+    Golden { scene: 0x59a3f39180f63a4c, turned: 0x6da58cb5f8bf5178, voxels: 0x3914a8ed4198dda4, solid: 22, field: 0x1d744c1ae3d1e209 },
+    // Pick 2
+    Golden { scene: 0xa3a35723d48d081e, turned: 0x0f848164feeeba72, voxels: 0x56c04500cbcfde04, solid: 24, field: 0x5f53529a657c9f11 },
+    // Dig 0
+    Golden { scene: 0x26c396535ba7b6a6, turned: 0x9b2dc10977f72cad, voxels: 0xfdc9237db4e40ed5, solid: 24, field: 0x628036ab17b91782 },
+    // Dig 1
+    Golden { scene: 0xff10baef4664c2cd, turned: 0xf4bf9f03f06f691c, voxels: 0xbfe53fb0450b30a1, solid: 28, field: 0x742d4c1d778bee54 },
+    // Dig 2
+    Golden { scene: 0xa41fb44a6cffe328, turned: 0x4a1e8977ed435c31, voxels: 0xab48162f8940c464, solid: 28, field: 0xde7c5cc844b54916 },
+    // Fish 0
+    Golden { scene: 0x9e9cf24dc921dee3, turned: 0xd18bc2565a7d9409, voxels: 0x7fe2f2766ce2c004, solid: 30, field: 0x47f4b04d6516d616 },
+    // Fish 1
+    Golden { scene: 0x9afeda8ee8a9ed69, turned: 0x92bd791484dc0490, voxels: 0x7cca02ba4df509ca, solid: 23, field: 0x0a1834849f261a61 },
+    // Fish 2
+    Golden { scene: 0x68a059b123457a93, turned: 0x0443e7fe5067429f, voxels: 0x640447bbf8a4ddea, solid: 31, field: 0x9810fb6206243d53 },
+    // Reap 0
+    Golden { scene: 0x9de6ae0d908213dd, turned: 0x55482a204a14ce03, voxels: 0xb8d54d72cd0a3a03, solid: 23, field: 0xefa297c05fb8f924 },
+    // Reap 1
+    Golden { scene: 0x9faf8e41f0eca8ec, turned: 0x83b00d9cb43b4add, voxels: 0x431382c8865689b1, solid: 24, field: 0x8c8b58ddb8dbcfcf },
+    // Reap 2
+    Golden { scene: 0xe7d19c48638afb02, turned: 0x31bf475eef01b068, voxels: 0x10a464212d6aef65, solid: 22, field: 0x035b3a9ae23f4b9d },
+    // Sow 0
+    Golden { scene: 0xf344aacd4a29bc08, turned: 0xe4bacc3313481d8d, voxels: 0x036965b043f705c7, solid: 23, field: 0xd64f88e2c8674354 },
+    // Sow 1
+    Golden { scene: 0xf344aacd4a29bc08, turned: 0xe4bacc3313481d8d, voxels: 0x036965b043f705c7, solid: 23, field: 0xd64f88e2c8674354 },
+    // Sow 2
+    Golden { scene: 0x219f64d69436f58b, turned: 0xecef7c168c99f5ea, voxels: 0x38efa8a0df7ed0f6, solid: 26, field: 0xce2fa26480d4a0af },
+    // Shoot 0
+    Golden { scene: 0xfbc7107bb0c17160, turned: 0x05f7fc22d5f410a0, voxels: 0x36da4fc74ed0afa4, solid: 12, field: 0x48a8f99823595bec },
+    // Shoot 1
+    Golden { scene: 0xe934d072da3e0937, turned: 0x3238b6ec0b7ee7cb, voxels: 0xd6485092c292ad03, solid: 15, field: 0x6ab30cedfec5d930 },
+    // Shoot 2
+    Golden { scene: 0x930b5bab2a66e74f, turned: 0xce2ebf4297b88199, voxels: 0x36da4fc74ed0afa4, solid: 12, field: 0x9e0aa4661ae483db },
+]
+
+/// By walk frame: pack donkey, donkey, pig, foal, piglet.
+priv const ANIMAL_GOLDEN: [Golden; 20] = [
+    // pack donkey 0
+    Golden { scene: 0xb8cd058390e6d80e, turned: 0x5e1a409f926aa111, voxels: 0xee582fad2769f317, solid: 588, field: 0xd7daa3457750ed57 },
+    // donkey 0
+    Golden { scene: 0x4619e5668abf2cad, turned: 0x96bcf91d7b33af47, voxels: 0x86ded32b8649ef54, solid: 536, field: 0x49ed8bf9d46dd28e },
+    // pig 0
+    Golden { scene: 0x6f4f5423c427457f, turned: 0xd5d242b5fd3b2ea5, voxels: 0x9df1ac301b717d0c, solid: 295, field: 0x34ba4d9f253ae3d5 },
+    // young donkey 0
+    Golden { scene: 0x141f879de4ad42b9, turned: 0x6f933b2021f47e2b, voxels: 0x75db8300a7f0123e, solid: 124, field: 0xd9d1c35d3a813800 },
+    // young pig 0
+    Golden { scene: 0xe6d99249e97fec48, turned: 0x74388752cdd88b65, voxels: 0x280d9fe1d889a7a9, solid: 58, field: 0x5bba454ddbcc805a },
+    // pack donkey 1
+    Golden { scene: 0xf9bdfbcd5eeca12a, turned: 0x0581250f8755b8b0, voxels: 0x7bf0528dc4fd1e7e, solid: 608, field: 0x77f0fa826ca5f6a1 },
+    // donkey 1
+    Golden { scene: 0xb18285f2f33fb119, turned: 0x3afc9dc48d1d311d, voxels: 0x70d7cbd3fb621fbd, solid: 556, field: 0x3c267f2a4afc57ec },
+    // pig 1
+    Golden { scene: 0xf8e7287f8819d0a6, turned: 0x543d7ac2aac07d41, voxels: 0x810375672e6fa139, solid: 298, field: 0x8a2192c858a780c5 },
+    // young donkey 1
+    Golden { scene: 0xb4c9fb2b0be062de, turned: 0xb1c160071b04de04, voxels: 0x4951b4b9071386bd, solid: 128, field: 0xb8dfc3b2dc9ab8f1 },
+    // young pig 1
+    Golden { scene: 0x0e7f20f0cce7dd05, turned: 0x7bf28a1e84efa7bd, voxels: 0xa64ba02bb353b4d9, solid: 60, field: 0xc78ce412da912f47 },
+    // pack donkey 2
+    Golden { scene: 0x9aafab3d718682e6, turned: 0xdcae73dd4cf7491a, voxels: 0x3dc9361b17c243a4, solid: 588, field: 0x9ad7b5b8bee30406 },
+    // donkey 2
+    Golden { scene: 0x7ebae9af4e2707c5, turned: 0x1ece3ac6b9c8db4f, voxels: 0xeb8e479894b10867, solid: 536, field: 0xd761bccf2ad3237b },
+    // pig 2
+    Golden { scene: 0xa88ba6c3e4d8ce87, turned: 0x2e0705df339d7465, voxels: 0xba7345f42fe3fd6c, solid: 295, field: 0x619c39651d696f5b },
+    // young donkey 2
+    Golden { scene: 0x5a1709dae89d2c2d, turned: 0xffca8e19a98d420b, voxels: 0x284bb23c17c9875c, solid: 124, field: 0x4bd6252e22c0c6bf },
+    // young pig 2
+    Golden { scene: 0xffef6792af0ee2d8, turned: 0x01a6287a75a5da58, voxels: 0x646066f944c47209, solid: 58, field: 0x6db69f280f1ceac1 },
+    // pack donkey 3
+    Golden { scene: 0xf9bdfbcd5eeca12a, turned: 0x0581250f8755b8b0, voxels: 0x7bf0528dc4fd1e7e, solid: 608, field: 0x77f0fa826ca5f6a1 },
+    // donkey 3
+    Golden { scene: 0xb18285f2f33fb119, turned: 0x3afc9dc48d1d311d, voxels: 0x70d7cbd3fb621fbd, solid: 556, field: 0x3c267f2a4afc57ec },
+    // pig 3
+    Golden { scene: 0xf8e7287f8819d0a6, turned: 0x543d7ac2aac07d41, voxels: 0x810375672e6fa139, solid: 298, field: 0x8a2192c858a780c5 },
+    // young donkey 3
+    Golden { scene: 0xb4c9fb2b0be062de, turned: 0xb1c160071b04de04, voxels: 0x4951b4b9071386bd, solid: 128, field: 0xb8dfc3b2dc9ab8f1 },
+    // young pig 3
+    Golden { scene: 0x0e7f20f0cce7dd05, turned: 0x7bf28a1e84efa7bd, voxels: 0xa64ba02bb353b4d9, solid: 60, field: 0xc78ce412da912f47 },
+]
+
+/// `[x, sin x, cos x]` bits from Rust, for every angle the models use.
+priv const TRIG_GOLDEN: [[u32; 3]; 37] = [
+    [0xbf400000, 0xbf2e7fe1, 0x3f3b4ff6],
+    [0x00000000, 0x00000000, 0x3f800000],
+    [0x3f400000, 0x3f2e7fe1, 0x3f3b4ff6],
+    [0x3ead0e57, 0x3ea9c799, 0x3f7183f5],
+    [0x00000000, 0x00000000, 0x3f800000],
+    [0x3f8c199e, 0x3f6382bd, 0x3eeabb9d],
+    [0x4019999a, 0x3f2ceb27, 0xbf3cc5d7],
+    [0x3fb6b720, 0x3f7d5ff5, 0x3e12454f],
+    [0x4099999a, 0xbf7f04a5, 0x3db332c4],
+    [0x400844bc, 0x3f591d61, 0xbf07a2df],
+    [0x40e66667, 0x3f4b2dd4, 0x3f1bbce6],
+    [0x40410839, 0x3e0023e1, 0xbf7dfcda],
+    [0x4119999a, 0xbe3282d1, 0xbf7c1480],
+    [0x406e953d, 0xbf0da217, 0xbf55404b],
+    [0x41400000, 0xbf095cd8, 0x3f5806d0],
+    [0x408d8ac6, 0xbf755e77, 0xbe9203b2],
+    [0x41666667, 0x3f773557, 0xbe8506da],
+    [0x409d2cd4, 0xbf7aee50, 0x3e4ac4a6],
+    [0x41866667, 0xbf6337a1, 0xbeebddee],
+    [0x40bf0c52, 0xbe9d9e61, 0x3f739143],
+    [0x4199999a, 0x3eafc712, 0x3f7070ba],
+    [0x3f800000, 0x3f576aa4, 0x3f0a5140],
+    [0x40000000, 0x3f68c7b7, 0xbed51133],
+    [0x404ccccd, 0xbd6f19c7, 0xbf7f903f],
+    [0x40866666, 0xbf5f1f95, 0xbefb037d],
+    [0x40accccd, 0xbf45d3e4, 0x3f227b3d],
+    [0x40cccccd, 0x3deeb166, 0x3f7e415e],
+    [0x40f33334, 0x3f77c997, 0x3e80a515],
+    [0x4109999a, 0x3f3c016e, 0xbf2dc09e],
+    [0x411ccccd, 0xbebba32d, 0xbf6e3069],
+    [0x412ccccd, 0xbf7b1ea4, 0xbe46fe5f],
+    [0x41400000, 0xbf095cd8, 0x3f5806d0],
+    [0x41500000, 0x3ed72022, 0x3f684e6f],
+    [0x41633334, 0x3f7f7eac, 0xbd809959],
+    [0x41733334, 0x3ef90929, 0xbf5fad40],
+    [0x41833334, 0xbf235b09, 0xbf451b3f],
+    [0x418b3334, 0xbf7e1eea, 0x3df7b213],
+]
+
+priv fn digest_shape(mut d: Digest, s: Sdf) {
+    match s {
+        .Cube { lo, hi, r } => {
+            digest_u32(mut d, 0)
+            digest_all(mut d, lo)
+            digest_all(mut d, hi)
+            digest_f32(mut d, r)
+        },
+        .Cyl { axis, c, r, lo, hi } => {
+            digest_u32(mut d, 1)
+            digest_u32(mut d, axis.to_u32())
+            digest_all(mut d, [c.0, c.1, r, lo, hi])
+        },
+        .Frustum { c, z0, z1, r0, r1 } => {
+            digest_u32(mut d, 2)
+            digest_all(mut d, [c.0, c.1, z0, z1, r0, r1])
+        },
+        .Ellipsoid { c, r } => {
+            digest_u32(mut d, 3)
+            digest_all(mut d, c)
+            digest_all(mut d, r)
+        },
+        .Capsule { a, b, r } => {
+            digest_u32(mut d, 4)
+            digest_all(mut d, a)
+            digest_all(mut d, b)
+            digest_f32(mut d, r)
+        },
+        .Obox { c, ax, half, r } => {
+            digest_u32(mut d, 5)
+            digest_all(mut d, c)
+            for axis in ax { digest_all(mut d, axis) }
+            digest_all(mut d, half)
+            digest_f32(mut d, r)
+        },
+    }
+}
+
+priv fn mat_code(mat: Option<Mat>) -> u32 { if mat is .Some(m) { m.idx(0).to_u32() } else { 0 } }
+
+priv fn tone_code(tone: Option<u8>) -> u32 { if tone is .Some(t) { t.to_u32() } else { 255 } }
+
+priv fn scene_digest(s: Scene) -> u64 {
+    let d = Digest {}
+    for n in [s.w, s.d, s.h] { digest_u32(mut d, n.to_u32()) }
+    for p in s.prims {
+        digest_u32(mut d, mat_code(p.mat))
+        digest_u32(mut d, tone_code(p.tone))
+        digest_shape(mut d, p.sdf)
+        let (lo, hi) = p.sdf.aabb()
+        digest_all(mut d, lo)
+        digest_all(mut d, hi)
+    }
+    d.h
+}
+
+priv fn voxel_digest(m: Model) -> u64 {
+    let d = Digest {}
+    for n in [m.w, m.d, m.h] { digest_u32(mut d, n.to_u32()) }
+    for z in 0..m.h {
+        for y in 0..m.d {
+            for x in 0..m.w { digest_u32(mut d, m.get(x, y, z).to_u32()) }
+        }
+    }
+    d.h
+}
+
+priv fn grid_point(i: i32) -> f32 { i.to_f32() * 0.55 - 0.6 }
+
+priv fn field_digest(s: Scene, f: Field) -> u64 {
+    let d = Digest {}
+    for z in 0..s.h * 2 + 3 {
+        for y in 0..s.d * 2 + 3 {
+            for x in 0..s.w * 2 + 3 {
+                let p = [grid_point(x), grid_point(y), grid_point(z)]
+                digest_f32(mut d, f.dist(p))
+                if f.mat_at(p) is .Some(paint) {
+                    digest_u32(mut d, mat_code(.Some(paint.mat)))
+                    digest_u32(mut d, tone_code(paint.tone))
+                } else {
+                    digest_u32(mut d, 0)
+                }
+                digest_all(mut d, f.normal(p))
+            }
+        }
+    }
+    d.h
+}
+
+priv fn assert_golden(s: Scene, want: Golden) {
+    assert scene_digest(s) == want.scene
+    let turned = scene_digest(s.turned(1)) ^ scene_digest(s.turned(2)).rotate_left(1)
+    assert turned ^ scene_digest(s.turned(3)).rotate_left(2) == want.turned
+    let m = voxelize(s, 3)
+    assert m.count() == want.solid
+    assert voxel_digest(m) == want.voxels
+    assert field_digest(s, Field.new(s)) == want.field
+    assert field_digest(s, Field.for_sprites(s)) == want.field
+}
+
+test "wares match Rust bit for bit" {
+    for i in 0..WARES.len() { assert_golden(ware(i), WARE_GOLDEN[i]) }
+}
+
+test "worker tools match Rust bit for bit" {
+    let i: u64 = 0
+    for pose in POSES {
+        for f in 0..POSE_FRAMES {
+            let (scene, _, _) = worker(pose, f)
+            assert_golden(scene, WORKER_GOLDEN[i])
+            i += 1
+        }
+    }
+    assert i == WORKER_GOLDEN.len()
+}
+
+test "animals match Rust bit for bit" {
+    for f in 0..WALK_FRAMES {
+        assert_golden(pack_donkey(f), ANIMAL_GOLDEN[f * 5])
+        assert_golden(donkey(f, false), ANIMAL_GOLDEN[f * 5 + 1])
+        assert_golden(pig(f, false), ANIMAL_GOLDEN[f * 5 + 2])
+        assert_golden(donkey(f, true), ANIMAL_GOLDEN[f * 5 + 3])
+        assert_golden(pig(f, true), ANIMAL_GOLDEN[f * 5 + 4])
+    }
+}
+
+test "grips and stances match Rust, and frames past the last wrap" {
+    let d = Digest {}
+    for pose in POSES {
+        for f in 0..5u64 {
+            let (_, grips, stance) = worker(pose, f)
+            digest_all(mut d, grips[0])
+            digest_all(mut d, grips[1])
+            digest_f32(mut d, stance)
+        }
+    }
+    assert d.h == 0x30f3_b72b_6b7f_25f2
+}
+
+test "sine and cosine match Rust" {
+    for row in TRIG_GOLDEN {
+        let (sin, cos) = sin_cos(std.f32.from_bits(row[0]))
+        assert sin.to_bits() == row[1] && cos.to_bits() == row[2]
+    }
+    // Every 0.0001 from -20 to 20.
+    let d = Digest {}
+    for i in -200_000..200_000i32 {
+        let (sin, cos) = sin_cos(i.to_f32() * 0.0001)
+        digest_f32(mut d, sin)
+        digest_f32(mut d, cos)
+    }
+    assert d.h == 0xac27_ef6e_66c1_fbbe
+}
+
+test "shade hash matches Rust" {
+    assert hash(1, -2, 3, 44) == 0x2b76_c46b
+    let d = Digest {}
+    for x in -3..4i32 {
+        for y in -3..4i32 {
+            for z in -3..4i32 {
+                for salt in 0..5u32 { digest_u32(mut d, hash(x * 7919, y * 104_729, z, salt * 13)) }
+            }
+        }
+    }
+    assert d.h == 0xe332_ee85_d563_bba2
+}
+
+test "face light and ramps match Rust" {
+    let light = Digest {}
+    for x in -4..5i32 {
+        for y in -4..5i32 {
+            for z in -4..5i32 {
+                digest_f32(mut light, face_light([x.to_f32() / 4.0, y.to_f32() / 4.0, z.to_f32() / 4.0]))
+            }
+        }
+    }
+    assert light.h == 0x3186_d2c7_352c_8931
+
+    let ramps = Digest {}
+    for i in 1..80u8 {
+        let .Some((mat, rgb)) = Mat.of(i) else { fail std.NotFound {} }
+        if mat.idx(0) == i {
+            for k in -4..20i32 { digest_all(mut ramps, ramp_at(mat, k.to_f32() * 0.23)) }
+        }
+        digest_u32(mut ramps, i.to_u32())
+        for c in rgb { digest_u32(mut ramps, c.to_u32()) }
+    }
+    assert ramps.h == 0x8fa9_e117_e1e1_b8c8
+}
+
+test "palette round trips" {
+    let next: u8 = 1
+    for m in MATS {
+        for s in 0..m.shades() {
+            assert m.idx(s) == next
+            assert Mat.of(next) == .Some((m, m.shade(s)))
+            next += 1
+        }
+        // Past the ramp stays on its lightest shade.
+        assert m.idx(99) == next - 1
+    }
+    assert Mat.of(0) is .None
+    assert Mat.of(next) is .None
+}
+
+priv fn near_f32(a: f32, b: f32) -> bool { (a - b).abs() < 0.0001 }
+
+test "distances of each shape" {
+    let cube: Sdf = .Cube { lo: [0.0, 0.0, 0.0], hi: [2.0, 4.0, 6.0], r: 0.0 }
+    assert cube.d([1.0, 2.0, 3.0]) == -1.0
+    assert cube.d([5.0, 8.0, 3.0]) == 5.0
+    // Rounding pulls the corner in.
+    let soft: Sdf = .Cube { lo: [0.0, 0.0, 0.0], hi: [2.0, 4.0, 6.0], r: 0.5 }
+    assert soft.d([1.0, 2.0, 6.5]) == 0.5 && soft.d([0.0, 0.0, 0.0]) > 0.0
+    let cyl: Sdf = .Cyl { axis: 0, c: (1.0, 2.0), r: 1.0, lo: 0.0, hi: 4.0 }
+    assert cyl.d([2.0, 1.0, 2.0]) == -1.0 && cyl.d([2.0, 1.0, 5.0]) == 2.0 && cyl.d([7.0, 1.0, 2.0]) == 3.0
+    let cone: Sdf = .Frustum { c: (0.0, 0.0), z0: 0.0, z1: 4.0, r0: 3.0, r1: 0.0 }
+    assert near_f32(cone.d([3.0, 0.0, 0.0]), 0.0) && cone.d([0.0, 0.0, 5.0]) == 1.0 && cone.d([0.0, 0.0, 1.0]) < 0.0
+    let egg: Sdf = .Ellipsoid { c: [1.0, 1.0, 1.0], r: [1.0, 2.0, 3.0] }
+    assert egg.d([1.0, 1.0, 1.0]) == -1.0 && near_f32(egg.d([1.0, 3.0, 1.0]), 0.0)
+    let rod: Sdf = .Capsule { a: [0.0, 0.0, 0.0], b: [4.0, 0.0, 0.0], r: 0.5 }
+    assert rod.d([2.0, 2.0, 0.0]) == 1.5 && rod.d([-3.0, 4.0, 0.0]) == 4.5
+    // Half a turn between x and y, 2 long and 1 across.
+    let k = 0.5f32.sqrt()
+    let plate: Sdf = .Obox {
+        c: [0.0, 0.0, 0.0],
+        ax: [[k, k, 0.0], [-k, k, 0.0], [0.0, 0.0, 1.0]],
+        half: [2.0, 1.0, 1.0],
+        r: 0.0,
+    }
+    assert near_f32(plate.d([3.0 * k, 3.0 * k, 0.0]), 1.0) && near_f32(plate.d([-3.0 * k, 3.0 * k, 0.0]), 2.0)
+}
+
+test "bounding boxes of each shape" {
+    let cube: Sdf = .Cube { lo: [0.0, 1.0, 2.0], hi: [3.0, 4.0, 5.0], r: 0.5 }
+    assert cube.aabb() == ([0.0, 1.0, 2.0], [3.0, 4.0, 5.0])
+    let cyl: Sdf = .Cyl { axis: 1, c: (3.0, 4.0), r: 1.0, lo: 0.5, hi: 6.0 }
+    assert cyl.aabb() == ([2.0, 0.5, 3.0], [4.0, 6.0, 5.0])
+    let cone: Sdf = .Frustum { c: (3.0, 4.0), z0: 1.0, z1: 2.0, r0: 0.5, r1: 2.0 }
+    assert cone.aabb() == ([1.0, 2.0, 1.0], [5.0, 6.0, 2.0])
+    let egg: Sdf = .Ellipsoid { c: [1.0, 2.0, 3.0], r: [0.5, 1.0, 2.0] }
+    assert egg.aabb() == ([0.5, 1.0, 1.0], [1.5, 3.0, 5.0])
+    let rod: Sdf = .Capsule { a: [4.0, 0.0, 1.0], b: [1.0, 2.0, 1.0], r: 0.5 }
+    assert rod.aabb() == ([0.5, -0.5, 0.5], [4.5, 2.5, 1.5])
+    let plate: Sdf = .Obox {
+        c: [5.0, 5.0, 5.0],
+        ax: [[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+        half: [2.0, 1.0, 0.5],
+        r: 0.0,
+    }
+    assert plate.aabb() == ([4.0, 3.0, 4.5], [6.0, 7.0, 5.5])
+}
+
+test "later shapes paint over and carves cut through" {
+    let s = Scene.new(4, 4, 4)
+    // Nothing to tone yet.
+    s.tone(1)
+    s.cube(.Stone, [0.0, 0.0, 0.0], [4.0, 4.0, 2.0])
+    s.cube(.Gold, [0.0, 0.0, 0.0], [2.0, 4.0, 2.0])
+    s.tone(1)
+    s.carve_cyl((3.0, 2.0), 0.5, 1.0, 3.0)
+    assert s.prims.len() == 3
+    let f = Field.new(s)
+    assert f.mat_at([1.0, 2.0, 1.0]) == .Some(Paint { mat: .Gold, tone: .Some(1) })
+    assert f.mat_at([3.5, 0.5, 1.0]) == .Some(Paint { mat: .Stone })
+    assert f.mat_at([3.0, 2.0, 1.5]) is .None
+    assert f.mat_at([1.0, 1.0, 3.0]) is .None
+    assert f.mat_at([-1.0, 1.0, 1.0]) is .None
+    assert f.dist([3.0, 2.0, 1.75]) == 0.5
+    // Empty cells and points outside the grid still give a safe step.
+    assert f.dist([1.0, 1.0, 3.9]) == FREE
+    assert f.dist([-3.0, 1.0, 8.0]) == 5.0
+    assert f.dist([4.0, 1.0, 1.0]) == 0.05f32
+    let up = f.normal([1.0, 1.0, 2.0])
+    assert near_f32(up[0], 0.0) && near_f32(up[1], 0.0) && near_f32(up[2], 1.0)
+
+    let m = voxelize(s, 2)
+    assert m.w == 8 && m.d == 8 && m.h == 8
+    assert m.get(0, 0, 0) == Mat.Gold.idx(1)
+    let .Some((mat, _)) = Mat.of(m.get(7, 0, 0)) else { fail std.NotFound {} }
+    assert mat == .Stone
+    assert m.solid(0, 0, 3) && !m.solid(0, 0, 4)
+    assert m.get(-1, 0, 0) == 0 && m.get(8, 0, 0) == 0 && m.get(0, 0, 8) == 0
+}
+
+priv fn index_entries(f: Field) -> u64 {
+    let n: u64 = 0
+    for c in f.cells { n += c.len() }
+    n
+}
+
+test "sprite index skips distant solids without changing samples" {
+    let s = Scene.new(6, 6, 6)
+    s.rounded(.Shirt, [1.2, 1.1, 1.0], [3.4, 3.2, 3.7], 0.3)
+    s.rod(.Skin, [2.4, 3.0, 3.5], [3.9, 3.8, 2.4], 0.4)
+    s.cyl(.Bark, 2, (4.0, 3.9), 0.2, 0.0, 5.0)
+    s.ellipsoid(.Skin, [2.4, 2.2, 4.1], [1.1, 1.2, 1.4])
+    let full = Field.new(s)
+    let sprite = Field.for_sprites(s)
+    assert index_entries(sprite) < index_entries(full)
+    for z in 0..24i32 {
+        for y in 0..24i32 {
+            for x in 0..24i32 {
+                let p = [x.to_f32() * 0.25, y.to_f32() * 0.25, z.to_f32() * 0.25]
+                assert sprite.dist(p) == full.dist(p)
+                assert sprite.mat_at(p) == full.mat_at(p)
+                assert sprite.normal(p) == full.normal(p)
+            }
+        }
+    }
+    let carved = s.clone()
+    carved.carve_cyl((2.0, 2.0), 1.0, 0.0, 3.0)
+    assert Field.for_sprites(carved).cells == Field.new(carved).cells
+}
+
+test "turning four times is identity" {
+    let s = Scene.new(6, 4, 3)
+    s.cube(.Stone, [1.0, 2.0, 0.0], [3.0, 3.5, 1.0])
+    s.cyl(.Bark, 0, (2.0, 0.5), 0.5, 1.0, 4.0)
+    s.bar(.Canvas, [1.5, 1.3, 2.0], [4.0, 3.0, 1.2], 0.8, 0.2)
+    // Turn and turn back (passing 4 directly takes the no-op path).
+    let t = s.turned(1).turned(3)
+    let f = Field.new(s)
+    let g = Field.new(t)
+    for p in [[1.0f32, 2.0, 0.5], [3.3, 1.7, 1.6], [0.5, 4.0, 2.2], [2.5, 2.0, 2.1], [4.6, 1.1, 2.0]] {
+        assert near_f32(f.dist(p), g.dist(p))
+    }
+    assert s.turned(4).prims == s.prims
+    let q = s.turned(1)
+    assert q.w == s.d && q.d == s.w
+    // A point inside the box, turned: (x, y) -> (d - y, x).
+    assert Field.new(q).mat_at([s.d.to_f32() - 2.75, 2.0, 0.5]) == .Some(Paint { mat: .Stone })
+}
+
+/// How far a tool or a hand may stick out of its scene.
+priv const MARGIN: f32 = 0.3
+
+/// Whether a box stays in the tool scene. Tools can dip below ground (e.g. the spade).
+priv fn fits_scene(sc: Scene, lo: [f32; 3], hi: [f32; 3]) -> bool {
+    lo[0] >= -MARGIN && lo[1] >= -MARGIN && hi[0] <= sc.w.to_f32() + MARGIN && hi[1] <= sc.d.to_f32() + MARGIN
+        && hi[2] <= sc.h.to_f32() + MARGIN
+}
+
+test "worker tools fit their scenes" {
+    for pose in POSES {
+        for f in 0..POSE_FRAMES {
+            let (sc, grips, stance) = worker(pose, f)
+            assert !sc.prims.is_empty()
+            for p in sc.prims {
+                let (lo, hi) = p.sdf.aabb()
+                assert fits_scene(sc, lo, hi)
+            }
+            for grip in grips {
+                let hand = by_settler(grip)
+                assert fits_scene(sc, hand, hand) && grip[2] >= -MARGIN
+                let nearest = std.f32.INFINITY
+                for p in sc.prims { nearest = nearest.min(p.sdf.d(hand)) }
+                // The free sowing hand reaches about 2.053 units from the nearest prim.
+                assert nearest <= 2.1
+            }
+            // Keep the stance within the pixel settler's normal walk stride, in either direction.
+            assert -1.0 <= stance && stance <= 1.0
+        }
+    }
+}
+
+/// Whether any voxel of the bottom layer is filled from `x0` to `x1` and `y0` to `y1`.
+priv fn touches_ground(m: Model, x0: i32, x1: i32, y0: i32, y1: i32) -> bool {
+    for y in y0..y1 {
+        for x in x0..x1 {
+            if m.solid(x, y, 0) { return true }
+        }
+    }
+    false
+}
+
+test "pack donkey walk frames are solid and reach the ground" {
+    for f in 0..WALK_FRAMES {
+        let m = voxelize(pack_donkey(f), 3)
+        assert m.count() > 15
+        let x = m.w / 2
+        let y = m.d / 2
+        // A hoof in every quarter.
+        assert touches_ground(m, 0, x, 0, y) && touches_ground(m, x, m.w, 0, y)
+        assert touches_ground(m, 0, x, y, m.d) && touches_ground(m, x, m.w, y, m.d)
+    }
+}
+
+test "every ware fits its box and has something" {
+    for i in 0..WARES.len() {
+        let sc = ware(i)
+        assert voxelize(sc, 3).count() > 4
+        for p in sc.prims {
+            if p.mat is .None { continue }
+            let (lo, hi) = p.sdf.aabb()
+            for k in 0..3u64 { assert lo[k] >= -0.3 && hi[k] <= WARE_BOX.to_f32() + 0.3 }
+        }
+    }
+}

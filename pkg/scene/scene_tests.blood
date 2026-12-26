@@ -1,0 +1,376 @@
+namespace scene
+
+priv fn near(a: f32, b: f32, within: f32) -> bool { (a - b).abs() <= within }
+
+priv fn demo(size: u32, ticks: u64) -> sim.World {
+    let w = sim.World.with_size(7, size)
+    let _ = sim.scenario.build_scenario(mut w, .Economy)
+    for _ in 0..ticks { w.tick() }
+    w
+}
+
+priv const VIEW: View = View { cam_x: 700.0, cam_y: 400.0, zoom: 1.5, scale: 2.0, ui: 1.25, screen_w: 1280.0, screen_h: 800.0 }
+
+/// Where a projection puts `(x, y)`, in clip space.
+priv fn project(m: [f32], x: f32, y: f32) -> (f32, f32) { (m[0] * x + m[4] * y + m[12], m[1] * x + m[5] * y + m[13]) }
+
+test "nodes: odd rows shift half a node, and height lifts" {
+    let map = sim.Map.generate(64, 64, 7)
+    let at = node_positions(map)
+    assert at.len() == 4096
+    assert at[0] == math.Vec2 { x: 0.0, y: -3.0 * map.height[0].to_f32() }
+    let n = map.node(3, 5)
+    assert at[n] == math.Vec2 { x: 112.0, y: 100.0 - 3.0 * map.height[n].to_f32() }
+}
+
+test "view: screen and world round trip" {
+    assert VIEW.z() == 3.0 && VIEW.center() == math.Vec2 { x: 640.0, y: 408.75 }
+    assert VIEW.to_screen(math.Vec2 { x: 700.0, y: 400.0 }) == VIEW.center()
+    for x in [0.0f32, 331.5, 1280.0] {
+        for y in [0.0f32, 77.25, 800.0] {
+            let back = VIEW.to_screen(VIEW.to_world(math.Vec2 { x, y }))
+            assert near(back.x, x, 0.01) && near(back.y, y, 0.01)
+        }
+    }
+    assert VIEW.sees(700.0, 400.0, 0.0) && !VIEW.sees(700.0 + 220.0, 400.0, 0.0) && VIEW.sees(700.0 + 220.0, 400.0, 10.0)
+}
+
+test "view: the matrices agree with the arithmetic" {
+    let world = math.Vec2 { x: 812.0, y: 333.0 }
+    let screen = VIEW.to_screen(world)
+    let clip = (screen.x / 640.0 - 1.0, 1.0 - screen.y / 400.0)
+    let a = project(VIEW.world_matrix(), world.x, world.y)
+    let b = project(VIEW.screen_matrix(), screen.x, screen.y)
+    assert near(a.0, clip.0, 0.0001) && near(a.1, clip.1, 0.0001)
+    assert near(b.0, clip.0, 0.0001) && near(b.1, clip.1, 0.0001)
+    // Into a texture everything is upside down, so that v = 0 is the top.
+    let c = project(VIEW.world_matrix(true), world.x, world.y)
+    assert near(c.0, clip.0, 0.0001) && near(c.1, -clip.1, 0.0001)
+    assert project(VIEW.screen_matrix(), 0.0, 0.0) == (-1.0, 1.0)
+    let m = VIEW.ortho_matrix()
+    assert m.len() == 16 && m == VIEW.world_matrix()[..].to_vec() && m[15] == 1.0 && m[10] == 1.0
+}
+
+test "view: picking finds the node under the mouse, and nothing off the map" {
+    let map = sim.Map.generate(64, 64, 7)
+    let at = node_positions(map)
+    for n in [0u32, 777, 2080, 4095] {
+        assert VIEW.pick_node(at[n].x + 2.0, at[n].y - 2.0, map, at) == .Some(n)
+    }
+    assert VIEW.pick_node(-400.0, 100.0, map, at) is .None
+}
+
+priv fn check_terrain(size: u32) {
+    let w = sim.World.with_size(7, size)
+    let at = node_positions(w.map)
+    let t = build_terrain(w.map, at)
+    let nodes = (size * size).to_u64()
+    assert t.vertices.len() == nodes && t.indices.len() == ((size - 1) * (size - 1)).to_u64() * 6
+    let water: u64 = 0
+    let deep: u64 = 0
+    let sandy: u64 = 0
+    let rocky: u64 = 0
+    for n in 0..w.map.len() {
+        let v = t.vertices[n]
+        assert v.x == at[n].x && v.y == at[n].y
+        assert v.nx * v.nx + v.ny * v.ny < 1.0
+        assert v.nw >= 0.0 && v.nw <= 1.0 && v.nz >= 0.0 && v.nz <= 64.0
+        let wet = w.map.terrain[n] == .Water
+        // Land has no depth, and every water node some.
+        assert wet == (v.a > 0)
+        if wet {
+            water += 1
+            assert v.nz == 0.0 && v.nw >= 0.25
+        }
+        if v.a == 255 { deep += 1 }
+        if v.r > 100 { sandy += 1 }
+        if v.g > 200 { rocky += 1 }
+    }
+    assert water > 50 && deep > 0 && sandy > 20 && rocky > 50
+    for i in 0..t.indices.len() / 3 {
+        // No triangle is empty: its corners are three nodes, all neighbours.
+        let a = t.indices[i * 3]
+        let b = t.indices[i * 3 + 1]
+        let c = t.indices[i * 3 + 2]
+        assert w.map.dist(a, b) == 1 && w.map.dist(b, c) == 1 && w.map.dist(a, c) == 1
+    }
+    // In chunks, every triangle is there once, with the same corners.
+    let k: u64 = 0
+    for chunk in t.chunks(w.map, 12) {
+        assert chunk.vertices.len() <= 65536 && chunk.indices.len() % 3 == 0
+        for i in chunk.indices {
+            assert chunk.vertices[i] == t.vertices[t.indices[k]]
+            k += 1
+        }
+    }
+    assert k == t.indices.len()
+}
+
+test "terrain: a 64 by 64 world" { check_terrain(64) }
+
+test "terrain: a 128 by 128 world" { check_terrain(128) }
+
+/// Indices in range, whole triangles, finite vertices near the map.
+priv fn check_mesh(vertices: [SceneVertex], indices: [u32], w: f32, h: f32) {
+    assert vertices.len() > 0 && indices.len() > 0 && indices.len() % 3 == 0
+    for i in indices { assert i.to_u64() < vertices.len() }
+    for v in vertices { assert v.x > -60.0 && v.x < w + 60.0 && v.y > -160.0 && v.y < h + 60.0 }
+}
+
+test "roads: the demo economy's network" {
+    let w = demo(64, 3000)
+    let at = node_positions(w.map)
+    let m = build_road_mesh(w, at)
+    check_mesh(m.vertices, m.indices, 64.0 * TW, 64.0 * TH)
+    // Every node of every road lies near some vertex of it.
+    for r in w.roads {
+        for n in r.path {
+            let hit = for v in m.vertices { if near(v.x, at[n].x, 9.0) && near(v.y, at[n].y, 9.0) { break true } } else { false }
+            assert hit
+        }
+    }
+    let again = build_road_mesh(w, at)
+    assert again.vertices == m.vertices && again.indices == m.indices
+    // At another zoom it is the same network, only its thin lines differ.
+    let far = build_road_mesh(w, at, 0.5)
+    check_mesh(far.vertices, far.indices, 64.0 * TW, 64.0 * TH)
+    for i in 0..100u64 { assert near(far.vertices[i].x, m.vertices[i].x, 0.01) && near(far.vertices[i].y, m.vertices[i].y, 0.01) }
+}
+
+test "roads: a strip keeps its ends, and a donkey widens and gravels it" {
+    let nodes = [math.Vec2 { x: 0.0, y: 0.0 }, math.Vec2 { x: 32.0, y: 0.0 }, math.Vec2 { x: 48.0, y: 20.0 }]
+    let road = make_strip(nodes, 1.0, .Road, 99)
+    let last = road.pts.len() - 1
+    assert road.pts[0] == nodes[0] && road.pts[last].distance(nodes[2]) < 0.46
+    assert road.half[0] == 2.6 && road.half[last] == 2.6 && make_strip(nodes, 2.0, .Busy, 99).half[0] == 6.6
+    for i in 0..last {
+        let d = road.pts[i].distance(road.pts[i + 1])
+        assert d <= 1.501 && d > 0.2 && near(road.nrm[i].length(), 1.0, 0.001)
+        // The bend is rounded, but the walkers' corner stays under the road.
+        assert road.half[i] > 2.1 && road.half[i] < 3.1
+    }
+    let nearest: f32 = 99.0
+    for p in road.pts { nearest = std.f32.min(nearest, p.distance(nodes[1])) }
+    assert nearest < 3.0
+    let line = rounded(nodes)
+    assert line.len() == 6 && line[0] == nodes[0] && line[5] == nodes[2]
+}
+
+test "roads: the revision follows what the mesh shows" {
+    let w = demo(64, 0)
+    let before = road_revision(w)
+    w.tick()
+    assert road_revision(w) == before
+    let i = for i in 0..w.roads.len() { if w.roads[i].donkey.is_none() { break i } } else { 0 }
+    w.roads[i].donkey = .Some(0)
+    let gravelled = road_revision(w)
+    assert gravelled != before
+    w.roads[i].donkey = .Some(1)
+    assert road_revision(w) == gravelled
+    let last = w.flags.len() - 1
+    w.flags[last].node += 1
+    assert road_revision(w) != gravelled
+}
+
+priv fn mixed(n: u64) -> Vec<DrawItem> {
+    let rng = sim.Rng.new(5)
+    let kinds: [SpriteKind; 10] = [.Tree, .Rock, .Field, .Flag, .Building, .Ruin, .Carrier, .Animal, .Worker, .Recruit]
+    let out: Vec<DrawItem> = []
+    for i in 0..n {
+        // Few depths, so that most items tie with others.
+        out.push(DrawItem { kind: kinds[rng.range(10)], id: i.to_u32(), x: rng.range(4).to_f32(), y: 0.0, depth: rng.range(8).to_f32() })
+    }
+    out
+}
+
+test "sorting: back to front, whatever order the items came in" {
+    let a = mixed(500)
+    let b = a.clone()
+    b.reverse()
+    sort_sprites(mut a)
+    sort_sprites(mut b)
+    assert a == b
+    for i in 1..a.len() {
+        assert a[i - 1].depth <= a[i].depth && !is_before(a[i], a[i - 1])
+    }
+    let twice = a.clone()
+    sort_sprites(mut twice)
+    assert twice == a
+}
+
+test "sprites: a running settlement, all in view" {
+    let w = demo(64, 4000)
+    let at = node_positions(w.map)
+    let all = View { cam_x: 1024.0, cam_y: 600.0, zoom: 0.5, screen_w: 1280.0, screen_h: 900.0 }
+    let items: Vec<DrawItem> = []
+    collect_sprites(w, at, all, 0.5, 12.0, mut items)
+    let count: [u64; 10] = [0; 10]
+    for it in items {
+        count[it.kind.index()] += 1
+        assert it.scale > 0.0 && it.scale < 2.0 && it.growth >= 0.0 && it.growth <= 1.0 && it.facing < 4
+        assert it.frame <= GRAZE && (it.frame != GRAZE || it.kind == .Animal) && (it.work.is_none() || it.frame < 3)
+        if it.kind == .Building { assert at[w.buildings[it.id].node] == math.Vec2 { x: it.x, y: it.y } }
+    }
+    assert count[SpriteKind.Building.index()] == w.buildings.len() && count[SpriteKind.Flag.index()] == w.flags.len()
+    assert count[SpriteKind.Carrier.index()] == w.carriers.len() && count[SpriteKind.Animal.index()] == w.animals.len()
+    assert count[SpriteKind.Tree.index()] > 50 && count[SpriteKind.Rock.index()] > 0 && count[SpriteKind.Ruin.index()] == w.ruins.all().len()
+    let loaded = [it for it in items if it.kind == .Carrier && it.carrying.is_some()]
+    let carried = [c.road for c in w.carriers if c.carrying.is_some()]
+    assert loaded.len() == carried.len() && loaded.len() > 0
+
+    // A close view keeps only what is near, in the order of the whole.
+    sort_sprites(mut items)
+    let hq = at[w.buildings[w.hq].node]
+    let close = View { cam_x: hq.x, cam_y: hq.y, zoom: 2.0, screen_w: 640.0, screen_h: 400.0 }
+    let few: Vec<DrawItem> = []
+    collect_sprites(w, at, close, 0.5, 12.0, mut few)
+    sort_sprites(mut few)
+    assert few.len() < items.len() / 4
+    let from: u64 = 0
+    for it in few {
+        while from < items.len() && !(items[from].kind == it.kind && items[from].id == it.id) { from += 1 }
+        assert from < items.len()
+    }
+}
+
+test "sprites: a frame allocates nothing once the lists have grown" {
+    let w = demo(64, 2000)
+    let at = node_positions(w.map)
+    let view = View { cam_x: 1024.0, cam_y: 600.0, zoom: 0.5, screen_w: 1280.0, screen_h: 900.0 }
+    let items: Vec<DrawItem> = []
+    let m = Mesh.new()
+    for round in 0..3u32 {
+        let before = std.perf.heap_allocs()
+        collect_sprites(w, at, view, 0.25, 1.0, mut items)
+        sort_sprites(mut items)
+        m.clear()
+        for it in items { m.push_sprite(it.x, it.y, 10.0, 10.0, (0.0, 0.0, 1.0, 1.0), WHITE) }
+        m.push_sails(0.0, 0.0, 30.0, 1.0)
+        let _ = view.world_matrix()
+        let _ = road_revision(w)
+        if round == 2 { assert std.perf.heap_allocs() == before }
+    }
+    assert items.len() > 256
+}
+
+test "walkers: they glide from node to node, and field workers stand beside their work" {
+    let w = demo(64, 1200)
+    let at = node_positions(w.map)
+    let moving: u64 = 0
+    let working: u64 = 0
+    for _ in 0..600 {
+        w.tick()
+        for c in w.carriers {
+            let start = walker_position(c.walker, at, 0.0)
+            let end = walker_position(c.walker, at, 1.0)
+            if c.walker.next is .Some(n) {
+                moving += 1
+                assert near(start.distance(end) * 6.0, at[c.walker.pos].distance(at[n]), 0.05)
+                let pose = walker_pose(c.walker, at, 0.5, 3)
+                assert pose.1 < 4 && pose.0 == facing_of(at[n].x - at[c.walker.pos].x, at[n].y - at[c.walker.pos].y)
+            } else {
+                assert start == at[c.walker.pos] && end == start && walker_pose(c.walker, at, 0.5, 3).1 == STAND
+            }
+        }
+        for i in 0..w.workers.len() {
+            let .Some(pose) = work_pose(w, i.to_u32(), at, 0.5) else { continue }
+            working += 1
+            let .Some(target) = w.workers[i].target else { return assert false }
+            assert pose.1.distance(at[target]) < 40.0 && work_frame(pose.0, i.to_u32(), 3.7) < 3
+        }
+    }
+    assert moving > 1000 && working > 100
+    assert facing_of(32.0, 0.0) == 0 && facing_of(-16.0, 20.0) == 1 && facing_of(-16.0, -20.0) == 2 && facing_of(16.0, -20.0) == 3
+}
+
+test "flags: every good has its own place, back to front" {
+    let seen: Set<u64> = Set.new()
+    for i in 0..FLAG_SPOTS.len() {
+        assert seen.insert(FLAG_SPOTS[i].good)
+        if i > 0 { assert FLAG_SPOTS[i - 1].dy <= FLAG_SPOTS[i].dy }
+    }
+    assert seen.len() == sim.FLAG_CAPACITY
+}
+
+test "sails: four blades within their radius, turning clockwise" {
+    let m = Mesh.new()
+    m.push_sails(100.0, 50.0, 40.0, 0.0)
+    assert m.indices.len() % 3 == 0 && m.vertices.len() > 100
+    for v in m.vertices { assert near(v.x, 100.0, 31.0) && near(v.y, 50.0, 40.0) }
+    let size = m.vertices.len()
+    m.clear()
+    m.push_sails(100.0, 50.0, 40.0, 0.3)
+    assert m.vertices.len() == size
+    let s = Spin {}
+    for _ in 0..600 { s.turn(true, 0.016) }
+    assert near(s.speed, -1.4, 0.01) && s.angle < -10.0
+    for _ in 0..1000 { s.turn(false, 0.016) }
+    let rest = s.angle
+    s.turn(false, 0.016)
+    assert near(s.speed, 0.0, 0.001) && near(s.angle, rest, 0.001)
+}
+
+test "shadows: what stands above the ground line leans, what is in front stays" {
+    let m = Mesh.new()
+    m.push_shadow(10.0, 20.0, 40.0, 60.0, 70.0, (0.0, 0.0, 1.0, 1.0), 1.0, math.Vec2 { x: 0.5, y: 0.25 })
+    assert m.vertices.len() == 6 && m.indices.len() == 12
+    assert m.vertices[0] == SceneVertex { x: 35.0, y: 32.5, u: 0.0, v: 0.0 }
+    assert m.vertices[3].x == 50.0 && m.vertices[3].y == 70.0 && m.vertices[3].u == 1.0 && near(m.vertices[3].v, 50.0 / 60.0, 0.0001)
+    assert m.vertices[5] == SceneVertex { x: 50.0, y: 80.0, u: 1.0, v: 1.0 }
+    m.clear()
+    m.push_shadow(0.0, 0.0, 10.0, 10.0, 30.0, (0.0, 0.0, 1.0, 1.0), 0.5, math.Vec2 { x: 1.0, y: 0.0 })
+    // A load on a head: even its foot is off the ground.
+    assert m.vertices[4].x == 20.0 && m.vertices[0].x == 25.0 && m.vertices[0].v == 0.5
+}
+
+test "props: flags and fields keep to their node, and scale with the zoom" {
+    let m = Mesh.new()
+    let foot = math.Vec2 { x: 100.0, y: 200.0 }
+    m.push_flag(foot, 2.0, 3, 1.5)
+    let flag = m.vertices.len()
+    for v in m.vertices { assert v.x > 96.0 && v.x < 119.0 && v.y > 166.0 && v.y < 202.0 }
+    m.push_flag_shadow(foot, 2.0, math.Vec2 { x: 1.0, y: 0.5 })
+    assert m.vertices.len() == flag + 7 && m.vertices[flag + 4].x == 130.0 && m.vertices[flag + 4].y == 215.0
+    m.clear()
+    for growth in [0.0f32, 0.4, 0.99] {
+        let before = m.vertices.len()
+        m.push_field(foot, 2.0, growth, 777, 12.0)
+        for i in before..m.vertices.len() { assert near(m.vertices[i].x, 100.0, 24.0) && near(m.vertices[i].y, 200.0, 24.0) }
+    }
+    // Growing turns it from green to gold.
+    assert m.vertices[6].g > m.vertices[6].r
+    let last = m.vertices[m.vertices.len() - 1]
+    assert last.r > last.g && last.g > last.b && m.indices.len() % 3 == 0
+}
+
+test "shapes: corners and winding" {
+    let m = Mesh.new()
+    m.push_line(math.Vec2.ZERO, math.Vec2 { x: 10.0, y: 0.0 }, 2.0, WHITE)
+    m.push_line(math.Vec2.ZERO, math.Vec2.ZERO, 2.0, WHITE)
+    assert m.vertices.len() == 4 && m.vertices[0].y.abs() == 1.0 && m.indices == [0, 1, 2, 0, 2, 3]
+    m.push_ellipse(math.Vec2.ZERO, 4.0, 2.0, WHITE)
+    assert m.vertices.len() == 25 && m.indices.len() == 66 && m.vertices[5].x == 4.0
+    m.push_sprite(1.0, 2.0, 3.0, 4.0, (0.25, 0.5, 0.75, 1.0), Rgba { r: 9, g: 8, b: 7, a: 6 })
+    assert m.vertices[27] == SceneVertex { x: 4.0, y: 6.0, u: 0.75, v: 1.0, r: 9, g: 8, b: 7, a: 6 }
+    check_mesh(m.vertices, m.indices, 10.0, 10.0)
+}
+
+test "light: noon to noon, shadows change sides, and night has no direct light" {
+    let noon = Light.at(0)
+    assert noon == Light.at(DAY) && noon.phase.x == 8.0 && noon.phase.y == 1.0 && noon.phase.w == 0.0
+    assert Light.at(DAY / 2).phase.y == 0.0 && Light.at(DAY / 2).phase.w == 1.0
+    assert Light.at(DAY / 4).shadow().x * Light.at(3 * DAY / 4).shadow().x < 0.0
+    for t in 0..DAY {
+        let l = Light.at(t)
+        assert l.phase.x >= 0.0 && l.phase.x <= 16.0 && l.sun.z > 0.5 && near(l.ground().length(), 1.0, 0.0001)
+    }
+    assert near(noon.shadow_tint().w, 0.42, 0.0001) && DAY == sim.TICKS_PER_SECOND.to_u64() * 480
+}
+
+test "shaders: all GLSL ES 100 sources are well-formed" {
+    assert TERRAIN_VERT == SHADOW_VERT && SHADOW_VERT == COMPOSITE_VERT
+    assert TERRAIN_FRAG.contains("uniform float Zoom") && TERRAIN_FRAG.contains("uniform vec3 Light")
+    for source in [TERRAIN_VERT, TERRAIN_FRAG, SPRITE_VERT, SPRITE_FRAG, SHADOW_VERT, SHADOW_FRAG, BLOOM_EXTRACT_FRAG, BLOOM_BLUR_FRAG, COMPOSITE_VERT, COMPOSITE_FRAG] {
+        assert source.starts_with("#version 100\n") && source.contains("void main()")
+    }
+}

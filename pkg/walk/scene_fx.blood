@@ -1,0 +1,75 @@
+namespace walk
+
+@derive(Copy)
+pub struct Dot {
+    pub distance: f32
+    pub pos: math.Vec3
+    pub radius: f32
+    pub color: math.Vec4
+    pub brush: Brush
+}
+
+pub fn brush_pixels(brush: Brush) -> Vec<u8> {
+    let n: u64 = if brush == .Vapour { 64 } else { 32 }
+    let pixels: Vec<u8> = Vec.filled(n * n * 4, 255)
+    for i in 0..n * n {
+        let p = math.Vec2.new((i % n).to_f32() + 0.5, (i / n).to_f32() + 0.5).scale(2.0 / n.to_f32()).sub(math.Vec2.ONE)
+        let a = match brush {
+            .Puff => ((1.0 - length(p)) * 6.0).clamp(0.0, 1.0)
+            .Haze => ((1.0 - length(p)) / 0.35).clamp(0.0, 1.0).pow(1.3)
+            .Vapour => (1.0 - p.dot(p)).max(0.0).pow(2.0)
+        }
+        pixels[i * 4 + 3] = (a * 255.0).to_u8()
+    }
+    pixels
+}
+
+priv fn building_dots(mut dots: Vec<Dot>, cam: Camera, particles: fx.Fx, i: u64, base: math.Vec3, emitters: [(live3d.Emit, math.Vec3)]) {
+    let across: f32 = 1.0 / live3d.UNIT
+    let up: f32 = 1.0 / (live3d.UNIT * 0.866)
+    let toward = cam.forward.scale(-1.0)
+    for (kind, e) in emitters {
+        if kind != .Glow { continue }
+        let a = particles.glow(i, e.truncate())
+        if a <= 0.01 { continue }
+        let p = base.add(turned(e)).add(toward.scale(0.3))
+        let d = p.sub(cam.eye).length()
+        dots.push(Dot { distance: d, pos: p, radius: 3.0 * across * a.sqrt(), color: math.Vec4.new(1.0, 0.5, 0.12, 0.3 * a), brush: .Puff })
+        dots.push(Dot { distance: d - 0.01, pos: p.add(toward.scale(0.02)), radius: 1.5 * across, color: math.Vec4.new(1.0, 0.8, 0.4, 0.6 * a), brush: .Puff })
+    }
+    for (from, offset, look) in particles.particles(i) {
+        if from >= emitters.len() { continue }
+        let p = base.add(turned(emitters[from].1)).add(math.Vec3.new(offset.x * across, 0.0, -offset.y * up))
+        let d = p.sub(cam.eye).length()
+        match look {
+            .Spark { size, color } => dots.push(Dot { distance: d, pos: p, radius: size * across * 0.6, color, brush: .Puff })
+            .Puff { radius, body, cap } => {
+                let r = radius * across * 1.25
+                dots.push(Dot { distance: d, pos: p, radius: r, color: body, brush: .Vapour })
+                let pos = p.add(math.Vec3.Z.scale(0.3).sub(cam.right.scale(0.25)).scale(r)).add(toward.scale(0.03))
+                dots.push(Dot { distance: d - 0.01, pos, radius: r * 0.65, color: cap, brush: .Vapour })
+            }
+        }
+    }
+}
+
+priv fn draw_dots(mut f: WalkFrame, mut dots: Vec<Dot>) {
+    dots.sort_by { a, b => if a.distance > b.distance { .Less } else if a.distance < b.distance { .Greater } else { .Equal } }
+    for dot in dots {
+        let up = if dot.brush == .Puff { math.Vec3.Z } else { f.camera.up }
+        let c = dot.color.clamp(math.Vec4.ZERO, math.Vec4.ONE)
+        let q = [scene.SceneLitVertex { x: 0.0, y: 0.0 }; 4]
+        for i in 0..4 {
+            let d = CORNERS[i]
+            let p = dot.pos.add(f.camera.right.scale(dot.radius * d.x)).sub(up.scale(dot.radius * d.y))
+            q[i] = scene.SceneLitVertex {
+                x: p.x, y: p.y, z: p.z, u: d.x * 0.5 + 0.5, v: d.y * 0.5 + 0.5
+                r: (c.x * 255.0).to_u8(), g: (c.y * 255.0).to_u8(), b: (c.z * 255.0).to_u8(), a: (c.w * 255.0).to_u8()
+            }
+        }
+        let m = Mesh {}
+        m.quad(q)
+        let mesh_id = f.store(move m)
+        f.draws.push(InstanceParams { pass: .Effects, mesh_id, surface: .Particle(dot.brush), blend: .Alpha, depth_write: false })
+    }
+}

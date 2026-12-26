@@ -1,0 +1,55 @@
+/// What every Roadfolk frontend agrees on: the command line (`args.blood`), save files
+/// (`saves.blood`), the benchmark report (`bench.blood`), and here the world a command line asks for.
+///
+/// Nothing in this package reads files, clocks or the environment: callers pass those in.
+namespace contracts
+
+pub const DEFAULT_WIDTH: u32 = 1280
+pub const DEFAULT_HEIGHT: u32 = 800
+pub const MIN_WIDTH: u32 = 320
+pub const MIN_HEIGHT: u32 = 240
+/// The seed of the standard map, for a game started without `--seed`.
+pub const STANDARD_SEED: u64 = 42
+
+/// The seed `args` ask for.
+pub fn Args.seed_value(args: Args) -> u64 {
+    match args.seed {
+        .Some(text) => seed_from_text(text)
+        .None => STANDARD_SEED
+    }
+}
+
+/// The world `args` ask for, with its demo built, before any `--warmup` ticks. The report
+/// (`Mode.Report`) always plays a demo, the economy unless another is named.
+pub fn start_world(args: Args) -> sim.World {
+    let w = sim.World.with_size(args.seed_value(), args.map_size ?? sim.DEFAULT_MAP_SIZE)
+    if scenario_of(args) is .Some(s) { let _ = sim.scenario.build_scenario(mut w, s) }
+    w
+}
+
+priv fn scenario_of(args: Args) -> Option<sim.scenario.Scenario> {
+    if args.demo is .None && args.mode() is .Report { .Some(.Economy) } else { args.demo }
+}
+
+/// Plays the text report of `--headless`, handing it over a piece at a time through `emit`. `now`
+/// is a clock in nanoseconds; only the last line depends on it.
+pub fn write_report(args: Args, now: () -> u64, emit: str -> () fails E) fails E {
+    let w = sim.World.with_size(args.seed_value(), args.map_size ?? sim.DEFAULT_MAP_SIZE)
+    let s = scenario_of(args) ?? sim.scenario.Scenario.Economy
+    let built = sim.scenario.build_scenario(mut w, s)
+    emit(sim.report.intro_line(w, s.title(), built.len()))?
+    emit(sim.report.header_line())?
+    let metrics = sim.TransportMetrics.new(w)
+    let start = now()
+    for minute in 0..args.minutes {
+        for _ in 0..sim.report.TICKS_PER_MINUTE {
+            w.tick()
+            if !args.sim_only { metrics.observe(w) }
+        }
+        emit(sim.report.minute_line(w, minute + 1))?
+    }
+    let elapsed = now() - start
+    if !args.sim_only { emit(sim.report.transport_lines(w, metrics.summary(w)))? }
+    let ticks = args.minutes.to_u64() * sim.report.TICKS_PER_MINUTE.to_u64()
+    emit(sim.report.speed_line(w, ticks, elapsed))?
+}

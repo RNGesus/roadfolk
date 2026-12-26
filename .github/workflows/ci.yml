@@ -6,8 +6,7 @@ on:
       - '!**/*.md'
       - '!docs/**/*.png'
       - '!docs/**/*.mp4'
-      - '!web/**/*.html'
-      - '!web/**/*.js'
+      # tools.yml tests these. web/ stays in: this workflow runs the host's ABI test.
       - '!tools/**/*.mjs'
       - '!tools/**/*.py'
       - 'tools/web-dev.py'
@@ -25,148 +24,144 @@ concurrency:
   group: ci-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Hosted runners have no GPU, only Mesa's CPU renderer (llvmpipe). The game and its GPU tests refuse
+# that renderer on purpose, so CI splits the work:
+#   - Tests that open a headless context are tagged "gpu", and `tests` leaves them out with
+#     `--skip-tag gpu`. An untagged one fails here, so none is skipped by accident. Run them on a
+#     machine with a GPU before merging: a plain `blood test --all-reaching` includes them.
+#   - test-walk.sh without --full plays its scenarios without opening a graphics context.
+#   - Captures pass --allow-software. They show that shaders compile and frames come out, not that
+#     pixels match a GPU's.
 env:
-  # Omit debug symbols on runners, keeping debug assertions and overflow checks.
-  CARGO_PROFILE_DEV_DEBUG: '0'
-  CARGO_PROFILE_TEST_DEBUG: '0'
+  # The default of 30 s per test is too short for the longest debug tests on a small runner.
+  BLOOD_TEST_TIMEOUT_MS: '300000'
+  # Always run the tests, even if a cache holds their results.
+  BLOOD_NO_VERDICT_CACHE: '1'
+  # Limits ~/.cache/blood/objs, saved by gameplay on main.
+  BLOOD_CACHE_MAX_GB: '1'
 
 jobs:
-  rust:
+  lint:
     if: github.event_name != 'schedule'
-    name: ${{ matrix.check }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env: &compiler
-      RUSTC_WRAPPER: sccache
-      SCCACHE_GHA_ENABLED: 'on'
-      SCCACHE_GHA_RW_MODE: ${{ github.ref == 'refs/heads/main' && 'READ_WRITE' || 'READ_ONLY' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        check: [lint, tests-game, tests-libraries, wasm]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
     steps:
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # Omit 215 MiB of reference art. Embedded game assets are in assets/.
+          # Omit 215 MiB of reference art. The game's assets are in assets/.
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /*
             !/docs/concepts/
-      - &rust
-        name: Use current stable Rust
-        run: rustup toolchain install stable --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown --no-self-update
-      - if: startsWith(matrix.check, 'tests-')
-        uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
-        with:
-          tool: cargo-nextest@0.9.154
-      - if: startsWith(matrix.check, 'tests-')
-        id: test-key
-        run: bash .github/ci-build-key.sh tests >> "$GITHUB_OUTPUT"
-      - if: startsWith(matrix.check, 'tests-')
-        id: test-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/tests.tar.zst
-          key: ${{ matrix.check }}-${{ steps.test-key.outputs.hash }}
-      # Only a restored test archive can skip compiler setup. Both Clippy jobs always build.
-      - if: steps.test-cache.outputs.cache-hit != 'true'
-        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
-        with:
-          version: v0.21.0
-      - if: steps.test-cache.outputs.cache-hit != 'true'
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          prefix-key: v1-rust
-          key: ${{ matrix.check }}
-          cache-workspace-crates: true
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - if: matrix.check == 'lint'
-        run: cargo fmt --all -- --check
-      - if: matrix.check == 'lint'
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      # Nextest runs unit and integration tests, not rustdoc examples.
-      - if: matrix.check == 'lint'
-        run: cargo test --locked --workspace --doc
-      - if: startsWith(matrix.check, 'tests-') && steps.test-cache.outputs.cache-hit != 'true'
-        name: Compile test executables
+      # Blood's own action: installs and caches the version pinned in workspace.blood, after checking
+      # the release archive against its SHA256SUMS.txt.
+      - &setup-blood
+        name: Install Blood
+        uses: anomalyco/blood/.github/actions/setup-blood@f3fc22cb0beab5bef698feaf274a7d472deb61af # v0.0.23
+      # Checks each package against its hash in package.lock. --frozen can't fetch, so the diff makes
+      # sure the lock file was up to date.
+      - &fetch
+        name: Fetch locked packages
         run: |
-          if [[ '${{ matrix.check }}' == tests-game ]]; then
-            packages=(-p roadfolk)
-          else
-            packages=(--workspace --exclude roadfolk)
-          fi
-          cargo nextest archive --locked "${packages[@]}" --archive-file "$RUNNER_TEMP/tests.tar.zst"
-      - if: startsWith(matrix.check, 'tests-')
-        name: Run test executables
-        env:
-          RUSTC_WRAPPER: ''
+          blood pkg fetch
+          git diff --exit-code package.lock
+      - run: blood check
+      - run: blood lint
+
+  build:
+    if: github.event_name != 'schedule'
+    name: ${{ matrix.check }}
+    # Ubuntu 26.04 packages LLVM 22, the version the project is tested with. 24.04 doesn't.
+    runs-on: ubuntu-26.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [tests-debug, tests-release, web]
+    steps:
+      - *checkout
+      - *setup-blood
+      # EGL, GLES and X11 are linked into every native build and test. LLVM's own folder has the
+      # plain `clang` and `wasm-ld` names that Blood looks for.
+      - &native-deps
+        name: Install LLVM 22, Mesa and X11
         run: |
-          cargo nextest run --archive-file "$RUNNER_TEMP/tests.tar.zst" \
-            --workspace-remap "$GITHUB_WORKSPACE" --no-fail-fast
-      - if: matrix.check == 'wasm'
-        run: cargo clippy --locked --workspace --lib --bins --target wasm32-unknown-unknown -- -D warnings
-      - if: matrix.check == 'wasm'
-        id: web-key
-        run: bash .github/ci-build-key.sh wasm >> "$GITHUB_OUTPUT"
-      - if: matrix.check == 'wasm'
-        id: web-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          sudo apt-get update -qq
+          sudo apt-get install -yqq --no-install-recommends clang-22 lld-22 \
+            libegl-dev libgles-dev libx11-dev libegl-mesa0 libgl1-mesa-dri xvfb xauth
+          echo /usr/lib/llvm-22/bin >> "$GITHUB_PATH"
+      - *fetch
+      - &build-key
+        name: Hash build inputs
+        id: build-key
+        run: bash .github/ci-build-key.sh >> "$GITHUB_OUTPUT"
+      # Compiled code, named by content, so an older cache is safe to start from.
+      - &restore-objs
+        name: Restore compiled code
+        id: objs
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: target/web
-          key: web-${{ steps.web-key.outputs.hash }}
-      - if: matrix.check == 'wasm' && steps.web-cache.outputs.cache-hit != 'true'
+          path: ~/.cache/blood/objs
+          key: blood-objs-gameplay-${{ steps.build-key.outputs.hash }}
+          restore-keys: blood-objs-gameplay-
+
+      # The virtual display is for the one test that opens a window, which accepts a CPU renderer.
+      - if: matrix.check == 'tests-debug'
+        run: xvfb-run -a blood test --all-reaching --skip-tag gpu
+      - if: matrix.check == 'tests-release'
+        run: xvfb-run -a blood test --all-reaching --release --skip-tag gpu
+
+      - if: matrix.check == 'web'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - if: matrix.check == 'web'
+        run: node web/test_abi.mjs
+      - if: matrix.check == 'web'
         run: python3 -I tools/web-dev.py --once
-      - if: matrix.check == 'wasm'
+      - if: matrix.check == 'web'
         name: Verify packaged web build
         shell: bash
         run: |
-          gzip -cd target/web/roadfolk.wasm.gz | cmp - target/web/roadfolk.wasm
-          for file in web/* assets/icon.svg vendor/miniquad/js/gl.js; do
+          test -s target/web/native.wasm
+          gzip -cd target/web/native.wasm.gz | cmp - target/web/native.wasm
+          for file in web/*.html web/*.js assets/icon.svg; do
             cmp "$file" "target/web/${file##*/}"
           done
+          diff -r assets target/web/assets
 
   gameplay:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env: *compiler
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
     steps:
       - *checkout
-      - *rust
-      - id: game-key
-        run: bash .github/ci-build-key.sh gameplay >> "$GITHUB_OUTPUT"
-      - id: game-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          # Keep the linked executable outside target/ so Cargo cache pruning can't remove it.
-          path: ${{ runner.temp }}/roadfolk
-          key: game-${{ steps.game-key.outputs.hash }}
-      - if: steps.game-cache.outputs.cache-hit != 'true'
-        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
-        with:
-          version: v0.21.0
-      - if: steps.game-cache.outputs.cache-hit != 'true'
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          prefix-key: v1-rust
-          cache-workspace-crates: true
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - if: steps.game-cache.outputs.cache-hit != 'true'
+      - *setup-blood
+      - *native-deps
+      - *fetch
+      - *build-key
+      - *restore-objs
+      - name: Build the game
         run: |
-          cargo build --locked -p roadfolk
-          cp target/debug/roadfolk "$RUNNER_TEMP/roadfolk"
-      - name: Install native test dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb xauth libgl1-mesa-dri libglx-mesa0 libx11-6 libxi6
+          mkdir -p target/release
+          blood build native.main --release -o target/release/roadfolk
+          # test-walk.sh runs one executable. This one lets captures use the CPU renderer.
+          printf '#!/bin/sh\nexec "%s" "$@" --allow-software\n' "$PWD/target/release/roadfolk" > "$RUNNER_TEMP/roadfolk-software"
+          chmod +x "$RUNNER_TEMP/roadfolk-software"
       - name: Test gameplay without screenshots
         if: github.event_name == 'pull_request' || github.event_name == 'push'
-        run: ROADFOLK_BIN="$RUNNER_TEMP/roadfolk" ./tools/test-walk.sh
-      - name: Run full gameplay captures
+        run: ROADFOLK_BIN=target/release/roadfolk ./tools/test-walk.sh
+      - name: Draw one frame on the CPU renderer
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        run: |
+          "$RUNNER_TEMP/roadfolk-software" --demo --seed 7 --warmup 2000 --screenshot target/smoke.png
+          test -s target/smoke.png
+      - name: Run full gameplay captures on the CPU renderer
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: |
-          ROADFOLK_BIN="$RUNNER_TEMP/roadfolk" ./tools/test-walk.sh --full
+          ROADFOLK_BIN="$RUNNER_TEMP/roadfolk-software" ./tools/test-walk.sh --full
           shots=(target/walk-test/*.png)
           test "${#shots[@]}" -eq 29
       - name: Save gameplay screenshots
@@ -178,6 +173,30 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
+      # One writer for the shared object cache, even when the build matrix runs.
+      - name: Save compiled code
+        if: github.ref == 'refs/heads/main' && steps.objs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/blood/objs
+          key: ${{ steps.objs.outputs.cache-primary-key }}
+
+  properties:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - *checkout
+      - *setup-blood
+      - *native-deps
+      - *fetch
+      - *build-key
+      - *restore-objs
+      - name: Explore 64 new simulation histories per property
+        run: |
+          START=$((GITHUB_RUN_NUMBER * 64))
+          echo "Simulation seeds $START:64"
+          blood test pkg/sim --release --seeds "$START:64"
 
   # Pushes and PRs start the tools workflow independently. A manual run still covers both.
   tools:

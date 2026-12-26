@@ -1,0 +1,22 @@
+/// What the browser page gives a Roadfolk frontend: files, saved games, clipboard, clock and the
+/// `?agent` observer. `apps/nativeweb` uses it; the page's half is `web/bridge.js`.
+Package {
+    name: "page"
+    src: "."
+    caps: [.Fs, .Env, .Clock]
+    test_caps: [.Fs, .Env, .Stdio]
+    deps: [
+        Dep { name: "sim" }
+        Dep { name: "walk" }
+        Dep { name: "digs" }
+        Dep { name: "scene" }
+        Dep { name: "contracts" }
+        Dep { name: "shell" }
+        Dep { name: "assets", caps: [.Fs] }
+        Dep { name: "platform", allow_ffi: true }
+        Dep { name: "math", source: .Blood }
+    ]
+    // The programs that link this bring the linker's flags for wasm32: with them here, no native test
+    // could link.
+    ffi: Ffi { symbols: ["rf_web_*"] }
+}

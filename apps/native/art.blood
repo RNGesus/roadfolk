@@ -1,0 +1,165 @@
+/// What drawing needs to know about the pictures the game bakes when it starts: where each lies on
+/// its sheet and how it stands on its node. The pixels stay with `Studio`, so that a frame can be
+/// worked out without a GPU. No picture of a building or a tree is read from a file.
+namespace native
+
+/// A picture on a sheet. `at` is the node it stands on. Both are in pixels: `bake.BAKE` to the world
+/// pixel for models, `pixfolk.DENSITY` for voxel figures.
+@derive(Copy, Eq)
+pub struct Image {
+    pub sheet: Sheet
+    pub uv: (f32, f32, f32, f32)
+    pub size: math.Vec2
+    pub at: math.Vec2 = math.Vec2.ZERO
+}
+
+/// Where a model's picture goes for a node at `node` on the screen, `z` pixels per world pixel.
+pub fn Image.place(i: Image, node: math.Vec2, z: f32) -> bake.Placement {
+    let k = z / bake.BAKE
+    bake.Placement { pos: node.sub(i.at.scale(k)), size: i.size.scale(k), ground: node.y }
+}
+
+/// Where voxel art goes: every texel a whole number of screen pixels, on their grid.
+pub fn Image.place_pixels(i: Image, node: math.Vec2, z: f32) -> bake.Placement {
+    let texel = assets.pixel_texel(z, pixfolk.DENSITY, 1.0)
+    let corner = assets.pixel_corner(node.x, node.y, i.at.x, i.at.y, texel, 1.0)
+    bake.Placement { pos: math.Vec2 { x: corner.0, y: corner.1 }, size: i.size.scale(texel), ground: node.y }
+}
+
+/// A shadow a model was baked with: its reach, and its corner on the sheet of shadows. The pixels are
+/// only there, not in `shade`.
+pub struct Cast {
+    pub shade: sunlight.Shade
+    pub corner: math.Vec2
+}
+
+pub struct Model {
+    pub base: Image
+    /// Further poses, for `facts.frame_index`.
+    pub frames: Vec<Image>
+    /// `None` if its silhouette is its shadow.
+    pub cast: Option<Cast>
+    /// It weathers and glows: draw it on `Sheet.Weathered`.
+    pub weathers: bool
+    /// Its pens, emitters and ground projection, without any pixels.
+    pub facts: bake.BakedSprite
+}
+
+/// The baked sprite without its pictures.
+pub fn facts_of(s: bake.BakedSprite) -> bake.BakedSprite {
+    let frames: Vec<bake.Frame> = []
+    for _ in s.frames { frames.push(bake.Frame { rgba: [], surface_rgba: .None }) }
+    bake.BakedSprite {
+        width: s.width, height: s.height, rgba: [], surface_rgba: .None, px_per_world: s.px_per_world
+        anchor_x: s.anchor_x, anchor_y: s.anchor_y, ground_map: s.ground_map
+        pens: s.pens.clone(), emitters: s.emitters.clone(), top: s.top, frames: move frames, cycle: s.cycle, shadow: .None
+    }
+}
+
+/// A settler's body in each build, and the cloth over it that takes the trade's colour.
+pub struct Figure {
+    pub bodies: Vec<Image>
+    pub shirt: Option<Image>
+}
+
+pub struct Art {
+    priv models: Map<bake.ModelKey, Model> = Map.new()
+    /// Trees, stones and fields once more by `live3d`'s index, with their heights: a map has thousands.
+    priv nature: Vec<Option<(Image, f32)>> = []
+    /// What glows and drifts round the ruins.
+    priv effects: Map<bake.RuinKey, live3d.MapEffects> = Map.new()
+    /// By `BakeJob.slot()`, as far as they are there.
+    pub figures: Vec<Figure> = []
+    /// By `Ware.idx()`.
+    pub wares: Vec<Image> = []
+    /// A round soft white dot.
+    pub vapour: Option<Image> = .None
+    /// A mill standing still, for the palette and building sites.
+    pub still_mill: Option<Image> = .None
+    /// How much of what was asked for is there, 0 to 1.
+    pub progress: f32 = 1.0
+    pub flutter: Flutter
+    pub apron: bake.MillApron
+}
+
+pub fn Art.new() -> Art { Art { flutter: Flutter.new(), apron: bake.mill_apron() } }
+
+pub fn Art.has(art: Art, key: bake.ModelKey) -> bool { art.models.contains(key) }
+
+pub fn Art.put(mut art: Art, key: bake.ModelKey, move model: Model) {
+    if key is .Nature(i) {
+        if art.nature.len() <= i {
+            art.nature.reserve(i + 1 - art.nature.len())
+            while art.nature.len() <= i { art.nature.push(.None) }
+        }
+        art.nature[i] = .Some((model.base, model.facts.top))
+    }
+    art.models.insert(key, move model)
+}
+
+pub fn Art.put_effects(mut art: Art, key: bake.RuinKey, move effects: live3d.MapEffects) { art.effects.insert(key, move effects) }
+
+/// Forgets every model, before they are filed anew.
+pub fn Art.clear_models(mut art: Art) {
+    art.models = Map.new()
+    art.nature.clear()
+}
+
+pub fn Art.model(art: Art, key: bake.ModelKey) -> Option<view Model> { art.models.get_view(key) }
+
+pub fn Art.effects(art: Art, key: bake.RuinKey) -> Option<view live3d.MapEffects> { art.effects.get_view(key) }
+
+/// The picture of a tree, heap of stones or field, and how high it stands (`live3d` numbers them).
+pub fn Art.nature(art: Art, index: u64) -> Option<(Image, f32)> { if index < art.nature.len() { art.nature[index] } else { .None } }
+
+pub fn Art.ware(art: Art, w: sim.Ware) -> Option<Image> { art.wares.get_cloned(w.idx()) }
+
+/// Until a trade's clothes are done, everyone wears the carriers'.
+pub fn Art.figure(art: Art, job: pixfolk.BakeJob) -> Option<view Figure> {
+    if art.figures.get_view(job.slot()) is .Some(f) { return .Some(f) }
+    let stand_in: pixfolk.BakeJob = match job {
+        .Walker { carrying, facing, frame, .. } => .Walker { outfit: .CarrierCap, carrying, facing, frame }
+        .Worker { facing, .. } => .Walker { outfit: .CarrierCap, carrying: false, facing, frame: scene.STAND }
+        _ => job
+    }
+    art.figures.get_view(stand_in.slot())
+}
+
+/// The finished building in its first pose, as sites, the palette and the tool in hand show it.
+pub fn Art.portrait(art: Art, kind: sim.BuildingKind, hq: sim.Size) -> Option<Image> {
+    if kind == .Mill { return art.still_mill }
+    let .Some(m) = art.models.get_view(bake.building_key(kind, hq)) else { return .None }
+    // A dig begins with its pegs and string.
+    .Some(if kind == .DigSite && !m.frames.is_empty() { m.frames[0] } else { m.base })
+}
+
+// --------------------------------------------------------------- pennants
+
+/// Poses of a flag's cloth over one wave.
+priv const POSES: u64 = 48
+
+/// The pennant of `live3d` in every pose of its wave, at the origin and zoom 1. Making one takes
+/// memory, and a settlement flies a hundred of them.
+pub struct Flutter {
+    priv poses: Vec<live3d.Geo>
+}
+
+priv fn Flutter.new() -> Flutter {
+    Flutter { poses: [live3d.pennant_map(math.Vec2.ZERO, 1.0, i.to_f32() / POSES.to_f32() * std.f32.TAU, 0.0) for i in 0..POSES] }
+}
+
+/// Adds the pennant of flag `id`, `t` seconds into the game, between the two poses next to its own.
+pub fn Flutter.push(f: Flutter, mut m: scene.Mesh, at: math.Vec2, z: f32, id: u32, t: f32) {
+    let phase = ((t * 4.0 + id.to_f32()).rem_euclid(std.f32.TAU) / std.f32.TAU * POSES.to_f32()).clamp(0.0, POSES.to_f32() - 0.001)
+    let i = phase.to_u64()
+    let k = phase.fract()
+    let a: view live3d.Geo = f.poses[i]
+    let b: view live3d.Geo = f.poses[(i + 1) % POSES]
+    let base = m.vertices.len().to_u32()
+    for j in 0..a.vertices.len() {
+        let v = a.vertices[j]
+        let w = b.vertices[j]
+        m.vertices.push(scene.SceneVertex { x: at.x + (v.x + (w.x - v.x) * k) * z, y: at.y + (v.y + (w.y - v.y) * k) * z, r: v.r, g: v.g, b: v.b, a: v.a })
+    }
+    for n in a.indices { m.indices.push(base + n) }
+}

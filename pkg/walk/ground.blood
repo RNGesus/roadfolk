@@ -1,0 +1,241 @@
+/// Odd rows shifted east half a step. Rows grow south, so north is +Y.
+namespace walk
+
+pub const STEP: f32 = 18.0
+pub const ROW: f32 = STEP * 0.8660254
+pub const ROAD_HALF: f32 = 1.28
+pub const BUSY_SCALE: f32 = 1.27
+pub const ROAD_TOP: f32 = 0.12
+pub const MODEL_YAW: f32 = live3d.MODEL_YAW
+pub const NATURE_SCALE: f32 = STEP / scene.TW * live3d.UNIT
+
+/// CPU output for an indexed walk draw. A model's original part IDs remain in live3d.Geo.
+pub struct Mesh {
+    pub vertices: Vec<scene.SceneLitVertex> = []
+    pub indices: Vec<u32> = []
+}
+
+pub fn Mesh.push(mut mesh: Mesh, v: scene.SceneLitVertex) {
+    mesh.indices.push(mesh.vertices.len().to_u32())
+    mesh.vertices.push(v)
+}
+
+pub fn Mesh.quad(mut mesh: Mesh, quad: [scene.SceneLitVertex; 4]) {
+    let base = mesh.vertices.len().to_u32()
+    for v in quad { mesh.vertices.push(v) }
+    for i in [0u32, 1, 2, 0, 2, 3] { mesh.indices.push(base + i) }
+}
+
+pub fn axis(yaw: f32) -> math.Vec2 { math.Vec2.new(yaw.cos(), yaw.sin()) }
+pub fn perp(v: math.Vec2) -> math.Vec2 { math.Vec2.new(-v.y, v.x) }
+pub fn rotate(turn: math.Vec2, p: math.Vec2) -> math.Vec2 { math.Vec2.new(turn.x * p.x - turn.y * p.y, turn.y * p.x + turn.x * p.y) }
+priv fn length(v: math.Vec2) -> f32 { v.dot(v).sqrt() }
+priv fn angle(v: math.Vec2) -> f32 { v.y.atan2(v.x) }
+
+pub fn point(map: sim.Map, n: u32) -> math.Vec3 {
+    let (x, y) = map.xy(n)
+    math.Vec3.new((x.to_f32() + (y % 2).to_f32() * 0.5) * STEP, -y.to_f32() * ROW, map.height[n].to_f32() * 1.3)
+}
+
+pub fn ground(map: sim.Map, n: u32) -> math.Vec3 {
+    let p = point(map, n)
+    if map.terrain[n] == .Water { p.z -= 1.3 }
+    p
+}
+
+pub fn triangles(map: sim.Map, x: u32, y: u32) -> [[u32; 3]; 2] {
+    let a = map.node(x, y)
+    let (b, c, d) = (a + 1, a + map.w, a + map.w + 1)
+    if y % 2 == 0 { [[a, b, c], [b, d, c]] } else { [[a, d, c], [a, b, d]] }
+}
+
+/// Barycentric weights in the exact triangles used for drawing, including both diagonals.
+pub fn face(map: sim.Map, p: math.Vec2) -> Option<[(u32, f32); 3]> {
+    let row = -p.y / ROW
+    if !(row >= 0.0 && row < (map.h - 1).to_f32()) { return .None }
+    let y = row.to_u32()
+    let v = row - row.floor()
+    let odd = y % 2 == 1
+    let col = p.x / STEP - 0.5 * (if odd { 1.0 - v } else { v })
+    if !(col >= 0.0 && col < (map.w - 1).to_f32()) { return .None }
+    let u = col - col.floor()
+    let a = map.node(col.to_u32(), y)
+    let (b, c, d) = (a + 1, a + map.w, a + map.w + 1)
+    if odd && u > v { .Some([(a, 1.0 - u), (b, u - v), (d, v)]) }
+    else if odd { .Some([(a, 1.0 - v), (c, v - u), (d, u)]) }
+    else if u + v < 1.0 { .Some([(a, 1.0 - u - v), (b, u), (c, v)]) }
+    else { .Some([(b, 1.0 - v), (c, 1.0 - u), (d, u + v - 1.0)]) }
+}
+
+priv fn land_at(map: sim.Map, tri: [(u32, f32); 3]) -> (u32, f32) {
+    let best = tri[0]
+    let z: f32 = 0.0
+    for (n, w) in tri {
+        if w >= best.1 { best = (n, w) }
+        z += ground(map, n).z * w
+    }
+    (best.0, z)
+}
+
+/// Closest node and height on the land (the bed under water).
+pub fn surface(map: sim.Map, p: math.Vec2) -> Option<(u32, f32)> {
+    let .Some(tri) = face(map, p) else { return .None }
+    .Some(land_at(map, tri))
+}
+
+pub fn grounded(map: sim.Map, p: math.Vec2, lift: f32 = 0.0) -> math.Vec3 {
+    p.extend((surface(map, p) ?? (0, 0.0)).1 + lift)
+}
+
+priv fn level(map: sim.Map, nodes: [u32; 3]) -> Option<f32> {
+    let low: Option<f32> = .None
+    for n in nodes {
+        if map.terrain[n] == .Water { low = .Some((point(map, n).z - 0.25).min(low ?? std.f32.MAX)) }
+    }
+    low
+}
+
+pub fn water(map: sim.Map, p: math.Vec2) -> Option<f32> {
+    let .Some(t) = face(map, p) else { return .None }
+    let .Some(z) = level(map, [t[0].0, t[1].0, t[2].0]) else { return .None }
+    if land_at(map, t).1 < z { .Some(z) } else { .None }
+}
+
+priv fn upward(a: math.Vec3, b: math.Vec3, c: math.Vec3) -> math.Vec3 {
+    let n = live3d.unit3(b.sub(a).cross(c.sub(a)))
+    if n.z < 0.0 { n.scale(-1.0) } else { n }
+}
+
+priv fn node_normal(map: sim.Map, n: u32) -> math.Vec3 {
+    let sum = math.Vec3.ZERO
+    for i in 0..6 {
+        let .Some(b) = map.neighbor(n, i) else { continue }
+        let .Some(c) = map.neighbor(n, (i + 1) % 6) else { continue }
+        sum = sum.add(upward(ground(map, n), ground(map, b), ground(map, c)))
+    }
+    live3d.unit3(sum)
+}
+
+/// Smooth normal for objects following the slope. The terrain itself keeps Rust's flat faces.
+pub fn surface_at(map: sim.Map, x: f32, y: f32) -> Option<(u32, f32, math.Vec3)> {
+    let .Some(tri) = face(map, math.Vec2.new(x, y)) else { return .None }
+    let (nearest, z) = land_at(map, tri)
+    let sum = math.Vec3.ZERO
+    for (n, w) in tri { sum = sum.add(node_normal(map, n).scale(w)) }
+    .Some((nearest, z, live3d.unit3(sum)))
+}
+
+priv const CORNERS: [math.Vec2; 4] = [
+    math.Vec2 { x: -1.0, y: -1.0 }, math.Vec2 { x: 1.0, y: -1.0 },
+    math.Vec2 { x: 1.0, y: 1.0 }, math.Vec2 { x: -1.0, y: 1.0 }
+]
+
+pub fn rim(map: sim.Map, center: math.Vec2, half: f32, yaw: f32) -> [math.Vec3; 24] {
+    let out = [math.Vec3.ZERO; 24]
+    let turn = axis(yaw)
+    for i in 0..24 {
+        let side = i / 6
+        let q = CORNERS[side].lerp(CORNERS[(side + 1) % 4], (i % 6).to_f32() / 6.0)
+        out[i] = grounded(map, center.add(rotate(turn, q.scale(half))))
+    }
+    out
+}
+
+pub fn footing(map: sim.Map, node: u32, half: f32, yaw: f32 = MODEL_YAW) -> math.Vec3 {
+    let center = point(map, node)
+    for p in rim(map, center.truncate(), half, yaw) { center.z = center.z.max(p.z) }
+    center
+}
+
+pub fn base(map: sim.Map, b: sim.Building) -> math.Vec3 { footing(map, b.node, live3d.footprint_half(b.size_on(map))) }
+
+pub fn sunk(map: sim.Map, p: math.Vec3, radius: f32) -> math.Vec3 {
+    let z = p.z
+    for k in 0..12 {
+        let q = p.truncate().add(axis(k.to_f32() * std.f32.TAU / 12.0).scale(radius))
+        z = z.min(grounded(map, q).z)
+    }
+    p.truncate().extend(z)
+}
+
+pub fn nearby_faces(map: sim.Map, node: u32, half: f32, draw: ([math.Vec3; 3]) -> ()) {
+    let (cx, cy) = map.xy(node)
+    let at = point(map, node).truncate()
+    let reach = half * 1.41421356
+    let r = (reach / ROW).ceil().to_u32() + 1
+    let limit = reach + STEP * 0.6
+    for y in cy.saturating_sub(r)..std.num.min(cy + r, map.h - 1) {
+        for x in cx.saturating_sub(r)..std.num.min(cx + r, map.w - 1) {
+            for t in triangles(map, x, y) {
+                let tri = [ground(map, t[0]), ground(map, t[1]), ground(map, t[2])]
+                let delta = tri[0].add(tri[1]).add(tri[2]).truncate().scale(1.0 / 3.0).sub(at)
+                if delta.dot(delta) < limit * limit { draw(tri) }
+            }
+        }
+    }
+}
+
+pub fn tint(map: sim.Map, palette: [Look], n: u32) -> math.Vec3 {
+    let grass = palette[n].grass
+    let shift = grass.sub(math.Vec3.new(138.0, 164.0, 88.0)).scale(0.35)
+    let rgb = match map.terrain[n] {
+        .Water => math.Vec3.new(146.0, 146.0, 104.0)
+        .Mountain => math.Vec3.new(151.0, 146.0, 129.0).add(shift)
+        .Grass => {
+            let neighbours = map.neighbors(n)
+            if neighbours.items().any({ m => map.terrain[m] == .Water }) { math.Vec3.new(177.0, 177.0, 117.0).add(shift) } else { grass }
+        }
+    }
+    rgb.scale(1.0 / 255.0).scale(0.94 + scene.hash01(n) * 0.11)
+}
+
+pub fn color_at(map: sim.Map, palette: [Look], p: math.Vec2) -> Option<(math.Vec3, math.Vec3)> {
+    let .Some(t) = face(map, p) else { return .None }
+    let rgb = math.Vec3.ZERO
+    for (n, w) in t { rgb = rgb.add(tint(map, palette, n).scale(w)) }
+    .Some((rgb, upward(ground(map, t[0].0), ground(map, t[1].0), ground(map, t[2].0))))
+}
+
+priv fn land_vertex(p: math.Vec3, rgb: math.Vec3, normal: math.Vec3) -> scene.SceneLitVertex {
+    let c = rgb.scale(255.0)
+    scene.SceneLitVertex {
+        x: p.x, y: p.y, z: p.z, r: c.x.to_u8(), g: c.y.to_u8(), b: c.z.to_u8()
+        nx: normal.x, ny: normal.y, nz: normal.z, nw: -1.0
+    }
+}
+
+pub struct Terrain {
+    pub land: Mesh = Mesh {}
+    pub water: Mesh = Mesh {}
+}
+
+pub fn meshes(map: sim.Map, palette: [Look]) -> Terrain {
+    let out = Terrain {}
+    let colors = [tint(map, palette, n) for n in 0..map.len()]
+    terrain_cells(mut out, map, colors, 0, (map.w - 1) * (map.h - 1))
+    out
+}
+
+priv fn terrain_cells(mut out: Terrain, map: sim.Map, colors: [math.Vec3], first: u32, end: u32) {
+    for cell in first..end {
+        let x = cell % (map.w - 1)
+        let y = cell / (map.w - 1)
+        for t in triangles(map, x, y) {
+            let normal = upward(ground(map, t[0]), ground(map, t[1]), ground(map, t[2]))
+            for n in t { out.land.push(land_vertex(ground(map, n), colors[n], normal)) }
+            if level(map, t) is .Some(z) {
+                for n in t {
+                    let ripple = 0.95 + scene.hash01(n.wrapping_mul(31)) * 0.08
+                    let rgb = math.Vec3.new(77.0, 148.0, 161.0).scale(1.0 / 255.0).scale(ripple)
+                    out.water.push(land_vertex(point(map, n).truncate().extend(z), rgb, math.Vec3.ZERO))
+                }
+            }
+        }
+    }
+}
+
+/// Shared road shoulder and yard edge. Fade from unlit tread to the face's grass and normal.
+pub fn ground_vertex(map: sim.Map, palette: [Look], p: math.Vec2, lift: f32, color: math.Vec3, fade: f32) -> scene.SceneLitVertex {
+    let (grass, normal) = color_at(map, palette, p) ?? (color, math.Vec3.ZERO)
+    land_vertex(grounded(map, p, lift), color.lerp(grass, fade), normal.scale(fade))
+}

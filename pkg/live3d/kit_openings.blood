@@ -1,0 +1,354 @@
+namespace live3d
+
+/// A plank door in an opening `u0..u0+w` from `z0`, recessed into the wall, with an oak frame
+/// and iron straps.
+pub fn door(mut g: Geo, mut rng: Rng, f: Frame, u0: f32, z0: f32, w: f32, h: f32) {
+    let planks: i64 = 4
+    let pw: f32 = w / planks.to_f32()
+    for i in 0..planks {
+        let a: f32 = u0 + i.to_f32() * pw
+        f.boxed(
+            mut g,
+            .Plank,
+            jitter(mut rng, 0.07),
+            (a + 0.03, a + pw - 0.03),
+            (z0, z0 + h),
+            (-0.42, if i % 2 == 0 { -0.27 } else { -0.22 }),
+            0.05,
+        )
+    }
+    for zz in [z0 + 0.6, z0 + h - 1.1] {
+        strap(mut g, f, (u0 + 0.1, u0 + w - 0.4), zz, -0.22)
+    }
+    ring_pull(mut g, f, u0 + w - 0.42, z0 + h * 0.48, -0.22)
+    frame(mut g, f, u0, z0, w, h, true)
+}
+
+/// A forged strap hinge across a door's boards from the jamb at `u.0` to its point at `u.1`,
+/// foot at `z`, lying on the boards at depth `d`: a tapering bar with three nail heads.
+priv fn strap(mut g: Geo, f: Frame, u: (f32, f32), z: f32, d: f32) {
+    let (len, high, thick) = (u.1 - u.0, 0.34f32, 0.08f32)
+    let mid: f32 = z + high * 0.5
+    // Its outline from the jamb round the point: broad at the pin, narrowing to a spear tip.
+    let shape: [(f32, f32); 7] = map7([(0.0f32, -0.5f32), (0.8f32, -0.28f32), (0.84f32, -0.5f32), (1.0f32, 0.0f32), (0.84f32, 0.5f32), (0.8f32, 0.28f32), (0.0f32, 0.5f32)], {
+        point => let (a, b) = point
+        (u.0 + len * a, mid + high * b)
+    })
+    g.one_part({ g =>
+        let bar: [(f32, f32); 4] = [shape[0], shape[1], shape[5], shape[6]]
+        let tip: [(f32, f32); 3] = [shape[2], shape[3], shape[4]]
+        for face in [bar[..].to_vec(), tip[..].to_vec()] {
+            let p: Vec<math.Vec3> = mapped(face, {
+                point => let (a, b) = point
+                f.at(a, b, d + thick)
+            })
+            g.face(.Iron, 1.25, f.n, p, Vec.filled(p.len(), math.Vec2.ZERO))
+        }
+        for i in 0..shape.len() {
+            let ((a0, b0), (a1, b1)) = (shape[i], shape[(i + 1) % shape.len()])
+            let n = unit3((f.u.scale((b1 - b0)).sub(math.Vec3.Z.scale((a1 - a0)))))
+            let p: [math.Vec3; 4] = [f.at(a0, b0, d - 0.04), f.at(a1, b1, d - 0.04), f.at(a1, b1, d + thick), f.at(a0, b0, d + thick)]
+            g.face(.Iron, 1.0, n, p, [math.Vec2.ZERO; 4])
+        }
+    })
+    for t in [0.1f32, 0.38, 0.66] {
+        let a: f32 = u.0 + len * t
+        f.boxed(mut g, .Iron, 1.7, (a - 0.055, a + 0.055), (mid - 0.055, mid + 0.055), (d + thick, d + thick + 0.05), 0.0)
+    }
+}
+
+/// An iron ring hanging from its plate at `u`, `z` on a door whose boards face out at depth `d`.
+priv fn ring_pull(mut g: Geo, f: Frame, u: f32, z: f32, d: f32) {
+    f.boxed(mut g, .Iron, 1.0, (u - 0.1, u + 0.1), (z, z + 0.4), (d - 0.05, d + 0.05), 0.0)
+    lathe(mut g, .Iron, 1.5, f.at(u, z + 0.02, d + 0.05), f.n, [(0.2, 0.0), (0.2, 0.08), (0.11, 0.08), (0.11, 0.0)], 10)
+}
+
+/// The hole an [`arched_door`] at `u0`, `z0`, `w` wide and `h` to its crown needs in the wall
+/// (the door, its oak jambs and its arch ring).
+pub fn arched_hole(u0: f32, z0: f32, w: f32, h: f32) -> Hole {
+    Hole { u: (u0 - ARCH_RING, u0 + w + ARCH_RING), z: (z0, z0 + h + ARCH_RING) }
+}
+
+priv const ARCH_RING: f32 = 0.55
+
+/// A round-headed plank door: planks cut to the arch, iron straps and a ring pull, oak jambs
+/// and an arch of oak voussoirs standing a little proud, the wall filled in above the
+/// shoulders (`stone`: see [`arch_ring`]). Leave [`arched_hole`] open in the wall.
+pub fn arched_door(mut g: Geo, mut rng: Rng, f: Frame, u0: f32, z0: f32, w: f32, h: f32, stone: f32) {
+    let r: f32 = w * 0.5
+    let uc: f32 = u0 + r
+    let spring: f32 = z0 + h - r
+    f.boxed(mut g, .Void, 1.0, (u0, u0 + w), (z0, spring + r), (-0.5, -0.46), 0.0)
+    let planks: i64 = 4
+    let pw: f32 = w / planks.to_f32()
+    for i in 0..planks {
+        let a: f32 = u0 + i.to_f32() * pw
+        let top: f32 = arched_door_crown(a + pw * 0.5, spring, r, uc) - 0.04
+        f.boxed(mut g, .Plank, jitter(mut rng, 0.08), (a + 0.03, a + pw - 0.03), (z0, top), (-0.42, -0.28), 0.04)
+    }
+    for zz in [z0 + 0.7, spring - 0.3] {
+        strap(mut g, f, (u0 + 0.1, u0 + w - 0.4), zz, -0.28)
+    }
+    ring_pull(mut g, f, u0 + w - 0.45, z0 + h * 0.42, -0.28)
+    arch_ring(mut g, mut rng, f, u0, z0, w, h, .Oak, stone)
+}
+
+priv fn arched_door_crown(u: f32, spring: f32, r: f32, uc: f32) -> f32 {
+    spring + std.f32.max((r * r - (u - uc) * (u - uc)), 0.0).sqrt()
+}
+
+/// Jambs and voussoirs of `mat` round an arched opening (see [`arched_hole`]), and the wall
+/// over their shoulders: stone up to `stone`, the top of the wall's [`masonry`], then plaster.
+pub fn arch_ring(mut g: Geo, mut rng: Rng, f: Frame, u0: f32, z0: f32, w: f32, h: f32, mat: Mat, stone: f32) {
+    // Cut stone stands well out of the wall, so that its edges catch the light and it throws a
+    // shadow. Oak lies closer, or its straps and posts stand in front of it.
+    let proud: f32 = if mat == .Oak { 0.18 } else { 0.32 }
+    let arch = Arch { opening: (u0, z0, w, h), ring: ARCH_RING, mat, proud, depth: WALL + proud, over: .Some(stone) }
+    arch.lay(mut g, mut rng, f)
+}
+
+/// A plank pent roof on the wall from `u0` to `u1`, hung at `z` and reaching `depth` out while
+/// dropping `drop`, on a header beam and two brackets.
+pub fn awning(mut g: Geo, mut rng: Rng, f: Frame, u: (f32, f32), z: f32, depth: f32, drop: f32) {
+    let dir = unit3((f.n.scale(depth).sub(math.Vec3.Z.scale(drop))))
+    let len: f32 = (depth * depth + drop * drop).sqrt()
+    let thick = unit3(f.u.cross(dir))
+    if thick.z < 0.0 { thick = thick.neg() }
+    f.boxed(mut g, .Oak, 0.95, (u.0 - 0.1, u.1 + 0.1), (z - 0.45, z), (0.0, 0.3), BEVEL)
+    let n = std.f32.max(((u.1 - u.0) / 0.6).round(), 1.0).to_u64()
+    let pw: f32 = (u.1 - u.0) / n.to_f32()
+    for i in 0..n {
+        let a: f32 = u.0 + i.to_f32() * pw
+        let out = rng.range(-0.08, 0.08)
+        cuboid(
+            mut g,
+            .Plank,
+            jitter(mut rng, 0.08),
+            f.at(a + 0.025, z, 0.15),
+            f.u.scale((pw - 0.05)),
+            dir.scale((len + out)),
+            thick.scale(0.16),
+            0.05,
+        )
+    }
+    for uu in [u.0 + 0.25, u.1 - 0.45] {
+        strut(mut g, .Oak, f.at(uu + 0.1, z - 1.6, 0.25), f.at(uu + 0.1, z - drop * 0.75, depth * 0.75), f.u, 0.22)
+    }
+}
+
+/// An oak frame round an opening: two posts and a lintel, standing proud of the wall.
+pub fn frame(mut g: Geo, f: Frame, u0: f32, z0: f32, w: f32, h: f32, to_ground: bool) {
+    let t: f32 = 0.32
+    // The wall is cut to the opening: the frame stands a hair inside it, or its inner faces and
+    // the wall's cut edges lie in one plane and flicker.
+    let lap: f32 = 0.03
+    let zb: f32 = if to_ground { z0 } else { z0 - t }
+    f.boxed(mut g, .Oak, 0.95, (u0 - t, u0 + lap), (zb, z0 + h), (-0.45, 0.12), BEVEL)
+    f.boxed(mut g, .Oak, 0.95, (u0 + w - lap, u0 + w + t), (zb, z0 + h), (-0.45, 0.12), BEVEL)
+    f.boxed(mut g, .Oak, 1.0, (u0 - t - 0.15, u0 + w + t + 0.15), (z0 + h - lap, z0 + h + 0.42), (-0.45, 0.18), BEVEL)
+}
+
+/// A resident's feet and the direction they look out of the building.
+@derive(Copy, Eq)
+pub struct Station {
+    pub at: math.Vec3
+    pub outward: math.Vec3
+}
+
+/// Recess the room behind the wall. The shelf, crock and books sit behind
+/// the resident so they move in parallax as the walker passes the sill.
+pub fn room(mut g: Geo, f: Frame, u: f32, z: f32, w: f32, h: f32) {
+    let (end, top) = (u + w, z + h)
+    f.boxed(mut g, .Interior, 1.0, (u, end), (z, top), (-1.84, -1.76), 0.0)
+    for side in [u, end] {
+        f.boxed(mut g, .Interior, 0.68, (side - 0.04, side + 0.04), (z, top), (-1.84, -0.36), 0.0)
+    }
+    for level in [z, top] {
+        f.boxed(mut g, .Interior, 0.55, (u, end), (level - 0.06, level + 0.06), (-1.84, -0.33), 0.0)
+    }
+    if w < 1.35 || h < 1.3 { return }
+    let level: f32 = z + h * 0.32
+    f.boxed(mut g, .Plank, 1.2, (u, end), (level - 0.11, level), (-1.77, -1.27), 0.025)
+    for i in 0..[Mat.Red, Mat.Sack, Mat.Banner].len() {
+        let mat = [Mat.Red, Mat.Sack, Mat.Banner][i]
+        let start: f32 = end - 0.19 * (i + 1).to_f32()
+        f.boxed(mut g, mat, 1.3, (start, start + 0.16), (level, level + [0.50f32, 0.42, 0.55][i]), (-1.69, -1.33), 0.015)
+    }
+    lathe(mut g, .Copper, 1.2, f.at(u + 0.31, level, -1.51), math.Vec3.Z, [(0.14, 0.0), (0.22, 0.18), (0.10, 0.36), (0.13, 0.41)], 8)
+    stand_at(mut g, f, u, top, w)
+}
+
+/// Stand the resident at a window `w` wide from `u` whose top is at `top`: a street-facing
+/// window before any other, the face to one side of the mullion.
+priv fn stand_at(mut g: Geo, f: Frame, u: f32, top: f32, w: f32) {
+    let better = if g.station is .Some(s) { f.n.dot(VIEW) > s.outward.dot(VIEW) } else { true }
+    if better {
+        let at = f.at(u + 0.63 * w, std.f32.max((top - 4.92), 0.06), -0.48)
+        g.station = .Some(Station { at, outward: f.n })
+    }
+}
+
+/// A window with a mullion cross, a stone sill and open shutters.
+pub fn window(mut g: Geo, mut rng: Rng, f: Frame, u0: f32, z0: f32, w: f32, h: f32) {
+    casement(mut g, f, u0, z0, w, h)
+    shutters(mut g, mut rng, f, u0, z0, w, h)
+}
+
+/// A recessed room with an oak frame and a stone sill (no shutters).
+pub fn casement(mut g: Geo, f: Frame, u0: f32, z0: f32, w: f32, h: f32) {
+    room(mut g, f, u0, z0, w, h)
+    sash(mut g, f, u0, z0, w, h)
+}
+
+/// A window in the wall of an open shed, whose inside is in view: no [`room`] behind it, which
+/// would stand in the shed as a box. The frame shows from within as well.
+pub fn shed_window(mut g: Geo, mut rng: Rng, f: Frame, hole: Hole) {
+    let (u0, z0) = (hole.u.0, hole.z.0)
+    let (w, h) = (hole.u.1 - u0, hole.z.1 - z0)
+    stand_at(mut g, f, u0, hole.z.1, w)
+    sash(mut g, f, u0, z0, w, h)
+    shutters(mut g, mut rng, f, u0, z0, w, h)
+}
+
+/// The mullion cross, oak frame and stone sill of a window.
+priv fn sash(mut g: Geo, f: Frame, u0: f32, z0: f32, w: f32, h: f32) {
+    let m: f32 = 0.16
+    f.boxed(mut g, .Oak, 0.9, (u0 + w * 0.5 - m * 0.5, u0 + w * 0.5 + m * 0.5), (z0, z0 + h), (-0.4, -0.2), 0.0)
+    f.boxed(mut g, .Oak, 0.9, (u0, u0 + w), (z0 + h * 0.55 - m * 0.5, z0 + h * 0.55 + m * 0.5), (-0.4, -0.2), 0.0)
+    frame(mut g, f, u0, z0, w, h, false)
+    f.boxed(mut g, .Limestone, 1.0, (u0 - 0.45, u0 + w + 0.45), (z0 - 0.5, z0 - 0.2), (-0.3, 0.35), BEVEL)
+}
+
+/// Two plank shutters swung open against the wall either side of an opening.
+pub fn shutters(mut g: Geo, mut rng: Rng, f: Frame, u0: f32, z0: f32, w: f32, h: f32) {
+    let sw: f32 = w * 0.5
+    for (a, b) in [(u0 - 0.32f32 - sw, u0 - 0.36f32), (u0 + w + 0.36f32, u0 + w + 0.32f32 + sw)] {
+        let boards: i64 = 3
+        let bw: f32 = (b - a) / boards.to_f32()
+        for i in 0..boards {
+            let x: f32 = a + i.to_f32() * bw
+            f.boxed(mut g, .Plank, jitter(mut rng, 0.06), (x + 0.02, x + bw - 0.02), (z0 + 0.05, z0 + h - 0.05), (0.1, 0.24), 0.03)
+        }
+        f.boxed(mut g, .Plank, 0.85, (a, b), (z0 + h * 0.2, z0 + h * 0.2 + 0.18), (0.24, 0.32), 0.0)
+        f.boxed(mut g, .Plank, 0.85, (a, b), (z0 + h * 0.75, z0 + h * 0.75 + 0.18), (0.24, 0.32), 0.0)
+    }
+}
+
+/// Stone steps up to a door threshold at `rise * n`, in front of `u0..u1`.
+pub fn steps(mut g: Geo, mut rng: Rng, f: Frame, u0: f32, u1: f32, n: u64, rise: f32, run: f32) {
+    // Each tread is laid from a few big dressed blocks, well rounded, so the flight reads as
+    // heavy stone at gameplay zoom.
+    for i in 0..n {
+        let depth: f32 = run * (n - i).to_f32()
+        let (z0, z1) = (rise * i.to_f32(), rise * (i + 1).to_f32())
+        let u: f32 = u0
+        let first = rng.range(0.4, 0.6)
+        while u < u1 - 0.05 {
+            let l = std.f32.min(((u1 - u0) * first), u1 - u)
+            first = 1.0
+            if u1 - (u + l) < 1.2 { l = u1 - u }
+            let lift = rng.range(-0.03, 0.03)
+            let out = rng.range(-0.05, 0.05)
+            f.boxed(
+                mut g,
+                .Limestone,
+                1.06 * jitter(mut rng, 0.07),
+                (u + 0.04, u + l - 0.04),
+                (z0 + 0.02, z1 + lift),
+                (-0.1, depth + out),
+                BEVEL * 2.4,
+            )
+            u += l
+        }
+    }
+}
+
+/// Openings for a wall the map never shows: the walk goes round every building, and a blank
+/// back reads as a stage flat. Windows in the band `z` (use the front windows' band, so the
+/// house reads the same all round), as many as fit along `len` with their shutters and a pier
+/// between, and with `door` (its threshold) a door in the middle in place of the windows nearest
+/// it. Lay the walls with these holes, then [`dress`] them.
+pub fn back_wall(len: f32, z: (f32, f32), door: Option<f32>) -> Vec<Hole> {
+    let w = std.f32.clamp(((z.1 - z.0) * 0.8), 1.5, 2.2)
+    // A window, its two shutters swung open, and a pier.
+    let pitch: f32 = w * 2.0 + 1.6
+    let n = std.f32.clamp(((len - 1.0) / pitch).floor(), 0.0, 3.0).to_u64()
+    let mid: f32 = len * 0.5
+    let holes: Vec<Hole> = []
+    for i in 0..n {
+        let c = len * (i.to_f32() + 0.5) / n.to_f32()
+        if door.is_none() || (c - mid).abs() >= DOOR_W * 0.5 + w + 1.0 {
+            holes.push(Hole { u: (c - w * 0.5, c + w * 0.5), z })
+        }
+    }
+    if door is .Some(floor) {
+        holes.push(Hole { u: (mid - DOOR_W * 0.5, mid + DOOR_W * 0.5), z: (floor, floor + DOOR_H) })
+    }
+    holes
+}
+
+/// Fills the holes of [`back_wall`] on `f`: doors (holes as tall as one) over a sill stone,
+/// windows with their shutters, or bare casements without (`shutters`). Back doors open low,
+/// to a store room: walls stand too near the footprint's edge for a flight of steps.
+pub fn dress(mut g: Geo, mut rng: Rng, f: Frame, holes: [Hole], shutters: bool) {
+    for h in holes {
+        let (w, tall) = (h.u.1 - h.u.0, h.z.1 - h.z.0)
+        if tall >= DOOR_H - 0.01 {
+            door(mut g, mut rng, f, h.u.0, h.z.0, w, tall)
+            if h.z.0 > 0.05 {
+                f.boxed(mut g, .Limestone, jitter(mut rng, 0.05), (h.u.0 - 0.3, h.u.1 + 0.3), (0.0, h.z.0), (-0.5, 0.28), BEVEL)
+            }
+        } else if shutters { window(mut g, mut rng, f, h.u.0, h.z.0, w, tall) } else { casement(mut g, f, h.u.0, h.z.0, w, tall) }
+    }
+}
+
+/// A square stone chimney from `z0` to `z1` around `at`, `w` wide: bonded courses of whole
+/// blocks under an overhanging rim of blocks with a sooty hollow in it.
+/// Returns the middle of its mouth (where smoke comes out).
+pub fn chimney(mut g: Geo, mut rng: Rng, at: math.Vec2, z0: f32, z1: f32, w: f32, mat: Mat) -> math.Vec3 {
+    g.roof_top({ g =>
+        let h: f32 = w * 0.5
+        let own = own_stream(at.extend(z0))
+        let shaft: (math.Vec2, math.Vec2) = (at.sub(math.Vec2.splat(h)), at.add(math.Vec2.splat(h)))
+        let courses = std.f32.max(((z1 - z0) / (COURSE * 0.9)).round(), 1.0).to_u64()
+        let ch: f32 = (z1 - z0) / courses.to_f32()
+        for c in 0..courses {
+            let z: f32 = z0 + c.to_f32() * ch
+            let tone = jitter(mut rng, 0.03)
+            // As thick as they are high, so a block that turns the corner shows a whole end.
+            let (row, turned) = ((z, z + ch), c % 2 == 1)
+            core(mut g, mat, shaft, row)
+            let deep: f32 = w * 0.36
+            course(mut g, mut own, (mat, tone, 1.3), shaft, row, deep, turned)
+        }
+        // Thick slabs, so the one that turns the corner shows a broad end there.
+        let cap: f32 = h + 0.2
+        let mouth: f32 = cap * 0.4
+        let (rim, turned) = ((at.sub(math.Vec2.splat(cap)), at.add(math.Vec2.splat(cap))), courses % 2 == 1)
+        course(mut g, mut own, (mat, 1.02, 1.3), rim, (z1 - 0.04, z1 + 0.41), cap - mouth, turned)
+        block(
+            mut g,
+            .Void,
+            1.0,
+            math.Vec3.new(at.x - mouth - 0.1, at.y - mouth - 0.1, z1 - 0.05),
+            math.Vec3.new(at.x + mouth + 0.1, at.y + mouth + 0.1, z1 + 0.05),
+            0.0,
+        )
+        math.Vec3.new(at.x, at.y, z1 + 0.4)
+    })
+}
+
+/// An open arched doorway (no door) at `u0`, `z0`, `w` wide and `h` to its crown, with jambs
+/// and voussoirs of `mat`, into a dark recess `deep` into the building with a plank floor.
+/// Leave [`arched_hole`] open in the wall; what is stored inside goes between the wall and
+/// `deep`. `stone`: see [`arch_ring`].
+pub fn arched_opening(mut g: Geo, mut rng: Rng, f: Frame, u0: f32, z0: f32, w: f32, h: f32, deep: f32, mat: Mat, stone: f32) {
+    let top: f32 = z0 + h
+    f.boxed(mut g, .Void, 1.0, (u0, u0 + w), (z0, top), (-deep - 0.1, -deep), 0.0)
+    for (a, b) in [(u0 - 0.1f32, u0), (u0 + w, u0 + w + 0.1f32)] {
+        f.boxed(mut g, .DarkWood, 0.6, (a, b), (z0, top), (-deep, -WALL), 0.0)
+    }
+    f.boxed(mut g, .DarkWood, 0.55, (u0, u0 + w), (top - 0.1, top), (-deep, -WALL), 0.0)
+    f.boxed(mut g, .Plank, 0.7, (u0, u0 + w), (z0 - 0.1, z0), (-deep, 0.0), 0.0)
+    arch_ring(mut g, mut rng, f, u0, z0, w, h, mat, stone)
+}

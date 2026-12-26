@@ -1,0 +1,1641 @@
+/// The game against services made for tests: a clock that is set by hand, saves kept in memory and a
+/// render sink that only takes notes. No disk, window or GPU is involved until the last section,
+/// which needs a real GPU and fails on a CPU renderer.
+///
+/// Some tests there bake every model, which takes a debug build more than the runner's 30 seconds a
+/// test: use `blood test apps/native --all-reaching --release`.
+namespace native
+
+// --------------------------------------------------------------- the mocks
+
+/// Sets `Clock.Mock`.
+priv service ClockHand { fn set(ns: u64) }
+
+priv layer Clock.Mock: Clock, ClockHand {
+    let ns: std.cell.Cell<u64> = std.cell.Cell.new(0)
+    fn now_ns() -> u64 { ns.get() }
+    fn unix_seconds() -> f64 { ns.get().to_f64() / 1_000_000_000.0 }
+    fn set(at: u64) { ns.set(at) }
+}
+
+priv layer SaveStore.Memory: SaveStore {
+    let kept: std.sync.Shared<std.sync.Mutex<Map<str, Vec<u8>>>> = std.sync.Shared.new_mutex<Map<str, Vec<u8>>>(Map.new())
+    fn read(key: str) -> Option<Vec<u8>> {
+        std.sync.Shared.with_mutex(kept, { mut k => k.lookup(key) })
+    }
+    fn write(key: str, bytes: [u8]) fails { StoreError } { std.sync.Shared.with_mutex(kept, { mut k => k.insert(key.clone(), bytes.to_vec()) }) }
+    fn delete(key: str) fails { StoreError } {
+        if !std.sync.Shared.with_mutex(kept, { mut k => k.remove(key).is_some() }) { fail StoreError { key: key.clone() } }
+    }
+    fn place() -> str { "memory" }
+    fn is_writable() -> bool { true }
+}
+
+/// Stands for the system's, which other programs copy to as well.
+priv layer Clipboard.Memory: Clipboard {
+    let kept: std.sync.Shared<std.sync.Mutex<Option<str>>> = std.sync.Shared.new_mutex<Option<str>>(.None)
+    fn read() -> Option<str> { std.sync.Shared.with_mutex(kept, { mut k => k.clone() }) }
+    fn write(text: str) { std.sync.Shared.with_mutex(kept, { mut k => { k = .Some(text.clone()) } }) }
+}
+
+/// What a `RenderSink.Recorder` was handed.
+@derive(Copy, Eq, Show)
+priv struct Notes {
+    terrains: u32 = 0
+    terrain_triangles: u32 = 0
+    road_updates: u32 = 0
+    road_triangles: u32 = 0
+    charts: u32 = 0
+    frames: u32 = 0
+    /// Of the last frame.
+    sprites: u32 = 0
+    shadows: u32 = 0
+    under: u32 = 0
+    hud: u32 = 0
+    mills: u32 = 0
+    runs: u32 = 0
+}
+
+priv service Notebook { fn notes() -> Notes }
+
+priv fn triangles(b: Batch) -> u32 { (b.indices.len() / 3).to_u32() }
+
+priv layer RenderSink.Recorder(w: u32, h: u32): RenderSink, Notebook {
+    let kept: std.cell.Cell<Notes> = std.cell.Cell.new(Notes {})
+    fn size() -> (u32, u32) { (w, h) }
+    fn set_terrain(_vertices: [platform.LitVertex], indices: [u32]) fails { platform.Error } {
+        let n = kept.get()
+        kept.set(Notes { terrains: n.terrains + 1, terrain_triangles: (indices.len() / 3).to_u32(), ..n })
+    }
+    fn set_roads(_vertices: [platform.LitVertex], indices: [u32]) fails { platform.Error } {
+        let n = kept.get()
+        kept.set(Notes { road_updates: n.road_updates + 1, road_triangles: (indices.len() / 3).to_u32(), ..n })
+    }
+    fn set_chart(width: u32, height: u32, rgba: [u8]) fails { platform.Error } {
+        assert rgba.len() == width.to_u64() * height.to_u64() * 4
+        let n = kept.get()
+        kept.set(Notes { charts: n.charts + 1, ..n })
+    }
+    fn draw(f: Frame) fails { platform.Error } {
+        let n = kept.get()
+        kept.set(
+            Notes {
+                frames: n.frames + 1
+                sprites: triangles(f.sprites)
+                shadows: triangles(f.shadows)
+                under: triangles(f.under)
+                hud: triangles(f.hud)
+                mills: f.mills.len().to_u32()
+                runs: f.runs.len().to_u32()
+                ..n
+            },
+        )
+    }
+    fn notes() -> Notes { kept.get() }
+}
+
+/// Art as `Studio` hands it out, but for the pictures, which nobody draws here: every model of the
+/// world is there, and every figure.
+priv fn blank_art(w: sim.World) -> Art {
+    let art = Art.new()
+    let image = Image { sheet: .Models, uv: (0.0, 0.0, 0.1, 0.1), size: math.Vec2 { x: 300.0, y: 260.0 }, at: math.Vec2 { x: 150.0, y: 220.0 } }
+    let facts: fn() -> bake.BakedSprite = { =>
+        bake.BakedSprite { width: 300, height: 260, rgba: [], surface_rgba: .None, anchor_x: 150.0, anchor_y: 220.0, ground_map: .None, pens: [], emitters: [], top: 30.0, frames: [], cycle: 0.0, shadow: .None }
+    }
+    let keys: Vec<bake.ModelKey> = [.Arch, .Oval, .Dormant]
+    for kind in sim.KINDS { keys.push(bake.building_key(kind, w.hq_size())) }
+    for i in 0..live3d.NATURE_COUNT { keys.push(.Nature(i)) }
+    for r in w.ruins.all() { keys.push(.Ruin { key: bake.ruin_key(w.map, r), piece: .None }) }
+    for key in keys { art.put(key, Model { base: image, frames: [], cast: .None, weathers: key is .Building(_) | .Castle, facts: facts() }) }
+    let figure = Image { sheet: .Figures, size: math.Vec2 { x: 24.0, y: 40.0 }, at: math.Vec2 { x: 12.0, y: 38.0 }, ..image }
+    for _ in 0..pixfolk.JOB_COUNT { art.figures.push(Figure { bodies: [figure], shirt: .Some(figure) }) }
+    for _ in sim.WARES { art.wares.push(figure) }
+    art.vapour = .Some(image)
+    art.still_mill = .Some(image)
+    art
+}
+
+priv fn args_of(line: str) -> contracts.Args {
+    let parsed = contracts.parse_args(line.split(" "))
+    assert parsed.complaint() == ""
+    parsed.args
+}
+
+/// The app as a capture starts it.
+priv fn app_of(line: str) -> App needs { SaveStore, Clock } {
+    let args = args_of(line)
+    let app = App.new(args, 1.0, false)
+    for _ in 0..args.warmup { app.game.step() }
+    assert (try app.set_scene(args)) is .Ok(_)
+    app.game.settle()
+    app
+}
+
+/// A game ready for clicks, as after its first frame.
+priv fn game_of(line: str) -> Game {
+    provide { Clock.Mock, SaveStore.Memory } { app_of(line).game }
+}
+
+/// Lets `dt` seconds pass and shows the result, with nothing rendered in between.
+priv fn play_frame(mut p: Presenter, mut app: App, dt: f64) needs { RenderSink, SaveStore, Clock } fails { platform.Error } {
+    let (w, h) = RenderSink.size()
+    app.fit(w, h)
+    app.update(dt, false)
+    p.prepare(mut app)
+    p.show(app)?
+}
+
+// ------------------------------------------------------------------ player
+
+/// One frame's worth of events.
+priv fn act(mut g: Game, events: [platform.Event]) {
+    for e in events {
+        g.note(e)
+        g.handle(e)
+    }
+    g.settle()
+}
+
+priv fn press(mut g: Game, key: platform.Key) { act(mut g, [.KeyDown { key, repeat: false }, .KeyUp(key)]) }
+
+priv fn click_at(mut g: Game, p: math.Vec2, button: platform.MouseButton) {
+    act(mut g, [.MouseMove { x: p.x, y: p.y }, .MouseDown { button, x: p.x, y: p.y }])
+    act(mut g, [.MouseUp { button, x: p.x, y: p.y }])
+}
+
+priv fn click_node(mut g: Game, node: u32) { click_at(mut g, g.screen_of(node), .Left) }
+
+/// Presses the left button at one point and lets go at another.
+priv fn drag(mut g: Game, a: math.Vec2, b: math.Vec2) {
+    act(mut g, [.MouseMove { x: a.x, y: a.y }, .MouseDown { button: .Left, x: a.x, y: a.y }])
+    act(mut g, [.MouseMove { x: b.x, y: b.y }])
+    act(mut g, [.MouseUp { button: .Left, x: b.x, y: b.y }])
+}
+
+/// The nearest node to the headquarters' flag, at least `far` steps off, that fits `ok`.
+priv fn spot(g: Game, far: u32, ok: u32 -> bool) -> u32 {
+    let home = g.world.flags[g.world.hq_flag()].node
+    let best = home
+    let nearest = std.u32.MAX
+    for n in 0..g.world.map.len() {
+        let d = g.world.map.dist(home, n)
+        if d >= far && d < nearest && ok(n) {
+            best = n
+            nearest = d
+        }
+    }
+    assert best != home
+    best
+}
+
+test "report: an hour of the economy ends where the Rust game's does" {
+    let out = ""
+    contracts.write_report(args_of("--headless --seed 7 --map-size 64 --minutes 60"), { => 0 }, { s => out.push(s) })
+    assert out.trim().ends_with("checksum d9fccb9fa6af7c22")
+}
+
+test "time: frames of a sixtieth add up to twenty ticks a second" {
+    let g = game_of("--seed 7")
+    for _ in 0..100 { g.advance(CAPTURE_STEP) }
+    assert g.world.tick == 33
+    g.run(.Faster)
+    g.run(.Faster)
+    assert g.speed == 4
+    for _ in 0..60 { g.advance(CAPTURE_STEP) }
+    assert g.world.tick >= 112 && g.world.tick <= 114
+    let before = g.world.tick
+    g.run(.Pause)
+    g.advance(1.0)
+    assert g.world.tick == before && g.real_step == 0.0
+    // A stall counts for a quarter of a second.
+    g.run(.Pause)
+    for _ in 0..3u32 { g.run(.Slower) }
+    g.advance(60.0)
+    assert g.speed == 1 && g.world.tick <= before + 6 && !g.has_toast()
+}
+
+test "the start: the camera looks at the headquarters, and the zoom stays in range" {
+    let g = game_of("--seed 7 --zoom 2.8 --size 1600x1000 --stock")
+    assert g.screen_of(g.world.buildings[g.world.hq].node).distance(g.view.center()) < 0.01
+    assert g.view.zoom == 2.8 && g.stock_open && !g.palette_open
+    assert game_of("--zoom 99").view.zoom == MAX_ZOOM
+}
+
+test "scene: where --look-at points, and what is wrong with a bad one" {
+    let map = game_of("--seed 7").world.map
+    let n = look_target(map, .Forest) ?? 0
+    assert map.at(n) == .None && n != 0
+    assert look_target(map, .Node(3, 4)) == .Some(map.node(3, 4)) && look_target(map, .Node(64, 0)).is_none()
+    provide { Clock.Mock, SaveStore.Memory } {
+        let bad = args_of("--demo --seed 7")
+        bad.look_at = .Some(.Node(99, 1))
+        let lost = App.new(bad, 1.0, false)
+        assert (try lost.set_scene(bad)) == .Err(BadScene { why: "--look-at: 99,1 is outside the 64x64 map" })
+        let app = app_of("--seed 7 --dig-stage 2,4 --look-at forest --walk --circle 60,3 --look-up 10")
+        assert app.game.on_foot && !app.menu.can_save()
+        assert app.game.world.buildings.any({ b => b.kind == .DigSite && b.is_active() })
+        assert (app.game.treks[0].player.pose.pitch - 10.0 * std.f32.PI / 180.0).abs() < 0.001
+    }
+}
+
+test "player: a flag, then a road dragged from it to the headquarters" {
+    let g = game_of("--seed 7")
+    let home = g.world.flags[g.world.hq_flag()].node
+    let node = spot(g, 4) { n => g.world.can_place_flag(n) && g.world.find_road_path(home, n).is_some() }
+    press(mut g, .Digit1)
+    assert g.tool == .Flag
+    click_node(mut g, node)
+    assert g.world.flags.len() == 2 && g.world.flag_at(node).is_some()
+    // Too close to the first: refused, and said so.
+    click_node(mut g, g.world.map.neighbor(node, sim.E) ?? node)
+    assert g.world.flags.len() == 2 && g.toast.contains("Can't place a flag")
+
+    press(mut g, .Digit2)
+    let camera = (g.view.cam_x, g.view.cam_y)
+    drag(mut g, g.screen_of(node), g.screen_of(home))
+    assert g.world.roads.len() == 1 && g.world.carriers.len() == 1 && g.road_start.is_none()
+    assert (g.view.cam_x, g.view.cam_y) == camera
+    assert g.world.connected_to_hq(g.world.flag_at(node) ?? 0)
+
+    // The same commands give the same world.
+    let twin = game_of("--seed 7").world
+    twin.apply(.PlaceFlag(node))?
+    twin.apply(.BuildRoad { from: node, to: home })?
+    assert twin.checksum() == g.world.checksum()
+}
+
+test "player: a building from the palette, connected click by click" {
+    let g = game_of("--seed 7 --zoom 1")
+    press(mut g, .B)
+    assert g.palette_open
+    let p = palette_layout(g)
+    let at = for i in 0..p.count { if p.tiles[i].kind == .Woodcutter { break p.tiles[i].rect } } else { NOWHERE }
+    click_at(mut g, at.center(), .Left)
+    assert g.tool == .Build(.Woodcutter) && !g.palette_open && g.words.help.starts_with("Woodcutter: place it")
+
+    let node = spot(g, 4) { n => g.world.can_place(.Woodcutter, n) }
+    click_node(mut g, node)
+    assert g.world.buildings.len() == 2 && g.world.buildings[1].kind == .Woodcutter
+    // It isn't connected, so the road tool takes over from its flag.
+    assert g.tool == .Road && g.road_start == .Some(g.world.flags[1].node)
+    click_node(mut g, g.world.flags[0].node)
+    assert g.world.roads.len() == 1 && g.world.connected_to_hq(1)
+
+    // Right-click puts the tool away; resting on the building describes it.
+    click_at(mut g, math.Vec2 { x: 640.0, y: 600.0 }, .Right)
+    assert g.tool == .Inspect
+    let foot = g.screen_of(node)
+    act(mut g, [.MouseMove { x: foot.x, y: foot.y }])
+    assert g.hover == .Some(node) && g.words.inspector[0] == "Woodcutter"
+    for _ in 0..4000 { g.step() }
+    assert g.world.buildings[1].is_active()
+}
+
+test "player: scrolling, zooming, speed and the display's scale" {
+    let g = game_of("--seed 7")
+    let mouse = math.Vec2 { x: 300.0, y: 250.0 }
+    act(mut g, [.MouseMove { x: 300.0, y: 250.0 }])
+    let under = g.view.to_world(mouse)
+    let zoom = g.view.zoom
+    act(mut g, [.Wheel { x: 0.0, y: 1.0 }])
+    assert g.view.zoom > zoom && g.view.to_world(mouse).distance(under) < 0.1
+    for _ in 0..30 { act(mut g, [.Wheel { x: 0.0, y: -1.0 }]) }
+    assert g.view.zoom == MIN_ZOOM
+
+    let x = g.view.cam_x
+    act(mut g, [.KeyDown { key: .D, repeat: false }])
+    g.glide(0.1)
+    assert g.view.cam_x > x
+    x = g.view.cam_x
+    act(mut g, [.KeyUp(.D)])
+    g.glide(0.1)
+    assert g.view.cam_x == x
+
+    // Dragging the map moves it with the mouse and clicks nothing.
+    g.run(.Tool(.Flag))
+    let from = g.view.to_world(mouse)
+    let to = math.Vec2 { x: 400.0, y: 300.0 }
+    drag(mut g, mouse, to)
+    assert g.view.to_world(to).distance(from) < 0.1 && g.world.flags.len() == 1
+
+    for key in [platform.Key.Equal, .Equal, .Minus] { press(mut g, key) }
+    assert g.speed == 2
+    press(mut g, .Space)
+    assert g.paused
+    act(mut g, [.KeyDown { key: .LeftControl, repeat: false }])
+    press(mut g, .Equal)
+    assert g.view.scale == 1.25 && g.speed == 2
+    press(mut g, .Digit0)
+    assert g.view.scale == 1.0
+}
+
+test "player: stock targets, the office, pins, region names, and Escape through them all" {
+    let g = game_of("--demo --seed 7 --warmup 3000")
+    press(mut g, .I)
+    let row = stock_row(g, sim.Ware.Bread.idx())
+    click_at(mut g, row.more.center(), .Left)
+    assert g.world.stock_target.at(.Bread) == sim.STOCK_TARGET + 1
+    act(mut g, [.KeyDown { key: .LeftShift, repeat: false }])
+    click_at(mut g, row.less.center(), .Left)
+    act(mut g, [.KeyUp(.LeftShift)])
+    assert g.world.stock_target.at(.Bread) == sim.STOCK_TARGET - 9
+    click_at(mut g, row.keep.center(), .Left)
+    assert g.world.keeps_all(.Bread)
+    // Planks are always kept.
+    click_at(mut g, stock_row(g, sim.Ware.Plank.idx()).keep.center(), .Left)
+    assert g.world.keeps_all(.Plank)
+    press(mut g, .Escape)
+    assert !g.stock_open
+
+    // There is no office to ask yet; the headquarters opens the stock.
+    press(mut g, .O)
+    assert !g.office_open && g.toast.starts_with("Build a Works office")
+    click_node(mut g, g.world.buildings[g.world.hq].node)
+    assert g.stock_open
+    let office = game_of("--demo bottleneck --seed 7 --warmup 3000")
+    press(mut office, .O)
+    assert office.office_open && office.office_rows.len() == office.overview.issues.len() && office.office_head.0.starts_with("Transit")
+    assert !office.overview.issues.is_empty()
+    let p = office_layout(office)
+    click_at(mut office, p.row(0, office.view.ui).center(), .Left)
+    assert !office.office_open && office.pinned == .Some(office.overview.issues[p.first].target_node)
+    let banner = pin_layout(office)
+    assert banner is .Some(b) && is_over_hud(office, b.clear.center())
+    press(mut office, .Escape)
+    assert office.pinned.is_none() && !office.wants_menu
+    press(mut office, .R)
+    assert office.show_regions
+    press(mut office, .Escape)
+    assert office.wants_menu
+}
+
+test "player: a ruin is found on foot, dug, and its panel posts the next tier" {
+    let g = game_of("--seed 7 --dig-stage 1,4")
+    let site = for i in 0..g.world.buildings.len() { if g.world.buildings[i].kind == .DigSite { break i.to_u32() } } else { 0 }
+    assert site != 0
+    g.look_at(g.world.buildings[site].node)
+    g.settle()
+    click_node(mut g, g.world.buildings[site].node)
+    assert g.site_open == .Some(site) && g.words.site[0].starts_with("Dig site at") && g.words.post.is_some()
+    let panel = site_layout(g)
+    assert panel.is_some()
+    if panel is .Some(p) && p.post is .Some(r) { click_at(mut g, r.center(), .Left) }
+    assert g.world.buildings[site].dig is .Some(dig) && dig.tier == 2 && !g.world.buildings[site].is_active()
+    press(mut g, .Escape)
+    assert g.site_open.is_none()
+    // A ruin nobody has seen up close says so, and the palette has no dig to offer without one.
+    let fresh = game_of("--seed 7")
+    let ruin = fresh.world.ruins.all()[0].node
+    assert describe(fresh, ruin)[0] == "An unexplored ruin" && !digs.site_wanted(fresh.world)
+    let p = palette_layout(fresh)
+    assert !(for i in 0..p.count { if p.tiles[i].kind == .DigSite { break true } } else { false })
+}
+
+test "player: on foot and back" {
+    let g = game_of("--seed 7")
+    press(mut g, .F)
+    assert g.on_foot && g.treks.len() == 1 && g.trek_revision == 1
+    let before = g.treks[0].player.pose
+    act(mut g, [.KeyDown { key: .W, repeat: false }])
+    for _ in 0..30 { g.glide(0.016) }
+    act(mut g, [.KeyUp(.W), .KeyDown { key: .Left, repeat: false }])
+    g.glide(0.016)
+    act(mut g, [.KeyUp(.Left)])
+    let after = g.treks[0].player.pose
+    assert after.pos.distance(before.pos) > 2.0 && after.yaw != before.yaw
+
+    // Dragging with the right button turns the head, and isn't a click.
+    press(mut g, .Digit1)
+    act(mut g, [.MouseMove { x: 600.0, y: 400.0 }, .MouseDown { button: .Right, x: 600.0, y: 400.0 }])
+    g.glide(0.016)
+    act(mut g, [.MouseMove { x: 660.0, y: 420.0 }])
+    g.glide(0.016)
+    act(mut g, [.MouseUp { button: .Right, x: 660.0, y: 420.0 }])
+    g.glide(0.016)
+    assert g.treks[0].player.pose.yaw != after.yaw && g.tool == .Flag
+
+    // A click places a flag on the ground under the mouse, where there is room for one.
+    let placed = for n in 0..g.world.map.len() {
+        let d = g.world.map.dist(n, g.treks[0].player.pose.node(g.world.map))
+        if d < 2 || d > 8 || !g.world.can_place_flag(n) { continue }
+        g.treks[0].player.pose.look_at(g.world.map, walk.point(g.world.map, n))
+        if g.pick(g.screen_size().scale(0.5)) != .Some(n) { continue }
+        click_at(mut g, g.screen_size().scale(0.5), .Left)
+        break g.world.flag_at(n).is_some()
+    } else { false }
+    assert placed
+
+    press(mut g, .Escape)
+    assert g.tool == .Inspect
+    let n = g.treks[0].player.pose.node(g.world.map)
+    press(mut g, .F)
+    assert !g.on_foot && g.screen_of(n).distance(g.view.center()) < 0.01
+    // The scene is kept for the next walk.
+    press(mut g, .F)
+    assert g.on_foot && g.trek_revision == 1
+}
+
+test "player: a patient game makes the scene for a walk over many frames" {
+    provide { Clock.Mock } {
+        let g = game_of("--seed 7")
+        for kind in [sim.BuildingKind.Well, .Woodcutter, .Forester, .Mill] {
+            assert sim.scenario.auto_place(mut g.world, kind).is_some()
+        }
+        g.is_patient = true
+        g.walk_notice = 2
+        press(mut g, .F)
+        let frames: u64 = 0
+        let saw_progress = false
+        while !g.on_foot && frames < 100 {
+            g.await_walk()
+            if g.walk_progress().is_some() { saw_progress = true }
+            g.advance(CAPTURE_STEP)
+            frames += 1
+        }
+        assert g.on_foot && saw_progress && frames > 5 && g.trek_revision == 1 && g.has_scene()
+        let there = [m.0 for m in g.treks[0].scene.models.buildings]
+        for b in g.world.buildings { assert there.contains(b.kind) }
+    }
+}
+
+/// A clock on which every look takes a millisecond.
+priv layer Clock.Ticking: Clock {
+    let ns: std.cell.Cell<u64> = std.cell.Cell.new(0)
+    fn now_ns() -> u64 {
+        ns.set(ns.get() + 1_000_000)
+        ns.get()
+    }
+    fn unix_seconds() -> f64 { 0.0 }
+}
+
+test "player: a walk's scene gets most of every frame while somebody waits for it, and the map's models none" {
+    provide { Clock.Ticking } {
+        let g = game_of("--seed 7")
+        g.is_patient = true
+        g.walk_notice = 1
+        g.run(.Walk)
+        let before = Clock.now_ns()
+        g.await_walk()
+        assert !g.on_foot && g.walk_progress().is_some()
+        // Looks at the clock before the first step, after each, and here.
+        assert Clock.now_ns() - before == 15_000_000
+    }
+    provide { Clock.Mock, SaveStore.Memory, Clipboard.Memory } {
+        let app = app_of("--seed 7")
+        app.game.is_patient = true
+        app.game.walk_notice = 2
+        assert app.may_bake()
+        app.game.run(.Walk)
+        assert app.game.walk_due > 0 && !app.may_bake()
+        // With the menu open nothing brings the walk closer, so the models go on.
+        app.handle(.KeyDown { key: .Escape, repeat: false })
+        assert app.menu.mode() == .Frozen && app.may_bake()
+    }
+}
+
+test "time: the office's figures are kept right up to the last tick there is" {
+    let g = game_of("--demo --seed 7")
+    g.world.tick = std.u64.MAX - 3
+    g.refresh_overview()
+    g.office_open = true
+    g.run(.Pause)
+    g.advance(CAPTURE_STEP)
+    assert g.overview_tick == std.u64.MAX - 3
+    // And after a clock that went back, as with a save.
+    g.world.tick = 5
+    g.advance(CAPTURE_STEP)
+    assert g.overview_tick == std.u64.MAX - 3
+}
+
+test "scripts: the walk plays through" {
+    let r = rehearse(args_of("--walk-test --seed 7"), false)
+    assert r.stages == ["placement", "route", "construction", "wildlife", "stock", "stock-map"]
+    assert r.verdict.starts_with("walk-test passed") && r.checkpoints.is_empty()
+}
+
+test "scripts: the dig plays through" {
+    let r = rehearse(args_of("--dig-test --seed 7"), false)
+    assert r.stages[..3] == ["found", "site", "post"] && r.verdict.starts_with("dig-test passed") && r.world.found.len() == 2
+}
+
+test "scripts: the portal plays through, and a checkpoint can be shown" {
+    let r = rehearse(args_of("--portal-test --seed 7"), true)
+    assert r.stages.contains("home-menu") && r.stages.contains("cooldown") && r.verdict.starts_with("portal-test passed")
+    provide { Clock.Mock, SaveStore.Memory, RenderSink.Recorder(1280, 800) } {
+        let app = app_of("--seed 7")
+        let Rehearsal { checkpoints, .. } = move r
+        for c in move checkpoints {
+            if c.step.stage != "home-menu" { continue }
+            app.game.stage(move c)
+            assert app.game.on_foot && app.game.treks[0].player.travel_menu()
+            let p = Presenter.new(Art.new())
+            p.prepare(mut app)
+            p.show(app)?
+            assert Notebook.notes().runs > 50 && Notebook.notes().sprites == 0
+        }
+        assert Notebook.notes().frames == 1
+    }
+}
+
+test "scripts: the panels are the game's own, and leave the world as the bare script does" {
+    let world = contracts.start_world(args_of("--walk-test --seed 7"))
+    let _ = walk.smoke(mut world)
+    assert rehearse(args_of("--walk-test --seed 7"), false).world.checksum() == world.checksum()
+    let dug = contracts.start_world(args_of("--dig-test --seed 7"))
+    let _ = walk.dig_smoke(mut dug)
+    assert rehearse(args_of("--dig-test --seed 7"), false).world.checksum() == dug.checksum()
+}
+
+/// Puts `app` where a checkpoint was reached, and works its picture out.
+priv fn picture_of(mut app: App, move at: Checkpoint) -> Frame needs { SaveStore, Clock } {
+    app.game.stage(move at)
+    let p = Presenter.new(Art.new())
+    p.prepare(mut app)
+    p.frame
+}
+
+/// Shows every checkpoint of a script with panels as its picture would, and gives those it knows.
+priv fn staged(script: str) -> Vec<str> needs { SaveStore, Clock } {
+    let r = rehearse(args_of("$script --seed 7"), true)
+    let app = app_of("--seed 7")
+    let seen: Vec<str> = []
+    let Rehearsal { checkpoints, world, end, .. } = move r
+    checkpoints.push(Checkpoint { world: move world, step: move end })
+    for c in move checkpoints {
+        let stage = c.step.stage.clone()
+        let panel = c.step.panel
+        app.game.stage(move c)
+        assert app.game.stock_open == (panel == .Stock) && !app.game.palette_open
+        assert app.game.site_open == if panel is .Site(id) { .Some(id) } else { .None }
+        match stage {
+            "stock" => { assert app.game.on_foot && app.game.stock_open }
+            "stock-map" => { assert !app.game.on_foot && app.game.stock_open }
+            "site" => { assert site_layout(app.game) is .Some(p) && p.post.is_none() }
+            "post" => { assert site_layout(app.game) is .Some(p) && p.post.is_some() }
+            "found" => { assert app.game.treks[0].player.found is .Some(f) && f.shown().is_some() }
+            // Tier two is posted, so its button has gone.
+            "end" => if script == "--dig-test" { assert site_layout(app.game) is .Some(p) && p.post.is_none() }
+            _ => continue
+        }
+        seen.push(stage)
+    }
+    seen
+}
+
+test "scripts: checkpoints of the walk show the stock panel" {
+    provide { Clock.Mock, SaveStore.Memory } { assert staged("--walk-test") == ["stock", "stock-map", "end"] }
+}
+
+test "scripts: checkpoints of the dig show the site's panel, its button and what was found" {
+    provide { Clock.Mock, SaveStore.Memory } { assert staged("--dig-test") == ["found", "site", "post", "end"] }
+}
+
+test "scripts: the portal's last picture is the player back home, not the menu at the ruin" {
+    provide { Clock.Mock, SaveStore.Memory } {
+        let Rehearsal { checkpoints, world, end, .. } = rehearse(args_of("--portal-test --seed 7"), true)
+        let app = app_of("--seed 7")
+        let tick = world.tick
+        let home = end.pose
+        let .Ok(menu) = try checkpoints.pop() else { fail std.NotFound {} }
+        assert menu.step.stage == "ruin-menu"
+        let before = picture_of(mut app, move menu)
+        assert app.game.treks[0].player.travel_menu()
+        let after = picture_of(mut app, Checkpoint { world: move world, step: move end })
+        assert app.game.on_foot && app.game.world.tick == tick && app.game.world.portal_cooldown == sim.PORTAL_COOLDOWN
+        assert app.game.treks[0].player.pose == home && !app.game.treks[0].player.travel_menu()
+        assert app.game.treks[0].player.notice.shown().is_some()
+        assert before.vertices.view_of() != after.vertices.view_of() && before.hud.vertices.view_of() != after.hud.vertices.view_of()
+    }
+}
+
+// ----------------------------------------------------------- menu and saves
+
+/// One frame for a player, without drawing it.
+priv fn live(mut app: App, events: [platform.Event]) needs { SaveStore, Clock, Clipboard } {
+    for e in events { app.handle(e) }
+    app.update(CAPTURE_STEP, true)
+}
+
+priv fn live_key(mut app: App, key: platform.Key) needs { SaveStore, Clock, Clipboard } { live(mut app, [.KeyDown { key, repeat: false }, .KeyUp(key)]) }
+
+/// Clicks a button of the open page.
+priv fn choose(mut app: App, control: shell.Control) needs { SaveStore, Clock, Clipboard } {
+    let at: Option<shell.Rect> = .None
+    if app.layout() is .Some(l) { for b in l.buttons { if b.enabled && b.control == control { at = .Some(b.rect) } } }
+    assert at.is_some()
+    if at is .Some(r) {
+        let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0)
+        live(mut app, [.MouseMove { x, y }, .MouseDown { button: .Left, x, y }])
+        live(mut app, [.MouseUp { button: .Left, x, y }])
+    }
+}
+
+test "menu: pages, starting a demo, saving, loading and deleting" {
+    provide { Clock.Mock, SaveStore.Memory, Clipboard.Memory } {
+        ClockHand.set(1_700_000_000_000_000_000)
+        let app = App.new(args_of("--size 1280x800"), 1.0, true)
+        assert app.menu.mode() == .Attract && app.menu.page == .Some(.Main)
+        live(mut app, [])
+        assert app.game.world.tick >= 2400
+        // Escape does nothing here, the demos are a page of their own.
+        live_key(mut app, .Escape)
+        assert app.menu.page == .Some(.Main)
+        choose(mut app, .Open(.Demos))
+        choose(mut app, .Demo(.Economy))
+        assert app.menu.mode() == .Play && app.game.world.tick >= 3000 && app.game.toast.starts_with("Demo economy")
+
+        // The menu holds the game; the page takes keys, not the settlement.
+        live_key(mut app, .Escape)
+        assert app.menu.mode() == .Frozen
+        let tick = app.game.world.tick
+        for _ in 0..10 { live(mut app, []) }
+        assert app.game.world.tick == tick
+        choose(mut app, .Open(.Save))
+        live(mut app, [.Char(79), .Char(108), .Char(100), .Char(120)])
+        live_key(mut app, .Backspace)
+        assert app.menu.name.text == "Old"
+        choose(mut app, .Enter)
+        assert app.menu.mode() == .Play && app.game.toast.contains("Old")
+        let meta = contracts.peek_save(SaveStore.read("slot1.sav") ?? []) ?? contracts.SaveMeta {}
+        assert meta.saved == 1_700_000_000.0 && meta.name == "Old" && meta.tick >= tick
+        let kept = contracts.decode_save(SaveStore.read("slot1.sav") ?? [])?.world
+
+        // The options are kept too.
+        live_key(mut app, .Escape)
+        choose(mut app, .Open(.Options))
+        choose(mut app, .Change { row: 1, forward: true })
+        assert read_options().autosave == 5
+        live_key(mut app, .Escape)
+        live_key(mut app, .Escape)
+        assert app.menu.mode() == .Play
+
+        for _ in 0..50 { app.game.step() }
+        live_key(mut app, .Escape)
+        choose(mut app, .Open(.Load))
+        choose(mut app, .Select(.Manual(1)))
+        choose(mut app, .Enter)
+        // The settlement went on right away.
+        while kept.tick < app.game.world.tick { kept.tick() }
+        assert app.game.world.checksum() == kept.checksum() && app.game.map_revision == 2 && app.game.toast.starts_with("Loaded")
+        // What was going on before went into the autosave.
+        assert SaveStore.read("autosave.sav").is_some()
+
+        // Another start finds the save.
+        let again = App.new(args_of("--continue"), 1.0, true)
+        assert again.menu.mode() == .Play && again.game.world.tick >= tick
+        // Finding one in a slot leaves the autosave alone.
+        SaveStore.delete("autosave.sav")?
+        let third = App.new(args_of("--continue"), 1.0, true)
+        assert third.menu.mode() == .Play && third.game.world.checksum() == kept.checksum()
+        assert SaveStore.read("autosave.sav").is_none()
+        live_key(mut app, .Escape)
+        choose(mut app, .Open(.Load))
+        choose(mut app, .Select(.Manual(1)))
+        choose(mut app, .Delete)
+        choose(mut app, .Delete)
+        assert SaveStore.read("slot1.sav").is_none()
+        live(mut app, [.CloseRequested])
+        assert app.wants_quit
+    }
+}
+
+test "menu: a save that can't be continued leaves the good autosave alone" {
+    provide { Clock.Mock, SaveStore.Memory, Clipboard.Memory } {
+        ClockHand.set(1_700_000_000_000_000_000)
+        let played = App.new(args_of("--seed 7"), 1.0, true)
+        for _ in 0..40 { live(mut played, []) }
+        live(mut played, [.CloseRequested])
+        let good = SaveStore.read("autosave.sav") ?? []
+        assert played.wants_quit && !good.is_empty()
+
+        // A newer one whose description can be read, but not its world.
+        ClockHand.set(1_700_000_100_000_000_000)
+        let .Some(meta) = played.menu.meta(played.game.world, "Broken", Clock.unix_seconds(), shell.Camera { x: 0.0, y: 0.0, zoom: 1.0 }, 1) else { fail std.NotFound {} }
+        let broken = contracts.encode_save(meta, played.game.world)
+        broken.truncate(broken.len() - 40)
+        SaveStore.write("slot3.sav", broken)?
+
+        for line in ["--continue", "--continue --walk"] {
+            let app = App.new(args_of(line), 1.0, true)
+            assert app.menu.slots.latest() == .Some(.Manual(3))
+            assert app.set_scene(args_of(line))? == ()
+            assert app.menu.mode() == .Attract && app.menu.page == .Some(.Main) && app.menu.session.is_none() && !app.menu.can_save()
+            assert app.has_note() && app.note.starts_with("Can't load") && !app.game.on_foot && app.game.walk_due == 0
+            // Neither time nor leaving saves anything.
+            for _ in 0..5 { app.update(100.0, true) }
+            live(mut app, [.CloseRequested])
+            assert app.wants_quit && SaveStore.read("autosave.sav") == .Some(good.clone())
+        }
+
+        // The menu's own list still gets the player to the good one.
+        let app = App.new(args_of("--continue"), 1.0, true)
+        app.load(.Auto)
+        assert app.menu.mode() == .Play && app.game.world.seed == contracts.seed_from_text("7") && app.menu.can_save()
+
+        // With nothing to continue it's the menu as well.
+        for key in ["autosave.sav", "slot3.sav"] { SaveStore.delete(key)? }
+        let fresh = App.new(args_of("--continue"), 1.0, true)
+        assert fresh.menu.mode() == .Attract && fresh.note == "There is no saved game to continue"
+        live(mut fresh, [.CloseRequested])
+        assert SaveStore.read("autosave.sav").is_none()
+    }
+}
+
+test "menu: a damaged save says so, and one of a map shows its land" {
+    provide { Clock.Mock, SaveStore.Memory, RenderSink.Recorder(1280, 800) } {
+        SaveStore.write("slot2.sav", b"not a save")?
+        let app = app_of("--demo --seed 7")
+        assert app.show("load") && !app.show("nowhere")
+        app.load(.Manual(2))
+        assert (app.menu.error ?? "").starts_with("Can't load") && app.menu.mode() == .Frozen
+
+        assert app.show("new")
+        let p = Presenter.new(blank_art(app.game.world))
+        for _ in 0..30 { play_frame(mut p, mut app, CAPTURE_STEP)? }
+        assert Notebook.notes().charts == 1 && app.chart() is .Some(c) && c.summary.starts_with("Water")
+        // The sheet of the moment has the map.
+        assert p.frame.hud.vertices.any({ v => v.z == Sheet.Live.index().to_f32() })
+    }
+}
+
+/// Ctrl and a letter, as a keyboard sends them: with the control character in between.
+priv fn live_shortcut(mut app: App, key: platform.Key) needs { SaveStore, Clock, Clipboard } {
+    live(mut app, [.KeyDown { key: .LeftControl, repeat: false }, .KeyDown { key, repeat: false }, .Char(if key == .C { 3 } else { 22 }), .KeyUp(key), .KeyUp(.LeftControl)])
+}
+
+test "menu: a seed goes to other programs through the clipboard, and comes from them" {
+    provide { Clock.Mock, SaveStore.Memory, Clipboard.Memory } {
+        ClockHand.set(1_700_000_000_000_000_000)
+        let app = App.new(args_of("--size 1280x800"), 1.0, true)
+        assert app.show("new") && app.menu.new_game.random
+        app.menu.new_game.seed.text = ""
+        // Nothing on it, nothing pasted.
+        live_shortcut(mut app, .V)
+        assert app.menu.new_game.seed.text == ""
+        // Another program copied this, with the line's end.
+        Clipboard.write(" Amber harbour
+")
+        live_shortcut(mut app, .V)
+        assert app.menu.new_game.seed.text == "Amber harbour"
+        // Copying puts the seed in place of whatever is there, by key and by button.
+        for by_key in [true, false] {
+            Clipboard.write("something else")
+            if by_key { live_shortcut(mut app, .C) } else { choose(mut app, .CopySeed) }
+            assert Clipboard.read() == .Some("Amber harbour") && app.menu.new_game.seed.text == "Amber harbour"
+        }
+        choose(mut app, .Enter)
+        assert app.menu.mode() == .Play && app.game.world.seed == contracts.seed_from_text("Amber harbour")
+
+        // The name of a save takes what is there last, not what the game copied.
+        assert app.show("save")
+        app.menu.name.text = "My "
+        Clipboard.write("Zoë's town")
+        live_shortcut(mut app, .V)
+        assert app.menu.name.text == "My Zoë's town"
+        choose(mut app, .Enter)
+        assert (contracts.peek_save(SaveStore.read("slot1.sav") ?? []) ?? contracts.SaveMeta {}).name == "My Zoë's town"
+    }
+}
+
+test "saves: the disk store makes its folder, and a capture's never writes" {
+    provide { std.sys.MemFs } {
+        provide { SaveStore.Disk("/home/me/.local/share/roadfolk", true) } {
+            assert SaveStore.read("slot1.sav").is_none()
+            SaveStore.write("slot1.sav", b"one")?
+            SaveStore.write("slot1.sav", b"two")?
+            assert SaveStore.read("slot1.sav") == .Some(b"two".to_vec()) && SaveStore.place() == "/home/me/.local/share/roadfolk"
+            SaveStore.delete("slot1.sav")?
+            assert SaveStore.read("slot1.sav").is_none() && (try SaveStore.delete("slot1.sav")) is .Err(_)
+        }
+        provide { SaveStore.Disk("/home/me/other", false) } {
+            assert (try SaveStore.write("slot1.sav", b"one")) == .Err(StoreError { key: "slot1.sav" }) && SaveStore.read("slot1.sav").is_none()
+        }
+    }
+}
+
+// ------------------------------------------------------------------ frames
+
+test "frames: ground and roads are handed over only when they change" {
+    provide { RenderSink.Recorder(1280, 800), Clock.Mock, SaveStore.Memory } {
+        let app = app_of("--demo --seed 7 --warmup 1000")
+        let p = Presenter.new(blank_art(app.game.world))
+        for _ in 0..5 { play_frame(mut p, mut app, CAPTURE_STEP)? }
+        let first = Notebook.notes()
+        assert first.frames == 5 && first.terrains == 1 && first.road_updates == 1
+        assert first.terrain_triangles == 2 * 63 * 63 && first.road_triangles > 1000
+        assert first.sprites > 200 && first.shadows > 200 && first.hud > 100
+
+        let node = spot(app.game, 3) { n => app.game.world.can_place_flag(n) }
+        assert app.game.order(.PlaceFlag(node))
+        play_frame(mut p, mut app, CAPTURE_STEP)?
+        assert Notebook.notes().terrains == 1 && Notebook.notes().road_updates == 2
+
+        app.game.reset(sim.World.with_size(8, 96))
+        play_frame(mut p, mut app, CAPTURE_STEP)?
+        assert Notebook.notes().terrains == 2 && Notebook.notes().road_updates == 3 && Notebook.notes().terrain_triangles == 2 * 95 * 95
+    }
+}
+
+test "frames: a batch is one draw call, whatever is on the map and in the HUD" {
+    provide { RenderSink.Recorder(1600, 1000), Clock.Mock, SaveStore.Memory } {
+        // The whole of a large map, every panel and label, and the marks of a tool.
+        let app = app_of("--demo --seed 7 --map-size 128 --warmup 4000 --zoom 0.5 --size 1600x1000 --stock")
+        app.game.run(.Tool(.Build(.CoalMine)))
+        app.game.palette_open = true
+        app.game.show_regions = true
+        app.game.pinned = .Some(app.game.world.buildings[app.game.world.hq].node)
+        let p = Presenter.new(blank_art(app.game.world))
+        play_frame(mut p, mut app, CAPTURE_STEP)?
+        let n = Notebook.notes()
+        assert n.sprites > 5000 && n.hud > 1500 && n.under > 1000
+        assert p.frame.hud.draw_calls() == 1 && p.frame.sprites.draw_calls() <= 2 && p.frame.shadows.draw_calls() == 1
+        // Models, wares and text really share the HUD's call.
+        for sheet in [Sheet.Models, .Figures, .Font] { assert p.frame.hud.vertices.any({ v => v.z == sheet.index().to_f32() }) }
+    }
+}
+
+test "frames: what stands further down the screen is drawn later, and a working mill waits for its picture" {
+    let g = game_of("--demo --seed 7 --warmup 9000")
+    let art = blank_art(g.world)
+    let life = Life {}
+    life.advance(g, art)
+    let f = Frame.new()
+    f.prepare(mut g, art, life)
+    assert f.items.len() > 100
+    for i in 1..f.items.len() { assert f.items[i - 1].depth <= f.items[i].depth }
+    assert f.mills.len() == 1
+    let m = f.mills[0]
+    assert g.world.buildings[m.building].kind == .Mill && f.sprites.vertices[m.body].z == Sheet.Live.index().to_f32()
+    f.sprites.set_part(m.body, .Mills, bake.Placement { pos: math.Vec2.ZERO, size: math.Vec2.ONE, ground: 0.0 }, (0.0, 0.5, 0.5, 0.0), scene.WHITE)
+    assert f.sprites.vertices[m.body + 2] == platform.LitVertex { x: 1.0, y: 1.0, z: Sheet.Mills.index().to_f32(), u: 0.5, v: 0.0 }
+}
+
+test "frames: the building in hand shows its footprint, and red where it can't stand" {
+    let g = game_of("--seed 7")
+    let art = blank_art(g.world)
+    let bare = Frame.new()
+    bare.prepare(mut g, art, Life {})
+    for (kind, tiles) in [(sim.BuildingKind.Well, 1u64), (.Farm, 5)] {
+        let node = spot(g, 4) { n => g.world.can_place(kind, n) }
+        assert bake.footprint(g.world, kind, node) is .Some(site) && site.allowed && site.nodes.len() == tiles && site.entrance.is_some()
+        g.tool = .Build(kind)
+        g.hover = .Some(node)
+        let f = Frame.new()
+        f.prepare(mut g, art, Life {})
+        // The ghost stands on top of everything.
+        assert f.sprites.vertices.len() == bare.sprites.vertices.len() + 4 && f.sprites.vertices[f.sprites.vertices.len() - 1].a == 153
+        assert f.under.vertices.any({ v => (v.r, v.g, v.b, v.a) == (TAKEN.r, TAKEN.g, TAKEN.b, TAKEN.a) })
+        g.hover = .Some(g.world.buildings[g.world.hq].node)
+        f.prepare(mut g, art, Life {})
+        assert f.sprites.vertices.len() == bare.sprites.vertices.len() && f.under.vertices.any({ v => (v.g, v.a) == (REFUSED.g, REFUSED.a) })
+    }
+}
+
+test "frames: a bill lies back row first, and each pile from the ground up" {
+    let f = Frame.new()
+    let cost = sim.Stock.of([(.Plank, 9), (.Stone, 6)])
+    f.lay_bill(math.Vec2.ZERO, 1.0, cost, sim.Stock.of([(.Plank, 3)]))
+    assert f.slots.len() == 15 && f.slots.any({ s => s.present }) && f.slots.any({ s => s.level == 3 })
+    for i in 1..f.slots.len() { assert !f.slots[i].is_before(f.slots[i - 1]) }
+}
+
+test "runs: neighbours that look alike share a draw call" {
+    // Two adjacent quads per texture. Switching texture must break a run,
+    // even when a later pair shares its texture with an earlier one.
+    let camera = walk.Camera { eye: math.Vec3.ZERO, forward: math.Vec3.Y, right: math.Vec3.X, up: math.Vec3.Z, size: math.Vec2.ONE }
+    let light = sunlight.Light.at(0)
+    let view = walk.View { projection: camera.matrix(), sun: light.sun, eye: camera.eye, light }
+    let w = walk.WalkFrame { camera, viewpoint: view, horizon: 0.0, revision: 1 }
+    for i in 0..128 {
+        let quad = walk.Mesh {}
+        quad.face3([math.Vec3.ZERO, math.Vec3.X, math.Vec3.ONE, math.Vec3.Y], math.Vec3.ONE)
+        w.append(.Terrain, move quad, if i % 4 < 2 { .White } else { .Linen })
+    }
+    let f = Frame.new()
+    f.add_walk(move w)
+    assert f.runs.len() == 64 && f.vertices.len() == 512 && f.indices.len() == 768
+    // They cover what was streamed, whole and in order.
+    let vertex: u64 = 0
+    let index: u64 = 0
+    for r in f.runs {
+        let .Streamed { vertex: v, vertices, index: i, indices } = r.source else { continue }
+        assert v == vertex && i == index && vertices <= REACH
+        for k in i..i + indices { assert f.indices[k].to_u64() < vertices }
+        vertex += vertices
+        index += indices
+    }
+    assert vertex == f.vertices.len() && index == f.indices.len() && index > 0
+    assert f.sprites.vertices.is_empty() && f.mills.is_empty()
+}
+
+test "batches: past 65536 vertices another draw call starts, with indices of its own" {
+    let b = Batch {}
+    assert b.draw_calls() == 0
+    let at = bake.Placement { pos: math.Vec2 { x: 1.0, y: 2.0 }, size: math.Vec2 { x: 3.0, y: 4.0 }, ground: 6.0 }
+    let whole: (f32, f32, f32, f32) = (0.0, 0.0, 1.0, 1.0)
+    for _ in 0..16384 { b.push_part(.Figures, at, whole, scene.WHITE) }
+    assert b.draw_calls() == 1 && b.indices[b.indices.len() - 1] == 65535
+    b.push_part(.Font, at, whole, scene.WHITE)
+    assert b.draw_calls() == 2 && b.cuts[0] == Cut { vertex: 65536, index: 16384 * 6 }
+    assert b.indices[b.cuts[0].index] == 0 && b.vertices[65538] == platform.LitVertex { x: 4.0, y: 6.0, z: 3.0, u: 1.0, v: 1.0 }
+    b.clear()
+    assert b.draw_calls() == 0
+    b.push_part(.Font, at, whole, scene.WHITE)
+    assert b.draw_calls() == 1 && b.indices[0] == 0
+}
+
+test "sheets: the constant for plain shapes names the font" { assert FONT_Z == Sheet.Font.index().to_f32() }
+
+// ------------------------------------------------------------------- knobs
+
+/// The `key = value` lines of the tuning file.
+priv fn knob_lines(text: str) -> Vec<str> {
+    let keys: Vec<str> = []
+    for line in text.lines() {
+        if line.starts_with("#") || line.starts_with("@") { continue }
+        if (try line.find("=")) is .Ok(i) { keys.push(line[..i].trim().clone()) }
+    }
+    keys
+}
+
+priv fn tune_text() -> str needs { std.sys.Fs } fails { assets.Error, std.sys.IoError, std.Malformed } {
+    std.sys.Fs.read_text(std.path.join(assets.find_assets_root()?, "tune.txt"))?
+}
+
+test "knobs: what is built in is what assets/tune.txt says, and nothing in it goes unused" {
+    provide { std.sys.Host } {
+        let text = tune_text()?
+        let file = shell.Tune.parse(text)
+        let keys = knob_lines(text)
+        assert keys.len() == 90 && file.len() == 90
+        for key in keys { assert file.lookup(key) == .Some(built_in(key)) }
+
+        // Every knob that the ruins and portals ask for has a line.
+        let asked: Set<str> = Set.new()
+        let eye = math.Vec3.Y.scale(100.0)
+        for kind in sim.RUIN_KINDS {
+            let _ = live3d.ruin_model(kind, 0).dots_with(math.Mat4.IDENTITY, 1.0, eye, math.Vec3.Y, math.Vec3.X, true, { p, n =>
+                let _ = asked.insert("$p.$n")
+                live3d.ruin_knob(p, n)
+            })
+        }
+        let _ = live3d.PortalArt.Oval.glow_with(math.Mat4.IDENTITY, eye, math.Vec3.ZERO, { p, n =>
+            let _ = asked.insert("$p.$n")
+            live3d.ruin_knob(p, n)
+        })
+        for key in asked.items_view() { assert keys.contains(key) }
+        // And the other way round: only the shrine has a rim's own, which two lines call unused.
+        for key in keys {
+            let is_other = key.starts_with("smoke.") || key.starts_with("dig.") || key.starts_with("contact.")
+            assert is_other || asked.contains(key)
+        }
+    }
+}
+
+test "knobs: loading keeps what a file leaves out, and a new game keeps them all" {
+    let g = game_of("--seed 7")
+    g.turn_knobs("smoke.alpha = 0.9\ncontact.size = 1.5\nstone-ring.vapour.alpha = 1")
+    g.turn_knobs("dig.reveal = 0.5\nportal.rim-glow = 1.5")
+    g.reset(sim.World.with_size(8, 64))
+    let k: view Knobs = g.knobs
+    assert k.smoke.alpha == 0.9 && k.smoke.sway == 2.2 && k.contact == (0.31, 1.5) && k.reveal == 0.5 && k.dig_depth == live3d.DIG_DEPTH
+    assert k.ruin("stone-ring.vapour", "alpha") == 1.0 && k.ruin("stone-ring.vapour", "rise") == 23.6 && k.ruin("portal", "rim-glow") == 1.5
+}
+
+/// The map's picture round `node` with a tuning file laid over the committed values.
+priv fn tuned_map(mut app: App, art: Art, text: str) -> (Vec<platform.LitVertex>, Life) {
+    app.game.knobs = Knobs.new()
+    app.game.turn_knobs(text)
+    let life = Life {}
+    for _ in 0..90 {
+        app.game.advance(CAPTURE_STEP)
+        life.advance(app.game, art)
+    }
+    app.game.time = 3.0
+    app.game.settle()
+    let f = Frame.new()
+    f.prepare(mut app.game, art, life)
+    (f.sprites.vertices, move life)
+}
+
+test "knobs: the map's vapour, smoke and digs follow --tune" {
+    provide { Clock.Mock, SaveStore.Memory } {
+        let app = app_of("--demo --seed 7 --warmup 9000")
+        app.game.run(.Pause)
+        let art = blank_art(app.game.world)
+        let ring = 0u32
+        for r in app.game.world.ruins.all() {
+            let key = bake.ruin_key(app.game.world.map, r)
+            let (_, _, effects) = live3d.ruin_for_map(key.kind, key.variant, key.turn.to_f32() / 16.0 * std.f32.TAU)
+            art.put_effects(key, move effects)
+            if r.kind == .StoneRing { ring = r.node }
+        }
+        app.game.look_at(ring)
+        let plain = tuned_map(mut app, art, "").0
+        assert tuned_map(mut app, art, "").0 == plain
+        for text in ["stone-ring.vapour.alpha = 0.5", "stone-ring.vapour.count = 50"] { assert tuned_map(mut app, art, text).0 != plain }
+        // Those of another ruin leave this one alone.
+        assert tuned_map(mut app, art, "shrine.vapour.alpha = 1").0 == plain
+
+        for (reveal, stage) in [("0.5", 2u64), ("0.95", 1)] {
+            let g = game_of("--seed 7 --dig-stage 1,3")
+            g.turn_knobs("dig.reveal = $reveal")
+            let b = g.world.buildings[g.world.buildings.len() - 1]
+            assert b.kind == .DigSite && Life {}.phase(0, b, g.knobs.reveal) == digs.pose_phase(1, stage)
+        }
+        let _ = tuned_map(mut app, art, "smoke.alpha = 0.9\nsmoke.density = 8").1
+    }
+}
+
+test "knobs: a walk's smoke, shade, portals and digs follow --tune" {
+    provide { Clock.Mock, SaveStore.Memory } {
+        let app = app_of("--seed 7 --dig-stage 1,4 --walk")
+        let g = app.game
+        let shade = g.walk_frame().contact_strength
+        g.turn_knobs("contact.alpha = 0.62\nsmoke.alpha = 0.9")
+        assert (g.walk_frame().contact_strength / shade - 2.0).abs() < 0.0001 && g.treks[0].scene.effects.smoke.alpha == 0.9
+        // A dig that goes deeper has to be sent to the GPU again; anything else doesn't.
+        assert g.trek_revision == 1
+        g.turn_knobs("dig.depth = 0.4")
+        assert g.trek_revision == 2 && g.on_foot
+        g.turn_knobs("dig.depth = 0.4")
+        assert g.trek_revision == 2
+
+        // The next walk's scene is made that way too, all at once or while somebody waits.
+        let patient = game_of("--seed 7")
+        patient.is_patient = true
+        patient.walk_notice = 1
+        patient.turn_knobs("smoke.size = 2")
+        patient.run(.Walk)
+        patient.await_walk()
+        assert patient.walk_progress().is_some()
+        patient.turn_knobs("dig.depth = 0.4")
+        assert patient.walk_progress().is_none() && patient.walk_due > 0
+        while !patient.on_foot { patient.await_walk() }
+        assert patient.treks[0].scene.effects.smoke.size == 2.0
+        // It already goes that deep.
+        assert !patient.treks[0].scene.set_dig_depth(0.4)
+    }
+}
+
+test "knobs: a picture fails when its --tune file can't be read, and names that fit no ruin do too" {
+    provide { std.sys.MemFs, Clock.Mock, SaveStore.Memory } {
+        let args = args_of("--seed 7 --tune gone.txt")
+        let app = App.new(args, 1.0, false)
+        assert (try app.tune_once(args)) == .Err(BadScene { why: "--tune: can't read gone.txt" })
+        std.sys.Fs.write("gone.txt", b"smoke.alpha = 0.9")?
+        app.tune_once(args)?
+        assert app.game.knobs.smoke.alpha == 0.9
+    }
+    let (kinds, portals) = ruins_named(["shrine", "nonexistent"])?
+    assert kinds == [.Shrine] && portals.is_empty() && ruins_named([])?.0.len() == 4 && ruins_named(["portal"])?.1.len() == 3
+    assert (try ruins_named(["nonexistent"])) is .Err(BadScene { why }) && why.starts_with("--ruins: nothing is called nonexistent; there are ")
+}
+
+// ------------------------------------------------------------------ sheets
+
+/// Whether two pictures' gutters stay out of each other.
+priv fn are_apart(a: Slot, b: Slot) -> bool {
+    a.x + a.w + 2 * GUTTER <= b.x || b.x + b.w + 2 * GUTTER <= a.x || a.y + a.h + 2 * GUTTER <= b.y || b.y + b.h + 2 * GUTTER <= a.y
+}
+
+test "shelves: pictures of all sizes lie apart, and a full sheet says so" (seed: u64) {
+    let rng = sim.Rng.new(seed)
+    let s = Shelves { width: 2048, height: 1024 }
+    let slots: Vec<Slot> = []
+    for _ in 0..200 {
+        let (w, h) = (1 + rng.range(300), 1 + rng.range(200))
+        let .Some(slot) = s.place(w, h) else { continue }
+        assert (slot.w, slot.h) == (w, h) && slot.x >= GUTTER && slot.y >= GUTTER && slot.x + w + GUTTER <= 2048 && slot.y + h + GUTTER <= 1024
+        for other in slots { assert are_apart(slot, other) }
+        slots.push(slot)
+    }
+    assert slots.len() > 20 && s.place(2048, 10).is_none()
+}
+
+test "gutters: a picture's edges are drawn out all round" {
+    let out: Vec<u8> = []
+    let rgba: Vec<u8> = []
+    for i in 0..6u8 { rgba.push_bytes([i, i, i, 255]) }
+    pad(3, 2, rgba, mut out)
+    let wide = 3 + 2 * GUTTER.to_u64()
+    assert out.len() == wide * (2 + 2 * GUTTER.to_u64()) * 4
+    let at: fn([u8], u64, u64, u64) -> u8 = { out, wide, x, y => out[(y * wide + x) * 4] }
+    assert at(out, wide, 0, 0) == 0 && at(out, wide, wide - 1, 0) == 2 && at(out, wide, 9, 8) == 1 && at(out, wide, 9, 9) == 4 && at(out, wide, wide - 1, 17) == 5
+}
+
+test "mills: cells fit their page, and shrink when there are too many" {
+    assert mill_cells(0, 320) == (320, 1024) && mill_cells(18, 320) == (320, 2048)
+    let (side, page) = mill_cells(40, 1472)
+    assert side < 1472 && (page / side) * (page / side) >= 40
+}
+
+test "pennants: a flag's cloth moves as `live3d` would have it" {
+    let flutter = Art.new().flutter
+    let at = math.Vec2 { x: 100.0, y: 200.0 }
+    for t in [0.0f32, 1.3, 77.7] {
+        let m = scene.Mesh.new()
+        flutter.push(mut m, at, 2.0, 5, t)
+        let exact = live3d.pennant_map(at, 2.0, 5.0, t)
+        assert m.vertices.len() == exact.vertices.len() && m.indices.view_of() == exact.indices.view_of()
+        for i in 0..m.vertices.len() { assert (m.vertices[i].x - exact.vertices[i].x).abs() < 0.1 && (m.vertices[i].y - exact.vertices[i].y).abs() < 0.1 }
+    }
+}
+
+// --------------------------------------------------------- layout and words
+
+test "layout: the bar fits every window, and text is measured in characters" {
+    assert text_width("Pause", 1.0) == 40.0 && text_len("a–b") == 3 && sized_width("ab", 32.0) == 32.0
+    let g = game_of("--demo --seed 7")
+    for w in [1600.0f32, 1100.0, 790.0] {
+        g.view.screen_w = w
+        g.settle()
+        let s = g.view.ui
+        assert top_buttons(g, s)[BUTTON_COUNT - 1].rect.right() + status_width(g, s) <= w + 1.0
+    }
+}
+
+test "layout: the palette offers every building and stays between the bars" {
+    let g = game_of("--seed 7 --palette --size 1280x600")
+    let p = palette_layout(g)
+    assert p.count == 24 && p.s < 1.0
+    assert p.rect.bottom() <= 600.0 - scene.BOTTOM_BAR * g.view.ui
+    for i in 0..p.count {
+        let m = p.tiles[i].rect.center()
+        assert is_over_hud(g, m) && hud_hit(g, m, false) == .Some(.Tool(.Build(p.tiles[i].kind)))
+        assert text_width(p.tiles[i].kind.name(), p.s) <= p.tiles[i].rect.w
+        assert kind_info(p.tiles[i].kind).len() >= 2
+    }
+}
+
+test "words: every node of a lively map can be described" {
+    let g = game_of("--demo --seed 7 --warmup 2500")
+    let told: u64 = 0
+    for n in 0..g.world.map.len() {
+        for line in describe(g, n) { assert !line.is_empty() }
+        if !describe(g, n).is_empty() { told += 1 }
+    }
+    assert told > 500
+    g.refresh_overview()
+    for row in g.office_rows { assert !row.0.is_empty() && !row.1.is_empty() }
+    assert bill_text(sim.Stock.of([(.Plank, 2), (.Stone, 1)])) == "2 planks, 1 stone"
+    assert g.words.status[3] == "02:05  x1" && g.words.status[0].starts_with("Planks ") && g.words.counts.starts_with("carriers ")
+}
+
+// ---------------------------------------------------------------- the GPU
+
+/// All of a frame but the simulation and the mills' own renderer: time, HUD words, vertices and draws.
+@budget(max_heap_allocs: 0)
+priv fn draw_warm_frame(mut st: Stage, mut app: App, dt: f64) needs { platform.Gpu, SaveStore, Clock } fails { platform.Error } {
+    app.update(dt, true)
+    st.presenter.prepare(mut app)
+    provide { RenderSink.Gpu(st.ctx, st.studio) } { st.presenter.show(app)? }
+}
+
+@tag("gpu")
+test "a warmed frame of the settlement allocates nothing" {
+    provide { platform.Gpu, std.sys.Host, std.tasks.PoolTasks, Clock.Live, SaveStore.Memory } {
+        let st = open_stage(platform.Context.headless(1280, 800)?)?
+        let app = app_of("--demo --seed 7 --warmup 9000 --size 1280x800 --palette --stock")
+        app.menu.options.autosave = 0
+        app.game.show_regions = true
+        app.game.mouse = app.game.screen_of(app.game.world.buildings[app.game.world.hq].node)
+        app.game.run(.Pin(app.game.world.buildings[1].node))
+        // Exercise the full set of sprite slots without rebaking them for an
+        // allocation check. Pixel readback below uses the real GPU bakes.
+        st.presenter.art = blank_art(app.game.world)
+        for _ in 0..6 { st.play(mut app, CAPTURE_STEP, true)? }
+        // Between ticks, which are the simulation's own business: it looks for paths on the heap. The
+        // animals in their pens have a mind of their own too, so nothing but the picture moves here.
+        app.game.run(.Pause)
+        st.play(mut app, 0.0, true)?
+        let sails = st.presenter.frame.mills.len()
+        for _ in 0..10 { draw_warm_frame(mut st, mut app, CAPTURE_STEP)? }
+        assert sails == 1 && st.presenter.frame.sprites.vertices.len() > 1000 && st.presenter.frame.hud.vertices.len() > 1000
+        assert st.presenter.frame.under.vertices.len() > 0
+        st.ctx.check()?
+        st.ctx.close()
+    }
+}
+
+@derive(Copy, Eq, Show)
+priv struct Shades {
+    /// Green ground, blue water, orange roofs, and the HUD's light text.
+    green: u64 = 0
+    blue: u64 = 0
+    orange: u64 = 0
+    light: u64 = 0
+    black: u64 = 0
+}
+
+/// Counts pixels of rows `top..bottom` by rough colour.
+priv fn shades(rgba: [u8], width: u32, top: u32, bottom: u32) -> Shades {
+    let out = Shades {}
+    for i in top.to_u64() * width.to_u64()..bottom.to_u64() * width.to_u64() {
+        let r = rgba[i * 4].to_i32()
+        let g = rgba[i * 4 + 1].to_i32()
+        let b = rgba[i * 4 + 2].to_i32()
+        if r + g + b == 0 { out.black += 1 }
+        if g > b + 25 && g + 12 > r { out.green += 1 }
+        if b > r + 40 && b > g { out.blue += 1 }
+        if r > g + 60 && g > b { out.orange += 1 }
+        if r > 180 && g > 170 && b > 150 { out.light += 1 }
+    }
+    out
+}
+
+priv fn pixel(rgba: [u8], width: u32, x: u32, y: u32) -> [u8; 4] {
+    let i = (y.to_u64() * width.to_u64() + x.to_u64()) * 4
+    [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]]
+}
+
+/// Pixels in `r` that no panel is dark enough for.
+priv fn bright(rgba: [u8], width: u32, r: Rect) -> u64 {
+    let n: u64 = 0
+    for y in r.y.to_u64()..r.bottom().to_u64() {
+        for x in r.x.to_u64()..r.right().to_u64() {
+            let i = (y * width.to_u64() + x) * 4
+            if rgba[i].to_u32() + rgba[i + 1].to_u32() + rgba[i + 2].to_u32() > 330 { n += 1 }
+        }
+    }
+    n
+}
+
+/// Pixels that differ between two pictures of a size.
+priv fn changed(a: [u8], b: [u8]) -> u64 {
+    let n: u64 = 0
+    for i in 0..a.len() / 4 { if a[i * 4..i * 4 + 3] != b[i * 4..i * 4 + 3] { n += 1 } }
+    n
+}
+
+/// Plays a frame and returns its picture.
+priv fn picture_of_next(mut st: Stage, mut app: App) -> Vec<u8> needs { platform.Gpu, std.sys.Fs, SaveStore, Clock } fails { platform.Error, assets.Error } {
+    st.play(mut app, CAPTURE_STEP, false)?
+    let pixels: Vec<u8> = []
+    let _ = st.ctx.read_framebuffer_rgba(mut pixels)?
+    pixels
+}
+
+/// Copies what the game may read into a folder that has nothing else: no paintings above all.
+priv fn bare_assets(dir: std.r#test.TempDir) -> str needs { std.sys.Fs } fails { assets.Error, std.sys.IoError } {
+    let root = assets.find_assets_root()?
+    std.sys.Fs.make_dir_all(dir.join("buildings/mill3d")?)?
+    for file in [LINEN_FILE, assets.SETTLERS_FILE, assets.ANIMALS_FILE] { let _ = std.sys.Fs.copy_file(std.path.join(root, file), dir.join(file)?)? }
+    dir.path().clone()
+}
+
+@tag("slow")
+@tag("gpu")
+test "pictures: models and figures only, from a folder without a single painting" {
+    provide { platform.Gpu, std.sys.Host, std.tasks.PoolTasks, Clock.Live, SaveStore.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("roadfolk-native")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let ctx = platform.Context.headless(1600, 1000)?
+        let art = Art.new()
+        let studio = Studio.open(mut ctx, bare_assets(dir)?, mut art)?
+        let st = Stage { ctx, studio, presenter: Presenter.new(move art) }
+        let app = app_of("--demo --seed 7 --map-size 128 --warmup 12000 --zoom 2.8 --size 1600x1000")
+        // The palette needs every building, but no landmarks, animal poses or
+        // work outfits. The bake package separately checks the complete bank.
+        st.studio.bank.queue_all_buildings(app.game.world.hq_size())
+        st.studio.jobs.truncate(pixfolk.STARTUP_JOBS)
+        st.studio.finish(mut st.ctx, mut st.presenter.art, app.game.world)?
+        assert !st.studio.is_working(st.presenter.art)
+        for kind in sim.KINDS { assert st.presenter.art.portrait(kind, app.game.world.hq_size()).is_some() }
+        // The reference tick needs 100 updates, but only the last needs drawing.
+        for _ in 0..99 { app.update(CAPTURE_STEP, false) }
+        st.play(mut app, CAPTURE_STEP, false)?
+        assert app.game.world.tick == 12033 && sim.hex16(app.game.world.checksum()) == "0096a7961617d991"
+        let plain = picture_of_next(mut st, mut app)?
+        let map = shades(plain, 1600, 44, 970)
+        assert map.green > 300_000 && map.blue > 30_000 && map.orange > 30_000 && map.black < 100
+        assert shades(plain, 1600, 0, 44).light > 1000
+
+        // The palette has a picture in every tile, and the map only shimmers through between them.
+        app.game.run(.Palette)
+        let covered = picture_of_next(mut st, mut app)?
+        let p = palette_layout(app.game)
+        let corner = pixel(covered, 1600, p.rect.x.to_u32() + 30, p.rect.y.to_u32() + 3)
+        assert corner[0] < 60 && corner[1] < 60 && corner[2] < 60
+        for i in 0..p.count { assert bright(covered, 1600, p.tiles[i].rect) > 300 }
+        app.game.run(.Palette)
+
+        // Smoke rises from the chimneys.
+        for _ in 0..60 {
+            app.update(CAPTURE_STEP, false)
+            st.presenter.prepare(mut app)
+        }
+        assert st.presenter.life.sails.len() == app.game.world.buildings.len()
+        let puffs: Vec<fx.Draw> = []
+        for i in 0..app.game.world.buildings.len() {
+            if st.presenter.art.model(bake.building_key(app.game.world.buildings[i].kind, .Castle)) is .Some(m) { st.presenter.life.fx.draw(i, math.Vec2.ZERO, 1.0, m.facts.emitters, mut puffs) }
+        }
+        assert !puffs.is_empty()
+
+        // Many mills at once: each has its own sails, all but the last from the shared page.
+        app.game.view.zoom = 1.0
+        let home = app.game.world.buildings.len()
+        for i in 1..home { if app.game.world.buildings[i].is_active() { app.game.world.buildings[i].kind = .Mill } }
+        st.play(mut app, 0.0, false)?
+        assert st.presenter.frame.mills.len() > 3 && st.studio.mill_page.is_some()
+
+        // Another map gets its own ground, and leaves nothing of the last one behind.
+        let first = picture_of_next(mut st, mut app)?
+        app.game.reset(sim.World.with_size(8, 96))
+        assert changed(first, picture_of_next(mut st, mut app)?) > 1600 * 1000 / 4
+        st.ctx.check()?
+        st.ctx.close()
+    }
+}
+
+@tag("gpu")
+test "loading: the game runs while its models are made, and shows a panel before a walk" {
+    provide { platform.Gpu, std.sys.Host, std.tasks.PoolTasks, Clock.Live, SaveStore.Memory } {
+        let st = open_stage(platform.Context.headless(640, 400)?)?
+        let app = app_of("--seed 7 --size 640x400")
+        app.is_loading = true
+        app.game.walk_notice = 2
+        let last: f32 = 0.0
+        for _ in 0..3 {
+            st.studio.follow(mut st.ctx, mut st.presenter.art, app.game)?
+            st.studio.work(mut st.ctx, mut st.presenter.art, app.game.world, 0.05)?
+            assert st.studio.is_working(st.presenter.art) && st.presenter.art.progress > last
+            last = st.presenter.art.progress
+            st.play(mut app, CAPTURE_STEP, false)?
+        }
+        assert last < 1.0 && app.game.world.tick > 0
+        let before = picture_of_next(mut st, mut app)?
+        app.game.run(.Walk)
+        assert !app.game.on_foot && app.game.walk_due == 2
+        assert changed(before, picture_of_next(mut st, mut app)?) > 5_000 && !app.game.on_foot
+        let _ = picture_of_next(mut st, mut app)?
+        assert app.game.on_foot
+        st.ctx.close()
+    }
+}
+
+priv fn read_picture(path: str) -> image.Image needs { std.sys.Fs } fails { std.sys.IoError, image.Error } {
+    let img = image.decode(std.sys.Fs.read(path)?, image.Caps.default())?
+    for i in 0..img.pixels.len() / 4 { assert img.pixels[i * 4 + 3] == 255 }
+    img
+}
+
+@tag("gpu")
+test "capture: on foot at the expected tick and checksum" {
+    provide { platform.Gpu, std.sys.Host, std.tasks.PoolTasks, Clock.Live, SaveStore.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("roadfolk-native")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = dir.join("walk.png")?
+        let app = capture(args_of("--seed 7 --walk --size 960x600 --screenshot-frame 6"), path)?
+        assert app.game.on_foot && app.game.world.tick == 2 && sim.hex16(app.game.world.checksum()) == "c4e187fb3857dd51"
+        let img = read_picture(path)?
+        assert img.w == 960 && img.h == 600
+        // Sky above, grass and roads below, the castle's roofs between, and the bar over it all.
+        assert shades(img.pixels, 960, 44, 150).green < 100 && shades(img.pixels, 960, 430, 570).green > 20_000
+        assert shades(img.pixels, 960, 100, 430).orange > 2_000 && shades(img.pixels, 960, 44, 570).black < 3_000
+        assert shades(img.pixels, 960, 0, 44).light > 500
+    }
+}
+
+@tag("gpu")
+test "capture: a --tune file that isn't there stops it" {
+    provide { platform.Gpu, std.sys.Host, std.tasks.PoolTasks, Clock.Live, SaveStore.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("roadfolk-tune")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (path, file) = (dir.join("x.png")?, dir.join("tune.txt")?)
+        for view in ["--walk", "--demo"] {
+            let why = try {
+                let _ = capture(args_of("--seed 7 $view --size 640x400 --tune $file"), path)?
+                ""
+            } catch {
+                BadScene { why } => why
+                _ => ?
+            }
+            assert why == "--tune: can't read $file" && !std.sys.Fs.exists(path)?
+        }
+    }
+}
+
+@tag("gpu")
+test "knobs: a dig on screen gets deeper while --tune's file changes" {
+    provide { platform.Gpu, std.sys.Host, std.tasks.PoolTasks, Clock.Live, SaveStore.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("roadfolk-dig")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let st = open_stage(platform.Context.headless(640, 400)?)?
+        let app = app_of("--seed 7 --dig-stage 1,3 --walk --look-at 18,6")
+        // Nothing else moves between the pictures.
+        app.game.run(.Pause)
+        let pictures: Vec<Vec<u8>> = []
+        for text in ["", "", "dig.depth = 0.5"] {
+            app.game.turn_knobs(text)
+            st.play(mut app, 0.0, false)?
+            let path = dir.join("${pictures.len()}.png")?
+            st.save_picture(path)?
+            pictures.push(read_picture(path)?.pixels.clone())
+        }
+        assert pictures[0] == pictures[1] && pictures[1] != pictures[2]
+        st.ctx.close()
+    }
+}
+
+@tag("gpu")
+test "capture: a GL error from before the picture spoils it" {
+    provide { platform.Gpu, std.sys.Host, std.tasks.PoolTasks, Clock.Live, SaveStore.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("roadfolk-gl")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let st = open_stage(platform.Context.headless(64, 40)?)?
+        // Nothing reports this one by itself: a viewport can't be less than nothing wide.
+        st.ctx.set_viewport(0, 0, std.u32.MAX, 1)
+        let path = dir.join("bad.png")?
+        let is_spoilt = try {
+            st.save_picture(path)?
+            false
+        } catch {
+            platform.Error { kind, .. } => kind == .Gl
+            _ => ?
+        }
+        assert is_spoilt
+        assert !std.sys.Fs.exists(path)?
+        // It belonged to that picture alone.
+        st.save_picture(path)?
+        assert std.sys.Fs.exists(path)?
+        st.ctx.close()
+    }
+}
+
+@tag("gpu")
+test "bench: every frame is counted, from above in a few draw calls and on foot" {
+    provide { platform.Gpu, std.sys.Host, std.tasks.PoolTasks, Clock.Live, SaveStore.Memory } {
+        // Measure the map while it loads, so this test does not repeat the full
+        // catalog bake. Exercise the complete benchmark command on foot.
+        for (view, most) in [("--demo --zoom 0.5", 24.0f64), ("--walk", 200.0)] {
+            let args = args_of("--seed 7 --warmup 300 $view --size 640x400 --bench-frames 6")
+            let world = contracts.start_world(args)
+            for _ in 0..302 { world.tick() }
+            let expected = world.checksum()
+            let start = Clock.now_ns()
+            let r = if args.walk { bench(args, 6, start)? } else {
+                let st = open_stage(platform.Context.headless(args.width, args.height)?)?
+                let app = app_of("--seed 7 --warmup 300 $view --size 640x400")
+                st.studio.follow(mut st.ctx, mut st.presenter.art, app.game)?
+                st.studio.work(mut st.ctx, mut st.presenter.art, app.game.world, BAKE_BUDGET)?
+                measure(move st, move app, args, 6, start, start, Clock.now_ns())?
+            }
+            assert r.variant == "native" && r.frames == 6 && r.final_tick == 302 && r.checksum == expected
+            assert r.frame_avg_ms > 0.0 && r.frame_p95_ms >= r.frame_p50_ms && r.startup_ms > 0.0
+            assert r.draw_calls_avg > 10.0 && r.draw_calls_avg < most && r.triangles_avg > 7938.0
+        }
+    }
+}
+
+@tag("gpu")
+test "review: the map sheet renders a painting and a part-coloured Well" {
+    provide { platform.Gpu, std.sys.Host, Clock.Live, SaveStore.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("roadfolk-sheet")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = dir.join("well.png")?
+        let args = args_of("--lineup --kinds Well --debug-parts --size 640x480 --zoom 4")
+        args.screenshot = .Some(path.clone())
+        review(args)?
+        let image = read_picture(path)?
+        assert image.w == 640 && image.h == 480
+        let cells = live3d.lineup(math.Vec2.new(640.0, 480.0), 4.0, args.kinds, 0.0, 0.0).cells
+        assert cells.len() == 2
+        for c in cells {
+            assert bright(image.pixels, 640, Rect { x: c.node.x - 40.0, y: c.node.y - 100.0, w: 80.0, h: 110.0 }) > 300
+        }
+    }
+}
+
+/// The next frame of a review that nobody touches, as a picture.
+priv fn review_picture(mut r: ReviewSession) -> Vec<u8> needs { platform.Gpu, std.sys.Fs, Clock } fails { platform.Error } {
+    assert r.frame()?
+    let rgba: Vec<u8> = []
+    let _ = r.stage.ctx.read_framebuffer_rgba(mut rgba)?
+    rgba
+}
+
+/// The sheet's own green. Neither the menu nor the map has it in a corner.
+priv const SHEET_GREEN: [u8; 4] = [112, 136, 64, 255]
+
+@tag("gpu")
+test "review: a session shows paintings and models, and goes on without a painting that is missing" {
+    provide { platform.Gpu, std.sys.Host, Clock.Mock, SaveStore.Memory } {
+        let args = args_of("--lineup --kinds Bakery,Well --size 960x640 --zoom 3")
+        let cells = live3d.lineup(math.Vec2.new(960.0, 640.0), 3.0, args.kinds, 0.0, 0.0).cells
+        assert cells.len() == 4
+        let r = open_review(platform.Context.headless(960, 640)?, move args, Knobs.new())?
+        let image = review_picture(mut r)?
+        assert pixel(image, 960, 0, 0) == SHEET_GREEN
+        for c in cells { assert bright(image, 960, Rect { x: c.node.x - 40.0, y: c.node.y - 80.0, w: 80.0, h: 90.0 }) > 300 }
+        ClockHand.set(100_000_000)
+        assert review_picture(mut r)? == image
+
+        let well = assets.Picture.Well.index()
+        assert r.sheets[0].paintings[well].is_some()
+        r.sheets[0].paintings[well] = .None
+        assert changed(image, review_picture(mut r)?) > 1_000
+        r.close()
+    }
+}
+
+@tag("gpu")
+test "review: digs get deeper on the sheet while --tune's file changes" {
+    provide { platform.Gpu, std.sys.Host, Clock.Mock, SaveStore.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("roadfolk-review")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let file = dir.join("tune.txt")?
+        std.sys.Fs.write(file, std.bytes.of_str("smoke.alpha = 0.3\n"))?
+        let args = args_of("--lineup --kinds DigSite --size 800x600 --zoom 3 --tune $file")
+        let knobs = review_knobs(args)?
+        let r = open_review(platform.Context.headless(800, 600)?, move args, move knobs)?
+        let shallow = review_picture(mut r)?
+        assert pixel(shallow, 800, 0, 0) == SHEET_GREEN && r.knobs.dig_depth == live3d.DIG_DEPTH
+        let filled = r.stage.studio.sheet.shelves.top
+
+        std.sys.Fs.write(file, std.bytes.of_str("dig.depth = 0.5\n"))?
+        // It looks twice a second, not every frame.
+        ClockHand.set(TUNE_PACE - 1)
+        assert review_picture(mut r)? == shallow
+        ClockHand.set(TUNE_PACE)
+        let changed_dig = review_picture(mut r)?
+        assert r.knobs.dig_depth == 0.5 && changed(shallow, changed_dig) > 1_000
+        // While an editor has the file, the last depth stays.
+        std.sys.Fs.remove(file)?
+        ClockHand.set(2 * TUNE_PACE)
+        assert review_picture(mut r)? == changed_dig
+        // Each dig takes the last one's place on the models' sheet, so it never fills up.
+        std.sys.Fs.write(file, std.bytes.of_str("dig.depth = ${live3d.DIG_DEPTH}\n"))?
+        ClockHand.set(3 * TUNE_PACE)
+        assert review_picture(mut r)? == shallow && r.stage.studio.sheet.shelves.top == filled
+        r.close()
+    }
+}
+
+test "review: animal sheets and turntables keep their separate CLI contracts" {
+    let a = review_args(["--lineup", "--animals", "--sculpts"])
+    assert a.errors.is_empty() && a.args.animals && a.args.sculpts
+    assert !review_args(["--lineup", "--animals", "--kinds", "Mill"]).errors.is_empty()
+    assert !review_args(["--walk-lineup", "out", "--animals"]).errors.is_empty()
+    assert three(8) == "008" && three(24) == "024" && three(120) == "120"
+}
+
+/// A picture of `rows`, where `#` is painted.
+priv fn painted(rows: [str]) -> assets.DecodedImage {
+    let rgba: Vec<u8> = []
+    for row in rows { for i in 0..row.len() { for v in [0u8, 0, 0, if row.byte(i) == '#' { 255 } else { 0 }] { rgba.push(v) } } }
+    assets.DecodedImage { width: rows[0].len().to_u32(), height: rows.len().to_u32(), rgba }
+}
+
+test "ruins: the island's widest row sets the scale, and outlines are scored where they differ" {
+    let im = painted(["..##..", ".####.", ".#..#.", "......"])
+    let .Some(c) = calibrate(.Watchtower, im) else { fail BadScene { why: "no outline" } }
+    // Both rows of four are as wide; the lower one counts.
+    assert c.anchor == math.Vec2.new(2.5, 2.0) && c.ppu == 3.0 / 54.0
+    let .Some(ring) = calibrate(.StoneRing, im) else { fail BadScene { why: "no outline" } }
+    assert ring.anchor == math.Vec2.new(2.5, 4.0 * 0.62) && ring.ppu == 3.0 / 90.0
+    assert calibrate(.Shrine, painted(["...", "..."])).is_none()
+
+    // A target's first row is its lowest.
+    let o = lay_over(im, painted(["#.....", ".#..#.", ".####.", "......"]).rgba)
+    assert (o.both, o.only_painting, o.only_model) == (6, 2, 1)
+    assert overlay_score(o, 3.0) == "IoU 0.667   painting covered 0.750   model outside 0.143   (3.00 px per unit)"
+    assert o.rgba[2 * 4..2 * 4 + 4] == [234, 63, 51, 255] && o.rgba[3 * 6 * 4..3 * 6 * 4 + 4] == [51, 107, 242, 255]
+    assert o.rgba[7 * 4..7 * 4 + 4] == [114, 114, 114, 255] && o.rgba[..4] == [255, 255, 255, 255]
+}
+
+/// Pixels unlike the one in the top left corner, which shows the bare background.
+priv fn drawn(im: image.Image) -> u64 {
+    let n: u64 = 0
+    for i in 0..im.pixels.len() {
+        if i % 4 == 0 && (im.pixels[i].to_i32() - im.pixels[0].to_i32()).abs() > 40 { n += 1 }
+    }
+    n
+}
+
+@tag("gpu")
+test "review: portals and a ruin are drawn beside its painting" {
+    provide { platform.Gpu, std.sys.Host, Clock.Live, SaveStore.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("roadfolk-ruins")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let args = args_of("--ruins portal,watchtower --size 480x300")
+        args.walk_lineup = .Some(dir.path().clone())
+        review(args)?
+        for portal in ["portal", "oval", "dormant"] {
+            for view in ["painting", "front", "right", "back", "left", "oblique"] {
+                let image = read_picture(dir.join("$portal-$view.png")?)?
+                assert image.w == 480 && image.h == 300 && drawn(image) > 1_000
+            }
+        }
+        for view in ["", "-overlay", "-sides", "-top"] {
+            let image = read_picture(dir.join("ruin-highland-watchtower$view.png")?)?
+            assert image.w == 480 && image.h == 300 && drawn(image) > 10_000
+        }
+        let full = read_picture(dir.join("ruin-highland-watchtower-overlay-full.png")?)?
+        assert full.w == 987 && full.h == 1594
+        // Red where only the painting is, blue where only the model is.
+        let seen = shades(full.pixels, 987, 0, 1594)
+        assert seen.orange > 10_000 && seen.blue > 10_000
+        assert !std.sys.Fs.exists(dir.join("ruin-meadow-stone-ring.png")?)?
+    }
+}

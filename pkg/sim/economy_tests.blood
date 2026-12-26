@@ -1,0 +1,24 @@
+namespace sim
+
+test "economy: enum tables list every variant in order" {
+    for i in 0..WARE_COUNT { assert WARES[i].idx() == i }
+    for i in 0..KIND_COUNT { assert KINDS[i].index() == i }
+    assert Ware.Donkey.idx() + 1 == WARE_COUNT
+    assert BuildingKind.DigSite.index() + 1 == KIND_COUNT
+}
+
+test "economy: specs, costs and slots" {
+    assert BuildingKind.Bakery.cost() == Stock.of([(.Plank, 2), (.Stone, 2)])
+    assert BuildingKind.Bakery.inputs().items().len() == 2
+    assert BuildingKind.CoalMine.inputs().items()[0].wares == FOOD
+    assert BuildingKind.Armory.outputs().len() == 2
+    assert BuildingKind.Headquarters.is_warehouse() && !BuildingKind.Mill.is_warehouse()
+    assert BuildingKind.Mill.worker_walks_in() && !BuildingKind.WorksOffice.worker_walks_in()
+    assert BuildingKind.Well.cycle_ticks() == .Some(70)
+    assert BuildingKind.Woodcutter.cycle_ticks() == .Some(2 * 5 * STEP_TICKS + 80)
+    assert BuildingKind.Farm.cycle_ticks() == .Some(2 * (2 * 4 * STEP_TICKS + 100))
+    assert DigTier.of(3).cost.total() == 26 && DigTier.of(1).ticks == 600
+    for k in KINDS {
+        assert k.is_warehouse() == (k.job() is .Warehouse)
+    }
+}

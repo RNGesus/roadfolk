@@ -1,0 +1,167 @@
+/// The map and walk share one post profile and animated cloth. These are untextured
+/// batches, so alpha is opacity here and the caller supplies the game clock in seconds.
+namespace live3d
+
+priv const BOTTOM: f32 = 2.70
+priv const TOP: f32 = 4.20
+priv const HOIST: f32 = 0.24
+priv const SHAFT: f32 = 0.11
+priv const THIN: f32 = 10.0
+
+priv const POST: [(f32, f32, Mat); 15] = [
+    (-0.16, 0.30, .Brownstone),
+    (0.235, 0.27, .Granite),
+    (0.33, 0.16, .Iron),
+    (0.43, 0.16, .DarkWood),
+    (0.475, 0.13, .Oak),
+    (BOTTOM - 0.05, 0.115, .DarkWood),
+    (BOTTOM, 0.15, .Sack),
+    (BOTTOM + 0.10, 0.15, .Wicker),
+    (BOTTOM + 0.14, SHAFT, .Oak),
+    (TOP - 0.14, SHAFT, .DarkWood),
+    (TOP - 0.10, 0.15, .Sack),
+    (TOP, 0.15, .DarkWood),
+    (TOP + 0.055, 0.12, .Copper),
+    (TOP + 0.14, 0.175, .Wicker),
+    (TOP + 0.25, 0.0, .Wicker),
+]
+
+priv const STRIP: [u32; 36] = [
+    0, 2, 1, 1, 2, 3, 2, 4, 3, 3, 4, 5, 4, 6, 5, 5, 6, 7,
+    6, 8, 7, 7, 8, 9, 8, 10, 9, 9, 10, 11, 10, 0, 11, 11, 0, 1,
+]
+
+priv fn strip(mut g: Geo, count: u64) {
+    let base = g.vertices.len().to_u32()
+    for i in 0..count { g.indices.push(base + STRIP[i]) }
+}
+
+priv fn on_map(v: math.Vec3) -> math.Vec3 {
+    let up: f32 = 3.35 * v.z + 0.55 * std.f32.max(v.z - BOTTOM, 0.0) + 1.9 * v.y
+    math.Vec3.new(3.8 * v.x, -up, 0.0)
+}
+
+priv fn colour(mat: Mat) -> math.Vec3 {
+    let rgb = mat.rgb()
+    math.Vec3.new(rgb.0.to_f32() / 255.0, rgb.1.to_f32() / 255.0, rgb.2.to_f32() / 255.0)
+}
+
+priv fn tinted(rgb: math.Vec3, tint: f32) -> math.Vec3 { rgb.scale(tint).min(math.Vec3.ONE) }
+
+priv fn flag_vertex(mut g: Geo, p: math.Vec3, n: math.Vec3, grain: f32, uv: math.Vec2, rgb: math.Vec3) {
+    g.vertices.push(scene.SceneLitVertex {
+        x: p.x, y: p.y, z: p.z, nx: n.x, ny: n.y, nz: n.z, nw: grain, u: uv.x, v: uv.y,
+        r: (rgb.x * 255.0).to_u8(), g: (rgb.y * 255.0).to_u8(), b: (rgb.z * 255.0).to_u8(),
+    })
+}
+
+priv fn map_post(mut g: Geo, origin: math.Vec3, zoom: f32) {
+    for i in 0..POST.len() - 1 {
+        strip(mut g, 12)
+        let rgb = colour(POST[i].2)
+        for (x, light) in [(-1.0f32, 0.39f32), (-0.3, 1.04), (1.0, 0.28)] {
+            for (z, r, _) in [POST[i], POST[i + 1]] {
+                let p = on_map(math.Vec3.new(x * r * 1.45, 0.0, std.f32.max(z, 0.0)))
+                flag_vertex(mut g, origin.add(p.scale(zoom)), math.Vec3.ZERO, 0.0, math.Vec2.ZERO, tinted(rgb, light))
+            }
+        }
+    }
+}
+
+priv fn walk_post(mut g: Geo, origin: math.Vec3) {
+    let rim = [
+        math.Vec2.X, math.Vec2.new(0.5, 0.8660254), math.Vec2.new(-0.5, 0.8660254),
+        math.Vec2.NEG_X, math.Vec2.new(-0.5, -0.8660254), math.Vec2.new(0.5, -0.8660254),
+    ]
+    for i in 0..POST.len() - 1 {
+        strip(mut g, 36)
+        let (z0, r0, mat) = POST[i]
+        let (z1, r1, _) = POST[i + 1]
+        let slope = unit2(math.Vec2.new(z1 - z0, r0 - r1))
+        let tint: f32 = match mat {
+            .Granite | .Brownstone => 0.79
+            .Oak | .Wicker => 0.90
+            _ => 1.0
+        }
+        let rgb = tinted(colour(mat), tint)
+        for dir in rim {
+            let n = dir.scale(slope.x).extend(slope.y)
+            for (z, r) in [(z0, r0), (z1, r1)] {
+                let uv = math.Vec2.new(z, dir.x * 0.45 + dir.y * 0.32)
+                let p = dir.scale(r).extend(z)
+                if r > 0.2 {
+                    p.x += 0.045 * dir.y
+                    p.y *= 0.91
+                    p.z += 0.043 * dir.x
+                }
+                flag_vertex(mut g, origin.add(p), n, mat.grain().code(), uv, rgb)
+            }
+        }
+    }
+}
+
+priv fn fold(t: f32, u: f32) -> [math.Vec3; 5] {
+    let (wave, lift) = (t - 5.2 * u).sin_cos()
+    let bow: f32 = 4.0 * u * (1.0 - u)
+    let centre = math.Vec3.new(
+        HOIST + 1.92 * u, 0.12 * bow + 0.255 * u * wave,
+        (BOTTOM + TOP) * 0.5 - 0.052 * bow + u * (0.145 * lift - 0.065),
+    )
+    let half: f32 = (TOP - BOTTOM) * 0.5 * (1.0 - u) * (1.0 + 0.26 * u)
+    let top = centre.add(math.Vec3.Z.scale(half))
+    let ridge = centre.add(math.Vec3.new(0.0, -0.070 * bow, half * (0.30 - 0.48 * u)))
+    let tuck = centre.add(math.Vec3.new(0.0, 0.018 * bow, -0.56 * half))
+    [top, top.lerp(ridge, 0.15), ridge, tuck, centre.sub(math.Vec3.Z.scale(half))]
+}
+
+priv fn cloth(mut g: Geo, t: f32, project: math.Vec3 -> math.Vec3) {
+    let tape = colour(.Bone)
+    strip(mut g, 6)
+    for x in [SHAFT, HOIST] {
+        flag_vertex(mut g, project(math.Vec3.new(x, 0.0, TOP)), math.Vec3.Y, THIN, math.Vec2.ZERO, tape)
+        flag_vertex(mut g, project(math.Vec3.new(x, 0.0, BOTTOM)), math.Vec3.Y, THIN, math.Vec2.ZERO, tinted(tape, 0.82))
+    }
+    let folds = map6([0u64, 1, 2, 3, 4, 5], { i => fold(t, i.to_f32() / 5.0) })
+    let flag = math.Vec3.new(40.0 / 255.0, 90.0 / 255.0, 200.0 / 255.0)
+    // Each strip ends with a triangle. At the point use the preceding cross-section
+    // for normals and keep a sharp crease between the middle two strips.
+    let columns = map6([0u64, 1, 2, 3, 4, 5], { i =>
+        let prev = if i == 0 { 0u64 } else { i - 1 }
+        let along = folds[std.num.min(i + 1, 5)][2].sub(folds[prev][2])
+        let f = folds[std.num.min(i, 4)]
+        let up = unit3(along.cross(f[2].sub(f[0])))
+        let down = unit3(along.cross(f[3].sub(f[2])))
+        let under = unit3(along.cross(f[4].sub(f[3])))
+        let blue = tinted(flag, 1.04 - 0.24 * along.y / along.x)
+        let edge = blue.lerp(math.Vec3.ONE, 0.43)
+        [
+            (up, edge, tinted(edge, 0.91)),
+            (up, tinted(blue, 1.18), tinted(blue, 1.07)),
+            (down, tinted(blue, 0.93), tinted(blue, 0.82)),
+            (under, tinted(blue, 0.88), tinted(blue, 1.09)),
+        ]
+    })
+    for band in 0..4 {
+        strip(mut g, 27)
+        for i in 0..6 {
+            let (n, high, low) = columns[i][band]
+            flag_vertex(mut g, project(folds[i][band]), n, THIN, math.Vec2.ZERO, high)
+            flag_vertex(mut g, project(folds[i][band + 1]), n, THIN, math.Vec2.ZERO, low)
+        }
+    }
+}
+
+pub fn pennant_map(p: math.Vec2, zoom: f32, seed: f32, seconds: f32) -> Geo {
+    let g = Geo.new()
+    let at = p.extend(0.0)
+    cloth(mut g, seconds * 4.0 + seed, { v => at.add(on_map(v).scale(zoom)) })
+    map_post(mut g, at, zoom)
+    g
+}
+
+pub fn pennant_walk(p: math.Vec3, seed: f32, seconds: f32) -> Geo {
+    let g = Geo.new()
+    walk_post(mut g, p)
+    cloth(mut g, seconds * 4.0 + seed, { v => p.add(v) })
+    g
+}

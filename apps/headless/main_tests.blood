@@ -1,0 +1,37 @@
+namespace headless
+
+test "args: every option, and the defaults" {
+    let none: Vec<str> = []
+    let d = parse_args(none)?
+    assert d.seed == "42" && d.map_size == 64 && d.minutes == 20 && d.scenario == .Economy && !d.sim_only
+    let given: Vec<str> = ["--seed", "meadow", "--map-size", "128", "--minutes", "60", "--demo", "long-road", "--sim-only"]
+    let a = parse_args(given)?
+    assert a.seed == "meadow" && a.map_size == 128 && a.minutes == 60 && a.scenario == .LongRoad && a.sim_only
+    let bare: Vec<str> = ["--demo", "--minutes", "3"]
+    let b = parse_args(bare)?
+    assert b.scenario == .Economy && b.minutes == 3
+}
+
+priv fn complaint(args: [str]) -> str {
+    try {
+        let _ = parse_args(args)?
+        ""
+    } catch {
+        BadArgs { why } => why.clone()
+    }
+}
+
+test "args: nonsense is refused" {
+    assert complaint(["--map-size", "80"]) == "--map-size must be 64, 96 or 128, not 80"
+    assert complaint(["--minutes", "soon"]) != "" && complaint(["--minutes"]) == "--minutes needs a value"
+    assert complaint(["--demo", "rush"]).contains("unknown scenario rush")
+    assert complaint(["--fast"]) == "unknown option --fast"
+}
+
+test "seeds: numbers as they are, words by hash" {
+    assert seed_from_text(" 42 ") == 42
+    assert seed_from_text("Meadow") == seed_from_text("meadow ")
+    assert seed_from_text("meadow") != seed_from_text("meadows")
+    assert seed_from_text("-1") != 1
+    assert seed_from_text("99999999999999999999") == sim.fnv_bytes(b"99999999999999999999")
+}

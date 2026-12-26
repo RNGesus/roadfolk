@@ -1,0 +1,117 @@
+/// What to draw, worked out without drawing: the projection (here), the terrain and road meshes
+/// (`terrain.blood`, `roads.blood`), the sun (`light.blood`), the sorted sprites (`sprites.blood`),
+/// what has no picture (`props.blood`, `mill.blood`) and the shader sources (`shaders.blood`).
+///
+/// World coordinates are pixels at zoom 1, y down. Screen coordinates are the window's, y down, from
+/// its top left corner.
+namespace scene
+
+/// Horizontal distance between nodes, in world pixels.
+pub const TW: f32 = 32.0
+/// Distance between rows, squashed for a 2.5D look.
+pub const TH: f32 = 20.0
+/// World pixels per unit of height.
+pub const HS: f32 = 3.0
+/// The HUD's bars, in screen pixels at `View.ui` 1.
+pub const TOP_BAR: f32 = 44.0
+pub const BOTTOM_BAR: f32 = 30.0
+
+/// Where every node is, in world pixels, by node index.
+pub fn node_positions(map: sim.Map) -> Vec<math.Vec2> {
+    let out: Vec<math.Vec2> = Vec.with_capacity(map.len().to_u64())
+    for n in 0..map.len() {
+        let p = map.xy(n)
+        let shift: f32 = if p.1 % 2 == 1 { TW * 0.5 } else { 0.0 }
+        out.push(math.Vec2 { x: p.0.to_f32() * TW + shift, y: p.1.to_f32() * TH - map.height[n].to_f32() * HS })
+    }
+    out
+}
+
+/// The camera over the map.
+@derive(Copy, Eq)
+pub struct View {
+    /// The world point in the middle of the map area.
+    pub cam_x: f32 = 0.0
+    pub cam_y: f32 = 0.0
+    /// The player's zoom (0.5 to 3.5 in the game), apart from the display's scale.
+    pub zoom: f32 = 1.6
+    /// Display scale: 1 for an ordinary screen.
+    pub scale: f32 = 1.0
+    /// The HUD's scale: `scale`, or less if the top bar wouldn't fit.
+    pub ui: f32 = 1.0
+    pub screen_w: f32
+    pub screen_h: f32
+}
+
+/// Screen pixels per world pixel.
+pub fn View.z(v: View) -> f32 { v.zoom * v.scale }
+
+/// The middle of the map area, between the HUD's bars, on screen.
+pub fn View.center(v: View) -> math.Vec2 { math.Vec2 { x: v.screen_w / 2.0, y: (v.screen_h + (TOP_BAR - BOTTOM_BAR) * v.ui) / 2.0 } }
+
+pub fn View.to_screen(v: View, world: math.Vec2) -> math.Vec2 {
+    let c = v.center()
+    math.Vec2 { x: (world.x - v.cam_x) * v.z() + c.x, y: (world.y - v.cam_y) * v.z() + c.y }
+}
+
+pub fn View.to_world(v: View, screen: math.Vec2) -> math.Vec2 {
+    let c = v.center()
+    math.Vec2 { x: (screen.x - c.x) / v.z() + v.cam_x, y: (screen.y - c.y) / v.z() + v.cam_y }
+}
+
+/// Whether a world point is on screen, or at most `margin` world pixels outside it.
+pub fn View.sees(v: View, x: f32, y: f32, margin: f32) -> bool {
+    let p = v.to_screen(math.Vec2 { x, y })
+    let m = margin * v.z()
+    p.x > -m && p.x < v.screen_w + m && p.y > -m && p.y < v.screen_h + m
+}
+
+/// The node nearest to a world point (`to_world` of the mouse), unless that is off the map.
+pub fn View.pick_node(_v: View, world_x: f32, world_y: f32, map: sim.Map, node_pos: [math.Vec2]) -> Option<u32> {
+    let best: Option<u32> = .None
+    let nearest = TW * TW
+    for n in 0..map.len() {
+        let dx = node_pos[n].x - world_x
+        let dy = node_pos[n].y - world_y
+        let d = dx * dx + dy * dy
+        if d < nearest {
+            nearest = d
+            best = .Some(n)
+        }
+    }
+    best
+}
+
+/// A column-major matrix taking `x` to `sx * x + tx` and `y` to `sy * y + ty`.
+priv fn flat_matrix(sx: f32, sy: f32, tx: f32, ty: f32) -> [f32; 16] { [sx, 0.0, 0.0, 0.0, 0.0, sy, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, tx, ty, 0.0, 1.0] }
+
+pub const IDENTITY: [f32; 16] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+
+/// `Projection` for vertices in screen pixels: the HUD, and sprites placed on screen. Set
+/// `to_texture` when drawing into a render target, so that its texture has `v = 0` at the top like
+/// any other picture.
+pub fn View.screen_matrix(v: View, to_texture: bool = false) -> [f32; 16] {
+    let up: f32 = if to_texture { -1.0 } else { 1.0 }
+    flat_matrix(2.0 / v.screen_w, -2.0 * up / v.screen_h, -1.0, up)
+}
+
+/// `Projection` for vertices in world pixels: the terrain, road and sail meshes stay as they are
+/// while the camera moves. `to_texture` as in `screen_matrix`.
+pub fn View.world_matrix(v: View, to_texture: bool = false) -> [f32; 16] {
+    let s = v.screen_matrix(to_texture)
+    let c = v.center()
+    let z = v.z()
+    flat_matrix(s[0] * z, s[5] * z, (c.x - v.cam_x * z) * s[0] + s[12], (c.y - v.cam_y * z) * s[5] + s[13])
+}
+
+/// `world_matrix` for the screen as a `Vec`.
+pub fn View.ortho_matrix(v: View) -> Vec<f32> { v.world_matrix()[..].to_vec() }
+
+/// A fixed random number from 0 to 1 per `n`, as the Rust game's `hash01`.
+pub fn hash01(n: u32) -> f32 {
+    let x = n.wrapping_mul(0x9e37_79b1)
+    x ^= x >> 15
+    x = x.wrapping_mul(0x85eb_ca77)
+    x ^= x >> 13
+    (x & 0xffff).to_f32() / 65535.0
+}

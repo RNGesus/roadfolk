@@ -1,0 +1,190 @@
+/// Walking through the settlement, as `Walk` in `crates/game/src/walk/mod.rs`: going on foot and back,
+/// what the player's hands do there, and portals. `pkg/walk` has the rules and the scene.
+namespace native
+
+/// Nanoseconds a frame gives to a walk's scene. Only the loading panel moves meanwhile, so that is most
+/// of a sixtieth of a second.
+priv const LIGHT_BUDGET: u64 = 13_000_000
+
+/// A walk through the settlement: the world as solid geometry, and the player in it. Leaving for the
+/// map keeps the scene, as making it takes a while.
+pub struct Trek {
+    pub scene: walk.WalkScene
+    pub player: walk.Walk
+}
+
+/// What the right button did since the last frame: it turns the head.
+@derive(Copy)
+pub struct Look {
+    pub pressed: bool = false
+    pub held: bool = false
+    pub released: bool = false
+}
+
+pub fn walk_tool(t: Tool) -> walk.Tool {
+    match t {
+        .Inspect => .Inspect
+        .Flag => .Flag
+        .Road => .Road
+        .Build(kind) => .Build(kind)
+    }
+}
+
+/// Whether a walk could start at once.
+pub fn Game.has_scene(g: Game) -> bool { !g.treks.is_empty() && g.treks[0].scene.fits(g.world) }
+
+/// How far a patient walk build is, 0 to 1, while it is underway.
+pub fn Game.walk_progress(g: Game) -> Option<f32> {
+    if g.pending is .Some(b) { .Some(b.fraction()) } else { .None }
+}
+
+/// Counts down to a walk that waits for its loading panel to be seen.
+pub fn Game.await_walk(mut g: Game) needs { Clock } {
+    if g.walk_due == 0 { return }
+    g.walk_due -= 1
+    if g.walk_due > 0 { return }
+    if g.is_patient && !g.has_scene() && !g.light_next() {
+        g.walk_due = 1
+        return
+    }
+    g.start_walking()
+}
+
+/// Advances the time-sliced walk scene build within `LIGHT_BUDGET`. True once the scene is complete
+/// and stored in `g.lit`.
+priv fn Game.light_next(mut g: Game) -> bool needs { Clock } {
+    let b = std.mem.take(mut g.pending) ?? walk.WalkScene.start_build(g.world, g.regions, false, g.knobs.dig_depth)
+    let start = Clock.now_ns()
+    for _ in 0..128 {
+        if b.step(1024) {
+            g.lit = .Some(walk.SceneBuild.finish(move b))
+            return true
+        }
+        if Clock.now_ns() - start >= LIGHT_BUDGET { break }
+    }
+    g.pending = .Some(b)
+    false
+}
+
+/// The scene that `light_next` made for this world, or a new one.
+priv fn Game.take_scene(mut g: Game) -> walk.WalkScene {
+    if std.mem.take(mut g.lit) is .Some(scene) && scene.fits(g.world) {
+        scene.sync(g.world)
+        return scene
+    }
+    walk.WalkScene.new(g.world, g.regions, g.knobs.dig_depth)
+}
+
+/// Goes on foot, starting where the map's camera looks. The first time in a world this makes its scene.
+pub fn Game.start_walking(mut g: Game) {
+    if !g.has_scene() {
+        let scene = g.take_scene()
+        let player = walk.Walk.enter(g.world, g.regions, scene.obstacles, g.node_pos, math.Vec2 { x: g.view.cam_x, y: g.view.cam_y })
+        g.treks = [Trek { scene: move scene, player: move player }]
+        g.treks[0].scene.effects.smoke = g.knobs.smoke
+        g.trek_revision += 1
+    } else {
+        g.treks[0].scene.sync(g.world)
+        g.treks[0].player = walk.Walk.enter(g.world, g.regions, g.treks[0].scene.obstacles, g.node_pos, math.Vec2 { x: g.view.cam_x, y: g.view.cam_y })
+    }
+    g.on_foot = true
+}
+
+/// A frame on foot without a player: only the notices go on.
+pub fn Game.stand(mut g: Game, dt: f32) {
+    if !g.on_foot { return }
+    let .Ok(trek) = try g.treks.pop() else { return }
+    let _ = trek.player.input(g.world.map, g.regions, trek.scene.obstacles, walk.Input {}, dt)
+    g.treks.push(move trek)
+}
+
+/// Back to the map, over the node the player stood on.
+pub fn Game.stop_walking(mut g: Game) {
+    if !g.on_foot { return }
+    g.on_foot = false
+    g.look_at(g.treks[0].player.pose.node(g.world.map))
+}
+
+/// `--circle`: goes round the node ahead by `degrees`, `steps` from it if given. False if there is no
+/// room to stand.
+pub fn Game.circle(mut g: Game, degrees: f32, steps: Option<f32>) -> bool {
+    let .Ok(trek) = try g.treks.pop() else { return false }
+    let is_free = trek.player.pose.circle(g.world.map, trek.scene.obstacles, degrees, steps)
+    g.treks.push(move trek)
+    is_free
+}
+
+/// Ruins are found on foot, by coming close enough to see them.
+pub fn Game.discover(mut g: Game) {
+    if !g.on_foot { return }
+    let .Some(ruin) = g.treks[0].player.pose.sighted_ruin(g.world, g.treks[0].scene.obstacles) else { return }
+    if g.order(.DiscoverRuin(ruin)) { g.treks[0].player.show_found(ruin) }
+}
+
+/// What the player sees, for `Frame.add_walk`.
+pub fn Game.walk_frame(mut g: Game) -> walk.WalkFrame {
+    let input = walk.FrameInput {
+        size: g.screen_size(), alpha: g.alpha(), seconds: g.time.to_f32()
+        contact_alpha: g.knobs.contact.0, contact_size: g.knobs.contact.1, dig_reveal: g.knobs.reveal
+        preview: walk.Preview { tool: walk_tool(g.tool), hover: g.hover, road_start: g.road_start }
+    }
+    let pose = g.treks[0].player.pose
+    let knobs: view Knobs = g.knobs
+    g.treks[0].scene.frame_tuned(g.world, pose, input, { prefix, name => knobs.ruin(prefix, name) })
+}
+
+// ------------------------------------------------------------------ hands
+
+/// Moves the player and turns their head by what is held down. A click with the right button takes a
+/// step back.
+pub fn Game.stroll(mut g: Game, dt: f32) {
+    let held = g.held
+    let look = g.look
+    let keys = walk.Input {
+        w: held & W != 0, a: held & A != 0, s: held & S != 0, d: held & D != 0
+        run: held & SHIFT != 0
+        left: held & LEFT != 0, right: held & RIGHT != 0, up: held & UP != 0, down: held & DOWN != 0
+        mouse: g.mouse
+        pressed: look.pressed, held: look.held, released: look.released
+        over_ui: is_over_hud(g, g.mouse)
+    }
+    g.look = Look { held: look.held }
+    let .Ok(trek) = try g.treks.pop() else { return }
+    let stepped_back = trek.player.input(g.world.map, g.regions, trek.scene.obstacles, keys, dt)
+    g.treks.push(move trek)
+    if stepped_back { g.cancel() }
+}
+
+/// A key for walking is down.
+pub fn Game.is_stepping(g: Game) -> bool { g.held & (W | A | S | D) != 0 }
+
+/// E at a portal, and the list of places it leads to. True while that takes all the input.
+pub fn Game.travel(mut g: Game, event: platform.Event) -> bool {
+    let input = walk.TravelInput { size: g.screen_size(), ui: g.view.ui, now: g.time.to_f32(), open: false, cancel: false, click: .None }
+    match event {
+        .KeyDown { key: .E, repeat: false } => { input.open = true }
+        .KeyDown { key: .Escape, .. } | .MouseDown { button: .Right, .. } => { input.cancel = true }
+        .MouseDown { button: .Left, x, y } => { input.click = .Some(math.Vec2 { x, y }) }
+        _ => {}
+    }
+    let .Ok(trek) = try g.treks.pop() else { return false }
+    let was_open = trek.player.travel_menu()
+    if was_open || input.open { trek.scene.sync(g.world) }
+    let is_taken = try {
+        trek.player.travel_input(mut g.world, g.regions, trek.scene.obstacles, input)?
+    } catch {
+        sim.Refused { why } => {
+            g.say(why)
+            true
+        }
+    }
+    g.treks.push(move trek)
+    if !is_taken { return false }
+    if !was_open {
+        g.close_panels()
+        g.run(.Tool(.Inspect))
+    }
+    g.hover = .None
+    g.drag = .None
+    true
+}

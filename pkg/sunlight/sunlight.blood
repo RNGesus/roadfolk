@@ -1,0 +1,115 @@
+/// One clock and sun path for the map, the walk and the building portraits, from
+/// `crates/game/src/sunlight.rs`. `shade.blood` has the shadows buildings cast on the ground.
+namespace sunlight
+
+/// Ticks from one noon to the next. Tick 0 is noon.
+pub const DAY: u64 = 20 * 60 * 8
+/// Sun directions the shadows are projected along, from hour 0 to hour 16.
+pub const SAMPLES: u64 = 17
+
+/// Towards the sun at noon in the building models' space (z up), before scaling to unit length: high
+/// and from the viewer's left, so both fronts the player sees are lit.
+pub const SUN: math.Vec3 = math.Vec3 { x: 0.5, y: 0.15, z: 0.85 }
+
+// Buildings
+
+/// What goes on in a building, as its windows and smoke show it.
+@derive(Copy, Eq, Show)
+pub struct Activity {
+    /// Someone is indoors, so the room is lit.
+    pub inside: bool = false
+    /// Work is under way.
+    pub busy: bool = false
+}
+
+/// The model shaders' `Condition` for `b`: wear, stable noise offset, presence and work rhythm; all 0
+/// on a building site. Only residents who are actually indoors light the room. Field hands come and
+/// go.
+pub fn condition(world: sim.World, b: sim.Building) -> math.Vec4 {
+    if !b.is_active() { return math.Vec4.ZERO }
+    let home = if b.worker is .Some(i) { world.workers[i].state == .Inside } else { true }
+    appearance(world.tick, b.completed_at, b.node, Activity { inside: b.staffed && home, busy: b.work_timer > 0 })
+}
+
+/// `condition` from its parts. Weathering starts at tick `built` and stops after three days.
+pub fn appearance(tick: u64, built: u64, node: u32, activity: Activity) -> math.Vec4 {
+    let days = tick.saturating_sub(built).to_f32() / (DAY * 3).to_f32()
+    let age = std.f32.min(days, 1.0).sqrt()
+    let seed = hash01(node) * 32.0
+    let phase = (tick % 120).to_f32() * std.f32.TAU / 120.0 + seed
+    let motion = if activity.busy { std.f32.sin(phase * 3.0) } else { std.f32.sin(phase) * 0.24 }
+    math.Vec4 { x: age, y: seed, z: if activity.inside { 1.0 } else { 0.0 }, w: motion }
+}
+
+/// The same as `scene.hash01`, which this package can't see.
+priv fn hash01(n: u32) -> f32 {
+    let x = n.wrapping_mul(0x9e37_79b1)
+    x ^= x >> 15
+    x = x.wrapping_mul(0x85eb_ca77)
+    x ^= x >> 13
+    (x & 0xffff).to_f32() / 65535.0
+}
+
+// The sun
+
+/// Scales to unit length in `f32` alone, as Rust's glam does. `math` goes through `f64`, which rounds
+/// some shadow edges into another pixel.
+priv fn unit(v: math.Vec3) -> math.Vec3 { v.scale(1.0 / v.dot(v).sqrt()) }
+
+/// The sun crosses the roofs from east (`hour` -1) over noon (0) to west (1). It stays high enough to
+/// limit the sunset shadows in a dense settlement; direct light fades out before it returns across the
+/// sky.
+priv fn direction(hour: f32) -> math.Vec3 {
+    let noon = math.Vec2 { x: SUN.x / SUN.z, y: SUN.y / SUN.z }
+    let across = math.Vec2 { x: -noon.y, y: noon.x }
+    let flat = noon.add(across.scale(1.0 / across.dot(across).sqrt()).scale(hour * 1.24))
+    unit(flat.extend(1.0))
+}
+
+/// Towards the sun at each whole hour, 0 to 16. `Light.phase.x` counts along these.
+pub fn directions() -> [math.Vec3; 17] {
+    let out: [math.Vec3; 17] = [math.Vec3.ZERO; 17]
+    for i in 0..SAMPLES { out[i] = direction(i.to_f32() / 8.0 - 1.0) }
+    out
+}
+
+@derive(Copy, Eq)
+pub struct Light {
+    /// Towards the sun, in the building models' space (z up).
+    pub sun: math.Vec3
+    /// The shaders' `Day`: shadow sample index (0 to 16, noon at 8), direct light, golden light, night.
+    pub phase: math.Vec4
+}
+
+pub fn Light.at(tick: u64) -> Light {
+    let t = (tick % DAY).to_f32() / DAY.to_f32() * std.f32.TAU
+    let (sin, elevation) = std.f32.sin_cos(t)
+    let hour = -sin
+    Light {
+        sun: direction(hour)
+        phase: math.Vec4 {
+            x: (hour + 1.0) * 8.0
+            y: std.f32.clamp((elevation + 0.36) / 0.72, 0.0, 1.0)
+            z: std.f32.max(1.0 - elevation.abs() * 1.7, 0.0)
+            w: 1.0 - std.f32.clamp((elevation + 0.7) / 0.86, 0.0, 1.0)
+        }
+    }
+}
+
+/// Towards the sun in a world the models stand turned by `yaw` radians in.
+pub fn Light.world_sun(l: Light, yaw: f32) -> math.Vec3 {
+    let (sin, cos) = std.f32.sin_cos(yaw)
+    math.Vec3 { x: cos * l.sun.x - sin * l.sun.y, y: sin * l.sun.x + cos * l.sun.y, z: l.sun.z }
+}
+
+/// The isometric projection of the ground offset per unit of screen height.
+pub fn Light.shadow(l: Light) -> math.Vec2 {
+    let s = l.sun
+    let height = s.z * 1.2247449 // the square root of 1.5
+    math.Vec2 { x: (s.x - s.y) / height, y: -0.5 * (s.x + s.y) / height }
+}
+
+/// The sky's opaque RGB at this time, from its colours at noon, sunset and night.
+pub fn Light.sky(l: Light, noon: math.Vec3, sunset: math.Vec3, night: math.Vec3) -> math.Vec3 {
+    noon.lerp(sunset, l.phase.z).lerp(night, l.phase.w)
+}

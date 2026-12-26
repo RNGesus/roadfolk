@@ -1,6 +1,6 @@
 # Concept images for modelling
 
-Concept images in this repo are generated, then modelled in `crates/game/src/live3d/` (see
+Concept images in this repo are generated, then modelled in `pkg/live3d/` (see
 [painting-to-model.md](painting-to-model.md)). A single angled painting fixes identity, colour and mood, but not
 proportions, depth, layout or scale. The first ruin models drifted badly because of that (see [ruins.md](ruins.md)).
 This page sets what every generated image set must contain so that a modeller can build from it.
@@ -20,7 +20,7 @@ After the first set, later targets are paintovers of the game itself; see [art-r
 ## Style, every image
 
 - **Camera:** the game's camera looks along (1, 1) in plan, 30° down, so only two walls show.
-- **Light:** high sun from the viewer's left (`SUN` in `crates/game/src/live3d/mod.rs`), warm, with soft shadows.
+- **Light:** high sun from the viewer's left (`SUN` in `pkg/scene/light.blood`), warm, with soft shadows.
 - **Look:** chunky bevelled masses. Stones are heavy, fused, immovable outcrops, never loose blocks. Vegetation is
   rounded clumps of bevelled leaf cubes. Detail must survive at gameplay size: no thin ivy strands, pebble scatter or
   hairline cracks as main features.

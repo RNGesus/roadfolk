@@ -1,0 +1,93 @@
+namespace bake
+
+pub const UNIT: f32 = live3d.UNIT
+pub const BAKE: f32 = 5.0
+pub const SUPERSAMPLE: u64 = 2
+pub const HERD_UNIT: f32 = (4.0 / 2.75) / (UNIT * 0.70710677)
+pub const SHADOW_SIZE: u32 = 1536
+pub const AO_DIRS: u64 = 24
+pub const AO_COLS: u64 = 6
+pub const AO_TILE: u64 = 640
+pub const AO_STEP: u64 = 3
+
+/// Cosine-weighted hemisphere, in the same order used for walk occlusion.
+pub fn sky_directions() -> Vec<math.Vec3> {
+    let golden = std.f32.PI * (3.0 - std.f32.sqrt(5.0))
+    let directions: Vec<math.Vec3> = Vec.with_capacity(AO_DIRS)
+    for i in 0..AO_DIRS {
+        let t = (i.to_f32() + 0.5) / AO_DIRS.to_f32()
+        let z = std.f32.sqrt(1.0 - t * 0.97)
+        let r = std.f32.sqrt(1.0 - z * z)
+        let a = i.to_f32() * golden
+        directions.push(math.Vec3.new(r * a.cos(), r * a.sin(), z))
+    }
+    directions
+}
+
+pub fn shadow_matrix(node: math.Vec2, zoom: f32, offset: math.Vec2) -> math.Mat4 {
+    let k = UNIT * zoom
+    let x = math.Vec2.new(-1.0, 0.5).scale(0.70710677).scale(k)
+    let y = math.Vec2.new(1.0, 0.5).scale(0.70710677).scale(k)
+    let h = offset.scale(0.8660254 * k)
+    math.Mat4.from_cols(x.extend(0.0).extend(0.0), y.extend(0.0).extend(0.0), h.extend(0.0).extend(0.0), node.extend(0.0).extend(1.0))
+}
+
+priv fn columns(m: math.Mat4) -> [f32; 16] {
+    let x = m.x_axis
+    let y = m.y_axis
+    let z = m.z_axis
+    let w = m.w_axis
+    [x.x, x.y, x.z, x.w, y.x, y.y, y.z, y.w, z.x, z.y, z.z, z.w, w.x, w.y, w.z, w.w]
+}
+
+priv fn fit(points: [math.Vec3], towards: math.Vec3, margin: f32) -> (math.Mat4, math.Vec3) {
+    let up = if towards.z.abs() > 0.99 { math.Vec3.Y } else { math.Vec3.Z }
+    // Match glam's reciprocal normalization and f32 operation order. A last-bit
+    // change in the fit can change which face wins a depth test at a seam.
+    let eye = live3d.unit3(towards).scale(100.0)
+    let f = live3d.unit3(math.Vec3.ZERO.sub(eye))
+    let s = live3d.unit3(f.cross(up))
+    let u = s.cross(f)
+    let camera = math.Mat4.from_cols(
+        math.Vec4.new(s.x, u.x, -f.x, 0.0),
+        math.Vec4.new(s.y, u.y, -f.y, 0.0),
+        math.Vec4.new(s.z, u.z, -f.z, 0.0),
+        math.Vec4.new(-eye.dot(s), -eye.dot(u), eye.dot(f), 1.0)
+    )
+    let lo = math.Vec3.splat(std.f32.MAX)
+    let hi = math.Vec3.splat(std.f32.MIN)
+    for v in points {
+        let p = camera.transform_point3(v)
+        lo = lo.min(p)
+        hi = hi.max(p)
+    }
+    lo = lo.sub(math.Vec3.splat(margin))
+    hi = hi.add(math.Vec3.splat(margin))
+    let size = hi.sub(lo)
+    let proj = math.Mat4.from_cols(
+        math.Vec4.new(2.0 / size.x, 0.0, 0.0, 0.0),
+        math.Vec4.new(0.0, 2.0 / size.y, 0.0, 0.0),
+        math.Vec4.new(0.0, 0.0, -2.0 / size.z, 0.0),
+        math.Vec4.new(-(hi.x + lo.x) / size.x, -(hi.y + lo.y) / size.y, (lo.z + hi.z) / size.z, 1.0)
+    )
+    (proj.mul(camera), size)
+}
+
+priv struct Camera {
+    matrix: math.Mat4
+    depth: f32
+    w: u64
+    h: u64
+}
+
+priv fn fit_camera(points: [math.Vec3]) -> Camera {
+    let (matrix, extent) = fit(points, live3d.VIEW, 1.5)
+    let px = UNIT * BAKE
+    Camera { matrix, depth: extent.z, w: (extent.x * px).ceil().to_u64(), h: (extent.y * px).ceil().to_u64() }
+}
+
+/// Pixel positions from the top left of the final sprite, before scaling to world pixels.
+priv fn pixel(camera: Camera, point: math.Vec3) -> (f32, f32) {
+    let q = camera.matrix.transform_point3(point)
+    ((q.x + 1.0) * 0.5 * camera.w.to_f32(), (1.0 - q.y) * 0.5 * camera.h.to_f32())
+}

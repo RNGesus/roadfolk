@@ -1,0 +1,485 @@
+/// An ordered draw list. No handles, global clock, I/O or renderer calls.
+namespace walk
+
+@derive(Copy, Eq, std.arena.Ordinal)
+pub enum Pass { Sky, Terrain, YardGround, Roads, Buildings, Yards, Scenery, Ruins, Portals, Contacts, Actors, Placement, Effects }
+
+@derive(Copy, Eq)
+pub enum BlendMode { None, Alpha, Contact }
+
+@derive(Copy, Eq)
+pub enum CullFace { Nothing, Front, Back }
+
+@derive(Copy, Eq)
+pub enum Brush { Puff, Haze, Vapour }
+
+@derive(Copy, Eq)
+pub enum Surface {
+    White
+    Linen
+    Sky
+    Shadow(u64)
+    Sprite(Texture)
+    Resident { job: pixfolk.BakeJob, id: u32, shirt: bool }
+    Contact
+    Particle(Brush)
+}
+
+@derive(Copy, Eq)
+pub enum Tool { Inspect, Build(sim.BuildingKind), Flag, Road }
+
+@derive(Copy)
+pub struct Preview {
+    pub tool: Tool = .Inspect
+    pub hover: Option<u32> = .None
+    pub road_start: Option<u32> = .None
+}
+
+@derive(Copy)
+pub struct FrameInput {
+    pub size: math.Vec2
+    pub alpha: f32 = 0.0
+    pub seconds: f32 = 0.0
+    pub contact_alpha: f32 = 0.31
+    pub contact_size: f32 = 1.0
+    /// Share of a dig's work before what it finds shows.
+    pub dig_reveal: f32 = digs.REVEAL
+    pub preview: Preview = Preview {}
+}
+
+/// Mesh IDs below LAYOUT_BASE live for the scene, up to FRAME_BASE for the
+/// layout revision, and higher IDs for one frame only.
+pub const LAYOUT_BASE: u64 = 1 << 32
+pub const FRAME_BASE: u64 = 1 << 48
+
+pub struct InstanceParams {
+    pub pass: Pass
+    pub mesh_id: u64
+    pub surface: Surface = .White
+    pub model: [f32; 16] = scene.IDENTITY
+    pub cut: f32 = OPEN_CUT
+    pub lamp: math.Vec4 = math.Vec4.ZERO
+    pub ghost: math.Vec4 = math.Vec4.ZERO
+    pub lighting: Lighting = .Open
+    pub condition: math.Vec4 = math.Vec4.ZERO
+    pub aloft: bool = false
+    pub ink_hull: bool = false
+    pub cull_face: CullFace = .Nothing
+    pub blend: BlendMode = .None
+    pub depth_test: bool = true
+    pub depth_write: bool = true
+    pub node: Option<u32> = .None
+}
+
+pub fn InstanceParams.instance(d: InstanceParams) -> Instance {
+    Instance { model: d.model, cut: d.cut, lamp: d.lamp, ghost: d.ghost, lighting: d.lighting, condition: d.condition, aloft: d.aloft }
+}
+
+pub struct WalkFrame {
+    pub camera: Camera
+    pub viewpoint: View
+    pub horizon: f32
+    pub revision: u64
+    pub contact_strength: f32 = 0.0
+    pub draws: Vec<InstanceParams> = []
+    pub meshes: Vec<Mesh> = []
+}
+
+pub fn WalkFrame.visible(f: WalkFrame, p: math.Vec3) -> bool {
+    let d = p.sub(f.camera.eye).truncate()
+    let right = f.camera.right.truncate()
+    let z = d.dot(perp(right))
+    let half = (FOVY * 0.5).tan() * f.camera.size.x / f.camera.size.y
+    d.dot(d) < 205.0 * 205.0 && z > -22.0 && d.dot(right).abs() < (z.max(0.0) + 22.0) * half + 22.0
+}
+
+pub fn WalkFrame.store(mut f: WalkFrame, move m: Mesh) -> u64 {
+    let id = FRAME_BASE + f.meshes.len()
+    f.meshes.push(move m)
+    id
+}
+
+pub fn WalkFrame.append(mut f: WalkFrame, pass: Pass, move mesh: Mesh, surface: Surface = .White) {
+    if mesh.indices.is_empty() { return }
+    let id = f.store(move mesh)
+    f.draws.push(InstanceParams { pass, mesh_id: id, surface })
+}
+
+priv struct Layout {
+    key: u64
+    meshes: Vec<Mesh> = []
+    roads: Vec<(u32, u32, u64)> = []
+    yards: Vec<(Placement, u64)> = []
+    sites: Vec<(math.Vec3, u64, Option<u64>)> = []
+    scenery: Vec<u32> = []
+    tracks: Vec<(math.Vec3, u64)> = []
+    banks: Map<u64, (u64, Vec<[math.Vec3; 3]>)> = Map.new()
+    trees: Map<u32, (math.Vec3, u64)> = Map.new()
+    beds: Map<u32, (math.Vec3, u64)> = Map.new()
+}
+
+priv fn Layout.store(mut l: Layout, move m: Mesh) -> u64 {
+    let id = LAYOUT_BASE + l.meshes.len()
+    l.meshes.push(move m)
+    id
+}
+
+priv fn Layout.road(mut l: Layout, map: sim.Map, palette: [Look], a: u32, b: u32, busy: bool) {
+    let id = l.store(road_mesh(map, palette, a, b, busy))
+    l.roads.push((a, b, id))
+}
+
+pub struct WalkScene {
+    pub models: Models = Models {}
+    pub palette: Vec<Look>
+    pub obstacles: Obstacles
+    pub revision: u64 = 0
+    pub herd: herds.Herds = herds.Herds.new()
+    pub effects: fx.Fx = fx.Fx.new()
+    pub sails: Vec<(f32, f32)> = []
+    pub wares: Vec<WareSprite>
+    pub animals: Option<pixfolk.PixelImage> = .None
+    pub hq_size: sim.Size
+    priv residents: Map<u64, WareSprite> = Map.new()
+    priv key: u64
+    priv layout: Layout = Layout { key: 0 }
+}
+
+@overflow(wrap)
+priv fn terrain_key(world: sim.World) -> u64 {
+    let map = world.map
+    let h = world.seed ^ (map.w.to_u64() << 32) ^ map.h.to_u64()
+    h = h * 1099511628211 + world.buildings[world.hq].node.to_u64()
+    for i in 0..map.len() {
+        let t: u64 = match map.terrain[i] { .Water => 0, .Grass => 1, .Mountain => 2 }
+        h = h * 1099511628211 + map.height[i].to_u64() * 3 + t
+    }
+    h
+}
+
+pub fn WalkScene.fits(s: WalkScene, world: sim.World) -> bool {
+    s.hq_size == world.hq_size() && s.key == terrain_key(world)
+}
+
+pub fn WalkScene.new(world: sim.World, regions: sim.Regions, dig_depth: f32 = live3d.DIG_DEPTH) -> WalkScene {
+    let palette = looks(world.map, regions)
+    let terrain = meshes(world.map, palette)
+    let s = WalkScene {
+        palette, key: terrain_key(world), hq_size: world.hq_size(), obstacles: Obstacles.new(world)
+        wares: [WareSprite.new(pixfolk.ware(w)) for w in sim.WARES], models: Models { dig_depth }
+    }
+    s.models.meshes.push(sky_mesh())
+    s.models.meshes.push(move terrain.land)
+    s.models.meshes.push(move terrain.water)
+    for i in 0..4 { s.obstacles.rocks[i] = measured_rock_extent((2 * i + 1).to_u8()) }
+    s.sync(world)
+    s
+}
+
+/// Digs every site `depth` deep from now on. True if that changed meshes and shades already handed
+/// out: they keep their IDs, so whoever uploaded them has to do it again.
+pub fn WalkScene.set_dig_depth(mut s: WalkScene, depth: f32) -> bool {
+    if s.models.dig_depth == depth { return false }
+    s.models.dig_depth = depth
+    rebuild(mut s.models, .DigSite, s.hq_size)
+}
+
+pub fn WalkScene.mesh(s: WalkScene, f: WalkFrame, id: u64) -> view Mesh {
+    if id >= FRAME_BASE { return f.meshes[id - FRAME_BASE] }
+    if id >= LAYOUT_BASE {
+        assert f.revision == s.revision
+        return s.layout.meshes[id - LAYOUT_BASE]
+    }
+    s.models.meshes[id]
+}
+
+/// Rebuild world-space geometry only for layout edits. Heights alone change
+/// during construction, and tree growth and work phases are read at draw time.
+pub fn WalkScene.sync(mut s: WalkScene, world: sim.World) {
+    let key = layout_signature(world)
+    if s.revision == 0 || s.layout.key != key {
+        let build = LayoutBuild.new(world, s.obstacles, key)
+        while !build.step(world, s.palette, mut s.models, s.hq_size, 4096) {}
+        s.layout = build.layout
+        s.revision += 1
+    }
+    for i in 0..world.buildings.len() {
+        let b = world.buildings[i]
+        let height = drawn_height(s.models.building_height(b.kind), b)
+        let box = BuildingBox { node: b.node, origin: s.layout.sites[i].0, height, half: live3d.footprint_half(b.size_on(world.map)) + WALL_REACH }
+        if i >= s.obstacles.buildings.len() { s.obstacles.buildings.push(box) } else { s.obstacles.buildings[i] = box }
+    }
+    s.obstacles.buildings.truncate(world.buildings.len())
+    s.sails.truncate(world.buildings.len())
+    while s.sails.len() < world.buildings.len() { s.sails.push((0.9, 0.0)) }
+}
+
+pub fn WalkScene.advance(mut s: WalkScene, world: sim.World, real_seconds: f32, game_seconds: f32) {
+    s.sync(world)
+    let real = real_seconds.clamp(0.0, 0.1)
+    for i in 0..world.buildings.len() {
+        let b = world.buildings[i]
+        let (full, dt, ease): (f32, f32, f32) = match b.kind {
+            .Mill => (-1.4, game_seconds, 0.8)
+            .Sawmill => (3.6, real, 1.2)
+            .IronSmelter => (1.8, real, 4.0)
+            .Mint => (0.75, real, 3.0)
+            _ => continue
+        }
+        let target: f32 = if b.work_timer > 0 || b.kind == .IronSmelter { full } else { 0.0 }
+        let (a, v) = s.sails[i]
+        v += (target - v) * (dt * ease).min(1.0)
+        s.sails[i] = (a + v * dt, v)
+    }
+    s.herd.update(world.buildings.len(), real, { i => herd_source(world.buildings[i]) })
+    update_effects(mut s.effects, world, s.models, s.layout, real)
+}
+
+priv fn update_effects(mut particles: fx.Fx, world: sim.World, bank: Models, l: Layout, real: f32) {
+    particles.update(world.buildings.len(), real, { i, emitters =>
+        let b = world.buildings[i]
+        if !b.is_active() { return .None }
+        let .Some(id) = l.sites[i].2 else { return .None }
+        for (k, _) in bank.buildings[id].1.emitters { emitters.push((k, math.Vec2.ZERO)) }
+        if emitters.is_empty() { .None } else if b.kind == .Headquarters || b.work_timer > 0 { .Some(1.0) } else { .Some(0.0) }
+    })
+}
+
+priv fn sky_mesh() -> Mesh {
+    let sky = Mesh {}
+    sky.quad([
+        scene.SceneLitVertex { x: -1.0, y: -1.0 }, scene.SceneLitVertex { x: 1.0, y: -1.0 },
+        scene.SceneLitVertex { x: 1.0, y: 1.0 }, scene.SceneLitVertex { x: -1.0, y: 1.0 }
+    ])
+    sky
+}
+
+/// The same insertion order for synchronous layout edits and initial loading.
+/// A road can run across the whole map, so yield between its segments too.
+priv struct LayoutBuild {
+    layout: Layout
+    placements: Vec<Placement>
+    road: u64 = 0
+    segment: u64 = 1
+    tracks_done: bool = false
+    node: u32 = 0
+}
+
+priv fn LayoutBuild.new(world: sim.World, obstacles: Obstacles, key: u64) -> LayoutBuild {
+    LayoutBuild { layout: Layout { key }, placements: compute_placements(world, obstacles) }
+}
+
+priv fn LayoutBuild.step(mut b: LayoutBuild, world: sim.World, palette: [Look], mut models: Models, size: sim.Size, budget: u64) -> bool {
+    let map = world.map
+    let used: u64 = 0
+    while b.layout.yards.len() < b.placements.len() {
+        let p = b.placements[b.layout.yards.len()]
+        let ground = p.ground_mesh(map, palette)
+        used += ground.vertices.len() + 1
+        let id = b.layout.store(move ground)
+        b.layout.yards.push((p, id))
+        if used >= budget { return false }
+    }
+    while b.road < world.roads.len() {
+        let r = world.roads[b.road]
+        let n = r.path.len()
+        while b.segment < 2 * n {
+            let i = b.segment
+            let a = if i < n { r.path[i - 1] } else { r.path[i - n] }
+            let end = if i < n { r.path[i] } else { a }
+            b.layout.road(map, palette, a, end, r.donkey.is_some())
+            used += b.layout.meshes[b.layout.meshes.len() - 1].vertices.len() + 1
+            b.segment += 1
+            if used >= budget { return false }
+        }
+        b.road += 1
+        b.segment = 1
+    }
+    if !b.tracks_done {
+        for ruin in world.ruins.all() {
+            if ruin.kind == .Shrine {
+                let (at, yaw) = ruin_place(map, ruin)
+                let track = b.layout.store(shrine_approach(map, at.truncate(), yaw))
+                b.layout.tracks.push((at, track))
+            }
+        }
+        b.tracks_done = true
+        return false
+    }
+    if b.layout.sites.len() < world.buildings.len() {
+        let i = b.layout.sites.len()
+        let building = world.buildings[i]
+        let model = models.building(building.kind, size)
+        let at = base(map, building)
+        let id = b.layout.store(foundation(world, palette, i, at))
+        b.layout.sites.push((at, id, model))
+        if building.kind == .DigSite && b.layout.meshes[id - LAYOUT_BASE].indices.is_empty() {
+            let (bank, faces) = dig_bank(map, palette, at, live3d.footprint_half(building.size_on(map)), i.to_u32())
+            let bank_id = b.layout.store(move bank)
+            b.layout.banks.insert(i, (bank_id, faces))
+        }
+        return false
+    }
+    let end = std.num.min(map.len(), b.node + std.num.max(1, budget.to_u32() / 4))
+    for n in b.node..end {
+        if map.at(n) is .None | .Building(_) { continue }
+        b.layout.scenery.push(n)
+        if map.at(n) is .Tree(age) && age >= sim.TREE_MATURE {
+            let (at, patch) = tree_foot(map, point(map, n), tree_size(n, age))
+            let id = b.layout.store(move patch)
+            b.layout.trees.insert(n, (at, id))
+        }
+        if map.at(n) is .Field(_) {
+            let mesh = Mesh {}
+            let at = mesh.skirt(map, point(map, n), live3d.FIELD_HALF * NATURE_SCALE, false)
+            let id = b.layout.store(move mesh)
+            b.layout.beds.insert(n, (at.add(math.Vec3.Z.scale(0.035)), id))
+        }
+    }
+    b.node = end
+    end == map.len()
+}
+
+/// Snapshot used only during loading. No borrow of a live simulation crosses
+/// frames. As with a cached scene, call sync against the live world on entry.
+pub struct SceneBuild {
+    priv world: sim.World
+    priv scene: WalkScene
+    priv terrain: Terrain = Terrain {}
+    priv colors: Vec<math.Vec3> = []
+    priv cell: u32 = 0
+    priv rocks: u64 = 0
+    priv nature: Vec<Kind> = []
+    priv tracing: Option<NatureBake> = .None
+    priv atlas: Option<AtlasBuild> = .None
+    priv kinds: Vec<sim.BuildingKind>
+    priv next: u64 = 0
+    priv current: Option<BuildingBake> = .None
+    priv layout: Option<LayoutBuild> = .None
+    priv done: bool = false
+}
+
+pub fn WalkScene.start_build(world: sim.World, regions: sim.Regions, generate_atlas: bool = false,
+                                 dig_depth: f32 = live3d.DIG_DEPTH) -> SceneBuild {
+    let kinds: Vec<sim.BuildingKind> = []
+    for b in world.buildings { if !kinds.contains(b.kind) { kinds.push(b.kind) } }
+    let s = WalkScene {
+        palette: looks(world.map, regions), key: terrain_key(world), hq_size: world.hq_size()
+        obstacles: Obstacles.new(world), wares: [], models: Models { dig_depth }
+    }
+    s.models.meshes.push(sky_mesh())
+    SceneBuild { world: world.clone(), scene: s, kinds, atlas: if generate_atlas { .Some(start_atlas()) } else { .None } }
+}
+
+/// A call advances a single stage. Each shadow batch, pose generation,
+/// spinner frame or atlas cell is atomic. Zero budget is a read-only poll.
+pub fn SceneBuild.step(mut b: SceneBuild, max_verts: u64) -> bool {
+    if b.done || max_verts == 0 { return b.done }
+    let budget = std.num.min(max_verts, 4096)
+    let map = b.world.map
+    if b.scene.models.meshes.len() == 1 {
+        if b.colors.len() < map.len() {
+            let end = std.num.min(map.len().to_u64(), b.colors.len() + budget)
+            for i in b.colors.len()..end {
+                let n = i.to_u32()
+                b.colors.push(tint(map, b.scene.palette, n))
+                let kind = match map.at(n) {
+                    .Tree(age) => tree_kind(n, age, b.scene.palette)
+                    .Rock(amount) => stone_kind(n, amount)
+                    _ => continue
+                }
+                if !b.nature.contains(kind) { b.nature.push(kind) }
+            }
+            return false
+        }
+        let cells = (map.w - 1) * (map.h - 1)
+        let end = std.num.min(cells, b.cell + std.num.max(1, budget.to_u32() / 12))
+        terrain_cells(mut b.terrain, map, b.colors, b.cell, end)
+        b.cell = end
+        if end == cells {
+            let terrain = std.mem.replace(mut b.terrain, Terrain {})
+            b.scene.models.meshes.push(move terrain.land)
+            b.scene.models.meshes.push(move terrain.water)
+            b.colors = []
+        }
+        return false
+    }
+    if b.scene.wares.len() < sim.WARE_COUNT {
+        let ware = sim.WARES[b.scene.wares.len()]
+        b.scene.wares.push(WareSprite.new(pixfolk.ware(ware)))
+        return false
+    }
+    if b.rocks < 4 {
+        b.scene.obstacles.rocks[b.rocks] = measured_rock_extent((2 * b.rocks + 1).to_u8())
+        b.rocks += 1
+        return false
+    }
+    if std.mem.take(mut b.atlas) is .Some(atlas) {
+        if step_atlas(mut atlas) { b.scene.animals = .Some(finish_atlas(move atlas)) }
+        else { b.atlas = .Some(atlas) }
+        return false
+    }
+    let warmed = b.scene.models.warmed.len()
+    if warmed < b.nature.len() {
+        let kind = b.nature[warmed]
+        let .Some(job) = std.mem.take(mut b.tracing) else {
+            b.tracing = .Some(start_nature(kind))
+            return false
+        }
+        if step_scenery(mut job.trace, job.geo, budget) {
+            b.scene.models.warmed.push((kind, move job.ink, Trace.finish(move job.trace)))
+        } else { b.tracing = .Some(job) }
+        return false
+    }
+    if b.next < b.kinds.len() {
+        let kind = b.kinds[b.next]
+        let .Some(job) = std.mem.take(mut b.current) else {
+            if live3d.building_model(kind, b.scene.hq_size, b.scene.models.dig_depth) is .Some(model) {
+                b.current = .Some(start_building(move model, b.scene.models.shades.len()))
+            } else { b.next += 1 }
+            return false
+        }
+        if step_building(mut job, mut b.scene.models, budget) {
+            let _ = add_building(mut b.scene.models, kind, move job.arch)
+            b.next += 1
+        } else { b.current = .Some(job) }
+        return false
+    }
+    let .Some(layout) = std.mem.take(mut b.layout) else {
+        b.layout = .Some(LayoutBuild.new(b.world, b.scene.obstacles, layout_signature(b.world)))
+        return false
+    }
+    if !layout.step(b.world, b.scene.palette, mut b.scene.models, b.scene.hq_size, budget) {
+        b.layout = .Some(layout)
+        return false
+    }
+    b.scene.layout = layout.layout
+    b.scene.revision = 1
+    b.scene.sync(b.world)
+    b.done = true
+    true
+}
+
+/// Estimated fraction of work, including shadow batches and all poses.
+pub fn SceneBuild.fraction(b: SceneBuild) -> f32 {
+    if b.done { return 1.0 }
+    let map = b.world.map
+    if b.scene.models.meshes.len() == 1 {
+        return 0.02 * b.colors.len().to_f32() / map.len().to_f32() +
+            0.05 * b.cell.to_f32() / ((map.w - 1) * (map.h - 1)).to_f32()
+    }
+    if b.atlas is .Some(atlas) { return 0.07 + 0.03 * atlas.next.to_f32() / atlas.cells.len().to_f32() }
+    if b.scene.models.warmed.len() < b.nature.len() {
+        return 0.10 + 0.10 * b.scene.models.warmed.len().to_f32() / b.nature.len().to_f32()
+    }
+    if b.layout is .Some(layout) {
+        return 0.95 + 0.05 * layout.node.to_f32() / map.len().to_f32()
+    }
+    let partial = if b.current is .Some(job) { building_fraction(job) } else { 0.0 }
+    0.20 + 0.75 * (b.next.to_f32() + partial) / std.num.max(1, b.kinds.len()).to_f32()
+}
+
+pub fn SceneBuild.finish(move b: SceneBuild) -> WalkScene {
+    while !b.step(4096) {}
+    b.scene
+}

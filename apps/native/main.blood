@@ -1,0 +1,330 @@
+/// Roadfolk written for Blood itself, with no engine in between. The game (`game.blood`,
+/// `foot.blood`, `controls.blood`) and the menu round it (`app.blood`) only know the services in
+/// `services.blood`; `frame.blood` turns them into plain vertices without a GPU in sight, and
+/// `gpu.blood` and `trail.blood` draw those with the pictures `studio.blood` makes. This file wires
+/// the real services in and picks what to do.
+///
+/// Run it from the repository's root to find `assets/`.
+namespace native
+
+/// Captures and benchmarks advance by exactly this much a frame.
+pub const CAPTURE_STEP: f64 = 1.0 / 60.0
+
+/// Why a capture or benchmark can't be made as asked.
+@derive(Eq, Show)
+pub struct BadScene { pub why: str }
+
+/// The node `--look-at` names: one of the map's, or the open ground with the most woods and stones round it.
+pub fn look_target(map: sim.Map, at: contracts.LookAt) -> Option<u32> {
+    if at is .Node(x, y) { return if x < map.w && y < map.h { .Some(map.node(x, y)) } else { .None } }
+    let best: Option<u32> = .None
+    let most: u32 = 0
+    for n in 0..map.len() {
+        if map.at(n) != .None { continue }
+        let (x, y) = map.xy(n)
+        let trees: u32 = 0
+        let rocks: u32 = 0
+        for ny in y.saturating_sub(4)..std.num.min(y + 5, map.h) {
+            for nx in x.saturating_sub(4)..std.num.min(x + 5, map.w) {
+                match map.at(map.node(nx, ny)) {
+                    .Tree { .. } => { trees += 1 }
+                    .Rock { .. } => { rocks += 1 }
+                    _ => {}
+                }
+            }
+        }
+        let score = trees + 3 * std.num.min(rocks, 3)
+        if rocks == 0 || (best.is_some() && score < most) { continue }
+        best = .Some(n)
+        most = score
+    }
+    best
+}
+
+/// Everything else on the command line that sets the scene, once the world is warmed up.
+pub fn App.set_scene(mut app: App, args: contracts.Args) needs { Clock } fails { BadScene } {
+    if args.zoom is .Some(zoom) { app.game.view.zoom = std.f32.clamp(zoom, MIN_ZOOM, MAX_ZOOM) }
+    if args.dig_stage is .Some((tier, stage)) {
+        digs.show_stage(mut app.game.world, tier, stage)
+        app.menu.preview_only()
+    }
+    if args.look_at is .Some(at) {
+        let .Some(n) = look_target(app.game.world.map, at) else {
+            fail BadScene {
+                why: match at {
+                    .Forest => "--look-at: no woods with stones found"
+                    .Node(x, y) => "--look-at: $x,$y is outside the ${app.game.world.map.w}x${app.game.world.map.h} map"
+                }
+            }
+        }
+        app.game.look_at(n)
+    }
+    // The start menu, where a save that can't be continued leaves the player, has nobody to walk.
+    if args.walk && app.menu.mode() != .Attract { app.game.run(.Walk) }
+    app.face(args)?
+    app.game.palette_open = args.palette
+    app.game.stock_open = args.stock
+    if args.menu is .Some(page) && !app.show(page) {
+        fail BadScene { why: if page == "save" { "--menu save requires an active game" } else { "--menu wants one of: main, demos, new, load, save, options" } }
+    }
+}
+
+/// Turns the player on foot the way `args` say.
+pub fn App.face(mut app: App, args: contracts.Args) fails { BadScene } {
+    if !app.game.on_foot { return }
+    if args.circle is .Some((degrees, steps)) && !app.game.circle(degrees, steps) {
+        fail BadScene { why: "--circle: no room to stand there (off the map or in water); try fewer steps" }
+    }
+    if args.look_up is .Some(degrees) { app.game.treks[0].player.pose.look_up(degrees) }
+}
+
+// ------------------------------------------------------------------- stage
+
+/// An open context, the pictures on it, and what works a frame out.
+pub struct Stage {
+    ctx: platform.Context
+    studio: Studio
+    presenter: Presenter
+    debug_parts: bool = false
+    debug_trek: u32 = 0
+    debug_buildings: u64 = 0
+    /// How deep the dig of the part-coloured models goes.
+    parts_depth: f32 = live3d.DIG_DEPTH
+}
+
+priv fn open_stage(move ctx: platform.Context, lineup: bool = false) -> Stage needs { platform.Gpu, std.sys.Fs } fails { platform.Error, assets.Error, std.sys.IoError } {
+    let art = Art.new()
+    let studio = Studio.open(mut ctx, assets.find_assets_root()?, mut art, lineup)?
+    Stage { ctx, studio, presenter: Presenter.new(move art) }
+}
+
+/// Makes the pictures the first frame needs. On foot that is none of the map's: they would only show
+/// in the build palette.
+pub fn Stage.prepare(mut st: Stage, app: App) needs { platform.Gpu, std.tasks.Tasks } fails { platform.Error } {
+    if app.game.on_foot && !app.game.palette_open { return }
+    if st.debug_parts { st.prepare_parts(app.game)? }
+    st.studio.follow(mut st.ctx, mut st.presenter.art, app.game)?
+    st.studio.finish(mut st.ctx, mut st.presenter.art, app.game.world)?
+}
+
+/// Lets `dt` seconds pass and shows the result.
+pub fn Stage.play(mut st: Stage, mut app: App, dt: f64, is_live: bool) needs { platform.Gpu, std.sys.Fs, SaveStore, Clock } fails { platform.Error, assets.Error } {
+    let (w, h) = st.ctx.window_size()
+    app.fit(w, h)
+    app.update(dt, is_live)
+    st.show(mut app)?
+}
+
+/// Works the picture out, renders what turns, and draws it all.
+pub fn Stage.show(mut st: Stage, mut app: App) needs { platform.Gpu, std.sys.Fs, SaveStore, Clock } fails { platform.Error, assets.Error } {
+    if st.debug_parts && app.game.on_foot {
+        if st.debug_trek != app.game.trek_revision {
+            st.debug_trek = app.game.trek_revision
+            st.debug_buildings = 0
+        }
+        app.game.treks[0].scene.sync(app.game.world)
+        while st.debug_buildings < app.game.treks[0].scene.models.buildings.len() {
+            let kind = app.game.treks[0].scene.models.buildings[st.debug_buildings].0
+            let _ = app.game.treks[0].scene.models.prepare_parts(kind, app.game.treks[0].scene.hq_size)
+            st.debug_buildings += 1
+        }
+    }
+    st.presenter.prepare(mut app)
+    st.studio.turn_mills(mut st.ctx, mut st.presenter.frame)?
+    st.studio.ready_trail(st.ctx, app.game, st.presenter.frame)?
+    provide { RenderSink.Gpu(st.ctx, st.studio) } { st.presenter.show(app)? }
+}
+
+pub fn Stage.save_picture(st: Stage, path: str) needs { platform.Gpu, std.sys.Fs } fails { platform.Error, image.Error, std.sys.IoError } {
+    let pixels: Vec<u8> = []
+    let (w, h) = st.ctx.read_framebuffer_rgba(mut pixels)?
+    // An error of any draw since the last picture belongs to this one.
+    st.ctx.check()?
+    platform.save_png(path, w, h, pixels)?
+}
+
+// ------------------------------------------------------------------- modes
+
+/// `args.screenshot_frame` frames off screen; the last goes to `path`.
+pub fn capture(args: contracts.Args, path: str) -> App needs { platform.Gpu, std.sys.Fs, std.tasks.Tasks, SaveStore, Clock } fails { platform.Error, assets.Error, image.Error, std.sys.IoError, BadScene } {
+    let app = App.new(args, 1.0, false)
+    app.tune_once(args)?
+    let st = open_stage(platform.Context.headless(args.width, args.height, args.allow_software)?)?
+    st.debug_parts = args.debug_parts
+    for _ in 0..args.warmup { app.game.step() }
+    app.set_scene(args)?
+    st.prepare(app)?
+    for _ in 0..args.screenshot_frame { st.play(mut app, CAPTURE_STEP, false)? }
+    st.save_picture(path)?
+    st.ctx.close()
+    app
+}
+
+/// Draws `frames` frames off screen as fast as they go and measures them. A frame's time runs until
+/// the GPU has finished it.
+pub fn bench(args: contracts.Args, frames: u32, started: u64) -> contracts.BenchReport needs { platform.Gpu, std.sys.Fs, std.tasks.Tasks, SaveStore, Clock } fails { platform.Error, assets.Error, image.Error, std.sys.IoError, BadScene } {
+    let app = App.new(args, 1.0, false)
+    app.tune_once(args)?
+    let st = open_stage(platform.Context.headless(args.width, args.height, args.allow_software)?)?
+    st.debug_parts = args.debug_parts
+    let warming = Clock.now_ns()
+    for _ in 0..args.warmup { app.game.step() }
+    let warm = Clock.now_ns()
+    app.set_scene(args)?
+    st.prepare(app)?
+    measure(move st, move app, args, frames, started, warming, warm)?
+}
+
+priv fn measure(move st: Stage, move app: App, args: contracts.Args, frames: u32, started: u64, warming: u64, warm: u64) -> contracts.BenchReport needs { platform.Gpu, std.sys.Fs, SaveStore, Clock } fails { platform.Error, assets.Error, image.Error, std.sys.IoError } {
+    let times: Vec<u64> = Vec.with_capacity(frames.to_u64())
+    let startup: u64 = 0
+    let draw_calls: u64 = 0
+    let triangles: u64 = 0
+    for frame in 0..frames {
+        let begun = Clock.now_ns()
+        st.ctx.stats_reset()
+        st.play(mut app, CAPTURE_STEP, false)?
+        st.ctx.finish()
+        let ended = Clock.now_ns()
+        let drawn = st.ctx.stats()
+        times.push(ended - begun)
+        draw_calls += drawn.draw_calls
+        triangles += drawn.triangles
+        if frame == 0 { startup = ended - warm + (warming - started) }
+    }
+    let report = contracts.BenchReport {
+        variant: "native"
+        gpu_renderer: st.ctx.gpu_info().renderer
+        startup_ms: startup.to_f64() / 1_000_000.0
+        warmup_ms: (warm - warming).to_f64() / 1_000_000.0
+        final_tick: app.game.world.tick
+        checksum: app.game.world.checksum()
+    }
+    report.set_frames(times)
+    report.set_draws(draw_calls, triangles)
+    st.ctx.check()?
+    if args.screenshot is .Some(path) { st.save_picture(path)? }
+    st.ctx.close()
+    report
+}
+
+/// Draws every checkpoint of a rehearsal next to `path`, and the settlement as the script left it to
+/// `path` itself.
+pub fn draw_rehearsal(args: contracts.Args, move r: Rehearsal, path: str) needs { platform.Gpu, std.sys.Fs, std.tasks.Tasks, SaveStore, Clock } fails { platform.Error, assets.Error, image.Error, std.sys.IoError, BadScene } {
+    let app = App.new(args, 1.0, false)
+    app.tune_once(args)?
+    let st = open_stage(platform.Context.headless(args.width, args.height, args.allow_software)?)?
+    st.debug_parts = args.debug_parts
+    if args.zoom is .Some(zoom) { app.game.view.zoom = std.f32.clamp(zoom, MIN_ZOOM, MAX_ZOOM) }
+    app.fit(args.width, args.height)
+    st.prepare(app)?
+    let Rehearsal { checkpoints, world, end, .. } = move r
+    let paths = [stage_path(path, c.step.stage) for c in checkpoints]
+    checkpoints.push(Checkpoint { world: move world, step: move end })
+    paths.push(path.clone())
+    let i: u64 = 0
+    for c in move checkpoints {
+        app.game.stage(move c)
+        st.show(mut app)?
+        st.save_picture(paths[i])?
+        i += 1
+    }
+    st.ctx.close()
+}
+
+/// The size of the HUD that the desktop asks for.
+priv fn desktop_scale(ctx: platform.Context) -> f32 needs { platform.Gpu, std.sys.Env } {
+    let set: fn(Option<str>) -> Option<f32> = { text =>
+        let .Some(t) = text else { return .None }
+        let .Ok(v) = try std.num.parse_f32(t.trim()) else { return .None }
+        if v > 0.0 && v < 100.0 { .Some(v) } else { .None }
+    }
+    if set(std.sys.Env.var("ROADFOLK_UI_SCALE")) is .Some(scale) { return scale }
+    if ctx.dpi_scale() > 1.0 { return ctx.dpi_scale() }
+    set(std.sys.Env.var("GDK_SCALE")) ?? set(std.sys.Env.var("QT_SCALE_FACTOR")) ?? 1.0
+}
+
+/// The game in a window, until it is closed.
+priv fn play(args: contracts.Args) needs { platform.Gpu, std.sys.Fs, std.sys.Env, std.tasks.Tasks, Clock, SaveStore } fails { platform.Error, assets.Error, std.sys.IoError, BadScene } {
+    let session = Session.open(args.clone())?
+    while session.frame()? {}
+    session.close()
+}
+
+priv fn run(args: contracts.Args, started: u64) needs { platform.Gpu, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.tasks.Tasks, Clock, SaveStore } fails { platform.Error, assets.Error, image.Error, std.sys.IoError, BadScene } {
+    let mode = args.mode()
+    if args.screenshot is .Some(path) && (try std.path.parent(path)) is .Ok(parent) && !parent.is_empty() {
+        std.sys.Fs.make_dir_all(parent)?
+    }
+    if (args.lineup || args.walk_lineup.is_some()) && mode is .Play | .Screenshot {
+        review(args)?
+        return
+    }
+    if (args.walk_test || args.dig_test || args.portal_test) && mode is .Play | .Screenshot {
+        let r = rehearse(args, args.screenshot is .Some(_))
+        for s in r.stages { std.sys.Stdio.write_out("$s\n")? }
+        let verdict = r.verdict.clone()
+        if args.screenshot is .Some(path) { draw_rehearsal(args, move r, path)? }
+        std.sys.Stdio.write_out("$verdict\n")?
+        return
+    }
+    match mode {
+        .Help => std.sys.Stdio.write_out(contracts.HELP)?
+        .Report => contracts.write_report(args, { => Clock.now_ns() }, { s => std.sys.Stdio.write_out(s)? })?
+        .Screenshot => {
+            let path = args.screenshot ?? "roadfolk.png"
+            let app = capture(args, path)?
+            std.sys.Stdio.write_out("$path: ${args.width}x${args.height}, tick ${app.game.world.tick}, checksum ${sim.hex16(app.game.world.checksum())}\n")?
+        }
+        .Bench => std.sys.Stdio.write_out(bench(args, args.bench_frames ?? 1, started)?.summary())?
+        .Play => play(args)?
+    }
+}
+
+/// Where the Rust game keeps its saves too: `ROADFOLK_SAVE_DIR`, or `roadfolk` among the user's data.
+priv fn save_folder() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("ROADFOLK_SAVE_DIR") is .Some(own) && !own.is_empty() { return own.clone() }
+    if std.sys.Env.var("XDG_DATA_HOME") is .Some(data) && !data.is_empty() { return std.path.join(data, "roadfolk") }
+    std.path.join(std.sys.Env.var("HOME") ?? ".", ".local/share/roadfolk")
+}
+
+/// The shared CLI restricts --animals to turntables. Native can also show the
+/// same nine views together as a sheet, without a turntable directory.
+priv fn review_args(argv: Vec<str>) -> contracts.ParseResult {
+    if argv.contains("--lineup") && argv.contains("--animals") && !argv.contains("--walk-lineup") && !argv.contains("--turntable") {
+        let parsed = contracts.parse_args([a.clone() for a in argv if a != "--animals" && a != "--sculpts"])
+        parsed.args.animals = true
+        parsed.args.sculpts = argv.contains("--sculpts")
+        if parsed.args.nature || !parsed.args.kinds.is_empty() || parsed.args.debug_parts {
+            parsed.errors.push("--lineup --animals cannot include --nature, --kinds or --debug-parts")
+        }
+        return parsed
+    }
+    contracts.parse_args(argv)
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, platform.Gpu, Clock.Live } {
+        let started = Clock.now_ns()
+        let parsed = review_args(std.os.args())
+        if !parsed.errors.is_empty() {
+            std.sys.Stdio.eprintln(parsed.complaint().trim())
+            return 2
+        }
+        let trouble = try {
+            provide { SaveStore.Disk(save_folder(), parsed.args.mode() == .Play) } { run(parsed.args, started)? }
+            return 0
+        } catch {
+            BadScene { why } => {
+                std.sys.Stdio.eprintln(why)
+                return 2
+            }
+            platform.Error { message, .. } => message.clone()
+            assets.Error { path, why } => "$path: $why"
+            std.sys.IoError { kind, path } => "${std.sys.IoError { kind, path }}"
+            image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => "can't encode the screenshot"
+        }
+        std.sys.Stdio.eprintln("roadfolk-native: $trouble")
+        1
+    }
+}

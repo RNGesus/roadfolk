@@ -1,0 +1,127 @@
+/// Shared projection, animation and outfit selection for the map and walk.
+namespace pixfolk
+
+pub const PIXFOLK_VERSION: u32 = 1
+pub const PX_PER_WORLD: f32 = 2.75
+pub const MODEL_H: f32 = 5.0
+pub const DENSITY: f32 = 2.0
+pub const FACINGS: u64 = 4
+pub const STAND: u64 = vox.WALK_FRAMES
+pub const PERSON_FRAMES: u64 = STAND + 1
+pub const VARIANTS: u64 = 3
+pub const CARRIER_SHIRT: [u8; 3] = [78, 104, 160]
+priv const CAP_TOP: f32 = 7.85
+priv const HEAD_Z: f32 = 6.12
+priv const SLEEVE: u8 = 1
+pub const HEAD_TOP: f32 = (CAP_TOP - 0.3) * MODEL_H / PX_PER_WORLD
+pub const LOAD_TOP: f32 = vox.DONKEY_LOAD_Z * MODEL_H / PX_PER_WORLD - 0.4
+
+/// Effective zoom after snapping texels to whole device pixels.
+pub fn zoom(z: f32, dpi: f32) -> f32 {
+    let device = z / DENSITY * dpi
+    (if device >= 1.0 { device.round() } else { device }) / dpi * DENSITY
+}
+
+/// Quarter turns in screen order: lower right, lower left, upper left, upper right.
+pub fn facing(dir: [f32; 2]) -> u64 {
+    if dir[1] < -0.05 {
+        if dir[0] >= 0.0 { 3 } else { 2 }
+    } else if dir[0] >= 0.0 { 0 } else { 1 }
+}
+
+pub fn walk_phase(left: u64, progress: f32) -> f32 { ((left % 2).to_f32() + progress) / 2.0 }
+
+@derive(Copy, Eq, Show)
+pub enum Motion { Standing, Walking { phase: f32 } }
+
+/// Standing animals use a passing pose. People have a separate feet-down frame.
+pub fn Motion.walk_frame(motion: Motion) -> u64 {
+    let .Walking(phase) = motion else { return 1 }
+    ((phase - phase.floor()) * vox.WALK_FRAMES.to_f32()).to_u64() % vox.WALK_FRAMES
+}
+
+pub fn Motion.person_frame(motion: Motion) -> u64 {
+    if motion is .Standing { STAND } else { motion.walk_frame() }
+}
+
+@derive(Copy, Eq, Show, std.arena.Ordinal)
+pub enum Trade { Carrier, Farm, Woodcutter, Forester, Hunter, Fisher, Quarry }
+
+pub const TRADES: [Trade; 7] = [.Carrier, .Farm, .Woodcutter, .Forester, .Hunter, .Fisher, .Quarry]
+
+pub fn Trade.from_job(job: sim.Job) -> Trade {
+    if job is .Field { task, .. } {
+        return match task {
+            .CutTree => .Woodcutter
+            .PlantTree => .Forester
+            .Quarry => .Quarry
+            .Fish => .Fisher
+            .Hunt => .Hunter
+            .Farm => .Farm
+        }
+    }
+    .Carrier
+}
+
+pub fn Trade.of(kind: sim.BuildingKind) -> Trade { Trade.from_job(kind.spec().job) }
+
+pub fn Trade.from_pose(pose: vox.Pose) -> Trade {
+    match pose {
+        .Chop => .Woodcutter
+        .Pick => .Quarry
+        .Dig => .Forester
+        .Fish => .Fisher
+        .Reap | .Sow => .Farm
+        .Shoot => .Hunter
+    }
+}
+
+pub fn head_top(trade: Trade) -> f32 {
+    if trade is .Farm | .Woodcutter { HEAD_TOP + 0.45 * MODEL_H / PX_PER_WORLD } else { HEAD_TOP }
+}
+
+@derive(Copy, Eq, Show, std.arena.Ordinal)
+pub enum Outfit { CarrierCap, CarrierBare, Farm, Woodcutter, Forester, Hunter, Fisher, Quarry }
+
+pub const OUTFITS: [Outfit; 8] = [.CarrierCap, .CarrierBare, .Farm, .Woodcutter, .Forester, .Hunter, .Fisher, .Quarry]
+
+pub fn Outfit.of(trade: Trade, id: u32) -> Outfit {
+    if trade == .Carrier {
+        if id.to_u64() % VARIANTS == 1 { .CarrierBare } else { .CarrierCap }
+    } else { OUTFITS[trade.index() + 1] }
+}
+
+pub fn Outfit.trade(outfit: Outfit) -> Trade {
+    if outfit == .CarrierCap { .Carrier } else { TRADES[outfit.index() - 1] }
+}
+
+pub fn field_pose(task: sim.FieldTask, ripe: bool) -> vox.Pose {
+    match task {
+        .CutTree => .Chop
+        .PlantTree => .Dig
+        .Quarry => .Pick
+        .Fish => .Fish
+        .Hunt => .Shoot
+        .Farm => if ripe { .Reap } else { .Sow }
+    }
+}
+
+pub fn worker_shirt(kind: sim.BuildingKind) -> [u8; 3] {
+    match kind {
+        .Bakery => [232, 210, 158]
+        .Sawmill => [191, 95, 43]
+        .Toolmaker => [91, 150, 155]
+        .Woodcutter => [190, 60, 50]
+        .Forester => [60, 140, 70]
+        .Fisher => [50, 120, 150]
+        .Hunter => [110, 90, 50]
+        .Farm => [215, 185, 90]
+        _ => [90, 110, 150]
+    }
+}
+
+pub fn shirt_tint(rgb: [u8; 3]) -> [u8; 3] {
+    let c = rgb
+    for i in 0..3 { c[i] = (rgb[i].to_f32() / 0.88).min(255.0).round().to_u8() }
+    c
+}

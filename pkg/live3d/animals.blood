@@ -1,0 +1,150 @@
+namespace live3d
+
+// The pigs and donkeys the game keeps in the pig farm's pens and the donkey breeder's paddock
+// (see `herds`), modelled with the kit so they stand in the live models' pens in the same
+// light and ink: plump pink pigs on short legs, grey donkeys with pale bellies and muzzles,
+// dark manes and long ears, and their young a size smaller.
+//
+// Each is baked in the four facings the game picks from (see `figures::facing`) and the four
+// frames of its walk; `herds` moves them in units of the voxel animals they share sizes with
+// ([`HERD_UNIT`] model units each).
+/// Model units per unit of `herds` (the voxel animals' unit): one voxel unit is 4 baked pixels
+/// across at 2.75 per world pixel, one model unit [`UNIT`] world pixels along a diagonal.
+pub const HERD_UNIT: f32 = (4.0 / 2.75) / (UNIT * 0.70710677)
+
+/// Frames of a walk, as the voxel animals: the legs swung forward, passing, back, passing.
+pub const WALK_FRAMES: u64 = 4
+
+/// How much smaller than grown a young one is.
+priv const YOUNG: f32 = 0.6
+
+/// Every animal: pig, piglet, donkey, foal (`donkey * 2 + young`), each in the
+/// four facings (0: towards the screen's lower right, 1: lower left, 2: upper left, 3: upper
+/// right). The model itself stands with its legs together, which is also the walk's passing
+/// frame (1 and 3); its poses are only the two that differ, legs swung forward (frame 0) and
+/// back (frame 2). See [`pose_of`].
+pub fn animal_models() -> Vec<Model> {
+    let out: Vec<Model> = []
+    for i in 0..ANIMAL_COUNT {
+        if animal_model(i) is .Some(m) { out.push(m) }
+    }
+    out
+}
+
+/// Which baked pose shows frame `frame` of the walk: `Some` index into the model's poses, or
+/// `None` for the model itself (standing, the same as passing).
+pub fn pose_of(frame: u64) -> Option<u64> {
+    match frame % WALK_FRAMES {
+        0 => .Some(0)
+        2 => .Some(1)
+        _ => .None
+    }
+}
+
+priv fn animal(donkey: bool, young: bool, frame: u64) -> Geo {
+    let g = Geo.new()
+    let stride = [1.0f32, 0.0, -1.0, 0.0][frame % 4]
+    if donkey { build_donkey(mut g, stride) } else { build_pig(mut g, stride) }
+    if young {
+        for v in mut g.vertices {
+            set_position(mut v, position(v).scale(YOUNG))
+        }
+    }
+    g
+}
+
+/// Turns an animal built facing +x to `facing`, and scales it from herd units to model units.
+priv fn placed(move g: Geo, facing: u64) -> Geo {
+    // Screen lower right is model +y, lower left +x, upper left -y, upper right -x.
+    let angle = [std.f32.HALF_PI, 0.0, -std.f32.HALF_PI, std.f32.PI][facing]
+    let q = math.Quat.from_rotation_z(angle)
+    for v in mut g.vertices {
+        set_position(mut v, q.mul_vec3(position(v)).scale(HERD_UNIT))
+        set_normal(mut v, q.mul_vec3(normal(v)))
+    }
+    g
+}
+
+/// An ellipsoid of `mat` round `c` with radii `r`.
+priv fn blob(mut g: Geo, mat: Mat, shade: f32, c: math.Vec3, r: math.Vec3) {
+    let start = g.vertices.len()
+    let profile: Vec<(f32, f32)> = generate_range(0, 8 + 1, { i =>
+        let a: f32 = -std.f32.HALF_PI + std.f32.PI * i.to_f32() / 8.0
+        (a.cos(), 1.0 + a.sin())
+    })
+    lathe(mut g, mat, shade, c.sub(math.Vec3.Z), math.Vec3.Z, profile, 12)
+    for vi in start..g.vertices.len() {
+        let v = g.vertices[vi]
+        set_position(mut v, c.add(position(v).sub(c).mul(r)))
+        set_normal(mut v, unit3(normal(v).div(r)))
+        g.vertices[vi] = v
+    }
+}
+
+priv fn limb(mut g: Geo, mat: Mat, a: math.Vec3, b: math.Vec3, r: f32) {
+    rod(mut g, mat, mat, 1.0, a, b, r, 6)
+}
+
+/// A pink pig facing +x, centred on the origin, its legs swung by `stride` (-1..1).
+priv fn build_pig(mut g: Geo, stride: f32) {
+    let st: f32 = stride * 0.45
+    for (hx, y, swing) in [(-1.2f32, -0.55f32, st), (-1.2, 0.55, -st), (1.2, -0.55, -st), (1.2, 0.55, st)] {
+        let foot = math.Vec3.new(hx + swing, y, 0.22)
+        limb(mut g, Mat.Pig, math.Vec3.new(hx, y, 1.1), foot, 0.32)
+        blob(mut g, Mat.DarkWood, 1.0, foot.add(math.Vec3.new(0.05, 0.0, -0.04)), math.Vec3.new(0.3, 0.27, 0.18))
+    }
+    blob(mut g, Mat.Pig, 1.0, math.Vec3.new(-0.2, 0.0, 1.55), math.Vec3.new(2.0, 1.12, 1.0))
+    blob(mut g, Mat.Pig, 0.85, math.Vec3.new(-0.2, 0.0, 1.15), math.Vec3.new(1.7, 0.9, 0.55))
+    blob(mut g, Mat.Pig, 1.02, math.Vec3.new(1.85, 0.0, 1.7), math.Vec3.new(0.78, 0.78, 0.72))
+    // The snout, its flat pink disc to the front.
+    lathe(mut g, Mat.Pig, 0.95, math.Vec3.new(2.35, 0.0, 1.55), math.Vec3.X, [(0.36, 0.0), (0.34, 0.45), (0.0, 0.47)], 10)
+    for s in [-1.0f32, 1.0] {
+        // Floppy ears tipped forward, small dark eyes.
+        let base = math.Vec3.new(1.6, s * 0.48, 2.25)
+        lathe(mut g, Mat.Pig, 0.9, base, math.Vec3.new(0.7, s * 0.3, 0.5), [(0.0, 0.0), (0.26, 0.1), (0.2, 0.42), (0.0, 0.5)], 6)
+        blob(mut g, Mat.Void, 1.0, math.Vec3.new(2.35, s * 0.34, 1.95), math.Vec3.new(0.08, 0.08, 0.1))
+    }
+    // A curl of a tail.
+    let tail: [math.Vec3; 4] = [math.Vec3.new(-2.15, 0.0, 1.8), math.Vec3.new(-2.45, 0.1, 2.0), math.Vec3.new(-2.45, -0.05, 2.25), math.Vec3.new(-2.3, 0.0, 2.15)]
+    for idx_w in 0..tail.len() - 1 {
+        let w = [tail[idx_w], tail[idx_w + 1]]
+        limb(mut g, Mat.Pig, w[0], w[1], 0.1)
+    }
+}
+
+/// A grey donkey facing +x, centred on the origin, its legs swung by `stride` (-1..1).
+priv fn build_donkey(mut g: Geo, stride: f32) {
+    let st: f32 = stride * 0.8
+    // Everything above the legs sits this much lower than on the voxel donkey: sturdier legs.
+    let low = math.Vec3.Z.scale(0.45)
+    for (hx, y, swing) in [(-1.3f32, -0.5f32, st), (-1.3, 0.5, -st), (1.2, -0.5, -st), (1.2, 0.5, st)] {
+        let foot = math.Vec3.new(hx + swing, y, 0.35)
+        limb(mut g, Mat.Donkey, math.Vec3.new(hx, y, 2.5), math.Vec3.new(hx + swing * 0.5, y, 1.3), 0.42)
+        limb(mut g, Mat.Donkey, math.Vec3.new(hx + swing * 0.5, y, 1.3), foot, 0.35)
+        blob(mut g, Mat.DarkWood, 1.0, foot.add(math.Vec3.new(0.08, 0.0, -0.05)), math.Vec3.new(0.4, 0.34, 0.3))
+    }
+    blob(mut g, Mat.Donkey, 1.0, math.Vec3.new(-0.1, 0.0, 3.3).sub(low), math.Vec3.new(2.4, 1.18, 1.08))
+    blob(mut g, Mat.DonkeyPale, 1.0, math.Vec3.new(-0.1, 0.0, 2.75).sub(low), math.Vec3.new(1.9, 0.92, 0.55))
+    // The neck with its dark mane, the head, a pale muzzle.
+    limb(mut g, Mat.Donkey, math.Vec3.new(1.6, 0.0, 3.7).sub(low), math.Vec3.new(2.3, 0.0, 4.9).sub(low), 0.62)
+    let mane: [math.Vec3; 3] = [math.Vec3.new(1.35, 0.0, 4.3).sub(low), math.Vec3.new(1.75, 0.0, 5.0).sub(low), math.Vec3.new(2.1, 0.0, 5.5).sub(low)]
+    for idx_w in 0..mane.len() - 1 {
+        let w = [mane[idx_w], mane[idx_w + 1]]
+        limb(mut g, Mat.DarkWood, w[0], w[1], 0.26)
+    }
+    blob(mut g, Mat.Donkey, 1.02, math.Vec3.new(2.75, 0.0, 4.85).sub(low), math.Vec3.new(0.92, 0.58, 0.6))
+    blob(mut g, Mat.DonkeyPale, 1.0, math.Vec3.new(3.45, 0.0, 4.62).sub(low), math.Vec3.new(0.45, 0.48, 0.44))
+    blob(mut g, Mat.Void, 1.0, math.Vec3.new(3.82, 0.0, 4.68).sub(low), math.Vec3.new(0.08, 0.3, 0.1))
+    for s in [-1.0f32, 1.0] {
+        // Long ears, dark tipped, and the eyes.
+        let (a, b) = (math.Vec3.new(2.3, s * 0.32, 5.3).sub(low), math.Vec3.new(1.95, s * 0.75, 6.7).sub(low))
+        limb(mut g, Mat.Donkey, a, b, 0.22)
+        blob(mut g, Mat.DarkWood, 1.0, b, math.Vec3.new(0.18, 0.18, 0.28))
+        blob(mut g, Mat.Void, 1.0, math.Vec3.new(3.05, s * 0.5, 5.05).sub(low), math.Vec3.new(0.1, 0.08, 0.11))
+    }
+    // The tail with its dark tuft.
+    limb(mut g, Mat.Donkey, math.Vec3.new(-2.45, 0.0, 3.6).sub(low), math.Vec3.new(-2.8, 0.0, 2.2).sub(low), 0.14)
+    blob(mut g, Mat.DarkWood, 1.0, math.Vec3.new(-2.85, 0.0, 2.0).sub(low), math.Vec3.new(0.2, 0.2, 0.35))
+}
+
+priv fn herd_pose(frame: u64, donkey: bool, young: bool, facing: u64) -> Geo { placed(animal(donkey, young, frame), facing) }

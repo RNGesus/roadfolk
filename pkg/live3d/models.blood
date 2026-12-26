@@ -1,0 +1,152 @@
+/// Building dispatch and shared site dressing. The individual constructors build
+/// the bare models, so the bake and walk can also inspect them without grass.
+namespace live3d
+
+pub fn model(kind: sim.BuildingKind, hq_size: sim.Size, dig_depth: f32 = DIG_DEPTH) -> Option<Model> {
+    if kind == .Mill { return .None }
+    building_model(kind, hq_size, dig_depth)
+}
+
+/// A map building or live windmill tower. The mill's two moving meshes are
+/// hub-local and share rotor_transform. DigSite supplies its own ground cover, and
+/// goes `dig_depth` down (`dig.depth` in assets/tune.txt).
+pub fn building_model(kind: sim.BuildingKind, hq_size: sim.Size, dig_depth: f32 = DIG_DEPTH) -> Option<Model> {
+    let m = match kind {
+        .Bakery => bakery()
+        .Forester => forester()
+        .Woodcutter => woodcutter()
+        .Sawmill => sawmill()
+        .Toolmaker => toolmaker()
+        .Storehouse => storehouse()
+        .Quarry => quarry()
+        .Fisher => fisher()
+        .Hunter => hunter()
+        .Well => well()
+        .Farm => farm()
+        .PigFarm => pigfarm()
+        .Slaughterhouse => slaughterhouse()
+        .Brewery => brewery()
+        .DonkeyBreeder => donkeys()
+        .CoalMine => mine(.Coal)
+        .IronMine => mine(.Iron)
+        .GoldMine => mine(.Gold)
+        .GraniteMine => mine(.Granite)
+        .IronSmelter => smelter()
+        .Armory => armory()
+        .Mint => mint()
+        .Headquarters => castle(hq_size == .Castle)
+        .WorksOffice => works_office()
+        .DigSite => dig_with_depth(dig_depth)
+        .Mill => mill()
+    }
+    let size = if kind == .Headquarters { hq_size } else { kind.size() }
+    m.footprint = .Some(size)
+    if size == .Castle { enlarge_hq(mut m) }
+    if kind != .Mill && kind.size() != .Mine && kind != .DigSite {
+        let scale: f32 = if size == .Castle { HQ_SCALE } else { 1.0 }
+        let half = footprint_half(size)
+        let seed: u64 = 0x6EA5 ^ (kind.index() * 0x9E37)
+        let spots = foot_greenery(m.geo, seed, half, scale)
+        plant_greenery(mut m.geo, spots, seed, half)
+        for pose in mut m.poses { plant_greenery(mut pose, spots, seed, half) }
+    }
+    .Some(m)
+}
+
+/// Also the inspection sheet order. The mill is drawn live.
+pub const BAKE_ORDER: [sim.BuildingKind; 25] = [
+    .Bakery,
+    .Forester,
+    .Woodcutter,
+    .Sawmill,
+    .Toolmaker,
+    .Storehouse,
+    .Quarry,
+    .Fisher,
+    .Hunter,
+    .Well,
+    .Farm,
+    .PigFarm,
+    .Slaughterhouse,
+    .Brewery,
+    .DonkeyBreeder,
+    .CoalMine,
+    .IronMine,
+    .GoldMine,
+    .GraniteMine,
+    .IronSmelter,
+    .Armory,
+    .Mint,
+    .Headquarters,
+    .WorksOffice,
+    .DigSite,
+]
+
+pub fn models(hq_size: sim.Size) -> Vec<(sim.BuildingKind, Model)> {
+    let result: Vec<(sim.BuildingKind, Model)> = []
+    for kind in BAKE_ORDER {
+        if model(kind, hq_size) is .Some(m) { result.push((kind, m)) }
+    }
+    result
+}
+
+/// Local trade props, in the slot order used by the walk. Placement depends
+/// on roads and terrain and belongs to the caller.
+pub fn yard_clusters(kind: sim.BuildingKind) -> Vec<Cluster> {
+    match kind {
+        .Woodcutter => [.WoodcutterFirewoodRack, .WoodcutterSawhorse, .WoodcutterStumps]
+        .Fisher => [.FisherNetFrame, .FisherCatch, .FisherOarsAndReeds]
+        .Bakery => [.BakeryGardenBed, .BakeryOvenWoodAndBench, .BakerySupplyBarrels]
+        .Toolmaker => [.ToolmakerCoalAndIron, .ToolmakerTimberAndWheel, .ToolmakerQuenchRack]
+        .Quarry => [.QuarryDressedBlocks, .QuarryMasonTrestle, .QuarryStoneSled]
+        .Forester => [.ForesterNursery, .ForesterPottingBench, .ForesterWaterButt]
+        .Sawmill => [.SawmillPlanks, .SawmillLogs, .SawmillBladeStand]
+        .Hunter => [.HunterGameRack, .HunterDressingTable, .HunterPacking]
+        .Well => [.WellTrough, .WellPails, .WellBarrels]
+        .Farm => [.FarmSheaves, .FarmBales, .FarmGrain]
+        _ => []
+    }
+}
+
+pub fn yard_model(cluster: Cluster) -> Geo { cluster.build() }
+
+pub const NATURE_COUNT: u64 = SOIL + 1 + FIELD_STAGES
+
+/// One map bake by the same index returned by tree, stones or field.
+pub fn nature_model(index: u64) -> Option<Model> {
+    let m = if index < OAKS {
+        oak(.Map, index)
+    } else if index == OAKS {
+        young_oak(.Map)
+    } else if index < OAKS + 1 + PINES {
+        fir(index - OAKS - 1)
+    } else if index == OAKS + 1 + PINES {
+        young_fir()
+    } else if index < SOIL {
+        let i = index - OAKS - PINES - 2
+        stone_heap(i / STONE_SIZES, i % STONE_SIZES)
+    } else if index == SOIL {
+        soil()
+    } else if index < NATURE_COUNT {
+        field_plants(index - SOIL - 1)
+    } else {
+        return .None
+    }
+    m.silhouette_shadow = true
+    .Some(m)
+}
+
+pub const ANIMAL_COUNT: u64 = 16
+
+/// Map herd index, four facings each of pig, piglet, donkey and foal.
+/// The walk uses animal_mesh for its separate eye-level sculpts.
+pub fn animal_model(index: u64) -> Option<Model> {
+    if index >= ANIMAL_COUNT { return .None }
+    let donkey = index >= 8
+    let young = index / 4 % 2 == 1
+    let facing = index % 4
+    .Some(Model {
+        geo: herd_pose(1, donkey, young, facing),
+        poses: [herd_pose(0, donkey, young, facing), herd_pose(2, donkey, young, facing)],
+    })
+}

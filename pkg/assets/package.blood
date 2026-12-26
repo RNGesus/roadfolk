@@ -1,0 +1,10 @@
+/// Shared PNG asset decoding, sprite metadata, and atlas helpers.
+Package {
+    name: "assets"
+    src: "."
+    caps: [.Fs]
+    deps: [
+        Dep { name: "image", source: .Blood }
+        Dep { name: "sim" }
+    ]
+}

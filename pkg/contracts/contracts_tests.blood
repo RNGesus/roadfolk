@@ -1,0 +1,279 @@
+namespace contracts
+
+priv fn parse(line: str) -> ParseResult { parse_args([w.clone() for w in line.split(" ") if !w.is_empty()]) }
+
+test "args: the defaults" {
+    let r = parse("")
+    let a = r.args
+    assert r.errors.is_empty() && r.complaint() == ""
+    assert a.minutes == 20 && a.warmup == 0 && a.screenshot_frame == 10
+    assert a.width == 1280 && a.height == 800
+    assert a.demo is .None && a.seed is .None && a.map_size is .None && a.zoom is .None && a.bench_frames is .None
+    assert !a.help && !a.palette && !a.stock && !a.allow_software
+    assert a.mode() == .Play && a.seed_value() == 42
+}
+
+test "args: every option" {
+    let r = parse("--seed meadow --map-size 128 --warmup 3000 --zoom 2.5 --ui-scale 1.25 --size 1600x1000 --screenshot a.png --screenshot-frame 3 --palette --stock --minutes 5 --sim-only --bench-frames 600 --allow-software --demo long-road")
+    assert r.errors.is_empty()
+    let a = r.args
+    assert a.seed == .Some("meadow") && a.map_size == .Some(128) && a.warmup == 3000
+    assert a.zoom == .Some(2.5) && a.ui_scale == .Some(1.25)
+    assert a.width == 1600 && a.height == 1000
+    assert a.screenshot == .Some("a.png") && a.screenshot_frame == 3
+    assert a.palette && a.stock && a.sim_only && a.minutes == 5
+    assert a.bench_frames == .Some(600) && a.allow_software && a.demo == .Some(.LongRoad)
+}
+
+test "args: a bare --demo is the economy, whatever follows" {
+    assert parse("--demo").args.demo == .Some(.Economy)
+    let r = parse("--demo --stock")
+    assert r.args.demo == .Some(.Economy) && r.args.stock
+    assert parse("--demo -h").args.help
+    for (name, s) in [("economy", sim.scenario.Scenario.Economy), ("disconnected", .Disconnected), ("long-road", .LongRoad), ("bottleneck", .Bottleneck), ("shortage", .Shortage)] {
+        assert parse("--demo $name").args.demo == .Some(s)
+    }
+}
+
+test "args: what to do" {
+    assert parse("--help --headless").args.mode() == .Help && parse("-h").args.mode() == .Help
+    assert parse("--headless").args.mode() == .Report && parse("--sim-only").args.mode() == .Report
+    assert parse("--headless --bench-frames 5 --screenshot x.png").args.mode() == .Bench
+    assert parse("--screenshot x.png").args.mode() == .Screenshot
+}
+
+test "args: a bad value is reported and later options still count" {
+    let bad: Vec<str> = [
+        "--minuets", "--minutes no", "--minutes -1", "--warmup -1", "--screenshot-frame 0", "--bench-frames 0", "--bench-frames",
+        "--size 319x240", "--size 800", "--size 99999x99999", "--ui-scale inf", "--zoom NaN", "--zoom 0", "--demo unknown", "--map-size 100",
+        "--map-size big", "--map-size", "--seed", "--screenshot",
+    ]
+    for line in bad {
+        let r = parse("$line --stock")
+        assert r.errors.len() == 1 && r.args.stock
+        assert r.errors[0].contains(line.split(" ")[0])
+        assert r.complaint().ends_with("Try --help for usage.\n")
+    }
+    let blank: Vec<str> = ["--seed", " ", "--stock"]
+    let r = parse_args(blank)
+    assert r.errors == ["--seed requires a value"] && r.args.stock
+}
+
+test "seeds: numbers as they are, words by hash" {
+    assert seed_from_text(" 42 ") == 42 && seed_from_text("+7") == 7
+    assert seed_from_text("Meadow") == seed_from_text("meadow ")
+    assert seed_from_text("meadow") != seed_from_text("meadows")
+    // FNV-1a's published value for "a".
+    assert seed_from_text("A") == 0xaf63_dc4c_8601_ec8c
+    assert seed_from_text("99999999999999999999") == sim.fnv_bytes(b"99999999999999999999")
+}
+
+test "worlds: the seed, size and demo asked for" {
+    let bare = start_world(parse("").args)
+    assert bare.seed == 42 && bare.map.w == 64 && bare.buildings.len() == 1
+    let demo = start_world(parse("--seed 7 --map-size 96 --demo").args)
+    assert demo.seed == 7 && demo.map.w == 96 && demo.buildings.len() > 10
+    assert start_world(parse("--headless").args).buildings.len() > 10
+}
+
+test "the report reads as the headless program's" {
+    let out: Vec<str> = []
+    let clock: u64 = 0
+    let now = parse("--headless --minutes 2 --seed 7")
+    write_report(now.args, { => clock += 1; clock }) { s => out.push(s.clone()) }
+    assert out[0].starts_with("seed 7: Demo economy with ")
+    assert out[1] == sim.report.header_line() && out[2].starts_with("   1m") && out[3].starts_with("   2m")
+    assert out[4].starts_with("transport: ") && out[5].starts_with("simulated 2400 ticks in ")
+    assert out.len() == 6
+}
+
+priv fn played(seed: u64, ticks: u64) -> sim.World {
+    let w = sim.World.with_size(seed, 96)
+    let _ = sim.scenario.build_demo_economy(mut w)
+    for _ in 0..ticks { w.tick() }
+    w
+}
+
+test "saves: a save reads back, looks included" {
+    let w = played(5, 4000)
+    let meta = SaveMeta {
+        name: "My\ntown", saved: 1_700_000_000.5, seed_text: "five", cam_x: 12.5, cam_y: -3.0, zoom: 2.0, speed: 4,
+        ..SaveMeta.from_world(w)
+    }
+    let bytes = encode_save(meta, w)
+    let back = decode_save(bytes)?
+    assert back.world.checksum() == w.checksum() && back.world.to_bytes() == w.to_bytes()
+    let m = back.meta
+    assert m.name == "My town" && m.saved == 1_700_000_000.5 && m.seed == 5 && m.seed_text == "five" && m.seed_label() == "five"
+    assert m.map_w == 96 && m.map_h == 96 && m.tick == 4000 && m.buildings == w.buildings.len()
+    assert m.cam_x == 12.5 && m.cam_y == -3.0 && m.zoom == 2.0 && m.speed == 4
+    let dated: u64 = 0
+    for i in 0..w.buildings.len() {
+        if !w.buildings[i].is_active() { continue }
+        assert back.world.buildings[i].completed_at == w.buildings[i].completed_at
+        if w.buildings[i].completed_at > 0 && w.buildings[i].completed_at < w.tick { dated += 1 }
+    }
+    assert dated > 0
+    let .Some(peeked) = peek_save(bytes) else { return assert false }
+    assert peeked.name == "My town" && peeked.tick == 4000
+}
+
+test "saves: the head is written as the Rust game writes it" {
+    let w = sim.World.new(3)
+    let bytes = encode_save(SaveMeta { name: "a", saved: 12.0, seed: 3, cam_x: 1.0, cam_y: 0.25 }, w)
+    let head = "RFSAVE1\nname=a\nsaved=12\nseed=3\nseed_text=\nsize=64x64\ntick=0\nbuildings=0\ncam=1,0.25\nzoom=1.6\nspeed=1\ncompleted=0\n\0"
+    assert bytes.view_of().starts_with(std.bytes.of_str(head))
+    assert bytes.view_of()[head.len()..] == w.to_bytes().view_of()
+}
+
+test "saves: a bare world loads, and anything else is refused" {
+    let w = played(7, 50)
+    let s = decode_save(w.to_bytes())?
+    assert s.world.checksum() == w.checksum() && s.meta.tick == 50 && s.meta.map_w == 96 && s.meta.seed == 7
+    for text in ["RFSAVE1\nname=x", "something else", "RFSAVE1\nname=x\0RFWORLD", ""] {
+        let bad = std.bytes.of_str(text)
+        assert (try decode_save(bad)) is .Err(sim.LoadError.NotASave)
+    }
+    assert peek_save(w.to_bytes()) is .None
+    // From before map sizes: every map was the default one.
+    assert parse_meta("name=Old town\nseed=5\n").map_w == 64
+}
+
+test "saves: format-1 fixture saves load" {
+    provide { std.sys.Host } {
+        let dir = "fixtures/saves"
+        let sav = decode_save(std.sys.Fs.read("$dir/dig-economy-0c73355.sav")?)?
+        assert sav.meta.tick == sav.world.tick && sav.meta.buildings == sav.world.buildings.len()
+        assert sav.meta.seed == sav.world.seed && sav.meta.map_w == sav.world.map.w
+        let raw = decode_save(std.sys.Fs.read("$dir/walk-in-072a6c2.rfworld")?)?
+        assert raw.meta.tick == raw.world.tick && raw.world.buildings.len() > 0
+    }
+}
+
+test "game time reads as a clock" {
+    assert game_time(20 * 75) == "01:15" && game_time(20 * 3725) == "1:02:05" && game_time(0) == "00:00"
+}
+
+test "bench: averages, percentiles and the printed report" {
+    let r = BenchReport { variant: "native", gpu_renderer: "AMD Radeon", startup_ms: 120.25, final_tick: 3000, checksum: 0xabc }
+    let ns: Vec<u64> = []
+    for i in 0..100 { ns.push((100 - i) * 1_000_000) }
+    r.set_frames(ns)
+    r.set_draws(1250, 100_000)
+    assert r.frames == 100 && r.frame_avg_ms == 50.5 && r.frame_p50_ms == 50.0 && r.frame_p95_ms == 95.0
+    assert r.draw_calls_avg == 12.5 && r.triangles_avg == 1000.0
+    let expected = """
+        variant: native
+        gpu_renderer: AMD Radeon
+        startup_ms: 120.3
+        warmup_ms: 0.0
+        frames: 100
+        frame_avg_ms: 50.500
+        frame_p50_ms: 50.000
+        frame_p95_ms: 95.000
+        draw_calls_avg: 12.5
+        triangles_avg: 1000.0
+        final_tick: 3000
+        checksum: 0000000000000abc
+
+        """
+    assert r.summary() == expected
+    let none = BenchReport { variant: "x", gpu_renderer: "y" }
+    none.set_frames([])
+    none.set_draws(0, 0)
+    assert none.frame_avg_ms == 0.0 && none.frame_p95_ms == 0.0
+}
+
+test "walk view accepts signed angles, fractional steps and a later map size" {
+    let r = parse_args(["--look-at", "95, 4", "--walk", "--look-up", "-80", "--circle", "-360, 0.5", "--map-size", "96"])
+    assert r.errors.is_empty() && r.args.walk && !r.args.walk_test
+    assert r.args.look_at == .Some(.Node(95, 4)) && r.args.look_up == .Some(-80.0)
+    assert r.args.circle == .Some((-360.0, .Some(0.5)))
+    let forest = parse("--look-at forest --circle 360 --look-up 80")
+    assert forest.errors.is_empty() && forest.args.look_at == .Some(.Forest)
+    assert forest.args.circle == .Some((360.0, .None)) && forest.args.look_up == .Some(80.0)
+    let off = parse("--look-at 0,64")
+    assert off.args.look_at.is_none() && off.errors == ["--look-at: X,Y must be on the 64x64 map"]
+}
+
+test "walk tests imply walk, default to seed 7 and reject conflicting modes" {
+    for flag in ["--walk-test", "--dig-test", "--portal-test"] {
+        let r = parse(flag)
+        assert r.errors.is_empty() && r.args.walk && r.args.walk_test && r.args.seed == .Some("7")
+        assert r.args.dig_test == (flag != "--walk-test") && r.args.portal_test == (flag == "--portal-test")
+        assert parse("--seed 29 $flag").args.seed == .Some("29")
+        assert parse("$flag --screenshot out.png").errors.is_empty()
+        for other in ["--walk-test", "--dig-test", "--portal-test"] {
+            assert parse("$flag $other").errors.is_empty() == (flag == other)
+        }
+        for mode in ["--headless", "--sim-only --minutes 0", "--bench-frames 1", "--lineup", "--walk-lineup out"] {
+            assert parse("$mode $flag").errors.len() == 1
+            assert parse("$flag $mode").errors.len() == 1
+        }
+    }
+}
+
+test "menus and continue respect the saved world's size" {
+    for page in ["main", "demos", "new", "load", "options"] {
+        assert parse("--menu $page").args.menu == .Some(page.clone())
+    }
+    let empty = parse("--menu save")
+    assert empty.errors.len() == 1 && empty.args.menu.is_none()
+    let r = parse("--menu save --continue --map-size 96 --look-at 99,0")
+    assert r.errors.len() == 1 && r.args.resume && r.args.map_size.is_none()
+    assert r.args.menu == .Some("save") && r.args.look_at == .Some(.Node(99, 0))
+}
+
+test "lineup filters accumulate, and optional arguments leave following flags alone" {
+    let r = parse_args(["--lineup", "--nature", "--kinds", "BAKERY, well", "--kinds", "PigFarm", "--dig-stage", "3, 4", "--debug-parts", "--tune", "--ruins", "--ruins", " WatchTower, ,HALL"])
+    assert r.errors.is_empty()
+    let a = r.args
+    assert a.lineup && a.nature && a.debug_parts
+    assert a.ruins && a.ruin_names == ["watchtower", "hall"] && a.tune == .Some("assets/tune.txt")
+    assert a.kinds == [.Bakery, .Well, .PigFarm] && a.dig_stage == .Some((3, 3))
+    assert parse("--tune art.txt").args.tune == .Some("art.txt")
+    assert parse("--dig-stage 1,1").args.dig_stage == .Some((1, 0))
+    assert parse("--kinds Well --kinds Farm,bad").args.kinds == [.Well]
+}
+
+test "invalid walk and art values leave later options intact" {
+    for line in [
+        "--look-at forest,0", "--look-at 1", "--look-at -1,0", "--look-up NaN", "--look-up -81",
+        "--circle 1,", "--circle -361", "--circle 0,0.49", "--circle 1,31", "--circle 0,1,2",
+        "--circle NaN", "--circle 0,NaN", "--menu invalid", "--kinds Farm,", "--dig-stage 0,1",
+        "--dig-stage 4,1", "--dig-stage 3,5", "--dig-stage 1,0",
+        "--walk-lineup", "--turntable 3", "--turntable 121",
+    ] {
+        let r = parse("$line --stock")
+        assert r.errors.len() == 1 && r.args.stock
+    }
+}
+
+test "turntables select buildings or animals" {
+    let r = parse("--turntable 4 --walk-lineup out --kinds Well")
+    assert r.errors.is_empty() && r.args.walk && r.args.walk_lineup == .Some("out") && r.args.turntable == .Some(4)
+    let line = "--animals --walk-lineup out --turntable 120 --sculpts"
+    let animals = parse(line)
+    assert animals.errors.is_empty() && animals.args.animals && animals.args.sculpts
+    for conflict in ["--ruins", "--nature", "--lineup", "--headless", "--sim-only", "--bench-frames 1", "--screenshot x", "--debug-parts", "--kinds Well"] {
+        assert parse("$line $conflict").errors.len() == 1
+    }
+    for bad in ["--sculpts", "--animals", "--turntable 4", "--turntable 4 --walk-lineup out"] {
+        assert parse(bad).errors.len() == 1
+    }
+}
+
+test "turntables and rehearsals cannot replace each other" {
+    let capture = "--turntable 4 --walk-lineup out --kinds Well"
+    for flag in ["--walk-test", "--dig-test", "--portal-test", "--sim-only", "--bench-frames 1", "--headless", "--lineup", "--screenshot out.png"] {
+        assert !parse("$capture $flag").errors.is_empty()
+        assert !parse("$flag $capture").errors.is_empty()
+    }
+}
+
+test "unimplemented window controls are neither advertised nor accepted" {
+    for flag in ["--visible", "--max-fps"] {
+        assert !HELP.contains(flag)
+        assert parse(flag).complaint().contains("unknown argument")
+    }
+}

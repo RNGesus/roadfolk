@@ -1,0 +1,348 @@
+/// The heads-up display: bars, panels, pictures and text, all into the frame's one `hud` batch.
+namespace native
+
+priv const ROW: scene.Rgba = scene.Rgba { r: 36, g: 31, b: 26, a: 235 }
+priv const HOVER_RING: scene.Rgba = scene.Rgba { r: 255, g: 255, b: 255, a: 204 }
+priv const START_RING: scene.Rgba = scene.Rgba { r: 255, g: 255, b: 102, a: 230 }
+
+// ---------------------------------------------------------------- the whole
+
+/// Everything over the picture while the game is on.
+pub fn Frame.add_hud(mut f: Frame, g: Game, art: Art) {
+    if g.on_foot {
+        f.add_notices(g)
+    } else {
+        f.add_markers(g)
+        if g.show_regions { f.add_regions(g) }
+    }
+    f.add_bars(g, art)
+    if g.palette_open { f.add_palette(g, art) }
+    if g.stock_open { f.add_stock(g, art) }
+    if pin_layout(g) is .Some(p) { f.add_pin(g, p) }
+    if g.office_open { f.add_office(g) } else { f.add_inspector(g) }
+    if site_layout(g) is .Some(p) { f.add_site_panel(g, p) }
+    if g.on_foot { f.add_travel(g) }
+}
+
+priv fn Frame.add_marker(mut f: Frame, at: math.Vec2, r: f32, width: f32, c: scene.Rgba) {
+    push_ring(mut f.shapes, at, r, r, width, c)
+    f.hud.take_shapes(mut f.shapes)
+}
+
+/// Rings on the map: the node under the mouse, where a road starts, and the pinned node.
+priv fn Frame.add_markers(mut f: Frame, g: Game) {
+    let z = g.view.z()
+    let ds = g.view.scale
+    if g.hover is .Some(n) { f.add_marker(g.screen_of(n), 5.0 * z, 1.5 * ds, HOVER_RING) }
+    let start = g.road_start
+    if start.is_none() && g.tool == .Build(.DigSite) && g.hover is .Some(n) { start = g.world.building_gate(.DigSite, n) }
+    if start is .Some(n) { f.add_marker(g.screen_of(n), 7.0 * z, 2.0 * ds, START_RING) }
+    if g.pinned is .Some(n) {
+        let pulse = 1.0 + 0.25 * std.f64.sin(g.time * 4.5).to_f32()
+        f.add_marker(g.screen_of(n), 9.5 * z * pulse, 2.4 * ds, GOLD)
+        f.add_marker(g.screen_of(n), 15.0 * z * pulse, 1.4 * ds, fade(GOLD, 0.58))
+    }
+}
+
+/// A ware's picture with its middle at `(x, y)`, `z` pixels per world pixel.
+priv fn Frame.add_icon(mut f: Frame, art: Art, ware: sim.Ware, x: f32, y: f32, z: f32) {
+    if art.ware(ware) is .Some(i) { f.hud.push_image(i, i.place_pixels(math.Vec2 { x, y: y + 2.5 * z }, z), scene.WHITE) }
+}
+
+// ---------------------------------------------------------------- on foot
+
+/// A name across the picture, and a line under it.
+priv fn Frame.add_banner(mut f: Frame, g: Game, b: walk.Banner) {
+    if b.alpha <= 0.0 { return }
+    let ui = g.view.ui
+    let size = 30.0 * ui
+    let small = 16.0 * ui
+    let w = sized_width(b.text, size)
+    if b.under is .Some(line) { w = std.f32.max(w, sized_width(line, small)) }
+    let middle = g.view.screen_w / 2.0
+    let r = Rect { x: middle - w / 2.0 - 20.0 * ui, y: b.y, w: w + 40.0 * ui, h: (if b.under.is_some() { 64.0 } else { 41.0 }) * ui }
+    fill(mut f.hud, r, fade(PANEL, b.alpha))
+    fill(mut f.hud, Rect { y: r.bottom(), h: std.f32.max(ui, 1.0), ..r }, fade(BUTTON_EDGE, b.alpha))
+    write_sized_centred(mut f.hud, b.text, middle, b.y + 30.0 * ui, size, fade(TEXT, b.alpha))
+    if b.under is .Some(line) { write_sized_centred(mut f.hud, line, middle, b.y + 53.0 * ui, small, fade(DIM, b.alpha)) }
+}
+
+/// The region just entered, the ruin just found, and what E does here.
+priv fn Frame.add_notices(mut f: Frame, g: Game) {
+    let ui = g.view.ui
+    let player: view walk.Walk = g.treks[0].player
+    if player.notice.banner(g.regions, ui) is .Some(b) { f.add_banner(g, b) }
+    if player.found is .Some(found) && found.banner(g.world, ui) is .Some(b) { f.add_banner(g, b) }
+    if player.travel_prompt(g.world, g.treks[0].scene.obstacles, g.view.screen_h) is .Some(b) { f.add_banner(g, b) }
+}
+
+/// The places a portal leads to, and the flash on arriving.
+priv fn Frame.add_travel(mut f: Frame, g: Game) {
+    let v = g.view
+    let screen = Rect { x: 0.0, y: 0.0, w: v.screen_w, h: v.screen_h }
+    let flash = g.treks[0].player.arrival_alpha(g.time.to_f32())
+    if flash > 0.0 { fill(mut f.hud, screen, fade(scene.Rgba { r: 166, g: 240, b: 255 }, flash)) }
+    let .Some(m) = g.treks[0].player.travel_layout(g.world, g.treks[0].scene.obstacles, g.screen_size(), v.ui) else { return }
+    let s = m.scale
+    let r = Rect { x: m.panel.x, y: m.panel.y, w: m.panel.w, h: m.panel.h }
+    fill(mut f.hud, screen, scene.Rgba { r: 8, g: 10, b: 15, a: 82 })
+    fill(mut f.hud, r, PANEL)
+    outline(mut f.hud, r, s, BUTTON_EDGE)
+    write_sized(mut f.hud, "Travel to", r.x + 16.0 * s, r.y + 29.0 * s, 23.0 * s, TEXT)
+    let small = 16.0 * s
+    for row in m.rows {
+        let b = Rect { x: row.rect.x, y: row.rect.y, w: row.rect.w, h: row.rect.h }
+        if row.enabled {
+            button(mut f.hud, b, row.title, false, g.mouse, font_scale(small))
+        } else {
+            write_sized(mut f.hud, row.title, b.x, b.y + 19.0 * s, small, DIM)
+            write_sized(mut f.hud, " (blocked)", b.x + sized_width(row.title, small), b.y + 19.0 * s, small, DIM)
+        }
+    }
+    write_sized(mut f.hud, "Esc  Cancel", r.x + 16.0 * s, r.bottom() - 15.0 * s, small, DIM)
+}
+
+priv fn Frame.add_pin(mut f: Frame, g: Game, p: PinBanner) {
+    let s = g.view.ui
+    fill(mut f.hud, p.rect, PANEL)
+    outline(mut f.hud, p.rect, s, BUTTON_ON)
+    write_within(mut f.hud, g.words.pin, p.rect.x + 10.0 * s, p.rect.center().y, p.clear.x - p.rect.x - 14.0 * s, s, WARN)
+    button(mut f.hud, p.clear, "Clear", false, g.mouse, s)
+}
+
+priv fn Frame.add_site_panel(mut f: Frame, g: Game, p: SitePanel) {
+    let s = g.view.ui
+    fill(mut f.hud, p.rect, PANEL)
+    outline(mut f.hud, p.rect, s, BUTTON_EDGE)
+    button(mut f.hud, p.close, "Close", false, g.mouse, s)
+    for i in 0..g.words.site.len() {
+        let line: view str = g.words.site[i]
+        let c = if i == 0 { TEXT } else if is_warning(line) || line.starts_with("Find more") { WARN } else { DIM }
+        write_within(mut f.hud, line, p.rect.x + 12.0 * s, p.rect.y + (20.0 + i.to_f32() * 22.0) * s, p.rect.w - 24.0 * s, s, c)
+    }
+    if p.post is .Some(r) && g.words.post is .Some(label) { button(mut f.hud, r, label, false, g.mouse, s) }
+}
+
+// ------------------------------------------------------------------ on top
+
+/// Names of the regions where they fit, without covering panels or one another.
+priv fn Frame.add_regions(mut f: Frame, g: Game) {
+    let s = g.view.ui
+    let v = g.view
+    let inset = 8.0 * s
+    let area = Rect { x: inset, y: scene.TOP_BAR * s + inset, w: v.screen_w - 2.0 * inset, h: v.screen_h - (scene.TOP_BAR + scene.BOTTOM_BAR) * s - 2.0 * inset }
+    f.labels.clear()
+    if g.palette_open { f.labels.push(palette_layout(g).rect) }
+    if g.stock_open { f.labels.push(stock_rect(g)) }
+    if g.office_open { f.labels.push(office_layout(g).rect) }
+    if site_layout(g) is .Some(p) { f.labels.push(p.rect) }
+    if pin_layout(g) is .Some(p) { f.labels.push(p.rect) }
+    let gap = 7.0 * s
+    for place in g.regions.all() {
+        let at = g.screen_of(place.anchor)
+        let w = text_width(place.name, s) + 18.0 * s
+        let h = 26.0 * s
+        if !area.has(at) || w > area.w { continue }
+        // Above the anchor, over the spires at the headquarters, or else below it.
+        let lift = if place.kind == .Seat { gap + 70.0 * v.z() } else { gap }
+        let x = std.f32.clamp(at.x - w / 2.0, area.x, area.right() - w)
+        for y in [at.y - lift - h, at.y + gap] {
+            let r = Rect { x, y, w, h }
+            let clash = for o in f.labels { if o.overlaps(r) { break true } } else { false }
+            if clash || r.y < area.y || r.bottom() > area.bottom() { continue }
+            fill(mut f.hud, r, PANEL)
+            fill(mut f.hud, Rect { y: r.bottom() - s, h: s, ..r }, BUTTON_EDGE)
+            write(mut f.hud, place.name, r.x + 9.0 * s, r.center().y, s, TEXT)
+            f.labels.push(r)
+            break
+        }
+    }
+}
+
+priv fn Frame.add_bars(mut f: Frame, g: Game, art: Art) {
+    let s = g.view.ui
+    let w = g.view.screen_w
+    let h = g.view.screen_h
+    let bottom = scene.BOTTOM_BAR * s
+    let line = scene.TOP_BAR * s / 2.0
+    fill(mut f.hud, Rect { x: 0.0, y: 0.0, w, h: scene.TOP_BAR * s }, PANEL)
+    fill(mut f.hud, Rect { x: 0.0, y: h - bottom, w, h: bottom }, PANEL)
+    for b in top_buttons(g, s) { if b.rect.w > 0.0 { button(mut f.hud, b.rect, button_label(b.action, g.on_foot), b.is_on, g.mouse, s) } }
+    let x = w - status_width(g, s) + STATUS_GAP * s - 12.0 * s
+    for i in 0..g.words.status.len() {
+        let text: view str = g.words.status[i]
+        if i < STATUS_WARES.len() { f.add_icon(art, STATUS_WARES[i], x - 10.0 * s, line, 2.0 * s) }
+        write(mut f.hud, text, x, line, s, TEXT)
+        x += text_width(text, s) + STATUS_GAP * s
+    }
+
+    // What just happened or what the tool does, and some figures on the right if there is room.
+    let middle = h - bottom / 2.0
+    let said: view str = if g.has_toast() { g.toast } else { g.words.help }
+    let wide = text_width(g.words.counts, s)
+    if text_width(said, s) + wide + 40.0 * s < w { write(mut f.hud, g.words.counts, w - wide - 10.0 * s, middle, s, DIM) }
+    write_within(mut f.hud, said, 10.0 * s, middle, w - 20.0 * s, s, if g.has_toast() { GOLD } else { TEXT })
+}
+
+priv fn Frame.add_palette(mut f: Frame, g: Game, art: Art) {
+    let p = palette_layout(g)
+    let s = p.s
+    let hq = g.world.hq_size()
+    fill(mut f.hud, p.rect, PANEL)
+    for c in 0..sim.CATEGORIES.len() { write(mut f.hud, sim.CATEGORIES[c].name(), p.rect.x + 10.0 * s, p.headers[c] + 10.0 * s, s, DIM) }
+    for i in 0..p.count {
+        let t = p.tiles[i]
+        let r = t.rect
+        fill(mut f.hud, r, if g.tool == .Build(t.kind) { BUTTON_ON } else if r.has(g.mouse) { BUTTON_HOVER } else { BUTTON })
+        outline(mut f.hud, r, s, BUTTON_EDGE)
+        // The building as large as fits, on the floor of its box.
+        if art.portrait(t.kind, hq) is .Some(image) {
+            let room = math.Vec2 { x: r.w - 16.0 * s, y: r.h - 44.0 * s }
+            f.hud.push_image(image, bake.fit_icon(image.size, math.Vec2 { x: r.x + 8.0 * s, y: r.y + 6.0 * s }, room), scene.WHITE)
+        }
+        write_centred(mut f.hud, t.kind.name(), r.center().x, r.bottom() - 27.0 * s, s, TEXT)
+        f.words.clear()
+        push_price(price(t.kind), mut f.words)
+        write_centred(mut f.hud, f.words, r.center().x, r.bottom() - 11.0 * s, s, DIM)
+    }
+    for i in 0..p.count {
+        let t = p.tiles[i]
+        if t.rect.has(g.mouse) { f.add_lines(g, kind_info(t.kind), p.rect.right() + 8.0 * g.view.ui, t.rect.y) }
+    }
+}
+
+/// "2 wood 3 stone".
+priv fn push_price(cost: sim.Stock, mut out: std.bytes.Bytes) {
+    let wood = cost.at(.Plank)
+    let stone = cost.at(.Stone)
+    if wood > 0 {
+        out.push_u64(wood.to_u64())
+        out.push_str(" wood")
+        if stone > 0 { out.push_str(" ") }
+    }
+    if stone > 0 {
+        out.push_u64(stone.to_u64())
+        out.push_str(" stone")
+    }
+}
+
+priv fn Frame.add_stock(mut f: Frame, g: Game, art: Art) {
+    let s = g.view.ui
+    let r = stock_rect(g)
+    fill(mut f.hud, r, PANEL)
+    let stored = g.world.stored()
+    for i in 0..sim.WARE_COUNT {
+        let row = stock_row(g, i)
+        if i % STOCK_ROWS == 0 {
+            let head = r.y + 20.0 * s
+            write(mut f.hud, "In store (made so far)", row.x, head, s, DIM)
+            write_centred(mut f.hud, "Target", (row.less.x + row.more.right()) / 2.0, head, s, DIM)
+            write(mut f.hud, "Keep all", row.keep.x - 4.0 * s, head, s, DIM)
+        }
+        f.add_stock_row(g, art, row, stored.at(row.ware), s)
+    }
+}
+
+priv fn Frame.add_stock_row(mut f: Frame, g: Game, art: Art, row: StockRow, count: u32, s: f32) {
+    let ware = row.ware
+    let shade = if count > 0 { TEXT } else { DIM }
+    f.add_icon(art, ware, row.x + 6.0 * s, row.y, 2.0 * s)
+    write(mut f.hud, ware.name(), row.x + 20.0 * s, row.y, s, shade)
+    f.words.clear()
+    f.words.push_u64(count.to_u64())
+    write(mut f.hud, f.words, row.x + 136.0 * s - text_width(f.words, s), row.y, s, shade)
+    f.words.clear()
+    f.words.push_str("(")
+    f.words.push_u64(g.world.produced.at(ware).to_u64())
+    f.words.push_str(")")
+    write(mut f.hud, f.words, row.x + 142.0 * s, row.y, s, DIM)
+
+    let kept = g.world.keeps_all(ware)
+    let target = g.world.stock_target.at(ware)
+    f.words.clear()
+    if kept { f.words.push_str("all") } else { f.words.push_u64(target.to_u64()) }
+    write_centred(mut f.hud, f.words, (row.less.right() + row.more.x) / 2.0, row.y, s, if kept { DIM } else { TEXT })
+    if ware.always_kept() {
+        write_centred(mut f.hud, "On", row.keep.center().x, row.y, s, DIM)
+        return
+    }
+    f.add_step(g, row.less, "-", stepped_target(target, -1).is_some(), s)
+    f.add_step(g, row.more, "+", stepped_target(target, 1).is_some(), s)
+    button(mut f.hud, row.keep, if kept { "On" } else { "Off" }, kept, g.mouse, s)
+}
+
+/// A button that changes a stock target, greyed out at the ends.
+priv fn Frame.add_step(mut f: Frame, g: Game, r: Rect, label: [u8], works: bool, s: f32) {
+    if works {
+        button(mut f.hud, r, label, false, g.mouse, s)
+    } else {
+        outline(mut f.hud, r, s, BUTTON)
+        write_centred(mut f.hud, label, r.center().x, r.center().y, s, BUTTON_EDGE)
+    }
+}
+
+priv fn Frame.add_office(mut f: Frame, g: Game) {
+    let s = g.view.ui
+    let p = office_layout(g)
+    let r = p.rect
+    let room = r.w - 24.0 * s
+    let x = r.x + 12.0 * s
+    fill(mut f.hud, r, PANEL)
+    outline(mut f.hud, r, s, BUTTON_EDGE)
+    write(mut f.hud, "Works office - Settlement issue overview", x, r.y + 21.0 * s, s, TEXT)
+    button(mut f.hud, p.close, "Close", false, g.mouse, s)
+    write_within(mut f.hud, g.office_head.0, x, r.y + 47.0 * s, room, s, DIM)
+    write_within(mut f.hud, g.office_head.1, x, r.y + 67.0 * s, room, s, DIM)
+    fill(mut f.hud, Rect { x: r.x + 10.0 * s, y: r.y + 82.0 * s, w: r.w - 20.0 * s, h: std.f32.max(s, 1.0) }, BUTTON_EDGE)
+
+    if p.shown == 0 { write(mut f.hud, "All sites are supplied and roads are flowing cleanly.", x, r.y + 112.0 * s, s, TEXT) }
+    for i in 0..p.shown {
+        let row = p.row(i, s)
+        let lines: view (str, str) = g.office_rows[p.first + i]
+        let is_hot = row.has(g.mouse)
+        fill(mut f.hud, row, if is_hot { BUTTON_HOVER } else { ROW })
+        outline(mut f.hud, row, s, if is_hot { BUTTON_ON } else { BUTTON_EDGE })
+        let is_urgent = g.overview.issues[p.first + i].severity == .High
+        write_within(mut f.hud, lines.0, row.x + 10.0 * s, row.y + 13.0 * s, row.w - 20.0 * s, s, if is_urgent { WARN } else { TEXT })
+        write_within(mut f.hud, lines.1, row.x + 10.0 * s, row.y + 32.0 * s, row.w - 20.0 * s, s, DIM)
+    }
+
+    let foot = r.bottom() - 17.0 * s
+    f.words.clear()
+    if p.pages > 1 {
+        f.words.push_str("Page ")
+        f.words.push_u64(p.page + 1)
+        f.words.push_str("/")
+        f.words.push_u64(p.pages)
+        f.words.push_str(" of ")
+        f.words.push_u64(g.overview.issues.len())
+        f.words.push_str(" issues | ")
+        button(mut f.hud, p.previous, "< Prev", false, g.mouse, s)
+        button(mut f.hud, p.next, "Next >", false, g.mouse, s)
+    }
+    f.words.push_str("Click an issue to go there (Esc closes)")
+    write_within(mut f.hud, f.words, x, foot, if p.pages > 1 { room - 150.0 * s } else { room }, s, DIM)
+}
+
+priv fn is_warning(line: str) -> bool {
+    line.starts_with("Not connected") || line.starts_with("Nothing left") || line.starts_with("Waiting for a worker")
+        || line.starts_with("None in storehouse") || line.starts_with("Delayed:") || line.contains("(stalled)")
+}
+
+/// What is under the mouse.
+priv fn Frame.add_inspector(mut f: Frame, g: Game) {
+    if g.words.inspector.is_empty() { return }
+    let s = g.view.ui
+    f.add_lines(g, g.words.inspector, if g.palette_open { palette_layout(g).rect.right() + 10.0 * s } else { 10.0 * s }, g.view.screen_h)
+}
+
+/// Lines of text on a panel, from `top` down but clear of the bottom bar.
+priv fn Frame.add_lines(mut f: Frame, g: Game, lines: [str], x: f32, top: f32) {
+    let s = g.view.ui
+    let w: f32 = 0.0
+    for l in lines { w = std.f32.max(w, text_width(l, s)) }
+    let h = (lines.len().to_f32() * 20.0 + 12.0) * s
+    let y = std.f32.min(top, g.view.screen_h - (scene.BOTTOM_BAR + 10.0) * s - h)
+    fill(mut f.hud, Rect { x, y, w: w + 20.0 * s, h }, PANEL)
+    for i in 0..lines.len() { write(mut f.hud, lines[i], x + 10.0 * s, y + (16.0 + i.to_f32() * 20.0) * s, s, if is_warning(lines[i]) { WARN } else { TEXT }) }
+}

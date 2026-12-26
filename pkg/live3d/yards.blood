@@ -1,0 +1,1208 @@
+namespace live3d
+
+// Walk-only trade props built from the building kit. The origin is at ground
+// level, with the working side facing -Y. The walk chooses the open spots
+// around a building and turns the geometry into the building's light frame.
+/// Ground-wear tint under a yard cluster (blended softly into the regional grass).
+@derive(Copy, Eq)
+pub enum Wear {
+    Earth
+    StoneDust
+    Soot
+    Garden
+}
+
+pub fn Wear.rgb(this: Wear) -> math.Vec3 {
+    match this {
+        Wear.Earth => math.Vec3.new(178.0 / 255.0, 150.0 / 255.0, 104.0 / 255.0)
+        Wear.StoneDust => math.Vec3.new(184.0 / 255.0, 176.0 / 255.0, 154.0 / 255.0)
+        Wear.Soot => math.Vec3.new(144.0 / 255.0, 126.0 / 255.0, 96.0 / 255.0)
+        Wear.Garden => math.Vec3.new(156.0 / 255.0, 138.0 / 255.0, 94.0 / 255.0)
+    }
+}
+
+/// Every distinct yard prop cluster across the trades.
+@derive(Copy, Eq)
+pub enum Cluster {
+    WoodcutterFirewoodRack
+    WoodcutterSawhorse
+    WoodcutterStumps
+    FisherNetFrame
+    FisherCatch
+    FisherOarsAndReeds
+    BakeryGardenBed
+    BakeryOvenWoodAndBench
+    BakerySupplyBarrels
+    ToolmakerCoalAndIron
+    ToolmakerTimberAndWheel
+    ToolmakerQuenchRack
+    QuarryDressedBlocks
+    QuarryMasonTrestle
+    QuarryStoneSled
+    ForesterNursery
+    ForesterPottingBench
+    ForesterWaterButt
+    SawmillPlanks
+    SawmillLogs
+    SawmillBladeStand
+    HunterGameRack
+    HunterDressingTable
+    HunterPacking
+    WellTrough
+    WellPails
+    WellBarrels
+    FarmSheaves
+    FarmBales
+    FarmGrain
+}
+
+pub const CLUSTERS: [Cluster; 30] = [
+    Cluster.WoodcutterFirewoodRack,
+    Cluster.WoodcutterSawhorse,
+    Cluster.WoodcutterStumps,
+    Cluster.FisherNetFrame,
+    Cluster.FisherCatch,
+    Cluster.FisherOarsAndReeds,
+    Cluster.BakeryGardenBed,
+    Cluster.BakeryOvenWoodAndBench,
+    Cluster.BakerySupplyBarrels,
+    Cluster.ToolmakerCoalAndIron,
+    Cluster.ToolmakerTimberAndWheel,
+    Cluster.ToolmakerQuenchRack,
+    Cluster.QuarryDressedBlocks,
+    Cluster.QuarryMasonTrestle,
+    Cluster.QuarryStoneSled,
+    Cluster.ForesterNursery,
+    Cluster.ForesterPottingBench,
+    Cluster.ForesterWaterButt,
+    Cluster.SawmillPlanks,
+    Cluster.SawmillLogs,
+    Cluster.SawmillBladeStand,
+    Cluster.HunterGameRack,
+    Cluster.HunterDressingTable,
+    Cluster.HunterPacking,
+    Cluster.WellTrough,
+    Cluster.WellPails,
+    Cluster.WellBarrels,
+    Cluster.FarmSheaves,
+    Cluster.FarmBales,
+    Cluster.FarmGrain,
+]
+
+/// Horizontal bounding radius (walk/model units) used for dynamic clearance around roads,
+/// flags, buildings, water, trees, and neighbouring yard clusters.
+pub fn Cluster.radius(this: Cluster) -> f32 {
+    match this {
+        Cluster.WoodcutterFirewoodRack => 3.85
+        Cluster.WoodcutterSawhorse => 3.05
+        Cluster.WoodcutterStumps => 2.50
+        Cluster.FisherNetFrame => 4.35
+        Cluster.FisherCatch => 3.35
+        Cluster.FisherOarsAndReeds => 3.20
+        Cluster.BakeryGardenBed => 4.50
+        Cluster.BakeryOvenWoodAndBench => 2.65
+        Cluster.BakerySupplyBarrels => 2.60
+        Cluster.ToolmakerCoalAndIron => 2.85
+        Cluster.ToolmakerTimberAndWheel => 2.80
+        Cluster.ToolmakerQuenchRack => 2.50
+        Cluster.QuarryDressedBlocks => 3.85
+        Cluster.QuarryMasonTrestle => 3.50
+        Cluster.QuarryStoneSled => 3.35
+        Cluster.ForesterNursery => 3.65
+        Cluster.ForesterPottingBench => 2.95
+        Cluster.ForesterWaterButt => 2.50
+        Cluster.SawmillPlanks => 4.05
+        Cluster.SawmillLogs => 3.70
+        Cluster.SawmillBladeStand => 2.55
+        Cluster.HunterGameRack => 3.55
+        Cluster.HunterDressingTable => 2.85
+        Cluster.HunterPacking => 2.40
+        Cluster.WellTrough => 3.45
+        Cluster.WellPails => 2.85
+        Cluster.WellBarrels => 2.65
+        Cluster.FarmSheaves => 3.45
+        Cluster.FarmBales => 3.55
+        Cluster.FarmGrain => 2.80
+    }
+}
+
+/// Ground-wear patch style, radius, and peak blend strength under this cluster.
+pub fn Cluster.wear(this: Cluster) -> (Wear, f32, f32) {
+    match this {
+        Cluster.WoodcutterFirewoodRack => (Wear.Earth, 4.2, 0.72)
+        Cluster.WoodcutterSawhorse => (Wear.Earth, 4.4, 0.85)
+        Cluster.WoodcutterStumps => (Wear.Earth, 2.9, 0.62)
+        Cluster.FisherNetFrame => (Wear.Earth, 4.8, 0.76)
+        Cluster.FisherCatch => (Wear.Earth, 4.4, 0.84)
+        Cluster.FisherOarsAndReeds => (Wear.Earth, 3.4, 0.64)
+        Cluster.BakeryGardenBed => (Wear.Garden, 4.6, 0.64)
+        Cluster.BakeryOvenWoodAndBench => (Wear.Earth, 3.4, 0.74)
+        Cluster.BakerySupplyBarrels => (Wear.Earth, 3.3, 0.72)
+        Cluster.ToolmakerCoalAndIron => (Wear.Soot, 3.6, 0.76)
+        Cluster.ToolmakerTimberAndWheel => (Wear.Earth, 3.5, 0.72)
+        Cluster.ToolmakerQuenchRack => (Wear.Soot, 3.0, 0.65)
+        Cluster.QuarryDressedBlocks => (Wear.StoneDust, 5.2, 0.88)
+        Cluster.QuarryMasonTrestle => (Wear.StoneDust, 4.4, 0.84)
+        Cluster.QuarryStoneSled => (Wear.StoneDust, 4.4, 0.82)
+        Cluster.ForesterNursery => (Wear.Garden, 4.40, 0.79)
+        Cluster.ForesterPottingBench => (Wear.Garden, 3.70, 0.72)
+        Cluster.ForesterWaterButt => (Wear.Earth, 3.25, 0.65)
+        Cluster.SawmillPlanks => (Wear.Earth, 4.80, 0.80)
+        Cluster.SawmillLogs => (Wear.Earth, 4.45, 0.82)
+        Cluster.SawmillBladeStand => (Wear.Earth, 3.30, 0.74)
+        Cluster.HunterGameRack => (Wear.Earth, 4.30, 0.82)
+        Cluster.HunterDressingTable => (Wear.Earth, 3.60, 0.74)
+        Cluster.HunterPacking => (Wear.Earth, 3.15, 0.68)
+        Cluster.WellTrough => (Wear.Earth, 4.20, 0.78)
+        Cluster.WellPails => (Wear.Earth, 3.60, 0.78)
+        Cluster.WellBarrels => (Wear.Earth, 3.40, 0.71)
+        Cluster.FarmSheaves => (Wear.Earth, 4.20, 0.80)
+        Cluster.FarmBales => (Wear.Earth, 4.30, 0.72)
+        Cluster.FarmGrain => (Wear.Earth, 3.55, 0.75)
+    }
+}
+
+/// Build the 3D mesh for this cluster in local coordinates (centred near `(0, 0)`).
+pub fn Cluster.build(this: Cluster) -> Geo {
+    match this {
+        Cluster.WoodcutterFirewoodRack => woodcutter_firewood_rack()
+        Cluster.WoodcutterSawhorse => woodcutter_sawhorse()
+        Cluster.WoodcutterStumps => woodcutter_stumps()
+        Cluster.FisherNetFrame => fisher_net_frame()
+        Cluster.FisherCatch => fisher_catch_cluster()
+        Cluster.FisherOarsAndReeds => fisher_oars_and_reeds()
+        Cluster.BakeryGardenBed => bakery_garden_bed()
+        Cluster.BakeryOvenWoodAndBench => bakery_oven_wood_and_bench()
+        Cluster.BakerySupplyBarrels => bakery_supply_barrels()
+        Cluster.ToolmakerCoalAndIron => toolmaker_coal_and_iron()
+        Cluster.ToolmakerTimberAndWheel => toolmaker_timber_and_wheel()
+        Cluster.ToolmakerQuenchRack => toolmaker_quench_rack()
+        Cluster.QuarryDressedBlocks => quarry_dressed_blocks()
+        Cluster.QuarryMasonTrestle => quarry_mason_trestle()
+        Cluster.QuarryStoneSled => quarry_stone_sled()
+        Cluster.ForesterNursery => forester_nursery()
+        Cluster.ForesterPottingBench => forester_potting_bench()
+        Cluster.ForesterWaterButt => forester_water_butt()
+        Cluster.SawmillPlanks => sawmill_planks()
+        Cluster.SawmillLogs => sawmill_logs()
+        Cluster.SawmillBladeStand => sawmill_blade_stand()
+        Cluster.HunterGameRack => hunter_game_rack()
+        Cluster.HunterDressingTable => hunter_dressing_table()
+        Cluster.HunterPacking => hunter_packing()
+        Cluster.WellTrough => well_trough()
+        Cluster.WellPails => well_pails()
+        Cluster.WellBarrels => well_barrels()
+        Cluster.FarmSheaves => farm_sheaves()
+        Cluster.FarmBales => farm_bales()
+        Cluster.FarmGrain => farm_grain()
+    }
+}
+
+/// Bury the ends of posts and skirts a little on slopes.
+priv const YARDS_FOOT: f32 = -0.32
+
+// ------------------------------------------------------------------ Woodcutter
+/// Stagger the courses so each log rests in the gap between two below.
+priv fn stacked_logs(mut g: Geo, mut rng: Rng, base: math.Vec3, count: u64, radius: f32, depth: f32) {
+    for row in 0..4 {
+        let n: u64 = count - row % 2
+        for i in 0..n {
+            let x: f32 = (2.0 * i.to_f32() + 1.0 - n.to_f32()) * radius
+            let z: f32 = (1.0 + 1.70 * row.to_f32()) * radius
+            let at = base.add(math.Vec3.new(x, rng.range(-0.09, 0.09), z))
+            let half = math.Vec3.Y.scale((depth * 0.5))
+            let shade = rng.range(0.82, 1.0)
+            rod(mut g, Mat.Bark, Mat.Endgrain, shade, at.sub(half), at.add(half), radius, 10)
+        }
+    }
+}
+
+priv fn woodcutter_firewood_rack() -> Geo {
+    let g = Geo.new()
+    let rng = Rng.new(0x0070_0101)
+    let half_w: f32 = 2.85
+    let half_d: f32 = 0.88
+    let post_h: f32 = 3.75
+    // Two heavy bottom oak runners keeping the firewood off damp ground.
+    for y in [-half_d + 0.18, half_d - 0.18] {
+        block(mut g, Mat.Oak, 0.90, math.Vec3.new(-half_w - 0.22, y - 0.18, YARDS_FOOT), math.Vec3.new(half_w + 0.22, y + 0.18, 0.30), 0.06)
+    }
+    // Paired upright oak end-posts and cross-ties on both ends.
+    for x in [-half_w, half_w] {
+        for y in [-half_d, half_d] {
+            let s = jitter(mut rng, 0.05)
+            block(mut g, Mat.Oak, s, math.Vec3.new(x - 0.20, y - 0.20, YARDS_FOOT), math.Vec3.new(x + 0.20, y + 0.20, post_h), 0.06)
+        }
+        for z in [1.15f32, 2.95] {
+            block(mut g, Mat.Oak, 0.92, math.Vec3.new(x - 0.14, -half_d - 0.12, z - 0.14), math.Vec3.new(x + 0.14, half_d + 0.12, z + 0.14), 0.05)
+        }
+    }
+    stacked_logs(mut g, mut rng, math.Vec3.new(0.0, 0.0, 0.30), 6, 0.435, 1.86)
+    // One cut log resting out front (-y) + grass tufts at post bases.
+    rod(mut g, Mat.Bark, Mat.Endgrain, 0.94, math.Vec3.new(-1.55, -1.25, 0.28), math.Vec3.new(-0.25, -1.38, 0.28), 0.28, 8)
+    tuft_ring(mut g, mut rng, [math.Vec2.new(-2.55, -0.88), math.Vec2.new(2.88, 0.85), math.Vec2.new(0.15, 1.15)])
+    g
+}
+
+priv fn woodcutter_sawhorse() -> Geo {
+    let g = Geo.new()
+    let rng = Rng.new(0x0070_0102)
+    for x in [-1.40f32, 1.40] {
+        for side in [-1.0f32, 1.0] {
+            let foot = math.Vec3.new(x, 0.45 + side * 1.14, -0.18)
+            let tip = math.Vec3.new(x, 0.45 - side * 0.96, 3.04)
+            strut(mut g, Mat.Oak, foot, tip, math.Vec3.X, 0.36)
+        }
+    }
+    block(mut g, Mat.Oak, 0.94, math.Vec3.new(-1.6, 0.27, 1.32), math.Vec3.new(1.6, 0.63, 1.68), 0.06)
+    rod(mut g, Mat.Bark, Mat.Endgrain, 0.96, math.Vec3.new(-2.52, 0.45, 3.0), math.Vec3.new(2.52, 0.45, 3.0), 0.62, 10)
+    // Two rounds support the third.
+    rod(mut g, Mat.Bark, Mat.Endgrain, 0.94, math.Vec3.new(0.45, -1.25, 0.42), math.Vec3.new(1.78, -1.25, 0.42), 0.44, 9)
+    rod(mut g, Mat.Bark, Mat.Endgrain, 0.98, math.Vec3.new(1.38, -0.38, 0.40), math.Vec3.new(2.58, -0.38, 0.40), 0.41, 9)
+    rod(mut g, Mat.Bark, Mat.Endgrain, 0.92, math.Vec3.new(0.92, -0.82, 1.04), math.Vec3.new(2.12, -0.82, 1.04), 0.38, 9)
+    // Neat low pair of cut billets on the front-left.
+    rod(mut g, Mat.Bark, Mat.Endgrain, 0.92, math.Vec3.new(-2.05, -1.08, 0.26), math.Vec3.new(-0.88, -1.12, 0.26), 0.26, 8)
+    rod(mut g, Mat.Bark, Mat.Endgrain, 0.96, math.Vec3.new(-1.92, -1.56, 0.25), math.Vec3.new(-0.82, -1.58, 0.25), 0.25, 8)
+    tuft_ring(mut g, mut rng, [math.Vec2.new(-2.05, 1.05), math.Vec2.new(2.18, 0.65)])
+    g
+}
+
+priv fn woodcutter_stumps() -> Geo {
+    let g = Geo.new()
+    let rng = Rng.new(0x0070_0103)
+    stump(mut g, mut rng, math.Vec2.new(-0.72, 0.20), 0.72, 1.18)
+    stump(mut g, mut rng, math.Vec2.new(0.82, -0.45), 0.56, 0.86)
+    for i in 0..3 {
+        let y: f32 = 0.28 + i.to_f32() * 0.42
+        rod(mut g, Mat.Bark, Mat.Endgrain, 0.94, math.Vec3.new(0.15, y, 0.22), math.Vec3.new(1.56, y + 0.06, 0.22), 0.22, 8)
+    }
+    for i in 0..2 {
+        let y: f32 = 0.48 + i.to_f32() * 0.42
+        rod(mut g, Mat.Bark, Mat.Endgrain, 0.96, math.Vec3.new(0.24, y, 0.58), math.Vec3.new(1.50, y + 0.04, 0.58), 0.20, 8)
+    }
+    tuft_ring(mut g, mut rng, [math.Vec2.new(-1.42, -0.25), math.Vec2.new(-0.45, 1.08), math.Vec2.new(1.48, -0.78)])
+    g
+}
+
+// ------------------------------------------------------------------ Fisher
+priv fn fisher_net_frame() -> Geo {
+    let g = Geo.new()
+    let rng = Rng.new(0x00F1_5A01)
+    let half_w: f32 = 3.15
+    let top_z: f32 = 6.35
+    // Two tall braced oak A-frame uprights + heavy top crossbar extending past the posts.
+    for x in [-half_w, half_w] {
+        rod(mut g, Mat.Oak, Mat.Plank, jitter(mut rng, 0.05), math.Vec3.new(x, 0.0, YARDS_FOOT), math.Vec3.new(x, 0.0, top_z + 0.55), 0.34, 8)
+        strut(mut g, Mat.Oak, math.Vec3.new(x, -1.48, -0.18), math.Vec3.new(x, -0.08, 4.15), math.Vec3.X, 0.40)
+        strut(mut g, Mat.Oak, math.Vec3.new(x, 1.48, -0.18), math.Vec3.new(x, 0.08, 4.15), math.Vec3.X, 0.40)
+        let s = x.signum()
+        strut(mut g, Mat.Oak, math.Vec3.new(x + s * 1.05, 0.0, -0.18), math.Vec3.new(x + s * 0.08, 0.0, 3.65), math.Vec3.Y, 0.28)
+    }
+    rod(mut g, Mat.Oak, Mat.Plank, 0.96, math.Vec3.new(-half_w - 0.80, 0.0, top_z), math.Vec3.new(half_w + 0.80, 0.0, top_z), 0.26, 8)
+    // Let the middle sag and curl the lower edge back under the beam.
+    let (cols, rows) = (8u64, 4u64)
+    let net_w: f32 = half_w * 1.80
+    for j in 0..=rows {
+        for i in 0..cols {
+            rope(mut g, Mat.Sack, fisher_net_frame_at(i, j, top_z, cols, rows, net_w), fisher_net_frame_at(i + 1, j, top_z, cols, rows, net_w), 0.12)
+        }
+    }
+    for i in 0..=cols {
+        for j in 0..rows {
+            rope(mut g, Mat.Sack, fisher_net_frame_at(i, j, top_z, cols, rows, net_w), fisher_net_frame_at(i, j + 1, top_z, cols, rows, net_w), 0.12)
+        }
+    }
+    // Bind the corners of the net to the beam.
+    for i in [0u64, 1, cols - 1, cols] {
+        let p = fisher_net_frame_at(i, 0, top_z, cols, rows, net_w).add(math.Vec3.Y.scale(0.20))
+        lathe(mut g, Mat.Sack, 0.92, p, math.Vec3.X, [(0.25, -0.15), (0.36, -0.12), (0.36, 0.12), (0.25, 0.15)], 8)
+    }
+    tuft_ring(mut g, mut rng, [math.Vec2.new(-3.15, -0.95), math.Vec2.new(3.10, 0.85)])
+    g
+}
+
+priv fn fisher_catch_cluster() -> Geo {
+    let g = Geo.new()
+    let rng = Rng.new(0x00F1_5A02)
+    barrel(mut g, mut rng, math.Vec3.new(-1.55, 0.58, -0.06), 0.98, 2.28, Mat.Plank)
+    barrel(mut g, mut rng, math.Vec3.new(-0.30, 1.15, -0.06), 0.92, 2.10, Mat.Water)
+    crate_box(mut g, mut rng, math.Vec3.new(-0.62, -0.58, -0.05), unit3(math.Vec3.new(0.95, -0.28, 0.0)), 1.80)
+    creel_basket(mut g, mut rng, math.Vec3.new(1.25, 0.55, -0.05), 0.92, 1.78)
+    // Low plank duckboard pallet out front-right (-y) holding a thick coiled hemp rope.
+    let pc = math.Vec2.new(1.38, -1.02)
+    for y in [-0.74f32, 0.74] {
+        block(mut g, Mat.Oak, 0.90, math.Vec3.new(pc.x - 1.22, pc.y + y - 0.14, YARDS_FOOT), math.Vec3.new(pc.x + 1.22, pc.y + y + 0.14, 0.22), 0.04)
+    }
+    for i in 0..4 {
+        let y: f32 = pc.y - 0.82 + i.to_f32() * 0.54
+        let s = jitter(mut rng, 0.08)
+        block(mut g, Mat.Plank, s, math.Vec3.new(pc.x - 1.28, y - 0.22, 0.20), math.Vec3.new(pc.x + 1.28, y + 0.22, 0.40), 0.04)
+    }
+    rope_coil(mut g, math.Vec3.new(pc.x, pc.y, 0.40), 0.82)
+    tuft_ring(mut g, mut rng, [math.Vec2.new(-2.22, -0.78), math.Vec2.new(2.30, 1.02)])
+    g
+}
+
+priv fn fisher_oars_and_reeds() -> Geo {
+    let g = Geo.new()
+    let rng = Rng.new(0x00F1_5A03)
+    // Rest both shafts against the rim of the mooring post.
+    let post = math.Vec3.new(-0.84, 0.85, 3.10)
+    rod(mut g, Mat.Oak, Mat.Plank, 0.92, post.truncate().extend(YARDS_FOOT), post, 0.36, 8)
+    rope_coil(mut g, post.truncate().extend(2.08), 0.48)
+    oar(mut g, math.Vec3.new(-1.97, -1.70, 0.12), post.add(math.Vec3.new(-0.49, -0.10, 0.0)), 5.515)
+    oar(mut g, math.Vec3.new(-1.02, -2.07, 0.12), post.add(math.Vec3.new(0.41, -0.28, 0.0)), 5.20)
+    // Wide muted woven catch basket and full-scale oak barrel beside the post.
+    creel_basket(mut g, mut rng, math.Vec3.new(0.36, -0.32, -0.05), 1.02, 1.54)
+    barrel(mut g, mut rng, math.Vec3.new(1.75, 0.12, -0.06), 0.94, 2.15, Mat.Plank)
+    tuft_ring(mut g, mut rng, [math.Vec2.new(2.05, -0.88), math.Vec2.new(1.45, -1.12), math.Vec2.new(-1.75, 0.95)])
+    g
+}
+
+// ------------------------------------------------------------------ Bakery
+priv fn bakery_garden_bed() -> Geo {
+    let g = Geo.new()
+    let rng = Rng.new(0x00BA_4E01)
+    let (hx, hy, wall_h) = (2.82f32, 2.05f32, 0.96f32)
+    // Raised warm plank walls on four sides.
+    block(mut g, Mat.Plank, 0.98, math.Vec3.new(-hx, -hy, YARDS_FOOT), math.Vec3.new(hx, -hy + 0.30, wall_h), 0.05)
+    block(mut g, Mat.Plank, 0.92, math.Vec3.new(-hx, hy - 0.30, YARDS_FOOT), math.Vec3.new(hx, hy, wall_h), 0.05)
+    block(mut g, Mat.Plank, 0.90, math.Vec3.new(-hx, -hy + 0.28, YARDS_FOOT), math.Vec3.new(-hx + 0.30, hy - 0.28, wall_h), 0.05)
+    block(mut g, Mat.Plank, 0.96, math.Vec3.new(hx - 0.30, -hy + 0.28, YARDS_FOOT), math.Vec3.new(hx, hy - 0.28, wall_h), 0.05)
+    for sx in [-1.0f32, 1.0] {
+        for sy in [-1.0f32, 1.0] {
+            block(
+                mut g,
+                Mat.Oak,
+                jitter(mut rng, 0.05),
+                math.Vec3.new(sx * hx - 0.22, sy * hy - 0.22, YARDS_FOOT),
+                math.Vec3.new(sx * hx + 0.22, sy * hy + 0.22, wall_h + 0.24),
+                0.05,
+            )
+        }
+    }
+    // Dark tilled soil fill with three subtle raised planting ridges.
+    let soil_z: f32 = wall_h - 0.12
+    block(mut g, Mat.Soil, 0.96, math.Vec3.new(-hx + 0.26, -hy + 0.26, 0.0), math.Vec3.new(hx - 0.26, hy - 0.26, soil_z), 0.08)
+    for row in 0..3 {
+        let y: f32 = -1.18 + row.to_f32() * 1.18
+        block(mut g, Mat.Soil, 0.88, math.Vec3.new(-hx + 0.42, y - 0.32, soil_z - 0.05), math.Vec3.new(hx - 0.42, y + 0.32, soil_z + 0.18), 0.08)
+    }
+    for row in 0..3 {
+        let y: f32 = -1.18 + row.to_f32() * 1.18
+        for col in 0..4 {
+            let x: f32 = -1.84 + col.to_f32() * 1.22 + rng.range(-0.07, 0.07)
+            let at = math.Vec3.new(x, y + rng.range(-0.06, 0.06), soil_z + 0.14)
+            if row == 0 || (row == 1 && col % 2 == 0) {
+                cabbage(mut g, mut rng, at, 0.67)
+            } else {
+                herb_tuft(mut g, mut rng, at, 1.16)
+            }
+        }
+    }
+    // Leave the two sides facing the bench open.
+    let fx: f32 = hx + 0.44
+    let fy: f32 = hy + 0.44
+    fence(mut g, mut rng, math.Vec3.new(-hx - 0.05, fy, YARDS_FOOT * 0.5), math.Vec3.new(fx, fy, YARDS_FOOT * 0.5), 2.62)
+    fence(mut g, mut rng, math.Vec3.new(fx, fy, YARDS_FOOT * 0.5), math.Vec3.new(fx, -hy - 0.05, YARDS_FOOT * 0.5), 2.62)
+    tuft_ring(mut g, mut rng, [math.Vec2.new(-hx - 0.12, -hy - 0.16), math.Vec2.new(0.0, -hy - 0.34)])
+    g
+}
+
+priv fn bakery_oven_wood_and_bench() -> Geo {
+    let g = Geo.new()
+    let rng = Rng.new(0x00BA_4E02)
+    // Offset the bench to leave the cut ends visible beside the seat.
+    for x in [-1.93f32, 1.17] {
+        for y in [0.39f32, 1.26] {
+            block(mut g, Mat.Oak, 0.92, math.Vec3.new(x - 0.14, y - 0.14, YARDS_FOOT), math.Vec3.new(x + 0.14, y + 0.14, 2.88), 0.05)
+        }
+    }
+    block(mut g, Mat.Oak, 0.88, math.Vec3.new(-2.02, 0.28, YARDS_FOOT), math.Vec3.new(1.25, 1.34, 0.24), 0.04)
+    stacked_logs(mut g, mut rng, math.Vec3.new(-0.38, 0.80, 0.24), 4, 0.34, 1.30)
+    bench(mut g, mut rng, math.Vec3.new(0.32, -0.97, -0.05), math.Vec3.X, 3.42, 1.04, 1.45)
+    // Leave the left end clear so the wood rack reads behind the loaves.
+    block(mut g, Mat.Plank, 1.08, math.Vec3.new(0.06, -1.50, 1.40), math.Vec3.new(1.94, -0.44, 1.53), 0.04)
+    for x in [0.46f32, 1.02, 1.58] {
+        loaf(mut g, mut rng, Mat.Bread, math.Vec3.new(x, -0.97, 1.53), math.Vec3.new(0.17, 1.0, 0.0), 1.00, 0.28)
+    }
+    tuft_ring(mut g, mut rng, [math.Vec2.new(-1.37, -0.35), math.Vec2.new(1.50, 0.45)])
+    g
+}
+
+priv fn bakery_supply_barrels() -> Geo {
+    let g = Geo.new()
+    let rng = Rng.new(0x00BA_4E03)
+    barrel(mut g, mut rng, math.Vec3.new(-1.12, 0.25, -0.06), 0.94, 2.22, Mat.Plank)
+    barrel(mut g, mut rng, math.Vec3.new(-0.08, 1.00, -0.06), 0.88, 2.05, Mat.Water)
+    crate_box(mut g, mut rng, math.Vec3.new(0.98, -0.18, -0.05), unit3(math.Vec3.new(0.92, 0.38, 0.0)), 1.65)
+    sack(mut g, mut rng, math.Vec3.new(-0.62, -0.92, -0.04), 0.68, 1.75)
+    tuft_ring(mut g, mut rng, [math.Vec2.new(-1.72, -0.62), math.Vec2.new(1.65, 0.72), math.Vec2.new(0.48, -1.22)])
+    g
+}
+
+// ------------------------------------------------------------------ Toolmaker
+priv fn toolmaker_coal_and_iron() -> Geo {
+    let g = Geo.new()
+    let rng = Rng.new(0x0070_0111)
+    let bc = math.Vec2.new(-0.82, 0.72)
+    let (bx, by, bh) = (1.22f32, 0.98f32, 1.56f32)
+    block(mut g, Mat.Plank, 0.96, math.Vec3.new(bc.x - bx, bc.y + by - 0.18, YARDS_FOOT), math.Vec3.new(bc.x + bx, bc.y + by, bh), 0.05)
+    block(mut g, Mat.Plank, 1.00, math.Vec3.new(bc.x - bx, bc.y - by, YARDS_FOOT), math.Vec3.new(bc.x + bx, bc.y - by + 0.18, bh * 0.90), 0.05)
+    block(mut g, Mat.Plank, 0.94, math.Vec3.new(bc.x - bx, bc.y - by + 0.16, YARDS_FOOT), math.Vec3.new(bc.x - bx + 0.18, bc.y + by - 0.16, bh), 0.05)
+    block(mut g, Mat.Plank, 0.98, math.Vec3.new(bc.x + bx - 0.18, bc.y - by + 0.16, YARDS_FOOT), math.Vec3.new(bc.x + bx, bc.y + by - 0.16, bh), 0.05)
+    for sx in [-1.0f32, 1.0] {
+        for sy in [-1.0f32, 1.0] {
+            block(
+                mut g,
+                Mat.Oak,
+                0.92,
+                math.Vec3.new(bc.x + sx * bx - 0.15, bc.y + sy * by - 0.15, YARDS_FOOT),
+                math.Vec3.new(bc.x + sx * bx + 0.15, bc.y + sy * by + 0.15, bh + 0.22),
+                0.05,
+            )
+        }
+    }
+    block(mut g, Mat.CoalRock, 0.95, math.Vec3.new(bc.x - bx + 0.16, bc.y - by + 0.16, 0.0), math.Vec3.new(bc.x + bx - 0.16, bc.y + by - 0.16, bh - 0.12), 0.08)
+    for k in 0..14 {
+        let a: f32 = k.to_f32() * 2.39996
+        let r: f32 = (k.to_f32() / 14.0).sqrt() * 0.72
+        let p = math.Vec3.new(bc.x + a.cos() * r * bx * 0.85, bc.y + a.sin() * r * by * 0.85, bh - 0.10 + (1.0 - r) * 0.68)
+        let sz = math.Vec3.new(rng.range(0.40, 0.64), rng.range(0.36, 0.58), rng.range(0.34, 0.54))
+        let turn = rng.range(0.0, std.f32.TAU)
+        stone(mut g, mut rng, Mat.CoalRock, p, sz, turn)
+    }
+    barrel(mut g, mut rng, math.Vec3.new(1.32, 0.68, -0.06), 0.90, 2.12, Mat.Water)
+    let tc = math.Vec3.new(0.67, -1.12, -0.05)
+    bench(mut g, mut rng, tc, math.Vec3.X, 2.95, 1.12, 1.54)
+    let top_z: f32 = 1.48
+    for layer in 0..3 {
+        let count: u64 = 4 - layer
+        for i in 0..count {
+            let x: f32 = tc.x - 1.18 + (i.to_f32() + layer.to_f32() * 0.5) * 0.42
+            let o = math.Vec3.new(x, tc.y - 0.42, top_z + layer.to_f32() * 0.28)
+            let mat = if (layer + i) % 2 == 0 { Mat.Steel } else { Mat.Iron }
+            cuboid(mut g, mat, jitter(mut rng, 0.06), o, math.Vec3.X.scale(0.34), math.Vec3.Y.scale(0.86), math.Vec3.Z.scale(0.26), 0.04)
+        }
+    }
+    hammer(mut g, tc.add(math.Vec3.new(0.95, -0.48, 1.76)), math.Vec3.Y, math.Vec3.X, 0.87)
+    tuft_ring(mut g, mut rng, [math.Vec2.new(-1.85, -0.45), math.Vec2.new(1.85, -0.55)])
+    g
+}
+
+priv fn toolmaker_timber_and_wheel() -> Geo {
+    let g = Geo.new()
+    let rng = Rng.new(0x0070_0112)
+    // Space the courses with thin battens to let air through the stack.
+    let sc = math.Vec2.new(-1.02, 0.53)
+    let dir = math.Vec2.X
+    let across = math.Vec2.new(-dir.y, dir.x)
+    let len: f32 = 2.67
+    for end in [-1.05f32, 1.05] {
+        let o = sc.add(dir.scale(end)).sub(across.scale(0.88)).extend(YARDS_FOOT * 0.5)
+        cuboid(mut g, Mat.Oak, 0.88, o, across.scale(1.76).extend(0.0), dir.scale(0.26).extend(0.0), math.Vec3.Z.scale((0.28 - YARDS_FOOT * 0.5)), 0.04)
+    }
+    for layer in 0..4 {
+        let z: f32 = 0.28 + layer.to_f32() * 0.32
+        for b in 0..3 {
+            let off: f32 = (b.to_f32() - 1.0) * 0.56
+            let jitter_l = rng.range(-0.14, 0.14)
+            let o = sc.sub(dir.scale((len * 0.5 + jitter_l))).add(across.scale((off - 0.22))).extend(z)
+            let shade = jitter(mut rng, 0.09)
+            cuboid(mut g, Mat.Plank, shade, o, dir.scale(len).extend(0.0), across.scale(0.44).extend(0.0), math.Vec3.Z.scale(0.20), 0.04)
+        }
+        if layer < 3 {
+            for end in [-0.95f32, 0.95] {
+                let o = sc.add(dir.scale(end)).sub(across.scale(0.82)).extend(z + 0.20)
+                cuboid(mut g, Mat.DarkWood, 0.9, o, across.scale(1.64).extend(0.0), dir.scale(0.14).extend(0.0), math.Vec3.Z.scale(0.12), 0.02)
+            }
+        }
+    }
+    // Tip the upper rim against a stout post beside the crate.
+    block(mut g, Mat.Oak, 1.0, math.Vec3.new(0.66, -0.57, YARDS_FOOT), math.Vec3.new(1.06, -0.17, 3.10), 0.05)
+    crate_box(mut g, mut rng, math.Vec3.new(1.74, 0.35, -0.05), math.Vec3.X, 1.34)
+    let wheel_axis = unit3(math.Vec3.new(0.0, -1.0, 0.27))
+    wheel(mut g, mut rng, math.Vec3.new(1.19, -1.04, 1.28), wheel_axis, 1.23, 0.32, 8)
+    tuft_ring(mut g, mut rng, [math.Vec2.new(-1.92, 0.65), math.Vec2.new(1.98, 0.15)])
+    g
+}
+
+priv fn toolmaker_quench_rack() -> Geo {
+    let g = Geo.new()
+    let rng = Rng.new(0x0070_0113)
+    trough(mut g, mut rng, math.Vec3.new(-0.35, -0.15, -0.05), math.Vec3.X, 2.55, 1.04, 1.12, Mat.Water)
+    barrel(mut g, mut rng, math.Vec3.new(1.30, 0.40, -0.06), 0.82, 1.92, Mat.Plank)
+    crate_box(mut g, mut rng, math.Vec3.new(0.92, -0.92, -0.05), math.Vec3.X, 1.38)
+    tuft_ring(mut g, mut rng, [math.Vec2.new(-1.62, 0.45), math.Vec2.new(1.58, -0.45)])
+    g
+}
+
+// ------------------------------------------------------------------ Quarry
+priv fn quarry_dressed_blocks() -> Geo {
+    let g = Geo.new()
+    let rng = Rng.new(0x000A_4401)
+    // Heavy oak timber rollers + cross skid beams keeping the cut stone off the ground.
+    for x in [-1.72f32, 0.0, 1.72] {
+        rod(mut g, Mat.Oak, Mat.Plank, 0.90, math.Vec3.new(x, -1.55, 0.30), math.Vec3.new(x, 1.55, 0.30), 0.32, 8)
+    }
+    block(mut g, Mat.Oak, 0.92, math.Vec3.new(-2.25, -1.25, 0.48), math.Vec3.new(2.25, -0.80, 0.78), 0.06)
+    block(mut g, Mat.Oak, 0.94, math.Vec3.new(-2.25, 0.80, 0.48), math.Vec3.new(2.25, 1.25, 0.78), 0.06)
+    // Step each course in by half a block.
+    let base_z: f32 = 0.76
+    for ix in [-1i32, 0, 1] {
+        for iy in [-0.72f32, 0.72] {
+            let at = math.Vec3.new(ix.to_f32() * 1.42, iy, base_z)
+            let turn = rng.range(-0.05, 0.05)
+            stone(mut g, mut rng, Mat.Rock, at, math.Vec3.new(1.36, 1.30, 1.12), turn)
+        }
+    }
+    for ix in [-0.74f32, 0.74] {
+        for iy in [-0.64f32, 0.64] {
+            let at = math.Vec3.new(ix, iy, base_z + 1.10)
+            let turn = rng.range(-0.06, 0.06)
+            stone(mut g, mut rng, Mat.Granite, at, math.Vec3.new(1.34, 1.22, 1.06), turn)
+        }
+    }
+    stone(mut g, mut rng, Mat.Rock, math.Vec3.new(-0.54, 0.02, base_z + 2.14), math.Vec3.new(1.34, 1.24, 1.02), 0.06)
+    stone(mut g, mut rng, Mat.Granite, math.Vec3.new(0.80, -0.05, base_z + 2.14), math.Vec3.new(1.18, 1.18, 0.96), -0.07)
+    for (x, y, size) in [
+        (2.48f32, -0.80f32, math.Vec3.new(1.50f32, 1.32f32, 1.45f32)),
+        (1.96, -1.83, math.Vec3.new(1.12, 1.02, 0.94)),
+        (0.97, -2.16, math.Vec3.new(0.86, 0.74, 0.63)),
+    ] {
+        let rock = Boulder { at: math.Vec3.new(x, y, -0.10), size, turn: rng.range(-0.5, 0.5), tip: math.Vec2.new(0.12, -0.10), open: true }
+        rock.build(mut g, mut rng, Mat.Granite)
+    }
+    stone_chips(mut g, mut rng, math.Vec2.new(-0.98, -2.16), 0.85)
+    tuft_ring(mut g, mut rng, [math.Vec2.new(-2.55, 1.05), math.Vec2.new(2.80, 0.58)])
+    g
+}
+
+priv fn quarry_mason_trestle() -> Geo {
+    let g = Geo.new()
+    let rng = Rng.new(0x000A_4402)
+    let cx: f32 = -0.81
+    let cy: f32 = -0.05
+    let (hw, hd, th) = (2.22f32, 1.08f32, 2.12f32)
+    // Four sturdy splayed oak legs anchored into the ground.
+    for sx in [-1.0f32, 1.0] {
+        for sy in [-1.0f32, 1.0] {
+            strut(
+                mut g,
+                Mat.Oak,
+                math.Vec3.new(cx + sx * (hw - 0.14), cy + sy * (hd + 0.12), -0.18),
+                math.Vec3.new(cx + sx * (hw - 0.38), cy + sy * (hd - 0.18), th - 0.14),
+                math.Vec3.X,
+                0.35,
+            )
+        }
+    }
+    block(mut g, Mat.Oak, 0.90, math.Vec3.new(cx - hw + 0.28, cy - 0.18, 0.68), math.Vec3.new(cx + hw - 0.28, cy + 0.18, 0.96), 0.05)
+    for i in 0..3 {
+        let y: f32 = cy - hd + 0.36 + i.to_f32() * 0.72
+        let s = jitter(mut rng, 0.07)
+        block(mut g, Mat.Plank, s, math.Vec3.new(cx - hw, y - 0.34, th - 0.32), math.Vec3.new(cx + hw, y + 0.34, th), 0.05)
+    }
+    block(mut g, Mat.Granite, 1.06, math.Vec3.new(cx - 1.55, cy - 0.71, th), math.Vec3.new(cx + 0.90, cy + 0.71, th + 0.72), 0.08)
+    // Wooden mason's mallet & steel chisel beside the slab.
+    rod(mut g, Mat.Plank, Mat.Plank, 0.96, math.Vec3.new(cx + 1.02, cy - 0.50, th + 0.15), math.Vec3.new(cx + 1.68, cy + 0.18, th + 0.15), 0.09, 6)
+    cuboid(mut g, Mat.Oak, 0.92, math.Vec3.new(cx + 0.90, cy - 0.20, th + 0.03), math.Vec3.X.scale(0.62), math.Vec3.Y.scale(0.38), math.Vec3.Z.scale(0.38), 0.05)
+    rod(mut g, Mat.Steel, Mat.Iron, 1.0, math.Vec3.new(cx - 1.95, cy - 0.51, th + 0.065), math.Vec3.new(cx - 1.77, cy + 0.48, th + 0.065), 0.065, 5)
+    barrel(mut g, mut rng, math.Vec3.new(2.34, 0.10, -0.06), 0.88, 2.32, Mat.Water)
+    stone_chips(mut g, mut rng, math.Vec2.new(-0.58, -2.02), 0.76)
+    tuft_ring(mut g, mut rng, [math.Vec2.new(-2.25, 0.85), math.Vec2.new(2.38, 0.85)])
+    g
+}
+
+priv fn quarry_stone_sled() -> Geo {
+    let g = Geo.new()
+    let rng = Rng.new(0x000A_4403)
+    // Two heavy timber runners with upturned front tips.
+    for y in [-0.86f32, 0.86] {
+        block(mut g, Mat.Oak, 0.92, math.Vec3.new(-1.88, y - 0.22, YARDS_FOOT * 0.4), math.Vec3.new(1.72, y + 0.22, 0.48), 0.06)
+        strut(mut g, Mat.Oak, math.Vec3.new(1.54, y, 0.24), math.Vec3.new(2.22, y, 0.82), math.Vec3.Y, 0.35)
+    }
+    for i in 0..5 {
+        let x: f32 = -1.56 + i.to_f32() * 0.77
+        let s = jitter(mut rng, 0.08)
+        block(mut g, Mat.Plank, s, math.Vec3.new(x - 0.33, -1.14, 0.46), math.Vec3.new(x + 0.33, 1.14, 0.74), 0.05)
+    }
+    rod(mut g, Mat.Iron, Mat.Iron, 1.0, math.Vec3.new(2.14, -0.78, 0.70), math.Vec3.new(2.14, 0.78, 0.70), 0.085, 6)
+    // Two cool-grey quarry stone blocks loaded squarely on the sledge.
+    stone(mut g, mut rng, Mat.Granite, math.Vec3.new(-0.68, 0.04, 0.72), math.Vec3.new(1.26, 1.22, 0.98), 0.04)
+    stone(mut g, mut rng, Mat.Rock, math.Vec3.new(0.74, -0.05, 0.72), math.Vec3.new(1.16, 1.18, 0.92), -0.06)
+    // Mossy rough boulders & chunky tufts bordering the sledge.
+    stone(mut g, mut rng, Mat.Granite, math.Vec3.new(-1.88, -1.48, -0.08), math.Vec3.new(1.16, 1.04, 0.92), 0.35)
+    moss(mut g, mut rng, math.Vec3.new(-1.88, -1.48, 0.84), math.Vec3.Z, 0.58)
+    stone(mut g, mut rng, Mat.Rock, math.Vec3.new(0.78, 1.68, -0.06), math.Vec3.new(0.96, 0.86, 0.76), -0.4)
+    stone_chips(mut g, mut rng, math.Vec2.new(0.47, -1.92), 0.70)
+    tuft_ring(mut g, mut rng, [math.Vec2.new(-0.72, -1.68), math.Vec2.new(1.72, 1.38), math.Vec2.new(-2.32, 0.62)])
+    g
+}
+
+// ------------------------------------------------------------------ Forester
+priv fn forester_nursery() -> Geo {
+    let g = Geo.new()
+    let rng = Rng.new(0x00F0_E501)
+    // Two batches side by side, ready for planting out.
+    trough(mut g, mut rng, math.Vec3.new(0.0, 0.0, -0.18), math.Vec3.X, 6.46, 2.45, 1.15, Mat.Soil)
+    for (x, h) in [(-2.51f32, 3.25f32), (-1.53, 3.75), (-0.5, 3.42)] {
+        pine(mut g, mut rng, math.Vec3.new(x, 0.1, 0.72), h, 0.65)
+        sapling(mut g, mut rng, math.Vec3.new(x + 3.04, -0.12, 0.72), h * 0.54)
+    }
+    for x in [-2.95f32, 2.95] {
+        for y in [-1.25f32, 1.25] {
+            block(mut g, Mat.Oak, 1.0, math.Vec3.new(x - 0.16, y - 0.12, YARDS_FOOT), math.Vec3.new(x + 0.16, y + 0.12, 1.13), 0.04)
+        }
+    }
+    tuft_ring(mut g, mut rng, [math.Vec2.new(-2.2, -1.6), math.Vec2.new(2.66, 1.03)])
+    g
+}
+
+priv fn forester_potting_bench() -> Geo {
+    let g = Geo.new()
+    let rng = Rng.new(0x00F0_E502)
+    bench(mut g, mut rng, math.Vec3.new(0.0, 0.0, -0.22), math.Vec3.X, 4.8, 1.9, 2.45)
+    for (x, h) in [(-1.45f32, 1.65f32), (0.05, 2.35), (1.5, 1.9)] {
+        planter(mut g, mut rng, math.Vec3.new(x, 0.0, 2.23), 1.28, 0.96, h)
+    }
+    tuft_ring(mut g, mut rng, [math.Vec2.new(-1.54, 0.92), math.Vec2.new(1.55, -1.0)])
+    g
+}
+
+priv fn forester_water_butt() -> Geo {
+    let g = Geo.new()
+    let rng = Rng.new(0x00F0_E503)
+    barrel(mut g, mut rng, math.Vec3.new(-0.79, 0.27, -0.12), 1.10, 3.0, Mat.Water)
+    pail(mut g, mut rng, math.Vec3.new(0.52, -0.78, -0.08))
+    herb_tuft(mut g, mut rng, math.Vec3.new(-1.47, -0.64, -0.1), 1.34)
+    g
+}
+
+// ------------------------------------------------------------------ Sawmill
+priv fn sawmill_planks() -> Geo {
+    let g = Geo.new()
+    let rng = Rng.new(0x005A_0001)
+    // Short spacers between lifts let air through the seasoning timber.
+    for i in 0..3 {
+        let z: f32 = i.to_f32() * 1.02
+        for x in [-2.18f32, 2.18] {
+            block(mut g, Mat.Oak, 0.9, math.Vec3.new(x - 0.22, -1.74, if i == 0 { YARDS_FOOT } else { z - 0.04 }), math.Vec3.new(x + 0.22, 1.74, z + 0.18), 0.06)
+        }
+        // The freshly sawn faces are lighter than the bark and weathered skids.
+        for j in 0..2 {
+            for y in [-1.06f32, 0.0, 1.06] {
+                let half: f32 = 3.28 - i.to_f32() * 0.14 + rng.range(-0.09, 0.09)
+                let base: f32 = z + 0.18 + j.to_f32() * 0.42
+                block(mut g, Mat.Plank, rng.range(1.22, 1.43), math.Vec3.new(-half, y - 0.5, base), math.Vec3.new(half, y + 0.5, base + 0.42), 0.08)
+            }
+        }
+    }
+    tuft_ring(mut g, mut rng, [math.Vec2.new(-2.0, -1.58), math.Vec2.new(1.86, 1.62)])
+    g
+}
+
+priv fn sawmill_logs() -> Geo {
+    let g = Geo.new()
+    let rng = Rng.new(0x005A_0002)
+    // Full lengths on skids, chocked on either side.
+    for x in [-1.85f32, 1.85] {
+        block(mut g, Mat.Oak, 0.92, math.Vec3.new(x - 0.22, -2.35, YARDS_FOOT), math.Vec3.new(x + 0.22, 2.35, 0.38), 0.06)
+        for y in [-2.18f32, 2.18] {
+            rod(mut g, Mat.Bark, Mat.Endgrain, 1.0, math.Vec3.new(x, y, YARDS_FOOT), math.Vec3.new(x, y, 1.68), 0.2, 8)
+        }
+    }
+    for i in 0..3 {
+        for j in 0..(3 - i) {
+            let y: f32 = (j.to_f32() + 0.5 * i.to_f32() - 1.0) * 1.32
+            let z: f32 = 1.04 + i.to_f32() * 1.14
+            let x = rng.range(-0.14, 0.14)
+            log(mut g, mut rng, math.Vec3.new(x - 2.78, y, z), math.Vec3.new(x + 2.78, y, z), 0.66)
+        }
+    }
+    tuft_ring(mut g, mut rng, [math.Vec2.new(-1.7, 2.18), math.Vec2.new(1.55, -2.12)])
+    g
+}
+
+priv fn sawmill_blade_stand() -> Geo {
+    let g = Geo.new()
+    let rng = Rng.new(0x005A_0003)
+    // The spare hangs behind a post by its bore. The working saw has its own drive hub.
+    let centre = math.Vec3.new(0.0, 0.0, 2.62)
+    block(mut g, Mat.Oak, 1.12, math.Vec3.new(-0.265, -0.62, YARDS_FOOT), math.Vec3.new(0.265, -0.09, 2.98), 0.065)
+    block(mut g, Mat.Endgrain, 0.80, math.Vec3.new(-0.255, -0.61, 2.95), math.Vec3.new(0.255, -0.10, 3.03), 0.03)
+    let pin = centre.sub(math.Vec3.Y.scale(0.92))
+    rod(mut g, Mat.Iron, Mat.Iron, 1.0, pin, centre.add(math.Vec3.Y.scale(0.28)), 0.12, 8)
+    rod(mut g, Mat.Iron, Mat.Steel, 1.0, pin.add(math.Vec3.Y.scale(0.06)), pin.add(math.Vec3.Y.scale(0.31)), 0.22, 8)
+    ball(mut g, Mat.Steel, 1.28, pin, 0.135, 0.95)
+    // Short hooked teeth with a bright ground edge around both sides of the plate.
+    g.one_part({ g =>
+        let pitch: f32 = std.f32.TAU / 16.0
+        let tooth: [(f32, f32); 7] = [(0.0, 1.17), (0.25, 1.31), (0.60, 1.39), (0.70, 1.38), (0.73, 1.22), (0.84, 1.16), (1.0, 1.17)]
+        for i in 0..16 {
+            for idx_edge in 0..tooth.len() - 1 {
+                let edge = [tooth[idx_edge], tooth[idx_edge + 1]]
+                let (a, b) = (sawmill_blade_stand_at(edge[0], pitch, i), sawmill_blade_stand_at(edge[1], pitch, i))
+                let out = unit3(b.sub(a).cross(math.Vec3.Y.neg()))
+                let side = math.Vec3.Y.scale(0.045)
+                g.face(Mat.Steel, 0.8, out, [centre.add(a).add(side), centre.add(b).add(side), centre.add(b).sub(side), centre.add(a).sub(side)], [math.Vec2.ZERO; 4])
+                for n in [math.Vec3.Y.neg(), math.Vec3.Y] {
+                    let (p, q) = if n.y < 0.0 { (a, b) } else { (b, a) }
+                    let c = centre.add(n.scale(0.095))
+                    let light: f32 = 1.34 + 0.095 * (2.0 * i.to_f32() * pitch).sin()
+                    g.smooth(
+                        Mat.Steel,
+                        light,
+                        [n, unit3(n.add(p.scale(0.30))), unit3(n.add(q.scale(0.30)))],
+                        [c, c.add(p.scale(0.94)), c.add(q.scale(0.94))],
+                        [math.Vec2.ZERO; 3],
+                    )
+                    let bevel: [math.Vec3; 4] = [c.add(p.scale(0.94)), centre.add(p).add(n.scale(0.045)), centre.add(q).add(n.scale(0.045)), c.add(q.scale(0.94))]
+                    g.face(Mat.Steel, 1.42, unit3(n.add(out.scale(0.84))), bevel, [math.Vec2.ZERO; 4])
+                }
+            }
+        }
+    })
+    tuft_ring(mut g, mut rng, [math.Vec2.new(-0.42, -0.38), math.Vec2.new(0.32, -0.52)])
+    g
+}
+
+// ------------------------------------------------------------------ Hunter
+/// A shank cut lengthwise. The rind runs round the full pear-shaped cut on both faces.
+priv fn haunch(mut g: Geo, top: math.Vec3, lean: f32, shade: f32) {
+    let turn = math.Quat.from_rotation_z(lean).mul(math.Quat.from_rotation_y(lean * 0.56))
+    rod(mut g, Mat.Bone, Mat.Bone, 1.0, top, haunch_at(0.0, 0.0, -0.61, top, turn), 0.115, 7)
+    for x in [-0.125f32, 0.125] {
+        ball(mut g, Mat.Bone, 1.0, haunch_at(x, 0.0, -0.05, top, turn), 0.15, 1.1)
+    }
+    lathe(mut g, Mat.Bark, 0.84, top, math.Vec3.Z.neg(), [(0.145, 0.15), (0.17, 0.23), (0.145, 0.29)], 8)
+    let outline: [(f32, f32); 15] = [
+        (-0.17, 1.13),
+        (-0.29, 0.99),
+        (-0.39, 0.63),
+        (-0.64, 0.06),
+        (-0.68, -0.25),
+        (-0.59, -0.51),
+        (-0.38, -0.68),
+        (-0.05, -0.73),
+        (0.29, -0.68),
+        (0.53, -0.52),
+        (0.63, -0.28),
+        (0.62, 0.04),
+        (0.41, 0.48),
+        (0.26, 0.95),
+        (0.18, 1.13),
+    ]
+    let c = haunch_at(0.0, 0.0, -1.54, top, turn)
+    for sign in [-1.0f32, 1.0] {
+        let n = turn.mul_vec3(math.Vec3.Y).scale(sign)
+        let face = c.add(n.scale(0.32))
+        for i in 0..outline.len() {
+            let (p, q) = if sign < 0.0 {
+                (haunch_point(i, turn, outline), haunch_point(i + 1, turn, outline))
+            } else {
+                (haunch_point(i + 1, turn, outline), haunch_point(i, turn, outline))
+            }
+            let out = unit3(q.sub(p).cross(n))
+            let flank: [math.Vec3; 4] = [c.add(p), c.add(q), face.add(q.scale(0.91)), face.add(p.scale(0.91))]
+            g.face(Mat.Meat, shade * 0.82, unit3(out.add(n.scale(0.22))), flank, [math.Vec2.ZERO; 4])
+            let rim: [math.Vec3; 4] = [face.add(p.scale(0.75)), face.add(p.scale(0.91)), face.add(q.scale(0.91)), face.add(q.scale(0.75))]
+            g.face(Mat.Bone, 1.15, n, rim, [math.Vec2.ZERO; 4])
+            g.face(Mat.Meat, shade, n, [face, face.add(p.scale(0.75)), face.add(q.scale(0.75))], [math.Vec2.ZERO; 3])
+        }
+        // Tapered seams of fat separating the muscles, with no central ring.
+        for (x, z, dx, dz, w) in [
+            (-0.35f32, -0.31f32, 0.23f32, 0.32f32, 0.072f32),
+            (-0.15, -0.03, 0.13, 0.41, 0.045),
+            (-0.13, 0.01, 0.25, -0.13, 0.064),
+            (0.11, -0.10, 0.14, -0.28, 0.06),
+            (-0.06, -0.42, 0.10, 0.10, 0.058),
+            (0.20, 0.10, 0.08, -0.12, 0.04),
+        ] {
+            let a = face.add(n.scale(0.012)).add(turn.mul_vec3(math.Vec3.new(x, 0.0, z)))
+            let d = turn.mul_vec3(math.Vec3.new(dx, 0.0, dz))
+            let side = unit3(d.cross(n)).scale(w)
+            g.face(Mat.Pig, 1.23, n, [a, a.add(d.scale(0.46)).add(side), a.add(d), a.add(d.scale(0.52)).sub(side)], [math.Vec2.ZERO; 4])
+        }
+    }
+}
+
+priv fn hunter_game_rack() -> Geo {
+    let g = Geo.new()
+    let rng = Rng.new(0x00B0_7001)
+    for x in [-2.42f32, 2.42] {
+        block(mut g, Mat.Oak, 0.92, math.Vec3.new(x - 0.21, -1.32, 0.25), math.Vec3.new(x + 0.21, 1.32, 0.70), 0.06)
+        for y in [-1.2f32, 1.2] {
+            strut(mut g, Mat.Oak, math.Vec3.new(x, y, -0.22), math.Vec3.new(x, -y * 0.15, 5.85), math.Vec3.X.scale(1.6), 0.54)
+        }
+    }
+    log(mut g, mut rng, math.Vec3.new(-2.95, 0.0, 5.3), math.Vec3.new(2.95, 0.0, 5.3), 0.28)
+    for (x, z, lean, shade) in [(-1.5f32, 4.25f32, -0.13f32, 1.04f32), (0.0, 4.09, 0.07, 0.95), (1.5, 4.31, 0.20, 1.09)] {
+        let top = math.Vec3.new(x, 0.0, z)
+        for y in [-0.27f32, 0.27f32] {
+            rope(mut g, Mat.Wicker, math.Vec3.new(x, y, 5.36), top.sub(math.Vec3.Z.scale(0.23)), 0.075)
+        }
+        lathe(mut g, Mat.Wicker, 0.94, math.Vec3.new(x, 0.0, 5.3), math.Vec3.X, [(0.28, -0.10), (0.35, 0.0), (0.28, 0.10)], 10)
+        haunch(mut g, top, lean, shade)
+    }
+    tuft_ring(mut g, mut rng, [math.Vec2.new(-2.4, -1.15), math.Vec2.new(2.45, 1.22)])
+    g
+}
+
+/// An uneven slice, cut on the bias so the marbling shows from the path.
+/// The thicker edge is at the back. Smaller offcuts fill the basket.
+priv fn steak(mut g: Geo, base: math.Vec3, size: math.Vec3, yaw: f32) {
+    let turn = math.Quat.from_rotation_z(yaw)
+    let n = turn.mul_vec3(unit3(math.Vec3.new(0.0, -0.41 * size.z, size.y)))
+    let outline: [(f32, f32); 13] = [
+        (-0.96, -0.38),
+        (-0.74, -0.80),
+        (-0.25, -0.98),
+        (0.12, -0.85),
+        (0.61, -0.79),
+        (0.95, -0.46),
+        (0.98, 0.04),
+        (0.73, 0.36),
+        (0.56, 0.77),
+        (0.07, 0.98),
+        (-0.47, 0.87),
+        (-0.86, 0.54),
+        (-1.0, 0.13),
+    ]
+    g.next_part()
+    for i in 0..outline.len() {
+        let (a, b) = (steak_edge(i, base, size, turn, outline), steak_edge((i + 1) % outline.len(), base, size, turn, outline))
+        let out = unit3(b[1].sub(a[1]).cross(math.Vec3.Z))
+        for (k, mat, shade, normal) in [
+            (0u64, Mat.Meat, 0.83f32, out.sub(math.Vec3.Z.scale(0.5f32))),
+            (1, Mat.Meat, 1.04, out),
+            (2, Mat.Bone, 0.96, out.add(n)),
+            (3, Mat.Bone, 1.0, n),
+        ] {
+            g.face(mat, shade, unit3(normal), [a[k], b[k], b[k + 1], a[k + 1]], [math.Vec2.ZERO; 4])
+        }
+        g.face(Mat.Meat, 1.08, n, [steak_cut(0.0, 0.0, base, size, turn), a[4], b[4]], [math.Vec2.ZERO; 3])
+    }
+    for (x, y, u, v) in [(-0.49f32, -0.46f32, 0.05f32, 0.12f32), (0.01, 0.05, -0.19, 0.65), (0.0, 0.1, 0.58, -0.30)] {
+        let mid = steak_vein((x + u) * 0.5, (y + v) * 0.5, base, size, turn, n)
+        let side = steak_vein(u, v, base, size, turn, n).sub(steak_vein(x, y, base, size, turn, n)).cross(n).scale(0.14)
+        g.face(Mat.Pig, 1.27, n, [steak_vein(x, y, base, size, turn, n), mid.add(side), steak_vein(u, v, base, size, turn, n), mid.sub(side)], [math.Vec2.ZERO; 4])
+    }
+}
+
+priv fn hunter_dressing_table() -> Geo {
+    let g = Geo.new()
+    let rng = Rng.new(0x00B0_7002)
+    bench(mut g, mut rng, math.Vec3.new(0.0, 0.0, -0.2), math.Vec3.X, 4.92, 2.12, 2.08)
+    for y in [-0.86f32, 0.86] {
+        block(mut g, Mat.Oak, 0.9, math.Vec3.new(-2.12, y - 0.16, 1.06), math.Vec3.new(2.12, y + 0.16, 1.51), 0.05)
+    }
+    steak(mut g, math.Vec3.new(-1.51, -0.08, 1.88), math.Vec3.new(0.76, 0.73, 0.44), -0.23)
+    steak(mut g, math.Vec3.new(-0.18, 0.08, 1.88), math.Vec3.new(0.51, 0.65, 0.38), 0.31)
+    let basket = math.Vec3.new(1.28, 0.0, 1.88)
+    harvest_basket(mut g, basket, 0.85, 0.95)
+    for (x, y, z, yaw, width) in [
+        (-0.34f32, -0.22f32, 0.86f32, 0.4f32, 0.34f32),
+        (0.25, -0.30, 0.89, -0.85, 0.29),
+        (-0.29, 0.30, 0.88, 1.1, 0.31),
+        (0.25, 0.28, 0.90, -1.2, 0.33),
+        (-0.19, 0.01, 1.06, -0.52, 0.22),
+        (0.25, 0.04, 1.08, 0.92, 0.18),
+    ] {
+        steak(mut g, basket.add(math.Vec3.new(x, y, z)), math.Vec3.new(width, 0.29, 0.21), yaw)
+    }
+    for i in 0..10 {
+        rope(
+            mut g,
+            Mat.Oak,
+            hunter_dressing_table_handle(i.to_f32() * std.f32.PI / 10.0, basket),
+            hunter_dressing_table_handle((i + 1).to_f32() * std.f32.PI / 10.0, basket),
+            0.072,
+        )
+    }
+    tuft_ring(mut g, mut rng, [math.Vec2.new(-1.52, 0.95), math.Vec2.new(1.42, -1.12)])
+    g
+}
+
+priv fn hunter_packing() -> Geo {
+    let g = Geo.new()
+    let rng = Rng.new(0x00B0_7003)
+    crate_box(mut g, mut rng, math.Vec3.new(-0.76, 0.2, -0.11), math.Vec3.X, 1.96)
+    rope_coil(mut g, math.Vec3.new(-0.76, 0.2, 1.85), 0.69)
+    creel_basket(mut g, mut rng, math.Vec3.new(1.28, -0.22, -0.12), 0.93, 1.65)
+    tuft_ring(mut g, mut rng, [math.Vec2.new(0.35, 1.25)])
+    g
+}
+
+// ------------------------------------------------------------------ Well
+priv fn pail(mut g: Geo, mut rng: Rng, at: math.Vec3) {
+    // A flared stave wall with two narrow bands and a recessed water surface.
+    let pitch: f32 = std.f32.TAU / 10.0
+    let profile: [(f32, f32); 4] = [(0.39, 0.0), (0.51, 0.85), (0.45, 0.85), (0.44, 0.76)]
+    for i in 0..10 {
+        let a: f32 = i.to_f32() * pitch
+        lathe_arc(mut g, Mat.Plank, jitter(mut rng, 0.10) * 0.81, at, math.Vec3.Z, profile, 2, a, a + pitch - 0.04)
+        lathe_arc(mut g, Mat.Bark, 0.9, at, math.Vec3.Z, profile, 1, a + pitch - 0.04, a + pitch)
+    }
+    disc(mut g, Mat.Water, 1.4, at.add(math.Vec3.Z.scale(0.77)), math.Vec3.Z, 0.45, 20)
+    for (r, z) in [(0.41f32, 0.1f32), (0.49, 0.72)] {
+        lathe(mut g, Mat.Iron, 1.18, at.add(math.Vec3.Z.scale(z)), math.Vec3.Z, [(r - 0.03, -0.06), (r + 0.02, -0.05), (r + 0.04, 0.05), (r, 0.065)], 20)
+    }
+    for i in 0..10 {
+        rod(mut g, Mat.Iron, Mat.Iron, 1.2, pail_bail(i.to_f32() * std.f32.PI / 10.0, at), pail_bail((i + 1).to_f32() * std.f32.PI / 10.0, at), 0.045, 6)
+    }
+}
+
+priv fn well_trough() -> Geo {
+    let g = Geo.new()
+    let rng = Rng.new(0x000E_1101)
+    for x in [-1.94f32, 1.94] {
+        block(mut g, Mat.Rock, 1.1, math.Vec3.new(x - 0.57, -1.52, YARDS_FOOT), math.Vec3.new(x + 0.57, 1.52, 0.72), 0.15)
+    }
+    // A broad water surface between two courses of boards, just below the rim.
+    for z in [0.72f32, 1.32] {
+        for y in [-1.19f32, 1.19] {
+            block(mut g, Mat.Plank, jitter(mut rng, 0.09), math.Vec3.new(-2.95, y - 0.12, z), math.Vec3.new(2.95, y + 0.12, z + 0.60), 0.05)
+        }
+        for x in [-2.83f32, 2.83f32] {
+            block(mut g, Mat.Oak, 1.0, math.Vec3.new(x - 0.12, -1.07, z), math.Vec3.new(x + 0.12, 1.07, z + 0.60), 0.05)
+        }
+    }
+    block(mut g, Mat.Oak, 0.88, math.Vec3.new(-2.72, -1.08, 0.72), math.Vec3.new(2.72, 1.08, 0.94), 0.04)
+    // Light is sampled at vertices. Keep samples in the sun, away from the shaded corners.
+    g.next_part()
+    let x_list = [-2.72f32, -2.35f32, 2.35f32, 2.72f32]
+    for idx_x in 0..x_list.len() - 1 {
+        let x = [x_list[idx_x], x_list[idx_x + 1]]
+        let y_list = [-1.08f32, -0.8f32, 0.8f32, 1.08f32]
+        for idx_y in 0..y_list.len() - 1 {
+            let y = [y_list[idx_y], y_list[idx_y + 1]]
+            let uv: [math.Vec2; 4] = [math.Vec2.new(x[0], y[0]), math.Vec2.new(x[1], y[0]), math.Vec2.new(x[1], y[1]), math.Vec2.new(x[0], y[1])]
+            g.face(Mat.Water, 1.65, math.Vec3.Z, map4(uv, { p => p.extend(1.90) }), uv)
+        }
+    }
+    for x in [-2.16f32, 2.16f32] {
+        for y in [-1.31f32, 1.31f32] {
+            block(mut g, Mat.Iron, 1.0, math.Vec3.new(x - 0.13, y - 0.06, 0.72), math.Vec3.new(x + 0.13, y + 0.06, 1.92), 0.03)
+            for z in [0.96f32, 1.66f32] {
+                ball(mut g, Mat.Steel, 1.0, math.Vec3.new(x, y * 1.04, z), 0.09, 1.0)
+            }
+        }
+    }
+    tuft_ring(mut g, mut rng, [math.Vec2.new(-1.41, -1.36), math.Vec2.new(1.38, 1.36)])
+    g
+}
+
+priv fn well_pails() -> Geo {
+    let g = Geo.new()
+    let rng = Rng.new(0x000E_1102)
+    bench(mut g, mut rng, math.Vec3.new(0.0, 0.0, -0.22), math.Vec3.X, 4.65, 1.85, 1.72)
+    for x in [-1.51f32, -0.16] {
+        pail(mut g, mut rng, math.Vec3.new(x, 0.0, 1.50))
+    }
+    rope_coil(mut g, math.Vec3.new(1.40, 0.0, 1.50), 0.73)
+    g
+}
+
+priv fn well_barrels() -> Geo {
+    let g = Geo.new()
+    let rng = Rng.new(0x000E_1103)
+    barrel(mut g, mut rng, math.Vec3.new(-1.03, 0.38, -0.15), 1.12, 3.0, Mat.Water)
+    barrel(mut g, mut rng, math.Vec3.new(1.03, -0.35, -0.12), 0.98, 2.56, Mat.Water)
+    herb_tuft(mut g, mut rng, math.Vec3.new(-1.78, -0.61, -0.05), 1.04)
+    g
+}
+
+// ------------------------------------------------------------------ Farm
+priv fn farm_sheaves() -> Geo {
+    let g = Geo.new()
+    let rng = Rng.new(0x00FA_4001)
+    for (x, y, h) in [(-2.34f32, 0.21f32, 4.25f32), (-0.78, -0.12, 4.55), (0.78, 0.2, 4.43), (2.34, -0.12, 4.15)] {
+        sheaf(mut g, mut rng, math.Vec3.new(x, y, -0.15), h)
+    }
+    tuft_ring(mut g, mut rng, [math.Vec2.new(-1.52, -0.86), math.Vec2.new(2.1, -0.55)])
+    g
+}
+
+priv fn farm_bales() -> Geo {
+    let g = Geo.new()
+    let rng = Rng.new(0x00FA_4002)
+    for (x, z) in [(-1.46f32, -0.16f32), (1.46, -0.16), (0.28, 1.44)] {
+        hay_bale(mut g, mut rng, math.Vec3.new(x, 0.0, z), math.Vec3.X, math.Vec3.new(2.86, 2.25, 1.6))
+    }
+    tuft_ring(mut g, mut rng, [math.Vec2.new(-1.72, 1.14), math.Vec2.new(1.63, -1.12)])
+    g
+}
+
+priv fn farm_grain() -> Geo {
+    let g = Geo.new()
+    let rng = Rng.new(0x00FA_4003)
+    sack(mut g, mut rng, math.Vec3.new(-1.76, 0.14, -0.1), 0.84, 2.62)
+    sack(mut g, mut rng, math.Vec3.new(-0.10, 0.2, -0.1), 0.8, 2.31)
+    let at = math.Vec3.new(1.59, -0.18, -0.1)
+    harvest_basket(mut g, at, 0.97, 1.4)
+    ball(mut g, Mat.Wheat, 1.0, at.add(math.Vec3.Z.scale(1.22)), 0.79, 0.58)
+    for i in 0..43 {
+        let d: f32 = 0.73 * (i.to_f32() / 43.0).sqrt()
+        let kernel = at.add(round(i.to_f32() * 2.4).scale(d)).add(math.Vec3.Z.scale((1.67 - 0.52 * d * d)))
+        lathe(mut g, Mat.Hay, jitter(mut rng, 0.18), kernel, math.Vec3.Z, [(0.08, -0.10), (0.096, 0.0), (0.055, 0.075), (0.0, 0.09)], 5)
+    }
+    tuft_ring(mut g, mut rng, [math.Vec2.new(-1.32, -0.86)])
+    g
+}
+
+// ------------------------------------------------------------------ Shared prop helpers
+priv fn stump(mut g: Geo, mut rng: Rng, at: math.Vec2, r: f32, h: f32) {
+    let base = at.extend(YARDS_FOOT)
+    rod(mut g, Mat.Bark, Mat.Endgrain, jitter(mut rng, 0.06), base, at.extend(h), r, 9)
+    for k in 0..4 {
+        let a: f32 = k.to_f32() * (std.f32.TAU * 0.25) + rng.range(-0.3, 0.3)
+        let dir = math.Vec2.new(a.cos(), a.sin())
+        strut(mut g, Mat.Bark, at.add(dir.scale((r * 1.28))).extend(-0.18), at.add(dir.scale((r * 0.55))).extend(h * 0.42), math.Vec3.Z, r * 0.36)
+    }
+}
+
+/// Alternating willow courses around a dark wicker core, with a bound lip.
+priv fn harvest_basket(mut g: Geo, at: math.Vec3, r: f32, h: f32) {
+    lathe(mut g, Mat.Bark, 0.82, at, math.Vec3.Z, [(r * 0.72, 0.0), (r * 0.93, h * 0.6), (r * 0.96, h), (0.0, h * 0.86)], 16)
+    for row in 0..5 {
+        let t: f32 = row.to_f32() * 0.18
+        let band: [(f32, f32); 3] = [
+            (harvest_basket_radius(t, r), t * h),
+            (harvest_basket_radius(t + 0.09, r) + 0.04, (t + 0.09) * h),
+            (harvest_basket_radius(t + 0.17, r), (t + 0.17) * h),
+        ]
+        for i in 0..16 {
+            let a: f32 = std.f32.TAU * (i.to_f32() + 0.5 * (row % 2).to_f32()) / 16.0
+            let shade: f32 = if (i + row) % 2 == 0 { 0.76 } else { 1.04 }
+            lathe_arc(mut g, Mat.Wicker, shade, at, math.Vec3.Z, band, 1, a, a + std.f32.TAU / 16.0)
+        }
+    }
+    lathe(mut g, Mat.Wicker, 0.97, at.add(math.Vec3.Z.scale(h)), math.Vec3.Z, [(r * 0.96, -0.14), (r * 1.06, -0.06), (r, 0.02), (r * 0.90, 0.0)], 16)
+}
+
+priv fn creel_basket(mut g: Geo, mut rng: Rng, at: math.Vec3, r: f32, h: f32) {
+    let profile: [(f32, f32); 7] = [
+        (r * 0.78, 0.0),
+        (r * 0.96, h * 0.28),
+        (r * 1.02, h * 0.68),
+        (r * 0.92, h * 0.96),
+        (r * 0.80, h),
+        (r * 0.70, h * 0.86),
+        (0.0, h * 0.82),
+    ]
+    lathe(mut g, Mat.Sack, jitter(mut rng, 0.06) * 0.92, at, math.Vec3.Z, profile, 10)
+    for f in [0.22f32, 0.58, 0.95] {
+        let rr: f32 = r * if f > 0.8 { 0.96 } else { 1.04 }
+        lathe(mut g, Mat.Oak, 0.92, at.add(math.Vec3.Z.scale((h * f))), math.Vec3.Z, [(rr, -0.055), (rr + 0.065, 0.0), (rr, 0.055)], 10)
+    }
+}
+
+priv fn rope_coil(mut g: Geo, at: math.Vec3, r: f32) {
+    for (layer, scale) in [(0u64, 1.0f32), (1, 0.84), (2, 0.66)] {
+        let rr: f32 = r * scale
+        let z: f32 = at.z + layer.to_f32() * 0.15 + 0.09
+        let n: u64 = 12
+        for i in 0..n {
+            let a0: f32 = i.to_f32() / n.to_f32() * std.f32.TAU
+            let a1: f32 = (i + 1).to_f32() / n.to_f32() * std.f32.TAU
+            let p0 = math.Vec3.new(at.x + a0.cos() * rr, at.y + a0.sin() * rr, z)
+            let p1 = math.Vec3.new(at.x + a1.cos() * rr, at.y + a1.sin() * rr, z)
+            rope(mut g, Mat.Sack, p0, p1, 0.095)
+        }
+    }
+}
+
+priv fn oar(mut g: Geo, foot: math.Vec3, support: math.Vec3, length: f32) {
+    let dir = unit3(support.sub(foot))
+    let top = foot.add(dir.scale(length))
+    let side = unit3(math.Vec3.Y.cross(dir))
+    let face = unit3(dir.cross(side))
+    let neck = foot.add(dir.scale(1.92))
+    rod(mut g, Mat.Plank, Mat.Plank, 0.98, neck, top, 0.14, 6)
+    cuboid(mut g, Mat.Plank, 1.0, foot.sub(side.scale(0.42)).sub(face.scale(0.09)), dir.scale(2.05), side.scale(0.84), face.scale(0.18), 0.04)
+}
+
+priv fn cabbage(mut g: Geo, mut rng: Rng, at: math.Vec3, r: f32) {
+    ball(mut g, Mat.Shoot, jitter(mut rng, 0.06), at.add(math.Vec3.Z.scale((r * 0.65))), r * 0.78, 0.85)
+    for i in 0..5 {
+        let a: f32 = i.to_f32() * std.f32.TAU / 5.0 + rng.range(-0.2, 0.2)
+        let dir = math.Vec3.new(a.cos() * 0.78, a.sin() * 0.78, 0.62)
+        leaf_in(mut g, Mat.Leaf, jitter(mut rng, 0.08), at.add(math.Vec3.Z.scale(0.06)), dir, r * 1.50, r * 0.90)
+    }
+}
+
+priv fn herb_tuft(mut g: Geo, mut rng: Rng, at: math.Vec3, h: f32) {
+    for i in 0..6 {
+        let a: f32 = i.to_f32() * std.f32.TAU / 6.0 + rng.range(-0.25, 0.25)
+        let dir = math.Vec3.new(a.cos() * 0.55, a.sin() * 0.55, 0.95)
+        let mat = if i % 2 == 0 { Mat.Foliage } else { Mat.Leaf }
+        leaf_in(mut g, mat, jitter(mut rng, 0.08), at, dir, h * rng.range(0.78, 1.12), 0.32)
+    }
+}
+
+priv fn stone_chips(mut g: Geo, mut rng: Rng, centre: math.Vec2, r: f32) {
+    for _ in 0..14 {
+        let a = rng.range(0.0, std.f32.TAU)
+        let d = rng.range(0.18, r)
+        let p = math.Vec3.new(centre.x + a.cos() * d, centre.y + a.sin() * d, 0.0)
+        let mat = if rng.range(0.0, 1.0) > 0.45 { Mat.Granite } else { Mat.Rock }
+        let s = rng.range(0.28, 0.53)
+        let turn = rng.range(0.0, std.f32.TAU)
+        stone(mut g, mut rng, mat, p, math.Vec3.new(s * 1.25, s, s * 0.55), turn)
+    }
+}
+
+priv fn tuft_ring(mut g: Geo, mut rng: Rng, spots: [math.Vec2]) {
+    for p in spots {
+        let h = rng.range(0.68, 0.95)
+        tuft(mut g, mut rng, p.extend(0.0), h, 99.0)
+    }
+}
+
+priv fn fisher_net_frame_at(i: u64, j: u64, top_z: f32, cols: u64, rows: u64, net_w: f32) -> math.Vec3 {
+    let s: f32 = i.to_f32() / cols.to_f32()
+    let t: f32 = j.to_f32() / rows.to_f32()
+    let arch = (s * std.f32.PI).sin()
+    let x: f32 = -net_w * 0.5 + net_w * (s + (0.5 - s) * t * 0.09)
+    let drop: f32 = (3.60 + 1.25 * arch + 0.40 * s) * t
+    let belly: f32 = -0.20 - 0.48 * (t * std.f32.PI).sin() * (0.6 + 0.4 * arch)
+    math.Vec3.new(x, belly, top_z - 0.06 - drop)
+}
+
+priv fn sawmill_blade_stand_at(entry: (f32, f32), pitch: f32, i: u64) -> math.Vec3 {
+    let (t, r) = entry
+    let a: f32 = (i.to_f32() + t) * pitch
+    math.Vec3.new(a.cos(), 0.0, a.sin()).scale((0.86 * r))
+}
+
+priv fn haunch_at(x: f32, y: f32, z: f32, top: math.Vec3, turn: math.Quat) -> math.Vec3 { top.add(turn.mul_vec3(math.Vec3.new(x, y, z))) }
+
+priv fn haunch_point(i: u64, turn: math.Quat, outline: [(f32, f32); 15]) -> math.Vec3 {
+    let (x, z) = outline[i % outline.len()]
+    turn.mul_vec3(math.Vec3.new(x, 0.0, z))
+}
+
+priv fn steak_at(x: f32, y: f32, z: f32, base: math.Vec3, size: math.Vec3, turn: math.Quat) -> math.Vec3 { base.add(turn.mul_vec3(math.Vec3.new(x, y, z).mul(size))) }
+
+priv fn steak_cut(x: f32, y: f32, base: math.Vec3, size: math.Vec3, turn: math.Quat) -> math.Vec3 { steak_at(x, y, 1.0 + 0.41 * y, base, size, turn) }
+
+priv fn steak_edge(j: u64, base: math.Vec3, size: math.Vec3, turn: math.Quat, outline: [(f32, f32); 13]) -> [math.Vec3; 5] {
+    let (x, y) = outline[j]
+    let inset: f32 = if j < 4 { 0.75 } else { 0.82 }
+    [
+        steak_at(x * 0.87, y * 0.87, 0.0, base, size, turn),
+        steak_at(x, y, 0.22, base, size, turn),
+        steak_at(x, y, 0.84 + y * 0.41, base, size, turn),
+        steak_cut(x * 0.93, y * 0.93, base, size, turn),
+        steak_cut(x * inset, y * inset, base, size, turn),
+    ]
+}
+
+priv fn steak_vein(x: f32, y: f32, base: math.Vec3, size: math.Vec3, turn: math.Quat, n: math.Vec3) -> math.Vec3 { steak_cut(x, y, base, size, turn).add(n.scale(0.008)) }
+
+priv fn hunter_dressing_table_handle(a: f32, basket: math.Vec3) -> math.Vec3 { basket.add(math.Vec3.new(0.82 * a.cos(), 0.17 * a.sin(), 0.91 + 0.72 * a.sin())) }
+
+priv fn pail_bail(angle: f32, at: math.Vec3) -> math.Vec3 { at.add(math.Vec3.new(0.52 * angle.cos(), 0.0, 0.74 + 0.66 * angle.sin())) }
+
+priv fn harvest_basket_radius(t: f32, r: f32) -> f32 { r * (0.72 + 0.27 * t + 0.08 * (std.f32.PI * t).sin()) }

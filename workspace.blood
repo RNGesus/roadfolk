@@ -1,0 +1,24 @@
+Workspace {
+    toolchain: "0.0.23"
+    members: [
+        "pkg/sim"
+        "pkg/vox"
+        "pkg/platform"
+        "pkg/contracts"
+        "pkg/assets"
+        "pkg/scene"
+        "pkg/sunlight"
+        "pkg/live3d"
+        "pkg/bake"
+        "pkg/pixfolk"
+        "pkg/fx"
+        "pkg/herds"
+        "pkg/digs"
+        "pkg/walk"
+        "pkg/shell"
+        "pkg/page"
+        "apps/headless"
+        "apps/native"
+        "apps/nativeweb"
+    ]
+}

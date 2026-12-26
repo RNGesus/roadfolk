@@ -1,0 +1,249 @@
+/// GPU model baking with renderer-independent output. One job at a time shares the sun and sky maps.
+namespace bake
+
+/// Additional poses use the base sprite's dimensions, anchor, emitters and ground projection.
+pub struct Frame {
+    pub rgba: Vec<u8>
+    pub surface_rgba: Option<Vec<u8>>
+}
+
+pub struct BakedSprite {
+    pub width: u32
+    pub height: u32
+    /// Straight alpha, top row first.
+    pub rgba: Vec<u8>
+    pub surface_rgba: Option<Vec<u8>>
+    pub px_per_world: f32 = BAKE
+    /// Node in image pixels measured from the top left.
+    pub anchor_x: f32
+    pub anchor_y: f32
+    /// Origin, unit X and unit Y in image pixels. Pens are in herd units.
+    pub ground_map: Option<[(f32, f32); 3]>
+    pub pens: Vec<live3d.Pen>
+    /// Offsets from the node in world pixels, ready for fx.
+    pub emitters: Vec<(live3d.Emit, math.Vec2)>
+    pub top: f32
+    pub frames: Vec<Frame>
+    pub cycle: f32
+    pub shadow: Option<sunlight.Shade>
+}
+
+pub fn BakedSprite.frame_index(s: BakedSprite, angle: f32) -> Option<u64> {
+    let n = s.frames.len()
+    if n == 0 { return .None }
+    let i = (angle.rem_euclid(s.cycle) / s.cycle * n.to_f32()).to_u64()
+    .Some(std.num.min(n - 1, i))
+}
+
+priv fn offset(p: (f32, f32), origin: (f32, f32), scale: f32) -> math.Vec2 {
+    math.Vec2.new((p.0 - origin.0) / scale, (p.1 - origin.1) / scale)
+}
+
+pub fn BakedSprite.ground_point(s: BakedSprite, p: math.Vec2) -> Option<math.Vec2> {
+    let .Some(m) = s.ground_map else { return .None }
+    let origin = offset(m[0], (s.anchor_x, s.anchor_y), s.px_per_world)
+    let x = offset(m[1], m[0], s.px_per_world)
+    let y = offset(m[2], m[0], s.px_per_world)
+    .Some(origin.add(x.scale(p.x)).add(y.scale(p.y)))
+}
+
+pub fn BakedSprite.ground_coords(s: BakedSprite, world: math.Vec2) -> Option<math.Vec2> {
+    let .Some(m) = s.ground_map else { return .None }
+    let p = world.sub(offset(m[0], (s.anchor_x, s.anchor_y), s.px_per_world))
+    let x = offset(m[1], m[0], s.px_per_world)
+    let y = offset(m[2], m[0], s.px_per_world)
+    let det = x.x * y.y - x.y * y.x
+    if det.abs() <= 0.000001 { return .None }
+    .Some(math.Vec2.new((p.x * y.y - p.y * y.x) / det, (x.x * p.y - x.y * p.x) / det))
+}
+
+priv struct BakeJob {
+    priv model: live3d.Model
+    priv camera: Camera
+    priv room: Room
+    priv points: Vec<math.Vec3>
+    priv mesh: Mesh
+    priv debug_parts: bool
+    priv sun_done: bool = false
+    priv ao: Vec<f32> = []
+    priv base: Option<Frame> = .None
+    priv frames: Vec<Frame> = []
+}
+
+pub struct Baker {
+    priv rig: Rig
+    priv job: Option<BakeJob> = .None
+}
+
+pub fn Baker.new(mut ctx: platform.Context) -> Baker needs { platform.Gpu } fails { platform.Error } {
+    Baker { rig: new_rig(ctx, lit_fragment())? }
+}
+
+pub fn Baker.busy(b: Baker) -> bool { b.job.is_some() }
+
+priv fn positions(geo: live3d.Geo) -> Vec<math.Vec3> {
+    let points: Vec<math.Vec3> = Vec.with_capacity(geo.vertices.len())
+    for v in geo.vertices { points.push(live3d.position(v)) }
+    points
+}
+
+/// Optional preallocation for a batch. Size is in final pixels before supersampling.
+pub fn Baker.room(models: [live3d.Model]) -> (u32, u32) {
+    let w: u32 = 1
+    let h: u32 = 1
+    for model in models {
+        if model.geo.vertices.is_empty() { continue }
+        let camera = fit_camera(positions(model.geo))
+        w = std.num.max(w, camera.w.to_u32())
+        h = std.num.max(h, camera.h.to_u32())
+    }
+    (w, h)
+}
+
+/// Shrink between batches to avoid resolving building-sized targets for small animals.
+pub fn Baker.resize(mut b: Baker, mut ctx: platform.Context, size: (u32, u32)) needs { platform.Gpu } fails { platform.Error } {
+    if b.busy() { fail platform.Error { kind: .Argument, message: "Cannot resize during a bake" } }
+    let w = size.0 * SUPERSAMPLE.to_u32()
+    let h = size.1 * SUPERSAMPLE.to_u32()
+    if b.rig.room is .Some(old) {
+        if old.width == w && old.height == h { return }
+    }
+    let _ = resize_targets(ctx, mut b.rig, w, h)?
+}
+
+/// Discard an unfinished job but keep the rig for another model.
+pub fn Baker.cancel(mut b: Baker, mut ctx: platform.Context) needs { platform.Gpu } {
+    if std.mem.take(mut b.job) is .Some(job) { release_mesh(ctx, job.mesh) }
+}
+
+pub fn Baker.destroy(move b: Baker, mut ctx: platform.Context) needs { platform.Gpu } {
+    b.cancel(mut ctx)
+    release_rig(ctx, b.rig)
+}
+
+pub fn Baker.start(mut b: Baker, mut ctx: platform.Context, move model: live3d.Model, debug_parts: bool = false) needs { platform.Gpu } fails { platform.Error } {
+    if b.busy() { fail platform.Error { kind: .Argument, message: "Finish or cancel the current bake first" } }
+    if model.geo.vertices.is_empty() || model.geo.indices.is_empty() {
+        fail platform.Error { kind: .Argument, message: "Cannot bake empty geometry" }
+    }
+    let points = positions(model.geo)
+    let camera = fit_camera(points)
+    let room = reserve(ctx, mut b.rig, (camera.w * SUPERSAMPLE).to_u32(), (camera.h * SUPERSAMPLE).to_u32())?
+    let mesh = upload(ctx, model.geo)?
+    b.job = .Some(BakeJob { model, camera, room, points, mesh, debug_parts })
+}
+
+priv fn shoot(ctx: platform.Context, rig: Rig, job: BakeJob, mesh: Mesh) -> Frame needs { platform.Gpu } fails { platform.Error } {
+    let camera: view Camera = job.camera
+    let sw = camera.w * SUPERSAMPLE
+    let sh = camera.h * SUPERSAMPLE
+    ctx.bind_texture(0, ctx.target_texture(rig.shadow))
+    ctx.bind_texture(1, ctx.target_texture(rig.atlas))
+    render(ctx, job.room.lit, rig.lit, camera.matrix, mesh, sw.to_u32(), sh.to_u32(), 0.0)?
+    render(ctx, job.room.parts, rig.parts, camera.matrix, mesh, sw.to_u32(), sh.to_u32(), 0.0)?
+    let image: Vec<u8> = []
+    let ids: Vec<u8> = []
+    ctx.read_target_rgba_raw(job.room.lit, 0, 0, sw.to_i32(), sh.to_i32(), mut image)?
+    ctx.read_target_rgba_raw(job.room.parts, 0, 0, sw.to_i32(), sh.to_i32(), mut ids)?
+    let fine = job.model.fine
+    ink(mut image, ids, sw, sh, camera.depth, if fine { 0.45 } else { 1.0 })
+    let rgba = downsample(image, sw, sh)
+    sharpen(mut rgba, camera.w, camera.h, 0.45)
+    let leaves = leaf_mask(ids, sw, sh)
+    outline(mut rgba, camera.w, camera.h, if fine { 0.3 } else { 0.7 }, leaves)
+    let surface_rgba: Option<Vec<u8>> = if job.model.silhouette_shadow { .None } else { .Some(surface_map(ids, sw, sh)) }
+    Frame { rgba, surface_rgba }
+}
+
+priv fn shoot_pose(ctx: platform.Context, rig: Rig, job: BakeJob, index: u64) -> Frame needs { platform.Gpu } fails { platform.Error } {
+    let mesh = if job.model.spin is .Some(spin) {
+        let angle = spin.cycle * index.to_f32() / live3d.SPIN_FRAMES.to_f32()
+        upload(ctx, job.model.geo.turned(spin, angle))?
+    } else {
+        upload(ctx, job.model.poses[index])?
+    }
+    defer { release_mesh(ctx, mesh) }
+    shoot(ctx, rig, job, mesh)?
+}
+
+priv fn assemble(move job: BakeJob, move base: Frame) -> BakedSprite {
+    let camera = job.camera
+    let anchor = pixel(camera, job.model.anchor)
+    let ground: [(f32, f32); 3] = [
+        pixel(camera, math.Vec3.ZERO),
+        pixel(camera, math.Vec3.X.scale(HERD_UNIT)),
+        pixel(camera, math.Vec3.Y.scale(HERD_UNIT))
+    ]
+    let emitters: Vec<(live3d.Emit, math.Vec2)> = []
+    for e in job.model.emitters { emitters.push((e.0, offset(pixel(camera, e.1), anchor, BAKE))) }
+    let pens: Vec<live3d.Pen> = []
+    let unit = math.Vec2.splat(HERD_UNIT)
+    for p in job.model.pens {
+        let gate: Option<math.Vec2> = if p.gate is .Some(g) { .Some(g.div(unit)) } else { .None }
+        pens.push(live3d.Pen { lo: p.lo.div(unit), hi: p.hi.div(unit), gate })
+    }
+    let shadow: Option<sunlight.Shade> = if job.model.silhouette_shadow {
+        .None
+    } else {
+        .Some(sunlight.Shade.bake(job.points, job.model.geo.indices))
+    }
+    let cycle = if job.model.spin is .Some(spin) { spin.cycle } else { 1.0 }
+    BakedSprite {
+        width: camera.w.to_u32(), height: camera.h.to_u32(), rgba: base.rgba, surface_rgba: base.surface_rgba,
+        anchor_x: anchor.0, anchor_y: anchor.1, ground_map: .Some(ground), emitters, pens,
+        top: live3d.top(job.model.geo), frames: job.frames, cycle, shadow
+    }
+}
+
+priv fn advance(ctx: platform.Context, rig: Rig, mut job: BakeJob) -> bool needs { platform.Gpu } fails { platform.Error } {
+    if !job.sun_done {
+        sun_pass(ctx, rig, job)?
+        job.sun_done = true
+    } else if job.ao.len() < AO_DIRS * 16 {
+        depth_atlas(ctx, rig, job.points, job.mesh, mut job.ao)?
+    } else if job.base.is_none() {
+        let frame = shoot(ctx, rig, job, job.mesh)?
+        job.base = .Some(frame)
+    } else {
+        let n = if job.model.spin.is_some() { live3d.SPIN_FRAMES } else { job.model.poses.len() }
+        if job.frames.len() == n { return true }
+        let pose = shoot_pose(ctx, rig, job, job.frames.len())?
+        job.frames.push(pose)
+    }
+    false
+}
+
+/// One sun pass, three atlas views, one pose or the ground shadow. Call between frontend passes.
+/// Rebind the screen and turn off depth testing before handing back to the caller.
+pub fn Baker.step(mut b: Baker, mut ctx: platform.Context) -> Option<BakedSprite> needs { platform.Gpu } fails { platform.Error } {
+    let .Some(job) = std.mem.take(mut b.job) else {
+        fail platform.Error { kind: .Argument, message: "No active bake" }
+    }
+    let mesh = job.mesh
+    errdefer { release_mesh(ctx, mesh) }
+    ctx.clear_scissor()
+    ctx.set_color_mask(platform.ColorMask {})
+    ctx.set_cull_mode(.None)
+    ctx.set_blend_mode(.None)
+    let done = advance(ctx, b.rig, mut job)?
+    ctx.set_depth_state(false, false)
+    ctx.bind_render_target(platform.SCREEN)?
+    if !done {
+        b.job = .Some(job)
+        return .None
+    }
+    let .Some(base) = std.mem.take(mut job.base) else { fail platform.Error { kind: .Argument, message: "Missing base pose" } }
+    release_mesh(ctx, mesh)
+    .Some(assemble(move job, move base))
+}
+
+pub fn Baker.finish(mut b: Baker, mut ctx: platform.Context) -> BakedSprite needs { platform.Gpu } fails { platform.Error } {
+    loop {
+        if b.step(mut ctx)? is .Some(sprite) { return sprite }
+    }
+}
+
+pub fn Baker.bake_model(mut b: Baker, mut ctx: platform.Context, move model: live3d.Model, debug_parts: bool = false) -> BakedSprite needs { platform.Gpu } fails { platform.Error } {
+    b.start(mut ctx, move model, debug_parts)?
+    b.finish(mut ctx)?
+}

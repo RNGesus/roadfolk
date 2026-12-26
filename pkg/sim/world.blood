@@ -1,0 +1,1154 @@
+/// The economy: flags, roads, carriers, goods, buildings and their workers.
+///
+/// Core rules (classic "road economy"):
+/// * Roads connect flags. Each road has one carrier shuttling goods between its two flags; a busy
+///   road also gets a donkey from a warehouse, if one is in stock, which walks there along the roads.
+/// * A flag holds at most `FLAG_CAPACITY` goods, so traffic jams are real. Carriers that find a flag
+///   full queue up, and freed slots go to them in arrival order before anyone else can fill them.
+/// * Every good knows its destination building and picks its next road with Dijkstra over the flags.
+/// * Buildings request inputs; a dispatcher matches requests with free goods or warehouse stock.
+/// * A finished trade building's worker walks in from the nearest connected warehouse along the
+///   roads, taking the trade's tool from that warehouse's stock if it needs one; miners eat food.
+///
+/// What each building kind needs and makes lives in `economy.blood`. This file has the state and its
+/// queries; `commands.blood` applies player input and `tick.blood` advances time.
+namespace sim
+
+pub const TICKS_PER_SECOND: u32 = 20
+/// Ticks to walk from one node to the next.
+pub const STEP_TICKS: u32 = 6
+pub const FLAG_CAPACITY: u64 = 8
+/// A producer stops working when this many finished goods wait inside.
+pub const OUTPUT_CAP: u64 = 3
+/// A distance no route has, and no parent in a node search.
+pub const UNREACHABLE: u32 = 4_294_967_295
+/// Road load (a decaying sum of goods waiting for the road) above which it asks for a donkey.
+/// The steady-state load is 64x the average number of goods waiting.
+pub const DONKEY_LOAD: u32 = 64 * 2
+/// Wild game roaming the map.
+priv const MAX_ANIMALS: u64 = 20
+/// Default stock target: producers pause while the warehouses hold this many of their product.
+pub const STOCK_TARGET: u32 = 16
+/// The highest number the player can set as a stock target; **Keep all** lifts the limit instead.
+pub const MAX_STOCK_TARGET: u32 = 99
+/// The stock target of a ware the settlement keeps all of.
+pub const KEEP_ALL: u32 = 4_294_967_295
+priv const ROAD_LIMIT: u32 = 40
+/// Shared wait after a player trip, in simulation ticks.
+pub const PORTAL_COOLDOWN: u32 = 30 * TICKS_PER_SECOND
+
+@derive(Copy, Eq)
+pub enum BuildState {
+    Construction { delivered: Stock, progress: u32 }
+    Active
+}
+
+priv const NEW_SITE: BuildState = .Construction { delivered: NO_STOCK, progress: 0 }
+
+/// What a dig site is digging (#17).
+@derive(Copy, Eq)
+pub struct Dig {
+    /// The centre node of the ruin, which identifies it (ruins are derived, not saved).
+    pub ruin: u32
+    /// 1 to `DIG_TIER_COUNT`.
+    pub tier: u8
+}
+
+pub struct Building {
+    pub kind: BuildingKind
+    pub node: u32
+    /// Delivery destination. All three dig tiers use the same flag at the ruin.
+    pub flag: u32
+    pub state: BuildState
+    /// Tick when construction finished. Only meaningful for active buildings.
+    pub completed_at: u64
+    /// Inputs waiting to be processed (warehouse stock for warehouses).
+    pub stock: Stock
+    /// Goods already on their way here.
+    pub incoming: Stock
+    /// Finished goods waiting to be put on the flag.
+    pub output: Vec<Ware>
+    /// The worker has arrived (with a tool, if the trade needs one).
+    pub staffed: bool
+    /// The field worker, for buildings whose worker goes outside.
+    pub worker: Option<u32>
+    pub work_timer: u32
+    /// Production cycles finished (cycles through multiple outputs).
+    pub cycles: u32
+    /// A mine that found nothing left to dig.
+    pub exhausted: bool
+    /// A dig site's ruin and tier. While under construction the site works on `tier`; once active,
+    /// `tier` is finished. `None` for every other kind (and for a site whose ruin a loaded save no
+    /// longer has).
+    pub dig: Option<Dig>
+}
+
+/// A portal the player can travel through (#18). Derived from the digs, never saved.
+@derive(Copy, Eq, Show)
+pub enum Portal {
+    /// At the headquarters' node, once any ruin has one.
+    Headquarters { node: u32 }
+    /// At a ruin's centre node, once its first dig is finished.
+    Ruin { node: u32 }
+}
+
+pub struct Flag {
+    pub node: u32
+    pub goods: Vec<u32>
+    pub roads: Vec<u32>
+    pub building: Option<u32>
+    /// Carriers standing here with a good while the flag is full, in the order they arrived. The
+    /// next free slots are theirs: other carriers, the flag's building and warehouse hand-outs wait
+    /// until the queue is empty, so a busy junction cannot starve one road forever.
+    pub waiting: Vec<u32>
+}
+
+pub struct Road {
+    /// Nodes from `ends[0]`'s flag to `ends[1]`'s flag, inclusive.
+    pub path: Vec<u32>
+    pub ends: [u32; 2]
+    pub carrier: u32
+    /// Second carrier for busy roads.
+    pub donkey: Option<u32>
+    /// Decaying sum of the goods waiting for this road (see `DONKEY_LOAD`).
+    pub load: u32
+}
+
+@derive(Copy, Eq)
+pub struct Good {
+    pub ware: Ware
+    /// Flag the good is lying at (None while carried).
+    pub flag: Option<u32>
+    pub dest: Option<u32>
+    pub next_road: Option<u32>
+    /// A carrier is on its way to pick this good up.
+    pub reserved: bool
+}
+
+pub struct Walker {
+    pub pos: u32
+    pub next: Option<u32>
+    /// Ticks spent on the current step towards `next`.
+    pub step: u32
+    /// The planned path; nodes before `head` are behind the walker already. See `Walker.ahead`.
+    priv path: Vec<u32>
+    priv head: u64
+}
+
+@derive(Copy, Eq)
+pub enum CarrierJob {
+    /// Walking along the roads from a warehouse to its road (donkeys). A donkey loaded from a save
+    /// made before #54 may still be on a cross-country path; it finishes that path first.
+    Joining
+    Idle
+    ToMiddle
+    /// `end` is 0 or 1, an index into `Road.ends`.
+    Fetch { end: u64, good: u32 }
+    Deliver { end: u64 }
+}
+
+pub struct Carrier {
+    pub road: u32
+    pub walker: Walker
+    /// Index into the road path where the carrier last stopped.
+    pub idx: u64
+    pub job: CarrierJob
+    pub carrying: Option<u32>
+    pub donkey: bool
+}
+
+@derive(Copy, Eq, Show, std.arena.Ordinal)
+pub enum WorkerState {
+    Inside
+    GoingOut
+    Working
+    Returning
+}
+
+pub struct Worker {
+    pub building: u32
+    pub kind: BuildingKind
+    pub walker: Walker
+    pub state: WorkerState
+    pub timer: u32
+    pub carrying: Option<Ware>
+    pub target: Option<u32>
+    /// The animal a hunter is after.
+    pub prey: Option<u32>
+}
+
+/// A finished trade building's worker walking in from a warehouse along the roads (#39). The
+/// building is staffed when they arrive; a field worker then starts from inside it.
+pub struct Recruit {
+    pub building: u32
+    /// From the warehouse's door to its flag, along the roads, then in at the building's door.
+    pub walker: Walker
+}
+
+/// Wild game. Wanders around until a hunter picks it, then stands still.
+pub struct Animal {
+    pub walker: Walker
+    pub hunted: bool
+    pub timer: u32
+}
+
+/// The whole game. `clone()` it to try layouts on a copy.
+pub struct World {
+    /// The map seed this game was generated from.
+    pub seed: u64
+    pub tick: u64
+    pub map: Map
+    pub rng: Rng
+    pub flags: Vec<Flag>
+    pub roads: Vec<Road>
+    pub buildings: Vec<Building>
+    pub carriers: Vec<Carrier>
+    pub workers: Vec<Worker>
+    /// Workers walking in to finished buildings, in the order they set out.
+    pub recruits: Vec<Recruit>
+    pub goods: IdMap<Good>
+    pub animals: IdMap<Animal>
+    /// Nodes a worker is heading to (tree to cut, spot to plant...).
+    pub reserved: Vec<bool>
+    pub hq: u32
+    /// Landmark ruins, derived from the map and seed (not saved).
+    pub ruins: Ruins
+    /// Centre nodes of the ruins the player has found on foot, in node order. Dig sites are on
+    /// `Building.dig`.
+    pub found: Vec<u32>
+    /// Remaining ticks until the player can use any portal again.
+    pub portal_cooldown: u32
+    pub produced: Stock
+    /// Producers pause while the warehouses hold at least this many of their product.
+    pub stock_target: Stock
+    /// Warehouse totals as of the start of this tick.
+    pub stored_now: Stock
+    pub next_good: u32
+    pub next_animal: u32
+}
+
+// ---------------------------------------------------------------- buildings
+
+/// Old saves have the HQ flag on the first southeast tile. Keep the smaller model and collision box
+/// there without moving any roads or changing saves.
+pub fn Building.size_on(b: Building, map: Map) -> Size {
+    if b.kind == .Headquarters && map.neighbor(b.node, SE) is .Some(n) && map.at(n) == .Flag(b.flag) { return .Large }
+    b.kind.size()
+}
+
+@inline
+pub fn Building.is_active(b: Building) -> bool { b.state is .Active }
+
+/// What this building's construction takes: a dig site's current tier, else the kind's cost.
+pub fn Building.cost(b: Building) -> Stock {
+    match b.dig {
+        .Some(d) => DigTier.of(d.tier).cost
+        .None => b.kind.cost()
+    }
+}
+
+/// Ticks of construction work once the whole cost is on site.
+pub fn Building.build_ticks(b: Building) -> u32 {
+    match b.dig {
+        .Some(d) => DigTier.of(d.tier).ticks
+        .None => b.kind.build_ticks()
+    }
+}
+
+/// Dig tiers finished at this site (0 for other buildings).
+pub fn Building.digs_done(b: Building) -> u8 {
+    match b.dig {
+        .Some(d) => if b.is_active() { d.tier } else { d.tier - 1 }
+        .None => 0
+    }
+}
+
+/// Fraction of the construction work done (1.0 once active).
+pub fn Building.build_fraction(b: Building) -> f32 {
+    match b.state {
+        .Construction { progress, .. } => progress.to_f32() / b.build_ticks().to_f32()
+        .Active => 1.0
+    }
+}
+
+/// How many of `wares` are in stock together.
+priv fn stock_sum(s: Stock, wares: Wares) -> u32 {
+    let have: u32 = 0
+    for w in wares.items() { have += s.at(w) }
+    have
+}
+
+/// Outstanding request for `w` that nobody is delivering yet.
+pub fn Building.demand(b: Building, w: Ware) -> u32 {
+    if b.state is .Construction { delivered, .. } {
+        return b.cost().at(w).saturating_sub(delivered.at(w) + b.incoming.at(w))
+    }
+    if b.kind.is_warehouse() { return 0 }
+    let slots = b.kind.inputs()
+    for slot in slots.items() {
+        if slot.wares.has(w) {
+            return slot.cap.saturating_sub(stock_sum(b.stock, slot.wares) + stock_sum(b.incoming, slot.wares))
+        }
+    }
+    0
+}
+
+/// Whether `demand` is above 0 for any ware.
+pub fn Building.wants_goods(b: Building) -> bool {
+    if b.state is .Construction { delivered, .. } {
+        let cost = b.cost()
+        for i in 0..WARE_COUNT {
+            if delivered.n[i] + b.incoming.n[i] < cost.n[i] { return true }
+        }
+        return false
+    }
+    if b.kind.is_warehouse() { return false }
+    let slots = b.kind.inputs()
+    for slot in slots.items() {
+        if stock_sum(b.stock, slot.wares) + stock_sum(b.incoming, slot.wares) < slot.cap { return true }
+    }
+    false
+}
+
+/// One of each input slot is in stock.
+pub fn Building.inputs_ready(b: Building) -> bool {
+    let slots = b.kind.inputs()
+    for slot in slots.items() {
+        if stock_sum(b.stock, slot.wares) == 0 { return false }
+    }
+    true
+}
+
+priv fn consume_inputs(mut b: Building) {
+    let slots = b.kind.inputs()
+    for slot in slots.items() {
+        for w in slot.wares.items() {
+            if b.stock.at(w) > 0 {
+                b.stock.spend(w)
+                break
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------- flags
+
+/// A good arriving now (not from a queued carrier) may be put down.
+pub fn Flag.has_room(f: Flag) -> bool { f.goods.len() + f.waiting.len() < FLAG_CAPACITY }
+
+/// Carrier `ci` may put its good down: there is a free slot that no carrier queued before it is owed.
+pub fn Flag.has_room_for(f: Flag, ci: u32) -> bool {
+    let ahead = index_in(f.waiting, ci) ?? f.waiting.len()
+    f.goods.len() + ahead < FLAG_CAPACITY
+}
+
+/// The flag at the other end of `r` from flag `f`.
+pub fn Road.other_end(r: Road, f: u32) -> u32 { if r.ends[0] == f { r.ends[1] } else { r.ends[0] } }
+
+/// Steps from end to end.
+pub fn Road.steps(r: Road) -> u32 { r.path.len().to_u32() - 1 }
+
+// ----------------------------------------------------------------- walkers
+
+pub fn Walker.new(pos: u32) -> Walker { Walker { pos, next: .None, step: 0, path: [], head: 0 } }
+
+/// The nodes still to walk after `next`.
+pub fn Walker.ahead(k: Walker) -> [u32] { k.path.view_of()[k.head..] }
+
+priv fn walker_pop(mut k: Walker) {
+    if k.head < k.path.len() {
+        k.next = .Some(k.path[k.head])
+        k.head += 1
+    } else {
+        k.next = .None
+    }
+}
+
+/// Walk `path` from here.
+priv fn set_path(mut k: Walker, move path: Vec<u32>) {
+    k.path = path
+    k.head = 0
+    walker_pop(mut k)
+    k.step = 0
+}
+
+/// `set_path` with a piece of a road, walked backwards if `back`, reusing the walker's storage.
+priv fn set_path_along(mut k: Walker, nodes: [u32], back: bool) {
+    k.path.clear()
+    let n = nodes.len()
+    for i in 0..n { k.path.push(if back { nodes[n - 1 - i] } else { nodes[i] }) }
+    k.head = 0
+    walker_pop(mut k)
+    k.step = 0
+}
+
+/// Forget the path, and finish the current step if there is one.
+priv fn clear_path(mut k: Walker) {
+    k.path.clear()
+    k.head = 0
+}
+
+priv fn stop_walker(mut k: Walker) {
+    clear_path(mut k)
+    k.next = .None
+    k.step = 0
+}
+
+/// Advance one tick. Returns true when standing still (arrived).
+priv fn walker_tick(mut k: Walker) -> bool {
+    let .Some(n) = k.next else { return true }
+    k.step += 1
+    if k.step < STEP_TICKS { return false }
+    k.pos = n
+    k.step = 0
+    walker_pop(mut k)
+    k.next is .None
+}
+
+/// Replace the rest of the path, finishing the current step first.
+priv fn reroute_walker(mut k: Walker, move path: Vec<u32>) {
+    if k.is_moving() {
+        k.path = path
+        k.head = 0
+    } else {
+        set_path(mut k, path)
+    }
+}
+
+pub fn Walker.is_moving(k: Walker) -> bool { k.next is .Some(_) }
+
+/// Where the walker will stand once the current step is finished.
+pub fn Walker.stop_node(k: Walker) -> u32 { k.next ?? k.pos }
+
+/// Ticks until the walker stands at the end of its path.
+pub fn Walker.ticks_left(k: Walker) -> u32 {
+    if !k.is_moving() { return 0 }
+    k.ahead().len().to_u32().saturating_add(1).saturating_mul(STEP_TICKS).saturating_sub(k.step)
+}
+
+priv fn new_carrier(road: u32, pos: u32, idx: u64, donkey: bool) -> Carrier {
+    Carrier { road, walker: Walker.new(pos), idx, job: .Idle, carrying: .None, donkey }
+}
+
+// ------------------------------------------------------------------- world
+
+/// Side length in nodes of a newly generated world.
+pub const DEFAULT_MAP_SIZE: u32 = 64
+/// The side lengths a new game offers (#21). Every size has the same start (flat core, ore
+/// mountain, lake), six regions and five ruins.
+pub const MAP_SIZES: [u32; 3] = [64, 96, 128]
+
+/// A new world on the default map size.
+pub fn World.new(seed: u64) -> World { World.with_size(seed, DEFAULT_MAP_SIZE) }
+
+/// A new world on a `size` × `size` map: the same seed and size always give the same world. The game
+/// offers `MAP_SIZES`; a loaded world keeps the size in its save.
+pub fn World.with_size(seed: u64, size: u32) -> World {
+    let map = Map.generate(size, size, seed)
+    let n = map.len()
+    let pristine = map.object.cells.clone()
+    let stock_target = NO_STOCK
+    for w in WARES { stock_target.put(w, if w.always_kept() { KEEP_ALL } else { STOCK_TARGET }) }
+    let world = World {
+        seed
+        tick: 0
+        map
+        rng: Rng.new(seed.wrapping_add(1))
+        flags: []
+        roads: []
+        buildings: []
+        carriers: []
+        workers: []
+        recruits: []
+        goods: IdMap.new()
+        animals: IdMap.new()
+        reserved: Vec.filled(n.to_u64(), false)
+        hq: 0
+        ruins: Ruins.none()
+        found: []
+        portal_cooldown: 0
+        produced: NO_STOCK
+        stock_target
+        stored_now: NO_STOCK
+        next_good: 0
+        next_animal: 0
+    }
+    let center = world.map.node(size / 2, size / 2)
+    let spot: Option<u32> = .None
+    let nearest = UNREACHABLE
+    for i in 0..n {
+        let d = world.map.dist(i, center)
+        if d < nearest && world.can_place(.Headquarters, i) {
+            spot = .Some(i)
+            nearest = d
+        }
+    }
+    assert spot.is_some()
+    let home = spot ?? center
+    let hq = place_building(mut world, .Headquarters, home)
+    world.buildings[hq].state = .Active
+    world.buildings[hq].staffed = true
+    world.buildings[hq].stock = Stock.of([(.Plank, 40), (.Stone, 30), (.Tools, 16), (.Fish, 4), (.Bread, 4), (.Meat, 2)])
+    world.hq = hq
+    for _ in 0..MAX_ANIMALS * 3 / 4 { spawn_animal(mut world) }
+    // After the first animals, which keeps the generator's draws of older versions.
+    world.ruins = Ruins.from_new(world, pristine)
+    world
+}
+
+pub fn World.flag_at(w: World, n: u32) -> Option<u32> {
+    match w.map.at(n) {
+        .Flag(f) => .Some(f)
+        _ => .None
+    }
+}
+
+pub fn World.hq_size(w: World) -> Size { w.buildings[w.hq].size_on(w.map) }
+
+pub fn World.hq_flag(w: World) -> u32 { w.buildings[w.hq].flag }
+
+pub fn World.keeps_all(w: World, ware: Ware) -> bool { w.stock_target.at(ware) == KEEP_ALL }
+
+/// Wares stored in all warehouses together.
+pub fn World.stored(w: World) -> Stock {
+    let s = NO_STOCK
+    for b in w.buildings {
+        if b.kind.is_warehouse() && b.is_active() { s.add(b.stock) }
+    }
+    s
+}
+
+/// A flag may go here (possibly splitting a road).
+pub fn World.can_place_flag(w: World, n: u32) -> bool { !w.ruins.blocks(n) && flag_clear(w, n) }
+
+priv fn flag_clear(w: World, n: u32) -> bool {
+    let m = w.map
+    if !m.is_interior(n) || m.terrain[n] == .Water || m.at(n) != .None || w.reserved[n] { return false }
+    let near = m.neighbors(n)
+    for nb in near.items() {
+        if m.at(nb) is .Flag(_) { return false }
+    }
+    true
+}
+
+/// The directions a large building covers (the first four) and a castle (all six).
+priv const COVERED: [u64; 6] = [W, E, NW, NE, SW, SE]
+
+priv fn covered_count(size: Size) -> u64 {
+    match size {
+        .Castle => 6
+        .Large => 4
+        _ => 0
+    }
+}
+
+/// Extra nodes covered in addition to the building's centre.
+pub fn World.footprint(w: World, size: Size, n: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for i in 0..covered_count(size) {
+        if w.map.neighbor(n, COVERED[i]) is .Some(x) { out.push(x) }
+    }
+    out
+}
+
+priv fn entrance(w: World, size: Size, n: u32) -> Option<u32> {
+    let .Some(front) = w.map.neighbor(n, SE) else { return .None }
+    if size == .Castle { w.map.neighbor(front, SE) } else { .Some(front) }
+}
+
+/// The largest size class that fits at `n` (for placement hints), if any.
+pub fn World.max_size_at(w: World, n: u32) -> Option<Size> {
+    if w.map.terrain[n] == .Mountain { return if w.size_fits(.Mine, n) { .Some(.Mine) } else { .None } }
+    let sizes: [Size; 3] = [.Large, .Medium, .Small]
+    for s in sizes {
+        if w.size_fits(s, n) { return .Some(s) }
+    }
+    .None
+}
+
+pub fn World.can_place(w: World, kind: BuildingKind, n: u32) -> bool {
+    if kind == .DigSite { return w.dig_ruin_near(n).is_some() }
+    w.size_fits(kind.size(), n)
+}
+
+/// Nothing stands, runs, is planned or is kept clear at `n`.
+priv fn node_free(w: World, n: u32) -> bool {
+    w.map.is_interior(n) && w.map.at(n) == .None && w.map.road[n] is .None && !w.reserved[n] && !w.ruins.blocks(n)
+}
+
+pub fn World.size_fits(w: World, size: Size, n: u32) -> bool {
+    let m = w.map
+    let ground: Terrain = if size == .Mine { .Mountain } else { .Grass }
+    let slope: i32 = if size == .Mine { 4 } else { 2 }
+    let h = m.height[n]
+    if m.terrain[n] != ground || !node_free(w, n) { return false }
+    let nodes: [u32; 7] = [n; 7]
+    let covered = covered_count(size)
+    for i in 0..covered {
+        let .Some(x) = m.neighbor(n, COVERED[i]) else { return false }
+        if !node_free(w, x) || m.terrain[x] != .Grass || (m.height[x] - h).abs() > 1 { return false }
+        nodes[i + 1] = x
+    }
+    for i in 0..covered + 1 {
+        let near = m.neighbors(nodes[i])
+        for nb in near.items() {
+            if index_in(nodes[0..covered + 1], nb).is_some() { continue }
+            if (m.height[nb] - h).abs() > slope || m.terrain[nb] == .Water || m.at(nb) is .Building(_) { return false }
+        }
+    }
+    // Medium buildings are wide: no trees or rocks poking through at the sides or behind.
+    if size == .Medium {
+        for i in 0..4u64 {
+            if m.neighbor(n, COVERED[i]) is .Some(nb) && m.at(nb) is .Tree(_) | .Rock(_) { return false }
+        }
+    }
+    let .Some(f) = entrance(w, size, n) else { return false }
+    match m.at(f) {
+        .Flag(id) => w.flags[id].building is .None
+        _ => w.can_place_flag(f)
+    }
+}
+
+/// Shortest legal road from the flag at `from` to `to` (excluding `from`, including `to`).
+pub fn World.find_road_path(w: World, from: u32, to: u32) -> Option<Vec<u32>> {
+    if from == to || w.flag_at(from) is .None { return .None }
+    if w.flag_at(to) is .None && !w.can_place_flag(to) { return .None }
+    let search = bfs(w.map, [from], ROAD_LIMIT, .Some(to)) { n => n == to || w.road_open(n) }
+    path_from(search.parent, from, to)
+}
+
+/// Nothing keeps a new road from running through `n`.
+pub fn World.road_open(w: World, n: u32) -> bool {
+    w.map.terrain[n] != .Water && w.map.at(n) == .None && w.map.road[n] is .None && !w.ruins.blocks_road(n)
+}
+
+/// Shortest distances to one flag, and per flag the road to take towards it.
+pub struct Routes {
+    pub dist: Vec<u32>
+    pub via: Vec<Option<u32>>
+}
+
+/// The frontier of a shortest-path search: (distance, flag), nearest first and lowest flag first
+/// among equals. The pair is packed into one word, which sorts the same.
+priv struct Frontier { heap: std.BinaryHeap<std.Reverse<u64>> }
+
+priv fn new_frontier() -> Frontier { Frontier { heap: std.BinaryHeap.with_capacity(32) } }
+
+priv fn frontier_push(mut q: Frontier, d: u32, f: u32) {
+    q.heap.push(std.Reverse.new((d.to_u64() << 32) | f.to_u64()))
+}
+
+priv fn frontier_pop(mut q: Frontier) -> Option<(u32, u32)> {
+    let .Some(top) = q.heap.pop() else { return .None }
+    .Some(((top.value >> 32).to_u32(), top.value.to_u32()))
+}
+
+/// Dijkstra over the flag graph. `via[f]` is the next road a good at `f` should take to reach `src`.
+pub fn World.flag_dijkstra(w: World, src: u32) -> Routes {
+    let n = w.flags.len()
+    let dist: Vec<u32> = Vec.filled(n, UNREACHABLE)
+    let via: Vec<Option<u32>> = Vec.filled(n, .None)
+    let heap = new_frontier()
+    dist[src] = 0
+    frontier_push(mut heap, 0, src)
+    while frontier_pop(mut heap) is .Some(top) {
+        let d = top.0
+        let f = top.1
+        if d > dist[f] { continue }
+        for r in w.flags[f].roads {
+            let road = w.roads[r]
+            let other = road.other_end(f)
+            // Length plus a congestion penalty, so goods avoid jammed flags.
+            let nd = d + road.steps() * 2 + w.flags[other].goods.len().to_u32()
+            if nd < dist[other] {
+                dist[other] = nd
+                via[other] = .Some(r)
+                frontier_push(mut heap, nd, other)
+            }
+        }
+    }
+    Routes { dist, via }
+}
+
+/// The shortest walk along the roads from `from` to flag `to`, by road length: the nodes after
+/// `from` up to and including the flag's node. `from` is a flag or a node on a road; `None` if it is
+/// neither, or `to` can't be reached over roads. Settlers and donkeys only travel this way; field
+/// workers leave the roads for their own work.
+pub fn World.road_route(w: World, from: u32, to: u32) -> Option<Vec<u32>> {
+    // Ways onto the flag graph: the flag, and the nodes walked from `from` to reach it.
+    let start_flags: Vec<u32> = []
+    let start_nodes: Vec<Vec<u32>> = []
+    if w.flag_at(from) is .Some(f) {
+        start_flags.push(f)
+        start_nodes.push([])
+    } else {
+        let .Some(r) = w.map.road[from] else { return .None }
+        let road = w.roads[r]
+        let .Some(i) = index_in(road.path, from) else { return .None }
+        start_flags.push(road.ends[0])
+        start_nodes.push(piece(road.path, 0, i, true))
+        start_flags.push(road.ends[1])
+        start_nodes.push(piece(road.path, i + 1, road.path.len(), false))
+    }
+    let n = w.flags.len()
+    let dist: Vec<u32> = Vec.filled(n, UNREACHABLE)
+    // How each flag was reached: a start (its index), or a road (its id plus 2).
+    let came: Vec<u32> = Vec.filled(n, 0)
+    let heap = new_frontier()
+    for si in 0..start_flags.len() {
+        let f = start_flags[si]
+        let d = start_nodes[si].len().to_u32()
+        if d < dist[f] {
+            dist[f] = d
+            came[f] = si.to_u32()
+            frontier_push(mut heap, d, f)
+        }
+    }
+    while frontier_pop(mut heap) is .Some(top) {
+        let d = top.0
+        let f = top.1
+        if f == to { break }
+        if d > dist[f] { continue }
+        for r in w.flags[f].roads {
+            let road = w.roads[r]
+            let other = road.other_end(f)
+            let nd = d + road.steps()
+            if nd < dist[other] {
+                dist[other] = nd
+                came[other] = r + 2
+                frontier_push(mut heap, nd, other)
+            }
+        }
+    }
+    if dist[to] == UNREACHABLE { return .None }
+    let leg_roads: Vec<u32> = []
+    let at = to
+    while came[at] >= 2 {
+        let r = came[at] - 2
+        leg_roads.push(r)
+        let ends = w.roads[r].ends
+        at = if ends[1] == at { ends[0] } else { ends[1] }
+    }
+    let route = start_nodes[came[at]].clone()
+    let i = leg_roads.len()
+    while i > 0 {
+        i -= 1
+        let road = w.roads[leg_roads[i]]
+        let len = road.path.len()
+        if road.ends[0] == at {
+            for x in road.path[1..] { route.push(x) }
+            at = road.ends[1]
+        } else {
+            for k in 1..len { route.push(road.path[len - 1 - k]) }
+            at = road.ends[0]
+        }
+    }
+    .Some(route)
+}
+
+/// A copy of `xs[from..to]`, backwards if `back`.
+priv fn piece(xs: [u32], from: u64, to: u64, back: bool) -> Vec<u32> {
+    let out: Vec<u32> = Vec.with_capacity(to - from)
+    for i in 0..to - from { out.push(if back { xs[to - 1 - i] } else { xs[from + i] }) }
+    out
+}
+
+/// Steps along the roads from flag `from` to every flag (`UNREACHABLE` where there is no way).
+pub fn World.road_steps(w: World, from: u32) -> Vec<u32> {
+    let dist: Vec<u32> = Vec.filled(w.flags.len(), UNREACHABLE)
+    let heap = new_frontier()
+    dist[from] = 0
+    frontier_push(mut heap, 0, from)
+    while frontier_pop(mut heap) is .Some(top) {
+        let d = top.0
+        let f = top.1
+        if d > dist[f] { continue }
+        for r in w.flags[f].roads {
+            let road = w.roads[r]
+            let other = road.other_end(f)
+            let nd = d + road.steps()
+            if nd < dist[other] {
+                dist[other] = nd
+                frontier_push(mut heap, nd, other)
+            }
+        }
+    }
+    dist
+}
+
+/// The worker walking in to building `b`, if one is on the way: an index into `recruits`.
+pub fn World.recruit_for(w: World, b: u32) -> Option<u64> {
+    for i in 0..w.recruits.len() {
+        if w.recruits[i].building == b { return .Some(i) }
+    }
+    .None
+}
+
+/// A finished trade building still waits for its worker, and nobody is on the way. A tool trade with
+/// a tool in stock or on the road (from a save made before #39) is staffed by that tool instead.
+pub fn World.needs_recruit(w: World, b: u32) -> bool {
+    let bl = w.buildings[b]
+    if bl.staffed || !bl.is_active() || !bl.kind.worker_walks_in() { return false }
+    if bl.kind.needs_tool() && bl.stock.at(.Tools) + bl.incoming.at(.Tools) > 0 { return false }
+    w.recruit_for(b) is .None
+}
+
+/// The walk along the roads from `from` to the middle of road `r` (see `World.road_route`).
+pub fn World.route_to_road(w: World, from: u32, r: u32) -> Option<Vec<u32>> {
+    let road = w.roads[r]
+    let len = road.path.len()
+    let mid = len / 2
+    if index_in(road.path, from) is .Some(i) {
+        return .Some(if i <= mid { piece(road.path, i + 1, mid + 1, false) } else { piece(road.path, mid, i, true) })
+    }
+    let via0 = w.road_route(from, road.ends[0])
+    let via1 = w.road_route(from, road.ends[1])
+    let len0 = if via0 is .Some(p) { p.len() + mid } else { std.u64.MAX }
+    let len1 = if via1 is .Some(p) { p.len() + len - 1 - mid } else { std.u64.MAX }
+    if via1 is .Some(p) && len1 < len0 {
+        let out = p.clone()
+        for i in 1..len - mid { out.push(road.path[len - 1 - i]) }
+        return .Some(out)
+    }
+    if via0 is .Some(p) {
+        let out = p.clone()
+        for i in 1..mid + 1 { out.push(road.path[i]) }
+        return .Some(out)
+    }
+    .None
+}
+
+pub fn World.connected_to_hq(w: World, flag: u32) -> bool { w.flag_dijkstra(w.hq_flag()).dist[flag] != UNREACHABLE }
+
+/// Parent links (`UNREACHABLE` where the search never came) and visit order of a node search.
+priv struct NodeSearch {
+    parent: Vec<u32>
+    order: Vec<u32>
+}
+
+/// Breadth-first search over nodes, up to `max_depth` steps from `starts`, ending at `stop_at`.
+@inline
+priv fn bfs(m: Map, starts: [u32], max_depth: u32, stop_at: Option<u32>, passable: u32 -> bool) -> NodeSearch {
+    let parent: Vec<u32> = Vec.filled(m.len().to_u64(), UNREACHABLE)
+    let order: Vec<u32> = []
+    for s in starts {
+        parent[s] = s
+        order.push(s)
+    }
+    let goal = stop_at ?? UNREACHABLE
+    let head: u64 = 0
+    let depth: u32 = 0
+    let layer_end = order.len()
+    while head < order.len() {
+        if head == layer_end {
+            depth += 1
+            layer_end = order.len()
+        }
+        let cur = order[head]
+        head += 1
+        if cur == goal || depth >= max_depth { break }
+        let near = m.neighbors(cur)
+        for nb in near.items() {
+            if parent[nb] == UNREACHABLE && passable(nb) {
+                parent[nb] = cur
+                order.push(nb)
+            }
+        }
+    }
+    NodeSearch { parent, order }
+}
+
+/// Path from `start` (excluded) to `goal` (included) using BFS parent links.
+priv fn path_from(parent: [u32], start: u32, goal: u32) -> Option<Vec<u32>> {
+    if parent[goal] == UNREACHABLE { return .None }
+    let path: Vec<u32> = []
+    let cur = goal
+    while cur != start {
+        path.push(cur)
+        cur = parent[cur]
+    }
+    path.reverse()
+    .Some(path)
+}
+
+/// Nodes within `r` steps of `n`, in node order.
+pub fn World.nodes_within(w: World, n: u32, r: u32) -> Vec<u32> {
+    let m = w.map
+    let p = m.xy(n)
+    let out: Vec<u32> = []
+    for y in p.1.saturating_sub(r)..std.num.min(p.1 + r + 1, m.h) {
+        for x in p.0.saturating_sub(r + 1)..std.num.min(p.0 + r + 2, m.w) {
+            let o = m.node(x, y)
+            if m.dist(o, n) <= r { out.push(o) }
+        }
+    }
+    out
+}
+
+/// Units of `kind` a mine at `n` could still dig.
+pub fn World.deposit_left(w: World, n: u32, kind: Deposit) -> u32 {
+    let left: u32 = 0
+    for x in w.nodes_within(n, MINE_RADIUS) {
+        let r = w.map.resource[x]
+        if r.kind == kind { left += r.amount.to_u32() }
+    }
+    left
+}
+
+/// Enough of everything this building makes is in store already.
+pub fn World.saturated(w: World, kind: BuildingKind) -> bool {
+    let out = kind.outputs()
+    if out.len() == 0 { return false }
+    for x in out.items() {
+        if w.stored_now.at(x) < w.stock_target.at(x) { return false }
+    }
+    true
+}
+
+// -------------------------------------------------------------------- digs
+
+/// The dig site at the ruin centred on `ruin`, if one is staked.
+pub fn World.dig_site(w: World, ruin: u32) -> Option<u32> {
+    for b in 0..w.buildings.len() {
+        if w.buildings[b].dig is .Some(d) && d.ruin == ruin { return .Some(b.to_u32()) }
+    }
+    .None
+}
+
+/// Room for a dig at `n`, with at least one tile left for its flag (a tight shoreline may leave
+/// just one).
+priv fn dig_fits(w: World, r: Ruin, n: u32) -> bool {
+    let m = w.map
+    if !m.is_interior(n) || m.terrain[n] == .Water || m.at(n) != .None || m.road[n] is .Some(_) || w.reserved[n] { return false }
+    let near = m.neighbors(n)
+    for x in near.items() {
+        if m.at(x) is .Building(_) { return false }
+    }
+    for g in w.nodes_within(r.node, r.kind.radius() + 1) {
+        if is_ruin_gate(w, r, n, g) { return true }
+    }
+    false
+}
+
+/// One site per discovered landmark. The ring and shrine have room inside. At the tower and beacon
+/// prefer a level spot along the front edge.
+pub fn World.dig_spot(w: World, ruin: u32) -> Option<u32> {
+    let .Some(r) = w.ruins.at(ruin) else { return .None }
+    if r.node != ruin || !has_sorted(w.found, ruin) || w.dig_site(ruin).is_some() { return .None }
+    let m = w.map
+    let fixed: Option<u32> = match r.kind {
+        .StoneRing => m.neighbor(ruin, SW)
+        .Shrine => match m.neighbor(ruin, E) {
+            .Some(east) => m.neighbor(east, SE)
+            .None => .None
+        }
+        .Watchtower | .HarbourLight => {
+            let best: Option<u32> = .None
+            let best_key = std.u64.MAX
+            for n in w.nodes_within(ruin, 2) {
+                if w.ruins.blocks(n) || !dig_fits(w, r, n) { continue }
+                let slope: u32 = 0
+                let near = m.neighbors(n)
+                for p in near.items() { slope = std.num.max(slope, (m.height[n] - m.height[p]).abs().to_u32()) }
+                let behind: u64 = if m.xy(n).1 <= m.xy(ruin).1 { 1 } else { 0 }
+                let key = (behind << 32) | slope.to_u64()
+                if key < best_key {
+                    best = .Some(n)
+                    best_key = key
+                }
+            }
+            return best
+        }
+    }
+    if fixed is .Some(n) && dig_fits(w, r, n) { return .Some(n) }
+    .None
+}
+
+/// Whether `n` can be the delivery point of a dig at `site`: the shrine's entrance or a free tile
+/// touching the landmark. Keeps an approach for a new road, excluding the future excavation and
+/// portal tiles as flag positions. Roads can still run through a portal.
+priv fn is_ruin_gate(w: World, r: Ruin, site: u32, n: u32) -> bool {
+    let m = w.map
+    let near = m.neighbors(n)
+    if r.shrine_entry(m) == .Some(n) {
+        if !flag_clear(w, n) { return false }
+        for p in near.items() {
+            if w.road_open(p) { return true }
+        }
+        return false
+    }
+    if n == site || w.ruins.blocks(n) { return false }
+    let touches = false
+    for p in near.items() {
+        if w.ruins.at(p) is .Some(other) && other.node == r.node { touches = true }
+    }
+    if !touches { return false }
+    if w.flag_at(n) is .Some(f) { return w.flags[f].building is .None }
+    if !w.can_place_flag(n) { return false }
+    if m.road[n] is .Some(_) { return true }
+    for p in near.items() {
+        if p != site && w.road_open(p) { return true }
+    }
+    false
+}
+
+priv fn bit(on: bool) -> u64 { if on { 1 } else { 0 } }
+
+/// Preview and construction share the same delivery point. Prefer a connected flag or road, then the
+/// shrine entrance, then a short approach from the network.
+pub fn World.building_gate(w: World, kind: BuildingKind, site: u32) -> Option<u32> {
+    if kind != .DigSite { return entrance(w, kind.size(), site) }
+    let .Some(centre) = w.dig_ruin_near(site) else { return .None }
+    let .Some(r) = w.ruins.at(centre) else { return .None }
+    let m = w.map
+    let dist = w.flag_dijkstra(w.hq_flag()).dist
+    let starts: Vec<u32> = []
+    for f in 0..w.flags.len() {
+        if dist[f] != UNREACHABLE { starts.push(w.flags[f].node) }
+    }
+    // Search once from every connected flag with the future site already blocked.
+    let search = bfs(m, starts, UNREACHABLE, .None) { n => n != site && w.road_open(n) }
+    let steps: Vec<u32> = Vec.filled(m.len().to_u64(), UNREACHABLE)
+    for n in search.order {
+        let from = search.parent[n]
+        steps[n] = if from == n { 0 } else { steps[from] + 1 }
+    }
+    let c = m.xy(centre)
+    let best: Option<u32> = .None
+    let best_key = std.u64.MAX
+    for n in w.nodes_within(centre, r.kind.radius() + 1) {
+        if !is_ruin_gate(w, r, site, n) { continue }
+        let p = m.xy(n)
+        let flag = w.flag_at(n)
+        let road = m.road[n]
+        let connected = (flag is .Some(f) && dist[f] != UNREACHABLE) || (road is .Some(id) && dist[w.roads[id].ends[0]] != UNREACHABLE)
+        // The final step may end on a flag or a road.
+        let distance = UNREACHABLE
+        let near = m.neighbors(n)
+        for x in near.items() { distance = std.num.min(distance, steps[x]) }
+        distance = distance.saturating_add(1)
+        // The most important reason first, in the highest bits.
+        let key = bit(!connected)
+        key = key << 1 | bit(distance == UNREACHABLE)
+        key = key << 1 | bit(r.shrine_entry(m) != .Some(n))
+        key = key << 1 | bit(distance > ROAD_LIMIT)
+        key = key << 1 | bit(flag is .None)
+        key = key << 1 | bit(road is .None)
+        key = key << 1 | bit(p.1 < c.1)
+        key = key << 1 | bit(p.1 == c.1)
+        let aside = (2 * p.0 + p.1 % 2).to_i32() - (2 * c.0 + c.1 % 2).to_i32()
+        key = key << 16 | aside.abs().to_u64()
+        key = key << 16 | m.dist(n, site).to_u64()
+        if key < best_key {
+            best = .Some(n)
+            best_key = key
+        }
+    }
+    best
+}
+
+/// Only the attached spot of a discovered ruin accepts a dig.
+pub fn World.dig_ruin_near(w: World, n: u32) -> Option<u32> {
+    for r in w.found {
+        if w.map.dist(r, n) <= 2 && w.dig_spot(r) == .Some(n) { return .Some(r) }
+    }
+    .None
+}
+
+/// Where the player can travel: a ruin whose first dig is finished has a portal, and the headquarters
+/// has one as soon as any ruin does. Headquarters first, then ruins in map order.
+pub fn World.portals(w: World) -> Vec<Portal> {
+    let out: Vec<Portal> = []
+    for r in w.ruins.all() {
+        if w.dig_site(r.node) is .Some(s) && w.buildings[s].digs_done() >= 1 {
+            if out.is_empty() { out.push(.Headquarters(w.buildings[w.hq].node)) }
+            out.push(.Ruin(r.node))
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------- checksum
+
+/// Hash of the whole simulation state. Two runs with the same seed and commands must match.
+pub fn World.checksum(w: World) -> u64 {
+    let h = Fnv {}
+    h.add(w.tick)
+    h.add(w.rng.state())
+    for o in w.map.object.cells {
+        h.add(match o {
+            .None => 0
+            .Tree(age) => 1 | age.to_u64() << 8
+            .Rock(amount) => 2 | amount.to_u64() << 8
+            .Flag(f) => 3 | f.to_u64() << 8
+            .Building(b) => 4 | b.to_u64() << 8
+            .Field(age) => 5 | age.to_u64() << 8
+        })
+    }
+    for r in w.map.resource { h.add(r.amount.to_u64()) }
+    for b in w.buildings {
+        for v in b.stock.n { h.add(v.to_u64()) }
+        for v in b.incoming.n { h.add(v.to_u64()) }
+        h.add(b.output.len())
+        h.add(b.work_timer.to_u64())
+        h.add(bit(b.staffed))
+    }
+    for r in w.roads { h.add(r.load.to_u64()) }
+    // Only non-empty queues, so worlds without waiting carriers hash as before queues existed.
+    for fi in 0..w.flags.len() {
+        if w.flags[fi].waiting.is_empty() { continue }
+        h.add(fi)
+        for c in w.flags[fi].waiting { h.add(c.to_u64()) }
+    }
+    for c in w.carriers {
+        h.add(c.walker.pos.to_u64())
+        h.add(c.walker.step.to_u64())
+    }
+    for k in w.workers {
+        h.add(k.walker.pos.to_u64())
+        h.add(k.timer.to_u64())
+    }
+    // Only while someone walks in, so worlds without recruits hash as before they existed.
+    if !w.recruits.is_empty() {
+        h.add(w.recruits.len())
+        for r in w.recruits {
+            h.add(r.building.to_u64())
+            h.add(r.walker.pos.to_u64())
+            h.add(r.walker.step.to_u64())
+        }
+    }
+    for i in 0..w.animals.len() {
+        h.add(w.animals.ids[i].to_u64())
+        h.add(w.animals.vals[i].walker.pos.to_u64())
+    }
+    for i in 0..w.goods.len() {
+        let g = w.goods.vals[i]
+        h.add(w.goods.ids[i].to_u64())
+        h.add(word_or_max(g.flag))
+        h.add(word_or_max(g.dest))
+    }
+    // Only once something is found or dug, so older worlds hash as before digs existed.
+    if !w.found.is_empty() || w.buildings.any({ b => b.dig is .Some(_) }) {
+        h.add(w.found.len())
+        for n in w.found { h.add(n.to_u64()) }
+        for bi in 0..w.buildings.len() {
+            let .Some(d) = w.buildings[bi].dig else { continue }
+            h.add(bi)
+            h.add(d.ruin.to_u64())
+            h.add(d.tier.to_u64())
+            h.add(match w.buildings[bi].state {
+                .Construction { progress, .. } => progress.to_u64()
+                .Active => std.u64.MAX
+            })
+        }
+    }
+    if w.portal_cooldown > 0 { h.add(w.portal_cooldown.to_u64()) }
+    h.hash
+}
+
+priv fn word_or_max(x: Option<u32>) -> u64 {
+    match x {
+        .Some(v) => v.to_u64()
+        .None => std.u64.MAX
+    }
+}

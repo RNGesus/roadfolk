@@ -1,0 +1,457 @@
+/// Scripted setup helpers: builds a small working economy automatically. Used by tests, the headless
+/// runner and the game's "Demo" button (and a seed for a future AI player).
+namespace sim.scenario
+
+/// Wood and stone, a food chain (fish and bread) and the metal chain that makes new tools.
+pub const DEMO: [sim.BuildingKind; 15] = [
+    .Woodcutter,
+    .Woodcutter,
+    .Forester,
+    .Quarry,
+    .Sawmill,
+    .Fisher,
+    .Hunter,
+    .Well,
+    .Farm,
+    .Mill,
+    .Bakery,
+    .CoalMine,
+    .IronMine,
+    .IronSmelter,
+    .Toolmaker,
+]
+
+/// Named scripted demo setups: the default balanced economy plus four transport-stress layouts
+/// designed to trigger Works Office diagnostics and delivery performance metrics.
+@derive(Copy, Eq, Show)
+pub enum Scenario {
+    /// Balanced 15-building economy with short, split roads (`DEMO_SEGMENT` steps).
+    Economy
+    /// Working starter village plus one nearby construction site whose flag has no road connection.
+    Disconnected
+    /// Distant production cluster fed from HQ by one long, unsplit road (high transit time and dwell).
+    LongRoad
+    /// High-traffic village funneled through one shared junction flag and spine road (jams).
+    Bottleneck
+    /// Connected sites with well-split roads whose combined stone demand exceeds HQ stock (no Quarry).
+    Shortage
+}
+
+/// Human-readable label for session titles and headless headers.
+pub fn Scenario.title(s: Scenario) -> str {
+    match s {
+        .Economy => "Demo economy"
+        .Disconnected => "Demo: disconnected site"
+        .LongRoad => "Demo: long unsplit road"
+        .Bottleneck => "Demo: bottleneck junction"
+        .Shortage => "Demo: stock shortage"
+    }
+}
+
+pub fn Scenario.parse(text: str) -> Option<Scenario> {
+    match std.text.ascii_lower_str(text.trim()) {
+        "economy" | "default" => .Some(.Economy)
+        "disconnected" => .Some(.Disconnected)
+        "long-road" | "longroad" | "long_road" => .Some(.LongRoad)
+        "bottleneck" | "jam" => .Some(.Bottleneck)
+        "shortage" => .Some(.Shortage)
+        _ => .None
+    }
+}
+
+/// Builds `s` into a new world and returns the ids of its buildings.
+pub fn build_scenario(mut w: sim.World, s: Scenario) -> Vec<u32> {
+    match s {
+        .Economy => build_demo_economy(mut w)
+        .Disconnected => build_disconnected_demo(mut w)
+        .LongRoad => build_long_road_demo(mut w)
+        .Bottleneck => build_bottleneck_demo(mut w)
+        .Shortage => build_shortage_demo(mut w)
+    }
+}
+
+pub fn build_demo_economy(mut w: sim.World) -> Vec<u32> {
+    let built: Vec<u32> = []
+    for kind in DEMO {
+        if auto_place(mut w, kind) is .Some(b) { built.push(b) }
+    }
+    built
+}
+
+/// Starter village plus a Works office and one nearby construction site whose flag is intentionally
+/// left unconnected.
+pub fn build_disconnected_demo(mut w: sim.World) -> Vec<u32> {
+    let built: Vec<u32> = []
+    let village: [sim.BuildingKind; 6] = [.WorksOffice, .Woodcutter, .Sawmill, .Quarry, .Well, .Mill]
+    for kind in village {
+        if auto_place(mut w, kind) is .Some(b) { built.push(b) }
+    }
+    // Place a Bakery (or fallback building) a short walk from the existing network, without
+    // connecting its flag, so the player can spot the stalled site and lay the missing link.
+    let stalled: [sim.BuildingKind; 3] = [.Bakery, .Sawmill, .Woodcutter]
+    for kind in stalled {
+        if place_disconnected_site(mut w, kind) is .Some(b) {
+            built.push(b)
+            break
+        }
+    }
+    built
+}
+
+/// Distant cluster served from HQ by a single long, unsplit road (10+ steps, one carrier), with a
+/// Works office at the far hub.
+pub fn build_long_road_demo(mut w: sim.World) -> Vec<u32> {
+    let built: Vec<u32> = []
+    let .Some(hub) = build_spine_hub(mut w, 10, 16) else { return built }
+    let hub_node = w.flags[hub].node
+    let spine = w.flags[w.hq_flag()].roads[0]
+    let at = HubSite { hub: hub_node, reach: 7, min_hq: 6, direct: false, spine: .Some(spine) }
+    let kinds: [sim.BuildingKind; 8] = [.WorksOffice, .Woodcutter, .Sawmill, .Quarry, .Well, .Mill, .Bakery, .Woodcutter]
+    for kind in kinds {
+        if place_around_hub(mut w, kind, at) is .Some(b) { built.push(b) }
+    }
+    built
+}
+
+/// High-traffic village funneled through a single shared hub flag and unsplit spine road from HQ,
+/// with a Works office right beside the funnel junction.
+pub fn build_bottleneck_demo(mut w: sim.World) -> Vec<u32> {
+    let built: Vec<u32> = []
+    let .Some(funnel) = build_spine_hub(mut w, 5, 8) else { return built }
+    let at = HubSite { hub: w.flags[funnel].node, reach: 9, min_hq: 3, direct: true, spine: .None }
+    let kinds: [sim.BuildingKind; 14] = [
+        .WorksOffice,
+        .Woodcutter,
+        .Woodcutter,
+        .Quarry,
+        .Quarry,
+        .Sawmill,
+        .Sawmill,
+        .Well,
+        .Well,
+        .Farm,
+        .Mill,
+        .Bakery,
+        .Brewery,
+        .PigFarm,
+    ]
+    for kind in kinds {
+        if place_around_hub(mut w, kind, at) is .Some(b) { built.push(b) }
+    }
+    built
+}
+
+/// Connected sites over normal split roads whose stone demand exceeds HQ's starting stock (no
+/// Quarry), with a Works office built first to inspect the shortages.
+pub fn build_shortage_demo(mut w: sim.World) -> Vec<u32> {
+    let kinds: [sim.BuildingKind; 17] = [
+        .WorksOffice,
+        .Well,
+        .Bakery,
+        .Mill,
+        .Storehouse,
+        .Storehouse,
+        .Storehouse,
+        .Storehouse,
+        .Bakery,
+        .Bakery,
+        .Mill,
+        .Brewery,
+        .Brewery,
+        .Slaughterhouse,
+        .Slaughterhouse,
+        .PigFarm,
+        .PigFarm,
+    ]
+    let built: Vec<u32> = []
+    for kind in kinds {
+        if auto_place_within(mut w, kind, 14) is .Some(b) { built.push(b) }
+    }
+    built
+}
+
+/// Pick a good spot for `kind` near the headquarters, place it and connect it by road.
+pub fn auto_place(mut w: sim.World, kind: sim.BuildingKind) -> Option<u32> {
+    let far = kind.size() == .Mine || kind == .Fisher
+    auto_place_within(mut w, kind, if far { 15 } else { 11 })
+}
+
+/// A place for a building and how good it is.
+@derive(Copy)
+priv struct Candidate {
+    score: i64
+    node: u32
+}
+
+/// How many of the best candidates to try to connect.
+priv const TRIES: u64 = 25
+
+/// The best candidates first, the lowest node of equals.
+priv fn best_first(move all: Vec<Candidate>) -> Vec<Candidate> {
+    all.sort_by { a, b => match b.score.cmp(a.score) {
+        .Equal => a.node.cmp(b.node)
+        o => o
+    } }
+    all.truncate(TRIES)
+    all
+}
+
+/// The nearest distance from the headquarters `auto_place` builds at.
+priv const CLOSEST: u32 = 3
+
+priv fn auto_place_within(mut w: sim.World, kind: sim.BuildingKind, reach: u32) -> Option<u32> {
+    if kind == .Headquarters { return .None }
+    let hq = w.buildings[w.hq].node
+    let candidates: Vec<Candidate> = []
+    for n in 0..w.map.len() {
+        let d = w.map.dist(n, hq)
+        if d < CLOSEST || d > reach || !w.can_place(kind, n) { continue }
+        if score_site(w, kind, n, d.to_i64()) is .Some(score) { candidates.push(Candidate { score, node: n }) }
+    }
+    for c in best_first(candidates) {
+        if !site_reachable(mut w, kind.size(), c.node, false) || !w.try_apply(.PlaceBuilding { kind, node: c.node }) { continue }
+        let b = w.buildings.len() - 1
+        let flag = w.buildings[b].flag
+        if connect_flag(mut w, flag) { return .Some(b.to_u32()) }
+    }
+    .None
+}
+
+priv fn score_site(w: sim.World, kind: sim.BuildingKind, n: u32, d: i64) -> Option<i64> {
+    let m = w.map
+    match kind {
+        .Woodcutter => .Some(count_near(m, n, 5) { i => m.at(i) is .Tree(_) } * 10 - d * 4)
+        .Quarry => .Some(count_near(m, n, 5) { i => m.at(i) is .Rock(_) } * 12 - d * 4)
+        .Forester => {
+            let cutters = w.buildings.count({ b => b.kind == .Woodcutter && m.dist(b.node, n) <= 5 }).to_i64()
+            .Some(cutters * 40 + count_near(m, n, 4) { i => bare_grass(m, i) } - d * 3)
+        }
+        .Fisher => {
+            let fish = count_near(m, n, 4) { i => m.resource[i].kind == .Fish }
+            if fish == 0 { .None } else { .Some(fish * 6 - d * 3) }
+        }
+        .Farm => .Some(count_near(m, n, 3) { i => bare_grass(m, i) } * 3 - d * 4)
+        .Hunter => .Some(-d * 2)
+        _ => {
+            if kind.job() is .Mine { deposit, .. } {
+                let left = w.deposit_left(n, deposit).to_i64()
+                return if left == 0 { .None } else { .Some(left * 2 - d * 3) }
+            }
+            .Some(-d * 10)
+        }
+    }
+}
+
+priv fn bare_grass(m: sim.Map, n: u32) -> bool { m.terrain[n] == .Grass && m.at(n) == .None }
+
+/// The shortest road to `target` from any flag linked to the headquarters: its steps and where it
+/// starts (the lowest node of equals). With `skip_hq`, not from the headquarters' own flag.
+priv fn nearest_link(w: sim.World, target: u32, skip_hq: bool) -> Option<(u64, u32)> {
+    let hq_flag = w.hq_flag()
+    let dist = w.flag_dijkstra(hq_flag).dist
+    let best: Option<(u64, u32)> = .None
+    for i in 0..w.flags.len() {
+        if dist[i] == sim.UNREACHABLE || (skip_hq && i == hq_flag) { continue }
+        let node = w.flags[i].node
+        let .Some(path) = w.find_road_path(node, target) else { continue }
+        let link = (path.len(), node)
+        let better = match best {
+            .Some(b) => link < b
+            .None => true
+        }
+        if better { best = .Some(link) }
+    }
+    best
+}
+
+/// Place a reachable building near the existing road network without connecting its flag.
+priv fn place_disconnected_site(mut w: sim.World, kind: sim.BuildingKind) -> Option<u32> {
+    let hq = w.buildings[w.hq].node
+    let candidates: Vec<Candidate> = []
+    for n in 0..w.map.len() {
+        let d = w.map.dist(n, hq)
+        if d < CLOSEST || d > 11 || !w.can_place(kind, n) { continue }
+        let .Some(flag_node) = w.map.neighbor(n, sim.SE) else { continue }
+        // Must create a brand-new, unconnected flag rather than snapping onto an existing road or flag.
+        if w.flag_at(flag_node).is_some() || w.map.road[flag_node].is_some() { continue }
+        let .Some(link) = nearest_link(w, flag_node, false) else { continue }
+        // Prefer a short, obvious missing link (2..=5 steps from an existing road flag).
+        let off = link.0.to_i64() - 3
+        candidates.push(Candidate { score: -off.abs() * 20 - d.to_i64() * 4, node: n })
+    }
+    for c in best_first(candidates) {
+        if !site_reachable(mut w, kind.size(), c.node, false) { continue }
+        if w.try_apply(.PlaceBuilding { kind, node: c.node }) { return .Some(w.buildings.len().to_u32() - 1) }
+    }
+    .None
+}
+
+/// Build a single unsplit spine road from HQ's flag to a hub flag `min_steps..=max_steps` road steps
+/// away, surrounded by buildable land. Returns the hub flag's id.
+priv fn build_spine_hub(mut w: sim.World, min_steps: u64, max_steps: u64) -> Option<u32> {
+    let hq_node = w.flags[w.hq_flag()].node
+    let best: Option<u32> = .None
+    let best_score = std.i64.MIN
+    let target = (min_steps + max_steps).to_i64() / 2
+    for n in 0..w.map.len() {
+        let approx = w.map.dist(n, hq_node)
+        if approx < min_steps / 2 || approx > max_steps || !w.can_place_flag(n) { continue }
+        let .Some(path) = w.find_road_path(hq_node, n) else { continue }
+        let steps = path.len()
+        if steps < min_steps || steps > max_steps { continue }
+        let m = w.map
+        let medium_sites = count_near(m, n, 6) { i => w.can_place(.Bakery, i) }
+        let small_sites = count_near(m, n, 6) { i => w.can_place(.Woodcutter, i) }
+        let trees = std.num.min(count_near(m, n, 7) { i => m.at(i) is .Tree(_) }, 12)
+        let rocks = std.num.min(count_near(m, n, 7) { i => m.at(i) is .Rock(_) }, 8)
+        let off = steps.to_i64() - target
+        let score = medium_sites * 6 + small_sites * 2 + trees * 3 + rocks * 4 - off.abs() * 10
+        if score > best_score {
+            best = .Some(n)
+            best_score = score
+        }
+    }
+    let .Some(hub) = best else { return .None }
+    if !w.try_apply(.BuildRoad { from: hq_node, to: hub }) { return .None }
+    w.flag_at(hub)
+}
+
+/// Where `place_around_hub` may build.
+@derive(Copy)
+priv struct HubSite {
+    hub: u32
+    /// At most this far from the hub, and at least `min_hq` from the headquarters.
+    reach: u32
+    min_hq: u32
+    /// Connect to the hub itself when it is near enough.
+    direct: bool
+    /// A spine road whose middle stays clear of flags, so the player can split it later.
+    spine: Option<u32>
+}
+
+/// Place a building clustered around the hub and connect it only to flags behind the spine road
+/// (never directly to HQ's flag and never splitting or crowding the spine).
+priv fn place_around_hub(mut w: sim.World, kind: sim.BuildingKind, at: HubSite) -> Option<u32> {
+    let hq = w.buildings[w.hq].node
+    let hq_flag = w.hq_flag()
+    if w.flag_at(at.hub) is .None { return .None }
+    let clear: Vec<u32> = []
+    if at.spine is .Some(r) && w.roads[r].path.len() > 4 {
+        for i in 2..w.roads[r].path.len() - 2 { clear.push(w.roads[r].path[i]) }
+    }
+    let candidates: Vec<Candidate> = []
+    for n in 0..w.map.len() {
+        let dh = w.map.dist(n, at.hub)
+        if dh < 1 || dh > at.reach || w.map.dist(n, hq) < at.min_hq || !w.can_place(kind, n) { continue }
+        let .Some(flag_node) = w.map.neighbor(n, sim.SE) else { continue }
+        // Never split a road, reuse HQ's flag, or crowd splittable spine nodes with an adjacent
+        // flag (which would prevent the player from splitting the long spine later).
+        if w.map.road[flag_node].is_some() || w.flag_at(flag_node) == .Some(hq_flag) || crowds(w.map, clear, flag_node) { continue }
+        if score_site(w, kind, n, dh.to_i64()) is .Some(score) { candidates.push(Candidate { score, node: n }) }
+    }
+    for c in best_first(candidates) {
+        if !site_reachable(mut w, kind.size(), c.node, true) || !w.try_apply(.PlaceBuilding { kind, node: c.node }) { continue }
+        let b = w.buildings.len() - 1
+        let flag = w.buildings[b].flag
+        if connect_behind_spine(mut w, flag, at, clear) { return .Some(b.to_u32()) }
+    }
+    .None
+}
+
+/// `n` is on or beside one of `nodes`.
+priv fn crowds(m: sim.Map, nodes: [u32], n: u32) -> bool {
+    for s in nodes {
+        if m.dist(n, s) <= 1 { return true }
+    }
+    false
+}
+
+/// Connect `flag` to the nearest connected non-HQ flag (preserving HQ's single-spine topology).
+priv fn connect_behind_spine(mut w: sim.World, flag: u32, at: HubSite, clear: [u32]) -> bool {
+    if w.connected_to_hq(flag) { return true }
+    let target = w.flags[flag].node
+    let from: Option<u32> = .None
+    if at.direct && w.find_road_path(at.hub, target) is .Some(p) && p.len() <= 6 {
+        from = .Some(at.hub)
+    } else if nearest_link(w, target, true) is .Some(link) {
+        from = .Some(link.1)
+    }
+    let .Some(start) = from else { return false }
+    let .Some(path) = w.find_road_path(start, target) else { return false }
+    if !w.try_apply(.BuildRoad { from: start, to: target }) { return false }
+    let steps = path.len().to_i64()
+    let segments = segment_count(path.len()).to_i64()
+    let deltas: [i64; 5] = [0, -1, 1, -2, 2]
+    for k in 1..segments {
+        let base = std.num.max(k * steps / segments - 1, 0)
+        for delta in deltas {
+            let i = base + delta
+            if i <= 0 || i + 1 >= steps { continue }
+            let node = path[i.to_u64()]
+            if !crowds(w.map, clear, node) && w.try_apply(.PlaceFlag(node)) { break }
+        }
+    }
+    true
+}
+
+/// Connect `flag` to the nearest flag of the headquarters' network, then add flags along the road
+/// every `DEMO_SEGMENT` steps or less.
+pub fn connect_flag(mut w: sim.World, flag: u32) -> bool {
+    if w.connected_to_hq(flag) { return true }
+    let target = w.flags[flag].node
+    let .Some(link) = nearest_link(w, target, false) else { return false }
+    let from = link.1
+    let .Some(path) = w.find_road_path(from, target) else { return false }
+    if !w.try_apply(.BuildRoad { from, to: target }) { return false }
+    // Flags split the road into segments of at most DEMO_SEGMENT steps, spread evenly along it (a
+    // carrier per segment), not at every spot that could take one. Where the even spot can't take a
+    // flag (the headquarters' portal arch, say), the node before or after it can.
+    let steps = path.len()
+    let segments = segment_count(steps)
+    for k in 1..segments {
+        let i = k * steps / segments - 1
+        let _ = w.try_apply(.PlaceFlag(path[i])) || w.try_apply(.PlaceFlag(path[i - 1])) || w.try_apply(.PlaceFlag(path[i + 1]))
+    }
+    true
+}
+
+/// Longest road between two flags that `connect_flag` builds, in steps.
+pub const DEMO_SEGMENT: u64 = 4
+
+priv fn segment_count(steps: u64) -> u64 { (steps + DEMO_SEGMENT - 1) / DEMO_SEGMENT }
+
+/// Could a road reach the flag of a building placed at `n`? (Forests and water block roads.) With
+/// `skip_hq`, from another flag than the headquarters' own.
+priv fn site_reachable(mut w: sim.World, size: sim.Size, n: u32, skip_hq: bool) -> bool {
+    let .Some(flag_node) = w.map.neighbor(n, sim.SE) else { return false }
+    let hq_flag = w.hq_flag()
+    if w.flag_at(flag_node) is .Some(f) && !(skip_hq && f == hq_flag) && w.connected_to_hq(f) { return true }
+    // Pretend the building is already there so the road can't route through its spot.
+    let covered = w.footprint(size, n)
+    covered.push(n)
+    let saved: Vec<sim.Object> = []
+    for x in covered {
+        saved.push(w.map.at(x))
+        w.map.object.set(x, .Building(sim.UNREACHABLE))
+    }
+    let dist = w.flag_dijkstra(hq_flag).dist
+    let ok = for i in 0..w.flags.len() {
+        if dist[i] == sim.UNREACHABLE || (skip_hq && i == hq_flag) { continue }
+        if w.find_road_path(w.flags[i].node, flag_node).is_some() { break true }
+    } else { false }
+    for i in 0..covered.len() { w.map.object.set(covered[i], saved[i]) }
+    ok
+}
+
+/// Nodes within `r` steps of `n` (and not further than `r` columns) that satisfy `pred`.
+priv fn count_near(m: sim.Map, n: u32, r: u32, pred: u32 -> bool) -> i64 {
+    let p = m.xy(n)
+    let count: i64 = 0
+    for y in p.1.saturating_sub(r)..std.num.min(p.1 + r + 1, m.h) {
+        for x in p.0.saturating_sub(r)..std.num.min(p.0 + r + 1, m.w) {
+            let o = m.node(x, y)
+            if m.dist(o, n) <= r && pred(o) { count += 1 }
+        }
+    }
+    count
+}

@@ -1,0 +1,19 @@
+/// First-person walk mode: ground, camera, collision, picking, occlusion, contacts, yards, ruins, portals, steering.
+Package {
+    name: "walk"
+    src: "."
+    caps: []
+    deps: [
+        Dep { name: "math", source: .Blood }
+        Dep { name: "sim" }
+        Dep { name: "vox" }
+        Dep { name: "scene" }
+        Dep { name: "sunlight" }
+        Dep { name: "live3d" }
+        Dep { name: "bake" }
+        Dep { name: "pixfolk" }
+        Dep { name: "herds" }
+        Dep { name: "digs" }
+        Dep { name: "fx" }
+    ]
+}

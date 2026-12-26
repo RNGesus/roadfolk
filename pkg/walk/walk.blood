@@ -1,0 +1,399 @@
+/// First-person pose, input, collision and picking. World coordinates are Z-up.
+namespace walk
+
+pub const EYE: f32 = 4.1
+pub const REACH: f32 = 6.0 * STEP
+pub const FIND_NEAR: u32 = 3
+pub const FIND_SIGHT: f32 = 12.0
+pub const BODY: f32 = 0.9
+pub const WALL_REACH: f32 = 0.3
+pub const FOVY: f32 = 65.0 * (std.f32.PI / 180.0)
+pub const NEAR: f32 = 0.18
+pub const FAR: f32 = 2000.0
+priv const DEG: f32 = std.f32.PI / 180.0
+
+@derive(Copy, Eq)
+pub struct WalkPose {
+    pub pos: math.Vec2
+    pub focus: math.Vec2
+    pub yaw: f32 = 0.0
+    pub pitch: f32 = 0.0
+}
+
+@derive(Copy)
+pub struct BuildingBox {
+    pub node: u32
+    pub origin: math.Vec3
+    pub half: f32
+    pub height: f32
+}
+
+pub struct Stones {
+    pub node: u32
+    pub center: math.Vec3
+    pub reach: f32
+    pub circles: Vec<(math.Vec2, f32)>
+}
+
+priv const ROCKS: [(f32, f32); 4] = [(5.635072, 3.341953), (5.635072, 5.733), (5.635072, 8.248078), (5.635072, 15.521133)]
+
+/// Reuse across queries on a world snapshot. Tree, road, rock amount and water are read
+/// from the live map. Refresh buildings when sites change or their construction advances.
+pub struct Obstacles {
+    pub buildings: Vec<BuildingBox> = []
+    pub ruins: Vec<Stones> = []
+    /// Radius and top in walk units, from the six Rust crag shapes at each quarry cut.
+    pub rocks: [(f32, f32); 4] = ROCKS
+}
+
+pub fn rock_extent(variants: [live3d.Geo]) -> (f32, f32) requires variants.len() > 0 {
+    let radius = std.f32.MAX
+    let height: f32 = 0.0
+    for g in variants {
+        let r: f32 = 0.0
+        for v in g.vertices {
+            if v.z > 1.0 { r = r.max(length(live3d.position(v).truncate())) }
+            height = height.max(v.z)
+        }
+        radius = radius.min(r)
+    }
+    (radius * NATURE_SCALE, height * NATURE_SCALE)
+}
+
+pub fn Obstacles.rock(o: Obstacles, amount: u8) -> (f32, f32) {
+    o.rocks[std.num.min(amount.to_u32().saturating_sub(1) / 2, 3)]
+}
+
+pub fn drawn_height(full: f32, b: sim.Building) -> f32 {
+    if b.is_active() || b.kind == .DigSite { full } else { (full * b.build_fraction() + 1.2).max(2.4) }
+}
+
+pub fn Obstacles.refresh(mut o: Obstacles, world: sim.World, height: sim.BuildingKind -> f32) {
+    o.buildings.clear()
+    for b in world.buildings {
+        o.buildings.push(BuildingBox {
+            node: b.node, origin: base(world.map, b)
+            half: live3d.footprint_half(b.size_on(world.map)) + WALL_REACH
+            height: drawn_height(height(b.kind), b)
+        })
+    }
+}
+
+/// Default is the walk's unloaded building height. Call refresh with the scene's measured heights.
+pub fn Obstacles.new(world: sim.World) -> Obstacles {
+    let o = Obstacles {}
+    o.refresh(world, { _ => 12.0 })
+    for ruin in world.ruins.all() {
+        let center = point(world.map, ruin.node)
+        let circles = live3d.ruin_colliders(world.map, ruin)
+        o.ruins.push(Stones { node: ruin.node, center, reach: ruin_reach(ruin.kind), circles })
+    }
+    o
+}
+
+priv fn box_distance(p: math.Vec2, center: math.Vec2) -> f32 {
+    let local = rotate(axis(-MODEL_YAW), p.sub(center))
+    local.x.abs().max(local.y.abs())
+}
+
+/// Positive penetration permits escape if a new obstacle appears around the walker.
+pub fn Obstacles.obstruction(o: Obstacles, map: sim.Map, p: math.Vec2) -> f32 {
+    let .Some((n, _)) = surface(map, p) else { return 1000000.0 }
+    if !map.is_interior(n) || map.terrain[n] == .Water || water(map, p).is_some() { return 1000000.0 }
+    let center = point(map, n).truncate()
+    let depth: f32 = match map.at(n) {
+        .Tree(_) => 1.2 + BODY * 0.5 - length(p.sub(center))
+        .Rock(amount) => o.rock(amount).0 + BODY * 0.5 - length(p.sub(center))
+        _ => 0.0
+    }
+    for ruin in o.ruins {
+        if length(ruin.center.truncate().sub(p)) > ruin.reach + STEP { continue }
+        for (c, r) in ruin.circles { depth = depth.max(r + BODY * 0.5 - length(p.sub(c))) }
+    }
+    for b in o.buildings {
+        let delta = p.sub(b.origin.truncate())
+        let half = b.half + BODY
+        if delta.dot(delta) < 2.0 * half * half { depth = depth.max(half - box_distance(p, b.origin.truncate())) }
+    }
+    depth
+}
+
+pub fn Obstacles.slide(o: Obstacles, map: sim.Map, start: math.Vec2, delta: math.Vec2) -> math.Vec2 {
+    let pos = start
+    let here = o.obstruction(map, pos)
+    for step in [math.Vec2.new(delta.x, 0.0), math.Vec2.new(0.0, delta.y)] {
+        let p = pos.add(step)
+        let there = o.obstruction(map, p)
+        if there <= 0.0 || (there < here && there < 100000.0) {
+            pos = p
+            here = there
+        }
+    }
+    pos
+}
+
+pub fn build_clear(world: sim.World, kind: sim.BuildingKind, n: u32, pos: math.Vec2) -> bool {
+    let .Some((here, _)) = surface(world.map, pos) else { return false }
+    let half = live3d.footprint_half(kind.size()) + WALL_REACH + BODY
+    here != n && !world.footprint(kind.size(), n).contains(here) && box_distance(pos, point(world.map, n).truncate()) >= half
+}
+
+pub fn WalkPose.enter(world: sim.World, o: Obstacles, focus: u32) -> WalkPose {
+    let map = world.map
+    let hq = world.buildings[world.hq].node
+    let gate = world.flags[world.hq_flag()].node
+    let target = point(map, focus).truncate()
+    let preferred = target.sub(math.Vec2.Y.scale(2.2 * STEP))
+    let pitch: f32 = -0.04
+    let shrine = false
+    if focus == hq {
+        let castle = world.hq_size() == .Castle
+        preferred = target.add(point(map, gate).truncate().sub(target).scale(if castle { 2.0 } else { 2.3 }))
+        pitch = if castle { 0.29 } else { 0.23 }
+    } else if world.ruins.at(focus) is .Some(r) && r.node == focus && r.kind == .Shrine {
+        shrine = true
+        let (origin, yaw) = place(map, r)
+        target = origin.truncate().add(rotate(axis(yaw), live3d.shrine_gate()))
+        preferred = target.sub(math.Vec2.Y.scale(3.8 * STEP))
+        pitch = 16.0 * DEG
+    }
+    let roads: Vec<bool> = Vec.filled(map.len().to_u64(), false)
+    for road in world.roads { for n in road.path { roads[n] = true } }
+    let cost = std.f32.MAX
+    let pos = point(map, gate).truncate()
+    for n in 0..map.len() {
+        if !(map.at(n) is .None | .Field(_)) { continue }
+        let p = point(map, n).truncate()
+        let score = length(p.sub(preferred)) + (if roads[n] { STEP } else { 0.0 })
+        if score < cost && o.obstruction(map, p) <= 0.0 {
+            cost = score
+            pos = p
+        }
+    }
+    if shrine && surface(map, preferred) is .Some((n, _)) && !roads[n] && o.obstruction(map, preferred) <= 0.0 { pos = preferred }
+    WalkPose { pos, focus: target, yaw: angle(target.sub(pos)), pitch }
+}
+
+pub fn WalkPose.node(p: WalkPose, map: sim.Map) -> u32 { (surface(map, p.pos) ?? (0, 0.0)).0 }
+pub fn WalkPose.forward(p: WalkPose) -> math.Vec2 { axis(p.yaw) }
+pub fn WalkPose.right(p: WalkPose) -> math.Vec2 { perp(p.forward()).scale(-1.0) }
+pub fn WalkPose.eye(p: WalkPose, map: sim.Map) -> math.Vec3 { grounded(map, p.pos, EYE) }
+pub fn WalkPose.direction(p: WalkPose) -> math.Vec3 { p.forward().scale(p.pitch.cos()).extend(p.pitch.sin()) }
+
+/// Public orbit and tilt commands use degrees. The stored pose and input deltas use radians.
+pub fn WalkPose.circle(mut p: WalkPose, map: sim.Map, o: Obstacles, degrees: f32, steps: Option<f32> = .None) -> bool {
+    let arm = rotate(axis(degrees * DEG), p.pos.sub(p.focus))
+    if steps is .Some(s) { arm = live3d.unit2(arm).scale(s).scale(STEP) }
+    for i in 0..12 {
+        let at = p.focus.add(arm.scale(1.0 + i.to_f32() * 0.25))
+        if o.obstruction(map, at) <= 0.0 {
+            p.pos = at
+            p.yaw = angle(p.focus.sub(at))
+            return true
+        }
+    }
+    false
+}
+
+pub fn WalkPose.look_up(mut p: WalkPose, degrees: f32) { p.pitch = (degrees * DEG).clamp(-1.4, 1.3) }
+pub fn WalkPose.look_at(mut p: WalkPose, map: sim.Map, target: math.Vec3) {
+    let delta = target.sub(p.eye(map))
+    p.yaw = angle(delta.truncate())
+    p.pitch = delta.z.atan2(length(delta.truncate())).clamp(-1.4, 1.3)
+}
+
+pub fn WalkPose.bearing_to(p: WalkPose, map: sim.Map, target: u32) -> (u32, str) {
+    let d = point(map, target).truncate().sub(p.pos)
+    let steps = (length(d) / STEP).round().to_u32()
+    if steps == 0 { return (0,"here") }
+    let a = d.dot(p.right()).atan2(d.dot(p.forward()))
+    let names = ["ahead","ahead-right","right","behind-right","behind","behind-left","left","ahead-left"]
+    (steps, names[((a / (std.f32.PI / 4.0)).round().to_i32() + 8).to_u64() % 8].clone())
+}
+
+@derive(Copy)
+pub struct Input {
+    pub w: bool = false
+    pub a: bool = false
+    pub s: bool = false
+    pub d: bool = false
+    pub run: bool = false
+    pub left: bool = false
+    pub right: bool = false
+    pub up: bool = false
+    pub down: bool = false
+    pub mouse: math.Vec2 = math.Vec2.ZERO
+    pub pressed: bool = false
+    pub held: bool = false
+    pub released: bool = false
+    pub over_ui: bool = false
+}
+
+pub struct Walk {
+    pub pose: WalkPose
+    pub notice: Notice
+    pub found: Option<Found> = .None
+    pub travel_from: Option<sim.Portal> = .None
+    pub arrived: Option<f32> = .None
+    drag: Option<(math.Vec2, math.Vec2, bool)> = .None
+}
+
+pub fn Walk.new(pose: WalkPose, map: sim.Map, regions: sim.Regions) -> Walk { Walk { pose, notice: Notice.new(regions.at(pose.node(map))) } }
+
+priv fn key_axis(plus: bool, minus: bool) -> f32 { if plus == minus { 0.0 } else if plus { 1.0 } else { -1.0 } }
+
+/// Select the node closest to the map camera, retaining the HQ fallback on an empty view.
+pub fn Walk.enter(world: sim.World, regions: sim.Regions, o: Obstacles, positions: [math.Vec2], camera: math.Vec2) -> Walk {
+    let focus = world.buildings[world.hq].node
+    let best = std.f32.MAX
+    for i in 0..positions.len() {
+        let d = positions[i].sub(camera)
+        if d.dot(d) < best {
+            focus = i.to_u32()
+            best = d.dot(d)
+        }
+    }
+    Walk.new(WalkPose.enter(world, o, focus), world.map, regions)
+}
+
+pub fn Walk.show_found(mut walk: Walk, node: u32) { walk.found = .Some(Found.new(node)) }
+
+pub fn WalkPose.move_by(mut p: WalkPose, map: sim.Map, o: Obstacles, delta: math.Vec2) {
+    p.pos = o.slide(map, p.pos, delta)
+}
+
+/// True on a released right click that did not become a camera drag.
+pub fn Walk.input(mut w: Walk, map: sim.Map, regions: sim.Regions, o: Obstacles, keys: Input, elapsed: f32) -> bool {
+    if w.travel_menu() { return false }
+    let dt = elapsed.clamp(0.0, 0.08)
+    w.pose.yaw -= key_axis(keys.right, keys.left) * dt * 1.7
+    w.pose.pitch += key_axis(keys.up, keys.down) * dt * 1.4
+    if keys.pressed && !keys.over_ui { w.drag = .Some((keys.mouse, keys.mouse, false)) }
+    else if !keys.held && !keys.released { w.drag = .None }
+    let click = false
+    if w.drag is .Some((start, prev, moved)) {
+        let dragging = moved || length(keys.mouse.sub(start)) > 3.0
+        if dragging {
+            let delta = keys.mouse.sub(prev).scale(0.005)
+            w.pose.yaw -= delta.x
+            w.pose.pitch -= delta.y
+        }
+        click = keys.released && !dragging
+        w.drag = if keys.released { .None } else { .Some((start, keys.mouse, dragging)) }
+    }
+    w.pose.pitch = w.pose.pitch.clamp(-1.4, 1.3)
+    let dir = w.pose.forward().scale(key_axis(keys.w, keys.s)).add(w.pose.right().scale(key_axis(keys.d, keys.a)))
+    let speed: f32 = if keys.run { 29.0 } else { 16.0 }
+    w.pose.move_by(map, o, live3d.unit2(dir).scale(dt).scale(speed))
+    if face(map, w.pose.pos) is .Some(tri) { w.notice.update(regions, tri, dt) }
+    if w.found is .Some(f) { w.found = .Some(Found { ruin: f.ruin, elapsed: f.elapsed + dt }) }
+    click
+}
+
+@derive(Copy)
+pub struct Camera {
+    pub eye: math.Vec3
+    pub forward: math.Vec3
+    pub right: math.Vec3
+    pub up: math.Vec3
+    pub size: math.Vec2
+}
+
+pub fn WalkPose.camera(p: WalkPose, map: sim.Map, size: math.Vec2) -> Camera {
+    let eye = p.eye(map)
+    let forward = live3d.unit3(eye.add(p.direction()).sub(eye))
+    let right = p.right().extend(0.0)
+    Camera { eye, forward, right, up: right.cross(forward), size }
+}
+
+pub fn Camera.ray(cam: Camera, mouse: math.Vec2) -> math.Vec3 {
+    let x = 2.0 * mouse.x / cam.size.x - 1.0
+    let y = 1.0 - 2.0 * mouse.y / cam.size.y
+    let offset = cam.right.scale(x * cam.size.x / cam.size.y).add(cam.up.scale(y))
+    live3d.unit3(cam.forward.add(offset.scale((FOVY * 0.5).tan())))
+}
+
+/// OpenGL right-handed projection times view, column-major.
+pub fn Camera.matrix(cam: Camera) -> [f32; 16] {
+    let scale: f32 = 1.0 / (FOVY * 0.5).tan()
+    let x = cam.right.scale(scale * cam.size.y / cam.size.x)
+    let y = cam.up.scale(scale)
+    let w = cam.forward
+    let z = w.scale((FAR + NEAR) / (FAR - NEAR))
+    [x.x, y.x, z.x, w.x, x.y, y.y, z.y, w.y, x.z, y.z, z.z, w.z,
+        -x.dot(cam.eye), -y.dot(cam.eye), -z.dot(cam.eye) - 2.0 * FAR * NEAR / (FAR - NEAR), -w.dot(cam.eye)]
+}
+
+pub fn Camera.project(cam: Camera, p: math.Vec3) -> Option<math.Vec2> {
+    let d = p.sub(cam.eye)
+    let depth = d.dot(cam.forward)
+    if depth < NEAR || depth > FAR { return .None }
+    let scale = cam.size.y * 0.5 / (depth * (FOVY * 0.5).tan())
+    let pixel = cam.size.scale(0.5).add(math.Vec2.new(d.dot(cam.right), -d.dot(cam.up)).scale(scale))
+    if pixel.x < 0.0 || pixel.x > cam.size.x || pixel.y < 0.0 || pixel.y > cam.size.y { .None } else { .Some(pixel) }
+}
+
+pub fn Camera.screen_positions(cam: Camera, map: sim.Map) -> Vec<Option<math.Vec2>> {
+    [cam.project(point(map, n)) for n in 0..map.len()]
+}
+
+pub fn Camera.pick(cam: Camera, map: sim.Map, o: Obstacles, mouse: math.Vec2) -> Option<u32> {
+    o.hit(map, cam.eye, cam.ray(mouse))
+}
+
+/// First hit on a stone, model, flag, tree, rock, land or water, in the walk's march order.
+pub fn Obstacles.hit(o: Obstacles, map: sim.Map, origin: math.Vec3, dir: math.Vec3, reach: f32 = REACH) -> Option<u32> {
+    let boxes: Vec<BuildingBox> = []
+    for b in o.buildings {
+        if length(b.origin.sub(origin).truncate()) < reach + 2.0 * b.half { boxes.push(b) }
+    }
+    let ruins: Vec<u64> = []
+    for i in 0..o.ruins.len() {
+        let r = o.ruins[i]
+        if length(r.center.sub(origin).truncate()) < reach + r.reach { ruins.push(i) }
+    }
+    let distance: f32 = 0.25
+    while distance <= reach {
+        let p = origin.add(dir.scale(distance))
+        let xy = p.truncate()
+        let .Some((n, z)) = surface(map, xy) else { return .None }
+        for i in ruins {
+            let r = o.ruins[i]
+            if p.z >= r.center.z + 30.0 { continue }
+            for (c, radius) in r.circles { if length(xy.sub(c)) < radius { return .Some(r.node) } }
+        }
+        for b in boxes {
+            if p.z < b.origin.z + b.height && box_distance(xy, b.origin.truncate()) < b.half { return .Some(b.node) }
+        }
+        let center = point(map, n)
+        let radial = length(xy.sub(center.truncate()))
+        let hit = match map.at(n) {
+            .Flag(_) => radial < 1.6 && p.z < center.z + 4.4
+            .Tree(_) => radial < 2.0 && p.z < center.z + 10.0
+            .Rock(amount) => {
+                let (radius, height) = o.rock(amount)
+                radial < radius && p.z < sunk(map, center, radius).z + height
+            }
+            _ => false
+        }
+        if hit || p.z <= (water(map, xy) ?? z).max(z) { return .Some(n) }
+        distance += 0.35
+    }
+    .None
+}
+
+pub fn WalkPose.sighted_ruin(p: WalkPose, world: sim.World, o: Obstacles) -> Option<u32> {
+    let map = world.map
+    let here = p.node(map)
+    let near = false
+    for r in world.ruins.all() {
+        if world.found.contains(r.node) { continue }
+        for f in r.footprint { if map.dist(here, f) <= FIND_NEAR { return .Some(r.node) } }
+        if length(point(map, r.node).truncate().sub(p.pos)) < FIND_SIGHT * STEP + ruin_reach(r.kind) { near = true }
+    }
+    if !near { return .None }
+    let cam = p.camera(map, math.Vec2.ONE)
+    let .Some(n) = o.hit(map, cam.eye, cam.forward, FIND_SIGHT * STEP) else { return .None }
+    let .Some(r) = world.ruins.at(n) else { return .None }
+    if world.found.contains(r.node) { .None } else { .Some(r.node) }
+}

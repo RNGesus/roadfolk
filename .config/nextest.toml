@@ -1,5 +1,0 @@
-# The longest walk-graph check usually starts near the end of the game suite.
-# Give it a head start so other tests can run alongside it on two-core runners.
-[[profile.default.overrides]]
-filter = 'test(=walk::steering::tests::walk_graph_only_plans_moves_sliding_allows_beside_the_hq)'
-priority = 100

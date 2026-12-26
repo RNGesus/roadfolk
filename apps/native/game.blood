@@ -1,0 +1,521 @@
+/// The running game apart from its pictures: the world, the camera, tools and panels, and what a click
+/// or button does to them, as `Game` in `crates/game/src/main.rs`. Nothing here draws or asks the
+/// outside for anything; walking is in `foot.blood`.
+namespace native
+
+/// Real seconds count for at most this much, so a stall doesn't fast-forward the settlement.
+priv const LONGEST_FRAME: f64 = 0.25
+/// Ticks one frame may take before the rest is dropped.
+priv const TICKS_PER_FRAME: u32 = 200
+pub const MIN_ZOOM: f32 = 0.5
+pub const MAX_ZOOM: f32 = 3.5
+pub const MAX_SPEED: u32 = 16
+/// Ticks the Works Office's figures are kept before they are worked out again.
+priv const OVERVIEW_TICKS: u64 = 20
+
+@derive(Copy, Eq, Show)
+pub enum Tool {
+    Inspect
+    Flag
+    Road
+    Build(sim.BuildingKind)
+}
+
+/// What a button, key or panel row asks for.
+@derive(Copy, Eq)
+pub enum Action {
+    Menu
+    Tool(Tool)
+    Palette
+    Stock
+    Office
+    /// Between the map and the first-person view.
+    Walk
+    Regions
+    /// Builds and connects the demo's buildings.
+    Demo
+    Pause
+    Slower
+    Faster
+    KeepAll(sim.Ware)
+    StockTarget { ware: sim.Ware, by: i32 }
+    OfficePage { forward: bool }
+    /// Mark a node, and go there on the map.
+    Pin(u32)
+    ClearPin
+    CloseSite
+    /// Post the next dig at a dig site, a building id.
+    PostDig(u32)
+}
+
+/// A mouse button held down on the map.
+@derive(Copy)
+pub struct Drag {
+    pub button: platform.MouseButton
+    pub from: math.Vec2
+    pub camera: math.Vec2
+    /// Far enough from where it began to be a drag, not a click.
+    pub moved: bool = false
+    /// It began on a flag with the road tool, and draws a road instead of moving the map.
+    pub road: bool = false
+}
+
+/// What the words on screen were last worked out for.
+@derive(Copy, Eq)
+priv struct WordKey {
+    node: Option<u32>
+    site: Option<u32>
+    pinned: Option<u32>
+    tick: u64
+    edits: u64
+    tool: Tool
+    is_road_begun: bool
+    speed: u32
+    paused: bool
+    /// On foot the way to a pinned node changes with every step and turn.
+    walked: u64
+}
+
+/// Sentences on screen, kept until what they are about changes: making them takes memory, showing them
+/// again doesn't.
+pub struct Words {
+    priv key: Option<WordKey> = .None
+    /// What the tool in hand does.
+    pub help: str = ""
+    /// The figures in the top bar, and the counts in the bottom one.
+    pub status: [str; 4] = ["", "", "", ""]
+    pub counts: str = ""
+    /// About the node under the mouse.
+    pub inspector: Vec<str> = []
+    /// About the dig whose panel is open, and what the button for the next one says.
+    pub site: Vec<str> = []
+    pub post: Option<str> = .None
+    pub pin: str = ""
+}
+
+pub struct Game {
+    pub world: sim.World
+    pub metrics: sim.TransportMetrics
+    pub regions: sim.Regions
+    pub node_pos: Vec<math.Vec2>
+    /// Changes with every new or loaded world, so that the renderer rebuilds its ground.
+    pub map_revision: u32 = 0
+    pub view: scene.View
+    /// Seconds since the game started, stopped or not. Drives what moves on its own.
+    pub time: f64 = 0.0
+
+    pub speed: u32 = 1
+    pub paused: bool = false
+    /// Game seconds not simulated yet: less than a tick.
+    pub behind: f64 = 0.0
+
+    pub tool: Tool = .Inspect
+    pub road_start: Option<u32> = .None
+    /// The node under the mouse, unless a panel is.
+    pub hover: Option<u32> = .None
+    /// A node marked in the Works Office's list.
+    pub pinned: Option<u32> = .None
+    /// Where the mouse was last seen: off the map before that, and in captures.
+    pub mouse: math.Vec2 = OFF_SCREEN
+    pub drag: Option<Drag> = .None
+    /// The keys held down that matter while they are, one bit each (`controls.blood`).
+    pub held: u32 = 0
+    /// The right button on foot: since the last frame, and now.
+    pub look: Look = Look {}
+
+    pub palette_open: bool = false
+    pub stock_open: bool = false
+    pub office_open: bool = false
+    /// The dig site whose panel is open, a building id.
+    pub site_open: Option<u32> = .None
+    /// The player asked for the menu.
+    pub wants_menu: bool = false
+    pub show_regions: bool = false
+    pub office_page: u64 = 0
+    pub overview: sim.Overview
+    priv overview_tick: u64
+    /// The Works Office's two lines of figures, and two about each issue.
+    pub office_head: (str, str)
+    pub office_rows: Vec<(str, str)> = []
+    pub words: Words
+    /// Counts what the player did.
+    priv edits: u64 = 0
+    priv frames: u64 = 0
+    pub toast: str = ""
+    priv toast_until: f64 = 0.0
+
+    /// Real and game seconds the last `advance` let pass, for what moves on its own.
+    pub real_step: f32 = 0.0
+    pub game_step: f32 = 0.0
+
+    pub on_foot: bool = false
+    /// Frames to show the loading panel for before a new scene is made, which takes seconds. Captures
+    /// have nobody to show it to.
+    pub walk_notice: u32 = 0
+    /// Frames until the walk begins, 0 if it isn't about to.
+    pub walk_due: u32 = 0
+    /// Makes a new scene across frames while the loading panel is up, instead of all at once.
+    pub is_patient: bool = false
+    /// The scene being made that way, and any in-progress incremental builder.
+    priv lit: Option<walk.WalkScene> = .None
+    priv pending: Option<walk.SceneBuild> = .None
+    /// The walk, if there has been one in this world. One at most.
+    pub treks: Vec<Trek> = []
+    /// Changes with every `Trek`, so that the renderer drops the last one's meshes.
+    pub trek_revision: u32 = 0
+    pub knobs: Knobs
+}
+
+pub fn Game.new(move world: sim.World, width: f32, height: f32) -> Game {
+    let metrics = sim.TransportMetrics.new(world)
+    let node_pos = scene.node_positions(world.map)
+    let overview = metrics.overview(world)
+    let home = node_pos[world.buildings[world.hq].node]
+    let g = Game {
+        regions: world.regions()
+        metrics
+        node_pos
+        overview
+        overview_tick: world.tick
+        office_head: ("", "")
+        words: Words {}
+        knobs: Knobs.new()
+        view: scene.View { cam_x: home.x, cam_y: home.y, screen_w: width, screen_h: height }
+        world
+    }
+    g.welcome()
+    g
+}
+
+pub fn Game.welcome(mut g: Game) {
+    g.say_for("Welcome! Open the build menu (B), place a building, then connect its flag to your headquarters with a road (2).", 8.0)
+}
+
+/// Plays `world` from now on: fresh tools, panels and figures. The camera goes to the headquarters.
+pub fn Game.reset(mut g: Game, move world: sim.World) {
+    let next = Game.new(move world, g.view.screen_w, g.view.screen_h)
+    next.view = scene.View { cam_x: next.view.cam_x, cam_y: next.view.cam_y, ..g.view }
+    next.map_revision = g.map_revision + 1
+    next.time = g.time
+    next.trek_revision = g.trek_revision
+    next.knobs = std.mem.replace(mut g.knobs, Knobs.new())
+    next.walk_notice = g.walk_notice
+    next.is_patient = g.is_patient
+    next.mouse = g.mouse
+    next.held = g.held
+    next.edits = g.edits + 1
+    next.toast = ""
+    g = next
+}
+
+/// Shows `text` at the bottom for a few seconds.
+pub fn Game.say(mut g: Game, text: str) { g.say_for(text, 4.0) }
+
+pub fn Game.say_for(mut g: Game, text: str, seconds: f64) {
+    g.toast = text.clone()
+    g.toast_until = g.time + seconds
+}
+
+pub fn Game.has_toast(g: Game) -> bool { !g.toast.is_empty() && g.time < g.toast_until }
+
+/// How far this frame is between two ticks, 0 to 1.
+pub fn Game.alpha(g: Game) -> f32 { std.f64.min(g.behind * sim.TICKS_PER_SECOND.to_f64(), 1.0).to_f32() }
+
+pub fn Game.screen_of(g: Game, node: u32) -> math.Vec2 { g.view.to_screen(g.node_pos[node]) }
+
+pub fn Game.step(mut g: Game) {
+    g.world.tick()
+    g.metrics.observe(g.world)
+}
+
+/// Lets `dt` real seconds pass: whole ticks at 20 a second times the speed, then what turns.
+pub fn Game.advance(mut g: Game, dt: f64) {
+    g.time += dt
+    if !g.paused {
+        let tick = 1.0 / sim.TICKS_PER_SECOND.to_f64()
+        g.behind += std.f64.min(dt, LONGEST_FRAME) * g.speed.to_f64()
+        let budget = TICKS_PER_FRAME
+        while g.behind >= tick && budget > 0 {
+            g.step()
+            g.behind -= tick
+            budget -= 1
+        }
+        if budget == 0 { g.behind = 0.0 }
+    }
+    g.real_step = if g.paused { 0.0 } else { dt.to_f32() }
+    g.game_step = g.real_step * g.speed.to_f32()
+    if g.on_foot { g.treks[0].scene.advance(g.world, g.real_step, g.game_step) }
+    let stale = g.world.tick.saturating_sub(g.overview_tick) >= OVERVIEW_TICKS
+    if stale && (g.office_open || g.shows_office()) { g.refresh_overview() }
+}
+
+/// A frame in which no time passes and nobody plays.
+pub fn Game.hold(mut g: Game) {
+    g.real_step = 0.0
+    g.game_step = 0.0
+    g.hover = .None
+    g.drag = .None
+}
+
+/// Whether the inspector describes a Works Office, which quotes the overview.
+priv fn Game.shows_office(g: Game) -> bool {
+    let .Some(n) = g.hover else { return false }
+    if g.building_at(n) is .Some(b) { g.world.buildings[b].kind == .WorksOffice } else { false }
+}
+
+pub fn Game.refresh_overview(mut g: Game) {
+    g.overview = g.metrics.overview(g.world)
+    g.overview_tick = g.world.tick
+    g.office_head = summary_lines(g.overview.summary)
+    g.office_rows = [issue_lines(g, issue) for issue in g.overview.issues]
+    g.edits += 1
+}
+
+/// Brings everything the HUD says and where it goes up to date for the next picture.
+pub fn Game.settle(mut g: Game) {
+    g.frames += 1
+    g.view.ui = fit_ui_scale(g)
+    g.hover = if is_over_hud(g, g.mouse) { .None } else { g.pick(g.mouse) }
+    let key = WordKey {
+        node: g.hover, site: g.site_open, pinned: g.pinned, tick: g.world.tick, edits: g.edits, tool: g.tool
+        is_road_begun: g.road_start.is_some(), speed: g.speed, paused: g.paused, walked: if g.on_foot && g.pinned.is_some() { g.frames } else { 0 }
+    }
+    if g.words.key == .Some(key) { return }
+    let words = Words { key: .Some(key), help: help_text(g), status: status_texts(g), counts: counts_text(g) }
+    if g.hover is .Some(n) { words.inspector = describe(g, n) }
+    if g.site_open is .Some(site) {
+        words.site = describe(g, g.world.buildings[site].node)
+        if postable_dig(g, site) is .Some(tier) { words.post = .Some("Post ${sim.dig_tier_name(tier)}") }
+    }
+    if g.pinned is .Some(n) { words.pin = pin_text(g, n) }
+    g.words = words
+    // The figures in the bar may have grown.
+    g.view.ui = fit_ui_scale(g)
+}
+
+pub fn Game.building_at(g: Game, node: u32) -> Option<u32> {
+    match g.world.map.at(node) {
+        .Building(b) => .Some(b)
+        _ => .None
+    }
+}
+
+// ----------------------------------------------------------------- camera
+
+/// Multiplies the zoom, keeping the world point under `mouse` where it is.
+pub fn Game.zoom_at(mut g: Game, mouse: math.Vec2, factor: f32) {
+    let before = g.view.to_world(mouse)
+    g.view.zoom = std.f32.clamp(g.view.zoom * factor, MIN_ZOOM, MAX_ZOOM)
+    let after = g.view.to_world(mouse)
+    g.view.cam_x += before.x - after.x
+    g.view.cam_y += before.y - after.y
+}
+
+pub fn Game.look_at(mut g: Game, node: u32) {
+    g.view.cam_x = g.node_pos[node].x
+    g.view.cam_y = g.node_pos[node].y
+}
+
+/// The node to act on at a point of the screen. Ruins hand over to their dig: the spot for one while
+/// placing it, the site once it is there.
+pub fn Game.pick(g: Game, mouse: math.Vec2) -> Option<u32> {
+    if g.on_foot {
+        let scene = g.treks[0].scene.obstacles
+        let .Some(n) = g.treks[0].player.pose.camera(g.world.map, g.screen_size()).pick(g.world.map, scene, mouse) else { return .None }
+        return .Some(walk.dig_hover(g.world, walk_tool(g.tool), n))
+    }
+    let at = g.view.to_world(mouse)
+    let .Some(n) = g.view.pick_node(at.x, at.y, g.world.map, g.node_pos) else { return .None }
+    .Some(walk.dig_hover(g.world, walk_tool(g.tool), n))
+}
+
+pub fn Game.screen_size(g: Game) -> math.Vec2 { math.Vec2 { x: g.view.screen_w, y: g.view.screen_h } }
+
+// --------------------------------------------------------------- commands
+
+/// Applies `cmd`, or says why not.
+pub fn Game.order(mut g: Game, cmd: sim.Command) -> bool {
+    try {
+        g.world.apply(cmd)?
+        g.edits += 1
+        true
+    } catch {
+        sim.Refused { why } => {
+            g.say(why)
+            false
+        }
+    }
+}
+
+/// What a click on - or + makes of a stock target: `None` at either end and while all is kept.
+pub fn stepped_target(current: u32, by: i32) -> Option<u32> {
+    if current > sim.MAX_STOCK_TARGET { return .None }
+    let next = std.num.min(std.num.max(current.to_i32() + by, 0).to_u32(), sim.MAX_STOCK_TARGET)
+    if next == current { .None } else { .Some(next) }
+}
+
+pub fn Game.close_panels(mut g: Game) {
+    g.palette_open = false
+    g.stock_open = false
+    g.office_open = false
+    g.site_open = .None
+}
+
+/// Whether there is a finished Works Office to ask.
+priv fn Game.has_office(g: Game) -> bool { g.world.buildings.any({ b => b.kind == .WorksOffice && b.is_active() }) }
+
+pub fn Game.run(mut g: Game, action: Action) {
+    match action {
+        .Menu => { g.wants_menu = true }
+        .Tool(tool) => {
+            g.tool = tool
+            g.road_start = .None
+            g.palette_open = false
+            g.office_open = false
+            g.site_open = .None
+        }
+        .Palette => {
+            g.palette_open = !g.palette_open
+            if g.palette_open { g.office_open = false }
+        }
+        .Stock => {
+            g.stock_open = !g.stock_open
+            if g.stock_open {
+                g.office_open = false
+                g.site_open = .None
+            }
+        }
+        .Office => {
+            let open = !g.office_open
+            if open && !g.has_office() {
+                g.say("Build a Works office first (B, under Logistics).")
+                return
+            }
+            g.close_panels()
+            g.office_open = open
+            g.office_page = 0
+            if open { g.refresh_overview() }
+        }
+        .Walk => {
+            g.drag = .None
+            g.hover = .None
+            g.toast = ""
+            if g.on_foot {
+                g.stop_walking()
+            } else if g.walk_notice > 0 && !g.has_scene() {
+                g.walk_due = g.walk_notice
+            } else {
+                g.start_walking()
+            }
+        }
+        .Regions => if !g.on_foot { g.show_regions = !g.show_regions }
+        .Demo => {
+            let built = sim.scenario.build_demo_economy(mut g.world).len()
+            g.edits += 1
+            g.say("Demo: placed and connected $built buildings. Watch the carriers work!")
+        }
+        .Pause => { g.paused = !g.paused }
+        .Slower => { g.speed = std.num.max(g.speed / 2, 1) }
+        .Faster => { g.speed = std.num.min(g.speed * 2, MAX_SPEED) }
+        .KeepAll(ware) => {
+            let on = !g.world.keeps_all(ware)
+            let _ = g.order(.KeepAll { ware, on })
+        }
+        .StockTarget { ware, by } => if stepped_target(g.world.stock_target.at(ware), by) is .Some(target) {
+            let _ = g.order(.SetStockTarget { ware, target })
+        }
+        .OfficePage { forward } => { g.office_page = if forward { g.office_page + 1 } else { g.office_page.saturating_sub(1) } }
+        .Pin(node) => {
+            g.pinned = .Some(node)
+            g.office_open = false
+            let p = g.world.map.xy(node)
+            if g.on_foot {
+                g.say("Pinned (${p.0},${p.1}) – follow the bearing banner above.")
+            } else {
+                g.look_at(node)
+                g.say("Pinned (${p.0},${p.1}) – centered on the map.")
+            }
+        }
+        .ClearPin => { g.pinned = .None }
+        .CloseSite => { g.site_open = .None }
+        .PostDig(site) => { let _ = g.order(.PostDig(site)) }
+    }
+}
+
+/// Takes back one step: the road begun, then the tool.
+pub fn Game.cancel(mut g: Game) { if g.road_start.is_some() { g.road_start = .None } else { g.tool = .Inspect } }
+
+/// Esc: closes what is open, one thing at a time, and then asks for the menu.
+pub fn Game.escape(mut g: Game) {
+    if g.office_open {
+        g.office_open = false
+    } else if g.site_open.is_some() {
+        g.site_open = .None
+    } else if g.palette_open || g.stock_open {
+        g.close_panels()
+    } else if g.road_start.is_some() || g.tool != .Inspect {
+        g.cancel()
+    } else if g.pinned.is_some() {
+        g.pinned = .None
+    } else {
+        g.run(.Menu)
+    }
+}
+
+/// Builds a road from the flag at `from` to `to`. One that ends on a new flag goes on from there.
+pub fn Game.draw_road(mut g: Game, from: u32, to: u32) {
+    let connects = g.world.flag_at(to).is_some()
+    if g.order(.BuildRoad { from, to }) { g.road_start = if connects { .None } else { .Some(to) } }
+}
+
+/// A click on the map with the current tool.
+pub fn Game.click(mut g: Game, n: u32) {
+    match g.tool {
+        .Inspect => g.inspect(n)
+        .Flag => { let _ = g.order(.PlaceFlag(n)) }
+        .Road => {
+            let .Some(start) = g.road_start else {
+                if g.world.flag_at(n).is_some() { g.road_start = .Some(n) } else { g.say("Roads start at a flag: click one.") }
+                return
+            }
+            if start == n { g.road_start = .None } else { g.draw_road(start, n) }
+        }
+        .Build(kind) => {
+            if g.on_foot && !walk.build_clear(g.world, kind, n, g.treks[0].player.pose.pos) {
+                g.say("Step clear of the building footprint first.")
+                return
+            }
+            if !g.order(.PlaceBuilding { kind, node: n }) { return }
+            let site = g.world.buildings.len() - 1
+            let flag = g.world.buildings[site].flag
+            if g.world.connected_to_hq(flag) {
+                if kind == .DigSite {
+                    g.tool = .Inspect
+                    g.site_open = .Some(site.to_u32())
+                }
+                return
+            }
+            g.tool = .Road
+            g.road_start = .Some(g.world.flags[flag].node)
+            g.say(if kind == .DigSite { "Connect the ruin's flag to your roads to supply the dig." } else { "Now draw a road from the new flag to your network." })
+        }
+    }
+}
+
+priv fn Game.inspect(mut g: Game, n: u32) {
+    let .Some(b) = g.building_at(n) else {
+        if g.world.ruins.at(n) is .Some(r) && !g.world.found.contains(r.node) && !g.on_foot { g.say("Walk there (F) to find out what it is.") }
+        return
+    }
+    let kind = g.world.buildings[b].kind
+    let is_active = g.world.buildings[b].is_active()
+    if is_active && kind.is_warehouse() {
+        g.close_panels()
+        g.stock_open = true
+    } else if kind == .DigSite {
+        g.close_panels()
+        g.site_open = .Some(b)
+    } else if kind == .WorksOffice {
+        if !is_active { g.say("The Works office is still under construction.") } else if !g.office_open { g.run(.Office) }
+    }
+}

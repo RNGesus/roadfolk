@@ -10,7 +10,7 @@ function page(renderer = "ANGLE (AMD Radeon)") {
   const state = { mode: "walk", seed: "7", tick: 0, paused: false };
   const request = callback => callback(now);
   const window = {
-    requestAnimationFrame: request, animation: () => { state.tick++; },
+    requestAnimationFrame: request, animation: function frame() { state.tick++; },
     roadfolk: { state: () => state },
   };
   const gl = {
@@ -24,8 +24,8 @@ function page(renderer = "ANGLE (AMD Radeon)") {
   const performance = {
     now: () => now,
     getEntriesByType: () => [
-      { name: "http://localhost/other/roadfolk.wasm" },
-      { name: "http://localhost/roadfolk.wasm?v=7", duration: 42, encodedBodySize: 345, decodedBodySize: 890 },
+      { name: "http://localhost/other/native.wasm" },
+      { name: "http://localhost/native.wasm?v=7", duration: 42, encodedBodySize: 345, decodedBodySize: 890 },
     ],
   };
   runInNewContext(source, { window, location: { protocol: "http:" }, document, performance, URL });
@@ -76,7 +76,7 @@ test("reject a stalled simulation or a hidden tab", () => {
   const stalled = page();
   stalled.frame(100);
   stalled.frame(5100);
-  stalled.window.animation = () => {};
+  stalled.window.animation = function frame() {};
   stalled.frame(15100);
   assert.match(stalled.window.roadfolkBenchmark.error, /did not advance/);
 

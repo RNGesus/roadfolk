@@ -1,21 +1,13 @@
 #!/usr/bin/env python3
 """Live browser build of Roadfolk.
 
-Builds the game for WebAssembly (WebGL 2), serves it, and rebuilds when Rust sources, Cargo files,
-web files or embedded art change. Open pages reload themselves after each successful build; a
-failed build keeps the last good one running and shows the compiler error on the page.
-
-    python3 -I tools/web-dev.py [--port 8080] [--host 0.0.0.0] [--once]
-
-Like `vite --host`, it listens on every interface and prints the local and network addresses
-(including the Tailscale name). Pass --host 127.0.0.1 to keep it on this machine. --once builds
-into target/web and exits (a static copy you can serve anywhere). Cargo's build artifacts still use
-its configured target directory, including CARGO_TARGET_DIR.
-Page options use the game's flags as query parameters, e.g. ?demo&seed=7&zoom=2.8 or
-?lineup&kinds=Bakery,Well. Native file capture and walk-test flags are not available in the browser.
+Builds nativeweb for WebGL 2 and watches the Blood workspace, browser host and assets.
+Open pages reload after a successful build. A failed build keeps the last good module.
+Run with --once to publish a static site in target/web or --host 127.0.0.1 for local use.
+Pass game options in the query, e.g. ?demo&seed=7&zoom=2.8.
 
 Art knobs (docs/art-review.md): open the private tuning link printed at startup to edit
-assets/tune.txt. The game (opened with ?tune) picks up changes live, without a rebuild. Saved
+assets/tune.txt. Reload the game with ?tune to apply changes without a rebuild. Saved
 variants live in target/tune-variants/NAME.txt (knobs that differ from the committed file), notes
 sent from the page in target/tune-notes.md.
 """
@@ -38,11 +30,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "target" / "web"
 TARGET = "wasm32-unknown-unknown"
-WATCHED = [ROOT / "crates", ROOT / "web", ROOT / "assets" / "buildings" / "sprites" / "illustrated",
-           ROOT / "assets" / "buildings" / "mill3d", ROOT / "assets" / "icon.svg",
-           ROOT / "assets" / "walk-settlers.png", ROOT / "assets" / "walk-animals.png",
-           ROOT / "assets" / "wares.png", ROOT / "vendor" / "miniquad",
-           ROOT / "Cargo.toml", ROOT / "Cargo.lock"]
+WATCHED = [ROOT / path for path in ("pkg", "apps", "web", "assets", "workspace.blood", "package.lock")]
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 TUNE = ROOT / "assets" / "tune.txt"
 VARIANTS = ROOT / "target" / "tune-variants"
@@ -56,29 +44,6 @@ def log(msg):
     print(f"{time.strftime('%H:%M:%S')}  {msg}", flush=True)
 
 
-def cargo_env():
-    env = dict(os.environ)
-    # The repository's mise config is for the sprite tools; use the installed Rust toolchain.
-    ignored = str(ROOT / "mise.toml")
-    env["MISE_IGNORED_CONFIG_PATHS"] = ignored + (":" + env["MISE_IGNORED_CONFIG_PATHS"] if env.get("MISE_IGNORED_CONFIG_PATHS") else "")
-    env["CARGO_TERM_COLOR"] = "never"
-    return env
-
-
-def cargo_metadata():
-    run = subprocess.run(["cargo", "metadata", "--format-version", "1", "--locked"], cwd=ROOT, env=cargo_env(),
-                         check=True, capture_output=True, text=True)
-    return json.loads(run.stdout)
-
-
-def gl_js(meta):
-    """miniquad's JavaScript loader, from the exact miniquad version in Cargo.lock."""
-    for pkg in meta["packages"]:
-        if pkg["name"] == "miniquad":
-            return Path(pkg["manifest_path"]).parent / "js" / "gl.js"
-    sys.exit("miniquad not found in cargo metadata")
-
-
 def snapshot():
     """Modification times of every watched file."""
     seen = {}
@@ -90,6 +55,8 @@ def snapshot():
             dirnames[:] = [d for d in dirnames if d not in ("target", ".git")]
             for name in filenames:
                 p = Path(dirpath) / name
+                if p in (TUNE, TUNE.with_suffix(".txt.tmp")):
+                    continue
                 try:
                     seen[p] = p.stat().st_mtime_ns
                 except FileNotFoundError:
@@ -107,12 +74,18 @@ def write_gzip(source, destination):
 class Builds:
     """Builds into OUT and keeps build.json up to date for the pages."""
 
-    def __init__(self):
-        meta = cargo_metadata()
-        self.gl_js = gl_js(meta)
-        self.wasm = Path(meta["target_directory"]) / TARGET / "release" / "roadfolk.wasm"
-        self.state = {"id": None, "ok": False, "building": False, "error": None}
+    def __init__(self, watch=False):
+        self.state = {"watch": watch, "id": None, "ok": False, "building": False, "error": None}
         OUT.mkdir(parents=True, exist_ok=True)
+
+    @staticmethod
+    def publish_files():
+        for src in (ROOT / "web").iterdir():
+            if src.suffix in (".html", ".js"):
+                shutil.copyfile(src, OUT / src.name)
+        shutil.copytree(ROOT / "assets", OUT / "assets", dirs_exist_ok=True,
+                        ignore=shutil.ignore_patterns("gen", "tune.txt.tmp"))
+        shutil.copyfile(ROOT / "assets" / "icon.svg", OUT / "icon.svg")
 
     def write_state(self, **change):
         self.state.update(change)
@@ -124,31 +97,28 @@ class Builds:
         self.write_state(building=True)
         log("building…")
         t0 = time.time()
-        cmd = ["cargo", "build", "--release", "--locked", "--target", TARGET, "-p", "roadfolk"]
-        run = subprocess.run(cmd, cwd=ROOT, env=cargo_env(), capture_output=True, text=True)
+        # Build beside the published file. Only replace it when compression also succeeded.
+        wasm_tmp = OUT / "native.wasm.tmp"
+        gz_tmp = OUT / "native.wasm.gz.tmp"
+        cmd = ["blood", "build", "nativeweb", "--target", TARGET, "--emit", "cdylib",
+               "--release", "-o", str(wasm_tmp)]
+        run = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
         took = time.time() - t0
         if run.returncode != 0:
-            error = errors_of(run.stderr)
+            wasm_tmp.unlink(missing_ok=True)
+            error = errors_of(run.stderr or run.stdout)
             first = next((line for line in error.splitlines() if line.strip()), "unknown error")
             log(f"build failed after {took:.1f}s: {first}")
             self.write_state(building=False, ok=False, error=error)
             return False
-        wasm_tmp = OUT / "roadfolk.wasm.tmp"
-        gz_tmp = OUT / "roadfolk.wasm.gz.tmp"
         try:
-            # Stage both artifacts before replacing either, so a failed build keeps the last good pair.
-            shutil.copyfile(self.wasm, wasm_tmp)
             write_gzip(wasm_tmp, gz_tmp)
-            for src in (ROOT / "web").iterdir():
-                if src.is_file():
-                    shutil.copyfile(src, OUT / src.name)
-            shutil.copyfile(self.gl_js, OUT / "gl.js")
-            shutil.copyfile(ROOT / "assets" / "icon.svg", OUT / "icon.svg")
+            self.publish_files()
             # Never serve stale gzip with a newer raw module, even if the second
             # rename fails. Requests during the switch can use the raw module.
-            (OUT / "roadfolk.wasm.gz").unlink(missing_ok=True)
-            wasm_tmp.replace(OUT / "roadfolk.wasm")
-            gz_tmp.replace(OUT / "roadfolk.wasm.gz")
+            (OUT / "native.wasm.gz").unlink(missing_ok=True)
+            wasm_tmp.replace(OUT / "native.wasm")
+            gz_tmp.replace(OUT / "native.wasm.gz")
         except OSError as exc:
             for tmp in (wasm_tmp, gz_tmp):
                 try:
@@ -161,7 +131,7 @@ class Builds:
             return False
         took = time.time() - t0
         build_id = f"{int(time.time() * 1000)}"
-        size = (OUT / "roadfolk.wasm").stat().st_size / 1e6
+        size = (OUT / "native.wasm").stat().st_size / 1e6
         log(f"built in {took:.1f}s ({size:.1f} MB); open pages reload")
         self.write_state(id=build_id, building=False, ok=True, error=None)
         return True
@@ -169,9 +139,7 @@ class Builds:
 
 def errors_of(stderr):
     """The compiler's error messages, without the progress lines."""
-    text = ANSI.sub("", stderr)
-    keep = [line for line in text.splitlines() if not re.match(r"\s*(Compiling|Finished|Blocking|Updating|Downloaded?|Locking)\b", line)]
-    return "\n".join(keep).strip()[-12000:] or text.strip()[-12000:]
+    return ANSI.sub("", stderr).strip()[-12000:]
 
 
 def knobs(text):
@@ -243,20 +211,20 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def end_headers(self):
         self.send_header("Cache-Control", "no-store")
-        if self.path.split("?", 1)[0] == "/roadfolk.wasm":
+        if self.path.split("?", 1)[0] == "/native.wasm":
             self.send_header("Vary", "Accept-Encoding")
         super().end_headers()
 
     def send_head(self):
         # Shared by GET and HEAD. Leave raw files and all other routes to the
         # standard handler, including when a rebuild is swapping the sidecar.
-        if self.path.split("?", 1)[0] != "/roadfolk.wasm":
+        if self.path.split("?", 1)[0] != "/native.wasm":
             return super().send_head()
         encodings = ",".join(self.headers.get_all("Accept-Encoding", []))
         if not accepts_gzip(encodings):
             return super().send_head()
         try:
-            body = (Path(self.directory) / "roadfolk.wasm.gz").open("rb")
+            body = (Path(self.directory) / "native.wasm.gz").open("rb")
         except FileNotFoundError:
             return super().send_head()
         try:
@@ -280,7 +248,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def do_GET(self):
         path = self.path.split("?")[0]
-        if path == "/tune.txt":
+        if path == "/tune":
+            self.path = "/tune.html"
+        if path in ("/tune.txt", "/assets/tune.txt"):
             return self.reply(200, TUNE.read_text())
         if path == "/tune/committed":
             return self.reply(200, committed_tune())
@@ -403,14 +373,15 @@ def main():
     if args.tune_origin is not None and not re.fullmatch(r"https?://[^/\s?#@]+", args.tune_origin):
         ap.error("--tune-origin must be an HTTP(S) origin with no path or trailing slash")
 
-    installed = subprocess.run(["rustup", "target", "list", "--installed"], capture_output=True, text=True, env=cargo_env()).stdout
-    if TARGET not in installed.split():
-        sys.exit(f"The {TARGET} target is missing: rustup target add {TARGET}")
-
-    builds = Builds()
+    builds = Builds(watch=not args.once)
     if args.once:
         sys.exit(0 if builds.build() else 1)
 
+    # A fresh checkout can be opened as soon as the URL is printed. The
+    # page polls build.json and reloads when the first module is ready.
+    if not (OUT / "index.html").is_file():
+        builds.publish_files()
+    builds.write_state(building=True)
     server = DevServer((args.host, args.port), args.tune_origin)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     urls = addresses(args.host, server.server_port)

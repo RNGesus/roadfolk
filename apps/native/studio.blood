@@ -1,0 +1,445 @@
+/// Everything the game paints with, made by the game itself when it starts and kept on the GPU:
+/// models baked by `bake.ModelBank`, voxel figures by `pixfolk`, each on one large sheet. `Studio`
+/// does what needs the whole context between two frames; `RenderSink.Gpu` draws with what is here.
+namespace native
+
+/// Texture units, the same all through a frame: the sheets have those of their `Sheet.index()`, but
+/// for the unit of `Weathered`, which reads `Models` and this one.
+priv const SURFACE_UNIT: u32 = 1
+
+/// Width of the two large sheets, in pixels.
+priv const SHEET_W: u32 = 4096
+priv const MODEL_ROWS: u32 = 2560
+priv const MORE_ROWS: u32 = 1024
+priv const FIGURE_ROWS: u32 = 2560
+/// Pixels per world pixel of the picture of a mill that isn't working.
+priv const STILL_ZOOM: f32 = 5.0
+/// Seconds of a frame that may go into making pictures while somebody plays.
+pub const BAKE_BUDGET: f64 = 0.02
+/// How many figures are rendered at once, each on a thread of its own.
+priv const FIGURE_BATCH: u64 = 12
+
+/// How many threads render all figures at once while this one bakes the models. That takes longer, and
+/// with a thread on every core it would take longer still.
+priv const FIGURE_CREW: u64 = 4
+
+priv const LINEN_FILE: str = "buildings/mill3d/linen.png"
+
+/// A picture that no model of the bank has, kept to be filed again.
+priv struct Loose {
+    w: u32
+    h: u32
+    rgba: Vec<u8>
+}
+
+/// Every mill in view but the last, side by side, with their shadows.
+@derive(Copy)
+priv struct MillPage {
+    target: platform.RenderTarget
+    side: u32
+}
+
+/// The models' pictures: `models` has them, and `surfaces`, laid out alike, where buildings weather
+/// and glow.
+pub struct ModelSheet {
+    pub models: platform.Texture
+    pub surfaces: platform.Texture
+    /// Shadows on the ground, `SHADE_COLUMNS` side by side.
+    pub shades: platform.Texture
+    priv shelves: Shelves
+    priv shade_count: u64 = 0
+    priv scratch: Vec<u8> = []
+}
+
+pub struct Studio {
+    pub pipeline: Pipeline
+    pub kept: KeptState
+    /// The first-person view's textures and meshes, once somebody has walked. One at most.
+    pub trails: Vec<Trail> = []
+
+    priv bank: bake.ModelBank
+    /// Optional part-colour bakes, retained across atlas repacks like the normal bank.
+    priv parts: Map<bake.ModelKey, bake.BakedSprite> = Map.new()
+    pub sheet: ModelSheet
+    priv vapour: Loose
+    priv still_mill: Loose
+    /// The still mill's node and size in units of `bake.BAKE`, like the other models'.
+    priv still_at: (math.Vec2, math.Vec2)
+
+    /// Every figure there is, in `BakeJob.slot()` order.
+    priv jobs: Vec<pixfolk.BakeJob>
+    priv figure_shelves: Shelves
+    pub figures: platform.Texture
+    pub font: platform.Texture
+
+    priv mill: bake.MillRenderer
+    priv mill_page: Option<MillPage> = .None
+    /// The last mill's own pictures, right out of the renderer.
+    pub live_body: Option<platform.Texture> = .None
+    pub live_shadow: Option<platform.Texture> = .None
+
+    priv root: str
+    /// The mill's sailcloth, for both views.
+    priv linen_png: Vec<u8>
+    priv scratch: Vec<u8> = []
+    /// `Game.trek_revision` whose meshes `trails` has.
+    priv trek_seen: u32 = 0
+    /// The dig on the sheet is from before `dig.depth` changed. It stays until the new one is baked.
+    priv dig_is_old: bool = false
+    /// `Game.map_revision` whose models were asked for.
+    priv world_seen: Option<u32> = .None
+}
+
+priv fn empty_sheet(ctx: platform.Context, w: u32, h: u32, options: platform.TextureOptions) -> platform.Texture needs { platform.Gpu } fails { platform.Error } {
+    ctx.create_texture(w, h, Vec.filled(w.to_u64() * h.to_u64() * 4, 0u8), options)?
+}
+
+priv const SMOOTH: platform.TextureOptions = platform.TextureOptions { mipmaps: true }
+priv const CRISP: platform.TextureOptions = platform.TextureOptions { filter: .Crisp, mipmaps: true }
+
+/// Opens the studio with next to nothing in it: `work` still has to bake.
+pub fn Studio.open(mut ctx: platform.Context, move root: str, mut art: Art, lineup: bool = false) -> Studio needs { platform.Gpu, std.sys.Fs } fails { platform.Error, std.sys.IoError } {
+    let linen_png = std.sys.Fs.read(std.path.join(root, LINEN_FILE))?
+    let bank = bake.ModelBank.new(mut ctx)?
+    let mill = bake.MillRenderer.new(mut ctx, linen_png)?
+    let (still_mill, still_at) = photograph_mill(mut ctx, mut mill)?
+    let soft: Vec<u8> = []
+    for a in live3d.vapour_alpha() { soft.push_bytes([255, 255, 255, a]) }
+    let glyphs = assets.build_font_atlas()
+    // The wares come last, and right away.
+    let jobs = pixfolk.jobs()
+    jobs.truncate(jobs.len() - sim.WARE_COUNT)
+    // Review sheets include the paintings and upload in display order, not height order.
+    let rows = if lineup { SHEET_W } else { MODEL_ROWS }
+    let st = Studio {
+        pipeline: Pipeline.new(ctx)?
+        kept: KeptState.new()
+        bank
+        sheet: ModelSheet {
+            models: empty_sheet(ctx, SHEET_W, rows, SMOOTH)?
+            surfaces: empty_sheet(ctx, SHEET_W, rows, SMOOTH)?
+            shades: empty_sheet(ctx, (SHADE_COLUMNS * sunlight.WIDTH).to_u32(), (SHADE_ROWS * sunlight.SIDE).to_u32(), platform.TextureOptions {})?
+            shelves: Shelves { width: SHEET_W, height: rows }
+        }
+        vapour: Loose { w: 64, h: 64, rgba: soft }
+        still_mill
+        still_at
+        jobs
+        figure_shelves: Shelves { width: SHEET_W, height: FIGURE_ROWS }
+        figures: empty_sheet(ctx, SHEET_W, FIGURE_ROWS, CRISP)?
+        font: ctx.create_texture(glyphs.width, glyphs.height, glyphs.rgba, platform.TextureOptions { filter: .Crisp })?
+        mill
+        root
+        linen_png
+    }
+    for w in sim.WARES { art.wares.push(st.file_figure(ctx, pixfolk.ware(w))?) }
+    let _ = st.file_loose(ctx, mut art)?
+    st.refresh(ctx)?
+    st
+}
+
+// ----------------------------------------------------------------- figures
+
+pub fn Studio.file_figure(mut st: Studio, ctx: platform.Context, im: pixfolk.PixelImage) -> Image needs { platform.Gpu } fails { platform.Error } {
+    let .Some(slot) = st.figure_shelves.place(im.width, im.height) else { fail platform.Error { kind: .Argument, message: "The figures don't fit on their sheet" } }
+    pad(im.width, im.height, im.rgba, mut st.scratch)
+    ctx.update_texture(st.figures, slot.x - GUTTER, slot.y - GUTTER, slot.w + 2 * GUTTER, slot.h + 2 * GUTTER, st.scratch)?
+    Image { sheet: .Figures, uv: st.figure_shelves.uv(slot), size: math.Vec2 { x: im.width.to_f32(), y: im.height.to_f32() }, at: math.Vec2 { x: im.anchor_x, y: im.anchor_y } }
+}
+
+priv fn Studio.file_figures(mut st: Studio, ctx: platform.Context, mut art: Art, baked: [pixfolk.Baked]) needs { platform.Gpu } fails { platform.Error } {
+    for b in baked {
+        let bodies: Vec<Image> = []
+        for body in b.bodies { bodies.push(st.file_figure(ctx, body)?) }
+        let shirt: Option<Image> = .None
+        if b.shirt is .Some(cloth) { shirt = .Some(st.file_figure(ctx, cloth)?) }
+        art.figures.push(Figure { bodies, shirt })
+    }
+}
+
+// ------------------------------------------------------------------ models
+
+/// The models a world may show, as `ModelBank.queue_for_world` asks for them. Pen animals are drawn as
+/// voxel figures, so theirs are left out.
+priv fn models_of(bank: bake.ModelBank, w: sim.World) -> Vec<bake.ModelKey> {
+    let keys: Vec<bake.ModelKey> = [.Arch, .Oval, .Dormant]
+    for kind in live3d.BAKE_ORDER { keys.push(bake.building_key(kind, w.hq_size())) }
+    for i in 0..live3d.NATURE_COUNT { keys.push(.Nature(i)) }
+    for r in w.ruins.all() {
+        let key = bake.ruin_key(w.map, r)
+        if keys.contains(bake.ModelKey.Ruin { key, piece: .None }) { continue }
+        keys.push(.Ruin { key, piece: .None })
+        if bank.ruin_effects(key) is .Some(effects) { for i in 0..effects.pieces.len() { keys.push(.Ruin { key, piece: .Some(i) }) } }
+    }
+    keys
+}
+
+priv fn sprite(bank: bake.ModelBank, parts: Map<bake.ModelKey, bake.BakedSprite>, key: bake.ModelKey) -> Option<view bake.BakedSprite> {
+    if parts.get_view(key) is .Some(sprite) { return .Some(sprite) }
+    bank.get(key)
+}
+
+/// Files what the bank has ready for `w` and isn't on the sheet yet, the tallest first. False if the
+/// sheet is full.
+priv fn Studio.file_ready(mut st: Studio, ctx: platform.Context, mut art: Art, w: sim.World) -> bool needs { platform.Gpu } fails { platform.Error } {
+    let ready: Vec<(u32, bake.ModelKey)> = []
+    for key in models_of(st.bank, w) { if (!art.has(key) || (st.dig_is_old && key == .Building(.DigSite))) && sprite(st.bank, st.parts, key) is .Some(s) { ready.push((s.height, key)) } }
+    if ready.is_empty() { return true }
+    ready.sort_by { a, b => b.0.cmp(a.0) }
+    for (_, key) in ready { if sprite(st.bank, st.parts, key) is .Some(s) && !st.sheet.file_model(ctx, mut art, key, s)? { return false } }
+    if ready.any({ r => r.1 == .Building(.DigSite) }) { st.dig_is_old = false }
+    true
+}
+
+/// Puts a picture on the models' sheet, and its surface map in the same place on the other.
+pub fn ModelSheet.file(mut m: ModelSheet, ctx: platform.Context, w: u32, h: u32, rgba: [u8], surface: Option<Vec<u8>>) -> Option<(f32, f32, f32, f32)> needs { platform.Gpu } fails { platform.Error } {
+    let .Some(slot) = m.shelves.place(w, h) else { return .None }
+    let (x, y) = (slot.x - GUTTER, slot.y - GUTTER)
+    let (wide, high) = (w + 2 * GUTTER, h + 2 * GUTTER)
+    pad(w, h, rgba, mut m.scratch)
+    ctx.update_texture(m.models, x, y, wide, high, m.scratch)?
+    if surface is .Some(map) {
+        pad(w, h, map, mut m.scratch)
+        ctx.update_texture(m.surfaces, x, y, wide, high, m.scratch)?
+    }
+    .Some(m.shelves.uv(slot))
+}
+
+/// Files a model with its poses and its shadow. False if there is no room.
+pub fn ModelSheet.file_model(mut m: ModelSheet, ctx: platform.Context, mut art: Art, key: bake.ModelKey, s: bake.BakedSprite) -> bool needs { platform.Gpu } fails { platform.Error } {
+    let size = math.Vec2 { x: s.width.to_f32(), y: s.height.to_f32() }
+    let at = math.Vec2 { x: s.anchor_x, y: s.anchor_y }
+    let .Some(uv) = m.file(ctx, s.width, s.height, s.rgba, s.surface_rgba)? else { return false }
+    let frames: Vec<Image> = []
+    for f in s.frames {
+        let .Some(part) = m.file(ctx, s.width, s.height, f.rgba, f.surface_rgba)? else { return false }
+        frames.push(Image { sheet: .Models, uv: part, size, at })
+    }
+    let cast: Option<Cast> = .None
+    if s.shadow is .Some(shade) {
+        if m.shade_count == SHADE_COLUMNS * SHADE_ROWS { return false }
+        let (column, row) = (m.shade_count % SHADE_COLUMNS, m.shade_count / SHADE_COLUMNS)
+        ctx.update_texture(m.shades, (column * sunlight.WIDTH).to_u32(), (row * sunlight.SIDE).to_u32(), sunlight.WIDTH.to_u32(), sunlight.SIDE.to_u32(), shade.pixels)?
+        cast = .Some(Cast { shade: sunlight.Shade { pixels: [], half: shade.half }, corner: math.Vec2 { x: column.to_f32() / SHADE_COLUMNS.to_f32(), y: row.to_f32() / SHADE_ROWS.to_f32() } })
+        m.shade_count += 1
+    }
+    art.put(key, Model { base: Image { sheet: .Models, uv, size, at }, frames, cast, weathers: s.surface_rgba.is_some(), facts: facts_of(s) })
+    true
+}
+
+/// The pictures that are no models: the white dot of smoke and the mill at rest.
+priv fn Studio.file_loose(mut st: Studio, ctx: platform.Context, mut art: Art) -> bool needs { platform.Gpu } fails { platform.Error } {
+    let vapour = std.mem.replace(mut st.vapour, Loose { w: 0, h: 0, rgba: [] })
+    let mill = std.mem.replace(mut st.still_mill, Loose { w: 0, h: 0, rgba: [] })
+    let dot = st.sheet.file(ctx, vapour.w, vapour.h, vapour.rgba, .None)?
+    let still = st.sheet.file(ctx, mill.w, mill.h, mill.rgba, .None)?
+    st.vapour = vapour
+    st.still_mill = mill
+    let .Some(dot_uv) = dot else { return false }
+    let .Some(still_uv) = still else { return false }
+    art.vapour = .Some(Image { sheet: .Models, uv: dot_uv, size: math.Vec2.splat(64.0) })
+    art.still_mill = .Some(Image { sheet: .Models, uv: still_uv, size: st.still_at.1, at: st.still_at.0 })
+    true
+}
+
+/// Brings the smaller versions of the sheets up to date.
+pub fn Studio.refresh(mut st: Studio, ctx: platform.Context) needs { platform.Gpu } fails { platform.Error } {
+    // Any write makes them anew; the first pixel is always in a gutter with nothing in it.
+    for t in [st.sheet.models, st.sheet.surfaces, st.figures] { ctx.update_texture(t, SHEET_W - 1, 0, 1, 1, [0, 0, 0, 0], true)? }
+}
+
+/// Files the models of `w` that are there, on larger sheets if these are full.
+priv fn Studio.file_models(mut st: Studio, ctx: platform.Context, mut art: Art, w: sim.World) needs { platform.Gpu } fails { platform.Error } {
+    if st.file_ready(ctx, mut art, w)? { return }
+    let is_first = true
+    loop {
+        // Earlier worlds' ruins go first, as far as this one doesn't have them too.
+        let rows = st.sheet.shelves.height + (if is_first { 0 } else { MORE_ROWS })
+        is_first = false
+        st.sheet.shelves = Shelves { width: SHEET_W, height: rows }
+        st.sheet.shade_count = 0
+        ctx.destroy_texture(st.sheet.models)
+        ctx.destroy_texture(st.sheet.surfaces)
+        st.sheet.models = empty_sheet(ctx, SHEET_W, rows, SMOOTH)?
+        st.sheet.surfaces = empty_sheet(ctx, SHEET_W, rows, SMOOTH)?
+        art.clear_models()
+        if st.file_loose(ctx, mut art)? && st.file_ready(ctx, mut art, w)? { return }
+    }
+}
+
+// ----------------------------------------------------------------- working
+
+/// Asks for the models of the game's world and hands its landmarks' effects over. What is there
+/// already stays.
+pub fn Studio.follow(mut st: Studio, mut ctx: platform.Context, mut art: Art, g: Game) needs { platform.Gpu } fails { platform.Error } {
+    if st.bank.set_dig_depth(mut ctx, g.knobs.dig_depth) { st.dig_is_old = true }
+    if st.world_seen == .Some(g.map_revision) { return }
+    st.world_seen = .Some(g.map_revision)
+    if st.parts.is_empty() { st.bank.queue_for_world(g.world) } else { st.bank.want_ruins(g.world) }
+    for r in g.world.ruins.all() {
+        let key = bake.ruin_key(g.world.map, r)
+        if art.effects(key).is_none() && st.bank.ruin_effects(key) is .Some(e) { art.put_effects(key, live3d.MapEffects { accent: e.accent, halos: e.halos.clone(), mist: e.mist.clone(), pieces: e.pieces.clone() }) }
+    }
+    st.file_models(ctx, mut art, g.world)?
+    st.refresh(ctx)?
+}
+
+pub fn Studio.is_working(st: Studio, art: Art) -> bool {
+    let (ready, wanted) = st.bank.progress()
+    ready < wanted || art.figures.len() < st.jobs.len()
+}
+
+/// Bakes the next `size` figures, each on a thread of its own.
+priv fn Studio.bake_figures(mut st: Studio, ctx: platform.Context, mut art: Art, size: u64) needs { platform.Gpu, std.tasks.Tasks } fails { platform.Error } {
+    let done = art.figures.len()
+    let batch = st.jobs[done..std.num.min(done + size, st.jobs.len())]
+    let baked = std.tasks.par_map_dynamic(batch, 1, { j => j.bake() })
+    st.file_figures(ctx, mut art, baked)?
+}
+
+/// Bakes for about `seconds`, the models here and the figures on the other threads.
+pub fn Studio.work(mut st: Studio, mut ctx: platform.Context, mut art: Art, w: sim.World, seconds: f64) needs { platform.Gpu, std.tasks.Tasks } fails { platform.Error } {
+    if !st.is_working(art) { return }
+    let until = platform.now_ns() + (seconds * 1_000_000_000.0).to_u64()
+    // Few cores get fewer figures done in time.
+    let size = std.num.min(FIGURE_BATCH, std.tasks.Tasks.width())
+    st.bake_figures(ctx, mut art, size)?
+    while platform.now_ns() < until && st.bank.step(mut ctx, 1)? {}
+    while platform.now_ns() < until && art.figures.len() < st.jobs.len() { st.bake_figures(ctx, mut art, size)? }
+    st.file_models(ctx, mut art, w)?
+    st.refresh(ctx)?
+    let (ready, wanted) = st.bank.progress()
+    // A model takes longer than a figure.
+    let all = (wanted.to_u64() * 8 + st.jobs.len()).to_f32()
+    art.progress = (ready.to_u64() * 8 + art.figures.len()).to_f32() / all
+}
+
+/// Bakes all that is still missing. Pictures, captures and benchmarks start with everything there.
+pub fn Studio.finish(mut st: Studio, mut ctx: platform.Context, mut art: Art, w: sim.World) needs { platform.Gpu, std.tasks.Tasks } fails { platform.Error } {
+    let left = st.jobs[art.figures.len()..].to_vec()
+    let (models, baked) = scope {
+        let folk = fork { std.tasks.par_map_dynamic(left, left.len() / FIGURE_CREW + 1, { j => j.bake() }) }
+        let models = try st.bank.finish_baking(mut ctx)
+        (models, std.tasks.Task.join_ok(move folk))
+    }
+    models?
+    st.file_figures(ctx, mut art, baked)?
+    st.file_models(ctx, mut art, w)?
+    st.refresh(ctx)?
+    art.progress = 1.0
+}
+
+// ------------------------------------------------------------------- mills
+
+/// Renders every mill the frame shows and tells it where to find them. The renderer has room for one:
+/// the last stays there, and the others are copied onto a page of their own.
+pub fn Studio.turn_mills(mut st: Studio, mut ctx: platform.Context, mut f: Frame) needs { platform.Gpu } fails { platform.Error } {
+    st.live_body = .None
+    st.live_shadow = .None
+    let n = f.mills.len()
+    if n == 0 { return }
+    let z = f.view.z()
+    let (side, wanted) = mill_cells(2 * (n - 1), bake.mill_side(z, 1.0))
+    if n > 1 { st.fit_mill_page(ctx, wanted)? }
+    let page = if st.mill_page is .Some(p) { p.side.to_u64() } else { wanted }
+    let columns = page / side
+    for i in 0..n {
+        let m = f.mills[i]
+        let shot = st.mill.render(mut ctx, m.node, z, m.angle, f.sun, m.condition)?
+        let shade = scene.WHITE
+        let c = floats(shot.tint.extend(1.0))
+        if i + 1 == n {
+            st.live_body = .Some(shot.texture)
+            st.live_shadow = .Some(shot.shadow_texture)
+            f.sprites.set_part(m.body, .Live, shot.placement, WHOLE_LIVE, c)
+            f.shadows.set_part(m.shadow, .Live, shot.shadow_placement, WHOLE_LIVE, shade)
+            break
+        }
+        let .Some(to) = st.mill_page else { break }
+        ctx.bind_render_target(to.target)?
+        if i == 0 { ctx.clear(0.0, 0.0, 0.0, 0.0) }
+        for (k, texture) in [(2 * i, shot.texture), (2 * i + 1, shot.shadow_texture)] {
+            ctx.set_viewport((k % columns * side).to_i32(), (k / columns * side).to_i32(), side.to_u32(), side.to_u32())
+            st.pipeline.stamp(ctx, texture)?
+        }
+        let cell: fn(u64, u64, u64, u64) -> (f32, f32, f32, f32) = { k, columns, side, page =>
+            let s = side.to_f32() / page.to_f32()
+            let x = (k % columns).to_f32() * s
+            let y = (k / columns).to_f32() * s
+            (x, y + s, x + s, y)
+        }
+        f.sprites.set_part(m.body, .Mills, shot.placement, cell(2 * i, columns, side, page), c)
+        f.shadows.set_part(m.shadow, .Mills, shot.shadow_placement, cell(2 * i + 1, columns, side, page), shade)
+    }
+}
+
+/// The size of the cells, and how large a page holds `count` of them.
+pub fn mill_cells(count: u64, wanted: u32) -> (u64, u64) {
+    let side = wanted.to_u64()
+    loop {
+        for page in [1024u64, 2048, 4096] {
+            let columns = page / side
+            if columns * columns >= count { return (side, page) }
+        }
+        // A window full of large mills: half as sharp will do.
+        side = std.num.max(side / 2, 1)
+    }
+}
+
+priv fn Studio.fit_mill_page(mut st: Studio, ctx: platform.Context, side: u64) needs { platform.Gpu } fails { platform.Error } {
+    if st.mill_page is .Some(p) {
+        if p.side.to_u64() >= side { return }
+        ctx.destroy_render_target(p.target)
+        st.mill_page = .None
+    }
+    st.mill_page = .Some(MillPage { target: ctx.create_render_target(side.to_u32(), side.to_u32(), platform.TargetOptions {})?, side: side.to_u32() })
+}
+
+pub fn Studio.mills(st: Studio, ctx: platform.Context) -> platform.Texture needs { platform.Gpu } { if st.mill_page is .Some(p) { ctx.target_texture(p.target) } else { ctx.white_texture() } }
+
+/// A mill at rest at noon, cut to size and with straight alpha, for the palette and building sites.
+/// Also its node and its size, in units of `bake.BAKE`.
+priv fn photograph_mill(mut ctx: platform.Context, mut mill: bake.MillRenderer) -> (Loose, (math.Vec2, math.Vec2)) needs { platform.Gpu } fails { platform.Error } {
+    let f = mill.render(mut ctx, math.Vec2.ZERO, STILL_ZOOM, STILL_SAILS, sunlight.Light.at(0))?
+    let raw: Vec<u8> = []
+    ctx.read_target_rgba_raw(f.target, 0, 0, f.side.to_i32(), f.side.to_i32(), mut raw)?
+    let side = f.side.to_u64()
+    let at: fn(u64, u64, u64) -> u64 = { side, x, y => ((side - 1 - y) * side + x) * 4 }
+    let lo = (side, side)
+    let hi: (u64, u64) = (0, 0)
+    for y in 0..side {
+        for x in 0..side {
+            if raw[at(side, x, y) + 3] < 8 { continue }
+            lo = (std.num.min(lo.0, x), std.num.min(lo.1, y))
+            hi = (std.num.max(hi.0, x + 1), std.num.max(hi.1, y + 1))
+        }
+    }
+    let w = hi.0 - lo.0
+    let h = hi.1 - lo.1
+    let rgba: Vec<u8> = Vec.with_capacity(w * h * 4)
+    for y in lo.1..hi.1 {
+        for x in lo.0..hi.0 {
+            let i = at(side, x, y)
+            let a = raw[i + 3].to_u32()
+            for c in 0..3 { rgba.push(if a == 0 { 0 } else { std.num.min(raw[i + c].to_u32() * 255 / a, 255).to_u8() }) }
+            rgba.push(raw[i + 3])
+        }
+    }
+    let scale = f.side.to_f32() / f.placement.size.x
+    let node = f.placement.pos.neg().scale(scale).sub(math.Vec2 { x: lo.0.to_f32(), y: lo.1.to_f32() })
+    let k = bake.BAKE / (scale * STILL_ZOOM)
+    (Loose { w: w.to_u32(), h: h.to_u32(), rgba }, (node.scale(k), math.Vec2 { x: w.to_f32(), y: h.to_f32() }.scale(k)))
+}
+
+// ----------------------------------------------------------------- on foot
+
+/// Readies what the first-person view shows, if the frame is one.
+pub fn Studio.ready_trail(mut st: Studio, ctx: platform.Context, g: Game, f: Frame) needs { platform.Gpu, std.sys.Fs } fails { platform.Error, assets.Error } {
+    if st.trek_seen != g.trek_revision {
+        for t in mut st.trails { t.forget(ctx) }
+        st.trek_seen = g.trek_revision
+    }
+    let .Some(w) = f.walk else { return }
+    if st.trails.is_empty() { st.trails.push(Trail.open(ctx, st.root, st.linen_png)?) }
+    st.trails[0].ready(ctx, g.treks[0].scene, w)?
+}

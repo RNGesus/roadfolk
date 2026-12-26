@@ -1,0 +1,273 @@
+/// `--walk-lineup DIR --ruins [NAME,...]`: landmarks beside the paintings they were modelled from.
+/// For each ruin whose slug contains a NAME (or all of them), into `DIR`:
+/// - `ruin-SLUG.png`: its front painting beside the model, seen as the painting sees it
+///   (orthographic, 45° round, 30° up), calibrated from the painted island's width;
+/// - `ruin-SLUG-overlay.png`: the two outlines laid over each other, scored as intersection over
+///   union, with the full-size overlay on its own as `ruin-SLUG-overlay-full.png`;
+/// - `ruin-SLUG-sides.png`: four sides at about eye height;
+/// - `ruin-SLUG-top.png`: from overhead, its front at the bottom.
+/// The name `portal` adds six views of each portal. Ruins have no part colours on foot, so
+/// `--debug-parts` changes nothing here.
+namespace native
+
+/// Where the floating pieces and the vapour stand, in seconds.
+priv const STUDY_TIME: f32 = 2.0
+/// Alpha above this belongs to an outline.
+priv const SOLID_ALPHA: u8 = 128
+
+/// The scale and place at which the model lies on its painting.
+@derive(Copy)
+priv struct Calibration {
+    /// Painted pixels per unit.
+    ppu: f32
+    /// The ruin's node, in pixels from the painting's top left.
+    anchor: math.Vec2
+}
+
+/// Takes the painting's widest row, the lowest of equals, for the width of its island. None for a
+/// painting without an outline.
+priv fn calibrate(kind: sim.RuinKind, im: assets.DecodedImage) -> Option<Calibration> {
+    let w = im.width.to_u64()
+    let widest: Option<(u64, u64, u64)> = .None
+    for y in 0..im.height.to_u64() {
+        let row = im.rgba.view_of()[y * w * 4..(y + 1) * w * 4]
+        let left: u64 = 0
+        while left < w && row[left * 4 + 3] <= SOLID_ALPHA { left += 1 }
+        if left == w { continue }
+        let right = w - 1
+        while row[right * 4 + 3] <= SOLID_ALPHA { right -= 1 }
+        if widest is .Some((_, a, b)) && b - a > right - left { continue }
+        widest = .Some((y, left, right))
+    }
+    let .Some((y, left, right)) = widest else { return .None }
+    if left == right { return .None }
+    let height = im.height.to_f32()
+    let node = match kind {
+        // The widest row is its front stones' and hedge's, well below the middle of the ring: its
+        // node is the plinth's middle.
+        .StoneRing => height * 0.62
+        // The widest row is the top of the wall ring's right end; the node is the middle of the
+        // grass island (docs/ruins.md).
+        .Shrine => height * 0.768
+        _ => y.to_f32()
+    }
+    .Some(Calibration { ppu: (right - left).to_f32() / (2.0 * live3d.painted_island_radius(kind)), anchor: math.Vec2.new((left + right).to_f32() * 0.5, node) })
+}
+
+/// Two outlines laid over each other: grey where they agree, red where only the painting is and
+/// blue where only the model is.
+priv struct Overlay {
+    rgba: Vec<u8>
+    both: u64 = 0
+    only_painting: u64 = 0
+    only_model: u64 = 0
+}
+
+/// `model` has the painting's size but its bottom row first, as targets are read.
+priv fn lay_over(painting: assets.DecodedImage, model: [u8]) -> Overlay requires model.len() == painting.rgba.len() {
+    let w = painting.width.to_u64()
+    let h = painting.height.to_u64()
+    let o = Overlay { rgba: Vec.filled(w * h * 4, 255) }
+    for y in 0..h {
+        for x in 0..w {
+            let i = (y * w + x) * 4
+            let is_painted = painting.rgba[i + 3] > SOLID_ALPHA
+            let is_modelled = model[((h - 1 - y) * w + x) * 4 + 3] > SOLID_ALPHA
+            if !is_painted && !is_modelled { continue }
+            let c: (f32, f32, f32) = if is_painted {
+                let grey = (painting.rgba[i].to_f32() * 0.3 + painting.rgba[i + 1].to_f32() * 0.59 + painting.rgba[i + 2].to_f32() * 0.11) / 255.0
+                if is_modelled {
+                    o.both += 1
+                    let g = 0.45 + 0.45 * grey
+                    (g, g, g)
+                } else {
+                    o.only_painting += 1
+                    (0.92, 0.25 + 0.2 * grey, 0.2 + 0.2 * grey)
+                }
+            } else {
+                o.only_model += 1
+                (0.2, 0.42, 0.95)
+            }
+            o.rgba[i] = (c.0 * 255.0).to_u8()
+            o.rgba[i + 1] = (c.1 * 255.0).to_u8()
+            o.rgba[i + 2] = (c.2 * 255.0).to_u8()
+        }
+    }
+    o
+}
+
+/// "StoneRing".
+priv fn ruin_title(kind: sim.RuinKind) -> str { "$kind".replace("RuinKind.", "") }
+
+priv fn share(part: u64, whole: u64) -> f32 { part.to_f32() / std.num.max(whole, 1).to_f32() }
+
+/// Intersection over union, and how the rest divides up.
+priv fn overlay_score(o: Overlay, ppu: f32) -> str {
+    let iou = std.text.fmt_f32_fixed(share(o.both, o.both + o.only_painting + o.only_model), 3)
+    let covered = std.text.fmt_f32_fixed(share(o.both, o.both + o.only_painting), 3)
+    let outside = std.text.fmt_f32_fixed(share(o.only_model, o.both + o.only_model), 3)
+    "IoU $iou   painting covered $covered   model outside $outside   (${std.text.fmt_f32_fixed(ppu, 2)} px per unit)"
+}
+
+/// `Sheet.Live` wants its colours multiplied by alpha.
+priv fn premultiplied(rgba: [u8]) -> Vec<u8> {
+    let out = rgba.to_vec()
+    for i in 0..out.len() / 4 {
+        let a = out[i * 4 + 3].to_u32()
+        if a == 255 { continue }
+        for j in 0..3 { out[i * 4 + j] = ((out[i * 4 + j].to_u32() * a + 127) / 255).to_u8() }
+    }
+    out
+}
+
+/// `s`, or as much of it as leaves `text` within `room`. Whole scales keep the glyphs crisp.
+priv fn fitted(text: str, room: f32, s: f32) -> f32 {
+    let k = s
+    while k > 0.5 && text_width(text, k) > room { k -= 0.25 }
+    k
+}
+
+/// Black text with its baseline at `y`.
+priv fn caption(mut b: Batch, text: str, x: f32, y: f32, room: f32, s: f32 = 1.0) {
+    let k = fitted(text, room, s)
+    write(mut b, text, x, y - 7.0 * k, k, INK)
+}
+
+priv fn name_ruin(mut b: Batch, kind: sim.RuinKind, bottom: f32, room: f32) { caption(mut b, ruin_title(kind), 12.0, bottom - 14.0, room, 2.0) }
+
+/// The model's outline at the painting's size, bottom row first.
+priv fn Stage.model_outline(mut st: Stage, mut s: walk.WalkScene, kind: sim.RuinKind, c: Calibration, w: u32, h: u32, knobs: Knobs) -> Vec<u8> needs { platform.Gpu } fails { platform.Error } {
+    let layer = new_layer(st.ctx, w, h, platform.TargetOptions { depth: true, samples: 4 })?
+    defer st.ctx.destroy_render_target(layer.target)
+    st.ctx.bind_render_target(layer.target)?
+    st.ctx.clear(0.0, 0.0, 0.0, 0.0)
+    st.view_at(s, s.ruin_ortho(kind, c.ppu, c.anchor, math.Vec2.new(w.to_f32(), h.to_f32()), true, STUDY_TIME, { p, n => knobs.ruin(p, n) }), 0, 0, w, h)?
+    let pixels: Vec<u8> = []
+    st.ctx.read_target_rgba_raw(layer.target, 0, 0, w.to_i32(), h.to_i32(), mut pixels)?
+    st.ctx.check()?
+    pixels
+}
+
+/// The painting, then the overlay, each beside the model: all at one scale, fitted to half the
+/// picture.
+priv fn Stage.compare_ruin(mut st: Stage, mut s: walk.WalkScene, kind: sim.RuinKind, painting: assets.DecodedImage, dir: str, knobs: Knobs) needs { platform.Gpu, std.sys.Fs, std.sys.Stdio } fails { platform.Error, assets.Error, image.Error, std.sys.IoError } {
+    let slug = live3d.ruin_slug(kind)
+    let .Some(c) = calibrate(kind, painting) else { fail assets.Error { path: ruin_painting(st.studio.root, kind), why: "the painting has no outline" } }
+    let overlay = lay_over(painting, st.model_outline(mut s, kind, c, painting.width, painting.height, knobs)?)
+    let score = overlay_score(overlay, c.ppu)
+    std.sys.Stdio.write_out("$slug: $score\n")?
+    platform.save_png(std.path.join(dir, "ruin-$slug-overlay-full.png"), painting.width, painting.height, overlay.rgba)?
+
+    let (full_w, full_h) = st.ctx.window_size()
+    let half = full_w / 2
+    let pane = math.Vec2.new(half.to_f32(), full_h.to_f32())
+    let room = pane.x - 24.0
+    // The scale goes on a line of its own where the whole score doesn't fit.
+    let lines = (if text_width(score, 1.0) > room { score.replace("   (", "\n(") } else { score }).lines()
+    let paper = math.Vec2.new(painting.width.to_f32(), painting.height.to_f32())
+    let k = std.f32.min(pane.x / paper.x, pane.y / paper.y) * 0.96
+    let corner = pane.sub(paper.scale(k)).scale(0.5)
+    let target = st.start_portrait()?
+    st.view_at(s, s.ruin_ortho(kind, c.ppu * k, corner.add(c.anchor.scale(k)), pane, false, STUDY_TIME, { p, n => knobs.ruin(p, n) }), half, 0, half, full_h)?
+    for (picture, label, suffix) in [
+        (premultiplied(painting.rgba), "painting", ""),
+        (overlay.rgba.clone(), "outlines: red painting only, blue model only", "-overlay"),
+    ] {
+        let left = st.ctx.create_texture(painting.width, painting.height, picture, SMOOTH)?
+        defer st.ctx.destroy_texture(left)
+        let b = Batch {}
+        b.push_part(.Live, bake.Placement { pos: corner, size: paper.scale(k), ground: 0.0 }, (0.0, 0.0, 1.0, 1.0), scene.WHITE)
+        fill(mut b, Rect { x: pane.x - 1.0, y: 0.0, w: 2.0, h: pane.y }, scene.WHITE)
+        caption(mut b, label, 12.0, 26.0, room)
+        caption(mut b, "model, as the painting sees it", pane.x + 12.0, 26.0, room)
+        name_ruin(mut b, kind, pane.y, room)
+        if !suffix.is_empty() {
+            let size = fitted(lines[0], room, 1.0)
+            for i in 0..lines.len() { caption(mut b, lines[i], 12.0, pane.y - 50.0 - 20.0 * (lines.len() - 1 - i).to_f32(), room, size) }
+        }
+        let was = st.studio.live_body
+        st.studio.live_body = .Some(left)
+        defer st.studio.live_body = was
+        st.end_portrait(target, b)?
+        st.write_view(dir, "ruin-$slug$suffix")?
+    }
+}
+
+/// Four sides at eye height, then the plan.
+priv fn Stage.walk_round_ruin(mut st: Stage, mut s: walk.WalkScene, kind: sim.RuinKind, dir: str, knobs: Knobs) needs { platform.Gpu, std.sys.Fs, std.sys.Stdio } fails { platform.Error, image.Error, std.sys.IoError } {
+    let slug = live3d.ruin_slug(kind)
+    let (w, h) = st.ctx.window_size()
+    let size = math.Vec2.new(w.to_f32(), h.to_f32())
+    let half = size.scale(0.5)
+    let sides = st.start_portrait()?
+    let labels = Batch {}
+    for i in 0u32..4 {
+        let at = i.to_f32()
+        st.panel(s, s.ruin_portrait(kind, std.f32.PI * (0.25 + 0.5 * at), std.f32.PI * 8.0 / 180.0, 40.0, half, STUDY_TIME + at * 1.5, { p, n => knobs.ruin(p, n) }), 2, i)?
+        caption(mut labels, SIDES[i.to_u64()], (i % 2).to_f32() * half.x + 12.0, (i / 2).to_f32() * half.y + 26.0, half.x - 24.0)
+    }
+    quarter(mut labels, size)
+    name_ruin(mut labels, kind, size.y, half.x - 24.0)
+    st.end_portrait(sides, labels)?
+    st.write_view(dir, "ruin-$slug-sides")?
+
+    let above = st.start_portrait()?
+    st.panel(s, s.ruin_portrait(kind, std.f32.PI * 0.25, std.f32.PI * 88.0 / 180.0, 40.0, size, STUDY_TIME, { p, n => knobs.ruin(p, n) }), 1, 0)?
+    let plan = Batch {}
+    caption(mut plan, "from above, front at the bottom", 12.0, 26.0, size.x - 24.0)
+    name_ruin(mut plan, kind, size.y, size.x - 24.0)
+    st.end_portrait(above, plan)?
+    st.write_view(dir, "ruin-$slug-top")?
+}
+
+priv fn Stage.portal_views(mut st: Stage, mut s: walk.WalkScene, art: live3d.PortalArt, dir: str, knobs: Knobs) needs { platform.Gpu, std.sys.Fs, std.sys.Stdio } fails { platform.Error, image.Error, std.sys.IoError } {
+    let (w, h) = st.ctx.window_size()
+    let size = math.Vec2.new(w.to_f32(), h.to_f32())
+    let prefix = match art {
+        .Arch => "portal"
+        .Oval => "oval"
+        .Dormant => "dormant"
+    }
+    // The first is how the concept painting sees it. In degrees.
+    let study: (str, f32, f32) = if art == .Arch { ("painting", 66.0, 16.0) } else { ("painting", 90.0, 29.0) }
+    for (name, angle, elevation) in [study, ("front", 90.0, 8.0), ("right", 0.0, 8.0), ("back", 270.0, 8.0), ("left", 180.0, 8.0), ("oblique", 45.0, 30.0)] {
+        // Behind them, the colour of the ground they stand on.
+        let target = st.start_portrait(math.Vec3.new(171.0, 183.0, 166.0))?
+        st.panel(s, s.portal_portrait(art, angle, elevation, size, { p, n => knobs.ruin(p, n) }), 1, 0)?
+        st.end_portrait(target, Batch {})?
+        st.write_view(dir, "$prefix-$name")?
+    }
+}
+
+/// `root` is the assets folder; the paintings are in `docs` beside it.
+priv fn ruin_painting(root: str, kind: sim.RuinKind) -> str {
+    std.path.normalize(std.path.join(root, "../docs/concepts/ruins/${live3d.ruin_slug(kind)}-front.png"))
+}
+
+/// What `--ruins` asks for. Names that fit nothing at all are a mistake.
+pub fn ruins_named(names: [str]) -> (Vec<sim.RuinKind>, Vec<live3d.PortalArt>) fails { BadScene } {
+    let (kinds, portals) = live3d.ruin_lineup(names)
+    if kinds.is_empty() && portals.is_empty() {
+        let known = std.text.join([live3d.ruin_slug(k) for k in sim.RUIN_KINDS], ", ")
+        fail BadScene { why: "--ruins: nothing is called ${std.text.join(names.to_vec(), ", ")}; there are $known and portal" }
+    }
+    (kinds, portals)
+}
+
+pub fn Stage.ruin_sheets(mut st: Stage, mut s: walk.WalkScene, names: [str], dir: str, knobs: Knobs) needs { platform.Gpu, std.sys.Fs, std.sys.Stdio } fails { platform.Error, assets.Error, image.Error, std.sys.IoError, BadScene } {
+    let (kinds, portals) = ruins_named(names)?
+    std.sys.Fs.make_dir_all(dir)?
+    for art in portals { st.portal_views(mut s, art, dir, knobs)? }
+    for kind in kinds {
+        let path = ruin_painting(st.studio.root, kind)
+        // A ruin that has no painting yet doesn't keep the others from being drawn.
+        let png = std.sys.Fs.read(path) catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("$path: can't read it")
+                continue
+            }
+        }
+        st.compare_ruin(mut s, kind, assets.decode_png(png, path)?, dir, knobs)?
+        st.walk_round_ruin(mut s, kind, dir, knobs)?
+    }
+}
