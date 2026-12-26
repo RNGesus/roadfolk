@@ -993,6 +993,55 @@ test "restoration access: a delivery flag clears the south-east upright at the s
     assert saved.flags[flag].node == n && saved.connected_to_hq(flag)
 }
 
+test "restoration access: the player enters clear of both harbour piers at every stage" {
+    for (seed, x, y) in [(96u64, 29u32, 43u32), (134, 33, 54), (212, 9, 36)] {
+        let w = sim.World.new(seed)
+        let harbour = w.map.node(x, y)
+        assert w.ruins.at(harbour) is .Some(r) && r.kind == .HarbourLight && r.node == harbour
+        let o = Obstacles.new(w)
+        let target = point(w.map, harbour).truncate()
+        for state in 0u8..=6 {
+            if state > 0 {
+                digs.show_stage(mut w, (state + 1) / 2, if state % 2 == 0 { 3u64 } else { 1u64 })
+                assert w.dig_site(harbour).is_some()
+                o.refresh(w, { _ => 12.0 })
+            }
+            let pose = WalkPose.enter(w, o, harbour)
+            assert pose.pos != target && pose.focus == target && pose.yaw == angle(target.sub(pose.pos))
+            assert o.obstruction(w.map, pose.pos) <= 0.0
+            let before = pose
+            if pose.circle(w.map, o, -60.0, .Some(3.0)) {
+                assert length(pose.pos.sub(target)) >= 3.0 * STEP - 0.001
+                assert o.obstruction(w.map, pose.pos) <= 0.0
+            } else { assert pose == before }
+        }
+    }
+}
+
+test "restoration access: an orbit at the focus uses the prior facing or fails unchanged" {
+    let w = sim.World.new(7)
+    let o = Obstacles {}
+    let origin = point(w.map, w.buildings[w.hq].node).truncate()
+    let focus = origin.add(math.Vec2.X.scale(STEP))
+    let start = WalkPose { pos: focus, focus, yaw: 0.0, pitch: 0.2 }
+    let pose = start
+    assert !pose.circle(w.map, o, -60.0) && pose == start
+    assert !pose.circle(w.map, o, -60.0, .Some(0.0)) && pose == start
+    assert pose.circle(w.map, o, 0.0, .Some(1.0))
+    assert length(pose.pos.sub(origin)) < 0.001 && pose.yaw.abs() < 0.001 && pose.pitch == start.pitch
+    let before = pose
+    assert !pose.circle(w.map, o, 0.0, .Some(0.0)) && pose == before
+
+    pose = start
+    assert pose.circle(w.map, o, 90.0, .Some(1.0))
+    assert (length(pose.pos.sub(focus)) - STEP).abs() < 0.001
+    assert (pose.yaw - std.f32.PI * 0.5).abs() < 0.001
+    let far = math.Vec2.new(-1000.0, -1000.0)
+    let blocked = WalkPose { pos: far, focus: far, yaw: 0.25, pitch: -0.15 }
+    pose = blocked
+    assert !pose.circle(w.map, o, -60.0, .Some(3.0)) && pose == blocked
+}
+
 test "restoration access: a cramped harbour has a dry return trip after the first repair" {
     let w = sim.World.new(678)
     let harbour = w.map.node(19, 52)

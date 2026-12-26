@@ -168,23 +168,29 @@ pub fn WalkPose.enter(world: sim.World, o: Obstacles, focus: u32) -> WalkPose {
     let preferred = target.sub(math.Vec2.Y.scale(2.2 * STEP))
     let pitch: f32 = -0.04
     let shrine = false
+    let harbour = false
     if focus == hq {
         let castle = world.hq_size() == .Castle
         preferred = target.add(point(map, gate).truncate().sub(target).scale(if castle { 2.0 } else { 2.3 }))
         pitch = if castle { 0.29 } else { 0.23 }
-    } else if world.ruins.at(focus) is .Some(r) && r.node == focus && r.kind == .Shrine {
-        shrine = true
-        let (origin, yaw) = place(map, r)
-        target = origin.truncate().add(rotate(axis(yaw), live3d.shrine_gate()))
-        preferred = target.sub(math.Vec2.Y.scale(3.8 * STEP))
-        pitch = 16.0 * DEG
+    } else if world.ruins.at(focus) is .Some(r) && r.node == focus {
+        harbour = r.kind == .HarbourLight
+        shrine = r.kind == .Shrine
+        if shrine {
+            let (origin, yaw) = place(map, r)
+            target = origin.truncate().add(rotate(axis(yaw), live3d.shrine_gate()))
+            preferred = target.sub(math.Vec2.Y.scale(3.8 * STEP))
+            pitch = 16.0 * DEG
+        }
     }
     let roads: Vec<bool> = Vec.filled(map.len().to_u64(), false)
     for road in world.roads { for n in road.path { roads[n] = true } }
     let cost = std.f32.MAX
     let pos = point(map, gate).truncate()
     for n in 0..map.len() {
-        if !(map.at(n) is .None | .Field(_)) { continue }
+        // The narrow gap between the piers can be dry, but standing
+        // on the target there leaves the camera against the stone.
+        if !(map.at(n) is .None | .Field(_)) || (harbour && n == focus) { continue }
         let p = point(map, n).truncate()
         let score = length(p.sub(preferred)) + (if roads[n] { STEP } else { 0.0 })
         if score < cost && o.obstruction(map, p) <= 0.0 {
@@ -204,11 +210,19 @@ pub fn WalkPose.direction(p: WalkPose) -> math.Vec3 { p.forward().scale(p.pitch.
 
 /// Public orbit and tilt commands use degrees. The stored pose and input deltas use radians.
 pub fn WalkPose.circle(mut p: WalkPose, map: sim.Map, o: Obstacles, degrees: f32, steps: Option<f32> = .None) -> bool {
-    let arm = rotate(axis(degrees * DEG), p.pos.sub(p.focus))
-    if steps is .Some(s) { arm = live3d.unit2(arm).scale(s).scale(STEP) }
+    let offset = p.pos.sub(p.focus)
+    if offset == math.Vec2.ZERO {
+        if steps.is_none() { return false }
+        offset = p.forward().neg()
+    }
+    let arm = rotate(axis(degrees * DEG), offset)
+    if steps is .Some(s) {
+        if s <= 0.0 { return false }
+        arm = live3d.unit2(arm).scale(s).scale(STEP)
+    }
     for i in 0..12 {
         let at = p.focus.add(arm.scale(1.0 + i.to_f32() * 0.25))
-        if o.obstruction(map, at) <= 0.0 {
+        if at != p.focus && o.obstruction(map, at) <= 0.0 {
             p.pos = at
             p.yaw = angle(p.focus.sub(at))
             return true
