@@ -969,6 +969,59 @@ test "scripts: checkpoints name their panels, buttons can be somebody else's, an
     assert end.pose.node(far.map) != last.pose.node(far.map) && (end.notice is .Some(n) && n.shown().is_some())
 }
 
+test "restoration access: a delivery flag clears the south-east upright at the stone ring" {
+    let w = sim.World.new(206)
+    let ring = w.map.node(17, 14)
+    assert w.ruins.at(ring) is .Some(r) && r.kind == .StoneRing
+    w.apply(.DiscoverRuin(ring))?
+    let .Some(n) = w.building_gate(.DigSite, ring) else { fail std.NotFound {} }
+    let at = point(w.map, n).truncate()
+    let o = Obstacles.new(w)
+    assert o.obstruction(w.map, at) <= 0.0
+    w.apply(.PlaceBuilding { kind: .DigSite, node: ring })?
+    let .Some(id) = w.dig_site(ring) else { fail std.NotFound {} }
+    let flag = w.buildings[id].flag
+    assert w.flags[flag].node == n && sim.scenario.connect_flag(mut w, flag)
+    for tier in 1u8..=sim.DIG_TIER_COUNT {
+        for phase in [0u64, 3] {
+            digs.show_stage(mut w, tier, phase)
+            o.refresh(w, { _ => 12.0 })
+            assert o.obstruction(w.map, at) <= 0.0 && w.flags[flag].node == n
+        }
+    }
+    let saved = sim.World.from_bytes(w.to_bytes())?
+    assert saved.flags[flag].node == n && saved.connected_to_hq(flag)
+}
+
+test "restoration access: a cramped harbour has a dry return trip after the first repair" {
+    let w = sim.World.new(678)
+    let harbour = w.map.node(19, 52)
+    let .Some(r) = w.ruins.at(harbour) else { fail std.NotFound {} }
+    assert r.kind == .HarbourLight && r.arch.is_some()
+    let arch = r.arch ?? sim.UNREACHABLE
+    w.apply(.DiscoverRuin(harbour))?
+    w.apply(.PlaceBuilding { kind: .DigSite, node: harbour })?
+    let .Some(id) = w.dig_site(harbour) else { fail std.NotFound {} }
+    w.buildings[id].state = .Active
+    let world = sim.World.from_bytes(w.to_bytes())?
+    let o = Obstacles.new(world)
+    let open = gates(world, o)
+    assert open.len() == 2 && open[1].portal == sim.Portal.Ruin(harbour) && open[1].arch == arch
+    let regions = world.regions()
+    let player = Walk.new(WalkPose.enter(world, o, harbour), world.map, regions)
+    let .Some(home) = open[0].landing else { fail std.NotFound {} }
+    player.pose.pos = point(world.map, home).truncate()
+    for i in 0..2 {
+        let target = open[1 - i]
+        let .Some(landing) = target.landing else { fail std.NotFound {} }
+        player.pose.look_at(world.map, open[i].at.add(math.Vec3.Z.scale(4.0)))
+        assert player.open_travel(world, o)
+        player.travel(mut world, regions, o, target.portal, i.to_f32())?
+        assert player.pose.node(world.map) == landing && o.obstruction(world.map, player.pose.pos) <= 0.0
+        if i == 0 { for _ in 0..sim.PORTAL_COOLDOWN { world.tick() } }
+    }
+}
+
 test "restoration: scaffold feet leave entrances, flags and portal approaches clear" {
     let w = sim.World.new(7)
     let o = Obstacles.new(w)

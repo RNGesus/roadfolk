@@ -188,10 +188,18 @@ priv fn derive_ruins(w: World, pristine: [Object], deposits: [Resource]) -> Ruin
     let arches: Vec<bool> = Vec.filled(nodes, false)
     let hq_arch = site_hq_arch(w, pristine, siting, planting)
     if hq_arch is .Some(n) { arches[n] = true }
-    for i in 0..list.len() {
-        let arch = site_ruin_arch(w, pristine, siting, arches, planting, list[i])
-        list[i].arch = arch
-        if arch is .Some(n) { arches[n] = true }
+    // Give every landmark its original choice first. A narrow shore
+    // sometimes leaves no dry spot on the usual ring. Look farther
+    // inland only after protecting all other portal locations.
+    for extra in [0u32, 1, 2] {
+        for ruin in mut list {
+            if ruin.arch.is_some() || (extra > 0 && ruin.kind != .HarbourLight) { continue }
+            let ring = ruin.kind.arch_ring() + extra
+            if site_ruin_arch(w, pristine, siting, arches, planting, ruin, ring) is .Some(n) {
+                ruin.arch = .Some(n)
+                arches[n] = true
+            }
+        }
     }
     Ruins { list, by_node, siting, hq_arch, arches }
 }
@@ -255,10 +263,9 @@ priv fn site_hq_arch(w: World, pristine: [Object], siting: [u8], planting: [bool
 /// arch and its landing stand clear of the water, outside every footprint and on no other arch's
 /// tile. Spots with no tree or rock just outside them, where the opening faces and a trip lands,
 /// come first, then the nearest the headquarters.
-priv fn site_ruin_arch(w: World, pristine: [Object], siting: [u8], arches: [bool], planting: [bool], ruin: Ruin) -> Option<u32> {
+priv fn site_ruin_arch(w: World, pristine: [Object], siting: [u8], arches: [bool], planting: [bool], ruin: Ruin, ring: u32) -> Option<u32> {
     let map = w.map
     let hq = w.buildings[w.hq].node
-    let ring = ruin.kind.arch_ring()
     let best: Option<u32> = .None
     let best_key = std.u64.MAX
     for n in disc(map, ruin.node, ring) {
@@ -267,11 +274,18 @@ priv fn site_ruin_arch(w: World, pristine: [Object], siting: [u8], arches: [bool
         let near = map.neighbors(n)
         let dry = true
         let open = true
+        // On a fallback shore the only open neighbour can be the
+        // delivery flag itself. Require a landing beyond the yard.
+        let landing = ring == ruin.kind.arch_ring()
         for o in near.items() {
             if map.terrain[o] == .Water { dry = false }
+            if !landing && map.is_interior(o) && map.dist(o, ruin.node) > ruin.kind.arch_ring() &&
+                pristine[o] == .None && siting[o] == NO_RUIN && map.at(o) == .None && !planting[o] {
+                landing = true
+            }
             if map.dist(o, ruin.node) > ring && (pristine[o] != .None || siting[o] != NO_RUIN) { open = false }
         }
-        if !dry { continue }
+        if !dry || !landing { continue }
         let key = bit(!open) << 62 | map.dist(n, hq).to_u64() << 32 | n.to_u64()
         if key < best_key {
             best = .Some(n)
