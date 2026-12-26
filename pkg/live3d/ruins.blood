@@ -115,7 +115,7 @@ pub fn colliders(kind: sim.RuinKind, stage: sim.Restoration = sim.Restoration {}
                 let (c, half) = (entry.0, entry.1)
                 (c, std.f32.max(half.x, half.y) * 0.95)
             }))
-            append(mut out, mapped(SHRINE_BOULDERS, { entry =>
+            append(mut out, mapped(shrine_boulders(stage.finished), { entry =>
                 let (c, half) = (entry.0, entry.1)
                 (c, std.f32.max(half.x, half.y) * 0.8)
             }))

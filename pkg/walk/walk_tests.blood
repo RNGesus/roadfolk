@@ -998,6 +998,37 @@ test "restoration: scaffold feet leave entrances, flags and portal approaches cl
     }
 }
 
+test "restoration: the shrine clears its loose stones on the frame that replaces them and on reload" {
+    let w = sim.World.new(7)
+    let shrine = w.map.node(36, 55)
+    let .Some(r) = w.ruins.at(shrine) else { fail std.NotFound {} }
+    assert r.kind == .Shrine
+    assert w.try_apply(.DiscoverRuin(shrine))
+    assert w.try_apply(.PlaceBuilding { kind: .DigSite, node: shrine })
+    let .Some(id) = w.dig_site(shrine) else { fail std.NotFound {} }
+    let s = WalkScene.new(w, w.regions())
+    let pose = WalkPose.enter(w, s.obstacles, shrine)
+    pose.look_at(w.map, point(w.map, shrine).add(math.Vec3.Z.scale(10.0)))
+    let input = FrameInput { size: SCREEN }
+    let first = s.frame(w, pose, input)
+    assert first.draws.any({ d => d.pass == .Ruins && d.node == .Some(shrine) })
+    let old = live3d.ruin_colliders(w.map, r, w.restoration(shrine))
+    w.buildings[id].state = .Active
+    assert !s.step_restoration(w)
+    let _ = s.frame(w, pose, input)
+    assert s.obstacles.ruins.any({ x => x.node == shrine && x.circles == old })
+    let steps: u64 = 0
+    while !s.step_restoration(w) {
+        steps += 1
+        assert steps < 100000
+    }
+    let _ = s.frame(w, pose, input)
+    let clear = live3d.ruin_colliders(w.map, r, w.restoration(shrine))
+    assert clear.len() < old.len() && s.obstacles.ruins.any({ x => x.node == shrine && x.circles == clear })
+    let restored = sim.World.from_bytes(w.to_bytes())?
+    assert Obstacles.new(restored).ruins.any({ x => x.node == shrine && x.circles == clear })
+}
+
 test "restoration: the two reset stones vacate their fallen footprints" {
     let before = live3d.colliders(.StoneRing, sim.Restoration { finished: 1 })
     let after = live3d.colliders(.StoneRing, sim.Restoration { finished: 2 })
