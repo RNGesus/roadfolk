@@ -1025,6 +1025,8 @@ test "restoration: a superseded repair cannot replace a visible landmark" {
     assert w.try_apply(.DiscoverRuin(tower))
     assert w.try_apply(.PlaceBuilding { kind: .DigSite, node: tower })
     let .Some(id) = w.dig_site(tower) else { fail std.NotFound {} }
+    s.advance(w, 0.05, 0.05)
+    assert s.obstacles.ruins.any({ r => r.node == tower && !r.stage.working && r.stage.finished == 0 })
     for _ in 0..12 { assert !s.step_restoration(w) }
     let during = s.frame(w, camera, input)
     assert s.obstacles.ruins.any({ r => r.node == tower && !r.stage.working && r.stage.finished == 0 })

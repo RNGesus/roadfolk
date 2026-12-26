@@ -185,7 +185,11 @@ pub fn WalkScene.mesh(s: WalkScene, f: WalkFrame, id: u64) -> view Mesh {
 /// Rebuild world-space geometry only for layout edits. Heights alone change
 /// during construction, and tree growth and work phases are read at draw time.
 pub fn WalkScene.sync(mut s: WalkScene, world: sim.World) {
-    refresh_ruins(mut s.obstacles, world, .Some(s.models))
+    s.sync_layout(world, s.models.defer_repairs)
+}
+
+priv fn WalkScene.sync_layout(mut s: WalkScene, world: sim.World, displayed: bool) {
+    refresh_ruins(mut s.obstacles, world, if displayed { .Some(s.models) } else { .None })
     let key = layout_signature(world)
     if s.revision == 0 || s.layout.key != key {
         let build = LayoutBuild.new(world, s.obstacles, key)
@@ -205,7 +209,9 @@ pub fn WalkScene.sync(mut s: WalkScene, world: sim.World) {
 }
 
 pub fn WalkScene.advance(mut s: WalkScene, world: sim.World, real_seconds: f32, game_seconds: f32) {
-    s.sync(world)
+    // Picking and discovery still see the previous frame. A repair can
+    // finish on this tick, before the next lighting batch is scheduled.
+    s.sync_layout(world, true)
     let real = real_seconds.clamp(0.0, 0.1)
     for i in 0..world.buildings.len() {
         let b = world.buildings[i]

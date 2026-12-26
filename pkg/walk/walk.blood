@@ -98,10 +98,8 @@ priv fn refresh_ruins(mut o: Obstacles, world: sim.World, models: Option<view Mo
         let stage = world.restoration(ruin.node)
         // Keep feet and raised stones solid only while their model is visible.
         if models is .Some(bank) {
-            if bank.defer_repairs {
-                for l in bank.landmarks {
-                    if l.key.node == .Some(ruin.node) { stage = l.key.stage; break }
-                }
+            for l in bank.landmarks {
+                if l.key.node == .Some(ruin.node) { stage = l.key.stage; break }
             }
         }
         if i < o.ruins.len() && o.ruins[i].node == ruin.node && o.ruins[i].stage == stage { continue }
