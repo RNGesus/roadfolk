@@ -94,3 +94,159 @@ test "saves: a cut or altered body with a valid hash fails cleanly instead of tr
     }
     assert refused > 10
 }
+
+test "saves: reject a tick that would overflow on the next step" {
+    let w = World.new(7)
+    w.tick = std.u64.MAX
+    assert refusal(w.to_bytes()) == "the save is damaged (tick)"
+}
+
+test "saves: reject walker steps beyond the current edge" {
+    let w = World.new(7)
+    w.animals.vals[0].walker.next = .Some(0)
+    for step in [STEP_TICKS, std.u32.MAX] {
+        w.animals.vals[0].walker.step = step
+        assert refusal(w.to_bytes()) == "the save is damaged (animal)"
+    }
+}
+
+test "saves: reject overflowing carrier, worker and recruit progress" {
+    provide { std.sys.Host } {
+        let w = World.from_bytes(std.sys.Fs.read("$FIXTURES/walk-in-072a6c2.rfworld")?)?
+        let step = w.carriers[0].walker.step
+        w.carriers[0].walker.step = std.u32.MAX
+        assert refusal(w.to_bytes()) == "the save is damaged (carrier)"
+        w.carriers[0].walker.step = step
+        w.recruits[0].walker.step = std.u32.MAX
+        assert refusal(w.to_bytes()) == "the save is damaged (recruit)"
+    }
+    let w = World.new(7)
+    nearby_worker(mut w, .Hunter, stone_ring(w)?)?
+    w.workers[0].walker.step = std.u32.MAX
+    assert refusal(w.to_bytes()) == "the save is damaged (worker)"
+}
+
+test "saves: reject exhausted or reused entity ids" {
+    let w = World.new(7)
+    let next = w.next_animal
+    w.next_animal = w.animals.ids[0]
+    assert refusal(w.to_bytes()) != ""
+    w.next_animal = std.u32.MAX
+    assert refusal(w.to_bytes()) != ""
+    w.next_animal = next
+    w.next_good = std.u32.MAX
+    assert refusal(w.to_bytes()) != ""
+}
+
+priv fn after_word(bytes: [u8], at: u64) -> u64 {
+    let i = at
+    while bytes[i] & 0x80 != 0 { i += 1 }
+    i + 1
+}
+
+/// Replace a single encoded integer without narrowing the test value to its in-memory type.
+priv fn replace_word(bytes: [u8], at: u64, value: u64) -> Vec<u8> {
+    let body = bytes[SAVE_HEAD..at].to_vec()
+    put(mut body, value)
+    body.push_bytes(bytes[after_word(bytes, at)..])
+    signed(body)
+}
+
+test "saves: full-width varints cannot alias smaller counters" {
+    let w = World.new(7)
+    // The last two words of a fresh save are the one-byte next-good and next-animal ids.
+    let bytes = w.to_bytes()
+    for at in [bytes.len() - 2, bytes.len() - 1] {
+        assert refusal(replace_word(bytes, at, std.u64.MAX)) == "the save is damaged (number out of range)"
+    }
+    w.portal_cooldown = 1
+    let cooling = w.to_bytes()
+    assert refusal(replace_word(cooling, cooling.len() - 1, std.u64.MAX)) == "the save is damaged (number out of range)"
+    w.portal_cooldown = PORTAL_COOLDOWN + 1
+    assert refusal(w.to_bytes()) == "the save is damaged (portal cooldown)"
+    // Find the step by changing only that field.
+    w.portal_cooldown = 0
+    w.animals.vals[0].walker.step = 1
+    let moving = w.to_bytes()
+    let at = SAVE_HEAD
+    while bytes[at] == moving[at] { at += 1 }
+    assert refusal(replace_word(bytes, at, std.u64.MAX)) == "the save is damaged (number out of range)"
+    // Only one bit fits in byte ten. A higher bit must not disappear during the shift.
+    let overflow = replace_word(bytes, bytes.len() - 1, 1u64 << 63)
+    overflow[overflow.len() - 1] = 2
+    assert refusal(signed(overflow.view_of()[SAVE_HEAD..])) == "the save is damaged (number out of range)"
+}
+
+test "saves: a large clock and full-width seed still play through a cooldown" {
+    let w = World.new(std.u64.MAX)
+    w.tick = MAX_SAVE_TICK
+    w.portal_cooldown = PORTAL_COOLDOWN
+    let loaded = World.from_bytes(w.to_bytes())?
+    for _ in 0..20 { loaded.tick() }
+    assert loaded.seed == std.u64.MAX && loaded.tick == MAX_SAVE_TICK + 20
+    assert loaded.portal_cooldown == PORTAL_COOLDOWN - 20
+}
+
+test "saves: reject unsafe stock totals, production and construction counters" {
+    let w = World.new(7)
+    w.produced.put(.Log, std.u32.MAX)
+    assert refusal(w.to_bytes()) == "the save is damaged (stock)"
+    w.produced = NO_STOCK
+    w.buildings[0].cycles = std.u32.MAX
+    assert refusal(w.to_bytes()) == "the save is damaged (counter)"
+    w.buildings[0].cycles = 0
+    w.buildings[0].state = .Construction { delivered: NO_STOCK, progress: std.u32.MAX }
+    assert refusal(w.to_bytes()) == "the save is damaged (construction progress)"
+    w.buildings[0].state = .Active
+    w.buildings[0].stock.put(.Log, MAX_SAVE_COUNT)
+    assert refusal(w.to_bytes()) == "the save is damaged (stock)"
+}
+
+test "saves: refuse maps too small to regenerate and oversized maps" {
+    let w = World.with_size(7, 25)
+    let bytes = w.to_bytes()
+    assert refusal(bytes) == ""
+    let start = SAVE_HEAD
+    for _ in 0..3 { start = after_word(bytes, start) } // seed, tick, RNG
+    for at in [start, start + 1] {
+        for side in [24u64, 4097u64] {
+            assert refusal(replace_word(bytes, at, side)) == "the save is damaged (map size)"
+        }
+    }
+}
+
+test "saves: heights at either bound load and heights beyond them are refused" {
+    let w = World.new(7)
+    for i in 0..w.map.len() {
+        w.map.height[i] = if i % 2 == 0 { MAX_HEIGHT.to_i32() } else { -MAX_HEIGHT.to_i32() }
+    }
+    assert refusal(w.to_bytes()) == ""
+    for height in [std.i32.MIN, std.i32.MAX, MAX_HEIGHT.to_i32() + 1, -MAX_HEIGHT.to_i32() - 1] {
+        w.map.height[0] = height
+        assert refusal(w.to_bytes()) == "the save is damaged (height)"
+    }
+}
+
+test "saves: heights beyond any i32 are refused before narrowing" {
+    let bytes = World.new(7).to_bytes()
+    let start = SAVE_HEAD
+    for _ in 0..5 { start = after_word(bytes, start) } // seed, tick, RNG, width, height
+    for height in [std.i64.MIN, std.i64.MAX, std.i32.MIN.to_i64() - 1, std.i32.MAX.to_i64() + 1] {
+        let zigzag = ((height << 1) ^ (height >> 63)).to_u64()
+        assert refusal(replace_word(bytes, start, zigzag)) == "the save is damaged (height)"
+    }
+}
+
+test "saves: reject duplicate goods and inconsistent transport references" {
+    let w = World.new(7)
+    spawn_good(mut w, .Log, w.hq_flag(), .None)
+    assert refusal(w.to_bytes()) == ""
+    w.flags[0].goods.push(0)
+    assert refusal(w.to_bytes()) == "the save is damaged (good location)"
+    w.flags[0].goods.truncate(1)
+    w.next_good = 0
+    assert refusal(w.to_bytes()) == "the save is damaged (entity id)"
+    w.next_good = 1
+    w.flags[0].node = 0
+    assert refusal(w.to_bytes()) == "the save is damaged (headquarters flag)"
+}

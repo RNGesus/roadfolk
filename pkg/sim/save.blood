@@ -28,6 +28,11 @@ priv const SAVE_MAGIC: [u8; 7] = b"RFWORLD"
 /// Magic, format version and body hash.
 priv const SAVE_HEAD: u64 = 19
 
+// Leave headroom for continued play. A trillion ticks is over 1,500 years at 20 Hz.
+// Seeds, RNG state and the KEEP_ALL stock target are deliberately full-width.
+priv const MAX_SAVE_TICK: u64 = 1_000_000_000_000
+priv const MAX_SAVE_COUNT: u32 = std.u32.MAX / 2
+
 @derive(Eq, Show)
 pub enum LoadError {
     /// Not a world save at all.
@@ -345,6 +350,7 @@ priv fn SaveReader.word(mut r: SaveReader) -> u64 fails { LoadError } {
     let v: u64 = 0
     for i in 0..10u64 {
         let b = r.byte()?
+        if i == 9 && b > 1 { fail corrupt("number out of range") }
         v |= (b & 0x7f).to_u64() << (7 * i)
         if b & 0x80 == 0 { return v }
     }
@@ -355,6 +361,12 @@ priv fn SaveReader.num(mut r: SaveReader) -> u32 fails { LoadError } {
     let v = r.word()?
     if v > std.u32.MAX_U64 { fail corrupt("number out of range") }
     v.to_u32()
+}
+
+priv fn SaveReader.counter(mut r: SaveReader) -> u32 fails { LoadError } {
+    let n = r.num()?
+    if n > MAX_SAVE_COUNT { fail corrupt("counter") }
+    n
 }
 
 priv fn SaveReader.flag(mut r: SaveReader) -> bool fails { LoadError } {
@@ -491,8 +503,8 @@ priv fn read_building(mut r: SaveReader, tick: u64) -> Building fails { LoadErro
     for _ in 0..r.count()? { output.push(ware_at(r.num()?)?) }
     let staffed = r.flag()?
     let worker = r.opt()?
-    let work_timer = r.num()?
-    let cycles = r.num()?
+    let work_timer = r.counter()?
+    let cycles = r.counter()?
     let exhausted = r.flag()?
     Building {
         kind
@@ -544,7 +556,7 @@ priv fn read_worker(mut r: SaveReader) -> Worker fails { LoadError } {
         3 => .Returning
         _ => fail corrupt("worker state")
     }
-    let timer = r.num()?
+    let timer = r.counter()?
     let carrying: Option<Ware> = match r.opt()? {
         .Some(i) => .Some(ware_at(i)?)
         .None => .None
@@ -566,6 +578,7 @@ priv fn read_good(mut r: SaveReader) -> Good fails { LoadError } {
 priv fn read_world(mut r: SaveReader) -> World fails { LoadError } {
     let seed = r.word()?
     let tick = r.word()?
+    if tick > MAX_SAVE_TICK { fail corrupt("tick") }
     let rng = Rng.from_state(r.word()?)
     let map = read_map(mut r)?
     let flags: Vec<Flag> = []
@@ -583,7 +596,7 @@ priv fn read_world(mut r: SaveReader) -> World fails { LoadError } {
         let b = r.num()?
         let carrier = r.num()?
         let donkey = r.opt()?
-        let load = r.num()?
+        let load = r.counter()?
         roads.push(Road { path, ends: [a, b], carrier, donkey, load })
     }
     let buildings: Vec<Building> = []
@@ -595,6 +608,7 @@ priv fn read_world(mut r: SaveReader) -> World fails { LoadError } {
     let goods: IdMap<Good> = IdMap.new()
     for _ in 0..r.count()? {
         let id = r.num()?
+        if goods.has(id) { fail corrupt("duplicate good") }
         goods.insert(id, read_good(mut r)?)
     }
     let animals: IdMap<Animal> = IdMap.new()
@@ -602,7 +616,8 @@ priv fn read_world(mut r: SaveReader) -> World fails { LoadError } {
         let id = r.num()?
         let walker = r.walker()?
         let hunted = r.flag()?
-        let timer = r.num()?
+        let timer = r.counter()?
+        if animals.has(id) { fail corrupt("duplicate animal") }
         animals.insert(id, Animal { walker, hunted, timer })
     }
     let reserved: Vec<bool> = Vec.filled(map.len().to_u64(), false)
@@ -614,8 +629,9 @@ priv fn read_world(mut r: SaveReader) -> World fails { LoadError } {
     let produced = r.stock()?
     let stock_target = r.stock()?
     let stored_now = r.stock()?
-    let next_good = r.num()?
-    let next_animal = r.num()?
+    let next_good = r.counter()?
+    let next_animal = r.counter()?
+    if !all_below(goods.ids, next_good.to_u64()) || !all_below(animals.ids, next_animal.to_u64()) { fail corrupt("entity id") }
     let w = World {
         seed
         tick
@@ -698,7 +714,9 @@ priv fn all_below(xs: [u32], limit: u64) -> bool {
     true
 }
 
-priv fn walker_ok(k: Walker, nodes: u64) -> bool { k.pos < nodes && opt_below(k.next, nodes) && all_below(k.path, nodes) }
+priv fn walker_ok(k: Walker, nodes: u64) -> bool {
+    k.step < STEP_TICKS && k.pos < nodes && opt_below(k.next, nodes) && k.path.len() <= std.u32.MAX_U64 && all_below(k.path, nodes)
+}
 
 /// A carrier queued at flag `f` stands with a good at the end of its road that is this flag.
 priv fn queued_here(w: World, c: u32, f: u64) -> bool {
@@ -706,10 +724,12 @@ priv fn queued_here(w: World, c: u32, f: u64) -> bool {
     w.carriers[c].job is .Deliver(end) && w.roads[w.carriers[c].road].ends[end] == f
 }
 
-priv fn carrier_ok(w: World, c: Carrier) -> bool {
-    if c.road >= w.roads.len() || c.idx >= w.roads[c.road].path.len() || !walker_ok(c.walker, w.map.len().to_u64()) { return false }
-    if c.job is .Fetch { good, .. } && !w.goods.has(good) { return false }
-    !(c.carrying is .Some(g) && !w.goods.has(g))
+// Stock.total, warehouse sums and demand (stock plus incoming) use u32 in play.
+// Sum in u64 here so a damaged save cannot overflow the check itself.
+priv fn saved_total(s: Stock) -> u64 {
+    let total: u64 = 0
+    for n in s.n { total += n.to_u64() }
+    total
 }
 
 /// Cross-references must point at things that exist, so a damaged save fails here instead of trapping
@@ -720,8 +740,13 @@ priv fn validate_world(w: World) fails { LoadError } {
     let roads = w.roads.len()
     let buildings = w.buildings.len()
     let carriers = w.carriers.len()
+    // Together with ROAD_LIMIT and FLAG_CAPACITY this bounds even a route visiting
+    // every flag to fewer than 2^32 cost units on the largest supported map.
+    if flags > nodes || buildings > nodes || roads > nodes { fail corrupt("entity count") }
     for i in 0..nodes {
         let ok = match w.map.object.cells[i] {
+            .Tree(age) => age <= TREE_MATURE
+            .Field(age) => age <= GRAIN_RIPE
             .Flag(f) => f < flags
             .Building(b) => b < buildings
             _ => true
@@ -729,6 +754,7 @@ priv fn validate_world(w: World) fails { LoadError } {
         if !ok || !opt_below(w.map.road[i], roads) { fail corrupt("map references") }
     }
     let queued: Vec<bool> = Vec.filled(carriers, false)
+    let located: Vec<bool> = Vec.filled(w.goods.len(), false)
     for fi in 0..flags {
         let f = w.flags[fi]
         for c in f.waiting {
@@ -736,27 +762,60 @@ priv fn validate_world(w: World) fails { LoadError } {
             queued[c] = true
         }
         if f.node >= nodes || !all_below(f.roads, roads) || !opt_below(f.building, buildings) { fail corrupt("flag") }
+        if f.goods.len() > FLAG_CAPACITY { fail corrupt("flag capacity") }
+        for r in f.roads {
+            if w.roads[r].ends[0] != fi && w.roads[r].ends[1] != fi { fail corrupt("flag road") }
+        }
         for g in f.goods {
-            if !w.goods.has(g) { fail corrupt("flag") }
+            let .Some(i) = w.goods.find(g) else { fail corrupt("flag") }
+            if located[i] || w.goods.vals[i].flag != .Some(fi.to_u32()) { fail corrupt("good location") }
+            located[i] = true
         }
     }
     for r in w.roads {
-        if r.path.len() < 2 || !all_below(r.path, nodes) || !all_below(r.ends, flags) { fail corrupt("road") }
+        if r.path.len() < 2 || r.path.len() > ROAD_LIMIT + 1 || !all_below(r.path, nodes) || !all_below(r.ends, flags) { fail corrupt("road") }
         if r.carrier >= carriers || !opt_below(r.donkey, carriers) { fail corrupt("road") }
     }
+    if saved_total(w.produced) > MAX_SAVE_COUNT || saved_total(w.stored_now) > MAX_SAVE_COUNT { fail corrupt("stock") }
+    for target in w.stock_target.n {
+        if target != KEEP_ALL && target > MAX_STOCK_TARGET { fail corrupt("stock target") }
+    }
+    let inventory: u64 = 0
     for b in w.buildings {
+        inventory += saved_total(b.stock) + saved_total(b.incoming)
+        if b.state is .Construction { delivered, progress } {
+            // A dig may have lost its ruin on an earlier load, leaving just the site.
+            let ticks = if b.kind == .DigSite && b.dig.is_none() { DigTier.of(DIG_TIER_COUNT).ticks } else { b.build_ticks() }
+            if progress >= ticks { fail corrupt("construction progress") }
+            inventory += saved_total(delivered)
+        }
+        if inventory > MAX_SAVE_COUNT { fail corrupt("stock") }
         if b.node >= nodes || b.flag >= flags || !opt_below(b.worker, w.workers.len()) { fail corrupt("building") }
     }
+    // A duplicated good would disappear from under its other carrier on delivery.
+    let fetching: Vec<bool> = Vec.filled(w.goods.len(), false)
     for c in w.carriers {
-        if !carrier_ok(w, c) { fail corrupt("carrier") }
+        if c.road >= roads || c.idx >= w.roads[c.road].path.len() || !walker_ok(c.walker, nodes) { fail corrupt("carrier") }
+        if c.carrying is .Some(g) {
+            let .Some(i) = w.goods.find(g) else { fail corrupt("carrier") }
+            if located[i] || w.goods.vals[i].flag.is_some() || !(c.job is .Deliver(_)) { fail corrupt("good location") }
+            located[i] = true
+        }
+        if c.job is .Fetch { end, good } {
+            let .Some(i) = w.goods.find(good) else { fail corrupt("carrier") }
+            if fetching[i] || !w.goods.vals[i].reserved || w.goods.vals[i].flag != .Some(w.roads[c.road].ends[end]) { fail corrupt("good reservation") }
+            fetching[i] = true
+        }
     }
+    if located.contains(false) { fail corrupt("good location") }
     for k in w.workers {
         if k.building >= buildings || !walker_ok(k.walker, nodes) || !opt_below(k.target, nodes) { fail corrupt("worker") }
+        if k.prey is .Some(id) && !w.animals.has(id) { fail corrupt("prey") }
     }
     // At most one recruit per building, and only for a trade building still waiting for its worker.
     let called: Vec<bool> = Vec.filled(buildings, false)
     for k in w.recruits {
-        if k.building >= buildings || k.walker.step >= STEP_TICKS || !walker_ok(k.walker, nodes) { fail corrupt("recruit") }
+        if k.building >= buildings || !walker_ok(k.walker, nodes) { fail corrupt("recruit") }
         let b = w.buildings[k.building]
         if b.staffed || !b.kind.worker_walks_in() || called[k.building] { fail corrupt("recruit") }
         called[k.building] = true
@@ -768,4 +827,7 @@ priv fn validate_world(w: World) fails { LoadError } {
         if !walker_ok(a.walker, nodes) { fail corrupt("animal") }
     }
     if w.hq >= buildings || w.reserved.len() != nodes { fail corrupt("headquarters") }
+    // Older headquarters have their flag one step away, newer ones two. The arch
+    // search packs the flag distance into a byte.
+    if w.map.dist(w.buildings[w.hq].node, w.flags[w.hq_flag()].node) > 2 { fail corrupt("headquarters flag") }
 }

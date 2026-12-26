@@ -351,7 +351,10 @@ test "a damaged save never panics" (seed: u64) {
             body.truncate(cut)
         }
         // Re-sign so the corruption reaches the reader and validator.
-        if (try World.from_bytes(signed(body))) is .Ok(w) { return (try World.from_bytes(w.to_bytes())).is_ok() }
+        if (try World.from_bytes(signed(body))) is .Ok(w) {
+            if (try World.from_bytes(w.to_bytes())).is_err() { return false }
+            for _ in 0..20 { w.tick() }
+        }
         true
     }
 }

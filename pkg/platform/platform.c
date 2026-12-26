@@ -793,7 +793,12 @@ uint32_t rf_vertices_create(uint32_t layout, uint32_t stride, const void *data, 
 int32_t rf_vertices_update(uint32_t handle, uint32_t stride, size_t first, const void *data, size_t count) {
     VertexBuffer *b = VERTICES(handle);
     if (!b) return fail(ERR_ARGUMENT, "unknown vertex buffer");
+    if (!stride || first > SIZE_MAX / stride || count > SIZE_MAX / stride)
+        return fail(ERR_ARGUMENT, "invalid vertex update range");
     size_t offset = first * stride, bytes = count * stride;
+    // Only a full replacement may grow the buffer.
+    if (first && (bytes > b->bytes || offset > b->bytes - bytes))
+        return fail(ERR_ARGUMENT, "vertex update past the end of its buffer");
     glBindBuffer(GL_ARRAY_BUFFER, b->vbo);
     if (offset == 0 && bytes >= b->bytes) {
         drain_gl();
@@ -802,7 +807,6 @@ int32_t rf_vertices_update(uint32_t handle, uint32_t stride, size_t first, const
         b->bytes = bytes;
         return 1;
     }
-    if (offset > b->bytes || bytes > b->bytes - offset) return fail(ERR_ARGUMENT, "vertex update past the end of its buffer");
     if (bytes) glBufferSubData(GL_ARRAY_BUFFER, (GLintptr)offset, (GLsizeiptr)bytes, data);
     return 1;
 }

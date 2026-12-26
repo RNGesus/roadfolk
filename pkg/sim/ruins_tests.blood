@@ -1,0 +1,170 @@
+/// Save compatibility for the derived ruins and portal sites (#100, #113).
+namespace sim
+
+test "ruins: an older save keeps its shrine yard flag without moving other ruins" {
+    let w = World.new(7)
+    let fresh = w.ruins.clone()
+    let shrine = for r in fresh.all() { if r.kind == .Shrine { break r.node } } else { std.u32.MAX }
+    let yard = for n in 0..w.map.len() {
+        if fresh.at(n) is .Some(r) && r.node == shrine && w.map.dist(n, shrine) == 3 && w.map.terrain[n] == .Grass { break n }
+    } else { std.u32.MAX }
+    assert yard < w.map.len() && !w.can_place_flag(yard)
+    w.ruins = Ruins.none()
+    w.apply(.PlaceFlag(yard))?
+    let loaded = World.from_bytes(w.to_bytes())?
+    assert loaded.flag_at(yard).is_some()
+    assert [r.node for r in loaded.ruins.all()] == [r.node for r in fresh.all() if r.node != shrine]
+}
+
+test "ruins: a flag on the old headquarters arch moves only that arch" {
+    let w = World.new(7)
+    let arch = w.ruins.hq_arch() ?? std.u32.MAX
+    let fresh = w.ruins.clone()
+    w.ruins = Ruins.none()
+    w.apply(.PlaceFlag(arch))?
+    let loaded = World.from_bytes(w.to_bytes())?
+    assert loaded.flag_at(arch).is_some()
+    let moved = loaded.ruins.hq_arch() ?? std.u32.MAX
+    assert moved < w.map.len() && moved != arch && loaded.map.dist(moved, loaded.buildings[loaded.hq].node) == 2
+    assert !loaded.can_place_flag(moved)
+    assert [(r.node, r.arch) for r in loaded.ruins.all()] == [(r.node, r.arch) for r in fresh.all()]
+}
+
+/// Start next to the work site without having to build a supply network.
+priv fn nearby_worker(mut w: World, kind: BuildingKind, target: u32) fails { Refused } {
+    let .Field { radius, .. } = kind.job() else { fail Refused { why: "not field work" } }
+    let home = for n in w.nodes_within(target, radius) {
+        if w.map.dist(n, target) >= 3 && w.can_place(kind, n) { break n }
+    } else { fail Refused { why: "no nearby site" } }
+    w.apply(.PlaceBuilding { kind, node: home })?
+    let b = w.buildings.len() - 1
+    w.buildings[b].state = .Active
+    staff(mut w, b)
+    w.workers[0].timer = 0
+}
+
+priv fn stone_ring(w: World) -> u32 fails { Refused } {
+    for r in w.ruins.all() {
+        if r.kind == .StoneRing { return r.node }
+    }
+    fail Refused { why: "no stone ring" }
+}
+
+test "ruins: older saves keep a forester's planting site and a farmer's sowing site" {
+    for kind in [BuildingKind.Forester, .Farm] {
+        let w = World.new(7)
+        let target = if kind == .Farm { w.ruins.hq_arch() ?? std.u32.MAX } else { stone_ring(w)? }
+        nearby_worker(mut w, kind, target)?
+        w.ruins = Ruins.none()
+        w.reserved[target] = true
+        w.workers[0].target = .Some(target)
+        w.workers[0].state = .GoingOut
+        w.workers[0].walker.next = .Some(target)
+        w.workers[0].walker.step = STEP_TICKS - 1
+        let loaded = World.from_bytes(w.to_bytes())?
+        assert !loaded.ruins.blocks(target) && loaded.reserved[target]
+        if kind == .Farm { assert loaded.ruins.hq_arch().is_some() }
+        for _ in 0..65 { loaded.tick() }
+        assert !loaded.reserved[target]
+        if kind == .Farm { assert loaded.map.at(target) is .Field(_) } else { assert loaded.map.at(target) is .Tree(_) }
+        assert same_ruins(loaded.ruins, World.from_bytes(loaded.to_bytes())?.ruins)
+    }
+}
+
+test "ruins: a hunt on the headquarters arch, a ruin arch or a future ruin keeps the site" {
+    let fresh = World.new(7)
+    let arch = for r in fresh.ruins.all() { if r.arch is .Some(n) { break n } } else { std.u32.MAX }
+    let ring = stone_ring(fresh)?
+    for target in [fresh.ruins.hq_arch() ?? std.u32.MAX, arch, ring] {
+        let w = fresh.clone()
+        nearby_worker(mut w, .Hunter, target)?
+        if target == ring { w.ruins = Ruins.none() }
+        // Only one animal, so the real hunt always reserves the chosen tile.
+        w.animals.ids.truncate(1)
+        w.animals.vals.truncate(1)
+        w.animals.vals[0].walker = Walker.new(target)
+        for _ in 0..2 * STEP_TICKS { w.tick() }
+        assert w.reserved[target] && w.workers[0].target == .Some(target) && w.workers[0].prey == .Some(w.animals.ids[0])
+        let loaded = World.from_bytes(w.to_bytes())?
+        assert same_ruins(fresh.ruins, loaded.ruins)
+    }
+}
+
+test "ruins: mining out the deposits does not move ruins or arches" {
+    let w = World.new(12_074_216_824_954_520_014)
+    for r in mut w.map.resource {
+        if r.kind != .Fish { r.kind = .None; r.amount = 0 }
+    }
+    assert same_ruins(w.ruins, World.from_bytes(w.to_bytes())?.ruins)
+}
+
+test "digs: attached sites keep their ruins and portal arches on reload" {
+    let w = World.new(7)
+    let fresh = w.ruins.clone()
+    for r in fresh.all() {
+        w.apply(.DiscoverRuin(r.node))?
+        let site = w.dig_spot(r.node) ?? std.u32.MAX
+        assert site < w.map.len() && site != r.node && r.arch != .Some(site)
+        assert r.footprint.contains(site) == (r.kind is .Shrine | .StoneRing)
+        w.apply(.PlaceBuilding { kind: .DigSite, node: site })?
+    }
+    let loaded = World.from_bytes(w.to_bytes())?
+    assert same_ruins(fresh, loaded.ruins) && loaded.flags.len() == fresh.all().len() + 1
+    for r in fresh.all() { assert loaded.dig_site(r.node).is_some() }
+}
+
+test "digs: vanished ruins lose discoveries and portals but leave the site" {
+    let w = World.new(7)
+    let ruin = w.ruins.all()[0].node
+    w.apply(.DiscoverRuin(ruin))?
+    let node = w.dig_spot(ruin) ?? std.u32.MAX
+    w.apply(.PlaceBuilding { kind: .DigSite, node })?
+    w.buildings[1].state = .Active
+    assert w.portals().len() == 2
+    let gone = w.buildings[w.hq].node
+    w.found = [gone]
+    w.buildings[1].dig = .Some(Dig { ruin: gone, tier: 1 })
+    let loaded = World.from_bytes(w.to_bytes())?
+    assert loaded.found.is_empty() && loaded.portals().is_empty()
+    assert loaded.buildings[1].dig.is_none() && loaded.buildings[1].kind == .DigSite
+}
+
+test "digs: a dig on anything but a dig site is refused" {
+    let w = World.new(7)
+    let ruin = w.ruins.all()[0].node
+    w.apply(.DiscoverRuin(ruin))?
+    w.buildings[w.hq].dig = .Some(Dig { ruin, tier: 1 })
+    assert refusal(w.to_bytes()) == "the save is damaged (dig site)"
+}
+
+test "digs: a mid-dig save opens its portal and a saved cooldown expires on the exact tick" {
+    let w = World.new(7)
+    let ruin = w.ruins.all()[0].node
+    w.apply(.DiscoverRuin(ruin))?
+    let node = w.dig_spot(ruin) ?? std.u32.MAX
+    w.apply(.PlaceBuilding { kind: .DigSite, node })?
+    let tier = DigTier.of(1)
+    w.buildings[1].state = .Construction { delivered: tier.cost, progress: tier.ticks - 1 }
+    let base = World.from_bytes(w.to_bytes())?
+    assert base.portals().is_empty()
+    base.tick()
+    let open = base.portals()
+    assert open.len() == 2
+    let trip = Command.Travel { from: open[0], to: open[1] }
+    let cooling = base.clone()
+    cooling.apply(trip)?
+    for _ in 0..123 { cooling.tick() }
+    let loaded = World.from_bytes(cooling.to_bytes())?
+    assert loaded.portal_cooldown == PORTAL_COOLDOWN - 123
+    for _ in 0..PORTAL_COOLDOWN - 124 {
+        cooling.tick()
+        loaded.tick()
+    }
+    assert loaded.portal_cooldown == 1 && !loaded.try_apply(trip)
+    assert loaded.to_bytes() == cooling.to_bytes()
+    loaded.tick()
+    for _ in 0..PORTAL_COOLDOWN { base.tick() }
+    assert loaded.portal_cooldown == 0 && loaded.to_bytes() == base.to_bytes()
+    loaded.apply(trip)?
+    assert loaded.portal_cooldown == PORTAL_COOLDOWN
+}

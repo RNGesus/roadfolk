@@ -423,7 +423,7 @@ pub fn Walker.stop_node(k: Walker) -> u32 { k.next ?? k.pos }
 /// Ticks until the walker stands at the end of its path.
 pub fn Walker.ticks_left(k: Walker) -> u32 {
     if !k.is_moving() { return 0 }
-    (k.ahead().len().to_u32() + 1).saturating_mul(STEP_TICKS).saturating_sub(k.step)
+    k.ahead().len().to_u32().saturating_add(1).saturating_mul(STEP_TICKS).saturating_sub(k.step)
 }
 
 priv fn new_carrier(road: u32, pos: u32, idx: u64, donkey: bool) -> Carrier {

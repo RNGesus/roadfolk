@@ -37,7 +37,7 @@ env:
   BLOOD_TEST_TIMEOUT_MS: '300000'
   # Always run the tests, even if a cache holds their results.
   BLOOD_NO_VERDICT_CACHE: '1'
-  # Limits ~/.cache/blood/objs, which the jobs save.
+  # Limits ~/.cache/blood/objs, saved by gameplay on main.
   BLOOD_CACHE_MAX_GB: '1'
 
 jobs:
@@ -98,13 +98,14 @@ jobs:
         id: build-key
         run: bash .github/ci-build-key.sh >> "$GITHUB_OUTPUT"
       # Compiled code, named by content, so an older cache is safe to start from.
-      - name: Restore compiled code
+      - &restore-objs
+        name: Restore compiled code
         id: objs
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/blood/objs
-          key: blood-objs-${{ matrix.check }}-${{ steps.build-key.outputs.hash }}
-          restore-keys: blood-objs-${{ matrix.check }}-
+          key: blood-objs-gameplay-${{ steps.build-key.outputs.hash }}
+          restore-keys: blood-objs-gameplay-
 
       # The virtual display is for the one test that opens a window, which accepts a CPU renderer.
       - if: matrix.check == 'tests-debug'
@@ -132,14 +133,6 @@ jobs:
           done
           diff -r assets target/web/assets
 
-      - &save-objs
-        name: Save compiled code
-        if: github.ref == 'refs/heads/main' && steps.objs.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/blood/objs
-          key: ${{ steps.objs.outputs.cache-primary-key }}
-
   gameplay:
     runs-on: ubuntu-26.04
     timeout-minutes: 45
@@ -149,13 +142,7 @@ jobs:
       - *native-deps
       - *fetch
       - *build-key
-      - name: Restore compiled code
-        id: objs
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/blood/objs
-          key: blood-objs-gameplay-${{ steps.build-key.outputs.hash }}
-          restore-keys: blood-objs-gameplay-
+      - *restore-objs
       - name: Build the game
         run: |
           mkdir -p target/release
@@ -186,7 +173,30 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
-      - *save-objs
+      # One writer for the shared object cache, even when the build matrix runs.
+      - name: Save compiled code
+        if: github.ref == 'refs/heads/main' && steps.objs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/blood/objs
+          key: ${{ steps.objs.outputs.cache-primary-key }}
+
+  properties:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - *checkout
+      - *setup-blood
+      - *native-deps
+      - *fetch
+      - *build-key
+      - *restore-objs
+      - name: Explore 64 new simulation histories per property
+        run: |
+          START=$((GITHUB_RUN_NUMBER * 64))
+          echo "Simulation seeds $START:64"
+          blood test pkg/sim --release --seeds "$START:64"
 
   # Pushes and PRs start the tools workflow independently. A manual run still covers both.
   tools:

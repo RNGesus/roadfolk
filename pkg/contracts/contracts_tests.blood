@@ -202,7 +202,12 @@ test "walk tests imply walk, default to seed 7 and reject conflicting modes" {
         assert r.errors.is_empty() && r.args.walk && r.args.walk_test && r.args.seed == .Some("7")
         assert r.args.dig_test == (flag != "--walk-test") && r.args.portal_test == (flag == "--portal-test")
         assert parse("--seed 29 $flag").args.seed == .Some("29")
-        for mode in ["--headless", "--lineup", "--walk-lineup out"] {
+        assert parse("$flag --screenshot out.png").errors.is_empty()
+        for other in ["--walk-test", "--dig-test", "--portal-test"] {
+            assert parse("$flag $other").errors.is_empty() == (flag == other)
+        }
+        for mode in ["--headless", "--sim-only --minutes 0", "--bench-frames 1", "--lineup", "--walk-lineup out"] {
+            assert parse("$mode $flag").errors.len() == 1
             assert parse("$flag $mode").errors.len() == 1
         }
     }
@@ -220,10 +225,10 @@ test "menus and continue respect the saved world's size" {
 }
 
 test "lineup filters accumulate, and optional arguments leave following flags alone" {
-    let r = parse_args(["--lineup", "--nature", "--kinds", "BAKERY, well", "--kinds", "PigFarm", "--dig-stage", "3, 4", "--debug-parts", "--tune", "--ruins", "--ruins", " WatchTower, ,HALL", "--visible", "--max-fps", "60"])
+    let r = parse_args(["--lineup", "--nature", "--kinds", "BAKERY, well", "--kinds", "PigFarm", "--dig-stage", "3, 4", "--debug-parts", "--tune", "--ruins", "--ruins", " WatchTower, ,HALL"])
     assert r.errors.is_empty()
     let a = r.args
-    assert a.lineup && a.nature && a.debug_parts && a.visible && a.max_fps == .Some(60)
+    assert a.lineup && a.nature && a.debug_parts
     assert a.ruins && a.ruin_names == ["watchtower", "hall"] && a.tune == .Some("assets/tune.txt")
     assert a.kinds == [.Bakery, .Well, .PigFarm] && a.dig_stage == .Some((3, 3))
     assert parse("--tune art.txt").args.tune == .Some("art.txt")
@@ -236,7 +241,7 @@ test "invalid walk and art values leave later options intact" {
         "--look-at forest,0", "--look-at 1", "--look-at -1,0", "--look-up NaN", "--look-up -81",
         "--circle 1,", "--circle -361", "--circle 0,0.49", "--circle 1,31", "--circle 0,1,2",
         "--circle NaN", "--circle 0,NaN", "--menu invalid", "--kinds Farm,", "--dig-stage 0,1",
-        "--dig-stage 4,1", "--dig-stage 3,5", "--dig-stage 1,0", "--max-fps 0", "--max-fps -1",
+        "--dig-stage 4,1", "--dig-stage 3,5", "--dig-stage 1,0",
         "--walk-lineup", "--turntable 3", "--turntable 121",
     ] {
         let r = parse("$line --stock")
@@ -250,10 +255,25 @@ test "turntables select buildings or animals" {
     let line = "--animals --walk-lineup out --turntable 120 --sculpts"
     let animals = parse(line)
     assert animals.errors.is_empty() && animals.args.animals && animals.args.sculpts
-    for conflict in ["--ruins", "--nature", "--lineup", "--headless", "--screenshot x", "--debug-parts", "--kinds Well"] {
+    for conflict in ["--ruins", "--nature", "--lineup", "--headless", "--sim-only", "--bench-frames 1", "--screenshot x", "--debug-parts", "--kinds Well"] {
         assert parse("$line $conflict").errors.len() == 1
     }
     for bad in ["--sculpts", "--animals", "--turntable 4", "--turntable 4 --walk-lineup out"] {
         assert parse(bad).errors.len() == 1
+    }
+}
+
+test "turntables and rehearsals cannot replace each other" {
+    let capture = "--turntable 4 --walk-lineup out --kinds Well"
+    for flag in ["--walk-test", "--dig-test", "--portal-test", "--sim-only", "--bench-frames 1", "--headless", "--lineup", "--screenshot out.png"] {
+        assert !parse("$capture $flag").errors.is_empty()
+        assert !parse("$flag $capture").errors.is_empty()
+    }
+}
+
+test "unimplemented window controls are neither advertised nor accepted" {
+    for flag in ["--visible", "--max-fps"] {
+        assert !HELP.contains(flag)
+        assert parse(flag).complaint().contains("unknown argument")
     }
 }

@@ -275,6 +275,10 @@ test "bad sizes, ranges and dead handles fail instead of reaching GL" {
         assert (try ctx.draw_indexed(quad, indices, 0, 6)) is .Err(Error { message: "no shader is in use", .. })
         let _ = sprite_shader(ctx)?
         assert (try ctx.draw_indexed(quad, indices, 3, 6)) is .Err(Error { kind: .Argument, .. })
+        // Multiplying this vertex index by the 24-byte stride used to wrap to zero.
+        let replacement = rect(-1.0, -1.0, 1.0, 1.0, 0.0, 0, 255, 0, 255)
+        assert (try ctx.update_vertex_buffer(quad, replacement, 1u64 << 61)) is .Err(Error { kind: .Argument, .. })
+        assert (try ctx.update_vertex_buffer(quad, replacement, 1)) is .Err(Error { kind: .Argument, .. })
         assert (try ctx.update_wide_index_buffer(indices, [0, 1, 2])) is .Err(Error { kind: .Argument, .. })
         ctx.destroy_vertex_buffer(quad)
         assert (try ctx.draw_indexed(quad, indices, 0, 6)) is .Err(Error { kind: .Argument, .. })

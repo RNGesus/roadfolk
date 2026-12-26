@@ -21,8 +21,9 @@ pub fn World.tick(mut w: World) {
 priv fn update_building(mut w: World, b: u64) {
     if w.buildings[b].state is .Construction { delivered, progress } {
         if delivered != w.buildings[b].cost() { return }
-        if progress + 1 < w.buildings[b].build_ticks() {
-            w.buildings[b].state = .Construction { delivered, progress: progress + 1 }
+        let next = progress.saturating_add(1)
+        if next < w.buildings[b].build_ticks() {
+            w.buildings[b].state = .Construction { delivered, progress: next }
             return
         }
         // A trade's worker walks in (see `send_recruits`); a storehouse, the Works Office and a dig
