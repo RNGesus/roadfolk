@@ -771,22 +771,34 @@ if mode == 'paste_latin':
     sys.stdout.buffer.write(b'%d ' % formats + raw.hex().encode())
     sys.exit()
 if mode == 'type_unicode':
-    import struct
+    import select, struct
     target = owner(display, clipboard)
+    get_map = fn('XGetKeyboardMapping', ctypes.POINTER(L), P, ctypes.c_ubyte, I, ctypes.POINTER(I))
     change_map = fn('XChangeKeyboardMapping', I, P, I, I, P, I)
-    # Map three distinct spare keycodes to Greek alpha, Cyrillic a, and Unicode star.
+    xfree = fn('XFree', I, P)
+    per = I()
+    orig = get_map(display, 245, 3, ctypes.byref(per))
+    saved = (L * (3 * per.value))(*[orig[i] for i in range(3 * per.value)]) if orig and per.value > 0 else None
+    if orig:
+        xfree(orig)
     pairs = ((245, 0x07e1), (246, 0x06c1), (247, 0x01002605))
     arr = (L * 3)(*(sym for _, sym in pairs))
-    change_map(display, 245, 1, arr, 3)
-    sync(display, 0)
-    for kc, _ in pairs:
-        raw = bytearray(192)
-        struct.pack_into('=i', raw, 0, 2)
-        struct.pack_into('=QQQQ', raw, 32, target, root, 0, 0)
-        struct.pack_into('=II', raw, 80, 0, kc)
-        buf = (ctypes.c_char * 192).from_buffer(raw)
-        send(display, target, 0, 1, buf)
-    sync(display, 0)
+    try:
+        change_map(display, 245, 1, arr, 3)
+        sync(display, 0)
+        for kc, _ in pairs:
+            raw = bytearray(192)
+            struct.pack_into('=i', raw, 0, 2)
+            struct.pack_into('=QQQQ', raw, 32, target, root, 0, 0)
+            struct.pack_into('=II', raw, 80, 0, kc)
+            buf = (ctypes.c_char * 192).from_buffer(raw)
+            send(display, target, 0, 1, buf)
+        sync(display, 0)
+        select.select([sys.stdin], [], [], 5.0)
+    finally:
+        if saved is not None:
+            change_map(display, 245, per.value, saved, 3)
+            sync(display, 0)
     sys.exit()
 e = Event()
 e[0], e[4], e[5], e[6], e[7] = 33, owner(display, clipboard), protocols, 32, close
@@ -867,20 +879,22 @@ test "the clipboard goes to other programs and comes from them" {
         while latin.read_stdout_some(mut latin_out)? > 0 {}
         assert latin_out.to_str()? == "3 5a6feb"
 
-        // Non-Latin-1 keyboard keysyms (Greek alpha, Cyrillic a, Unicode star) arrive as EV_CHAR.
+        // Non-Latin-1 keyboard keysyms (Greek alpha, Cyrillic a, Unicode star) arrive as EV_CHAR,
+        // and the helper restores the original X11 keyboard mapping once stdin closes.
         let typer = other_program("type_unicode", "")?
         defer std.sys.IoChild.abort(move typer)
-        let texit: Option<std.sys.Exit> = .None
         let chars: Vec<u32> = []
-        while texit.is_none() {
+        let typed_at = now_ns()
+        while !(chars.contains(0x03b1) && chars.contains(0x0430) && chars.contains(0x2605)) && now_ns() - typed_at < 2_000_000_000 {
             events.clear()
             ctx.poll_events(mut events)
             for ev in events { if ev is .Char(c) { chars.push(c) } }
-            texit = typer.wait_within(2_000_000)?
+            let _ = typer.wait_within(2_000_000)?
         }
-        events.clear()
-        ctx.poll_events(mut events)
-        for ev in events { if ev is .Char(c) { chars.push(c) } }
+        typer.close_stdin()
+        let texit: Option<std.sys.Exit> = .None
+        while texit.is_none() && now_ns() - typed_at < 4_000_000_000 { texit = typer.wait_within(2_000_000)? }
+        assert texit.is_some()
         assert chars.contains(0x03b1) && chars.contains(0x0430) && chars.contains(0x2605)
 
         for mode in ["copy", "latin", "mute"] {
