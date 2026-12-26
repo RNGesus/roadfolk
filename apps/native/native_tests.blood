@@ -1153,6 +1153,35 @@ test "shelves: closing the crown keeps the same texels under the trees and build
     }
 }
 
+@tag("gpu")
+test "shelves: a full upload places the oak at the same address with and without a tower" {
+    provide { platform.Gpu, std.sys.Host, std.tasks.PoolTasks } {
+        let w = sim.World.new(7)
+        let .Some(site) = w.ruins.at(w.map.node(56, 44)) else { fail std.NotFound {} }
+        let key = bake.ruin_key(w, site)
+        let tower = bake.ModelKey.Ruin { key, piece: .None }
+        let reference: Option<(f32, f32, f32, f32)> = .None
+        for include in [false, true] {
+            let st = open_stage(platform.Context.headless(320, 200)?)?
+            let baker = bake.Baker.new(mut st.ctx)?
+            let .Some(oak) = live3d.nature_model(0) else { fail std.NotFound {} }
+            st.studio.parts.insert(.Nature(0), baker.bake_model(mut st.ctx, move oak)?)
+            if include {
+                let (body, _, _) = live3d.ruin_for_map(key.kind, key.variant, 0.0, key.stage)
+                st.studio.parts.insert(tower, baker.bake_model(mut st.ctx, move body)?)
+            }
+            baker.destroy(mut st.ctx)
+            st.studio.jobs.truncate(pixfolk.STARTUP_JOBS)
+            st.studio.finish(mut st.ctx, mut st.presenter.art, w)?
+            assert st.presenter.art.has(tower) == include
+            let .Some((tree, _)) = st.presenter.art.nature(0) else { fail std.NotFound {} }
+            if include { assert reference == .Some(tree.uv) } else { reference = .Some(tree.uv) }
+            st.ctx.check()?
+            st.ctx.close()
+        }
+    }
+}
+
 test "gutters: a picture's edges are drawn out all round" {
     let out: Vec<u8> = []
     let rgba: Vec<u8> = []

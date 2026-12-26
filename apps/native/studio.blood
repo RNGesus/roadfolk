@@ -179,9 +179,9 @@ priv fn sprite(bank: bake.ModelBank, parts: Map<bake.ModelKey, bake.BakedSprite>
     bank.get(key)
 }
 
-/// Pack landmarks last. Closing a crown changes the number and size of
-/// its pictures. Moving a tree by one texel on the sheet changes which
-/// pixels the GPU averages when drawing that tree at smaller scales.
+/// Pack landmarks last within a batch. For a capture or a full repack,
+/// closing the crown must not move trees on the sheet. A one-texel shift
+/// changes which pixels the GPU averages when drawing them at smaller scales.
 priv fn upload_order(a: (u32, bake.ModelKey), b: (u32, bake.ModelKey)) -> Ordering {
     let left = a.1 is .Ruin { .. }
     let right = b.1 is .Ruin { .. }
