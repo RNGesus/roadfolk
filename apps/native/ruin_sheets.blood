@@ -151,9 +151,8 @@ priv fn Stage.model_outline(mut st: Stage, mut s: walk.WalkScene, kind: sim.Ruin
 
 /// The painting, then the overlay, each beside the model: all at one scale, fitted to half the
 /// picture.
-priv fn Stage.compare_ruin(mut st: Stage, mut s: walk.WalkScene, kind: sim.RuinKind, study: walk.RuinStudy, painting: assets.DecodedImage, dir: str, knobs: Knobs) needs { platform.Gpu, std.sys.Fs, std.sys.Stdio } fails { platform.Error, assets.Error, image.Error, std.sys.IoError } {
+priv fn Stage.compare_ruin(mut st: Stage, mut s: walk.WalkScene, kind: sim.RuinKind, study: walk.RuinStudy, painting: assets.DecodedImage, c: Calibration, dir: str, knobs: Knobs) needs { platform.Gpu, std.sys.Fs, std.sys.Stdio } fails { platform.Error, image.Error, std.sys.IoError } {
     let slug = live3d.ruin_slug(kind)
-    let .Some(c) = calibrate(kind, painting) else { fail assets.Error { path: ruin_painting(st.studio.root, kind), why: "the painting has no outline" } }
     let overlay = lay_over(painting, st.model_outline(mut s, kind, study, c, painting.width, painting.height, knobs)?)
     let score = overlay_score(overlay, c.ppu)
     std.sys.Stdio.write_out("$slug: $score\n")?
@@ -255,6 +254,38 @@ pub fn ruins_named(names: [str]) -> (Vec<sim.RuinKind>, Vec<live3d.PortalArt>) f
     (kinds, portals)
 }
 
+/// Measure unlit geometry once per lineup, before any GPU work. A tall
+/// crown or a raised platform can extend above the original painting.
+/// Both accents use the same positions and differ only in colour.
+priv fn repair_extents(kind: sim.RuinKind) -> (f32, f32) {
+    let up = live3d.unit3(live3d.VIEW).cross(live3d.unit3(math.Vec3.new(-1.0, 1.0, 0.0)))
+    let height: f32 = 0.0
+    let ceiling: f32 = 0.0
+    for i in 0u8..=2 * sim.DIG_TIER_COUNT {
+        let stage = sim.Restoration { finished: i / 2, working: i % 2 == 1 }
+        let m = live3d.ruin_model(kind, 0, stage)
+        height = height.max(m.height)
+        for v in m.geo.vertices { ceiling = ceiling.max(up.dot(live3d.position(v))) }
+        for f in m.floating {
+            let frame = f.transform(math.Mat4.IDENTITY, STUDY_TIME)
+            for v in f.geo.vertices { ceiling = ceiling.max(up.dot(frame.transform_point3(live3d.position(v)))) }
+        }
+    }
+    (height, ceiling)
+}
+
+/// Add transparent rows above the painting, keeping its calibrated
+/// ground anchor and scale. The full silhouette score includes those rows.
+priv fn fit_sky(mut im: assets.DecodedImage, mut c: Calibration, ceiling: f32) {
+    let extra = (ceiling * c.ppu - c.anchor.y + 0.04 * im.height.to_f32()).ceil().max(0.0).to_u32()
+    if extra == 0 { return }
+    let sky: Vec<u8> = Vec.filled(extra.to_u64() * im.width.to_u64() * 4, 0)
+    sky.append_move(std.mem.replace(mut im.rgba, []))
+    im.rgba = sky
+    im.height += extra
+    c.anchor.y += extra.to_f32()
+}
+
 /// Match the stage that show_stage gives a real yard without editing a save.
 priv fn ruin_study(args: contracts.Args) -> walk.RuinStudy {
     let study = walk.RuinStudy { variant: args.ruin_variant ?? 0, parts: args.debug_parts }
@@ -284,8 +315,7 @@ priv fn Stage.turn_ruin(mut st: Stage, mut s: walk.WalkScene, kind: sim.RuinKind
 /// A row per accent at the original painting's anchor and scale. The columns
 /// alternate work and completion so the scaffold never hides the finished repair.
 priv fn Stage.compare_repairs(mut st: Stage, mut s: walk.WalkScene, kind: sim.RuinKind, parts: bool,
-                              painting: assets.DecodedImage, dir: str, knobs: Knobs) needs { platform.Gpu, std.sys.Fs, std.sys.Stdio } fails { platform.Error, assets.Error, image.Error, std.sys.IoError } {
-    let .Some(c) = calibrate(kind, painting) else { fail assets.Error { path: ruin_painting(st.studio.root, kind), why: "the painting has no outline" } }
+                              painting: assets.DecodedImage, c: Calibration, dir: str, knobs: Knobs) needs { platform.Gpu, std.sys.Fs, std.sys.Stdio } fails { platform.Error, image.Error, std.sys.IoError } {
     let (w, h) = st.ctx.window_size()
     let target = st.start_portrait()?
     let labels = Batch {}
@@ -326,10 +356,14 @@ priv fn Stage.compare_repairs(mut st: Stage, mut s: walk.WalkScene, kind: sim.Ru
 
 pub fn Stage.ruin_sheets(mut st: Stage, mut s: walk.WalkScene, args: contracts.Args, dir: str, knobs: Knobs) needs { platform.Gpu, std.sys.Fs, std.sys.Stdio } fails { platform.Error, assets.Error, image.Error, std.sys.IoError, BadScene } {
     let (kinds, portals) = ruins_named(args.ruin_names)?
-    let study = ruin_study(args)
     std.sys.Fs.make_dir_all(dir)?
     for art in portals { st.portal_views(mut s, art, dir, knobs)? }
     for kind in kinds {
+        let study = ruin_study(args)
+        let (height, ceiling) = if args.turntable.is_some() || args.ruin_stages || args.dig_stage.is_some() {
+            repair_extents(kind)
+        } else { (0.0f32, 0.0f32) }
+        study.frame_height = height
         if args.turntable is .Some(frames) {
             st.turn_ruin(mut s, kind, study, frames, dir, knobs)?
             continue
@@ -343,10 +377,12 @@ pub fn Stage.ruin_sheets(mut st: Stage, mut s: walk.WalkScene, args: contracts.A
             }
         }
         let painting = assets.decode_png(png, path)?
+        let .Some(c) = calibrate(kind, painting) else { fail assets.Error { path, why: "the painting has no outline" } }
+        if ceiling > 0.0 { fit_sky(mut painting, mut c, ceiling) }
         if args.ruin_stages {
-            st.compare_repairs(mut s, kind, study.parts, painting, dir, knobs)?
+            st.compare_repairs(mut s, kind, study.parts, painting, c, dir, knobs)?
         } else {
-            st.compare_ruin(mut s, kind, study, painting, dir, knobs)?
+            st.compare_ruin(mut s, kind, study, painting, c, dir, knobs)?
             st.walk_round_ruin(mut s, kind, study, dir, knobs)?
         }
     }

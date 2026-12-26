@@ -991,10 +991,15 @@ python3 -I tools/turntable.py Watchtower target/stone --parts target/parts --out
 The first command fixes the camera, scale and clock across seven columns. Read from left to right
 from the untouched ruin through work and completion for each tier. Accent 0 is above accent 1.
 Try `--size 3360x960` for the wide shrine and `--size 3360x1280` for the ring and its vapour.
-The usual comparison, outline overlay,
-side and top views take one `--dig-stage T,S` and one `--ruin-variant 0|1`. Stages 1–3 show the
-same scaffold on the current repair. Stage 4 shows that repair finished. Omit both flags to see
-the original model in its first accent. The paintings always show the original ruins.
+
+The comparison, outline overlay, side and top views take one `--dig-stage T,S` and one
+`--ruin-variant 0|1`. Stages 1–3 show the same scaffold on the current repair. Stage 4
+shows that repair finished. Omit both flags to see the original model in its first accent.
+The paintings always show the original ruins.
+
+For staged comparisons the camera fits the tallest of all seven appearances. If a repair
+extends above the painting, the renderer adds transparent space to the top of the reference.
+The model and painting keep the same scale, and the outline comparison includes the new stone.
 
 The turntable uses a fixed pose throughout the turn. Use the names `Watchtower`, `HarbourLight`,
 `Shrine` and `StoneRing` with the viewer. The corresponding `--ruins` filters are `watchtower`,

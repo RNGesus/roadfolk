@@ -1662,6 +1662,18 @@ priv fn painted(rows: [str]) -> assets.DecodedImage {
     assets.DecodedImage { width: rows[0].len().to_u32(), height: rows.len().to_u32(), rgba }
 }
 
+test "ruin lineup: added sky includes the raised crown without moving the painting relative to the model" {
+    let im = painted([".....", "..#..", "#####", "....."])
+    let c = Calibration { ppu: 5.0, anchor: math.Vec2.new(2.0, 2.0) }
+    let original = im.rgba.clone()
+    fit_sky(mut im, mut c, 1.0)
+    assert c.ppu == 5.0 && c.anchor == math.Vec2.new(2.0, 6.0)
+    assert im.width == 5 && im.height == 8
+    assert im.rgba[0..80].all({ b => b == 0 }) && im.rgba[80..] == original
+    fit_sky(mut im, mut c, 1.0)
+    assert im.height == 8 && c.anchor.y == 6.0
+}
+
 test "ruins: the island's widest row sets the scale, and outlines are scored where they differ" {
     let im = painted(["..##..", ".####.", ".#..#.", "......"])
     let .Some(c) = calibrate(.Watchtower, im) else { fail BadScene { why: "no outline" } }
@@ -1926,12 +1938,15 @@ test "ruin lineup: the same camera distinguishes repairs, accent variants and in
         st.studio.trails.push(Trail.open(st.ctx, st.studio.root, st.studio.linen_png)?)
         let last: Vec<u8> = []
         let eye = math.Vec3.ZERO
+        let (height, _) = repair_extents(.Watchtower)
         for i in 0..4 {
             if i == 1 { args.dig_stage = .Some((2, 1)) }
             if i == 2 { args.ruin_variant = .Some(1) }
             if i == 3 { args.debug_parts = true }
             st.ruin_sheets(mut s, args, dir.path(), Knobs.new())?
-            let frame = s.ruin_portrait(.Watchtower, 0.0, 0.1, 40.0, math.Vec2.splat(480.0), 2.0, live3d.ruin_knob, ruin_study(args))
+            let study = ruin_study(args)
+            study.frame_height = height
+            let frame = s.ruin_portrait(.Watchtower, 0.0, 0.1, 40.0, math.Vec2.splat(480.0), 2.0, live3d.ruin_knob, study)
             if i == 0 { eye = frame.camera.eye } else { assert eye == frame.camera.eye }
             let front = read_picture(dir.join("watchtower-004-000.png")?)?
             let side = read_picture(dir.join("watchtower-004-003.png")?)?
