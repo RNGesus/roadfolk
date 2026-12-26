@@ -1,0 +1,211 @@
+namespace live3d
+
+// Every socket and every bevel within it must stay convex. A folded
+// mitre can drop part of an iron face and show the far vein through it.
+priv fn inlay_area(edge: [math.Vec2]) -> f32 {
+    let area: f32 = 0.0
+    for i in 0..edge.len() {
+        let a = edge[i]
+        let b = edge[(i + 1) % edge.len()]
+        let c = edge[(i + 2) % edge.len()]
+        assert perp_dot(b.sub(a), c.sub(b)) > 0.0
+        area += perp_dot(a, b)
+    }
+    area * 0.5
+}
+
+test "watchtower repairs: two bronze-edged iron keys fill their cut sockets on the sloping shaft" {
+    let o = math.Vec2.new(0.45, -0.45)
+    let sockets = [0.0f32; 2]
+    for tile in shaft_inlays() {
+        let area = inlay_area(tile.edge)
+        let filled: f32 = 0.0
+        for face in tile.faces { filled += inlay_area(face.edge) }
+        assert (filled - area).abs() < 0.001
+        if tile.faces.any({ face => face.mat == .Iron }) {
+            assert tile.wall == math.Vec3.Y && tile.faces.any({ face => face.mat == .Copper })
+            sockets[if tile.edge[0].x < 0.0 { 0 } else { 1 }] += area
+        }
+    }
+    let g = Geo.new()
+    let _ = tower_shaft(mut g, .Basalt, 0.97, o, TOWER_SHAFT, true)
+    check_mesh(g)
+    let metal = [0.0f32; 2]
+    for ix in triples(g.indices) {
+        let v = g.vertices[ix[0]]
+        if v.nw != Grain.Metal.code() && v.nw != Grain.Plain.code() { continue }
+        let a = position(v)
+        let b = position(g.vertices[ix[1]])
+        let c = position(g.vertices[ix[2]])
+        let projected = b.sub(a).cross(c.sub(a)).y * 0.5
+        assert projected > 0.0 && a.y > 8.0
+        metal[if a.x > o.x { 0 } else { 1 }] += projected
+    }
+    for i in 0..2 {
+        assert sockets[i] > 10.0 && (metal[i] - sockets[i]).abs() < 0.002
+    }
+}
+
+test "watchtower repairs: one crown with sky above the untouched high parapet at the bottom of every turn" {
+    let second = ruin_model(.Watchtower, 0, sim.Restoration { finished: 2 })
+    let last = ruin_model(.Watchtower, 0, sim.Restoration { finished: 3 })
+    assert second.floating.len() == 2 && last.floating.len() == 1
+    assert second.geo.vertices.len() == last.geo.vertices.len() && second.geo.indices == last.geo.indices
+    let shaded = false
+    for i in 0..last.geo.vertices.len() {
+        let v = last.geo.vertices[i]
+        let old = second.geo.vertices[i]
+        if v == old { continue }
+        assert position(v) == position(old) && normal(v) == normal(old)
+        assert v.z > TOWER_BAND.3 && v.nz > 0.0 && v.nw == old.nw && v.nw != Grain.Rune.code()
+        assert v.r <= old.r && v.g <= old.g && v.b <= old.b
+        shaded = true
+    }
+    assert shaded
+    let crown = last.floating[0]
+    check_mesh(crown.geo)
+    assert crown.pivot.truncate() == math.Vec2.new(0.45, -0.45)
+    assert crown.turn != 0.0 && crown.bob.0 > 0.0 && crown.bob.1 > 0.0
+    let top = ruin_on_ground_top(last.geo)
+    assert top > 74.5
+    let roof: f32 = 0.0
+    // At walk eye height compare sightline slopes from the five-node
+    // orbit and the closer 3.55-node front approach in the modelling sheet.
+    let eye: f32 = 4.1
+    let far: f32 = 5.0 * 18.0
+    let near: f32 = 3.55 * 18.0
+    let orbit: f32 = 0.0
+    let approach: f32 = 0.0
+    for v in last.geo.vertices {
+        roof = std.f32.max(roof, -landmark_screen(position(v), 1.0).y / UNIT)
+        let radius = position(v).truncate().distance(crown.pivot.truncate())
+        orbit = std.f32.max(orbit, (v.z - eye) / (far - radius))
+        approach = std.f32.max(approach, (v.z - eye) / (near - (v.x + v.y) * 0.707107))
+    }
+    // The full radius bounds foreshortening at every angle, including
+    // between sampled frames. The approved gap is about 50 px at 10.6 px/u.
+    let low = std.f32.MAX
+    let span = math.Vec2.ZERO
+    for v in crown.geo.vertices {
+        assert v.nw != Grain.Rune.code()
+        let radius = position(v).truncate().distance(crown.pivot.truncate())
+        low = std.f32.min(low, (v.z - crown.bob.0) * 0.866 - radius * VIEW.z)
+        let height = v.z - crown.bob.0 - eye
+        assert height > orbit * (far + radius) && height > approach * (near + radius)
+        span = span.max(position(v).truncate().sub(crown.pivot.truncate()).abs())
+    }
+    assert low - roof > 4.7
+    assert span.x > 9.0 && span.y > 9.0
+}
+
+test "watchtower repairs: two rising treads, a continuous landing and headroom on either slope" {
+    let o = math.Vec2.new(0.45, -0.45)
+    for slope in [-1.0f32, 0.0, 1.0] {
+        let z = tower_threshold({ p => test_slope(p) * slope })
+        let g = Geo.new()
+        tower_course(mut g, o, TOWER_BASE, false, .Some(z))
+        tower_entry(mut g, o, z)
+        check_mesh(g)
+        assert clears(g, math.Vec3.new(6.3, -0.5, z + 0.06), math.Vec3.new(12.5, 3.6, z + 10.0))
+        for (x, level) in [(6.0f32, z), (13.25, z), (15.72, z - 0.96), (17.98, z - 1.88)] {
+            for side in [-1.0f32, 1.0] {
+                assert g.vertices.any({ v =>
+                    v.nz > 0.98 && (v.x - x).abs() < 0.3 && (v.y - 1.55) * side > 2.8 && (v.z - level).abs() < 0.06
+                })
+            }
+        }
+        assert z - 1.88 > test_slope(math.Vec2.new(18.0, 1.55)) * slope
+    }
+}
+
+// Project along a putlog and find the face hit between its buried end
+// and its brace. This catches supports left in air over a broken ledge.
+priv fn scaffold_hits_stone(g: Geo, s: Scaffold, x: f32, z: f32) -> bool {
+    let center = s.center.add(s.along.scale(x)).extend(s.deck + z)
+    let out = perp(s.along).extend(0.0)
+    for i in 0..g.indices.len() / 3 {
+        let v = g.vertices[g.indices[3 * i]]
+        if v.nw != Grain.HewnBasalt.code() && v.nw != Grain.HewnBasaltRim.code() { continue }
+        if normal(v).dot(out) < 0.5 { continue }
+        let a = position(v).sub(center)
+        let b = position(g.vertices[g.indices[3 * i + 1]]).sub(center)
+        let c = position(g.vertices[g.indices[3 * i + 2]]).sub(center)
+        let u = b.cross(c).dot(out)
+        let v = c.cross(a).dot(out)
+        let w = a.cross(b).dot(out)
+        if u < -0.0001 || v < -0.0001 || w < -0.0001 || u + v + w < 1e-5 { continue }
+        let depth = -(u * a.dot(out) + v * b.dot(out) + w * c.dot(out)) / (u + v + w)
+        if depth > 1.65 && depth < 3.95 { return true }
+    }
+    false
+}
+
+test "restoration: ground posts meet their collision feet and tower brackets bear in stone" {
+    for kind in sim.RUIN_KINDS {
+        for tier in 1u8..=3 {
+            let stage = sim.Restoration { finished: tier - 1, working: true }
+            for s in scaffold_layout(kind, stage) {
+                let g = Geo.new()
+                scaffold(mut g, s, test_slope)
+                check_mesh(g)
+                if s.grounded {
+                    for p in scaffold_feet(s) {
+                        let foot = p.extend(test_slope(p) - 0.30)
+                        assert g.vertices.any({ v => v.nw == Grain.Rings.code() && position(v).distance(foot) < 0.001 })
+                    }
+                    if kind == .Watchtower {
+                        assert clears(g, math.Vec3.new(10.0, -0.35, 0.0), math.Vec3.new(18.5, 3.45, 8.3))
+                    }
+                } else {
+                    assert g.bounds().0.z > 0.0
+                }
+            }
+        }
+    }
+    for tier in [2u8, 3] {
+        let tower = ruin_model(.Watchtower, 0, sim.Restoration { finished: tier - 1 })
+        for s in tower_platforms(tier) {
+            for x in [-s.half, s.half] {
+                assert scaffold_hits_stone(tower.geo, s, x, -1.06)
+                assert scaffold_hits_stone(tower.geo, s, x, -5.0)
+            }
+            if s.hoist {
+                let gear = Geo.new()
+                scaffold(mut gear, s, test_slope)
+                for piece in tower.floating {
+                    let bottom = piece.geo.bounds().0.z - piece.bob.0
+                    let radius: f32 = 0.0
+                    for v in piece.geo.vertices {
+                        radius = std.f32.max(radius, position(v).truncate().distance(piece.pivot.truncate()))
+                    }
+                    for v in gear.vertices {
+                        assert v.z < bottom || position(v).truncate().distance(piece.pivot.truncate()) > radius
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "watchtower repairs: changing accent recolours the same two veins and leaves the crown alone" {
+    let stage = sim.Restoration { finished: 3 }
+    let blue = ruin_model(.Watchtower, 0, stage)
+    let green = ruin_model(.Watchtower, 1, stage)
+    assert blue.accent != green.accent && blue.halos.len() == 31 && green.halos.len() == 31
+    assert blue.floating[0].geo.vertices == green.floating[0].geo.vertices
+    assert blue.geo.vertices.len() == green.geo.vertices.len()
+    let front = false
+    let rear = false
+    for i in 0..blue.geo.vertices.len() {
+        let b = blue.geo.vertices[i]
+        let g = green.geo.vertices[i]
+        if b.nw == Grain.Rune.code() {
+            assert position(b) == position(g) && b.b >= g.b && g.g >= g.b
+            if b.x > 8.0 { front = true }
+            if b.x < -7.0 { rear = true }
+        } else { assert b == g }
+    }
+    assert front && rear
+    let (_, pieces, fx) = ruin_for_map(.Watchtower, 1, 0.0, stage)
+    assert pieces.len() == 1 && fx.pieces.len() == 1 && fx.accent == green.accent
+}
