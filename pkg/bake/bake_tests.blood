@@ -236,61 +236,89 @@ priv fn economy_catalog(mut ctx: platform.Context, world: sim.World) -> (ModelBa
     (bank, elapsed)
 }
 
-@tag("gpu")
-test "restoration: a live map requests only changed landmarks and reuses a complete bake" {
-    provide { platform.Gpu, std.sys.Host } {
-        let ctx = platform.Context.headless(32, 32)?
-        let bank = ModelBank.new(mut ctx)?
-        let world = sim.World.new(7)
-        let node = for r in world.ruins.all() { if r.kind == .Watchtower { break r.node } } else { fail std.NotFound {} }
-        world.apply(.DiscoverRuin(node))?
-        let hashes: Vec<u64> = []
-        for state in 0..=6 {
-            if state == 1 { world.apply(.PlaceBuilding { kind: .DigSite, node })? }
-            if state > 0 {
-                let .Some(id) = world.dig_site(node) else { fail std.NotFound {} }
-                world.buildings[id].dig = .Some(sim.Dig { ruin: node, tier: ((state + 1) / 2).to_u8() })
-                world.buildings[id].state = if state % 2 == 0 { .Active } else { .Construction { delivered: sim.NO_STOCK, progress: 0 } }
-            }
-            let .Some(r) = world.ruins.at(node) else { fail std.NotFound {} }
-            let key = ruin_key(world, r)
-            assert key.stage == world.restoration(node)
-            // While the player is still walking, the map may finish a
-            // different bake before this new appearance has been requested.
-            assert bank.retire_ruins(world).is_empty()
-            let start = platform.now_ns()
-            bank.want_ruin(key)
-            let pending = bank.progress()
-            bank.want_ruin(key)
-            assert bank.progress() == pending && bank.retire_ruins(world).is_empty()
-            bank.finish_baking(mut ctx)?
-            ctx.finish()
-            let elapsed = (platform.now_ns() - start) / 1000000
-            let retired = bank.retire_ruins(world)
-            assert retired.len() == (if state == 0 { 0 } else { 1 })
-            assert bank.complete_ruin(key) && bank.effects.len() == 1
-            let .Some(fx) = bank.ruin_effects(key) else { fail std.NotFound {} }
-            let count = fx.pieces.len()
-            let bytes: u64 = 0
-            let hash: u64 = 0
-            for i in 0..=count {
-                let .Some(s) = bank.ruin(key, if i == 0 { .None } else { .Some(i - 1) }) else { fail std.NotFound {} }
-                bytes += s.rgba.len()
-                if s.surface_rgba is .Some(surface) { bytes += surface.len() }
-                if s.shadow is .Some(shade) { bytes += shade.pixels.len() }
-                hash = hash.wrapping_mul(31).wrapping_add(pixel_hash(s.rgba))
-            }
-            assert bank.sprites.len() == count + 1 && !hashes.contains(hash)
-            hashes.push(hash)
-            std.sys.Stdio.write_out("Tower map $state   ${count + 1} sprites, $bytes bytes in $elapsed ms\n")?
-            let ready = bank.take_ready()
-            assert ready.len() == 1 + count
-            assert ready.all({ id => id is .Ruin { key: baked, .. } && baked == key })
+priv fn restoration_cost_map(kind: sim.RuinKind, label: str) needs { platform.Gpu, std.sys.Stdio } fails { platform.Error, std.sys.IoError, std.NotFound, sim.Refused } {
+    let ctx = platform.Context.headless(32, 32)?
+    let bank = ModelBank.new(mut ctx)?
+    let world = sim.World.new(7)
+    let node = for r in world.ruins.all() { if r.kind == kind { break r.node } } else { fail std.NotFound {} }
+    world.apply(.DiscoverRuin(node))?
+    let hashes: Vec<u64> = []
+    for state in 0..=6 {
+        if state == 1 { world.apply(.PlaceBuilding { kind: .DigSite, node })? }
+        if state > 0 {
+            let .Some(id) = world.dig_site(node) else { fail std.NotFound {} }
+            world.buildings[id].dig = .Some(sim.Dig { ruin: node, tier: ((state + 1) / 2).to_u8() })
+            world.buildings[id].state = if state % 2 == 0 { .Active } else { .Construction { delivered: sim.NO_STOCK, progress: 0 } }
         }
-        bank.destroy(mut ctx)
-        ctx.check()?
-        ctx.close()
+        let .Some(r) = world.ruins.at(node) else { fail std.NotFound {} }
+        let key = ruin_key(world, r)
+        assert key.stage == world.restoration(node)
+        // While the player is still walking, the map may finish a
+        // different bake before this new appearance has been requested.
+        assert bank.retire_ruins(world).is_empty()
+        let start = platform.now_ns()
+        bank.want_ruin(key)
+        let pending = bank.progress()
+        bank.want_ruin(key)
+        assert bank.progress() == pending && bank.retire_ruins(world).is_empty()
+        bank.finish_baking(mut ctx)?
+        ctx.finish()
+        let elapsed = (platform.now_ns() - start) / 1000000
+        let retired = bank.retire_ruins(world)
+        assert retired.len() == (if state == 0 { 0 } else { 1 })
+        assert bank.complete_ruin(key) && bank.effects.len() == 1
+        let .Some(fx) = bank.ruin_effects(key) else { fail std.NotFound {} }
+        let count = fx.pieces.len()
+        let bytes: u64 = 0
+        let hash: u64 = 0
+        for i in 0..=count {
+            let .Some(s) = bank.ruin(key, if i == 0 { .None } else { .Some(i - 1) }) else { fail std.NotFound {} }
+            let width = s.width.to_u64()
+            let height = s.height.to_u64()
+            assert width > 0 && height > 0 && s.rgba.len() == width * height * 4 && visible(s.rgba)
+            for x in 0..width {
+                assert s.rgba[x * 4 + 3] <= 4
+                assert s.rgba[((height - 1) * width + x) * 4 + 3] <= 4
+            }
+            for y in 0..height {
+                assert s.rgba[(y * width) * 4 + 3] <= 4
+                assert s.rgba[(y * width + width - 1) * 4 + 3] <= 4
+            }
+            bytes += s.rgba.len()
+            if s.surface_rgba is .Some(surface) { bytes += surface.len() }
+            if s.shadow is .Some(shade) { bytes += shade.pixels.len() }
+            hash = hash.wrapping_mul(31).wrapping_add(pixel_hash(s.rgba))
+        }
+        assert bank.sprites.len() == count + 1 && !hashes.contains(hash)
+        hashes.push(hash)
+        std.sys.Stdio.write_out("$label map $state   ${count + 1} sprites, $bytes bytes in $elapsed ms\n")?
+        let ready = bank.take_ready()
+        assert ready.len() == 1 + count
+        assert ready.all({ id => id is .Ruin { key: baked, .. } && baked == key })
     }
+    bank.destroy(mut ctx)
+    ctx.check()?
+    ctx.close()
+}
+
+@tag("gpu")
+test "restoration: cost watchtower map" {
+    provide { platform.Gpu, std.sys.Host } { restoration_cost_map(.Watchtower, "watchtower")? }
+}
+
+@tag("gpu")
+test "restoration: cost harbour map" {
+    provide { platform.Gpu, std.sys.Host } { restoration_cost_map(.HarbourLight, "harbour")? }
+}
+
+@tag("gpu")
+test "restoration: cost shrine map" {
+    provide { platform.Gpu, std.sys.Host } { restoration_cost_map(.Shrine, "shrine")? }
+}
+
+@tag("gpu")
+test "restoration: cost ring map" {
+    provide { platform.Gpu, std.sys.Host } { restoration_cost_map(.StoneRing, "ring")? }
 }
 
 @tag("slow")
