@@ -95,6 +95,26 @@ test "shrine repairs: a trimmed or removed tuft keeps the original blade sequenc
     }
 }
 
+test "shrine repairs: clearing boulders preserves the permanent stone footings" {
+    for sloped in [false, true] {
+        let before = shrine({ p => if sloped { test_slope(p) } else { 0.0 } }, 0)
+        let after = shrine({ p => if sloped { test_slope(p) } else { 0.0 } }, 1)
+        // Removing the loose rocks can renumber parts, but every remaining
+        // face must still occur in the same order, with its old weathering.
+        let old = selected(before.geo.vertices, { v => v.nw == Grain.Basalt.code() })
+        let kept = selected(after.geo.vertices, { v => v.nw == Grain.Basalt.code() })
+        assert !kept.is_empty() && kept.len() < old.len()
+        let cursor = 0u64
+        for v in kept {
+            cursor = for i in cursor..old.len() {
+                let a = old[i]
+                if position(a) == position(v) && normal(a) == normal(v) &&
+                    [a.r, a.g, a.b] == [v.r, v.g, v.b] { break i + 1 }
+            } else { fail std.NotFound {} }
+        }
+    }
+}
+
 test "shrine repairs: a graded earth path runs through the clear gate and into the yard" {
     let m = shrine(test_slope, 1)
     check_mesh(m.geo)

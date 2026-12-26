@@ -604,7 +604,8 @@ priv fn ruin_outcrop(
     outcrop_rim(mut g, mut rng, mat, (tone, lid), base, (z0, top), slope, taper, rough, 0.0)
 }
 
-/// [`outcrop`], its top's edge worn back by `rim`.
+/// [`outcrop`], its top's edge worn back by `rim`. A removed rock still
+/// takes its shape and shade samples so later rocks keep their old faces.
 priv fn outcrop_rim(
     mut g: Geo,
     mut rng: Rng,
@@ -616,6 +617,7 @@ priv fn outcrop_rim(
     taper: f32,
     rough: f32,
     rim: f32,
+    keep: bool = true,
 ) {
     let (tone, lid) = shades
     let (z0, top) = elevations
@@ -677,6 +679,7 @@ priv fn outcrop_rim(
         if nrm.z < 0.0 { nrm = nrm.neg() }
         faces.push((t, nrm, tone * lid * jitter(mut rng, 0.04)))
     }
+    if !keep { return }
     let cuts = cuts_for(mapped(faces, { f => f.0 }))
     g.one_part({ g =>
         for (t, nrm, shade) in faces {

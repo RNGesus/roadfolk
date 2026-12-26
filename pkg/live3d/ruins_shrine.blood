@@ -82,6 +82,14 @@ priv fn shrine_boulders(finished: u8) -> Vec<(math.Vec2, math.Vec2, f32, math.Ve
     if finished == 0 { SHRINE_BOULDERS.to_vec() } else { [] }
 }
 
+/// Flare the foot of the stone out into the surrounding grass.
+priv fn shrine_footing(mut g: Geo, mut rng: Rng, c: math.Vec2, half: math.Vec2, keep: bool = true) {
+    let turn = rng.range(0.0, std.f32.TAU)
+    let spread = half.scale(1.2).add(math.Vec2.splat(0.3))
+    let base = squared(mut rng, c, spread, turn, std.f32.min(half.x, half.y) * 0.5)
+    outcrop_rim(mut g, mut rng, Mat.Brownstone, (0.9, 1.0), base, (-3.0, 0.7), math.Vec2.ZERO, 0.22, 0.12, 0.0, keep)
+}
+
 /// The shrine yard's ochre-olive grass, and the duller grass its rim fades into.
 priv const YARD: [u8; 3] = [170, 150, 66]
 priv const YARD_EDGE: [u8; 3] = [122, 150, 62]
@@ -725,21 +733,16 @@ priv fn shrine(ground: (math.Vec2) -> f32, finished: u8, working: bool = false) 
         let base: Vec<math.Vec2> = squared(mut rng, c, half, turn, std.f32.min(half.x, half.y) * 0.5)
         outcrop_rim(mut g, mut rng, stone, (0.95, 1.12), base, (-1.5, top), tip, 0.2, 0.18, 0.35)
     }
-    // Round the foot of each boulder and low outcrop, and the tree's ledge, a low skirt of
-    // the stone flaring out into the grass, so none sits on it abruptly.
+    // Sample all five boulder bases even after clearance. The outcrops
+    // and the tree's ledge follow them in the original sequence.
     let skirt = Rng.new(0x5_5c17)
-    let feet = chained(mapped(loose, { entry =>
-        let (c, half) = (entry.0, entry.1)
-        (c, half)
-        }), mapped(selected(SHRINE_BLOCKS, { b => b.3 < 8.0 }), { entry =>
-            let (c, half) = (entry.0, entry.1)
-            (c, half)
-    }))
-    for (c, half) in chained(feet, [(SHRINE_LEDGE.0, SHRINE_LEDGE.1)]) {
-        let turn = skirt.range(0.0, std.f32.TAU)
-        let base: Vec<math.Vec2> = squared(mut skirt, c, half.scale(1.2).add(math.Vec2.splat(0.3)), turn, std.f32.min(half.x, half.y) * 0.5)
-        ruin_outcrop(mut g, mut skirt, stone, (0.9, 1.0), base, (-3.0, 0.7), math.Vec2.ZERO, 0.22, 0.12)
+    for (c, half, _, _) in SHRINE_BOULDERS {
+        shrine_footing(mut g, mut skirt, c, half, !cleared)
     }
+    for (c, half, _, height, _, _, _) in SHRINE_BLOCKS {
+        if height < 8.0 { shrine_footing(mut g, mut skirt, c, half) }
+    }
+    shrine_footing(mut g, mut skirt, SHRINE_LEDGE.0, SHRINE_LEDGE.1)
     // The ruined wall follows the circle in running bond. Leave a low
     // stretch opposite the gate so the rear courses stay out of the
     // lancet. The taller runs to either side have different broken ends.
