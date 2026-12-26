@@ -270,16 +270,16 @@ priv fn Models.portal(mut bank: Models, art: live3d.PortalArt, at: math.Vec3, ya
     index
 }
 
-priv fn PortalMesh.draw(p: PortalMesh, mut f: WalkFrame, node: Option<u32>, mut dots: Vec<Dot>) {
+priv fn PortalMesh.draw(p: PortalMesh, mut f: WalkFrame, node: Option<u32>, mut dots: Vec<Dot>, knob: (str, str) -> f32) {
     let ink: Vec<InstanceParams> = []
     let model = live3d.landmark_frame(p.at, if node.is_some() { MODEL_YAW } else { 0.0 })
     stone_draw(mut f, mut ink, p.ids, .Portals, node, model)
     for d in ink { f.draws.push(d.clone()) }
     let c = f.camera
-    glow_dots(mut dots, p.art.glow(live3d.landmark_frame(p.at, p.yaw), c.eye, c.eye.add(c.forward)))
+    glow_dots(mut dots, p.art.glow_with(live3d.landmark_frame(p.at, p.yaw), c.eye, c.eye.add(c.forward), knob))
 }
 
-priv fn draw_portals(mut f: WalkFrame, world: sim.World, mut bank: Models, mut dots: Vec<Dot>) {
+priv fn draw_portals(mut f: WalkFrame, world: sim.World, mut bank: Models, mut dots: Vec<Dot>, knob: (str, str) -> f32) {
     for m in live3d.portal_markers(world) {
         if !f.visible(m.at) { continue }
         let id = bank.portal(m.art, m.at, m.yaw) { m.geometry(world.map) }
@@ -288,13 +288,14 @@ priv fn draw_portals(mut f: WalkFrame, world: sim.World, mut bank: Models, mut d
             let below = (surface(world.map, m.at.truncate()) ?? (m.arch, 0.0)).0
             shadow(mut f, .Portals, world.map, m.at, below, 0.0, bank, shade)
         }
-        p.draw(mut f, .Some(m.arch), mut dots)
+        p.draw(mut f, .Some(m.arch), mut dots, knob)
     }
 }
 
 /// Orthographic lineup angles are in degrees. Play uses terrain-fitted
 /// models, while these studies keep the portal in its own local frame.
-pub fn WalkScene.portal_portrait(mut s: WalkScene, art: live3d.PortalArt, angle: f32, elevation: f32, size: math.Vec2) -> WalkFrame {
+pub fn WalkScene.portal_portrait(mut s: WalkScene, art: live3d.PortalArt, angle: f32, elevation: f32, size: math.Vec2,
+                                 knob: (str, str) -> f32) -> WalkFrame {
     let (height, span): (f32, f32) = match art {
         .Arch => (10.0, 31.0)
         _ if elevation < 15.0 => (5.25, 14.0)
@@ -312,7 +313,7 @@ pub fn WalkScene.portal_portrait(mut s: WalkScene, art: live3d.PortalArt, angle:
     f.append(.Terrain, move ground)
     let id = s.models.portal(art, math.Vec3.ZERO, 0.0) { art.geometry({ _ => 0.0 }) }
     let dots: Vec<Dot> = []
-    s.models.portals[id].draw(mut f, .None, mut dots)
+    s.models.portals[id].draw(mut f, .None, mut dots, knob)
     draw_dots(mut f, mut dots)
     f
 }

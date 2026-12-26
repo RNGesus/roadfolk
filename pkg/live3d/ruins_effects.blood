@@ -279,8 +279,8 @@ pub fn Mist.puffs_with(this: Mist, t: f32, stride: u64, accent: math.Vec3, knob:
 
 priv fn mist_puffs_h(i: u64, salt: u32) -> f32 { hash01(i.to_u32() * 0x2C1B + salt) }
 
-/// Committed settings from assets/tune.txt. Hosts may supply live values to
-/// tuned_with and puffs_with instead.
+/// Committed settings of the ruins and their portals, as assets/tune.txt has them. Hosts can supply
+/// live values to tuned_with, puffs_with, dots_with and glow_with instead.
 pub fn ruin_knob(prefix: str, name: str) -> f32 {
     match "$prefix.$name" {
         "stone-ring.vapour.alpha" => 0.1725
@@ -361,6 +361,8 @@ pub fn ruin_knob(prefix: str, name: str) -> f32 {
         "shrine.vapour.shade" => 1.0
         "watchtower.vein.glow" => 2.0
         "watchtower.vein.reach" => 1.0
+        "portal.rim-glow" => 0.35
+        "portal.crystal-glow" => 0.30
         _ => 0.0
     }
 }
@@ -411,14 +413,16 @@ priv fn crystal_piece(mist: [Mist]) -> Option<u64> {
 
 /// Map pixels relative to the body anchor. Draw the first group behind
 /// the floating pieces and the second over them.
-pub fn MapEffects.dots(fx: MapEffects, seconds: f32, zoom: f32) -> (Vec<MapDot>, Vec<MapDot>) {
+pub fn MapEffects.dots(fx: MapEffects, seconds: f32, zoom: f32) -> (Vec<MapDot>, Vec<MapDot>) { fx.dots_with(seconds, zoom, ruin_knob) }
+
+pub fn MapEffects.dots_with(fx: MapEffects, seconds: f32, zoom: f32, knob: (str, str) -> f32) -> (Vec<MapDot>, Vec<MapDot>) {
     let behind: Vec<MapDot> = []
     let front: Vec<MapDot> = []
     let crystal = crystal_piece(fx.mist)
     let k = UNIT * zoom
     for i in 0..fx.halos.len() {
         let h = fx.halos[i]
-        let (strength, radius) = h.tuned()
+        let (strength, radius) = h.tuned_with(knob)
         let at = landmark_screen(h.at, zoom)
         if crystal is .Some(piece) {
             let alpha = std.f32.min(halo_pulse(seconds, 0) * strength, 1.0)
@@ -439,7 +443,7 @@ pub fn MapEffects.dots(fx: MapEffects, seconds: f32, zoom: f32) -> (Vec<MapDot>,
     }
     for mist in fx.mist {
         let lift: f32 = if mist.follow is .Some(i) { fx.lift(i, seconds, zoom) } else { 0.0 }
-        for puff in mist.puffs(seconds, 2, fx.accent) {
+        for puff in mist.puffs_with(seconds, 2, fx.accent, knob) {
             let at = landmark_screen(puff.at, zoom).add(math.Vec2.new(puff.across * k, lift))
             let above = std.f32.clamp((puff.at.z - mist.at.z) / mist.shell.z, 0.0, 1.0)
             let (size, opacity): (f32, f32) = match mist.source {
@@ -458,6 +462,11 @@ pub fn MapEffects.dots(fx: MapEffects, seconds: f32, zoom: f32) -> (Vec<MapDot>,
 /// Camera-facing billboards in walk coordinates. Sort by depth with other
 /// translucent geometry. A portrait omits the distance boost.
 pub fn RuinModel.dots(m: RuinModel, frame: math.Mat4, seconds: f32, eye: math.Vec3, toward: math.Vec3, right: math.Vec3, walk: bool) -> Vec<GlowDot> {
+    m.dots_with(frame, seconds, eye, toward, right, walk, ruin_knob)
+}
+
+pub fn RuinModel.dots_with(m: RuinModel, frame: math.Mat4, seconds: f32, eye: math.Vec3, toward: math.Vec3, right: math.Vec3, walk: bool,
+                           knob: (str, str) -> f32) -> Vec<GlowDot> {
     let dots: Vec<GlowDot> = []
     let crystal = crystal_piece(m.mist)
     let source = if crystal is .Some(i) { m.floating[i].transform(frame, seconds) } else { frame }
@@ -468,7 +477,7 @@ pub fn RuinModel.dots(m: RuinModel, frame: math.Mat4, seconds: f32, eye: math.Ve
         let d = at.distance(eye)
         let start: f32 = if crystal.is_some() { 4.0 } else { 6.0 }
         let far: f32 = if walk { std.f32.clamp((d / LANDMARK_STEP - start) / 4.0, 0.0, 1.0) } else { 0.0 }
-        let (strength, radius) = h.tuned()
+        let (strength, radius) = h.tuned_with(knob)
         let k = strength * (1.0 + 0.5 * far)
         for j in 0..HALO_LAYERS.len() {
             let (size, alpha, white) = HALO_LAYERS[j]
@@ -491,7 +500,7 @@ pub fn RuinModel.dots(m: RuinModel, frame: math.Mat4, seconds: f32, eye: math.Ve
             let rise = bob_height(piece.bob, piece.phase, seconds)
             plane = frame.mul(math.Mat4.from_translation(math.Vec3.Z.scale(rise)))
         }
-        for puff in mist.puffs(seconds, 1, m.accent) {
+        for puff in mist.puffs_with(seconds, 1, m.accent, knob) {
             let at = plane.transform_point3(puff.at).add(right.scale(puff.across)).add(toward.scale(puff.toward))
             dots.push(GlowDot { depth: eye.sub(at).dot(toward), at, radius: puff.r, color: puff.color, brush: .Vapour })
         }

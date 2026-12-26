@@ -356,8 +356,12 @@ priv fn oval_model(active: bool, ground: (math.Vec2) -> f32) -> Geo {
 
 /// The walk's translucent fringe and pool of light. The map bakes a broader
 /// opaque core directly into the symbol. Dormant seals and arches have no fringe.
-pub fn PortalArt.glow(art: PortalArt, frame: math.Mat4, eye: math.Vec3, target: math.Vec3, strength: f32 = 0.35, spill: f32 = 0.30) -> Vec<GlowDot> {
+pub fn PortalArt.glow(art: PortalArt, frame: math.Mat4, eye: math.Vec3, target: math.Vec3) -> Vec<GlowDot> { art.glow_with(frame, eye, target, ruin_knob) }
+
+/// `portal.rim-glow` lights the rim per unit of arc, `portal.crystal-glow` the paving round the gem.
+pub fn PortalArt.glow_with(art: PortalArt, frame: math.Mat4, eye: math.Vec3, target: math.Vec3, knob: (str, str) -> f32) -> Vec<GlowDot> {
     if art != .Oval { return [] }
+    let (strength, spill) = (knob("portal", "rim-glow"), knob("portal", "crystal-glow"))
     let toward = unit3(eye.sub(target))
     let dots: Vec<GlowDot> = Vec.with_capacity(130)
     let base = frame.transform_point3(math.Vec3.ZERO)

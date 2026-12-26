@@ -59,7 +59,8 @@ pub fn App.set_scene(mut app: App, args: contracts.Args) needs { Clock } fails {
         }
         app.game.look_at(n)
     }
-    if args.walk { app.game.run(.Walk) }
+    // The start menu, where a save that can't be continued leaves the player, has nobody to walk.
+    if args.walk && app.menu.mode() != .Attract { app.game.run(.Walk) }
     app.face(args)?
     app.game.palette_open = args.palette
     app.game.stock_open = args.stock
@@ -77,26 +78,6 @@ pub fn App.face(mut app: App, args: contracts.Args) fails { BadScene } {
     if args.look_up is .Some(degrees) { app.game.treks[0].player.pose.look_up(degrees) }
 }
 
-/// What the tuning file says. It may be gone for a moment while an editor has it.
-priv fn read_knobs(file: str) -> Option<str> needs { std.sys.Fs } { try { .Some(std.sys.Fs.read_text(file)?) } catch { std.sys.IoError { .. } | std.Malformed { .. } => .None } }
-
-/// Turns the knobs of `assets/tune.txt` that a frontend can turn while it runs: the smoke, the shade
-/// under walkers, and how much of a dig shows its find.
-pub fn Presenter.tune(mut p: Presenter, mut g: Game, text: str) {
-    let t = shell.Tune.parse(text)
-    let was = p.life.fx.smoke
-    p.life.fx.smoke = fx.Smoke {
-        density: t.lookup("smoke.density") ?? was.density
-        alpha: t.lookup("smoke.alpha") ?? was.alpha
-        size: t.lookup("smoke.size") ?? was.size
-        sway: t.lookup("smoke.sway") ?? was.sway
-        waves: t.lookup("smoke.waves") ?? was.waves
-        pace: t.lookup("smoke.pace") ?? was.pace
-    }
-    p.life.reveal = t.lookup("dig.reveal") ?? p.life.reveal
-    g.contact = (t.lookup("contact.alpha") ?? g.contact.0, t.lookup("contact.size") ?? g.contact.1)
-}
-
 // ------------------------------------------------------------------- stage
 
 /// An open context, the pictures on it, and what works a frame out.
@@ -107,6 +88,8 @@ pub struct Stage {
     debug_parts: bool = false
     debug_trek: u32 = 0
     debug_buildings: u64 = 0
+    /// How deep the dig of the part-coloured models goes.
+    parts_depth: f32 = live3d.DIG_DEPTH
 }
 
 priv fn open_stage(move ctx: platform.Context, lineup: bool = false) -> Stage needs { platform.Gpu, std.sys.Fs } fails { platform.Error, assets.Error, std.sys.IoError } {
@@ -120,7 +103,7 @@ priv fn open_stage(move ctx: platform.Context, lineup: bool = false) -> Stage ne
 pub fn Stage.prepare(mut st: Stage, app: App) needs { platform.Gpu, std.tasks.Tasks } fails { platform.Error } {
     if app.game.on_foot && !app.game.palette_open { return }
     if st.debug_parts { st.prepare_parts(app.game)? }
-    st.studio.follow(st.ctx, mut st.presenter.art, app.game)?
+    st.studio.follow(mut st.ctx, mut st.presenter.art, app.game)?
     st.studio.finish(mut st.ctx, mut st.presenter.art, app.game.world)?
 }
 
@@ -155,6 +138,8 @@ pub fn Stage.show(mut st: Stage, mut app: App) needs { platform.Gpu, std.sys.Fs,
 pub fn Stage.save_picture(st: Stage, path: str) needs { platform.Gpu, std.sys.Fs } fails { platform.Error, image.Error, std.sys.IoError } {
     let pixels: Vec<u8> = []
     let (w, h) = st.ctx.read_framebuffer_rgba(mut pixels)?
+    // An error of any draw since the last picture belongs to this one.
+    st.ctx.check()?
     platform.save_png(path, w, h, pixels)?
 }
 
@@ -162,12 +147,12 @@ pub fn Stage.save_picture(st: Stage, path: str) needs { platform.Gpu, std.sys.Fs
 
 /// `args.screenshot_frame` frames off screen; the last goes to `path`.
 pub fn capture(args: contracts.Args, path: str) -> App needs { platform.Gpu, std.sys.Fs, std.tasks.Tasks, SaveStore, Clock } fails { platform.Error, assets.Error, image.Error, std.sys.IoError, BadScene } {
+    let app = App.new(args, 1.0, false)
+    app.tune_once(args)?
     let st = open_stage(platform.Context.headless(args.width, args.height, args.allow_software)?)?
     st.debug_parts = args.debug_parts
-    let app = App.new(args, 1.0, false)
     for _ in 0..args.warmup { app.game.step() }
     app.set_scene(args)?
-    if args.tune is .Some(file) && read_knobs(file) is .Some(text) { st.presenter.tune(mut app.game, text) }
     st.prepare(app)?
     for _ in 0..args.screenshot_frame { st.play(mut app, CAPTURE_STEP, false)? }
     st.save_picture(path)?
@@ -178,9 +163,10 @@ pub fn capture(args: contracts.Args, path: str) -> App needs { platform.Gpu, std
 /// Draws `frames` frames off screen as fast as they go and measures them. A frame's time runs until
 /// the GPU has finished it.
 pub fn bench(args: contracts.Args, frames: u32, started: u64) -> contracts.BenchReport needs { platform.Gpu, std.sys.Fs, std.tasks.Tasks, SaveStore, Clock } fails { platform.Error, assets.Error, image.Error, std.sys.IoError, BadScene } {
+    let app = App.new(args, 1.0, false)
+    app.tune_once(args)?
     let st = open_stage(platform.Context.headless(args.width, args.height, args.allow_software)?)?
     st.debug_parts = args.debug_parts
-    let app = App.new(args, 1.0, false)
     let warming = Clock.now_ns()
     for _ in 0..args.warmup { app.game.step() }
     let warm = Clock.now_ns()
@@ -216,6 +202,7 @@ priv fn measure(move st: Stage, move app: App, args: contracts.Args, frames: u32
     }
     report.set_frames(times)
     report.set_draws(draw_calls, triangles)
+    st.ctx.check()?
     if args.screenshot is .Some(path) { st.save_picture(path)? }
     st.ctx.close()
     report
@@ -223,20 +210,18 @@ priv fn measure(move st: Stage, move app: App, args: contracts.Args, frames: u32
 
 /// Draws every checkpoint of a rehearsal next to `path`, and the settlement as the script left it to
 /// `path` itself.
-pub fn draw_rehearsal(args: contracts.Args, move r: Rehearsal, path: str) needs { platform.Gpu, std.sys.Fs, std.tasks.Tasks, SaveStore, Clock } fails { platform.Error, assets.Error, image.Error, std.sys.IoError } {
+pub fn draw_rehearsal(args: contracts.Args, move r: Rehearsal, path: str) needs { platform.Gpu, std.sys.Fs, std.tasks.Tasks, SaveStore, Clock } fails { platform.Error, assets.Error, image.Error, std.sys.IoError, BadScene } {
+    let app = App.new(args, 1.0, false)
+    app.tune_once(args)?
     let st = open_stage(platform.Context.headless(args.width, args.height, args.allow_software)?)?
     st.debug_parts = args.debug_parts
-    let app = App.new(args, 1.0, false)
     if args.zoom is .Some(zoom) { app.game.view.zoom = std.f32.clamp(zoom, MIN_ZOOM, MAX_ZOOM) }
     app.fit(args.width, args.height)
     st.prepare(app)?
-    let Rehearsal { checkpoints, world, .. } = move r
-    let n = checkpoints.len()
-    // The script always has checkpoints; the last one's place is where the last picture is taken.
-    let step = checkpoints[n - 1].step.clone()
-    checkpoints.push(Checkpoint { world: move world, step: move step })
+    let Rehearsal { checkpoints, world, end, .. } = move r
     let paths = [stage_path(path, c.step.stage) for c in checkpoints]
-    paths[n] = path.clone()
+    checkpoints.push(Checkpoint { world: move world, step: move end })
+    paths.push(path.clone())
     let i: u64 = 0
     for c in move checkpoints {
         app.game.stage(move c)
@@ -336,7 +321,7 @@ pub fn main() -> u8 {
             }
             platform.Error { message, .. } => message.clone()
             assets.Error { path, why } => "$path: $why"
-            std.sys.IoError { path, .. } => "can't write $path"
+            std.sys.IoError { kind, path } => "${std.sys.IoError { kind, path }}"
             image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => "can't encode the screenshot"
         }
         std.sys.Stdio.eprintln("roadfolk-native: $trouble")

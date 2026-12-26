@@ -5,7 +5,8 @@ Try `/?demo=economy&walk=1`. The launcher watches `pkg/`, `apps/`, `web/`, `asse
 `workspace.blood` and `package.lock`. It publishes `native.wasm` with a gzip sidecar
 and updates `build.json` for reloads. A failed compile preserves the previous module.
 The private tuning link opens `/tune.html`. The server also serves the page at `/tune`
-and reads `assets/tune.txt` directly. Reload with `?tune` to read new values.
+and reads `assets/tune.txt` directly. A game opened with `?tune` fetches that file twice a second
+and hands each change to the module through `roadfolk_asset`, so the sliders show without a reload.
 
 For a static build run `python3 -I tools/web-dev.py --once` and serve `target/web/` over
 HTTP. Alternatively serve the checkout root and visit `/web/` after building. In that
@@ -26,7 +27,7 @@ in JavaScript, including opaque handles whose high bit is set.
 | Blood export in call order | Behavior |
 | --- | --- |
 | `roadfolk_create() -> u64` | Create the state, typically with `std.hot.box_new`. Zero signals failure. |
-| `roadfolk_asset(id: u64, name: [u8], data: [u8]) -> i32` | Called once per file. Copy or decode both borrowed slices before return. Return 1 on success, 0 on failure. |
+| `roadfolk_asset(id: u64, name: [u8], data: [u8]) -> i32` | Called once per file before opening. With `?tune` also called with a newer `assets/tune.txt` between frames, which replaces the last. Copy or decode both borrowed slices before return. Return 1 on success, 0 on failure. |
 | `roadfolk_open(id: u64, width: u32, height: u32, dpi: f32, argv: [u8]) -> i32` | Open a window context using the supplied framebuffer size. Return 1 on success, 0 on failure. |
 | `roadfolk_resize(id: u64, width: u32, height: u32, dpi: f32)` | Update a callback-based frontend after the canvas changes size. |
 | `roadfolk_event(id: u64, kind: u32, code: u32, x: f32, y: f32)` | Receive one platform RawEvent in a callback-based frontend. |
@@ -70,3 +71,5 @@ Run `node web/test_abi.mjs` with Node 22.7+ and Blood 0.0.23. It copies the
 platform and sim packages into a temporary workspace, builds the probe, checks all
 imports against both the Blood declarations and the C implementation, and exercises
 the real Wasm module with a mock GL driver. The test removes its workspace on exit.
+`web/test_game.mjs`, which it runs last, plays the whole game the same way: captures and
+benchmarks must leave `localStorage` alone, and `?tune` must reach a running game.

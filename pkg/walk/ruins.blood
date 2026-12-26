@@ -148,7 +148,7 @@ priv fn stone_draw(mut f: WalkFrame, mut ink: Vec<InstanceParams>, ids: ModelIds
 }
 
 priv fn Landmark.draw(m: Landmark, mut f: WalkFrame, frame: math.Mat4, seconds: f32, mut ink: Vec<InstanceParams>,
-                      mut dots: Vec<Dot>, mask: bool = false, ortho: bool = false) {
+                      mut dots: Vec<Dot>, knob: (str, str) -> f32, mask: bool = false, ortho: bool = false) {
     stone_draw(mut f, mut ink, m.body, .Ruins, m.key.node, frame)
     for i in 0..m.pieces.len() {
         let transform = m.effects.floating[i].transform(frame, seconds)
@@ -157,10 +157,10 @@ priv fn Landmark.draw(m: Landmark, mut f: WalkFrame, frame: math.Mat4, seconds: 
     if mask { return }
     let toward = f.camera.forward.neg()
     let eye = if ortho { f.camera.eye.add(toward.scale(10000.0)) } else { f.camera.eye }
-    glow_dots(mut dots, m.effects.dots(frame, seconds, eye, toward, f.camera.right, m.key.node.is_some()))
+    glow_dots(mut dots, m.effects.dots_with(frame, seconds, eye, toward, f.camera.right, m.key.node.is_some(), knob))
 }
 
-priv fn draw_ruins(mut f: WalkFrame, world: sim.World, mut bank: Models, seconds: f32, mut dots: Vec<Dot>) {
+priv fn draw_ruins(mut f: WalkFrame, world: sim.World, mut bank: Models, seconds: f32, mut dots: Vec<Dot>, knob: (str, str) -> f32) {
     let ink: Vec<InstanceParams> = []
     for r in world.ruins.all() {
         let centre = point(world.map, r.node)
@@ -172,12 +172,12 @@ priv fn draw_ruins(mut f: WalkFrame, world: sim.World, mut bank: Models, seconds
         let site = world.dig_site(r.node).map({ move id => world.buildings[id].node })
         let key = LandmarkKey { kind: r.kind, variant: r.variant, node: .Some(r.node), site }
         let id = bank.landmark(key, .Some(world.map), frame)
-        bank.landmarks[id].draw(mut f, frame, seconds, mut ink, mut dots)
+        bank.landmarks[id].draw(mut f, frame, seconds, mut ink, mut dots, knob)
     }
     for d in ink { f.draws.push(d.clone()) }
 }
 
-priv fn ruin_study(mut f: WalkFrame, m: Landmark, radius: f32, seconds: f32, ortho: bool, mask: bool) {
+priv fn ruin_study(mut f: WalkFrame, m: Landmark, radius: f32, seconds: f32, ortho: bool, mask: bool, knob: (str, str) -> f32) {
     f.viewpoint.sun = live3d.SUN
     f.viewpoint.haze = 0.0
     let ground = Mesh {}
@@ -204,14 +204,14 @@ priv fn ruin_study(mut f: WalkFrame, m: Landmark, radius: f32, seconds: f32, ort
     f.append(.Terrain, move ground)
     let ink: Vec<InstanceParams> = []
     let dots: Vec<Dot> = []
-    m.draw(mut f, math.Mat4.IDENTITY, seconds, mut ink, mut dots, mask, ortho)
+    m.draw(mut f, math.Mat4.IDENTITY, seconds, mut ink, mut dots, knob, mask, ortho)
     for d in ink { f.draws.push(d.clone()) }
     draw_dots(mut f, mut dots)
 }
 
 /// Flat-ground lineup, angles in radians except the vertical FOV in degrees.
 pub fn WalkScene.ruin_portrait(mut s: WalkScene, kind: sim.RuinKind, azimuth: f32, elevation: f32,
-                               fovy: f32, size: math.Vec2, seconds: f32) -> WalkFrame {
+                               fovy: f32, size: math.Vec2, seconds: f32, knob: (str, str) -> f32) -> WalkFrame {
     let id = s.models.landmark(LandmarkKey { kind }, .None, math.Mat4.IDENTITY)
     let m = s.models.landmarks[id]
     let reach = ruin_reach(kind)
@@ -220,13 +220,13 @@ pub fn WalkScene.ruin_portrait(mut s: WalkScene, kind: sim.RuinKind, azimuth: f3
     let eye = target.add(axis(azimuth).scale(elevation.cos()).extend(elevation.sin()).scale(dist))
     let r = reach * 1.6
     let f = inspection(eye, target, size, fovy * DEG, dist * 0.2, dist * 3.0, 0, rgb(118, 148, 72), r, -0.02, s.revision)
-    ruin_study(mut f, m, r, seconds, false, false)
+    ruin_study(mut f, m, r, seconds, false, false, knob)
     f
 }
 
 /// Match the painting with the node at anchor (pixels from top left).
 pub fn WalkScene.ruin_ortho(mut s: WalkScene, kind: sim.RuinKind, ppu: f32, anchor: math.Vec2, size: math.Vec2,
-                            mask: bool, seconds: f32) -> WalkFrame requires ppu > 0.0 {
+                            mask: bool, seconds: f32, knob: (str, str) -> f32) -> WalkFrame requires ppu > 0.0 {
     let id = s.models.landmark(LandmarkKey { kind }, .None, math.Mat4.IDENTITY)
     let toward = live3d.unit3(live3d.VIEW)
     let right = live3d.unit3(math.Vec3.new(-1.0, 1.0, 0.0))
@@ -234,6 +234,6 @@ pub fn WalkScene.ruin_ortho(mut s: WalkScene, kind: sim.RuinKind, ppu: f32, anch
     let centre = right.scale(anchor.x - size.x * 0.5).add(up.scale(size.y * 0.5 - anchor.y)).scale(-1.0 / ppu)
     let eye = centre.add(toward.scale(150.0))
     let f = inspection_view(eye, centre, size, size.y / ppu, 1.0, 400.0, 0, s.revision, true)
-    ruin_study(mut f, s.models.landmarks[id], live3d.painted_island_radius(kind), seconds, true, mask)
+    ruin_study(mut f, s.models.landmarks[id], live3d.painted_island_radius(kind), seconds, true, mask, knob)
     f
 }

@@ -8,7 +8,9 @@ const encoder = new TextEncoder();
 const source = new URL(".", import.meta.url).pathname === "/web/";
 export const assetRoot = new URL(source ? "../" : "./", import.meta.url);
 const wasmURL = new URL(source ? "../target/web/native.wasm" : "./native.wasm", import.meta.url);
-export const assets = ["assets/walk-settlers.png", "assets/walk-animals.png", "assets/wares.png", "assets/tune.txt"];
+const TUNE = "assets/tune.txt";
+const TUNE_PACE = 500; // Milliseconds between two looks at it.
+export const assets = ["assets/walk-settlers.png", "assets/walk-animals.png", "assets/wares.png", TUNE];
 
 export function options(search) {
   const params = new URLSearchParams(search);
@@ -20,9 +22,11 @@ export function options(search) {
     if (k.includes("\0") || v.includes("\0")) throw new Error("NUL in game argument");
     if (k === "walk" && (v === "0" || v === "false")) continue;
     argv.push("--" + k);
+    // The page fetches the one tuning file there is, whatever the value.
+    if (k === "tune") continue;
     if (v && !(k === "walk" && (v === "1" || v === "true"))) argv.push(v);
   }
-  return { variant, agent: params.has("agent"), argv: encoder.encode(argv.join("\0")) };
+  return { variant, agent: params.has("agent"), tune: params.has("tune"), argv: encoder.encode(argv.join("\0")) };
 }
 
 // Only the explicit platform and page implementations are linkable. In particular,
@@ -59,6 +63,35 @@ function withBytes(e, data, use) {
   return result;
 }
 
+// Copies one file into the game, before it opens or while it runs. False if it wants none by that name.
+export function send(e, id, name, data) {
+  return withBytes(e, encoder.encode(name), (np, nn) =>
+    withBytes(e, data, (p, n) => e.roadfolk_asset(id, np, nn, p, n))) !== 0;
+}
+
+// Reads a file again and again until the signal aborts, and hands on every version unlike the last.
+// While the server is gone or the file is empty the last one stays.
+export async function watch(read, last, changed, signal, pace = TUNE_PACE) {
+  while (!signal.aborted) {
+    let data;
+    try { data = await read(); } catch { /* No server for now. */ }
+    if (signal.aborted) return;
+    if (data?.length && (data.length !== last.length || data.some((v, i) => v !== last[i]))) {
+      last = data;
+      changed(data);
+    }
+    await new Promise(resolve => {
+      const timer = setTimeout(done, pace);
+      function done() {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", done);
+        resolve();
+      }
+      signal.addEventListener("abort", done);
+    });
+  }
+}
+
 export function open(e, files, argv, width, height, dpi, platform) {
   const arities = {
     blood_alloc: 2, blood_free: 2, __blood_last_trap_ptr: 0,
@@ -73,9 +106,7 @@ export function open(e, files, argv, width, height, dpi, platform) {
   const id = e.roadfolk_create();
   if (typeof id !== "bigint" || !id) throw new Error("roadfolk_create failed to return a u64 handle");
   for (const [name, data] of files) {
-    const accepted = withBytes(e, encoder.encode(name), (np, nn) =>
-      withBytes(e, data, (p, n) => e.roadfolk_asset(id, np, nn, p, n)));
-    if (!accepted) {
+    if (!send(e, id, name, data)) {
       e.roadfolk_close(id);
       throw new Error("Blood rejected " + name);
     }
@@ -87,14 +118,14 @@ export function open(e, files, argv, width, height, dpi, platform) {
   return id;
 }
 
-async function fetchBytes(path) {
-  const response = await fetch(path);
+async function fetchBytes(path, options) {
+  const response = await fetch(path, options);
   if (!response.ok) throw new Error(path + " returned HTTP " + response.status);
   return new Uint8Array(await response.arrayBuffer());
 }
 
 export async function launch(canvas, status, search) {
-  const { agent, argv } = options(search);
+  const { agent, argv, tune } = options(search);
   const [module, files] = await Promise.all([
     fetchBytes(wasmURL).then(bytes => WebAssembly.compile(bytes)),
     Promise.all(assets.map(async name => [name, await fetchBytes(new URL(name, assetRoot))])),
@@ -178,5 +209,12 @@ export async function launch(canvas, status, search) {
     status.hidden = true;
     canvas.focus();
     raf = requestAnimationFrame(frame);
+    if (tune) {
+      // web/tune.html rewrites the file as its sliders move. The game looks at its copy twice a second.
+      const url = new URL(TUNE, assetRoot);
+      watch(() => fetchBytes(url, { cache: "no-store" }), files.find(([name]) => name === TUNE)[1], data => {
+        try { send(e, id, TUNE, data); } catch (error) { stop(error); }
+      }, signal);
+    }
   } catch (error) { stop(error); }
 }

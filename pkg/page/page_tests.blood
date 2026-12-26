@@ -1,4 +1,4 @@
-/// What needs no browser. `web/blood/test_abi.mjs` tests the page's half of the imports, and a build
+/// What needs no browser. `web/test_abi.mjs` tests the page's half of the imports, and a build
 /// that a browser runs the rest.
 namespace page
 
@@ -12,6 +12,22 @@ test "linen: the copy built in is the repository's file" {
 test "arguments: NUL separates them" {
     assert arguments([]) == Vec.new<str>()
     assert arguments(std.bytes.of_str("--demo\0economy\0--seed\0a b")) == ["--demo", "economy", "--seed", "a b"]
+}
+
+test "files: a newer one takes the place of the last" {
+    let files = new_files()
+    for name in NEEDED { assert add_file(files, name, [1, 2]) }
+    assert complete_files(files)
+    let tune = "assets/tune.txt"
+    for text in ["smoke.alpha = 0.1", "smoke.alpha = 0.9"] {
+        assert add_file(files, tune, std.bytes.of_str(text))
+        assert find_file(files, tune) == .Some(std.bytes.of_str(text))
+    }
+    // An empty answer is no file, and leaves the last one alone.
+    assert !add_file(files, tune, []) && find_file(files, tune) == .Some(std.bytes.of_str("smoke.alpha = 0.9"))
+    assert complete_files(files) && find_file(files, NEEDED[0]) == .Some([1, 2])
+    assert std.hot.with_box<Files, u64>(files, { f => f.files.len() }) == NEEDED.len() + 1
+    drop_files(files)
 }
 
 test "files: only what the page announces, and saves apart from them" {

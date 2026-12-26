@@ -451,6 +451,55 @@ test "player: a patient game makes the scene for a walk over many frames" {
     }
 }
 
+/// A clock on which every look takes a millisecond.
+priv layer Clock.Ticking: Clock {
+    let ns: std.cell.Cell<u64> = std.cell.Cell.new(0)
+    fn now_ns() -> u64 {
+        ns.set(ns.get() + 1_000_000)
+        ns.get()
+    }
+    fn unix_seconds() -> f64 { 0.0 }
+}
+
+test "player: a walk's scene gets most of every frame while somebody waits for it, and the map's models none" {
+    provide { Clock.Ticking } {
+        let g = game_of("--seed 7")
+        g.is_patient = true
+        g.walk_notice = 1
+        g.run(.Walk)
+        let before = Clock.now_ns()
+        g.await_walk()
+        assert !g.on_foot && g.walk_progress().is_some()
+        // Looks at the clock before the first step, after each, and here.
+        assert Clock.now_ns() - before == 15_000_000
+    }
+    provide { Clock.Mock, SaveStore.Memory } {
+        let app = app_of("--seed 7")
+        app.game.is_patient = true
+        app.game.walk_notice = 2
+        assert app.may_bake()
+        app.game.run(.Walk)
+        assert app.game.walk_due > 0 && !app.may_bake()
+        // With the menu open nothing brings the walk closer, so the models go on.
+        app.handle(.KeyDown { key: .Escape, repeat: false })
+        assert app.menu.mode() == .Frozen && app.may_bake()
+    }
+}
+
+test "time: the office's figures are kept right up to the last tick there is" {
+    let g = game_of("--demo --seed 7")
+    g.world.tick = std.u64.MAX - 3
+    g.refresh_overview()
+    g.office_open = true
+    g.run(.Pause)
+    g.advance(CAPTURE_STEP)
+    assert g.overview_tick == std.u64.MAX - 3
+    // And after a clock that went back, as with a save.
+    g.world.tick = 5
+    g.advance(CAPTURE_STEP)
+    assert g.overview_tick == std.u64.MAX - 3
+}
+
 test "scripts: the walk plays through" {
     let r = rehearse(args_of("--walk-test --seed 7"), false)
     assert r.stages == ["placement", "route", "construction", "wildlife", "stock", "stock-map"]
@@ -478,6 +527,77 @@ test "scripts: the portal plays through, and a checkpoint can be shown" {
             assert Notebook.notes().runs > 50 && Notebook.notes().sprites == 0
         }
         assert Notebook.notes().frames == 1
+    }
+}
+
+test "scripts: the panels are the game's own, and leave the world as the bare script does" {
+    let world = contracts.start_world(args_of("--walk-test --seed 7"))
+    let _ = walk.smoke(mut world)
+    assert rehearse(args_of("--walk-test --seed 7"), false).world.checksum() == world.checksum()
+    let dug = contracts.start_world(args_of("--dig-test --seed 7"))
+    let _ = walk.dig_smoke(mut dug)
+    assert rehearse(args_of("--dig-test --seed 7"), false).world.checksum() == dug.checksum()
+}
+
+/// Puts `app` where a checkpoint was reached, and works its picture out.
+priv fn picture_of(mut app: App, move at: Checkpoint) -> Frame needs { SaveStore, Clock } {
+    app.game.stage(move at)
+    let p = Presenter.new(Art.new())
+    p.prepare(mut app)
+    p.frame
+}
+
+/// Shows every checkpoint of a script with panels as its picture would, and gives those it knows.
+priv fn staged(script: str) -> Vec<str> needs { SaveStore, Clock } {
+    let r = rehearse(args_of("$script --seed 7"), true)
+    let app = app_of("--seed 7")
+    let seen: Vec<str> = []
+    let Rehearsal { checkpoints, world, end, .. } = move r
+    checkpoints.push(Checkpoint { world: move world, step: move end })
+    for c in move checkpoints {
+        let stage = c.step.stage.clone()
+        let panel = c.step.panel
+        app.game.stage(move c)
+        assert app.game.stock_open == (panel == .Stock) && !app.game.palette_open
+        assert app.game.site_open == if panel is .Site(id) { .Some(id) } else { .None }
+        match stage {
+            "stock" => { assert app.game.on_foot && app.game.stock_open }
+            "stock-map" => { assert !app.game.on_foot && app.game.stock_open }
+            "site" => { assert site_layout(app.game) is .Some(p) && p.post.is_none() }
+            "post" => { assert site_layout(app.game) is .Some(p) && p.post.is_some() }
+            "found" => { assert app.game.treks[0].player.found is .Some(f) && f.shown().is_some() }
+            // Tier two is posted, so its button has gone.
+            "end" => if script == "--dig-test" { assert site_layout(app.game) is .Some(p) && p.post.is_none() }
+            _ => continue
+        }
+        seen.push(stage)
+    }
+    seen
+}
+
+test "scripts: checkpoints of the walk show the stock panel" {
+    provide { Clock.Mock, SaveStore.Memory } { assert staged("--walk-test") == ["stock", "stock-map", "end"] }
+}
+
+test "scripts: checkpoints of the dig show the site's panel, its button and what was found" {
+    provide { Clock.Mock, SaveStore.Memory } { assert staged("--dig-test") == ["found", "site", "post", "end"] }
+}
+
+test "scripts: the portal's last picture is the player back home, not the menu at the ruin" {
+    provide { Clock.Mock, SaveStore.Memory } {
+        let Rehearsal { checkpoints, world, end, .. } = rehearse(args_of("--portal-test --seed 7"), true)
+        let app = app_of("--seed 7")
+        let tick = world.tick
+        let home = end.pose
+        let .Ok(menu) = try checkpoints.pop() else { fail std.NotFound {} }
+        assert menu.step.stage == "ruin-menu"
+        let before = picture_of(mut app, move menu)
+        assert app.game.treks[0].player.travel_menu()
+        let after = picture_of(mut app, Checkpoint { world: move world, step: move end })
+        assert app.game.on_foot && app.game.world.tick == tick && app.game.world.portal_cooldown == sim.PORTAL_COOLDOWN
+        assert app.game.treks[0].player.pose == home && !app.game.treks[0].player.travel_menu()
+        assert app.game.treks[0].player.notice.shown().is_some()
+        assert before.vertices.view_of() != after.vertices.view_of() && before.hud.vertices.view_of() != after.hud.vertices.view_of()
     }
 }
 
@@ -569,6 +689,48 @@ test "menu: pages, starting a demo, saving, loading and deleting" {
         assert SaveStore.read("slot1.sav").is_none()
         live(mut app, [.CloseRequested])
         assert app.wants_quit
+    }
+}
+
+test "menu: a save that can't be continued leaves the good autosave alone" {
+    provide { Clock.Mock, SaveStore.Memory } {
+        ClockHand.set(1_700_000_000_000_000_000)
+        let played = App.new(args_of("--seed 7"), 1.0, true)
+        for _ in 0..40 { live(mut played, []) }
+        live(mut played, [.CloseRequested])
+        let good = SaveStore.read("autosave.sav") ?? []
+        assert played.wants_quit && !good.is_empty()
+
+        // A newer one whose description can be read, but not its world.
+        ClockHand.set(1_700_000_100_000_000_000)
+        let .Some(meta) = played.menu.meta(played.game.world, "Broken", Clock.unix_seconds(), shell.Camera { x: 0.0, y: 0.0, zoom: 1.0 }, 1) else { fail std.NotFound {} }
+        let broken = contracts.encode_save(meta, played.game.world)
+        broken.truncate(broken.len() - 40)
+        SaveStore.write("slot3.sav", broken)?
+
+        for line in ["--continue", "--continue --walk"] {
+            let app = App.new(args_of(line), 1.0, true)
+            assert app.menu.slots.latest() == .Some(.Manual(3))
+            assert app.set_scene(args_of(line))? == ()
+            assert app.menu.mode() == .Attract && app.menu.page == .Some(.Main) && app.menu.session.is_none() && !app.menu.can_save()
+            assert app.has_note() && app.note.starts_with("Can't load") && !app.game.on_foot && app.game.walk_due == 0
+            // Neither time nor leaving saves anything.
+            for _ in 0..5 { app.update(100.0, true) }
+            live(mut app, [.CloseRequested])
+            assert app.wants_quit && SaveStore.read("autosave.sav") == .Some(good.clone())
+        }
+
+        // The menu's own list still gets the player to the good one.
+        let app = App.new(args_of("--continue"), 1.0, true)
+        app.load(.Auto)
+        assert app.menu.mode() == .Play && app.game.world.seed == contracts.seed_from_text("7") && app.menu.can_save()
+
+        // With nothing to continue it's the menu as well.
+        for key in ["autosave.sav", "slot3.sav"] { SaveStore.delete(key)? }
+        let fresh = App.new(args_of("--continue"), 1.0, true)
+        assert fresh.menu.mode() == .Attract && fresh.note == "There is no saved game to continue"
+        live(mut fresh, [.CloseRequested])
+        assert SaveStore.read("autosave.sav").is_none()
     }
 }
 
@@ -737,6 +899,152 @@ test "batches: past 65536 vertices another draw call starts, with indices of its
 }
 
 test "sheets: the constant for plain shapes names the font" { assert FONT_Z == Sheet.Font.index().to_f32() }
+
+// ------------------------------------------------------------------- knobs
+
+/// The `key = value` lines of the tuning file.
+priv fn knob_lines(text: str) -> Vec<str> {
+    let keys: Vec<str> = []
+    for line in text.lines() {
+        if line.starts_with("#") || line.starts_with("@") { continue }
+        if (try line.find("=")) is .Ok(i) { keys.push(line[..i].trim().clone()) }
+    }
+    keys
+}
+
+priv fn tune_text() -> str needs { std.sys.Fs } fails { assets.Error, std.sys.IoError, std.Malformed } {
+    std.sys.Fs.read_text(std.path.join(assets.find_assets_root()?, "tune.txt"))?
+}
+
+test "knobs: what is built in is what assets/tune.txt says, and nothing in it goes unused" {
+    provide { std.sys.Host } {
+        let text = tune_text()?
+        let file = shell.Tune.parse(text)
+        let keys = knob_lines(text)
+        assert keys.len() == 90 && file.len() == 90
+        for key in keys { assert file.lookup(key) == .Some(built_in(key)) }
+
+        // Every knob that the ruins and portals ask for has a line.
+        let asked: Set<str> = Set.new()
+        let eye = math.Vec3.Y.scale(100.0)
+        for kind in sim.RUIN_KINDS {
+            let _ = live3d.ruin_model(kind, 0).dots_with(math.Mat4.IDENTITY, 1.0, eye, math.Vec3.Y, math.Vec3.X, true, { p, n =>
+                let _ = asked.insert("$p.$n")
+                live3d.ruin_knob(p, n)
+            })
+        }
+        let _ = live3d.PortalArt.Oval.glow_with(math.Mat4.IDENTITY, eye, math.Vec3.ZERO, { p, n =>
+            let _ = asked.insert("$p.$n")
+            live3d.ruin_knob(p, n)
+        })
+        for key in asked.items_view() { assert keys.contains(key) }
+        // And the other way round: only the shrine has a rim's own, which two lines call unused.
+        for key in keys {
+            let is_other = key.starts_with("smoke.") || key.starts_with("dig.") || key.starts_with("contact.")
+            assert is_other || asked.contains(key)
+        }
+    }
+}
+
+test "knobs: loading keeps what a file leaves out, and a new game keeps them all" {
+    let g = game_of("--seed 7")
+    g.turn_knobs("smoke.alpha = 0.9\ncontact.size = 1.5\nstone-ring.vapour.alpha = 1")
+    g.turn_knobs("dig.reveal = 0.5\nportal.rim-glow = 1.5")
+    g.reset(sim.World.with_size(8, 64))
+    let k: view Knobs = g.knobs
+    assert k.smoke.alpha == 0.9 && k.smoke.sway == 2.2 && k.contact == (0.31, 1.5) && k.reveal == 0.5 && k.dig_depth == live3d.DIG_DEPTH
+    assert k.ruin("stone-ring.vapour", "alpha") == 1.0 && k.ruin("stone-ring.vapour", "rise") == 23.6 && k.ruin("portal", "rim-glow") == 1.5
+}
+
+/// The map's picture round `node` with a tuning file laid over the committed values.
+priv fn tuned_map(mut app: App, art: Art, text: str) -> (Vec<platform.LitVertex>, Life) {
+    app.game.knobs = Knobs.new()
+    app.game.turn_knobs(text)
+    let life = Life {}
+    for _ in 0..90 {
+        app.game.advance(CAPTURE_STEP)
+        life.advance(app.game, art)
+    }
+    app.game.time = 3.0
+    app.game.settle()
+    let f = Frame.new()
+    f.prepare(mut app.game, art, life)
+    (f.sprites.vertices, move life)
+}
+
+test "knobs: the map's vapour, smoke and digs follow --tune" {
+    provide { Clock.Mock, SaveStore.Memory } {
+        let app = app_of("--demo --seed 7 --warmup 9000")
+        app.game.run(.Pause)
+        let art = blank_art(app.game.world)
+        let ring = 0u32
+        for r in app.game.world.ruins.all() {
+            let key = bake.ruin_key(app.game.world.map, r)
+            let (_, _, effects) = live3d.ruin_for_map(key.kind, key.variant, key.turn.to_f32() / 16.0 * std.f32.TAU)
+            art.put_effects(key, move effects)
+            if r.kind == .StoneRing { ring = r.node }
+        }
+        app.game.look_at(ring)
+        let plain = tuned_map(mut app, art, "").0
+        assert tuned_map(mut app, art, "").0 == plain
+        for text in ["stone-ring.vapour.alpha = 0.5", "stone-ring.vapour.count = 50"] { assert tuned_map(mut app, art, text).0 != plain }
+        // Those of another ruin leave this one alone.
+        assert tuned_map(mut app, art, "shrine.vapour.alpha = 1").0 == plain
+
+        for (reveal, stage) in [("0.5", 2u64), ("0.95", 1)] {
+            let g = game_of("--seed 7 --dig-stage 1,3")
+            g.turn_knobs("dig.reveal = $reveal")
+            let b = g.world.buildings[g.world.buildings.len() - 1]
+            assert b.kind == .DigSite && Life {}.phase(0, b, g.knobs.reveal) == digs.pose_phase(1, stage)
+        }
+        let _ = tuned_map(mut app, art, "smoke.alpha = 0.9\nsmoke.density = 8").1
+    }
+}
+
+test "knobs: a walk's smoke, shade, portals and digs follow --tune" {
+    provide { Clock.Mock, SaveStore.Memory } {
+        let app = app_of("--seed 7 --dig-stage 1,4 --walk")
+        let g = app.game
+        let shade = g.walk_frame().contact_strength
+        g.turn_knobs("contact.alpha = 0.62\nsmoke.alpha = 0.9")
+        assert (g.walk_frame().contact_strength / shade - 2.0).abs() < 0.0001 && g.treks[0].scene.effects.smoke.alpha == 0.9
+        // A dig that goes deeper has to be sent to the GPU again; anything else doesn't.
+        assert g.trek_revision == 1
+        g.turn_knobs("dig.depth = 0.4")
+        assert g.trek_revision == 2 && g.on_foot
+        g.turn_knobs("dig.depth = 0.4")
+        assert g.trek_revision == 2
+
+        // The next walk's scene is made that way too, all at once or while somebody waits.
+        let patient = game_of("--seed 7")
+        patient.is_patient = true
+        patient.walk_notice = 1
+        patient.turn_knobs("smoke.size = 2")
+        patient.run(.Walk)
+        patient.await_walk()
+        assert patient.walk_progress().is_some()
+        patient.turn_knobs("dig.depth = 0.4")
+        assert patient.walk_progress().is_none() && patient.walk_due > 0
+        while !patient.on_foot { patient.await_walk() }
+        assert patient.treks[0].scene.effects.smoke.size == 2.0
+        // It already goes that deep.
+        assert !patient.treks[0].scene.set_dig_depth(0.4)
+    }
+}
+
+test "knobs: a picture fails when its --tune file can't be read, and names that fit no ruin do too" {
+    provide { std.sys.MemFs, Clock.Mock, SaveStore.Memory } {
+        let args = args_of("--seed 7 --tune gone.txt")
+        let app = App.new(args, 1.0, false)
+        assert (try app.tune_once(args)) == .Err(BadScene { why: "--tune: can't read gone.txt" })
+        std.sys.Fs.write("gone.txt", b"smoke.alpha = 0.9")?
+        app.tune_once(args)?
+        assert app.game.knobs.smoke.alpha == 0.9
+    }
+    let (kinds, portals) = ruins_named(["shrine", "nonexistent"])?
+    assert kinds == [.Shrine] && portals.is_empty() && ruins_named([])?.0.len() == 4 && ruins_named(["portal"])?.1.len() == 3
+    assert (try ruins_named(["nonexistent"])) is .Err(BadScene { why }) && why.starts_with("--ruins: nothing is called nonexistent; there are ")
+}
 
 // ------------------------------------------------------------------ sheets
 
@@ -1003,7 +1311,7 @@ test "loading: the game runs while its models are made, and shows a panel before
         app.game.walk_notice = 2
         let last: f32 = 0.0
         for _ in 0..3 {
-            st.studio.follow(st.ctx, mut st.presenter.art, app.game)?
+            st.studio.follow(mut st.ctx, mut st.presenter.art, app.game)?
             st.studio.work(mut st.ctx, mut st.presenter.art, app.game.world, 0.05)?
             assert st.studio.is_working(st.presenter.art) && st.presenter.art.progress > last
             last = st.presenter.art.progress
@@ -1044,6 +1352,72 @@ test "capture: on foot at the expected tick and checksum" {
 }
 
 @tag("gpu")
+test "capture: a --tune file that isn't there stops it" {
+    provide { platform.Gpu, std.sys.Host, std.tasks.PoolTasks, Clock.Live, SaveStore.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("roadfolk-tune")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (path, file) = (dir.join("x.png")?, dir.join("tune.txt")?)
+        for view in ["--walk", "--demo"] {
+            let why = try {
+                let _ = capture(args_of("--seed 7 $view --size 640x400 --tune $file"), path)?
+                ""
+            } catch {
+                BadScene { why } => why
+                _ => ?
+            }
+            assert why == "--tune: can't read $file" && !std.sys.Fs.exists(path)?
+        }
+    }
+}
+
+@tag("gpu")
+test "knobs: a dig on screen gets deeper while --tune's file changes" {
+    provide { platform.Gpu, std.sys.Host, std.tasks.PoolTasks, Clock.Live, SaveStore.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("roadfolk-dig")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let st = open_stage(platform.Context.headless(640, 400)?)?
+        let app = app_of("--seed 7 --dig-stage 1,3 --walk --look-at 18,6")
+        // Nothing else moves between the pictures.
+        app.game.run(.Pause)
+        let pictures: Vec<Vec<u8>> = []
+        for text in ["", "", "dig.depth = 0.5"] {
+            app.game.turn_knobs(text)
+            st.play(mut app, 0.0, false)?
+            let path = dir.join("${pictures.len()}.png")?
+            st.save_picture(path)?
+            pictures.push(read_picture(path)?.pixels.clone())
+        }
+        assert pictures[0] == pictures[1] && pictures[1] != pictures[2]
+        st.ctx.close()
+    }
+}
+
+@tag("gpu")
+test "capture: a GL error from before the picture spoils it" {
+    provide { platform.Gpu, std.sys.Host, std.tasks.PoolTasks, Clock.Live, SaveStore.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("roadfolk-gl")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let st = open_stage(platform.Context.headless(64, 40)?)?
+        // Nothing reports this one by itself: a viewport can't be less than nothing wide.
+        st.ctx.set_viewport(0, 0, std.u32.MAX, 1)
+        let path = dir.join("bad.png")?
+        let is_spoilt = try {
+            st.save_picture(path)?
+            false
+        } catch {
+            platform.Error { kind, .. } => kind == .Gl
+            _ => ?
+        }
+        assert is_spoilt
+        assert !std.sys.Fs.exists(path)?
+        // It belonged to that picture alone.
+        st.save_picture(path)?
+        assert std.sys.Fs.exists(path)?
+        st.ctx.close()
+    }
+}
+
+@tag("gpu")
 test "bench: every frame is counted, from above in a few draw calls and on foot" {
     provide { platform.Gpu, std.sys.Host, std.tasks.PoolTasks, Clock.Live, SaveStore.Memory } {
         // Measure the map while it loads, so this test does not repeat the full
@@ -1057,7 +1431,7 @@ test "bench: every frame is counted, from above in a few draw calls and on foot"
             let r = if args.walk { bench(args, 6, start)? } else {
                 let st = open_stage(platform.Context.headless(args.width, args.height)?)?
                 let app = app_of("--seed 7 --warmup 300 $view --size 640x400")
-                st.studio.follow(st.ctx, mut st.presenter.art, app.game)?
+                st.studio.follow(mut st.ctx, mut st.presenter.art, app.game)?
                 st.studio.work(mut st.ctx, mut st.presenter.art, app.game.world, BAKE_BUDGET)?
                 measure(move st, move app, args, 6, start, start, Clock.now_ns())?
             }

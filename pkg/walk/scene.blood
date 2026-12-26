@@ -42,6 +42,8 @@ pub struct FrameInput {
     pub seconds: f32 = 0.0
     pub contact_alpha: f32 = 0.31
     pub contact_size: f32 = 1.0
+    /// Share of a dig's work before what it finds shows.
+    pub dig_reveal: f32 = digs.REVEAL
     pub preview: Preview = Preview {}
 }
 
@@ -159,12 +161,12 @@ pub fn WalkScene.fits(s: WalkScene, world: sim.World) -> bool {
     s.hq_size == world.hq_size() && s.key == terrain_key(world)
 }
 
-pub fn WalkScene.new(world: sim.World, regions: sim.Regions) -> WalkScene {
+pub fn WalkScene.new(world: sim.World, regions: sim.Regions, dig_depth: f32 = live3d.DIG_DEPTH) -> WalkScene {
     let palette = looks(world.map, regions)
     let terrain = meshes(world.map, palette)
     let s = WalkScene {
         palette, key: terrain_key(world), hq_size: world.hq_size(), obstacles: Obstacles.new(world)
-        wares: [WareSprite.new(pixfolk.ware(w)) for w in sim.WARES]
+        wares: [WareSprite.new(pixfolk.ware(w)) for w in sim.WARES], models: Models { dig_depth }
     }
     s.models.meshes.push(sky_mesh())
     s.models.meshes.push(move terrain.land)
@@ -172,6 +174,14 @@ pub fn WalkScene.new(world: sim.World, regions: sim.Regions) -> WalkScene {
     for i in 0..4 { s.obstacles.rocks[i] = measured_rock_extent((2 * i + 1).to_u8()) }
     s.sync(world)
     s
+}
+
+/// Digs every site `depth` deep from now on. True if that changed meshes and shades already handed
+/// out: they keep their IDs, so whoever uploaded them has to do it again.
+pub fn WalkScene.set_dig_depth(mut s: WalkScene, depth: f32) -> bool {
+    if s.models.dig_depth == depth { return false }
+    s.models.dig_depth = depth
+    rebuild(mut s.models, .DigSite, s.hq_size)
 }
 
 pub fn WalkScene.mesh(s: WalkScene, f: WalkFrame, id: u64) -> view Mesh {
@@ -349,12 +359,13 @@ pub struct SceneBuild {
     priv done: bool = false
 }
 
-pub fn WalkScene.start_build(world: sim.World, regions: sim.Regions, generate_atlas: bool = false) -> SceneBuild {
+pub fn WalkScene.start_build(world: sim.World, regions: sim.Regions, generate_atlas: bool = false,
+                                 dig_depth: f32 = live3d.DIG_DEPTH) -> SceneBuild {
     let kinds: Vec<sim.BuildingKind> = []
     for b in world.buildings { if !kinds.contains(b.kind) { kinds.push(b.kind) } }
     let s = WalkScene {
         palette: looks(world.map, regions), key: terrain_key(world), hq_size: world.hq_size()
-        obstacles: Obstacles.new(world), wares: []
+        obstacles: Obstacles.new(world), wares: [], models: Models { dig_depth }
     }
     s.models.meshes.push(sky_mesh())
     SceneBuild { world: world.clone(), scene: s, kinds, atlas: if generate_atlas { .Some(start_atlas()) } else { .None } }
@@ -423,7 +434,7 @@ pub fn SceneBuild.step(mut b: SceneBuild, max_verts: u64) -> bool {
     if b.next < b.kinds.len() {
         let kind = b.kinds[b.next]
         let .Some(job) = std.mem.take(mut b.current) else {
-            if live3d.building_model(kind, b.scene.hq_size) is .Some(model) {
+            if live3d.building_model(kind, b.scene.hq_size, b.scene.models.dig_depth) is .Some(model) {
                 b.current = .Some(start_building(move model, b.scene.models.shades.len()))
             } else { b.next += 1 }
             return false

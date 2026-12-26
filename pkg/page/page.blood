@@ -3,7 +3,7 @@
 /// `PageFs`, `std.sys.Env.Fixed` and `PageClock`. No part of the host's own layers is linked.
 namespace page
 
-/// The imports of `web/blood/bridge.js`.
+/// The imports of `web/bridge.js`.
 pub shareable extern service Bridge {
     priv fn epoch_ms() -> u64 = "rf_web_epoch_ms"
     priv fn storage_read(key: [u8]) -> i32 = "rf_web_storage_read"
@@ -70,16 +70,28 @@ pub fn drop_files(files: u64) { std.hot.box_drop<Files>(files) }
 /// Everything the page has to hand over before the game can open.
 pub const NEEDED: [str; 4] = ["assets/walk-settlers.png", "assets/walk-animals.png", "assets/wares.png", "assets/tune.txt"]
 
-/// Copies a file. False if it is none of `NEEDED`, or empty.
+/// Keeps a file, instead of an earlier one by that name.
+priv fn Files.put(mut f: Files, name: str, move bytes: Vec<u8>) {
+    for i in 0..f.files.len() {
+        if f.files[i].0 == name {
+            f.files[i].1 = bytes
+            return
+        }
+    }
+    f.files.push((name.clone(), bytes))
+}
+
+/// Copies a file. False if it is none of `NEEDED`, or empty. A second one by the same name takes the
+/// first's place, also while the game runs: that is how `?tune` turns its knobs.
 pub fn add_file(files: u64, name: str, bytes: [u8]) -> bool {
     if bytes.is_empty() || !(for known in NEEDED { if known == name { break true } } else { false }) { return false }
-    std.hot.with_box_mut<Files, ()>(files) { mut f => f.files.push((name.clone(), bytes.to_vec())) }
+    std.hot.with_box_mut<Files, ()>(files) { mut f => f.put(name, bytes.to_vec()) }
     true
 }
 
 /// Adds what the page doesn't send. False if anything else is missing.
 pub fn complete_files(files: u64) -> bool {
-    std.hot.with_box_mut<Files, ()>(files) { mut f => f.files.push((LINEN_FILE, linen_png())) }
+    std.hot.with_box_mut<Files, ()>(files) { mut f => f.put(LINEN_FILE, linen_png()) }
     for name in NEEDED { if find_file(files, name).is_none() { return false } }
     true
 }

@@ -139,8 +139,8 @@ The regular four-view lineup, map at zoom 2.8 and moving gameplay clips still ma
 ## 4. Tune live
 
 Numbers that are a matter of taste (opacity, size, rise, colour mix, sway) live in `assets/tune.txt`, not in
-code. Each line is `key = value   # min..max  what it does`. The game builds the file in, and reads it again while
-it runs:
+code. Each line is `key = value   # min..max  what it does`. The same values are built into the game as defaults; it
+reads the file only when asked to, and then again whenever it changes:
 
 - **In the browser:** run `python3 -I tools/web-dev.py` and open the **Private tuning link** printed at startup.
   The link's fragment grants write access for that server run. Keep it private; `/tune.html` without the key is
@@ -155,10 +155,12 @@ it runs:
   - **Send note** appends a note to `target/tune-notes.md`, with the view, the variant and every knob that differs
     from the committed file. Read the notes before the next round.
 - **Natively:** `--tune [FILE]` re-reads FILE (default `assets/tune.txt`) whenever it changes.
-- **Adding a knob:** add its line to `assets/tune.txt` with a range and a short description, and read it with
-  `crate::tune::get("key")` where it's drawn, every frame. Then it tunes live. A knob read only when a mesh is built
-  needs a rebuild to show. The tests fail on a knob the code reads that the file lacks, and on a value outside its
-  range.
+- **Adding a knob:** add its line to `assets/tune.txt` with a range and a short description, and its default to
+  `live3d.ruin_knob` (ruins and portals) or `built_in` in `apps/native/knobs.blood` (everything else). Read it where
+  it's drawn, every frame, through the `knob` function that the drawing code is handed, or as a field of the game's
+  `Knobs`. Then it tunes live. `dig.depth` is the one knob that goes into meshes: changing it bakes the dig again,
+  on the map and on foot. The tests fail when a default differs from the file, and when either has a knob that the
+  other lacks.
 
 ## 5. The independent check
 

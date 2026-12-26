@@ -29,6 +29,7 @@ pub fn Session.open(move args: contracts.Args, is_patient: bool = false) -> Sess
     stage.debug_parts = args.debug_parts
     stage.ctx.set_vsync(true)
     let app = App.new(args, desktop_scale(stage.ctx), true)
+    if args.tune is .Some(file) && read_knobs(file) is .Some(text) { app.game.turn_knobs(text) }
     for _ in 0..args.warmup { app.game.step() }
     app.game.is_patient = is_patient
     if is_patient { app.game.walk_notice = LOADING_FRAMES }
@@ -45,7 +46,7 @@ pub fn Session.open(move args: contracts.Args, is_patient: bool = false) -> Sess
 pub fn Session.finish_loading(mut s: Session) needs { platform.Gpu, std.tasks.Tasks } fails { platform.Error } {
     s.fixed_dt = .Some(CAPTURE_STEP)
     if s.stage.debug_parts { s.stage.prepare_parts(s.app.game)? }
-    s.stage.studio.follow(s.stage.ctx, mut s.stage.presenter.art, s.app.game)?
+    s.stage.studio.follow(mut s.stage.ctx, mut s.stage.presenter.art, s.app.game)?
     s.stage.studio.finish(mut s.stage.ctx, mut s.stage.presenter.art, s.app.game.world)?
 }
 
@@ -58,7 +59,7 @@ pub fn Session.frame(mut s: Session) -> bool needs { platform.Gpu, std.sys.Fs, s
     let dt = s.fixed_dt ?? (now - s.last).to_f64() / 1_000_000_000.0
     s.last = now
     if s.args.tune is .Some(file) && now >= s.next_look {
-        if read_knobs(file) is .Some(text) { s.stage.presenter.tune(mut s.app.game, text) }
+        if read_knobs(file) is .Some(text) { s.app.game.turn_knobs(text) }
         s.next_look = now + TUNE_PACE
     }
     if s.must_face && s.app.game.on_foot {
@@ -66,9 +67,10 @@ pub fn Session.frame(mut s: Session) -> bool needs { platform.Gpu, std.sys.Fs, s
         s.app.face(s.args)?
     }
     if s.stage.debug_parts { s.stage.prepare_parts(s.app.game)? }
-    s.stage.studio.follow(s.stage.ctx, mut s.stage.presenter.art, s.app.game)?
-    s.stage.studio.work(mut s.stage.ctx, mut s.stage.presenter.art, s.app.game.world, BAKE_BUDGET)?
+    s.stage.studio.follow(mut s.stage.ctx, mut s.stage.presenter.art, s.app.game)?
+    if s.app.may_bake() { s.stage.studio.work(mut s.stage.ctx, mut s.stage.presenter.art, s.app.game.world, BAKE_BUDGET)? }
     s.stage.play(mut s.app, dt, true)?
+    s.stage.ctx.check()?
     s.stage.ctx.swap_buffers()?
     !s.app.wants_quit
 }

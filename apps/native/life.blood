@@ -10,8 +10,6 @@ pub struct Life {
     pub sails: Vec<(f32, f32)> = []
     pub herds: herds.Herds = herds.Herds.new()
     pub fx: fx.Fx = fx.Fx.new()
-    /// Share of a dig's work before what it finds shows.
-    pub reveal: f32 = digs.REVEAL
 }
 
 /// Forgets what moved in the last world.
@@ -28,6 +26,7 @@ pub fn Life.advance(mut l: Life, g: Game, art: Art) {
     l.sails.truncate(n)
     l.sails.reserve(n - l.sails.len())
     while l.sails.len() < n { l.sails.push((STILL_SAILS, 0.0)) }
+    l.fx.smoke = g.knobs.smoke
     if g.real_step <= 0.0 { return }
     let dt = std.f32.min(g.real_step, 0.1)
     for i in 0..n {
@@ -69,12 +68,13 @@ priv fn herd_source(g: Game, art: Art, b: sim.Building) -> Option<herds.Source> 
     .Some(herds.Source { donkey: b.kind == .DonkeyBreeder, pens: m.facts.pens.clone(), flag, staffed: b.staffed, progress, waiting: b.output.len() })
 }
 
-/// Which pose of its model a finished building shows, as `BakedSprite.frame_index` takes it.
-pub fn Life.phase(l: Life, i: u64, b: sim.Building) -> f32 {
+/// Which pose of its model a finished building shows, as `BakedSprite.frame_index` takes it. A dig
+/// shows its find after the share `reveal` of its work.
+pub fn Life.phase(l: Life, i: u64, b: sim.Building, reveal: f32) -> f32 {
     match b.kind {
         .Well => live3d.well_phase(b.work_timer)
         .Bakery => live3d.bakery_phase(b.stock.at(.Flour))
-        .DigSite => digs.phase(b, l.reveal)
+        .DigSite => digs.phase(b, reveal)
         _ => if i < l.sails.len() { l.sails[i].0 } else { STILL_SAILS }
     }
 }

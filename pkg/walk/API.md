@@ -19,9 +19,9 @@ All files use `namespace walk`. The package needs no host or GPU capabilities. F
 - Draw a full-screen clip-space quad with `SKY_VERTEX`, `SKY_FRAGMENT`, the light phase and `horizon(pitch)`. Building shadow atlases use `shade_mesh`, `shade_bank`, `SHADE_VERTEX` and `shade_fragment()` with alpha blending. Use the atlas half extent for both receivers.
 - `folk(world, herd, view, ware, visible)` takes a cache lookup for `WareSprite.new(image)` and a visibility predicate. Draw ground patches at `gaps`, then `contacts.mesh` with `CONTACT_VERTEX`, `CONTACT_FRAGMENT`, `BlendMode.Contact`, depth tested with writes masked. `Contacts.add` accepts extra static footprints. Draw `draws` in order with the identified texture and `Mesh.quad`. The settler and animal textures are the existing walk atlases.
 
-## Scene lifecycle for quad, ECS and native
+## Scene lifecycle
 
-The scene owns CPU caches and animation state. Each frontend owns its device, textures, viewport and render pass. The same calls work in a headless test.
+The scene owns CPU caches and animation state. The frontend owns its device, textures, viewport and render pass. The same calls work in a headless test.
 
 ```blood
 let regions = world.regions()
@@ -47,7 +47,7 @@ for d in frame.draws {
 - Construct once per world. After loading a save, check `s.fits(world)` against the seed, dimensions, HQ position and size, terrain and elevations. Recreate the scene and drop frontend upload caches on a mismatch. Reset animation state when switching sessions. All IDs are local to the scene.
 - `s.sync(world)` synchronizes the layout and updates `s.obstacles` for input and picking. Both `advance` and `frame` call it. Buildings use measured full heights and construction progress. The scene measures the six crag shapes for each of the four cuts. Query the warmed result with `s.obstacles.rock(amount)`, or compute one cut with `measured_rock_extent(amount)`. The original `rock_extent(variants)` still accepts geometry.
 - Call `s.advance(world, real_seconds, game_seconds)` once per animation update. Use zero deltas while paused. The mill uses speed-adjusted game time. Other machinery, `s.herd` and `s.effects` use real time capped at 0.1 seconds. Call `frame` as many times as needed for a still. It reads the simulation and warms caches without ticking the world or advancing animation.
-- `FrameInput.size` is the positive viewport width and height in pixels. Supply the interpolated fraction of the current simulation tick in `alpha`, the animation clock in `seconds` for work poses and flags, and optional `contact_alpha` and `contact_size` (defaults 0.31 and 1). The default preview is inspection. Use `Preview { tool: .Build(.Well), hover: .Some(node) }`, `.Flag` or `.Road` with an optional `road_start`. Hover and road starts are map node IDs.
+- `FrameInput.size` is the positive viewport width and height in pixels. Supply the interpolated fraction of the current simulation tick in `alpha`, the animation clock in `seconds` for work poses and flags, and optional `contact_alpha`, `contact_size` and `dig_reveal` (defaults 0.31, 1 and 0.75). `s.frame_tuned(world, pose, input, knob)` also takes a prefix/name lookup for the live settings of ruins and portals. `s.effects.smoke` holds those of smoke, and `s.set_dig_depth(depth)` bakes the digs again in place. When it returns true, drop the scene's uploaded models and shades. The default preview is inspection. Use `Preview { tool: .Build(.Well), hover: .Some(node) }`, `.Flag` or `.Road` with an optional `road_start`. Hover and road starts are map node IDs.
 - The initial scene build synchronously bakes placed building kinds, including sunlight atlases and work poses. New building kinds, visible yard clusters, nature and resident sprites are cached on first use. Budget for this on loading screens. Repeated extraction reuses these buffers. `layout_signature` tracks occupancy, site completion, flags, paths and road upgrades. A change replaces layout meshes and increments `s.revision`. Ordinary ticks, growing plants and partial construction progress leave the layout alone.
 
 ### Incremental loading
@@ -59,7 +59,7 @@ For a scene, keep `WalkScene.start_build(world, regions)` across frames. The bui
 ```blood
 let start = Clock.now_ns()
 while !b.step(1024) {
-    if Clock.now_ns() - start >= 6_000_000 { return }
+    if Clock.now_ns() - start >= 13_000_000 { return }
 }
 let scene = walk.SceneBuild.finish(move b)
 scene.sync(world)
@@ -94,7 +94,7 @@ Use `s.mesh(frame, d.mesh_id)` to borrow any of the three without copying. A fra
 
 ### Landmarks and digs
 
-`s.frame(world, pose, input)` includes all visible landmarks, seals, portals and digs. Quad, ECS and native can submit the same ordered list without a landmark callback. The animation clock is `input.seconds`. Use the same time for repeated stills.
+`s.frame(world, pose, input)` includes all visible landmarks, seals, portals and digs. The frontend can submit this ordered list without a landmark callback. The animation clock is `input.seconds`. Use the same time for repeated stills.
 
 - `place(map, ruin)` and its existing alias `ruin_place` give the base and absolute yaw in radians. `map_turn(map, ruin)` gives the extra turn relative to `MODEL_YAW` for the map bake. The harbour faces its water. `ruin_reach(kind)` bounds the visibility and picking tests. Entering on the shrine's centre aims at the doorway from the track axis when clear, with a 16° upward pitch.
 - The scene fits each stone body to terrain, keys it by node, kind, variant and optional dig site, and uploads each floating piece once. Ruin draws carry the landmark centre in `node`. Use scenery lighting, the supplied `aloft` flag and front culling for ink. Halos, mist and portal glows arrive in the shared sorted Effects pass. Preserve the supplied particle order even when brush textures change.
@@ -139,7 +139,7 @@ let targets = player.travel_targets_json(world, s.obstacles, viewport, ui_scale)
 - `herd_ground(donkey)` returns two pens and the gate direction scaled to the flag in herd coordinates. `herd_source(building)` supplies the production-dependent herd input. `animal_mesh(kind, frame)` gives live3d geometry. `animal_cell(kind, frame, row)` gives packed RGB inks with zero transparent. `animal_atlas()` returns the complete RGBA8 sheet for offline use. The normal frame only references the atlas.
 - `s.portrait(world, kind, azimuth, size, mode)` returns an optional frame for `.Lineup(aloft)` or `.Turntable`. In a dedicated comparison scene, `s.models.prepare_parts(kind, s.hq_size)` assigns part colours before lighting. `s.animal_portrait(kind, pose, azimuth, size, tick, sculpt)` selects the 3D sculpt or sprite. `s.grove(mode, size, seconds)` supports Eye, Map, Trees, Stones, Close and Fields with against and close flags. Angles are radians. The caller sets the viewport and clears the background.
 
-- For the native landmark lineup, `s.ruin_portrait(kind, azimuth, elevation, fovy, size, seconds)` uses radians for both angles and degrees for the vertical field of view. `s.ruin_ortho(kind, ppu, anchor, size, mask, seconds)` takes pixels per unit and a top-left pixel anchor. A mask omits glow, vapour and water. `s.portal_portrait(art, angle, elevation, size)` uses degrees for both angles. All three return a `WalkFrame` with haze disabled and separate flat-ground models.
+- For the native landmark lineup, `s.ruin_portrait(kind, azimuth, elevation, fovy, size, seconds, knob)` uses radians for both angles and degrees for the vertical field of view. `s.ruin_ortho(kind, ppu, anchor, size, mask, seconds, knob)` takes pixels per unit and a top-left pixel anchor. A mask omits glow, vapour and water. `s.portal_portrait(art, angle, elevation, size, knob)` uses degrees for both angles. Pass `live3d.ruin_knob` as `knob` for the committed settings. All three return a `WalkFrame` with haze disabled and separate flat-ground models.
 
 ### Scripted checks
 
@@ -147,4 +147,4 @@ Run each on a fresh `sim.World.new(7)`. These assertion-based scenarios exercise
 
 - `smoke(mut world)` walks, verifies orientation and off-centre picking, places and connects a well, waits for completion and adjusts stock targets.
 - `dig_smoke(mut world)` discovers a visible ruin, connects its dig, completes tier one, discovers another by proximity and posts tier two. `portal_test(mut world)` is the same as `dig_smoke(mut world, true)`. It selects the distant reachable ruin, checks the dormant and unlocked markers, aim, menu cancellation, row clicks, JSON, both landings and the 600-tick cooldown.
-- The result is a `SmokeRun` with site, gate, optional ruin and ordered steps. Use `smoke_with(mut world, visit)` or `dig_smoke_with(mut world, travel, visit)` to observe each live checkpoint through `visit(world, step)`. A `SmokeStep` gives the stage name, tick, pose, placement preview, map-view flag, target node and optional `travel_from`. Restore that field on the player to reproduce the menu at a checkpoint. Use `bill_frames(world, run, visit)` after the non-travel dig to inspect the two partial bills on a copy.
+- The result is a `SmokeRun` with site, gate, optional ruin and ordered steps. Use `smoke_with(mut world, visit)` or `dig_smoke_with(mut world, travel, visit)` to observe each live checkpoint through `visit(world, step)`. A `SmokeStep` gives the stage name, tick, pose, placement preview, map-view flag, target node, the open `panel`, and optional `travel_from`, `found` and `notice`. Restore those three on the player to reproduce the menu and banners at a checkpoint. `run.end` is one more step for the state the script leaves behind, which no visit reports. `smoke_through` and `dig_smoke_through` also take `press(mut world, button)`, called for every button of the stock and dig panels. The native frontend clicks its own there. The other forms use `press_directly`. Use `bill_frames(world, run, visit)` after the non-travel dig to inspect the two partial bills on a copy.

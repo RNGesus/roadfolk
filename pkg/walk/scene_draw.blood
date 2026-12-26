@@ -9,11 +9,11 @@ priv fn columns(m: math.Mat4) -> [f32; 16] {
     ]
 }
 
-priv fn building_phase(b: sim.Building, angle: f32) -> f32 {
+priv fn building_phase(b: sim.Building, angle: f32, reveal: f32) -> f32 {
     match b.kind {
         .Well => live3d.well_phase(b.work_timer)
         .Bakery => live3d.bakery_phase(b.stock.at(.Flour))
-        .DigSite => live3d.dig_phase(if b.dig is .Some(dig) { dig.tier } else { 1 }, digs.stage_of(b))
+        .DigSite => live3d.dig_phase(if b.dig is .Some(dig) { dig.tier } else { 1 }, digs.stage_of(b, reveal))
         _ => angle
     }
 }
@@ -63,7 +63,7 @@ priv fn shadow(mut f: WalkFrame, pass: Pass, map: sim.Map, at: math.Vec3, node: 
     f.draws.push(InstanceParams { pass, mesh_id, surface: .Shadow(id), blend: .Alpha, depth_write: false, node: .Some(node) })
 }
 
-priv fn draw_sites(mut f: WalkFrame, world: sim.World, mut s: WalkScene, mut dots: Vec<Dot>) {
+priv fn draw_sites(mut f: WalkFrame, world: sim.World, mut s: WalkScene, reveal: f32, mut dots: Vec<Dot>) {
     let map = world.map
     for i in 0..world.buildings.len() {
         let b = world.buildings[i]
@@ -77,7 +77,7 @@ priv fn draw_sites(mut f: WalkFrame, world: sim.World, mut s: WalkScene, mut dot
         let a = s.models.buildings[id].1
         let half = live3d.footprint_half(b.size_on(map))
         let whole = b.is_active() || b.kind == .DigSite
-        let angle: f32 = if whole { building_phase(b, s.sails[i].0) } else { 0.0 }
+        let angle: f32 = if whole { building_phase(b, s.sails[i].0, reveal) } else { 0.0 }
         let transform = model_at(p, MODEL_YAW)
         let c = sunlight.condition(world, b)
         let d = InstanceParams { pass: .Buildings, mesh_id: a.at(angle), node: .Some(node), model: transform, lighting: .Building, condition: c }
@@ -208,13 +208,23 @@ priv fn actors(mut f: WalkFrame, s: WalkScene, world: sim.World, input: FrameInp
 }
 
 pub fn WalkScene.frame(mut s: WalkScene, world: sim.World, pose: WalkPose, input: FrameInput) -> WalkFrame {
-    s.frame_with(world, pose, input, { _, _, _ => () })
+    s.frame_tuned(world, pose, input, live3d.ruin_knob)
+}
+
+/// `knob` looks up the ruins' and portals' settings in assets/tune.txt by prefix and name.
+pub fn WalkScene.frame_tuned(mut s: WalkScene, world: sim.World, pose: WalkPose, input: FrameInput, knob: (str, str) -> f32) -> WalkFrame {
+    s.compose(world, pose, input, { _, _, _ => () }, knob)
 }
 
 /// Extra draws between the built-in ruins and portals. Enqueue any
 /// translucent dots here for the shared back-to-front sort.
 pub fn WalkScene.frame_with(mut s: WalkScene, world: sim.World, pose: WalkPose, input: FrameInput,
                             landmarks: (mut Models, mut WalkFrame, mut Vec<Dot>) -> ()) -> WalkFrame {
+    s.compose(world, pose, input, landmarks, live3d.ruin_knob)
+}
+
+priv fn WalkScene.compose(mut s: WalkScene, world: sim.World, pose: WalkPose, input: FrameInput,
+                          landmarks: (mut Models, mut WalkFrame, mut Vec<Dot>) -> (), knob: (str, str) -> f32) -> WalkFrame {
     s.sync(world)
     let camera = pose.camera(world.map, input.size)
     let light = sunlight.Light.at(world.tick)
@@ -234,12 +244,12 @@ pub fn WalkScene.frame_with(mut s: WalkScene, world: sim.World, pose: WalkPose, 
     for (at, id) in s.layout.tracks {
         if f.visible(at) { f.draws.push(InstanceParams { pass: .Roads, mesh_id: id }) }
     }
-    draw_sites(mut f, world, mut s, mut dots)
+    draw_sites(mut f, world, mut s, input.dig_reveal, mut dots)
     draw_yards(mut f, world, s.layout, mut s.models)
     draw_scenery(mut f, world.map, s.layout, s.palette, s.obstacles, mut s.models, input.seconds)
-    draw_ruins(mut f, world, mut s.models, input.seconds, mut dots)
+    draw_ruins(mut f, world, mut s.models, input.seconds, mut dots, knob)
     landmarks(mut s.models, mut f, mut dots)
-    draw_portals(mut f, world, mut s.models, mut dots)
+    draw_portals(mut f, world, mut s.models, mut dots, knob)
     actors(mut f, s, world, input, pose)
     placement(mut f, world, input.preview, mut s.models)
     draw_dots(mut f, mut dots)

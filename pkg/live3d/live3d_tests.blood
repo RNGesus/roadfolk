@@ -1312,3 +1312,44 @@ test "inspection sheets filter in bake order, wrap and preserve every dig and fi
     let (kinds, portals) = ruin_lineup(["Watchtower", "ring", "portal"])
     assert kinds == [.Watchtower, .StoneRing] && portals == [.Arch, .Oval, .Dormant]
 }
+
+priv fn twice(prefix: str, name: str) -> f32 { ruin_knob(prefix, name) * (if name is "alpha" | "glow" | "rim-glow" { 2.0 } else { 1.0 }) }
+
+test "knobs: vapour, halos and portal light follow the lookup they are given" {
+    let frame = math.Mat4.IDENTITY
+    let eye = math.Vec3.Y.scale(100.0)
+    for kind in sim.RUIN_KINDS {
+        let m = ruin_model(kind, 0)
+        let plain = m.dots(frame, 1.75, eye, math.Vec3.Y, math.Vec3.X, true)
+        let same = m.dots_with(frame, 1.75, eye, math.Vec3.Y, math.Vec3.X, true, ruin_knob)
+        let bright = m.dots_with(frame, 1.75, eye, math.Vec3.Y, math.Vec3.X, true, twice)
+        assert plain.len() == same.len() && plain.len() == bright.len()
+        for i in 0..plain.len() { assert plain[i].color == same[i].color && plain[i].at == bright[i].at }
+        assert (for i in 0..plain.len() { if bright[i].color.w > plain[i].color.w * 1.5 { break true } } else { false })
+        let (_, _, fx) = ruin_for_map(kind, 0, 0.0)
+        let (behind, front) = fx.dots(1.75, 1.0)
+        let (halo, cloud) = fx.dots_with(1.75, 1.0, twice)
+        assert (for i in 0..front.len() { if cloud[i].color.w > front[i].color.w { break true } } else { false })
+        assert behind.len() == halo.len()
+    }
+    let light = PortalArt.Oval.glow(frame, eye, math.Vec3.ZERO)
+    let rim = PortalArt.Oval.glow_with(frame, eye, math.Vec3.ZERO, twice)
+    let gem = PortalArt.Oval.glow_with(frame, eye, math.Vec3.ZERO, { p, n => if n == "crystal-glow" { 0.6 } else { ruin_knob(p, n) } })
+    assert light[128].color.w == 0.30 && rim[128].color.w == 0.30 && gem[128].color.w == 0.6
+    assert (rim[5].color.w - 2.0 * light[5].color.w).abs() < 0.00001 && gem[5].color.w == light[5].color.w
+}
+
+test "knobs: a deeper dig lowers the floor of every pose that shows one" {
+    let .Some(plain) = building_model(.DigSite, .Large) else { fail std.NotFound {} }
+    let .Some(deep) = model(.DigSite, .Large, 0.82) else { fail std.NotFound {} }
+    assert deep.poses.len() == plain.poses.len()
+    // Vertices of the pavement: many at one depth, and next to none at the other's.
+    let at: fn(Geo, f32) -> u64 = { g, depth =>
+        let n: u64 = 0
+        for v in g.vertices { if v.z == DIG_SOIL - depth { n += 1 } }
+        n
+    }
+    assert at(plain.geo, DIG_DEPTH) > 100 && at(plain.geo, 0.82) < 10
+    assert at(deep.geo, 0.82) > 100 && at(deep.geo, DIG_DEPTH) < 10
+    assert dig().geo.vertices.len() == plain.geo.vertices.len()
+}
