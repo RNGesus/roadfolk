@@ -18,6 +18,13 @@ priv layer TabSaves(writable: bool): native.SaveStore needs { page.Bridge } {
     fn is_writable() -> bool { writable }
 }
 
+/// What the page shows.
+priv enum Show {
+    Game(native.Session)
+    /// `?lineup`: the models beside their paintings.
+    Review(native.ReviewSession)
+}
+
 priv struct Tab {
     /// See `page.new_files`.
     files: u64
@@ -25,7 +32,7 @@ priv struct Tab {
     start: i64 = 0
     /// Somebody plays here, so saves and options are theirs to change.
     is_play: bool = false
-    session: Option<native.Session> = .None
+    show: Option<Show> = .None
     observer: page.Observer = page.Observer.new()
 }
 
@@ -41,18 +48,21 @@ pub fn asset(id: u64, name: [u8], data: [u8]) -> i32 {
 }
 
 /// Options that make no sense are left out, as in the Rust game's browser build.
-priv fn open_session(mut tab: Tab, width: u32, height: u32, dpi: f32, argv: [u8]) -> Option<native.Session> needs { page.Bridge, platform.Gpu, std.tasks.Tasks } {
+priv fn open_show(mut tab: Tab, width: u32, height: u32, dpi: f32, argv: [u8]) -> Option<Show> needs { page.Bridge, platform.Gpu, std.tasks.Tasks } {
     let args = contracts.parse_args(page.arguments(argv)).args
-    tab.is_play = args.mode() == .Play
+    // A page has no folder for `--walk-lineup` to write to.
+    let is_review = args.lineup && args.walk_lineup.is_none()
+    tab.is_play = args.mode() == .Play && !is_review
     provide { page.PageFs(tab.files), std.sys.Env.Fixed(page.variables(dpi)), TabClock(tab.start), TabSaves(tab.is_play) } {
         args.width = width
         args.height = height
         args.allow_software = true
         let is_capture = args.mode() is .Screenshot | .Bench
         try {
+            if is_review { return .Some(.Review(native.ReviewSession.open(move args)?)) }
             let session = native.Session.open(move args, true)?
             if is_capture { session.finish_loading()? }
-            .Some(session)
+            .Some(.Game(session))
         } catch { platform.Error { .. } | assets.Error { .. } | std.sys.IoError { .. } | native.BadScene { .. } => .None }
     }
 }
@@ -63,27 +73,40 @@ pub fn open(id: u64, width: u32, height: u32, dpi: f32, argv: [u8]) -> i32 {
     provide { page.Bridge, platform.Gpu, std.tasks.PoolTasks } {
         if page.complete_files(tab.files) {
             tab.start = page.epoch_ns() - platform.now_ns().to_i64()
-            tab.session = open_session(mut tab, width, height, dpi, argv)
+            tab.show = open_show(mut tab, width, height, dpi, argv)
         }
     }
-    let is_open = tab.session.is_some()
+    let is_open = tab.show.is_some()
     std.hot.box_put(id, move tab)
     if is_open { 1 } else { 0 }
 }
 
 /// What `roadfolk_frame` returns: 1 to go on, 0 once the player has left the game, -1 for an error.
 priv fn turn(mut tab: Tab, now: u64) -> i32 needs { page.Bridge, platform.Gpu, std.tasks.Tasks } {
-    let .Some(session) = std.mem.take(mut tab.session) else { return -1 }
-    let result = provide { page.PageFs(tab.files), TabClock(tab.start), TabSaves(tab.is_play) } {
-        // The game's own clipboard stays empty, so that Ctrl+V doesn't paste a second time.
-        page.paste_into(mut session.app.menu)
-        let turned: i32 = try { if session.frame()? { 1 } else { 0 } } catch { platform.Error { .. } | assets.Error { .. } | native.BadScene { .. } => -1 }
-        page.copy_from(mut session.app.clipboard)
-        if page.is_observed() { tab.observer.watch(sight(session), now) { at => session.app.menu.page.is_none() && native.is_over_hud(session.app.game, at) } }
-        turned
+    let .Some(show) = std.mem.take(mut tab.show) else { return -1 }
+    provide { page.PageFs(tab.files), TabClock(tab.start), TabSaves(tab.is_play) } {
+        match move show {
+            .Game(session) => {
+                let turned = turn_game(mut session, mut tab.observer, now)
+                tab.show = .Some(.Game(session))
+                turned
+            }
+            .Review(review) => {
+                let turned: i32 = try { if review.frame()? { 1 } else { 0 } } catch { platform.Error { .. } => -1 }
+                tab.show = .Some(.Review(review))
+                turned
+            }
+        }
     }
-    tab.session = .Some(session)
-    result
+}
+
+priv fn turn_game(mut session: native.Session, mut observer: page.Observer, now: u64) -> i32 needs { page.Bridge, platform.Gpu, std.tasks.Tasks, std.sys.Fs, native.Clock, native.SaveStore } {
+    // This is all that Ctrl+V does here: `native.Clipboard.Window` finds nothing in a browser.
+    page.paste_into(mut session.app.menu)
+    let turned: i32 = try { if session.frame()? { 1 } else { 0 } } catch { platform.Error { .. } | assets.Error { .. } | native.BadScene { .. } => -1 }
+    page.copy_from(mut session.app.clipboard)
+    if page.is_observed() { observer.watch(sight(session), now) { at => session.app.menu.page.is_none() && native.is_over_hud(session.app.game, at) } }
+    turned
 }
 
 /// The game as the observer sees it.
@@ -149,7 +172,13 @@ pub fn event(_id: u64, _kind: u32, _code: u32, _x: f32, _y: f32) {}
 @export("roadfolk_close")
 pub fn close(id: u64) {
     let .Some(tab) = std.hot.try_box_into_inner<Tab>(id) else { return }
-    let Tab { files, session, .. } = tab
+    let Tab { files, show, .. } = tab
     page.drop_files(files)
-    provide { platform.Gpu } { if session is .Some(s) { s.close() } }
+    provide { platform.Gpu } {
+        let .Some(open) = show else { return }
+        match move open {
+            .Game(session) => session.close()
+            .Review(review) => review.close()
+        }
+    }
 }

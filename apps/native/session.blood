@@ -54,7 +54,7 @@ pub fn Session.finish_loading(mut s: Session) needs { platform.Gpu, std.tasks.Ta
 pub fn Session.frame(mut s: Session) -> bool needs { platform.Gpu, std.sys.Fs, std.tasks.Tasks, Clock, SaveStore } fails { platform.Error, assets.Error, BadScene } {
     s.events.clear()
     s.stage.ctx.poll_events(mut s.events)
-    for e in s.events { s.app.handle(e) }
+    provide { Clipboard.Window(s.stage.ctx) } { for e in s.events { s.app.handle(e) } }
     let now = Clock.now_ns()
     let dt = s.fixed_dt ?? (now - s.last).to_f64() / 1_000_000_000.0
     s.last = now

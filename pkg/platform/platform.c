@@ -13,6 +13,7 @@
 #include <X11/Xresource.h>
 #include <X11/Xutil.h>
 #include <X11/keysym.h>
+#include <poll.h>
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -82,6 +83,9 @@ typedef struct {
     Display *x11;
     Window window;
     Atom wm_delete;
+    Atom atom_clipboard, atom_utf8, atom_targets, atom_incr, atom_pasted;
+    char *clipboard; // What rf_clipboard_set offers other programs.
+    size_t clipboard_len;
     Colormap colormap;
     int width, height;
     float dpi;
@@ -297,6 +301,7 @@ void rf_close(void) {
         if (g.colormap) XFreeColormap(g.x11, g.colormap);
         XCloseDisplay(g.x11);
     }
+    free(g.clipboard);
     free(g.targets.items);
     free(g.vertex_buffers.items);
     free(g.index_buffers.items);
@@ -452,9 +457,14 @@ int32_t rf_init_window(const char *title, size_t title_len, uint32_t width, uint
                              visual.visual, CWColormap | CWEventMask | CWBorderPixel, &attributes);
     g.wm_delete = XInternAtom(g.x11, "WM_DELETE_WINDOW", False);
     XSetWMProtocols(g.x11, g.window, &g.wm_delete, 1);
+    g.atom_clipboard = XInternAtom(g.x11, "CLIPBOARD", False);
+    g.atom_utf8 = XInternAtom(g.x11, "UTF8_STRING", False);
+    g.atom_targets = XInternAtom(g.x11, "TARGETS", False);
+    g.atom_incr = XInternAtom(g.x11, "INCR", False);
+    g.atom_pasted = XInternAtom(g.x11, "ROADFOLK_CLIPBOARD", False);
     // _NET_WM_NAME carries UTF-8; WM_NAME is the fallback older window managers read.
     XChangeProperty(g.x11, g.window, XInternAtom(g.x11, "_NET_WM_NAME", False),
-                    XInternAtom(g.x11, "UTF8_STRING", False), 8, PropModeReplace,
+                    g.atom_utf8, 8, PropModeReplace,
                     (const unsigned char *)title, (int)title_len);
     XChangeProperty(g.x11, g.window, XA_WM_NAME, XA_STRING, 8, PropModeReplace,
                     (const unsigned char *)title, (int)title_len);
@@ -624,6 +634,38 @@ static void on_button(XButtonEvent *e, int down) {
     }
 }
 
+// The program that asked may be gone by now, and Xlib's own handler would end ours for it.
+static int ignore_x11_error(Display *x11, XErrorEvent *e) { (void)x11; (void)e; return 0; }
+
+// Hands the copied text to a program that wants to paste it, or tells it that there is none.
+static void on_selection_request(const XSelectionRequestEvent *ask) {
+    // Older programs name no property and expect the answer under the target's name.
+    Atom property = ask->property ? ask->property : ask->target;
+    XEvent answer = {.xselection = {
+        .type = SelectionNotify, .requestor = ask->requestor, .selection = ask->selection,
+        .target = ask->target, .property = None, .time = ask->time,
+    }};
+    XSync(g.x11, False); // Errors of earlier requests still belong to the usual handler.
+    XErrorHandler usual = XSetErrorHandler(ignore_x11_error);
+    // One request has to hold all of it: longer texts would need the INCR protocol.
+    int fits = g.clipboard && g.clipboard_len + 64 <= 4 * (size_t)XMaxRequestSize(g.x11);
+    if (ask->selection == g.atom_clipboard && fits) {
+        if (ask->target == g.atom_targets) {
+            const Atom targets[] = {g.atom_targets, g.atom_utf8, XA_STRING};
+            XChangeProperty(g.x11, ask->requestor, property, XA_ATOM, 32, PropModeReplace,
+                            (const unsigned char *)targets, 3);
+            answer.xselection.property = property;
+        } else if (ask->target == g.atom_utf8 || ask->target == XA_STRING) {
+            XChangeProperty(g.x11, ask->requestor, property, ask->target, 8, PropModeReplace,
+                            (const unsigned char *)g.clipboard, (int)g.clipboard_len);
+            answer.xselection.property = property;
+        }
+    }
+    XSendEvent(g.x11, ask->requestor, False, NoEventMask, &answer);
+    XSync(g.x11, False);
+    XSetErrorHandler(usual);
+}
+
 static void pump_x11(void) {
     // One X event makes at most 128 of ours (every held key released), so nothing is dropped.
     while (g.event_len + 128 <= EVENT_CAPACITY && XPending(g.x11)) {
@@ -651,6 +693,7 @@ static void pump_x11(void) {
         case ClientMessage:
             if ((Atom)e.xclient.data.l[0] == g.wm_delete) push_event(EV_CLOSE, 0, 0.f, 0.f);
             break;
+        case SelectionRequest: on_selection_request(&e.xselectionrequest); break;
         }
     }
 }
@@ -665,6 +708,81 @@ size_t rf_poll_events(RfEvent *out, size_t cap) {
         g.event_len--;
     }
     return n;
+}
+
+// ---------------------------------------------------------------- Clipboard
+
+enum { CLIPBOARD_WAIT_MS = 250 };
+
+// Offers UTF-8 text to other programs until one of them copies something, or the window closes.
+void rf_clipboard_set(const char *text, size_t len) {
+    if (!g.window) return;
+    char *kept = malloc(len + 1);
+    if (!kept) return;
+    if (len) memcpy(kept, text, len);
+    free(g.clipboard);
+    g.clipboard = kept;
+    g.clipboard_len = len;
+    XSetSelectionOwner(g.x11, g.atom_clipboard, g.window, CurrentTime);
+    XFlush(g.x11);
+}
+
+// Takes the answer to XConvertSelection out of the queue and leaves all other events in it.
+// False if none has come by `deadline`.
+static int await_selection(XEvent *e, uint64_t deadline) {
+    while (!XCheckTypedWindowEvent(g.x11, g.window, SelectionNotify, e)) {
+        if (rf_now_ns() >= deadline) return 0;
+        struct pollfd fd = {.fd = ConnectionNumber(g.x11), .events = POLLIN};
+        poll(&fd, 1, 5);
+    }
+    return 1;
+}
+
+// Copies the clipboard's text into `out` as UTF-8, no more than `cap` bytes of it, and returns how
+// many. -1 without a window, without text, or if the program that has it doesn't answer in time.
+int32_t rf_clipboard_get(char *out, size_t cap) {
+    if (!g.window || !cap) return -1;
+    if (cap > INT32_MAX) cap = INT32_MAX;
+    Window owner = XGetSelectionOwner(g.x11, g.atom_clipboard);
+    if (owner == None) return -1;
+    if (owner == g.window) {
+        size_t n = g.clipboard_len < cap ? g.clipboard_len : cap;
+        if (n) memcpy(out, g.clipboard, n);
+        return n ? (int32_t)n : -1;
+    }
+    uint64_t deadline = rf_now_ns() + CLIPBOARD_WAIT_MS * (uint64_t)1000000;
+    const Atom targets[] = {g.atom_utf8, XA_STRING};
+    for (int i = 0; i < 2; i++) {
+        XEvent e;
+        // An answer that came too late for the last call isn't one to this.
+        while (XCheckTypedWindowEvent(g.x11, g.window, SelectionNotify, &e)) {}
+        XDeleteProperty(g.x11, g.window, g.atom_pasted);
+        XConvertSelection(g.x11, g.atom_clipboard, targets[i], g.atom_pasted, g.window, CurrentTime);
+        if (!await_selection(&e, deadline)) return -1;
+        if (e.xselection.property == None) continue; // Not in this format.
+        Atom type = None;
+        int format = 0;
+        unsigned long count = 0, left = 0;
+        unsigned char *data = NULL;
+        int read = XGetWindowProperty(g.x11, g.window, g.atom_pasted, 0, (long)((cap + 3) / 4), False,
+                                      AnyPropertyType, &type, &format, &count, &left, &data);
+        XDeleteProperty(g.x11, g.window, g.atom_pasted);
+        size_t n = 0;
+        // INCR announces a text too long for one piece, which is none for a text field.
+        if (read == Success && data && format == 8 && type != g.atom_incr) {
+            for (size_t k = 0; k < count; k++) {
+                uint8_t c = data[k];
+                // STRING is Latin-1.
+                int wide = targets[i] == XA_STRING && c >= 0x80;
+                if (n + 1 + (size_t)wide > cap) break;
+                if (wide) out[n++] = (char)(0xC0 | c >> 6);
+                out[n++] = (char)(wide ? 0x80 | (c & 0x3F) : c);
+            }
+        }
+        if (data) XFree(data);
+        return n ? (int32_t)n : -1;
+    }
+    return -1;
 }
 
 // ---------------------------------------------------------------- Shaders

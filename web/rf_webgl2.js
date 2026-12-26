@@ -580,6 +580,9 @@ export function createPlatform(canvas, mem) {
     rf_set_vsync(_on) { /* requestAnimationFrame owns presentation timing. */ },
     rf_finish() { gl?.finish(); },
     rf_poll_events: poll,
+    // bridge.js copies and pastes. A page can't read the clipboard while a frame waits for it.
+    rf_clipboard_set(_text, _len) {},
+    rf_clipboard_get: (_out, _cap) => -1,
 
     rf_shader_create: shaderCreate,
     rf_shader_use: use,

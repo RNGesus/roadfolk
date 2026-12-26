@@ -35,7 +35,10 @@ in JavaScript, including opaque handles whose high bit is set.
 | `roadfolk_close(id: u64)` | Close the context and release the handle, including after a rejected asset or open. |
 
 Asset names are UTF-8 paths in order, `assets/walk-settlers.png`, `assets/walk-animals.png`,
-`assets/wares.png`, `assets/tune.txt`. The argv slice holds UTF-8 strings separated by
+`assets/wares.png`, `assets/tune.txt`. With `?lineup` the host also sends the paintings that the
+sheet shows, `assets/buildings/sprites/illustrated/*.png`: those of `kinds` (all buildings without it)
+or of `nature`, and none for `animals` or `kinds=DigSite`. One that can't be fetched is left out, and
+the sheet says so. The argv slice holds UTF-8 strings separated by
 NUL bytes with no trailing NUL or executable name. An empty slice means no arguments.
 The host strips `variant` and `agent` and translates `walk=1` to the bare flag `--walk`.
 All borrowed slices expire when the export returns.
@@ -55,7 +58,9 @@ operation returns 1 for a successful copy or 0 for missing data or insufficient 
   with `roadfolk/` in localStorage. Values are base64.
 - `rf_web_storage_write(key: [u8], data: [u8]) -> i32` and
   `rf_web_storage_remove(key: [u8]) -> i32` return 1 on success.
-- `rf_web_copy_text(text: [u8])`, `rf_web_paste_len() -> i32` (0 if empty),
+- The clipboard of `platform.Context` (`rf_clipboard_set` and `rf_clipboard_get`) is the desktop's and
+  does nothing here, as a page gets pasted text by an event.
+  `rf_web_copy_text(text: [u8])`, `rf_web_paste_len() -> i32` (0 if empty),
   `rf_web_paste_take(mut out: [u8]) -> i32` use UTF-8.
 - `rf_web_agent_enabled() -> u32`, `rf_web_agent_requests() -> u32` (read and clear
   save bit 1 and full snapshot bit 2), `rf_web_agent_focus(mut out: [i32]) -> i32`
@@ -72,4 +77,5 @@ platform and sim packages into a temporary workspace, builds the probe, checks a
 imports against both the Blood declarations and the C implementation, and exercises
 the real Wasm module with a mock GL driver. The test removes its workspace on exit.
 `web/test_game.mjs`, which it runs last, plays the whole game the same way: captures and
-benchmarks must leave `localStorage` alone, and `?tune` must reach a running game.
+benchmarks must leave `localStorage` alone, `?lineup` must show the comparison sheet with its
+paintings, and `?tune` must reach a running game and that sheet's digs.

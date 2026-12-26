@@ -31,8 +31,7 @@ pub struct App {
     priv shown: Shown = Shown {}
     /// Changes with every new chart, so that the renderer takes it.
     pub chart_revision: u32 = 0
-    /// What Ctrl+C took. It stays in the game, as `pkg/platform` has no clipboard, unless whoever runs
-    /// the game takes it from here.
+    /// What was copied last, for a page that can't be reached through `Clipboard`. Never pasted from.
     pub clipboard: str = ""
     priv erasing: bool = false
 }
@@ -141,7 +140,7 @@ priv fn App.refuse(mut app: App, why: str) {
 }
 
 /// Does what the menu decided.
-pub fn App.apply(mut app: App, move action: shell.Action) needs { SaveStore, Clock } {
+pub fn App.apply(mut app: App, move action: shell.Action) needs { SaveStore, Clock, Clipboard } {
     match move action {
         .Stay => {}
         .Start { launch } => {
@@ -166,7 +165,10 @@ pub fn App.apply(mut app: App, move action: shell.Action) needs { SaveStore, Clo
             }
         }
         .Delete { slot } => if (try SaveStore.delete(slot.key())) is .Ok(_) { app.menu.deleted(slot) } else { app.refuse("Can't delete the file") }
-        .Copy { text } => { app.clipboard = text }
+        .Copy { text } => {
+            Clipboard.write(text)
+            app.clipboard = text
+        }
         .OptionsChanged { options } => {
             app.fit_scale()
             if SaveStore.is_writable() && (try SaveStore.write(shell.OPTIONS_KEY, options.text())) is .Err(_) { app.tell("Can't keep the options: can't write to ${SaveStore.place()}", 6.0) }
@@ -181,7 +183,7 @@ pub fn App.apply(mut app: App, move action: shell.Action) needs { SaveStore, Clo
 // ------------------------------------------------------------------- input
 
 /// Hands what the player did to the game, or to the page that is open.
-pub fn App.handle(mut app: App, event: platform.Event) needs { SaveStore, Clock } {
+pub fn App.handle(mut app: App, event: platform.Event) needs { SaveStore, Clock, Clipboard } {
     app.game.note(event)
     if event is .KeyUp(.Backspace) { app.erasing = false }
     if event is .CloseRequested {
@@ -205,7 +207,7 @@ priv fn App.erase(mut app: App, key: shell.Backspace) {
     if app.menu.page is .Some(.Save) { app.menu.name.backspace(key, app.clock) }
 }
 
-priv fn App.turn_page(mut app: App, event: platform.Event) needs { SaveStore, Clock } {
+priv fn App.turn_page(mut app: App, event: platform.Event) needs { SaveStore, Clock, Clipboard } {
     let is_control = app.game.held & CONTROL != 0
     let pressed: Option<shell.Control> = .None
     match event {
@@ -216,7 +218,7 @@ priv fn App.turn_page(mut app: App, event: platform.Event) needs { SaveStore, Cl
             .Up => { pressed = .Some(.Up) }
             .Down => { pressed = .Some(.Down) }
             .C => if is_control { pressed = .Some(.CopySeed) }
-            .V => if is_control { app.type_text(app.clipboard.clone(), true) }
+            .V => if is_control && Clipboard.read() is .Some(text) { app.type_text(text, true) }
             .Backspace => {
                 app.erasing = true
                 app.erase(if is_control { .Clear } else { .Press })

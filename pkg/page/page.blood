@@ -81,10 +81,18 @@ priv fn Files.put(mut f: Files, name: str, move bytes: Vec<u8>) {
     f.files.push((name.clone(), bytes))
 }
 
-/// Copies a file. False if it is none of `NEEDED`, or empty. A second one by the same name takes the
+/// Whether the frontends read a file by that name: all of `NEEDED`, and the paintings that `--lineup`
+/// shows beside the models. The page sends only those that a sheet has.
+priv fn is_known(name: str) -> bool {
+    for known in NEEDED { if known == name { return true } }
+    for p in assets.PICTURES { if name == "assets/${p.path()}" { return true } }
+    false
+}
+
+/// Copies a file. False if nothing reads one by that name, or if it is empty. A second one by the same name takes the
 /// first's place, also while the game runs: that is how `?tune` turns its knobs.
 pub fn add_file(files: u64, name: str, bytes: [u8]) -> bool {
-    if bytes.is_empty() || !(for known in NEEDED { if known == name { break true } } else { false }) { return false }
+    if bytes.is_empty() || !is_known(name) { return false }
     std.hot.with_box_mut<Files, ()>(files) { mut f => f.put(name, bytes.to_vec()) }
     true
 }

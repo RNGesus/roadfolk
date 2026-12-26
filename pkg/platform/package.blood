@@ -6,7 +6,7 @@ Package {
     name: "platform"
     src: "."
     caps: []
-    test_caps: [.Fs, .Env, .Stdio]
+    test_caps: [.Fs, .Env, .Stdio, .Process]
     deps: [
         Dep { name: "image", source: .Blood }
     ]

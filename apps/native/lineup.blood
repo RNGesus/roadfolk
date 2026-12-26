@@ -7,6 +7,14 @@ priv struct Review {
     animals: Map<u64, Image> = Map.new()
     carrier: Image
     shirt: Option<Image> = .None
+    dig: Option<DigPlace> = .None
+}
+
+/// The models' sheet as it was before the dig went on it, after everything else. One of another depth
+/// goes back there, so that no number of them fills the sheet.
+priv struct DigPlace {
+    shelves: Shelves
+    shade_count: u64
 }
 
 priv fn illustration(item: live3d.LineupItem) -> Option<assets.Sprite> {
@@ -52,24 +60,47 @@ pub fn Stage.prepare_parts(mut st: Stage, g: Game) needs { platform.Gpu } fails 
 }
 
 priv fn Stage.bake_review(mut st: Stage, mut baker: bake.Baker, key: bake.ModelKey, debug: bool, dig_depth: f32) needs { platform.Gpu } fails { platform.Error } {
-    if st.presenter.art.has(key) { return }
+    if !st.presenter.art.has(key) { st.rebake_review(mut baker, key, debug, dig_depth)? }
+}
+
+/// Bakes a model for the sheet, in place of the last one by that key.
+priv fn Stage.rebake_review(mut st: Stage, mut baker: bake.Baker, key: bake.ModelKey, debug: bool, dig_depth: f32) needs { platform.Gpu } fails { platform.Error } {
     let sprite = baker.bake_model(mut st.ctx, review_model(key, dig_depth)?, debug)?
     if !st.studio.sheet.file_model(st.ctx, mut st.presenter.art, key, sprite)? {
         fail platform.Error { kind: .Argument, message: "model sheet full at $key" }
     }
 }
 
-priv fn Stage.prepare_sheet(mut st: Stage, sheet: live3d.Lineup, debug: bool, dig_depth: f32) -> Review needs { platform.Gpu, std.sys.Fs } fails { platform.Error, assets.Error } {
+/// Bakes the dig, which has to come last, or bakes it again for another depth.
+priv fn Stage.bake_dig(mut st: Stage, mut baker: bake.Baker, mut review: Review, debug: bool, dig_depth: f32) needs { platform.Gpu } fails { platform.Error } {
+    if review.dig is .Some(place) {
+        st.studio.sheet.shelves = place.shelves.clone()
+        st.studio.sheet.shade_count = place.shade_count
+    } else {
+        review.dig = .Some(DigPlace { shelves: st.studio.sheet.shelves.clone(), shade_count: st.studio.sheet.shade_count })
+    }
+    st.rebake_review(mut baker, .Building(.DigSite), debug, dig_depth)?
+}
+
+/// Only a picture to keep insists on every painting. On screen the sheet says which is missing.
+priv fn Stage.prepare_sheet(mut st: Stage, sheet: live3d.Lineup, args: contracts.Args, dig_depth: f32) -> Review needs { platform.Gpu, std.sys.Fs } fails { platform.Error, assets.Error } {
     let carrier = pixfolk.BakeJob.Walker { outfit: .CarrierCap, facing: 0, frame: pixfolk.STAND, carrying: false }
     let figure = carrier.bake()
     let review = Review { carrier: st.studio.file_figure(st.ctx, figure.bodies[0])? }
     if figure.shirt is .Some(shirt) { review.shirt = .Some(st.studio.file_figure(st.ctx, shirt)?) }
     let baker = bake.Baker.new(mut st.ctx)?
+    let debug = args.debug_parts
+    let has_dig = false
     for c in sheet.cells {
         if illustration(c.item) is .Some(spec) {
             let i = spec.picture.index()
             if review.paintings[i].is_some() { continue }
-            let im = assets.load_image(std.path.join(st.studio.root, spec.picture.path()))?
+            let im = assets.load_image(std.path.join(st.studio.root, spec.picture.path())) catch {
+                e => {
+                    if args.screenshot.is_some() { fail e }
+                    continue
+                }
+            }
             let .Some(uv) = st.studio.sheet.file(st.ctx, im.width, im.height, im.rgba, .None)? else {
                 fail platform.Error { kind: .Argument, message: "painting sheet full" }
             }
@@ -78,6 +109,7 @@ priv fn Stage.prepare_sheet(mut st: Stage, sheet: live3d.Lineup, debug: bool, di
             continue
         }
         match c.item {
+            .Building { kind: .DigSite, .. } | .Dig { .. } => { has_dig = true }
             .Building { kind, .. } => {
                 if kind == .Mill && !debug { continue }
                 let key = bake.building_key(kind, .Castle)
@@ -94,7 +126,6 @@ priv fn Stage.prepare_sheet(mut st: Stage, sheet: live3d.Lineup, debug: bool, di
                     }
                 }
             }
-            .Dig { .. } => st.bake_review(mut baker, .Building(.DigSite), debug, dig_depth)?
             .Nature { index, soil } => {
                 if soil { st.bake_review(mut baker, .Nature(live3d.SOIL), debug, dig_depth)? }
                 st.bake_review(mut baker, .Nature(index), debug, dig_depth)?
@@ -102,6 +133,7 @@ priv fn Stage.prepare_sheet(mut st: Stage, sheet: live3d.Lineup, debug: bool, di
             .Painting(_) => {}
         }
     }
+    if has_dig { st.bake_dig(mut baker, mut review, debug, dig_depth)? }
     baker.destroy(mut st.ctx)
     st.studio.refresh(st.ctx)?
     review
@@ -137,8 +169,9 @@ priv fn Stage.draw_sheet(mut st: Stage, r: Review, sheet: live3d.Lineup, zoom: f
             for i in 0..4 { lines.push_line(d[i], d[(i + 1) % 4], 1.5, scene.Rgba { r: 70, g: 90, b: 40 }) }
             b.take_shapes(mut lines)
         }
-        if illustration(c.item) is .Some(spec) && r.paintings[spec.picture.index()] is .Some(im) {
-            b.push_image(im, im.place(n, z), scene.WHITE)
+        let is_missing = false
+        if illustration(c.item) is .Some(spec) {
+            if r.paintings[spec.picture.index()] is .Some(im) { b.push_image(im, im.place(n, z), scene.WHITE) } else { is_missing = true }
         } else {
             match c.item {
                 .Building { kind: .Mill, phase, .. } if !st.presenter.art.has(.Building(.Mill)) => {
@@ -162,7 +195,7 @@ priv fn Stage.draw_sheet(mut st: Stage, r: Review, sheet: live3d.Lineup, zoom: f
                 let name = kind.name()
                 let scale = std.f32.min(1.0, room / text_width(name, 1.0))
                 write_centred(mut b, name, n.x, p.y - 9.0, scale, scene.WHITE)
-                write_centred(mut b, if painted { "painted" } else { "live" }, n.x, p.y + 8.0, 0.75, TEXT)
+                write_centred(mut b, if is_missing { "no painting" } else if painted { "painted" } else { "live" }, n.x, p.y + 8.0, 0.75, TEXT)
             }
             .Dig { .. } => write_sized_centred(mut b, c.label, p.x, p.y, 18.0, scene.WHITE)
             _ => {
@@ -199,91 +232,169 @@ priv fn sheet_for(args: contracts.Args, size: math.Vec2, scroll: f32, seconds: f
     sheet
 }
 
-priv fn review(args: contracts.Args) needs { std.sys.Fs, std.sys.Stdio, platform.Gpu, SaveStore, Clock } fails { platform.Error, assets.Error, image.Error, std.sys.IoError, BadScene } {
-    let capture = args.screenshot.is_some() || args.walk_lineup.is_some()
-    // Mistakes come before any window or world.
-    if args.walk_lineup.is_some() && args.ruins { let _ = ruins_named(args.ruin_names)? }
+/// The numbers `--tune` starts with. A review shows nothing before it has them.
+priv fn review_knobs(args: contracts.Args) -> Knobs needs { std.sys.Fs } fails { BadScene } {
     let knobs = Knobs.new()
     if args.tune is .Some(file) {
         let .Some(text) = read_knobs(file) else { fail BadScene { why: "--tune: can't read $file" } }
         knobs.load(text)
     }
-    let ctx = if capture { platform.Context.headless(args.width, args.height, args.allow_software)? } else {
-        platform.Context.window("Roadfolk lineup", args.width, args.height, 1, args.allow_software)?
-    }
-    let st = open_stage(move ctx, args.lineup && !args.animals)?
-    let scenes: Vec<walk.WalkScene> = []
-    let sheets: Vec<Review> = []
-    let tick: u64 = 0
-    if args.walk_lineup.is_some() || args.animals {
-        let app = App.new(args, 1.0, false)
-        for _ in 0..args.warmup { app.game.step() }
-        tick = app.game.world.tick
-        scenes.push(walk.WalkScene.new(app.game.world, app.game.regions, knobs.dig_depth))
-        st.studio.trails.push(Trail.open(st.ctx, st.studio.root, st.studio.linen_png)?)
-        if args.walk_lineup is .Some(dir) {
-            if args.ruins { st.ruin_sheets(mut scenes[0], args.ruin_names, dir, knobs)? } else { st.portraits(mut scenes[0], app.game.world, args, dir)? }
-            st.ctx.close()
-            return
-        }
+    knobs
+}
+
+/// The warmed-up world of `args` and its scene, with what draws it on foot.
+priv fn Stage.open_scene(mut st: Stage, args: contracts.Args, dig_depth: f32) -> (App, walk.WalkScene) needs { platform.Gpu, std.sys.Fs, SaveStore, Clock } fails { platform.Error, assets.Error } {
+    let app = App.new(args, 1.0, false)
+    for _ in 0..args.warmup { app.game.step() }
+    let scene = walk.WalkScene.new(app.game.world, app.game.regions, dig_depth)
+    st.studio.trails.push(Trail.open(st.ctx, st.studio.root, st.studio.linen_png)?)
+    (app, scene)
+}
+
+/// The comparison sheet on screen, one frame at a time: `review` runs it in a loop, the browser package
+/// from the page's animation frames.
+pub struct ReviewSession {
+    pub stage: Stage
+    priv args: contracts.Args
+    priv knobs: Knobs
+    /// Of `--animals`, which is drawn like a walk, or else none.
+    priv scenes: Vec<walk.WalkScene> = []
+    /// Of everything else, or else none.
+    priv sheets: Vec<Review> = []
+    priv tick: u64 = 0
+    /// Used again every frame.
+    priv events: Vec<platform.Event> = []
+    priv scroll: f32 = 0.0
+    priv up: bool = false
+    priv down: bool = false
+    /// When the first frame began, and the last one.
+    priv start: u64 = 0
+    priv last: u64 = 0
+    priv next_look: u64 = 0
+}
+
+/// Opens a window and makes everything that `--lineup` shows.
+pub fn ReviewSession.open(move args: contracts.Args) -> ReviewSession needs { std.sys.Fs, platform.Gpu, SaveStore, Clock } fails { platform.Error, assets.Error, std.sys.IoError, BadScene } {
+    // Mistakes come before any window or world.
+    let knobs = review_knobs(args)?
+    let ctx = platform.Context.window("Roadfolk lineup", args.width, args.height, 1, args.allow_software)?
+    ctx.set_vsync(true)
+    open_review(move ctx, move args, move knobs)?
+}
+
+/// `ReviewSession.open` with a context that is there already.
+priv fn open_review(move ctx: platform.Context, move args: contracts.Args, move knobs: Knobs) -> ReviewSession needs { std.sys.Fs, platform.Gpu, SaveStore, Clock } fails { platform.Error, assets.Error, std.sys.IoError } {
+    let r = ReviewSession { stage: open_stage(move ctx, !args.animals)?, args, knobs }
+    if r.args.animals {
+        let (app, scene) = r.stage.open_scene(r.args, r.knobs.dig_depth)?
+        r.tick = app.game.world.tick
+        r.scenes.push(move scene)
     } else {
-        sheets.push(st.prepare_sheet(sheet_for(args, math.Vec2.new(args.width.to_f32(), args.height.to_f32()), 0.0, 0.0), args.debug_parts, knobs.dig_depth)?)
+        let size = math.Vec2.new(r.args.width.to_f32(), r.args.height.to_f32())
+        r.sheets.push(r.stage.prepare_sheet(sheet_for(r.args, size, 0.0, 0.0), r.args, r.knobs.dig_depth)?)
     }
-    let events: Vec<platform.Event> = []
-    let scroll: f32 = 0.0
-    let up = false
-    let down = false
-    let start = Clock.now_ns()
-    let last = start
-    if !capture { st.ctx.set_vsync(true) }
-    loop {
-        let now = Clock.now_ns()
-        let seconds = if capture { (args.screenshot_frame - 1).to_f32() / 60.0 } else { (now - start).to_f32() / 1e9 }
-        let dt = (now - last).to_f32() / 1e9
-        last = now
-        let wheel: f32 = 0.0
-        let pages: f32 = 0.0
-        events.clear()
-        if !capture { st.ctx.poll_events(mut events) }
-        for e in events {
-            match e {
-                .CloseRequested | .KeyDown { key: .Escape, .. } => {
-                    st.ctx.close()
-                    return
-                }
-                .Wheel { y, .. } => { wheel += y }
-                .KeyDown { key, .. } => {
-                    if key is .W | .Up { up = true }
-                    if key is .S | .Down { down = true }
-                    if key is .PageDown | .Space { pages += 1.0 }
-                    if key == .PageUp { pages -= 1.0 }
-                }
-                .KeyUp(key) => {
-                    if key is .W | .Up { up = false }
-                    if key is .S | .Down { down = false }
-                }
-                _ => {}
-            }
-        }
-        if args.animals {
-            st.animal_sheet(mut scenes[0], tick, args.sculpts, std.f32.PI / 4.0 + seconds * 0.4)?
-        } else {
-            let (w, h) = st.ctx.window_size()
-            let size = math.Vec2.new(w.to_f32(), h.to_f32())
-            let sheet = sheet_for(args, size, scroll, seconds)
-            let rows: f32 = if up == down { 0.0 } else if down { 1.0 } else { -1.0 }
-            let offset = live3d.lineup_scroll(scroll, wheel, rows, pages, dt, sheet.height, size.y)
-            if offset != scroll {
-                scroll = offset
-                sheet = sheet_for(args, size, scroll, seconds)
-            }
-            st.draw_sheet(sheets[0], sheet, args.zoom ?? 2.0)?
-        }
-        if args.screenshot is .Some(path) {
-            st.save_picture(path)?
-            st.ctx.close()
-            return
-        }
-        st.ctx.swap_buffers()?
+    r.start = Clock.now_ns()
+    r.last = r.start
+    r
+}
+
+/// Lays what `--tune` says now over the numbers so far. A dig on the sheet is baked again if it goes
+/// deeper or less deep; nothing else there depends on them.
+priv fn ReviewSession.turn_knobs(mut r: ReviewSession, text: str) needs { platform.Gpu } fails { platform.Error } {
+    let depth = r.knobs.dig_depth
+    r.knobs.load(text)
+    if r.knobs.dig_depth == depth || r.sheets.is_empty() || r.sheets[0].dig.is_none() { return }
+    let baker = bake.Baker.new(mut r.stage.ctx)?
+    r.stage.bake_dig(mut baker, mut r.sheets[0], r.args.debug_parts, r.knobs.dig_depth)?
+    baker.destroy(mut r.stage.ctx)
+    r.stage.studio.refresh(r.stage.ctx)?
+}
+
+/// The time that a picture shows, which doesn't depend on how long making it takes.
+priv fn still_seconds(args: contracts.Args) -> f32 { (args.screenshot_frame - 1).to_f32() / 60.0 }
+
+/// Draws what there is to see after `seconds`, scrolled on by the player's input of `dt` seconds.
+priv fn ReviewSession.draw(mut r: ReviewSession, seconds: f32, dt: f32 = 0.0, wheel: f32 = 0.0, pages: f32 = 0.0) needs { platform.Gpu } fails { platform.Error } {
+    if r.args.animals {
+        r.stage.animal_sheet(mut r.scenes[0], r.tick, r.args.sculpts, std.f32.PI / 4.0 + seconds * 0.4)?
+        return
     }
+    let (w, h) = r.stage.ctx.window_size()
+    let size = math.Vec2.new(w.to_f32(), h.to_f32())
+    let sheet = sheet_for(r.args, size, r.scroll, seconds)
+    let rows: f32 = if r.up == r.down { 0.0 } else if r.down { 1.0 } else { -1.0 }
+    let offset = live3d.lineup_scroll(r.scroll, wheel, rows, pages, dt, sheet.height, size.y)
+    if offset != r.scroll {
+        r.scroll = offset
+        sheet = sheet_for(r.args, size, offset, seconds)
+    }
+    r.stage.draw_sheet(r.sheets[0], sheet, r.args.zoom ?? 2.0)?
+}
+
+/// Draws and shows a frame. False once the player has closed the sheet.
+pub fn ReviewSession.frame(mut r: ReviewSession) -> bool needs { platform.Gpu, std.sys.Fs, Clock } fails { platform.Error } {
+    r.events.clear()
+    r.stage.ctx.poll_events(mut r.events)
+    let now = Clock.now_ns()
+    let dt = (now - r.last).to_f32() / 1e9
+    r.last = now
+    let wheel: f32 = 0.0
+    let pages: f32 = 0.0
+    for e in r.events {
+        match e {
+            .CloseRequested | .KeyDown { key: .Escape, .. } => return false
+            .Wheel { y, .. } => { wheel += y }
+            .KeyDown { key, .. } => {
+                if key is .W | .Up { r.up = true }
+                if key is .S | .Down { r.down = true }
+                if key is .PageDown | .Space { pages += 1.0 }
+                if key == .PageUp { pages -= 1.0 }
+            }
+            .KeyUp(key) => {
+                if key is .W | .Up { r.up = false }
+                if key is .S | .Down { r.down = false }
+            }
+            _ => {}
+        }
+    }
+    if r.args.tune is .Some(file) && now >= r.next_look {
+        if read_knobs(file) is .Some(text) { r.turn_knobs(text)? }
+        r.next_look = now + TUNE_PACE
+    }
+    // A page can ask for a still as well.
+    let seconds = if r.args.screenshot.is_some() { still_seconds(r.args) } else { (now - r.start).to_f32() / 1e9 }
+    r.draw(seconds, dt, wheel, pages)?
+    r.stage.ctx.check()?
+    r.stage.ctx.swap_buffers()?
+    true
+}
+
+pub fn ReviewSession.close(move r: ReviewSession) needs { platform.Gpu } {
+    let ReviewSession { stage, .. } = r
+    let Stage { ctx, .. } = stage
+    ctx.close()
+}
+
+priv fn review(args: contracts.Args) needs { std.sys.Fs, std.sys.Stdio, platform.Gpu, SaveStore, Clock } fails { platform.Error, assets.Error, image.Error, std.sys.IoError, BadScene } {
+    if args.walk_lineup is .Some(dir) {
+        // Mistakes come before any window or world.
+        if args.ruins { let _ = ruins_named(args.ruin_names)? }
+        let knobs = review_knobs(args)?
+        let st = open_stage(platform.Context.headless(args.width, args.height, args.allow_software)?, args.lineup && !args.animals)?
+        let (app, scene) = st.open_scene(args, knobs.dig_depth)?
+        if args.ruins { st.ruin_sheets(mut scene, args.ruin_names, dir, knobs)? } else { st.portraits(mut scene, app.game.world, args, dir)? }
+        st.ctx.close()
+        return
+    }
+    if args.screenshot is .Some(path) {
+        let knobs = review_knobs(args)?
+        let r = open_review(platform.Context.headless(args.width, args.height, args.allow_software)?, args.clone(), move knobs)?
+        r.draw(still_seconds(args))?
+        r.stage.save_picture(path)?
+        r.close()
+        return
+    }
+    let r = ReviewSession.open(args.clone())?
+    while r.frame()? {}
+    r.close()
 }

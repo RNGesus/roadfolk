@@ -35,6 +35,10 @@ test "files: only what the page announces, and saves apart from them" {
     assert !add_file(files, "assets/other.png", [1]) && !add_file(files, NEEDED[0], [])
     for name in NEEDED { assert add_file(files, name, [1, 2]) }
     assert complete_files(files)
+    // The paintings are welcome, but nothing waits for them.
+    for name in ["bakery", "oak"] { assert add_file(files, "assets/buildings/sprites/illustrated/$name.png", [3]) }
+    assert find_file(files, "assets/buildings/sprites/illustrated/oak.png") == .Some([3])
+    for name in ["castle2.png", "castle.txt", "../castle.png"] { assert !add_file(files, "assets/buildings/sprites/illustrated/$name", [3]) }
     assert find_file(files, "assets/wares.png") == .Some([1, 2]) && find_file(files, "wares.png").is_none()
     assert key_of("$STORAGE/slot1.sav") == .Some("slot1.sav") && key_of("assets/wares.png").is_none()
     drop_files(files)

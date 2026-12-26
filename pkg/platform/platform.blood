@@ -146,6 +146,23 @@ pub fn Context.poll_events(_ctx: Context, mut out: Vec<Event>) needs { Gpu } {
     }
 }
 
+/// The most of a clipboard's text that `clipboard_get` returns, in bytes.
+priv const CLIPBOARD_BYTES: u64 = 4096
+
+/// Copies `text` for other programs to paste, as long as the window is open. Without a window, and in
+/// a browser (whose page has a way of its own), nothing happens.
+pub fn Context.clipboard_set(_ctx: Context, text: str) needs { Gpu } { Gpu.clipboard_set(text) }
+
+/// The text on the system's clipboard, whoever copied it, or `None` if there is none or the program
+/// that has it doesn't answer within a quarter of a second. Always `None` without a window, and in a
+/// browser, which hands pasted text to the page.
+pub fn Context.clipboard_get(_ctx: Context) -> Option<str> needs { Gpu } {
+    let buffer: Vec<u8> = Vec.filled(CLIPBOARD_BYTES, 0)
+    let len = Gpu.clipboard_get(mut buffer)
+    if len <= 0 { return .None }
+    .Some(text_of(buffer, len.to_u64()))
+}
+
 // Shaders and uniforms
 
 /// Compiles and links GLSL ES 1.00 or 3.x source; source with no `#version` line is 1.00.

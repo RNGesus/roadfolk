@@ -1,5 +1,5 @@
-/// What the game asks of the world outside: a clock, somewhere to keep saves, and something to show a
-/// frame on. `main` provides the real ones below; tests provide their own (`native_tests.blood`).
+/// What the game asks of the world outside: a clock, a clipboard, somewhere to keep saves, and
+/// something to show a frame on. `main` provides the real ones below; tests provide their own (`native_tests.blood`).
 namespace native
 
 pub service Clock {
@@ -12,6 +12,20 @@ pub service Clock {
 pub layer Clock.Live: Clock needs { platform.Gpu, std.sys.Clock } {
     fn now_ns() -> u64 { platform.now_ns() }
     fn unix_seconds() -> f64 { std.sys.Clock.wall().ns.to_f64() / 1_000_000_000.0 }
+}
+
+/// The clipboard that the game shares with other programs.
+pub service Clipboard {
+    /// `None` if there is no text on it, or no way to ask.
+    fn read() -> Option<str>
+    fn write(text: str)
+}
+
+/// The desktop's. In a browser it reads nothing and writes nothing: there the page pastes into the
+/// menu and copies from `App.clipboard`.
+pub layer Clipboard.Window(ctx: view platform.Context): Clipboard needs { platform.Gpu } {
+    fn read() -> Option<str> { ctx.clipboard_get() }
+    fn write(text: str) { ctx.clipboard_set(text) }
 }
 
 /// A save or the options couldn't be written or deleted.

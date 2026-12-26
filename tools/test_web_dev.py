@@ -208,6 +208,9 @@ class WasmBuildTest(unittest.TestCase):
             (repo / "web" / "index.html").write_text("new page")
             (repo / "assets").mkdir()
             (repo / "assets" / "icon.svg").write_text("<svg/>")
+            paintings = Path("assets/buildings/sprites/illustrated")
+            (repo / paintings).mkdir(parents=True)
+            (repo / paintings / "well.png").write_bytes(b"painting")
             new_raw = b"\x00asm new build" * 50
 
             def compile_wasm(cmd, **kwargs):
@@ -249,6 +252,8 @@ class WasmBuildTest(unittest.TestCase):
                 self.assertEqual(gzip.decompress((out / "native.wasm.gz").read_bytes()), new_raw)
                 self.assertEqual((out / "assets/icon.svg").read_text(), "<svg/>")
                 self.assertEqual((out / "index.html").read_text(), "new page")
+                # ?lineup fetches these.
+                self.assertEqual((out / paintings / "well.png").read_bytes(), b"painting")
                 self.assertFalse(list(out.glob("*.tmp")))
 
 

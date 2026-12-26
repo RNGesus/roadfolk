@@ -75,6 +75,8 @@ priv fn draw(ctx: platform.Context) -> i32 needs { platform.Gpu } fails { platfo
     let (width, height) = ctx.window_size()
     let events: Vec<platform.Event> = []
     ctx.poll_events(mut events)
+    ctx.clipboard_set("probe")
+    if ctx.clipboard_get().is_some() { return 0 }
     ctx.set_vsync(false)
     ctx.swap_buffers()?
     ctx.finish()

@@ -35,6 +35,8 @@ pub extern service Gpu {
     priv fn set_vsync(on: u32) = "rf_set_vsync"
     priv fn finish() = "rf_finish"
     priv fn poll_events(mut out: [RawEvent]) -> u64 = "rf_poll_events"
+    priv fn clipboard_set(text: [u8]) = "rf_clipboard_set"
+    priv fn clipboard_get(mut out: [u8]) -> i32 = "rf_clipboard_get"
 
     priv fn shader_create(vertex: [u8], fragment: [u8]) -> u32 = "rf_shader_create"
     priv fn shader_use(shader: u32) = "rf_shader_use"

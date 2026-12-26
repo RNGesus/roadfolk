@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { createPlatform, memoryAccess } from "./rf_webgl2.js";
-import { assets, open, options, trapRecord, validateImports } from "./host.js";
+import { assets, open, options, painted, paintings, trapRecord, validateImports } from "./host.js";
 import { browserBridge } from "./bridge.js";
 import { listen } from "./input.js";
 import { mockGL } from "./mock_gl.mjs";
@@ -93,6 +93,30 @@ assert.deepEqual(new TextDecoder().decode(argv).split("\0"),
   ["--demo", "economy", "--walk", "--seed", "a b", "--zoom", "2", "--map-size", "64"]);
 assert.throws(() => options("?variant=ecs"));
 assert.throws(() => options("?variant=../other"));
+const text = name => readFileSync(join(root, "pkg", name), "utf8");
+const arms = (name, fn, value) => new Map([...text(name).split(fn)[1].split("\n}")[0]
+  .matchAll(new RegExp("\\.(\\w+) => " + value, "g"))].map(m => [m[1], m[2]]));
+const kindNames = arms("sim/economy.blood", "fn BuildingKind.name", '"(.+)"');
+const pictures = arms("assets/sprites.blood", "fn building_picture", "\\.(\\w+)");
+const pictureFiles = arms("assets/sprites.blood", "fn Picture.file", '"(.+)"');
+assert(kindNames.size > 20);
+assert.deepEqual(painted, new Map([...painted.keys()].map(key => {
+  const [kind] = [...kindNames].find(([, name]) => name.replace(" ", "").toLowerCase() === key);
+  return [key, pictureFiles.get(pictures.get(kind))];
+})));
+assert.equal(painted.size, kindNames.size);
+const sheet = search => paintings(search).map(name => name.match(/^assets\/buildings\/sprites\/illustrated\/(\w+)\.png$/)[1]);
+assert.deepEqual(sheet("?lineup&kinds=Bakery,%20well&kinds=Toolmaker&zoom=6"), ["bakery", "well", "metalworks"]);
+assert.deepEqual(sheet("?lineup&nature&kinds=Well"), ["oak", "pine", "stones", "wheat"]);
+assert.deepEqual(sheet("?lineup&kinds=DigSite,Mill"), ["dig_site", "mill"]);
+// The storehouse stands for the works office too, and the mill has to be asked for.
+for (const search of ["?lineup", "?lineup&kinds=Well,Castle"]) {
+  assert.equal(sheet(search).length, painted.size - 2);
+  assert(!sheet(search).includes("mill"));
+}
+for (const search of ["", "?kinds=Well", "?lineup&kinds=DigSite&zoom=5", "?lineup&animals", "?walk-lineup=x&lineup"]) {
+  assert.deepEqual(sheet(search), [], search);
+}
 const files = assets.map(name => [name, readFileSync(join(root, name))]);
 const id = open(e, files, argv, 8, 8, 1, platform);
 assert.equal(trapRecord(e).kind, 0);

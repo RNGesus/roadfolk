@@ -12,6 +12,34 @@ const TUNE = "assets/tune.txt";
 const TUNE_PACE = 500; // Milliseconds between two looks at it.
 export const assets = ["assets/walk-settlers.png", "assets/walk-animals.png", "assets/wares.png", TUNE];
 
+// Which painting in assets/buildings/sprites/illustrated/ a building has, by its name for ?kinds.
+// test_abi.mjs holds this against pkg/assets/sprites.blood.
+export const painted = new Map([
+  ...(`armory bakery brewery coal_mine dig_site donkey_breeder farm fisher forester gold_mine granite_mine hunter
+    iron_mine iron_smelter mill mint pig_farm quarry sawmill slaughterhouse storehouse well woodcutter`)
+    .split(/\s+/).map(file => [file.replaceAll("_", ""), file]),
+  ["headquarters", "castle"], ["toolmaker", "metalworks"], ["worksoffice", "storehouse"],
+]);
+const NATURE = ["oak", "pine", "stones", "wheat"];
+
+// The paintings that ?lineup puts beside its models, as asset names. No other page needs any.
+export function paintings(search) {
+  const params = new URLSearchParams(search);
+  if (!params.has("lineup") || params.has("walk-lineup") || params.has("animals")) return [];
+  let files = NATURE;
+  if (!params.has("nature")) {
+    // Like the game, which drops a list with a name in it that it doesn't know.
+    const kinds = params.getAll("kinds").map(list => list.split(",").map(name => name.trim().toLowerCase()))
+      .filter(list => list.every(name => painted.has(name))).flat();
+    // Digs alone are a sheet of their own, without the painting.
+    if (kinds.length === 1 && kinds[0] === "digsite") return [];
+    // The mill turns, so it is only shown when asked for.
+    const shown = kinds.length ? kinds : [...painted.keys()].filter(name => name !== "mill");
+    files = new Set(shown.map(name => painted.get(name)));
+  }
+  return [...files].map(file => "assets/buildings/sprites/illustrated/" + file + ".png");
+}
+
 export function options(search) {
   const params = new URLSearchParams(search);
   const variant = params.get("variant") ?? "native";
@@ -126,10 +154,15 @@ async function fetchBytes(path, options) {
 
 export async function launch(canvas, status, search) {
   const { agent, argv, tune } = options(search);
-  const [module, files] = await Promise.all([
+  const load = async name => [name, await fetchBytes(new URL(name, assetRoot))];
+  // The sheet says so itself if it has to do without a painting.
+  const tryLoad = name => load(name).catch(error => { console.warn(error.message); return [name, []]; });
+  const [module, needed, extra] = await Promise.all([
     fetchBytes(wasmURL).then(bytes => WebAssembly.compile(bytes)),
-    Promise.all(assets.map(async name => [name, await fetchBytes(new URL(name, assetRoot))])),
+    Promise.all(assets.map(load)),
+    Promise.all(paintings(search).map(tryLoad)),
   ]);
+  const files = [...needed, ...extra.filter(([, data]) => data.length)];
   let e, id, raf, stopped = false;
   const controller = new AbortController();
   const { signal } = controller;
