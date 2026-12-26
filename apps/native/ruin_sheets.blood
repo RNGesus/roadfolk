@@ -254,56 +254,79 @@ pub fn ruins_named(names: [str]) -> (Vec<sim.RuinKind>, Vec<live3d.PortalArt>) f
     (kinds, portals)
 }
 
-/// Measure each ruin once before rendering its comparison views. A tall
-/// crown or a raised platform can extend above the original painting.
-/// Both accents use the same positions and differ only in colour.
-priv fn repair_extents(kind: sim.RuinKind) -> (f32, f32, f32) {
+/// The orbit needs a cylinder about the node. The calibrated painting
+/// needs the actual projected bounds, including the near edge of the ground.
+@derive(Copy)
+priv struct StudyBounds {
+    height: f32 = 0.0
+    radius: f32 = 0.0
+    lo: math.Vec2 = math.Vec2.ZERO
+    hi: math.Vec2 = math.Vec2.ZERO
+}
+
+priv fn project_point(mut b: StudyBounds, p: math.Vec3, right: math.Vec3, up: math.Vec3, r: f32 = 0.0) {
+    let q = math.Vec2.new(right.dot(p), -up.dot(p))
+    b.lo = b.lo.min(q.sub(math.Vec2.splat(r)))
+    b.hi = b.hi.max(q.add(math.Vec2.splat(r)))
+}
+
+/// One frame for all seven poses and both accents.
+priv fn repair_extents(kind: sim.RuinKind) -> StudyBounds {
     let toward = live3d.unit3(live3d.VIEW)
     let right = live3d.unit3(math.Vec3.new(-1.0, 1.0, 0.0))
     let up = toward.cross(right)
-    let height: f32 = 0.0
-    let radius: f32 = 0.0
-    let ceiling: f32 = 0.0
+    let b = StudyBounds {}
     for i in 0u8..=2 * sim.DIG_TIER_COUNT {
         let stage = sim.Restoration { finished: i / 2, working: i % 2 == 1 }
         let m = live3d.ruin_model(kind, 0, stage)
-        height = height.max(m.height)
+        b.height = b.height.max(m.height)
         for v in m.geo.vertices {
             let p = live3d.position(v)
-            ceiling = ceiling.max(up.dot(p))
-            radius = radius.max(p.truncate().length())
+            project_point(mut b, p, right, up)
+            b.radius = b.radius.max(p.truncate().length())
         }
         for f in m.floating {
             let frame = f.transform(math.Mat4.IDENTITY, STUDY_TIME)
             let reach: f32 = 0.0
             for v in f.geo.vertices {
                 let p = live3d.position(v)
-                ceiling = ceiling.max(up.dot(frame.transform_point3(p)))
+                project_point(mut b, frame.transform_point3(p), right, up)
                 reach = reach.max(p.sub(f.pivot).truncate().length())
             }
-            radius = radius.max(f.pivot.truncate().length() + reach)
+            b.radius = b.radius.max(f.pivot.truncate().length() + reach)
         }
         // Use the committed effect envelope even in a part-colour view,
         // so toggling parts or comparing tune files keeps the camera still.
         for dot in m.dots(math.Mat4.IDENTITY, STUDY_TIME, toward.scale(150.0), toward, right, false) {
             if dot.brush != .Vapour { continue }
-            height = height.max(dot.at.z + dot.radius)
-            ceiling = ceiling.max(up.dot(dot.at) + dot.radius)
+            b.height = b.height.max(dot.at.z + dot.radius)
+            project_point(mut b, dot.at, right, up, dot.radius)
         }
     }
-    (height, radius, ceiling)
+    b
 }
 
-/// Add transparent rows above the painting, keeping its calibrated
-/// ground anchor and scale. The full silhouette score includes those rows.
-priv fn fit_sky(mut im: assets.DecodedImage, mut c: Calibration, ceiling: f32) {
-    let extra = (ceiling * c.ppu - c.anchor.y + 0.04 * im.height.to_f32()).ceil().max(0.0).to_u32()
-    if extra == 0 { return }
-    let sky: Vec<u8> = Vec.filled(extra.to_u64() * im.width.to_u64() * 4, 0)
-    sky.append_move(std.mem.replace(mut im.rgba, []))
-    im.rgba = sky
-    im.height += extra
-    c.anchor.y += extra.to_f32()
+/// Add transparent borders before drawing either half. The model and
+/// reference share the original scale and move by exactly the same pixels.
+priv fn fit_painting(mut im: assets.DecodedImage, mut c: Calibration, b: StudyBounds) {
+    let rim = b.hi.sub(b.lo).scale(0.04)
+    let lo = c.anchor.add(b.lo.sub(rim).scale(c.ppu))
+    let hi = c.anchor.add(b.hi.add(rim).scale(c.ppu))
+    let left = (-lo.x).ceil().max(0.0).to_u32()
+    let top = (-lo.y).ceil().max(0.0).to_u32()
+    let width = left + std.num.max(im.width, hi.x.ceil().max(0.0).to_u32())
+    let height = top + std.num.max(im.height, hi.y.ceil().max(0.0).to_u32())
+    if width == im.width && height == im.height { return }
+    let pixels: Vec<u8> = Vec.filled(width.to_u64() * height.to_u64() * 4, 0)
+    let row = im.width.to_u64() * 4
+    for y in 0..im.height.to_u64() {
+        let start = ((y + top.to_u64()) * width.to_u64() + left.to_u64()) * 4
+        pixels.copy_from_slice(start, im.rgba, y * row, row)
+    }
+    im.rgba = pixels
+    im.width = width
+    im.height = height
+    c.anchor = c.anchor.add(math.Vec2.new(left.to_f32(), top.to_f32()))
 }
 
 /// Match the stage that show_stage gives a real yard without editing a save.
@@ -378,11 +401,11 @@ pub fn Stage.ruin_sheets(mut st: Stage, mut s: walk.WalkScene, args: contracts.A
     for art in portals { st.portal_views(mut s, art, dir, knobs)? }
     for kind in kinds {
         let study = ruin_study(args)
-        let (height, radius, ceiling) = if args.turntable.is_some() || args.ruin_stages || args.dig_stage.is_some() {
+        let bounds = if args.turntable.is_some() || args.ruin_stages || args.dig_stage.is_some() {
             repair_extents(kind)
-        } else { (0.0f32, 0.0f32, 0.0f32) }
-        study.frame_height = height
-        study.frame_radius = radius
+        } else { StudyBounds {} }
+        study.frame_height = bounds.height
+        study.frame_radius = bounds.radius
         if args.turntable is .Some(frames) {
             st.turn_ruin(mut s, kind, study, frames, dir, knobs)?
             continue
@@ -397,7 +420,7 @@ pub fn Stage.ruin_sheets(mut st: Stage, mut s: walk.WalkScene, args: contracts.A
         }
         let painting = assets.decode_png(png, path)?
         let .Some(c) = calibrate(kind, painting) else { fail assets.Error { path, why: "the painting has no outline" } }
-        if ceiling > 0.0 { fit_sky(mut painting, mut c, ceiling) }
+        if bounds.height > 0.0 { fit_painting(mut painting, mut c, bounds) }
         if args.ruin_stages {
             st.compare_repairs(mut s, kind, study.parts, painting, c, dir, knobs)?
         } else {

@@ -1001,9 +1001,9 @@ The comparison, outline overlay, side and top views take one `--dig-stage T,S` a
 shows that repair finished. Omit both flags to see the original model in its first accent.
 The paintings always show the original ruins.
 
-For staged comparisons the camera fits the tallest of all seven appearances. If a repair
-extends above the painting, the renderer adds transparent space to the top of the reference.
-The model and painting keep the same scale, and the outline comparison includes the new stone.
+Staged comparisons fit all seven appearances in one frame. The renderer pads the reference
+wherever the model reaches its edge. This keeps the floating stones, work platforms and foot
+of the island in the outline score. The model and painting keep their original scale and alignment.
 
 The turntable uses a fixed pose throughout the turn. Use the names `Watchtower`, `HarbourLight`,
 `Shrine` and `StoneRing` with the viewer. The corresponding `--ruins` filters are `watchtower`,
