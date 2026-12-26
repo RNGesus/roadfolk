@@ -159,13 +159,14 @@ test "harbour repairs: two fitted crown stones close only the gap and both cryst
         assert lit.pivot == old.pivot && lit.bob == old.bob && lit.turn == old.turn && lit.phase == old.phase
         assert lit.geo.indices == old.geo.indices && lit.geo.vertices.len() == old.geo.vertices.len()
         assert after.halos[0].at == lit.pivot && after.halos[0].r > before.halos[0].r
-        assert after.halos[0].strength > before.halos[0].strength
-        assert after.halos[0].r <= 6.14 && after.halos[0].strength <= 2.52
+        // The extra light comes from the crystal. The softer halo
+        // still reaches past its rim without filling the whole eye.
+        assert after.halos[0].r < 6.0
+        let strength = after.halos[0].strength / before.halos[0].strength
+        assert strength > 0.7 && strength < 1.0
         let gain: i64 = 0
         let dark: u64 = 0
         let hot: u64 = 0
-        let pale: u64 = 0
-        let white: u64 = 0
         for i in 0..lit.geo.vertices.len() {
             let v = lit.geo.vertices[i]
             let a = old.geo.vertices[i]
@@ -173,15 +174,26 @@ test "harbour repairs: two fitted crown stones close only the gap and both cryst
             let value = v.r.to_i64() + v.g.to_i64() + v.b.to_i64()
             gain += value - a.r.to_i64() - a.g.to_i64() - a.b.to_i64()
             if value < 235 { dark += 1 }
-            if v.g > 190 && v.b > 100 && v.r > 130 { pale += 1 }
-            if v.r > 210 && v.g > 225 && v.b > 210 { white += 1 }
             if value > 535 {
                 hot += 1
-                assert (v.r > v.b) == (variant == 0)
+                if variant == 0 { assert v.r > v.g && v.b < 175 }
+                else { assert v.b > v.g && v.r < 205 }
             }
         }
-        assert gain > 60 * lit.geo.vertices.len().to_i64() && dark > 30 && hot > 30
-        assert pale > lit.geo.vertices.len() / 5 && white > 24
+        assert gain > 60 * lit.geo.vertices.len().to_i64() && dark > 30 && hot > lit.geo.vertices.len() / 6
+        // Check a broad core and a dark rim from all four sides. A
+        // scattering of white centres or one bright side won't do.
+        for side in [math.Vec3.X, math.Vec3.X.neg(), math.Vec3.Y, math.Vec3.Y.neg()] {
+            let core: u64 = 0
+            let rim: u64 = 0
+            for v in lit.geo.vertices {
+                let p = position(v).sub(lit.pivot)
+                if p.dot(side) < 1.35 { continue }
+                if p.z.abs() < 1.35 && v.g > 190 && v.b > 100 && v.r > 145 { core += 1 }
+                if p.z.abs() > 1.65 && v.g < 125 { rim += 1 }
+            }
+            assert core > 32 && rim > 12
+        }
     }
 }
 

@@ -101,51 +101,55 @@ priv fn gem(mut g: Geo, mat: Mat, r: f32, deepen: bool, burning: bool) {
             let toward = std.f32.clamp((n.dot(lit) + 0.12), 0.0, 1.0)
             let value = hash01(i.to_u32() * 0x2F6B + 3)
             let gleam = power3(hash01(i.to_u32() * 0x51ED + 7))
-            let (rim, warm, heart) = if burning {
-                harbour_fire(n, value, gleam, deepen)
-            } else {
-                let depth: f32 = 0.43 + 0.34 * value + 0.18 * toward
-                let warm = if deepen {
-                    math.Vec3.new(104.0, 30.0, 5.0).lerp(full, value).scale(depth).add(math.Vec3.new(89.0, 48.0, 5.0).scale(gleam))
-                } else {
-                    full.scale((0.12 + 0.76 * depth)).add(math.Vec3.new(30.0, 23.0, 5.0).scale(gleam))
+            if burning {
+                // Both materials emit light. Paint the ice directly so the
+                // repeat's rune swap can't cap the red of its white core.
+                let paint = if deepen { mat } else { Mat.Blaze }
+                let cut: f32 = 0.28 * (value - 0.5) + 0.06 * gleam
+                let heart = harbour_fire(mid, cut, deepen)
+                let face = mapped(inner, { p => harbour_fire(p, cut, deepen) })
+                for k in 0..ring.len() {
+                    let j = (k + 1) % ring.len()
+                    let edge = cut - 0.11 + 0.235 * gem_bright(ring[k], ring[j], lit)
+                    let a = harbour_fire(ring[k], edge, deepen)
+                    let b = harbour_fire(ring[j], edge, deepen)
+                    gem_paint(mut g, [ring[k], ring[j], inner[j], inner[k]], [a, b, face[j], face[k]], paint, n)
+                    gem_paint(mut g, [mid, inner[k], inner[j]], [heart, face[k], face[j]], paint, n)
                 }
-                let rim = warm.scale(if deepen { 0.72 } else { 0.86 })
-                let heart = warm.lerp(glow, std.f32.min((0.06 + 0.31 * toward + 0.61 * gleam), 1.0))
-                (rim, warm, heart)
+                continue
             }
+            let depth: f32 = 0.43 + 0.34 * value + 0.18 * toward
+            let warm = if deepen {
+                math.Vec3.new(104.0, 30.0, 5.0).lerp(full, value).scale(depth).add(math.Vec3.new(89.0, 48.0, 5.0).scale(gleam))
+            } else {
+                full.scale((0.12 + 0.76 * depth)).add(math.Vec3.new(30.0, 23.0, 5.0).scale(gleam))
+            }
+            let rim = warm.scale(if deepen { 0.72 } else { 0.86 })
+            let heart = warm.lerp(glow, std.f32.min((0.06 + 0.31 * toward + 0.61 * gleam), 1.0))
             for k in 0..ring.len() {
                 let j: u64 = (k + 1) % ring.len()
                 let glint: f32 = (0.64 + 0.35 * gleam) * gem_bright(ring[k], ring[j], lit)
-                let edge = if burning { rim.lerp(heart, glint * 0.61) } else { rim.lerp(glow, glint) }
+                let edge = rim.lerp(glow, glint)
                 gem_paint(mut g, [ring[k], ring[j], inner[j], inner[k]], [edge, edge, warm, warm], mat, n)
-                // The rune palette caps red at 143 on the ice repeat.
-                // Use a white emissive centre on its hottest facets only.
-                if burning && !deepen && warm.x > 230.0 {
-                    let ice = math.Vec3.new(143.0, 226.0, 255.0)
-                    gem_paint(mut g, [mid, inner[k], inner[j]], [math.Vec3.new(222.0, 246.0, 255.0), ice, ice], .Blaze, n)
-                } else {
-                    gem_paint(mut g, [mid, inner[k], inner[j]], [heart, warm, warm], mat, n)
-                }
+                gem_paint(mut g, [mid, inner[k], inner[j]], [heart, warm, warm], mat, n)
             }
         }
     })
 }
 
-/// The middle belt of facets stays hot through a turn. Fade to a dark
-/// rind at the poles, leaving a few cooler facets between the bright ones.
-/// The repeat is still in amber space here, before the rune palette swap.
-priv fn harbour_fire(n: math.Vec3, value: f32, gleam: f32, amber: bool) -> (math.Vec3, math.Vec3, math.Vec3) {
-    let up = math.Quat.from_rotation_x(0.35).mul_vec3(n).z.abs()
-    let heat = std.f32.clamp(1.10 - 1.14 * square(up) + 0.46 * (value - 0.5) + 0.12 * gleam, 0.0, 1.0)
+/// Sample the light at each vertex so it runs across neighbouring
+/// facets. The broad middle of the tilted gem stays hot through a
+/// turn, with the colour falling off steeply at the poles.
+priv fn harbour_fire(at: math.Vec3, cut: f32, amber: bool) -> math.Vec3 {
+    let p = math.Quat.from_rotation_x(0.35).mul_vec3(unit3(at))
+    let heat: f32 = 0.99 - 1.04 * power4(p.z - 0.04 + 0.14 * p.x * p.y) + cut
+    let body = std.f32.clamp(heat, 0.0, 1.0)
     if amber {
-        (math.Vec3.new(78.0, 21.0, 4.0).lerp(math.Vec3.new(230.0, 132.0, 20.0), heat),
-         math.Vec3.new(141.0, 52.0, 6.0).lerp(math.Vec3.new(255.0, 218.0, 128.0), heat),
-         math.Vec3.new(218.0, 89.0, 10.0).lerp(math.Vec3.new(255.0, 252.0, 229.0), heat))
+        math.Vec3.new(79.0, 22.0, 3.0).lerp(math.Vec3.new(226.0, 120.0, 21.0), body)
+            .lerp(math.Vec3.new(255.0, 216.0, 149.0), smoothstep(0.77, 1.13, heat))
     } else {
-        (math.Vec3.new(14.0, 13.0, 9.0).lerp(math.Vec3.new(155.0, 64.0, 28.0), heat),
-         math.Vec3.new(91.0, 50.0, 23.0).lerp(math.Vec3.new(255.0, 114.0, 31.0), heat),
-         math.Vec3.new(149.0, 73.0, 27.0).lerp(math.Vec3.new(255.0, 125.0, 31.0), heat))
+        math.Vec3.new(17.0, 38.0, 132.0).lerp(math.Vec3.new(46.0, 146.0, 239.0), body)
+            .lerp(math.Vec3.new(186.0, 232.0, 255.0), smoothstep(0.72, 1.10, heat))
     }
 }
 
@@ -1682,7 +1686,8 @@ priv fn harbour_light(painted: bool, ground: (math.Vec2) -> f32, lake: (math.Vec
         crystal_at.add(turn.mul_vec3(math.Vec3.new(0.0, -2.35, 2.10)))
     } else { crystal_at.add(math.Vec3.Z.scale(2.5)) }
     let lean = if burning { math.Vec3.new(0.54, -1.60, -0.52) } else { math.Vec3.X.neg() }
-    let (radius, strength) = if burning { (6.14f32, 2.52f32) } else { (5.65f32, 2.25f32) }
+    // Let the facets carry the extra light. Keep the halo soft in the closed eye.
+    let (radius, strength) = if burning { (5.83f32, 1.82f32) } else { (5.65f32, 2.25f32) }
     RuinModel {
         geo: g,
         floating: [Floating { geo: crystal, pivot: crystal_at, bob: (0.5, 4.6), turn: 0.35, phase: 0.0 }],
