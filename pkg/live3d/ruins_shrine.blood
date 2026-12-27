@@ -685,7 +685,9 @@ priv fn shrine(ground: (math.Vec2) -> f32, finished: u8, working: bool = false) 
         let base: Vec<math.Vec2> = squared(mut rng, c, math.Vec2.new((x0 - x1) * 0.5, deep * 0.5), turn, 1.2)
         let (top, slope) = ((t0 + t1) * 0.5, math.Vec2.new((t0 - t1) / (x0 - x1), tip_y))
         let from = g.vertices.len()
-        outcrop_rim(mut g, mut rng, stone, (0.97, 1.08), base, (z0, top), slope, taper, 0.28, 0.6)
+        // Keep the stone and planting streams aligned through the carved steps.
+        let carved = shrine_shoulder(mut g, k)
+        outcrop_rim(mut g, mut rng, stone, (0.97, 1.08), base, (z0, top), slope, taper, 0.28, 0.6, !carved)
         if k == 6 { shrine_flare(mut g, from, c.x, top) }
         if k == 5 {
             let at = c.sub(math.Vec2.new((x0 - x1) * 0.18, deep * 0.12 * sign_of(tip_y)))
@@ -708,16 +710,19 @@ priv fn shrine(ground: (math.Vec2) -> f32, finished: u8, working: bool = false) 
     }
     // The faceted outcrops flanking it, broad flat facets with worn rims and angled tops:
     // (middle, half size, turn, top over the middle, its tip, how it narrows, tone).
-    for (c, half, turn, top, tip, taper, tone) in SHRINE_BLOCKS {
+    for i in 0..SHRINE_BLOCKS.len() {
+        let (c, half, turn, top, tip, taper, tone) = SHRINE_BLOCKS[i]
         let base: Vec<math.Vec2> = squared(mut rng, c, half, turn, std.f32.min(half.x, half.y) * 0.45)
         let z0: f32 = if half.x < 2.6 && top > 20.0 { 12.0 } else { -2.0 }
         let from = g.vertices.len()
-        outcrop_rim(mut g, mut rng, stone, (tone, 1.1), base, (z0, top), tip, taper, 0.16, 0.45)
+        if i == 1 { shrine_terrace(mut g) }
+        outcrop_rim(mut g, mut rng, stone, (tone, 1.1), base, (z0, top), tip, taper, 0.16, 0.45, i != 1)
         if z0 < 0.0 && top > 10.0 { shrine_flare(mut g, from, c.x, top) }
         // The right buttress's terraces: a flat pad of moss over each top.
         if c.x < -8.0 && top > 7.0 {
             let along = from_angle(turn)
-            let at = c.add(math.Vec2.new(0.0, half.y * 0.3))
+            // Seat the moss on the high side of the recut terrace.
+            let at = c.add(math.Vec2.new(if i == 1 { 0.83 } else { 0.0 }, half.y * 0.3))
             shrine_pad(mut g, mut moss, at.extend(top + tip.dot(at.sub(c)) - 0.25), along, perp(along), half.x * 0.6)
             continue
         }
@@ -965,21 +970,7 @@ priv fn shrine(ground: (math.Vec2) -> f32, finished: u8, working: bool = false) 
     ] {
         ivy(mut g, mut tuft_rng, at, r, 0.75)
     }
-    let creeper: [math.Vec3; 11] = [
-        math.Vec3.new(-6.6, 4.4, 15.6),
-        math.Vec3.new(-6.9, 5.9, 14.6),
-        math.Vec3.new(-7.1, 6.2, 12.6),
-        math.Vec3.new(-7.0, 6.3, 10.4),
-        math.Vec3.new(-7.5, 6.9, 8.7),
-        math.Vec3.new(-7.9, 8.2, 8.7),
-        math.Vec3.new(-8.2, 8.9, 7.4),
-        math.Vec3.new(-8.0, 9.0, 5.0),
-        math.Vec3.new(-8.3, 9.3, 2.4),
-        math.Vec3.new(-8.0, 10.2, 0.3),
-        math.Vec3.new(-7.6, 10.9, -0.5),
-    ]
-    let radii: Vec<f32> = generate_range(0, creeper.len(), { i => 0.59 - 0.014 * i.to_f32() + if i == 4 || i == 8 { 0.13 } else { 0.0 } })
-    if !cleared { tube_by(mut g, Mat.Driftwood, 0.88, creeper, radii, 0.7, 6) }
+    if !cleared { shrine_terrace_root(mut g) }
     // Over the back of the right arm's low blocks, as the back painting shows.
     let low_vine: [math.Vec3; 5] = [
         math.Vec3.new(-11.2, -15.0, -0.3),

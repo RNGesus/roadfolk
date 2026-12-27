@@ -552,6 +552,11 @@ and small pits. Three dark splits taper into the seal, each with a lighter edge.
 [close view](concepts/ruins/woodland-shrine-pass-close.png) for the branches. Watch the
 [cloud in motion](concepts/ruins/woodland-shrine-pass-rim.mp4) where it passes behind the ridge.
 
+The [Bloodshot shoulder](../pkg/live3d/shrine_carving.blood) uses two fitted stones to form a
+recessed break below the chipped crown. Check the right edge of the opening from an angle
+to see the two lips catch the sun at different heights. The forked root wraps over the
+terrace below and disappears when the path is cleared. The break stays visible after repair.
+
 ## Meadow: the stone ring
 
 | Front | Back | Distance |

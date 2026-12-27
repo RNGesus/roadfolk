@@ -158,6 +158,18 @@ test "shrine repairs: short courses on both returns keep every old stone and the
     assert parts[0].len() >= 10 && parts[1].len() >= 10
 }
 
+test "shrine carving: the shoulder fracture stays recessed after repairs" {
+    for stage in [0u8, 3] {
+        let m = shrine({ _ => 0.0 }, stage)
+        shrine_local(mut m.geo)
+        // Sample across the two lips, ignoring leaves and the colour of the seam.
+        let .Some((left, _)) = shrine_hit(m.geo, -5.75, 27.5, false, true) else { fail std.NotFound {} }
+        let .Some((joint, _)) = shrine_hit(m.geo, -6.13, 27.5, false, true) else { fail std.NotFound {} }
+        let .Some((right, _)) = shrine_hit(m.geo, -6.65, 27.5, false, true) else { fail std.NotFound {} }
+        assert joint + 0.3 < std.f32.min(left, right)
+    }
+}
+
 test "shrine repairs: the fitted crown keeps the lancet and the original peak" {
     let m = shrine({ _ => 0.0 }, 2)
     check_mesh(m.geo)

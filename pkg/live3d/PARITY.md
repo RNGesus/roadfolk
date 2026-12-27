@@ -35,7 +35,10 @@ An additional run against the Rust builders at `a48a291` used Blood 0.0.23 and C
 | Stone ring | 10 | 1,452,848 | 2,090,676 |
 | **Additional total** | **53** | **3,413,351** | **4,756,797** |
 
-This table records the migration baseline. Restoration retired the 13 excavation meshes. The original, untouched ruins still have their parity checks.
+This table records the migration baseline. Restoration retired the 13 excavation meshes.
+The woodland shrine now uses Bloodshot for the broken shoulder, terrace and forked root.
+Its overgrown mesh has 216,597 vertices and 290,844 indices. The shrine fixtures check
+the new mesh in the same four configurations and retain the original bounding boxes.
 
 The Rust capture used the default `dig.depth` of 0.74 and all four stages of each tier. Each portal was sampled on flat ground, in the map bake and on a slope. Each ruin includes the body and every floating piece for both flat-ground accents and for variant 0 baked at 0.67 radians, plus the variant 0 body on a dry slope. The slope callback returns `0.13 * x - 0.04 * y`. Flat harbour captures use lake level zero. The dry pass omits foam.
 

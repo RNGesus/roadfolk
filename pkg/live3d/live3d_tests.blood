@@ -1159,7 +1159,7 @@ test "HarbourLight body, floating pieces, repeat, rotated bake and dry slope mat
     )
 }
 
-test "Shrine body, floating pieces, repeat, rotated bake and dry slope match Rust" {
+test "Bloodshot shrine matches both accent fixtures, the rotated bake and the dry slope" {
     let kind = sim.RuinKind.Shrine
     assert colliders(kind).len() == 66
     assert accent(kind, 0).light != accent(kind, 1).light
@@ -1169,21 +1169,21 @@ test "Shrine body, floating pieces, repeat, rotated bake and dry slope match Rus
         assert m.accent == accent(kind, variant.to_u8()).light
         landmark_mesh(
             m.geo,
-            (219828, 291648, (-45.624878, -43.294914, -3.0), (29.070919, 30.536186, 48.799995), 0xcf43d9f6826ec42d, 93353797424630),
-            if variant == 0 { 0x257d2da0d84843c1 } else { 0x856710e06e602269 },
+            (216597, 290844, (-45.624878, -43.294914, -3.0), (29.070919, 30.536186, 48.799995), 0x0f691921eeedf683, 92133658697167),
+            if variant == 0 { 0x1849cb3bb071f69b } else { 0xc1f176f070a529b3 },
         )
     }
     let (body, pieces, effects) = ruin_for_map(kind, 0, 0.67)
     assert pieces.len() == effects.pieces.len() && pieces.len() == 0
     landmark_mesh(
         body.geo,
-        (219828, 291648, (-22.039528, -35.39556, -0.2), (21.64938, 20.317986, 35.410427), 0xcf43d9f6826ec42d, 93353797424630),
-        0x257d2da0d84843c1,
+        (216597, 290844, (-22.039528, -35.39556, -0.2), (21.64938, 20.317986, 35.410427), 0x0f691921eeedf683, 92133658697167),
+        0x1849cb3bb071f69b,
     )
     landmark_mesh(
         ruin_on_ground(kind, 0, test_slope, { _ => .None }).geo,
-        (219828, 291648, (-45.624878, -43.294914, -3.0), (29.070919, 30.536186, 48.799995), 0xcf43d9f6826ec42d, 93353797424630),
-        0x257d2da0d84843c1,
+        (216597, 290844, (-45.624878, -43.294914, -3.0), (29.070919, 30.536186, 48.799995), 0x0f691921eeedf683, 92133658697167),
+        0x1849cb3bb071f69b,
     )
 }
 
