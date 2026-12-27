@@ -2069,6 +2069,12 @@ priv fn restoration_cost_walk(kind: sim.RuinKind, label: str, x: u32, y: u32, ci
         for d in frame.draws {
             if d.pass == .Ruins && d.node == .Some(site) {
                 let mesh = models.meshes[d.mesh_id]
+                if kind == .Shrine && !d.ink_hull {
+                    let .Some(shadow) = st.studio.trails[0].shrine else { fail std.NotFound {} }
+                    assert shadow.mesh == .Some(d.mesh_id) && shadow.direction == frame.viewpoint.sun
+                    let .Some(part) = gpu.slices[d.mesh_id] else { fail std.NotFound {} }
+                    assert part.leaves > 0 && part.leaves < part.count && part.leaves % 3 == 0
+                }
                 assert gpu.slices[d.mesh_id].is_some()
                 if !d.ink_hull {
                     if d.aloft { pieces += 1 } else { bodies += 1 }
@@ -2102,6 +2108,45 @@ test "restoration: cost watchtower walk" {
 test "restoration: cost harbour walk" {
     provide { platform.Gpu, std.sys.Host, Clock.Live, SaveStore.Memory } {
         restoration_cost_walk(.HarbourLight, "harbour", 26, 11, "-45,4.6", "23")?
+    }
+}
+
+@tag("gpu")
+test "shrine sunlight: a night upload casts both kinds of shadow when the sun returns" {
+    provide { platform.Gpu, std.sys.Host, Clock.Live, SaveStore.Memory } {
+        let st = open_stage(platform.Context.headless(480, 320)?)?
+        let app = app_of("--seed 7 --walk --look-at 36,55 --circle 0,3.8 --look-up 16")
+        app.game.world.tick = sunlight.DAY / 2
+        st.show(mut app)?
+        assert st.studio.trails[0].shrine.is_none()
+        app.game.world.tick = 0
+        st.show(mut app)?
+        let .Some(noon) = st.studio.trails[0].shrine else { fail std.NotFound {} }
+        let side = walk.SHRINE_SIDE
+        let pixels: Vec<u8> = []
+        st.ctx.read_target_rgba_raw(noon.target, 0, 0, side.to_i32(), side.to_i32(), mut pixels)?
+        let stone = false
+        let ivy = false
+        let both = false
+        for i in 0..pixels.len()/4 {
+            let a = pixels[4*i] < 255
+            let b = pixels[4*i+2] < 255
+            stone = stone || (a && !b)
+            ivy = ivy || (b && !a)
+            both = both || (a && b)
+        }
+        assert stone && ivy && both
+        let .Some(frame) = st.presenter.frame.walk else { fail std.NotFound {} }
+        st.ctx.stats_reset()
+        ready_shrine(mut st.studio.trails[0], st.ctx, frame)?
+        assert st.ctx.stats().draw_calls == 0
+        app.game.world.tick = 1700
+        st.show(mut app)?
+        let .Some(late) = st.studio.trails[0].shrine else { fail std.NotFound {} }
+        assert late.mesh == noon.mesh && late.direction != noon.direction
+        assert late.target == noon.target
+        st.ctx.check()?
+        st.ctx.close()
     }
 }
 

@@ -714,7 +714,9 @@ test "landmark frames ground and light all four ruins and move only the floating
         let moving = false
         for d in a.draws {
             if d.pass != .Ruins || d.node != .Some(r.node) { continue }
-            assert d.mesh_id < LAYOUT_BASE && d.lighting == .Scenery
+            assert d.mesh_id < LAYOUT_BASE
+            let expected: Lighting = if r.kind == .Shrine && !d.ink_hull { .Shrine } else { .Scenery }
+            assert d.lighting == expected
             let mesh = s.mesh(a, d.mesh_id)
             valid(mesh)
             assert !mesh.indices.is_empty()
@@ -1095,6 +1097,20 @@ test "restoration: scaffold feet leave entrances, flags and portal approaches cl
                 }
             }
         }
+    }
+}
+
+test "the shrine shadow fits inside four tiles on flat ground even at low sun" {
+    let m = live3d.ruin_model(.Shrine, 0)
+    // The projected position is linear in hour. The distance from the
+    // gate is convex, so one of the endpoints is farthest away.
+    let suns = sunlight.directions()
+    for sun in [suns[0], suns[sunlight.SAMPLES - 1]] {
+        let reach = 0.0f32
+        for v in m.geo.vertices {
+            reach = reach.max(sunlight.project(live3d.position(v), sun).length_sq())
+        }
+        assert reach.sqrt() < 4.0 * STEP
     }
 }
 

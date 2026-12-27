@@ -118,6 +118,12 @@ priv struct Landmark {
     surfaces: Vec<Grid>
 }
 
+/// Also true at night and at a distance, when the first upload may
+/// precede the first shadow draw by many frames.
+pub fn Models.shrine_body(bank: Models, id: u64) -> bool {
+    bank.landmarks.any({ m => m.body.mesh == id && m.key.kind == .Shrine })
+}
+
 priv fn discard_stone(mut meshes: Vec<Mesh>, ids: ModelIds) {
     meshes[ids.mesh] = Mesh {}
     if ids.ink is .Some(id) { meshes[id] = Mesh {} }
@@ -292,6 +298,10 @@ priv fn Landmark.draw(m: Landmark, mut f: WalkFrame, frame: math.Mat4, seconds: 
 
 priv fn draw_ruins(mut f: WalkFrame, world: sim.World, mut bank: Models, seconds: f32, mut dots: Vec<Dot>, knob: (str, str) -> f32) {
     let ink: Vec<InstanceParams> = []
+    // A single map follows the closest visible shrine. Distant landmarks
+    // retain the ordinary baked visibility. Never select ink or scaffolding.
+    let nearest: Option<u64> = .None
+    let distance = 205.0f32
     for r in world.ruins.all() {
         let centre = point(world.map, r.node)
         let reach = ruin_reach(r.kind)
@@ -301,8 +311,16 @@ priv fn draw_ruins(mut f: WalkFrame, world: sim.World, mut bank: Models, seconds
         let frame = live3d.landmark_frame(at, yaw)
         let key = landmark_key(world, r)
         let id = bank.landmark(key, .Some(world.map), frame)
+        if r.kind == .Shrine && f.viewpoint.light.phase.y > 0.0 {
+            let range = at.distance(f.viewpoint.eye)
+            if range < distance {
+                nearest = .Some(f.draws.len())
+                distance = range
+            }
+        }
         bank.landmarks[id].draw(mut f, frame, seconds, mut ink, mut dots, knob)
     }
+    if nearest is .Some(i) { f.draws[i].lighting = .Shrine }
     for d in ink { f.draws.push(d.clone()) }
 }
 

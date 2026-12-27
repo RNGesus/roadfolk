@@ -15,7 +15,7 @@ pub const SHADE_UNIFORMS: [(str, u32); 1] = [("Day", 4)]
 pub const SKY_UNIFORMS: [(str, u32); 2] = [("Day", 4), ("Horizon", 1)]
 
 @derive(Copy, Eq, std.arena.Ordinal)
-pub enum Lighting { Open, Scenery, Building, Granite, Tree }
+pub enum Lighting { Open, Scenery, Building, Granite, Tree, Shrine }
 
 pub struct Instance {
     pub model: [f32; 16] = scene.IDENTITY
@@ -131,11 +131,11 @@ void main() {
     // material's grain kept in w.
     vec3 n = normal.xyz;
     nrm = vec4(length(n) > 0.1 ? normalize(mat3(Model) * n) : vec3(0.0), normal.w);
-    if (Occluded > 3.5) {
+    if (Occluded > 3.5 && Occluded < 4.5) {
         float code = floor(normal.w / 16.0);
         float sun = mix(treeLight(code, Condition.x), treeLight(code, Condition.y), Condition.z);
         nrm.w = mod(normal.w, 16.0) - 0.45 * (1.0 - sun);
-    } else if (Occluded > 1.5) {
+    } else if (Occluded > 1.5 && Occluded < 3.5) {
         float openSun = open_sun(normal.w, Day.x, uv);
         nrm.w = mod(normal.w, 32.0) - 0.45 * (Occluded > 2.5 ? 1.0 : 0.82) * (1.0 - openSun);
     }
@@ -213,6 +213,9 @@ void main() {
         // one face (a road's shoulder fading into the grass) blends between the two.
         float lit = clamp(length(nrm.xyz), 0.0, 1.0);
         if (lit > 0.001) c *= mix(1.0, 0.70 + 0.36 * max(0.0, dot(nrm.xyz / lit, Sun)), lit);
+        if (Shrine.w > 0.0 && kind > -1.5) {
+            c *= 1.0 - 0.36 * Day.y * Shrine.w * (1.0 - shrineLight(vec3(0.,0.,1.)));
+        }
         if (kind < -1.5) {
             // A footing's dry stone: courses with staggered joints, each stone its own shade.
             float row = floor(world.z / 0.9);
@@ -227,6 +230,12 @@ void main() {
         int k = int(kind + 0.5);
         // Traced sun shadow, kept under the grain (`occlusion::SHADE`): 1 in the sun.
         float shadow = clamp(1.0 + (kind - float(k)) / 0.45, 0.0, 1.0);
+        if (Occluded > 4.5) {
+            shadow = mix(shadow, shrineLight(n), Shrine.w);
+        } else if (Shrine.w > 0.0 && Occluded > 0.5 && Occluded < 1.5) {
+            // A nearby portal plinth retains its own baked self-shadow.
+            shadow *= mix(1.0, shrineLight(n), Shrine.w);
+        }
         shadow *= Day.y;
         float g = 1.0;
         float ink = 0.0;
@@ -292,7 +301,7 @@ void main() {
             float lit = max(dot(n, Sun), 0.0) * shadow;
             float away = max(-dot(n, Sun), 0.0) * (0.6 + 0.4 * pow(max(dot(look, Sun), 0.0), 3.0));
             float glow = side * (0.35 * (1.0 - lit) + 0.4 * away);
-            if (Occluded > 3.5) glow *= mix(0.3, 1.0, Day.y);
+            if (Occluded > 3.5 && Occluded < 4.5) glow *= mix(0.3, 1.0, Day.y);
             c = c * (1.0 - 0.5 * max(-n.z, 0.0)) + leaf * deep * vec3(0.50, 0.60, 0.28) * glow;
         } else if (k == 19) {
             c = ring_meadow(albedo, uv, shadow, seen);
@@ -385,6 +394,7 @@ pub fn scene_fragment() -> str {
     source.push(bake.LEAF_LIGHT)
     source.push(bake.HIGHLAND_LIGHT)
     source.push(bake.RING_LIGHT)
+    shrine_receiver(mut source)
     source.push(SCENE_FRAGMENT_MAIN)
     source
 }

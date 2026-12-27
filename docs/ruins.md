@@ -557,6 +557,19 @@ recessed break below the chipped crown. Check the right edge of the opening from
 to see the two lips catch the sun at different heights. The forked root wraps over the
 terrace below and disappears when the path is cleared. The break stays visible after repair.
 
+### Woodland sunlight
+
+The [six-second daylight comparison](concepts/ruins/woodland-shrine-sunlight.mp4) holds the
+camera still and advances the sun from dawn to dusk. The original walk is on the left.
+Watch the ivy on the left pillar and the shadow moving over the approach on the right.
+The new walk keeps the game’s stone grain, ink and leaf colours. Stone blocks direct sun,
+while an ivy-only shadow lets a quarter through. The cast fades away by five tile steps
+from the shrine origin. See the [walk rendering notes](../pkg/walk/API.md#lighting-and-drawing).
+
+The [earlier studio study](concepts/ruins/woodland-shrine-renderers.mp4) compares the original
+walk against a separate Bloodshot render. The [film and exporter](../tools/films/shrine/README.md)
+can be rerun against a future studio version without adding its renderer to the game.
+
 ## Meadow: the stone ring
 
 | Front | Back | Distance |
