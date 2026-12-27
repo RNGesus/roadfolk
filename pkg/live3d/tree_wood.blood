@@ -1,0 +1,124 @@
+namespace live3d
+
+// A raised rib runs up from each root. The intervening hollows carry on
+// partway up the bole, so the bark and foot read as one piece.
+@derive(Copy)
+priv struct Root {
+    angle: f32
+    reach: f32
+    rise: f32
+}
+
+priv fn oak_wood(mut g: Geo, mut rng: Rng, o: OakShape) {
+    let r = o.girth
+    let roots: Vec<Root> = []
+    // Keep the crown's stream: one turn, three draws per grown root and
+    // one per fork. The sapling's shallow foot doesn't draw from it.
+    if o.roots {
+        let turn = rng.range(0.0, std.f32.TAU)
+        for i in 0..5 {
+            let a = turn + i.to_f32() / 5.0 * std.f32.TAU + rng.range(-0.20, 0.20)
+            roots.push(Root { angle: a, reach: rng.range(1.9, 2.2) + 0.24, rise: rng.range(0.45, 0.78) })
+        }
+    } else {
+        for i in 0..3 {
+            roots.push(Root { angle: 0.4 + i.to_f32() * std.f32.TAU / 3.0, reach: 1.88, rise: 0.44 })
+        }
+    }
+    let lean = from_angle(roots[0].angle + 0.8).extend(0.0).scale(r * 0.30)
+    let fork = o.centre - o.rz * 0.75
+    bole(mut g, roots, r, lean, .Some(fork), o.centre - o.rz * 0.3)
+    for k in [-1.0f32, 1.0] {
+        let a = rng.range(0.0, 0.5) + if k > 0.0 { 0.3 } else { 1.9 }
+        let d = from_angle(a).extend(0.0)
+        let elbow = d.scale(o.rx * 0.32).add(math.Vec3.Z.scale(fork - r * 0.34))
+        tree_bough(mut g, d, r * 0.64,
+            lean.neg().scale(0.5).add(math.Vec3.Z.scale(fork - r * (1.83 + k * 0.22))),
+            elbow, d.scale(o.rx * 0.47).add(math.Vec3.Z.scale(o.centre)))
+    }
+}
+
+priv fn fir_wood(mut g: Geo, tier: Tier, r: f32, b: f32) {
+    // A straighter stem and a low, four-cornered skirt of roots.
+    let turn = 0.18 + tier.turn + (tier.reach - 3.4) * 1.3
+    let roots: Vec<Root> = []
+    for i in 0..4 {
+        let a = turn + i.to_f32() * std.f32.PI * 0.5
+        roots.push(Root { angle: a, reach: [2.12f32, 1.90, 2.03, 1.81][i], rise: [0.52f32, 0.42, 0.61, 0.49][i] })
+    }
+    bole(mut g, roots, r, from_angle(turn).extend(0.0).scale(r * 0.09), .None, tier.z + b)
+    // Short, upswept branches tucked into alternate lobes of the lowest tier.
+    for i in 0..tier.lobes / 2 {
+        let a = std.f32.PI * 0.25 + (2.0 * i.to_f32() + tier.turn) * std.f32.TAU / tier.lobes.to_f32()
+        let d = from_angle(a + b * 0.36 / tier.reach).extend(0.0)
+        tree_bough(mut g, d, r * 0.28,
+            d.scale(r * 0.48).add(math.Vec3.Z.scale(tier.z - b * 0.59)),
+            d.scale(tier.reach * 0.44).add(math.Vec3.Z.scale(tier.z - b * 0.11)),
+            d.scale(tier.reach * 0.60).add(math.Vec3.Z.scale(tier.z + b * 0.83)))
+    }
+}
+
+// Rows ascend from the ground to the knuckles of the roots, the waist,
+// the fork and finally the hidden end in the crown. Leave both ends open.
+priv fn bole(mut g: Geo, roots: [Root], r: f32, lean: math.Vec3, fork: Option<f32>, top: f32) {
+    let q = bloodshot.QuadMesh {}
+    let n = roots.len() * 3
+    for row in 0..5 {
+        if row == 3 && fork.is_none() { continue }
+        for j in 0..n {
+            let root = roots[j / 3]
+            let ridge = j % 3 != 2
+            let next = if j / 3 + 1 == roots.len() { roots[0].angle + std.f32.TAU } else { roots[j / 3 + 1].angle }
+            // Two shoulders give each toe a broad, softly squared end.
+            let spread: f32 = if row == 0 { 0.125 } else { 0.20 }
+            let angle = match j % 3 {
+                0 => root.angle - spread
+                1 => root.angle + spread
+                _ => (root.angle + next) * 0.5
+            }
+            let (radius, z, bend, twist): (f32, f32, f32, f32) = match row {
+                0 => (if ridge { root.reach } else { 1.02 }, 0.0, 0.0, 0.0)
+                1 => (if ridge { root.reach * 0.90 } else { 0.97 }, r * root.rise * if ridge { 1.0 } else { 0.46 }, 0.15, 0.07)
+                2 => (if ridge { 1.11 } else { 0.94 }, r * 1.55, 0.85, 0.19)
+                3 => (if ridge { 1.04 } else { 1.0 }, (fork ?? 0.0) * 0.78, -0.75, 0.02)
+                _ => (0.90, top, 0.0, -0.12)
+            }
+            let p = from_angle(angle + twist).scale(r * radius).extend(z).add(lean.scale(bend))
+            let id = wood_point(mut q, p, if ridge { r } else { 0.0 })
+            if row > 0 && row < 4 && !ridge { q.crease(id - n.to_u32(), id, 0.68) }
+        }
+        if row > 0 { wood_band(mut q, n) }
+    }
+    g.bloodshot_mesh(.Trunk, 1.0, math.Vec3.ZERO, q.subdivide(1).to_mesh(58.0))
+}
+
+// The short branches keep their broad facets. Both ends are inset.
+priv fn tree_bough(mut g: Geo, d: math.Vec3, r: f32, base: math.Vec3, elbow: math.Vec3, tip: math.Vec3) {
+    let sides: u64 = 6
+    let q = bloodshot.QuadMesh {}
+    let across = math.Vec3.Z.cross(d)
+    let up = unit3(tip.sub(base).cross(across))
+    for (centre, width) in [(base, r), (elbow, r * 0.73), (tip, r * 0.42)] {
+        for j in 0..sides {
+            let a = (j.to_f32() + 0.5) * std.f32.TAU / sides.to_f32()
+            let p = centre.add(across.scale(width * a.cos())).add(up.scale(width * a.sin()))
+            let _ = wood_point(mut q, p, width * a.cos())
+        }
+        if q.positions.len() > sides { wood_band(mut q, sides) }
+    }
+    g.bloodshot_mesh(.Trunk, 0.95, math.Vec3.ZERO, q.to_mesh(82.0))
+}
+
+priv fn wood_point(mut q: bloodshot.QuadMesh, p: math.Vec3, across: f32) -> u32 {
+    q.push_vertex(bloodshot.v3(p.x, p.z, -p.y), bloodshot.UV3D { u: p.z, v: across })
+}
+
+priv fn wood_band(mut q: bloodshot.QuadMesh, sides: u64) {
+    let n = sides.to_u32()
+    let base = q.positions.len().to_u32() - n
+    for j in 0u32..n {
+        let a = base + j
+        let b = base + (j + 1) % n
+        q.push_quad(a - n, b - n, b, a)
+    }
+}

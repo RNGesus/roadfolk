@@ -83,14 +83,18 @@ The [Bloodshot armour](armour.blood) changes the Armory from the original Rust r
 
 ## Nature and animals
 
+The [Bloodshot trunks, roots and branches](tree_wood.blood) change the tree counts
+below. The original Rust totals at the top of this page remain historical. The
+crown layouts, leaf colours, model bounds and growth thresholds are unchanged.
+
 Each row sums the indicated meshes, including all facings and poses for animals. Each map herd species has four facings with a planted frame and two stride poses. Each walk sculpt was checked at frames 0 through 4, including the grazing frame for deer.
 
 | Models | Meshes | Vertices | Indices |
 | --- | ---: | ---: | ---: |
-| Map oaks including sapling | 4 | 12,052 | 18,078 |
-| Map pines including sapling | 4 | 20,096 | 30,144 |
-| Walk oaks including sapling | 4 | 16,540 | 24,810 |
-| Walk pines including sapling | 4 | 20,096 | 30,144 |
+| Map oaks including sapling | 4 | 11,147 | 20,700 |
+| Map pines including sapling | 4 | 19,788 | 32,832 |
+| Walk oaks including sapling | 4 | 15,635 | 27,432 |
+| Walk pines including sapling | 4 | 19,788 | 32,832 |
 | Stone heap 0, sizes 0–3 | 4 | 22,048 | 28,584 |
 | Stone heap 1, sizes 0–3 | 4 | 21,952 | 28,488 |
 | Stone heap 2, sizes 0–3 | 4 | 22,408 | 28,944 |
