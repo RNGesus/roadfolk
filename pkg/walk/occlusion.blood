@@ -102,6 +102,7 @@ priv struct Grid {
     reach: f32
     size: [i32; 3]
     solid: Vec<u64>
+    wood: Vec<u64> = []
 }
 
 priv fn Grid.new(geo: live3d.Geo, granite: bool = false) -> Grid {
@@ -126,7 +127,7 @@ priv fn Grid.new(geo: live3d.Geo, granite: bool = false) -> Grid {
 
 priv fn len3(v: math.Vec3) -> f32 { v.dot(v).sqrt() }
 
-priv fn Grid.fill(mut grid: Grid, a: math.Vec3, b: math.Vec3, c: math.Vec3) {
+priv fn Grid.fill(mut grid: Grid, a: math.Vec3, b: math.Vec3, c: math.Vec3, woody: bool = false) {
     let ab = b.sub(a)
     let ac = c.sub(a)
     let longest = len3(ab).max(len3(ac)).max(len3(c.sub(b)))
@@ -141,6 +142,7 @@ priv fn Grid.fill(mut grid: Grid, a: math.Vec3, b: math.Vec3, c: math.Vec3) {
             if x < size[0] && y < size[1] && z < size[2] {
                 let k = ((z * size[1] + y) * size[0] + x).to_u64()
                 grid.solid[k >> 6] |= 1u64 << (k & 63)
+                if woody { grid.wood[k >> 6] |= 1u64 << (k & 63) }
             }
         }
     }
@@ -166,6 +168,10 @@ priv fn ray_axis(q: f32, d: f32) -> RayAxis {
 /// loop needs no dynamic array indexing. Ties still go to Z, then Y, then X.
 /// Reach and hit distance are in cells. A clear ray returns std.f32.MAX.
 priv fn first_solid(grid: Grid, p: math.Vec3, dir: math.Vec3, reach: f32) -> f32 {
+    trace_cells(grid, grid.solid, p, dir, reach)
+}
+
+priv fn trace_cells(grid: Grid, bits: [u64], p: math.Vec3, dir: math.Vec3, reach: f32) -> f32 {
     let rel = p.sub(grid.lo)
     let x = ray_axis(rel.x / grid.cell, dir.x)
     let y = ray_axis(rel.y / grid.cell, dir.y)
@@ -175,7 +181,7 @@ priv fn first_solid(grid: Grid, p: math.Vec3, dir: math.Vec3, reach: f32) -> f32
     loop {
         if x.at < 0 || x.at >= size[0] || y.at < 0 || y.at >= size[1] || z.at < 0 || z.at >= size[2] { return std.f32.MAX }
         let k = ((z.at * size[1] + y.at) * size[0] + x.at).to_u64()
-        if ((grid.solid[k >> 6] >> (k & 63)) & 1) != 0 { return distance }
+        if ((bits[k >> 6] >> (k & 63)) & 1) != 0 { return distance }
         if x.next < y.next && x.next < z.next {
             if x.next > reach { return std.f32.MAX }
             distance = x.next
@@ -277,6 +283,30 @@ priv fn ray_offset(dir: math.Vec3, cell: f32) -> math.Vec3 {
     dir.scale(cell * clearance)
 }
 
+// Two elevations and six bearings. A base-three digit per ray distinguishes
+// wood, foliage and open sky. Twelve digits and four material bits fit exactly
+// in a float, leaving the face UVs (including the leaf turn) untouched.
+priv fn tree_trace(geo: live3d.Geo) -> Trace {
+    let suns: Vec<math.Vec3> = []
+    for slope in [sunlight.HIGH_SLOPE, sunlight.LOW_SLOPE] {
+        for i in 0..6 { suns.push(axis(i.to_f32() * (std.f32.TAU / 6.0)).scale(slope).extend(1.0)) }
+    }
+    let t = Trace.new(geo, suns)
+    t.grid.wood = Vec.filled(t.grid.solid.len(), 0)
+    t
+}
+
+priv fn tree_sun(grid: Grid, origin: math.Vec3, dirs: [math.Vec3]) -> u32 {
+    let code: u32 = 0
+    for i in 0..dirs.len() {
+        let d = dirs[dirs.len() - 1 - i]
+        code *= 3
+        if grid.open(origin, d) { code += 2 }
+        else if trace_cells(grid, grid.wood, origin, d, grid.reach) == std.f32.MAX { code += 1 }
+    }
+    code
+}
+
 priv fn Trace.light(mut t: Trace, i: u64) {
     let id = t.ids[i]
     if i < t.granite.sums.len() && t.granite.sums[id].count > 0.0 {
@@ -286,12 +316,16 @@ priv fn Trace.light(mut t: Trace, i: u64) {
     if t.corners[id].visibility.is_none() {
         let dir = unit_or(t.corners[id].normal, math.Vec3.Z)
         let origin = t.corners[id].position.add(ray_offset(dir, t.grid.cell))
-        t.corners[id].visibility = .Some((t.grid.mask(origin, t.sky), t.grid.mask(origin, t.suns)))
+        let sun = if t.grid.wood.is_empty() { t.grid.mask(origin, t.suns) } else { tree_sun(t.grid, origin, t.suns) }
+        t.corners[id].visibility = .Some((t.grid.mask(origin, t.sky), sun))
     }
     let (sky, sun) = t.corners[id].visibility ?? (0, 0)
     let n = unit_or(live3d.normal(t.mesh.vertices[i]), math.Vec3.Z)
     let fraction = sky_fraction(t.sky, sky, n)
-    if t.architecture || t.granite.enabled {
+    if !t.grid.wood.is_empty() {
+        t.mesh.vertices[i].nw += (sun * 16).to_f32()
+        t.mesh.vertices[i].a = (fraction * 255.0).round().to_u8()
+    } else if t.architecture || t.granite.enabled {
         // Plain corner masks preserve the UVs of chips and foliage.
         t.mesh.vertices[i].nw += (sun * 32).to_f32()
         t.mesh.vertices[i].a = if t.architecture { 100 + (fraction * 155.0).to_u8() }
@@ -440,7 +474,8 @@ priv fn Trace.advance_trace(mut t: Trace, geo: live3d.Geo, budget: u64, rays: u6
             let a = live3d.position(t.mesh.vertices[t.mesh.indices[i * 3]])
             let b = live3d.position(t.mesh.vertices[t.mesh.indices[i * 3 + 1]])
             let c = live3d.position(t.mesh.vertices[t.mesh.indices[i * 3 + 2]])
-            t.grid.fill(a, b, c)
+            let wood = !t.grid.wood.is_empty() && tree_wood(t.mesh.vertices[t.mesh.indices[i * 3]])
+            t.grid.fill(a, b, c, wood)
         }
         t.triangles = end
         return false

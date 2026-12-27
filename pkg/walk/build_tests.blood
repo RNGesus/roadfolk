@@ -212,3 +212,76 @@ test "granite ground projection follows terrain height and keeps contact fixed" 
     }
     assert changed
 }
+
+test "tree shadow follows the world sun on a slope at any yaw and growth scale" {
+    let root = math.Vec3.new(8.0, -2.0, 1.7)
+    for tick in [7900u64, 0, 1700] {
+        let light = sunlight.Light.at(tick)
+        let sun = light.world_sun(MODEL_YAW)
+        for yaw in [0.0f32, 1.3, MODEL_YAW] {
+            let l = tree_light(light, yaw)
+            let local = rotate(axis(yaw), axis(l.bearing * std.f32.TAU))
+            assert local.sub(l.along).length() < 0.00001
+            for scale in [0.6f32, NATURE_SCALE] {
+                let half = 20.0 * scale
+                let base = tree_receiver(l, half, root, root, 0.0)
+                assert base.u == 0.5 && base.v == 0.5
+                let top = root.add(math.Vec3.Z.scale(10.0 * scale))
+                for height in [-1.0f32, 0.0, 2.0] {
+                    let p = top.sub(sun.scale((10.0 * scale - height) / sun.z))
+                    let v = tree_receiver(l, half, root, p, 0.13)
+                    assert (v.nx - 0.25).abs() < 0.00001 && (v.ny - 0.5).abs() < 0.00001
+                }
+            }
+        }
+    }
+}
+
+test "tree sunlight preserves leaf UV and distinguishes open, filtered and blocked rays" {
+    for pine in [false, true] {
+        let kind = Kind.Tree { pine, variant: 0, young: false }
+        let job = start_nature(kind)
+        assert !step_nature(mut job, 0)
+        while !step_nature(mut job, 187) {}
+        let counts = [0u64; 3]
+        for i in 0..job.geo.vertices.len() {
+            let v = job.trace.mesh.vertices[i]
+            let src = job.geo.vertices[i]
+            assert v.nw.to_u32() % 16 == src.nw.to_u32()
+            assert v.u == src.u && v.v == src.v
+            let code = v.nw.to_u32() / 16
+            for j in 0..12 {
+                counts[code % 3] += 1
+                code /= 3
+            }
+            assert code == 0
+        }
+        for n in counts { assert n > 0 }
+        let ready = finish_nature(move job)
+        let bank = Models {}
+        let ids = bank.get(kind)
+        assert same_mesh_bits(ready.lit, bank.meshes[ids.mesh])
+        let .Some(shade) = ready.shade else { assert false; return }
+        let .Some(id) = ids.shade else { assert false; return }
+        assert shade.pixels == bank.shades[id].pixels
+        assert bank.get(kind).shade == ids.shade && bank.shades.len() == 1
+    }
+}
+
+test "tree light filters through the green oak core and stops at wood" {
+    let v = scene.SceneLitVertex { x: 0.0, y: 0.0 }
+    for grain in [live3d.Grain.Plain.code(), live3d.WALK_LEAF, live3d.Grain.Wood.code()] {
+        v.nw = grain
+        assert tree_wood(v) == (grain == live3d.Grain.Wood.code())
+        let g = live3d.Geo.new()
+        g.face(.Foliage, 1.0, math.Vec3.Z,
+            [math.Vec3.new(-2.0, -2.0, 1.0), math.Vec3.new(2.0, -2.0, 1.0), math.Vec3.new(0.0, 2.0, 1.0)],
+            [math.Vec2.ZERO; 3])
+        for p in mut g.vertices { p.nw = grain }
+        let t = tree_trace(g)
+        while !t.step(g) {}
+        let ray = [math.Vec3.Z]
+        assert tree_sun(t.grid, math.Vec3.new(0.0, 0.0, 0.98), ray) == if tree_wood(v) { 0u32 } else { 1u32 }
+        assert tree_sun(t.grid, math.Vec3.new(0.0, 0.0, 1.1), ray) == 2
+    }
+}

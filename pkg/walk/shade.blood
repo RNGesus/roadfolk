@@ -15,7 +15,7 @@ pub const SHADE_UNIFORMS: [(str, u32); 1] = [("Day", 4)]
 pub const SKY_UNIFORMS: [(str, u32); 2] = [("Day", 4), ("Horizon", 1)]
 
 @derive(Copy, Eq, std.arena.Ordinal)
-pub enum Lighting { Open, Scenery, Building, Granite }
+pub enum Lighting { Open, Scenery, Building, Granite, Tree }
 
 pub struct Instance {
     pub model: [f32; 16] = scene.IDENTITY
@@ -103,6 +103,17 @@ varying highp float distanceToEye;
 "
 
 priv const SCENE_VERTEX_MAIN: str = r"
+uniform vec4 Condition;
+// Six ternary digits per elevation. The two divisors select the bearings
+// bracketing the local sun. A foliage-only ray transmits a quarter of the light.
+float treeLight(float code, float place) {
+    // Centre both quotients between integer boundaries so reciprocal
+    // rounding on mobile GPUs cannot flip a digit at an exact multiple.
+    vec2 q = floor((code + 0.5) / (place * vec2(1.0, 729.0)));
+    vec2 state = q - 3.0 * floor((q + 0.5) / 3.0);
+    vec2 light = mix(treeTransmission * step(vec2(0.5), state), vec2(1.0), step(vec2(1.5), state));
+    return mix(light.x, light.y, Condition.w);
+}
 void main() {
     uv = texcoord;
     vec4 p = Model * vec4(position,1.0);
@@ -120,7 +131,11 @@ void main() {
     // material's grain kept in w.
     vec3 n = normal.xyz;
     nrm = vec4(length(n) > 0.1 ? normalize(mat3(Model) * n) : vec3(0.0), normal.w);
-    if (Occluded > 1.5) {
+    if (Occluded > 3.5) {
+        float code = floor(normal.w / 16.0);
+        float sun = mix(treeLight(code, Condition.x), treeLight(code, Condition.y), Condition.z);
+        nrm.w = mod(normal.w, 16.0) - 0.45 * (1.0 - sun);
+    } else if (Occluded > 1.5) {
         float openSun = open_sun(normal.w, Day.x, uv);
         nrm.w = mod(normal.w, 32.0) - 0.45 * (Occluded > 2.5 ? 1.0 : 0.82) * (1.0 - openSun);
     }
@@ -142,6 +157,7 @@ pub fn scene_vertex() -> str {
     let source = SCENE_VERTEX_HEADER.clone()
     source.push(bake.LEAF_FRAME)
     source.push(bake.OPEN_SUN)
+    source.push("const float treeTransmission = ${sunlight.LEAF_TRANSMISSION};\n")
     source.push(SCENE_VERTEX_MAIN)
     source
 }
@@ -276,6 +292,7 @@ void main() {
             float lit = max(dot(n, Sun), 0.0) * shadow;
             float away = max(-dot(n, Sun), 0.0) * (0.6 + 0.4 * pow(max(dot(look, Sun), 0.0), 3.0));
             float glow = side * (0.35 * (1.0 - lit) + 0.4 * away);
+            if (Occluded > 3.5) glow *= mix(0.3, 1.0, Day.y);
             c = c * (1.0 - 0.5 * max(-n.z, 0.0)) + leaf * deep * vec3(0.50, 0.60, 0.28) * glow;
         } else if (k == 19) {
             c = ring_meadow(albedo, uv, shadow, seen);
@@ -406,11 +423,13 @@ attribute vec4 normal;
 uniform mat4 Projection, Model;
 varying highp vec2 uv;
 varying highp vec3 projectionUV;
+varying highp float treeSlope;
 varying lowp float fade;
 void main() {
     gl_Position = Projection * Model * vec4(position, 1.0);
     uv = texcoord;
     projectionUV = normal.xyz;
+    treeSlope = normal.w;
     fade = 1.0 - smoothstep(65.0, 155.0, gl_Position.w);
 }"
 
@@ -421,12 +440,27 @@ precision highp float;
 priv const SHADE_FRAGMENT_MAIN: str = r"
 varying highp vec2 uv;
 varying highp vec3 projectionUV;
+varying highp float treeSlope;
 varying lowp float fade;
 void main() {
     vec2 d = abs(uv - 0.5);
-    if (max(d.x, d.y) < projectionUV.z) discard;
+    bool tree = projectionUV.z > 1.5;
+    if (tree && max(d.x, d.y) > 0.2 &&
+        (projectionUV.x > 0.7 || projectionUV.x < 0.0 || abs(projectionUV.y - 0.5) > 0.2)) discard;
+    if (!tree && max(d.x, d.y) < projectionUV.z) discard;
     float contact = layer(uv, 17.0);
-    float sun = castShade(projectionUV.xy);
+    float sun;
+    if (tree) {
+        float bearing = max(0.0, projectionUV.z - 2.0);
+        float a = mod(floor(bearing), 8.0);
+        float b = mod(a + 1.0, 8.0);
+        vec2 p = projectionUV.xy;
+        float high = mix(layer(p, a), layer(p, b), fract(bearing));
+        float low = mix(layer(p, a + 8.0), layer(p, b + 8.0), fract(bearing));
+        sun = mix(high, low, treeSlope) * Day.y;
+    } else {
+        sun = castShade(projectionUV.xy);
+    }
     float shade = 0.50 * contact + 0.34 * sun;
     // Wear the grass down around walls and props. Fade into the original
     // terrain rather than cutting a regular polygon out of the meadow.

@@ -200,3 +200,23 @@ test "the ground quad is a diamond around the building" {
 test "the sampling shader defines castShade and layer" {
     assert SAMPLE.contains("castShade(") && SAMPLE.contains("layer(")
 }
+
+test "tree crowns transmit light and only wood casts contact shade" {
+    let positions: Vec<math.Vec3> = []
+    let indices: Vec<u32> = []
+    // Two coincident leafy boxes must not darken each other. An opaque
+    // branch laid through the centre must still cast a complete shadow.
+    for _ in 0..2 {
+        add_box(mut positions, mut indices, math.Vec3.new(-3.0, -3.0, 7.9), math.Vec3.new(3.0, 3.0, 8.1))
+    }
+    add_box(mut positions, mut indices, math.Vec3.new(-1.3, -1.3, 7.9), math.Vec3.new(1.3, 1.3, 8.1))
+    add_box(mut positions, mut indices, math.Vec3.new(-1.2, -1.2, 0.0), math.Vec3.new(1.2, 1.2, 0.5))
+    let leaves = [i < 16 for i in 0..positions.len()]
+    let bake = ShadeBake.tree(positions, move leaves)
+    while !bake.step(positions, indices) {}
+    let shade = bake.finish()
+    let (leaf, contact) = sample(shade, math.Vec2.new(-8.0, 2.2))
+    assert leaf >= 189 && leaf <= 193 && contact == 0
+    assert sample(shade, math.Vec2.new(-8.0, 0.0)).0 >= 250
+    assert sample(shade, math.Vec2.ZERO).1 >= 250
+}

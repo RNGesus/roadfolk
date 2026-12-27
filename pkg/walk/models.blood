@@ -85,14 +85,18 @@ priv fn start_nature(kind: Kind) -> NatureBake requires kind is .Tree { .. } | .
         _ => (live3d.Geo.new(), 0u64)
     }
     let ink = hull(geo, if tree { 0.0 } else { 1.0 }, 1.0, { v => !tree || v.nw == 1.0 })
-    let trace = if tree { Trace.new(geo, suns_round(8)) } else { stone_trace(geo, core) }
-    // Only the crags cast. Including the soil fan would stamp a dark disc
-    // around every heap, and the tiny loose chips are below atlas resolution.
-    let caster = [live3d.position(geo.vertices[i]) for i in 0..core]
-    let indices: u64 = 0
-    while indices < geo.indices.len() && geo.indices[indices].to_u64() < core { indices += 3 }
-    let shadow: Option<sunlight.ShadeBake> = if tree { .None } else { .Some(sunlight.ShadeBake.new(caster)) }
-    NatureBake { trace, geo, ink, caster, indices, shadow }
+    let trace = if tree { tree_trace(geo) } else { stone_trace(geo, core) }
+    // A tree casts with its whole crown. For a quarry use just the crags,
+    // leaving the soil patch and loose chips out of the projection.
+    let count = if tree { geo.vertices.len() } else { core }
+    let caster = [live3d.position(geo.vertices[i]) for i in 0..count]
+    let indices: u64 = if tree { geo.indices.len() } else { 0 }
+    while indices < geo.indices.len() && geo.indices[indices].to_u64() < count { indices += 3 }
+    let shadow = if tree {
+        let leaves = [!tree_wood(v) for v in geo.vertices]
+        sunlight.ShadeBake.tree(caster, move leaves)
+    } else { sunlight.ShadeBake.new(caster) }
+    NatureBake { trace, geo, ink, caster, indices, shadow: .Some(move shadow) }
 }
 
 priv fn step_nature(mut job: NatureBake, budget: u64) -> bool {

@@ -85,11 +85,15 @@ pub struct WalkFrame {
 }
 
 pub fn WalkFrame.visible(f: WalkFrame, p: math.Vec3) -> bool {
+    within_view(f, p, 22.0)
+}
+
+priv fn within_view(f: WalkFrame, p: math.Vec3, margin: f32) -> bool {
     let d = p.sub(f.camera.eye).truncate()
     let right = f.camera.right.truncate()
     let z = d.dot(perp(right))
     let half = (FOVY * 0.5).tan() * f.camera.size.x / f.camera.size.y
-    d.dot(d) < 205.0 * 205.0 && z > -22.0 && d.dot(right).abs() < (z.max(0.0) + 22.0) * half + 22.0
+    d.dot(d) < 205.0 * 205.0 && z > -margin && d.dot(right).abs() < (z.max(0.0) + margin) * half + margin
 }
 
 pub fn WalkFrame.store(mut f: WalkFrame, move m: Mesh) -> u64 {
